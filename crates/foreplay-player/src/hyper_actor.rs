@@ -156,6 +156,8 @@ pub(crate) struct Rig {
     parents: Vec<i32>,
     last: Option<f64>,
     phase: f64,
+    fernbank_phase: Option<f64>,
+    fernbank_curves: Option<Box<support::FootCurves>>,
     moving: bool,
     amount: f32,
     fernbank_combat_pose: Option<crate::fernbank_enemies::CombatPoseImpulse>,
@@ -204,6 +206,11 @@ pub(crate) fn mounted_pose(
         MountedMotion::load(&index, &package, looping)
     }
     .map_err(|e| format!("Motion {name} ({e})"))
+}
+
+fn gait_rate(speed: f32, [slow, fast]: [f32; 2], running: f32, wd: f64, rd: f64) -> f64 {
+    f64::from((speed / (slow + running * (fast - slow))).clamp(0.45, 1.6))
+        / (wd + (rd - wd) * f64::from(running))
 }
 
 impl Rig {
@@ -418,6 +425,8 @@ impl Rig {
             bindings,
             last: None,
             phase: 0.,
+            fernbank_phase: None,
+            fernbank_curves: None,
             moving: false,
             amount: 0.,
             fernbank_combat_pose: None,
@@ -475,14 +484,10 @@ impl Rig {
         };
         let wd = walk.duration;
         let rd = run.duration;
-        let rate = f64::from((speed / (slow + running * (fast - slow))).clamp(0.45, 1.6))
-            / (wd + (rd - wd) * f64::from(running));
-        self.phase = (if snap {
-            seconds * rate
-        } else {
-            self.phase + dt * rate
-        })
-        .rem_euclid(1.);
+        self.phase = self.fernbank_phase.unwrap_or_else(|| {
+            let rate = gait_rate(speed, [slow, fast], running, wd, rd);
+            (if snap { seconds * rate } else { self.phase + dt * rate }).rem_euclid(1.)
+        });
         let mut role = self.mode.resolve(self.role, seconds - self.since, speed);
         let elapsed = seconds - self.since;
         let air_now = matches!(self.mode, ActorMode::Jump | ActorMode::Fall);
@@ -584,7 +589,7 @@ impl Rig {
         if role != self.role || snap {
             self.blend_seconds = transition
                 .and_then(|r| r.crossfade)
-                .unwrap_or(0.12)
+                .unwrap_or(crate::fernbank_micro_realism::footsteps::ROLE_FADE_S)
                 .clamp(0., 1.);
             self.linear = transition
                 .and_then(|r| r.blend.as_deref())
@@ -606,6 +611,9 @@ impl Rig {
                 x * x * (3. - 2. * x)
             }
         };
+        let [walk_phase, run_phase, direction_phase] = self.fernbank_curves.as_ref()
+            .zip(self.fernbank_phase)
+            .map_or([self.phase; 3], |(curves, stride)| curves.phases(stride, role));
         if role == "roll" {
             self.performance
                 .roll
@@ -650,7 +658,7 @@ impl Rig {
             let time = match role {
                 // Preserve foot phase across forward, backward and lateral gait changes.
                 "walk_left" | "walk_right" | "walk_back" | "jog_left" | "jog_right"
-                | "jog_back" => self.phase * motion.duration,
+                | "jog_back" => direction_phase * motion.duration,
                 "crawl" | "crawl_left" | "crawl_right" | "crawl_back" => {
                     elapsed * f64::from((speed / 1.65).clamp(0.5, 1.6))
                 }
@@ -668,10 +676,10 @@ impl Rig {
                 .sample_local(seconds, true)
                 .map_err(|e| e.to_string())?;
             let b = walk
-                .sample_local(self.phase * wd, true)
+                .sample_local(walk_phase * wd, true)
                 .map_err(|e| e.to_string())?;
             let c = run
-                .sample_local(self.phase * rd, true)
+                .sample_local(run_phase * rd, true)
                 .map_err(|e| e.to_string())?;
             for (i, w) in a.joints.iter().enumerate() {
                 let j = blend(*w, blend(b.joints[i], c.joints[i], running), self.amount);

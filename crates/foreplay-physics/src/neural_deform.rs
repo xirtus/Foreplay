@@ -456,7 +456,14 @@ impl VcycleClusterHierarchy {
     /// fixed-point `i32` accumulators (`[num_clusters * W]`) using `POOL_SCALE = 4096.0`.
     #[must_use]
     pub fn restrict_fine_to_coarse_fixed(&self, v_buf: &[f32]) -> Vec<i32> {
-        let mut coarse_acc = vec![0_i32; self.num_clusters * NEDO_WIDTH];
+        let mut coarse_acc = Vec::with_capacity(self.num_clusters * NEDO_WIDTH);
+        self.restrict_fine_to_coarse_fixed_into(v_buf, &mut coarse_acc);
+        coarse_acc
+    }
+
+    fn restrict_fine_to_coarse_fixed_into(&self, v_buf: &[f32], coarse_acc: &mut Vec<i32>) {
+        coarse_acc.clear();
+        coarse_acc.resize(self.num_clusters * NEDO_WIDTH, 0);
         for i in 0..self.num_verts {
             let cid = self.cluster_id[i] as usize;
             let v_base = i * NEDO_WIDTH;
@@ -466,14 +473,20 @@ impl VcycleClusterHierarchy {
                 coarse_acc[c_base + o] = coarse_acc[c_base + o].wrapping_add(q);
             }
         }
-        coarse_acc
     }
 
     /// Deterministically pools cluster features (`[num_clusters * W]`) into super-cluster
     /// fixed-point `i32` accumulators (`[num_supers * W]`) using `POOL_SCALE = 4096.0`.
     #[must_use]
     pub fn restrict_coarse_to_super_fixed(&self, coarse_h: &[f32]) -> Vec<i32> {
-        let mut super_acc = vec![0_i32; self.num_supers * NEDO_WIDTH];
+        let mut super_acc = Vec::with_capacity(self.num_supers * NEDO_WIDTH);
+        self.restrict_coarse_to_super_fixed_into(coarse_h, &mut super_acc);
+        super_acc
+    }
+
+    fn restrict_coarse_to_super_fixed_into(&self, coarse_h: &[f32], super_acc: &mut Vec<i32>) {
+        super_acc.clear();
+        super_acc.resize(self.num_supers * NEDO_WIDTH, 0);
         for c in 0..self.num_clusters {
             let sid = self.super_id[c] as usize;
             let c_base = c * NEDO_WIDTH;
@@ -483,7 +496,6 @@ impl VcycleClusterHierarchy {
                 super_acc[s_base + o] = super_acc[s_base + o].wrapping_add(q);
             }
         }
-        super_acc
     }
 }
 
@@ -687,6 +699,41 @@ impl Default for SeparatingPlane {
 /// Broadphase VT and EE pair index lists returned by [`PlanarDatSolver::find_broadphase_pairs`].
 pub type BroadphasePairLists = (Vec<(u32, u32)>, Vec<(u32, u32)>);
 
+#[derive(Clone, Copy, Debug)]
+struct SapVertex {
+    p: Vec3,
+    idx: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SapFace {
+    lo: Vec3,
+    hi: Vec3,
+    face_idx: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SapEdge {
+    lo: Vec3,
+    hi: Vec3,
+    edge_idx: u32,
+    v0: u32,
+    v1: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+struct PlanarDatBroadphaseScratch {
+    sap_verts: Vec<SapVertex>,
+    nonfinite_verts: Vec<SapVertex>,
+    sap_faces: Vec<SapFace>,
+    nonfinite_faces: Vec<SapFace>,
+    sap_edges: Vec<SapEdge>,
+    nonfinite_edges: Vec<SapEdge>,
+}
+
 /// Planar-DAT (Divide-and-Truncate) Vertex-Triangle + Edge-Edge separating-plane solver
 /// guaranteeing zero self-intersection when stepping candidate vertex displacements.
 ///
@@ -773,8 +820,28 @@ impl PlanarDatSolver {
         ee_pairs: &[(u32, u32)],
         blocked: Option<&[bool]>,
     ) -> Vec<f32> {
+        let mut frac = Vec::with_capacity(candidate.len());
+        self.truncate_displacements_into(
+            candidate, deltas, faces, vt_pairs, edges, ee_pairs, blocked, &mut frac,
+        );
+        frac
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn truncate_displacements_into(
+        &self,
+        candidate: &[Vec3],
+        deltas: &mut [Vec3],
+        faces: &[[u32; 3]],
+        vt_pairs: &[(u32, u32)],
+        edges: &[[u32; 2]],
+        ee_pairs: &[(u32, u32)],
+        blocked: Option<&[bool]>,
+        frac: &mut Vec<f32>,
+    ) {
         let n = candidate.len();
-        let mut frac = vec![1.0_f32; n];
+        frac.clear();
+        frac.resize(n, 1.0_f32);
         if let Some(blk) = blocked {
             for (i, &is_blocked) in blk.iter().enumerate().take(n) {
                 if is_blocked {
@@ -877,11 +944,10 @@ impl PlanarDatSolver {
             }
             deltas[i] = d;
         }
-
-        frac
     }
 
-    /// Finds candidate non-adjacent VT and EE pairs within `query_radius`.
+    /// Finds candidate non-adjacent VT and EE pairs within `query_radius` using 1D X-axis
+    /// Sweep-and-Prune (SAP) broadphase, returning exact deterministic sorted pair lists.
     #[must_use]
     pub fn find_broadphase_pairs(
         positions: &[Vec3],
@@ -890,60 +956,256 @@ impl PlanarDatSolver {
         edges: &[[u32; 2]],
         query_radius: f32,
     ) -> BroadphasePairLists {
+        let mut scratch = PlanarDatBroadphaseScratch::default();
         let mut vt_pairs = Vec::new();
         let mut ee_pairs = Vec::new();
-        let r2 = query_radius * query_radius;
-
-        for (v_idx, &p) in positions.iter().enumerate() {
-            let v = v_idx as u32;
-            for (f_idx, &[a, b, c]) in faces.iter().enumerate() {
-                if face_torn.get(f_idx).copied().unwrap_or(false) {
-                    continue;
-                }
-                if v == a || v == b || v == c {
-                    continue;
-                }
-                let pa = positions[a as usize];
-                let pb = positions[b as usize];
-                let pc = positions[c as usize];
-                let lo = pa.min(pb).min(pc) - Vec3::splat(query_radius);
-                let hi = pa.max(pb).max(pc) + Vec3::splat(query_radius);
-                if p.cmplt(lo).any() || p.cmpgt(hi).any() {
-                    continue;
-                }
-                let q = closest_point_on_triangle(p, pa, pb, pc);
-                if p.distance_squared(q) <= r2 {
-                    vt_pairs.push((v, f_idx as u32));
-                }
-            }
-        }
-
-        for i in 0..edges.len() {
-            let ea = edges[i];
-            let p0 = positions[ea[0] as usize];
-            let q0 = positions[ea[1] as usize];
-            let lo0 = p0.min(q0) - Vec3::splat(query_radius);
-            let hi0 = p0.max(q0) + Vec3::splat(query_radius);
-            for (j_offset, &eb) in edges.iter().skip(i + 1).enumerate() {
-                let j = i + 1 + j_offset;
-                if ea[0] == eb[0] || ea[0] == eb[1] || ea[1] == eb[0] || ea[1] == eb[1] {
-                    continue;
-                }
-                let p1 = positions[eb[0] as usize];
-                let q1 = positions[eb[1] as usize];
-                let lo1 = p1.min(q1);
-                let hi1 = p1.max(q1);
-                if hi0.cmplt(lo1).any() || hi1.cmplt(lo0).any() {
-                    continue;
-                }
-                let (s, t) = seg_seg_st(p0, q0, p1, q1);
-                if p0.lerp(q0, s).distance_squared(p1.lerp(q1, t)) <= r2 {
-                    ee_pairs.push((i as u32, j as u32));
-                }
-            }
-        }
-
+        Self::find_broadphase_pairs_into(
+            positions,
+            faces,
+            face_torn,
+            edges,
+            query_radius,
+            &mut scratch,
+            &mut vt_pairs,
+            &mut ee_pairs,
+        );
         (vt_pairs, ee_pairs)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn find_broadphase_pairs_into(
+        positions: &[Vec3],
+        faces: &[[u32; 3]],
+        face_torn: &[bool],
+        edges: &[[u32; 2]],
+        query_radius: f32,
+        scratch: &mut PlanarDatBroadphaseScratch,
+        vt_pairs: &mut Vec<(u32, u32)>,
+        ee_pairs: &mut Vec<(u32, u32)>,
+    ) {
+        vt_pairs.clear();
+        ee_pairs.clear();
+        if !query_radius.is_finite() || query_radius < 0.0 {
+            return;
+        }
+        let r2 = query_radius * query_radius;
+        let r_pad = Vec3::splat(query_radius);
+
+        // 1. Vertex-Triangle (VT) 1D X-axis SAP
+        let sap_verts = &mut scratch.sap_verts;
+        let nonfinite_verts = &mut scratch.nonfinite_verts;
+        sap_verts.clear();
+        nonfinite_verts.clear();
+        if sap_verts.capacity() < positions.len() {
+            sap_verts.reserve(positions.len());
+        }
+        for (v_idx, &p) in positions.iter().enumerate() {
+            let entry = SapVertex {
+                p,
+                idx: v_idx as u32,
+            };
+            if p.is_finite() {
+                sap_verts.push(entry);
+            } else {
+                nonfinite_verts.push(entry);
+            }
+        }
+        sap_verts.sort_unstable_by(|u, v| u.p.x.total_cmp(&v.p.x).then_with(|| u.idx.cmp(&v.idx)));
+
+        let sap_faces = &mut scratch.sap_faces;
+        let nonfinite_faces = &mut scratch.nonfinite_faces;
+        sap_faces.clear();
+        nonfinite_faces.clear();
+        if sap_faces.capacity() < faces.len() {
+            sap_faces.reserve(faces.len());
+        }
+        for (f_idx, &[a, b, c]) in faces.iter().enumerate() {
+            if face_torn.get(f_idx).copied().unwrap_or(false) {
+                continue;
+            }
+            let pa = positions[a as usize];
+            let pb = positions[b as usize];
+            let pc = positions[c as usize];
+            let lo = pa.min(pb).min(pc) - r_pad;
+            let hi = pa.max(pb).max(pc) + r_pad;
+            let entry = SapFace {
+                lo,
+                hi,
+                face_idx: f_idx as u32,
+                a,
+                b,
+                c,
+            };
+            if lo.is_finite() && hi.is_finite() {
+                sap_faces.push(entry);
+            } else {
+                nonfinite_faces.push(entry);
+            }
+        }
+        sap_faces.sort_unstable_by(|u, v| {
+            u.lo.x
+                .total_cmp(&v.lo.x)
+                .then_with(|| u.face_idx.cmp(&v.face_idx))
+        });
+
+        // Vertices are 0-width points in X, so `face.lo.x <= v.x <= face.hi.x` needs one cursor.
+        let mut v_start = 0_usize;
+        for f in sap_faces.iter() {
+            while v_start < sap_verts.len() && sap_verts[v_start].p.x < f.lo.x {
+                v_start += 1;
+            }
+            let pa = positions[f.a as usize];
+            let pb = positions[f.b as usize];
+            let pc = positions[f.c as usize];
+            for v in &sap_verts[v_start..] {
+                if v.p.x > f.hi.x {
+                    break;
+                }
+                if v.p.y < f.lo.y || v.p.y > f.hi.y || v.p.z < f.lo.z || v.p.z > f.hi.z {
+                    continue;
+                }
+                if v.idx == f.a || v.idx == f.b || v.idx == f.c {
+                    continue;
+                }
+                let q = closest_point_on_triangle(v.p, pa, pb, pc);
+                if v.p.distance_squared(q) <= r2 {
+                    vt_pairs.push((v.idx, f.face_idx));
+                }
+            }
+        }
+
+        // Safe fallback for any non-finite vertex or face AABB (zero cost in normal runs).
+        if !nonfinite_verts.is_empty() || !nonfinite_faces.is_empty() {
+            let mut test_vt = |v: SapVertex, f: &SapFace| {
+                if v.idx == f.a || v.idx == f.b || v.idx == f.c {
+                    return;
+                }
+                if v.p.cmplt(f.lo).any() || v.p.cmpgt(f.hi).any() {
+                    return;
+                }
+                let pa = positions[f.a as usize];
+                let pb = positions[f.b as usize];
+                let pc = positions[f.c as usize];
+                let q = closest_point_on_triangle(v.p, pa, pb, pc);
+                if v.p.distance_squared(q) <= r2 {
+                    vt_pairs.push((v.idx, f.face_idx));
+                }
+            };
+            for &v in nonfinite_verts.iter() {
+                for f in sap_faces.iter().chain(nonfinite_faces.iter()) {
+                    test_vt(v, f);
+                }
+            }
+            for f in nonfinite_faces.iter() {
+                for &v in sap_verts.iter() {
+                    test_vt(v, f);
+                }
+            }
+        }
+        vt_pairs.sort_unstable();
+
+        // 2. Edge-Edge (EE) 1D X-axis SAP
+        // Sorting by un-expanded `lo.x` guarantees that for j > i, `e_j.lo.x >= e_i.lo.x`,
+        // so X-overlap reduces to `e_j.lo.x <= e_i.hi.x + query_radius`.
+        let sap_edges = &mut scratch.sap_edges;
+        let nonfinite_edges = &mut scratch.nonfinite_edges;
+        sap_edges.clear();
+        nonfinite_edges.clear();
+        if sap_edges.capacity() < edges.len() {
+            sap_edges.reserve(edges.len());
+        }
+        for (e_idx, &[v0, v1]) in edges.iter().enumerate() {
+            let p0 = positions[v0 as usize];
+            let q0 = positions[v1 as usize];
+            let lo = p0.min(q0);
+            let hi = p0.max(q0);
+            let entry = SapEdge {
+                lo,
+                hi,
+                edge_idx: e_idx as u32,
+                v0,
+                v1,
+            };
+            if lo.is_finite() && hi.is_finite() {
+                sap_edges.push(entry);
+            } else {
+                nonfinite_edges.push(entry);
+            }
+        }
+        sap_edges.sort_unstable_by(|u, v| {
+            u.lo.x
+                .total_cmp(&v.lo.x)
+                .then_with(|| u.edge_idx.cmp(&v.edge_idx))
+        });
+
+        for i in 0..sap_edges.len() {
+            let e0 = sap_edges[i];
+            let lo0_pad = e0.lo - r_pad;
+            let hi0_pad = e0.hi + r_pad;
+            let p0 = positions[e0.v0 as usize];
+            let q0 = positions[e0.v1 as usize];
+            for &e1 in &sap_edges[(i + 1)..] {
+                if e1.lo.x > hi0_pad.x {
+                    break;
+                }
+                if e0.v0 == e1.v0 || e0.v0 == e1.v1 || e0.v1 == e1.v0 || e0.v1 == e1.v1 {
+                    continue;
+                }
+                if hi0_pad.y < e1.lo.y
+                    || e1.hi.y < lo0_pad.y
+                    || hi0_pad.z < e1.lo.z
+                    || e1.hi.z < lo0_pad.z
+                {
+                    continue;
+                }
+                let p1 = positions[e1.v0 as usize];
+                let q1 = positions[e1.v1 as usize];
+                let (a, b, pa, qa, pb, qb) = if e0.edge_idx < e1.edge_idx {
+                    (e0.edge_idx, e1.edge_idx, p0, q0, p1, q1)
+                } else {
+                    (e1.edge_idx, e0.edge_idx, p1, q1, p0, q0)
+                };
+                let (s, t) = seg_seg_st(pa, qa, pb, qb);
+                if pa.lerp(qa, s).distance_squared(pb.lerp(qb, t)) <= r2 {
+                    ee_pairs.push((a, b));
+                }
+            }
+        }
+
+        if !nonfinite_edges.is_empty() {
+            let mut test_ee = |e0: SapEdge, e1: SapEdge| {
+                if e0.v0 == e1.v0 || e0.v0 == e1.v1 || e0.v1 == e1.v0 || e0.v1 == e1.v1 {
+                    return;
+                }
+                let lo0_pad = e0.lo - r_pad;
+                let hi0_pad = e0.hi + r_pad;
+                if hi0_pad.cmplt(e1.lo).any() || e1.hi.cmplt(lo0_pad).any() {
+                    return;
+                }
+                let p0 = positions[e0.v0 as usize];
+                let q0 = positions[e0.v1 as usize];
+                let p1 = positions[e1.v0 as usize];
+                let q1 = positions[e1.v1 as usize];
+                let (a, b, pa, qa, pb, qb) = if e0.edge_idx < e1.edge_idx {
+                    (e0.edge_idx, e1.edge_idx, p0, q0, p1, q1)
+                } else {
+                    (e1.edge_idx, e0.edge_idx, p1, q1, p0, q0)
+                };
+                let (s, t) = seg_seg_st(pa, qa, pb, qb);
+                if pa.lerp(qa, s).distance_squared(pb.lerp(qb, t)) <= r2 {
+                    ee_pairs.push((a, b));
+                }
+            };
+            for (idx, &nf) in nonfinite_edges.iter().enumerate() {
+                for &f in sap_edges.iter() {
+                    test_ee(nf, f);
+                }
+                for &nf2 in &nonfinite_edges[(idx + 1)..] {
+                    test_ee(nf, nf2);
+                }
+            }
+        }
+        ee_pairs.sort_unstable();
     }
 }
 
@@ -2077,6 +2339,41 @@ pub struct TinyNedoStepReport {
     pub tear_plastic: TearPlasticReport,
 }
 
+#[derive(Debug, Clone, Default)]
+struct VcycleScratch {
+    h0_buf: Vec<f32>,
+    v_buf: Vec<f32>,
+    coarse_acc: Vec<i32>,
+    coarse_h: Vec<f32>,
+    super_acc: Vec<i32>,
+    super_h: Vec<f32>,
+    super_out: Vec<f32>,
+    coarse_out: Vec<f32>,
+    deltas: Vec<Vec3>,
+}
+
+/// Reusable per-step / per-iteration scratch buffers for [`TinyNedoDeformSolver`]
+/// (zero steady-state heap allocations inside [`TinyNedoDeformSolver::step`]).
+#[derive(Debug, Clone, Default)]
+pub struct TinyNedoScratch {
+    inertial: Vec<Vec3>,
+    candidate: Vec<Vec3>,
+    grad_acc: Vec<Vec3GradAcc64>,
+    grad: Vec<Vec3>,
+    dat_frac: Vec<f32>,
+    vt_pairs: Vec<(u32, u32)>,
+    ee_pairs: Vec<(u32, u32)>,
+    broadphase: PlanarDatBroadphaseScratch,
+    vcycle: VcycleScratch,
+}
+
+impl PartialEq for TinyNedoScratch {
+    #[inline]
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// Pure-Rust CPU reference solver stepping cloth, Cosserat rods, volumetric tets, and
 /// two-way coupled rigid bodies deterministically via the Tiny-NeDO v3 3-level V-cycle
 /// neural optimizer and Planar-DAT separating-plane safety.
@@ -2100,6 +2397,8 @@ pub struct TinyNedoDeformSolver {
     pub rods: Option<CosseratElasticRod>,
     pub tets: Option<VolumetricTetElasticity>,
     pub rigid_coupling: Option<TwoWayRigidCoupling>,
+    #[serde(skip)]
+    scratch: TinyNedoScratch,
 }
 
 impl TinyNedoDeformSolver {
@@ -2128,6 +2427,7 @@ impl TinyNedoDeformSolver {
             rods: None,
             tets: None,
             rigid_coupling: None,
+            scratch: TinyNedoScratch::default(),
         }
     }
 
@@ -2142,145 +2442,184 @@ impl TinyNedoDeformSolver {
     /// Advances the coupled deformable + rigid simulation by `dt` seconds using
     /// `iterations` Tiny-NeDO V-cycle optimization steps with Planar-DAT safety.
     pub fn step(&mut self, dt: f32, iterations: u32) -> TinyNedoStepReport {
-        if dt <= 0.0 || self.pos_curr.is_empty() {
+        if !dt.is_finite() || dt <= 0.0 || self.pos_curr.is_empty() {
             return TinyNedoStepReport::default();
         }
-        let n = self.pos_curr.len();
+        let Self {
+            weights,
+            hierarchy,
+            pos_curr,
+            vel_curr,
+            mass,
+            pinned,
+            last_grad,
+            last_update,
+            log_scale,
+            gravity,
+            damping,
+            floor_y,
+            planar_dat,
+            broadphase_radius,
+            cloth,
+            rods,
+            tets,
+            rigid_coupling,
+            scratch,
+        } = self;
+
+        let n = pos_curr.len();
         let iters = iterations.max(1);
-        let damp = (-self.damping * dt).exp();
+        let damp = (-*damping * dt).exp();
         let inv_dt2 = 1.0 / (dt * dt);
 
         // 1. Inertial target & initial candidate
-        let mut inertial = vec![Vec3::ZERO; n];
-        let mut candidate = self.pos_curr.clone();
-        for (i, slot) in inertial.iter_mut().enumerate() {
-            if self.pinned[i] {
-                *slot = self.pos_curr[i];
+        scratch.inertial.resize(n, Vec3::ZERO);
+        scratch.candidate.clear();
+        scratch.candidate.extend_from_slice(pos_curr);
+        for (i, slot) in scratch.inertial.iter_mut().enumerate() {
+            if pinned[i] {
+                *slot = pos_curr[i];
             } else {
-                *slot = self.pos_curr[i] + (dt * damp) * self.vel_curr[i];
+                *slot = pos_curr[i] + (dt * damp) * vel_curr[i];
             }
         }
 
-        let mut grad_acc = vec![Vec3GradAcc64::default(); n];
-        let mut grad = vec![Vec3::ZERO; n];
+        scratch.grad_acc.resize(n, Vec3GradAcc64::default());
+        scratch.grad.resize(n, Vec3::ZERO);
         let mut max_grad_norm = 0.0_f32;
         let mut min_dat_fraction = 1.0_f32;
 
         // Broadphase VT + EE pairs for Planar-DAT self-collision safety
-        let (vt_pairs, ee_pairs, cloth_faces, cloth_edges) = if let Some(cloth) = &self.cloth {
-            let (vt, ee) = PlanarDatSolver::find_broadphase_pairs(
-                &candidate,
-                &cloth.faces,
-                &cloth.face_torn,
-                &cloth.edges,
-                self.broadphase_radius,
+        if let Some(cloth_ref) = cloth.as_ref() {
+            PlanarDatSolver::find_broadphase_pairs_into(
+                &scratch.candidate,
+                &cloth_ref.faces,
+                &cloth_ref.face_torn,
+                &cloth_ref.edges,
+                *broadphase_radius,
+                &mut scratch.broadphase,
+                &mut scratch.vt_pairs,
+                &mut scratch.ee_pairs,
             );
-            (vt, ee, cloth.faces.as_slice(), cloth.edges.as_slice())
         } else {
-            (Vec::new(), Vec::new(), &[][..], &[][..])
-        };
+            scratch.vt_pairs.clear();
+            scratch.ee_pairs.clear();
+        }
 
         for _ in 0..iters {
-            for acc in &mut grad_acc {
+            for acc in &mut scratch.grad_acc {
                 acc.clear();
             }
 
-            if let Some(rc) = &mut self.rigid_coupling {
+            if let Some(rc) = rigid_coupling.as_mut() {
                 rc.clear_forces();
             }
 
-            if let Some(cloth) = &self.cloth {
-                cloth.accumulate_gradients(&candidate, &self.vel_curr, &mut grad_acc);
+            if let Some(cloth_ref) = cloth.as_ref() {
+                cloth_ref.accumulate_gradients(&scratch.candidate, vel_curr, &mut scratch.grad_acc);
             }
-            if let Some(rods) = &self.rods {
-                rods.accumulate_gradients(&candidate, &self.vel_curr, &mut grad_acc);
+            if let Some(rods_ref) = rods.as_ref() {
+                rods_ref.accumulate_gradients(&scratch.candidate, vel_curr, &mut scratch.grad_acc);
             }
-            if let Some(tets) = &self.tets {
-                tets.accumulate_gradients(&candidate, &mut grad_acc);
+            if let Some(tets_ref) = tets.as_ref() {
+                tets_ref.accumulate_gradients(&scratch.candidate, &mut scratch.grad_acc);
             }
-            if let Some(rc) = &mut self.rigid_coupling {
-                rc.accumulate_contact_forces(&candidate, &self.pos_curr, dt, &mut grad_acc);
+            if let Some(rc) = rigid_coupling.as_mut() {
+                rc.accumulate_contact_forces(&scratch.candidate, pos_curr, dt, &mut scratch.grad_acc);
             }
 
             for i in 0..n {
-                if self.pinned[i] {
-                    grad[i] = Vec3::ZERO;
+                if pinned[i] {
+                    scratch.grad[i] = Vec3::ZERO;
                     continue;
                 }
-                let mut g = (self.mass[i] * inv_dt2) * (candidate[i] - inertial[i]);
-                g.y += self.gravity * self.mass[i];
+                let mut g = (mass[i] * inv_dt2) * (scratch.candidate[i] - scratch.inertial[i]);
+                g.y += *gravity * mass[i];
 
                 // Soft floor penalty
-                if let Some(fy) = self.floor_y {
-                    let gap = candidate[i].y - fy;
+                if let Some(fy) = *floor_y {
+                    let gap = scratch.candidate[i].y - fy;
                     let pen = (0.005 - gap).max(0.0);
                     if pen > 0.0 {
                         g.y -= 3.0 * 5000.0 * pen * pen;
                     }
                 }
 
-                g += grad_acc[i].to_vec3();
-                grad[i] = g;
+                g += scratch.grad_acc[i].to_vec3();
+                scratch.grad[i] = g;
                 max_grad_norm = max_grad_norm.max(g.length());
             }
 
             // 2. Tiny-NeDO v3 3-level V-cycle inference -> candidate delta
-            let (mut deltas, next_log_scale) = self.eval_vcycle(&grad);
+            let next_log_scale = eval_vcycle_into(
+                weights,
+                hierarchy,
+                pinned,
+                last_grad,
+                last_update,
+                *log_scale,
+                &scratch.grad,
+                &mut scratch.vcycle,
+            );
 
             // 3. Planar-DAT VT + EE truncation + floor clamp
-            if !vt_pairs.is_empty() || !ee_pairs.is_empty() {
-                let fracs = self.planar_dat.truncate_displacements(
-                    &candidate,
-                    &mut deltas,
+            if !scratch.vt_pairs.is_empty() || !scratch.ee_pairs.is_empty() {
+                let (cloth_faces, cloth_edges) = cloth
+                    .as_ref()
+                    .map_or((&[][..], &[][..]), |c| (c.faces.as_slice(), c.edges.as_slice()));
+                planar_dat.truncate_displacements_into(
+                    &scratch.candidate,
+                    &mut scratch.vcycle.deltas,
                     cloth_faces,
-                    &vt_pairs,
+                    &scratch.vt_pairs,
                     cloth_edges,
-                    &ee_pairs,
-                    Some(&self.pinned),
+                    &scratch.ee_pairs,
+                    Some(pinned),
+                    &mut scratch.dat_frac,
                 );
-                for f in fracs {
+                for &f in &scratch.dat_frac {
                     min_dat_fraction = min_dat_fraction.min(f);
                 }
             }
 
             for i in 0..n {
-                if self.pinned[i] {
-                    self.last_grad[i] = Vec3::ZERO;
-                    self.last_update[i] = Vec3::ZERO;
+                if pinned[i] {
+                    last_grad[i] = Vec3::ZERO;
+                    last_update[i] = Vec3::ZERO;
                     continue;
                 }
-                let mut next_p = candidate[i] + deltas[i];
-                if let Some(fy) = self.floor_y
+                let mut next_p = scratch.candidate[i] + scratch.vcycle.deltas[i];
+                if let Some(fy) = *floor_y
                     && next_p.y < fy
                 {
                     next_p.y = fy;
                 }
-                let actual_delta = next_p - candidate[i];
-                candidate[i] = next_p;
-                self.last_grad[i] = grad[i];
-                self.last_update[i] = actual_delta;
+                let actual_delta = next_p - scratch.candidate[i];
+                scratch.candidate[i] = next_p;
+                last_grad[i] = scratch.grad[i];
+                last_update[i] = actual_delta;
             }
-            self.log_scale = next_log_scale;
+            *log_scale = next_log_scale;
         }
 
         // 4. Finish substep: commit velocity & position, plastic/tear, rigid integration
-        for (i, &cand_p) in candidate.iter().enumerate() {
-            if self.pinned[i] {
-                self.vel_curr[i] = Vec3::ZERO;
+        for (i, &cand_p) in scratch.candidate.iter().enumerate() {
+            if pinned[i] {
+                vel_curr[i] = Vec3::ZERO;
             } else {
-                self.vel_curr[i] = (cand_p - self.pos_curr[i]) / dt;
-                self.pos_curr[i] = cand_p;
+                vel_curr[i] = (cand_p - pos_curr[i]) / dt;
+                pos_curr[i] = cand_p;
             }
         }
 
-        let tear_plastic = if let Some(cloth) = &mut self.cloth {
-            cloth.apply_plastic_and_tear(&self.pos_curr)
+        let tear_plastic = if let Some(cloth_mut) = cloth.as_mut() {
+            cloth_mut.apply_plastic_and_tear(pos_curr)
         } else {
             TearPlasticReport::default()
         };
 
-        if let Some(rc) = &mut self.rigid_coupling {
-            rc.integrate_bodies(dt, self.gravity);
+        if let Some(rc) = rigid_coupling.as_mut() {
+            rc.integrate_bodies(dt, *gravity);
         }
 
         TinyNedoStepReport {
@@ -2295,370 +2634,392 @@ impl TinyNedoDeformSolver {
     /// and `tiny_nedo_v3_super.wgsl`.
     #[must_use]
     pub fn eval_vcycle(&self, grad: &[Vec3]) -> (Vec<Vec3>, Vec3) {
-        let n = grad.len();
-        let w = &self.weights.data;
-        if n == 0 {
-            return (Vec::new(), self.log_scale);
-        }
+        let mut scratch = VcycleScratch::default();
+        let next_ls = eval_vcycle_into(
+            &self.weights,
+            &self.hierarchy,
+            &self.pinned,
+            &self.last_grad,
+            &self.last_update,
+            self.log_scale,
+            grad,
+            &mut scratch,
+        );
+        (scratch.deltas, next_ls)
+    }
+}
 
-        // Stage 1: reduce peak & RMS
-        let mut g_peak = 0.0_f32;
-        let mut free_count = 0.0_f32;
-        for (i, &g) in grad.iter().enumerate() {
-            if !self.pinned[i] {
-                let ag = g.abs();
-                g_peak = g_peak.max(ag.x).max(ag.y).max(ag.z);
-                free_count += 1.0;
+#[allow(clippy::too_many_arguments)]
+fn eval_vcycle_into(
+    weights: &TinyNedoV3Weights,
+    hierarchy: &VcycleClusterHierarchy,
+    pinned: &[bool],
+    last_grad: &[Vec3],
+    last_update: &[Vec3],
+    log_scale: Vec3,
+    grad: &[Vec3],
+    scratch: &mut VcycleScratch,
+) -> Vec3 {
+    let n = grad.len();
+    let w = &weights.data;
+    if n == 0 {
+        scratch.deltas.clear();
+        return log_scale;
+    }
+
+    // Stage 1: reduce peak & RMS
+    let mut g_peak = 0.0_f32;
+    let mut free_count = 0.0_f32;
+    for (i, &g) in grad.iter().enumerate() {
+        if !pinned[i] {
+            let ag = g.abs();
+            g_peak = g_peak.max(ag.x).max(ag.y).max(ag.z);
+            free_count += 1.0;
+        }
+    }
+    let inv_gp = if g_peak > 0.0 { 1.0 / g_peak } else { 1.0 };
+    let mut sq_sum = 0.0_f32;
+    for (i, &g) in grad.iter().enumerate() {
+        if !pinned[i] {
+            let gs = g * inv_gp;
+            sq_sum += gs.dot(gs);
+        }
+    }
+    let mean_sq = sq_sum / (3.0 * free_count).max(1.0);
+    let rms = (g_peak * mean_sq.max(TINY_F32).sqrt()).max(TINY_F32);
+    let inv_rms = 1.0 / rms;
+    let inv_scale = Vec3::ONE / log_scale.exp().max(Vec3::splat(TINY_F32));
+
+    // Stage 2: nedo_encode
+    scratch.h0_buf.resize(n * NEDO_WIDTH, 0.0);
+    scratch.v_buf.resize(n * NEDO_WIDTH, 0.0);
+    let h0_buf = &mut scratch.h0_buf;
+    let v_buf = &mut scratch.v_buf;
+
+    for (i, &grad_i) in grad.iter().enumerate() {
+        let is_free = !pinned[i];
+        let rg = if is_free { grad_i } else { Vec3::ZERO };
+        let lg = if is_free { last_grad[i] } else { Vec3::ZERO };
+        let lu = if is_free { last_update[i] } else { Vec3::ZERO };
+
+        let f = [
+            soft_clip(rg.x * inv_rms),
+            soft_clip(rg.y * inv_rms),
+            soft_clip(rg.z * inv_rms),
+            soft_clip(lg.x * inv_rms),
+            soft_clip(lg.y * inv_rms),
+            soft_clip(lg.z * inv_rms),
+            soft_clip(lu.x * inv_scale.x),
+            soft_clip(lu.y * inv_scale.y),
+            soft_clip(lu.z * inv_scale.z),
+        ];
+
+        let mut h1 = [0.0_f32; NEDO_WIDTH];
+        for o in 0..NEDO_WIDTH {
+            let mut acc = w[OFF_B1 + o];
+            for k in 0..9 {
+                acc += f[k] * w[OFF_W1 + k * NEDO_WIDTH + o];
             }
+            h1[o] = silu(acc);
         }
-        let inv_gp = if g_peak > 0.0 { 1.0 / g_peak } else { 1.0 };
-        let mut sq_sum = 0.0_f32;
-        for (i, &g) in grad.iter().enumerate() {
-            if !self.pinned[i] {
-                let gs = g * inv_gp;
-                sq_sum += gs.dot(gs);
+
+        let mut h0 = [0.0_f32; NEDO_WIDTH];
+        let mut mean = 0.0_f32;
+        for o in 0..NEDO_WIDTH {
+            let mut acc = w[OFF_B2 + o];
+            for k in 0..NEDO_WIDTH {
+                acc += h1[k] * w[OFF_W2 + k * NEDO_WIDTH + o];
             }
+            h0[o] = acc;
+            mean += acc;
         }
-        let mean_sq = sq_sum / (3.0 * free_count).max(1.0);
-        let rms = (g_peak * mean_sq.max(TINY_F32).sqrt()).max(TINY_F32);
-        let inv_rms = 1.0 / rms;
-        let inv_scale = Vec3::ONE / self.log_scale.exp().max(Vec3::splat(TINY_F32));
+        mean *= 1.0 / (NEDO_WIDTH as f32);
+        let mut var_sum = 0.0_f32;
+        for &val in &h0 {
+            let d = val - mean;
+            var_sum += d * d;
+        }
+        let inv_std = 1.0 / (var_sum * (1.0 / (NEDO_WIDTH as f32)) + weights.norm_eps).sqrt();
 
-        // Stage 2: nedo_encode
-        let mut h0_buf = vec![0.0_f32; n * NEDO_WIDTH];
-        let mut v_buf = vec![0.0_f32; n * NEDO_WIDTH];
+        let base = i * NEDO_WIDTH;
+        for o in 0..NEDO_WIDTH {
+            let val = h0[o];
+            h0_buf[base + o] = val;
+            v_buf[base + o] = (val - mean) * inv_std * w[OFF_GAMMA1 + o] + w[OFF_BETA1 + o];
+        }
+    }
 
-        for (i, &grad_i) in grad.iter().enumerate() {
-            let is_free = !self.pinned[i];
-            let rg = if is_free { grad_i } else { Vec3::ZERO };
-            let lg = if is_free {
-                self.last_grad[i]
-            } else {
-                Vec3::ZERO
-            };
-            let lu = if is_free {
-                self.last_update[i]
-            } else {
-                Vec3::ZERO
-            };
+    // Stage 2b: nedo_restrict -> fixed-point cluster pooling
+    hierarchy.restrict_fine_to_coarse_fixed_into(v_buf, &mut scratch.coarse_acc);
 
-            let f = [
-                soft_clip(rg.x * inv_rms),
-                soft_clip(rg.y * inv_rms),
-                soft_clip(rg.z * inv_rms),
-                soft_clip(lg.x * inv_rms),
-                soft_clip(lg.y * inv_rms),
-                soft_clip(lg.z * inv_rms),
-                soft_clip(lu.x * inv_scale.x),
-                soft_clip(lu.y * inv_scale.y),
-                soft_clip(lu.z * inv_scale.z),
-            ];
-
-            let mut h1 = [0.0_f32; NEDO_WIDTH];
+    // Stage 2c: nedo_coarse1
+    let nc = hierarchy.num_clusters;
+    scratch.coarse_h.resize(nc * NEDO_WIDTH, 0.0);
+    let coarse_acc = &scratch.coarse_acc;
+    let coarse_h = &mut scratch.coarse_h;
+    for c in 0..nc {
+        let start = hierarchy.coarse_row_ptr[c] as usize;
+        let end = hierarchy.coarse_row_ptr[c + 1] as usize;
+        let inv_deg = 1.0 / ((end - start).max(1) as f32);
+        let mut cm = [0.0_f32; NEDO_WIDTH];
+        for &nb in &hierarchy.coarse_neighbors[start..end] {
+            let nb_idx = nb as usize;
+            let nb_scale = hierarchy.cluster_inv_size[nb_idx] / NEDO_POOL_SCALE;
+            let nb_base = nb_idx * NEDO_WIDTH;
             for o in 0..NEDO_WIDTH {
-                let mut acc = w[OFF_B1 + o];
-                for k in 0..9 {
-                    acc += f[k] * w[OFF_W1 + k * NEDO_WIDTH + o];
-                }
-                h1[o] = silu(acc);
-            }
-
-            let mut h0 = [0.0_f32; NEDO_WIDTH];
-            let mut mean = 0.0_f32;
-            for o in 0..NEDO_WIDTH {
-                let mut acc = w[OFF_B2 + o];
-                for k in 0..NEDO_WIDTH {
-                    acc += h1[k] * w[OFF_W2 + k * NEDO_WIDTH + o];
-                }
-                h0[o] = acc;
-                mean += acc;
-            }
-            mean *= 1.0 / (NEDO_WIDTH as f32);
-            let mut var_sum = 0.0_f32;
-            for &val in &h0 {
-                let d = val - mean;
-                var_sum += d * d;
-            }
-            let inv_std =
-                1.0 / (var_sum * (1.0 / (NEDO_WIDTH as f32)) + self.weights.norm_eps).sqrt();
-
-            let base = i * NEDO_WIDTH;
-            for o in 0..NEDO_WIDTH {
-                let val = h0[o];
-                h0_buf[base + o] = val;
-                v_buf[base + o] = (val - mean) * inv_std * w[OFF_GAMMA1 + o] + w[OFF_BETA1 + o];
+                cm[o] += (coarse_acc[nb_base + o] as f32) * nb_scale;
             }
         }
+        for v in &mut cm {
+            *v *= inv_deg;
+        }
+        let out_base = c * NEDO_WIDTH;
+        for o in 0..NEDO_WIDTH {
+            let mut acc = w[OFF_WC1_B + o];
+            for k in 0..NEDO_WIDTH {
+                acc += cm[k] * w[OFF_WC1_W + k * NEDO_WIDTH + o];
+            }
+            coarse_h[out_base + o] = silu(acc);
+        }
+    }
 
-        // Stage 2b: nedo_restrict -> fixed-point cluster pooling
-        let coarse_acc = self.hierarchy.restrict_fine_to_coarse_fixed(&v_buf);
-
-        // Stage 2c: nedo_coarse1
-        let nc = self.hierarchy.num_clusters;
-        let mut coarse_h = vec![0.0_f32; nc * NEDO_WIDTH];
-        for c in 0..nc {
-            let start = self.hierarchy.coarse_row_ptr[c] as usize;
-            let end = self.hierarchy.coarse_row_ptr[c + 1] as usize;
-            let inv_deg = 1.0 / ((end - start).max(1) as f32);
-            let mut cm = [0.0_f32; NEDO_WIDTH];
-            for &nb in &self.hierarchy.coarse_neighbors[start..end] {
+    // Stage 2c+: Tiny-NeDO v3 Level-2 Super-Cluster V-Cycle
+    let ns = hierarchy.num_supers;
+    if ns > 0 {
+        hierarchy.restrict_coarse_to_super_fixed_into(coarse_h, &mut scratch.super_acc);
+        scratch.super_h.resize(ns * NEDO_WIDTH, 0.0);
+        let super_acc = &scratch.super_acc;
+        let super_h = &mut scratch.super_h;
+        for s in 0..ns {
+            let st = hierarchy.super_row_ptr[s] as usize;
+            let en = hierarchy.super_row_ptr[s + 1] as usize;
+            let inv_d = 1.0 / ((en - st).max(1) as f32);
+            let mut sm = [0.0_f32; NEDO_WIDTH];
+            for &nb in &hierarchy.super_neighbors[st..en] {
                 let nb_idx = nb as usize;
-                let nb_scale = self.hierarchy.cluster_inv_size[nb_idx] / NEDO_POOL_SCALE;
+                let sc = hierarchy.super_inv_size[nb_idx] / NEDO_POOL_SCALE;
                 let nb_base = nb_idx * NEDO_WIDTH;
                 for o in 0..NEDO_WIDTH {
-                    cm[o] += (coarse_acc[nb_base + o] as f32) * nb_scale;
+                    sm[o] += (super_acc[nb_base + o] as f32) * sc;
                 }
             }
-            for v in &mut cm {
-                *v *= inv_deg;
+            for v in &mut sm {
+                *v *= inv_d;
             }
-            let out_base = c * NEDO_WIDTH;
+            let ob = s * NEDO_WIDTH;
             for o in 0..NEDO_WIDTH {
-                let mut acc = w[OFF_WC1_B + o];
+                let mut acc = w[OFF_WS1_B + o];
                 for k in 0..NEDO_WIDTH {
-                    acc += cm[k] * w[OFF_WC1_W + k * NEDO_WIDTH + o];
+                    acc += sm[k] * w[OFF_WS1_W + k * NEDO_WIDTH + o];
                 }
-                coarse_h[out_base + o] = silu(acc);
+                super_h[ob + o] = silu(acc);
             }
         }
 
-        // Stage 2c+: Tiny-NeDO v3 Level-2 Super-Cluster V-Cycle
-        let ns = self.hierarchy.num_supers;
-        if ns > 0 {
-            let super_acc = self.hierarchy.restrict_coarse_to_super_fixed(&coarse_h);
-            let mut super_h = vec![0.0_f32; ns * NEDO_WIDTH];
-            for s in 0..ns {
-                let st = self.hierarchy.super_row_ptr[s] as usize;
-                let en = self.hierarchy.super_row_ptr[s + 1] as usize;
-                let inv_d = 1.0 / ((en - st).max(1) as f32);
-                let mut sm = [0.0_f32; NEDO_WIDTH];
-                for &nb in &self.hierarchy.super_neighbors[st..en] {
-                    let nb_idx = nb as usize;
-                    let sc = self.hierarchy.super_inv_size[nb_idx] / NEDO_POOL_SCALE;
-                    let nb_base = nb_idx * NEDO_WIDTH;
-                    for o in 0..NEDO_WIDTH {
-                        sm[o] += (super_acc[nb_base + o] as f32) * sc;
-                    }
-                }
-                for v in &mut sm {
-                    *v *= inv_d;
-                }
-                let ob = s * NEDO_WIDTH;
+        scratch.super_out.resize(ns * NEDO_WIDTH, 0.0);
+        let super_out = &mut scratch.super_out;
+        for s in 0..ns {
+            let st = hierarchy.super_row_ptr[s] as usize;
+            let en = hierarchy.super_row_ptr[s + 1] as usize;
+            let inv_d = 1.0 / ((en - st).max(1) as f32);
+            let mut sm = [0.0_f32; NEDO_WIDTH];
+            for &nb in &hierarchy.super_neighbors[st..en] {
+                let nb_base = (nb as usize) * NEDO_WIDTH;
                 for o in 0..NEDO_WIDTH {
-                    let mut acc = w[OFF_WS1_B + o];
-                    for k in 0..NEDO_WIDTH {
-                        acc += sm[k] * w[OFF_WS1_W + k * NEDO_WIDTH + o];
-                    }
-                    super_h[ob + o] = silu(acc);
+                    sm[o] += super_h[nb_base + o];
                 }
             }
-
-            let mut super_out = vec![0.0_f32; ns * NEDO_WIDTH];
-            for s in 0..ns {
-                let st = self.hierarchy.super_row_ptr[s] as usize;
-                let en = self.hierarchy.super_row_ptr[s + 1] as usize;
-                let inv_d = 1.0 / ((en - st).max(1) as f32);
-                let mut sm = [0.0_f32; NEDO_WIDTH];
-                for &nb in &self.hierarchy.super_neighbors[st..en] {
-                    let nb_base = (nb as usize) * NEDO_WIDTH;
-                    for o in 0..NEDO_WIDTH {
-                        sm[o] += super_h[nb_base + o];
-                    }
-                }
-                for v in &mut sm {
-                    *v *= inv_d;
-                }
-                let ob = s * NEDO_WIDTH;
-                for o in 0..NEDO_WIDTH {
-                    let mut acc = w[OFF_WS2_B + o];
-                    for k in 0..NEDO_WIDTH {
-                        acc += sm[k] * w[OFF_WS2_W + k * NEDO_WIDTH + o];
-                    }
-                    super_out[ob + o] = acc;
-                }
+            for v in &mut sm {
+                *v *= inv_d;
             }
-
-            // super_prolong
-            for c in 0..nc {
-                let cb = c * NEDO_WIDTH;
-                let sb = (self.hierarchy.super_id[c] as usize) * NEDO_WIDTH;
-                for o in 0..NEDO_WIDTH {
-                    coarse_h[cb + o] += super_out[sb + o];
+            let ob = s * NEDO_WIDTH;
+            for o in 0..NEDO_WIDTH {
+                let mut acc = w[OFF_WS2_B + o];
+                for k in 0..NEDO_WIDTH {
+                    acc += sm[k] * w[OFF_WS2_W + k * NEDO_WIDTH + o];
                 }
+                super_out[ob + o] = acc;
             }
         }
 
-        // Stage 2d: nedo_coarse2
-        let mut coarse_out = vec![0.0_f32; nc * NEDO_WIDTH];
+        // super_prolong
         for c in 0..nc {
-            let start = self.hierarchy.coarse_row_ptr[c] as usize;
-            let end = self.hierarchy.coarse_row_ptr[c + 1] as usize;
-            let inv_deg = 1.0 / ((end - start).max(1) as f32);
-            let mut cm = [0.0_f32; NEDO_WIDTH];
-            for &nb in &self.hierarchy.coarse_neighbors[start..end] {
-                let nb_base = (nb as usize) * NEDO_WIDTH;
-                for o in 0..NEDO_WIDTH {
-                    cm[o] += coarse_h[nb_base + o];
-                }
-            }
-            for v in &mut cm {
-                *v *= inv_deg;
-            }
-            let out_base = c * NEDO_WIDTH;
+            let cb = c * NEDO_WIDTH;
+            let sb = (hierarchy.super_id[c] as usize) * NEDO_WIDTH;
             for o in 0..NEDO_WIDTH {
-                let mut acc = w[OFF_WC2_B + o];
-                for k in 0..NEDO_WIDTH {
-                    acc += cm[k] * w[OFF_WC2_W + k * NEDO_WIDTH + o];
-                }
-                coarse_out[out_base + o] = acc;
+                coarse_h[cb + o] += super_out[sb + o];
             }
         }
-
-        // Stage 2e: nedo_prolong
-        for i in 0..n {
-            let v_base = i * NEDO_WIDTH;
-            let c_base = (self.hierarchy.cluster_id[i] as usize) * NEDO_WIDTH;
-            for o in 0..NEDO_WIDTH {
-                h0_buf[v_base + o] += coarse_out[c_base + o];
-            }
-        }
-
-        // Stage 3: nedo_update + deterministic fixed-point global pool
-        let mut dirs = vec![Vec3::ZERO; n];
-        let mut pool_acc = [0_i32; NEDO_WIDTH];
-
-        for (i, dir_out) in dirs.iter_mut().enumerate() {
-            let start = self.hierarchy.csr_row_ptr[i] as usize;
-            let end = self.hierarchy.csr_row_ptr[i + 1] as usize;
-            let inv_deg = 1.0 / ((end - start).max(1) as f32);
-            let mut m = [0.0_f32; NEDO_WIDTH];
-            for &nb in &self.hierarchy.csr_neighbors[start..end] {
-                let nb_base = (nb as usize) * NEDO_WIDTH;
-                for c in 0..NEDO_WIDTH {
-                    m[c] += v_buf[nb_base + c];
-                }
-            }
-            for v in &mut m {
-                *v *= inv_deg;
-            }
-
-            let base = i * NEDO_WIDTH;
-            let mut r = [0.0_f32; NEDO_WIDTH];
-            let mut r_mean = 0.0_f32;
-            for o in 0..NEDO_WIDTH {
-                let mut acc = h0_buf[base + o] + w[OFF_PROJ_B + o];
-                for k in 0..NEDO_WIDTH {
-                    acc += m[k] * w[OFF_PROJ_W + k * NEDO_WIDTH + o];
-                }
-                r[o] = acc;
-                r_mean += acc;
-            }
-            r_mean *= 1.0 / (NEDO_WIDTH as f32);
-            let mut r_var = 0.0_f32;
-            for &val in &r {
-                let d = val - r_mean;
-                r_var += d * d;
-            }
-            let r_inv_std =
-                1.0 / (r_var * (1.0 / (NEDO_WIDTH as f32)) + self.weights.norm_eps).sqrt();
-            let mut r_ln = [0.0_f32; NEDO_WIDTH];
-            for o in 0..NEDO_WIDTH {
-                r_ln[o] = (r[o] - r_mean) * r_inv_std;
-            }
-
-            let mut mid = [0.0_f32; NEDO_HIDDEN];
-            for o in 0..NEDO_HIDDEN {
-                let mut acc = w[OFF_B3 + o];
-                for k in 0..NEDO_WIDTH {
-                    acc += r_ln[k] * w[OFF_W3 + k * NEDO_HIDDEN + o];
-                }
-                mid[o] = gelu(acc);
-            }
-
-            let mut h_out = [0.0_f32; NEDO_WIDTH];
-            let mut h_mean = 0.0_f32;
-            for o in 0..NEDO_WIDTH {
-                let mut acc = r[o] + w[OFF_B4 + o];
-                for k in 0..NEDO_HIDDEN {
-                    acc += mid[k] * w[OFF_W4 + k * NEDO_WIDTH + o];
-                }
-                h_out[o] = acc;
-                h_mean += acc;
-            }
-            h_mean *= 1.0 / (NEDO_WIDTH as f32);
-            let mut h_var = 0.0_f32;
-            for &val in &h_out {
-                let d = val - h_mean;
-                h_var += d * d;
-            }
-            let h_inv_std =
-                1.0 / (h_var * (1.0 / (NEDO_WIDTH as f32)) + self.weights.norm_eps).sqrt();
-            let mut h_ln = [0.0_f32; NEDO_WIDTH];
-            for o in 0..NEDO_WIDTH {
-                h_ln[o] = (h_out[o] - h_mean) * h_inv_std;
-                pool_acc[o] = pool_acc[o].wrapping_add((h_ln[o] * NEDO_POOL_SCALE).round() as i32);
-            }
-
-            let mut dh = [0.0_f32; NEDO_WIDTH];
-            for o in 0..NEDO_WIDTH {
-                let mut acc = w[OFF_D1_B + o];
-                for k in 0..NEDO_WIDTH {
-                    acc += h_ln[k] * w[OFF_D1_W + k * NEDO_WIDTH + o];
-                }
-                dh[o] = silu(acc);
-            }
-            let mut d3 = Vec3::new(w[OFF_D2_B], w[OFF_D2_B + 1], w[OFF_D2_B + 2]);
-            for (k, &dh_k) in dh.iter().enumerate() {
-                let row = OFF_D2_W + k * 4;
-                d3.x += dh_k * w[row];
-                d3.y += dh_k * w[row + 1];
-                d3.z += dh_k * w[row + 2];
-            }
-            *dir_out = Vec3::new(safe_tanh(d3.x), safe_tanh(d3.y), safe_tanh(d3.z));
-        }
-
-        // Stage 4: nedo_finish
-        let inv_n = 1.0 / (NEDO_POOL_SCALE * (n.max(1) as f32));
-        let mut pooled = [0.0_f32; NEDO_WIDTH];
-        for c in 0..NEDO_WIDTH {
-            pooled[c] = (pool_acc[c] as f32) * inv_n;
-        }
-        let mut sh = [0.0_f32; NEDO_WIDTH];
-        for o in 0..NEDO_WIDTH {
-            let mut acc = w[OFF_S1_B + o];
-            for k in 0..NEDO_WIDTH {
-                acc += pooled[k] * w[OFF_S1_W + k * NEDO_WIDTH + o];
-            }
-            sh[o] = silu(acc);
-        }
-        let mut z = Vec3::new(w[OFF_S2_B], w[OFF_S2_B + 1], w[OFF_S2_B + 2]);
-        for (k, &sh_k) in sh.iter().enumerate() {
-            let row = OFF_S2_W + k * 4;
-            z.x += sh_k * w[row];
-            z.y += sh_k * w[row + 1];
-            z.z += sh_k * w[row + 2];
-        }
-        let ctrl = Vec3::new(
-            2.0 * safe_tanh(z.x * 0.5) - 1.0,
-            2.0 * safe_tanh(z.y * 0.5) - 1.0,
-            2.0 * safe_tanh(z.z * 0.5) - 1.0,
-        );
-        let next_ls = (self.log_scale + ctrl).clamp(
-            Vec3::splat(NEDO_MIN_LOG_SCALE),
-            Vec3::splat(NEDO_MAX_LOG_SCALE),
-        );
-        let next_scale = next_ls.exp();
-
-        let mut updates = Vec::with_capacity(n);
-        for (i, d) in dirs.into_iter().enumerate() {
-            if self.pinned[i] {
-                updates.push(Vec3::ZERO);
-            } else {
-                updates.push(next_scale * d);
-            }
-        }
-        (updates, next_ls)
     }
+
+    // Stage 2d: nedo_coarse2
+    scratch.coarse_out.resize(nc * NEDO_WIDTH, 0.0);
+    let coarse_out = &mut scratch.coarse_out;
+    for c in 0..nc {
+        let start = hierarchy.coarse_row_ptr[c] as usize;
+        let end = hierarchy.coarse_row_ptr[c + 1] as usize;
+        let inv_deg = 1.0 / ((end - start).max(1) as f32);
+        let mut cm = [0.0_f32; NEDO_WIDTH];
+        for &nb in &hierarchy.coarse_neighbors[start..end] {
+            let nb_base = (nb as usize) * NEDO_WIDTH;
+            for o in 0..NEDO_WIDTH {
+                cm[o] += coarse_h[nb_base + o];
+            }
+        }
+        for v in &mut cm {
+            *v *= inv_deg;
+        }
+        let out_base = c * NEDO_WIDTH;
+        for o in 0..NEDO_WIDTH {
+            let mut acc = w[OFF_WC2_B + o];
+            for k in 0..NEDO_WIDTH {
+                acc += cm[k] * w[OFF_WC2_W + k * NEDO_WIDTH + o];
+            }
+            coarse_out[out_base + o] = acc;
+        }
+    }
+
+    // Stage 2e: nedo_prolong
+    for i in 0..n {
+        let v_base = i * NEDO_WIDTH;
+        let c_base = (hierarchy.cluster_id[i] as usize) * NEDO_WIDTH;
+        for o in 0..NEDO_WIDTH {
+            h0_buf[v_base + o] += coarse_out[c_base + o];
+        }
+    }
+
+    // Stage 3: nedo_update + deterministic fixed-point global pool
+    scratch.deltas.resize(n, Vec3::ZERO);
+    let mut pool_acc = [0_i32; NEDO_WIDTH];
+
+    for (i, dir_out) in scratch.deltas.iter_mut().enumerate() {
+        let start = hierarchy.csr_row_ptr[i] as usize;
+        let end = hierarchy.csr_row_ptr[i + 1] as usize;
+        let inv_deg = 1.0 / ((end - start).max(1) as f32);
+        let mut m = [0.0_f32; NEDO_WIDTH];
+        for &nb in &hierarchy.csr_neighbors[start..end] {
+            let nb_base = (nb as usize) * NEDO_WIDTH;
+            for c in 0..NEDO_WIDTH {
+                m[c] += v_buf[nb_base + c];
+            }
+        }
+        for v in &mut m {
+            *v *= inv_deg;
+        }
+
+        let base = i * NEDO_WIDTH;
+        let mut r = [0.0_f32; NEDO_WIDTH];
+        let mut r_mean = 0.0_f32;
+        for o in 0..NEDO_WIDTH {
+            let mut acc = h0_buf[base + o] + w[OFF_PROJ_B + o];
+            for k in 0..NEDO_WIDTH {
+                acc += m[k] * w[OFF_PROJ_W + k * NEDO_WIDTH + o];
+            }
+            r[o] = acc;
+            r_mean += acc;
+        }
+        r_mean *= 1.0 / (NEDO_WIDTH as f32);
+        let mut r_var = 0.0_f32;
+        for &val in &r {
+            let d = val - r_mean;
+            r_var += d * d;
+        }
+        let r_inv_std = 1.0 / (r_var * (1.0 / (NEDO_WIDTH as f32)) + weights.norm_eps).sqrt();
+        let mut r_ln = [0.0_f32; NEDO_WIDTH];
+        for o in 0..NEDO_WIDTH {
+            r_ln[o] = (r[o] - r_mean) * r_inv_std;
+        }
+
+        let mut mid = [0.0_f32; NEDO_HIDDEN];
+        for o in 0..NEDO_HIDDEN {
+            let mut acc = w[OFF_B3 + o];
+            for k in 0..NEDO_WIDTH {
+                acc += r_ln[k] * w[OFF_W3 + k * NEDO_HIDDEN + o];
+            }
+            mid[o] = gelu(acc);
+        }
+
+        let mut h_out = [0.0_f32; NEDO_WIDTH];
+        let mut h_mean = 0.0_f32;
+        for o in 0..NEDO_WIDTH {
+            let mut acc = r[o] + w[OFF_B4 + o];
+            for k in 0..NEDO_HIDDEN {
+                acc += mid[k] * w[OFF_W4 + k * NEDO_WIDTH + o];
+            }
+            h_out[o] = acc;
+            h_mean += acc;
+        }
+        h_mean *= 1.0 / (NEDO_WIDTH as f32);
+        let mut h_var = 0.0_f32;
+        for &val in &h_out {
+            let d = val - h_mean;
+            h_var += d * d;
+        }
+        let h_inv_std = 1.0 / (h_var * (1.0 / (NEDO_WIDTH as f32)) + weights.norm_eps).sqrt();
+        let mut h_ln = [0.0_f32; NEDO_WIDTH];
+        for o in 0..NEDO_WIDTH {
+            h_ln[o] = (h_out[o] - h_mean) * h_inv_std;
+            pool_acc[o] = pool_acc[o].wrapping_add((h_ln[o] * NEDO_POOL_SCALE).round() as i32);
+        }
+
+        let mut dh = [0.0_f32; NEDO_WIDTH];
+        for o in 0..NEDO_WIDTH {
+            let mut acc = w[OFF_D1_B + o];
+            for k in 0..NEDO_WIDTH {
+                acc += h_ln[k] * w[OFF_D1_W + k * NEDO_WIDTH + o];
+            }
+            dh[o] = silu(acc);
+        }
+        let mut d3 = Vec3::new(w[OFF_D2_B], w[OFF_D2_B + 1], w[OFF_D2_B + 2]);
+        for (k, &dh_k) in dh.iter().enumerate() {
+            let row = OFF_D2_W + k * 4;
+            d3.x += dh_k * w[row];
+            d3.y += dh_k * w[row + 1];
+            d3.z += dh_k * w[row + 2];
+        }
+        *dir_out = Vec3::new(safe_tanh(d3.x), safe_tanh(d3.y), safe_tanh(d3.z));
+    }
+
+    // Stage 4: nedo_finish
+    let inv_n = 1.0 / (NEDO_POOL_SCALE * (n.max(1) as f32));
+    let mut pooled = [0.0_f32; NEDO_WIDTH];
+    for c in 0..NEDO_WIDTH {
+        pooled[c] = (pool_acc[c] as f32) * inv_n;
+    }
+    let mut sh = [0.0_f32; NEDO_WIDTH];
+    for o in 0..NEDO_WIDTH {
+        let mut acc = w[OFF_S1_B + o];
+        for k in 0..NEDO_WIDTH {
+            acc += pooled[k] * w[OFF_S1_W + k * NEDO_WIDTH + o];
+        }
+        sh[o] = silu(acc);
+    }
+    let mut z = Vec3::new(w[OFF_S2_B], w[OFF_S2_B + 1], w[OFF_S2_B + 2]);
+    for (k, &sh_k) in sh.iter().enumerate() {
+        let row = OFF_S2_W + k * 4;
+        z.x += sh_k * w[row];
+        z.y += sh_k * w[row + 1];
+        z.z += sh_k * w[row + 2];
+    }
+    let ctrl = Vec3::new(
+        2.0 * safe_tanh(z.x * 0.5) - 1.0,
+        2.0 * safe_tanh(z.y * 0.5) - 1.0,
+        2.0 * safe_tanh(z.z * 0.5) - 1.0,
+    );
+    let next_ls = (log_scale + ctrl).clamp(
+        Vec3::splat(NEDO_MIN_LOG_SCALE),
+        Vec3::splat(NEDO_MAX_LOG_SCALE),
+    );
+    let next_scale = next_ls.exp();
+
+    for (i, d) in scratch.deltas.iter_mut().enumerate() {
+        if pinned[i] {
+            *d = Vec3::ZERO;
+        } else {
+            *d = next_scale * *d;
+        }
+    }
+    next_ls
 }
 
 // ============================================================================
@@ -2803,6 +3164,22 @@ impl Default for CapeGridConfig {
     }
 }
 
+/// Reusable scratch buffers for [`XpbdClothMesh::step`] (zero steady-state heap allocations).
+#[derive(Clone, Debug, Default)]
+pub struct XpbdClothScratch {
+    lambda_dist: Vec<f32>,
+    lambda_bend: Vec<f32>,
+    lambda_lra: Vec<f32>,
+    aero_forces: Vec<Vec3>,
+}
+
+impl PartialEq for XpbdClothScratch {
+    #[inline]
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// Extended Position-Based Dynamics (`XPBD`) cloth & cape mesh solver.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct XpbdClothMesh {
@@ -2817,6 +3194,9 @@ pub struct XpbdClothMesh {
     pub compliance_distance: f32,
     pub compliance_bending: f32,
     pub compliance_lra: f32,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub scratch: XpbdClothScratch,
 }
 
 impl XpbdClothMesh {
@@ -2925,6 +3305,7 @@ impl XpbdClothMesh {
             compliance_distance,
             compliance_bending,
             compliance_lra: 0.0,
+            scratch: XpbdClothScratch::default(),
         };
         mesh.rebuild_geodesic_lra_tethers(tether_scale);
         mesh
@@ -3003,29 +3384,48 @@ impl XpbdClothMesh {
 
     /// Step the cloth solver over `dt_seconds` using `substeps` XPBD sub-iterations.
     pub fn step(&mut self, dt_seconds: f32, substeps: u32, gravity: Vec3, wind_velocity: Vec3) {
-        if dt_seconds <= 0.0 || !dt_seconds.is_finite() || self.particles.is_empty() {
+        if !dt_seconds.is_finite() || dt_seconds <= 0.0 || self.particles.is_empty() {
             return;
         }
+        let Self {
+            particles,
+            triangles,
+            distance_constraints,
+            bending_constraints,
+            lra_tethers,
+            colliders,
+            aero,
+            collision_thickness,
+            scratch,
+            ..
+        } = self;
+
         let steps = substeps.max(1);
         let h = dt_seconds / (steps as f32);
         let inv_h = 1.0 / h;
 
-        let mut lambda_dist = vec![0.0_f32; self.distance_constraints.len()];
-        let mut lambda_bend = vec![0.0_f32; self.bending_constraints.len()];
-        let mut lambda_lra = vec![0.0_f32; self.lra_tethers.len()];
-        let mut aero_forces = vec![Vec3::ZERO; self.particles.len()];
+        scratch.lambda_dist.resize(distance_constraints.len(), 0.0);
+        scratch.lambda_bend.resize(bending_constraints.len(), 0.0);
+        scratch.lambda_lra.resize(lra_tethers.len(), 0.0);
+        scratch.aero_forces.resize(particles.len(), Vec3::ZERO);
 
         for _ in 0..steps {
             // 1. Accumulate triangle aerodynamic lift/drag forces.
-            aero_forces.fill(Vec3::ZERO);
-            self.accumulate_aero_forces(wind_velocity, &mut aero_forces);
+            scratch.aero_forces.fill(Vec3::ZERO);
+            Self::accumulate_aero_forces(
+                aero,
+                triangles,
+                particles,
+                wind_velocity,
+                &mut scratch.aero_forces,
+            );
 
             // 2. Predict positions via symplectic Euler.
-            let damping_factor = (1.0 - self.aero.damping * h).clamp(0.0, 1.0);
-            for (i, p) in self.particles.iter_mut().enumerate() {
+            let damping_factor = (1.0 - aero.damping * h).clamp(0.0, 1.0);
+            for (i, p) in particles.iter_mut().enumerate() {
                 p.prev_position = p.position;
                 if p.inv_mass > 0.0 {
-                    let accel = gravity + aero_forces[i] * p.inv_mass;
+                    let accel = gravity + scratch.aero_forces[i] * p.inv_mass;
                     p.velocity = (p.velocity + accel * h) * damping_factor;
                     p.predicted_position = p.position + p.velocity * h;
                 } else {
@@ -3034,18 +3434,28 @@ impl XpbdClothMesh {
             }
 
             // 3. Reset XPBD Lagrange multipliers for this substep.
-            lambda_dist.fill(0.0);
-            lambda_bend.fill(0.0);
-            lambda_lra.fill(0.0);
+            scratch.lambda_dist.fill(0.0);
+            scratch.lambda_bend.fill(0.0);
+            scratch.lambda_lra.fill(0.0);
 
             // 4. Solve Distance -> Bending -> LRA Tether -> Analytic Body Colliders.
-            self.solve_distance_constraints(h, &mut lambda_dist);
-            self.solve_bending_constraints(h, &mut lambda_bend);
-            self.solve_lra_tethers(h, &mut lambda_lra);
-            self.resolve_body_colliders();
+            Self::solve_distance_constraints(
+                distance_constraints,
+                particles,
+                h,
+                &mut scratch.lambda_dist,
+            );
+            Self::solve_bending_constraints(
+                bending_constraints,
+                particles,
+                h,
+                &mut scratch.lambda_bend,
+            );
+            Self::solve_lra_tethers(lra_tethers, particles, h, &mut scratch.lambda_lra);
+            Self::resolve_body_colliders(*collision_thickness, colliders, particles);
 
             // 5. Derive velocities from XPBD position updates.
-            for p in &mut self.particles {
+            for p in particles.iter_mut() {
                 if p.inv_mass > 0.0 {
                     p.velocity = (p.predicted_position - p.prev_position) * inv_h;
                     p.position = p.predicted_position;
@@ -3054,19 +3464,25 @@ impl XpbdClothMesh {
         }
     }
 
-    fn accumulate_aero_forces(&self, wind_velocity: Vec3, out_forces: &mut [Vec3]) {
-        let quarter_rho = 0.25 * self.aero.air_density.max(0.0);
+    fn accumulate_aero_forces(
+        aero: &ClothAeroConfig,
+        triangles: &[[usize; 3]],
+        particles: &[XpbdClothParticle],
+        wind_velocity: Vec3,
+        out_forces: &mut [Vec3],
+    ) {
+        let quarter_rho = 0.25 * aero.air_density.max(0.0);
         if quarter_rho <= 0.0 {
             return;
         }
-        let cd = self.aero.drag_coeff.max(0.0);
-        let cl = self.aero.lift_coeff.max(0.0);
-        let tr = self.aero.turbulence_ratio.clamp(0.0, 1.0);
+        let cd = aero.drag_coeff.max(0.0);
+        let cl = aero.lift_coeff.max(0.0);
+        let tr = aero.turbulence_ratio.clamp(0.0, 1.0);
 
-        for &[i0, i1, i2] in &self.triangles {
-            let p0 = self.particles[i0].position;
-            let p1 = self.particles[i1].position;
-            let p2 = self.particles[i2].position;
+        for &[i0, i1, i2] in triangles {
+            let p0 = particles[i0].position;
+            let p1 = particles[i1].position;
+            let p2 = particles[i2].position;
             let n_raw = (p2 - p0).cross(p1 - p0);
             let double_area = n_raw.length();
             if double_area <= 1e-7 {
@@ -3074,10 +3490,8 @@ impl XpbdClothMesh {
             }
             let n = n_raw / double_area;
 
-            let v_surf = (self.particles[i0].velocity
-                + self.particles[i1].velocity
-                + self.particles[i2].velocity)
-                / 3.0;
+            let v_surf =
+                (particles[i0].velocity + particles[i1].velocity + particles[i2].velocity) / 3.0;
             let v_rel = wind_velocity - v_surf;
             let v_sq = v_rel.length_squared();
             if v_sq <= 1e-9 {
@@ -3097,17 +3511,21 @@ impl XpbdClothMesh {
         }
     }
 
-    fn solve_distance_constraints(&mut self, h: f32, lambdas: &mut [f32]) {
+    fn solve_distance_constraints(
+        distance_constraints: &[XpbdDistanceConstraint],
+        particles: &mut [XpbdClothParticle],
+        h: f32,
+        lambdas: &mut [f32],
+    ) {
         let inv_h_sq = 1.0 / (h * h);
-        for (idx, c) in self.distance_constraints.iter().enumerate() {
-            let wa = self.particles[c.a].inv_mass;
-            let wb = self.particles[c.b].inv_mass;
+        for (idx, c) in distance_constraints.iter().enumerate() {
+            let wa = particles[c.a].inv_mass;
+            let wb = particles[c.b].inv_mass;
             let w_sum = wa + wb;
             if w_sum <= 0.0 {
                 continue;
             }
-            let delta =
-                self.particles[c.a].predicted_position - self.particles[c.b].predicted_position;
+            let delta = particles[c.a].predicted_position - particles[c.b].predicted_position;
             let len = delta.length();
             if len <= 1e-7 {
                 continue;
@@ -3119,26 +3537,31 @@ impl XpbdClothMesh {
             lambdas[idx] += d_lambda;
 
             if wa > 0.0 {
-                self.particles[c.a].predicted_position += n * (wa * d_lambda);
+                particles[c.a].predicted_position += n * (wa * d_lambda);
             }
             if wb > 0.0 {
-                self.particles[c.b].predicted_position -= n * (wb * d_lambda);
+                particles[c.b].predicted_position -= n * (wb * d_lambda);
             }
         }
     }
 
-    fn solve_bending_constraints(&mut self, h: f32, lambdas: &mut [f32]) {
+    fn solve_bending_constraints(
+        bending_constraints: &[XpbdBendingConstraint],
+        particles: &mut [XpbdClothParticle],
+        h: f32,
+        lambdas: &mut [f32],
+    ) {
         let inv_h_sq = 1.0 / (h * h);
-        for (idx, c) in self.bending_constraints.iter().enumerate() {
-            let p0 = self.particles[c.p0].predicted_position;
-            let p1 = self.particles[c.p1].predicted_position;
-            let p2 = self.particles[c.p2].predicted_position;
-            let p3 = self.particles[c.p3].predicted_position;
+        for (idx, c) in bending_constraints.iter().enumerate() {
+            let p0 = particles[c.p0].predicted_position;
+            let p1 = particles[c.p1].predicted_position;
+            let p2 = particles[c.p2].predicted_position;
+            let p3 = particles[c.p3].predicted_position;
 
-            let w0 = self.particles[c.p0].inv_mass;
-            let w1 = self.particles[c.p1].inv_mass;
-            let w2 = self.particles[c.p2].inv_mass;
-            let w3 = self.particles[c.p3].inv_mass;
+            let w0 = particles[c.p0].inv_mass;
+            let w1 = particles[c.p1].inv_mass;
+            let w2 = particles[c.p2].inv_mass;
+            let w3 = particles[c.p3].inv_mass;
             if w0 + w1 + w2 + w3 <= 0.0 {
                 continue;
             }
@@ -3187,29 +3610,34 @@ impl XpbdClothMesh {
             lambdas[idx] += d_lambda;
 
             if w0 > 0.0 {
-                self.particles[c.p0].predicted_position += g0 * (w0 * d_lambda);
+                particles[c.p0].predicted_position += g0 * (w0 * d_lambda);
             }
             if w1 > 0.0 {
-                self.particles[c.p1].predicted_position += g1 * (w1 * d_lambda);
+                particles[c.p1].predicted_position += g1 * (w1 * d_lambda);
             }
             if w2 > 0.0 {
-                self.particles[c.p2].predicted_position += g2 * (w2 * d_lambda);
+                particles[c.p2].predicted_position += g2 * (w2 * d_lambda);
             }
             if w3 > 0.0 {
-                self.particles[c.p3].predicted_position += g3 * (w3 * d_lambda);
+                particles[c.p3].predicted_position += g3 * (w3 * d_lambda);
             }
         }
     }
 
-    fn solve_lra_tethers(&mut self, h: f32, lambdas: &mut [f32]) {
+    fn solve_lra_tethers(
+        lra_tethers: &[LraTetherConstraint],
+        particles: &mut [XpbdClothParticle],
+        h: f32,
+        lambdas: &mut [f32],
+    ) {
         let inv_h_sq = 1.0 / (h * h);
-        for (idx, t) in self.lra_tethers.iter().enumerate() {
-            let w_dyn = self.particles[t.dynamic_index].inv_mass;
+        for (idx, t) in lra_tethers.iter().enumerate() {
+            let w_dyn = particles[t.dynamic_index].inv_mass;
             if w_dyn <= 0.0 {
                 continue;
             }
-            let p_pin = self.particles[t.pinned_index].predicted_position;
-            let p_dyn = self.particles[t.dynamic_index].predicted_position;
+            let p_pin = particles[t.pinned_index].predicted_position;
+            let p_dyn = particles[t.dynamic_index].predicted_position;
             let delta = p_dyn - p_pin;
             let dist = delta.length();
             if dist <= t.max_distance || dist <= 1e-7 {
@@ -3220,17 +3648,21 @@ impl XpbdClothMesh {
             let alpha = t.compliance.max(0.0) * inv_h_sq;
             let d_lambda = (-err - alpha * lambdas[idx]) / (w_dyn + alpha);
             lambdas[idx] += d_lambda;
-            self.particles[t.dynamic_index].predicted_position += n * (w_dyn * d_lambda);
+            particles[t.dynamic_index].predicted_position += n * (w_dyn * d_lambda);
         }
     }
 
-    fn resolve_body_colliders(&mut self) {
-        let thickness = self.collision_thickness.max(0.0);
-        for p in &mut self.particles {
+    fn resolve_body_colliders(
+        collision_thickness: f32,
+        colliders: &[ClothBodyCollider],
+        particles: &mut [XpbdClothParticle],
+    ) {
+        let thickness = collision_thickness.max(0.0);
+        for p in particles.iter_mut() {
             if p.inv_mass <= 0.0 {
                 continue;
             }
-            for col in &self.colliders {
+            for col in colliders {
                 let (closest, radius, friction) = match *col {
                     ClothBodyCollider::Sphere {
                         center,
@@ -3287,14 +3719,11 @@ fn compute_dihedral_angle(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3) -> f32 {
 }
 
 #[inline]
-fn wrap_angle_pi_local(mut angle: f32) -> f32 {
-    while angle > std::f32::consts::PI {
-        angle -= std::f32::consts::TAU;
+fn wrap_angle_pi_local(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while angle < -std::f32::consts::PI {
-        angle += std::f32::consts::TAU;
-    }
-    angle
+    (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
 // ============================================================================
@@ -3642,10 +4071,14 @@ fn gradients_from_matrix(df: &Mat3, dm_inv_t: &Mat3) -> [Vec3; 4] {
     [g0, g1, g2, g3]
 }
 
-/// Extract the proper rotation $R \in SO(3)$ ($\det(R) = +1$) closest to $F$ via signed
-/// 3x3 Jacobi SVD of $F^T F$, handling inverted ($\det(F) < 0$) and rank-deficient matrices.
+/// Compute the four right-handed proper rotations $R \in SO(3)$ ($\det(R) = +1$) formed from
+/// the signed 3x3 Jacobi SVD of $F^T F$.
+///
+/// The first entry matches standard closest-rotation polar projection; the remaining three
+/// flip pairs of singular axes so callers can avoid picking a rotated mirror that traps a
+/// constrained/pinned element on an inverted face.
 #[must_use]
-fn proper_rotation_so3(f: &Mat3) -> Mat3 {
+fn proper_rotation_so3_candidates(f: &Mat3) -> [Mat3; 4] {
     let ata = f.transpose() * *f;
     let mut d = [
         [ata.x_axis.x, ata.y_axis.x, ata.z_axis.x],
@@ -3713,16 +4146,13 @@ fn proper_rotation_so3(f: &Mat3) -> Mat3 {
     let v_mat = Mat3::from_cols(cols[0], cols[1], cols[2]);
     let s0 = vals[0].sqrt();
     let s1 = vals[1].sqrt();
-    let s2 = vals[2].sqrt();
+
+    if s0 <= 1e-6 {
+        return [Mat3::IDENTITY; 4];
+    }
 
     let fv0 = *f * cols[0];
     let fv1 = *f * cols[1];
-    let fv2 = *f * cols[2];
-
-    if s0 <= 1e-6 {
-        return Mat3::IDENTITY;
-    }
-
     let u0 = (fv0 / s0).normalize_or_zero();
     let u1 = if s1 > 1e-6 {
         let proj = fv1 / s1;
@@ -3735,17 +4165,19 @@ fn proper_rotation_so3(f: &Mat3) -> Mat3 {
     } else {
         any_perpendicular_unit(u0)
     };
-    let mut u2 = u0.cross(u1).normalize_or_zero();
-    if s2 > 1e-6 && f.determinant() >= 0.0 {
-        let candidate = fv2 / s2;
-        if candidate.dot(u2) < 0.0 {
-            u2 = -u2;
-        }
-    }
+    let u2 = u0.cross(u1).normalize_or_zero();
+    let vt = v_mat.transpose();
 
-    let u_mat = Mat3::from_cols(u0, u1, u2);
-    let r = u_mat * v_mat.transpose();
-    if r.is_finite() { r } else { Mat3::IDENTITY }
+    const SIGNS: [[f32; 3]; 4] = [
+        [1.0, 1.0, 1.0],
+        [-1.0, -1.0, 1.0],
+        [-1.0, 1.0, -1.0],
+        [1.0, -1.0, -1.0],
+    ];
+    SIGNS.map(|[a, b, c]| {
+        let r = Mat3::from_cols(u0 * a, u1 * b, u2 * c) * vt;
+        if r.is_finite() { r } else { Mat3::IDENTITY }
+    })
 }
 
 #[inline]
@@ -3779,30 +4211,58 @@ fn solve_tet_element_xpbd(
     let dt2_vol = (sub_dt * sub_dt * elem.rest_volume).max(1e-12);
 
     // When J <= inversion threshold, recover proper SO(3) orientation via SVD polar projection
-    // before engaging coupled Neo-Hookean hydrostatic/deviatoric XPBD.
+    // before engaging coupled Neo-Hookean hydrostatic/deviatoric XPBD. Evaluate all four
+    // right-handed SO(3) SVD sign-pair rotations and pick the one whose mass-weighted XPBD step
+    // yields the largest first-order signed-volume increase dJ. Because the four rotations sum
+    // to 0 and <cof(F), F>_W = det(F) * sum_k w_k |c_k|^2 < 0 when det(F) < 0, at least one
+    // candidate is guaranteed to ascend signed volume even when a pinned base causes standard
+    // closest-rotation SVD to select a rotated mirror trap (e.g. R = diag(1, -1, -1)).
     if j <= 1e-3 {
         elem.lambda_dev = 0.0;
         elem.lambda_vol = 0.0;
 
-        let r = proper_rotation_so3(&f);
-        let diff = f - r;
-        let c_polar = frobenius_norm_sq(&diff).sqrt();
-        if c_polar > 1e-6 {
+        let alpha_p = 1.0 / (elem.mu * dt2_vol);
+        let g_vol = gradients_from_matrix(&matrix_cofactor(&f), &dm_inv_t);
+        let candidates = proper_rotation_so3_candidates(&f);
+
+        let mut best: Option<(f32, f32, f32, [Vec3; 4])> = None;
+        for (i, r) in candidates.iter().enumerate() {
+            let diff = f - *r;
+            let c_polar = frobenius_norm_sq(&diff).sqrt();
+            if c_polar <= 1e-6 || !c_polar.is_finite() {
+                continue;
+            }
             let df = diff / c_polar;
             let grads = gradients_from_matrix(&df, &dm_inv_t);
-            let alpha_p = 1.0 / (elem.mu * dt2_vol);
             let mut denom = alpha_p;
+            let mut dj_dir = 0.0_f32;
             for k in 0..4 {
-                denom += w[k] * grads[k].length_squared();
+                let wk = w[k];
+                if wk > 0.0 {
+                    denom += wk * grads[k].length_squared();
+                    dj_dir -= wk * g_vol[k].dot(grads[k]);
+                }
             }
-            if denom > 1e-12 {
-                let d_lambda = -c_polar / denom;
-                for k in 0..4 {
-                    if w[k] > 0.0 {
-                        let delta = grads[k] * (w[k] * d_lambda);
-                        if delta.is_finite() {
-                            particles[idx[k]].position += delta;
-                        }
+            if denom <= 1e-12 || !denom.is_finite() {
+                continue;
+            }
+            let dj_step = (c_polar / denom) * dj_dir;
+            let replace = match best {
+                None => true,
+                Some((best_dj, _, _, _)) => i > 0 && dj_step > best_dj + 1e-7,
+            };
+            if replace {
+                best = Some((dj_step, c_polar, denom, grads));
+            }
+        }
+
+        if let Some((_, c_polar, denom, grads)) = best {
+            let d_lambda = -c_polar / denom;
+            for k in 0..4 {
+                if w[k] > 0.0 {
+                    let delta = grads[k] * (w[k] * d_lambda);
+                    if delta.is_finite() {
+                        particles[idx[k]].position += delta;
                     }
                 }
             }
@@ -4495,6 +4955,44 @@ mod tests {
     }
 
     #[test]
+    fn chaos_flesh_mirror_inverted_pinned_base_recovers_positive_volume() {
+        // Reproduces proptest failure: inversion_y >= 1.0 makes Y the largest singular value,
+        // so global SO(3) polar projection selects R = diag(1, -1, -1) and traps the free apex.
+        let rest = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.25, 1.0, 0.25),
+        ];
+        for (inversion_y, youngs, nu) in [
+            (1.0006889_f32, 8_000.0_f32, 0.35_f32),
+            (1.0, 8_000.0, 0.35),
+            (1.8, 8_000.0, 0.35),
+            (1.0006889, 8_000.0, 0.0),
+        ] {
+            let mut tet = ChaosFleshTetMesh::new(&rest, &[[0, 1, 2, 3]], 1000.0, youngs, nu);
+            tet.gravity = Vec3::ZERO;
+            tet.damping = 6.0;
+            tet.pin_particle(0);
+            tet.pin_particle(1);
+            tet.pin_particle(2);
+            tet.particles[3].position.y = -inversion_y;
+            tet.particles[3].prev_position = tet.particles[3].position;
+            assert_eq!(tet.inverted_element_count(), 1);
+
+            for _ in 0..90 {
+                tet.step(1.0 / 60.0);
+            }
+            let min_det = tet.min_det_f();
+            let vol = tet.total_current_volume();
+            assert!(
+                min_det.is_finite() && min_det > 0.0 && vol.is_finite() && vol > 0.0,
+                "failed for inversion_y={inversion_y} youngs={youngs} nu={nu}: min_det={min_det}, vol={vol}"
+            );
+        }
+    }
+
+    #[test]
     fn chaos_flesh_point_collapsed_and_triple_inverted_tet_recovers() {
         // Test completely collapsed (det(F)=0) and central inversion (F=-I).
         let mut mesh_zero = unit_tetrahedron_mesh(300_000.0, 0.35);
@@ -4558,5 +5056,519 @@ mod tests {
         assert!(cube.min_det_f() > 0.65);
         assert!((cube.total_current_volume() - 1.0).abs() < 0.15);
         assert!(cube.particles.iter().all(|p| p.position.y >= -1e-4));
+    }
+
+    #[test]
+    fn wrap_angle_pi_local_is_o1_and_finite_guarded() {
+        let pi = std::f32::consts::PI;
+        assert_eq!(wrap_angle_pi_local(0.0), 0.0);
+        for x in [pi, -pi, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle_pi_local(x);
+            assert!(w.is_finite() && (-pi..=pi).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle_pi_local(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi_local(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi_local(f32::NAN), 0.0);
+    }
+
+    fn find_broadphase_pairs_bruteforce_oracle(
+        positions: &[Vec3],
+        faces: &[[u32; 3]],
+        face_torn: &[bool],
+        edges: &[[u32; 2]],
+        query_radius: f32,
+    ) -> BroadphasePairLists {
+        let mut vt_pairs = Vec::new();
+        let mut ee_pairs = Vec::new();
+        let r2 = query_radius * query_radius;
+
+        for (v_idx, &p) in positions.iter().enumerate() {
+            let v = v_idx as u32;
+            for (f_idx, &[a, b, c]) in faces.iter().enumerate() {
+                if face_torn.get(f_idx).copied().unwrap_or(false) {
+                    continue;
+                }
+                if v == a || v == b || v == c {
+                    continue;
+                }
+                let pa = positions[a as usize];
+                let pb = positions[b as usize];
+                let pc = positions[c as usize];
+                let lo = pa.min(pb).min(pc) - Vec3::splat(query_radius);
+                let hi = pa.max(pb).max(pc) + Vec3::splat(query_radius);
+                if p.cmplt(lo).any() || p.cmpgt(hi).any() {
+                    continue;
+                }
+                let q = closest_point_on_triangle(p, pa, pb, pc);
+                if p.distance_squared(q) <= r2 {
+                    vt_pairs.push((v, f_idx as u32));
+                }
+            }
+        }
+
+        for i in 0..edges.len() {
+            let ea = edges[i];
+            let p0 = positions[ea[0] as usize];
+            let q0 = positions[ea[1] as usize];
+            let lo0 = p0.min(q0) - Vec3::splat(query_radius);
+            let hi0 = p0.max(q0) + Vec3::splat(query_radius);
+            for (j_offset, &eb) in edges.iter().skip(i + 1).enumerate() {
+                let j = i + 1 + j_offset;
+                if ea[0] == eb[0] || ea[0] == eb[1] || ea[1] == eb[0] || ea[1] == eb[1] {
+                    continue;
+                }
+                let p1 = positions[eb[0] as usize];
+                let q1 = positions[eb[1] as usize];
+                let lo1 = p1.min(q1);
+                let hi1 = p1.max(q1);
+                if hi0.cmplt(lo1).any() || hi1.cmplt(lo0).any() {
+                    continue;
+                }
+                let (s, t) = seg_seg_st(p0, q0, p1, q1);
+                if p0.lerp(q0, s).distance_squared(p1.lerp(q1, t)) <= r2 {
+                    ee_pairs.push((i as u32, j as u32));
+                }
+            }
+        }
+
+        (vt_pairs, ee_pairs)
+    }
+
+    type FoldedClothMesh = (Vec<Vec3>, Vec<[u32; 3]>, Vec<bool>, Vec<[u32; 2]>);
+
+    fn build_folded_cloth_mesh(nx: usize, ny: usize) -> FoldedClothMesh {
+        let mut positions = Vec::with_capacity(nx * ny);
+        let spacing = 0.05_f32;
+        for j in 0..ny {
+            for i in 0..nx {
+                let u = i as f32 * spacing;
+                let v = j as f32 * spacing;
+                // Fold the cloth back onto itself along Y so there are real non-adjacent VT & EE overlaps.
+                let fold_z = if j > ny / 2 {
+                    (ny - 1 - j) as f32 * spacing
+                } else {
+                    v
+                };
+                let y = if j > ny / 2 {
+                    0.025 + 0.015 * (u * 5.0).sin()
+                } else {
+                    0.015 * (u * 5.0).cos()
+                };
+                positions.push(Vec3::new(u, y, fold_z));
+            }
+        }
+        let mut faces = Vec::with_capacity((nx - 1) * (ny - 1) * 2);
+        let mut edge_set = std::collections::BTreeSet::new();
+        for j in 0..(ny - 1) {
+            for i in 0..(nx - 1) {
+                let a = (j * nx + i) as u32;
+                let b = (j * nx + i + 1) as u32;
+                let c = ((j + 1) * nx + i) as u32;
+                let d = ((j + 1) * nx + i + 1) as u32;
+                faces.push([a, b, d]);
+                faces.push([a, d, c]);
+                for (u, v) in [(a, b), (b, d), (a, d), (d, c), (c, a)] {
+                    edge_set.insert((u.min(v), u.max(v)));
+                }
+            }
+        }
+        let mut face_torn = vec![false; faces.len()];
+        for idx in (0..faces.len()).step_by(17) {
+            face_torn[idx] = true;
+        }
+        let edges: Vec<[u32; 2]> = edge_set.into_iter().map(|(u, v)| [u, v]).collect();
+        (positions, faces, face_torn, edges)
+    }
+
+    #[test]
+    fn planar_dat_sap_broadphase_matches_bruteforce_exact_parity() {
+        let (positions, faces, face_torn, edges) = build_folded_cloth_mesh(12, 12);
+        let query_radius = 0.06_f32;
+
+        let (sap_vt, sap_ee) =
+            PlanarDatSolver::find_broadphase_pairs(&positions, &faces, &face_torn, &edges, query_radius);
+        let (bf_vt, bf_ee) =
+            find_broadphase_pairs_bruteforce_oracle(&positions, &faces, &face_torn, &edges, query_radius);
+
+        assert!(!bf_vt.is_empty() && !bf_ee.is_empty(), "expected non-empty folded cloth pairs");
+
+        let sap_vt_set: std::collections::BTreeSet<_> = sap_vt.iter().copied().collect();
+        let bf_vt_set: std::collections::BTreeSet<_> = bf_vt.iter().copied().collect();
+        let sap_ee_set: std::collections::BTreeSet<_> = sap_ee.iter().copied().collect();
+        let bf_ee_set: std::collections::BTreeSet<_> = bf_ee.iter().copied().collect();
+
+        assert_eq!(sap_vt_set, bf_vt_set, "VT pair set mismatch vs brute-force");
+        assert_eq!(sap_ee_set, bf_ee_set, "EE pair set mismatch vs brute-force");
+        assert_eq!(sap_vt, bf_vt, "VT sorted output order mismatch vs brute-force");
+        assert_eq!(sap_ee, bf_ee, "EE sorted output order mismatch vs brute-force");
+
+        // NaN / Inf vertex & bad radius must never panic.
+        let mut bad_pos = positions;
+        bad_pos[3] = Vec3::NAN;
+        bad_pos[7] = Vec3::INFINITY;
+        let _ = PlanarDatSolver::find_broadphase_pairs(&bad_pos, &faces, &face_torn, &edges, query_radius);
+        let (empty_vt, empty_ee) =
+            PlanarDatSolver::find_broadphase_pairs(&bad_pos, &faces, &face_torn, &edges, f32::NAN);
+        assert!(empty_vt.is_empty() && empty_ee.is_empty());
+    }
+
+    #[test]
+    #[ignore = "release timing benchmark; run with --release -- --ignored --nocapture"]
+    fn bench_planar_dat_2k_cloth_sap_vs_bruteforce() {
+        let (positions, faces, face_torn, edges) = build_folded_cloth_mesh(45, 45);
+        assert_eq!(positions.len(), 2025);
+        let query_radius = 0.045_f32;
+
+        // Verify parity on full 2k cloth first
+        let (sap_vt, sap_ee) =
+            PlanarDatSolver::find_broadphase_pairs(&positions, &faces, &face_torn, &edges, query_radius);
+        let (bf_vt, bf_ee) =
+            find_broadphase_pairs_bruteforce_oracle(&positions, &faces, &face_torn, &edges, query_radius);
+        assert_eq!(sap_vt, bf_vt);
+        assert_eq!(sap_ee, bf_ee);
+
+        let mut bf_us = Vec::new();
+        for _ in 0..7 {
+            let t0 = std::time::Instant::now();
+            let res = find_broadphase_pairs_bruteforce_oracle(
+                std::hint::black_box(&positions),
+                std::hint::black_box(&faces),
+                std::hint::black_box(&face_torn),
+                std::hint::black_box(&edges),
+                std::hint::black_box(query_radius),
+            );
+            std::hint::black_box(res);
+            bf_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        bf_us.sort_by(f64::total_cmp);
+
+        let mut sap_us = Vec::new();
+        for _ in 0..21 {
+            let t0 = std::time::Instant::now();
+            let res = PlanarDatSolver::find_broadphase_pairs(
+                std::hint::black_box(&positions),
+                std::hint::black_box(&faces),
+                std::hint::black_box(&face_torn),
+                std::hint::black_box(&edges),
+                std::hint::black_box(query_radius),
+            );
+            std::hint::black_box(res);
+            sap_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        sap_us.sort_by(f64::total_cmp);
+
+        let bf_p50 = bf_us[bf_us.len() / 2];
+        let bf_p99 = bf_us[(bf_us.len() - 1) * 99 / 100];
+        let sap_p50 = sap_us[sap_us.len() / 2];
+        let sap_p99 = sap_us[(sap_us.len() - 1) * 99 / 100];
+        eprintln!(
+            "BENCH_NEDO_2K_CLOTH: verts={} faces={} edges={} vt={} ee={} BEFORE_us(min={:.1}, p50={:.1}, p99={:.1}) AFTER_us(min={:.1}, p50={:.1}, p99={:.1}) speedup={:.1}x",
+            positions.len(),
+            faces.len(),
+            edges.len(),
+            sap_vt.len(),
+            sap_ee.len(),
+            bf_us[0],
+            bf_p50,
+            bf_p99,
+            sap_us[0],
+            sap_p50,
+            sap_p99,
+            bf_p50 / sap_p50,
+        );
+    }
+
+    #[test]
+    fn broadphase_ee_preserves_canonical_edge_order_for_nearly_parallel_edges() {
+        let positions = vec![
+            Vec3::new(0.9, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(-0.1, 0.0601, 0.0),
+            Vec3::new(1.1, 0.0599, 0.0),
+        ];
+        let query_radius = 0.06;
+
+        // Order A: edge 0 has larger lo.x (0.0) than edge 1 (-0.1), so X-SAP visits edge 1 first.
+        let edges_a = vec![[0u32, 1], [2, 3]];
+        let (_, ee_a) = PlanarDatSolver::find_broadphase_pairs(&positions, &[], &[], &edges_a, query_radius);
+        let (_, bf_a) = find_broadphase_pairs_bruteforce_oracle(&positions, &[], &[], &edges_a, query_radius);
+        assert_eq!(ee_a, bf_a);
+        assert_eq!(ee_a, vec![(0, 1)]);
+
+        // Order B: swapped edge indices (edge 0 now has smaller lo.x) also matches the oracle exactly.
+        let edges_b = vec![[2u32, 3], [0, 1]];
+        let (_, ee_b) = PlanarDatSolver::find_broadphase_pairs(&positions, &[], &[], &edges_b, query_radius);
+        let (_, bf_b) = find_broadphase_pairs_bruteforce_oracle(&positions, &[], &[], &edges_b, query_radius);
+        assert_eq!(ee_b, bf_b);
+        assert!(ee_b.is_empty());
+    }
+
+    #[test]
+    fn tiny_nedo_step_ignores_non_finite_and_non_positive_dt() {
+        let (verts, faces) = make_grid_cloth(4, 4, 0.25, 1.0);
+        let membrane = AnisotropicClothMembrane::from_rest_mesh(&verts, faces, 150.0, 150.0);
+        let edges = membrane.edges.clone();
+        let mut solver = TinyNedoDeformSolver::new(verts, &edges, TinyNedoV3Weights::trained_v3());
+        solver.cloth = Some(membrane);
+        solver.pin_vertex(0);
+        solver.pin_vertex(3);
+
+        // Advance once so velocities and last_grad/last_update are non-zero.
+        let _ = solver.step(1.0 / 60.0, 3);
+        let pos_before = solver.pos_curr.clone();
+        let vel_before = solver.vel_curr.clone();
+        let ls_before = solver.log_scale;
+
+        for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.016] {
+            let rep = solver.step(bad_dt, 4);
+            assert_eq!(
+                rep,
+                TinyNedoStepReport::default(),
+                "expected default report on bad dt={bad_dt}"
+            );
+            assert_eq!(solver.pos_curr, pos_before, "pos mutated on bad dt={bad_dt}");
+            assert_eq!(solver.vel_curr, vel_before, "vel mutated on bad dt={bad_dt}");
+            assert_eq!(
+                solver.log_scale, ls_before,
+                "log_scale mutated on bad dt={bad_dt}"
+            );
+            assert!(solver.pos_curr.iter().all(|p| p.is_finite()));
+        }
+    }
+
+    #[test]
+    fn xpbd_cloth_step_ignores_non_finite_and_non_positive_dt() {
+        let mut cloth = XpbdClothMesh::new_cape_grid(
+            Vec3::new(0.0, 2.0, 0.0),
+            CapeGridConfig::default(),
+        );
+        cloth.step(
+            1.0 / 60.0,
+            4,
+            Vec3::new(0.0, -9.81, 0.0),
+            Vec3::new(0.0, 0.0, 6.0),
+        );
+        let before = cloth.particles.clone();
+
+        for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.016] {
+            cloth.step(
+                bad_dt,
+                4,
+                Vec3::new(0.0, -9.81, 0.0),
+                Vec3::new(0.0, 0.0, 6.0),
+            );
+            assert_eq!(
+                cloth.particles, before,
+                "XpbdClothMesh mutated on bad dt={bad_dt}"
+            );
+            assert!(
+                cloth
+                    .particles
+                    .iter()
+                    .all(|p| p.position.is_finite() && p.velocity.is_finite())
+            );
+        }
+    }
+
+    #[test]
+    fn tiny_nedo_scratch_zero_steady_state_realloc_partial_eq_and_exact_parity() {
+        // Folded 6x6 mesh ensures active V-cycle L1+L2 super-clusters AND active VT/EE Planar-DAT pairs.
+        let (positions, faces, _face_torn, _edges) = build_folded_cloth_mesh(6, 6);
+        let membrane = AnisotropicClothMembrane::from_rest_mesh(&positions, faces, 150.0, 150.0);
+        let edges = membrane.edges.clone();
+        let weights = TinyNedoV3Weights::trained_v3();
+
+        let mut fast = TinyNedoDeformSolver::new(positions, &edges, weights);
+        fast.cloth = Some(membrane);
+        fast.broadphase_radius = 0.06;
+        fast.pin_vertex(0);
+        fast.pin_vertex(5);
+        assert!(fast.hierarchy.num_clusters > 0 && fast.hierarchy.num_supers > 0);
+
+        let mut fresh_each_step = fast.clone();
+
+        // Warmup step populates all fixed-size scratch buffers (including dat_frac via active broadphase pairs).
+        let rep0 = fast.step(1.0 / 60.0, 4);
+        let rep0_ref = fresh_each_step.step(1.0 / 60.0, 4);
+        assert_eq!(rep0, rep0_ref);
+        assert!(
+            !fast.scratch.vt_pairs.is_empty() || !fast.scratch.ee_pairs.is_empty(),
+            "expected active broadphase pairs so truncate_displacements scratch path is exercised"
+        );
+
+        let snapshot_ptrs = |s: &TinyNedoScratch| -> [(usize, usize); 17] {
+            [
+                (s.inertial.as_ptr() as usize, s.inertial.capacity()),
+                (s.candidate.as_ptr() as usize, s.candidate.capacity()),
+                (s.grad_acc.as_ptr() as usize, s.grad_acc.capacity()),
+                (s.grad.as_ptr() as usize, s.grad.capacity()),
+                (s.dat_frac.as_ptr() as usize, s.dat_frac.capacity()),
+                (
+                    s.broadphase.sap_verts.as_ptr() as usize,
+                    s.broadphase.sap_verts.capacity(),
+                ),
+                (
+                    s.broadphase.sap_faces.as_ptr() as usize,
+                    s.broadphase.sap_faces.capacity(),
+                ),
+                (
+                    s.broadphase.sap_edges.as_ptr() as usize,
+                    s.broadphase.sap_edges.capacity(),
+                ),
+                (
+                    s.vcycle.h0_buf.as_ptr() as usize,
+                    s.vcycle.h0_buf.capacity(),
+                ),
+                (s.vcycle.v_buf.as_ptr() as usize, s.vcycle.v_buf.capacity()),
+                (
+                    s.vcycle.coarse_acc.as_ptr() as usize,
+                    s.vcycle.coarse_acc.capacity(),
+                ),
+                (
+                    s.vcycle.coarse_h.as_ptr() as usize,
+                    s.vcycle.coarse_h.capacity(),
+                ),
+                (
+                    s.vcycle.super_acc.as_ptr() as usize,
+                    s.vcycle.super_acc.capacity(),
+                ),
+                (
+                    s.vcycle.super_h.as_ptr() as usize,
+                    s.vcycle.super_h.capacity(),
+                ),
+                (
+                    s.vcycle.super_out.as_ptr() as usize,
+                    s.vcycle.super_out.capacity(),
+                ),
+                (
+                    s.vcycle.coarse_out.as_ptr() as usize,
+                    s.vcycle.coarse_out.capacity(),
+                ),
+                (
+                    s.vcycle.deltas.as_ptr() as usize,
+                    s.vcycle.deltas.capacity(),
+                ),
+            ]
+        };
+
+        let ptrs_before = snapshot_ptrs(&fast.scratch);
+
+        for _ in 0..10 {
+            let rep_fast = fast.step(1.0 / 60.0, 4);
+            // Reset reference solver scratch before every step to simulate uncached fresh allocation.
+            fresh_each_step.scratch = TinyNedoScratch::default();
+            let rep_ref = fresh_each_step.step(1.0 / 60.0, 4);
+            assert_eq!(rep_fast, rep_ref);
+
+            let ptrs_after = snapshot_ptrs(&fast.scratch);
+            assert_eq!(ptrs_after, ptrs_before, "TinyNedoScratch reallocated in steady state");
+        }
+
+        // Exact numerical parity (< 1e-6, bit-exact) + PartialEq ignores scratch.
+        let mut max_pos_err = 0.0_f32;
+        for (&a, &b) in fast.pos_curr.iter().zip(fresh_each_step.pos_curr.iter()) {
+            max_pos_err = max_pos_err.max(a.distance(b));
+        }
+        assert!(max_pos_err < 1.0e-6, "TinyNedoDeformSolver parity err={max_pos_err}");
+        assert_eq!(fast.pos_curr, fresh_each_step.pos_curr);
+        assert_eq!(fast.vel_curr, fresh_each_step.vel_curr);
+        assert_eq!(fast.log_scale, fresh_each_step.log_scale);
+
+        fresh_each_step.scratch = TinyNedoScratch::default();
+        assert_eq!(fast, fresh_each_step, "PartialEq must ignore TinyNedoScratch");
+
+        // Public eval_vcycle matches eval_vcycle_into bit-for-bit.
+        let grad_snapshot = fast.scratch.grad.clone();
+        let (pub_deltas, pub_ls) = fast.eval_vcycle(&grad_snapshot);
+        let scratch_ls = eval_vcycle_into(
+            &fast.weights,
+            &fast.hierarchy,
+            &fast.pinned,
+            &fast.last_grad,
+            &fast.last_update,
+            fast.log_scale,
+            &grad_snapshot,
+            &mut fast.scratch.vcycle,
+        );
+        assert_eq!(pub_deltas, fast.scratch.vcycle.deltas);
+        assert_eq!(pub_ls, scratch_ls);
+    }
+
+    #[test]
+    fn xpbd_cloth_scratch_zero_steady_state_realloc_and_exact_parity() {
+        let mut fast = XpbdClothMesh::new_cape_grid(
+            Vec3::new(-0.5, 2.0, 0.0),
+            CapeGridConfig {
+                cols: 5,
+                rows: 7,
+                spacing_m: 0.25,
+                particle_mass_kg: 0.1,
+                compliance_distance: 1e-5,
+                compliance_bending: 1e-3,
+                tether_scale: 1.03,
+            },
+        );
+        fast.colliders.push(ClothBodyCollider::Capsule {
+            a: Vec3::new(0.0, 0.8, 0.15),
+            b: Vec3::new(0.0, 1.8, 0.15),
+            radius: 0.22,
+            friction: 0.35,
+        });
+        fast.colliders.push(ClothBodyCollider::Sphere {
+            center: Vec3::new(-0.1, 1.2, 0.2),
+            radius: 0.18,
+            friction: 0.25,
+        });
+
+        let mut fresh_each_step = fast.clone();
+        let gravity = Vec3::new(0.0, -9.81, 0.0);
+        let wind = Vec3::new(1.5, 0.0, 10.0);
+
+        // Warmup step populates scratch.
+        fast.step(1.0 / 60.0, 5, gravity, wind);
+        fresh_each_step.step(1.0 / 60.0, 5, gravity, wind);
+
+        let ptrs_before = (
+            fast.scratch.lambda_dist.as_ptr(),
+            fast.scratch.lambda_dist.capacity(),
+            fast.scratch.lambda_bend.as_ptr(),
+            fast.scratch.lambda_bend.capacity(),
+            fast.scratch.lambda_lra.as_ptr(),
+            fast.scratch.lambda_lra.capacity(),
+            fast.scratch.aero_forces.as_ptr(),
+            fast.scratch.aero_forces.capacity(),
+        );
+        assert!(fast.scratch.lambda_dist.capacity() >= fast.distance_constraints.len());
+        assert!(fast.scratch.lambda_bend.capacity() >= fast.bending_constraints.len());
+        assert!(fast.scratch.lambda_lra.capacity() >= fast.lra_tethers.len());
+        assert!(fast.scratch.aero_forces.capacity() >= fast.particles.len());
+
+        for _ in 0..15 {
+            fast.step(1.0 / 60.0, 5, gravity, wind);
+            fresh_each_step.scratch = XpbdClothScratch::default();
+            fresh_each_step.step(1.0 / 60.0, 5, gravity, wind);
+
+            let ptrs_after = (
+                fast.scratch.lambda_dist.as_ptr(),
+                fast.scratch.lambda_dist.capacity(),
+                fast.scratch.lambda_bend.as_ptr(),
+                fast.scratch.lambda_bend.capacity(),
+                fast.scratch.lambda_lra.as_ptr(),
+                fast.scratch.lambda_lra.capacity(),
+                fast.scratch.aero_forces.as_ptr(),
+                fast.scratch.aero_forces.capacity(),
+            );
+            assert_eq!(ptrs_after, ptrs_before, "XpbdClothScratch reallocated in steady state");
+        }
+
+        let mut max_err = 0.0_f32;
+        for (a, b) in fast.particles.iter().zip(fresh_each_step.particles.iter()) {
+            max_err = max_err
+                .max(a.position.distance(b.position))
+                .max(a.velocity.distance(b.velocity));
+        }
+        assert!(max_err < 1.0e-6, "XpbdClothMesh parity err={max_err}");
+        assert_eq!(fast.particles, fresh_each_step.particles);
+        assert_eq!(fast.scratch, XpbdClothScratch::default());
     }
 }

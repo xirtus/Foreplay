@@ -246,29 +246,45 @@ fn speech_duration_for(text: &str) -> f32 {
     (chars as f32 * 0.085 + 0.35).clamp(0.6, 30.0)
 }
 
-/// Merges active speech viseme articulation onto an emotional/instinct base
-/// state: upper-face expression (brows, eyes, cheeks) stays intact while
-/// speech drives jaw/lip/tongue articulation and blends smile corners.
+/// Affect-preserving co-articulation merge of live speech visemes onto an
+/// emotional/instinct base state: upper-face expression stays intact, anger
+/// lip-press/tighten, pain grimace, and breathless mouth opening survive
+/// underneath speech, and bilabial `/m/b/p/` contact still seals cleanly.
 fn merge_speech_viseme(base: &mut FaceMuscleState, speech: &FaceMuscleState) {
-    const SPEECH_OWNED: &[usize] = &[
-        14, 15, // levator_labii
-        22, 23, // depressor_labii
-        26, 27, // orbicularis_oris
-        34, 35, // funnel
-        36, 37, // roll_upper_lip
-        38, 39, // roll_lower_lip
-        40, 41, // lip_press
-        42, 43, // lip_tighten
-        44, 45, // lips_together
-        57, // jaw_open
-        60, // jaw_forward
-        62, 63, 64, // tongue_out, tongue_side, tongue_up
-    ];
-    for &idx in SPEECH_OWNED {
-        base.values[idx] = speech.values[idx];
+    let closure = speech.values[44].max(speech.values[45]).clamp(0.0, 1.0);
+    let vowel_open = speech.values[57].clamp(0.0, 1.0);
+    let grimace_keep = 1.0 - 0.35 * closure;
+    let affect_keep = 0.45 + 0.55 * (1.0 - vowel_open);
+
+    // Pain grimace / upper & lower lip sneer survive underneath speech, yielding slightly on seal.
+    for idx in [14, 15, 22, 23] {
+        base.values[idx] = (base.values[idx] * grimace_keep).max(speech.values[idx]);
     }
+    // Lip rounding, rolls, and jaw protrusion blend via max-gated affect retention.
+    for idx in [26, 27, 34, 35, 36, 37, 38, 39, 60] {
+        base.values[idx] = (base.values[idx] * 0.65).max(speech.values[idx]);
+    }
+    // Anger lip press & tighten remain readable under vowels and full strength on stops.
+    for idx in [40, 41, 42, 43] {
+        base.values[idx] = (base.values[idx] * affect_keep).max(speech.values[idx]);
+    }
+    // Bilabial /m/b/p/ contact seals cleanly.
+    for idx in [44, 45] {
+        base.values[idx] = base.values[idx].max(speech.values[idx]);
+    }
+    // Preserve breathless mouth opening unless closed by a bilabial stop.
+    base.values[57] = (base.values[57] * (1.0 - 0.85 * closure)).max(speech.values[57]);
+    // Smile corners and horizontal stretch stay max-gated.
     for idx in [16, 17, 24, 25] {
         base.values[idx] = base.values[idx].max(speech.values[idx]);
+    }
+    // Tongue articulation follows live speech when active, otherwise softens gracefully.
+    for idx in [62, 63, 64] {
+        if speech.values[idx].abs() > 1e-4 {
+            base.values[idx] = speech.values[idx];
+        } else {
+            base.values[idx] *= 0.5;
+        }
     }
     base.sanitized();
 }
@@ -750,5 +766,29 @@ mod tests {
             warm_elapsed < Duration::from_millis(1),
             "cached OnceLock reopen should be sub-millisecond, took {warm_elapsed:?}"
         );
+    }
+
+    #[test]
+    fn merge_speech_viseme_preserves_affect_and_seals_bilabials() {
+        let mut angry = FaceMuscleState::angry();
+        let vowel = FaceMuscleState::talk_ah();
+        merge_speech_viseme(&mut angry, &vowel);
+        assert!(angry.values[40] > 0.35 && angry.values[42] > 0.35);
+        assert!(angry.values[14] > 0.30);
+        assert!(angry.values[60] > 0.15);
+        assert!(angry.values[57] >= vowel.values[57]);
+
+        let mut breathless = FaceMuscleState::sprint_exertion();
+        let quiet = FaceMuscleState::neutral();
+        merge_speech_viseme(&mut breathless, &quiet);
+        assert!(breathless.values[57] > 0.40);
+
+        let mut sealing = FaceMuscleState::sprint_exertion();
+        let mut mbp = FaceMuscleState::neutral();
+        mbp.values[44] = 1.0;
+        mbp.values[45] = 1.0;
+        merge_speech_viseme(&mut sealing, &mbp);
+        assert!(sealing.values[44] >= 0.99 && sealing.values[45] >= 0.99);
+        assert!(sealing.values[57] < 0.25);
     }
 }

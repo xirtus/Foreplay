@@ -19,6 +19,9 @@ use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
 
 use crate::FpsError;
+use crate::finite_math::{
+    Fnv1a64, safe_clamp_f32, safe_normalize_vec3, sanitize_f32, sanitize_quat, sanitize_vec3,
+};
 
 mod serde_quat {
     use bevy_math::Quat;
@@ -167,22 +170,49 @@ impl FirstPersonRenderConfig {
     /// Applies a single `FeelSpecKnob` update by key.
     pub fn apply_feel_knob(&mut self, key: &str, value: f32) -> Result<(), FpsError> {
         match key {
-            "fp_scene.world_fov_y_deg" => self.world_fov_y_deg = value.clamp(50.0, 130.0),
-            "fp_scene.first_person_fov_y_deg" => {
-                self.first_person_fov_y_deg = value.clamp(30.0, 100.0);
+            "fp_scene.world_fov_y_deg" => {
+                self.world_fov_y_deg = safe_clamp_f32(value, 50.0, 130.0, self.world_fov_y_deg);
             }
-            "fp_scene.fp_depth_range" => self.fp_depth_range = value.clamp(0.05, 0.50),
-            "fp_scene.first_person_scale" => self.first_person_scale = value.clamp(0.02, 1.0),
+            "fp_scene.first_person_fov_y_deg" => {
+                self.first_person_fov_y_deg =
+                    safe_clamp_f32(value, 30.0, 100.0, self.first_person_fov_y_deg);
+            }
+            "fp_scene.fp_depth_range" => {
+                self.fp_depth_range = safe_clamp_f32(value, 0.05, 0.50, self.fp_depth_range);
+            }
+            "fp_scene.first_person_scale" => {
+                self.first_person_scale = safe_clamp_f32(value, 0.02, 1.0, self.first_person_scale);
+            }
             _ => return Err(FpsError::UnknownFeelKnob(key.to_string())),
         }
         Ok(())
+    }
+
+    /// Canonical 64-bit FNV-1a digest over all render configuration fields.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_f32(self.world_fov_y_deg);
+        h.write_f32(self.first_person_fov_y_deg);
+        h.write_f32(self.aspect_ratio);
+        h.write_f32(self.near_plane);
+        h.write_f32(self.far_plane);
+        h.write_f32(self.fp_depth_range);
+        h.write_f32(self.viewmodel_far);
+        h.write_f32(self.first_person_scale);
+        h.write_f32(self.shadow_normal_bias);
+        h.write_bool(self.enable_first_person_fov);
+        h.write_bool(self.enable_depth_compression);
+        h.finish()
     }
 }
 
 #[inline]
 fn look_to_rh(eye: Vec3, dir: Vec3, up: Vec3) -> Mat4 {
-    let f = dir.normalize_or(Vec3::NEG_Z);
-    let s = f.cross(up).normalize_or(Vec3::X);
+    let eye = sanitize_vec3(eye, Vec3::ZERO);
+    let f = safe_normalize_vec3(dir, Vec3::NEG_Z);
+    let up = safe_normalize_vec3(up, Vec3::Y);
+    let s = safe_normalize_vec3(f.cross(up), Vec3::X);
     let u = s.cross(f);
     Mat4::from_cols(
         Vec4::new(s.x, u.x, -f.x, 0.0),
@@ -219,29 +249,35 @@ impl CameraFramePose {
     #[must_use]
     pub fn new(position: Vec3, rotation: Quat) -> Self {
         Self {
-            position,
-            rotation: rotation.normalize(),
+            position: sanitize_vec3(position, Vec3::ZERO),
+            rotation: sanitize_quat(rotation),
         }
     }
 
     /// Builds a right-handed camera pose looking from `position` along `forward` with `up`.
     #[must_use]
     pub fn from_forward_up(position: Vec3, forward: Vec3, up: Vec3) -> Self {
-        let view = look_to_rh(position, forward.normalize_or(Vec3::NEG_Z), up);
+        let pos = sanitize_vec3(position, Vec3::ZERO);
+        let view = look_to_rh(
+            pos,
+            safe_normalize_vec3(forward, Vec3::NEG_Z),
+            safe_normalize_vec3(up, Vec3::Y),
+        );
         let (_, rot, _) = view.inverse().to_scale_rotation_translation();
         Self {
-            position,
-            rotation: rot.normalize(),
+            position: pos,
+            rotation: sanitize_quat(rot),
         }
     }
 
     /// Computes the right-handed `world_to_view` matrix.
     #[must_use]
     pub fn view_matrix(&self) -> Mat4 {
-        let rot = self.rotation.normalize();
-        let forward = (rot * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z);
-        let up = (rot * Vec3::Y).normalize_or(Vec3::Y);
-        look_to_rh(self.position, forward, up)
+        let pos = sanitize_vec3(self.position, Vec3::ZERO);
+        let rot = sanitize_quat(self.rotation);
+        let forward = safe_normalize_vec3(rot * Vec3::NEG_Z, Vec3::NEG_Z);
+        let up = safe_normalize_vec3(rot * Vec3::Y, Vec3::Y);
+        look_to_rh(pos, forward, up)
     }
 }
 
@@ -279,9 +315,10 @@ impl FirstPersonViewMatrices {
     /// Projects a standard world-space point into `[x_ndc, y_ndc, z_ndc]` (`z_ndc in [0, 1]`).
     #[must_use]
     pub fn project_world_point_ndc(&self, world_pos: Vec3) -> Vec3 {
+        let world_pos = sanitize_vec3(world_pos, Vec3::ZERO);
         let clip = self.world_view_projection * world_pos.extend(1.0);
-        if clip.w.abs() > 1e-6 {
-            clip.truncate() / clip.w
+        if clip.is_finite() && clip.w.abs() > 1e-6 {
+            sanitize_vec3(clip.truncate() / clip.w, Vec3::ZERO)
         } else {
             Vec3::ZERO
         }
@@ -290,9 +327,10 @@ impl FirstPersonViewMatrices {
     /// Projects a world-space viewmodel point into `[x_ndc, y_ndc, z_ndc]` via `first_person_view_projection`.
     #[must_use]
     pub fn project_first_person_point_ndc(&self, world_pos: Vec3) -> Vec3 {
+        let world_pos = sanitize_vec3(world_pos, Vec3::ZERO);
         let clip = self.first_person_view_projection * world_pos.extend(1.0);
-        if clip.w.abs() > 1e-6 {
-            clip.truncate() / clip.w
+        if clip.is_finite() && clip.w.abs() > 1e-6 {
+            sanitize_vec3(clip.truncate() / clip.w, Vec3::ZERO)
         } else {
             Vec3::ZERO
         }
@@ -352,20 +390,27 @@ pub fn evaluate_first_person_view_projection(
     config: &FirstPersonRenderConfig,
     camera: &CameraFramePose,
 ) -> FirstPersonViewMatrices {
-    let near = config.near_plane.max(1e-4);
-    let far = config.far_plane.max(near + 1.0);
-    let aspect = config.aspect_ratio.max(1e-3);
-    let fp_depth_range = config.fp_depth_range.max(1e-3);
-    let viewmodel_far = config.viewmodel_far.max(near + fp_depth_range + 1e-2);
-    let fp_scale = config.first_person_scale.clamp(1e-4, 1.0);
+    let near = safe_clamp_f32(config.near_plane, 1e-4, 1.0e3, 0.05);
+    let far = safe_clamp_f32(
+        config.far_plane,
+        near + 1.0,
+        1.0e6,
+        (near + 1000.0).min(1.0e6),
+    );
+    let aspect = safe_clamp_f32(config.aspect_ratio, 1e-3, 100.0, 16.0 / 9.0);
+    let fp_depth_range = safe_clamp_f32(config.fp_depth_range, 1e-3, (far - near).max(1e-3), 0.20);
+    let vm_min = near + fp_depth_range + 1e-2;
+    let viewmodel_far = safe_clamp_f32(config.viewmodel_far, vm_min, 1.0e6, vm_min.max(10.0));
+    let fp_scale = safe_clamp_f32(config.first_person_scale, 1e-4, 1.0, 0.20);
 
-    let world_fov_rad = config.world_fov_y_deg.clamp(5.0, 170.0).to_radians();
+    let world_fov_deg = safe_clamp_f32(config.world_fov_y_deg, 5.0, 170.0, 90.0);
+    let world_fov_rad = world_fov_deg.to_radians();
     let fp_fov_deg = if config.enable_first_person_fov {
-        config.first_person_fov_y_deg
+        safe_clamp_f32(config.first_person_fov_y_deg, 5.0, 170.0, 65.0)
     } else {
-        config.world_fov_y_deg
+        world_fov_deg
     };
-    let fp_fov_rad = fp_fov_deg.clamp(5.0, 170.0).to_radians();
+    let fp_fov_rad = fp_fov_deg.to_radians();
 
     let tan_half_world = (world_fov_rad * 0.5).tan();
     let tan_half_fp = (fp_fov_rad * 0.5).tan();
@@ -380,7 +425,11 @@ pub fn evaluate_first_person_view_projection(
     let (first_person_projection, max_fp_ndc_z) = if config.enable_depth_compression {
         let d_cap = near + fp_depth_range;
         let cap_clip = world_projection * Vec4::new(0.0, 0.0, -d_cap, 1.0);
-        let z_cap = (cap_clip.z / cap_clip.w).clamp(1e-4, 0.999_9);
+        let z_cap = if cap_clip.is_finite() && cap_clip.w.abs() > 1e-6 {
+            safe_clamp_f32(cap_clip.z / cap_clip.w, 1e-4, 0.999_9, 0.5)
+        } else {
+            0.5
+        };
         let a_fp = z_cap * viewmodel_far / (viewmodel_far - near);
         let b_fp = -a_fp * near;
         let x_scale = 1.0 / (aspect * tan_half_fp);
@@ -427,7 +476,7 @@ pub fn evaluate_first_person_view_projection(
         far_plane: far,
         fp_depth_range,
         viewmodel_far,
-        shadow_normal_bias: config.shadow_normal_bias.max(0.0),
+        shadow_normal_bias: sanitize_f32(config.shadow_normal_bias, 0.005).max(0.0),
         enable_depth_compression: config.enable_depth_compression,
     }
 }
@@ -441,44 +490,55 @@ pub fn transform_viewmodel_vertex_anti_clip(
     world_normal: Vec3,
     interpolation_alpha: f32,
 ) -> FirstPersonVertexOutput {
-    let alpha = interpolation_alpha.clamp(0.0, 1.0);
-    let view_pos = matrices.world_to_view.transform_point3(world_pos);
-    let orig_depth = (-view_pos.z).max(matrices.near_plane);
-    let clamped_depth = orig_depth.min(matrices.viewmodel_far);
+    let alpha = safe_clamp_f32(interpolation_alpha, 0.0, 1.0, 1.0);
+    let world_pos = sanitize_vec3(world_pos, Vec3::ZERO);
+    let near = sanitize_f32(matrices.near_plane, 0.05).max(1e-4);
+    let far = sanitize_f32(matrices.far_plane, 1000.0).max(near + 1.0);
+    let fp_depth_range = sanitize_f32(matrices.fp_depth_range, 0.20).max(1e-3);
+    let viewmodel_far = sanitize_f32(matrices.viewmodel_far, 10.0).max(near + fp_depth_range);
+    let fov_corr = sanitize_f32(matrices.fov_correction_factor, 1.0).max(1e-4);
+    let shadow_bias = sanitize_f32(matrices.shadow_normal_bias, 0.005).max(0.0);
+
+    let view_pos = sanitize_vec3(
+        matrices.world_to_view.transform_point3(world_pos),
+        Vec3::ZERO,
+    );
+    let orig_depth = (-view_pos.z).max(near);
+    let clamped_depth = orig_depth.min(viewmodel_far);
     let clamped_view_pos = Vec3::new(view_pos.x, view_pos.y, -clamped_depth);
 
     let fp_clip_full = matrices.first_person_projection * clamped_view_pos.extend(1.0);
-    let fp_ndc_full = if fp_clip_full.w.abs() > 1e-6 {
-        fp_clip_full.truncate() / fp_clip_full.w
+    let fp_ndc_full = if fp_clip_full.is_finite() && fp_clip_full.w.abs() > 1e-6 {
+        sanitize_vec3(fp_clip_full.truncate() / fp_clip_full.w, Vec3::ZERO)
     } else {
         Vec3::ZERO
     };
 
     // Recover effective world-equivalent camera depth corresponding to `fp_ndc_full.z`.
     let effective_depth = if matrices.enable_depth_compression {
-        let a_world = matrices.far_plane / (matrices.far_plane - matrices.near_plane);
+        let a_world = far / (far - near);
         let denom = (1.0 - (fp_ndc_full.z / a_world)).max(1e-5);
-        (matrices.near_plane / denom).clamp(
-            matrices.near_plane,
-            matrices.near_plane + matrices.fp_depth_range,
-        )
+        safe_clamp_f32(near / denom, near, near + fp_depth_range, near)
     } else {
         orig_depth
     };
 
-    let radial_scale = matrices.fov_correction_factor * (effective_depth / clamped_depth);
-    let anti_clip_view_full = Vec3::new(
-        view_pos.x * radial_scale,
-        view_pos.y * radial_scale,
-        -effective_depth,
+    let radial_scale = fov_corr * (effective_depth / clamped_depth.max(1e-4));
+    let anti_clip_view_full = sanitize_vec3(
+        Vec3::new(
+            view_pos.x * radial_scale,
+            view_pos.y * radial_scale,
+            -effective_depth,
+        ),
+        Vec3::new(0.0, 0.0, -near),
     );
 
     let (clip_position, ndc_position, final_view_pos) = if (alpha - 1.0).abs() <= 1e-6 {
         (fp_clip_full, fp_ndc_full, anti_clip_view_full)
     } else if alpha <= 1e-6 {
         let world_clip = matrices.world_projection * view_pos.extend(1.0);
-        let world_ndc = if world_clip.w.abs() > 1e-6 {
-            world_clip.truncate() / world_clip.w
+        let world_ndc = if world_clip.is_finite() && world_clip.w.abs() > 1e-6 {
+            sanitize_vec3(world_clip.truncate() / world_clip.w, Vec3::ZERO)
         } else {
             Vec3::ZERO
         };
@@ -486,17 +546,26 @@ pub fn transform_viewmodel_vertex_anti_clip(
     } else {
         let blended_view = view_pos.lerp(anti_clip_view_full, alpha);
         let blended_clip = matrices.world_projection * blended_view.extend(1.0);
-        let blended_ndc = if blended_clip.w.abs() > 1e-6 {
-            blended_clip.truncate() / blended_clip.w
+        let blended_ndc = if blended_clip.is_finite() && blended_clip.w.abs() > 1e-6 {
+            sanitize_vec3(blended_clip.truncate() / blended_clip.w, Vec3::ZERO)
         } else {
             Vec3::ZERO
         };
         (blended_clip, blended_ndc, blended_view)
     };
 
-    let anti_clip_world_position = matrices.view_to_world.transform_point3(final_view_pos);
-    let lighting_world_normal = world_normal.normalize_or(Vec3::Y);
-    let shadow_ray_origin = world_pos + lighting_world_normal * matrices.shadow_normal_bias;
+    let clip_position = if clip_position.is_finite() {
+        clip_position
+    } else {
+        Vec4::ZERO
+    };
+    let anti_clip_world_position = sanitize_vec3(
+        matrices.view_to_world.transform_point3(final_view_pos),
+        world_pos,
+    );
+    let lighting_world_normal = safe_normalize_vec3(world_normal, Vec3::Y);
+    let shadow_ray_origin =
+        sanitize_vec3(world_pos + lighting_world_normal * shadow_bias, world_pos);
 
     FirstPersonVertexOutput {
         clip_position,
@@ -506,7 +575,7 @@ pub fn transform_viewmodel_vertex_anti_clip(
         lighting_world_position: world_pos,
         lighting_world_normal,
         shadow_ray_origin,
-        effective_camera_depth: -final_view_pos.z,
+        effective_camera_depth: sanitize_f32(-final_view_pos.z, near),
     }
 }
 
@@ -522,6 +591,8 @@ pub struct FirstPersonAabb {
 impl FirstPersonAabb {
     #[must_use]
     pub fn from_min_max(min: Vec3, max: Vec3) -> Self {
+        let min = sanitize_vec3(min, Vec3::ZERO);
+        let max = sanitize_vec3(max, min);
         Self {
             min: min.min(max),
             max: min.max(max),
@@ -531,34 +602,36 @@ impl FirstPersonAabb {
     #[must_use]
     pub fn union(self, other: Self) -> Self {
         Self {
-            min: self.min.min(other.min),
-            max: self.max.max(other.max),
+            min: sanitize_vec3(self.min, Vec3::ZERO).min(sanitize_vec3(other.min, Vec3::ZERO)),
+            max: sanitize_vec3(self.max, Vec3::ZERO).max(sanitize_vec3(other.max, Vec3::ZERO)),
         }
     }
 
     /// Transforms all 8 AABB corners by `mat` and returns the enclosing world AABB.
     #[must_use]
     pub fn transform_by(self, mat: Mat4) -> Self {
+        let min = sanitize_vec3(self.min, Vec3::ZERO);
+        let max = sanitize_vec3(self.max, min);
         let corners = [
-            Vec3::new(self.min.x, self.min.y, self.min.z),
-            Vec3::new(self.max.x, self.min.y, self.min.z),
-            Vec3::new(self.min.x, self.max.y, self.min.z),
-            Vec3::new(self.max.x, self.max.y, self.min.z),
-            Vec3::new(self.min.x, self.min.y, self.max.z),
-            Vec3::new(self.max.x, self.min.y, self.max.z),
-            Vec3::new(self.min.x, self.max.y, self.max.z),
-            Vec3::new(self.max.x, self.max.y, self.max.z),
+            Vec3::new(min.x, min.y, min.z),
+            Vec3::new(max.x, min.y, min.z),
+            Vec3::new(min.x, max.y, min.z),
+            Vec3::new(max.x, max.y, min.z),
+            Vec3::new(min.x, min.y, max.z),
+            Vec3::new(max.x, min.y, max.z),
+            Vec3::new(min.x, max.y, max.z),
+            Vec3::new(max.x, max.y, max.z),
         ];
         let mut tmin = Vec3::splat(f32::INFINITY);
         let mut tmax = Vec3::splat(f32::NEG_INFINITY);
         for c in corners {
-            let tc = mat.transform_point3(c);
+            let tc = sanitize_vec3(mat.transform_point3(c), Vec3::ZERO);
             tmin = tmin.min(tc);
             tmax = tmax.max(tc);
         }
         Self {
-            min: tmin,
-            max: tmax,
+            min: sanitize_vec3(tmin, Vec3::ZERO),
+            max: sanitize_vec3(tmax, Vec3::ZERO),
         }
     }
 }
@@ -660,6 +733,30 @@ impl FirstPersonSceneCollector {
         }
 
         out
+    }
+
+    /// Canonical 64-bit FNV-1a digest over all registered scene entries.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_u64(self.entries.len() as u64);
+        for entry in &self.entries {
+            h.write_u64(entry.primitive_id);
+            match entry.tag {
+                FirstPersonPrimitiveTag::None => h.write_u8(0),
+                FirstPersonPrimitiveTag::FirstPersonViewmodel {
+                    interpolation_alpha,
+                } => {
+                    h.write_u8(1);
+                    h.write_f32(interpolation_alpha);
+                }
+                FirstPersonPrimitiveTag::FirstPersonWorldSpaceRepresentation => h.write_u8(2),
+            }
+            h.write_vec3(entry.world_bounds.min);
+            h.write_vec3(entry.world_bounds.max);
+            h.write_bool(entry.visible_in_primary_view);
+        }
+        h.finish()
     }
 }
 

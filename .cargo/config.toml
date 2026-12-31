@@ -1,0 +1,14 @@
+# Workspace-wide Cargo defaults (cross-platform, CI-safe).
+#
+# Intentionally NOT set here:
+# - build.rustc-wrapper: managed by scripts/fp-cargo.sh (enabled only when sccache
+#   is actually on PATH) and CI workflows, so fresh checkouts without sccache
+#   never fail to invoke rustc.
+# - build.jobs: capped at 2 on 16 GiB Macs by scripts/fp-cargo.sh so Linux CI and
+#   remote builders keep full runner parallelism.
+# - build.incremental: kept default for single-checkout dev; scripts/fp-cargo.sh
+#   disables it only when sccache is active.
+# - target.*.linker / rustflags: left unset to avoid breaking cross-targets or CI.
+
+[net]
+retry = 3

@@ -25,6 +25,7 @@ live by themselves. Its README says what it does. This page is for whoever picks
 ## Where things are
 | What | Where |
 |---|---|
+| What people do about the player, and what the police know of them | `living/encounter.rs`, their words in `living/lines.rs`, `--example street` |
 | Injuries, healing, care | `living/wounds.rs`, `ways.rs`, `law.rs` |
 | Hunts second by second | `living/chase.rs`, `animal.rs` (`try_kill`) |
 | Hippos and crocodiles at the water | `living/shore.rs` |
@@ -72,3 +73,9 @@ what is wrong with them in words, and `World::embody` hands a person to a body.
 6. Orcas take a few too many whale calves and elephant seals. White sharks take no sea lions,
    because those feed over deep water only.
 7. More people in the hospital and in town: a nurse, visitors, friends. Then the showcase.
+
+## Footing and route memory
+
+[Spatial Instinct](SPATIAL_INSTINCT.md) connects local perception, slip
+history and track following to embodied walkers. The sparse memory lives
+outside packed Person records and does not consume the town's random stream.

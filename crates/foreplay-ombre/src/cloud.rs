@@ -45,7 +45,10 @@ pub struct Tank {
 impl Tank {
     #[must_use]
     pub fn around(centre: Vec3, size: Vec3, cells: u32, walls: bool) -> Self {
-        let cell = size.max_element() / cells as f32;
+        let centre = if centre.is_finite() { centre } else { Vec3::ZERO };
+        let size = if size.is_finite() { size.max(Vec3::splat(1e-4)) } else { Vec3::ONE };
+        let cells = cells.max(1);
+        let cell = (size.max_element() / cells as f32).max(1e-6);
         let n = (size / cell).round().as_uvec3();
         let n = UVec3::new(up(n.x), up(n.y), up(n.z));
         Self { origin: centre - n.as_vec3() * cell * 0.5, cell, cells: n, walls }
@@ -228,6 +231,7 @@ pub struct Cloud {
     dice: u32,
     seen: Seen,
     grid_b: wgpu::Buffer,
+    grid_scratch: Vec<u8>,
     movers_b: wgpu::Buffer,
     dye_b: wgpu::Buffer,
     vel: wgpu::Buffer,
@@ -343,6 +347,7 @@ impl Cloud {
         }
         let mut dice = 0x9E37_79B9;
         let waves = waves(tank.cell, &mut dice);
+        let grid_scratch = vec![0u8; STRIDE as usize * 2 * levels.len()];
         Self {
             tank,
             water,
@@ -372,6 +377,7 @@ impl Cloud {
             dice,
             seen: Seen::default(),
             grid_b,
+            grid_scratch,
             movers_b,
             dye_b,
             vel,
@@ -433,15 +439,30 @@ impl Cloud {
 
     /// Lets a whole drop into the water at the next step.
     pub fn drop(&mut self, d: &Drop) {
+        if !d.radius.is_finite()
+            || d.radius <= 0.0
+            || !d.at.is_finite()
+            || !d.velocity.is_finite()
+            || !d.ragged.is_finite()
+            || !self.fineness.is_finite()
+            || self.fineness <= 0.0
+        {
+            return;
+        }
         let gap = 2.0 * d.radius / self.fineness;
+        if !gap.is_finite() || gap <= 0.0 {
+            return;
+        }
         let s = d.radius / gap;
-        let r = (s * (1.0 + 2.0 * d.ragged)).ceil() as i32 + 1;
+        let ragged = d.ragged.clamp(0.0, 2.0);
+        let r = (s * (1.0 + 2.0 * ragged)).ceil() as i32 + 1;
         // a grid that is turned some odd way, and shaken, so that it has no say in where the drop breaks
-        let turn = Mat3::from_axis_angle(Vec3::new(self.luck() - 0.5, self.luck() - 0.5, self.luck() + 0.1).normalize(), self.luck() * 6.0);
+        let turn = Mat3::from_axis_angle(Vec3::new(self.luck() - 0.5, self.luck() - 0.5, self.luck() + 0.1).normalize_or(Vec3::Z), self.luck() * 6.0);
         let from = self.births.len();
+        let stuff_idx = d.stuff.min(STUFFS - 1) as u32;
         let lumps: [(Vec3, f32, f32); 9] = std::array::from_fn(|i| {
             let way = Vec3::new(self.luck() - 0.5, self.luck() - 0.5, self.luck() - 0.5).normalize_or(Vec3::X);
-            (way * (2.0 + i as f32 * 0.7), self.luck() * 6.3, d.ragged * 0.6)
+            (way * (2.0 + i as f32 * 0.7), self.luck() * 6.3, ragged * 0.6)
         });
         for z in -r..=r {
             for y in -r..=r {
@@ -453,11 +474,15 @@ impl Cloud {
                     if q.length() > s * (1.0 + bump) - 0.3 {
                         continue;
                     }
-                    self.births.push(Parcel { at: (d.at + turn * q * gap).to_array(), amount: 1.0, wide: [(0.55 * gap).powi(2); 3], kind: d.stuff as u32, lean: [0.0; 3], stir: 0.0 });
+                    self.births.push(Parcel { at: (d.at + turn * q * gap).to_array(), amount: 1.0, wide: [(0.55 * gap).powi(2); 3], kind: stuff_idx, lean: [0.0; 3], stir: 0.0 });
                 }
             }
         }
-        let one = 4.0 / 3.0 * std::f32::consts::PI * d.radius.powi(3) / (self.births.len() - from) as f32;
+        let added = self.births.len() - from;
+        if added == 0 {
+            return;
+        }
+        let one = 4.0 / 3.0 * std::f32::consts::PI * d.radius.powi(3) / added as f32;
         for i in from..self.births.len() {
             let luck = (self.luck() * 1e6) as u32;
             self.births[i].amount = one;
@@ -470,10 +495,29 @@ impl Cloud {
 
     /// Puts parcels of your own into the water at the next step.
     pub fn put(&mut self, parcels: &[Parcel]) {
-        self.births.extend_from_slice(parcels);
+        self.births.extend(parcels.iter().copied().filter(|p| {
+            p.at.iter().all(|v| v.is_finite())
+                && p.amount.is_finite()
+                && p.amount > 0.0
+                && p.wide.iter().all(|v| v.is_finite() && *v >= 0.0)
+                && p.lean.iter().all(|v| v.is_finite())
+                && p.stir.is_finite()
+        }));
     }
 
     fn squirt(&mut self, s: &Spring, dt: f32) {
+        if !dt.is_finite()
+            || dt <= 0.0
+            || !s.at.is_finite()
+            || !s.velocity.is_finite()
+            || !s.going.is_finite()
+            || !s.radius.is_finite()
+            || s.radius < 0.0
+            || !s.flow.is_finite()
+            || s.flow < 0.0
+        {
+            return;
+        }
         let k = s.stuff.min(STUFFS - 1);
         let much = s.flow * dt + self.leaks[k];
         // about six across the hole, fewer when the grid is too coarse to tell
@@ -503,21 +547,30 @@ impl Cloud {
     /// Moves everything on by `dt` seconds, in as many small steps as the speed asks for, and hands
     /// the work to the card.
     pub fn step(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, dt: f32, springs: &[Spring], movers: &[Mover]) {
+        if !dt.is_finite() || dt <= 0.0 || !self.tank.cell.is_finite() || self.tank.cell <= 0.0 {
+            return;
+        }
         self.listen(dev);
         for s in springs {
             self.squirt(s, dt);
         }
-        let mut raw: Vec<Raw> = Vec::new();
         let body = |m: &Mover, solid: f32| Raw { a: m.from.extend(m.radius[0]).to_array(), b: m.to.extend(m.radius[1]).to_array(), vel: m.velocity.extend(m.grip).to_array(), more: [0.0, solid, 0.0, 0.0] };
+        let mover_valid = |m: &Mover| m.from.is_finite() && m.to.is_finite() && m.velocity.is_finite() && m.radius[0].is_finite() && m.radius[1].is_finite() && m.grip.is_finite();
+        let spring_valid = |s: &Spring| s.at.is_finite() && s.velocity.is_finite() && s.going.is_finite() && s.radius.is_finite() && s.radius >= 0.0 && s.flow.is_finite() && s.flow >= 0.0;
+        let mut raw = [Raw { a: [0.0; 4], b: [0.0; 4], vel: [0.0; 4], more: [0.0; 4] }; MOST_MOVERS];
+        let mut raw_len = 0usize;
         self.jets_on = 0;
         for s in springs {
+            if !spring_valid(s) {
+                continue;
+            }
             let speed = s.velocity.length();
             let mut at = s.at;
             let cell = self.tank.cell;
             if s.radius < 1.5 * cell && speed > 0.0 && self.jets_on < 8 {
                 // too narrow for the grid: the jet is reckoned by itself, and the grid takes it over
                 let k = 2 * self.jets_on as usize;
-                let push = (self.water_share(s.stuff) * s.flow * speed).sqrt();
+                let push = (self.water_share(s.stuff) * s.flow * speed).max(0.0).sqrt();
                 // a hole that lets out more than it could at that speed counts as wider
                 let hole = s.radius.max(push / (1.772 * speed));
                 self.jets[k] = s.at.extend(push).to_array();
@@ -525,15 +578,45 @@ impl Cloud {
                 self.jets_on += 1;
                 at += s.velocity / speed * (4.0 * cell);
             }
-            let v = s.velocity * (self.water_share(s.stuff) * s.flow);
-            raw.push(Raw { a: at.extend(s.radius).to_array(), b: at.extend(s.radius).to_array(), vel: v.extend(1.0).to_array(), more: [1.0, 0.0, 0.0, 0.0] });
+            if raw_len < MOST_MOVERS {
+                let v = s.velocity * (self.water_share(s.stuff) * s.flow);
+                raw[raw_len] = Raw { a: at.extend(s.radius).to_array(), b: at.extend(s.radius).to_array(), vel: v.extend(1.0).to_array(), more: [1.0, 0.0, 0.0, 0.0] };
+                raw_len += 1;
+            }
         }
-        raw.extend(movers.iter().map(|m| body(m, 1.0)));
-        let drops = std::mem::take(&mut self.drops);
-        let fast = movers.iter().chain(&drops).map(|m| m.velocity.length()).fold(self.seen.fastest, f32::max);
+        for m in movers {
+            if raw_len >= MOST_MOVERS {
+                break;
+            }
+            if mover_valid(m) {
+                raw[raw_len] = body(m, 1.0);
+                raw_len += 1;
+            }
+        }
+        let mut first_all = [Raw { a: [0.0; 4], b: [0.0; 4], vel: [0.0; 4], more: [0.0; 4] }; MOST_MOVERS];
+        let mut first_len = 0usize;
+        let mut fast = if self.seen.fastest.is_finite() { self.seen.fastest } else { 0.0 };
+        for m in movers {
+            if mover_valid(m) {
+                fast = fast.max(m.velocity.length());
+            }
+        }
+        for m in &self.drops {
+            if mover_valid(m) {
+                fast = fast.max(m.velocity.length());
+                if first_len < MOST_MOVERS {
+                    first_all[first_len] = body(m, 0.0);
+                    first_len += 1;
+                }
+            }
+        }
+        self.drops.clear();
+        let copy_n = raw_len.min(MOST_MOVERS - first_len);
+        first_all[first_len..first_len + copy_n].copy_from_slice(&raw[..copy_n]);
+        first_len += copy_n;
         // the gravity of what was just let in shows only next time: leave it some room
         let small = (fast + 0.5 * dt * self.pull()) * dt / self.tank.cell;
-        let parts = ((small / 0.45).ceil() as u32).clamp(1, 16);
+        let parts = if small.is_finite() { ((small / 0.45).ceil() as u32).clamp(1, 16) } else { 1 };
         let part = dt / parts as f32;
         // parcels need the last positions in their buffer before the first step
         let births = self.births.len().min(MOST_BIRTHS);
@@ -542,23 +625,32 @@ impl Cloud {
             self.births.drain(..births);
         }
         for i in 0..parts {
-            let mut all: Vec<Raw> = if i == 0 { drops.iter().map(|m| body(m, 0.0)).collect() } else { Vec::new() };
-            all.extend(&raw);
-            all.truncate(MOST_MOVERS);
-            self.one(dev, queue, part, &all, if i == 0 { births as u32 } else { 0 });
+            let slice = if i == 0 { &first_all[..first_len] } else { &raw[..raw_len] };
+            self.one(dev, queue, part, slice, if i == 0 { births as u32 } else { 0 });
         }
     }
 
+    fn water_density(&self) -> f32 {
+        if self.water.density.is_finite() && self.water.density > 0.0 { self.water.density } else { Water::SEA.density }
+    }
+
     fn water_share(&self, stuff: usize) -> f32 {
-        self.stuffs[stuff.min(STUFFS - 1)].map_or(1.0, |s| s.density / self.water.density)
+        let rho = self.water_density();
+        self.stuffs[stuff.min(STUFFS - 1)].map_or(1.0, |s| if s.density.is_finite() && s.density > 0.0 { s.density / rho } else { 1.0 })
     }
 
     fn pull(&self) -> f32 {
-        self.gravity * self.heaviest()
+        let g = if self.gravity.is_finite() { self.gravity.abs() } else { 9.81 };
+        g * self.heaviest()
     }
 
     fn heaviest(&self) -> f32 {
-        self.stuffs.iter().flatten().map(|s| (s.density / self.water.density - 1.0).abs()).fold(1e-6, f32::max)
+        let rho = self.water_density();
+        self.stuffs
+            .iter()
+            .flatten()
+            .map(|s| if s.density.is_finite() { (s.density / rho - 1.0).abs() } else { 0.0 })
+            .fold(1e-6, f32::max)
     }
 
     fn one(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, dt: f32, movers: &[Raw], births: u32) {
@@ -578,15 +670,17 @@ impl Cloud {
             queue.write_buffer(&self.movers_b, 0, bytemuck::cast_slice(movers));
         }
         // little room left: parcels split later, and faint ones go sooner
-        let full = self.seen.parcels as f32 / self.room as f32;
+        let full = self.seen.parcels as f32 / self.room.max(1) as f32;
         let tight = ((full - 0.45) / 0.45).clamp(0.0, 1.0);
+        let faintest = if self.faintest.is_finite() { self.faintest.max(0.0) } else { 2e-4 };
+        let rho = self.water_density();
         let mut dye = Dye {
             n: t.cells.extend(self.room).to_array(),
             origin: t.origin.extend(t.cell).to_array(),
-            step: [dt, self.time, self.longest * t.cell * (1.0 + 1.5 * tight), self.faintest * (1.0 + 30.0 * tight * tight)],
+            step: [dt, self.time, self.longest * t.cell * (1.0 + 1.5 * tight), faintest * (1.0 + 30.0 * tight * tight)],
             births: [births, self.steps.wrapping_mul(9_781), self.jets_on, ((self.crowd as f32 / (1.0 + 2.0 * tight)) as u32).max(1)],
             drift: self.drift.extend(self.restless).to_array(),
-            nature: [self.water.viscosity, heavy, self.floor, (1e-3 * t.cell).powi(2)],
+            nature: [self.water.viscosity.max(1e-12), heavy, self.floor, (1e-3 * t.cell).powi(2)],
             stuff: [[0.0; 4]; STUFFS],
             show: [1.0; 4],
             turn: [self.turn.x_axis, self.turn.y_axis, self.turn.z_axis].map(|c| c.extend(0.0).to_array()),
@@ -596,7 +690,11 @@ impl Cloud {
         };
         for (i, s) in self.stuffs.iter().enumerate() {
             if let Some(s) = s {
-                dye.stuff[i] = [(s.density / self.water.density - 1.0) / heavy, s.thickness.ln(), s.diffusion, s.rises];
+                let d_rel = if s.density.is_finite() { (s.density / rho - 1.0) / heavy } else { 0.0 };
+                let thick_ln = if s.thickness.is_finite() { s.thickness.max(1e-6).ln() } else { 0.0 };
+                let diff = if s.diffusion.is_finite() { s.diffusion.max(0.0) } else { 0.0 };
+                let rises = if s.rises.is_finite() { s.rises } else { 0.0 };
+                dye.stuff[i] = [d_rel, thick_ln, diff, rises];
                 dye.show[i] = s.shows();
             }
         }
@@ -686,9 +784,13 @@ impl Cloud {
         (low - more, high + more)
     }
 
-    fn numbers(&self, queue: &wgpu::Queue, dt: f32, r: f32, movers: u32, forget: u32, shift: [i32; 4]) {
+    fn numbers(&mut self, queue: &wgpu::Queue, dt: f32, r: f32, movers: u32, forget: u32, shift: [i32; 4]) {
         let t = self.tank;
-        let mut bytes = vec![0u8; STRIDE as usize * 2 * self.levels.len()];
+        let heavy = self.heaviest();
+        let needed = STRIDE as usize * 2 * self.levels.len();
+        if self.grid_scratch.len() != needed {
+            self.grid_scratch.resize(needed, 0);
+        }
         for (i, &(m, start)) in self.levels.iter().enumerate() {
             for odd in 0..2u32 {
                 let one = Grid {
@@ -697,14 +799,14 @@ impl Cloud {
                     more: [self.levels.get(i + 1).map_or(0, |l| l.1), odd, movers, forget],
                     cell: [t.cell, dt, r, self.gravity],
                     nature: [self.water.viscosity, self.small_eddies, 0.05, if t.walls { 0.0 } else { 6.0 }],
-                    origin: t.origin.extend(self.heaviest()).to_array(),
+                    origin: t.origin.extend(heavy).to_array(),
                     shift,
                 };
                 let to = (2 * i + odd as usize) * STRIDE as usize;
-                bytes[to..to + size_of::<Grid>()].copy_from_slice(bytemuck::bytes_of(&one));
+                self.grid_scratch[to..to + size_of::<Grid>()].copy_from_slice(bytemuck::bytes_of(&one));
             }
         }
-        queue.write_buffer(&self.grid_b, 0, &bytes);
+        queue.write_buffer(&self.grid_b, 0, &self.grid_scratch);
     }
 
     fn listen(&mut self, dev: &wgpu::Device) {
@@ -725,6 +827,9 @@ impl Cloud {
     /// Moves the box, not the water, so that `centre` is in its middle: by whole cells, with what it
     /// leaves behind carried on by its small eddies alone.
     pub fn follow(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, centre: Vec3) {
+        if !centre.is_finite() || !self.tank.cell.is_finite() || self.tank.cell <= 0.0 {
+            return;
+        }
         let by = ((centre - self.tank.centre()) / self.tank.cell).round().as_ivec3();
         if by == bevy_math::IVec3::ZERO {
             return;

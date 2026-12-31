@@ -122,6 +122,26 @@ fn smooth(lo: f32, hi: f32, value: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+fn clamped_axis_window(
+    center: f32,
+    search_cells: f64,
+    len: usize,
+) -> Option<std::ops::RangeInclusive<usize>> {
+    if len == 0 || !center.is_finite() || !search_cells.is_finite() || search_cells < 0.0 {
+        return None;
+    }
+    let max_idx = (len - 1) as f64;
+    let c = f64::from(center);
+    let lo = c.floor() - search_cells;
+    let hi = c.ceil() + search_cells;
+    if !lo.is_finite() || !hi.is_finite() || hi < 0.0 || lo > max_idx {
+        return None;
+    }
+    let min_i = lo.clamp(0.0, max_idx) as usize;
+    let max_i = hi.clamp(0.0, max_idx) as usize;
+    (min_i <= max_i).then_some(min_i..=max_i)
+}
+
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 struct Cell {
     cut_m: f32,
@@ -192,13 +212,20 @@ impl Field {
     }
 
     fn cell(&self, p: Vec2) -> Cell {
-        let q = (self.lane.local(p) - OFFSET) / CELL;
-        let low = q.floor().as_ivec2();
-        if low.x < 0 || low.y < 0 || low.x >= ROWS as i32 - 1 || low.y >= COLS as i32 - 1 {
+        if !p.x.is_finite() || !p.y.is_finite() {
             return Cell::default();
         }
-        let t = q.fract();
-        let i = low.x as usize * COLS + low.y as usize;
+        let q = (self.lane.local(p) - OFFSET) / CELL;
+        if !q.is_finite() {
+            return Cell::default();
+        }
+        let low_x = q.x.floor();
+        let low_y = q.y.floor();
+        if low_x < 0.0 || low_y < 0.0 || low_x >= (ROWS - 1) as f32 || low_y >= (COLS - 1) as f32 {
+            return Cell::default();
+        }
+        let t = Vec2::new(q.x - low_x, q.y - low_y);
+        let i = low_x as usize * COLS + low_y as usize;
         let mut out = Cell::default();
         for (idx, weight) in [
             (i, (1.0 - t.x) * (1.0 - t.y)),
@@ -240,18 +267,38 @@ impl Field {
     }
 
     fn carve(&mut self, p: Vec2, half_width: f32, depth: f32, deposited_fraction: f32) -> f32 {
+        if !p.x.is_finite()
+            || !p.y.is_finite()
+            || !half_width.is_finite()
+            || half_width <= 0.0
+            || !(half_width * 0.72 < half_width)
+            || !depth.is_finite()
+            || depth <= 0.0
+            || !deposited_fraction.is_finite()
+        {
+            return 0.0;
+        }
         let q = self.lane.local(p);
         let grid = (q - OFFSET) / CELL;
-        let span = (half_width / CELL).ceil() as i32 + 4;
+        if !q.is_finite() || !grid.is_finite() {
+            return 0.0;
+        }
+        let span = (f64::from(half_width) / f64::from(CELL)).ceil() + 4.0;
+        let (Some(x_range), Some(z_range)) = (
+            clamped_axis_window(grid.x, 4.0, ROWS),
+            clamped_axis_window(grid.y, span, COLS),
+        ) else {
+            return 0.0;
+        };
         let mut removed = 0.0;
         let mut transfers = Vec::with_capacity(44);
         let mut shoulders = Vec::with_capacity(44);
         let mut weights = 0.0;
         let mut compacted_placement = false;
-        for x in (grid.x as i32 - 4).max(0)..=(grid.x as i32 + 4).min(ROWS as i32 - 1) {
-            for z in (grid.y as i32 - span).max(0)..=(grid.y as i32 + span).min(COLS as i32 - 1) {
+        for x in x_range {
+            for z in z_range.clone() {
                 let delta = OFFSET + Vec2::new(x as f32, z as f32) * CELL - q;
-                let i = x as usize * COLS + z as usize;
+                let i = x * COLS + z;
                 let along = 1.0 - smooth(0.07, 0.30, delta.x.abs());
                 let cross = 1.0 - smooth(half_width * 0.72, half_width, delta.y.abs());
                 let wanted = self.snow[i] * depth * along * cross;
@@ -300,9 +347,15 @@ impl Field {
     }
 
     fn surface_height(&self, q: Vec2, walker: Option<&DriveSession>) -> (f32, f32, f32) {
+        if !q.x.is_finite() || !q.y.is_finite() {
+            return (0.0, 0.0, 0.0);
+        }
         let p = self.lane.point(q.x, q.y);
-        let grid = ((q - OFFSET) / CELL)
-            .clamp(Vec2::ZERO, Vec2::new((ROWS - 1) as f32, (COLS - 1) as f32));
+        let raw = (q - OFFSET) / CELL;
+        if !raw.is_finite() {
+            return (0.0, 0.0, 0.0);
+        }
+        let grid = raw.clamp(Vec2::ZERO, Vec2::new((ROWS - 1) as f32, (COLS - 1) as f32));
         let u = (grid.x as usize).min(ROWS - 2);
         let v = (grid.y as usize).min(COLS - 2);
         let s = grid.x - u as f32;
@@ -1454,5 +1507,149 @@ mod tests {
             deep_speed + 0.25 < packed_speed,
             "deep loose snow must slow more than packed snow"
         );
+    }
+
+    fn test_lane() -> Lane {
+        Lane {
+            start: Vec3::ZERO,
+            forward: Vec2::X,
+        }
+    }
+
+    #[test]
+    fn carve_rejects_non_finite_and_non_positive_inputs() {
+        let mut field = Field::new(test_lane());
+        let center = field.lane.point(4.0, 0.0);
+        let bad_cases = [
+            (Vec2::new(f32::NAN, center.y), 0.21, 0.8, 0.29),
+            (Vec2::new(center.x, f32::NAN), 0.21, 0.8, 0.29),
+            (Vec2::new(f32::INFINITY, center.y), 0.21, 0.8, 0.29),
+            (Vec2::new(center.x, f32::NEG_INFINITY), 0.21, 0.8, 0.29),
+            (center, f32::NAN, 0.8, 0.29),
+            (center, f32::INFINITY, 0.8, 0.29),
+            (center, f32::NEG_INFINITY, 0.8, 0.29),
+            (center, 0.0, 0.8, 0.29),
+            (center, -0.5, 0.8, 0.29),
+            (center, f32::from_bits(1), 0.8, 0.29),
+            (center, 0.21, f32::NAN, 0.29),
+            (center, 0.21, f32::INFINITY, 0.29),
+            (center, 0.21, f32::NEG_INFINITY, 0.29),
+            (center, 0.21, 0.0, 0.29),
+            (center, 0.21, -0.5, 0.29),
+            (center, 0.21, 0.8, f32::NAN),
+            (center, 0.21, 0.8, f32::INFINITY),
+            (center, 0.21, 0.8, f32::NEG_INFINITY),
+        ];
+        for (p, half_width, depth, deposited) in bad_cases {
+            let cut = field.carve(p, half_width, depth, deposited);
+            assert_eq!(
+                cut, 0.0,
+                "expected 0.0 for p={p:?} hw={half_width} d={depth} dep={deposited}"
+            );
+        }
+        assert_eq!(field.revision, 0);
+        assert_eq!(field.removed_m3, 0.0);
+        assert_eq!(field.rim_m3, 0.0);
+        for cell in &field.cells {
+            assert!(cell.cut_m == 0.0 && cell.rim_m == 0.0 && cell.packed_m == 0.0);
+        }
+    }
+
+    #[test]
+    fn carve_extreme_coordinates_and_huge_half_width_never_overflow() {
+        let mut field = Field::new(test_lane());
+        let oob_points = [
+            Vec2::new(1.0e20, 0.0),
+            Vec2::new(-1.0e20, 0.0),
+            Vec2::new(0.0, 1.0e20),
+            Vec2::new(0.0, -1.0e20),
+            Vec2::new(i32::MAX as f32 * CELL, 0.0),
+            Vec2::new(i32::MIN as f32 * CELL, 0.0),
+        ];
+        for p in oob_points {
+            assert_eq!(field.carve(p, 0.21, 0.8, 0.29), 0.0);
+        }
+        assert_eq!(field.carve(Vec2::new(1.0e20, 0.0), 1.0e20, 0.8, 0.29), 0.0);
+        assert_eq!(field.revision, 0);
+        assert_eq!(field.removed_m3, 0.0);
+
+        let center = field.lane.point(4.0, 0.0);
+        let cut = field.carve(center, 1.0e20, 0.8, 0.29);
+        assert!(cut.is_finite() && cut >= 0.0);
+        assert!(field.removed_m3.is_finite() && field.rim_m3.is_finite());
+        for cell in &field.cells {
+            assert!(
+                cell.cut_m.is_finite()
+                    && cell.rim_m.is_finite()
+                    && cell.packed_m.is_finite()
+                    && cell.placed_m.is_finite()
+            );
+        }
+    }
+
+    #[test]
+    fn carve_normal_parity_and_mass_conservation() {
+        let mut field = Field::new(test_lane());
+        let center = field.lane.point(4.0, 0.0);
+        let removed = field.carve(center, 0.21, 0.8, 0.29);
+        assert!(removed > 0.0 && removed.is_finite());
+        assert_eq!(field.revision, 1);
+        assert!((field.removed_m3 - removed).abs() < 1.0e-6);
+        assert!(field.rim_m3 > 0.0 && field.rim_m3 < field.removed_m3);
+
+        let area = f64::from(CELL * CELL);
+        let cut_kg = field
+            .cells
+            .iter()
+            .map(|c| f64::from(c.cut_m))
+            .sum::<f64>()
+            * area
+            * f64::from(POWDER_DENSITY);
+        let packed_kg = field
+            .cells
+            .iter()
+            .map(|c| f64::from(c.packed_m))
+            .sum::<f64>()
+            * area
+            * f64::from(PACKED_DENSITY);
+        let rim_kg = field
+            .cells
+            .iter()
+            .map(|c| f64::from(c.rim_m))
+            .sum::<f64>()
+            * area
+            * f64::from(BERM_DENSITY);
+        assert!((cut_kg - (packed_kg + rim_kg)).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn cell_and_surface_height_reject_non_finite_and_extreme_coords() {
+        let mut field = Field::new(test_lane());
+        field.cells[0].cut_m = 0.5;
+        field.cells[0].rim_m = 0.2;
+        field.cells[0].packed_m = 0.1;
+
+        for p in [
+            Vec2::new(f32::NAN, 0.0),
+            Vec2::new(0.0, f32::NAN),
+            Vec2::new(f32::INFINITY, 0.0),
+            Vec2::new(f32::NEG_INFINITY, 0.0),
+            Vec2::new(1.0e20, 0.0),
+            Vec2::new(-1.0e20, 0.0),
+        ] {
+            let c = field.cell(p);
+            assert_eq!(c.cut_m, 0.0, "expected default cell for {p:?}");
+            assert_eq!(c.rim_m, 0.0, "expected default cell for {p:?}");
+            assert_eq!(c.packed_m, 0.0, "expected default cell for {p:?}");
+        }
+
+        for q in [
+            Vec2::new(f32::NAN, 0.0),
+            Vec2::new(0.0, f32::NAN),
+            Vec2::new(f32::INFINITY, 0.0),
+            Vec2::new(f32::NEG_INFINITY, 0.0),
+        ] {
+            assert_eq!(field.surface_height(q, None), (0.0, 0.0, 0.0));
+        }
     }
 }

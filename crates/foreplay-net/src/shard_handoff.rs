@@ -1476,6 +1476,10 @@ fn rle_compress(input: &[u8]) -> Vec<u8> {
 
 /// Zero-panic PackBits-style RLE decompressor bounded by `expected_len`.
 fn rle_decompress(input: &[u8], expected_len: usize) -> Result<Vec<u8>, SnapshotError> {
+    // PackBits repeat tokens emit at most 130 bytes per 2 input bytes (65x max expansion).
+    if expected_len > input.len().saturating_mul(65) {
+        return Err(SnapshotError::CorruptedCompressedStream);
+    }
     let mut out = Vec::with_capacity(expected_len);
     let mut i = 0usize;
 
@@ -1973,5 +1977,17 @@ mod tests {
         assert_eq!(migrated.entities[0].vitals_milli, [900, 800, 700, 600]);
         assert_eq!(migrated.entities[0].state_flags, 0);
         assert_eq!(migrated.sparse_diffs, v2_diffs);
+    }
+
+    #[test]
+    fn rle_decompress_rejects_impossible_expansion_without_large_allocation() {
+        assert_eq!(
+            rle_decompress(&[], MAX_UNCOMPRESSED_SNAPSHOT_BYTES),
+            Err(SnapshotError::CorruptedCompressedStream)
+        );
+        assert_eq!(
+            rle_decompress(&[0xFF, 0x00], 131),
+            Err(SnapshotError::CorruptedCompressedStream)
+        );
     }
 }

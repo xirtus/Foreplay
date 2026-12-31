@@ -100,8 +100,8 @@ impl Avatar {
     pub(crate) fn open_wingsuit(&mut self) {
         let p = Polar::default();
         let sp = self.vel.length();
-        let gamma = if sp > 1.0 {
-            (self.vel.y / sp).asin()
+        let gamma = if sp > 1.0 && sp.is_finite() && self.vel.y.is_finite() {
+            (self.vel.y / sp).clamp(-1.0, 1.0).asin()
         } else {
             -0.5
         };
@@ -201,6 +201,12 @@ impl Avatar {
         } else {
             lerp(best, polar.zero_lift_aoa + 1.0_f32.to_radians(), -pitch_in)
         };
+        if !self.wing.aoa.is_finite() {
+            self.wing.aoa = best;
+        }
+        if !self.wing.roll.is_finite() {
+            self.wing.roll = 0.0;
+        }
         self.wing.aoa = approach_exp(self.wing.aoa, aoa_cmd, 5.0, dt);
         self.wing.roll = approach_exp(self.wing.roll, roll_in * MAX_ROLL, 3.5, dt);
 
@@ -225,13 +231,21 @@ impl Avatar {
             + Vec3::new(0.0, -G, 0.0);
         self.vel += acc * dt;
         self.wing.glide_ratio = cl / cd;
-        let gamma = (self.vel.y / self.vel.length().max(0.1)).asin();
-        self.wing.pitch = gamma + self.wing.aoa;
+        let sp_now = self.vel.length();
+        let gamma = if sp_now.is_finite() && self.vel.y.is_finite() {
+            (self.vel.y / sp_now.max(0.1)).clamp(-1.0, 1.0).asin()
+        } else {
+            0.0
+        };
+        let pitch = gamma + self.wing.aoa;
+        self.wing.pitch = if pitch.is_finite() { pitch } else { 0.0 };
         let h = xz(self.vel);
         if h.length() > 0.5 {
             self.yaw = h.x.atan2(h.y);
         }
-        self.lean = Vec2::new(self.wing.roll, self.wing.pitch);
+        let roll = if self.wing.roll.is_finite() { self.wing.roll } else { 0.0 };
+        self.wing.roll = roll;
+        self.lean = Vec2::new(roll, self.wing.pitch);
         self.pos += self.vel * dt;
         self.grounded = false;
     }

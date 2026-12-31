@@ -353,6 +353,18 @@ impl Snow {
     pub fn source(&mut self, kg: f32) {
         self.start_mass += kg as f64;
     }
+    /// Wind-aware, mass-conserving snowfall booked into the ledger so [`Self::ledger`] drift stays zero.
+    pub fn snowfall_wind(
+        &mut self,
+        kg_m2: f32,
+        rng: &mut Rng,
+        tiles: usize,
+        wind: [f32; 2],
+    ) -> f64 {
+        let added = self.f.snowfall_wind(kg_m2, rng, tiles, wind);
+        self.start_mass += added;
+        added
+    }
     pub fn props(&self) -> Props {
         props(self.f.temp)
     }
@@ -924,7 +936,10 @@ impl foreplay_lattice::ground::Ground for Snow {
         self.f.deposit(x, z, kg, sx, sz, 0.0, rho, loose, lump);
     }
     fn press(&mut self, x: f32, z: f32, r: f32, kpa: f32, flat: f32) -> f32 {
-        self.f.press(x, z, r, kpa, flat)
+        self.f.apply_contact(&foreplay_ground::GroundContact {
+            flat,
+            ..foreplay_ground::GroundContact::paw([x, z], 0.0, r, kpa)
+        })
     }
     fn plough(
         &mut self,

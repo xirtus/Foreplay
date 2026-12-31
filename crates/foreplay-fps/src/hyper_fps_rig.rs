@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Clean-room, schema-first Rust port of the `HyperFPS` procedural first-person rig & arm solver.
 //!
 //! Mirrors the public schemas and motion semantics of `Plugins/HyperFPS`:
@@ -318,10 +319,24 @@ pub struct SpringDamper3 {
 }
 
 impl SpringDamper3 {
+    /// Resets any non-finite component of `value` or `velocity` back to finite fallback values.
+    fn sanitize(&mut self, fallback_value: Vec3) {
+        if !self.value.is_finite() {
+            self.value = sanitize_vec3(fallback_value);
+        }
+        if !self.velocity.is_finite() {
+            self.velocity = Vec3::ZERO;
+        }
+    }
+
     /// Injects an instantaneous velocity impulse (e.g., recoil kick or landing jolt).
     pub fn add_impulse(&mut self, impulse: Vec3) {
+        self.sanitize(Vec3::ZERO);
         if impulse.is_finite() {
-            self.velocity += impulse;
+            let next = self.velocity + impulse;
+            if next.is_finite() {
+                self.velocity = next;
+            }
         }
     }
 
@@ -335,23 +350,34 @@ impl SpringDamper3 {
         max_mag: f32,
         dt: f32,
     ) {
-        if dt <= 0.0 || !dt.is_finite() {
+        let target = sanitize_vec3(target);
+        self.sanitize(target);
+        if !dt.is_finite() || dt <= 0.0 {
             return;
         }
-        let omega = frequency_hz.max(0.01) * TAU;
+        let dt = dt.min(1.0);
+        let omega = finite_or(frequency_hz, 0.01).clamp(0.01, 200.0) * TAU;
         let stiffness = omega * omega;
-        let damping = 2.0 * damping_ratio.clamp(0.05, 4.0) * omega;
+        let damping = 2.0 * finite_or(damping_ratio, 0.85).clamp(0.05, 4.0) * omega;
 
         let disp = self.value - target;
         let denom = 1.0 + damping * dt + stiffness * dt * dt;
-        self.velocity = (self.velocity - stiffness * dt * disp) / denom;
-        self.value += self.velocity * dt;
+        let new_vel = (self.velocity - stiffness * dt * disp) / denom;
+        let new_val = self.value + new_vel * dt;
 
-        let limit = max_mag.max(0.0);
+        if new_vel.is_finite() && new_val.is_finite() {
+            self.velocity = new_vel;
+            self.value = new_val;
+        } else {
+            self.value = target;
+            self.velocity = Vec3::ZERO;
+        }
+
+        let limit = sanitize_non_neg(max_mag);
         if limit > 0.0 {
-            let len = self.value.length();
-            if len > limit {
-                self.value *= limit / len;
+            let clamped = clamp_vec3_magnitude(self.value, limit);
+            if clamped != self.value {
+                self.value = clamped;
                 self.velocity *= 0.5;
             }
         }
@@ -369,6 +395,14 @@ pub struct ArmIkSolution {
     pub wrist: Vec3,
     /// True if the requested wrist target exceeded max reach and was clamped.
     pub clamped_reach: bool,
+}
+
+impl ArmIkSolution {
+    /// Returns `true` if `shoulder`, `elbow`, and `wrist` are all finite.
+    #[must_use]
+    pub fn is_all_finite(&self) -> bool {
+        self.shoulder.is_finite() && self.elbow.is_finite() && self.wrist.is_finite()
+    }
 }
 
 /// Output pose computed by [`HyperFpsArmSolver`] on each simulation step.
@@ -391,6 +425,20 @@ pub struct HyperFpsPoseOutput {
     pub primary_arm: ArmIkSolution,
     /// Solved support arm two-bone IK chain.
     pub support_arm: ArmIkSolution,
+}
+
+impl HyperFpsPoseOutput {
+    /// Returns `true` if every scalar and vector field in this pose output is finite.
+    #[must_use]
+    pub fn is_all_finite(&self) -> bool {
+        self.weapon_offset.is_finite()
+            && self.weapon_rotation_deg.is_finite()
+            && self.camera_offset.is_finite()
+            && self.aim_amount.is_finite()
+            && self.shoulder_alpha.is_finite()
+            && self.primary_arm.is_all_finite()
+            && self.support_arm.is_all_finite()
+    }
 }
 
 /// Procedural HyperFPS arm & weapon motion solver (`HyperFPSArmSolver`).
@@ -475,24 +523,61 @@ impl HyperFpsArmSolver {
 
     /// Injects a weapon-fire recoil impulse (mirrors `UHyperFPSComponent::NotifyShot`).
     pub fn notify_shot(&mut self, scale: f32) {
-        let s = scale.max(0.0) * self.profile.settings.shot_strength;
-        let ads_scale = lerp(
-            1.0,
-            self.profile.settings.recoil_layer.aimed_scale,
-            self.aim_amount,
-        );
-        let mult = s * ads_scale;
-        self.recoil_translation
-            .add_impulse(self.profile.recoil_kick_linear * mult);
-        self.recoil_rotation_deg
-            .add_impulse(self.profile.recoil_kick_angular_deg * mult);
+        self.aim_amount = sanitize_clamp(self.aim_amount, 0.0, 1.0);
+        let safe_scale = sanitize_non_neg(scale);
+        let shot_strength = sanitize_non_neg(self.profile.settings.shot_strength);
+        let recoil_amp = sanitize_non_neg(self.profile.settings.recoil_layer.amplitude);
+        let aimed_scale = sanitize_non_neg(self.profile.settings.recoil_layer.aimed_scale);
+        let ads_scale = lerp(1.0, aimed_scale, self.aim_amount);
+        let mult = finite_or(safe_scale * shot_strength * recoil_amp * ads_scale, 0.0);
+        let linear = sanitize_vec3(self.profile.recoil_kick_linear) * mult;
+        let angular = sanitize_vec3(self.profile.recoil_kick_angular_deg) * mult;
+        self.recoil_translation.add_impulse(linear);
+        self.recoil_rotation_deg.add_impulse(angular);
+    }
+
+    /// Alias for [`Self::notify_shot`] applying a sanitized recoil impulse.
+    pub fn apply_recoil(&mut self, scale: f32) {
+        self.notify_shot(scale);
     }
 
     /// Injects a vertical landing impact impulse (mirrors `UHyperFPSComponent::NotifyLanding`).
+    ///
+    /// Non-finite or non-positive impact speeds are ignored (`0.0`).
     pub fn notify_landing(&mut self, impact_speed_mps: f32) {
-        let clamped = impact_speed_mps.abs().min(12.0);
+        let clamped = if impact_speed_mps.is_finite() && impact_speed_mps > 0.0 {
+            impact_speed_mps.min(12.0)
+        } else {
+            0.0
+        };
         self.bob_translation
             .add_impulse(Vec3::new(0.0, -0.045 * clamped, 0.0));
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over the solver's full internal state,
+    /// canonicalizing `-0.0` to `+0.0`.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = FNV1A_OFFSET_BASIS;
+        h = fnv1a_bytes(h, &self.profile.id.to_le_bytes());
+        h = fnv1a_f32(h, self.aim_amount);
+        h = fnv1a_f32(h, self.sprint_alpha);
+        h = fnv1a_f32(h, self.crouch_alpha);
+        let side_byte: u8 = match self.shoulder_side {
+            ShoulderSide::Right => 1,
+            ShoulderSide::Left => 2,
+        };
+        h = fnv1a_bytes(h, &[side_byte]);
+        h = fnv1a_f32(h, self.shoulder_alpha);
+        h = fnv1a_f32(h, self.elapsed_time_s);
+        h = fnv1a_f32(h, self.stride_phase_rad);
+        h = fnv1a_bytes(h, &self.tick_count.to_le_bytes());
+        h = fnv1a_spring(h, &self.sway_translation);
+        h = fnv1a_spring(h, &self.sway_rotation_deg);
+        h = fnv1a_spring(h, &self.bob_translation);
+        h = fnv1a_spring(h, &self.recoil_translation);
+        h = fnv1a_spring(h, &self.recoil_rotation_deg);
+        h
     }
 
     /// Advances the solver by exactly one canonical 120 Hz fixed tick.
@@ -502,30 +587,51 @@ impl HyperFpsArmSolver {
     }
 
     /// Advances the solver by `dt` seconds, partitioning into deterministic substeps
-    /// no larger than `HYPER_FPS_DT` (mirrors `UHyperFPSComponent::Simulate`).
+    /// matched via half-up rounding to the 120 Hz cadence (e.g. `0.1 s` -> `12` ticks).
     pub fn simulate(&mut self, dt: f32, input: &HyperFpsInputState) -> HyperFpsPoseOutput {
         if dt <= 0.0 || !dt.is_finite() {
             return self.sample_pose(input);
         }
-        let substeps = ((dt / HYPER_FPS_DT).ceil() as u32).clamp(1, 32);
+        let substeps = ((f64::from(dt) * f64::from(HYPER_FPS_SIM_HZ)).round() as u32).clamp(1, 32);
         let sub_dt = dt / (substeps as f32);
         let mut out = self.sample_pose(input);
         for _ in 0..substeps {
+            self.tick_count = self.tick_count.saturating_add(1);
             out = self.step_substep(sub_dt, input);
         }
         out
     }
 
     fn step_substep(&mut self, dt: f32, input: &HyperFpsInputState) -> HyperFpsPoseOutput {
+        if !dt.is_finite() || dt <= 0.0 {
+            return self.sample_pose(input);
+        }
+        let dt = dt.min(1.0);
         let settings = &self.profile.settings;
-        self.elapsed_time_s += dt;
+
+        // Sanitize persisted scalar state against any external mutation or overflow.
+        self.aim_amount = sanitize_clamp(self.aim_amount, 0.0, 1.0);
+        self.sprint_alpha = sanitize_clamp(self.sprint_alpha, 0.0, 1.0);
+        self.crouch_alpha = sanitize_clamp(self.crouch_alpha, 0.0, 1.0);
+        self.shoulder_alpha = finite_or(self.shoulder_alpha, self.shoulder_side.sign()).clamp(-1.0, 1.0);
+        self.elapsed_time_s = finite_or(self.elapsed_time_s, 0.0);
+        let next_elapsed = self.elapsed_time_s + dt;
+        self.elapsed_time_s = if next_elapsed.is_finite() {
+            next_elapsed
+        } else {
+            0.0
+        };
+
+        let velocity = sanitize_vec3(input.velocity);
+        let look_delta = sanitize_vec2(input.look_delta);
+        let lean = sanitize_clamp(input.lean, -1.0, 1.0);
 
         // 1. ADS blend (sprint suppresses ADS smoothly).
         let wants_ads = input.aiming && !input.sprinting;
         let ads_dur = if wants_ads {
-            settings.ads_in_time_s.max(1e-4)
+            finite_or(settings.ads_in_time_s, 0.25).max(1e-4)
         } else {
-            settings.ads_out_time_s.max(1e-4)
+            finite_or(settings.ads_out_time_s, 0.25).max(1e-4)
         };
         self.aim_amount = move_toward(
             self.aim_amount,
@@ -534,9 +640,9 @@ impl HyperFpsArmSolver {
         );
 
         // 2. Sprint, crouch, and shoulder blends.
-        let stance_rate = dt / settings.standard_blend_time_s.max(1e-4);
-        let fast_rate = dt / settings.fast_blend_time_s.max(1e-4);
-        let planar_speed = Vec2::new(input.velocity.x, input.velocity.z).length();
+        let stance_rate = dt / finite_or(settings.standard_blend_time_s, 0.20).max(1e-4);
+        let fast_rate = dt / finite_or(settings.fast_blend_time_s, 0.15).max(1e-4);
+        let planar_speed = sanitize_non_neg(velocity.x.hypot(velocity.z));
         let active_sprint = input.sprinting && input.grounded && planar_speed > 0.25;
         self.sprint_alpha = move_toward(
             self.sprint_alpha,
@@ -554,33 +660,52 @@ impl HyperFpsArmSolver {
             fast_rate * 2.0,
         );
 
-        // 3. Stride phase integration.
-        let stride_len = lerp(
-            settings.walk_stride_m,
-            settings.sprint_stride_m,
-            self.sprint_alpha,
-        )
-        .max(0.5);
+        // 3. Stride phase integration (strictly finite wrap via rem_euclid).
+        let walk_stride = finite_or(settings.walk_stride_m, 3.6).max(0.5);
+        let sprint_stride = finite_or(settings.sprint_stride_m, 4.4).max(0.5);
+        let stride_len = lerp(walk_stride, sprint_stride, self.sprint_alpha).max(0.5);
+        self.stride_phase_rad = finite_or(self.stride_phase_rad, 0.0).rem_euclid(TAU);
         if input.grounded && planar_speed > 0.05 {
-            self.stride_phase_rad =
-                (self.stride_phase_rad + (planar_speed / stride_len) * TAU * dt) % TAU;
+            let phase_step = (planar_speed / stride_len) * TAU * dt;
+            let next_phase = self.stride_phase_rad + phase_step;
+            self.stride_phase_rad = if next_phase.is_finite() {
+                next_phase.rem_euclid(TAU)
+            } else {
+                0.0
+            };
         }
 
         // 4. Sway target from look delta + lateral movement.
-        let sway_scale =
-            lerp(1.0, settings.aimed_sway_scale, self.aim_amount) * settings.sway_layer.amplitude;
-        let look_x = input.look_delta.x.clamp(-1.0, 1.0);
-        let look_y = input.look_delta.y.clamp(-1.0, 1.0);
-        let move_x = (input.velocity.x / settings.walk_ref_speed_mps.max(0.5)).clamp(-1.5, 1.5);
+        let sway_aim_scale = lerp(
+            1.0,
+            sanitize_non_neg(settings.aimed_sway_scale),
+            self.aim_amount,
+        ) * lerp(
+            1.0,
+            sanitize_non_neg(settings.sway_layer.aimed_scale),
+            self.aim_amount,
+        );
+        let sway_scale = finite_or(
+            sway_aim_scale
+                * sanitize_non_neg(settings.sway_layer.amplitude)
+                * sanitize_non_neg(settings.sway_layer.target_response),
+            0.0,
+        );
+        let look_x = look_delta.x.clamp(-1.0, 1.0);
+        let look_y = look_delta.y.clamp(-1.0, 1.0);
+        let walk_ref_speed = finite_or(settings.walk_ref_speed_mps, 4.5).max(0.5);
+        let move_x = finite_or(velocity.x / walk_ref_speed, 0.0).clamp(-1.5, 1.5);
+        let look_sway_gain = finite_or(settings.look_sway_gain, 0.04);
+        let move_sway_gain = finite_or(settings.move_sway_gain, 0.025);
         let sway_target_pos = Vec3::new(
-            (-look_x * settings.look_sway_gain - move_x * settings.move_sway_gain) * sway_scale,
-            (-look_y * settings.look_sway_gain) * sway_scale,
+            (-look_x * look_sway_gain - move_x * move_sway_gain) * sway_scale,
+            (-look_y * look_sway_gain) * sway_scale,
             0.0,
         );
         let sway_target_rot = Vec3::new(
             (-look_y * 6.0) * sway_scale,
             (-look_x * 8.0) * sway_scale,
-            (-move_x * 4.5 + input.lean.clamp(-1.0, 1.0) * 10.0) * sway_scale,
+            (-move_x * 4.5 + lean * 10.0) * sway_scale,
         );
         self.sway_translation.step(
             sway_target_pos,
@@ -598,22 +723,30 @@ impl HyperFpsArmSolver {
         );
 
         // 5. Breathing + locomotion bob target (mirror lateral X with shoulder_alpha).
-        let bob_scale = lerp(1.0, settings.bob_layer.aimed_scale, self.aim_amount)
-            * settings.bob_layer.amplitude;
-        let breath_phase = self.elapsed_time_s * settings.breathing_frequency_hz * TAU;
+        let bob_scale = finite_or(
+            lerp(
+                1.0,
+                sanitize_non_neg(settings.bob_layer.aimed_scale),
+                self.aim_amount,
+            ) * sanitize_non_neg(settings.bob_layer.amplitude)
+                * sanitize_non_neg(settings.bob_layer.target_response),
+            0.0,
+        );
+        let breath_freq = sanitize_non_neg(settings.breathing_frequency_hz);
+        let breath_amp = sanitize_non_neg(settings.breathing_amplitude_m);
+        let breath_phase = finite_or(self.elapsed_time_s * breath_freq * TAU, 0.0).rem_euclid(TAU);
         let breath_offset = Vec3::new(
-            breath_phase.cos() * settings.breathing_amplitude_m * 0.35 * self.shoulder_alpha,
-            breath_phase.sin() * settings.breathing_amplitude_m,
+            breath_phase.cos() * breath_amp * 0.35 * self.shoulder_alpha,
+            breath_phase.sin() * breath_amp,
             0.0,
         ) * bob_scale;
 
-        let speed_ratio = (planar_speed / settings.walk_ref_speed_mps.max(0.5)).clamp(0.0, 1.5);
+        let bob_amp = sanitize_non_neg(settings.additive_bob_amplitude_m);
+        let speed_ratio = finite_or(planar_speed / walk_ref_speed, 0.0).clamp(0.0, 1.5);
         let stride_offset = if input.grounded {
             Vec3::new(
-                self.stride_phase_rad.cos() * settings.additive_bob_amplitude_m * speed_ratio,
-                (self.stride_phase_rad * 2.0).sin().abs()
-                    * -settings.additive_bob_amplitude_m
-                    * speed_ratio,
+                self.stride_phase_rad.cos() * bob_amp * speed_ratio,
+                (self.stride_phase_rad * 2.0).sin().abs() * -bob_amp * speed_ratio,
                 0.0,
             ) * bob_scale
         } else {
@@ -629,7 +762,9 @@ impl HyperFpsArmSolver {
         );
 
         // 6. Recoil spring decay back toward zero.
-        let recoil_freq = settings.recoil_layer.frequency * settings.shot_recovery.max(0.1);
+        let recoil_freq = sanitize_non_neg(settings.recoil_layer.frequency)
+            * sanitize_non_neg(settings.shot_recovery).max(0.1)
+            * sanitize_non_neg(settings.recoil_layer.target_response).max(0.1);
         self.recoil_translation.step(
             Vec3::ZERO,
             recoil_freq,
@@ -652,68 +787,79 @@ impl HyperFpsArmSolver {
     #[must_use]
     pub fn sample_pose(&self, input: &HyperFpsInputState) -> HyperFpsPoseOutput {
         let settings = &self.profile.settings;
-        let pres_w = input.presentation_weight.clamp(0.0, 1.0);
-        let ext_scale = 1.0 - input.external_pose_weight.clamp(0.0, 1.0);
+        let aim_amount = sanitize_clamp(self.aim_amount, 0.0, 1.0);
+        let sprint_alpha = sanitize_clamp(self.sprint_alpha, 0.0, 1.0);
+        let crouch_alpha = sanitize_clamp(self.crouch_alpha, 0.0, 1.0);
+        let shoulder_alpha =
+            finite_or(self.shoulder_alpha, self.shoulder_side.sign()).clamp(-1.0, 1.0);
+
+        let pres_w = sanitize_clamp(input.presentation_weight, 0.0, 1.0);
+        let ext_scale = 1.0 - sanitize_clamp(input.external_pose_weight, 0.0, 1.0);
         let weight = pres_w * ext_scale;
 
         // Mirror hip/sprint/crouch X offset symmetrically across shoulder_alpha.
-        let mut hip = self.profile.hip_offset;
-        hip.x *= self.shoulder_alpha;
-        let mut sprint = self.profile.sprint_offset;
-        sprint.x *= self.shoulder_alpha;
-        let mut crouch = self.profile.crouch_offset;
-        crouch.x *= self.shoulder_alpha;
+        let mut hip = sanitize_vec3(self.profile.hip_offset);
+        hip.x *= shoulder_alpha;
+        let sight_anchor = sanitize_vec3(self.profile.sight_anchor_offset);
+        let mut sprint = sanitize_vec3(self.profile.sprint_offset);
+        sprint.x *= shoulder_alpha;
+        let mut crouch = sanitize_vec3(self.profile.crouch_offset);
+        crouch.x *= shoulder_alpha;
 
-        let base_pos = hip.lerp(self.profile.sight_anchor_offset, self.aim_amount);
-        let stance_pos = sprint * self.sprint_alpha + crouch * self.crouch_alpha;
-        let procedural_pos = (self.sway_translation.value
-            + self.bob_translation.value
-            + self.recoil_translation.value)
-            * weight;
+        let base_pos = hip.lerp(sight_anchor, aim_amount);
+        let stance_pos = sprint * sprint_alpha + crouch * crouch_alpha;
+        let sway_val = sanitize_vec3(self.sway_translation.value);
+        let bob_val = sanitize_vec3(self.bob_translation.value);
+        let recoil_val = sanitize_vec3(self.recoil_translation.value);
+        let procedural_pos = (sway_val + bob_val + recoil_val) * weight;
 
-        let mut weapon_offset = base_pos + stance_pos + procedural_pos;
-        // Clamp Z eye distance within [min_eye_distance_m, max_eye_distance_m] and total delta.
-        let delta_from_base = weapon_offset - base_pos;
-        if delta_from_base.length() > settings.max_translation_m {
-            weapon_offset = base_pos + delta_from_base.normalize() * settings.max_translation_m;
-        }
-        weapon_offset.z = weapon_offset.z.clamp(
-            settings.min_eye_distance_m,
-            settings.max_eye_distance_m + 0.15,
+        let max_translation = sanitize_non_neg(settings.max_translation_m);
+        let clamped_delta = if max_translation > 0.0 {
+            clamp_vec3_magnitude(sanitize_vec3(stance_pos + procedural_pos), max_translation)
+        } else {
+            Vec3::ZERO
+        };
+        let mut weapon_offset = sanitize_vec3(base_pos + clamped_delta);
+
+        // Clamp Z eye distance strictly within [min_eye_distance_m, max_eye_distance_m].
+        let min_eye_z = sanitize_non_neg(settings.min_eye_distance_m);
+        let max_eye_z = finite_or(settings.max_eye_distance_m, min_eye_z).max(min_eye_z);
+        weapon_offset.z = finite_or(weapon_offset.z, min_eye_z).clamp(min_eye_z, max_eye_z);
+
+        let mut sprint_rot = sanitize_vec3(self.profile.sprint_rotation_deg);
+        sprint_rot.y *= shoulder_alpha;
+        sprint_rot.z *= shoulder_alpha;
+        let sway_rot = sanitize_vec3(self.sway_rotation_deg.value);
+        let recoil_rot = sanitize_vec3(self.recoil_rotation_deg.value);
+        let raw_rot = sanitize_vec3(sprint_rot * sprint_alpha + (sway_rot + recoil_rot) * weight);
+        let max_rot = sanitize_non_neg(settings.max_rotation_deg);
+        let weapon_rotation_deg = if max_rot > 0.0 {
+            clamp_vec3_magnitude(raw_rot, max_rot)
+        } else {
+            Vec3::ZERO
+        };
+
+        let lateral_offset = finite_or(self.profile.shoulder_lateral_offset_m, 0.14);
+        let camera_offset = sanitize_vec3(
+            Vec3::new(
+                shoulder_alpha * lateral_offset * (1.0 - aim_amount * 0.5),
+                bob_val.y * 0.25,
+                recoil_val.z * 0.15,
+            ) * weight,
         );
-
-        let mut sprint_rot = self.profile.sprint_rotation_deg;
-        sprint_rot.y *= self.shoulder_alpha;
-        sprint_rot.z *= self.shoulder_alpha;
-        let mut weapon_rotation_deg = sprint_rot * self.sprint_alpha
-            + (self.sway_rotation_deg.value + self.recoil_rotation_deg.value) * weight;
-        let rot_len = weapon_rotation_deg.length();
-        if rot_len > settings.max_rotation_deg {
-            weapon_rotation_deg *= settings.max_rotation_deg / rot_len;
-        }
-
-        let camera_offset = Vec3::new(
-            self.shoulder_alpha
-                * self.profile.shoulder_lateral_offset_m
-                * (1.0 - self.aim_amount * 0.5),
-            self.bob_translation.value.y * 0.25,
-            self.recoil_translation.value.z * 0.15,
-        ) * weight;
 
         // Solve two-bone arm IK for primary and support hands in camera space.
-        let primary_shoulder = Vec3::new(0.20 * self.shoulder_alpha, -0.22, -0.05);
-        let support_shoulder = Vec3::new(-0.20 * self.shoulder_alpha, -0.22, -0.05);
-        let primary_pole = Vec3::new(0.4 * self.shoulder_alpha, -1.0, -0.2).normalize();
-        let support_pole = Vec3::new(-0.4 * self.shoulder_alpha, -1.0, -0.2).normalize();
+        let primary_shoulder = Vec3::new(0.20 * shoulder_alpha, -0.22, -0.05);
+        let support_shoulder = Vec3::new(-0.20 * shoulder_alpha, -0.22, -0.05);
+        let primary_pole = Vec3::new(0.4 * shoulder_alpha, -1.0, -0.2).normalize();
+        let support_pole = Vec3::new(-0.4 * shoulder_alpha, -1.0, -0.2).normalize();
 
-        let primary_target =
-            primary_shoulder.lerp(weapon_offset, input.primary_hand_weight.clamp(0.0, 1.0));
-        let mut grip = self.profile.support_grip_offset;
-        grip.x *= self.shoulder_alpha;
-        let support_target = support_shoulder.lerp(
-            weapon_offset + grip,
-            input.support_hand_weight.clamp(0.0, 1.0),
-        );
+        let primary_w = sanitize_clamp(input.primary_hand_weight, 0.0, 1.0);
+        let support_w = sanitize_clamp(input.support_hand_weight, 0.0, 1.0);
+        let primary_target = primary_shoulder.lerp(weapon_offset, primary_w);
+        let mut grip = sanitize_vec3(self.profile.support_grip_offset);
+        grip.x *= shoulder_alpha;
+        let support_target = support_shoulder.lerp(weapon_offset + grip, support_w);
 
         let primary_arm = Self::solve_two_bone_arm(
             primary_shoulder,
@@ -734,8 +880,8 @@ impl HyperFpsArmSolver {
             weapon_offset,
             weapon_rotation_deg,
             camera_offset,
-            aim_amount: self.aim_amount,
-            shoulder_alpha: self.shoulder_alpha,
+            aim_amount,
+            shoulder_alpha,
             primary_arm,
             support_arm,
         }
@@ -752,29 +898,53 @@ impl HyperFpsArmSolver {
         upper_len: f32,
         lower_len: f32,
     ) -> ArmIkSolution {
-        let a = upper_len.max(1e-3);
-        let b = lower_len.max(1e-3);
+        let shoulder = sanitize_vec3(shoulder);
+        let target = sanitize_vec3(target);
+        let pole_hint = sanitize_vec3(pole_hint);
+        let a = finite_or(upper_len, 0.30).clamp(1e-3, 10.0);
+        let b = finite_or(lower_len, 0.28).clamp(1e-3, 10.0);
+
         let to_target = target - shoulder;
-        let raw_dist = to_target.length();
-        let dir = if raw_dist > 1e-5 {
-            to_target / raw_dist
+        let (dir, raw_dist, overflowed) = if to_target.is_finite() {
+            let d = to_target.length();
+            if d.is_finite() {
+                if d > 1e-5 {
+                    (to_target / d, d, false)
+                } else {
+                    (Vec3::Z, d, false)
+                }
+            } else {
+                let max_c = to_target
+                    .x
+                    .abs()
+                    .max(to_target.y.abs())
+                    .max(to_target.z.abs());
+                let scaled = if max_c > 0.0 && max_c.is_finite() {
+                    to_target / max_c
+                } else {
+                    Vec3::Z
+                };
+                (scaled.normalize_or(Vec3::Z), f32::MAX, true)
+            }
         } else {
-            Vec3::Z
+            (Vec3::Z, 0.0, true)
         };
 
-        let min_reach = (a - b).abs() + 1e-4;
-        let max_reach = (a + b) - 1e-4;
-        let clamped_reach = raw_dist > max_reach || raw_dist < min_reach;
+        let min_reach = ((a - b).abs() + 1e-4).min(a + b);
+        let max_reach = ((a + b) - 1e-4).max(min_reach);
+        let clamped_reach = overflowed || raw_dist > max_reach || raw_dist < min_reach;
         let dist = raw_dist.clamp(min_reach, max_reach);
         let wrist = shoulder + dir * dist;
 
         // Law of cosines for shoulder angle.
-        let cos_angle = ((a * a + dist * dist - b * b) / (2.0 * a * dist)).clamp(-1.0, 1.0);
+        let cos_angle =
+            finite_or((a * a + dist * dist - b * b) / (2.0 * a * dist), 1.0).clamp(-1.0, 1.0);
         let sin_angle = (1.0 - cos_angle * cos_angle).max(0.0).sqrt();
 
         // Orthonormalize pole direction perpendicular to `dir`.
         let mut bend_dir = pole_hint - dir * pole_hint.dot(dir);
-        if bend_dir.length_squared() < 1e-6 {
+        let bend_sq = bend_dir.length_squared();
+        if !bend_sq.is_finite() || bend_sq < 1e-6 {
             let fallback = if dir.y.abs() < 0.9 {
                 Vec3::NEG_Y
             } else {
@@ -782,7 +952,7 @@ impl HyperFpsArmSolver {
             };
             bend_dir = fallback - dir * fallback.dot(dir);
         }
-        bend_dir = bend_dir.normalize();
+        bend_dir = bend_dir.normalize_or(Vec3::NEG_Y);
 
         let elbow = shoulder + dir * (a * cos_angle) + bend_dir * (a * sin_angle);
         ArmIkSolution {
@@ -794,13 +964,111 @@ impl HyperFpsArmSolver {
     }
 }
 
+const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+#[inline]
+fn fnv1a_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+    }
+    hash
+}
+
+#[inline]
+fn fnv1a_f32(hash: u64, value: f32) -> u64 {
+    let bits = if value == 0.0 {
+        0.0_f32.to_bits()
+    } else if value.is_nan() {
+        0x7fc0_0000
+    } else {
+        value.to_bits()
+    };
+    fnv1a_bytes(hash, &bits.to_le_bytes())
+}
+
+#[inline]
+fn fnv1a_vec3(mut hash: u64, v: Vec3) -> u64 {
+    hash = fnv1a_f32(hash, v.x);
+    hash = fnv1a_f32(hash, v.y);
+    fnv1a_f32(hash, v.z)
+}
+
+#[inline]
+fn fnv1a_spring(mut hash: u64, s: &SpringDamper3) -> u64 {
+    hash = fnv1a_vec3(hash, s.value);
+    fnv1a_vec3(hash, s.velocity)
+}
+
+#[inline]
+fn finite_or(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v } else { fallback }
+}
+
+#[inline]
+fn sanitize_non_neg(v: f32) -> f32 {
+    let f = finite_or(v, 0.0);
+    if f > 0.0 { f } else { 0.0 }
+}
+
+#[inline]
+fn sanitize_clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    let lo_f = finite_or(lo, 0.0);
+    let hi_f = finite_or(hi, lo_f).max(lo_f);
+    finite_or(v, lo_f).clamp(lo_f, hi_f)
+}
+
+#[inline]
+fn sanitize_vec2(v: Vec2) -> Vec2 {
+    Vec2::new(finite_or(v.x, 0.0), finite_or(v.y, 0.0))
+}
+
+#[inline]
+fn sanitize_vec3(v: Vec3) -> Vec3 {
+    Vec3::new(
+        finite_or(v.x, 0.0),
+        finite_or(v.y, 0.0),
+        finite_or(v.z, 0.0),
+    )
+}
+
+#[inline]
+fn clamp_vec3_magnitude(v: Vec3, max_mag: f32) -> Vec3 {
+    let v = sanitize_vec3(v);
+    let limit = sanitize_non_neg(max_mag);
+    if limit == 0.0 {
+        return Vec3::ZERO;
+    }
+    let len = v.length();
+    if len.is_finite() {
+        if len > limit {
+            v * (limit / len)
+        } else {
+            v
+        }
+    } else {
+        let max_c = v.x.abs().max(v.y.abs()).max(v.z.abs());
+        if max_c > 0.0 && max_c.is_finite() {
+            (v / max_c).normalize_or(Vec3::ZERO) * limit
+        } else {
+            Vec3::ZERO
+        }
+    }
+}
+
 #[inline]
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t.clamp(0.0, 1.0)
+    let a = finite_or(a, 0.0);
+    let b = finite_or(b, a);
+    a + (b - a) * sanitize_clamp(t, 0.0, 1.0)
 }
 
 #[inline]
 fn move_toward(current: f32, target: f32, max_delta: f32) -> f32 {
+    let current = finite_or(current, 0.0);
+    let target = finite_or(target, current);
+    let max_delta = sanitize_non_neg(max_delta);
     let diff = target - current;
     if diff.abs() <= max_delta {
         target

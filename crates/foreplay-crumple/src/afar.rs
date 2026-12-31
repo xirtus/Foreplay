@@ -5,9 +5,9 @@
 //! is too small to be seen is left out, and so is what nobody can see from any side.
 
 use crate::coarse::{Sheets, coarsen_for_show};
+use crate::shape::Quick;
 use bevy_math::{Vec2, Vec3};
 use rayon::prelude::*;
-use std::collections::HashMap;
 
 /// One part as it is drawn from near, its triangles counted from its own first point.
 #[derive(Clone, Debug)]
@@ -70,7 +70,7 @@ fn thin(p: &Near, size: f32, off: f32) -> Option<Far> {
         return None;
     }
     // sewn up where creases have split it
-    let mut name: HashMap<[i32; 3], u32> = HashMap::new();
+    let mut name: Quick<[i32; 3], u32> = Quick::with_capacity_and_hasher(p.points.len(), Default::default());
     let mut points = vec![];
     let sewn: Vec<u32> = p.points.iter().map(|q| *name.entry((*q * 1e5).round().as_ivec3().to_array()).or_insert_with(|| {
         points.push(*q);

@@ -243,7 +243,7 @@ impl Dressed {
             }
         }
         self.wear_loose(design, fabric);
-        if !self.settle(see) {
+        if !self.settle(tuck && design.trousers.is_none(), see) {
             return false;
         }
         if need {
@@ -306,18 +306,28 @@ impl Dressed {
     /// before the first [`Self::step`], inner garments first.
     pub fn put_on(&mut self, cut: Cut, style: &Style, fabric: &Fabric) {
         self.put_on_loose(cut, style, fabric);
-        self.settle(&mut |_| true);
+        self.settle(false, &mut |_| true);
     }
 
-    fn settle(&mut self, see: &mut dyn FnMut(&Self) -> bool) -> bool {
+    /// `loose` is what closes at the waist without being cut to it.
+    fn settle(&mut self, loose: bool, see: &mut dyn FnMut(&Self) -> bool) -> bool {
+        /// So far a loose waistband may settle before it is held where it is, metres.
+        const SLIDES: f32 = 0.04;
         // Cloth taken off a hanger does not whip about.
         let drag = std::mem::replace(&mut self.cloth.drag, 9.0);
         // a bib would fall over and a tube slide down before anything held it
         if matches!(self.worn.last().map(|w| w.cut), Some(Cut::Made(Top::Bib { .. } | Top::Tube { .. }))) {
             self.hold(self.worn.len() - 1);
         }
+        let band: Vec<usize> = self.worn.last().filter(|_| loose).map_or(Vec::new(), |w| {
+            let top = w.sewn.at.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+            (0..w.sewn.at.len()).filter(|i| w.sewn.at[*i].y > top - 0.025).map(|i| i + w.point).collect()
+        });
+        let high = |d: &Self| band.iter().map(|i| d.cloth.at[*i].y).sum::<f32>() / band.len().max(1) as f32;
+        let (from, mut held) = (high(self), false);
         for k in 0..24 {
-            if k == 12 {
+            if !held && (k == 12 || high(self) < from - SLIDES) {
+                held = true;
                 self.hold(self.worn.len() - 1);
             }
             self.cloth.step(&self.body, 1.0 / 60.0);
@@ -479,10 +489,57 @@ impl Dressed {
     }
 }
 
+/// Validates and loads optional `NEDO0001` cloth-optimizer weights from `bytes`.
+///
+/// Returns `Ok(None)` when no weights buffer is provided. Otherwise decodes and validates
+/// the header, payload size, and finite parameter invariant via `savile::nedo::NedoNet`
+/// (`savile` is aliased as `foreplay-drape` in this workspace).
+///
+/// # Errors
+/// Returns the codec validation error if `bytes` is malformed or contains `NaN`/`Inf`.
+pub fn load_nedo_weights(bytes: Option<&[u8]>) -> Result<Option<foreplay_drape::nedo::NedoNet>, &'static str> {
+    bytes.map(foreplay_drape::nedo::NedoNet::from_bytes).transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Motion, PersonRecipe};
+
+    #[test]
+    fn loads_nedo_weights_and_rejects_malformed_bytes() {
+        use foreplay_drape::nedo::{
+            NEDO_HEADER_BYTES, NEDO_PARAM_COUNT, NEDO_WEIGHTS_BYTES, NedoNet,
+        };
+
+        assert!(load_nedo_weights(None).unwrap().is_none());
+
+        let net = NedoNet::new_deterministic(7);
+        let bytes = net.to_bytes();
+        assert_eq!(bytes.len(), NEDO_WEIGHTS_BYTES);
+        let loaded = load_nedo_weights(Some(&bytes)).unwrap().expect("weights present");
+        assert_eq!(loaded.param_count(), NEDO_PARAM_COUNT);
+        assert_eq!(loaded.as_flat_weights(), net.as_flat_weights());
+
+        assert!(load_nedo_weights(Some(&bytes[..NEDO_HEADER_BYTES - 1])).is_err());
+
+        let mut bad_magic = bytes.clone();
+        bad_magic[0] = b'X';
+        assert!(load_nedo_weights(Some(&bad_magic)).is_err());
+
+        let mut bad_ver = bytes.clone();
+        bad_ver[8..12].copy_from_slice(&2u32.to_le_bytes());
+        assert!(load_nedo_weights(Some(&bad_ver)).is_err());
+
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(load_nedo_weights(Some(&trailing)).is_err());
+
+        let mut nan_weight = bytes;
+        nan_weight[NEDO_HEADER_BYTES..NEDO_HEADER_BYTES + 4]
+            .copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(load_nedo_weights(Some(&nan_weight)).is_err());
+    }
 
     /// All the way down onto the heels and there for a moment: the knee does not come through. In
     /// cloth as coarse as this a kneecap still looks out between its threads.

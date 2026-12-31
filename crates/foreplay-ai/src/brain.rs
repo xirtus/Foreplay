@@ -72,9 +72,16 @@ pub struct Fact {
 
 impl Fact {
     /// Puts a raw value on the scale. `low` may be above `high`.
+    #[inline]
     pub fn scaled(&self, raw: f32) -> f32 {
+        if !raw.is_finite() {
+            return 0.0;
+        }
+        if self.low.to_bits() == 0 && self.high == 1.0 {
+            return raw.clamp(0.0, 1.0);
+        }
         let span = self.high - self.low;
-        if span == 0.0 || !raw.is_finite() {
+        if span == 0.0 {
             return 0.0;
         }
         ((raw - self.low) / span).clamp(0.0, 1.0)
@@ -130,6 +137,67 @@ impl Curve {
                 }
             }
         }
+    }
+}
+
+const PRESS_CACHE_SLOTS: usize = 16;
+const OVERLAY_CAP: usize = 8;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PressEntry {
+    x_bits: u32,
+    mid_bits: u32,
+    steep_bits: u32,
+    val: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PressCache {
+    valid: u16,
+    entries: [PressEntry; PRESS_CACHE_SLOTS],
+}
+
+impl PressCache {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            valid: 0,
+            entries: [PressEntry::default(); PRESS_CACHE_SLOTS],
+        }
+    }
+
+    #[inline]
+    fn get_or_eval(&mut self, fact: FactId, x: f32, middle: f32, steep: f32) -> f32 {
+        let slot = (fact.0 as usize) & (PRESS_CACHE_SLOTS - 1);
+        let bit = 1u16 << slot;
+        let x_bits = x.to_bits();
+        let mid_bits = middle.to_bits();
+        let steep_bits = steep.to_bits();
+        let e = &mut self.entries[slot];
+        if (self.valid & bit) != 0
+            && e.x_bits == x_bits
+            && e.mid_bits == mid_bits
+            && e.steep_bits == steep_bits
+        {
+            return e.val;
+        }
+        let val = 1.0 / (1.0 + (-steep * (x - middle)).exp());
+        *e = PressEntry {
+            x_bits,
+            mid_bits,
+            steep_bits,
+            val,
+        };
+        self.valid |= bit;
+        val
+    }
+}
+
+#[inline]
+fn eval_curve(curve: &Curve, fact: FactId, x: f32, press: &mut PressCache) -> f32 {
+    match curve {
+        Curve::Press { middle, steep } => press.get_or_eval(fact, x, *middle, *steep),
+        _ => curve.at(x),
     }
 }
 
@@ -289,6 +357,29 @@ impl Task {
         };
         (self.weight * evened(open, self.gates.len()) * sum).max(0.0)
     }
+
+    #[inline]
+    fn score_known(&self, known: &[f32], press: &mut PressCache) -> f32 {
+        let mut open = 1.0;
+        for (f, c) in &self.gates {
+            let x = known[f.0 as usize];
+            open *= eval_curve(c, *f, x, press).max(0.0);
+            if open <= 0.0 {
+                return 0.0;
+            }
+        }
+        let mut pulls = 0.0f32;
+        for p in &self.pulls {
+            pulls += p.gives_known(known, press);
+        }
+        // With no pull and no base the gates alone decide.
+        let sum = if self.pulls.is_empty() && self.base == 0.0 {
+            1.0
+        } else {
+            self.base + pulls
+        };
+        (self.weight * evened(open, self.gates.len()) * sum).max(0.0)
+    }
 }
 
 /// A product of many shares is small even when every share is good. This gives
@@ -306,6 +397,17 @@ impl Pull {
             self.weight * self.curve.at(known(self.fact)),
             |v, (f, c)| v * c.at(known(*f)),
         )
+    }
+
+    #[inline]
+    fn gives_known(&self, known: &[f32], press: &mut PressCache) -> f32 {
+        let x = known[self.fact.0 as usize];
+        let mut v = self.weight * eval_curve(&self.curve, self.fact, x, press);
+        for (f, c) in &self.times {
+            let tx = known[f.0 as usize];
+            v *= eval_curve(c, *f, tx, press);
+        }
+        v
     }
 }
 
@@ -495,6 +597,8 @@ pub struct Brain {
     next: Option<Arc<Mind>>,
     known: Box<[f32]>,
     past: Box<[Past]>,
+    /// Canonical mask of tasks (up to 64) where `past[i].shut_until > 0.0`.
+    shut_mask: u64,
     doing: Option<Doing>,
     /// Watches that hold now, one bit each, and when they last called.
     awake: u64,
@@ -531,6 +635,7 @@ impl Brain {
             next: None,
             known: vec![0.0; f].into(),
             past: vec![Past::default(); t].into(),
+            shut_mask: 0,
             doing: None,
             awake: 0,
             called: vec![0.0; w].into(),
@@ -541,16 +646,31 @@ impl Brain {
     /// What has to be kept of it. Facts are not: set them again before the next look.
     pub fn kept(&self, now: f64) -> Kept {
         let past = || (0..self.past.len()).map(|i| (TaskId(i as u16), self.past[i]));
+        let shut = if self.past.len() <= 64 && now >= 0.0 {
+            let mut v = Vec::new();
+            let mut m = self.shut_mask;
+            while m != 0 {
+                let i = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let until = self.past[i].shut_until;
+                if until > now {
+                    v.push((TaskId(i as u16), until));
+                }
+            }
+            v
+        } else {
+            past()
+                .filter(|(_, p)| p.shut_until > now)
+                .map(|(t, p)| (t, p.shut_until))
+                .collect()
+        };
         Kept {
             doing: self.doing,
             worn: past()
                 .filter(|&(t, _)| self.worn(t, now) > 0)
                 .map(|(t, p)| (t, p.worn, p.worn_at))
                 .collect(),
-            shut: past()
-                .filter(|(_, p)| p.shut_until > now)
-                .map(|(t, p)| (t, p.shut_until))
-                .collect(),
+            shut,
             awake: self.awake,
             called: (0..self.called.len())
                 .filter(|&i| self.called[i] > 0.0)
@@ -567,7 +687,15 @@ impl Brain {
             (p.worn, p.worn_at) = (worn, at);
         }
         for &(t, until) in &k.shut {
-            self.past[t.0 as usize].shut_until = until;
+            let i = t.0 as usize;
+            self.past[i].shut_until = until;
+            if i < 64 {
+                if until > 0.0 {
+                    self.shut_mask |= 1u64 << i;
+                } else {
+                    self.shut_mask &= !(1u64 << i);
+                }
+            }
         }
         self.awake = k.awake;
         for &(i, at) in &k.called {
@@ -595,36 +723,78 @@ impl Brain {
 
     /// Weighs what can be done now.
     pub fn look(&mut self, now: f64) -> Look<'_> {
+        let doing = self.doing.map(|d| (d.task, d.target));
         Look {
             brain: self,
             now,
+            doing,
+            offer_count: 0,
             best: None,
             others: [None; OTHERS],
+            keep_others: true,
             current: None,
+            press: PressCache::new(),
+        }
+    }
+
+    /// Weighs what can be done now when choosing only the single best offer
+    /// (skips maintaining the runner-up array used by [`Look::choose_among`]).
+    pub fn look_best(&mut self, now: f64) -> Look<'_> {
+        let doing = self.doing.map(|d| (d.task, d.target));
+        Look {
+            brain: self,
+            now,
+            doing,
+            offer_count: 0,
+            best: None,
+            others: [None; OTHERS],
+            keep_others: false,
+            current: None,
+            press: PressCache::new(),
+        }
+    }
+
+    #[inline]
+    fn is_shut(&self, task: usize, now: f64) -> bool {
+        if self.past.len() <= 64 && now >= 0.0 {
+            (self.shut_mask & (1u64 << task)) != 0 && self.past[task].shut_until > now
+        } else {
+            self.past[task].shut_until > now
+        }
+    }
+
+    #[inline]
+    fn worn_of(&self, task: usize, tiring: Tiring, now: f64) -> u8 {
+        let p = &self.past[task];
+        if p.worn == 0 {
+            return 0;
+        }
+        if tiring.recovers > 0.0 {
+            let rested = ((now - p.worn_at).max(0.0) / f64::from(tiring.recovers)) as u64;
+            p.worn.saturating_sub(rested.min(255) as u8)
+        } else {
+            p.worn
         }
     }
 
     fn worn(&self, task: TaskId, now: f64) -> u8 {
-        let p = &self.past[task.0 as usize];
-        match self.mind.tasks[task.0 as usize].tiring {
-            Some(t) if t.recovers > 0.0 => {
-                let rested = ((now - p.worn_at).max(0.0) / f64::from(t.recovers)) as u64;
-                p.worn.saturating_sub(rested.min(255) as u8)
-            }
-            Some(_) => p.worn,
+        let task_idx = task.0 as usize;
+        match self.mind.tasks[task_idx].tiring {
+            Some(t) => self.worn_of(task_idx, t, now),
             None => 0,
         }
     }
 
     /// What a task is worth now, with the facts of one target.
     pub fn score(&self, task: TaskId, with: &[(FactId, f32)], now: f64) -> f32 {
-        if self.past[task.0 as usize].shut_until > now {
+        let task_idx = task.0 as usize;
+        if self.is_shut(task_idx, now) {
             return 0.0;
         }
-        let t = &self.mind.tasks[task.0 as usize];
+        let t = &self.mind.tasks[task_idx];
         let fresh = match t.tiring {
             Some(tiring) => {
-                let worn = self.worn(task, now);
+                let worn = self.worn_of(task_idx, tiring, now);
                 if tiring.most > 0 && worn >= tiring.most {
                     return 0.0;
                 }
@@ -635,7 +805,61 @@ impl Brain {
         t.score(&|f| self.knows(f, with)) * fresh
     }
 
+    fn score_with_cache(
+        &mut self,
+        task: TaskId,
+        with: &[(FactId, f32)],
+        now: f64,
+        press: &mut PressCache,
+    ) -> f32 {
+        let task_idx = task.0 as usize;
+        if self.is_shut(task_idx, now) {
+            return 0.0;
+        }
+        let fresh = match self.mind.tasks[task_idx].tiring {
+            Some(tiring) => {
+                let worn = self.worn_of(task_idx, tiring, now);
+                if tiring.most > 0 && worn >= tiring.most {
+                    return 0.0;
+                }
+                (1.0 - tiring.each * f32::from(worn)).max(0.0)
+            }
+            None => 1.0,
+        };
+        if with.is_empty() {
+            let t = &self.mind.tasks[task_idx];
+            return t.score_known(&self.known, press) * fresh;
+        }
+        if with.len() <= OVERLAY_CAP && self.known.len() <= 64 {
+            let mut saved = [(0usize, 0.0f32); OVERLAY_CAP];
+            let mut saved_len = 0usize;
+            let mut seen = 0u64;
+            for &(fact, raw) in with {
+                let idx = fact.0 as usize;
+                if idx < self.known.len() {
+                    let bit = 1u64 << idx;
+                    if (seen & bit) == 0 {
+                        seen |= bit;
+                        saved[saved_len] = (idx, self.known[idx]);
+                        saved_len += 1;
+                        self.known[idx] = self.mind.facts[idx].scaled(raw);
+                    }
+                }
+            }
+            let s = self.mind.tasks[task_idx].score_known(&self.known, press);
+            for &(idx, old) in &saved[..saved_len] {
+                self.known[idx] = old;
+            }
+            return s * fresh;
+        }
+        self.mind.tasks[task_idx].score(&|f| self.knows(f, with)) * fresh
+    }
+
+    #[inline]
     fn knows(&self, fact: FactId, with: &[(FactId, f32)]) -> f32 {
+        if with.is_empty() {
+            return self.known[fact.0 as usize];
+        }
         with.iter()
             .find(|w| w.0 == fact)
             .map_or(self.known[fact.0 as usize], |w| {
@@ -693,21 +917,50 @@ impl Brain {
     pub fn end(&mut self, how: End, now: f64) -> Option<TaskId> {
         let was = self.doing.take().map(|d| d.task);
         if let Some(task) = was {
-            let worn = self.worn(task, now);
-            let setback = f64::from(self.mind.tasks[task.0 as usize].setback);
-            let p = &mut self.past[task.0 as usize];
+            let task_idx = task.0 as usize;
             match how {
                 End::Done => {
+                    let worn = self.worn(task, now);
+                    let p = &mut self.past[task_idx];
                     p.worn = worn.saturating_add(1);
                     p.worn_at = now;
                     // Something worked, so what failed may be worth another try.
-                    for (i, p) in self.past.iter_mut().enumerate() {
-                        if i != task.0 as usize {
-                            p.shut_until = p.shut_until.min(now);
+                    if self.past.len() <= 64 && now >= 0.0 {
+                        let mut m = self.shut_mask & !(1u64 << task_idx);
+                        while m != 0 {
+                            let i = m.trailing_zeros() as usize;
+                            m &= m - 1;
+                            let p = &mut self.past[i];
+                            if p.shut_until > now {
+                                p.shut_until = now;
+                                if now <= 0.0 {
+                                    self.shut_mask &= !(1u64 << i);
+                                }
+                            }
+                        }
+                    } else {
+                        for (i, p) in self.past.iter_mut().enumerate() {
+                            if i != task_idx {
+                                p.shut_until = p.shut_until.min(now);
+                                if i < 64 && p.shut_until <= 0.0 {
+                                    self.shut_mask &= !(1u64 << i);
+                                }
+                            }
                         }
                     }
                 }
-                End::Failed => p.shut_until = now + setback,
+                End::Failed => {
+                    let setback = f64::from(self.mind.tasks[task_idx].setback);
+                    let until = now + setback;
+                    self.past[task_idx].shut_until = until;
+                    if task_idx < 64 {
+                        if until > 0.0 {
+                            self.shut_mask |= 1u64 << task_idx;
+                        } else {
+                            self.shut_mask &= !(1u64 << task_idx);
+                        }
+                    }
+                }
                 End::Replaced => {}
             }
         }
@@ -823,9 +1076,13 @@ impl Brain {
         }
         for (i, t) in old.mind.tasks.iter().enumerate() {
             if let Some(to) = self.mind.task_named(&t.name) {
-                self.past[to.0 as usize] = old.past[i];
+                let to_idx = to.0 as usize;
+                self.past[to_idx] = old.past[i];
+                if to_idx < 64 && old.past[i].shut_until > 0.0 {
+                    self.shut_mask |= 1u64 << to_idx;
+                }
                 if let Some(d) = old.doing.filter(|d| d.task.0 as usize == i) {
-                    let last = self.mind.tasks[to.0 as usize].steps.len().saturating_sub(1) as u16;
+                    let last = self.mind.tasks[to_idx].steps.len().saturating_sub(1) as u16;
                     self.doing = Some(Doing {
                         task: to,
                         step: d.step.min(last),
@@ -849,42 +1106,73 @@ impl Brain {
 /// How many offers besides the best can be picked in [`Look::choose_among`].
 const OTHERS: usize = 5;
 
+#[derive(Clone, Copy, Debug)]
+struct OfferRef {
+    score: f32,
+    task: TaskId,
+    target: u32,
+    idx: u32,
+}
+
 /// One round of weighing. Offer everything that is possible, then choose.
 #[derive(Debug)]
 pub struct Look<'a> {
     brain: &'a mut Brain,
     now: f64,
-    best: Option<(f32, TaskId, u32)>,
+    doing: Option<(TaskId, u32)>,
+    offer_count: u32,
+    best: Option<OfferRef>,
     /// The strongest offers below the best, for [`Look::choose_among`].
-    others: [Option<(f32, TaskId, u32)>; OTHERS],
+    others: [Option<OfferRef>; OTHERS],
+    keep_others: bool,
     /// What the task at hand is worth now, if it is still on offer.
     current: Option<f32>,
+    press: PressCache,
 }
 
 impl Look<'_> {
     /// Weighs one task for one target and says what it is worth.
     pub fn offer(&mut self, task: TaskId, target: u32, with: &[(FactId, f32)]) -> f32 {
-        let score = self.brain.score(task, with, self.now);
-        if self
+        let idx = self.offer_count;
+        self.offer_count = idx + 1;
+        let score = self
             .brain
-            .doing
-            .is_some_and(|d| d.task == task && d.target == target)
-        {
+            .score_with_cache(task, with, self.now, &mut self.press);
+        if self.doing == Some((task, target)) {
             self.current = Some(score);
         }
-        let offer = (score, task, target);
         if score > 0.0 {
-            if self.best.is_none_or(|b| self.beats(offer, b)) {
+            let offer = OfferRef {
+                score,
+                task,
+                target,
+                idx,
+            };
+            let replaces_best = match self.best {
+                None => true,
+                Some(b) if score > b.score => true,
+                Some(b) if score != b.score => false,
+                Some(b) => self.beats(offer, b),
+            };
+            if replaces_best {
                 let was = self.best.replace(offer);
-                self.runner_up(was);
-            } else {
+                if self.keep_others {
+                    self.runner_up(was);
+                }
+            } else if self.keep_others {
                 self.runner_up(Some(offer));
             }
         }
         score
     }
 
-    fn runner_up(&mut self, mut offer: Option<(f32, TaskId, u32)>) {
+    /// The offer index (0-based order of [`Look::offer`] calls) of the current best offer.
+    #[inline]
+    pub fn best_index(&self) -> Option<usize> {
+        self.best.map(|b| b.idx as usize)
+    }
+
+    fn runner_up(&mut self, mut offer: Option<OfferRef>) {
         for i in 0..OTHERS {
             let Some(o) = offer else { return };
             if self.others[i].is_none_or(|b| self.beats(o, b)) {
@@ -894,14 +1182,14 @@ impl Look<'_> {
     }
 
     /// One of the offers within `near` of the best.
-    fn loosely(&self, near: f32, dice: u32) -> Option<(f32, TaskId, u32)> {
+    fn loosely(&self, near: f32, dice: u32) -> Option<OfferRef> {
         let best = self.best?;
         let rank = |t: TaskId| self.brain.mind.tasks[t.0 as usize].priority;
-        let doing = self.brain.doing.map(|d| (d.task, d.target));
-        let share = |o: &(f32, TaskId, u32)| {
+        let doing = self.doing;
+        let share = |o: &OfferRef| {
             // Straight down to nothing at the edge.
-            if rank(o.1) == rank(best.1) && Some((o.1, o.2)) != doing {
-                (1.0 - (best.0 - o.0) / near).max(0.0)
+            if rank(o.task) == rank(best.task) && Some((o.task, o.target)) != doing {
+                (1.0 - (best.score - o.score) / near).max(0.0)
             } else {
                 0.0
             }
@@ -921,18 +1209,28 @@ impl Look<'_> {
         Some(best)
     }
 
-    fn beats(&self, a: (f32, TaskId, u32), b: (f32, TaskId, u32)) -> bool {
-        let rank = |x: (f32, TaskId, u32)| {
-            (
-                self.brain.mind.tasks[x.1.0 as usize].priority,
-                self.brain.whim(x.1, x.2),
-            )
-        };
-        a.0 > b.0 || a.0 == b.0 && rank(a) > rank(b)
+    #[inline]
+    fn beats(&self, a: OfferRef, b: OfferRef) -> bool {
+        if a.score > b.score {
+            return true;
+        }
+        if a.score != b.score {
+            return false;
+        }
+        let pa = self.brain.mind.tasks[a.task.0 as usize].priority;
+        let pb = self.brain.mind.tasks[b.task.0 as usize].priority;
+        pa > pb
+            || (pa == pb && self.brain.whim(a.task, a.target) > self.brain.whim(b.task, b.target))
     }
 
     pub fn choose(self) -> Choice {
         self.choose_among(0.0, 0)
+    }
+
+    /// Like [`Look::choose`], but also returns the winning offer index when
+    /// returning [`Choice::Start`].
+    pub fn choose_index(self) -> (Choice, Option<usize>) {
+        self.choose_among_index(0.0, 0)
     }
 
     /// Like [`Look::choose`], but what is up to `near` worse than the best has
@@ -940,21 +1238,27 @@ impl Look<'_> {
     /// same bench. Only offers of the best one's priority count, and what the
     /// being is doing holds on as ever. `dice` stands for who and when; the
     /// same dice give the same choice.
-    pub fn choose_among(mut self, near: f32, dice: u32) -> Choice {
+    pub fn choose_among(self, near: f32, dice: u32) -> Choice {
+        self.choose_among_index(near, dice).0
+    }
+
+    /// Like [`Look::choose_among`], but also returns the winning offer index
+    /// when returning [`Choice::Start`].
+    pub fn choose_among_index(mut self, near: f32, dice: u32) -> (Choice, Option<usize>) {
         let tasks = &self.brain.mind.tasks;
         if let Some(d) = self.brain.doing {
             let t = &tasks[d.task.0 as usize];
             if !t.yields {
-                return Choice::Keep;
+                return (Choice::Keep, None);
             }
             // No longer on offer: anything will do.
             if let Some(worth) = self.current {
-                let better = self.best.is_some_and(|(score, task, target)| {
-                    (task, target) != (d.task, d.target) && score > worth + t.holds
+                let better = self.best.is_some_and(|b| {
+                    (b.task, b.target) != (d.task, d.target) && b.score > worth + t.holds
                 });
                 if !better {
                     self.brain.doing = Some(Doing { score: worth, ..d });
-                    return Choice::Keep;
+                    return (Choice::Keep, None);
                 }
             }
         }
@@ -962,20 +1266,20 @@ impl Look<'_> {
             self.best = self.loosely(near, dice);
         }
         self.brain.end(End::Replaced, self.now);
-        let Some((score, task, target)) = self.best else {
-            return Choice::Nothing;
+        let Some(best) = self.best else {
+            return (Choice::Nothing, None);
         };
         // The end of the old task may have brought another mind with it.
         let doing = Doing {
-            task,
-            target,
-            score,
+            task: best.task,
+            target: best.target,
+            score: best.score,
             since: self.now,
             step: 0,
             step_since: self.now,
         };
         self.brain.doing = Some(doing);
-        Choice::Start(doing)
+        (Choice::Start(doing), Some(best.idx as usize))
     }
 }
 
@@ -1092,5 +1396,129 @@ mod tests {
             ("hunger", "fear")
         );
         assert!((brain.score(eat, &[(fear, 0.5)], 0.0) - 0.8).abs() < 1e-5);
+    }
+
+    #[test]
+    fn shut_mask_matches_unmasked_scan_at_boundary_sizes_and_nonpositive_now() {
+        let check_invariants = |b: &Brain, now: f64| {
+            let expected_mask = (0..b.past.len().min(64)).fold(0u64, |acc, i| {
+                if b.past[i].shut_until > 0.0 {
+                    acc | (1u64 << i)
+                } else {
+                    acc
+                }
+            });
+            assert_eq!(
+                b.shut_mask, expected_mask,
+                "shut_mask mismatch (len={}, now={now})",
+                b.past.len()
+            );
+
+            let expected_shut: Vec<(TaskId, f64)> = (0..b.past.len())
+                .filter(|&i| b.past[i].shut_until > now)
+                .map(|i| (TaskId(i as u16), b.past[i].shut_until))
+                .collect();
+            let got_kept = b.kept(now);
+            assert_eq!(
+                got_kept.shut, expected_shut,
+                "kept().shut mismatch (len={}, now={now})",
+                b.past.len()
+            );
+
+            for i in 0..b.past.len() {
+                let tid = TaskId(i as u16);
+                let unmasked_shut = b.past[i].shut_until > now;
+                let s = b.score(tid, &[], now);
+                if unmasked_shut {
+                    assert_eq!(s, 0.0, "shut task {i} scored {s} (now={now})");
+                } else {
+                    assert!(s > 0.0, "open task {i} scored {s} (now={now})");
+                }
+            }
+        };
+
+        for num_tasks in [64usize, 72usize] {
+            let mut m = Mind::new("many_tasks");
+            for i in 0..num_tasks {
+                let setback = match i % 4 {
+                    0 => 0.0,
+                    1 => 5.0,
+                    2 => 20.0,
+                    _ => 100.0,
+                };
+                m.task(Task::new(&format!("t{i}")).base(0.5).setback(setback));
+            }
+            let m = Arc::new(m);
+            let mut b = Brain::new(Arc::clone(&m), 7);
+
+            // Fail tasks across negative, zero, and positive timestamps (including bit 63 and >= 64).
+            let fail_cases: &[(usize, f64)] = &[
+                (0, -10.0),  // until = -10.0 (<= 0.0)
+                (1, -5.0),   // until = 0.0 (== 0.0)
+                (2, -10.0),  // until = 10.0 (> 0.0)
+                (3, -5.0),   // until = 95.0 (> 0.0)
+                (63, 0.0),   // boundary bit 63, until = 100.0
+                (62, -20.0), // until = 0.0
+            ];
+            for &(idx, at) in fail_cases {
+                b.force(TaskId(idx as u16), 0, at);
+                b.end(End::Failed, at);
+            }
+            if num_tasks > 64 {
+                b.force(TaskId(65), 0, -5.0);
+                b.end(End::Failed, -5.0); // until = 0.0
+                b.force(TaskId(71), 0, 0.0);
+                b.end(End::Failed, 0.0); // until = 100.0
+            }
+
+            for now in [-20.0, -10.0, -0.0, 0.0, 5.0, 10.0, 95.0, 150.0] {
+                check_invariants(&b, now);
+            }
+
+            // Round-trip through kept/recall at now = -20.0 and now = 0.0.
+            for snap_now in [-20.0, 0.0, 5.0] {
+                let kept = b.kept(snap_now);
+                let mut rebuilt = Brain::new(Arc::clone(&m), 7);
+                rebuilt.recall(&kept);
+                for check_now in [-20.0, 0.0, 10.0, 150.0] {
+                    let expected_mask = (0..rebuilt.past.len().min(64)).fold(0u64, |acc, i| {
+                        if rebuilt.past[i].shut_until > 0.0 {
+                            acc | (1u64 << i)
+                        } else {
+                            acc
+                        }
+                    });
+                    assert_eq!(rebuilt.shut_mask, expected_mask);
+                    assert_eq!(
+                        rebuilt.kept(check_now).shut,
+                        (0..rebuilt.past.len())
+                            .filter(|&i| rebuilt.past[i].shut_until > check_now)
+                            .map(|i| (TaskId(i as u16), rebuilt.past[i].shut_until))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+
+            // Completing a task at now == 0.0 must clamp all other shut_until down to 0.0 and clear mask bits.
+            b.force(TaskId(4), 0, 0.0);
+            b.end(End::Done, 0.0);
+            check_invariants(&b, -10.0);
+            check_invariants(&b, 0.0);
+            check_invariants(&b, 1.0);
+
+            // Re-fail task 63 and task 10 with positive until, then adopt a reordered mind.
+            b.force(TaskId(10), 0, 0.0);
+            b.end(End::Failed, 0.0); // until = 20.0
+            b.force(TaskId(63), 0, 0.0);
+            b.end(End::Failed, 0.0); // until = 100.0
+            let mut m2 = Mind::new("many_tasks_v2");
+            for i in (0..num_tasks).rev() {
+                m2.task(Task::new(&format!("t{i}")).base(0.5).setback(20.0));
+            }
+            b.change_mind(Arc::new(m2));
+            for now in [-5.0, 0.0, 10.0, 50.0, 150.0] {
+                check_invariants(&b, now);
+            }
+        }
     }
 }

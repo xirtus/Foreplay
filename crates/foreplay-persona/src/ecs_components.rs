@@ -4,7 +4,7 @@
 use crate::body_mhr::PersonaBodyParams;
 use crate::rig_eval::{PersonaRigOutput, PersonaRigSolver, RAW_EXPRESSION_COUNT};
 use crate::skin_optics::SkinComplexionParams;
-use bevy_ecs::prelude::{Component, Query};
+use bevy_ecs::prelude::{Component, Query, Res};
 use foreplay_core::metahuman_contextual::{
     FacsControl, PhonemeToken, PhonemeVisemeCoarticulator, TimedPhoneme,
 };
@@ -191,20 +191,27 @@ impl PersonaSpeechAudioBridge {
 }
 
 /// Bevy 0.20 ECS system that evaluates only Persona entities whose `expression_dirty` flag is set,
-/// writing the resulting [`PersonaRigOutput`] and clearing `expression_dirty`.
+/// writing into their existing [`PersonaRigOutput`] via [`PersonaRigSolver::evaluate_into`] and
+/// clearing `expression_dirty`.
+///
+/// When no [`PersonaRigSolver`] resource is present in the world, existing outputs and
+/// `expression_dirty` flags are preserved untouched rather than wiped by an empty default solver.
 pub fn evaluate_dirty_personas_system(
+    solver: Option<Res<PersonaRigSolver>>,
     mut query: Query<(
         &mut PersonaDirtyFlags,
         &PersonaExpressionState,
         &mut PersonaRigOutput,
     )>,
 ) {
-    let solver = PersonaRigSolver::default();
+    let Some(solver) = solver else {
+        return;
+    };
     for (mut dirty, expr, mut output) in &mut query {
         if !dirty.expression_dirty {
             continue;
         }
-        *output = solver.evaluate(&expr.raw_expressions);
+        solver.evaluate_into(&expr.raw_expressions, &mut output);
         dirty.expression_dirty = false;
     }
 }
@@ -212,12 +219,43 @@ pub fn evaluate_dirty_personas_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rig_eval::{PersonaJointDelta9, PersonaPsdEntry};
     use bevy_ecs::schedule::Schedule;
     use bevy_ecs::world::World;
+
+    fn test_solver() -> PersonaRigSolver {
+        PersonaRigSolver {
+            psd_entries: vec![PersonaPsdEntry {
+                psd_row: 0,
+                raw_col: 0,
+                weight: 1.0,
+            }],
+            joint_control_offsets: vec![0, 1],
+            joint_channels: vec![0],
+            joint_values: vec![PersonaJointDelta9 {
+                tx: 0.01,
+                ty: -0.02,
+                tz: 0.005,
+                rx: 10.0,
+                ry: 0.0,
+                rz: 0.0,
+                sx: 0.0,
+                sy: 0.0,
+                sz: 0.0,
+            }],
+            bs_offsets: vec![0, 1],
+            bs_channels: vec![0],
+            bs_weights: vec![0.8],
+            blendshape_count: 1,
+            rest_positions_m: vec![bevy_math::Vec3::ZERO],
+            rest_rotations: vec![bevy_math::Quat::IDENTITY],
+        }
+    }
 
     #[test]
     fn dirty_only_system_evaluates_dirty_and_skips_clean_entities() {
         let mut world = World::new();
+        world.insert_resource(test_solver());
         let mut schedule = Schedule::default();
         schedule.add_systems(evaluate_dirty_personas_system);
 
@@ -279,6 +317,7 @@ mod tests {
     #[test]
     fn speech_bridge_drives_expression_channels_and_triggers_dirty_eval() {
         let mut world = World::new();
+        world.insert_resource(PersonaRigSolver::default());
         let mut schedule = Schedule::default();
         schedule.add_systems(evaluate_dirty_personas_system);
 
@@ -363,5 +402,87 @@ mod tests {
             expr_ou.raw_expressions[FacsControl::MouthFunnel.index()] > 0.2,
             "OU phoneme should drive MouthFunnel raw expression"
         );
+    }
+
+    #[test]
+    fn missing_solver_resource_preserves_output_and_inserted_solver_evaluates_into() {
+        let solver = test_solver();
+        let mut expr = PersonaExpressionState::default();
+        expr.raw_expressions[0] = 0.5;
+        let expected_populated = solver.evaluate(&expr.raw_expressions);
+        assert_eq!(expected_populated.joint_deltas.len(), 1);
+        assert!((expected_populated.joint_deltas[0].rx - 5.0).abs() < 1e-6);
+        assert!((expected_populated.blendshape_weights[0] - 0.4).abs() < 1e-6);
+
+        let mut world = World::new();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(evaluate_dirty_personas_system);
+
+        // Start with an already-populated PersonaRigOutput and mark dirty with NO solver resource.
+        let entity = world
+            .spawn((
+                PersonaDirtyFlags {
+                    expression_dirty: true,
+                    ..PersonaDirtyFlags::clean()
+                },
+                expr.clone(),
+                expected_populated.clone(),
+            ))
+            .id();
+
+        // Without Res<PersonaRigSolver>, the system must NOT wipe existing output with default().
+        schedule.run(&mut world);
+        assert!(
+            world
+                .get::<PersonaDirtyFlags>(entity)
+                .unwrap()
+                .expression_dirty,
+            "dirty flag must remain set when PersonaRigSolver resource is absent"
+        );
+        assert_eq!(
+            *world.get::<PersonaRigOutput>(entity).unwrap(),
+            expected_populated,
+            "populated PersonaRigOutput must not be wiped when solver resource is absent"
+        );
+
+        // Now insert the real PersonaRigSolver resource and change expression weight to 0.75.
+        world.insert_resource(solver.clone());
+        world
+            .get_mut::<PersonaExpressionState>(entity)
+            .unwrap()
+            .raw_expressions[0] = 0.75;
+        let psd_ptr = world
+            .get::<PersonaRigOutput>(entity)
+            .unwrap()
+            .psd_values
+            .as_ptr();
+        let joints_ptr = world
+            .get::<PersonaRigOutput>(entity)
+            .unwrap()
+            .joint_deltas
+            .as_ptr();
+        let bs_ptr = world
+            .get::<PersonaRigOutput>(entity)
+            .unwrap()
+            .blendshape_weights
+            .as_ptr();
+
+        schedule.run(&mut world);
+        assert!(
+            !world
+                .get::<PersonaDirtyFlags>(entity)
+                .unwrap()
+                .expression_dirty
+        );
+        let updated = world.get::<PersonaRigOutput>(entity).unwrap();
+        let mut expected_75 = expr;
+        expected_75.raw_expressions[0] = 0.75;
+        assert_eq!(*updated, solver.evaluate(&expected_75.raw_expressions));
+        assert!((updated.joint_deltas[0].rx - 7.5).abs() < 1e-6);
+        assert!((updated.blendshape_weights[0] - 0.6).abs() < 1e-6);
+        // Confirm evaluate_into reused existing output allocations.
+        assert_eq!(updated.psd_values.as_ptr(), psd_ptr);
+        assert_eq!(updated.joint_deltas.as_ptr(), joints_ptr);
+        assert_eq!(updated.blendshape_weights.as_ptr(), bs_ptr);
     }
 }

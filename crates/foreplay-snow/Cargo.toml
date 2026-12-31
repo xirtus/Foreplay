@@ -28,6 +28,7 @@ required-features = ["app"]
 [dependencies]
 libm = "0.2.16"
 foreplay-lattice = { path = "../foreplay-lattice" }
+foreplay-ground = { path = "../foreplay-ground" }
 rayon = { version = "1.12", optional = true }
 bevy_math = { workspace = true, optional = true }
 # bevy_math re-exports these types but not the switch that lets them go to the graphics card as bytes

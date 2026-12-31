@@ -237,10 +237,20 @@ pub enum What {
     RefusedCare,
     /// Something happened: a fall, a machine. `n` is [`How`](crate::living::wounds::How).
     Accident,
+    /// Said something ugly to somebody.
+    Insulted,
+    /// Stood there with a gun in the hand.
+    DrewGun,
+    /// Made somebody open the till. `n` is what was in it.
+    HeldUp,
+    /// Drove off in somebody's car. `n` is 1 when they were there.
+    TookCar,
+    /// Went after somebody (`other`), who noticed.
+    Followed,
 }
 
 impl What {
-    pub const ALL: [Self; 174] = {
+    pub const ALL: [Self; 179] = {
         use What::*;
         [
             Nothing,
@@ -417,6 +427,11 @@ impl What {
             ShotByMistake,
             RefusedCare,
             Accident,
+            Insulted,
+            DrewGun,
+            HeldUp,
+            TookCar,
+            Followed,
         ]
     };
 
@@ -435,6 +450,10 @@ impl What {
             WalkedHome => 0.3,
             Threatened | ShotByMistake => -0.6,
             LaidBait => -0.4,
+            Insulted | Followed => -0.35,
+            DrewGun => -0.6,
+            HeldUp => -0.9,
+            TookCar => -0.7,
             Betrayed => -0.4,
             Smashed => -0.8,
             BrokeWord => -0.25,
@@ -445,6 +464,7 @@ impl What {
             Mugged => -0.9,
             StoleLetGo => return other.map(|o| (o, -0.5)),
             CaughtBurglar | FoughtOffMugger => return other.map(|o| (o, -0.8)),
+            Accident => return other.filter(|&o| o != who).map(|o| (o, -0.75)),
             _ => return None,
         };
         Some((who, worth))
@@ -498,6 +518,8 @@ impl What {
             Scared => (-0.4, 0.0),
             WalkedHome => (0.2, 0.4),
             Threatened => (0.0, -0.6),
+            Insulted | Followed => (0.0, -0.4),
+            HeldUp | TookCar => (0.0, -0.9),
             Gathered | ShotGame => (0.3, 0.0),
             ShotByMistake => (-0.9, -0.9),
             RaiseWon => (0.6, 0.0),
@@ -629,14 +651,18 @@ impl What {
             Exposed => [NONE, LOST, SICKENED],
             Bribed | LaidBait => [NONE, NONE, SICKENED],
             // What frightens them.
-            Mugged | Threatened | Extorted => [NONE, THREAT, AFRAID],
+            Mugged | Threatened | Extorted | HeldUp | Followed => [NONE, THREAT, AFRAID],
+            DrewGun => [NONE, NONE, SHOCK],
+            Insulted => [NONE, HURT, NONE],
+            TookCar => [NONE, ROBBED, AFRAID],
             Mauled => [NONE, TORN, SHOCK],
             Scared => [SHOCK, NONE, NONE],
             Crashed | ShotByMistake => [SHOCK, SHOCK, SHOCK],
             CrashedAlone | HitAnimal | LeftLying => [SHOCK, NONE, SHOCK],
+            Accident => [Feels { pain: 0.8, ..SHOCK }, SHOCK, SHOCK],
             Arrested => [LOST, NONE, NONE],
             Relived => [AFRAID, NONE, NONE],
-            Injured => [Feels { pain: 1.0, ..LOST }, NONE, NONE],
+            Injured => [Feels { pain: 1.0, ..LOST }, NONE, SHOCK],
             Evicted | FellIll => [LOST, NONE, NONE],
             // What they mourn or miss.
             Died => [NONE, NONE, SAD],
@@ -675,7 +701,9 @@ impl What {
             Confided | Alms | Runs => 1.5,
             CameForSmell | Gathered => 0.5,
             WalkedHome | ShotGame => 1.0,
-            Threatened => 3.0,
+            Threatened | DrewGun => 3.0,
+            Insulted | Followed => 1.0,
+            HeldUp | TookCar => 5.0,
             ShotByMistake => 5.0,
             Spilled | Cut => 1.0,
             Slipped | Scared | KeptFind | RefusedCare => 1.5,
@@ -865,6 +893,22 @@ impl Default for Events {
     }
 }
 
+/// Counts elements of sorted `a` that appear in sorted, deduplicated `b`.
+fn sorted_overlap(a: &[EventId], b: &[EventId]) -> usize {
+    let (mut i, mut j, mut count) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                count += 1;
+                i += 1;
+            }
+        }
+    }
+    count
+}
+
 impl Chronicle {
     pub fn add(&mut self, mut e: Event) -> EventId {
         // Nobody knows any more what led to it.
@@ -897,49 +941,62 @@ impl Chronicle {
 
     /// The best stories so far: long chains, with weight, variety and more than one person.
     pub fn stories(&self, most: usize) -> Vec<Vec<EventId>> {
-        let led_on: std::collections::HashSet<EventId> =
-            self.events.iter().map(|e| e.cause).collect();
+        let mut led_on: std::collections::HashSet<EventId> =
+            std::collections::HashSet::with_capacity(self.events.list.len());
+        led_on.extend(self.events.iter().map(|e| e.cause));
+        let mut chain: Vec<EventId> = Vec::new();
+        let mut kinds: Vec<What> = Vec::new();
+        let mut cast: Vec<Id> = Vec::new();
         let mut found: Vec<(f32, Vec<EventId>)> = Vec::new();
         for (id, _) in self.events.numbered() {
             if led_on.contains(&id) {
                 continue;
             }
-            let chain = self.back(id);
+            chain.clear();
+            let mut at = id;
+            while at != 0 && chain.len() < 40 {
+                chain.push(at);
+                at = self.events[at as usize].cause;
+            }
             if chain.len() < 3 {
                 continue;
             }
-            let mut kinds: Vec<What> = chain
-                .iter()
-                .map(|&i| self.events[i as usize].what)
-                .collect();
-            let weight: f32 = kinds.iter().map(|k| k.weight()).sum();
+            chain.reverse();
+            kinds.clear();
+            cast.clear();
+            let mut weight: f32 = 0.0;
+            for &i in &chain {
+                let ev = &self.events[i as usize];
+                weight += ev.what.weight();
+                kinds.push(ev.what);
+                cast.push(ev.who);
+                if let Some(other) = ev.other {
+                    cast.push(other);
+                }
+            }
             kinds.sort_unstable();
             kinds.dedup();
-            let mut cast: Vec<Id> = chain
-                .iter()
-                .flat_map(|&i| {
-                    [
-                        Some(self.events[i as usize].who),
-                        self.events[i as usize].other,
-                    ]
-                })
-                .flatten()
-                .collect();
             cast.sort_unstable();
             cast.dedup();
             let variety = kinds.len() as f32 / chain.len() as f32;
             found.push((
                 weight * variety * variety * (cast.len() as f32).sqrt(),
-                chain,
+                chain.clone(),
             ));
         }
         found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         let mut told: Vec<Vec<EventId>> = Vec::new();
+        let mut told_sorted: Vec<Vec<EventId>> = Vec::new();
+        let mut sorted_buf: Vec<EventId> = Vec::new();
         for (_, chain) in found {
+            sorted_buf.clear();
+            sorted_buf.extend_from_slice(&chain);
+            sorted_buf.sort_unstable();
             // A story mostly told already is not a new one.
-            let fresh =
-                |t: &Vec<EventId>| chain.iter().filter(|e| t.contains(e)).count() * 3 < chain.len();
-            if told.iter().all(fresh) {
+            let fresh = |t: &Vec<EventId>| sorted_overlap(&sorted_buf, t) * 3 < sorted_buf.len();
+            if told_sorted.iter().all(fresh) {
+                sorted_buf.dedup();
+                told_sorted.push(sorted_buf.clone());
                 told.push(chain);
                 if told.len() == most {
                     break;
@@ -961,9 +1018,135 @@ pub fn clock(t: Time) -> String {
 }
 
 pub fn dollars(cents: i64) -> String {
-    if cents % 100 == 0 {
-        format!("${}", cents / 100)
+    let neg = cents < 0;
+    let abs = cents.unsigned_abs();
+    let sign = if neg { "-" } else { "" };
+    if abs % 100 == 0 {
+        format!("{sign}${}", abs / 100)
     } else {
-        format!("${}.{:02}", cents / 100, cents % 100)
+        format!("{sign}${}.{:02}", abs / 100, abs % 100)
+    }
+}
+
+#[cfg(test)]
+mod wave6_tests {
+    use super::*;
+
+    fn legacy_stories(chronicle: &Chronicle, most: usize) -> Vec<Vec<EventId>> {
+        let led_on: std::collections::HashSet<EventId> =
+            chronicle.events.iter().map(|e| e.cause).collect();
+        let mut found: Vec<(f32, Vec<EventId>)> = Vec::new();
+        for (id, _) in chronicle.events.numbered() {
+            if led_on.contains(&id) {
+                continue;
+            }
+            let chain = chronicle.back(id);
+            if chain.len() < 3 {
+                continue;
+            }
+            let mut kinds: Vec<What> = chain
+                .iter()
+                .map(|&i| chronicle.events[i as usize].what)
+                .collect();
+            let weight: f32 = kinds.iter().map(|k| k.weight()).sum();
+            kinds.sort_unstable();
+            kinds.dedup();
+            let mut cast: Vec<Id> = chain
+                .iter()
+                .flat_map(|&i| {
+                    [
+                        Some(chronicle.events[i as usize].who),
+                        chronicle.events[i as usize].other,
+                    ]
+                })
+                .flatten()
+                .collect();
+            cast.sort_unstable();
+            cast.dedup();
+            let variety = kinds.len() as f32 / chain.len() as f32;
+            found.push((
+                weight * variety * variety * (cast.len() as f32).sqrt(),
+                chain,
+            ));
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut told: Vec<Vec<EventId>> = Vec::new();
+        for (_, chain) in found {
+            let fresh =
+                |t: &Vec<EventId>| chain.iter().filter(|e| t.contains(e)).count() * 3 < chain.len();
+            if told.iter().all(fresh) {
+                told.push(chain);
+                if told.len() == most {
+                    break;
+                }
+            }
+        }
+        told
+    }
+
+    fn ev(when: Time, what: What, who: Id, other: Option<Id>, cause: EventId) -> Event {
+        Event {
+            when,
+            what,
+            who,
+            other,
+            place: None,
+            cause,
+            n: 0,
+        }
+    }
+
+    #[test]
+    fn dollars_handles_zero_positive_negative_and_extremes() {
+        assert_eq!(dollars(0), "$0");
+        assert_eq!(dollars(5), "$0.05");
+        assert_eq!(dollars(100), "$1");
+        assert_eq!(dollars(105), "$1.05");
+        assert_eq!(dollars(-5), "-$0.05");
+        assert_eq!(dollars(-100), "-$1");
+        assert_eq!(dollars(-105), "-$1.05");
+        assert_eq!(dollars(i64::MIN), "-$92233720368547758.08");
+        assert_eq!(dollars(i64::MAX), "$92233720368547758.07");
+    }
+
+    #[test]
+    fn stories_matches_legacy_dedup_oracle_exactly() {
+        let mut ch = Chronicle::default();
+        // Shared trunk with two branching leaves (heavy overlap -> dedup exercised).
+        let e1 = ch.add(ev(10, What::Fired, 1, None, 0));
+        let e2 = ch.add(ev(20, What::WentHungry, 1, None, e1));
+        let e3 = ch.add(ev(30, What::Mugged, 1, Some(2), e2));
+        let _e4 = ch.add(ev(40, What::Arrested, 1, Some(3), e3));
+        let _e5 = ch.add(ev(50, What::Ran, 1, Some(3), e3));
+
+        // Distinct story with different participants and events.
+        let b1 = ch.add(ev(100, What::Drunk, 4, None, 0));
+        let b2 = ch.add(ev(110, What::Crashed, 4, Some(5), b1));
+        let b3 = ch.add(ev(120, What::Treated, 5, Some(6), b2));
+        let _b4 = ch.add(ev(130, What::Recovered, 5, None, b3));
+
+        // Short chain (< 3) that must be ignored.
+        let s1 = ch.add(ev(200, What::CameToTown, 7, None, 0));
+        let _s2 = ch.add(ev(210, What::Hired, 7, None, s1));
+
+        // Partially overlapping branch sharing only 1 of 4 events (< 1/3 -> kept).
+        let c1 = ch.add(ev(300, What::Fought, 8, Some(9), b1));
+        let c2 = ch.add(ev(310, What::ToldPolice, 9, Some(3), c1));
+        let _c3 = ch.add(ev(320, What::CaseCold, 9, None, c2));
+
+        // Disjoint story with equal length for tie-breaking coverage.
+        let d1 = ch.add(ev(400, What::Friends, 10, Some(11), 0));
+        let d2 = ch.add(ev(410, What::Lent, 10, Some(11), d1));
+        let _d3 = ch.add(ev(420, What::PaidBack, 11, Some(10), d2));
+
+        for most in [0, 1, 2, 3, 5, 10] {
+            assert_eq!(ch.stories(most), legacy_stories(&ch, most), "most={most}");
+        }
+
+        // Duplicate-ID edge case for sorted_overlap parity with linear contains().
+        let a = [2, 2, 5, 7];
+        let b_sorted_dedup = [2, 4, 7];
+        let expected = a.iter().filter(|e| b_sorted_dedup.contains(e)).count();
+        assert_eq!(sorted_overlap(&a, &b_sorted_dedup), expected);
     }
 }

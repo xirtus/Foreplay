@@ -2,6 +2,7 @@
 //! draws, holding the clock and weather ([`WeatherSystem`]), the GPU rain
 //! ([`RainPass`]: falling streaks, ground splashes, lightning bolts), the
 //! procedural sound ([`GameAudio`]), the AI traffic ([`Traffic`]), the
+//! live town society bridge ([`IslandSocietyBridge`]), the
 //! passers-by ([`Crowd`]) and the ground marks (footprints, tyre ruts, skid
 //! marks pressed into the renderer's `GroundDeformField`).
 //!
@@ -16,6 +17,9 @@ use super::drive::Garage;
 use super::crowd::Crowd;
 use super::riders::Riders;
 use super::game::IslandGame;
+use super::society_live::{
+    IslandSocietyBridge, IslandSocietySnapshot, merge_crowd_histograms, nearest_plaza_distance_m,
+};
 use super::traffic::Traffic;
 use super::weather::WeatherSystem;
 use super::world::IslandWorld;
@@ -23,12 +27,14 @@ use super::{DynDraw, OverlayPass, PlayFrame, PlayInput, TexturedDraw};
 use crate::render::{Env, GroundStamp};
 use crate::scene::Scene;
 use bevy_math::{Mat4, Vec2, Vec3};
-use foreplay_audio::{EngineTelemetry, IslandAmbience, IslandSound, StepSurface};
+use foreplay_audio::{CrowdMoodHistogram, EngineTelemetry, IslandAmbience, IslandSound, StepSurface};
 use foreplay_core::world_groundwork::{ColliderSurfaceType, GameplayEvent, GameplayEventBus, GameplayEventCursor};
+use foreplay_eris::society::{HostIncident, RoadGraph};
 use foreplay_gameplay::{AvatarEvent, AvatarMode, Surface, VehicleEvent, WorldQuery};
 use std::sync::Arc;
 
 const DT: f32 = super::game::DT;
+const SOCIETY_SEED: u64 = 0x50C1_E771_FE4B_0001;
 
 /// Everything that makes the island feel alive.
 pub struct Alive {
@@ -36,6 +42,7 @@ pub struct Alive {
     pub rain: RainPass,
     pub audio: GameAudio,
     pub traffic: Traffic,
+    pub society: IslandSocietyBridge,
     pub crowd: Option<Crowd>,
     /// Friends at soccer, hacky sack and hockey.
     pub games: super::pitch::Games,
@@ -66,6 +73,7 @@ pub struct Alive {
     prev_eye: Option<Vec3>,
     amb_t: f32,
     shore: f32,
+    society_hist: CrowdMoodHistogram,
     blade_prog: f32,
     tick: u64,
     rng: u64,
@@ -73,7 +81,11 @@ pub struct Alive {
 
 impl std::fmt::Debug for Alive {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Alive").field("clock", &self.weather.label()).field("traffic", &self.traffic.active()).finish()
+        f.debug_struct("Alive")
+            .field("clock", &self.weather.label())
+            .field("traffic", &self.traffic.active())
+            .field("society_edges", &self.society.graph().edge_count())
+            .finish()
     }
 }
 
@@ -122,10 +134,21 @@ fn soft(s: StepSurface) -> bool {
 
 impl Alive {
     pub fn new(scene: Arc<Scene>) -> Self {
+        Self::for_start(scene, false, None)
+    }
+
+    pub(super) fn for_start(scene: Arc<Scene>, persona_follows: bool, routes: Option<super::rpg::TownRoutes>) -> Self {
         let lay = &scene.layout;
         let world = IslandWorld::new(lay);
-        // the crowd needs no bodies in unit tests (FP_NO_CROWD skips it entirely)
-        let mut crowd = std::env::var_os("FP_NO_CROWD").is_none().then(|| Crowd::new(lay, &world, !cfg!(test)));
+        // Persona supplies its own bodies. The walkers, voices, stands and
+        // daily routines still start here for either choice of cast.
+        let mut crowd = std::env::var_os("FP_NO_CROWD").is_none().then(|| {
+            let bodies = !cfg!(test) && !persona_follows;
+            match routes {
+                Some(routes) => Crowd::with_routes(lay, &world, bodies, routes),
+                None => Crowd::new(lay, &world, bodies),
+            }
+        });
         let weather = WeatherSystem::from_args();
         if let Some(c) = &mut crowd {
             c.hour = weather.hour;
@@ -134,11 +157,15 @@ impl Alive {
         let games = crowd.as_ref().map(|c| super::pitch::Games::new(lay, &world, &c.stands));
         let bus = GameplayEventBus::default();
         let cursor = bus.subscribe();
+        let traffic = Traffic::new(lay);
+        let society = IslandSocietyBridge::new(lay, &traffic, SOCIETY_SEED);
+        let society_hist = society.mood_histogram();
         Self {
             weather,
             rain: RainPass::default(),
             audio: GameAudio::new(),
-            traffic: Traffic::new(lay),
+            traffic,
+            society,
             crowd,
             games: games.unwrap_or_default(),
             riders: None,
@@ -160,11 +187,19 @@ impl Alive {
             prev_eye: None,
             amb_t: 0.0,
             shore: 60.0,
+            society_hist,
             blade_prog: 1.0,
             tick: 0,
             rng: 0x7777_1234_5678_9abc,
             scene,
         }
+    }
+
+    /// Compact read-only snapshot of live island society, traffic congestion,
+    /// dispatches, and crowd acoustics.
+    #[must_use]
+    pub fn society_snapshot(&self) -> IslandSocietySnapshot {
+        self.society.snapshot(&self.traffic)
     }
 
     fn rand(&mut self) -> f32 {
@@ -229,6 +264,8 @@ impl Alive {
         walk_avoid.extend(player);
         walk_avoid.extend(a.bailout.positions());
         a.traffic.step(DT, &mut g.garage, &world, g.driving, a.eye, &walk_avoid);
+        a.society.sync_traffic(&mut a.traffic);
+        a.society.step(DT);
         a.bailout.step(&mut g.garage, &mut a.traffic, a.riders.as_ref(), &world, a.eye, t);
         a.games.step(DT, anim.pos, &world);
         if let Some(c) = a.crowd.as_mut() {
@@ -315,10 +352,13 @@ impl Alive {
         {
             b.sounds(s.clock, &mut a.audio.mix);
         }
-        if let Some(c) = &mut a.crowd {
+        let local_crowd_hist = if let Some(c) = &mut a.crowd {
             c.sound_lag = a.audio.lag();
             c.sounds(&mut a.audio.mix);
-        }
+            Some(if a.eye.is_finite() { c.crowd_mood_histogram(a.eye) } else { CrowdMoodHistogram::CALM_EMPTY })
+        } else {
+            None
+        };
 
         // ---- cars: engines, tyres, crashes, ruts and skid marks
         a.wheel_marks.resize(g.garage.cars.len(), [Vec3::splat(f32::MAX); 4]);
@@ -346,7 +386,12 @@ impl Alive {
                         a.bus.publish(GameplayEvent::VehicleImpact { vehicle_id: i as u64, position: point.to_array(), normal: normal.to_array(), surface: ColliderSurfaceType::Metal, impulse });
                     }
                     VehicleEvent::GlassShattered { pos, .. } => a.audio.mix.play(IslandSound::Glass { pos }),
-                    VehicleEvent::Exploded { pos } => a.audio.mix.play(IslandSound::Explosion { pos }),
+                    VehicleEvent::Exploded { pos } => {
+                        a.audio.mix.play(IslandSound::Explosion { pos });
+                        if let Some(edge) = a.society.nearest_edge(&a.traffic, pos, 60.0) {
+                            let _ = a.society.report_incident(HostIncident::Fire { edge, severity_u8: 3 });
+                        }
+                    }
                     VehicleEvent::Landed { speed } if speed > 3.0 => a.audio.mix.play(IslandSound::Crash { pos: car.pos, impulse: speed * 40.0 }),
                     _ => {}
                 }
@@ -480,7 +525,7 @@ impl Alive {
                 distance_to_shore_m: shore,
                 wave_energy: 0.35 + st.surf_chop * 1.2,
                 rain: st.rain_intensity,
-                wind_mps: env.wind.length(),
+                wind_mps: super::weather::wind_at(env.wind, e, t, super::weather::canopy(lay, e)).length(),
                 daylight: 1.0 - a.weather.night(),
                 vegetation: veg,
                 underwater_depth_m: under,
@@ -490,6 +535,13 @@ impl Alive {
             if a.tick < 40 {
                 a.audio.mix.snap_ambience();
             }
+            a.society.set_listener_distance_m(nearest_plaza_distance_m(lay, e));
+            a.society_hist = a.society.push_acoustics(&mut a.audio);
+            if let Some(local) = local_crowd_hist {
+                a.audio.apply_society_acoustics(merge_crowd_histograms(local, a.society_hist));
+            }
+        } else if let Some(local) = local_crowd_hist {
+            a.audio.apply_society_acoustics(merge_crowd_histograms(local, a.society_hist));
         }
         a.audio.tick(DT);
     }
@@ -502,7 +554,7 @@ impl Alive {
         let town = || {
             let Some(c) = crowd.as_mut() else { return Default::default() };
             // Feet on what is drawn, like the hero's.
-            let seen = crate::play::hero::ground::built_roads().map(|roads| crate::play::hero::ground::FootGround { world, roads });
+            let seen = crate::play::hero::ground::built_roads(world.lay).map(|roads| crate::play::hero::ground::FootGround { world, roads });
             c.draws(eye, seen.as_ref().map_or(world as &(dyn foreplay_gameplay::WorldQuery + Sync), |s| s), t)
         };
         let at_wheels = || {
@@ -780,7 +832,8 @@ impl OverlayPass for RainPass {
         let Some(g) = self.gpu.as_mut() else { return };
         // drops catch the sky light, the lamps at night and the lightning
         let sky = env.sky_tint * (env.sky_scale * 0.55 + env.ambient * 0.15) + Vec3::new(1.0, 0.7, 0.45) * env.night * 0.05 + Vec3::splat(env.flash * 1.5);
-        let u = RainUniforms { view_proj: view_proj.to_cols_array_2d(), cam: [cam_pos.x, cam_pos.y, cam_pos.z, time], wind: [env.wind.x * 0.6, env.wind.y * 0.6, env.rain.min(1.0) * 0.55, 0.0], light: [sky.x, sky.y, sky.z, 0.0] };
+        let air = super::weather::wind_at(env.wind, cam_pos, time, 0.0);
+        let u = RainUniforms { view_proj: view_proj.to_cols_array_2d(), cam: [cam_pos.x, cam_pos.y, cam_pos.z, time], wind: [air.x * 0.6, air.y * 0.6, env.rain.min(1.0) * 0.55, 0.0], light: [sky.x, sky.y, sky.z, 0.0] };
         queue.write_buffer(&g.ubuf, 0, bytemuck::bytes_of(&u));
         if self.segs.len() > g.cap {
             g.cap = self.segs.len().next_power_of_two();

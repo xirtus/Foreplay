@@ -282,9 +282,11 @@ impl AnimationNodeBlendSpace1D {
     }
 
     pub fn add_point(&mut self, pos: f32, clip_name: impl Into<String>) {
+        if !pos.is_finite() {
+            return;
+        }
         self.points.push((pos, clip_name.into()));
-        self.points
-            .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        self.points.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
 
     pub fn sample(&self, blend_val: f32) -> Vec<(String, f32)> {
@@ -586,5 +588,28 @@ impl AnimationTree {
 
     pub fn get_parameter(&self, param: &str) -> Option<&IrValue> {
         self.parameters.get(param)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anim_node_blend_space_1d_ignores_non_finite_and_sorts_with_total_cmp() {
+        let mut bs = AnimationNodeBlendSpace1D::new();
+        bs.add_point(2.0, "run");
+        bs.add_point(f32::NAN, "nan");
+        bs.add_point(f32::INFINITY, "inf");
+        bs.add_point(f32::NEG_INFINITY, "ninf");
+        bs.add_point(0.0, "idle");
+        assert_eq!(bs.points.len(), 2);
+        assert_eq!(bs.points[0].1, "idle");
+        assert_eq!(bs.points[1].1, "run");
+
+        // Even if a NaN is injected directly into the public Vec, sorting stays panic-free.
+        bs.points.push((f32::NAN, "direct_nan".into()));
+        bs.add_point(1.0, "walk");
+        assert_eq!(bs.points.len(), 4);
     }
 }

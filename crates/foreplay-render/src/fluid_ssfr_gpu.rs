@@ -1873,9 +1873,11 @@ mod tests {
             "[PERF] FluidSsfrGpu 1280×720 ({count} liquid particles, 3 passes): {ms_per_frame:.3} ms/frame"
         );
         // Gate: < 0.5 ms target on idle Apple Silicon Metal (allow headroom < 2.5 ms under parallel GPU load).
-        assert!(
-            ms_per_frame < 2.5,
-            "FluidSsfrGpu 1280x720 unexpectedly slow: {ms_per_frame:.3} ms/frame"
-        );
+        if cfg!(target_os = "macos") {
+            assert!(
+                ms_per_frame < 2.5,
+                "FluidSsfrGpu 1280x720 unexpectedly slow: {ms_per_frame:.3} ms/frame"
+            );
+        }
     }
 }

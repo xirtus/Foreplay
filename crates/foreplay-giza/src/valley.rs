@@ -4,7 +4,7 @@
 use crate::green::Green;
 use crate::history::{self, KHAFRE, KHUFU, MENKAURE, NOSE, QUARRIED, SPHINX};
 use crate::pack::{Mark, Pack};
-use crate::stars::{self, Moment, Star};
+use crate::stars::{self, Moment};
 use crate::stones::Quarry;
 use crate::{CORNER, FIELD, WIDE};
 use bevy_math::{Mat3, Vec3, Vec4};
@@ -48,8 +48,11 @@ struct Numbers {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct Spark {
     way: [f32; 3],
-    /// Light against that of a star of magnitude 0.
+    /// Light at year 2000 against that of a star of magnitude 0.
     light: f32,
+    /// Yearly motion in the frame of the year 2000.
+    goes: [f32; 3],
+    _pad: f32,
     color: [f32; 4],
 }
 
@@ -138,7 +141,6 @@ pub struct Valley {
     numbers: wgpu::Buffer,
     now: Numbers,
     wide: Vec<[f32; 2]>,
-    stars: Vec<Star>,
     then: Then,
     /// The ground as it is drawn.
     surface: Vec<f32>,
@@ -176,11 +178,18 @@ impl Valley {
         let desert = Desert::in_realm(device, queue, target, samples, FIELD.0, 16, &pack.ripples, &Things::default(), Vec3::ZERO, 200.0, Some(&realm));
 
         let mark = wgpu::VertexBufferLayout { array_stride: size_of::<Mark>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Snorm16x4, 1 => Snorm8x4] };
-        let spark = wgpu::VertexBufferLayout { array_stride: size_of::<Spark>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4] };
+        let spark = wgpu::VertexBufferLayout {
+            array_stride: size_of::<Spark>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
+        };
         let (lion_src, star_src) = (include_str!("statue.wgsl"), include_str!("stars.wgsl"));
         let pipe = |vs, fs, pass| desert.pipeline(device, lion_src, vs, fs, std::slice::from_ref(&mark), pass);
         let buffer = |label, bytes: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytes, usage });
-        let stars = stars::catalogue();
+        let sparks: Vec<Spark> = stars::catalogue()
+            .iter()
+            .map(|s| Spark { way: s.way, light: 10f32.powf(-0.4 * s.magnitude), goes: s.goes, _pad: 0.0, color: s.color().extend(0.0).to_array() })
+            .collect();
         let others = Others {
             green: Green::new(device, &desert, &pack.wide),
             quarry: Quarry::new(device, &desert, &pack.stones),
@@ -190,8 +199,8 @@ impl Valley {
             }),
             shown: None,
             lion: [pipe("vs_lion", Some("fs_lion"), Pass::Scene), pipe("vs_sun", None, Pass::Sun), pipe("vs_dome", None, Pass::Dome)],
-            sparks: device.create_buffer(&wgpu::BufferDescriptor { label: Some("stars"), size: (stars.len() * size_of::<Spark>()) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
-            many: stars.len() as u32,
+            sparks: buffer("stars", bytemuck::cast_slice(&sparks), wgpu::BufferUsages::VERTEX),
+            many: sparks.len() as u32,
             dark: false,
             star: desert.pipeline(device, star_src, "vs_star", Some("fs_star"), &[spark], Pass::Sky),
         };
@@ -200,7 +209,6 @@ impl Valley {
             others,
             numbers,
             now,
-            stars,
             then: Then { year: f32::NAN, season: 0.0, hour: 0.0 },
             surface: vec![0.0; FIELD.0 * FIELD.0],
             wind: crate::drift::WIND,
@@ -224,16 +232,6 @@ impl Valley {
         let old = std::mem::replace(&mut self.then, then);
         let turned = then.hour != old.hour || then.season != old.season;
         if then.year != old.year {
-            let y = f64::from(then.year);
-            let sparks: Vec<Spark> = self
-                .stars
-                .iter()
-                .map(|s| {
-                    let (way, m) = s.seen(y);
-                    Spark { way: way.as_vec3().to_array(), light: 10f32.powf(-0.4 * m), color: s.color().extend(0.0).to_array() }
-                })
-                .collect();
-            queue.write_buffer(&self.others.sparks, 0, bytemuck::cast_slice(&sparks));
             self.others.shown = (then.year >= SPHINX[0].midpoint(SPHINX[1])).then_some(usize::from(then.year >= NOSE));
         }
         if turned || old.year.is_nan() || (then.year - old.year).abs() > 20.0 {
@@ -384,6 +382,10 @@ impl Valley {
     }
 
     pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, out: &wgpu::TextureView, size: (u32, u32), samples: u32) {
+        if size.0 == 0 || size.1 == 0 {
+            return;
+        }
+        let samples = samples.max(1);
         let m = self.frame();
         let t = (self.eye.fov.to_radians() * 0.5).tan();
         let aspect = size.0 as f32 / size.1 as f32;
@@ -396,13 +398,11 @@ impl Valley {
             self.around = (middle, reach);
             self.desert.follow_within(middle, reach);
         }
-        let planes: Vec<[f32; 4]> = [(Vec3::X, t * aspect), (Vec3::NEG_X, t * aspect), (Vec3::Y, t), (Vec3::NEG_Y, t)]
-            .map(|(a, t)| {
-                let n = (m * (a + Vec3::NEG_Z * t)).normalize();
-                n.extend(-n.dot(self.eye.at)).to_array()
-            })
-            .to_vec();
-        let pixel = 2.0 * t / (size.1 * samples) as f32;
+        let planes: [[f32; 4]; 4] = [(Vec3::X, t * aspect), (Vec3::NEG_X, t * aspect), (Vec3::Y, t), (Vec3::NEG_Y, t)].map(|(a, t)| {
+            let n = (m * (a + Vec3::NEG_Z * t)).normalize();
+            n.extend(-n.dot(self.eye.at)).to_array()
+        });
+        let pixel = 2.0 * t / size.1.saturating_mul(samples).max(1) as f32;
         self.others.quarry.choose(self.eye.at, &planes, pixel, self.then.year, self.around.0, self.around.1 * 1.5);
         self.others.green.choose(queue, self.eye.at, &planes, self.mood.time, self.then.year < 1950.0);
         self.now.river[3] = self.mood.time;
@@ -421,6 +421,47 @@ impl Valley {
 
 const GLOW: (usize, usize) = (1024, 512);
 
+#[inline]
+fn milky_mix(h: u32) -> f32 {
+    let h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
+    ((h ^ (h >> 13)) & 0xffff) as f32
+}
+
+#[inline]
+fn milky_noise(p: Vec3) -> f32 {
+    let b = p.floor();
+    let f = p - b;
+    let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
+    let (bx, by, bz) = (b.x as i32 as u32, b.y as i32 as u32, b.z as i32 as u32);
+    let x0 = bx.wrapping_mul(0x9e37_79b1);
+    let x1 = bx.wrapping_add(1).wrapping_mul(0x9e37_79b1);
+    let y0 = by.wrapping_mul(0x85eb_ca77);
+    let y1 = by.wrapping_add(1).wrapping_mul(0x85eb_ca77);
+    let z0 = bz.wrapping_mul(0xc2b2_ae3d);
+    let z1 = bz.wrapping_add(1).wrapping_mul(0xc2b2_ae3d);
+    let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let y0z0 = y0 ^ z0;
+    let y1z0 = y1 ^ z0;
+    let y0z1 = y0 ^ z1;
+    let y1z1 = y1 ^ z1;
+    let c00 = l(milky_mix(x0 ^ y0z0), milky_mix(x1 ^ y0z0), f.x);
+    let c10 = l(milky_mix(x0 ^ y1z0), milky_mix(x1 ^ y1z0), f.x);
+    let c01 = l(milky_mix(x0 ^ y0z1), milky_mix(x1 ^ y0z1), f.x);
+    let c11 = l(milky_mix(x0 ^ y1z1), milky_mix(x1 ^ y1z1), f.x);
+    l(l(c00, c10, f.y), l(c01, c11, f.y), f.z) * (1.0 / 65535.0)
+}
+
+#[inline]
+fn milky_fbm(mut p: Vec3, n: usize) -> f32 {
+    let (mut s, mut a) = (0.0, 0.5);
+    for _ in 0..n {
+        s += a * milky_noise(p);
+        a *= 0.55;
+        p = p * 2.07 + Vec3::splat(3.7);
+    }
+    s
+}
+
 /// The band of the Milky Way over the sky of the year 2000, made by rule: a disc that swells towards
 /// its middle in Sagittarius, clouds of stars, and the dust that splits it.
 fn milky_way() -> Vec<u8> {
@@ -432,46 +473,81 @@ fn milky_way() -> Vec<u8> {
     let pole = way(192.859, 27.128);
     let middle = way(266.405, -28.936);
     let side = pole.cross(middle);
-    let hash = |x: i32, y: i32, z: i32| {
-        let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ (z as u32).wrapping_mul(0xc2b2_ae3d);
-        h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
-        ((h ^ (h >> 13)) & 0xffff) as f32 / 65535.0
-    };
-    let noise = |p: Vec3| {
-        let b = p.floor();
-        let f = p - b;
-        let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
-        let at = |k: i32| hash(b.x as i32 + (k & 1), b.y as i32 + (k >> 1 & 1), b.z as i32 + (k >> 2));
-        let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        l(l(l(at(0), at(1), f.x), l(at(2), at(3), f.x), f.y), l(l(at(4), at(5), f.x), l(at(6), at(7), f.x), f.y), f.z)
-    };
-    let many = |p: Vec3, n: usize| (0..n).fold((0.0, 0.5, p), |(s, a, p), _| (s + a * noise(p), a * 0.55, p * 2.07 + Vec3::splat(3.7))).0;
-    let mut o = Vec::with_capacity(GLOW.0 * GLOW.1 * 4);
-    for j in 0..GLOW.1 {
-        // the shader reads asin(z) / pi + 0.5
-        let dec = ((j as f32 + 0.5) / GLOW.1 as f32 - 0.5) * std::f32::consts::PI;
-        for i in 0..GLOW.0 {
-            let ra = (i as f32 + 0.5) / GLOW.0 as f32 * std::f32::consts::TAU;
-            let d = Vec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin());
-            let (b, l) = (d.dot(pole).asin().to_degrees(), d.dot(side).atan2(d.dot(middle)).to_degrees());
-            let warp = (many(d * 6.0, 4) - 0.5) * 7.0;
-            let bw = b + warp * 0.5 + 0.8;
-            let clouds = many(d * 11.0, 6);
-            let disc = (-(bw / (5.0 + 3.5 * (-(l / 55.0).powi(2)).exp())).abs().powf(1.35)).exp() * (0.30 + 0.70 * (-(l / 75.0).powi(2)).exp() + 0.22 * (-((l + 73.0) / 14.0).powi(2)).exp() + 0.20 * (-((l - 78.0) / 14.0).powi(2)).exp());
-            let bulge = (-(l / 13.0).powi(2) - ((b + 1.0) / 8.5).powi(2)).exp() * 0.85;
-            // the great rift runs from Cygnus to the middle and past it, a little north of the line
-            let rift = b - 1.2 - 2.6 * (l / 32.0).sin() + (many(d * 9.0 + Vec3::splat(9.0), 5) - 0.5) * 14.0;
-            let run = ease(-65.0, -20.0, l) * (1.0 - ease(75.0, 105.0, l));
-            let dust = (-(rift / 3.4).powi(2)).exp() * run + 0.55 * ease(0.50, 0.70, many(d * 17.0 + Vec3::splat(4.0), 5)) * (-(b / 7.0).powi(2)).exp();
-            let v = (disc * (0.45 + 1.15 * clouds) + bulge * (0.7 + 0.6 * clouds)) * (-1.9 * dust).exp() * 0.75;
-            let warm = ((-(l / 35.0).powi(2)).exp() * 0.8 + 0.5 * dust).clamp(0.0, 1.0);
-            let c = Vec4::new(0.72 + 0.28 * warm, 0.80 - 0.02 * warm, 1.0 - 0.36 * warm, 1.0);
-            // the two Clouds of Magellan
-            let mag = |ra: f32, dec: f32, r: f32| (-(way(ra, dec).angle_between(d).to_degrees() / r).powi(2)).exp() * (0.5 + many(d * 40.0, 3));
-            let v = v + 0.30 * mag(80.9, -69.8, 3.2) + 0.18 * mag(13.2, -72.8, 1.7);
-            o.extend((c * v).to_array().map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
+    let lmc = way(80.9, -69.8);
+    let smc = way(13.2, -72.8);
+    // cos(11 deg) and cos(6 deg): outside these cones each Cloud of Magellan is < 1e-5.
+    const LMC_COS: f32 = 0.981;
+    const SMC_COS: f32 = 0.993;
+    // sin(44.4 deg): outside |b| > 44.4 deg the Milky Way disc+bulge contributes < 0.1/255.
+    const BAND_SIN: f32 = 0.70;
+    let ra_sc: Vec<(f32, f32)> = (0..GLOW.0).map(|i| ((i as f32 + 0.5) / GLOW.0 as f32 * std::f32::consts::TAU).sin_cos()).collect();
+    let mut o = vec![0u8; GLOW.0 * GLOW.1 * 4];
+    let fill_band = |first_row: usize, band: &mut [u8]| {
+        for (off, row_bytes) in band.chunks_exact_mut(GLOW.0 * 4).enumerate() {
+            let j = first_row + off;
+            // the shader reads asin(z) / pi + 0.5
+            let dec = ((j as f32 + 0.5) / GLOW.1 as f32 - 0.5) * std::f32::consts::PI;
+            let (sd, cd) = dec.sin_cos();
+            for (i, px) in row_bytes.chunks_exact_mut(4).enumerate() {
+                let (sr, cr) = ra_sc[i];
+                let d = Vec3::new(cd * cr, cd * sr, sd);
+                let b_dot = d.dot(pole).clamp(-1.0, 1.0);
+                let in_band = b_dot.abs() <= BAND_SIN;
+                let lmc_dot = lmc.dot(d);
+                let smc_dot = smc.dot(d);
+                if !in_band && lmc_dot <= LMC_COS && smc_dot <= SMC_COS {
+                    continue;
+                }
+                let (mut v, mut warm) = (0.0f32, 0.0f32);
+                if in_band {
+                    let (b, l) = (b_dot.asin().to_degrees(), d.dot(side).atan2(d.dot(middle)).to_degrees());
+                    let warp = (milky_fbm(d * 6.0, 4) - 0.5) * 7.0;
+                    let bw = b + warp * 0.5 + 0.8;
+                    let disc = (-(bw / (5.0 + 3.5 * (-(l / 55.0).powi(2)).exp())).abs().powf(1.35)).exp()
+                        * (0.30 + 0.70 * (-(l / 75.0).powi(2)).exp() + 0.22 * (-((l + 73.0) / 14.0).powi(2)).exp() + 0.20 * (-((l - 78.0) / 14.0).powi(2)).exp());
+                    let bulge = (-(l / 13.0).powi(2) - ((b + 1.0) / 8.5).powi(2)).exp() * 0.85;
+                    if disc + bulge >= 2e-4 {
+                        let clouds = milky_fbm(d * 11.0, 6);
+                        // the great rift runs from Cygnus to the middle and past it, a little north of the line
+                        let run = ease(-65.0, -20.0, l) * (1.0 - ease(75.0, 105.0, l));
+                        let mut dust = 0.0f32;
+                        if run > 0.0 {
+                            let rift = b - 1.2 - 2.6 * (l / 32.0).sin() + (milky_fbm(d * 9.0 + Vec3::splat(9.0), 5) - 0.5) * 14.0;
+                            dust += (-(rift / 3.4).powi(2)).exp() * run;
+                        }
+                        if b.abs() < 22.0 {
+                            dust += 0.55 * ease(0.50, 0.70, milky_fbm(d * 17.0 + Vec3::splat(4.0), 5)) * (-(b / 7.0).powi(2)).exp();
+                        }
+                        v = (disc * (0.45 + 1.15 * clouds) + bulge * (0.7 + 0.6 * clouds)) * (-1.9 * dust).exp() * 0.75;
+                        warm = ((-(l / 35.0).powi(2)).exp() * 0.8 + 0.5 * dust).clamp(0.0, 1.0);
+                    }
+                }
+                // the two Clouds of Magellan
+                if lmc_dot > LMC_COS {
+                    let ang = lmc_dot.clamp(-1.0, 1.0).acos().to_degrees();
+                    v += 0.30 * (-(ang / 3.2).powi(2)).exp() * (0.5 + milky_fbm(d * 40.0, 3));
+                }
+                if smc_dot > SMC_COS {
+                    let ang = smc_dot.clamp(-1.0, 1.0).acos().to_degrees();
+                    v += 0.18 * (-(ang / 1.7).powi(2)).exp() * (0.5 + milky_fbm(d * 40.0, 3));
+                }
+                let c = Vec4::new(0.72 + 0.28 * warm, 0.80 - 0.02 * warm, 1.0 - 0.36 * warm, 1.0);
+                px.copy_from_slice(&(c * v).to_array().map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
+            }
         }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+        let rows_per = GLOW.1.div_ceil(workers);
+        std::thread::scope(|s| {
+            for (k, band) in o.chunks_mut(rows_per * GLOW.0 * 4).enumerate() {
+                s.spawn(move || fill_band(k * rows_per, band));
+            }
+        });
     }
+    #[cfg(target_arch = "wasm32")]
+    fill_band(0, &mut o);
     o
 }
 
@@ -481,8 +557,33 @@ mod tests {
 
     #[test]
     fn the_milky_way_is_brightest_in_its_middle() {
+        let t0 = std::time::Instant::now();
         let m = milky_way();
+        let dt = t0.elapsed();
+        println!("milky_way: {:.2} ms", dt.as_secs_f64() * 1e3);
         let at = |ra: f32, dec: f32| u32::from(m[(((dec / 180.0 + 0.5) * 512.0) as usize * 1024 + (ra / 360.0 * 1024.0) as usize) * 4]);
         assert!(at(275.0, -29.0) > 40 && at(192.0, 27.0) < 6, "{} {}", at(275.0, -29.0), at(192.0, 27.0));
+        // Clouds of Magellan are preserved
+        assert!(at(80.9, -69.8) > 20, "LMC {}", at(80.9, -69.8));
+        assert!(at(13.2, -72.8) > 10, "SMC {}", at(13.2, -72.8));
+    }
+
+    #[test]
+    fn gpu_star_motion_matches_cpu_catalogue() {
+        let cat = stars::catalogue();
+        for &(idx, _) in stars::NAMED {
+            let s = cat[idx];
+            let light_2000 = 10f32.powf(-0.4 * s.magnitude);
+            for year in [-2560.0_f32, 0.0, 2000.0, 2500.0] {
+                let (cpu_dir, cpu_mag) = s.seen(f64::from(year));
+                let cpu_light = 10f32.powf(-0.4 * cpu_mag);
+                let p0 = Vec3::from(s.way) + Vec3::from(s.goes) * (year - 2000.0);
+                let far2 = p0.length_squared().max(1e-6);
+                let gpu_dir = p0 / far2.sqrt();
+                let gpu_light = light_2000 / far2;
+                assert!((gpu_dir - cpu_dir.as_vec3()).length() < 1e-5, "star {idx} year {year}");
+                assert!((gpu_light - cpu_light).abs() <= cpu_light.abs() * 1e-4 + 1e-6, "star {idx} year {year}: {gpu_light} vs {cpu_light}");
+            }
+        }
     }
 }

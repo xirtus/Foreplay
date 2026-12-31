@@ -735,20 +735,23 @@ impl Vehicle {
             self.update_camera(world, dt);
             return footprint_feedback;
         }
+        // Sanitize driver inputs before either two-wheeler or four-wheeler paths consume them.
+        let clean = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
+        let sanitized = VehicleInput {
+            throttle: clean(input.throttle, 0.0, 1.0),
+            brake: clean(input.brake, 0.0, 1.0),
+            steer: clean(input.steer, -1.0, 1.0),
+            handbrake: input.handbrake,
+            boost: input.boost,
+        };
         // on two wheels, until they are no longer under it
-        if self.step_ride(input, world) {
+        if self.step_ride(&sanitized, world) {
             self.update_camera(world, dt);
             return footprint_feedback;
         }
         let spec = self.spec;
         let inp = if self.occupied && !self.wrecked {
-            VehicleInput {
-                throttle: input.throttle.clamp(0.0, 1.0),
-                brake: input.brake.clamp(0.0, 1.0),
-                steer: input.steer.clamp(-1.0, 1.0),
-                handbrake: input.handbrake,
-                boost: input.boost,
-            }
+            sanitized
         } else {
             VehicleInput {
                 throttle: 0.0,
@@ -830,14 +833,17 @@ impl Vehicle {
         } else {
             self.boost_charge = (self.boost_charge + dt * 0.05).min(1.0);
         }
-        let driven: Vec<usize> = (0..4)
-            .filter(|&i| self.wheels[i].attached && (spec.front_drive_bias > 0.0 || i >= 2))
-            .collect();
-        let wheel_rpm = if driven.is_empty() {
+        let (mut driven_omega_sum, mut driven_count) = (0.0f32, 0u32);
+        for i in 0..4 {
+            if self.wheels[i].attached && (spec.front_drive_bias > 0.0 || i >= 2) {
+                driven_omega_sum += self.wheels[i].omega;
+                driven_count += 1;
+            }
+        }
+        let wheel_rpm = if driven_count == 0 {
             0.0
         } else {
-            driven.iter().map(|&i| self.wheels[i].omega).sum::<f32>() / driven.len() as f32 * 60.0
-                / std::f32::consts::TAU
+            driven_omega_sum / driven_count as f32 * 60.0 / std::f32::consts::TAU
         };
         let engine_from_wheels = (wheel_rpm * ratio * fd).abs();
         let launch = spec::IDLE_RPM + 2600.0 * drive;
@@ -967,8 +973,10 @@ impl Vehicle {
                 };
                 // the row is probed out to the whole tyre circle (u = +-1) so
                 // a kerb or rock step is found before it reaches the patch
-                let mut prev: Option<(f32, f32)> = None;
-                for a in 0..nu + 2 {
+                let n_row = nu + 2;
+                let mut row = [(0.0f32, Vec3::ZERO, 0.0f32); 7];
+                let mut any_jump = false;
+                for a in 0..n_row {
                     // probes at the circle's ends (u = +-1) only look for edges
                     let probe = a == 0 || a == nu + 1;
                     let u = if probe {
@@ -982,39 +990,104 @@ impl Vehicle {
                     if !probe {
                         push(q, g, u, &mut samples, &mut ns, &mut best);
                     }
+                    if a > 0 && (g - row[a - 1].2).abs() > 0.015 {
+                        any_jump = true;
+                    }
+                    row[a] = (u, q, g);
+                }
+                if !any_jump {
+                    continue;
+                }
+                // On a smooth planar ramp all row samples are collinear with a bounded
+                // physical slope; verify linearity with one asymmetric interior probe
+                // (u = 0.37 across the first interior segment) so symmetric 2-step stairs
+                // cannot alias onto the chord.
+                const MAX_SMOOTH_SLOPE: f32 = 0.75;
+                let (u_first, _, g_first) = row[0];
+                let (u_last, _, g_last) = row[n_row - 1];
+                let span = u_last - u_first;
+                let slope = (g_last - g_first) / span;
+                let phys_slope = (slope / r.max(1e-3)).abs();
+                let max_du = (1..n_row)
+                    .map(|a| (row[a].0 - row[a - 1].0).abs())
+                    .fold(0.0f32, f32::max);
+                let collinear = span.abs() > 1e-4
+                    && phys_slope <= MAX_SMOOTH_SLOPE
+                    && slope.abs() * max_du < 0.64
+                    && (1..n_row - 1).all(|a| {
+                        let pred = g_first + slope * (row[a].0 - u_first);
+                        (row[a].2 - pred).abs() <= 0.002
+                    });
+                let row_smooth = collinear && {
+                    let u_chk = row[1].0 + 0.37 * (row[2].0 - row[1].0);
+                    let (_, gc) = ground_at(u_chk, sx);
+                    let pred = g_first + slope * (u_chk - u_first);
+                    (gc - pred).abs() <= 0.004
+                };
+                if row_smooth {
+                    continue;
+                }
+                for a in 1..n_row {
+                    let (u0, q0, g0) = row[a - 1];
+                    let (u, q, g) = row[a];
                     // a step between two samples: bisect to the edge so the
                     // tyre meets the corner continuously (r*sqrt(1-u^2) above
                     // it) instead of jumping onto it when a sample crosses it
-                    if let Some((u0, g0)) = prev {
-                        if (g - g0).abs() > 0.015 {
-                            let (mut lo, mut hi, mut g_hi) =
-                                if g > g0 { (u0, u, g) } else { (u, u0, g0) };
-                            let mut g_lo = g.min(g0);
-                            let mut q_hi = ground_at(hi, sx).0;
-                            for _ in 0..6 {
-                                let um = 0.5 * (lo + hi);
-                                let (qm, gm) = ground_at(um, sx);
-                                if (gm - g_hi).abs() < (gm - g.min(g0)).abs() {
-                                    hi = um;
-                                    g_hi = gm;
-                                    q_hi = qm;
-                                } else {
-                                    lo = um;
-                                    g_lo = gm;
-                                }
+                    if (g - g0).abs() > 0.015 {
+                        let du = (u - u0).abs();
+                        let seg_slope = (g - g0).abs() / (du * r).max(1e-4);
+                        let um = 0.5 * (u0 + u);
+                        let (qm, gm) = ground_at(um, sx);
+                        let linear_mid = (gm - 0.5 * (g0 + g)).abs() <= 0.004
+                            && seg_slope <= MAX_SMOOTH_SLOPE
+                            && (g - g0).abs() < 0.64;
+                        let smooth_seg = linear_mid
+                            && ((g - g0).abs() <= 0.02 || {
+                                // Asymmetric probe catches 2-step stairs whose middle tread hits 0.5.
+                                let u_chk = u0 + 0.37 * (u - u0);
+                                let (_, gc) = ground_at(u_chk, sx);
+                                (gc - (g0 + 0.37 * (g - g0))).abs() <= 0.004
+                            });
+                        if smooth_seg {
+                            continue;
+                        }
+                        let (mut lo, mut hi, mut g_hi, mut q_hi) = if g > g0 {
+                            (u0, u, g, q)
+                        } else {
+                            (u, u0, g0, q0)
+                        };
+                        let mut g_lo = g.min(g0);
+                        let g_lo_ref = g_lo;
+                        if (gm - g_hi).abs() < (gm - g_lo_ref).abs() {
+                            hi = um;
+                            g_hi = gm;
+                            q_hi = qm;
+                        } else {
+                            lo = um;
+                            g_lo = gm;
+                        }
+                        for _ in 0..5 {
+                            let um = 0.5 * (lo + hi);
+                            let (qm, gm) = ground_at(um, sx);
+                            if (gm - g_hi).abs() < (gm - g_lo_ref).abs() {
+                                hi = um;
+                                g_hi = gm;
+                                q_hi = qm;
+                            } else {
+                                lo = um;
+                                g_lo = gm;
                             }
-                            // a real edge stays a jump at 1/64 the spacing; a
-                            // slope or a ramp shrinks to nothing (samples cover it)
-                            if g_hi - g_lo > 0.01 {
-                                push(q_hi, g_hi, hi, &mut samples, &mut ns, &mut best);
-                                let d = (m.y - g_hi) / -dir.y - r * (1.0 - hi * hi).max(0.0).sqrt();
-                                if g_hi <= hub_y && d < step.0 {
-                                    step = (d, g_hi - g_lo, Vec3::new(q_hi.x, g_hi, q_hi.z));
-                                }
+                        }
+                        // a real edge stays a jump at 1/64 the spacing; a
+                        // slope or a ramp shrinks to nothing (samples cover it)
+                        if g_hi - g_lo > 0.01 {
+                            push(q_hi, g_hi, hi, &mut samples, &mut ns, &mut best);
+                            let d = (m.y - g_hi) / -dir.y - r * (1.0 - hi * hi).max(0.0).sqrt();
+                            if g_hi <= hub_y && d < step.0 {
+                                step = (d, g_hi - g_lo, Vec3::new(q_hi.x, g_hi, q_hi.z));
                             }
                         }
                     }
-                    prev = Some((u, g));
                 }
             }
             if best > d_max || ns == 0 {
@@ -1754,7 +1827,11 @@ impl Vehicle {
             self.parts_rev = self.damage.revision;
         }
         self.update_camera(world, dt);
-        if !self.pos.is_finite() || !self.vel.is_finite() || !self.ang.is_finite() {
+        if !self.pos.is_finite()
+            || !self.vel.is_finite()
+            || !self.ang.is_finite()
+            || !self.rot.is_finite()
+        {
             let yaw = 0.0;
             let boxes = self.part_boxes.take();
             let pivots = self.panel_pivots;
@@ -2103,7 +2180,7 @@ impl Vehicle {
                 sum.touch(d, p, n, lp, inv * n);
             }
         }
-        if self.crash_starts(&sum, shell::SLAM_SPEED, world) {
+        if sum.w == 0.0 || self.crash_starts(&sum, shell::SLAM_SPEED, world) {
             return;
         }
         for lp in pts {
@@ -2161,7 +2238,7 @@ impl Vehicle {
                 sum.touch(d, p, n, lp, inv * n);
             }
         }
-        if self.crash_starts(&sum, shell::CRASH_SPEED, world) {
+        if sum.w == 0.0 || self.crash_starts(&sum, shell::CRASH_SPEED, world) {
             return;
         }
         if sum.w > 0.0 {

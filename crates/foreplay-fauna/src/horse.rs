@@ -911,3 +911,88 @@ impl Plan {
         plan
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gait::{Intent, Walker};
+
+    fn assert_plan_sane(plan: &Plan) {
+        assert!(!plan.bones.is_empty() && !plan.flesh.is_empty());
+        for (i, b) in plan.bones.iter().enumerate() {
+            assert!(b.head.is_finite() && b.tail.is_finite(), "bone {i} non-finite");
+            if let Some(p) = b.parent {
+                assert!(p < i, "bone {i} parent {p} not topological");
+            }
+        }
+        for (i, f) in plan.flesh.iter().enumerate() {
+            assert!(f.bone < plan.bones.len(), "flesh {i} bone oob");
+            assert!(f.a.is_finite() && f.b.is_finite() && f.ra.is_finite() && f.rb.is_finite());
+            assert!(f.ra > 0.0 && f.rb > 0.0 && f.wide > 0.0, "flesh {i} non-positive size");
+        }
+        // Bilateral symmetry of front and hind legs and eyes.
+        for [l, r] in [[0, 1], [2, 3]] {
+            let bl = plan.bones[plan.legs[l].foot];
+            let br = plan.bones[plan.legs[r].foot];
+            assert!((bl.tail.x + br.tail.x).abs() < 1e-4, "asymmetric foot x: {:?} vs {:?}", bl.tail, br.tail);
+            assert!((bl.tail.y - br.tail.y).abs() < 1e-4);
+            assert!((bl.tail.z - br.tail.z).abs() < 1e-4);
+        }
+        assert!((plan.eyes[0].x + plan.eyes[1].x).abs() < 1e-4);
+        assert!((plan.eyes[0].y - plan.eyes[1].y).abs() < 1e-4);
+        assert!((plan.eyes[0].z - plan.eyes[1].z).abs() < 1e-4);
+    }
+
+    #[test]
+    fn horse_skeleton_symmetry_proportions_and_builds_differ() {
+        let a = Plan::horse(1);
+        let b = Plan::horse(42);
+        assert_plan_sane(&a);
+        assert_plan_sane(&b);
+
+        assert!((1.30..=1.80).contains(&a.shoulder()), "horse shoulder {}", a.shoulder());
+        assert!(a.mass > 300.0 && a.mass.is_finite());
+        assert_eq!(a.gaits.len(), 4);
+        for w in a.gaits.windows(2) {
+            assert!(w[1].from > w[0].from, "gaits must order ascending by speed");
+            assert!(w[1].duty < w[0].duty, "faster gaits must reduce stance duty");
+        }
+        assert!(
+            (a.shoulder() - b.shoulder()).abs() > 1e-4 || a.bones[2].tail != b.bones[2].tail,
+            "distinct seeds should vary horse proportions"
+        );
+
+        // Foreleg and hindleg spline segments must be finite and descend from top to fetlock.
+        for leg in [&FORELEG, &HINDLEG] {
+            let pts: Vec<_> = curve(leg).collect();
+            assert!(!pts.is_empty());
+            for (p, q, t) in &pts {
+                assert!(t.is_finite() && p.iter().all(|v| v.is_finite()) && q.iter().all(|v| v.is_finite()));
+                assert!(q[1] <= p[1] + 1e-4, "leg curve rose unexpectedly: {} -> {}", p[1], q[1]);
+                assert!(p[3] > 0.0 && q[3] > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn horse_walker_gait_and_spine_stay_finite_and_articulate() {
+        let plan = Plan::horse(7);
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+        let hooves0 = w.hooves();
+        let mut max_hoof_travel = 0.0_f32;
+        for _ in 0..120 {
+            w.step(1.0 / 60.0, &Intent::go(2.8), |_| 0.0);
+            let pose = w.pose();
+            assert_eq!(pose.joints.len(), plan.bones.len());
+            for (q, p) in &pose.joints {
+                assert!(q.is_finite() && p.is_finite());
+                assert!((q.length() - 1.0).abs() < 1e-3);
+            }
+            for (h0, h1) in hooves0.iter().zip(w.hooves()) {
+                assert!(h1.is_finite());
+                max_hoof_travel = max_hoof_travel.max(h1.distance(*h0));
+            }
+        }
+        assert!(max_hoof_travel > 1.0, "expected real trot locomotion, got {max_hoof_travel}");
+    }
+}

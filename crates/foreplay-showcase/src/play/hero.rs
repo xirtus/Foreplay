@@ -39,6 +39,9 @@ pub mod rig;
 pub mod sdf;
 pub mod skin;
 pub mod swimming;
+mod startup;
+
+pub(crate) use startup::StartupHero;
 
 use foreplay_gameplay::vehicle::seat::Cockpit;
 use crate::mesh::Mesh;
@@ -101,9 +104,9 @@ pub struct Hero {
     pub person: Option<person::PersonBody>,
     /// The air, rain and water around the hero, for their living skin.
     pub around: foreplay_skin::Surroundings,
-    person_rx: Option<std::sync::mpsc::Receiver<(person::PersonBody, rig::Skeleton)>>,
+    person_rx: Option<std::sync::mpsc::Receiver<startup::Fitted>>,
     /// Clothes on their way, and what keeps them coming ([`super::wardrobe::keep_dressed`]).
-    clothes_rx: Option<(std::sync::mpsc::Receiver<super::people::Clothed>, Arc<()>)>,
+    clothes_rx: Option<startup::Changes>,
 }
 
 impl std::fmt::Debug for Hero {
@@ -233,30 +236,12 @@ impl Hero {
         self.learned_rx = Some(learned::Learned::spawn(style));
     }
 
-    /// Someone from Persona's cast as the body, from the moment they are built
-    /// (well under a second on a worker thread), and then in their clothes.
+    /// A live cast change remains asynchronous. The player arrives with a
+    /// fitted outfit, while the other characters can change clothes later.
     pub fn use_person(&mut self, name: &'static str) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (put, clothes) = std::sync::mpsc::channel();
-        let waits = Arc::new(());
-        let wanted = Arc::downgrade(&waits);
-        std::thread::Builder::new()
-            .name("hero-person".into())
-            .spawn(move || {
-                if let Some(mut b) = crate::play::people::GamePerson::named_in(name, crate::play::people::HAIR, |o| super::wardrobe::painted(name, o)).and_then(person::PersonBody::new) {
-                    b.0.body.wrinkle(1);
-                    b.0.body.skin = Some(crate::play::skin::GameSkin::new(&b.0.body.person));
-                    b.0.body.flesh = Some(crate::play::flesh::GameFlesh::new(&b.0.body.person));
-                    let of = b.0.body.fitting();
-                    // Without a game to see them in, nobody needs clothes.
-                    if tx.send(b).is_ok() && !cfg!(test) {
-                        super::wardrobe::keep_dressed(&[((), name, name.to_string(), of)], &|| wanted.strong_count() > 0, |(), c| put.send(c).is_ok());
-                    }
-                }
-            })
-            .ok();
-        self.person_rx = Some(rx);
-        self.clothes_rx = Some((clothes, waits));
+        let next = StartupHero::spawn(name, super::wardrobe::chosen());
+        self.person_rx = Some(next.body);
+        self.clothes_rx = Some(next.changes);
     }
 
     /// A person ready made, walking on `moves` (other fighters than the player).
@@ -366,17 +351,66 @@ impl Hero {
         self.person.as_ref()?.wrinkles()
     }
 
+    /// Wait for the fitted player and first outfit. Wardrobe changes continue
+    /// independently and later character switches remain asynchronous.
+    pub(crate) fn finish_startup_body(&mut self) -> bool {
+        if let Some(rx) = self.person_rx.take() {
+            match rx.recv() {
+                Ok(fitted) => self.install_person(fitted.body, fitted.sk),
+                Err(_) => eprintln!("[launch] Genny body unavailable, keeping the original hero"),
+            }
+        }
+        self.person.is_some()
+    }
+
+    fn install_person(&mut self, body: person::PersonBody, sk: rig::Skeleton) {
+        self.ch = Arc::new(Character { sk, mesh: Default::default() });
+        self.person = Some(body);
+        self.body_model = None;
+        self.person_rx = None;
+        // The motion has to be fitted to the new legs.
+        self.anim.swimming = None;
+        self.anim.fight = fight::Fight::new(&self.ch.sk);
+        self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
+    }
+
     /// Bodies and motions that finished building move in.
     fn move_in(&mut self) {
-        if let Some((body, sk)) = self.person_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.ch = Arc::new(Character { sk, mesh: Default::default() });
-            self.person = Some(body);
-            self.body_model = None;
-            self.person_rx = None;
-            // The motion has to be fitted to the new legs.
-            self.anim.swimming = None;
-            self.anim.fight = fight::Fight::new(&self.ch.sk);
+        use std::sync::mpsc::TryRecvError::{Disconnected, Empty};
+
+        // A cached style can beat the fitting worker even to frame zero.
+        // Keep the current actor moving as before until the requested rig
+        // arrives. Starting the new blend on the outgoing skeleton would
+        // carry its pose into the new body and fit the same motion twice.
+        let fitted = match self.person_rx.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(fitted)) => Some(fitted),
+            Some(Err(Empty)) => return,
+            Some(Err(Disconnected)) => {
+                self.person_rx = None;
+                self.clothes_rx = None;
+                None
+            }
+            None => None,
+        };
+        let new_motion = match self.learned_rx.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(db)) => {
+                self.learned_db = Some(db);
+                self.learned_rx = None;
+                true
+            }
+            Some(Err(Disconnected)) => {
+                self.learned_rx = None;
+                false
+            }
+            _ => false,
+        };
+        if let Some(fitted) = fitted {
+            self.install_person(fitted.body, fitted.sk);
+        } else if new_motion {
             self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
+            if self.body_model.is_none() {
+                self.anim.fight = fight::Fight::new(&self.ch.sk);
+            }
         }
         if let Some(p) = &mut self.person
             && !p.body.keeps_on
@@ -386,14 +420,6 @@ impl Hero {
             if let Some(c) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
                 p.body.change_into(c);
             }
-        }
-        if let Some(db) = self.learned_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.anim.learned = learned::Learned::new(db.clone(), &self.ch.sk);
-            if self.body_model.is_none() {
-                self.anim.fight = fight::Fight::new(&self.ch.sk);
-            }
-            self.learned_db = Some(db);
-            self.learned_rx = None;
         }
     }
 

@@ -210,9 +210,13 @@ impl Ride {
     /// The rung a share of the way up the open face at `x`.
     #[must_use]
     pub fn rung_at(w: &Wave, x: f32, t: f32, share: f32) -> f32 {
-        let (low, high) = (w.spot(x, TROUGH as f32, t).at.y, w.spot(x, LIP as f32, t).at.y);
+        let share = if share.is_finite() { share } else { 0.5 };
+        let (row0, row1, fa, sy, _, _) = w.section_rows(x, t);
+        let f0 = 1.0 - fa;
+        let y_at = |r: usize| (row0[r].y * f0 + row1[r].y * fa) * sy;
+        let (low, high) = (y_at(TROUGH), y_at(LIP));
         let want = low + (high - low) * share;
-        (LIP..=TROUGH).rev().find(|r| w.spot(x, *r as f32, t).at.y >= want).unwrap_or(TROUGH) as f32
+        (LIP..=TROUGH).rev().find(|&r| y_at(r) >= want).unwrap_or(TROUGH) as f32
     }
 
     /// Metres ahead of the curl.
@@ -223,7 +227,7 @@ impl Ride {
 
     /// Height of the crest here.
     fn top(&self, w: &Wave, t: f32) -> f32 {
-        w.spot(self.at.x, crate::sheet::CREST as f32, t).at.y
+        w.point(self.at.x, crate::sheet::CREST as f32, t).y
     }
 
     /// Is there a roof of water over the rider?
@@ -234,16 +238,24 @@ impl Ride {
             return false;
         }
         let head = self.at + self.up * 0.8;
-        let mut last = w.spot(self.at.x, LIP as f32 - 8.0, t).at;
+        let (row0, row1, fa, sy, sz, bz) = w.section_rows(self.at.x, t);
+        let f0 = 1.0 - fa;
+        let yz = |r: usize| ((row0[r].y * f0 + row1[r].y * fa) * sy, (row0[r].x * f0 + row1[r].x * fa) * sz + bz);
+        let mut last = yz(LIP - 8);
         (LIP - 7..TROUGH).step_by(2).any(|r| {
-            let p = w.spot(self.at.x, r as f32, t).at;
-            let over = (last.z - head.z) * (p.z - head.z) <= 0.0 && last.y.min(p.y) > head.y;
+            let p = yz(r);
+            let over = (last.1 - head.z) * (p.1 - head.z) <= 0.0 && last.0.min(p.0) > head.y;
             last = p;
             over
         })
     }
 
     pub fn step(&mut self, w: &Wave, t: f32, c: &Controls, mut say: impl FnMut(Event)) {
+        if !t.is_finite() {
+            return;
+        }
+        let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let c = &Controls { steer: clean(c.steer), stall: clean(c.stall), spin: clean(c.spin), ..*c };
         let dt = STEP;
         self.held += dt;
         match self.state {
@@ -437,7 +449,7 @@ impl Ride {
         self.at += self.vel * dt;
         let next = w.nearest(self.at, t + dt, Some(self.rung));
         let to = w.spot(self.at.x, next, t + dt);
-        let rise = (w.spot(self.at.x, next, t + dt).at - w.spot(self.at.x, next, t).at).dot(to.normal) / dt;
+        let rise = (to.at - w.point(self.at.x, next, t)).dot(to.normal) / dt;
         let into = self.vel.dot(to.normal) - rise;
         let hold = -into / dt + GRAVITY * to.normal.y;
         let off = (self.at - to.at).dot(to.normal);
@@ -480,7 +492,12 @@ impl Ride {
         self.up = to.normal;
         self.spot = to;
         // the wall at hip height, a hand's reach behind the shoulder
-        let beside = |r: f32| w.spot(self.at.x - 0.15, r, t + dt).at;
+        let wall_x = self.at.x - 0.15;
+        let (row0, row1, fa, sy, sz, bz) = w.section_rows(wall_x, t + dt);
+        let beside = |r: f32| {
+            let (rx, ry) = crate::sheet::Sheet::xy_at_rows(row0, row1, fa, r);
+            Vec3::new(wall_x, ry * sy, rx * sz + bz)
+        };
         let high = (1..60).map(|k| next - k as f32).take_while(|r| *r > LIP as f32).find(|r| beside(*r).y > self.at.y + 0.80);
         self.wall = high.map_or(self.at + s.up * 9.0, |r| {
             let (over, below) = (beside(r), beside(r + 1.0));
@@ -703,5 +720,18 @@ mod tests {
         // down for speed, then straight up and off the lip
         let air = hands(24.0, |r, t| if r.state == State::Air { (0.0, 0.0, false) } else if (t / 4.0).fract() < 0.45 { (-0.9, 0.7, false) } else { (1.0, 0.5, true) });
         assert!(air.iter().any(|e| matches!(e, Event::Landed { .. })), "{air:?}");
+    }
+
+    #[test]
+    fn ride_step_rejects_nan_controls_and_time() {
+        let w = Wave::default();
+        let mut r = Ride::start(&w, 10.0, 9.0);
+        let bad = Controls { steer: f32::NAN, stall: f32::NAN, spin: f32::INFINITY, ..Default::default() };
+        r.step(&w, f32::NAN, &bad, |_| {});
+        assert!(r.at.is_finite() && r.vel.is_finite() && r.nose.is_finite());
+        for k in 0..120 {
+            r.step(&w, 10.0 + k as f32 * STEP, &bad, |_| {});
+            assert!(r.at.is_finite() && r.vel.is_finite() && r.nose.is_finite() && r.wall.is_finite(), "step {k}: {r:?}");
+        }
     }
 }

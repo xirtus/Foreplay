@@ -400,8 +400,11 @@ pub fn light(s: &Scene, o: &Opening, per: f32) -> View {
     let picture = look(&s.things, &eye, &lamp);
     // round it goes black stone, until the frame is set
     let size = [dots(o.wide), dots(o.high)];
+    if eye.size[0] == 0 || eye.size[1] == 0 || size[0] < eye.size[0] || size[1] < eye.size[1] {
+        return View { size, dots: vec![Dot::NONE; size[0].saturating_mul(size[1])] };
+    }
     let mut dots_ = vec![Dot::NONE; size[0] * size[1]];
-    let from = [(size[0] - eye.size[0]) / 2, size[1] - dots(low - 0.015) - eye.size[1]];
+    let from = [(size[0] - eye.size[0]) / 2, size[1].saturating_sub(dots(low - 0.015) + eye.size[1])];
     for (y, row) in picture.dots.chunks(eye.size[0]).enumerate() {
         let q = (y + from[1]) * size[0] + from[0];
         dots_[q..q + row.len()].copy_from_slice(row);
@@ -431,6 +434,9 @@ pub fn field(o: &Opening, per: f32, page: usize) -> View {
 }
 
 fn lay(v: &mut View, o: &Opening, things: &[Thing]) {
+    if v.size[0] == 0 || v.size[1] == 0 || !o.high.is_finite() || o.high <= 0.0 {
+        return;
+    }
     let eye = Eye { at: vec3(0.0, o.high * 0.5, 0.0), from: Vec3::Z, far: 1000.0, high: o.high, size: v.size };
     let f = look(things, &eye, &Light { lamp: vec3(-0.7, 0.75, 0.6), key: 0.85, sky: 0.45, glow: None });
     let per = v.size[1] as f32 / o.high;
@@ -447,7 +453,7 @@ fn lay(v: &mut View, o: &Opening, things: &[Thing]) {
 /// Hands a lit window to the glass painter. `high` is its height in metres.
 #[must_use]
 pub fn cartoon(v: &View, high: f32) -> Cartoon {
-    let step = high / v.size[1] as f32;
+    let step = if v.size[1] == 0 { 0.0 } else { high / v.size[1] as f32 };
     let marks = v
         .dots
         .iter()
@@ -478,6 +484,9 @@ pub fn cartoon(v: &View, high: f32) -> Cartoon {
 /// they cross as few faces as they can. In a wall of lights they stay in line, see [`cartoon`].
 #[must_use]
 pub fn clear_bars(v: &View, high: f32, bars: &[f32]) -> Vec<f32> {
+    if v.size[0] == 0 || v.size[1] == 0 || v.dots.len() < v.size[0].saturating_mul(v.size[1]) || !high.is_finite() || high <= 0.0 {
+        return bars.to_vec();
+    }
     // a face is flesh next to hair, on squares of two centimetres
     let cell = (0.02 * v.size[1] as f32 / high).round().max(1.0) as usize;
     let [wide, tall] = v.size.map(|n| n / cell);

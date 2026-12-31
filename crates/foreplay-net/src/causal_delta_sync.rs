@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use bevy_math::Vec3;
 use foreplay_core::causal_field::{
@@ -305,6 +306,13 @@ pub fn compress_causal_frame_with_baseline(
     frame: &CausalReplicationFrame,
     baseline_field: Option<&WorldField>,
 ) -> Result<Vec<u8>, CausalSyncError> {
+    compress_causal_frame_with_lookup(frame, baseline_field)
+}
+
+fn compress_causal_frame_with_lookup<B: CellBaseline>(
+    frame: &CausalReplicationFrame,
+    baseline_field: Option<&B>,
+) -> Result<Vec<u8>, CausalSyncError> {
     if !frame.diff.cell_size_m.is_finite() || frame.diff.cell_size_m <= 0.0 {
         return Err(CausalSyncError::NonFiniteFloat);
     }
@@ -483,7 +491,7 @@ pub fn decompress_causal_frame_with_baseline(
                 "command count exceeds limit",
             ));
         }
-        commands.reserve(cmd_count);
+        commands.reserve(cmd_count.min(reader.bits_remaining() / 8));
         for _ in 0..cmd_count {
             commands.push(read_phystalk_command(&mut reader)?);
         }
@@ -497,7 +505,7 @@ pub fn decompress_causal_frame_with_baseline(
                 "shockwave count exceeds limit",
             ));
         }
-        shockwaves.reserve(sw_count);
+        shockwaves.reserve(sw_count.min(reader.bits_remaining() / 8));
         for _ in 0..sw_count {
             shockwaves.push(read_shockwave_event(&mut reader)?);
         }
@@ -740,11 +748,11 @@ fn read_chunk_grouped_coords(
     Ok(coords)
 }
 
-fn write_cell_word_payloads(
+fn write_cell_word_payloads<B: CellBaseline>(
     writer: &mut BitPackWriter,
     diffs: &[CompactCellWordDiff],
     target_epoch: u16,
-    baseline_field: Option<&WorldField>,
+    baseline_field: Option<&B>,
 ) -> Result<(), CausalSyncError> {
     let mut prev_word_mask = 0u8;
     let mut prev_w7_lo16 = 0u16;
@@ -1368,7 +1376,8 @@ fn encode_packbits_rle(input: &[u8]) -> Vec<u8> {
 
 /// Zero-panic PackBits byte-RLE decoder bounded by `expected_len`.
 fn decode_packbits_rle(src: &[u8], expected_len: usize) -> Result<Vec<u8>, CausalSyncError> {
-    let mut out = Vec::with_capacity(expected_len.min(65_536));
+    let cap = expected_len.min(src.len().saturating_mul(65)).min(65_536);
+    let mut out = Vec::with_capacity(cap);
     let mut pos = 0usize;
     while pos < src.len() {
         let ctrl = src[pos];
@@ -1519,36 +1528,142 @@ fn cell_to_words(c: &WorldFieldCell32) -> [u32; 8] {
     ]
 }
 
+trait CellBaseline {
+    fn get_cell(&self, coord: FieldCellCoord) -> Option<&WorldFieldCell32>;
+}
+
+impl CellBaseline for WorldField {
+    #[inline]
+    fn get_cell(&self, coord: FieldCellCoord) -> Option<&WorldFieldCell32> {
+        WorldField::get_cell(self, coord)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InlineCellWordDiff {
+    coord: FieldCellCoord,
+    word_mask: u8,
+    words: [u32; 8],
+    word_len: u8,
+}
+
+impl InlineCellWordDiff {
+    #[inline]
+    fn as_slice(&self) -> &[u32] {
+        &self.words[..usize::from(self.word_len)]
+    }
+
+    #[inline]
+    fn to_compact(self) -> CompactCellWordDiff {
+        CompactCellWordDiff {
+            coord: self.coord,
+            word_mask: self.word_mask,
+            words: self.as_slice().to_vec(),
+        }
+    }
+}
+
+#[inline]
+fn mark_chunk_populated(chunk: &mut FieldChunk3D, idx: usize) {
+    chunk.populated_mask[idx >> 6] |= 1_u64 << (idx & 63);
+}
+
+#[inline]
+fn words_to_cell(w: [u32; 8]) -> WorldFieldCell32 {
+    WorldFieldCell32 {
+        temp_moist_liq_comp_fp16: [w[0], w[1]],
+        fuel_char_loose_rut_fp16: [w[2], w[3]],
+        water_depth_flow_fp16: [w[4], w[5]],
+        response_semantic_ids: w[6],
+        flags_epoch: w[7],
+    }
+}
+
+/// Copy-on-write [`WorldField`] backing server baselines with `Arc<FieldChunk3D>` sharing.
+#[derive(Clone, Debug, PartialEq)]
+struct CowWorldField {
+    cell_size_m: f32,
+    epoch: u16,
+    tick_count: u64,
+    chunks: Arc<BTreeMap<FieldChunkCoord, Arc<FieldChunk3D>>>,
+}
+
+impl CowWorldField {
+    fn from_world_field(field: WorldField) -> Self {
+        let chunks = field
+            .chunks
+            .into_iter()
+            .map(|(coord, chunk)| (coord, Arc::new(chunk)))
+            .collect();
+        Self {
+            cell_size_m: field.cell_size_m,
+            epoch: field.epoch,
+            tick_count: field.tick_count,
+            chunks: Arc::new(chunks),
+        }
+    }
+
+    #[inline]
+    fn get_cell(&self, coord: FieldCellCoord) -> Option<&WorldFieldCell32> {
+        let (chunk_coord, [lx, ly, lz]) = coord.to_chunk_and_local();
+        let chunk = self.chunks.get(&chunk_coord)?;
+        let idx = FieldChunk3D::local_index(lx, ly, lz);
+        chunk.is_populated(idx).then(|| &chunk.cells[idx])
+    }
+}
+
+impl CellBaseline for CowWorldField {
+    #[inline]
+    fn get_cell(&self, coord: FieldCellCoord) -> Option<&WorldFieldCell32> {
+        CowWorldField::get_cell(self, coord)
+    }
+}
+
 fn extract_chunk_diffs(
     server_chunk: &FieldChunk3D,
     baseline_chunk: Option<&FieldChunk3D>,
     chunk_coord: FieldChunkCoord,
-) -> Vec<CompactCellWordDiff> {
+) -> Vec<InlineCellWordDiff> {
     let mut out = Vec::new();
     let base_x = chunk_coord.x * FIELD_CHUNK_X as i32;
     let base_y = chunk_coord.y * FIELD_CHUNK_Y as i32;
     let base_z = chunk_coord.z * FIELD_CHUNK_Z as i32;
 
-    for (idx, &cell) in server_chunk.cells.iter().enumerate() {
-        if !server_chunk.is_populated(idx) {
-            continue;
-        }
-        let prev_cell = baseline_chunk
-            .filter(|c| c.is_populated(idx))
-            .map(|c| c.cells[idx]);
-        let cur_words = cell_to_words(&cell);
-        let prev_words = prev_cell.map(|c| cell_to_words(&c)).unwrap_or([0; 8]);
-        let mut word_mask = 0u8;
-        let mut words = Vec::new();
-        for w in 0..8usize {
-            if prev_cell.is_none() || cur_words[w] != prev_words[w] {
-                word_mask |= 1u8 << w;
-                words.push(cur_words[w]);
-            }
-        }
-        if word_mask != 0 {
+    for (word_idx, &pop_mask) in server_chunk.populated_mask.iter().enumerate() {
+        let mut mask = pop_mask;
+        let base_idx = word_idx << 6;
+        while mask != 0 {
+            let bit = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let idx = base_idx + bit;
+            let cur_words = cell_to_words(&server_chunk.cells[idx]);
+            let prev_cell = baseline_chunk
+                .filter(|c| c.is_populated(idx))
+                .map(|c| &c.cells[idx]);
+
+            let (word_mask, words, word_len) = match prev_cell {
+                None => (0xFFu8, cur_words, 8u8),
+                Some(prev) => {
+                    let prev_words = cell_to_words(prev);
+                    let mut wm = 0u8;
+                    let mut buf = [0u32; 8];
+                    let mut len = 0usize;
+                    for w in 0..8usize {
+                        if cur_words[w] != prev_words[w] {
+                            wm |= 1u8 << w;
+                            buf[len] = cur_words[w];
+                            len += 1;
+                        }
+                    }
+                    if wm == 0 {
+                        continue;
+                    }
+                    (wm, buf, len as u8)
+                }
+            };
+
             let [lx, ly, lz] = FieldChunk3D::index_to_local(idx);
-            out.push(CompactCellWordDiff {
+            out.push(InlineCellWordDiff {
                 coord: FieldCellCoord {
                     x: base_x + lx as i32,
                     y: base_y + ly as i32,
@@ -1556,13 +1671,14 @@ fn extract_chunk_diffs(
                 },
                 word_mask,
                 words,
+                word_len,
             });
         }
     }
     out
 }
 
-fn estimate_chunk_wire_bytes(diffs: &[CompactCellWordDiff]) -> usize {
+fn estimate_chunk_wire_bytes(diffs: &[InlineCellWordDiff]) -> usize {
     // Calibrated estimate for Y-layer bitmap + 2nd-order delta-packed lane words (~10 B/chunk + ~1.5 B/cell).
     let mut word_bits = 0usize;
     for d in diffs {
@@ -1579,8 +1695,38 @@ fn estimate_chunk_wire_bytes(diffs: &[CompactCellWordDiff]) -> usize {
 #[derive(Clone, Debug)]
 struct PendingBaselineSnapshot {
     ack_epoch: u16,
-    field: WorldField,
-    aoi_chunks: BTreeSet<FieldChunkCoord>,
+    cell_size_m: f32,
+    tick_count: u64,
+    base_chunks: Arc<BTreeMap<FieldChunkCoord, Arc<FieldChunk3D>>>,
+    dirty_chunks: Vec<(FieldChunkCoord, Arc<FieldChunk3D>)>,
+    evicted_chunks: Vec<FieldChunkCoord>,
+    aoi_chunks: Arc<BTreeSet<FieldChunkCoord>>,
+}
+
+impl PendingBaselineSnapshot {
+    /// Applies this snapshot into `target` and returns its `aoi_chunks`.
+    ///
+    /// Mutates `base_chunks` in place when this snapshot (and optionally `target`)
+    /// are the sole owners; otherwise clones only the pointer map spine while
+    /// continuing to share all clean `Arc<FieldChunk3D>` buffers.
+    fn apply_into(self, target: &mut CowWorldField) -> Arc<BTreeSet<FieldChunkCoord>> {
+        if Arc::ptr_eq(&self.base_chunks, &target.chunks) {
+            drop(self.base_chunks);
+        } else {
+            target.chunks = self.base_chunks;
+        }
+        let map = Arc::make_mut(&mut target.chunks);
+        for ev in self.evicted_chunks {
+            map.remove(&ev);
+        }
+        for (coord, chunk_arc) in self.dirty_chunks {
+            map.insert(coord, chunk_arc);
+        }
+        target.cell_size_m = self.cell_size_m;
+        target.epoch = self.ack_epoch;
+        target.tick_count = self.tick_count;
+        self.aoi_chunks
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1589,8 +1735,8 @@ struct ClientCausalSyncState {
     aoi_radius_m: f32,
     acked_epoch: u16,
     acked_tick: u64,
-    acked_field: WorldField,
-    active_aoi_chunks: BTreeSet<FieldChunkCoord>,
+    acked_field: CowWorldField,
+    active_aoi_chunks: Arc<BTreeSet<FieldChunkCoord>>,
     pending_snapshots: BTreeMap<u64, PendingBaselineSnapshot>,
     chunk_starvation_ticks: BTreeMap<FieldChunkCoord, u32>,
 }
@@ -1652,9 +1798,10 @@ impl CausalNetReplicator {
         let radius = aoi_radius_m
             .filter(|r| r.is_finite() && *r > 0.0)
             .unwrap_or(self.config.default_aoi_radius_m.max(1.0));
-        let active_aoi_chunks: BTreeSet<FieldChunkCoord> =
-            baseline.chunks.keys().copied().collect();
+        let active_aoi_chunks: Arc<BTreeSet<FieldChunkCoord>> =
+            Arc::new(baseline.chunks.keys().copied().collect());
         let acked_epoch = baseline.epoch;
+        let acked_field = CowWorldField::from_world_field(baseline);
 
         self.clients.insert(
             client_id,
@@ -1663,7 +1810,7 @@ impl CausalNetReplicator {
                 aoi_radius_m: radius,
                 acked_epoch,
                 acked_tick: 0,
-                acked_field: baseline,
+                acked_field,
                 active_aoi_chunks,
                 pending_snapshots: BTreeMap::new(),
                 chunk_starvation_ticks: BTreeMap::new(),
@@ -1771,15 +1918,51 @@ impl CausalNetReplicator {
             .into_iter()
             .collect();
 
-        // Compute exact AOI chunk membership for eviction & re-entry tracking.
-        let mut new_aoi_chunks = BTreeSet::new();
-        for (&coord, chunk) in &field.chunks {
-            if chunk.populated_count() > 0
-                && chunk_intersects_sphere(coord, field.cell_size_m, view.position, aoi_radius_m)
-            {
-                new_aoi_chunks.insert(coord);
+        // Compute exact AOI chunk membership for eviction & re-entry tracking, reusing
+        // the existing `Arc<BTreeSet<_>>` with zero allocation when AOI is unchanged.
+        let (new_aoi_chunks, evicted_chunks) = {
+            let client = self
+                .clients
+                .get(&client_id)
+                .ok_or(CausalSyncError::UnknownClient(client_id))?;
+            let mut aoi_mismatch = false;
+            let mut matched = 0usize;
+            for (&coord, chunk) in &field.chunks {
+                if chunk.populated_count() > 0
+                    && chunk_intersects_sphere(coord, field.cell_size_m, view.position, aoi_radius_m)
+                {
+                    if client.active_aoi_chunks.contains(&coord) {
+                        matched += 1;
+                    } else {
+                        aoi_mismatch = true;
+                        break;
+                    }
+                }
             }
-        }
+            if !aoi_mismatch && matched == client.active_aoi_chunks.len() {
+                (Arc::clone(&client.active_aoi_chunks), Vec::new())
+            } else {
+                let mut new_set = BTreeSet::new();
+                for (&coord, chunk) in &field.chunks {
+                    if chunk.populated_count() > 0
+                        && chunk_intersects_sphere(
+                            coord,
+                            field.cell_size_m,
+                            view.position,
+                            aoi_radius_m,
+                        )
+                    {
+                        new_set.insert(coord);
+                    }
+                }
+                let evicted: Vec<FieldChunkCoord> = client
+                    .active_aoi_chunks
+                    .difference(&new_set)
+                    .copied()
+                    .collect();
+                (Arc::new(new_set), evicted)
+            }
+        };
 
         let tick_seed = self.deterministic_tick_seed(tick);
         let client = self
@@ -1787,11 +1970,6 @@ impl CausalNetReplicator {
             .get_mut(&client_id)
             .ok_or(CausalSyncError::UnknownClient(client_id))?;
 
-        let evicted_chunks: Vec<FieldChunkCoord> = client
-            .active_aoi_chunks
-            .difference(&new_aoi_chunks)
-            .copied()
-            .collect();
         for &ev in &evicted_chunks {
             client.chunk_starvation_ticks.remove(&ev);
         }
@@ -1801,12 +1979,13 @@ impl CausalNetReplicator {
         // (b) was flushed by ReplicationGraphGrid2D,
         // (c) had deferred starvation backlog, or
         // (d) differs in last_touched_epoch from acked_field (e.g. due to dropped prior packets).
-        let mut dirty_chunk_diffs: Vec<(FieldChunkCoord, Vec<CompactCellWordDiff>)> = Vec::new();
-        for &coord in &new_aoi_chunks {
+        let mut dirty_chunk_diffs: Vec<(FieldChunkCoord, Vec<InlineCellWordDiff>)> = Vec::new();
+        let mut epoch_only_sync: Vec<(FieldChunkCoord, u16)> = Vec::new();
+        for &coord in new_aoi_chunks.iter() {
             let Some(server_chunk) = field.chunks.get(&coord) else {
                 continue;
             };
-            let base_chunk = client.acked_field.chunks.get(&coord);
+            let base_chunk = client.acked_field.chunks.get(&coord).map(Arc::as_ref);
             let is_entered = base_chunk.is_none();
             let is_flushed = flushed_in_aoi.contains(&coord);
             let is_starving = client.chunk_starvation_ticks.contains_key(&coord);
@@ -1819,6 +1998,9 @@ impl CausalNetReplicator {
                     dirty_chunk_diffs.push((coord, diffs));
                 } else {
                     client.chunk_starvation_ticks.remove(&coord);
+                    if epoch_differs {
+                        epoch_only_sync.push((coord, server_chunk.last_touched_epoch));
+                    }
                 }
             }
         }
@@ -1895,15 +2077,70 @@ impl CausalNetReplicator {
         let selected_set: BTreeSet<usize> = selected_chunk_indices.iter().copied().collect();
         let deferred_count = dirty_chunk_diffs.len().saturating_sub(selected_set.len());
 
-        // Update starvation counters and assemble diffs in canonical chunk-sorted order.
+        // Update starvation counters, build sparse CoW dirty chunks, and assemble wire diffs
+        // in canonical chunk-sorted order.
         let mut selected_diffs = Vec::new();
+        let mut dirty_chunks: Vec<(FieldChunkCoord, Arc<FieldChunk3D>)> =
+            Vec::with_capacity(selected_set.len() + epoch_only_sync.len());
+        let base_chunks = Arc::clone(&client.acked_field.chunks);
+
         for (idx, (coord, diffs)) in dirty_chunk_diffs.into_iter().enumerate() {
             if selected_set.contains(&idx) {
                 client.chunk_starvation_ticks.remove(&coord);
-                selected_diffs.extend(diffs);
+
+                let mut chunk_arc = base_chunks
+                    .get(&coord)
+                    .map(Arc::clone)
+                    .unwrap_or_else(|| Arc::new(FieldChunk3D::new(coord)));
+                let chunk_mut = Arc::make_mut(&mut chunk_arc);
+                for diff in &diffs {
+                    let (_, [lx, ly, lz]) = diff.coord.to_chunk_and_local();
+                    let local_idx = FieldChunk3D::local_index(lx, ly, lz);
+                    let base_cell = if chunk_mut.is_populated(local_idx) {
+                        chunk_mut.cells[local_idx]
+                    } else {
+                        WorldFieldCell32::default()
+                    };
+                    let mut words = cell_to_words(&base_cell);
+                    let mut cursor = 0usize;
+                    for (w, word_slot) in words.iter_mut().enumerate() {
+                        if (diff.word_mask & (1_u8 << w)) != 0
+                            && let Some(&val) = diff.as_slice().get(cursor)
+                        {
+                            *word_slot = val;
+                            cursor += 1;
+                        }
+                    }
+                    let updated = words_to_cell(words);
+                    let tier = updated.active_tier();
+                    chunk_mut.cells[local_idx] = updated;
+                    mark_chunk_populated(chunk_mut, local_idx);
+                    if tier > chunk_mut.max_tier {
+                        chunk_mut.max_tier = tier;
+                    }
+                    chunk_mut.last_touched_epoch = field.epoch;
+                }
+                if let Some(srv_chunk) = field.chunks.get(&coord) {
+                    chunk_mut.last_touched_epoch = srv_chunk.last_touched_epoch;
+                }
+                dirty_chunks.push((coord, chunk_arc));
+
+                selected_diffs.extend(diffs.into_iter().map(InlineCellWordDiff::to_compact));
             } else {
                 let entry = client.chunk_starvation_ticks.entry(coord).or_insert(0);
                 *entry = entry.saturating_add(1);
+            }
+        }
+
+        // Preserve exact chunk last_touched_epoch from server for clean chunks whose
+        // cell payloads matched baseline so subsequent ticks do not rescan them.
+        for (coord, srv_epoch) in epoch_only_sync {
+            if let Some(base_chunk) = base_chunks.get(&coord)
+                && base_chunk.last_touched_epoch != srv_epoch
+            {
+                let mut chunk_arc = Arc::clone(base_chunk);
+                Arc::make_mut(&mut chunk_arc).last_touched_epoch = srv_epoch;
+                dirty_chunks.push((coord, chunk_arc));
             }
         }
 
@@ -1916,27 +2153,16 @@ impl CausalNetReplicator {
         let raw_compact_bytes = diff_packet.encode_bytes().len();
         let cell_diff_count = diff_packet.diffs.len();
 
-        // Record post-apply baseline snapshot in case the client ACKs this tick.
-        let mut next_baseline = client.acked_field.clone();
-        for &ev in &evicted_chunks {
-            next_baseline.chunks.remove(&ev);
-        }
-        next_baseline.apply_compact_diff(&diff_packet)?;
-        // Preserve exact chunk last_touched_epoch from server for all sent chunks so
-        // subsequent ticks do not treat unchanged cells as stale.
-        for &coord in &new_aoi_chunks {
-            if let Some(srv_chunk) = field.chunks.get(&coord)
-                && let Some(base_chunk) = next_baseline.chunks.get_mut(&coord)
-                && !client.chunk_starvation_ticks.contains_key(&coord)
-            {
-                base_chunk.last_touched_epoch = srv_chunk.last_touched_epoch;
-            }
-        }
+        let snap_evicted = evicted_chunks.clone();
         client.pending_snapshots.insert(
             tick,
             PendingBaselineSnapshot {
                 ack_epoch: field.epoch,
-                field: next_baseline,
+                cell_size_m: field.cell_size_m,
+                tick_count: client.acked_field.tick_count,
+                base_chunks,
+                dirty_chunks,
+                evicted_chunks: snap_evicted,
                 aoi_chunks: new_aoi_chunks,
             },
         );
@@ -1954,7 +2180,7 @@ impl CausalNetReplicator {
             shockwaves: relevant_shockwaves,
             evicted_chunks,
         };
-        let wire_bytes = compress_causal_frame_with_baseline(&frame, Some(&client.acked_field))?;
+        let wire_bytes = compress_causal_frame_with_lookup(&frame, Some(&client.acked_field))?;
 
         self.stats.frames_sent += 1;
         self.stats.raw_compact_bytes_total += raw_compact_bytes as u64;
@@ -1990,17 +2216,23 @@ impl CausalNetReplicator {
             .get_mut(&client_id)
             .ok_or(CausalSyncError::UnknownClient(client_id))?;
 
+        if client
+            .pending_snapshots
+            .get(&ack_tick)
+            .is_none_or(|snap| snap.ack_epoch != ack_epoch)
+        {
+            return Ok(false);
+        }
         let Some(snap) = client.pending_snapshots.remove(&ack_tick) else {
             return Ok(false);
         };
-        if snap.ack_epoch != ack_epoch {
-            return Ok(false);
-        }
+        // Drop older snapshots before applying so `base_chunks` refcount drops to
+        // sole ownership whenever no newer pending snapshot shares it.
+        client.pending_snapshots.retain(|&t, _| t > ack_tick);
+        let next_aoi = snap.apply_into(&mut client.acked_field);
         client.acked_tick = ack_tick;
         client.acked_epoch = ack_epoch;
-        client.acked_field = snap.field;
-        client.active_aoi_chunks = snap.aoi_chunks;
-        client.pending_snapshots.retain(|&t, _| t > ack_tick);
+        client.active_aoi_chunks = next_aoi;
         Ok(true)
     }
 
@@ -2011,26 +2243,56 @@ impl CausalNetReplicator {
         self.rep_graph.end_replication_frame();
     }
 
-    /// Computes the exact FNV-1a digest of `server_field` restricted to chunks inside `client_id`'s AOI.
+    /// Computes the exact FNV-1a digest of `server_field` restricted to chunks inside `client_id`'s AOI
+    /// without cloning any AOI chunks.
     #[must_use]
     pub fn server_aoi_digest(&self, client_id: u64, server_field: &WorldField) -> Option<u64> {
         let client = self.clients.get(&client_id)?;
-        let mut aoi_view = WorldField::new(server_field.cell_size_m);
-        aoi_view.epoch = server_field.epoch;
-        aoi_view.tick_count = server_field.tick_count;
+        const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+        const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
+
+        #[inline]
+        fn mix_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+            for &b in bytes {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(FNV_PRIME);
+            }
+            h
+        }
+
+        let mut h = FNV_OFFSET;
+        h = mix_bytes(h, &server_field.cell_size_m.to_bits().to_le_bytes());
+        h = mix_bytes(h, &server_field.epoch.to_le_bytes());
+
         for (&coord, chunk) in &server_field.chunks {
-            if chunk.populated_count() > 0
-                && chunk_intersects_sphere(
+            if chunk.populated_count() == 0
+                || !chunk_intersects_sphere(
                     coord,
                     server_field.cell_size_m,
                     client.view.position,
                     client.aoi_radius_m,
                 )
             {
-                aoi_view.chunks.insert(coord, chunk.clone());
+                continue;
+            }
+            h = mix_bytes(h, &coord.x.to_le_bytes());
+            h = mix_bytes(h, &coord.y.to_le_bytes());
+            h = mix_bytes(h, &coord.z.to_le_bytes());
+            for (word_idx, &pop_mask) in chunk.populated_mask.iter().enumerate() {
+                let mut mask = pop_mask;
+                let base_idx = word_idx << 6;
+                while mask != 0 {
+                    let bit = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    let idx = base_idx + bit;
+                    h = mix_bytes(h, &(idx as u16).to_le_bytes());
+                    for w in cell_to_words(&chunk.cells[idx]) {
+                        h = mix_bytes(h, &w.to_ne_bytes());
+                    }
+                }
             }
         }
-        Some(aoi_view.digest_fnv1a())
+        Some(h)
     }
 
     /// Read-only access to the underlying [`ReplicationGraphGrid2D`].
@@ -2844,5 +3106,592 @@ mod tests {
 
         assert_eq!(client.digest_fnv1a(), server.digest_fnv1a());
         assert!(replicator.stats().budget_deferred_chunks > 0);
+    }
+
+    fn make_large_benchmark_world() -> WorldField {
+        // 16 x 1 x 16 = 256 chunks, each with 64 populated cells (16,384 total cells, ~2 MiB chunks).
+        let mut field = WorldField::new(1.0);
+        for cx in 0..16 {
+            for cz in 0..16 {
+                for lx in 0..8 {
+                    for lz in 0..8 {
+                        let card = if (cx + cz + lx + lz) % 2 == 0 {
+                            ResponseCardId::DryTimber
+                        } else {
+                            ResponseCardId::Granite
+                        };
+                        let cell = WorldFieldCell32::with_card(card, 18.0 + (lx as f32) * 0.1);
+                        field.set_cell(
+                            FieldCellCoord {
+                                x: cx * FIELD_CHUNK_X as i32 + lx,
+                                y: 0,
+                                z: cz * FIELD_CHUNK_Z as i32 + lz,
+                            },
+                            cell,
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(field.chunks.len(), 256);
+        assert_eq!(field.populated_cell_count(), 16_384);
+        field
+    }
+
+    #[test]
+    fn bench_causal_delta_sync_hot_paths() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // 1. replicate_tick_for_client: 4 clients, 256 chunks, 2 sparse dirty chunks/tick
+        let mut server = make_large_benchmark_world();
+        let cfg = CausalSyncConfig {
+            max_bytes_per_tick: 8_192,
+            default_aoi_radius_m: 256.0,
+            ..Default::default()
+        };
+        let mut rep = CausalNetReplicator::new(cfg);
+        let view = ReplicationCameraView {
+            position: [64.0, 0.0, 64.0],
+            forward: [0.0, 0.0, 1.0],
+        };
+        for cid in 1..=4u64 {
+            rep.register_client_with_baseline(cid, view, Some(256.0), server.clone())
+                .unwrap();
+        }
+        // Prime repgraph tracking once
+        rep.sync_chunks_with_repgraph(&server);
+        rep.end_tick();
+
+        let t0 = Instant::now();
+        let mut acked_bytes = 0usize;
+        for tick in 1..=20u64 {
+            server.epoch = server.epoch.wrapping_add(1);
+            // Mutate 2 sparse dirty chunks (4 cells total out of 16,384)
+            for &(x, z) in &[(4, 4), (5, 4), (100, 100), (101, 100)] {
+                let mut c = WorldFieldCell32::with_card(
+                    ResponseCardId::DryTimber,
+                    20.0 + tick as f32 * 0.5,
+                );
+                c.set_sim_epoch(server.epoch);
+                server.set_cell(FieldCellCoord { x, y: 0, z }, c);
+            }
+            for cid in 1..=4u64 {
+                let w = rep.replicate_tick_for_client(cid, &server, tick).unwrap();
+                acked_bytes += w.wire_bytes.len();
+                rep.acknowledge_client_epoch(cid, tick, w.target_epoch)
+                    .unwrap();
+            }
+            rep.end_tick();
+        }
+        let rep_acked_elapsed = t0.elapsed();
+        black_box(acked_bytes);
+
+        // 2. replicate_tick_for_client unacked snapshot ring fill (64 ticks, 1 client, 256 chunks)
+        let mut server_ring = make_large_benchmark_world();
+        let mut rep_ring = CausalNetReplicator::new(cfg);
+        rep_ring
+            .register_client_with_baseline(1, view, Some(256.0), server_ring.clone())
+            .unwrap();
+        rep_ring.sync_chunks_with_repgraph(&server_ring);
+        rep_ring.end_tick();
+
+        let t1 = Instant::now();
+        let mut ring_bytes = 0usize;
+        for tick in 1..=64u64 {
+            server_ring.epoch = server_ring.epoch.wrapping_add(1);
+            let mut c =
+                WorldFieldCell32::with_card(ResponseCardId::DryTimber, 22.0 + tick as f32 * 0.25);
+            c.set_sim_epoch(server_ring.epoch);
+            server_ring.set_cell(FieldCellCoord { x: 4, y: 0, z: 4 }, c);
+            let w = rep_ring
+                .replicate_tick_for_client(1, &server_ring, tick)
+                .unwrap();
+            ring_bytes += w.wire_bytes.len();
+            rep_ring.end_tick();
+        }
+        let rep_ring_elapsed = t1.elapsed();
+        black_box(ring_bytes);
+
+        // 3. extract_chunk_diffs: 256-cell full chunk, all 256 cells modified (2 words changed)
+        let coord = FieldChunkCoord { x: 0, y: 0, z: 0 };
+        let mut base_chunk = FieldChunk3D::new(coord);
+        let mut srv_chunk = FieldChunk3D::new(coord);
+        for idx in 0..256 {
+            let mut c0 = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 20.0);
+            c0.set_sim_epoch(1);
+            let mut c1 =
+                WorldFieldCell32::with_card(ResponseCardId::DryTimber, 21.0 + idx as f32 * 0.05);
+            c1.set_sim_epoch(2);
+            base_chunk.cells[idx] = c0;
+            base_chunk.populated_mask[idx >> 6] |= 1_u64 << (idx & 63);
+            srv_chunk.cells[idx] = c1;
+            srv_chunk.populated_mask[idx >> 6] |= 1_u64 << (idx & 63);
+        }
+        let t2 = Instant::now();
+        let mut total_diffs = 0usize;
+        for _ in 0..500 {
+            let d = extract_chunk_diffs(black_box(&srv_chunk), Some(black_box(&base_chunk)), coord);
+            total_diffs += d.len();
+            black_box(&d);
+        }
+        let extract_elapsed = t2.elapsed();
+        assert_eq!(total_diffs, 500 * 256);
+
+        // 4. server_aoi_digest: 256 chunks in AOI, 200 iterations
+        let t3 = Instant::now();
+        let mut digest_acc = 0u64;
+        for _ in 0..200 {
+            digest_acc ^= rep.server_aoi_digest(1, black_box(&server)).unwrap_or(0);
+        }
+        let digest_elapsed = t3.elapsed();
+        black_box(digest_acc);
+
+        eprintln!(
+            "[bench] replicate_4clients_20ticks={:.3}ms ({:.2}us/client-tick) | \
+             replicate_ring64={:.3}ms ({:.2}us/tick) | \
+             extract_chunk_diffs_500x256={:.3}ms ({:.2}us/call) | \
+             server_aoi_digest_200x256chunks={:.3}ms ({:.2}us/call)",
+            rep_acked_elapsed.as_secs_f64() * 1e3,
+            rep_acked_elapsed.as_secs_f64() * 1e6 / 80.0,
+            rep_ring_elapsed.as_secs_f64() * 1e3,
+            rep_ring_elapsed.as_secs_f64() * 1e6 / 64.0,
+            extract_elapsed.as_secs_f64() * 1e3,
+            extract_elapsed.as_secs_f64() * 1e6 / 500.0,
+            digest_elapsed.as_secs_f64() * 1e3,
+            digest_elapsed.as_secs_f64() * 1e6 / 200.0,
+        );
+    }
+
+    fn reference_aoi_digest(
+        server_field: &WorldField,
+        view_pos: [f32; 3],
+        aoi_radius_m: f32,
+    ) -> u64 {
+        let mut aoi_view = WorldField::new(server_field.cell_size_m);
+        aoi_view.epoch = server_field.epoch;
+        aoi_view.tick_count = server_field.tick_count;
+        for (&coord, chunk) in &server_field.chunks {
+            if chunk.populated_count() > 0
+                && chunk_intersects_sphere(coord, server_field.cell_size_m, view_pos, aoi_radius_m)
+            {
+                aoi_view.chunks.insert(coord, chunk.clone());
+            }
+        }
+        aoi_view.digest_fnv1a()
+    }
+
+    fn cow_to_world_field(cow: &CowWorldField) -> WorldField {
+        let mut wf = WorldField::new(cow.cell_size_m);
+        wf.epoch = cow.epoch;
+        wf.tick_count = cow.tick_count;
+        for (&coord, chunk) in cow.chunks.iter() {
+            wf.chunks.insert(coord, (**chunk).clone());
+        }
+        wf
+    }
+
+    #[test]
+    fn cow_dirty_chunk_isolation_and_arc_sharing() {
+        let mut base = WorldField::new(1.0);
+        for cx in 0..8 {
+            let coord = FieldCellCoord {
+                x: cx * FIELD_CHUNK_X as i32 + 1,
+                y: 0,
+                z: 1,
+            };
+            base.set_cell(
+                coord,
+                WorldFieldCell32::with_card(ResponseCardId::Granite, 15.0 + cx as f32),
+            );
+        }
+        let orig_digest = base.digest_fnv1a();
+        let cow_base = CowWorldField::from_world_field(base);
+
+        // Two independent snapshots sharing cow_base's chunk map and Arc<FieldChunk3D> buffers.
+        let mut snap1 = cow_base.clone();
+        let mut snap2 = cow_base.clone();
+
+        let c0 = FieldChunkCoord { x: 0, y: 0, z: 0 };
+        let c1 = FieldChunkCoord { x: 1, y: 0, z: 0 };
+
+        // Mutate chunk 0 in snap1 via Arc::make_mut.
+        let mut c0_s1 = Arc::clone(snap1.chunks.get(&c0).unwrap());
+        Arc::make_mut(&mut c0_s1).cells[FieldChunk3D::local_index(1, 0, 1)] =
+            WorldFieldCell32::with_card(ResponseCardId::DryTimber, 120.0);
+        Arc::make_mut(&mut snap1.chunks).insert(c0, c0_s1);
+
+        // Mutate chunk 1 in snap2 via Arc::make_mut.
+        let mut c1_s2 = Arc::clone(snap2.chunks.get(&c1).unwrap());
+        Arc::make_mut(&mut c1_s2).cells[FieldChunk3D::local_index(1, 0, 1)] =
+            WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -12.0);
+        Arc::make_mut(&mut snap2.chunks).insert(c1, c1_s2);
+
+        // Base digest must be completely untouched.
+        assert_eq!(cow_to_world_field(&cow_base).digest_fnv1a(), orig_digest);
+
+        // Dirty chunks are isolated; untouched chunks remain pointer-shared.
+        assert!(!Arc::ptr_eq(
+            cow_base.chunks.get(&c0).unwrap(),
+            snap1.chunks.get(&c0).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            cow_base.chunks.get(&c0).unwrap(),
+            snap2.chunks.get(&c0).unwrap()
+        ));
+        assert!(!Arc::ptr_eq(
+            cow_base.chunks.get(&c1).unwrap(),
+            snap2.chunks.get(&c1).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            cow_base.chunks.get(&c1).unwrap(),
+            snap1.chunks.get(&c1).unwrap()
+        ));
+        for cx in 2..8 {
+            let coord = FieldChunkCoord { x: cx, y: 0, z: 0 };
+            assert!(Arc::ptr_eq(
+                cow_base.chunks.get(&coord).unwrap(),
+                snap1.chunks.get(&coord).unwrap()
+            ));
+            assert!(Arc::ptr_eq(
+                cow_base.chunks.get(&coord).unwrap(),
+                snap2.chunks.get(&coord).unwrap()
+            ));
+        }
+    }
+
+    #[test]
+    fn out_of_order_ack_and_wrong_epoch_ack_preserve_exact_baseline() {
+        let mut f0 = WorldField::new(1.0);
+        let ca = FieldCellCoord { x: 1, y: 0, z: 1 };
+        let cb = FieldCellCoord { x: 17, y: 0, z: 1 };
+        let cc = FieldCellCoord { x: 33, y: 0, z: 1 };
+        f0.set_cell(
+            ca,
+            WorldFieldCell32::with_card(ResponseCardId::Granite, 10.0),
+        );
+        f0.set_cell(
+            cb,
+            WorldFieldCell32::with_card(ResponseCardId::Granite, 10.0),
+        );
+        f0.set_cell(
+            cc,
+            WorldFieldCell32::with_card(ResponseCardId::Granite, 10.0),
+        );
+
+        let mut rep = CausalNetReplicator::new(CausalSyncConfig::default());
+        let view = ReplicationCameraView {
+            position: [16.0, 0.0, 1.0],
+            forward: [1.0, 0.0, 0.0],
+        };
+        rep.register_client_with_baseline(1, view, Some(128.0), f0.clone())
+            .unwrap();
+
+        // Snapshot 1: only ca mutated (epoch 1)
+        let mut s1 = f0.clone();
+        s1.epoch = 1;
+        s1.set_cell(
+            ca,
+            WorldFieldCell32::with_card(ResponseCardId::DryTimber, 111.0),
+        );
+        let w1 = rep.replicate_tick_for_client(1, &s1, 1).unwrap();
+        rep.end_tick();
+
+        // Snapshot 2: only cb mutated relative to f0 (epoch 2)
+        let mut s2 = f0.clone();
+        s2.epoch = 2;
+        s2.set_cell(
+            cb,
+            WorldFieldCell32::with_card(ResponseCardId::DryTimber, 222.0),
+        );
+        let w2 = rep.replicate_tick_for_client(1, &s2, 2).unwrap();
+        rep.end_tick();
+
+        // Snapshot 3: only cc mutated relative to f0 (epoch 3)
+        let mut s3 = f0.clone();
+        s3.epoch = 3;
+        s3.set_cell(
+            cc,
+            WorldFieldCell32::with_card(ResponseCardId::DryTimber, 333.0),
+        );
+        let w3 = rep.replicate_tick_for_client(1, &s3, 3).unwrap();
+        rep.end_tick();
+
+        // Wrong epoch ACK must be rejected and leave state intact.
+        assert!(
+            !rep.acknowledge_client_epoch(1, 2, w2.target_epoch.wrapping_add(1))
+                .unwrap()
+        );
+        assert_eq!(rep.clients.get(&1).unwrap().pending_snapshots.len(), 3);
+        assert_eq!(rep.clients.get(&1).unwrap().acked_epoch, 0);
+
+        // Out-of-order ACK for tick 2 drops tick 1 and retains tick 3 untouched.
+        assert!(rep.acknowledge_client_epoch(1, 2, w2.target_epoch).unwrap());
+        assert_eq!(
+            cow_to_world_field(&rep.clients.get(&1).unwrap().acked_field).digest_fnv1a(),
+            s2.digest_fnv1a()
+        );
+        // Tick 1 was pruned.
+        assert!(!rep.acknowledge_client_epoch(1, 1, w1.target_epoch).unwrap());
+        // Tick 3 still exists and its baseline must be f0 (NOT s2!), so applying it matches s3 exactly.
+        assert!(rep.acknowledge_client_epoch(1, 3, w3.target_epoch).unwrap());
+        assert_eq!(
+            cow_to_world_field(&rep.clients.get(&1).unwrap().acked_field).digest_fnv1a(),
+            s3.digest_fnv1a()
+        );
+        assert!(rep.clients.get(&1).unwrap().pending_snapshots.is_empty());
+    }
+
+    #[test]
+    fn snapshot_ring_eviction_64_plus_and_dropped_packets() {
+        let mut server = WorldField::new(1.0);
+        for x in 0..8 {
+            for z in 0..8 {
+                server.set_cell(
+                    FieldCellCoord { x, y: 0, z },
+                    WorldFieldCell32::with_card(ResponseCardId::Granite, 14.0),
+                );
+            }
+        }
+        let mut rep = CausalNetReplicator::new(CausalSyncConfig::default());
+        let view = ReplicationCameraView {
+            position: [4.0, 0.0, 4.0],
+            forward: [0.0, 0.0, 1.0],
+        };
+        rep.register_client(1, view, Some(64.0)).unwrap();
+        let mut client = CausalClientReplicator::from_empty(1.0);
+
+        // Emit 70 un-ACKed ticks (simulating severe packet loss / delayed ACKs).
+        let mut last_wire = None;
+        let mut tick7_epoch = 0u16;
+        for tick in 1..=70u64 {
+            server.epoch = server.epoch.wrapping_add(1);
+            let mut c =
+                WorldFieldCell32::with_card(ResponseCardId::DryTimber, 18.0 + tick as f32 * 0.5);
+            c.set_sim_epoch(server.epoch);
+            server.set_cell(FieldCellCoord { x: 2, y: 0, z: 2 }, c);
+            let w = rep.replicate_tick_for_client(1, &server, tick).unwrap();
+            if tick == 7 {
+                tick7_epoch = w.target_epoch;
+            }
+            last_wire = Some(w);
+            rep.end_tick();
+        }
+
+        // Ring buffer must cap strictly at 64 entries (ticks 7..=70).
+        assert_eq!(rep.clients.get(&1).unwrap().pending_snapshots.len(), 64);
+        for evicted_tick in 1..=6u64 {
+            assert!(
+                !rep.acknowledge_client_epoch(1, evicted_tick, evicted_tick as u16)
+                    .unwrap()
+            );
+        }
+
+        // Oldest surviving tick (7) is still valid and ACKable.
+        assert!(rep.acknowledge_client_epoch(1, 7, tick7_epoch).unwrap());
+        assert_eq!(rep.clients.get(&1).unwrap().pending_snapshots.len(), 63);
+
+        // Newest packet (70) still leaps over dropped packets (base_epoch = 0) and reconstructs bit-exact.
+        let w70 = last_wire.unwrap();
+        assert_eq!(w70.base_epoch, 0);
+        assert!(matches!(
+            client.receive_compressed_frame(&w70.wire_bytes).unwrap(),
+            CausalReceiveOutcome::Applied { tick: 70, .. }
+        ));
+        assert_eq!(client.digest_fnv1a(), server.digest_fnv1a());
+        assert!(
+            rep.acknowledge_client_epoch(1, 70, w70.target_epoch)
+                .unwrap()
+        );
+        assert_eq!(
+            cow_to_world_field(&rep.clients.get(&1).unwrap().acked_field).digest_fnv1a(),
+            server.digest_fnv1a()
+        );
+    }
+
+    #[test]
+    fn clean_chunk_epoch_only_bump_updates_baseline_without_diffs() {
+        let mut server = WorldField::new(1.0);
+        let coord = FieldCellCoord { x: 2, y: 0, z: 2 };
+        let chunk_coord = FieldChunkCoord { x: 0, y: 0, z: 0 };
+        let mut cell = WorldFieldCell32::with_card(ResponseCardId::Granite, 18.0);
+        cell.set_sim_epoch(1);
+        server.epoch = 1;
+        server.set_cell(coord, cell);
+
+        let mut rep = CausalNetReplicator::new(CausalSyncConfig::default());
+        let view = ReplicationCameraView {
+            position: [2.0, 0.0, 2.0],
+            forward: [0.0, 0.0, 1.0],
+        };
+        rep.register_client_with_baseline(1, view, Some(64.0), server.clone())
+            .unwrap();
+
+        // Bump chunk.last_touched_epoch with NO cell payload changes.
+        server.epoch = 5;
+        server.chunks.get_mut(&chunk_coord).unwrap().last_touched_epoch = 5;
+
+        let w1 = rep.replicate_tick_for_client(1, &server, 1).unwrap();
+        assert_eq!(w1.cell_diff_count, 0);
+        rep.end_tick();
+
+        // Before ACK, baseline chunk still sees epoch 1.
+        assert_eq!(
+            rep.clients
+                .get(&1)
+                .unwrap()
+                .acked_field
+                .chunks
+                .get(&chunk_coord)
+                .unwrap()
+                .last_touched_epoch,
+            1
+        );
+        // After ACK, baseline chunk updates to epoch 5 so subsequent ticks don't rescan.
+        assert!(rep.acknowledge_client_epoch(1, 1, w1.target_epoch).unwrap());
+        assert_eq!(
+            rep.clients
+                .get(&1)
+                .unwrap()
+                .acked_field
+                .chunks
+                .get(&chunk_coord)
+                .unwrap()
+                .last_touched_epoch,
+            5
+        );
+    }
+
+    #[test]
+    fn server_aoi_digest_bit_exact_parity_across_layouts() {
+        let mut server = WorldField::new(1.5);
+        server.epoch = 37;
+        for &(x, y, z, card, temp) in &[
+            (-20, 0, -15, ResponseCardId::PowderSnow, -6.0),
+            (-2, 1, 3, ResponseCardId::WetBasalt, 11.0),
+            (0, 0, 0, ResponseCardId::DryTimber, 24.0),
+            (15, 2, 12, ResponseCardId::Granite, 19.0),
+            (180, 0, -90, ResponseCardId::CharredWood, 55.0),
+        ] {
+            server.set_cell(
+                FieldCellCoord { x, y, z },
+                WorldFieldCell32::with_card(card, temp),
+            );
+        }
+
+        let cases = [
+            ([0.0, 0.0, 0.0], 20.0),    // partial AOI around origin + negative chunk
+            ([500.0, 0.0, 500.0], 5.0), // empty AOI
+            ([0.0, 0.0, 0.0], 1000.0),  // full AOI
+            ([-25.0, 0.0, -20.0], 18.0), // negative quadrant only
+        ];
+        for (i, (pos, radius)) in cases.into_iter().enumerate() {
+            let mut rep = CausalNetReplicator::new(CausalSyncConfig::default());
+            let view = ReplicationCameraView {
+                position: pos,
+                forward: [0.0, 0.0, 1.0],
+            };
+            rep.register_client(i as u64 + 1, view, Some(radius))
+                .unwrap();
+            assert_eq!(
+                rep.server_aoi_digest(i as u64 + 1, &server),
+                Some(reference_aoi_digest(&server, pos, radius)),
+                "AOI digest mismatch for case {i}"
+            );
+        }
+        // Unknown client returns None.
+        let rep = CausalNetReplicator::new(CausalSyncConfig::default());
+        assert_eq!(rep.server_aoi_digest(999, &server), None);
+    }
+
+    #[test]
+    fn extract_chunk_diffs_inline_word_masks_parity() {
+        let coord = FieldChunkCoord { x: -1, y: 0, z: 2 };
+        let mut base = FieldChunk3D::new(coord);
+        let mut srv = FieldChunk3D::new(coord);
+
+        // Cell 0: unchanged
+        let idx0 = FieldChunk3D::local_index(0, 0, 0);
+        let c0 = WorldFieldCell32::with_card(ResponseCardId::Granite, 12.0);
+        base.cells[idx0] = c0;
+        mark_chunk_populated(&mut base, idx0);
+        srv.cells[idx0] = c0;
+        mark_chunk_populated(&mut srv, idx0);
+
+        // Cell 1: newly populated (baseline unpopulated -> 0xFF, 8 words)
+        let idx1 = FieldChunk3D::local_index(1, 0, 0);
+        let c1 = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 33.0);
+        srv.cells[idx1] = c1;
+        mark_chunk_populated(&mut srv, idx1);
+
+        // Cell 2: single word changed (word 7 -> 0x80)
+        let idx2 = FieldChunk3D::local_index(2, 0, 0);
+        let mut c2_base = WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -4.0);
+        c2_base.set_sim_epoch(1);
+        let mut c2_srv = c2_base;
+        c2_srv.set_sim_epoch(9);
+        base.cells[idx2] = c2_base;
+        mark_chunk_populated(&mut base, idx2);
+        srv.cells[idx2] = c2_srv;
+        mark_chunk_populated(&mut srv, idx2);
+
+        // Cell 3: alternating words changed (0x55 = bits 0,2,4,6)
+        let idx3 = FieldChunk3D::local_index(3, 0, 0);
+        let c3_base = WorldFieldCell32 {
+            temp_moist_liq_comp_fp16: [1, 2],
+            fuel_char_loose_rut_fp16: [3, 4],
+            water_depth_flow_fp16: [5, 6],
+            response_semantic_ids: 7,
+            flags_epoch: 8,
+        };
+        let c3_srv = WorldFieldCell32 {
+            temp_moist_liq_comp_fp16: [11, 2],
+            fuel_char_loose_rut_fp16: [13, 4],
+            water_depth_flow_fp16: [15, 6],
+            response_semantic_ids: 17,
+            flags_epoch: 8,
+        };
+        base.cells[idx3] = c3_base;
+        mark_chunk_populated(&mut base, idx3);
+        srv.cells[idx3] = c3_srv;
+        mark_chunk_populated(&mut srv, idx3);
+
+        // Cell 4: complementary alternating words changed (0xAA = bits 1,3,5,7)
+        let idx4 = FieldChunk3D::local_index(4, 0, 0);
+        let c4_srv = WorldFieldCell32 {
+            temp_moist_liq_comp_fp16: [1, 22],
+            fuel_char_loose_rut_fp16: [3, 24],
+            water_depth_flow_fp16: [5, 26],
+            response_semantic_ids: 7,
+            flags_epoch: 28,
+        };
+        base.cells[idx4] = c3_base;
+        mark_chunk_populated(&mut base, idx4);
+        srv.cells[idx4] = c4_srv;
+        mark_chunk_populated(&mut srv, idx4);
+
+        let diffs = extract_chunk_diffs(&srv, Some(&base), coord);
+        assert_eq!(diffs.len(), 4);
+
+        assert_eq!(diffs[0].word_mask, 0xFF);
+        assert_eq!(diffs[0].word_len, 8);
+        assert_eq!(diffs[0].to_compact().words, cell_to_words(&c1).to_vec());
+
+        assert_eq!(diffs[1].word_mask, 0x80);
+        assert_eq!(diffs[1].word_len, 1);
+        assert_eq!(diffs[1].to_compact().words, vec![c2_srv.flags_epoch]);
+
+        assert_eq!(diffs[2].word_mask, 0x55);
+        assert_eq!(diffs[2].word_len, 4);
+        assert_eq!(diffs[2].to_compact().words, vec![11, 13, 15, 17]);
+
+        assert_eq!(diffs[3].word_mask, 0xAA);
+        assert_eq!(diffs[3].word_len, 4);
+        assert_eq!(diffs[3].to_compact().words, vec![22, 24, 26, 28]);
+
+        // Unpopulated baseline -> all 5 populated cells emitted with 0xFF mask.
+        let full = extract_chunk_diffs(&srv, None, coord);
+        assert_eq!(full.len(), 5);
+        assert!(full.iter().all(|d| d.word_mask == 0xFF && d.word_len == 8));
     }
 }

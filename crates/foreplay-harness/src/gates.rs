@@ -29,7 +29,7 @@ use foreplay_export::causal_compiler::{
     CapturedScan, MAX_FHDA_RECIPE_BYTES, ScanPointSample, ScanToFhdaCompiler, VompPhysGsEstimator,
 };
 use foreplay_export::{
-    ExportConfig, ExportTarget, FpckArchive, ProjectExporter, WasmWebGpuPackager,
+    ExportConfig, ExportTarget, FpckArchive, ProjectExporter, RunnerSource, WasmWebGpuPackager,
     extract_and_verify_wasm_fpck_section,
 };
 use foreplay_gdext::{GdExtensionHost, sample_rust_gdextension_entry, supported_proc_names};
@@ -284,7 +284,8 @@ pub fn run_export_bundle_gate() -> GateResult {
         "ForeplaySkater",
         "com.foreplay.skater",
         "res://scenes/park.fscn",
-    );
+    )
+    .with_runner_source(RunnerSource::AllowTestStub);
     export_cfg.version = "1.0.0".into();
     export_cfg.files.insert(
         "scenes/park.fscn".into(),
@@ -1030,8 +1031,8 @@ pub fn run_standalone_player_and_pie_ipc_gate() -> GateResult {
     );
     scene.nodes.insert(node_id, node);
 
-    // 2. Start PlayerRuntime and bind debug server
-    let mut runtime = PlayerRuntime::new(scene.clone());
+    // 2. Start headless PlayerRuntime and bind debug server
+    let mut runtime = PlayerRuntime::new_headless(scene.clone());
     let addr = match runtime.bind_debug_server("127.0.0.1:0") {
         Ok(a) => a,
         Err(e) => {
@@ -1116,7 +1117,9 @@ pub fn run_standalone_player_and_pie_ipc_gate() -> GateResult {
     let _ = client.read_event();
 
     // 3. Standalone self-contained export bundle verification
-    let mut export_cfg = ExportConfig::new("Gate8Project", "com.foreplay.gate8", "res://main.fscn");
+    let mut export_cfg =
+        ExportConfig::new("Gate8Project", "com.foreplay.gate8", "res://main.fscn")
+            .with_runner_source(RunnerSource::AllowTestStub);
     export_cfg
         .files
         .insert("main.fscn".into(), scene.to_fscn_string().into_bytes());
@@ -1410,7 +1413,7 @@ pub fn run_polyamour_livelink_subobject_sculpt_and_tags_gate() -> GateResult {
     };
     scene.nodes.insert(ground_id, ground_node);
 
-    let mut runtime = PlayerRuntime::new(scene);
+    let mut runtime = PlayerRuntime::new_headless(scene);
     let addr = match runtime.bind_polyamour_live_link("127.0.0.1:0") {
         Ok(a) => a,
         Err(e) => {

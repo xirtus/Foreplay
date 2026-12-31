@@ -31,6 +31,7 @@ use foreplay_abilities::{AbilitySystemComponent, GameplayTag};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::digest::Fnv1a64;
 use crate::{Inventory, ItemCatalog, ItemCategory, ItemRarity, ItemStack, RpgError, SaveLedger};
 
 /// Errors returned by [`building_survival`](crate::building_survival) operations.
@@ -463,7 +464,11 @@ impl BuildPiece {
     /// Computes deterministic salvage items refunded when this piece breaks or collapses.
     #[must_use]
     pub fn salvage(&self, salvage_ratio: f64) -> Vec<ItemStack> {
-        let ratio = salvage_ratio.clamp(0.0, 1.0);
+        let ratio = if salvage_ratio.is_finite() {
+            salvage_ratio.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         if ratio <= 0.0 {
             return Vec::new();
         }
@@ -474,7 +479,8 @@ impl BuildPiece {
             }
             let raw = (f64::from(stack.quantity) * ratio).floor();
             let qty = (raw as u32).max(1).min(stack.quantity);
-            *merged.entry(stack.item_id.clone()).or_insert(0) += qty;
+            let entry = merged.entry(stack.item_id.clone()).or_insert(0);
+            *entry = entry.saturating_add(qty);
         }
         merged
             .into_iter()
@@ -552,6 +558,17 @@ impl PartialOrd for StabilityNode {
     }
 }
 
+/// Non-serialized cached `min_stability` matching the last full/incremental stability solve.
+/// Always compares equal so `PartialEq` ignores transient caches after serde round-trips.
+#[derive(Clone, Copy, Debug, Default)]
+struct CachedMinStability(Option<f64>);
+
+impl PartialEq for CachedMinStability {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// Valheim/Rust-style modular snap base-building graph with deterministic BFS/Dijkstra stability.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuildGridGraph {
@@ -559,6 +576,8 @@ pub struct BuildGridGraph {
     next_piece_id: u64,
     pieces: BTreeMap<u64, BuildPiece>,
     slot_index: BTreeMap<SnapSlot, u64>,
+    #[serde(skip)]
+    last_min_stability: CachedMinStability,
 }
 
 impl Default for BuildGridGraph {
@@ -577,11 +596,13 @@ impl BuildGridGraph {
     /// Creates an empty [`BuildGridGraph`] with custom configuration.
     #[must_use]
     pub fn with_config(config: BuildGraphConfig) -> Self {
+        let min_stab = config.min_stability;
         Self {
             config,
             next_piece_id: 1,
             pieces: BTreeMap::new(),
             slot_index: BTreeMap::new(),
+            last_min_stability: CachedMinStability(Some(min_stab)),
         }
     }
 
@@ -608,6 +629,68 @@ impl BuildGridGraph {
     /// Iterates over all placed pieces in deterministic ascending `id` order.
     pub fn pieces(&self) -> impl Iterator<Item = &BuildPiece> {
         self.pieces.values()
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over all placed building pieces.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("BuildGridGraph");
+        h.write_f64(self.config.min_stability);
+        h.write_f64(self.config.salvage_ratio);
+        h.write_bool(self.config.require_foundation_grounded);
+        h.write_u64(self.next_piece_id);
+        h.write_usize(self.pieces.len());
+        for (&id, piece) in &self.pieces {
+            h.write_u64(id);
+            match piece.slot {
+                SnapSlot::Floor(c) => {
+                    h.write_u8(0);
+                    h.write_i32(c.x);
+                    h.write_i32(c.y);
+                    h.write_i32(c.z);
+                }
+                SnapSlot::Wall { x, y, z, axis } => {
+                    h.write_u8(1);
+                    h.write_i32(x);
+                    h.write_i32(y);
+                    h.write_i32(z);
+                    h.write_u8(axis as u8);
+                }
+                SnapSlot::CornerPillar { x, y, z } => {
+                    h.write_u8(2);
+                    h.write_i32(x);
+                    h.write_i32(y);
+                    h.write_i32(z);
+                }
+                SnapSlot::CenterPillar(c) => {
+                    h.write_u8(3);
+                    h.write_i32(c.x);
+                    h.write_i32(c.y);
+                    h.write_i32(c.z);
+                }
+                SnapSlot::Interior(c) => {
+                    h.write_u8(4);
+                    h.write_i32(c.x);
+                    h.write_i32(c.y);
+                    h.write_i32(c.z);
+                }
+                SnapSlot::Roof(c) => {
+                    h.write_u8(5);
+                    h.write_i32(c.x);
+                    h.write_i32(c.y);
+                    h.write_i32(c.z);
+                }
+            }
+            h.write_u8(piece.kind as u8);
+            h.write_u8(piece.material as u8);
+            h.write_u8(piece.facing as u8);
+            h.write_bool(piece.is_grounded);
+            h.write_f64(piece.stability);
+            h.write_f64(piece.hp);
+            h.write_f64(piece.max_hp);
+        }
+        h.finish()
     }
 
     /// Validates and places a modular piece, then recomputes structural stability.
@@ -649,13 +732,44 @@ impl BuildGridGraph {
             build_cost,
         };
 
-        let has_support = candidate.is_grounded
-            || self
-                .pieces
-                .values()
-                .any(|existing| Self::can_support(existing, &candidate));
+        let (has_support, initial_stability) = if candidate.is_grounded {
+            (true, 1.0)
+        } else {
+            let mut supported = false;
+            let mut best_stab = 0.0_f64;
+            let loss = candidate.material.stability_loss();
+            Self::for_each_supporter_slot(candidate.slot, candidate.kind, |sup_slot| {
+                if let Some(&sup_id) = self.slot_index.get(&sup_slot)
+                    && let Some(supporter) = self.pieces.get(&sup_id)
+                    && Self::can_support(supporter, &candidate)
+                {
+                    supported = true;
+                    if supporter.stability >= self.config.min_stability {
+                        best_stab = best_stab.max((supporter.stability - loss).max(0.0));
+                    }
+                }
+            });
+            (supported, best_stab)
+        };
         if !has_support {
             return Err(BuildingSurvivalError::UnsupportedPlacement(req.slot));
+        }
+
+        let min_req = self.config.min_stability;
+        if self.last_min_stability.0 == Some(min_req) {
+            if initial_stability < min_req {
+                return Err(BuildingSurvivalError::InsufficientStability {
+                    computed: initial_stability,
+                    min_required: min_req,
+                });
+            }
+            let mut new_piece = candidate;
+            new_piece.stability = initial_stability;
+            self.next_piece_id += 1;
+            self.slot_index.insert(new_piece.slot, id);
+            self.pieces.insert(id, new_piece);
+            self.propagate_stability_from(id, initial_stability);
+            return Ok(id);
         }
 
         self.next_piece_id += 1;
@@ -664,14 +778,14 @@ impl BuildGridGraph {
 
         let stability_map = self.solve_stability_map();
         let computed = stability_map.get(&id).copied().unwrap_or(0.0);
-        if computed < self.config.min_stability {
+        if computed < min_req {
             // Roll back placement atomically if the piece lacks structural integrity.
             self.pieces.remove(&id);
             self.slot_index.remove(&req.slot);
             self.next_piece_id -= 1;
             return Err(BuildingSurvivalError::InsufficientStability {
                 computed,
-                min_required: self.config.min_stability,
+                min_required: min_req,
             });
         }
 
@@ -680,6 +794,7 @@ impl BuildGridGraph {
                 piece.stability = stab;
             }
         }
+        self.last_min_stability = CachedMinStability(Some(min_req));
         Ok(id)
     }
 
@@ -989,6 +1104,7 @@ impl BuildGridGraph {
         }
 
         let total_salvage = Self::aggregate_salvage(&collapsed_pieces);
+        self.last_min_stability = CachedMinStability(Some(self.config.min_stability));
         CollapseReport {
             directly_destroyed_id: None,
             collapsed_pieces,
@@ -1008,6 +1124,62 @@ impl BuildGridGraph {
         Ok(())
     }
 
+    /// Incrementally propagates stability improvements after inserting a single supported piece
+    /// (safe because stability is a monotone max-over-paths fixed point with strictly positive loss).
+    fn propagate_stability_from(&mut self, start_id: u64, start_stability: f64) {
+        let min_stability = self.config.min_stability;
+        let mut heap: BinaryHeap<StabilityNode> = BinaryHeap::new();
+        if start_stability >= min_stability {
+            heap.push(StabilityNode {
+                stability: start_stability,
+                piece_id: start_id,
+            });
+        }
+
+        while let Some(StabilityNode {
+            stability,
+            piece_id,
+        }) = heap.pop()
+        {
+            let Some(supporter) = self.pieces.get(&piece_id) else {
+                continue;
+            };
+            if stability < supporter.stability || stability < min_stability {
+                continue;
+            }
+            let sup_slot = supporter.slot;
+            let sup_kind = supporter.kind;
+            Self::for_each_supported_slot(sup_slot, sup_kind, |dep_slot| {
+                let Some(&dep_id) = self.slot_index.get(&dep_slot) else {
+                    return;
+                };
+                if dep_id == piece_id {
+                    return;
+                }
+                let Some(dep_piece) = self.pieces.get_mut(&dep_id) else {
+                    return;
+                };
+                if dep_piece.is_grounded
+                    || (matches!(sup_slot, SnapSlot::Floor(_))
+                        && matches!(dep_slot, SnapSlot::Floor(_))
+                        && dep_piece.kind != BuildPieceKind::FloorCeiling)
+                {
+                    return;
+                }
+                let next_stab = (stability - dep_piece.material.stability_loss()).max(0.0);
+                if next_stab > dep_piece.stability {
+                    dep_piece.stability = next_stab;
+                    if next_stab >= min_stability {
+                        heap.push(StabilityNode {
+                            stability: next_stab,
+                            piece_id: dep_id,
+                        });
+                    }
+                }
+            });
+        }
+    }
+
     fn solve_stability_map(&self) -> BTreeMap<u64, f64> {
         let mut best: BTreeMap<u64, f64> = BTreeMap::new();
         let mut heap: BinaryHeap<StabilityNode> = BinaryHeap::new();
@@ -1022,6 +1194,7 @@ impl BuildGridGraph {
             }
         }
 
+        let min_stability = self.config.min_stability;
         while let Some(StabilityNode {
             stability,
             piece_id,
@@ -1030,42 +1203,306 @@ impl BuildGridGraph {
             if stability < best.get(&piece_id).copied().unwrap_or(0.0) {
                 continue;
             }
-            if stability < self.config.min_stability {
+            if stability < min_stability {
                 continue;
             }
             let Some(supporter) = self.pieces.get(&piece_id) else {
                 continue;
             };
 
-            for (&dep_id, dep_piece) in &self.pieces {
-                if dep_id == piece_id || dep_piece.is_grounded {
-                    continue;
+            Self::for_each_supported_slot(supporter.slot, supporter.kind, |dep_slot| {
+                let Some(&dep_id) = self.slot_index.get(&dep_slot) else {
+                    return;
+                };
+                if dep_id == piece_id {
+                    return;
                 }
-                if !Self::can_support(supporter, dep_piece) {
-                    continue;
+                let Some(dep_piece) = self.pieces.get(&dep_id) else {
+                    return;
+                };
+                if dep_piece.is_grounded || !Self::can_support(supporter, dep_piece) {
+                    return;
                 }
                 let next_stab = (stability - dep_piece.material.stability_loss()).max(0.0);
                 let cur_best = best.get(&dep_id).copied().unwrap_or(0.0);
                 if next_stab > cur_best {
                     best.insert(dep_id, next_stab);
-                    if next_stab >= self.config.min_stability {
+                    if next_stab >= min_stability {
                         heap.push(StabilityNode {
                             stability: next_stab,
                             piece_id: dep_id,
                         });
                     }
                 }
-            }
+            });
         }
 
         best
+    }
+
+    #[inline]
+    fn emit_floor(f: &mut impl FnMut(SnapSlot), x: Option<i32>, y: Option<i32>, z: Option<i32>) {
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            f(SnapSlot::Floor(GridCoord::new(x, y, z)));
+        }
+    }
+
+    #[inline]
+    fn emit_roof(f: &mut impl FnMut(SnapSlot), x: Option<i32>, y: Option<i32>, z: Option<i32>) {
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            f(SnapSlot::Roof(GridCoord::new(x, y, z)));
+        }
+    }
+
+    #[inline]
+    fn emit_wall(
+        f: &mut impl FnMut(SnapSlot),
+        x: Option<i32>,
+        y: Option<i32>,
+        z: Option<i32>,
+        axis: EdgeAxis,
+    ) {
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            f(SnapSlot::Wall { x, y, z, axis });
+        }
+    }
+
+    #[inline]
+    fn emit_corner(f: &mut impl FnMut(SnapSlot), x: Option<i32>, y: Option<i32>, z: Option<i32>) {
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            f(SnapSlot::CornerPillar { x, y, z });
+        }
+    }
+
+    /// Enumerates every lattice [`SnapSlot`] that a piece at `(slot, kind)` can structurally support
+    /// (exact O(1) bijective companion to [`Self::can_support`]).
+    fn for_each_supported_slot(slot: SnapSlot, kind: BuildPieceKind, mut f: impl FnMut(SnapSlot)) {
+        match slot {
+            SnapSlot::Floor(sc) => {
+                let (x, y, z) = (sc.x, sc.y, sc.z);
+                Self::emit_floor(&mut f, x.checked_add(1), Some(y), Some(z));
+                Self::emit_floor(&mut f, x.checked_sub(1), Some(y), Some(z));
+                Self::emit_floor(&mut f, Some(x), Some(y), z.checked_add(1));
+                Self::emit_floor(&mut f, Some(x), Some(y), z.checked_sub(1));
+                Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), Some(y), z.checked_add(1), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongZ);
+                Self::emit_wall(&mut f, x.checked_add(1), Some(y), Some(z), EdgeAxis::AlongZ);
+                Self::emit_corner(&mut f, Some(x), Some(y), Some(z));
+                Self::emit_corner(&mut f, x.checked_add(1), Some(y), Some(z));
+                Self::emit_corner(&mut f, Some(x), Some(y), z.checked_add(1));
+                Self::emit_corner(&mut f, x.checked_add(1), Some(y), z.checked_add(1));
+                f(SnapSlot::CenterPillar(sc));
+                f(SnapSlot::Interior(sc));
+                f(SnapSlot::Roof(sc));
+            }
+            SnapSlot::Wall { x, y, z, axis } => {
+                let yp1 = y.checked_add(1);
+                Self::emit_wall(&mut f, Some(x), yp1, Some(z), axis);
+                match axis {
+                    EdgeAxis::AlongX => {
+                        let xp1 = x.checked_add(1);
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, xp1, Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, xp1, Some(y), Some(z), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, xp1, Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_floor(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_floor(&mut f, Some(x), yp1, z.checked_sub(1));
+                        Self::emit_roof(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_roof(&mut f, Some(x), yp1, z.checked_sub(1));
+                        Self::emit_corner(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_corner(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_corner(&mut f, xp1, Some(y), Some(z));
+                        Self::emit_corner(&mut f, xp1, yp1, Some(z));
+                    }
+                    EdgeAxis::AlongZ => {
+                        let zp1 = z.checked_add(1);
+                        Self::emit_wall(&mut f, Some(x), Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, Some(x), Some(y), zp1, EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), zp1, EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), zp1, EdgeAxis::AlongX);
+                        Self::emit_floor(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_floor(&mut f, x.checked_sub(1), yp1, Some(z));
+                        Self::emit_roof(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_roof(&mut f, x.checked_sub(1), yp1, Some(z));
+                        Self::emit_corner(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_corner(&mut f, Some(x), yp1, Some(z));
+                        Self::emit_corner(&mut f, Some(x), Some(y), zp1);
+                        Self::emit_corner(&mut f, Some(x), yp1, zp1);
+                    }
+                }
+            }
+            SnapSlot::CornerPillar { x, y, z } => {
+                let yp1 = y.checked_add(1);
+                let xm1 = x.checked_sub(1);
+                let zm1 = z.checked_sub(1);
+                Self::emit_corner(&mut f, Some(x), yp1, Some(z));
+                for cx in [Some(x), xm1] {
+                    for cz in [Some(z), zm1] {
+                        Self::emit_floor(&mut f, cx, yp1, cz);
+                        Self::emit_roof(&mut f, cx, yp1, cz);
+                    }
+                }
+                for ly in [Some(y), yp1] {
+                    Self::emit_wall(&mut f, Some(x), ly, Some(z), EdgeAxis::AlongX);
+                    Self::emit_wall(&mut f, xm1, ly, Some(z), EdgeAxis::AlongX);
+                    Self::emit_wall(&mut f, Some(x), ly, Some(z), EdgeAxis::AlongZ);
+                    Self::emit_wall(&mut f, Some(x), ly, zm1, EdgeAxis::AlongZ);
+                }
+            }
+            SnapSlot::CenterPillar(sc) | SnapSlot::Interior(sc) => {
+                if let Some(yp1) = sc.y.checked_add(1) {
+                    let above = GridCoord::new(sc.x, yp1, sc.z);
+                    f(SnapSlot::Floor(above));
+                    f(SnapSlot::Roof(above));
+                    if matches!(slot, SnapSlot::CenterPillar(_)) && kind == BuildPieceKind::Pillar {
+                        f(SnapSlot::CenterPillar(above));
+                    } else if matches!(slot, SnapSlot::Interior(_)) && kind == BuildPieceKind::Stairs
+                    {
+                        f(SnapSlot::Interior(above));
+                    }
+                }
+            }
+            SnapSlot::Roof(sc) => {
+                for ly in [Some(sc.y), sc.y.checked_add(1)] {
+                    Self::emit_roof(&mut f, sc.x.checked_add(1), ly, Some(sc.z));
+                    Self::emit_roof(&mut f, sc.x.checked_sub(1), ly, Some(sc.z));
+                    Self::emit_roof(&mut f, Some(sc.x), ly, sc.z.checked_add(1));
+                    Self::emit_roof(&mut f, Some(sc.x), ly, sc.z.checked_sub(1));
+                }
+            }
+        }
+    }
+
+    /// Enumerates every lattice [`SnapSlot`] that could structurally support a piece at
+    /// `(slot, kind)` (exact O(1) inverse of [`Self::for_each_supported_slot`]).
+    fn for_each_supporter_slot(slot: SnapSlot, kind: BuildPieceKind, mut f: impl FnMut(SnapSlot)) {
+        match slot {
+            SnapSlot::Floor(dc) => {
+                let (x, y, z) = (dc.x, dc.y, dc.z);
+                if kind == BuildPieceKind::FloorCeiling {
+                    Self::emit_floor(&mut f, x.checked_add(1), Some(y), Some(z));
+                    Self::emit_floor(&mut f, x.checked_sub(1), Some(y), Some(z));
+                    Self::emit_floor(&mut f, Some(x), Some(y), z.checked_add(1));
+                    Self::emit_floor(&mut f, Some(x), Some(y), z.checked_sub(1));
+                }
+                let ym1 = y.checked_sub(1);
+                Self::emit_wall(&mut f, Some(x), ym1, Some(z), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), ym1, z.checked_add(1), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), ym1, Some(z), EdgeAxis::AlongZ);
+                Self::emit_wall(&mut f, x.checked_add(1), ym1, Some(z), EdgeAxis::AlongZ);
+                Self::emit_corner(&mut f, Some(x), ym1, Some(z));
+                Self::emit_corner(&mut f, x.checked_add(1), ym1, Some(z));
+                Self::emit_corner(&mut f, Some(x), ym1, z.checked_add(1));
+                Self::emit_corner(&mut f, x.checked_add(1), ym1, z.checked_add(1));
+                if let Some(ym1) = ym1 {
+                    let below = GridCoord::new(x, ym1, z);
+                    f(SnapSlot::CenterPillar(below));
+                    f(SnapSlot::Interior(below));
+                }
+            }
+            SnapSlot::Wall { x, y, z, axis } => {
+                let ym1 = y.checked_sub(1);
+                Self::emit_wall(&mut f, Some(x), ym1, Some(z), axis);
+                match axis {
+                    EdgeAxis::AlongX => {
+                        let xp1 = x.checked_add(1);
+                        Self::emit_floor(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_floor(&mut f, Some(x), Some(y), z.checked_sub(1));
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, xp1, Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, xp1, Some(y), Some(z), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, xp1, Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_corner(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_corner(&mut f, Some(x), ym1, Some(z));
+                        Self::emit_corner(&mut f, xp1, Some(y), Some(z));
+                        Self::emit_corner(&mut f, xp1, ym1, Some(z));
+                    }
+                    EdgeAxis::AlongZ => {
+                        let zp1 = z.checked_add(1);
+                        Self::emit_floor(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_floor(&mut f, x.checked_sub(1), Some(y), Some(z));
+                        Self::emit_wall(&mut f, Some(x), Some(y), z.checked_sub(1), EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), Some(z), EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, Some(x), Some(y), zp1, EdgeAxis::AlongZ);
+                        Self::emit_wall(&mut f, Some(x), Some(y), zp1, EdgeAxis::AlongX);
+                        Self::emit_wall(&mut f, x.checked_sub(1), Some(y), zp1, EdgeAxis::AlongX);
+                        Self::emit_corner(&mut f, Some(x), Some(y), Some(z));
+                        Self::emit_corner(&mut f, Some(x), ym1, Some(z));
+                        Self::emit_corner(&mut f, Some(x), Some(y), zp1);
+                        Self::emit_corner(&mut f, Some(x), ym1, zp1);
+                    }
+                }
+            }
+            SnapSlot::CornerPillar { x, y, z } => {
+                let ym1 = y.checked_sub(1);
+                let xm1 = x.checked_sub(1);
+                let zm1 = z.checked_sub(1);
+                Self::emit_corner(&mut f, Some(x), ym1, Some(z));
+                for cx in [Some(x), xm1] {
+                    for cz in [Some(z), zm1] {
+                        Self::emit_floor(&mut f, cx, Some(y), cz);
+                    }
+                }
+                for ly in [Some(y), ym1] {
+                    Self::emit_wall(&mut f, Some(x), ly, Some(z), EdgeAxis::AlongX);
+                    Self::emit_wall(&mut f, xm1, ly, Some(z), EdgeAxis::AlongX);
+                    Self::emit_wall(&mut f, Some(x), ly, Some(z), EdgeAxis::AlongZ);
+                    Self::emit_wall(&mut f, Some(x), ly, zm1, EdgeAxis::AlongZ);
+                }
+            }
+            SnapSlot::CenterPillar(dc) => {
+                f(SnapSlot::Floor(dc));
+                if let Some(ym1) = dc.y.checked_sub(1) {
+                    f(SnapSlot::CenterPillar(GridCoord::new(dc.x, ym1, dc.z)));
+                }
+            }
+            SnapSlot::Interior(dc) => {
+                f(SnapSlot::Floor(dc));
+                if let Some(ym1) = dc.y.checked_sub(1) {
+                    f(SnapSlot::Interior(GridCoord::new(dc.x, ym1, dc.z)));
+                }
+            }
+            SnapSlot::Roof(dc) => {
+                let (x, y, z) = (dc.x, dc.y, dc.z);
+                f(SnapSlot::Floor(dc));
+                let ym1 = y.checked_sub(1);
+                Self::emit_wall(&mut f, Some(x), ym1, Some(z), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), ym1, z.checked_add(1), EdgeAxis::AlongX);
+                Self::emit_wall(&mut f, Some(x), ym1, Some(z), EdgeAxis::AlongZ);
+                Self::emit_wall(&mut f, x.checked_add(1), ym1, Some(z), EdgeAxis::AlongZ);
+                Self::emit_corner(&mut f, Some(x), ym1, Some(z));
+                Self::emit_corner(&mut f, x.checked_add(1), ym1, Some(z));
+                Self::emit_corner(&mut f, Some(x), ym1, z.checked_add(1));
+                Self::emit_corner(&mut f, x.checked_add(1), ym1, z.checked_add(1));
+                if let Some(ym1) = ym1 {
+                    let below = GridCoord::new(x, ym1, z);
+                    f(SnapSlot::CenterPillar(below));
+                    f(SnapSlot::Interior(below));
+                }
+                for ly in [Some(y), ym1] {
+                    Self::emit_roof(&mut f, x.checked_add(1), ly, Some(z));
+                    Self::emit_roof(&mut f, x.checked_sub(1), ly, Some(z));
+                    Self::emit_roof(&mut f, Some(x), ly, z.checked_add(1));
+                    Self::emit_roof(&mut f, Some(x), ly, z.checked_sub(1));
+                }
+            }
+        }
     }
 
     fn aggregate_salvage(collapsed: &[CollapsedPiece]) -> Vec<ItemStack> {
         let mut totals: BTreeMap<String, u32> = BTreeMap::new();
         for c in collapsed {
             for s in &c.salvage {
-                *totals.entry(s.item_id.clone()).or_insert(0) += s.quantity;
+                let entry = totals.entry(s.item_id.clone()).or_insert(0);
+                *entry = entry.saturating_add(s.quantity);
             }
         }
         totals
@@ -1500,6 +1937,25 @@ impl SurvivalVitals {
     #[must_use]
     pub fn is_hyperthermic(&self) -> bool {
         self.core_temp_c > 39.0
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over survival vitals state.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("SurvivalVitals");
+        h.write_f64(self.health);
+        h.write_f64(self.max_health);
+        h.write_f64(self.hunger);
+        h.write_f64(self.thirst);
+        h.write_f64(self.fatigue);
+        h.write_f64(self.wetness);
+        h.write_f64(self.core_temp_c);
+        h.write_f64(self.perceived_temp_c);
+        for coord in self.position {
+            h.write_f64(coord);
+        }
+        h.finish()
     }
 
     /// Reduces hunger (and optionally thirst for juicy foods/soups).
@@ -1953,7 +2409,7 @@ impl CropPlot {
         let quality_score = (avg_hyd * 0.6 + self.fertilizer_bonus * 0.4).clamp(0.0, 1.0);
         let bonus = ((f64::from(spec.max_bonus_yield) * quality_score).floor() as u32)
             .min(spec.max_bonus_yield);
-        let yield_qty = spec.base_yield + bonus;
+        let yield_qty = spec.base_yield.saturating_add(bonus);
 
         if spec.regrows_after_harvest {
             self.stage = CropStage::Mature;
@@ -2128,7 +2584,8 @@ impl PerishableTracker {
             if prev == SpoilageState::Fresh && entry.state == SpoilageState::Stale {
                 report.newly_stale.push(id);
             } else if entry.state == SpoilageState::Spoiled {
-                *spoiled_totals.entry(entry.item_id.clone()).or_insert(0) += entry.quantity;
+                let qty_entry = spoiled_totals.entry(entry.item_id.clone()).or_insert(0);
+                *qty_entry = qty_entry.saturating_add(entry.quantity);
             }
         }
 
@@ -2158,8 +2615,9 @@ impl PerishableTracker {
         let mut total_spoiled_units = 0u32;
         for id in spoiled_ids {
             if let Some(entry) = self.entries.remove(&id) {
-                *spoiled.entry(entry.item_id).or_insert(0) += entry.quantity;
-                total_spoiled_units += entry.quantity;
+                let qty_entry = spoiled.entry(entry.item_id).or_insert(0);
+                *qty_entry = qty_entry.saturating_add(entry.quantity);
+                total_spoiled_units = total_spoiled_units.saturating_add(entry.quantity);
             }
         }
 
@@ -2375,9 +2833,16 @@ impl FactionStandingMatrix {
             .relations
             .iter()
             .filter_map(|((src, dst), &weight)| {
-                if src == faction_id && weight.abs() > 1e-9 {
-                    let scaled = (f64::from(delta) * weight).round() as i32;
-                    (scaled != 0).then(|| (dst.clone(), scaled))
+                if src == faction_id && weight.is_finite() && weight.abs() > 1e-9 {
+                    let clamped_w = weight.clamp(-2.0, 2.0);
+                    let raw = f64::from(delta) * clamped_w;
+                    if raw.is_finite() {
+                        let scaled =
+                            raw.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+                        (scaled != 0).then(|| (dst.clone(), scaled))
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -2391,6 +2856,27 @@ impl FactionStandingMatrix {
         }
 
         Ok(report)
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over all factions and spillover weights.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("FactionStandingMatrix");
+        h.write_usize(self.factions.len());
+        for (id, profile) in &self.factions {
+            h.write_str(id);
+            h.write_i32(profile.standing);
+            h.write_i32(profile.min_standing);
+            h.write_i32(profile.max_standing);
+        }
+        h.write_usize(self.relations.len());
+        for ((src, dst), &w) in &self.relations {
+            h.write_str(src);
+            h.write_str(dst);
+            h.write_f64(if w.is_finite() { w.clamp(-2.0, 2.0) } else { 0.0 });
+        }
+        h.finish()
     }
 
     fn apply_single_delta(
@@ -2451,12 +2937,31 @@ impl VendorStockEntry {
     }
 
     /// Computes supply/demand scarcity multiplier from `current_stock / target_stock`.
+    ///
+    /// Guards non-finite elasticity and invalid/reversed clamp bounds so callers never get
+    /// `NaN`, panic on `clamp`, or collapse prices to `1`.
     #[must_use]
     pub fn scarcity_multiplier(&self, min_mult: f64, max_mult: f64) -> f64 {
+        let lo = if min_mult.is_finite() && min_mult >= 0.0 {
+            min_mult
+        } else {
+            0.40
+        };
+        let hi = if max_mult.is_finite() && max_mult >= 0.0 {
+            max_mult
+        } else {
+            3.50
+        };
+        let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+        let elasticity = if self.elasticity.is_finite() {
+            self.elasticity.clamp(0.0, 10.0)
+        } else {
+            0.0
+        };
         let ratio = (f64::from(self.current_stock) / f64::from(self.target_stock.max(1))).max(0.05);
-        (1.0 / ratio)
-            .powf(self.elasticity.max(0.0))
-            .clamp(min_mult, max_mult)
+        let raw = (1.0 / ratio).powf(elasticity);
+        let finite_raw = if raw.is_finite() { raw } else { hi };
+        finite_raw.clamp(lo, hi)
     }
 }
 
@@ -2528,6 +3033,43 @@ impl DynamicVendorShop {
         self.stock.insert(entry.item_id.clone(), entry);
     }
 
+    /// Computes a deterministic 64-bit FNV-1a digest over vendor treasury, stock, and buyback ledger.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("DynamicVendorShop");
+        h.write_str(&self.vendor_id);
+        h.write_u64(self.vendor_gold);
+        let spread = if self.sell_spread.is_finite() {
+            self.sell_spread.clamp(0.0, 2.0)
+        } else {
+            0.50
+        };
+        h.write_f64(spread);
+        h.write_usize(self.max_buyback_entries);
+        h.write_usize(self.stock.len());
+        for (id, entry) in &self.stock {
+            h.write_str(id);
+            h.write_u64(entry.base_price);
+            h.write_u32(entry.current_stock);
+            h.write_u32(entry.target_stock);
+            h.write_u32(entry.max_stock);
+            h.write_f64(if entry.elasticity.is_finite() {
+                entry.elasticity
+            } else {
+                0.0
+            });
+        }
+        h.write_usize(self.buyback_ledger.len());
+        for bb in &self.buyback_ledger {
+            h.write_u64(bb.entry_id);
+            h.write_str(&bb.item_id);
+            h.write_u32(bb.quantity);
+            h.write_u64(bb.total_payout);
+        }
+        h.finish()
+    }
+
     fn ensure_faction_allows_trade(
         &self,
         standings: &FactionStandingMatrix,
@@ -2542,17 +3084,33 @@ impl DynamicVendorShop {
         Ok(tier)
     }
 
+    fn sanitized_sell_spread(&self) -> f64 {
+        if self.sell_spread.is_finite() {
+            self.sell_spread.clamp(0.0, 2.0)
+        } else {
+            0.50
+        }
+    }
+
     fn unit_buy_price_for_stock(&self, entry: &VendorStockEntry, tier: ReputationTier) -> u64 {
         let scarcity = entry.scarcity_multiplier(self.min_scarcity_mult, self.max_scarcity_mult);
         let raw = (entry.base_price as f64) * scarcity * tier.vendor_buy_multiplier();
-        (raw.round() as u64).max(1)
+        if !raw.is_finite() || raw <= 0.0 {
+            1
+        } else {
+            (raw.round().min(u64::MAX as f64) as u64).max(1)
+        }
     }
 
     fn unit_sell_price_for_stock(&self, entry: &VendorStockEntry, tier: ReputationTier) -> u64 {
         let scarcity = entry.scarcity_multiplier(self.min_scarcity_mult, self.max_scarcity_mult);
-        let raw =
-            (entry.base_price as f64) * scarcity * self.sell_spread * tier.vendor_sell_multiplier();
-        (raw.round() as u64).max(1)
+        let spread = self.sanitized_sell_spread();
+        let raw = (entry.base_price as f64) * scarcity * spread * tier.vendor_sell_multiplier();
+        if !raw.is_finite() || raw <= 0.0 {
+            1
+        } else {
+            (raw.round().min(u64::MAX as f64) as u64).max(1)
+        }
     }
 
     /// Quotes the current unit buy price for `item_id` given stock scarcity and faction standing.
@@ -2598,7 +3156,7 @@ impl DynamicVendorShop {
         let mut sim = entry.clone();
         let mut total = 0u64;
         for _ in 0..quantity {
-            total += self.unit_buy_price_for_stock(&sim, tier);
+            total = total.saturating_add(self.unit_buy_price_for_stock(&sim, tier));
             sim.current_stock = sim.current_stock.saturating_sub(1);
         }
         Ok(total)
@@ -2631,10 +3189,10 @@ impl DynamicVendorShop {
         }
 
         inventory.add_item(item_id, quantity, catalog)?;
-        ledger.gold -= total_gold;
+        ledger.gold = ledger.gold.saturating_sub(total_gold);
         self.vendor_gold = self.vendor_gold.saturating_add(total_gold);
         if let Some(entry) = self.stock.get_mut(item_id) {
-            entry.current_stock -= quantity;
+            entry.current_stock = entry.current_stock.saturating_sub(quantity);
         }
 
         Ok(TradeReceipt {
@@ -2687,11 +3245,9 @@ impl DynamicVendorShop {
 
         let mut total_payout = 0u64;
         for _ in 0..quantity {
-            total_payout += self.unit_sell_price_for_stock(&sim, tier);
-            sim.current_stock = sim
-                .current_stock
-                .saturating_add(1)
-                .min(sim.max_stock.max(sim.current_stock + 1));
+            total_payout = total_payout.saturating_add(self.unit_sell_price_for_stock(&sim, tier));
+            let next_stock = sim.current_stock.saturating_add(1);
+            sim.current_stock = next_stock.min(sim.max_stock.max(next_stock));
         }
 
         if self.vendor_gold < total_payout {
@@ -2703,21 +3259,25 @@ impl DynamicVendorShop {
         }
 
         inventory.remove_item(item_id, quantity)?;
-        self.vendor_gold -= total_payout;
+        self.vendor_gold = self.vendor_gold.saturating_sub(total_payout);
         ledger.gold = ledger.gold.saturating_add(total_payout);
         self.stock.insert(item_id.to_string(), sim);
 
-        self.next_buyback_id += 1;
+        self.next_buyback_id = self.next_buyback_id.saturating_add(1);
         let buyback = BuybackEntry {
             entry_id: self.next_buyback_id,
             item_id: item_id.to_string(),
             quantity,
             total_payout,
         };
-        self.buyback_ledger.push(buyback);
-        if self.max_buyback_entries > 0 && self.buyback_ledger.len() > self.max_buyback_entries {
-            let overflow = self.buyback_ledger.len() - self.max_buyback_entries;
-            self.buyback_ledger.drain(0..overflow);
+        if self.max_buyback_entries == 0 {
+            self.buyback_ledger.clear();
+        } else {
+            self.buyback_ledger.push(buyback);
+            if self.buyback_ledger.len() > self.max_buyback_entries {
+                let overflow = self.buyback_ledger.len() - self.max_buyback_entries;
+                self.buyback_ledger.drain(0..overflow);
+            }
         }
 
         Ok(TradeReceipt {
@@ -2755,7 +3315,14 @@ impl DynamicVendorShop {
         let cost = if quantity == entry.quantity {
             entry.total_payout
         } else {
-            (entry.total_payout * u64::from(quantity)) / u64::from(entry.quantity)
+            let num = u128::from(entry.total_payout) * u128::from(quantity);
+            let den = u128::from(entry.quantity);
+            let ceil_cost = num.div_ceil(den).min(u128::from(u64::MAX)) as u64;
+            if entry.total_payout > 0 {
+                ceil_cost.max(1).min(entry.total_payout)
+            } else {
+                0
+            }
         };
         if ledger.gold < cost {
             return Err(BuildingSurvivalError::InsufficientPlayerGold {
@@ -2766,7 +3333,7 @@ impl DynamicVendorShop {
 
         let item_id = entry.item_id.clone();
         inventory.add_item(&item_id, quantity, catalog)?;
-        ledger.gold -= cost;
+        ledger.gold = ledger.gold.saturating_sub(cost);
         self.vendor_gold = self.vendor_gold.saturating_add(cost);
 
         if let Some(stock_entry) = self.stock.get_mut(&item_id) {
@@ -2774,8 +3341,8 @@ impl DynamicVendorShop {
         }
 
         let entry_mut = &mut self.buyback_ledger[idx];
-        entry_mut.quantity -= quantity;
-        entry_mut.total_payout -= cost;
+        entry_mut.quantity = entry_mut.quantity.saturating_sub(quantity);
+        entry_mut.total_payout = entry_mut.total_payout.saturating_sub(cost);
         if entry_mut.quantity == 0 {
             self.buyback_ledger.remove(idx);
         }
@@ -2792,7 +3359,10 @@ impl DynamicVendorShop {
         for entry in self.stock.values_mut() {
             let step = entry.restock_per_cycle.max(1);
             if entry.current_stock < entry.target_stock {
-                entry.current_stock = (entry.current_stock + step).min(entry.target_stock);
+                entry.current_stock = entry
+                    .current_stock
+                    .saturating_add(step)
+                    .min(entry.target_stock);
             } else if entry.current_stock > entry.target_stock {
                 entry.current_stock = entry
                     .current_stock
@@ -2914,6 +3484,25 @@ impl FastTravelNetwork {
         Ok(())
     }
 
+    /// Computes a deterministic 64-bit FNV-1a digest over all registered fast-travel beacons.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("FastTravelNetwork");
+        h.write_usize(self.beacons.len());
+        for (id, beacon) in &self.beacons {
+            h.write_str(id);
+            h.write_bool(beacon.discovered);
+            for coord in beacon.position {
+                h.write_f64(coord);
+            }
+            h.write_u64(beacon.base_gold_cost);
+            h.write_f64(beacon.per_meter_gold_cost);
+            h.write_bool(beacon.allows_overencumbered);
+        }
+        h.finish()
+    }
+
     /// Validates all fast-travel preconditions and computes distance, gold cost, and elapsed time.
     pub fn quote_travel(
         &self,
@@ -2936,7 +3525,27 @@ impl FastTravelNetwork {
             return Err(BuildingSurvivalError::FastTravelBlockedInCombat);
         }
 
+        for &coord in ctx.origin_position.iter().chain(beacon.position.iter()) {
+            if !coord.is_finite() {
+                return Err(BuildingSurvivalError::InvalidAmount(coord));
+            }
+        }
+        if !ctx.meters_per_second.is_finite() || ctx.meters_per_second < 0.0 {
+            return Err(BuildingSurvivalError::InvalidAmount(ctx.meters_per_second));
+        }
+        if !beacon.per_meter_gold_cost.is_finite() || beacon.per_meter_gold_cost < 0.0 {
+            return Err(BuildingSurvivalError::InvalidAmount(
+                beacon.per_meter_gold_cost,
+            ));
+        }
+
         let current_weight = inventory.current_weight(catalog);
+        if !current_weight.is_finite() {
+            return Err(BuildingSurvivalError::InvalidAmount(current_weight));
+        }
+        if !inventory.max_weight.is_finite() || inventory.max_weight < 0.0 {
+            return Err(BuildingSurvivalError::InvalidAmount(inventory.max_weight));
+        }
         if current_weight > inventory.max_weight + 1e-9
             && !beacon.allows_overencumbered
             && !ctx.perk_allow_overencumbered
@@ -2969,17 +3578,26 @@ impl FastTravelNetwork {
         let dx = beacon.position[0] - ctx.origin_position[0];
         let dy = beacon.position[1] - ctx.origin_position[1];
         let dz = beacon.position[2] - ctx.origin_position[2];
-        let distance_meters = (dx * dx + dy * dy + dz * dz).sqrt();
+        let distance_meters = dx.hypot(dy).hypot(dz);
+        if !distance_meters.is_finite() {
+            return Err(BuildingSurvivalError::InvalidAmount(distance_meters));
+        }
         let raw_cost = ((beacon.base_gold_cost as f64)
             + distance_meters * beacon.per_meter_gold_cost.max(0.0))
             * faction_discount;
+        if !raw_cost.is_finite() {
+            return Err(BuildingSurvivalError::InvalidAmount(raw_cost));
+        }
         let gold_cost = if beacon.base_gold_cost == 0 && beacon.per_meter_gold_cost <= 0.0 {
             0
         } else {
-            raw_cost.round().max(1.0) as u64
+            raw_cost.round().clamp(1.0, u64::MAX as f64) as u64
         };
         let speed = ctx.meters_per_second.max(0.1);
         let travel_time_seconds = distance_meters / speed;
+        if !travel_time_seconds.is_finite() {
+            return Err(BuildingSurvivalError::InvalidAmount(travel_time_seconds));
+        }
 
         Ok(TravelQuote {
             destination_id: beacon.id.clone(),
@@ -3729,5 +4347,222 @@ mod tests {
         let before_restock = shop.stock["iron_sword"].current_stock;
         shop.restock_cycle();
         assert!(shop.stock["iron_sword"].current_stock > before_restock);
+    }
+
+    fn quadratic_stability_oracle(graph: &BuildGridGraph) -> BTreeMap<u64, f64> {
+        let mut best: BTreeMap<u64, f64> = BTreeMap::new();
+        let mut heap: BinaryHeap<StabilityNode> = BinaryHeap::new();
+        for (&id, piece) in &graph.pieces {
+            if piece.is_grounded {
+                best.insert(id, 1.0);
+                heap.push(StabilityNode {
+                    stability: 1.0,
+                    piece_id: id,
+                });
+            }
+        }
+        while let Some(StabilityNode {
+            stability,
+            piece_id,
+        }) = heap.pop()
+        {
+            if stability < best.get(&piece_id).copied().unwrap_or(0.0)
+                || stability < graph.config.min_stability
+            {
+                continue;
+            }
+            let Some(supporter) = graph.pieces.get(&piece_id) else {
+                continue;
+            };
+            for (&dep_id, dep_piece) in &graph.pieces {
+                if dep_id == piece_id
+                    || dep_piece.is_grounded
+                    || !BuildGridGraph::can_support(supporter, dep_piece)
+                {
+                    continue;
+                }
+                let next_stab = (stability - dep_piece.material.stability_loss()).max(0.0);
+                let cur_best = best.get(&dep_id).copied().unwrap_or(0.0);
+                if next_stab > cur_best {
+                    best.insert(dep_id, next_stab);
+                    if next_stab >= graph.config.min_stability {
+                        heap.push(StabilityNode {
+                            stability: next_stab,
+                            piece_id: dep_id,
+                        });
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn stability_solver_matches_quadratic_oracle_across_all_slot_types() {
+        let mut g = BuildGridGraph::new();
+        for x in 0..4 {
+            for z in 0..4 {
+                let mat = match (x + z) % 3 {
+                    0 => BuildMaterial::Metal,
+                    1 => BuildMaterial::Stone,
+                    _ => BuildMaterial::Wood,
+                };
+                g.place_foundation(GridCoord::new(x, 0, z), mat).unwrap();
+            }
+        }
+        for x in 0..4 {
+            for z in 0..4 {
+                let _ = g.place_wall(
+                    GridCoord::new(x, 0, z),
+                    CardinalDir::North,
+                    BuildMaterial::Stone,
+                    false,
+                );
+                let _ = g.place_wall(
+                    GridCoord::new(x, 0, z),
+                    CardinalDir::West,
+                    BuildMaterial::Wood,
+                    false,
+                );
+                let _ = g.place_corner_pillar(
+                    GridCoord::new(x, 0, z),
+                    CornerDir::NorthWest,
+                    BuildMaterial::Metal,
+                    false,
+                );
+                let _ = g.place_center_pillar(
+                    GridCoord::new(x, 0, z),
+                    BuildMaterial::Stone,
+                    false,
+                );
+                if (x + z) % 2 == 0 {
+                    let _ = g.place_stairs(
+                        GridCoord::new(x, 0, z),
+                        CardinalDir::East,
+                        BuildMaterial::Metal,
+                    );
+                }
+            }
+        }
+        for x in 0..4 {
+            for z in 0..4 {
+                let _ = g.place_floor(GridCoord::new(x, 1, z), BuildMaterial::Stone);
+            }
+        }
+        for x in 0..4 {
+            for z in 0..4 {
+                let _ = g.place_wall(
+                    GridCoord::new(x, 1, z),
+                    CardinalDir::South,
+                    BuildMaterial::Wood,
+                    false,
+                );
+                let _ = g.place_wall(
+                    GridCoord::new(x, 1, z),
+                    CardinalDir::East,
+                    BuildMaterial::Metal,
+                    false,
+                );
+                let _ = g.place_corner_pillar(
+                    GridCoord::new(x, 1, z),
+                    CornerDir::SouthEast,
+                    BuildMaterial::Stone,
+                    false,
+                );
+                let _ = g.place_center_pillar(
+                    GridCoord::new(x, 1, z),
+                    BuildMaterial::Metal,
+                    false,
+                );
+                if (x + z) % 2 == 0 {
+                    let _ = g.place_stairs(
+                        GridCoord::new(x, 1, z),
+                        CardinalDir::East,
+                        BuildMaterial::Metal,
+                    );
+                }
+                let _ = g.place_roof(
+                    GridCoord::new(x, 2, z),
+                    CardinalDir::North,
+                    BuildMaterial::Wood,
+                );
+            }
+        }
+        // Also step a roof up to y=3 to exercise Roof(y) -> Roof(y+1) support.
+        let _ = g.place_roof(
+            GridCoord::new(0, 3, 0),
+            CardinalDir::North,
+            BuildMaterial::Metal,
+        );
+
+        // Verify bijectivity of both O(1) neighbor enumerators against `can_support`.
+        for (&sid, sup) in &g.pieces {
+            let mut out_set = BTreeSet::new();
+            BuildGridGraph::for_each_supported_slot(sup.slot, sup.kind, |s| {
+                if let Some(&did) = g.slot_index.get(&s)
+                    && did != sid
+                    && BuildGridGraph::can_support(sup, &g.pieces[&did])
+                {
+                    out_set.insert(did);
+                }
+            });
+            for (&did, dep) in &g.pieces {
+                let expected = sid != did && BuildGridGraph::can_support(sup, dep);
+                assert_eq!(out_set.contains(&did), expected, "supported mismatch {sid}->{did}");
+            }
+        }
+        for (&did, dep) in &g.pieces {
+            let mut sup_set = BTreeSet::new();
+            BuildGridGraph::for_each_supporter_slot(dep.slot, dep.kind, |s| {
+                if let Some(&sid) = g.slot_index.get(&s)
+                    && sid != did
+                    && BuildGridGraph::can_support(&g.pieces[&sid], dep)
+                {
+                    sup_set.insert(sid);
+                }
+            });
+            for (&sid, sup) in &g.pieces {
+                let expected = sid != did && BuildGridGraph::can_support(sup, dep);
+                assert_eq!(sup_set.contains(&sid), expected, "supporter mismatch {sid}->{did}");
+            }
+        }
+
+        // Incremental place_piece stabilities AND fast solve_stability_map() must match oracle bit-for-bit.
+        let oracle = quadratic_stability_oracle(&g);
+        let fast = g.solve_stability_map();
+        assert_eq!(oracle.len(), fast.len());
+        for (&id, &expected) in &oracle {
+            assert_eq!(fast[&id].to_bits(), expected.to_bits(), "fast mismatch on {id}");
+            assert_eq!(
+                g.piece(id).unwrap().stability.to_bits(),
+                expected.to_bits(),
+                "incremental mismatch on {id}"
+            );
+        }
+
+        // Check extreme i32 coordinates do not panic from overflow.
+        let edge_slot = SnapSlot::Floor(GridCoord::new(i32::MAX, i32::MIN, i32::MAX));
+        let mut count = 0usize;
+        BuildGridGraph::for_each_supported_slot(edge_slot, BuildPieceKind::Foundation, |_| {
+            count += 1;
+        });
+        BuildGridGraph::for_each_supporter_slot(edge_slot, BuildPieceKind::FloorCeiling, |_| {
+            count += 1;
+        });
+        assert!(count > 0);
+
+        // Skipped cache keeps PartialEq true and refreshes cleanly on config.min_stability change.
+        let mut decoded = g.clone();
+        decoded.last_min_stability = CachedMinStability(None);
+        assert_eq!(g, decoded);
+        decoded.config.min_stability = 0.50;
+        let _ = decoded.place_floor(GridCoord::new(4, 0, 0), BuildMaterial::Stone);
+        let oracle2 = quadratic_stability_oracle(&decoded);
+        for (&id, &expected) in &oracle2 {
+            assert_eq!(
+                decoded.piece(id).unwrap().stability.to_bits(),
+                expected.to_bits()
+            );
+        }
     }
 }

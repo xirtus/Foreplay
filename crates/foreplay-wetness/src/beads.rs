@@ -203,9 +203,19 @@ pub struct BeadSheet {
     active: Vec<u32>,
     /// Beads wider than a cell: the lists by cell would miss their rims.
     wide: Vec<u32>,
+    /// O(1) membership flag aligned with `beads` to avoid linear `wide.contains` scans.
+    wide_flag: Vec<bool>,
 }
 
 impl BeadSheet {
+    /// Maximum substeps executed by a single [`Self::step`] call so huge or
+    /// non-finite durations cannot hang in a `u32::MAX` loop.
+    pub const MAX_SUBSTEPS: u32 = 3_600;
+    /// Target maximum substep duration (seconds).
+    const MAX_STEP_S: f32 = 1.0 / 60.0;
+    /// Maximum drops spawned by a single [`Self::rain`] call.
+    pub const MAX_DROPS_PER_CALL: u32 = 10_000;
+
     #[must_use]
     pub fn new(grip: Grip) -> Self {
         Self {
@@ -228,6 +238,7 @@ impl BeadSheet {
             since: 0,
             active: Vec::new(),
             wide: Vec::new(),
+            wide_flag: Vec::new(),
         }
     }
 
@@ -309,20 +320,37 @@ impl BeadSheet {
     /// `per_m2_s` drops arrive per square metre and second for `dt` seconds, with diameters
     /// (m) drawn evenly from `sizes`.
     pub fn rain(&mut self, per_m2_s: f32, sizes: &[f32], dt: f32) {
-        let area = self.catchment();
-        if area <= 0.0 || sizes.is_empty() {
+        if !dt.is_finite() || dt <= 0.0 || !per_m2_s.is_finite() || per_m2_s <= 0.0 {
             return;
         }
-        self.due += per_m2_s * area * dt;
-        let n = self.due.floor();
-        self.due -= n;
+        let area = self.catchment();
+        if !area.is_finite() || area <= 0.0 || sizes.is_empty() {
+            return;
+        }
+        let add = per_m2_s * area * dt;
+        if !add.is_finite() || add <= 0.0 {
+            return;
+        }
+        let total = self.due + add;
+        if !total.is_finite() {
+            return;
+        }
+        let raw_n = total.floor();
+        let n = raw_n.min(Self::MAX_DROPS_PER_CALL as f32).max(0.0);
+        self.due = (total - raw_n).clamp(0.0, 1.0);
         for _ in 0..n as u32 {
             let (p, nn) = self.spot(area);
             let i = (self.random() * sizes.len() as f32) as usize;
             let d = sizes[i.min(sizes.len() - 1)];
+            if !d.is_finite() || d <= 0.0 {
+                continue;
+            }
             // Big drops splash part of themselves away again.
             let stays = 1.0 - 0.5 * ((d - 0.001) / 0.002).clamp(0.0, 1.0);
-            self.place(p, nn, PI / 6.0 * d * d * d * stays);
+            let vol = PI / 6.0 * d * d * d * stays;
+            if vol.is_finite() && vol > 0.0 {
+                self.place(p, nn, vol);
+            }
         }
     }
 
@@ -353,6 +381,7 @@ impl BeadSheet {
             b.a = self.grip.radius(total);
             b.awake = true;
             self.widen(k);
+            self.relink(k);
             self.active.push(k as u32);
             return;
         }
@@ -366,12 +395,14 @@ impl BeadSheet {
         self.heads[h] = self.beads.len() as u32;
         self.active.push(self.beads.len() as u32);
         self.beads.push(Bead { p, n, vol, a: self.grip.radius(vol), vel: [0.0; 3], shed: 0.0, from: p, awake: true });
+        self.wide_flag.push(false);
         self.widen(self.beads.len() - 1);
     }
 
     /// Note a bead that has grown wide.
     fn widen(&mut self, k: usize) {
-        if self.beads[k].a > WIDE && !self.wide.contains(&(k as u32)) {
+        if self.beads[k].a > WIDE && !self.wide_flag[k] {
+            self.wide_flag[k] = true;
             self.wide.push(k as u32);
         }
     }
@@ -384,8 +415,12 @@ impl BeadSheet {
         self.filed.clear();
         self.active.clear();
         self.wide.clear();
+        self.wide_flag.clear();
+        self.wide_flag.reserve(self.beads.len());
         for (k, b) in self.beads.iter().enumerate() {
-            if b.a > WIDE {
+            let is_wide = b.a > WIDE;
+            self.wide_flag.push(is_wide);
+            if is_wide {
                 self.wide.push(k as u32);
             }
             let h = Self::head(cell(b.p, BEAD_CELL));
@@ -414,14 +449,44 @@ impl BeadSheet {
         for &k in &self.wide {
             look(k as usize);
         }
-        // A wide bead itself may reach past the neighbouring cells.
-        let far = ((reach + WIDE) / BEAD_CELL).ceil().clamp(1.0, 4.0) as i32;
-        for x in -far..=far {
-            for y in -far..=far {
-                for z in -far..=far {
-                    let mut k = self.heads[Self::head([c[0] + x, c[1] + y, c[2] + z])];
+        // Any bead not in `wide` has radius <= WIDE, so exact AABB + sphere bounds
+        // around `p` with radius `reach + WIDE` capture every possible contact while
+        // avoiding unnecessary bucket probes.
+        let r = reach + WIDE + 1.0e-6;
+        let r2 = r * r;
+        let lo = cell([p[0] - r, p[1] - r, p[2] - r], BEAD_CELL);
+        let hi = cell([p[0] + r, p[1] + r, p[2] + r], BEAD_CELL);
+        let x0 = (c[0] - 4).max(lo[0]);
+        let x1 = (c[0] + 4).min(hi[0]);
+        let y0 = (c[1] - 4).max(lo[1]);
+        let y1 = (c[1] + 4).min(hi[1]);
+        let z0 = (c[2] - 4).max(lo[2]);
+        let z1 = (c[2] + 4).min(hi[2]);
+        for cx in x0..=x1 {
+            let bx = cx as f32 * BEAD_CELL;
+            let dx = (bx - p[0]).max(p[0] - (bx + BEAD_CELL)).max(0.0);
+            let dx2 = dx * dx;
+            if dx2 >= r2 {
+                continue;
+            }
+            for cy in y0..=y1 {
+                let by = cy as f32 * BEAD_CELL;
+                let dy = (by - p[1]).max(p[1] - (by + BEAD_CELL)).max(0.0);
+                let dxy2 = dx2 + dy * dy;
+                if dxy2 >= r2 {
+                    continue;
+                }
+                for cz in z0..=z1 {
+                    let bz = cz as f32 * BEAD_CELL;
+                    let dz = (bz - p[2]).max(p[2] - (bz + BEAD_CELL)).max(0.0);
+                    if dxy2 + dz * dz >= r2 {
+                        continue;
+                    }
+                    let mut k = self.heads[Self::head([cx, cy, cz])];
                     while k != u32::MAX {
-                        look(k as usize);
+                        if !self.wide_flag[k as usize] {
+                            look(k as usize);
+                        }
                         k = self.next[k as usize];
                     }
                 }
@@ -439,9 +504,23 @@ impl BeadSheet {
     /// Advance `dt` seconds (any length; it takes steps of at most 1/60 s).
     /// `evaporate` is film loss in m/s over each bead's footprint.
     pub fn step(&mut self, dt: f32, evaporate: f32) {
-        let steps = (dt * 60.0).ceil().max(1.0);
-        for _ in 0..steps as u32 {
-            self.part(dt / steps, evaporate);
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let steps = (dt / Self::MAX_STEP_S)
+            .ceil()
+            .clamp(1.0, Self::MAX_SUBSTEPS as f32) as u32;
+        let sub_dt = (dt / steps as f32).min(Self::MAX_STEP_S);
+        if !sub_dt.is_finite() || sub_dt <= 0.0 {
+            return;
+        }
+        let evaporate = if evaporate.is_finite() && evaporate > 0.0 {
+            evaporate
+        } else {
+            0.0
+        };
+        for _ in 0..steps {
+            self.part(sub_dt, evaporate);
         }
     }
 
@@ -558,6 +637,7 @@ impl BeadSheet {
             b.n = n;
             b.vel = vel;
             self.widen(k);
+            self.relink(k);
         }
     }
 
@@ -892,6 +972,114 @@ mod tests {
             }
             let hit = recs[starts[h] as usize..starts[h + 1] as usize].iter().any(|r| r[..3] == b.p);
             assert!(hit);
+        }
+    }
+
+    #[test]
+    fn place_merge_relinks_spatial_hash_across_cell_boundary() {
+        let mut s = BeadSheet::new(Grip { drinks: 0.0, uneven: 0.0, ..Grip::ROCK });
+        s.set_surface(&plate(0.4, 0.0));
+        let n = [0.0, 1.0, 0.0];
+        let p0 = [BEAD_CELL - 0.0005, 1.0, 0.05];
+        let p1 = [BEAD_CELL + 0.0015, 1.0, 0.05];
+        let old_cell = cell(p0, BEAD_CELL);
+        assert_eq!(old_cell[0], 0);
+        assert_eq!(cell(p1, BEAD_CELL)[0], 1);
+
+        s.place(p0, n, 5.0e-9);
+        s.place(p1, n, 2.0e-8);
+        assert_eq!(s.beads.len(), 1);
+        assert!(s.beads[0].a <= WIDE, "expected non-wide bead so cell hash governs lookup");
+
+        let new_cell = cell(s.beads[0].p, BEAD_CELL);
+        assert_eq!(new_cell[0], 1, "merged centroid should cross into cell x=1");
+        let old_h = BeadSheet::head(old_cell);
+        let new_h = BeadSheet::head(new_cell);
+        assert_ne!(old_h, new_h);
+        assert_eq!(s.filed[0] as usize, new_h);
+
+        let chain_has = |sheet: &BeadSheet, h: usize, target: u32| -> bool {
+            let mut cur = sheet.heads[h];
+            while cur != u32::MAX {
+                if cur == target {
+                    return true;
+                }
+                cur = sheet.next[cur as usize];
+            }
+            false
+        };
+        assert!(!chain_has(&s, old_h, 0), "bead must be unlinked from old cell");
+        assert!(chain_has(&s, new_h, 0), "bead must be linked in new cell");
+
+        // Follow-up drop adjacent to shifted centroid must find and merge with bead 0 immediately.
+        let p2 = [s.beads[0].p[0] + 0.003, 1.0, 0.05];
+        s.place(p2, n, 5.0e-9);
+        assert_eq!(s.beads.len(), 1);
+    }
+
+    #[test]
+    fn wide_bead_flag_tracks_membership_without_duplicates() {
+        let mut s = BeadSheet::new(Grip { drinks: 0.0, uneven: 0.0, ..Grip::ROCK });
+        s.set_surface(&plate(0.4, 0.0));
+        let n = [0.0, 1.0, 0.0];
+        let p = [0.05, 1.0, 0.05];
+        for _ in 0..8 {
+            s.place(p, n, 5.0e-8);
+        }
+        assert!(s.beads[0].a > WIDE);
+        let check_invariant = |sheet: &BeadSheet| {
+            assert_eq!(sheet.wide_flag.len(), sheet.beads.len());
+            let mut seen = std::collections::HashSet::new();
+            for &idx in &sheet.wide {
+                assert!(seen.insert(idx), "duplicate wide bead index {idx}");
+                assert!(sheet.wide_flag[idx as usize]);
+            }
+            for (k, &flag) in sheet.wide_flag.iter().enumerate() {
+                assert_eq!(flag, seen.contains(&(k as u32)), "wide_flag mismatch at {k}");
+            }
+        };
+        check_invariant(&s);
+        s.step(0.1, 0.0);
+        check_invariant(&s);
+        s.index();
+        check_invariant(&s);
+    }
+
+    #[test]
+    fn rain_and_step_reject_non_finite_non_positive_and_cap_huge_dt() {
+        let mut s = BeadSheet::new(Grip::ROCK);
+        s.set_surface(&plate(0.4, 0.8));
+        let sizes = [0.001, 0.002];
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.0] {
+            s.rain(900.0, &sizes, bad);
+            s.step(bad, 0.0);
+            assert_eq!(s.clock, 0.0, "step({bad}) mutated clock");
+            assert_eq!(s.due, 0.0, "rain({bad}) mutated due");
+            assert_eq!(s.booked_in, 0.0, "rain({bad}) mutated booked_in");
+            assert!(s.held().is_finite());
+        }
+
+        s.rain(900.0, &sizes, f32::MAX);
+        assert!(s.due.is_finite() && (0.0..=1.0).contains(&s.due));
+        assert!(s.booked_in.is_finite());
+
+        s.rain(900.0, &sizes, 1.0e20);
+        assert!(s.due.is_finite() && (0.0..=1.0).contains(&s.due));
+        assert!(s.booked_in.is_finite());
+        assert!(s.beads.len() <= BeadSheet::MAX_DROPS_PER_CALL as usize);
+
+        for huge in [1.0e20_f32, f32::MAX] {
+            let before = s.clock;
+            s.step(huge, 0.0);
+            assert!(s.clock.is_finite());
+            assert!(s.clock > before);
+            assert!(
+                s.clock - before
+                    <= f64::from(BeadSheet::MAX_SUBSTEPS) * f64::from(BeadSheet::MAX_STEP_S) + 1.0e-3
+            );
+            assert!(s.held().is_finite());
+            assert!(s.booked_out.is_finite());
         }
     }
 }

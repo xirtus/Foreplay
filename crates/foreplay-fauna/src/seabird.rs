@@ -874,6 +874,14 @@ impl Kind {
                     let uneven = 0.80 + 0.34 * own(seed ^ 0x5d);
                     f = vane(cut.long * near.min(1.0) * uneven, cut.half, cut.loose);
                     f.point = cut.point;
+                    f.slant = cut.comb;
+                    if cut.lock > 0.0 {
+                        if own(seed ^ 0x1c3) < 0.55 * cut.lock {
+                            return None;
+                        }
+                        f.tip += 0.3 * cut.lock;
+                        f.down *= 1.0 - 0.9 * cut.lock;
+                    }
                     if cut.loose >= 1.0 && fowl_down {
                         // Down has no vane: barbs that run on to the tip.
                         (f.down, f.slant, f.shaft) = (2.0, 2.6, 0.03);
@@ -928,7 +936,9 @@ impl Kind {
                     one.aim += r.signum() * cut.fall + 0.10 * (own(seed ^ 991) - 0.5);
                     one.rise = [cut.base * near.min(1.0), cut.lift * (0.75 + 0.5 * own(seed ^ 77)) * near.min(1.0)];
                     // Those of the neck are gutters, with a shadow between two of them.
-                    one.dome = 0.16 + 0.34 * smooth(0.22, 0.50, q) * smooth(1.1, 0.8, q);
+                    one.dome = 0.16 + 0.34 * smooth(0.22, 0.50, q) * smooth(1.1, 0.8, q) + 0.80 * cut.lock;
+                    one.aim += 0.22 * cut.lock * (own(seed ^ 0x2f7) - 0.5);
+                    one.rise[1] *= 1.0 + 0.9 * cut.lock * (own(seed ^ 0x51d) - 0.5);
                     one.rise[1] += 0.03 * cut.long * own(seed ^ 0x9e1) * smooth(0.10, 0.25, q) * smooth(0.9, 0.6, q);
                 }
                 if from < 2.5 * open {
@@ -947,7 +957,7 @@ impl Kind {
                 let range = [range[0] + on, range[1]];
                 all.extend(coat_by(body, seed, range, 0.5, |a, r, seed| {
                     let q = shape.part(a);
-                    ((self.fowl.is_some() || q < 1.0) && own(seed ^ 0x3b) < smooth(if self.fowl.is_some() { 0.45 } else { 0.10 }, 0.90, q) && self.make(q, r).is_some()).then(|| grown(a, r, seed)).flatten()
+                    ((self.fowl.is_some() || q < 1.0) && own(seed ^ 0x3b) < smooth(if self.fowl.is_some() { 0.45 } else { 0.10 }, 0.90, q) && self.make(q, r).is_some_and(|cut| cut.lock < own(seed ^ 0x77))).then(|| grown(a, r, seed)).flatten()
                 }));
             }
         }
@@ -1949,7 +1959,7 @@ impl Kind {
             let foot = self.trailing_foot(&body, side, fine);
             self.shod(&mut c, &foot, |_, _| only(TRUNK));
         }
-        self.fluffed(c.done(&self.bones()), few)
+        self.fluffed(c.done(&self.air_bones(&body)), few)
     }
 
     fn spread(&self, c: &mut Clay, side: f32, few: bool) {
@@ -2043,15 +2053,18 @@ impl Kind {
         if self.flipper.is_some() {
             return self.joints();
         }
-        let body = self.trunk(true);
+        self.air_bones(&self.trunk(true))
+    }
+
+    fn air_bones(&self, body: &Loft) -> Vec<Vec3> {
         let [neck, rump, tail] = self.fly.marks;
         let trunk = neck + 0.25 * (rump - neck);
         hinges(
             self.arm,
             [
-                mid(&body, trunk),
-                mid(&body, 0.62 * neck),
-                mid(&body, tail - 0.06 * body.long()),
+                mid(body, trunk),
+                mid(body, 0.62 * neck),
+                mid(body, tail - 0.06 * body.long()),
             ],
         )
     }
@@ -2067,6 +2080,11 @@ impl Kind {
     #[must_use]
     pub fn joints(&self) -> Vec<Vec3> {
         let body = self.trunk(false);
+        self.standing_joints(&body, self.eye(&body, false))
+    }
+
+    /// Use the same loft and fitted eye that the body or flock already has.
+    pub(crate) fn standing_joints(&self, body: &Loft, eye: (Vec3, Vec3)) -> Vec<Vec3> {
         let Legs {
             hip, hock, foot, ..
         } = self.legs;
@@ -2080,9 +2098,9 @@ impl Kind {
         };
         let mut all = vec![
             hip.with_x(0.0),
-            mid(&body, 0.36 * neck),
-            mid(&body, tail),
-            mid(&body, 0.92 * neck),
+            mid(body, 0.36 * neck),
+            mid(body, tail),
+            mid(body, 0.92 * neck),
             hip,
             hock,
             sole,
@@ -2094,7 +2112,7 @@ impl Kind {
             all.extend((1..self.legs.make.toes.len()).map(|_| sole));
         }
         if let Some(blade) = self.flipper {
-            let l = self.blade(&body);
+            let l = self.blade(body);
             let at = [0.0, blade.joints[0], blade.joints[1]].map(|s| l.slice(s).at);
             all.extend(at);
             all.extend(at.map(flip));
@@ -2102,7 +2120,7 @@ impl Kind {
         // The lower half of the bill, at the corner of the mouth.
         all.push(self.jaw());
         // The lids of the left eye and of the right.
-        let at = self.socket(self.eye(&body, false)).hinge;
+        let at = self.socket(eye).hinge;
         all.extend([at; 3]);
         all.extend([flip(at); 3]);
         all
@@ -2387,11 +2405,11 @@ impl Kind {
         let mut c = Clay::default();
         let body = self.trunk(false);
         self.paddle(&mut c, &body, few);
-        let jaw = self.joints().len() as u8 - 7;
+        let joints = self.standing_joints(&body, self.eye(&body, false));
+        let jaw = joints.len() as u8 - 7;
         self.face(&mut c, &body, false, few, jaw);
         self.cover(&mut c, &body, false, off, few);
         self.adorn(&mut c, false, few);
-        let joints = self.joints();
         if !few {
             self.lids(&mut c, &body, joints.len() - 6);
         }

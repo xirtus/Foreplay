@@ -3,6 +3,7 @@
 //! Attacks parsers, Undo/Redo state machines, hierarchy invariants, and differential frames.
 
 pub mod adversarial;
+pub mod eris_society_verifier;
 pub mod fluid_reference_verifier;
 pub mod godot_plus_suites;
 pub mod megawave_suites;

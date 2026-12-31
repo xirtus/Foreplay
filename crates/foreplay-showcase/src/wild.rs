@@ -6,7 +6,7 @@
 //! valleys, rough dirt roads, bike trails, animal trails and ledges to climb.
 
 use crate::cave::file;
-use crate::layout::{cliff_halfwidth, cliff_z, coast_s, Layout, Road, RoadKind};
+use crate::layout::{cliff_halfwidth, cliff_z, Field, Layout, Road, RoadKind};
 use crate::noise::smoothstep;
 use bevy_math::{Vec2, Vec3};
 use foreplay_terrain::landform::{MapConfig, MapPlace, PathKind, RouteStation};
@@ -25,17 +25,25 @@ fn config(seed: u64) -> MapConfig {
 
 /// The island's layout with the grown land in it.
 pub fn layout(seed: u64) -> Layout {
-    let mut lay = Layout::bare();
-    grow(&mut lay, &config(seed)).expect("the island's land");
-    lay.open_mine();
+    layout_while(seed, &|| true).expect("unconditional trail layout")
+}
+
+pub(crate) fn layout_while(seed: u64, wanted: &(dyn Fn() -> bool + Sync)) -> Option<Layout> {
+    let (mut lay, fields) = Layout::with_earthworks(wanted, |lay, fields| {
+        grow(lay, &config(seed), fields, wanted).expect("the island's land")
+    })?;
+    lay.open_mine(&fields);
+    wanted().then_some(())?;
     // last, so the land and its ledges don't depend on them
-    lay.build_skatepark();
+    lay.build_skatepark(&fields);
+    drop(fields);
     lay.level_greek_square();
     crate::sea_door::SeaDoor::form(&mut lay);
+    wanted().then_some(())?;
     let railway = crate::railway::Railway::survey(&lay);
     railway.form(&mut lay);
     lay.railway = Some(std::sync::Arc::new(railway));
-    lay
+    wanted().then_some(lay)
 }
 
 /// What grows, on the grid of the layout. It goes into a file, because growing takes seconds.
@@ -44,11 +52,14 @@ struct Land {
     height: Vec<f32>,
     /// Bare trodden ground 0..1.
     worn: Vec<f32>,
+    ecology: Vec<[u8; 4]>,
     /// Kind (`-1` for a bike trail, else the width of a dirt road) and points of every line.
     lines: Vec<(f32, Vec<Vec3>)>,
 }
 
-fn grow(lay: &mut Layout, config: &MapConfig) -> foreplay_terrain::Result<()> {
+fn grow(
+    lay: &mut Layout, config: &MapConfig, fields: &[Field], wanted: &(dyn Fn() -> bool + Sync),
+) -> foreplay_terrain::Result<Option<()>> {
     let t = std::time::Instant::now();
     // tests always grow it
     let path = if cfg!(test) { None } else { file::folder().map(|d| d.join(name(lay, config))) };
@@ -58,13 +69,16 @@ fn grow(lay: &mut Layout, config: &MapConfig) -> foreplay_terrain::Result<()> {
         land
     } else {
         crate::load_log::note("[wild] growing the island's land; later starts read it from a file");
-        let land = cook(lay, config)?;
+        let Some(land) = cook(lay, config, fields, wanted)? else { return Ok(None) };
+        if !wanted() { return Ok(None); }
         if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &land.to_bytes())) {
             crate::load_log::note(&format!("[wild] not kept: {e}"));
         }
         land
     };
+    if !wanted() { return Ok(None); }
     lay.height.data = land.height;
+    lay.ecology = land.ecology;
     for (k, &worn) in land.worn.iter().enumerate() {
         let dirt = &mut lay.masks.data[k][2];
         *dirt = dirt.max(worn);
@@ -77,11 +91,14 @@ fn grow(lay: &mut Layout, config: &MapConfig) -> foreplay_terrain::Result<()> {
             lay.roads.push(Road { pts, width, kind: RoadKind::Dirt, closed: false });
         }
     }
-    lay.paint_forest();
+    if !wanted() { return Ok(None); }
+    lay.paint_forest(fields);
+    if !wanted() { return Ok(None); }
     lay.cliff = crate::cliff::Cliff::build(lay);
+    if !wanted() { return Ok(None); }
     lay.shelves = crate::ledge::grow(lay);
     crate::load_log::note(&format!("[wild] {} trails, {} roads, {} in {:?}", lay.trails.len(), lay.roads.len(), if read { "read" } else { "grown" }, t.elapsed()));
-    Ok(())
+    Ok(Some(()))
 }
 
 const NAME: &str = "trail-island-";
@@ -89,7 +106,26 @@ const NAME: &str = "trail-island-";
 /// The name changes with the code, the settings and the island below.
 fn name(lay: &Layout, config: &MapConfig) -> String {
     let mut key = file::hash(foreplay_terrain::landform::cook_id(), include_bytes!("wild.rs"));
+    key = file::hash(key, include_bytes!("layout.rs"));
+    key = file::hash(key, include_bytes!("layout/fields.rs"));
+    key = file::hash(key, include_bytes!("noise.rs"));
     key = file::hash(key, format!("{config:?}").as_bytes());
+    // A moved place changes the paths even when its elevation is unchanged.
+    let sites = [
+        lay.town.plaza, lay.harbor.plaza, lay.lake_center, lay.pool_center,
+        lay.bunker_door, lay.lookout, lay.spire,
+    ];
+    let cave = [lay.cave.at(-12.0, 0.0), lay.cave.at(24.0, 0.0)];
+    key = file::hash(key, bytemuck::cast_slice(&sites.map(|p| p.to_array())));
+    key = file::hash(key, bytemuck::cast_slice(&cave.map(|p| p.to_array())));
+    key = file::hash(key, bytemuck::cast_slice(&[lay.town.radius, lay.pool_radius]));
+    for line in [&lay.river, &lay.crawl_trail] {
+        key = file::hash(key, &(line.len() as u64).to_le_bytes());
+        for p in line {
+            key = file::hash(key, bytemuck::cast_slice(&p.to_array()));
+        }
+    }
+    key = file::hash(key, bytemuck::cast_slice(&lay.river_width));
     key = file::hash(key, bytemuck::cast_slice(&lay.height.data));
     key = file::hash(key, bytemuck::cast_slice(&lay.masks.data));
     key = file::hash(key, bytemuck::cast_slice(&lay.clear.data));
@@ -100,6 +136,7 @@ impl Land {
     fn to_bytes(&self) -> Vec<u8> {
         let mut all = self.height.clone();
         all.extend(&self.worn);
+        all.extend(self.ecology.iter().copied().map(f32::from_ne_bytes));
         for (kind, pts) in &self.lines {
             all.extend([*kind, pts.len() as f32]);
             all.extend(pts.iter().flat_map(|p| p.to_array()));
@@ -113,33 +150,38 @@ impl Land {
         }
         let all: Vec<f32> = bytemuck::pod_collect_to_vec(bytes);
         let (height, worn) = (all.get(..cells)?.to_vec(), all.get(cells..2 * cells)?.to_vec());
-        let mut rest = &all[2 * cells..];
+        let ecology = all.get(2 * cells..3 * cells)?.iter().copied().map(f32::to_ne_bytes).collect();
+        let mut rest = &all[3 * cells..];
         let mut lines = Vec::new();
         while let [kind, len, tail @ ..] = rest {
-            let (pts, after) = tail.split_at_checked(3 * *len as usize)?;
+            let (pts, after) = tail.split_at_checked(3usize.checked_mul(*len as usize)?)?;
             lines.push((*kind, pts.chunks_exact(3).map(Vec3::from_slice).collect()));
             rest = after;
         }
-        rest.is_empty().then_some(Self { height, worn, lines })
+        rest.is_empty().then_some(Self { height, worn, ecology, lines })
     }
 }
 
-fn cook(lay: &Layout, config: &MapConfig) -> foreplay_terrain::Result<Land> {
+fn cook(
+    lay: &Layout, config: &MapConfig, fields: &[Field], wanted: &(dyn Fn() -> bool + Sync),
+) -> foreplay_terrain::Result<Option<Land>> {
+    if !wanted() { return Ok(None); }
     let (nx, nz) = (lay.height.nx, lay.height.nz);
     let mut config = config.clone();
     let mut away = vec![f32::MAX; nx * nz];
     for (k, d) in away.iter_mut().enumerate() {
         let (i, j) = (k % nx, k / nx);
         let w = lay.height.world(i, j);
-        let built = built(lay, k, w);
+        let built = built(lay, k, w, fields[k].coast);
         if built || crossed(lay, k) {
             *d = 0.0;
         }
         // trails may cross the roads, and go around everything that is built
-        if built && i % 8 == 0 && j % 8 == 0 && coast_s(w.x, w.y) > 0.0 {
+        if built && i % 8 == 0 && j % 8 == 0 && fields[k].coast > 0.0 {
             config.paths.obstacles.push([w.x, w.y, 6.0]);
         }
     }
+    if !wanted() { return Ok(None); }
     distances(&mut away, nx);
     let share = |k: usize| smoothstep(MEET.0, MEET.1, away[k]);
     let mouth = lay.cave.at(-12.0, 0.0);
@@ -149,9 +191,10 @@ fn cook(lay: &Layout, config: &MapConfig) -> foreplay_terrain::Result<Land> {
     let low = lay.height.world(0, 0);
     let mut ground = HeightField::new(nx as u32, nz as u32, low, crate::layout::CELL)?;
     ground.data.copy_from_slice(&lay.height.data);
-    let map = config.grow_on(&ground)?;
+    let Some(map) = config.grow_on_while(&ground, wanted)? else { return Ok(None) };
 
     let mut height = lay.height.clone();
+    let mut ecology = Vec::with_capacity(nx * nz);
     let mut worn = vec![0.0; nx * nz];
     for k in 0..nx * nz {
         let s = share(k);
@@ -163,6 +206,9 @@ fn cook(lay: &Layout, config: &MapConfig) -> foreplay_terrain::Result<Land> {
         let road = map.land.footprint.get_f32(x, z);
         let path = smoothstep(0.08, 0.5, map.land.trodden.get_f32(x, z));
         worn[k] = road.max(path) * s;
+        let g = &map.ground;
+        ecology.push([g.trees.get_f32(x, z), g.grass.get_f32(x, z), g.debris.get_f32(x, z), s]
+            .map(|v| (255.0 * v.clamp(0.0, 1.0)).round() as u8));
     }
 
     // the parts of each line that lie in the grown land
@@ -183,16 +229,16 @@ fn cook(lay: &Layout, config: &MapConfig) -> foreplay_terrain::Result<Land> {
     for p in map.land.paths.iter().filter(|p| p.kind == PathKind::Bike) {
         open(-1.0, &p.stations, 25, 1);
     }
-    Ok(Land { height: height.data, worn, lines })
+    Ok(Some(Land { height: height.data, worn, ecology, lines }))
 }
 
 /// Ground under something that trails go around.
-fn built(lay: &Layout, k: usize, w: Vec2) -> bool {
+fn built(lay: &Layout, k: usize, w: Vec2, coast: f32) -> bool {
     let v2 = |p: Vec3| Vec2::new(p.x, p.z);
     let m = lay.masks.data[k];
     let near = |p: Vec2, r: f32| w.distance_squared(p) < r * r;
     let lake = (w - v2(lay.lake_center)) / Vec2::new(82.0, 50.0);
-    coast_s(w.x, w.y) < 0.03
+    coast < 0.03
         || m[1] > 0.05
         || (lay.clear.data[k] > 0.05 && m[0] <= 0.0 && m[2] <= 0.0)
         || near(v2(lay.town.plaza), lay.town.radius + 14.0)
@@ -237,10 +283,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cancelled_land_cook_keeps_the_authored_ground() {
+        let mut lay = Layout::with_grid(5, 7, 1.0);
+        lay.height.data[2] = 8.0;
+        let h = lay.height.data.clone();
+        assert!(grow(&mut lay, &config(1), &[], &|| false).unwrap().is_none());
+        assert_eq!(lay.height.data, h);
+        assert!(lay.ecology.is_empty() && lay.trails.is_empty());
+    }
+
+    #[test]
+    fn moved_trail_obstacles_expire_the_land_even_on_level_ground() {
+        let mut lay = Layout::with_grid(5, 7, 1.0);
+        let cfg = config(1);
+        let old = name(&lay, &cfg);
+        lay.bunker_door.x += 8.0;
+        let changed = name(&lay, &cfg);
+        assert_ne!(changed, old);
+        lay.crawl_trail.push(Vec3::new(-25.0, 0.0, 8.0));
+        assert_ne!(changed, name(&lay, &cfg));
+        assert_ne!(name(&lay, &cfg), name(&lay, &config(2)));
+    }
+
+    #[test]
     fn the_land_changes_and_what_is_built_stays() {
         let old = Layout::new();
         let new = layout(1);
         assert_eq!(old.height.data.len(), new.height.data.len());
+        // The late earthworks must not affect water depth or the fitted rocks.
+        let (a, b) = (&old.cascade, &new.cascade);
+        assert!(!a.field.surf.is_empty() && !a.mesh.indices.is_empty());
+        assert_eq!(a.field.surf, b.field.surf);
+        assert_eq!(a.field.tier, b.field.tier);
+        assert_eq!(a.mesh.indices, b.mesh.indices);
+        assert!(bytemuck::cast_slice::<_, u8>(&a.mesh.vertices) == bytemuck::cast_slice::<_, u8>(&b.mesh.vertices));
         for p in [old.town.plaza, old.harbor.plaza, old.lake_center, old.lookout, old.bunker_door] {
             assert_eq!(old.h(p.x, p.z), new.h(p.x, p.z), "{p}");
         }
@@ -256,9 +332,16 @@ mod tests {
         assert!(new.roads.len() > old.roads.len() + 3);
         let wet = new.trails.iter().flatten().filter(|p| p.y < 0.3).count();
         assert_eq!(wet, 0, "trails stay ashore");
+        assert!(new.ecology.iter().any(|s| s[3] == 255 && s[1] > 0));
+        assert!(new.ecology.iter().any(|s| s[3] == 255 && s[2] > 0));
+        let k = new.ecology.iter().position(|s| s[3] == 255 && s[0] > 0).unwrap();
+        let site = new.height.world(k % new.height.nx, k / new.height.nx);
+        assert_eq!(new.site_density(site, 0, 0.0), f32::from(new.ecology[k][0]) / 255.0);
+        assert_eq!(old.site_density(site, 1, 0.42), 0.42);
         // the file gives back the same land
-        let land = Land { height: new.height.data.clone(), worn: vec![0.5; new.height.data.len()], lines: vec![(3.4, new.trails[0].clone())] };
+        let land = Land { ecology: new.ecology.clone(), height: new.height.data.clone(), worn: vec![0.5; new.height.data.len()], lines: vec![(3.4, new.trails[0].clone())] };
         let back = Land::from_bytes(&land.to_bytes(), land.height.len()).expect("read back");
+        assert_eq!(back.ecology, land.ecology);
         assert_eq!((back.height, back.worn, back.lines), (land.height, land.worn, land.lines));
     }
 }

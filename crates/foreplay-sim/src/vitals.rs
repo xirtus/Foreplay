@@ -109,6 +109,170 @@ impl Default for EffectRules {
     }
 }
 
+/// Hyper `Bleeding` auto-recovery early chance (`0.75`).
+pub const HYPER_BLEEDING_RECOVERY_CHANCE: f32 = 0.75;
+
+/// Hyper `Bleeding` early auto-recovery deadline (`10 s` at `120 Hz`).
+pub const HYPER_BLEEDING_EARLY_TICKS: u32 = 1_200;
+
+/// Hyper `Bleeding` late auto-recovery deadline (`120 s` at `120 Hz`).
+pub const HYPER_BLEEDING_LATE_TICKS: u32 = 14_400;
+
+/// Deterministic SplitMix64 auto-recovery deadline policy registered on [`SurvivalSchema`].
+///
+/// Mirrors `BP_State_Effect::Start Auto Recover Timer` (`conditions.rs:41-46`):
+/// `Bleeding` draws `early_ticks = 1_200` (10 s) with `chance = 0.75`, else `late_ticks = 14_400` (120 s).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AutoRecoveryPolicy {
+    pub effect: EffectId,
+    pub chance: f32,
+    pub early_ticks: u32,
+    pub late_ticks: u32,
+}
+
+impl AutoRecoveryPolicy {
+    /// Returns the canonical Hyper `Bleeding` auto-recovery policy (`0.75`, `1_200`, `14_400`).
+    #[must_use]
+    pub const fn bleeding_default(effect: EffectId) -> Self {
+        Self {
+            effect,
+            chance: HYPER_BLEEDING_RECOVERY_CHANCE,
+            early_ticks: HYPER_BLEEDING_EARLY_TICKS,
+            late_ticks: HYPER_BLEEDING_LATE_TICKS,
+        }
+    }
+
+    /// Deterministic FNV-1a 64-bit signature of this policy.
+    #[must_use]
+    pub const fn policy_sig(&self) -> u64 {
+        const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+        const PRIME: u64 = 0x0000_0100_0000_01b3;
+        let mut h = OFFSET;
+        let words = [
+            self.effect.0,
+            self.chance.to_bits(),
+            self.early_ticks,
+            self.late_ticks,
+        ];
+        let mut i = 0;
+        while i < words.len() {
+            let bytes = words[i].to_le_bytes();
+            let mut j = 0;
+            while j < 4 {
+                h ^= bytes[j] as u64;
+                h = h.wrapping_mul(PRIME);
+                j += 1;
+            }
+            i += 1;
+        }
+        h
+    }
+
+    /// Evaluates the exact SplitMix64 counter draw (`conditions.rs:41-46`) for `activation_count`.
+    #[must_use]
+    pub fn sample_deadline(&self, activation_count: u64) -> u32 {
+        let mut x = activation_count.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        let sample = ((x ^ (x >> 31)) >> 11) as f64 / 9_007_199_254_740_992.0;
+        if sample < f64::from(self.chance) {
+            self.early_ticks
+        } else {
+            self.late_ticks
+        }
+    }
+}
+
+/// Per-entity counter-based SplitMix64 auto-recovery state (`HYPER_SPEC.md` §5).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryRngState {
+    pub activation_count: u64,
+    pub policy_sig: u64,
+    #[serde(default)]
+    pub override_deadline: Option<u32>,
+}
+
+impl RecoveryRngState {
+    /// Records a new effect activation under `policy`, incrementing `activation_count`, updating
+    /// `policy_sig`, clearing any prior `override_deadline`, and returning the sampled deadline ticks.
+    pub fn record_activation(&mut self, policy: &AutoRecoveryPolicy) -> u32 {
+        self.activation_count = self.activation_count.saturating_add(1).max(1);
+        self.policy_sig = policy.policy_sig();
+        self.override_deadline = None;
+        policy.sample_deadline(self.activation_count)
+    }
+
+    /// Resolves the active deadline in ticks for `policy`, honoring a persisted `override_deadline`
+    /// before falling back to the SplitMix64 draw on `activation_count`.
+    #[must_use]
+    pub fn deadline_for(&self, policy: &AutoRecoveryPolicy) -> Option<u64> {
+        if let Some(override_ticks) = self.override_deadline {
+            return Some(u64::from(override_ticks));
+        }
+        if self.activation_count == 0
+            || (self.policy_sig != 0 && self.policy_sig != policy.policy_sig())
+        {
+            return None;
+        }
+        Some(u64::from(policy.sample_deadline(self.activation_count)))
+    }
+}
+
+/// World-prop / actor health component (`AC_Actor_Health_Abstract`, defaults `100.0 / 100.0`).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ActorHealth {
+    pub current: f32,
+    pub max: f32,
+}
+
+impl Default for ActorHealth {
+    fn default() -> Self {
+        Self {
+            current: 100.0,
+            max: 100.0,
+        }
+    }
+}
+
+impl ActorHealth {
+    /// Creates an `ActorHealth` initialized to `max / max` (sanitizing non-finite or negative inputs).
+    #[must_use]
+    pub fn new(max: f32) -> Self {
+        let clamped_max = if max.is_finite() {
+            max.max(0.0)
+        } else {
+            100.0
+        };
+        Self {
+            current: clamped_max,
+            max: clamped_max,
+        }
+    }
+
+    /// Applies `amount` damage, rejecting non-finite values with [`SimError::NonFiniteVitalValue`].
+    /// Returns `Ok(true)` if `current` crossed down to `0.0` on this call.
+    pub fn apply_damage(&mut self, amount: f32) -> Result<bool, SimError> {
+        if !amount.is_finite() {
+            return Err(SimError::NonFiniteVitalValue {
+                value: f64::from(amount),
+            });
+        }
+        let max_hp = if self.max.is_finite() {
+            self.max.max(0.0)
+        } else {
+            0.0
+        };
+        let prev = if self.current.is_finite() {
+            self.current.clamp(0.0, max_hp)
+        } else {
+            0.0
+        };
+        let dmg = amount.max(0.0);
+        self.current = (prev - dmg).clamp(0.0, max_hp);
+        Ok(prev > 0.0 && self.current <= 0.0)
+    }
+}
+
 /// O(1) schema resource holding meter and state-effect definitions indexed by `u32` ID.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SurvivalSchema {
@@ -118,6 +282,8 @@ pub struct SurvivalSchema {
     meter_rules: Vec<Option<MeterRules>>,
     #[serde(default)]
     effect_rules: Vec<Option<EffectRules>>,
+    #[serde(default)]
+    auto_recovery_policies: Vec<Option<AutoRecoveryPolicy>>,
 }
 
 impl SurvivalSchema {
@@ -161,6 +327,23 @@ impl SurvivalSchema {
             self.effect_rules.resize(idx + 1, None);
         }
         self.effect_rules[idx] = Some(rules);
+    }
+
+    /// Registers an [`AutoRecoveryPolicy`] for `policy.effect`.
+    pub fn register_auto_recovery(&mut self, policy: AutoRecoveryPolicy) {
+        let idx = policy.effect.index();
+        if idx >= self.auto_recovery_policies.len() {
+            self.auto_recovery_policies.resize(idx + 1, None);
+        }
+        self.auto_recovery_policies[idx] = Some(policy);
+    }
+
+    /// Looks up the [`AutoRecoveryPolicy`] registered for `id`, if any.
+    #[must_use]
+    pub fn auto_recovery_policy(&self, id: EffectId) -> Option<&AutoRecoveryPolicy> {
+        self.auto_recovery_policies
+            .get(id.index())
+            .and_then(Option::as_ref)
     }
 
     /// Looks up a meter definition in O(1).
@@ -474,13 +657,15 @@ fn collect_meter_threshold_crossings(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn activate_effect_components(
     entity: StableSimId,
     effect_id: EffectId,
     hz: u32,
     schema: &SurvivalSchema,
     effects: &mut ActiveStateEffects,
-    ages: &mut EffectTickAges,
+    mut ages: Option<&mut EffectTickAges>,
+    mut recovery: Option<&mut RecoveryRngState>,
     outcomes: &mut SimEventQueue<SimOutcome>,
 ) -> bool {
     let Some(def) = schema.effect(effect_id) else {
@@ -488,12 +673,29 @@ fn activate_effect_components(
     };
     for &cancel in &def.cancels {
         effects.remove_effect(cancel);
-        ages.remove(cancel);
+        if let Some(a) = ages.as_deref_mut() {
+            a.remove(cancel);
+        }
+        if schema.auto_recovery_policy(cancel).is_some()
+            && let Some(rng_state) = recovery.as_deref_mut()
+        {
+            rng_state.override_deadline = None;
+        }
     }
-    let remaining_ticks = if def.duration_secs <= 0.0 {
-        u32::MAX
+    let auto_deadline = if let (Some(rng_state), Some(policy)) = (
+        recovery.as_deref_mut(),
+        schema.auto_recovery_policy(effect_id),
+    ) {
+        Some(rng_state.record_activation(policy))
     } else {
+        None
+    };
+    let remaining_ticks = if def.duration_secs > 0.0 {
         duration_to_ticks(def.duration_secs, hz)
+    } else if let Some(deadline) = auto_deadline {
+        deadline
+    } else {
+        u32::MAX
     };
     let ticks_until_pulse = def.pulse_interval_secs.map(|s| pulse_to_ticks(s, hz));
     let instance = ActiveStateEffect {
@@ -508,7 +710,9 @@ fn activate_effect_components(
         Ok(idx) => effects.active[idx] = instance,
         Err(idx) => effects.active.insert(idx, instance),
     }
-    ages.set(effect_id, 0);
+    if let Some(a) = ages.as_deref_mut() {
+        a.set(effect_id, 0);
+    }
     outcomes.push(SimOutcome::EffectApplied {
         entity,
         effect: effect_id,
@@ -518,12 +722,21 @@ fn activate_effect_components(
 
 fn remove_effect_components(
     effect_id: EffectId,
+    schema: &SurvivalSchema,
     effects: &mut ActiveStateEffects,
-    ages: &mut EffectTickAges,
+    ages: Option<&mut EffectTickAges>,
+    recovery: Option<&mut RecoveryRngState>,
 ) -> bool {
     let removed_a = effects.remove_effect(effect_id);
-    let removed_b = ages.remove(effect_id);
-    removed_a || removed_b
+    let removed_b = ages.is_some_and(|a| a.remove(effect_id));
+    let removed = removed_a || removed_b;
+    if removed
+        && schema.auto_recovery_policy(effect_id).is_some()
+        && let Some(rng_state) = recovery
+    {
+        rng_state.override_deadline = None;
+    }
+    removed
 }
 
 struct VitalsEffectTarget<'a> {
@@ -531,7 +744,8 @@ struct VitalsEffectTarget<'a> {
     hz: u32,
     schema: &'a SurvivalSchema,
     effects: &'a mut ActiveStateEffects,
-    ages: &'a mut EffectTickAges,
+    ages: Option<&'a mut EffectTickAges>,
+    recovery: Option<&'a mut RecoveryRngState>,
     outcomes: &'a mut SimEventQueue<SimOutcome>,
 }
 
@@ -548,13 +762,390 @@ fn apply_crossings_components(
                 target.hz,
                 target.schema,
                 target.effects,
-                target.ages,
+                target.ages.as_deref_mut(),
+                target.recovery.as_deref_mut(),
                 target.outcomes,
             ) {
                 activated.push(effect_id);
             }
         } else {
-            remove_effect_components(effect_id, target.effects, target.ages);
+            remove_effect_components(
+                effect_id,
+                target.schema,
+                target.effects,
+                target.ages.as_deref_mut(),
+                target.recovery.as_deref_mut(),
+            );
+        }
+    }
+}
+
+fn add_meter_pulse(pulses: &mut Vec<(MeterId, f64)>, meter: MeterId, delta: f64) {
+    if let Some((_, existing)) = pulses.iter_mut().find(|(id, _)| *id == meter) {
+        *existing += delta;
+    } else {
+        pulses.push((meter, delta));
+    }
+}
+
+/// Reusable per-system scratch buffers eliminating per-entity, per-tick heap allocations
+/// inside [`step_survival_vitals`].
+#[derive(Debug, Default)]
+pub struct VitalsScratch {
+    meter_pulses: Vec<(MeterId, f64)>,
+    expired: Vec<EffectId>,
+    crossings: Vec<(EffectId, bool)>,
+    activated: Vec<EffectId>,
+}
+
+impl VitalsScratch {
+    #[inline]
+    fn clear(&mut self) {
+        self.meter_pulses.clear();
+        self.expired.clear();
+        self.crossings.clear();
+        self.activated.clear();
+    }
+}
+
+/// Unified single-source-of-truth vitals stepper shared by both `step_vitals_authoritative_in_world`
+/// and scheduled `step_survival_vitals`.
+#[allow(clippy::too_many_arguments)]
+fn step_entity_vitals_core(
+    stable_id: StableSimId,
+    hz: u32,
+    schema: &SurvivalSchema,
+    meters: &mut SurvivalMeters,
+    effects: Option<&mut ActiveStateEffects>,
+    ages: Option<&mut EffectTickAges>,
+    recovery: Option<&mut RecoveryRngState>,
+    input: &VitalsTickInput<'_>,
+    outcomes: &mut SimEventQueue<SimOutcome>,
+) -> Vec<EffectId> {
+    let mut scratch = VitalsScratch::default();
+    step_entity_vitals_into(
+        stable_id,
+        hz,
+        schema,
+        meters,
+        effects,
+        ages,
+        recovery,
+        input,
+        outcomes,
+        &mut scratch,
+    );
+    scratch.activated
+}
+
+/// Zero-allocation inner stepper writing into caller-owned `scratch` buffers.
+#[allow(clippy::too_many_arguments)]
+fn step_entity_vitals_into(
+    stable_id: StableSimId,
+    hz: u32,
+    schema: &SurvivalSchema,
+    meters: &mut SurvivalMeters,
+    mut effects: Option<&mut ActiveStateEffects>,
+    mut ages: Option<&mut EffectTickAges>,
+    mut recovery: Option<&mut RecoveryRngState>,
+    input: &VitalsTickInput<'_>,
+    outcomes: &mut SimEventQueue<SimOutcome>,
+    scratch: &mut VitalsScratch,
+) {
+    scratch.clear();
+    let hz_f64 = f64::from(hz.max(1));
+
+    // 1. Advance active effect clocks, accumulate per-meter pulses (BEFORE expiry), and collect expired effects.
+    let meter_pulses = &mut scratch.meter_pulses;
+    if let Some(pm) = input.pulse_meter
+        && input.external_pulse_delta != 0.0
+    {
+        add_meter_pulse(meter_pulses, pm, input.external_pulse_delta);
+    }
+
+    let expired = &mut scratch.expired;
+    if let Some(ages_comp) = ages.as_deref_mut() {
+        // Ensure any effect present in ActiveStateEffects is tracked in EffectTickAges.
+        if let Some(effs) = effects.as_deref() {
+            for active in &effs.active {
+                if ages_comp.get(active.effect).is_none() {
+                    ages_comp.set(active.effect, 0);
+                }
+            }
+        }
+        for (effect_id, age) in &mut ages_comp.ages {
+            *age = age.saturating_add(1);
+            let cur_age = *age;
+            let target_meter = input
+                .pulse_meter
+                .or_else(|| schema.effect(*effect_id).and_then(|d| d.pulse_meter));
+            if let Some(rules) = schema.effect_rules(*effect_id) {
+                for &(seconds, amount) in &rules.pulses {
+                    let period = ((seconds * hz_f64).round() as u64).max(1);
+                    if cur_age.is_multiple_of(period)
+                        && let Some(pm) = target_meter
+                    {
+                        add_meter_pulse(meter_pulses, pm, amount);
+                    }
+                }
+            } else if let Some(def) = schema.effect(*effect_id)
+                && let Some(seconds) = def.pulse_interval_secs
+            {
+                let period = ((seconds * hz_f64).round() as u64).max(1);
+                if cur_age.is_multiple_of(period)
+                    && let Some(pm) = target_meter
+                {
+                    add_meter_pulse(meter_pulses, pm, def.pulse_delta);
+                }
+            }
+            let duration_expired = schema.effect(*effect_id).is_some_and(|def| {
+                def.duration_secs > 0.0
+                    && cur_age >= u64::from(duration_to_ticks(def.duration_secs, hz))
+            });
+            let deadline_expired = input
+                .effect_deadlines
+                .iter()
+                .any(|&(id, deadline)| id == *effect_id && cur_age >= deadline);
+            let recovery_expired = recovery
+                .as_deref()
+                .zip(schema.auto_recovery_policy(*effect_id))
+                .and_then(|(rng_state, policy)| rng_state.deadline_for(policy))
+                .is_some_and(|deadline| cur_age >= deadline);
+            if duration_expired || deadline_expired || recovery_expired {
+                expired.push(*effect_id);
+            }
+        }
+
+        // Keep ActiveStateEffects counters synchronized with EffectTickAges.
+        if let Some(effs) = effects.as_deref_mut() {
+            for active in &mut effs.active {
+                if active.remaining_ticks != u32::MAX && active.remaining_ticks > 0 {
+                    active.remaining_ticks -= 1;
+                }
+                if let Some(ref mut pulse_rem) = active.ticks_until_pulse {
+                    if *pulse_rem <= 1 {
+                        if let Some(interval) = schema
+                            .effect(active.effect)
+                            .and_then(|d| d.pulse_interval_secs)
+                        {
+                            *pulse_rem = pulse_to_ticks(interval, hz);
+                        }
+                    } else {
+                        *pulse_rem -= 1;
+                    }
+                }
+            }
+        }
+    } else if let Some(effs) = effects.as_deref_mut() {
+        for active in &mut effs.active {
+            let effect_id = active.effect;
+            let target_meter = input
+                .pulse_meter
+                .or_else(|| schema.effect(effect_id).and_then(|d| d.pulse_meter));
+            // If an override_deadline was loaded onto RecoveryRngState for an otherwise infinite effect, adopt it.
+            if active.remaining_ticks == u32::MAX
+                && let Some(deadline) = recovery
+                    .as_deref()
+                    .zip(schema.auto_recovery_policy(effect_id))
+                    .and_then(|(rng_state, policy)| rng_state.deadline_for(policy))
+            {
+                active.remaining_ticks = deadline.min(u64::from(u32::MAX)) as u32;
+            }
+            let total_ticks: Option<u64> = schema
+                .effect(effect_id)
+                .filter(|d| d.duration_secs > 0.0)
+                .map(|d| u64::from(duration_to_ticks(d.duration_secs, hz)))
+                .or_else(|| {
+                    recovery
+                        .as_deref()
+                        .zip(schema.auto_recovery_policy(effect_id))
+                        .and_then(|(rng_state, policy)| rng_state.deadline_for(policy))
+                });
+            if let Some(rules) = schema.effect_rules(effect_id)
+                && !rules.pulses.is_empty()
+                && let Some(total) = total_ticks
+            {
+                let cur_age = total
+                    .saturating_sub(u64::from(active.remaining_ticks))
+                    .saturating_add(1);
+                for &(seconds, amount) in &rules.pulses {
+                    let period = ((seconds * hz_f64).round() as u64).max(1);
+                    if cur_age.is_multiple_of(period)
+                        && let Some(pm) = target_meter
+                    {
+                        add_meter_pulse(meter_pulses, pm, amount);
+                    }
+                }
+                if let Some(ref mut pulse_rem) = active.ticks_until_pulse {
+                    if *pulse_rem <= 1 {
+                        if let Some(interval) = schema
+                            .effect(effect_id)
+                            .and_then(|d| d.pulse_interval_secs)
+                        {
+                            *pulse_rem = pulse_to_ticks(interval, hz);
+                        }
+                    } else {
+                        *pulse_rem -= 1;
+                    }
+                }
+            } else if let Some(ref mut pulse_rem) = active.ticks_until_pulse {
+                if *pulse_rem <= 1 {
+                    if let Some(def) = schema.effect(effect_id)
+                        && let Some(pm) = target_meter
+                    {
+                        add_meter_pulse(meter_pulses, pm, def.pulse_delta);
+                    }
+                    if let Some(interval) = schema
+                        .effect(effect_id)
+                        .and_then(|d| d.pulse_interval_secs)
+                    {
+                        *pulse_rem = pulse_to_ticks(interval, hz);
+                    }
+                } else {
+                    *pulse_rem -= 1;
+                }
+            }
+
+            if active.remaining_ticks != u32::MAX {
+                if active.remaining_ticks <= 1 {
+                    active.remaining_ticks = 0;
+                    expired.push(effect_id);
+                } else {
+                    active.remaining_ticks -= 1;
+                }
+            }
+        }
+    }
+
+    for (_, pulse) in meter_pulses.iter_mut() {
+        if *pulse < 0.0 {
+            *pulse *= input.negative_pulse_scale;
+        }
+    }
+
+    // 2. Step each enabled survival meter with active-effect rate modifiers and accumulated pulses.
+    let disabled_mask = meters.disabled_mask;
+    let crossings = &mut scratch.crossings;
+    for state in &mut meters.meters {
+        let bit = if state.id.0 < 64 {
+            1u64 << state.id.0
+        } else {
+            0
+        };
+        if (disabled_mask & bit) != 0 {
+            continue;
+        }
+        let Some(def) = schema.meter(state.id) else {
+            continue;
+        };
+        let rules = schema.meter_rules(state.id);
+        let rate = if let Some(r) = rules {
+            let mut loss = r.drain;
+            let mut regen = r.regen;
+            if let Some(ages_comp) = ages.as_deref() {
+                for &(eff_id, _) in &ages_comp.ages {
+                    if let Some(eff_rules) = schema.effect_rules(eff_id) {
+                        for &(m_id, d_loss, d_regen) in &eff_rules.rate_modifiers {
+                            if m_id == state.id {
+                                loss += d_loss;
+                                regen += d_regen;
+                            }
+                        }
+                    }
+                }
+            } else if let Some(effs) = effects.as_deref() {
+                for active in &effs.active {
+                    if let Some(eff_rules) = schema.effect_rules(active.effect) {
+                        for &(m_id, d_loss, d_regen) in &eff_rules.rate_modifiers {
+                            if m_id == state.id {
+                                loss += d_loss;
+                                regen += d_regen;
+                            }
+                        }
+                    }
+                }
+            }
+            if r.default_drains || input.forced_drain == Some(state.id) {
+                -loss.max(0.0)
+            } else {
+                regen.max(0.0)
+            }
+        } else {
+            def.rate_per_sec
+        };
+
+        let pulse_delta = meter_pulses
+            .iter()
+            .find(|(m_id, _)| *m_id == state.id)
+            .map_or(0.0, |(_, delta)| *delta);
+        if rate == 0.0 && pulse_delta == 0.0 {
+            continue;
+        }
+        let old = state.value;
+        state.value = (old + rate / hz_f64 + pulse_delta).clamp(def.min, def.max);
+        let updated = state.value;
+        check_threshold_edges(stable_id, state, def, outcomes);
+        collect_meter_threshold_crossings(def, rules, old, updated, crossings);
+    }
+
+    // 3. Remove expired effects and activate their successors.
+    let activated = &mut scratch.activated;
+    if let Some(effs) = effects.as_deref_mut() {
+        for &effect_id in expired.iter() {
+            remove_effect_components(
+                effect_id,
+                schema,
+                effs,
+                ages.as_deref_mut(),
+                recovery.as_deref_mut(),
+            );
+            outcomes.push(SimOutcome::EffectExpired {
+                entity: stable_id,
+                effect: effect_id,
+            });
+            if let Some(rules) = schema.effect_rules(effect_id) {
+                for &next in &rules.successors {
+                    if activate_effect_components(
+                        stable_id,
+                        next,
+                        hz,
+                        schema,
+                        effs,
+                        ages.as_deref_mut(),
+                        recovery.as_deref_mut(),
+                        outcomes,
+                    ) {
+                        activated.push(next);
+                    }
+                }
+            } else if let Some(next) = schema.effect(effect_id).and_then(|d| d.successor)
+                && activate_effect_components(
+                    stable_id,
+                    next,
+                    hz,
+                    schema,
+                    effs,
+                    ages.as_deref_mut(),
+                    recovery.as_deref_mut(),
+                    outcomes,
+                )
+            {
+                activated.push(next);
+            }
+        }
+
+        // 4. Apply meter threshold crossings.
+        if !crossings.is_empty() {
+            let mut target = VitalsEffectTarget {
+                entity: stable_id,
+                hz,
+                schema,
+                effects: effs,
+                ages: ages.as_deref_mut(),
+                recovery: recovery.as_deref_mut(),
+                outcomes,
+            };
+            apply_crossings_components(&mut target, crossings, activated);
         }
     }
 }
@@ -575,24 +1166,28 @@ pub fn activate_effect_in_world(
     let Some(mut effects) = world.get::<ActiveStateEffects>(entity).cloned() else {
         return false;
     };
-    let mut ages = world
-        .get::<EffectTickAges>(entity)
-        .cloned()
-        .unwrap_or_default();
+    let mut ages = world.get::<EffectTickAges>(entity).cloned();
+    let mut recovery = world.get::<RecoveryRngState>(entity).copied();
     let ok = activate_effect_components(
         stable_id,
         effect_id,
         hz,
         &schema,
         &mut effects,
-        &mut ages,
+        ages.as_mut(),
+        recovery.as_mut(),
         &mut outcomes,
     );
     if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
         *comp = effects;
     }
-    if let Some(mut comp) = world.get_mut::<EffectTickAges>(entity) {
-        *comp = ages;
+    if let (Some(mut comp), Some(updated_ages)) = (world.get_mut::<EffectTickAges>(entity), ages) {
+        *comp = updated_ages;
+    }
+    if let (Some(mut comp), Some(updated_rec)) =
+        (world.get_mut::<RecoveryRngState>(entity), recovery)
+    {
+        *comp = updated_rec;
     }
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
@@ -618,13 +1213,17 @@ pub fn remove_effect_in_world(
     let Some(mut effects) = world.get::<ActiveStateEffects>(entity).cloned() else {
         return Vec::new();
     };
-    let mut ages = world
-        .get::<EffectTickAges>(entity)
-        .cloned()
-        .unwrap_or_default();
+    let mut ages = world.get::<EffectTickAges>(entity).cloned();
+    let mut recovery = world.get::<RecoveryRngState>(entity).copied();
 
     let mut activated = Vec::new();
-    let removed = remove_effect_components(effect_id, &mut effects, &mut ages);
+    let removed = remove_effect_components(
+        effect_id,
+        &schema,
+        &mut effects,
+        ages.as_mut(),
+        recovery.as_mut(),
+    );
     if removed && trigger_successors {
         if let Some(rules) = schema.effect_rules(effect_id) {
             for &next in &rules.successors {
@@ -634,7 +1233,8 @@ pub fn remove_effect_in_world(
                     hz,
                     &schema,
                     &mut effects,
-                    &mut ages,
+                    ages.as_mut(),
+                    recovery.as_mut(),
                     &mut outcomes,
                 ) {
                     activated.push(next);
@@ -647,7 +1247,8 @@ pub fn remove_effect_in_world(
                 hz,
                 &schema,
                 &mut effects,
-                &mut ages,
+                ages.as_mut(),
+                recovery.as_mut(),
                 &mut outcomes,
             )
         {
@@ -658,8 +1259,13 @@ pub fn remove_effect_in_world(
     if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
         *comp = effects;
     }
-    if let Some(mut comp) = world.get_mut::<EffectTickAges>(entity) {
-        *comp = ages;
+    if let (Some(mut comp), Some(updated_ages)) = (world.get_mut::<EffectTickAges>(entity), ages) {
+        *comp = updated_ages;
+    }
+    if let (Some(mut comp), Some(updated_rec)) =
+        (world.get_mut::<RecoveryRngState>(entity), recovery)
+    {
+        *comp = updated_rec;
     }
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
@@ -728,24 +1334,30 @@ pub fn apply_meter_delta_in_world(
     if !crossings.is_empty()
         && let Some(mut effects) = world.get::<ActiveStateEffects>(entity).cloned()
     {
-        let mut ages = world
-            .get::<EffectTickAges>(entity)
-            .cloned()
-            .unwrap_or_default();
+        let mut ages = world.get::<EffectTickAges>(entity).cloned();
+        let mut recovery = world.get::<RecoveryRngState>(entity).copied();
         let mut target = VitalsEffectTarget {
             entity: stable_id,
             hz,
             schema: &schema,
             effects: &mut effects,
-            ages: &mut ages,
+            ages: ages.as_mut(),
+            recovery: recovery.as_mut(),
             outcomes: &mut outcomes,
         };
         apply_crossings_components(&mut target, &crossings, &mut activated);
         if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
             *comp = effects;
         }
-        if let Some(mut comp) = world.get_mut::<EffectTickAges>(entity) {
-            *comp = ages;
+        if let (Some(mut comp), Some(updated_ages)) =
+            (world.get_mut::<EffectTickAges>(entity), ages)
+        {
+            *comp = updated_ages;
+        }
+        if let (Some(mut comp), Some(updated_rec)) =
+            (world.get_mut::<RecoveryRngState>(entity), recovery)
+        {
+            *comp = updated_rec;
         }
     }
     world
@@ -793,12 +1405,16 @@ pub fn apply_consumable_in_world(
 
     let mut activated = Vec::new();
     if let Some(mut effects) = world.get::<ActiveStateEffects>(entity).cloned() {
-        let mut ages = world
-            .get::<EffectTickAges>(entity)
-            .cloned()
-            .unwrap_or_default();
+        let mut ages = world.get::<EffectTickAges>(entity).cloned();
+        let mut recovery = world.get::<RecoveryRngState>(entity).copied();
         for &end_id in end_effects {
-            remove_effect_components(end_id, &mut effects, &mut ages);
+            remove_effect_components(
+                end_id,
+                &schema,
+                &mut effects,
+                ages.as_mut(),
+                recovery.as_mut(),
+            );
         }
         for &start_id in start_effects {
             if activate_effect_components(
@@ -807,7 +1423,8 @@ pub fn apply_consumable_in_world(
                 hz,
                 &schema,
                 &mut effects,
-                &mut ages,
+                ages.as_mut(),
+                recovery.as_mut(),
                 &mut outcomes,
             ) {
                 activated.push(start_id);
@@ -818,15 +1435,23 @@ pub fn apply_consumable_in_world(
             hz,
             schema: &schema,
             effects: &mut effects,
-            ages: &mut ages,
+            ages: ages.as_mut(),
+            recovery: recovery.as_mut(),
             outcomes: &mut outcomes,
         };
         apply_crossings_components(&mut target, &crossings, &mut activated);
         if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
             *comp = effects;
         }
-        if let Some(mut comp) = world.get_mut::<EffectTickAges>(entity) {
-            *comp = ages;
+        if let (Some(mut comp), Some(updated_ages)) =
+            (world.get_mut::<EffectTickAges>(entity), ages)
+        {
+            *comp = updated_ages;
+        }
+        if let (Some(mut comp), Some(updated_rec)) =
+            (world.get_mut::<RecoveryRngState>(entity), recovery)
+        {
+            *comp = updated_rec;
         }
     }
 
@@ -838,8 +1463,8 @@ pub fn apply_consumable_in_world(
 
 /// Authoritatively steps `entity`'s 120 Hz survival vitals inside `world` with bit-exact Hyper
 /// floating-point order (pulses, negative-pulse exposure scaling, effect rate modifiers, dynamic
-/// drain/regen selection, expiry successors, and threshold crossings). Advances `SimClock` by 1 tick
-/// and returns all newly activated [`EffectId`]s in exact activation order.
+/// drain/regen selection, expiry successors, SplitMix64 auto-recovery, and threshold crossings).
+/// Advances `SimClock` by 1 tick and returns all newly activated [`EffectId`]s in exact activation order.
 pub fn step_vitals_authoritative_in_world(
     world: &mut World,
     stable_id: StableSimId,
@@ -853,184 +1478,43 @@ pub fn step_vitals_authoritative_in_world(
         clock.advance();
         clock.hz.max(1)
     };
-    let hz_f64 = f64::from(hz);
     let schema = world.resource::<SurvivalSchema>().clone();
     let mut outcomes = SimEventQueue::<SimOutcome>::new();
 
     let Some(mut meters) = world.get::<SurvivalMeters>(entity).cloned() else {
         return Vec::new();
     };
-    let mut effects = world
-        .get::<ActiveStateEffects>(entity)
-        .cloned()
-        .unwrap_or_default();
-    let mut ages = world
-        .get::<EffectTickAges>(entity)
-        .cloned()
-        .unwrap_or_default();
+    let mut effects = world.get::<ActiveStateEffects>(entity).cloned();
+    let mut ages = world.get::<EffectTickAges>(entity).cloned();
+    let mut recovery = world.get::<RecoveryRngState>(entity).copied();
 
-    // 1. Advance active effect ages, sum scheduled pulses, and collect expired effects.
-    let mut pulse = input.external_pulse_delta;
-    let mut expired = Vec::new();
-    for (effect_id, age) in &mut ages.ages {
-        *age = age.saturating_add(1);
-        let cur_age = *age;
-        if let Some(rules) = schema.effect_rules(*effect_id) {
-            for &(seconds, amount) in &rules.pulses {
-                let period = ((seconds * hz_f64).round() as u64).max(1);
-                if cur_age.is_multiple_of(period) {
-                    pulse += amount;
-                }
-            }
-        } else if let Some(def) = schema.effect(*effect_id)
-            && let Some(seconds) = def.pulse_interval_secs
-        {
-            let period = ((seconds * hz_f64).round() as u64).max(1);
-            if cur_age.is_multiple_of(period) {
-                pulse += def.pulse_delta;
-            }
-        }
-        let duration_expired = schema.effect(*effect_id).is_some_and(|def| {
-            def.duration_secs > 0.0 && cur_age >= u64::from(duration_to_ticks(def.duration_secs, hz))
-        });
-        let deadline_expired = input
-            .effect_deadlines
-            .iter()
-            .any(|&(id, deadline)| id == *effect_id && cur_age >= deadline);
-        if duration_expired || deadline_expired {
-            expired.push(*effect_id);
-        }
-    }
-
-    // Keep ActiveStateEffects counters synchronized with EffectTickAges.
-    for active in &mut effects.active {
-        if active.remaining_ticks != u32::MAX && active.remaining_ticks > 0 {
-            active.remaining_ticks -= 1;
-        }
-        if let Some(ref mut pulse_rem) = active.ticks_until_pulse {
-            if *pulse_rem <= 1 {
-                if let Some(interval) = schema
-                    .effect(active.effect)
-                    .and_then(|d| d.pulse_interval_secs)
-                {
-                    *pulse_rem = pulse_to_ticks(interval, hz);
-                }
-            } else {
-                *pulse_rem -= 1;
-            }
-        }
-    }
-
-    if pulse < 0.0 {
-        pulse *= input.negative_pulse_scale;
-    }
-
-    // 2. Step each enabled survival meter with active-effect rate modifiers and pulse.
-    let disabled_mask = meters.disabled_mask;
-    let mut crossings = Vec::new();
-    for state in &mut meters.meters {
-        let bit = if state.id.0 < 64 {
-            1u64 << state.id.0
-        } else {
-            0
-        };
-        if (disabled_mask & bit) != 0 {
-            continue;
-        }
-        let Some(def) = schema.meter(state.id) else {
-            continue;
-        };
-        let rules = schema.meter_rules(state.id);
-        let rate = if let Some(r) = rules {
-            let mut loss = r.drain;
-            let mut regen = r.regen;
-            for &(eff_id, _) in &ages.ages {
-                if let Some(eff_rules) = schema.effect_rules(eff_id) {
-                    for &(m_id, d_loss, d_regen) in &eff_rules.rate_modifiers {
-                        if m_id == state.id {
-                            loss += d_loss;
-                            regen += d_regen;
-                        }
-                    }
-                }
-            }
-            if r.default_drains || input.forced_drain == Some(state.id) {
-                -loss.max(0.0)
-            } else {
-                regen.max(0.0)
-            }
-        } else {
-            def.rate_per_sec
-        };
-
-        let old = state.value;
-        let pulse_delta = if input.pulse_meter == Some(state.id) {
-            pulse
-        } else {
-            0.0
-        };
-        state.value = (old + rate / hz_f64 + pulse_delta).clamp(def.min, def.max);
-        let updated = state.value;
-        check_threshold_edges(stable_id, state, def, &mut outcomes);
-        collect_meter_threshold_crossings(def, rules, old, updated, &mut crossings);
-    }
-
-    // 3. Remove expired effects and activate their successors.
-    let mut activated = Vec::new();
-    for effect_id in expired {
-        remove_effect_components(effect_id, &mut effects, &mut ages);
-        outcomes.push(SimOutcome::EffectExpired {
-            entity: stable_id,
-            effect: effect_id,
-        });
-        if let Some(rules) = schema.effect_rules(effect_id) {
-            for &next in &rules.successors {
-                if activate_effect_components(
-                    stable_id,
-                    next,
-                    hz,
-                    &schema,
-                    &mut effects,
-                    &mut ages,
-                    &mut outcomes,
-                ) {
-                    activated.push(next);
-                }
-            }
-        } else if let Some(next) = schema.effect(effect_id).and_then(|d| d.successor)
-            && activate_effect_components(
-                stable_id,
-                next,
-                hz,
-                &schema,
-                &mut effects,
-                &mut ages,
-                &mut outcomes,
-            )
-        {
-            activated.push(next);
-        }
-    }
-
-    // 4. Apply meter threshold crossings.
-    let mut target = VitalsEffectTarget {
-        entity: stable_id,
+    let activated = step_entity_vitals_core(
+        stable_id,
         hz,
-        schema: &schema,
-        effects: &mut effects,
-        ages: &mut ages,
-        outcomes: &mut outcomes,
-    };
-    apply_crossings_components(&mut target, &crossings, &mut activated);
+        &schema,
+        &mut meters,
+        effects.as_mut(),
+        ages.as_mut(),
+        recovery.as_mut(),
+        input,
+        &mut outcomes,
+    );
 
     if let Some(mut comp) = world.get_mut::<SurvivalMeters>(entity) {
         *comp = meters;
     }
-    if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
-        *comp = effects;
+    if let (Some(mut comp), Some(updated_eff)) =
+        (world.get_mut::<ActiveStateEffects>(entity), effects)
+    {
+        *comp = updated_eff;
     }
-    if let Some(mut comp) = world.get_mut::<EffectTickAges>(entity) {
-        *comp = ages;
+    if let (Some(mut comp), Some(updated_ages)) = (world.get_mut::<EffectTickAges>(entity), ages) {
+        *comp = updated_ages;
+    }
+    if let (Some(mut comp), Some(updated_rec)) =
+        (world.get_mut::<RecoveryRngState>(entity), recovery)
+    {
+        *comp = updated_rec;
     }
     let mut world_outcomes = world.resource_mut::<SimEventQueue<SimOutcome>>();
     world_outcomes.clear();
@@ -1039,6 +1523,7 @@ pub fn step_vitals_authoritative_in_world(
     activated
 }
 
+#[allow(clippy::type_complexity)]
 fn find_vitals_entity(
     stable: StableSimId,
     index: &StableEntityIndex,
@@ -1047,6 +1532,8 @@ fn find_vitals_entity(
         &StableSimId,
         &mut SurvivalMeters,
         Option<&mut ActiveStateEffects>,
+        Option<&mut EffectTickAges>,
+        Option<&mut RecoveryRngState>,
     )>,
 ) -> Option<Entity> {
     if let Some(e) = index.get(stable)
@@ -1056,12 +1543,29 @@ fn find_vitals_entity(
     }
     query
         .iter()
-        .find(|(_, id, _, _)| **id == stable)
-        .map(|(e, _, _, _)| e)
+        .find(|(_, id, ..)| **id == stable)
+        .map(|(e, ..)| e)
 }
 
-/// `SimPhase::Vitals` system: processes [`VitalsCmd`]s and ticks survival meters & state effects at fixed `clock.hz`.
-#[allow(clippy::too_many_arguments)]
+fn find_actor_health_entity(
+    stable: StableSimId,
+    index: &StableEntityIndex,
+    query: &Query<(Entity, &StableSimId, &mut ActorHealth)>,
+) -> Option<Entity> {
+    if let Some(e) = index.get(stable)
+        && query.contains(e)
+    {
+        return Some(e);
+    }
+    query
+        .iter()
+        .find(|(_, id, _)| **id == stable)
+        .map(|(e, _, _)| e)
+}
+
+/// `SimPhase::Vitals` system: processes [`VitalsCmd`]s and ticks survival meters & state effects at fixed `clock.hz`
+/// using the unified [`step_entity_vitals_core`] path.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn step_survival_vitals(
     clock: Res<SimClock>,
     schema: Res<SurvivalSchema>,
@@ -1069,13 +1573,16 @@ pub fn step_survival_vitals(
     mut rng: ResMut<SimRng>,
     mut cmd_queue: ResMut<SimEventQueue<VitalsCmd>>,
     mut outcomes: ResMut<SimEventQueue<SimOutcome>>,
-    mut successors_buf: Local<Vec<EffectId>>,
+    mut scratch: Local<VitalsScratch>,
     mut query: Query<(
         Entity,
         &StableSimId,
         &mut SurvivalMeters,
         Option<&mut ActiveStateEffects>,
+        Option<&mut EffectTickAges>,
+        Option<&mut RecoveryRngState>,
     )>,
+    mut actor_healths: Query<(Entity, &StableSimId, &mut ActorHealth)>,
 ) {
     let hz = clock.hz.max(1);
 
@@ -1093,11 +1600,46 @@ pub fn step_survival_vitals(
                         });
                         continue;
                     };
-                    if let Ok((_, _, mut meters, _)) = query.get_mut(e)
-                        && let Err(error) =
-                            meters.apply_delta(entity, meter, delta, &schema, &mut outcomes)
+                    if let Ok((_, _, mut meters, effects_opt, ages_opt, recovery_opt)) =
+                        query.get_mut(e)
                     {
-                        outcomes.push(SimOutcome::CommandRejected { error });
+                        let old = meters.get(meter);
+                        match meters.apply_delta(entity, meter, delta, &schema, &mut outcomes) {
+                            Ok(new_val) => {
+                                if let (Some(old_val), Some(def), Some(mut effects)) =
+                                    (old, schema.meter(meter), effects_opt)
+                                {
+                                    let mut crossings = Vec::new();
+                                    collect_meter_threshold_crossings(
+                                        def,
+                                        schema.meter_rules(meter),
+                                        old_val,
+                                        new_val,
+                                        &mut crossings,
+                                    );
+                                    if !crossings.is_empty() {
+                                        let mut ages_ref = ages_opt;
+                                        let mut rec_ref = recovery_opt;
+                                        let mut target = VitalsEffectTarget {
+                                            entity,
+                                            hz,
+                                            schema: &schema,
+                                            effects: &mut effects,
+                                            ages: ages_ref.as_deref_mut(),
+                                            recovery: rec_ref.as_deref_mut(),
+                                            outcomes: &mut outcomes,
+                                        };
+                                        let mut activated = Vec::new();
+                                        apply_crossings_components(
+                                            &mut target,
+                                            &crossings,
+                                            &mut activated,
+                                        );
+                                    }
+                                }
+                            }
+                            Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
+                        }
                     }
                 }
                 VitalsCmd::SetMeterEnabled {
@@ -1111,7 +1653,7 @@ pub fn step_survival_vitals(
                         });
                         continue;
                     };
-                    if let Ok((_, _, mut meters, _)) = query.get_mut(e) {
+                    if let Ok((_, _, mut meters, _, _, _)) = query.get_mut(e) {
                         meters.set_enabled(meter, enabled);
                     }
                 }
@@ -1122,11 +1664,22 @@ pub fn step_survival_vitals(
                         });
                         continue;
                     };
-                    if let Ok((_, _, _, Some(mut effects))) = query.get_mut(e)
-                        && let Err(error) =
-                            effects.apply_effect(entity, effect, hz, &schema, &mut outcomes)
+                    if let Ok((_, _, _, Some(mut effects), mut ages_opt, mut recovery_opt)) =
+                        query.get_mut(e)
+                        && !activate_effect_components(
+                            entity,
+                            effect,
+                            hz,
+                            &schema,
+                            &mut effects,
+                            ages_opt.as_deref_mut(),
+                            recovery_opt.as_deref_mut(),
+                            &mut outcomes,
+                        )
                     {
-                        outcomes.push(SimOutcome::CommandRejected { error });
+                        outcomes.push(SimOutcome::CommandRejected {
+                            error: SimError::UnknownEffect(effect),
+                        });
                     }
                 }
                 VitalsCmd::RemoveEffect { entity, effect } => {
@@ -1136,8 +1689,16 @@ pub fn step_survival_vitals(
                         });
                         continue;
                     };
-                    if let Ok((_, _, _, Some(mut effects))) = query.get_mut(e) {
-                        effects.remove_effect(effect);
+                    if let Ok((_, _, _, Some(mut effects), mut ages_opt, mut recovery_opt)) =
+                        query.get_mut(e)
+                    {
+                        remove_effect_components(
+                            effect,
+                            &schema,
+                            &mut effects,
+                            ages_opt.as_deref_mut(),
+                            recovery_opt.as_deref_mut(),
+                        );
                     }
                 }
                 VitalsCmd::DrinkWater {
@@ -1153,7 +1714,9 @@ pub fn step_survival_vitals(
                         });
                         continue;
                     };
-                    if let Ok((_, _, mut meters, effects_opt)) = query.get_mut(e) {
+                    if let Ok((_, _, mut meters, effects_opt, mut ages_opt, mut recovery_opt)) =
+                        query.get_mut(e)
+                    {
                         if let Err(error) = meters.apply_delta(
                             entity,
                             meter,
@@ -1167,13 +1730,34 @@ pub fn step_survival_vitals(
                         if rng.chance(dirty_chance)
                             && let Some(mut effects) = effects_opt
                         {
-                            let _ = effects.apply_effect(
+                            activate_effect_components(
                                 entity,
                                 dirty_effect,
                                 hz,
                                 &schema,
+                                &mut effects,
+                                ages_opt.as_deref_mut(),
+                                recovery_opt.as_deref_mut(),
                                 &mut outcomes,
                             );
+                        }
+                    }
+                }
+                VitalsCmd::DamageActorHealth { entity, amount } => {
+                    let Some(e) = find_actor_health_entity(entity, &index, &actor_healths) else {
+                        outcomes.push(SimOutcome::CommandRejected {
+                            error: SimError::UnknownEntity(entity),
+                        });
+                        continue;
+                    };
+                    if let Ok((_, _, mut hp)) = actor_healths.get_mut(e) {
+                        match hp.apply_damage(amount) {
+                            Ok(crossed_zero) => {
+                                if crossed_zero {
+                                    outcomes.push(SimOutcome::HealthZero { entity });
+                                }
+                            }
+                            Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
                         }
                     }
                 }
@@ -1181,78 +1765,27 @@ pub fn step_survival_vitals(
         }
     }
 
-    let inv_hz = 1.0 / f64::from(hz);
+    let default_input = VitalsTickInput {
+        forced_drain: None,
+        pulse_meter: None,
+        external_pulse_delta: 0.0,
+        negative_pulse_scale: 1.0,
+        effect_deadlines: &[],
+    };
 
-    for (_, &stable_id, mut meters, effects_opt) in &mut query {
-        // 1. Step active state effects (pulses, expiries, successors).
-        if let Some(mut effects) = effects_opt
-            && !effects.active.is_empty()
-        {
-            successors_buf.clear();
-            let mut i = 0;
-            while i < effects.active.len() {
-                let effect_id = effects.active[i].effect;
-                if let Some(def) = schema.effect(effect_id) {
-                    if let Some(ref mut pulse_rem) = effects.active[i].ticks_until_pulse {
-                        if *pulse_rem <= 1 {
-                            if let Some(pulse_meter) = def.pulse_meter
-                                && !meters.is_disabled(pulse_meter)
-                            {
-                                let _ = meters.apply_delta(
-                                    stable_id,
-                                    pulse_meter,
-                                    def.pulse_delta,
-                                    &schema,
-                                    &mut outcomes,
-                                );
-                            }
-                            if let Some(interval) = def.pulse_interval_secs {
-                                *pulse_rem = pulse_to_ticks(interval, hz);
-                            }
-                        } else {
-                            *pulse_rem -= 1;
-                        }
-                    }
-
-                    if effects.active[i].remaining_ticks <= 1 {
-                        effects.active.remove(i);
-                        outcomes.push(SimOutcome::EffectExpired {
-                            entity: stable_id,
-                            effect: effect_id,
-                        });
-                        if let Some(succ) = def.successor {
-                            successors_buf.push(succ);
-                        }
-                        continue;
-                    }
-                    effects.active[i].remaining_ticks -= 1;
-                }
-                i += 1;
-            }
-
-            for &succ in successors_buf.iter() {
-                let _ = effects.apply_effect(stable_id, succ, hz, &schema, &mut outcomes);
-            }
-        }
-
-        // 2. Step each enabled survival meter by `rate_per_sec / hz`.
-        let disabled_mask = meters.disabled_mask;
-        for state in &mut meters.meters {
-            let bit = if state.id.0 < 64 {
-                1u64 << state.id.0
-            } else {
-                0
-            };
-            if (disabled_mask & bit) != 0 {
-                continue;
-            }
-            if let Some(def) = schema.meter(state.id)
-                && def.rate_per_sec != 0.0
-            {
-                state.value = (state.value + def.rate_per_sec * inv_hz).clamp(def.min, def.max);
-                check_threshold_edges(stable_id, state, def, &mut outcomes);
-            }
-        }
+    for (_, &stable_id, mut meters, mut effects_opt, mut ages_opt, mut recovery_opt) in &mut query {
+        step_entity_vitals_into(
+            stable_id,
+            hz,
+            &schema,
+            &mut meters,
+            effects_opt.as_deref_mut(),
+            ages_opt.as_deref_mut(),
+            recovery_opt.as_deref_mut(),
+            &default_input,
+            &mut outcomes,
+            &mut scratch,
+        );
     }
 }
 
@@ -1369,8 +1902,14 @@ pub fn step_causal_vitals_exposure_system(
     let env_val = causal_env
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
-    let default_pal = ResponsePaletteResource::default();
-    let pal = palette.as_deref().unwrap_or(&default_pal);
+    let default_pal;
+    let pal = match palette.as_deref() {
+        Some(p) => p,
+        None => {
+            default_pal = ResponsePaletteResource::default();
+            &default_pal
+        }
+    };
 
     for (&stable_id, mut meters, mut effects_opt, xform_opt, region_opt, mut exposure_opt) in
         &mut query

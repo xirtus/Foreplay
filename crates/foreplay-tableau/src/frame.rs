@@ -232,7 +232,7 @@ pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
     let r = 0.050;
     let pen = (r * 1.35 / num.long).min(r / 8.0);
     let mut plate = disc(at.extend(0.03), Vec3::Z, r);
-    plate = if number % 16 == 0 {
+    plate = if number.is_multiple_of(16) {
         plate
     } else {
         with(

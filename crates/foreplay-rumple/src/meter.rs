@@ -2,7 +2,21 @@
 //! Finds what is still ruler-straight.
 
 use bevy_math::DVec3;
-use std::collections::HashMap;
+
+type PlaneKey = ([i32; 4], [i32; 3], u32);
+
+#[inline]
+fn hash_plane_key(k: PlaneKey) -> usize {
+    let a = (k.0[0] as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (k.0[1] as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        ^ (k.0[2] as u64).wrapping_mul(0x94d0_49bb_1331_11eb)
+        ^ (k.0[3] as u64).wrapping_mul(0xd6e8_feb8_6659_fd93);
+    let b = (k.1[0] as u64).wrapping_mul(0xa076_1d64_78bd_642f)
+        ^ (k.1[1] as u64).wrapping_mul(0xe703_7ed1_a0b4_28db)
+        ^ (k.1[2] as u64).wrapping_mul(0x8ebc_6af0_9c88_c6e3)
+        ^ u64::from(k.2).wrapping_mul(0x5899_65cc_7537_4cc3);
+    crate::mix(a ^ b) as usize
+}
 
 /// Tiles of surface are compared within squares of this size, in metres.
 const TILE: f64 = 12.0;
@@ -12,7 +26,8 @@ pub const SHEET: f64 = 10.0;
 /// Adds up surface that lies in exactly the same plane.
 #[derive(Clone, Debug, Default)]
 pub struct Meter {
-    planes: HashMap<([i32; 4], [i32; 3], u32), Spot>,
+    entries: Vec<(PlaneKey, Spot)>,
+    table: Vec<u32>,
     area: f64,
 }
 
@@ -63,8 +78,36 @@ impl Meter {
         let mid = (t[0] + t[1] + t[2]) / 3.0;
         // within about a twentieth of a degree and 2 mm; odd offsets keep round numbers off the borders
         let q = |x: f64| (x / 0.0016 + 0.371).floor() as i32;
-        let key = ([q(n.x), q(n.y), q(n.z), (n.dot(t[0]) / 0.002 + 0.371).floor() as i32], (mid / TILE).floor().as_ivec3().to_array(), stuff);
-        let s = self.planes.entry(key).or_insert(Spot { area: 0.0, lo: DVec3::MAX, hi: DVec3::MIN, normal: n });
+        let key: PlaneKey = ([q(n.x), q(n.y), q(n.z), (n.dot(t[0]) / 0.002 + 0.371).floor() as i32], (mid / TILE).floor().as_ivec3().to_array(), stuff);
+        if self.table.is_empty() || self.entries.len() * 2 >= self.table.len() {
+            let new_cap = (self.table.len() * 2).max(64);
+            let new_mask = new_cap - 1;
+            let mut grown = vec![u32::MAX; new_cap];
+            for (i, &(k, _)) in self.entries.iter().enumerate() {
+                let mut gs = hash_plane_key(k) & new_mask;
+                while grown[gs] != u32::MAX {
+                    gs = (gs + 1) & new_mask;
+                }
+                grown[gs] = i as u32;
+            }
+            self.table = grown;
+        }
+        let mask = self.table.len() - 1;
+        let mut slot = hash_plane_key(key) & mask;
+        let idx = loop {
+            let entry = self.table[slot];
+            if entry == u32::MAX {
+                let i = self.entries.len() as u32;
+                self.table[slot] = i;
+                self.entries.push((key, Spot { area: 0.0, lo: DVec3::MAX, hi: DVec3::MIN, normal: n }));
+                break i as usize;
+            }
+            if self.entries[entry as usize].0 == key {
+                break entry as usize;
+            }
+            slot = (slot + 1) & mask;
+        };
+        let s = &mut self.entries[idx].1;
         s.area += area;
         for p in t {
             (s.lo, s.hi) = (s.lo.min(p), s.hi.max(p));
@@ -73,7 +116,7 @@ impl Meter {
 
     pub fn read(&self) -> Reading {
         let mut sheets: Vec<Sheet> = self
-            .planes
+            .entries
             .iter()
             .filter(|(_, s)| s.area >= SHEET)
             .map(|(k, s)| Sheet { area: s.area, lo: s.lo, hi: s.hi, normal: s.normal, stuff: k.2 })
@@ -128,5 +171,24 @@ mod tests {
         assert!(was[1].starts_with("wall of Brick: 54 m2 in one plane, 9.0 x 6.0 m"), "{was:?}");
         m.bend(&Rumple::new(1, 12.0, 1.0), 0.5, 10_000);
         assert!(read(&m).faults(|_| String::new()).is_empty(), "{:?}", read(&m));
+    }
+
+    #[test]
+    fn flat_meter_grows_across_many_distinct_planes_and_accumulates_area() {
+        let mut meter = Meter::default();
+        // 120 distinct parallel planes force multiple table resizes past initial capacity 64.
+        for i in 0..120u32 {
+            let y = f64::from(i) * 0.5;
+            let a = DVec3::new(0.0, y, 0.0);
+            let b = DVec3::new(4.0, y, 0.0);
+            let c = DVec3::new(4.0, y, 4.0);
+            let d = DVec3::new(0.0, y, 4.0);
+            meter.add([a, c, b], i);
+            meter.add([a, d, c], i);
+        }
+        let r = meter.read();
+        assert_eq!(r.sheets.len(), 120);
+        assert!((r.area - 120.0 * 16.0).abs() < 1e-9);
+        assert!((r.flat - 1.0).abs() < 1e-9);
     }
 }

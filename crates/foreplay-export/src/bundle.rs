@@ -10,6 +10,7 @@
 use crate::archive::{FpckArchive, FpckError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// Target deployment platform for exported games.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -50,6 +51,23 @@ impl ExportTarget {
     }
 }
 
+/// Source of the native player runner executable embedded into native release bundles.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum RunnerSource {
+    /// No runner binary supplied. Native targets fail with [`ExportError::MissingRunnerBinary`];
+    /// web targets (`WebGpuBrowserUrl`, `ThreeJsWebProject`) do not require a native runner.
+    #[default]
+    None,
+    /// Load a compiled native runner executable from disk and validate its binary header.
+    BinaryPath(PathBuf),
+    /// Use caller-supplied native runner executable bytes and validate their binary header.
+    InlineBytes(Vec<u8>),
+    /// Embed `std::env::current_exe()` after validating its binary header matches the target.
+    CurrentExe,
+    /// Explicit opt-in synthetic test stub for unit tests and headless verification gates.
+    AllowTestStub,
+}
+
 /// Project export configuration.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct ExportConfig {
@@ -59,6 +77,8 @@ pub struct ExportConfig {
     pub main_scene: String,
     pub files: BTreeMap<String, Vec<u8>>,
     pub icon_png: Option<Vec<u8>>,
+    #[serde(default)]
+    pub runner_source: RunnerSource,
 }
 
 impl ExportConfig {
@@ -74,11 +94,27 @@ impl ExportConfig {
             main_scene: main_scene.into(),
             files: BTreeMap::new(),
             icon_png: None,
+            runner_source: RunnerSource::None,
         }
     }
 
     pub fn with_file(mut self, path: impl Into<String>, data: impl Into<Vec<u8>>) -> Self {
         self.files.insert(path.into(), data.into());
+        self
+    }
+
+    pub fn with_runner_binary(mut self, path: impl Into<PathBuf>) -> Self {
+        self.runner_source = RunnerSource::BinaryPath(path.into());
+        self
+    }
+
+    pub fn with_runner_bytes(mut self, bytes: impl Into<Vec<u8>>) -> Self {
+        self.runner_source = RunnerSource::InlineBytes(bytes.into());
+        self
+    }
+
+    pub fn with_runner_source(mut self, source: RunnerSource) -> Self {
+        self.runner_source = source;
         self
     }
 }
@@ -101,6 +137,10 @@ pub enum ExportError {
     InvalidConfig(String),
     #[error("embedded pack error: {0}")]
     EmbeddedPack(String),
+    #[error("missing native runner binary for {target:?}: {hint}")]
+    MissingRunnerBinary { target: ExportTarget, hint: String },
+    #[error("invalid native runner binary for {target:?}: {reason}")]
+    InvalidRunnerBinary { target: ExportTarget, reason: String },
 }
 
 impl From<foreplay_player::EmbeddedPackError> for ExportError {
@@ -161,9 +201,9 @@ impl ProjectExporter {
                 bundle_files.insert("game.x86_64".into(), launcher_script.clone().into_bytes());
                 bundle_files.insert("launch.sh".into(), launcher_script.into_bytes());
 
-                let runner_stub = b"\x7fELF_FOREPLAY_RUNNER_STUB";
+                let runner_base = resolve_runner_binary(config, target)?;
                 let runner_binary =
-                    foreplay_player::embed_pack_trailer(runner_stub, &archive_bytes);
+                    foreplay_player::embed_pack_trailer(&runner_base, &archive_bytes);
                 bundle_files.insert("foreplay_runner".into(), runner_binary);
             }
 
@@ -179,8 +219,8 @@ impl ProjectExporter {
                 );
                 bundle_files.insert("game.bat".into(), batch_launcher.into_bytes());
                 // Self-contained portable PE executable stamped with FPCKEXEC trailer
-                let exe_stub = b"MZ_FOREPLAY_STUB_EXE";
-                let exe_binary = foreplay_player::embed_pack_trailer(exe_stub, &archive_bytes);
+                let exe_base = resolve_runner_binary(config, target)?;
+                let exe_binary = foreplay_player::embed_pack_trailer(&exe_base, &archive_bytes);
                 bundle_files.insert("game.exe".into(), exe_binary);
             }
 
@@ -233,8 +273,8 @@ impl ProjectExporter {
                     launcher_sh.as_bytes().to_vec(),
                 );
 
-                let mac_stub = b"\xfe\xed\xfa\xcf_MACH_O_STUB";
-                let mac_binary = foreplay_player::embed_pack_trailer(mac_stub, &archive_bytes);
+                let mac_base = resolve_runner_binary(config, target)?;
+                let mac_binary = foreplay_player::embed_pack_trailer(&mac_base, &archive_bytes);
                 bundle_files.insert(
                     format!("{app_name}/Contents/MacOS/foreplay_mac"),
                     mac_binary,
@@ -277,8 +317,9 @@ impl ProjectExporter {
                 bundle_files.insert("sexpkg.toml".into(), manifest.into_bytes());
                 bundle_files.insert("game.fpck".into(), archive_bytes.clone());
 
-                let sexos_stub = b"SEXOS_ELF_STUB";
-                let sexos_binary = foreplay_player::embed_pack_trailer(sexos_stub, &archive_bytes);
+                let sexos_base = resolve_runner_binary(config, target)?;
+                let sexos_binary =
+                    foreplay_player::embed_pack_trailer(&sexos_base, &archive_bytes);
                 bundle_files.insert("game.bin".into(), sexos_binary.clone());
                 bundle_files.insert(format!("{pkg_name}.bin"), sexos_binary);
             }
@@ -390,6 +431,136 @@ impl ProjectExporter {
     }
 }
 
+/// Validates that a native runner executable has a valid minimum size and platform binary magic.
+pub fn validate_runner_binary(target: ExportTarget, bytes: &[u8]) -> Result<(), ExportError> {
+    const MIN_RUNNER_BINARY_BYTES: usize = 64;
+    if bytes.len() < MIN_RUNNER_BINARY_BYTES {
+        return Err(ExportError::InvalidRunnerBinary {
+            target,
+            reason: format!(
+                "runner binary too small ({} bytes; minimum {MIN_RUNNER_BINARY_BYTES} bytes)",
+                bytes.len()
+            ),
+        });
+    }
+
+    match target {
+        ExportTarget::LinuxSteamDeckX64 | ExportTarget::SexOsPackage => {
+            if &bytes[..4] != b"\x7fELF" || bytes[4] != 2 {
+                return Err(ExportError::InvalidRunnerBinary {
+                    target,
+                    reason: "expected ELF64 binary header (magic '\\x7fELF' and EI_CLASS=2)".into(),
+                });
+            }
+            Ok(())
+        }
+        ExportTarget::WindowsX64 => {
+            if &bytes[..2] != b"MZ" {
+                return Err(ExportError::InvalidRunnerBinary {
+                    target,
+                    reason: "expected Windows DOS/PE header starting with 'MZ'".into(),
+                });
+            }
+            let pe_offset =
+                u32::from_le_bytes([bytes[0x3c], bytes[0x3d], bytes[0x3e], bytes[0x3f]]) as usize;
+            if pe_offset < 0x40 {
+                return Err(ExportError::InvalidRunnerBinary {
+                    target,
+                    reason: format!(
+                        "invalid Windows PE e_lfanew offset {pe_offset:#x}: must be >= 0x40"
+                    ),
+                });
+            }
+            let pe_end = pe_offset
+                .checked_add(4)
+                .filter(|&end| end <= bytes.len())
+                .ok_or_else(|| ExportError::InvalidRunnerBinary {
+                    target,
+                    reason: format!(
+                        "Windows PE e_lfanew offset {pe_offset:#x} points outside runner buffer ({} bytes)",
+                        bytes.len()
+                    ),
+                })?;
+            if &bytes[pe_offset..pe_end] != b"PE\0\0" {
+                return Err(ExportError::InvalidRunnerBinary {
+                    target,
+                    reason: format!(
+                        "invalid Windows PE signature at e_lfanew offset {pe_offset:#x}: expected 'PE\\0\\0'"
+                    ),
+                });
+            }
+            Ok(())
+        }
+        ExportTarget::MacOsAppBundle => match &bytes[..4] {
+            b"\xcf\xfa\xed\xfe"
+            | b"\xfe\xed\xfa\xcf"
+            | b"\xca\xfe\xba\xbe"
+            | b"\xbe\xba\xfe\xca"
+            | b"\xca\xfe\xba\xbf"
+            | b"\xbf\xba\xfe\xca" => Ok(()),
+            _ => Err(ExportError::InvalidRunnerBinary {
+                target,
+                reason: "expected 64-bit Mach-O or Fat Universal binary header".into(),
+            }),
+        },
+        ExportTarget::WebGpuBrowserUrl | ExportTarget::ThreeJsWebProject => Ok(()),
+    }
+}
+
+fn resolve_runner_binary(
+    config: &ExportConfig,
+    target: ExportTarget,
+) -> Result<Vec<u8>, ExportError> {
+    match &config.runner_source {
+        RunnerSource::None => Err(ExportError::MissingRunnerBinary {
+            target,
+            hint: format!(
+                "supply a compiled native runner for {} via ExportConfig::with_runner_binary, with_runner_bytes, or RunnerSource::CurrentExe (or RunnerSource::AllowTestStub in tests)",
+                target.display_name()
+            ),
+        }),
+        RunnerSource::BinaryPath(path) => {
+            let bytes = std::fs::read(path).map_err(|e| ExportError::InvalidRunnerBinary {
+                target,
+                reason: format!("failed to read runner binary at '{}': {e}", path.display()),
+            })?;
+            validate_runner_binary(target, &bytes)?;
+            Ok(bytes)
+        }
+        RunnerSource::InlineBytes(bytes) => {
+            validate_runner_binary(target, bytes)?;
+            Ok(bytes.clone())
+        }
+        RunnerSource::CurrentExe => {
+            let exe_path =
+                std::env::current_exe().map_err(|e| ExportError::InvalidRunnerBinary {
+                    target,
+                    reason: format!("failed to resolve current executable path: {e}"),
+                })?;
+            let bytes = std::fs::read(&exe_path).map_err(|e| ExportError::InvalidRunnerBinary {
+                target,
+                reason: format!(
+                    "failed to read current executable at '{}': {e}",
+                    exe_path.display()
+                ),
+            })?;
+            validate_runner_binary(target, &bytes)?;
+            Ok(bytes)
+        }
+        RunnerSource::AllowTestStub => Ok(test_stub_runner_bytes(target)),
+    }
+}
+
+fn test_stub_runner_bytes(target: ExportTarget) -> Vec<u8> {
+    match target {
+        ExportTarget::LinuxSteamDeckX64 => b"\x7fELF\x02_FOREPLAY_RUNNER_STUB".to_vec(),
+        ExportTarget::WindowsX64 => b"MZ_FOREPLAY_STUB_EXE".to_vec(),
+        ExportTarget::MacOsAppBundle => b"\xfe\xed\xfa\xcf_MACH_O_STUB".to_vec(),
+        ExportTarget::SexOsPackage => b"\x7fELF\x02_SEXOS_ELF_STUB".to_vec(),
+        ExportTarget::WebGpuBrowserUrl | ExportTarget::ThreeJsWebProject => Vec::new(),
+    }
+}
+
 /// Reads a binary from disk and verifies its embedded `.fpck` package and table of contents.
 pub fn verify_self_contained_export_binary(
     exe_path: &std::path::Path,
@@ -431,7 +602,7 @@ fn sanitize_filename(name: &str) -> String {
 mod tests {
     use super::*;
 
-    fn test_config() -> ExportConfig {
+    fn test_config_without_runner() -> ExportConfig {
         let mut cfg = ExportConfig::new(
             "Cyber Skater",
             "com.foreplay.cyberskater",
@@ -446,6 +617,32 @@ mod tests {
         );
         cfg.icon_png = Some(vec![137, 80, 78, 71, 13, 10, 26, 10]);
         cfg
+    }
+
+    fn test_config() -> ExportConfig {
+        test_config_without_runner().with_runner_source(RunnerSource::AllowTestStub)
+    }
+
+    fn synthetic_elf64_runner(len: usize) -> Vec<u8> {
+        let mut bytes = vec![0u8; len.max(64)];
+        bytes[..4].copy_from_slice(b"\x7fELF");
+        bytes[4] = 2; // EI_CLASS = ELFCLASS64
+        bytes
+    }
+
+    fn synthetic_pe_runner(len: usize) -> Vec<u8> {
+        let mut bytes = vec![0u8; len.max(128)];
+        bytes[..2].copy_from_slice(b"MZ");
+        let pe_offset: u32 = 0x40;
+        bytes[0x3c..0x40].copy_from_slice(&pe_offset.to_le_bytes());
+        bytes[0x40..0x44].copy_from_slice(b"PE\0\0");
+        bytes
+    }
+
+    fn synthetic_macho_runner(magic: &[u8; 4], len: usize) -> Vec<u8> {
+        let mut bytes = vec![0u8; len.max(64)];
+        bytes[..4].copy_from_slice(magic);
+        bytes
     }
 
     #[test]
@@ -584,8 +781,9 @@ mod tests {
         let cfg = test_config();
         let out = ProjectExporter::export_project(&cfg, ExportTarget::WindowsX64).unwrap();
         let mut exe_bytes = out.bundle_files["game.exe"].clone();
-        // Tamper with byte inside the package section (offset 25 is after b"MZ_FOREPLAY_STUB_EXE")
-        exe_bytes[25] ^= 0xAA;
+        // Tamper with the last byte inside the embedded package section (just before trailer)
+        let tamper_offset = exe_bytes.len() - foreplay_player::EMBEDDED_TRAILER_SIZE - 1;
+        exe_bytes[tamper_offset] ^= 0xAA;
         let err = verify_self_contained_export_bytes(&exe_bytes).expect_err("tampering detected");
         assert!(matches!(err, ExportError::EmbeddedPack(_)));
     }
@@ -632,5 +830,272 @@ mod tests {
     #[test]
     fn webgpu_wasm_target_alias_identity() {
         assert_eq!(ExportTarget::WebGpuWasm, ExportTarget::WebGpuBrowserUrl);
+    }
+
+    #[test]
+    fn default_none_runner_rejects_native_targets_and_allows_web_targets() {
+        let cfg = test_config_without_runner();
+        assert_eq!(cfg.runner_source, RunnerSource::None);
+
+        for target in [
+            ExportTarget::LinuxSteamDeckX64,
+            ExportTarget::WindowsX64,
+            ExportTarget::MacOsAppBundle,
+            ExportTarget::SexOsPackage,
+        ] {
+            let err = ProjectExporter::export_project(&cfg, target)
+                .expect_err("native target must fail without runner binary");
+            assert!(
+                matches!(err, ExportError::MissingRunnerBinary { target: t, ref hint } if t == target && !hint.is_empty()),
+                "unexpected error for {target:?}: {err:?}"
+            );
+        }
+
+        for web_target in [
+            ExportTarget::WebGpuBrowserUrl,
+            ExportTarget::ThreeJsWebProject,
+        ] {
+            let out = ProjectExporter::export_project(&cfg, web_target)
+                .expect("web target should succeed with RunnerSource::None");
+            assert_eq!(out.target, web_target);
+        }
+    }
+
+    #[test]
+    fn invalid_config_checked_before_missing_runner_binary() {
+        let empty_title = ExportConfig::new("", "com.foreplay.test", "res://main.fscn");
+        assert!(matches!(
+            ProjectExporter::export_project(&empty_title, ExportTarget::LinuxSteamDeckX64),
+            Err(ExportError::InvalidConfig(_))
+        ));
+
+        let empty_scene = ExportConfig::new("ValidTitle", "com.foreplay.test", "   ");
+        assert!(matches!(
+            ProjectExporter::export_project(&empty_scene, ExportTarget::WindowsX64),
+            Err(ExportError::InvalidConfig(_))
+        ));
+    }
+
+    #[test]
+    fn invalid_runner_binary_rejects_short_and_wrong_magic() {
+        // Too short (< 64 bytes) even with valid prefix
+        let short_elf = b"\x7fELF\x02short".to_vec();
+        for target in [
+            ExportTarget::LinuxSteamDeckX64,
+            ExportTarget::WindowsX64,
+            ExportTarget::MacOsAppBundle,
+            ExportTarget::SexOsPackage,
+        ] {
+            let cfg = test_config_without_runner().with_runner_bytes(short_elf.clone());
+            let err = ProjectExporter::export_project(&cfg, target)
+                .expect_err("short runner must be rejected");
+            assert!(matches!(
+                err,
+                ExportError::InvalidRunnerBinary { target: t, .. } if t == target
+            ));
+        }
+
+        // ELF32 (EI_CLASS = 1) rejected on Linux and SexOS
+        let mut elf32 = vec![0u8; 64];
+        elf32[..4].copy_from_slice(b"\x7fELF");
+        elf32[4] = 1;
+        for target in [ExportTarget::LinuxSteamDeckX64, ExportTarget::SexOsPackage] {
+            let cfg = test_config_without_runner().with_runner_bytes(elf32.clone());
+            assert!(matches!(
+                ProjectExporter::export_project(&cfg, target),
+                Err(ExportError::InvalidRunnerBinary { target: t, .. }) if t == target
+            ));
+        }
+
+        // ELF64 rejected on Windows and macOS
+        let elf64 = synthetic_elf64_runner(64);
+        for target in [ExportTarget::WindowsX64, ExportTarget::MacOsAppBundle] {
+            let cfg = test_config_without_runner().with_runner_bytes(elf64.clone());
+            assert!(matches!(
+                ProjectExporter::export_project(&cfg, target),
+                Err(ExportError::InvalidRunnerBinary { target: t, .. }) if t == target
+            ));
+        }
+
+        // Windows MZ with corrupt PE signature at e_lfanew rejected
+        let mut bad_pe = synthetic_pe_runner(128);
+        bad_pe[0x40..0x44].copy_from_slice(b"BAD!");
+        let bad_pe_cfg = test_config_without_runner().with_runner_bytes(bad_pe);
+        assert!(matches!(
+            ProjectExporter::export_project(&bad_pe_cfg, ExportTarget::WindowsX64),
+            Err(ExportError::InvalidRunnerBinary {
+                target: ExportTarget::WindowsX64,
+                ..
+            })
+        ));
+
+        // Windows MZ with e_lfanew == 0, < 0x40, out-of-bounds, or u32::MAX rejected
+        for bad_off in [0u32, 0x20u32, 0x1000u32, u32::MAX] {
+            let mut bad_off_pe = vec![0u8; 64];
+            bad_off_pe[..2].copy_from_slice(b"MZ");
+            bad_off_pe[0x3c..0x40].copy_from_slice(&bad_off.to_le_bytes());
+            let cfg = test_config_without_runner().with_runner_bytes(bad_off_pe);
+            assert!(
+                matches!(
+                    ProjectExporter::export_project(&cfg, ExportTarget::WindowsX64),
+                    Err(ExportError::InvalidRunnerBinary {
+                        target: ExportTarget::WindowsX64,
+                        ..
+                    })
+                ),
+                "Windows PE e_lfanew={bad_off:#x} must be rejected"
+            );
+        }
+
+        // 32-bit Mach-O rejected on macOS
+        let macho32 = synthetic_macho_runner(b"\xce\xfa\xed\xfe", 64);
+        let macho32_cfg = test_config_without_runner().with_runner_bytes(macho32);
+        assert!(matches!(
+            ProjectExporter::export_project(&macho32_cfg, ExportTarget::MacOsAppBundle),
+            Err(ExportError::InvalidRunnerBinary {
+                target: ExportTarget::MacOsAppBundle,
+                ..
+            })
+        ));
+
+        // Nonexistent runner BinaryPath rejected
+        let missing_path_cfg = test_config_without_runner()
+            .with_runner_binary(std::env::temp_dir().join("foreplay_nonexistent_runner_bin"));
+        assert!(matches!(
+            ProjectExporter::export_project(&missing_path_cfg, ExportTarget::LinuxSteamDeckX64),
+            Err(ExportError::InvalidRunnerBinary {
+                target: ExportTarget::LinuxSteamDeckX64,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn valid_inline_runners_embed_and_verify_across_native_targets() {
+        // Linux & SexOS ELF64
+        let elf64 = synthetic_elf64_runner(96);
+        let linux_cfg = test_config_without_runner().with_runner_bytes(elf64.clone());
+        let linux_out =
+            ProjectExporter::export_project(&linux_cfg, ExportTarget::LinuxSteamDeckX64).unwrap();
+        let linux_runner = &linux_out.bundle_files["foreplay_runner"];
+        assert!(linux_runner.starts_with(&elf64));
+        assert!(verify_self_contained_export_bytes(linux_runner).is_ok());
+
+        let sexos_out =
+            ProjectExporter::export_project(&linux_cfg, ExportTarget::SexOsPackage).unwrap();
+        assert!(sexos_out.bundle_files["game.bin"].starts_with(&elf64));
+        assert!(verify_self_contained_export_bytes(&sexos_out.bundle_files["game.bin"]).is_ok());
+
+        // Windows PE
+        let pe = synthetic_pe_runner(128);
+        let win_cfg = test_config_without_runner().with_runner_bytes(pe.clone());
+        let win_out = ProjectExporter::export_project(&win_cfg, ExportTarget::WindowsX64).unwrap();
+        assert!(win_out.bundle_files["game.exe"].starts_with(&pe));
+        assert!(verify_self_contained_export_bytes(&win_out.bundle_files["game.exe"]).is_ok());
+
+        // macOS Mach-O 64-bit & Fat Universal magics
+        for magic in [
+            b"\xcf\xfa\xed\xfe",
+            b"\xfe\xed\xfa\xcf",
+            b"\xca\xfe\xba\xbe",
+            b"\xbe\xba\xfe\xca",
+            b"\xca\xfe\xba\xbf",
+            b"\xbf\xba\xfe\xca",
+        ] {
+            let macho = synthetic_macho_runner(magic, 80);
+            let mac_cfg = test_config_without_runner().with_runner_bytes(macho.clone());
+            let mac_out =
+                ProjectExporter::export_project(&mac_cfg, ExportTarget::MacOsAppBundle).unwrap();
+            let bin_key = format!("{}/Contents/MacOS/foreplay_mac", mac_out.primary_artifact);
+            assert!(mac_out.bundle_files[&bin_key].starts_with(&macho));
+            assert!(verify_self_contained_export_bytes(&mac_out.bundle_files[&bin_key]).is_ok());
+        }
+    }
+
+    #[test]
+    fn binary_path_runner_embeds_real_file_and_verifies() {
+        let runner_bytes = synthetic_elf64_runner(128);
+        let temp_runner = std::env::temp_dir().join(format!(
+            "foreplay_runner_input_{}_{}.elf",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&temp_runner, &runner_bytes).expect("write runner fixture");
+
+        let cfg = test_config_without_runner().with_runner_binary(&temp_runner);
+        let out = ProjectExporter::export_project(&cfg, ExportTarget::LinuxSteamDeckX64).unwrap();
+        let embedded = &out.bundle_files["foreplay_runner"];
+        assert!(embedded.starts_with(&runner_bytes));
+
+        let unpacked = verify_self_contained_export_bytes(embedded).expect("embedded pack valid");
+        assert!(unpacked.contains_key("scenes/main.tscn"));
+        assert!(unpacked.contains_key("scripts/skater.gd"));
+        assert!(unpacked.contains_key("project.foreplay"));
+
+        let _ = std::fs::remove_file(&temp_runner);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn current_exe_runner_roundtrip_on_host_os() {
+        #[cfg(target_os = "macos")]
+        let (host_target, mismatched_target) =
+            (ExportTarget::MacOsAppBundle, ExportTarget::WindowsX64);
+        #[cfg(target_os = "linux")]
+        let (host_target, mismatched_target) =
+            (ExportTarget::LinuxSteamDeckX64, ExportTarget::WindowsX64);
+        #[cfg(target_os = "windows")]
+        let (host_target, mismatched_target) =
+            (ExportTarget::WindowsX64, ExportTarget::MacOsAppBundle);
+
+        let cfg = test_config_without_runner().with_runner_source(RunnerSource::CurrentExe);
+        let out = ProjectExporter::export_project(&cfg, host_target)
+            .expect("CurrentExe must succeed for host OS target");
+
+        let embedded_bytes = match host_target {
+            ExportTarget::MacOsAppBundle => {
+                let key = format!("{}/Contents/MacOS/foreplay_mac", out.primary_artifact);
+                &out.bundle_files[&key]
+            }
+            ExportTarget::LinuxSteamDeckX64 => &out.bundle_files["foreplay_runner"],
+            ExportTarget::WindowsX64 => &out.bundle_files["game.exe"],
+            _ => unreachable!(),
+        };
+
+        let unpacked =
+            verify_self_contained_export_bytes(embedded_bytes).expect("host exe pack valid");
+        assert!(unpacked.contains_key("scenes/main.tscn"));
+        assert!(unpacked.contains_key("scripts/skater.gd"));
+        assert!(unpacked.contains_key("project.foreplay"));
+
+        // Mismatched target must fail magic validation
+        assert!(matches!(
+            ProjectExporter::export_project(&cfg, mismatched_target),
+            Err(ExportError::InvalidRunnerBinary { target, .. }) if target == mismatched_target
+        ));
+    }
+
+    #[test]
+    fn sexos_test_stub_uses_elf64_magic() {
+        let cfg = test_config();
+        let out = ProjectExporter::export_project(&cfg, ExportTarget::SexOsPackage).unwrap();
+        assert!(out.bundle_files["game.bin"].starts_with(b"\x7fELF\x02"));
+    }
+
+    #[test]
+    fn export_config_serde_defaults_runner_source_to_none() {
+        let legacy_json = r#"{
+            "game_title": "LegacyGame",
+            "package_name": "com.foreplay.legacy",
+            "version": "1.0.0",
+            "main_scene": "res://main.fscn",
+            "files": {},
+            "icon_png": null
+        }"#;
+        let cfg: ExportConfig = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(cfg.runner_source, RunnerSource::None);
     }
 }

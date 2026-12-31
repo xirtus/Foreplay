@@ -90,8 +90,61 @@ fn mat4_inv(m:mat4x4f)->mat4x4f{
     let det=dot(m[0],row0);
     return inv*(1./select(det,1.,abs(det)<1e-20));
 }
+// Fernbank evaluates one diffuse return from an opaque visible patch. The raw
+// scene buffer precedes sunlight, so shade the *source* before applying its
+// albedo. Use one filtered shadow comparison only for accepted contributors.
+fn fernbank_return(receiver:vec2i,source:vec2i,receiver_z:f32,source_z:f32,
+                   p:vec3f,to_source:vec3f,dist2:f32)->vec3f{
+    let edge=min(source,vec2i(frame.size.xy)-vec2i(1)-source);
+    if min(edge.x,edge.y)<1 || dist2>4.5 {return vec3f(0.);}
+    let offset=source-receiver;
+    // Post-divide depth varies linearly along the projected segment. Reject
+    // surfaces in front of it. The tolerance is measured in camera metres.
+    let span2=dot(vec2f(offset),vec2f(offset));
+    let checks=select(1,2,span2>64.);
+    for(var j=0;j<checks;j++){
+        let fraction=select(0.5,0.25,j==1);
+        let mid=receiver+vec2i(round(vec2f(offset)*fraction));
+        let f=clamp(dot(vec2f(mid-receiver),vec2f(offset))/max(1.,span2),0.,1.);
+        let mid_z=mix(receiver_z,source_z,f);
+        let actual=textureLoad(depth,mid,0);
+        if actual<mid_z {
+            let uv=(vec2f(mid)+0.5)*frame.size.zw;
+            let ray=vec2f(2.,-2.)*uv+vec2f(-1.,1.);
+            let expected=frame.inv*vec4f(ray,mid_z,1.);
+            let seen=frame.inv*vec4f(ray,actual,1.);
+            if length(expected.xyz/expected.w-seen.xyz/seen.w)>0.035+0.015*dist2 {
+                return vec3f(0.);
+            }
+        }
+    }
+    // Sample away from the receiver, avoiding a false normal across its edge.
+    let step=select(vec2i(-1),vec2i(1),offset>=vec2i(0));
+    let dx=position(source+vec2i(step.x,0))-p;
+    let dy=position(source+vec2i(0,step.y))-p;
+    let pixel_m=max(0.015,6.*length(p)*frame.size.w);
+    if max(dot(dx,dx),dot(dy,dy))>pixel_m*pixel_m {return vec3f(0.);}
+    let n=unit(cross(dy,dx));
+    let emitter=select(n,-n,dot(n,p)>0.);
+    let facing=max(dot(emitter,-to_source),0.);
+    if facing<=0. {return vec3f(0.);}
+    let cosine=max(dot(emitter,frame.sun.xyz),0.);
+    var sun=cosine*smoothstep(-0.02,0.08,frame.sun.y);
+    if frame.flags.z>0. && sun>0. {
+        let lit=frame.light*vec4f(p+emitter*0.015,1.);
+        let side=max(abs(lit.x),abs(lit.y));
+        if side<1. && lit.z>0. && lit.z<1. {
+            let uv=lit.xy*vec2f(0.5,-0.5)+0.5;
+            let visible=textureSampleCompareLevel(shadow,compare,uv,lit.z-0.00008);
+            sun*=mix(visible,1.,smoothstep(0.75,0.99,side));
+        }
+    }
+    let sky=frame.ambient.rgb*(0.48+0.32*emitter.y);
+    let horizon=smoothstep(0.,4.,f32(min(edge.x,edge.y)));
+    return (sky+frame.key.rgb*sun)*facing*horizon;
+}
 // Unified Horizon-Based Screen-Space Global Illumination + Ambient Occlusion
-// (GTAO + Multi-Bounce Colored SSGI) across 8 interleaved-gradient-rotated
+// (GTAO + Colored SSGI) across 8 interleaved-gradient-rotated
 // screen-space directions over the live color + depth buffers.
 // Returns vec4f(bounce_rgb, ao) with ao in [0.32, 1.0] and firefly-clamped
 // indirect radiance in [0.0, 0.65].
@@ -109,6 +162,7 @@ fn screen_space_gtao_ssgi(xy:vec2i,dims:vec2f,depth_val:f32,view_pos:vec3f,norma
         let step_frac=mix(0.28,1.,fract(jitter_r+f32(i)*0.381966));
         let ofs=vec2i(round(vec2f(cos(a),sin(a))*screen_r*step_frac));
         let sample_xy=limit(xy+ofs);
+        if frame.adjust.w>0. && any(sample_xy!=xy+ofs) {continue;}
         let sample_z=textureLoad(depth,sample_xy,0);
         if sample_z>=0.999999 {continue;}
         let suv=(vec2f(sample_xy)+0.5)*frame.size.zw;
@@ -126,10 +180,13 @@ fn screen_space_gtao_ssgi(xy:vec2i,dims:vec2f,depth_val:f32,view_pos:vec3f,norma
             let s_raw=textureLoad(scene,sample_xy,0);
             if s_raw.a>=0.5 {
                 let s_lin=select(pow(max(s_raw.rgb,vec3f(0.)),vec3f(2.2)),s_raw.rgb,frame.flags.x>0.5);
-                let cos_align=max(cos_h,0.);
+                var transfer=vec3f(max(cos_h,0.));
+                if frame.adjust.w>0. {
+                    transfer=fernbank_return(xy,sample_xy,depth_val,sample_z,sample_p,dir_to_neighbor,dist2);
+                }
                 let gi_range=1.-smoothstep(0.25,4.5,dist2);
                 let gi_atten=1./(0.35+dist2);
-                let gi_w=elev*cos_align*gi_range*gi_atten;
+                let gi_w=elev*transfer*gi_range*gi_atten;
                 bounce+=min(s_lin,vec3f(1.8))*gi_w;
             }
         }
@@ -659,9 +716,10 @@ fn volumetric_height_fog(color_in:vec3f,world_pos:vec3f,ray:vec3f,dist:f32)->vec
         let sun=frame.key.rgb*vec3f(1.04,0.985,0.94);
         let lit_hemi=mix(ground_bounce*1.12,frame.ambient.xyz*vec3f(0.86,0.94,1.06),clamp(normal.y*0.5+0.5,0.,1.))*gtao;
         c*=mix(hemi_shadow,mix(lit_hemi,sun,0.40+0.44*face),light);
-        // Live colored multi-bounce SSGI modulated by surface albedo and ambient/sun
-        // energy so sunlit stone, walls, foliage, and water cast indirect color bleed.
-        let gi_energy=max(luma(frame.key.rgb)*0.55+luma(frame.ambient.rgb)*0.45,0.12);
+        // Fernbank has already evaluated the light incident at each emitter.
+        // Track H retains its original global energy scale.
+        let gi_energy=select(max(luma(frame.key.rgb)*0.55+luma(frame.ambient.rgb)*0.45,0.12),
+                             1.,frame.adjust.w>0.);
         c+=linear*ssgi*gi_energy*(0.42+0.24*(1.-light));
         // Subtle view-dependent cool sky rim bounce so characters and architecture
         // separate cleanly in shadow instead of turning flat grey.

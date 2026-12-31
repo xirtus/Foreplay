@@ -210,11 +210,11 @@ fn lay(ask: &Ask<'_>, of: &[Setting], top: Top) -> Result<Grown, String> {
         let mut l = Lod::default();
         let mut stripe = |x: f32, from: usize, to: usize| {
             let first = l.vertices.len() as u32;
-            for i in from..=to {
+            for (i, &lvl) in level.iter().enumerate().take(to + 1).skip(from) {
                 for (k, side) in [-0.06f32, 0.06].into_iter().enumerate() {
                     let q = Vec2::new(t.at[i].x, t.at[i].z) + t.right[i] * (x + side);
                     let gone = worn * 0.6 * (0.5 + 0.5 * wave(t.along[i] * 2.3, x + s));
-                    let y = level[i] + shape(x + side, t.along[i]) + 0.047;
+                    let y = lvl + shape(x + side, t.along[i]) + 0.047;
                     l.vertices.push(painted(Vec3::new(q.x, y, q.y), Vec3::Y, mix(paint, [0.07, 0.07, 0.072], gone)));
                     if i > from && k == 1 {
                         let q = l.vertices.len() as u32 - 1;

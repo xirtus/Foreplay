@@ -24,7 +24,38 @@ use crate::causal_ecs::CausalEnvResource;
 use crate::clock::{DEFAULT_SIM_HZ, SimClock, SimRng};
 use crate::digest::SimHasher;
 use crate::events::SimEventQueue;
+use crate::finite_math::{clamp_finite_f32, finite_nonneg_f32, sanitize_f32};
 use crate::ids::{StableEntityIndex, StableSimId, TagId};
+
+/// Maximum per-day rollover events emitted from a single [`WorldCalendar::advance_game_seconds`] call.
+const MAX_DAY_ROLLOVER_EVENTS_PER_ADVANCE: u64 = 64;
+
+/// Maximum recurring alarm events emitted per alarm in a single evaluation pass.
+const MAX_RECURRING_ALARM_EVENTS_PER_EVAL: u64 = 64;
+
+/// Computes the calendar `(year, month, day)` after advancing `days_delta` days in O(1) modular arithmetic.
+#[inline]
+fn advance_calendar_date_o1(
+    year: u32,
+    month: u8,
+    day: u8,
+    days_delta: u64,
+    days_per_month: u8,
+    months_per_year: u8,
+) -> (u32, u8, u8) {
+    let dpm = u128::from(days_per_month.max(1));
+    let mpy = u128::from(months_per_year.max(1));
+    let day0 = u128::from(day.saturating_sub(1));
+    let total_day0 = day0 + u128::from(days_delta);
+    let months_added = total_day0 / dpm;
+    let new_day = ((total_day0 % dpm) + 1) as u8;
+    let month0 = u128::from(month.saturating_sub(1));
+    let total_month0 = month0 + months_added;
+    let years_added = total_month0 / mpy;
+    let new_month = ((total_month0 % mpy) + 1) as u8;
+    let new_year = year.saturating_add(u32::try_from(years_added).unwrap_or(u32::MAX));
+    (new_year, new_month, new_day)
+}
 
 /// Number of seconds in one standard 24-hour simulation day.
 pub const SECONDS_PER_DAY: u32 = 86_400;
@@ -365,27 +396,44 @@ impl WorldCalendar {
         let prev_season = self.season;
 
         self.total_game_seconds = self.total_game_seconds.saturating_add(whole_secs);
-        let sec_sum = u64::from(self.second_of_day) + whole_secs;
+        let sec_sum = u64::from(self.second_of_day).saturating_add(whole_secs);
         let days_crossed = sec_sum / u64::from(SECONDS_PER_DAY);
         self.second_of_day = (sec_sum % u64::from(SECONDS_PER_DAY)) as u32;
 
         if days_crossed > 0 {
-            let dpm = u64::from(self.days_per_month.max(1));
-            let mpy = u64::from(self.months_per_year.max(1));
-            for _ in 0..days_crossed {
-                let next_day = u64::from(self.day) + 1;
-                if next_day > dpm {
-                    self.day = 1;
-                    let next_month = u64::from(self.month) + 1;
-                    if next_month > mpy {
-                        self.month = 1;
-                        self.year = self.year.saturating_add(1);
-                    } else {
-                        self.month = next_month as u8;
-                    }
-                } else {
-                    self.day = next_day as u8;
+            if days_crossed <= MAX_DAY_ROLLOVER_EVENTS_PER_ADVANCE {
+                for _ in 0..days_crossed {
+                    let (y, m, d) = advance_calendar_date_o1(
+                        self.year,
+                        self.month,
+                        self.day,
+                        1,
+                        self.days_per_month,
+                        self.months_per_year,
+                    );
+                    self.year = y;
+                    self.month = m;
+                    self.day = d;
+                    let new_season = Season::from_month(self.month, self.months_per_year);
+                    events.push(WorldEnvEvent::DayRolledOver {
+                        year: self.year,
+                        month: self.month,
+                        day: self.day,
+                        season: new_season,
+                    });
                 }
+            } else {
+                let (y, m, d) = advance_calendar_date_o1(
+                    self.year,
+                    self.month,
+                    self.day,
+                    days_crossed,
+                    self.days_per_month,
+                    self.months_per_year,
+                );
+                self.year = y;
+                self.month = m;
+                self.day = d;
                 let new_season = Season::from_month(self.month, self.months_per_year);
                 events.push(WorldEnvEvent::DayRolledOver {
                     year: self.year,
@@ -444,13 +492,44 @@ impl WorldCalendar {
                     interval_secs,
                 } => {
                     let step = (*interval_secs).max(1);
-                    while now_secs >= *next_trigger_game_secs {
-                        events.push(WorldEnvEvent::CalendarAlarmFired {
-                            alarm_id: alarm.id,
-                            tag: alarm.tag,
-                            game_seconds: *next_trigger_game_secs,
-                        });
-                        *next_trigger_game_secs = next_trigger_game_secs.saturating_add(step);
+                    if now_secs >= *next_trigger_game_secs {
+                        let gap = now_secs - *next_trigger_game_secs;
+                        let intervals_elapsed = gap / step;
+                        let total_fires = intervals_elapsed.saturating_add(1);
+                        if total_fires <= MAX_RECURRING_ALARM_EVENTS_PER_EVAL {
+                            let mut trigger = *next_trigger_game_secs;
+                            for _ in 0..total_fires {
+                                events.push(WorldEnvEvent::CalendarAlarmFired {
+                                    alarm_id: alarm.id,
+                                    tag: alarm.tag,
+                                    game_seconds: trigger,
+                                });
+                                match trigger.checked_add(step) {
+                                    Some(next) => trigger = next,
+                                    None => {
+                                        trigger = u64::MAX;
+                                        alarm.enabled = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            *next_trigger_game_secs = trigger;
+                        } else {
+                            let last_fire = *next_trigger_game_secs
+                                + intervals_elapsed.saturating_mul(step);
+                            events.push(WorldEnvEvent::CalendarAlarmFired {
+                                alarm_id: alarm.id,
+                                tag: alarm.tag,
+                                game_seconds: last_fire,
+                            });
+                            match last_fire.checked_add(step) {
+                                Some(next) => *next_trigger_game_secs = next,
+                                None => {
+                                    *next_trigger_game_secs = u64::MAX;
+                                    alarm.enabled = false;
+                                }
+                            }
+                        }
                     }
                 }
                 AlarmSchedule::Daily {
@@ -584,14 +663,26 @@ impl WeatherModifiers {
     /// Linearly interpolates all weather modifiers between `a` and `b` at `t` in `0.0..=1.0`.
     #[must_use]
     pub fn lerp(a: Self, b: Self, t: f32) -> Self {
-        let u = t.clamp(0.0, 1.0);
+        let u = clamp_finite_f32(t, 0.0, 1.0, 0.0);
+        let lerp_field = |x: f32, y: f32, fallback: f32| {
+            let sx = sanitize_f32(x, fallback);
+            let sy = sanitize_f32(y, fallback);
+            sanitize_f32(sx + (sy - sx) * u, fallback)
+        };
         Self {
-            wetness_rate: a.wetness_rate + (b.wetness_rate - a.wetness_rate) * u,
-            visibility_mult: a.visibility_mult + (b.visibility_mult - a.visibility_mult) * u,
-            hearing_noise_floor: a.hearing_noise_floor
-                + (b.hearing_noise_floor - a.hearing_noise_floor) * u,
-            wind_speed: a.wind_speed + (b.wind_speed - a.wind_speed) * u,
-            ambient_temp_c: a.ambient_temp_c + (b.ambient_temp_c - a.ambient_temp_c) * u,
+            wetness_rate: finite_nonneg_f32(lerp_field(a.wetness_rate, b.wetness_rate, 0.0)),
+            visibility_mult: finite_nonneg_f32(lerp_field(
+                a.visibility_mult,
+                b.visibility_mult,
+                1.0,
+            )),
+            hearing_noise_floor: finite_nonneg_f32(lerp_field(
+                a.hearing_noise_floor,
+                b.hearing_noise_floor,
+                0.0,
+            )),
+            wind_speed: finite_nonneg_f32(lerp_field(a.wind_speed, b.wind_speed, 0.0)),
+            ambient_temp_c: lerp_field(a.ambient_temp_c, b.ambient_temp_c, 20.0),
         }
     }
 }
@@ -732,7 +823,8 @@ impl Default for BiomeWeatherCatalog {
 
 impl BiomeWeatherCatalog {
     /// Registers or replaces a biome weather profile.
-    pub fn register(&mut self, profile: BiomeWeatherProfile) {
+    pub fn register(&mut self, mut profile: BiomeWeatherProfile) {
+        profile.base_temp_c = sanitize_f32(profile.base_temp_c, 18.0);
         self.profiles.insert(profile.biome_id, profile);
     }
 
@@ -827,7 +919,7 @@ impl WeatherState {
             self.transition_elapsed_ticks = self.transition_elapsed_ticks.saturating_add(1);
             let denom = self.transition_ticks.max(1) as f32;
             let alpha = (self.transition_elapsed_ticks as f32 / denom).clamp(0.0, 1.0);
-            let base_temp = profile.base_temp_c + season.temp_offset_c();
+            let base_temp = sanitize_f32(profile.base_temp_c, 18.0) + season.temp_offset_c();
             self.modifiers = WeatherModifiers::lerp(
                 self.current.baseline_modifiers(base_temp),
                 self.target.baseline_modifiers(base_temp),
@@ -848,7 +940,7 @@ impl WeatherState {
             return;
         }
 
-        let base_temp = profile.base_temp_c + season.temp_offset_c();
+        let base_temp = sanitize_f32(profile.base_temp_c, 18.0) + season.temp_offset_c();
         self.modifiers = self.current.baseline_modifiers(base_temp);
 
         if self.override_weather.is_some() {
@@ -861,7 +953,7 @@ impl WeatherState {
         if self.hold_remaining_ticks == 0 {
             let next = profile.sample_next(self.current, rng);
             let min_h = profile.min_hold_ticks.max(1);
-            let max_h = profile.max_hold_ticks.max(min_h + 1);
+            let max_h = profile.max_hold_ticks.max(min_h.saturating_add(1));
             self.hold_remaining_ticks = rng.range_u32(min_h, max_h);
             if next != self.current {
                 self.begin_transition(next, profile.default_transition_ticks, events);
@@ -890,12 +982,22 @@ impl RegionShape {
     /// Returns `true` if `point` lies inside or on the boundary of this volume.
     #[must_use]
     pub fn contains(&self, point: Vec3) -> bool {
+        if !point.is_finite() {
+            return false;
+        }
         match *self {
             Self::Sphere { center, radius } => {
-                let r = radius.max(0.0);
-                point.distance_squared(center) <= r * r
+                if !center.is_finite() || !radius.is_finite() || radius < 0.0 {
+                    return false;
+                }
+                let r = radius;
+                let r_sq = r * r;
+                r_sq.is_finite() && point.distance_squared(center) <= r_sq
             }
             Self::Aabb { min, max } => {
+                if !min.is_finite() || !max.is_finite() {
+                    return false;
+                }
                 let lo = min.min(max);
                 let hi = min.max(max);
                 point.x >= lo.x
@@ -1160,7 +1262,8 @@ pub fn step_world_env_system(
                 weather.active_biome = biome;
             }
             WorldEnvCmd::SetEntityPosition { entity, position } => {
-                if let Some(ecs_ent) = entity_index.get(entity)
+                if position.is_finite()
+                    && let Some(ecs_ent) = entity_index.get(entity)
                     && let Ok((_, mut membership)) = membership_query.get_mut(ecs_ent)
                 {
                     membership.position = position;
@@ -1216,14 +1319,15 @@ pub fn sync_world_env_to_causal_env_system(
         return;
     };
     let mods = weather.modifiers;
-    causal_env.0.ambient_temp_c = mods.ambient_temp_c;
-    causal_env.0.wind_speed_mps = mods.wind_speed;
+    let wetness = clamp_finite_f32(mods.wetness_rate, 0.0, 1.0, 0.0);
+    causal_env.0.ambient_temp_c = sanitize_f32(mods.ambient_temp_c, 20.0);
+    causal_env.0.wind_speed_mps = finite_nonneg_f32(mods.wind_speed);
     causal_env.0.precip_rate = match weather.current {
-        WeatherKind::LightRain => 0.35_f32.max(mods.wetness_rate),
-        WeatherKind::Rainy => 0.70_f32.max(mods.wetness_rate),
-        WeatherKind::Storm => 1.0_f32.max(mods.wetness_rate),
-        WeatherKind::Blizzard => 0.55_f32.max(mods.wetness_rate),
-        _ => mods.wetness_rate.clamp(0.0, 1.0),
+        WeatherKind::LightRain => 0.35_f32.max(wetness),
+        WeatherKind::Rainy => 0.70_f32.max(wetness),
+        WeatherKind::Storm => 1.0_f32.max(wetness),
+        WeatherKind::Blizzard => 0.55_f32.max(wetness),
+        _ => wetness,
     };
     causal_env.0.humidity = match weather.current {
         WeatherKind::Clear | WeatherKind::SandStorm => 0.25,
@@ -1231,7 +1335,7 @@ pub fn sync_world_env_to_causal_env_system(
         WeatherKind::Cloudy | WeatherKind::Overcast => 0.58,
         WeatherKind::Foggy => 0.88,
         WeatherKind::LightRain | WeatherKind::Rainy | WeatherKind::Storm => {
-            (0.70 + 0.30 * mods.wetness_rate).clamp(0.0, 1.0)
+            clamp_finite_f32(0.70 + 0.30 * wetness, 0.0, 1.0, 0.70)
         }
         WeatherKind::Blizzard => 0.80,
     };

@@ -457,12 +457,15 @@ impl Skater {
 
     fn begin(&mut self, want: Want, to: Vec3, puck: &Ball) {
         let (at, yaw, velocity) = self.place();
+        if !to.is_finite() || !at.is_finite() || !puck.at.is_finite() {
+            return;
+        }
         let d = (to - at).with_y(0.0);
         // Not over the shoulder.
         if wrap_pi(d.x.atan2(d.z) - yaw).abs() > 0.9 {
             return;
         }
-        let far = d.length();
+        let far = d.length().max(0.0);
         let (slap, speed) = match want {
             // It gets there with some speed left.
             Want::Pass(_) => (false, (30.0 + 1.6 * far).sqrt().clamp(5.0, 13.0) + 0.12 * far),
@@ -591,7 +594,8 @@ impl Skater {
                 let tee = self.tee(&d);
                 // The way is known in the world; the body turns under it.
                 let way = back * d.way;
-                let sweep = 1.6 / d.fast;
+                let fast = if d.fast.is_finite() { d.fast.max(3.0) } else { 3.0 };
+                let sweep = 1.6 / fast;
                 let (blade, holds) = d.blade(tee, way, s, size, sweep);
                 let face = way.x.atan2(way.z);
                 if holds && was < 0.0 {
@@ -818,11 +822,22 @@ impl Send {
     /// The blade as seen from the body, and whether the puck lies at it.
     fn blade(&self, tee: Vec3, way: Vec3, s: f32, size: f32, sweep: f32) -> (Vec3, bool) {
         let t = self.t;
+        if !t.is_finite() || !tee.is_finite() {
+            return (if tee.is_finite() { tee } else { Vec3::ZERO }, false);
+        }
+        let way = way.normalize_or(Vec3::Z);
+        let size = if size.is_finite() { size.max(0.1) } else { 1.0 };
         // How far it goes back and through.
         let (behind, ahead) = (0.55 * size, 0.25 * size);
         if t >= 0.0 {
             let x = 1.0 - (-t * 13.0).exp();
-            let k = if self.slap { 1.0 } else { (self.speed / 18.0).clamp(0.3, 1.0) };
+            let k = if self.slap {
+                1.0
+            } else if self.speed.is_finite() {
+                (self.speed / 18.0).clamp(0.3, 1.0)
+            } else {
+                0.3
+            };
             let start = if self.slap { 0.0 } else { ahead };
             // Through and up, and round to the other side: a real wrist shot
             // (motion capture, 24 pictures a second) has the stick level 0.18 s
@@ -835,23 +850,38 @@ impl Send {
         if self.slap {
             let top = tee - way * (0.95 * size) + Vec3::new(0.16 * s, 0.95, -0.10) * size;
             if t < -SLAP {
-                let u = ease((t + WIND + SLAP) / (WIND - 0.06));
+                let u = ease(((t + WIND + SLAP) / (WIND - 0.06)).clamp(0.0, 1.0));
                 let q = tee.lerp(top, u) + Vec3::new(0.12 * s, 0.0, -0.06) * (size * (u * std::f32::consts::PI).sin());
                 return (q, false);
             }
             // Down in a round, faster and faster.
-            let u = ((t + SLAP) / SLAP).powf(1.7);
+            let u = ((t + SLAP) / SLAP).clamp(0.0, 1.0).powf(1.7);
             let q = top.lerp(tee, u) - Vec3::Y * (0.16 * size * (u * std::f32::consts::PI).sin()) + Vec3::new(0.10 * s, 0.0, 0.0) * (size * (u * std::f32::consts::PI).sin());
             return (q.with_y(q.y.max(0.004)), false);
         }
         let long = behind + ahead;
+        let fast = if self.fast.is_finite() { self.fast.max(1e-3) } else { 3.0 };
         // Even push: from rest to full speed over the whole way.
-        let takes = (2.0 * long / self.fast).max(1e-3);
-        let _ = sweep;
-        let from = if t < -takes { -behind } else { -behind + long * ((t + takes) / takes).powi(2) };
-        let u = smooth((t + BACK + 1.6 / self.fast) / (BACK - 0.04));
+        let takes = (2.0 * long / fast).max(1e-3);
+        let safe_sweep = if sweep.is_finite() {
+            sweep.clamp(0.0, 2.0 * BACK)
+        } else {
+            (1.6 / fast).clamp(0.0, 2.0 * BACK)
+        };
+        let progress = ((t + takes) / takes).clamp(0.0, 1.0);
+        let from = if t < -takes {
+            -behind
+        } else {
+            (-behind + long * progress * progress).clamp(-behind, ahead)
+        };
+        let u = smooth((t + BACK + safe_sweep) / (BACK - 0.04));
+        let start = if self.from.is_finite() {
+            tee + (self.from - tee).clamp_length_max(1.45 * size)
+        } else {
+            tee - way * behind
+        };
         let q = tee + way * from.min(ahead);
-        (if t < -takes { self.from.lerp(q, u) } else { q }, true)
+        (if t < -takes { start.lerp(q, u) } else { q }, true)
     }
 }
 
@@ -1211,6 +1241,16 @@ mod tests {
 
     const DT: f32 = 1.0 / 60.0;
 
+    /// Safe shaft elevation pitch in degrees, guarding against `|y| > 1.0` and non-finite inputs.
+    #[inline]
+    fn stick_pitch_deg(up: Vec3) -> f32 {
+        if up.y.is_finite() {
+            up.y.clamp(-1.0, 1.0).asin().to_degrees()
+        } else {
+            0.0
+        }
+    }
+
     #[derive(Default, Debug)]
     struct Watch {
         was: Option<(Globals, Stick, [Edge; 2])>,
@@ -1253,7 +1293,7 @@ mod tests {
             let [_, arm, fore, wrist] = j.arms[1 - me.low];
             let open = (g.pos[arm] - g.pos[fore]).angle_between(g.pos[wrist] - g.pos[fore]);
             self.elbow = self.elbow.max(180.0 - open.to_degrees());
-            let steep = now.stick.up.y.asin().to_degrees();
+            let steep = stick_pitch_deg(now.stick.up);
             self.steep = [self.steep[0].min(steep), self.steep[1].max(steep)];
             self.sore += usize::from(sore > 2.0);
             let edges = me.legs.edges();
@@ -1518,5 +1558,87 @@ mod tests {
         let sent = (0..60 * 40).filter(|_| { game.step(DT); game.now.iter().any(|n| n.sent) }).count();
         assert!(sent > 2, "{sent}");
         [mine, passes, shots]
+    }
+
+    #[test]
+    fn guards_stick_pitch_and_send_blade_bounds() {
+        // Stick pitch must stay finite for |y| > 1.0 and non-finite vectors.
+        assert_eq!(stick_pitch_deg(Vec3::new(0.0, 1.0005, 0.0)), 90.0);
+        assert_eq!(stick_pitch_deg(Vec3::new(0.0, -1.25, 0.0)), -90.0);
+        assert_eq!(stick_pitch_deg(Vec3::new(0.0, f32::NAN, 0.0)), 0.0);
+        assert_eq!(stick_pitch_deg(Vec3::new(0.0, f32::INFINITY, 0.0)), 0.0);
+        assert_eq!(stick_pitch_deg(Vec3::new(0.0, f32::NEG_INFINITY, 0.0)), 0.0);
+
+        let tee = Vec3::new(-0.36, 0.0, 0.70);
+        let size = 1.0;
+
+        // Slap shot powf guard at exact boundary, slightly past, and NaN/Inf times.
+        for t in [-SLAP, -SLAP + 1e-5, -0.05, -1e-6, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let s = Send {
+                t,
+                slap: true,
+                to: Vec3::Z * 10.0,
+                speed: 27.0,
+                from: tee,
+                way: Vec3::Z,
+                fast: 27.0,
+                velocity: Vec3::Z * 27.0,
+            };
+            let (blade, holds) = s.blade(tee, Vec3::Z, -1.0, size, 1.6 / 27.0);
+            assert!(blade.is_finite(), "slap blade non-finite at t={t}: {blade:?}");
+            assert!(!holds);
+        }
+
+        // Wrist shot sweep timing & bounded lateral travel (anti-tunneling) under wild inputs.
+        let far_from = tee + Vec3::new(25.0, 0.0, -18.0);
+        for (t, fast, speed, sweep, from) in [
+            (-0.4, 3.0, 18.0, f32::NAN, far_from),
+            (-0.4, 0.0, f32::NAN, f32::INFINITY, Vec3::splat(f32::NAN)),
+            (-0.08, -5.0, f32::NEG_INFINITY, -10.0, far_from),
+            (0.05, 18.0, f32::NAN, 99.0, far_from),
+            (-0.02, 18.0, 18.0, 1.6 / 18.0, tee - Vec3::Z * 0.4),
+        ] {
+            let s = Send {
+                t,
+                slap: false,
+                to: Vec3::Z * 10.0,
+                speed,
+                from,
+                way: Vec3::ZERO,
+                fast,
+                velocity: Vec3::Z * 12.0,
+            };
+            let (blade, holds) = s.blade(tee, Vec3::ZERO, -1.0, size, sweep);
+            assert!(blade.is_finite(), "wrist blade non-finite at t={t}: {blade:?}");
+            assert_eq!(holds, t < 0.0);
+            assert!(
+                blade.distance(tee) <= 1.6 * size,
+                "blade traveled too far from tee at t={t}: {} (dist={})",
+                blade,
+                blade.distance(tee)
+            );
+        }
+
+        // Verify valid wrist shot sweep matches expected timing and stays strictly in [-behind, ahead].
+        let wrist = Send {
+            t: -0.05,
+            slap: false,
+            to: Vec3::Z * 10.0,
+            speed: 18.0,
+            from: tee - Vec3::Z * 0.55,
+            way: Vec3::Z,
+            fast: 18.0,
+            velocity: Vec3::Z * 18.0,
+        };
+        let (b, holds) = wrist.blade(tee, Vec3::Z, -1.0, size, 1.6 / 18.0);
+        assert!(holds && b.is_finite());
+        let rel_z = b.z - tee.z;
+        assert!((-0.55..=0.25).contains(&rel_z), "wrist blade out of sweep range: {rel_z}");
+        // Non-finite pass target must not panic or corrupt skater state.
+        let mut sk = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 1.0, 7);
+        let mut b = puck(0.0, 1.0);
+        let mut now = Icing::default();
+        sk.step(DT, Want::Pass(Vec3::splat(f32::NAN)), &mut b, true, &[], &mut now);
+        assert!(sk.place().0.is_finite() && b.at.is_finite());
     }
 }

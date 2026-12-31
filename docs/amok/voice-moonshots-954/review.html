@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AMOK Review — Live Voice Moonshots (#954)</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f2cc60; --green:#3fb950; --blue:#58a6ff; --purple:#d2a8ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:32px; background:var(--bg); color:var(--text); font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; max-width:1100px; margin-inline:auto; }
+  h1 { margin:0 0 6px; font-size:28px; }
+  h2 { margin:28px 0 12px; font-size:18px; border-bottom:1px solid var(--border); padding-bottom:6px; color:var(--gold); }
+  .sub { color:var(--muted); margin-bottom:20px; }
+  .badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:11px; font-weight:600; background:#23863633; color:var(--green); border:1px solid #238636; margin-right:6px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; margin:16px 0; }
+  .kpi { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px 16px; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--gold); }
+  .kpi .lbl { font-size:12px; color:var(--muted); }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--border); border-radius:8px; overflow:hidden; margin:10px 0 18px; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--border); font-size:13px; vertical-align:top; }
+  th { background:#1c2128; color:var(--muted); font-weight:600; }
+  code { background:#21262d; padding:1px 5px; border-radius:4px; font-size:12px; color:#79c0ff; }
+  .img-wrap { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; overflow-x:auto; }
+  ul { padding-left:20px; }
+</style>
+</head>
+<body>
+  <h1>AMOK Review: Live Voice Moonshots (#954)</h1>
+  <div class="sub">
+    <span class="badge">ZERO-GPL MPL-2.0 CORE</span>
+    <span class="badge">0 UNSAFE</span>
+    <span class="badge">0 CARGO.TOML EDITS</span>
+    <span class="badge">10/10 AUDIT FINDINGS CLOSED</span>
+    Branch <code>gemini/voice-amok-954</code> · Apple M5 <code>--release</code> measurements
+  </div>
+
+  <div class="grid">
+    <div class="kpi"><div class="val">11.96 µs</div><div class="lbl">10,000-person CrowdMurmurBed (1 slot, 0 alloc)</div></div>
+    <div class="kpi"><div class="val">26.1 µs</div><div class="lbl">FPVD1 resident Unix socket ping/pong RTT</div></div>
+    <div class="kpi"><div class="val">16.03 ns</div><div class="lbl">Eris inverse-square dB SPL audibility/call</div></div>
+    <div class="kpi"><div class="val">+4.35 dB</div><div class="lbl">Catmull-Rom 4-tap SNR vs 2-tap linear (9 kHz)</div></div>
+  </div>
+
+  <h2>1. Measured Latency Budget</h2>
+  <div class="img-wrap"><img src="./assets/voice_moonshots_latency.svg" alt="Live Voice Moonshots Latency Chart" style="max-width:100%;height:auto"/></div>
+
+  <h2>2. Four Moonshots + Live Wiring Matrix</h2>
+  <table>
+    <tr><th>Slice / Moonshot</th><th>Crate(s)</th><th>Key Primitive</th><th>Measured Proof</th></tr>
+    <tr><td><b>#1 Resident Mux Daemon &amp; Shm Spec</b></td><td><code>foreplay-audio</code></td><td><code>FPVD1</code> single-socket 16-slot mux + <code>FPSHM001</code> exact <code>262,144 B</code> layout</td><td>1,380 frames / 1,392 slot switches in 56.03 ms; 26.1 µs RTT; idle Drop &lt; 500 ms</td></tr>
+    <tr><td><b>#2 Causal Pre-Warming</b></td><td><code>foreplay-audio</code> + <code>foreplay-showcase</code></td><td><code>VoicePrewarmer</code> on approaching meetings + bounded <code>VoiceStreamCache</code></td><td>28.96 µs arrival cache hit (4 FPVS1 frames); cancelled cleanly on fight/abort</td></tr>
+    <tr><td><b>#3 10k-Person Murmur Bed</b></td><td><code>foreplay-audio</code> + <code>foreplay-persona</code></td><td><code>CrowdMurmurBed</code> (3-band formant) + <code>CrowdMoodSample</code></td><td>11.96 µs p50 for 10k voices; panic RMS 0.0844 vs happy 0.0273 vs mourn 0.0115</td></tr>
+    <tr><td><b>#4 Closed-Loop Acoustic Perception</b></td><td><code>foreplay-audio</code> + <code>foreplay-eris</code></td><td><code>28 B</code> <code>AcousticPulse</code> (pre-attenuation source RMS) → <code>Cast::hear_acoustic</code></td><td>Shout 91.0 dB vs Whisper 43.0 dB SPL; 16.03 ns/call; camera-distance invariant</td></tr>
+    <tr><td><b>Cynic Fixes &amp; Live Showcase Wiring</b></td><td><code>foreplay-audio</code> + <code>foreplay-showcase</code></td><td>4-tap Catmull-Rom resampler + <code>slot_walkers</code> + persisted <code>stream_faces</code></td><td>+4.35 dB SNR @ 9 kHz; 0.333 µs p50 16-NPC <code>step_batch</code></td></tr>
+  </table>
+
+  <h2>3. Zero-Gap Audit Ledger (4 P1 + 6 P2 → All Closed)</h2>
+  <table>
+    <tr><th>ID</th><th>Sev</th><th>Finding</th><th>Kintsugi Closure</th></tr>
+    <tr><td>P1-1</td><td>P1</td><td><code>ResidentVoiceDaemon::drop</code> deadlocked on open idle socket</td><td>50 ms <code>DAEMON_POLL_TIMEOUT</code> + shutdown poll in read loop; regression test passes</td></tr>
+    <tr><td>P1-2</td><td>P1</td><td><code>AcousticPulse.slot</code> mixed recorded IDs and stream slots</td><td>Packed <code>source_kind: u8</code> into existing padding (still 28 B exact) + <code>slot_walkers</code> map</td></tr>
+    <tr><td>P1-3</td><td>P1</td><td>Double-attenuation &amp; culled stream silent pulses</td><td>Pre-attenuation source RMS on both recorded &amp; culled stream voices; invariance test</td></tr>
+    <tr><td>P1-4</td><td>P1</td><td>Unwired S4 methods &amp; discarded <code>FaceMuscleState</code></td><td>Persisted <code>stream_faces</code> blended in <code>Crowd::draws</code>; <code>prewarm_approaching_meetings</code> wired into <code>Crowd::step</code></td></tr>
+    <tr><td>P2-1..6</td><td>P2</td><td>Double +1.5 m ray offset, fight cancel, cache desync, daemon epochs/handles, scratch alloc, <code>Aim::Taken</code></td><td>All 6 repaired &amp; verified by targeted regression tests</td></tr>
+  </table>
+
+  <h2>4. Honest Parking Lot</h2>
+  <ul>
+    <li>External GPL <code>ursula-daemon</code> binary plugging into <code>FPVD1</code>/<code>FPSHM001</code> waits on English talking weights passing ear review (<code>ursula/talking-voice-cinema-v1</code>).</li>
+    <li>Host measurements on Apple M5 ≠ x86_64/x17 bare-metal target; re-bench on x17 when integrating with full Fernbank playtest.</li>
+    <li>2-sample group-delay jump across dynamic unity ↔ Catmull-Rom rate switches is non-issue for fixed-rate streams (note for future dynamic pitch-shift streams).</li>
+  </ul>
+</body>
+</html>

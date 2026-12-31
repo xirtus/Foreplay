@@ -24,6 +24,7 @@ pub use foreplay_core::minigames::{
 use crate::clock::{SimClock, SimRng};
 use crate::digest::SimHasher;
 use crate::events::SimEventQueue;
+use crate::finite_math::{clamp_finite_f32, finite_nonneg_f32};
 use crate::ids::{StableEntityIndex, StableSimId};
 
 macro_rules! define_security_id {
@@ -459,6 +460,8 @@ pub enum SecurityError {
         entity: StableSimId,
         component: String,
     },
+    #[error("non-finite floating-point parameter `{parameter}`")]
+    NonFiniteParameter { parameter: String },
 }
 
 /// ECS lock component combining key matching, alarm radius, auto-relock timer, and [`LockpickMinigame`].
@@ -506,7 +509,7 @@ impl LockState {
     /// Sets the noise radius emitted when a lockpick breaks or runs out of picks.
     #[must_use]
     pub fn with_alarm_noise_radius(mut self, radius: f32) -> Self {
-        self.alarm_noise_radius = radius.max(0.0);
+        self.alarm_noise_radius = finite_nonneg_f32(radius);
         self
     }
 
@@ -520,8 +523,16 @@ impl LockState {
     /// Configures automatic relocking `secs` seconds after unlocking at `hz` tick rate.
     #[must_use]
     pub fn with_relock_after_secs(mut self, secs: f32, hz: u32) -> Self {
-        let ticks = (secs.max(0.0) * (hz.max(1) as f32)).round() as u32;
-        self.relock_after_ticks = Some(ticks);
+        let safe_secs = finite_nonneg_f32(secs);
+        let ticks = (safe_secs * (hz.max(1) as f32)).round();
+        let ticks_u32 = if !ticks.is_finite() || ticks <= 0.0 {
+            0
+        } else if ticks >= u32::MAX as f32 {
+            u32::MAX
+        } else {
+            ticks as u32
+        };
+        self.relock_after_ticks = Some(ticks_u32);
         self
     }
 }
@@ -739,11 +750,12 @@ fn emit_alarm_if_configured(
     noise_radius: f32,
     reason: AlarmReason,
 ) {
-    if noise_radius > 0.0 {
+    let radius = finite_nonneg_f32(noise_radius);
+    if radius > 0.0 {
         events.push(SecurityEvent::AlarmTriggered {
             lock: lock_id,
             culprit,
-            noise_radius,
+            noise_radius: radius,
             reason,
         });
     }
@@ -1098,10 +1110,20 @@ pub fn step_security_system(
                     if picks_available == 0 {
                         return Err(SecurityError::OutOfPicks);
                     }
+                    if let Some(raw_spot) = sweet_spot_deg
+                        && !raw_spot.is_finite()
+                    {
+                        return Err(SecurityError::NonFiniteParameter {
+                            parameter: "sweet_spot_deg".to_owned(),
+                        });
+                    }
 
-                    let spot = sweet_spot_deg
-                        .unwrap_or_else(|| (rng.next_f32() * 180.0) - 90.0)
-                        .clamp(-90.0, 90.0);
+                    let spot = clamp_finite_f32(
+                        sweet_spot_deg.unwrap_or_else(|| (rng.next_f32() * 180.0) - 90.0),
+                        -90.0,
+                        90.0,
+                        0.0,
+                    );
                     let mg = LockpickMinigame::from_difficulty(
                         lock_state.difficulty,
                         spot,
@@ -1131,6 +1153,14 @@ pub fn step_security_system(
                 lock,
                 delta_deg,
             } => {
+                if !delta_deg.is_finite() {
+                    events.push(SecurityEvent::CommandRejected {
+                        error: SecurityError::NonFiniteParameter {
+                            parameter: "delta_deg".to_owned(),
+                        },
+                    });
+                    continue;
+                }
                 let res =
                     with_active_minigame_mut(&entity_index, &mut lock_query, actor, lock, |mg| {
                         mg.rotate_pick(delta_deg);
@@ -1145,6 +1175,14 @@ pub fn step_security_system(
                 lock,
                 angle_deg,
             } => {
+                if !angle_deg.is_finite() {
+                    events.push(SecurityEvent::CommandRejected {
+                        error: SecurityError::NonFiniteParameter {
+                            parameter: "angle_deg".to_owned(),
+                        },
+                    });
+                    continue;
+                }
                 let res =
                     with_active_minigame_mut(&entity_index, &mut lock_query, actor, lock, |mg| {
                         mg.set_pick_angle(angle_deg);
@@ -1160,6 +1198,11 @@ pub fn step_security_system(
                 tension_torque,
             } => {
                 let res = (|| -> Result<(), SecurityError> {
+                    if !tension_torque.is_finite() {
+                        return Err(SecurityError::NonFiniteParameter {
+                            parameter: "tension_torque".to_owned(),
+                        });
+                    }
                     let lock_entity = resolve_entity(&entity_index, lock)?;
                     let (_, mut lock_state) = lock_query.get_mut(lock_entity).map_err(|_| {
                         SecurityError::MissingComponent {

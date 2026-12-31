@@ -646,7 +646,10 @@ impl Play {
         if l.built {
             s.world_pad(p.x, p.y, p.z, 0.10, sat(dt * 8.0));
         } else {
-            s.press(p.x, p.z, 0.085, sat(dt * 2.2), sat(dt * 7.0));
+            s.apply_contact(&foreplay_ground::GroundContact {
+                flat: sat(dt * 7.0),
+                ..foreplay_ground::GroundContact::paw([p.x, p.z], 0.0, 0.085, sat(dt * 2.2) * 80.0)
+            });
         }
         self.you.pat_in -= dt;
         if self.you.pat_in < 0.0 {

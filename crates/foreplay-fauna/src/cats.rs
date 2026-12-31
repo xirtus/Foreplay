@@ -961,3 +961,77 @@ fn gaits() -> Vec<Gait> {
 pub(crate) fn in_tail(on: usize) -> bool {
     on == bone::TAIL || on > bone::LEGS + 17
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_cat_sane(plan: &Plan) {
+        assert!(!plan.bones.is_empty() && !plan.flesh.is_empty());
+        for (i, b) in plan.bones.iter().enumerate() {
+            assert!(b.head.is_finite() && b.tail.is_finite(), "{} bone {i} non-finite", plan.name);
+            if let Some(p) = b.parent {
+                assert!(p < i, "{} bone {i} parent {p} not topological", plan.name);
+            }
+        }
+        for (i, f) in plan.flesh.iter().enumerate() {
+            assert!(f.bone < plan.bones.len(), "{} flesh {i} bone oob", plan.name);
+            assert!(f.a.is_finite() && f.b.is_finite() && f.ra.is_finite() && f.rb.is_finite());
+            // `flesh[0]` carries the measured SDF face-mask sentinel on `bone::HEAD`.
+            if i == 0 {
+                assert_eq!(f.bone, bone::HEAD, "{} mask sentinel must attach to HEAD", plan.name);
+            } else {
+                assert!(
+                    f.ra > 0.0 && f.rb > 0.0 && f.wide > 0.0,
+                    "{} flesh {i} non-positive: ra={} rb={} wide={}",
+                    plan.name,
+                    f.ra,
+                    f.rb,
+                    f.wide
+                );
+            }
+        }
+        for [l, r] in [[0, 1], [2, 3]] {
+            let bl = plan.bones[plan.legs[l].foot];
+            let br = plan.bones[plan.legs[r].foot];
+            assert!((bl.tail.x + br.tail.x).abs() < 1e-4, "{} asymmetric foot", plan.name);
+            assert!((bl.tail.y - br.tail.y).abs() < 1e-4);
+            assert!((bl.tail.z - br.tail.z).abs() < 1e-4);
+        }
+        assert!((plan.eyes[0].x + plan.eyes[1].x).abs() < 1e-4, "{} asymmetric eyes", plan.name);
+        assert!(plan.mass > 0.0 && plan.mass.is_finite());
+        let tb = plan.tail_bones();
+        assert!(tb.end <= plan.bones.len(), "{} invalid tail range {tb:?}", plan.name);
+        if plan.name == "bobcat" {
+            assert!(tb.is_empty(), "bobcat should have a single-bone bobbed tail, got {tb:?}");
+        } else {
+            assert!(!tb.is_empty(), "{} should have a multi-bone tail", plan.name);
+        }
+        assert_eq!(plan.gaits.len(), 3);
+        for w in plan.gaits.windows(2) {
+            assert!(w[1].from > w[0].from);
+            assert!(w[1].arch[0] >= w[0].arch[0], "{} bound arch should grow with speed", plan.name);
+        }
+    }
+
+    #[test]
+    fn all_cats_have_valid_proportions_symmetry_and_distinct_sizes() {
+        let puma = Plan::puma(1);
+        let lion = Plan::lion(1);
+        let lioness = Plan::lioness(1);
+        let tiger = Plan::tiger(1);
+        let white_tiger = Plan::white_tiger(1);
+        let leopard = Plan::leopard(1);
+        let bobcat = Plan::bobcat(1);
+
+        for cat in [&puma, &lion, &lioness, &tiger, &white_tiger, &leopard, &bobcat] {
+            assert_cat_sane(cat);
+        }
+        assert!(lion.mass > puma.mass && puma.mass > bobcat.mass);
+        assert!(lion.shoulder() > puma.shoulder() && puma.shoulder() > bobcat.shoulder());
+        assert_eq!(tiger.bones.len(), white_tiger.bones.len());
+        assert_eq!(tiger.mass, white_tiger.mass);
+        assert!(!tiger.skin.pale && white_tiger.skin.pale);
+        assert!(in_tail(bone::TAIL) && !in_tail(bone::CHEST));
+    }
+}

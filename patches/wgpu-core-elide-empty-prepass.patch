@@ -1,0 +1,305 @@
+diff -ruN a/src/command/compute.rs b/src/command/compute.rs
+--- a/src/command/compute.rs	2006-07-23 20:21:28
++++ b/src/command/compute.rs	2026-12-27 17:14:35
+@@ -927,34 +927,66 @@
+     // Stop the current command encoder.
+     parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
+ 
+-    // Create a new command encoder, which we will insert _before_ the body of the compute pass.
+-    //
+-    // Use that buffer to insert barriers and clear discarded images.
+-    let transit = parent_state
+-        .raw_encoder
+-        .open_pass(hal_label(
+-            Some("(wgpu internal) Pre Pass"),
++    let barriers_are_noop = CommandEncoder::barriers_are_noop(device.backend());
++    if !pending_discard_init_fixups.is_empty() {
++        // Create a new command encoder, which we will insert _before_ the body of the compute pass.
++        //
++        // Use that buffer to clear discarded images and insert barriers.
++        let transit = parent_state
++            .raw_encoder
++            .open_pass(hal_label(
++                Some("(wgpu internal) Pre Pass"),
++                device.instance_flags,
++            ))
++            .map_pass_err(pass_scope)?;
++        fixup_discarded_surfaces(
++            pending_discard_init_fixups.into_iter(),
++            transit,
++            &mut parent_state.tracker.textures,
++            device,
++            parent_state.snatch_guard,
++        );
++        if barriers_are_noop {
++            parent_state
++                .tracker
++                .buffers
++                .set_from_tracker(&intermediate_trackers.buffers);
++            parent_state
++                .tracker
++                .textures
++                .set_from_tracker(&intermediate_trackers.textures);
++            parent_state.tracker.buffers.clear_transitions();
++            parent_state.tracker.textures.clear_transitions();
++        } else {
++            CommandEncoder::insert_barriers_from_tracker(
++                transit,
++                parent_state.tracker,
++                &intermediate_trackers,
++                parent_state.snatch_guard,
++            );
++        }
++        // Close the command encoder, and swap it with the previous.
++        parent_state
++            .raw_encoder
++            .close_and_swap()
++            .map_pass_err(pass_scope)?;
++    } else {
++        parent_state
++            .tracker
++            .buffers
++            .set_from_tracker(&intermediate_trackers.buffers);
++        parent_state
++            .tracker
++            .textures
++            .set_from_tracker(&intermediate_trackers.textures);
++        CommandEncoder::drain_barriers_into_pre_pass(
++            parent_state.raw_encoder,
++            parent_state.tracker,
++            parent_state.snatch_guard,
+             device.instance_flags,
+-        ))
++        )
+         .map_pass_err(pass_scope)?;
+-    fixup_discarded_surfaces(
+-        pending_discard_init_fixups.into_iter(),
+-        transit,
+-        &mut parent_state.tracker.textures,
+-        device,
+-        parent_state.snatch_guard,
+-    );
+-    CommandEncoder::insert_barriers_from_tracker(
+-        transit,
+-        parent_state.tracker,
+-        &intermediate_trackers,
+-        parent_state.snatch_guard,
+-    );
+-    // Close the command encoder, and swap it with the previous.
+-    parent_state
+-        .raw_encoder
+-        .close_and_swap()
+-        .map_pass_err(pass_scope)?;
++    }
+ 
+     Ok(())
+ }
+diff -ruN a/src/command/mod.rs b/src/command/mod.rs
+--- a/src/command/mod.rs	2006-07-23 20:21:28
++++ b/src/command/mod.rs	2026-12-27 17:14:35
+@@ -1106,6 +1106,54 @@
+         }
+     }
+ 
++    /// Returns `true` for HAL backends whose `transition_buffers` and
++    /// `transition_textures` implementations are empty no-ops.
++    pub(crate) fn barriers_are_noop(backend: wgt::Backend) -> bool {
++        matches!(backend, wgt::Backend::Metal | wgt::Backend::Noop)
++    }
++
++    /// Drains pending barriers from `base` and opens a `(wgpu internal) Pre Pass`
++    /// command buffer only when at least one non-no-op barrier must be emitted.
++    pub(crate) fn drain_barriers_into_pre_pass(
++        encoder: &mut InnerCommandEncoder,
++        base: &mut Tracker,
++        snatch_guard: &SnatchGuard,
++        instance_flags: wgt::InstanceFlags,
++    ) -> Result<(), DeviceError> {
++        profiling::scope!("drain_barriers");
++
++        if Self::barriers_are_noop(encoder.device.backend()) {
++            base.buffers.clear_transitions();
++            base.textures.clear_transitions();
++            return Ok(());
++        }
++
++        let buffer_barriers = base
++            .buffers
++            .drain_transitions(snatch_guard)
++            .collect::<Vec<_>>();
++        let (transitions, textures) = base.textures.drain_transitions(snatch_guard);
++        let texture_barriers = transitions
++            .into_iter()
++            .enumerate()
++            .map(|(i, p)| p.into_hal(textures[i].unwrap().raw()))
++            .collect::<Vec<_>>();
++
++        if buffer_barriers.is_empty() && texture_barriers.is_empty() {
++            return Ok(());
++        }
++
++        let transit = encoder.open_pass(hal_label(
++            Some("(wgpu internal) Pre Pass"),
++            instance_flags,
++        ))?;
++        unsafe {
++            transit.transition_buffers(&buffer_barriers);
++            transit.transition_textures(&texture_barriers);
++        }
++        encoder.close_and_swap()
++    }
++
+     pub(crate) fn insert_barriers_from_device_tracker(
+         raw: &mut dyn hal::DynCommandEncoder,
+         base: &mut DeviceTracker,
+diff -ruN a/src/command/query.rs b/src/command/query.rs
+--- a/src/command/query.rs	2006-07-23 20:21:28
++++ b/src/command/query.rs	2026-12-27 17:14:35
+@@ -75,6 +75,10 @@
+         }
+     }
+ 
++    pub(crate) fn is_empty(&self) -> bool {
++        self.map.is_empty()
++    }
++
+     pub fn use_query_set(&mut self, query_set: &Arc<QuerySet>, query: u32) -> bool {
+         let vec_pair = self
+             .map
+diff -ruN a/src/command/render.rs b/src/command/render.rs
+--- a/src/command/render.rs	2006-07-23 20:21:28
++++ b/src/command/render.rs	2026-12-27 17:14:35
+@@ -2717,10 +2717,17 @@
+         (trackers, pending_discard_init_fixups, pending_query_resets)
+     };
+ 
+-    let encoder = &mut parent_state.raw_encoder;
+-    let tracker = &mut parent_state.tracker;
++    let encoder = &mut *parent_state.raw_encoder;
++    let tracker = &mut *parent_state.tracker;
+ 
+-    {
++    let barriers_are_noop = CommandEncoder::barriers_are_noop(device.backend());
++    let needs_indirect_validation =
++        device.indirect_validation.is_some() && !indirect_draw_validation_batcher.is_empty();
++    let needs_pre_pass = !pending_discard_init_fixups.is_empty()
++        || !pending_query_resets.is_empty()
++        || needs_indirect_validation;
++
++    if needs_pre_pass {
+         let transit = encoder
+             .open_pass(hal_label(
+                 Some("(wgpu internal) Pre Pass"),
+@@ -2740,29 +2747,48 @@
+             .reset_queries(transit, parent_state.snatch_guard)
+             .map_pass_err(pass_scope)?;
+ 
+-        CommandEncoder::insert_barriers_from_scope(
+-            transit,
+-            tracker,
+-            &scope,
+-            parent_state.snatch_guard,
+-        );
++        if barriers_are_noop {
++            tracker.buffers.set_from_usage_scope(&scope.buffers);
++            tracker.textures.set_from_usage_scope(&scope.textures);
++            tracker.buffers.clear_transitions();
++            tracker.textures.clear_transitions();
++        } else {
++            CommandEncoder::insert_barriers_from_scope(
++                transit,
++                tracker,
++                &scope,
++                parent_state.snatch_guard,
++            );
++        }
+ 
+-        if let Some(ref indirect_validation) = device.indirect_validation {
+-            indirect_validation
+-                .draw
+-                .inject_validation_pass(
+-                    device,
+-                    parent_state.snatch_guard,
+-                    parent_state.indirect_draw_validation_resources,
+-                    parent_state.temp_resources,
+-                    transit,
+-                    indirect_draw_validation_batcher,
+-                )
+-                .map_pass_err(pass_scope)?;
++        if needs_indirect_validation {
++            if let Some(ref indirect_validation) = device.indirect_validation {
++                indirect_validation
++                    .draw
++                    .inject_validation_pass(
++                        device,
++                        parent_state.snatch_guard,
++                        parent_state.indirect_draw_validation_resources,
++                        parent_state.temp_resources,
++                        transit,
++                        indirect_draw_validation_batcher,
++                    )
++                    .map_pass_err(pass_scope)?;
++            }
+         }
+-    }
+ 
+-    encoder.close_and_swap().map_pass_err(pass_scope)?;
++        encoder.close_and_swap().map_pass_err(pass_scope)?;
++    } else {
++        tracker.buffers.set_from_usage_scope(&scope.buffers);
++        tracker.textures.set_from_usage_scope(&scope.textures);
++        CommandEncoder::drain_barriers_into_pre_pass(
++            encoder,
++            tracker,
++            parent_state.snatch_guard,
++            device.instance_flags,
++        )
++        .map_pass_err(pass_scope)?;
++    }
+ 
+     Ok(())
+ }
+diff -ruN a/src/indirect_validation/draw.rs b/src/indirect_validation/draw.rs
+--- a/src/indirect_validation/draw.rs	2006-07-23 20:21:28
++++ b/src/indirect_validation/draw.rs	2026-12-27 17:14:35
+@@ -982,6 +982,10 @@
+         }
+     }
+ 
++    pub(crate) fn is_empty(&self) -> bool {
++        self.batches.is_empty()
++    }
++
+     /// Add an indirect draw to be validated.
+     ///
+     /// Returns the index of the indirect buffer in `indirect_draw_validation_resources`
+diff -ruN a/src/track/buffer.rs b/src/track/buffer.rs
+--- a/src/track/buffer.rs	2006-07-23 20:21:28
++++ b/src/track/buffer.rs	2026-12-27 17:14:35
+@@ -349,6 +349,11 @@
+         buffer_barriers
+     }
+ 
++    /// Clears any pending transitions without constructing HAL barriers.
++    pub(crate) fn clear_transitions(&mut self) {
++        self.temp.clear();
++    }
++
+     /// Sets the state of a single buffer.
+     ///
+     /// If a transition is needed to get the buffer into the given state, that transition
+diff -ruN a/src/track/texture.rs b/src/track/texture.rs
+--- a/src/track/texture.rs	2006-07-23 20:21:28
++++ b/src/track/texture.rs	2026-12-27 17:14:35
+@@ -495,6 +495,11 @@
+         (transitions, textures)
+     }
+ 
++    /// Clears any pending transitions without constructing HAL barriers.
++    pub(crate) fn clear_transitions(&mut self) {
++        self.temp.clear();
++    }
++
+     /// Sets the state of a single texture.
+     ///
+     /// If a transition is needed to get the texture into the given state, that transition

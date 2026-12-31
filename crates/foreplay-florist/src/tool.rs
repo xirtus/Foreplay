@@ -370,7 +370,7 @@ impl Tool {
         let area = p.mix.iter().all(|m| self.shelf.get(&m.kind).is_some_and(|k| k.card().family == Family::Areas));
         let mid = Vec2::new(self.look.at.x, self.look.at.z);
         let away = done.partly && !hand::samples(&p.shape).iter().any(|s| s.distance(mid) < 50.0);
-        if !done.stands.is_empty() || !done.trouble.is_empty() || p.hidden || area || away {
+        if !done.stands().is_empty() || !done.trouble.is_empty() || p.hidden || area || away {
             return self.bare = None;
         }
         if self.bare.is_some_and(|b| b.0 == id) {

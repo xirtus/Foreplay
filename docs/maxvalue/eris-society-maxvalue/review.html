@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>foreplay-eris::society — MaxValue / Moonshot / AMOK Review</title>
+<style>
+  :root {
+    --bg: #0c0f14; --panel: #131922; --line: #232d3c; --fg: #e8eef7;
+    --muted: #8b9bb4; --gold: #f5b942; --teal: #35d0ba; --ok: #42d392; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--fg); padding: 32px 24px 64px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 16px; border-bottom: 1px solid var(--line); padding-bottom: 18px; }
+  h1 { margin: 0; font-size: 27px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); margin-top: 4px; font-size: 13.5px; }
+  .badge { background: rgba(66,211,146,.14); color: var(--ok); border: 1px solid rgba(66,211,146,.38); border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: 22px 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .kpi { font-size: 26px; font-weight: 800; color: var(--gold); letter-spacing: -0.02em; }
+  .kpi.teal { color: var(--teal); }
+  .kpi.ok { color: var(--ok); }
+  .label { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+  .note { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  section { margin-top: 28px; }
+  h2 { font-size: 18px; margin: 0 0 12px; color: #fff; border-left: 3px solid var(--gold); padding-left: 10px; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
+  .svgbox { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 13.5px; }
+  th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: #10151d; }
+  tr:last-child td { border-bottom: none; }
+  code { background: #1a2230; padding: 1px 6px; border-radius: 5px; font-size: 12.5px; color: #b7d5ff; }
+  .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(66,211,146,.15); color: var(--ok); }
+  .pill.gold { background: rgba(245,185,66,.15); color: var(--gold); }
+  .callout { background: rgba(245,185,66,.08); border: 1px solid rgba(245,185,66,.35); border-radius: 10px; padding: 14px 16px; margin-top: 14px; font-size: 13.5px; }
+  footer { color: var(--muted); font-size: 12.5px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1><code>foreplay-eris::society</code> — MaxValue / Moonshot / AMOK Review</h1>
+      <div class="sub">Based cleanly on <code>origin/master</code> (<code>44d477767</code>, incl. merged <code>#1147</code>) · Apple M5 <code>--release</code> · 0 edits to <code>living/*</code> or <code>Cargo.toml</code></div>
+    </div>
+    <div class="badge">5/5 KEPT · 119/119 PASS · SHIP</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">W1-A Traffic ρ-Orbit Collapse</div>
+      <div class="kpi ok">163×</div>
+      <div class="note"><code>72.5 ms → 444 µs</code> p50 · <code>95.8 ms → 595 µs</code> p99 (<code>221×</code> oracle wall)</div>
+    </div>
+    <div class="card">
+      <div class="label">W1-B DualCultureField (32 B)</div>
+      <div class="kpi teal">127.8×</div>
+      <div class="note"><code>3.25 ns/npc</code> · <code>r=1.000000</code> · <code>err ≤ 5.96e-8</code> on ALL 4 climates</div>
+    </div>
+    <div class="card">
+      <div class="label">W1-C 10M × 365d Counterfactual</div>
+      <div class="kpi">5.314 ms</div>
+      <div class="note">4k quarters × 10k events × 2 forks · <code>drift=0¢</code> · 9.4× under 50 ms</div>
+    </div>
+    <div class="card">
+      <div class="label">W1-D AcousticRing Bus</div>
+      <div class="kpi ok">0.708 µs</div>
+      <div class="note">p99 (p50 <code>0.584 µs</code>) · 32 memes · <code>4,120 B</code> · 0 allocs · 0 unsafe</div>
+    </div>
+    <div class="card">
+      <div class="label">W1-E Kintsugi P2 Closure</div>
+      <div class="kpi teal">0 P0 / 0 P1</div>
+      <div class="note"><code>RoadSpatialGrid</code> overflow + <code>r≥2</code> fix · <code>Aligned64</code> FFI (<code>10/10</code>)</div>
+    </div>
+  </div>
+
+  <section class="two">
+    <div class="svgbox">
+      <h2 style="margin-bottom:10px;">W1-A <code>step_edges</code> Before vs After (log scale, µs)</h2>
+      <svg viewBox="0 0 490 215" width="100%" role="img" aria-label="Before vs after MacroTraffic step_edges latency">
+        <defs>
+          <linearGradient id="gBad" x1="0" x2="1"><stop offset="0" stop-color="#b84444"/><stop offset="1" stop-color="#ff6b6b"/></linearGradient>
+          <linearGradient id="gOk" x1="0" x2="1"><stop offset="0" stop-color="#229968"/><stop offset="1" stop-color="#42d392"/></linearGradient>
+          <linearGradient id="gTeal" x1="0" x2="1"><stop offset="0" stop-color="#1ca796"/><stop offset="1" stop-color="#35d0ba"/></linearGradient>
+        </defs>
+        <!-- log10 ticks from 100 us (x=120) to 100,000 us (x=450): 3 decades => 110 px/decade -->
+        <g stroke="#232d3c" stroke-width="1">
+          <line x1="120" y1="22" x2="120" y2="176"/>
+          <line x1="230" y1="22" x2="230" y2="176"/>
+          <line x1="340" y1="22" x2="340" y2="176"/>
+          <line x1="450" y1="22" x2="450" y2="176"/>
+        </g>
+        <!-- Baseline p50: 72498 us => log10=4.860 => (4.86-2)*110=315 px -->
+        <text x="112" y="48" fill="#e8eef7" font-size="11.5" text-anchor="end">Before p50</text>
+        <rect x="120" y="34" width="315" height="18" rx="4" fill="url(#gBad)"/>
+        <text x="430" y="47" fill="#fff" font-size="10.5" text-anchor="end" font-weight="700">72,498 µs</text>
+
+        <!-- Baseline p99: 95838 us => log10=4.982 => 328 px -->
+        <text x="112" y="82" fill="#e8eef7" font-size="11.5" text-anchor="end">Before p99</text>
+        <rect x="120" y="68" width="328" height="18" rx="4" fill="url(#gBad)"/>
+        <text x="443" y="81" fill="#fff" font-size="10.5" text-anchor="end" font-weight="700">95,838 µs</text>
+
+        <!-- After p50: 444.1 us => log10=2.647 => 71 px -->
+        <text x="112" y="122" fill="#e8eef7" font-size="11.5" text-anchor="end">After p50</text>
+        <rect x="120" y="108" width="71" height="18" rx="4" fill="url(#gOk)"/>
+        <text x="198" y="121" fill="#42d392" font-size="11" font-weight="700">444.1 µs (163× faster)</text>
+
+        <!-- After p99: 594.8 us => log10=2.774 => 85 px -->
+        <text x="112" y="156" fill="#e8eef7" font-size="11.5" text-anchor="end">After p99</text>
+        <rect x="120" y="142" width="85" height="18" rx="4" fill="url(#gTeal)"/>
+        <text x="212" y="155" fill="#35d0ba" font-size="11" font-weight="700">594.8 µs (161× faster)</text>
+
+        <g fill="#8b9bb4" font-size="10.5" text-anchor="middle">
+          <text x="120" y="196">100 µs</text>
+          <text x="230" y="196">1 ms</text>
+          <text x="340" y="196">10 ms</text>
+          <text x="450" y="196">100 ms</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="svgbox">
+      <h2 style="margin-bottom:10px;">W1-B <code>CultureField</code> vs <code>DualCultureField</code> (Pearson r)</h2>
+      <svg viewBox="0 0 490 215" width="100%" role="img" aria-label="Correlation lift of DualCultureField across all four media climates">
+        <text x="10" y="20" fill="#8b9bb4" font-size="11">Old 8-axis heuristic (gray) vs DualCultureField 32 B (teal/green)</text>
+        <!-- POS_12: 0.8834 vs 1.0000 -->
+        <text x="108" y="54" fill="#e8eef7" font-size="11.5" text-anchor="end">POS_12</text>
+        <rect x="118" y="38" width="230" height="10" rx="3" fill="#566378"/>
+        <text x="354" y="47" fill="#8b9bb4" font-size="10">0.8834</text>
+        <rect x="118" y="50" width="260" height="10" rx="3" fill="#42d392"/>
+        <text x="384" y="59" fill="#42d392" font-size="10" font-weight="700">1.000000</text>
+
+        <!-- MIX_7: 0.8152 vs 1.0000 -->
+        <text x="108" y="96" fill="#e8eef7" font-size="11.5" text-anchor="end">MIX_7</text>
+        <rect x="118" y="80" width="212" height="10" rx="3" fill="#566378"/>
+        <text x="336" y="89" fill="#8b9bb4" font-size="10">0.8152</text>
+        <rect x="118" y="92" width="260" height="10" rx="3" fill="#42d392"/>
+        <text x="384" y="101" fill="#42d392" font-size="10" font-weight="700">1.000000</text>
+
+        <!-- NEG_6: 0.3368 vs 1.0000 -->
+        <text x="108" y="138" fill="#e8eef7" font-size="11.5" text-anchor="end">NEG_6</text>
+        <rect x="118" y="122" width="88" height="10" rx="3" fill="#566378"/>
+        <text x="212" y="131" fill="#8b9bb4" font-size="10">0.3368</text>
+        <rect x="118" y="134" width="260" height="10" rx="3" fill="#35d0ba"/>
+        <text x="384" y="143" fill="#35d0ba" font-size="10" font-weight="700">1.000000</text>
+
+        <!-- NEG_3@18h: 0.0809 vs 1.0000 -->
+        <text x="108" y="180" fill="#e8eef7" font-size="11.5" text-anchor="end">NEG_3@18h</text>
+        <rect x="118" y="164" width="21" height="10" rx="3" fill="#ff6b6b"/>
+        <text x="145" y="173" fill="#ff6b6b" font-size="10">0.0809</text>
+        <rect x="118" y="176" width="260" height="10" rx="3" fill="#35d0ba"/>
+        <text x="384" y="185" fill="#35d0ba" font-size="10" font-weight="700">1.000000</text>
+
+        <text x="118" y="207" fill="#f5b942" font-size="10.5">eval: 3.25 ns/npc vs TownMedia::react 415.87 ns/npc (127.8×) · err ≤ 5.96e-8</text>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <h2>Full Verification Matrix (119 / 119 Passing, Zero Warnings)</h2>
+    <table>
+      <thead>
+        <tr><th>Suite</th><th>Result</th><th>Verified Evidence</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>foreplay-eris --lib</code></td><td><span class="pill">74 / 74 PASS</span></td><td><code>3.86 s</code> · incl. <code>RoadSpatialGrid</code> 100-road brute-force parity + 4,500-road <code>dim=64</code></td></tr>
+        <tr><td><code>living_society_oracle</code></td><td><span class="pill">4 / 4 PASS</span></td><td><code>0.07 s</code> (was <code>15.46 s</code>) · <code>10k×1k p50=444.1 µs · p99=594.8 µs</code> · <code>60d=0x145dca6bf95a0d38</code></td></tr>
+        <tr><td><code>traffic_orbit_oracle</code></td><td><span class="pill">3 / 3 PASS</span></td><td><code>0.01 s</code> · 10 topologies × 6 timesteps · 0 mismatches · <code>p50=446.7 µs · p99=1,003.3 µs</code></td></tr>
+        <tr><td><code>dual_culture_moonshot</code></td><td><span class="pill">3 / 3 PASS</span></td><td><code>0.05 s</code> · <code>eval=3.25 ns/npc</code> (<code>127.8×</code>) · <code>r=1.000000</code> · <code>err ≤ 5.96e-8</code></td></tr>
+        <tr><td><code>time_crystal_timeline</code></td><td><span class="pill">3 / 3 PASS</span></td><td><code>0.01 s</code> · 10M × 365d × 10k events × 2 branches = <code>5.314 ms</code> · <code>drift=0¢</code></td></tr>
+        <tr><td><code>acoustic_society_bus</code></td><td><span class="pill">4 / 4 PASS</span></td><td><code>0.00 s</code> · <code>p50=0.584 µs · p99=0.708 µs</code> · <code>4,120 B</code> · 0 allocs</td></tr>
+        <tr><td><code>cartridge_v2_abi</code></td><td><span class="pill">10 / 10 PASS</span></td><td><code>0.00 s</code> · 14 v2 exports + 9 codes + <code>Aligned64</code> unaligned/overlap/null FFI</td></tr>
+        <tr><td><code>c_abi_header_smoke</code></td><td><span class="pill">2 / 2 PASS</span></td><td><code>0.33 s</code> · strict C11 + C++17 + bidirectional 20-symbol drift check</td></tr>
+        <tr><td><code>culture_media_parity</code></td><td><span class="pill">3 / 3 PASS</span></td><td><code>0.01 s</code> · zero <code>.unwrap()</code> · explicit <code>&gt;=95%</code> mixed sign assert</td></tr>
+        <tr><td><code>living_society_adapter</code></td><td><span class="pill">4 / 4 PASS</span></td><td><code>0.02 s</code> · 0 <code>unsafe</code> · 0 edits to <code>living/*</code></td></tr>
+        <tr><td><code>five_moonshots_bench</code></td><td><span class="pill">5 / 5 PASS</span></td><td><code>0.01 s</code> · M1 <code>0.036/0.229 ms</code> · M2 <code>4.4 µs</code> · M3 <code>22.5×</code> · M4 <code>42 ns</code> · M5 <code>0x71338193553e7331</code></td></tr>
+        <tr><td><code>time_crystal_event_batch</code></td><td><span class="pill">4 / 4 PASS</span></td><td><code>0.05 s</code> · <code>city_sched</code> <code>19.03×</code> / <code>15.11×</code> / <code>14.23×</code></td></tr>
+        <tr><td>Fresh <code>GAP_AUDITOR</code></td><td><span class="pill gold">SHIP</span></td><td><code>0 P0 / 0 P1</code> · IEEE-754 proof over all <code>(2^32)^10</code> inputs + adversarial grid fuzz</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <b>MaxValue Stop-Loss #1 Reached:</b> All 5 Wave-1 candidates (`EV 53..125`) shipped cleanly with `0` killed bets. Remaining candidates (`Street::iter_car_positions`, `foreplay-eris-c` wrapper crate, `plugins/eris.fplugin` post-merge refresh, test `.unwrap()` nits) all score `&lt; 10` EV or wait on sibling PRs — stopping cleanly with zero busywork.
+    </div>
+  </section>
+
+  <footer>
+    <code>foreplay-eris</code> (MPL-2.0) · Branch <code>gemini/eris-society-maxvalue-amok</code> · Zero AI attribution · Zero Soma NPC learning · Zero edits to <code>living/*</code> or <code>Cargo.toml</code>.
+  </footer>
+</div>
+</body>
+</html>

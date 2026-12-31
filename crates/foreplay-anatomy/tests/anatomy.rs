@@ -372,3 +372,101 @@ fn statistics_for_report() {
     }
     assert!(bytes > 0);
 }
+
+#[test]
+fn bench_generate_anatomy_and_preset_digests() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn fnv1a(bytes: &[u8]) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+
+    let expected_hashes: [(MorphPreset, u64); 5] = [
+        (MorphPreset::Balanced, 0x32d3_8251_4998_aef2),
+        (MorphPreset::Slender, 0xf505_28df_d996_199e),
+        (MorphPreset::Robust, 0xfdc5_0dcf_7199_80b4),
+        (MorphPreset::Athletic, 0x8581_aa17_2743_b232),
+        (MorphPreset::Soft, 0xbebe_030c_95fb_5d7b),
+    ];
+    for (preset, expected_hash) in expected_hashes {
+        let dna = AnatomyDna::from_preset(preset);
+        let asset = generate_anatomy(&dna).unwrap();
+        let hash = fnv1a(asset.as_bytes());
+        eprintln!(
+            "ANATOMY_PRESET_HASH preset={preset:?} hash=0x{hash:016x} bytes={}",
+            asset.as_bytes().len()
+        );
+        #[cfg(not(debug_assertions))]
+        assert_eq!(
+            hash, expected_hash,
+            "bit-exact serialize() parity regression for preset {preset:?}"
+        );
+        #[cfg(debug_assertions)]
+        let _ = (hash, expected_hash);
+    }
+
+    let dna = AnatomyDna::default();
+    // Warmup
+    let _ = black_box(generate_anatomy(&dna).unwrap());
+    const ITERS: usize = 20;
+    let start = Instant::now();
+    let mut acc = 0usize;
+    for _ in 0..ITERS {
+        let asset = generate_anatomy(&dna).unwrap();
+        acc ^= asset.as_bytes().len();
+        black_box(&asset);
+    }
+    let elapsed = start.elapsed();
+    let ms_per_call = elapsed.as_secs_f64() * 1e3 / (ITERS as f64);
+    eprintln!("ANATOMY_GENERATE_BENCH iters={ITERS} ms_per_call={ms_per_call:.3} acc={acc}");
+}
+
+#[test]
+fn crafted_oob_parent_chain_and_overflow_ranges_return_err() {
+    let a = default_asset();
+    let dir = a.directory();
+
+    // 1. Crafted parent chain: bones[0].parent = 1, bones[1].parent = 999 (OOB).
+    // Previously caused an index-out-of-bounds panic in validate_semantics' parent-chain walk.
+    let mut bad_parent = a.serialize();
+    let bones_off = dir[ArrayRole::Bones as usize].offset as usize;
+    let bone_stride = core::mem::size_of::<Bone>();
+    // `Bone::parent` is the first u32 field (offset 0 within each Bone).
+    bad_parent[bones_off..bones_off + 4].copy_from_slice(&1u32.to_le_bytes());
+    bad_parent[bones_off + bone_stride..bones_off + bone_stride + 4]
+        .copy_from_slice(&999u32.to_le_bytes());
+    let err = AnatomyAsset::from_bytes(&bad_parent).unwrap_err();
+    assert!(
+        matches!(err, AnatomyError::InvalidBlob(_)),
+        "expected InvalidBlob for OOB parent chain, got {err:?}"
+    );
+
+    // 2. Crafted u32 overflow in muscle group triangle range: first_triangle=u32::MAX, triangle_count=2.
+    let mut bad_mg = a.serialize();
+    let mg_off = dir[ArrayRole::MuscleGroups as usize].offset as usize;
+    // MuscleGroup layout: pair(0), side(4), flags(8), _reserved(12), first_vertex(16),
+    // vertex_count(20), first_triangle(24), triangle_count(28).
+    bad_mg[mg_off + 24..mg_off + 28].copy_from_slice(&u32::MAX.to_le_bytes());
+    bad_mg[mg_off + 28..mg_off + 32].copy_from_slice(&2u32.to_le_bytes());
+    assert!(matches!(
+        AnatomyAsset::from_bytes(&bad_mg),
+        Err(AnatomyError::InvalidBlob(_))
+    ));
+
+    // 3. Crafted u32 overflow in fascia region cell range: first_cell=u32::MAX, cell_count=2.
+    let mut bad_fr = a.serialize();
+    let fr_off = dir[ArrayRole::FasciaRegions as usize].offset as usize;
+    // FasciaRegion layout: group(0), material(4), first_cell(8), cell_count(12).
+    bad_fr[fr_off + 8..fr_off + 12].copy_from_slice(&u32::MAX.to_le_bytes());
+    bad_fr[fr_off + 12..fr_off + 16].copy_from_slice(&2u32.to_le_bytes());
+    assert!(matches!(
+        AnatomyAsset::from_bytes(&bad_fr),
+        Err(AnatomyError::InvalidBlob(_))
+    ));
+}

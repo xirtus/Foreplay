@@ -56,6 +56,31 @@
 use bevy_math::{FloatExt as _, Quat, Vec3};
 use std::f32::consts::TAU;
 
+#[inline]
+fn safe_finite(x: f32, fallback: f32) -> f32 {
+    if x.is_finite() { x } else { fallback }
+}
+
+#[inline]
+fn safe_pos(x: f32, min_val: f32, fallback: f32) -> f32 {
+    if x.is_finite() && x > 0.0 {
+        x.max(min_val)
+    } else if x.is_finite() {
+        min_val
+    } else {
+        fallback
+    }
+}
+
+#[inline]
+fn safe_unit(x: f32) -> f32 {
+    if x.is_finite() {
+        x.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 /// How the wings of a real bird went through one beat, from 0 at the top. Each
 /// line is a mean, then sine and cosine of the beat, of twice the beat, and so
 /// on; angles in degrees against the trunk.
@@ -154,11 +179,12 @@ pub static GOOSE_FILM: Film = Film {
 
 /// The value of a line of a [`Film`], and how far it is from its mean.
 fn line(of: &[f32], phase: f32) -> (f32, f32) {
+    let p = safe_finite(phase, 0.0);
     let off = of[1..]
         .chunks_exact(2)
         .enumerate()
         .map(|(k, c)| {
-            let (s, o) = (phase * TAU * (k + 1) as f32).sin_cos();
+            let (s, o) = (p * TAU * (k + 1) as f32).sin_cos();
             c[0] * s + c[1] * o
         })
         .sum();
@@ -198,17 +224,21 @@ pub struct Way {
 /// in metres and the area of its wings in square metres.
 #[must_use]
 pub fn beats(weight: f32, span: f32, area: f32) -> f32 {
-    weight.powf(0.375)
+    let w = safe_pos(weight, 1e-4, 1.0);
+    let s = safe_pos(span, 1e-4, 1.0);
+    let a = safe_pos(area, 1e-4, 1.0);
+    w.powf(0.375)
         * 9.81f32.sqrt()
-        * span.powf(-23.0 / 24.0)
-        * area.powf(-1.0 / 3.0)
+        * s.powf(-23.0 / 24.0)
+        * a.powf(-1.0 / 3.0)
         * 1.2f32.powf(-0.375)
 }
 
 /// How far the wings of a bird of this span go from top to bottom, in degrees.
 #[must_use]
 pub fn reach(span: f32) -> f32 {
-    67.0 * span.powf(-0.24)
+    let s = safe_pos(span, 1e-4, 1.0);
+    67.0 * s.powf(-0.24)
 }
 
 const GULL: Way = Way {
@@ -542,6 +572,9 @@ const BOTH: f32 = 0.6;
 /// A line that goes to and fro about once a unit of `x` and never comes back to
 /// the same: 0 on average, with a standard deviation of 1.
 fn drift(x: f32, own: f32) -> f32 {
+    if !x.is_finite() || !own.is_finite() {
+        return 0.0;
+    }
     [0.40f32, 0.75, 1.10, 1.45]
         .into_iter()
         .enumerate()
@@ -557,8 +590,14 @@ impl Limb {
         let mut all = [Vec3::ZERO; 4];
         let mut turn = Quat::IDENTITY;
         for (k, (joint, long)) in self.joints.iter().zip(wing.bones).enumerate() {
-            turn *= *joint;
-            all[k + 1] = all[k] + turn * Vec3::X * long;
+            let j = if joint.is_finite() && joint.length_squared() > 1e-12 {
+                joint.normalize()
+            } else {
+                Quat::IDENTITY
+            };
+            let len = if long.is_finite() { long.max(0.0) } else { 0.0 };
+            turn = (turn * j).normalize();
+            all[k + 1] = all[k] + turn * Vec3::X * len;
         }
         all
     }
@@ -567,6 +606,9 @@ impl Limb {
 /// The same turn on the other wing.
 #[must_use]
 pub fn mirrored(turn: Quat) -> Quat {
+    if !turn.is_finite() || turn.length_squared() <= 1e-12 {
+        return Quat::IDENTITY;
+    }
     Quat::from_xyzw(turn.x, -turn.y, -turn.z, turn.w)
 }
 
@@ -575,9 +617,14 @@ impl Bend {
     /// +x, and -1 on the right. Back is -z.
     #[must_use]
     pub fn turn(&self, side: f32) -> Quat {
-        Quat::from_rotation_z(self.up * side)
-            * Quat::from_rotation_y(self.back * side)
-            * Quat::from_rotation_x(-self.roll)
+        let s = safe_finite(side, 1.0);
+        let up = safe_finite(self.up, 0.0);
+        let back = safe_finite(self.back, 0.0);
+        let roll = safe_finite(self.roll, 0.0);
+        (Quat::from_rotation_z(up * s)
+            * Quat::from_rotation_y(back * s)
+            * Quat::from_rotation_x(-roll))
+        .normalize()
     }
 }
 
@@ -597,7 +644,7 @@ impl Way {
     /// Beats a second when it works so hard, from 0 to 1.
     #[must_use]
     pub fn rate(&self, strain: f32) -> f32 {
-        self.beats[0].lerp(self.beats[1], strain)
+        self.beats[0].lerp(self.beats[1], safe_unit(strain))
     }
 
     /// How far the line to its wingtip goes from top to bottom, in degrees.
@@ -607,17 +654,19 @@ impl Way {
     }
 
     fn wider(&self, strain: f32) -> f32 {
-        reach(self.span) / reach(self.film.span) * 1.0f32.lerp(HARD, strain)
+        reach(self.span) / reach(self.film.span) * 1.0f32.lerp(HARD, safe_unit(strain))
     }
 
     /// What it does to stay on the air after so many seconds; `own` sets one
     /// bird apart from the others.
     #[must_use]
     pub fn floats(&self, time: f32, own: f32) -> Float {
+        let t = safe_finite(time, 0.0);
+        let o = safe_finite(own, 0.0);
         let line = |[much, beats]: [f32; 2], k: f32| {
             // Each at a pace of its own, or they would go together.
-            let pace = self.beats[0] / beats * (1.0 + 0.08 * (2.4 * k).sin());
-            much * drift(time * pace, own + 0.137 * k)
+            let pace = self.beats[0] / beats.max(1e-4) * (1.0 + 0.08 * (2.4 * k).sin());
+            much * drift(t * pace, o + 0.137 * k)
         };
         let apart = (1.0 - BOTH * BOTH).sqrt();
         let pair = |of, k: f32| {
@@ -645,27 +694,41 @@ impl Way {
     /// Whether a beat may end here, `step` further on than before.
     #[must_use]
     pub fn ends(&self, phase: f32, step: f32) -> bool {
+        if !phase.is_finite() {
+            return false;
+        }
+        let s = safe_finite(step, 0.0);
         let up = self.film.down + 0.35 * (1.0 - self.film.down);
-        (up..up + step.max(0.1)).contains(&phase)
+        (up..up + s.max(0.1)).contains(&phase)
     }
 
     /// Its joints as filmed, at `phase` of a beat.
     fn filmed(&self, wing: Wing, phase: f32, wide: f32) -> [Quat; 3] {
         let film = self.film;
-        let p = phase + film.top;
+        let p = safe_finite(phase, 0.0) + film.top;
+        let w = safe_finite(wide, 1.0);
         let up = |of| {
             let (mean, off) = line(of, p);
-            (mean + wide * off).to_radians()
+            (mean + w * off).to_radians()
         };
         let back = |of, k: f32| {
             let (mean, off) = line(of, p);
             (k * (mean + off)).to_radians()
         };
-        let [upper, fore, _] = wing.bones;
+        let upper = if wing.bones[0].is_finite() { wing.bones[0].max(0.0) } else { 0.0 };
+        let fore = if wing.bones[1].is_finite() { wing.bones[1].max(0.0) } else { 0.0 };
         let (mean, off) = line(film.reach, p);
-        let far = (mean + off).min(0.985) * (upper + fore);
+        let far = (mean + off).clamp(0.0, 0.985) * (upper + fore);
         // A triangle of shoulder, elbow and wrist, the elbow behind.
-        let corner = |a: f32, b: f32, c: f32| ((a * a + b * b - c * c) / (2.0 * a * b)).acos();
+        // Guard against zero-length bones and floating-point drift past [-1, 1].
+        let corner = |a: f32, b: f32, c: f32| {
+            let denom = 2.0 * a * b;
+            if denom.is_finite() && denom > 1e-12 && c.is_finite() {
+                ((a * a + b * b - c * c) / denom).clamp(-1.0, 1.0).acos()
+            } else {
+                0.0
+            }
+        };
         let at = [corner(upper, far, fore), corner(fore, far, upper)];
         let turn = |of: [&'static [f32]; 2], roll, k| {
             Bend {
@@ -678,11 +741,11 @@ impl Way {
         // The arm turns as one, its elbow with it.
         let arm = turn(film.arm, film.turn[0], 1.0);
         let hand = turn(film.hand, film.turn[1], self.folds);
-        let fore = arm * Quat::from_rotation_y(-at[1]);
+        let fore_q = arm * Quat::from_rotation_y(-at[1]);
         [
-            arm * Quat::from_rotation_y(at[0]),
-            Quat::from_rotation_y(-at[0] - at[1]),
-            fore.inverse() * hand,
+            (arm * Quat::from_rotation_y(at[0])).normalize(),
+            Quat::from_rotation_y(-at[0] - at[1]).normalize(),
+            (fore_q.inverse() * hand).normalize(),
         ]
     }
 
@@ -690,6 +753,9 @@ impl Way {
     /// still wings, when it works so hard, each from 0 to 1.
     #[must_use]
     pub fn limb(&self, wing: Wing, phase: f32, full: f32, strain: f32) -> Limb {
+        let phase = safe_finite(phase, 0.0);
+        let full = safe_unit(full);
+        let strain = safe_unit(strain);
         let [up, hand, bent] = self.still.map(f32::to_radians);
         let still = [(up, 0), (0.0, 1), (hand, 2)].map(|(up, k)| {
             Bend {
@@ -702,11 +768,12 @@ impl Way {
         let beat = self.filmed(wing, phase, self.wider(strain));
         let mut joints = still;
         for (j, b) in joints.iter_mut().zip(beat) {
-            *j = j.slerp(b, full);
+            *j = j.slerp(b, full).normalize();
         }
         // 1 where a bird pushes hardest, half way down, and -1 on the way up.
         let push = |phase: f32| {
-            let (p, down) = (phase.rem_euclid(1.0), self.film.down);
+            let down = self.film.down.clamp(1e-4, 1.0 - 1e-4);
+            let p = phase.rem_euclid(1.0);
             if p < down {
                 (0.5 * p / down * TAU).sin()
             } else {
@@ -714,11 +781,12 @@ impl Way {
             }
         };
         let round = self.rate(strain) * TAU;
+        let round2 = (round * round).max(1e-6);
         let sway = ((phase - HIGHEST) * TAU).cos();
         Limb {
             joints,
             tip: self.limp * full * (0.45 + 0.55 * push(phase + 0.04)),
-            rise: 0.5 * full * self.shake * 9.81 / (round * round) * sway,
+            rise: 0.5 * full * self.shake * 9.81 / round2 * sway,
             nod: -NOD * full * sway,
         }
     }
@@ -726,3 +794,51 @@ impl Way {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    #[test]
+    fn guards_degenerate_scales_and_non_finite_phases() {
+        let ways = [
+            PELICAN,
+            WESTERN_GULL,
+            CORMORANT,
+            TERN,
+            FRIGATEBIRD,
+            CONDOR,
+            EAGLE,
+            CROW,
+            OWL,
+            FLAMINGO,
+        ];
+        for scale in [0.0f32, -1.0, f32::NAN, f32::INFINITY, 1e-8, 1.0] {
+            assert!(reach(scale).is_finite());
+            assert!(beats(scale, scale, scale).is_finite());
+        }
+        assert!(mirrored(Quat::NAN).is_finite());
+        assert!(Bend { up: f32::NAN, back: f32::INFINITY, roll: f32::NEG_INFINITY }.turn(f32::NAN).is_finite());
+
+        for way in ways {
+            for dt in [0.0f32, -1.0, f32::NAN, f32::INFINITY, 0.25] {
+                assert!(!way.ends(f32::NAN, dt));
+                let fl = way.floats(dt, dt);
+                assert!(fl.arms.iter().all(|v| v.is_finite()));
+                assert!(fl.hands.iter().all(|v| v.is_finite()));
+                assert!(fl.draws.is_finite() && fl.roll.is_finite() && fl.nod.is_finite() && fl.heave.is_finite());
+                assert!(way.rate(dt).is_finite());
+                assert!(way.stroke(dt).is_finite());
+
+                for scale in [0.0f32, -1.0, f32::NAN, 1e-8, 1.0] {
+                    let wing = Wing { bones: [0.3 * scale, 0.32 * scale, 0.38 * scale] };
+                    let limb = way.limb(wing, dt, dt, dt);
+                    assert!(limb.joints.iter().all(|q| q.is_finite()));
+                    assert!(limb.tip.is_finite() && limb.rise.is_finite() && limb.nod.is_finite());
+                    let pts = limb.places(wing);
+                    assert!(pts.iter().all(|p| p.is_finite()));
+                }
+            }
+        }
+    }
+}

@@ -157,7 +157,7 @@ pub fn evaluate_dna_v28_preview(
     raw_controls: &[f32],
     lod: u16,
 ) -> Result<DnaV28PreviewFrame, String> {
-    let document = &character.document;
+    let document = character.document();
     let evaluation = character
         .evaluate(raw_controls, lod)
         .map_err(|error| format!("DnaV28Character::evaluate: {error}"))?;
@@ -359,12 +359,12 @@ pub fn compare_dna_v28_character_to_direct(
     let character_skin = character
         .skin(raw_controls, lod)
         .map_err(|error| format!("DnaV28Character::skin: {error}"))?;
-    let evaluator = DnaV28Evaluator::new(&character.document)
+    let evaluator = DnaV28Evaluator::new(character.document())
         .map_err(|error| format!("DnaV28Evaluator::new: {error}"))?;
     let direct_evaluation = evaluator
         .evaluate_lod(raw_controls, lod)
         .map_err(|error| format!("DnaV28Evaluator::evaluate_lod: {error}"))?;
-    let direct_skin = skin_dna_v28(&character.document, Some(&direct_evaluation), lod)
+    let direct_skin = skin_dna_v28(character.document(), Some(&direct_evaluation), lod)
         .map_err(|error| format!("skin_dna_v28: {error}"))?;
 
     let direct_joint = direct_evaluation.joint_outputs.as_deref().unwrap_or(&[]);
@@ -503,7 +503,7 @@ pub fn render_official_mc_tina_face_acceptance(
     height: u32,
 ) -> Result<(DnaV28PreviewFrame, Vec<u8>), String> {
     let character = load_mc_tina_face_character()?;
-    let raw = vec![0.0_f32; character.document.definition.raw_control_names.len()];
+    let raw = vec![0.0_f32; character.document().definition.raw_control_names.len()];
     let frame = evaluate_dna_v28_preview(&character, &raw, 0)?;
     let rgba = render_dna_v28_preview_rgba(&frame, width, height)?;
     Ok((frame, rgba))
@@ -528,9 +528,9 @@ mod tests {
     }
 
     fn jaw_open_raw(character: &DnaV28Character) -> Vec<f32> {
-        let mut raw = vec![0.0; character.document.definition.raw_control_names.len()];
+        let mut raw = vec![0.0; character.document().definition.raw_control_names.len()];
         let index = character
-            .document
+            .document()
             .definition
             .raw_control_names
             .iter()
@@ -546,8 +546,8 @@ mod tests {
             return;
         };
         let face = load_dna_v28_character(&fixture.face).unwrap();
-        assert_eq!(face.document.version, [2, 8]);
-        assert_eq!(face.document.definition.raw_control_names.len(), 263);
+        assert_eq!(face.document().version, [2, 8]);
+        assert_eq!(face.document().definition.raw_control_names.len(), 263);
         let raw = vec![0.0_f32; 263];
         let neutral = evaluate_dna_v28_preview(&face, &raw, 0).unwrap();
         assert_eq!(neutral.lod, 0);
@@ -629,7 +629,7 @@ mod tests {
             return;
         };
         let body = load_dna_v28_character(&fixture.body).unwrap();
-        assert_eq!(body.document.definition.raw_control_names.len(), 176);
+        assert_eq!(body.document().definition.raw_control_names.len(), 176);
         let raw = vec![0.0_f32; 176];
         let frame = evaluate_dna_v28_preview(&body, &raw, 0).unwrap();
         assert_eq!(frame.position_count, MC_TINA_BODY_LOD0_POSITIONS);

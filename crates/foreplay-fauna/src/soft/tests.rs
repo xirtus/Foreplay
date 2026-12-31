@@ -12,6 +12,25 @@ fn a_cow_walks_and_her_udder_comes_after() {
 }
 
 #[test]
+fn udder_quarters_follow_the_pelvis_between_the_hind_legs() {
+    let plan = Plan::cow(1);
+    let body = plan.grow(0.03);
+    let soft = Soft::new(&plan, &body);
+    for quarter in ["fore udder", "hind udder"] {
+        let pads: Vec<_> = soft.swings.iter().filter(|s| s.pad.name == quarter).collect();
+        assert_eq!(pads.len(), 2);
+        for s in pads {
+            // Each quarter reaches the midline. Its strongest influence must
+            // be on skin carried by the pelvis or loin, never a leg.
+            assert!(s.pad.centre.x.abs() < s.pad.half.z);
+            let &(i, _, _) = s.skin.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+            let v = &body.vertices[i as usize];
+            assert!(s.pad.bones.contains(&usize::from(v.bones[0])), "{quarter} pulls on bone {}", v.bones[0]);
+        }
+    }
+}
+
+#[test]
 fn a_bull_walks_and_his_dewlap_comes_after() {
     walks(&Plan::bull(1, crate::Breed::Holstein));
 }
@@ -180,4 +199,24 @@ fn the_locks_of_a_mane_swing() {
     let moves = soft.hair.ends().zip(&now).map(|(a, b)| a.1.distance(b.1)).fold(0.0, f32::max);
     // He still breathes and looks about.
     assert!(moves < 1e-3, "it stands, and an end moves by {moves}");
+}
+
+#[test]
+fn extrapolated_lay_stays_within_reach() {
+    let plan = Plan::cow(1);
+    let body = plan.grow(0.03);
+    let mut soft = Soft::new(&plan, &body);
+    let pose = Walker::new(&plan, Vec3::ZERO, 0.0).pose();
+    let base = body.posed(&pose);
+    let s = soft.swings.iter_mut().find(|s| s.pad.name == "hind udder").unwrap();
+    let reach = REACH * s.pad.deep;
+    let &(i, rides, _) = s.skin.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+    s.off = Vec3::X * reach;
+    s.vel = Vec3::X * 20.0;
+    s.swells = 0.0;
+    soft.left = TICK * 0.9;
+    let mut moved = base.clone();
+    soft.lay(&body, &mut moved);
+    let disp = moved[i as usize].0.distance(base[i as usize].0);
+    assert!(disp <= reach * rides + 1e-5, "lay extrapolated {disp} past {}", reach * rides);
 }

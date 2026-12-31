@@ -27,6 +27,24 @@ impl LivingBody {
     /// Maximum coupled substep (seconds) keeping skin heat/sweat and
     /// circulation synchronized across large `dt` calls.
     pub const MAX_COUPLED_STEP_S: f32 = 0.25;
+    /// Maximum coupled substeps executed by a single [`Self::step`] or
+    /// [`Self::step_with_plugins`] call so huge or non-finite durations cannot
+    /// hang in a `u32::MAX` loop.
+    pub const MAX_SUBSTEPS: u32 = 24_000;
+
+    fn coupled_substep_plan(dt: f32) -> Option<(u32, f32)> {
+        if !dt.is_finite() || dt <= 0.0 {
+            return None;
+        }
+        let n = (dt / Self::MAX_COUPLED_STEP_S)
+            .ceil()
+            .clamp(1.0, Self::MAX_SUBSTEPS as f32) as u32;
+        let sub_dt = (dt / n as f32).min(Self::MAX_COUPLED_STEP_S);
+        if !sub_dt.is_finite() || sub_dt <= 0.0 {
+            return None;
+        }
+        Some((n, sub_dt))
+    }
 
     #[must_use]
     pub fn new(who: Subject) -> Self {
@@ -52,11 +70,9 @@ impl LivingBody {
     /// [`Self::MAX_COUPLED_STEP_S`] are subdivided into coupled chunks so
     /// `skin.core_c` and sweat fluid loss stay in lockstep with circulation.
     pub fn step(&mut self, dt: f32, doing: &Activity, air: &Surroundings) {
-        if !dt.is_finite() || dt <= 0.0 {
+        let Some((n, sub_dt)) = Self::coupled_substep_plan(dt) else {
             return;
-        }
-        let n = (dt / Self::MAX_COUPLED_STEP_S).ceil().max(1.0) as u32;
-        let sub_dt = dt / n as f32;
+        };
         for _ in 0..n {
             let mut chunk = *doing;
             chunk.core_c = Some(self.skin.core_c);
@@ -81,11 +97,9 @@ impl LivingBody {
         air: &Surroundings,
         plugins: &mut [&mut dyn RegionalPlugin],
     ) -> Option<PelvicTissueDrive> {
-        if !dt.is_finite() || dt <= 0.0 {
+        let Some((n, sub_dt)) = Self::coupled_substep_plan(dt) else {
             return self.inside.advance_with_plugins(dt, doing, plugins);
-        }
-        let n = (dt / Self::MAX_COUPLED_STEP_S).ceil().max(1.0) as u32;
-        let sub_dt = dt / n as f32;
+        };
         let mut drive = None;
         for _ in 0..n {
             let mut chunk = *doing;
@@ -165,5 +179,39 @@ mod tests {
         assert!((coarse_p.inside.core_c - fine_p.inside.core_c).abs() < 1e-5);
         assert!((coarse_p.skin.sweat_g - fine_p.skin.sweat_g).abs() < 1e-4);
         assert!((coarse_p.inside.blood.blood_l - fine_p.inside.blood.blood_l).abs() < 1e-5);
+    }
+
+    #[test]
+    fn living_body_rejects_non_finite_non_positive_and_caps_huge_dt() {
+        let run = Activity::run(3.2);
+        let air = Surroundings::at(24.0);
+        let base = LivingBody::new(Subject::default());
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.0] {
+            let mut body = base.clone();
+            body.step(bad, &run, &air);
+            assert_eq!(body.skin.core_c, base.skin.core_c);
+            assert_eq!(body.inside.blood.heart_bpm, base.inside.blood.heart_bpm);
+
+            let mut plugged = base.clone();
+            assert!(plugged.step_with_plugins(bad, &run, &air, &mut []).is_none());
+            assert_eq!(plugged.skin.core_c, base.skin.core_c);
+            assert_eq!(plugged.inside.blood.heart_bpm, base.inside.blood.heart_bpm);
+        }
+
+        for huge in [1.0e20_f32, f32::MAX] {
+            let mut body = base.clone();
+            body.step(huge, &run, &air);
+            assert!(body.skin.core_c.is_finite());
+            assert!(body.skin.sweat_g.is_finite());
+            assert!(body.inside.core_c.is_finite());
+            assert!(body.inside.blood.heart_bpm.is_finite());
+
+            let mut plugged = base.clone();
+            let _ = plugged.step_with_plugins(huge, &run, &air, &mut []);
+            assert!(plugged.skin.core_c.is_finite());
+            assert!(plugged.skin.sweat_g.is_finite());
+            assert!(plugged.inside.core_c.is_finite());
+            assert!(plugged.inside.blood.heart_bpm.is_finite());
+        }
     }
 }

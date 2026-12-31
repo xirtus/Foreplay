@@ -13,7 +13,7 @@
 //! # assert!(tree.bounds()[1].y > 9.0);
 //! ```
 use super::mesh::{Field, LandMesh, LandVertex, Tissue, light};
-use super::{LandPlant, Sort, small, tree};
+use super::{BarkSite, LandPlant, Sort, small, tree};
 use crate::grow::TreeModel;
 use crate::rng::{Rng, vnoise};
 use bevy_math::Vec3;
@@ -567,6 +567,8 @@ pub struct Style {
     pub flower_colour: Option<[f32; 3]>,
     /// For bark, cane and twigs.
     pub wood_colour: Option<[f32; 3]>,
+    /// Conditions at the roots, shared across every level of detail.
+    pub bark_site: BarkSite,
     /// How deep the water over its foot is, for plants that reach up to the surface.
     pub water_m: Option<f32>,
 }
@@ -587,6 +589,7 @@ impl Style {
             leaf_colour: None,
             flower_colour: None,
             wood_colour: None,
+            bark_site: BarkSite::default(),
             water_m: None,
         }
         .without_nan()
@@ -693,7 +696,7 @@ impl Style {
     #[must_use]
     pub fn rough(&self, tissue: Tissue) -> f32 {
         match tissue {
-            Tissue::Wood => 0.92,
+            Tissue::Wood => 0.92 - 0.38 * self.bark_site.bounded().wetness,
             Tissue::Leaf => self.finish.map_or(0.55, Finish::rough),
             Tissue::Petal if self.plant == LandPlant::Mushrooms => 0.35,
             _ => 0.65,

@@ -448,19 +448,56 @@ fn shade_drop(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, r: f32, uv: vec2<f32>)
 }
 
 // ------------------------------------------------------------------ impacts
+// Minimum squared horizontal distance from point `p` to grid cell `(cx, cz)`.
+fn cell_min_dist_sq(p: vec2<f32>, cx: i32, cz: i32) -> f32 {
+    let lo = vec2<f32>(f32(cx), f32(cz)) * CELL;
+    let hi = lo + vec2<f32>(CELL);
+    let q = clamp(p, lo, hi) - p;
+    return dot(q, q);
+}
+
+fn ray_hits_sphere_before(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, r: f32, tmax: f32) -> bool {
+    let oc = ro - c;
+    let b = dot(oc, rd);
+    let cc = dot(oc, oc) - r * r;
+    let disc = b * b - cc;
+    if (disc < 0.0) { return false; }
+    let sq = sqrt(disc);
+    return (-b + sq) > 0.0 && (-b - sq) <= tmax;
+}
+
 // Impacts landing in cell (ix, iz) during slot k: up to 3, by rain rate.
-fn cell_count(ix: i32, iz: i32, k: i32) -> u32 {
-    let open = open_at((vec2<f32>(f32(ix), f32(iz)) + 0.5) * CELL);
+fn cell_count_open(ix: i32, iz: i32, k: i32, open: f32) -> u32 {
     let lam = (rf.flux.x * open + rf.flux.z * (1.0 - open)) * CELL * CELL * SLOT;
     let u = h1(hcell(ix, iz, k) ^ 0x51u);
     return u32(clamp(floor(lam + u), 0.0, 3.0));
 }
 
-fn imp_at(ix: i32, iz: i32, k: i32, j: u32, plane_p: vec3<f32>, plane_n: vec3<f32>, deep: bool, wy: f32, film: f32) -> Imp {
+fn cell_count(ix: i32, iz: i32, k: i32) -> u32 {
+    let open = open_at((vec2<f32>(f32(ix), f32(iz)) + 0.5) * CELL);
+    return cell_count_open(ix, iz, k, open);
+}
+
+// Cheap impact seed/position/age before invoking `open_at` + `make_imp`.
+struct ImpPos {
+    xz: vec2<f32>,
+    tau: f32,
+    seed: u32,
+};
+
+fn imp_pos_tau(ix: i32, iz: i32, k: i32, j: u32) -> ImpPos {
     let s = hcell(ix, iz, k) ^ (j * 0x9E3779B9u);
     let x = (f32(ix) + h1(s ^ 1u)) * CELL;
     let z = (f32(iz) + h1(s ^ 2u)) * CELL;
     let t0 = (f32(k) + h1(s ^ 3u)) * SLOT;
+    return ImpPos(vec2<f32>(x, z), rf.eye.w - t0, s);
+}
+
+fn imp_finish(pos_tau: ImpPos, plane_p: vec3<f32>, plane_n: vec3<f32>, deep: bool, wy: f32, film: f32) -> Imp {
+    let x = pos_tau.xz.x;
+    let z = pos_tau.xz.y;
+    let tau = pos_tau.tau;
+    let s = pos_tau.seed;
     var y = wy;
     if (!deep) {
         y = plane_p.y - (plane_n.x * (x - plane_p.x) + plane_n.z * (z - plane_p.z)) / max(plane_n.y, 0.3);
@@ -470,7 +507,11 @@ fn imp_at(ix: i32, iz: i32, k: i32, j: u32, plane_p: vec3<f32>, plane_n: vec3<f3
     let drips = rf.flux.z * (1.0 - open);
     let drip = h1(s ^ 5u) * (rf.flux.x * open + drips) < drips;
     let d = select(ground_drop(h1(s ^ 4u)), DRIP_D * (0.8 + 0.4 * h1(s ^ 4u)), drip);
-    return make_imp(vec3<f32>(x, y, z), rf.eye.w - t0, d, s, deep, film);
+    return make_imp(vec3<f32>(x, y, z), tau, d, s, deep, film);
+}
+
+fn imp_at(ix: i32, iz: i32, k: i32, j: u32, plane_p: vec3<f32>, plane_n: vec3<f32>, deep: bool, wy: f32, film: f32) -> Imp {
+    return imp_finish(imp_pos_tau(ix, iz, k, j), plane_p, plane_n, deep, wy, film);
 }
 
 fn water_y(xz: vec2<f32>) -> f32 {
@@ -504,6 +545,14 @@ fn over(acc: ptr<function, Acc>, c: vec3<f32>, a: f32) {
     (*acc).a = (*acc).a + (1.0 - (*acc).a) * a;
 }
 
+fn is_finite_f32(x: f32) -> bool {
+    return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn is_finite_vec3(v: vec3<f32>) -> bool {
+    return is_finite_f32(v.x) && is_finite_f32(v.y) && is_finite_f32(v.z);
+}
+
 // Normal from depth over a wide (±3 px) baseline, taking the nearer side each way so
 // silhouettes don't bend it: per-triangle derivatives make low-poly rocks look faceted.
 fn smooth_normal(px: vec2<i32>, P: vec3<f32>, ro: vec3<f32>, rd: vec3<f32>, on_water: bool) -> vec3<f32> {
@@ -521,8 +570,10 @@ fn smooth_normal(px: vec2<i32>, P: vec3<f32>, ro: vec3<f32>, rd: vec3<f32>, on_w
     if (length(e[1] - P) < length(dx)) { dx = P - e[1]; }
     var dy = e[2] - P;
     if (length(e[3] - P) < length(dy)) { dy = P - e[3]; }
-    var n = normalize(cross(dy, dx));
-    if (any(n != n)) { n = vec3<f32>(0.0, 1.0, 0.0); }
+    let c = cross(dy, dx);
+    let cl2 = dot(c, c);
+    var n = select(vec3<f32>(0.0, 1.0, 0.0), c * inverseSqrt(cl2), cl2 > 1e-12 && is_finite_f32(cl2));
+    if (!is_finite_vec3(n)) { n = vec3<f32>(0.0, 1.0, 0.0); }
     if (dot(n, rd) > 0.0) { n = -n; }
     return n;
 }
@@ -672,82 +723,95 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
             for (var dxc = -2; dxc <= 2; dxc = dxc + 1) {
                 let cx = ic.x + dxc;
                 let cz = ic.y + dzc;
+                let cell_open = open_at((vec2<f32>(f32(cx), f32(cz)) + 0.5) * CELL);
                 for (var k = k1 - 3; k <= k1; k = k + 1) {
-                    let n = cell_count(cx, cz, k);
+                    let n = cell_count_open(cx, cz, k, cell_open);
                     for (var j = 0u; j < n; j = j + 1u) {
-                        let m = imp_at(cx, cz, k, j, P, n_up, deep, plane_y, film_here);
-                        if (m.tau <= 0.0 || m.tau > 6.0 * m.ct + 0.03) { continue; }
+                        let pt = imp_pos_tau(cx, cz, k, j);
+                        if (pt.tau <= 0.0 || pt.tau > 0.25) { continue; }
+                        let m = imp_finish(pt, P, n_up, deep, plane_y, film_here);
+                        if (m.tau > 6.0 * m.ct + 0.03) { continue; }
                         // Crown / jet: bounded sphere trace.
-                        let bnd = splash_bound(m);
-                        let bc = m.p + vec3<f32>(0.0, bnd.y, 0.0);
-                        let oc = ro - bc;
-                        let b = dot(oc, rd);
-                        let cc = dot(oc, oc) - bnd.x * bnd.x;
-                        let disc = b * b - cc;
-                        if (disc > 0.0) {
-                            let sq = sqrt(disc);
-                            var t = max(-b - sq, 0.0);
-                            let t1 = min(-b + sq, best_t);
-                            for (var i = 0; i < 40; i = i + 1) {
-                                if (t > t1) { break; }
-                                let dd = sd_splash(m, ro + rd * t);
-                                if (dd < max(0.25 * pix * t, 2e-6)) {
-                                    let ph = ro + rd * t;
-                                    let e = 2e-5 + 0.5 * pix * t;
-                                    let nn = normalize(vec3<f32>(
-                                        sd_splash(m, ph + vec3<f32>(e, 0.0, 0.0)) - sd_splash(m, ph - vec3<f32>(e, 0.0, 0.0)),
-                                        sd_splash(m, ph + vec3<f32>(0.0, e, 0.0)) - sd_splash(m, ph - vec3<f32>(0.0, e, 0.0)),
-                                        sd_splash(m, ph + vec3<f32>(0.0, 0.0, e)) - sd_splash(m, ph - vec3<f32>(0.0, 0.0, e))));
-                                    let f = fresnel(abs(dot(-rd, nn)));
-                                    // Thin clear sheet: the scene behind shows
-                                    // through, bent a little by the curvature.
-                                    let spec = pow(max(dot(reflect(rd, nn), rf.sun.xyz), 0.0), 120.0) * rf.sun.w * 3.0;
-                                    let edge = pow(1.0 - abs(dot(-rd, nn)), 3.0);
-                                    // Mostly clear: the frame behind stays (it is already the
-                                    // right, wet colour); the sheet adds a Fresnel reflection,
-                                    // a faint rim and the sun glint.
-                                    let a = clamp(f + edge * 0.10, 0.0, 0.6);
-                                    let c = (sky(reflect(rd, nn)) * f + rf.sky_h.rgb * edge * 0.03 + vec3<f32>(spec) * 0.5) / max(a, 1e-3);
-                                    best_t = t;
-                                    best_c = min(c, vec3<f32>(1.5));
-                                    // The sheet is thinner than a pixel from a step away.
-                                    best_a = a * clamp(crown(m).th / (pix * t), 0.0, 1.0);
-                                    break;
+                        let cw_now = crown(m);
+                        let jh_now = jet_h(m);
+                        if (cw_now.h > 0.02 * m.d || jh_now > 0.05 * m.d) {
+                            let bnd = splash_bound(m);
+                            let bc = m.p + vec3<f32>(0.0, bnd.y, 0.0);
+                            let oc = ro - bc;
+                            let b = dot(oc, rd);
+                            let cc = dot(oc, oc) - bnd.x * bnd.x;
+                            let disc = b * b - cc;
+                            if (disc > 0.0) {
+                                let sq = sqrt(disc);
+                                var t = max(-b - sq, 0.0);
+                                let t1 = min(-b + sq, best_t);
+                                for (var i = 0; i < 40; i = i + 1) {
+                                    if (t >= t1) { break; }
+                                    let dd = sd_splash(m, ro + rd * t);
+                                    if (dd < max(0.25 * pix * t, 2e-6)) {
+                                        let ph = ro + rd * t;
+                                        let e = 2e-5 + 0.5 * pix * t;
+                                        let nn = normalize(vec3<f32>(
+                                            sd_splash(m, ph + vec3<f32>(e, 0.0, 0.0)) - sd_splash(m, ph - vec3<f32>(e, 0.0, 0.0)),
+                                            sd_splash(m, ph + vec3<f32>(0.0, e, 0.0)) - sd_splash(m, ph - vec3<f32>(0.0, e, 0.0)),
+                                            sd_splash(m, ph + vec3<f32>(0.0, 0.0, e)) - sd_splash(m, ph - vec3<f32>(0.0, 0.0, e))));
+                                        let f = fresnel(abs(dot(-rd, nn)));
+                                        // Thin clear sheet: the scene behind shows
+                                        // through, bent a little by the curvature.
+                                        let spec = pow(max(dot(reflect(rd, nn), rf.sun.xyz), 0.0), 120.0) * rf.sun.w * 3.0;
+                                        let edge = pow(1.0 - abs(dot(-rd, nn)), 3.0);
+                                        // Mostly clear: the frame behind stays (it is already the
+                                        // right, wet colour); the sheet adds a Fresnel reflection,
+                                        // a faint rim and the sun glint.
+                                        let a = clamp(f + edge * 0.10, 0.0, 0.6);
+                                        let c = (sky(reflect(rd, nn)) * f + rf.sky_h.rgb * edge * 0.03 + vec3<f32>(spec) * 0.5) / max(a, 1e-3);
+                                        best_t = t;
+                                        best_c = min(c, vec3<f32>(1.5));
+                                        // The sheet is thinner than a pixel from a step away.
+                                        best_a = a * clamp(cw_now.th / (pix * t), 0.0, 1.0);
+                                        break;
+                                    }
+                                    t = t + max(dd * 0.9, 1e-5);
                                 }
-                                t = t + max(dd * 0.9, 1e-5);
                             }
                         }
                         // Spray: finger-tip beads after pinch-off, and the
                         // prompt corona of tiny droplets.
-                        if (m.nf > 0.5 && (dbg & 4u) == 0u) {
-                            let nf = u32(m.nf);
-                            for (var f_i = 0u; f_i < nf; f_i = f_i + 1u) {
-                                let fp = finger(m, f_i);
-                                let age = m.tau - fp.w;
-                                if (age <= 0.0 || age > select(0.07, 0.35, m.deep)) { continue; }
-                                let cwp_tau = fp.w;
-                                var mp = m;
-                                mp.tau = cwp_tau;
-                                let cwp = crown(mp);
-                                let cell = TAU / f32(nf);
-                                let ang = f32(f_i) * cell - PI + (h1(m.seed ^ (f_i * 97u)) - 0.5) * 0.35 * cell;
-                                let dr = vec2<f32>(cos(ang), sin(ang));
-                                let rimx = cwp.rb + cwp.flare * cwp.h;
-                                let up = normalize(vec2<f32>(0.55 + 0.6 * cwp.flare, 1.0));
-                                let fd = normalize(vec3<f32>(dr.x * up.x, up.y, dr.y * up.x));
-                                let s = m.seed ^ (f_i * 2654435761u);
-                                let sp = m.u * (0.10 + 0.14 * h1(s ^ 21u)) + 0.15;
-                                let v0 = fd * sp + vec3<f32>(dr.x, 0.0, dr.y) * 0.08;
-                                let p0 = m.p + vec3<f32>(dr.x * rimx, cwp.h, dr.y * rimx) + fd * m.d * 0.6;
-                                let c = p0 + v0 * age + vec3<f32>(0.0, -0.5 * G * age * age, 0.0);
-                                if (c.y < m.p.y - 0.001) { continue; }
-                                let v = v0 + vec3<f32>(0.0, -G * age, 0.0);
-                                let r = m.d * (0.11 + 0.06 * h1(s ^ 23u));
-                                let hit = sphere_streak(ro, rd, c, v, r, shutter, pix);
-                                if (hit.y > 0.01 && hit.x < best_t) {
-                                    best_t = hit.x;
-                                    best_c = shade_drop(ro, rd, c, r, uv);
-                                    best_a = hit.y;
+                        if (m.nf > 0.5 && (dbg & 4u) == 0u && m.tau > 0.75 * m.cht) {
+                            let max_age = min(m.tau - 0.75 * m.cht, select(0.07, 0.35, m.deep));
+                            let sp_max = 0.24 * m.u + 0.25;
+                            let spray_c = m.p + vec3<f32>(0.0, 0.5 * m.chh, 0.0);
+                            let spray_r = 2.0 * m.chh + 3.5 * m.d + sp_max * max_age + 0.5 * (sp_max + G * max_age) * shutter;
+                            if (ray_hits_sphere_before(ro, rd, spray_c, spray_r, best_t)) {
+                                let nf = u32(m.nf);
+                                for (var f_i = 0u; f_i < nf; f_i = f_i + 1u) {
+                                    let fp = finger(m, f_i);
+                                    let age = m.tau - fp.w;
+                                    if (age <= 0.0 || age > select(0.07, 0.35, m.deep)) { continue; }
+                                    let cwp_tau = fp.w;
+                                    var mp = m;
+                                    mp.tau = cwp_tau;
+                                    let cwp = crown(mp);
+                                    let cell = TAU / f32(nf);
+                                    let ang = f32(f_i) * cell - PI + (h1(m.seed ^ (f_i * 97u)) - 0.5) * 0.35 * cell;
+                                    let dr = vec2<f32>(cos(ang), sin(ang));
+                                    let rimx = cwp.rb + cwp.flare * cwp.h;
+                                    let up = normalize(vec2<f32>(0.55 + 0.6 * cwp.flare, 1.0));
+                                    let fd = normalize(vec3<f32>(dr.x * up.x, up.y, dr.y * up.x));
+                                    let s = m.seed ^ (f_i * 2654435761u);
+                                    let sp = m.u * (0.10 + 0.14 * h1(s ^ 21u)) + 0.15;
+                                    let v0 = fd * sp + vec3<f32>(dr.x, 0.0, dr.y) * 0.08;
+                                    let p0 = m.p + vec3<f32>(dr.x * rimx, cwp.h, dr.y * rimx) + fd * m.d * 0.6;
+                                    let c = p0 + v0 * age + vec3<f32>(0.0, -0.5 * G * age * age, 0.0);
+                                    if (c.y < m.p.y - 0.001) { continue; }
+                                    let v = v0 + vec3<f32>(0.0, -G * age, 0.0);
+                                    let r = m.d * (0.11 + 0.06 * h1(s ^ 23u));
+                                    let hit = sphere_streak(ro, rd, c, v, r, shutter, pix);
+                                    if (hit.y > 0.01 && hit.x < best_t) {
+                                        best_t = hit.x;
+                                        best_c = shade_drop(ro, rd, c, r, uv);
+                                        best_a = hit.y;
+                                    }
                                 }
                             }
                         }
@@ -781,14 +845,18 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
                 for (var dxc = -2; dxc <= 2; dxc = dxc + 1) {
                     let cx = icc.x + dxc;
                     let cz = icc.y + dzc;
+                    if (cell_min_dist_sq(hp.xz, cx, cz) >= 0.155 * 0.155) { continue; }
+                    let cell_open = open_at((vec2<f32>(f32(cx), f32(cz)) + 0.5) * CELL);
                     for (var k = k1 - 10; k <= k1; k = k + 1) {
-                        let n = cell_count(cx, cz, k);
+                        let n = cell_count_open(cx, cz, k, cell_open);
                         for (var j = 0u; j < n; j = j + 1u) {
-                            let m = imp_at(cx, cz, k, j, P, n_up, true, wy, 1.0);
-                            if (m.tau <= 0.0) { continue; }
-                            let dxz = hp.xz - m.p.xz;
-                            let rho = length(dxz);
-                            if (rho > 0.25) { continue; }
+                            let pt = imp_pos_tau(cx, cz, k, j);
+                            if (pt.tau <= 0.0) { continue; }
+                            let dxz = hp.xz - pt.xz;
+                            let r2 = dot(dxz, dxz);
+                            if (r2 >= 0.155 * 0.155) { continue; }
+                            let m = imp_finish(pt, P, n_up, true, wy, 1.0);
+                            let rho = sqrt(r2);
                             let s = surf_one(m, rho, !close, pix * t_scene);
                             h = h + s.x;
                             g = g + s.y * dxz / max(rho, 1e-5);
@@ -921,14 +989,20 @@ fn puddle_ripples(p: vec3<f32>, foot: f32) -> vec2<f32> {
     var g = vec2<f32>(0.0);
     for (var dzc = -1; dzc <= 1; dzc = dzc + 1) {
         for (var dxc = -1; dxc <= 1; dxc = dxc + 1) {
+            let cx = ic.x + dxc;
+            let cz = ic.y + dzc;
+            if (cell_min_dist_sq(p.xz, cx, cz) >= 0.155 * 0.155) { continue; }
+            let cell_open = open_at((vec2<f32>(f32(cx), f32(cz)) + 0.5) * CELL);
             for (var k = k1 - 8; k <= k1; k = k + 1) {
-                let n = cell_count(ic.x + dxc, ic.y + dzc, k);
+                let n = cell_count_open(cx, cz, k, cell_open);
                 for (var j = 0u; j < n; j = j + 1u) {
-                    let m = imp_at(ic.x + dxc, ic.y + dzc, k, j, p, vec3<f32>(0.0, 1.0, 0.0), true, p.y, 1.0);
-                    if (m.tau <= 0.0) { continue; }
-                    let dxz = p.xz - m.p.xz;
-                    let rho = length(dxz);
-                    if (rho > 0.2) { continue; }
+                    let pt = imp_pos_tau(cx, cz, k, j);
+                    if (pt.tau <= 0.0) { continue; }
+                    let dxz = p.xz - pt.xz;
+                    let r2 = dot(dxz, dxz);
+                    if (r2 >= 0.155 * 0.155) { continue; }
+                    let m = imp_finish(pt, p, vec3<f32>(0.0, 1.0, 0.0), true, p.y, 1.0);
+                    let rho = sqrt(r2);
                     let sv = surf_one(m, rho, true, foot);
                     g = g + sv.y * dxz / max(rho, 1e-5);
                 }

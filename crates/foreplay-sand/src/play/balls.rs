@@ -131,7 +131,15 @@ impl Flying {
         st.hear(Sound::Splat(loud, wet));
         match k {
             What::Ground => {
-                st.s.press(p.x, p.z, self.r * 1.5, 0.3 + sp * 0.03, 0.4);
+                st.s.apply_contact(&foreplay_ground::GroundContact {
+                    flat: 0.4,
+                    ..foreplay_ground::GroundContact::paw(
+                        [p.x, p.z],
+                        0.0,
+                        self.r * 1.5,
+                        (0.3 + sp * 0.03) * 80.0,
+                    )
+                });
                 let stays = kg * (0.75 * sat(Stage::cohesion(wet)) - sp * 0.02).clamp(0.1, 0.7);
                 let (w, yaw) = (self.r * 0.75, st.r() * 6.0);
                 st.s.deposit(p.x, p.z, stays, w, w, yaw, wet, 0.7, 0.9);

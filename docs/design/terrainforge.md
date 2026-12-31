@@ -148,3 +148,53 @@ The scenes are `canyon`, `alpine`, `badlands`, `highland`, `trail` and `crag`. U
 - Establish regional fixtures using a bare-earth DEM, its horizontal and vertical datums, source sample spacing, soil and bedrock mapping, and prevailing winds. Preserve measured grades and use a separate layer for features below the survey resolution. [USGS 3DEP](https://www.usgs.gov/3d-elevation-program) · [National Geologic Map Database](https://ngmdb.usgs.gov/nationalgeology/) · [NRCS SSURGO](https://www.nrcs.usda.gov/resources/data-and-reports/soil-survey-geographic-database-ssurgo)
 - Capture one region from the same fixed wide and ground-level cameras in Foreplay and Unreal. Compare slope and local relief distributions by surface class, lee and windward slopes, outlet continuity, triangle-to-contact error, road crossfall, and height/normal agreement at streamed tile edges. A pit-and-spoil model represents displaced soil. Species-specific burrow shapes or an exposed root plate need separate authored or ecology-driven geometry. [UC IPM burrow identification](https://ipm.ucanr.edu/home-and-landscape/pocket-gophers/) · [Forest pit-and-mound study](https://people.geo.msu.edu/schaetzl/PDFs/Valtera-Schaetzl2017.pdf)
 - Compare cook latency, frame and GPU time p50/p95, resident mesh and texture bytes, and streamed bytes on the same hardware and viewing path. Existing clipmap and RockForge mesh paths are the baseline for measuring adaptive LOD. [Foreplay terrain and road verification](foreplay-terrain-trail-system.md) · [CDLOD](https://github.com/fstrugar/CDLOD/blob/master/cdlod_paper_latest.pdf) · [meshoptimizer](https://github.com/zeux/meshoptimizer)
+
+## From rock to ground cover
+
+The editor's **New Map** and direct `MapConfig::grow` both call
+`paint_ground`. Every painted map now exports `ground_moisture`,
+`ground_sunlight`, `ground_nutrients`, `ground_debris` and
+`ground_weathering`. These are normalized suitability estimates. They
+use the carved soil depth, rock hardness, drainage channels, scree, slope,
+local horizons, aspect and traffic. A second pass over the original canopy
+estimates shade and competition without depending on traversal order.
+
+Both terrain backends sample these weights in the output node. For painted
+maps, scatter kinds 0, 1 and 2 mean woody cover, low vegetation and debris.
+Unpainted graphs retain the previous kind distribution. Roads and paths
+suppress scatter on their travelled footprint. Rebuild older generated maps
+to obtain the new masks. Existing authored scenes stay as saved.
+
+Open an offline comparison of all four presets with
+
+```sh
+cargo run --locked -p foreplay-terrain --example ecology_atlas -- terrain-atlas.html
+```
+
+### After construction
+
+[GameMap::advance_succession](../../crates/foreplay-terrain/src/landform/succession.rs)
+can run on a weather event or a day boundary. It consumes the persistent
+contact trail and the current WorldField. Save the serializable history
+with that map. The caller chooses the weather interval. A static map does
+not advance time. The default cook produces initial cover and exposure,
+without scheduling a second hydrology simulation. [Spatial Instinct](../ai/SPATIAL_INSTINCT.md)
+explains how walkers read a changing surface.
+
+
+The default map presets feed the slope and patch solver with 2.5 m of soil
+for Highland, 0.75 m for Alpine, 0.32 m for Canyon and 0.18 m for Badlands.
+These are artistic depth parameters. Existing authored carve nodes retain
+their values, including exposed bedrock at zero. Regenerating a preset from
+a seed can change terrain and routes. See the [offline atlas](../ai/SPATIAL_INSTINCT.md#offline-inspection).
+
+### Trail Island
+
+The default game keeps four bytes per terrain cell in the Trail Island
+cache. They store tree cover, grass cover, debris suitability and the
+share of generated terrain. Near authored structures that share fades
+to zero. Repainting the forest after laying out the skate park still
+uses the same grid. The tree fallback respects bare ground, grass picks
+use local carrying capacity, and the upland rock clusters use debris
+suitability. The cache key includes the recipe and the island adapter.
+Other island layouts keep their existing placement rules.

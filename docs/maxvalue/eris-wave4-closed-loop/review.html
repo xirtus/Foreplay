@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Project Review — Eris Living-World Closed-Loop (Wave 4)</title>
+  <style>
+    :root {
+      --bg: #0a0b0f; --surface: #12141c; --surface-2: #181b26; --border: #262a3a;
+      --text: #eef0f6; --muted: #98a0b8; --gold: #e5b85b; --gold-dim: rgba(229,184,91,0.14);
+      --cyan: #5ce1e6; --cyan-dim: rgba(92,225,230,0.12); --green: #4ade80;
+      --radius: 14px; --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: var(--sans); color: var(--text); line-height: 1.55;
+      background:
+        radial-gradient(900px 420px at 12% -5%, rgba(229,184,91,0.12), transparent 60%),
+        radial-gradient(760px 400px at 90% 0%, rgba(92,225,230,0.10), transparent 60%),
+        var(--bg);
+    }
+    .wrap { max-width: 1200px; margin: 0 auto; padding: 36px 24px 72px; }
+    .hero { padding: 36px; border: 1px solid var(--border); border-radius: 20px; background: linear-gradient(145deg, rgba(24,27,38,0.95), rgba(14,16,23,0.98)); margin-bottom: 24px; }
+    .eyebrow { display: inline-block; padding: 4px 12px; border-radius: 999px; font: 600 12px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--gold); background: var(--gold-dim); border: 1px solid rgba(229,184,91,0.35); margin-bottom: 14px; }
+    h1 { margin: 0 0 10px; font-size: clamp(26px, 4vw, 42px); letter-spacing: -0.02em; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 16px; max-width: 82ch; }
+    .kpis { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); margin-bottom: 28px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
+    .kpi .label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .kpi .val { font-size: 28px; font-weight: 700; margin: 10px 0 4px; }
+    .kpi .val.gold { color: var(--gold); } .kpi .val.cyan { color: var(--cyan); } .kpi .val.green { color: var(--green); }
+    .kpi .note { font-size: 12.5px; color: var(--muted); }
+    section { margin-bottom: 32px; }
+    h2 { display: flex; align-items: center; gap: 10px; font-size: 20px; margin: 0 0 12px; }
+    h2 .tag { font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--gold); }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 11px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 2px 6px; border-radius: 5px; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font: 700 11px/1 var(--mono); text-transform: uppercase; }
+    .badge.pass { background: rgba(74,222,128,0.14); color: var(--green); border: 1px solid rgba(74,222,128,0.35); }
+    .badge.gold { background: var(--gold-dim); color: var(--gold); border: 1px solid rgba(229,184,91,0.4); }
+    .badge.cyan { background: var(--cyan-dim); color: var(--cyan); border: 1px solid rgba(92,225,230,0.35); }
+    svg { width: 100%; height: auto; display: block; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">Wave 4 · 8-Wide Swarm · Zero Cargo.toml Edits · Zero Boundary Violations</div>
+      <h1>Closed-Loop Living Civilization: Core Physics + Engine Hub + Living Faces</h1>
+      <p class="subtitle">
+        Connects roadblocks, markets, multi-hop emergency dispatches, physical acoustic rumor masking, linear street driving,
+        <code>O(1)</code> cold telemetry, CoW multi-policy forecasting, <code>foreplay-player</code> audio/sim hubs, and <code>foreplay-persona</code>
+        living faces — sealing 3 verified P0/P1 reality bugs while staying 100% disjoint from PR <code>#1247</code>, <code>#1232</code>, <code>#1235</code>, and <code>#1184</code>.
+      </p>
+    </header>
+
+    <div class="kpis">
+      <div class="kpi"><div class="label">Parallel Width</div><div class="val gold">8-wide</div><div class="note">G1–G6 (eris) + E1 (player) + E2 (persona)</div></div>
+      <div class="kpi"><div class="label">P0 Bugs Sealed</div><div class="val green">3 + 1</div><div class="note">visit_quarter, NaN-salience, Day-1 lock + pre-CI E0502</div></div>
+      <div class="kpi"><div class="label">O(C²) Loops Killed</div><div class="val cyan">7 → 0</div><div class="note">0 steady-state allocs in drive_step + exact 16 m grid</div></div>
+      <div class="kpi"><div class="label">Cold Unfolds</div><div class="val green">0</div><div class="note">O(1) ResidentCity cold summary cache</div></div>
+      <div class="kpi"><div class="label">Struct Sizes</div><div class="val gold">100% Exact</div><div class="note">112B · 80B · 144B · 120B · 32B · 16B preserved</div></div>
+    </div>
+
+    <section>
+      <h2><span class="tag">CAUSAL LOOP</span> End-to-End Closed-Loop Signal Flow</h2>
+      <div class="card">
+        <svg viewBox="0 0 960 210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wave 4 Closed-Loop Architecture">
+          <rect x="0" y="0" width="960" height="210" rx="12" fill="#141722" />
+          <rect x="20" y="34" width="168" height="66" rx="8" fill="rgba(229,184,91,0.14)" stroke="#e5b85b" />
+          <text x="34" y="61" fill="#e5b85b" font-family="ui-monospace,monospace" font-size="12" font-weight="700">W4-G2 TrafficRouter</text>
+          <text x="34" y="81" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="10.5">Multi-hop + EMS ETA</text>
+
+          <rect x="210" y="34" width="168" height="66" rx="8" fill="rgba(92,225,230,0.15)" stroke="#5ce1e6" />
+          <text x="224" y="61" fill="#5ce1e6" font-family="ui-monospace,monospace" font-size="12" font-weight="700">W4-G1 Coupler</text>
+          <text x="224" y="81" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="10.5">open_road ↔ FoodDear</text>
+
+          <rect x="400" y="34" width="168" height="66" rx="8" fill="rgba(74,222,128,0.13)" stroke="#4ade80" />
+          <text x="414" y="61" fill="#4ade80" font-family="ui-monospace,monospace" font-size="12" font-weight="700">W4-G4 Contagion</text>
+          <text x="414" y="81" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="10.5">SPL Masking ↔ Rumor</text>
+
+          <rect x="590" y="34" width="168" height="66" rx="8" fill="rgba(229,184,91,0.14)" stroke="#e5b85b" />
+          <text x="604" y="61" fill="#e5b85b" font-family="ui-monospace,monospace" font-size="12" font-weight="700">W4-E1 Player Hub</text>
+          <text x="604" y="81" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="10.5">Sim + CrowdMurmurBed</text>
+
+          <rect x="780" y="34" width="160" height="66" rx="8" fill="rgba(92,225,230,0.15)" stroke="#5ce1e6" />
+          <text x="794" y="61" fill="#5ce1e6" font-family="ui-monospace,monospace" font-size="12" font-weight="700">W4-E2 Persona</text>
+          <text x="794" y="81" fill="#eef0f6" font-family="ui-monospace,monospace" font-size="10.5">Face + Skin + Visemes</text>
+
+          <rect x="20" y="122" width="295" height="62" rx="8" fill="#181b26" stroke="#262a3a" />
+          <text x="34" y="148" fill="#4ade80" font-family="ui-monospace,monospace" font-size="12" font-weight="700">W4-G3 LOD + Resident Cache</text>
+          <text x="34" y="168" fill="#98a0b8" font-family="ui-monospace,monospace" font-size="10.5">P0 rebase · compact_delta_log · O(1) cold</text>
+
+          <rect x="335" y="122" width="295" height="62" rx="8" fill="#181b26" stroke="#262a3a" />
+          <text x="349" y="148" fill="#5ce1e6" font-family="ui-monospace,monospace" font-size="12" font-weight="700">W4-G5 Linear Street Physics</text>
+          <text x="349" y="168" fill="#98a0b8" font-family="ui-monospace,monospace" font-size="10.5">7x O(C²) killed · 0 steady allocs · 16 m grid</text>
+
+          <rect x="650" y="122" width="290" height="62" rx="8" fill="#181b26" stroke="#262a3a" />
+          <text x="664" y="148" fill="#e5b85b" font-family="ui-monospace,monospace" font-size="12" font-weight="700">W4-G6 TimeCrystal + Ledger</text>
+          <text x="664" y="168" fill="#98a0b8" font-family="ui-monospace,monospace" font-size="10.5">Arc CoW · Pareto batch · Elastic · Forensic</text>
+        </svg>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="tag">SLICES</span> 8 Disjoint Wave 4 Deliverables</h2>
+      <div class="card">
+        <table>
+          <thead><tr><th>ID</th><th>Deliverable</th><th>Owned Paths</th><th>Audit &amp; CI</th></tr></thead>
+          <tbody>
+            <tr><td><span class="badge cyan">W4-G1</span></td><td>Bidirectional <code>World↔Society</code> coupler, live <code>Market::open_road</code>, single-pass <code>O(N+J)</code> <code>wage_day()</code></td><td><code>living_adapter.rs</code>, <code>market.rs</code></td><td><span class="badge pass">--lib + itest</span></td></tr>
+            <tr><td><span class="badge cyan">W4-G2</span></td><td>Multi-hop Dijkstra <code>TrafficRouter</code>, congestion-routed EMS/Tow/Freight, 7-hop-bucket <code>promote_nearest</code></td><td><code>society/traffic.rs</code></td><td><span class="badge pass">--lib + itest</span></td></tr>
+            <tr><td><span class="badge gold">W4-G3</span></td><td>P0 <code>visit_quarter</code> rebase, <code>compact_delta_log</code>, <code>O(1)</code> cold telemetry cache, <code>step_day_coupled</code></td><td><code>living/lod.rs</code>, <code>living/resident.rs</code></td><td><span class="badge pass">--lib + itest</span></td></tr>
+            <tr><td><span class="badge gold">W4-G4</span></td><td>P0 <code>NaN</code>-salience &amp; Day-1 lock fixes, Acoustic↔Rumor masking contagion, 64-bit Bloom dedup</td><td><code>acoustic_gossip.rs</code>, <code>living/rumor.rs</code></td><td><span class="badge pass">--lib + itest</span></td></tr>
+            <tr><td><span class="badge gold">W4-G5</span></td><td>Zero-alloc <code>StreetScratch</code>, 7x <code>O(C²)</code> elimination, exact 16 m <code>bumps()</code> spatial grid</td><td><code>living/street.rs</code></td><td><span class="badge pass">--lib + itest</span></td></tr>
+            <tr><td><span class="badge cyan">W4-G6</span></td><td><code>Arc</code> CoW checkpoints, shared-baseline Pareto batch, elastic zero-sum economy, forensic <code>CausalLedger</code></td><td><code>time_crystal.rs</code>, <code>timeline.rs</code>, <code>causal_ledger.rs</code></td><td><span class="badge pass">--lib + itest</span></td></tr>
+            <tr><td><span class="badge cyan">W4-E1</span></td><td><code>foreplay-player::society_runtime</code> + <code>pub use foreplay_eris</code> bridging <code>foreplay-sim</code> &amp; <code>CrowdMurmurBed</code></td><td><code>foreplay-player/src/{lib,society_runtime}.rs</code></td><td><span class="badge pass">--lib + itest</span></td></tr>
+            <tr><td><span class="badge cyan">W4-E2</span></td><td><code>foreplay-persona::society_face_bridge</code> POD mirror driving <code>LivingPersonaFace</code>, skin, visemes, gait</td><td><code>foreplay-persona/src/{lib,society_face_bridge}.rs</code></td><td><span class="badge pass">--lib + itest</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

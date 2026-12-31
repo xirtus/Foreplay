@@ -20,7 +20,7 @@ use foreplay_persona::person_looks::{LOOK_PRESETS, LookArea, hair_name, hair_sty
 
 fn names(kind: &str) -> Vec<String> {
     let all: Vec<&'static str> = match kind {
-        "outfit" => return every_outfit().into_iter().map(|o| o.name).collect(),
+        "outfit" => return every_outfit().iter().map(|o| o.name.clone()).collect(),
         "piece" => return every_piece().map(|p| p.name().to_owned()).collect(),
         "person" => measured_cast().map(|c| c.name).collect(),
         "hair" => hair_styles().map(hair_name).collect(),

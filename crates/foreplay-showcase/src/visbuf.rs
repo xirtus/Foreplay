@@ -146,6 +146,39 @@ impl Packed {
     }
 }
 
+/// Same packed bytes as a single collect, with bounded CPU scratch.
+fn stream_packed(vertices: &[Vertex], mut write: impl FnMut(&[u8])) {
+    const BATCH: usize = 4096;
+    let mut packed = Vec::with_capacity(BATCH);
+    for part in vertices.chunks(BATCH) {
+        packed.clear();
+        packed.extend(part.iter().map(Packed::new));
+        write(bytemuck::cast_slice(&packed));
+    }
+}
+
+fn vertex_buffer(device: &wgpu::Device, vertices: &[Vertex], upload: wgpu::BufferUsages) -> wgpu::Buffer {
+    let size = vertices.len() * size_of::<Packed>();
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("visbuf vertices"),
+        size: size as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE | upload,
+        mapped_at_creation: size > 0,
+    });
+    if size > 0 {
+        let mut dst = buffer.get_mapped_range_mut(..).expect("mapped visbuf vertices");
+        let mut offset = 0;
+        stream_packed(vertices, |bytes| {
+            dst.slice(offset..offset + bytes.len()).copy_from_slice(bytes);
+            offset += bytes.len();
+        });
+        debug_assert_eq!(offset, size);
+        drop(dst);
+        buffer.unmap();
+    }
+    buffer
+}
+
 /// Storage bindings are capped at 128 MiB (llvmpipe, wgpu default): the
 /// vertex buffer is bound as `VB_CHUNKS` ranges of `VB_CHUNK` vertices (40 B each)
 /// and the index buffer as `IX_CHUNKS` ranges of 2^25 indices (visbuf.wgsl).
@@ -194,14 +227,21 @@ impl VisbufStatic {
         let welded;
         let Cooked { made, forward: fwd_idx, clusters: mut gpu_clusters, indices: dag_indices, lod_tris, .. } = {
             let c = Cooked::of(m)?;
+            let count = c.vertex_count();
+            if count > VB_CHUNKS * VB_CHUNK {
+                crate::load_log::note(&format!("[visbuf] {count} vertices with the coarser levels exceed the {} the resolve can address", VB_CHUNKS * VB_CHUNK));
+                return None;
+            }
+            if c.indices.len() > IX_CHUNKS << IX_CHUNK_SHIFT {
+                crate::load_log::note(&format!("[visbuf] {} DAG indices exceed the {} the resolve can address", c.indices.len(), IX_CHUNKS << IX_CHUNK_SHIFT));
+                return None;
+            }
             welded = Mesh { vertices: c.vertices(m), indices: Vec::new() };
             c
         };
+        let made_count = made.len();
+        drop(made);
         let m = &welded;
-        if m.vertices.len() > VB_CHUNKS * VB_CHUNK {
-            crate::load_log::note(&format!("[visbuf] {} vertices with the coarser levels exceed the {} the resolve can address", m.vertices.len(), VB_CHUNKS * VB_CHUNK));
-            return None;
-        }
         // two-sided materials anywhere in a cluster (any LOD) disable its cone
         for gc in &mut gpu_clusters {
             if dag_indices[cook::range(gc)].iter().any(|&i| two_sided(m.vertices[i as usize].mat)) {
@@ -250,23 +290,24 @@ impl VisbufStatic {
                 return None;
             }
         };
-        let storage = |label: &str, bytes: &[u8], extra: wgpu::BufferUsages| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytes, usage: wgpu::BufferUsages::STORAGE | extra });
-        let packed: Vec<Packed> = m.vertices.iter().map(Packed::new).collect();
-        let vb = storage("visbuf vertices", bytemuck::cast_slice::<Packed, u8>(&packed), wgpu::BufferUsages::VERTEX);
-        drop(packed);
-        if dag_indices.len() > IX_CHUNKS << IX_CHUNK_SHIFT {
-            crate::load_log::note(&format!("[visbuf] {} DAG indices exceed the {} the resolve can address", dag_indices.len(), IX_CHUNKS << IX_CHUNK_SHIFT));
-            return None;
-        }
-        let ib = storage("visbuf dag indices", bytemuck::cast_slice(&dag_indices), wgpu::BufferUsages::INDEX);
+        drop((gpu_clusters, descs));
+        let upload = crate::render::static_upload_usage(device);
+        let vb = vertex_buffer(device, &m.vertices, upload);
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("visbuf dag indices"), contents: bytemuck::cast_slice(&dag_indices),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDEX | upload,
+        });
+        drop(dag_indices);
         let forward = (!fwd_idx.is_empty()).then(|| {
             // drawn like any other object, so with whole vertices of its own
             let f = picked(m, fwd_idx.iter().copied());
-            let buf = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+            let buf = |label, contents: &[u8], usage: wgpu::BufferUsages| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage: usage | upload });
             let vb = buf("visbuf forward vertices", bytemuck::cast_slice::<Vertex, u8>(&f.vertices), wgpu::BufferUsages::VERTEX);
             (vb, buf("visbuf forward rest", bytemuck::cast_slice(&f.indices), wgpu::BufferUsages::INDEX), f.indices.len() as u32)
         });
 
+        let forward_tris = (fwd_idx.len() / 3) as u32;
+        drop((welded, fwd_idx));
         use wgpu::{BindGroupLayoutEntry as E, BindingType as B, ShaderStages as S};
         let sto = |binding: u32, vis: S| E { binding, visibility: vis, ty: B::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None };
         let geo_bindings = |vis: S| GEO_BINDINGS.iter().map(move |&b| sto(b, vis));
@@ -309,7 +350,7 @@ impl VisbufStatic {
 
         let stats = BuildStats {
             lod0_tris: lod_tris.first().copied().unwrap_or(0),
-            forward_tris: (fwd_idx.len() / 3) as u32,
+            forward_tris,
             clusters: n,
             lod_tris,
             build_ms: t0.elapsed().as_secs_f32() * 1000.0,
@@ -318,7 +359,7 @@ impl VisbufStatic {
             "[visbuf] static DAG: {} tris -> {} clusters, LOD tris {:?}, {} alpha-tested tris stay forward ({:.0} ms)",
             stats.lod0_tris, stats.clusters, stats.lod_tris, stats.forward_tris, stats.build_ms
         ));
-        crate::load_log::note(&format!("[visbuf] {} vertices were made for coarser levels; near shadows {} tris, wide shadows and reflections {} tris", made.len(), coarse.triangle_count(), rough.triangle_count()));
+        crate::load_log::note(&format!("[visbuf] {} vertices were made for coarser levels; near shadows {} tris, wide shadows and reflections {} tris", made_count, coarse.triangle_count(), rough.triangle_count()));
         let env_f = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok());
         Some(Self {
             vb,
@@ -574,6 +615,59 @@ mod tests {
             m.vertices.extend_from_slice(&t);
             m.indices.extend_from_slice(&[b, b + 1, b + 2]);
         }
+    }
+
+    #[test]
+    fn streamed_visibility_upload_matches_packed_bytes() {
+        let mut mesh = Mesh::new();
+        for i in 0..1400 {
+            quad(&mut mesh, mat::PLASTER, i as f32);
+        }
+        let packed: Vec<Packed> = mesh.vertices.iter().map(Packed::new).collect();
+        let mut bytes = Vec::new();
+        let mut batches = 0;
+        stream_packed(&mesh.vertices, |chunk| {
+            batches += 1;
+            bytes.extend_from_slice(chunk);
+        });
+        assert!(batches >= 3);
+        assert_eq!(bytes.as_slice(), bytemuck::cast_slice::<Packed, u8>(&packed));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn shared_geometry_roundtrips_on_integrated_metal() {
+        use crate::render::{can_share_geometry, static_upload_usage, upload_with_usage, Renderer};
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .expect("Metal adapter");
+        let info = adapter.get_info();
+        if !can_share_geometry(info.backend, info.device_type, adapter.features()) {
+            eprintln!("Skipping shared geometry readback on {info:?}");
+            return;
+        }
+        let (device, queue) = Renderer::request_device(&adapter).expect("showcase device");
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let upload = static_upload_usage(&device);
+        assert_eq!(upload, wgpu::BufferUsages::MAP_WRITE);
+        let mut mesh = Mesh::new();
+        for i in 0..1400 {
+            quad(&mut mesh, mat::PLASTER, i as f32);
+        }
+        let usage = upload | wgpu::BufferUsages::COPY_SRC;
+        let gpu = upload_with_usage(&device, &mesh, "shared test mesh", usage);
+        let visible = vertex_buffer(&device, &mesh.vertices, usage);
+        let packed: Vec<Packed> = mesh.vertices.iter().map(Packed::new).collect();
+        let check = |buffer: &wgpu::Buffer, expected: &[u8]| {
+            assert!(buffer.usage().contains(usage));
+            let got = read_buffer::<u8>(&device, &queue, buffer, expected.len() as u64);
+            assert!(got == expected, "GPU bytes differ for {:?}", buffer.usage());
+        };
+        check(&gpu.vb, bytemuck::cast_slice(&mesh.vertices));
+        check(&gpu.ib, bytemuck::cast_slice(&mesh.indices));
+        check(&visible, bytemuck::cast_slice(&packed));
+        let error = pollster::block_on(scope.pop());
+        assert!(error.is_none(), "shared geometry validation: {error:?}");
     }
 
     #[test]

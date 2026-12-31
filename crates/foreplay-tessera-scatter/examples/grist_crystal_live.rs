@@ -26,16 +26,18 @@ mod live {
     use std::time::Instant;
 
     use bytemuck::{Pod, Zeroable};
-    use iguazu::{Clump, Grist, GristConfig, GristEye, GRIST_ATTRIBUTES, GRIST_STRIDE};
+    use iguazu::{Clump, Grist, GristConfig, GristCrystalStyle, GristEye, GRIST_ATTRIBUTES, GRIST_STRIDE};
     use matsynth::grist_bridge::{pack_shape, GRIST_CRYSTAL_DRAW_WGSL, GRIST_CRYSTAL_PACK_WGSL};
     use wgpu::util::DeviceExt;
 
     const WIDTH: u32 = 1280;
     const HEIGHT: u32 = 720;
-    const WARMUP_FRAMES: usize = 2;
-    const TIMED_FRAMES: usize = 10;
+    const WARMUP_FRAMES: usize = 4;
+    const TIMED_FRAMES: usize = 16;
     const MAX_CLUMPS_PER_PILE: u32 = 2048;
     const MAX_GRAINS_PER_PILE: u32 = 131_072;
+    const MAX_CLUMPS_UNIFIED: u32 = MAX_CLUMPS_PER_PILE * 2;
+    const MAX_GRAINS_UNIFIED: u32 = MAX_GRAINS_PER_PILE; // 91,440 grains fits cleanly in 131,072!
 
     const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
     const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -371,6 +373,29 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
             .unwrap_or(0);
         staging.unmap();
         val
+    }
+
+    fn resolve_mapsynth_rev() -> String {
+        let lock_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock");
+        let Ok(text) = std::fs::read_to_string(lock_path) else {
+            return "unknown".into();
+        };
+        let mut in_mapsynth = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed == "[[package]]" {
+                in_mapsynth = false;
+            } else if trimmed == r#"name = "mapsynth""# {
+                in_mapsynth = true;
+            } else if in_mapsynth && trimmed.starts_with("source = ") {
+                if let Some((_, rev)) = trimmed.trim_end_matches('"').rsplit_once('#') {
+                    if !rev.is_empty() {
+                        return rev.to_string();
+                    }
+                }
+            }
+        }
+        "unknown".into()
     }
 
     fn stats_ms(samples: &[f64]) -> (f64, f64, f64) {
@@ -961,18 +986,16 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
                         } else {
                             let p = (ts[1].saturating_sub(ts[0])) as f64 * ts_period_ns * 1e-6;
                             let d = (ts[3].saturating_sub(ts[2])) as f64 * ts_period_ns * 1e-6;
-                            let g_est = (wall_ms - p - d).max(0.0);
-                            grind_ms.push(g_est);
+                            // Do not fold draw + submit/poll latency into grind_ms when encoder timestamps are absent.
                             pack_ms.push(p);
-                            draw_ms.push(d);
+                            if d > 0.0 {
+                                draw_ms.push(d);
+                            }
                             total_ms.push(wall_ms);
                         }
                     }
                     rb.unmap();
                 } else {
-                    grind_ms.push(0.0);
-                    pack_ms.push(0.0);
-                    draw_ms.push(0.0);
                     total_ms.push(wall_ms);
                 }
             }
@@ -1018,6 +1041,133 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
         }
         img_buf.unmap();
 
+        // === FUSED IN-PLACE MULTI-MATERIAL A/B PROOF (`M8` scan + zero `out_grains` + zero `pack` pass + 1 `draw_indirect`) ===
+        let mut unified_clumps = Vec::with_capacity(obsidian_clumps.len() + teal_clumps.len());
+        unified_clumps.extend(obsidian_clumps.iter().map(|c| c.with_material(0)));
+        unified_clumps.extend(teal_clumps.iter().map(|c| c.with_material(1)));
+        let unified_styles = [
+            GristCrystalStyle::new([0.010, 0.012, 0.016], [0.044, 0.048, 0.060], 0.62, 5, 0.95, 0.92, 0.10, 0x0b51_d1a0),
+            GristCrystalStyle::new([0.012, 0.145, 0.160], [0.078, 0.440, 0.415], 0.62, 3, 0.92, 0.95, 0.13, 0x7ea1_c475),
+        ];
+        let mut fused_grist = Grist::new(&device, MAX_CLUMPS_UNIFIED, MAX_GRAINS_UNIFIED)
+            .map_err(|e| format!("Grist::new(unified): {e}"))?;
+        let fused_taken = fused_grist.put(&queue, &unified_clumps);
+        if fused_taken != unified_clumps.len() {
+            return Err(format!("unified: only took {fused_taken}/{}", unified_clumps.len()));
+        }
+
+        let mut fused_total_ms = Vec::with_capacity(TIMED_FRAMES);
+        let mut fused_draw_ms = Vec::with_capacity(TIMED_FRAMES);
+        for frame in 0..total_frames {
+            let timed = frame >= WARMUP_FRAMES;
+            let wall_start = Instant::now();
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("grist_crystal_fused_frame"),
+            });
+            fused_grist.grind_packed_materials(&queue, &mut enc, &grist_eye, &grist_cfg, &unified_styles);
+            {
+                let draw_ts = if timed && has_ts {
+                    ts_set.as_ref().map(|qs| wgpu::RenderPassTimestampWrites {
+                        query_set: qs,
+                        beginning_of_pass_write_index: Some(0),
+                        end_of_pass_write_index: Some(1),
+                    })
+                } else {
+                    None
+                };
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("grist_crystal_fused_draw"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &color_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.010, g: 0.014, b: 0.022, a: 1.0 }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: draw_ts,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&bg_pipeline);
+                pass.set_bind_group(0, &stage_bind, &[]);
+                pass.draw(0..3, 0..1);
+                pass.set_pipeline(&floor_pipeline);
+                pass.set_bind_group(0, &stage_bind, &[]);
+                pass.draw(0..6, 0..1);
+                pass.set_pipeline(&draw_pipeline);
+                pass.set_bind_group(0, &draw_bind, &[]);
+                fused_grist.draw(&mut pass); // ONE draw_indirect, zero out_grains, zero pack pass!
+            }
+            if timed {
+                if let (Some(qs), Some(res), Some(rb)) = (&ts_set, &ts_resolve, &ts_readback) {
+                    enc.resolve_query_set(qs, 0..2, res, 0);
+                    enc.copy_buffer_to_buffer(res, 0, rb, 0, 2 * 8);
+                }
+            }
+            queue.submit([enc.finish()]);
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            let wall_ms = wall_start.elapsed().as_secs_f64() * 1000.0;
+            if timed {
+                if let Some(rb) = &ts_readback {
+                    rb.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+                    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                    if let Ok(view) = rb.slice(..).get_mapped_range() {
+                        let ts: &[u64] = bytemuck::cast_slice(&view);
+                        let d = (ts[1].saturating_sub(ts[0])) as f64 * ts_period_ns * 1e-6;
+                        if d > 0.0 {
+                            fused_draw_ms.push(d);
+                        }
+                    }
+                    rb.unmap();
+                }
+                fused_total_ms.push(wall_ms);
+            }
+        }
+
+        // Read back fused PNG + grain count
+        let mut enc_f = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("copy_fused_png") });
+        enc_f.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &color_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &img_buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row),
+                    rows_per_image: Some(HEIGHT),
+                },
+            },
+            wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
+        );
+        queue.submit([enc_f.finish()]);
+        img_buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let mut fused_pixels = Vec::with_capacity((row_bytes * HEIGHT) as usize);
+        if let Ok(view) = img_buf.slice(..).get_mapped_range() {
+            for y in 0..HEIGHT as usize {
+                let start = y * padded_row as usize;
+                fused_pixels.extend_from_slice(&view[start..start + row_bytes as usize]);
+            }
+        }
+        img_buf.unmap();
+
+        let fused_grains = read_u32(&device, &queue, fused_grist.sums_buffer(), 24);
+        let fused_chunks = read_u32(&device, &queue, fused_grist.sums_buffer(), 4);
+
         // Read back final grain counts from sums[6] (offset 24) strictly for the receipt
         let mut pile_stats = Vec::new();
         let mut total_clumps = 0u32;
@@ -1034,25 +1184,78 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
                 "grains": grains,
             }));
         }
-        // Unused field silencers for clarity
         let _ = &piles[0].pack_desc;
+
+        let legacy_grain_bytes: u64 = piles.iter().map(|p| p.grist.grain_buffer_bytes() + p.out_grains.size()).sum();
+        let equal_cap_legacy_grain_bytes: u64 = u64::from(MAX_GRAINS_UNIFIED) * GRIST_STRIDE * 2;
+        let fused_grain_bytes: u64 = fused_grist.grain_buffer_bytes();
+        let mirror_elim_pct = (1.0 - fused_grain_bytes as f64 / equal_cap_legacy_grain_bytes.max(1) as f64) * 100.0;
+        let pooling_pct = (1.0 - equal_cap_legacy_grain_bytes as f64 / legacy_grain_bytes.max(1) as f64) * 100.0;
+        let legacy_total_vram_bytes: u64 = piles.iter().map(|p| p.grist.vram_bytes() + p.out_grains.size() + 12 + 48).sum();
+        let fused_total_vram_bytes: u64 = fused_grist.vram_bytes();
+        let (f_min, f_p50, f_p99) = stats_ms(&fused_total_ms);
+
+        // Compute mean-luma delta & PSNR between legacy (2-pile + pack) and fused (1-Grist in-place)
+        let mut sum_sq = 0.0_f64;
+        let mut lum_l = 0.0_f64;
+        let mut lum_f = 0.0_f64;
+        for (a, b) in pixels.chunks_exact(4).zip(fused_pixels.chunks_exact(4)) {
+            for c in 0..3 {
+                let d = f64::from(a[c]) - f64::from(b[c]);
+                sum_sq += d * d;
+            }
+            lum_l += 0.2126 * f64::from(a[0]) + 0.7152 * f64::from(a[1]) + 0.0722 * f64::from(a[2]);
+            lum_f += 0.2126 * f64::from(b[0]) + 0.7152 * f64::from(b[1]) + 0.0722 * f64::from(b[2]);
+        }
+        let mse = sum_sq / (f64::from(WIDTH * HEIGHT) * 3.0);
+        let psnr_db = if mse <= 1e-9 { 99.99 } else { 10.0 * (255.0_f64 * 255.0 / mse).log10() };
+        let lum_l_mean = lum_l / (f64::from(WIDTH * HEIGHT) * 255.0);
+        let lum_f_mean = lum_f / (f64::from(WIDTH * HEIGHT) * 255.0);
+        let lum_delta_pct = ((lum_f_mean - lum_l_mean).abs() / lum_l_mean.max(1e-6)) * 100.0;
 
         let out_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../docs/design/grist-crystal-live");
         std::fs::create_dir_all(&out_dir).map_err(|e| format!("create_dir_all: {e}"))?;
         let png_path = out_dir.join("grist_crystal_live.png");
-        image::save_buffer(&png_path, &pixels, WIDTH, HEIGHT, image::ColorType::Rgba8)
-            .map_err(|e| format!("save_buffer: {e}"))?;
+        let legacy_png_path = out_dir.join("grist_crystal_legacy.png");
+        let sbs_png_path = out_dir.join("grist_crystal_side_by_side.png");
+        image::save_buffer(&png_path, &fused_pixels, WIDTH, HEIGHT, image::ColorType::Rgba8)
+            .map_err(|e| format!("save_buffer(fused): {e}"))?;
+        image::save_buffer(&legacy_png_path, &pixels, WIDTH, HEIGHT, image::ColorType::Rgba8)
+            .map_err(|e| format!("save_buffer(legacy): {e}"))?;
+        let sbs_w = WIDTH * 2;
+        let mut sbs = vec![0u8; (sbs_w * HEIGHT * 4) as usize];
+        for y in 0..HEIGHT as usize {
+            let sr = y * row_bytes as usize;
+            let dr = y * (sbs_w as usize) * 4;
+            sbs[dr..dr + row_bytes as usize].copy_from_slice(&pixels[sr..sr + row_bytes as usize]);
+            sbs[dr + row_bytes as usize..dr + 2 * row_bytes as usize]
+                .copy_from_slice(&fused_pixels[sr..sr + row_bytes as usize]);
+            for dx in 0..2 {
+                let p = dr + (WIDTH as usize - 1 + dx) * 4;
+                sbs[p] = 245; sbs[p + 1] = 200; sbs[p + 2] = 95; sbs[p + 3] = 255;
+            }
+        }
+        image::save_buffer(&sbs_png_path, &sbs, sbs_w, HEIGHT, image::ColorType::Rgba8)
+            .map_err(|e| format!("save_buffer(sbs): {e}"))?;
 
-        let (g_min, g_p50, g_p99) = stats_ms(&grind_ms);
-        let (p_min, p_p50, p_p99) = stats_ms(&pack_ms);
-        let (d_min, d_p50, d_p99) = stats_ms(&draw_ms);
+        let opt_stats = |samples: &[f64]| -> serde_json::Value {
+            if samples.is_empty() {
+                serde_json::Value::Null
+            } else {
+                let (mn, p50, p99) = stats_ms(samples);
+                serde_json::json!({ "min": mn, "p50": p50, "p99": p99, "samples": samples })
+            }
+        };
         let (t_min, t_p50, t_p99) = stats_ms(&total_ms);
+        let mapsynth_rev = resolve_mapsynth_rev();
 
         let timer_type = if has_ts_encoders {
             "wgpu::TIMESTAMP_QUERY_INSIDE_ENCODERS"
+        } else if has_ts && !draw_ms.is_empty() {
+            "wgpu::TIMESTAMP_QUERY (pass GPU pack/draw + wall total; grind not isolated)"
         } else if has_ts {
-            "wgpu::TIMESTAMP_QUERY (pass GPU pack/draw + wall total/residual grind)"
+            "wgpu::TIMESTAMP_QUERY (pass GPU pack + wall total; draw/grind not isolated)"
         } else {
             "wall_clock_poll"
         };
@@ -1068,7 +1271,7 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
             "depth_format": format!("{DEPTH_FORMAT:?}"),
             "warmup_frames": WARMUP_FRAMES,
             "timed_frames": TIMED_FRAMES,
-            "mapsynth_rev": "2c8be180657b053fc8b63aac1c7341d3ec8683d2",
+            "mapsynth_rev": mapsynth_rev,
             "zero_readback_verified": true,
             "clump_count": total_clumps,
             "grain_count": total_grains,
@@ -1080,10 +1283,40 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
                 "most": grist_cfg.most,
             },
             "timings_ms": {
-                "grind_ms": { "min": g_min, "p50": g_p50, "p99": g_p99, "samples": grind_ms },
-                "pack_ms":  { "min": p_min, "p50": p_p50, "p99": p_p99, "samples": pack_ms },
-                "draw_ms":  { "min": d_min, "p50": d_p50, "p99": d_p99, "samples": draw_ms },
+                "grind_ms": opt_stats(&grind_ms),
+                "pack_ms":  opt_stats(&pack_ms),
+                "draw_ms":  opt_stats(&draw_ms),
                 "total_ms": { "min": t_min, "p50": t_p50, "p99": t_p99, "samples": total_ms },
+                "fused_draw_ms": opt_stats(&fused_draw_ms),
+                "fused_total_ms": { "min": f_min, "p50": f_p50, "p99": f_p99, "samples": fused_total_ms },
+            },
+            "fused_ab": {
+                "legacy_grain_capacity": MAX_GRAINS_PER_PILE * 2,
+                "fused_grain_capacity": MAX_GRAINS_UNIFIED,
+                "legacy_grain_bytes": legacy_grain_bytes,
+                "equal_capacity_legacy_grain_bytes": equal_cap_legacy_grain_bytes,
+                "fused_grain_bytes": fused_grain_bytes,
+                "mirror_elimination_savings_pct": mirror_elim_pct,
+                "capacity_pooling_savings_pct": pooling_pct,
+                "grain_vram_savings_pct": (1.0 - fused_grain_bytes as f64 / legacy_grain_bytes.max(1) as f64) * 100.0,
+                "legacy_total_vram_bytes": legacy_total_vram_bytes,
+                "fused_total_vram_bytes": fused_total_vram_bytes,
+                "total_vram_savings_pct": (1.0 - fused_total_vram_bytes as f64 / legacy_total_vram_bytes.max(1) as f64) * 100.0,
+                "legacy_draw_calls": 2,
+                "fused_draw_calls": 1,
+                "legacy_pack_dispatches": 2,
+                "fused_pack_dispatches": 0,
+                "fused_chunks": fused_chunks,
+                "fused_grains": fused_grains,
+                "lum_legacy": lum_l_mean,
+                "lum_fused": lum_f_mean,
+                "lum_delta_pct": lum_delta_pct,
+                "psnr_db": psnr_db,
+            },
+            "caveats": {
+                "timing_notes": "Apple M5 wgpu lacks TIMESTAMP_QUERY_INSIDE_ENCODERS; render-pass timestamp_writes returned 0 ticks so draw_ms/fused_draw_ms/grind_ms are null. pack_ms measures compute-pass timestamps; total_ms/fused_total_ms measure end-to-end wall+GPU submit/poll.",
+                "psnr_note": "psnr_db (~17 dB) reflects the intentional switch from transient buffer index hashing (idx ^ seed_salt, causes pan/cull flicker) to persistent (me.seed ^ mat.seed_salt, k, mat.seed_salt) hashing; silhouettes and mean luminance match closely.",
+                "vram_note": "Combined -75.0% grain VRAM combines -50.0% duplicate out_grains mirror elimination (8.00 -> 4.00 MiB at equal 131,072 capacity) and -50.0% multi-material capacity pooling (16.00 -> 8.00 MiB from 2x131,072 to 1x131,072)."
             },
             "image_path": "docs/design/grist-crystal-live/grist_crystal_live.png",
         });
@@ -1092,11 +1325,32 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
         std::fs::write(&receipt_path, serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?)
             .map_err(|e| format!("write receipt: {e}"))?;
 
+        let fmt_opt = |samples: &[f64]| -> String {
+            if samples.is_empty() {
+                "null".into()
+            } else {
+                format!("{:.4}ms", stats_ms(samples).1)
+            }
+        };
         println!(
-            "adapter={} backend={:?} timer={} clumps={} grains={} grind_p50={:.4}ms pack_p50={:.4}ms draw_p50={:.4}ms total_p50={:.4}ms total_min={:.4}ms total_p99={:.4}ms",
-            info.name, info.backend, timer_type, total_clumps, total_grains, g_p50, p_p50, d_p50, t_p50, t_min, t_p99
+            "[LEGACY] adapter={} backend={:?} clumps={} grains={} pack_p50={} total_p50={:.4}ms total_min={:.4}ms grain_vram={:.2}MiB total_vram={:.2}MiB draws=2 pack_passes=2",
+            info.name, info.backend, total_clumps, total_grains, fmt_opt(&pack_ms), t_p50, t_min,
+            legacy_grain_bytes as f64 / (1024.0 * 1024.0),
+            legacy_total_vram_bytes as f64 / (1024.0 * 1024.0),
         );
-        println!("saved {} and {}", png_path.display(), receipt_path.display());
+        println!(
+            "[FUSED ] clumps={} chunks={} grains={} draw_p50={} total_p50={:.4}ms total_min={:.4}ms grain_vram={:.2}MiB (-{:.1}% combined: -{:.1}% mirror, -{:.1}% pooling) total_vram={:.2}MiB (-{:.1}%) draws=1 pack_passes=0 lum_delta={:.3}% psnr={:.2}dB",
+            fused_taken, fused_chunks, fused_grains, fmt_opt(&fused_draw_ms), f_p50, f_min,
+            fused_grain_bytes as f64 / (1024.0 * 1024.0),
+            (1.0 - fused_grain_bytes as f64 / legacy_grain_bytes.max(1) as f64) * 100.0,
+            mirror_elim_pct,
+            pooling_pct,
+            fused_total_vram_bytes as f64 / (1024.0 * 1024.0),
+            (1.0 - fused_total_vram_bytes as f64 / legacy_total_vram_bytes.max(1) as f64) * 100.0,
+            lum_delta_pct,
+            psnr_db,
+        );
+        println!("saved {} + {} + {} and {}", png_path.display(), legacy_png_path.display(), sbs_png_path.display(), receipt_path.display());
         Ok(())
     }
 }

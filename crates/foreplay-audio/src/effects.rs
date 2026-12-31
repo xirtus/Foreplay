@@ -238,68 +238,119 @@ impl StereoBiquadCore {
     }
 }
 
-/// Pure-Rust in-place radix-2 Cooley-Tukey FFT (`inverse == false`) or IFFT (`inverse == true`).
-/// `buf.len()` must be a power of two >= 2.
-fn fft_radix2(buf: &mut [(f32, f32)], inverse: bool) {
-    let n = buf.len();
-    if n < 2 || !n.is_power_of_two() {
-        return;
-    }
+/// Precomputed radix-2 Cooley-Tukey FFT plan (L1-resident bit-reversal + twiddle tables).
+#[derive(Clone, Debug)]
+struct FftPlan {
+    n: usize,
+    inv_n: f32,
+    bitrev: Vec<usize>,
+    /// Stage-packed unit-circle twiddles `exp(-i * TAU * k / len)` for `len = 2, 4, ..., n`.
+    twiddles: Vec<(f32, f32)>,
+}
 
-    // Bit-reversal permutation
-    let mut j = 0usize;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while (j & bit) != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-        if i < j {
-            buf.swap(i, j);
-        }
-    }
-
-    // Iterative Cooley-Tukey stages
-    let mut len = 2usize;
-    while len <= n {
-        let half = len >> 1;
-        let angle = if inverse {
-            TAU / (len as f32)
-        } else {
-            -TAU / (len as f32)
-        };
-        let (wlen_sin, wlen_cos) = angle.sin_cos();
-
-        let mut start = 0usize;
-        while start < n {
-            let mut wr = 1.0_f32;
-            let mut wi = 0.0_f32;
-            for k in 0..half {
-                let u = buf[start + k];
-                let t_in = buf[start + k + half];
-                let tr = t_in.0 * wr - t_in.1 * wi;
-                let ti = t_in.0 * wi + t_in.1 * wr;
-
-                buf[start + k] = (u.0 + tr, u.1 + ti);
-                buf[start + k + half] = (u.0 - tr, u.1 - ti);
-
-                let next_wr = wr * wlen_cos - wi * wlen_sin;
-                wi = wr * wlen_sin + wi * wlen_cos;
-                wr = next_wr;
+impl FftPlan {
+    fn new(n: usize) -> Self {
+        debug_assert!(n >= 2 && n.is_power_of_two());
+        let mut bitrev = vec![0usize; n];
+        let mut j = 0usize;
+        for slot in bitrev.iter_mut().skip(1) {
+            let mut bit = n >> 1;
+            while (j & bit) != 0 {
+                j ^= bit;
+                bit >>= 1;
             }
-            start += len;
+            j ^= bit;
+            *slot = j;
         }
-        len <<= 1;
+        let mut twiddles = Vec::with_capacity(n - 1);
+        let mut len = 2usize;
+        while len <= n {
+            let half = len >> 1;
+            let base = -TAU / (len as f32);
+            for k in 0..half {
+                let (s, c) = (base * (k as f32)).sin_cos();
+                twiddles.push((c, s));
+            }
+            len <<= 1;
+        }
+        Self {
+            n,
+            inv_n: 1.0 / (n as f32),
+            bitrev,
+            twiddles,
+        }
     }
 
-    if inverse {
-        let inv_n = 1.0 / (n as f32);
-        for c in buf.iter_mut() {
-            c.0 *= inv_n;
-            c.1 *= inv_n;
+    fn execute(&self, buf: &mut [(f32, f32)], inverse: bool) {
+        let n = self.n;
+        debug_assert_eq!(buf.len(), n);
+        for (i, &j) in self.bitrev.iter().enumerate() {
+            if i < j {
+                buf.swap(i, j);
+            }
+        }
+
+        // Fast first stage (len = 2, twiddle = (1, 0)).
+        let mut i = 0usize;
+        while i < n {
+            let u = buf[i];
+            let v = buf[i + 1];
+            buf[i] = (u.0 + v.0, u.1 + v.1);
+            buf[i + 1] = (u.0 - v.0, u.1 - v.1);
+            i += 2;
+        }
+
+        let mut tw_off = 1usize;
+        let mut len = 4usize;
+        let inv_sign = if inverse { -1.0_f32 } else { 1.0_f32 };
+        while len <= n {
+            let half = len >> 1;
+            let tw = &self.twiddles[tw_off..tw_off + half];
+            let mut start = 0usize;
+            while start < n {
+                let (lo, hi) = buf[start..start + len].split_at_mut(half);
+                for k in 0..half {
+                    let wr = tw[k].0;
+                    let wi = tw[k].1 * inv_sign;
+                    let u = lo[k];
+                    let v = hi[k];
+                    let tr = v.0 * wr - v.1 * wi;
+                    let ti = v.0 * wi + v.1 * wr;
+                    lo[k] = (u.0 + tr, u.1 + ti);
+                    hi[k] = (u.0 - tr, u.1 - ti);
+                }
+                start += len;
+            }
+            tw_off += half;
+            len <<= 1;
+        }
+
+        if inverse {
+            let inv_n = self.inv_n;
+            for c in buf.iter_mut() {
+                c.0 *= inv_n;
+                c.1 *= inv_n;
+            }
         }
     }
+
+    #[inline]
+    fn unpack_real_pair(work: &[(f32, f32)], k: usize) -> ((f32, f32), (f32, f32)) {
+        let n = work.len();
+        let (zr, zi) = work[k];
+        let (cr, ci) = if k == 0 { work[0] } else { work[n - k] };
+        let l = (0.5 * (zr + cr), 0.5 * (zi - ci));
+        let r = (0.5 * (zi + ci), 0.5 * (cr - zr));
+        (l, r)
+    }
+}
+
+#[inline]
+fn wrap_tau_fast(mut phase: f32) -> f32 {
+    if !(0.0..TAU).contains(&phase) {
+        phase -= (phase * (1.0 / TAU)).floor() * TAU;
+    }
+    phase
 }
 
 /// Fractional linear interpolation in a circular delay buffer.
@@ -1426,7 +1477,6 @@ struct PhaseVocoderChannel {
     syn_magn: Vec<f32>,
     syn_freq: Vec<f32>,
     peak_src_mag: Vec<f32>,
-    fft_work: Vec<(f32, f32)>,
     rover: usize,
 }
 
@@ -1446,7 +1496,6 @@ impl PhaseVocoderChannel {
             syn_magn: vec![0.0; bins],
             syn_freq: vec![0.0; bins],
             peak_src_mag: vec![0.0; bins],
-            fft_work: vec![(0.0, 0.0); fft_size],
             rover: latency,
         }
     }
@@ -1463,122 +1512,76 @@ impl PhaseVocoderChannel {
         self.syn_magn.fill(0.0);
         self.syn_freq.fill(0.0);
         self.peak_src_mag.fill(0.0);
-        self.fft_work.fill((0.0, 0.0));
         self.rover = fft_size - hop;
     }
 
-    fn process_sample(
+    fn analyze_and_remap_from_spectrum(
         &mut self,
-        x: f32,
+        work: &[(f32, f32)],
+        is_right: bool,
         pitch_scale: f32,
-        hann: &[f32],
+        fft_size: usize,
         oversampling: usize,
-    ) -> f32 {
-        let fft_size = hann.len();
-        let hop = (fft_size / oversampling).max(1);
-        let latency = fft_size - hop;
+    ) {
+        let bins = fft_size / 2 + 1;
+        let expect = TAU / (oversampling as f32);
+        let freq_per_bin_inv = (oversampling as f32) / TAU;
 
-        self.in_fifo[self.rover] = x;
-        let out = self.out_fifo[self.rover - latency];
-        self.rover += 1;
+        for k in 0..bins {
+            let (l_bin, r_bin) = FftPlan::unpack_real_pair(work, k);
+            let (re, im) = if is_right { r_bin } else { l_bin };
+            let magn = (re * re + im * im).sqrt();
+            let phase = crate::fast_atan2_f32(im, re);
 
-        if self.rover >= fft_size {
-            self.rover = latency;
+            let mut tmp = phase - self.last_phase[k];
+            self.last_phase[k] = phase;
+            tmp -= (k as f32) * expect;
 
-            // 1. Window & forward FFT
-            for (dst, (&sample, &win)) in self
-                .fft_work
-                .iter_mut()
-                .zip(self.in_fifo.iter().zip(hann.iter()))
-            {
-                *dst = (sample * win, 0.0);
+            let mut qpd = (tmp * (1.0 / PI)) as i32;
+            if qpd >= 0 {
+                qpd += qpd & 1;
+            } else {
+                qpd -= qpd & 1;
             }
-            fft_radix2(&mut self.fft_work, false);
+            tmp -= PI * (qpd as f32);
 
-            // 2. Spectral analysis (magnitude & true instantaneous frequency)
-            let bins = fft_size / 2 + 1;
-            let expect = TAU / (oversampling as f32);
-            let osamp_f = oversampling as f32;
-            let freq_per_bin_inv = osamp_f / TAU;
-
-            for k in 0..bins {
-                let (re, im) = self.fft_work[k];
-                let magn = re.hypot(im);
-                let phase = im.atan2(re);
-
-                let mut tmp = phase - self.last_phase[k];
-                self.last_phase[k] = phase;
-                tmp -= (k as f32) * expect;
-
-                // Wrap delta phase to [-PI, PI]
-                let mut qpd = (tmp / PI) as i32;
-                if qpd >= 0 {
-                    qpd += qpd & 1;
-                } else {
-                    qpd -= qpd & 1;
-                }
-                tmp -= PI * (qpd as f32);
-
-                let true_bin = (k as f32) + tmp * freq_per_bin_inv;
-                self.ana_magn[k] = magn;
-                self.ana_freq[k] = true_bin;
-            }
-
-            // 3. Pitch-shift bin remapping (preserve dominant harmonic frequency on collisions)
-            self.syn_magn.fill(0.0);
-            self.syn_freq.fill(0.0);
-            self.peak_src_mag.fill(0.0);
-
-            for k in 0..bins {
-                let idx = ((k as f32) * pitch_scale).round() as usize;
-                if idx < bins {
-                    let m = self.ana_magn[k];
-                    self.syn_magn[idx] += m;
-                    if m >= self.peak_src_mag[idx] {
-                        self.peak_src_mag[idx] = m;
-                        self.syn_freq[idx] = self.ana_freq[k] * pitch_scale;
-                    }
-                }
-            }
-
-            // 4. Phase accumulation & Hermitian-symmetric spectrum reconstruction
-            self.fft_work.fill((0.0, 0.0));
-            for k in 0..bins {
-                let magn = self.syn_magn[k];
-                let delta_phase = self.syn_freq[k] * expect;
-                self.sum_phase[k] = (self.sum_phase[k] + delta_phase).rem_euclid(TAU);
-                let (s, c) = self.sum_phase[k].sin_cos();
-                let re = magn * c;
-                let im = magn * s;
-
-                if k == 0 || k == fft_size / 2 {
-                    self.fft_work[k] = (re, 0.0);
-                } else {
-                    self.fft_work[k] = (re, im);
-                    self.fft_work[fft_size - k] = (re, -im);
-                }
-            }
-
-            // 5. Inverse FFT + Hann synthesis window + COLA overlap-add
-            fft_radix2(&mut self.fft_work, true);
-            // For Hann^2 with oversampling >= 4, sum(w^2) == osamp * 0.375
-            let cola_norm = 1.0 / ((oversampling as f32) * 0.375);
-            for (accum, (&(re, _), &win)) in self
-                .output_accum
-                .iter_mut()
-                .zip(self.fft_work.iter().zip(hann.iter()))
-            {
-                let synth = re * win * cola_norm;
-                *accum = flush_denormal(*accum + synth);
-            }
-
-            self.out_fifo[..hop].copy_from_slice(&self.output_accum[..hop]);
-            self.output_accum.copy_within(hop..fft_size + hop, 0);
-            self.output_accum[fft_size..].fill(0.0);
-            self.in_fifo.copy_within(hop..fft_size, 0);
+            let true_bin = (k as f32) + tmp * freq_per_bin_inv;
+            self.ana_magn[k] = magn;
+            self.ana_freq[k] = true_bin;
         }
 
-        flush_denormal(out)
+        self.syn_magn.fill(0.0);
+        self.syn_freq.fill(0.0);
+        self.peak_src_mag.fill(0.0);
+
+        for k in 0..bins {
+            let idx = ((k as f32) * pitch_scale).round() as usize;
+            if idx < bins {
+                let m = self.ana_magn[k];
+                self.syn_magn[idx] += m;
+                if m >= self.peak_src_mag[idx] {
+                    self.peak_src_mag[idx] = m;
+                    self.syn_freq[idx] = self.ana_freq[k] * pitch_scale;
+                }
+            }
+        }
+    }
+
+    fn overlap_add_real(&mut self, work: &[(f32, f32)], is_right: bool, hann: &[f32], hop: usize, cola_norm: f32) {
+        let fft_size = hann.len();
+        for (accum, (&c, &win)) in self
+            .output_accum
+            .iter_mut()
+            .zip(work.iter().zip(hann.iter()))
+        {
+            let re = if is_right { c.1 } else { c.0 };
+            let synth = re * win * cola_norm;
+            *accum = flush_denormal(*accum + synth);
+        }
+        self.out_fifo[..hop].copy_from_slice(&self.output_accum[..hop]);
+        self.output_accum.copy_within(hop..fft_size + hop, 0);
+        self.output_accum[fft_size..].fill(0.0);
+        self.in_fifo.copy_within(hop..fft_size, 0);
     }
 }
 
@@ -1591,6 +1594,8 @@ pub struct AudioEffectPitchShift {
     fft_size: PitchShiftFftSize,
     oversampling: usize,
     hann: Vec<f32>,
+    plan: FftPlan,
+    fft_work: Vec<(f32, f32)>,
     ch_l: PhaseVocoderChannel,
     ch_r: PhaseVocoderChannel,
 }
@@ -1619,6 +1624,8 @@ impl AudioEffectPitchShift {
             fft_size,
             oversampling: osamp,
             hann,
+            plan: FftPlan::new(n),
+            fft_work: vec![(0.0, 0.0); n],
             ch_l: PhaseVocoderChannel::new(n, osamp),
             ch_r: PhaseVocoderChannel::new(n, osamp),
         }
@@ -1643,17 +1650,92 @@ impl AudioEffect for AudioEffectPitchShift {
         let l = sanitize_sample(in_l);
         let r = sanitize_sample(in_r);
         let scale = sanitize_param(self.pitch_scale, 1.0).clamp(0.25, 4.0);
-        let out_l = self
-            .ch_l
-            .process_sample(l, scale, &self.hann, self.oversampling);
-        let out_r = self
-            .ch_r
-            .process_sample(r, scale, &self.hann, self.oversampling);
+        let fft_size = self.hann.len();
+        let hop = (fft_size / self.oversampling).max(1);
+        let latency = fft_size - hop;
+
+        let rover = self.ch_l.rover;
+        self.ch_l.in_fifo[rover] = l;
+        self.ch_r.in_fifo[rover] = r;
+        let out_l = flush_denormal(self.ch_l.out_fifo[rover - latency]);
+        let out_r = flush_denormal(self.ch_r.out_fifo[rover - latency]);
+        let next_rover = rover + 1;
+
+        if next_rover >= fft_size {
+            self.ch_l.rover = latency;
+            self.ch_r.rover = latency;
+
+            // Joint real-pair forward FFT: pack L in real, R in imag (2x fewer FFTs).
+            for i in 0..fft_size {
+                let w = self.hann[i];
+                self.fft_work[i] = (self.ch_l.in_fifo[i] * w, self.ch_r.in_fifo[i] * w);
+            }
+            self.plan.execute(&mut self.fft_work, false);
+
+            self.ch_l.analyze_and_remap_from_spectrum(
+                &self.fft_work,
+                false,
+                scale,
+                fft_size,
+                self.oversampling,
+            );
+            self.ch_r.analyze_and_remap_from_spectrum(
+                &self.fft_work,
+                true,
+                scale,
+                fft_size,
+                self.oversampling,
+            );
+
+            // Joint Hermitian inverse spectrum: Z = L + i*R.
+            let bins = fft_size / 2 + 1;
+            let expect = TAU / (self.oversampling as f32);
+            for k in 0..bins {
+                let dl = self.ch_l.syn_freq[k] * expect;
+                self.ch_l.sum_phase[k] = wrap_tau_fast(self.ch_l.sum_phase[k] + dl);
+                let ml = self.ch_l.syn_magn[k];
+                let (lr, li) = if ml != 0.0 {
+                    let (sl, cl) = crate::fast_sin_cos_tau(self.ch_l.sum_phase[k]);
+                    (ml * cl, ml * sl)
+                } else {
+                    (0.0, 0.0)
+                };
+
+                let dr = self.ch_r.syn_freq[k] * expect;
+                self.ch_r.sum_phase[k] = wrap_tau_fast(self.ch_r.sum_phase[k] + dr);
+                let mr = self.ch_r.syn_magn[k];
+                let (rr, ri) = if mr != 0.0 {
+                    let (sr, cr) = crate::fast_sin_cos_tau(self.ch_r.sum_phase[k]);
+                    (mr * cr, mr * sr)
+                } else {
+                    (0.0, 0.0)
+                };
+
+                if k == 0 || k == fft_size / 2 {
+                    self.fft_work[k] = (lr, rr);
+                } else {
+                    self.fft_work[k] = (lr - ri, li + rr);
+                    self.fft_work[fft_size - k] = (lr + ri, rr - li);
+                }
+            }
+            self.plan.execute(&mut self.fft_work, true);
+
+            let cola_norm = 1.0 / ((self.oversampling as f32) * 0.375);
+            self.ch_l
+                .overlap_add_real(&self.fft_work, false, &self.hann, hop, cola_norm);
+            self.ch_r
+                .overlap_add_real(&self.fft_work, true, &self.hann, hop, cola_norm);
+        } else {
+            self.ch_l.rover = next_rover;
+            self.ch_r.rover = next_rover;
+        }
+
         (out_l, out_r)
     }
 
     fn reset(&mut self) {
         let n = self.fft_size as usize;
+        self.fft_work.fill((0.0, 0.0));
         self.ch_l.reset(n, self.oversampling);
         self.ch_r.reset(n, self.oversampling);
     }
@@ -2063,6 +2145,10 @@ pub enum SpectrumMagnitudeMode {
     Max,
 }
 
+/// Pre-allocated upper bound for `AudioEffectSpectrumAnalyzer::band_scratch`
+/// covering every unique bin of [`SpectrumFftSize::Fft4096`] (`4096 / 2 + 1`).
+const MAX_SPECTRUM_BAND_SCRATCH: usize = SpectrumFftSize::Fft4096 as usize / 2 + 1;
+
 /// Pass-through bus analyzer computing real-time Hann-windowed radix-2 FFT
 /// magnitude spectra for left and right channels.
 ///
@@ -2079,8 +2165,8 @@ pub struct AudioEffectSpectrumAnalyzer {
     samples_since_fft: usize,
     total_samples: u64,
     hann: Vec<f32>,
+    plan: FftPlan,
     work_l: Vec<(f32, f32)>,
-    work_r: Vec<(f32, f32)>,
     magnitudes_l: Vec<f32>,
     magnitudes_r: Vec<f32>,
     band_scratch: Vec<[f32; 2]>,
@@ -2111,11 +2197,11 @@ impl AudioEffectSpectrumAnalyzer {
             samples_since_fft: 0,
             total_samples: 0,
             hann,
+            plan: FftPlan::new(n),
             work_l: vec![(0.0, 0.0); n],
-            work_r: vec![(0.0, 0.0); n],
             magnitudes_l: vec![0.0; bins],
             magnitudes_r: vec![0.0; bins],
-            band_scratch: Vec::with_capacity(64),
+            band_scratch: vec![[0.0, 0.0]; bins.max(MAX_SPECTRUM_BAND_SCRATCH)],
         }
     }
 
@@ -2131,22 +2217,26 @@ impl AudioEffectSpectrumAnalyzer {
         let ring_len = self.ring_l.len();
         let start = (self.write_idx + ring_len - n) % ring_len;
 
+        // Joint real-pair FFT: pack L in real, R in imag (2x fewer FFTs).
         for i in 0..n {
-            let idx = (start + i) % ring_len;
+            let idx = if start + i < ring_len {
+                start + i
+            } else {
+                start + i - ring_len
+            };
             let w = self.hann[i];
-            self.work_l[i] = (self.ring_l[idx] * w, 0.0);
-            self.work_r[i] = (self.ring_r[idx] * w, 0.0);
+            self.work_l[i] = (self.ring_l[idx] * w, self.ring_r[idx] * w);
         }
 
-        fft_radix2(&mut self.work_l, false);
-        fft_radix2(&mut self.work_r, false);
+        self.plan.execute(&mut self.work_l, false);
 
         // Coherent Hann window gain is N/2; single-sided sine split gives N/4 -> scale by 4/N.
         let scale = 4.0 / (n as f32);
         let bins = n / 2 + 1;
         for k in 0..bins {
-            let ml = self.work_l[k].0.hypot(self.work_l[k].1) * scale;
-            let mr = self.work_r[k].0.hypot(self.work_r[k].1) * scale;
+            let (l_bin, r_bin) = FftPlan::unpack_real_pair(&self.work_l, k);
+            let ml = (l_bin.0 * l_bin.0 + l_bin.1 * l_bin.1).sqrt() * scale;
+            let mr = (r_bin.0 * r_bin.0 + r_bin.1 * r_bin.1).sqrt() * scale;
             let norm = if k == 0 || k == n / 2 { 0.5 } else { 1.0 };
             self.magnitudes_l[k] = ml * norm;
             self.magnitudes_r[k] = mr * norm;
@@ -2226,15 +2316,16 @@ impl AudioEffectSpectrumAnalyzer {
         }
     }
 
-    /// Borrow `band_count` logarithmically spaced frequency bands backed by an internal scratch buffer
-    /// (zero heap allocations in steady state).
+    /// Borrow `band_count` logarithmically spaced frequency bands backed by a
+    /// pre-allocated internal scratch buffer (zero heap allocations; clamped to
+    /// `2049` bands, matching `Fft4096` bin resolution). Callers needing more
+    /// bands should use [`Self::fill_band_magnitudes`] or [`Self::band_magnitudes`].
     pub fn band_magnitudes_slice(
         &mut self,
         band_count: usize,
         mode: SpectrumMagnitudeMode,
     ) -> &[[f32; 2]] {
-        let count = band_count.max(1);
-        self.band_scratch.resize(count, [0.0, 0.0]);
+        let count = band_count.max(1).min(self.band_scratch.len());
         let mut scratch = std::mem::take(&mut self.band_scratch);
         self.fill_band_magnitudes(mode, &mut scratch[..count]);
         self.band_scratch = scratch;
@@ -2247,7 +2338,9 @@ impl AudioEffectSpectrumAnalyzer {
         band_count: usize,
         mode: SpectrumMagnitudeMode,
     ) -> Vec<[f32; 2]> {
-        self.band_magnitudes_slice(band_count, mode).to_vec()
+        let mut out = vec![[0.0, 0.0]; band_count.max(1)];
+        self.fill_band_magnitudes(mode, &mut out);
+        out
     }
 }
 
@@ -2783,5 +2876,45 @@ mod tests {
                 assert!(ol.is_finite() && or.is_finite());
             }
         }
+    }
+
+    #[test]
+    fn spectrum_band_magnitudes_slice_never_reallocates_beyond_prealloc() {
+        let sr = 48_000.0;
+        let mut spec = AudioEffectSpectrumAnalyzer::new(SpectrumFftSize::Fft1024);
+        spec.set_sample_rate(sr);
+        for i in 0..1024 {
+            let x = (TAU * 1000.0 * (i as f32) / sr).sin();
+            spec.process_stereo(x, x);
+        }
+
+        let ptr = spec.band_scratch.as_ptr();
+        let cap = spec.band_scratch.capacity();
+        assert!(cap >= MAX_SPECTRUM_BAND_SCRATCH);
+
+        for count in [16usize, 64, 128, 512, 1024, MAX_SPECTRUM_BAND_SCRATCH] {
+            let mut expected = vec![[0.0_f32; 2]; count];
+            spec.fill_band_magnitudes(SpectrumMagnitudeMode::Max, &mut expected);
+            let got = spec.band_magnitudes_slice(count, SpectrumMagnitudeMode::Max);
+            assert_eq!(got.len(), count);
+            assert_eq!(got, expected.as_slice());
+            assert_eq!(spec.band_scratch.as_ptr(), ptr);
+            assert_eq!(spec.band_scratch.capacity(), cap);
+        }
+
+        // Oversized slice request clamps to pre-allocated capacity without reallocating.
+        let clamped = spec.band_magnitudes_slice(4096, SpectrumMagnitudeMode::Average);
+        assert_eq!(clamped.len(), MAX_SPECTRUM_BAND_SCRATCH);
+        assert!(clamped.iter().all(|b| b[0].is_finite() && b[1].is_finite()));
+        assert_eq!(spec.band_scratch.as_ptr(), ptr);
+        assert_eq!(spec.band_scratch.capacity(), cap);
+
+        // Allocating convenience API supports arbitrary band counts without growing scratch.
+        let mut expected_large = vec![[0.0_f32; 2]; 3000];
+        spec.fill_band_magnitudes(SpectrumMagnitudeMode::Max, &mut expected_large);
+        let large = spec.band_magnitudes(3000, SpectrumMagnitudeMode::Max);
+        assert_eq!(large, expected_large);
+        assert_eq!(spec.band_scratch.as_ptr(), ptr);
+        assert_eq!(spec.band_scratch.capacity(), cap);
     }
 }

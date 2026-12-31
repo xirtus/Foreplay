@@ -998,14 +998,27 @@ fn build_single_archetype(
     capture_folds: bool,
 ) -> (FinishedCrowdArchetype, Option<Vec<[f32; 4]>>) {
     let member = &GENNY[cast_index as usize];
-    let person = cast_person(member).expect("GENNY cast member must build");
+    let mut person = cast_person(member).expect("GENNY cast member must build");
     let looks = member.params();
-    let finished =
-        Finished::new(&person, &looks, hair_strands).expect("Finished::new must succeed for GENNY");
 
     let tailored = TailoredOutfit::named(outfit_name)
         .or_else(|| TailoredOutfit::named("everyday"))
         .expect("named closet outfit must exist");
+    // Avoid emitting real bare-foot/toe meshes inside Savile shoes (matches `attire.rs`
+    // hiding the scan foot below the shoe collar and keeps impostor luminance aligned).
+    if tailored
+        .layers(member.man)
+        .iter()
+        .any(|l| matches!(l, foreplay_people::tailored::Finished::Shoes(_)))
+    {
+        person.set_outfit(foreplay_people::Outfit {
+            barefoot: false,
+            ..person.outfit
+        });
+    }
+
+    let finished =
+        Finished::new(&person, &looks, hair_strands).expect("Finished::new must succeed for GENNY");
     let mut attire = Attire::new(&person, &tailored, 0.035, false, &|| true)
         .expect("Attire::new must not error")
         .expect("Attire::new must complete");

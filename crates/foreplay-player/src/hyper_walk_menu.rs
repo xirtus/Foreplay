@@ -894,8 +894,10 @@ pub(super) fn paint(
 }
 impl View {
     // A level outside the island needs its own world-bound renderer, lights,
-    // residents and collision. Leave the old view intact until the replacement
-    // has mounted and can be drawn on the same device.
+    // residents and collision. Validate the destination first, keep Project,
+    // Sound, Inspect, and Slots in place, and release the old Campaign,
+    // Renderer, GPU buffers/textures, and overlays BEFORE constructing the
+    // replacement so two full worlds never coexist in RAM/VRAM.
     pub(super) fn swap_scene(&mut self, walk: Option<Walk>) -> Result<(), String> {
         self.swap_scene_level(walk, "showcase")
     }
@@ -903,23 +905,87 @@ impl View {
         self.swap_scene_level(None, level)
     }
     fn swap_scene_level(&mut self, walk: Option<Walk>, level: &str) -> Result<(), String> {
+        self.swap_scene_level_with(walk, level, Self::load_scene_parts)
+    }
+
+    fn swap_scene_level_with<F>(
+        &mut self,
+        walk: Option<Walk>,
+        level: &str,
+        load: F,
+    ) -> Result<(), String>
+    where
+        F: FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            wgpu::TextureFormat,
+            Options,
+            &Project,
+            Option<(bool, bool)>,
+            bool,
+        ) -> Result<SceneParts, String>,
+    {
         let mut config = self.config.clone();
         config.walk = walk;
         config.arrival = None;
         config.level = level.into();
         config.vistas = false;
         config.golden = Some(self.prefs.live.options.golden);
-        let (d, q, fmt) = &self.scene_device;
-        let mut other = Self::new(d, q, *fmt, config)?;
-        other.slots.local = self.slots.local.clone();
-        other.initialized = self.initialized;
-        other.prefs.live.secondary = self.prefs.live.secondary;
-        other.sync_body(true);
-        if walk.is_none() {
-            other.switch(Page::Home);
+
+        let mut probe = config.clone();
+        Self::validate_and_resolve_level(&self.project, &mut probe)?;
+
+        let fallback_config = self.config.clone();
+        let fallback_page = self.page;
+        let fallback_selection = self.selection;
+        let reuse_prefs = (self.prefs.live.secondary, self.prefs.live.options.golden);
+        let (d, q, fmt) = self.scene_device.clone();
+        let saved_campaign = self.game.capture_swap_state();
+        let fallback_tour = self.tour.take();
+
+        // Free old GPU + CPU world memory before allocating the next level.
+        self.release_world_for_swap(&d);
+
+        match load(&d, &q, fmt, config, &self.project, Some(reuse_prefs), false) {
+            Ok(parts) => {
+                drop(saved_campaign);
+                drop(fallback_tour);
+                self.install_scene_parts(parts)?;
+                if walk.is_none() {
+                    self.switch(Page::Home);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                match Self::load_scene_parts(
+                    &d,
+                    &q,
+                    fmt,
+                    fallback_config,
+                    &self.project,
+                    Some(reuse_prefs),
+                    true,
+                ) {
+                    Ok(mut prev) => {
+                        let restore_err = prev
+                            .game
+                            .restore_swap_state(&self.project, saved_campaign)
+                            .err();
+                        if prev.tour.is_none() {
+                            prev.tour = fallback_tour;
+                        }
+                        self.install_scene_parts(prev)?;
+                        self.switch(fallback_page);
+                        self.selection = fallback_selection;
+                        match restore_err {
+                            Some(re) => Err(format!("{err}; state restore failed: {re}")),
+                            None => Err(err),
+                        }
+                    }
+                    Err(re) => Err(format!("{err}; rollback failed: {re}")),
+                }
+            }
         }
-        *self = other;
-        Ok(())
     }
     // Exercise a full renderer swap through the same shelf and pause inputs.
     // The gallery stays on its main map. The hall has a separate receipt.
@@ -1017,6 +1083,209 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn current_rss_mb() -> f64 {
+        let pid = std::process::id().to_string();
+        let out = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &pid])
+            .output()
+            .ok();
+        let kb: f64 = out
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0.0);
+        kb / 1024.0
+    }
+
+    #[test]
+    fn resolve_level_config_accepts_resolved_guided_walks_for_rollback() {
+        let json = serde_json::json!({
+            "schema": "foreplay.mounted_world/1",
+            "property_sha256": "0".repeat(64),
+            "startup": { "GameDefaultMap": 1, "ServerDefaultMap": 2 },
+            "classes": {},
+            "maps": [
+                { "id": 1, "mode_id": 0, "mode": "", "source": "Map_MainMenu_GDS-C", "pivot": [0., 0., 0.], "name": "Map_MainMenu_GDS-C", "actors": [] },
+                { "id": 2, "mode_id": 0, "mode": "", "source": "Map_GDS-C_Showcase", "pivot": [0., 0., 0.], "name": "Map_GDS-C_Showcase", "actors": [] },
+                { "id": 3, "mode_id": 0, "mode": "", "source": "LI_OMF_Player_Manager", "pivot": [0., 0., 0.], "name": "LI_OMF_Player_Manager", "actors": [] },
+                { "id": 4, "mode_id": 0, "mode": "", "source": "LI_Levels", "pivot": [0., 0., 0.], "name": "LI_Levels", "actors": [] }
+            ]
+        });
+        let project = Project::decode(&serde_json::to_vec(&json).unwrap()).unwrap();
+
+        let base_opts = |walk: Walk| Options {
+            profile: AssetProfile::Hyper,
+            overrides: AssetResolver::hyper(),
+            archive: PathBuf::new(),
+            root: PathBuf::new(),
+            level: "showcase".into(),
+            arrival: None,
+            walk: Some(walk),
+            vistas: false,
+            wayfarer: false,
+            time: "noon".into(),
+            weather: None,
+            golden: None,
+            isolated: true,
+            record_inputs: false,
+            muted: true,
+        };
+
+        // Standalone guided walk: raw config resolves to its standalone level,
+        // which raw validation rejects on rollback but already_resolved accepts.
+        let mut standalone = base_opts(Walk::Roster);
+        let (id, menu, start_map) =
+            View::resolve_level_config(&project, &mut standalone, false).unwrap();
+        assert_eq!((id, menu, start_map), (3, false, 3));
+        assert_eq!(standalone.level, Walk::Roster.start());
+        assert!(View::resolve_level_config(&project, &mut standalone.clone(), false).is_err());
+        let (rb_id, rb_menu, rb_start) =
+            View::resolve_level_config(&project, &mut standalone, true).unwrap();
+        assert_eq!((rb_id, rb_menu, rb_start), (3, false, 3));
+
+        // Showcase guided walk: raw config synthesizes arrival, which raw
+        // validation rejects on rollback but already_resolved accepts.
+        let mut guided = base_opts(Walk::Progression);
+        let (id, menu, start_map) =
+            View::resolve_level_config(&project, &mut guided, false).unwrap();
+        assert_eq!((id, menu, start_map), (2, false, 2));
+        assert_eq!(guided.level, "showcase");
+        assert_eq!(guided.arrival.as_deref(), Some("4"));
+        assert!(View::resolve_level_config(&project, &mut guided.clone(), false).is_err());
+        let (rb_id, rb_menu, rb_start) =
+            View::resolve_level_config(&project, &mut guided, true).unwrap();
+        assert_eq!((rb_id, rb_menu, rb_start), (2, false, 2));
+        assert_eq!(guided.arrival.as_deref(), Some("4"));
+    }
+
+    #[test]
+    #[ignore = "requires private Hyper mount and render device"]
+    fn mounted_swap_scene_rollback_preserves_walk_and_progress() -> Result<(), String> {
+        let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+        let d = gpu.device().ok_or("GPU required")?;
+        let q = gpu.queue().ok_or("Queue required")?;
+
+        // 1) Standalone guided walk rollback keeps ViewSlot<Renderer> populated.
+        let mut roster_opts = Options::parse(&[
+            "foreplay-player".into(),
+            "--hyper".into(),
+            "showcase".into(),
+        ])?;
+        roster_opts.walk = Some(Walk::Roster);
+        let mut roster_view = View::new(d, q, wgpu::TextureFormat::Rgba8Unorm, roster_opts)?;
+        let expected_roster_map = roster_view.game.map;
+        let err = roster_view
+            .swap_scene_level_with(None, "showcase", |_, _, _, _, _, _, _| {
+                Err("injected load failure".into())
+            })
+            .unwrap_err();
+        assert_eq!(err, "injected load failure");
+        assert_eq!(roster_view.game.map, expected_roster_map);
+        let _ = roster_view.renderer.actor.is_secondary(); // ViewSlot must be populated
+
+        // 2) Showcase progress (tick, pos, inventory, digest) survives failed walk load.
+        let showcase_opts = Options::parse(&[
+            "foreplay-player".into(),
+            "--hyper".into(),
+            "showcase".into(),
+        ])?;
+        let mut view = View::new(d, q, wgpu::TextureFormat::Rgba8Unorm, showcase_opts)?;
+        let start_pos = view.game.player.position;
+        for _ in 0..12 {
+            view.game.step(foreplay_player::hyper::session::Command {
+                movement: [0., 0., 1.],
+                look: [0.05, 0.],
+                ..foreplay_player::hyper::session::Command::default()
+            })?;
+        }
+        let item = view
+            .game
+            .pickup_parts
+            .iter()
+            .find_map(|(_, id)| {
+                let n = view.game.world.scene.nodes.get(id)?;
+                let foreplay_ir::IrValue::Vec3(p) = n.properties.get("position")? else {
+                    return None;
+                };
+                (view.game.play.pickup_claim(bevy_math::Vec3::from_array(*p)) == Some(*id))
+                    .then_some(*id)
+            })
+            .ok_or("No pickup item in showcase")?;
+        view.game.shared_pickup(item, true)?;
+        let expected_tick = view.game.tick;
+        let expected_pos = view.game.player.position;
+        let expected_bag = serde_json::to_vec(&view.game.play.hero().bag.slots).unwrap();
+        let expected_digest = view.game.digest();
+        assert!(expected_tick > 0);
+        assert!(expected_pos.distance(start_pos) > 0.05);
+        assert!(!view.game.play.hero().bag.slots.is_empty());
+
+        view.switch(Page::Walks);
+        view.selection = 2;
+        let err = view
+            .swap_scene_level_with(Some(Walk::Roster), "showcase", |_, _, _, _, _, _, _| {
+                Err("injected standalone walk failure".into())
+            })
+            .unwrap_err();
+        assert_eq!(err, "injected standalone walk failure");
+        assert_eq!(view.page, Page::Walks);
+        assert_eq!(view.selection, 2);
+        assert_eq!(view.game.tick, expected_tick);
+        assert_eq!(view.game.player.position, expected_pos);
+        assert_eq!(
+            serde_json::to_vec(&view.game.play.hero().bag.slots).unwrap(),
+            expected_bag
+        );
+        assert_eq!(view.game.digest(), expected_digest);
+        let _ = view.renderer.actor.is_secondary(); // ViewSlot must be populated
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires private Hyper mount and render device"]
+    fn mounted_swap_scene_bench() -> Result<(), String> {
+        let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+        let d = gpu.device().ok_or("GPU required")?;
+        let q = gpu.queue().ok_or("Queue required")?;
+        let options = Options::parse(&[
+            "foreplay-player".into(),
+            "--hyper".into(),
+            "menu".into(),
+        ])?;
+        let t0 = std::time::Instant::now();
+        let mut view = View::new(d, q, wgpu::TextureFormat::Rgba8Unorm, options)?;
+        let proj_ptr = &view.project as *const Project;
+        let sound_ptr = view.sound.as_deref().map(|s| s as *const _);
+        let boot_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let rss_boot = current_rss_mb();
+
+        let steps: &[(&str, fn(&mut View) -> Result<(), String>)] = &[
+            ("cave_to_gdsc", |v| v.swap_level("Map_GDS-C")),
+            ("gdsc_to_roster", |v| v.swap_scene(Some(Walk::Roster))),
+            ("roster_to_gdsc", |v| v.swap_scene(None)),
+            ("gdsc_to_cave", |v| v.swap_level("menu")),
+            ("cave_to_gdsc_2", |v| v.swap_level("Map_GDS-C")),
+        ];
+        println!("BOOT_CAVE={boot_ms:.1}ms RSS={rss_boot:.1}MB map={}", view.game.map);
+        for (label, f) in steps {
+            let t = std::time::Instant::now();
+            f(&mut view)?;
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            assert!(
+                std::ptr::eq(&view.project, proj_ptr),
+                "Project must be reused in place"
+            );
+            assert_eq!(
+                view.sound.as_deref().map(|s| s as *const _),
+                sound_ptr,
+                "Sound must be reused in place"
+            );
+            println!("{label}={ms:.1}ms RSS={:.1}MB map={}", current_rss_mb(), view.game.map);
+        }
+        println!("REUSED=project:true,sound:true");
+        Ok(())
+    }
+
     #[test]
     fn all_items_have_distinct_hit_regions() {
         for size in [vec2(1280., 720.), vec2(1710., 720.), vec2(1280., 1240.)] {

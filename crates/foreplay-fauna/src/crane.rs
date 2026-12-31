@@ -473,6 +473,7 @@ pub static SANDHILL: Kind = Kind {
         deep: 0.84,
         hair: Some(hair),
         through: |q| slit(q, HOLE[0], HOLE[1], [1.7, 2.4]) - 0.5,
+        closed: Some(|q, r| if q < 0.72 + 0.10 * (13.0 * r).sin() * (5.0 * r).cos() { crate::fowl::silk(q, r) } else { None }),
         ..Face::PLAIN
     },
     flipper: None,

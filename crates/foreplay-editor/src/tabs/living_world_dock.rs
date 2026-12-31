@@ -12,8 +12,14 @@
 //!   `foreplay-net` shard handoff health indicator, and optional async LLM/SLM dialogue toggle
 //!   strictly isolated as `Non-Authoritative / Advisory Only`.
 
+use std::time::Instant;
+
 use egui::{
-    Color32, CornerRadius, Frame, Margin, ProgressBar, RichText, ScrollArea, Stroke, Ui, Vec2,
+    Button, Color32, CornerRadius, Frame, Margin, ProgressBar, RichText, ScrollArea, Stroke, Ui,
+    Vec2,
+};
+use foreplay_player::foreplay_eris::society::{
+    EventSchedule, RareEvent, RareEventKind, TimeCrystalCity, TimeCrystalTimeline,
 };
 use serde::{Deserialize, Serialize};
 
@@ -128,7 +134,10 @@ impl EpochScrubJump {
         }
     }
 
-    /// Estimated analytical macro-skip cost in milliseconds (O(1) bounded chunks).
+    /// Static analytical macro-skip reference estimate in milliseconds.
+    ///
+    /// Note: [`LivingWorldDock::scrub_jump`] measures actual wall-clock execution of its
+    /// backing [`TimeCrystalTimeline`] via [`Instant::now`] rather than using this constant.
     #[must_use]
     pub const fn estimated_cost_ms(self) -> f32 {
         match self {
@@ -169,7 +178,7 @@ impl EpochTimelineState {
             world_seed,
             sim_hour: 8,
             epoch_index: 0,
-            last_scrub_ms: 0.12,
+            last_scrub_ms: 0.0,
             zero_stall_budget_ms: ZERO_STALL_BUDGET_MS,
             zero_stall_compliant: true,
             scrub_history: Vec::new(),
@@ -598,6 +607,130 @@ impl AdvisoryDialogueLayer {
 // 4. LivingWorldDock State & Controls
 // ============================================================================
 
+const DEFAULT_DEMO_WORLD_SEED: u64 = 0xF32B_A910_0005_0022;
+const DOCK_CRYSTAL_QUARTERS: usize = 8;
+const DOCK_CRYSTAL_POP_PER_QUARTER: u32 = 250;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct ScrubUndoFrame {
+    checkpoint_idx: usize,
+    stepped_days: u32,
+    sim_hour: u64,
+    epoch_index: u32,
+    shard_authority_epoch: u64,
+    residents: Vec<ResidentExplainabilityView>,
+    scrub_history: Vec<EpochScrubRecord>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LiveEpochCrystalWire {
+    world_seed: u64,
+    undo_frames: Vec<ScrubUndoFrame>,
+}
+
+#[derive(Clone, Debug)]
+struct LiveEpochCrystal {
+    world_seed: u64,
+    timeline: TimeCrystalTimeline,
+    schedule: EventSchedule,
+    undo_frames: Vec<ScrubUndoFrame>,
+}
+
+impl Serialize for LiveEpochCrystal {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let wire = LiveEpochCrystalWire {
+            world_seed: self.world_seed,
+            undo_frames: self.undo_frames.clone(),
+        };
+        wire.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for LiveEpochCrystal {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = LiveEpochCrystalWire::deserialize(deserializer)?;
+        let mut crystal = Self::for_seed(wire.world_seed);
+        for (expected_idx, frame) in wire.undo_frames.iter().enumerate() {
+            if frame.checkpoint_idx != expected_idx {
+                return Err(serde::de::Error::custom(format!(
+                    "corrupt LiveEpochCrystal undo frame checkpoint_idx {} (expected {})",
+                    frame.checkpoint_idx, expected_idx
+                )));
+            }
+            crystal
+                .timeline
+                .step_days(frame.stepped_days, &crystal.schedule);
+            let _ = crystal.timeline.checkpoint();
+        }
+        crystal.undo_frames = wire.undo_frames;
+        Ok(crystal)
+    }
+}
+
+impl PartialEq for LiveEpochCrystal {
+    fn eq(&self, other: &Self) -> bool {
+        self.world_seed == other.world_seed
+            && self.schedule == other.schedule
+            && self.timeline.checksum() == other.timeline.checksum()
+            && self.timeline.checkpoint_count() == other.timeline.checkpoint_count()
+    }
+}
+
+impl LiveEpochCrystal {
+    fn for_seed(world_seed: u64) -> Self {
+        let city = TimeCrystalCity::metropolis(DOCK_CRYSTAL_QUARTERS, DOCK_CRYSTAL_POP_PER_QUARTER);
+        let shift = (world_seed % 7) as u32;
+        let schedule = EventSchedule::from_vec(vec![
+            RareEvent {
+                day: 1 + shift,
+                kind: RareEventKind::Birth,
+            },
+            RareEvent {
+                day: 15 + shift,
+                kind: RareEventKind::MajorCrash,
+            },
+            RareEvent {
+                day: 30 + shift,
+                kind: RareEventKind::MigrationIn { people: 6 },
+            },
+            RareEvent {
+                day: 120 + shift,
+                kind: RareEventKind::Shortage { units: 40 },
+            },
+            RareEvent {
+                day: 365 + shift,
+                kind: RareEventKind::Death,
+            },
+            RareEvent {
+                day: 1_825 + shift,
+                kind: RareEventKind::MigrationIn { people: 14 },
+            },
+            RareEvent {
+                day: 3_650 + shift,
+                kind: RareEventKind::MajorCrash,
+            },
+            RareEvent {
+                day: 10_950 + shift,
+                kind: RareEventKind::Shortage { units: 80 },
+            },
+            RareEvent {
+                day: 21_900 + shift,
+                kind: RareEventKind::MigrationOut { people: 4 },
+            },
+            RareEvent {
+                day: 36_000 + shift,
+                kind: RareEventKind::Birth,
+            },
+        ]);
+        Self {
+            world_seed,
+            timeline: TimeCrystalTimeline::new(city),
+            schedule,
+            undo_frames: Vec::new(),
+        }
+    }
+}
+
 /// Editor dock state for **Living World M5** (Time Scrubber, Explainability Inspector,
 /// Persistence/Shard Authority Controls, and Non-Authoritative Advisory Dialogue).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -610,11 +743,12 @@ pub struct LivingWorldDock {
     /// Strictly non-authoritative advisory dialogue state (excluded from simulation digest).
     pub advisory_dialogue: AdvisoryDialogueLayer,
     pub status_message: Option<String>,
+    society_crystal: LiveEpochCrystal,
 }
 
 impl Default for LivingWorldDock {
     fn default() -> Self {
-        Self::with_demo_world(0xF32B_A910_0005_0022)
+        Self::with_demo_world(DEFAULT_DEMO_WORLD_SEED)
     }
 }
 
@@ -848,6 +982,7 @@ impl LivingWorldDock {
             },
             advisory_dialogue: AdvisoryDialogueLayer::default(),
             status_message: None,
+            society_crystal: LiveEpochCrystal::for_seed(world_seed),
         };
         dock.persistence.last_save_digest = dock.authoritative_digest();
         dock
@@ -855,14 +990,16 @@ impl LivingWorldDock {
 
     /// Computes a deterministic 64-bit FNV-1a digest of **authoritative simulation state only**.
     ///
-    /// Strictly excludes `advisory_dialogue` and transient UI status strings so non-authoritative
-    /// LLM/SLM toggles can never perturb simulation determinism.
+    /// Strictly excludes `advisory_dialogue`, wall-clock timing telemetry, and transient UI status
+    /// strings so non-authoritative LLM/SLM toggles can never perturb simulation determinism.
     #[must_use]
     pub fn authoritative_digest(&self) -> u64 {
         let mut h = FNV_OFFSET_BASIS;
         h = fnv_mix_u64(h, self.timeline.world_seed);
         h = fnv_mix_u64(h, self.timeline.sim_hour);
         h = fnv_mix_u64(h, u64::from(self.timeline.epoch_index));
+        h = fnv_mix_u64(h, self.society_crystal.timeline.checksum());
+        h = fnv_mix_u64(h, self.society_crystal.timeline.city().total_population());
         h = fnv_mix_u64(h, self.persistence.loaded_version as u64);
         h = fnv_mix_u64(h, self.persistence.target_version as u64);
         h = fnv_mix_u64(h, self.shard.authority_epoch);
@@ -891,14 +1028,53 @@ impl LivingWorldDock {
         h
     }
 
-    /// Advances the Living World epoch deterministically by `jump` within the zero-stall budget.
+    /// Borrow the live [`TimeCrystalTimeline`] backing epoch scrubbing and rewind.
+    #[must_use]
+    pub const fn society_timeline(&self) -> &TimeCrystalTimeline {
+        &self.society_crystal.timeline
+    }
+
+    /// Exact zero-sum cash conservation drift (in cents) of the live [`TimeCrystalTimeline`].
+    #[must_use]
+    pub fn society_cash_drift_cents(&self) -> i128 {
+        self.society_crystal.timeline.city().total_delta_cents()
+    }
+
+    /// Number of `Arc` copy-on-write checkpoints currently stored in the live [`TimeCrystalTimeline`].
+    #[must_use]
+    pub fn society_checkpoint_count(&self) -> usize {
+        self.society_crystal.timeline.checkpoint_count()
+    }
+
+    /// Advances the Living World epoch deterministically by `jump`, executing real
+    /// [`TimeCrystalTimeline`] checkpointing and scheduled stepping and recording the measured
+    /// wall-clock duration in milliseconds.
     pub fn scrub_jump(&mut self, jump: EpochScrubJump) {
+        let started = Instant::now();
         let delta_hours = jump.hours();
+        let delta_days = (delta_hours / HOURS_PER_DAY).min(u64::from(u32::MAX)) as u32;
+
+        let prev_checkpoint_idx = self
+            .society_crystal
+            .timeline
+            .checkpoint_count()
+            .saturating_sub(1);
+        self.society_crystal.undo_frames.push(ScrubUndoFrame {
+            checkpoint_idx: prev_checkpoint_idx,
+            stepped_days: delta_days,
+            sim_hour: self.timeline.sim_hour,
+            epoch_index: self.timeline.epoch_index,
+            shard_authority_epoch: self.shard.authority_epoch,
+            residents: self.residents.clone(),
+            scrub_history: self.timeline.scrub_history.clone(),
+        });
+        self.society_crystal
+            .timeline
+            .step_days(delta_days, &self.society_crystal.schedule);
+        let checkpoint_idx = self.society_crystal.timeline.checkpoint();
+
         self.timeline.sim_hour = self.timeline.sim_hour.saturating_add(delta_hours);
         self.timeline.epoch_index = self.timeline.epoch_index.saturating_add(1);
-        self.timeline.last_scrub_ms = jump.estimated_cost_ms();
-        self.timeline.zero_stall_compliant =
-            self.timeline.last_scrub_ms <= self.timeline.zero_stall_budget_ms;
 
         let sim_hour = self.timeline.sim_hour;
         for resident in &mut self.residents {
@@ -908,6 +1084,15 @@ impl LivingWorldDock {
         self.shard.authority_epoch = self.shard.authority_epoch.saturating_add(1);
         let digest = self.authoritative_digest();
         self.persistence.last_save_digest = digest;
+
+        let elapsed_ms = (started.elapsed().as_secs_f64() * 1_000.0) as f32;
+        self.timeline.last_scrub_ms = if elapsed_ms.is_finite() && elapsed_ms >= 0.0 {
+            elapsed_ms
+        } else {
+            0.0
+        };
+        self.timeline.zero_stall_compliant =
+            self.timeline.last_scrub_ms <= self.timeline.zero_stall_budget_ms;
 
         self.timeline.scrub_history.push(EpochScrubRecord {
             jump,
@@ -920,12 +1105,55 @@ impl LivingWorldDock {
         }
 
         self.status_message = Some(format!(
-            "Scrubbed {} -> {} ({:.2} ms, digest {:08x})",
+            "Scrubbed {} -> {} ({:.3} ms, cp #{}, digest {:08x})",
             jump.label(),
             self.timeline.formatted_epoch(),
             self.timeline.last_scrub_ms,
+            checkpoint_idx,
             digest as u32
         ));
+    }
+
+    /// Rewinds the most recent [`Self::scrub_jump`] bit-for-bit using
+    /// [`TimeCrystalTimeline::rewind_to_checkpoint`], recording real measured rewind duration.
+    pub fn rewind_last_scrub(&mut self) -> bool {
+        let Some(frame) = self.society_crystal.undo_frames.pop() else {
+            return false;
+        };
+        let started = Instant::now();
+        if !self
+            .society_crystal
+            .timeline
+            .rewind_to_checkpoint(frame.checkpoint_idx)
+        {
+            return false;
+        }
+        self.timeline.sim_hour = frame.sim_hour;
+        self.timeline.epoch_index = frame.epoch_index;
+        self.shard.authority_epoch = frame.shard_authority_epoch;
+        self.residents = frame.residents;
+        self.timeline.scrub_history = frame.scrub_history;
+
+        let digest = self.authoritative_digest();
+        self.persistence.last_save_digest = digest;
+
+        let elapsed_ms = (started.elapsed().as_secs_f64() * 1_000.0) as f32;
+        self.timeline.last_scrub_ms = if elapsed_ms.is_finite() && elapsed_ms >= 0.0 {
+            elapsed_ms
+        } else {
+            0.0
+        };
+        self.timeline.zero_stall_compliant =
+            self.timeline.last_scrub_ms <= self.timeline.zero_stall_budget_ms;
+
+        self.status_message = Some(format!(
+            "Rewound epoch -> {} ({:.3} ms, cp #{}, digest {:08x})",
+            self.timeline.formatted_epoch(),
+            self.timeline.last_scrub_ms,
+            frame.checkpoint_idx,
+            digest as u32,
+        ));
+        true
     }
 
     /// Returns the currently selected resident, falling back to the first resident if unset.
@@ -1094,6 +1322,8 @@ fn draw_epoch_scrubber_panel(ui: &mut Ui, dock: &mut LivingWorldDock) {
             ui.add_space(6.0);
 
             let mut requested_jump: Option<EpochScrubJump> = None;
+            let mut requested_rewind = false;
+            let can_rewind = !dock.society_crystal.undo_frames.is_empty();
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("Scrub:")
@@ -1105,16 +1335,28 @@ fn draw_epoch_scrubber_panel(ui: &mut Ui, dock: &mut LivingWorldDock) {
                         requested_jump = Some(jump);
                     }
                 }
+                if ui.add_enabled(can_rewind, Button::new("Rewind")).clicked() {
+                    requested_rewind = true;
+                }
             });
 
             if let Some(jump) = requested_jump {
                 dock.scrub_jump(jump);
+            } else if requested_rewind {
+                let _ = dock.rewind_last_scrub();
             }
 
             ui.add_space(4.0);
+            let crystal_day = dock
+                .society_crystal
+                .timeline
+                .city()
+                .quarters
+                .first()
+                .map_or(0, |q| q.day);
             let budget_fraction =
                 (dock.timeline.last_scrub_ms / dock.timeline.zero_stall_budget_ms).clamp(0.0, 1.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("Zero-Stall Budget")
                         .small()
@@ -1124,9 +1366,19 @@ fn draw_epoch_scrubber_panel(ui: &mut Ui, dock: &mut LivingWorldDock) {
                     ProgressBar::new(budget_fraction)
                         .desired_width(160.0)
                         .text(format!(
-                            "{:.2} ms / {:.1} ms",
+                            "{:.3} ms / {:.1} ms",
                             dock.timeline.last_scrub_ms, dock.timeline.zero_stall_budget_ms
                         )),
+                );
+                ui.colored_label(
+                    CHROMA_GOLD_POLYAMOUR,
+                    format!(
+                        "TimeCrystal: {} pop | Day {} | {} CPs | Drift {}¢",
+                        dock.society_crystal.timeline.city().total_population(),
+                        crystal_day,
+                        dock.society_crystal.timeline.checkpoint_count(),
+                        dock.society_cash_drift_cents(),
+                    ),
                 );
                 if let Some(last) = dock.timeline.scrub_history.last() {
                     ui.colored_label(
@@ -1689,5 +1941,129 @@ mod tests {
             assert_eq!(dock_a.authoritative_digest(), dock_b.authoritative_digest());
             assert!(dock_a.timeline.is_within_zero_stall_budget());
         }
+    }
+
+    #[test]
+    fn scrub_jump_executes_real_time_crystal_and_measures_finite_timing() {
+        let mut dock = LivingWorldDock::default();
+        assert_eq!(dock.timeline.last_scrub_ms, 0.0);
+        let initial_digest = dock.authoritative_digest();
+        let initial_crystal_checksum = dock.society_timeline().checksum();
+        let initial_sim_hour = dock.timeline.sim_hour;
+
+        let mut all_matched_static_estimates = true;
+        let mut expected_days = 0_u32;
+        for jump in EpochScrubJump::ALL {
+            dock.scrub_jump(jump);
+            expected_days = expected_days.saturating_add((jump.hours() / HOURS_PER_DAY) as u32);
+            assert!(
+                dock.timeline.last_scrub_ms.is_finite() && dock.timeline.last_scrub_ms >= 0.0,
+                "measured scrub timing must be finite and non-negative"
+            );
+            assert_eq!(
+                dock.society_cash_drift_cents(),
+                0,
+                "backing TimeCrystalTimeline must strictly conserve cash"
+            );
+            assert_eq!(
+                dock.society_timeline()
+                    .city()
+                    .quarters
+                    .first()
+                    .map_or(0, |q| q.day),
+                expected_days,
+                "backing TimeCrystalTimeline must advance exact simulated days"
+            );
+            if dock.timeline.last_scrub_ms != jump.estimated_cost_ms() {
+                all_matched_static_estimates = false;
+            }
+        }
+        assert!(
+            !all_matched_static_estimates,
+            "scrub_jump must record real measured Instant durations, not static estimated_cost_ms constants"
+        );
+        assert_eq!(
+            dock.society_checkpoint_count(),
+            EpochScrubJump::ALL.len() + 1
+        );
+
+        // Rewinding every scrub jump must restore digest, sim_hour, and TimeCrystal bit-for-bit.
+        for _ in EpochScrubJump::ALL {
+            assert!(dock.rewind_last_scrub());
+            assert!(dock.timeline.last_scrub_ms.is_finite() && dock.timeline.last_scrub_ms >= 0.0);
+        }
+        assert!(!dock.rewind_last_scrub());
+        assert_eq!(dock.society_checkpoint_count(), 1);
+        assert_eq!(dock.timeline.sim_hour, initial_sim_hour);
+        assert_eq!(dock.authoritative_digest(), initial_digest);
+        assert_eq!(dock.society_timeline().checksum(), initial_crystal_checksum);
+    }
+
+    #[test]
+    fn serialization_round_trip_preserves_authoritative_crystal_and_undo() {
+        let custom_seed = 0x1234_5678_9ABC_DEF0;
+        let mut dock = LivingWorldDock::with_demo_world(custom_seed);
+        let initial_digest = dock.authoritative_digest();
+        let initial_sim_hour = dock.timeline.sim_hour;
+        let initial_crystal_checksum = dock.society_timeline().checksum();
+
+        // Scrub more times than MAX_SCRUB_HISTORY (8) to verify full undo/crystal recovery.
+        let jumps = [
+            EpochScrubJump::Plus1Day,
+            EpochScrubJump::Plus1Month,
+            EpochScrubJump::Plus1Day,
+            EpochScrubJump::Plus4Months,
+            EpochScrubJump::Plus1Day,
+            EpochScrubJump::Plus1Month,
+            EpochScrubJump::Plus1Day,
+            EpochScrubJump::Plus10Years,
+            EpochScrubJump::Plus1Day,
+        ];
+        for jump in jumps {
+            dock.scrub_jump(jump);
+        }
+
+        let before_digest = dock.authoritative_digest();
+        let before_crystal_checksum = dock.society_timeline().checksum();
+        let before_checkpoints = dock.society_checkpoint_count();
+        let before_day = dock.society_timeline().city().quarters[0].day;
+
+        let json = serde_json::to_string(&dock).expect("serialize LivingWorldDock");
+        let mut restored: LivingWorldDock =
+            serde_json::from_str(&json).expect("deserialize LivingWorldDock");
+
+        assert_eq!(restored.authoritative_digest(), before_digest);
+        assert_eq!(restored.persistence.last_save_digest, before_digest);
+        assert_eq!(restored.society_timeline().checksum(), before_crystal_checksum);
+        assert_eq!(restored.society_checkpoint_count(), before_checkpoints);
+        assert_eq!(restored.society_timeline().city().quarters[0].day, before_day);
+        assert_eq!(restored.society_cash_drift_cents(), 0);
+
+        // Subsequent scrubs must stay bit-exact with the live unserialized dock.
+        dock.scrub_jump(EpochScrubJump::Plus1Month);
+        restored.scrub_jump(EpochScrubJump::Plus1Month);
+        assert_eq!(restored.authoritative_digest(), dock.authoritative_digest());
+        assert_eq!(
+            restored.society_timeline().checksum(),
+            dock.society_timeline().checksum()
+        );
+
+        // Rewinding every scrub on the restored dock must recover the exact initial state.
+        for _ in 0..=jumps.len() {
+            assert!(restored.rewind_last_scrub());
+        }
+        assert!(!restored.rewind_last_scrub());
+        assert_eq!(restored.society_checkpoint_count(), 1);
+        assert_eq!(restored.timeline.sim_hour, initial_sim_hour);
+        assert_eq!(restored.authoritative_digest(), initial_digest);
+        assert_eq!(
+            restored.society_timeline().checksum(),
+            initial_crystal_checksum
+        );
+
+        // Tampered undo frame checkpoint_idx must be rejected rather than silently diverging.
+        let mut tampered: serde_json::Value = serde_json::from_str(&json).expect("parse json");
+        tampered["society_crystal"]["undo_frames"][0]["checkpoint_idx"] = serde_json::json!(99);
+        assert!(serde_json::from_value::<LivingWorldDock>(tampered).is_err());
     }
 }

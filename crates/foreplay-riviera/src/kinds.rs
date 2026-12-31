@@ -1460,4 +1460,81 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    #[ignore]
+    fn bench_riviera_hot_paths() {
+        use crate::bake::{Care, bake_with};
+        use crate::rampart::{Bit, RampartSpec, rampart};
+        use crate::street::{StreetSpec, Thing, street};
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        fn measure(name: &str, rounds: usize, mut f: impl FnMut() -> usize) {
+            black_box(f());
+            let mut ms = Vec::with_capacity(rounds);
+            let mut chk = 0;
+            for _ in 0..rounds {
+                let t0 = Instant::now();
+                chk = f();
+                ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+            ms.sort_by(|a, b| a.total_cmp(b));
+            let p50 = ms[ms.len() / 2];
+            let p99 = ms[(ms.len() * 99 / 100).min(ms.len() - 1)];
+            println!("BENCH {name}: min={:.2} p50={p50:.2} p99={p99:.2} ms chk={chk}", ms[0]);
+        }
+
+        let gate_spec = RampartSpec::new(Bit::Gate);
+        measure("gate_build", 3, || {
+            let s = rampart(black_box(&gate_spec));
+            s.model.pieces.len()
+        });
+        let gate_m = rampart(&gate_spec).model;
+        measure("gate_bake_80", 3, || {
+            let b = bake_with(black_box(&gate_m), Care { reach: 2.0, rays: 80, alike: false });
+            b.indices.len()
+        });
+        measure("gate_bake_24", 3, || {
+            let b = bake_with(black_box(&gate_m), Care { reach: 2.0, rays: 24, alike: true });
+            b.indices.len()
+        });
+
+        let col_spec = StreetSpec::new(Thing::CanopyFrame);
+        measure("station_col_build", 5, || street(black_box(&col_spec)).pieces.len());
+        let col_m = street(&col_spec);
+        measure("station_col_bake_80", 3, || {
+            bake_with(black_box(&col_m), Care { reach: 1.2, rays: 80, alike: false }).indices.len()
+        });
+
+        let settle_spec = StreetSpec::new(Thing::Settle);
+        measure("station_settle_build", 5, || street(black_box(&settle_spec)).pieces.len());
+        let settle_m = street(&settle_spec);
+        measure("station_settle_bake_80", 3, || {
+            bake_with(black_box(&settle_m), Care { reach: 1.2, rays: 80, alike: false }).indices.len()
+        });
+
+        let mut shelf = Shelf::default();
+        stock(&mut shelf);
+        for id in ["riviera.house", "riviera.church", "riviera.fountain", "riviera.hospital", "riviera.pot"] {
+            let kind = shelf.iter().find(|k| k.card().id == id).unwrap();
+            let s = Settings::default();
+            let t0 = Instant::now();
+            let g = kind.grow(&Ask::new(&s, 1)).unwrap();
+            let build_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let native = g.native.unwrap();
+            let model = native
+                .downcast_ref::<Fountain>()
+                .map(|f| &f.model)
+                .or_else(|| native.downcast_ref::<House>().map(|h| &h.model))
+                .or_else(|| native.downcast_ref::<Structure>().map(|c| &c.model))
+                .or_else(|| native.downcast_ref::<BuildingModel>())
+                .unwrap();
+            let tris: usize = model.pieces.iter().map(|p| model.shapes[p.shape as usize].lods[0].mesh.indices.len() / 3).sum();
+            let t1 = Instant::now();
+            let b = bake_with(model, Care { reach: 2.0, rays: 80, alike: false });
+            let bake_ms = t1.elapsed().as_secs_f64() * 1000.0;
+            println!("KIND {id}: pieces={} tris={tris} build={build_ms:.2} ms bake_80={bake_ms:.2} ms baked_pts={}", model.pieces.len(), b.points.len());
+        }
+    }
 }

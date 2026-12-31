@@ -170,6 +170,8 @@ fn cut(q: f32, r: f32) -> Option<Cut> {
     );
     let down = smooth(2.1, 2.6, q) * smooth(1.6, 2.2, r);
     Some(Cut {
+        comb: 1.0,
+        lock: 0.0,
         long,
         half: (1.1 + 0.055 * long) * (1.0 - body) + 0.135 * long * body,
         point: 0.85 - 0.45 * body - 0.4 * down,

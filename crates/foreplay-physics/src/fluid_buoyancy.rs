@@ -11,7 +11,7 @@
 //! - Wading / Swimming / Diving state machine with `1.45 m` / `1.30 m` depth
 //!   hysteresis so characters at chest depth never flicker between modes.
 
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
 use foreplay_core::causal_field::{
@@ -1276,6 +1276,14 @@ pub struct SwimmingStepOutcome {
     pub surface_height: f32,
 }
 
+#[inline]
+fn wrap_angle_pi(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
+    }
+    (angle + PI).rem_euclid(TAU) - PI
+}
+
 /// Evaluate & advance [`SwimmingState`] by `dt` seconds against any [`FluidSurfaceSampler`].
 pub fn step_swimming<S: FluidSurfaceSampler + ?Sized>(
     config: &SwimmingConfig,
@@ -1335,13 +1343,7 @@ pub fn step_swimming<S: FluidSurfaceSampler + ?Sized>(
                 let planar_dir = Vec3::new(input.move_dir.x, 0.0, input.move_dir.z);
                 if planar_dir.length() > config.min_direction_length {
                     let target_yaw = planar_dir.z.atan2(planar_dir.x);
-                    let mut diff = target_yaw - state.yaw_rad;
-                    while diff > PI {
-                        diff -= 2.0 * PI;
-                    }
-                    while diff < -PI {
-                        diff += 2.0 * PI;
-                    }
+                    let diff = wrap_angle_pi(target_yaw - state.yaw_rad);
                     let max_step = config.swimming_rotation_speed_deg.to_radians() * dt;
                     state.yaw_rad += diff.clamp(-max_step, max_step);
                 }
@@ -3238,5 +3240,17 @@ mod tests {
         }
         assert!(crate_body.last_outcome.submerged_fraction > 0.0);
         assert!(crate_body.state.linear_velocity.x > 0.0);
+    }
+
+    #[test]
+    fn wrap_angle_pi_is_o1_and_finite_guarded() {
+        assert_eq!(wrap_angle_pi(0.0), 0.0);
+        for x in [PI, -PI, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle_pi(x);
+            assert!(w.is_finite() && (-PI..=PI).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle_pi(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NAN), 0.0);
     }
 }

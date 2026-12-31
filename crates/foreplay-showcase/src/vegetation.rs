@@ -39,6 +39,9 @@
 //! | 22 | tropical broadleaf B: larger, darker glossy leaves |
 //! | 23 | climbing ivy / creeper mat: small lobed leaves over the whole cell |
 
+mod cache;
+pub(crate) use cache::cached;
+
 use crate::layout::{Layout, EXT_X, EXT_Z, LAKE_LEVEL};
 use crate::mesh::{mat, Content, Instance, InstancedSet, Mesh, Rng, Vertex};
 use crate::noise::{fbm, smoothstep};
@@ -133,12 +136,26 @@ impl Canvas {
         if n < 2 {
             return;
         }
-        let wmax = widths.iter().cloned().fold(0.0f32, f32::max);
+        #[derive(Clone, Copy, Default)]
+        struct Seg {
+            a: Vec2,
+            ab: Vec2,
+            inv_l2: f32,
+            len: f32,
+            cum: f32,
+            w0: f32,
+            dw: f32,
+        }
+        let segs_n = n - 1;
+        let mut wmax = 0.0f32;
         let mut lo = Vec2::splat(f32::MAX);
         let mut hi = Vec2::splat(f32::MIN);
-        for p in spine {
-            lo = lo.min(*p);
-            hi = hi.max(*p);
+        for (&p, &w) in spine.iter().zip(widths.iter()) {
+            lo = lo.min(p);
+            hi = hi.max(p);
+            if w > wmax {
+                wmax = w;
+            }
         }
         let x0 = ((lo.x - wmax - 2.0).floor().max(0.0)) as usize;
         let y0 = ((lo.y - wmax - 2.0).floor().max(0.0)) as usize;
@@ -147,30 +164,63 @@ impl Canvas {
         if x1 < x0 as isize || y1 < y0 as isize {
             return;
         }
-        let mut cum = vec![0.0f32; n];
-        for i in 1..n {
-            cum[i] = cum[i - 1] + spine[i].distance(spine[i - 1]);
+        let mut stack_segs = [Seg::default(); 16];
+        let mut heap_segs: Vec<Seg>;
+        let segs: &mut [Seg] = if segs_n <= stack_segs.len() {
+            &mut stack_segs[..segs_n]
+        } else {
+            heap_segs = vec![Seg::default(); segs_n];
+            &mut heap_segs
+        };
+        let mut cum = 0.0f32;
+        for (i, seg) in segs.iter_mut().enumerate() {
+            let a = spine[i];
+            let ab = spine[i + 1] - a;
+            let raw_l2 = ab.length_squared();
+            let l2 = raw_l2.max(1e-6);
+            let len = l2.sqrt();
+            let w0 = widths[i];
+            *seg = Seg {
+                a,
+                ab,
+                inv_l2: 1.0 / l2,
+                len,
+                cum,
+                w0,
+                dw: widths[i + 1] - w0,
+            };
+            cum += raw_l2.sqrt();
         }
-        let total = cum[n - 1].max(1e-3);
-        for y in y0..=y1 as usize {
-            for x in x0..=x1 as usize {
-                let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+        let total = cum.max(1e-3);
+        let inv_total = 1.0 / total;
+        let x1u = x1 as usize;
+        let y1u = y1 as usize;
+        for y in y0..=y1u {
+            let qy = y as f32 + 0.5;
+            let row = y * CPX;
+            for x in x0..=x1u {
+                let q = Vec2::new(x as f32 + 0.5, qy);
                 let mut best = f32::MAX;
                 let mut bs = 0.0;
                 let mut bt = 0.0;
-                for i in 0..n - 1 {
-                    let a = spine[i];
-                    let ab = spine[i + 1] - a;
-                    let l2 = ab.length_squared().max(1e-6);
-                    let t = ((q - a).dot(ab) / l2).clamp(0.0, 1.0);
-                    let c = a + ab * t;
-                    let d = q.distance(c);
-                    let w = widths[i] + (widths[i + 1] - widths[i]) * t;
+                for seg in segs.iter() {
+                    let qa = q - seg.a;
+                    let t = (qa.dot(seg.ab) * seg.inv_l2).clamp(0.0, 1.0);
+                    let c = seg.a + seg.ab * t;
+                    let d2 = q.distance_squared(c);
+                    let w = seg.w0 + seg.dw * t;
+                    if best < f32::MAX {
+                        let max_d = best + w + 1e-5;
+                        if max_d <= 0.0 || d2 >= max_d * max_d {
+                            continue;
+                        }
+                    }
+                    let d = d2.sqrt();
                     let val = d - w;
                     if val < best {
                         best = val;
-                        bs = (cum[i] + t * l2.sqrt()) / total;
-                        let side = ab.perp_dot(q - a).signum();
+                        bs = (seg.cum + t * seg.len) * inv_total;
+                        let side = seg.ab.perp_dot(qa).signum();
                         bt = side * (d / w.max(0.3)).min(1.0);
                     }
                 }
@@ -181,11 +231,13 @@ impl Canvas {
                     if cov <= 0.0 {
                         continue;
                     }
-                    let k = y * CPX + x;
+                    let k = row + x;
                     let a0 = self.a[k];
                     let out_a = cov + a0 * (1.0 - cov);
+                    let inv_out_a = 1.0 / out_a.max(1e-5);
+                    let keep = a0 * (1.0 - cov);
                     for ch in 0..3 {
-                        self.rgb[k][ch] = (c[ch] * cov + self.rgb[k][ch] * a0 * (1.0 - cov)) / out_a.max(1e-5);
+                        self.rgb[k][ch] = (c[ch] * cov + self.rgb[k][ch] * keep) * inv_out_a;
                     }
                     self.a[k] = out_a;
                 }
@@ -197,17 +249,17 @@ impl Canvas {
     /// bending by `bend` radians over its length.
     #[allow(clippy::too_many_arguments)]
     fn leaf(&mut self, base: Vec2, angle: f32, len: f32, width: f32, bend: f32, col: [f32; 3], rib: f32, seed: u32, shape: f32) {
-        let n = 9;
-        let mut spine = Vec::with_capacity(n);
-        let mut widths = Vec::with_capacity(n);
+        const N: usize = 9;
+        let mut spine = [Vec2::ZERO; N];
+        let mut widths = [0.0f32; N];
         let mut p = base;
-        let step = len / (n - 1) as f32;
-        for i in 0..n {
-            let s = i as f32 / (n - 1) as f32;
-            spine.push(p);
+        let step = len / (N - 1) as f32;
+        for i in 0..N {
+            let s = i as f32 / (N - 1) as f32;
+            spine[i] = p;
             // shape < 1: widest near the base (lanceolate); > 1: widest near the tip
             let prof = (PI * s.powf(shape)).sin().max(0.0).powf(0.8);
-            widths.push((width * 0.5 * prof).max(if i == 0 { 0.8 } else { 0.0 }));
+            widths[i] = (width * 0.5 * prof).max(if i == 0 { 0.8 } else { 0.0 });
             let a = angle + bend * s;
             p += Vec2::new(a.sin(), -a.cos()) * step;
         }
@@ -227,8 +279,19 @@ impl Canvas {
     /// Solid line (twig / stem / rachis) with a lengthwise darkening at the edges.
     fn twig(&mut self, pts: &[Vec2], w0: f32, w1: f32, col: [f32; 3]) {
         let n = pts.len();
-        let widths: Vec<f32> = (0..n).map(|i| w0 + (w1 - w0) * i as f32 / (n - 1).max(1) as f32).collect();
-        self.stroke(pts, &widths, move |_s, t, _x, _y| {
+        let denom = (n - 1).max(1) as f32;
+        let mut stack_w = [0.0f32; 16];
+        let mut heap_w: Vec<f32>;
+        let widths: &mut [f32] = if n <= stack_w.len() {
+            &mut stack_w[..n]
+        } else {
+            heap_w = vec![0.0; n];
+            &mut heap_w
+        };
+        for (i, w) in widths.iter_mut().enumerate() {
+            *w = w0 + (w1 - w0) * i as f32 / denom;
+        }
+        self.stroke(pts, widths, move |_s, t, _x, _y| {
             let k = 1.0 - 0.35 * t.abs().powi(2) + 0.1 * (t < 0.0) as i32 as f32;
             [col[0] * k, col[1] * k, col[2] * k, 1.0]
         });
@@ -243,12 +306,20 @@ impl Canvas {
     }
 
     /// Fill transparent texels with nearby leaf colour (no dark halos under mipmapping).
+    /// Wavefront BFS over only the <=40-px border band — identical per-wave synchronous
+    /// averaging to 40 full-canvas scans without rescanning interior/background texels.
     fn bleed(&mut self) {
-        let mut filled: Vec<bool> = self.a.iter().map(|a| *a > 0.0).collect();
+        const EMPTY: u8 = 0;
+        const QUEUED: u8 = 1;
+        const FILLED: u8 = 2;
+        const OFFSETS: [(i32, i32); 8] = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)];
+        let total = CPX * CPX;
+        let mut state = vec![EMPTY; total];
         let mut mean = [0.0f32; 3];
-        let mut cnt = 0.0;
-        for (k, f) in filled.iter().enumerate() {
-            if *f {
+        let mut cnt = 0.0f32;
+        for k in 0..total {
+            if self.a[k] > 0.0 {
+                state[k] = FILLED;
                 for c in 0..3 {
                     mean[c] += self.rgb[k][c];
                 }
@@ -257,45 +328,77 @@ impl Canvas {
         }
         if cnt > 0.0 {
             mean = mul3(mean, 1.0 / cnt);
+        } else {
+            self.rgb.fill(mean);
+            return;
+        }
+        let mut frontier: Vec<u32> = Vec::with_capacity(CPX * 4);
+        let mut next: Vec<u32> = Vec::with_capacity(CPX * 4);
+        let mut updates: Vec<[f32; 3]> = Vec::with_capacity(CPX * 4);
+        let cpx_i = CPX as i32;
+        for y in 0..CPX {
+            let row = y * CPX;
+            for x in 0..CPX {
+                let k = row + x;
+                if state[k] != FILLED {
+                    continue;
+                }
+                let (xi, yi) = (x as i32, y as i32);
+                for (dx, dy) in OFFSETS {
+                    let (nx, ny) = (xi + dx, yi + dy);
+                    if nx >= 0 && ny >= 0 && nx < cpx_i && ny < cpx_i {
+                        let kk = ny as usize * CPX + nx as usize;
+                        if state[kk] == EMPTY {
+                            state[kk] = QUEUED;
+                            frontier.push(kk as u32);
+                        }
+                    }
+                }
+            }
         }
         for _ in 0..40 {
-            let mut changed = Vec::new();
-            for y in 0..CPX {
-                for x in 0..CPX {
-                    let k = y * CPX + x;
-                    if filled[k] {
+            if frontier.is_empty() {
+                break;
+            }
+            updates.clear();
+            next.clear();
+            for &ku in &frontier {
+                let k = ku as usize;
+                let x = (k % CPX) as i32;
+                let y = (k / CPX) as i32;
+                let mut acc = [0.0f32; 3];
+                let mut m = 0.0f32;
+                for (dx, dy) in OFFSETS {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx < 0 || ny < 0 || nx >= cpx_i || ny >= cpx_i {
                         continue;
                     }
-                    let mut acc = [0.0f32; 3];
-                    let mut m = 0.0;
-                    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
-                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                        if nx < 0 || ny < 0 || nx >= CPX as i32 || ny >= CPX as i32 {
-                            continue;
-                        }
-                        let kk = ny as usize * CPX + nx as usize;
-                        if filled[kk] {
+                    let kk = ny as usize * CPX + nx as usize;
+                    match state[kk] {
+                        FILLED => {
                             for c in 0..3 {
                                 acc[c] += self.rgb[kk][c];
                             }
                             m += 1.0;
                         }
-                    }
-                    if m > 0.0 {
-                        changed.push((k, mul3(acc, 1.0 / m)));
+                        EMPTY => {
+                            state[kk] = QUEUED;
+                            next.push(kk as u32);
+                        }
+                        _ => {}
                     }
                 }
+                updates.push(mul3(acc, 1.0 / m));
             }
-            if changed.is_empty() {
-                break;
+            for (&ku, &col) in frontier.iter().zip(updates.iter()) {
+                let k = ku as usize;
+                self.rgb[k] = col;
+                state[k] = FILLED;
             }
-            for (k, c) in changed {
-                self.rgb[k] = c;
-                filled[k] = true;
-            }
+            std::mem::swap(&mut frontier, &mut next);
         }
-        for k in 0..CPX * CPX {
-            if !filled[k] {
+        for (k, &s) in state.iter().enumerate() {
+            if s != FILLED {
                 self.rgb[k] = mean;
             }
         }
@@ -1095,32 +1198,30 @@ fn paint_ivy_leaf(cv: &mut Canvas) {
 /// Foliage atlas: 2048x3072 RGBA (sRGB colour, alpha = coverage), 4x6 cells of 512 px.
 /// See the module docs for the cell table.
 pub fn foliage_atlas() -> image::RgbaImage {
+    cache::atlas(paint_atlas)
+}
+
+fn paint_atlas() -> image::RgbaImage {
     let mut img = image::RgbaImage::new(4 * CPX as u32, ATLAS_ROWS * CPX as u32);
-    let cells: Vec<(u32, Canvas)> = std::thread::scope(|s| {
-        let hs: Vec<_> = (0..ATLAS_CELLS).map(|i| s.spawn(move || (i, paint_cell(i)))).collect();
-        hs.into_iter().map(|h| h.join().expect("paint cell")).collect()
-    });
-    for (idx, cv) in cells {
-        let ox = (idx % 4) as usize * CPX;
-        let oy = (idx / 4) as usize * CPX;
-        for y in 0..CPX {
-            for x in 0..CPX {
-                let k = y * CPX + x;
-                let c = cv.rgb[k];
-                let a = cv.a[k];
-                img.put_pixel(
-                    (ox + x) as u32,
-                    (oy + y) as u32,
-                    image::Rgba([
-                        (c[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
-                        (c[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
-                        (c[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
-                        (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
-                    ]),
-                );
-            }
+    // Give each cell its disjoint row slices in the final image. A worker
+    // keeps just one floating-point canvas, and releases it after conversion.
+    let pixels: &mut [u8] = img.as_mut();
+    let mut cells: Vec<_> = (0..ATLAS_CELLS).map(|_| Vec::with_capacity(CPX)).collect();
+    for (y, row) in pixels.chunks_exact_mut(4 * CPX * 4).enumerate() {
+        for (x, span) in row.chunks_exact_mut(CPX * 4).enumerate() {
+            cells[(y / CPX) * 4 + x].push(span);
         }
     }
+    cells.into_par_iter().enumerate().for_each(|(i, rows)| {
+        let cv = paint_cell(i as u32);
+        for (y, row) in rows.into_iter().enumerate() {
+            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                let k = y * CPX + x;
+                let [r, g, b] = cv.rgb[k];
+                pixel.copy_from_slice(&[r, g, b, cv.a[k]].map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
+            }
+        }
+    });
     img
 }
 
@@ -1644,7 +1745,7 @@ const BOULDERS: [&str; 7] = ["boulder_round", "boulder_slab", "boulder_block", "
 const PEBBLES: [&str; 3] = ["boulder_pebble_a", "boulder_pebble_b", "boulder_pebble_c"];
 
 fn make_prototypes(s: &mut Sets) {
-    for (name, steps) in crate::trees::grow_all().into_iter().filter(|(n, _)| !n.starts_with("town_")) {
+    for (name, steps) in crate::trees::grow_where(|n| !n.starts_with("town_")) {
         s.tree(&name, steps);
     }
     s.proto("grass_tuft_a", tuft(91, 3, 0.55, 0.5, 0.12, cell::GRASS, 0.55), false);
@@ -1758,6 +1859,10 @@ pub fn blades_on() -> bool {
     std::env::var("GRASS_OFF").is_err()
 }
 
+fn groundcover_on() -> bool {
+    std::env::var("GC_OFF").is_err()
+}
+
 /// Near (dense), mid and far lawn rings (ring 0, 1, 3) plus the flora /
 /// litter / pebble patch (ring 2). With the per-blade ground foliage on
 /// only the far ring (past the blades) and the leaf litter stay.
@@ -1828,9 +1933,29 @@ fn hot(hs: &[(Vec2, f32, f32)], p: Vec2) -> f32 {
     v
 }
 
-pub fn build(lay: &Layout) -> Content {
-    let mut sets = Sets::new();
-    make_prototypes(&mut sets);
+/// Placement only needs the role names. The seeded scatter stays on one
+/// thread while Flora, SeaFlora and the quarry build their meshes.
+#[derive(Default)]
+struct Scatter(HashMap<String, Vec<Instance>>);
+
+impl Scatter {
+    fn push(&mut self, name: &str, i: Instance) {
+        if let Some(found) = self.0.get_mut(name) {
+            found.push(i);
+        } else {
+            self.0.insert(name.to_owned(), vec![i]);
+        }
+    }
+
+    fn apply(self, sets: &mut Sets) {
+        for (name, instances) in self.0 {
+            sets.list[sets.idx[&name]].instances = instances;
+        }
+    }
+}
+
+fn scatter(lay: &Layout, blades: bool) -> Scatter {
+    let mut sets = Scatter::default();
     let g = Ground::new(lay);
     let door = crate::sea_door::SeaDoor::new(lay, 0.0);
     let mut trees = Spacing::new(6.0);
@@ -1981,6 +2106,8 @@ pub fn build(lay: &Layout) -> Content {
             let k = if near_town { 5 } else { 4 };
             (k, 0.1 * smoothstep(0.45, 0.75, n), 11.0)
         };
+        // The low-density tree fallback must also respect barren sites.
+        let dens = dens * (lay.site_density(p, 0, 1.0) * 5.0).min(1.0);
         if rng.f() > dens || !trees.free(p, r) {
             continue;
         }
@@ -2097,7 +2224,10 @@ pub fn build(lay: &Layout) -> Content {
             hv.max(gv).max(bv * 0.5)
         };
         let edge = smoothstep(0.08, 0.3, m.forest) * (1.0 - smoothstep(0.45, 0.75, m.forest));
-        let lip = faces.iter().filter(|f| (f.x - p.x).abs() < 1.5).any(|f| p.y > f.z_top - 10.0 && p.y < f.z_top - 0.5);
+        // scan_faces walks from west to east. Only columns within 1.5 m
+        // can contribute to the lip, even when the cliff is discontinuous.
+        let first = faces.partition_point(|f| f.x - p.x <= -1.5);
+        let lip = faces[first..].iter().take_while(|f| f.x - p.x < 1.5).any(|f| p.y > f.z_top - 10.0 && p.y < f.z_top - 0.5);
         let pool = 1.0 - smoothstep(40.0, 85.0, p.distance(g.pool));
         let river_bank = { let d = g.river_edge(p); if d < 14.0 { 1.0 - smoothstep(4.0, 14.0, d) } else { 0.0 } };
         let under = m.forest * 0.18;
@@ -2154,6 +2284,7 @@ pub fn build(lay: &Layout) -> Content {
             } else {
                 meadow * (0.08 + hv * 2.0) * smoothstep(0.25, 0.55, n) + m.forest * 0.01
             };
+            let dens = dens * (lay.site_density(p, 1, 1.0) * 2.0).min(1.0);
             let key = rng.f();
             if key > dens {
                 continue;
@@ -2173,7 +2304,7 @@ pub fn build(lay: &Layout) -> Content {
             let i = inst(Vec3::new(p.x, y, p.z), rng.f() * TAU, Vec3::new(sc, sc * rng.range(0.8, 1.25), sc), Vec2::new(rng.range(-0.1, 0.1), rng.range(-0.1, 0.1)), tint_var(&mut rng, 0.15, 0.1), rng.f() * TAU);
             // the per-blade ground foliage (grassfield.rs) replaces these cut-out
             // tufts; the random stream is still drawn so the rest stays put
-            if !blades_on() {
+            if !blades {
                 sets.push(name, i);
             }
         }
@@ -2250,7 +2381,7 @@ pub fn build(lay: &Layout) -> Content {
         let mut rocks = Spacing::new(4.0);
         // `water`: surface level the rock stands in (wet band in the shader),
         // passed as instance phase + 100 (rocks do not animate)
-        let place_rock = |sets: &mut Sets, rocks: &mut Spacing, rng: &mut Rng, p: Vec2, size: f32, flat: f32, water: Option<f32>| -> bool {
+        let place_rock = |sets: &mut Scatter, rocks: &mut Spacing, rng: &mut Rng, p: Vec2, size: f32, flat: f32, water: Option<f32>| -> bool {
             // nobody leaves rocks on the slabs before the steel door
             let court = Vec2::new(p.x - lay.bunker_door.x, p.y - lay.bunker_door.z);
             let on_court = court.x.abs() < 11.5 + size && court.y > -1.0 && court.y < 16.8 + size;
@@ -2296,7 +2427,7 @@ pub fn build(lay: &Layout) -> Content {
         // power-law sizes: many small stones, few big blocks
         let pl = |rng: &mut Rng, lo: f32, hi: f32| lo + (hi - lo) * rng.f().powf(2.3);
         // a rock plus a few smaller satellites around it
-        let cluster = |sets: &mut Sets, rocks: &mut Spacing, rng: &mut Rng, p: Vec2, size: f32, flat: f32, water: Option<f32>, ok: &dyn Fn(Vec2) -> bool| {
+        let cluster = |sets: &mut Scatter, rocks: &mut Spacing, rng: &mut Rng, p: Vec2, size: f32, flat: f32, water: Option<f32>, ok: &dyn Fn(Vec2) -> bool| {
             if !place_rock(sets, rocks, rng, p, size, flat, water) {
                 return;
             }
@@ -2374,7 +2505,7 @@ pub fn build(lay: &Layout) -> Content {
                     let water = if h < 2.5 { Some(0.0) } else { None };
                     cluster(&mut sets, &mut rocks, &mut rng, p, sz, fl, water, &|q| masks_rock(q));
                 }
-            } else if s > 0.05 && h > 25.0 && rng.f() < 0.014 * smoothstep(0.6, 0.8, n) && g.ok(p, 40.0, 0.5).is_some() {
+            } else if s > 0.05 && h > 25.0 && rng.f() < 0.014 * lay.site_density(p, 2, smoothstep(0.6, 0.8, n)) && g.ok(p, 40.0, 0.5).is_some() {
                 let sz = pl(&mut rng, 0.6, 2.8);
                 cluster(&mut sets, &mut rocks, &mut rng, p, sz, 0.8, None, &|q| masks_rock(q));
             }
@@ -2433,15 +2564,39 @@ pub fn build(lay: &Layout) -> Content {
         }
     }
 
+    sets
+}
+
+pub fn build(lay: &Layout) -> Content {
+    let mut sets = Sets::new();
+    let blades = blades_on();
+    let scattered = rayon::in_place_scope(|scope| {
+        scope.spawn(|_| make_prototypes(&mut sets));
+        let t = std::time::Instant::now();
+        let placed = scatter(lay, blades);
+        crate::load_log::note(&format!("[vegetation] scatter {:?}", t.elapsed()));
+        placed
+    });
+    scattered.apply(&mut sets);
     // camera-local groundcover: one identity instance each, placed on the GPU
     // (GC_OFF=1 drops it, for A/B timing)
-    for (name, mesh) in groundcover_patches(blades_on()).into_iter().filter(|_| std::env::var("GC_OFF").is_err()) {
-        sets.proto(name, mesh, false);
-        sets.push(name, inst(Vec3::ZERO, 0.0, Vec3::ONE, Vec2::ZERO, [1.0; 3], 0.0));
+    if groundcover_on() {
+        for (name, mesh) in groundcover_patches(blades) {
+            sets.proto(name, mesh, false);
+            sets.push(name, inst(Vec3::ZERO, 0.0, Vec3::ONE, Vec2::ZERO, [1.0; 3], 0.0));
+        }
     }
     let mut content = Content::default();
     // The sun shines on those who play: tall trees keep off the pitch and leave light on the ice.
-    let tall = |n: &str| [&PALMS[..], &FIRS, &SCOTS, &STONE_PINES, &CYPRESSES, &OLIVES, &BROADLEAVES].concat().contains(&n);
+    let tall = |n: &str| {
+        PALMS.contains(&n)
+            || FIRS.contains(&n)
+            || SCOTS.contains(&n)
+            || STONE_PINES.contains(&n)
+            || CYPRESSES.contains(&n)
+            || OLIVES.contains(&n)
+            || BROADLEAVES.contains(&n)
+    };
     for (f, off) in lay.pitch.iter().map(|f| (f, 10.0)).chain(lay.rinks().map(|f| (f, 4.0))) {
         for s in &mut sets.list {
             let off = if tall(&s.name) { off } else { 2.0 };
@@ -2457,12 +2612,120 @@ mod tests {
     use super::*;
     use bevy_math::Quat;
 
+    fn bleed_ref(cv: &mut Canvas) {
+        let mut filled: Vec<bool> = cv.a.iter().map(|a| *a > 0.0).collect();
+        let mut mean = [0.0f32; 3];
+        let mut cnt = 0.0;
+        for (k, f) in filled.iter().enumerate() {
+            if *f {
+                for c in 0..3 {
+                    mean[c] += cv.rgb[k][c];
+                }
+                cnt += 1.0;
+            }
+        }
+        if cnt > 0.0 {
+            mean = mul3(mean, 1.0 / cnt);
+        }
+        for _ in 0..40 {
+            let mut changed = Vec::new();
+            for y in 0..CPX {
+                for x in 0..CPX {
+                    let k = y * CPX + x;
+                    if filled[k] {
+                        continue;
+                    }
+                    let mut acc = [0.0f32; 3];
+                    let mut m = 0.0;
+                    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        if nx < 0 || ny < 0 || nx >= CPX as i32 || ny >= CPX as i32 {
+                            continue;
+                        }
+                        let kk = ny as usize * CPX + nx as usize;
+                        if filled[kk] {
+                            for c in 0..3 {
+                                acc[c] += cv.rgb[kk][c];
+                            }
+                            m += 1.0;
+                        }
+                    }
+                    if m > 0.0 {
+                        changed.push((k, mul3(acc, 1.0 / m)));
+                    }
+                }
+            }
+            if changed.is_empty() {
+                break;
+            }
+            for (k, c) in changed {
+                cv.rgb[k] = c;
+                filled[k] = true;
+            }
+        }
+        for k in 0..CPX * CPX {
+            if !filled[k] {
+                cv.rgb[k] = mean;
+            }
+        }
+    }
+
+    #[test]
+    fn bleed_wavefront_is_bitwise_exact() {
+        let mut a = Canvas::new();
+        let mut rng = Rng::new(42);
+        paint_palm(&mut a, &mut rng, false);
+        let mut b = Canvas { rgb: a.rgb.clone(), a: a.a.clone() };
+        bleed_ref(&mut a);
+        b.bleed();
+        for k in 0..CPX * CPX {
+            for c in 0..3 {
+                assert_eq!(a.rgb[k][c].to_bits(), b.rgb[k][c].to_bits(), "k={k} c={c}");
+            }
+            assert_eq!(a.a[k].to_bits(), b.a[k].to_bits());
+        }
+        // Empty canvas edge case
+        let mut e1 = Canvas::new();
+        let mut e2 = Canvas::new();
+        bleed_ref(&mut e1);
+        e2.bleed();
+        assert_eq!(e1.rgb, e2.rgb);
+    }
+
+    #[test]
+    fn parallel_scatter_keeps_mesh_and_instance_order() {
+        let mut sets = Sets::new();
+        for name in ["oak", "fern", "fir"] {
+            sets.proto(name, Mesh::default(), true);
+        }
+        let mut placed = Scatter::default();
+        for (name, yaw) in [("fir", 1.5), ("oak", 0.2), ("fir", 0.25)] {
+            placed.push(name, Instance::new(Vec3::Y, yaw, 1.0));
+        }
+        placed.apply(&mut sets);
+        assert_eq!(sets.list.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["oak", "fern", "fir"]);
+        assert_eq!(sets.list[0].instances[0].yaw, 0.2);
+        assert!(sets.list[1].instances.is_empty());
+        assert_eq!(sets.list[2].instances.iter().map(|i| i.yaw).collect::<Vec<_>>(), [1.5, 0.25]);
+    }
+
     #[test]
     fn atlas_png() {
         let t = std::time::Instant::now();
         let img = foliage_atlas();
         eprintln!("atlas in {:?}", t.elapsed());
         assert_eq!(img.dimensions(), (2048, 512 * ATLAS_ROWS));
+        // The first and last cells check both axis offsets and alpha bleed.
+        for i in [0, ATLAS_CELLS - 1] {
+            let cv = paint_cell(i);
+            for k in 0..CPX * CPX {
+                let x = (i % 4) * CPX as u32 + (k % CPX) as u32;
+                let y = (i / 4) * CPX as u32 + (k / CPX) as u32;
+                let [r, g, b] = cv.rgb[k];
+                let expected = [r, g, b, cv.a[k]].map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+                assert_eq!(img.get_pixel(x, y).0, expected);
+            }
+        }
         img.save("/tmp/foliage_atlas.png").unwrap();
         // preview over a checker so the alpha-tested silhouette can be judged
         let small = image::imageops::resize(&img, 1024, 256 * ATLAS_ROWS, image::imageops::FilterType::Triangle);

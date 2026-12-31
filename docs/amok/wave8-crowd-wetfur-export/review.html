@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Wave 8 Megawave Review — Zero-Upload GPU Capsules, Wet Fur, Real Export Runners &amp; Collision Radar</title>
+  <style>
+    :root {
+      --bg:#0a0b0f; --surface:#12141c; --surface-2:#181b26; --border:#262a3a;
+      --text:#eef0f6; --muted:#98a0b8; --gold:#e5b85b; --cyan:#5ce1e6; --green:#4ade80;
+      --mono: ui-monospace,SFMono-Regular,Menlo,monospace;
+      --sans: -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:var(--sans); background:var(--bg); color:var(--text); line-height:1.55; }
+    .wrap { max-width:1180px; margin:0 auto; padding:32px 24px 72px; }
+    .hero { padding:34px; border:1px solid var(--border); border-radius:18px; background:linear-gradient(145deg,#181b26,#0e1017); margin-bottom:24px; }
+    .badge { display:inline-block; padding:4px 12px; border-radius:999px; font:600 12px var(--mono); color:var(--green); background:rgba(74,222,128,.12); border:1px solid rgba(74,222,128,.35); margin-bottom:14px; }
+    h1 { margin:0 0 10px; font-size:clamp(26px,4vw,40px); line-height:1.12; }
+    .sub { color:var(--muted); margin:0; max-width:78ch; }
+    .kpis { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); margin-bottom:28px; }
+    .kpi { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:18px; }
+    .kpi .l { font:600 11px var(--mono); text-transform:uppercase; color:var(--muted); }
+    .kpi .v { font-size:26px; font-weight:700; margin:8px 0 4px; }
+    .kpi .v.g { color:var(--green); } .kpi .v.c { color:var(--cyan); } .kpi .v.o { color:var(--gold); }
+    .kpi .n { font-size:12.5px; color:var(--muted); }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:22px; margin-bottom:20px; }
+    h2 { font-size:20px; margin:0 0 12px; }
+    table { width:100%; border-collapse:collapse; font-size:13.5px; }
+    th,td { padding:10px 12px; border-bottom:1px solid var(--border); text-align:left; }
+    th { font:600 11px var(--mono); text-transform:uppercase; color:var(--muted); }
+    .svg-box { overflow-x:auto; text-align:center; }
+    .svg-box svg { max-width:100%; height:auto; }
+    code { font-family:var(--mono); font-size:12.5px; color:#dbeafe; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="badge">WAVE 8 MEGAWAVE + AMOK &#8226; VERDICT: SHIP (0 P0 / 0 P1)</div>
+      <h1>Zero-Upload GPU Capsules, Real-Nature Wet Fur, Real Export Runners &amp; Collision Radar</h1>
+      <p class="sub">Five disjoint parallel slices eliminating the last 54.4 KB/f CPU cloth capsule upload (<strong>426x cut</strong>), slashing 100p NedoNet VRAM <strong>4.0x</strong>, wiring physical river/sea/rain wet fur across fauna &amp; both main renderers, replacing fake 14–24 B export stubs with strict ELF64/PE/Mach-O validation, and shipping <code>scripts/collision_radar.py</code> (2.15 s parallel PR scan).</p>
+    </header>
+
+    <div class="kpis">
+      <div class="kpi"><div class="l">Cloth Host Upload</div><div class="v g">128 B/f</div><div class="n"><strong>-99.77%</strong> (<code>426x</code> vs 54,528 B/f)</div></div>
+      <div class="kpi"><div class="l">100p NedoNet VRAM</div><div class="v c">30.8 MB</div><div class="n"><strong>4.0x cut</strong> vs 122.6 MB F16</div></div>
+      <div class="kpi"><div class="l">100p GPU Compute</div><div class="v g">15.48 ms</div><div class="n"><strong>64.6 FPS</strong> (Apple M5 Metal; RTX #958 pending)</div></div>
+      <div class="kpi"><div class="l">Wet Fur Physics</div><div class="v c">0.62 -> 0.24</div><div class="n">Clump, darken, shadow-synced cutouts</div></div>
+      <div class="kpi"><div class="l">Real Export Runners</div><div class="v o">19 / 19</div><div class="n">ELF64 / PE <code>e_lfanew</code> / Mach-O checks</div></div>
+      <div class="kpi"><div class="l">Flywheel Radar CLI</div><div class="v g">2.15 s</div><div class="n">18 open PRs parallel &#8226; 11/11 tests</div></div>
+    </div>
+
+    <div class="card svg-box">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#12141c"/>
+      <stop offset="100%" stop-color="#0a0b0f"/>
+    </linearGradient>
+    <linearGradient id="gGreen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#4ade80"/>
+    </linearGradient>
+    <linearGradient id="gCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#5ce1e6"/>
+    </linearGradient>
+    <linearGradient id="gGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e5b85b"/>
+      <stop offset="100%" stop-color="#f3d285"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="960" height="400" rx="16" fill="url(#bg)" stroke="#262a3a" stroke-width="1.5"/>
+  <text x="28" y="38" fill="#eef0f6" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="18.5" font-weight="700">Wave 8 Megawave: Zero-Upload GPU Capsules &amp; 4.0x NedoNet VRAM Collapse</text>
+  <text x="28" y="58" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">100 simultaneous people &#8226; 1,700 GPU-posed capsules &#8226; Apple M5 (Metal) UMA &#8226; RTX 3070 unmeasured (#958)</text>
+
+  <!-- Left panel: Cloth Host Upload Collapse -->
+  <rect x="24" y="78" width="446" height="270" rx="12" fill="#161924" stroke="#262a3a"/>
+  <text x="42" y="106" fill="#eef0f6" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="15" font-weight="700">Cloth Host Upload / Frame (100p)</text>
+  <text x="42" y="124" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">GpuCapsulePoser (4/8 SB, 0 B SRAM, 7 WGs, ~11 us)</text>
+
+  <text x="42" y="160" fill="#cbd5e1" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5">Wave 6 (CPU posed_anatomy_capsules)</text>
+  <rect x="42" y="168" width="330" height="22" rx="4" fill="#334155"/>
+  <text x="380" y="183" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">54,528 B/f</text>
+
+  <text x="42" y="218" fill="#4ade80" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="700">Wave 8 (20H+80W GPU Capsules)</text>
+  <rect x="42" y="226" width="4" height="22" rx="2" fill="url(#gGreen)"/>
+  <text x="56" y="241" fill="#4ade80" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="700">128 B/f (-99.77% &#8226; 426x cut)</text>
+
+  <text x="42" y="276" fill="#5ce1e6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="700">Wave 8 (100H GPU Capsules)</text>
+  <rect x="42" y="284" width="3" height="22" rx="2" fill="url(#gCyan)"/>
+  <text x="55" y="299" fill="#5ce1e6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="700">80 B/f (-99.85% &#8226; 681x cut)</text>
+
+  <!-- Right panel: NedoNetGpu 100p Scratch VRAM & Falsification -->
+  <rect x="490" y="78" width="446" height="270" rx="12" fill="#161924" stroke="#262a3a"/>
+  <text x="508" y="106" fill="#eef0f6" font-family="-apple-system,BlinkMacSystemFont,Inter,sans-serif" font-size="15" font-weight="700">100p NedoNetGpu Scratch VRAM (F16)</text>
+  <text x="508" y="124" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">Empirical barrier-vs-VRAM sweet spot: chunk = 23p</text>
+
+  <text x="508" y="160" fill="#cbd5e1" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5">Wave 6 (100p unchunked)</text>
+  <rect x="508" y="168" width="320" height="22" rx="4" fill="#334155"/>
+  <text x="836" y="183" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">122.6 MB</text>
+
+  <text x="508" y="218" fill="#5ce1e6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" font-weight="700">Wave 8 Tuned (TARGET=24k, 23p/chunk)</text>
+  <rect x="508" y="226" width="80" height="22" rx="4" fill="url(#gCyan)"/>
+  <text x="598" y="241" fill="#5ce1e6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12" font-weight="700">30.8 MB (4.0x cut &#8226; 20H = 1 chunk)</text>
+
+  <text x="508" y="276" fill="#e5b85b" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5">Falsified Probe (4p/chunk, 25x barriers)</text>
+  <rect x="508" y="284" width="21" height="22" rx="4" fill="url(#gGold)" opacity="0.65"/>
+  <text x="538" y="299" fill="#e5b85b" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">8.0 MB (REJECTED: +4 ms 20H / +14 ms 100H)</text>
+
+  <text x="28" y="378" fill="#98a0b8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="10.5">Live verified: f16_lod_20h_80w = 15.484 ms GPU (64.6 FPS) &#8226; 24/24 people GPU tests &#8226; 19/19 export &#8226; 11/11 radar</text>
+</svg>
+
+    </div>
+
+    <div class="card">
+      <h2>Slice-by-Slice Verification Matrix</h2>
+      <table>
+        <thead><tr><th>Slice</th><th>Owned Scope</th><th>Headline Delta</th><th>Proof</th></tr></thead>
+        <tbody>
+          <tr><td><strong>W1 + W2</strong></td><td><code>foreplay-people</code> (<code>nedo_gpu.rs</code>, <code>cloth_lod_gpu.rs</code>, <code>pose_capsules.wgsl</code>, <code>nedo_v2.wgsl</code>, <code>crowd_100p_60fps_bench.rs</code>)</td><td>Zero CPU capsule upload (<code>128 B/f</code> hybrid, <code>80 B/f</code> 100H); <code>4.0x</code> 100p VRAM cut (<code>chunk=23p</code>, 1 chunk for 20H)</td><td><code>24/24</code> GPU unit+integ PASS &#8226; <code>15.484 ms</code> GPU ts p50</td></tr>
+          <tr><td><strong>W3</strong></td><td><code>foreplay-fauna/src/fur.rs</code>, <code>fur.wgsl</code>, <code>foreplay-showcase/src/shaders/scene.wgsl</code>, <code>foreplay-player/src/bin/rainline/environment.wgsl</code></td><td><code>FurLook</code> additive API; live river/sea/rain <code>fur_wet</code> in both renderers with <code>CoveragePixel</code> shadow sync &amp; anti-double-darken</td><td><code>foreplay-fauna</code> <code>fur</code> tests PASS &#8226; 0 P0/P1 WGSL audit</td></tr>
+          <tr><td><strong>W4</strong></td><td><code>foreplay-export</code> + <code>harness</code>/<code>editor</code>/<code>verifier</code> callers</td><td>Replaced 4 silent 14–24 B stubs with <code>RunnerSource</code> + strict <code>&gt;=64 B</code> ELF64 / PE <code>e_lfanew</code> / Mach-O validation</td><td><code>19/19</code> bundle tests PASS + workspace check PASS</td></tr>
+          <tr><td><strong>W5</strong></td><td><code>scripts/collision_radar.py</code>, <code>scripts/test_collision_radar.py</code></td><td>Stdlib-only parallel PR collision radar &amp; zero-collision frontier crate CLI</td><td><code>11/11</code> unittest PASS &#8226; <code>2.15 s</code> live scan (18 PRs)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</body>
+</html>

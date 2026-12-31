@@ -4660,6 +4660,10 @@ fn map_graph_vector_reshape_config(
 fn generate_deterministic_scatter(chunk: &TerrainChunkOutput, spacing_m: f32) -> Vec<ScatterPoint> {
     let hf = &chunk.heightfield;
     let step = ((spacing_m.max(hf.cell_size) / hf.cell_size).round() as u32).max(2);
+    // Both CPU and GPU output use this same ecological draw. Keep unpainted
+    // graphs on their original scatter contract.
+    let ecology = chunk.masks.get("ground_trees").zip(chunk.masks.get("ground_grass"))
+        .zip(chunk.masks.get("ground_debris"));
     let mut points = Vec::new();
     let w = hf.width;
     let h = hf.height;
@@ -4682,13 +4686,27 @@ fn generate_deterministic_scatter(chunk: &TerrainChunkOutput, spacing_m: f32) ->
             let normal = hf.normal_at(wp);
             let scale = 0.75 + (((hash >> 16) & 0xFF) as f32 / 255.0) * 0.65;
             let yaw_rad = (((hash >> 24) & 0xFF) as f32 / 255.0) * std::f32::consts::TAU;
+            let (kind_id, density_weight) = if let Some(((trees, grass), debris)) = ecology {
+                if ["road_footprint","path_trodden"].iter().any(|name| chunk.masks.get(*name)
+                    .is_some_and(|m| m.get_f32(x,z)>0.05)) {continue;}
+                let t = trees.get_f32(x,z);
+                let g = grass.get_f32(x,z);
+                let d = debris.get_f32(x,z);
+                let sum = t+g+d;
+                let weight = rc.zone_blend*sum.min(1.0);
+                let pick = hash2_u32(x as i32,z as i32,0x827a_86ed) as f32 / 4294967296.0;
+                if pick >= weight { continue; }
+                let role = hash2_u32(x as i32,z as i32,0x2a40_df66) as f32 / 4294967296.0 * sum;
+                let id = if role<t {0} else if role<t+g {1} else {2};
+                (id,weight)
+            } else {(hash%4,rc.zone_blend)};
             points.push(ScatterPoint {
                 position: Vec3::new(wp.x, y, wp.y),
                 normal,
                 scale,
                 yaw_rad,
-                kind_id: hash % 4,
-                density_weight: rc.zone_blend,
+                kind_id,
+                density_weight,
             });
         }
     }

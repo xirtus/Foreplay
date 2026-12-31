@@ -84,6 +84,42 @@ class VoiceContractTests(unittest.TestCase):
             fake.write_text('b"sil"', encoding="utf-8")
             self.assertTrue(len(MOD.check_rust_table_parity(fake)) > 0)
 
+    def test_workspace_gpl_boundary_direct_transitive_renamed_target_and_optional(self) -> None:
+        def write_crate(root: Path, name: str, license_id: str, extra: str = "") -> None:
+            cdir = root / "crates" / name
+            cdir.mkdir(parents=True, exist_ok=True)
+            (cdir / "Cargo.toml").write_text(
+                f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\nlicense = "{license_id}"\n{extra}',
+                encoding="utf-8",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_crate(root, "tool-gpl", "GPL-3.0-only")
+            write_crate(root, "rt-clean", "MPL-2.0")
+            write_crate(root, "gpl-uses-mpl", "GPL-3.0-only", '[dependencies]\nrt-clean = { path = "../rt-clean" }\n')
+            write_crate(root, "rt-direct", "MPL-2.0", '[dependencies]\ntool-gpl = { path = "../tool-gpl" }\n')
+            write_crate(root, "rt-mid", "MPL-2.0", '[dependencies]\nalias = { package = "tool-gpl", path = "../tool-gpl" }\n')
+            write_crate(root, "rt-top", "MPL-2.0", '[dependencies]\nrt-mid = { path = "../rt-mid" }\n')
+            write_crate(root, "rt-target", "MPL-2.0", '[target.\'cfg(unix)\'.build-dependencies]\ntool-gpl = { path = "../tool-gpl" }\n')
+            write_crate(root, "rt-opt", "MPL-2.0", '[dependencies]\ntool-gpl = { path = "../tool-gpl", optional = true }\n')
+
+            leaks = MOD.check_workspace_gpl_boundary(root)
+            self.assertIn("rt-direct -> tool-gpl (GPL-3.0-only)", leaks)
+            self.assertIn("rt-mid -> tool-gpl (GPL-3.0-only)", leaks)
+            self.assertIn("rt-top -> rt-mid -> tool-gpl (GPL-3.0-only)", leaks)
+            self.assertIn("rt-target -> tool-gpl (GPL-3.0-only)", leaks)
+            self.assertFalse(any(x.startswith("rt-opt") for x in leaks))
+            self.assertFalse(any(x.startswith("gpl-uses-mpl") for x in leaks))
+            self.assertFalse(any(x.startswith("rt-clean") for x in leaks))
+
+            opt_leaks = MOD.check_workspace_gpl_boundary(root, include_optional=True)
+            self.assertIn("rt-opt -> tool-gpl (GPL-3.0-only)", opt_leaks)
+
+    def test_workspace_gpl_boundary_cli_manifest_only_on_repo(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        self.assertEqual(MOD.main(["--check-gpl", "--manifest-only", "--repo-root", str(repo_root)]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

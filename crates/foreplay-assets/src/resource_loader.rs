@@ -1933,8 +1933,7 @@ struct LoaderState {
     failed: BTreeMap<String, ResourceLoadError>,
     work_queue: BinaryHeap<WorkItem>,
     stats: ResourceLoaderStats,
-    /// Pre-reserved scratch buffers reused across eviction, priority escalation, and cycle passes.
-    scratch_victim_key: String,
+    /// Pre-reserved scratch buffers reused across priority escalation and cycle passes.
     scratch_queue: Vec<String>,
     scratch_visited: BTreeSet<String>,
 }
@@ -1959,7 +1958,6 @@ impl LoaderState {
             failed: BTreeMap::new(),
             work_queue: BinaryHeap::new(),
             stats,
-            scratch_victim_key: String::with_capacity(64),
             scratch_queue: Vec::with_capacity(16),
             scratch_visited: BTreeSet::new(),
         }
@@ -2328,6 +2326,7 @@ fn promote_priority_locked(state: &mut LoaderState, root: &str, new_priority: Lo
 ///
 /// Repeatedly re-evaluates candidates because evicting a parent drops its sub-resource
 /// DAG reference counts, making newly orphaned children eligible in the same pass.
+/// Uses an `O((M + N) log N)` min-heap instead of repeatedly rescanning all resident entries.
 fn evict_to_budget_locked(
     state: &mut LoaderState,
     exempt_path: Option<&str>,
@@ -2337,45 +2336,78 @@ fn evict_to_budget_locked(
         return Vec::new();
     }
 
+    #[derive(Eq, PartialEq)]
+    struct Victim {
+        primary: u64,
+        secondary: u64,
+        path: String,
+    }
+    impl Ord for Victim {
+        fn cmp(&self, other: &Self) -> Ordering {
+            // Reversed so BinaryHeap pops the smallest (evict-first) entry.
+            other
+                .primary
+                .cmp(&self.primary)
+                .then_with(|| other.secondary.cmp(&self.secondary))
+                .then_with(|| other.path.cmp(&self.path))
+        }
+    }
+    impl PartialOrd for Victim {
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    let make_victim = |entry: &ResidentEntry| -> Victim {
+        let prio = u64::from(entry.priority as u8);
+        let (primary, secondary) = match budget.policy {
+            EvictionPolicy::PriorityThenLru => (prio, entry.last_access_seq),
+            EvictionPolicy::StrictLru => (entry.last_access_seq, prio),
+        };
+        Victim {
+            primary,
+            secondary,
+            path: entry.resource.canonical_path.clone(),
+        }
+    };
+
+    let mut heap: BinaryHeap<Victim> = state
+        .resident
+        .values()
+        .filter(|entry| entry.is_evictable(budget, exempt_path))
+        .map(make_victim)
+        .collect();
+
     let mut evicted = Vec::new();
     while state.total_resident_bytes > budget.low_water_bytes {
-        state.scratch_victim_key.clear();
-        if let Some(victim) = state
-            .resident
-            .values()
-            .filter(|entry| entry.is_evictable(budget, exempt_path))
-            .min_by(|a, b| match budget.policy {
-                EvictionPolicy::PriorityThenLru => a
-                    .priority
-                    .cmp(&b.priority)
-                    .then_with(|| a.last_access_seq.cmp(&b.last_access_seq))
-                    .then_with(|| a.resource.canonical_path.cmp(&b.resource.canonical_path)),
-                EvictionPolicy::StrictLru => a
-                    .last_access_seq
-                    .cmp(&b.last_access_seq)
-                    .then_with(|| a.priority.cmp(&b.priority))
-                    .then_with(|| a.resource.canonical_path.cmp(&b.resource.canonical_path)),
-            })
-        {
-            state
-                .scratch_victim_key
-                .push_str(&victim.resource.canonical_path);
-        }
-
-        if state.scratch_victim_key.is_empty() {
+        let Some(victim) = heap.pop() else {
             break;
+        };
+        let Some((owned_path, entry)) = state.resident.remove_entry(&victim.path) else {
+            continue;
+        };
+        state.total_resident_bytes = state
+            .total_resident_bytes
+            .saturating_sub(entry.resource.resident_bytes);
+        // Release sub-resource DAG reference counts and enqueue any newly evictable children.
+        for dep in &entry.resource.dependencies {
+            if let Some(child) = state.resident.get_mut(dep) {
+                if child.dependents.remove(owned_path.as_str())
+                    && child.is_evictable(budget, exempt_path)
+                {
+                    heap.push(make_victim(child));
+                }
+            }
         }
-
-        let key = std::mem::take(&mut state.scratch_victim_key);
-        let removed = remove_resident_entry_locked(state, &key);
-        state.scratch_victim_key = key;
-        if let Some(ev) = removed {
-            state.stats.evictions += 1;
-            state.stats.evicted_bytes += ev.freed_bytes as u64;
-            evicted.push(ev);
-        } else {
-            break;
-        }
+        let freed_bytes = entry.resource.resident_bytes;
+        state.stats.evictions += 1;
+        state.stats.evicted_bytes += freed_bytes as u64;
+        evicted.push(EvictedResource {
+            canonical_path: owned_path,
+            uid: entry.resource.uid,
+            priority: entry.priority,
+            freed_bytes,
+            last_access_seq: entry.last_access_seq,
+        });
     }
     evicted
 }
@@ -4826,5 +4858,118 @@ Frame Time: 0.033333
                 "res://font".to_owned(),
             ])
         );
+    }
+
+    fn build_evict_state(n: usize, policy: EvictionPolicy) -> LoaderState {
+        let budget = ResidencyBudget::with_watermarks(100, 100, 0).with_policy(policy);
+        let mut state = LoaderState::new(budget);
+        let prios = [
+            LoadPriority::Background,
+            LoadPriority::Normal,
+            LoadPriority::High,
+        ];
+        // Build parent -> child chains of length 4 plus duplicate dep edges to stress DAG unlocking.
+        for i in 0..n {
+            let path = format!("res://ev/{i:05}.bin");
+            let mut deps = Vec::new();
+            let mut dependents = BTreeSet::new();
+            if i % 4 != 3 && i + 1 < n {
+                deps.push(format!("res://ev/{:05}.bin", i + 1));
+                if i % 8 == 0 {
+                    // Deliberate duplicate dep edge: must never cause duplicate eviction.
+                    deps.push(format!("res://ev/{:05}.bin", i + 1));
+                }
+            }
+            if i % 4 != 0 {
+                dependents.insert(format!("res://ev/{:05}.bin", i - 1));
+            }
+            state.total_resident_bytes += 1024;
+            state.resident.insert(
+                path.clone(),
+                ResidentEntry {
+                    instance_id: i as u64 + 1,
+                    resource: Arc::new(LoadedResource {
+                        canonical_path: path.clone(),
+                        uid: ResourceUid::from_path_fnv1a(&path),
+                        type_hint: "bin".to_owned(),
+                        content_hash: i as u64,
+                        generation: 1,
+                        resident_bytes: 1024,
+                        dependencies: deps,
+                        payload: ResourcePayload::Bytes(Arc::from(&[][..])),
+                    }),
+                    priority: prios[(i * 7 + (i / 4) * 3) % prios.len()],
+                    last_access_seq: ((i * 2654435761usize) % n.max(1)) as u64,
+                    external_refs: 0,
+                    dependents,
+                    in_flight_dependents: BTreeSet::new(),
+                    pinned: false,
+                },
+            );
+        }
+        state
+    }
+
+    fn evict_reference_scan_locked(
+        state: &mut LoaderState,
+        exempt_path: Option<&str>,
+    ) -> Vec<EvictedResource> {
+        let budget = state.budget;
+        if state.total_resident_bytes <= budget.high_water_bytes {
+            return Vec::new();
+        }
+        let mut evicted = Vec::new();
+        let mut victim_key = String::with_capacity(64);
+        while state.total_resident_bytes > budget.low_water_bytes {
+            victim_key.clear();
+            if let Some(victim) = state
+                .resident
+                .values()
+                .filter(|entry| entry.is_evictable(budget, exempt_path))
+                .min_by(|a, b| match budget.policy {
+                    EvictionPolicy::PriorityThenLru => a
+                        .priority
+                        .cmp(&b.priority)
+                        .then_with(|| a.last_access_seq.cmp(&b.last_access_seq))
+                        .then_with(|| a.resource.canonical_path.cmp(&b.resource.canonical_path)),
+                    EvictionPolicy::StrictLru => a
+                        .last_access_seq
+                        .cmp(&b.last_access_seq)
+                        .then_with(|| a.priority.cmp(&b.priority))
+                        .then_with(|| a.resource.canonical_path.cmp(&b.resource.canonical_path)),
+                })
+            {
+                victim_key.push_str(&victim.resource.canonical_path);
+            }
+            if victim_key.is_empty() {
+                break;
+            }
+            let Some(ev) = remove_resident_entry_locked(state, &victim_key) else {
+                break;
+            };
+            state.stats.evictions += 1;
+            state.stats.evicted_bytes += ev.freed_bytes as u64;
+            evicted.push(ev);
+        }
+        evicted
+    }
+
+    #[test]
+    fn evict_heap_matches_reference_scan_with_dag_cascades() {
+        for policy in [EvictionPolicy::PriorityThenLru, EvictionPolicy::StrictLru] {
+            let mut s_ref = build_evict_state(240, policy);
+            let mut s_opt = build_evict_state(240, policy);
+            let r = evict_reference_scan_locked(&mut s_ref, Some("res://ev/00004.bin"));
+            let o = evict_to_budget_locked(&mut s_opt, Some("res://ev/00004.bin"));
+            assert_eq!(r.len(), o.len(), "policy={policy:?}");
+            assert_eq!(
+                r.iter().map(|e| &e.canonical_path).collect::<Vec<_>>(),
+                o.iter().map(|e| &e.canonical_path).collect::<Vec<_>>(),
+                "exact eviction order mismatch for policy={policy:?}"
+            );
+            assert_eq!(s_ref.stats.evictions, s_opt.stats.evictions);
+            assert_eq!(s_ref.stats.evicted_bytes, s_opt.stats.evicted_bytes);
+            assert_eq!(s_ref.total_resident_bytes, s_opt.total_resident_bytes);
+        }
     }
 }

@@ -26,7 +26,7 @@ use wgpu::util::DeviceExt;
 
 use crate::arbor_nanite_gpu::{pack_f16x2, unpack_f16x2};
 use crate::gpu_scratch::{
-    copy_mapped_pod_into, create_readback_buffer, create_storage_init_buffer, encode_compute_pass,
+    copy_mapped_pod_into, create_readback_buffer, create_storage_init_buffer,
     map_and_wait_read_buffers,
 };
 
@@ -950,8 +950,9 @@ fn cs_adam_and_pack(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 /// WGSL double-buffered hash snapshot update for `Sun-NRC v2`:
 /// - `cs_hash_copy`: parallel decay-copy `hash_write[i] = hash_read[i] * sun_decay`.
-/// - `cs_hash_deposit`: 4 disjoint per-level threads deposit sample targets into `hash_write`
-///   deterministically (zero races, zero atomics), then snapshot and clear `stats[0..2]`.
+/// - `cs_hash_deposit`: 4 workgroups (`wg_id.x = level`) x 16 bucket-sharded lanes (`h & 15 == lid.x`)
+///   deposit sample targets into `hash_write` in exact ascending sample order (zero races, zero
+///   atomics, bit-exact with CPU sequential deposit), then snapshot and clear `stats[0..2]`.
 pub const WGSL_SUN_NRC_HASH_UPDATE: &str = r#"
 struct SunNrcUniforms {
     counts: vec4<u32>,
@@ -994,10 +995,15 @@ fn cs_hash_copy(@builtin(global_invocation_id) gid: vec3<u32>) {
     hash_write[idx] = hash_read[idx] * u.misc.w;
 }
 
-@compute @workgroup_size(4, 1, 1)
-fn cs_hash_deposit(@builtin(local_invocation_id) lid: vec3<u32>) {
-    let lvl = lid.x;
-    if (lvl == 0u) {
+@compute @workgroup_size(16, 1, 1)
+fn cs_hash_deposit(
+    @builtin(workgroup_id) wg_id: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    let lvl = wg_id.x;
+    let shard = lid.x;
+    if (lvl >= 4u) { return; }
+    if (lvl == 0u && shard == 0u) {
         let act = atomicExchange(&stats[0], 0);
         let lq = atomicExchange(&stats[1], 0);
         atomicStore(&stats[2], act);
@@ -1006,13 +1012,14 @@ fn cs_hash_deposit(@builtin(local_invocation_id) lid: vec3<u32>) {
     let cap = max(u.counts.y, 64u);
     let max_hdr = max(u.misc.z, 1.0);
     let alpha = u.misc.y;
-    var cs = array<f32, 4>(0.25, 0.75, 2.25, 6.75);
-    let cell_size = cs[lvl];
+    let cell_size = select(select(0.25, 0.75, lvl == 1u), select(2.25, 6.75, lvl == 3u), lvl >= 2u);
     let n = u.counts.x;
     for (var si: u32 = 0u; si < n; si = si + 1u) {
         let s = samples[si];
         if (s.pos_weight.w <= 0.0) { continue; }
-        let idx = lvl * cap + hash_idx(s.pos_weight.xyz, cell_size, lvl, cap);
+        let bucket = hash_idx(s.pos_weight.xyz, cell_size, lvl, cap);
+        if ((bucket & 15u) != shard) { continue; }
+        let idx = lvl * cap + bucket;
         let prev = hash_write[idx];
         let a = select(alpha, 1.0, prev.w < 0.5);
         let tgt = clamp(s.target_sky_vis.xyz, vec3<f32>(0.0), vec3<f32>(max_hdr));
@@ -1406,22 +1413,19 @@ impl SunNrcGpuRunner {
         let _ = self.encode_train_step_gpu(encoder, queue, samples.len() as u32, sun_dir, lr, ema);
     }
 
-    /// Encode one zero-readback, zero-upload on-GPU training step reading `sample_count` samples
-    /// already written into [`Self::samples_buffer`] by a prior compute pass.
-    ///
-    /// Returns `true` when `sun_dir` jumped beyond [`SUN_NRC_SUN_JUMP_COS`] and triggered stale
-    /// hash decay.
-    pub fn encode_train_step_gpu(
+    /// Prepare uniforms and ping-pong state for one GPU training step before opening a shared
+    /// `ComputePass`. Returns `(train_read_idx, sun_jumped)` to pass into
+    /// [`Self::encode_train_step_into_pass`].
+    pub fn prepare_train_step_gpu(
         &mut self,
-        encoder: &mut wgpu::CommandEncoder,
         queue: &wgpu::Queue,
         sample_count: u32,
         sun_dir: Vec3,
         lr: f32,
         ema: f32,
-    ) -> bool {
+    ) -> (usize, bool) {
         if sample_count == 0 {
-            return false;
+            return (self.hash_read_idx, false);
         }
         assert!(
             (sample_count as usize) <= self.max_samples,
@@ -1459,40 +1463,67 @@ impl SunNrcGpuRunner {
         queue.write_buffer(&self.u_train_buf, 0, bytemuck::bytes_of(&u));
 
         let read_idx = self.hash_read_idx;
+        self.hash_read_idx ^= 1;
+        (read_idx, sun_jumped)
+    }
+
+    /// Encode all 4 `Sun-NRC v2` training dispatches (`cs_grad_accum`, `cs_adam_and_pack`,
+    /// `cs_hash_copy`, `cs_hash_deposit`) into an already-open `ComputePass` after calling
+    /// [`Self::prepare_train_step_gpu`].
+    pub fn encode_train_step_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        read_idx: usize,
+        sample_count: u32,
+    ) {
+        if sample_count == 0 {
+            return;
+        }
         let grad_wg = sample_count.div_ceil(64);
         let adam_wg = (SUN_NRC_PACKED_FP16_WORDS as u32).div_ceil(64);
         let hash_wg = ((self.cap_per_level * SUN_NRC_HASH_LEVELS) as u32).div_ceil(64);
 
-        encode_compute_pass(
-            encoder,
-            "Sun-NRC cs_grad_accum",
-            &self.grad_pipeline,
-            &[&self.bg_train[read_idx]],
-            [grad_wg, 1, 1],
-        );
-        encode_compute_pass(
-            encoder,
-            "Sun-NRC cs_adam_and_pack",
-            &self.adam_pipeline,
-            &[&self.bg_train[read_idx]],
-            [adam_wg, 1, 1],
-        );
-        encode_compute_pass(
-            encoder,
-            "Sun-NRC cs_hash_copy",
-            &self.hash_copy_pipeline,
-            &[&self.bg_hash[read_idx]],
-            [hash_wg, 1, 1],
-        );
-        encode_compute_pass(
-            encoder,
-            "Sun-NRC cs_hash_deposit",
-            &self.hash_deposit_pipeline,
-            &[&self.bg_hash[read_idx]],
-            [1, 1, 1],
-        );
+        pass.set_pipeline(&self.grad_pipeline);
+        pass.set_bind_group(0, &self.bg_train[read_idx], &[]);
+        pass.dispatch_workgroups(grad_wg, 1, 1);
 
-        self.hash_read_idx ^= 1;
+        pass.set_pipeline(&self.adam_pipeline);
+        pass.set_bind_group(0, &self.bg_train[read_idx], &[]);
+        pass.dispatch_workgroups(adam_wg, 1, 1);
+
+        pass.set_pipeline(&self.hash_copy_pipeline);
+        pass.set_bind_group(0, &self.bg_hash[read_idx], &[]);
+        pass.dispatch_workgroups(hash_wg, 1, 1);
+
+        pass.set_pipeline(&self.hash_deposit_pipeline);
+        pass.set_bind_group(0, &self.bg_hash[read_idx], &[]);
+        pass.dispatch_workgroups(SUN_NRC_HASH_LEVELS as u32, 1, 1);
+    }
+
+    /// Encode one zero-readback, zero-upload on-GPU training step reading `sample_count` samples
+    /// already written into [`Self::samples_buffer`] by a prior compute pass.
+    ///
+    /// Returns `true` when `sun_dir` jumped beyond [`SUN_NRC_SUN_JUMP_COS`] and triggered stale
+    /// hash decay.
+    pub fn encode_train_step_gpu(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        sample_count: u32,
+        sun_dir: Vec3,
+        lr: f32,
+        ema: f32,
+    ) -> bool {
+        if sample_count == 0 {
+            return false;
+        }
+        let (read_idx, sun_jumped) =
+            self.prepare_train_step_gpu(queue, sample_count, sun_dir, lr, ema);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("Sun-NRC train fused pass"),
+            timestamp_writes: None,
+        });
+        self.encode_train_step_into_pass(&mut pass, read_idx, sample_count);
         sun_jumped
     }
 
@@ -1520,19 +1551,17 @@ impl SunNrcGpuRunner {
         self.encode_infer_gpu(encoder, queue, queries.len() as u32, sun_dir, out_buf);
     }
 
-    /// Encode SRAM-resident FP16 `WGSL_SUN_NRC_INFER` reading `query_count` queries already
-    /// written into [`Self::queries_buffer`] by a prior compute pass. Bind groups are cached
-    /// per `out_buf`.
-    pub fn encode_infer_gpu(
+    /// Prepare uniforms and cached inference bind groups for `WGSL_SUN_NRC_INFER` before opening
+    /// a shared `ComputePass`. Returns `infer_read_idx` for [`Self::encode_infer_into_pass`].
+    pub fn prepare_infer_gpu(
         &mut self,
-        encoder: &mut wgpu::CommandEncoder,
         queue: &wgpu::Queue,
         query_count: u32,
         sun_dir: Vec3,
         out_buf: &wgpu::Buffer,
-    ) {
+    ) -> usize {
         if query_count == 0 {
-            return;
+            return self.hash_read_idx;
         }
         assert!(
             (query_count as usize) <= self.max_queries,
@@ -1581,19 +1610,50 @@ impl SunNrcGpuRunner {
                 ],
             ));
         }
+        self.hash_read_idx
+    }
 
+    /// Encode SRAM-resident FP16 `WGSL_SUN_NRC_INFER` into an already-open `ComputePass` after
+    /// calling [`Self::prepare_infer_gpu`].
+    pub fn encode_infer_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        read_idx: usize,
+        query_count: u32,
+    ) {
+        if query_count == 0 {
+            return;
+        }
         let (_, bgs) = self
             .cached_infer_bgs
             .as_ref()
             .expect("infer bind groups initialized");
         let wg = query_count.div_ceil(64);
-        encode_compute_pass(
-            encoder,
-            "Sun-NRC infer",
-            &self.infer_pipeline,
-            &[&bgs[self.hash_read_idx]],
-            [wg, 1, 1],
-        );
+        pass.set_pipeline(&self.infer_pipeline);
+        pass.set_bind_group(0, &bgs[read_idx], &[]);
+        pass.dispatch_workgroups(wg, 1, 1);
+    }
+
+    /// Encode SRAM-resident FP16 `WGSL_SUN_NRC_INFER` reading `query_count` queries already
+    /// written into [`Self::queries_buffer`] by a prior compute pass. Bind groups are cached
+    /// per `out_buf`.
+    pub fn encode_infer_gpu(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        query_count: u32,
+        sun_dir: Vec3,
+        out_buf: &wgpu::Buffer,
+    ) {
+        if query_count == 0 {
+            return;
+        }
+        let read_idx = self.prepare_infer_gpu(queue, query_count, sun_dir, out_buf);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("Sun-NRC infer"),
+            timestamp_writes: None,
+        });
+        self.encode_infer_into_pass(&mut pass, read_idx, query_count);
     }
 
     /// Test-only helper that reads back GPU FP32 master weights, packed `f16x2` weights,

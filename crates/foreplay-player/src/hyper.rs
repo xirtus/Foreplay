@@ -27,14 +27,45 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::UNIX_EPOCH,
 };
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const MAX_DEPTH: usize = 32;
 const MAX_NODES: usize = 300_000;
 const MAX_INSTANCES: usize = 1_000_000;
 type Fields = BTreeMap<String, IrValue>;
 pub type Draw = (u32, Mat4, Vec<u32>);
+
+/// Mounted input modifiers and relay operations use tagged and untagged enums.
+/// Serde buffers their decimals as maps when arbitrary_precision is enabled.
+/// Canonicalize only floating-point literals for these game-data contracts,
+/// leaving integer IDs and strings intact.
+pub(crate) fn decode_gameplay_enums<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+) -> Result<T, String> {
+    fn normalize(value: &mut serde_json::Value) -> Result<(), String> {
+        use serde_json::Value;
+        match value {
+            Value::Number(n) if n.is_f64() => {
+                *n = n
+                    .as_f64()
+                    .and_then(serde_json::Number::from_f64)
+                    .ok_or("invalid gameplay decimal")?;
+            }
+            Value::Array(a) => a.iter_mut().try_for_each(normalize)?,
+            Value::Object(o) => o.values_mut().try_for_each(normalize)?,
+            _ => {}
+        }
+        Ok(())
+    }
+    let mut value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    normalize(&mut value)?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
 
 pub(crate) fn bounded(file: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
@@ -276,11 +307,62 @@ fn add(
     );
     Ok(id)
 }
+type FileStamp = (u64, Option<u128>);
+
+const COMMON_GAME_ID_FILES: [&str; 17] = [
+    "gameplay/input.json",
+    "items.json",
+    "play.json",
+    "routes.json",
+    "interactions.json",
+    "survival.json",
+    "progress.json",
+    "skill-scaling.json",
+    "narrative.json",
+    "building.json",
+    "motion/wearable-slots.json",
+    "fixtures.json",
+    "event-relays.json",
+    "profile.json",
+    "practice.json",
+    "scene/collision.json",
+    "scene/mesh-bounds.json",
+];
+
+fn file_stamp(file: &Path) -> Result<FileStamp, String> {
+    let meta = std::fs::metadata(file).map_err(|e| format!("{}  {e}", file.display()))?;
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos());
+    Ok((meta.len(), mtime_ns))
+}
+
+fn stat_files(archive: &Path, files: &[&str]) -> Result<Vec<FileStamp>, String> {
+    let mut stamps = Vec::with_capacity(files.len());
+    for file in files {
+        stamps.push(file_stamp(&archive.join(file))?);
+    }
+    Ok(stamps)
+}
+
+#[derive(Debug, Default)]
+struct GameIdCache {
+    common: BTreeMap<PathBuf, (Vec<FileStamp>, u64)>,
+    per_map: BTreeMap<(PathBuf, u32), (Vec<FileStamp>, Vec<FileStamp>, String)>,
+    #[cfg(test)]
+    common_hits: AtomicUsize,
+    #[cfg(test)]
+    map_hits: AtomicUsize,
+}
+
 #[derive(Debug)]
 pub struct Project {
     tags: Option<tags::MountedTags>,
     version: Option<identity::Version>,
     world_hash: u64,
+    game_id_cache: Mutex<GameIdCache>,
     data: Source,
     lookup: BTreeMap<u32, usize>,
     pub menu: u32,
@@ -333,40 +415,84 @@ fn fingerprint(seed: u64, bytes: &[u8]) -> u64 {
 }
 impl Project {
     fn game_id(&self, archive: &Path, map: u32) -> Result<String, String> {
-        let mut id = self.world_hash;
-        let mut add = |name: &str, max| {
-            let bytes = bounded(&archive.join(name), max)?;
-            id = fingerprint(fingerprint(id, name.as_bytes()), &bytes);
-            Ok::<(), String>(())
-        };
-        for file in [
-            "gameplay/input.json",
-            "items.json",
-            "play.json",
-            "routes.json",
-            "interactions.json",
-            "survival.json",
-            "progress.json",
-            "skill-scaling.json",
-            "narrative.json",
-            "building.json",
-            "motion/wearable-slots.json",
-            "fixtures.json",
-            "event-relays.json",
-            "profile.json",
-            "practice.json",
-            "scene/collision.json",
-            "scene/mesh-bounds.json",
-        ] {
-            add(file, 16 << 20)?;
-        }
-        if map == self.showcase {
-            add("scene/terrain.fpl", 64 << 20)?;
-            add("scene/travel/atlas.json", 1 << 20)?;
+        let map_files: &[&str] = if map == self.showcase {
+            &["scene/terrain.fpl", "scene/travel/atlas.json"]
         } else if map == 8873 {
-            add("scene/terrain-8873.fpl", 64 << 20)?;
+            &["scene/terrain-8873.fpl"]
+        } else {
+            &[]
+        };
+        let common_stamps = stat_files(archive, &COMMON_GAME_ID_FILES)?;
+        let map_stamps = stat_files(archive, map_files)?;
+        let archive_key = archive.to_path_buf();
+
+        let cached_common = {
+            let cache = self
+                .game_id_cache
+                .lock()
+                .map_err(|_| "game_id cache poisoned")?;
+            if let Some((cs, ms, id)) = cache.per_map.get(&(archive_key.clone(), map))
+                && *cs == common_stamps
+                && *ms == map_stamps
+            {
+                #[cfg(test)]
+                cache.map_hits.fetch_add(1, Ordering::Relaxed);
+                return Ok(id.clone());
+            }
+            cache
+                .common
+                .get(&archive_key)
+                .filter(|(cs, _)| *cs == common_stamps)
+                .map(|(_, h)| {
+                    #[cfg(test)]
+                    cache.common_hits.fetch_add(1, Ordering::Relaxed);
+                    *h
+                })
+        };
+
+        let common_hash = if let Some(h) = cached_common {
+            h
+        } else {
+            let mut id = self.world_hash;
+            for file in COMMON_GAME_ID_FILES {
+                let bytes = bounded(&archive.join(file), 16 << 20)?;
+                id = fingerprint(fingerprint(id, file.as_bytes()), &bytes);
+            }
+            id
+        };
+
+        let mut id = common_hash;
+        for file in map_files {
+            let limit = if file.ends_with(".fpl") {
+                64 << 20
+            } else {
+                1 << 20
+            };
+            let bytes = bounded(&archive.join(file), limit)?;
+            id = fingerprint(fingerprint(id, file.as_bytes()), &bytes);
         }
-        Ok(format!("{}-{id:016x}", self.data.property_sha256))
+        let result = format!("{}-{id:016x}", self.data.property_sha256);
+
+        if let Ok(mut cache) = self.game_id_cache.lock() {
+            if cached_common.is_none() {
+                cache
+                    .common
+                    .insert(archive_key.clone(), (common_stamps.clone(), common_hash));
+            }
+            cache
+                .per_map
+                .insert((archive_key, map), (common_stamps, map_stamps, result.clone()));
+        }
+        Ok(result)
+    }
+
+    #[cfg(test)]
+    fn game_id_cache_hits(&self) -> (usize, usize) {
+        let cache = self.game_id_cache.lock().unwrap();
+        (
+            cache.common_hits.load(Ordering::Relaxed),
+            cache.map_hits.load(Ordering::Relaxed),
+        )
     }
     pub fn mount(archive: &Path) -> Result<Self, String> {
         let mut project = Self::decode(&bounded(&archive.join("scene/world.json"), 128 << 20)?)?;
@@ -417,6 +543,7 @@ impl Project {
             tags: None,
             version: None,
             world_hash: fingerprint(0xcbf29ce484222325, bytes),
+            game_id_cache: Mutex::new(GameIdCache::default()),
             data,
             lookup,
             menu,
@@ -743,6 +870,57 @@ mod tests {
             .unwrap()
             .push(actor);
         assert!(Project::decode(&serde_json::to_vec(&wrong).unwrap()).is_err());
+    }
+
+    #[test]
+    fn game_id_cache_reuses_and_invalidates_on_file_change() {
+        let dir = std::env::temp_dir().join(format!(
+            "fp-game-id-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        for file in COMMON_GAME_ID_FILES {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"{}").unwrap();
+        }
+        for file in ["scene/terrain.fpl", "scene/travel/atlas.json", "scene/terrain-8873.fpl"] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"terrain").unwrap();
+        }
+
+        let json = serde_json::json!({
+            "schema":"foreplay.mounted_world/1","property_sha256":"0".repeat(64),
+            "startup":{"GameDefaultMap":7,"ServerDefaultMap":7},
+            "classes":{},"maps":[{"id":7,"mode_id":0,"mode":"","source":"room","pivot":[0.,0.,0.],"name":"room","actors":[]}]
+        });
+        let proj = Project::decode(&serde_json::to_vec(&json).unwrap()).unwrap();
+
+        let id1 = proj.game_id(&dir, 7).unwrap();
+        assert_eq!(proj.game_id_cache_hits(), (0, 0));
+
+        // Repeat call hits full per-map cache.
+        let id2 = proj.game_id(&dir, 7).unwrap();
+        assert_eq!(id1, id2);
+        assert_eq!(proj.game_id_cache_hits(), (0, 1));
+
+        // Switching map reuses the 17-file common hash cache.
+        let id_8873 = proj.game_id(&dir, 8873).unwrap();
+        assert_ne!(id_8873, id1);
+        assert_eq!(proj.game_id_cache_hits(), (1, 1));
+
+        // Mutating a common JSON file invalidates both caches immediately.
+        std::fs::write(dir.join("items.json"), br#"{"changed":true}"#).unwrap();
+        let id3 = proj.game_id(&dir, 7).unwrap();
+        assert_ne!(id3, id1);
+        assert_eq!(proj.game_id_cache_hits(), (1, 1));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     #[ignore = "requires the user's private mounted source receipts"]

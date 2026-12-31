@@ -81,6 +81,8 @@ pub struct Shell {
     wanted: Vec<f32>,
     on_way: Vec<f32>,
     cockpit: Option<Cockpit>,
+    /// Reusable flat CSR broadphase scratch for car-to-car crash pairs (0 steady-state allocs).
+    scratch: PairScratch,
 }
 
 fn archetype(t: &Drives) -> VehicleArchetype {
@@ -192,6 +194,7 @@ impl Shell {
             before: Vec3::ZERO,
             wanted: vec![0.0; doors],
             on_way: vec![0.0; doors],
+            scratch: PairScratch::default(),
         }
     }
 
@@ -906,6 +909,7 @@ fn run(s: &mut Shell, with: Option<(&mut Shell, &mut [Pair])>) {
 const THROW: f32 = 0.8;
 
 /// A node of each car, how near they may come, and the force at which what is between them gives.
+#[derive(Clone, Copy, Debug)]
 struct Pair {
     a: u32,
     b: u32,
@@ -915,6 +919,24 @@ struct Pair {
     /// bites into whatever it meets and climbs it.
     rough: f32,
     runs: Vec3,
+}
+
+/// 16-byte contiguous node entry stored in CSR cell order for sequential L1 scans.
+#[derive(Clone, Copy, Debug, Default)]
+struct PackedNode {
+    pos: Vec3,
+    idx: u32,
+}
+
+/// Reusable flat CSR scratch owned by [`Shell`] to keep car-to-car broadphase allocation-free.
+#[derive(Clone, Debug, Default)]
+struct PairScratch {
+    ours: Vec<u32>,
+    theirs: Vec<(u32, IVec3)>,
+    counts: Vec<u32>,
+    entries: Vec<PackedNode>,
+    hash_entries: Vec<(PackedNode, IVec3)>,
+    pairs: Vec<Pair>,
 }
 
 /// Metal of one car stays this far from metal of the other (m).
@@ -929,6 +951,9 @@ fn meet(a: &mut Wreck, b: &mut Wreck, list: &mut [Pair], blow: &mut Blow) {
     for m in list {
         let (i, j) = (m.a as usize, m.b as usize);
         let d = b.at[j] - a.at[i];
+        if !d.is_finite() {
+            continue;
+        }
         let l = d.length();
         if l >= m.near || l < 1e-4 {
             continue;
@@ -953,53 +978,313 @@ fn meet(a: &mut Wreck, b: &mut Wreck, list: &mut [Pair], blow: &mut Blow) {
     }
 }
 
-/// Which nodes of the two are about to touch.
-fn pairs(a: &Wreck, b: &Wreck, turning: [&[Vec3; 4]; 2], lets: f32) -> Vec<Pair> {
+/// Which nodes of the two are about to touch, written into reused flat CSR `scratch`.
+fn pairs_into(a: &Wreck, b: &Wreck, turning: [&[Vec3; 4]; 2], lets: f32, scratch: &mut PairScratch) {
     /// What two cars can close in one tick at the worst, and then some.
-    const AHEAD: f32 = 0.45;
-    const CELL: f32 = SKIN + AHEAD;
-    let (lo, hi) = b.at.iter().enumerate().filter(|(i, _)| b.there(*i)).fold((Vec3::MAX, Vec3::MIN), |(l, h), (_, x)| (l.min(*x), h.max(*x)));
-    let near = |x: Vec3, lo: Vec3, hi: Vec3| x.cmpge(lo - CELL).all() && x.cmple(hi + CELL).all();
-    let ours: Vec<usize> = (0..a.at.len()).filter(|&i| a.there(i) && near(a.at[i], lo, hi)).collect();
-    if ours.is_empty() {
-        return vec![];
-    }
-    let (la, ha) = ours.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), &i| (l.min(a.at[i]), h.max(a.at[i])));
-    // theirs, sorted into cells
-    let theirs: Vec<(usize, Vec3)> = b.at.iter().copied().enumerate().filter(|(j, x)| b.there(*j) && near(*x, la, ha)).collect();
-    let cell = |x: Vec3| (x / CELL).floor().as_ivec3();
-    let (lo, hi) = theirs.iter().fold((IVec3::MAX, IVec3::MIN), |(l, h), x| (l.min(cell(x.1)), h.max(cell(x.1))));
-    if theirs.is_empty() {
-        return vec![];
-    }
-    let size = hi - lo + 1;
-    let place = |k: IVec3| (k.cmpge(lo).all() && k.cmple(hi).all()).then(|| ((k.x - lo.x) + size.x * ((k.y - lo.y) + size.y * (k.z - lo.z))) as usize);
-    let mut cells: Vec<Vec<u32>> = vec![vec![]; (size.x * size.y * size.z) as usize];
-    for (j, x) in theirs {
-        if let Some(c) = place(cell(x)) {
-            cells[c].push(j as u32);
+    const MAX_AHEAD: f32 = 0.45;
+    const CELL: f32 = SKIN + MAX_AHEAD;
+    const INV_CELL: f32 = 1.0 / CELL;
+    const TOUCH: f32 = SKIN + 0.05;
+    const THRESH_SQ: f32 = TOUCH * TOUCH;
+    const MAX_GRID_CELLS: usize = 24 * 24 * 24;
+    const HASH_BUCKETS: usize = 2048;
+    const HASH_MASK: usize = HASH_BUCKETS - 1;
+
+    scratch.ours.clear();
+    scratch.theirs.clear();
+    scratch.pairs.clear();
+
+    let mut lb_all = Vec3::MAX;
+    let mut hb_all = Vec3::MIN;
+    let mut vb_min = Vec3::MAX;
+    let mut vb_max = Vec3::MIN;
+    let mut has_b = false;
+    for (j, &x) in b.at.iter().enumerate() {
+        let v = b.speed[j];
+        if b.there(j) && x.is_finite() && v.is_finite() {
+            lb_all = lb_all.min(x);
+            hb_all = hb_all.max(x);
+            vb_min = vb_min.min(v);
+            vb_max = vb_max.max(v);
+            has_b = true;
         }
     }
-    let mut out = vec![];
-    for i in ours {
-        let (x, v) = (a.at[i], a.speed[i]);
-        let k = cell(x);
-        for n in 0..27 {
-            for &j in place(k + IVec3::new(n % 3 - 1, n / 3 % 3 - 1, n / 9 - 1)).into_iter().flat_map(|c| &cells[c]) {
-                let (d, u) = (b.at[j as usize] - x, v - b.speed[j as usize]);
-                // where they are nearest in this tick
-                let t = (d.dot(u) / u.length_squared().max(1e-6)).clamp(0.0, SIM_DT);
-                if (d - u * t).length() < SKIN + 0.05 {
-                    let most = if a.solid(i) && b.solid(j as usize) { DIG } else { FLATTEN };
-                    let skin = |w: &Wreck, n: usize, turns: &[Vec3; 4]| w.tread(n).map(|k| turns[k].cross(w.at[n] - w.wheel(k).0));
-                    let (p, q) = (skin(a, i, turning[0]), skin(b, j as usize, turning[1]));
-                    let rough = lets * if p.is_some() || q.is_some() { 0.9 } else { 0.35 };
-                    out.push(Pair { a: i as u32, b: j, near: d.length().min(SKIN), most, rough, runs: p.unwrap_or_default() - q.unwrap_or_default() });
+    if !has_b {
+        return;
+    }
+
+    let pad = Vec3::splat(CELL);
+    let b_lo_pad = lb_all - pad;
+    let b_hi_pad = hb_all + pad;
+    let mut la = Vec3::MAX;
+    let mut ha = Vec3::MIN;
+    let mut va_min = Vec3::MAX;
+    let mut va_max = Vec3::MIN;
+    for (i, &x) in a.at.iter().enumerate() {
+        let v = a.speed[i];
+        if a.there(i)
+            && x.is_finite()
+            && v.is_finite()
+            && x.cmpge(b_lo_pad).all()
+            && x.cmple(b_hi_pad).all()
+        {
+            scratch.ours.push(i as u32);
+            la = la.min(x);
+            ha = ha.max(x);
+            va_min = va_min.min(v);
+            va_max = va_max.max(v);
+        }
+    }
+    if scratch.ours.is_empty() {
+        return;
+    }
+
+    // Exact triangle-inequality quick-reject radius from this tick's actual max relative speed.
+    let rel_max = (va_max - vb_min).abs().max((vb_max - va_min).abs()).length();
+    let quick_r = if rel_max.is_finite() {
+        TOUCH + rel_max * SIM_DT + 1e-3
+    } else {
+        TOUCH + MAX_AHEAD
+    };
+    let quick_sq = quick_r * quick_r;
+
+    let tight_pad = Vec3::splat(quick_r.min(CELL));
+    let a_lo_pad = la - tight_pad;
+    let a_hi_pad = ha + tight_pad;
+    // Align origin to an integer CELL multiple near a non-outlier node so dense grid cell
+    // partitions match world-aligned (x / CELL).floor() identically even when extreme +-1e30
+    // outliers are present, while staying i32-safe far from world origin.
+    let ref_pos = {
+        let mid = a.at[scratch.ours[scratch.ours.len() / 2] as usize];
+        if mid.abs().cmple(Vec3::splat(1e6)).all() {
+            mid
+        } else {
+            scratch
+                .ours
+                .iter()
+                .map(|&idx| a.at[idx as usize])
+                .find(|p| p.abs().cmple(Vec3::splat(1e6)).all())
+                .unwrap_or(la)
+        }
+    };
+    let base = (ref_pos * INV_CELL).floor();
+    let origin = if base.is_finite() && base.abs().cmple(Vec3::splat(1_000_000.0)).all() {
+        base * CELL
+    } else {
+        ref_pos
+    };
+    let cell_of = |x: Vec3| -> Option<IVec3> {
+        let q = ((x - origin) * INV_CELL).floor();
+        if !q.is_finite()
+            || q.x < -1_000_000.0
+            || q.x > 1_000_000.0
+            || q.y < -1_000_000.0
+            || q.y > 1_000_000.0
+            || q.z < -1_000_000.0
+            || q.z > 1_000_000.0
+        {
+            return None;
+        }
+        Some(IVec3::new(q.x as i32, q.y as i32, q.z as i32))
+    };
+
+    let mut lo_c = IVec3::MAX;
+    let mut hi_c = IVec3::MIN;
+    for (j, &x) in b.at.iter().enumerate() {
+        if b.there(j)
+            && x.is_finite()
+            && b.speed[j].is_finite()
+            && x.cmpge(a_lo_pad).all()
+            && x.cmple(a_hi_pad).all()
+            && let Some(c) = cell_of(x)
+        {
+            scratch.theirs.push((j as u32, c));
+            lo_c = lo_c.min(c);
+            hi_c = hi_c.max(c);
+        }
+    }
+    if scratch.theirs.is_empty() {
+        return;
+    }
+
+    let mut wa_hubs = [None; 4];
+    let mut wb_hubs = [None; 4];
+    let emit_pair = |i: usize,
+                     a_skin: &mut Option<Option<Vec3>>,
+                     node: PackedNode,
+                     x: Vec3,
+                     d: Vec3,
+                     wa_hubs: &mut [Option<Vec3>; 4],
+                     wb_hubs: &mut [Option<Vec3>; 4],
+                     out: &mut Vec<Pair>| {
+        let ju = node.idx as usize;
+        let most = if a.solid(i) && b.solid(ju) { DIG } else { FLATTEN };
+        let p = *a_skin.get_or_insert_with(|| {
+            a.tread(i).map(|k| {
+                let hub = *wa_hubs[k].get_or_insert_with(|| a.wheel(k).0);
+                turning[0][k].cross(x - hub)
+            })
+        });
+        let q = b.tread(ju).map(|k| {
+            let hub = *wb_hubs[k].get_or_insert_with(|| b.wheel(k).0);
+            turning[1][k].cross(node.pos - hub)
+        });
+        let rough = lets * if p.is_some() || q.is_some() { 0.9 } else { 0.35 };
+        out.push(Pair {
+            a: i as u32,
+            b: node.idx,
+            near: d.length().min(SKIN),
+            most,
+            rough,
+            runs: p.unwrap_or_default() - q.unwrap_or_default(),
+        });
+    };
+
+    let grid_dims = (|| -> Option<(i32, i32, i32, usize)> {
+        let dx = hi_c.x.checked_sub(lo_c.x)?.checked_add(1)?;
+        let dy = hi_c.y.checked_sub(lo_c.y)?.checked_add(1)?;
+        let dz = hi_c.z.checked_sub(lo_c.z)?.checked_add(1)?;
+        if dx <= 0 || dy <= 0 || dz <= 0 {
+            return None;
+        }
+        let total = (dx as usize).checked_mul(dy as usize)?.checked_mul(dz as usize)?;
+        (total <= MAX_GRID_CELLS).then_some((dx, dy, dz, total))
+    })();
+
+    let b_lo_tight = lb_all - tight_pad;
+    let b_hi_tight = hb_all + tight_pad;
+    let b_speed = b.speed.as_slice();
+
+    if let Some((dx, dy, _dz, total)) = grid_dims {
+        scratch.counts.clear();
+        scratch.counts.resize(total + 1, 0);
+        let dxy = dx * dy;
+        for &(_, c) in &scratch.theirs {
+            let idx = ((c.x - lo_c.x) + dx * (c.y - lo_c.y) + dxy * (c.z - lo_c.z)) as usize;
+            scratch.counts[idx + 1] += 1;
+        }
+        for idx in 1..=total {
+            scratch.counts[idx] += scratch.counts[idx - 1];
+        }
+        scratch.entries.resize(scratch.theirs.len(), PackedNode::default());
+        for &(j, c) in &scratch.theirs {
+            let idx = ((c.x - lo_c.x) + dx * (c.y - lo_c.y) + dxy * (c.z - lo_c.z)) as usize;
+            let dst = scratch.counts[idx] as usize;
+            scratch.entries[dst] = PackedNode { pos: b.at[j as usize], idx: j };
+            scratch.counts[idx] += 1;
+        }
+        scratch.counts.copy_within(0..total, 1);
+        scratch.counts[0] = 0;
+
+        for &i_u32 in &scratch.ours {
+            let i = i_u32 as usize;
+            let x = a.at[i];
+            if !x.cmpge(b_lo_tight).all() || !x.cmple(b_hi_tight).all() {
+                continue;
+            }
+            let Some(k) = cell_of(x) else { continue };
+            let x0 = (k.x - 1).max(lo_c.x);
+            let x1 = (k.x + 1).min(hi_c.x);
+            let y0 = (k.y - 1).max(lo_c.y);
+            let y1 = (k.y + 1).min(hi_c.y);
+            let z0 = (k.z - 1).max(lo_c.z);
+            let z1 = (k.z + 1).min(hi_c.z);
+            if x0 > x1 || y0 > y1 || z0 > z1 {
+                continue;
+            }
+            let v = a.speed[i];
+            let mut a_skin = None;
+            for kz in z0..=z1 {
+                let z_off = dxy * (kz - lo_c.z);
+                for ky in y0..=y1 {
+                    let yz_off = z_off + dx * (ky - lo_c.y);
+                    let row_start = (yz_off + (x0 - lo_c.x)) as usize;
+                    let row_end = (yz_off + (x1 - lo_c.x)) as usize;
+                    // Adjacent x-cells are contiguous in the CSR array, so scan the entire x-strip at once!
+                    let start = scratch.counts[row_start] as usize;
+                    let end = scratch.counts[row_end + 1] as usize;
+                    for &node in &scratch.entries[start..end] {
+                        let d = node.pos - x;
+                        if d.length_squared() >= quick_sq {
+                            continue;
+                        }
+                        let u = v - b_speed[node.idx as usize];
+                        let t = (d.dot(u) / u.length_squared().max(1e-6)).clamp(0.0, SIM_DT);
+                        if (d - u * t).length_squared() < THRESH_SQ {
+                            emit_pair(i, &mut a_skin, node, x, d, &mut wa_hubs, &mut wb_hubs, &mut scratch.pairs);
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    // Oversized span fallback (e.g. a 200 m detached outlier): fixed-bucket flat CSR spatial hash.
+    let bucket_of = |c: IVec3| -> usize {
+        ((c.x as u32).wrapping_mul(73_856_093)
+            ^ (c.y as u32).wrapping_mul(19_349_663)
+            ^ (c.z as u32).wrapping_mul(83_492_791)) as usize
+            & HASH_MASK
+    };
+    scratch.counts.clear();
+    scratch.counts.resize(HASH_BUCKETS + 1, 0);
+    for &(_, c) in &scratch.theirs {
+        scratch.counts[bucket_of(c) + 1] += 1;
+    }
+    for idx in 1..=HASH_BUCKETS {
+        scratch.counts[idx] += scratch.counts[idx - 1];
+    }
+    scratch.hash_entries.resize(scratch.theirs.len(), (PackedNode::default(), IVec3::ZERO));
+    for &(j, c) in &scratch.theirs {
+        let b_idx = bucket_of(c);
+        let dst = scratch.counts[b_idx] as usize;
+        scratch.hash_entries[dst] = (PackedNode { pos: b.at[j as usize], idx: j }, c);
+        scratch.counts[b_idx] += 1;
+    }
+    scratch.counts.copy_within(0..HASH_BUCKETS, 1);
+    scratch.counts[0] = 0;
+
+    for &i_u32 in &scratch.ours {
+        let i = i_u32 as usize;
+        let x = a.at[i];
+        if !x.cmpge(b_lo_tight).all() || !x.cmple(b_hi_tight).all() {
+            continue;
+        }
+        let Some(k) = cell_of(x) else { continue };
+        let v = a.speed[i];
+        let mut a_skin = None;
+        for dz in -1..=1 {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let nc = k + IVec3::new(dx, dy, dz);
+                    let b_idx = bucket_of(nc);
+                    let start = scratch.counts[b_idx] as usize;
+                    let end = scratch.counts[b_idx + 1] as usize;
+                    for &(node, jc) in &scratch.hash_entries[start..end] {
+                        if jc == nc {
+                            let d = node.pos - x;
+                            if d.length_squared() >= quick_sq {
+                                continue;
+                            }
+                            let u = v - b_speed[node.idx as usize];
+                            let t = (d.dot(u) / u.length_squared().max(1e-6)).clamp(0.0, SIM_DT);
+                            if (d - u * t).length_squared() < THRESH_SQ {
+                                emit_pair(i, &mut a_skin, node, x, d, &mut wa_hubs, &mut wb_hubs, &mut scratch.pairs);
+                            }
+                        }
+                    }
                 }
             }
         }
     }
-    out
+}
+
+#[cfg(test)]
+fn pairs(a: &Wreck, b: &Wreck, turning: [&[Vec3; 4]; 2], lets: f32) -> Vec<Pair> {
+    let mut scratch = PairScratch::default();
+    pairs_into(a, b, turning, lets, &mut scratch);
+    scratch.pairs
 }
 
 /// What two cars have given each other in this tick, or a wall has given one.
@@ -1033,8 +1318,10 @@ pub(super) fn collide(a: &mut Vehicle, b: &mut Vehicle) -> bool {
             if s.owed.max(o.owed) >= tick {
                 // once one is on its way up, torn metal lets it go
                 let lets = if s.sprung { 1.0 - 0.9 * drama.min(1.0) } else { 1.0 };
-                let mut list = pairs(&s.wreck, &o.wreck, [&turning[0], &turning[1]], lets);
-                run(s, Some((o, &mut list)));
+                let mut scratch = std::mem::take(&mut s.scratch);
+                pairs_into(&s.wreck, &o.wreck, [&turning[0], &turning[1]], lets, &mut scratch);
+                run(s, Some((o, &mut scratch.pairs)));
+                s.scratch = scratch;
                 spring_back(s, o, drama);
             }
             (s.linked, o.linked) = (true, true);

@@ -266,6 +266,15 @@ pub fn earth(b: &Building, y: f32, deep: f32, m: &mut HouseMesh) {
     }
 }
 
+/// Hash keys for the three independent random draws (yaw tilt, pitch tilt, settle height) of a
+/// pavement flag at world coordinate `x`. `x` sweeps across zero from negative coordinates, so the
+/// signed-to-unsigned key wraps through `u32::MAX` instead of overflowing.
+#[inline]
+fn pavement_flag_keys(x: f32) -> [u32; 3] {
+    let k = (x * 10.0) as i32 as u32;
+    [k, k.wrapping_add(1), k.wrapping_add(2)]
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn yard(b: &Building, grass: f32, m: &mut HouseMesh) {
     if crate::mainstreet::is_shop(b) {
@@ -283,10 +292,10 @@ pub(crate) fn yard(b: &Building, grass: f32, m: &mut HouseMesh) {
     // pavement flags, each settled its own way
     let mut x = lo[0] as f32 - 40.0;
     while x < hi[0] as f32 + 40.0 {
-        let k = (x * 10.0) as i32 as u32;
-        let t = Quat::from_rotation_y((pen.chance(k) - 0.5) * 0.016)
-            * Quat::from_rotation_x((pen.chance(k + 1) - 0.5) * 0.014);
-        let z = 0.03 + 0.02 * pen.chance(k + 2);
+        let [ky, kx, kz] = pavement_flag_keys(x);
+        let t = Quat::from_rotation_y((pen.chance(ky) - 0.5) * 0.016)
+            * Quat::from_rotation_x((pen.chance(kx) - 0.5) * 0.014);
+        let z = 0.03 + 0.02 * pen.chance(kz);
         pen.within(Vec3::new(x, street as f32 - 0.75, z), t).block(
             Look::Concrete,
             [0.44, 0.43, 0.40],
@@ -742,7 +751,11 @@ pub(crate) fn yard(b: &Building, grass: f32, m: &mut HouseMesh) {
             {
                 continue;
             }
-            let c = pen.chance(k as u32 + 900 + (x * 10.0) as i32 as u32);
+            let c = pen.chance(
+                (k as u32)
+                    .wrapping_add(900)
+                    .wrapping_add((x * 10.0) as i32 as u32),
+            );
             let gz = ground.height(x, y - 0.6);
             let bed: Vec<Vec<Vec3>> = (0..=12)
                 .map(|i| {
@@ -1354,4 +1367,16 @@ fn mailbox(p: &mut Pen) {
         [0.092, -0.02, 1.30],
         0.0,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pavement_flag_keys;
+
+    #[test]
+    fn pavement_flag_keys_wrap_across_negative_zero_boundary() {
+        assert_eq!(pavement_flag_keys(-0.2), [u32::MAX - 1, u32::MAX, 0]);
+        assert_eq!(pavement_flag_keys(-0.1), [u32::MAX, 0, 1]);
+        assert_eq!(pavement_flag_keys(0.0), [0, 1, 2]);
+    }
 }

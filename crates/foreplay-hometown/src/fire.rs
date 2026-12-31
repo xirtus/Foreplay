@@ -43,6 +43,8 @@ pub struct Fire {
     n: IVec3,
     cells: Vec<Cell>,
     source: Vec<Cell>,
+    dirty_sources: Vec<u32>,
+    source_seen: Vec<bool>,
     /// Parts in the way of each cell's -X, -Y and -Z face.
     walls: Vec<u16>,
     /// Faces each part is in the way of.
@@ -90,6 +92,8 @@ impl Fire {
             n,
             cells: vec![FRESH; size],
             source: vec![Cell { heat: 0.0, smoke: 0.0, oxygen: 0.0 }; size],
+            dirty_sources: Vec::new(),
+            source_seen: vec![false; size],
             walls: vec![0; size * 3],
             blocks: vec![Vec::new(); count],
             covers: vec![Vec::new(); count],
@@ -280,8 +284,10 @@ impl Fire {
         }
         let clock = std::time::Instant::now();
         let dt = dt * self.haste * EVERY as f32;
-        for s in &mut self.source {
-            *s = Cell { heat: 0.0, smoke: 0.0, oxygen: 0.0 };
+        for c in self.dirty_sources.drain(..) {
+            let cu = c as usize;
+            self.source[cu] = Cell { heat: 0.0, smoke: 0.0, oxygen: 0.0 };
+            self.source_seen[cu] = false;
         }
         self.flames.clear();
         let (mut ash, mut fall) = (Vec::new(), Vec::new());
@@ -376,6 +382,10 @@ impl Fire {
                 let power = (area * flux * m.heat * 1000.0).min(500.0) * (1.0 - 0.7 * self.burn[i]);
                 let n = spots.iter().flatten().count() as f32;
                 for &c in spots.iter().flatten() {
+                    if !self.source_seen[c] {
+                        self.source_seen[c] = true;
+                        self.dirty_sources.push(c as u32);
+                    }
                     let s = &mut self.source[c];
                     s.heat += power / n;
                     s.oxygen += power / n;
@@ -423,53 +433,128 @@ impl Fire {
 
     /// Hot air rises, spreads under ceilings and draws fresh air in below.
     fn flow(&mut self) {
-        let step = [1, self.n.x as usize, (self.n.x * self.n.y) as usize];
-        for z in 0..self.n.z {
-            for y in 0..self.n.y {
-                for x in 0..self.n.x {
-                    let c = IVec3::new(x, y, z);
-                    let Some(k) = self.number(c) else { continue };
-                    let own = self.cells[k];
-                    let s = self.source[k];
-                    let (mut sum, mut t, mut m, mut o) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-                    let mut closed = 0.0;
-                    for (f, d) in FACES.into_iter().enumerate() {
-                        let axis = f / 2;
-                        let edge = if f % 2 == 0 { c[axis] == 0 } else { c[axis] == self.n[axis] - 1 };
-                        let (other, open) = if edge {
-                            // the ground is closed, everything else is out of doors
-                            (FRESH, d != IVec3::NEG_Z)
-                        } else {
-                            let j = if f % 2 == 0 { k - step[axis] } else { k + step[axis] };
-                            (self.cells[j], self.walls[k.max(j) * 3 + axis] == 0)
-                        };
-                        if !open {
-                            closed += 1.0;
+        let nx = self.n.x as usize;
+        let ny = self.n.y as usize;
+        let nz = self.n.z as usize;
+        let sy = nx;
+        let sz = nx * ny;
+        let step = [1usize, sy, sz];
+        let mix = |a: f32, b: f32| a + (b - a) * 0.6;
+        let is_fresh = |c: Cell| c.heat == AIR && c.smoke == 0.0 && c.oxygen == 1.0;
+
+        for z in 0..nz {
+            let z_edge = z == 0 || z == nz - 1;
+            let z_off = z * sz;
+            for y in 0..ny {
+                let y_edge = y == 0 || y == ny - 1;
+                let yz_off = z_off + y * sy;
+                if !z_edge && !y_edge && nx > 2 {
+                    // Boundary x = 0 and x = nx - 1 use the general branch; interior skips bounds checks.
+                    self.flow_cell(IVec3::new(0, y as i32, z as i32), yz_off, &step);
+                    for x in 1..(nx - 1) {
+                        let k = yz_off + x;
+                        let own = self.cells[k];
+                        let s = self.source[k];
+                        let (c_xm, c_xp) = (self.cells[k - 1], self.cells[k + 1]);
+                        let (c_ym, c_yp) = (self.cells[k - sy], self.cells[k + sy]);
+                        let (c_zm, c_zp) = (self.cells[k - sz], self.cells[k + sz]);
+                        if s.heat == 0.0
+                            && s.smoke == 0.0
+                            && s.oxygen == 0.0
+                            && is_fresh(own)
+                            && is_fresh(c_xm)
+                            && is_fresh(c_xp)
+                            && is_fresh(c_ym)
+                            && is_fresh(c_yp)
+                            && is_fresh(c_zm)
+                            && is_fresh(c_zp)
+                            && (self.walls[k * 3] == 0
+                                || self.walls[(k + 1) * 3] == 0
+                                || self.walls[k * 3 + 1] == 0
+                                || self.walls[(k + sy) * 3 + 1] == 0
+                                || self.walls[k * 3 + 2] == 0
+                                || self.walls[(k + sz) * 3 + 2] == 0)
+                        {
                             continue;
                         }
-                        // kW per K through half a metre square
-                        let g = match d {
-                            IVec3::NEG_Z => 0.05 + 0.012 * (other.heat - own.heat).max(0.0).sqrt(),
-                            IVec3::Z => 0.015,
-                            _ => 0.045,
+                        let (mut sum, mut t, mut m, mut o, mut closed) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                        for (other, w_idx, g_kind) in [
+                            (c_xm, k * 3, 0u8),
+                            (c_xp, (k + 1) * 3, 0),
+                            (c_ym, k * 3 + 1, 0),
+                            (c_yp, (k + sy) * 3 + 1, 0),
+                            (c_zm, k * 3 + 2, 1),
+                            (c_zp, (k + sz) * 3 + 2, 2),
+                        ] {
+                            if self.walls[w_idx] != 0 {
+                                closed += 1.0;
+                                continue;
+                            }
+                            let g = match g_kind {
+                                1 => 0.05 + 0.012 * (other.heat - own.heat).max(0.0).sqrt(),
+                                2 => 0.015,
+                                _ => 0.045,
+                            };
+                            sum += g;
+                            t += g * other.heat;
+                            m += g * other.smoke;
+                            o += g * other.oxygen;
+                        }
+                        let loss = 0.0005 + 0.0025 * closed + 0.02 * ((own.heat - 500.0) / 500.0).clamp(0.0, 3.0);
+                        let to = Cell {
+                            heat: ((t + loss * AIR + s.heat) / (sum + loss)).min(1250.0),
+                            smoke: ((m + s.smoke * 0.004) / (sum + 0.004)).min(3.0),
+                            oxygen: if sum > 0.0 { ((o - s.oxygen * 0.00035) / sum).clamp(0.0, 1.0) } else { own.oxygen * 0.98 },
                         };
-                        sum += g;
-                        t += g * other.heat;
-                        m += g * other.smoke;
-                        o += g * other.oxygen;
+                        self.cells[k] = Cell { heat: mix(own.heat, to.heat), smoke: mix(own.smoke, to.smoke), oxygen: mix(own.oxygen, to.oxygen) };
                     }
-                    // walls soak up some of it, and hot gas shines
-                    let loss = 0.0005 + 0.0025 * closed + 0.02 * ((own.heat - 500.0) / 500.0).clamp(0.0, 3.0);
-                    let to = Cell {
-                        heat: ((t + loss * AIR + s.heat) / (sum + loss)).min(1250.0),
-                        smoke: ((m + s.smoke * 0.004) / (sum + 0.004)).min(3.0),
-                        oxygen: if sum > 0.0 { ((o - s.oxygen * 0.00035) / sum).clamp(0.0, 1.0) } else { own.oxygen * 0.98 },
-                    };
-                    let mix = |a: f32, b: f32| a + (b - a) * 0.6;
-                    self.cells[k] = Cell { heat: mix(own.heat, to.heat), smoke: mix(own.smoke, to.smoke), oxygen: mix(own.oxygen, to.oxygen) };
+                    self.flow_cell(IVec3::new((nx - 1) as i32, y as i32, z as i32), yz_off + nx - 1, &step);
+                } else {
+                    for x in 0..nx {
+                        self.flow_cell(IVec3::new(x as i32, y as i32, z as i32), yz_off + x, &step);
+                    }
                 }
             }
         }
+    }
+
+    #[inline]
+    fn flow_cell(&mut self, c: IVec3, k: usize, step: &[usize; 3]) {
+        let own = self.cells[k];
+        let s = self.source[k];
+        let (mut sum, mut t, mut m, mut o) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let mut closed = 0.0;
+        for (f, d) in FACES.into_iter().enumerate() {
+            let axis = f / 2;
+            let edge = if f % 2 == 0 { c[axis] == 0 } else { c[axis] == self.n[axis] - 1 };
+            let (other, open) = if edge {
+                (FRESH, d != IVec3::NEG_Z)
+            } else {
+                let j = if f % 2 == 0 { k - step[axis] } else { k + step[axis] };
+                (self.cells[j], self.walls[k.max(j) * 3 + axis] == 0)
+            };
+            if !open {
+                closed += 1.0;
+                continue;
+            }
+            let g = match d {
+                IVec3::NEG_Z => 0.05 + 0.012 * (other.heat - own.heat).max(0.0).sqrt(),
+                IVec3::Z => 0.015,
+                _ => 0.045,
+            };
+            sum += g;
+            t += g * other.heat;
+            m += g * other.smoke;
+            o += g * other.oxygen;
+        }
+        let loss = 0.0005 + 0.0025 * closed + 0.02 * ((own.heat - 500.0) / 500.0).clamp(0.0, 3.0);
+        let to = Cell {
+            heat: ((t + loss * AIR + s.heat) / (sum + loss)).min(1250.0),
+            smoke: ((m + s.smoke * 0.004) / (sum + 0.004)).min(3.0),
+            oxygen: if sum > 0.0 { ((o - s.oxygen * 0.00035) / sum).clamp(0.0, 1.0) } else { own.oxygen * 0.98 },
+        };
+        let mix = |a: f32, b: f32| a + (b - a) * 0.6;
+        self.cells[k] = Cell { heat: mix(own.heat, to.heat), smoke: mix(own.smoke, to.smoke), oxygen: mix(own.oxygen, to.oxygen) };
     }
 
     /// Mean air temperature under the ceiling of a box, C.

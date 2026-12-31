@@ -29,14 +29,13 @@ REQUIRED_DOCS = [
     "FERNBANK_RAINLINE.md",
 ]
 
-# name: (version, exact Cargo.lock source suffix)
+# Multiple consumers can pin different releases. Check every locked copy.
 PINS = {
-    "neptune": ("0.3.0", "#0d57c00959f6259fcd6a71a59f65233d08a516ee"),
-    "oxide-mst": ("0.1.0", "#d2a367d8fb910e78f68eb4c4631d47ad7859f365"),
-    "causeway": (
-        "0.1.0",
-        "#c80c625058bd0dc9a9bfb993293d008b5255885e",
-    ),
+    ("neptune", "0.3.0"): "#0d57c00959f6259fcd6a71a59f65233d08a516ee",
+    ("neptune", "0.4.0"): "#3fa867bb203f1cdae2bf841da6ea8ba9fe8938e2",
+    ("sisko-core", "0.1.0"): "#8a31ead46aae55685357b1c3754d027ca76272cf",
+    ("oxide-mst", "0.1.0"): "#d2a367d8fb910e78f68eb4c4631d47ad7859f365",
+    ("causeway", "0.1.0"): "#c80c625058bd0dc9a9bfb993293d008b5255885e",
 }
 
 
@@ -49,27 +48,28 @@ def main() -> int:
 
     try:
         lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
-        packages = {pkg["name"]: pkg for pkg in lock["package"]}
+        packages = lock["package"]
     except Exception as exc:  # noqa: BLE001 - report a useful failure
         print(f"AI harness check failed: cannot read Cargo.lock: {exc}")
         return 1
 
-    for name, (version, suffix) in PINS.items():
-        pkg = packages.get(name)
-        if pkg is None:
-            errors.append(f"{name} is not in Cargo.lock")
+    tracked = {name for name, _ in PINS}
+    missing = set(PINS)
+    for pkg in packages:
+        name, version = pkg["name"], pkg["version"]
+        if name == "kotor-drive":
+            errors.append("Kotor is now in Cargo.lock. Update DRIVING and this check.")
+        if name not in tracked:
             continue
-        if pkg.get("version") != version:
-            errors.append(
-                f"{name} lock version is {pkg.get('version')}, guide says {version}"
-            )
-        if not str(pkg.get("source", "")).endswith(suffix):
-            errors.append(f"{name} lock source does not end in {suffix}")
-
-    if any(name in packages for name in ("sisko-core", "kotor-drive")):
-        errors.append(
-            "Sisko/Kotor is now in Cargo.lock; update COMBAT_SISKO/DRIVING and this check"
-        )
+        key = (name, version)
+        if key not in missing:
+            errors.append(f"unexpected {name} {version} in Cargo.lock")
+            continue
+        missing.remove(key)
+        if not pkg.get("source", "").endswith(PINS[key]):
+            errors.append(f"{name} {version} lock source does not end in {PINS[key]}")
+    for name, version in sorted(missing):
+        errors.append(f"{name} {version} is missing from Cargo.lock")
 
     player = tomllib.loads(
         (ROOT / "crates" / "foreplay-player" / "Cargo.toml").read_text()
@@ -134,7 +134,7 @@ def main() -> int:
 
     print(
         "AI harness OK: "
-        f"{len(REQUIRED_DOCS)} guides, 3 pinned systems, "
+        f"{len(REQUIRED_DOCS)} guides, {len(PINS)} locked releases, "
         "AGENTS entry point, starter example and relative links."
     )
     return 0

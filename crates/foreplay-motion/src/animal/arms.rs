@@ -60,10 +60,34 @@ pub struct Built {
     pub gaps: Vec<f32>,
 }
 
+/// Minimum supported arm/body length (m) to keep ratios finite.
+const MIN_LONG: f32 = 1e-4;
+const DEFAULT_LONG: f32 = 0.40;
+const MIN_BODY: f32 = 1e-4;
+const DEFAULT_BODY: f32 = 0.25;
+
+#[inline]
+fn safe_pos(v: f32, min: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v.max(min) } else { fallback }
+}
+
+#[inline]
+fn safe_dt(dt: f32) -> f32 {
+    if dt.is_finite() && dt > 0.0 { dt } else { 0.0 }
+}
+
+#[inline]
+fn safe_floor(floor: &impl Fn(Vec3) -> f32, p: Vec3) -> f32 {
+    let y = floor(p);
+    if y.is_finite() { y } else { 0.0 }
+}
+
 /// A body with eight arms like the spokes of a wheel. `long` is the length of
 /// an arm (m), `body` that of the body without them.
 #[must_use]
 pub fn eight(long: f32, body: f32) -> Vec<Built> {
+    let long = safe_pos(long, MIN_LONG, DEFAULT_LONG);
+    let body = safe_pos(body, MIN_BODY, DEFAULT_BODY);
     // front to back, left and right in turn
     let gaps: Vec<f32> = (0..23).map(|k| 0.93f32.powi(k)).collect();
     let sum: f32 = gaps.iter().sum();
@@ -136,7 +160,11 @@ const IN: f32 = 0.30;
 const STROKE: [f32; 2] = [1.32, 0.44];
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    let span = b - a;
+    if !span.is_finite() || span.abs() < 1e-6 {
+        return f32::from(u8::from(x >= b));
+    }
+    let t = ((x - a) / span).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -187,30 +215,74 @@ pub struct Octopus {
     full: f32,
     /// Where its siphon points, turned from straight back.
     aim: Quat,
+    /// Pre-allocated per-limb scratch buffers reused across `sits`/`step` (zero steady-state allocs).
+    scratch_dirs: Vec<Vec3>,
+    scratch_grown: Vec<f32>,
 }
 
 impl Octopus {
     #[must_use]
     pub fn new(built: Vec<Built>, body: f32, at: Vec3, yaw: f32, own: f32) -> Self {
+        let body = safe_pos(body, MIN_BODY, DEFAULT_BODY);
+        let at = if at.is_finite() { at } else { Vec3::ZERO };
+        let yaw = if yaw.is_finite() { yaw } else { 0.0 };
+        let own = if own.is_finite() { own } else { 0.0 };
         let turn = Quat::from_rotation_y(yaw);
+        let mut max_joints = 0usize;
         let limbs = built
             .into_iter()
             .enumerate()
-            .map(|(k, b)| {
-                let long: f32 = b.gaps.iter().sum();
-                let mut along = vec![0.0];
-                for g in &b.gaps {
-                    along.push(along[along.len() - 1] + g / long);
+            .map(|(k, mut b)| {
+                let raw_long: f32 = b.gaps.iter().copied().filter(|g| g.is_finite() && *g > 0.0).sum();
+                let long = safe_pos(raw_long, MIN_LONG, DEFAULT_LONG);
+                let gap_count = b.gaps.len();
+                if gap_count > 0 && raw_long <= 0.0 {
+                    let fill = long / gap_count as f32;
+                    for g in &mut b.gaps {
+                        *g = fill;
+                    }
+                } else {
+                    let min_gap = MIN_LONG / gap_count.max(1) as f32;
+                    for g in &mut b.gaps {
+                        *g = if g.is_finite() && *g > 0.0 { *g } else { min_gap };
+                    }
                 }
-                let (n, out) = (along.len(), turn * b.out);
-                let at = along.iter().map(|a| at + turn * b.root + out * a * long).collect();
-                let own = luck(own + 3.0, k as f32 + 1.0);
-                Limb { along, long, first: vec![out; n], dirs: vec![out; n], grown: vec![1.0; n], at, foot: None, held: 0.0, drawn: Vec3::ZERO, reach: None, told: None, free: own, own, curl: if own > 0.5 { 1.0 } else { -1.0 }, bow: 0.0, near: f32::MAX, built: b }
+                let norm_sum: f32 = b.gaps.iter().sum::<f32>().max(MIN_LONG);
+                let mut along = Vec::with_capacity(gap_count + 1);
+                along.push(0.0);
+                for g in &b.gaps {
+                    along.push(along[along.len() - 1] + g / norm_sum);
+                }
+                let (n, out) = (along.len(), turn * b.out.normalize_or(Vec3::Z));
+                max_joints = max_joints.max(n);
+                let root = if b.root.is_finite() { b.root } else { Vec3::ZERO };
+                let at_pts = along.iter().map(|a| at + turn * root + out * a * norm_sum).collect();
+                let limb_own = luck(own + 3.0, k as f32 + 1.0);
+                b.root = root;
+                b.out = b.out.normalize_or(Vec3::Z);
+                Limb { along, long: norm_sum, first: vec![out; n], dirs: vec![out; n], grown: vec![1.0; n], at: at_pts, foot: None, held: 0.0, drawn: Vec3::ZERO, reach: None, told: None, free: limb_own, own: limb_own, curl: if limb_own > 0.5 { 1.0 } else { -1.0 }, bow: 0.0, near: f32::MAX, built: b }
             })
             .collect::<Vec<Limb>>();
         let slow = (limbs.iter().map(|l| l.long).fold(0.0, f32::max) / 0.40).max(0.1).sqrt();
         let breath = luck(own, 8.0);
-        Self { slow, at, yaw, vel: Vec3::ZERO, going: Going::Crawls, body, limbs, turn, stroke: 0.0, time: own * 100.0, ways: [1.0, 0.0, 0.0], breath, full: fills(breath), aim: Quat::from_rotation_y(sideways(own)) }
+        Self {
+            slow,
+            at,
+            yaw,
+            vel: Vec3::ZERO,
+            going: Going::Crawls,
+            body,
+            limbs,
+            turn,
+            stroke: 0.0,
+            time: own * 100.0,
+            ways: [1.0, 0.0, 0.0],
+            breath,
+            full: fills(breath),
+            aim: Quat::from_rotation_y(sideways(own)),
+            scratch_dirs: vec![Vec3::Z; max_joints],
+            scratch_grown: vec![1.0; max_joints],
+        }
     }
 
     /// Length of its longest arm.
@@ -308,14 +380,27 @@ impl Octopus {
 
     /// Lays its arms out on the ground at once, as if it had sat there for long.
     pub fn sits(&mut self, ground: impl Fn(Vec2) -> f32) {
-        let floor = |p: Vec3| ground(Vec2::new(p.x, p.z));
+        let floor = |p: Vec3| {
+            let y = ground(Vec2::new(p.x, p.z));
+            if y.is_finite() { y } else { 0.0 }
+        };
+        let (at, turn, time) = (self.at, self.turn, self.time);
         for l in &mut self.limbs {
-            let (root, out) = (self.at + self.turn * l.built.root, self.turn * l.built.out);
+            let n = l.at.len();
+            if self.scratch_dirs.len() < n {
+                self.scratch_dirs.resize(n, Vec3::Z);
+                self.scratch_grown.resize(n, 1.0);
+            }
+            let (root, out) = (at + turn * l.built.root, turn * l.built.out);
             let p = root + out * 0.9 * FOOT * l.long;
             (l.foot, l.held) = (Some(p.with_y(floor(p))), 1.0);
-            let (dirs, grown) = l.lies(root, out, Vec3::ZERO, self.time, &floor);
-            (l.first, l.dirs, l.grown) = (dirs.clone(), dirs.clone(), grown.clone());
-            l.moves(0.0, root, &dirs, &grown, &floor);
+            let dirs = &mut self.scratch_dirs[..n];
+            let grown = &mut self.scratch_grown[..n];
+            l.lies(root, out, Vec3::ZERO, time, &floor, dirs, grown);
+            l.first.copy_from_slice(dirs);
+            l.dirs.copy_from_slice(dirs);
+            l.grown.copy_from_slice(grown);
+            l.moves(0.0, root, dirs, grown, &floor);
         }
     }
 
@@ -375,20 +460,29 @@ impl Octopus {
 
     /// On by `dt`. `ground` is its height at a place.
     pub fn step(&mut self, dt: f32, ask: Ask, ground: impl Fn(Vec2) -> f32) {
-        let floor = |p: Vec3| ground(Vec2::new(p.x, p.z));
+        let dt = safe_dt(dt);
+        if dt == 0.0 {
+            return;
+        }
+        let floor = |p: Vec3| {
+            let y = ground(Vec2::new(p.x, p.z));
+            if y.is_finite() { y } else { 0.0 }
+        };
+        let place = if ask.place.is_finite() { ask.place } else { self.at };
         self.time += dt;
-        let off = ask.place - self.at;
+        let off = place - self.at;
         let high = |p: Vec3| p.y - floor(p);
-        let up = 1.6 * self.body;
-        let far = off.length() / self.body;
+        let body = safe_pos(self.body, MIN_BODY, DEFAULT_BODY);
+        let up = 1.6 * body;
+        let far = off.length() / body;
         // off the ground only when in a hurry or when the place is up in the water
         self.going = match self.going {
             _ if ask.hurry && far > 1.0 => Going::Jets,
-            Going::Crawls if high(ask.place) > up && far > 0.5 => Going::Swims,
-            Going::Swims | Going::Jets if high(ask.place) > up || high(self.at) > 0.9 * self.body => Going::Swims,
+            Going::Crawls if high(place) > up && far > 0.5 => Going::Swims,
+            Going::Swims | Going::Jets if high(place) > up || high(self.at) > 0.9 * body => Going::Swims,
             _ => Going::Crawls,
         };
-        let crawls = smooth(0.05, 0.4, self.vel.with_y(0.0).length() / self.body * self.slow);
+        let crawls = smooth(0.05, 0.4, self.vel.with_y(0.0).length() / body * self.slow);
         let lies = self.carried(false) + (self.carried(true) - self.carried(false)) * crawls;
         let (pace, eager) = match self.going {
             Going::Crawls => (0.62, 2.0),
@@ -399,14 +493,14 @@ impl Octopus {
         let (pace, eager) = (pace / self.slow, eager / self.slow);
         self.stroke = if self.going == Going::Crawls { 0.0 } else { (self.stroke + dt / self.slow) % STROKE[0] };
         let near = smooth(0.0, 1.2, far);
-        let mut want = off.normalize_or_zero() * pace * self.body * near;
+        let mut want = off.normalize_or_zero() * pace * body * near;
         match self.going {
             Going::Crawls => {
-                want = want.with_y(0.0).normalize_or_zero() * pace * self.body * smooth(0.0, 1.2, off.with_y(0.0).length() / self.body);
+                want = want.with_y(0.0).normalize_or_zero() * pace * body * smooth(0.0, 1.2, off.with_y(0.0).length() / body);
                 // it only goes as well as its arms push
                 let push = self.limbs.iter().map(|l| l.held).sum::<f32>();
                 want *= smooth(0.0, 2.0, push);
-                want.y = ((floor(self.at) + lies - self.at.y) * 3.0).clamp(-0.6 * self.body, 0.6 * self.body);
+                want.y = ((floor(self.at) + lies - self.at.y) * 3.0).clamp(-0.6 * body, 0.6 * body);
             }
             // it surges when its arms close
             Going::Swims => want *= 0.55 + 1.35 * self.closes().max(1.0 - smooth(0.0, 0.5, self.stroke)),
@@ -418,12 +512,12 @@ impl Octopus {
         self.at.y = self.at.y.max(floor(self.at) + 0.6 * lies);
         // crawling it goes any way round and only slowly looks ahead; off the ground its mantle leads
         let flat = self.vel.with_y(0.0);
-        if flat.length() > 0.1 * self.body / self.slow && self.going == Going::Crawls {
+        if flat.length() > 0.1 * body / self.slow && self.going == Going::Crawls {
             let miss = (flat.x.atan2(flat.z) - self.yaw + PI).rem_euclid(TAU) - PI;
             self.yaw += miss.clamp(-0.4, 0.4) * dt / self.slow;
         }
         let stands = Quat::from_rotation_y(self.yaw);
-        let lead = if self.going == Going::Crawls { Vec3::Y } else { (self.vel + Vec3::Y * 0.15 * self.body).normalize_or(Vec3::Y) };
+        let lead = if self.going == Going::Crawls { Vec3::Y } else { (self.vel + Vec3::Y * 0.15 * body).normalize_or(Vec3::Y) };
         self.turn = self.turn.slerp((Quat::from_rotation_arc(Vec3::Y, lead) * stands).normalize(), 1.0 - (-3.0 * dt / self.slow).exp()).normalize();
         if self.going == Going::Crawls {
             self.chooses(dt, &floor);
@@ -434,15 +528,26 @@ impl Octopus {
         }
         self.breathes(dt);
         self.spreads(dt);
-        let (at, turn, vel, stroke, time, going, body, slow) = (self.at, self.turn, self.vel, self.stroke, self.time / self.slow, self.going, self.body, self.slow);
+        let (at, turn, vel, stroke, time, going, slow) = (self.at, self.turn, self.vel, self.stroke, self.time / self.slow, self.going, self.slow);
         for l in &mut self.limbs {
+            let n = l.at.len();
+            if self.scratch_dirs.len() < n {
+                self.scratch_dirs.resize(n, Vec3::Z);
+                self.scratch_grown.resize(n, 1.0);
+            }
+            let dirs = &mut self.scratch_dirs[..n];
+            let grown = &mut self.scratch_grown[..n];
             let root = at + turn * l.built.root;
             let out = turn * l.built.out;
-            let (mut dirs, mut grown) = if going == Going::Crawls { l.lies(root, out, vel / body, time, &floor) } else { l.trails(out, turn * Vec3::Y, stroke, going == Going::Jets, time) };
-            if l.reach.is_some() || l.told.is_some() {
-                l.unrolls(dt, root, out, &mut dirs, &mut grown, &floor);
+            if going == Going::Crawls {
+                l.lies(root, out, vel / body, time, &floor, dirs, grown);
+            } else {
+                l.trails(out, turn * Vec3::Y, stroke, going == Going::Jets, time, dirs, grown);
             }
-            l.moves(dt / slow, root, &dirs, &grown, &floor);
+            if l.reach.is_some() || l.told.is_some() {
+                l.unrolls(dt, root, out, dirs, grown, &floor);
+            }
+            l.moves(dt / slow, root, dirs, grown, &floor);
         }
     }
 
@@ -532,21 +637,42 @@ impl Limb {
     }
 
     /// On the ground: over to its foot and on beyond, or loose above it.
-    fn lies(&self, root: Vec3, out: Vec3, vel: Vec3, time: f32, floor: &impl Fn(Vec3) -> f32) -> (Vec<Vec3>, Vec<f32>) {
-        let n = self.at.len();
+    #[allow(clippy::too_many_arguments)]
+    fn lies(
+        &self,
+        root: Vec3,
+        out: Vec3,
+        vel: Vec3,
+        time: f32,
+        floor: &impl Fn(Vec3) -> f32,
+        dirs_out: &mut [Vec3],
+        grown_out: &mut [f32],
+    ) {
+        let n = self.at.len().min(dirs_out.len()).min(grown_out.len());
+        if n == 0 {
+            return;
+        }
+        let limb_long = safe_pos(self.long, MIN_LONG, DEFAULT_LONG);
+        let foot_len = (FOOT * limb_long).max(MIN_LONG * FOOT);
         let foot = self.foot.or(self.reach.map(|r| r.0)).filter(|_| self.told.is_none());
         let flat = out.with_y(0.0).normalize_or(Vec3::Z);
         // a loose one drifts back a little
-        let (to, far) = foot.map_or_else(|| ((flat - vel.with_y(0.0) * 0.5).normalize_or(flat), 0.95), |f| ((f - root).with_y(0.0).normalize_or(flat), (f - root).length() / (FOOT * self.long)));
+        let (to, far) = foot.map_or_else(
+            || ((flat - vel.with_y(0.0) * 0.5).normalize_or(flat), 0.95),
+            |f| ((f - root).with_y(0.0).normalize_or(flat), (f - root).length() / foot_len),
+        );
         let grown = far.max(0.75);
-        let end = foot.unwrap_or(root + to * far * FOOT * self.long);
-        let end = end.with_y(floor(end) + self.round(FOOT) + if foot.is_none() { 0.05 * self.long } else { 0.0 });
+        let end = foot.unwrap_or(root + to * far * foot_len);
+        let end = end.with_y(safe_floor(floor, end) + self.round(FOOT) + if foot.is_none() { 0.05 * limb_long } else { 0.0 });
         // over to the foot in one arch, higher when it is close
         let arch = 0.16 + 1.2 * (1.0 - far).max(0.0);
-        let side = to.cross(Vec3::Y) * self.curl * (0.05 + 0.10 * self.own) * FOOT * self.long - to.cross(Vec3::Y) * self.bow * WEB * self.long;
-        let on = |u: f32| root.lerp(end, u) + Vec3::Y * arch * FOOT * self.long * 4.0 * u * (1.0 - u) * (1.0 - 0.5 * u) * 0.6 + side * (PI * u.powf(1.6)).sin();
-        let mut out = vec![to; n];
-        let mut more = vec![1.0; n];
+        let side = to.cross(Vec3::Y) * self.curl * (0.05 + 0.10 * self.own) * foot_len - to.cross(Vec3::Y) * self.bow * WEB * limb_long;
+        let on = |u: f32| {
+            let uc = u.clamp(0.0, 1.0);
+            root.lerp(end, uc) + Vec3::Y * arch * foot_len * 4.0 * uc * (1.0 - uc) * (1.0 - 0.5 * uc) * 0.6 + side * (PI * uc.powf(1.6)).sin()
+        };
+        dirs_out[..n].fill(to);
+        grown_out[..n].fill(1.0);
         let mut p = root;
         for i in 0..n - 1 {
             let (a, b) = (self.along[i], self.along[i + 1]);
@@ -558,8 +684,9 @@ impl Limb {
                     (u + e * if u < 2.0 / 3.0 { 0.5 * u } else { 1.0 / 3.0 + 2.0 * (u - 2.0 / 3.0) }) / (1.0 + e)
                 };
                 let (from, next) = (on(far(a)), on(far(b)));
-                out[i] = (next - from).normalize_or(to);
-                more[i] = ((next - from).length() / ((b - a) * self.long)).clamp(0.6, 1.9);
+                let seg_len = ((b - a) * limb_long).max(1e-6);
+                dirs_out[i] = (next - from).normalize_or(to);
+                grown_out[i] = ((next - from).length() / seg_len).clamp(0.6, 1.9);
                 p = next;
             } else {
                 // the rest lies on the ground in a slow bow that winds up towards the tip
@@ -567,33 +694,40 @@ impl Limb {
                 let slow = (time * 0.13 + self.own * 9.0).sin();
                 let bow = self.curl * (0.9 * u * (0.7 + 0.5 * slow) + 3.4 * u * u * u * (0.6 + 0.4 * self.own));
                 let way = Quat::from_rotation_y(bow) * to;
-                let next = p + way * (b - a) * self.long;
-                let rise = if foot.is_none() { 0.04 * self.long * (1.0 - u) } else { 0.0 };
-                let next = next.with_y(floor(next) + self.round(b) + rise);
-                out[i] = (next - p).normalize_or(to);
+                let next = p + way * (b - a) * limb_long;
+                let rise = if foot.is_none() { 0.04 * limb_long * (1.0 - u) } else { 0.0 };
+                let next = next.with_y(safe_floor(floor, next) + self.round(b) + rise);
+                dirs_out[i] = (next - p).normalize_or(to);
                 p = next;
             }
         }
-        (out, more)
     }
 
     /// Off the ground: opening and closing round the way it goes.
-    fn trails(&self, out: Vec3, lead: Vec3, stroke: f32, jets: bool, time: f32) -> (Vec<Vec3>, Vec<f32>) {
+    #[allow(clippy::too_many_arguments)]
+    fn trails(
+        &self,
+        out: Vec3,
+        lead: Vec3,
+        stroke: f32,
+        jets: bool,
+        time: f32,
+        dirs_out: &mut [Vec3],
+        grown_out: &mut [f32],
+    ) {
         let open = |t: f32| {
             let t = t.rem_euclid(STROKE[0]);
             let begins = STROKE[0] - STROKE[1];
             0.20 + (0.95 * FRAC_PI_2 - 0.20) * smooth(0.10, 0.76, t) * (1.0 - smooth(begins, STROKE[0], t))
         };
-        self.along
-            .iter()
-            .map(|a| {
-                let sway = 0.10 * a * (time * 1.7 + self.own * TAU + 3.0 * a).sin();
-                // the tip comes after the root
-                let wide = if jets { 0.07 } else { open(stroke - 0.16 * a) } + sway;
-                let grown = if jets { 1.0 } else { 1.0 + 0.15 * smooth(0.1, 0.94, stroke) * (1.0 - smooth(0.94, STROKE[0], stroke)) };
-                (out * wide.sin() - lead * wide.cos(), grown)
-            })
-            .unzip()
+        let grown = if jets { 1.0 } else { 1.0 + 0.15 * smooth(0.1, 0.94, stroke) * (1.0 - smooth(0.94, STROKE[0], stroke)) };
+        for ((a, d), g) in self.along.iter().zip(dirs_out.iter_mut()).zip(grown_out.iter_mut()) {
+            let sway = 0.10 * a * (time * 1.7 + self.own * TAU + 3.0 * a).sin();
+            // the tip comes after the root
+            let wide = if jets { 0.07 } else { open(stroke - 0.16 * a) } + sway;
+            *d = out * wide.sin() - lead * wide.cos();
+            *g = grown;
+        }
     }
 
     /// Reaching: a bend runs along it. Before the bend it already lies where it
@@ -672,14 +806,56 @@ impl Limb {
         }
         for i in 0..n - 1 {
             // flesh gives only so far
-            let gap = self.built.gaps[i];
+            let gap = self.built.gaps[i].max(1e-6);
             let to = (self.at[i + 1] - self.at[i]).clamp_length(0.45 * gap, 2.0 * gap);
             self.at[i + 1] = self.at[i] + to;
             self.dirs[i] = to.normalize_or(self.dirs[i]);
-            self.grown[i] = to.length() / self.built.gaps[i];
+            self.grown[i] = to.length() / gap;
         }
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    #[test]
+    fn guards_degenerate_lengths_gaps_ground_and_dt_with_reused_scratch() {
+        for long in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e-8, 1.0] {
+            for body in [0.0, -1.0, f32::NAN, 0.25] {
+                let mut o = Octopus::new(eight(long, body), body, Vec3::ZERO, 0.2, 0.3);
+                o.sits(|_| f32::NAN);
+                let cap_d = o.scratch_dirs.capacity();
+                let cap_g = o.scratch_grown.capacity();
+                for dt in [0.0, -1.0, f32::NAN, 1.0 / 120.0, 0.25] {
+                    o.step(
+                        dt,
+                        Ask { place: Vec3::new(1.5, 0.2, 0.8), hurry: dt > 0.1 },
+                        |_| f32::INFINITY,
+                    );
+                    assert!(o.at.is_finite() && o.vel.is_finite() && o.turn.is_finite(), "long={long} body={body} dt={dt}");
+                    assert!(o.full().is_finite() && o.aim().is_finite());
+                    for k in 0..8 {
+                        assert!(o.arm(k).iter().all(|b| b.at.is_finite() && b.turn.is_finite() && b.thick.is_finite()));
+                    }
+                }
+                assert_eq!(o.scratch_dirs.capacity(), cap_d);
+                assert_eq!(o.scratch_grown.capacity(), cap_g);
+            }
+        }
+
+        // Zero/NaN gaps inside custom Built limbs must not panic or emit NaN.
+        let bad_built = vec![Built {
+            root: Vec3::splat(f32::NAN),
+            out: Vec3::ZERO,
+            gaps: vec![0.0, -0.5, f32::NAN, 0.0],
+        }];
+        let mut custom = Octopus::new(bad_built, 0.0, Vec3::splat(f32::INFINITY), f32::NAN, f32::NAN);
+        custom.sits(|_| 0.0);
+        custom.step(1.0 / 60.0, Ask { place: Vec3::Z, hurry: false }, |_| 0.0);
+        assert!(custom.at.is_finite() && custom.arm(0).iter().all(|b| b.at.is_finite()));
+    }
+}

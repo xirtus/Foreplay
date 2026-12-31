@@ -8,6 +8,8 @@ use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
 
 use crate::feedback::{HitFeedbackEvent, HitFeedbackKind};
+use crate::finite_math::{safe_dt, sanitize_f32, sanitize_vec3};
+use crate::voyager_port::VoyagerProjectileMeta;
 
 /// Physical surface material for ballistic penetration & ricochet physics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -56,7 +58,7 @@ impl SurfaceMaterial {
 }
 
 /// Target anatomical / weakspot hit zone with deterministic damage multipliers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum HitZone {
     Head,
     #[default]
@@ -99,7 +101,7 @@ pub struct BallisticObstacle {
 }
 
 /// Active target hitbox for ballistic intersection.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BallisticTarget {
     pub entity_id: u64,
     #[serde(with = "crate::serde_vec3")]
@@ -133,6 +135,9 @@ pub struct Projectile {
     pub age: f32,
     pub max_lifetime: f32,
     pub alive: bool,
+    /// Optional inline Voyager combat metadata owned by this projectile (zero external map/leaks).
+    #[serde(default)]
+    pub voyager_meta: Option<VoyagerProjectileMeta>,
 }
 
 impl Projectile {
@@ -161,6 +166,7 @@ impl Projectile {
             age: 0.0,
             max_lifetime: 5.0,
             alive: true,
+            voyager_meta: None,
         }
     }
 
@@ -225,6 +231,44 @@ impl Default for BallisticSolver {
     }
 }
 
+/// Unconditionally stable semi-implicit ballistic kinematics step:
+/// applies implicit quadratic drag `v / (1 + k * |v| * dt)` (strictly direction-preserving
+/// and finite for arbitrary `dt > 0`, `k >= 0`) followed by gravity impulse and midpoint
+/// displacement integration.
+#[inline]
+pub(crate) fn integrate_projectile_kinematics(
+    position: Vec3,
+    velocity: Vec3,
+    gravity: Vec3,
+    gravity_scale: f32,
+    drag_k: f32,
+    dt: f32,
+) -> (Vec3, Vec3) {
+    let start = sanitize_vec3(position, Vec3::ZERO);
+    let vel = sanitize_vec3(velocity, Vec3::ZERO);
+    let grav = sanitize_vec3(gravity, Vec3::ZERO) * sanitize_f32(gravity_scale, 0.0);
+    let drag_k = sanitize_f32(drag_k, 0.0).max(0.0);
+    let speed = vel.length();
+    let drag_denom = 1.0 + drag_k * speed * dt;
+    let vel_after_drag = if drag_denom.is_finite() && drag_denom > 0.0 {
+        vel / drag_denom
+    } else {
+        Vec3::ZERO
+    };
+    let next_vel = sanitize_vec3(vel_after_drag + grav * dt, Vec3::ZERO);
+    let end = sanitize_vec3(start + (vel + next_vel) * 0.5 * dt, start);
+    (next_vel, end)
+}
+
+/// Internal step result exposing the exact mutated target index/health and barrier preemption
+/// so callers like `VoyagerBallisticSolver` never need to clone `targets`.
+#[derive(Debug)]
+pub(crate) struct StepProjectileInternal {
+    pub events: Vec<BallisticEvent>,
+    pub hit_target: Option<(usize, f32)>,
+    pub blocked_by_barrier: bool,
+}
+
 impl BallisticSolver {
     /// Creates a solver with custom world gravity.
     pub fn with_gravity(gravity: Vec3) -> Self {
@@ -241,31 +285,86 @@ impl BallisticSolver {
         obstacles: &[BallisticObstacle],
         targets: &mut [BallisticTarget],
     ) -> Vec<BallisticEvent> {
-        let mut events = Vec::new();
+        self.step_projectile_internal(tick, proj, dt, obstacles, targets, None)
+            .events
+    }
+
+    /// Predicts `(next_velocity, next_position)` for `proj` over `dt` seconds using the exact
+    /// same semi-implicit kinematics integrator as [`Self::step_projectile`] (sanitizing `dt`
+    /// and checking liveness/lifetime identically), without mutating `proj` or testing collisions.
+    #[inline]
+    pub fn predict_step(&self, proj: &Projectile, dt: f32) -> (Vec3, Vec3) {
+        let dt = safe_dt(dt, 10.0);
         if !proj.alive || dt <= 0.0 {
-            return events;
+            return (
+                sanitize_vec3(proj.velocity, Vec3::ZERO),
+                sanitize_vec3(proj.position, Vec3::ZERO),
+            );
+        }
+        let age = sanitize_f32(proj.age, 0.0).max(0.0);
+        let max_lifetime = sanitize_f32(proj.max_lifetime, 0.0).max(0.0);
+        if age + dt > max_lifetime {
+            return (
+                sanitize_vec3(proj.velocity, Vec3::ZERO),
+                sanitize_vec3(proj.position, Vec3::ZERO),
+            );
+        }
+        integrate_projectile_kinematics(
+            proj.position,
+            proj.velocity,
+            self.gravity,
+            proj.gravity_scale,
+            proj.drag_k,
+            dt,
+        )
+    }
+
+    /// Internal step supporting optional barrier preemption distance `barrier_limit_t`
+    /// and returning exact `(target_index, pre_hit_health)` without cloning `targets`.
+    pub(crate) fn step_projectile_internal(
+        &self,
+        tick: u64,
+        proj: &mut Projectile,
+        dt: f32,
+        obstacles: &[BallisticObstacle],
+        targets: &mut [BallisticTarget],
+        barrier_limit_t: Option<f32>,
+    ) -> StepProjectileInternal {
+        let mut out = StepProjectileInternal {
+            events: Vec::new(),
+            hit_target: None,
+            blocked_by_barrier: false,
+        };
+        let dt = safe_dt(dt, 10.0);
+        if !proj.alive || dt <= 0.0 {
+            return out;
         }
 
+        proj.age = sanitize_f32(proj.age, 0.0).max(0.0);
+        proj.max_lifetime = sanitize_f32(proj.max_lifetime, 0.0).max(0.0);
         proj.age += dt;
         if proj.age > proj.max_lifetime {
             proj.alive = false;
-            return events;
+            return out;
         }
 
-        // 1. Parabolic gravity + quadratic aerodynamic drag: a = g - k * |v| * v.
-        let speed = proj.velocity.length();
-        let drag_accel = -proj.drag_k * speed * proj.velocity;
-        let total_accel = self.gravity * proj.gravity_scale + drag_accel;
-        let next_vel = proj.velocity + total_accel * dt;
-        let start = proj.position;
-        let end = start + (proj.velocity + next_vel) * 0.5 * dt;
+        // 1. Parabolic gravity + unconditionally stable implicit quadratic air drag.
+        let start = sanitize_vec3(proj.position, Vec3::ZERO);
+        let (next_vel, end) = integrate_projectile_kinematics(
+            start,
+            proj.velocity,
+            self.gravity,
+            proj.gravity_scale,
+            proj.drag_k,
+            dt,
+        );
         let seg = end - start;
         let seg_len = seg.length();
 
         proj.velocity = next_vel;
         if seg_len <= 1e-6 {
             proj.position = end;
-            return events;
+            return out;
         }
         let seg_dir = seg / seg_len;
 
@@ -293,6 +392,21 @@ impl BallisticSolver {
             }
         }
 
+        // Preempt before mutating targets/obstacles if a closer barrier intercepts the segment.
+        let earliest_hit_t = match (closest_obs, closest_tgt) {
+            (Some((t_obs, _, _)), Some((t_tgt, _, _))) => t_obs.min(t_tgt),
+            (Some((t_obs, _, _)), None) => t_obs,
+            (None, Some((t_tgt, _, _))) => t_tgt,
+            (None, None) => f32::INFINITY,
+        };
+        if let Some(t_bar) = barrier_limit_t
+            && t_bar.is_finite()
+            && t_bar <= earliest_hit_t
+        {
+            out.blocked_by_barrier = true;
+            return out;
+        }
+
         // 4. Resolve whichever occurs first.
         match (closest_obs, closest_tgt) {
             (Some((t_obs, obs_idx, hit_pt)), Some((t_tgt, _, _))) if t_obs <= t_tgt => {
@@ -303,7 +417,7 @@ impl BallisticSolver {
                     hit_pt,
                     seg_dir,
                     seg_len - t_obs,
-                    &mut events,
+                    &mut out.events,
                 );
             }
             (Some((t_obs, obs_idx, hit_pt)), None) => {
@@ -314,13 +428,14 @@ impl BallisticSolver {
                     hit_pt,
                     seg_dir,
                     seg_len - t_obs,
-                    &mut events,
+                    &mut out.events,
                 );
             }
             (_, Some((_, tgt_idx, hit_pt))) => {
                 let tgt = &mut targets[tgt_idx];
+                let pre_health = tgt.health;
                 let damage = proj.current_base_damage() * tgt.hit_zone.damage_multiplier();
-                tgt.health = (tgt.health - damage).max(0.0);
+                tgt.health = (pre_health - damage).max(0.0);
                 let killed = tgt.health <= 0.0;
                 let kind = if killed {
                     HitFeedbackKind::Kill
@@ -338,7 +453,7 @@ impl BallisticSolver {
                     damage,
                     world_point: hit_pt,
                 };
-                events.push(BallisticEvent::TargetHit {
+                out.events.push(BallisticEvent::TargetHit {
                     target_id: tgt.entity_id,
                     hit_zone: tgt.hit_zone,
                     surface: tgt.surface,
@@ -347,6 +462,7 @@ impl BallisticSolver {
                     killed,
                     feedback,
                 });
+                out.hit_target = Some((tgt_idx, pre_health));
                 proj.position = hit_pt;
                 proj.alive = false;
             }
@@ -355,7 +471,7 @@ impl BallisticSolver {
             }
         }
 
-        events
+        out
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -467,6 +583,30 @@ pub struct HitboxHistoryRing {
     frames: VecDeque<HitboxHistoryFrame>,
 }
 
+#[inline]
+fn target_sort_key(t: &BallisticTarget) -> (u64, HitZone) {
+    (t.entity_id, t.hit_zone)
+}
+
+#[inline]
+fn sort_targets_if_needed(targets: &mut [BallisticTarget]) {
+    if !targets
+        .windows(2)
+        .all(|w| target_sort_key(&w[0]) <= target_sort_key(&w[1]))
+    {
+        targets.sort_unstable_by_key(target_sort_key);
+    }
+}
+
+enum FrameBracket<'a> {
+    Exact(&'a [BallisticTarget]),
+    Between {
+        a: &'a [BallisticTarget],
+        b: &'a [BallisticTarget],
+        alpha: f32,
+    },
+}
+
 impl HitboxHistoryRing {
     /// Creates a ring buffer retaining up to `max_frames` ticks (minimum 1).
     pub fn new(max_frames: usize) -> Self {
@@ -476,12 +616,118 @@ impl HitboxHistoryRing {
         }
     }
 
-    /// Records the hitbox state for `tick`.
-    pub fn record_tick(&mut self, tick: u64, targets: Vec<BallisticTarget>) {
-        if self.frames.len() >= self.max_frames {
-            self.frames.pop_front();
+    /// Records the hitbox state for `tick`, maintaining ascending tick order and
+    /// `(entity_id, hit_zone)` target sort order for O(log F + N) lag-comp queries.
+    pub fn record_tick(&mut self, tick: u64, mut targets: Vec<BallisticTarget>) {
+        sort_targets_if_needed(&mut targets);
+        if let Some(back) = self.frames.back_mut() {
+            if tick == back.tick {
+                back.targets = targets;
+                return;
+            }
+            if tick > back.tick {
+                if self.frames.len() >= self.max_frames {
+                    self.frames.pop_front();
+                }
+                self.frames.push_back(HitboxHistoryFrame { tick, targets });
+                return;
+            }
+        } else {
+            self.frames.push_back(HitboxHistoryFrame { tick, targets });
+            return;
         }
-        self.frames.push_back(HitboxHistoryFrame { tick, targets });
+        match self.frames.binary_search_by_key(&tick, |f| f.tick) {
+            Ok(idx) => {
+                self.frames[idx].targets = targets;
+            }
+            Err(idx) => {
+                if self.frames.len() >= self.max_frames {
+                    if idx == 0 {
+                        return;
+                    }
+                    self.frames.pop_front();
+                    self.frames
+                        .insert(idx - 1, HitboxHistoryFrame { tick, targets });
+                } else {
+                    self.frames
+                        .insert(idx, HitboxHistoryFrame { tick, targets });
+                }
+            }
+        }
+    }
+
+    /// Records the hitbox state for `tick` from a borrowed slice, reusing evicted ring-buffer
+    /// slot storage with zero per-tick heap allocations once warmed up.
+    pub fn record_tick_slice(&mut self, tick: u64, targets: &[BallisticTarget]) {
+        if let Some(back) = self.frames.back_mut() {
+            if tick == back.tick {
+                back.targets.clear();
+                back.targets.extend_from_slice(targets);
+                sort_targets_if_needed(&mut back.targets);
+                return;
+            }
+            if tick > back.tick {
+                let mut slot = if self.frames.len() >= self.max_frames {
+                    self.frames
+                        .pop_front()
+                        .unwrap_or_else(|| HitboxHistoryFrame {
+                            tick,
+                            targets: Vec::with_capacity(targets.len()),
+                        })
+                } else {
+                    HitboxHistoryFrame {
+                        tick,
+                        targets: Vec::with_capacity(targets.len()),
+                    }
+                };
+                slot.tick = tick;
+                slot.targets.clear();
+                slot.targets.extend_from_slice(targets);
+                sort_targets_if_needed(&mut slot.targets);
+                self.frames.push_back(slot);
+                return;
+            }
+        } else {
+            let mut buf = Vec::with_capacity(targets.len());
+            buf.extend_from_slice(targets);
+            sort_targets_if_needed(&mut buf);
+            self.frames
+                .push_back(HitboxHistoryFrame { tick, targets: buf });
+            return;
+        }
+        match self.frames.binary_search_by_key(&tick, |f| f.tick) {
+            Ok(idx) => {
+                let slot = &mut self.frames[idx];
+                slot.targets.clear();
+                slot.targets.extend_from_slice(targets);
+                sort_targets_if_needed(&mut slot.targets);
+            }
+            Err(idx) => {
+                if self.frames.len() >= self.max_frames {
+                    if idx == 0 {
+                        return;
+                    }
+                    let mut slot = self
+                        .frames
+                        .pop_front()
+                        .unwrap_or_else(|| HitboxHistoryFrame {
+                            tick,
+                            targets: Vec::with_capacity(targets.len()),
+                        });
+                    slot.tick = tick;
+                    slot.targets.clear();
+                    slot.targets.extend_from_slice(targets);
+                    sort_targets_if_needed(&mut slot.targets);
+                    self.frames.insert(idx - 1, slot);
+                } else {
+                    let mut buf = Vec::with_capacity(targets.len());
+                    buf.extend_from_slice(targets);
+                    sort_targets_if_needed(&mut buf);
+                    self.frames
+                        .insert(idx, HitboxHistoryFrame { tick, targets: buf });
+                }
+            }
+        }
     }
 
     /// Number of stored frames.
@@ -494,49 +740,100 @@ impl HitboxHistoryRing {
         self.frames.is_empty()
     }
 
-    /// Samples target hitboxes at `target_tick`, linearly interpolating positions
-    /// if `target_tick` falls between two recorded frames.
-    pub fn sample_at_tick(&self, target_tick: u64) -> Option<Vec<BallisticTarget>> {
-        if self.frames.is_empty() {
-            return None;
-        }
-        if let Some(exact) = self.frames.iter().find(|f| f.tick == target_tick) {
-            return Some(exact.targets.clone());
-        }
+    fn find_bracket(&self, target_tick: u64) -> Option<FrameBracket<'_>> {
         let first = self.frames.front()?;
         if target_tick <= first.tick {
-            return Some(first.targets.clone());
+            return Some(FrameBracket::Exact(&first.targets));
         }
         let last = self.frames.back()?;
         if target_tick >= last.tick {
-            return Some(last.targets.clone());
+            return Some(FrameBracket::Exact(&last.targets));
         }
 
-        // Find bracketing frames (a.tick < target_tick < b.tick).
-        for i in 0..self.frames.len().saturating_sub(1) {
-            let a = &self.frames[i];
-            let b = &self.frames[i + 1];
-            if a.tick < target_tick && target_tick < b.tick {
+        let (s1, s2) = self.frames.as_slices();
+        if s2.is_empty() {
+            match s1.binary_search_by_key(&target_tick, |f| f.tick) {
+                Ok(i) => Some(FrameBracket::Exact(&s1[i].targets)),
+                Err(i) => {
+                    let a = &s1[i - 1];
+                    let b = &s1[i];
+                    let alpha = (target_tick - a.tick) as f32 / (b.tick - a.tick) as f32;
+                    Some(FrameBracket::Between {
+                        a: &a.targets,
+                        b: &b.targets,
+                        alpha,
+                    })
+                }
+            }
+        } else {
+            let s1_last = &s1[s1.len() - 1];
+            if target_tick <= s1_last.tick {
+                match s1.binary_search_by_key(&target_tick, |f| f.tick) {
+                    Ok(i) => Some(FrameBracket::Exact(&s1[i].targets)),
+                    Err(i) => {
+                        let a = &s1[i - 1];
+                        let b = &s1[i];
+                        let alpha = (target_tick - a.tick) as f32 / (b.tick - a.tick) as f32;
+                        Some(FrameBracket::Between {
+                            a: &a.targets,
+                            b: &b.targets,
+                            alpha,
+                        })
+                    }
+                }
+            } else if target_tick < s2[0].tick {
+                let a = s1_last;
+                let b = &s2[0];
                 let alpha = (target_tick - a.tick) as f32 / (b.tick - a.tick) as f32;
-                let mut out = Vec::with_capacity(a.targets.len());
-                for ta in &a.targets {
-                    let mut interp = ta.clone();
-                    if let Some(tb) = b
-                        .targets
-                        .iter()
-                        .find(|t| t.entity_id == ta.entity_id && t.hit_zone == ta.hit_zone)
-                    {
-                        interp.center = ta.center.lerp(tb.center, alpha);
+                Some(FrameBracket::Between {
+                    a: &a.targets,
+                    b: &b.targets,
+                    alpha,
+                })
+            } else {
+                match s2.binary_search_by_key(&target_tick, |f| f.tick) {
+                    Ok(i) => Some(FrameBracket::Exact(&s2[i].targets)),
+                    Err(i) => {
+                        let a = &s2[i - 1];
+                        let b = &s2[i];
+                        let alpha = (target_tick - a.tick) as f32 / (b.tick - a.tick) as f32;
+                        Some(FrameBracket::Between {
+                            a: &a.targets,
+                            b: &b.targets,
+                            alpha,
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    /// Samples target hitboxes at `target_tick`, linearly interpolating positions
+    /// in O(log F + N) using binary search + two-pointer merge on sorted `(entity_id, hit_zone)`.
+    pub fn sample_at_tick(&self, target_tick: u64) -> Option<Vec<BallisticTarget>> {
+        match self.find_bracket(target_tick)? {
+            FrameBracket::Exact(targets) => Some(targets.to_vec()),
+            FrameBracket::Between { a, b, alpha } => {
+                let mut out = Vec::with_capacity(a.len());
+                let mut j = 0usize;
+                let b_len = b.len();
+                for ta in a {
+                    let ka = target_sort_key(ta);
+                    while j < b_len && target_sort_key(&b[j]) < ka {
+                        j += 1;
+                    }
+                    let mut interp = *ta;
+                    if j < b_len && target_sort_key(&b[j]) == ka {
+                        interp.center = ta.center.lerp(b[j].center, alpha);
                     }
                     out.push(interp);
                 }
-                return Some(out);
+                Some(out)
             }
         }
-        None
     }
 
-    /// Performs a lag-compensated raycast against hitboxes rewound to `rewind_tick`.
+    /// Performs a zero-allocation lag-compensated raycast against hitboxes rewound to `rewind_tick`.
     pub fn rewind_raycast(
         &self,
         rewind_tick: u64,
@@ -545,21 +842,60 @@ impl HitboxHistoryRing {
         max_dist: f32,
         base_damage: f32,
     ) -> Option<RewindHit> {
+        if !ray_origin.is_finite()
+            || !ray_dir.is_finite()
+            || !max_dist.is_finite()
+            || max_dist < 0.0
+        {
+            return None;
+        }
         let dir = ray_dir.normalize_or_zero();
         if dir.length_squared() < 1e-6 {
             return None;
         }
-        let targets = self.sample_at_tick(rewind_tick)?;
+        let bracket = self.find_bracket(rewind_tick)?;
         let mut best: Option<(f32, &BallisticTarget, Vec3)> = None;
-        for tgt in &targets {
-            if tgt.health <= 0.0 {
-                continue;
+        let mut best_dist = max_dist;
+
+        match bracket {
+            FrameBracket::Exact(targets) => {
+                for tgt in targets {
+                    if tgt.health <= 0.0 {
+                        continue;
+                    }
+                    if let Some((t, pt)) =
+                        intersect_segment_sphere(ray_origin, dir, best_dist, tgt.center, tgt.radius)
+                        && best.is_none_or(|(bt, _, _)| t < bt)
+                    {
+                        best_dist = t;
+                        best = Some((t, tgt, pt));
+                    }
+                }
             }
-            if let Some((t, pt)) =
-                intersect_segment_sphere(ray_origin, dir, max_dist, tgt.center, tgt.radius)
-                && best.is_none_or(|(best_t, _, _)| t < best_t)
-            {
-                best = Some((t, tgt, pt));
+            FrameBracket::Between { a, b, alpha } => {
+                let mut j = 0usize;
+                let b_len = b.len();
+                for ta in a {
+                    let ka = target_sort_key(ta);
+                    while j < b_len && target_sort_key(&b[j]) < ka {
+                        j += 1;
+                    }
+                    if ta.health <= 0.0 {
+                        continue;
+                    }
+                    let center = if j < b_len && target_sort_key(&b[j]) == ka {
+                        ta.center.lerp(b[j].center, alpha)
+                    } else {
+                        ta.center
+                    };
+                    if let Some((t, pt)) =
+                        intersect_segment_sphere(ray_origin, dir, best_dist, center, ta.radius)
+                        && best.is_none_or(|(bt, _, _)| t < bt)
+                    {
+                        best_dist = t;
+                        best = Some((t, ta, pt));
+                    }
+                }
             }
         }
 
@@ -645,5 +981,141 @@ fn intersect_segment_sphere(
         Some((t, origin + dir * t))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ballistic_dt_edge_cases_and_implicit_quadratic_drag_never_poison_or_reverse() {
+        let solver = BallisticSolver::default();
+        let mut proj = Projectile::new(1, 0, Vec3::ZERO, Vec3::Z, 800.0, 35.0, 500.0);
+
+        // Non-finite and negative dt must be clean no-ops: zero NaN poisoning, never immortal.
+        for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 0.0] {
+            let evs = solver.step_projectile(1, &mut proj, bad_dt, &[], &mut []);
+            assert!(evs.is_empty());
+            assert!(proj.alive, "bad_dt={bad_dt} must not kill projectile");
+            assert_eq!(proj.age, 0.0, "bad_dt={bad_dt} poisoned age");
+            assert!(proj.position.is_finite() && proj.velocity.is_finite());
+        }
+
+        // After bad_dt calls, normal aging still expires the projectile cleanly (not immortal).
+        let mut expire_proj = proj.clone();
+        expire_proj.max_lifetime = 2.0;
+        let _ = solver.step_projectile(2, &mut expire_proj, 10.0, &[], &mut []);
+        assert!(!expire_proj.alive, "projectile must expire cleanly at dt=10.0 > max_lifetime");
+
+        // Implicit quadratic drag at extreme dt=10.0 with stiff drag_k (k*|v|*dt = 400 >> 1)
+        // must remain strictly forward-pointing, finite, and monotonically damped (no reversal!).
+        let zero_g_solver = BallisticSolver::with_gravity(Vec3::ZERO);
+        let mut stiff = Projectile::new(2, 0, Vec3::ZERO, Vec3::Z, 800.0, 35.0, 500.0);
+        stiff.drag_k = 0.05;
+        stiff.max_lifetime = 20.0;
+        let _ = zero_g_solver.step_projectile(3, &mut stiff, 10.0, &[], &mut []);
+        assert!(stiff.alive);
+        assert!(stiff.position.is_finite() && stiff.velocity.is_finite());
+        assert!(
+            stiff.velocity.z > 0.0 && stiff.velocity.z < 800.0,
+            "implicit drag must preserve direction and damp speed: vel={:?}",
+            stiff.velocity
+        );
+        // Expected: 800 / (1 + 0.05 * 800 * 10) = 800 / 401 ≈ 1.9950125
+        assert!((stiff.velocity.z - 800.0 / 401.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn predict_step_matches_step_projectile_free_flight_and_guards() {
+        let solver = BallisticSolver::default();
+        let mut proj = Projectile::new(7, 0, Vec3::new(1.0, 10.0, -2.0), Vec3::new(0.2, -0.4, 0.9), 620.0, 35.0, 500.0);
+        proj.drag_k = 0.015;
+        proj.gravity_scale = 1.25;
+        proj.max_lifetime = 2.0;
+
+        let dt = 1.0 / 120.0;
+        let (pred_vel, pred_pos) = solver.predict_step(&proj, dt);
+        let _ = solver.step_projectile(1, &mut proj, dt, &[], &mut []);
+        assert_eq!(proj.velocity, pred_vel);
+        assert_eq!(proj.position, pred_pos);
+
+        // Expiring step returns sanitized current state without advancing.
+        proj.age = 1.999;
+        let (exp_vel, exp_pos) = solver.predict_step(&proj, dt);
+        assert_eq!(exp_vel, proj.velocity);
+        assert_eq!(exp_pos, proj.position);
+
+        // Invalid dt values do not poison predicted kinematics.
+        for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 0.0] {
+            let (v, p) = solver.predict_step(&proj, bad_dt);
+            assert!(v.is_finite() && p.is_finite());
+            assert_eq!(v, proj.velocity);
+            assert_eq!(p, proj.position);
+        }
+    }
+
+    #[test]
+    fn lag_comp_ring_binary_search_two_pointer_lerp_and_slot_reuse() {
+        let mut ring = HitboxHistoryRing::new(8);
+        let zones = [
+            HitZone::Vulnerable,
+            HitZone::Limb,
+            HitZone::Torso,
+            HitZone::Head,
+        ];
+        // Record 20 frames (wraps 8-frame ring multiple times) using record_tick_slice.
+        for f in 0..20u64 {
+            let tick = f * 2;
+            let mut frame_targets = Vec::new();
+            for e in (1..=10u64).rev() {
+                for (zi, &hz) in zones.iter().enumerate() {
+                    frame_targets.push(BallisticTarget {
+                        entity_id: e,
+                        center: Vec3::new(
+                            (e as f32) * 3.0 + (tick as f32) * 0.25,
+                            1.0 + (zi as f32) * 0.4,
+                            15.0,
+                        ),
+                        radius: 0.2,
+                        hit_zone: hz,
+                        surface: SurfaceMaterial::Flesh,
+                        health: 100.0,
+                    });
+                }
+            }
+            ring.record_tick_slice(tick, &frame_targets);
+        }
+        assert_eq!(ring.len(), 8);
+        // Retained ticks are [24, 26, 28, 30, 32, 34, 36, 38] across wrapped VecDeque slices.
+        for query_tick in [20u64, 24, 25, 29, 31, 37, 38, 50] {
+            let sampled = ring
+                .sample_at_tick(query_tick)
+                .expect("non-empty ring must sample");
+            assert_eq!(sampled.len(), 40);
+            // Verify sorted by (entity_id, hit_zone).
+            assert!(
+                sampled
+                    .windows(2)
+                    .all(|w| (w[0].entity_id, w[0].hit_zone) <= (w[1].entity_id, w[1].hit_zone))
+            );
+            // Aim directly at entity 5's Head from sampled frame and verify zero-alloc rewind matches.
+            let head5 = sampled
+                .iter()
+                .find(|t| t.entity_id == 5 && t.hit_zone == HitZone::Head)
+                .expect("entity 5 head present");
+            let hit = ring
+                .rewind_raycast(
+                    query_tick,
+                    Vec3::new(head5.center.x, head5.center.y, 0.0),
+                    Vec3::Z,
+                    50.0,
+                    40.0,
+                )
+                .expect("rewind_raycast must match sampled head");
+            assert_eq!(hit.target_id, 5);
+            assert_eq!(hit.hit_zone, HitZone::Head);
+            assert!((hit.damage - 100.0).abs() < 1e-4);
+        }
     }
 }

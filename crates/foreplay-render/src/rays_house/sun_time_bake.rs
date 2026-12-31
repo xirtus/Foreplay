@@ -536,6 +536,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+fn static_sun_prepass_packed_wgsl() -> String {
+    const STRUCT_END: &str = "struct RaysHouseSurface {\n    pos_depth: vec4<f32>,\n    normal_roughness: vec4<f32>,\n    albedo_metallic: vec4<f32>,\n    motion_flags_id: vec4<f32>,\n};\n";
+    let mut out = WGSL_STATIC_SUN_PREPASS.to_string();
+    assert!(out.contains(STRUCT_END), "static sun surface struct changed");
+    out = out.replacen(
+        STRUCT_END,
+        &format!(
+            "{STRUCT_END}\n{}\n{}\n",
+            super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE,
+            super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
+        ),
+        1,
+    );
+    out = out.replace(
+        "var<storage, read> trace_surf: array<RaysHouseSurface>;",
+        "var<storage, read> trace_surf: array<PackedRaysHouseSurface>;",
+    );
+    out = out.replace(
+        "let surf = trace_surf[tidx];",
+        "let surf = rh_unpack_surface(trace_surf[tidx]);",
+    );
+    out
+}
+
 // ---------------------------------------------------------------------------------------------
 // GPU side of the tier, owned by `RayPipeline`.
 
@@ -609,9 +633,10 @@ impl StaticSunTier {
                 "rh_sun_bgl",
                 &[CB::Uniform, CB::StorageRo, CB::StorageRo, CB::StorageRw],
             );
+            let sun_wgsl = static_sun_prepass_packed_wgsl();
             let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("rh_static_sun_prepass"),
-                source: wgpu::ShaderSource::Wgsl(WGSL_STATIC_SUN_PREPASS.into()),
+                source: wgpu::ShaderSource::Wgsl(sun_wgsl.into()),
             });
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("rh_static_sun_prepass"),
@@ -649,17 +674,41 @@ impl StaticSunTier {
         );
     }
 
-    /// Encode the pre-pass (right before M1).
-    pub(crate) fn encode(&self, enc: &mut wgpu::CommandEncoder, pool: &crate::gpu_scratch::GpuBufferPool, tw: u32, th: u32) {
-        let (Some(_), Some((_, pipe))) = (&self.grid, &self.gpu) else { return };
+    /// Encode the pre-pass into an open compute pass (right before M1/M2).
+    pub(crate) fn encode_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        pool: &crate::gpu_scratch::GpuBufferPool,
+        tw: u32,
+        th: u32,
+    ) -> bool {
+        let (Some(_), Some((_, pipe))) = (&self.grid, &self.gpu) else {
+            return false;
+        };
         let (wx, wy) = super::backend::compute_image_dispatch_dims(tw, th);
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, pool.bind_group("bg_rh_sun"), &[]);
+        pass.dispatch_workgroups(wx, wy, 1);
+        true
+    }
+
+    /// Encode the pre-pass (right before M1).
+    #[allow(dead_code)]
+    pub(crate) fn encode(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        pool: &crate::gpu_scratch::GpuBufferPool,
+        tw: u32,
+        th: u32,
+    ) {
+        if self.grid.is_none() || self.gpu.is_none() {
+            return;
+        }
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("rh_static_sun_prepass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(pipe);
-        pass.set_bind_group(0, pool.bind_group("bg_rh_sun"), &[]);
-        pass.dispatch_workgroups(wx, wy, 1);
+        let _ = self.encode_into_pass(&mut pass, pool, tw, th);
     }
 }
 
@@ -1097,5 +1146,20 @@ mod tests {
                 assert!(vs_no_box > 0.7 * box_effect, "{backend:?} restir={restir}: box shadow missing on baked floor ({vs_no_box})");
             }
         }
+    }
+
+    #[test]
+    fn static_sun_prepass_packed_wgsl_validates_in_naga() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let src = static_sun_prepass_packed_wgsl();
+        let module = wgpu::naga::front::wgsl::parse_str(&src)
+            .unwrap_or_else(|err| panic!("Naga parse failed:\n{}", err.emit_to_string(&src)));
+        Validator::new(
+            ValidationFlags::all(),
+            Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+        )
+        .validate(&module)
+        .expect("static_sun_prepass_packed_wgsl must validate in Naga");
     }
 }

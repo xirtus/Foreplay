@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! `foreplay-abilities`: Lean, deterministic, rollback-ready Rust Gameplay Ability System (GAS).
 //!
 //! Designed as a faster, cache-friendly, Bevy `0.20` ECS adaptation of Unreal Engine's
@@ -36,8 +37,227 @@ pub enum AbilityError {
     OnCooldown(String, u32),
     #[error("ability `{0}` cannot afford attribute cost `{1}`")]
     InsufficientResource(String, String),
+    #[error("ability `{0}` has invalid cost for attribute `{1}`")]
+    InvalidCost(String, String),
     #[error("ability `{0}` cannot interrupt currently active ability `{1}`")]
     CannotInterrupt(String, String),
+}
+
+const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
+const ATTR_HASH_K: u64 = 0x517c_c1b7_2722_0a95;
+
+#[inline]
+fn mix_u64(h: u64, v: u64) -> u64 {
+    (h.rotate_left(5) ^ v).wrapping_mul(ATTR_HASH_K)
+}
+
+#[inline]
+fn mix_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+    let len = bytes.len();
+    h = mix_u64(h, len as u64);
+    let mut i = 0;
+    while i + 8 <= len {
+        let word = u64::from_le_bytes([
+            bytes[i],
+            bytes[i + 1],
+            bytes[i + 2],
+            bytes[i + 3],
+            bytes[i + 4],
+            bytes[i + 5],
+            bytes[i + 6],
+            bytes[i + 7],
+        ]);
+        h = mix_u64(h, word);
+        i += 8;
+    }
+    if i < len {
+        let mut tail = 0u64;
+        let mut shift = 0u32;
+        while i < len {
+            tail |= u64::from(bytes[i]) << shift;
+            shift += 8;
+            i += 1;
+        }
+        h = mix_u64(h, tail);
+    }
+    h
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ModifierAccum {
+    add_sum: f64,
+    mul_prod: f64,
+    override_val: Option<f64>,
+    touched: bool,
+}
+
+impl Default for ModifierAccum {
+    fn default() -> Self {
+        Self {
+            add_sum: 0.0,
+            mul_prod: 1.0,
+            override_val: None,
+            touched: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BoundKind {
+    Unbound,
+    BoundTo(usize),
+    BoundMissing,
+}
+
+#[derive(Debug)]
+struct AttributeCache {
+    dirty: bool,
+    cached_hash: u64,
+    old_currents: Vec<f64>,
+    new_currents: Vec<f64>,
+    accum: Vec<ModifierAccum>,
+    bound_kinds: Vec<BoundKind>,
+    bound_state: Vec<u8>,
+}
+
+impl Default for AttributeCache {
+    fn default() -> Self {
+        Self {
+            dirty: true,
+            cached_hash: 0,
+            old_currents: Vec::new(),
+            new_currents: Vec::new(),
+            accum: Vec::new(),
+            bound_kinds: Vec::new(),
+            bound_state: Vec::new(),
+        }
+    }
+}
+
+impl Clone for AttributeCache {
+    fn clone(&self) -> Self {
+        Self {
+            dirty: self.dirty,
+            cached_hash: self.cached_hash,
+            old_currents: Vec::new(),
+            new_currents: Vec::new(),
+            accum: Vec::new(),
+            bound_kinds: Vec::new(),
+            bound_state: Vec::new(),
+        }
+    }
+}
+
+impl PartialEq for AttributeCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+#[inline]
+fn canonical_zero(v: f64) -> f64 {
+    if v == 0.0 { 0.0 } else { v }
+}
+
+/// Sanitizes `[min, max]` attribute bounds into a guaranteed finite ordered pair `lo <= hi`.
+///
+/// Prevents panics in `f64::clamp` when `min > max` or when either bound is `NaN`/`±Inf`.
+#[inline]
+pub fn sanitize_bounds(min: f64, max: f64) -> (f64, f64) {
+    let min_norm = if min.is_finite() {
+        Some(min)
+    } else if min.is_infinite() && min.is_sign_negative() {
+        Some(-f64::MAX)
+    } else {
+        None
+    };
+    let max_norm = if max.is_finite() {
+        Some(max)
+    } else if max.is_infinite() && max.is_sign_positive() {
+        Some(f64::MAX)
+    } else {
+        None
+    };
+    let (lo, hi) = match (min_norm, max_norm) {
+        (Some(a), Some(b)) => {
+            if a <= b {
+                (a, b)
+            } else {
+                (b, a)
+            }
+        }
+        (Some(a), None) => (a, a.max(0.0)),
+        (None, Some(b)) => (b.min(0.0), b),
+        (None, None) => (0.0, 0.0),
+    };
+    (canonical_zero(lo), canonical_zero(hi))
+}
+
+/// Clamps `val` into sanitized finite bounds `[min, max]`, mapping non-finite inputs cleanly:
+/// `+Inf -> hi`, `-Inf -> lo`, `NaN -> 0.0.clamp(lo, hi)`.
+#[inline]
+pub fn clamp_finite(val: f64, min: f64, max: f64) -> f64 {
+    let (lo, hi) = sanitize_bounds(min, max);
+    let clamped = if val.is_finite() {
+        val.clamp(lo, hi)
+    } else if val.is_infinite() && val.is_sign_positive() {
+        hi
+    } else if val.is_infinite() && val.is_sign_negative() {
+        lo
+    } else {
+        0.0_f64.clamp(lo, hi)
+    };
+    canonical_zero(clamped)
+}
+
+#[inline]
+fn fnv1a_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+    }
+    hash
+}
+
+#[inline]
+fn fnv1a_str(hash: u64, s: &str) -> u64 {
+    let hash = fnv1a_bytes(hash, &(s.len() as u64).to_le_bytes());
+    fnv1a_bytes(hash, s.as_bytes())
+}
+
+#[inline]
+fn fnv1a_f64(hash: u64, value: f64) -> u64 {
+    let bits = if value == 0.0 {
+        0.0_f64.to_bits()
+    } else if value.is_nan() {
+        0x7ff8_0000_0000_0000
+    } else {
+        value.to_bits()
+    };
+    fnv1a_bytes(hash, &bits.to_le_bytes())
+}
+
+#[inline]
+fn fnv1a_opt_str(hash: u64, opt: Option<&str>) -> u64 {
+    match opt {
+        Some(s) => {
+            let h = fnv1a_bytes(hash, &[1]);
+            fnv1a_str(h, s)
+        }
+        None => fnv1a_bytes(hash, &[0]),
+    }
+}
+
+#[inline]
+fn fnv1a_opt_u32(hash: u64, opt: Option<u32>) -> u64 {
+    match opt {
+        Some(v) => {
+            let h = fnv1a_bytes(hash, &[1]);
+            fnv1a_bytes(h, &v.to_le_bytes())
+        }
+        None => fnv1a_bytes(hash, &[0]),
+    }
 }
 
 /// Hierarchical dot-separated gameplay tag (e.g., `"State.Combat.Dodging"`, `"Ability.Melee.Light"`).
@@ -161,12 +381,13 @@ pub struct AttributeValue {
 
 impl AttributeValue {
     pub fn new(base: f64, min: f64, max: f64) -> Self {
-        let clamped = base.clamp(min, max);
+        let (lo, hi) = sanitize_bounds(min, max);
+        let clamped = clamp_finite(base, lo, hi);
         Self {
             base: clamped,
             current: clamped,
-            min,
-            max,
+            min: lo,
+            max: hi,
             max_attribute: None,
             proportional_max_scaling: false,
         }
@@ -204,14 +425,21 @@ impl AttributeSet {
         proportional: bool,
     ) {
         let max_name = max_attr_name.into();
-        let bound_max = self.attributes.get(&max_name).map(|a| a.current);
+        let bound_max = self
+            .attributes
+            .get(&max_name)
+            .map(|a| a.current)
+            .filter(|v| v.is_finite());
         if let Some(attr) = self.attributes.get_mut(attr_name) {
+            let (lo, hi) = sanitize_bounds(attr.min, attr.max);
+            attr.min = lo;
+            attr.max = hi;
             attr.max_attribute = Some(max_name);
             attr.proportional_max_scaling = proportional;
             if let Some(eff_max) = bound_max {
-                let hi = eff_max.max(attr.min);
-                attr.base = attr.base.clamp(attr.min, hi);
-                attr.current = attr.current.clamp(attr.min, hi);
+                let bound_hi = eff_max.max(lo);
+                attr.base = clamp_finite(attr.base, lo, bound_hi);
+                attr.current = clamp_finite(attr.current, lo, bound_hi);
             }
         }
     }
@@ -219,12 +447,14 @@ impl AttributeSet {
     /// Returns the effective upper bound for `name` (dynamic `max_attribute` current value if bound, else static `max`).
     pub fn effective_max(&self, name: &str) -> Option<f64> {
         let attr = self.attributes.get(name)?;
+        let (lo, hi) = sanitize_bounds(attr.min, attr.max);
         if let Some(max_name) = &attr.max_attribute
             && let Some(max_attr) = self.attributes.get(max_name)
+            && max_attr.current.is_finite()
         {
-            return Some(max_attr.current.max(attr.min));
+            return Some(canonical_zero(max_attr.current.max(lo)));
         }
-        Some(attr.max)
+        Some(hi)
     }
 
     pub fn current(&self, name: &str) -> Option<f64> {
@@ -336,10 +566,68 @@ pub trait ExecutionCalculation: Send + Sync {
     -> Vec<AttributeModifier>;
 }
 
+fn extract_damage_inputs(spec: &EffectSpec) -> Option<(f64, f64)> {
+    let attack_power = spec
+        .captured_source_attributes
+        .get("AttackPower")
+        .copied()
+        .filter(|v| v.is_finite())
+        .unwrap_or(1.0);
+    let base_damage = spec
+        .set_by_caller
+        .get("Damage")
+        .copied()
+        .or_else(|| spec.captured_source_attributes.get("Damage").copied())
+        .or_else(|| {
+            spec.effect
+                .modifiers
+                .iter()
+                .find(|m| m.attribute == "Damage")
+                .map(|m| m.magnitude)
+        })
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0);
+    if base_damage > 0.0 && attack_power > 0.0 {
+        Some((base_damage, attack_power))
+    } else {
+        None
+    }
+}
+
+/// Resolves target `DefensePower`:
+/// - `None` if `DefensePower == +Inf` (total mitigation -> 0 damage, preventing `Inf/Inf = NaN`).
+/// - `Some(def)` with finite `def > 0.0` otherwise (`<= 0.0`, `NaN`, or `-Inf` fall back to `1.0`).
+fn resolve_defense_power(target: &AbilitySystemComponent) -> Option<f64> {
+    let raw_defense = target.attributes.current("DefensePower").unwrap_or(1.0);
+    if raw_defense.is_infinite() && raw_defense.is_sign_positive() {
+        return None;
+    }
+    if raw_defense.is_finite() && raw_defense > 0.0 {
+        Some(raw_defense)
+    } else {
+        Some(1.0)
+    }
+}
+
+fn compute_rpg_scaled_damage(base_damage: f64, attack_power: f64, defense_power: f64) -> f64 {
+    let prod = base_damage * attack_power;
+    let raw = if prod.is_finite() {
+        prod / defense_power
+    } else {
+        base_damage * (attack_power / defense_power)
+    };
+    if raw.is_finite() && raw > 0.0 {
+        raw
+    } else {
+        0.0
+    }
+}
+
 /// Canonical ActionRPG damage calculation (`Mirrors URPGDamageExecution::Execute_Implementation`).
 ///
-/// Formula: `DamageDone = (Damage * AttackPower) / DefensePower` (with `DefensePower == 0.0 -> 1.0`),
-/// using snapshotted cast-time `AttackPower` & `Damage` and live target `DefensePower`.
+/// Formula: `DamageDone = (Damage * AttackPower) / DefensePower` (with non-positive/non-finite
+/// `DefensePower -> 1.0`, `+Inf` defense -> `0.0` damage), using snapshotted cast-time
+/// `AttackPower` & `Damage` and live target `DefensePower`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RpgDamageExecution;
 
@@ -349,28 +637,159 @@ impl ExecutionCalculation for RpgDamageExecution {
         spec: &EffectSpec,
         target: &AbilitySystemComponent,
     ) -> Vec<AttributeModifier> {
-        let attack_power = spec
-            .captured_source_attributes
-            .get("AttackPower")
-            .copied()
-            .unwrap_or(1.0);
-        let base_damage = spec
-            .set_by_caller
-            .get("Damage")
-            .copied()
-            .or_else(|| spec.captured_source_attributes.get("Damage").copied())
-            .or_else(|| {
-                spec.effect
-                    .modifiers
-                    .iter()
-                    .find(|m| m.attribute == "Damage")
-                    .map(|m| m.magnitude)
-            })
-            .unwrap_or(0.0);
-        let raw_defense = target.attributes.current("DefensePower").unwrap_or(1.0);
-        let defense_power = if raw_defense == 0.0 { 1.0 } else { raw_defense };
+        let Some((base_damage, attack_power)) = extract_damage_inputs(spec) else {
+            return Vec::new();
+        };
+        let Some(defense_power) = resolve_defense_power(target) else {
+            return Vec::new();
+        };
 
-        let damage_done = (base_damage * attack_power) / defense_power;
+        let damage_done = compute_rpg_scaled_damage(base_damage, attack_power, defense_power);
+        if damage_done > 0.0 {
+            vec![AttributeModifier {
+                attribute: "Damage".to_string(),
+                op: ModifierOp::Add,
+                magnitude: damage_done,
+            }]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// Canonical RPG damage channel used by [`TypedDamageExecution`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum DamageType {
+    Physical,
+    Fire,
+    Ice,
+    Lightning,
+    Poison,
+    Arcane,
+    /// True damage bypasses `DefensePower` and all per-type resistance attributes.
+    True,
+}
+
+impl DamageType {
+    /// Target attribute name storing fractional resistance (`0.25` = 25% reduction,
+    /// `-0.50` = 50% vulnerability). Returns `None` for [`DamageType::True`].
+    pub const fn resistance_attribute(self) -> Option<&'static str> {
+        match self {
+            Self::Physical => Some("PhysicalResistance"),
+            Self::Fire => Some("FireResistance"),
+            Self::Ice => Some("IceResistance"),
+            Self::Lightning => Some("LightningResistance"),
+            Self::Poison => Some("PoisonResistance"),
+            Self::Arcane => Some("ArcaneResistance"),
+            Self::True => None,
+        }
+    }
+
+    /// Canonical hierarchical gameplay tag representing this damage channel.
+    pub const fn gameplay_tag_str(self) -> &'static str {
+        match self {
+            Self::Physical => "Damage.Type.Physical",
+            Self::Fire => "Damage.Type.Fire",
+            Self::Ice => "Damage.Type.Ice",
+            Self::Lightning => "Damage.Type.Lightning",
+            Self::Poison => "Damage.Type.Poison",
+            Self::Arcane => "Damage.Type.Arcane",
+            Self::True => "Damage.Type.True",
+        }
+    }
+}
+
+/// Typed elemental/physical/true damage execution calculation with bounded finite resistance clamping.
+///
+/// - [`DamageType::True`] computes `base_damage * attack_power`, bypassing `DefensePower` and resistance.
+/// - All other types compute `((base_damage * attack_power) / defense_power) * (1.0 - clamped_res)`
+///   where `clamped_res` is clamped into `[min_resistance, max_resistance]` (default `[-1.0, 0.95]`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TypedDamageExecution {
+    pub damage_type: DamageType,
+    pub min_resistance: f64,
+    pub max_resistance: f64,
+}
+
+impl Default for TypedDamageExecution {
+    fn default() -> Self {
+        Self::new(DamageType::Physical)
+    }
+}
+
+impl TypedDamageExecution {
+    pub const DEFAULT_MIN_RESISTANCE: f64 = -1.0;
+    pub const DEFAULT_MAX_RESISTANCE: f64 = 0.95;
+
+    pub const fn new(damage_type: DamageType) -> Self {
+        Self {
+            damage_type,
+            min_resistance: Self::DEFAULT_MIN_RESISTANCE,
+            max_resistance: Self::DEFAULT_MAX_RESISTANCE,
+        }
+    }
+
+    pub fn with_resistance_bounds(mut self, min_resistance: f64, max_resistance: f64) -> Self {
+        let (lo, hi) = sanitize_bounds(min_resistance, max_resistance);
+        self.min_resistance = lo.clamp(-10.0, 1.0);
+        self.max_resistance = hi.clamp(self.min_resistance, 1.0);
+        self
+    }
+
+    /// Returns the finite damage multiplier `(1.0 - clamped_resistance)` for `target`.
+    pub fn resistance_multiplier(&self, target: &AbilitySystemComponent) -> f64 {
+        let Some(res_attr) = self.damage_type.resistance_attribute() else {
+            return 1.0;
+        };
+        let (lo, hi) = sanitize_bounds(self.min_resistance, self.max_resistance);
+        let lo = lo.clamp(-10.0, 1.0);
+        let hi = hi.clamp(lo, 1.0);
+        let raw_res = target
+            .attributes
+            .current(res_attr)
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0);
+        let clamped_res = clamp_finite(raw_res, lo, hi);
+        let mult = 1.0 - clamped_res;
+        if mult.is_finite() && mult >= 0.0 {
+            mult
+        } else {
+            0.0
+        }
+    }
+}
+
+impl ExecutionCalculation for TypedDamageExecution {
+    fn execute(
+        &self,
+        spec: &EffectSpec,
+        target: &AbilitySystemComponent,
+    ) -> Vec<AttributeModifier> {
+        let Some((base_damage, attack_power)) = extract_damage_inputs(spec) else {
+            return Vec::new();
+        };
+
+        let damage_done = if self.damage_type == DamageType::True {
+            let raw = base_damage * attack_power;
+            if raw.is_finite() && raw > 0.0 {
+                raw
+            } else {
+                0.0
+            }
+        } else {
+            let Some(defense_power) = resolve_defense_power(target) else {
+                return Vec::new();
+            };
+            let mitigated = compute_rpg_scaled_damage(base_damage, attack_power, defense_power);
+            let res_mult = self.resistance_multiplier(target);
+            let raw = mitigated * res_mult;
+            if raw.is_finite() && raw > 0.0 {
+                raw
+            } else {
+                0.0
+            }
+        };
+
         if damage_done > 0.0 {
             vec![AttributeModifier {
                 attribute: "Damage".to_string(),
@@ -601,6 +1020,9 @@ pub struct AbilitySystemComponent {
     /// Deterministic per-tick combat/attribute/lifecycle event queue.
     #[serde(default)]
     pub events: Vec<AbilityEvent>,
+    /// Internal dirty flag, input hash, and reusable scratch buffers for zero-alloc recalculation.
+    #[serde(skip)]
+    attr_cache: AttributeCache,
 }
 
 impl AbilitySystemComponent {
@@ -700,124 +1122,376 @@ impl AbilitySystemComponent {
         tags
     }
 
+    #[inline]
+    fn mark_attributes_dirty(&mut self) {
+        self.attr_cache.dirty = true;
+    }
+
+    #[inline]
+    fn compute_attr_inputs_hash(&self) -> u64 {
+        let mut h = mix_u64(FNV1A_OFFSET_BASIS, self.attributes.attributes.len() as u64);
+        for (name, attr) in &self.attributes.attributes {
+            h = mix_bytes(h, name.as_bytes());
+            h = mix_u64(h, attr.base.to_bits());
+            h = mix_u64(h, attr.current.to_bits());
+            h = mix_u64(h, attr.min.to_bits());
+            h = mix_u64(h, attr.max.to_bits());
+            let flags = u64::from(attr.proportional_max_scaling)
+                | (u64::from(attr.max_attribute.is_some()) << 1);
+            h = mix_u64(h, flags);
+            if let Some(max_name) = &attr.max_attribute {
+                h = mix_bytes(h, max_name.as_bytes());
+            }
+        }
+        let mut non_periodic_count = 0u64;
+        for active in &self.active_effects {
+            if active.effect.period_ticks.is_some_and(|p| p > 0) {
+                continue;
+            }
+            non_periodic_count += 1;
+            h = mix_u64(h, u64::from(active.stacks));
+            h = mix_u64(h, active.effect.modifiers.len() as u64);
+            for m in &active.effect.modifiers {
+                h = mix_bytes(h, m.attribute.as_bytes());
+                let op = match m.op {
+                    ModifierOp::Add => 0u64,
+                    ModifierOp::Multiply => 1u64,
+                    ModifierOp::Override => 2u64,
+                };
+                h = mix_u64(h, op);
+                h = mix_u64(h, m.magnitude.to_bits());
+            }
+        }
+        mix_u64(h, non_periodic_count)
+    }
+
     /// Recomputes `current` values of all attributes from `base` + active non-instant modifiers,
-    /// handling dynamic `max_attribute` clamping and proportional scaling (`AdjustAttributeForMaxChange`).
+    /// using commutative accumulation `(base + sum(Add)) * prod(Multiply)` with a single final clamp
+    /// per attribute, plus dynamic `max_attribute` clamping and proportional scaling
+    /// (`AdjustAttributeForMaxChange`).
     pub fn recalculate_attributes(&mut self) {
-        // A resting actor commonly has no effects and all values already
-        // equal their bases. Check the public fields directly so changes
-        // made by scripts, snapshots and dynamic clamps are still observed.
-        let attrs = &self.attributes.attributes;
-        if self.active_effects.is_empty()
-            && attrs.values().all(|attr| {
-                attr.current.to_bits() == attr.base.to_bits()
-                    && attr.max_attribute.as_ref().is_none_or(|key| {
-                        let hi = attrs.get(key).map_or(attr.max, |m| m.current);
-                        attr.base >= attr.min && attr.base <= hi
-                    })
-            })
+        #[inline]
+        fn apply_accum(base: f64, acc: ModifierAccum) -> f64 {
+            if !acc.touched {
+                return base;
+            }
+            if let Some(ov) = acc.override_val {
+                return ov;
+            }
+            if acc.mul_prod == 0.0 {
+                return 0.0;
+            }
+            let added = base + acc.add_sum;
+            let scaled = added * acc.mul_prod;
+            if scaled.is_nan() { base } else { scaled }
+        }
+
+        // Fast clean-cache path: if no internal mutator marked attributes dirty AND the
+        // zero-alloc fingerprint of public `attributes` + non-periodic `active_effects` matches
+        // the post-recalculation snapshot, skip all recomputation and allocations.
+        if !self.attr_cache.dirty
+            && self.compute_attr_inputs_hash() == self.attr_cache.cached_hash
         {
             return;
         }
 
-        let old_currents: BTreeMap<String, f64> = self
-            .attributes
-            .attributes
-            .iter()
-            .map(|(k, v)| (k.clone(), v.current))
-            .collect();
-
-        // Pass 1: recompute unbound attributes (including max attributes like MaxHealth/MaxMana).
-        for attr in self.attributes.attributes.values_mut() {
-            if attr.max_attribute.is_none() {
-                attr.current = attr.base;
-            }
+        let n = self.attributes.attributes.len();
+        if n == 0 {
+            self.attr_cache.dirty = false;
+            self.attr_cache.cached_hash = self.compute_attr_inputs_hash();
+            return;
         }
-        for op_pass in [ModifierOp::Add, ModifierOp::Multiply, ModifierOp::Override] {
-            for active in &self.active_effects {
-                if active.effect.period_ticks.is_some() {
+
+        // Read-only gather phase: map sorted BTreeMap keys to `0..n` using borrowed `&str`
+        // (stack-allocated for <= 32 attributes with zero heap allocations even on cold cache,
+        // falling back to reusable `AttributeCache` scratch buffers for larger attribute sets).
+        const STACK_ATTRS: usize = 32;
+
+        #[inline]
+        fn gather_recalc_inputs<'a>(
+            attrs: &'a BTreeMap<String, AttributeValue>,
+            active_effects: &[ActiveEffect],
+            names: &mut [&'a str],
+            old_currents: &mut [f64],
+            accum: &mut [ModifierAccum],
+            bound_kinds: &mut [BoundKind],
+        ) -> bool {
+            let mut has_bound = false;
+            for (i, (key, attr)) in attrs.iter().enumerate() {
+                names[i] = key.as_str();
+                old_currents[i] = clamp_finite(attr.current, attr.min, attr.max);
+                if attr.max_attribute.is_some() {
+                    has_bound = true;
+                }
+            }
+
+            if has_bound {
+                for (i, attr) in attrs.values().enumerate() {
+                    bound_kinds[i] = match attr.max_attribute.as_deref() {
+                        None => BoundKind::Unbound,
+                        Some(max_name) => match names.binary_search(&max_name) {
+                            Ok(max_idx) => BoundKind::BoundTo(max_idx),
+                            Err(_) => BoundKind::BoundMissing,
+                        },
+                    };
+                }
+            } else {
+                bound_kinds.fill(BoundKind::Unbound);
+            }
+
+            // Accumulate non-periodic modifiers per attribute in commutative Sheet 4 order:
+            // (base + sum(Add)) * prod(Multiply), then Override if present, clamped ONCE at the end.
+            for active in active_effects {
+                if active.effect.period_ticks.is_some_and(|p| p > 0) {
                     continue;
                 }
+                let stack_count = active.stacks.max(1);
+                let stacks = stack_count as f64;
                 for m in &active.effect.modifiers {
-                    if m.op != op_pass {
+                    if !m.magnitude.is_finite() {
                         continue;
                     }
-                    if let Some(attr) = self.attributes.attributes.get_mut(&m.attribute)
-                        && attr.max_attribute.is_none()
-                    {
-                        let stacks = active.stacks.max(1) as f64;
-                        match m.op {
-                            ModifierOp::Add => attr.current += m.magnitude * stacks,
-                            ModifierOp::Multiply => attr.current *= m.magnitude.powf(stacks),
-                            ModifierOp::Override => attr.current = m.magnitude,
+                    let Ok(idx) = names.binary_search(&m.attribute.as_str()) else {
+                        continue;
+                    };
+                    let entry = &mut accum[idx];
+                    entry.touched = true;
+                    match m.op {
+                        ModifierOp::Add => {
+                            let delta = if stack_count == 1 {
+                                m.magnitude
+                            } else {
+                                m.magnitude * stacks
+                            };
+                            if delta.is_finite() {
+                                let next = entry.add_sum + delta;
+                                if next.is_finite() {
+                                    entry.add_sum = next;
+                                }
+                            }
                         }
-                        attr.current = attr.current.clamp(attr.min, attr.max);
+                        ModifierOp::Multiply => {
+                            let factor = if stack_count == 1 {
+                                m.magnitude
+                            } else {
+                                m.magnitude.powf(stacks)
+                            };
+                            if factor.is_finite() {
+                                let next = entry.mul_prod * factor;
+                                if next.is_finite() {
+                                    entry.mul_prod = next;
+                                }
+                            }
+                        }
+                        ModifierOp::Override => {
+                            entry.override_val = Some(m.magnitude);
+                        }
                     }
                 }
             }
+
+            has_bound
         }
 
-        // Pass 2: adjust bound attributes proportionally when their max_attribute changed.
-        let bound_updates: Vec<(String, f64, f64)> = self
-            .attributes
-            .attributes
-            .iter()
-            .filter_map(|(name, attr)| {
-                let max_name = attr.max_attribute.as_ref()?;
-                let new_max = self
-                    .attributes
-                    .attributes
-                    .get(max_name)
-                    .map_or(attr.max, |m| m.current)
-                    .max(attr.min);
-                let old_max = old_currents.get(max_name).copied().unwrap_or(new_max);
-                Some((name.clone(), old_max, new_max))
-            })
-            .collect();
+        #[inline]
+        fn apply_recalc_buffers(
+            attrs: &mut BTreeMap<String, AttributeValue>,
+            has_bound: bool,
+            old_currents: &[f64],
+            new_currents: &mut [f64],
+            accum: &[ModifierAccum],
+            bound_kinds: &[BoundKind],
+            bound_state: &mut [u8],
+        ) -> bool {
+            let mut has_unstable_cycle = false;
+            // Pass 1: sanitize bounds and recompute unbound attributes (including MaxHealth/MaxMana).
+            for (i, attr) in attrs.values_mut().enumerate() {
+                let (lo, hi) = sanitize_bounds(attr.min, attr.max);
+                attr.min = lo;
+                attr.max = hi;
+                if bound_kinds[i] == BoundKind::Unbound {
+                    attr.base = clamp_finite(attr.base, lo, hi);
+                    let raw = apply_accum(attr.base, accum[i]);
+                    attr.current = clamp_finite(raw, lo, hi);
+                }
+                new_currents[i] = attr.current;
+            }
 
-        for (name, old_max, new_max) in &bound_updates {
-            if let Some(attr) = self.attributes.attributes.get_mut(name) {
-                if attr.proportional_max_scaling
-                    && *old_max > 0.0
-                    && (*new_max - *old_max).abs() > f64::EPSILON
-                {
-                    let delta = (attr.base * *new_max / *old_max) - attr.base;
-                    attr.base = (attr.base + delta).clamp(attr.min, *new_max);
+            // Pass 2 + Pass 3 (fused): adjust bound attributes proportionally when their
+            // max_attribute changed, then apply non-periodic active modifiers and clamp ONCE
+            // to the dynamic max. For chained dynamic bounds (`A -> B -> C`), evaluate in
+            // dependency-ready order so a single call stabilizes the full chain without
+            // double-scaling; if a cycle prevents completion, leave the cache dirty.
+            if has_bound {
+                let apply_bound = |attr: &mut AttributeValue,
+                                   kind: BoundKind,
+                                   acc: ModifierAccum,
+                                   old_currents: &[f64],
+                                   new_currents: &[f64]| {
+                    let (lo, hi) = (attr.min, attr.max);
+                    let (old_max, new_max) = match kind {
+                        BoundKind::BoundTo(max_idx) => {
+                            let new_m = Some(new_currents[max_idx])
+                                .filter(|v| v.is_finite())
+                                .unwrap_or(hi)
+                                .max(lo);
+                            let old_m = Some(old_currents[max_idx])
+                                .filter(|v| v.is_finite())
+                                .unwrap_or(new_m);
+                            (old_m, new_m)
+                        }
+                        BoundKind::BoundMissing => {
+                            let new_m = hi.max(lo);
+                            (new_m, new_m)
+                        }
+                        BoundKind::Unbound => unreachable!(),
+                    };
+
+                    let clean_base = clamp_finite(attr.base, lo, hi.max(new_max));
+                    if attr.proportional_max_scaling
+                        && old_max > 0.0
+                        && (new_max - old_max).abs() > f64::EPSILON
+                    {
+                        let prod = clean_base * new_max;
+                        let scaled = if prod.is_finite() {
+                            prod / old_max
+                        } else {
+                            clean_base * (new_max / old_max)
+                        };
+                        attr.base = if scaled.is_finite() {
+                            clamp_finite(scaled, lo, new_max)
+                        } else {
+                            clamp_finite(clean_base, lo, new_max)
+                        };
+                    } else {
+                        attr.base = clamp_finite(clean_base, lo, new_max);
+                    }
+                    let raw = apply_accum(attr.base, acc);
+                    attr.current = clamp_finite(raw, lo, new_max);
+                };
+
+                let has_chained_bound = bound_kinds.iter().any(|&kind| {
+                    matches!(kind, BoundKind::BoundTo(max_idx) if bound_kinds[max_idx] != BoundKind::Unbound)
+                });
+
+                if !has_chained_bound {
+                    for (i, attr) in attrs.values_mut().enumerate() {
+                        let kind = bound_kinds[i];
+                        if kind == BoundKind::Unbound {
+                            continue;
+                        }
+                        apply_bound(attr, kind, accum[i], old_currents, new_currents);
+                        new_currents[i] = attr.current;
+                    }
                 } else {
-                    attr.base = attr.base.clamp(attr.min, *new_max);
-                }
-                attr.current = attr.base;
-            }
-        }
-
-        // Pass 3: apply non-periodic active modifiers to bound attributes and clamp to dynamic max.
-        let bound_max_map: BTreeMap<String, f64> = bound_updates
-            .into_iter()
-            .map(|(name, _, new_max)| (name, new_max))
-            .collect();
-
-        for op_pass in [ModifierOp::Add, ModifierOp::Multiply, ModifierOp::Override] {
-            for active in &self.active_effects {
-                if active.effect.period_ticks.is_some() {
-                    continue;
-                }
-                for m in &active.effect.modifiers {
-                    if m.op != op_pass {
-                        continue;
-                    }
-                    if let Some(&eff_max) = bound_max_map.get(&m.attribute)
-                        && let Some(attr) = self.attributes.attributes.get_mut(&m.attribute)
-                    {
-                        let stacks = active.stacks.max(1) as f64;
-                        match m.op {
-                            ModifierOp::Add => attr.current += m.magnitude * stacks,
-                            ModifierOp::Multiply => attr.current *= m.magnitude.powf(stacks),
-                            ModifierOp::Override => attr.current = m.magnitude,
+                    let mut remaining = 0usize;
+                    for (i, &kind) in bound_kinds.iter().enumerate() {
+                        if kind == BoundKind::Unbound {
+                            bound_state[i] = 1;
+                        } else {
+                            bound_state[i] = 0;
+                            remaining += 1;
                         }
-                        attr.current = attr.current.clamp(attr.min, eff_max);
+                    }
+
+                    while remaining > 0 {
+                        let mut progressed = false;
+                        for (i, attr) in attrs.values_mut().enumerate() {
+                            if bound_state[i] != 0 {
+                                continue;
+                            }
+                            let kind = bound_kinds[i];
+                            if let BoundKind::BoundTo(max_idx) = kind
+                                && bound_state[max_idx] == 0
+                            {
+                                continue;
+                            }
+                            apply_bound(attr, kind, accum[i], old_currents, new_currents);
+                            new_currents[i] = attr.current;
+                            bound_state[i] = 1;
+                            remaining -= 1;
+                            progressed = true;
+                        }
+                        if !progressed {
+                            break;
+                        }
+                    }
+
+                    if remaining > 0 {
+                        has_unstable_cycle = true;
+                        for (i, attr) in attrs.values_mut().enumerate() {
+                            if bound_state[i] != 0 {
+                                continue;
+                            }
+                            let kind = bound_kinds[i];
+                            apply_bound(attr, kind, accum[i], old_currents, new_currents);
+                            new_currents[i] = attr.current;
+                        }
                     }
                 }
             }
+
+            has_unstable_cycle
         }
+
+        let has_unstable_cycle = if n <= STACK_ATTRS {
+            let mut names = [""; STACK_ATTRS];
+            let mut old_currents = [0.0_f64; STACK_ATTRS];
+            let mut new_currents = [0.0_f64; STACK_ATTRS];
+            let mut accum = [ModifierAccum::default(); STACK_ATTRS];
+            let mut bound_kinds = [BoundKind::Unbound; STACK_ATTRS];
+            let mut bound_state = [0_u8; STACK_ATTRS];
+            let has_bound = gather_recalc_inputs(
+                &self.attributes.attributes,
+                &self.active_effects,
+                &mut names[..n],
+                &mut old_currents[..n],
+                &mut accum[..n],
+                &mut bound_kinds[..n],
+            );
+            apply_recalc_buffers(
+                &mut self.attributes.attributes,
+                has_bound,
+                &old_currents[..n],
+                &mut new_currents[..n],
+                &accum[..n],
+                &bound_kinds[..n],
+                &mut bound_state[..n],
+            )
+        } else {
+            let mut names = vec![""; n];
+            let cache = &mut self.attr_cache;
+            cache.old_currents.resize(n, 0.0);
+            cache.new_currents.resize(n, 0.0);
+            cache.accum.clear();
+            cache.accum.resize(n, ModifierAccum::default());
+            cache.bound_kinds.resize(n, BoundKind::Unbound);
+            cache.bound_state.resize(n, 0);
+            let has_bound = gather_recalc_inputs(
+                &self.attributes.attributes,
+                &self.active_effects,
+                &mut names,
+                &mut cache.old_currents[..n],
+                &mut cache.accum[..n],
+                &mut cache.bound_kinds[..n],
+            );
+            apply_recalc_buffers(
+                &mut self.attributes.attributes,
+                has_bound,
+                &cache.old_currents[..n],
+                &mut cache.new_currents[..n],
+                &cache.accum[..n],
+                &cache.bound_kinds[..n],
+                &mut cache.bound_state[..n],
+            )
+        };
+
+        self.attr_cache.dirty = has_unstable_cycle;
+        self.attr_cache.cached_hash = if has_unstable_cycle {
+            0
+        } else {
+            self.compute_attr_inputs_hash()
+        };
     }
 
     /// Snapshots source attributes and tags into an outgoing `EffectSpec`.
@@ -939,13 +1613,20 @@ impl AbilitySystemComponent {
     }
 
     /// Applies a `GameplayEffect` with explicit `EffectContext` (including optional `source_id`).
-    pub fn apply_effect_with_context(&mut self, effect: GameplayEffect, context: &EffectContext) {
+    pub fn apply_effect_with_context(&mut self, mut effect: GameplayEffect, context: &EffectContext) {
         let effect_id = effect.id.clone();
         let source_id = context.source_id.clone();
+        // Zero-period effects are normalized to non-periodic (`None`) so they never fire phantom 1-tick pulses.
+        effect.period_ticks = effect.period_ticks.filter(|&p| p > 0);
         let applied_stacks = match effect.duration {
             EffectDuration::Instant => {
                 self.apply_instant_modifiers(&effect.modifiers, context);
                 1
+            }
+            EffectDuration::Duration { ticks: 0 } => {
+                // Zero-tick duration effects must not insert a phantom 1-tick active effect.
+                self.recalculate_attributes();
+                return;
             }
             EffectDuration::Duration { ticks } => {
                 if let Some(existing) = self
@@ -953,7 +1634,10 @@ impl AbilitySystemComponent {
                     .iter_mut()
                     .find(|e| e.effect.id == effect.id && e.source_id == source_id)
                 {
-                    existing.stacks = (existing.stacks + 1).min(effect.max_stacks.max(1));
+                    existing.stacks = existing
+                        .stacks
+                        .saturating_add(1)
+                        .min(effect.max_stacks.max(1));
                     existing.remaining_ticks = Some(ticks);
                     existing.stacks
                 } else {
@@ -973,7 +1657,10 @@ impl AbilitySystemComponent {
                     .iter_mut()
                     .find(|e| e.effect.id == effect.id && e.source_id == source_id)
                 {
-                    existing.stacks = (existing.stacks + 1).min(effect.max_stacks.max(1));
+                    existing.stacks = existing
+                        .stacks
+                        .saturating_add(1)
+                        .min(effect.max_stacks.max(1));
                     existing.stacks
                 } else {
                     self.active_effects.push(ActiveEffect {
@@ -992,6 +1679,7 @@ impl AbilitySystemComponent {
             stacks: applied_stacks,
             source_id,
         });
+        self.mark_attributes_dirty();
         self.recalculate_attributes();
     }
 
@@ -1011,6 +1699,7 @@ impl AbilitySystemComponent {
                     stacks: 1,
                     source_id: spec.context.source_id.clone(),
                 });
+                self.mark_attributes_dirty();
                 self.recalculate_attributes();
                 return;
             }
@@ -1037,6 +1726,7 @@ impl AbilitySystemComponent {
             });
         }
         if count > 0 {
+            self.mark_attributes_dirty();
             self.recalculate_attributes();
         }
         count
@@ -1061,6 +1751,7 @@ impl AbilitySystemComponent {
             });
         }
         if count > 0 {
+            self.mark_attributes_dirty();
             self.recalculate_attributes();
         }
         count
@@ -1071,14 +1762,21 @@ impl AbilitySystemComponent {
         modifiers: &[AttributeModifier],
         context: &EffectContext,
     ) {
+        self.mark_attributes_dirty();
         let mut pending_damage = 0.0_f64;
 
         for m in modifiers {
+            if !m.magnitude.is_finite() {
+                continue;
+            }
             if m.attribute == "Damage" {
-                match m.op {
-                    ModifierOp::Add => pending_damage += m.magnitude,
-                    ModifierOp::Multiply => pending_damage *= m.magnitude,
-                    ModifierOp::Override => pending_damage = m.magnitude,
+                let next = match m.op {
+                    ModifierOp::Add => pending_damage + m.magnitude,
+                    ModifierOp::Multiply => pending_damage * m.magnitude,
+                    ModifierOp::Override => m.magnitude,
+                };
+                if next.is_finite() {
+                    pending_damage = next;
                 }
                 if let Some(dmg_attr) = self.attributes.attributes.get_mut("Damage") {
                     dmg_attr.base = 0.0;
@@ -1087,19 +1785,26 @@ impl AbilitySystemComponent {
                 continue;
             }
 
-            let eff_max = self
-                .attributes
-                .effective_max(&m.attribute)
-                .unwrap_or(f64::INFINITY);
+            let Some(eff_max) = self.attributes.effective_max(&m.attribute) else {
+                continue;
+            };
 
             if let Some(attr) = self.attributes.attributes.get_mut(&m.attribute) {
-                let old_val = attr.base;
-                match m.op {
-                    ModifierOp::Add => attr.base += m.magnitude,
-                    ModifierOp::Multiply => attr.base *= m.magnitude,
-                    ModifierOp::Override => attr.base = m.magnitude,
-                }
-                attr.base = attr.base.clamp(attr.min, eff_max);
+                let (lo, hi) = sanitize_bounds(attr.min, attr.max);
+                attr.min = lo;
+                attr.max = hi;
+                let eff_hi = eff_max.max(lo);
+                let old_val = clamp_finite(attr.base, lo, eff_hi);
+                let candidate = match m.op {
+                    ModifierOp::Add => old_val + m.magnitude,
+                    ModifierOp::Multiply => old_val * m.magnitude,
+                    ModifierOp::Override => m.magnitude,
+                };
+                attr.base = if candidate.is_nan() {
+                    old_val
+                } else {
+                    clamp_finite(candidate, lo, eff_hi)
+                };
                 let new_val = attr.base;
                 if (new_val - old_val).abs() > f64::EPSILON {
                     self.events.push(AbilityEvent::AttributeChanged {
@@ -1114,37 +1819,47 @@ impl AbilitySystemComponent {
         }
 
         // Meta-attribute `Damage` post-effect execution (`Mirrors URPGAttributeSet::PostGameplayEffectExecute`).
-        if pending_damage > 0.0 {
-            let is_immune = self
-                .effective_tags()
-                .has_tag(&GameplayTag::new("Status.DamageImmune"));
+        if pending_damage.is_finite() && pending_damage > 0.0 {
+            let immune_tag = GameplayTag::new("Status.DamageImmune");
+            let is_immune = self.loose_tags.has_tag(&immune_tag)
+                || self
+                    .active_effects
+                    .iter()
+                    .any(|e| e.effect.granted_tags.has_tag(&immune_tag))
+                || self.running_ability.as_ref().is_some_and(|r| {
+                    self.granted_abilities
+                        .get(&r.ability_id)
+                        .is_some_and(|spec| spec.ability_tags.has_tag(&immune_tag))
+                });
             let applied_damage = if is_immune { 0.0 } else { pending_damage };
 
-            if applied_damage > 0.0 {
-                let eff_max = self
-                    .attributes
-                    .effective_max("Health")
-                    .unwrap_or(f64::INFINITY);
-                if let Some(health) = self.attributes.attributes.get_mut("Health") {
-                    let old_val = health.base;
-                    health.base = (health.base - applied_damage).clamp(health.min, eff_max);
-                    let new_val = health.base;
-                    self.events.push(AbilityEvent::Damaged {
-                        amount: applied_damage,
-                        instigator_id: context.instigator_id,
-                        causer_id: context.causer_id,
-                        hit_point: context.hit_point,
+            if applied_damage.is_finite()
+                && applied_damage > 0.0
+                && let Some(eff_max) = self.attributes.effective_max("Health")
+                && let Some(health) = self.attributes.attributes.get_mut("Health")
+            {
+                let (lo, hi) = sanitize_bounds(health.min, health.max);
+                health.min = lo;
+                health.max = hi;
+                let eff_hi = eff_max.max(lo);
+                let old_val = clamp_finite(health.base, lo, eff_hi);
+                health.base = clamp_finite(old_val - applied_damage, lo, eff_hi);
+                let new_val = health.base;
+                self.events.push(AbilityEvent::Damaged {
+                    amount: applied_damage,
+                    instigator_id: context.instigator_id,
+                    causer_id: context.causer_id,
+                    hit_point: context.hit_point,
+                    source_tags: context.source_tags.clone(),
+                });
+                if (new_val - old_val).abs() > f64::EPSILON {
+                    self.events.push(AbilityEvent::AttributeChanged {
+                        attribute: "Health".to_string(),
+                        old_value: old_val,
+                        new_value: new_val,
+                        delta: new_val - old_val,
                         source_tags: context.source_tags.clone(),
                     });
-                    if (new_val - old_val).abs() > f64::EPSILON {
-                        self.events.push(AbilityEvent::AttributeChanged {
-                            attribute: "Health".to_string(),
-                            old_value: old_val,
-                            new_value: new_val,
-                            delta: new_val - old_val,
-                            source_tags: context.source_tags.clone(),
-                        });
-                    }
                 }
             }
         }
@@ -1231,12 +1946,34 @@ impl AbilitySystemComponent {
             }
         }
 
+        // Validate and aggregate duplicate attribute costs atomically before checking affordability.
+        let mut aggregated_costs: BTreeMap<&str, f64> = BTreeMap::new();
         for cost in &spec.costs {
-            let avail = self.attributes.current(&cost.attribute).unwrap_or(0.0);
-            if avail < cost.amount {
-                return Err(AbilityError::InsufficientResource(
+            if !cost.amount.is_finite() || cost.amount < 0.0 {
+                return Err(AbilityError::InvalidCost(
                     ability_id.to_string(),
                     cost.attribute.clone(),
+                ));
+            }
+            let total = aggregated_costs
+                .entry(cost.attribute.as_str())
+                .or_insert(0.0);
+            let next = *total + cost.amount;
+            if !next.is_finite() {
+                return Err(AbilityError::InvalidCost(
+                    ability_id.to_string(),
+                    cost.attribute.clone(),
+                ));
+            }
+            *total = next;
+        }
+
+        for (&attr_name, &total_cost) in &aggregated_costs {
+            let avail = self.attributes.current(attr_name).unwrap_or(0.0);
+            if !avail.is_finite() || avail < total_cost {
+                return Err(AbilityError::InsufficientResource(
+                    ability_id.to_string(),
+                    attr_name.to_string(),
                 ));
             }
         }
@@ -1249,15 +1986,17 @@ impl AbilitySystemComponent {
         };
 
         // Commit costs, cooldowns (per-ability + tag-based), running state, and activation effects.
-        for cost in &spec.costs {
-            self.apply_instant_modifiers(
-                &[AttributeModifier {
-                    attribute: cost.attribute.clone(),
-                    op: ModifierOp::Add,
-                    magnitude: -cost.amount,
-                }],
-                &act_ctx,
-            );
+        for (attr_name, total_cost) in aggregated_costs {
+            if total_cost > 0.0 {
+                self.apply_instant_modifiers(
+                    &[AttributeModifier {
+                        attribute: attr_name.to_string(),
+                        op: ModifierOp::Add,
+                        magnitude: -total_cost,
+                    }],
+                    &act_ctx,
+                );
+            }
         }
         if spec.cooldown_ticks > 0 {
             self.cooldowns.insert(spec.id.clone(), spec.cooldown_ticks);
@@ -1269,10 +2008,37 @@ impl AbilitySystemComponent {
         for eff in &spec.on_activate_effects {
             self.apply_effect_with_context(eff.clone(), &act_ctx);
         }
-        self.running_ability = Some(RunningAbility {
-            ability_id: spec.id.clone(),
-            elapsed_ticks: 0,
-        });
+        if spec.frame_data.total_ticks() > 0 {
+            self.running_ability = Some(RunningAbility {
+                ability_id: spec.id.clone(),
+                elapsed_ticks: 0,
+            });
+        } else {
+            // 0-frame instant abilities complete immediately without wedging `running_ability`.
+            let zero_triggers: Vec<GameplayTag> = spec
+                .event_triggers
+                .iter()
+                .filter_map(|(t, tag)| (*t == 0).then(|| tag.clone()))
+                .collect();
+            if zero_triggers.is_empty() {
+                self.running_ability = None;
+            } else {
+                self.running_ability = Some(RunningAbility {
+                    ability_id: spec.id.clone(),
+                    elapsed_ticks: 0,
+                });
+                for tag in zero_triggers {
+                    self.send_gameplay_event(
+                        tag,
+                        GameplayEventPayload {
+                            source_tags: spec.ability_tags.clone(),
+                            ..GameplayEventPayload::default()
+                        },
+                    );
+                }
+                self.running_ability = None;
+            }
+        }
         self.recalculate_attributes();
         Ok(())
     }
@@ -1288,6 +2054,150 @@ impl AbilitySystemComponent {
         self.hitstop_remaining = self.hitstop_remaining.max(ticks);
     }
 
+    /// Zero-allocation helper to apply a periodic active effect's scaled modifiers directly
+    /// from `self.active_effects[idx]`, cloning strings/tags only when an event is actually emitted.
+    fn apply_periodic_effect_at(&mut self, idx: usize) {
+        let stacks = self.active_effects[idx].stacks.max(1) as f64;
+        let mod_len = self.active_effects[idx].effect.modifiers.len();
+        let mut pending_damage = 0.0_f64;
+        let mut any_attr_mutated = false;
+
+        for mi in 0..mod_len {
+            let m = &self.active_effects[idx].effect.modifiers[mi];
+            if !m.magnitude.is_finite() {
+                continue;
+            }
+            let scaled_mag = match m.op {
+                ModifierOp::Add => m.magnitude * stacks,
+                ModifierOp::Multiply => m.magnitude.powf(stacks),
+                ModifierOp::Override => m.magnitude,
+            };
+            if !scaled_mag.is_finite() {
+                continue;
+            }
+            let op = m.op;
+            if m.attribute == "Damage" {
+                let next = match op {
+                    ModifierOp::Add => pending_damage + scaled_mag,
+                    ModifierOp::Multiply => pending_damage * scaled_mag,
+                    ModifierOp::Override => scaled_mag,
+                };
+                if next.is_finite() {
+                    pending_damage = next;
+                }
+                if let Some(dmg_attr) = self.attributes.attributes.get_mut("Damage") {
+                    if dmg_attr.base != 0.0 || dmg_attr.current != 0.0 {
+                        any_attr_mutated = true;
+                    }
+                    dmg_attr.base = 0.0;
+                    dmg_attr.current = 0.0;
+                }
+                continue;
+            }
+
+            let attr_name = self.active_effects[idx].effect.modifiers[mi].attribute.as_str();
+            let Some(eff_max) = self.attributes.effective_max(attr_name) else {
+                continue;
+            };
+            if let Some(attr) = self.attributes.attributes.get_mut(attr_name) {
+                let prev_min = attr.min.to_bits();
+                let prev_max = attr.max.to_bits();
+                let prev_base = attr.base.to_bits();
+                let (lo, hi) = sanitize_bounds(attr.min, attr.max);
+                attr.min = lo;
+                attr.max = hi;
+                let eff_hi = eff_max.max(lo);
+                let old_val = clamp_finite(attr.base, lo, eff_hi);
+                let candidate = match op {
+                    ModifierOp::Add => old_val + scaled_mag,
+                    ModifierOp::Multiply => old_val * scaled_mag,
+                    ModifierOp::Override => scaled_mag,
+                };
+                attr.base = if candidate.is_nan() {
+                    old_val
+                } else {
+                    clamp_finite(candidate, lo, eff_hi)
+                };
+                let new_val = attr.base;
+                if attr.min.to_bits() != prev_min
+                    || attr.max.to_bits() != prev_max
+                    || attr.base.to_bits() != prev_base
+                {
+                    any_attr_mutated = true;
+                }
+                if (new_val - old_val).abs() > f64::EPSILON {
+                    let name_owned = self.active_effects[idx].effect.modifiers[mi].attribute.clone();
+                    let source_tags = self.active_effects[idx].effect.granted_tags.clone();
+                    self.events.push(AbilityEvent::AttributeChanged {
+                        attribute: name_owned,
+                        old_value: old_val,
+                        new_value: new_val,
+                        delta: new_val - old_val,
+                        source_tags,
+                    });
+                }
+            }
+        }
+
+        if pending_damage.is_finite() && pending_damage > 0.0 {
+            let immune_tag = GameplayTag::new("Status.DamageImmune");
+            // Effects at `j < idx` have already decremented `remaining_ticks` in `step_tick`
+            // (`Some(0)` means expiring this tick; `Some(1)` is still alive), whereas effects
+            // at `j >= idx` have not yet decremented (`Some(0 | 1)` means expiring this tick).
+            let is_immune = self.loose_tags.has_tag(&immune_tag)
+                || self.active_effects.iter().enumerate().any(|(j, e)| {
+                    let alive = if j < idx {
+                        e.remaining_ticks != Some(0)
+                    } else {
+                        !matches!(e.remaining_ticks, Some(0 | 1))
+                    };
+                    alive && e.effect.granted_tags.has_tag(&immune_tag)
+                })
+                || self.running_ability.as_ref().is_some_and(|r| {
+                    self.granted_abilities
+                        .get(&r.ability_id)
+                        .is_some_and(|spec| spec.ability_tags.has_tag(&immune_tag))
+                });
+            let applied_damage = if is_immune { 0.0 } else { pending_damage };
+
+            if applied_damage.is_finite()
+                && applied_damage > 0.0
+                && let Some(eff_max) = self.attributes.effective_max("Health")
+                && let Some(health) = self.attributes.attributes.get_mut("Health")
+            {
+                let (lo, hi) = sanitize_bounds(health.min, health.max);
+                health.min = lo;
+                health.max = hi;
+                let eff_hi = eff_max.max(lo);
+                let old_val = clamp_finite(health.base, lo, eff_hi);
+                health.base = clamp_finite(old_val - applied_damage, lo, eff_hi);
+                let new_val = health.base;
+                any_attr_mutated = true;
+                let source_tags = self.active_effects[idx].effect.granted_tags.clone();
+                self.events.push(AbilityEvent::Damaged {
+                    amount: applied_damage,
+                    instigator_id: None,
+                    causer_id: None,
+                    hit_point: None,
+                    source_tags: source_tags.clone(),
+                });
+                if (new_val - old_val).abs() > f64::EPSILON {
+                    self.events.push(AbilityEvent::AttributeChanged {
+                        attribute: "Health".to_string(),
+                        old_value: old_val,
+                        new_value: new_val,
+                        delta: new_val - old_val,
+                        source_tags,
+                    });
+                }
+            }
+        }
+
+        if any_attr_mutated {
+            self.mark_attributes_dirty();
+        }
+    }
+
     /// Advances the ability system by one deterministic simulation tick.
     pub fn step_tick(&mut self) {
         self.tick = self.tick.saturating_add(1);
@@ -1298,66 +2208,72 @@ impl AbilitySystemComponent {
         }
 
         // Tick per-ability and tag-based cooldowns.
-        self.cooldowns.retain(|_, rem| {
-            if *rem > 0 {
-                *rem -= 1;
-            }
-            *rem > 0
-        });
-        self.tag_cooldowns.retain(|_, (rem, _)| {
-            if *rem > 0 {
-                *rem -= 1;
-            }
-            *rem > 0
-        });
-
-        // Tick active effects & periodic triggers.
-        let mut periodic_batches: Vec<(Vec<AttributeModifier>, EffectContext)> = Vec::new();
-        let mut expired: Vec<(String, Option<String>)> = Vec::new();
-        self.active_effects.retain_mut(|active| {
-            if let Some(p_rem) = &mut active.ticks_until_period {
-                if *p_rem <= 1 {
-                    let stacks = active.stacks.max(1) as f64;
-                    let mut mods = Vec::with_capacity(active.effect.modifiers.len());
-                    for m in &active.effect.modifiers {
-                        let mut scaled = m.clone();
-                        match scaled.op {
-                            ModifierOp::Add => scaled.magnitude *= stacks,
-                            ModifierOp::Multiply => {
-                                scaled.magnitude = scaled.magnitude.powf(stacks)
-                            }
-                            ModifierOp::Override => {}
-                        }
-                        mods.push(scaled);
-                    }
-                    let ctx = EffectContext {
-                        source_tags: active.effect.granted_tags.clone(),
-                        source_id: active.source_id.clone(),
-                        ..EffectContext::default()
-                    };
-                    periodic_batches.push((mods, ctx));
-                    *p_rem = active.effect.period_ticks.unwrap_or(1).max(1);
-                } else {
-                    *p_rem -= 1;
+        if !self.cooldowns.is_empty() {
+            self.cooldowns.retain(|_, rem| {
+                if *rem > 0 {
+                    *rem -= 1;
                 }
-            }
-            if let Some(rem) = &mut active.remaining_ticks {
-                if *rem <= 1 {
-                    expired.push((active.effect.id.clone(), active.source_id.clone()));
-                    return false;
-                }
-                *rem -= 1;
-            }
-            true
-        });
-        for (mods, ctx) in periodic_batches {
-            self.apply_instant_modifiers(&mods, &ctx);
-        }
-        for (effect_id, source_id) in expired {
-            self.events.push(AbilityEvent::EffectExpired {
-                effect_id,
-                source_id,
+                *rem > 0
             });
+        }
+        if !self.tag_cooldowns.is_empty() {
+            self.tag_cooldowns.retain(|_, (rem, _)| {
+                if *rem > 0 {
+                    *rem -= 1;
+                }
+                *rem > 0
+            });
+        }
+
+        // Tick active effects & periodic triggers without per-tick cloning of modifiers/tags.
+        let mut effects_changed = false;
+        let mut any_expiring = false;
+        for idx in 0..self.active_effects.len() {
+            let period_opt = self.active_effects[idx].effect.period_ticks.filter(|&p| p > 0);
+            if let Some(period) = period_opt {
+                if let Some(p_rem) = self.active_effects[idx].ticks_until_period.as_mut() {
+                    if *p_rem <= 1 {
+                        *p_rem = period;
+                        self.apply_periodic_effect_at(idx);
+                    } else {
+                        *p_rem -= 1;
+                    }
+                }
+            } else if self.active_effects[idx].effect.period_ticks.is_some()
+                || self.active_effects[idx].ticks_until_period.is_some()
+            {
+                if self.active_effects[idx].effect.period_ticks.is_some() {
+                    effects_changed = true;
+                }
+                self.active_effects[idx].effect.period_ticks = None;
+                self.active_effects[idx].ticks_until_period = None;
+            }
+            if let Some(rem) = self.active_effects[idx].remaining_ticks.as_mut() {
+                if *rem <= 1 {
+                    *rem = 0;
+                    any_expiring = true;
+                } else {
+                    *rem -= 1;
+                }
+            }
+        }
+        if any_expiring {
+            effects_changed = true;
+            let events = &mut self.events;
+            self.active_effects.retain(|active| {
+                if active.remaining_ticks == Some(0) {
+                    events.push(AbilityEvent::EffectExpired {
+                        effect_id: active.effect.id.clone(),
+                        source_id: active.source_id.clone(),
+                    });
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        if effects_changed {
+            self.mark_attributes_dirty();
         }
 
         // Advance running ability frame counter and fire timed combo event triggers.
@@ -1399,6 +2315,115 @@ impl AbilitySystemComponent {
         self.recalculate_attributes();
     }
 
+    /// Computes a deterministic 64-bit FNV-1a digest over the canonical simulation state
+    /// (tick counter, hitstop, sorted attributes with `-0.0 -> +0.0` normalization, loose tags,
+    /// active effects, cooldowns, running ability, buffered ability, and slotted abilities).
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = FNV1A_OFFSET_BASIS;
+        h = fnv1a_bytes(h, &self.tick.to_le_bytes());
+        h = fnv1a_bytes(h, &self.hitstop_remaining.to_le_bytes());
+
+        // Attributes (BTreeMap -> deterministic key order).
+        h = fnv1a_bytes(h, &(self.attributes.attributes.len() as u64).to_le_bytes());
+        for (name, val) in &self.attributes.attributes {
+            h = fnv1a_str(h, name);
+            h = fnv1a_f64(h, val.base);
+            h = fnv1a_f64(h, val.current);
+            h = fnv1a_f64(h, val.min);
+            h = fnv1a_f64(h, val.max);
+            h = fnv1a_opt_str(h, val.max_attribute.as_deref());
+            h = fnv1a_bytes(h, &[u8::from(val.proportional_max_scaling)]);
+        }
+
+        // Loose tags (BTreeSet -> deterministic order).
+        h = fnv1a_bytes(h, &(self.loose_tags.len() as u64).to_le_bytes());
+        for tag in self.loose_tags.iter() {
+            h = fnv1a_str(h, tag.as_str());
+        }
+
+        // Active effects.
+        h = fnv1a_bytes(h, &(self.active_effects.len() as u64).to_le_bytes());
+        for active in &self.active_effects {
+            h = fnv1a_str(h, &active.effect.id);
+            h = fnv1a_opt_str(h, active.source_id.as_deref());
+            h = fnv1a_bytes(h, &active.stacks.to_le_bytes());
+            h = fnv1a_opt_u32(h, active.remaining_ticks);
+            h = fnv1a_opt_u32(h, active.ticks_until_period);
+            h = fnv1a_opt_u32(h, active.effect.period_ticks);
+            h = fnv1a_bytes(h, &active.effect.max_stacks.to_le_bytes());
+            match active.effect.duration {
+                EffectDuration::Instant => h = fnv1a_bytes(h, &[0]),
+                EffectDuration::Duration { ticks } => {
+                    h = fnv1a_bytes(h, &[1]);
+                    h = fnv1a_bytes(h, &ticks.to_le_bytes());
+                }
+                EffectDuration::Infinite => h = fnv1a_bytes(h, &[2]),
+            }
+            h = fnv1a_bytes(h, &(active.effect.granted_tags.len() as u64).to_le_bytes());
+            for tag in active.effect.granted_tags.iter() {
+                h = fnv1a_str(h, tag.as_str());
+            }
+            h = fnv1a_bytes(h, &(active.effect.modifiers.len() as u64).to_le_bytes());
+            for m in &active.effect.modifiers {
+                h = fnv1a_str(h, &m.attribute);
+                let op_byte = match m.op {
+                    ModifierOp::Add => 0_u8,
+                    ModifierOp::Multiply => 1_u8,
+                    ModifierOp::Override => 2_u8,
+                };
+                h = fnv1a_bytes(h, &[op_byte]);
+                h = fnv1a_f64(h, m.magnitude);
+            }
+        }
+
+        // Cooldowns (BTreeMap -> deterministic order).
+        h = fnv1a_bytes(h, &(self.cooldowns.len() as u64).to_le_bytes());
+        for (id, &rem) in &self.cooldowns {
+            h = fnv1a_str(h, id);
+            h = fnv1a_bytes(h, &rem.to_le_bytes());
+        }
+        h = fnv1a_bytes(h, &(self.tag_cooldowns.len() as u64).to_le_bytes());
+        for (tag, &(rem, total)) in &self.tag_cooldowns {
+            h = fnv1a_str(h, tag.as_str());
+            h = fnv1a_bytes(h, &rem.to_le_bytes());
+            h = fnv1a_bytes(h, &total.to_le_bytes());
+        }
+
+        // Running ability.
+        match &self.running_ability {
+            Some(running) => {
+                h = fnv1a_bytes(h, &[1]);
+                h = fnv1a_str(h, &running.ability_id);
+                h = fnv1a_bytes(h, &running.elapsed_ticks.to_le_bytes());
+            }
+            None => {
+                h = fnv1a_bytes(h, &[0]);
+            }
+        }
+
+        // Buffered ability.
+        match &self.buffered_ability {
+            Some((id, rem)) => {
+                h = fnv1a_bytes(h, &[1]);
+                h = fnv1a_str(h, id);
+                h = fnv1a_bytes(h, &rem.to_le_bytes());
+            }
+            None => {
+                h = fnv1a_bytes(h, &[0]);
+            }
+        }
+
+        // Slotted abilities (BTreeMap -> deterministic order).
+        h = fnv1a_bytes(h, &(self.slotted_abilities.len() as u64).to_le_bytes());
+        for (slot, ability_id) in &self.slotted_abilities {
+            h = fnv1a_str(h, slot);
+            h = fnv1a_str(h, ability_id);
+        }
+
+        h
+    }
+
     /// Captures a bit-exact rollback snapshot.
     pub fn snapshot(&self) -> AbilitySystemSnapshot {
         AbilitySystemSnapshot {
@@ -1429,6 +2454,7 @@ impl AbilitySystemComponent {
         self.hitstop_remaining = snap.hitstop_remaining;
         self.buffered_ability = snap.buffered_ability;
         self.events = snap.events;
+        self.mark_attributes_dirty();
         self.recalculate_attributes();
     }
 }
@@ -1455,6 +2481,56 @@ mod tests {
         let before = asc.attributes.clone();
         asc.step_tick();
         assert_eq!(asc.attributes, before);
+    }
+
+    #[test]
+    fn chained_dynamic_bounds_stabilize_and_match_restore() {
+        let mut attrs = AttributeSet::new();
+        attrs.define("Health", 100.0, 0.0, 1000.0);
+        attrs.define("MaxHealth", 100.0, 0.0, 1000.0);
+        attrs.define("Limit", 100.0, 0.0, 1000.0);
+        attrs.bind_max_attribute_with_scaling("Health", "MaxHealth", false);
+        attrs.bind_max_attribute_with_scaling("MaxHealth", "Limit", false);
+        let mut asc = AbilitySystemComponent::new(attrs);
+        asc.recalculate_attributes();
+
+        asc.attributes.attributes.get_mut("Limit").unwrap().base = 50.0;
+        asc.recalculate_attributes();
+        assert_eq!(asc.attributes.current("MaxHealth"), Some(50.0));
+        assert_eq!(asc.attributes.current("Health"), Some(50.0));
+
+        let snap = asc.snapshot();
+        asc.recalculate_attributes();
+        assert_eq!(asc.attributes.current("Health"), Some(50.0));
+
+        let mut restored = asc.clone();
+        restored.restore(snap);
+        assert_eq!(restored.attributes.current("MaxHealth"), Some(50.0));
+        assert_eq!(restored.attributes.current("Health"), Some(50.0));
+
+        // Proportional 3-level chain scales each level once without double scaling.
+        let mut p_attrs = AttributeSet::new();
+        p_attrs.define("Health", 80.0, 0.0, 1000.0);
+        p_attrs.define("MaxHealth", 100.0, 0.0, 1000.0);
+        p_attrs.define("Limit", 100.0, 0.0, 1000.0);
+        p_attrs.bind_max_attribute("Health", "MaxHealth");
+        p_attrs.bind_max_attribute("MaxHealth", "Limit");
+        let mut p_asc = AbilitySystemComponent::new(p_attrs);
+        p_asc.recalculate_attributes();
+        p_asc.attributes.attributes.get_mut("Limit").unwrap().base = 50.0;
+        p_asc.recalculate_attributes();
+        assert_eq!(p_asc.attributes.current("MaxHealth"), Some(50.0));
+        assert_eq!(p_asc.attributes.current("Health"), Some(40.0));
+
+        // Cyclic dynamic bounds must stay dirty rather than caching an unstable state.
+        let mut c_attrs = AttributeSet::new();
+        c_attrs.define("A", 100.0, 0.0, 1000.0);
+        c_attrs.define("B", 80.0, 0.0, 1000.0);
+        c_attrs.bind_max_attribute_with_scaling("A", "B", false);
+        c_attrs.bind_max_attribute_with_scaling("B", "A", false);
+        let mut c_asc = AbilitySystemComponent::new(c_attrs);
+        c_asc.recalculate_attributes();
+        assert!(c_asc.attr_cache.dirty);
     }
 
     fn sample_rpg_asc() -> AbilitySystemComponent {
@@ -1886,5 +2962,98 @@ mod tests {
         assert!(asc.try_activate_slot("Skill.0").is_err());
         assert!(asc.revoke_ability("skill_ice").is_some());
         assert!(asc.try_activate_slot("Skill.1").is_err());
+    }
+
+    #[test]
+    fn recalculate_attributes_zero_alloc_matches_bounds_stacks_and_chained_max() {
+        let mut attrs = AttributeSet::default();
+        attrs.attributes.insert(
+            "Cap".into(),
+            AttributeValue::new(100.0, 0.0, 1000.0),
+        );
+        attrs.attributes.insert(
+            "Mid".into(),
+            AttributeValue::new(80.0, 0.0, 1000.0),
+        );
+        attrs.bind_max_attribute_with_scaling("Mid", "Cap", true);
+        attrs.attributes.insert(
+            "Leaf".into(),
+            AttributeValue::new(40.0, 0.0, 1000.0),
+        );
+        attrs.bind_max_attribute_with_scaling("Leaf", "Mid", true);
+        attrs.attributes.insert(
+            "MissingMax".into(),
+            AttributeValue::new(25.0, 0.0, 50.0),
+        );
+        attrs.attributes.get_mut("MissingMax").unwrap().max_attribute =
+            Some("DoesNotExist".into());
+
+        let mut asc = AbilitySystemComponent::new(attrs);
+        let buff = GameplayEffect {
+            id: "stack_buff".into(),
+            duration: EffectDuration::Duration { ticks: 60 },
+            period_ticks: None,
+            modifiers: vec![
+                AttributeModifier {
+                    attribute: "Cap".into(),
+                    op: ModifierOp::Multiply,
+                    magnitude: 1.5,
+                },
+                AttributeModifier {
+                    attribute: "UnknownAttr".into(),
+                    op: ModifierOp::Add,
+                    magnitude: 99.0,
+                },
+            ],
+            granted_tags: GameplayTagContainer::default(),
+            max_stacks: 3,
+        };
+        asc.apply_effect(buff.clone());
+        asc.apply_effect(buff);
+        // Cap = 100 * 1.5^2 = 225.0; Mid scales 80 -> 180 (from old_max=100);
+        // Leaf resolves in dependency order after Mid, scaling 40 -> 90 (from old_max=80).
+        assert!((asc.attributes.current("Cap").unwrap() - 225.0).abs() < 1e-9);
+        assert!((asc.attributes.current("Mid").unwrap() - 180.0).abs() < 1e-9);
+        assert!((asc.attributes.current("Leaf").unwrap() - 90.0).abs() < 1e-9);
+        assert!((asc.attributes.current("MissingMax").unwrap() - 25.0).abs() < 1e-9);
+
+        // Also exercise the heap fallback (`n > 32` attributes, `> 8` bound attributes).
+        let mut wide_attrs = AttributeSet::default();
+        for i in 0..10 {
+            wide_attrs.attributes.insert(
+                format!("Max{i:02}"),
+                AttributeValue::new(100.0, 0.0, 1000.0),
+            );
+            wide_attrs.attributes.insert(
+                format!("Cur{i:02}"),
+                AttributeValue::new(50.0, 0.0, 1000.0),
+            );
+            wide_attrs.bind_max_attribute_with_scaling(&format!("Cur{i:02}"), format!("Max{i:02}"), true);
+        }
+        for i in 0..16 {
+            wide_attrs.attributes.insert(
+                format!("Extra{i:02}"),
+                AttributeValue::new(10.0, 0.0, 100.0),
+            );
+        }
+        let mut wide_asc = AbilitySystemComponent::new(wide_attrs);
+        wide_asc.apply_effect(GameplayEffect {
+            id: "wide_buff".into(),
+            duration: EffectDuration::Infinite,
+            period_ticks: None,
+            modifiers: (0..10)
+                .map(|i| AttributeModifier {
+                    attribute: format!("Max{i:02}"),
+                    op: ModifierOp::Multiply,
+                    magnitude: 2.0,
+                })
+                .collect(),
+            granted_tags: GameplayTagContainer::default(),
+            max_stacks: 1,
+        });
+        for i in 0..10 {
+            assert!((wide_asc.attributes.current(&format!("Max{i:02}")).unwrap() - 200.0).abs() < 1e-9);
+            assert!((wide_asc.attributes.current(&format!("Cur{i:02}")).unwrap() - 100.0).abs() < 1e-9);
+        }
     }
 }

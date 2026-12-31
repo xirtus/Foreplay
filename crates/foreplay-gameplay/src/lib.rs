@@ -16,6 +16,7 @@ pub mod neptune_water;
 pub mod oxide_body;
 pub mod pilot;
 pub mod surf;
+pub mod spatial;
 pub mod surface;
 pub mod testworld;
 pub mod vehicle;

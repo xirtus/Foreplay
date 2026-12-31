@@ -194,23 +194,34 @@ pub const PIG: Way = Way {
 /// Below this speed it takes shorter strides, not slower ones.
 const CREEP: f32 = 0.16;
 
+#[inline]
+fn safe_speed(speed: f32) -> f32 {
+    if speed.is_finite() {
+        speed.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 impl Way {
     /// Length of a stride at this speed.
     #[must_use]
     pub fn stride(&self, speed: f32) -> f32 {
+        let s = safe_speed(speed);
         let at = |v: f32| {
             let [a, b] = self.stride.map(|[still, more]| still + more * v);
             a.min(b)
         };
-        at(speed.max(CREEP)) * (speed / CREEP).clamp(0.05, 1.0)
+        at(s.max(CREEP)) * (s / CREEP).clamp(0.05, 1.0)
     }
 
     /// The part of a stride a foot stands on the ground at this speed.
     #[must_use]
     pub fn stands(&self, speed: f32) -> f32 {
+        let s = safe_speed(speed);
         let [a, b] = self
             .stands
-            .map(|[one, less]| one - less * speed.max(0.01).ln());
+            .map(|[one, less]| one - less * s.max(0.01).ln());
         a.max(b).clamp(0.12, 0.78)
     }
 }
@@ -311,6 +322,32 @@ mod tests {
             let (s, d) = (ELEPHANT.stride(u), ELEPHANT.stands(u));
             assert!((s / (2.0 * u.powf(0.35)) - 1.0).abs() < 0.07, "at {u}: {s}");
             assert!((d - (0.53 - 0.32 * u.log10())).abs() < 0.02, "at {u}: {d}");
+        }
+    }
+
+    #[test]
+    fn guards_degenerate_speeds_and_non_finite_inputs() {
+        let ways = [
+            DOG, CAT, HORSE, DEER, BEAR, RACCOON, MOUSE, HARE, SQUIRREL, CAMEL, HIPPO, CROCODILE,
+            ALLIGATOR, ELEPHANT, OX, GIRAFFE, PIG,
+        ];
+        for way in ways {
+            for speed in [
+                0.0f32,
+                -1.0,
+                f32::NAN,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                1e-8,
+                0.25,
+                1.0,
+                5.0,
+            ] {
+                let s = way.stride(speed);
+                let d = way.stands(speed);
+                assert!(s.is_finite() && s >= 0.0, "stride({speed})={s}");
+                assert!(d.is_finite() && (0.12..=0.78).contains(&d), "stands({speed})={d}");
+            }
         }
     }
 }

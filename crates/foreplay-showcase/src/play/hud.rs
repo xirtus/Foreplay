@@ -363,6 +363,14 @@ impl HudRenderer {
         Self { module, layout, pipelines: Default::default(), bind_group, vb: None, glyphs, atlas_size: (w as f32, h as f32) }
     }
 
+    /// Prepare the font atlas and the window's first pipeline together.
+    /// Vertex data still comes exclusively from the current frame.
+    pub(crate) fn for_view(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let mut hud = Self::new(device, queue);
+        hud.pipeline(device, format);
+        hud
+    }
+
     fn pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
         self.pipelines.entry(format).or_insert_with(|| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

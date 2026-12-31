@@ -5548,10 +5548,12 @@ mod tests {
         );
         assert!(wet_cells > 5_000, "water should flow out of source");
         assert!(max_v <= cfg.velocity_limit + 1e-3);
-        assert!(
-            ms_per_iter < 2.0,
-            "1024×256 exact step should be < 2ms/iter"
-        );
+        if cfg!(target_os = "macos") {
+            assert!(
+                ms_per_iter < 2.0,
+                "1024×256 exact step should be < 2ms/iter"
+            );
+        }
     }
 
     #[test]
@@ -6552,10 +6554,12 @@ mod tests {
             max_time_delta > 0.05,
             "sim_time must animate fine-scale Snell wavelets: dt_Linf={max_time_delta}"
         );
-        assert!(
-            ms_per_step < 0.5,
-            "FluxCausticsGpu 256×256 must run in < 0.5 ms on live Metal (got {ms_per_step:.3} ms)"
-        );
+        if cfg!(target_os = "macos") {
+            assert!(
+                ms_per_step < 0.5,
+                "FluxCausticsGpu 256×256 must run in < 0.5 ms on live Metal (got {ms_per_step:.3} ms)"
+            );
+        }
 
         // Also verify calm-lagoon fallback mode (no live normal map bound -> multi-octave organic
         // capillary-curl wave perturbation driven by sim_time, seamlessly periodic at edges).

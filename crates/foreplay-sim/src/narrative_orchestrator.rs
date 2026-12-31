@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bevy_ecs::prelude::{Component, Query};
+use bevy_ecs::prelude::{Query, Resource};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -257,7 +257,10 @@ pub enum NarrativeError {
 
 /// Pure-Rust ECS `NarrativeOrchestrator` managing authored episodes, branching beats,
 /// timed 120 Hz choice windows, remembered visit counters, and typed `NarrativeEvent` outputs.
-#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// In Bevy `0.20`, deriving [`Resource`] also implements `Component`, so this type can be
+/// used either as a singleton `World` resource or attached to entities.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NarrativeOrchestrator {
     episodes: BTreeMap<EpisodeId, EpisodeDef>,
     active_episode: Option<EpisodeId>,
@@ -366,6 +369,9 @@ impl NarrativeOrchestrator {
     }
 
     /// Starts `episode_id` if no episode is active and all prerequisite gates pass.
+    ///
+    /// Atomic on error: if the entry beat or any resolved visit-branch target is unknown,
+    /// no runtime state or pending events are mutated.
     pub fn start_episode(&mut self, episode_id: EpisodeId) -> Result<BeatId, NarrativeError> {
         if let Some(current) = self.active_episode {
             return Err(NarrativeError::EpisodeAlreadyActive(current));
@@ -384,21 +390,11 @@ impl NarrativeOrchestrator {
             return Err(NarrativeError::PrerequisitesNotMet(episode_id));
         }
 
-        // Resolve episode-level visit branch (highest matching `min_visits`).
-        let mut entry_beat = episode.entry_beat;
-        let mut best_min_visits = 0u32;
-        for branch in &episode.visit_branches {
-            if next_visit_count >= branch.min_visits && branch.min_visits >= best_min_visits {
-                best_min_visits = branch.min_visits;
-                entry_beat = branch.target_beat;
-            }
-        }
-        if !episode.beats.contains_key(&entry_beat) {
-            return Err(NarrativeError::UnknownBeat {
-                episode: episode_id,
-                beat: entry_beat,
-            });
-        }
+        // Resolve episode-level visit branch (strict highest matching `min_visits >= 1`).
+        let entry_beat =
+            Self::resolve_visit_branch(episode.entry_beat, &episode.visit_branches, next_visit_count);
+        // Validate the entire beat-entry plan BEFORE mutating any state or emitting events.
+        let enter_plan = self.plan_enter_beat(episode_id, entry_beat)?;
 
         self.episode_visits.insert(episode_id, next_visit_count);
         self.active_episode = Some(episode_id);
@@ -407,7 +403,7 @@ impl NarrativeOrchestrator {
             entry_beat,
         });
 
-        self.enter_beat(episode_id, entry_beat)
+        Ok(self.commit_enter_beat(episode_id, enter_plan))
     }
 
     /// Returns the currently eligible choices for the active beat.
@@ -452,9 +448,13 @@ impl NarrativeOrchestrator {
         }
 
         let auto_next = beat.auto_next;
-        self.choice_timer_ticks = None;
         match auto_next {
-            Some(next_beat) => Ok(Some(self.enter_beat(episode_id, next_beat)?)),
+            Some(next_beat) => {
+                // Validate target beat & any visit-branch target BEFORE mutating timer or state.
+                let enter_plan = self.plan_enter_beat(episode_id, next_beat)?;
+                self.choice_timer_ticks = None;
+                Ok(Some(self.commit_enter_beat(episode_id, enter_plan)))
+            }
             None => {
                 self.complete_active_episode(episode_id);
                 Ok(None)
@@ -534,11 +534,30 @@ impl NarrativeOrchestrator {
         h.finish()
     }
 
-    fn enter_beat(
-        &mut self,
+    fn resolve_visit_branch(
+        default_beat: BeatId,
+        visit_branches: &[VisitBranch],
+        upcoming_visits: u32,
+    ) -> BeatId {
+        let mut target = default_beat;
+        let mut best_min_visits = 0u32;
+        for branch in visit_branches {
+            if branch.min_visits == 0 {
+                continue;
+            }
+            if upcoming_visits >= branch.min_visits && branch.min_visits > best_min_visits {
+                best_min_visits = branch.min_visits;
+                target = branch.target_beat;
+            }
+        }
+        target
+    }
+
+    fn plan_enter_beat(
+        &self,
         episode_id: EpisodeId,
         requested_beat: BeatId,
-    ) -> Result<BeatId, NarrativeError> {
+    ) -> Result<EnterBeatPlan, NarrativeError> {
         let initial_beat = self
             .episodes
             .get(&episode_id)
@@ -548,24 +567,12 @@ impl NarrativeOrchestrator {
                 beat: requested_beat,
             })?;
 
-        // Check beat-level revisit redirections based on the upcoming visit count.
         let upcoming_requested_visits = self.beat_visit_count(requested_beat).saturating_add(1);
-        let mut resolved_beat_id = requested_beat;
-        let mut best_min_visits = 0u32;
-        for branch in &initial_beat.visit_branches {
-            if upcoming_requested_visits >= branch.min_visits
-                && branch.min_visits >= best_min_visits
-            {
-                best_min_visits = branch.min_visits;
-                resolved_beat_id = branch.target_beat;
-            }
-        }
-
-        // Record the visit on the requested beat if redirected, and always on the resolved beat.
-        if resolved_beat_id != requested_beat {
-            self.beat_visits
-                .insert(requested_beat, upcoming_requested_visits);
-        }
+        let resolved_beat_id = Self::resolve_visit_branch(
+            requested_beat,
+            &initial_beat.visit_branches,
+            upcoming_requested_visits,
+        );
 
         let resolved_beat = self
             .episodes
@@ -576,26 +583,38 @@ impl NarrativeOrchestrator {
                 beat: resolved_beat_id,
             })?;
 
-        let speaker = resolved_beat.speaker;
-        let gesture = resolved_beat.gesture;
-        let timer = resolved_beat.timed_window.map(|w| w.duration_ticks.max(1));
-        let effects = resolved_beat.on_enter_effects.clone();
+        Ok(EnterBeatPlan {
+            requested_beat,
+            upcoming_requested_visits,
+            resolved_beat_id,
+            speaker: resolved_beat.speaker,
+            gesture: resolved_beat.gesture,
+            timer: resolved_beat.timed_window.map(|w| w.duration_ticks.max(1)),
+            effects: resolved_beat.on_enter_effects.clone(),
+        })
+    }
 
-        let visit_count = self.beat_visit_count(resolved_beat_id).saturating_add(1);
-        self.beat_visits.insert(resolved_beat_id, visit_count);
-        self.active_beat = Some(resolved_beat_id);
-        self.choice_timer_ticks = timer;
+    fn commit_enter_beat(&mut self, episode_id: EpisodeId, plan: EnterBeatPlan) -> BeatId {
+        if plan.resolved_beat_id != plan.requested_beat {
+            self.beat_visits
+                .insert(plan.requested_beat, plan.upcoming_requested_visits);
+        }
+
+        let visit_count = self.beat_visit_count(plan.resolved_beat_id).saturating_add(1);
+        self.beat_visits.insert(plan.resolved_beat_id, visit_count);
+        self.active_beat = Some(plan.resolved_beat_id);
+        self.choice_timer_ticks = plan.timer;
 
         self.pending_events.push(NarrativeEvent::BeatEntered {
             episode: episode_id,
-            beat: resolved_beat_id,
-            speaker,
-            gesture,
+            beat: plan.resolved_beat_id,
+            speaker: plan.speaker,
+            gesture: plan.gesture,
             visit_count,
         });
 
-        self.apply_effects(&effects);
-        Ok(resolved_beat_id)
+        self.apply_effects(&plan.effects);
+        plan.resolved_beat_id
     }
 
     fn resolve_choice(
@@ -634,6 +653,11 @@ impl NarrativeOrchestrator {
 
         let next_beat = choice.next_beat;
         let effects = choice.effects.clone();
+        // Validate the destination beat (and any visit-branch target) BEFORE mutating any state.
+        let enter_plan = match next_beat {
+            Some(target) => Some(self.plan_enter_beat(episode_id, target)?),
+            None => None,
+        };
 
         self.choice_timer_ticks = None;
         self.pending_events.push(NarrativeEvent::ChoiceResolved {
@@ -644,8 +668,8 @@ impl NarrativeOrchestrator {
         });
         self.apply_effects(&effects);
 
-        match next_beat {
-            Some(target) => Ok(Some(self.enter_beat(episode_id, target)?)),
+        match enter_plan {
+            Some(plan) => Ok(Some(self.commit_enter_beat(episode_id, plan))),
             None => {
                 self.complete_active_episode(episode_id);
                 Ok(None)
@@ -712,6 +736,16 @@ impl NarrativeOrchestrator {
             episode: episode_id,
         });
     }
+}
+
+struct EnterBeatPlan {
+    requested_beat: BeatId,
+    upcoming_requested_visits: u32,
+    resolved_beat_id: BeatId,
+    speaker: SpeakerId,
+    gesture: Option<GestureId>,
+    timer: Option<u32>,
+    effects: Vec<NarrativeEffect>,
 }
 
 /// Fixed-tick ECS system advancing all [`NarrativeOrchestrator`] components by one 120 Hz tick.

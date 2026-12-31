@@ -25,14 +25,15 @@ fn dither(q: vec2f) -> f32 {
 /// Both keep one clock for the whole box. A clock that ran faster where the gas is faster would
 /// draw lines around equal speeds.
 fn carried(q: vec3f, v: vec3f, size: f32) -> vec4f {
-    let span = s.fire.z;
+    let span = max(s.fire.z, 1e-4);
+    let safe_size = max(size, 1e-4);
     let beat = s.eye.w / span;
     let a = fract(beat); let b = fract(beat + 0.5);
     // carried further than this, a layer would be pulled out of shape
     let way = v * span; let far = length(way);
-    let go = way / (1.0 + far / (3.0 * size));
-    let na = textureSampleLevel(rough, tile, (q - go * (a - 0.5)) / (size * 4.0) + floor(beat) * vec3f(0.37, 0.11, 0.73), 0.0);
-    let nb = textureSampleLevel(rough, tile, (q - go * (b - 0.5)) / (size * 4.0) + floor(beat + 0.5) * vec3f(0.53, 0.29, 0.17) + 0.5, 0.0);
+    let go = way / (1.0 + far / (3.0 * safe_size));
+    let na = textureSampleLevel(rough, tile, (q - go * (a - 0.5)) / (safe_size * 4.0) + floor(beat) * vec3f(0.37, 0.11, 0.73), 0.0);
+    let nb = textureSampleLevel(rough, tile, (q - go * (b - 0.5)) / (safe_size * 4.0) + floor(beat + 0.5) * vec3f(0.53, 0.29, 0.17) + 0.5, 0.0);
     let w = abs(2.0 * a - 1.0);
     // mixing flattens both, so stretch it back
     return clamp((mix(na, nb, w) - 0.5) / sqrt(w * w + (1.0 - w) * (1.0 - w)) + 0.5, vec4f(0.0), vec4f(1.0));
@@ -71,8 +72,8 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
     let ray = normalize(some.xyz / some.w - eye);
     var far = 1e9;
     if (d != clear) { let hit = far_point(uv, d); far = distance(hit.xyz / hit.w, eye); }
-    let h = s.origin.w;
-    let size = vec3f(s.n.xyz) * h;
+    let h = max(s.origin.w, 1e-4);
+    let size = max(vec3f(s.n.xyz), vec3f(1.0)) * h;
     let inv = 1.0 / select(ray, vec3f(1e-6), abs(ray) < vec3f(1e-6));
     let t0 = (s.origin.xyz - eye) * inv; let t1 = (s.origin.xyz + size - eye) * inv;
     let lo = min(t0, t1); let hi = max(t0, t1);
@@ -88,13 +89,14 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
     var t = start + base * jitter;
     var through = 1.0;
     var sum = vec3f(0.0);
+    let full_dim = vec3f(textureDimensions(full));
     let blocks = vec3f(s.n.xyz) / 8.0;
     let side = 8.0 * h;
     var fine_ = 1.0;
     for (var i = 0; i < 700 && t < end && through > 0.01; i++) {
         let q = eye + ray * t;
         let u = (q - s.origin.xyz) / size;
-        let block = clamp(floor(u * blocks), vec3f(0.0), blocks - 1.0);
+        let block = clamp(floor(u * blocks), vec3f(0.0), full_dim - 1.0);
         let most = textureLoad(full, vec3i(block), 0).xy;
         if (most.x <= 0.0) {
             let a = (s.origin.xyz + block * side - q) * inv; let b = a + side * abs(inv) * sign(inv);
@@ -107,19 +109,25 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
         let step = base * (1.0 + 0.0015 * t / h) * fine_;
         var m = textureSampleLevel(gas, lin, u, 0.0);
         if (m.y + m.w * 30.0 + m.x < 0.004) { t += step; continue; }
-        let v = textureSampleLevel(vel, lin, u, 0.0).xyz + wind_at(q.y);
-        let rags = carried(q, v, s.ground.w);
-        let fine = carried(q + 13.7, v, s.ground.w * 0.27);
-        // shift the place we look at, so that edges curl, then eat into thin parts
-        let bent = u + ((rags.xyz - 0.5) * 2.2 + (fine.xyz - 0.5) * 0.8) * h * s.sky.w / size;
-        m = textureSampleLevel(gas, lin, bent, 0.0);
-        let tiny = carried(q + 5.1, v, s.ground.w * 0.085);
-        let r = rags.w * 0.50 + fine.w * 0.30 + tiny.w * 0.20;
-        // Thick smoke has billows; where it thins out it is torn into shreds with clear air between.
-        let raw = thick(m, s.soot.w, s.dust.w);
-        let body_ = smoothstep(0.1, 1.6, (raw.x + raw.y + young(m)) * h);
-        let eat = mix(1.0, mix(clamp((r - 0.40) * 6.0, 0.0, 2.4), clamp(2.9 * r - 0.45, 0.02, 3.0), body_), s.sky.w);
-        m.x *= 1.0 + s.sky.w * 0.55 * (r - 0.5);
+        var eat = 1.0;
+        var raw = thick(m, s.soot.w, s.dust.w);
+        if (s.sky.w > 1e-4 && (through > 0.02 || m.x >= 0.5)) {
+            let v = textureSampleLevel(vel, lin, u, 0.0).xyz + wind_at(q.y);
+            let rags = carried(q, v, s.ground.w);
+            let fine = carried(q + 13.7, v, s.ground.w * 0.27);
+            // shift the place we look at, so that edges curl, then eat into thin parts
+            let bent = u + ((rags.xyz - 0.5) * 2.2 + (fine.xyz - 0.5) * 0.8) * h * s.sky.w / size;
+            m = textureSampleLevel(gas, lin, bent, 0.0);
+            raw = thick(m, s.soot.w, s.dust.w);
+            if (raw.x + raw.y > 1e-5 || (m.z > 1e-5 && m.x * (1.0 + 0.275 * s.sky.w) > 0.5)) {
+                let tiny = carried(q + 5.1, v, s.ground.w * 0.085);
+                let r = rags.w * 0.50 + fine.w * 0.30 + tiny.w * 0.20;
+                // Thick smoke has billows; where it thins out it is torn into shreds with clear air between.
+                let body_ = smoothstep(0.1, 1.6, (raw.x + raw.y + young(m)) * h);
+                eat = mix(1.0, mix(clamp((r - 0.40) * 6.0, 0.0, 2.4), clamp(2.9 * r - 0.45, 0.02, 3.0), body_), s.sky.w);
+                m.x *= 1.0 + s.sky.w * 0.55 * (r - 0.5);
+            }
+        }
         let k = raw * eat;
         let glowing_soot = young(m) * eat;
         let all_ = k.x + k.y + glowing_soot;

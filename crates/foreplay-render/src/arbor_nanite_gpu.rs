@@ -36,6 +36,15 @@ use std::mem::size_of;
 
 use bevy_math::{Mat3, Quat, Vec2, Vec3};
 use bytemuck::{Pod, Zeroable};
+use foreplay_core::omm_impostor::{microtri_grid_center, microtri_grid_subsamples};
+
+pub use foreplay_core::omm_impostor::{
+    ImpostorOutlineLut as ImpostorOutlineLut16x18, ImpostorSilhouetteStrip,
+    SOFTWARE_OMM_256_MICROTRIS, SoftwareOmm256, bake_software_omm_256, bary_to_microtri_256_cpu,
+    eval_software_omm_256 as eval_software_omm_256_cpu, microtri_256_cell as microtri_256_cell_cpu,
+    microtri_256_index_to_bary_center as microtri_256_index_to_bary_center_cpu,
+    microtri_256_subsamples as microtri_256_subsamples_cpu,
+};
 
 use crate::vram_lean::{
     AliasingPlan, DEFAULT_VRAM_ALIGNMENT, TransientResourceDesc, TransientVramAliaser,
@@ -516,76 +525,6 @@ pub fn bary_to_microtri_index_cpu(bary: [f32; 3]) -> u32 {
     (row_start + 2 * iu + upper).min(63)
 }
 
-#[inline]
-fn microtri_grid_cell(idx: u32, n: u32) -> (u32, u32, bool) {
-    let total = n * n;
-    let clamped = idx.min(total - 1);
-    let mut iv = 0u32;
-    let mut row_start = 0u32;
-    for r in 0..n {
-        let next_start = (r + 1) * (2 * n - (r + 1));
-        if clamped < next_start {
-            iv = r;
-            row_start = r * (2 * n - r);
-            break;
-        }
-    }
-    let offset = clamped - row_start;
-    (offset >> 1, iv, (offset & 1) == 1)
-}
-
-#[inline]
-fn microtri_grid_center(idx: u32, n: u32) -> [f32; 3] {
-    let (iu, iv, upper) = microtri_grid_cell(idx, n);
-    let nf = n as f32;
-    let (uc, vc) = if !upper {
-        ((iu as f32 + 1.0 / 3.0) / nf, (iv as f32 + 1.0 / 3.0) / nf)
-    } else {
-        ((iu as f32 + 2.0 / 3.0) / nf, (iv as f32 + 2.0 / 3.0) / nf)
-    };
-    [(1.0 - uc - vc).max(0.0), uc, vc]
-}
-
-#[inline]
-fn microtri_grid_subsamples(idx: u32, n: u32) -> [[f32; 3]; 7] {
-    let (iu, iv, upper) = microtri_grid_cell(idx, n);
-    let nf = n as f32;
-    let (v0, v1, v2) = if !upper {
-        (
-            [iu as f32 / nf, iv as f32 / nf],
-            [(iu + 1) as f32 / nf, iv as f32 / nf],
-            [iu as f32 / nf, (iv + 1) as f32 / nf],
-        )
-    } else {
-        (
-            [(iu + 1) as f32 / nf, iv as f32 / nf],
-            [(iu + 1) as f32 / nf, (iv + 1) as f32 / nf],
-            [iu as f32 / nf, (iv + 1) as f32 / nf],
-        )
-    };
-    let from_uv = |u: f32, v: f32| -> [f32; 3] { [(1.0 - u - v).max(0.0), u, v] };
-    let c = [(v0[0] + v1[0] + v2[0]) / 3.0, (v0[1] + v1[1] + v2[1]) / 3.0];
-    let lerp = |a: [f32; 2], b: [f32; 2], t: f32| -> [f32; 2] {
-        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
-    };
-    let inset = 0.08f32;
-    let p0 = lerp(v0, c, inset);
-    let p1 = lerp(v1, c, inset);
-    let p2 = lerp(v2, c, inset);
-    let e01 = lerp(p0, p1, 0.5);
-    let e12 = lerp(p1, p2, 0.5);
-    let e20 = lerp(p2, p0, 0.5);
-    [
-        from_uv(c[0], c[1]),
-        from_uv(p0[0], p0[1]),
-        from_uv(p1[0], p1[1]),
-        from_uv(p2[0], p2[1]),
-        from_uv(e01[0], e01[1]),
-        from_uv(e12[0], e12[1]),
-        from_uv(e20[0], e20[1]),
-    ]
-}
-
 /// Returns the barycentric `(w, u, v)` centroid of micro-triangle `idx` in `0..64`.
 #[must_use]
 pub fn microtri_index_to_bary_center_cpu(idx: u32) -> [f32; 3] {
@@ -641,139 +580,7 @@ pub fn bake_software_omm_4state<F: Fn([f32; 3]) -> f32>(
     omm
 }
 
-/// Number of micro-triangles per [`SoftwareOmm256`] triangle (`16×16` barycentric grid).
-pub const SOFTWARE_OMM_256_MICROTRIS: usize = 256;
-
-/// 2-state `Software-OMM` opacity micromap bitmask (`32` bytes = `256` micro-triangles, `16×16`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
-pub struct SoftwareOmm256 {
-    pub words: [u32; 8],
-}
-
-impl Default for SoftwareOmm256 {
-    fn default() -> Self {
-        Self::all_opaque()
-    }
-}
-
-impl SoftwareOmm256 {
-    #[inline]
-    #[must_use]
-    pub const fn all_opaque() -> Self {
-        Self {
-            words: [u32::MAX; 8],
-        }
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn all_transparent() -> Self {
-        Self { words: [0; 8] }
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn is_opaque(self, micro_idx: u32) -> bool {
-        if micro_idx >= 256 {
-            return false;
-        }
-        let w = self.words[(micro_idx >> 5) as usize];
-        ((w >> (micro_idx & 31)) & 1) != 0
-    }
-
-    #[inline]
-    pub fn set_opaque(&mut self, micro_idx: u32, opaque: bool) {
-        if micro_idx >= 256 {
-            return;
-        }
-        let w = &mut self.words[(micro_idx >> 5) as usize];
-        let bit = 1u32 << (micro_idx & 31);
-        if opaque {
-            *w |= bit;
-        } else {
-            *w &= !bit;
-        }
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn opaque_count(self) -> u32 {
-        self.words[0].count_ones()
-            + self.words[1].count_ones()
-            + self.words[2].count_ones()
-            + self.words[3].count_ones()
-            + self.words[4].count_ones()
-            + self.words[5].count_ones()
-            + self.words[6].count_ones()
-            + self.words[7].count_ones()
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn skip_ratio(self) -> f32 {
-        (256 - self.opaque_count()) as f32 / 256.0
-    }
-}
-
-const _: () = assert!(size_of::<SoftwareOmm256>() == 32);
-
-/// Bijective `16×16` barycentric-to-micro-triangle index (`0..256`), matching WGSL `bary_to_microtri_256`.
-#[inline]
-#[must_use]
-pub fn bary_to_microtri_256_cpu(bary: [f32; 3]) -> u32 {
-    let u = bary[1].clamp(0.0, 1.0);
-    let v = bary[2].clamp(0.0, 1.0);
-    let su = u * 16.0;
-    let sv = v * 16.0;
-    let iv = (sv.floor() as u32).min(15);
-    let max_iu = 15 - iv;
-    let iu = (su.floor() as u32).min(max_iu);
-    let fu = su - (iu as f32);
-    let fv = sv - (iv as f32);
-    let upper = u32::from((fu + fv > 1.0) && (iu + iv < 15));
-    let row_start = iv * (32 - iv);
-    (row_start + 2 * iu + upper).min(255)
-}
-
-/// Returns `(iu, iv, upper)` for `16×16` micro-triangle `idx` in `0..256`.
-#[inline]
-#[must_use]
-pub fn microtri_256_cell_cpu(idx: u32) -> (u32, u32, bool) {
-    microtri_grid_cell(idx, 16)
-}
-
-/// Returns the barycentric `(w, u, v)` centroid of `16×16` micro-triangle `idx` in `0..256`.
-#[must_use]
-pub fn microtri_256_index_to_bary_center_cpu(idx: u32) -> [f32; 3] {
-    microtri_grid_center(idx, 16)
-}
-
-/// Returns 7 conservative barycentric points strictly inside `16×16` micro-triangle `idx` (`0..256`).
-#[must_use]
-pub fn microtri_256_subsamples_cpu(idx: u32) -> [[f32; 3]; 7] {
-    microtri_grid_subsamples(idx, 16)
-}
-
-/// Evaluate 2-state [`SoftwareOmm256`] at barycentric coordinates `bary`.
-#[inline]
-#[must_use]
-pub fn eval_software_omm_256_cpu(omm: SoftwareOmm256, bary: [f32; 3]) -> bool {
-    omm.is_opaque(bary_to_microtri_256_cpu(bary))
-}
-
-/// Bake a [`SoftwareOmm256`] (`16×16` = 256-micro-triangle mask) from an alpha mask closure.
-#[must_use]
-pub fn bake_software_omm_256<F: Fn([f32; 3]) -> f32>(cutoff: f32, alpha_fn: F) -> SoftwareOmm256 {
-    let mut omm = SoftwareOmm256::all_transparent();
-    for idx in 0..256u32 {
-        let samples = microtri_256_subsamples_cpu(idx);
-        if samples.iter().any(|&b| alpha_fn(b) >= cutoff) {
-            omm.set_opaque(idx, true);
-        }
-    }
-    omm
-}
+// `SoftwareOmm256` & helpers are re-exported from `foreplay_core::omm_impostor` above.
 
 // ============================================================================
 // 3. Tet-CWBVH8 + Spatial PTLAS
@@ -2736,118 +2543,7 @@ fn fs_bark_parallax_collar(in: BarkVary, @builtin(front_facing) ff: bool) -> @lo
 }
 "#;
 
-/// `16`-byte tight horizontal silhouette strip `[left, right, low, high]` (`impostor-outline.js`).
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct ImpostorSilhouetteStrip {
-    pub bounds: [f32; 4],
-}
-
-const _: () = assert!(size_of::<ImpostorSilhouetteStrip>() == 16);
-
-impl Default for ImpostorSilhouetteStrip {
-    fn default() -> Self {
-        Self {
-            bounds: [9.0, -9.0, 9.0, -9.0],
-        }
-    }
-}
-
-impl ImpostorSilhouetteStrip {
-    #[inline]
-    #[must_use]
-    pub const fn from_bounds(left: f32, right: f32, low: f32, high: f32) -> Self {
-        Self {
-            bounds: [left, right, low, high],
-        }
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn is_empty(self) -> bool {
-        self.bounds[1] <= self.bounds[0] || self.bounds[3] <= self.bounds[2]
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn area(self) -> f32 {
-        if self.is_empty() {
-            0.0
-        } else {
-            (self.bounds[1] - self.bounds[0]) * (self.bounds[3] - self.bounds[2])
-        }
-    }
-}
-
-/// `16×18` direction LUT of tight `8`-strip impostor bounds (`2,304` strips) eliminating empty-sky overdraw.
-#[derive(Clone, Debug)]
-pub struct ImpostorOutlineLut16x18 {
-    pub strips: Vec<ImpostorSilhouetteStrip>,
-}
-
-impl Default for ImpostorOutlineLut16x18 {
-    fn default() -> Self {
-        Self::tight_ellipsoid(0.65, 0.90)
-    }
-}
-
-impl ImpostorOutlineLut16x18 {
-    /// Construct a `16×18 × 8` strip LUT fitted tightly to a canopy ellipsoid `[half_w, half_h]`.
-    #[must_use]
-    pub fn tight_ellipsoid(half_w: f32, half_h: f32) -> Self {
-        let hw = half_w.clamp(0.15, 1.021);
-        let hh = half_h.clamp(0.15, 1.021);
-        let step = (2.0 * 1.021) / 8.0;
-        let mut strips = Vec::with_capacity(16 * 18 * 8);
-        for _row in 0..18 {
-            for _turn in 0..16 {
-                for s in 0..8 {
-                    let lo = s as f32 * step - 1.021;
-                    let hi = (s + 1) as f32 * step - 1.021;
-                    let y_mid = ((lo + hi) * 0.5).clamp(-hh, hh);
-                    if lo > hh || hi < -hh {
-                        strips.push(ImpostorSilhouetteStrip::default());
-                    } else {
-                        let span = (1.0 - (y_mid / hh).powi(2)).max(0.0).sqrt() * hw;
-                        strips.push(ImpostorSilhouetteStrip::from_bounds(
-                            -span.max(0.12),
-                            span.max(0.12),
-                            lo.max(-hh),
-                            hi.min(hh),
-                        ));
-                    }
-                }
-            }
-        }
-        Self { strips }
-    }
-
-    /// Lookup the `8` horizontal silhouette strips for normalized camera-from-tree `view_dir`.
-    #[must_use]
-    pub fn lookup_strips(&self, view_dir: Vec3) -> [ImpostorSilhouetteStrip; 8] {
-        let d = view_dir.normalize_or(Vec3::Z);
-        let az = d.x.atan2(d.z).rem_euclid(std::f32::consts::TAU);
-        let el = d.y.clamp(-1.0, 1.0).asin();
-        let turn = ((az / std::f32::consts::TAU) * 16.0).floor() as usize % 16;
-        let row = (((el + std::f32::consts::FRAC_PI_2) / std::f32::consts::PI) * 18.0)
-            .floor()
-            .clamp(0.0, 17.0) as usize;
-        let base = (row * 16 + turn) * 8;
-        let mut out = [ImpostorSilhouetteStrip::default(); 8];
-        out.copy_from_slice(&self.strips[base..base + 8]);
-        out
-    }
-
-    /// Average fraction of the square card covered (`< 1.0` eliminates empty-sky overdraw).
-    #[must_use]
-    pub fn average_coverage(&self) -> f32 {
-        if self.strips.is_empty() {
-            return 1.0;
-        }
-        let sum: f32 = self.strips.iter().map(|s| s.area()).sum();
-        (sum / (16.0 * 18.0 * 4.0)).clamp(0.0, 1.0)
-    }
-}
+// `ImpostorSilhouetteStrip` & `ImpostorOutlineLut16x18` are re-exported from `foreplay_core::omm_impostor` above.
 
 /// WGSL `ImpostorSilhouetteStrip` (`16×18` LUT tight `8`-strip vertex puller + iterative
 /// depth-parallax view reconstruction).
@@ -3099,6 +2795,16 @@ mod tests {
         let lut = ImpostorOutlineLut16x18::tight_ellipsoid(0.60, 0.88);
         assert_eq!(lut.strips.len(), 16 * 18 * 8);
         assert!(lut.average_coverage() < 0.70);
+        assert!(
+            WGSL_ARBOR_SHARED_LIB
+                .contains(foreplay_core::omm_impostor::WGSL_SOFTWARE_OMM_256.trim()),
+            "WGSL_ARBOR_SHARED_LIB drifted from foreplay_core::omm_impostor::WGSL_SOFTWARE_OMM_256"
+        );
+        assert!(
+            WGSL_IMPOSTOR_SILHOUETTE_STRIP
+                .contains("struct ImpostorSilhouetteStrip {\n    bounds: vec4<f32>,\n};"),
+            "WGSL_IMPOSTOR_SILHOUETTE_STRIP struct definition drifted"
+        );
     }
 
     #[test]

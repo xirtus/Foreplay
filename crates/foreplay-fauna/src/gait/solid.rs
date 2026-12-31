@@ -170,7 +170,7 @@ impl Walker {
     /// Its balls in this pose.
     pub(super) fn bulk_in(&self, joints: &[Joint]) -> Bulk {
         let mut all = [Ball::default(); BALLS];
-        for (to, (k, ball)) in all.iter_mut().zip(&self.bulk) {
+        for (to, (k, ball)) in all.iter_mut().zip(&self.contacts.get().bulk) {
             let (turn, at) = joints[*k];
             *to = Ball { at: at + turn * ball.at, ..*ball };
         }

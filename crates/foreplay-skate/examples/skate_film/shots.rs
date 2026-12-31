@@ -497,13 +497,13 @@ impl Take {
 pub fn all(parks: &[Park; 2]) -> Vec<Shot> {
     let [park, large] = parks;
     let (box_, ledge, rail, pad) = (
-        park.obstacle(ObstacleKind::Funbox),
-        park.obstacle(ObstacleKind::Ledge),
-        park.obstacle(ObstacleKind::Rail),
-        park.obstacle(ObstacleKind::ManualPad),
+        park.obstacle(ObstacleKind::Funbox).expect("default park has funbox"),
+        park.obstacle(ObstacleKind::Ledge).expect("default park has ledge"),
+        park.obstacle(ObstacleKind::Rail).expect("default park has rail"),
+        park.obstacle(ObstacleKind::ManualPad).expect("default park has manual pad"),
     );
     let bowl = park.shape.circles[0];
-    let gap = large.obstacle(ObstacleKind::Gap);
+    let gap = large.obstacle(ObstacleKind::Gap).expect("big park has gap");
     let deep = large.shape.circles[0];
     let v = Vec2::new;
     let foot = box_.half.x + box_.bank;

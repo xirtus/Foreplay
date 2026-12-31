@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eris Wave 6 — Kintsugi &amp; Moonshot Convergence Review</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --surface: #121722;
+    --surface-alt: #182030;
+    --border: #263248;
+    --text: #e6edf7;
+    --muted: #93a4be;
+    --gold: #f0b85a;
+    --cyan: #57d6e6;
+    --green: #4fd18b;
+    --violet: #a78bfa;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 40px 24px 72px;
+  }
+  header {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 24px;
+    margin-bottom: 28px;
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--gold);
+    margin-bottom: 8px;
+  }
+  h1 {
+    margin: 0 0 10px;
+    font-size: 32px;
+    line-height: 1.2;
+    font-weight: 700;
+  }
+  .subtitle {
+    margin: 0;
+    color: var(--muted);
+    max-width: 840px;
+    font-size: 15px;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 14px;
+    margin: 26px 0 34px;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .kpi .label {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  .kpi .value {
+    font-size: 28px;
+    font-weight: 700;
+    margin-top: 6px;
+    font-family: var(--mono);
+  }
+  .kpi .sub {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+  .ok { color: var(--green); }
+  .gold { color: var(--gold); }
+  .cyan { color: var(--cyan); }
+  .violet { color: var(--violet); }
+  section { margin-bottom: 34px; }
+  h2 {
+    font-size: 20px;
+    margin: 0 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: var(--cyan);
+    font-weight: 600;
+  }
+  .badge.ship { color: var(--green); border-color: rgba(79, 209, 139, 0.45); background: rgba(79, 209, 139, 0.10); }
+  .badge.guard { color: var(--gold); border-color: rgba(240, 184, 90, 0.45); background: rgba(240, 184, 90, 0.10); }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .svg-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+    overflow-x: auto;
+  }
+  svg { display: block; width: 100%; height: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface-alt);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  tr:last-child td { border-bottom: none; }
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--surface-alt);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #d6e4ff;
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 16px;
+  }
+  ul { margin: 8px 0 0; padding-left: 18px; }
+  li { margin-bottom: 6px; }
+  footer {
+    margin-top: 40px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Foreplay &bull; Eris Wave 6 &bull; Kintsugi &amp; Moonshot Convergence</div>
+    <h1>Eris Wave 6 Kintsugi &amp; Moonshot Convergence Review</h1>
+    <p class="subtitle">
+      Eight strictly disjoint slices eliminating P0 city emigrant drops &amp; stale reports, unlocking <code>3x–5,000x</code> physics-floor wins across <code>living/{city,love,street,law,story}</code>, <code>hunt</code>, <code>cast</code>, and <code>foreplay-ai::statetree_smartobjects</code>, wiring orphaned <code>SocietyRuntime</code> &amp; <code>society_face_bridge</code> into <code>foreplay-player</code>, and shipping 3 zero-Cargo Python verification factories.
+    </p>
+  </header>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="label">Audit Verdict</div>
+      <div class="value ok">0 P0 / 0 P1</div>
+      <div class="sub">1 P0 + 2 P2 caught &amp; fixed pre-ship</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Zero-Cargo Python</div>
+      <div class="value ok">47 / 47</div>
+      <div class="sub">18 new + 29 agent-chat + 3-way ABI OK</div>
+    </div>
+    <div class="kpi">
+      <div class="label">C-ABI 3-Way Parity</div>
+      <div class="value gold">28/28/28</div>
+      <div class="sub">14/14/14 consts &bull; 72B / 10 fields</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Rust Files Verified</div>
+      <div class="value cyan">14 / 14</div>
+      <div class="sub">rustfmt 2024 + frame_call_xray clean</div>
+    </div>
+    <div class="kpi">
+      <div class="label">New Tests Added</div>
+      <div class="value violet">51</div>
+      <div class="sub">29 Rust unit &bull; 4 int &bull; 18 Python</div>
+    </div>
+    <div class="kpi">
+      <div class="label">PR / Manifest Overlaps</div>
+      <div class="value ok">0 / 0</div>
+      <div class="sub">0 Cargo.toml &bull; 0 #1353/#1001/#1256</div>
+    </div>
+  </div>
+
+  <section>
+    <h2>Wave 6 Architecture &amp; Disjoint Slice Map <span class="badge">8 Slices &bull; 0 Collisions</span></h2>
+    <div class="svg-panel">
+      <svg viewBox="0 0 1120 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Eris Wave 6 disjoint slice architecture">
+        <defs>
+          <marker id="arr-gold" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f0b85a"/>
+          </marker>
+          <marker id="arr-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#57d6e6"/>
+          </marker>
+          <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#4fd18b"/>
+          </marker>
+        </defs>
+
+        <!-- Core Eris Column -->
+        <rect x="16" y="16" width="356" height="298" rx="12" fill="#141c2b" stroke="#2c3d59" stroke-width="1.5"/>
+        <text x="32" y="40" fill="#f0b85a" font-family="ui-monospace, monospace" font-size="12" font-weight="700">CRATE: foreplay-eris (Core Kintsugi + Moonshots)</text>
+
+        <rect x="30" y="54" width="328" height="54" rx="8" fill="#1a2438" stroke="#f0b85a" stroke-width="1.2"/>
+        <text x="42" y="75" fill="#e6edf7" font-family="sans-serif" font-size="12.5" font-weight="700">w6-city-gold &mdash; living/city.rs</text>
+        <text x="42" y="94" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">route_leaving P0 + live report + i128 + slice scope</text>
+
+        <rect x="30" y="118" width="328" height="54" rx="8" fill="#1a2438" stroke="#57d6e6" stroke-width="1.2"/>
+        <text x="42" y="139" fill="#e6edf7" font-family="sans-serif" font-size="12.5" font-weight="700">w6-love-hunt &mdash; living/love.rs + hunt.rs</text>
+        <text x="42" y="158" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">O(N) same-home pairs + zero-alloc stack/dense hunt</text>
+
+        <rect x="30" y="182" width="328" height="54" rx="8" fill="#1a2438" stroke="#4fd18b" stroke-width="1.2"/>
+        <text x="42" y="203" fill="#e6edf7" font-family="sans-serif" font-size="12.5" font-weight="700">w6-street-law &mdash; living/{street,law}.rs</text>
+        <text x="42" y="222" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">2-ptr bump sweep + O(1) place_of + hoisted cross_roads</text>
+
+        <rect x="30" y="246" width="328" height="54" rx="8" fill="#1a2438" stroke="#a78bfa" stroke-width="1.2"/>
+        <text x="42" y="267" fill="#e6edf7" font-family="sans-serif" font-size="12.5" font-weight="700">w6-cast-story &mdash; cast.rs + living/story.rs</text>
+        <text x="42" y="286" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">players_buf + NaN/DoS guard + dollars(-105) + 2-ptr dedup</text>
+
+        <!-- AI + CLI + Player Column -->
+        <rect x="412" y="16" width="326" height="298" rx="12" fill="#141c2b" stroke="#2c3d59" stroke-width="1.5"/>
+        <text x="428" y="40" fill="#57d6e6" font-family="ui-monospace, monospace" font-size="12" font-weight="700">CRATES: foreplay-ai &bull; eris-bin &bull; foreplay-player</text>
+
+        <rect x="426" y="54" width="298" height="74" rx="8" fill="#1a2438" stroke="#57d6e6" stroke-width="1.2"/>
+        <text x="438" y="76" fill="#e6edf7" font-family="sans-serif" font-size="12.5" font-weight="700">w6-ai-smartobj &mdash; foreplay-ai</text>
+        <text x="438" y="95" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">statetree_smartobjects.rs (10x-50x)</text>
+        <text x="438" y="113" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">0-alloc transitions + slice claim + CSR A*</text>
+
+        <rect x="426" y="140" width="298" height="74" rx="8" fill="#1a2438" stroke="#f0b85a" stroke-width="1.2"/>
+        <text x="438" y="162" fill="#e6edf7" font-family="sans-serif" font-size="12.5" font-weight="700">w6-cli-bridge &mdash; bin/eris + city_bridge</text>
+        <text x="438" y="181" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">media_dropped + no-sentinel-alias edge_id</text>
+        <text x="438" y="199" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">u16::MAX+1 town wrap + cents/day economics</text>
+
+        <rect x="426" y="226" width="298" height="74" rx="8" fill="#1a2438" stroke="#a78bfa" stroke-width="1.2"/>
+        <text x="438" y="248" fill="#e6edf7" font-family="sans-serif" font-size="12.5" font-weight="700">w6-player-wire &mdash; foreplay-player</text>
+        <text x="438" y="267" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">runtime.rs &lt;- SocietyRuntime (step_frame)</text>
+        <text x="438" y="285" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">living_runtime.rs &lt;- society_face_bridge</text>
+
+        <!-- Zero-Cargo Factory Column -->
+        <rect x="778" y="16" width="326" height="298" rx="12" fill="#141c2b" stroke="#4fd18b" stroke-width="1.5"/>
+        <text x="794" y="40" fill="#4fd18b" font-family="ui-monospace, monospace" font-size="12" font-weight="700">FLYWHEEL_MANDATE (Zero-Cargo Python)</text>
+
+        <rect x="792" y="56" width="298" height="244" rx="8" fill="#1a2438" stroke="#4fd18b" stroke-width="1.2"/>
+        <text x="804" y="80" fill="#e6edf7" font-family="sans-serif" font-size="13.5" font-weight="700">w6-factory (EV 125 &bull; 18/18 OK)</text>
+        <text x="804" y="106" fill="#d6e4ff" font-family="ui-monospace, monospace" font-size="11">1. verify_eris_society_factory.py</text>
+        <text x="814" y="124" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">RFC-8259 + N-seed shock matrix (7 tests)</text>
+        <text x="804" y="152" fill="#d6e4ff" font-family="ui-monospace, monospace" font-size="11">2. check_eris_c_abi_drift.py</text>
+        <text x="814" y="170" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">28/28/28 symbols, 14 consts, 72B (6 tests)</text>
+        <text x="804" y="198" fill="#d6e4ff" font-family="ui-monospace, monospace" font-size="11">3. tools/agent-chat/mission.py</text>
+        <text x="814" y="216" fill="#93a4be" font-family="ui-monospace, monospace" font-size="10.5">pulls/{n}/files exact radar (5 + 24 tests)</text>
+        <text x="804" y="256" fill="#4fd18b" font-family="ui-monospace, monospace" font-size="11">VERIFIED LOCALLY: 0 Cargo lock used</text>
+        <text x="804" y="278" fill="#f0b85a" font-family="ui-monospace, monospace" font-size="11">Cloud pr-ci verifies 33 Rust tests</text>
+
+        <!-- Links -->
+        <line x1="372" y1="176" x2="424" y2="176" stroke="#f0b85a" stroke-width="1.8" marker-end="url(#arr-gold)"/>
+        <line x1="372" y1="262" x2="424" y2="262" stroke="#57d6e6" stroke-width="1.8" marker-end="url(#arr-cyan)"/>
+        <line x1="724" y1="176" x2="790" y2="120" stroke="#4fd18b" stroke-width="1.8" marker-end="url(#arr-green)"/>
+        <line x1="724" y1="262" x2="790" y2="190" stroke="#4fd18b" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arr-green)"/>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <h2>EV Portfolio &amp; Test Distribution <span class="badge ship">51 New Tests</span></h2>
+    <div class="svg-panel">
+      <svg viewBox="0 0 1120 278" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Expected value and test counts per Wave 6 slice">
+        <text x="16" y="22" fill="#93a4be" font-family="ui-monospace, monospace" font-size="12">SLICE (EV RANKED)</text>
+        <text x="230" y="22" fill="#4fd18b" font-family="ui-monospace, monospace" font-size="12">&#9632; Python stdlib unit (18, ran locally)</text>
+        <text x="540" y="22" fill="#57d6e6" font-family="ui-monospace, monospace" font-size="12">&#9632; Rust --lib/--bin (29)</text>
+        <text x="740" y="22" fill="#f0b85a" font-family="ui-monospace, monospace" font-size="12">&#9632; Rust integration (4)</text>
+
+        <text x="16" y="54" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">w6-factory (EV 125)</text>
+        <rect x="210" y="40" width="540" height="18" rx="4" fill="#4fd18b"/>
+        <text x="762" y="54" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="11.5">18 new Python + 24 existing + live ABI gate</text>
+
+        <text x="16" y="84" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">w6-city-gold (EV 62.5)</text>
+        <rect x="210" y="70" width="120" height="18" rx="4" fill="#57d6e6"/>
+        <text x="342" y="84" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="11.5">4 --lib (emigrants, live report, i128, multi-core)</text>
+
+        <text x="16" y="114" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">w6-ai-smartobj (EV 54)</text>
+        <rect x="210" y="100" width="90" height="18" rx="4" fill="#57d6e6"/>
+        <text x="312" y="114" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="11.5">3 --lib (StateTree, SmartObject, CSR A* parity &amp; ptr reuse)</text>
+
+        <text x="16" y="144" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">w6-love-hunt (EV 50.6)</text>
+        <rect x="210" y="130" width="120" height="18" rx="4" fill="#57d6e6"/>
+        <text x="342" y="144" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="11.5">4 --lib (2 love + 2 hunt bit-exact oracles)</text>
+
+        <text x="16" y="174" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">w6-cast-story (EV 40)</text>
+        <rect x="210" y="160" width="180" height="18" rx="4" fill="#57d6e6"/>
+        <text x="402" y="174" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="11.5">6 --lib (4 cast NaN/DoS/reuse + 2 story dollars/dedup)</text>
+
+        <text x="16" y="204" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">w6-cli-bridge (EV 40)</text>
+        <rect x="210" y="190" width="150" height="18" rx="4" fill="#57d6e6"/>
+        <text x="372" y="204" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="11.5">5 unit (2 bin/eris drop/edge + 3 city_bridge wrap/scale)</text>
+
+        <text x="16" y="234" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">w6-player-wire (EV 40)</text>
+        <rect x="210" y="220" width="60" height="18" rx="4" fill="#57d6e6"/>
+        <rect x="274" y="220" width="120" height="18" rx="4" fill="#f0b85a"/>
+        <text x="406" y="234" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="11.5">6 (2 --lib + 4 integration: SocietyRuntime + face bridge)</text>
+
+        <text x="16" y="264" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="12">w6-street-law (EV 32)</text>
+        <rect x="210" y="250" width="150" height="18" rx="4" fill="#57d6e6"/>
+        <text x="372" y="264" fill="#e6edf7" font-family="ui-monospace, monospace" font-size="11.5">5 --lib (3 street bump/O(1) + 2 law cross_roads/fight)</text>
+      </svg>
+    </div>
+  </section>
+
+  <section class="two-col">
+    <div class="card">
+      <h2>Audit Repairs Closed Pre-Ship <span class="badge ship">Verified</span></h2>
+      <ul>
+        <li><strong>P0 (`living/city.rs:4432`):</strong> Extracted <code>let now = city.now;</code> before <code>city.live(&amp;[0], |_| now, false)</code> to prevent <code>E0502</code> immutable/mutable borrow conflict in the new near-quarter report test.</li>
+        <li><strong>P2 (`living/city.rs:4461`):</strong> Raised multi-core cohort test population from <code>20_000</code> to <code>25_000</code> for comfortable <code>&gt;= 64</code> quarter headroom.</li>
+        <li><strong>P2 (`living/city.rs:2489`):</strong> Advanced <code>snap.delta_head</code> after pushing <code>DeltaKind::MigrationOut</code> for a just-demoted quarter so revisiting never replays a duplicate <code>What::MovedAway</code> event.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Collision Radar &amp; Gate Receipts <span class="badge guard">Zero Conflicts</span></h2>
+      <ul>
+        <li><strong>PR <code>#1353</code> (Wave 5):</strong> 0 overlapping files (untouched <code>lib.rs</code>, <code>world_pulse.rs</code>, <code>living/{batch,circles,estate,mind,world}.rs</code>, <code>society/{mod,cartridge}.rs</code>, showcase, editor, verifier).</li>
+        <li><strong>PRs <code>#1001</code>, <code>#1256</code>, <code>#1309</code>, etc.:</strong> 0 overlapping files (untouched <code>living/{animal,danger,fold,life,nature}.rs</code>, <code>scripts/collision_radar.py</code>, <code>foreplay-audio</code>).</li>
+        <li><strong>Local Python Verification:</strong> <code>18/18</code> new tests + <code>29/29</code> <code>tools/agent-chat</code> + live <code>check_eris_c_abi_drift.py</code> (<code>28/28/28</code>, <code>14/14/14</code>, <code>72B/10 fields</code>).</li>
+        <li><strong>Static Rust Gates:</strong> <code>rustfmt --edition 2024</code> 14/14 PASS; <code>frame_call_xray.py</code> strict categories PASS; 0 <code>Cargo.toml</code> edits.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer>
+    <span>Base SHA: 4e8269ae6092af9591551820b9a8e75706684f90</span>
+    <span>Cloud Verification Target: pr-ci (--locked --lib + clippy)</span>
+    <span>Offline Standalone HTML &bull; Zero External Assets</span>
+  </footer>
+</div>
+</body>
+</html>

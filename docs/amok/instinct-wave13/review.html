@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Instinct Wave 13 — Metal Crowd GPU &amp; Suite 5 QAT Review</title>
+<style>
+  :root {
+    --bg: #0f1216;
+    --card: #161b22;
+    --border: #262e39;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --gold: #d4a72c;
+    --emerald: #3fb950;
+    --blue: #58a6ff;
+    --amber: #f0883e;
+    --red: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+    padding: 32px 24px 64px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 20px;
+    margin-bottom: 28px;
+  }
+  h1 { margin: 0 0 8px; font-size: 28px; letter-spacing: -0.02em; }
+  h2 { margin: 32px 0 12px; font-size: 20px; color: var(--text); border-left: 3px solid var(--gold); padding-left: 10px; }
+  p.sub { margin: 0; color: var(--muted); font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 28px; }
+  .kpi {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .kpi .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi .value { font-size: 26px; font-weight: 700; margin: 6px 0 4px; color: var(--emerald); }
+  .kpi .value.gold { color: var(--gold); }
+  .kpi .value.blue { color: var(--blue); }
+  .kpi .delta { font-size: 12px; color: var(--muted); }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 20px;
+    margin-bottom: 20px;
+    overflow-x: auto;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.win { background: rgba(63, 185, 80, 0.08); }
+  tr.best td { font-weight: 600; color: #f0f6fc; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .b-pass { background: rgba(63, 185, 80, 0.16); color: var(--emerald); }
+  .b-kill { background: rgba(248, 81, 73, 0.16); color: var(--red); }
+  .b-info { background: rgba(88, 166, 255, 0.16); color: var(--blue); }
+  code { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 12px; color: #c9d1d9; }
+  .note { color: var(--muted); font-size: 13px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Instinct Wave 13 — Portable Metal Crowd GPU &amp; Suite 5 QAT</h1>
+    <p class="sub">Apple M5 (Metal, IntegratedGpu, <code>TIMESTAMP_QUERY=true</code>, <code>N = 10,000</code> agents, <code>Capabilities::empty()</code>, zero <code>enable f16;</code>, <code>#![forbid(unsafe_code)]</code>, <code>MPL-2.0</code>)</p>
+  </header>
+
+  <section class="grid">
+    <div class="kpi">
+      <div class="label">100style_cmu (256) @ 10k</div>
+      <div class="value">2.25 ms</div>
+      <div class="delta">14.7× faster than CPU f32 (33.1 ms) · 209.2 KiB</div>
+    </div>
+    <div class="kpi">
+      <div class="label">v4_master (512) @ 10k</div>
+      <div class="value">5.76 ms</div>
+      <div class="delta">16.9× faster than CPU f32 (97.4 ms) · 673.2 KiB</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Fp16Packed Angular Error</div>
+      <div class="value gold">0.023°–0.096°</div>
+      <div class="delta">42×–87× tighter than Int8 PTQ (0.96°–8.40°)</div>
+    </div>
+    <div class="kpi">
+      <div class="label">Workgroup SRAM (Fp16)</div>
+      <div class="value blue">0 B</div>
+      <div class="delta">Zero barriers · transposed [kw][out_row] broadcast</div>
+    </div>
+  </section>
+
+  <h2>Apple M5 Metal Latency Comparison (N = 10,000 agents, GPU p50 ms)</h2>
+  <div class="card">
+    <svg viewBox="0 0 920 300" width="100%" role="img" aria-label="Apple M5 Metal 10k-agent latency chart">
+      <rect x="0" y="0" width="920" height="300" fill="#161b22"/>
+      <!-- Axes -->
+      <line x1="170" y1="30" x2="170" y2="255" stroke="#30363d" stroke-width="1"/>
+      <line x1="170" y1="255" x2="880" y2="255" stroke="#30363d" stroke-width="1"/>
+      <!-- Grid ticks (0, 5, 10, 15, 20, 25, 30, 35 ms -> max 35 ms = 710 px, 20.28 px/ms) -->
+      <g fill="#8b949e" font-size="11" font-family="SF Mono, monospace">
+        <line x1="271" y1="30" x2="271" y2="255" stroke="#21262d"/><text x="262" y="272">5</text>
+        <line x1="373" y1="30" x2="373" y2="255" stroke="#21262d"/><text x="362" y="272">10</text>
+        <line x1="474" y1="30" x2="474" y2="255" stroke="#21262d"/><text x="463" y="272">15</text>
+        <line x1="576" y1="30" x2="576" y2="255" stroke="#21262d"/><text x="565" y="272">20</text>
+        <line x1="677" y1="30" x2="677" y2="255" stroke="#21262d"/><text x="666" y="272">25</text>
+        <line x1="779" y1="30" x2="779" y2="255" stroke="#21262d"/><text x="768" y="272">30</text>
+        <line x1="880" y1="30" x2="880" y2="255" stroke="#21262d"/><text x="863" y="272">35 ms</text>
+      </g>
+      <!-- 100style_cmu (256) -->
+      <g font-size="12" fill="#c9d1d9">
+        <text x="160" y="60" text-anchor="end">CPU f32 (256)</text>
+        <rect x="170" y="46" width="671" height="18" rx="3" fill="#484f58"/>
+        <text x="846" y="60" fill="#8b949e">33.10 ms</text>
+
+        <text x="160" y="88" text-anchor="end">GPU Int8 (256)</text>
+        <rect x="170" y="74" width="79" height="18" rx="3" fill="#f0883e"/>
+        <text x="256" y="88" fill="#f0883e">3.88 ms (0.961°)</text>
+
+        <text x="160" y="116" text-anchor="end">GPU Fp16 v1 (256)</text>
+        <rect x="170" y="102" width="50" height="18" rx="3" fill="#58a6ff"/>
+        <text x="227" y="116" fill="#58a6ff">2.48 ms (shared 4.3 KiB)</text>
+
+        <text x="160" y="144" text-anchor="end">GPU Fp16 v7 16r (256)</text>
+        <rect x="170" y="130" width="46" height="18" rx="3" fill="#3fb950"/>
+        <text x="223" y="144" fill="#3fb950" font-weight="700">2.25 ms (0.023°, 0 B SRAM)</text>
+      </g>
+      <!-- Divider -->
+      <line x1="20" y1="162" x2="900" y2="162" stroke="#262e39" stroke-dasharray="4 4"/>
+      <!-- v4_master (512) -->
+      <g font-size="12" fill="#c9d1d9">
+        <text x="160" y="190" text-anchor="end">GPU Int8 (512)</text>
+        <rect x="170" y="176" width="251" height="18" rx="3" fill="#f0883e"/>
+        <text x="428" y="190" fill="#f0883e">12.36 ms (3.840°, max 86.5°)</text>
+
+        <text x="160" y="218" text-anchor="end">GPU Fp16 v1 (512)</text>
+        <rect x="170" y="204" width="162" height="18" rx="3" fill="#58a6ff"/>
+        <text x="339" y="218" fill="#58a6ff">8.01 ms (shared 4.3 KiB)</text>
+
+        <text x="160" y="246" text-anchor="end">GPU Fp16 v7 16r (512)</text>
+        <rect x="170" y="232" width="117" height="18" rx="3" fill="#3fb950"/>
+        <text x="294" y="246" fill="#3fb950" font-weight="700">5.76 ms (0.049°, 16.9× vs CPU 97.4 ms)</text>
+      </g>
+      <text x="170" y="292" fill="#8b949e" font-size="11">Lower is better. Hardware GPU timestamp queries recorded strictly outside readback loop (5 warmup, 15 timed).</text>
+    </svg>
+  </div>
+
+  <h2>Complete Kernel-Shape Ablation on Apple M5 Metal</h2>
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Fp16Packed Variant</th>
+          <th>Threadgroup SRAM</th>
+          <th class="num">100style (256)</th>
+          <th class="num">v4_master (512)</th>
+          <th class="num">v6_apex (512)</th>
+          <th>Key Insight</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>v1: 1D, 32r, shared <code>u32</code></td>
+          <td>4,352 B</td>
+          <td class="num">2.476 ms</td>
+          <td class="num">8.010 ms</td>
+          <td class="num">7.872 ms</td>
+          <td>Baseline portable WGSL kernel</td>
+        </tr>
+        <tr>
+          <td>v2: 4 ag/thr, 16r, <code>wg=32</code></td>
+          <td>2,112 B</td>
+          <td class="num">2.927 ms</td>
+          <td class="num">9.266 ms</td>
+          <td class="num">9.063 ms</td>
+          <td>Reg pressure + 2× <code>b_in</code> reloads hurt M5</td>
+        </tr>
+        <tr>
+          <td>v3: 1D, 32r, unpack-once <code>vec2&lt;f32&gt;</code></td>
+          <td>8,320 B</td>
+          <td class="num">3.017 ms</td>
+          <td class="num">9.585 ms</td>
+          <td class="num">9.775 ms</td>
+          <td><code>unpack2x16float</code> is free; 8 KiB SRAM kills occupancy</td>
+        </tr>
+        <tr>
+          <td>v4: 1D, 32r, 0-barrier transp <code>[kw][r]</code></td>
+          <td>0 B</td>
+          <td class="num">2.588 ms</td>
+          <td class="num">6.366 ms</td>
+          <td class="num">6.379 ms</td>
+          <td>Uniform L1 broadcast + contiguous 128 B loads</td>
+        </tr>
+        <tr>
+          <td>v5: 1D, 64r, 0-barrier transp <code>[kw][r]</code></td>
+          <td>0 B</td>
+          <td class="num">2.454 ms</td>
+          <td class="num">6.695 ms</td>
+          <td class="num">6.662 ms</td>
+          <td>Slight 256 gain; 64 accumulators spill on 512</td>
+        </tr>
+        <tr>
+          <td>v6: 2D row-major, 16r, 0-barrier</td>
+          <td>0 B</td>
+          <td class="num">2.494 ms</td>
+          <td class="num">5.483 ms</td>
+          <td class="num">5.523 ms</td>
+          <td>Best raw 512-wide latency (1.46× vs v1)</td>
+        </tr>
+        <tr>
+          <td>v7a: 2D agent-major, 8r, 0-barrier</td>
+          <td>0 B</td>
+          <td class="num">2.088 ms</td>
+          <td class="num">6.647 ms</td>
+          <td class="num">6.682 ms</td>
+          <td>Best raw 256-wide latency (p99 = 2.120 ms)</td>
+        </tr>
+        <tr class="win best">
+          <td>v7b (shipped): 2D agent-major, 16r, 0-barrier</td>
+          <td>0 B</td>
+          <td class="num">2.251 ms</td>
+          <td class="num">5.758 ms</td>
+          <td class="num">5.737 ms</td>
+          <td>Balanced winner across both 256 &amp; 512</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="note"><span class="badge b-kill">Honest Kill Note</span> The stretch target <code>gpu_ms &lt;= 0.60 ms</code> requires native Metal SIMDGroup matrix / <code>enable f16;</code> tensor instructions (core WGSL <code>Capabilities::empty()</code> reaches <code>2.09–2.25 ms</code> on <code>256</code> and <code>5.48–5.76 ms</code> on <code>512</code> — comfortably within 120–170 Hz crowd budgets per 10k batch, or 16 ms for 28k–70k agents). Angular parity passes overwhelmingly (<code>0.023°–0.096°</code> vs <code>1.50°</code> limit).</p>
+  </div>
+
+  <h2>Parity &amp; Compression Summary (Shipped v7b)</h2>
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Model</th>
+          <th>Format</th>
+          <th class="num">Size</th>
+          <th class="num">GPU p50</th>
+          <th class="num">GPU p99</th>
+          <th class="num">L0 / L1 / L2 (ms)</th>
+          <th class="num">mean_deg</th>
+          <th class="num">max_deg</th>
+          <th>Accuracy</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>100style_cmu (256)</td><td>Int8RowScaled</td><td class="num">107.2 KiB</td><td class="num">3.879 ms</td><td class="num">4.126 ms</td><td class="num">0.238 / 2.235 / 1.402</td><td class="num">0.961°</td><td class="num">17.985°</td><td><span class="badge b-pass">PASS</span></td></tr>
+        <tr class="win"><td>100style_cmu (256)</td><td>Fp16Packed</td><td class="num">209.2 KiB</td><td class="num">2.251 ms</td><td class="num">3.340 ms</td><td class="num">0.188 / 1.249 / 0.817</td><td class="num">0.023°</td><td class="num">1.073°</td><td><span class="badge b-pass">PASS</span></td></tr>
+        <tr><td>v4_master (512)</td><td>Int8RowScaled</td><td class="num">341.2 KiB</td><td class="num">12.356 ms</td><td class="num">12.556 ms</td><td class="num">0.472 / 9.048 / 2.826</td><td class="num">3.840°</td><td class="num">86.455°</td><td><span class="badge b-kill">FAIL</span></td></tr>
+        <tr class="win"><td>v4_master (512)</td><td>Fp16Packed</td><td class="num">673.2 KiB</td><td class="num">5.758 ms</td><td class="num">6.138 ms</td><td class="num">0.308 / 4.074 / 1.342</td><td class="num">0.049°</td><td class="num">1.070°</td><td><span class="badge b-pass">PASS</span></td></tr>
+        <tr><td>v6_apex (512)</td><td>Int8RowScaled</td><td class="num">341.2 KiB</td><td class="num">12.145 ms</td><td class="num">12.713 ms</td><td class="num">0.473 / 8.881 / 2.793</td><td class="num">8.395°</td><td class="num">175.251°</td><td><span class="badge b-kill">FAIL</span></td></tr>
+        <tr class="win"><td>v6_apex (512)</td><td>Fp16Packed</td><td class="num">673.2 KiB</td><td class="num">5.737 ms</td><td class="num">6.036 ms</td><td class="num">0.308 / 4.089 / 1.346</td><td class="num">0.096°</td><td class="num">3.876°</td><td><span class="badge b-pass">PASS</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Suite 5 Clean QAT &amp; Whole-Subject Holdout Trainer</h2>
+  <div class="card">
+    <p><code>scripts/train_instinct_suite5_qat.py</code> (<span class="badge b-info">MPL-2.0</span> · Heap-1 open corpora only: 100STYLE, CMU, BEAT2, ACCAD, g1-moves, AIST++ v1.0):</p>
+    <ul>
+      <li>Deterministic SHA-256 whole-subject / whole-take holdout split (mirror twins locked in same split; zero frame leakage).</li>
+      <li>STE per-row symmetric <code>int8</code> QAT + <code>--clip-pct 0.995</code> percentile clipping targeting the 138.8° <code>v6_apex</code> PTQ outlier collapse.</li>
+      <li>Dual <code>FPINST03</code> / <code>FPINST01</code> export + per-style JSON error report; Tesla T4 (<code>sm_75</code>) precision guard (<code>fp16 + GradScaler</code> vs <code>bf16</code> on <code>sm_80+</code>).</li>
+      <li>Verified locally: stdlib <code>--dry-run-unit-test</code> (0.005 s), <code>numpy+torch</code> (1.957 s), mocked <code>sm_75</code> / <code>sm_89</code> guard pass.</li>
+    </ul>
+  </div>
+
+  <h2>Static Safety &amp; Hygiene</h2>
+  <div class="card">
+    <ul>
+      <li><code>#![forbid(unsafe_code)]</code> · <code>0</code> <code>unsafe</code> · <code>0</code> <code>unwrap()</code>/<code>expect()</code> · <code>0</code> <code>enable f16;</code> · <code>0</code> warnings in new files.</li>
+      <li>Unit tests: <code>4/4</code> passed (<code>f16_roundtrip_accuracy</code>, <code>ortho6d_identity_has_zero_deg_error</code>, <code>workgroup_memory_under_16kib</code>, <code>parser_rejects_bad_magic_and_truncation</code>).</li>
+      <li>Zero runtime edits to <code>foreplay-render/src/lib.rs</code>, <code>Cargo.toml</code>, or <code>#969</code>-owned files.</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>

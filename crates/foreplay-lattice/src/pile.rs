@@ -91,19 +91,66 @@ struct Touch {
     slide: V3,
     turn: V3,
     gap: f32,
+    /// Last seen surface normal for plane touches (detects rotation beneath a sleeping stone).
+    n: V3,
 }
-/// A pair that may touch during this step, by place in the list.
+/// A pair that may touch during this step, by place in the list, with step-invariant spring data.
+#[derive(Debug, Clone, Copy)]
 struct Near {
     a: usize,
     b: Option<usize>,
     plane: Option<Plane>,
     t: Touch,
+    kg: f32,
+    r: f32,
+    stick: f32,
+    k: f32,
+    c: f32,
+}
+#[inline(always)]
+fn pair_params(stones: &[Stone], a: usize, b: Option<usize>, h: &Habit) -> (f32, f32, f32, f32, f32) {
+    let sa = &stones[a];
+    let (kg, r, stick) = match b {
+        Some(bi) => {
+            let sb = &stones[bi];
+            let small = sa.r.min(sb.r);
+            (
+                sa.kg * sb.kg / (sa.kg + sb.kg),
+                sa.r * sb.r / (sa.r + sb.r),
+                sa.stick.min(sb.stick) * PATCH * std::f32::consts::PI * small * small,
+            )
+        }
+        None => (sa.kg, sa.r, 0.0),
+    };
+    let k = kg * (std::f32::consts::PI / PUSH).powi(2);
+    let c = 2.0 * h.dull * (k * kg).sqrt();
+    (kg, r, stick, k, c)
+}
+#[derive(Debug, Clone, Copy)]
+struct Span {
+    start: f32,
+    end: f32,
+    x: f32,
+    y: f32,
+    z: f32,
+    r: f32,
+    id: u32,
+    idx: usize,
+    awake: bool,
 }
 #[derive(Debug, Default)]
 pub struct Pile {
     pub habit: Habit,
     /// sorted by who touches whom
     touches: Vec<Touch>,
+    at: Vec<(u32, usize)>,
+    last_ids: Vec<u32>,
+    pairs: Vec<Near>,
+    plane_pairs: Vec<Near>,
+    found: Vec<Plane>,
+    spans: Vec<Span>,
+    cand: Vec<(u32, u32, usize, usize)>,
+    push: Vec<(V3, V3)>,
 }
 fn asleep(s: &Stone, h: &Habit) -> bool {
     s.still >= h.doze
@@ -129,17 +176,19 @@ impl Pile {
         Self {
             habit,
             touches: vec![],
+            at: vec![],
+            last_ids: vec![],
+            pairs: vec![],
+            plane_pairs: vec![],
+            found: vec![],
+            spans: vec![],
+            cand: vec![],
+            push: vec![],
         }
     }
     /// How many touches it remembers.
     pub fn touches(&self) -> usize {
         self.touches.len()
-    }
-    fn known(&self, a: u32, b: Other) -> Option<Touch> {
-        self.touches
-            .binary_search_by_key(&(a, b), |t| (t.a, t.b))
-            .ok()
-            .map(|i| self.touches[i])
     }
     /// Move the pieces on by `dt`. `near(stone, reach, out)` adds the surfaces within `reach` of the
     /// middle of a stone; it is asked once for every stone.
@@ -149,8 +198,9 @@ impl Pile {
         dt: f32,
         mut near: impl FnMut(&Stone, f32, &mut Vec<Plane>),
     ) {
-        if stones.is_empty() || dt <= 0.0 {
+        if stones.is_empty() || !(dt > 0.0) {
             self.touches.clear();
+            self.last_ids.clear();
             return;
         }
         let h = self.habit;
@@ -163,150 +213,362 @@ impl Pile {
             };
             s.r + far + 0.001
         };
-        let mut at: Vec<(u32, usize)> = stones.iter().map(|s| s.id).zip(0..).collect();
-        at.sort_unstable();
-        let place = |id: u32| at.binary_search_by_key(&id, |a| a.0).ok().map(|i| at[i].1);
+        self.at.clear();
+        let mut sorted = true;
+        let mut prev_id = 0u32;
+        for (i, s) in stones.iter().enumerate() {
+            if i > 0 && s.id < prev_id {
+                sorted = false;
+            }
+            prev_id = s.id;
+            self.at.push((s.id, i));
+        }
+        if !sorted {
+            self.at.sort_unstable();
+        }
+        let same_ids = self.at.len() == self.last_ids.len()
+            && self.at.iter().zip(&self.last_ids).all(|(a, &b)| a.0 == b);
 
         // whoever leaned on a piece that is gone wakes up
-        for t in &self.touches {
-            if let Other::Stone(b) = t.b {
-                match (place(t.a), place(b)) {
-                    (Some(i), None) | (None, Some(i)) => stones[i].still = 0.0,
-                    _ => {}
+        if !same_ids {
+            let mut ai = 0usize;
+            for t in &self.touches {
+                if let Other::Stone(b) = t.b {
+                    while ai < self.at.len() && self.at[ai].0 < t.a {
+                        ai += 1;
+                    }
+                    let a_idx = (ai < self.at.len() && self.at[ai].0 == t.a).then(|| self.at[ai].1);
+                    let b_slice = if b > t.a { &self.at[ai..] } else { &self.at };
+                    let b_idx = b_slice
+                        .binary_search_by_key(&b, |a| a.0)
+                        .ok()
+                        .map(|i| b_slice[i].1);
+                    match (a_idx, b_idx) {
+                        (Some(i), None) | (None, Some(i)) => stones[i].still = 0.0,
+                        _ => {}
+                    }
                 }
             }
         }
-        let mut pairs: Vec<Near> = Vec::with_capacity(stones.len() * 6);
-        let mut found = vec![];
-        for i in 0..stones.len() {
-            found.clear();
-            near(&stones[i], reach(&stones[i]), &mut found);
+        self.plane_pairs.clear();
+        let mut ti = 0usize;
+        let mut plane_changed = false;
+        let mut all_asleep = true;
+        for &(id, i) in &self.at {
+            while ti < self.touches.len() && self.touches[ti].a < id {
+                ti += 1;
+            }
+            let plane_start = ti;
+            while ti < self.touches.len()
+                && self.touches[ti].a == id
+                && matches!(self.touches[ti].b, Other::Plane(_))
+            {
+                ti += 1;
+            }
+            let old_planes = &self.touches[plane_start..ti];
+            let r = reach(&stones[i]);
+            self.found.clear();
+            near(&stones[i], r, &mut self.found);
+            if self.found.len() > 1 {
+                self.found.sort_unstable_by_key(|p| p.key);
+            }
+            let mut seen_keys = [0u64; 4];
+            let track_seen = !old_planes.is_empty();
+            let mut oi = 0usize;
             let s = &mut stones[i];
-            for p in &found {
+            for p in &self.found {
+                if track_seen {
+                    seen_keys[(p.key >> 6) as usize] |= 1u64 << (p.key & 63);
+                }
                 let b = Other::Plane(p.key);
+                while oi < old_planes.len() && old_planes[oi].b < b {
+                    oi += 1;
+                }
+                let old = (oi < old_planes.len() && old_planes[oi].b == b).then(|| old_planes[oi]);
                 let gap = (s.x - p.at).dot(p.n) - s.r;
-                let old = self.known(s.id, b);
-                // the ground was dug away or heaped up, or something moves into it
+                // the ground was dug away, heaped up, rotated beneath the stone, or moves into it
                 let shift = (gap - old.map_or(gap.max(0.0), |t| t.gap)).abs();
-                if shift > 0.002 + s.r * 0.05 || (gap < 0.0 && p.v.dot(p.v) > 0.0025) {
+                let rotated = old.is_some_and(|ot| !(ot.n.dot(p.n) >= 0.999));
+                if shift > 0.002 + s.r * 0.05
+                    || rotated
+                    || (gap <= 0.0 && p.v.dot(p.v) > 0.0025)
+                {
                     s.still = 0.0;
                 }
-                let t = old.unwrap_or(Touch {
+                if old.is_none() && gap <= 0.0 {
+                    plane_changed = true;
+                }
+                let mut t = old.unwrap_or(Touch {
                     a: s.id,
                     b,
                     slide: V3::default(),
                     turn: V3::default(),
                     gap,
+                    n: p.n,
                 });
-                pairs.push(Near {
+                if rotated {
+                    t.n = p.n;
+                    plane_changed = true;
+                }
+                let (kg, r_eff, stick, k, c) = (s.kg, s.r, 0.0, 0.0, 0.0);
+                self.plane_pairs.push(Near {
                     a: i,
                     b: None,
                     plane: Some(*p),
                     t,
+                    kg,
+                    r: r_eff,
+                    stick,
+                    k,
+                    c,
                 });
             }
-        }
-        for t in &self.touches {
             // a surface it lay on is no longer there at all
-            if let (Other::Plane(k), Some(i)) = (t.b, place(t.a)) {
-                let id = t.a;
-                let still_there = pairs.binary_search_by_key(&i, |p| p.a).is_ok_and(|j| {
-                    let near_j = |j: usize| pairs[j].t.a == id && pairs[j].t.b == Other::Plane(k);
-                    (0..=j).rev().take_while(|&j| pairs[j].a == i).any(near_j)
-                        || (j..pairs.len())
-                            .take_while(|&j| pairs[j].a == i)
-                            .any(near_j)
-                });
-                if !still_there {
-                    stones[i].still = 0.0;
+            if track_seen {
+                for ot in old_planes {
+                    if let Other::Plane(k) = ot.b
+                        && (seen_keys[(k >> 6) as usize] >> (k & 63)) & 1 == 0
+                    {
+                        s.still = 0.0;
+                        plane_changed = true;
+                    }
                 }
             }
+            if !asleep(s, &h) {
+                all_asleep = false;
+            }
+        }
+        // Quiescent fast path: every stone is still asleep, no touched neighbour was removed, and
+        // no plane appeared, disappeared, or moved.
+        if all_asleep && !plane_changed {
+            if !same_ids {
+                self.last_ids.clear();
+                self.last_ids.extend(self.at.iter().map(|a| a.0));
+            }
+            for s in stones.iter_mut() {
+                s.hit = V3::default();
+                s.touched = true;
+            }
+            return;
         }
         // neighbours: sweep along x, looking only at those whose spans meet
-        let mut spans: Vec<(f32, f32, usize)> = stones
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.x.x - reach(s), s.x.x + reach(s), i))
-            .collect();
-        spans.sort_unstable_by(|a, b| {
-            a.0.total_cmp(&b.0)
-                .then(stones[a.2].id.cmp(&stones[b.2].id))
-        });
-        for (k, &(_, end, i)) in spans.iter().enumerate() {
-            for &(start, _, j) in &spans[k + 1..] {
-                if start > end {
-                    break;
+        self.cand.clear();
+        if !all_asleep {
+            self.spans.clear();
+            self.spans.reserve(stones.len());
+            for (i, s) in stones.iter().enumerate() {
+                let r = reach(s);
+                self.spans.push(Span {
+                    start: s.x.x - r,
+                    end: s.x.x + r,
+                    x: s.x.x,
+                    y: s.x.y,
+                    z: s.x.z,
+                    r,
+                    id: s.id,
+                    idx: i,
+                    awake: !asleep(s, &h),
+                });
+            }
+            self.spans
+                .sort_unstable_by(|a, b| a.start.total_cmp(&b.start).then(a.id.cmp(&b.id)));
+            for (k, p) in self.spans.iter().enumerate() {
+                let end = p.end;
+                for q in &self.spans[k + 1..] {
+                    if q.start > end {
+                        break;
+                    }
+                    if !p.awake && !q.awake {
+                        continue;
+                    }
+                    let r = p.r + q.r;
+                    let dz = p.z - q.z;
+                    if dz.abs() > r {
+                        continue;
+                    }
+                    let dx = p.x - q.x;
+                    let dy = p.y - q.y;
+                    if dx * dx + dy * dy + dz * dz > r * r {
+                        continue;
+                    }
+                    if p.id < q.id {
+                        self.cand.push((p.id, q.id, p.idx, q.idx));
+                    } else {
+                        self.cand.push((q.id, p.id, q.idx, p.idx));
+                    }
                 }
-                let (p, q) = (&stones[i], &stones[j]);
-                if asleep(p, &h) && asleep(q, &h) {
-                    continue;
+            }
+            self.cand.sort_unstable_by_key(|c| (c.0, c.1));
+        }
+        // Deterministic sorted merge of plane pairs, active candidates, and sleeping stone touches;
+        // preserves exact `(t.a, t.b)` ordering with no `binary_search` on `self.touches` or `pairs`.
+        self.pairs.clear();
+        let mut pi = 0usize;
+        let mut ci = 0usize;
+        let mut ti = 0usize;
+        let mut ai = 0usize;
+        let keep_sleeping = |ai: &mut usize, t: Touch, tb: u32| -> Option<Near> {
+            while *ai < self.at.len() && self.at[*ai].0 < t.a {
+                *ai += 1;
+            }
+            if *ai < self.at.len() && self.at[*ai].0 == t.a {
+                let i = self.at[*ai].1;
+                if asleep(&stones[i], &h) {
+                    let b_slice = if tb > t.a {
+                        &self.at[*ai..]
+                    } else {
+                        &self.at
+                    };
+                    return b_slice
+                        .binary_search_by_key(&tb, |a| a.0)
+                        .ok()
+                        .map(|k| b_slice[k].1)
+                        .filter(|&j| asleep(&stones[j], &h))
+                        .map(|j| {
+                            let (kg, r, stick, k, c) = pair_params(stones, i, Some(j), &h);
+                            Near {
+                                a: i,
+                                b: Some(j),
+                                plane: None,
+                                t,
+                                kg,
+                                r,
+                                stick,
+                                k,
+                                c,
+                            }
+                        });
                 }
-                let (d, r) = (p.x - q.x, reach(p) + reach(q));
-                if d.z.abs() > r || d.dot(d) > r * r {
-                    continue;
-                }
-                let (i, j) = if p.id < q.id { (i, j) } else { (j, i) };
-                let (a, b) = (stones[i].id, Other::Stone(stones[j].id));
-                let t = self.known(a, b).unwrap_or(Touch {
-                    a,
-                    b,
+            }
+            None
+        };
+        let new_stone_near = |ca: u32, cb: u32, i: usize, j: usize| {
+            let (kg, r, stick, k, c) = pair_params(stones, i, Some(j), &h);
+            Near {
+                a: i,
+                b: Some(j),
+                plane: None,
+                t: Touch {
+                    a: ca,
+                    b: Other::Stone(cb),
                     slide: V3::default(),
                     turn: V3::default(),
                     gap: 1e-9,
-                });
-                pairs.push(Near {
-                    a: i,
-                    b: Some(j),
-                    plane: None,
-                    t,
-                });
+                    n: V3::default(),
+                },
+                kg,
+                r,
+                stick,
+                k,
+                c,
+            }
+        };
+        loop {
+            while ti < self.touches.len() && matches!(self.touches[ti].b, Other::Plane(_)) {
+                ti += 1;
+            }
+            let next_c = self.cand.get(ci).copied();
+            let next_t = self.touches.get(ti).copied().and_then(|t| match t.b {
+                Other::Stone(b) => Some((t, b)),
+                Other::Plane(_) => None,
+            });
+            let (emit_key, near_opt) = match (next_c, next_t) {
+                (Some((ca, cb, i, j)), Some((t, tb))) => match (ca, cb).cmp(&(t.a, tb)) {
+                    std::cmp::Ordering::Less => {
+                        ci += 1;
+                        (ca, Some(new_stone_near(ca, cb, i, j)))
+                    }
+                    std::cmp::Ordering::Equal => {
+                        ci += 1;
+                        ti += 1;
+                        let (kg, r, stick, k, c) = pair_params(stones, i, Some(j), &h);
+                        (
+                            ca,
+                            Some(Near {
+                                a: i,
+                                b: Some(j),
+                                plane: None,
+                                t,
+                                kg,
+                                r,
+                                stick,
+                                k,
+                                c,
+                            }),
+                        )
+                    }
+                    std::cmp::Ordering::Greater => {
+                        ti += 1;
+                        (t.a, keep_sleeping(&mut ai, t, tb))
+                    }
+                },
+                (Some((ca, cb, i, j)), None) => {
+                    ci += 1;
+                    (ca, Some(new_stone_near(ca, cb, i, j)))
+                }
+                (None, Some((t, tb))) => {
+                    ti += 1;
+                    (t.a, keep_sleeping(&mut ai, t, tb))
+                }
+                (None, None) => break,
+            };
+            if let Some(n) = near_opt {
+                while pi < self.plane_pairs.len() && self.plane_pairs[pi].t.a <= emit_key {
+                    let mut pn = self.plane_pairs[pi];
+                    let (kg, r, stick, k, c) = pair_params(stones, pn.a, None, &h);
+                    pn.kg = kg;
+                    pn.r = r;
+                    pn.stick = stick;
+                    pn.k = k;
+                    pn.c = c;
+                    self.pairs.push(pn);
+                    pi += 1;
+                }
+                self.pairs.push(n);
             }
         }
-        // two sleepers only keep what they remember
-        for t in &self.touches {
-            if let (Other::Stone(b), Some(i)) = (t.b, place(t.a))
-                && let Some(j) = place(b)
-                && asleep(&stones[i], &h)
-                && asleep(&stones[j], &h)
-            {
-                pairs.push(Near {
-                    a: i,
-                    b: Some(j),
-                    plane: None,
-                    t: *t,
-                });
-            }
+        while pi < self.plane_pairs.len() {
+            let mut pn = self.plane_pairs[pi];
+            let (kg, r, stick, k, c) = pair_params(stones, pn.a, None, &h);
+            pn.kg = kg;
+            pn.r = r;
+            pn.stick = stick;
+            pn.k = k;
+            pn.c = c;
+            self.pairs.push(pn);
+            pi += 1;
         }
-        // sums of floats depend on their order, so the order is fixed by the pieces' numbers
-        pairs.sort_unstable_by_key(|p| (p.t.a, p.t.b));
 
         for s in stones.iter_mut() {
             s.hit = V3::default();
             s.touched = false;
         }
-        let steps = if stones.iter().all(|s| asleep(s, &h)) {
+        let steps = if all_asleep {
             0
         } else {
             (dt / STEP).ceil().max(1.0) as usize
         };
-        let e = dt / steps.max(1) as f32;
-        let mut push = vec![(V3::default(), V3::default()); stones.len()];
-        for _ in 0..steps {
-            for (p, s) in push.iter_mut().zip(stones.iter()) {
-                *p = (v3(0.0, -h.gravity * s.kg, 0.0), V3::default());
-            }
-            for p in &mut pairs {
-                Self::touch(p, stones, &mut push, &h, e);
-            }
-            for (s, (f, m)) in stones.iter_mut().zip(&push) {
-                if asleep(s, &h) {
-                    s.v = V3::default();
-                    s.w = V3::default();
-                    continue;
+        if steps > 0 {
+            let n = stones.len();
+            let e = dt / steps as f32;
+            self.push.resize(n, (V3::default(), V3::default()));
+            for _ in 0..steps {
+                for (p, s) in self.push[..n].iter_mut().zip(stones.iter()) {
+                    *p = (v3(0.0, -h.gravity * s.kg, 0.0), V3::default());
                 }
-                s.v += *f * (e / s.kg);
-                s.w += *m * (e / (0.4 * s.kg * s.r * s.r));
-                s.x += s.v * e;
+                for p in &mut self.pairs {
+                    Self::touch(p, stones, &mut self.push[..n], &h, e);
+                }
+                for (s, (f, m)) in stones.iter_mut().zip(&self.push[..n]) {
+                    if asleep(s, &h) {
+                        s.v = V3::default();
+                        s.w = V3::default();
+                        continue;
+                    }
+                    s.v += *f * (e / s.kg);
+                    s.w += *m * (e / (0.4 * s.kg * s.r * s.r));
+                    s.x += s.v * e;
+                }
             }
         }
         for s in stones.iter_mut() {
@@ -320,13 +582,17 @@ impl Pile {
         }
         self.touches.clear();
         self.touches
-            .extend(pairs.iter().filter(|p| p.t.gap <= 0.0).map(|p| p.t));
+            .extend(self.pairs.iter().filter(|p| p.t.gap <= 0.0).map(|p| p.t));
+        if !same_ids {
+            self.last_ids.clear();
+            self.last_ids.extend(self.at.iter().map(|a| a.0));
+        }
     }
     fn touch(p: &mut Near, stones: &mut [Stone], push: &mut [(V3, V3)], h: &Habit, e: f32) {
         let a = stones[p.a];
         let sleeps = asleep(&a, h);
-        // the other side: where its surface is, how it moves and turns, how heavy and big it is
-        let (n, gap, v, w, kg, r, stick) = match (p.b, p.plane) {
+        // the other side: where its surface is, how it moves and turns
+        let (n, gap, v, w) = match (p.b, p.plane) {
             (Some(b), _) => {
                 let b = stones[b];
                 if sleeps && asleep(&b, h) {
@@ -335,11 +601,6 @@ impl Pile {
                 let d = a.x - b.x;
                 let l = d.len();
                 let gap = l - a.r - b.r;
-                let kg = a.kg * b.kg / (a.kg + b.kg);
-                let r = a.r * b.r / (a.r + b.r);
-                // water presses them together until they are pulled apart
-                let small = a.r.min(b.r);
-                let stick = a.stick.min(b.stick) * PATCH * std::f32::consts::PI * small * small;
                 if gap > 0.0 {
                     // what a sleeper leaned on has left it
                     if p.t.gap <= 0.0 {
@@ -356,14 +617,14 @@ impl Pile {
                 } else {
                     v3(0.0, 1.0, 0.0)
                 };
-                (n, gap, b.v + b.w.cross(n * b.r), b.w, kg, r, stick)
+                (n, gap, b.v + b.w.cross(n * b.r), b.w)
             }
             (None, Some(g)) => {
                 if sleeps {
                     return;
                 }
                 let gap = (a.x - g.at).dot(g.n) - a.r;
-                (g.n, gap, g.v, V3::default(), a.kg, a.r, 0.0)
+                (g.n, gap, g.v, V3::default())
             }
             (None, None) => return,
         };
@@ -372,10 +633,9 @@ impl Pile {
             (p.t.slide, p.t.turn) = Default::default();
             return;
         }
+        let (kg, r, stick, k, c) = (p.kg, p.r, p.stick, p.k, p.c);
         let past = a.v + a.w.cross(n * -a.r) - v;
         let vn = past.dot(n);
-        let k = kg * (std::f32::consts::PI / PUSH).powi(2);
-        let c = 2.0 * h.dull * (k * kg).sqrt();
         let press = (-k * gap - c * vn).clamp(0.0, kg * (EASE - vn).max(0.0) / e);
         // slid so far along the surface as it lies now
         let vt = flat(past, n);
@@ -643,6 +903,125 @@ mod tests {
             assert!((s[0].v - s[1].v).len() < EASE * 1.01);
         }
         assert!((s[0].x - s[1].x).len() >= 0.0999);
+    }
+    #[test]
+    fn zero_negative_and_nan_dt_are_safe() {
+        let mut s = [stone(1, v3(0.0, 0.05, 0.0), 0.05)];
+        let mut p = Pile::new(Habit::default());
+        p.step(&mut s, DT, slope(0.0));
+        assert!(p.touches() > 0);
+        for dt in [0.0, -0.01, f32::NAN] {
+            p.step(&mut s, dt, slope(0.0));
+            assert_eq!(p.touches(), 0);
+        }
+    }
+    #[test]
+    fn quiescent_pile_tracks_plane_drift_and_stays_sorted() {
+        let mut s = [
+            stone(10, v3(0.0, 0.049, 0.0), 0.05),
+            stone(2, v3(0.20, 0.049, 0.0), 0.05),
+            stone(7, v3(0.40, 0.049, 0.0), 0.05),
+        ];
+        s.iter_mut().for_each(|x| x.still = 1.0);
+        let mut p = Pile::new(Habit::default());
+        // Initial contact with floor plane.
+        p.step(&mut s, DT, slope(0.0));
+        assert_eq!(p.touches(), 3);
+        assert!(p.touches.windows(2).all(|w| (w[0].a, w[0].b) < (w[1].a, w[1].b)));
+        // Unchanged quiescent step keeps exact touches.
+        p.step(&mut s, DT, slope(0.0));
+        assert_eq!(p.touches(), 3);
+        assert!(s.iter().all(|x| x.touched && x.still >= 1.0));
+        // Tiny sub-threshold plane drift stays asleep and preserves cached touches.
+        p.step(&mut s, DT, |st, reach, out| {
+            if st.x.y - 0.0005 < reach {
+                out.push(Plane {
+                    key: 0,
+                    n: v3(0.0, 1.0, 0.0),
+                    at: v3(0.0, 0.0005, 0.0),
+                    v: V3::default(),
+                });
+            }
+        });
+        assert_eq!(p.touches(), 3);
+        assert!(s.iter().all(|x| x.still >= 1.0));
+        assert!(p.touches.iter().all(|t| (t.gap - (-0.001)).abs() < 1e-6));
+        // Above-threshold shift wakes the stones cleanly.
+        p.step(&mut s, DT, |st, reach, out| {
+            if st.x.y - 0.01 < reach {
+                out.push(Plane {
+                    key: 0,
+                    n: v3(0.0, 1.0, 0.0),
+                    at: v3(0.0, 0.01, 0.0),
+                    v: V3::default(),
+                });
+            }
+        });
+        assert!(s.iter().all(|x| x.still < 0.3));
+        // Removing plane wakes sleeping stones that lay on it.
+        s.iter_mut().for_each(|x| x.still = 1.0);
+        p.step(&mut s, DT, |_, _, _| {});
+        assert!(s.iter().all(|x| x.still < 0.3));
+    }
+    #[test]
+    fn tilted_or_tangent_moving_plane_wakes_sleeping_stone() {
+        // Tilt the plane directly through the stone's center of mass so `gap` stays unchanged.
+        let c = v3(0.0, 0.05, 0.0);
+        let mut s = [stone(1, c, 0.05)];
+        s[0].still = 1.0;
+        let mut p = Pile::new(Habit::default());
+        p.step(&mut s, DT, |st, reach, out| {
+            if st.x.y < reach {
+                out.push(Plane {
+                    key: 0,
+                    n: v3(0.0, 1.0, 0.0),
+                    at: v3(0.0, 0.0, 0.0),
+                    v: V3::default(),
+                });
+            }
+        });
+        assert_eq!(p.touches(), 1);
+        assert!(s[0].still >= 1.0);
+        let tilted = v3(0.4, 1.0, 0.0).norm();
+        let pivot = c - tilted * 0.05;
+        p.step(&mut s, DT, |_, _, out| {
+            out.push(Plane {
+                key: 0,
+                n: tilted,
+                at: pivot,
+                v: V3::default(),
+            });
+        });
+        assert!(s[0].still < 0.3, "tilted plane must wake sleeping stone");
+
+        // Re-sleep on the tilted plane, then verify it stays asleep with unchanged normal.
+        s[0].still = 1.0;
+        s[0].v = V3::default();
+        s[0].w = V3::default();
+        let at_now = s[0].x - tilted * 0.05;
+        p.step(&mut s, DT, |_, _, out| {
+            out.push(Plane {
+                key: 0,
+                n: tilted,
+                at: at_now,
+                v: V3::default(),
+            });
+        });
+        assert!(s[0].still >= 1.0, "same tilted normal should remain asleep");
+
+        // Tangent moving plane at exact contact (`gap == 0.0`) must wake the stone.
+        let mut s2 = [stone(2, v3(0.0, 0.05, 0.0), 0.05)];
+        s2[0].still = 1.0;
+        let mut p2 = Pile::new(Habit::default());
+        p2.step(&mut s2, DT, |_, _, out| {
+            out.push(Plane {
+                key: 0,
+                n: v3(0.0, 1.0, 0.0),
+                at: v3(0.0, 0.0, 0.0),
+                v: v3(0.2, 0.0, 0.0),
+            });
+        });
+        assert!(s2[0].still < 0.3, "tangent moving plane at gap==0 must wake");
     }
     #[test]
     #[ignore = "prints a table"]

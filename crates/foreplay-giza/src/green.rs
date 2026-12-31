@@ -133,6 +133,9 @@ pub struct Green {
     arm: Vec<[f32; 2]>,
     /// First and how many: near palms, far palms, boats.
     parts: [[u32; 2]; 3],
+    near: Vec<One>,
+    far: Vec<One>,
+    all: Vec<One>,
 }
 
 const BOATS: usize = 14;
@@ -175,52 +178,60 @@ impl Green {
         let src = include_str!("green.wgsl");
         let buffer = |bytes: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("green"), contents: bytes, usage });
         let mesh = |m: Mesh| (buffer(bytemuck::cast_slice(&m.v), wgpu::BufferUsages::VERTEX), buffer(bytemuck::cast_slice(&m.i), wgpu::BufferUsages::INDEX), m.i.len() as u32);
+        let cap = palms.len() + BOATS;
         Self {
             meshes: [mesh(palm(38, 7, 7)), mesh(palm(13, 3, 3)), mesh(boat())],
             pipes: [desert.pipeline(device, src, "vs_green", Some("fs_green"), &v, Pass::Scene), desert.pipeline(device, src, "vs_sun", Some("fs_cut"), &v, Pass::Sun), desert.pipeline(device, src, "vs_dome", Some("fs_cut"), &v, Pass::Dome)],
-            ones: device.create_buffer(&wgpu::BufferDescriptor { label: Some("groves"), size: ((palms.len() + BOATS) * size_of::<One>()) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            ones: device.create_buffer(&wgpu::BufferDescriptor { label: Some("groves"), size: (cap * size_of::<One>()) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             palms,
             arm,
             parts: [[0; 2]; 3],
+            near: Vec::with_capacity(64),
+            far: Vec::with_capacity(cap),
+            all: Vec::with_capacity(cap),
         }
     }
 
     /// Chooses what is drawn from `eye`: whole palms nearby, lighter ones farther off.
     pub fn choose(&mut self, queue: &wgpu::Queue, eye: Vec3, planes: &[[f32; 4]], time: f32, sails: bool) {
-        let (mut near, mut far) = (Vec::new(), Vec::new());
+        const NEAR_SQ: f32 = 260.0 * 260.0;
+        self.near.clear();
+        self.far.clear();
         for p in &self.palms {
             let at = Vec3::new(p.at[0], -35.0, p.at[1]);
-            if planes.iter().all(|p| at.dot(Vec3::new(p[0], p[1], p[2])) + p[3] > -40.0) {
-                if (at - eye).length() < 260.0 { near.push(*p) } else { far.push(*p) }
+            if planes.iter().all(|pl| at.dot(Vec3::new(pl[0], pl[1], pl[2])) + pl[3] > -40.0) {
+                if (at - eye).length_squared() < NEAR_SQ {
+                    self.near.push(*p);
+                } else {
+                    self.far.push(*p);
+                }
             }
         }
-        let mut boats = Vec::new();
+        self.all.clear();
+        self.parts[0] = [0, self.near.len() as u32];
+        self.all.extend_from_slice(&self.near);
+        let far_from = self.all.len() as u32;
+        self.parts[1] = [far_from, self.far.len() as u32];
+        self.all.extend_from_slice(&self.far);
+        let boat_from = self.all.len() as u32;
         if sails {
+            let (n, cell) = WIDE;
+            let half = n as f32 * cell * 0.5;
             for k in 0..BOATS as u32 {
                 let r = |i: u32| dice(k, 200 + i);
                 // up the river before the wind, down it with the stream
                 let way = if k % 2 == 0 { 1.0 } else { -1.0 };
                 let z = (r(0) * 6000.0 + way * time * (1.2 + r(1))).rem_euclid(6000.0) - 2600.0;
-                let (n, cell) = WIDE;
-                let f = (z + n as f32 * cell * 0.5) / cell - 0.5;
+                let f = (z + half) / cell - 0.5;
                 let j = (f as usize).min(n - 2);
                 let (a, b) = (self.arm[j], self.arm[j + 1]);
                 let x = a[0] + (b[0] - a[0]) * (f - j as f32) + way * 32.0 + 20.0 * (r(2) - 0.5);
-                boats.push(One { at: [x, z], turn: ((b[1] - a[1]) * way).atan2((b[0] - a[0]) * way) + 0.05 * (r(3) - 0.5), tall: 0.9 + 0.35 * r(4), seed: -1.0 - r(5) });
+                self.all.push(One { at: [x, z], turn: ((b[1] - a[1]) * way).atan2((b[0] - a[0]) * way) + 0.05 * (r(3) - 0.5), tall: 0.9 + 0.35 * r(4), seed: -1.0 - r(5) });
             }
         }
-        let mut from = 0;
-        let all: Vec<One> = [near, far, boats]
-            .into_iter()
-            .enumerate()
-            .flat_map(|(k, a)| {
-                self.parts[k] = [from, a.len() as u32];
-                from += a.len() as u32;
-                a
-            })
-            .collect();
-        if !all.is_empty() {
-            queue.write_buffer(&self.ones, 0, bytemuck::cast_slice(&all));
+        self.parts[2] = [boat_from, self.all.len() as u32 - boat_from];
+        if !self.all.is_empty() {
+            queue.write_buffer(&self.ones, 0, bytemuck::cast_slice(&self.all));
         }
     }
 

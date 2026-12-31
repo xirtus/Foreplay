@@ -166,6 +166,13 @@ impl Blocks {
         let d = 1.0 / (1.0 - k * k);
         u * ((c[0] - k * c[1]) * d) + v * ((c[1] - k * c[0]) * d) + up * c[2]
     }
+    #[inline]
+    fn edge_with_shift(&self, axis: usize, i: isize, bed: usize, shift: f32) -> f32 {
+        let salt = self.salt.wrapping_add(bed as u32 * 31 + axis as u32 * 977);
+        let w = 0.42 * (cell(i as i32, salt) - 0.5);
+        let half = self.n[axis] as f32 * 0.5;
+        (i as f32 + w + shift - half) * self.step[axis]
+    }
     fn seat(&self, p: Vec3) -> Seat {
         let q = p - self.origin;
         let c = self.axes.map(|a| q.dot(a));
@@ -179,17 +186,23 @@ impl Blocks {
             lo: [0.0, 0.0, c[2] - self.beds[k]],
             hi: [0.0, 0.0, self.beds[k + 1] - c[2]],
         };
-        for a in 0..2 {
+        for (a, &ca) in c.iter().enumerate().take(2) {
             let shift = cell(k as i32, self.salt.wrapping_add(a as u32 * 53));
-            let mut i = (c[a] / self.step[a] - shift + self.n[a] as f32 * 0.5).floor() as isize;
-            if c[a] < self.edge(a, i, k) {
+            let mut i = (ca / self.step[a] - shift + self.n[a] as f32 * 0.5).floor() as isize;
+            let mut e0 = self.edge_with_shift(a, i, k, shift);
+            let mut e1 = self.edge_with_shift(a, i + 1, k, shift);
+            if ca < e0 {
                 i -= 1;
-            } else if c[a] >= self.edge(a, i + 1, k) {
+                e1 = e0;
+                e0 = self.edge_with_shift(a, i, k, shift);
+            } else if ca >= e1 {
                 i += 1;
+                e0 = e1;
+                e1 = self.edge_with_shift(a, i + 1, k, shift);
             }
             s.i[a] = i;
-            s.lo[a] = c[a] - self.edge(a, i, k);
-            s.hi[a] = self.edge(a, i + 1, k) - c[a];
+            s.lo[a] = ca - e0;
+            s.hi[a] = e1 - ca;
         }
         s
     }
@@ -375,16 +388,44 @@ impl Walls<'_> {
 /// Shallow cups with sharp rims between them, 0..1.
 fn scallop(p: Vec3) -> f32 {
     let f = p.floor();
-    let mut best = 9.0f32;
-    for k in 0..27 {
-        let c = f + Vec3::new(
-            (k % 3 - 1) as f32,
-            (k / 3 % 3 - 1) as f32,
-            (k / 9 - 1) as f32,
-        );
-        best = best.min(c.distance_squared(p - jitter(c)));
+    let r0 = p - f;
+    let dx2: [f32; 3] = [-1.0, 0.0, 1.0].map(|o| {
+        let d = r0.x - o;
+        let m = (d - 1.0).max(-d).max(0.0);
+        m * m
+    });
+    let dy2: [f32; 3] = [-1.0, 0.0, 1.0].map(|o| {
+        let d = r0.y - o;
+        let m = (d - 1.0).max(-d).max(0.0);
+        m * m
+    });
+    let dz2: [f32; 3] = [-1.0, 0.0, 1.0].map(|o| {
+        let d = r0.z - o;
+        let m = (d - 1.0).max(-d).max(0.0);
+        m * m
+    });
+    let mut best = 1.2f32;
+    for (kz, &az) in dz2.iter().enumerate() {
+        if az >= best {
+            continue;
+        }
+        let cz = f.z + (kz as f32 - 1.0);
+        for (ky, &ay) in dy2.iter().enumerate() {
+            let ayz = az + ay;
+            if ayz >= best {
+                continue;
+            }
+            let cy = f.y + (ky as f32 - 1.0);
+            for (kx, &ax) in dx2.iter().enumerate() {
+                if ayz + ax >= best {
+                    continue;
+                }
+                let c = Vec3::new(f.x + (kx as f32 - 1.0), cy, cz);
+                best = best.min(c.distance_squared(p - jitter(c)));
+            }
+        }
     }
-    1.0 - best.min(1.2)
+    1.0 - best
 }
 
 fn jitter(c: Vec3) -> Vec3 {
@@ -403,33 +444,76 @@ fn split(p: Vec3) -> f32 {
         let s = (c.y as i32 as u32).wrapping_mul(7919) ^ (c.z as i32 as u32).wrapping_mul(104_729);
         cell(c.x as i32, s) - 0.5
     };
-    // walk from the low corner to the high one along the largest part first
-    let mut axes = [(f.x, Vec3::X), (f.y, Vec3::Y), (f.z, Vec3::Z)];
-    axes.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let [(a, u), (b, v), (c, _)] = axes;
+    // 3-compare sorting network matching descending `total_cmp`.
+    let mut x0 = (f.x, Vec3::X);
+    let mut x1 = (f.y, Vec3::Y);
+    let mut x2 = (f.z, Vec3::Z);
+    if x1.0.total_cmp(&x0.0).is_gt() {
+        std::mem::swap(&mut x0, &mut x1);
+    }
+    if x2.0.total_cmp(&x1.0).is_gt() {
+        std::mem::swap(&mut x1, &mut x2);
+    }
+    if x1.0.total_cmp(&x0.0).is_gt() {
+        std::mem::swap(&mut x0, &mut x1);
+    }
+    let ((a, u), (b, v), (c, _)) = (x0, x1, x2);
     at(i) * (1.0 - a) + at(i + u) * (a - b) + at(i + u + v) * (b - c) + at(i + Vec3::ONE) * c
 }
 
 /// Flat facets, each tilted its own way, as a pick leaves them, with worn edges between them.
 /// About -0.5..0.5.
 fn facet(p: Vec3) -> f32 {
+    const LIMIT: f32 = 0.2303;
     let f = p.floor();
+    let r0 = p - f;
+    let dx2: [f32; 3] = [-1.0, 0.0, 1.0].map(|o| {
+        let d = r0.x - o;
+        let m = (d - 1.0).max(-d).max(0.0);
+        m * m
+    });
+    let dy2: [f32; 3] = [-1.0, 0.0, 1.0].map(|o| {
+        let d = r0.y - o;
+        let m = (d - 1.0).max(-d).max(0.0);
+        m * m
+    });
+    let dz2: [f32; 3] = [-1.0, 0.0, 1.0].map(|o| {
+        let d = r0.z - o;
+        let m = (d - 1.0).max(-d).max(0.0);
+        m * m
+    });
     let (mut sum, mut all) = (0.0f32, 1.0e-9f32);
-    for k in 0..27 {
-        let c = f + Vec3::new(
-            (k % 3 - 1) as f32,
-            (k / 3 % 3 - 1) as f32,
-            (k / 9 - 1) as f32,
-        );
-        let j = jitter(c);
-        let d = p - c - j;
-        let w = libm::expf(-60.0 * d.length_squared());
-        if w < 1.0e-6 {
+    for (kz, &az) in dz2.iter().enumerate() {
+        if az > LIMIT {
             continue;
         }
-        let tilt = jitter(c + Vec3::splat(77.0)) - Vec3::splat(0.5);
-        sum += w * (d.dot(tilt) * 1.3 + 0.5 * (j.x - 0.5));
-        all += w;
+        let cz = f.z + (kz as f32 - 1.0);
+        for (ky, &ay) in dy2.iter().enumerate() {
+            let ayz = az + ay;
+            if ayz > LIMIT {
+                continue;
+            }
+            let cy = f.y + (ky as f32 - 1.0);
+            for (kx, &ax) in dx2.iter().enumerate() {
+                if ayz + ax > LIMIT {
+                    continue;
+                }
+                let c = Vec3::new(f.x + (kx as f32 - 1.0), cy, cz);
+                let j = jitter(c);
+                let d = p - c - j;
+                let d2 = d.length_squared();
+                if d2 > LIMIT {
+                    continue;
+                }
+                let w = libm::expf(-60.0 * d2);
+                if w < 1.0e-6 {
+                    continue;
+                }
+                let tilt = jitter(c + Vec3::splat(77.0)) - Vec3::splat(0.5);
+                sum += w * (d.dot(tilt) * 1.3 + 0.5 * (j.x - 0.5));
+                all += w;
+            }
+        }
     }
     sum / all
 }

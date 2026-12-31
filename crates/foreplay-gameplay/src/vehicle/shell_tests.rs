@@ -606,3 +606,129 @@ fn what_comes_off_lies_on_its_own_points() {
         assert!(d.sleeping && high[0] > -0.02 && high[2] < 0.03, "{k}: {high:?} after {:?}", d.ang);
     }
 }
+
+#[test]
+fn bench_120hz_crash_and_pairs_release() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let w = TestWorld::flat();
+    let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+    let mut b = Vehicle::from_parts(saloon(), Vec3::new(4.4, 0.0, 0.0), 0.0, &w);
+    (a.occupied, b.occupied) = (true, true);
+    a.vel = a.forward() * 15.0;
+    rolling(&mut a);
+
+    let mut snap_a = None;
+    let mut snap_b = None;
+    let crash_start = Instant::now();
+    for _ in 0..60 {
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        if snap_a.is_none() && a.crashing() && b.crashing() {
+            snap_a = Some(a.clone());
+            snap_b = Some(b.clone());
+        }
+    }
+    let crash_ms = crash_start.elapsed().as_secs_f64() * 1e3;
+
+    let sa = snap_a.expect("cars crashed");
+    let sb = snap_b.expect("cars crashed");
+    let wa = &sa.shell().expect("shell").wreck;
+    let wb = &sb.shell().expect("shell").wreck;
+    let turns = [[Vec3::ZERO; 4]; 2];
+    let mut scratch = PairScratch::default();
+    pairs_into(wa, wb, [&turns[0], &turns[1]], 1.0, &mut scratch);
+    let iters = if cfg!(debug_assertions) { 50 } else { 2000 };
+    let t0 = Instant::now();
+    let mut count = 0usize;
+    for _ in 0..iters {
+        pairs_into(
+            black_box(wa),
+            black_box(wb),
+            black_box([&turns[0], &turns[1]]),
+            black_box(1.0),
+            &mut scratch,
+        );
+        count += black_box(scratch.pairs.len());
+    }
+    let us_pairs = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+    eprintln!(
+        "[BENCH vehicle::shell] 60tick_120hz_crash={crash_ms:.2} ms, pairs={us_pairs:.2} us/call, total_pairs={count}"
+    );
+    assert!(count > 0);
+}
+
+#[test]
+fn pairs_handles_200m_outlier_and_nan_nodes_without_oom_or_panic() {
+    let w = TestWorld::flat();
+    let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+    let mut b = Vehicle::from_parts(saloon(), Vec3::new(4.4, 0.0, 0.0), 0.0, &w);
+    (a.occupied, b.occupied) = (true, true);
+    a.vel = a.forward() * 15.0;
+    rolling(&mut a);
+    for _ in 0..20 {
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        if a.crashing() && b.crashing() {
+            break;
+        }
+    }
+    let mut wa = a.shell().expect("shell").wreck.clone();
+    let mut wb = b.shell().expect("shell").wreck.clone();
+    let turns = [[Vec3::ZERO; 4]; 2];
+    let baseline = pairs(&wa, &wb, [&turns[0], &turns[1]], 1.0);
+    assert!(!baseline.is_empty());
+
+    // Inject a 200 m outlier node on both wrecks (would have allocated >1 GB of Vec<Vec<u32>>)
+    // plus a NaN node (would have overflowed i32 cell bounds).
+    wa.at[0] = Vec3::new(200.0, 200.0, 200.0);
+    wb.at[0] = Vec3::new(200.0, 200.0, 200.0);
+    wa.at[1] = Vec3::splat(f32::NAN);
+    wb.at[1] = Vec3::splat(f32::INFINITY);
+
+    let mut scratch = PairScratch::default();
+    pairs_into(&wa, &wb, [&turns[0], &turns[1]], 1.0, &mut scratch);
+    assert!(!scratch.pairs.is_empty(), "valid overlapping nodes still produce contact pairs");
+    assert!(
+        scratch.pairs.iter().all(|p| p.a != 1 && p.b != 1 && p.near.is_finite() && p.runs.is_finite()),
+        "NaN/INF nodes must be skipped cleanly"
+    );
+}
+
+#[test]
+fn pairs_handles_extreme_1e30_outliers_on_both_wrecks_without_overflow() {
+    let w = TestWorld::flat();
+    let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+    let mut b = Vehicle::from_parts(saloon(), Vec3::new(4.4, 0.0, 0.0), 0.0, &w);
+    (a.occupied, b.occupied) = (true, true);
+    a.vel = a.forward() * 15.0;
+    rolling(&mut a);
+    for _ in 0..20 {
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        if a.crashing() && b.crashing() {
+            break;
+        }
+    }
+    let mut wa = a.shell().expect("shell").wreck.clone();
+    let mut wb = b.shell().expect("shell").wreck.clone();
+    let turns = [[Vec3::ZERO; 4]; 2];
+    let baseline = pairs(&wa, &wb, [&turns[0], &turns[1]], 1.0);
+    assert!(!baseline.is_empty());
+
+    // Inject +-1e30 outliers on both wrecks alongside the overlapping crash: must not saturate
+    // to i32::MAX/MIN or panic on k.x +- 1 in the dense grid path, and must keep valid pairs.
+    wa.at[0] = Vec3::splat(1e30);
+    wb.at[0] = Vec3::splat(1e30);
+    wa.at[1] = Vec3::splat(-1e30);
+    wb.at[1] = Vec3::splat(-1e30);
+
+    let mut scratch = PairScratch::default();
+    pairs_into(&wa, &wb, [&turns[0], &turns[1]], 1.0, &mut scratch);
+    assert!(!scratch.pairs.is_empty(), "valid overlapping nodes must still collide");
+    assert!(scratch.pairs.iter().all(|p| p.near.is_finite() && p.runs.is_finite()));
+}

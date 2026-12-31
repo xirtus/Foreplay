@@ -11,7 +11,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bevy_math::{Mat3, Mat4, Vec3, Vec4};
@@ -1057,7 +1057,7 @@ fn build_cwbvh_with_omm(
     if triangles.is_empty() {
         return (bvh, Vec::new());
     }
-    let mut lookup: HashMap<[u32; 9], Vec<usize>> = HashMap::with_capacity(triangles.len());
+    let mut lookup: HashMap<[u32; 9], VecDeque<usize>> = HashMap::with_capacity(triangles.len());
     for (idx, t) in triangles.iter().enumerate() {
         let key = [
             t.p0[0].to_bits(),
@@ -1070,7 +1070,7 @@ fn build_cwbvh_with_omm(
             t.p2[1].to_bits(),
             t.p2[2].to_bits(),
         ];
-        lookup.entry(key).or_default().push(idx);
+        lookup.entry(key).or_default().push_back(idx);
     }
     let mut reordered_omm = Vec::with_capacity(bvh.tris.len());
     for t in &bvh.tris {
@@ -1087,13 +1087,7 @@ fn build_cwbvh_with_omm(
         ];
         let orig_idx = lookup
             .get_mut(&key)
-            .and_then(|q| {
-                if q.is_empty() {
-                    None
-                } else {
-                    Some(q.remove(0))
-                }
-            })
+            .and_then(VecDeque::pop_front)
             .unwrap_or(0);
         reordered_omm.push(omm.get(orig_idx).copied().unwrap_or_default());
     }
@@ -1991,5 +1985,17 @@ mod tests {
         let mut active = Vec::new();
         SceneContractResidencyGate::filter_active_instance_ids(&candidates, lookup, &mut active);
         assert_eq!(active, vec![InstanceId(10), InstanceId(13)]);
+    }
+
+    #[test]
+    fn build_cwbvh_with_omm_preserves_duplicate_triangle_fifo_order() {
+        let tri = GpuPathTriangle::default();
+        let omm_a = SoftwareOmm64 { words: [0x11, 0x22] };
+        let omm_b = SoftwareOmm64 { words: [0x33, 0x44] };
+        let (bvh, reordered_omm) = build_cwbvh_with_omm(&[tri, tri], &[omm_a, omm_b]);
+        assert_eq!(bvh.tris.len(), 2);
+        assert_eq!(reordered_omm.len(), 2);
+        assert_eq!(reordered_omm[0].words, [0x11, 0x22]);
+        assert_eq!(reordered_omm[1].words, [0x33, 0x44]);
     }
 }

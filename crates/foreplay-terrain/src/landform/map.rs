@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     BedrockConfig, CarveConfig, GroundConfig, GroundLook, GroundOutput, LandRoute, PathNetwork,
-    RouteCarveConfig, RouteCarveOutput, carve_with_routes, paint_ground,
+    RouteCarveConfig, RouteCarveOutput, paint_ground, route::carve_with_routes_while,
 };
 use crate::{
     HeightField, MountainConfig, MountainMode, NoiseBasis, NoiseConfig, NoiseFbmConfig, NoiseMode,
@@ -179,6 +179,7 @@ impl MapConfig {
                 channel_area_m2: 45_000.0,
                 headward_reach_m: 3_000.0,
                 outlet_drop_m: 260.0,
+                soil_m: 0.32,
                 ..base
             },
             MapPlace::Alpine => CarveConfig {
@@ -195,6 +196,7 @@ impl MapConfig {
                 channel_area_m2: 16_000.0,
                 headward_reach_m: 1_700.0,
                 outlet_drop_m: 330.0,
+                soil_m: 0.75,
                 scree: 0.12,
                 ..base
             },
@@ -212,6 +214,7 @@ impl MapConfig {
                 channel_area_m2: 260.0,
                 headward_reach_m: 14_000.0,
                 outlet_drop_m: 75.0,
+                soil_m: 0.18,
                 channel_half_width_m: 30.0,
                 scree: 0.12,
                 ..base
@@ -286,10 +289,40 @@ impl MapConfig {
 
     /// Grow the map on ground of your own. Its grid is used as it is.
     pub fn grow_on(&self, ground: &HeightField) -> Result<GameMap> {
+        Ok(self
+            .grow_on_checked(ground, &|| true)?
+            .expect("unconditional map growth"))
+    }
+
+    /// Grow on the supplied grid while the caller still wants the map.
+    /// The callback runs between stages of the cook. Returning false drops
+    /// all work in progress and returns `Ok(None)`, leaving `ground` intact.
+    pub fn grow_on_while(
+        &self,
+        ground: &HeightField,
+        wanted: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<GameMap>> {
+        self.grow_on_checked(ground, wanted)
+    }
+
+    // Keep the unconditional path statically dispatched all the way down.
+    fn grow_on_checked<F: Fn() -> bool + Sync + ?Sized>(
+        &self,
+        ground: &HeightField,
+        wanted: &F,
+    ) -> Result<Option<GameMap>> {
         self.check()?;
-        let land = carve_with_routes(ground, &self.routes_on(ground))?;
+        if !wanted() {
+            return Ok(None);
+        }
+        let Some(land) = carve_with_routes_while(ground, &self.routes_on(ground), wanted)? else {
+            return Ok(None);
+        };
+        if !wanted() {
+            return Ok(None);
+        }
         let ground = paint_ground(&land.land.height, (&land).into(), &self.look())?;
-        Ok(GameMap { land, ground })
+        Ok(wanted().then_some(GameMap { land, ground }))
     }
 
     fn check(&self) -> Result<()> {
@@ -424,6 +457,87 @@ mod tests {
     }
 
     #[test]
+    fn guarded_map_growth_discards_cancelled_work_and_preserves_complete_maps() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+        let config = MapConfig {
+            cells: 97,
+            ..small(MapPlace::Highland)
+        };
+        let ground = config.start().unwrap();
+        let original = ground.clone();
+        let grow = |wanted: &(dyn Fn() -> bool + Sync)| config.grow_on_while(&ground, wanted);
+        assert!(grow(&|| false).unwrap().is_none());
+        let polls = AtomicUsize::new(0);
+        let interrupted = grow(&|| polls.fetch_add(1, Relaxed) < 4).unwrap();
+        assert!(interrupted.is_none());
+        assert!(polls.load(Relaxed) >= 5);
+        assert_eq!(ground, original);
+
+        let complete = grow(&|| true).unwrap().unwrap();
+        assert!(!complete.land.routes.is_empty());
+        assert_eq!(complete, config.grow_on(&ground).unwrap());
+        let invalid = MapConfig { cells: 1, ..config };
+        assert!(matches!(
+            invalid.grow_on_while(&ground, &|| true),
+            Err(TerrainError::InvalidParameter(_))
+        ));
+    }
+
+    #[test]
+    fn new_map_uses_the_same_ecology_as_direct_growth() {
+        use crate::{CpuParallelBackend, GraphCache, OutputConfig, ResolutionTier, TerrainGraph};
+        let map = MapConfig {
+            cells: 256,
+            ..small(MapPlace::Highland)
+        };
+        let grown = map.grow().unwrap();
+        let mut graph = TerrainGraph::new(map.origin, map.size_m, ResolutionTier::Res256);
+        let mut last = None;
+        for kind in map
+            .nodes()
+            .unwrap()
+            .into_iter()
+            .chain([TerrainNodeKind::Output(OutputConfig::default())])
+        {
+            let id = graph.add_node(kind);
+            if let Some(prev) = last {
+                graph.connect(prev, id, 0).unwrap();
+            }
+            last = Some(id);
+        }
+        let out = graph
+            .evaluate(&mut GraphCache::new(), &CpuParallelBackend::default())
+            .unwrap()
+            .output;
+        let g = &grown.ground;
+        for mask in [
+            &g.moisture,
+            &g.nutrients,
+            &g.sunlight,
+            &g.debris,
+            &g.weathering,
+            &g.trees,
+            &g.grass,
+        ] {
+            assert_eq!(out.masks[&mask.name], *mask, "{}", mask.name);
+        }
+        assert!(!out.scatter_points.is_empty());
+        for s in &out.scatter_points {
+            let p = out
+                .heightfield
+                .world_to_grid(Vec2::new(s.position.x, s.position.z))
+                .round();
+            let (x, z) = (p.x as u32, p.y as u32);
+            assert!(
+                grown.land.footprint.get_f32(x, z) <= 0.05
+                    && grown.land.trodden.get_f32(x, z) <= 0.05
+            );
+            assert!([&g.trees, &g.grass, &g.debris][s.kind_id as usize].get_f32(x, z) > 0.0);
+        }
+    }
+
+    #[test]
     fn every_place_comes_with_roads_trails_and_no_flat_ground() {
         for place in MapPlace::ALL {
             let map = small(place).grow().unwrap();
@@ -435,6 +549,16 @@ mod tests {
             assert!(length(PathKind::Bike) > 600.0, "{place:?} bike trails");
             assert!(length(PathKind::Animal) > 100.0, "{place:?} animal trails");
             let field = map.height_field();
+            let soil = &map.land.land.soil_m;
+            let mut range = (f32::INFINITY, 0.0_f32);
+            for z in 0..soil.height {
+                for x in 0..soil.width {
+                    let depth = soil.get_f32(x, z);
+                    assert!(depth.is_finite() && depth >= 0.0);
+                    range = (range.0.min(depth), range.1.max(depth));
+                }
+            }
+            assert!(range.1 - range.0 > 0.01, "{place:?} soil {range:?}");
             let flat = field
                 .data
                 .windows(4)

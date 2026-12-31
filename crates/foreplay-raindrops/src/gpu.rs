@@ -70,6 +70,16 @@ pub struct FrameParams {
     pub grain: f32,
 }
 
+fn rd_debug() -> f32 {
+    static RD_DEBUG: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *RD_DEBUG.get_or_init(|| {
+        std::env::var("RD_DEBUG")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.0)
+    })
+}
+
 impl FrameParams {
     #[must_use]
     pub fn uniform(&self, sched: &Schedule, n_events: usize, w: u32, h: u32, srgb_target: bool) -> FrameUniform {
@@ -79,9 +89,11 @@ impl FrameParams {
         let right = norm(cross(fwd, [0.0, 1.0, 0.0]));
         let up = cross(right, fwd);
         let th = (0.5 * cam.fov_y()).tan();
-        let aspect = w as f32 / h as f32;
-        let coc_k = cam.coc_k_px(h as f32);
-        let max_coc = (h as f32 * 0.03).clamp(8.0, 48.0);
+        let wf = w.max(1) as f32;
+        let hf = h.max(1) as f32;
+        let aspect = wf / hf;
+        let coc_k = cam.coc_k_px(hf);
+        let max_coc = (hf * 0.03).clamp(8.0, 48.0);
         let half = sched.patch_half;
         FrameUniform {
             cam_pos: [eye[0], eye[1], eye[2], cam.focus_distance()],
@@ -91,8 +103,8 @@ impl FrameParams {
             time: [self.t, self.shutter, self.frame_index as f32, n_events as f32],
             scene: [self.set.id(), sched.film_depth, self.exposure, max_coc],
             hf: [0.0, 0.0, half, 2.0 * half / HF_RES as f32],
-            res: [w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32],
-            opts: [self.grain, self.slowmo, std::env::var("RD_DEBUG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), if srgb_target { 1.0 } else { 0.0 }],
+            res: [wf, hf, 1.0 / wf, 1.0 / hf],
+            opts: [self.grain, self.slowmo, rd_debug(), if srgb_target { 1.0 } else { 0.0 }],
         }
     }
 }

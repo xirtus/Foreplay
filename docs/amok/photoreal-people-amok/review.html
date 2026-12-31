@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Project Review — Photoreal 3D People, Scan-Truth Baker &amp; Body Studio</title>
+  <style>
+    :root {
+      --bg: #0a0b0f;
+      --surface: #12141c;
+      --surface-2: #181b26;
+      --border: #262a3a;
+      --text: #eef0f6;
+      --muted: #98a0b8;
+      --gold: #e5b85b;
+      --gold-dim: rgba(229, 184, 91, 0.14);
+      --cyan: #5ce1e6;
+      --cyan-dim: rgba(92, 225, 230, 0.12);
+      --green: #4ade80;
+      --amber: #f59e0b;
+      --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0; font-family: var(--sans); color: var(--text); line-height: 1.55;
+      background:
+        radial-gradient(920px 440px at 10% -5%, rgba(229,184,91,0.13), transparent 60%),
+        radial-gradient(780px 420px at 92% 0%, rgba(92,225,230,0.11), transparent 60%),
+        var(--bg);
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 36px 24px 80px; }
+    .hero {
+      padding: 38px 36px; border: 1px solid var(--border); border-radius: 20px;
+      background: linear-gradient(145deg, rgba(24,27,38,0.95), rgba(14,16,23,0.98));
+      box-shadow: 0 24px 70px rgba(0,0,0,0.48); margin-bottom: 28px;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px;
+      border-radius: 999px; font: 600 12px/1.4 var(--mono); letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--gold); background: var(--gold-dim);
+      border: 1px solid rgba(229,184,91,0.35); margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 10px; font-size: clamp(28px, 4.2vw, 44px); letter-spacing: -0.025em; line-height: 1.1; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 16.5px; max-width: 78ch; }
+    .nav {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; padding-top: 18px;
+      border-top: 1px solid var(--border);
+    }
+    .nav a {
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .nav a:hover { border-color: var(--gold); color: var(--gold); text-decoration: none; }
+    .kpis {
+      display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      margin-bottom: 32px;
+    }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; }
+    .kpi .label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .kpi .val { font-size: 28px; font-weight: 700; margin: 10px 0 4px; letter-spacing: -0.02em; }
+    .kpi .val.gold { color: var(--gold); }
+    .kpi .val.cyan { color: var(--cyan); }
+    .kpi .val.green { color: var(--green); }
+    .kpi .note { font-size: 12.5px; color: var(--muted); }
+    section { margin-bottom: 40px; }
+    h2 { display: flex; align-items: center; gap: 10px; font-size: 22px; margin: 0 0 14px; letter-spacing: -0.015em; }
+    h2 .tag {
+      font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--gold);
+    }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
+    .wave {
+      display: grid; grid-template-columns: 165px 1fr 96px; gap: 14px; align-items: center;
+      padding: 12px 0; border-bottom: 1px solid rgba(38,42,58,0.65);
+    }
+    .wave:last-child { border-bottom: none; }
+    .wave-name { font: 600 12.5px/1.3 var(--mono); color: var(--text); }
+    .wave-track {
+      display: flex; flex-wrap: wrap; gap: 6px; background: var(--surface-2);
+      border-radius: 8px; padding: 6px; min-height: 36px; align-items: center;
+    }
+    .pill {
+      padding: 4px 10px; border-radius: 6px; font: 600 12px/1.2 var(--mono);
+      border: 1px solid transparent;
+    }
+    .pill.s0 { background: rgba(229,184,91,0.16); border-color: rgba(229,184,91,0.4); color: var(--gold); }
+    .pill.par { background: rgba(92,225,230,0.14); border-color: rgba(92,225,230,0.38); color: var(--cyan); }
+    .pill.gate { background: rgba(74,222,128,0.14); border-color: rgba(74,222,128,0.38); color: var(--green); }
+    .wave-time { font: 600 12px/1 var(--mono); color: var(--muted); text-align: right; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    tr:last-child td { border-bottom: none; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font: 600 11px/1.4 var(--mono); text-transform: uppercase;
+    }
+    .badge.ok { background: rgba(74,222,128,0.16); color: var(--green); }
+    .badge.p0 { background: rgba(248,113,113,0.18); color: #f87171; }
+    .badge.p1 { background: rgba(245,158,11,0.18); color: var(--amber); }
+    .badge.p2 { background: rgba(92,225,230,0.14); color: var(--cyan); }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; }
+
+    /* Interactive Before/After Slider */
+    .compare-card {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .compare-box {
+      position: relative; width: 100%; aspect-ratio: 1 / 1; overflow: hidden;
+      border-radius: 10px; background: #0e1017; user-select: none;
+    }
+    .compare-box img {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block;
+    }
+    .compare-after { clip-path: inset(0 0 0 50%); }
+    .compare-line {
+      position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: var(--gold);
+      box-shadow: 0 0 12px rgba(229,184,91,0.8); pointer-events: none;
+    }
+    .compare-tag {
+      position: absolute; top: 10px; padding: 3px 8px; border-radius: 6px;
+      font: 600 11px/1.2 var(--mono); background: rgba(10,11,15,0.78);
+      border: 1px solid rgba(255,255,255,0.16); pointer-events: none;
+    }
+    .compare-tag.left { left: 10px; color: var(--muted); }
+    .compare-tag.right { right: 10px; color: var(--gold); }
+    .compare-range { width: 100%; accent-color: var(--gold); cursor: ew-resize; }
+    .cap-title { font-weight: 700; font-size: 14.5px; }
+    .cap-sub { font-size: 12.5px; color: var(--muted); }
+    .proof-img {
+      width: 100%; border-radius: 10px; border: 1px solid var(--border); cursor: zoom-in; display: block;
+    }
+    code { font-family: var(--mono); font-size: 12.5px; background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 5px; }
+    .lightbox {
+      position: fixed; inset: 0; background: rgba(4,6,10,0.92); display: none;
+      align-items: center; justify-content: center; z-index: 999; padding: 24px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 94vw; max-height: 90vh; border-radius: 12px; border: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">AMOK + Moonshot + MaxValue · Photoreal 3D People Wave</div>
+      <h1>Photoreal 3D People, Scan-Truth UV Baking &amp; Biological Body Studio</h1>
+      <p class="subtitle">
+        End-to-end 4-wide parallel execution on top of merged foundations PR #1213 (bilateral octahedral MRT SSS) and PR #1214 (scan-truth UV baker):
+        4× skin texels, 16× <code>foreplay-eyes</code> grown iris stroma, 1-command Tripo/3D-scan <code>--bake-maps</code> CLI with <code>0.006°</code> rotated-head alignment,
+        bilateral L/R fat pads + <code>VoluntaryFlex</code> + 8-region <code>SoftTissueProfile</code> + 10 body archetypes, and live GPU Lookdev + Body Studio UI.
+      </p>
+      <nav class="nav">
+        <a href="#visuals">Real GPU Proof</a>
+        <a href="#waves">Amdahl Waves</a>
+        <a href="#slices">Slice Matrix</a>
+        <a href="#biomech">Biomechanics Charts</a>
+        <a href="#gaps">Zero-Gap Ledger (12/12)</a>
+        <a href="#sweep150">150% Beyond-Gaps</a>
+        <a href="#parking">Parking Lot</a>
+      </nav>
+    </header>
+
+    <div class="kpis">
+      <div class="kpi">
+        <div class="label">Verified Tests</div>
+        <div class="val green">135 / 135</div>
+        <div class="note">28 people · 8 render (Metal) · 95 editor · 4 python</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Open P0 / P1 Gaps</div>
+        <div class="val gold">0 / 0</div>
+        <div class="note">12/12 Ashizukai findings structurally closed</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Portrait Texture Gain</div>
+        <div class="val cyan">4× / 16×</div>
+        <div class="note">1024² skin+vellus · 512² foreplay-eyes · 256×64 teeth</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Rotated Head Pre-Align</div>
+        <div class="val cyan">0.006°</div>
+        <div class="note">+28°/-18°/+9° 1.38× scan → 0.102 mm residual</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Voluntary Flex + Fat</div>
+        <div class="val gold">12.9 → 4.2 mm</div>
+        <div class="note">3.04× physiological fat attenuation (10%→35% BF)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Fleet Collisions</div>
+        <div class="val green">Zero</div>
+        <div class="note">Clean linear diff atop origin/master e39131b51</div>
+      </div>
+    </div>
+
+    <section id="visuals">
+      <h2><span class="tag">VISUAL PROOF</span> Real Metal GPU Portraits (Drag Slider: Before vs. 150% Final)</h2>
+      <div class="grid-3">
+        <div class="compare-card">
+          <div class="compare-box" data-compare>
+            <img src="./assets/before_ellis.png" alt="Ellis Before" />
+            <img src="./assets/after_ellis.png" alt="Ellis After" class="compare-after" />
+            <div class="compare-line"></div>
+            <span class="compare-tag left">BEFORE · 512² + 128² eye</span>
+            <span class="compare-tag right">AFTER · 1024² + foreplay-eyes</span>
+          </div>
+          <input class="compare-range" type="range" min="0" max="100" value="50" aria-label="Compare Ellis Before and After" />
+          <div class="cap-title">Ellis — Photoreal Hazel Iris &amp; Orbital Depth</div>
+          <div class="cap-sub">Replaces flat cyan ring with <code>foreplay-eyes</code> 512² stroma/limbal ring, 1024² pores + vellus peach fuzz, lower lashes, and eyelid-crease AO (+8.4% face gradient).</div>
+        </div>
+
+        <div class="compare-card">
+          <div class="compare-box" data-compare>
+            <img src="./assets/before_dario.png" alt="Dario Before" />
+            <img src="./assets/after_dario.png" alt="Dario After" class="compare-after" />
+            <div class="compare-line"></div>
+            <span class="compare-tag left">BEFORE · 512² + 128² eye</span>
+            <span class="compare-tag right">AFTER · 1024² + foreplay-eyes</span>
+          </div>
+          <input class="compare-range" type="range" min="0" max="100" value="50" aria-label="Compare Dario Before and After" />
+          <div class="cap-title">Dario — Warm Chestnut Iris &amp; Stubble Contrast</div>
+          <div class="cap-sub">Natural chestnut trabeculae/collarette, crisp beard micro-pores, lower lashes + temple baby hair, and bilateral octahedral MRT SSS (+7.8% face gradient).</div>
+        </div>
+
+        <div class="compare-card">
+          <div class="compare-box" data-compare>
+            <img src="./assets/before_malik.png" alt="Malik Before" />
+            <img src="./assets/after_malik.png" alt="Malik After" class="compare-after" />
+            <div class="compare-line"></div>
+            <span class="compare-tag left">BEFORE · 512² + 128² eye</span>
+            <span class="compare-tag right">AFTER · 1024² + foreplay-eyes</span>
+          </div>
+          <input class="compare-range" type="range" min="0" max="100" value="50" aria-label="Compare Malik Before and After" />
+          <div class="cap-title">Malik — Deep Espresso Stroma &amp; Micro-Skin</div>
+          <div class="cap-sub">High-melanin iris with legible depth and crisp specular catchlight, vellus sheen + warm subdermal MFP, and orbital lashline occlusion (+7.5% face gradient).</div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-top: 18px;">
+        <div class="card">
+          <div class="cap-title" style="margin-bottom: 8px;">S2 Real 4-Panel Scan-Truth UV Bake Proof Sheet (<code>fit_body --bake-maps</code>)</div>
+          <img class="proof-img" src="./assets/scan_bake_proof_sheet.png" alt="4-panel scan bake contact sheet" data-zoom />
+          <div class="cap-sub" style="margin-top: 10px;">
+            Real output of <code>render_bake_contact_sheet</code> on Genny's canonical MHR UV atlas: linear-sRGB <code>ALBEDO 93%</code> (66.91 dB PSNR), OpenGL tangent-space <code>NORMAL GL</code> (0.268° error vs <code>persona_gpu.rs</code>), resolution-invariant <code>SRMF</code> cavity/AO (0.918 across 256²–1024²), and 16-bit signed <code>DISP16 ±2.8mm</code> (0.0000 mm error).
+          </div>
+        </div>
+        <div class="card">
+          <div class="cap-title" style="margin-bottom: 8px;">S1↔S4 Live Studio Lookdev — Rembrandt Warm GPU Portrait</div>
+          <img class="proof-img" src="./assets/after_ellis_rembrandt.png" alt="Ellis Rembrandt Warm GPU portrait" data-zoom />
+          <div class="cap-sub" style="margin-top: 10px;">
+            Live output of <code>render_library_face_with_lookdev(..., PortraitLookdevPreset::RembrandtWarm)</code> now wired directly to <code>PersonaStudioPanel</code>'s Studio Lookdev lighting bar (<code>StudioSoftbox</code>, <code>RembrandtWarm</code>, <code>RimDrama</code>, <code>DaylightNeutral</code>, <code>CinemaNoir</code>). Eye gradient rises 7.60 → 8.40 with sculpted warm/cool cheek falloff.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="waves">
+      <h2><span class="tag">AMDAHL SCHEDULE</span> Parallel Wave &amp; Critical Path Timeline</h2>
+      <div class="card">
+        <div class="wave">
+          <div class="wave-name">Foundations (Merged)</div>
+          <div class="wave-track">
+            <span class="pill gate">PR #1213 Bilateral Octahedral SSS + Vellus (MERGED)</span>
+            <span class="pill gate">PR #1214 Scan-Truth UV Baker + Taubin FaceWarp (MERGED)</span>
+          </div>
+          <div class="wave-time">S0 Base</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 1 · 4× Parallel</div>
+          <div class="wave-track">
+            <span class="pill par">S1 Portrait Optics + foreplay-eyes</span>
+            <span class="pill par">S2 --bake-maps CLI + Head Pre-Align</span>
+            <span class="pill par">S3 Bilateral Fat + VoluntaryFlex + 10 Archetypes</span>
+            <span class="pill par">S4 Lookdev + Body Studio UI</span>
+          </div>
+          <div class="wave-time">Width = 4</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Gate 1 · Zero-Trust</div>
+          <div class="wave-track">
+            <span class="pill s0">Fresh Ashizukai Audit → 2 P0 / 4 P1 / 6 P2 Caught</span>
+          </div>
+          <div class="wave-time">Linear Merge</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 2 · 150% Sweep</div>
+          <div class="wave-track">
+            <span class="pill par">Artisan A: MRT parity + iris/orbital AO</span>
+            <span class="pill par">Artisan B: finite/reflection/JSON hardening</span>
+            <span class="pill par">Artisan C: S1↔S4 + S3↔S4 live wiring</span>
+          </div>
+          <div class="wave-time">Width = 3</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Gate 2 · Final Proof</div>
+          <div class="wave-track">
+            <span class="pill gate">Single Locked Verification (135/135) + Real GPU Re-Capture + Fresh Final GO</span>
+          </div>
+          <div class="wave-time">0 Open Gaps</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="slices">
+      <h2><span class="tag">SLICE MATRIX</span> Strictly Disjoint Slices &amp; Verification</h2>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>Slice</th><th>EV</th><th>Owned Files</th><th>Key Measured Proof</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>S1</strong><br/>Portrait Optics</td>
+              <td><strong>125</strong></td>
+              <td><code>foreplay-render/Cargo.toml</code>, <code>persona_portrait.rs</code>, <code>persona_skin_eye_gpu.rs</code></td>
+              <td><code>1024²</code> skin+vellus+MFP, <code>512²</code> <code>foreplay-eyes</code>, <code>256×64</code> enamel/gums, lower lashes, <code>fs_persona_skin_micro_mrt</code> 3-target Metal pipeline; <strong>8/8 Metal tests</strong>.</td>
+              <td><span class="badge ok">PASS</span></td>
+            </tr>
+            <tr>
+              <td><strong>S2</strong><br/>Scan-Bake CLI</td>
+              <td><strong>114</strong></td>
+              <td><code>scan_bake.rs</code>, <code>examples/fit_body.rs</code>, <code>fit_body.py</code>, <code>test_fit_body_textures.py</code></td>
+              <td>Linear sRGB <code>66.91 dB</code>; world-space AO <code>0.918</code> (256²–1024²); rotated-head align <code>0.006°</code>; <code>FPSM0001</code> + <code>--bake-maps</code> CLI; <strong>12/12 Rust + 4/4 Python</strong>.</td>
+              <td><span class="badge ok">PASS</span></td>
+            </tr>
+            <tr>
+              <td><strong>S3</strong><br/>Body &amp; Flex</td>
+              <td><strong>102</strong></td>
+              <td><code>body_layers.rs</code>, <code>muscles.rs</code>, <code>person.rs</code>, <code>lib.rs</code></td>
+              <td>Bilateral L/R fat pads (C¹ midline <code>1.094 &lt; 1.20 mm/mm</code>); <code>VoluntaryFlex</code> <code>12.89→4.24 mm</code> fat attenuation; 8-region <code>SoftTissueProfile</code>; 10 archetypes; <strong>28/28 lib tests</strong>.</td>
+              <td><span class="badge ok">PASS</span></td>
+            </tr>
+            <tr>
+              <td><strong>S4</strong><br/>Studio UI</td>
+              <td><strong>92</strong></td>
+              <td><code>super_persona_lookdev.rs</code>, <code>super_persona_body_studio.rs</code>, <code>persona_studio.rs</code>, <code>lib.rs</code></td>
+              <td>Zero dead <code>draft_garment_*</code> sliders; 6 fabrics; <code>35/50/85/135mm</code> lenses; live <code>render_library_face_with_lookdev</code>; 10 archetypes + bilateral fat + 8-region profile; <strong>95/95 editor tests</strong>.</td>
+              <td><span class="badge ok">PASS</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="biomech">
+      <h2><span class="tag">MEASURED DATA</span> 10 Body Archetypes &amp; VoluntaryFlex Fat Attenuation</h2>
+      <div class="grid-2">
+        <div class="card">
+          <div class="cap-title" style="margin-bottom: 10px;">10 BodyArchetype Silhouettes (Height Fixed 1.741–1.745 m)</div>
+          <svg viewBox="0 0 560 320" width="100%" role="img" aria-label="10 body archetypes waist, hip, and mass measurements">
+            <style>
+              .ax { fill: #98a0b8; font: 11px ui-monospace, Menlo, monospace; }
+              .vl { fill: #eef0f6; font: 10.5px ui-monospace, Menlo, monospace; }
+            </style>
+            <text x="140" y="14" class="ax">Waist (cm) · Gold</text>
+            <text x="290" y="14" class="ax">Hips (cm) · Cyan</text>
+            <text x="465" y="14" class="ax">Mass</text>
+            <!-- Bars generated directly from verified body_biomechanics_metrics.json (scale: 2.35 px per cm) -->
+            <g transform="translate(0,26)">
+              <text x="0" y="12" class="ax">lean_endurance</text><rect x="135" y="2" width="142" height="7" rx="3" fill="#e5b85b"/><rect x="135" y="11" width="206" height="7" rx="3" fill="#5ce1e6"/><text x="465" y="13" class="vl">58.0 kg</text>
+              <text x="0" y="40" class="ax">dancer</text><rect x="135" y="30" width="143" height="7" rx="3" fill="#e5b85b"/><rect x="135" y="39" width="213" height="7" rx="3" fill="#5ce1e6"/><text x="465" y="41" class="vl">60.3 kg</text>
+              <text x="0" y="68" class="ax">average_natural</text><rect x="135" y="58" width="173" height="7" rx="3" fill="#e5b85b"/><rect x="135" y="67" width="230" height="7" rx="3" fill="#5ce1e6"/><text x="465" y="69" class="vl">70.3 kg</text>
+              <text x="0" y="96" class="ax">athletic_sprinter</text><rect x="135" y="86" width="157" height="7" rx="3" fill="#e5b85b"/><rect x="135" y="95" width="225" height="7" rx="3" fill="#5ce1e6"/><text x="465" y="97" class="vl">72.5 kg</text>
+              <text x="0" y="124" class="ax">swimmer</text><rect x="135" y="114" width="158" height="7" rx="3" fill="#e5b85b"/><rect x="135" y="123" width="216" height="7" rx="3" fill="#5ce1e6"/><text x="465" y="125" class="vl">73.7 kg</text>
+              <text x="0" y="152" class="ax">pear_silhouette</text><rect x="135" y="142" width="175" height="7" rx="3" fill="#e5b85b"/><rect x="135" y="151" width="276" height="7" rx="3" fill="#5ce1e6"/><text x="465" y="153" class="vl">77.8 kg</text>
+              <text x="0" y="180" class="ax">senior_natural</text><rect x="135" y="170" width="221" height="7" rx="3" fill="#e5b85b"/><rect x="135" y="179" width="243" height="7" rx="3" fill="#5ce1e6"/><text x="465" y="181" class="vl">80.9 kg</text>
+              <text x="0" y="208" class="ax">broad_shouldered</text><rect x="135" y="198" width="184" height="7" rx="3" fill="#e5b85b"/><rect x="135" y="207" width="228" height="7" rx="3" fill="#5ce1e6"/><text x="465" y="209" class="vl">84.3 kg</text>
+              <text x="0" y="236" class="ax">powerlifter</text><rect x="135" y="226" width="221" height="7" rx="3" fill="#e5b85b"/><rect x="135" y="235" width="254" height="7" rx="3" fill="#5ce1e6"/><text x="465" y="237" class="vl">101.5 kg</text>
+              <text x="0" y="264" class="ax">plus_curvy</text><rect x="135" y="254" width="236" height="7" rx="3" fill="#e5b85b"/><rect x="135" y="263" width="303" height="7" rx="3" fill="#5ce1e6"/><text x="465" y="265" class="vl">104.1 kg</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="card">
+          <div class="cap-title" style="margin-bottom: 10px;">VoluntaryFlex Peak Radial Bulge &amp; Subcutaneous Fat Attenuation</div>
+          <svg viewBox="0 0 540 245" width="100%" role="img" aria-label="VoluntaryFlex bicep and pec bulge at 10% vs 35% body fat">
+            <style>
+              .fx { fill: #98a0b8; font: 11px ui-monospace, Menlo, monospace; }
+              .fv { fill: #eef0f6; font: 11px ui-monospace, Menlo, monospace; }
+            </style>
+            <text x="155" y="16" class="fx">Peak Radial Bulge (mm) · Lean 10% BF (Gold) vs 35% BF (Cyan)</text>
+            <g transform="translate(0,32)">
+              <text x="0" y="18" class="fx">Double Biceps · Bicep</text>
+              <rect x="155" y="6" width="296" height="14" rx="4" fill="#e5b85b"/><text x="458" y="17" class="fv">12.89 mm</text>
+              <rect x="155" y="24" width="98" height="14" rx="4" fill="#5ce1e6"/><text x="260" y="35" class="fv">4.24 mm (3.04× atten)</text>
+
+              <text x="0" y="74" class="fx">Most Muscular · Bicep</text>
+              <rect x="155" y="62" width="288" height="14" rx="4" fill="#e5b85b"/><text x="450" y="73" class="fv">12.51 mm</text>
+              <rect x="155" y="80" width="95" height="14" rx="4" fill="#5ce1e6"/><text x="257" y="91" class="fv">4.13 mm (3.03× atten)</text>
+
+              <text x="0" y="130" class="fx">Most Muscular · Pec</text>
+              <rect x="155" y="118" width="117" height="14" rx="4" fill="#e5b85b"/><text x="279" y="129" class="fv">5.10 mm</text>
+              <rect x="155" y="136" width="33" height="14" rx="4" fill="#5ce1e6"/><text x="195" y="147" class="fv">1.42 mm (3.59× atten)</text>
+
+              <text x="0" y="186" class="fx">Most Muscular · Abs</text>
+              <rect x="155" y="174" width="96" height="14" rx="4" fill="#e5b85b"/><text x="258" y="185" class="fv">4.19 mm</text>
+              <rect x="155" y="192" width="33" height="14" rx="4" fill="#5ce1e6"/><text x="195" y="203" class="fv">1.42 mm (2.95× atten)</text>
+            </g>
+          </svg>
+          <div class="cap-sub" style="margin-top: 8px;">
+            Regional arm stiffness rises monotonically on flex: <code>average_natural 1.00→1.96</code>, <code>athletic_sprinter 1.50→2.95</code>, <code>powerlifter 1.55→3.04</code>. Belly gravity hang tracks subcutaneous fat: <code>0.63</code> (sprinter) → <code>1.48</code> (plus_curvy).
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="gaps">
+      <h2><span class="tag">ZERO-GAP AUDIT</span> Fresh Ashizukai Findings (12 / 12 Closed)</h2>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Severity</th><th>Catch</th><th>Kintsugi Gold Closure</th><th>State</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>G1</strong></td><td><span class="badge p0">P0</span></td><td><code>fs_persona_skin_micro</code> single-target output mismatched 3-target MRT <code>fs_persona_sss_separable</code>.</td><td>Factored <code>eval_persona_skin_micro</code>; added 3-target <code>fs_persona_skin_micro_mrt</code> calling <code>pack_oct_normal</code> + live Metal pipeline test while preserving <code>persona_frame_graph</code> compat.</td><td><span class="badge ok">CLOSED</span></td></tr>
+            <tr><td><strong>G2</strong></td><td><span class="badge p0">P0</span></td><td>Studio hashed unwired lookdev/fabric/body into MHR stamp (wasted turntable re-render burn).</td><td>Wired <code>StudioLightRigPreset::to_portrait_lookdev_preset()</code> live into GPU <code>render_library_face_with_lookdev</code>; removed unwired hashes from MHR stamp + added anti-burn test.</td><td><span class="badge ok">CLOSED</span></td></tr>
+            <tr><td><strong>G3</strong></td><td><span class="badge p1">P1</span></td><td>Studio unilateral <code>fat_pads</code> flattened S3's asymmetric L/R fat pads.</td><td>Upgraded Studio to bilateral <code>[[f32; 2]; FAT_PADS]</code> via <code>fat_side</code>/<code>set_fat_side</code> + lossless asymmetry regression test.</td><td><span class="badge ok">CLOSED</span></td></tr>
+            <tr><td><strong>G4</strong></td><td><span class="badge p1">P1</span></td><td><code>similarity_transform</code> clamped <code>cross &lt;= 0</code> scale to <code>1e-6</code>.</td><td>Returns <code>None</code> on reflection/non-finite; fallback clears stale unrotated normals.</td><td><span class="badge ok">CLOSED</span></td></tr>
+            <tr><td><strong>G5</strong></td><td><span class="badge p1">P1</span></td><td><code>align_head_pose_for_fit</code> propagated <code>NaN</code> and returned <code>0.0 m</code> on zero matches.</td><td>Finite vertex/triangle filter + guards returning <code>residual_m: f32::INFINITY</code> + regression test.</td><td><span class="badge ok">CLOSED</span></td></tr>
+            <tr><td><strong>G6</strong></td><td><span class="badge p1">P1</span></td><td>Integrated multi-crate Rust compile/test pass unverified at initial audit.</td><td>Single locked verification run passed <strong>135 / 135</strong> across <code>foreplay-people</code>, <code>foreplay-render</code>, <code>foreplay-editor</code>, and Python.</td><td><span class="badge ok">CLOSED</span></td></tr>
+            <tr><td><strong>G7–G12</strong></td><td><span class="badge p2">P2</span></td><td>Duplicate 6-region enum, RFC 8259 JSON / FPSM finite check, <code>try_from_person_layers</code>, panel copy, stale doc.</td><td>Unified on S3's 8-region <code>SoftTissueRegion</code> + 10 <code>BodyArchetype::ALL</code> + 5 <code>VoluntaryFlex</code>; strict JSON scanner/escaper; finite FPSM; fallible <code>try_from_person_layers</code>; honest copy &amp; state docs.</td><td><span class="badge ok">CLOSED</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="sweep150">
+      <h2><span class="tag">150% BEYOND GAPS</span> Ecosystem Synergy &amp; Craft Polish</h2>
+      <div class="grid-2">
+        <div class="card">
+          <div class="cap-title">Cross-Slice Ecosystem Integration</div>
+          <ul>
+            <li><strong><code>foreplay-eyes</code> → <code>persona_portrait.rs</code>:</strong> Zero-bloat <code>MPL-2.0</code> leaf crate now drives real grown iris stroma, crypts, limbal ring, and sclera vessels across all library portraits.</li>
+            <li><strong><code>S1 ↔ S4</code> Live GPU Lighting:</strong> Switching Studio's Lookdev lighting bar immediately re-renders Dario/Ellis/Malik on GPU via <code>render_library_face_with_lookdev</code>.</li>
+            <li><strong><code>S3 ↔ S4</code> Full Biological Body Studio:</strong> Studio Body tab directly consumes S3's 10 <code>BodyArchetype::ALL</code>, 5 <code>VoluntaryFlex</code> presets, bilateral L/R fat pads, and live 8-region <code>SoftTissueProfile</code>.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <div class="cap-title">Direct Visual Inspection Polish</div>
+          <ul>
+            <li><strong>Photoreal Iris Calibration:</strong> Direct inspection of initial Ellis renders caught slightly over-bright iris green (<code>1.65×</code> gain); calibrated to <code>1.15×</code> with balanced hazel eumelanin/pheomelanin.</li>
+            <li><strong>Orbital Crease &amp; Lashline AO:</strong> Added subtle anatomically placed upper-eyelid crease &amp; lashline darkening into <code>skin_layers</code> and <code>srmf.b</code> cavity AO, grounding eye sockets naturally.</li>
+            <li><strong>Zero-Regression Hygiene:</strong> Strictly preserved <code>MPL-2.0</code> / <code>GPL-3.0-only</code> boundary, <code>#![forbid(unsafe_code)]</code> in <code>foreplay-people</code> &amp; <code>foreplay-eyes</code>, zero AI attribution, zero fleet conflicts.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="parking">
+      <h2><span class="tag">PARKING LOT</span> Honest Deferred Items (Zero Fleet Collisions)</h2>
+      <div class="card">
+        <ul>
+          <li><strong>Live <code>SoftTissueProfile</code> coupling into <code>jiggle.rs</code> / <code>flesh_gpu.rs</code>:</strong> Deliberately parked until Astra's PR #1191 (<code>jiggle.rs</code>) and #1058 PR #1180 (<code>flesh_gpu</code> M1–M6) land on <code>master</code>.</li>
+          <li><strong>Full MHR preview camera/lighting rig pass-through in <code>super_persona_preview.rs</code>:</strong> Ready for the next wave once <code>PortraitRealismGpuRunner</code> (#1206) and #1054 (#1209) settle; Studio drives live GPU Library Portraits cleanly without burning redundant MHR offscreen frames.</li>
+          <li><strong>High-density sculpted head/hand base topology:</strong> Waits for Claude's Dec 31 manual mesh-sculpting window per fleet orders.</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <div class="lightbox" id="lightbox" onclick="this.classList.remove('open')">
+    <img id="lightbox-img" alt="Zoomed proof image" />
+  </div>
+
+  <script>
+    document.querySelectorAll('.compare-card').forEach(card => {
+      const box = card.querySelector('[data-compare]');
+      const after = box.querySelector('.compare-after');
+      const line = box.querySelector('.compare-line');
+      const range = card.querySelector('.compare-range');
+      const update = val => {
+        after.style.clipPath = `inset(0 0 0 ${val}%)`;
+        line.style.left = `${val}%`;
+      };
+      range.addEventListener('input', e => update(e.target.value));
+      update(range.value);
+    });
+    const lb = document.getElementById('lightbox');
+    const lbImg = document.getElementById('lightbox-img');
+    document.querySelectorAll('[data-zoom]').forEach(img => {
+      img.addEventListener('click', () => {
+        lbImg.src = img.src;
+        lb.classList.add('open');
+      });
+    });
+  </script>
+</body>
+</html>

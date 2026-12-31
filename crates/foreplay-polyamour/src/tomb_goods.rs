@@ -25,15 +25,18 @@ fn v(x: f64, y: f64, z: f64) -> DVec3 {
 }
 
 // ---- soft shapes, as distances ----
+#[inline]
 fn egg(p: DVec3, c: DVec3, r: DVec3) -> f64 {
-    let q = (p - c) / r;
+    let q = (p - c) * r.recip();
     (q.length() - 1.0) * r.min_element()
 }
+#[inline]
 fn limb(p: DVec3, a: DVec3, b: DVec3, ra: f64, rb: f64) -> f64 {
     let d = b - a;
     let t = ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
     (p - a - d * t).length() - (ra + (rb - ra) * t)
 }
+#[inline]
 fn melt(a: f64, b: f64, k: f64) -> f64 {
     let h = (k - (a - b).abs()).max(0.0) / k;
     a.min(b) - h * h * k * 0.25
@@ -107,9 +110,13 @@ fn sleeper(p: DVec3) -> f64 {
     f = melt(f, egg(p, v(0.0, 1.825, 0.085), v(0.095, 0.125, 0.085)), 0.03);
     f = melt(f, limb(p, v(0.0, 1.875, 0.165), v(0.0, 1.805, 0.182), 0.010, 0.016), 0.02);
     f = melt(f, limb(p, v(-0.024, 1.763, 0.160), v(0.024, 1.763, 0.160), 0.008, 0.008), 0.008);
-    for s in [-1.0, 1.0] {
+    let (eye_sin, eye_cos) = 0.45_f64.sin_cos();
+    for s in [-1.0_f64, 1.0_f64] {
         // the great slanting eyes lie in hollows
-        f = -melt(-f, egg(DMat3::from_rotation_z(-s * 0.45) * (p - v(s * 0.050, 1.872, 0.165)), DVec3::ZERO, v(0.044, 0.020, 0.020)), 0.010);
+        let q = p - v(s * 0.050, 1.872, 0.165);
+        let sin = -s * eye_sin;
+        let rot = v(eye_cos * q.x - sin * q.y, sin * q.x + eye_cos * q.y, q.z);
+        f = -melt(-f, egg(rot, DVec3::ZERO, v(0.044, 0.020, 0.020)), 0.010);
     }
     f.max(-p.y).max(p.y - 2.262)
 }

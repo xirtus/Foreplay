@@ -59,9 +59,29 @@ pub struct Rates {
     pub turn: f32,
 }
 
+/// Minimum supported squid mantle length (m) to keep scaling ratios finite.
+const MIN_LONG: f32 = 1e-4;
+/// Fallback squid mantle length (m) when given a non-finite value.
+const DEFAULT_LONG: f32 = 0.15;
+
+#[inline]
+fn safe_long(long: f32) -> f32 {
+    if long.is_finite() {
+        long.max(MIN_LONG)
+    } else {
+        DEFAULT_LONG
+    }
+}
+
+#[inline]
+fn safe_dt(dt: f32) -> f32 {
+    if dt.is_finite() && dt > 0.0 { dt } else { 0.0 }
+}
+
 impl Rates {
     #[must_use]
     pub fn of(long: f32) -> Self {
+        let long = safe_long(long);
         Self {
             // 2.0 at 8 cm and 0.33 at 80 cm
             jets: 2.0 * (long / 0.08).powf(-0.78),
@@ -132,7 +152,11 @@ pub struct Squid {
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    let span = b - a;
+    if !span.is_finite() || span.abs() < 1e-6 {
+        return f32::from(u8::from(x >= b));
+    }
+    let t = ((x - a) / span).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -147,8 +171,12 @@ impl Squid {
     /// `yaw` says where its arms point, 0 for +Z; `own` 0 to 1 makes it unlike others.
     #[must_use]
     pub fn new(long: f32, at: Vec3, yaw: f32, own: f32) -> Self {
+        let long = safe_long(long);
+        let at = if at.is_finite() { at } else { Vec3::ZERO };
+        let yaw = if yaw.is_finite() { yaw } else { 0.0 };
+        let own = if own.is_finite() { own } else { 0.0 };
         let turn = facing(Quat::from_rotation_y(yaw) * Vec3::Z);
-        Self { long, at, vel: Vec3::ZERO, turn, rates: Rates::of(long), want: Vec3::ZERO, spin: Vec3::ZERO, pace: 0.0, first: 1.0, led: 1.0, rush: 0.0, cycle: own, wave: (own * 7.0).fract(), time: own * 1000.0, struck: None, own }
+        Self { long, at, vel: Vec3::ZERO, turn, rates: Rates::of(long), want: Vec3::ZERO, spin: Vec3::ZERO, pace: 0.0, first: 1.0, led: 1.0, rush: 0.0, cycle: own.rem_euclid(1.0), wave: (own * 7.0).rem_euclid(1.0), time: own * 1000.0, struck: None, own }
     }
 
     #[must_use]
@@ -179,14 +207,14 @@ impl Squid {
 
     /// How much slower than one of 15 cm.
     fn slow(&self) -> f32 {
-        (self.long / 0.15).sqrt()
+        (safe_long(self.long) / 0.15).sqrt()
     }
 
     /// How steep it holds mantle, arms and siphon against its way, in radians.
     /// A brief squid sinks and has to; a Humboldt squid lies level.
     fn tilts(&self) -> [f32; 3] {
         let w = self.pace;
-        let sinks = (1.0 - (self.long / 0.08).max(1.0).log10()).max(0.0);
+        let sinks = (1.0 - (safe_long(self.long) / 0.08).max(1.0).log10()).max(0.0);
         [(23.3 - 10.7 * w).max(2.0) * sinks, (46.5 - 22.8 * w).max(2.0) * sinks, (56.9 - 25.9 * w).max(0.0) * (0.4 + 0.6 * sinks)].map(f32::to_radians)
     }
 
@@ -197,6 +225,13 @@ impl Squid {
 
     /// On by `dt`: go at `go` (m/s), its arms to `face` if it can. `hurry` jets away.
     pub fn go(&mut self, dt: f32, go: Vec3, face: Option<Vec3>, hurry: bool) {
+        let dt = safe_dt(dt);
+        if dt == 0.0 {
+            return;
+        }
+        let go = if go.is_finite() { go } else { Vec3::ZERO };
+        let face = face.filter(|f| f.is_finite());
+        let long = safe_long(self.long);
         let r = self.rates;
         self.time += dt;
         self.rush += (f32::from(u8::from(hurry)) - self.rush) * (1.0 - (-4.0 * r.jets.max(0.3) * dt).exp());
@@ -236,27 +271,31 @@ impl Squid {
             off = -off;
         }
         let quick = r.turn * (1.0 + 2.5 * self.rush);
-        // A spring that never swings past: half a turn peaks at its top speed.
+        // Critically damped spring (exact closed-form: unconditionally stable for any dt/w).
         let w = quick * std::f32::consts::E / PI;
-        self.spin += (off.to_scaled_axis() * w * w - self.spin * 2.0 * w) * dt;
-        self.turn = (Quat::from_scaled_axis(self.spin * dt) * self.turn).normalize();
+        let err = -off.to_scaled_axis();
+        let push = self.spin + w * err;
+        let decay = (-w * dt).exp();
+        self.spin = (self.spin - w * push * dt) * decay;
+        let next_err = (err + push * dt) * decay;
+        self.turn = (Quat::from_scaled_axis(next_err - err) * self.turn).normalize();
         self.led += (self.first - self.led) * (1.0 - (-2.0 * r.fins * dt).exp());
 
         // Jets push and the water slows it; fins push all the time.
         let rate = r.jets * (1.0 + 0.8 * self.rush);
-        self.cycle = (self.cycle + rate * dt).fract();
+        self.cycle = (self.cycle + rate * dt).rem_euclid(1.0);
         let out = self.out();
         let jet = if self.cycle < out { PI / (2.0 * out) * (PI * self.cycle / out).sin() } else { 0.0 };
         let share = 0.45 + 0.55 * smooth(0.2, 1.6, pace);
         let push = self.want * (1.0 - share + share * jet);
-        let glides = 0.85 / rate;
+        let glides = (0.85 / rate).max(1e-4);
         self.vel += (push - self.vel) * (dt / glides).min(1.0);
         self.at += self.vel * dt;
         debug_assert!(speed <= top.max(r.dash) * 1.01);
 
         self.wave = (self.wave + self.led * r.fins * dt).rem_euclid(1.0);
         if let Some(t) = &mut self.struck {
-            *t += dt / (self.long / 0.15).sqrt();
+            *t += dt / (long / 0.15).sqrt();
             if *t > OPENS + 1.4 {
                 self.struck = None;
             }
@@ -312,11 +351,12 @@ impl Squid {
 
 impl Animal for Squid {
     fn step(&mut self, dt: f32, ask: Ask) {
-        let off = ask.place - self.at;
+        let place = if ask.place.is_finite() { ask.place } else { self.at };
+        let off = place - self.at;
         let top = if ask.hurry { self.rates.dash } else { 0.6 * self.rates.steady };
         // It slows down over the length it needs to.
         let go = off * (0.8 * self.rates.jets).min(top / off.length().max(1e-3));
-        self.go(dt, go, None, ask.hurry && off.length() > 2.0 * self.long);
+        self.go(dt, go, None, ask.hurry && off.length() > 2.0 * safe_long(self.long));
     }
 
     fn joints(&self) -> Vec<(Quat, Vec3)> {
@@ -422,5 +462,25 @@ mod tests {
             far = far.max(s.held().strike);
         }
         assert!(far > 0.6 && (s.held().strike + 0.3).abs() < 0.01 && s.strike());
+    }
+
+    #[test]
+    fn guards_degenerate_lengths_and_non_finite_steps() {
+        for long in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e-8, 1.0] {
+            let r = Rates::of(long);
+            for v in [r.jets, r.fins, r.turns_round, r.steady, r.dash, r.turn] {
+                assert!(v.is_finite() && v > 0.0, "long={long}: {r:?}");
+            }
+            for dt in [0.0, -1.0, f32::NAN, 1.0 / 120.0, 0.25] {
+                let mut s = Squid::new(long, Vec3::ZERO, 0.25, 0.4);
+                s.strike();
+                s.go(dt, Vec3::new(0.5, 0.2, 0.4), Some(Vec3::Z * 10.0), true);
+                s.step(dt, Ask { place: Vec3::new(2.0, 0.5, 1.0), hurry: true });
+                let h = s.held();
+                assert!(s.at.is_finite() && s.vel.is_finite() && s.turn.is_finite(), "long={long} dt={dt}");
+                assert!(h.wave.is_finite() && h.beat.is_finite() && h.wide.is_finite() && h.strike.is_finite());
+                assert!(h.drift.iter().all(|d| d.is_finite()), "long={long} dt={dt}");
+            }
+        }
     }
 }

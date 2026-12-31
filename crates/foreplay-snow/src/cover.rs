@@ -2,7 +2,7 @@
 //! the tiles that somebody has been to, and asks the land for the rest. The laws are the same: a column
 //! of depth and density, pressed until it carries, and no kilogram without an owner.
 use crate::util::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Cells along the side of a tile.
 pub const SIDE: usize = 64;
@@ -31,7 +31,7 @@ impl Column {
     /// How high the snow still stands under a pressure (kPa): it packs until it is dense enough to carry it.
     #[must_use]
     pub fn under(&self, kpa: f32) -> f32 {
-        if kpa <= 0.0 {
+        if !kpa.is_finite() || kpa <= 0.0 {
             return self.top();
         }
         let need = packs_to(kpa);
@@ -59,12 +59,22 @@ impl Column {
 /// wide skis in 2 m of 75 kg/m3 sinks to the knee.
 #[must_use]
 pub fn strength(rho: f32) -> f32 {
-    26.0 * (rho.min(HARDEST) / 180.0).dpowf(if rho < 180.0 { 3.8 } else { 3.2 })
+    if !rho.is_finite() {
+        return 0.0;
+    }
+    26.0 * (rho.clamp(0.0, HARDEST) / 180.0).dpowf(if rho < 180.0 { 3.8 } else { 3.2 })
 }
 
 /// The density that carries a pressure: the inverse of [`strength`].
 #[must_use]
 pub fn packs_to(kpa: f32) -> f32 {
+    if !kpa.is_finite() {
+        return if kpa.is_infinite() && kpa.is_sign_positive() {
+            HARDEST
+        } else {
+            packs_to(0.02)
+        };
+    }
     let p = kpa.max(0.02) / 26.0;
     (180.0 * p.dpowf(if p < 1.0 { 1.0 / 3.8 } else { 1.0 / 3.2 })).min(HARDEST)
 }
@@ -150,6 +160,11 @@ pub struct Tile {
 pub struct Cover {
     cell: f32,
     tiles: BTreeMap<(i32, i32), Tile>,
+    /// Tiles whose `awake` flag is true, kept in deterministic `BTreeMap` order.
+    awake: BTreeSet<(i32, i32)>,
+    settle_list: Vec<(i32, i32)>,
+    settle_moves: Vec<(i32, i32, i32, i32, f32, f32)>,
+    under_buf: Vec<(i32, i32, f32, f32)>,
     /// Whether loose snow falls over edges higher than [`DROPS`], through [`Cover::falls`], and does not slide down them
     /// at once. Whoever turns it on has to take the falls and let them fly.
     pub pours: bool,
@@ -178,6 +193,10 @@ impl Cover {
         Self {
             cell,
             tiles: BTreeMap::new(),
+            awake: BTreeSet::new(),
+            settle_list: Vec::new(),
+            settle_moves: Vec::new(),
+            under_buf: Vec::new(),
             pours: false,
             falls: vec![],
         }
@@ -225,19 +244,14 @@ impl Cover {
 
     /// The snow over a point, between the cells around it.
     pub fn column(&self, land: &impl Land, x: f32, z: f32) -> Column {
-        let (gx, gz) = (x / self.cell, z / self.cell);
-        let (i, j) = (gx.floor(), gz.floor());
-        let ((a, _), (b, _)) = (Self::split(i as i32), Self::split(j as i32));
-        let (c, _) = Self::split(i as i32 + 1);
-        let (d, _) = Self::split(j as i32 + 1);
-        if ![(a, b), (c, b), (a, d), (c, d)]
-            .iter()
-            .any(|k| self.tiles.contains_key(k))
-        {
+        if !(x.is_finite() && z.is_finite() && self.cell > 0.0 && self.cell.is_finite()) {
             return land.column(x, z);
         }
+        let (gx, gz) = (x / self.cell, z / self.cell);
+        let (i, j) = (gx.floor(), gz.floor());
+        let (ii, jj) = (i as i32, j as i32);
+        let ((a, u0), (b, v0)) = (Self::split(ii), Self::split(jj));
         let (u, v) = (gx - i, gz - j);
-        let at = |p: i32, q: i32| self.cell_at(land, i as i32 + p, j as i32 + q);
         let mix = |a: Column, b: Column, t: f32| {
             // Weigh the density with the depth, so that a thin hard cell does not count as a deep one.
             let mass = lerp(a.depth * a.rho, b.depth * b.rho, t);
@@ -253,6 +267,28 @@ impl Cover {
                 loose: lerp(a.loose, b.loose, t),
             }
         };
+        if u0 + 1 < SIDE && v0 + 1 < SIDE {
+            let Some(t) = self.tiles.get(&(a, b)) else {
+                return land.column(x, z);
+            };
+            let col = |k: usize| Column {
+                bed: t.bed[k],
+                depth: t.depth[k],
+                rho: t.rho[k],
+                loose: t.loose[k],
+            };
+            let k = v0 * SIDE + u0;
+            return mix(mix(col(k), col(k + 1), u), mix(col(k + SIDE), col(k + SIDE + 1), u), v);
+        }
+        let (c, _) = Self::split(ii + 1);
+        let (d, _) = Self::split(jj + 1);
+        if ![(a, b), (c, b), (a, d), (c, d)]
+            .iter()
+            .any(|k| self.tiles.contains_key(k))
+        {
+            return land.column(x, z);
+        }
+        let at = |p: i32, q: i32| self.cell_at(land, ii + p, jj + q);
         mix(mix(at(0, 0), at(1, 0), u), mix(at(0, 1), at(1, 1), u), v)
     }
     pub fn top(&self, land: &impl Land, x: f32, z: f32) -> f32 {
@@ -313,47 +349,71 @@ impl Cover {
     fn edit(&mut self, land: &impl Land, i: i32, j: i32, f: impl FnOnce(&mut Column)) {
         let ((a, u), (b, v)) = (Self::split(i), Self::split(j));
         let k = v * SIDE + u;
-        let t = self.tile(land, a, b);
-        let mut c = Column {
-            bed: t.bed[k],
-            depth: t.depth[k],
-            rho: t.rho[k],
-            loose: t.loose[k],
+        let wake = {
+            let t = self.tile(land, a, b);
+            let mut c = Column {
+                bed: t.bed[k],
+                depth: t.depth[k],
+                rho: t.rho[k],
+                loose: t.loose[k],
+            };
+            let was = c;
+            f(&mut c);
+            if c != was {
+                (t.depth[k], t.rho[k], t.loose[k]) = (c.depth, c.rho, c.loose);
+                t.version = t.version.wrapping_add(1);
+                if c.loose > 0.05 && !t.awake {
+                    t.awake = true;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
         };
-        let was = c;
-        f(&mut c);
-        if c != was {
-            (t.depth[k], t.rho[k], t.loose[k]) = (c.depth, c.rho, c.loose);
-            t.version = t.version.wrapping_add(1);
-            t.awake |= c.loose > 0.05;
+        if wake {
+            self.awake.insert((a, b));
         }
     }
 
-    /// Cells a plank lies on, with how much of each it covers and how far to the left of its middle it is.
-    fn under(&self, p: &Plank) -> Vec<(i32, i32, f32, f32)> {
-        let r = p.half + p.wide + self.cell;
+    /// Cells a plank lies on, written into a reusable buffer with coverage and signed lateral offset.
+    fn fill_under(cell: f32, p: &Plank, out: &mut Vec<(i32, i32, f32, f32)>) {
+        out.clear();
+        if !(cell.is_finite()
+            && cell > 0.0
+            && p.x.is_finite()
+            && p.z.is_finite()
+            && p.along.0.is_finite()
+            && p.along.1.is_finite()
+            && p.half.is_finite()
+            && p.half >= 0.0
+            && p.wide.is_finite()
+            && p.wide >= 0.0)
+        {
+            return;
+        }
+        let r = p.half + p.wide + cell;
         let range = |m: f32| {
             (
-                ((m - r) / self.cell).floor() as i32,
-                ((m + r) / self.cell).ceil() as i32,
+                ((m - r) / cell).floor() as i32,
+                ((m + r) / cell).ceil() as i32,
             )
         };
         let ((i0, i1), (j0, j1)) = (range(p.x), range(p.z));
-        let mut out = vec![];
         for j in j0..=j1 {
             for i in i0..=i1 {
-                let (dx, dz) = (i as f32 * self.cell - p.x, j as f32 * self.cell - p.z);
+                let (dx, dz) = (i as f32 * cell - p.x, j as f32 * cell - p.z);
                 let a = dx * p.along.0 + dz * p.along.1;
                 // left of +z is +x
                 let b = dx * p.along.1 - dz * p.along.0;
                 let far = (a.abs() - p.half).max(b.abs() - p.wide);
-                let share = clamp(0.5 - far / self.cell, 0.0, 1.0);
+                let share = clamp(0.5 - far / cell, 0.0, 1.0);
                 if share > 0.0 {
                     out.push((i, j, share, b));
                 }
             }
         }
-        out
     }
 
     fn is_roof(&self, land: &impl Land, i: i32, j: i32) -> bool {
@@ -381,8 +441,18 @@ impl Cover {
     /// wall to wall, and then whatever cannot carry itself any more comes down too. Gives back how many cells fell.
     /// [`Cover::press`] asks this by itself; call it for a body as a whole, with all that the snow does to stop it.
     pub fn bears(&mut self, land: &impl Land, p: &Plank, kpa: f32) -> usize {
+        if !kpa.is_finite() {
+            return 0;
+        }
         let area = self.cell * self.cell;
-        let on: Vec<(i32, i32)> = self.under(p).iter().filter(|c| c.2 > 0.3 && self.is_roof(land, c.0, c.1)).map(|c| (c.0, c.1)).collect();
+        let mut on_buf = std::mem::take(&mut self.under_buf);
+        Self::fill_under(self.cell, p, &mut on_buf);
+        let on: Vec<(i32, i32)> = on_buf
+            .iter()
+            .filter(|c| c.2 > 0.3 && self.is_roof(land, c.0, c.1))
+            .map(|c| (c.0, c.1))
+            .collect();
+        self.under_buf = on_buf;
         let weighs = kpa * area * on.len() as f32;
         if on.is_empty() {
             return 0;
@@ -476,41 +546,110 @@ impl Cover {
         })
     }
 
+    /// Press a shared [`foreplay_ground::GroundContact`] event into the snow cover.
+    ///
+    /// Preserves rounded foot/paw and rectangular tyre footprints via
+    /// [`foreplay_ground::GroundContact::weight_at`], while checking roof collapse over
+    /// the contact's bounding plank. Ignores zero-load or degenerate-footprint contacts.
+    pub fn apply_contact(&mut self, land: &impl Land, contact: &foreplay_ground::GroundContact) {
+        let [ax, az] = contact.half;
+        if !(ax.is_finite()
+            && ax > 0.0
+            && az.is_finite()
+            && az > 0.0
+            && contact.kpa.is_finite()
+            && contact.kpa > 0.0
+            && contact.at[0].is_finite()
+            && contact.at[1].is_finite()
+            && contact.heading.is_finite())
+        {
+            return;
+        }
+        let plank = Plank {
+            x: contact.at[0],
+            z: contact.at[1],
+            along: (contact.heading.cos(), contact.heading.sin()),
+            half: ax,
+            wide: az,
+        };
+        if self.bears(land, &plank, contact.kpa) > 0 {
+            self.loosen(land, &Plank { half: plank.half + 0.35, wide: plank.wide + 0.35, ..plank }, 1.0);
+            return;
+        }
+        let cell = self.cell;
+        let reach = contact.reach() + cell;
+        let range = |m: f32| {
+            (
+                ((m - reach) / cell).floor() as i32,
+                ((m + reach) / cell).ceil() as i32,
+            )
+        };
+        let ((i0, i1), (j0, j1)) = (range(contact.at[0]), range(contact.at[1]));
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let share = contact.weight_at(i as f32 * cell, j as f32 * cell);
+                if share <= 0.0 {
+                    continue;
+                }
+                self.edit(land, i, j, |c| {
+                    let to = lerp(c.top(), c.under(contact.kpa), share) - c.bed;
+                    if to < c.depth - 1e-5 && to > 1e-4 {
+                        c.rho *= c.depth / to;
+                        c.depth = to;
+                        c.loose *= 1.0 - 0.7 * share;
+                    }
+                });
+            }
+        }
+    }
+
     /// Press a plank into the snow with a pressure (kPa). Packs, never removes. A roof over a hollow may break under it.
     pub fn press(&mut self, land: &impl Land, p: &Plank, kpa: f32) {
+        if !kpa.is_finite() || kpa <= 0.0 {
+            return;
+        }
         if self.bears(land, p, kpa) > 0 {
             self.loosen(land, &Plank { half: p.half + 0.35, wide: p.wide + 0.35, ..*p }, 1.0);
             return;
         }
-        for (i, j, share, _) in self.under(p) {
+        let mut buf = std::mem::take(&mut self.under_buf);
+        Self::fill_under(self.cell, p, &mut buf);
+        for &(i, j, share, _) in &buf {
             self.edit(land, i, j, |c| {
                 let to = lerp(c.top(), c.under(kpa), share) - c.bed;
-                if to < c.depth - 1e-5 && to > 1e-4 {
+                if to.is_finite() && to < c.depth - 1e-5 && to > 1e-4 {
                     c.rho *= c.depth / to;
                     c.depth = to;
                     c.loose *= 1.0 - 0.7 * share;
                 }
             });
         }
+        self.under_buf = buf;
     }
 
     /// Treads the snow under a plank down to a plane: how high it is at the plank's middle, and how much it
     /// rises for each metre of x and of z. Where the snow lies lower already it stays.
     pub fn tread(&mut self, land: &impl Land, p: &Plank, high: f32, (rx, rz): (f32, f32)) {
+        if !(high.is_finite() && rx.is_finite() && rz.is_finite()) {
+            return;
+        }
         let cell = self.cell;
-        for (i, j, share, _) in self.under(p) {
+        let mut buf = std::mem::take(&mut self.under_buf);
+        Self::fill_under(cell, p, &mut buf);
+        for &(i, j, share, _) in &buf {
             let plane = high + rx * (i as f32 * cell - p.x) + rz * (j as f32 * cell - p.z);
             self.edit(land, i, j, |c| {
                 // Nobody treads snow harder than old firn.
                 let least = c.bed + c.depth * (c.rho / 550.0).min(1.0);
                 let to = lerp(c.top(), plane.max(least).min(c.top()), share) - c.bed;
-                if to < c.depth - 1e-5 && to > 1e-4 {
+                if to.is_finite() && to < c.depth - 1e-5 && to > 1e-4 {
                     c.rho *= c.depth / to;
                     c.depth = to;
                     c.loose *= 1.0 - 0.7 * share;
                 }
             });
         }
+        self.under_buf = buf;
     }
 
     /// Scrape `deep` metres off under a plank that slides sideways, to its left if `left` is above 0. Of the
@@ -524,9 +663,14 @@ impl Cover {
         left: f32,
         thrown: f32,
     ) -> f32 {
+        if !(deep.is_finite() && deep > 0.0 && left.is_finite() && thrown.is_finite()) {
+            return 0.0;
+        }
         let area = self.cell * self.cell;
         let mut off = 0.0;
-        for (i, j, share, _) in self.under(p) {
+        let mut buf = std::mem::take(&mut self.under_buf);
+        Self::fill_under(self.cell, p, &mut buf);
+        for &(i, j, share, _) in &buf {
             self.edit(land, i, j, |c| {
                 let cut = (deep * share).min(c.depth);
                 off += cut * c.rho * area;
@@ -534,6 +678,7 @@ impl Cover {
                 c.loose = c.loose.max(0.3 * share);
             });
         }
+        self.under_buf = buf;
         let away = left.signum() * (p.wide + 1.6 * self.cell);
         let heap = Plank {
             x: p.x + p.along.1 * away,
@@ -548,11 +693,14 @@ impl Cover {
     /// Take the topmost `deep(x, z)` metres off between two corners, as a slab that breaks away does: what stays is as it
     /// was, with a clean edge. Gives back how many kg that were.
     pub fn lift(&mut self, land: &impl Land, from: (f32, f32), to: (f32, f32), deep: impl Fn(f32, f32) -> f32) -> f32 {
+        if !(from.0.is_finite() && from.1.is_finite() && to.0.is_finite() && to.1.is_finite()) {
+            return 0.0;
+        }
         let (cell, mut kg) = (self.cell, 0.0);
         for j in (from.1 / cell).ceil() as i32..=(to.1 / cell).floor() as i32 {
             for i in (from.0 / cell).ceil() as i32..=(to.0 / cell).floor() as i32 {
                 let off = deep(i as f32 * cell, j as f32 * cell);
-                if off > 0.0 {
+                if off.is_finite() && off > 0.0 {
                     self.edit(land, i, j, |c| {
                         let off = off.min(c.depth);
                         kg += off * c.rho * cell * cell;
@@ -566,16 +714,18 @@ impl Cover {
 
     /// Lay `kg` of loose snow of a density down over a plank's outline.
     pub fn lay(&mut self, land: &impl Land, p: &Plank, kg: f32, rho: f32) {
-        if kg <= 0.0 {
+        if !(kg.is_finite() && kg > 0.0 && rho.is_finite() && rho > 0.0) {
             return;
         }
-        let on = self.under(p);
-        let whole: f32 = on.iter().map(|c| c.2).sum();
-        if whole <= 0.0 {
+        let mut buf = std::mem::take(&mut self.under_buf);
+        Self::fill_under(self.cell, p, &mut buf);
+        let whole: f32 = buf.iter().map(|c| c.2).sum();
+        if whole <= 0.0 || !whole.is_finite() {
+            self.under_buf = buf;
             return;
         }
         let area = self.cell * self.cell;
-        for (i, j, share, _) in on {
+        for &(i, j, share, _) in &buf {
             let mass = kg * share / whole / area;
             self.edit(land, i, j, |c| {
                 let deep = mass / rho;
@@ -585,10 +735,14 @@ impl Cover {
                 c.loose = c.loose.max(clamp(deep / 0.02, 0.0, 1.0));
             });
         }
+        self.under_buf = buf;
     }
 
     /// The same for snow that comes to rest at a height: in a hollow it lands on its ground.
     pub fn lay_at(&mut self, land: &impl Land, p: &Plank, kg: f32, rho: f32, y: f32) {
+        if !(kg.is_finite() && kg > 0.0 && rho.is_finite() && rho > 0.0 && y.is_finite() && p.x.is_finite() && p.z.is_finite()) {
+            return;
+        }
         let (i, j) = ((p.x / self.cell).round() as i32, (p.z / self.cell).round() as i32);
         if !self.is_roof(land, i, j) || y > self.cell_at(land, i, j).bed {
             return self.lay(land, p, kg, rho);
@@ -606,42 +760,108 @@ impl Cover {
     /// Break the snow round a plank's outline, so that it can slide: `much` from 0 to 1, less in some places
     /// than in others.
     pub fn loosen(&mut self, land: &impl Land, p: &Plank, much: f32) {
-        for (i, j, share, _) in self.under(p) {
+        if !much.is_finite() || much <= 0.0 {
+            return;
+        }
+        let mut buf = std::mem::take(&mut self.under_buf);
+        Self::fill_under(self.cell, p, &mut buf);
+        for &(i, j, share, _) in &buf {
             let uneven = 0.5 + 0.5 * ((i as f32 * 0.61 + j as f32 * 0.37).sin() * (i as f32 * 0.23 - j as f32 * 0.71).cos());
             self.edit(land, i, j, |c| c.loose = c.loose.max(share * much * uneven));
         }
+        self.under_buf = buf;
     }
 
     /// Let loose snow that stands too steep slide, one sweep. Gives back how many tiles still move.
     pub fn settle(&mut self, land: &impl Land) -> usize {
-        let list: Vec<(i32, i32)> = self
-            .tiles
-            .iter()
-            .filter(|(_, t)| t.awake)
-            .map(|(k, _)| *k)
-            .collect();
-        let step = REPOSE * self.cell;
+        if self.awake.is_empty() {
+            return 0;
+        }
+        let mut list = std::mem::take(&mut self.settle_list);
+        list.clear();
+        list.extend(self.awake.iter().copied());
+        let mut moves = std::mem::take(&mut self.settle_moves);
+        let cell = self.cell;
+        let step = REPOSE * cell;
+        let side_i = SIDE as i32;
         let mut moving = 0;
         let pours = self.pours;
-        for key in list {
-            let mut moves: Vec<(i32, i32, i32, i32, f32, f32)> = vec![];
-            for v in 0..SIDE as i32 {
-                for u in 0..SIDE as i32 {
-                    let (i, j) = (key.0 * SIDE as i32 + u, key.1 * SIDE as i32 + v);
-                    let t = &self.tiles[&key];
-                    let k = v as usize * SIDE + u as usize;
+
+        for &key in &list {
+            moves.clear();
+            let (tx, ty) = key;
+            let base_i = tx * side_i;
+            let base_j = ty * side_i;
+            let t = &self.tiles[&key];
+            // Pre-fetch the 4 adjacent tiles once so the inner loop performs zero BTreeMap lookups.
+            let west = self.tiles.get(&(tx - 1, ty));
+            let east = self.tiles.get(&(tx + 1, ty));
+            let south = self.tiles.get(&(tx, ty - 1));
+            let north = self.tiles.get(&(tx, ty + 1));
+
+            for v in 0..SIDE {
+                let row = v * SIDE;
+                let j = base_j + v as i32;
+                let interior_v = v > 0 && v + 1 < SIDE;
+                for u in 0..SIDE {
+                    let k = row + u;
                     let (loose, depth) = (t.loose[k], t.depth[k]);
                     if loose < 0.05 || depth < 1e-3 {
                         continue;
                     }
+                    let i = base_i + u as i32;
                     let top = t.bed[k] + depth;
-                    // The steepest of the four ways down.
                     let mut low: Option<(i32, i32, f32)> = None;
-                    for (p, q) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                        let fall = top - self.cell_at(land, i + p, j + q).top();
+                    let mut consider = |ni: i32, nj: i32, ntop: f32| {
+                        let fall = top - ntop;
                         if fall > low.map_or(step, |l| l.2) {
-                            low = Some((i + p, j + q, fall));
+                            low = Some((ni, nj, fall));
                         }
+                    };
+                    if interior_v && u > 0 && u + 1 < SIDE {
+                        consider(i + 1, j, t.bed[k + 1] + t.depth[k + 1]);
+                        consider(i - 1, j, t.bed[k - 1] + t.depth[k - 1]);
+                        consider(i, j + 1, t.bed[k + SIDE] + t.depth[k + SIDE]);
+                        consider(i, j - 1, t.bed[k - SIDE] + t.depth[k - SIDE]);
+                    } else {
+                        let e_top = if u + 1 < SIDE {
+                            t.bed[k + 1] + t.depth[k + 1]
+                        } else if let Some(nt) = east {
+                            let nk = row;
+                            nt.bed[nk] + nt.depth[nk]
+                        } else {
+                            land.column((i + 1) as f32 * cell, j as f32 * cell).top()
+                        };
+                        consider(i + 1, j, e_top);
+
+                        let w_top = if u > 0 {
+                            t.bed[k - 1] + t.depth[k - 1]
+                        } else if let Some(nt) = west {
+                            let nk = row + SIDE - 1;
+                            nt.bed[nk] + nt.depth[nk]
+                        } else {
+                            land.column((i - 1) as f32 * cell, j as f32 * cell).top()
+                        };
+                        consider(i - 1, j, w_top);
+
+                        let n_top = if v + 1 < SIDE {
+                            t.bed[k + SIDE] + t.depth[k + SIDE]
+                        } else if let Some(nt) = north {
+                            nt.bed[u] + nt.depth[u]
+                        } else {
+                            land.column(i as f32 * cell, (j + 1) as f32 * cell).top()
+                        };
+                        consider(i, j + 1, n_top);
+
+                        let s_top = if v > 0 {
+                            t.bed[k - SIDE] + t.depth[k - SIDE]
+                        } else if let Some(nt) = south {
+                            let nk = (SIDE - 1) * SIDE + u;
+                            nt.bed[nk] + nt.depth[nk]
+                        } else {
+                            land.column(i as f32 * cell, (j - 1) as f32 * cell).top()
+                        };
+                        consider(i, j - 1, s_top);
                     }
                     if let Some((a, b, fall)) = low {
                         let go = (0.35 * (fall - step)).min(0.5 * depth) * loose;
@@ -651,26 +871,98 @@ impl Cover {
                     }
                 }
             }
+            let still_awake = !moves.is_empty();
             if let Some(t) = self.tiles.get_mut(&key) {
-                t.awake = !moves.is_empty();
+                t.awake = still_awake;
             }
-            moving += usize::from(!moves.is_empty());
-            for (i, j, a, b, go, rho) in moves {
-                self.edit(land, i, j, |c| c.depth -= go);
-                let (from, to) = (self.cell_at(land, i, j).top(), self.cell_at(land, a, b).top());
-                if pours && from - to > DROPS {
-                    let c = self.cell;
-                    self.falls.push(Fall { x: 0.3 * i as f32 * c + 0.7 * a as f32 * c, z: 0.3 * j as f32 * c + 0.7 * b as f32 * c, from, to: from + go, kg: go * rho * c * c, rho });
-                    continue;
+            if !still_awake {
+                self.awake.remove(&key);
+                continue;
+            }
+            moving += 1;
+            // Apply moves in exact recorded order; consecutive interior moves reuse one BTreeMap lookup.
+            let mut idx = 0;
+            while idx < moves.len() {
+                if let Some(t) = self.tiles.get_mut(&key) {
+                    while idx < moves.len() {
+                        let (i, j, a, b, go, rho) = moves[idx];
+                        let du = a - base_i;
+                        let dv = b - base_j;
+                        if du < 0 || du >= side_i || dv < 0 || dv >= side_i {
+                            break;
+                        }
+                        let sk = (j - base_j) as usize * SIDE + (i - base_i) as usize;
+                        let dk = dv as usize * SIDE + du as usize;
+                        let old_d = t.depth[sk];
+                        let new_d = old_d - go;
+                        if new_d != old_d {
+                            t.depth[sk] = new_d;
+                            t.version = t.version.wrapping_add(1);
+                        }
+                        let from = t.bed[sk] + t.depth[sk];
+                        let to = t.bed[dk] + t.depth[dk];
+                        if pours && from - to > DROPS {
+                            self.falls.push(Fall {
+                                x: 0.3 * i as f32 * cell + 0.7 * a as f32 * cell,
+                                z: 0.3 * j as f32 * cell + 0.7 * b as f32 * cell,
+                                from,
+                                to: from + go,
+                                kg: go * rho * cell * cell,
+                                rho,
+                            });
+                        } else {
+                            let d0 = t.depth[dk];
+                            let r0 = t.rho[dk];
+                            let l0 = t.loose[dk];
+                            let d1 = d0 + go;
+                            if d1 > 0.0 && d1.is_finite() {
+                                let all = d0 * r0 + go * rho;
+                                let r1 = all / d1;
+                                let l1 = l0.max(0.5);
+                                if d1 != d0 || r1 != r0 || l1 != l0 {
+                                    t.depth[dk] = d1;
+                                    t.rho[dk] = r1;
+                                    t.loose[dk] = l1;
+                                    t.version = t.version.wrapping_add(1);
+                                }
+                            }
+                        }
+                        idx += 1;
+                    }
                 }
-                self.edit(land, a, b, |c| {
-                    let all = c.depth * c.rho + go * rho;
-                    c.depth += go;
-                    c.rho = all / c.depth;
-                    c.loose = c.loose.max(0.5);
-                });
+                if idx < moves.len() {
+                    let (i, j, a, b, go, rho) = moves[idx];
+                    self.edit(land, i, j, |c| c.depth -= go);
+                    let (from, to) = (
+                        self.cell_at(land, i, j).top(),
+                        self.cell_at(land, a, b).top(),
+                    );
+                    if pours && from - to > DROPS {
+                        self.falls.push(Fall {
+                            x: 0.3 * i as f32 * cell + 0.7 * a as f32 * cell,
+                            z: 0.3 * j as f32 * cell + 0.7 * b as f32 * cell,
+                            from,
+                            to: from + go,
+                            kg: go * rho * cell * cell,
+                            rho,
+                        });
+                    } else {
+                        self.edit(land, a, b, |c| {
+                            let all = c.depth * c.rho + go * rho;
+                            let d1 = c.depth + go;
+                            if d1 > 0.0 && d1.is_finite() {
+                                c.depth = d1;
+                                c.rho = all / d1;
+                                c.loose = c.loose.max(0.5);
+                            }
+                        });
+                    }
+                    idx += 1;
+                }
             }
         }
+        self.settle_list = list;
+        self.settle_moves = moves;
         moving
     }
 
@@ -844,6 +1136,36 @@ mod tests {
     }
 
     #[test]
+    fn cover_apply_contact_compacts_and_ignores_empty() {
+        let mut s = Cover::new(0.05);
+        let before = s.top(&powder, 0.0, 0.0);
+        s.apply_contact(&powder, &foreplay_ground::GroundContact::foot([0.0, 0.0], 0.0, [0.14, 0.05], 0.0));
+        s.apply_contact(&powder, &foreplay_ground::GroundContact::foot([0.0, 0.0], 0.0, [0.0, 0.05], 40.0));
+        assert_eq!(s.top(&powder, 0.0, 0.0), before);
+        s.apply_contact(&powder, &foreplay_ground::GroundContact::foot([0.0, 0.0], 0.4, [0.14, 0.05], 20.0));
+        assert!(s.top(&powder, 0.0, 0.0) < before);
+    }
+
+    #[test]
+    fn cover_apply_contact_preserves_rounded_footprints() {
+        let mut s = Cover::new(0.01);
+        let center_before = s.cell_at(&powder, 0, 0).top();
+        let paw_corner_before = s.cell_at(&powder, 8, 8).top();
+        s.apply_contact(&powder, &foreplay_ground::GroundContact::paw([0.0, 0.0], 0.0, 0.1, 20.0));
+        assert!(s.cell_at(&powder, 0, 0).top() < center_before);
+        // Cell (8, 8) = (0.08, 0.08): u^2 + v^2 = 1.28 >= 1.0, outside the rounded paw outline.
+        // Compare against its own baseline because `powder` slopes along z (`bed = -0.5 * z`).
+        assert_eq!(s.cell_at(&powder, 8, 8).top(), paw_corner_before);
+
+        let mut foot = Cover::new(0.01);
+        let foot_corner_before = foot.cell_at(&powder, 12, 4).top();
+        foot.apply_contact(&powder, &foreplay_ground::GroundContact::foot([0.0, 0.0], 0.0, [0.14, 0.05], 20.0));
+        assert!(foot.cell_at(&powder, 0, 0).top() < center_before);
+        // Cell (12, 4) = (0.12, 0.04): inside bounding rectangle, outside the tapered sole outline.
+        assert_eq!(foot.cell_at(&powder, 12, 4).top(), foot_corner_before);
+    }
+
+    #[test]
     fn ten_kilometres_of_tracks_fit() {
         let mut s = Cover::new(0.05);
         for n in 0..1000 {
@@ -865,5 +1187,136 @@ mod tests {
         let ten = s.bytes() as f64 * 10.0 / 1e6;
         println!("10 km of turns: {ten:.0} MB");
         assert!(ten < 500.0, "{ten}");
+    }
+
+    #[test]
+    fn bench_cover_settle() {
+        use std::time::Instant;
+        let flat = |_: f32, _: f32| Column {
+            bed: 0.0,
+            depth: 0.25,
+            rho: 280.0,
+            loose: 0.0,
+        };
+        // Large mountain: 400 touched tiles, 0 awake (quiescent).
+        let mut s_big = Cover::new(0.05);
+        let p = Plank {
+            x: 0.0,
+            z: 0.0,
+            along: (0.0, 1.0),
+            half: 0.3,
+            wide: 0.1,
+        };
+        for ty in 0..20 {
+            for tx in 0..20 {
+                let q = Plank {
+                    x: tx as f32 * 3.2 + 1.0,
+                    z: ty as f32 * 3.2 + 1.0,
+                    ..p
+                };
+                s_big.press(&flat, &q, 5.0);
+            }
+        }
+        let t0 = Instant::now();
+        let mut moving = 0usize;
+        for _ in 0..2000 {
+            moving += s_big.settle(&flat);
+        }
+        let quiescent_ms = t0.elapsed().as_secs_f64() * 1e3;
+        assert_eq!(moving, 0);
+
+        // Active avalanche heap on a 400-tile mountain (1 awake tile initially).
+        s_big.lay(
+            &flat,
+            &Plank {
+                x: 1.6,
+                z: 1.6,
+                along: (0.0, 1.0),
+                half: 0.25,
+                wide: 0.25,
+            },
+            80.0,
+            250.0,
+        );
+        let t1 = Instant::now();
+        let mut steps = 0usize;
+        for _ in 0..250 {
+            steps += s_big.settle(&flat);
+        }
+        let active_ms = t1.elapsed().as_secs_f64() * 1e3;
+        assert!(steps > 0);
+        println!(
+            "[BENCH cover] quiescent_400t_2000={quiescent_ms:.3}ms active_400t_250={active_ms:.3}ms (tile_steps={steps})"
+        );
+    }
+
+    #[test]
+    fn cover_settle_awake_frontier_parity_and_nonfinite_guards() {
+        let flat = |_: f32, _: f32| Column {
+            bed: 0.0,
+            depth: 0.25,
+            rho: 260.0,
+            loose: 0.0,
+        };
+        // Deposit across a 4-tile corner so border-crossing moves wake adjacent tiles cleanly.
+        let mut s = Cover::new(0.05);
+        s.lay(
+            &flat,
+            &Plank {
+                x: 3.2,
+                z: 3.2,
+                along: (0.0, 1.0),
+                half: 0.25,
+                wide: 0.25,
+            },
+            100.0,
+            250.0,
+        );
+        let m0 = s.mass(&flat).0;
+        for _ in 0..80 {
+            let awake_flag_count = s.tiles.values().filter(|t| t.awake).count();
+            assert_eq!(s.awake.len(), awake_flag_count);
+            s.settle(&flat);
+        }
+        let m1 = s.mass(&flat).0;
+        assert!((m1 / m0 - 1.0).abs() < 1e-4, "{m0} vs {m1}");
+
+        // Non-finite inputs are clean no-ops and preserve finite columns.
+        let before = s.mass(&flat).0;
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let p_bad = Plank {
+                x: bad,
+                z: 0.0,
+                along: (0.0, 1.0),
+                half: 0.2,
+                wide: 0.1,
+            };
+            let p_ok = Plank {
+                x: 3.2,
+                z: 3.2,
+                along: (0.0, 1.0),
+                half: 0.2,
+                wide: 0.1,
+            };
+            s.press(&flat, &p_bad, 10.0);
+            s.press(&flat, &p_ok, bad);
+            s.tread(&flat, &p_ok, bad, (0.0, 0.0));
+            assert_eq!(s.scrape(&flat, &p_ok, bad, 1.0, 0.5), 0.0);
+            assert_eq!(s.lift(&flat, (bad, 0.0), (1.0, 1.0), |_, _| 0.1), 0.0);
+            s.lay(&flat, &p_ok, bad, 200.0);
+            s.lay_at(&flat, &p_ok, 1.0, bad, 0.0);
+            s.loosen(&flat, &p_ok, bad);
+            assert!(strength(bad).is_finite());
+            assert!(packs_to(bad).is_finite());
+            assert!(s.column(&flat, bad, 0.0).top().is_finite());
+        }
+        assert_eq!(s.mass(&flat).0, before);
+        assert!(s.tiles.values().all(|t| {
+            t.depth
+                .iter()
+                .chain(&t.rho)
+                .chain(&t.loose)
+                .all(|v| v.is_finite())
+        }));
     }
 }

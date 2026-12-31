@@ -142,30 +142,51 @@ fn one_pole_alpha(cutoff_hz: f32, sample_rate: f32) -> f32 {
 struct SvfFilter {
     ic1eq: f32,
     ic2eq: f32,
+    last_fc: f32,
+    last_q: f32,
+    last_sr: f32,
+    k: f32,
+    a1: f32,
+    a2: f32,
+    a3: f32,
 }
 
 impl SvfFilter {
+    #[inline]
+    fn update_coeffs(&mut self, cutoff_hz: f32, q: f32, sample_rate: f32) {
+        let fc = cutoff_hz.clamp(20.0, sample_rate * 0.42);
+        let q = q.clamp(0.5, 24.0);
+        if fc != self.last_fc || q != self.last_q || sample_rate != self.last_sr {
+            let g = crate::fast_tan_pi_f32(fc / sample_rate);
+            let k = 1.0 / q;
+            let a1 = 1.0 / (1.0 + g * (g + k));
+            let a2 = g * a1;
+            let a3 = g * a2;
+            self.last_fc = fc;
+            self.last_q = q;
+            self.last_sr = sample_rate;
+            self.k = k;
+            self.a1 = a1;
+            self.a2 = a2;
+            self.a3 = a3;
+        }
+    }
+
+    #[inline]
+    fn process_cached(&mut self, x: f32) -> (f32, f32, f32) {
+        let v3 = x - self.ic2eq;
+        let v1 = self.a1 * self.ic1eq + self.a2 * v3;
+        let v2 = self.ic2eq + self.a2 * self.ic1eq + self.a3 * v3;
+        self.ic1eq = 2.0 * v1 - self.ic1eq;
+        self.ic2eq = 2.0 * v2 - self.ic2eq;
+        (v2, v1, x - self.k * v1 - v2)
+    }
+
     /// Process one sample and return `(lowpass, bandpass, highpass)`.
     #[inline]
     fn process(&mut self, x: f32, cutoff_hz: f32, q: f32, sample_rate: f32) -> (f32, f32, f32) {
-        let fc = cutoff_hz.clamp(20.0, sample_rate * 0.42);
-        let q = q.clamp(0.5, 24.0);
-        let g = (std::f32::consts::PI * fc / sample_rate).tan();
-        let k = 1.0 / q;
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        let a2 = g * a1;
-        let a3 = g * a2;
-
-        let v3 = x - self.ic2eq;
-        let v1 = a1 * self.ic1eq + a2 * v3;
-        let v2 = self.ic2eq + a2 * self.ic1eq + a3 * v3;
-        self.ic1eq = 2.0 * v1 - self.ic1eq;
-        self.ic2eq = 2.0 * v2 - self.ic2eq;
-
-        let lp = v2;
-        let bp = v1;
-        let hp = x - k * v1 - v2;
-        (lp, bp, hp)
+        self.update_coeffs(cutoff_hz, q, sample_rate);
+        self.process_cached(x)
     }
 
     fn reset(&mut self) {
@@ -721,7 +742,11 @@ impl SplashVoice {
 /// Single stochastic raindrop resonator tap.
 #[derive(Clone, Copy, Debug, Default)]
 struct RaindropTap {
-    phase: f32,
+    ph_im: f32,
+    ph_re: f32,
+    d_sin: f32,
+    d_cos: f32,
+    coeff_sr: f32,
     env: f32,
     freq_hz: f32,
     pan_l: f32,
@@ -732,7 +757,11 @@ impl RaindropTap {
     fn new(freq_hz: f32, pan: f32) -> Self {
         let p = pan.clamp(0.0, 1.0);
         Self {
-            phase: 0.0,
+            ph_im: 0.0,
+            ph_re: 1.0,
+            d_sin: 0.0,
+            d_cos: 1.0,
+            coeff_sr: 0.0,
             env: 0.0,
             freq_hz,
             pan_l: (1.0 - p).sqrt(),
@@ -741,26 +770,40 @@ impl RaindropTap {
     }
 
     #[inline]
-    fn trigger(&mut self, amp: f32, jitter_hz: f32) {
+    fn trigger(&mut self, amp: f32, jitter_hz: f32, sample_rate: f32) {
         self.env = (self.env + amp).min(1.0);
         self.freq_hz = (self.freq_hz + jitter_hz).clamp(900.0, 8_500.0);
+        let (ds, dc) = (TAU * self.freq_hz / sample_rate).sin_cos();
+        self.d_sin = ds;
+        self.d_cos = dc;
+        self.coeff_sr = sample_rate;
     }
 
     #[inline]
-    fn process(&mut self, sample_rate: f32) -> (f32, f32) {
+    fn process_with_decay(&mut self, sample_rate: f32, decay: f32) -> (f32, f32) {
         if self.env <= 1e-5 {
             self.env = 0.0;
             return (0.0, 0.0);
         }
-        self.phase = (self.phase + TAU * self.freq_hz / sample_rate) % TAU;
-        let s = self.phase.sin() * self.env;
-        // Fast ~4 ms exponential decay per droplet
-        self.env *= (-1.0 / (0.004 * sample_rate)).exp();
+        if self.coeff_sr != sample_rate {
+            let (ds, dc) = (TAU * self.freq_hz / sample_rate).sin_cos();
+            self.d_sin = ds;
+            self.d_cos = dc;
+            self.coeff_sr = sample_rate;
+        }
+        let nim = self.ph_im * self.d_cos + self.ph_re * self.d_sin;
+        let nre = self.ph_re * self.d_cos - self.ph_im * self.d_sin;
+        self.ph_im = nim;
+        self.ph_re = nre;
+        let s = nim * self.env;
+        self.env *= decay;
         (s * self.pan_l, s * self.pan_r)
     }
 
     fn reset(&mut self) {
-        self.phase = 0.0;
+        self.ph_im = 0.0;
+        self.ph_re = 1.0;
+        self.coeff_sr = 0.0;
         self.env = 0.0;
     }
 }
@@ -776,12 +819,18 @@ struct UnderwaterFilter {
 
 impl UnderwaterFilter {
     #[inline]
-    fn process(&mut self, l: f32, r: f32, depth_m: f32, sample_rate: f32) -> (f32, f32) {
+    fn process_with_dry_alpha(
+        &mut self,
+        l: f32,
+        r: f32,
+        depth_m: f32,
+        sample_rate: f32,
+        dry_alpha: f32,
+    ) -> (f32, f32) {
         if depth_m <= 1e-4 {
             // Keep filter state softly tracking dry signal so entry is click-free
-            let a = one_pole_alpha(18_000.0, sample_rate);
-            let _ = self.l2.process_lp(self.l1.process_lp(l, a), a);
-            let _ = self.r2.process_lp(self.r1.process_lp(r, a), a);
+            let _ = self.l2.process_lp(self.l1.process_lp(l, dry_alpha), dry_alpha);
+            let _ = self.r2.process_lp(self.r1.process_lp(r, dry_alpha), dry_alpha);
             return (l, r);
         }
         // Smooth transition from 420 Hz at surface break down to 160 Hz at >= 5 m depth
@@ -839,8 +888,8 @@ impl MasterLimiter {
             1.0
         };
         let ceil = self.ceiling;
-        let out_l = ((l * gain) / ceil).tanh() * ceil;
-        let out_r = ((r * gain) / ceil).tanh() * ceil;
+        let out_l = crate::fast_tanh_f32((l * gain) / ceil) * ceil;
+        let out_r = crate::fast_tanh_f32((r * gain) / ceil) * ceil;
         (
             sanitize_f32(out_l, 0.0).clamp(-1.0, 1.0),
             sanitize_f32(out_r, 0.0).clamp(-1.0, 1.0),
@@ -1144,7 +1193,50 @@ impl FernbankSoundscapeEngine {
         let foam_alpha = one_pole_alpha(2_100.0, sr);
         let rain_mist_alpha = one_pole_alpha(3_400.0, sr);
         let wingsuit_rumble_alpha = one_pole_alpha(145.0, sr);
+        let dry_uw_alpha = one_pole_alpha(18_000.0, sr);
+        let drop_decay = (-1.0 / (0.004 * sr)).exp();
 
+        // Unit-phasor LFOs replace 6 per-sample sin() + 4 % TAU operations.
+        let (roar_ds, roar_dc) = (TAU * 0.14 * dt).sin_cos();
+        let (mut roar_im, mut roar_re) = self.surf_lfo_roar.sin_cos();
+        let (foam_ds, foam_dc) = (TAU * 0.28 * dt).sin_cos();
+        let (mut foam_im, mut foam_re) = self.surf_lfo_foam.sin_cos();
+        let (wind_ds, wind_dc) = (TAU * 0.19 * dt).sin_cos();
+        let (mut wind_im, mut wind_re) = self.wind_gust_phase.sin_cos();
+        let (wing_ds, wing_dc) = (TAU * 7.8 * dt).sin_cos();
+        let (mut wing_im, mut wing_re) = self.wingsuit_flutter_phase.sin_cos();
+        let (roar_off_s, roar_off_c) = 0.35_f32.sin_cos();
+        let (foam_off_s, foam_off_c) = 0.45_f32.sin_cos();
+
+        // Cache exp()-based wind/air norms while smoothers are settled.
+        let mut last_wind_mps = f32::NAN;
+        let mut cached_wind_norm = 0.0_f32;
+        let mut last_airspeed_mps = f32::NAN;
+        let mut cached_air_norm = 0.0_f32;
+
+        let mut has_active_voices = self.voyager_voices.iter().any(|v| v.active)
+            || self.parry_voices.iter().any(|v| v.active)
+            || self.thunder_voices.iter().any(|v| v.active)
+            || self.splash_voices.iter().any(|v| v.active)
+            || self.slash_voices.iter().any(|v| v.active)
+            || self.loot_voices.iter().any(|v| v.active);
+        let mut smoothers_settled = (target_surf_gain - self.smooth_surf_gain).abs() <= 1e-6
+            && (target_rain - self.smooth_rain).abs() <= 1e-6
+            && (target_wind - self.smooth_wind_mps).abs() <= 1e-6
+            && (target_airspeed - self.smooth_airspeed_mps).abs() <= 1e-6
+            && (target_wingsuit_mix - self.smooth_wingsuit_mix).abs() <= 1e-6
+            && (target_underwater - self.smooth_underwater_depth).abs() <= 1e-6;
+        if smoothers_settled {
+            self.smooth_surf_gain = target_surf_gain;
+            self.smooth_rain = target_rain;
+            self.smooth_wind_mps = target_wind;
+            self.smooth_airspeed_mps = target_airspeed;
+            self.smooth_wingsuit_mix = target_wingsuit_mix;
+            self.smooth_underwater_depth = target_underwater;
+        }
+        let mut ctrl_countdown = 0u32;
+        let mut cached_wind_gain_base = 0.0_f32;
+        let mut cached_rush_gain = 0.0_f32;
         let mut offset = 0;
         while offset < len {
             let chunk = (len - offset).min(MODAL_CHUNK_SIZE);
@@ -1157,33 +1249,70 @@ impl FernbankSoundscapeEngine {
             );
 
             for i in 0..chunk {
-                // Smooth environmental parameters
-                self.smooth_surf_gain += slew * (target_surf_gain - self.smooth_surf_gain);
-                self.smooth_rain += slew * (target_rain - self.smooth_rain);
-                self.smooth_wind_mps += slew * (target_wind - self.smooth_wind_mps);
-                self.smooth_airspeed_mps += slew * (target_airspeed - self.smooth_airspeed_mps);
-                self.smooth_wingsuit_mix += slew * (target_wingsuit_mix - self.smooth_wingsuit_mix);
-                self.smooth_underwater_depth +=
-                    slew * (target_underwater - self.smooth_underwater_depth);
+                if !smoothers_settled {
+                    self.smooth_surf_gain += slew * (target_surf_gain - self.smooth_surf_gain);
+                    self.smooth_rain += slew * (target_rain - self.smooth_rain);
+                    self.smooth_wind_mps += slew * (target_wind - self.smooth_wind_mps);
+                    self.smooth_airspeed_mps += slew * (target_airspeed - self.smooth_airspeed_mps);
+                    self.smooth_wingsuit_mix +=
+                        slew * (target_wingsuit_mix - self.smooth_wingsuit_mix);
+                    self.smooth_underwater_depth +=
+                        slew * (target_underwater - self.smooth_underwater_depth);
+                    if (target_surf_gain - self.smooth_surf_gain).abs() <= 1e-6
+                        && (target_rain - self.smooth_rain).abs() <= 1e-6
+                        && (target_wind - self.smooth_wind_mps).abs() <= 1e-6
+                        && (target_airspeed - self.smooth_airspeed_mps).abs() <= 1e-6
+                        && (target_wingsuit_mix - self.smooth_wingsuit_mix).abs() <= 1e-6
+                        && (target_underwater - self.smooth_underwater_depth).abs() <= 1e-6
+                    {
+                        self.smooth_surf_gain = target_surf_gain;
+                        self.smooth_rain = target_rain;
+                        self.smooth_wind_mps = target_wind;
+                        self.smooth_airspeed_mps = target_airspeed;
+                        self.smooth_wingsuit_mix = target_wingsuit_mix;
+                        self.smooth_underwater_depth = target_underwater;
+                        smoothers_settled = true;
+                    }
+                }
 
                 let white_l = self.rng_l.next_bipolar_f32();
                 let white_r = self.rng_r.next_bipolar_f32();
-                let white_fx = self.rng_fx.next_bipolar_f32();
                 let pink_l = self.pink_l.process(white_l);
                 let pink_r = self.pink_r.process(white_r);
 
                 let mut mix_l = self.modal_buf_l[i] * 0.72;
                 let mut mix_r = self.modal_buf_r[i] * 0.72;
 
+                // Advance all 4 LFO phasors branch-free.
+                let n_roar_im = roar_im * roar_dc + roar_re * roar_ds;
+                let n_roar_re = roar_re * roar_dc - roar_im * roar_ds;
+                roar_im = n_roar_im;
+                roar_re = n_roar_re;
+                let n_foam_im = foam_im * foam_dc + foam_re * foam_ds;
+                let n_foam_re = foam_re * foam_dc - foam_im * foam_ds;
+                foam_im = n_foam_im;
+                foam_re = n_foam_re;
+                let n_wind_im = wind_im * wind_dc + wind_re * wind_ds;
+                let n_wind_re = wind_re * wind_dc - wind_im * wind_ds;
+                wind_im = n_wind_im;
+                wind_re = n_wind_re;
+                let n_wing_im = wing_im * wing_dc + wing_re * wing_ds;
+                let n_wing_re = wing_re * wing_dc - wing_im * wing_ds;
+                wing_im = n_wing_im;
+                wing_re = n_wing_re;
+
+                let refresh_ctrl = ctrl_countdown == 0;
+                ctrl_countdown = if refresh_ctrl { 31 } else { ctrl_countdown - 1 };
+
                 // --- 1. Coastal Surf & Swash Synthesizer ---
                 // 0.14 Hz ocean wave-set surf roar + 0.28 Hz high-frequency receding foam hiss
-                self.surf_lfo_roar = (self.surf_lfo_roar + TAU * 0.14 * dt) % TAU;
-                self.surf_lfo_foam = (self.surf_lfo_foam + TAU * 0.28 * dt) % TAU;
                 if self.smooth_surf_gain > 1e-5 {
-                    let roar_mod_l = 0.35 + 0.65 * (0.5 + 0.5 * self.surf_lfo_roar.sin());
-                    let roar_mod_r = 0.35 + 0.65 * (0.5 + 0.5 * (self.surf_lfo_roar + 0.35).sin());
-                    let foam_mod_l = 0.25 + 0.75 * (0.5 + 0.5 * self.surf_lfo_foam.sin());
-                    let foam_mod_r = 0.25 + 0.75 * (0.5 + 0.5 * (self.surf_lfo_foam + 0.45).sin());
+                    let roar_s_r = roar_im * roar_off_c + roar_re * roar_off_s;
+                    let foam_s_r = foam_im * foam_off_c + foam_re * foam_off_s;
+                    let roar_mod_l = 0.675 + 0.325 * roar_im;
+                    let roar_mod_r = 0.675 + 0.325 * roar_s_r;
+                    let foam_mod_l = 0.625 + 0.375 * foam_im;
+                    let foam_mod_r = 0.625 + 0.375 * foam_s_r;
 
                     let roar_l = self.surf_roar_lp_l.process_lp(pink_l, roar_alpha) * roar_mod_l;
                     let roar_r = self.surf_roar_lp_r.process_lp(pink_r, roar_alpha) * roar_mod_r;
@@ -1209,44 +1338,54 @@ impl FernbankSoundscapeEngine {
                             let amp =
                                 (0.06 + 0.14 * self.rng_fx.next_unit_f32()) * self.smooth_rain;
                             let jitter = self.rng_fx.next_bipolar_f32() * 140.0;
-                            tap.trigger(amp, jitter);
+                            tap.trigger(amp, jitter, sr);
                         }
-                        let (dl, dr) = tap.process(sr);
+                        let (dl, dr) = tap.process_with_decay(sr, drop_decay);
                         mix_l += dl;
                         mix_r += dr;
                     }
                 }
 
                 // --- 3. Ambient Wind Resonant Bandpass Howl ---
-                self.wind_gust_phase = (self.wind_gust_phase + TAU * 0.19 * dt) % TAU;
+                // Update slow SVF filter coefficients every 32 samples (~0.67 ms at 48 kHz).
                 if self.smooth_wind_mps > 0.05 {
-                    let wind_norm = 1.0 - (-self.smooth_wind_mps / 18.0).exp();
-                    let gust = 0.72 + 0.28 * self.wind_gust_phase.sin();
-                    let fc_l =
-                        210.0 + self.smooth_wind_mps * 22.0 + 45.0 * self.wind_gust_phase.sin();
-                    let fc_r = fc_l * 1.07;
-                    let q = 2.6 + wind_norm * 3.8;
-                    let (_, bp_l, _) = self.wind_svf_l.process(pink_l, fc_l, q, sr);
-                    let (_, bp_r, _) = self.wind_svf_r.process(pink_r, fc_r, q, sr);
-                    let wind_gain = wind_norm * gust * 0.38;
+                    if refresh_ctrl {
+                        if self.smooth_wind_mps != last_wind_mps {
+                            last_wind_mps = self.smooth_wind_mps;
+                            cached_wind_norm = 1.0 - (-self.smooth_wind_mps / 18.0).exp();
+                        }
+                        let fc_l = 210.0 + self.smooth_wind_mps * 22.0 + 45.0 * wind_im;
+                        let q = 2.6 + cached_wind_norm * 3.8;
+                        self.wind_svf_l.update_coeffs(fc_l, q, sr);
+                        self.wind_svf_r.update_coeffs(fc_l * 1.07, q, sr);
+                        cached_wind_gain_base = cached_wind_norm * 0.38;
+                    }
+                    let gust = 0.72 + 0.28 * wind_im;
+                    let (_, bp_l, _) = self.wind_svf_l.process_cached(pink_l);
+                    let (_, bp_r, _) = self.wind_svf_r.process_cached(pink_r);
+                    let wind_gain = cached_wind_gain_base * gust;
                     mix_l += bp_l * wind_gain;
                     mix_r += bp_r * wind_gain;
                 }
 
                 // --- 4. Wingsuit & High-Airspeed Turbulent Airframe Rush ---
-                self.wingsuit_flutter_phase = (self.wingsuit_flutter_phase + TAU * 7.8 * dt) % TAU;
                 if self.smooth_airspeed_mps > 0.1 {
-                    // Strictly monotonic drive across 0..=120 m/s
-                    let air_norm = 1.0 - (-self.smooth_airspeed_mps / 42.0).exp();
-                    let mode_scale = 0.24 + 0.76 * self.smooth_wingsuit_mix;
-                    let flutter =
-                        1.0 + 0.22 * self.smooth_wingsuit_mix * self.wingsuit_flutter_phase.sin();
-                    let rush_fc = 420.0 + self.smooth_airspeed_mps * 24.0;
+                    if refresh_ctrl {
+                        if self.smooth_airspeed_mps != last_airspeed_mps {
+                            last_airspeed_mps = self.smooth_airspeed_mps;
+                            cached_air_norm = 1.0 - (-self.smooth_airspeed_mps / 42.0).exp();
+                        }
+                        let rush_fc = 420.0 + self.smooth_airspeed_mps * 24.0;
+                        self.wingsuit_svf_l.update_coeffs(rush_fc, 0.85, sr);
+                        self.wingsuit_svf_r.update_coeffs(rush_fc * 1.05, 0.85, sr);
+                        let mode_scale = 0.24 + 0.76 * self.smooth_wingsuit_mix;
+                        cached_rush_gain = cached_air_norm * mode_scale * 0.68;
+                    }
+                    let flutter = 1.0 + 0.22 * self.smooth_wingsuit_mix * wing_im;
                     let exc_l = 0.65 * pink_l + 0.35 * white_l;
                     let exc_r = 0.65 * pink_r + 0.35 * white_r;
-                    let (_, rush_l, _) = self.wingsuit_svf_l.process(exc_l, rush_fc, 0.85, sr);
-                    let (_, rush_r, _) =
-                        self.wingsuit_svf_r.process(exc_r, rush_fc * 1.05, 0.85, sr);
+                    let (_, rush_l, _) = self.wingsuit_svf_l.process_cached(exc_l);
+                    let (_, rush_r, _) = self.wingsuit_svf_r.process_cached(exc_r);
                     let rumble_l = self
                         .wingsuit_rumble_lp_l
                         .process_lp(pink_l, wingsuit_rumble_alpha);
@@ -1254,61 +1393,75 @@ impl FernbankSoundscapeEngine {
                         .wingsuit_rumble_lp_r
                         .process_lp(pink_r, wingsuit_rumble_alpha);
 
-                    let rush_gain = air_norm * mode_scale * 0.68;
-                    mix_l +=
-                        (rush_l * flutter + rumble_l * 0.55 * self.smooth_wingsuit_mix) * rush_gain;
-                    mix_r +=
-                        (rush_r * flutter + rumble_r * 0.55 * self.smooth_wingsuit_mix) * rush_gain;
+                    mix_l += (rush_l * flutter + rumble_l * 0.55 * self.smooth_wingsuit_mix)
+                        * cached_rush_gain;
+                    mix_r += (rush_r * flutter + rumble_r * 0.55 * self.smooth_wingsuit_mix)
+                        * cached_rush_gain;
                 }
 
                 // --- 5. Fixed-Pool Combat, Weather & Splash One-Shots ---
-                for voice in &mut self.voyager_voices {
-                    if voice.active {
-                        let (vl, vr) = voice.process(white_fx, sr);
-                        mix_l += vl;
-                        mix_r += vr;
+                if has_active_voices {
+                    let white_fx = self.rng_fx.next_bipolar_f32();
+                    let mut still_active = false;
+                    for voice in &mut self.voyager_voices {
+                        if voice.active {
+                            let (vl, vr) = voice.process(white_fx, sr);
+                            mix_l += vl;
+                            mix_r += vr;
+                            still_active |= voice.active;
+                        }
                     }
-                }
-                for voice in &mut self.parry_voices {
-                    if voice.active {
-                        let (vl, vr) = voice.process(white_fx, sr);
-                        mix_l += vl;
-                        mix_r += vr;
+                    for voice in &mut self.parry_voices {
+                        if voice.active {
+                            let (vl, vr) = voice.process(white_fx, sr);
+                            mix_l += vl;
+                            mix_r += vr;
+                            still_active |= voice.active;
+                        }
                     }
-                }
-                for voice in &mut self.thunder_voices {
-                    if voice.active {
-                        let (vl, vr) = voice.process(pink_l, pink_r, sr);
-                        mix_l += vl;
-                        mix_r += vr;
+                    for voice in &mut self.thunder_voices {
+                        if voice.active {
+                            let (vl, vr) = voice.process(pink_l, pink_r, sr);
+                            mix_l += vl;
+                            mix_r += vr;
+                            still_active |= voice.active;
+                        }
                     }
-                }
-                for voice in &mut self.splash_voices {
-                    if voice.active {
-                        let (vl, vr) = voice.process(white_fx, sr);
-                        mix_l += vl;
-                        mix_r += vr;
+                    for voice in &mut self.splash_voices {
+                        if voice.active {
+                            let (vl, vr) = voice.process(white_fx, sr);
+                            mix_l += vl;
+                            mix_r += vr;
+                            still_active |= voice.active;
+                        }
                     }
-                }
-                for voice in &mut self.slash_voices {
-                    if voice.active {
-                        let (vl, vr) = voice.process(white_fx, sr);
-                        mix_l += vl;
-                        mix_r += vr;
+                    for voice in &mut self.slash_voices {
+                        if voice.active {
+                            let (vl, vr) = voice.process(white_fx, sr);
+                            mix_l += vl;
+                            mix_r += vr;
+                            still_active |= voice.active;
+                        }
                     }
-                }
-                for voice in &mut self.loot_voices {
-                    if voice.active {
-                        let (vl, vr) = voice.process(sr);
-                        mix_l += vl;
-                        mix_r += vr;
+                    for voice in &mut self.loot_voices {
+                        if voice.active {
+                            let (vl, vr) = voice.process(sr);
+                            mix_l += vl;
+                            mix_r += vr;
+                            still_active |= voice.active;
+                        }
                     }
+                    has_active_voices = still_active;
                 }
 
                 // --- 6. Underwater Cascaded 24 dB/oct Low-Pass Muffling ---
-                let (uw_l, uw_r) =
-                    self.underwater_filter
-                        .process(mix_l, mix_r, self.smooth_underwater_depth, sr);
+                let (uw_l, uw_r) = self.underwater_filter.process_with_dry_alpha(
+                    mix_l,
+                    mix_r,
+                    self.smooth_underwater_depth,
+                    sr,
+                    dry_uw_alpha,
+                );
 
                 // --- 7. Master Zero-NaN Brickwall Limiter (|s| <= 1.0) ---
                 let (lim_l, lim_r) = self.limiter.process(uw_l, uw_r);
@@ -1318,6 +1471,12 @@ impl FernbankSoundscapeEngine {
 
             offset += chunk;
         }
+
+        // Write normalized LFO phases back so subsequent blocks start unit-accurate.
+        self.surf_lfo_roar = roar_im.atan2(roar_re).rem_euclid(TAU);
+        self.surf_lfo_foam = foam_im.atan2(foam_re).rem_euclid(TAU);
+        self.wind_gust_phase = wind_im.atan2(wind_re).rem_euclid(TAU);
+        self.wingsuit_flutter_phase = wing_im.atan2(wing_re).rem_euclid(TAU);
     }
 
     /// Reset all procedural oscillators, filters, PRNGs, voice pools, and the modal graph.

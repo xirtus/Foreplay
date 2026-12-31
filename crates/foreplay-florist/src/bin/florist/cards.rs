@@ -76,9 +76,9 @@ fn alone(grower: &mut Grower, kind: &dyn Kind) -> (World, Vec3, Vec3) {
     }
     // the box round all of it
     let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
-    for s in &p.stands {
+    for s in p.stands() {
         let at = matrix(&s.place);
-        for q in &p.models[s.model as usize].grown.parts {
+        for q in &p.models()[s.model as usize].grown.parts {
             for seat in &q.seats {
                 let [x, y, z] = seat.m.map(Vec4::from);
                 let m = at * Mat4::from_cols(x, y, z, Vec4::W).transpose();

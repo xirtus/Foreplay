@@ -508,6 +508,22 @@ fn park_offroader(garage: &mut Garage, world: &IslandWorld<'_>, p: Vec2, dir: Ve
     (Vec3::new(d.x, world.height(d.x, d.z), d.z), dir.x.atan2(-dir.y))
 }
 
+/// They let people out at this hour.
+const LET_OUT: f32 = 8.0;
+
+impl IslandGame {
+    /// Who has been taken in is let out in front of the police station the next morning.
+    fn is_arrested(&mut self, world: &dyn WorldQuery) {
+        let Some(c) = self.alive.crowd.as_mut() else { return };
+        let Some(by) = c.street.taken.take() else { return };
+        let Some((name, door)) = c.police(by, world) else { return };
+        self.avatar.place(door.0, door.1);
+        self.cam_yaw = door.1;
+        self.alive.weather.hour = LET_OUT;
+        self.toast(format!("{name} arrested you. They let you go the next morning."));
+    }
+}
+
 impl IslandGame {
     /// Moving obstacles near `at` as capsules `(a, b, radius)` for the camera
     /// boom: felled palms and folded lamps, loose / standing street props and
@@ -565,7 +581,16 @@ impl IslandGame {
     }
 
     pub fn use_persona_people(&mut self) {
-        self.hero.use_person(super::people::PLAYER);
+        // Callers constructing a game directly may not have had a chance to
+        // start the player alongside scene generation.
+        if self.hero.person.is_none() {
+            self.hero.use_person(super::people::PLAYER);
+            self.hero.finish_startup_body();
+        }
+        self.use_persona_npcs();
+    }
+
+    pub(crate) fn use_persona_npcs(&mut self) {
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
@@ -575,7 +600,11 @@ impl IslandGame {
     }
 
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
-        IslandWorld::register_props(&scene.content.instanced);
+        Self::with_startup_hero(scene, spawn, None)
+    }
+
+    pub(crate) fn with_startup_hero(scene: Arc<Scene>, spawn: &str, startup: Option<Hero>) -> Self {
+        IslandWorld::register_props(&scene.layout, &scene.content.instanced);
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
@@ -593,7 +622,11 @@ impl IslandGame {
         if garage.cars.iter().all(|c| c.shell().is_none()) && !cfg!(test) {
             garage.order_parts_cars(lay, &world);
         }
-        let rpg = Rpg::new(lay);
+        // The launch installs the Persona cast before simulation starts.
+        // Don't queue a second roster of GLB/SDF figures that it would discard.
+        let persona_follows = startup.is_some();
+        let rpg = Rpg::for_start(lay, Default::default(), persona_follows);
+        let routes = rpg.town_routes();
         let combat = Combat::new(lay);
         let causal = CausalFields::new(lay);
         let mut avatar = avatar;
@@ -794,7 +827,7 @@ impl IslandGame {
             }
         }
         let mut react = DriveReact::new(smash);
-        react.flora = super::flora::take();
+        react.flora = super::flora::take(lay);
         // a car lined up on a roadside palm / street lamp, 20 m back
         if spawn == "palms" || spawn == "lamps" {
             let kind = if spawn == "palms" { super::flora::FloraKind::Palm } else { super::flora::FloraKind::Lamp };
@@ -844,7 +877,7 @@ impl IslandGame {
         }
         let mut me = Self {
             avatar,
-            hero: Hero::andreas(),
+            hero: startup.unwrap_or_else(Hero::andreas),
             garage,
             driving,
             skate,
@@ -893,7 +926,7 @@ impl IslandGame {
             outlines: Default::default(),
             sim_t: 0.0,
             react,
-            alive: super::weather_fx::Alive::new(scene.clone()),
+            alive: super::weather_fx::Alive::for_start(scene.clone(), persona_follows, Some(routes)),
             phys: Physique::new(1.82),
             strike_cool: Vec::new(),
             traverse: super::traverse::Traverse::default(),
@@ -961,6 +994,12 @@ impl IslandGame {
         &self.scene.layout
     }
 
+    /// Compact read-only snapshot of live island society, traffic, and acoustics.
+    #[must_use]
+    pub fn society_snapshot(&self) -> super::society_live::IslandSocietySnapshot {
+        self.alive.society_snapshot()
+    }
+
     /// What the body is doing, for the HUD and animation.
     pub fn avatar_mode(&self) -> AvatarMode {
         if self.driving.is_some() { AvatarMode::Driving } else { self.anim.mode }
@@ -1013,7 +1052,7 @@ impl IslandGame {
             let (tx, rx) = std::sync::mpsc::channel();
             let person = p.body.person.clone();
             let work = move || {
-                let own = foreplay_people::MotionLibrary::own(&foreplay_people::Style::default());
+                let own = super::people::shared_motion(&foreplay_people::Style::default());
                 tx.send(super::court::Baller::new(&person, &own, 2)).ok();
             };
             std::thread::Builder::new().name("player-ball".into()).spawn(work).ok();
@@ -1021,6 +1060,9 @@ impl IslandGame {
         }
         if let Some(b) = self.baller_rx.as_ref().and_then(|rx| if std::env::var_os("FP_WAIT_MODELS").is_some() && self.baller.is_none() { rx.recv().ok() } else { rx.try_recv().ok() }) {
             self.baller = b;
+            if self.baller.is_some() {
+                self.baller_rx = None;
+            }
         }
         let near = feet.distance(court.ball.at) < 1.6;
         let said = std::mem::replace(&mut self.by_ball, near);
@@ -1103,6 +1145,8 @@ impl IslandGame {
                 self.at_thing = Some(AtThing { spot, since: 0.0, at_it: None, going: false });
             } else if key && hint.is_some() {
                 say = Some("Somebody is there, wait a moment");
+            } else if key && let Some(i) = crowd.passer_by(feet) {
+                crowd.hello(i);
             } else if key && let Some(i) = crowd.talker(feet) {
                 crowd.greets(i);
             } else if hint != self.hinted && let Some(i) = hint {
@@ -1581,6 +1625,18 @@ impl IslandGame {
         // ---- combat (on foot only)
         // (nor does anyone who stands and watches the traffic)
         self.combat.holstered = self.playing || self.alive.games.among(self.avatar.pos) || self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
+        if let Some(c) = self.alive.crowd.as_mut() {
+            c.street.gun = None;
+            // What they did in this step reaches the player now or never.
+            self.combat.town_acts = std::mem::take(&mut c.street.acts);
+            if let Some(s) = c.street.said.pop() {
+                c.street.said.clear();
+                self.toast(format!("{}: {}", s.name, s.words));
+            } else if let Some(n) = c.street.news.take() {
+                self.toast(n);
+            }
+        }
+        self.is_arrested(&world);
         if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();
@@ -1594,7 +1650,19 @@ impl IslandGame {
             if let Some((feet, size)) = self.hero.fight_feet() {
                 (self.combat.fight.feet, self.combat.fight.scale) = (Some(feet), size);
             }
+            if let Some(c) = self.alive.crowd.as_mut().filter(|_| (inp.aim || inp.fire) && self.combat.current_gun().is_some()) {
+                c.street.gun = Some(dir);
+            }
+            if let Some(c) = self.alive.crowd.as_mut() {
+                self.combat.townsfolk = c.targets(anim.pos);
+            }
             let ce = self.combat.step_120hz(&inp, &anim, eye, dir, first, &world, t);
+            if let Some(c) = self.alive.crowd.as_mut() {
+                c.street.bang |= self.combat.has_just_fired();
+                for h in &ce.town_hits {
+                    c.is_struck(h);
+                }
+            }
             self.alive.on_combat(&ce, self.combat.weapon, anim.pos);
             let dead_now = ce.player_dead && !self.phys.is_down();
             for &(p, d, dmg) in &ce.player_hits {
@@ -1848,7 +1916,7 @@ impl IslandGame {
                     self.rpg.phys[k - 1].hit(hit);
                 } else if k > n_npc + n_foe + n_out {
                     if let Some(c) = &mut self.alive.crowd {
-                        c.run_over(k - 1 - n_npc - n_foe - n_out, hit, speed);
+                        c.run_over_by(k - 1 - n_npc - n_foe - n_out, hit, speed, self.driving == Some(ci));
                     }
                 } else if k > n_npc + n_foe {
                     self.alive.bailout.people[k - 1 - n_npc - n_foe].phys.hit(hit);
@@ -2038,7 +2106,23 @@ impl IslandGame {
             Some((fps, ms, scale)) => format!("{fps:.0} fps  {ms:.1} ms  res {:.0}%", scale * 100.0),
             None => format!("scripted  t {frame_time:.2}s"),
         };
-        let lines = [mode.to_string(), format!("x {:.0}  y {:.1}  z {:.0}   {}", p.x, p.y, p.z, self.alive.weather.label()), fps];
+        let soc = self.alive.society_snapshot();
+        let society = format!(
+            "society  d{} {:02}:00  drv {}  cong {:.0}%  disp {}  news {}  {:.0} dB",
+            soc.day,
+            soc.hour,
+            soc.active_drivers,
+            soc.mean_congestion * 100.0,
+            soc.active_dispatches,
+            soc.active_memes,
+            soc.ambient_db_spl,
+        );
+        let lines = [
+            mode.to_string(),
+            format!("x {:.0}  y {:.1}  z {:.0}   {}", p.x, p.y, p.z, self.alive.weather.label()),
+            fps,
+            society,
+        ];
         let mut texts: Vec<HudText> = lines.into_iter().enumerate().map(|(k, text)| HudText { pos: Vec2::new(0.025, 0.035 + 0.025 * k as f32), size_px: 14.0, rgba: [0.85, 0.9, 0.95, 0.85], text }).collect();
         let mut rects = Vec::new();
         if let (Some(i), true) = (self.driving, self.view_mode != ViewMode::Free) {
@@ -2116,7 +2200,8 @@ impl Game for IslandGame {
             let e = self.alive.weather.env();
             let a = &self.avatar;
             let depth = world.water_at(a.pos + Vec3::Y * 0.3, t).map_or(0.0, |w| w.height - a.pos.y);
-            self.hero.around = super::skin::outdoors(e.rain, e.night, e.wind.length(), (depth / 1.6).clamp(0.0, 1.0));
+            let air = super::weather::wind_at(e.wind, a.pos, t, super::weather::canopy(lay, a.pos));
+            self.hero.around = super::skin::outdoors(e.rain, e.night, air.length(), (depth / 1.6).clamp(0.0, 1.0));
         }
         self.hero.rider = self.skate.as_ref().filter(|_| self.driving.is_none()).and_then(|s| s.rider(a));
         self.hero.bike = self.driving.and_then(|i| {
@@ -2372,7 +2457,7 @@ impl Game for IslandGame {
         draws.extend(car_draws);
         textured.extend(car_tex);
         if let Some(tr) = &self.train {
-            let w = self.alive.weather.env().wind;
+            let w = super::weather::wind_at(self.alive.weather.wind(), eye, t, super::weather::canopy(lay, eye));
             tr.draws(eye, a, Vec3::new(w.x, 0.0, w.y) * 0.5, self.stats.is_none(), &mut textured);
         }
         self.rpg.set_camera(eye);
@@ -2388,7 +2473,8 @@ impl Game for IslandGame {
             d.wet = d.wet.max(rain_wet);
         }
         self.causal.set_camera(eye);
-        self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
+        let base = self.alive.weather.wind();
+        self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(base.x, 0.0, base.y));
         let (mut screen, hud, numbers) = self.hud(t);
         if !self.in_dialogue && self.driving.is_none() && let Some(them) = self.alive.crowd.as_ref().and_then(|c| c.read(eye, target - eye)) {
             screen.somebody(&them.0, &them.1, &them.2);
@@ -2492,7 +2578,9 @@ mod tests {
 
     fn scene() -> Arc<Scene> {
         static S: OnceLock<Arc<Scene>> = OnceLock::new();
-        S.get_or_init(|| Arc::new(Scene::build())).clone()
+        // These tests walk the authored plaza kerbs and join the sports
+        // pitches of Fernbank. The TerrainForge trail map has different sites.
+        S.get_or_init(|| Arc::new(Scene::build_level("fernbank-island"))).clone()
     }
 
     fn run(g: &mut IslandGame, secs: f32, input: PlayInput, t: &mut f32) {
@@ -2816,8 +2904,10 @@ mod tests {
         let body = super::super::people::GamePerson::named(super::super::people::PLAYER, 300).unwrap();
         g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
         run(&mut g, 0.1, PlayInput::default(), &mut t);
-        let rx = g.baller_rx.take().expect("works out how to play");
-        g.baller = rx.recv().unwrap();
+        if g.baller.is_none() {
+            let rx = g.baller_rx.take().expect("works out how to play");
+            g.baller = rx.recv().unwrap();
+        }
         run(&mut g, 0.1, PlayInput { interact: true, ..Default::default() }, &mut t);
         assert!(!g.in_dialogue, "talks instead");
         assert!(g.playing, "at {} in {:?}", g.avatar.pos, g.avatar.mode);
@@ -2847,6 +2937,7 @@ mod tests {
         for spawn in ["soccer", "hacky", "hockey", "roller"].into_iter().filter(|s| s.contains(&only)) {
             let mut g = IslandGame::new(scene(), spawn);
             assert!(g.alive.games.all.iter().any(|g| g.name.starts_with(spawn)), "no place for {spawn}");
+            g.alive.games.wait_ready(g.avatar.pos);
             let mut t = 0.0;
             let body = super::super::people::GamePerson::named(super::super::people::PLAYER, 300).unwrap();
             g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
@@ -2864,10 +2955,15 @@ mod tests {
                 // After the ball; every few seconds a kick.
                 let ball = g.alive.games.ball().unwrap();
                 let to = (ball - g.avatar.pos).with_y(0.0);
+                // In a 3v3 ice hockey match AI skaters move at 5.6-7.2 m/s while jogging is 3.6 m/s:
+                // sprint (5.4 m/s) and look toward the play instead of staring sideways across mid-ice.
+                if spawn == "hockey" && to.length() > 0.2 {
+                    g.cam_yaw = to.x.atan2(-to.z);
+                }
                 let (f, r) = yaw_axes(g.cam_yaw);
                 let mv = if spawn != "hacky" && to.length() > 0.9 { Vec2::new(to.dot(r), to.dot(f)).normalize() } else { Vec2::ZERO };
                 let was = g.avatar.pos;
-                run(&mut g, 0.1, PlayInput { mv, fire: i % 20 < 5, ..Default::default() }, &mut t);
+                run(&mut g, 0.1, PlayInput { mv, sprint: spawn == "hockey", fire: i % 20 < 5, ..Default::default() }, &mut t);
                 sent += usize::from(g.alive.games.guest_kicked());
                 most = most.max(was.distance(g.avatar.pos));
                 assert!(g.combat.holstered);
@@ -2883,7 +2979,15 @@ mod tests {
             let from = g.avatar.pos;
             // To where there is room: boards and goals are all round.
             let field = g.alive.games.all.iter().find(|g| g.name.starts_with(spawn)).unwrap().field;
-            let to = (field.at - from).with_y(0.0);
+            let local = field.local(from);
+            let aim = if field.floor != crate::grounds::Floor::Grass && local.z.abs() > field.half.y - 3.0 && local.x.abs() < 2.5 {
+                // Behind a goal cage: skate laterally into the open corner lane instead of into the net.
+                let side = if local.x >= 0.0 { 1.0 } else { -1.0 };
+                field.frame().transform_point3(Vec3::new(side * (field.half.x - 2.5).max(1.0), 0.0, local.z.clamp(-field.half.y + 2.5, field.half.y - 2.5)))
+            } else {
+                field.at
+            };
+            let to = (aim - from).with_y(0.0);
             let (f, r) = yaw_axes(g.cam_yaw);
             let mv = if to.length() > 2.0 { Vec2::new(to.dot(r), to.dot(f)).normalize() } else { Vec2::NEG_Y };
             run(&mut g, 1.0, PlayInput { mv, ..Default::default() }, &mut t);
@@ -2953,6 +3057,54 @@ mod tests {
         assert!((g.free_pos - p0).length() > 10.0);
         let f = g.frame(0.5, t);
         assert!(!f.draws.is_empty() && f.view.eye.is_finite());
+    }
+
+    /// The keys reach the people of the town: E beside one says hello, and a raised gun is a raised gun.
+    #[test]
+    fn hello_and_a_raised_gun_reach_the_passers_by() {
+        let mut g = IslandGame::new(scene(), "plaza");
+        g.alive.weather.hour = 11.0;
+        let mut t = 0.0;
+        let beside = |g: &IslandGame| {
+            let c = g.alive.crowd.as_ref()?;
+            c.on_foot().filter(|w| w.2.length() > 0.8).map(|w| w.1 + Vec3::new(1.0, 0.0, 0.4)).find(|p| c.passer_by(*p).is_some())
+        };
+        let mut words = None;
+        for _ in 0..3_000 {
+            run(&mut g, 0.1, PlayInput::default(), &mut t);
+            if let Some(at) = beside(&g) {
+                let yaw = g.avatar.yaw;
+                g.avatar.place(at, yaw);
+                run(&mut g, 0.05, PlayInput { interact: true, ..Default::default() }, &mut t);
+                run(&mut g, 0.05, PlayInput::default(), &mut t);
+                words = g.toast.as_ref().map(|t| t.0.clone()).filter(|t| t.contains(": ") && !t.starts_with("E:"));
+                if words.is_some() {
+                    break;
+                }
+            }
+        }
+        println!("{words:?}");
+        assert!(words.is_some(), "nobody answers");
+        assert!(g.alive.crowd.as_ref().unwrap().street.gun.is_none(), "a gun that hangs down frightens nobody");
+        run(&mut g, 0.1, PlayInput { aim: true, ..Default::default() }, &mut t);
+        assert!(g.alive.crowd.as_ref().unwrap().street.gun.is_some());
+    }
+
+    /// Whoever is arrested wakes up a free person, on the street, the next morning.
+    #[test]
+    fn an_arrest_ends_outside_the_police_station() {
+        let mut g = IslandGame::new(scene(), "plaza");
+        g.alive.weather.hour = 15.0;
+        let mut t = 0.0;
+        run(&mut g, 0.2, PlayInput::default(), &mut t);
+        let from = g.avatar.pos;
+        g.alive.crowd.as_mut().unwrap().street.taken = Some(0);
+        run(&mut g, 1.0, PlayInput::default(), &mut t);
+        println!("{:?}, {} m away, {:.2} h", g.toast, g.avatar.pos.distance(from), g.alive.weather.hour);
+        assert!(g.avatar.pos.distance(from) > 3.0 && (8.0..8.1).contains(&g.alive.weather.hour));
+        assert!(g.toast.as_ref().is_some_and(|t| t.0.contains("arrested you")));
+        let world = crate::play::world::IslandWorld::new(&g.scene.layout);
+        assert!(!world.blocked(g.avatar.pos, 0.2), "in a wall");
     }
 
     #[test]

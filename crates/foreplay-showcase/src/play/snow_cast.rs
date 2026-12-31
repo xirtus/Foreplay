@@ -3,7 +3,7 @@
 //! sewn clothes.
 use super::DynDraw;
 use super::gloves::Gloves;
-use super::people::{GamePerson, HAIR};
+use super::people::{GamePerson, HAIR, snow_face};
 use super::wardrobe::hung;
 use crate::mesh::{Vertex, mat};
 use bevy_math::{Mat4, Vec3};
@@ -45,11 +45,13 @@ impl Friend {
 
     fn draw(&mut self, now: &Playing, dt: f32) -> Option<Vec<Surface>> {
         self.t += dt;
+        self.one.live(&snow_face(&now.wading), self.t);
         let (body, fingers) = (&now.wading.body, now.wading.fingers);
         let pose = self.me.pose_round(&self.one.person, body, fingers, now.rolls, dt);
         let (at, turn) = self.me.skull();
         self.one.let_hair_fall(turn);
-        let laid = self.one.lay(&pose, at, turn)?;
+        let mut laid = self.one.lay(&pose, at, turn)?;
+        snow_flesh(&mut self.one, &mut laid, &now.wading, self.t);
         let mut out = vec![self.gloved(&laid.skin)];
         out.extend(self.one.wears(laid, self.t, Mat4::IDENTITY).iter().map(surface));
         // The trousers, which come first, under the jacket: from the thighs up.
@@ -64,6 +66,7 @@ impl Friend {
     /// that nothing is left behind when it drives off.
     fn drive(&mut self, now: &Driving, dt: f32) -> Option<Vec<Surface>> {
         self.t += dt;
+        self.one.live(&Default::default(), self.t);
         let pose = self.me.pose_at_controls(now);
         let (at, turn) = self.me.skull();
         self.one.let_hair_fall(turn);
@@ -81,6 +84,31 @@ impl Friend {
         at.into_iter().zip(n).for_each(|(p, n)| s.point(p, n, self.dye, Made::Cloth));
         s
     }
+}
+
+/// Apply the snow walker's support, hand load and active muscle groups to
+/// the existing Genny flesh solver, before gloves or cloth sample the skin.
+/// The snow pose already uses world coordinates.
+pub fn snow_flesh(
+    one: &mut GamePerson,
+    laid: &mut super::people::Laid,
+    now: &foreplay_motion::wade::Wading,
+    t: f32,
+) {
+    debug_assert_eq!(foreplay_motion::wade::FLEX_GROUPS, foreplay_people::MUSCLE_GROUPS);
+    let f = one.flesh.get_or_insert_with(|| super::flesh::GameFlesh::new(&one.person));
+    f.drive.flex = now.flex;
+    let mut feet = now.treads.map(|t| if t.swings { 0.0 } else { t.load });
+    let total = feet[0] + feet[1];
+    if total > 0.0 {
+        feet = feet.map(|share| share / total);
+    }
+    f.drive.load = Some(foreplay_people::Load {
+        hands: now.load_kg,
+        feet: Some(feet),
+        brace: 0.5 * now.grip,
+    });
+    one.flesh_out(laid, Mat4::IDENTITY, t);
 }
 
 /// The four of them; Mateo is the one who walks.

@@ -135,19 +135,43 @@ fn three(c: [i32; 3], salt: u32) -> Vec3 {
 /// Balls strewn through space, about one a cell, `share` of them there: distance to the nearest,
 /// in cells. Their radii run from `small` to `large`.
 fn balls(q: Vec3, share: f32, small: f32, large: f32, salt: u32) -> f32 {
+    if share <= 0.0 {
+        return 1.0;
+    }
     let i = q.floor();
     let f = q - i;
     let i = [i.x as i32, i.y as i32, i.z as i32];
     let mut a = 1.0f32;
-    for k in 0..27 {
-        let o = [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1];
-        let c = [i[0] + o[0], i[1] + o[1], i[2] + o[2]];
-        let r = three(c, salt ^ 0x51);
-        if r.x >= share {
-            continue;
+    let axis_min = |o: i32, fk: f32| match o {
+        -1 => fk + 0.1,
+        1 => 1.1 - fk,
+        _ => 0.0,
+    };
+    for oz in -1..=1 {
+        let dz = axis_min(oz, f.z);
+        let dz2 = dz * dz;
+        for oy in -1..=1 {
+            let dy = axis_min(oy, f.y);
+            let dyz2 = dz2 + dy * dy;
+            let lim = a + large;
+            if dyz2 >= lim * lim {
+                continue;
+            }
+            for ox in -1..=1 {
+                let dx = axis_min(ox, f.x);
+                let lim = a + large;
+                if dyz2 + dx * dx >= lim * lim {
+                    continue;
+                }
+                let c = [i[0] + ox, i[1] + oy, i[2] + oz];
+                let r = three(c, salt ^ 0x51);
+                if r.x >= share {
+                    continue;
+                }
+                let at = Vec3::new(ox as f32, oy as f32, oz as f32) + 0.1 + 0.8 * three(c, salt);
+                a = a.min((f - at).length() - (small + (large - small) * r.y * r.y));
+            }
         }
-        let at = Vec3::new(o[0] as f32, o[1] as f32, o[2] as f32) + 0.1 + 0.8 * three(c, salt);
-        a = a.min((f - at).length() - (small + (large - small) * r.y * r.y));
     }
     a
 }
@@ -157,12 +181,39 @@ fn nearest(q: Vec3, salt: u32) -> f32 {
     let i = q.floor();
     let f = q - i;
     let i = [i.x as i32, i.y as i32, i.z as i32];
-    let mut a = f32::INFINITY;
-    for k in 0..27 {
-        let o = [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1];
-        let c = [i[0] + o[0], i[1] + o[1], i[2] + o[2]];
-        let at = Vec3::new(o[0] as f32, o[1] as f32, o[2] as f32) + 0.12 + 0.76 * three(c, salt);
-        a = a.min((f - at).length_squared());
+    // Visit home cell first so neighbor slabs prune tightly without altering exact parity.
+    let mut a = (f - (0.12 + 0.76 * three(i, salt))).length_squared();
+    let axis_min = |o: i32, fk: f32| match o {
+        -1 => fk + 0.12,
+        1 => 1.12 - fk,
+        _ => 0.0,
+    };
+    for oz in -1..=1 {
+        let dz = axis_min(oz, f.z);
+        let dz2 = dz * dz;
+        if dz2 >= a {
+            continue;
+        }
+        for oy in -1..=1 {
+            let dy = axis_min(oy, f.y);
+            let dyz2 = dz2 + dy * dy;
+            if dyz2 >= a {
+                continue;
+            }
+            for ox in -1..=1 {
+                if ox == 0 && oy == 0 && oz == 0 {
+                    continue;
+                }
+                let dx = axis_min(ox, f.x);
+                if dyz2 + dx * dx >= a {
+                    continue;
+                }
+                let c = [i[0] + ox, i[1] + oy, i[2] + oz];
+                let at =
+                    Vec3::new(ox as f32, oy as f32, oz as f32) + 0.12 + 0.76 * three(c, salt);
+                a = a.min((f - at).length_squared());
+            }
+        }
     }
     a.sqrt()
 }
@@ -458,9 +509,8 @@ pub fn reef_rock(spec: &ReefSpec) -> Result<Piece, String> {
     fill_voids(&mut g);
     g.keep_largest();
     g.close();
-    let own = g.clone();
     Ok(finish(&g, 0, &spec.triangles, false, &|p| {
-        own.sample_of(&crust, p)
+        g.sample_of(&crust, p)
     }))
 }
 
@@ -469,12 +519,6 @@ struct Bit {
     /// Ends and radii of its parts.
     parts: Vec<(Vec3, Vec3, f32, f32)>,
     lump: f32,
-}
-
-fn cone(p: Vec3, (a, b, ra, rb): (Vec3, Vec3, f32, f32)) -> f32 {
-    let ab = b - a;
-    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
-    (p - a - ab * t).length() - (ra + (rb - ra) * t)
 }
 
 fn rubble(spec: &ReefSpec) -> Piece {
@@ -570,30 +614,57 @@ fn rubble(spec: &ReefSpec) -> Piece {
         }
         let c = c + Vec3::Y * up;
         let off = r.offset();
-        let reach = big * 1.9;
+        let pad = 4.0 * h + 0.05 * big;
+        let (mut plo, mut phi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+        let pre: Vec<(Vec3, Vec3, f32, f32, f32)> = bit
+            .parts
+            .iter()
+            .map(|&(a, b, ra, rb)| {
+                let ab = b - a;
+                let inv_l2 = 1.0 / ab.length_squared().max(1e-12);
+                let rm = ra.max(rb) + pad;
+                plo = plo.min(a.min(b) - Vec3::splat(rm));
+                phi = phi.max(a.max(b) + Vec3::splat(rm));
+                (a, ab, inv_l2, ra, rb - ra)
+            })
+            .collect();
         let k = |v: f32, a: usize| ((v - g.origin[a]) / h).clamp(0.0, (g.n[a] - 1) as f32) as usize;
-        let (x0, x1) = (k(c.x - reach, 0), k(c.x + reach, 0));
-        let (y0, y1) = (k(c.y - reach, 1), k(c.y + reach, 1));
-        let (z0, z1) = (k(c.z - reach, 2), k(c.z + reach, 2));
+        let (x0, x1) = (k(c.x + plo.x, 0), k(c.x + phi.x, 0));
+        let (y0, y1) = (k(c.y + plo.y, 1), k(c.y + phi.y, 1));
+        let (z0, z1) = (k(c.z + plo.z, 2), k(c.z + phi.z, 2));
+        let k_smin = 0.05 * big;
+        let d_lim = 4.0 * h;
+        let rough_amp = bit.lump * big * 0.55;
+        let rough_freq = 1.5 / big;
+        // Unit-stride (z, y, x) sweep over the tight part-aligned bounding box.
         for z in z0..=z1 {
-            for x in x0..=x1 {
-                for y in y0..=y1 {
-                    let p = g.point(x, y, z) - c;
-                    let d = bit
-                        .parts
-                        .iter()
-                        .fold(f32::INFINITY, |m, q| smin(m, cone(p, *q), 0.05 * big));
-                    if d > 4.0 * h {
+            let pz = g.origin.z + z as f32 * h - c.z;
+            let zb = z * ny * nx;
+            for y in y0..=y1 {
+                let py = g.origin.y + y as f32 * h - c.y;
+                let row = zb + y * nx;
+                for x in x0..=x1 {
+                    let p = Vec3::new(g.origin.x + x as f32 * h - c.x, py, pz);
+                    let mut d = f32::INFINITY;
+                    for &(a, ab, inv_l2, ra, dr) in &pre {
+                        let pa = p - a;
+                        let t = (pa.dot(ab) * inv_l2).clamp(0.0, 1.0);
+                        let e = (pa - ab * t).length() - (ra + dr * t);
+                        d = smin(d, e, k_smin);
+                    }
+                    if d > d_lim {
                         continue;
                     }
-                    let rough = bit.lump * big * 0.55 * fbm(p * (1.5 / big) + off, 3, 0.55)
+                    let rough = rough_amp * fbm(p * rough_freq + off, 3, 0.55)
                         + 0.0035 * fbm(p * 70.0 + off, 2, 0.6);
                     let d = d + rough;
-                    let i = x + nx * (y + ny * z);
-                    g.v[i] = g.v[i].min(d);
+                    let i = row + x;
+                    if d < g.v[i] {
+                        g.v[i] = d;
+                    }
                     if d < 0.0 {
                         let f = &mut floor[x + nx * z];
-                        *f = f.max(p.y + c.y);
+                        *f = f.max(py + c.y);
                     }
                 }
             }

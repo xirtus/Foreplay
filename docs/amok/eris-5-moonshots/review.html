@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>foreplay-eris::society — 5 Moonshots AMOK Review</title>
+<style>
+  :root {
+    --bg: #0c0f14; --panel: #131922; --line: #232d3c; --fg: #e8eef7;
+    --muted: #8b9bb4; --gold: #f5b942; --teal: #35d0ba; --ok: #42d392; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--fg); padding: 32px 24px 64px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 16px; border-bottom: 1px solid var(--line); padding-bottom: 18px; }
+  h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); margin-top: 4px; font-size: 14px; }
+  .badge { background: rgba(66,211,146,.14); color: var(--ok); border: 1px solid rgba(66,211,146,.38); border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 14px; margin: 22px 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .kpi { font-size: 26px; font-weight: 800; color: var(--gold); letter-spacing: -0.02em; }
+  .kpi.teal { color: var(--teal); }
+  .kpi.ok { color: var(--ok); }
+  .label { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+  .note { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  section { margin-top: 28px; }
+  h2 { font-size: 18px; margin: 0 0 12px; color: #fff; border-left: 3px solid var(--gold); padding-left: 10px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 13.5px; }
+  th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: #10151d; }
+  tr:last-child td { border-bottom: none; }
+  code { background: #1a2230; padding: 1px 6px; border-radius: 5px; font-size: 12.5px; color: #b7d5ff; }
+  .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(66,211,146,.15); color: var(--ok); }
+  .pill.gold { background: rgba(245,185,66,.15); color: var(--gold); }
+  .svgbox { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .callout { background: rgba(245,185,66,.08); border: 1px solid rgba(245,185,66,.35); border-radius: 10px; padding: 14px 16px; margin-top: 14px; font-size: 13.5px; }
+  footer { color: var(--muted); font-size: 12.5px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1><code>foreplay-eris::society</code> — 5 Moonshots AMOK Review</h1>
+      <div class="sub">PR #1154 (stacked on #1147) · Apple M5 (<code>--release</code>, <code>CARGO_BUILD_JOBS=2</code>) · Zero edits to <code>living/*</code> or <code>Cargo.toml</code></div>
+    </div>
+    <div class="badge">5/5 KEPT · SHIP (0 P0 / 0 P1)</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">M1 TimeCrystal (10M People)</div>
+      <div class="kpi ok">0.092 ms</div>
+      <div class="note">p99/day · p50 0.019 ms · <b>5,435×</b> under 500 ms · delta=0¢</div>
+    </div>
+    <div class="card">
+      <div class="label">M2 CausalLedger Rewind</div>
+      <div class="kpi teal">3.3 µs</div>
+      <div class="note">7,500 entries · 32 B/entry · <b>606×</b> under 2 ms</div>
+    </div>
+    <div class="card">
+      <div class="label">M3 CultureField (100k NPCs)</div>
+      <div class="kpi">2.89 ns</div>
+      <div class="note">vs 40.54 ns fair-32 (<b>14.0×</b>) · <code>pearson_r=1.0000</code></div>
+    </div>
+    <div class="card">
+      <div class="label">M4 AcousticGossip Packet</div>
+      <div class="kpi ok">0.042 µs</div>
+      <div class="note">p50 &amp; p99 · 120 B zero-alloc · 8/45/90 m</div>
+    </div>
+    <div class="card">
+      <div class="label">M5 C-ABI Cartridge Parity</div>
+      <div class="kpi teal">Bit-Exact</div>
+      <div class="note"><code>inc=1</code> · <code>0xe6e0ec0ba9075df1</code> · <code>catch_unwind</code></div>
+    </div>
+  </div>
+
+  <section>
+    <h2>Measured Latency vs. Kill Threshold (log scale, µs)</h2>
+    <div class="svgbox">
+      <svg viewBox="0 0 880 258" width="100%" role="img" aria-label="Measured latencies for M1 through M4 and 10k-resident society step">
+        <defs>
+          <linearGradient id="gOk" x1="0" x2="1"><stop offset="0" stop-color="#229968"/><stop offset="1" stop-color="#42d392"/></linearGradient>
+          <linearGradient id="gTeal" x1="0" x2="1"><stop offset="0" stop-color="#1ca796"/><stop offset="1" stop-color="#35d0ba"/></linearGradient>
+          <linearGradient id="gGold" x1="0" x2="1"><stop offset="0" stop-color="#d4951d"/><stop offset="1" stop-color="#f5b942"/></linearGradient>
+        </defs>
+        <!-- log10 ticks from 0.001 us (1 ns, x=230) to 1,000,000 us (1 s, x=830): 9 decades => 66.67 px/decade -->
+        <g stroke="#232d3c" stroke-width="1">
+          <line x1="230" y1="22" x2="230" y2="218"/>
+          <line x1="297" y1="22" x2="297" y2="218"/>
+          <line x1="363" y1="22" x2="363" y2="218"/>
+          <line x1="430" y1="22" x2="430" y2="218"/>
+          <line x1="497" y1="22" x2="497" y2="218"/>
+          <line x1="563" y1="22" x2="563" y2="218"/>
+          <line x1="630" y1="22" x2="630" y2="218"/>
+          <line x1="697" y1="22" x2="697" y2="218"/>
+          <line x1="763" y1="22" x2="763" y2="218"/>
+          <line x1="830" y1="22" x2="830" y2="218"/>
+        </g>
+        <!-- M2 kill 2000 us => log10=3.301 => x=230+6.301*66.67=650 -->
+        <line x1="650" y1="18" x2="650" y2="220" stroke="#35d0ba" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <text x="646" y="13" fill="#35d0ba" font-size="10.5" text-anchor="end" font-weight="700">M2 kill 2 ms</text>
+        <!-- M1 kill 500,000 us => log10=5.699 => x=230+8.699*66.67=810 -->
+        <line x1="810" y1="18" x2="810" y2="220" stroke="#ff6b6b" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <text x="806" y="13" fill="#ff6b6b" font-size="10.5" text-anchor="end" font-weight="700">M1 kill 500 ms</text>
+
+        <!-- M3: 0.00289 us => log10=-2.539 => 0.461*66.67=31 px -->
+        <text x="220" y="48" fill="#e8eef7" font-size="12.5" text-anchor="end">M3 CultureField (1 NPC)</text>
+        <rect x="230" y="33" width="31" height="20" rx="4" fill="url(#gGold)"/>
+        <text x="268" y="48" fill="#f5b942" font-size="11.5" font-weight="700">2.89 ns (14.0× vs 40.54 ns fair-32)</text>
+
+        <!-- M4: 0.042 us => log10=-1.377 => 1.623*66.67=108 px -->
+        <text x="220" y="84" fill="#e8eef7" font-size="12.5" text-anchor="end">M4 AcousticGossip p99</text>
+        <rect x="230" y="69" width="108" height="20" rx="4" fill="url(#gOk)"/>
+        <text x="345" y="84" fill="#42d392" font-size="11.5" font-weight="700">0.042 µs (42 ns, 120 B)</text>
+
+        <!-- M2: 3.3 us => log10=0.519 => 3.519*66.67=235 px -->
+        <text x="220" y="120" fill="#e8eef7" font-size="12.5" text-anchor="end">M2 Rewind (7,500 entries)</text>
+        <rect x="230" y="105" width="235" height="20" rx="4" fill="url(#gTeal)"/>
+        <text x="472" y="120" fill="#35d0ba" font-size="11.5" font-weight="700">3.3 µs (606× headroom)</text>
+
+        <!-- Society 10k x 1k: 24.6 us => log10=1.391 => 4.391*66.67=293 px -->
+        <text x="220" y="156" fill="#e8eef7" font-size="12.5" text-anchor="end">Society 10k×1k step_hour p99</text>
+        <rect x="230" y="141" width="293" height="20" rx="4" fill="url(#gOk)"/>
+        <text x="530" y="156" fill="#42d392" font-size="11.5" font-weight="700">24.6 µs (p50 23.7 µs)</text>
+
+        <!-- M1: 92 us => log10=1.964 => 4.964*66.67=331 px -->
+        <text x="220" y="192" fill="#e8eef7" font-size="12.5" text-anchor="end">M1 TimeCrystal 10M/day p99</text>
+        <rect x="230" y="177" width="331" height="20" rx="4" fill="url(#gGold)"/>
+        <text x="568" y="192" fill="#f5b942" font-size="11.5" font-weight="700">92 µs (0.092 ms, 5,435× headroom)</text>
+
+        <g fill="#8b9bb4" font-size="10.5" text-anchor="middle">
+          <text x="230" y="238">1 ns</text>
+          <text x="297" y="238">10 ns</text>
+          <text x="363" y="238">100 ns</text>
+          <text x="430" y="238">1 µs</text>
+          <text x="497" y="238">10 µs</text>
+          <text x="563" y="238">100 µs</text>
+          <text x="630" y="238">1 ms</text>
+          <text x="697" y="238">10 ms</text>
+          <text x="763" y="238">100 ms</text>
+          <text x="830" y="238">1 s</text>
+        </g>
+      </svg>
+    </div>
+    <div class="callout">
+      <b>Kintsugi Gold Catch (M3 Falsifier):</b> First real <code>--release</code> run failed honestly with <code>CultureField correlation collapsed: r=-0.5674</code>. Root cause: dividing by resident-dependent <code>w_norm = sum(w)</code> inverted positive linear scores as receptivity grew. Replacing <code>w_norm</code> with constant <code>CULTURE_AXES as f64</code> (<code>8.0</code>) restored exact algebraic linearity (<b><code>r = 1.0000</code></b>), kept <code>NaN</code>/<code>1e38</code> safety, and made <code>eval()</code> branchless at <b>2.89 ns/NPC</b> (<b>14.0×</b> vs unfactored 32-meme slice scan).
+    </div>
+  </section>
+
+  <section>
+    <h2>Verification Matrix (All Tests Green, Zero Warnings)</h2>
+    <table>
+      <thead>
+        <tr><th>Suite</th><th>Command</th><th>Result</th><th>Key Evidence</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>five_moonshots_bench</code></td>
+          <td><code>cargo test --release -p foreplay-eris --test five_moonshots_bench</code></td>
+          <td><span class="pill">5 / 5 PASS</span></td>
+          <td>M1 <code>0.092 ms</code> · M2 <code>3.3 µs</code> · M3 <code>14.0×, r=1.0000</code> · M4 <code>42 ns</code> · M5 <code>0xe6e0ec0ba9075df1</code></td>
+        </tr>
+        <tr>
+          <td><code>living_society_oracle</code></td>
+          <td><code>cargo test --release -p foreplay-eris --test living_society_oracle</code></td>
+          <td><span class="pill">3 / 3 PASS</span></td>
+          <td>10k×1k <code>p50=23.7 µs · p99=24.6 µs</code> · 60d checksum <code>0x0af219a43435ff2c</code></td>
+        </tr>
+        <tr>
+          <td><code>foreplay-eris --lib</code></td>
+          <td><code>cargo test --release -p foreplay-eris --lib</code></td>
+          <td><span class="pill">34 / 34 PASS</span></td>
+          <td>Finished in 2.71 s · 0 warnings</td>
+        </tr>
+        <tr>
+          <td>Zero-Trust Audit</td>
+          <td>Fresh <code>GAP_AUDITOR</code> (<code>c1c6d517</code>), 3 rounds + delta</td>
+          <td><span class="pill gold">SHIP</span></td>
+          <td>0 P0 / 0 P1 · 11 Round-1 findings + P2-1, P2-2 + M3 linearity bug all closed</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Deferred Follow-Ups (Kept Out of This Disjoint PR)</h2>
+    <p class="note">See <code>PARKING_LOT.md</code>: optional <code>cdylib</code>/<code>staticlib</code> + C header packaging, explicit <code>i32</code> cartridge status codes &amp; readback getters, direct <code>TownMedia::react</code> parity check alongside the fair-32 slice baseline, and single-society unification over <code>living::World</code> + <code>play/traffic.rs</code> after <code>#1057</code> Day-6 merges.</p>
+  </section>
+
+  <footer>
+    <code>foreplay-eris</code> (MPL-2.0) · Branch <code>gemini/eris-society-5-moonshots</code> · <code>PR #1154</code> · Zero AI attribution · Zero Soma NPC learning · Zero edits to <code>living/*</code> or <code>Cargo.toml</code>.
+  </footer>
+</div>
+</body>
+</html>

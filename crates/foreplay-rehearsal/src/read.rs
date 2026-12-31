@@ -154,10 +154,14 @@ fn read_bvh(path: &Path) -> Result<Vec<Take>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let scale = bvh_unit_scale(&text);
     let (sk, clip) = foreplay_motion::bvh::parse(&text, scale).map_err(|e| e.to_string())?;
-    let n = ((clip.len() as f32 / clip.fps * FPS) as usize).max(1);
+    if clip.is_empty() {
+        return Err("BVH clip has no frames".into());
+    }
+    let src_fps = if clip.fps.is_finite() && clip.fps > 0.0 { clip.fps } else { FPS };
+    let n = ((clip.len() as f32 / src_fps * FPS) as usize).max(1);
     let mut frames = Vec::with_capacity(n);
     for i in 0..n {
-        let k = ((i as f32 / FPS * clip.fps).round() as usize).min(clip.len() - 1);
+        let k = ((i as f32 / FPS * src_fps).round() as usize).min(clip.len() - 1);
         let mut g = Globals::default();
         sk.fk(clip.root[k], &clip.rot[k], &mut g);
         frames.push(g);

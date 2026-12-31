@@ -8,6 +8,10 @@ use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
 
 use crate::FpsError;
+use crate::finite_math::{
+    Fnv1a64, safe_clamp_f32, safe_dt, safe_normalize_vec3, sanitize_f32, sanitize_knob_f64,
+    sanitize_vec3,
+};
 
 /// Free-form tactical lean direction (available anywhere, not locked to cover).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -50,7 +54,14 @@ pub struct TraversalProbe {
 impl TraversalProbe {
     /// Classifies an obstacle into `Hurdle`, `Vault`, or `Mantle` (or `None` if impassable).
     pub fn classify(&self) -> Option<VaultKind> {
-        if !self.has_top_clearance || self.obstacle_height < 0.35 || self.obstacle_height > 2.35 {
+        if !self.has_top_clearance
+            || !self.obstacle_height.is_finite()
+            || !self.obstacle_depth.is_finite()
+            || !self.target_ledge_pos.is_finite()
+            || self.obstacle_depth < 0.0
+            || self.obstacle_height < 0.35
+            || self.obstacle_height > 2.35
+        {
             return None;
         }
         if self.obstacle_height <= 1.0 && self.obstacle_depth <= 0.75 {
@@ -236,6 +247,7 @@ impl TacticalLocomotion {
     /// Attempts to start a hurdle, vault, or mantle maneuver from a `TraversalProbe`.
     pub fn try_start_traversal(&mut self, probe: TraversalProbe) -> Option<VaultKind> {
         let kind = probe.classify()?;
+        self.position = sanitize_vec3(self.position, Vec3::ZERO);
         self.mode = LocomotionMode::Traversing {
             kind,
             phase: TraversalPhase::Approach,
@@ -249,22 +261,24 @@ impl TacticalLocomotion {
 
     /// Attaches the character to a vertical ladder.
     pub fn attach_ladder(&mut self, ladder_id: u64, start_height: f32, max_height: f32) {
+        let max_height = sanitize_f32(max_height, 0.5).max(0.5);
+        let height = safe_clamp_f32(start_height, 0.0, max_height, 0.0);
         self.mode = LocomotionMode::LadderClimbing {
             ladder_id,
-            height: start_height.clamp(0.0, max_height),
-            max_height: max_height.max(0.5),
+            height,
+            max_height,
         };
         self.velocity = Vec3::ZERO;
     }
 
     /// Current procedural camera roll angle from free-form lean (degrees).
     pub fn lean_roll_deg(&self) -> f32 {
-        self.lean_alpha * self.config.lean_max_roll_deg
+        sanitize_f32(self.lean_alpha, 0.0) * sanitize_f32(self.config.lean_max_roll_deg, 14.0)
     }
 
     /// Current lateral camera/spine shift from free-form lean (meters).
     pub fn lean_lateral_offset(&self) -> f32 {
-        self.lean_alpha * self.config.lean_max_lateral_offset
+        sanitize_f32(self.lean_alpha, 0.0) * sanitize_f32(self.config.lean_max_lateral_offset, 0.35)
     }
 
     /// True if the player's stance is crouched or sliding (used by `PerspectiveRig`).
@@ -277,7 +291,12 @@ impl TacticalLocomotion {
 
     /// Advances the tactical locomotion state machine by `dt`.
     pub fn tick(&mut self, dt: f32, input: LocomotionInput) {
-        let dt = dt.clamp(0.0, 0.1);
+        self.position = sanitize_vec3(self.position, Vec3::ZERO);
+        self.velocity = sanitize_vec3(self.velocity, Vec3::ZERO);
+        self.lean_alpha = safe_clamp_f32(self.lean_alpha, -1.0, 1.0, 0.0);
+        self.dash_cooldown_remaining = sanitize_f32(self.dash_cooldown_remaining, 0.0).max(0.0);
+
+        let dt = safe_dt(dt, 0.1);
         if dt <= 0.0 {
             return;
         }
@@ -288,20 +307,36 @@ impl TacticalLocomotion {
         self.lean = input.lean_request;
         let target_lean = match self.lean {
             LeanState::None => 0.0,
-            LeanState::Left => -input.lean_clearance_left.clamp(0.0, 1.0),
-            LeanState::Right => input.lean_clearance_right.clamp(0.0, 1.0),
+            LeanState::Left => -safe_clamp_f32(input.lean_clearance_left, 0.0, 1.0, 0.0),
+            LeanState::Right => safe_clamp_f32(input.lean_clearance_right, 0.0, 1.0, 0.0),
         };
-        let lean_step = (self.config.lean_speed * dt).min(1.0);
+        let lean_speed = sanitize_f32(self.config.lean_speed, 10.0).max(0.0);
+        let lean_step = safe_clamp_f32(lean_speed * dt, 0.0, 1.0, 0.0);
         self.lean_alpha += (target_lean - self.lean_alpha) * lean_step;
         if (self.lean_alpha - target_lean).abs() < 1e-4 {
             self.lean_alpha = target_lean;
         }
 
-        let ground_normal = if input.ground_normal.length_squared() > 1e-4 {
-            input.ground_normal.normalize()
-        } else {
-            Vec3::Y
-        };
+        let ground_normal =
+            if input.ground_normal.is_finite() && input.ground_normal.length_squared() > 1e-4 {
+                safe_normalize_vec3(input.ground_normal, Vec3::Y)
+            } else {
+                Vec3::Y
+            };
+
+        let walk_speed = sanitize_f32(self.config.walk_speed, 4.5).max(0.0);
+        let sprint_speed = sanitize_f32(self.config.sprint_speed, 7.5).max(0.0);
+        let crouch_speed = sanitize_f32(self.config.crouch_speed, 2.6).max(0.0);
+        let slide_min_entry = sanitize_f32(self.config.slide_min_entry_speed, 5.5).max(0.0);
+        let slide_entry_boost = sanitize_f32(self.config.slide_entry_boost, 2.2).max(0.0);
+        let slide_friction = sanitize_f32(self.config.slide_friction, 5.0).max(0.0);
+        let slide_slope_accel = sanitize_f32(self.config.slide_slope_accel, 22.0).max(0.0);
+        let slide_max_speed = sanitize_f32(self.config.slide_max_speed, 14.0).max(0.1);
+        let slide_exit_speed = sanitize_f32(self.config.slide_exit_speed, 2.5).max(0.0);
+        let dash_speed = sanitize_f32(self.config.dash_speed, 15.0).max(0.0);
+        let dash_duration = sanitize_f32(self.config.dash_duration, 0.18).max(1e-3);
+        let dash_cooldown = sanitize_f32(self.config.dash_cooldown, 1.5).max(0.0);
+        let ladder_climb_speed = sanitize_f32(self.config.ladder_climb_speed, 3.2).max(0.0);
 
         // 2. Mode state machine.
         match self.mode.clone() {
@@ -311,35 +346,36 @@ impl TacticalLocomotion {
             } => {
                 // Dash trigger.
                 if input.dash_pressed && self.dash_cooldown_remaining <= 0.0 {
-                    let dir = input.move_dir.normalize_or_zero();
-                    let dash_dir = if dir.length_squared() > 1e-4 {
-                        dir
-                    } else {
-                        Vec3::Z
-                    };
+                    let dash_dir = safe_normalize_vec3(input.move_dir, Vec3::Z);
                     self.mode = LocomotionMode::Dashing {
                         elapsed: 0.0,
                         direction: dash_dir,
                     };
-                    self.velocity = dash_dir * self.config.dash_speed;
-                    self.dash_cooldown_remaining = self.config.dash_cooldown;
-                    self.position += self.velocity * dt;
+                    self.velocity = dash_dir * dash_speed;
+                    self.dash_cooldown_remaining = dash_cooldown;
+                    let next_pos = self.position + self.velocity * dt;
+                    if next_pos.is_finite() {
+                        self.position = next_pos;
+                    }
                     return;
                 }
 
                 // Sprint-to-crouch slide trigger.
-                let horiz_speed = Vec3::new(self.velocity.x, 0.0, self.velocity.z).length();
-                if input.crouch_pressed && horiz_speed >= self.config.slide_min_entry_speed {
-                    let dir = Vec3::new(self.velocity.x, 0.0, self.velocity.z).normalize_or_zero();
-                    let slide_speed = (horiz_speed + self.config.slide_entry_boost)
-                        .min(self.config.slide_max_speed);
+                let horiz = Vec3::new(self.velocity.x, 0.0, self.velocity.z);
+                let horiz_speed = sanitize_f32(horiz.length(), 0.0);
+                if input.crouch_pressed && horiz_speed >= slide_min_entry {
+                    let dir = safe_normalize_vec3(horiz, Vec3::ZERO);
+                    let slide_speed = (horiz_speed + slide_entry_boost).min(slide_max_speed);
                     let slide_vel = dir * slide_speed;
                     self.velocity = slide_vel;
                     self.mode = LocomotionMode::Sliding {
                         elapsed: 0.0,
                         velocity: slide_vel,
                     };
-                    self.position += self.velocity * dt;
+                    let next_pos = self.position + self.velocity * dt;
+                    if next_pos.is_finite() {
+                        self.position = next_pos;
+                    }
                     return;
                 }
 
@@ -350,57 +386,67 @@ impl TacticalLocomotion {
                 };
                 let next_sprinting = input.sprint_held && !next_crouched;
                 let target_speed = if next_crouched {
-                    self.config.crouch_speed
+                    crouch_speed
                 } else if next_sprinting {
-                    self.config.sprint_speed
+                    sprint_speed
                 } else {
-                    self.config.walk_speed
+                    walk_speed
                 };
-                let dir = Vec3::new(input.move_dir.x, 0.0, input.move_dir.z).normalize_or_zero();
+                let dir = safe_normalize_vec3(
+                    Vec3::new(input.move_dir.x, 0.0, input.move_dir.z),
+                    Vec3::ZERO,
+                );
                 self.velocity = dir * target_speed;
-                self.position += self.velocity * dt;
+                let next_pos = self.position + self.velocity * dt;
+                if next_pos.is_finite() {
+                    self.position = next_pos;
+                }
                 self.mode = LocomotionMode::Grounded {
                     sprinting: next_sprinting,
                     crouched: next_crouched,
                 };
             }
 
-            LocomotionMode::Sliding {
-                elapsed,
-                mut velocity,
-            } => {
+            LocomotionMode::Sliding { elapsed, velocity } => {
+                let elapsed = sanitize_f32(elapsed, 0.0).max(0.0);
+                let mut velocity = sanitize_vec3(velocity, Vec3::ZERO);
                 if input.jump_pressed {
                     self.mode = LocomotionMode::Grounded {
                         sprinting: true,
                         crouched: false,
                     };
-                    self.position += velocity * dt;
+                    let next_pos = self.position + velocity * dt;
+                    if next_pos.is_finite() {
+                        self.position = next_pos;
+                    }
                     return;
                 }
 
                 // Compute downhill vector by projecting gravity onto the slope plane.
                 let gravity_dir = Vec3::NEG_Y;
                 let slope_tangent = gravity_dir - gravity_dir.dot(ground_normal) * ground_normal;
-                let slope_sin = slope_tangent.length();
+                let slope_sin = sanitize_f32(slope_tangent.length(), 0.0);
                 if slope_sin > 1e-4 {
-                    let downhill_dir = slope_tangent / slope_sin;
-                    velocity += downhill_dir * (self.config.slide_slope_accel * slope_sin * dt);
+                    let downhill_dir = safe_normalize_vec3(slope_tangent, Vec3::ZERO);
+                    velocity += downhill_dir * (slide_slope_accel * slope_sin * dt);
                 }
 
                 // Apply slide friction opposing velocity.
-                let speed = velocity.length();
+                let speed = sanitize_f32(velocity.length(), 0.0);
                 if speed > 1e-4 {
-                    let friction_drop = self.config.slide_friction * dt;
-                    let new_speed = (speed - friction_drop)
-                        .max(0.0)
-                        .min(self.config.slide_max_speed);
-                    velocity = (velocity / speed) * new_speed;
+                    let friction_drop = slide_friction * dt;
+                    let new_speed =
+                        safe_clamp_f32(speed - friction_drop, 0.0, slide_max_speed, 0.0);
+                    velocity = safe_normalize_vec3(velocity, Vec3::ZERO) * new_speed;
                 }
 
-                self.velocity = velocity;
-                self.position += self.velocity * dt;
+                self.velocity = sanitize_vec3(velocity, Vec3::ZERO);
+                let next_pos = self.position + self.velocity * dt;
+                if next_pos.is_finite() {
+                    self.position = next_pos;
+                }
 
-                if self.velocity.length() < self.config.slide_exit_speed {
+                if self.velocity.length() < slide_exit_speed {
                     self.mode = LocomotionMode::Grounded {
                         sprinting: false,
                         crouched: true,
@@ -420,8 +466,11 @@ impl TacticalLocomotion {
                 start_pos,
                 target_pos,
             } => {
-                let dur = self.config.vault_duration.max(0.05);
-                let next_progress = (progress + dt / dur).min(1.0);
+                let start_pos = sanitize_vec3(start_pos, self.position);
+                let target_pos = sanitize_vec3(target_pos, start_pos);
+                let progress = safe_clamp_f32(progress, 0.0, 1.0, 0.0);
+                let dur = sanitize_f32(self.config.vault_duration, 0.45).max(0.05);
+                let next_progress = safe_clamp_f32(progress + dt / dur, 0.0, 1.0, 1.0);
                 // Smoothstep interpolation with slight vertical arc.
                 let t = next_progress * next_progress * (3.0 - 2.0 * next_progress);
                 let mut pos = start_pos.lerp(target_pos, t);
@@ -431,7 +480,7 @@ impl TacticalLocomotion {
                     VaultKind::Mantle => 0.25,
                 };
                 pos.y += (core::f32::consts::PI * next_progress).sin() * arc_height;
-                self.position = pos;
+                self.position = sanitize_vec3(pos, target_pos);
 
                 let next_phase = if next_progress < 0.2 {
                     TraversalPhase::Approach
@@ -459,10 +508,15 @@ impl TacticalLocomotion {
             }
 
             LocomotionMode::Dashing { elapsed, direction } => {
+                let elapsed = sanitize_f32(elapsed, 0.0).max(0.0);
+                let direction = safe_normalize_vec3(direction, Vec3::Z);
                 let next_elapsed = elapsed + dt;
-                self.velocity = direction * self.config.dash_speed;
-                self.position += self.velocity * dt;
-                if next_elapsed >= self.config.dash_duration {
+                self.velocity = direction * dash_speed;
+                let next_pos = self.position + self.velocity * dt;
+                if next_pos.is_finite() {
+                    self.position = next_pos;
+                }
+                if next_elapsed >= dash_duration {
                     self.mode = LocomotionMode::Grounded {
                         sprinting: input.sprint_held,
                         crouched: false,
@@ -480,6 +534,8 @@ impl TacticalLocomotion {
                 height,
                 max_height,
             } => {
+                let max_height = sanitize_f32(max_height, 0.5).max(0.5);
+                let height = safe_clamp_f32(height, 0.0, max_height, 0.0);
                 if input.jump_pressed {
                     self.mode = LocomotionMode::Grounded {
                         sprinting: false,
@@ -487,10 +543,13 @@ impl TacticalLocomotion {
                     };
                     return;
                 }
-                let delta_y =
-                    input.climb_axis.clamp(-1.0, 1.0) * self.config.ladder_climb_speed * dt;
+                let climb_axis = safe_clamp_f32(input.climb_axis, -1.0, 1.0, 0.0);
+                let delta_y = climb_axis * ladder_climb_speed * dt;
                 let next_height = height + delta_y;
-                self.position.y += delta_y;
+                let next_pos_y = self.position.y + delta_y;
+                if next_pos_y.is_finite() {
+                    self.position.y = next_pos_y;
+                }
                 if next_height >= max_height || next_height < 0.0 {
                     self.mode = LocomotionMode::Grounded {
                         sprinting: false,
@@ -505,6 +564,74 @@ impl TacticalLocomotion {
                 }
             }
         }
+    }
+
+    /// Canonical 64-bit FNV-1a state digest for deterministic rollback & oracle tracing.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_vec3(self.position);
+        h.write_vec3(self.velocity);
+        h.write_u8(match self.lean {
+            LeanState::None => 0,
+            LeanState::Left => 1,
+            LeanState::Right => 2,
+        });
+        h.write_f32(self.lean_alpha);
+        h.write_f32(self.dash_cooldown_remaining);
+        match &self.mode {
+            LocomotionMode::Grounded {
+                sprinting,
+                crouched,
+            } => {
+                h.write_u8(0);
+                h.write_bool(*sprinting);
+                h.write_bool(*crouched);
+            }
+            LocomotionMode::Sliding { elapsed, velocity } => {
+                h.write_u8(1);
+                h.write_f32(*elapsed);
+                h.write_vec3(*velocity);
+            }
+            LocomotionMode::Traversing {
+                kind,
+                phase,
+                progress,
+                start_pos,
+                target_pos,
+            } => {
+                h.write_u8(2);
+                h.write_u8(match kind {
+                    VaultKind::Hurdle => 0,
+                    VaultKind::Vault => 1,
+                    VaultKind::Mantle => 2,
+                });
+                h.write_u8(match phase {
+                    TraversalPhase::Approach => 0,
+                    TraversalPhase::Active => 1,
+                    TraversalPhase::Exit => 2,
+                });
+                h.write_f32(*progress);
+                h.write_vec3(*start_pos);
+                h.write_vec3(*target_pos);
+            }
+            LocomotionMode::Dashing { elapsed, direction } => {
+                h.write_u8(3);
+                h.write_f32(*elapsed);
+                h.write_vec3(*direction);
+            }
+            LocomotionMode::LadderClimbing {
+                ladder_id,
+                height,
+                max_height,
+            } => {
+                h.write_u8(4);
+                h.write_u64(*ladder_id);
+                h.write_f32(*height);
+                h.write_f32(*max_height);
+            }
+        }
+        h.finish()
     }
 
     /// Exports live-tunable `FeelSpecKnob` descriptors for locomotion tuning.
@@ -547,12 +674,23 @@ impl TacticalLocomotion {
 
     /// Applies a `FeelSpecKnob` override by key.
     pub fn apply_feel_knob(&mut self, key: &str, value: f64) -> Result<(), FpsError> {
-        let v = value as f32;
         match key {
-            "locomotion.lean_max_roll_deg" => self.config.lean_max_roll_deg = v.clamp(0.0, 25.0),
-            "locomotion.slide_entry_boost" => self.config.slide_entry_boost = v.clamp(0.0, 8.0),
-            "locomotion.slide_slope_accel" => self.config.slide_slope_accel = v.clamp(0.0, 45.0),
-            "locomotion.dash_speed" => self.config.dash_speed = v.clamp(5.0, 30.0),
+            "locomotion.lean_max_roll_deg" => {
+                self.config.lean_max_roll_deg =
+                    sanitize_knob_f64(value, 0.0, 25.0, self.config.lean_max_roll_deg);
+            }
+            "locomotion.slide_entry_boost" => {
+                self.config.slide_entry_boost =
+                    sanitize_knob_f64(value, 0.0, 8.0, self.config.slide_entry_boost);
+            }
+            "locomotion.slide_slope_accel" => {
+                self.config.slide_slope_accel =
+                    sanitize_knob_f64(value, 0.0, 45.0, self.config.slide_slope_accel);
+            }
+            "locomotion.dash_speed" => {
+                self.config.dash_speed =
+                    sanitize_knob_f64(value, 5.0, 30.0, self.config.dash_speed);
+            }
             other => return Err(FpsError::UnknownFeelKnob(other.to_string())),
         }
         Ok(())

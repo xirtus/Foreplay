@@ -126,29 +126,53 @@ pub struct GrassField {
     pub own_ferns: bool,
 }
 
-/// Built-up ground occupancy at 0.5 m: 1 where a built mesh touches the
-/// ground or roofs it over at deck height.
+/// Built-up ground occupancy at 0.5 m: 1 bit where a built mesh touches the
+/// ground or roofs it over at deck height (8x smaller than `Vec<u8>`).
 struct Occupancy {
     nx: usize,
     nz: usize,
-    data: Vec<u8>,
+    data: Vec<u64>,
 }
 
 const OCC_RES: f32 = 0.5;
 
 impl Occupancy {
     fn build(lay: &Layout, opaque: &Mesh) -> Self {
+        // The footprint is a union of bits. Rasterize disjoint triangle
+        // batches without locks, then OR the same cells a serial pass sets.
+        let workers = crate::workers::pool().map_or(1, |p| p.current_num_threads().min(4));
+        let n = opaque.triangle_count();
+        if n < 100_000 || workers == 1 {
+            return Self::raster(lay, opaque, &opaque.indices);
+        }
+        Self::parallel(lay, opaque, n.div_ceil(workers))
+    }
+
+    fn parallel(lay: &Layout, opaque: &Mesh, batch: usize) -> Self {
+        let chunks: Vec<_> = opaque.indices.chunks(batch * 3).collect();
+        let mut fields = crate::workers::each(&chunks, |indices| Self::raster(lay, opaque, indices));
+        let mut out = fields.pop().expect("one or more triangle batches");
+        for f in fields {
+            for (target, &word) in out.data.iter_mut().zip(&f.data) {
+                *target |= word;
+            }
+        }
+        out
+    }
+
+    fn raster(lay: &Layout, opaque: &Mesh, indices: &[u32]) -> Self {
         let nx = (2.0 * EXT_X / OCC_RES) as usize + 1;
         let nz = (2.0 * EXT_Z / OCC_RES) as usize + 1;
-        let mut data = vec![0u8; nx * nz];
+        let mut data = vec![0u64; (nx * nz).div_ceil(64)];
         let cell = |x: f32, z: f32| -> (i64, i64) { (((x + EXT_X) / OCC_RES).floor() as i64, ((z + EXT_Z) / OCC_RES).floor() as i64) };
         let mut mark = |i: i64, j: i64| {
             if i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < nz {
-                data[j as usize * nx + i as usize] = 1;
+                let idx = j as usize * nx + i as usize;
+                data[idx >> 6] |= 1u64 << (idx & 63);
             }
         };
         let v = &opaque.vertices;
-        for t in opaque.indices.chunks_exact(3) {
+        for t in indices.chunks_exact(3) {
             let p = [v[t[0] as usize].pos, v[t[1] as usize].pos, v[t[2] as usize].pos];
             let mut lo_rel = f32::MAX;
             let mut hi_rel = f32::MIN;
@@ -218,8 +242,11 @@ impl Occupancy {
         for j in bj - r..=bj + r {
             for i in bi - r..=bi + r {
                 tot += 1;
-                if i >= 0 && j >= 0 && (i as usize) < self.nx && (j as usize) < self.nz && self.data[j as usize * self.nx + i as usize] != 0 {
-                    hit += 1;
+                if i >= 0 && j >= 0 && (i as usize) < self.nx && (j as usize) < self.nz {
+                    let idx = j as usize * self.nx + i as usize;
+                    if (self.data[idx >> 6] >> (idx & 63)) & 1 != 0 {
+                        hit += 1;
+                    }
                 }
             }
         }
@@ -227,7 +254,44 @@ impl Occupancy {
     }
 }
 
+// Include the real ground revision, water, playing fields, all masks
+// and the merged mesh. A new building can shade a previously open cell.
+fn cover_key(lay: &Layout, over: &[f32], mesh_key: u64) -> u64 {
+    use crate::cave::file::hash;
+    let key = hash(mesh_key, include_bytes!("grassfield.rs"));
+    let key = hash(key, include_bytes!("grounds.rs"));
+    let key = hash(key, include_bytes!("layout.rs"));
+    let inputs = (
+        lay.height.nx, lay.height.nz, lay.height.geometry(), lay.town.plaza, lay.town.radius,
+        lay.lake_center, lay.pool_center, lay.pool_radius, lay.pitch, lay.rink, lay.court,
+    );
+    let key = hash(key, format!("{inputs:?}").as_bytes());
+    let key = hash(key, bytemuck::cast_slice(&lay.height.data));
+    let key = hash(key, bytemuck::cast_slice(&lay.masks.data));
+    let key = hash(key, bytemuck::cast_slice(&lay.clear.data));
+    hash(key, bytemuck::cast_slice(over))
+}
+
 impl GrassField {
+    pub(crate) fn cached(lay: &Layout, opaque: &Mesh, over: &[f32], mesh_key: Option<u64>) -> Self {
+        let (Some(dir), Some(key)) = (crate::cave::file::folder(), mesh_key) else {
+            return Self::build(lay, opaque, over);
+        };
+        let key = cover_key(lay, over, key);
+        let (nx, nz) = (lay.height.nx, lay.height.nz);
+        let name = "island-grass-cover-";
+        if let Some(cover) = crate::cooked::load_pod(&dir, name, key, nx * nz * size_of::<u32>())
+            && cover.len() == nx * nz
+        {
+            return Self { nx, nz, cover, height: lay.height.data.clone(), own_ferns: true };
+        }
+        let field = Self::build(lay, opaque, over);
+        if let Err(e) = crate::cooked::store(&dir, name, key, bytemuck::cast_slice(&field.cover)) {
+            crate::load_log::note(&format!("[grass] cover cache unavailable: {e}"));
+        }
+        field
+    }
+
     /// Bake the cover field. `opaque` is the scene's merged static mesh
     /// (buildings, walls, decks); everything built at ground level is kept clear.
     /// `over` is [`Layout::over_water`].
@@ -879,6 +943,28 @@ pub fn trample_spheres(hero_feet: Option<Vec3>, wheels: impl IntoIterator<Item =
 mod tests {
     use super::*;
     use std::sync::OnceLock;
+
+    #[test]
+    fn parallel_occupancy_matches_serial_and_tracks_water() {
+        let (lay, _) = field();
+        let mut m = Mesh::new();
+        for (x, z) in [(0., 0.), (0.1, 0.2), (20., 15.), (-11., 7.)] {
+            let first = m.vertices.len() as u32;
+            for (dx, dz) in [(0., 0.), (6., 2.), (3., 4.)] {
+                let pos = [x + dx, lay.h(x + dx, z + dz), z + dz];
+                m.vertices.push(crate::mesh::Vertex { pos, ..Default::default() });
+            }
+            m.indices.extend([first, first + 1, first + 2]);
+        }
+        let serial = Occupancy::raster(lay, &m, &m.indices);
+        assert!(serial.data.iter().any(|&w| w != 0));
+        assert!(serial.data == Occupancy::parallel(lay, &m, 1).data);
+        let mut over = lay.over_water();
+        let key = cover_key(lay, &over, 1);
+        assert_ne!(key, cover_key(lay, &over, 2));
+        over[0] = 2.0;
+        assert_ne!(key, cover_key(lay, &over, 1));
+    }
 
     fn field() -> &'static (Layout, GrassField) {
         static F: OnceLock<(Layout, GrassField)> = OnceLock::new();

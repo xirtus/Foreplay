@@ -94,7 +94,9 @@ impl PersonaRigOutput {
 
 /// Cache-friendly CSR RigLogic solver for 263 raw expressions -> 808 PSD channels
 /// -> sparse 9-DOF joint deltas and blendshape weights.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Serialize, Deserialize, bevy_ecs::prelude::Resource,
+)]
 pub struct PersonaRigSolver {
     /// Sparse multiplicative PSD entries (`psd_row < TOTAL_PSD_CHANNELS`, `raw_col < RAW_EXPRESSION_COUNT`).
     pub psd_entries: Vec<PersonaPsdEntry>,

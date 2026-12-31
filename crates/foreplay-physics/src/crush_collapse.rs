@@ -20,7 +20,6 @@
 
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 // ============================================================================
 // Canonical FNV-1a 64-bit State Digest Helper
@@ -362,6 +361,172 @@ impl Default for BuildingCollapseSim {
     }
 }
 
+// ============================================================================
+// Internal Dense Indexing & CSR Scratch for BuildingCollapseSim
+// ============================================================================
+
+const EMPTY_NODE_IDX: u32 = u32::MAX;
+
+#[inline]
+fn hash_node_id(id: u32) -> usize {
+    let mixed = (id ^ (id >> 16)).wrapping_mul(0x7feb_352d);
+    (mixed ^ (mixed >> 15)) as usize
+}
+
+enum DenseNodeIndex {
+    OneBased(usize),
+    Table {
+        mask: usize,
+        entries: Vec<(u32, u32)>,
+    },
+}
+
+impl DenseNodeIndex {
+    fn from_nodes(nodes: &[StructuralNode]) -> Self {
+        let len = nodes.len();
+        if len < u32::MAX as usize
+            && nodes
+                .iter()
+                .enumerate()
+                .all(|(i, n)| n.id as usize == i + 1)
+        {
+            return Self::OneBased(len);
+        }
+
+        let cap = len.saturating_mul(2).max(8).next_power_of_two();
+        let mask = cap - 1;
+        let mut entries = vec![(0_u32, EMPTY_NODE_IDX); cap];
+        for (idx, node) in nodes.iter().enumerate() {
+            let mut slot = hash_node_id(node.id) & mask;
+            loop {
+                let entry = &mut entries[slot];
+                if entry.1 == EMPTY_NODE_IDX || entry.0 == node.id {
+                    // Last-writer-wins matches BTreeMap::from_iter on duplicate IDs.
+                    *entry = (node.id, idx as u32);
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        Self::Table { mask, entries }
+    }
+
+    #[inline]
+    fn canonical(&self, idx: usize, id: u32) -> usize {
+        match self {
+            Self::OneBased(_) => idx,
+            Self::Table { .. } => self.get(id).unwrap_or(idx),
+        }
+    }
+
+    #[inline]
+    fn get(&self, id: u32) -> Option<usize> {
+        match self {
+            Self::OneBased(len) => {
+                let idx = id.checked_sub(1)? as usize;
+                (idx < *len).then_some(idx)
+            }
+            Self::Table { mask, entries } => {
+                let mut slot = hash_node_id(id) & *mask;
+                loop {
+                    let (key, val) = entries[slot];
+                    if val == EMPTY_NODE_IDX {
+                        return None;
+                    }
+                    if key == id {
+                        return Some(val as usize);
+                    }
+                    slot = (slot + 1) & *mask;
+                }
+            }
+        }
+    }
+}
+
+/// CSR adjacency over intact beams in strictly ascending `beam_idx` order per node.
+struct CollapseAdj {
+    offsets: Vec<usize>,
+    edges: Vec<(usize, usize)>,
+}
+
+impl CollapseAdj {
+    fn from_graph(
+        nodes: &[StructuralNode],
+        beams: &[StructuralBeam],
+        node_index: &DenseNodeIndex,
+    ) -> Self {
+        let n = nodes.len();
+        let mut offsets = vec![0_usize; n + 1];
+        for beam in beams {
+            if !beam.intact {
+                continue;
+            }
+            let (Some(ia), Some(ib)) = (node_index.get(beam.node_a), node_index.get(beam.node_b))
+            else {
+                continue;
+            };
+            if !nodes[ia].intact || !nodes[ib].intact {
+                continue;
+            }
+            offsets[ia + 1] += 1;
+            if ib != ia {
+                offsets[ib + 1] += 1;
+            }
+        }
+        for i in 0..n {
+            offsets[i + 1] += offsets[i];
+        }
+        let mut edges = vec![(0_usize, 0_usize); offsets[n]];
+        let mut cursor = offsets[..n].to_vec();
+        for (b_idx, beam) in beams.iter().enumerate() {
+            if !beam.intact {
+                continue;
+            }
+            let (Some(ia), Some(ib)) = (node_index.get(beam.node_a), node_index.get(beam.node_b))
+            else {
+                continue;
+            };
+            if !nodes[ia].intact || !nodes[ib].intact {
+                continue;
+            }
+            edges[cursor[ia]] = (b_idx, ib);
+            cursor[ia] += 1;
+            if ib != ia {
+                edges[cursor[ib]] = (b_idx, ia);
+                cursor[ib] += 1;
+            }
+        }
+        Self { offsets, edges }
+    }
+
+    #[inline]
+    fn slice(&self, node_idx: usize) -> &[(usize, usize)] {
+        &self.edges[self.offsets[node_idx]..self.offsets[node_idx + 1]]
+    }
+}
+
+struct CollapseStepScratch {
+    dist: Vec<u32>,
+    queue: Vec<usize>,
+    order: Vec<usize>,
+    downward: Vec<(usize, usize, f32)>,
+    lateral: Vec<(usize, usize, f32)>,
+    collapsed_mask: Vec<bool>,
+}
+
+impl CollapseStepScratch {
+    fn new(node_count: usize) -> Self {
+        Self {
+            dist: vec![u32::MAX; node_count],
+            queue: Vec::with_capacity(node_count),
+            order: Vec::with_capacity(node_count),
+            downward: Vec::with_capacity(8),
+            lateral: Vec::with_capacity(8),
+            collapsed_mask: vec![false; node_count],
+        }
+    }
+}
+
 impl BuildingCollapseSim {
     /// Construct an empty building collapse simulation with Earth gravity (`9.81 m/s^2`).
     #[must_use]
@@ -404,7 +569,14 @@ impl BuildingCollapseSim {
         let cols_z = cols_z.max(1);
         let stories = stories.max(1);
 
-        let mut grid_ids: BTreeMap<(u32, u32, u32), u32> = BTreeMap::new();
+        let node_count = ((stories + 1) * cols_x * cols_z) as usize;
+        let pillar_count = (stories * cols_x * cols_z) as usize;
+        let girder_count = (stories * ((cols_x - 1) * cols_z + cols_x * (cols_z - 1))) as usize;
+        sim.nodes.reserve(node_count);
+        sim.beams.reserve(pillar_count + girder_count);
+        let grid_id = |ix: u32, iz: u32, floor: u32| -> u32 {
+            (floor * cols_x + ix) * cols_z + iz + 1
+        };
         let mut next_node_id = 1_u32;
 
         for floor in 0..=stories {
@@ -432,7 +604,6 @@ impl BuildingCollapseSim {
                         node_mass_kg,
                         kind,
                     ));
-                    grid_ids.insert((ix, iz, floor), next_node_id);
                     next_node_id += 1;
                 }
             }
@@ -444,8 +615,8 @@ impl BuildingCollapseSim {
         for floor in 0..stories {
             for ix in 0..cols_x {
                 for iz in 0..cols_z {
-                    let a = grid_ids[&(ix, iz, floor)];
-                    let b = grid_ids[&(ix, iz, floor + 1)];
+                    let a = grid_id(ix, iz, floor);
+                    let b = grid_id(ix, iz, floor + 1);
                     sim.add_beam(StructuralBeam::new(
                         next_beam_id,
                         a,
@@ -463,9 +634,9 @@ impl BuildingCollapseSim {
         for floor in 1..=stories {
             for ix in 0..cols_x {
                 for iz in 0..cols_z {
-                    let a = grid_ids[&(ix, iz, floor)];
+                    let a = grid_id(ix, iz, floor);
                     if ix + 1 < cols_x {
-                        let b = grid_ids[&(ix + 1, iz, floor)];
+                        let b = grid_id(ix + 1, iz, floor);
                         sim.add_beam(StructuralBeam::new(
                             next_beam_id,
                             a,
@@ -477,7 +648,7 @@ impl BuildingCollapseSim {
                         next_beam_id += 1;
                     }
                     if iz + 1 < cols_z {
-                        let b = grid_ids[&(ix, iz + 1, floor)];
+                        let b = grid_id(ix, iz + 1, floor);
                         sim.add_beam(StructuralBeam::new(
                             next_beam_id,
                             a,
@@ -552,15 +723,22 @@ impl BuildingCollapseSim {
     /// Return all ground-floor pillar beam IDs (beams connecting floor `0` to floor `1`).
     #[must_use]
     pub fn ground_pillar_ids(&self) -> Vec<u32> {
-        let floor_by_id: BTreeMap<u32, u32> = self.nodes.iter().map(|n| (n.id, n.floor)).collect();
+        let node_index = DenseNodeIndex::from_nodes(&self.nodes);
         self.beams
             .iter()
             .filter(|b| {
-                b.kind == StructuralBeamKind::Pillar
-                    && matches!(
-                        (floor_by_id.get(&b.node_a), floor_by_id.get(&b.node_b)),
-                        (Some(&0), Some(&1)) | (Some(&1), Some(&0))
-                    )
+                if b.kind != StructuralBeamKind::Pillar {
+                    return false;
+                }
+                let (Some(ia), Some(ib)) =
+                    (node_index.get(b.node_a), node_index.get(b.node_b))
+                else {
+                    return false;
+                };
+                matches!(
+                    (self.nodes[ia].floor, self.nodes[ib].floor),
+                    (0, 1) | (1, 0)
+                )
             })
             .map(|b| b.id)
             .collect()
@@ -594,19 +772,20 @@ impl BuildingCollapseSim {
         if radius <= 1e-6 || impulse_ns <= 0.0 {
             return;
         }
-        let pos_by_id: BTreeMap<u32, Vec3> =
-            self.nodes.iter().map(|n| (n.id, n.position)).collect();
+        let node_index = DenseNodeIndex::from_nodes(&self.nodes);
 
         for beam in &mut self.beams {
             if !beam.intact {
                 continue;
             }
-            let Some(&pa) = pos_by_id.get(&beam.node_a) else {
+            let Some(ia) = node_index.get(beam.node_a) else {
                 continue;
             };
-            let Some(&pb) = pos_by_id.get(&beam.node_b) else {
+            let Some(ib) = node_index.get(beam.node_b) else {
                 continue;
             };
+            let pa = self.nodes[ia].position;
+            let pb = self.nodes[ib].position;
             let midpoint = (pa + pb) * 0.5;
             let dist = (midpoint - center).length();
             if dist <= radius {
@@ -637,11 +816,26 @@ impl BuildingCollapseSim {
         let dt = dt.max(0.0);
         self.tick += 1;
 
-        // 1. Cascading static load propagation & yield solver.
+        // 1. Cascading static load propagation & yield solver over flat dense CSR buffers.
+        let node_index = DenseNodeIndex::from_nodes(&self.nodes);
+        let adj = CollapseAdj::from_graph(&self.nodes, &self.beams, &node_index);
+        let mut scratch = CollapseStepScratch::new(self.nodes.len());
+        let mut dist_valid = false;
         let max_cascade_passes = self.nodes.len().clamp(4, 32);
         for _ in 0..max_cascade_passes {
-            let yielded_any = self.propagate_loads_and_check_yield(dt);
-            let collapsed_any = self.collapse_unsupported_nodes();
+            if !dist_valid {
+                self.compute_foundation_distances_into(&node_index, &adj, &mut scratch);
+                dist_valid = true;
+            }
+            let yielded_any =
+                self.propagate_loads_and_check_yield(&node_index, &adj, &mut scratch, dt);
+            if yielded_any {
+                self.compute_foundation_distances_into(&node_index, &adj, &mut scratch);
+            }
+            let collapsed_any = self.collapse_unsupported_nodes(&node_index, &mut scratch);
+            if collapsed_any {
+                dist_valid = false;
+            }
             if !yielded_any && !collapsed_any {
                 break;
             }
@@ -653,7 +847,13 @@ impl BuildingCollapseSim {
 
     /// Top-down axial & lateral-shear load propagation from roof to foundation.
     /// Returns `true` if one or more beams exceeded yield and fractured.
-    fn propagate_loads_and_check_yield(&mut self, dt: f32) -> bool {
+    fn propagate_loads_and_check_yield(
+        &mut self,
+        node_index: &DenseNodeIndex,
+        adj: &CollapseAdj,
+        scratch: &mut CollapseStepScratch,
+        dt: f32,
+    ) -> bool {
         // Reset per-pass loads.
         for node in &mut self.nodes {
             if node.intact {
@@ -669,42 +869,30 @@ impl BuildingCollapseSim {
             beam.current_shear_n = 0.0;
         }
 
-        // Index nodes by ID for fast lookup.
-        let node_index: BTreeMap<u32, usize> = self
-            .nodes
-            .iter()
-            .enumerate()
-            .map(|(idx, n)| (n.id, idx))
-            .collect();
-
-        // Compute shortest hop distance to any intact Foundation node over intact beams.
-        let dist_to_foundation = self.compute_foundation_distances();
-
         // Collect intact non-foundation node indices sorted by descending floor (top-down),
         // breaking ties by descending distance-to-foundation (so cantilevered nodes transfer
         // load laterally before supported neighbors propagate downward), then by node ID.
-        let mut order: Vec<usize> = self
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.intact && !n.is_foundation())
-            .map(|(idx, _)| idx)
-            .collect();
+        scratch.order.clear();
+        for (idx, n) in self.nodes.iter().enumerate() {
+            if n.intact && !n.is_foundation() {
+                scratch.order.push(idx);
+            }
+        }
 
-        order.sort_by(|&a, &b| {
-            let na = &self.nodes[a];
-            let nb = &self.nodes[b];
+        let nodes_ref = &self.nodes;
+        let dist_ref = &scratch.dist;
+        scratch.order.sort_by(|&a, &b| {
+            let na = &nodes_ref[a];
+            let nb = &nodes_ref[b];
+            let da = dist_ref[node_index.canonical(a, na.id)];
+            let db = dist_ref[node_index.canonical(b, nb.id)];
             nb.floor
                 .cmp(&na.floor)
-                .then_with(|| {
-                    let da = dist_to_foundation.get(&na.id).copied().unwrap_or(u32::MAX);
-                    let db = dist_to_foundation.get(&nb.id).copied().unwrap_or(u32::MAX);
-                    db.cmp(&da)
-                })
+                .then_with(|| db.cmp(&da))
                 .then_with(|| na.id.cmp(&nb.id))
         });
 
-        for idx in order {
+        for &idx in &scratch.order {
             let node_id = self.nodes[idx].id;
             let node_floor = self.nodes[idx].floor;
             let node_pos = self.nodes[idx].position;
@@ -713,24 +901,18 @@ impl BuildingCollapseSim {
                 continue;
             }
 
-            // Collect intact downward beams (connecting to a strictly lower intact node).
-            let mut downward_supports: Vec<(usize, usize, f32)> = Vec::new();
-            let mut lateral_supports: Vec<(usize, usize, f32)> = Vec::new();
-            let my_dist = dist_to_foundation
-                .get(&node_id)
-                .copied()
-                .unwrap_or(u32::MAX);
+            // Collect intact downward beams (strictly lower intact node) and lateral beams
+            // closer to foundation in ascending `beam_idx` order from CSR adjacency.
+            scratch.downward.clear();
+            scratch.lateral.clear();
+            let canon_idx = node_index.canonical(idx, node_id);
+            let my_dist = scratch.dist[canon_idx];
 
-            for (b_idx, beam) in self.beams.iter().enumerate() {
+            for &(b_idx, other_idx) in adj.slice(canon_idx) {
+                let beam = &self.beams[b_idx];
                 if !beam.intact {
                     continue;
                 }
-                let Some(other_id) = beam.other_node(node_id) else {
-                    continue;
-                };
-                let Some(&other_idx) = node_index.get(&other_id) else {
-                    continue;
-                };
                 let other = &self.nodes[other_idx];
                 if !other.intact {
                     continue;
@@ -738,22 +920,16 @@ impl BuildingCollapseSim {
 
                 if other.floor < node_floor {
                     let cap = beam.effective_axial_yield_n().max(1.0);
-                    downward_supports.push((b_idx, other_idx, cap));
-                } else if other.floor == node_floor {
-                    let other_dist = dist_to_foundation
-                        .get(&other_id)
-                        .copied()
-                        .unwrap_or(u32::MAX);
-                    if other_dist < my_dist {
-                        let cap = beam.effective_shear_yield_n().max(1.0);
-                        lateral_supports.push((b_idx, other_idx, cap));
-                    }
+                    scratch.downward.push((b_idx, other_idx, cap));
+                } else if other.floor == node_floor && scratch.dist[other_idx] < my_dist {
+                    let cap = beam.effective_shear_yield_n().max(1.0);
+                    scratch.lateral.push((b_idx, other_idx, cap));
                 }
             }
 
-            if !downward_supports.is_empty() {
-                let total_cap: f32 = downward_supports.iter().map(|(_, _, c)| *c).sum();
-                for (b_idx, other_idx, cap) in downward_supports {
+            if !scratch.downward.is_empty() {
+                let total_cap: f32 = scratch.downward.iter().map(|(_, _, c)| *c).sum();
+                for &(b_idx, other_idx, cap) in &scratch.downward {
                     let share = load_n * (cap / total_cap);
                     let delta = node_pos - self.nodes[other_idx].position;
                     let horiz = (delta.x * delta.x + delta.z * delta.z).sqrt();
@@ -766,11 +942,11 @@ impl BuildingCollapseSim {
                     self.nodes[other_idx].vertical_load_n += share;
                     self.nodes[other_idx].shear_load_n += shear_share;
                 }
-            } else if !lateral_supports.is_empty() {
+            } else if !scratch.lateral.is_empty() {
                 // No vertical pillar directly beneath this node: redistribute load laterally
                 // across girders toward nodes closer to the foundation!
-                let total_cap: f32 = lateral_supports.iter().map(|(_, _, c)| *c).sum();
-                for (b_idx, other_idx, cap) in lateral_supports {
+                let total_cap: f32 = scratch.lateral.iter().map(|(_, _, c)| *c).sum();
+                for &(b_idx, other_idx, cap) in &scratch.lateral {
                     let share = load_n * (cap / total_cap);
                     self.beams[b_idx].current_shear_n += share;
                     self.beams[b_idx].current_axial_n += share * 0.35;
@@ -798,11 +974,11 @@ impl BuildingCollapseSim {
                 yielded_any = true;
 
                 let pos_a = node_index
-                    .get(&beam.node_a)
-                    .map_or(Vec3::ZERO, |&i| self.nodes[i].position);
+                    .get(beam.node_a)
+                    .map_or(Vec3::ZERO, |i| self.nodes[i].position);
                 let pos_b = node_index
-                    .get(&beam.node_b)
-                    .map_or(Vec3::ZERO, |&i| self.nodes[i].position);
+                    .get(beam.node_b)
+                    .map_or(Vec3::ZERO, |i| self.nodes[i].position);
                 let peak_load = beam.current_axial_n.max(beam.current_shear_n);
 
                 self.events.push(CollapseImpulseEvent {
@@ -819,63 +995,60 @@ impl BuildingCollapseSim {
     }
 
     /// BFS shortest hop distance from any intact `Foundation` node over intact beams.
-    fn compute_foundation_distances(&self) -> BTreeMap<u32, u32> {
-        let mut adj: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        let intact_nodes: BTreeSet<u32> = self
-            .nodes
-            .iter()
-            .filter(|n| n.intact)
-            .map(|n| n.id)
-            .collect();
+    fn compute_foundation_distances_into(
+        &self,
+        node_index: &DenseNodeIndex,
+        adj: &CollapseAdj,
+        scratch: &mut CollapseStepScratch,
+    ) {
+        scratch.dist.fill(u32::MAX);
+        scratch.queue.clear();
 
-        for beam in &self.beams {
-            if beam.intact
-                && intact_nodes.contains(&beam.node_a)
-                && intact_nodes.contains(&beam.node_b)
-            {
-                adj.entry(beam.node_a).or_default().push(beam.node_b);
-                adj.entry(beam.node_b).or_default().push(beam.node_a);
-            }
-        }
-
-        let mut dist: BTreeMap<u32, u32> = BTreeMap::new();
-        let mut queue: VecDeque<u32> = VecDeque::new();
-
-        for node in &self.nodes {
+        for (idx, node) in self.nodes.iter().enumerate() {
             if node.intact && node.is_foundation() {
-                dist.insert(node.id, 0);
-                queue.push_back(node.id);
-            }
-        }
-
-        while let Some(curr) = queue.pop_front() {
-            let next_d = dist[&curr] + 1;
-            if let Some(neighbors) = adj.get(&curr) {
-                for &nbr in neighbors {
-                    if let std::collections::btree_map::Entry::Vacant(entry) = dist.entry(nbr) {
-                        entry.insert(next_d);
-                        queue.push_back(nbr);
-                    }
+                let canon = node_index.canonical(idx, node.id);
+                if scratch.dist[canon] == u32::MAX {
+                    scratch.dist[canon] = 0;
+                    scratch.queue.push(canon);
                 }
             }
         }
 
-        dist
+        let mut head = 0_usize;
+        while head < scratch.queue.len() {
+            let curr = scratch.queue[head];
+            head += 1;
+            let next_d = scratch.dist[curr] + 1;
+            for &(b_idx, nbr) in adj.slice(curr) {
+                if self.beams[b_idx].intact
+                    && self.nodes[nbr].intact
+                    && scratch.dist[nbr] == u32::MAX
+                {
+                    scratch.dist[nbr] = next_d;
+                    scratch.queue.push(nbr);
+                }
+            }
+        }
     }
 
     /// Collapse any intact non-foundation node that no longer has an intact path to foundation,
     /// transferring its exact mass into a dynamic [`CollapseDebrisChunk`].
-    fn collapse_unsupported_nodes(&mut self) -> bool {
-        let supported = self.compute_foundation_distances();
-        let mut collapsed_ids: Vec<u32> = Vec::new();
+    fn collapse_unsupported_nodes(
+        &mut self,
+        node_index: &DenseNodeIndex,
+        scratch: &mut CollapseStepScratch,
+    ) -> bool {
+        let mut any_collapsed = false;
+        scratch.collapsed_mask.fill(false);
 
-        for node in &mut self.nodes {
+        for (idx, node) in self.nodes.iter_mut().enumerate() {
             if !node.intact || node.is_foundation() {
                 continue;
             }
-            if !supported.contains_key(&node.id) {
+            if scratch.dist[node_index.canonical(idx, node.id)] == u32::MAX {
                 node.intact = false;
-                collapsed_ids.push(node.id);
+                scratch.collapsed_mask[node_index.canonical(idx, node.id)] = true;
+                any_collapsed = true;
 
                 let debris_id = self.next_debris_id;
                 self.next_debris_id += 1;
@@ -907,16 +1080,22 @@ impl BuildingCollapseSim {
             }
         }
 
-        if collapsed_ids.is_empty() {
+        if !any_collapsed {
             return false;
         }
 
         // Sever any remaining beams attached to newly collapsed nodes.
-        let collapsed_set: BTreeSet<u32> = collapsed_ids.into_iter().collect();
         for beam in &mut self.beams {
-            if beam.intact
-                && (collapsed_set.contains(&beam.node_a) || collapsed_set.contains(&beam.node_b))
-            {
+            if !beam.intact {
+                continue;
+            }
+            let a_dead = node_index
+                .get(beam.node_a)
+                .is_some_and(|i| scratch.collapsed_mask[i]);
+            let b_dead = node_index
+                .get(beam.node_b)
+                .is_some_and(|i| scratch.collapsed_mask[i]);
+            if a_dead || b_dead {
                 beam.intact = false;
                 beam.health = 0.0;
             }
@@ -2709,5 +2888,135 @@ mod tests {
             rig.panel(CoachworkPanel::Trunk).latch_state,
             PanelLatchState::Detached { .. }
         ));
+    }
+
+    #[test]
+    fn non_contiguous_ids_dangling_beams_and_duplicate_id_last_writer_wins() {
+        let mut sim = BuildingCollapseSim::new();
+        let make_node = |id, floor, y, kind| {
+            StructuralNode::new(id, floor, Vec3::new(0.0, y, 0.0), Vec3::splat(0.5), 1_000.0, kind)
+        };
+        sim.add_node(make_node(100, 0, 0.0, StructuralNodeKind::Foundation));
+        sim.add_node(make_node(500, 1, 3.0, StructuralNodeKind::Slab));
+        // Duplicate ID 900: second entry (floor 2, y=6) wins as in BTreeMap::from_iter.
+        sim.add_node(make_node(900, 1, 3.5, StructuralNodeKind::Slab));
+        sim.add_node(make_node(900, 2, 6.0, StructuralNodeKind::Roof));
+        sim.add_node(make_node(777, 1, 3.0, StructuralNodeKind::Slab)); // unsupported island
+
+        // Pillar connecting 100 -> 500, girder 500 -> 900 (higher floor), plus dangling + self-loop.
+        sim.add_beam(StructuralBeam::new(
+            1,
+            100,
+            500,
+            StructuralBeamKind::Pillar,
+            50_000.0,
+            25_000.0,
+        ));
+        sim.add_beam(StructuralBeam::new(
+            2,
+            500,
+            900,
+            StructuralBeamKind::Pillar,
+            50_000.0,
+            25_000.0,
+        ));
+        sim.add_beam(StructuralBeam::new(
+            3,
+            500,
+            999_999,
+            StructuralBeamKind::Girder,
+            50_000.0,
+            25_000.0,
+        ));
+        sim.add_beam(StructuralBeam::new(
+            4,
+            500,
+            500,
+            StructuralBeamKind::Girder,
+            50_000.0,
+            25_000.0,
+        ));
+
+        assert_eq!(sim.ground_pillar_ids(), vec![1]);
+        sim.step(DT_120HZ);
+        // Node 777 is disconnected from foundation and collapses immediately.
+        assert_eq!(sim.debris.len(), 1);
+        assert_eq!(sim.debris[0].source_node_id, 777);
+        assert!((sim.total_mass_kg() - sim.initial_mass_kg()).abs() <= 1e-9);
+    }
+
+    #[test]
+    fn duplicate_id_nodes_propagate_full_combined_load() {
+        let make_sim = |pillar_yield_n: f32| {
+            let mut sim = BuildingCollapseSim::new();
+            let make_node = |id, floor, y, kind| {
+                StructuralNode::new(
+                    id,
+                    floor,
+                    Vec3::new(0.0, y, 0.0),
+                    Vec3::splat(0.5),
+                    1_000.0,
+                    kind,
+                )
+            };
+            sim.add_node(make_node(1, 0, 0.0, StructuralNodeKind::Foundation));
+            sim.add_node(make_node(2, 1, 3.0, StructuralNodeKind::Slab));
+            sim.add_node(make_node(2, 1, 3.0, StructuralNodeKind::Slab));
+            sim.add_beam(StructuralBeam::new(
+                1,
+                1,
+                2,
+                StructuralBeamKind::Pillar,
+                pillar_yield_n,
+                pillar_yield_n * 0.5,
+            ));
+            sim
+        };
+
+        // 1. Sub-yield check: exact combined load from both duplicate-ID slabs (2 * 1000 * 9.81 = 19,620 N).
+        let mut strong = make_sim(25_000.0);
+        strong.step(DT_120HZ);
+        assert!(strong.beams[0].intact);
+        assert!(
+            (strong.beams[0].current_axial_n - 19_620.0).abs() < 1e-1,
+            "expected 19,620 N combined axial load from duplicate-ID slabs, got {}",
+            strong.beams[0].current_axial_n
+        );
+        assert!(strong.debris.is_empty());
+
+        // 2. Yield check: 15 kN pillar yields under 19.62 kN and both duplicate-ID slabs collapse.
+        let mut weak = make_sim(15_000.0);
+        let initial_mass = weak.initial_mass_kg();
+        weak.step(DT_120HZ);
+        assert!(!weak.beams[0].intact);
+        assert_eq!(weak.debris.len(), 2);
+        assert!((weak.total_mass_kg() - initial_mass).abs() <= 1e-9);
+    }
+
+    #[test]
+    fn large_multi_story_blast_cascade_conserves_mass() {
+        let mut sim =
+            BuildingCollapseSim::new_multi_story_grid(4, 4, 6, 4.0, 3.5, 1_000.0, 70_000.0, 45_000.0);
+        let initial_mass = sim.initial_mass_kg();
+        let pillars = sim.ground_pillar_ids();
+        assert_eq!(pillars.len(), 16);
+        for &id in &pillars[..8] {
+            assert!(sim.sever_beam(id));
+        }
+        for _ in 0..180 {
+            sim.step(DT_120HZ);
+            assert!((sim.total_mass_kg() - initial_mass).abs() <= 1e-9);
+        }
+        assert!(sim.debris.len() >= 8);
+        assert!(
+            sim.events
+                .iter()
+                .any(|e| e.kind == CollapseEventKind::BeamYielded)
+        );
+        assert!(
+            sim.events
+                .iter()
+                .any(|e| e.kind == CollapseEventKind::NodeCollapsed)
+        );
     }
 }

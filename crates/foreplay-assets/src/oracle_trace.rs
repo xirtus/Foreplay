@@ -7,7 +7,7 @@
 
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use thiserror::Error;
 
 const fn default_identity_quat() -> [f32; 4] {
@@ -112,17 +112,19 @@ impl OracleTraceSample {
 
 /// Encodes a slice of [`OracleTraceSample`] into newline-delimited JSONL.
 pub fn encode_trace_jsonl(samples: &[OracleTraceSample]) -> Result<String, OracleTraceError> {
-    let mut out = String::new();
+    let mut buf = Vec::with_capacity(samples.len().saturating_mul(256));
     for sample in samples {
         sample.validate_finite()?;
-        let line = serde_json::to_string(sample).map_err(|e| OracleTraceError::Serialization {
+        serde_json::to_writer(&mut buf, sample).map_err(|e| OracleTraceError::Serialization {
             frame_idx: sample.frame_idx,
             reason: e.to_string(),
         })?;
-        out.push_str(&line);
-        out.push('\n');
+        buf.push(b'\n');
     }
-    Ok(out)
+    String::from_utf8(buf).map_err(|e| OracleTraceError::Serialization {
+        frame_idx: 0,
+        reason: e.to_string(),
+    })
 }
 
 /// Decodes a JSONL string into [`OracleTraceSample`] rows, skipping blank lines.
@@ -313,49 +315,68 @@ pub fn verify_trace_within_tolerance(
 
         let mut frame_scalar_max = 0.0f32;
         let mut scalar_mismatch: Option<(String, String)> = None;
-        let all_keys: BTreeSet<&str> = g
-            .custom_scalars
-            .keys()
-            .chain(c.custom_scalars.keys())
-            .map(String::as_str)
-            .collect();
-
-        for key in all_keys {
-            match (g.custom_scalars.get(key), c.custom_scalars.get(key)) {
-                (Some(&gv), Some(&cv)) => {
-                    let err = (gv - cv).abs();
-                    if err.is_finite() && err > frame_scalar_max {
-                        frame_scalar_max = err;
+        let mut gi = g.custom_scalars.iter().peekable();
+        let mut ci = c.custom_scalars.iter().peekable();
+        loop {
+            match (gi.peek(), ci.peek()) {
+                (Some(&(gk, &gv)), Some(&(ck, &cv))) => match gk.cmp(ck) {
+                    std::cmp::Ordering::Equal => {
+                        let err = (gv - cv).abs();
+                        if err.is_finite() && err > frame_scalar_max {
+                            frame_scalar_max = err;
+                        }
+                        if (!err.is_finite() || err > tolerance.max_scalar_error)
+                            && scalar_mismatch.is_none()
+                        {
+                            scalar_mismatch = Some((
+                                gk.clone(),
+                                format!(
+                                    "custom scalar `{gk}` diverged (golden={gv}, candidate={cv}, err={err:.6} > {})",
+                                    tolerance.max_scalar_error
+                                ),
+                            ));
+                        }
+                        gi.next();
+                        ci.next();
                     }
-                    if (!err.is_finite() || err > tolerance.max_scalar_error)
-                        && scalar_mismatch.is_none()
-                    {
-                        scalar_mismatch = Some((
-                            key.to_owned(),
-                            format!(
-                                "custom scalar `{key}` diverged (golden={gv}, candidate={cv}, err={err:.6} > {})",
-                                tolerance.max_scalar_error
-                            ),
-                        ));
+                    std::cmp::Ordering::Less => {
+                        if scalar_mismatch.is_none() {
+                            scalar_mismatch = Some((
+                                gk.clone(),
+                                format!("custom scalar `{gk}` (golden={gv}) missing from candidate"),
+                            ));
+                        }
+                        gi.next();
                     }
-                }
-                (Some(gv), None) => {
+                    std::cmp::Ordering::Greater => {
+                        if scalar_mismatch.is_none() {
+                            scalar_mismatch = Some((
+                                ck.clone(),
+                                format!("unexpected custom scalar `{ck}` (candidate={cv})"),
+                            ));
+                        }
+                        ci.next();
+                    }
+                },
+                (Some(&(gk, &gv)), None) => {
                     if scalar_mismatch.is_none() {
                         scalar_mismatch = Some((
-                            key.to_owned(),
-                            format!("custom scalar `{key}` (golden={gv}) missing from candidate"),
+                            gk.clone(),
+                            format!("custom scalar `{gk}` (golden={gv}) missing from candidate"),
                         ));
                     }
+                    gi.next();
                 }
-                (None, Some(cv)) => {
+                (None, Some(&(ck, &cv))) => {
                     if scalar_mismatch.is_none() {
                         scalar_mismatch = Some((
-                            key.to_owned(),
-                            format!("unexpected custom scalar `{key}` (candidate={cv})"),
+                            ck.clone(),
+                            format!("unexpected custom scalar `{ck}` (candidate={cv})"),
                         ));
                     }
+                    ci.next();
                 }
-                (None, None) => {}
+                (None, None) => break,
             }
         }
         if frame_scalar_max > max_scalar_error {
@@ -654,5 +675,53 @@ mod tests {
             OracleTraceError::InvalidJsonLine { line: 1, .. }
                 | OracleTraceError::InvalidJsonLine { line: 2, .. }
         ));
+    }
+
+    #[test]
+    fn sorted_merge_detects_missing_extra_and_diverged_scalar_keys() {
+        let g = OracleTraceSample::new(0, [0.0; 3], [0.0, 0.0, 0.0, 1.0], [0.0; 3])
+            .with_state_tag("idle")
+            .with_scalar("a", 1.0)
+            .with_scalar("b", 2.0)
+            .with_scalar("d", 4.0);
+        let c_missing = OracleTraceSample::new(0, [0.0; 3], [0.0, 0.0, 0.0, 1.0], [0.0; 3])
+            .with_state_tag("idle")
+            .with_scalar("a", 1.0)
+            .with_scalar("d", 4.0);
+        let r1 = verify_trace_within_tolerance(&[g.clone()], &[c_missing], &OracleTolerance::default());
+        assert!(!r1.passed);
+        assert_eq!(
+            r1.first_divergence.as_ref().unwrap().divergent_scalar_key.as_deref(),
+            Some("b")
+        );
+
+        let c_extra = OracleTraceSample::new(0, [0.0; 3], [0.0, 0.0, 0.0, 1.0], [0.0; 3])
+            .with_state_tag("idle")
+            .with_scalar("a", 1.0)
+            .with_scalar("b", 2.0)
+            .with_scalar("c", 3.0)
+            .with_scalar("d", 4.0);
+        let r2 = verify_trace_within_tolerance(&[g.clone()], &[c_extra], &OracleTolerance::default());
+        assert!(!r2.passed);
+        assert_eq!(
+            r2.first_divergence.as_ref().unwrap().divergent_scalar_key.as_deref(),
+            Some("c")
+        );
+
+        let c_val = OracleTraceSample::new(0, [0.0; 3], [0.0, 0.0, 0.0, 1.0], [0.0; 3])
+            .with_state_tag("idle")
+            .with_scalar("a", 1.0)
+            .with_scalar("b", 2.5)
+            .with_scalar("d", 4.0);
+        let r3 = verify_trace_within_tolerance(&[g.clone()], &[c_val], &OracleTolerance::default());
+        assert!(!r3.passed);
+        let d3 = r3.first_divergence.as_ref().unwrap();
+        assert_eq!(d3.divergent_scalar_key.as_deref(), Some("b"));
+        assert!((r3.max_scalar_error - 0.5).abs() < 1e-6);
+
+        // Verify byte-exact JSONL line encoding against serde_json::to_string.
+        let encoded = encode_trace_jsonl(std::slice::from_ref(&g)).expect("encode");
+        let expected = format!("{}\n", serde_json::to_string(&g).expect("serde"));
+        assert_eq!(encoded, expected);
     }
 }

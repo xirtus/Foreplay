@@ -314,3 +314,98 @@ fn no_coral_settles_in_the_way_through_an_arch() {
         assert!(e.x.hypot(e.y) > 0.8, "{t:?}");
     }
 }
+
+#[test]
+fn distances_matches_reference_bit_for_bit() {
+    let mut g = foreplay_quarry::grid::Grid::new(Vec3::splat(-1.2), Vec3::splat(1.2), 0.12);
+    g.update(|p, _, _| p.length() - 0.8);
+    let got = crate::piece::distances(&g);
+    let [nx, ny, nz] = g.n;
+    let far = 1.0e6;
+    let mut d: Vec<f32> = g.v.iter().map(|v| if v.abs() < g.h { v.abs() } else { far }).collect();
+    let near: Vec<([isize; 3], f32)> = (0..27)
+        .map(|k| [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1])
+        .filter(|c| c[0] + 3 * c[1] + 9 * c[2] < 0)
+        .map(|c| (c, g.h * ((c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) as f32).sqrt()))
+        .collect();
+    for back in [false, true] {
+        for i in 0..d.len() {
+            let i = if back { d.len() - 1 - i } else { i };
+            let c = [i % nx, i / nx % ny, i / (nx * ny)].map(|v| v as isize);
+            for (o, w) in &near {
+                let s = if back { -1 } else { 1 };
+                let q = [c[0] + s * o[0], c[1] + s * o[1], c[2] + s * o[2]];
+                if q[0] < 0 || q[1] < 0 || q[2] < 0 || q[0] >= nx as isize || q[1] >= ny as isize || q[2] >= nz as isize {
+                    continue;
+                }
+                let k = q[0] as usize + nx * (q[1] as usize + ny * q[2] as usize);
+                d[i] = d[i].min(d[k] + w);
+            }
+        }
+    }
+    let expected: Vec<f32> = d.iter().zip(&g.v).map(|(d, v)| if *v < 0.0 { -d } else { *d }).collect();
+    assert_eq!(got.v.len(), expected.len());
+    for (a, b) in got.v.iter().zip(&expected) {
+        assert_eq!(a.to_bits(), b.to_bits());
+    }
+}
+
+#[test]
+#[ignore]
+fn bench_reef_hot_paths() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn measure(name: &str, rounds: usize, mut f: impl FnMut() -> usize) {
+        black_box(f());
+        let mut ms = Vec::with_capacity(rounds);
+        let mut chk = 0;
+        for _ in 0..rounds {
+            let t0 = Instant::now();
+            chk = f();
+            ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        ms.sort_by(f64::total_cmp);
+        println!(
+            "BENCH {name}: min={:.2} p50={:.2} p99={:.2} ms chk={chk}",
+            ms[0],
+            ms[ms.len() / 2],
+            ms[(ms.len() * 99 / 100).min(ms.len() - 1)]
+        );
+    }
+
+    let chk_piece = |p: &Piece| {
+        p.lods
+            .iter()
+            .map(|l| l.vertices.len() * 7 + l.indices.len())
+            .sum::<usize>()
+    };
+    let mut blk = ReefSpec::new(Form::Block, Vec3::new(3.2, 2.6, 2.8), 11);
+    blk.cells = 144;
+    let mut arch = ReefSpec::new(Form::Arch, Vec3::new(4.2, 3.0, 2.8), 7);
+    arch.cells = 144;
+    let mut rub = ReefSpec::new(Form::Rubble, Vec3::new(2.4, 0.8, 2.4), 5);
+    rub.cells = 144;
+    let mut table = CoralSpec::new(Coral::Table, Coral::Table.usual_size(), 3);
+    table.cells = 160;
+    let mut brain = CoralSpec::new(Coral::Brain, Coral::Brain.usual_size(), 4);
+    brain.cells = 144;
+
+    measure("rock_block_144", 3, || chk_piece(&reef_rock(black_box(&blk)).unwrap()));
+    measure("rock_arch_144", 2, || chk_piece(&reef_rock(black_box(&arch)).unwrap()));
+    measure("rock_rubble_144", 3, || chk_piece(&reef_rock(black_box(&rub)).unwrap()));
+    measure("coral_table_160", 2, || chk_piece(&coral(black_box(&table)).unwrap()));
+    measure("coral_brain_144", 3, || chk_piece(&coral(black_box(&brain)).unwrap()));
+
+    let rock = reef_rock(&blk).unwrap();
+    let d_in = rock.solid.clone();
+    measure("distances_solid", 5, || {
+        let d = crate::piece::distances(black_box(&d_in));
+        (d.v.len() as u64 ^ d.v[d.v.len() / 2].to_bits() as u64) as usize
+    });
+    let s_spec = SettleSpec {
+        thick: 6.0,
+        ..SettleSpec::default()
+    };
+    measure("settle_block", 5, || settle(black_box(&rock), black_box(&s_spec)).len());
+}

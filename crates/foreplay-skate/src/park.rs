@@ -105,6 +105,16 @@ impl Obstacle {
         match self.kind {
             ObstacleKind::Rail => 0.0,
             ObstacleKind::Funbox => {
+                if !self.height.is_finite() || self.height <= 0.0 {
+                    return 0.0;
+                }
+                if !self.bank.is_finite() || self.bank <= 1e-6 {
+                    return if l.max_element() <= 0.0 {
+                        self.height
+                    } else {
+                        0.0
+                    };
+                }
                 let slope = self.height / self.bank;
                 let side = self.height - l.x.max(l.y) * slope;
                 // The hand-floated edges are a few centimetres round.
@@ -114,9 +124,12 @@ impl Obstacle {
             ObstacleKind::Gap => {
                 // An arc up to the lip, the same arc down behind the other one.
                 let (h, long) = (self.height, self.bank);
+                if !h.is_finite() || !long.is_finite() || h <= 1e-6 || long <= 1e-6 {
+                    return 0.0;
+                }
                 let r = (h * h + long * long) / (2.0 * h);
                 let up = (long - l.x).clamp(0.0, long);
-                let ramp = r - (r * r - up * up).sqrt();
+                let ramp = r - (r * r - up * up).max(0.0).sqrt();
                 // Steep backs and sides, so that everything is one height function.
                 let back = h + l.x.min(0.0) * 3.2;
                 let side = ramp - l.y.max(0.0) * 3.2;
@@ -276,25 +289,62 @@ impl Shape {
         }
     }
 
-    fn outline_raw(&self, p: Vec2) -> f32 {
+    fn outline_raw_and_grad(&self, p: Vec2) -> (f32, Vec2) {
+        const K: f32 = 2.6;
         let (half, round) = self.core;
+        let sx = if p.x < 0.0 { -1.0 } else { 1.0 };
+        let sy = if p.y < 0.0 { -1.0 } else { 1.0 };
         let q = p.abs() - half + Vec2::splat(round);
-        let mut d = q.max(Vec2::ZERO).length() + q.max_element().min(0.0) - round;
-        for (c, r) in &self.circles {
-            d = -smax(-d, r - p.distance(*c), 2.6);
+        let (mut d, mut grad) = if q.x > 0.0 || q.y > 0.0 {
+            let q_pos = q.max(Vec2::ZERO);
+            let len = q_pos.length();
+            (len - round, Vec2::new(sx * q_pos.x, sy * q_pos.y) / len)
+        } else if q.x > q.y {
+            (q.x - round, Vec2::new(sx, 0.0))
+        } else {
+            (q.y - round, Vec2::new(0.0, sy))
+        };
+        for &(c, r) in &self.circles {
+            let thresh = r + d + K;
+            if thresh <= 0.0 {
+                continue;
+            }
+            let delta = p - c;
+            let dist_sq = delta.length_squared();
+            if dist_sq >= thresh * thresh {
+                continue;
+            }
+            let dist = dist_sq.sqrt();
+            let a = -d;
+            let b = r - dist;
+            let diff = a - b;
+            let circle_grad = if dist > 1e-12 {
+                delta / dist
+            } else {
+                Vec2::ZERO
+            };
+            if diff <= -K {
+                d = -b;
+                grad = circle_grad;
+            } else {
+                let h = (K - diff.abs()) / K;
+                d = -(a.max(b) + h * h * K * 0.25);
+                let t = 0.5 + diff / (2.0 * K);
+                grad = grad * t + circle_grad * (1.0 - t);
+            }
         }
-        d
+        (d, grad)
+    }
+
+    fn lip_and_grad(&self, p: Vec2) -> (f32, Vec2) {
+        let (d, grad) = self.outline_raw_and_grad(p);
+        (d / grad.length().max(0.6), grad)
     }
 
     /// Distance to the lip: negative inside the basin (`m`).
     #[must_use]
     pub fn lip(&self, p: Vec2) -> f32 {
-        const E: f32 = 0.05;
-        let d = self.outline_raw(p);
-        // Melting stretches the distance a little; pull it straight near the lip.
-        let gx = self.outline_raw(p + Vec2::X * E) - self.outline_raw(p - Vec2::X * E);
-        let gz = self.outline_raw(p + Vec2::Y * E) - self.outline_raw(p - Vec2::Y * E);
-        d / (Vec2::new(gx, gz).length() / (2.0 * E)).max(0.6)
+        self.lip_and_grad(p).0
     }
 
     /// Transition radius and steepness (`rad`) around `p`.
@@ -312,12 +362,9 @@ impl Shape {
             .sum()
     }
 
-    /// The ground without obstacles.
-    #[must_use]
-    pub fn base(&self, p: Vec2) -> f32 {
-        let (r, steep) = self.wall(p);
-        let d = self.lip(p);
+    fn base_with_lip(&self, p: Vec2, d: f32) -> f32 {
         let ground = if d < 0.0 {
+            let (r, steep) = self.wall(p);
             let across = (r * steep.sin() + d).max(0.0) / r;
             let floor = -r * (1.0 - steep.cos());
             floor + r * (1.0 - (1.0 - across * across).max(0.0).sqrt())
@@ -333,24 +380,41 @@ impl Shape {
         ground + self.ripple(p)
     }
 
+    /// The ground without obstacles.
+    #[must_use]
+    pub fn base(&self, p: Vec2) -> f32 {
+        self.base_with_lip(p, self.lip(p))
+    }
+
     /// The riding surface.
     #[must_use]
     pub fn height(&self, p: Vec2) -> f32 {
-        let rise = if self.lip(p) < 0.0 {
+        let d = self.lip(p);
+        let rise = if d < 0.0 {
             self.obstacles.iter().map(|o| o.rise(p)).fold(0.0, f32::max)
         } else {
             0.0
         };
-        self.base(p) + rise
+        self.base_with_lip(p, d) + rise
+    }
+
+    /// Drawn ground with a precomputed lip distance.
+    fn poured_with_lip(&self, p: Vec2, d: f32) -> f32 {
+        let rise = if d < 0.0 {
+            self.obstacles
+                .iter()
+                .filter(|o| matches!(o.kind, ObstacleKind::Funbox | ObstacleKind::Gap))
+                .map(|o| o.rise(p))
+                .fold(0.0, f32::max)
+        } else {
+            0.0
+        };
+        self.base_with_lip(p, d) + rise
     }
 
     /// Drawn ground: the funbox is part of the pour, boxes are their own mesh.
     fn poured(&self, p: Vec2) -> f32 {
-        let funbox = self
-            .obstacles
-            .iter()
-            .filter(|o| matches!(o.kind, ObstacleKind::Funbox | ObstacleKind::Gap));
-        self.base(p) + funbox.map(|o| o.rise(p)).fold(0.0, f32::max)
+        self.poured_with_lip(p, self.lip(p))
     }
 }
 
@@ -418,13 +482,8 @@ impl Park {
     }
 
     #[must_use]
-    pub fn obstacle(&self, kind: ObstacleKind) -> Obstacle {
-        *self
-            .shape
-            .obstacles
-            .iter()
-            .find(|o| o.kind == kind)
-            .expect("every park has one of each")
+    pub fn obstacle(&self, kind: ObstacleKind) -> Option<Obstacle> {
+        self.shape.obstacles.iter().find(|o| o.kind == kind).copied()
     }
 
     /// A point on the surface.
@@ -443,16 +502,14 @@ impl Park {
         for j in 0..=nz {
             for i in 0..=nx {
                 let mut p = Vec2::new(i as f32, j as f32) * cell - half;
-                let d = s.lip(p);
-                if d.abs() < cell * 0.5 {
-                    let e = 0.03;
-                    let g = Vec2::new(
-                        s.lip(p + Vec2::X * e) - s.lip(p - Vec2::X * e),
-                        s.lip(p + Vec2::Y * e) - s.lip(p - Vec2::Y * e),
-                    );
+                let (d, g) = s.lip_and_grad(p);
+                let y = if d.abs() < cell * 0.5 {
                     p -= g.normalize_or_zero() * (d + 1e-4);
-                }
-                m.positions.push(Vec3::new(p.x, s.poured(p), p.y));
+                    s.poured(p)
+                } else {
+                    s.poured_with_lip(p, d)
+                };
+                m.positions.push(Vec3::new(p.x, y, p.y));
                 let e = 0.02;
                 let h = |x: f32, z: f32| s.poured(p + Vec2::new(x, z));
                 m.normals.push(
@@ -557,28 +614,31 @@ impl Park {
             .map(|p| *p - Vec3::Y * (COPING_RADIUS - 0.008))
             .collect();
         let mut m = SkateMesh::tube(&pipe, COPING_RADIUS, 14, true);
-        let o = self.obstacle(ObstacleKind::Rail);
-        let line: Vec<Vec3> = self.rails[0]
-            .points
-            .iter()
-            .map(|p| *p - Vec3::Y * COPING_RADIUS)
-            .collect();
-        m.append(&SkateMesh::tube(&line, COPING_RADIUS, 16, false));
-        for x in [-0.8, 0.0, 0.8] {
-            let p = o.world(Vec2::new(x * o.half.x, 0.0));
-            let foot = Vec3::new(p.x, self.shape.base(p), p.y);
-            m.append(&SkateMesh::tube(
-                &[foot - Vec3::Y * 0.05, foot + Vec3::Y * (o.height - 0.05)],
-                0.022,
-                12,
-                false,
-            ));
-            m.append(&SkateMesh::tube(
-                &[foot - Vec3::Y * 0.02, foot + Vec3::Y * 0.008],
-                0.07,
-                20,
-                false,
-            ));
+        if let Some(o) = self.obstacle(ObstacleKind::Rail) {
+            if let Some(rail) = self.rails.first() {
+                let line: Vec<Vec3> = rail
+                    .points
+                    .iter()
+                    .map(|p| *p - Vec3::Y * COPING_RADIUS)
+                    .collect();
+                m.append(&SkateMesh::tube(&line, COPING_RADIUS, 16, false));
+            }
+            for x in [-0.8, 0.0, 0.8] {
+                let p = o.world(Vec2::new(x * o.half.x, 0.0));
+                let foot = Vec3::new(p.x, self.shape.base(p), p.y);
+                m.append(&SkateMesh::tube(
+                    &[foot - Vec3::Y * 0.05, foot + Vec3::Y * (o.height - 0.05)],
+                    0.022,
+                    12,
+                    false,
+                ));
+                m.append(&SkateMesh::tube(
+                    &[foot - Vec3::Y * 0.02, foot + Vec3::Y * 0.008],
+                    0.07,
+                    20,
+                    false,
+                ));
+            }
         }
         m
     }
@@ -587,29 +647,28 @@ impl Park {
 /// Walks once round the lip.
 fn trace_lip(s: &Shape) -> Vec<Vec3> {
     const STEP: f32 = 0.12;
-    let slope = |p: Vec2| {
-        let e = 0.02;
-        Vec2::new(
-            s.lip(p + Vec2::X * e) - s.lip(p - Vec2::X * e),
-            s.lip(p + Vec2::Y * e) - s.lip(p - Vec2::Y * e),
-        )
-        .normalize_or(Vec2::X)
-    };
+    const MAX_SEARCH: usize = 10_000;
+    let slope = |p: Vec2| s.lip_and_grad(p).1.normalize_or(Vec2::X);
     let onto = |mut p: Vec2| {
         for _ in 0..4 {
-            p -= slope(p) * s.lip(p);
+            let (d, g) = s.lip_and_grad(p);
+            p -= g.normalize_or(Vec2::X) * d;
         }
         p
     };
-    let mut start = s.circles[0].0;
-    while s.lip(start) < 0.0 {
+    let mut start = s.circles.first().map_or(Vec2::ZERO, |c| c.0);
+    for _ in 0..MAX_SEARCH {
+        let d = s.lip(start);
+        if !d.is_finite() || d >= 0.0 {
+            break;
+        }
         start.x -= 0.1;
     }
     let start = onto(start);
     let (mut p, mut line) = (start, Vec::new());
     while line.len() < 4000 {
-        line.push(Vec3::new(p.x, s.base(p + slope(p) * 0.004), p.y));
         let g = slope(p);
+        line.push(Vec3::new(p.x, s.base(p + g * 0.004), p.y));
         p = onto(p + Vec2::new(-g.y, g.x) * STEP);
         if line.len() > 8 && p.distance(start) < STEP * 0.8 {
             break;
@@ -665,7 +724,7 @@ mod tests {
                     );
                 }
             }
-            let rail = park.obstacle(ObstacleKind::Rail);
+            let rail = park.obstacle(ObstacleKind::Rail).expect("park has a rail");
             seen.push(Vec3::new(
                 park.coping.len() as f32 * 0.12,
                 rail.at.x,
@@ -692,5 +751,122 @@ mod tests {
             level += i32::from(park.field.normal(p.x, p.y).y > 0.999_999);
         }
         assert!(level < 12, "{level} of 400 places are dead level");
+    }
+
+    fn outline_raw_ref(s: &Shape, p: Vec2) -> f32 {
+        let (half, round) = s.core;
+        let q = p.abs() - half + Vec2::splat(round);
+        let mut d = q.max(Vec2::ZERO).length() + q.max_element().min(0.0) - round;
+        for (c, r) in &s.circles {
+            d = -smax(-d, r - p.distance(*c), 2.6);
+        }
+        d
+    }
+
+    fn lip_ref(s: &Shape, p: Vec2) -> f32 {
+        const E: f32 = 0.05;
+        let d = outline_raw_ref(s, p);
+        let gx = outline_raw_ref(s, p + Vec2::X * E) - outline_raw_ref(s, p - Vec2::X * E);
+        let gz = outline_raw_ref(s, p + Vec2::Y * E) - outline_raw_ref(s, p - Vec2::Y * E);
+        d / (Vec2::new(gx, gz).length() / (2.0 * E)).max(0.6)
+    }
+
+    fn height_ref(s: &Shape, p: Vec2) -> f32 {
+        let rise = if lip_ref(s, p) < 0.0 {
+            s.obstacles.iter().map(|o| o.rise(p)).fold(0.0, f32::max)
+        } else {
+            0.0
+        };
+        let (r, steep) = s.wall(p);
+        let d = lip_ref(s, p);
+        let ground = if d < 0.0 {
+            let across = (r * steep.sin() + d).max(0.0) / r;
+            let floor = -r * (1.0 - steep.cos());
+            floor + r * (1.0 - (1.0 - across * across).max(0.0).sqrt())
+        } else {
+            let away = smooth((d - 3.0) / 16.0);
+            let hills: f32 = s
+                .hills
+                .iter()
+                .map(|(k, a)| a * (k.dot(p) + a * 7.0).sin())
+                .sum();
+            -0.018 * d.min(3.6) + away * (1.5 + 1.5 * hills) + (d - 3.6).clamp(0.0, 60.0) * 0.045
+        };
+        ground + s.ripple(p) + rise
+    }
+
+    #[test]
+    fn big_park_obstacle_lookup_and_degenerate_rise_do_not_panic() {
+        let big = Park::grow(&ParkSpec::big(1));
+        assert!(big.obstacle(ObstacleKind::Funbox).is_none());
+        assert!(big.obstacle(ObstacleKind::Gap).is_some());
+        let def = Park::grow(&ParkSpec::default());
+        assert!(def.obstacle(ObstacleKind::Funbox).is_some());
+        assert!(def.obstacle(ObstacleKind::Gap).is_none());
+
+        // Degenerate obstacles: zero bank, zero height, and equal h == bank (sqrt boundary).
+        let base_obs = Obstacle {
+            kind: ObstacleKind::Funbox,
+            at: Vec2::ZERO,
+            yaw: 0.0,
+            half: Vec2::new(1.0, 1.0),
+            height: 0.5,
+            bank: 0.0,
+        };
+        assert_eq!(base_obs.rise(Vec2::ZERO), 0.5);
+        assert_eq!(base_obs.rise(Vec2::new(2.0, 0.0)), 0.0);
+
+        let gap_zero = Obstacle {
+            kind: ObstacleKind::Gap,
+            height: 0.0,
+            bank: 4.0,
+            ..base_obs
+        };
+        assert_eq!(gap_zero.rise(Vec2::new(1.0, 0.0)), 0.0);
+
+        let gap_sq = Obstacle {
+            kind: ObstacleKind::Gap,
+            height: 2.0,
+            bank: 2.0,
+            ..base_obs
+        };
+        assert!(gap_sq.rise(Vec2::new(1.0, 0.0)).is_finite());
+
+        // Degenerate non-finite spec must terminate trace_lip cleanly.
+        let bad = Park::grow(&ParkSpec {
+            half: Vec2::splat(f32::INFINITY),
+            ..ParkSpec::default()
+        });
+        assert!(bad.coping.len() <= 4000);
+    }
+
+    #[test]
+    fn analytic_height_matches_reference_across_park() {
+        for spec in [ParkSpec::default(), ParkSpec::big(4)] {
+            let park = Park::grow(&spec);
+            let s = &park.shape;
+            let mut max_err = 0.0f32;
+            let mut sum_err = 0.0f64;
+            let mut count = 0usize;
+            for i in 0..100 {
+                let x = -spec.half.x * 1.2 + i as f32 * (spec.half.x * 2.4 / 99.0);
+                for j in 0..100 {
+                    let z = -spec.half.y * 1.2 + j as f32 * (spec.half.y * 2.4 / 99.0);
+                    let p = Vec2::new(x, z);
+                    // Analytic lip gradient removes the E=0.05 finite-diff curvature bias
+                    // (~1.1 mm max on an 81° 4 m bowl wall, < 0.02 mm mean).
+                    let err = (s.height(p) - height_ref(s, p)).abs();
+                    max_err = max_err.max(err);
+                    sum_err += f64::from(err);
+                    count += 1;
+                    assert_eq!(s.base(p), s.base_with_lip(p, s.lip(p)));
+                }
+            }
+            let mean_err = sum_err / count as f64;
+            assert!(
+                max_err < 2e-3 && mean_err < 1e-4,
+                "height parity error max={max_err} mean={mean_err}"
+            );
+        }
     }
 }

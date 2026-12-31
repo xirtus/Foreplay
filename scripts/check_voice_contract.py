@@ -16,6 +16,7 @@ import argparse
 import math
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Sequence
 
@@ -140,6 +141,92 @@ def validate_csv_text(text: str, *, strict_unknown: bool = True, allow_overlap: 
     return errors
 
 
+def _collect_cargo_deps(manifest: dict, *, include_optional: bool) -> set[str]:
+    """Return normal and build dependency package names declared by a Cargo manifest."""
+    deps: set[str] = set()
+    sections = [manifest]
+    targets = manifest.get("target")
+    if isinstance(targets, dict):
+        sections.extend(v for v in targets.values() if isinstance(v, dict))
+    for section in sections:
+        for key in ("dependencies", "build-dependencies"):
+            table = section.get(key)
+            if not isinstance(table, dict):
+                continue
+            for dep_key, spec in table.items():
+                if isinstance(spec, dict):
+                    if spec.get("optional", False) and not include_optional:
+                        continue
+                    deps.add(str(spec.get("package", dep_key)))
+                else:
+                    deps.add(str(dep_key))
+    return deps
+
+
+def _resolve_package_license(manifest: dict, workspace_license: str | None) -> str:
+    pkg = manifest.get("package")
+    if not isinstance(pkg, dict):
+        return ""
+    lic = pkg.get("license", "")
+    if isinstance(lic, dict) and lic.get("workspace"):
+        return workspace_license or ""
+    return str(lic)
+
+
+def check_workspace_gpl_boundary(
+    repo_root: Path,
+    *,
+    include_optional: bool = False,
+) -> list[str]:
+    """Parse workspace `Cargo.toml` manifests and report any MPL-2.0 -> GPL dependency path.
+
+    Covers both direct and transitive `dependencies` and `build-dependencies`, including
+    renamed packages and `[target.*]` tables. Optional dependencies are skipped unless
+    `include_optional=True`.
+    """
+    workspace_license: str | None = None
+    root_toml = repo_root / "Cargo.toml"
+    if root_toml.is_file():
+        root_manifest = tomllib.loads(root_toml.read_text(encoding="utf-8"))
+        ws_pkg = (root_manifest.get("workspace") or {}).get("package") or {}
+        if isinstance(ws_pkg, dict) and isinstance(ws_pkg.get("license"), str):
+            workspace_license = ws_pkg["license"]
+
+    crates: dict[str, tuple[str, set[str]]] = {}
+    for manifest_path in sorted((repo_root / "crates").glob("*/Cargo.toml")):
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        pkg = manifest.get("package")
+        if not isinstance(pkg, dict):
+            continue
+        name = str(pkg.get("name", manifest_path.parent.name))
+        lic = _resolve_package_license(manifest, workspace_license)
+        deps = _collect_cargo_deps(manifest, include_optional=include_optional)
+        crates[name] = (lic, deps)
+
+    gpl_crates = {name for name, (lic, _) in crates.items() if "GPL" in lic.upper()}
+    leaks: list[str] = []
+    for root_name in sorted(crates):
+        root_lic, root_deps = crates[root_name]
+        if "MPL" not in root_lic.upper() or "GPL" in root_lic.upper():
+            continue
+        seen: set[str] = set()
+        stack: list[tuple[str, list[str]]] = [
+            (dep, [root_name, dep]) for dep in sorted(root_deps)
+        ]
+        while stack:
+            cur, path = stack.pop()
+            if cur in seen or cur not in crates:
+                continue
+            seen.add(cur)
+            if cur in gpl_crates:
+                leaks.append(f"{' -> '.join(path)} ({crates[cur][0]})")
+                continue
+            for next_dep in sorted(crates[cur][1]):
+                if next_dep not in seen:
+                    stack.append((next_dep, path + [next_dep]))
+    return leaks
+
+
 def check_cargo_tree_zero_gpl(repo_root: Path, packages: Sequence[str], forbidden: Sequence[str] = ("ursula",)) -> list[str]:
     """Run `cargo tree --prefix none` and return any forbidden crate names found."""
     cmd = ["cargo", "tree", "--prefix", "none"]
@@ -178,7 +265,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate voice CSV contracts and zero-GPL crate hygiene.")
     parser.add_argument("csv_paths", nargs="*", type=Path, help="CSV files or directories of *.csv to validate.")
     parser.add_argument("--allow-overlap", action="store_true", help="Allow overlapping span timestamps.")
-    parser.add_argument("--check-gpl", action="store_true", help="Check cargo tree for forbidden GPL crates.")
+    parser.add_argument("--check-gpl", action="store_true", help="Check workspace MPL-2.0 -> GPL Cargo manifests and cargo tree for forbidden GPL crates.")
+    parser.add_argument("--manifest-only", action="store_true", help="With --check-gpl, run only the pure-Python Cargo.toml firewall check without invoking cargo.")
+    parser.add_argument("--strict-optional-gpl", action="store_true", help="With --check-gpl, also fail on optional non-default GPL dependencies in MPL-2.0 crates.")
     parser.add_argument("--packages", nargs="+", default=["foreplay-audio", "foreplay-persona"], help="Cargo packages for --check-gpl.")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent, help="Workspace root.")
     parser.add_argument("--check-rust-parity", action="store_true", help="Verify canonical map tokens exist in npc_voice.rs.")
@@ -218,13 +307,29 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"[csv] OK: {path}")
 
     if args.check_gpl:
-        hits = check_cargo_tree_zero_gpl(args.repo_root, args.packages)
-        if hits:
+        hard_leaks = check_workspace_gpl_boundary(args.repo_root, include_optional=False)
+        all_leaks = check_workspace_gpl_boundary(args.repo_root, include_optional=True)
+        optional_leaks = [leak for leak in all_leaks if leak not in hard_leaks]
+        if hard_leaks:
             failures += 1
-            for h in hits:
-                print(f"[gpl] FAIL: forbidden crate in graph: {h}", file=sys.stderr)
+            for leak in hard_leaks:
+                print(f"[gpl] FAIL: MPL-2.0 -> GPL leak: {leak}", file=sys.stderr)
+        elif args.strict_optional_gpl and optional_leaks:
+            failures += 1
+            for leak in optional_leaks:
+                print(f"[gpl] FAIL: optional MPL-2.0 -> GPL edge: {leak}", file=sys.stderr)
         else:
-            print(f"[gpl] OK: {', '.join(args.packages)} free of GPL ursula crates")
+            print("[gpl] OK: workspace MPL-2.0 -> GPL-3.0-only manifest firewall clean")
+            for leak in optional_leaks:
+                print(f"[gpl] NOTE: optional non-default GPL edge: {leak}")
+        if not args.manifest_only:
+            hits = check_cargo_tree_zero_gpl(args.repo_root, args.packages)
+            if hits:
+                failures += 1
+                for h in hits:
+                    print(f"[gpl] FAIL: forbidden crate in graph: {h}", file=sys.stderr)
+            else:
+                print(f"[gpl] OK: {', '.join(args.packages)} free of GPL ursula crates")
 
     return 1 if failures else 0
 

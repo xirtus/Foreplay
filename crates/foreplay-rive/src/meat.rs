@@ -1,7 +1,6 @@
+use crate::fast::{Csr, FastU64Map, FastU64Set, color_order, edge_key};
 use crate::sheet::Free;
 use bevy_math::{IVec3, Mat3, Vec3, ivec3};
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 
 /// What a thick piece of flesh is made of.
 #[derive(Clone, Copy, Debug)]
@@ -53,10 +52,11 @@ pub struct Bit {
 struct Link {
     ends: [u32; 2],
     long: f32,
+    inv_long: f32,
     /// How stiff, newtons a metre, how much longer it can be about, and how much of what is
     /// usual it holds.
     hard: f32,
-    most: f32,
+    inv_most: f32,
     even: f32,
 }
 
@@ -75,8 +75,8 @@ pub struct Meat {
     pub cell: f32,
     links: Vec<Link>,
     /// Pairs that were tied when it was whole.
-    first: HashSet<[u32; 2]>,
-    live: HashSet<[u32; 2]>,
+    first: FastU64Set,
+    live: FastU64Set,
     weigh: f32,
     news: Vec<Vec3>,
     left: f32,
@@ -123,8 +123,32 @@ fn noise(p: Vec3, k: u32) -> f32 {
     2.0 * (face(0) * (1.0 - f.z) + face(1) * f.z) - 1.0
 }
 
-fn pair(a: u32, b: u32) -> [u32; 2] {
-    [a.min(b), a.max(b)]
+#[inline(always)]
+fn pair(a: u32, b: u32) -> u64 {
+    edge_key(a, b)
+}
+
+fn build_link_csr(n: usize, links: &[Link]) -> Csr {
+    let mut start = vec![0u32; n + 1];
+    for l in links {
+        start[l.ends[0] as usize + 1] += 1;
+        start[l.ends[1] as usize + 1] += 1;
+    }
+    for i in 0..n {
+        start[i + 1] += start[i];
+    }
+    let mut cur = start[..n].to_vec();
+    let mut list = vec![0u32; start[n] as usize];
+    for l in links {
+        let [a, b] = l.ends;
+        let pa = cur[a as usize] as usize;
+        cur[a as usize] += 1;
+        list[pa] = b;
+        let pb = cur[b as usize] as usize;
+        cur[b as usize] += 1;
+        list[pb] = a;
+    }
+    Csr { start, list }
 }
 
 impl Meat {
@@ -136,39 +160,57 @@ impl Meat {
         inside: impl Fn(Vec3) -> Option<Bit>,
     ) -> Self {
         let n = ((high - low) / cell).ceil().as_ivec3();
-        let mut places = HashMap::new();
+        let (gx, gy, gz) = ((n.x + 1) as usize, (n.y + 1) as usize, (n.z + 1) as usize);
+        let mut grid = vec![u32::MAX; gx * gy * gz];
         let mut rest = Vec::new();
+        let mut coords = Vec::new();
         for z in 0..=n.z {
             for y in 0..=n.y {
+                let base = (z as usize * gy + y as usize) * gx;
                 for x in 0..=n.x {
                     let i = ivec3(x, y, z);
                     // Not in rank and file: nothing should tear along the grid.
                     let off = Vec3::from([1, 2, 3].map(|k| hash(i, k) - 0.5)) * 0.5;
                     if let Some(bit) = inside(low + (i.as_vec3() + off) * cell) {
-                        places.insert(ivec3(x, y, z), rest.len() as u32);
+                        let id = rest.len() as u32;
+                        grid[base + x as usize] = id;
+                        coords.push(i);
                         rest.push(bit);
                     }
                 }
             }
         }
         let mut links = Vec::new();
-        let mut order: Vec<(&IVec3, &u32)> = places.iter().collect();
-        order.sort_by_key(|p| *p.1);
-        for (&i, &a) in order {
-            for z in -1..=1i32 {
-                for y in -1..=1i32 {
-                    for x in -1..=1i32 {
-                        let far = x.abs() + y.abs() + z.abs();
-                        if (z, y, x) <= (0, 0, 0) || far == 3 {
+        for (a, &i) in coords.iter().enumerate() {
+            let a = a as u32;
+            for dz in -1..=1i32 {
+                let z = i.z + dz;
+                if z < 0 || z > n.z {
+                    continue;
+                }
+                for dy in -1..=1i32 {
+                    let y = i.y + dy;
+                    if y < 0 || y > n.y {
+                        continue;
+                    }
+                    for dx in -1..=1i32 {
+                        let far = dx.abs() + dy.abs() + dz.abs();
+                        if (dz, dy, dx) <= (0, 0, 0) || far == 3 {
                             continue;
                         }
-                        let Some(&b) = places.get(&(i + ivec3(x, y, z))) else {
+                        let x = i.x + dx;
+                        if x < 0 || x > n.x {
                             continue;
-                        };
+                        }
+                        let b = grid[(z as usize * gy + y as usize) * gx + x as usize];
+                        if b == u32::MAX {
+                            continue;
+                        }
                         let (p, q) = (rest[a as usize], rest[b as usize]);
                         let way = q.at - p.at;
                         let long = way.length();
-                        let along = (way / long)
+                        let inv_long = 1.0 / long;
+                        let along = (way * inv_long)
                             .dot((p.fibre + q.fibre * p.fibre.dot(q.fibre).signum()).normalize())
                             .abs();
                         let c = along * along;
@@ -181,23 +223,28 @@ impl Meat {
                         } else {
                             grain.seam
                         };
+                        let most = (grain.splits + (grain.runs - grain.splits) * c.powf(1.5))
+                            * even
+                            * seam;
                         links.push(Link {
                             ends: [a, b],
                             long,
+                            inv_long,
                             hard: (grain.across + (grain.along - grain.across) * c)
                                 * cell
                                 * 0.4
                                 * seam,
-                            most: (grain.splits + (grain.runs - grain.splits) * c.powf(1.5))
-                                * even
-                                * seam,
+                            inv_most: 1.0 / most,
                             even: even * seam,
                         });
                     }
                 }
             }
         }
-        let live: HashSet<[u32; 2]> = links.iter().map(|l| pair(l.ends[0], l.ends[1])).collect();
+        let mut live = FastU64Set::with_capacity(links.len());
+        for l in &links {
+            live.insert(pair(l.ends[0], l.ends[1]));
+        }
         Self {
             grain,
             at: rest.iter().map(|b| b.at).collect(),
@@ -228,16 +275,21 @@ impl Meat {
     }
 
     fn cut(&mut self, which: impl Fn(&Self, &Link) -> bool) -> usize {
-        let links = std::mem::take(&mut self.links);
-        let before = links.len();
-        let (off, left): (Vec<Link>, Vec<Link>) = links.into_iter().partition(|l| which(self, l));
-        self.links = left;
-        for l in &off {
-            let [a, b] = l.ends.map(|i| i as usize);
-            self.live.remove(&pair(l.ends[0], l.ends[1]));
-            self.news.push(0.5 * (self.at[a] + self.at[b]));
+        let mut removed = 0usize;
+        let mut i = 0usize;
+        while i < self.links.len() {
+            let l = self.links[i];
+            if which(self, &l) {
+                let [a, b] = l.ends.map(|e| e as usize);
+                self.live.remove(pair(l.ends[0], l.ends[1]));
+                self.news.push(0.5 * (self.at[a] + self.at[b]));
+                self.links.swap_remove(i);
+                removed += 1;
+            } else {
+                i += 1;
+            }
         }
-        before - self.links.len()
+        removed
     }
 
     /// Cheek teeth or a blade go through where the flesh is now: a plate round `middle`,
@@ -296,17 +348,12 @@ impl Meat {
 
     /// All that still hangs together with this place.
     pub fn whole(&self, point: u32) -> Vec<bool> {
-        let mut round = vec![Vec::new(); self.at.len()];
-        for l in &self.links {
-            let [a, b] = l.ends;
-            round[a as usize].push(b);
-            round[b as usize].push(a);
-        }
+        let round = build_link_csr(self.at.len(), &self.links);
         let mut own = vec![false; self.at.len()];
         own[point as usize] = true;
         let mut next = vec![point];
         while let Some(i) = next.pop() {
-            for &j in &round[i as usize] {
+            for &j in round.row(i as usize) {
                 if !std::mem::replace(&mut own[j as usize], true) {
                     next.push(j);
                 }
@@ -324,29 +371,59 @@ impl Meat {
     /// It is eaten: all that hangs together with this place is gone. Nothing happens to what
     /// still belongs to the body.
     pub fn eat(&mut self, point: u32) -> bool {
-        if !self.loose(point) {
+        let own = self.whole(point);
+        if (0..own.len()).any(|i| own[i] && (self.rest[i].fast || self.stuck[i])) {
             return false;
         }
-        let own = self.whole(point);
         self.gone.iter_mut().zip(&own).for_each(|(g, o)| *g |= o);
         self.links.retain(|l| !own[l.ends[0] as usize]);
-        self.live.retain(|l| !own[l[0] as usize]);
+        let mut next_live = FastU64Set::with_capacity(self.links.len());
+        for l in &self.links {
+            next_live.insert(pair(l.ends[0], l.ends[1]));
+        }
+        self.live = next_live;
         true
     }
 
     /// Takes away what hangs on to nothing and has fewer places than this.
     pub fn crumbs(&mut self, least: usize, but: &[u32]) {
+        let round = build_link_csr(self.at.len(), &self.links);
         let mut seen = self.gone.clone();
-        for i in 0..self.at.len() {
-            if seen[i] {
+        let mut comp = Vec::new();
+        let mut ate_any = false;
+        for start in 0..self.at.len() {
+            if seen[start] {
                 continue;
             }
-            let own = self.whole(i as u32);
-            seen.iter_mut().zip(&own).for_each(|(s, o)| *s |= o);
-            let many = own.iter().filter(|o| **o).count();
-            if many < least && but.iter().all(|&b| !own[b as usize]) {
-                self.eat(i as u32);
+            comp.clear();
+            seen[start] = true;
+            comp.push(start as u32);
+            let mut done = 0;
+            let mut held = false;
+            while done < comp.len() {
+                let v = comp[done] as usize;
+                done += 1;
+                held |= self.rest[v].fast || self.stuck[v];
+                for &j in round.row(v) {
+                    if !std::mem::replace(&mut seen[j as usize], true) {
+                        comp.push(j);
+                    }
+                }
             }
+            if !held && comp.len() < least && but.iter().all(|&b| !comp.contains(&b)) {
+                for &i in &comp {
+                    self.gone[i as usize] = true;
+                }
+                ate_any = true;
+            }
+        }
+        if ate_any {
+            self.links.retain(|l| !self.gone[l.ends[0] as usize]);
+            let mut next_live = FastU64Set::with_capacity(self.links.len());
+            for l in &self.links {
+                next_live.insert(pair(l.ends[0], l.ends[1]));
+            }
+            self.live = next_live;
         }
     }
 
@@ -356,48 +433,112 @@ impl Meat {
         self.left += time;
         let n = (self.left / STEP + 1e-3) as usize;
         self.left = (self.left - n as f32 * STEP).max(0.0);
+        if n == 0 {
+            return;
+        }
+        let len = self.at.len();
         let from: Vec<Vec3> = holds.iter().map(|h| self.at[h.0 as usize]).collect();
-        let mut inverse: Vec<f32> = (0..self.at.len())
+        let inv_mass = 1.0 / self.weigh;
+        let mut inverse: Vec<f32> = (0..len)
             .map(|i| {
                 if self.rest[i].fast || self.gone[i] {
                     0.0
                 } else {
-                    1.0 / self.weigh
+                    inv_mass
                 }
             })
             .collect();
         for h in holds {
             inverse[h.0 as usize] = 0.0;
         }
+        let step_sq = STEP * STEP;
+        let inv_step = 1.0 / STEP;
+        let damp = 1.0 - 14.0 * STEP;
+        let pull_step = pull * STEP;
+        let inv_n = 1.0 / n as f32;
+        let mut was = vec![Vec3::ZERO; len];
+        let mut sums = Vec::new();
+        let mut lies = Vec::new();
+        let mut pulled = Vec::new();
+        #[derive(Clone, Copy)]
+        struct LiveLink {
+            a: u32,
+            b: u32,
+            wa: f32,
+            wb: f32,
+            long: f32,
+            long_sq: f32,
+            inv_long: f32,
+            hard_dt2: f32,
+            inv_most: f32,
+            c0: f32,
+            w_sum: f32,
+        }
+        let mut active_links = Vec::with_capacity(self.links.len());
+        let mut link_len = usize::MAX;
+        let rebuild_active = |links: &[Link], out: &mut Vec<LiveLink>| {
+            out.clear();
+            for l in links {
+                let [a, b] = l.ends;
+                let wa = inverse[a as usize];
+                let wb = inverse[b as usize];
+                let w_sum = wa + wb;
+                if w_sum == 0.0 {
+                    continue;
+                }
+                let hard_dt2 = l.hard * step_sq;
+                out.push(LiveLink {
+                    a,
+                    b,
+                    wa,
+                    wb,
+                    long: l.long,
+                    long_sq: l.long * l.long,
+                    inv_long: l.inv_long,
+                    hard_dt2,
+                    inv_most: l.inv_most,
+                    c0: 1.0 / (w_sum + 1.0 / hard_dt2),
+                    w_sum,
+                });
+            }
+            color_order(len, out, |l| (l.a, l.b));
+        };
         for k in 0..n {
-            let was = self.at.clone();
-            for i in 0..self.at.len() {
+            if self.links.len() != link_len {
+                rebuild_active(&self.links, &mut active_links);
+                link_len = self.links.len();
+            }
+            was.copy_from_slice(&self.at);
+            for i in 0..len {
                 if inverse[i] > 0.0 {
-                    self.speed[i] += pull * STEP;
+                    self.speed[i] += pull_step;
                     self.at[i] += self.speed[i] * STEP;
                 }
             }
+            let frac = (k + 1) as f32 * inv_n;
             for (h, from) in holds.iter().zip(&from) {
-                self.at[h.0 as usize] = from.lerp(h.1, (k + 1) as f32 / n as f32);
+                self.at[h.0 as usize] = from.lerp(h.1, frac);
             }
-            for l in &self.links {
-                let [a, b] = l.ends.map(|i| i as usize);
-                let (wa, wb) = (inverse[a], inverse[b]);
-                if wa + wb == 0.0 {
-                    continue;
-                }
+            for l in &active_links {
+                let a = l.a as usize;
+                let b = l.b as usize;
                 let d = self.at[b] - self.at[a];
-                let long = d.length().max(1e-6);
-                // Near its end every fibre is straight and pulls hard.
-                let much = (long / l.long - 1.0) / l.most;
-                let hard = l.hard * (1.0 + 6.0 * much.clamp(0.0, 1.0).powi(2));
-                let fix = d * ((long - l.long) / long / (wa + wb + 1.0 / (hard * STEP * STEP)));
-                self.at[a] += fix * wa;
-                self.at[b] -= fix * wb;
+                let d2 = d.length_squared();
+                let long = d2.sqrt().max(1e-6);
+                let coeff = if d2 <= l.long_sq {
+                    l.c0
+                } else {
+                    let much = ((long * l.inv_long - 1.0) * l.inv_most).clamp(0.0, 1.0);
+                    let h = l.hard_dt2 * (1.0 + 6.0 * much * much);
+                    h / (l.w_sum * h + 1.0)
+                };
+                let fix = d * ((1.0 - l.long / long) * coeff);
+                self.at[a] += fix * l.wa;
+                self.at[b] -= fix * l.wb;
             }
-            for i in 0..self.at.len() {
+            for i in 0..len {
                 if inverse[i] == 0.0 {
-                    self.speed[i] = (self.at[i] - was[i]) / STEP;
+                    self.speed[i] = (self.at[i] - was[i]) * inv_step;
                     continue;
                 }
                 let home = self.rest[i].at;
@@ -411,22 +552,29 @@ impl Meat {
                     let slid = self.at[i] - was[i];
                     self.at[i] -= (slid - out * slid.dot(out)) * 0.05;
                 }
-                let v = (self.at[i] - was[i]) / STEP;
-                self.speed[i] = (v * (1.0 - 14.0 * STEP)).clamp_length_max(6.0);
+                let v = (self.at[i] - was[i]) * inv_step;
+                self.speed[i] = (v * damp).clamp_length_max(6.0);
             }
             if k % 8 == 7 || k + 1 == n {
-                self.breaks();
+                self.breaks_with(&mut sums, &mut lies, &mut pulled);
             }
         }
     }
 
-    fn breaks(&mut self) {
-        let turned = self.turned();
-        let lies: Vec<Vec3> = turned
-            .iter()
-            .zip(&self.rest)
-            .map(|(t, b)| (*t * b.fibre).normalize_or(b.fibre))
-            .collect();
+    fn breaks_with(
+        &mut self,
+        sums: &mut Vec<(Mat3, Mat3)>,
+        lies: &mut Vec<Vec3>,
+        pulled: &mut Vec<(Vec3, u32)>,
+    ) {
+        let len = self.at.len();
+        self.turned_into(sums);
+        let little = Mat3::from_diagonal(Vec3::splat(0.6 * self.cell * self.cell));
+        lies.clear();
+        lies.extend(sums.iter().zip(&self.rest).map(|((now, was), b)| {
+            let t = (*now + little) * (*was + little).inverse();
+            (t * b.fibre).normalize_or(b.fibre)
+        }));
         self.cut(|s, l| {
             let [a, b] = l.ends.map(|i| i as usize);
             let same = s.rest[a].fibre.dot(s.rest[b].fibre).signum();
@@ -438,11 +586,11 @@ impl Meat {
             // Longer along the fibres, wider across them, and sliding beside each other.
             let runs = (along - long) * long.signum() / (s.grain.runs * long.abs() + SLIDES * wide);
             let splits = (across - wide).max(0.0) / (s.grain.splits * l.long);
-            runs.powi(2) + splits.powi(2) > l.even.powi(2)
+            runs * runs + splits * splits > l.even * l.even
         });
-        // Off the bone goes what its neighbours pull hard enough. The spring to the bone hides
-        // how far they are, so ask them.
-        let mut pulled = vec![(Vec3::ZERO, 0u32); self.at.len()];
+        // Off the bone goes what its neighbours pull hard enough.
+        pulled.clear();
+        pulled.resize(len, (Vec3::ZERO, 0u32));
         for l in &self.links {
             let [a, b] = l.ends.map(|i| i as usize);
             let off = (self.at[b] - self.at[a]) - (self.rest[b].at - self.rest[a].at);
@@ -451,32 +599,41 @@ impl Meat {
             pulled[b].0 -= off;
             pulled[b].1 += 1;
         }
-        for i in 0..self.at.len() {
+        let inv_cell = 1.0 / self.cell;
+        for i in 0..len {
+            if !self.stuck[i] || self.rest[i].fast {
+                continue;
+            }
             let (off, n) = pulled[i];
-            let most = self.grain.bone * (1.0 + 0.6 * noise(self.rest[i].at / self.cell * 0.6, 21));
-            // What teeth hold goes with them, and lets go of the bone as well.
-            let away = self.at[i].distance(self.rest[i].at) > most;
-            let torn = n > 0 && (off / n as f32).length() > 0.5 * most;
-            if self.stuck[i] && !self.rest[i].fast && (away || torn) {
+            let most = self.grain.bone * (1.0 + 0.6 * noise(self.rest[i].at * (inv_cell * 0.6), 21));
+            let away = self.at[i].distance_squared(self.rest[i].at) > most * most;
+            let torn = n > 0 && (off / n as f32).length_squared() > (0.5 * most) * (0.5 * most);
+            if away || torn {
                 self.stuck[i] = false;
                 self.news.push(self.at[i]);
             }
         }
     }
 
-    /// How the flesh round each place is turned and stretched.
-    fn turned(&self) -> Vec<Mat3> {
-        let mut sums = vec![(Mat3::ZERO, Mat3::ZERO); self.at.len()];
+    /// How the flesh round each place is turned and stretched, reusing `sums`.
+    fn turned_into(&self, sums: &mut Vec<(Mat3, Mat3)>) {
+        sums.clear();
+        sums.resize(self.at.len(), (Mat3::ZERO, Mat3::ZERO));
         for l in &self.links {
             let [a, b] = l.ends.map(|i| i as usize);
             let (x, r) = (self.at[b] - self.at[a], self.rest[b].at - self.rest[a].at);
             let now = Mat3::from_cols(x * r.x, x * r.y, x * r.z);
             let was = Mat3::from_cols(r * r.x, r * r.y, r * r.z);
-            for i in [a, b] {
-                sums[i].0 += now;
-                sums[i].1 += was;
-            }
+            sums[a].0 += now;
+            sums[a].1 += was;
+            sums[b].0 += now;
+            sums[b].1 += was;
         }
+    }
+
+    fn turned(&self) -> Vec<Mat3> {
+        let mut sums = Vec::new();
+        self.turned_into(&mut sums);
         let little = Mat3::from_diagonal(Vec3::splat(0.6 * self.cell * self.cell));
         sums.iter()
             .map(|(now, was)| (*now + little) * (*was + little).inverse())
@@ -509,20 +666,52 @@ impl Meat {
         // The border places are the body's own and show nothing.
         let low = low - 1.5 * self.cell;
         let n = ((high + 1.5 * self.cell - low) / fine).ceil().as_ivec3() + 1;
-        let mut near: HashMap<IVec3, Vec<u32>> = HashMap::new();
-        for (i, b) in self.rest.iter().enumerate() {
-            near.entry((b.at / self.cell).floor().as_ivec3())
-                .or_default()
-                .push(i as u32);
+        let inv_cell = 1.0 / self.cell;
+        let (mut clo, mut chi) = (IVec3::MAX, IVec3::MIN);
+        for b in &self.rest {
+            let c = (b.at * inv_cell).floor().as_ivec3();
+            clo = clo.min(c);
+            chi = chi.max(c);
+        }
+        let cd = chi - clo + IVec3::ONE;
+        let (gx, gy, gz) = (cd.x as usize, cd.y as usize, cd.z as usize);
+        let mut g_start = vec![0u32; gx * gy * gz + 1];
+        for b in &self.rest {
+            let c = (b.at * inv_cell).floor().as_ivec3() - clo;
+            g_start[(c.z as usize * gy + c.y as usize) * gx + c.x as usize + 1] += 1;
+        }
+        for i in 0..gx * gy * gz {
+            g_start[i + 1] += g_start[i];
+        }
+        let mut cur = g_start[..gx * gy * gz].to_vec();
+        let mut g_list = vec![0u32; self.rest.len()];
+        for (idx, b) in self.rest.iter().enumerate() {
+            let c = (b.at * inv_cell).floor().as_ivec3() - clo;
+            let cell_i = (c.z as usize * gy + c.y as usize) * gx + c.x as usize;
+            let pos = cur[cell_i] as usize;
+            cur[cell_i] += 1;
+            g_list[pos] = idx as u32;
         }
         let of = |p: Vec3| -> (u32, f32, Vec3, f32) {
             let nearest = |p: Vec3| {
-                let c = (p / self.cell).floor().as_ivec3();
+                let c = (p * inv_cell).floor().as_ivec3() - clo;
                 let mut best = (OUT, f32::MAX);
-                for z in -1..=1i32 {
-                    for y in -1..=1i32 {
-                        for x in -1..=1 {
-                            for &i in near.get(&(c + ivec3(x, y, z))).into_iter().flatten() {
+                let z0 = (c.z - 1).max(0) as usize;
+                let z1 = (c.z + 1).min(cd.z - 1);
+                let y0 = (c.y - 1).max(0) as usize;
+                let y1 = (c.y + 1).min(cd.y - 1);
+                let x0 = (c.x - 1).max(0) as usize;
+                let x1 = (c.x + 1).min(cd.x - 1);
+                if z1 < z0 as i32 || y1 < y0 as i32 || x1 < x0 as i32 {
+                    return OUT;
+                }
+                for z in z0..=z1 as usize {
+                    let zb = z * gy;
+                    for y in y0..=y1 as usize {
+                        let yb = (zb + y) * gx;
+                        for x in x0..=x1 as usize {
+                            let ci = yb + x;
+                            for &i in &g_list[g_start[ci] as usize..g_start[ci + 1] as usize] {
                                 let d = self.rest[i as usize].at.distance_squared(p);
                                 if d < best.1 {
                                     best = (i, d);
@@ -549,33 +738,34 @@ impl Meat {
             // a split runs clean between two bundles.
             let f = self.rest[first as usize].fibre;
             let (u, v) = f.any_orthonormal_pair();
-            let k = 1.0 / self.cell;
             let q = Vec3::new(p.dot(u), p.dot(v), 0.0);
-            let slow = p.dot(f) * k * 0.15;
-            let jut = 0.95 * noise(q * k * 1.6 + Vec3::Z * slow, 31)
-                + 0.55 * noise(q * k * 4.5 + Vec3::Z * slow, 32);
-            let side = 0.35
-                * Vec3::new(
-                    noise(p * k * 0.8, 33),
-                    noise(p * k * 0.8, 34),
-                    noise(p * k * 0.8, 35),
-                );
+            let slow = p.dot(f) * inv_cell * 0.15;
+            let jut = 0.95 * noise(q * (inv_cell * 1.6) + Vec3::Z * slow, 31)
+                + 0.55 * noise(q * (inv_cell * 4.5) + Vec3::Z * slow, 32);
+            let pk = p * (inv_cell * 0.8);
+            let side = 0.35 * Vec3::new(noise(pk, 33), noise(pk, 34), noise(pk, 35));
             let q = p + (f * jut + side) * self.cell;
             let i = nearest(q);
             (if i == OUT { first } else { i }, deep, q, hard)
         };
-        let all = (n.x * n.y * n.z) as usize;
+        let (nx, ny, nz) = (n.x as usize, n.y as usize, n.z as usize);
+        let plane = nx * ny;
+        let mut is = vec![(OUT, 0.0, Vec3::ZERO, 0.0); plane * nz];
         let many = std::thread::available_parallelism().map_or(4, usize::from);
-        let mut is = vec![(OUT, 0.0, Vec3::ZERO, 0.0); all];
-        let row = all.div_ceil(many);
+        let z_chunk = nz.div_ceil(many);
         std::thread::scope(|s| {
-            for (k, part) in is.chunks_mut(row).enumerate() {
+            for (ci, slab) in is.chunks_mut(z_chunk * plane).enumerate() {
+                let z0 = ci * z_chunk;
                 let of = &of;
                 s.spawn(move || {
-                    for (j, v) in part.iter_mut().enumerate() {
-                        let i = (k * row + j) as i32;
-                        let c = ivec3(i % n.x, i / n.x % n.y, i / n.x / n.y);
-                        *v = of(low + c.as_vec3() * fine);
+                    for (dz, layer) in slab.chunks_mut(plane).enumerate() {
+                        let pz = low.z + (z0 + dz) as f32 * fine;
+                        for (y, row) in layer.chunks_mut(nx).enumerate() {
+                            let py = low.y + y as f32 * fine;
+                            for (x, v) in row.iter_mut().enumerate() {
+                                *v = of(Vec3::new(low.x + x as f32 * fine, py, pz));
+                            }
+                        }
                     }
                 });
             }
@@ -595,35 +785,27 @@ impl Meat {
                 (who, deep, false)
             }
         };
-        // What a place still hangs on.
-        let mut round: Vec<Vec<u32>> = vec![Vec::new(); self.at.len()];
-        for l in &self.links {
-            let [a, b] = l.ends;
-            round[a as usize].push(b);
-            round[b as usize].push(a);
-        }
+        let round = build_link_csr(self.at.len(), &self.links);
         // Two places that touch hang together if there is a short way from one to the other.
-        let known: RefCell<HashMap<[u32; 2], bool>> = RefCell::default();
-        let near = |two: [u32; 2]| -> bool {
-            if self.first.contains(&two) {
-                return self.live.contains(&two);
+        let mut known = FastU64Map::<bool>::with_capacity(256);
+        let mut near = |two: u64| -> bool {
+            if self.first.contains(two) {
+                return self.live.contains(two);
             }
-            if let Some(&k) = known.borrow().get(&two) {
+            if let Some(k) = known.get(two) {
                 return k;
             }
-            let [a, b] = two.map(|i| i as usize);
-            let from: Vec<u32> = round[a]
-                .iter()
-                .flat_map(|&i| &round[i as usize])
-                .copied()
-                .collect();
-            // Not when that way is a long one by now.
+            let (a, b) = ((two >> 32) as usize, two as u32 as usize);
             let far = self.at[a].distance(self.at[b]) / self.rest[a].at.distance(self.rest[b].at);
-            let yes = far < 1.5 && round[a].iter().chain(&from).any(|i| round[b].contains(i));
-            known.borrow_mut().insert(two, yes);
+            let ra = round.row(a);
+            let rb = round.row(b);
+            let yes = far < 1.5
+                && (ra.iter().any(|x| rb.contains(x))
+                    || ra.iter().any(|&i| round.row(i as usize).iter().any(|x| rb.contains(x))));
+            known.insert(two, yes);
             yes
         };
-        let joined = |a: u32, b: u32| -> bool {
+        let mut joined = |a: u32, b: u32| -> bool {
             if a == b {
                 return true;
             }
@@ -633,7 +815,9 @@ impl Meat {
                 // The body stays where it is: what was pulled away from it let go.
                 (false, BODY) => {
                     let i = a as usize;
-                    self.rest[i].fast || self.at[i].distance(self.rest[i].at) < 0.6 * self.cell
+                    self.rest[i].fast
+                        || self.at[i].distance_squared(self.rest[i].at)
+                            < (0.6 * self.cell) * (0.6 * self.cell)
                 }
                 (false, BONE) => self.stuck[a as usize] || self.rest[a as usize].fast,
                 (false, OUT) => false,
@@ -655,11 +839,13 @@ impl Meat {
             x / (x - y)
         };
         let mut raw = Raw::default();
-        let mut own: HashMap<(IVec3, u32), u32> = HashMap::new();
+        let mut own = FastU64Map::<u32>::with_capacity(self.at.len() * 4);
         let corners: [IVec3; 8] =
             std::array::from_fn(|i| ivec3(i as i32 & 1, i as i32 >> 1 & 1, i as i32 >> 2 & 1));
+        let stride_y = n.x as usize;
+        let stride_z = stride_y * n.y as usize;
         // The point of a cell for the part of it that hangs together with the voxel `c`.
-        let mut point = |raw: &mut Raw, cell: IVec3, c: IVec3| -> u32 {
+        let mut point = |raw: &mut Raw, joined: &mut dyn FnMut(u32, u32) -> bool, cell: IVec3, c: IVec3| -> u32 {
             let whose = corners.map(|k| at(cell + k));
             let mut part: [usize; 8] = std::array::from_fn(|i| i);
             for i in 0..8 {
@@ -673,7 +859,9 @@ impl Meat {
             }
             let me = corners.iter().position(|&k| cell + k == c).unwrap_or(0);
             let group = part[me] as u32;
-            *own.entry((cell, group)).or_insert_with(|| {
+            let flat = cell.x as usize + cell.y as usize * stride_y + cell.z as usize * stride_z;
+            let key = ((flat as u64) << 3) | u64::from(group);
+            own.get_or_insert_with(key, || {
                 let (mut sum, mut many, mut torn) = (Vec3::ZERO, 0.0, 0.0);
                 for i in 0..8 {
                     for k in [1, 2, 4] {
@@ -720,12 +908,12 @@ impl Meat {
                         if joined(a, b) {
                             continue;
                         }
-                        let round = [c - u - w, c - w, c, c - u];
-                        for (own, from, turn) in [(a, c, false), (b, d, true)] {
-                            if own >= BODY {
+                        let round_c = [c - u - w, c - w, c, c - u];
+                        for (own_id, from, turn) in [(a, c, false), (b, d, true)] {
+                            if own_id >= BODY {
                                 continue;
                             }
-                            let q = round.map(|k| point(&mut raw, k, from));
+                            let q = round_c.map(|k| point(&mut raw, &mut joined, k, from));
                             for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
                                 if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {
                                     continue;
@@ -752,30 +940,25 @@ impl Meat {
     /// Moves a surface from [`Meat::raw_from`] along with the flesh, without a look at what tore
     /// since: many times quicker.
     pub fn moves(&self, raw: &mut Raw) {
-        let mut round: Vec<Vec<u32>> = vec![Vec::new(); self.at.len()];
-        for l in &self.links {
-            let [a, b] = l.ends;
-            round[a as usize].push(b);
-            round[b as usize].push(a);
-        }
+        let round = build_link_csr(self.at.len(), &self.links);
         self.pose(raw, &round);
     }
 
     /// Takes a surface at rest to where the flesh is now.
-    fn pose(&self, raw: &mut Raw, round: &[Vec<u32>]) {
+    fn pose(&self, raw: &mut Raw, round: &Csr) {
         let turned = self.turned();
+        let inv_rad_sq = 1.0 / ((1.9 * self.cell) * (1.9 * self.cell));
         raw.at = raw
             .rest
             .iter()
             .zip(&raw.of)
             .map(|(&p, &of)| {
                 let (mut sum, mut all) = (Vec3::ZERO, 0.0);
-                for i in std::iter::once(of).chain(round[of as usize].iter().copied()) {
+                for i in std::iter::once(of).chain(round.row(of as usize).iter().copied()) {
                     let i = i as usize;
                     let off = p - self.rest[i].at;
-                    let w = (1.0 - off.length_squared() / (1.9 * self.cell).powi(2))
-                        .max(0.02)
-                        .powi(3);
+                    let t = (1.0 - off.length_squared() * inv_rad_sq).max(0.02);
+                    let w = t * t * t;
                     sum += (self.at[i] + turned[i] * off) * w;
                     all += w;
                 }
@@ -804,31 +987,33 @@ pub struct Voxels {
 impl Raw {
     /// Takes the steps of the cubes out, and lets the shape neither shrink nor lose its edges.
     fn even(&mut self, times: usize) {
-        let mut near: Vec<Vec<u32>> = vec![Vec::new(); self.rest.len()];
+        let n = self.rest.len();
+        let mut near: Vec<Vec<u32>> = vec![Vec::new(); n];
         for t in &self.faces {
             for k in 0..3 {
+                let row = &mut near[t[k] as usize];
                 for j in [t[(k + 1) % 3], t[(k + 2) % 3]] {
-                    if !near[t[k] as usize].contains(&j) {
-                        near[t[k] as usize].push(j);
+                    if !row.contains(&j) {
+                        row.push(j);
                     }
                 }
             }
         }
+        let mut next = vec![Vec3::ZERO; n];
         for step in 0..2 * times {
             let k = if step % 2 == 0 { 0.55 } else { -0.50 };
-            let new: Vec<Vec3> = (0..self.rest.len())
-                .map(|i| {
-                    let own = &near[i];
-                    if own.is_empty() {
-                        return self.rest[i];
-                    }
-                    let mean =
-                        own.iter().map(|&j| self.rest[j as usize]).sum::<Vec3>() / own.len() as f32;
-                    // The old outside is smooth already.
-                    self.rest[i].lerp(mean, k * self.torn[i].max(0.15))
-                })
-                .collect();
-            self.rest = new;
+            for i in 0..n {
+                let own = &near[i];
+                if own.is_empty() {
+                    next[i] = self.rest[i];
+                    continue;
+                }
+                let mean =
+                    own.iter().map(|&j| self.rest[j as usize]).sum::<Vec3>() / own.len() as f32;
+                // The old outside is smooth already.
+                next[i] = self.rest[i].lerp(mean, k * self.torn[i].max(0.15));
+            }
+            std::mem::swap(&mut self.rest, &mut next);
         }
     }
 

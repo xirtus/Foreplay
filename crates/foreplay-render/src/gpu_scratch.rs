@@ -5,11 +5,15 @@
 //! Shared zero-allocation GPU scratch pool, concise `wgpu` compute/bind-group builders,
 //! and deduplicated math/encoding utilities for `foreplay-render` (`MPL-2.0`, zero `unsafe`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bevy_math::Vec3;
 use bytemuck::Pod;
+use foreplay_core::frame_upload_arena::{
+    DEFAULT_FRAME_CAPACITY_BYTES, FrameUploadArena, WGPU_COPY_BUFFER_ALIGNMENT,
+};
+pub use foreplay_core::frame_upload_arena::ArenaFrameStats;
 use wgpu::util::DeviceExt;
 
 use crate::wgpu_backend::RenderHardwareError;
@@ -1440,6 +1444,13 @@ impl GpuBufferPool {
             .unwrap_or_else(|| panic!("GpuBufferPool missing buffer '{key}'"))
     }
 
+    /// Current reallocation generation of named buffer `key` (`0` if not yet allocated).
+    #[inline]
+    #[must_use]
+    pub fn buffer_generation(&self, key: &str) -> u64 {
+        self.buffers.get(key).map_or(0, GpuBufferSlot::generation)
+    }
+
     /// Borrow a pooled texture immutably by name.
     #[inline]
     #[must_use]
@@ -1542,6 +1553,293 @@ impl GpuBufferPool {
             },
         );
         &self.bind_groups.get(key).expect("just inserted").bind_group
+    }
+}
+
+// ============================================================================
+// 6. Triple-Buffered `GpuStagingRing` (`FrameUploadArena` -> Coalesced Blit)
+// ============================================================================
+
+/// Per-flush summary returned by [`GpuStagingRing::flush`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StagingFlushStats {
+    /// Contiguous byte span uploaded in the single coalesced `queue.write_buffer` call.
+    pub bytes_uploaded: usize,
+    /// Number of `copy_buffer_to_buffer` blits emitted into the frame `CommandEncoder`.
+    pub copies_emitted: usize,
+    /// Number of oversized uploads that fell back to direct `queue.write_buffer` this frame.
+    pub overflow_fallbacks: u64,
+    /// Active triple-buffer frame slot index (`0..3`) flushed.
+    pub slot_index: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PendingArenaCopy {
+    src_offset: u64,
+    dst_key: &'static str,
+    dst_offset: u64,
+    size: u64,
+}
+
+/// Triple-buffered GPU staging ring backed by [`FrameUploadArena`].
+///
+/// Coalesces all steady-state per-frame buffer uploads for [`GpuBufferPool`] slots into a single
+/// contiguous `queue.write_buffer` call onto the active slot buffer plus one coalesced sequence
+/// of `encoder.copy_buffer_to_buffer` commands (one Metal `MTLBlitCommandEncoder`).
+/// Oversized uploads that exceed the active frame slot's remaining capacity fall back cleanly to
+/// a direct `queue.write_buffer` on the destination pooled buffer without panicking.
+#[derive(Debug)]
+pub struct GpuStagingRing {
+    arena: FrameUploadArena,
+    gpu_slots: Option<[wgpu::Buffer; 3]>,
+    pending_copies: Vec<PendingArenaCopy>,
+    flushed_offset: usize,
+    frame_overflow_fallbacks: u64,
+    last_flush_stats: StagingFlushStats,
+    overflow_pad_scratch: Vec<u8>,
+}
+
+impl Default for GpuStagingRing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GpuStagingRing {
+    /// Create a triple-buffered staging ring with the default 4 MiB capacity per frame slot.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_slot_capacity(DEFAULT_FRAME_CAPACITY_BYTES)
+    }
+
+    /// Create a triple-buffered staging ring with `capacity_per_frame` bytes per frame slot
+    /// (rounded up to a multiple of WebGPU's 4-byte `COPY_BUFFER_ALIGNMENT`, minimum 4 bytes).
+    #[must_use]
+    pub fn with_slot_capacity(capacity_per_frame: usize) -> Self {
+        let aligned_cap = (capacity_per_frame.max(WGPU_COPY_BUFFER_ALIGNMENT) + 3) & !3;
+        Self {
+            arena: FrameUploadArena::new(aligned_cap),
+            gpu_slots: None,
+            pending_copies: Vec::with_capacity(64),
+            flushed_offset: 0,
+            frame_overflow_fallbacks: 0,
+            last_flush_stats: StagingFlushStats::default(),
+            overflow_pad_scratch: Vec::new(),
+        }
+    }
+
+    /// Rotate to the next triple-buffered frame slot, clear pending copies, and reset per-frame
+    /// flush statistics (zero heap allocations).
+    pub fn begin_frame(&mut self) {
+        let slot_index = self.arena.begin_frame();
+        self.pending_copies.clear();
+        self.flushed_offset = 0;
+        self.frame_overflow_fallbacks = 0;
+        self.last_flush_stats = StagingFlushStats {
+            bytes_uploaded: 0,
+            copies_emitted: 0,
+            overflow_fallbacks: 0,
+            slot_index,
+        };
+    }
+
+    /// Stage `bytes` destined for pooled buffer `key` (ensuring `usage | COPY_DST` and capacity
+    /// `>= align_up(bytes.len(), 4)`).
+    ///
+    /// Returns `true` when staged in the ring arena (or when `bytes` is empty), and `false` when
+    /// capacity was exceeded and the upload fell back directly to `queue.write_buffer`.
+    pub fn stage_pool_bytes(
+        &mut self,
+        pool: &mut GpuBufferPool,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &'static str,
+        bytes: &[u8],
+        usage: wgpu::BufferUsages,
+    ) -> bool {
+        let aligned_len = (bytes.len() + 3) & !3;
+        let _ = pool.ensure_buffer(
+            device,
+            key,
+            aligned_len as u64,
+            usage | wgpu::BufferUsages::COPY_DST,
+        );
+        pool.invalidate_write_cache(key);
+        if bytes.is_empty() {
+            return true;
+        }
+        self.stage_ensured_pool_bytes(pool, queue, key, bytes, aligned_len)
+    }
+
+    /// Stage `bytes` for pooled buffer `key` ONLY when the buffer was reallocated or
+    /// `(bytes.len(), fnv1a(bytes, generation))` differs from `dedup_cache`.
+    ///
+    /// Returns `true` when an upload was staged (or written via overflow fallback) and `false`
+    /// when skipped as unchanged or empty.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stage_pool_bytes_dedup(
+        &mut self,
+        pool: &mut GpuBufferPool,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &'static str,
+        bytes: &[u8],
+        usage: wgpu::BufferUsages,
+        dedup_cache: &mut HashMap<&'static str, (usize, u64)>,
+    ) -> bool {
+        let aligned_len = (bytes.len() + 3) & !3;
+        let _ = pool.ensure_buffer(
+            device,
+            key,
+            aligned_len as u64,
+            usage | wgpu::BufferUsages::COPY_DST,
+        );
+        let generation = pool.buffer_generation(key);
+        let mut digest = fnv1a_bytes(bytes);
+        fnv1a_mix_u64(&mut digest, generation);
+        if dedup_cache.get(key) == Some(&(bytes.len(), digest)) {
+            return false;
+        }
+        dedup_cache.insert(key, (bytes.len(), digest));
+        pool.invalidate_write_cache(key);
+        if bytes.is_empty() {
+            return false;
+        }
+        let _ = self.stage_ensured_pool_bytes(pool, queue, key, bytes, aligned_len);
+        true
+    }
+
+    fn stage_ensured_pool_bytes(
+        &mut self,
+        pool: &GpuBufferPool,
+        queue: &wgpu::Queue,
+        key: &'static str,
+        bytes: &[u8],
+        aligned_len: usize,
+    ) -> bool {
+        match self.arena.alloc_slice(aligned_len, WGPU_COPY_BUFFER_ALIGNMENT) {
+            Ok(slice) => {
+                slice.bytes[..bytes.len()].copy_from_slice(bytes);
+                if aligned_len > bytes.len() {
+                    slice.bytes[bytes.len()..aligned_len].fill(0);
+                }
+                // Evict any earlier full-overwrite pending copy for the same key so last write wins.
+                self.pending_copies.retain(|c| c.dst_key != key);
+                self.pending_copies.push(PendingArenaCopy {
+                    src_offset: slice.offset,
+                    dst_key: key,
+                    dst_offset: 0,
+                    size: aligned_len as u64,
+                });
+                true
+            }
+            Err(_) => {
+                // Evict any earlier pending staged copy for the same key so flush() cannot
+                // overwrite this newer direct overflow write with stale data.
+                self.pending_copies.retain(|c| c.dst_key != key);
+                self.frame_overflow_fallbacks = self.frame_overflow_fallbacks.saturating_add(1);
+                let dst_buf = pool.buffer(key);
+                if aligned_len == bytes.len() {
+                    queue.write_buffer(dst_buf, 0, bytes);
+                } else {
+                    self.overflow_pad_scratch.clear();
+                    if self.overflow_pad_scratch.capacity() < aligned_len {
+                        self.overflow_pad_scratch
+                            .reserve(aligned_len - self.overflow_pad_scratch.capacity());
+                    }
+                    self.overflow_pad_scratch.extend_from_slice(bytes);
+                    self.overflow_pad_scratch.resize(aligned_len, 0);
+                    queue.write_buffer(dst_buf, 0, &self.overflow_pad_scratch);
+                }
+                false
+            }
+        }
+    }
+
+    /// Flush all pending staged writes into the active triple-buffered GPU slot via a single
+    /// contiguous `queue.write_buffer` and emit `copy_buffer_to_buffer` blits into `encoder`.
+    ///
+    /// Performs zero GPU writes when nothing was staged since the last flush.
+    pub fn flush(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pool: &GpuBufferPool,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> StagingFlushStats {
+        let slot_index = self.arena.active_frame_slot();
+        let total_written = self.arena.bytes_written_this_frame();
+        if self.pending_copies.is_empty() || total_written <= self.flushed_offset {
+            self.pending_copies.clear();
+            let stats = StagingFlushStats {
+                bytes_uploaded: 0,
+                copies_emitted: 0,
+                overflow_fallbacks: self.frame_overflow_fallbacks,
+                slot_index,
+            };
+            self.last_flush_stats = stats;
+            return stats;
+        }
+
+        let slot_cap = (self.arena.capacity_per_frame() as u64).max(WGPU_COPY_BUFFER_ALIGNMENT as u64);
+        let slots = self.gpu_slots.get_or_insert_with(|| {
+            [
+                Self::create_slot_buffer(device, "gpu_staging_ring_slot_0", slot_cap),
+                Self::create_slot_buffer(device, "gpu_staging_ring_slot_1", slot_cap),
+                Self::create_slot_buffer(device, "gpu_staging_ring_slot_2", slot_cap),
+            ]
+        });
+        let slot_buf = &slots[slot_index];
+        let flush_slice = &self.arena.active_flush_slice()[self.flushed_offset..];
+        queue.write_buffer(slot_buf, self.flushed_offset as u64, flush_slice);
+
+        let copies_emitted = self.pending_copies.len();
+        for copy in &self.pending_copies {
+            let dst_buf = pool.buffer(copy.dst_key);
+            encoder.copy_buffer_to_buffer(
+                slot_buf,
+                copy.src_offset,
+                dst_buf,
+                copy.dst_offset,
+                copy.size,
+            );
+        }
+
+        let bytes_uploaded = flush_slice.len();
+        self.flushed_offset = total_written;
+        self.pending_copies.clear();
+
+        let stats = StagingFlushStats {
+            bytes_uploaded,
+            copies_emitted,
+            overflow_fallbacks: self.frame_overflow_fallbacks,
+            slot_index,
+        };
+        self.last_flush_stats = stats;
+        stats
+    }
+
+    fn create_slot_buffer(device: &wgpu::Device, label: &'static str, size: u64) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Snapshot of underlying [`FrameUploadArena`] usage and high-water statistics.
+    #[inline]
+    #[must_use]
+    pub fn stats(&self) -> ArenaFrameStats {
+        self.arena.stats()
+    }
+
+    /// Statistics from the most recent [`Self::flush`] (or reset by [`Self::begin_frame`]).
+    #[inline]
+    #[must_use]
+    pub const fn last_flush_stats(&self) -> StagingFlushStats {
+        self.last_flush_stats
     }
 }
 

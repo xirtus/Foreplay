@@ -35,6 +35,7 @@ use thiserror::Error;
 use crate::SimError;
 use crate::clock::{DEFAULT_SIM_HZ, SimClock, SimRng};
 use crate::digest::SimHasher;
+use crate::finite_math::{finite_nonneg_f64, finite_pos_f64};
 use crate::ids::{ItemId, StableSimId, TagId};
 use crate::inventory::{SimInventory, SimItemCatalog};
 
@@ -152,8 +153,15 @@ impl ChatRateLimitConfig {
     pub fn from_rate_hz(burst_messages: u32, msgs_per_sec: f64, sim_hz: u32) -> Self {
         let hz = f64::from(sim_hz.max(1));
         let burst = u64::from(burst_messages.max(1));
-        let refill_f = ((msgs_per_sec.max(0.0) * 1000.0) / hz).round();
-        let refill_per_tick_milli = if refill_f <= 0.0 { 0 } else { refill_f as u64 };
+        let safe_rate = finite_nonneg_f64(msgs_per_sec);
+        let refill_f = ((safe_rate * 1000.0) / hz).round();
+        let refill_per_tick_milli = if !refill_f.is_finite() || refill_f <= 0.0 {
+            0
+        } else if refill_f >= u64::MAX as f64 {
+            u64::MAX
+        } else {
+            refill_f as u64
+        };
         Self {
             capacity_milli: burst.saturating_mul(1000),
             refill_per_tick_milli,
@@ -319,7 +327,7 @@ impl ChatRouter {
     ) -> Self {
         Self {
             rate_limit,
-            proximity_radius: proximity_radius.max(0.0),
+            proximity_radius: finite_nonneg_f64(proximity_radius),
             scrollback_capacity,
             max_plain_chars: DEFAULT_CHAT_MAX_CHARS,
             next_message_id: 1,
@@ -573,13 +581,22 @@ impl ChatRouter {
                     .participants
                     .get(&sender)
                     .ok_or(ChatError::UnknownParticipant(sender))?;
+                if !self.proximity_radius.is_finite() || self.proximity_radius < 0.0 {
+                    return Ok(out);
+                }
                 let r_sq = self.proximity_radius * self.proximity_radius;
+                if !r_sq.is_finite() {
+                    return Ok(out);
+                }
                 for (&id, p) in &self.participants {
                     let dx = p.position[0] - sender_p.position[0];
                     let dy = p.position[1] - sender_p.position[1];
                     let dz = p.position[2] - sender_p.position[2];
                     let dist_sq = dx * dx + dy * dy + dz * dz;
-                    if dist_sq <= r_sq && (id == sender || !self.is_blocked(id, sender)) {
+                    if dist_sq.is_finite()
+                        && dist_sq <= r_sq
+                        && (id == sender || !self.is_blocked(id, sender))
+                    {
                         out.push(id);
                     }
                 }
@@ -1361,6 +1378,9 @@ pub enum EmoteError {
     UnknownEmote(EmoteId),
 }
 
+/// Maximum emote broadcasts or NPC reactions retained per tick in [`EmoteEventQueue`].
+pub const MAX_EMOTE_EVENTS_PER_TICK: usize = 1024;
+
 /// Per-tick buffer of [`EmoteBroadcast`] and [`EmoteNpcReaction`] events.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmoteEventQueue {
@@ -1369,6 +1389,18 @@ pub struct EmoteEventQueue {
 }
 
 impl EmoteEventQueue {
+    /// Trims queues to [`MAX_EMOTE_EVENTS_PER_TICK`], preserving the most recent entries.
+    pub fn enforce_bounds(&mut self) {
+        if self.broadcasts.len() > MAX_EMOTE_EVENTS_PER_TICK {
+            let excess = self.broadcasts.len() - MAX_EMOTE_EVENTS_PER_TICK;
+            self.broadcasts.drain(0..excess);
+        }
+        if self.npc_reactions.len() > MAX_EMOTE_EVENTS_PER_TICK {
+            let excess = self.npc_reactions.len() - MAX_EMOTE_EVENTS_PER_TICK;
+            self.npc_reactions.drain(0..excess);
+        }
+    }
+
     /// Feeds queued emote broadcasts and NPC reactions into `hasher`.
     pub fn hash_into(&self, hasher: &mut SimHasher) {
         hasher.write_u64(self.broadcasts.len() as u64);
@@ -1412,6 +1444,7 @@ pub fn trigger_emote(
         kind: EmoteBroadcastKind::Started,
         tick,
     });
+    events.enforce_bounds();
     Ok(())
 }
 
@@ -1477,6 +1510,11 @@ pub fn step_emotes_system(
     clock: Res<SimClock>,
     mut events: ResMut<EmoteEventQueue>,
 ) {
+    // Purge prior-tick stale events while preserving current-tick `Started` broadcasts
+    // queued by `trigger_emote` before this system ran.
+    events.broadcasts.retain(|b| b.tick == clock.tick);
+    events.npc_reactions.clear();
+
     let mut actor_positions: BTreeMap<StableSimId, [f64; 3]> = BTreeMap::new();
     let mut new_broadcasts = Vec::new();
 
@@ -1504,7 +1542,13 @@ pub fn step_emotes_system(
         let mut npc_list: Vec<_> = npcs.iter_mut().collect();
         npc_list.sort_by_key(|n| n.npc_id);
         for mut npc in npc_list {
+            if !npc.reaction_radius.is_finite() || npc.reaction_radius < 0.0 {
+                continue;
+            }
             let r_sq = npc.reaction_radius * npc.reaction_radius;
+            if !r_sq.is_finite() {
+                continue;
+            }
             for b in &started {
                 if !npc.watched_tags.is_empty() && !npc.watched_tags.contains(&b.social_tag) {
                     continue;
@@ -1513,7 +1557,8 @@ pub fn step_emotes_system(
                 let dx = npc.position[0] - actor_pos[0];
                 let dy = npc.position[1] - actor_pos[1];
                 let dz = npc.position[2] - actor_pos[2];
-                if dx * dx + dy * dy + dz * dz <= r_sq {
+                let dist_sq = dx * dx + dy * dy + dz * dz;
+                if dist_sq.is_finite() && dist_sq <= r_sq {
                     let reaction = EmoteNpcReaction {
                         npc_id: npc.npc_id,
                         actor: b.actor,
@@ -1527,6 +1572,8 @@ pub fn step_emotes_system(
             }
         }
     }
+
+    events.enforce_bounds();
 }
 
 // ============================================================================
@@ -2118,7 +2165,7 @@ impl GuildRegistry {
             guild_id,
             actor,
             from_inventory,
-            crate::inventory::SimItemStack { item, quantity },
+            crate::inventory::SimItemStack::new(item, quantity),
             false,
             catalog,
             tick,
@@ -2141,7 +2188,7 @@ impl GuildRegistry {
             guild_id,
             actor,
             to_inventory,
-            crate::inventory::SimItemStack { item, quantity },
+            crate::inventory::SimItemStack::new(item, quantity),
             true,
             catalog,
             tick,
@@ -2607,18 +2654,50 @@ impl WaveDirector {
         if wave == 0 {
             return 0;
         }
-        let exp = (wave - 1) as i32;
-        let scaled =
-            f64::from(self.schedule.base_budget) * self.schedule.budget_growth_factor.powi(exp);
-        let linear = f64::from(self.schedule.budget_per_wave_linear) * f64::from(wave - 1);
-        let player_mult = 1.0
-            + f64::from(self.active_player_count.saturating_sub(1))
-                * self.schedule.player_budget_scale.max(0.0);
+        let wave_minus_one = wave - 1;
+        let exp = i32::try_from(wave_minus_one).unwrap_or(i32::MAX);
+        let growth = finite_pos_f64(self.schedule.budget_growth_factor, 1.0);
+        let base = f64::from(self.schedule.base_budget);
+        let scaled = if base == 0.0 {
+            0.0
+        } else if growth == 1.0 || exp == 0 {
+            base
+        } else {
+            let factor = growth.powi(exp);
+            if factor.is_finite() {
+                base * factor
+            } else if growth > 1.0 {
+                f64::from(u32::MAX)
+            } else {
+                0.0
+            }
+        };
+        let linear = f64::from(self.schedule.budget_per_wave_linear) * f64::from(wave_minus_one);
+        let player_scale = finite_nonneg_f64(self.schedule.player_budget_scale);
+        let player_mult = 1.0 + f64::from(self.active_player_count.saturating_sub(1)) * player_scale;
         let mut total = (scaled + linear) * player_mult;
         if self.is_boss_wave(wave) {
-            total *= self.schedule.boss_budget_multiplier.max(1.0);
+            let boss_mult = if self.schedule.boss_budget_multiplier.is_finite() {
+                self.schedule.boss_budget_multiplier.max(1.0)
+            } else {
+                1.0
+            };
+            total *= boss_mult;
         }
-        total.round().max(1.0) as u32
+        if !total.is_finite() {
+            if total.is_sign_positive() && total.is_infinite() {
+                return u32::MAX;
+            }
+            return 1;
+        }
+        let rounded = total.round();
+        if rounded <= 1.0 {
+            1
+        } else if rounded >= f64::from(u32::MAX) {
+            u32::MAX
+        } else {
+            rounded as u32
+        }
     }
 
     /// Starts Wave 1 immediately (or enters `Failed` if objective HP is already `<= 0`).
@@ -2666,7 +2745,7 @@ impl WaveDirector {
     pub fn skip_intermission(&mut self) -> Vec<WaveEvent> {
         let mut events = Vec::new();
         if matches!(self.phase, WavePhase::Intermission { .. }) {
-            let next_wave = self.current_wave + 1;
+            let next_wave = self.current_wave.saturating_add(1);
             self.begin_wave(next_wave, &mut events);
         }
         self.last_tick_events = events.clone();
@@ -2730,7 +2809,7 @@ impl WaveDirector {
             }
             WavePhase::Intermission { remaining_ticks } => {
                 if remaining_ticks <= 1 {
-                    let next_wave = self.current_wave + 1;
+                    let next_wave = self.current_wave.saturating_add(1);
                     self.begin_wave(next_wave, &mut events);
                 } else {
                     self.phase = WavePhase::Intermission {
@@ -2753,8 +2832,8 @@ impl WaveDirector {
                 && self.alive_enemies < alive_cap
             {
                 if let Some(cmd) = self.try_spend_next_spawn() {
-                    self.alive_enemies += 1;
-                    self.total_spawns += 1;
+                    self.alive_enemies = self.alive_enemies.saturating_add(1);
+                    self.total_spawns = self.total_spawns.saturating_add(1);
                     events.push(WaveEvent::EnemySpawned(cmd));
                     self.spawn_cooldown_ticks = self.schedule.spawn_interval_ticks;
                     if self.schedule.spawn_interval_ticks == 0 {
@@ -2789,7 +2868,7 @@ impl WaveDirector {
         let mut events = Vec::new();
         if self.alive_enemies > 0 {
             self.alive_enemies -= 1;
-            self.total_kills += 1;
+            self.total_kills = self.total_kills.saturating_add(1);
         }
         events.push(WaveEvent::EnemyDied {
             archetype_id,
@@ -2838,13 +2917,13 @@ impl WaveDirector {
         }
 
         if self.schedule.intermission_ticks == 0 {
-            self.begin_wave(cleared_wave + 1, events);
+            self.begin_wave(cleared_wave.saturating_add(1), events);
         } else {
             self.phase = WavePhase::Intermission {
                 remaining_ticks: self.schedule.intermission_ticks,
             };
             events.push(WaveEvent::IntermissionStarted {
-                next_wave: cleared_wave + 1,
+                next_wave: cleared_wave.saturating_add(1),
                 duration_ticks: self.schedule.intermission_ticks,
             });
         }

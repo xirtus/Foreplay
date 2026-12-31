@@ -896,10 +896,11 @@ pub unsafe extern "C" fn gdext_physics_server_3d_sphere_shape_create(radius: f32
 pub unsafe extern "C" fn gdext_physics_server_3d_box_shape_create(
     half_extents: *const [f32; 3],
 ) -> u64 {
-    // SAFETY: Fallback to [0.5; 3] when null; otherwise caller guarantees valid `[f32; 3]`.
     let he = if half_extents.is_null() {
         [0.5; 3]
     } else {
+        // SAFETY: `half_extents` was checked non-null; caller guarantees it is properly aligned
+        // and points to an initialized `[f32; 3]` valid for the duration of this call.
         unsafe { *half_extents }
     };
     access_servers(|s| s.physics3d.box_shape_create(he))

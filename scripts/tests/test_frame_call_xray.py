@@ -260,6 +260,7 @@ pub fn show_ui(ui: &Ui, app: &App) {
     apply_theme(ui.ctx());
     let _inp = ui.input(|i| i.clone());
     let _nodes = app.nodes.clone();
+    let _slice = &creases.nodes[l.nodes.clone()];
     let _delta = ImageDelta::full(img, opts);
     tex.set(color_img, opts);
 }

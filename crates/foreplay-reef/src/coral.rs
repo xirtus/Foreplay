@@ -158,15 +158,44 @@ fn melt(a: f32, b: f32, k: f32) -> f32 {
 /// Squared distance to the nearest of one scattered point in each unit cell.
 fn lumps(p: Vec3) -> f32 {
     let c = p.floor();
-    let mut near = f32::INFINITY;
-    for k in 0..27 {
-        let q = c + Vec3::new((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - Vec3::ONE;
+    let f = p - c;
+    let hash_at = |q: Vec3| {
         let i = (q.x as i32)
             .wrapping_mul(73_856_093)
             .wrapping_add((q.y as i32).wrapping_mul(19_349_663))
             .wrapping_add((q.z as i32).wrapping_mul(83_492_791));
-        let at = q + Vec3::new(cell(i, 1), cell(i, 2), cell(i, 3));
-        near = near.min(p.distance_squared(at));
+        Vec3::new(cell(i, 1), cell(i, 2), cell(i, 3))
+    };
+    let mut near = f.distance_squared(hash_at(c));
+    let axis_min = |o: i32, fk: f32| match o {
+        -1 => fk,
+        1 => 1.0 - fk,
+        _ => 0.0,
+    };
+    for oz in -1..=1 {
+        let dz = axis_min(oz, f.z);
+        let dz2 = dz * dz;
+        if dz2 >= near {
+            continue;
+        }
+        for oy in -1..=1 {
+            let dy = axis_min(oy, f.y);
+            let dyz2 = dz2 + dy * dy;
+            if dyz2 >= near {
+                continue;
+            }
+            for ox in -1..=1 {
+                if ox == 0 && oy == 0 && oz == 0 {
+                    continue;
+                }
+                let dx = axis_min(ox, f.x);
+                if dyz2 + dx * dx >= near {
+                    continue;
+                }
+                let q = c + Vec3::new(ox as f32, oy as f32, oz as f32);
+                near = near.min(p.distance_squared(q + hash_at(q)));
+            }
+        }
     }
     near
 }
@@ -205,19 +234,29 @@ impl Canvas {
             k(hi.z, 2),
         );
         let ab = b.0 - a.0;
-        let l = ab.length_squared().max(1e-12);
+        let inv_l = 1.0 / ab.length_squared().max(1e-12);
+        let dr = b.1 - a.1;
+        let dw = b.2 - a.2;
+        let [nx, ny, _] = g.n;
+        let h = g.h;
+        let origin = g.origin;
         for z in z0..=z1 {
+            let pz = origin.z + z as f32 * h;
+            let zb = z * ny * nx;
             for y in y0..=y1 {
+                let py = origin.y + y as f32 * h;
+                let row = zb + y * nx;
                 for x in x0..=x1 {
-                    let p = g.point(x, y, z);
-                    let t = ((p - a.0).dot(ab) / l).clamp(0.0, 1.0);
-                    let d = (p - a.0 - ab * t).length() - (a.1 + (b.1 - a.1) * t);
+                    let p = Vec3::new(origin.x + x as f32 * h, py, pz);
+                    let pa = p - a.0;
+                    let t = (pa.dot(ab) * inv_l).clamp(0.0, 1.0);
+                    let d = (pa - ab * t).length() - (a.1 + dr * t);
                     if d > pad {
                         continue;
                     }
-                    let i = x + g.n[0] * (y + g.n[1] * z);
+                    let i = row + x;
                     if d < g.v[i] {
-                        self.way[i] = a.2 + (b.2 - a.2) * t;
+                        self.way[i] = a.2 + dw * t;
                     }
                     let e = (blend - (d - g.v[i]).abs()).max(0.0) / blend;
                     g.v[i] = g.v[i].min(d) - e * e * blend * 0.25;
@@ -237,9 +276,8 @@ impl Canvas {
         fill_voids(&mut self.g);
         self.g.keep_largest();
         self.g.close();
-        let g = self.g.clone();
         finish(&self.g, spec.coral as u32, &spec.triangles, true, &|p| {
-            g.sample_of(&self.way, p)
+            self.g.sample_of(&self.way, p)
         })
     }
 }
@@ -419,15 +457,21 @@ fn table(spec: &CoralSpec, r: &mut Rng) -> Piece {
         if v < 0.02 { v } else { old.v[i].min(v) }
     });
     // the deck is youngest at its rim
-    let n = c.g.n;
-    for (i, w) in c.way.iter_mut().enumerate() {
-        let p = c.g.origin
-            + Vec3::new(
-                (i % n[0]) as f32,
-                (i / n[0] % n[1]) as f32,
-                (i / (n[0] * n[1])) as f32,
-            ) * c.g.h;
-        *w = 0.30 * smooth(0.45, 0.8, p.y / deck) + 0.62 * smooth(0.90, 1.0, rim(p));
+    let [nx, ny, nz] = c.g.n;
+    let h_g = c.g.h;
+    let o_g = c.g.origin;
+    for z in 0..nz {
+        let pz = o_g.z + z as f32 * h_g;
+        let zb = z * ny * nx;
+        for y in 0..ny {
+            let py = o_g.y + y as f32 * h_g;
+            let base_w = 0.30 * smooth(0.45, 0.8, py / deck);
+            let row = &mut c.way[zb + y * nx..zb + (y + 1) * nx];
+            for (x, w) in row.iter_mut().enumerate() {
+                let p = Vec3::new(o_g.x + x as f32 * h_g, py, pz);
+                *w = base_w + 0.62 * smooth(0.90, 1.0, rim(p));
+            }
+        }
     }
     let spikes = spec.triangles.map(|t| if t < 600 { 0 } else { t * 5 / 6 });
     let deck_only = CoralSpec {

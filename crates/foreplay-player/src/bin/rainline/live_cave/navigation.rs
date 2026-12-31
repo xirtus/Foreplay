@@ -146,7 +146,7 @@ impl CaveNavigation {
             }
             self.retained
                 .topology
-                .lanes
+                .lanes()
                 .values()
                 .filter_map(|lane| {
                     let (_, distance, point) = lane.nearest_point(floor)?;

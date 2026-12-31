@@ -72,8 +72,21 @@ pub mod inner_body;
 pub mod inner_rig;
 pub mod cheeks;
 pub mod jiggle;
+pub mod dual_pack;
+#[cfg(feature = "gpu")]
+pub mod flesh_gpu;
+pub mod flesh_lod;
 #[cfg(feature = "gpu")]
 pub mod jiggle_gpu;
+pub mod jiggle_modal;
+#[cfg(feature = "gpu")]
+pub mod jiggle_modal_gpu;
+#[cfg(feature = "gpu")]
+pub mod muscles_gpu;
+#[cfg(feature = "gpu")]
+pub mod cloth_lod_gpu;
+#[cfg(feature = "gpu")]
+pub mod nedo_gpu;
 pub mod lands;
 pub mod life;
 mod share;
@@ -91,6 +104,7 @@ mod measured;
 pub mod motion;
 pub mod muscles;
 pub mod skin_veins;
+pub mod soft_tissue_gpu;
 pub mod vessels;
 pub mod mover;
 pub mod outfit;
@@ -101,16 +115,30 @@ pub mod together;
 pub mod musician;
 pub mod playing;
 pub mod using;
+pub mod scan_bake;
 pub mod scan_cast;
 pub mod scan_face;
 pub mod scan_feature;
 
 pub use attire::Attire;
-pub use body_layers::{BodyLayers, Bone, FatPad, Muscle};
+pub use body_layers::{
+    BodyArchetype, BodyLayers, Bone, FatPad, Muscle, SOFT_TISSUE_REGIONS, SoftTissueProfile,
+    SoftTissueRegion, SoftTissueRegionControl,
+};
 pub use body_shape::{BodyArea, BodyDetail, BodyShape, BodyTape};
 pub use body_types::{BODY_TYPES, BodyType, body_type};
 pub use face::{Expression, FaceMuscles};
 pub use flesh::{Flesh, FleshDrive, MovingMuscles};
+#[cfg(feature = "gpu")]
+pub use flesh_gpu::{
+    ResidentFleshBatchGpu, ResidentFrame, build_person_modal_with_soft_tissue,
+};
+#[cfg(feature = "gpu")]
+pub use muscles_gpu::MovingMusclesBatchGpu;
+#[cfg(feature = "gpu")]
+pub use cloth_lod_gpu::CrowdClothLodBatchGpu;
+#[cfg(feature = "gpu")]
+pub use nedo_gpu::{NedoClothBatchGpu, NedoGemmPrecision, NedoNetGpu};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};
 pub use foreplay_motion::own::Style;
 pub use inner_body::{
@@ -120,6 +148,9 @@ pub use cheeks::Cheeks;
 pub use jiggle::{Jiggle, JiggleControls, JiggleDrive, breath_field, breathe, slack_at};
 #[cfg(feature = "gpu")]
 pub use jiggle_gpu::{JiggleBatchGpu, JiggleFrame};
+pub use jiggle_modal::{MODAL_COUNT, ModalJiggle};
+#[cfg(feature = "gpu")]
+pub use jiggle_modal_gpu::{ModalFrame, ModalJiggleBatchGpu};
 pub use life::{Hormones, Life};
 pub use motion::Motion;
 pub use living::{LivingSkin, SkinControls};
@@ -129,7 +160,7 @@ pub use musician::{Held, Musician};
 pub use together::Partner;
 pub use using::User;
 pub use vessels::{Vessel, surface_veins, vessels as limb_vessels};
-pub use muscles::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState};
+pub use muscles::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState, VoluntaryFlex};
 pub use inner_rig::{InnerRig, fit_stance};
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};
@@ -139,3 +170,7 @@ pub use resting::{MicroPulse, MicroPulseKind, RestingFace};
 pub use scan_cast::{GroupFace, SCAN_CAST, ScanPerson, scan_person};
 pub use scan_face::{ScanExpression, ScanFaces, ScanGroup};
 pub use scan_feature::ScanFeature;
+pub use soft_tissue_gpu::{
+    VertexSoftTissueScale, flex_muscle_gains_for_gpu, soft_tissue_region_weights,
+    vertex_soft_tissue_scales,
+};

@@ -31,6 +31,40 @@ for k in knobs(LandPlant::Oak) { /* label, hint, unit, least, usual, most, basic
 `plant.sword_fern` and so on. Leaves, petals and bark are separate parts, so a picked colour is applied
 without growing anything again. `Grown::native` holds a `LandGrown` with the style and the meshes.
 
+## Bark at the growing site
+
+`Style::grow` and `Style::grow_within` bake bark into the linear vertex colours
+of trees and shrubs. The default is a partly exposed, moderately damp site.
+To use a map, sample the ground at the roots after the latest weather event.
+The inputs are normalized to 0 through 1.
+
+```rust
+use foreplay_flora::garden::{BarkSite, LandLod, LandPlant, Style};
+let mut style = Style::new(LandPlant::Fir);
+style.bark_site = BarkSite {
+    exposure: ground.sunlight.get_f32(x, z),
+    moisture: ground.moisture.get_f32(x, z),
+    nutrients: ground.nutrients.get_f32(x, z),
+    weathering: ground.weathering.get_f32(x, z),
+    wetness: 0.0,
+};
+let fir = style.grow_within(465, LandLod::Distant, 12_000);
+```
+
+Broad bleaching follows open faces and stem thickness over roughly two metres.
+Damp recesses and nutrient-rich ground favour lichen patches 18–32 cm across.
+The nearest mesh adds streaks about 24 mm wide. The distant mesh drops both
+finer layers. Each band uses the same seed and tree-local coordinates across
+detail levels. Existing species patterns, the moss slider and colour overrides
+remain in effect. This is a vertex approximation, so sparse rings limit the
+smallest visible detail.
+
+`weathering` measures accumulated exposure. Regenerating a mesh never advances
+the clock. Set `wetness` for temporary surface water only when baking wet
+albedo and wood roughness. Leave it at zero when the renderer applies wetting.
+The winter crossing shares one fir prototype and weights its site by tree cover
+across the map. The raw forest model from `Style::model` keeps its own shader.
+
 ## Triangles
 
 | | Near | Middle | Far | Distant |

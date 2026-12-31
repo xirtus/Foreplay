@@ -31,7 +31,7 @@ fn cs_eval_flora_splats_and_kan(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 4-tier blue-noise stochastic transition: 140..200m splats -> 200+ m KAN + hierarchical far aggregates
     let use_far_kan = blue_noise_lod_transition(px, dist_m, 200.0, 260.0);
     let view_dir = normalize(frame.cam_pos.xyz - pos);
-    let species_id = min(s.flags_lod & 0xFFu, arrayLength(&kan_tables) - 1u);
+    let n_kan = arrayLength(&kan_tables);
 
     let cr = eval_causal_flora_response(
         frame.causal.x,
@@ -43,7 +43,8 @@ fn cs_eval_flora_splats_and_kan(@builtin(global_invocation_id) gid: vec3<u32>) {
         false,
     );
 
-    if (use_far_kan) {
+    if (use_far_kan && n_kan > 0u) {
+        let species_id = min(s.flags_lod & 0xFFu, n_kan - 1u);
         let kan = eval_light_field_kan_2kib(
             kan_tables[species_id],
             view_dir,
@@ -88,10 +89,13 @@ fn cs_trace_flora_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let q = ray_queries[qi];
-    let sp = min(bitcast<u32>(q.dir_species.w), arrayLength(&leaf_omms) - 1u);
-    if (omm64_alpha_skip(leaf_omms[sp].omm2_tri0, q.bary_uv.xyz)) {
-        out_radiance[qi] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
-        return;
+    let n_omms = arrayLength(&leaf_omms);
+    if (n_omms > 0u) {
+        let sp = min(bitcast<u32>(q.dir_species.w), n_omms - 1u);
+        if (omm64_alpha_skip(leaf_omms[sp].omm2_tri0, q.bary_uv.xyz)) {
+            out_radiance[qi] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+            return;
+        }
     }
     let n_splats = arrayLength(&splats);
     if (n_splats == 0u) {

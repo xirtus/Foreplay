@@ -210,6 +210,10 @@ pub struct JiggleBatchGpu {
     out_buf: wgpu::Buffer,
     readback_buf: wgpu::Buffer,
     static_buf: wgpu::Buffer,
+    has_timestamp_query: bool,
+    ts_query_set: Option<wgpu::QuerySet>,
+    ts_resolve_buf: Option<wgpu::Buffer>,
+    ts_readback_buf: Option<wgpu::Buffer>,
 
     ctrl_stage: Vec<PersonCtrl>,
     mats_stage: Vec<[f32; 4]>,
@@ -396,9 +400,14 @@ impl JiggleBatchGpu {
             apply_limit_buckets: false,
         }))
         .map_err(|e| format!("no GPU adapter: {e}"))?;
+        let want_ts = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("foreplay-people-jiggle-gpu"),
-            required_features: wgpu::Features::empty(),
+            required_features: if want_ts {
+                wgpu::Features::TIMESTAMP_QUERY
+            } else {
+                wgpu::Features::empty()
+            },
             required_limits: wgpu::Limits::default(),
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             memory_hints: wgpu::MemoryHints::Performance,
@@ -907,6 +916,30 @@ impl JiggleBatchGpu {
             ),
         };
 
+        let has_timestamp_query = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (ts_query_set, ts_resolve_buf, ts_readback_buf) = if has_timestamp_query {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("jiggle_ts"),
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            });
+            let res = make_buf(
+                device,
+                "jiggle_ts_resolve",
+                16,
+                wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            );
+            let rb = make_buf(
+                device,
+                "jiggle_ts_readback",
+                16,
+                wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            );
+            (Some(qs), Some(res), Some(rb))
+        } else {
+            (None, None, None)
+        };
+
         Ok(Self {
             n_people,
             n_verts,
@@ -926,6 +959,10 @@ impl JiggleBatchGpu {
             out_buf,
             readback_buf,
             static_buf,
+            has_timestamp_query,
+            ts_query_set,
+            ts_resolve_buf,
+            ts_readback_buf,
             ctrl_stage,
             mats_stage: vec![[0.0; 4]; total_b * 3],
             skin_stage: vec![[0.0; 4]; total_v],
@@ -967,9 +1004,45 @@ impl JiggleBatchGpu {
         &self.out_buf
     }
 
+    /// Bone matrix input buffer (`3 * vec4<f32>` rows per `(person, bone)`), for GPU-resident pipelines.
+    #[must_use]
+    pub fn mats_buffer(&self) -> &wgpu::Buffer {
+        &self.mats_buf
+    }
+
+    /// Skin position input buffer (`vec4<f32>` per `(person, vert)`), for GPU-resident skinning.
+    #[must_use]
+    pub fn skin_buffer(&self) -> &wgpu::Buffer {
+        &self.skin_buf
+    }
+
+    /// Optional muscle tension input buffer (`f32` per `(person, vert)`).
+    #[must_use]
+    pub fn tension_buffer(&self) -> &wgpu::Buffer {
+        &self.tension_buf
+    }
+
+    /// Per-person control buffer (`32 B` `PersonCtrl` per person).
+    #[must_use]
+    pub fn person_ctrl_buffer(&self) -> &wgpu::Buffer {
+        &self.person_ctrl_buf
+    }
+
+    /// Whether hardware GPU timestamp queries are enabled on this device.
+    #[must_use]
+    pub fn has_timestamp_query(&self) -> bool {
+        self.has_timestamp_query
+    }
+
     /// Marks one person as cut/teleported (equivalent to `Jiggle::reset`).
-    pub fn reset_person(&mut self, _queue: &wgpu::Queue, person: usize) {
+    /// Writes `reset_req = 1` immediately for GPU-resident `prepare_uniforms` + `encode_step`
+    /// callers, and also records the pending reset for the next [`Self::step`].
+    pub fn reset_person(&mut self, queue: &wgpu::Queue, person: usize) {
+        assert!(person < self.n_people as usize, "person index {person} out of bounds (n={})", self.n_people);
         self.pending_reset[person] = 1;
+        let reset_val = 1u32;
+        let byte_off = (person * size_of::<PersonCtrl>() + 28) as u64;
+        queue.write_buffer(&self.person_ctrl_buf, byte_off, bytemuck::bytes_of(&reset_val));
     }
 
     /// Updates tight-clothing support for one person (equivalent to `Jiggle::wear`).
@@ -1060,6 +1133,11 @@ impl JiggleBatchGpu {
             }
             k
         } else {
+            // Non-zero invalid dt (< 1e-6 or > 0.25 or NaN) forces a cut on every person,
+            // resetting `left` to 0.0 on the GPU so future 60 Hz frames don't stay latched at 5 ticks!
+            if dt != 0.0 {
+                self.max_left = 0.0;
+            }
             0
         };
         let inv_dt = if dt != 0.0 { 1.0 / dt } else { 0.0 };
@@ -1075,7 +1153,7 @@ impl JiggleBatchGpu {
             inv_dt,
             max_ticks,
             tick_idx: 0,
-            creep_back: 1.0 - (-dt / CREEP_TIME).exp(),
+            creep_back: if dt_ok { 1.0 - (-dt / CREEP_TIME).exp() } else { 0.0 },
             _pad0: 0,
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
@@ -1106,9 +1184,14 @@ impl JiggleBatchGpu {
         let wg_p = self.n_people.div_ceil(64);
         let wg_h = self.n_people * 2;
 
+        let ts_writes = self.ts_query_set.as_ref().map(|qs| wgpu::ComputePassTimestampWrites {
+            query_set: qs,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: Some(1),
+        });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("jiggle_gpu"),
-            timestamp_writes: None,
+            timestamp_writes: ts_writes,
         });
 
         pass.set_pipeline(&self.pipes.prep_bones);
@@ -1172,6 +1255,33 @@ impl JiggleBatchGpu {
         pass.set_pipeline(&self.pipes.hang_swing);
         pass.set_bind_group(0, &self.bgs.hang_swing, &[]);
         pass.dispatch_workgroups(wg_h, 1, 1);
+        drop(pass);
+        if let (Some(qs), Some(res)) = (&self.ts_query_set, &self.ts_resolve_buf) {
+            encoder.resolve_query_set(qs, 0..2, res, 0);
+        }
+    }
+
+    /// Reads the GPU compute-pass elapsed time (milliseconds) from the last [`Self::encode_step`]
+    /// if hardware `TIMESTAMP_QUERY` is supported.
+    pub fn read_last_gpu_ms(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<f32> {
+        let (res, rb) = (self.ts_resolve_buf.as_ref()?, self.ts_readback_buf.as_ref()?);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("jiggle_ts_copy") });
+        enc.copy_buffer_to_buffer(res, 0, rb, 0, 16);
+        queue.submit([enc.finish()]);
+        let slice = rb.slice(..16);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().ok()?.ok()?;
+        let data = slice.get_mapped_range().ok()?;
+        let ts: &[u64] = bytemuck::cast_slice(&data);
+        let dt_ticks = ts[1].saturating_sub(ts[0]);
+        drop(data);
+        rb.unmap();
+        let period_ns = f64::from(queue.get_timestamp_period());
+        Some((dt_ticks as f64 * period_ns * 1e-6) as f32)
     }
 
     /// Reads back the latest GPU positions into `out` (`len == n_people * n_verts`).

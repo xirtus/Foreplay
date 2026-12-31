@@ -58,6 +58,10 @@ pub struct Match {
     clock: f32,
     seed: u32,
     n: u32,
+    /// Team that scored most recently (for goal credit / conceding-team faceoff).
+    last_scorer: Option<usize>,
+    /// Team slated to receive center-ice faceoff priority after a goal reset.
+    faceoff_team: Option<usize>,
 }
 
 /// How far to the side (left is 1) and up the ice each of them plays: two
@@ -95,6 +99,8 @@ impl Match {
             clock: 0.0,
             seed,
             n: 0,
+            last_scorer: None,
+            faceoff_team: None,
         }
     }
 
@@ -129,6 +135,18 @@ impl Match {
     #[must_use]
     pub fn plan(&self) -> Want {
         self.plan
+    }
+
+    /// The team that scored the most recent goal, if any.
+    #[must_use]
+    pub fn last_scorer(&self) -> Option<usize> {
+        self.last_scorer
+    }
+
+    /// The team that conceded the most recent goal, if any.
+    #[must_use]
+    pub fn last_conceded(&self) -> Option<usize> {
+        self.last_scorer.map(|k| 1 - k)
     }
 
     /// The team that has the puck, if one has.
@@ -180,7 +198,13 @@ impl Match {
         self.phase = match self.phase {
             Phase::Lines(t) => self.line_up(t + dt),
             Phase::Scored(k, t) if t > 4.0 => {
-                let _ = k;
+                if k < 2 {
+                    self.last_scorer = Some(k);
+                    self.faceoff_team = Some(1 - k);
+                }
+                self.held = 0.0;
+                self.plan = Want::Watch;
+                self.reach.iter_mut().for_each(|r| *r = 0.0);
                 Phase::Lines(0.0)
             }
             Phase::Scored(k, t) => Phase::Scored(k, t + dt),
@@ -233,8 +257,11 @@ impl Match {
         if plays && all.contains(Touch::GOAL) {
             // The net it is in.
             let k = usize::from(self.goals[1].at.distance(self.puck.at) < self.goals[0].at.distance(self.puck.at));
-            self.score[1 - k] += 1;
-            self.phase = Phase::Scored(1 - k, 0.0);
+            let scorer = 1 - k;
+            self.score[scorer] += 1;
+            self.last_scorer = Some(scorer);
+            self.faceoff_team = Some(k);
+            self.phase = Phase::Scored(scorer, 0.0);
             (self.held, self.plan) = (0.0, Want::Watch);
         }
         if self.now[t].sent {
@@ -278,8 +305,11 @@ impl Match {
             // It is dropped between the two in the middle.
             self.puck = Ball::of(Make::PUCK, spot + Vec3::Y * 0.9);
             (self.turn, self.held, self.plan) = (self.first(None).0, 0.0, Want::Watch);
-            let win = self.dice() < 0.5;
-            if let Some(i) = (0..self.players.len()).find(|i| self.role(*i) == 0 && (self.team[*i] == 1) == win) {
+            let win_team = match self.faceoff_team.take() {
+                Some(k) if k < 2 => k,
+                _ => usize::from(self.dice() < 0.5),
+            };
+            if let Some(i) = (0..self.players.len()).find(|i| self.role(*i) == 0 && self.team[*i] == win_team) {
                 self.turn = i;
             }
             self.safe = 0.9;
@@ -759,18 +789,27 @@ mod tests {
             let (mut stuck, mut most) = (0.0f32, 0.0f32);
             let minutes = 3;
             for i in 0..60 * 60 * minutes {
-                let (plan, turn) = (g.plan(), g.turn);
-                let (at, _, v) = g.players[turn].place();
-                let p = g.puck.at;
+                let (plan, turn, prev_phase) = (g.plan(), g.turn, g.phase);
+                let (prev_at, _, prev_v) = g.players[turn].place();
+                let prev_p = g.puck.at;
                 g.step(DT);
                 assert!(g.puck.at.is_finite() && g.rink.inside(g.puck.at).0 > -0.3, "{i}: puck at {}", g.puck.at);
+                if prev_phase == Phase::Play && g.phase == Phase::Play {
+                    assert!(
+                        prev_at.is_finite() && prev_v.is_finite() && prev_p.is_finite(),
+                        "{i}: non-finite pre-step state"
+                    );
+                    let p_step = g.puck.at.distance(prev_p);
+                    assert!(p_step < 2.0, "{i}: puck tunneled {p_step:.3} m in one tick");
+                    let sk_step = g.players[turn].place().0.distance(prev_at);
+                    assert!(sk_step < 0.8, "{i}: skater jumped {sk_step:.3} m in one tick");
+                }
                 if g.now[turn].sent {
                     match plan {
                         Want::Pass(_) => { passes += 1; meant = Some(g.team[turn]); }
                         _ => shots[g.team[turn]] += 1,
                     }
                 }
-                let _ = (at, v, p);
                 if let Some(k) = g.owner() {
                     has[k] += DT;
                     if meant.take().is_some_and(|m| m == k) { came += 1 }
@@ -800,5 +839,48 @@ mod tests {
             assert!(over == 0, "{over}");
             [all, passes, came]
         }
+    }
+
+    #[test]
+    fn scored_phase_preserves_credit_and_gives_conceding_team_faceoff() {
+        for scorer in [0usize, 1usize] {
+            let mut g = game(3, Vec2::new(7.0, 12.0), 11 + scorer as u32);
+            assert_eq!(g.last_scorer(), None);
+            assert_eq!(g.last_conceded(), None);
+            g.phase = Phase::Scored(scorer, 4.1);
+            g.reach.fill(0.3);
+            g.held = 2.0;
+            g.plan = Want::Pass(Vec3::Z * 5.0);
+
+            g.step(DT);
+            assert_eq!(g.phase, Phase::Lines(0.0));
+            assert_eq!(g.last_scorer(), Some(scorer));
+            assert_eq!(g.last_conceded(), Some(1 - scorer));
+            assert_eq!(g.held, 0.0);
+            assert_eq!(g.plan(), Want::Watch);
+            assert!(g.reach.iter().all(|&r| r == 0.0));
+
+            // Advance until center-ice faceoff drops into Play.
+            let mut entered_play = false;
+            for _ in 0..60 * 12 {
+                g.step(DT);
+                if g.phase == Phase::Play {
+                    entered_play = true;
+                    break;
+                }
+            }
+            assert!(entered_play, "expected transition from Lines to Play");
+            assert_eq!(g.team[g.turn], 1 - scorer, "conceding team must receive post-goal faceoff");
+            assert_eq!(g.last_scorer(), Some(scorer));
+            assert_eq!(g.last_conceded(), Some(1 - scorer));
+        }
+
+        // Invalid team index in Phase::Scored must not panic or corrupt credit.
+        let mut g = game(3, Vec2::new(7.0, 12.0), 42);
+        g.phase = Phase::Scored(7, 4.1);
+        g.step(DT);
+        assert_eq!(g.phase, Phase::Lines(0.0));
+        assert_eq!(g.last_scorer(), None);
+        assert_eq!(g.last_conceded(), None);
     }
 }
