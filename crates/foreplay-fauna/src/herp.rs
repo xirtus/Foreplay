@@ -9,6 +9,7 @@
 
 pub mod furred;
 pub mod kinds;
+pub mod swims;
 
 use crate::coat::{Skin, smooth};
 use crate::flesh::{Body, Vertex};
@@ -299,6 +300,12 @@ impl Kind {
         (trunk, legs, at)
     }
 
+    /// How it swims, for those that do.
+    #[must_use]
+    pub fn water(&self) -> Option<&'static foreplay_motion::animal::water::Way> {
+        (self.who == AnimalEye::Axolotl).then_some(&foreplay_motion::animal::water::AXOLOTL)
+    }
+
     /// Where a place is on it.
     #[must_use]
     pub fn at(&self, p: Vec3) -> At {
@@ -515,7 +522,8 @@ impl Kind {
         let (mut bones, mut legs) = Plan::frame(
             [spine(loin), spine(back), spine(neck), spine(nape), spine(poll), low_nose],
             spine(rump),
-            [ear, ear - Vec3::Z * 0.02 * (deep * self.scale)],
+            // Gills hang where others have ears.
+            if self.who == AnimalEye::Axolotl { kinds::gill().map(|m| self.put(m)) } else { [ear, ear - Vec3::Z * 0.02 * (deep * self.scale)] },
             [middle(tail[0]), middle(tail[1])],
             &Limb { blade: Some(blade), joints: front },
             &Limb { blade: None, joints: limb(1) },
@@ -703,12 +711,27 @@ pub(crate) fn grow(plan: &Plan, kind: &'static Kind, cell: f32) -> Body {
         let dressed = crate::flesh::each(skin.p.len(), |i| {
             let (p, n) = (skin.p[i], skin.n[i]);
             let dye = kind.dye(p);
-            bends(Vertex {
+            let gills = |v: Vertex| {
+                let q = kind.back(p);
+                let part = if kind.who == AnimalEye::Axolotl { kinds::on_gill(vec3(q.x, q.y, q.z.abs())) } else { 0.0 };
+                if part <= 0.0 {
+                    return v;
+                }
+                // It is bound to one or two bones here, so there is room for a third.
+                let mut v = v;
+                let least = (0..4).min_by(|&i, &j| v.weights[i].total_cmp(&v.weights[j])).unwrap_or(3);
+                let others = (1.0 - v.weights[least]).max(1e-6);
+                v.weights = v.weights.map(|w| w * (1.0 - part) / others);
+                v.weights[least] = part;
+                v.bones[least] = if p.x > 0.0 { bone::EAR_L } else { bone::EAR_R } as u8;
+                v
+            };
+            bends(gills(Vertex {
                 colour: dye.colour,
                 rough: 0.66 - 0.46 * dye.wet,
                 hair: dye.fur,
                 ..plan.dress(p, n)
-            })
+            }))
         });
         body.vertices.extend(dressed);
         for t in &skin.tris {

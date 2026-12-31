@@ -1834,7 +1834,8 @@ impl Walker {
             );
             let flick = (beat.fract() * 7.0).min(1.0) * ((1.0 - beat.fract()) * 7.0).min(1.0);
             // A cat's were measured as they stand when it looks at something.
-            let aside = if self.plan.masked().is_some() { 0.0 } else { 1.0 };
+            // Nor do gills hang.
+            let aside = if self.plan.masked().is_some() || self.plan.sight == AnimalEye::Axolotl { 0.0 } else { 1.0 };
             let turned = side * (0.55 * (own - 0.35) * flick + 0.25 * aside) * (1.0 - self.alarm);
             let back = (-0.55 * self.between(|g| g.rush)).min(-0.8 * self.writhes().fury);
             // At ease most ears hang out to the sides; a squirrel's and a hare's stand.

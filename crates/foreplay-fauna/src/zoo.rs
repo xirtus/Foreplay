@@ -195,6 +195,19 @@ fn walks(plan: &Plan, locks: usize, detail: f32) -> Animal {
             clips.push(film(name, speed));
         }
     }
+    if let Some(way) = crate::herp::called(plan.name).and_then(crate::herp::Kind::water) {
+        for (name, hurry) in [("swim", false), ("hurry", true)] {
+            let mut one = crate::herp::swims::Eft::new(plan, way, Vec3::ZERO, 0.0);
+            for _ in 0..800 {
+                one.step(0.01, AHEAD, hurry);
+            }
+            clips.push(Clip::film(name, 6.0, move |dt| {
+                let now = one.pose();
+                one.step(dt, AHEAD, hurry);
+                now
+            }));
+        }
+    }
     Animal::new(body, clips)
 }
 

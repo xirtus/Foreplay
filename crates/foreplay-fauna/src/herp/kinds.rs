@@ -307,6 +307,17 @@ fn fin(m: Vec3) -> f32 {
     d
 }
 
+/// Root and tip of the three gills of one side together.
+pub(crate) fn gill() -> [Vec3; 2] {
+    [0, 2].map(|k| GILLS.iter().map(|way| way[k]).sum::<Vec3>() / GILLS.len() as f32)
+}
+
+/// 1 on the gills, less at their roots, 0 on the rest of it.
+pub(crate) fn on_gill(m: Vec3) -> f32 {
+    let root = GILLS.iter().map(|way| m.distance(way[0])).fold(f32::MAX, f32::min);
+    if root > 420.0 || gills(m).0 > 6.0 { 0.0 } else { smooth(24.0, 90.0, root) }
+}
+
 /// How far a place is from the gills, and 1 in their fringe.
 fn gills(m: Vec3) -> (f32, f32) {
     let mut best = (f32::MAX, 0.0);

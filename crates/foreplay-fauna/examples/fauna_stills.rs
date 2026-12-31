@@ -834,6 +834,7 @@ fn named(who: &str, seed: u64) -> Plan {
         "bulldog" => Plan::bulldog(seed),
         "polar_bear" => Plan::polar_bear(seed),
         "bullfrog" => Plan::bullfrog(seed),
+        "axolotl" => Plan::axolotl(seed),
         "lynx" => Plan::lynx(seed),
         "cow" => Plan::cow(seed),
         "pig" => Plan::pig(seed),
@@ -1187,6 +1188,17 @@ fn main() {
     let slow: f32 = std::env::var("SLOW").map_or(1.0, |s| s.parse().expect("SLOW is a number"));
     // `SKIP=40`: without the first forty, so that several can draw one film.
     let skip: usize = std::env::var("SKIP").map_or(0, |s| s.parse().expect("SKIP is a number"));
+    // It stands, sets off into the water and goes round to its left.
+    let mut eft = (what == "swim").then(|| {
+        let way = foreplay_fauna::herp::called(plan.name).and_then(|k| k.water()).unwrap_or_else(|| panic!("{who} does not swim"));
+        walker.at.y = 0.5 * plan.hip + 0.05;
+        let mut one = foreplay_fauna::herp::swims::Eft::new(&plan, way, walker.at, 0.0).out_of(walker.pose());
+        for _ in 0..8 * skip {
+            one.step(1.0 / 240.0 / slow, vec3(0.0, walker.at.y, 40.0), false);
+        }
+        walker.at = one.hips();
+        one
+    });
     if what == "hops" {
         want.speed = 0.3;
         walker = Walker::new(&plan, Vec3::ZERO, 0.0);
@@ -1254,7 +1266,7 @@ fn main() {
         println!("in {takes:.2} s");
     }
     let (w, h) = if frames > 1 && matches!(view.as_str(), "eye" | "face" | "head") { (600, 450) } else if frames > 1 { (430, 400) } else { (1200, 900) };
-    let (w, h) = if what == "hops" { (960, 540) } else { (w, h) };
+    let (w, h) = if matches!(what.as_str(), "hops" | "swim") { (960, 540) } else { (w, h) };
     let columns = frames.min(4);
     let rows = frames.div_ceil(columns);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
@@ -1381,7 +1393,7 @@ fn main() {
             println!("flat: {zoom:.2} pixels a metre, middle at {:.4} {:.4}", c.y, c.z);
         }
         // `drawn`: as its body was drawn, before any walker bends it.
-        let mut pose = walker.pose();
+        let mut pose = eft.as_ref().map_or_else(|| walker.pose(), |e| e.pose());
         if what == "drawn" {
             pose.effort = Effort::default();
             for (j, (id, b)) in pose.joints.iter_mut().zip(plan.bones.iter().enumerate()) {
@@ -1416,7 +1428,12 @@ fn main() {
             )
         };
         develop(&pic, &mut sheet, (f % columns * w, f / columns * h), (w, h));
-        if what == "hops" {
+        if let Some(eft) = &mut eft {
+            for _ in 0..8 {
+                eft.step(1.0 / 240.0 / slow, vec3(0.0, walker.at.y, 40.0), false);
+            }
+            walker.at = eft.hips();
+        } else if what == "hops" {
             for _ in 0..8 {
                 walker.step(1.0 / 240.0 / slow, &want, ground);
             }
