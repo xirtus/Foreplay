@@ -62,7 +62,19 @@ impl Crutch {
         let long = (high / STEP).round() * STEP;
         // From the palm to the wrist it is as far as from the wrist to the knuckles. GUESS.
         let palm = 0.35 * forearm;
-        Some(Self { long, cuff: palm + forearm - 0.064, thick: 0.034, arm: 0.50 * forearm })
+        // How thick it is where the cuff goes, two and a half inches below the elbow.
+        let (along, at) = ((wrist - elbow) / forearm, elbow.lerp(wrist, 0.064 / forearm));
+        let fore = ["ulna.L", "radius.L"].map(|n| bone_index(a, n));
+        let skin = person.body.rest_positions.iter().zip(&person.body.bones);
+        let ring: Vec<Vec3> = skin
+            .filter(|(_, b)| fore.contains(&Some(b[0] as usize)))
+            .map(|(p, _)| Vec3::from(*p) - at)
+            .filter(|p| p.dot(along).abs() < 0.015)
+            .map(|p| p.reject_from_normalized(along))
+            .collect();
+        let mid = ring.iter().sum::<Vec3>() / ring.len().max(1) as f32;
+        let arm = 2.0 * ring.iter().map(|p| p.distance(mid)).fold(0.03, f32::max);
+        Some(Self { long, cuff: palm + forearm - 0.064, thick: 0.034, arm })
     }
 
     /// The crutch in its own axes.
@@ -283,15 +295,18 @@ mod tests {
         use foreplay_motion::reflex::Wits;
         use foreplay_people::mover::{MotionLibrary, Mover};
         let library = MotionLibrary::own(&foreplay_motion::own::Style::relaxed());
-        for who in [PersonRecipe::man(3, 1.86, 96.0), PersonRecipe::man(4, 1.75, 70.0), PersonRecipe::woman(5, 1.62, 55.0)] {
-            let person = Person::new(&who).expect("a person");
-            let mut mover = Mover::new(&library, &person, [0.0; 3], 0.0).expect("legs");
+        let cast = |name| foreplay_persona::face_cast::cast_person(foreplay_persona::face_cast::cast_member(name).expect("one of the cast")).expect("a person");
+        let mut people = [PersonRecipe::man(3, 1.86, 96.0), PersonRecipe::man(4, 1.75, 70.0), PersonRecipe::woman(5, 1.62, 55.0)].map(|who| Person::new(&who).expect("a person")).to_vec();
+        people.extend(["Kenji", "Thalia", "Signe", "Tunde"].map(cast));
+        for (person, yaw) in people.into_iter().zip([0.0f32, 1.0, 2.0, 2.2, -2.5, -1.0, 3.1]) {
+            let mut mover = Mover::new(&library, &person, [0.0; 3], yaw).expect("legs");
             let long = mover.on_crutches(&person, Some(foreplay_people::Side::Left), 0.017).expect("hands");
             let c = Crutch { long, ..Crutch::fit(&person).expect("arms") };
             let fore = ["L", "R"].map(|s| ["ulna", "radius"].map(|b| bone_index(&person.anatomy, &format!("{b}.{s}")).expect("a forearm")));
-            let (mut n, mut deep, mut worst) = (0, 0, 0.0f32);
+            let (mut n, mut deep, mut worst, mut ahead) = (0, 0, 0.0f32, 0.0f32);
             for i in 0..260 {
-                mover.follow_on([0.0, 0.0, i as f32 / 100.0], 0.0, [0.0, 0.0, 0.6], 1.0 / 60.0, Wits::default(), &|_| 0.0);
+                let way = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+                mover.follow_on((way * (i as f32 / 100.0)).to_array(), yaw, (way * 0.6).to_array(), 1.0 / 60.0, Wits::default(), &|_| 0.0);
                 if i < 80 || i % 12 != 0 {
                     continue;
                 }
@@ -300,6 +315,10 @@ mod tests {
                     let own = Mat4::from_rotation_translation(h.turn, h.grip).inverse();
                     let at = |p: &[f32; 3]| own.transform_point3((*p).into());
                     let ring = skin.iter().zip(&person.body.bones).filter(|(_, b)| fore[k].contains(&(b[0] as usize))).map(|(p, _)| at(p)).filter(|p| (p.y - c.cuff).abs() < 0.03);
+                    // It lies back in the cuff, not ahead of it.
+                    let (lo, hi) = ring.clone().fold((9.0f32, -9.0f32), |b, p| (b.0.min(p.z), b.1.max(p.z)));
+                    let mid = -BEHIND - LEAN * (c.cuff - 0.025) + UPPER + 0.5 * c.arm + 0.003;
+                    ahead = ahead.max(0.5 * (lo + hi) - mid);
                     for p in ring {
                         // Out of the middle of the ring.
                         let mid = -BEHIND - LEAN * (p.y - 0.025) + UPPER + 0.5 * c.arm + 0.003;
@@ -309,9 +328,10 @@ mod tests {
                     }
                 }
             }
-            println!("{c:?}: {deep} of {n} points, {worst:.3} at worst");
+            println!("{c:?}: {deep} of {n} points, {worst:.3} at worst, {ahead:.3} ahead");
             // Flesh gives way by a few millimetres. GUESS: how far.
             assert!(n > 200 && deep * 50 < n && worst < 0.016, "{deep} of {n} points, {worst:.3} m at worst");
+            assert!(ahead < 0.04, "{ahead:.3} m ahead of the cuff");
         }
     }
 
