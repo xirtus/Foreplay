@@ -466,7 +466,7 @@ impl Meeting {
     fn step(&mut self, now: f64) -> [(Vec3, f32); 2] {
         let frame = self.frame();
         let Some(b) = &mut self.begun else { return self.starts };
-        let Some(d) = &b.duo else { return self.starts };
+        let Some(d) = &mut b.duo else { return self.starts };
         let t = (now - b.at) as f32;
         d.at(t, &mut b.now);
         [0, 1].map(|k| {

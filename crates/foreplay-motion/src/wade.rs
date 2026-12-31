@@ -26,7 +26,7 @@ pub use workload::{Approach, FLEX_GROUPS};
 
 use crate::body::{heel_turn, heel_up};
 use crate::duo::{Build, Fingers};
-use crate::give::Give;
+use crate::give::GiveGuard;
 use crate::limbs::One;
 use crate::own::{Style, Upper, smooth};
 use crate::skeleton::{Globals, wrap_pi};
@@ -184,8 +184,7 @@ pub struct Wader {
     focus: Option<Vec3>,
     exertion: f32,
     /// Waist, back and neck give a little to steps, surges and stops.
-    give: Option<Give>,
-    give_root: Option<Vec3>,
+    give: Option<GiveGuard>,
 }
 
 fn mix(a: f32, b: f32, x: f32) -> f32 {
@@ -214,7 +213,7 @@ impl Wader {
         let ground = 0.5 * (feet[0].at.y + feet[1].at.y);
         let mut one = One::new(build);
         one.calm = true;
-        let give = Give::new(&one.build.sk);
+        let give = GiveGuard::new(&one.build.sk);
         Self {
             one,
             style: Style::relaxed(),
@@ -253,7 +252,6 @@ impl Wader {
             focus: None,
             exertion: 0.0,
             give,
-            give_root: None,
         }
     }
 
@@ -319,28 +317,11 @@ impl Wader {
             if let Some(give) = &mut self.give {
                 give.reset();
             }
-            self.give_root = None;
             return;
         }
         self.step_working(dt, wish, snow, now, 0.0);
         if let Some(give) = &mut self.give {
-            let root = now.body.pos[self.one.joints.trunk[0]];
-            if !root.is_finite() {
-                give.reset();
-                self.give_root = None;
-            } else if dt > 0.0 {
-                let max_step = (12.0 * dt).max(1.0);
-                let jumped = self
-                    .give_root
-                    .is_some_and(|was| was.distance_squared(root) > max_step * max_step);
-                if dt > 0.25 || jumped {
-                    give.reset();
-                    self.give_root = Some(root);
-                } else {
-                    self.give_root = Some(root);
-                    give.rides(dt, &self.one, &mut now.body);
-                }
-            }
+            give.rides(dt, &self.one, &mut now.body);
         }
         self.follow_focus(now);
     }
@@ -1085,7 +1066,7 @@ mod tests {
         let mut live = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 19);
         let mut stiff = live.clone();
         assert!(live.give.is_some());
-        stiff.give.as_mut().unwrap().much = 0.0;
+        stiff.give.as_mut().unwrap().give_mut().much = 0.0;
         let chest = live.one.joints.trunk[3];
         let head = live.one.joints.neck[2];
         let mut out_l = Wading::default();
@@ -1140,7 +1121,7 @@ mod tests {
         let snow = |_: f32, _: f32, _: f32| 0.0;
         let mut live = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 29);
         let mut stiff = live.clone();
-        stiff.give.as_mut().unwrap().much = 0.0;
+        stiff.give.as_mut().unwrap().give_mut().much = 0.0;
         let chest = live.one.joints.trunk[3];
         let head = live.one.joints.neck[2];
         let mut out_l = Wading::default();
@@ -1166,12 +1147,12 @@ mod tests {
         assert!(out_l.body.pos.iter().all(|v| v.is_finite()));
         assert!(out_l.body.rot.iter().all(|q| q.is_finite()));
 
-        // NaN dt resets Give and clears give_root safely.
+        // NaN dt resets Give and clears tracked root safely.
         let mut nan_case = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 31);
         let mut out_n = Wading::default();
         nan_case.step(DT, &Wish::default(), &snow, &mut out_n);
-        assert!(nan_case.give_root.is_some());
+        assert!(nan_case.give.as_ref().and_then(GiveGuard::root).is_some());
         nan_case.step(f32::NAN, &Wish::default(), &snow, &mut out_n);
-        assert!(nan_case.give_root.is_none());
+        assert!(nan_case.give.as_ref().and_then(GiveGuard::root).is_none());
     }
 }

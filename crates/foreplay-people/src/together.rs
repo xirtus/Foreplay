@@ -10,7 +10,7 @@
 //! use foreplay_people::{Partner, Person};
 //! let people = [Person::random(1).unwrap(), Person::random(2).unwrap()];
 //! let mut two = [0, 1].map(|k| Partner::new(&people[k]).unwrap());
-//! let hug = Duo::new(Kind::Hug, [two[0].build.clone(), two[1].build.clone()], 7);
+//! let mut hug = Duo::new(Kind::Hug, [two[0].build.clone(), two[1].build.clone()], 7);
 //! let mut now = Together::default();
 //! hug.at(1.5, &mut now);
 //! let skins = [0, 1].map(|k| people[k].pose(&two[k].pose(&now, k)));
@@ -165,7 +165,7 @@ mod tests {
             let people = pair.map(|n| Person::random(n).unwrap());
             let mut two = [0, 1].map(|k| Partner::new(&people[k]).unwrap());
             for (kind, hands, at, near) in [(Kind::Hug, 0..2, 1.5, 0.035), (Kind::Handshake, 1..2, 0.8, 0.015)] {
-                let duo = Duo::new(kind, [two[0].build.clone(), two[1].build.clone()], 7);
+                let mut duo = Duo::new(kind, [two[0].build.clone(), two[1].build.clone()], 7);
                 let mut now = Together::default();
                 duo.at(duo.touch() + at, &mut now);
                 let skins = [0, 1].map(|k| people[k].pose(&two[k].pose(&now, k)).unwrap());

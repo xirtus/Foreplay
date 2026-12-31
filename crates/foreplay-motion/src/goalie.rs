@@ -20,7 +20,7 @@
 
 use crate::ball::{Ball, GRAVITY, Goal, Touch};
 use crate::duo::{Build, Fingers};
-use crate::give::Give;
+use crate::give::GiveGuard;
 use crate::hockey::{Icing, Stick};
 use crate::ice::{Edge, Runners};
 use crate::limbs::{ANKLE, One, Shaft, Trunk};
@@ -142,8 +142,7 @@ pub struct Goalie {
     style: Style,
     gear: Vec<Gear>,
     /// Waist, back and neck give a little to slides, drops and stops.
-    give: Option<Give>,
-    give_root: Option<Vec3>,
+    give: Option<GiveGuard>,
 }
 
 impl Goalie {
@@ -151,7 +150,7 @@ impl Goalie {
     pub fn new(build: Build, goal: Goal, skill: f32, seed: u32) -> Self {
         let mut one = One::new(build);
         one.calm = true;
-        let give = Give::new(&one.build.sk);
+        let give = GiveGuard::new(&one.build.sk);
         let yaw = goal.out.x.atan2(goal.out.z);
         let at = goal.at + goal.out * 0.9;
         let feet = [1.0, -1.0].map(|s| {
@@ -188,7 +187,6 @@ impl Goalie {
             style: Style::relaxed(),
             gear: vec![],
             give,
-            give_root: None,
         }
     }
 
@@ -500,23 +498,7 @@ impl Goalie {
         self.legs(yaw, floor, &stood, g);
         self.one.look(yaw, &Trunk { look: Vec3::ONE, ..Trunk::default() }, puck.at, g);
         if let Some(give) = &mut self.give {
-            let root = g.pos[self.one.joints.trunk[0]];
-            if !root.is_finite() || !dt.is_finite() {
-                give.reset();
-                self.give_root = None;
-            } else if dt > 0.0 {
-                let max_step = (12.0 * dt).max(1.0);
-                let jumped = self
-                    .give_root
-                    .is_some_and(|was| was.distance_squared(root) > max_step * max_step);
-                if dt > 0.25 || jumped {
-                    give.reset();
-                    self.give_root = Some(root);
-                } else {
-                    self.give_root = Some(root);
-                    give.rides(dt, &self.one, g);
-                }
-            }
+            give.rides(dt, &self.one, g);
         }
         let arm_dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
         self.arms(arm_dt, yaw, out);
@@ -940,7 +922,7 @@ mod tests {
         let mut live = keeper(17);
         let mut stiff = live.clone();
         assert!(live.give.is_some());
-        stiff.give.as_mut().unwrap().much = 0.0;
+        stiff.give.as_mut().unwrap().give_mut().much = 0.0;
         let chest = live.one.joints.trunk[3];
         let head = live.one.joints.neck[2];
         let mut out_l = Icing::default();
@@ -1017,7 +999,7 @@ mod tests {
         // Teleport resets Give cleanly and gear stays locked to post-Give body.
         let mut live = keeper(23);
         let mut stiff = live.clone();
-        stiff.give.as_mut().unwrap().much = 0.0;
+        stiff.give.as_mut().unwrap().give_mut().much = 0.0;
         let chest = live.one.joints.trunk[3];
         let head = live.one.joints.neck[2];
         let mut out_l = Icing::default();
@@ -1053,14 +1035,14 @@ mod tests {
         assert!(out_l.body.pos.iter().all(|v| v.is_finite()));
         assert!(out_l.body.rot.iter().all(|q| q.is_finite()));
 
-        // NaN dt in pose resets Give and clears give_root safely.
+        // NaN dt in pose resets Give and clears tracked root safely.
         let mut nan_case = keeper(29);
         let mut out_n = Icing::default();
         let pn = Ball::of(Make::PUCK, Vec3::new(0.0, 0.013, 7.0));
         nan_case.pose(DT, &pn, &mut out_n);
-        assert!(nan_case.give_root.is_some());
+        assert!(nan_case.give.as_ref().and_then(GiveGuard::root).is_some());
         nan_case.pose(f32::NAN, &pn, &mut out_n);
-        assert!(nan_case.give_root.is_none());
+        assert!(nan_case.give.as_ref().and_then(GiveGuard::root).is_none());
         let mut resume = Icing::default();
         nan_case.at = Vec3::new(0.0, 0.0, 0.9);
         nan_case.pose(DT, &pn, &mut resume);

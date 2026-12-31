@@ -83,7 +83,7 @@ fn main() {
     for (n, t) in names.iter().zip(&two) {
         println!("{n}: size {:.3}, palms {:.3?}", t.build.size, t.build.palms);
     }
-    let duo = Duo::new(kind, [two[0].build.clone(), two[1].build.clone()], 7);
+    let mut duo = Duo::new(kind, [two[0].build.clone(), two[1].build.clone()], 7);
     println!("touch at {:.2} s, {:.2} s in all", duo.touch(), duo.seconds());
     let mut now = Together::default();
     for (i, t) in times.iter().enumerate() {

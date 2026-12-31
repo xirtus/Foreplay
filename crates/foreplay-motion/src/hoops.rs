@@ -18,7 +18,7 @@
 use crate::ball::{BOUNCE, Ball, GRAVITY, Hoop, RADIUS, Touch, shot};
 use crate::duo::{Build, Fingers};
 use crate::feeling::Feels;
-use crate::give::Give;
+use crate::give::GiveGuard;
 use crate::limbs::{Aim, One, Sign, Trunk, ease};
 use crate::skeleton::{Globals, wrap_pi};
 use crate::using::UseMood;
@@ -159,9 +159,7 @@ pub struct Hooper {
     /// Smoothly blended affect channels.
     affect: Feels,
     /// Waist, back and neck give a little to starts, stops, turns and jumps.
-    give: Option<Give>,
-    /// Previous root position for teleport detection.
-    give_root: Option<Vec3>,
+    give: Option<GiveGuard>,
 }
 
 fn low_enough(low: f32, want: f32) -> bool {
@@ -215,7 +213,7 @@ fn dribble(top: f32) -> (f32, f32, f32) {
 impl Hooper {
     #[must_use]
     pub fn new(build: Build, skill: f32, seed: u32) -> Self {
-        let give = Give::new(&build.sk);
+        let give = GiveGuard::new(&build.sk);
         let mut one = One::new(build);
         one.calm = true;
         let rest = Touching { side: Vec3::Y, fingers: Vec3::Z, elbow: Vec3::NEG_Z };
@@ -249,7 +247,6 @@ impl Hooper {
             wry_for: 0.0,
             affect: [0.0; 7],
             give,
-            give_root: None,
         }
     }
 
@@ -801,21 +798,8 @@ impl Hooper {
             self.sink(yaw, yaw * aside, 1.0 - ease(self.own), g);
         }
         self.one.look(yaw, &trunk, watch, g);
-        if let Some(give) = &mut self.give && dt.is_finite() && dt > 0.0 {
-            let root = g.pos[0];
-            if !root.is_finite() {
-                give.reset();
-                self.give_root = None;
-            } else if dt > 0.25 {
-                give.reset();
-                self.give_root = Some(root);
-            } else {
-                if self.give_root.is_some_and(|prev| prev.distance_squared(root) > (12.0 * dt).max(1.0).powi(2)) {
-                    give.reset();
-                }
-                self.give_root = Some(root);
-                give.rides(dt, &self.one, g);
-            }
+        if let Some(give) = &mut self.give {
+            give.rides(dt, &self.one, g);
         }
         let pre_arms = g.clone();
         let base_body = (self.own < 1.0 && m.body.is_some()).then_some(&pre_arms);
@@ -1354,7 +1338,7 @@ mod tests {
         let mut me = Hooper::new(Build::plain(1.80), 0.8, 5);
         me.give();
         if let Some(g) = &mut me.give {
-            g.much = much;
+            g.give_mut().much = much;
         }
         let hoop = Hoop::new(Vec3::new(0.0, 0.0, -4.0), 0.0);
         let (p0, _) = move_at(0.0);

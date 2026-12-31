@@ -14,7 +14,7 @@
 //! use foreplay_motion::music::{Musician, Note, Piano, Played, Score, Skill};
 //! let note = |at, key| Note { at, long: 0.45, key, force: 0.6, hand: Some(1) };
 //! let tune = Score::new(vec![note(1.0, 64), note(1.5, 67), note(2.0, 72)], 0.5);
-//! let pianist = Musician::plain(Skill::Piano, &tune, 1.70);
+//! let mut pianist = Musician::plain(Skill::Piano, &tune, 1.70);
 //! let mut now = Played::default();
 //! pianist.at(1.5, &mut now); // any moment, in any order
 //! assert!(now.keys[67 - 21] > 0.9 * Piano::DIP); // G is down just now
@@ -37,6 +37,7 @@ pub use kit::{Drum, Kit, Piece, Stick};
 pub use score::{Note, Score};
 
 use crate::duo::Build;
+use crate::give::Give;
 use crate::limbs::{ANKLE, Aim, One, basis, ease};
 use crate::skeleton::Globals;
 use bevy_math::{Mat3, Quat, Vec3};
@@ -207,6 +208,9 @@ pub struct Musician {
     beat: f32,
     feels: Track,
     looks: Track,
+    /// Soft waist, back and neck give, plus previous step for idempotent `at(t)`.
+    give: Option<Give>,
+    prev: Option<(f32, Option<Give>, f32)>,
 }
 
 /// Hip joints above the seat.
@@ -229,6 +233,11 @@ impl Musician {
         let k = build.size;
         let one = One { calm: true, ..One::new(build) };
         let sk = &one.build.sk;
+        let give = Give::new(sk).map(|mut g| {
+            // Seated players keep a light, natural upper-body give so hands stay planted.
+            g.much = 0.45;
+            g
+        });
         // Upright on the seat, to know where shoulders and elbows are.
         let mut me = Self {
             part: Part::Drums(Strokes::new(Kit::new(k), &Score::default(), [Vec3::X * 0.2, Vec3::X * -0.2])),
@@ -240,6 +249,8 @@ impl Musician {
             one: one.clone(),
             feels: Track::default(),
             looks: Track::default(),
+            give,
+            prev: None,
         };
         let mut g = Globals::default();
         let upright = me.posture(skill, 0.0, &Played::default());
@@ -280,6 +291,10 @@ impl Musician {
         me.feels = Track::new(long, 0.6, |t| me.feel(t));
         me.looks = Track::new(long, 0.5, |t| me.look(t));
         me.practise();
+        if let Some(g) = &mut me.give {
+            g.reset();
+        }
+        me.prev = None;
         me
     }
 
@@ -375,13 +390,44 @@ impl Musician {
     }
 
     /// The body, hands and instrument at `t` seconds.
-    pub fn at(&self, t: f32, out: &mut Played) {
+    pub fn at(&mut self, t: f32, out: &mut Played) {
+        let valid_t = t.is_finite();
+        let t = if valid_t { t } else { 0.0 };
         out.sticks = [None; 2];
         out.guitar = None;
         out.loud = self.feels.at(t).x;
         out.look = self.looks.at(t);
         let s = self.posture(self.skill(), t, out);
         self.sit(&s, &mut out.body);
+        let dt = if !valid_t {
+            if let Some(g) = &mut self.give {
+                g.reset();
+            }
+            self.prev = None;
+            0.0
+        } else {
+            match &self.prev {
+                Some((was, snapshot, prev_dt)) if t == *was => {
+                    self.give = snapshot.clone();
+                    *prev_dt
+                }
+                Some((was, _, _)) if t > *was && t - *was <= 0.25 => {
+                    let d = t - *was;
+                    self.prev = Some((t, self.give.clone(), d));
+                    d
+                }
+                _ => {
+                    if let Some(g) = &mut self.give {
+                        g.reset();
+                    }
+                    self.prev = Some((t, self.give.clone(), 0.0));
+                    0.0
+                }
+            }
+        };
+        if let Some(give) = &mut self.give {
+            give.rides(dt, &self.one, &mut out.body);
+        }
         out.pedals = [0.0, self.sustain(t)];
         let mut poles = [1.0, -1.0].map(|s| Vec3::new(0.55 * s, -1.0, -0.25));
         match &self.part {

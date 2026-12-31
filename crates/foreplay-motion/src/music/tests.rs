@@ -35,7 +35,7 @@ fn every_note_is_played_where_and_when_it_sounds() {
     let mut failed = false;
     for height in [1.58, 1.72, 1.88] {
         for (skill, tune) in all() {
-            let one = Musician::plain(skill, &tune, height);
+            let mut one = Musician::plain(skill, &tune, height);
             let mut now = Played::default();
             let mut worst = (0.0f32, 0.0, 0);
             for n in &tune.notes {
@@ -95,7 +95,7 @@ fn every_note_is_played_where_and_when_it_sounds() {
 fn nothing_jumps() {
     let mut failed = false;
     for (skill, tune) in all() {
-        let one = Musician::plain(skill, &tune, 1.72);
+        let mut one = Musician::plain(skill, &tune, 1.72);
         let (mut now, dt) = (Played::default(), 1.0 / 240.0);
         let names = one.one.build.sk.names.clone();
         let mut last: Option<(Vec<Vec3>, Vec<Quat>, [[Vec3; 5]; 2])> = None;
@@ -184,7 +184,7 @@ fn elbows_do_not_twitch() {
     let mut worst = (0.0f32, String::new());
     for (skill, tune) in all().into_iter().filter(|a| a.0 != Skill::Drums) {
         for height in [1.62, 1.72, 1.8] {
-            let one = Musician::plain(skill, &tune, height);
+            let mut one = Musician::plain(skill, &tune, height);
             let (mut now, dt) = (Played::default(), 1.0 / 120.0);
             let shoulders = [0, 1].map(|h| one.one.joints.arms[h][1]);
             let mut past: Vec<[Vec3; 2]> = vec![];
@@ -204,4 +204,43 @@ fn elbows_do_not_twitch() {
     }
     println!("{worst:?}");
     assert!(worst.0 < 0.25, "{worst:?}");
+}
+
+#[test]
+fn musician_gives_softly_and_is_idempotent_at_same_t() {
+    let tune = tunes::groove(4).later(1.0);
+    let mut live = Musician::plain(Skill::Drums, &tune, 1.72);
+    let mut stiff = Musician::plain(Skill::Drums, &tune, 1.72);
+    if let Some(g) = &mut stiff.give {
+        g.much = 0.0;
+    }
+    let chest = live.one.joints.trunk[3];
+    let head = live.one.joints.neck[2];
+    let (mut pl, mut ps) = (Played::default(), Played::default());
+    let mut peak = [0.0f32; 2];
+    let dt = 1.0 / 60.0;
+    for i in 0..240 {
+        let t = 1.0 + i as f32 * dt;
+        live.at(t, &mut pl);
+        stiff.at(t, &mut ps);
+        peak[0] = peak[0].max(pl.body.rot[chest].angle_between(ps.body.rot[chest]).to_degrees());
+        peak[1] = peak[1].max(pl.body.rot[head].angle_between(ps.body.rot[head]).to_degrees());
+    }
+    assert!(peak[0] > 0.01 && peak[1] > 0.01, "expected soft waist/neck give in Musician::Drums: {peak:?}");
+    assert!(peak[0] < 4.0 && peak[1] < 6.0, "give too large in Musician::Drums: {peak:?}");
+
+    // Idempotent repeat at the exact same timestamp.
+    let t_same = 1.0 + 240.0 * dt;
+    let (mut a, mut b) = (Played::default(), Played::default());
+    live.at(t_same, &mut a);
+    live.at(t_same, &mut b);
+    assert_eq!(a.body.pos, b.body.pos);
+    assert_eq!(a.body.rot, b.body.rot);
+
+    // NaN / seek resets cleanly with finite outputs.
+    live.at(f32::NAN, &mut a);
+    assert!(live.prev.is_none());
+    assert!(a.body.pos.iter().all(|v| v.is_finite()));
+    live.at(1.25, &mut a);
+    assert!(a.body.rot.iter().all(|q| q.is_finite()));
 }

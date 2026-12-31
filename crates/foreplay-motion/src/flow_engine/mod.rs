@@ -57,7 +57,7 @@ pub use flat_mlp::{
     FPINST05_MAGIC, FPINST5H_MAGIC, FPINST06_IN, FPINST06_MAGIC, FPINST6H_MAGIC, FPINST07_IN,
     FPINST07_MAGIC, FPINST7H_MAGIC, FPINST08_IN, FPINST08_MAGIC, FPINST8H_MAGIC, FlatLayer,
     FlatMlp, FlatMlpError, Fpinst04Model, FpinstModel, FpinstSchema, LANE, MlpBatch8Scratch,
-    MlpScratch, PhaseContactAux, SCRATCH_CAP, f16_to_f32, fast_silu, pad_lane,
+    MlpBatch16Scratch, MlpScratch, PhaseContactAux, SCRATCH_CAP, f16_to_f32, fast_silu, pad_lane,
 };
 pub use fpinst_dual::{
     FLAG_IS_DUAL, FPINST10_IN, FPINST10_MAGIC, FPINST10_VERSION, FPINSTAH_MAGIC, FpinstDualModel,
