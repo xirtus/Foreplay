@@ -1562,7 +1562,8 @@ mod tests {
 
     #[test]
     fn x_range_slice_and_drive_step_are_deterministic() {
-        let mut order = vec![(-12.0, 2), (-1.5, 0), (0.0, 4), (4.5, 1), (10.0, 3)];
+        let mut order: Vec<(f32, usize)> =
+            vec![(-12.0, 2), (-1.5, 0), (0.0, 4), (4.5, 1), (10.0, 3)];
         order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         assert_eq!(
             x_range_slice(&order, 0.0, 4.5),
