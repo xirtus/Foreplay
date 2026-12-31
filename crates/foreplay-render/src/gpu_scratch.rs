@@ -620,6 +620,13 @@ pub fn blocking_readback_mapped_buffers() -> u64 {
 }
 
 /// Issue `map_async(Read)` on all `buffers` and wait with a **single** `device.poll(Wait)`.
+///
+/// On `wasm32`, blocking `device.poll(Wait)` is unsupported on the browser main thread; returns
+/// a typed [`RenderHardwareError::Execution`] instead of hanging or panicking. Use
+/// [`AsyncReadbackHandle`] or [`map_read_buffer_callback`] for non-blocking/async readback.
+///
+/// In wgpu 30, buffers whose `map_async` returned `Err(_)` are already `Idle`; on partial batch
+/// failure this function unmaps only buffers that actually mapped `Ok(())`.
 pub fn map_and_wait_read_buffers(
     device: &wgpu::Device,
     buffers: &[&wgpu::Buffer],
@@ -627,46 +634,190 @@ pub fn map_and_wait_read_buffers(
     if buffers.is_empty() {
         return Ok(());
     }
-    BLOCKING_READBACK_MAP_BATCHES.fetch_add(1, Ordering::Relaxed);
-    BLOCKING_READBACK_MAPPED_BUFFERS.fetch_add(buffers.len() as u64, Ordering::Relaxed);
-    let mut receivers = Vec::with_capacity(buffers.len());
-    for &buf in buffers {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (device, buffers);
+        return Err(RenderHardwareError::Execution(
+            "blocking GPU readback via device.poll(Wait) is unsupported on wasm32; use AsyncReadbackHandle or map_read_buffer_callback".into(),
+        ));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        BLOCKING_READBACK_MAP_BATCHES.fetch_add(1, Ordering::Relaxed);
+        BLOCKING_READBACK_MAPPED_BUFFERS.fetch_add(buffers.len() as u64, Ordering::Relaxed);
+        let mut receivers = Vec::with_capacity(buffers.len());
+        for &buf in buffers {
+            let (tx, rx) = std::sync::mpsc::channel();
+            buf.slice(..).map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+            receivers.push(rx);
+        }
+        if let Err(poll_err) = device.poll(wgpu::PollType::wait_indefinitely()) {
+            // Drain any callbacks that already completed so we unmap ONLY actually-mapped buffers
+            // (avoiding wgpu 30 validation errors on Idle/failed buffers).
+            for (buf, rx) in buffers.iter().zip(receivers.into_iter()) {
+                if matches!(rx.try_recv(), Ok(Ok(()))) {
+                    buf.unmap();
+                }
+            }
+            return Err(RenderHardwareError::from(poll_err));
+        }
+        let mut first_err: Option<RenderHardwareError> = None;
+        let mut mapped_ok = Vec::with_capacity(buffers.len());
+        for rx in receivers {
+            match rx.recv() {
+                Ok(Ok(())) => mapped_ok.push(true),
+                Ok(Err(e)) => {
+                    mapped_ok.push(false);
+                    if first_err.is_none() {
+                        first_err = Some(RenderHardwareError::BufferMap(e));
+                    }
+                }
+                Err(_) => {
+                    mapped_ok.push(false);
+                    if first_err.is_none() {
+                        first_err = Some(RenderHardwareError::Execution(
+                            "GPU readback channel closed".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(err) = first_err {
+            for (&buf, ok) in buffers.iter().zip(mapped_ok) {
+                if ok {
+                    buf.unmap();
+                }
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+}
+
+/// Non-blocking, async-ready callback readback seam (safe on both native and `wasm32`).
+///
+/// Issues `map_async(Read)` immediately without blocking. When the GPU finishes and the device
+/// is polled (or the browser microtask fires on `wasm32`), copies `byte_len` bytes, unmaps the
+/// buffer ONLY on `Ok(())` (wgpu-30 Idle-safe), and invokes `on_complete`.
+pub fn map_read_buffer_callback<F>(buffer: wgpu::Buffer, byte_len: usize, on_complete: F)
+where
+    F: FnOnce(Result<Vec<u8>, RenderHardwareError>) + Send + 'static,
+{
+    let buf_for_cb = buffer.clone();
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |res| {
+        let outcome = match res {
+            Ok(()) => {
+                let mut out = Vec::with_capacity(byte_len);
+                match copy_mapped_bytes_into(&buf_for_cb, byte_len, &mut out) {
+                    Ok(()) => Ok(out),
+                    Err(err) => {
+                        buf_for_cb.unmap();
+                        Err(err)
+                    }
+                }
+            }
+            Err(e) => Err(RenderHardwareError::BufferMap(e)),
+        };
+        on_complete(outcome);
+    });
+}
+
+/// Non-blocking poll handle for an in-flight GPU readback (`map_async(Read)`), safe on both
+/// native and `wasm32` WebGPU without ever blocking on `device.poll(Wait)`.
+pub struct AsyncReadbackHandle {
+    buffer: wgpu::Buffer,
+    byte_len: usize,
+    rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+    completed: bool,
+}
+
+impl AsyncReadbackHandle {
+    /// Issue `map_async(Read)` on `buffer` immediately and return a non-blocking handle.
+    #[must_use]
+    pub fn start(buffer: wgpu::Buffer, byte_len: usize) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
-        buf.slice(..).map_async(wgpu::MapMode::Read, move |res| {
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        receivers.push(rx);
-    }
-    device.poll(wgpu::PollType::wait_indefinitely()).inspect_err(|_| {
-        for &buf in buffers {
-            buf.unmap();
+        Self {
+            buffer,
+            byte_len,
+            rx,
+            completed: false,
         }
-    })?;
-    let mut first_err: Option<RenderHardwareError> = None;
-    for rx in receivers {
-        match rx.recv() {
-            Ok(Ok(())) => {}
+    }
+
+    /// Returns `true` once the readback has already been consumed or failed.
+    #[must_use]
+    pub const fn is_completed(&self) -> bool {
+        self.completed
+    }
+
+    /// Non-blocking poll (`wgpu::PollType::Poll`): returns `Ok(None)` while still in flight,
+    /// `Ok(Some(bytes))` once ready (unmapping cleanly), or a typed [`RenderHardwareError`].
+    pub fn try_take_bytes(
+        &mut self,
+        device: &wgpu::Device,
+    ) -> Result<Option<Vec<u8>>, RenderHardwareError> {
+        if self.completed {
+            return Err(RenderHardwareError::Execution(
+                "AsyncReadbackHandle already completed".into(),
+            ));
+        }
+        device.poll(wgpu::PollType::Poll)?;
+        match self.rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => Ok(None),
+            Ok(Ok(())) => {
+                self.completed = true;
+                let mut out = Vec::with_capacity(self.byte_len);
+                match copy_mapped_bytes_into(&self.buffer, self.byte_len, &mut out) {
+                    Ok(()) => Ok(Some(out)),
+                    Err(err) => {
+                        self.buffer.unmap();
+                        Err(err)
+                    }
+                }
+            }
             Ok(Err(e)) => {
-                if first_err.is_none() {
-                    first_err = Some(RenderHardwareError::BufferMap(e));
-                }
+                // wgpu 30: failed map_async leaves buffer Idle; do NOT call unmap().
+                self.completed = true;
+                Err(RenderHardwareError::BufferMap(e))
             }
-            Err(_) => {
-                if first_err.is_none() {
-                    first_err = Some(RenderHardwareError::Execution(
-                        "GPU readback channel closed".into(),
-                    ));
-                }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.completed = true;
+                Err(RenderHardwareError::Execution(
+                    "GPU readback channel closed".into(),
+                ))
             }
         }
     }
-    if let Some(err) = first_err {
-        for &buf in buffers {
-            buf.unmap();
+
+    /// Typed `Pod` variant of [`Self::try_take_bytes`].
+    pub fn try_take_pod<T: Pod>(
+        &mut self,
+        device: &wgpu::Device,
+    ) -> Result<Option<Vec<T>>, RenderHardwareError> {
+        let Some(bytes) = self.try_take_bytes(device)? else {
+            return Ok(None);
+        };
+        let elem_size = std::mem::size_of::<T>();
+        if elem_size == 0 {
+            return Ok(Some(Vec::new()));
         }
-        return Err(err);
+        if bytes.len() % elem_size != 0 {
+            return Err(RenderHardwareError::Execution(format!(
+                "GPU readback byte length {} is not a multiple of element size {}",
+                bytes.len(),
+                elem_size
+            )));
+        }
+        let typed: &[T] = bytemuck::try_cast_slice(&bytes).map_err(|e| {
+            RenderHardwareError::Execution(format!("GPU readback Pod cast failed: {e}"))
+        })?;
+        Ok(Some(typed.to_vec()))
     }
-    Ok(())
 }
 
 /// Copy `byte_len` bytes from an **already-mapped** staging buffer into `dst` (reusing capacity) and unmap.
@@ -693,13 +844,20 @@ pub fn copy_mapped_pod_into<T: Pod>(
     count: usize,
     dst: &mut Vec<T>,
 ) -> Result<(), RenderHardwareError> {
-    let byte_len = count * std::mem::size_of::<T>();
+    let elem_size = std::mem::size_of::<T>();
+    let byte_len = count.saturating_mul(elem_size);
     let slice = buffer.slice(..);
     let mapped = slice
         .get_mapped_range()
         .map_err(|e| RenderHardwareError::Execution(format!("GPU buffer map failed: {e}")))?;
-    let n = byte_len.min(mapped.len());
-    let typed: &[T] = bytemuck::cast_slice(&mapped[..n]);
+    let n = if elem_size == 0 {
+        0
+    } else {
+        (byte_len.min(mapped.len()) / elem_size) * elem_size
+    };
+    let typed: &[T] = bytemuck::try_cast_slice(&mapped[..n]).map_err(|e| {
+        RenderHardwareError::Execution(format!("GPU readback Pod cast failed: {e}"))
+    })?;
     dst.clear();
     dst.extend_from_slice(typed);
     drop(mapped);
@@ -2071,6 +2229,64 @@ mod tests {
         assert_eq!(
             read_first(device, queue, slot.buffer().expect("alloc"), 16),
             bytemuck::cast_slice::<u32, u8>(&a)
+        );
+    }
+
+    #[test]
+    fn async_readback_handle_and_callback_seam_roundtrip_nonblocking() {
+        let dev = crate::wgpu_backend::WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = dev.device().zip(dev.queue()) else {
+            return;
+        };
+
+        let expected: [u32; 4] = [0x1122_3344, 0x5566_7788, 0x99AA_BBCC, 0xDDEE_FF00];
+        let src = create_storage_init_buffer(
+            device,
+            "async_rb_src",
+            &expected,
+            wgpu::BufferUsages::COPY_SRC,
+        );
+        let staging1 = create_readback_buffer(device, "async_rb_dst1", 16);
+        let staging2 = create_readback_buffer(device, "async_rb_dst2", 16);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("async_rb_copy"),
+        });
+        enc.copy_buffer_to_buffer(&src, 0, &staging1, 0, 16);
+        enc.copy_buffer_to_buffer(&src, 0, &staging2, 0, 16);
+        queue.submit(Some(enc.finish()));
+
+        // 1. Non-blocking AsyncReadbackHandle::try_take_pod
+        let mut handle = AsyncReadbackHandle::start(staging1, 16);
+        let mut got_pod: Option<Vec<u32>> = None;
+        for _ in 0..10_000 {
+            if let Some(v) = handle.try_take_pod::<u32>(device).expect("try_take_pod") {
+                got_pod = Some(v);
+                break;
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(got_pod.as_deref(), Some(&expected[..]));
+        assert!(handle.is_completed());
+        // Second call must return typed error instead of panicking.
+        assert!(handle.try_take_bytes(device).is_err());
+
+        // 2. Callback seam map_read_buffer_callback
+        let (tx, rx) = std::sync::mpsc::channel();
+        map_read_buffer_callback(staging2, 16, move |res| {
+            let _ = tx.send(res);
+        });
+        let mut got_cb: Option<Vec<u8>> = None;
+        for _ in 0..10_000 {
+            let _ = device.poll(wgpu::PollType::Poll);
+            if let Ok(res) = rx.try_recv() {
+                got_cb = Some(res.expect("callback readback"));
+                break;
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            got_cb.as_deref(),
+            Some(bytemuck::cast_slice::<u32, u8>(&expected))
         );
     }
 }

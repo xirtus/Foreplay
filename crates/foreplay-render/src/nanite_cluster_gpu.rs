@@ -34,6 +34,7 @@
 
 use crate::cluster_carry::{Corner, Skins, halve};
 use std::cmp::Ordering;
+#[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 use std::collections::{BinaryHeap, HashMap};
 use std::mem::{align_of, size_of};
@@ -1310,7 +1311,7 @@ impl ClusterDagBuilder {
             if let Some(looks) = &mut looks {
                 let done: Vec<_> = {
                     let skins = Skins { vertices: &vertices, looks, places: &topo.pos_ids, touching: &pos_ref_counts };
-                    groups.par_iter().filter(|g| g.len() >= 2).map(|g| (g, halve_group(g, &cluster_tris_store, skins))).collect()
+                    halve_cluster_groups(&groups, &cluster_tris_store, skins)
                 };
                 for (group, simpler) in done {
                     let Some((tris, step)) = simpler else { continue };
@@ -1858,10 +1859,11 @@ fn exact_topology(positions: &[Vec3]) -> PositionalTopology {
     PositionalTopology { num_pos_ids: at.len(), pos_ids, open_boundary_pos: Vec::new(), seam_pos: Vec::new() }
 }
 
+const FINE_SORT_SMALL_PIECE: u32 = 768;
+
 /// Along a Z curve with 21 bits an axis: millimetres on an island. Small loose pieces stay
 /// together, so that few of them are cut in two by the rim of a cluster and can shrink whole.
 fn fine_sort_triangles(tris: &[[u32; 3]], positions: &[Vec3], places: &[u32]) -> Vec<[u32; 3]> {
-    const SMALL_PIECE: u32 = 768;
     // which places hang together
     let mut up: Vec<u32> = (0..places.iter().copied().max().map_or(0, |m| m + 1)).collect();
     fn top(up: &mut [u32], mut i: u32) -> u32 {
@@ -1889,29 +1891,150 @@ fn fine_sort_triangles(tris: &[[u32; 3]], positions: &[Vec3], places: &[u32]) ->
     }
     let (lo, hi) = tris.iter().map(centre).fold((Vec3::MAX, Vec3::MIN), |b, c| (b.0.min(c), b.1.max(c)));
     let scale = 2_097_151.0 / (hi - lo).max_element().max(1e-6);
+    let mut keyed = build_morton_triangle_keys(tris, &piece, &whole, lo, scale, positions);
+    sort_morton_triangle_keys(&mut keyed);
+    keyed.into_iter().map(|k| tris[k.3 as usize]).collect()
+}
+
+#[inline]
+fn morton_code_for_point(p: Vec3, lo: Vec3, scale: f32) -> u64 {
     let spread = |x: f32| {
         let mut v = x as u64 & 0x1f_ffff;
-        for (shift, mask) in [(32, 0x1f_0000_0000_ffff), (16, 0x1f_0000_ff00_00ff), (8, 0x100f_00f0_0f00_f00f), (4, 0x10c3_0c30_c30c_30c3), (2, 0x1249_2492_4924_9249u64)] {
+        for (shift, mask) in [
+            (32, 0x1f_0000_0000_ffff),
+            (16, 0x1f_0000_ff00_00ff),
+            (8, 0x100f_00f0_0f00_f00f),
+            (4, 0x10c3_0c30_c30c_30c3),
+            (2, 0x1249_2492_4924_9249u64),
+        ] {
             v = (v | v << shift) & mask;
         }
         v
     };
-    let code = |p: Vec3| {
-        let p = (p - lo) * scale;
-        spread(p.x) | spread(p.y) << 1 | spread(p.z) << 2
-    };
-    let mut keyed: Vec<(u64, u32, u64, u32)> = tris
-        .par_iter()
-        .zip(&piece)
+    let p = (p - lo) * scale;
+    spread(p.x) | spread(p.y) << 1 | spread(p.z) << 2
+}
+
+#[inline]
+fn morton_key_for_triangle(
+    k: usize,
+    t: &[u32; 3],
+    p: u32,
+    whole: &HashMap<u32, (Vec3, u32)>,
+    lo: Vec3,
+    scale: f32,
+    positions: &[Vec3],
+) -> (u64, u32, u64, u32) {
+    let centre = (positions[t[0] as usize] + positions[t[1] as usize] + positions[t[2] as usize]) / 3.0;
+    let mine = morton_code_for_point(centre, lo, scale);
+    let (sum, n) = whole[&p];
+    if n <= FINE_SORT_SMALL_PIECE {
+        (morton_code_for_point(sum / n as f32, lo, scale), p, mine, k as u32)
+    } else {
+        (mine, 0, 0, k as u32)
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn build_morton_triangle_keys_seq(
+    tris: &[[u32; 3]],
+    piece: &[u32],
+    whole: &HashMap<u32, (Vec3, u32)>,
+    lo: Vec3,
+    scale: f32,
+    positions: &[Vec3],
+) -> Vec<(u64, u32, u64, u32)> {
+    tris.iter()
+        .zip(piece)
         .enumerate()
-        .map(|(k, (t, p))| {
-            let mine = code(centre(t));
-            let (sum, n) = whole[p];
-            if n <= SMALL_PIECE { (code(sum / n as f32), *p, mine, k as u32) } else { (mine, 0, 0, k as u32) }
-        })
-        .collect();
-    keyed.par_sort_unstable();
-    keyed.into_iter().map(|k| tris[k.3 as usize]).collect()
+        .map(|(k, (t, &p))| morton_key_for_triangle(k, t, p, whole, lo, scale, positions))
+        .collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_morton_triangle_keys_par(
+    tris: &[[u32; 3]],
+    piece: &[u32],
+    whole: &HashMap<u32, (Vec3, u32)>,
+    lo: Vec3,
+    scale: f32,
+    positions: &[Vec3],
+) -> Vec<(u64, u32, u64, u32)> {
+    tris.par_iter()
+        .zip(piece)
+        .enumerate()
+        .map(|(k, (t, &p))| morton_key_for_triangle(k, t, p, whole, lo, scale, positions))
+        .collect()
+}
+
+fn build_morton_triangle_keys(
+    tris: &[[u32; 3]],
+    piece: &[u32],
+    whole: &HashMap<u32, (Vec3, u32)>,
+    lo: Vec3,
+    scale: f32,
+    positions: &[Vec3],
+) -> Vec<(u64, u32, u64, u32)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        build_morton_triangle_keys_par(tris, piece, whole, lo, scale, positions)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        build_morton_triangle_keys_seq(tris, piece, whole, lo, scale, positions)
+    }
+}
+
+fn sort_morton_triangle_keys(keyed: &mut [(u64, u32, u64, u32)]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        keyed.par_sort_unstable();
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        keyed.sort_unstable();
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn halve_cluster_groups_seq<'a>(
+    groups: &'a [Vec<usize>],
+    store: &[Vec<[u32; 3]>],
+    skins: Skins<'_>,
+) -> Vec<(&'a Vec<usize>, Option<(Vec<[Corner; 3]>, f32)>)> {
+    groups
+        .iter()
+        .filter(|g| g.len() >= 2)
+        .map(|g| (g, halve_group(g, store, skins)))
+        .collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn halve_cluster_groups_par<'a>(
+    groups: &'a [Vec<usize>],
+    store: &[Vec<[u32; 3]>],
+    skins: Skins<'_>,
+) -> Vec<(&'a Vec<usize>, Option<(Vec<[Corner; 3]>, f32)>)> {
+    groups
+        .par_iter()
+        .filter(|g| g.len() >= 2)
+        .map(|g| (g, halve_group(g, store, skins)))
+        .collect()
+}
+
+fn halve_cluster_groups<'a>(
+    groups: &'a [Vec<usize>],
+    store: &[Vec<[u32; 3]>],
+    skins: Skins<'_>,
+) -> Vec<(&'a Vec<usize>, Option<(Vec<[Corner; 3]>, f32)>)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        halve_cluster_groups_par(groups, store, skins)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        halve_cluster_groups_seq(groups, store, skins)
+    }
 }
 
 fn halve_group(group: &[usize], store: &[Vec<[u32; 3]>], skins: Skins<'_>) -> Option<(Vec<[Corner; 3]>, f32)> {
@@ -9547,5 +9670,90 @@ fn vs_wall(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
             hiz_only_stats.culled_hiz,
             hiz_only_stats.tested_hiz,
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn wasm32_sequential_and_native_parallel_paths_are_bit_exact() {
+        // 1. Morton triangle keying & sorting: par vs seq must be bit-exact.
+        let mut positions = Vec::new();
+        let mut tris = Vec::new();
+        let grid = 12u32;
+        for z in 0..=grid {
+            for x in 0..=grid {
+                let fx = x as f32 * 0.25;
+                let fz = z as f32 * 0.25;
+                let fy = ((fx * 1.3).sin() * (fz * 0.9).cos()) * 0.2;
+                positions.push(Vec3::new(fx, fy, fz));
+            }
+        }
+        let stride = grid + 1;
+        for z in 0..grid {
+            for x in 0..grid {
+                let i0 = z * stride + x;
+                let i1 = i0 + 1;
+                let i2 = i0 + stride;
+                let i3 = i2 + 1;
+                tris.push([i0, i2, i1]);
+                tris.push([i1, i2, i3]);
+            }
+        }
+        let piece: Vec<u32> = (0..tris.len()).map(|i| (i / 10) as u32).collect();
+        let mut whole: HashMap<u32, (Vec3, u32)> = HashMap::new();
+        for (t, &p) in tris.iter().zip(&piece) {
+            let c = (positions[t[0] as usize] + positions[t[1] as usize] + positions[t[2] as usize]) / 3.0;
+            let e = whole.entry(p).or_insert((Vec3::ZERO, 0));
+            e.0 += c;
+            e.1 += 1;
+        }
+        let lo = positions.iter().copied().fold(Vec3::MAX, Vec3::min);
+        let hi = positions.iter().copied().fold(Vec3::MIN, Vec3::max);
+        let scale = 2_097_151.0 / (hi - lo).max_element().max(1e-6);
+
+        let mut par_keys = build_morton_triangle_keys_par(&tris, &piece, &whole, lo, scale, &positions);
+        let mut seq_keys = build_morton_triangle_keys_seq(&tris, &piece, &whole, lo, scale, &positions);
+        assert_eq!(par_keys, seq_keys, "Morton key generation par vs seq must be bit-exact");
+        par_keys.par_sort_unstable();
+        seq_keys.sort_unstable();
+        assert_eq!(par_keys, seq_keys, "Morton key sort par vs seq must be bit-exact");
+
+        // 2. Cluster group halving: par vs seq must be bit-exact.
+        let vertices: Vec<ClusterVertex> = positions
+            .iter()
+            .map(|p| ClusterVertex {
+                pos: p.to_array(),
+                normal: [0.0, 1.0, 0.0],
+                uv: [p.x * 0.1, p.z * 0.1],
+            })
+            .collect();
+        let looks: Vec<u32> = vec![0u32; vertices.len()];
+        let places: Vec<u32> = (0..vertices.len() as u32).collect();
+        let touching: Vec<u32> = vec![1u32; vertices.len()];
+        let store: Vec<Vec<[u32; 3]>> = tris.chunks(24).map(|c| c.to_vec()).collect();
+        let groups: Vec<Vec<usize>> = (0..store.len())
+            .collect::<Vec<_>>()
+            .chunks(2)
+            .map(|c| c.to_vec())
+            .collect();
+        let skins = Skins {
+            vertices: &vertices,
+            looks: &looks,
+            places: &places,
+            touching: &touching,
+        };
+        let par_halved = halve_cluster_groups_par(&groups, &store, skins);
+        let seq_halved = halve_cluster_groups_seq(&groups, &store, skins);
+        assert_eq!(par_halved.len(), seq_halved.len());
+        for ((pg, pr), (sg, sr)) in par_halved.iter().zip(seq_halved.iter()) {
+            assert_eq!(pg, sg);
+            match (pr, sr) {
+                (Some((pt, pe)), Some((st, se))) => {
+                    assert_eq!(pt, st, "halved triangles par vs seq must match exactly");
+                    assert_eq!(pe.to_bits(), se.to_bits(), "halved error par vs seq must be bit-exact");
+                }
+                (None, None) => {}
+                _ => panic!("par vs seq halve_group Some/None mismatch"),
+            }
+        }
     }
 }
