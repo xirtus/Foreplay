@@ -1,0 +1,31 @@
+{
+  "id": "crowd-render",
+  "name": "Crowd renderer (near people in 3D, far people as pictures)",
+  "category": "render",
+  "summary": "Draws large crowds of Genny people on the GPU: skinned meshes near by, octahedral pictures (impostors) far away, one shared lighting function for both. The pictures are baked once per kind of person, and each view's alpha is fitted so that its outline keeps its area.",
+  "status": "experimental",
+  "crate": "foreplay-render",
+  "paths": [
+    "crates/foreplay-render/src/crowd_renderer.rs",
+    "crates/foreplay-render/src/crowd_impostor.rs"
+  ],
+  "entry": [
+    "CrowdRenderer",
+    "CrowdRendererConfig",
+    "CrowdImpostorAtlas",
+    "CrowdImpostorPipeline"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "genny"
+  ],
+  "tags": [
+    "render",
+    "people"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Examples: ten_thousand_people_gate and g7_live_crowd_gate in foreplay-render. Gap: seen from 24 sides at 55 m, 9 far pictures are still 1 to 3 % off the mesh in brightness (worst at 30 and 270 degrees); the test looks at four sides."
+}
