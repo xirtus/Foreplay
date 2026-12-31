@@ -4,7 +4,7 @@
 # starts again at the first missing one.
 # A scene can end before its longest time: the program stops there, and actN.done says the act is whole.
 # Pieces: actN-000.mp4 ... ; join.sh puts them together.
-prog=$1; shift; here=${HERE:-$(cd "$(dirname "$0")" && pwd)}; long=(0 768 780 2724 1716 5202 852 5100 1104)
+prog=$1; shift; here=${HERE:-$(cd "$(dirname "$0")" && pwd)}; long=(0 768 780 2724 1716 5202 852 5100 1380)
 [ -e /opt/lavapipe/lvp_icd.json ] && export VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-/opt/lavapipe/lvp_icd.json}
 for a in "$@"; do
   [ -e "$here/act$a.done" ] && continue
