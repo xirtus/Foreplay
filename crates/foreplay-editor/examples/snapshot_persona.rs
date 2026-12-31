@@ -972,8 +972,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn load_character_glb(path: &Path) -> Result<LoadedCharacterGlb, Box<dyn Error>> {
     let bytes = std::fs::read(path)?;
     // Workspace `gltf` crate compiles with `default-features = false` (no `import_slice`),
-    // so parse via `gltf::Gltf::from_slice` following the repo convention.
-    let gltf = gltf::Gltf::from_slice(&bytes)?;
+    // so parse via `foreplay_assets::parse_gltf_from_slice_checked` following the repo convention.
+    let gltf = foreplay_assets::parse_gltf_from_slice_checked(&bytes)?;
     let blob = gltf
         .blob
         .as_deref()

@@ -24,7 +24,7 @@ use foreplay_eris::inner::Feels;
 use foreplay_gameplay::WorldQuery;
 use foreplay_motion::feeling::Feels as Affect;
 use foreplay_motion::knacks;
-use foreplay_motion::using::{Cue, Knack, Lies, Now, Using};
+use foreplay_motion::using::{Able, Cue, Knack, Lies, Now, Using};
 use foreplay_people::{FaceMuscles, PoseSpec, User};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -395,6 +395,8 @@ impl HandPose {
 pub struct Hands {
     user: User,
     seed: u32,
+    /// The arm in a sling while they use it, `true` for the left.
+    sling: Option<bool>,
     using: Option<(usize, Using)>,
     now: Now,
     eyes: Option<Vec3>,
@@ -402,21 +404,23 @@ pub struct Hands {
 
 impl Hands {
     pub fn new(body: &GamePerson, seed: u32) -> Option<Self> {
-        Some(Self { user: User::new(&body.person)?, seed, using: None, now: Now::default(), eyes: None })
+        Some(Self { user: User::new(&body.person)?, seed, sling: None, using: None, now: Now::default(), eyes: None })
     }
 
     /// Starts on `spot` and tells how many seconds it will take.
-    pub fn start(&mut self, stands: &Stands, spot: &Spot, stay: f32) -> f32 {
-        let mut u = Using::new(&stands.stands[spot.stand].knack, self.user.able.clone(), self.seed);
+    pub fn start(&mut self, stands: &Stands, spot: &Spot, sling: Option<bool>, stay: f32) -> f32 {
+        self.sling = sling;
+        let able = Able { slung: sling.map(|left| usize::from(!left)), ..self.user.able.clone() };
+        let mut u = Using::new(&stands.stands[spot.stand].knack, able, self.seed);
         u.stay(stay);
         let long = u.seconds();
         self.using = Some((spot.stand, u));
         long
     }
 
-    /// They are using the thing of `spot`.
-    pub fn is_at(&self, spot: &Spot) -> bool {
-        self.using.as_ref().is_some_and(|(s, _)| *s == spot.stand)
+    /// They are using the thing of `spot`, with that arm in a sling.
+    pub fn is_at(&self, spot: &Spot, sling: Option<bool>) -> bool {
+        self.sling == sling && self.using.as_ref().is_some_and(|(s, _)| *s == spot.stand)
     }
 
     /// They finish what they are at after `t` seconds; how long it all takes.

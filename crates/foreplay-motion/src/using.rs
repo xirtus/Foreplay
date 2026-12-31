@@ -123,6 +123,8 @@ pub enum Hand {
     Drink { item: usize, tip: f32 },
     /// In the pocket, or fetching something from it.
     Pocket,
+    /// Before the belly with the elbow bent, as a sling has it ([`Able::slung`]).
+    Sling,
 }
 
 /// What happens in a beat, for face, sound, water, smoke and needs.
@@ -225,6 +227,8 @@ pub struct Able {
     pub lips: Vec3,
     /// Between index and middle finger, from each wrist, in the T-pose.
     pub pinch: [Vec3; 2],
+    /// The arm in a sling: 0 left, 1 right. The other hand does what it can alone.
+    pub slung: Option<usize>,
 }
 
 impl Able {
@@ -237,6 +241,7 @@ impl Able {
             build,
             lips: Vec3::new(0.0, 0.015, 0.115) * k,
             pinch: [1.0, -1.0].map(|s| Vec3::new(0.135 * s, -0.012, 0.012) * k),
+            slung: None,
         }
     }
 }
@@ -363,6 +368,34 @@ pub struct Using {
     give_at: Option<(f32, Vec3)>,
 }
 
+/// One arm is in a sling: it stays there, and the other hand takes over what it would have done,
+/// as far as it is free for that.
+fn one_handed(beats: &mut [Beat], arm: usize) {
+    let item = |h: Hand| match h {
+        Hand::Take(n) | Hand::Carry { item: n, .. } | Hand::Keep { item: n, .. } | Hand::Drink { item: n, .. } => Some(n),
+        _ => None,
+    };
+    // What the sound hand needs for itself: whoever has the cigarette in it leaves the lighter where it is.
+    let taken: Vec<(usize, usize)> = beats
+        .iter()
+        .filter_map(|b| Some((item(b.hands[arm])?, item(b.hands[1 - arm])?)))
+        .collect();
+    let free = |n: usize| taken.iter().all(|(mine, other)| *mine != n || *other == n);
+    let presses = beats.iter().any(|b| b.cue == Cue::Press && matches!(b.hands[arm], Hand::On { .. }));
+    for b in beats {
+        let (does, other) = (b.hands[arm], &mut b.hands[1 - arm]);
+        let takes = match does {
+            Hand::On { .. } => presses && *other == Hand::Easy,
+            Hand::Pocket => *other == Hand::Easy,
+            _ => item(does).is_some_and(|n| free(n) && item(*other).is_none()),
+        };
+        if takes {
+            *other = does;
+        }
+        b.hands[arm] = Hand::Sling;
+    }
+}
+
 /// Moments looked at on the way from beat to beat.
 const STEPS: usize = 24;
 
@@ -397,6 +430,9 @@ impl Using {
             },
             ..Beat::default()
         });
+        if let Some(arm) = able.slung.filter(|a| *a < 2) {
+            one_handed(&mut beats, arm);
+        }
         let give = Give::new(&able.build.sk);
         let mut me = Self {
             one: One {
@@ -977,6 +1013,13 @@ impl Using {
                     g,
                 )
             }
+            Hand::Sling => {
+                let (wrist, pole) = crate::reflex::in_a_sling(&self.one.build.sk, g, hand).unwrap_or_default();
+                let fore = g.rot[self.one.joints.trunk[3]];
+                // The palm on the belly, the fingers on as the forearm goes.
+                let (faces, fingers) = (fore * Vec3::new(-0.25 * side, -0.15, -1.0), fore * Vec3::new(-side, 0.0, 0.35));
+                Aim { wrist, palm: 0.0, ..self.one.palm_on(hand, wrist, faces, fingers, pole) }
+            }
             Hand::Pocket => {
                 let hips = self.one.joints.trunk[0];
                 let q = g.rot[hips];
@@ -1167,7 +1210,7 @@ impl Using {
     fn airy(&self, i: usize, hand: usize) -> f32 {
         match self.beats[i].hands[hand] {
             Hand::Drink { item, .. } if !self.held_by_two(i) => if self.knack.items[item].pinch { 0.20 } else { 0.30 },
-            Hand::Pocket | Hand::Easy => 0.05,
+            Hand::Pocket | Hand::Easy | Hand::Sling => 0.05,
             _ => 0.10,
         }
     }
@@ -1500,6 +1543,43 @@ mod tests {
                     u.at(t, &mut now);
                     f(&k.id, h, &u, t, &now);
                 }
+            }
+        }
+    }
+
+    /// The arm in the sling keeps still against the chest, and the cup still gets to the lips.
+    #[test]
+    fn an_arm_in_a_sling_stays_there() {
+        for k in all() {
+            for (h, arm) in [(1.62, 0), (1.62, 1), (1.85, 0), (1.85, 1)] {
+                let mut u = Using::new(&k, Able { slung: Some(arm), ..Able::plain(h) }, 11);
+                u.stay(25.0);
+                let (mut now, mut drank, mut first) = (Now::default(), false, None);
+                let mut last: Option<Vec<Vec3>> = None;
+                for i in 0..=(u.seconds() * 30.0) as usize {
+                    let t = i as f32 / 30.0;
+                    u.at(t, &mut now);
+                    let g = &now.body;
+                    let [_, up, fore, wrist] = u.one.joints.arms[arm];
+                    let bent = (g.pos[fore] - g.pos[up]).angle_between(g.pos[wrist] - g.pos[fore]).to_degrees();
+                    assert!((60.0..125.0).contains(&bent), "{} {h} m at {t:.2} s: arm {arm} is bent {bent:.0} degrees", k.id);
+                    let chest = u.one.joints.trunk[3];
+                    let at = g.rot[chest].inverse() * (g.pos[wrist] - g.pos[up]);
+                    let first = *first.get_or_insert(at);
+                    assert!(at.distance(first) < 0.06, "{} {h} m at {t:.2} s: arm {arm} moved {:.3} m", k.id, at.distance(first));
+                    assert!(now.held[arm].is_none());
+                    if let Some(was) = last.replace(g.pos.clone()) {
+                        let v = was.iter().zip(&g.pos).map(|(a, b)| a.distance(*b) * 30.0).fold(0.0, f32::max);
+                        assert!(v < 3.2, "{} {h} m at {t:.2} s: something moves {v:.1} m/s", k.id);
+                    }
+                    if now.cue == Cue::Swallow && !now.items.is_empty() {
+                        let l = &now.items[0];
+                        let off = (l.at + l.turn * u.knack.items[0].lips).distance(now.lips);
+                        assert!(off < 0.03, "{} {h} m at {t:.2} s: {off:.3} m off the lips", k.id);
+                        drank = true;
+                    }
+                }
+                assert!(drank || k.id != "cafe table", "{}: nobody drank", k.id);
             }
         }
     }

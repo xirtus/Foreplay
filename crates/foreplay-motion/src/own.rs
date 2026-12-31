@@ -20,7 +20,7 @@ use std::f32::consts::{PI, TAU};
 
 const FPS: f32 = 30.0;
 /// Ankle joint above the floor when the foot is flat.
-const ANKLE: f32 = 0.08;
+pub(crate) const ANKLE: f32 = 0.08;
 /// Ankle to the ball of the foot, and back to the heel, on the floor.
 const BALL: f32 = 0.13;
 const HEEL: f32 = 0.055;

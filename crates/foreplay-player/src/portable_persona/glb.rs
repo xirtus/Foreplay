@@ -462,7 +462,8 @@ pub(super) fn stage_with_quality(
     let selected_clip = selected_clip
         .map(|(name, looping)| PoseClip::select(&asset, name, looping))
         .transpose()?;
-    let gltf = gltf::Gltf::from_slice(bytes).map_err(|error| error.to_string())?;
+    let gltf = foreplay_assets::parse_gltf_from_slice_checked(bytes)
+        .map_err(|error| error.to_string())?;
     let secondary_profile = SecondaryMotionProfile::from_glb_extras(
         gltf.as_json().extras.as_ref().map(|extras| extras.get()),
     )?;

@@ -149,7 +149,8 @@ impl Andreas {
             return Err("expected a mounted embedded GLB under 96 MiB".into());
         }
         let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-        let parsed = gltf::Gltf::from_slice(&bytes).map_err(|error| error.to_string())?;
+        let parsed = foreplay_assets::parse_gltf_from_slice_checked(&bytes)
+            .map_err(|error| error.to_string())?;
         let blob = parsed
             .blob
             .as_deref()

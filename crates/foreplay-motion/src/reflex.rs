@@ -17,6 +17,7 @@
 //! the same curb.
 
 use crate::body::{heel_turn, heel_up};
+use crate::crutches::{Arms, Crutch, Crutches};
 use crate::fall::{self, Fall, Stumbled};
 use crate::feeling::Feels;
 use crate::ik::{SOLE, two_bone};
@@ -346,8 +347,22 @@ impl Cradle {
         }
     }
 
+    /// The joints of an arm, where the wrist is in this place, and which way the elbow goes.
+    fn wrist(sk: &Skeleton, g: &Globals, k: usize, place: [f32; 4]) -> Option<([usize; 3], Vec3, Vec3)> {
+        let side = ["Left", "Right"][k];
+        let [arm, fore, hand] = ["Arm", "ForeArm", "Hand"].map(|j| sk.find(&[&format!("{side}{j}")]));
+        let (arm, fore, hand, chest) = (arm?, fore?, hand?, sk.find(&["Chest"])?);
+        let turn = g.rot[chest];
+        // Left is +x.
+        let out = turn * Vec3::X * if k == 0 { 1.0 } else { -1.0 };
+        let (up, ahead) = (turn * Vec3::Y, turn * Vec3::Z);
+        let (upper, lower) = (sk.offsets[fore].length(), sk.offsets[hand].length());
+        let wrist = g.pos[arm] + up * (upper * place[0] + lower * place[3]) + ahead * lower * place[1] - out * lower * place[2];
+        Some(([arm, fore, hand], wrist, out * 0.9 - up * 0.3 - ahead * 0.35))
+    }
+
     fn hold(&self, sk: &Skeleton, g: &mut Globals) {
-        for (k, side) in ["Left", "Right"].into_iter().enumerate() {
+        for k in 0..2 {
             let much: f32 = self.held[k].iter().sum();
             if much < 1e-3 {
                 continue;
@@ -358,16 +373,9 @@ impl Cradle {
                     *t += p * w / much;
                 }
             }
-            let names = ["Arm", "ForeArm", "Hand"].map(|j| sk.find(&[&format!("{side}{j}")]));
-            let ([Some(arm), Some(fore), Some(hand)], Some(chest)) = (names, sk.find(&["Chest"])) else { continue };
-            let turn = g.rot[chest];
-            // Left is +x.
-            let out = turn * Vec3::X * if k == 0 { 1.0 } else { -1.0 };
-            let (up, ahead) = (turn * Vec3::Y, turn * Vec3::Z);
-            let (upper, lower) = (sk.offsets[fore].length(), sk.offsets[hand].length());
-            let wrist = g.pos[arm] + up * (upper * to[0] + lower * to[3]) + ahead * lower * to[1] - out * lower * to[2];
+            let Some(([arm, fore, hand], wrist, pole)) = Self::wrist(sk, g, k, to) else { continue };
             let mut there = g.clone();
-            crate::ik::limb(sk, &mut there, [arm, fore, hand], wrist, out * 0.9 - up * 0.3 - ahead * 0.35);
+            crate::ik::limb(sk, &mut there, [arm, fore, hand], wrist, pole);
             for j in [arm, fore] {
                 // The shorter way round.
                 let by = there.rot[j] * g.rot[j].inverse();
@@ -376,6 +384,11 @@ impl Cradle {
             }
         }
     }
+}
+
+/// Where a sling has the wrist of the left (0) or right arm on this body, and which way its elbow goes.
+pub(crate) fn in_a_sling(sk: &Skeleton, g: &Globals, arm: usize) -> Option<(Vec3, Vec3)> {
+    Cradle::wrist(sk, g, arm, Cradle::PLACES[0]).map(|(_, wrist, pole)| (wrist, pole))
 }
 
 /// The reactions of one walking body. Lengths are those of the matcher's
@@ -390,6 +403,10 @@ pub struct Reflex {
     pub aches: Aches,
     limp: Limp,
     cradle: Cradle,
+    crutches: Option<Crutches>,
+    stance: Option<[Crutch; 2]>,
+    /// Onto crutches or off them: the body it was, seen from its own place, and since when.
+    was: Option<(Globals, Vec3, f32, f32)>,
     seed: u64,
     steps: u64,
     flat: Output,
@@ -450,6 +467,9 @@ impl Reflex {
             aches: Aches::default(),
             limp: Limp::default(),
             cradle: Cradle::default(),
+            crutches: None,
+            stance: None,
+            was: None,
             seed,
             steps: 0,
             flat: Output::default(),
@@ -519,6 +539,82 @@ impl Reflex {
         self.fall = None;
     }
 
+    /// Gives them two crutches that fit, to spare the left (0) or the right (1) leg, or takes them
+    /// away. For somebody who stands. They hold them where [`Self::holds`] says. On crutches
+    /// nobody trips yet, and [`crate::crutches::PACE`] is the pace they would choose. `arms` are
+    /// theirs, where those are not the skeleton's.
+    pub fn on_crutches(&mut self, sk: &Skeleton, spares: Option<usize>, arms: Option<Arms>) {
+        if self.crutches.as_ref().map(|c| c.spares) == spares {
+            return;
+        }
+        self.crutches = spares.map(|k| Crutches::with(sk, k, arms.unwrap_or_else(|| Crutches::arms(sk))));
+        self.stance = None;
+        if !self.shown.pos.is_empty() {
+            self.was = Some((self.shown.clone(), self.flat.pos, self.flat.yaw, 0.0));
+        }
+        self.run = None;
+        self.fresh = true;
+    }
+
+    /// Their crutches now, left and right.
+    #[must_use]
+    pub fn holds(&self) -> Option<[Crutch; 2]> {
+        self.stance
+    }
+
+    /// From grip to tip of the crutches they are on.
+    #[must_use]
+    pub fn crutch(&self) -> Option<f32> {
+        self.crutches.as_ref().map(|c| c.long)
+    }
+
+    /// The good leg, the crutches and nothing of the walk but how they stand.
+    fn hobble(&mut self, m: &mut Matcher, pos: Vec3, yaw: f32, velocity: Vec3, ground: &dyn Fn(Vec3) -> f32, dt: f32, out: &mut Output) {
+        let db = m.db.clone();
+        let Some(on) = &mut self.crutches else { return };
+        if self.fresh {
+            on.restart();
+        }
+        let flat = pos.with_y(0.0);
+        m.pace = 1.0;
+        m.set_down(flat, yaw);
+        m.follow(flat, yaw, Vec3::ZERO, &mut self.flat);
+        out.clone_from(&self.flat);
+        let from = pos.y + 1.0;
+        let floor = |p: Vec3| ground(p.with_y(from));
+        let s = on.step(&db.skeleton, db.rig.legs, flat, yaw, velocity, &floor, dt, &mut out.globals);
+        out.contact = s.contact;
+        (self.level, self.rising) = (s.level, 0.0);
+        for (f, level) in self.feet.iter_mut().zip(s.under) {
+            *f = Tread { level, ..Tread::default() };
+        }
+        self.stance = Some(s.crutches);
+        out.pos.y = self.level;
+        self.fresh = false;
+        self.shown.clone_from(&out.globals);
+    }
+
+    /// From one way to go to the other, without a jump.
+    fn join(&mut self, sk: &Skeleton, dt: f32, out: &mut Output) {
+        const TAKES: f32 = 0.6;
+        let Some((was, at, yaw, t)) = &mut self.was else { return };
+        *t += dt;
+        if *t < TAKES {
+            let share = smooth(*t / TAKES);
+            let turn = yaw_quat(out.yaw - *yaw);
+            let mut from = local(sk, was);
+            from[0] = turn * from[0];
+            let root = out.pos.with_y(0.0) + turn * (was.pos[0] - at.with_y(0.0));
+            let mut rot = local(sk, &out.globals);
+            for (a, b) in rot.iter_mut().zip(from) {
+                *a = b.slerp(*a, share);
+            }
+            sk.fk(root.lerp(out.globals.pos[0], share), &rot, &mut out.globals);
+        } else {
+            self.was = None;
+        }
+    }
+
     /// [`Matcher::follow`] on real ground: `ground` is its height below a
     /// point. `out` is in the world, heights included.
     pub fn follow(&mut self, m: &mut Matcher, pos: Vec3, yaw: f32, velocity: Vec3, ground: &dyn Fn(Vec3) -> f32, out: &mut Output) {
@@ -532,12 +628,21 @@ impl Reflex {
             self.go_down(m, ground, dt, out);
         } else if self.run.is_some() {
             self.save(m, pos, velocity, ground, dt, out);
+        } else if self.crutches.is_some() {
+            self.hobble(m, pos, yaw, velocity, ground, dt, out);
         } else {
+            if self.was.as_ref().is_some_and(|w| w.3 == 0.0) {
+                m.set_down(pos.with_y(0.0), yaw);
+            }
             self.walk(m, pos, yaw, velocity, ground, dt, out);
         }
         // Who catches their balance has other things to do.
         let mood = if self.catching() { [0.0; 7] } else { self.mood };
-        self.carriage.wear(&m.db.skeleton, &mood, dt, &mut out.globals);
+        if self.crutches.is_none() {
+            // Their arms and back are busy.
+            self.carriage.wear(&m.db.skeleton, &mood, dt, &mut out.globals);
+        }
+        self.join(&m.db.skeleton, dt, out);
         let tip = self.run.as_ref().map_or(0.0, |r| (r.tip() / 0.35).clamp(0.0, 1.0));
         self.feels[3] = if self.fall.as_ref().is_some_and(|f| !f.down()) { 1.0 } else if self.run.is_some() { tip } else { (self.feels[3] - 2.0 * dt).max(0.0) };
         if self.since > 0.35 {

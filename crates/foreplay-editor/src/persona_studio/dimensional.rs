@@ -146,7 +146,8 @@ fn quaternion(row: [f32; 10]) -> Quat {
 
 impl Basis {
     pub(super) fn open(bytes: &[u8]) -> Result<Option<Self>, String> {
-        let glb = gltf::binary::Glb::from_slice(bytes).map_err(|error| error.to_string())?;
+        let glb = foreplay_assets::parse_glb_from_slice_checked(bytes)
+            .map_err(|error| error.to_string())?;
         let mut document: Value =
             serde_json::from_slice(&glb.json).map_err(|error| error.to_string())?;
         let Some(layout) = document
