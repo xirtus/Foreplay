@@ -10,27 +10,35 @@ use foreplay_motion::flow_engine::{
     FLAG_IS_GRU, FpinstGruModel, KIN_BASE_DIM, StyleVector,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::hint::black_box;
 use std::path::Path;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
-
-/// Serializes tests that inspect the process-global `CountingAlloc`.
-static ALLOC_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct CountingAlloc;
 
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static IN_MEASURE: Cell<bool> = const { Cell::new(false) };
+    static IN_HOOK: Cell<bool> = const { Cell::new(false) };
+    static TL_ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
+    static TL_ALLOC_BYTES: Cell<usize> = const { Cell::new(0) };
+}
 
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+        let _ = IN_HOOK.try_with(|in_hook| {
+            if !in_hook.replace(true) {
+                let active = IN_MEASURE.try_with(Cell::get).unwrap_or(false);
+                if active {
+                    let _ = TL_ALLOC_COUNT.try_with(|c| c.set(c.get() + 1));
+                    let _ = TL_ALLOC_BYTES.try_with(|b| b.set(b.get() + layout.size()));
+                }
+                in_hook.set(false);
+            }
+        });
         unsafe { System.alloc(layout) }
     }
 
@@ -39,16 +47,31 @@ unsafe impl GlobalAlloc for CountingAlloc {
     }
 }
 
-fn reset_allocs() {
-    ALLOC_COUNT.store(0, Ordering::Relaxed);
-    ALLOC_BYTES.store(0, Ordering::Relaxed);
+struct MeasureGuard;
+
+impl MeasureGuard {
+    fn start() -> Self {
+        TL_ALLOC_COUNT.with(|c| c.set(0));
+        TL_ALLOC_BYTES.with(|b| b.set(0));
+        IN_MEASURE.with(|m| m.set(true));
+        Self
+    }
+
+    fn finish(self) -> (usize, usize) {
+        IN_MEASURE.with(|m| m.set(false));
+        let res = (
+            TL_ALLOC_COUNT.with(Cell::get),
+            TL_ALLOC_BYTES.with(Cell::get),
+        );
+        core::mem::forget(self);
+        res
+    }
 }
 
-fn allocs() -> (usize, usize) {
-    (
-        ALLOC_COUNT.load(Ordering::Relaxed),
-        ALLOC_BYTES.load(Ordering::Relaxed),
-    )
+impl Drop for MeasureGuard {
+    fn drop(&mut self) {
+        let _ = IN_MEASURE.try_with(|m| m.set(false));
+    }
 }
 
 fn synthetic_gru_bytes(in_dim: usize, hidden: usize, n_gru: usize) -> Vec<u8> {
@@ -113,7 +136,13 @@ fn synthetic_gru_bytes(in_dim: usize, hidden: usize, n_gru: usize) -> Vec<u8> {
 
 #[test]
 fn fpinst09_zero_alloc_over_200_steady_state_frames() {
-    let _guard = ALLOC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Positive control: prove the thread-local counter observes real heap allocs.
+    let probe = MeasureGuard::start();
+    let boxed = black_box(Box::new([0u8; 64]));
+    let (probe_c, probe_b) = probe.finish();
+    drop(boxed);
+    assert_eq!((probe_c, probe_b), (1, 64), "thread-local counter must observe heap allocs");
+
     let real_f16 = Path::new(
         "/Users/xmacbookm5/Projects/_artifacts/foreplay/instinct-ct42/ct42_b_fpinst09_gru2x512.fpinst09_f16",
     );
@@ -140,7 +169,7 @@ fn fpinst09_zero_alloc_over_200_steady_state_frames() {
         );
     }
 
-    reset_allocs();
+    let guard = MeasureGuard::start();
     for t in 10..210 {
         let kin18: [f32; KIN_BASE_DIM] =
             core::array::from_fn(|k| ((t * 11 + k * 5) as f32 * 0.13).sin() * 0.3);
@@ -150,7 +179,7 @@ fn fpinst09_zero_alloc_over_200_steady_state_frames() {
             .expect("steady step");
         black_box(out);
     }
-    let (count, bytes_alloc) = allocs();
+    let (count, bytes_alloc) = guard.finish();
     assert_eq!(
         (count, bytes_alloc),
         (0, 0),
@@ -160,7 +189,6 @@ fn fpinst09_zero_alloc_over_200_steady_state_frames() {
 
 #[test]
 fn fpinst09_release_bench_m5() {
-    let _guard = ALLOC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let real_f16 = Path::new(
         "/Users/xmacbookm5/Projects/_artifacts/foreplay/instinct-ct42/ct42_b_fpinst09_gru2x512.fpinst09_f16",
     );
@@ -190,11 +218,9 @@ fn fpinst09_release_bench_m5() {
                     .expect("warmup"),
             );
         }
-        reset_allocs();
         let n_iters = 500usize;
         let mut samples_us = Vec::with_capacity(n_iters);
-        // Reset counter after Vec allocation.
-        reset_allocs();
+        let guard = MeasureGuard::start();
         for t in 0..n_iters {
             let kin18: [f32; KIN_BASE_DIM] =
                 core::array::from_fn(|k| ((t * 11 + k * 5) as f32 * 0.13).sin() * 0.3);
@@ -206,7 +232,7 @@ fn fpinst09_release_bench_m5() {
             black_box(out);
             samples_us.push(t0.elapsed().as_nanos() as f64 / 1000.0);
         }
-        let (ac, ab) = allocs();
+        let (ac, ab) = guard.finish();
         samples_us.sort_by(|a, b| a.total_cmp(b));
         let min = samples_us[0];
         let p50 = samples_us[n_iters / 2];
