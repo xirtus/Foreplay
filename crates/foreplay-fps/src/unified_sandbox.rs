@@ -193,6 +193,11 @@ pub struct UnifiedSandboxSession {
     pub replay_log: Vec<SandboxInput>,
     /// Controls whether [`Self::step_120hz`] appends inputs to [`Self::replay_log`].
     pub record_replay_log: bool,
+    /// Controls whether [`Self::step_120hz`] eagerly computes [`Self::state_digest`] each tick.
+    /// Defaults to `true`; disable via [`Self::set_per_tick_state_digest`] when callers only
+    /// need on-demand [`Self::state_digest`] queries at checkpoints.
+    #[serde(default = "default_true")]
+    pub compute_state_digest_per_tick: bool,
     /// Wide-angle first-person hipfire vertical FOV in degrees.
     pub wide_1p_hip_fov_deg: f32,
     /// Subtle wide-angle fisheye distortion strength at 1P hipfire.
@@ -227,6 +232,7 @@ impl UnifiedSandboxSession {
             hitbox_history: HitboxHistoryRing::new(32),
             replay_log: Vec::new(),
             record_replay_log: true,
+            compute_state_digest_per_tick: true,
             wide_1p_hip_fov_deg: WIDE_ANGLE_1P_HIP_FOV_DEG,
             wide_1p_fisheye_strength: WIDE_ANGLE_1P_FISHEYE_STRENGTH,
             prev_crouch_held: false,
@@ -251,6 +257,13 @@ impl UnifiedSandboxSession {
     /// Enables or disables recording inputs into [`Self::replay_log`].
     pub fn set_replay_recording(&mut self, enabled: bool) {
         self.record_replay_log = enabled;
+    }
+
+    /// Enables or disables eager per-tick [`Self::state_digest`] hashing inside [`Self::step_120hz`].
+    /// When `false`, [`SandboxFrameOutput::state_digest`] is `0` and callers compute exact digests
+    /// lazily via [`Self::state_digest`].
+    pub fn set_per_tick_state_digest(&mut self, enabled: bool) {
+        self.compute_state_digest_per_tick = enabled;
     }
 
     /// Replays a slice of recorded [`SandboxInput`] packets deterministically.
@@ -531,7 +544,7 @@ impl UnifiedSandboxSession {
 
         if !self.targets.is_empty() {
             self.hitbox_history
-                .record_tick(self.sim_tick, self.targets.clone());
+                .record_tick_slice(self.sim_tick, &self.targets);
         }
 
         // 9. Compute wide-angle 1P FOV & subtle fisheye lens parameters per active optic & mode.
@@ -544,7 +557,11 @@ impl UnifiedSandboxSession {
         let effective_sway_scale = self.weapon.current_sway_scale(&stance_modifiers);
         let effective_spread_deg = self.weapon.current_spread_deg(&stance_modifiers);
         let active_projectile_count = self.active_projectiles.len();
-        let state_digest = self.state_digest();
+        let state_digest = if self.compute_state_digest_per_tick {
+            self.state_digest()
+        } else {
+            0
+        };
 
         SandboxFrameOutput {
             tick: self.sim_tick,
@@ -723,6 +740,10 @@ impl UnifiedSandboxSession {
     }
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 #[inline]
 fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t.clamp(0.0, 1.0)
@@ -735,10 +756,12 @@ impl FnvHasher {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
 
+    #[inline]
     const fn new() -> Self {
         Self(Self::OFFSET_BASIS)
     }
 
+    #[inline]
     fn write_bytes(&mut self, bytes: &[u8]) {
         for &b in bytes {
             self.0 ^= u64::from(b);
@@ -746,25 +769,30 @@ impl FnvHasher {
         }
     }
 
+    #[inline]
     fn write_u8(&mut self, v: u8) {
         self.write_bytes(&[v]);
     }
 
+    #[inline]
     fn write_u64(&mut self, v: u64) {
         self.write_bytes(&v.to_le_bytes());
     }
 
+    #[inline]
     fn write_f32(&mut self, v: f32) {
         let canonical = if v == 0.0 { 0.0_f32 } else { v };
         self.write_bytes(&canonical.to_bits().to_le_bytes());
     }
 
+    #[inline]
     fn write_vec3(&mut self, v: Vec3) {
         self.write_f32(v.x);
         self.write_f32(v.y);
         self.write_f32(v.z);
     }
 
+    #[inline]
     const fn finish(&self) -> u64 {
         self.0
     }
@@ -1335,5 +1363,51 @@ mod tests {
         println!(
             "unified_sandbox throughput: {ticks_per_sec:.0} ticks/s ({ticks} ticks in {elapsed:?}, digest=0x{last_digest:016x})"
         );
+    }
+
+    #[test]
+    fn lazy_state_digest_and_reused_hitbox_history_match_eager_session_bit_for_bit() {
+        let mut eager = UnifiedSandboxSession::new(
+            CameraMode::VoyagerFPS,
+            VoyagerWeaponArchetype::Carbine,
+            120,
+        );
+        let mut lazy = UnifiedSandboxSession::new(
+            CameraMode::VoyagerFPS,
+            VoyagerWeaponArchetype::Carbine,
+            120,
+        );
+        eager.set_replay_recording(false);
+        lazy.set_replay_recording(false);
+        lazy.set_per_tick_state_digest(false);
+
+        for i in 0..8u64 {
+            let tgt = BallisticTarget {
+                entity_id: 500 + i,
+                center: Vec3::new((i as f32) * 1.2, 1.65, 25.0),
+                radius: 0.4,
+                hit_zone: HitZone::Torso,
+                surface: SurfaceMaterial::Flesh,
+                health: 100.0,
+            };
+            eager.add_target(tgt);
+            lazy.add_target(tgt);
+        }
+
+        for tick in 0..120u32 {
+            let input = SandboxInput {
+                move_axis: Vec2::new(0.1, 0.5),
+                primary_fire_held: tick % 15 == 0,
+                secondary_fire_held: true,
+                ..SandboxInput::default()
+            };
+            let out_e = eager.step_120hz(input.clone());
+            let out_l = lazy.step_120hz(input);
+            assert_ne!(out_e.state_digest, 0);
+            assert_eq!(out_l.state_digest, 0);
+        }
+
+        assert_eq!(lazy.state_digest(), eager.state_digest());
+        assert_eq!(lazy.hitbox_history.len(), 32);
     }
 }

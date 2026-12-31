@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::FpsError;
 use crate::ballistics::{BallisticTarget, HitZone};
+use crate::finite_math::{safe_clamp_f32, safe_dt, sanitize_vec2, sanitize_vec3};
 
 const MAX_SPRING_SUB_DT: f32 = 1.0 / 360.0;
 const EPS_ZERO: f32 = 1e-6;
@@ -48,6 +49,11 @@ const EPS_ZERO: f32 = 1e-6;
 /// straight-line mid-air acceleration above `wish_speed`.
 #[must_use]
 pub fn accelerate_wishdir(vel: Vec3, wish_dir: Vec3, wish_speed: f32, accel: f32, dt: f32) -> Vec3 {
+    let vel = sanitize_vec3(vel, Vec3::ZERO);
+    let dt = safe_dt(dt, 10.0);
+    if !wish_dir.is_finite() || !wish_speed.is_finite() || !accel.is_finite() {
+        return vel;
+    }
     let wish = wish_dir.normalize_or_zero();
     if wish.length_squared() < EPS_ZERO || wish_speed <= 0.0 || accel <= 0.0 || dt <= 0.0 {
         return vel;
@@ -63,6 +69,11 @@ pub fn accelerate_wishdir(vel: Vec3, wish_dir: Vec3, wish_speed: f32, accel: f32
 
 /// Applies Quake/Source ground friction exclusively to the horizontal XZ velocity.
 fn apply_ground_friction_xz(vel: Vec3, friction: f32, stop_speed: f32, dt: f32) -> Vec3 {
+    let vel = sanitize_vec3(vel, Vec3::ZERO);
+    let dt = safe_dt(dt, 10.0);
+    if !friction.is_finite() || !stop_speed.is_finite() {
+        return vel;
+    }
     let horiz = Vec3::new(vel.x, 0.0, vel.z);
     let speed = horiz.length();
     if speed <= 1e-4 || friction <= 0.0 || dt <= 0.0 {
@@ -207,7 +218,7 @@ impl KineticAirController {
 
     /// Advances kinetic ground/air integration by `dt` seconds.
     pub fn step(&mut self, dt: f32, input: KineticAirInput) -> KineticAirTickResult {
-        let dt = dt.clamp(0.0, 0.1);
+        let dt = safe_dt(dt, 0.1);
         if dt <= 0.0 {
             return KineticAirTickResult {
                 velocity: self.velocity,
@@ -586,7 +597,7 @@ impl WallRunState {
 
     /// Advances the wall-run state machine and mutates `velocity` during active wall-run / jump-off.
     pub fn step(&mut self, dt: f32, input: WallRunInput, velocity: &mut Vec3) -> WallRunTickOutput {
-        let dt = dt.clamp(0.0, 0.1);
+        let dt = safe_dt(dt, 0.1);
         if dt <= 0.0 {
             return WallRunTickOutput {
                 action: WallRunAction::None,
@@ -854,6 +865,7 @@ impl WallRunState {
     }
 
     fn blend_bank(&mut self, target: f32, dt: f32) {
+        let dt = safe_dt(dt, 0.1);
         let step = (self.config.bank_blend_speed * dt).clamp(0.0, 1.0);
         self.camera_bank_deg += (target - self.camera_bank_deg) * step;
         if (self.camera_bank_deg - target).abs() < 1e-3 {
@@ -1085,6 +1097,7 @@ impl DualRecoilRig {
     /// Applies player manual recoil pull-down compensation `(yaw_deg, pitch_deg)` exclusively
     /// to the aim-ray layer without mutating `visual_weapon_kick`.
     pub fn compensate_aim_input(&mut self, pull_deg: Vec2) {
+        let pull_deg = sanitize_vec2(pull_deg, Vec2::ZERO);
         self.aim_residual_deg += pull_deg * 0.5;
         self.aim_spring_deg += pull_deg * 0.5;
         self.aim_residual_deg.y = self.aim_residual_deg.y.clamp(
@@ -1100,8 +1113,8 @@ impl DualRecoilRig {
     /// Fires one shot, injecting deterministic pattern climb into Layer 1 (`aim_kick`) and
     /// independent high-frequency impulse into Layer 2 (`visual_weapon_kick`).
     pub fn fire_shot(&mut self, ads_alpha: f32, stance_scale: f32) {
-        let ads = ads_alpha.clamp(0.0, 1.0);
-        let stance = stance_scale.clamp(0.25, 2.0);
+        let ads = safe_clamp_f32(ads_alpha, 0.0, 1.0, 0.0);
+        let stance = safe_clamp_f32(stance_scale, 0.25, 2.0, 1.0);
         let shot_idx = self.sustained_shots;
         self.sustained_shots = self.sustained_shots.saturating_add(1);
         self.time_since_shot = 0.0;
@@ -1153,7 +1166,7 @@ impl DualRecoilRig {
 
     /// Advances both decoupled spring layers with sub-stepping and clean denormal zero-settling.
     pub fn tick(&mut self, dt: f32) {
-        let dt = dt.clamp(0.0, 0.1);
+        let dt = safe_dt(dt, 0.1);
         if dt <= 0.0 {
             return;
         }
@@ -1455,7 +1468,7 @@ impl TacSprintState {
 
     /// Advances tactical sprint stamina, double-tap detection, slide cancel, and raise gates.
     pub fn tick(&mut self, dt: f32, input: TacSprintInput) -> TacSprintOutput {
-        let dt = dt.clamp(0.0, 0.1);
+        let dt = safe_dt(dt, 0.1);
         self.was_canceled_by_slide = false;
 
         if dt <= 0.0 {
@@ -1763,6 +1776,10 @@ impl AimAssistEnvelope {
         ads_alpha: f32,
         dt: f32,
     ) -> ReticleAssistOutput {
+        let raw_look_delta_deg = sanitize_vec2(raw_look_delta_deg, Vec2::ZERO);
+        let move_stick = sanitize_vec2(move_stick, Vec2::ZERO);
+        let dt = safe_dt(dt, 0.1);
+
         if device == InputDeviceKind::MouseKeyboard || !self.config.enabled {
             return ReticleAssistOutput::identity(raw_look_delta_deg);
         }
@@ -1777,7 +1794,7 @@ impl AimAssistEnvelope {
         };
 
         let cone_weight = (1.0 - (sample.angle_deg / cone)).clamp(0.0, 1.0);
-        let ads_mult = 0.85 + 0.15 * ads_alpha.clamp(0.0, 1.0);
+        let ads_mult = 0.85 + 0.15 * safe_clamp_f32(ads_alpha, 0.0, 1.0, 0.0);
         let weight = (sample.range_weight * cone_weight * ads_mult).clamp(0.0, 1.0);
 
         let friction_strength = self.config.adhesion_friction_strength.clamp(0.0, 0.9);
@@ -2257,7 +2274,7 @@ impl GloryStaggerState {
 
     /// Advances stagger/execution timers and yields [`GloryFinisherReward`] on completion.
     pub fn tick(&mut self, dt: f32) -> (Option<GloryFinisherReward>, Option<StaggerEvent>) {
-        let dt = dt.clamp(0.0, 0.1);
+        let dt = safe_dt(dt, 0.1);
         if dt <= 0.0 {
             return (None, None);
         }
@@ -3106,5 +3123,142 @@ mod tests {
             .try_start_finisher(Vec3::ZERO, Vec3::new(0.0, 0.0, 5.0), true)
             .expect("aerial momentum extends finisher lunge range");
         assert_eq!(style, FinisherStyle::MomentumAerial);
+    }
+
+    #[test]
+    fn all_six_controllers_safe_dt_edge_cases_never_poison_state() {
+        let edge_dts = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 0.0, 10.0];
+
+        // 1. KineticAirController + accelerate_wishdir
+        let mut air = KineticAirController {
+            velocity: Vec3::new(4.0, 0.0, 6.0),
+            ..KineticAirController::default()
+        };
+        for &dt in &edge_dts {
+            let acc = accelerate_wishdir(air.velocity, Vec3::X, 8.0, 12.0, dt);
+            assert!(acc.is_finite(), "accelerate_wishdir non-finite for dt={dt}");
+            let out = air.step(
+                dt,
+                KineticAirInput {
+                    wish_dir: Vec3::Z,
+                    grounded: true,
+                    jump_pressed: false,
+                    crouch_held: false,
+                    suppress_double_jump: false,
+                },
+            );
+            assert!(
+                out.velocity.is_finite() && out.horizontal_speed.is_finite(),
+                "KineticAirController poisoned for dt={dt}: {out:?}"
+            );
+        }
+
+        // 2. WallRunState
+        let mut wall = WallRunState::default();
+        let mut vel = Vec3::new(0.0, 1.0, 9.0);
+        let probe = WallContactProbe {
+            wall_id: 1,
+            wall_normal: Vec3::X,
+            distance: 0.4,
+        };
+        for &dt in &edge_dts {
+            let out = wall.step(
+                dt,
+                WallRunInput {
+                    grounded: false,
+                    jump_pressed: false,
+                    look_dir: Vec3::Z,
+                    wall_contact: Some(probe),
+                },
+                &mut vel,
+            );
+            assert!(
+                vel.is_finite()
+                    && out.camera_bank_deg.is_finite()
+                    && out.gravity_scale.is_finite()
+                    && out.adhesion_velocity.is_finite(),
+                "WallRunState poisoned for dt={dt}: vel={vel:?}, out={out:?}"
+            );
+        }
+
+        // 3. DualRecoilRig (including non-finite fire_shot/compensate args)
+        let mut recoil = DualRecoilRig::default();
+        recoil.fire_shot(f32::NAN, f32::INFINITY);
+        recoil.compensate_aim_input(Vec2::NAN);
+        assert!(recoil.aim_kick_deg().is_finite());
+        assert!(recoil.visual_weapon_kick_pos().is_finite());
+        assert!(recoil.visual_weapon_kick_rot_deg().is_finite());
+        recoil.fire_shot(0.5, 1.0);
+        for &dt in &edge_dts {
+            recoil.tick(dt);
+            assert!(
+                recoil.aim_kick_deg().is_finite()
+                    && recoil.visual_weapon_kick_pos().is_finite()
+                    && recoil.visual_weapon_kick_rot_deg().is_finite(),
+                "DualRecoilRig poisoned for dt={dt}"
+            );
+        }
+
+        // 4. TacSprintState
+        let mut sprint = TacSprintState::default();
+        for &dt in &edge_dts {
+            let out = sprint.tick(
+                dt,
+                TacSprintInput {
+                    forward_intent: 1.0,
+                    sprint_held: true,
+                    sprint_pressed: true,
+                    tac_sprint_pressed: false,
+                    slide_pressed: false,
+                    ads_held: false,
+                    fire_pressed: false,
+                    grounded: true,
+                },
+            );
+            assert!(
+                out.target_speed.is_finite()
+                    && out.tac_sprint_stamina.is_finite()
+                    && out.raise_gate_remaining_ms.is_finite(),
+                "TacSprintState poisoned for dt={dt}: {out:?}"
+            );
+        }
+
+        // 5. AimAssistEnvelope
+        let assist = AimAssistEnvelope::default();
+        let targets = [AimAssistTarget {
+            target_id: 7,
+            center: Vec3::new(0.25, 1.6, 12.0),
+            radius: 0.45,
+        }];
+        for &dt in &edge_dts {
+            let out = assist.evaluate_reticle_assist(
+                InputDeviceKind::Gamepad,
+                Vec3::new(0.0, 1.6, 0.0),
+                Vec3::Z,
+                Vec2::new(1.0, 0.0),
+                Vec2::new(0.6, 0.0),
+                &targets,
+                f32::NAN,
+                dt,
+            );
+            assert!(
+                out.effective_look_delta_deg.is_finite()
+                    && out.rotational_nudge_deg.is_finite()
+                    && out.friction_scale.is_finite(),
+                "AimAssistEnvelope poisoned for dt={dt}: {out:?}"
+            );
+        }
+
+        // 6. GloryStaggerState
+        let mut stagger = GloryStaggerState::default();
+        stagger.register_hit(110.0, HitZone::Torso, false);
+        for &dt in &edge_dts {
+            let _ = stagger.tick(dt);
+            assert!(
+                stagger.stagger_meter.is_finite()
+                    && stagger.recovery_immunity_remaining.is_finite(),
+                "GloryStaggerState poisoned for dt={dt}"
+            );
+        }
     }
 }

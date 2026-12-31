@@ -12,7 +12,6 @@
 //!
 //! Licensed under `MPL-2.0` as part of the Foreplay runtime substrate.
 
-use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
 use bevy_ecs::prelude::Component;
@@ -21,9 +20,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ballistics::{
     BallisticEvent, BallisticObstacle, BallisticSolver, BallisticTarget, HitZone,
-    HitboxHistoryRing, Projectile, RewindHit, SurfaceMaterial,
+    HitboxHistoryRing, Projectile, RewindHit, SurfaceMaterial, integrate_projectile_kinematics,
 };
 use crate::feedback::{HitFeedbackEvent, HitFeedbackKind};
+use crate::finite_math::{safe_dt, sanitize_vec3};
 use crate::hyper_fps_rig::{HYPER_FPS_DT, HYPER_FPS_SIM_HZ};
 use crate::locomotion::{
     LeanState, LocomotionInput, LocomotionMode, TacticalLocomotion, TacticalLocomotionConfig,
@@ -2083,6 +2083,12 @@ pub struct VoyagerBallisticOutcome {
     pub burn_applications: Vec<VoyagerBurnApplication>,
 }
 
+/// Fixed power-of-two capacity of the direct-mapped compatibility lookup cache on
+/// [`VoyagerBallisticSolver`]. Live combat resolution reads inline [`Projectile::voyager_meta`];
+/// this bounded ring preserves O(1) [`VoyagerBallisticSolver::projectile_meta`] lookup for
+/// downstream callers without unbounded heap growth.
+const RECENT_META_CAP: usize = 2048;
+
 /// Deterministic ballistic solver for Voyager FPS.
 ///
 /// Wraps `foreplay-fps`'s [`BallisticSolver`] for parabolic gravity, quadratic air drag,
@@ -2090,12 +2096,18 @@ pub struct VoyagerBallisticOutcome {
 /// weakspot vulnerability multipliers (`20x` HMG), explosive splash + impulse (`Launcher`),
 /// electrical beam + chain zap (`ElectricGun`), flame cone DoT (`FlameThrower`),
 /// barrier interception (`EnergyBarrier`), and lag-compensated hit confirmation.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VoyagerBallisticSolver {
     pub inner: BallisticSolver,
     pub next_projectile_id: u64,
-    #[serde(default)]
-    projectile_meta: BTreeMap<u64, VoyagerProjectileMeta>,
+    #[serde(skip)]
+    recent_meta: Vec<Option<(u64, VoyagerProjectileMeta)>>,
+}
+
+impl PartialEq for VoyagerBallisticSolver {
+    fn eq(&self, other: &Self) -> bool {
+        self.inner == other.inner && self.next_projectile_id == other.next_projectile_id
+    }
 }
 
 impl Default for VoyagerBallisticSolver {
@@ -2103,7 +2115,7 @@ impl Default for VoyagerBallisticSolver {
         Self {
             inner: BallisticSolver::default(),
             next_projectile_id: 1,
-            projectile_meta: BTreeMap::new(),
+            recent_meta: Vec::new(),
         }
     }
 }
@@ -2115,14 +2127,31 @@ impl VoyagerBallisticSolver {
         Self {
             inner: BallisticSolver::with_gravity(gravity),
             next_projectile_id: 1,
-            projectile_meta: BTreeMap::new(),
+            recent_meta: Vec::new(),
         }
     }
 
-    /// Returns stored Voyager metadata for `projectile_id`, if spawned by this solver.
+    /// Returns Voyager metadata for a recently spawned `projectile_id` in O(1) from a strictly
+    /// bounded direct-mapped ring cache (`RECENT_META_CAP` slots). Primary combat code should
+    /// read [`Projectile::voyager_meta`] / [`Self::projectile_meta_of`] directly.
     #[must_use]
     pub fn projectile_meta(&self, projectile_id: u64) -> Option<VoyagerProjectileMeta> {
-        self.projectile_meta.get(&projectile_id).copied()
+        let slot = self
+            .recent_meta
+            .get((projectile_id as usize) & (RECENT_META_CAP - 1))
+            .copied()
+            .flatten()?;
+        if slot.0 == projectile_id {
+            Some(slot.1)
+        } else {
+            None
+        }
+    }
+
+    /// Returns inline Voyager metadata stored directly on `proj`.
+    #[must_use]
+    pub const fn projectile_meta_of(proj: &Projectile) -> Option<VoyagerProjectileMeta> {
+        proj.voyager_meta
     }
 
     /// Spawns deterministic projectile(s) for a fired shot (single round or golden-angle pellet fan).
@@ -2143,6 +2172,9 @@ impl VoyagerBallisticSolver {
         let (right, up) = orthonormal_basis(forward);
         let spread_rad = spread_deg.max(0.0).to_radians();
         let meta = VoyagerProjectileMeta::from_spec(spec);
+        if self.recent_meta.is_empty() {
+            self.recent_meta = vec![None; RECENT_META_CAP];
+        }
 
         let mut out = Vec::with_capacity(usize::from(pellets));
         for pellet_idx in 0..pellets {
@@ -2182,7 +2214,8 @@ impl VoyagerBallisticSolver {
             {
                 proj.ricochets_remaining = 0;
             }
-            self.projectile_meta.insert(id, meta);
+            proj.voyager_meta = Some(meta);
+            self.recent_meta[(id as usize) & (RECENT_META_CAP - 1)] = Some((id, meta));
             out.push(proj);
         }
         out
@@ -2241,21 +2274,21 @@ impl VoyagerBallisticSolver {
         mut burns: Option<&mut Vec<VoyagerBurnState>>,
     ) -> VoyagerBallisticOutcome {
         let mut outcome = VoyagerBallisticOutcome::default();
-        if !proj.alive || !dt.is_finite() || dt <= 0.0 {
+        let dt = safe_dt(dt, 10.0);
+        if !proj.alive || dt <= 0.0 {
             return outcome;
         }
 
-        let meta = self
-            .projectile_meta
-            .get(&proj.id)
-            .copied()
-            .unwrap_or_default();
-        let start = proj.position;
-        let speed = proj.velocity.length();
-        let drag_accel = -proj.drag_k * speed * proj.velocity;
-        let total_accel = self.inner.gravity * proj.gravity_scale + drag_accel;
-        let next_vel = proj.velocity + total_accel * dt;
-        let predicted_end = start + (proj.velocity + next_vel) * 0.5 * dt;
+        let meta = proj.voyager_meta.unwrap_or_default();
+        let start = sanitize_vec3(proj.position, Vec3::ZERO);
+        let (_, predicted_end) = integrate_projectile_kinematics(
+            start,
+            proj.velocity,
+            self.inner.gravity,
+            proj.gravity_scale,
+            proj.drag_k,
+            dt,
+        );
         let seg = predicted_end - start;
         let seg_len = seg.length();
 
@@ -2275,27 +2308,18 @@ impl VoyagerBallisticSolver {
             }
         }
 
-        let pre_targets: Vec<BallisticTarget> = targets.to_vec();
-        let events = self
-            .inner
-            .step_projectile(tick, proj, dt, obstacles, targets);
+        let step = self.inner.step_projectile_internal(
+            tick,
+            proj,
+            dt,
+            obstacles,
+            targets,
+            closest_barrier.map(|(t, _, _)| t),
+        );
 
-        // Determine distance to earliest ballistic event from `start`.
-        let earliest_event_dist = events
-            .iter()
-            .map(|ev| match ev {
-                BallisticEvent::TargetHit { point, .. }
-                | BallisticEvent::Stopped { point, .. }
-                | BallisticEvent::Ricocheted { point, .. } => (*point - start).length(),
-                BallisticEvent::Penetrated { entry_point, .. } => (*entry_point - start).length(),
-            })
-            .reduce(f32::min)
-            .unwrap_or(f32::INFINITY);
-
-        if let Some((t_bar, bar_idx, bar_pt)) = closest_barrier
-            && t_bar <= earliest_event_dist
+        if step.blocked_by_barrier
+            && let Some((_, bar_idx, bar_pt)) = closest_barrier
         {
-            targets.clone_from_slice(&pre_targets);
             let absorbed = proj.current_base_damage();
             proj.position = bar_pt;
             proj.velocity = Vec3::ZERO;
@@ -2309,13 +2333,12 @@ impl VoyagerBallisticSolver {
                 point: bar_pt,
                 absorbed_damage: absorbed,
             });
-            self.projectile_meta.remove(&proj.id);
             return outcome;
         }
 
         let mut detonated_at: Option<Vec3> = None;
-        let mut corrected_events = Vec::with_capacity(events.len());
-        for mut ev in events {
+        let mut corrected_events = Vec::with_capacity(step.events.len());
+        for mut ev in step.events {
             match &mut ev {
                 BallisticEvent::TargetHit {
                     target_id,
@@ -2328,7 +2351,9 @@ impl VoyagerBallisticSolver {
                 } => {
                     if meta.splash_radius_m > 0.0 {
                         // Explosive rockets apply unified AoE splash rather than double-counting direct + splash.
-                        targets.clone_from_slice(&pre_targets);
+                        if let Some((tgt_idx, pre_health)) = step.hit_target {
+                            targets[tgt_idx].health = pre_health;
+                        }
                         detonated_at = Some(*point);
                     } else {
                         if *hit_zone == HitZone::Vulnerable
@@ -2336,14 +2361,14 @@ impl VoyagerBallisticSolver {
                                 - HitZone::Vulnerable.damage_multiplier())
                             .abs()
                                 > 1e-4
-                            && let Some(pre) =
-                                pre_targets.iter().find(|t| t.entity_id == *target_id)
-                            && let Some(tgt) =
-                                targets.iter_mut().find(|t| t.entity_id == *target_id)
+                            && let Some((tgt_idx, pre_health)) = step.hit_target
+                            && let Some(tgt) = targets.get_mut(tgt_idx)
+                            && tgt.entity_id == *target_id
+                            && tgt.hit_zone == *hit_zone
                         {
                             let base_dmg = *damage / HitZone::Vulnerable.damage_multiplier();
                             let scaled = base_dmg * meta.vulnerable_damage_multiplier;
-                            tgt.health = (pre.health - scaled).max(0.0);
+                            tgt.health = (pre_health - scaled).max(0.0);
                             *damage = scaled;
                             *killed = tgt.health <= 0.0;
                             feedback.damage = scaled;
@@ -2465,9 +2490,6 @@ impl VoyagerBallisticSolver {
             outcome.radial_blasts.push(report);
         }
 
-        if !proj.alive {
-            self.projectile_meta.remove(&proj.id);
-        }
         outcome.events = corrected_events;
         outcome
     }
@@ -2531,11 +2553,13 @@ impl VoyagerBallisticSolver {
         }
 
         let obs_t = closest_obs.map_or(f32::INFINITY, |(t, _)| t);
-        let bar_t = closest_bar.map_or(f32::INFINITY, |(t, _)| t);
         let tgt_t = closest_tgt.map_or(f32::INFINITY, |(t, _, _)| t);
 
-        if bar_t <= obs_t && bar_t <= tgt_t && bar_t.is_finite() {
-            let (_, pt) = closest_bar.unwrap();
+        if let Some((bar_t, pt)) = closest_bar
+            && bar_t <= obs_t
+            && bar_t <= tgt_t
+            && bar_t.is_finite()
+        {
             return VoyagerElectricBeamReport {
                 beam_start: origin.muzzle_position,
                 beam_end: pt,
@@ -2545,8 +2569,10 @@ impl VoyagerBallisticSolver {
                 chain_arcs: Vec::new(),
             };
         }
-        if obs_t <= tgt_t && obs_t.is_finite() {
-            let (_, pt) = closest_obs.unwrap();
+        if let Some((obs_t, pt)) = closest_obs
+            && obs_t <= tgt_t
+            && obs_t.is_finite()
+        {
             return VoyagerElectricBeamReport {
                 beam_start: origin.muzzle_position,
                 beam_end: pt,
@@ -4135,10 +4161,11 @@ impl VoyagerGadgetLoadout {
                             }
                         }
 
-                        let tgt_t = best_tgt.map_or(f32::INFINITY, |(t, _, _)| t);
                         let obs_t = best_obs.map_or(f32::INFINITY, |(t, _)| t);
-                        if tgt_t <= obs_t && tgt_t.is_finite() {
-                            let (_, tgt_id, pt) = best_tgt.unwrap();
+                        if let Some((tgt_t, tgt_id, pt)) = best_tgt
+                            && tgt_t <= obs_t
+                            && tgt_t.is_finite()
+                        {
                             g.position = pt;
                             g.velocity = Vec3::ZERO;
                             g.stuck = true;
@@ -4149,8 +4176,9 @@ impl VoyagerGadgetLoadout {
                                 position: g.position,
                                 attached_target_id: Some(tgt_id),
                             });
-                        } else if obs_t.is_finite() {
-                            let (_, pt) = best_obs.unwrap();
+                        } else if let Some((obs_t, pt)) = best_obs
+                            && obs_t.is_finite()
+                        {
                             g.position = pt;
                             g.velocity = Vec3::ZERO;
                             g.stuck = true;
@@ -4461,6 +4489,7 @@ impl VoyagerEnergyBarrier {
         projectiles: &mut [Projectile],
     ) -> Vec<VoyagerBarrierAbsorption> {
         let mut absorbed = Vec::new();
+        let dt = safe_dt(dt, 10.0);
         if !self.active || self.remaining_s <= 0.0 || self.shield_health <= 0.0 || dt <= 0.0 {
             return absorbed;
         }
@@ -5151,11 +5180,34 @@ impl VoyagerCombatCondition {
             return;
         }
         let mag = (damage * 0.065).clamp(0.35, 5.5);
-        let dir = if impulse_dir.length_squared() > 1e-6 {
-            impulse_dir.normalize()
+        let fallback_dir = Vec2::new(0.25, 1.0).normalize();
+        let dir = if impulse_dir.is_finite() {
+            let len_sq = impulse_dir.length_squared();
+            if len_sq > 1e-6 && len_sq.is_finite() {
+                impulse_dir / len_sq.sqrt()
+            } else {
+                let max_c = impulse_dir.x.abs().max(impulse_dir.y.abs());
+                if max_c > 1e-6 && max_c.is_finite() {
+                    let scaled = impulse_dir / max_c;
+                    let slen = scaled.length();
+                    if slen > 0.0 && slen.is_finite() {
+                        scaled / slen
+                    } else {
+                        fallback_dir
+                    }
+                } else {
+                    fallback_dir
+                }
+            }
         } else {
-            Vec2::new(0.25, 1.0).normalize()
+            fallback_dir
         };
+        if !self.flinch_angles_deg.is_finite() {
+            self.flinch_angles_deg = Vec2::ZERO;
+        }
+        if !self.flinch_velocity_deg.is_finite() {
+            self.flinch_velocity_deg = Vec2::ZERO;
+        }
         self.flinch_angles_deg += dir * mag;
         self.flinch_velocity_deg += dir * (mag * 6.0);
     }
@@ -5214,10 +5266,10 @@ impl VoyagerCombatCondition {
 
     /// Advances suppression, hit-flinch spring, and breath-hold stamina by `dt` seconds.
     pub fn tick(&mut self, dt: f32, input: VoyagerCombatConditionInput) {
-        if !dt.is_finite() || dt <= 0.0 {
+        let dt = safe_dt(dt, 0.1);
+        if dt <= 0.0 {
             return;
         }
-        let dt = dt.min(0.1);
         self.sway_clock_s += dt;
 
         // 1. Suppression decay after hold delay.
@@ -5227,12 +5279,25 @@ impl VoyagerCombatCondition {
             self.suppression = (self.suppression - 0.35 * dt).max(0.0);
         }
 
-        // 2. Hit-flinch critically-damped spring recovery.
-        let flinch_accel = -self.flinch_angles_deg * 150.0 - self.flinch_velocity_deg * 24.0;
-        self.flinch_velocity_deg += flinch_accel * dt;
-        self.flinch_angles_deg += self.flinch_velocity_deg * dt;
-        if self.flinch_angles_deg.length_squared() < 1e-6
-            && self.flinch_velocity_deg.length_squared() < 1e-6
+        // 2. Hit-flinch analytical critically-damped spring:
+        //    x'' + 2*w*x' + w^2*x = 0, exact closed form with exp(-w*dt) (unconditionally stable).
+        const FLINCH_OMEGA: f32 = 12.247_449; // sqrt(150.0)
+        if !self.flinch_angles_deg.is_finite() {
+            self.flinch_angles_deg = Vec2::ZERO;
+        }
+        if !self.flinch_velocity_deg.is_finite() {
+            self.flinch_velocity_deg = Vec2::ZERO;
+        }
+        let decay = (-FLINCH_OMEGA * dt).exp();
+        let x0 = self.flinch_angles_deg;
+        let v0 = self.flinch_velocity_deg;
+        let c2 = v0 + x0 * FLINCH_OMEGA;
+        self.flinch_angles_deg = (x0 + c2 * dt) * decay;
+        self.flinch_velocity_deg = (v0 - c2 * (FLINCH_OMEGA * dt)) * decay;
+        if !self.flinch_angles_deg.is_finite()
+            || !self.flinch_velocity_deg.is_finite()
+            || (self.flinch_angles_deg.length_squared() < 1e-6
+                && self.flinch_velocity_deg.length_squared() < 1e-6)
         {
             self.flinch_angles_deg = Vec2::ZERO;
             self.flinch_velocity_deg = Vec2::ZERO;
@@ -7166,5 +7231,465 @@ mod tests {
         let d_no_mount = voyager_full_combat_digest(&w, &s, &g, &c, &a, None, true);
         assert_eq!(d1, d2);
         assert_ne!(d1, d_no_mount);
+    }
+
+    #[test]
+    fn inline_projectile_meta_100k_shots_zero_leak_across_step_and_absorb() {
+        let mut solver = VoyagerBallisticSolver::default();
+        let carbine = VoyagerWeaponArchetype::Carbine.spec();
+        let hmg = VoyagerWeaponArchetype::HeavyMachineGun.spec();
+        let base_size = std::mem::size_of_val(&solver);
+        assert!(solver.recent_meta.is_empty());
+
+        // 50,000 shots stepped via step_projectile_120hz (previously leaked 50k BTreeMap entries).
+        for i in 0..50_000u64 {
+            let mut projs = solver.spawn_shot_projectiles(
+                &carbine,
+                VoyagerShotOrigin {
+                    shooter_id: 1,
+                    muzzle_position: Vec3::ZERO,
+                    aim_direction: Vec3::Z,
+                    tick: i,
+                },
+                i as u32,
+                0.0,
+            );
+            assert_eq!(projs.len(), 1);
+            let inline_meta = VoyagerBallisticSolver::projectile_meta_of(&projs[0]);
+            assert_eq!(
+                inline_meta.map(|m| m.archetype),
+                Some(VoyagerWeaponArchetype::Carbine)
+            );
+            // Downstream caller parity: live lookup returns exact spawned metadata.
+            assert_eq!(solver.projectile_meta(projs[0].id), inline_meta);
+            let _ = solver.step_projectile_120hz(i, &mut projs[0], &[], &mut []);
+        }
+
+        // 50,000 shots absorbed by an energy barrier via absorb_projectiles (previously leaked 50k).
+        for i in 0..50_000u64 {
+            let mut projs = solver.spawn_shot_projectiles(
+                &hmg,
+                VoyagerShotOrigin {
+                    shooter_id: 99,
+                    muzzle_position: Vec3::new(0.0, 1.5, 0.0),
+                    aim_direction: Vec3::Z,
+                    tick: i,
+                },
+                i as u32,
+                0.0,
+            );
+            let inline_meta = projs[0].voyager_meta;
+            assert_eq!(
+                inline_meta.map(|m| m.vulnerable_damage_multiplier),
+                Some(hmg.vulnerable_damage_multiplier)
+            );
+            assert_eq!(solver.projectile_meta(projs[0].id), inline_meta);
+            let mut barrier = VoyagerEnergyBarrier {
+                barrier_id: 1,
+                owner_id: 1,
+                center: Vec3::new(0.0, 1.5, 0.4),
+                forward: Vec3::NEG_Z,
+                half_width_m: 2.0,
+                half_height_m: 2.0,
+                remaining_s: 10.0,
+                shield_health: 500.0,
+                max_shield_health: 500.0,
+                absorbed_projectiles: 0,
+                absorbed_damage: 0.0,
+                active: true,
+            };
+            let absorbed = barrier.absorb_projectiles(VOYAGER_DT, &mut projs);
+            assert_eq!(absorbed.len(), 1);
+            assert!(!projs[0].alive);
+        }
+
+        assert_eq!(solver.next_projectile_id, 100_001);
+        assert_eq!(std::mem::size_of_val(&solver), base_size);
+        // Strictly O(1) bounded ring cache: never exceeds RECENT_META_CAP and evicts ancient IDs.
+        assert_eq!(solver.recent_meta.len(), RECENT_META_CAP);
+        assert!(solver.recent_meta.capacity() <= RECENT_META_CAP);
+        assert_eq!(solver.projectile_meta(1), None);
+        assert_eq!(
+            solver.projectile_meta(100_000).map(|m| m.archetype),
+            Some(VoyagerWeaponArchetype::HeavyMachineGun)
+        );
+    }
+
+    #[test]
+    fn vulnerable_hitzone_match_does_not_corrupt_sibling_torso_hitbox() {
+        let mut solver = VoyagerBallisticSolver::with_gravity(Vec3::ZERO);
+        let hmg = VoyagerWeaponArchetype::HeavyMachineGun.spec();
+        let mut projs = solver.spawn_shot_projectiles(
+            &hmg,
+            VoyagerShotOrigin {
+                shooter_id: 1,
+                muzzle_position: Vec3::new(0.0, 2.0, 0.0),
+                aim_direction: Vec3::Z,
+                tick: 0,
+            },
+            1,
+            0.0,
+        );
+        // Same entity_id = 42 has Torso at index 0 (off-ray) and Vulnerable at index 1 (on-ray).
+        let mut targets = [
+            BallisticTarget {
+                entity_id: 42,
+                center: Vec3::new(0.0, 0.5, 1.0),
+                radius: 0.35,
+                hit_zone: HitZone::Torso,
+                surface: SurfaceMaterial::Flesh,
+                health: 1000.0,
+            },
+            BallisticTarget {
+                entity_id: 42,
+                center: Vec3::new(0.0, 2.0, 1.0),
+                radius: 0.35,
+                hit_zone: HitZone::Vulnerable,
+                surface: SurfaceMaterial::Metal,
+                health: 700.0,
+            },
+        ];
+
+        let out = solver.step_voyager_projectile_120hz(
+            1,
+            &mut projs[0],
+            &[],
+            &mut targets,
+            &mut [],
+            None,
+        );
+        assert_eq!(out.hit_confirmations.len(), 1);
+        assert_eq!(out.hit_confirmations[0].hit_zone, HitZone::Vulnerable);
+        let dmg = out.hit_confirmations[0].damage;
+        assert!(dmg > 580.0 && dmg <= 600.0, "expected ~600 20x HMG vuln dmg, got {dmg}");
+        // Torso hitbox on the same entity_id MUST remain completely untouched!
+        assert_eq!(
+            targets[0].health, 1000.0,
+            "sibling Torso hitbox was corrupted: {}",
+            targets[0].health
+        );
+        // Vulnerable hitbox MUST receive the exact 20x damage.
+        assert!(
+            (targets[1].health - (700.0 - dmg)).abs() < 1e-3,
+            "Vulnerable hitbox health mismatch: got {}, expected {}",
+            targets[1].health,
+            700.0 - dmg
+        );
+    }
+
+    #[test]
+    fn hit_flinch_analytical_spring_converges_at_dt_0_1_and_guards_impulse_dir() {
+        let mut cond = VoyagerCombatCondition::default();
+        cond.apply_hit_flinch(50.0, Vec2::X);
+        assert!(cond.flinch_angles_deg.x > 0.0);
+        assert!(cond.flinch_angles_deg.is_finite());
+
+        for tick in 0..60 {
+            cond.tick(0.1, VoyagerCombatConditionInput::default());
+            assert!(
+                cond.flinch_angles_deg.is_finite() && cond.flinch_velocity_deg.is_finite(),
+                "flinch diverged at dt=0.1 tick {tick}: angle={:?}, vel={:?}",
+                cond.flinch_angles_deg,
+                cond.flinch_velocity_deg
+            );
+        }
+        assert_eq!(cond.flinch_angles_deg, Vec2::ZERO);
+        assert_eq!(cond.flinch_velocity_deg, Vec2::ZERO);
+
+        // Non-finite and extreme impulse directions must never poison state.
+        for bad_dir in [
+            Vec2::NAN,
+            Vec2::INFINITY,
+            Vec2::NEG_INFINITY,
+            Vec2::new(f32::MAX, f32::MAX),
+            Vec2::ZERO,
+        ] {
+            let mut c = VoyagerCombatCondition::default();
+            c.apply_hit_flinch(50.0, bad_dir);
+            assert!(
+                c.flinch_angles_deg.is_finite() && c.flinch_velocity_deg.is_finite(),
+                "bad_dir={bad_dir:?} poisoned flinch"
+            );
+            for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+                c.tick(bad_dt, VoyagerCombatConditionInput::default());
+                assert!(c.flinch_angles_deg.is_finite() && c.flinch_velocity_deg.is_finite());
+            }
+            for _ in 0..60 {
+                c.tick(0.1, VoyagerCombatConditionInput::default());
+            }
+            assert_eq!(c.flinch_angles_deg, Vec2::ZERO);
+        }
+    }
+
+    #[test]
+    fn perf_bench_lag_comp_320x128_and_100proj_x_64targets() {
+        use std::collections::{BTreeMap, VecDeque};
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        use crate::ballistics::HitboxHistoryFrame;
+
+        const ENTITIES: u64 = 80;
+        const FRAMES: usize = 128;
+        const ZONES: [HitZone; 4] = [
+            HitZone::Head,
+            HitZone::Torso,
+            HitZone::Limb,
+            HitZone::Vulnerable,
+        ];
+        #[cfg(debug_assertions)]
+        const REWIND_ITERS: usize = 16;
+        #[cfg(not(debug_assertions))]
+        const REWIND_ITERS: usize = 512;
+        #[cfg(debug_assertions)]
+        const PROJ_TICKS: u64 = 6;
+        #[cfg(not(debug_assertions))]
+        const PROJ_TICKS: u64 = 60;
+
+        let make_frame_targets = |tick: u64| -> Vec<BallisticTarget> {
+            let mut out = Vec::with_capacity((ENTITIES as usize) * ZONES.len());
+            let shift = (tick as f32) * 0.05;
+            for e in (1..=ENTITIES).rev() {
+                for (zi, &zone) in ZONES.iter().enumerate() {
+                    out.push(BallisticTarget {
+                        entity_id: e,
+                        center: Vec3::new(
+                            (e as f32) * 1.5 + shift,
+                            1.0 + (zi as f32) * 0.35,
+                            20.0 + ((e % 7) as f32) * 2.0,
+                        ),
+                        radius: 0.25,
+                        hit_zone: zone,
+                        surface: SurfaceMaterial::Flesh,
+                        health: 100.0,
+                    });
+                }
+            }
+            out
+        };
+
+        // --- BEFORE baseline: legacy VecDeque linear scan + O(N^2) lerp + alloc ---
+        // Steady-state sorted target list matching live ECS/sandbox entity order.
+        let mut sorted_targets = make_frame_targets(0);
+        sorted_targets.sort_unstable_by_key(|t| (t.entity_id, t.hit_zone));
+        let mut legacy_frames: VecDeque<HitboxHistoryFrame> = VecDeque::with_capacity(FRAMES);
+        let t_rec_before = Instant::now();
+        for f in 0..(FRAMES * 2) {
+            if legacy_frames.len() >= FRAMES {
+                legacy_frames.pop_front();
+            }
+            legacy_frames.push_back(HitboxHistoryFrame {
+                tick: (f as u64) * 2,
+                targets: sorted_targets.clone(),
+            });
+        }
+        let rec_before = t_rec_before.elapsed();
+
+        let mut legacy_moving: VecDeque<HitboxHistoryFrame> = VecDeque::with_capacity(FRAMES);
+        for f in 0..FRAMES {
+            let tick = 256 + (f as u64) * 2;
+            legacy_moving.push_back(HitboxHistoryFrame {
+                tick,
+                targets: make_frame_targets(tick),
+            });
+        }
+        let legacy_rewind = |frames: &VecDeque<HitboxHistoryFrame>,
+                             target_tick: u64,
+                             origin: Vec3,
+                             dir: Vec3,
+                             max_dist: f32|
+         -> Option<(f32, u64)> {
+            let sampled: Vec<BallisticTarget> = (0..frames.len().saturating_sub(1))
+                .find_map(|i| {
+                    let a = &frames[i];
+                    let b = &frames[i + 1];
+                    if a.tick < target_tick && target_tick < b.tick {
+                        let alpha = (target_tick - a.tick) as f32 / (b.tick - a.tick) as f32;
+                        let mut out = Vec::with_capacity(a.targets.len());
+                        for ta in &a.targets {
+                            let mut interp = *ta;
+                            if let Some(tb) = b.targets.iter().find(|t| {
+                                t.entity_id == ta.entity_id && t.hit_zone == ta.hit_zone
+                            }) {
+                                interp.center = ta.center.lerp(tb.center, alpha);
+                            }
+                            out.push(interp);
+                        }
+                        Some(out)
+                    } else {
+                        None
+                    }
+                })?;
+            let mut best: Option<(f32, u64)> = None;
+            for tgt in &sampled {
+                if tgt.health <= 0.0 {
+                    continue;
+                }
+                if let Some((t, _)) =
+                    intersect_segment_sphere_t(origin, dir, max_dist, tgt.center, tgt.radius)
+                    && best.is_none_or(|(bt, _)| t < bt)
+                {
+                    best = Some((t, tgt.entity_id));
+                }
+            }
+            best
+        };
+
+        let t_rew_before = Instant::now();
+        let mut legacy_hits = 0usize;
+        for q in 0..REWIND_ITERS {
+            let query_tick = 257 + ((q % (FRAMES - 1)) as u64) * 2;
+            let shift = (query_tick as f32) * 0.05;
+            let origin = Vec3::new(40.0 * 1.5 + shift, 1.0, 0.0);
+            if let Some(hit) = legacy_rewind(
+                &legacy_moving,
+                black_box(query_tick),
+                black_box(origin),
+                black_box(Vec3::Z),
+                100.0,
+            ) {
+                black_box(hit);
+                legacy_hits += 1;
+            }
+        }
+        let rew_before = t_rew_before.elapsed();
+        assert_eq!(legacy_hits, REWIND_ITERS);
+
+        // --- AFTER: binary-search + sorted slots + zero-alloc streaming rewind ---
+        let mut ring = HitboxHistoryRing::new(FRAMES);
+        let t_rec_after = Instant::now();
+        for f in 0..(FRAMES * 2) {
+            ring.record_tick_slice((f as u64) * 2, &sorted_targets);
+        }
+        let rec_after = t_rec_after.elapsed();
+
+        let mut moving_ring = HitboxHistoryRing::new(FRAMES);
+        for f in 0..FRAMES {
+            let tick = 256 + (f as u64) * 2;
+            moving_ring.record_tick(tick, make_frame_targets(tick));
+        }
+
+        let t_rew_after = Instant::now();
+        let mut after_hits = 0usize;
+        for q in 0..REWIND_ITERS {
+            let query_tick = 257 + ((q % (FRAMES - 1)) as u64) * 2;
+            let shift = (query_tick as f32) * 0.05;
+            let origin = Vec3::new(40.0 * 1.5 + shift, 1.0, 0.0);
+            if let Some(hit) = moving_ring.rewind_raycast(
+                black_box(query_tick),
+                black_box(origin),
+                black_box(Vec3::Z),
+                100.0,
+                35.0,
+            ) {
+                black_box(hit.damage);
+                after_hits += 1;
+            }
+        }
+        let rew_after = t_rew_after.elapsed();
+        assert_eq!(after_hits, REWIND_ITERS);
+
+        // --- 2. 100 projectiles x 64 targets: BEFORE (BTreeMap + targets.to_vec()) vs AFTER ---
+        let spec = VoyagerWeaponArchetype::Carbine.spec();
+        let make_100_projs = |solver: &mut VoyagerBallisticSolver| -> Vec<Projectile> {
+            let mut projs = Vec::with_capacity(100);
+            for i in 0..100u64 {
+                let spawned = solver.spawn_shot_projectiles(
+                    &spec,
+                    VoyagerShotOrigin {
+                        shooter_id: 1,
+                        muzzle_position: Vec3::new((i as f32) * 0.1, 1.5, 0.0),
+                        aim_direction: Vec3::Z,
+                        tick: 0,
+                    },
+                    i as u32,
+                    0.0,
+                );
+                projs.extend(spawned);
+            }
+            projs
+        };
+        let make_64_targets = || -> Vec<BallisticTarget> {
+            (0..64u64)
+                .map(|i| BallisticTarget {
+                    entity_id: 1000 + i,
+                    center: Vec3::new(20.0 + (i as f32) * 0.8, 1.5, 15.0 + (i as f32) * 0.5),
+                    radius: 0.35,
+                    hit_zone: HitZone::Torso,
+                    surface: SurfaceMaterial::Flesh,
+                    health: 100.0,
+                })
+                .collect()
+        };
+
+        // BEFORE simulation: BTreeMap lookup + targets.to_vec() per projectile step.
+        let mut before_solver = VoyagerBallisticSolver::default();
+        let mut before_projs = make_100_projs(&mut before_solver);
+        let mut before_meta: BTreeMap<u64, VoyagerProjectileMeta> = BTreeMap::new();
+        for p in &before_projs {
+            before_meta.insert(p.id, VoyagerProjectileMeta::from_spec(&spec));
+        }
+        let mut before_targets = make_64_targets();
+        let t_proj_before = Instant::now();
+        let mut before_steps = 0usize;
+        for tick in 1..=PROJ_TICKS {
+            for proj in &mut before_projs {
+                let meta = before_meta.get(&proj.id).copied().unwrap_or_default();
+                let pre = black_box(before_targets.to_vec());
+                let evs = before_solver.inner.step_projectile(
+                    tick,
+                    proj,
+                    VOYAGER_DT,
+                    &[],
+                    &mut before_targets,
+                );
+                black_box((meta.splash_radius_m, pre.len(), evs.len()));
+                before_steps += 1;
+            }
+        }
+        let proj_before = t_proj_before.elapsed();
+
+        // AFTER: inline VoyagerProjectileMeta + zero targets clone.
+        let mut after_solver = VoyagerBallisticSolver::default();
+        let mut after_projs = make_100_projs(&mut after_solver);
+        let mut after_targets = make_64_targets();
+        let mut barriers = Vec::new();
+        let t_proj_after = Instant::now();
+        let mut after_steps = 0usize;
+        for tick in 1..=PROJ_TICKS {
+            for proj in &mut after_projs {
+                let out = after_solver.step_voyager_projectile_120hz(
+                    tick,
+                    proj,
+                    &[],
+                    &mut after_targets,
+                    &mut barriers,
+                    None,
+                );
+                black_box(out.events.len());
+                after_steps += 1;
+            }
+        }
+        let proj_after = t_proj_after.elapsed();
+        assert_eq!(before_steps, after_steps);
+
+        println!(
+            "PERF_BENCH_COMPARE\n  record_256x320:  BEFORE={:.3}ms ({:.2}us/f) -> AFTER={:.3}ms ({:.2}us/f) ({:.2}x)\n  rewind_{REWIND_ITERS}x320x128: BEFORE={:.3}ms ({:.2}us/q) -> AFTER={:.3}ms ({:.2}us/q) ({:.2}x)\n  step_{after_steps}_100px64t: BEFORE={:.3}ms ({:.2}us/s) -> AFTER={:.3}ms ({:.2}us/s) ({:.2}x)",
+            rec_before.as_secs_f64() * 1e3,
+            rec_before.as_secs_f64() * 1e6 / ((FRAMES * 2) as f64),
+            rec_after.as_secs_f64() * 1e3,
+            rec_after.as_secs_f64() * 1e6 / ((FRAMES * 2) as f64),
+            rec_before.as_secs_f64() / rec_after.as_secs_f64().max(1e-12),
+            rew_before.as_secs_f64() * 1e3,
+            rew_before.as_secs_f64() * 1e6 / (REWIND_ITERS as f64),
+            rew_after.as_secs_f64() * 1e3,
+            rew_after.as_secs_f64() * 1e6 / (REWIND_ITERS as f64),
+            rew_before.as_secs_f64() / rew_after.as_secs_f64().max(1e-12),
+            proj_before.as_secs_f64() * 1e3,
+            proj_before.as_secs_f64() * 1e6 / (after_steps as f64),
+            proj_after.as_secs_f64() * 1e3,
+            proj_after.as_secs_f64() * 1e6 / (after_steps as f64),
+            proj_before.as_secs_f64() / proj_after.as_secs_f64().max(1e-12),
+        );
     }
 }

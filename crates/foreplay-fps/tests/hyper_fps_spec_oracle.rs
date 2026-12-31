@@ -25,7 +25,11 @@ impl SpecSheetHarness for HyperFpsSheet6Harness {
     fn run_trace(&self, seed: u64) -> OracleTrace {
         let mut solver = HyperFpsArmSolver::default();
         let mut trace = OracleTrace::new(self.sheet_id(), HYPER_FPS_SIM_HZ, seed);
-        let look_sign = if seed % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
+        let look_sign = if seed.is_multiple_of(2) {
+            1.0_f32
+        } else {
+            -1.0_f32
+        };
 
         for tick in 0..240_u64 {
             let mut input = HyperFpsInputState::default();
@@ -179,10 +183,12 @@ fn sheet6_deterministic_trace_and_json_roundtrip_oracle() {
 
 #[test]
 fn sheet6_eye_z_clamp_strictly_respects_max_eye_distance() {
-    let mut profile = HyperFpsMotionProfile::default();
     // Deliberately push hip and sight anchors far beyond max_eye_distance_m (0.30 m).
-    profile.hip_offset = Vec3::new(0.14, -0.14, 0.55);
-    profile.sight_anchor_offset = Vec3::new(0.0, -0.04, 0.60);
+    let profile = HyperFpsMotionProfile {
+        hip_offset: Vec3::new(0.14, -0.14, 0.55),
+        sight_anchor_offset: Vec3::new(0.0, -0.04, 0.60),
+        ..HyperFpsMotionProfile::default()
+    };
     let max_z = profile.settings.max_eye_distance_m;
     let min_z = profile.settings.min_eye_distance_m;
     assert!((max_z - 0.30).abs() < 1e-6);
@@ -208,8 +214,10 @@ fn sheet6_eye_z_clamp_strictly_respects_max_eye_distance() {
     }
 
     // Also test lower bound clamping with extreme negative hip Z and heavy recoil kick.
-    let mut near_profile = HyperFpsMotionProfile::default();
-    near_profile.hip_offset = Vec3::new(0.10, -0.10, -0.50);
+    let near_profile = HyperFpsMotionProfile {
+        hip_offset: Vec3::new(0.10, -0.10, -0.50),
+        ..HyperFpsMotionProfile::default()
+    };
     let mut near_solver = HyperFpsArmSolver::new(near_profile);
     near_solver.notify_shot(3.0);
     for _ in 0..30 {

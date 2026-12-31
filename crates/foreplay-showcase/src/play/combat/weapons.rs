@@ -227,8 +227,7 @@ impl Ballistics {
             // Predict this tick's segment exactly as the solver integrates it,
             // and hand the first terrain / prop crossing over as an obstacle.
             let v = b.proj.velocity;
-            let acc = solver.gravity * b.proj.gravity_scale - b.proj.drag_k * v.length() * v;
-            let end = b.proj.position + (v + (v + acc * DT)) * 0.5 * DT;
+            let (_, end) = solver.predict_step(&b.proj, DT);
             let whit = segment_world(world, b.proj.position, end, time);
             let obstacles: Vec<_> = whit.iter().map(WorldHit::obstacle).collect();
             let targets: &mut [BallisticTarget] = match b.shooter {
@@ -539,6 +538,25 @@ mod tests {
         }
         assert!(ev.iter().any(|e| matches!(e, ShotEvent::Impact { .. })));
         assert!(b.bullets.is_empty() || b.bullets[0].proj.position.y > -0.01);
+    }
+
+    #[test]
+    fn dragged_round_crossing_ground_under_implicit_drag_reports_impact() {
+        let world = FlatWorld::new(0.0);
+        let mut b = Ballistics::default();
+        // With v0 = -600 m/s, drag_k = 0.05, DT = 1/120 s:
+        //   explicit drag predicts dy ≈ -4.375 m (stops above y=0 from y=4.44)
+        //   implicit drag integrates dy ≈ -4.500 m (crosses y=0 to y≈-0.06)
+        let mut p = Projectile::new(1, 1, Vec3::new(0.0, 4.44, 0.0), Vec3::NEG_Y, 600.0, 30.0, 500.0);
+        p.drag_k = 0.05;
+        p.max_lifetime = 2.0;
+        b.spawn(p, Shooter::Player, false, Vec3::ZERO);
+        let ev = b.step(&world, &[], &[], 0.0);
+        assert!(
+            ev.iter().any(|e| matches!(e, ShotEvent::Impact { .. })),
+            "surface crossed by implicit-drag step must not be missed: ev={ev:?}, pos={:?}",
+            b.bullets[0].proj.position
+        );
     }
 
     #[test]
