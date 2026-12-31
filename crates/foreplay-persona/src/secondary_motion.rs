@@ -270,7 +270,7 @@ impl SecondaryMotionProfile {
 
     /// Verify selectors from the source JSON without reading the binary chunk.
     pub fn validate_glb_json_bindings(&self, json: &[u8]) -> Result<(), String> {
-        let asset = gltf::Gltf::from_slice(json).map_err(|error| error.to_string())?;
+        let asset = crate::gltf_checked::parse_gltf_from_slice_checked(json)?;
         self.validate_gltf_bindings(&asset.document, None)
     }
 

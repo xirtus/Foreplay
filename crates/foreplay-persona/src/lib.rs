@@ -66,6 +66,7 @@ pub mod garment_contact;
 pub mod garment_fit;
 pub mod garment_fit_glb;
 pub mod garment_sim;
+pub(crate) mod gltf_checked;
 pub mod contact_correction;
 pub mod hair_groom;
 pub mod humanoit_macro;

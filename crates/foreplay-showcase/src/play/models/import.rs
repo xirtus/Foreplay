@@ -156,14 +156,14 @@ pub fn load_bytes(name: &str, bytes: &[u8], opts: Opts) -> Result<Model, String>
 
 /// (albedo, normal, metal-rough) images per material, decoded in parallel.
 fn material_textures(bytes: &[u8], max_tex: u32) -> Result<Vec<[Option<Texture>; 3]>, String> {
-    let g = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
+    let g = foreplay_assets::parse_gltf_from_slice_checked(bytes).map_err(|e| e.to_string())?;
     let blob = g.blob.as_deref().unwrap_or(&[]);
     let doc = &g.document;
     let image_bytes = |img: gltf::Image| -> Option<&[u8]> {
         match img.source() {
             gltf::image::Source::View { view, .. } => {
                 let o = view.offset();
-                blob.get(o..o + view.length())
+                blob.get(o..o.checked_add(view.length())?)
             }
             gltf::image::Source::Uri { .. } => None,
         }
@@ -455,5 +455,32 @@ impl Model {
             m.indices.extend(p.mesh.indices.iter().map(|i| i + base));
         }
         m
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Opts, load_bytes, material_textures};
+
+    #[test]
+    fn hostile_truncated_glb_and_oob_links_return_err_without_panic() {
+        let json = br#"{"asset":{"version":"2.0"}}"#;
+        let padded_len = (json.len() + 3) & !3;
+        let total_len = 12 + 8 + padded_len;
+        let mut bad = Vec::with_capacity(total_len);
+        bad.extend_from_slice(b"glTF");
+        bad.extend_from_slice(&2u32.to_le_bytes());
+        bad.extend_from_slice(&8u32.to_le_bytes()); // < 12 header size
+        bad.extend_from_slice(&(padded_len as u32).to_le_bytes());
+        bad.extend_from_slice(b"JSON");
+        bad.extend_from_slice(json);
+        bad.resize(total_len, b' ');
+
+        assert!(material_textures(&bad, 64).is_err());
+        assert!(load_bytes("hostile", &bad, Opts::default()).is_err());
+
+        let oob_pos = br#"{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":99}}]}]}"#;
+        assert!(material_textures(oob_pos, 64).is_err());
+        assert!(load_bytes("oob", oob_pos, Opts::default()).is_err());
     }
 }
