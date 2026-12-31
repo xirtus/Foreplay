@@ -4084,7 +4084,10 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool, lens
         let from = mid - turn * v(0.0, 0.04, -0.02);
         let close = |p: Vec3| p.distance_squared(from) < 0.20 * 0.20;
         s.scene.leave_out(first..usize::MAX, close);
-        s.scene.leave_out(tri_w_start..tri_g_start, |p| close(p) && (p - from).dot(turn * Vec3::Y) < -0.02);
+        s.scene.leave_out(tri_w_start..tri_g_start, |p| {
+            let off = turn.inverse() * (p - from);
+            close(p) && off.y < -0.02 && off.with_y(0.0).length() < 0.13
+        });
         s.scene.leave_out(tri_start + tri_gloves..tri_w_start, close);
     } else {
         let of = who.kit.head_gear_scene();
@@ -4405,11 +4408,13 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
 }
 
 /// A camera's meter does not leap: with every picture of a film it goes a
-/// quarter of the way to the light it now finds.
+/// quarter of the way to the light it now finds. `METER=0.82` goes on from there, for a film that was stopped (each
+/// picture's log says its light).
 fn settle(found: f32) -> f32 {
     static LAST: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
     let mut last = LAST.lock().expect("one picture at a time");
-    let light = last.map_or(found, |was: f32| was * (found / was).powf(0.25));
+    let before = last.or_else(|| std::env::var("METER").ok().and_then(|m| m.parse().ok()));
+    let light = before.map_or(found, |was: f32| was * (found / was).powf(0.25));
     *last = Some(light);
     light
 }
