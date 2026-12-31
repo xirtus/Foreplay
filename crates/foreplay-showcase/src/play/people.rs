@@ -12,9 +12,10 @@ use crate::workers;
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_anatomy::pose::{affine_mul, Affine};
 use foreplay_people::attire::{Attire, CLOTH, Draw, PRINTED, SHINY};
-use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, MotionLibrary, Outfit, Person, Piece, PoseSpec, Style};
+use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, MotionLibrary, Outfit, Person, Piece, PoseSpec, Side, Style};
 use foreplay_people::face::FACE_SHAPES;
 use foreplay_eris::inner::Feels;
+use foreplay_eris::living::wounds::Site;
 use foreplay_motion::feeling::{Heart, Manner};
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_instinct_bridge::{face_muscles_to_instinct, instinct_to_face_muscles};
@@ -93,6 +94,12 @@ pub struct GamePerson {
     pub(super) sling: Option<Sling>,
     /// Skin triangles, without the ones that close the eyes.
     indices: Vec<u32>,
+    /// Those of the left and of the right foot that a shoe hides.
+    shod: [Vec<u32>; 2],
+    /// How many of `indices` are there without a foot of `shod`.
+    bare: usize,
+    /// The foot in plaster, `true` for the left: no shoe goes on it.
+    cast_on: Option<bool>,
     /// The skull's joint at rest.
     skull: Vec3,
     /// Between the eyes at rest.
@@ -228,8 +235,14 @@ impl Fitting {
         // Bare toes and arms are other skin than the painted body's.
         let bare = Finished::skin_only(&self.person, &self.looks)?;
         let source = bare.source;
-        let indices = bare.triangles.chunks_exact(3).filter(|t| !t.iter().all(|i| under[source[*i as usize] as usize])).flatten().copied().collect();
-        Some(Clothed { attire, coat: SkinCoat::new(&self.person, &bare.colours, self.looks.melanin), indices, outfit: self.person.outfit })
+        let (hides, shows): (Vec<_>, Vec<_>) = bare.triangles.chunks_exact(3).partition(|t| t.iter().all(|i| under[source[*i as usize] as usize]));
+        // As high as a shoe goes.
+        let rest = &self.person.body.rest_positions;
+        let sole = rest.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+        let foot = |left: bool| hides.iter().filter(|t| t.iter().all(|i| { let p = rest[source[*i as usize] as usize]; p[1] < sole + 0.15 && (p[0] > 0.0) == left })).flat_map(|t| t.iter().copied()).collect();
+        let shod = [foot(true), foot(false)];
+        let indices = shows.concat();
+        Some(Clothed { attire, coat: SkinCoat::new(&self.person, &bare.colours, self.looks.melanin), shod, indices, outfit: self.person.outfit })
     }
 }
 
@@ -271,6 +284,7 @@ impl CoarseCloth {
 pub struct Clothed {
     attire: Attire,
     coat: SkinCoat,
+    shod: [Vec<u32>; 2],
     indices: Vec<u32>,
     outfit: Outfit,
 }
@@ -337,6 +351,7 @@ impl GamePerson {
         let under: HashSet<u32> = clothes.iter().flat_map(|(g, _)| g.covers()).collect();
         let source = one.person.mesh(&one.person.pose(&PoseSpec::rest()).ok()?).source;
         one.indices = one.indices.chunks_exact(3).filter(|t| !t.iter().all(|i| under.contains(&source[*i as usize]))).flatten().copied().collect();
+        one.bare = one.indices.len();
         one.clothes = clothes;
         Some(one)
     }
@@ -373,7 +388,7 @@ impl GamePerson {
         let hair = Tresses::new(&done.hair, done.fall);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, says: None, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), sling: None, hair, fuller: None, full: false, near: true, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, says: None, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), sling: None, hair, fuller: None, full: false, near: true, face: Arc::new(front), parts, bare: done.triangles.len(), shod: Default::default(), cast_on: None, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -473,10 +488,14 @@ impl GamePerson {
         let attire = self.attire.replace((c.attire, None));
         let mut coat = std::mem::replace(&mut self.coat, c.coat);
         coat.marked(&[], &[]);
+        self.indices.truncate(self.bare);
+        self.bare = c.indices.len();
         let indices = std::mem::replace(&mut self.indices, c.indices);
+        let shod = std::mem::replace(&mut self.shod, c.shod);
+        self.shows_foot();
         self.coat.marked(&self.marks, &self.indices);
         self.coat.wrinkle(self.wrinkles.as_ref().map_or(0, |w| w.who));
-        attire.map(|(attire, _)| Clothed { attire, coat, indices, outfit })
+        attire.map(|(attire, _)| Clothed { attire, coat, shod, indices, outfit })
     }
 
     /// Is this person in real clothes by now?
@@ -582,7 +601,22 @@ impl GamePerson {
         let marks = super::marks::fit_for(self.age(), marks);
         if self.marks != marks {
             self.marks = marks;
+            self.cast_on = self.marks.iter().find(|m| m.kind == super::marks::Kind::Plaster && m.site == Site::Foot).map(|m| m.left);
+            self.shows_foot();
             self.coat.marked(&self.marks, &self.indices);
+        }
+    }
+
+    /// A foot in plaster is seen instead of the shoe.
+    fn shows_foot(&mut self) {
+        let all: usize = self.shod.iter().map(Vec::len).sum();
+        if let Some((attire, _)) = &mut self.attire {
+            attire.shoe_off(&self.person, self.cast_on.map(|left| if left { Side::Left } else { Side::Right }));
+            self.indices.truncate(self.bare);
+            if let (Some(left), true) = (self.cast_on, all > 0) {
+                self.indices.extend(&self.shod[usize::from(!left)]);
+            }
+            self.coarse.clear();
         }
     }
 
