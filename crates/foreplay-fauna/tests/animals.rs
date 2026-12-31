@@ -1002,14 +1002,22 @@ fn a_cat_creeps_low_and_even() {
     }
 }
 
-/// Told to go on, a frog hops at the speed it was told, with its hind legs thrown
+/// Told to go on, a frog or a toad hops at the speed it was told, with its hind legs thrown
 /// straight behind it, sits between, and crawls when it goes slowly.
 #[test]
 fn a_bullfrog_hops_along() {
-    let plan = Plan::bullfrog(3);
+    hops_along(&Plan::bullfrog(3), [0.08, 0.3, 1.0], 0.35..1.1);
+}
+
+#[test]
+fn a_toad_hops_along() {
+    hops_along(&Plan::toad(3), [0.05, 0.2, 0.5], 0.14..0.40);
+}
+
+fn hops_along(plan: &Plan, speeds: [f32; 3], reach: std::ops::Range<f32>) {
     let dt = 1.0 / 240.0;
-    for speed in [0.08f32, 0.3, 1.0] {
-        let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+    for speed in speeds {
+        let mut w = Walker::new(plan, Vec3::ZERO, 0.0);
         let (mut hops, mut from, mut straight, mut sat) = (0, 0.0, 0.0f32, 0);
         let mut last = w.pose();
         for i in 0..1920 {
@@ -1020,7 +1028,7 @@ fn a_bullfrog_hops_along() {
                 (hops, from) = (hops + 1, w.at.z);
             } else if was && !on {
                 let far = w.at.z - from;
-                assert!((0.35..1.1).contains(&far), "a hop of {far} m at {speed}");
+                assert!(reach.contains(&far), "a hop of {far} m at {speed}");
             }
             sat += usize::from(!on);
             let pose = w.pose();

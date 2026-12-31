@@ -834,6 +834,7 @@ fn named(who: &str, seed: u64) -> Plan {
         "bulldog" => Plan::bulldog(seed),
         "polar_bear" => Plan::polar_bear(seed),
         "bullfrog" => Plan::bullfrog(seed),
+        "toad" => Plan::toad(seed),
         "axolotl" => Plan::axolotl(seed),
         "lynx" => Plan::lynx(seed),
         "cow" => Plan::cow(seed),
@@ -1384,8 +1385,10 @@ fn main() {
             ),
         };
         if what == "hops" {
-            let mid = vec3(0.0, 0.09, 0.16 + 0.3 * (skip + f) as f32 / 30.0 / slow);
-            camera = Camera::new(mid + vec3(2.2, 0.30, 0.3), mid, 4.8);
+            // A toad is about half a bullfrog.
+            let part = if who == "toad" { 0.55 } else { 1.0 };
+            let mid = vec3(0.0, 0.09 * part, 0.16 * part + 0.3 * (skip + f) as f32 / 30.0 / slow);
+            camera = Camera::new(mid + part * vec3(if part < 1.0 { 1.35 } else { 2.2 }, 0.30, 0.3), mid, 4.8);
         }
         camera.fine = (plan.hip / 0.6).min(1.0);
         if view.starts_with("flat") {

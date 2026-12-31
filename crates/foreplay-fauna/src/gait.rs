@@ -662,13 +662,20 @@ impl Walker {
 
     /// Whether it gets about in hops.
     fn hops(&self) -> bool {
-        self.plan.sight == AnimalEye::Bullfrog
+        matches!(self.plan.sight, AnimalEye::Bullfrog | AnimalEye::Toad)
     }
 
     /// Twenty bullfrogs of 0.36 to 0.53 kg left the ground at 2.53 m/s after a push
-    /// of 0.158 s, and came 1.05 m far (Olson and Marsh 1998).
+    /// of 0.158 s, and came 1.05 m far (Olson and Marsh 1998). Five cane toads of
+    /// 61 to 124 g hopped 0.14 to 0.39 m, 0.25 m on average, and touched down 0.243 s
+    /// after they began to move (Cox and Gillis 2015). A push of 0.10 s and 1.9 m/s
+    /// at most follow from that; they were not measured.
     fn springs(&self) -> pounce::Springs {
-        if self.hops() { pounce::Springs { push: 2.53, takes: 0.158 } } else { pounce::Springs::of(self.plan.hip) }
+        match self.plan.sight {
+            AnimalEye::Bullfrog => pounce::Springs { push: 2.53, takes: 0.158 },
+            AnimalEye::Toad => pounce::Springs { push: 1.9, takes: 0.10 },
+            _ => pounce::Springs::of(self.plan.hip),
+        }
     }
 
     /// How much speed a landing leaves it. A frog stops where it comes down.
@@ -684,7 +691,8 @@ impl Walker {
 
     /// Told to go on, a frog hops, sits, and hops again, half a metre at a time,
     /// farther when it is in a hurry. That length is a guess for one in no hurry:
-    /// small ones of 0.15 kg jump 0.37 to 0.55 m at most (Azizi and Roberts 2010). Below a hand's breadth a second it crawls.
+    /// small ones of 0.15 kg jump 0.37 to 0.55 m at most (Azizi and Roberts 2010).
+    /// A toad's 0.25 m is measured. Below a hand's breadth a second they crawl.
     fn hops_on(&mut self, dt: f32, want: &mut Intent) {
         if !self.hops() || self.leap.is_some() || self.grip.is_some() {
             return;
@@ -698,10 +706,12 @@ impl Walker {
         if self.waits > 0.0 || self.speed > 0.02 {
             return;
         }
-        let far = (0.45f32.max(0.75 * speed)).min(0.97 * self.spring());
+        // A toad comes down a tenth farther than it aims, and its hop takes less time.
+        let (easy, lasts, over, most) = if self.plan.sight == AnimalEye::Toad { (0.225f32, 0.43, 1.12, 0.88) } else { (0.45, 0.60, 1.0, 0.97) };
+        let far = easy.max(0.75 * speed).min(most * self.spring());
         let way = flat(self.yaw, 0.0, far);
         if self.leap(self.at + vec3(way.x, 0.0, way.y)) {
-            self.waits = (far / speed - 0.60).max(0.05);
+            self.waits = (over * far / speed - lasts).max(0.05);
         }
     }
 
@@ -941,11 +951,12 @@ impl Walker {
         self.cocked = toward(self.cocked, 0.0, 6.0, dt);
         let mut want = *want;
         self.hops_on(dt, &mut want);
+        let hops = self.hops();
         if let Some(leap) = &mut self.leap {
             leap.time += dt;
             // It gathers itself in its stride, low, and looks where it goes.
             (want.speed, want.turn, want.low) = (leap.speed, 0.0, 1.0);
-            if self.plan.sight != AnimalEye::Bullfrog {
+            if !hops {
                 want.head = Head::Look(self.grip.map_or(leap.to, |g| g.bite));
             }
         }

@@ -618,10 +618,24 @@ pub static TOAD: Kind = Kind {
     shape: toad_shape,
     dye: toad_dye,
     grain: toad_grain,
-    apart: None,
+    apart: Some(Apart { trunk: toad_trunk, swell: toad_swell }),
 };
 
 fn toad_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
+    join(toad_trunk(k, m, d), join(toad_swell(k, 0, m), toad_swell(k, 1, m), 6.0), 9.0)
+}
+
+/// The thigh (0) or the calf (1) with its warts.
+fn toad_swell(k: &Kind, part: usize, m: Vec3) -> f32 {
+    let d = swell(k, part, m);
+    if d > 14.0 {
+        return d;
+    }
+    let (bump, own) = toad_warts(k.put(m));
+    d - 6.0 * bump * own
+}
+
+fn toad_trunk(k: &Kind, m: Vec3, d: f32) -> f32 {
     let mut d = d;
     if d < 90.0 {
         // Bony crests behind each eye, and the long glands on the shoulders.
@@ -634,13 +648,11 @@ fn toad_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
             d += 1.8 * smooth(17.0, 13.0, r);
         }
     }
-    let leg = haunch(k, m);
-    if d.min(leg) > 14.0 {
-        return join(d, leg, 9.0);
+    if d > 14.0 {
+        return d;
     }
     let (bump, own) = toad_warts(k.put(m));
-    d -= 11.0 * bump * (0.35 + 0.65 * own) * smooth(690.0, 610.0, m.x);
-    join(d, leg - 6.0 * bump * own, 9.0)
+    d - 11.0 * bump * (0.35 + 0.65 * own) * smooth(690.0, 610.0, m.x)
 }
 
 /// One or two in every dark spot, as this kind has them.
