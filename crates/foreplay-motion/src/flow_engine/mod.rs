@@ -41,9 +41,11 @@ pub use engine::{
 };
 pub use flat_mlp::{
     FPINST03_MAGIC, FPINST03_VERSION, FPINST04_AUX_OUT, FPINST04_FUSED_OUT, FPINST04_IN,
-    FPINST04_MAGIC, FPINST04_POSE_OUT, FPINST04_TILE_ALIGN, FPINST04_VERSION, FlatLayer, FlatMlp,
-    FlatMlpError, Fpinst04Model, LANE, MlpBatch8Scratch, MlpScratch, PhaseContactAux,
-    SCRATCH_CAP, fast_silu, pad_lane,
+    FPINST04_MAGIC, FPINST04_POSE_OUT, FPINST04_TILE_ALIGN, FPINST04_VERSION, FPINST05_IN,
+    FPINST05_MAGIC, FPINST5H_MAGIC, FPINST06_IN, FPINST06_MAGIC, FPINST6H_MAGIC, FPINST07_IN,
+    FPINST07_MAGIC, FPINST7H_MAGIC, FPINST08_IN, FPINST08_MAGIC, FPINST8H_MAGIC, FlatLayer,
+    FlatMlp, FlatMlpError, Fpinst04Model, FpinstModel, FpinstSchema, LANE, MlpBatch8Scratch,
+    MlpScratch, PhaseContactAux, SCRATCH_CAP, f16_to_f32, fast_silu, pad_lane,
 };
 pub use index::{FeatureIndex, SearchHit, SearchQuery};
 pub use kdtree::{BLOCK, F32Block, Q16Block, QuantizedSoaIndex};
