@@ -48,19 +48,18 @@ struct DdmParams {
     _pad: u32,
 };
 
-// ---- group 0: iterative Delta Mush ----------------------------------------
+// ---- group 0: iterative Delta Mush (7 storage buffers <= 8 WebGPU limit) --
+// `lap_csr` packs `[offsets (N+1 u32) | (neighbor: u32, weight_bits: u32) * E]`.
 @group(0) @binding(0) var<uniform> dm_params: SkinDmParams;
-@group(0) @binding(1) var<storage, read> lap_offsets: array<u32>;
-@group(0) @binding(2) var<storage, read> lap_neighbors: array<u32>;
-@group(0) @binding(3) var<storage, read> lap_weights: array<f32>;
-@group(0) @binding(4) var<storage, read> dm_vertices: array<SkinDmVertex>;
+@group(0) @binding(1) var<storage, read> lap_csr: array<u32>;
+@group(0) @binding(2) var<storage, read> dm_vertices: array<SkinDmVertex>;
 // Smoothing: dm_src -> dm_dst (ping-pong).  Apply: dm_src is the final
 // smoothed position array; dm_dst is unused by cs_skin_dm_apply.
-@group(0) @binding(5) var<storage, read> dm_src: array<vec4<f32>>;
-@group(0) @binding(6) var<storage, read_write> dm_dst: array<vec4<f32>>;
-@group(0) @binding(7) var<storage, read> dm_raw: array<vec4<f32>>;
-@group(0) @binding(8) var<storage, read_write> dm_out: array<vec4<f32>>;
-@group(0) @binding(9) var<storage, read_write> dm_rotations: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> dm_src: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> dm_dst: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> dm_raw: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> dm_out: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> dm_rotations: array<vec4<f32>>;
 
 // ---- group 1: direct Delta Mush -------------------------------------------
 @group(1) @binding(0) var<uniform> ddm_params: DdmParams;
@@ -286,13 +285,14 @@ fn cs_skin_lap_smooth(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (i >= dm_params.vertex_count) {
         return;
     }
-    let start = lap_offsets[i];
-    let end = lap_offsets[i + 1u];
+    let start = lap_csr[i];
+    let end = lap_csr[i + 1u];
+    let entry_base = dm_params.vertex_count + 1u;
     var sum = vec3<f32>(0.0);
     var wsum = 0.0;
     for (var k = start; k < end; k = k + 1u) {
-        let j = lap_neighbors[k];
-        let w = lap_weights[k];
+        let j = lap_csr[entry_base + k * 2u];
+        let w = bitcast<f32>(lap_csr[entry_base + k * 2u + 1u]);
         sum = sum + w * dm_src[j].xyz;
         wsum = wsum + w;
     }
@@ -319,11 +319,12 @@ fn cs_skin_dm_apply(@builtin(global_invocation_id) gid: vec3<u32>) {
     let rest_i = dv.rest_smoothed_mask.xyz;
     var cov = mat3x3<f32>(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
     var wsum = 0.0;
-    let start = lap_offsets[i];
-    let end = lap_offsets[i + 1u];
+    let start = lap_csr[i];
+    let end = lap_csr[i + 1u];
+    let entry_base = dm_params.vertex_count + 1u;
     for (var k = start; k < end; k = k + 1u) {
-        let j = lap_neighbors[k];
-        let w = lap_weights[k];
+        let j = lap_csr[entry_base + k * 2u];
+        let w = bitcast<f32>(lap_csr[entry_base + k * 2u + 1u]);
         let ds = dm_src[j].xyz - s_i;
         let dr = dm_vertices[j].rest_smoothed_mask.xyz - rest_i;
         // C = Σ w * ds * dr^T : column c is Σ w * ds * dr[c]

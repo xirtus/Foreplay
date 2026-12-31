@@ -24,7 +24,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use super::types::{DdmOmega, DdmParams, SkinDmVertex, SkinStrainRest, Vec2t, Vec3m};
+use super::types::{
+    DdmOmega, DdmParams, SkinDmVertex, SkinSlideVertex, SkinStrainRest, Vec2t, Vec3m,
+};
 
 // ============================================================================
 // Errors and CSR Laplacian
@@ -95,6 +97,26 @@ impl LaplacianCsr {
     /// Number of stored directed neighbour entries (`2E`).
     pub fn directed_edge_count(&self) -> usize {
         self.neighbors.len()
+    }
+
+    /// Pack the CSR Laplacian into a single `u32` GPU storage slab:
+    /// `[offsets (N+1 u32) | (neighbor: u32, weight_bits: u32) * E]`.
+    ///
+    /// Consumed by `skin_transfer.wgsl` (`cs_skin_lap_smooth`, `cs_skin_dm_apply`)
+    /// and `skin_surface.wgsl` (`cs_skin_strain`) so every stage stays within the
+    /// WebGPU core `<= 8` storage buffers per shader stage limit.
+    #[must_use]
+    pub fn pack_gpu_u32_slab(&self) -> Vec<u32> {
+        let mut out = Vec::with_capacity((self.offsets.len() + self.neighbors.len() * 2).max(4));
+        out.extend_from_slice(&self.offsets);
+        for (&nb, &w) in self.neighbors.iter().zip(self.weights.iter()) {
+            out.push(nb);
+            out.push(w.to_bits());
+        }
+        if out.is_empty() {
+            out.resize(4, 0);
+        }
+        out
     }
 
     /// Check structural invariants (monotone offsets, in-range neighbours,
@@ -936,6 +958,31 @@ pub fn make_ddm_params(vertex_count: u32, joint_count: u32) -> DdmParams {
         flags: 0,
         _pad: 0,
     }
+}
+
+/// Pack static per-asset skin-slide data into a single `u32` GPU storage slab:
+/// `[SkinSlideVertex (8 u32/v) | lap_offsets (N+1 u32) | (neighbor: u32, weight_bits: u32) * E]`.
+///
+/// Consumed by `skin_slide.wgsl` (`cs_skin_slide`, `cs_skin_slide_reset`) so the
+/// shader stays strictly `<= 8` storage buffers per shader stage (WebGPU core limit).
+#[must_use]
+pub fn pack_skin_slide_static_slab(
+    slide_vertices: &[SkinSlideVertex],
+    lap: &LaplacianCsr,
+) -> Vec<u32> {
+    let mut out = Vec::with_capacity(
+        (slide_vertices.len() * 8 + lap.offsets.len() + lap.neighbors.len() * 2).max(4),
+    );
+    out.extend_from_slice(bytemuck::cast_slice(slide_vertices));
+    out.extend_from_slice(&lap.offsets);
+    for (&nb, &w) in lap.neighbors.iter().zip(lap.weights.iter()) {
+        out.push(nb);
+        out.push(w.to_bits());
+    }
+    if out.is_empty() {
+        out.resize(4, 0);
+    }
+    out
 }
 
 #[cfg(test)]
