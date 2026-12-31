@@ -1025,7 +1025,9 @@ fn main() {
     });
     // `FROM=48`: the frames before were drawn already, or are drawn elsewhere.
     let skip = num_env("FROM", 0.0) as usize;
-    let last = t + (frames - 1) as f32 * gap;
+    // `UNTIL=60`: the rest is drawn elsewhere. FRAMES stays the length of the whole, or the camera slows down here.
+    let until = (num_env("UNTIL", frames as f32) as usize).clamp(1, frames);
+    let last = t + (until - 1) as f32 * gap;
     let mut made = 0;
     let mut path = vec![];
     let mut still_cache: Option<StillCache> = None;
@@ -1106,7 +1108,7 @@ fn main() {
                 on.spawn(move || who.follow(&rider.now, plain, cloth));
             }
         });
-        if made < frames && i as f32 >= ((t + made as f32 * gap) / DT).round() {
+        if made < until && i as f32 >= ((t + made as f32 * gap) / DT).round() {
             let n = path.len().min(30);
             let mean = path[path.len() - n..].iter().sum::<Vec3>() / n as f32;
             let heart = if let (Some(herd), true) = (&run.herd, std::env::var("AT_HERD").is_ok()) { herd.elk[0].walker.at + Vec3::Y * 1.0 } else { Vec3::new(0.5 * (mean.x + path[path.len() - 1].x), path[path.len() - 1].y, path[path.len() - 1].z) };
