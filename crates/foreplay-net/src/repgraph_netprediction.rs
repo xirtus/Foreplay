@@ -868,7 +868,7 @@ impl<S: Clone, I: Clone> NetworkPredictionBuffer<S, I> {
     ) -> Option<PredictedTickEntry<S, I>> {
         let latest_tick = self.latest_predicted_tick?;
         let mut next_state = self.entry_at_tick(latest_tick)?.state.clone();
-        let next_tick = latest_tick + 1;
+        let next_tick = latest_tick.checked_add(1)?;
         sim_step(&mut next_state, &input, self.config.fixed_dt_secs);
         self.record_predicted_tick(next_tick, next_state.clone(), input.clone());
         Some(PredictedTickEntry {
@@ -963,12 +963,14 @@ impl<S: Clone, I: Clone> NetworkPredictionBuffer<S, I> {
         let mut replayed_ticks = 0_usize;
         let dt = self.config.fixed_dt_secs;
 
-        for tick in (server_tick + 1)..=latest_tick {
-            let t_slot = (tick as usize) & self.mask;
-            if let Some(entry) = self.entries[t_slot].as_mut().filter(|e| e.tick == tick) {
-                sim_step(&mut sim_state, &entry.input, dt);
-                entry.state = sim_state.clone();
-                replayed_ticks += 1;
+        if server_tick < latest_tick {
+            for tick in (server_tick + 1)..=latest_tick {
+                let t_slot = (tick as usize) & self.mask;
+                if let Some(entry) = self.entries[t_slot].as_mut().filter(|e| e.tick == tick) {
+                    sim_step(&mut sim_state, &entry.input, dt);
+                    entry.state = sim_state.clone();
+                    replayed_ticks += 1;
+                }
             }
         }
 
@@ -1625,5 +1627,31 @@ mod tests {
         assert!(graph.client_dormancy_epochs.is_empty());
         assert!(graph.tear_off_delivered.is_empty());
         assert_eq!(graph.actor_count(), 0);
+    }
+
+    #[test]
+    fn netprediction_max_u64_tick_does_not_overflow_or_panic() {
+        let mut buf: NetworkPredictionBuffer<[f32; 3], f32> =
+            NetworkPredictionBuffer::new(8, NetworkPredictionConfig::default());
+        buf.record_predicted_tick(u64::MAX, [1.0, 2.0, 3.0], 0.0);
+        assert!(
+            buf.step_and_record(1.0, |s, i, dt| s[0] += i * dt)
+                .is_none()
+        );
+        let outcome = buf.reconcile_with_server(
+            u64::MAX,
+            [2.0, 2.0, 3.0],
+            |a, b| (a[0] - b[0]).abs() < 0.01,
+            |s, i, dt| s[0] += i * dt,
+            |s| *s,
+        );
+        assert!(matches!(
+            outcome,
+            ReconcileOutcome::MispredictedReplayed {
+                server_tick: u64::MAX,
+                replayed_ticks: 0,
+                ..
+            }
+        ));
     }
 }
