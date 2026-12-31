@@ -282,6 +282,8 @@ struct Targets {
     hdr: wgpu::TextureView,
     dist: wgpu::TextureView,
     behind: wgpu::TextureView,
+    /// which face of the ice is the nearest one
+    ice: wgpu::TextureView,
     mist: wgpu::TextureView,
     ao: [wgpu::TextureView; 2],
     bloom: Vec<(wgpu::TextureView, u32, u32)>,
@@ -761,7 +763,7 @@ impl Renderer {
                 fm: &surface,
                 fs: Some("fs_ice"),
                 target: Some((HDR, None)),
-                depth: None,
+                depth: Some((Cf::Greater, true, none)),
                 samples: 1,
                 cull: true,
             }),
@@ -1520,6 +1522,7 @@ impl Renderer {
             hdr,
             dist,
             behind,
+            ice: mk(w, h, DEPTH, 1),
             mist,
             ao,
             bloom,
@@ -1851,28 +1854,41 @@ impl Renderer {
             p.set_bind_group(0, &tg.resolve, &[]);
             p.draw(0..3, 0..1);
         }
-        let ice: Vec<_> = self
+        let mut ice: Vec<_> = self
             .ice
             .iter()
             .filter_map(|i| mesh(*i))
             .filter(|m| sees(&pl, m.ball.0, m.ball.1))
             .collect();
-        if !ice.is_empty() {
+        // Every mesh looks through at the picture as it is before it: the loose block first, then the igloo
+        // around it, so a block behind the wall is seen through the wall. The nearest face of all wins.
+        ice.sort_by(|a, b| a.ball.1.total_cmp(&b.ball.1));
+        for (k, m) in ice.iter().enumerate() {
             pass(&mut enc, &tg.behind, &self.pipes.copy, 0);
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ice"),
                 color_attachments: &[Some(attach(&tg.hdr, None))],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &tg.ice,
+                    depth_ops: Some(wgpu::Operations {
+                        load: if k == 0 {
+                            wgpu::LoadOp::Clear(0.0)
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
                 ..Default::default()
             });
             p.set_pipeline(&self.pipes.ice);
             p.set_bind_group(0, &self.global_g[0], &[]);
             p.set_bind_group(1, &tg.scene_g, &[]);
             p.set_bind_group(2, &self.mat_g, &[(lump0 as u32 + 2) * step]);
-            for m in ice {
-                p.set_vertex_buffer(0, m.v.slice(..));
-                p.set_index_buffer(m.i.slice(..), wgpu::IndexFormat::Uint32);
-                p.draw_indexed(0..m.n, 0, 0..1);
-            }
+            p.set_vertex_buffer(0, m.v.slice(..));
+            p.set_index_buffer(m.i.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(0..m.n, 0, 0..1);
         }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {

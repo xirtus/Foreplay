@@ -168,7 +168,7 @@ fn main() {
     let dir = Path::new(args.first().map_or("tour", String::as_str));
     std::fs::create_dir_all(dir).expect("make the folder");
     let mut s = Screen::new();
-    let stops: [(&str, &[&str]); 17] = [
+    let stops: [(&str, &[&str]); 20] = [
         ("people", &[]),
         (
             "mix",
@@ -275,6 +275,43 @@ fn main() {
                 "dye 9",
                 "print hibiscus",
                 "view Whole body",
+            ],
+        ),
+        (
+            "pattern",
+            &[
+                "person Mateo",
+                "area Clothes",
+                "occasion Work",
+                "outfit office",
+                "page Pattern",
+                "worn dress shirt",
+                "pattern fitted dress shirt",
+            ],
+        ),
+        (
+            "seams",
+            &[
+                "person Mateo",
+                "area Clothes",
+                "occasion Work",
+                "outfit office",
+                "page Pattern",
+                "worn dress shirt",
+                "pattern fitted dress shirt",
+                "table Sew",
+            ],
+        ),
+        (
+            "trouser pattern",
+            &[
+                "person Mateo",
+                "area Clothes",
+                "occasion Work",
+                "outfit office",
+                "page Pattern",
+                "worn dress pants",
+                "pattern fitted dress pants",
             ],
         ),
     ];

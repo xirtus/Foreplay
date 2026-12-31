@@ -6,6 +6,11 @@
 //! `meanderpy` planform migration with oxbow neck cutoffs, alluvial migration band masks,
 //! asymmetric cut-bank / point-bar cross-section carving, and WGSL compute shaders.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Barrier;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+
 use bevy_math::Vec2;
 use bytemuck::{Pod, Zeroable};
 use foreplay_core::pcg_biome_assemblies::{RiverSegmentKind, RiverTerrainCarveSample};
@@ -328,30 +333,745 @@ pub fn compute_hydraulic_geometry(
     }
 }
 
+const NO_RECEIVER: u8 = 8;
+const D8_OPPOSITE: [u8; 8] = [1, 0, 3, 2, 7, 6, 5, 4];
+const ROW_MAJOR_D8_OFFSETS: [(isize, isize); 8] = [
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-1, 0),
+    (1, 0),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+];
+const ROW_MAJOR_D8_OPPOSITE: [u8; 8] = [7, 6, 5, 4, 3, 2, 1, 0];
+const PARALLEL_KAHN_MIN_CELLS: usize = 131_072;
+
+#[inline]
+fn should_use_parallel_kahn(len: usize, w: usize, h: usize, threads: usize) -> bool {
+    !cfg!(target_arch = "wasm32")
+        && threads > 1
+        && len >= PARALLEL_KAHN_MIN_CELLS
+        && w >= 3
+        && h >= 8
+        && len <= u32::MAX as usize
+}
+
 /// Compute D8 steepest-descent contributing drainage area (`m^2`) across a [`HeightField`].
+///
+/// Uses an `O(N)` topological Kahn pass (border-free SIMD-friendly receiver extraction,
+/// 16-wide neighbor-pull in-degree computation, and adaptive single-threaded flat-queue or
+/// lock-free parallel chain-following accumulation).
 #[must_use]
 pub fn compute_flow_accumulation(field: &HeightField) -> Vec<f32> {
     let w = field.width as usize;
     let h = field.height as usize;
-    let len = w * h;
+    let Some(len) = w.checked_mul(h) else {
+        return Vec::new();
+    };
     if len == 0 {
         return Vec::new();
     }
-    let cell_area = field.cell_size * field.cell_size;
-    let mut area = vec![cell_area; len];
+    let threads = kahn_thread_count(h);
+    compute_flow_accumulation_with_threads(&field.data[..len], w, h, field.cell_size, threads)
+}
 
-    let mut order: Vec<usize> = (0..len).collect();
-    order.sort_unstable_by(|&a, &b| {
-        let ha = field.data[a];
-        let hb = field.data[b];
-        hb.total_cmp(&ha).then_with(|| a.cmp(&b))
-    });
+fn compute_flow_accumulation_with_threads(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    cell_size: f32,
+    threads: usize,
+) -> Vec<f32> {
+    let len = w * h;
+    let cell_area = cell_size * cell_size;
+    let inv_cell = 1.0 / cell_size.max(1e-5);
+    let inv_diag = inv_cell * std::f32::consts::FRAC_1_SQRT_2;
+    let offsets = grid_offsets(w, D8_OFFSETS);
 
-    for idx in order {
-        if let Some(receiver) = d8_receiver(field, idx) {
-            area[receiver] += area[idx];
+    #[cfg(not(target_arch = "wasm32"))]
+    if should_use_parallel_kahn(len, w, h, threads) {
+        let dir = compute_d8_dirs_par(data, w, h, inv_cell, inv_diag, threads);
+        return accumulate_parallel_atomic_kahn::<false>(&dir, w, h, &offsets, cell_area, threads);
+    }
+    #[cfg(target_arch = "wasm32")]
+    debug_assert!(!should_use_parallel_kahn(len, w, h, threads));
+
+    let dir = compute_d8_dirs_st(data, w, h, inv_cell, inv_diag);
+    let state = pull_indeg_packed_st::<false>(&dir, w, h);
+    accumulate_packed_queue_st(state, &offsets, cell_area)
+}
+
+/// Compute unit-cell D8 flow accumulation counts using row-major `(-1..=1) x (-1..=1)`
+/// steepest-descent tie-breaking order (used by analytical terrain masks).
+pub(crate) fn compute_flow_counts_row_major_d8(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    cell_m: f32,
+) -> Vec<f32> {
+    let Some(len) = w.checked_mul(h) else {
+        return Vec::new();
+    };
+    if len == 0 {
+        return Vec::new();
+    }
+    let threads = kahn_thread_count(h);
+    compute_flow_counts_row_major_d8_with_threads(&data[..len], w, h, cell_m, threads)
+}
+
+fn compute_flow_counts_row_major_d8_with_threads(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    cell_m: f32,
+    threads: usize,
+) -> Vec<f32> {
+    let len = w * h;
+    let dist_card = cell_m;
+    let dist_diag = cell_m * std::f32::consts::SQRT_2;
+    let offsets = grid_offsets(w, ROW_MAJOR_D8_OFFSETS);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if should_use_parallel_kahn(len, w, h, threads) {
+        let dir = compute_row_major_dirs_par(data, w, h, dist_card, dist_diag, threads);
+        return accumulate_parallel_atomic_kahn::<true>(&dir, w, h, &offsets, 1.0, threads);
+    }
+    #[cfg(target_arch = "wasm32")]
+    debug_assert!(!should_use_parallel_kahn(len, w, h, threads));
+
+    let dir = compute_row_major_dirs_st(data, w, h, dist_card, dist_diag);
+    let state = pull_indeg_packed_st::<true>(&dir, w, h);
+    accumulate_packed_queue_st(state, &offsets, 1.0)
+}
+
+#[inline]
+fn grid_offsets(w: usize, dirs: [(isize, isize); 8]) -> [isize; 8] {
+    let wi = w as isize;
+    let mut out = [0isize; 8];
+    for (slot, (dx, dz)) in out.iter_mut().zip(dirs) {
+        *slot = dz * wi + dx;
+    }
+    out
+}
+
+#[inline]
+fn kahn_thread_count(h: usize) -> usize {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = h;
+        1
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(1)
+            .min(16)
+            .min(h / 4)
+            .max(1)
+    }
+}
+
+#[inline]
+fn all_heights_finite(data: &[f32]) -> bool {
+    let mut non_finite = 0u32;
+    for &v in data {
+        non_finite |= u32::from((v.to_bits() & 0x7F80_0000) == 0x7F80_0000);
+    }
+    non_finite == 0
+}
+
+#[inline(always)]
+fn d8_dir_bounds(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    x: usize,
+    z: usize,
+    inv_cell: f32,
+    inv_diag: f32,
+) -> u8 {
+    let e = data[z * w + x];
+    if !e.is_finite() {
+        return NO_RECEIVER;
+    }
+    let mut best_slope = 0.0_f32;
+    let mut best_dir = NO_RECEIVER;
+    for (dir, (dx, dz)) in D8_OFFSETS.into_iter().enumerate() {
+        let (Some(nx), Some(nz)) = (x.checked_add_signed(dx), z.checked_add_signed(dz)) else {
+            continue;
+        };
+        if nx >= w || nz >= h {
+            continue;
+        }
+        let hn = data[nz * w + nx];
+        if !hn.is_finite() || hn >= e {
+            continue;
+        }
+        let slope = (e - hn) * if dir < 4 { inv_cell } else { inv_diag };
+        if slope > best_slope {
+            best_slope = slope;
+            best_dir = dir as u8;
         }
     }
+    best_dir
+}
+
+#[inline(always)]
+fn d8_dir_inner_finite(wn: &[f32], wc: &[f32], ws: &[f32], inv_cell: f32, inv_diag: f32) -> u8 {
+    let e = wc[1];
+    let mut best_slope = 0.0_f32;
+    let mut best_dir = NO_RECEIVER;
+    let s0 = (e - wc[0]) * inv_cell;
+    if s0 > best_slope {
+        best_slope = s0;
+        best_dir = 0;
+    }
+    let s1 = (e - wc[2]) * inv_cell;
+    if s1 > best_slope {
+        best_slope = s1;
+        best_dir = 1;
+    }
+    let s2 = (e - wn[1]) * inv_cell;
+    if s2 > best_slope {
+        best_slope = s2;
+        best_dir = 2;
+    }
+    let s3 = (e - ws[1]) * inv_cell;
+    if s3 > best_slope {
+        best_slope = s3;
+        best_dir = 3;
+    }
+    let s4 = (e - wn[0]) * inv_diag;
+    if s4 > best_slope {
+        best_slope = s4;
+        best_dir = 4;
+    }
+    let s5 = (e - wn[2]) * inv_diag;
+    if s5 > best_slope {
+        best_slope = s5;
+        best_dir = 5;
+    }
+    let s6 = (e - ws[0]) * inv_diag;
+    if s6 > best_slope {
+        best_slope = s6;
+        best_dir = 6;
+    }
+    let s7 = (e - ws[2]) * inv_diag;
+    if s7 > best_slope {
+        best_dir = 7;
+    }
+    best_dir
+}
+
+#[inline(always)]
+fn d8_dir_inner_general(wn: &[f32], wc: &[f32], ws: &[f32], inv_cell: f32, inv_diag: f32) -> u8 {
+    let e = wc[1];
+    if !e.is_finite() {
+        return NO_RECEIVER;
+    }
+    let mut best_slope = 0.0_f32;
+    let mut best_dir = NO_RECEIVER;
+    let mut check = |dir: u8, hn: f32, scale: f32| {
+        if hn > f32::NEG_INFINITY {
+            let slope = (e - hn) * scale;
+            if slope > best_slope {
+                best_slope = slope;
+                best_dir = dir;
+            }
+        }
+    };
+    check(0, wc[0], inv_cell);
+    check(1, wc[2], inv_cell);
+    check(2, wn[1], inv_cell);
+    check(3, ws[1], inv_cell);
+    check(4, wn[0], inv_diag);
+    check(5, wn[2], inv_diag);
+    check(6, ws[0], inv_diag);
+    check(7, ws[2], inv_diag);
+    best_dir
+}
+
+fn fill_d8_dir_rows(
+    data: &[f32],
+    dims: (usize, usize),
+    z0: usize,
+    out_chunk: &mut [u8],
+    scales: (f32, f32),
+    all_fin: bool,
+) {
+    let (w, h) = dims;
+    let (inv_cell, inv_diag) = scales;
+    let z_count = out_chunk.len() / w;
+    for local_z in 0..z_count {
+        let z = z0 + local_z;
+        let out_row = &mut out_chunk[local_z * w..(local_z + 1) * w];
+        if z == 0 || z == h - 1 || w < 3 {
+            for (x, slot) in out_row.iter_mut().enumerate() {
+                *slot = d8_dir_bounds(data, w, h, x, z, inv_cell, inv_diag);
+            }
+            continue;
+        }
+        out_row[0] = d8_dir_bounds(data, w, h, 0, z, inv_cell, inv_diag);
+        out_row[w - 1] = d8_dir_bounds(data, w, h, w - 1, z, inv_cell, inv_diag);
+        let rn = &data[(z - 1) * w..z * w];
+        let rc = &data[z * w..(z + 1) * w];
+        let rs = &data[(z + 1) * w..(z + 2) * w];
+        if all_fin {
+            for (((out, wn), wc), ws) in out_row[1..w - 1]
+                .iter_mut()
+                .zip(rn.windows(3))
+                .zip(rc.windows(3))
+                .zip(rs.windows(3))
+            {
+                *out = d8_dir_inner_finite(wn, wc, ws, inv_cell, inv_diag);
+            }
+        } else {
+            for (((out, wn), wc), ws) in out_row[1..w - 1]
+                .iter_mut()
+                .zip(rn.windows(3))
+                .zip(rc.windows(3))
+                .zip(rs.windows(3))
+            {
+                *out = d8_dir_inner_general(wn, wc, ws, inv_cell, inv_diag);
+            }
+        }
+    }
+}
+
+fn compute_d8_dirs_st(data: &[f32], w: usize, h: usize, inv_cell: f32, inv_diag: f32) -> Vec<u8> {
+    let mut dir = vec![NO_RECEIVER; w * h];
+    let all_fin = w >= 3 && h >= 3 && all_heights_finite(data);
+    fill_d8_dir_rows(data, (w, h), 0, &mut dir, (inv_cell, inv_diag), all_fin);
+    dir
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn compute_d8_dirs_par(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    inv_cell: f32,
+    inv_diag: f32,
+    threads: usize,
+) -> Vec<u8> {
+    if threads <= 1 {
+        return compute_d8_dirs_st(data, w, h, inv_cell, inv_diag);
+    }
+    let all_fin = all_heights_finite(data);
+    let rows_per = h.div_ceil(threads);
+    let mut dir = vec![NO_RECEIVER; w * h];
+    std::thread::scope(|scope| {
+        for (tid, chunk) in dir.chunks_mut(rows_per * w).enumerate() {
+            let z0 = tid * rows_per;
+            scope.spawn(move || {
+                fill_d8_dir_rows(data, (w, h), z0, chunk, (inv_cell, inv_diag), all_fin);
+            });
+        }
+    });
+    dir
+}
+
+#[inline(always)]
+fn row_major_dir_bounds(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    x: usize,
+    z: usize,
+    dist_card: f32,
+    dist_diag: f32,
+) -> u8 {
+    let hc = data[z * w + x];
+    let mut best_slope = 0.0_f32;
+    let mut best_dir = NO_RECEIVER;
+    for (dir, (dx, dz)) in ROW_MAJOR_D8_OFFSETS.into_iter().enumerate() {
+        let (Some(nx), Some(nz)) = (x.checked_add_signed(dx), z.checked_add_signed(dz)) else {
+            continue;
+        };
+        if nx >= w || nz >= h {
+            continue;
+        }
+        let hn = data[nz * w + nx];
+        let dist = if dx == 0 || dz == 0 {
+            dist_card
+        } else {
+            dist_diag
+        };
+        let slope = (hc - hn) / dist;
+        if slope > best_slope {
+            best_slope = slope;
+            best_dir = dir as u8;
+        }
+    }
+    best_dir
+}
+
+#[inline(always)]
+fn row_major_dir_inner(wn: &[f32], wc: &[f32], ws: &[f32], dist_card: f32, dist_diag: f32) -> u8 {
+    let hc = wc[1];
+    let mut best_slope = 0.0_f32;
+    let mut best_dir = NO_RECEIVER;
+    let s0 = (hc - wn[0]) / dist_diag;
+    if s0 > best_slope {
+        best_slope = s0;
+        best_dir = 0;
+    }
+    let s1 = (hc - wn[1]) / dist_card;
+    if s1 > best_slope {
+        best_slope = s1;
+        best_dir = 1;
+    }
+    let s2 = (hc - wn[2]) / dist_diag;
+    if s2 > best_slope {
+        best_slope = s2;
+        best_dir = 2;
+    }
+    let s3 = (hc - wc[0]) / dist_card;
+    if s3 > best_slope {
+        best_slope = s3;
+        best_dir = 3;
+    }
+    let s4 = (hc - wc[2]) / dist_card;
+    if s4 > best_slope {
+        best_slope = s4;
+        best_dir = 4;
+    }
+    let s5 = (hc - ws[0]) / dist_diag;
+    if s5 > best_slope {
+        best_slope = s5;
+        best_dir = 5;
+    }
+    let s6 = (hc - ws[1]) / dist_card;
+    if s6 > best_slope {
+        best_slope = s6;
+        best_dir = 6;
+    }
+    let s7 = (hc - ws[2]) / dist_diag;
+    if s7 > best_slope {
+        best_dir = 7;
+    }
+    best_dir
+}
+
+fn fill_row_major_dir_rows(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    z0: usize,
+    out_chunk: &mut [u8],
+    dist_card: f32,
+    dist_diag: f32,
+) {
+    let z_count = out_chunk.len() / w;
+    for local_z in 0..z_count {
+        let z = z0 + local_z;
+        let out_row = &mut out_chunk[local_z * w..(local_z + 1) * w];
+        if z == 0 || z == h - 1 || w < 3 {
+            for (x, slot) in out_row.iter_mut().enumerate() {
+                *slot = row_major_dir_bounds(data, w, h, x, z, dist_card, dist_diag);
+            }
+            continue;
+        }
+        out_row[0] = row_major_dir_bounds(data, w, h, 0, z, dist_card, dist_diag);
+        out_row[w - 1] = row_major_dir_bounds(data, w, h, w - 1, z, dist_card, dist_diag);
+        let rn = &data[(z - 1) * w..z * w];
+        let rc = &data[z * w..(z + 1) * w];
+        let rs = &data[(z + 1) * w..(z + 2) * w];
+        for (((out, wn), wc), ws) in out_row[1..w - 1]
+            .iter_mut()
+            .zip(rn.windows(3))
+            .zip(rc.windows(3))
+            .zip(rs.windows(3))
+        {
+            *out = row_major_dir_inner(wn, wc, ws, dist_card, dist_diag);
+        }
+    }
+}
+
+fn compute_row_major_dirs_st(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    dist_card: f32,
+    dist_diag: f32,
+) -> Vec<u8> {
+    let mut dir = vec![NO_RECEIVER; w * h];
+    fill_row_major_dir_rows(data, w, h, 0, &mut dir, dist_card, dist_diag);
+    dir
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn compute_row_major_dirs_par(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    dist_card: f32,
+    dist_diag: f32,
+    threads: usize,
+) -> Vec<u8> {
+    if threads <= 1 {
+        return compute_row_major_dirs_st(data, w, h, dist_card, dist_diag);
+    }
+    let rows_per = h.div_ceil(threads);
+    let mut dir = vec![NO_RECEIVER; w * h];
+    std::thread::scope(|scope| {
+        for (tid, chunk) in dir.chunks_mut(rows_per * w).enumerate() {
+            let z0 = tid * rows_per;
+            scope.spawn(move || {
+                fill_row_major_dir_rows(data, w, h, z0, chunk, dist_card, dist_diag);
+            });
+        }
+    });
+    dir
+}
+
+#[inline(always)]
+fn pull_deg_inner<const ROW_MAJOR: bool>(wn: &[u8], wc: &[u8], ws: &[u8]) -> u8 {
+    if ROW_MAJOR {
+        u8::from(wc[0] == 4)
+            + u8::from(wc[2] == 3)
+            + u8::from(wn[1] == 6)
+            + u8::from(ws[1] == 1)
+            + u8::from(wn[0] == 7)
+            + u8::from(wn[2] == 5)
+            + u8::from(ws[0] == 2)
+            + u8::from(ws[2] == 0)
+    } else {
+        u8::from(wc[0] == 1)
+            + u8::from(wc[2] == 0)
+            + u8::from(wn[1] == 3)
+            + u8::from(ws[1] == 2)
+            + u8::from(wn[0] == 7)
+            + u8::from(wn[2] == 6)
+            + u8::from(ws[0] == 5)
+            + u8::from(ws[2] == 4)
+    }
+}
+
+#[inline(always)]
+fn pull_deg_border<const ROW_MAJOR: bool>(
+    dir: &[u8],
+    w: usize,
+    h: usize,
+    x: usize,
+    z: usize,
+) -> u8 {
+    let dirs = if ROW_MAJOR {
+        ROW_MAJOR_D8_OFFSETS
+    } else {
+        D8_OFFSETS
+    };
+    let opposite = if ROW_MAJOR {
+        ROW_MAJOR_D8_OPPOSITE
+    } else {
+        D8_OPPOSITE
+    };
+    let mut deg = 0u8;
+    for (d, (dx, dz)) in dirs.into_iter().enumerate() {
+        let (Some(nx), Some(nz)) = (x.checked_add_signed(dx), z.checked_add_signed(dz)) else {
+            continue;
+        };
+        if nx < w && nz < h && dir[nz * w + nx] == opposite[d] {
+            deg += 1;
+        }
+    }
+    deg
+}
+
+fn pull_indeg_packed_st<const ROW_MAJOR: bool>(dir: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let len = w * h;
+    let mut state = vec![0u8; len];
+    if w < 3 || h < 3 {
+        for z in 0..h {
+            for x in 0..w {
+                let idx = z * w + x;
+                let deg = pull_deg_border::<ROW_MAJOR>(dir, w, h, x, z);
+                state[idx] = (deg << 4) | dir[idx];
+            }
+        }
+        return state;
+    }
+    for x in 0..w {
+        state[x] = (pull_deg_border::<ROW_MAJOR>(dir, w, h, x, 0) << 4) | dir[x];
+        let ib = (h - 1) * w + x;
+        state[ib] = (pull_deg_border::<ROW_MAJOR>(dir, w, h, x, h - 1) << 4) | dir[ib];
+    }
+    for z in 1..(h - 1) {
+        let row_off = z * w;
+        state[row_off] = (pull_deg_border::<ROW_MAJOR>(dir, w, h, 0, z) << 4) | dir[row_off];
+        let ir = row_off + w - 1;
+        state[ir] = (pull_deg_border::<ROW_MAJOR>(dir, w, h, w - 1, z) << 4) | dir[ir];
+        let dn = &dir[(z - 1) * w..z * w];
+        let dc = &dir[row_off..row_off + w];
+        let ds = &dir[(z + 1) * w..(z + 2) * w];
+        for (((out, wn), wc), ws) in state[row_off + 1..row_off + w - 1]
+            .iter_mut()
+            .zip(dn.windows(3))
+            .zip(dc.windows(3))
+            .zip(ds.windows(3))
+        {
+            let deg = pull_deg_inner::<ROW_MAJOR>(wn, wc, ws);
+            *out = (deg << 4) | wc[1];
+        }
+    }
+    state
+}
+
+fn accumulate_packed_queue_st(mut state: Vec<u8>, offsets: &[isize; 8], cell_area: f32) -> Vec<f32> {
+    let len = state.len();
+    let mut area = vec![cell_area; len];
+    if len <= u32::MAX as usize {
+        let mut queue = Vec::with_capacity(len);
+        for (i, &s) in state.iter().enumerate() {
+            if s < 16 {
+                queue.push(i as u32);
+            }
+        }
+        let mut head = 0usize;
+        while head < queue.len() {
+            let u = queue[head] as usize;
+            head += 1;
+            let d = (state[u] & 0x0F) as usize;
+            if d < 8 {
+                let v = u.wrapping_add_signed(offsets[d]);
+                area[v] += area[u];
+                let ns = state[v] - 16;
+                state[v] = ns;
+                if ns < 16 {
+                    queue.push(v as u32);
+                }
+            }
+        }
+    } else {
+        let mut queue = Vec::with_capacity(len);
+        for (i, &s) in state.iter().enumerate() {
+            if s < 16 {
+                queue.push(i);
+            }
+        }
+        let mut head = 0usize;
+        while head < queue.len() {
+            let u = queue[head];
+            head += 1;
+            let d = (state[u] & 0x0F) as usize;
+            if d < 8 {
+                let v = u.wrapping_add_signed(offsets[d]);
+                area[v] += area[u];
+                let ns = state[v] - 16;
+                state[v] = ns;
+                if ns < 16 {
+                    queue.push(v);
+                }
+            }
+        }
+    }
+    area
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn accumulate_parallel_atomic_kahn<const ROW_MAJOR: bool>(
+    dir: &[u8],
+    w: usize,
+    h: usize,
+    offsets: &[isize; 8],
+    cell_area: f32,
+    threads: usize,
+) -> Vec<f32> {
+    if threads <= 1 {
+        let state = pull_indeg_packed_st::<ROW_MAJOR>(dir, w, h);
+        return accumulate_packed_queue_st(state, offsets, cell_area);
+    }
+    let len = w * h;
+    let rows_per = h.div_ceil(threads);
+    let actual_threads = h.div_ceil(rows_per);
+
+    let indeg: Vec<AtomicU8> = (0..len).map(|_| AtomicU8::new(0)).collect();
+    let counts: Vec<AtomicU32> = (0..len).map(|_| AtomicU32::new(0)).collect();
+    let mut area = vec![0.0_f32; len];
+    let barrier = Barrier::new(actual_threads);
+
+    let indeg_ref = &indeg[..];
+    let counts_ref = &counts[..];
+    let barrier_ref = &barrier;
+
+    std::thread::scope(|scope| {
+        for (tid, area_chunk) in area.chunks_mut(rows_per * w).enumerate() {
+            let z0 = tid * rows_per;
+            let z_count = area_chunk.len() / w;
+            let z1 = z0 + z_count;
+            scope.spawn(move || {
+                let mut row_deg = vec![0u8; w];
+                let mut sources = Vec::with_capacity((z_count * w) / 2);
+
+                // Stage 1: 16-wide neighbor-pull in-degree + thread-local source collection.
+                for z in z0..z1 {
+                    let row_off = z * w;
+                    if z == 0 || z == h - 1 {
+                        for x in 0..w {
+                            let deg = pull_deg_border::<ROW_MAJOR>(dir, w, h, x, z);
+                            if deg == 0 {
+                                sources.push((row_off + x) as u32);
+                            } else {
+                                indeg_ref[row_off + x].store(deg, Ordering::Relaxed);
+                            }
+                        }
+                        continue;
+                    }
+                    row_deg[0] = pull_deg_border::<ROW_MAJOR>(dir, w, h, 0, z);
+                    row_deg[w - 1] = pull_deg_border::<ROW_MAJOR>(dir, w, h, w - 1, z);
+                    let dn = &dir[(z - 1) * w..z * w];
+                    let dc = &dir[row_off..row_off + w];
+                    let ds = &dir[(z + 1) * w..(z + 2) * w];
+                    for (((out, wn), wc), ws) in row_deg[1..w - 1]
+                        .iter_mut()
+                        .zip(dn.windows(3))
+                        .zip(dc.windows(3))
+                        .zip(ds.windows(3))
+                    {
+                        *out = pull_deg_inner::<ROW_MAJOR>(wn, wc, ws);
+                    }
+                    for (x, &deg) in row_deg.iter().enumerate() {
+                        if deg == 0 {
+                            sources.push((row_off + x) as u32);
+                        } else {
+                            indeg_ref[row_off + x].store(deg, Ordering::Relaxed);
+                        }
+                    }
+                }
+                barrier_ref.wait();
+
+                // Stage 2: Lock-free chain-following Kahn over the acyclic D8 drainage forest.
+                for &start_u32 in &sources {
+                    let mut cur = start_u32 as usize;
+                    let mut acc = 1u32;
+                    loop {
+                        let d = dir[cur] as usize;
+                        if d >= 8 {
+                            break;
+                        }
+                        let next = cur.wrapping_add_signed(offsets[d]);
+                        counts_ref[next].fetch_add(acc, Ordering::Relaxed);
+                        if indeg_ref[next].fetch_sub(1, Ordering::AcqRel) != 1 {
+                            break;
+                        }
+                        acc = counts_ref[next].load(Ordering::Relaxed) + 1;
+                        cur = next;
+                    }
+                }
+                barrier_ref.wait();
+
+                // Stage 3: Convert exact integer contributing cell counts to f32 drainage area.
+                let start_idx = z0 * w;
+                for (local_i, slot) in area_chunk.iter_mut().enumerate() {
+                    let total_cells = counts_ref[start_idx + local_i].load(Ordering::Relaxed) + 1;
+                    *slot = (total_cells as f32) * cell_area;
+                }
+            });
+        }
+    });
     area
 }
 
@@ -1592,6 +2312,384 @@ mod tests {
                 }
             }
             m
+        }
+    }
+
+    fn compute_flow_accumulation_reference(field: &HeightField) -> Vec<f32> {
+        let w = field.width as usize;
+        let h = field.height as usize;
+        let len = w * h;
+        if len == 0 {
+            return Vec::new();
+        }
+        let cell_area = field.cell_size * field.cell_size;
+        let mut area = vec![cell_area; len];
+
+        let mut order: Vec<usize> = (0..len).collect();
+        order.sort_unstable_by(|&a, &b| {
+            let ha = field.data[a];
+            let hb = field.data[b];
+            hb.total_cmp(&ha).then_with(|| a.cmp(&b))
+        });
+
+        for idx in order {
+            if let Some(receiver) = d8_receiver(field, idx) {
+                area[receiver] += area[idx];
+            }
+        }
+        area
+    }
+
+    fn compute_flow_counts_row_major_reference(
+        data: &[f32],
+        w: usize,
+        h: usize,
+        cell_m: f32,
+    ) -> Vec<f32> {
+        let n = w * h;
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_unstable_by(|&a, &b| {
+            let ha = data.get(a).copied().unwrap_or(0.0);
+            let hb = data.get(b).copied().unwrap_or(0.0);
+            hb.total_cmp(&ha).then_with(|| a.cmp(&b))
+        });
+        let mut raw_accum = vec![1.0_f32; n];
+        for &idx in &order {
+            let cx = idx % w;
+            let cz = idx / w;
+            let hc = data.get(idx).copied().unwrap_or(0.0);
+            let mut best_slope = 0.0_f32;
+            let mut best_target: Option<usize> = None;
+            for dz in -1_i32..=1 {
+                for dx in -1_i32..=1 {
+                    if dx == 0 && dz == 0 {
+                        continue;
+                    }
+                    let nx = cx as i32 + dx;
+                    let nz = cz as i32 + dz;
+                    if nx < 0 || nz < 0 || nx >= w as i32 || nz >= h as i32 {
+                        continue;
+                    }
+                    let n_idx = nz as usize * w + nx as usize;
+                    let hn = data.get(n_idx).copied().unwrap_or(hc);
+                    let dist = if dx == 0 || dz == 0 {
+                        cell_m
+                    } else {
+                        cell_m * std::f32::consts::SQRT_2
+                    };
+                    let drop_slope = (hc - hn) / dist;
+                    if drop_slope > best_slope {
+                        best_slope = drop_slope;
+                        best_target = Some(n_idx);
+                    }
+                }
+            }
+            if let Some(target) = best_target {
+                raw_accum[target] += raw_accum[idx];
+            }
+        }
+        raw_accum
+    }
+
+    fn make_realistic_terrain(w: u32, h: u32, cell_size: f32) -> HeightField {
+        let mut hf = HeightField::new(w, h, Vec2::ZERO, cell_size).unwrap();
+        let wf = w as f32;
+        let hf_f = h as f32;
+        for z in 0..h {
+            for x in 0..w {
+                let u = x as f32 / wf;
+                let v = z as f32 / hf_f;
+                let ridge = 120.0 * (1.0 - (2.0 * u - 1.0).abs()) * (1.0 - 0.35 * v);
+                let valley = 28.0 * libm::sinf(u * 19.0 + 0.7 * libm::cosf(v * 13.0))
+                    + 14.0 * libm::cosf(v * 23.0 - u * 11.0);
+                let detail = 4.5 * libm::sinf(u * 67.0 + v * 53.0)
+                    + 1.7 * libm::cosf(u * 131.0 - v * 97.0);
+                let hkey = (x.wrapping_mul(374_761_393))
+                    .wrapping_add(z.wrapping_mul(668_265_263));
+                let hmix = ((hkey ^ (hkey >> 13)).wrapping_mul(1_274_126_177)) >> 16;
+                let micro = (hmix & 0xFFFF) as f32 * (0.25 / 65535.0);
+                hf.data[(z * w + x) as usize] = ridge + valley + detail + micro;
+            }
+        }
+        hf
+    }
+
+    fn assert_flow_parity(actual: &[f32], expected: &[f32], max_rel_tol: f32, label: &str) {
+        assert_eq!(actual.len(), expected.len(), "{label}: length mismatch");
+        let mut max_abs = 0.0_f32;
+        let mut max_rel = 0.0_f32;
+        for (idx, (&a, &b)) in actual.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                a.is_finite() == b.is_finite(),
+                "{label}: finite mismatch at {idx}: actual={a}, expected={b}"
+            );
+            let diff = (a - b).abs();
+            let rel = diff / b.abs().max(1.0);
+            if diff > max_abs {
+                max_abs = diff;
+            }
+            if rel > max_rel {
+                max_rel = rel;
+            }
+        }
+        assert!(
+            max_rel <= max_rel_tol,
+            "{label}: parity exceeded tolerance ({max_rel:.3e} > {max_rel_tol:.3e}, max_abs={max_abs:.3e})"
+        );
+    }
+
+    #[test]
+    fn flow_accumulation_adversarial_edge_cases() {
+        // 0x0 empty grid
+        let empty = HeightField {
+            width: 0,
+            height: 0,
+            bounds_min: Vec2::ZERO,
+            cell_size: 2.0,
+            data: Vec::new(),
+        };
+        assert!(compute_flow_accumulation(&empty).is_empty());
+
+        // 1x1 single cell
+        let single = HeightField::from_data(1, 1, Vec2::ZERO, 2.5, vec![12.0]).unwrap();
+        assert_eq!(compute_flow_accumulation(&single), vec![6.25]);
+
+        // 1x7 and 7x1 1D strips
+        let strip_h =
+            HeightField::from_data(7, 1, Vec2::ZERO, 1.0, vec![7.0, 6.0, 5.0, 4.0, 5.0, 6.0, 7.0])
+                .unwrap();
+        assert_eq!(
+            compute_flow_accumulation(&strip_h),
+            compute_flow_accumulation_reference(&strip_h)
+        );
+        let strip_v =
+            HeightField::from_data(1, 7, Vec2::ZERO, 1.0, vec![1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0])
+                .unwrap();
+        assert_eq!(
+            compute_flow_accumulation(&strip_v),
+            compute_flow_accumulation_reference(&strip_v)
+        );
+
+        // 2x2 grid (no interior cells)
+        let tiny =
+            HeightField::from_data(2, 2, Vec2::ZERO, 1.5, vec![10.0, 8.0, 8.0, 2.0]).unwrap();
+        assert_eq!(
+            compute_flow_accumulation(&tiny),
+            compute_flow_accumulation_reference(&tiny)
+        );
+
+        // Flat plateau: every cell has zero downhill neighbor and retains exactly cell_area
+        let plateau = flat_field(16, 30.0, 42.0);
+        let plateau_acc = compute_flow_accumulation(&plateau);
+        let cell_area = plateau.cell_size * plateau.cell_size;
+        assert!(plateau_acc.iter().all(|&a| a == cell_area));
+        assert_eq!(plateau_acc, compute_flow_accumulation_reference(&plateau));
+
+        // Closed bowl / pit draining strictly into center (7, 7)
+        let mut bowl = HeightField::new(15, 15, Vec2::ZERO, 2.0).unwrap();
+        for z in 0..15_u32 {
+            for x in 0..15_u32 {
+                let dx = x as f32 - 7.0;
+                let dz = z as f32 - 7.0;
+                bowl.set(x, z, (dx * dx + dz * dz).sqrt() * 3.0);
+            }
+        }
+        let bowl_acc = compute_flow_accumulation(&bowl);
+        assert_eq!(bowl_acc, compute_flow_accumulation_reference(&bowl));
+        assert_eq!(bowl_acc[7 * 15 + 7], (15 * 15) as f32 * 4.0);
+
+        // NaN, +Inf, -Inf, and -0.0 heights mixed with finite terrain
+        let mut non_finite = make_realistic_terrain(32, 32, 1.5);
+        non_finite.data[0] = f32::NAN;
+        non_finite.data[31] = f32::INFINITY;
+        non_finite.data[5 * 32 + 5] = f32::NAN;
+        non_finite.data[10 * 32 + 12] = f32::NEG_INFINITY;
+        non_finite.data[16 * 32 + 16] = f32::INFINITY;
+        non_finite.data[16 * 32 + 17] = -0.0;
+        non_finite.data[16 * 32 + 18] = 0.0;
+        non_finite.data[31 * 32 + 31] = f32::NEG_INFINITY;
+        assert_eq!(
+            compute_flow_accumulation(&non_finite),
+            compute_flow_accumulation_reference(&non_finite)
+        );
+
+        // Non-square 17x31 and 31x17 grids
+        let rect_a = make_realistic_terrain(17, 31, 1.25);
+        assert_eq!(
+            compute_flow_accumulation(&rect_a),
+            compute_flow_accumulation_reference(&rect_a)
+        );
+        let rect_b = make_realistic_terrain(31, 17, 1.3);
+        assert_flow_parity(
+            &compute_flow_accumulation(&rect_b),
+            &compute_flow_accumulation_reference(&rect_b),
+            1e-6,
+            "31x17 non-dyadic",
+        );
+
+        // Row-major D8 flow counts (colorize Pass 2) parity on 17x31
+        let rm_actual = compute_flow_counts_row_major_d8(&rect_a.data, 17, 31, rect_a.cell_size);
+        let rm_ref = compute_flow_counts_row_major_reference(&rect_a.data, 17, 31, rect_a.cell_size);
+        assert_eq!(rm_actual, rm_ref);
+    }
+
+    #[test]
+    fn flow_accumulation_512x512_exact_parity_vs_reference() {
+        // Single-threaded fast-path (256x256 < 131_072)
+        let hf256 = make_realistic_terrain(256, 256, 1.5);
+        assert_eq!(
+            compute_flow_accumulation(&hf256),
+            compute_flow_accumulation_reference(&hf256)
+        );
+
+        // Parallel lock-free Kahn path (512x512 >= 131_072) — bit-exact on dyadic cell_size
+        let hf512_dyadic = make_realistic_terrain(512, 512, 1.5);
+        assert_eq!(
+            compute_flow_accumulation(&hf512_dyadic),
+            compute_flow_accumulation_reference(&hf512_dyadic)
+        );
+
+        // Parallel path on non-dyadic cell_size (< 1e-5 relative error vs f32 sum order)
+        let hf512_nondyadic = make_realistic_terrain(512, 512, 1.3);
+        assert_flow_parity(
+            &compute_flow_accumulation(&hf512_nondyadic),
+            &compute_flow_accumulation_reference(&hf512_nondyadic),
+            1e-5,
+            "512x512 non-dyadic",
+        );
+
+        // Parallel path with injected NaN / +/-Inf heights — bit-exact
+        let mut hf512_nonfin = hf512_dyadic.clone();
+        hf512_nonfin.data[0] = f32::NAN;
+        hf512_nonfin.data[128 * 512 + 256] = f32::INFINITY;
+        hf512_nonfin.data[256 * 512 + 128] = f32::NEG_INFINITY;
+        hf512_nonfin.data[400 * 512 + 400] = f32::NAN;
+        assert_eq!(
+            compute_flow_accumulation(&hf512_nonfin),
+            compute_flow_accumulation_reference(&hf512_nonfin)
+        );
+
+        // Row-major D8 flow counts (colorize Pass 2) bit-exact at 512x512
+        let rm512 = compute_flow_counts_row_major_d8(&hf512_dyadic.data, 512, 512, 1.5);
+        let rm512_ref = compute_flow_counts_row_major_reference(&hf512_dyadic.data, 512, 512, 1.5);
+        assert_eq!(rm512, rm512_ref);
+    }
+
+    #[test]
+    fn serial_worker_dispatch_matches_parallel_and_guards_wasm() {
+        let hf512 = make_realistic_terrain(512, 512, 1.5);
+        let len = (hf512.width as usize) * (hf512.height as usize);
+        assert!(!should_use_parallel_kahn(len, 512, 512, 0));
+        assert!(!should_use_parallel_kahn(len, 512, 512, 1));
+        assert_eq!(
+            should_use_parallel_kahn(len, 512, 512, 4),
+            !cfg!(target_arch = "wasm32")
+        );
+
+        let serial_d8 =
+            compute_flow_accumulation_with_threads(&hf512.data, 512, 512, hf512.cell_size, 1);
+        let default_d8 = compute_flow_accumulation(&hf512);
+        assert_eq!(serial_d8, default_d8);
+
+        let serial_rm =
+            compute_flow_counts_row_major_d8_with_threads(&hf512.data, 512, 512, hf512.cell_size, 1);
+        let default_rm =
+            compute_flow_counts_row_major_d8(&hf512.data, 512, 512, hf512.cell_size);
+        assert_eq!(serial_rm, default_rm);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let inv_cell = 1.0 / hf512.cell_size.max(1e-5);
+            let inv_diag = inv_cell * std::f32::consts::FRAC_1_SQRT_2;
+            let st_dirs = compute_d8_dirs_st(&hf512.data, 512, 512, inv_cell, inv_diag);
+            assert_eq!(
+                compute_d8_dirs_par(&hf512.data, 512, 512, inv_cell, inv_diag, 1),
+                st_dirs
+            );
+            let rm_st = compute_row_major_dirs_st(
+                &hf512.data,
+                512,
+                512,
+                hf512.cell_size,
+                hf512.cell_size * std::f32::consts::SQRT_2,
+            );
+            assert_eq!(
+                compute_row_major_dirs_par(
+                    &hf512.data,
+                    512,
+                    512,
+                    hf512.cell_size,
+                    hf512.cell_size * std::f32::consts::SQRT_2,
+                    1,
+                ),
+                rm_st
+            );
+        }
+    }
+
+    #[test]
+    fn flow_accumulation_before_after_bench() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let sizes: &[(u32, usize)] = if cfg!(debug_assertions) {
+            &[(64, 1)]
+        } else {
+            &[(256, 15), (512, 9), (1024, 5)]
+        };
+
+        println!("\n=== HYDROLOGY FLOW ACCUMULATION BEFORE vs AFTER ===");
+        for &(res, iters) in sizes {
+            let hf = make_realistic_terrain(res, res, 1.5);
+            let ref_out = compute_flow_accumulation_reference(black_box(&hf));
+            let after_out = compute_flow_accumulation(black_box(&hf));
+            assert_eq!(after_out, ref_out, "bit-exact parity failed at {res}x{res}");
+
+            let mut b0_samples = Vec::with_capacity(iters);
+            let mut after_samples = Vec::with_capacity(iters);
+            for _ in 0..iters {
+                let t0 = Instant::now();
+                let r = compute_flow_accumulation_reference(black_box(&hf));
+                black_box(r);
+                b0_samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+
+                let t1 = Instant::now();
+                let r2 = compute_flow_accumulation(black_box(&hf));
+                black_box(r2);
+                after_samples.push(t1.elapsed().as_secs_f64() * 1000.0);
+            }
+            b0_samples.sort_by(f64::total_cmp);
+            after_samples.sort_by(f64::total_cmp);
+            let b0_min = b0_samples[0];
+            let b0_p50 = b0_samples[iters / 2];
+            let a_min = after_samples[0];
+            let a_p50 = after_samples[iters / 2];
+            println!(
+                "  [{res}x{res}] BEFORE min={b0_min:7.3} ms p50={b0_p50:7.3} ms | AFTER min={a_min:7.3} ms p50={a_p50:7.3} ms | speedup={:.2}x (min {:.2}x)",
+                b0_p50 / a_p50,
+                b0_min / a_min
+            );
+        }
+
+        if !cfg!(debug_assertions) {
+            for &(res, iters) in &[(256_u32, 5_usize), (512_u32, 5_usize)] {
+                let hf = make_realistic_terrain(res, res, 1.5);
+                let sun = bevy_math::Vec3::new(0.6, 0.7, 0.3);
+                let _ = crate::colorize::compute_analytical_masks(black_box(&hf), sun);
+                let mut samples = Vec::with_capacity(iters);
+                for _ in 0..iters {
+                    let t0 = Instant::now();
+                    let r = crate::colorize::compute_analytical_masks(black_box(&hf), sun);
+                    black_box(r);
+                    samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+                }
+                samples.sort_by(f64::total_cmp);
+                println!(
+                    "  [colorize::compute_analytical_masks {res}x{res}] AFTER min={:.3} ms p50={:.3} ms",
+                    samples[0],
+                    samples[iters / 2]
+                );
+            }
         }
     }
 }

@@ -123,6 +123,53 @@ impl Shade {
 
 type Posed = Vec<(Vec3, Vec3, Vec3)>;
 
+/// The horse has a second, more detailed skeleton. Keep its bone, cartilage
+/// and tooth colours and its joint bindings as we join the three meshes.
+fn horse_bones(plan: &Plan) -> Body {
+    let mut body = Body::default();
+    body.rest = plan.bones.iter().map(|b| b.head).collect();
+    // The general side view samples at about 8.5 mm, missing the thin
+    // processes along the spine and the spaces between the horse's ribs.
+    for layer in plan.bare_bones(0.0035 * plan.skin.size) {
+        let base = body.vertices.len() as u32;
+        body.indices.extend(layer.faces.into_iter().map(|i| base + i));
+        body.vertices.extend(layer.points.into_iter().map(|p| Vertex {
+            pos: p.pos,
+            normal: p.normal,
+            colour: p.colour,
+            rough: 0.55,
+            hair: 0.0,
+            grain: Vec3::Y,
+            loose: 0.0,
+            bones: p.bones,
+            weights: p.weights,
+        }));
+    }
+    body
+}
+
+/// The cutaway removes the near legs. Remove their vessels and nerves
+/// with them, including the ends where they attach to the trunk.
+fn horse_cutaway(all: foreplay_fauna::Innards) -> Body {
+    use foreplay_fauna::Tissue::{Artery, Nerve, Vein};
+
+    let mut body = all.body;
+    let indices = std::mem::take(&mut body.indices);
+    for organ in all.organs {
+        let faces = &indices[organ.indices];
+        if matches!(organ.tissue, Artery | Vein | Nerve)
+            && faces.iter().any(|&i| {
+                let v = &body.vertices[i as usize];
+                v.bones[0] as usize >= bone::LEGS && v.pos.x > 0.0
+            })
+        {
+            continue;
+        }
+        body.indices.extend_from_slice(faces);
+    }
+    body
+}
+
 /// The animal in this pose, down to the layer asked for.
 fn layer(
     body: &Body,
@@ -785,6 +832,11 @@ fn named(who: &str, seed: u64) -> Plan {
         "dachshund" => Plan::dachshund(seed),
         "greyhound" => Plan::greyhound(seed),
         "bulldog" => Plan::bulldog(seed),
+        "polar_bear" => Plan::polar_bear(seed),
+        "bullfrog" => Plan::bullfrog(seed),
+        "toad" => Plan::toad(seed),
+        "bat" => Plan::bat(seed),
+        "axolotl" => Plan::axolotl(seed),
         "lynx" => Plan::lynx(seed),
         "cow" => Plan::cow(seed),
         "pig" => Plan::pig(seed),
@@ -1035,10 +1087,17 @@ fn main() {
         body.indices.len() / 3
     );
     let bones = !matches!(depth.as_str(), "skin" | "clay") && !depth.starts_with("game");
+    let horse = plan.name == "riding horse";
+    let hippo_bones = plan.name == "hippopotamus" && depth == "bones";
     let bones = bones.then(|| {
+        if horse {
+            return horse_bones(&plan);
+        }
         plan.skeleton(
             if get(4, "side") == "head" {
                 0.003
+            } else if who == "giraffe" {
+                0.0045
             } else {
                 0.007
             } * plan.hip,
@@ -1049,7 +1108,7 @@ fn main() {
         for o in all.organs.iter().filter(|o| o.litres > 0.0) {
             println!("  {}: {:.1} ml", o.name, o.litres * 1000.0);
         }
-        all.body
+        if horse { horse_cutaway(all) } else { all.body }
     });
     let recipe = EyeRecipe::animal(body.eyes.first().map_or(plan.sight, |e| e.who), plan.seed as u32);
     let eye = Eye::new(recipe.anatomy, &recipe.iris, &recipe.sclera);
@@ -1071,6 +1130,9 @@ fn main() {
         "graze" => (0.0, Head::Graze),
         "creep" => (0.7, Head::Look(vec3(0.0, 0.5, 40.0))),
         "wait" | "pounce" => (0.0, Head::Look(vec3(0.0, 0.5, 8.0))),
+        "hop" | "fold" => (0.0, Head::Easy),
+        // Told to go on, one picture each thirtieth of a second, with a camera that goes along evenly.
+        "hops" => (0.0, Head::Easy),
         "leap" => (7.0, Head::Easy),
         "howl" => (0.0, Head::Howl),
         "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
@@ -1118,11 +1180,33 @@ fn main() {
     } else if what == "stop" {
         want.speed = 0.0;
     }
-    let leaps = matches!(what.as_str(), "leap" | "pounce");
+    let leaps = matches!(what.as_str(), "leap" | "pounce" | "hop");
     if leaps {
         let far = 0.9 * walker.spring();
         assert!(walker.leap(walker.at + Vec3::Z * far), "it leaps {far} m");
         println!("{who} leaps {far:.1} m");
+    }
+    // `SLOW=6`: six times as slow.
+    let slow: f32 = std::env::var("SLOW").map_or(1.0, |s| s.parse().expect("SLOW is a number"));
+    // `SKIP=40`: without the first forty, so that several can draw one film.
+    let skip: usize = std::env::var("SKIP").map_or(0, |s| s.parse().expect("SKIP is a number"));
+    // It stands, sets off into the water and goes round to its left.
+    let mut eft = (what == "swim").then(|| {
+        let way = foreplay_fauna::herp::called(plan.name).and_then(|k| k.water()).unwrap_or_else(|| panic!("{who} does not swim"));
+        walker.at.y = 0.5 * plan.hip + 0.05;
+        let mut one = foreplay_fauna::herp::swims::Eft::new(&plan, way, walker.at, 0.0).out_of(walker.pose());
+        for _ in 0..8 * skip {
+            one.step(1.0 / 240.0 / slow, vec3(0.0, walker.at.y, 40.0), false);
+        }
+        walker.at = one.hips();
+        one
+    });
+    if what == "hops" {
+        want.speed = 0.3;
+        walker = Walker::new(&plan, Vec3::ZERO, 0.0);
+        for _ in 0..8 * skip {
+            walker.step(1.0 / 240.0 / slow, &want, ground);
+        }
     }
     let lies = what == "lie";
     walker.rest(lies || what == "rise");
@@ -1184,6 +1268,7 @@ fn main() {
         println!("in {takes:.2} s");
     }
     let (w, h) = if frames > 1 && matches!(view.as_str(), "eye" | "face" | "head") { (600, 450) } else if frames > 1 { (430, 400) } else { (1200, 900) };
+    let (w, h) = if matches!(what.as_str(), "hops" | "swim") { (960, 540) } else { (w, h) };
     let columns = frames.min(4);
     let rows = frames.div_ceil(columns);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
@@ -1215,17 +1300,29 @@ fn main() {
         // With all of its tail in the picture, if it has one worth the name.
         let nose = plan.bones[5].tail.z;
         let end = plan.bones.iter().map(|b| b.tail.z).fold(f32::MAX, f32::min);
-        let tailed = nose - end > 5.0 * plan.hip;
+        // Frame the full bull, including the projecting incisors.
+        let tailed = hippo_bones || nose - end > 5.0 * plan.hip;
         let long = nose - if tailed { end } else { plan.bones[0].head.z };
         let k = (plan.hip / 0.85).max(long / if tailed { 2.35 } else { 1.75 });
         let mid = if tailed { 0.5 * (nose + end) } else { 0.05 * k };
-        let c = walker.at + vec3(0.0, 0.72 * plan.hip / 0.85, mid);
+        let giraffe_fit = (who == "giraffe" && matches!(view.as_str(), "side" | "flat"))
+            .then(|| plan.bones[foreplay_fauna::bone::HEAD].head.y);
+        let height = giraffe_fit.map_or(0.72 * plan.hip / 0.85, |poll| poll * 0.53);
+        let c = walker.at + vec3(0.0, height, mid);
         // It looks up after one that leaps, but keeps the ground in sight.
         let up = walker.pose().joints[0].1.y - walker.at.y - plan.hip;
         let c = if leaps { c + Vec3::Y * 0.6 * up.max(0.0) } else { c };
         // The camera goes round with an animal that turns.
         let turned = Quat::from_rotation_y(walker.yaw);
         let mut camera = match view.as_str() {
+            "side" | "flat" if giraffe_fit.is_some() => {
+                let poll = giraffe_fit.unwrap();
+                if view == "flat" {
+                    Camera::new(c + Vec3::X * (9.6 * poll), c, 8.0)
+                } else {
+                    Camera::new(c + vec3(2.45, 0.15, 0.38) * poll, c, 2.2)
+                }
+            }
             // From the open side of the ring, and from above.
             "front" if what == "curl" => {
                 let side = if plan.seed % 2 == 0 { 1.0 } else { -1.0 };
@@ -1285,15 +1382,26 @@ fn main() {
             _ => Camera::new(
                 c + turned * vec3(4.2, 0.25, 0.6) * k,
                 c,
-                if leaps { 1.35 } else if speed > 5.0 { 1.75 } else { 2.1 },
+                if leaps && who == "bullfrog" { 0.85 } else if leaps { 1.35 } else if speed > 5.0 { 1.75 } else { 2.1 },
             ),
         };
+        if what == "hops" {
+            // A toad is about half a bullfrog.
+            let part = if who == "toad" { 0.55 } else { 1.0 };
+            let mid = vec3(0.0, 0.09 * part, 0.16 * part + 0.3 * (skip + f) as f32 / 30.0 / slow);
+            camera = Camera::new(mid + part * vec3(if part < 1.0 { 1.35 } else { 2.2 }, 0.30, 0.3), mid, 4.8);
+        }
         camera.fine = (plan.hip / 0.6).min(1.0);
         if view.starts_with("flat") {
-            println!("flat: {:.2} pixels a metre, middle at {:.4} {:.4}", 0.5 * h as f32 / k, c.y, c.z);
+            let zoom = camera.zoom * h as f32 / camera.eye.distance(c);
+            println!("flat: {zoom:.2} pixels a metre, middle at {:.4} {:.4}", c.y, c.z);
         }
         // `drawn`: as its body was drawn, before any walker bends it.
-        let mut pose = walker.pose();
+        let mut pose = eft.as_ref().map_or_else(|| walker.pose(), |e| e.pose());
+        // `bat fold`: from spread to shut.
+        if what == "fold" {
+            pose = foreplay_fauna::herp::wing::folded(&plan, if frames > 1 { f as f32 / (frames - 1) as f32 } else { 1.0 });
+        }
         if what == "drawn" {
             pose.effort = Effort::default();
             for (j, (id, b)) in pose.joints.iter_mut().zip(plan.bones.iter().enumerate()) {
@@ -1310,9 +1418,16 @@ fn main() {
                 &pose,
             );
             let middle = walker.at + Vec3::Y * 0.6 * camera.fine;
+            // The bare skull has empty sockets. The eye camera still uses
+            // the living eye's position to frame the orbit.
+            let visible = if hippo_bones || (horse && depth == "bones") {
+                bones.as_ref().unwrap_or(&body)
+            } else {
+                &body
+            };
             draw(
                 &shape,
-                &body,
+                visible,
                 &eye,
                 (&pose, middle),
                 &camera,
@@ -1321,7 +1436,16 @@ fn main() {
             )
         };
         develop(&pic, &mut sheet, (f % columns * w, f / columns * h), (w, h));
-        if what == "start" || what == "stop" || what == "spin" {
+        if let Some(eft) = &mut eft {
+            for _ in 0..8 {
+                eft.step(1.0 / 240.0 / slow, vec3(0.0, walker.at.y, 40.0), false);
+            }
+            walker.at = eft.hips();
+        } else if what == "hops" {
+            for _ in 0..8 {
+                walker.step(1.0 / 240.0 / slow, &want, ground);
+            }
+        } else if what == "start" || what == "stop" || what == "spin" {
             for _ in 0..30 {
                 walker.step(0.004 * pace, &want, ground);
             }

@@ -6,7 +6,10 @@
 //! Licensed under `MPL-2.0`.
 
 use crate::geo_detail::{AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, PAGE_SIZE};
-use crate::wrangle_exec::{Chunk, ExecEnv, IrLoop, backward, emit_wgsl, eval_block, forward};
+use crate::wrangle_exec::{
+    BlockPlan, BuiltPageSet, ExecEnv, IrLoop, RegArena, StorePlan, TILE_SIZE, backward, emit_wgsl,
+    eval_block_plan, forward,
+};
 use crate::wrangle_geo::{
     GeoCmd, MAX_ARRAY_CAP, PointGrid, SurfaceIndex, WrangleBudget, WrangleReport, WrangleRuntime,
     apply_geo_cmds,
@@ -2053,7 +2056,7 @@ impl CompiledWrangle {
         geo: &mut GeoDetail,
         ctx: &WrangleEvalContext,
     ) -> Result<(), WrangleError> {
-        self.execute_with(geo, ctx, &WrangleRuntime::default())
+        self.execute_inner(geo, ctx, &WrangleRuntime::default(), false)
             .map(|_| ())
     }
 
@@ -2142,13 +2145,23 @@ impl CompiledWrangle {
         ctx: &WrangleEvalContext,
         rt: &WrangleRuntime,
     ) -> Result<WrangleReport, WrangleError> {
+        self.execute_inner(geo, ctx, rt, true)
+    }
+
+    fn execute_inner(
+        &self,
+        geo: &mut GeoDetail,
+        ctx: &WrangleEvalContext,
+        rt: &WrangleRuntime,
+        collect_report: bool,
+    ) -> Result<WrangleReport, WrangleError> {
         let len = geo.domain_len(self.domain);
         let mut report = WrangleReport::default();
         if len == 0 || (self.ir.stores.is_empty() && self.ir.geo_ops.is_empty()) {
             return Ok(report);
         }
 
-        // Ensure target attribute columns exist before chunk evaluation
+        // Ensure target attribute columns exist before chunk evaluation.
         let mut attr_types: BTreeMap<String, AttrType> = BTreeMap::new();
         for store in &self.ir.stores {
             let entry = attr_types
@@ -2160,15 +2173,6 @@ impl CompiledWrangle {
                 *entry = AttrType::Vec3;
             } else if store.lane >= 1 && *entry == AttrType::F32 {
                 *entry = AttrType::Vec2;
-            }
-        }
-        let mut keep = vec![false; self.ir.instrs.len()];
-        for st in &self.ir.stores {
-            keep[st.ssa_idx] = true;
-        }
-        for op in &self.ir.geo_ops {
-            for &r in op.args.iter().chain(&op.guard) {
-                keep[r] = true;
             }
         }
         for (name, ty) in &attr_types {
@@ -2183,54 +2187,143 @@ impl CompiledWrangle {
         // Frozen input: every read sees the state before this wrangle ran.
         let snapshot = geo.clone();
         let env = ExecEnv::new(&snapshot, self.domain, ctx, rt);
-        report.missing_attrs = self.missing_attrs(&snapshot);
+        if collect_report {
+            report.missing_attrs = self.missing_attrs(&snapshot);
+        }
+
+        // Collect all live root SSA registers (stored lanes + deferred geo_ops arguments/guards).
+        let mut roots: Vec<usize> = Vec::with_capacity(self.ir.stores.len());
+        for st in &self.ir.stores {
+            roots.push(st.ssa_idx);
+        }
+        let mut geo_root_ssa: Vec<usize> = Vec::new();
+        let mut geo_root_pos: Vec<usize> = Vec::new();
+        if !self.ir.geo_ops.is_empty() {
+            geo_root_pos.resize(self.ir.instrs.len(), usize::MAX);
+            for op in &self.ir.geo_ops {
+                for &r in op.args.iter().chain(&op.guard) {
+                    if geo_root_pos[r] == usize::MAX {
+                        geo_root_pos[r] = geo_root_ssa.len();
+                        geo_root_ssa.push(r);
+                        roots.push(r);
+                    }
+                }
+            }
+        }
+
+        let plan = BlockPlan::build(&self.ir.instrs, &roots, None, &env);
+        let store_plan = StorePlan::build(&self.ir.stores, &plan.phys_of_ssa, &snapshot, self.domain);
+        let tile_size = len.clamp(1, TILE_SIZE);
+        let num_pages = len.div_ceil(PAGE_SIZE);
+
+        if self.ir.geo_ops.is_empty() {
+            // Pure element-wise fast path: evaluate & pack AttrPages in parallel using reusable
+            // per-worker L1d-hot RegArenas, then move finalized pages directly into `geo`.
+            let eval_page =
+                |(arena, steps): &mut (RegArena, Vec<u32>), pi: usize| -> Result<BuiltPageSet, WrangleError> {
+                    let page_len = (len - pi * PAGE_SIZE).min(PAGE_SIZE);
+                    let mut scratch = store_plan.init_page(pi, page_len);
+                    let mut local = 0;
+                    while local < page_len {
+                        let cnt = tile_size.min(page_len - local);
+                        steps[..cnt].fill(0);
+                        eval_block_plan(&env, &plan, arena, &[], steps, pi, local, cnt, false)?;
+                        store_plan.scatter_tile(&mut scratch, arena, local, cnt);
+                        local += cnt;
+                    }
+                    Ok(store_plan.finalize_page(pi, scratch))
+                };
+
+            let built_pages: Vec<BuiltPageSet> = if num_pages == 1 {
+                let mut state = (RegArena::new(&plan, tile_size), vec![0u32; tile_size]);
+                vec![eval_page(&mut state, 0)?]
+            } else {
+                // Collect per-page Results first so error selection is deterministic in ascending
+                // page order regardless of Rayon thread count.
+                let results: Vec<Result<BuiltPageSet, WrangleError>> = (0..num_pages)
+                    .into_par_iter()
+                    .map_init(
+                        || (RegArena::new(&plan, tile_size), vec![0u32; tile_size]),
+                        eval_page,
+                    )
+                    .collect();
+                let mut pages = Vec::with_capacity(num_pages);
+                for res in results {
+                    pages.push(res?);
+                }
+                pages
+            };
+            store_plan.commit_pages(geo, self.domain, len, built_pages);
+            report.bad_index_reads = env.bad_index.into_inner();
+            return Ok(report);
+        }
+
+        // Element-wise evaluation + deferred geometry ops (applied in strict element order).
+        let geo_root_phys: Vec<usize> = geo_root_ssa
+            .iter()
+            .map(|&r| plan.phys_of_ssa[r])
+            .collect();
         let mut cmds: Vec<GeoCmd> = Vec::new();
         let mut next_pt = snapshot.point_count as u64;
         let mut next_prim = snapshot.prim_count as u64;
         let (mut n_add_pts, mut n_add_prims, mut n_rm, mut n_writes) =
             (0usize, 0usize, 0usize, 0usize);
         let mut handles: Vec<Option<u32>> = vec![None; self.ir.geo_ops.len()];
+        let mut all_built_pages: Vec<BuiltPageSet> = Vec::with_capacity(num_pages);
 
-        // Chunks run in parallel; stores and geometry ops are applied in chunk order below, so
-        // the result does not depend on the thread count.
-        let num_instrs = self.ir.instrs.len();
-        let eval_chunk = |start: usize| -> Result<Vec<Vec<f32>>, WrangleError> {
-            let mut chunk = Chunk {
-                start,
-                count: PAGE_SIZE.min(len - start),
-                steps: vec![0; PAGE_SIZE],
-            };
-            let mut regs = vec![vec![0.0f32; PAGE_SIZE]; num_instrs];
-            eval_block(&env, &mut chunk, &self.ir.instrs, &[], &mut regs, None)?;
-            // Keep only what the ordered phase reads.
-            for (r, reg) in regs.iter_mut().enumerate() {
-                if !keep[r] {
-                    *reg = Vec::new();
+        type GeoPageOut = (BuiltPageSet, Vec<Vec<f32>>);
+        let eval_page_geo = |(arena, steps): &mut (RegArena, Vec<u32>),
+                             pi: usize|
+         -> Result<GeoPageOut, WrangleError> {
+            let page_len = (len - pi * PAGE_SIZE).min(PAGE_SIZE);
+            let mut scratch = store_plan.init_page(pi, page_len);
+            let mut geo_vals: Vec<Vec<f32>> =
+                (0..geo_root_phys.len()).map(|_| vec![0.0; page_len]).collect();
+            let mut local = 0;
+            while local < page_len {
+                let cnt = tile_size.min(page_len - local);
+                steps[..cnt].fill(0);
+                eval_block_plan(&env, &plan, arena, &[], steps, pi, local, cnt, false)?;
+                store_plan.scatter_tile(&mut scratch, arena, local, cnt);
+                for (gi, &p) in geo_root_phys.iter().enumerate() {
+                    geo_vals[gi][local..local + cnt].copy_from_slice(arena.reg_slice(p, cnt));
                 }
+                local += cnt;
             }
-            Ok(regs)
+            Ok((store_plan.finalize_page(pi, scratch), geo_vals))
         };
-        let starts: Vec<usize> = (0..len).step_by(PAGE_SIZE).collect();
-        for batch in starts.chunks(64) {
-            let done: Vec<Result<Vec<Vec<f32>>, WrangleError>> = if batch.len() == 1 {
-                vec![eval_chunk(batch[0])]
+
+        let page_indices: Vec<usize> = (0..num_pages).collect();
+        for batch in page_indices.chunks(64) {
+            let done: Vec<Result<GeoPageOut, WrangleError>> = if batch.len() == 1 {
+                let mut state = (RegArena::new(&plan, tile_size), vec![0u32; tile_size]);
+                vec![eval_page_geo(&mut state, batch[0])]
             } else {
-                batch.par_iter().map(|&s| eval_chunk(s)).collect()
+                batch
+                    .par_iter()
+                    .map_init(
+                        || (RegArena::new(&plan, tile_size), vec![0u32; tile_size]),
+                        |state, &pi| eval_page_geo(state, pi),
+                    )
+                    .collect()
             };
-            for (&start, chunk_regs) in batch.iter().zip(done) {
-                let chunk_regs = chunk_regs?;
+            for (&pi, item) in batch.iter().zip(done) {
+                let (built, geo_vals) = item?;
+                all_built_pages.push(built);
+                let start = pi * PAGE_SIZE;
                 let count = PAGE_SIZE.min(len - start);
 
                 // Deferred geometry ops, element order then op order.
+                #[allow(clippy::needless_range_loop)]
                 for k in 0..count {
                     handles.fill(None);
                     for (oi, op) in self.ir.geo_ops.iter().enumerate() {
                         if let Some(g) = op.guard
-                            && chunk_regs[g][k] == 0.0
+                            && geo_vals[geo_root_pos[g]][k] == 0.0
                         {
                             continue;
                         }
-                        let arg = |ai: usize| chunk_regs[op.args[ai]][k];
+                        let arg = |ai: usize| geo_vals[geo_root_pos[op.args[ai]]][k];
                         match &op.kind {
                             GeoOpKind::LoopLimit { line } => {
                                 return Err(WrangleError::Budget {
@@ -2342,25 +2435,11 @@ impl CompiledWrangle {
                         }
                     }
                 }
-
-                // Write back stored attribute lanes
-                for store in &self.ir.stores {
-                    store_attr_chunk(
-                        geo,
-                        self.domain,
-                        &store.attr_name,
-                        store.lane,
-                        start,
-                        count,
-                        &chunk_regs[store.ssa_idx],
-                    );
-                }
             }
         }
+        store_plan.commit_pages(geo, self.domain, len, all_built_pages);
         report.bad_index_reads = env.bad_index.into_inner();
-        if !self.ir.geo_ops.is_empty() {
-            apply_geo_cmds(geo, &cmds, &mut report);
-        }
+        apply_geo_cmds(geo, &cmds, &mut report);
         Ok(report)
     }
 
@@ -2372,12 +2451,41 @@ impl CompiledWrangle {
 
     /// Attributes read by the program that `geo` does not have (they read as 0).
     fn missing_attrs(&self, geo: &GeoDetail) -> Vec<String> {
-        self.writer_set()
-            .reads
-            .into_iter()
-            .filter(|(d, n)| !geo.domain_attrs(*d).contains_key(n) && n != "pscale")
-            .map(|(_, n)| n)
-            .collect()
+        let mut missing: BTreeSet<(AttrDomain, &str)> = BTreeSet::new();
+        let mut todo: Vec<&IrInstr> = self.ir.instrs.iter().collect();
+        while let Some(i) = todo.pop() {
+            let pair = match i {
+                IrInstr::Loop { body, .. } => {
+                    todo.extend(&body.instrs);
+                    continue;
+                }
+                IrInstr::LoadAttr { name, .. } => (self.domain, name.as_str()),
+                IrInstr::Spatial {
+                    op: SpatialOp::PointAttr { name, .. },
+                    ..
+                } => (AttrDomain::Point, name.as_str()),
+                IrInstr::Spatial {
+                    op: SpatialOp::PrimAttr { name, .. },
+                    ..
+                } => (AttrDomain::Primitive, name.as_str()),
+                IrInstr::Spatial {
+                    op: SpatialOp::DetailAttr { name, .. },
+                    ..
+                } => (AttrDomain::Detail, name.as_str()),
+                IrInstr::Spatial {
+                    op: SpatialOp::PrimPoints { .. } | SpatialOp::Neighbours { .. },
+                    ..
+                } => (AttrDomain::Vertex, "point_ref"),
+                IrInstr::Spatial { .. } | IrInstr::XyzDist(..) | IrInstr::NearPoints(..) => {
+                    (AttrDomain::Point, "P")
+                }
+                _ => continue,
+            };
+            if pair.1 != "pscale" && !geo.domain_attrs(pair.0).contains_key(pair.1) {
+                missing.insert(pair);
+            }
+        }
+        missing.into_iter().map(|(_, n)| n.to_string()).collect()
     }
 
     /// Backend 2: Emits a `naga`-verified WGSL compute shader executing this [`WrangleIr`].
@@ -5339,118 +5447,6 @@ pub(crate) fn read_attr_scalar(
             .copied()
             .unwrap_or(0.0),
         AttrColumn::InternedStr(c) => c.get_or_default(idx) as f32,
-    }
-}
-
-pub(crate) fn load_attr_chunk(
-    geo: &GeoDetail,
-    domain: AttrDomain,
-    name: &str,
-    lane: u8,
-    start: usize,
-    count: usize,
-    out: &mut [f32],
-) {
-    let Some(col) = geo.domain_attrs(domain).get(name) else {
-        out[..count].fill(if name == "pscale" { 1.0 } else { 0.0 });
-        return;
-    };
-    let li = lane as usize;
-    match col {
-        AttrColumn::F32(c) => {
-            for (k, slot) in out.iter_mut().enumerate().take(count) {
-                *slot = c.get_or_default(start + k);
-            }
-        }
-        AttrColumn::I32(c) => {
-            for (k, slot) in out.iter_mut().enumerate().take(count) {
-                *slot = c.get_or_default(start + k) as f32;
-            }
-        }
-        AttrColumn::U32(c) => {
-            for (k, slot) in out.iter_mut().enumerate().take(count) {
-                *slot = c.get_or_default(start + k) as f32;
-            }
-        }
-        AttrColumn::Vec2(c) => {
-            for (k, slot) in out.iter_mut().enumerate().take(count) {
-                *slot = c.get_or_default(start + k).get(li).copied().unwrap_or(0.0);
-            }
-        }
-        AttrColumn::Vec3(c) => {
-            for (k, slot) in out.iter_mut().enumerate().take(count) {
-                *slot = c.get_or_default(start + k).get(li).copied().unwrap_or(0.0);
-            }
-        }
-        AttrColumn::Vec4(c) | AttrColumn::Quat(c) => {
-            for (k, slot) in out.iter_mut().enumerate().take(count) {
-                *slot = c.get_or_default(start + k).get(li).copied().unwrap_or(0.0);
-            }
-        }
-        AttrColumn::Mat4(c) => {
-            for (k, slot) in out.iter_mut().enumerate().take(count) {
-                *slot = c.get_or_default(start + k).get(li).copied().unwrap_or(0.0);
-            }
-        }
-        AttrColumn::InternedStr(c) => {
-            for (k, slot) in out.iter_mut().enumerate().take(count) {
-                *slot = c.get_or_default(start + k) as f32;
-            }
-        }
-    }
-}
-
-fn store_attr_chunk(
-    geo: &mut GeoDetail,
-    domain: AttrDomain,
-    name: &str,
-    lane: u8,
-    start: usize,
-    count: usize,
-    src: &[f32],
-) {
-    let Some(col) = geo.domain_attrs_mut(domain).get_mut(name) else {
-        return;
-    };
-    let li = lane as usize;
-    match col {
-        AttrColumn::F32(c) => {
-            for (k, &val) in src.iter().enumerate().take(count) {
-                c.set(start + k, val);
-            }
-        }
-        AttrColumn::I32(c) => {
-            for (k, &val) in src.iter().enumerate().take(count) {
-                c.set(start + k, val.round() as i32);
-            }
-        }
-        AttrColumn::U32(c) => {
-            for (k, &val) in src.iter().enumerate().take(count) {
-                c.set(start + k, val.round().max(0.0) as u32);
-            }
-        }
-        AttrColumn::Vec2(c) if li < 2 => {
-            for (k, &val) in src.iter().enumerate().take(count) {
-                let mut v = c.get_or_default(start + k);
-                v[li] = val;
-                c.set(start + k, v);
-            }
-        }
-        AttrColumn::Vec3(c) if li < 3 => {
-            for (k, &val) in src.iter().enumerate().take(count) {
-                let mut v = c.get_or_default(start + k);
-                v[li] = val;
-                c.set(start + k, v);
-            }
-        }
-        AttrColumn::Vec4(c) | AttrColumn::Quat(c) if li < 4 => {
-            for (k, &val) in src.iter().enumerate().take(count) {
-                let mut v = c.get_or_default(start + k);
-                v[li] = val;
-                c.set(start + k, v);
-            }
-        }
-        _ => {}
     }
 }
 

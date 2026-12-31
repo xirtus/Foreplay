@@ -38,7 +38,8 @@ impl Model {
         );
         let bytes = std::fs::read(&path)
             .map_err(|error| format!("open Kotor K10 asset at {}: {error}", path.display()))?;
-        let file = gltf::Gltf::from_slice(&bytes).map_err(|error| error.to_string())?;
+        let file = foreplay_assets::parse_gltf_from_slice_checked(&bytes)
+            .map_err(|error| error.to_string())?;
         let blob = file
             .blob
             .as_deref()

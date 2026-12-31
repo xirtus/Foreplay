@@ -60,6 +60,7 @@ pub fn clamp(x: f32, lo: f32, hi: f32) -> f32 {
     x.max(lo).min(hi)
 }
 
+#[inline]
 fn exp(x: f32) -> f32 {
     let x = clamp(x, -87.0, 88.0);
     let n = (x * std::f32::consts::LOG2_E + 0.5).floor();
@@ -79,6 +80,7 @@ fn exp(x: f32) -> f32 {
     p * f32::from_bits(((n as i32 + 127) << 23) as u32)
 }
 
+#[inline]
 fn log(x: f32) -> f32 {
     let bits = x.max(f32::MIN_POSITIVE).to_bits();
     let mut e = ((bits >> 23) as i32 - 126) as f32;
@@ -106,6 +108,7 @@ fn log(x: f32) -> f32 {
     m + y + e * LN2_HI
 }
 
+#[inline]
 fn atan(v: f32) -> f32 {
     let x = v.abs();
     let (base, t) = if x > 2.414_213_6 {
@@ -121,6 +124,7 @@ fn atan(v: f32) -> f32 {
     if v < 0.0 { -y } else { y }
 }
 
+#[inline]
 fn asin(v: f32) -> f32 {
     let a = v.abs().min(1.0);
     let big = a > 0.5;
@@ -137,6 +141,7 @@ fn asin(v: f32) -> f32 {
     if v < 0.0 { -y } else { y }
 }
 
+#[inline]
 fn pow(a: f32, b: f32) -> f32 {
     if b == 0.0 {
         return 1.0;
@@ -169,6 +174,7 @@ fn pow(a: f32, b: f32) -> f32 {
     }
 }
 
+#[inline]
 fn atan2(y: f32, x: f32) -> f32 {
     if x == 0.0 {
         return if y > 0.0 {
@@ -190,6 +196,7 @@ fn atan2(y: f32, x: f32) -> f32 {
 }
 
 impl Fn1 {
+    #[inline]
     pub fn eval(self, x: f32) -> f32 {
         match self {
             Self::Floor => x.floor(),
@@ -302,6 +309,7 @@ fn rem(a: f32, b: f32) -> f32 {
 }
 
 impl Fn2 {
+    #[inline]
     pub fn eval(self, a: f32, b: f32) -> f32 {
         match self {
             Self::Pow => pow(a, b),

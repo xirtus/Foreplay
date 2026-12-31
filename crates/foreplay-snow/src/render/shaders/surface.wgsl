@@ -147,6 +147,19 @@ fn knit(q: vec2f) -> vec3f {
     return vec4f(fogged(mix(c, shade_snow(v.p, up, n, .8, sh, .15, .4, 1.), fr * step(.3, f)), v.p), 1.);
 }
 
+// The picture behind the ice at distance z, `off` to the side. Whoever stands in front of the ice is in that
+// picture too, but must never be seen through it: where they are, look less far to the side. Straight ahead is
+// always behind the ice, or the ice would not be drawn there.
+fn through_ice(uv: vec2f, off: vec2f, z: f32) -> vec3f {
+    let n = vec2i(textureDimensions(depth_t)) - 1; var k = 1.;
+    for (var i = 0; i < 5; i++) {
+        let c = vec2i((uv - off * k) * g.res.xy); var near = 1e9;
+        for (var j = 0; j < 5; j++) { let q = clamp(c + vec2i((j % 3 - 1) * (1 - j / 3), select(0, j * 2 - 7, j > 2)) * 2, vec2i(0), n); near = min(near, textureLoad(depth_t, q, 0).r); }
+        if (near > z) { break; }
+        k = select(k - .25, 0., i > 2);
+    }
+    return textureSampleLevel(scene_t, lin_s, uv - off * k, 0.).rgb;
+}
 // hanging ice: refracts what is behind it, absorbs red, carries bubbles
 @fragment fn fs_ice(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let uv = v.pos.xy / g.res.xy; if (lin(v.pos.z) > textureLoad(depth_t, vec2i(v.pos.xy), 0).r * 1.0002) { discard; }
@@ -155,7 +168,7 @@ fn knit(q: vec2f) -> vec3f {
     let p = v.p; let e = normalize(g.cam.xyz - p); let dist = length(g.cam.xyz - p); var n = normalize(v.n); if (!front) { n = -n; }
     let a = vnd(v.l * 9. + v.t.y * 7.); let b = vnd(v.l * 34.); let wn = normalize(n + a.yzw * .05 + b.yzw * .02 * ss(8., 1., dist));
     let nv = max(dot(wn, e), 0.); let fr = .02 + .98 * pow(1. - nv, 5.); let off = (g.view * vec4f(wn, 0.)).xy * vec2f(1., -1.) * (.045 + .02 * a.x) / max(dist * .35, .4);
-    let bg = vec3f(textureSampleLevel(scene_t, lin_s, uv - off * .94, 0.).r, textureSampleLevel(scene_t, lin_s, uv - off, 0.).g, textureSampleLevel(scene_t, lin_s, uv - off * 1.07, 0.).b);
+    let z = lin(v.pos.z) * .998; let bg = vec3f(through_ice(uv, off * .94, z).r, through_ice(uv, off, z).g, through_ice(uv, off * 1.07, z).b);
     let tr = exp(-vec3f(5.2, 1.35, .55) * (.22 + .16 * a.x + .30 * (1. - nv))); let sh = sun_shadow(p, n, v.pos.xy); let sun = g.sun.xyz;
     // trapped air: small blobs seen through the face
     var bub = 0.; var q = v.l - refract(-e, wn, .76) * .03; for (var i = 0; i < 3; i++) { let s = 26. + 22. * f32(i); let c = floor(q * s); let h = h33(c + f32(i) * 5.); let r = length(fract(q * s) - .5 - (h - .5) * .6); bub += exp(-r * r * 70. / (h.x + .25)) * step(.72, h.y); q -= e * .03; }

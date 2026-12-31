@@ -1188,7 +1188,7 @@ impl IslandGame {
                             self.own_hands = self.hero.person.as_ref().and_then(|p| super::stands::Hands::new(&p.body, 1));
                         }
                         match &mut self.own_hands {
-                            Some(h) => u.at_it = Some((0.0, h.start(stands, &u.spot, 600.0))),
+                            Some(h) => u.at_it = Some((0.0, h.start(stands, &u.spot, None, 600.0))),
                             None => return Vec3::ZERO,
                         }
                     }
@@ -1623,8 +1623,8 @@ impl IslandGame {
         }
 
         // ---- combat (on foot only)
-        // (nor does anyone who stands and watches the traffic)
-        self.combat.holstered = self.playing || self.alive.games.among(self.avatar.pos) || self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
+        // (nor does anyone who stands and watches the traffic, nor where a film is made of the town)
+        self.combat.holstered = !self.watched.is_empty() || self.playing || self.alive.games.among(self.avatar.pos) || self.at_thing.is_some() || self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work()) || self.garage.head_on.is_some();
         if let Some(c) = self.alive.crowd.as_mut() {
             c.street.gun = None;
             // What they did in this step reaches the player now or never.
@@ -2254,7 +2254,7 @@ impl Game for IslandGame {
         if let Some(shift) = shift {
             // the player's own arms hold the gun before the eyes
             draws.extend(self.hero.arms_only(body).into_iter().map(|d| DynDraw { model: shift * d.model, ..d }));
-        } else if !first {
+        } else if !first && self.still.is_none() {
             // at the wheel the eyes are inside the head, which is thrown about in a crash
             if seen == ViewMode::First {
                 draws.extend(self.hero.headless(body));

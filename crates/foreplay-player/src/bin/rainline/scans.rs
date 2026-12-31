@@ -163,6 +163,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn read_glb_rejects_underflowing_glb_header_without_panicking() {
+        let bad = *b"glTF\x02\x00\x00\x00\x08\x00\x00\x00";
+        let err = read_glb("hostile", &bad, SCAN_START, false)
+            .err()
+            .expect("total_len < 12 must return Err");
+        assert!(err.contains("GLB"), "{err}");
+    }
+
+    #[test]
     fn island_tree_photographs_supply_leaf_coverage() {
         let asset = read_glb(
             "Island Tree 01",
@@ -244,17 +253,19 @@ fn read_glb(
     start: u32,
     separate_roots: bool,
 ) -> Result<GlbAsset, String> {
-    let chunks = gltf::binary::Glb::from_slice(bytes).map_err(|err| format!("{name}: {err}"))?;
+    let chunks = foreplay_assets::parse_glb_from_slice_checked(bytes)
+        .map_err(|err| format!("{name}: {err}"))?;
     let raw: Value = serde_json::from_slice(&chunks.json).map_err(|err| err.to_string())?;
     let data = chunks
         .bin
         .as_deref()
         .ok_or_else(|| format!("{name}: missing GLB buffer"))?;
     // These pinned CC0 files use embedded WebP or per-material UV transforms.
-    // Decode those two extensions explicitly instead of dropping their channels.
-    let document = gltf::Gltf::from_slice_without_validation(bytes)
-        .map_err(|err| format!("{name}: {err}"))?
-        .document;
+    // Container framing is validated above; decode the JSON root without strict
+    // validation so those two extensions are handled explicitly instead of dropped.
+    let root: gltf::json::Root = gltf::json::deserialize::from_slice(&chunks.json)
+        .map_err(|err| format!("{name}: {err}"))?;
+    let document = gltf::Document::from_json_without_validation(root);
     let texture = |index: usize| -> Result<RgbaImage, String> {
         let entry = &raw["textures"][index];
         let image_index = entry["source"]
