@@ -223,6 +223,7 @@ impl FpinstEnsemble {
         let input_dim = first.input_dim();
         let output_dim = first.mlp().output_dim();
         let root_variant = RootVariant::from_model(first);
+        debug_assert_eq!(first.schema().has_lag4(), root_variant.is_some());
 
         if !(LAG4_DIM..=FPINST08_IN).contains(&input_dim) {
             return Err(EnsembleError::UnsupportedInputDim { index: 0, input_dim });
@@ -291,6 +292,20 @@ impl FpinstEnsemble {
         self.root_variant
     }
 
+    /// Returns `true` when members expect trailing autoregressive `lag4` inputs
+    /// (`FPINST05..08` / `FPINST5H..8H`), or `false` for purely kinematic schemas
+    /// (`FPINST04`).
+    #[inline]
+    #[must_use]
+    pub const fn has_lag4(&self) -> bool {
+        self.root_variant.is_some()
+    }
+
+    #[inline]
+    const fn feature_prefix_len(&self) -> usize {
+        if self.has_lag4() { self.input_dim - LAG4_DIM } else { self.input_dim }
+    }
+
     #[inline]
     #[must_use]
     pub const fn mode(&self) -> EnsembleCombineMode {
@@ -341,10 +356,15 @@ impl FpinstEnsemble {
     /// Zero-allocation evaluation from a caller-provided raw feature slice of
     /// length `>= self.input_dim()`.
     ///
-    /// Only the kinematic prefix `input[..in_dim - 4]` is read; the trailing
-    /// `4` `lag4` entries are filled from `state.member_lags[k]` (in
-    /// [`EnsembleCombineMode::IndepLogit`]) or `state.shared_lag` (in
-    /// `Closed*` modes). Returns `None` if `input` is shorter than `self.input_dim()`.
+    /// - For causal `lag4` schemas (`FPINST05..08` / `FPINST5H..8H`), only the
+    ///   kinematic prefix `input[..in_dim - 4]` is read; the trailing `4`
+    ///   `lag4` entries are filled from `state.member_lags[k]` (in
+    ///   [`EnsembleCombineMode::IndepLogit`]) or `state.shared_lag` (in
+    ///   `Closed*` modes).
+    /// - For non-causal schemas (`FPINST04`, `18d`), all `in_dim` kinematic
+    ///   inputs are preserved verbatim with no `lag4` injection.
+    ///
+    /// Returns `None` if `input` is shorter than `self.input_dim()`.
     #[inline]
     pub fn eval_raw_slice(
         &self,
@@ -357,7 +377,7 @@ impl FpinstEnsemble {
         if input.len() < in_dim {
             return None;
         }
-        let prefix_len = in_dim - LAG4_DIM;
+        let prefix_len = self.feature_prefix_len();
         let mut feat_buf = [0.0f32; FPINST08_IN];
         feat_buf[..prefix_len].copy_from_slice(&input[..prefix_len]);
         Some(self.eval_members_with_buf(&mut feat_buf, state, style, scratch))
@@ -372,7 +392,8 @@ impl FpinstEnsemble {
         scratch: &mut MlpScratch,
     ) -> ([f32; FPINST04_POSE_OUT], PhaseContactAux) {
         let in_dim = self.input_dim;
-        let prefix_len = in_dim - LAG4_DIM;
+        let has_lag4 = self.has_lag4();
+        let prefix_len = self.feature_prefix_len();
         let closed = self.mode.is_closed();
         let use_prob = self.mode.is_prob();
 
@@ -385,8 +406,10 @@ impl FpinstEnsemble {
         let mut fused = [0.0f32; FPINST04_FUSED_OUT];
 
         for (k, model) in self.members.iter().enumerate() {
-            let lag = if closed { state.shared_lag } else { state.member_lags[k] };
-            feat_buf[prefix_len..in_dim].copy_from_slice(&lag);
+            if has_lag4 {
+                let lag = if closed { state.shared_lag } else { state.member_lags[k] };
+                feat_buf[prefix_len..in_dim].copy_from_slice(&lag);
+            }
             model.mlp().eval_conditioned_into(&feat_buf[..in_dim], style, scratch, &mut fused);
 
             let (sn_k, cs_k) =
@@ -413,7 +436,7 @@ impl FpinstEnsemble {
             prob_acc[0] += pr_l;
             prob_acc[1] += pr_r;
 
-            if !closed {
+            if has_lag4 && !closed {
                 state.member_lags[k] = [sn_k, cs_k, pr_l, pr_r];
             }
         }
@@ -683,6 +706,108 @@ mod tests {
         let eight = (0..MAX_ENSEMBLE_MEMBERS).map(|_| m08.clone()).collect();
         let ens8 = FpinstEnsemble::new(eight, EnsembleCombineMode::IndepLogit).unwrap();
         assert_eq!(ens8.len(), MAX_ENSEMBLE_MEMBERS);
+        assert!(ens8.has_lag4());
+    }
+
+    #[test]
+    fn fpinst04_raw_eval_preserves_all_18_inputs_without_lag_injection() {
+        let meta = r#"{"phase_contact_aux":true}"#;
+        let m1 = build_synth_fpinst(FPINST04_MAGIC, FPINST04_IN, 24, meta, 701);
+        let m2 = build_synth_fpinst(FPINST04_MAGIC, FPINST04_IN, 24, meta, 702);
+        let m3 = build_synth_fpinst(FPINST04_MAGIC, FPINST04_IN, 24, meta, 703);
+        let style = StyleVector::default();
+        let mut scratch_ref = MlpScratch::new();
+        let mut scratch_ens = MlpScratch::new();
+
+        // Distinct values on inputs 14..18 (final head coord + hip-local +Y).
+        let frames: [[f32; FPINST04_IN]; 3] = [
+            core::array::from_fn(|i| if i >= 14 { 3.5 + (i as f32) } else { (i as f32) * 0.07 }),
+            core::array::from_fn(|i| if i >= 14 { -4.25 + (i as f32) * 0.5 } else { -(i as f32) * 0.05 }),
+            core::array::from_fn(|i| if i >= 14 { 7.0 - (i as f32) * 0.25 } else { (i as f32) * 0.03 }),
+        ];
+
+        let poison_lag = [0.6f32, 0.8f32, 0.99f32, 0.01f32];
+        for mode in [
+            EnsembleCombineMode::IndepLogit,
+            EnsembleCombineMode::ClosedLogit,
+            EnsembleCombineMode::ClosedProb,
+        ] {
+            let ens1 = FpinstEnsemble::new(vec![m1.clone()], mode).unwrap();
+            assert!(!ens1.has_lag4());
+            let mut st = FpinstEnsembleState::new();
+            st.set_lag4(poison_lag);
+
+            for (t, inp) in frames.iter().enumerate() {
+                let (p_ref, a_ref) = m1.eval_pose_and_aux_slice(inp, &style, &mut scratch_ref);
+                let (p_ens, a_ens) = ens1.eval_raw_slice(&mut st, inp, &style, &mut scratch_ens).unwrap();
+                for i in 0..FPINST04_POSE_OUT {
+                    assert_eq!(
+                        p_ref[i].to_bits(),
+                        p_ens[i].to_bits(),
+                        "FPINST04 mode={mode:?} t={t} pose[{i}] mismatch"
+                    );
+                }
+                assert_eq!(a_ref.sin_phase.to_bits(), a_ens.sin_phase.to_bits());
+                assert_eq!(a_ref.cos_phase.to_bits(), a_ens.cos_phase.to_bits());
+                assert_eq!(a_ref.left_foot_contact.to_bits(), a_ens.left_foot_contact.to_bits());
+                assert_eq!(a_ref.right_foot_contact.to_bits(), a_ens.right_foot_contact.to_bits());
+                // Non-lag4 schema must not mutate per-member lag buffers.
+                assert_eq!(st.member_lag(0), Some(poison_lag));
+            }
+
+            // Verify 3-member FPINST04 preserves inputs 14..18 and matches direct combine.
+            let models = [&m1, &m2, &m3];
+            let ens3 = FpinstEnsemble::new(vec![m1.clone(), m2.clone(), m3.clone()], mode).unwrap();
+            assert!(!ens3.has_lag4());
+            let mut st3 = FpinstEnsembleState::new();
+            st3.set_lag4(poison_lag);
+            for (t, inp) in frames.iter().enumerate() {
+                let (p_ens, a_ens) = ens3.eval_raw_slice(&mut st3, inp, &style, &mut scratch_ens).unwrap();
+                let mut p_acc = [0.0f32; FPINST04_POSE_OUT];
+                let mut s_acc = (0.0f32, 0.0f32);
+                let mut lg_acc = [0.0f32; 2];
+                let mut pr_acc = [0.0f32; 2];
+                let mut s0 = (0.0f32, 1.0f32);
+                for (k, m) in models.iter().enumerate() {
+                    let mut fused = [0.0f32; FPINST04_FUSED_OUT];
+                    m.mlp().eval_conditioned_into(inp, &style, &mut scratch_ref, &mut fused);
+                    let (snk, csk) = normalize_phase_pair(fused[132], fused[133]);
+                    if k == 0 {
+                        s0 = (snk, csk);
+                    }
+                    for i in 0..FPINST04_POSE_OUT {
+                        p_acc[i] += fused[i];
+                    }
+                    s_acc.0 += snk;
+                    s_acc.1 += csk;
+                    lg_acc[0] += fused[134];
+                    lg_acc[1] += fused[135];
+                    pr_acc[0] += stable_sigmoid(fused[134]);
+                    pr_acc[1] += stable_sigmoid(fused[135]);
+                }
+                let inv = 1.0 / 3.0;
+                for i in 0..FPINST04_POSE_OUT {
+                    assert!(
+                        (p_acc[i] * inv - p_ens[i]).abs() < 1e-6,
+                        "FPINST04 3m mode={mode:?} t={t} pose[{i}] mismatch"
+                    );
+                }
+                let (sr, cr) = (s_acc.0 * inv, s_acc.1 * inv);
+                let n = sr.hypot(cr);
+                let (snm, csm) = if n > COMBINED_PHASE_NORM_FLOOR { (sr / n, cr / n) } else { s0 };
+                let (lc, rc) = if mode.is_prob() {
+                    (pr_acc[0] * inv, pr_acc[1] * inv)
+                } else {
+                    (stable_sigmoid(lg_acc[0] * inv), stable_sigmoid(lg_acc[1] * inv))
+                };
+                assert!((snm - a_ens.sin_phase).abs() < 1e-6);
+                assert!((csm - a_ens.cos_phase).abs() < 1e-6);
+                assert!((lc - a_ens.left_foot_contact).abs() < 1e-6);
+                assert!((rc - a_ens.right_foot_contact).abs() < 1e-6);
+                assert_eq!(st3.member_lag(0), Some(poison_lag));
+                assert_eq!(st3.member_lag(2), Some(poison_lag));
+            }
+        }
     }
 
     #[test]
