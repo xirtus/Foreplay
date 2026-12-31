@@ -1,9 +1,10 @@
-//! What lies behind the lips of a wolf: teeth, gums and tongue, and
+//! What lies behind the lips of a wolf and of a bear: teeth, gums and tongue, and
 //! where they part.
 //!
-//! The teeth are measured on a wolf's skull in a scanner, its jaws shut (037_C_WOLF,
+//! The wolf's teeth are measured on a skull in a scanner, its jaws shut (037_C_WOLF,
 //! CC0), in millimetres: out from the middle, ahead of the front of the jaws, and up from
-//! where the front teeth meet. Tongue and gums are by eye, to fit between them.
+//! where the front teeth meet. Tongue and gums are by eye, to fit between them. For the
+//! bear's see [`crate::bear_jaws`].
 
 use crate::coat::smooth;
 use crate::flesh::field;
@@ -11,23 +12,23 @@ use crate::plan::{Flesh, Plan, bone};
 use crate::wild_coat::Wild;
 use bevy_math::{Vec3, vec3};
 
-type Piece = ([f32; 3], [f32; 3], f32, f32, f32, f32);
+pub(crate) type Piece = ([f32; 3], [f32; 3], f32, f32, f32, f32);
 
 /// The tip of the nose and the middle of the eye before that skull: a wolf in true
 /// profile with the skull laid inside.
-pub(crate) const TIP: Vec3 = vec3(0.0, 9.0, 29.0);
+const TIP: Vec3 = vec3(0.0, 9.0, 29.0);
 const EYE: Vec3 = vec3(0.0, -125.0, 64.0);
 
 /// Where the lower jaw turns, and its front end.
-pub(crate) const HINGE: [f32; 3] = [0.0, -186.0, 25.0];
-pub(crate) const CHIN: [f32; 3] = [0.0, -8.0, -14.0];
+const HINGE: [f32; 3] = [0.0, -186.0, 25.0];
+const CHIN: [f32; 3] = [0.0, -8.0, -14.0];
 
 /// Where the mouth becomes the throat.
-pub(crate) const THROAT: [f32; 3] = [0.0, -146.0, 0.0];
+const THROAT: [f32; 3] = [0.0, -146.0, 0.0];
 
 /// From the root to the point; those that point up are the lower jaw's.
 #[rustfmt::skip]
-pub(crate) const TEETH: &[Piece] = &[
+const TEETH: &[Piece] = &[
     // Fangs, the lower one in front of the upper.
     ([19.5, -31.0, 12.0], [20.5, -28.0, 1.0], 7.4, 6.2, 0.80, 1.0),
     ([20.5, -28.0, 1.0], [22.3, -25.5, -14.0], 6.2, 1.5, 0.85, 1.0),
@@ -63,7 +64,7 @@ pub(crate) const TEETH: &[Piece] = &[
 pub(crate) type Soft = ([f32; 3], [f32; 3], f32, f32, f32);
 
 #[rustfmt::skip]
-pub(crate) const UPPER_GUMS: &[Soft] = &[
+const UPPER_GUMS: &[Soft] = &[
     ([2.0, -8.5, 13.0], [12.0, -13.0, 14.0], 5.6, 6.4, 1.0),
     ([12.0, -13.0, 14.0], [18.5, -29.0, 14.0], 6.4, 8.4, 1.0),
     ([18.5, -29.0, 14.0], [17.5, -46.0, 13.5], 8.4, 5.0, 1.0),
@@ -73,7 +74,7 @@ pub(crate) const UPPER_GUMS: &[Soft] = &[
 ];
 
 #[rustfmt::skip]
-pub(crate) const LOWER_GUMS: &[Soft] = &[
+const LOWER_GUMS: &[Soft] = &[
     ([2.0, -10.5, -12.0], [9.5, -14.0, -12.5], 5.0, 6.0, 1.0),
     ([9.5, -14.0, -12.5], [11.5, -24.0, -13.0], 6.0, 7.6, 1.0),
     ([11.5, -24.0, -13.0], [11.0, -40.0, -12.0], 7.6, 4.6, 1.0),
@@ -82,16 +83,37 @@ pub(crate) const LOWER_GUMS: &[Soft] = &[
 ];
 
 #[rustfmt::skip]
-pub(crate) const TONGUE: &[Soft] = &[
+const TONGUE: &[Soft] = &[
     ([0.0, -140.0, -3.0], [0.0, -104.0, -2.0], 7.0, 9.0, 1.60),
     ([0.0, -104.0, -2.0], [0.0, -64.0, -3.0], 9.0, 6.6, 1.80),
     ([0.0, -64.0, -3.0], [0.0, -30.0, -4.5], 6.6, 4.4, 2.10),
     ([0.0, -30.0, -4.5], [0.0, -17.0, -4.0], 4.4, 3.2, 2.40),
 ];
 
+/// A mouth on its skull, in millimetres. (A larger skull is drawn as large as the wolf's.)
+pub(crate) struct Mouth {
+    /// The end of the head's bone at the nose, and the middle of the eye.
+    pub(crate) tip: Vec3,
+    pub(crate) eye: Vec3,
+    /// Where the lower jaw turns, and its front end.
+    pub(crate) hinge: [f32; 3],
+    pub(crate) chin: [f32; 3],
+    /// Where the mouth becomes the throat.
+    pub(crate) throat: [f32; 3],
+    pub(crate) teeth: &'static [Piece],
+    /// Above and below.
+    pub(crate) gums: [&'static [Soft]; 2],
+    pub(crate) tongue: &'static [Soft],
+    /// Its colour inside, times a wolf's.
+    pub(crate) tint: Vec3,
+}
+
+static WOLF: Mouth = Mouth { tip: TIP, eye: EYE, hinge: HINGE, chin: CHIN, throat: THROAT, teeth: TEETH, gums: [UPPER_GUMS, LOWER_GUMS], tongue: TONGUE, tint: Vec3::ONE };
+
 /// How that skull lies in one animal's head: its tip, ahead, up and one millimetre.
 #[derive(Clone, Copy)]
 pub(crate) struct Lie {
+    pub(crate) mouth: &'static Mouth,
     tip: Vec3,
     ahead: Vec3,
     up: Vec3,
@@ -104,12 +126,12 @@ impl Lie {
     }
 
     pub(crate) fn metres(&self, p: Vec3) -> Vec3 {
-        self.tip + self.way(p - TIP) * self.mm
+        self.tip + self.way(p - self.mouth.tip) * self.mm
     }
 
     pub(crate) fn own(&self, p: Vec3) -> Vec3 {
         let d = (p - self.tip) / self.mm;
-        vec3(d.x, d.dot(self.ahead), d.dot(self.up)) + TIP
+        vec3(d.x, d.dot(self.ahead), d.dot(self.up)) + self.mouth.tip
     }
 }
 
@@ -118,20 +140,22 @@ impl Plan {
     pub(crate) fn dog_skull(&self) -> Option<Lie> {
         self.lip_at(-40.0)?;
         let tip = self.bones[bone::HEAD].tail;
-        let (a, b) = ((self.eyes[0] - tip).with_x(0.0), EYE - TIP);
+        let mouth = if self.skin.wild == Some(Wild::Bear) { &crate::bear_jaws::BEAR } else { &WOLF };
+        let (a, b) = ((self.eyes[0] - tip).with_x(0.0), mouth.eye - mouth.tip);
         // Both lie in the middle plane: turned by so much and drawn so large.
         let turn = a.y.atan2(-a.z) - b.z.atan2(-b.y);
         let (s, c) = turn.sin_cos();
-        Some(Lie { tip, ahead: vec3(0.0, -s, c), up: vec3(0.0, c, s), mm: a.length() / b.length() })
+        Some(Lie { mouth, tip, ahead: vec3(0.0, -s, c), up: vec3(0.0, c, s), mm: a.length() / b.length() })
     }
 
     /// The line its coat paints between the lips, so far along the muzzle: a place in
     /// the middle.
-    fn lip_at(&self, z: f32) -> Option<Vec3> {
+    pub(crate) fn lip_at(&self, z: f32) -> Option<Vec3> {
         let at = match self.skin.wild? {
             Wild::Wolf { male } => crate::wolf::lip(z, male),
             Wild::Coyote => crate::coyote::lip(z),
             Wild::Fox => crate::fox::lip(z),
+            Wild::Bear => crate::bear::lip(z),
             // Under the painted lips of the breeds and the cartoon fox there is hardly a chin yet:
             // they stay shut.
             _ => return None,
@@ -203,6 +227,9 @@ impl Plan {
     /// How much narrower than that wolf's its jaws are for their length: the fangs stand
     /// inside the lips.
     pub(crate) fn dog_width(&self, lie: &Lie) -> f32 {
+        if self.skin.wild == Some(Wild::Bear) {
+            return 1.0; // Its flesh was laid round this very skull.
+        }
         let half = (0..160).map(|i| 50.0 - 0.25 * i as f32).find(|&x| field(&self.flesh, lie.metres(vec3(x, -27.0, 2.0))) <= 0.0).unwrap_or(29.0);
         (half / 29.0).clamp(0.6, 1.2)
     }

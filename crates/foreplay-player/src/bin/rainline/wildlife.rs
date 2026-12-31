@@ -87,7 +87,13 @@ const fn kind(
 const DEER: [f32; 3] = [12.0, 1.15, 8.0];
 const DOE: Kind = kind(Species::Deer, Plan::deer, 0.007, DEER, 0);
 const BUCK: Kind = kind(Species::Deer, Plan::buck, 0.007, DEER, 0);
-const BEAR: Kind = kind(Species::Bear, Plan::bear, 0.009, [7.0, 1.0, 6.5], 66_000);
+const BEAR: Kind = kind(
+    Species::Bear,
+    |seed| Plan::bear(seed).with_jaws(),
+    0.009,
+    [7.0, 1.0, 6.5],
+    66_000,
+);
 const WOLF: Kind = kind(
     Species::Wolf,
     |seed| Plan::wolf(seed).with_jaws(),

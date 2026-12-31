@@ -1,12 +1,12 @@
 //! Jaws that open. The skin of a face is grown with its mouth shut; here it is
 //! cut along the lips, and behind them lie gums, teeth, palate and tongue.
 //!
-//! For the cats whose heads were solved from photographs, wolves, coyotes and foxes: their
+//! For the cats whose heads were solved from photographs, wolves, coyotes, foxes and brown bears: their
 //! lips and their skull are known to the millimetre: see [`Plan::with_jaws`].
 
 use crate::cat_coat::Cat;
 use crate::coat::{Skin, smooth};
-use crate::dog_jaws::{self, Lie, Soft};
+use crate::dog_jaws::{Lie, Soft};
 use crate::flesh::{Body, Drawn, Folds, Vertex, field, lie};
 use crate::gait::Glance;
 use crate::muzzle::{self, MUZZLE};
@@ -97,7 +97,7 @@ impl<'a> Map<'a> {
     fn turns(&self) -> [[f32; 3]; 2] {
         match self.who {
             Who::Cat(_) => [[0.0, -129.0, 16.0], [0.0, -5.0, -20.0]],
-            Who::Dog(_) => [dog_jaws::HINGE, dog_jaws::CHIN],
+            Who::Dog(lie) => [lie.mouth.hinge, lie.mouth.chin],
         }
     }
 
@@ -256,8 +256,8 @@ fn between(a: &Vertex, b: &Vertex, t: f32) -> Vertex {
 
 impl Plan {
     /// The same animal with a lower jaw that opens, for one that bites: see
-    /// [`crate::Walker::gape`]. The cats, wolves, coyotes and foxes have one, and lids that
-    /// shut with it; others stay as they are.
+    /// [`crate::Walker::gape`]. The cats, wolves, coyotes, foxes and brown bears have one, and
+    /// lids that shut with it; others stay as they are.
     #[must_use]
     pub fn with_jaws(&self) -> Self {
         let mut out = self.clone();
@@ -286,7 +286,7 @@ impl Plan {
         let b = self.bones[last];
         // (A lid is the other thing that may stand last.)
         let long = b.head.distance(b.tail) > 3.0 * self.eye_radius;
-        (last >= bone::LEGS && long && (self.masked().is_some() || crate::ways::sits(self.name).is_some()) && b.parent == Some(bone::HEAD)).then_some(last)
+        (last >= bone::LEGS && long && (self.masked().is_some() || self.lip_at(-40.0).is_some()) && b.parent == Some(bone::HEAD)).then_some(last)
     }
 
     /// The same animal with eyes that move in their sockets, lids that shut, and a brow that
@@ -544,7 +544,9 @@ impl Plan {
     pub(crate) fn mouthed(&self, body: &mut Body, cell: f32) -> std::ops::Range<usize> {
         let (Some(jaw), Some(map)) = (self.jaw(), Map::new(self)) else { return 0..0 };
         let on = jaw as u8;
-        let dog = matches!(map.who, Who::Dog(_));
+        let mouth = if let Who::Dog(lie) = map.who { Some(lie.mouth) } else { None };
+        let dog = mouth.is_some();
+        let tint = mouth.map_or(Vec3::ONE, |m| m.tint);
         let count = body.vertices.len();
         let on_head = |v: &Vertex| v.bones.iter().zip(v.weights).any(|(&b, w)| b as usize == bone::HEAD && w > 0.0);
         // Where each corner of the skin is to the lips.
@@ -642,7 +644,7 @@ impl Plan {
         }
         // From the lips inwards: over the palate, or over the floor of the mouth.
         let [k, lion] = map.sizes();
-        let throat = map.skull(if dog { dog_jaws::THROAT } else { [0.0, -96.0, 0.0] });
+        let throat = map.skull(mouth.map_or([0.0, -96.0, 0.0], |m| m.throat));
         let size = map.mm * k;
         // Skull and skin were measured apart: what would stand out of the lips is
         // moved in behind them.
@@ -719,7 +721,7 @@ impl Plan {
                         // Black along the lips, then pink.
                         let edge = if upper { 4.2 } else { 5.4 } + 2.2 * (1.0 - open);
                         let pink = smooth(edge - 0.8, edge + 0.8, j as f32);
-                        let wet = (PINK * (1.0 - 0.35 * smooth(0.0, 0.25, s))).lerp(vec3(0.020, 0.005, 0.005), smooth(0.10, 0.70, s).sqrt());
+                        let wet = (tint * PINK * (1.0 - 0.35 * smooth(0.0, 0.25, s))).lerp(vec3(0.020, 0.005, 0.005), smooth(0.10, 0.70, s).sqrt());
                         body.vertices.push(Vertex {
                             pos: if upper || j < 5 { map.metres(at) } else { hidden(map.metres(at), 1.5 * size) },
                             normal: map.way(out).normalize_or(Vec3::Z),
@@ -797,7 +799,7 @@ impl Plan {
         let both = |list: &[Soft], id: usize| -> Vec<Flesh> { list.iter().flat_map(|&p| [piece(id, p, 1.0), piece(id, p, -1.0)]).collect() };
         let mut teeth = Vec::new();
         let mut drawn: Vec<(usize, Vec<[Vec3; 2]>, f32)> = Vec::new();
-        let all = if dog { dog_jaws::TEETH } else { crate::cat_skull::TEETH };
+        let all = mouth.map_or(crate::cat_skull::TEETH, |m| m.teeth);
         let mut from = 0;
         while from < all.len() {
             // A fang is made of pieces, each going on from the last.
@@ -859,16 +861,16 @@ impl Plan {
             vec3(0.70, 0.56, 0.35).lerp(vec3(0.52, 0.33, 0.14), smooth(-1.0, 9.0, up))
         };
         let first = add(teeth, fine, &ivory, TOOTH);
-        let [upper, lower]: [&[Soft]; 2] = if dog { [dog_jaws::UPPER_GUMS, dog_jaws::LOWER_GUMS] } else { [CAT_GUMS[0], CAT_GUMS[1]] };
+        let [upper, lower]: [&[Soft]; 2] = mouth.map_or(CAT_GUMS, |m| m.gums);
         let mut gums = both(upper, bone::HEAD);
         gums.extend(both(lower, jaw));
-        let gum = add(gums, 1.5 * fine, &|_, _| 1.12 * PINK, 0.30);
-        let tongue: &[Soft] = if dog { dog_jaws::TONGUE } else { &CAT_TONGUE };
+        let gum = add(gums, 1.5 * fine, &|_, _| 1.12 * PINK * tint, 0.30);
+        let tongue: &[Soft] = mouth.map_or(&CAT_TONGUE, |m| m.tongue);
         let [near, far] = if dog { [-70.0, -128.0] } else { [-32.0, -72.0] };
         add(tongue.iter().map(|&p| piece(jaw, p, 1.0)).collect(), 2.0 * fine, &|_, p| {
             // Darker down the throat and along the furrow in its middle.
             let own = map.own(p) / k;
-            vec3(0.50, 0.200, 0.205) * (1.0 - 0.93 * smooth(near, far, own.y)) * (1.0 - 0.30 * smooth(3.0, 0.0, own.x.abs()))
+            tint * vec3(0.50, 0.200, 0.205) * (1.0 - 0.93 * smooth(near, far, own.y)) * (1.0 - 0.30 * smooth(3.0, 0.0, own.x.abs()))
         }, 0.45);
         for v in &mut body.vertices[first..gum] {
             let (id, own) = (v.bones[0] as usize, map.own(v.pos));
@@ -1021,7 +1023,7 @@ mod tests {
 
     #[test]
     fn no_tooth_stands_out_of_a_shut_mouth() {
-        for plan in [Plan::puma(1), Plan::lion(1), Plan::lioness(1), Plan::tiger(1), Plan::leopard(1), Plan::lynx(1), Plan::bobcat(1), Plan::wolf(1), Plan::wolf_male(1), Plan::coyote(1), Plan::coyote_lean(1), Plan::fox(1), Plan::fox_lean(1)] {
+        for plan in [Plan::puma(1), Plan::lion(1), Plan::lioness(1), Plan::tiger(1), Plan::leopard(1), Plan::lynx(1), Plan::bobcat(1), Plan::wolf(1), Plan::wolf_male(1), Plan::coyote(1), Plan::coyote_lean(1), Plan::fox(1), Plan::fox_lean(1), Plan::bear(1), Plan::bear(5)] {
             let plan = plan.with_jaws();
             let mm = Map::new(&plan).expect("its lips are known").mm;
             let body = plan.grow(0.012);

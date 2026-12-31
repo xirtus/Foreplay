@@ -1322,11 +1322,11 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
     assert!((wide.gape() - 0.9).abs() < 0.02);
 }
 
-/// Wolves, coyotes and foxes open their mouths and shut their eyes too, whichever is asked for first. Their
+/// Wolves, coyotes, foxes and bears open their mouths and shut their eyes too, whichever is asked for first. Their
 /// fur lies as before, and a howling one opens its mouth.
 #[test]
 fn wolves_have_jaws() {
-    for plan in [Plan::wolf(3), Plan::wolf_male(3), Plan::coyote(3), Plan::coyote_lean(3), Plan::fox(3), Plan::fox_lean(3)] {
+    for plan in [Plan::wolf(3), Plan::wolf_male(3), Plan::coyote(3), Plan::coyote_lean(3), Plan::fox(3), Plan::fox_lean(3), Plan::bear(3)] {
         let jaws = plan.with_lids().with_jaws();
         assert!(jaws.jaw() == Some(jaws.bones.len() - 1) && jaws.bones.len() == plan.bones.len() + 17, "{}", plan.name);
         assert_eq!(plan.with_jaws().bones.len(), jaws.with_lids().with_jaws().bones.len());
