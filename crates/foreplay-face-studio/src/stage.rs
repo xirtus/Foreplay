@@ -46,6 +46,14 @@ impl FaceStudioPanel {
         // picture at every pixel.
         let sharp = ui.ctx().pixels_per_point().min(1.5);
         let blocks = |v: f32| ((v * sharp / 16.0).floor() * 16.0).clamp(64.0, 1100.0) as usize;
+        let area = if self.page == Page::Pattern {
+            // the person stands beside the table
+            let (left, right) = area.split_left_right_at_fraction(0.64);
+            self.table(ui, left.with_max_x(left.right() - 6.0));
+            right
+        } else {
+            area
+        };
         if self.whole_body {
             (self.body_look.width, self.body_look.height) = (
                 blocks(area.width().min(area.height() * 0.8)),

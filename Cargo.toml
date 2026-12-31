@@ -97,7 +97,7 @@ homepage = "https://sexos.dev"
 # One MapSynth for the whole engine. scripts/roll.py moves these to its newest version.
 # It was called Matsynth until 2026-12-26; in our code it keeps that name.
 # Clothes; was crates/foreplay-drape, and is still called so in code.
-foreplay-drape = { package = "savile", git = "https://github.com/xirtus/savile", rev = "c9202781808562b102028e5cb83a234d8f7225e3" }
+foreplay-drape = { package = "savile", git = "https://github.com/xirtus/savile", rev = "352acda263d7771128f3f347983366cd7fac0169" }
 foreplay-matsynth = { package = "mapsynth", git = "https://github.com/xirtus/mapsynth", rev = "8b407c5f54c63415d3c180255ff3d35b8b10f9b9" }
 matsynth = { package = "mapsynth", git = "https://github.com/xirtus/mapsynth", rev = "8b407c5f54c63415d3c180255ff3d35b8b10f9b9" }
 # Principle #1 (from 3JSE): Bevy is an upgradable modular substrate, NEVER a fork.

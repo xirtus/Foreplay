@@ -853,9 +853,12 @@ impl Rpg {
             let chat = n.activity() == content::Act::Chat && !with_player;
             hero.set_idle_clip(chat.then_some(CHAT_CLIPS[i % CHAT_CLIPS.len()]));
             if let Some(p) = &mut hero.person {
-                p.body.seen_from(d);
+                // whoever still takes a pose beside the game is told with the next one
+                if let Some(b) = p.body.here() {
+                    b.seen_from(d);
+                }
                 p.from = d;
-                (p.aside, p.steady) = (aside && d < 30.0 && !phys.active(), true);
+                (p.aside, p.steady) = (aside && !phys.active(), d < 30.0);
             }
             let every = if d < 30.0 || with_player { 1 } else if d < 80.0 { 3 } else { u64::MAX };
             let a = n.anim_state();

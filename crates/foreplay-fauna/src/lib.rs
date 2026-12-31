@@ -28,6 +28,7 @@
 pub mod batray;
 pub mod beak;
 mod bear;
+mod polar_bear;
 mod bird;
 mod bird_inside;
 mod bighorn;
@@ -173,6 +174,7 @@ pub mod turkey;
 pub mod turtle;
 pub mod unlace;
 pub mod vulture;
+pub mod goldfinch;
 pub mod goose;
 pub mod griffon;
 pub mod webfoot;
