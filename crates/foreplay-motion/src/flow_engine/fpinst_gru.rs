@@ -109,15 +109,15 @@ impl FpinstGruSchema {
 
 /// Arena offsets for one `GRUCell` layer with gates `[r, z, n]` each tiled to `padded_h`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct GruLayerDesc {
+pub(crate) struct GruLayerDesc {
     /// Offset of `W_ih` (`3 * padded_h * hidden` floats) in `weights`.
-    w_ih_offset: usize,
+    pub(crate) w_ih_offset: usize,
     /// Offset of `W_hh` (`3 * padded_h * hidden` floats) in `weights`.
-    w_hh_offset: usize,
+    pub(crate) w_hh_offset: usize,
     /// Offset of `b_ih` (`3 * padded_h` floats) in `biases`.
-    b_ih_offset: usize,
+    pub(crate) b_ih_offset: usize,
     /// Offset of `b_hh` (`3 * padded_h` floats) in `biases`.
-    b_hh_offset: usize,
+    pub(crate) b_hh_offset: usize,
 }
 
 /// Zero-allocation recurrent `GRU` + FiLM Instinct model (`FPINST09` / `FPINST9H`).
@@ -748,7 +748,9 @@ impl FpinstGruModel {
 }
 
 #[inline]
-fn decode_pose_and_aux(fused: &[f32; FPINST04_FUSED_OUT]) -> ([f32; FPINST04_POSE_OUT], PhaseContactAux) {
+pub(crate) fn decode_pose_and_aux(
+    fused: &[f32; FPINST04_FUSED_OUT],
+) -> ([f32; FPINST04_POSE_OUT], PhaseContactAux) {
     let mut pose = [0.0f32; FPINST04_POSE_OUT];
     pose.copy_from_slice(&fused[..FPINST04_POSE_OUT]);
     let (sin_phase, cos_phase) =
@@ -766,7 +768,7 @@ fn decode_pose_and_aux(fused: &[f32; FPINST04_FUSED_OUT]) -> ([f32; FPINST04_POS
     )
 }
 
-fn alloc_linear_desc(
+pub(crate) fn alloc_linear_desc(
     in_dim: usize,
     out_dim: usize,
     total_weights: &mut usize,
@@ -855,7 +857,7 @@ fn read_bias_into_padded(
     Ok(())
 }
 
-fn load_linear_tiled8(
+pub(crate) fn load_linear_tiled8(
     cur: &mut ByteCursor<'_>,
     desc: &FlatLayer,
     is_f16: bool,
@@ -867,7 +869,7 @@ fn load_linear_tiled8(
     Ok(())
 }
 
-fn load_gru_matrix_tiled8(
+pub(crate) fn load_gru_matrix_tiled8(
     cur: &mut ByteCursor<'_>,
     hidden: usize,
     padded_h: usize,
@@ -889,7 +891,7 @@ fn load_gru_matrix_tiled8(
     Ok(())
 }
 
-fn load_gru_bias_padded(
+pub(crate) fn load_gru_bias_padded(
     cur: &mut ByteCursor<'_>,
     hidden: usize,
     padded_h: usize,
@@ -903,7 +905,7 @@ fn load_gru_bias_padded(
     Ok(())
 }
 
-fn load_adapter(
+pub(crate) fn load_adapter(
     cur: &mut ByteCursor<'_>,
     hidden: usize,
     is_f16: bool,
