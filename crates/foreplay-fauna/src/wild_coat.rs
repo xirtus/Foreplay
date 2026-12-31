@@ -319,7 +319,9 @@ impl Skin {
     }
 
     fn bear_at(&self, p: &Place) -> Spot {
-        let m = crate::bear::PAINT.mm(p.q);
+        let white = self.wild == Some(Wild::PolarBear);
+        let paint = if white { &crate::polar_bear::PAINT } else { &crate::bear::PAINT };
+        let m = paint.mm(p.q);
         // A big black nose, wet, rounder below.
         let round = (m.x.abs() / 41.0).powf(2.6) + ((m.y - 50.0).abs() / 31.0).powf(2.6);
         if p.on == bone::HEAD && m.z > -17.0 && round < 1.0 {
@@ -1352,8 +1354,8 @@ impl Skin {
                 let c = if inside { 1.3 - 0.70 * deep } else { 1.5 };
                 let hair = if inside { 0.046 - 0.026 * up } else { 0.032 - 0.010 * up };
                 if who == Wild::PolarBear {
-                    let white = vec3(0.76, 0.724, 0.61);
-                    (white * if inside { 1.0 - 0.86 * deep } else { 1.0 }, white, hair)
+                    let white = vec3(0.77, 0.745, 0.68);
+                    (white * if inside { 1.0 - 0.94 * smooth(0.05, 0.75, deep) } else { 1.0 }, white, hair)
                 } else {
                     (base.lerp(vec3(0.30, 0.205, 0.115), 0.22) * c, vec3(0.30, 0.205, 0.115), hair)
                 }
@@ -1486,7 +1488,8 @@ impl Skin {
 
     pub(crate) fn claw(&self) -> Vec3 {
         match self.wild {
-            Some(Wild::Bear | Wild::PolarBear) => vec3(0.075, 0.055, 0.038) * (0.7 + 0.8 * dice(self.seed, 9)),
+            Some(Wild::PolarBear) => vec3(0.022, 0.019, 0.017),
+            Some(Wild::Bear) => vec3(0.075, 0.055, 0.038) * (0.7 + 0.8 * dice(self.seed, 9)),
             _ => vec3(0.05, 0.042, 0.036),
         }
     }

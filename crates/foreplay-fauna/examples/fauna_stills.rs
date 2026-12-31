@@ -832,6 +832,7 @@ fn named(who: &str, seed: u64) -> Plan {
         "dachshund" => Plan::dachshund(seed),
         "greyhound" => Plan::greyhound(seed),
         "bulldog" => Plan::bulldog(seed),
+        "polar_bear" => Plan::polar_bear(seed),
         "lynx" => Plan::lynx(seed),
         "cow" => Plan::cow(seed),
         "pig" => Plan::pig(seed),
