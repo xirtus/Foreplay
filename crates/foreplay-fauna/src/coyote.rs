@@ -33,7 +33,10 @@ pub(crate) const SKULL: Skull = Skull {
     // The loose fold of the upper lip before the corner of the mouth.
     (Side(HEAD), [27.3, -66.0, -5.0], [32.6, -92.0, -4.6], 11.5, 9.8, 1.00, 9.0),
     // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -23.0, -8.9], [0.0, -92.0, -15.8], 9.1, 13.9, 1.54, 5.0),
+    // Laid over two heads in profile, a coyote's own jaw bone (a skull from the side) ends
+    // just inside this edge.
+    (Mid(HEAD), [0.0, -21.0, -10.5], [0.0, -50.0, -15.0], 9.5, 14.0, 1.48, 5.0),
+    (Mid(HEAD), [0.0, -50.0, -15.0], [0.0, -96.0, -20.0], 14.0, 17.0, 1.25, 5.0),
     (Side(HEAD), [17.6, -84.0, -13.2], [38.0, -152.0, -14.0], 10.9, 22.0, 1.00, 22.0),
     // Cheekbones from under the eye to the ear, and the muscle that shuts the
     // jaw, which fills the cheek between them.
@@ -54,6 +57,11 @@ pub(crate) const SKULL: Skull = Skull {
     (Mid(HEAD), [0.0, -12.0, 21.0], [0.0, -5.0, 20.5], 8.8, 7.6, 1.54, 6.0),
     ],
 };
+
+/// Where the coat paints the line between the lips, so far along the muzzle.
+pub(crate) fn lip(z: f32) -> bevy_math::Vec3 {
+    SKULL.at([0.0, z, crate::coat::Skin::lip_line(z)]).into()
+}
 
 /// Of the length of a wolf's for its height (photograph I in the marks).
 const TRUNK: f32 = 0.93;

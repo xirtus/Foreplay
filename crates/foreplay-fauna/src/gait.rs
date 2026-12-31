@@ -962,9 +962,10 @@ impl Walker {
             5.0 * quick,
             dt,
         );
-        // Double-ease push like curl so acceleration onset never kinks the head.
-        self.push[1] = toward(self.push[1], gain, 7.0 * quick, dt);
-        self.push[0] = toward(self.push[0], self.push[1], 7.0 * quick, dt);
+        // Double-ease push like curl so acceleration onset never kinks the head. A quick one
+        // takes the kink away, and both together take the time of a single one at 7.
+        self.push[1] = toward(self.push[1], gain, 28.0 * quick, dt);
+        self.push[0] = toward(self.push[0], self.push[1], 9.3 * quick, dt);
         self.curl[1] = toward(self.curl[1], self.bent(want.turn), 4.0 * quick, dt);
         self.curl[0] = toward(self.curl[0], self.curl[1], 4.0 * quick, dt);
         // Down as soon as a leg needs it. At a walk it stays about as low as its
@@ -1014,7 +1015,8 @@ impl Walker {
         let most = 3.0 * self.speed.abs() + 4.0 * (9.81 * self.plan.hip).sqrt();
         for f in &mut self.feet {
             let up = f.air.map_or(0.0, &fold);
-            if turns && f.late.was.is_none() {
+            // Also when it only just set off or stopped: the stride jumps every time.
+            if turns && !matches!(f.late.was, Some((.., None))) {
                 f.late.was = Some((f.seen.0, f.seen.1, None));
             }
             let late = &mut f.late;
@@ -2324,6 +2326,27 @@ mod tests {
         assert_eq!(balls(&a), balls(&reference));
         assert!(std::ptr::eq(a.contacts.get(), b.contacts.get()));
         assert_ne!(balls(&a), balls(&b));
+    }
+
+    /// Dragging something heavy, a cat sets off and stops again within a moment.
+    #[test]
+    fn feet_stay_where_they_are_as_it_stops_and_starts_at_once() {
+        for plan in [Plan::puma(3), Plan::deer(3)] {
+            let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+            let dt = 1.0 / 48.0;
+            let mut most = 0.0f32;
+            for n in 0..2400 {
+                let was = w.hooves();
+                // Steady for a second, then on and off at every step for a third of one.
+                let on = n % 64 < 48 || n % 2 == 0;
+                w.speed = if on { 0.6 } else { 0.0 };
+                w.step(dt, &if on { Intent::go(0.6) } else { Intent::STAND }, |_| 0.0);
+                for (a, b) in was.iter().zip(w.hooves()) {
+                    most = most.max(a.distance(b));
+                }
+            }
+            assert!(most < 0.25 * plan.hip, "{}: a foot jumps by {most:.2} m", plan.name);
+        }
     }
 
     /// Nobody we know of has measured the trunk of a big cat; that of a walking
