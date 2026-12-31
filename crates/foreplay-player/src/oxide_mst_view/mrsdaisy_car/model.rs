@@ -261,7 +261,7 @@ impl Model {
                 visit(child, transform, group, blob, out);
             }
         }
-        let asset = gltf::Gltf::from_slice(bytes).ok()?;
+        let asset = foreplay_assets::parse_gltf_from_slice_checked(bytes).ok()?;
         let blob = asset.blob.as_deref()?;
         let mut out = Self {
             pieces: Vec::new(),

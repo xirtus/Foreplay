@@ -32,7 +32,8 @@ fn index(value: &Value) -> Option<usize> {
 
 impl Wardrobe {
     pub(super) fn open(bytes: &[u8]) -> Result<Self, String> {
-        let glb = gltf::binary::Glb::from_slice(bytes).map_err(|error| error.to_string())?;
+        let glb = foreplay_assets::parse_glb_from_slice_checked(bytes)
+            .map_err(|error| error.to_string())?;
         let source = serde_json::from_slice(&glb.json).map_err(|error| error.to_string())?;
         Ok(Self::from_source(&source))
     }
@@ -285,5 +286,12 @@ mod tests {
 
         source["nodes"][1] = json!({"mesh": 1, "extras": garment["extras"]});
         assert!(Wardrobe::from_source(&source).is_empty());
+    }
+
+    #[test]
+    fn open_rejects_underflowing_glb_header_without_panicking() {
+        let bad = *b"glTF\x02\x00\x00\x00\x08\x00\x00\x00";
+        let err = Wardrobe::open(&bad).expect_err("total_len < 12 must return Err");
+        assert!(err.contains("GLB"), "{err}");
     }
 }

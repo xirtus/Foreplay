@@ -198,7 +198,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let digest = sha256_hex(&fixture_bytes);
     let bytes = fs::read(asset)?;
-    let gltf = gltf::Gltf::from_slice(&bytes)?;
+    let gltf = foreplay_assets::parse_gltf_from_slice_checked(&bytes)?;
     let extras = gltf
         .as_json()
         .extras
