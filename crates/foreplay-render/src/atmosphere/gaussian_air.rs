@@ -1425,6 +1425,104 @@ fn cs_gaussian_air_eval(
 }
 "#;
 
+/// Typed GPU readback and synchronization errors for [`GaussianAirGpuRunner`].
+#[allow(dead_code)]
+#[derive(Debug)]
+pub enum GaussianAirGpuError {
+    /// `wgpu::Features::TIMESTAMP_QUERY` is unavailable on the device.
+    TimestampQueriesUnavailable,
+    /// `device.poll(wgpu::PollType::wait_indefinitely())` returned an error.
+    DevicePoll(wgpu::PollError),
+    /// `BufferSlice::map_async` failed.
+    MapAsync(wgpu::BufferAsyncError),
+    /// The internal `map_async` completion channel closed before delivering a result.
+    ChannelClosed,
+    /// `BufferSlice::get_mapped_range` failed after mapping completed.
+    MappedRange(wgpu::MapRangeError),
+    /// Mapped buffer byte length did not match the expected readback layout.
+    InvalidReadbackLayout,
+}
+
+impl std::fmt::Display for GaussianAirGpuError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TimestampQueriesUnavailable => {
+                f.write_str("wgpu TIMESTAMP_QUERY is unavailable for gaussian_air timing")
+            }
+            Self::DevicePoll(err) => write!(f, "gaussian_air device poll failed: {err}"),
+            Self::MapAsync(err) => write!(f, "gaussian_air map_async failed: {err}"),
+            Self::ChannelClosed => {
+                f.write_str("gaussian_air map_async completion channel closed")
+            }
+            Self::MappedRange(err) => {
+                write!(f, "gaussian_air get_mapped_range failed: {err}")
+            }
+            Self::InvalidReadbackLayout => {
+                f.write_str("gaussian_air readback buffer layout mismatch")
+            }
+        }
+    }
+}
+
+impl std::error::Error for GaussianAirGpuError {}
+
+/// Complete a `map_async` read with a wgpu-30 Idle-safe unmap guard:
+/// - Skips `unmap()` when `recv_res` is `Ok(Err(_))` or `Err(_)` (buffer is already `Idle`).
+/// - Always calls `unmap()` on `DevicePoll` error (cancels pending map) and after `Ok(Ok(()))`
+///   regardless of whether `get_range` or `read_fn` succeeded.
+fn complete_mapped_read<T, M>(
+    poll_res: Result<wgpu::PollStatus, wgpu::PollError>,
+    recv_res: Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError>,
+    get_range: impl FnOnce() -> Result<M, wgpu::MapRangeError>,
+    read_fn: impl FnOnce(&M) -> Result<T, GaussianAirGpuError>,
+    unmap: impl FnOnce(),
+) -> Result<T, GaussianAirGpuError> {
+    if let Err(err) = poll_res {
+        unmap();
+        return Err(GaussianAirGpuError::DevicePoll(err));
+    }
+    match recv_res {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            return Err(GaussianAirGpuError::MapAsync(err));
+        }
+        Err(_) => {
+            return Err(GaussianAirGpuError::ChannelClosed);
+        }
+    }
+    let result = match get_range() {
+        Ok(data) => read_fn(&data),
+        Err(err) => Err(GaussianAirGpuError::MappedRange(err)),
+    };
+    unmap();
+    result
+}
+
+fn map_buffer_read_checked<T>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    slice: wgpu::BufferSlice<'_>,
+    read_fn: impl FnOnce(&[u8]) -> Result<T, GaussianAirGpuError>,
+) -> Result<T, GaussianAirGpuError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+    let recv_res = if poll_res.is_ok() {
+        rx.recv()
+    } else {
+        Err(std::sync::mpsc::RecvError)
+    };
+    complete_mapped_read(
+        poll_res,
+        recv_res,
+        || slice.get_mapped_range(),
+        |view| read_fn(view),
+        || buffer.unmap(),
+    )
+}
+
 /// Hardware GPU timestamp summary for [`GaussianAirGpuRunner::benchmark_gpu_ms`].
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1439,25 +1537,36 @@ pub struct GaussianAirGpuTiming {
 ///
 /// Pre-allocates all uniform, storage, output, and optional hardware timestamp query buffers in
 /// [`Self::new`] so steady-state frame uploads and dispatches perform zero GPU buffer allocations
-/// and zero CPU readbacks. Downstream passes composite directly from
-/// [`Self::output_buffer`] (in-scattering) and [`Self::transmittance_output_buffer`].
+/// and zero CPU readbacks. Use [`Self::new_external`] in GPU-resident zero-readback pipelines to
+/// skip allocating unused internal packet/ray/output buffers (`126.57 MiB` saved at `1080p` with
+/// `64` packets), lazily upgrading on demand if CPU upload or internal binding is used.
+/// Downstream passes composite directly from [`Self::output_buffer`] (in-scattering) and
+/// [`Self::transmittance_output_buffer`].
 #[allow(dead_code)]
 pub struct GaussianAirGpuRunner {
+    device: wgpu::Device,
     max_packets: u32,
     max_rays: u32,
     active_packets: u32,
     active_rays: u32,
+    bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
     bind_group: wgpu::BindGroup,
     uniform_buf: wgpu::Buffer,
     packet_buf: wgpu::Buffer,
+    packet_buf_full: bool,
     ray_buf: wgpu::Buffer,
+    ray_buf_full: bool,
     out_transmittance_buf: wgpu::Buffer,
     out_inscatter_buf: wgpu::Buffer,
+    outputs_full: bool,
+    external_packet_buf: Option<wgpu::Buffer>,
+    external_ray_buf: Option<wgpu::Buffer>,
+    external_transmittance_buf: Option<wgpu::Buffer>,
+    external_inscatter_buf: Option<wgpu::Buffer>,
     timing_queries: Option<wgpu::QuerySet>,
     timing_resolve: Option<wgpu::Buffer>,
     timing_staging: Option<wgpu::Buffer>,
-    resident_vram_bytes: u64,
 }
 
 impl std::fmt::Debug for GaussianAirGpuRunner {
@@ -1467,18 +1576,114 @@ impl std::fmt::Debug for GaussianAirGpuRunner {
             .field("max_rays", &self.max_rays)
             .field("active_packets", &self.active_packets)
             .field("active_rays", &self.active_rays)
+            .field("packet_buf_full", &self.packet_buf_full)
+            .field("ray_buf_full", &self.ray_buf_full)
+            .field("outputs_full", &self.outputs_full)
             .field("has_timestamp_queries", &self.has_timestamp_queries())
-            .field("resident_vram_bytes", &self.resident_vram_bytes)
+            .field("resident_vram_bytes", &self.resident_vram_bytes())
             .finish()
     }
 }
 
 #[allow(dead_code)]
 impl GaussianAirGpuRunner {
+    fn create_packet_buf(device: &wgpu::Device, count: u32) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_packets"),
+            size: u64::from(count.max(1)) * std::mem::size_of::<GaussianAirPacketGpu>() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn create_ray_buf(device: &wgpu::Device, count: u32) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_rays"),
+            size: u64::from(count.max(1)) * std::mem::size_of::<GaussianAirRayGpu>() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn create_output_bufs(device: &wgpu::Device, count: u32) -> (wgpu::Buffer, wgpu::Buffer) {
+        let out_bytes = u64::from(count.max(1)) * std::mem::size_of::<[f32; 4]>() as u64;
+        let trans = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_out_transmittance"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let insc = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gaussian_air_out_inscatter"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        (trans, insc)
+    }
+
+    fn build_bind_group(
+        device: &wgpu::Device,
+        bgl: &wgpu::BindGroupLayout,
+        uniform_buf: &wgpu::Buffer,
+        packet_buf: &wgpu::Buffer,
+        ray_buf: &wgpu::Buffer,
+        out_transmittance_buf: &wgpu::Buffer,
+        out_inscatter_buf: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gaussian_air_bg"),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: packet_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: ray_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: out_transmittance_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: out_inscatter_buf.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
     /// Compile [`GAUSSIAN_AIR_WGSL`] and pre-allocate all resident GPU buffers for up to
     /// `max_packets` Gaussian air packets and `max_rays` evaluation rays.
     #[must_use]
     pub fn new(device: &wgpu::Device, max_packets: u32, max_rays: u32) -> Self {
+        Self::new_with_mode(device, max_packets, max_rays, true)
+    }
+
+    /// Compile [`GAUSSIAN_AIR_WGSL`] for a GPU-resident external-buffer pipeline, skipping
+    /// full-capacity internal `packet_buf`, `ray_buf`, `out_transmittance_buf`, and
+    /// `out_inscatter_buf` allocations (`126.57 MiB` saved at `1080p` with `64` packets).
+    ///
+    /// Bind external GPU storage buffers via [`Self::bind_external_buffers`]. Calling
+    /// [`Self::upload_packets`], [`Self::upload_rays`], [`Self::prepare_frame`], or binding
+    /// `None` for any slot lazily upgrades the corresponding internal buffer to full capacity.
+    #[must_use]
+    pub fn new_external(device: &wgpu::Device, max_packets: u32, max_rays: u32) -> Self {
+        Self::new_with_mode(device, max_packets, max_rays, false)
+    }
+
+    fn new_with_mode(
+        device: &wgpu::Device,
+        max_packets: u32,
+        max_rays: u32,
+        allocate_internal_io: bool,
+    ) -> Self {
         let max_packets = max_packets.max(1);
         let max_rays = max_rays.max(1);
         assert!(
@@ -1565,70 +1770,32 @@ impl GaussianAirGpuRunner {
         });
 
         let uniform_bytes = std::mem::size_of::<GaussianAirUniforms>() as u64;
-        let packet_bytes = u64::from(max_packets) * std::mem::size_of::<GaussianAirPacketGpu>() as u64;
-        let ray_bytes = u64::from(max_rays) * std::mem::size_of::<GaussianAirRayGpu>() as u64;
-        let out_bytes = u64::from(max_rays) * std::mem::size_of::<[f32; 4]>() as u64;
-
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gaussian_air_uniforms"),
             size: uniform_bytes,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let packet_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gaussian_air_packets"),
-            size: packet_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let ray_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gaussian_air_rays"),
-            size: ray_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let out_transmittance_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gaussian_air_out_transmittance"),
-            size: out_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let out_inscatter_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gaussian_air_out_inscatter"),
-            size: out_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
 
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gaussian_air_bg"),
-            layout: &bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: packet_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: ray_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: out_transmittance_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: out_inscatter_buf.as_entire_binding(),
-                },
-            ],
-        });
+        let alloc_packets = if allocate_internal_io { max_packets } else { 1 };
+        let alloc_rays = if allocate_internal_io { max_rays } else { 1 };
+        let packet_buf = Self::create_packet_buf(device, alloc_packets);
+        let ray_buf = Self::create_ray_buf(device, alloc_rays);
+        let (out_transmittance_buf, out_inscatter_buf) =
+            Self::create_output_bufs(device, alloc_rays);
+
+        let bind_group = Self::build_bind_group(
+            device,
+            &bgl,
+            &uniform_buf,
+            &packet_buf,
+            &ray_buf,
+            &out_transmittance_buf,
+            &out_inscatter_buf,
+        );
 
         let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
-        let (timing_queries, timing_resolve, timing_staging, timing_bytes) = if has_ts {
+        let (timing_queries, timing_resolve, timing_staging) = if has_ts {
             let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("gaussian_air_timing_queries"),
                 ty: wgpu::QueryType::Timestamp,
@@ -1646,31 +1813,99 @@ impl GaussianAirGpuRunner {
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            (Some(qs), Some(resolve), Some(staging), 256 + 16)
+            (Some(qs), Some(resolve), Some(staging))
         } else {
-            (None, None, None, 0)
+            (None, None, None)
         };
 
-        let resident_vram_bytes =
-            uniform_bytes + packet_bytes + ray_bytes + out_bytes * 2 + timing_bytes;
-
         Self {
+            device: device.clone(),
             max_packets,
             max_rays,
             active_packets: 0,
             active_rays: 0,
+            bgl,
             pipeline,
             bind_group,
             uniform_buf,
             packet_buf,
+            packet_buf_full: allocate_internal_io,
             ray_buf,
+            ray_buf_full: allocate_internal_io,
             out_transmittance_buf,
             out_inscatter_buf,
+            outputs_full: allocate_internal_io,
+            external_packet_buf: None,
+            external_ray_buf: None,
+            external_transmittance_buf: None,
+            external_inscatter_buf: None,
             timing_queries,
             timing_resolve,
             timing_staging,
-            resident_vram_bytes,
         }
+    }
+
+    fn rebuild_bind_group(&mut self, device: &wgpu::Device) {
+        let pkt_buf = self.external_packet_buf.as_ref().unwrap_or(&self.packet_buf);
+        let ray_buf = self.external_ray_buf.as_ref().unwrap_or(&self.ray_buf);
+        let trans_buf = self
+            .external_transmittance_buf
+            .as_ref()
+            .unwrap_or(&self.out_transmittance_buf);
+        let insc_buf = self
+            .external_inscatter_buf
+            .as_ref()
+            .unwrap_or(&self.out_inscatter_buf);
+        self.bind_group = Self::build_bind_group(
+            device,
+            &self.bgl,
+            &self.uniform_buf,
+            pkt_buf,
+            ray_buf,
+            trans_buf,
+            insc_buf,
+        );
+    }
+
+    /// Bind external GPU storage buffers for zero-readback resident execution.
+    ///
+    /// Passing `Some(buf)` binds that external buffer directly without allocating an internal
+    /// full-capacity copy. Passing `None` for any slot falls back to this runner's internal
+    /// buffer, lazily upgrading it from a 1-element placeholder to full capacity if constructed
+    /// via [`Self::new_external`].
+    pub fn bind_external_buffers(
+        &mut self,
+        device: &wgpu::Device,
+        packets_buf: Option<&wgpu::Buffer>,
+        rays_buf: Option<&wgpu::Buffer>,
+        out_transmittance_buf: Option<&wgpu::Buffer>,
+        out_inscatter_buf: Option<&wgpu::Buffer>,
+    ) {
+        if packets_buf.is_none() && !self.packet_buf_full {
+            self.packet_buf = Self::create_packet_buf(device, self.max_packets);
+            self.packet_buf_full = true;
+        }
+        if rays_buf.is_none() && !self.ray_buf_full {
+            self.ray_buf = Self::create_ray_buf(device, self.max_rays);
+            self.ray_buf_full = true;
+        }
+        if (out_transmittance_buf.is_none() || out_inscatter_buf.is_none()) && !self.outputs_full {
+            let (trans, insc) = Self::create_output_bufs(device, self.max_rays);
+            self.out_transmittance_buf = trans;
+            self.out_inscatter_buf = insc;
+            self.outputs_full = true;
+        }
+        self.external_packet_buf = packets_buf.cloned();
+        self.external_ray_buf = rays_buf.cloned();
+        self.external_transmittance_buf = out_transmittance_buf.cloned();
+        self.external_inscatter_buf = out_inscatter_buf.cloned();
+        self.rebuild_bind_group(device);
+    }
+
+    /// Restore all storage bindings back to this runner's internal buffers (lazily upgrading
+    /// any 1-element placeholders if constructed via [`Self::new_external`]).
+    pub fn rebind_internal_buffers(&mut self, device: &wgpu::Device) {
+        self.bind_external_buffers(device, None, None, None, None);
     }
 
     #[must_use]
@@ -1698,33 +1933,71 @@ impl GaussianAirGpuRunner {
         self.timing_queries.is_some()
     }
 
+    /// Exact internal GPU VRAM bytes currently allocated by this runner.
     #[must_use]
     pub fn resident_vram_bytes(&self) -> u64 {
-        self.resident_vram_bytes
+        let uniform_bytes = std::mem::size_of::<GaussianAirUniforms>() as u64;
+        let packet_count = if self.packet_buf_full {
+            self.max_packets
+        } else {
+            1
+        };
+        let ray_count = if self.ray_buf_full { self.max_rays } else { 1 };
+        let out_count = if self.outputs_full { self.max_rays } else { 1 };
+        let packet_bytes =
+            u64::from(packet_count) * std::mem::size_of::<GaussianAirPacketGpu>() as u64;
+        let ray_bytes = u64::from(ray_count) * std::mem::size_of::<GaussianAirRayGpu>() as u64;
+        let out_bytes = u64::from(out_count) * std::mem::size_of::<[f32; 4]>() as u64 * 2;
+        let timing_bytes = if self.timing_queries.is_some() {
+            256 + 16
+        } else {
+            0
+        };
+        uniform_bytes + packet_bytes + ray_bytes + out_bytes + timing_bytes
     }
 
-    /// Resident GPU storage buffer (`array<vec4<f32>>`) holding per-ray linear RGB in-scattering
+    /// Active GPU storage buffer (`array<vec4<f32>>`) holding per-ray linear RGB in-scattering
     /// radiance for zero-readback downstream compositing.
     #[must_use]
     pub fn output_buffer(&self) -> &wgpu::Buffer {
-        &self.out_inscatter_buf
+        self.external_inscatter_buf
+            .as_ref()
+            .unwrap_or(&self.out_inscatter_buf)
     }
 
-    /// Resident GPU storage buffer (`array<vec4<f32>>`) holding per-ray linear RGB in-scattering.
+    /// Active GPU storage buffer (`array<vec4<f32>>`) holding per-ray linear RGB in-scattering.
     #[must_use]
     pub fn inscatter_output_buffer(&self) -> &wgpu::Buffer {
-        &self.out_inscatter_buf
+        self.external_inscatter_buf
+            .as_ref()
+            .unwrap_or(&self.out_inscatter_buf)
     }
 
-    /// Resident GPU storage buffer (`array<vec4<f32>>`) holding per-ray RGB transmittance in
+    /// Active GPU storage buffer (`array<vec4<f32>>`) holding per-ray RGB transmittance in
     /// `[0.0, 1.0]` for zero-readback Beer–Lambert scene compositing.
     #[must_use]
     pub fn transmittance_output_buffer(&self) -> &wgpu::Buffer {
-        &self.out_transmittance_buf
+        self.external_transmittance_buf
+            .as_ref()
+            .unwrap_or(&self.out_transmittance_buf)
     }
 
-    /// Upload packets into the pre-allocated storage buffer (clamped to `max_packets`).
+    /// Upload packets into the internal storage buffer (clamped to `max_packets`), lazily
+    /// upgrading from a 1-element placeholder if constructed via [`Self::new_external`].
     pub fn upload_packets(&mut self, queue: &wgpu::Queue, packets: &[GaussianAirPacketGpu]) -> u32 {
+        let mut need_rebind = false;
+        if !self.packet_buf_full {
+            self.packet_buf = Self::create_packet_buf(&self.device, self.max_packets);
+            self.packet_buf_full = true;
+            need_rebind = true;
+        }
+        if self.external_packet_buf.take().is_some() {
+            need_rebind = true;
+        }
+        if need_rebind {
+            let device = self.device.clone();
+            self.rebuild_bind_group(&device);
+        }
         let count = packets.len().min(self.max_packets as usize);
         if count > 0 {
             queue.write_buffer(&self.packet_buf, 0, bytemuck::cast_slice(&packets[..count]));
@@ -1733,8 +2006,31 @@ impl GaussianAirGpuRunner {
         self.active_packets
     }
 
-    /// Upload rays into the pre-allocated storage buffer (clamped to `max_rays`).
+    /// Upload rays into the internal storage buffer (clamped to `max_rays`), lazily upgrading
+    /// internal ray (and unbound output) buffers if constructed via [`Self::new_external`].
     pub fn upload_rays(&mut self, queue: &wgpu::Queue, rays: &[GaussianAirRayGpu]) -> u32 {
+        let mut need_rebind = false;
+        if !self.ray_buf_full {
+            self.ray_buf = Self::create_ray_buf(&self.device, self.max_rays);
+            self.ray_buf_full = true;
+            need_rebind = true;
+        }
+        if self.external_ray_buf.take().is_some() {
+            need_rebind = true;
+        }
+        if (self.external_transmittance_buf.is_none() || self.external_inscatter_buf.is_none())
+            && !self.outputs_full
+        {
+            let (trans, insc) = Self::create_output_bufs(&self.device, self.max_rays);
+            self.out_transmittance_buf = trans;
+            self.out_inscatter_buf = insc;
+            self.outputs_full = true;
+            need_rebind = true;
+        }
+        if need_rebind {
+            let device = self.device.clone();
+            self.rebuild_bind_group(&device);
+        }
         let count = rays.len().min(self.max_rays as usize);
         if count > 0 {
             queue.write_buffer(&self.ray_buf, 0, bytemuck::cast_slice(&rays[..count]));
@@ -1816,17 +2112,17 @@ impl GaussianAirGpuRunner {
         queue.submit(std::iter::once(encoder.finish()));
     }
 
-    /// Submit one dispatch and return hardware GPU pass time in milliseconds when
-    /// `TIMESTAMP_QUERY` is available on `device`.
-    pub fn dispatch_timed(
+    /// Submit one dispatch and return hardware GPU pass time in milliseconds with typed error
+    /// propagation and a wgpu-30 Idle-safe unmap guard.
+    pub fn dispatch_timed_checked(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         ray_count: u32,
-    ) -> Option<f64> {
+    ) -> Result<f64, GaussianAirGpuError> {
         let active = ray_count.min(self.max_rays);
         if active == 0 {
-            return Some(0.0);
+            return Ok(0.0);
         }
         let timed = self.timing_queries.is_some();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1835,30 +2131,85 @@ impl GaussianAirGpuRunner {
         self.encode_pass_internal(&mut encoder, active, timed);
         queue.submit(std::iter::once(encoder.finish()));
         if !timed {
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            return None;
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(GaussianAirGpuError::DevicePoll)?;
+            return Err(GaussianAirGpuError::TimestampQueriesUnavailable);
         }
-        let staging = self.timing_staging.as_ref()?;
-        let slice = staging.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        if !rx.recv().ok()?.is_ok() {
-            staging.unmap();
-            return None;
-        }
-        let Ok(data) = slice.get_mapped_range() else {
-            staging.unmap();
-            return None;
-        };
-        let ticks: &[u64] = bytemuck::cast_slice(&data);
-        let elapsed_ticks = ticks[1].saturating_sub(ticks[0]);
-        drop(data);
-        staging.unmap();
+        let staging = self
+            .timing_staging
+            .as_ref()
+            .ok_or(GaussianAirGpuError::TimestampQueriesUnavailable)?;
+        let elapsed_ticks = map_buffer_read_checked(device, staging, staging.slice(..), |bytes| {
+            let ticks: &[u64] = bytemuck::try_cast_slice(bytes)
+                .map_err(|_| GaussianAirGpuError::InvalidReadbackLayout)?;
+            if ticks.len() < 2 {
+                return Err(GaussianAirGpuError::InvalidReadbackLayout);
+            }
+            Ok(ticks[1].saturating_sub(ticks[0]))
+        })?;
         let period_ns = f64::from(queue.get_timestamp_period());
-        Some((elapsed_ticks as f64) * period_ns * 1e-6)
+        Ok((elapsed_ticks as f64) * period_ns * 1e-6)
+    }
+
+    /// Submit one dispatch and return hardware GPU pass time in milliseconds when
+    /// `TIMESTAMP_QUERY` is available on `device`.
+    pub fn dispatch_timed(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ray_count: u32,
+    ) -> Option<f64> {
+        self.dispatch_timed_checked(device, queue, ray_count).ok()
+    }
+
+    /// Run `warmup_runs` active-clock warmups followed by `measured_runs` hardware-timed passes,
+    /// propagating device poll / readback errors cleanly.
+    pub fn benchmark_gpu_ms_checked(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ray_count: u32,
+        warmup_runs: u32,
+        measured_runs: u32,
+    ) -> Result<Option<GaussianAirGpuTiming>, GaussianAirGpuError> {
+        let active = ray_count.min(self.max_rays);
+        if !self.has_timestamp_queries() {
+            return Err(GaussianAirGpuError::TimestampQueriesUnavailable);
+        }
+        if active == 0 || measured_runs == 0 {
+            return Ok(None);
+        }
+        if warmup_runs > 0 {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gaussian_air_warmup"),
+            });
+            for _ in 0..warmup_runs {
+                self.encode_pass(&mut enc, active);
+            }
+            queue.submit(std::iter::once(enc.finish()));
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(GaussianAirGpuError::DevicePoll)?;
+        }
+        let mut samples = Vec::with_capacity(measured_runs as usize);
+        for _ in 0..measured_runs {
+            let ms = self.dispatch_timed_checked(device, queue, active)?;
+            if ms > 0.0 {
+                samples.push(ms);
+            }
+        }
+        if samples.is_empty() {
+            return Ok(None);
+        }
+        samples.sort_by(f64::total_cmp);
+        let n = samples.len();
+        Ok(Some(GaussianAirGpuTiming {
+            min_ms: samples[0],
+            p50_ms: samples[n / 2],
+            p99_ms: samples[n - 1],
+            vram_mib: (self.resident_vram_bytes() as f64) / (1024.0 * 1024.0),
+        }))
     }
 
     /// Run `warmup_runs` active-clock warmups followed by `measured_runs` hardware-timed passes.
@@ -1870,42 +2221,13 @@ impl GaussianAirGpuRunner {
         warmup_runs: u32,
         measured_runs: u32,
     ) -> Option<GaussianAirGpuTiming> {
-        let active = ray_count.min(self.max_rays);
-        if !self.has_timestamp_queries() || active == 0 || measured_runs == 0 {
-            return None;
-        }
-        if warmup_runs > 0 {
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("gaussian_air_warmup"),
-            });
-            for _ in 0..warmup_runs {
-                self.encode_pass(&mut enc, active);
-            }
-            queue.submit(std::iter::once(enc.finish()));
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        }
-        let mut samples = Vec::with_capacity(measured_runs as usize);
-        for _ in 0..measured_runs {
-            if let Some(ms) = self.dispatch_timed(device, queue, active) {
-                if ms > 0.0 {
-                    samples.push(ms);
-                }
-            }
-        }
-        if samples.is_empty() {
-            return None;
-        }
-        samples.sort_by(f64::total_cmp);
-        let n = samples.len();
-        Some(GaussianAirGpuTiming {
-            min_ms: samples[0],
-            p50_ms: samples[n / 2],
-            p99_ms: samples[n - 1],
-            vram_mib: (self.resident_vram_bytes as f64) / (1024.0 * 1024.0),
-        })
+        self.benchmark_gpu_ms_checked(device, queue, ray_count, warmup_runs, measured_runs)
+            .ok()
+            .flatten()
     }
 
-    /// Diagnostic / test readback of per-ray transmittance and in-scattering buffers.
+    /// Diagnostic / test readback of per-ray transmittance and in-scattering buffers with typed
+    /// [`GaussianAirGpuError`] propagation and a wgpu-30 Idle-safe unmap guard.
     /// Live rendering paths should bind [`Self::output_buffer`] and
     /// [`Self::transmittance_output_buffer`] directly without readback.
     pub fn readback_outputs(
@@ -1915,7 +2237,7 @@ impl GaussianAirGpuRunner {
         ray_count: u32,
         out_transmittance: &mut Vec<[f32; 4]>,
         out_inscatter: &mut Vec<[f32; 4]>,
-    ) -> Result<(), wgpu::BufferAsyncError> {
+    ) -> Result<(), GaussianAirGpuError> {
         let active = ray_count.min(self.max_rays) as usize;
         out_transmittance.clear();
         out_inscatter.clear();
@@ -1923,6 +2245,11 @@ impl GaussianAirGpuRunner {
             return Ok(());
         }
         let bytes = (active * std::mem::size_of::<[f32; 4]>()) as u64;
+        let trans_src = self.transmittance_output_buffer();
+        let insc_src = self.inscatter_output_buffer();
+        if trans_src.size() < bytes || insc_src.size() < bytes {
+            return Err(GaussianAirGpuError::InvalidReadbackLayout);
+        }
         let trans_rb = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gaussian_air_trans_readback"),
             size: bytes,
@@ -1938,26 +2265,22 @@ impl GaussianAirGpuRunner {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("gaussian_air_readback"),
         });
-        encoder.copy_buffer_to_buffer(&self.out_transmittance_buf, 0, &trans_rb, 0, bytes);
-        encoder.copy_buffer_to_buffer(&self.out_inscatter_buf, 0, &insc_rb, 0, bytes);
+        encoder.copy_buffer_to_buffer(trans_src, 0, &trans_rb, 0, bytes);
+        encoder.copy_buffer_to_buffer(insc_src, 0, &insc_rb, 0, bytes);
         queue.submit(std::iter::once(encoder.finish()));
 
-        let read_vec4 = |rb: &wgpu::Buffer, dst: &mut Vec<[f32; 4]>| -> Result<(), wgpu::BufferAsyncError> {
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |res| {
-                let _ = tx.send(res);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().expect("gaussian_air readback channel")?;
-            let view = slice.get_mapped_range().expect("mapped gaussian_air buffer");
-            dst.extend_from_slice(bytemuck::cast_slice(&view));
-            drop(view);
-            rb.unmap();
+        map_buffer_read_checked(device, &trans_rb, trans_rb.slice(..), |raw| {
+            let vals: &[[f32; 4]] = bytemuck::try_cast_slice(raw)
+                .map_err(|_| GaussianAirGpuError::InvalidReadbackLayout)?;
+            out_transmittance.extend_from_slice(vals);
             Ok(())
-        };
-        read_vec4(&trans_rb, out_transmittance)?;
-        read_vec4(&insc_rb, out_inscatter)?;
+        })?;
+        map_buffer_read_checked(device, &insc_rb, insc_rb.slice(..), |raw| {
+            let vals: &[[f32; 4]] = bytemuck::try_cast_slice(raw)
+                .map_err(|_| GaussianAirGpuError::InvalidReadbackLayout)?;
+            out_inscatter.extend_from_slice(vals);
+            Ok(())
+        })?;
         Ok(())
     }
 }
@@ -3726,5 +4049,264 @@ mod tests {
         );
         assert!(GAUSSIAN_AIR_WGSL.contains("@builtin(num_workgroups) num_wg: vec3<u32>"));
         assert!(GAUSSIAN_AIR_WGSL.contains("gid.y * (num_wg.x * 64u) + gid.x"));
+    }
+
+    #[test]
+    fn gaussian_air_complete_mapped_read_idle_safe_unmap_guard() {
+        // 1. Happy path: maps, reads, and unmaps exactly once.
+        let mut unmaps = 0usize;
+        let ok = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Ok(())),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[1u8, 2, 3, 4]),
+            |b| Ok(b.len()),
+            || unmaps += 1,
+        );
+        assert_eq!(ok.unwrap(), 4);
+        assert_eq!(unmaps, 1);
+
+        // 2. MapAsync failure: buffer is already Idle in wgpu 30 -> MUST skip unmap().
+        let mut unmaps = 0usize;
+        let map_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Err(wgpu::BufferAsyncError)),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(map_err, Err(GaussianAirGpuError::MapAsync(_))));
+        assert_eq!(unmaps, 0, "MapAsync failure must skip unmap() on Idle buffer");
+
+        // 3. ChannelClosed: buffer is already Idle -> MUST skip unmap().
+        let mut unmaps = 0usize;
+        let ch_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Err(std::sync::mpsc::RecvError),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(ch_err, Err(GaussianAirGpuError::ChannelClosed)));
+        assert_eq!(unmaps, 0, "ChannelClosed must skip unmap() on Idle buffer");
+
+        // 4. DevicePoll failure: cancels pending map by calling unmap() once.
+        let mut unmaps = 0usize;
+        let poll_err = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            Err(std::sync::mpsc::RecvError),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(poll_err, Err(GaussianAirGpuError::DevicePoll(_))));
+        assert_eq!(unmaps, 1);
+
+        // 5. Read callback error after map succeeded: MUST still unmap() once.
+        let mut unmaps = 0usize;
+        let layout_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Ok(())),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[0u8; 3]),
+            |_| Err::<(), _>(GaussianAirGpuError::InvalidReadbackLayout),
+            || unmaps += 1,
+        );
+        assert!(matches!(
+            layout_err,
+            Err(GaussianAirGpuError::InvalidReadbackLayout)
+        ));
+        assert_eq!(unmaps, 1);
+    }
+
+    #[test]
+    fn gaussian_air_erfc_pos_f32_accuracy_and_non_finite_bounds() {
+        // High-precision reference erfc(x) values (Abramowitz & Stegun 7.1.26 guarantees < 1.5e-7).
+        let refs: &[(f32, f64)] = &[
+            (0.0, 1.0),
+            (0.25, 0.723_673_609_831_763_1),
+            (0.5, 0.479_500_122_186_953_5),
+            (1.0, 0.157_299_207_050_285_13),
+            (1.5, 0.033_894_853_524_689_27),
+            (2.0, 0.004_677_734_981_047_266),
+            (3.0, 0.000_022_090_496_998_585_44),
+            (5.0, 1.537_459_794_428_035e-12),
+            (10.0, 2.088_487_583_762_545e-45),
+        ];
+        for &(x, expected) in refs {
+            let got = erfc_pos_f32(x);
+            assert!(got.is_finite() && (0.0..=1.0).contains(&got));
+            let err = (f64::from(got) - expected).abs();
+            assert!(
+                err < 5.0e-7,
+                "erfc_pos_f32({x}) drift={err:.3e} exceeds f32 A&S 7.1.26 bound (got={got}, ref={expected})"
+            );
+        }
+        // Negative inputs clamp to x = 0.0 -> 1.0; +Inf clamps to 0.0; NaN stays finite in [0, 1].
+        assert!((erfc_pos_f32(-4.0) - 1.0).abs() < 5.0e-7);
+        assert_eq!(erfc_pos_f32(f32::INFINITY), 0.0);
+        let nan_v = erfc_pos_f32(f32::NAN);
+        assert!(nan_v.is_finite() && (0.0..=1.0).contains(&nan_v));
+    }
+
+    #[test]
+    fn gaussian_air_gpu_runner_new_external_vram_savings_and_lazy_upgrade_parity() {
+        let rd = crate::WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (rd.device(), rd.queue()) else {
+            return;
+        };
+
+        // 1. Exact 1080p VRAM savings proof (64 packets x 1920*1080 rays).
+        const RAYS_1080P: u32 = 1920 * 1080;
+        const PKTS: u32 = 64;
+        {
+            let full = GaussianAirGpuRunner::new(device, PKTS, RAYS_1080P);
+            let ext = GaussianAirGpuRunner::new_external(device, PKTS, RAYS_1080P);
+            let saved = full
+                .resident_vram_bytes()
+                .checked_sub(ext.resident_vram_bytes())
+                .expect("new_external must allocate strictly less VRAM than new");
+            let expected_saved = u64::from(PKTS - 1)
+                * std::mem::size_of::<GaussianAirPacketGpu>() as u64
+                + u64::from(RAYS_1080P - 1)
+                    * (std::mem::size_of::<GaussianAirRayGpu>() as u64
+                        + std::mem::size_of::<[f32; 4]>() as u64 * 2);
+            assert_eq!(saved, expected_saved);
+            let saved_mib = saved as f64 / (1024.0 * 1024.0);
+            assert!(
+                (saved_mib - 126.57).abs() < 0.05,
+                "expected ~126.57 MiB saved at 1080p, got {saved_mib:.4} MiB"
+            );
+            eprintln!(
+                "gaussian_air_new_external 1080p VRAM: full={:.2} MiB ext={:.6} MiB saved={:.2} MiB ({} B)",
+                full.resident_vram_bytes() as f64 / (1024.0 * 1024.0),
+                ext.resident_vram_bytes() as f64 / (1024.0 * 1024.0),
+                saved_mib,
+                saved
+            );
+        }
+
+        // 2. Live GPU parity in external-buffer mode (zero internal upgrades) + lazy upgrade mode.
+        let packets = backlit_powder_plume_packets(
+            Vec3::new(-2.0, 0.2, 10.0),
+            Vec3::new(0.9, 0.2, 0.3).normalize(),
+            5.0,
+            24,
+        );
+        let rays: Vec<GaussianAirRayGpu> = (0..32)
+            .map(|i| {
+                let u = (i as f32 / 31.0) * 2.0 - 1.0;
+                let dir = Vec3::new(u * 0.35, 0.12 + u * 0.08, 1.0).normalize();
+                GaussianAirRayGpu::from_ray(GaussianAirRay {
+                    origin_m: [0.0, 1.5, 0.0],
+                    direction: dir.to_array(),
+                    t_max_m: 40.0,
+                })
+            })
+            .collect();
+        let light = backlit_powder_plume_light(Vec3::new(0.2, 0.25, 0.95).normalize());
+
+        let mut full = GaussianAirGpuRunner::new(device, 32, 32);
+        let n_full = full.prepare_frame(queue, &packets, &rays, light);
+        full.dispatch(device, queue, n_full);
+        let mut full_t = Vec::new();
+        let mut full_i = Vec::new();
+        full.readback_outputs(device, queue, n_full, &mut full_t, &mut full_i)
+            .expect("full readback");
+
+        // External buffers owned by caller (simulating zero-readback RayPipeline buffers).
+        let ext_pkts = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w6d_ext_pkts"),
+            size: (packets.len() * std::mem::size_of::<GaussianAirPacketGpu>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ext_rays = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w6d_ext_rays"),
+            size: (rays.len() * std::mem::size_of::<GaussianAirRayGpu>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ext_trans = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w6d_ext_trans"),
+            size: (rays.len() * std::mem::size_of::<[f32; 4]>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let ext_insc = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w6d_ext_insc"),
+            size: (rays.len() * std::mem::size_of::<[f32; 4]>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&ext_pkts, 0, bytemuck::cast_slice(&packets));
+        queue.write_buffer(&ext_rays, 0, bytemuck::cast_slice(&rays));
+
+        let mut ext = GaussianAirGpuRunner::new_external(device, 32, 32);
+        let lean_vram = ext.resident_vram_bytes();
+        ext.bind_external_buffers(
+            device,
+            Some(&ext_pkts),
+            Some(&ext_rays),
+            Some(&ext_trans),
+            Some(&ext_insc),
+        );
+        assert_eq!(
+            ext.resident_vram_bytes(),
+            lean_vram,
+            "binding external buffers must not allocate internal full-capacity buffers"
+        );
+        let uniforms = GaussianAirUniforms::from_light(light, rays.len() as u32, packets.len() as u32);
+        ext.upload_uniforms(queue, &uniforms);
+        ext.dispatch(device, queue, rays.len() as u32);
+        let mut ext_t = Vec::new();
+        let mut ext_i = Vec::new();
+        ext.readback_outputs(device, queue, rays.len() as u32, &mut ext_t, &mut ext_i)
+            .expect("external readback");
+        assert_eq!(ext_t, full_t, "external-bound transmittance must match eager new() bit-exact");
+        assert_eq!(ext_i, full_i, "external-bound inscatter must match eager new() bit-exact");
+        assert_eq!(
+            ext_t
+                .iter()
+                .chain(ext_i.iter())
+                .flat_map(|v| v.iter())
+                .filter(|x| !x.is_finite())
+                .count(),
+            0,
+            "external-bound outputs must have non_finite == 0"
+        );
+
+        // Now exercise lazy internal upgrade directly via prepare_frame() without calling
+        // rebind_internal_buffers() first (testing upload_packets + upload_rays lazy upgrade).
+        let mut lazy_direct = GaussianAirGpuRunner::new_external(device, 32, 32);
+        assert_eq!(lazy_direct.resident_vram_bytes(), lean_vram);
+        let n_direct = lazy_direct.prepare_frame(queue, &packets, &rays, light);
+        assert_eq!(
+            lazy_direct.resident_vram_bytes(),
+            full.resident_vram_bytes(),
+            "prepare_frame() on new_external must lazily upgrade internal packet/ray/output buffers"
+        );
+        lazy_direct.dispatch(device, queue, n_direct);
+        let mut direct_t = Vec::new();
+        let mut direct_i = Vec::new();
+        lazy_direct
+            .readback_outputs(device, queue, n_direct, &mut direct_t, &mut direct_i)
+            .expect("lazy-direct readback");
+        assert_eq!(direct_t, full_t, "direct lazy-upgraded transmittance must match eager new() bit-exact");
+        assert_eq!(direct_i, full_i, "direct lazy-upgraded inscatter must match eager new() bit-exact");
+
+        // Also verify rebind_internal_buffers() after external binding.
+        ext.rebind_internal_buffers(device);
+        assert_eq!(
+            ext.resident_vram_bytes(),
+            full.resident_vram_bytes(),
+            "after rebind_internal_buffers, resident VRAM must match eager new()"
+        );
+        let n_lazy = ext.prepare_frame(queue, &packets, &rays, light);
+        ext.dispatch(device, queue, n_lazy);
+        let mut lazy_t = Vec::new();
+        let mut lazy_i = Vec::new();
+        ext.readback_outputs(device, queue, n_lazy, &mut lazy_t, &mut lazy_i)
+            .expect("lazy-upgraded readback");
+        assert_eq!(lazy_t, full_t, "rebound internal transmittance must match eager new() bit-exact");
+        assert_eq!(lazy_i, full_i, "rebound internal inscatter must match eager new() bit-exact");
     }
 }
