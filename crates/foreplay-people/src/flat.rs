@@ -7,8 +7,9 @@
 //! drawn on the table is always what is sewn and worn.
 
 use bevy_math::Vec2;
-use foreplay_drape::{Edge, Measures, Pattern};
+use foreplay_drape::{Edge, Measures, Pattern, Piece, Top};
 
+use crate::closet::{Garment, Trim};
 use crate::tailored::{Finished, Own};
 use crate::wardrobe::Dressed;
 
@@ -45,6 +46,74 @@ impl Handle {
 pub struct Flat {
     pub pattern: Pattern,
     pub handles: Vec<Handle>,
+    /// What is sewn on: collars, waistbands, pockets.
+    pub small: Vec<Small>,
+}
+
+/// A small piece, whole, as large as it is when it is sewn on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Small {
+    pub name: &'static str,
+    /// How many are cut.
+    pub count: usize,
+    pub outline: Vec<Vec2>,
+}
+
+impl Flat {
+    /// The whole drawing, to print or to open elsewhere.
+    #[must_use]
+    pub fn svg(&self) -> String {
+        let mut all = self.pattern.clone();
+        all.pieces.extend(self.small.iter().map(|s| {
+            let round = s.outline.iter().chain(s.outline.first()).copied().collect();
+            Piece { name: s.name, edges: vec![(Edge::Hem, round)], darts: vec![] }
+        }));
+        all.svg()
+    }
+}
+
+/// What is sewn on a garment whose large pieces are `p`; the sizes are those of `Garment::finish`.
+fn small(g: &Garment, p: &Pattern) -> Vec<Small> {
+    let rect = |w: f32, h: f32| vec![Vec2::ZERO, Vec2::new(w, 0.0), Vec2::new(w, -h), Vec2::new(0.0, -h)];
+    let pocket = |w: f32| [[0.0, 0.0], [1.0, 0.0], [0.97, -0.95], [0.5, -1.18], [0.03, -0.95]].map(|q| Vec2::from(q) * w).to_vec();
+    // both halves of front and back
+    let round = |e: Edge| 2.0 * p.pieces.iter().take(2).map(|x| x.long(e)).sum::<f32>();
+    let (neck, waist) = (round(Edge::Neck), round(Edge::Waist));
+    let cut = g.design.trousers.is_some();
+    let mut all = Vec::new();
+    let mut put = |name, count, outline: Vec<Vec2>| all.push(Small { name, count, outline });
+    for t in g.trims {
+        match *t {
+            Trim::Neckband(high) if neck > 0.0 => put("neckband, folded", 1, rect(neck, high * 2.0)),
+            Trim::Collar(stand, fall, point) if neck > 0.0 => {
+                let (l, r) = (-0.35 * point, neck + 0.35 * point);
+                put("collar", 2, vec![Vec2::ZERO, Vec2::new(neck, 0.0), Vec2::new(r, -fall - point), Vec2::new(neck * 0.80, -fall), Vec2::new(neck * 0.20, -fall), Vec2::new(l, -fall - point)]);
+                put("collar stand", 2, rect(neck, stand));
+            }
+            Trim::Jeans | Trim::Dress => {
+                if cut && waist > 0.0 {
+                    put("waistband, half", 2, rect(waist * 0.5 + 0.018, 0.038));
+                    put("fly", 2, [[0.0, 0.0], [0.040, 0.0], [0.040, -0.125], [0.032, -0.155], [0.0, -0.165]].map(Vec2::from).to_vec());
+                    put("belt loop", 5, rect(0.011, 0.047));
+                }
+                if *t == Trim::Jeans {
+                    put("back pocket", 2, pocket(if cut { 0.125 } else { 0.135 }));
+                }
+            }
+            Trim::ChestPocket(size, _) => {
+                let one = g.cloth != "denim" || matches!(g.design.top, Top::Bib { .. });
+                put("chest pocket", if one { 1 } else { 2 }, pocket(size));
+            }
+            Trim::Muff => put("front pocket", 1, [[0.0, 0.0], [0.35, 0.0], [0.35, 0.075], [0.28, 0.205], [0.07, 0.205], [0.0, 0.075]].map(Vec2::from).to_vec()),
+            Trim::SidePockets => put("pocket flap", 2, rect(0.144, 0.052)),
+            Trim::Cargo => {
+                put("thigh pocket", 4, rect(0.132, 0.190));
+                put("pocket flap", 4, rect(0.138, 0.054));
+            }
+            _ => {}
+        }
+    }
+    all
 }
 
 /// Where on a piece.
@@ -121,6 +190,10 @@ impl Flat {
             _ => None,
         };
         let pattern = draw(own)?;
+        let small = match own.finished() {
+            Finished::Sewn(g) => small(&g, &pattern),
+            _ => Vec::new(),
+        };
         let of = |dial: &'static str| -> Vec<Handle> {
             let mine: Vec<_> = spots(&pattern, m).into_iter().filter(|s| s.1 == dial).collect();
             if mine.is_empty() {
@@ -144,7 +217,7 @@ impl Flat {
             let all: Vec<_> = own.dials().map(|d| s.spawn(|| of(d.name))).collect();
             all.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
         });
-        Some(Self { pattern, handles })
+        Some(Self { pattern, handles, small })
     }
 }
 
@@ -164,6 +237,9 @@ mod tests {
             let mut dials: Vec<_> = f.handles.iter().map(|h| h.dial).collect();
             dials.sort_unstable();
             dials.dedup();
+            assert_eq!(f.small.iter().any(|s| s.name == "collar stand"), name == "fitted dress shirt");
+            assert_eq!(f.small.iter().any(|s| s.name == "waistband, half"), name == "slim jeans");
+            assert_eq!(f.svg().matches("<polygon").count() - f.pattern.pieces.iter().map(|p| p.darts.len()).sum::<usize>(), f.pattern.pieces.len() + f.small.len());
             assert!(dials.len() >= least, "{name}: {dials:?}");
             for h in &f.handles {
                 assert!(h.at.distance(h.way[2]) < 1e-4, "{name} {}", h.dial);
@@ -185,6 +261,11 @@ mod tests {
         let on = Dressed::new(&Person::new(&PersonRecipe::default()).unwrap()).unwrap();
         for g in &CLOSET {
             let f = Flat::of(&Own::new(g.name).unwrap(), &on).unwrap();
+            for x in &f.small {
+                let (lo, hi) = x.outline.iter().fold((Vec2::MAX, Vec2::MIN), |a, q| (a.0.min(*q), a.1.max(*q)));
+                let size = hi - lo;
+                assert!(x.count > 0 && size.min_element() > 0.01 && size.max_element() < 1.2, "{} {}: {size}", g.name, x.name);
+            }
             assert!(f.pattern.pieces.len() >= 2 && f.handles.len() >= 4, "{}: {} handles", g.name, f.handles.len());
         }
     }

@@ -264,7 +264,7 @@ impl Dressed {
             if tuck && let Some(w) = self.worn.last() {
                 let band = self.cloth.at[w.point..w.point + w.sewn.at.len()].iter().map(|p| p.y).fold(f32::MIN, f32::max);
                 let last = self.worn.len() - 1;
-                self.worn[..last].iter_mut().filter(|w| w.fitted && w.tucked.is_none()).for_each(|w| w.tucked = Some(band));
+                self.worn[..last].iter_mut().filter(|w| w.tucked.is_none() && !matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. }))).for_each(|w| w.tucked = Some(band));
                 self.tug();
             }
             for _ in 0..10 {
@@ -278,14 +278,18 @@ impl Dressed {
         true
     }
 
-    /// Whoever tucks in a shirt pulls it down afterwards, or it lies in folds over the belt: a
-    /// little of its length goes under there, more behind, where the back is hollow. Loose shirts
-    /// are left as they are.
+    /// Whoever tucks in a shirt lays it flat in there, and pulls it down. The wide tail of a loose
+    /// one stays gathered below the waistband, where it would push its way out through tight
+    /// trousers; what shows of it hangs as it was cut. Of a fitted one a little of the length goes
+    /// under the belt, more behind, where the back is hollow, or it lies in folds over it.
     fn tug(&mut self) {
         let middle = self.measures.joints[2].z;
         for w in &self.worn {
             let Some(band) = w.tucked else { continue };
             self.cloth.gather(w.triangle..w.triangle + w.sewn.tris.len(), |p| {
+                if !w.fitted {
+                    return Vec2::new(1.0 - 0.42 * ((band - 0.015 - p.y) / 0.03).clamp(0.0, 1.0), 1.0);
+                }
                 let near = (1.0 - (p.y - band - 0.04).abs() / 0.09).clamp(0.0, 1.0);
                 let behind = ((middle - p.z) / 0.05).clamp(0.0, 1.0);
                 Vec2::new(1.0, 1.0 - (0.03 + 0.20 * behind) * (near * 2.0).min(1.0))
@@ -630,25 +634,42 @@ mod tests {
         assert!(before < 0.005 && after < 0.10, "{after} of the leg is out of the trousers");
     }
 
+    /// Both cuts of shirt in tight trousers, down to where the arms hang: nothing comes through
+    /// the waistband, and the hem stays under it all round.
     #[test]
-    fn a_shirt_pulled_down_stays_tucked_in() {
+    fn a_shirt_stays_in_its_trousers() {
         let person = Person::new(&PersonRecipe { sex: 1.0, ..PersonRecipe::default() }).unwrap();
-        let mut d = Dressed::new(&person).unwrap();
-        for name in ["fitted dress shirt", "fitted dress pants"] {
-            let g = crate::closet::garment(name).unwrap();
-            d.wear(&Design { edge: 0.025, ..g.design }, &g.fabric);
+        for shirt in ["fitted dress shirt", "dress shirt"] {
+            let mut d = Dressed::new(&person).unwrap();
+            for name in [shirt, "fitted dress pants"] {
+                let g = crate::closet::garment(name).unwrap();
+                d.wear(&Design { edge: 0.030, ..g.design }, &g.fabric);
+            }
+            let band = d.worn[0].tucked.unwrap();
+            assert!(d.worn[1].tucked.is_none());
+            let pose = Motion::Idle.pose(&person.anatomy, 0.0);
+            for k in 0..50 {
+                d.step(&person.pose(&Dressed::towards(&pose, (k + 1) as f32 / 50.0)).unwrap(), 1.0 / 60.0);
+            }
+            // no thread of the shirt goes through the trousers, a hand's breadth down from the belt
+            let at = |t: &[u32; 3]| t.map(|i| d.cloth.at[i as usize]);
+            let near = |t: &&[u32; 3]| at(t).iter().all(|p| (0.0..0.12).contains(&(band - p.y)));
+            let (top, legs) = d.cloth.tris.split_at(d.worn[1].triangle);
+            let legs: Vec<[Vec3; 3]> = legs.iter().filter(near).map(at).collect();
+            let through = |p: Vec3, q: Vec3| legs.iter().any(|[a, b, c]| {
+                let n = (b - a).cross(c - a);
+                let (s, t) = (n.dot(p - a), n.dot(q - a));
+                let x = p + (q - p) * (s / (s - t));
+                s * t < 0.0 && [(a, b), (b, c), (c, a)].iter().all(|(u, v)| n.dot((*v - *u).cross(x - *u)) > 0.0)
+            });
+            let out = top.iter().filter(near).map(at).filter(|t| through(t[0], t[1]) || through(t[1], t[2])).count();
+            assert!(legs.len() > 100 && out < 4, "{shirt}: {out} triangles come through");
+            let w = &d.worn[0].sewn;
+            let low = w.flat.iter().flatten().map(|q| q.y).fold(f32::MAX, f32::min);
+            let hem = w.tris.iter().zip(&w.flat).flat_map(|(t, q)| (0..3).filter(|k| q[*k].y < low + 0.02).map(|k| t[k] as usize));
+            let out = hem.map(|i| d.cloth.at[i].y - band).fold(f32::MIN, f32::max);
+            assert!(out < -0.03, "{shirt}: the hem is {out} m from the waistband");
         }
-        let band = d.worn[0].tucked.unwrap();
-        let pose = Motion::Idle.pose(&person.anatomy, 0.0);
-        for k in 0..60 {
-            d.step(&person.pose(&Dressed::towards(&pose, ((k + 1) as f32 / 40.0).min(1.0))).unwrap(), 1.0 / 60.0);
-        }
-        // what is pulled down must not come out again: its hem stays under the belt all round
-        let low = d.worn[0].sewn.flat.iter().flatten().map(|q| q.y).fold(f32::MAX, f32::min);
-        let hem = d.worn[0].sewn.tris.iter().zip(&d.worn[0].sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| q[*k].y < low + 0.02).map(|k| t[k] as usize));
-        let out = hem.map(|i| d.cloth.at[i].y - band).fold(f32::MIN, f32::max);
-        assert!(out < -0.03, "the hem is {out} m from the waistband");
-        assert!(d.worn[1].tucked.is_none());
     }
 
     #[test]

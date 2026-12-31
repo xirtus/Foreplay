@@ -12,7 +12,7 @@ use egui::epaint::{Mesh, Vertex};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use foreplay_drape::{Edge, Pattern};
 use foreplay_people::Dressed;
-use foreplay_people::flat::{Flat, Handle};
+use foreplay_people::flat::{Flat, Handle, Small};
 use foreplay_people::tailored::{Finished, Outfit, Own, cut_dial};
 use foreplay_persona::person_draft::PersonDraft;
 
@@ -179,10 +179,15 @@ fn joined(left: Vec<Spot>, right: &[Spot]) -> Vec<Spot> {
     tidy(left.into_iter().chain(other).collect())
 }
 
+/// The table is as wide as its widest piece.
+fn widest(wide: f32, small: &[Small]) -> f32 {
+    small.iter().map(|x| { let (lo, hi) = bounds(&x.outline); hi.x - lo.x }).fold(wide, f32::max)
+}
+
 impl Lay {
     /// Lays them out in rows, so that they are as large as they can be on a table this `shape`
     /// (width over height).
-    fn of(p: &Pattern, shape: f32) -> Self {
+    fn of(p: &Pattern, small: &[Small], shape: f32) -> Self {
         let mut all = Vec::new();
         for (n, x) in p.pieces.iter().enumerate() {
             let one = |name: &str, halves, outline, fold| Laid { name: name.to_owned(), halves, outline, fold, off: Spot::ZERO };
@@ -202,11 +207,25 @@ impl Lay {
             let row = |r: &[Spot]| Spot::new(r.iter().map(|s| s.x + gap).sum::<f32>() - gap, r.iter().map(|s| s.y).fold(0.0, f32::max));
             let all: Vec<Spot> = sizes.chunks(across).map(row).collect();
             let size = Spot::new(all.iter().map(|r| r.x).fold(0.0, f32::max), all.iter().map(|r| r.y + gap).sum::<f32>() - gap);
-            (all, size)
+            // what is sewn on comes underneath, row by row
+            let wide = widest(size.x, small);
+            let (mut at, mut low, mut deep) = (0.0f32, size.y + gap, 0.0f32);
+            let spots: Vec<Spot> = small.iter().map(|x| {
+                let (lo, hi) = bounds(&x.outline);
+                if at > 0.0 && at + hi.x - lo.x > wide {
+                    (at, low, deep) = (0.0, low + deep + 0.045, 0.0);
+                }
+                let spot = Spot::new(at, low);
+                at += hi.x - lo.x + 0.05;
+                deep = deep.max(hi.y - lo.y);
+                spot
+            }).collect();
+            let size = if small.is_empty() { size } else { Spot::new(wide, low + deep) };
+            (all, size, spots)
         };
         let big = |s: Spot| (shape / s.x.max(0.01)).min(1.0 / s.y.max(0.01));
         let across = (1..=all.len().max(1)).max_by(|a, b| big(rows(*a).1).total_cmp(&big(rows(*b).1))).unwrap_or(1);
-        let (lines, size) = rows(across);
+        let (lines, size, spots) = rows(across);
         let mut top = size.y;
         for (row, line) in all.chunks_mut(across).zip(&lines) {
             let mut x = (size.x - line.x) / 2.0;
@@ -216,6 +235,11 @@ impl Lay {
                 x += hi.x - lo.x + gap;
             }
             top -= line.y + gap;
+        }
+        for (s, spot) in small.iter().zip(spots) {
+            let (lo, hi) = bounds(&s.outline);
+            let name = if s.count > 1 { format!("{}, cut {}", s.name, s.count) } else { s.name.to_owned() };
+            all.push(Laid { name, halves: vec![], outline: s.outline.clone(), fold: false, off: Spot::new(spot.x - lo.x, size.y - spot.y - hi.y) });
         }
         Self { pieces: all, size }
     }
@@ -310,7 +334,7 @@ fn sewn(own: &Own) -> bool {
 
 /// A pattern drawn small.
 fn small(p: &egui::Painter, at: Rect, pattern: &Pattern, colour: Color32) {
-    let lay = Lay::of(pattern, at.width() / at.height());
+    let lay = Lay::of(pattern, &[], at.width() / at.height());
     let k = (at.width() / lay.size.x).min(at.height() / lay.size.y);
     let from = at.center() - vec2(lay.size.x, -lay.size.y) * k * 0.5;
     for l in &lay.pieces {
@@ -393,9 +417,9 @@ impl FaceStudioPanel {
             p.text(area.center(), Align2::CENTER_CENTER, "Laying out the pieces", FontId::proportional(18.0), DIM);
             return;
         };
-        let lay = self.table.drag.as_ref().map_or_else(|| Lay::of(&flat.pattern, room.width() / room.height()), |d| {
+        let lay = self.table.drag.as_ref().map_or_else(|| Lay::of(&flat.pattern, &flat.small, room.width() / room.height()), |d| {
             // as it lay when the hand came, with the new outlines
-            let mut now = Lay::of(&flat.pattern, room.width() / room.height());
+            let mut now = Lay::of(&flat.pattern, &flat.small, room.width() / room.height());
             for (n, old) in now.pieces.iter_mut().zip(&d.lay.pieces) {
                 n.off = old.off;
             }
@@ -437,6 +461,13 @@ impl FaceStudioPanel {
             }
             for d in l.halves.iter().flat_map(|(n, sign)| flat.pattern.pieces[*n].darts.iter().map(move |d| d.map(|q| Spot::new(q.x * sign, q.y)))) {
                 p.add(Shape::closed_line(place(&d), Stroke::new(1.2, ink.gamma_multiply(0.8))));
+            }
+            if l.halves.is_empty() {
+                // a narrow piece has its name underneath
+                p.add(Shape::closed_line(place(&l.outline), Stroke::new(1.2, Color32::from_white_alpha(120))));
+                let under = at(Spot::new(lo.x, lo.y - ALLOWANCE), l.off) + vec2(0.0, 3.0);
+                p.text(under, Align2::LEFT_TOP, words(&l.name), FontId::proportional(11.5), DIM);
+                continue;
             }
             // the way the threads run: beside the fold, or under the words
             let (gx, gy) = if l.fold { (x + 0.27 * (hi.x - lo.x), y) } else { (x, y - 0.12) };
@@ -628,7 +659,7 @@ impl FaceStudioPanel {
                 && let Some((_, f)) = &self.table.flat
             {
                 let path = PathBuf::from(&self.path).with_extension("svg");
-                self.message = match std::fs::write(&path, f.pattern.svg()) {
+                self.message = match std::fs::write(&path, f.svg()) {
                     Ok(()) => format!("Saved {}", path.display()),
                     Err(e) => format!("Could not save {}: {e}", path.display()),
                 };
