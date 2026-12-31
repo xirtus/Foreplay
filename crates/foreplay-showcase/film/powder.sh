@@ -25,14 +25,14 @@ case $shot in
     moguls) set -- moguls 2.0 96 CREW=3 LIGHT=0.5 FILM=20,13,0.36,0.8 ;;
     rollers) set -- rollers 1.9 84 CREW=4 AS=0 LIGHT=0.55 FILM=60,12,0.34,1.2 ;;
     hole) set -- fall 0.0 96 AS=1 LIGHT=0.55 FILM=25,2.2,0.40,8.5 ;;
-    falla) set -- chasm 0.6 50 $chasm VIEW=out ;;
+    falla) set -- chasm 0.6 100 $chasm VIEW=out UNTIL=50 ;;
     fallb) set -- chasm 0.6 100 $chasm VIEW=out FROM=50 ;;
     eyesa) set -- chasm 0.5 50 $chasm $eyes; rays=${RAYS:-6} ;;
     eyesb) set -- chasm 0.5 104 $chasm $eyes FROM=38; rays=${RAYS:-6} drop=12 ;;
     # The snow breaks off round them and goes down with them: the camera sees all of the face.
     slab) set -- steep 0.2 96 LONG=220 STEEP=0.8 SLAB=0.46,0.55,140 SLAB_AT=0.5 AS=0 LIGHT=0.40 SUN=-100 HIGH=0.42 FILM=20,45,0.14,14 ;;
     # Down a narrow bike trail between firs and under dead trunks, the camera ahead of them, in two halves.
-    traila) set -- trail 1.3 60 $trail ;;
+    traila) set -- trail 1.3 120 $trail UNTIL=60 ;;
     trailb) set -- trail 1.3 120 $trail FROM=60 ;;
     tumble) set -- tumble 0.3 108 TRIP=0.84 CATCH=0 SLIP=2 RHO=95 AS=1 LIGHT=0.55 FILM=20,9,0.36,1.3 ;;
     spin) set -- jump 0.4 150 TRICK=spin FAST=11.5 AS=1 LIGHT=0.55 FILM=105,10,0.45,4.5 ;;
