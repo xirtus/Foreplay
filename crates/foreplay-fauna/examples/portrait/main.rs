@@ -1818,6 +1818,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // How big the whole animal is beside a wolf.
     let g = if farm { plan.hip / 0.72 } else { 1.0 };
     let view_is = view;
+    // A long neck needs the picture farther ahead.
+    let ahead = if plan.name == "polar bear" { 0.24 } else { 0.0 };
     let (eye, to, view, open) = match view {
         "lids" => {
             let to = beast.eye;
@@ -1851,7 +1853,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         // From ahead, a little to one side: how broad it is.
         "ahead" => {
             let to = at + (beast.head - at) * 0.30 - Vec3::Y * 0.16 * g;
-            (to + (level + left * 0.42 + Vec3::Y * 0.10).normalize() * 5.5 * far, to, 0.19, 0.0)
+            // Room for antlers.
+            let (to, wide) = if plan.antlers.is_empty() { (to, 0.19) } else { (to + Vec3::Y * 0.22 * g, 0.24) };
+            (to + (level + left * 0.42 + Vec3::Y * 0.10).normalize() * 5.5 * far, to, wide, 0.0)
         }
         "like" | "whole" => {
             let (eye, to, view) = like(&plan, &beast);
@@ -1865,8 +1869,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         ),
         // From the side, far off, to lay over a photograph.
         "side" => (
-            at + vec3(9.0, 0.0, 0.10) * far,
-            at + vec3(0.0, -0.14, 0.10) * far,
+            at + vec3(9.0, 0.0, 0.10 + ahead) * far,
+            at + vec3(0.0, -0.14, 0.10 + ahead) * far,
             0.165,
             0.0,
         ),

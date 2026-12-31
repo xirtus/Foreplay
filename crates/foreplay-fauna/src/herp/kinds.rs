@@ -2,7 +2,7 @@
 //! photograph from the side each; how wide a body is comes from photographs
 //! from ahead and above, by eye.
 
-use super::{At, Dye, Kind, Toes, along, line, loft};
+use super::{Apart, At, Dye, Kind, Toes, along, line, loft};
 use crate::coat::smooth;
 use crate::croc::cells;
 use crate::shape::{cut, flow, join, limb, noise};
@@ -120,6 +120,7 @@ pub static KOMODO: Kind = Kind {
     shape: komodo_shape,
     dye: komodo_dye,
     grain: komodo_grain,
+    apart: None,
 };
 
 /// The skin hangs in long folds: one from the arm to the leg, some on the
@@ -251,6 +252,7 @@ pub static AXOLOTL: Kind = Kind {
     shape: axolotl_shape,
     dye: axolotl_dye,
     grain: axolotl_grain,
+    apart: None,
 };
 
 /// The edges of its fin, above and below: where, its rim, and what it grows on.
@@ -303,6 +305,17 @@ fn fin(m: Vec3) -> f32 {
         d = d.min(if over > 0.0 { one.max(over) } else { one });
     }
     d
+}
+
+/// Root and tip of the three gills of one side together.
+pub(crate) fn gill() -> [Vec3; 2] {
+    [0, 2].map(|k| GILLS.iter().map(|way| way[k]).sum::<Vec3>() / GILLS.len() as f32)
+}
+
+/// 1 on the gills, less at their roots, 0 on the rest of it.
+pub(crate) fn on_gill(m: Vec3) -> f32 {
+    let root = GILLS.iter().map(|way| m.distance(way[0])).fold(f32::MAX, f32::min);
+    if root > 420.0 || gills(m).0 > 6.0 { 0.0 } else { smooth(24.0, 90.0, root) }
 }
 
 /// How far a place is from the gills, and 1 in their fringe.
@@ -467,19 +480,30 @@ pub static BULLFROG: Kind = Kind {
     shape: frog_shape,
     dye: frog_dye,
     grain: frog_grain,
+    apart: Some(Apart { trunk: frog_trunk, swell }),
 };
 
 /// The calf and the thigh swell between the joints.
 fn haunch(k: &Kind, m: Vec3) -> f32 {
+    join(swell(k, 0, m), swell(k, 1, m), 6.0)
+}
+
+/// The thigh (0) or the calf (1).
+fn swell(k: &Kind, part: usize, m: Vec3) -> f32 {
     let j = k.joints[1].map(Vec3::from_array);
     let r = k.thick[1];
-    let at = |a: Vec3, b: Vec3, t: f32| a.lerp(b, t);
-    let thigh = limb(m, at(j[0], j[1], 0.18), at(j[0], j[1], 0.62), r[0] * 1.03, r[1] * 1.20);
-    let calf = limb(m, at(j[1], j[2], 0.22), at(j[1], j[2], 0.58), r[1] * 0.98, r[1] * 0.76);
-    join(thigh, calf, 6.0)
+    if part == 0 {
+        limb(m, j[0].lerp(j[1], 0.18), j[0].lerp(j[1], 0.62), r[0] * 1.03, r[1] * 1.20)
+    } else {
+        limb(m, j[1].lerp(j[2], 0.22), j[1].lerp(j[2], 0.58), r[1] * 0.98, r[1] * 0.76)
+    }
 }
 
 fn frog_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
+    join(frog_trunk(k, m, d), haunch(k, m), 9.0)
+}
+
+fn frog_trunk(_: &Kind, m: Vec3, d: f32) -> f32 {
     let mut d = d;
     if d < 90.0 {
         // The snout has an edge from the eye to the nose.
@@ -497,7 +521,7 @@ fn frog_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
         let (off, t) = line(&fold, vec2(m.x, m.y));
         d -= 5.0 * (-(off / 6.0).powi(2)).exp() * smooth(0.0, 0.4, t) * smooth(4.0, 3.2, t) * smooth(60.0, 90.0, m.z);
     }
-    join(d, haunch(k, m), 9.0)
+    d
 }
 
 fn frog_dye(_: &Kind, at: &At) -> Dye {
@@ -594,9 +618,24 @@ pub static TOAD: Kind = Kind {
     shape: toad_shape,
     dye: toad_dye,
     grain: toad_grain,
+    apart: Some(Apart { trunk: toad_trunk, swell: toad_swell }),
 };
 
 fn toad_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
+    join(toad_trunk(k, m, d), join(toad_swell(k, 0, m), toad_swell(k, 1, m), 6.0), 9.0)
+}
+
+/// The thigh (0) or the calf (1) with its warts.
+fn toad_swell(k: &Kind, part: usize, m: Vec3) -> f32 {
+    let d = swell(k, part, m);
+    if d > 14.0 {
+        return d;
+    }
+    let (bump, own) = toad_warts(k.put(m));
+    d - 6.0 * bump * own
+}
+
+fn toad_trunk(k: &Kind, m: Vec3, d: f32) -> f32 {
     let mut d = d;
     if d < 90.0 {
         // Bony crests behind each eye, and the long glands on the shoulders.
@@ -609,13 +648,11 @@ fn toad_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
             d += 1.8 * smooth(17.0, 13.0, r);
         }
     }
-    let leg = haunch(k, m);
-    if d.min(leg) > 14.0 {
-        return join(d, leg, 9.0);
+    if d > 14.0 {
+        return d;
     }
     let (bump, own) = toad_warts(k.put(m));
-    d -= 11.0 * bump * (0.35 + 0.65 * own) * smooth(690.0, 610.0, m.x);
-    join(d, leg - 6.0 * bump * own, 9.0)
+    d - 11.0 * bump * (0.35 + 0.65 * own) * smooth(690.0, 610.0, m.x)
 }
 
 /// One or two in every dark spot, as this kind has them.
@@ -704,6 +741,7 @@ pub static TORTOISE: Kind = Kind {
     shape: tortoise_shape,
     dye: tortoise_dye,
     grain: tortoise_grain,
+    apart: None,
 };
 
 /// The shell: its ridge, its rim, and half its width there.

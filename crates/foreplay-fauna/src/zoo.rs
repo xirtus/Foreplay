@@ -195,6 +195,19 @@ fn walks(plan: &Plan, locks: usize, detail: f32) -> Animal {
             clips.push(film(name, speed));
         }
     }
+    if let Some(way) = crate::herp::called(plan.name).and_then(crate::herp::Kind::water) {
+        for (name, hurry) in [("swim", false), ("hurry", true)] {
+            let mut one = crate::herp::swims::Eft::new(plan, way, Vec3::ZERO, 0.0);
+            for _ in 0..800 {
+                one.step(0.01, AHEAD, hurry);
+            }
+            clips.push(Clip::film(name, 6.0, move |dt| {
+                let now = one.pose();
+                one.step(dt, AHEAD, hurry);
+                now
+            }));
+        }
+    }
     Animal::new(body, clips)
 }
 
@@ -632,6 +645,13 @@ fn bat_(locks: usize) -> Animal {
     if locks > 0 {
         body = body.furred(locks);
     }
+    // It shuts its wings, rests, and spreads them again.
+    let (mut time, rests) = (0.0f32, plan.clone());
+    let fold = Clip::film("fold", 6.0, move |dt| {
+        let much = (time - 0.5).clamp(0.0, 1.0) - (time - 4.5).clamp(0.0, 1.0);
+        time = (time + dt) % 6.0;
+        crate::herp::wing::folded(&rests, much * much * (3.0 - 2.0 * much))
+    });
     // About eleven strokes a second.
     let mut beat = 0.0;
     let fly = Clip::film("fly", 12.0 / 11.0, move |dt| {
@@ -639,7 +659,7 @@ fn bat_(locks: usize) -> Animal {
         beat = (beat + 11.0 * dt).fract();
         now
     });
-    Animal::new(body, vec![fly])
+    Animal::new(body, vec![fly, fold])
 }
 
 fn crawls(name: &str) -> Animal {

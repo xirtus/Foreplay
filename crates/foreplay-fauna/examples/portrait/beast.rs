@@ -263,7 +263,7 @@ impl Beast {
             paw,
             eye,
             ahead: ahead.normalize(),
-            mane: plan.has_mask(),
+            mane: plan.has_mask() || plan.name == "polar bear",
             wet: (plan.name.ends_with("elk") || plan.name == "red stag"),
             cobbled: plan.name == "male grey wolf",
             rind: plan.name == "pig",
@@ -280,7 +280,7 @@ impl Beast {
             paw: Vec3::ZERO,
             eye: Vec3::ZERO,
             ahead: Vec3::Z,
-            mane: plan.has_mask(),
+            mane: plan.has_mask() || plan.name == "polar bear",
             wet: false,
             cobbled: false,
             rind: false,
@@ -1148,9 +1148,11 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (
     let frost = (1.0 - white) * (1.0 - black) * (1.0 - 0.75 * inky * (1.0 - hang)) * (0.35 + 0.65 * rng.next()) * where_pale;
     let ends = 0.76 + 0.12 * rng.next() + 0.24 * hang;
     // Dark in the partings between tresses.
-    let shade = shade * (1.0 - 0.28 * hang * smooth(0.25, 0.60, clump.0));
+    let shade = shade * (1.0 - 0.28 * hang * (1.0 - 0.8 * white) * smooth(0.25, 0.60, clump.0));
     let paint = |t: f32| {
-        let wool = colour * (0.42 + 0.48 * smooth(0.05, 0.75, t)) * (1.0 + 0.35 * (1.0 - salt)) * (1.0 - 0.38 * edge * (0.3 + 0.7 * salt) * (1.0 - white));
+        // The clear hairs of a polar bear are as pale at the root.
+        let root = if tufted { 0.42 } else { 0.42 + 0.40 * white };
+        let wool = colour * (root + (0.90 - root) * smooth(0.05, 0.75, t)) * (1.0 + 0.35 * (1.0 - salt)) * (1.0 - 0.38 * edge * (0.3 + 0.7 * salt) * (1.0 - white));
         if !guard {
             return wool * shade;
         }
