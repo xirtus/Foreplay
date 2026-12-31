@@ -159,6 +159,15 @@ impl One {
         ankle.y - socket.y + (long * long - flat * flat).max(0.04 * size * size).sqrt()
     }
 
+    /// By how much the hips have to come along a leg so that it reaches the ankle, softly over the last `soft` metres.
+    pub(crate) fn stretch(&self, leg: usize, hips: Vec3, turn: Quat, ankle: Vec3, soft: f32) -> Vec3 {
+        let size = self.build.size;
+        let s = if leg == 0 { 1.0 } else { -1.0 };
+        let line = hips + turn * (SOCKET * Vec3::new(s, 1.0, 1.0) * size) - ankle;
+        let over = line.length() - LEG * 0.985 * size;
+        line.normalize_or(Vec3::Y) * (over.max(0.0) + soft * (-over.abs() / soft).exp().ln_1p())
+    }
+
     pub(crate) fn carry(&self, c: &Carriage, g: &mut Globals) {
         let (sk, j) = (&self.build.sk, &self.joints);
         let mut rot = vec![Quat::IDENTITY; sk.names.len()];

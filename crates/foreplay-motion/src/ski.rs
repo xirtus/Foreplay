@@ -380,7 +380,9 @@ impl Downhill {
             let at = at + off * (self.split * size);
             let turn = Quat::from_axis_angle(n, swings * s * self.split) * turn * Quat::from_rotation_x(dips * self.split);
             // Off an edge the tails are still over it: they draw the heels up, so that the skis go by it.
-            let up = if ride.flies && self.does.is_none() { clears(at, turn, ride.skis, &snow) } else { 0.0 };
+            // Just before they land from a hop the snow under the tails is where they want to be. Slowly over an edge
+            // it is still the edge.
+            let up = if ride.flies && self.does.is_none() && (ride.flight[1] > 0.15 || ride.tall > 0.0) { clears(at, turn, ride.skis, &snow) } else { 0.0 };
             self.tails[k] += ((up - self.tails[k]) * near(if up > self.tails[k] { 60.0 } else { 7.0 })).clamp(-3.0 * dt, 9.0 * dt);
             let turn = turn * Quat::from_rotation_x(self.tails[k]);
             *ski = Ski { at, turn: turn.normalize() };
@@ -460,10 +462,11 @@ impl Downhill {
         let on_wall = on_wall * Quat::from_rotation_x(0.45 * self.bow);
         let turn = turn.slerp(on_wall, walls);
         let mut hips = ride.at + ahead * self.back + left * (self.stance.shift * idle * size);
+        // Legs come to their full length slowly: the last few centimetres go softly, and along the leg. Straight down
+        // it would be twice as far for somebody who lies in a turn.
         for _ in 0..2 {
-            for (k, s) in soles.iter().enumerate() {
-                let top = self.one.hips_over(k, hips, turn, s.ankle);
-                hips.y = hips.y.min(top);
+            for s in 0..2 {
+                hips -= self.one.stretch(s, hips, turn, soles[s].ankle, 0.02 * size);
             }
         }
         let breath = (self.clock * TAU / 2.6).sin();
