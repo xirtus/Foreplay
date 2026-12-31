@@ -6,7 +6,9 @@
 //! `meanderpy` planform migration with oxbow neck cutoffs, alluvial migration band masks,
 //! asymmetric cut-bank / point-bar cross-section carving, and WGSL compute shaders.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Barrier;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use bevy_math::Vec2;
@@ -346,6 +348,16 @@ const ROW_MAJOR_D8_OFFSETS: [(isize, isize); 8] = [
 const ROW_MAJOR_D8_OPPOSITE: [u8; 8] = [7, 6, 5, 4, 3, 2, 1, 0];
 const PARALLEL_KAHN_MIN_CELLS: usize = 131_072;
 
+#[inline]
+fn should_use_parallel_kahn(len: usize, w: usize, h: usize, threads: usize) -> bool {
+    !cfg!(target_arch = "wasm32")
+        && threads > 1
+        && len >= PARALLEL_KAHN_MIN_CELLS
+        && w >= 3
+        && h >= 8
+        && len <= u32::MAX as usize
+}
+
 /// Compute D8 steepest-descent contributing drainage area (`m^2`) across a [`HeightField`].
 ///
 /// Uses an `O(N)` topological Kahn pass (border-free SIMD-friendly receiver extraction,
@@ -361,21 +373,34 @@ pub fn compute_flow_accumulation(field: &HeightField) -> Vec<f32> {
     if len == 0 {
         return Vec::new();
     }
-    let data = &field.data[..len];
-    let cell_area = field.cell_size * field.cell_size;
-    let inv_cell = 1.0 / field.cell_size.max(1e-5);
+    let threads = kahn_thread_count(h);
+    compute_flow_accumulation_with_threads(&field.data[..len], w, h, field.cell_size, threads)
+}
+
+fn compute_flow_accumulation_with_threads(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    cell_size: f32,
+    threads: usize,
+) -> Vec<f32> {
+    let len = w * h;
+    let cell_area = cell_size * cell_size;
+    let inv_cell = 1.0 / cell_size.max(1e-5);
     let inv_diag = inv_cell * std::f32::consts::FRAC_1_SQRT_2;
     let offsets = grid_offsets(w, D8_OFFSETS);
 
-    if len < PARALLEL_KAHN_MIN_CELLS || w < 3 || h < 8 || len > u32::MAX as usize {
-        let dir = compute_d8_dirs_st(data, w, h, inv_cell, inv_diag);
-        let state = pull_indeg_packed_st::<false>(&dir, w, h);
-        accumulate_packed_queue_st(state, &offsets, cell_area)
-    } else {
-        let threads = kahn_thread_count(h);
+    #[cfg(not(target_arch = "wasm32"))]
+    if should_use_parallel_kahn(len, w, h, threads) {
         let dir = compute_d8_dirs_par(data, w, h, inv_cell, inv_diag, threads);
-        accumulate_parallel_atomic_kahn::<false>(&dir, w, h, &offsets, cell_area, threads)
+        return accumulate_parallel_atomic_kahn::<false>(&dir, w, h, &offsets, cell_area, threads);
     }
+    #[cfg(target_arch = "wasm32")]
+    debug_assert!(!should_use_parallel_kahn(len, w, h, threads));
+
+    let dir = compute_d8_dirs_st(data, w, h, inv_cell, inv_diag);
+    let state = pull_indeg_packed_st::<false>(&dir, w, h);
+    accumulate_packed_queue_st(state, &offsets, cell_area)
 }
 
 /// Compute unit-cell D8 flow accumulation counts using row-major `(-1..=1) x (-1..=1)`
@@ -392,20 +417,33 @@ pub(crate) fn compute_flow_counts_row_major_d8(
     if len == 0 {
         return Vec::new();
     }
-    let data = &data[..len];
+    let threads = kahn_thread_count(h);
+    compute_flow_counts_row_major_d8_with_threads(&data[..len], w, h, cell_m, threads)
+}
+
+fn compute_flow_counts_row_major_d8_with_threads(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    cell_m: f32,
+    threads: usize,
+) -> Vec<f32> {
+    let len = w * h;
     let dist_card = cell_m;
     let dist_diag = cell_m * std::f32::consts::SQRT_2;
     let offsets = grid_offsets(w, ROW_MAJOR_D8_OFFSETS);
 
-    if len < PARALLEL_KAHN_MIN_CELLS || w < 3 || h < 8 || len > u32::MAX as usize {
-        let dir = compute_row_major_dirs_st(data, w, h, dist_card, dist_diag);
-        let state = pull_indeg_packed_st::<true>(&dir, w, h);
-        accumulate_packed_queue_st(state, &offsets, 1.0)
-    } else {
-        let threads = kahn_thread_count(h);
+    #[cfg(not(target_arch = "wasm32"))]
+    if should_use_parallel_kahn(len, w, h, threads) {
         let dir = compute_row_major_dirs_par(data, w, h, dist_card, dist_diag, threads);
-        accumulate_parallel_atomic_kahn::<true>(&dir, w, h, &offsets, 1.0, threads)
+        return accumulate_parallel_atomic_kahn::<true>(&dir, w, h, &offsets, 1.0, threads);
     }
+    #[cfg(target_arch = "wasm32")]
+    debug_assert!(!should_use_parallel_kahn(len, w, h, threads));
+
+    let dir = compute_row_major_dirs_st(data, w, h, dist_card, dist_diag);
+    let state = pull_indeg_packed_st::<true>(&dir, w, h);
+    accumulate_packed_queue_st(state, &offsets, 1.0)
 }
 
 #[inline]
@@ -420,12 +458,20 @@ fn grid_offsets(w: usize, dirs: [(isize, isize); 8]) -> [isize; 8] {
 
 #[inline]
 fn kahn_thread_count(h: usize) -> usize {
-    std::thread::available_parallelism()
-        .map(std::num::NonZeroUsize::get)
-        .unwrap_or(1)
-        .min(16)
-        .min(h / 4)
-        .max(1)
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = h;
+        1
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(1)
+            .min(16)
+            .min(h / 4)
+            .max(1)
+    }
 }
 
 #[inline]
@@ -602,6 +648,7 @@ fn compute_d8_dirs_st(data: &[f32], w: usize, h: usize, inv_cell: f32, inv_diag:
     dir
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn compute_d8_dirs_par(
     data: &[f32],
     w: usize,
@@ -610,6 +657,9 @@ fn compute_d8_dirs_par(
     inv_diag: f32,
     threads: usize,
 ) -> Vec<u8> {
+    if threads <= 1 {
+        return compute_d8_dirs_st(data, w, h, inv_cell, inv_diag);
+    }
     let all_fin = all_heights_finite(data);
     let rows_per = h.div_ceil(threads);
     let mut dir = vec![NO_RECEIVER; w * h];
@@ -753,6 +803,7 @@ fn compute_row_major_dirs_st(
     dir
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn compute_row_major_dirs_par(
     data: &[f32],
     w: usize,
@@ -761,6 +812,9 @@ fn compute_row_major_dirs_par(
     dist_diag: f32,
     threads: usize,
 ) -> Vec<u8> {
+    if threads <= 1 {
+        return compute_row_major_dirs_st(data, w, h, dist_card, dist_diag);
+    }
     let rows_per = h.div_ceil(threads);
     let mut dir = vec![NO_RECEIVER; w * h];
     std::thread::scope(|scope| {
@@ -917,6 +971,7 @@ fn accumulate_packed_queue_st(mut state: Vec<u8>, offsets: &[isize; 8], cell_are
     area
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn accumulate_parallel_atomic_kahn<const ROW_MAJOR: bool>(
     dir: &[u8],
     w: usize,
@@ -925,6 +980,10 @@ fn accumulate_parallel_atomic_kahn<const ROW_MAJOR: bool>(
     cell_area: f32,
     threads: usize,
 ) -> Vec<f32> {
+    if threads <= 1 {
+        let state = pull_indeg_packed_st::<ROW_MAJOR>(dir, w, h);
+        return accumulate_packed_queue_st(state, offsets, cell_area);
+    }
     let len = w * h;
     let rows_per = h.div_ceil(threads);
     let actual_threads = h.div_ceil(rows_per);
@@ -2514,6 +2573,58 @@ mod tests {
         let rm512 = compute_flow_counts_row_major_d8(&hf512_dyadic.data, 512, 512, 1.5);
         let rm512_ref = compute_flow_counts_row_major_reference(&hf512_dyadic.data, 512, 512, 1.5);
         assert_eq!(rm512, rm512_ref);
+    }
+
+    #[test]
+    fn serial_worker_dispatch_matches_parallel_and_guards_wasm() {
+        let hf512 = make_realistic_terrain(512, 512, 1.5);
+        let len = (hf512.width as usize) * (hf512.height as usize);
+        assert!(!should_use_parallel_kahn(len, 512, 512, 0));
+        assert!(!should_use_parallel_kahn(len, 512, 512, 1));
+        assert_eq!(
+            should_use_parallel_kahn(len, 512, 512, 4),
+            !cfg!(target_arch = "wasm32")
+        );
+
+        let serial_d8 =
+            compute_flow_accumulation_with_threads(&hf512.data, 512, 512, hf512.cell_size, 1);
+        let default_d8 = compute_flow_accumulation(&hf512);
+        assert_eq!(serial_d8, default_d8);
+
+        let serial_rm =
+            compute_flow_counts_row_major_d8_with_threads(&hf512.data, 512, 512, hf512.cell_size, 1);
+        let default_rm =
+            compute_flow_counts_row_major_d8(&hf512.data, 512, 512, hf512.cell_size);
+        assert_eq!(serial_rm, default_rm);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let inv_cell = 1.0 / hf512.cell_size.max(1e-5);
+            let inv_diag = inv_cell * std::f32::consts::FRAC_1_SQRT_2;
+            let st_dirs = compute_d8_dirs_st(&hf512.data, 512, 512, inv_cell, inv_diag);
+            assert_eq!(
+                compute_d8_dirs_par(&hf512.data, 512, 512, inv_cell, inv_diag, 1),
+                st_dirs
+            );
+            let rm_st = compute_row_major_dirs_st(
+                &hf512.data,
+                512,
+                512,
+                hf512.cell_size,
+                hf512.cell_size * std::f32::consts::SQRT_2,
+            );
+            assert_eq!(
+                compute_row_major_dirs_par(
+                    &hf512.data,
+                    512,
+                    512,
+                    hf512.cell_size,
+                    hf512.cell_size * std::f32::consts::SQRT_2,
+                    1,
+                ),
+                rm_st
+            );
+        }
     }
 
     #[test]
