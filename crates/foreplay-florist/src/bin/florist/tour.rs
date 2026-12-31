@@ -192,7 +192,7 @@ pub fn run(o: &Options, dir: &Path) {
     let at = h.on_map(0.52, 0.47);
     h.click(at);
     h.settle();
-    assert_eq!(h.tool.world().planted.last().map(|p| p.stands.len()), Some(1), "a click with a house picked puts one house there");
+    assert_eq!(h.tool.world().planted.last().map(|p| p.stands().len()), Some(1), "a click with a house picked puts one house there");
     h.keep(dir, "4-place");
 
     // a swap keeps every place
@@ -244,7 +244,7 @@ fn large(h: &mut Hand, dir: &Path) {
     h.settle();
     let ruled = h.tool.world().count();
     assert!(ruled > 0 && ruled < all * 3 / 4, "{ruled} of {all} are left by the rule");
-    let steep = |h: &Hand| h.tool.world().planted[0].stands.iter().filter(|s| h.tool.world().map.normal(s.place.at.x, s.place.at.z).y < 24.5f32.to_radians().cos()).count();
+    let steep = |h: &Hand| h.tool.world().planted[0].stands().iter().filter(|s| h.tool.world().map.normal(s.place.at.x, s.place.at.z).y < 24.5f32.to_radians().cos()).count();
     assert_eq!(steep(h), 0);
     h.keep(dir, "1-own-rule");
 
@@ -269,7 +269,7 @@ fn large(h: &mut Hand, dir: &Path) {
     let t = Instant::now();
     h.settle();
     println!("{} things there after {:?}", h.tool.world().count(), t.elapsed());
-    assert!(h.tool.world().planted[2].stands.is_empty() && !before[2].stands.is_empty(), "nobody sees the daisies from here");
+    assert!(h.tool.world().planted[2].stands().is_empty() && !before[2].stands().is_empty(), "nobody sees the daisies from here");
     h.tool.chosen = None;
     h.keep(dir, "3-far-away");
 }

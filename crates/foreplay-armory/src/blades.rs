@@ -258,7 +258,7 @@ pub fn blade(what: Blade) -> BuildingModel {
         Blade::Dagger => dagger(),
         Blade::Hatchet => hatchet(),
     }
-    .m
+    .finish()
 }
 
 #[cfg(test)]

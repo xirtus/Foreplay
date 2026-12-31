@@ -65,7 +65,7 @@ use super::causal_matsynth::{
 use super::denoiser::{
     C_FACTOR_FLOOR, DEFAULT_FAST_FRAMES_COUNT, DEFAULT_JITTER_STILLNESS_PX,
     DEFAULT_MAX_HISTORY_LENGTH, DenoiserPixelInput, ForeplayDenoiserUniforms,
-    ForeplayDenoiserWeights, MicroSssParams, PIXSOMA_V2_WEIGHT_BYTES, PixSomaV2ExternalInputs,
+    ForeplayDenoiserWeights, MicroSssParams, PIXSOMA_V2_WEIGHT_BYTES,
     PixSomaV2GpuRunner, PixSomaV2Scale, PixSomaV2Weights, PixSomaV2WeightsError,
     PortraitRealismConfig, PortraitSurfaceGuide,
     QuantizedConv3x3UniformWeights, ReflectanceTable16x16, ShortLongLayerState, TemporalMemory8Ch,
@@ -3921,14 +3921,25 @@ struct RealVideoBridgeUniforms {
 
 const _: () = assert!(std::mem::size_of::<RealVideoBridgeUniforms>() == 80);
 
-/// Zero-readback GPU bridge shader packing `RayPipeline`'s resident `full_hdr_stor_buf` +
-/// `full_surface_buf` into camera-space linear HDR (`Rgba16Float` with planar `view_z` / locked-UI
-/// sentinel in `.a`), linear planar depth (`R32Float`), octahedral camera-space normal + motion
-/// guide (`Rgba8Snorm`), and 16 B/px `PortraitSurfaceGuide` storage records in one pass
-/// (`<= 3` storage textures, `<= 3` storage buffers, strictly `Capabilities::empty()` valid).
+const BRIDGE_FLAG_WRITE_GUIDE: u32 = 1u32;
+const BRIDGE_FLAG_WRITE_PORTRAIT: u32 = 1u32 << 1;
+const BRIDGE_FLAG_WRITE_PIXSOMA: u32 = 1u32 << 2;
+const BRIDGE_FLAG_MASK_HDR_IN_PLACE: u32 = 1u32 << 3;
+
+/// Zero-readback single-pass GPU bridge shader packing `RayPipeline`'s resident
+/// `full_hdr_stor_buf` + `full_surface_buf` directly into:
+/// - camera-space linear HDR (`Rgba16Float` with planar `view_z` / locked-UI sentinel in `.a`),
+/// - linear planar depth (`R32Float`),
+/// - optional octahedral camera-space normal + motion guide (`Rgba8Snorm`, when camera is active),
+/// - optional 16 B/px `PortraitSurfaceGuide` storage records (when portrait is active),
+/// - optional 16 B/px `PixSomaV2SurfaceCompact` storage records + `Rgba8Unorm` locked-UI mask
+///   (when PixSoma-Cine v2 is active — eliminating `WGSL_RV_BRIDGE_PACK_PIXSOMA`, its 55.4 MiB
+///   intermediate 1080p textures, and `PixSomaV2GpuRunner::encode_pack_external_surfaces`).
+///
+/// Uses strictly `<= 4` storage textures and `<= 4` storage buffers (`Capabilities::empty()` valid).
 const WGSL_RV_BRIDGE_PACK_A: &str = r#"
 struct RealVideoBridgeUniforms {
-    dims: vec4<u32>,
+    dims: vec4<u32>, // x = w, y = h, z = BRIDGE_FLAG_*, w = 0
     cam_origin: vec4<f32>,
     cam_right: vec4<f32>,
     cam_up: vec4<f32>,
@@ -3949,6 +3960,13 @@ struct PortraitSurfaceGuide {
     flags_rough_ao: u32,
 };
 
+struct PixSomaV2SurfaceCompact {
+    normal_oct: u32,
+    albedo_rgb9e5: u32,
+    motion_f16x2: u32,
+    depth_flags_rough: u32,
+};
+
 @group(0) @binding(0) var<uniform> u: RealVideoBridgeUniforms;
 @group(0) @binding(1) var<storage, read> full_hdr: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> full_surf: array<RaysHouseSurface>;
@@ -3956,12 +3974,20 @@ struct PortraitSurfaceGuide {
 @group(0) @binding(4) var bridge_depth_tex: texture_storage_2d<r32float, write>;
 @group(0) @binding(5) var bridge_guide_tex: texture_storage_2d<rgba8snorm, write>;
 @group(0) @binding(6) var<storage, read_write> portrait_surfaces: array<PortraitSurfaceGuide>;
+@group(0) @binding(7) var<storage, read_write> pixsoma_surfaces_out: array<PixSomaV2SurfaceCompact>;
+@group(0) @binding(8) var pixsoma_ui_mask_tex: texture_storage_2d<rgba8unorm, write>;
+
+const BRIDGE_FLAG_WRITE_GUIDE: u32 = 1u;
+const BRIDGE_FLAG_WRITE_PORTRAIT: u32 = 2u;
+const BRIDGE_FLAG_WRITE_PIXSOMA: u32 = 4u;
+const BRIDGE_FLAG_MASK_HDR_IN_PLACE: u32 = 8u;
 
 const SURFACE_FLAG_SSS_SKIN: u32 = 256u;
 const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
 const PORTRAIT_FLAG_SKIN: u32 = 1u;
 const PORTRAIT_FLAG_LOCKED_TEXT: u32 = 2u;
 const LOCKED_UI_ALPHA_SENTINEL: f32 = -65000.0;
+const F16_MAX_FINITE: f32 = 65504.0;
 
 fn rvb_is_finite(v: f32) -> bool {
     return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
@@ -3973,6 +3999,35 @@ fn rvb_sanitize_hdr(v: f32) -> f32 {
 
 fn rvb_sanitize_finite(v: f32, fallback: f32) -> f32 {
     return select(fallback, clamp(v, -65000.0, 65000.0), rvb_is_finite(v));
+}
+
+// Pure-u32 IEEE-754 binary32 -> binary16 encoder including subnormals
+// (matches WGSL_PIXSOMA_V2_PACK_EXTERNAL bit-for-bit; Capabilities::empty() valid).
+fn rvb_f32_to_f16_u16(val: f32) -> u32 {
+    let clamped = clamp(select(0.0, val, rvb_is_finite(val)), -F16_MAX_FINITE, F16_MAX_FINITE);
+    let bits = bitcast<u32>(clamped);
+    let sign = (bits >> 16u) & 0x8000u;
+    let exp_raw = i32((bits >> 23u) & 0xFFu) - 127;
+    let mant = bits & 0x007FFFFFu;
+    if (exp_raw < -24) {
+        return sign;
+    }
+    if (exp_raw < -14) {
+        let shift = u32(-14 - exp_raw);
+        let full_m = mant | 0x00800000u;
+        let sub_m = (full_m + (1u << (12u + shift))) >> (13u + shift);
+        return sign | min(sub_m, 0x03FFu);
+    }
+    if (exp_raw > 15) {
+        return sign | 0x7BFFu;
+    }
+    let h_exp = u32(exp_raw + 15) << 10u;
+    let h_mant = (mant + 0x00001000u) >> 13u;
+    return sign | (h_exp + h_mant);
+}
+
+fn rvb_pack_f16x2_u32(a: f32, b: f32) -> u32 {
+    return rvb_f32_to_f16_u16(a) | (rvb_f32_to_f16_u16(b) << 16u);
 }
 
 fn rvb_oct_encode(n_in: vec3<f32>) -> vec2<f32> {
@@ -4011,12 +4066,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= w || gid.y >= h) {
         return;
     }
+    let bridge_flags = u.dims.z;
     let idx = gid.y * w + gid.x;
     let coord = vec2<i32>(i32(gid.x), i32(gid.y));
     let hdr_raw = full_hdr[idx];
     let surf = full_surf[idx];
 
-    let hdr_rgb = vec3<f32>(
+    var hdr_rgb = vec3<f32>(
         rvb_sanitize_hdr(hdr_raw.x),
         rvb_sanitize_hdr(hdr_raw.y),
         rvb_sanitize_hdr(hdr_raw.z),
@@ -4024,6 +4080,41 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let raw_flags = bitcast<u32>(surf.motion_flags_id.z);
     let is_locked_ui = (raw_flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u;
     let is_skin = (raw_flags & SURFACE_FLAG_SSS_SKIN) != 0u;
+
+    // When neither portrait nor camera is active and cinema/PixSoma is active, mask locked-UI
+    // pixels with adjacent non-locked scene mean right here in Pass 1 (eliminating the separate
+    // rh_rv_mask_cinema_hdr pass and its 15.82 MiB 1080p intermediate texture).
+    if (((bridge_flags & BRIDGE_FLAG_MASK_HDR_IN_PLACE) != 0u) && is_locked_ui) {
+        let wi = i32(w);
+        let hi = i32(h);
+        var acc = vec3<f32>(0.0);
+        var count = 0.0;
+        let offs = array<vec2<i32>, 4>(
+            vec2<i32>(1, 0),
+            vec2<i32>(-1, 0),
+            vec2<i32>(0, 1),
+            vec2<i32>(0, -1),
+        );
+        for (var k = 0u; k < 4u; k = k + 1u) {
+            let nc = coord + offs[k];
+            if (nc.x < 0 || nc.x >= wi || nc.y < 0 || nc.y >= hi) {
+                continue;
+            }
+            let nidx = u32(nc.y) * w + u32(nc.x);
+            let nflags = bitcast<u32>(full_surf[nidx].motion_flags_id.z);
+            if ((nflags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u) {
+                continue;
+            }
+            let nval = full_hdr[nidx];
+            acc = acc + vec3<f32>(
+                rvb_sanitize_hdr(nval.x),
+                rvb_sanitize_hdr(nval.y),
+                rvb_sanitize_hdr(nval.z),
+            );
+            count = count + 1.0;
+        }
+        hdr_rgb = select(vec3<f32>(0.0), acc / count, count > 0.0);
+    }
 
     // Exact planar camera-space linear view depth (matches PortraitSurfaceGuide::from_surface).
     var view_z = -1.0;
@@ -4061,130 +4152,65 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let oct = rvb_oct_encode(n_cam);
+    let oct_packed = pack2x16snorm(oct);
     let mot_x = rvb_sanitize_finite(surf.motion_flags_id.x, 0.0);
     let mot_y = rvb_sanitize_finite(surf.motion_flags_id.y, 0.0);
     let hdr_alpha = select(select(10000.0, view_z, view_z > 0.0), LOCKED_UI_ALPHA_SENTINEL, is_locked_ui);
 
     textureStore(bridge_hdr_tex, coord, vec4<f32>(hdr_rgb, hdr_alpha));
     textureStore(bridge_depth_tex, coord, vec4<f32>(view_z, 0.0, 0.0, 1.0));
-    textureStore(
-        bridge_guide_tex,
-        coord,
-        vec4<f32>(
-            oct.x,
-            oct.y,
-            clamp(mot_x * (1.0 / 32.0), -1.0, 1.0),
-            clamp(mot_y * (1.0 / 32.0), -1.0, 1.0),
-        ),
-    );
 
-    let p_flags = select(0u, PORTRAIT_FLAG_SKIN, is_skin)
-        | select(0u, PORTRAIT_FLAG_LOCKED_TEXT, is_locked_ui);
-    let rough = clamp(rvb_sanitize_finite(surf.normal_roughness.w, 0.5), 0.0, 1.0);
-    let rough_u8 = min(u32(round(rough * 255.0)), 255u);
-    let sss_u8 = select(0u, 255u, is_skin);
-    let flags_rough_ao = p_flags | (rough_u8 << 8u) | (128u << 16u) | (sss_u8 << 24u);
-    portrait_surfaces[idx] = PortraitSurfaceGuide(
-        pack2x16snorm(oct),
-        view_z,
-        rvb_pack_rgb9e5(surf.albedo_metallic.rgb),
-        flags_rough_ao,
-    );
-}
-"#;
-
-/// Zero-readback GPU bridge shader packing `RaysHouseSurface` attributes into the 4 auxiliary
-/// textures consumed by [`PixSomaV2GpuRunner::bind_external_inputs`] (`<= 4` storage textures).
-const WGSL_RV_BRIDGE_PACK_PIXSOMA: &str = r#"
-struct RealVideoBridgeUniforms {
-    dims: vec4<u32>,
-    cam_origin: vec4<f32>,
-    cam_right: vec4<f32>,
-    cam_up: vec4<f32>,
-    cam_fwd: vec4<f32>,
-};
-
-struct RaysHouseSurface {
-    pos_depth: vec4<f32>,
-    normal_roughness: vec4<f32>,
-    albedo_metallic: vec4<f32>,
-    motion_flags_id: vec4<f32>,
-};
-
-@group(0) @binding(0) var<uniform> u: RealVideoBridgeUniforms;
-@group(0) @binding(1) var<storage, read> full_surf: array<RaysHouseSurface>;
-@group(0) @binding(2) var pixsoma_motion_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(3) var pixsoma_normal_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(4) var pixsoma_albedo_rough_tex: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(5) var pixsoma_ui_mask_tex: texture_storage_2d<rgba8unorm, write>;
-
-const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
-
-fn rvbp_is_finite(v: f32) -> bool {
-    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
-}
-
-fn rvbp_sanitize_finite(v: f32, fallback: f32) -> f32 {
-    return select(fallback, clamp(v, -65000.0, 65000.0), rvbp_is_finite(v));
-}
-
-@compute @workgroup_size(8, 8, 1)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let w = u.dims.x;
-    let h = u.dims.y;
-    if (gid.x >= w || gid.y >= h) {
-        return;
+    if ((bridge_flags & BRIDGE_FLAG_WRITE_GUIDE) != 0u) {
+        textureStore(
+            bridge_guide_tex,
+            coord,
+            vec4<f32>(
+                oct.x,
+                oct.y,
+                clamp(mot_x * (1.0 / 32.0), -1.0, 1.0),
+                clamp(mot_y * (1.0 / 32.0), -1.0, 1.0),
+            ),
+        );
     }
-    let idx = gid.y * w + gid.x;
-    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
-    let surf = full_surf[idx];
-    let raw_flags = bitcast<u32>(surf.motion_flags_id.z);
-    let is_locked_ui = (raw_flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u;
 
-    let mot_x = rvbp_sanitize_finite(surf.motion_flags_id.x, 0.0);
-    let mot_y = rvbp_sanitize_finite(surf.motion_flags_id.y, 0.0);
-    let inv_w = 1.0 / f32(max(w, 1u));
-    let inv_h = 1.0 / f32(max(h, 1u));
-    // WGSL_PIXSOMA_V2_PACK_EXTERNAL multiplies by -dims to recover signed pixel motion.
-    textureStore(
-        pixsoma_motion_tex,
-        coord,
-        vec4<f32>(-mot_x * inv_w, -mot_y * inv_h, 0.0, 0.0),
-    );
-
-    var n_cam = vec3<f32>(0.0, 0.0, 1.0);
-    if (rvbp_is_finite(surf.normal_roughness.x)
-        && rvbp_is_finite(surf.normal_roughness.y)
-        && rvbp_is_finite(surf.normal_roughness.z))
-    {
-        let wn_len = length(surf.normal_roughness.xyz);
-        if (rvbp_is_finite(wn_len) && wn_len > 1e-6) {
-            let wn = surf.normal_roughness.xyz / wn_len;
-            let nc = vec3<f32>(
-                dot(wn, u.cam_right.xyz),
-                dot(wn, u.cam_up.xyz),
-                dot(wn, -u.cam_fwd.xyz),
-            );
-            let nc_len = length(nc);
-            if (rvbp_is_finite(nc_len) && nc_len > 1e-6) {
-                n_cam = nc / nc_len;
-            }
-        }
+    let need_alb = (bridge_flags & (BRIDGE_FLAG_WRITE_PORTRAIT | BRIDGE_FLAG_WRITE_PIXSOMA)) != 0u;
+    var alb_rgb9e5 = 0u;
+    var rough = 0.5;
+    if (need_alb) {
+        alb_rgb9e5 = rvb_pack_rgb9e5(surf.albedo_metallic.rgb);
+        rough = clamp(rvb_sanitize_finite(surf.normal_roughness.w, 0.5), 0.0, 1.0);
     }
-    textureStore(pixsoma_normal_tex, coord, vec4<f32>(n_cam, 0.0));
 
-    let alb = vec3<f32>(
-        clamp(rvbp_sanitize_finite(surf.albedo_metallic.x, 0.0), 0.0, 65000.0),
-        clamp(rvbp_sanitize_finite(surf.albedo_metallic.y, 0.0), 0.0, 65000.0),
-        clamp(rvbp_sanitize_finite(surf.albedo_metallic.z, 0.0), 0.0, 65000.0),
-    );
-    let rough = clamp(rvbp_sanitize_finite(surf.normal_roughness.w, 0.5), 0.0, 1.0);
-    textureStore(pixsoma_albedo_rough_tex, coord, vec4<f32>(alb, rough));
-    textureStore(
-        pixsoma_ui_mask_tex,
-        coord,
-        vec4<f32>(select(0.0, 1.0, is_locked_ui), 0.0, 0.0, 1.0),
-    );
+    if ((bridge_flags & BRIDGE_FLAG_WRITE_PORTRAIT) != 0u) {
+        let p_flags = select(0u, PORTRAIT_FLAG_SKIN, is_skin)
+            | select(0u, PORTRAIT_FLAG_LOCKED_TEXT, is_locked_ui);
+        let rough_u8 = min(u32(round(rough * 255.0)), 255u);
+        let sss_u8 = select(0u, 255u, is_skin);
+        let flags_rough_ao = p_flags | (rough_u8 << 8u) | (128u << 16u) | (sss_u8 << 24u);
+        portrait_surfaces[idx] = PortraitSurfaceGuide(
+            oct_packed,
+            view_z,
+            alb_rgb9e5,
+            flags_rough_ao,
+        );
+    }
+
+    if ((bridge_flags & BRIDGE_FLAG_WRITE_PIXSOMA) != 0u) {
+        let ps_flags = select(0u, SURFACE_FLAG_LOCKED_TEXT_OR_UI, is_locked_ui);
+        let depth_f16 = rvb_f32_to_f16_u16(clamp(view_z, -F16_MAX_FINITE, F16_MAX_FINITE));
+        let rough4 = min(u32(round(rough * 15.0)), 15u);
+        pixsoma_surfaces_out[idx] = PixSomaV2SurfaceCompact(
+            oct_packed,
+            alb_rgb9e5,
+            rvb_pack_f16x2_u32(mot_x, mot_y),
+            depth_f16 | (ps_flags << 16u) | (rough4 << 28u),
+        );
+        textureStore(
+            pixsoma_ui_mask_tex,
+            coord,
+            vec4<f32>(select(0.0, 1.0, is_locked_ui), 0.0, 0.0, 1.0),
+        );
+    }
 }
 "#;
 
@@ -4395,36 +4421,79 @@ enum RealVideoOutputKind {
     CinemaRgba8,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RealVideoVramBreakdown {
+    uniform_and_dummy_bytes: u64,
+    bridge_core_bytes: u64,
+    portrait_bytes: u64,
+    camera_bytes: u64,
+    cinema_mask_bytes: u64,
+    pixsoma_ui_mask_bytes: u64,
+    pixsoma_runner_bytes: u64,
+    fused_cine_bytes: u64,
+    cinema_bytes: u64,
+}
+
+impl RealVideoVramBreakdown {
+    #[inline]
+    fn bridge_bytes(self) -> u64 {
+        self.bridge_core_bytes
+            + self.portrait_bytes
+            + self.camera_bytes
+            + self.cinema_mask_bytes
+            + self.pixsoma_ui_mask_bytes
+    }
+
+    #[inline]
+    fn total_bytes(self) -> u64 {
+        self.uniform_and_dummy_bytes
+            + self.bridge_bytes()
+            + self.pixsoma_runner_bytes
+            + self.fused_cine_bytes
+            + self.cinema_bytes
+    }
+}
+
 #[derive(Debug)]
-struct RealVideoPostTargets {
+struct RealVideoCoreTargets {
     width: u32,
     height: u32,
-    q_w: u32,
-    q_h: u32,
-    mask_w: u32,
-    mask_h: u32,
     bridge_hdr_view: wgpu::TextureView,
     bridge_depth_view: wgpu::TextureView,
-    bridge_guide_view: wgpu::TextureView,
-    cinema_masked_hdr_view: wgpu::TextureView,
+}
+
+#[derive(Debug)]
+struct RealVideoPortraitTargets {
     portrait_surfaces_buf: wgpu::Buffer,
     portrait_out_tex: wgpu::Texture,
     portrait_out_view: wgpu::TextureView,
     portrait_bg: wgpu::BindGroup,
-    camera_out_tex: wgpu::Texture,
-    camera_out_view: wgpu::TextureView,
-    camera_mask_bg_from_bridge: wgpu::BindGroup,
-    camera_mask_bg_from_portrait: wgpu::BindGroup,
-    camera_dilate_bg: wgpu::BindGroup,
-    camera_main_bg_from_bridge: wgpu::BindGroup,
-    camera_main_bg_from_portrait: wgpu::BindGroup,
 }
 
 #[derive(Debug)]
-struct RealVideoPixSomaBridgeTextures {
-    motion_view: wgpu::TextureView,
-    normal_view: wgpu::TextureView,
-    albedo_rough_view: wgpu::TextureView,
+struct RealVideoCameraTargets {
+    q_w: u32,
+    q_h: u32,
+    mask_w: u32,
+    mask_h: u32,
+    bridge_guide_view: wgpu::TextureView,
+    mask_a_view: wgpu::TextureView,
+    mask_b_view: wgpu::TextureView,
+    camera_out_tex: wgpu::Texture,
+    camera_out_view: wgpu::TextureView,
+    camera_dilate_bg: wgpu::BindGroup,
+    camera_mask_bg: Option<wgpu::BindGroup>,
+    camera_main_bg: Option<wgpu::BindGroup>,
+    camera_bg_key: Option<(u64, u8)>,
+}
+
+#[derive(Debug)]
+struct RealVideoCinemaMaskTargets {
+    cinema_masked_hdr_view: wgpu::TextureView,
+}
+
+#[derive(Debug)]
+struct RealVideoPixSomaUiMask {
     ui_mask_view: wgpu::TextureView,
     vram_bytes: u64,
 }
@@ -4433,18 +4502,22 @@ struct RealVideoPixSomaBridgeTextures {
 ///
 /// Reuses the canonical upstream shaders [`WGSL_PORTRAIT_REALISM_PASS`] and
 /// [`WGSL_REAL_VIDEO_CAMERA_PASS`] directly on GPU-resident bridge resources (avoiding CPU
-/// readbacks) while directly driving [`PixSomaV2GpuRunner`], [`FusedPixSomaCineGpuRunner`],
-/// and [`CinemaCartridgeGpuRunner`] via their zero-readback external-view binding APIs.
+/// readbacks) while directly driving [`PixSomaV2GpuRunner`] (via [`PixSomaV2GpuRunner::new_external`]
+/// with compact surfaces written directly in `WGSL_RV_BRIDGE_PACK_A`),
+/// [`FusedPixSomaCineGpuRunner`], and [`CinemaCartridgeGpuRunner`].
+/// Every optional stage's VRAM is gated strictly on its active [`RealVideoPostConfig`] field.
 #[derive(Debug)]
 struct RealVideoPostPipeState {
     bridge_u_buf: wgpu::Buffer,
     portrait_u_buf: wgpu::Buffer,
     camera_u_buf: wgpu::Buffer,
     linear_sampler: wgpu::Sampler,
+    dummy_guide_view: wgpu::TextureView,
+    dummy_ui_mask_view: wgpu::TextureView,
+    dummy_portrait_surfaces_buf: wgpu::Buffer,
+    dummy_pixsoma_surfaces_buf: wgpu::Buffer,
     bridge_a_bgl: wgpu::BindGroupLayout,
     bridge_a_pipe: wgpu::ComputePipeline,
-    bridge_pixsoma_bgl: wgpu::BindGroupLayout,
-    bridge_pixsoma_pipe: wgpu::ComputePipeline,
     portrait_bgl: wgpu::BindGroupLayout,
     portrait_pipe: wgpu::ComputePipeline,
     camera_mask_bgl: wgpu::BindGroupLayout,
@@ -4459,27 +4532,28 @@ struct RealVideoPostPipeState {
     unpack_rgba8_pipe: wgpu::ComputePipeline,
     restore_ui_rgba8_bgl: wgpu::BindGroupLayout,
     restore_ui_rgba8_pipe: wgpu::ComputePipeline,
-    targets: Option<RealVideoPostTargets>,
-    pixsoma_bridge_tex: Option<RealVideoPixSomaBridgeTextures>,
+    core_targets: Option<RealVideoCoreTargets>,
+    portrait_targets: Option<RealVideoPortraitTargets>,
+    camera_targets: Option<RealVideoCameraTargets>,
+    cinema_mask_targets: Option<RealVideoCinemaMaskTargets>,
+    pixsoma_ui_mask: Option<RealVideoPixSomaUiMask>,
     pixsoma_runner: Option<PixSomaV2GpuRunner>,
     fused_cine_runner: Option<FusedPixSomaCineGpuRunner>,
     fused_out_tex: Option<wgpu::Texture>,
     fused_out_view: Option<wgpu::TextureView>,
-    pixsoma_bound: bool,
+    last_pixsoma_hdr_key: Option<(u64, u8)>,
     last_pixsoma_weights: Option<PixSomaV2Weights>,
     last_fused_cartridge: Option<CinemaStockCartridge>,
     last_fused_clob: Option<Option<ClobV2>>,
     cinema_runner: Option<CinemaCartridgeGpuRunner>,
     cinema_out_tex: Option<wgpu::Texture>,
     cinema_out_view: Option<wgpu::TextureView>,
-    cinema_bound: bool,
+    last_cinema_hdr_key: Option<(u64, u8)>,
     last_cinema_cartridge: Option<CinemaStockCartridge>,
     last_cinema_clob: Option<Option<ClobV2>>,
     alloc_gen: u64,
-    bridge_a_bg_table: FixedBindingTable<3>,
+    bridge_a_bg_table: FixedBindingTable<4>,
     bridge_a_bg: Option<wgpu::BindGroup>,
-    bridge_pixsoma_bg_table: FixedBindingTable<2>,
-    bridge_pixsoma_bg: Option<wgpu::BindGroup>,
     cinema_mask_hdr_bg_table: FixedBindingTable<3>,
     cinema_mask_hdr_bg: Option<wgpu::BindGroup>,
     cinema_unpack_bg_table: FixedBindingTable<3>,
@@ -4561,6 +4635,39 @@ impl RealVideoPostPipeState {
             ..Default::default()
         });
 
+        let mk_dummy_tex = |label: &str, format: wgpu::TextureFormat| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            tex.create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let dummy_guide_view = mk_dummy_tex("rh_rv_dummy_guide", wgpu::TextureFormat::Rgba8Snorm);
+        let dummy_ui_mask_view =
+            mk_dummy_tex("rh_rv_dummy_ui_mask", wgpu::TextureFormat::Rgba8Unorm);
+        let dummy_portrait_surfaces_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_rv_dummy_portrait_surf"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let dummy_pixsoma_surfaces_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_rv_dummy_pixsoma_surf"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+
         let mk_pipe = |label: &str,
                        module: &wgpu::ShaderModule,
                        entry: &str,
@@ -4594,32 +4701,11 @@ impl RealVideoPostPipeState {
                 stex_entry(4, wgpu::TextureFormat::R32Float),
                 stex_entry(5, wgpu::TextureFormat::Rgba8Snorm),
                 storage_entry(6, false),
+                storage_entry(7, false),
+                stex_entry(8, wgpu::TextureFormat::Rgba8Unorm),
             ],
         });
         let bridge_a_pipe = mk_pipe("rh_rv_bridge_pack_a", &bridge_a_mod, "main", &bridge_a_bgl);
-
-        let bridge_ps_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("rh_rv_bridge_pack_pixsoma_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(WGSL_RV_BRIDGE_PACK_PIXSOMA.into()),
-        });
-        let bridge_pixsoma_bgl =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("rh_rv_bridge_pack_pixsoma_bgl"),
-                entries: &[
-                    uniform_entry(0),
-                    storage_entry(1, true),
-                    stex_entry(2, wgpu::TextureFormat::Rgba16Float),
-                    stex_entry(3, wgpu::TextureFormat::Rgba16Float),
-                    stex_entry(4, wgpu::TextureFormat::Rgba16Float),
-                    stex_entry(5, wgpu::TextureFormat::Rgba8Unorm),
-                ],
-            });
-        let bridge_pixsoma_pipe = mk_pipe(
-            "rh_rv_bridge_pack_pixsoma",
-            &bridge_ps_mod,
-            "main",
-            &bridge_pixsoma_bgl,
-        );
 
         let portrait_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rh_rv_portrait_realism_wgsl"),
@@ -4760,10 +4846,12 @@ impl RealVideoPostPipeState {
             portrait_u_buf,
             camera_u_buf,
             linear_sampler,
+            dummy_guide_view,
+            dummy_ui_mask_view,
+            dummy_portrait_surfaces_buf,
+            dummy_pixsoma_surfaces_buf,
             bridge_a_bgl,
             bridge_a_pipe,
-            bridge_pixsoma_bgl,
-            bridge_pixsoma_pipe,
             portrait_bgl,
             portrait_pipe,
             camera_mask_bgl,
@@ -4778,27 +4866,28 @@ impl RealVideoPostPipeState {
             unpack_rgba8_pipe,
             restore_ui_rgba8_bgl,
             restore_ui_rgba8_pipe,
-            targets: None,
-            pixsoma_bridge_tex: None,
+            core_targets: None,
+            portrait_targets: None,
+            camera_targets: None,
+            cinema_mask_targets: None,
+            pixsoma_ui_mask: None,
             pixsoma_runner: None,
             fused_cine_runner: None,
             fused_out_tex: None,
             fused_out_view: None,
-            pixsoma_bound: false,
+            last_pixsoma_hdr_key: None,
             last_pixsoma_weights: None,
             last_fused_cartridge: None,
             last_fused_clob: None,
             cinema_runner: None,
             cinema_out_tex: None,
             cinema_out_view: None,
-            cinema_bound: false,
+            last_cinema_hdr_key: None,
             last_cinema_cartridge: None,
             last_cinema_clob: None,
             alloc_gen: 0,
             bridge_a_bg_table: FixedBindingTable::new(),
             bridge_a_bg: None,
-            bridge_pixsoma_bg_table: FixedBindingTable::new(),
-            bridge_pixsoma_bg: None,
             cinema_mask_hdr_bg_table: FixedBindingTable::new(),
             cinema_mask_hdr_bg: None,
             cinema_unpack_bg_table: FixedBindingTable::new(),
@@ -4809,25 +4898,107 @@ impl RealVideoPostPipeState {
         }
     }
 
-    fn ensure_size(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+    fn clear_resolution_targets(&mut self) {
+        self.core_targets = None;
+        self.portrait_targets = None;
+        self.camera_targets = None;
+        self.cinema_mask_targets = None;
+        self.pixsoma_ui_mask = None;
+        self.pixsoma_runner = None;
+        self.fused_cine_runner = None;
+        self.fused_out_tex = None;
+        self.fused_out_view = None;
+        self.last_pixsoma_hdr_key = None;
+        self.last_pixsoma_weights = None;
+        self.last_fused_cartridge = None;
+        self.last_fused_clob = None;
+        self.cinema_runner = None;
+        self.cinema_out_tex = None;
+        self.cinema_out_view = None;
+        self.last_cinema_hdr_key = None;
+        self.last_cinema_cartridge = None;
+        self.last_cinema_clob = None;
+        self.bridge_a_bg = None;
+        self.cinema_mask_hdr_bg = None;
+        self.cinema_unpack_bg = None;
+        self.fused_restore_bg = None;
+        self.alloc_gen = self.alloc_gen.wrapping_add(1);
+    }
+
+    fn ensure_core_size(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         let w = width.max(1);
         let h = height.max(1);
         if self
-            .targets
+            .core_targets
             .as_ref()
             .is_some_and(|t| t.width == w && t.height == h)
         {
             return;
         }
-        let q_w = w.div_ceil(4);
-        let q_h = h.div_ceil(4);
-        let mask_w = w.div_ceil(8);
-        let mask_h = h.div_ceil(8);
+        self.clear_resolution_targets();
         let extent = wgpu::Extent3d {
             width: w,
             height: h,
             depth_or_array_layers: 1,
         };
+        let bridge_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rh_rv_bridge_hdr"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let bridge_hdr_view = bridge_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bridge_depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rh_rv_bridge_depth"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let bridge_depth_view =
+            bridge_depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.core_targets = Some(RealVideoCoreTargets {
+            width: w,
+            height: h,
+            bridge_hdr_view,
+            bridge_depth_view,
+        });
+    }
+
+    fn sync_stage_allocations(
+        &mut self,
+        device: &wgpu::Device,
+        w: u32,
+        h: u32,
+        config: &RealVideoPostConfig,
+        pixsoma_temporal_reset_pending: &mut bool,
+    ) {
+        let has_portrait = config.portrait.is_some();
+        let has_camera = config.camera.is_some();
+        let has_pixsoma = config.pixsoma_weights.is_some();
+        let need_cinema_stage =
+            has_pixsoma || config.cinema_cartridge.is_some() || config.clob_v2.is_some();
+        let need_cinema_mask_tex = need_cinema_stage && (has_portrait || has_camera);
+        let need_standalone_cinema =
+            !has_pixsoma && (config.cinema_cartridge.is_some() || config.clob_v2.is_some());
+
+        let extent = wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
+        let rw_tex_usage = wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC;
         let mk_tex = |label: &str, size: wgpu::Extent3d, format: wgpu::TextureFormat, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -4840,266 +5011,218 @@ impl RealVideoPostPipeState {
                 view_formats: &[],
             })
         };
-        let rw_tex_usage = wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC;
-        let bridge_hdr_tex =
-            mk_tex("rh_rv_bridge_hdr", extent, wgpu::TextureFormat::Rgba16Float, rw_tex_usage);
-        let bridge_hdr_view = bridge_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let bridge_depth_tex = mk_tex(
-            "rh_rv_bridge_depth",
-            extent,
-            wgpu::TextureFormat::R32Float,
-            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let bridge_depth_view =
-            bridge_depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let bridge_guide_tex = mk_tex(
-            "rh_rv_bridge_guide",
-            extent,
-            wgpu::TextureFormat::Rgba8Snorm,
-            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let bridge_guide_view =
-            bridge_guide_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let cinema_masked_hdr_tex = mk_tex(
-            "rh_rv_cinema_masked_hdr",
-            extent,
-            wgpu::TextureFormat::Rgba16Float,
-            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let cinema_masked_hdr_view =
-            cinema_masked_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let portrait_surfaces_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rh_rv_portrait_surfaces"),
-            size: u64::from(w)
-                .saturating_mul(u64::from(h))
-                .saturating_mul(std::mem::size_of::<PortraitSurfaceGuide>() as u64)
-                .max(16),
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
-        let portrait_out_tex = mk_tex(
-            "rh_rv_portrait_out",
-            extent,
-            wgpu::TextureFormat::Rgba16Float,
-            rw_tex_usage,
-        );
-        let portrait_out_view =
-            portrait_out_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let portrait_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("rh_rv_portrait_bg"),
-            layout: &self.portrait_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.portrait_u_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&bridge_hdr_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: portrait_surfaces_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&portrait_out_view),
-                },
-            ],
-        });
+        let mut changed = false;
 
-        let mask_a_tex = mk_tex(
-            "rh_rv_camera_mask_a",
-            wgpu::Extent3d {
-                width: q_w,
-                height: q_h,
-                depth_or_array_layers: 1,
-            },
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let mask_b_tex = mk_tex(
-            "rh_rv_camera_mask_b",
-            wgpu::Extent3d {
-                width: mask_w,
-                height: mask_h,
-                depth_or_array_layers: 1,
-            },
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let mask_a_view = mask_a_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let mask_b_view = mask_b_tex.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let camera_out_tex = mk_tex(
-            "rh_rv_camera_out",
-            extent,
-            wgpu::TextureFormat::Rgba16Float,
-            rw_tex_usage,
-        );
-        let camera_out_view = camera_out_tex.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let mk_cam_mask_bg = |label: &str, hdr_v: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout: &self.camera_mask_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.camera_u_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(hdr_v),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: wgpu::BindingResource::TextureView(&mask_a_view),
-                    },
-                ],
-            })
-        };
-        let camera_mask_bg_from_bridge =
-            mk_cam_mask_bg("rh_rv_cam_mask_bg_bridge", &bridge_hdr_view);
-        let camera_mask_bg_from_portrait =
-            mk_cam_mask_bg("rh_rv_cam_mask_bg_portrait", &portrait_out_view);
-        let camera_dilate_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("rh_rv_cam_dilate_bg"),
-            layout: &self.camera_dilate_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: wgpu::BindingResource::TextureView(&mask_a_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 8,
-                    resource: wgpu::BindingResource::TextureView(&mask_b_view),
-                },
-            ],
-        });
-        let mk_cam_main_bg = |label: &str, hdr_v: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout: &self.camera_main_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.camera_u_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(hdr_v),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&bridge_depth_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(&bridge_guide_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: wgpu::BindingResource::TextureView(&camera_out_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: wgpu::BindingResource::TextureView(&mask_b_view),
-                    },
-                ],
-            })
-        };
-        let camera_main_bg_from_bridge =
-            mk_cam_main_bg("rh_rv_cam_main_bg_bridge", &bridge_hdr_view);
-        let camera_main_bg_from_portrait =
-            mk_cam_main_bg("rh_rv_cam_main_bg_portrait", &portrait_out_view);
-
-        self.targets = Some(RealVideoPostTargets {
-            width: w,
-            height: h,
-            q_w,
-            q_h,
-            mask_w,
-            mask_h,
-            bridge_hdr_view,
-            bridge_depth_view,
-            bridge_guide_view,
-            cinema_masked_hdr_view,
-            portrait_surfaces_buf,
-            portrait_out_tex,
-            portrait_out_view,
-            portrait_bg,
-            camera_out_tex,
-            camera_out_view,
-            camera_mask_bg_from_bridge,
-            camera_mask_bg_from_portrait,
-            camera_dilate_bg,
-            camera_main_bg_from_bridge,
-            camera_main_bg_from_portrait,
-        });
-
-        // Clear resolution-dependent lazy sub-runners so they re-allocate cleanly at (w, h).
-        self.pixsoma_bridge_tex = None;
-        self.pixsoma_runner = None;
-        self.fused_cine_runner = None;
-        self.fused_out_tex = None;
-        self.fused_out_view = None;
-        self.pixsoma_bound = false;
-        self.last_pixsoma_weights = None;
-        self.last_fused_cartridge = None;
-        self.last_fused_clob = None;
-        self.cinema_runner = None;
-        self.cinema_out_tex = None;
-        self.cinema_out_view = None;
-        self.cinema_bound = false;
-        self.last_cinema_cartridge = None;
-        self.last_cinema_clob = None;
-        self.bridge_a_bg = None;
-        self.bridge_pixsoma_bg = None;
-        self.cinema_mask_hdr_bg = None;
-        self.cinema_unpack_bg = None;
-        self.fused_restore_bg = None;
-        self.alloc_gen = self.alloc_gen.wrapping_add(1);
-    }
-
-    fn ensure_pixsoma_bridge_textures(&mut self, device: &wgpu::Device, w: u32, h: u32) {
-        if self.pixsoma_bridge_tex.is_some() {
-            return;
+        if has_portrait {
+            if self.portrait_targets.is_none()
+                && let Some(core) = self.core_targets.as_ref()
+            {
+                let portrait_surfaces_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("rh_rv_portrait_surfaces"),
+                    size: u64::from(w)
+                        .saturating_mul(u64::from(h))
+                        .saturating_mul(std::mem::size_of::<PortraitSurfaceGuide>() as u64)
+                        .max(16),
+                    usage: wgpu::BufferUsages::STORAGE,
+                    mapped_at_creation: false,
+                });
+                let portrait_out_tex = mk_tex(
+                    "rh_rv_portrait_out",
+                    extent,
+                    wgpu::TextureFormat::Rgba16Float,
+                    rw_tex_usage,
+                );
+                let portrait_out_view =
+                    portrait_out_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                let portrait_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("rh_rv_portrait_bg"),
+                    layout: &self.portrait_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.portrait_u_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&core.bridge_hdr_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: portrait_surfaces_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(&portrait_out_view),
+                        },
+                    ],
+                });
+                self.portrait_targets = Some(RealVideoPortraitTargets {
+                    portrait_surfaces_buf,
+                    portrait_out_tex,
+                    portrait_out_view,
+                    portrait_bg,
+                });
+                changed = true;
+            }
+        } else if self.portrait_targets.take().is_some() {
+            changed = true;
         }
-        let extent = wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        };
-        let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;
-        let mk_view = |label: &str, format: wgpu::TextureFormat| {
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: extent,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            });
-            tex.create_view(&wgpu::TextureViewDescriptor::default())
-        };
-        let px = u64::from(w) * u64::from(h);
-        self.pixsoma_bridge_tex = Some(RealVideoPixSomaBridgeTextures {
-            motion_view: mk_view("rh_rv_ps_motion", wgpu::TextureFormat::Rgba16Float),
-            normal_view: mk_view("rh_rv_ps_normal", wgpu::TextureFormat::Rgba16Float),
-            albedo_rough_view: mk_view("rh_rv_ps_albedo_rough", wgpu::TextureFormat::Rgba16Float),
-            ui_mask_view: mk_view("rh_rv_ps_ui_mask", wgpu::TextureFormat::Rgba8Unorm),
-            vram_bytes: px * (8 * 3 + 4),
-        });
-        self.bridge_pixsoma_bg = None;
+
+        if has_camera {
+            if self.camera_targets.is_none() {
+                let q_w = w.div_ceil(4);
+                let q_h = h.div_ceil(4);
+                let mask_w = w.div_ceil(8);
+                let mask_h = h.div_ceil(8);
+                let bridge_guide_tex = mk_tex(
+                    "rh_rv_bridge_guide",
+                    extent,
+                    wgpu::TextureFormat::Rgba8Snorm,
+                    wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                );
+                let bridge_guide_view =
+                    bridge_guide_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                let mask_a_tex = mk_tex(
+                    "rh_rv_camera_mask_a",
+                    wgpu::Extent3d {
+                        width: q_w,
+                        height: q_h,
+                        depth_or_array_layers: 1,
+                    },
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                );
+                let mask_b_tex = mk_tex(
+                    "rh_rv_camera_mask_b",
+                    wgpu::Extent3d {
+                        width: mask_w,
+                        height: mask_h,
+                        depth_or_array_layers: 1,
+                    },
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                );
+                let mask_a_view = mask_a_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                let mask_b_view = mask_b_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                let camera_out_tex = mk_tex(
+                    "rh_rv_camera_out",
+                    extent,
+                    wgpu::TextureFormat::Rgba16Float,
+                    rw_tex_usage,
+                );
+                let camera_out_view =
+                    camera_out_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                let camera_dilate_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("rh_rv_cam_dilate_bg"),
+                    layout: &self.camera_dilate_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: wgpu::BindingResource::TextureView(&mask_a_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 8,
+                            resource: wgpu::BindingResource::TextureView(&mask_b_view),
+                        },
+                    ],
+                });
+                self.camera_targets = Some(RealVideoCameraTargets {
+                    q_w,
+                    q_h,
+                    mask_w,
+                    mask_h,
+                    bridge_guide_view,
+                    mask_a_view,
+                    mask_b_view,
+                    camera_out_tex,
+                    camera_out_view,
+                    camera_dilate_bg,
+                    camera_mask_bg: None,
+                    camera_main_bg: None,
+                    camera_bg_key: None,
+                });
+                changed = true;
+            }
+        } else if self.camera_targets.take().is_some() {
+            changed = true;
+        }
+
+        if need_cinema_mask_tex {
+            if self.cinema_mask_targets.is_none() {
+                let cinema_masked_hdr_tex = mk_tex(
+                    "rh_rv_cinema_masked_hdr",
+                    extent,
+                    wgpu::TextureFormat::Rgba16Float,
+                    wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                );
+                let cinema_masked_hdr_view =
+                    cinema_masked_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                self.cinema_mask_targets = Some(RealVideoCinemaMaskTargets {
+                    cinema_masked_hdr_view,
+                });
+                self.cinema_mask_hdr_bg = None;
+                changed = true;
+            }
+        } else if self.cinema_mask_targets.take().is_some() {
+            self.cinema_mask_hdr_bg = None;
+            changed = true;
+        }
+
+        if has_pixsoma {
+            if self.pixsoma_ui_mask.is_none() {
+                let ui_tex = mk_tex(
+                    "rh_rv_ps_ui_mask",
+                    extent,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                );
+                let ui_mask_view = ui_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                self.pixsoma_ui_mask = Some(RealVideoPixSomaUiMask {
+                    ui_mask_view,
+                    vram_bytes: u64::from(w) * u64::from(h) * 4,
+                });
+                self.last_pixsoma_hdr_key = None;
+                changed = true;
+            }
+        } else {
+            if self.pixsoma_ui_mask.take().is_some() {
+                changed = true;
+            }
+            if self.pixsoma_runner.take().is_some() {
+                self.last_pixsoma_hdr_key = None;
+                self.last_pixsoma_weights = None;
+                *pixsoma_temporal_reset_pending = false;
+                changed = true;
+            }
+            if self.fused_cine_runner.take().is_some() {
+                self.fused_out_tex = None;
+                self.fused_out_view = None;
+                self.fused_restore_bg = None;
+                self.last_fused_cartridge = None;
+                self.last_fused_clob = None;
+                changed = true;
+            }
+        }
+
+        if !need_standalone_cinema && self.cinema_runner.take().is_some() {
+            self.cinema_out_tex = None;
+            self.cinema_out_view = None;
+            self.cinema_unpack_bg = None;
+            self.last_cinema_hdr_key = None;
+            self.last_cinema_cartridge = None;
+            self.last_cinema_clob = None;
+            changed = true;
+        }
+
+        if changed {
+            self.alloc_gen = self.alloc_gen.wrapping_add(1);
+            self.bridge_a_bg = None;
+            self.cinema_mask_hdr_bg = None;
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5118,10 +5241,63 @@ impl RealVideoPostPipeState {
         full_hdr_stor_buf: &wgpu::Buffer,
         surface_key_tag: u64,
         hdr_key_tag: u64,
-    ) -> u32 {
+    ) -> Result<u32, RenderHardwareError> {
         let w = width.max(1);
         let h = height.max(1);
-        self.ensure_size(device, w, h);
+        self.ensure_core_size(device, w, h);
+        self.sync_stage_allocations(device, w, h, config, pixsoma_temporal_reset_pending);
+
+        let has_portrait = config.portrait.is_some();
+        let has_camera = config.camera.is_some();
+        let has_pixsoma = config.pixsoma_weights.is_some();
+        let need_cinema_stage =
+            has_pixsoma || config.cinema_cartridge.is_some() || config.clob_v2.is_some();
+        let mask_hdr_in_place = need_cinema_stage && !has_portrait && !has_camera;
+
+        let mut bridge_flags = 0u32;
+        if has_camera {
+            bridge_flags |= BRIDGE_FLAG_WRITE_GUIDE;
+        }
+        if has_portrait {
+            bridge_flags |= BRIDGE_FLAG_WRITE_PORTRAIT;
+        }
+        if has_pixsoma {
+            bridge_flags |= BRIDGE_FLAG_WRITE_PIXSOMA;
+        }
+        if mask_hdr_in_place {
+            bridge_flags |= BRIDGE_FLAG_MASK_HDR_IN_PLACE;
+        }
+
+        // Ensure PixSomaV2GpuRunner exists BEFORE building bridge_a_bg so Pass 1 writes
+        // directly into pixsoma.surfaces_buffer() with zero intermediate textures or copy passes.
+        if let Some(weights) = config.pixsoma_weights.as_ref() {
+            if self.pixsoma_runner.is_none() {
+                self.pixsoma_runner = Some(PixSomaV2GpuRunner::new_external(
+                    device,
+                    w,
+                    h,
+                    weights,
+                    PixSomaV2Scale::Quarter,
+                ));
+                self.last_pixsoma_weights = Some(weights.clone());
+                self.last_pixsoma_hdr_key = None;
+                self.bridge_a_bg = None;
+                *pixsoma_temporal_reset_pending = false;
+            } else {
+                if self.last_pixsoma_weights.as_ref() != Some(weights) {
+                    if let Some(ps) = self.pixsoma_runner.as_ref() {
+                        ps.set_weights(queue, weights);
+                    }
+                    self.last_pixsoma_weights = Some(weights.clone());
+                }
+                if *pixsoma_temporal_reset_pending {
+                    if let Some(ps) = self.pixsoma_runner.as_mut() {
+                        ps.reset_temporal(queue);
+                    }
+                    *pixsoma_temporal_reset_pending = false;
+                }
+            }
+        }
 
         let norm_or = |v: Vec3, fallback: Vec3| -> Vec3 {
             if v.is_finite() && v.length_squared() > 1e-8 {
@@ -5134,7 +5310,7 @@ impl RealVideoPostPipeState {
         let cam_up = norm_or(active_cam.rotation * Vec3::Y, Vec3::Y);
         let cam_fwd = norm_or(active_cam.rotation * Vec3::NEG_Z, Vec3::NEG_Z);
         let bridge_u = RealVideoBridgeUniforms {
-            dims: [w, h, 0, 0],
+            dims: [w, h, bridge_flags, 0],
             cam_origin: [active_cam.position.x, active_cam.position.y, active_cam.position.z, 0.0],
             cam_right: [cam_right.x, cam_right.y, cam_right.z, 0.0],
             cam_up: [cam_up.x, cam_up.y, cam_up.z, 0.0],
@@ -5148,14 +5324,34 @@ impl RealVideoPostPipeState {
         let wg8h_y = h.div_ceil(8);
         let mut passes_active = 0u32;
 
-        // 1. Zero-readback GPU bridge pass A: pack linear HDR + planar depth + oct normal/motion + portrait guide.
+        // 1. Single zero-readback GPU bridge pass: packs HDR + planar depth + optional camera
+        //    guide + optional PortraitSurfaceGuide + optional PixSomaV2SurfaceCompact & UI mask.
         let bridge_a_keys = [
             BindingResourceKey::new(1, hdr_key_tag, full_hdr_stor_buf.size()),
             BindingResourceKey::new(2, surface_key_tag, full_surface_buf.size()),
             BindingResourceKey::new(3, self.alloc_gen, (u64::from(w) << 32) | u64::from(h)),
+            BindingResourceKey::new(4, u64::from(bridge_flags), 0),
         ];
         if self.bridge_a_bg_table.sync_if_dirty(&bridge_a_keys) || self.bridge_a_bg.is_none() {
-            let targets = self.targets.as_ref().expect("rv_targets");
+            let core = self.core_targets.as_ref().ok_or_else(|| {
+                RenderHardwareError::Execution("missing real-video core targets".into())
+            })?;
+            let guide_view = self
+                .camera_targets
+                .as_ref()
+                .map_or(&self.dummy_guide_view, |c| &c.bridge_guide_view);
+            let portrait_buf = self
+                .portrait_targets
+                .as_ref()
+                .map_or(&self.dummy_portrait_surfaces_buf, |p| &p.portrait_surfaces_buf);
+            let pixsoma_buf = self
+                .pixsoma_runner
+                .as_ref()
+                .map_or(&self.dummy_pixsoma_surfaces_buf, PixSomaV2GpuRunner::surfaces_buffer);
+            let ui_mask_view = self
+                .pixsoma_ui_mask
+                .as_ref()
+                .map_or(&self.dummy_ui_mask_view, |m| &m.ui_mask_view);
             self.bridge_a_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("rh_rv_bridge_pack_a_bg"),
                 layout: &self.bridge_a_bgl,
@@ -5174,49 +5370,62 @@ impl RealVideoPostPipeState {
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
-                        resource: wgpu::BindingResource::TextureView(&targets.bridge_hdr_view),
+                        resource: wgpu::BindingResource::TextureView(&core.bridge_hdr_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: wgpu::BindingResource::TextureView(&targets.bridge_depth_view),
+                        resource: wgpu::BindingResource::TextureView(&core.bridge_depth_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
-                        resource: wgpu::BindingResource::TextureView(&targets.bridge_guide_view),
+                        resource: wgpu::BindingResource::TextureView(guide_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 6,
-                        resource: targets.portrait_surfaces_buf.as_entire_binding(),
+                        resource: portrait_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: pixsoma_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(ui_mask_view),
                     },
                 ],
             }));
         }
         {
+            let bg = self.bridge_a_bg.as_ref().ok_or_else(|| {
+                RenderHardwareError::Execution("missing real-video bridge bind group".into())
+            })?;
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("rh_rv_bridge_pack_a"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.bridge_a_pipe);
-            pass.set_bind_group(0, self.bridge_a_bg.as_ref().expect("rv_bridge_a_bg"), &[]);
+            pass.set_bind_group(0, bg, &[]);
             pass.dispatch_workgroups(wg8_x, wg8_y, 1);
         }
         passes_active += 1;
 
         // Track which resident Rgba16Float HDR texture feeds the next stage:
-        // 0 = bridge_hdr_view, 1 = portrait_out_view, 2 = camera_out_view.
+        // 0 = bridge_hdr_view, 1 = portrait_out_view, 2 = camera_out_view, 3 = cinema_masked_hdr_view.
         let mut hdr_tag: u8 = 0;
 
         // 2. Optional Stage 1: Photometric Portrait Realism (preserves .a depth / locked-UI sentinel).
         if let Some(portrait_cfg) = config.portrait {
             let sanitized = portrait_cfg.sanitized(w, h, frame_index);
             queue.write_buffer(&self.portrait_u_buf, 0, bytemuck::bytes_of(&sanitized));
-            let targets = self.targets.as_ref().expect("rv_targets");
+            let portrait = self.portrait_targets.as_ref().ok_or_else(|| {
+                RenderHardwareError::Execution("missing real-video portrait targets".into())
+            })?;
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("rh_rv_portrait_realism"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.portrait_pipe);
-            pass.set_bind_group(0, &targets.portrait_bg, &[]);
+            pass.set_bind_group(0, &portrait.portrait_bg, &[]);
             pass.dispatch_workgroups(wg16_x, wg8h_y, 1);
             hdr_tag = 1;
             passes_active += 1;
@@ -5226,15 +5435,86 @@ impl RealVideoPostPipeState {
         if let Some(mut cam_cfg) = config.camera {
             cam_cfg.frame_index = cam_cfg.frame_index.wrapping_add(frame_index);
             queue.write_buffer(&self.camera_u_buf, 0, bytemuck::bytes_of(&cam_cfg));
-            let targets = self.targets.as_ref().expect("rv_targets");
+            let core = self.core_targets.as_ref().ok_or_else(|| {
+                RenderHardwareError::Execution("missing real-video core targets".into())
+            })?;
+            let cam_t = self.camera_targets.as_mut().ok_or_else(|| {
+                RenderHardwareError::Execution("missing real-video camera targets".into())
+            })?;
+            let desired_key = (self.alloc_gen, hdr_tag);
+            if cam_t.camera_bg_key != Some(desired_key)
+                || cam_t.camera_mask_bg.is_none()
+                || cam_t.camera_main_bg.is_none()
+            {
+                let hdr_v = if hdr_tag == 1 {
+                    &self
+                        .portrait_targets
+                        .as_ref()
+                        .ok_or_else(|| {
+                            RenderHardwareError::Execution(
+                                "missing portrait targets for camera input".into(),
+                            )
+                        })?
+                        .portrait_out_view
+                } else {
+                    &core.bridge_hdr_view
+                };
+                cam_t.camera_mask_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("rh_rv_cam_mask_bg"),
+                    layout: &self.camera_mask_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.camera_u_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(hdr_v),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 8,
+                            resource: wgpu::BindingResource::TextureView(&cam_t.mask_a_view),
+                        },
+                    ],
+                }));
+                cam_t.camera_main_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("rh_rv_cam_main_bg"),
+                    layout: &self.camera_main_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.camera_u_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(hdr_v),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&core.bridge_depth_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(&cam_t.bridge_guide_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: wgpu::BindingResource::TextureView(&cam_t.camera_out_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: wgpu::BindingResource::TextureView(&cam_t.mask_b_view),
+                        },
+                    ],
+                }));
+                cam_t.camera_bg_key = Some(desired_key);
+            }
             let use_mask =
                 cam_cfg.starburst_strength.is_finite() && cam_cfg.starburst_strength > 1e-5;
             if use_mask {
-                let mask_bg = if hdr_tag == 1 {
-                    &targets.camera_mask_bg_from_portrait
-                } else {
-                    &targets.camera_mask_bg_from_bridge
-                };
+                let mask_bg = cam_t.camera_mask_bg.as_ref().ok_or_else(|| {
+                    RenderHardwareError::Execution("missing camera mask bind group".into())
+                })?;
                 {
                     let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                         label: Some("rh_rv_camera_starburst_mask"),
@@ -5242,7 +5522,7 @@ impl RealVideoPostPipeState {
                     });
                     pass.set_pipeline(&self.camera_mask_pipe);
                     pass.set_bind_group(0, mask_bg, &[]);
-                    pass.dispatch_workgroups(targets.q_w.div_ceil(16), targets.q_h.div_ceil(8), 1);
+                    pass.dispatch_workgroups(cam_t.q_w.div_ceil(16), cam_t.q_h.div_ceil(8), 1);
                 }
                 {
                     let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -5250,20 +5530,18 @@ impl RealVideoPostPipeState {
                         timestamp_writes: None,
                     });
                     pass.set_pipeline(&self.camera_dilate_pipe);
-                    pass.set_bind_group(0, &targets.camera_dilate_bg, &[]);
+                    pass.set_bind_group(0, &cam_t.camera_dilate_bg, &[]);
                     pass.dispatch_workgroups(
-                        targets.mask_w.div_ceil(16),
-                        targets.mask_h.div_ceil(8),
+                        cam_t.mask_w.div_ceil(16),
+                        cam_t.mask_h.div_ceil(8),
                         1,
                     );
                 }
                 passes_active += 2;
             }
-            let main_bg = if hdr_tag == 1 {
-                &targets.camera_main_bg_from_portrait
-            } else {
-                &targets.camera_main_bg_from_bridge
-            };
+            let main_bg = cam_t.camera_main_bg.as_ref().ok_or_else(|| {
+                RenderHardwareError::Execution("missing camera main bind group".into())
+            })?;
             {
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_rv_camera_main"),
@@ -5277,14 +5555,9 @@ impl RealVideoPostPipeState {
             passes_active += 1;
         }
 
-        // 4. Optional Stage 3: Fused PixSoma-Cine v2 + FPCINE01 + CLOB v2, or standalone FPCINE01 + CLOB v2.
-        let need_cinema_stage = config.pixsoma_weights.is_some()
-            || config.cinema_cartridge.is_some()
-            || config.clob_v2.is_some();
-        if need_cinema_stage {
-            // Suppress bright locked-UI pixels before cinema downsample/blur so HUD/text never bleeds
-            // glare, halation, or CA halos onto adjacent scene pixels; locked pixels are restored
-            // verbatim from full-precision full_hdr in the final RGBA8 pass.
+        // 4. Suppress bright locked-UI pixels before cinema downsample/blur when portrait/camera
+        //    ran after bridge_pack_a (when neither ran, bridge_pack_a masked in-place in Pass 1).
+        if need_cinema_stage && !mask_hdr_in_place {
             let mask_hdr_keys = [
                 BindingResourceKey::new(1, u64::from(hdr_tag), self.alloc_gen),
                 BindingResourceKey::new(2, surface_key_tag, full_surface_buf.size()),
@@ -5293,11 +5566,32 @@ impl RealVideoPostPipeState {
             if self.cinema_mask_hdr_bg_table.sync_if_dirty(&mask_hdr_keys)
                 || self.cinema_mask_hdr_bg.is_none()
             {
-                let targets = self.targets.as_ref().expect("rv_targets");
+                let core = self.core_targets.as_ref().ok_or_else(|| {
+                    RenderHardwareError::Execution("missing real-video core targets".into())
+                })?;
+                let cm_t = self.cinema_mask_targets.as_ref().ok_or_else(|| {
+                    RenderHardwareError::Execution("missing cinema mask target".into())
+                })?;
                 let src_hdr_view = match hdr_tag {
-                    1 => &targets.portrait_out_view,
-                    2 => &targets.camera_out_view,
-                    _ => &targets.bridge_hdr_view,
+                    1 => &self
+                        .portrait_targets
+                        .as_ref()
+                        .ok_or_else(|| {
+                            RenderHardwareError::Execution(
+                                "missing portrait target for cinema mask".into(),
+                            )
+                        })?
+                        .portrait_out_view,
+                    2 => &self
+                        .camera_targets
+                        .as_ref()
+                        .ok_or_else(|| {
+                            RenderHardwareError::Execution(
+                                "missing camera target for cinema mask".into(),
+                            )
+                        })?
+                        .camera_out_view,
+                    _ => &core.bridge_hdr_view,
                 };
                 self.cinema_mask_hdr_bg =
                     Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -5319,118 +5613,30 @@ impl RealVideoPostPipeState {
                             wgpu::BindGroupEntry {
                                 binding: 3,
                                 resource: wgpu::BindingResource::TextureView(
-                                    &targets.cinema_masked_hdr_view,
+                                    &cm_t.cinema_masked_hdr_view,
                                 ),
                             },
                         ],
                     }));
             }
             {
+                let bg = self.cinema_mask_hdr_bg.as_ref().ok_or_else(|| {
+                    RenderHardwareError::Execution("missing cinema mask bind group".into())
+                })?;
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_rv_mask_cinema_hdr"),
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(&self.cinema_mask_hdr_pipe);
-                pass.set_bind_group(
-                    0,
-                    self.cinema_mask_hdr_bg
-                        .as_ref()
-                        .expect("rv_cinema_mask_hdr_bg"),
-                    &[],
-                );
+                pass.set_bind_group(0, bg, &[]);
                 pass.dispatch_workgroups(wg8_x, wg8_y, 1);
             }
+            hdr_tag = 3;
             passes_active += 1;
         }
 
-        if let Some(weights) = config.pixsoma_weights.as_ref() {
-            self.ensure_pixsoma_bridge_textures(device, w, h);
-
-            let ps_keys = [
-                BindingResourceKey::new(1, surface_key_tag, full_surface_buf.size()),
-                BindingResourceKey::new(2, self.alloc_gen, (u64::from(w) << 32) | u64::from(h)),
-            ];
-            if self.bridge_pixsoma_bg_table.sync_if_dirty(&ps_keys)
-                || self.bridge_pixsoma_bg.is_none()
-            {
-                let ps_tex = self.pixsoma_bridge_tex.as_ref().expect("rv_ps_bridge_tex");
-                self.bridge_pixsoma_bg =
-                    Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("rh_rv_bridge_pack_pixsoma_bg"),
-                        layout: &self.bridge_pixsoma_bgl,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: self.bridge_u_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: full_surface_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: wgpu::BindingResource::TextureView(&ps_tex.motion_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 3,
-                                resource: wgpu::BindingResource::TextureView(&ps_tex.normal_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 4,
-                                resource: wgpu::BindingResource::TextureView(
-                                    &ps_tex.albedo_rough_view,
-                                ),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 5,
-                                resource: wgpu::BindingResource::TextureView(&ps_tex.ui_mask_view),
-                            },
-                        ],
-                    }));
-            }
-            {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_rv_bridge_pack_pixsoma"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&self.bridge_pixsoma_pipe);
-                pass.set_bind_group(
-                    0,
-                    self.bridge_pixsoma_bg.as_ref().expect("rv_bridge_ps_bg"),
-                    &[],
-                );
-                pass.dispatch_workgroups(wg8_x, wg8_y, 1);
-            }
-            passes_active += 1;
-
-            if self.pixsoma_runner.is_none() {
-                self.pixsoma_runner = Some(PixSomaV2GpuRunner::new_with_scale(
-                    device,
-                    w,
-                    h,
-                    weights,
-                    PixSomaV2Scale::Quarter,
-                ));
-                self.last_pixsoma_weights = Some(weights.clone());
-                self.pixsoma_bound = false;
-                *pixsoma_temporal_reset_pending = false;
-            } else {
-                if self.last_pixsoma_weights.as_ref() != Some(weights) {
-                    self.pixsoma_runner
-                        .as_ref()
-                        .expect("rv_pixsoma")
-                        .set_weights(queue, weights);
-                    self.last_pixsoma_weights = Some(weights.clone());
-                }
-                if *pixsoma_temporal_reset_pending {
-                    self.pixsoma_runner
-                        .as_mut()
-                        .expect("rv_pixsoma")
-                        .reset_temporal(queue);
-                    *pixsoma_temporal_reset_pending = false;
-                }
-            }
-
+        // 5. Optional Stage 3: Fused PixSoma-Cine v2 + FPCINE01 + CLOB v2, or standalone FPCINE01 + CLOB v2.
+        if has_pixsoma {
             if self.fused_cine_runner.is_none() {
                 self.fused_cine_runner = Some(FusedPixSomaCineGpuRunner::new(device, queue, w, h));
                 let out_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -5455,41 +5661,52 @@ impl RealVideoPostPipeState {
                 self.fused_restore_bg = None;
                 self.last_fused_cartridge = None;
                 self.last_fused_clob = None;
-                self.pixsoma_bound = false;
+                self.last_pixsoma_hdr_key = None;
             }
 
-            let targets = self.targets.as_ref().expect("rv_targets");
-            let ps_tex = self.pixsoma_bridge_tex.as_ref().expect("rv_ps_bridge_tex");
-            let pixsoma = self.pixsoma_runner.as_mut().expect("rv_pixsoma");
-            let fused = self.fused_cine_runner.as_mut().expect("rv_fused");
+            let core = self.core_targets.as_ref().ok_or_else(|| {
+                RenderHardwareError::Execution("missing real-video core targets".into())
+            })?;
+            let ui_mask = self.pixsoma_ui_mask.as_ref().ok_or_else(|| {
+                RenderHardwareError::Execution("missing PixSoma UI mask target".into())
+            })?;
+            let cinema_hdr_view = if hdr_tag == 3 {
+                &self
+                    .cinema_mask_targets
+                    .as_ref()
+                    .ok_or_else(|| {
+                        RenderHardwareError::Execution(
+                            "missing cinema masked HDR target".into(),
+                        )
+                    })?
+                    .cinema_masked_hdr_view
+            } else {
+                &core.bridge_hdr_view
+            };
+            let pixsoma = self.pixsoma_runner.as_mut().ok_or_else(|| {
+                RenderHardwareError::Execution("missing PixSomaV2GpuRunner".into())
+            })?;
+            let fused = self.fused_cine_runner.as_mut().ok_or_else(|| {
+                RenderHardwareError::Execution("missing FusedPixSomaCineGpuRunner".into())
+            })?;
 
-            if !self.pixsoma_bound {
-                pixsoma.bind_external_inputs(
-                    device,
-                    queue,
-                    PixSomaV2ExternalInputs {
-                        hdr_view: &targets.cinema_masked_hdr_view,
-                        depth_view: &targets.bridge_depth_view,
-                        motion_view: &ps_tex.motion_view,
-                        normal_view: Some(&ps_tex.normal_view),
-                        albedo_rough_view: Some(&ps_tex.albedo_rough_view),
-                        locked_ui_mask_view: Some(&ps_tex.ui_mask_view),
-                        depth_is_ndc_01: false,
-                        depth_near_far: [active_cam.near, active_cam.far],
-                    },
-                );
-                let aux = pixsoma
-                    .quarter_aux_views()
-                    .expect("quarter-scale PixSomaV2GpuRunner exposes quarter_aux_views");
+            let desired_hdr_key = (self.alloc_gen, hdr_tag);
+            if self.last_pixsoma_hdr_key != Some(desired_hdr_key) {
+                pixsoma.bind_external_hdr(device, cinema_hdr_view);
+                let aux = pixsoma.quarter_aux_views().ok_or_else(|| {
+                    RenderHardwareError::Execution(
+                        "quarter-scale PixSomaV2GpuRunner missing quarter_aux_views".into(),
+                    )
+                })?;
                 fused.bind_pixsoma_inputs_with_mask(
                     device,
                     queue,
-                    &targets.cinema_masked_hdr_view,
+                    cinema_hdr_view,
                     aux,
-                    Some(&targets.bridge_depth_view),
-                    Some(&ps_tex.ui_mask_view),
+                    Some(&core.bridge_depth_view),
+                    Some(&ui_mask.ui_mask_view),
                 );
-                self.pixsoma_bound = true;
+                self.last_pixsoma_hdr_key = Some(desired_hdr_key);
             }
 
             let desired_cartridge = config
@@ -5506,7 +5723,6 @@ impl RealVideoPostPipeState {
             }
             fused.set_frame_index(queue, u64::from(frame_index));
 
-            pixsoma.encode_pack_external_surfaces(enc);
             fused.encode_full_frame(pixsoma, enc, false);
             let fused_passes = fused.passes_active();
 
@@ -5521,9 +5737,15 @@ impl RealVideoPostPipeState {
                 let src_view = self
                     .fused_cine_runner
                     .as_ref()
-                    .expect("rv_fused")
+                    .ok_or_else(|| {
+                        RenderHardwareError::Execution(
+                            "missing FusedPixSomaCineGpuRunner output".into(),
+                        )
+                    })?
                     .output_view();
-                let dst_view = self.fused_out_view.as_ref().expect("rv_fused_out_view");
+                let dst_view = self.fused_out_view.as_ref().ok_or_else(|| {
+                    RenderHardwareError::Execution("missing fused output texture view".into())
+                })?;
                 self.fused_restore_bg =
                     Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("rh_rv_fused_restore_ui_bg"),
@@ -5553,21 +5775,18 @@ impl RealVideoPostPipeState {
                     }));
             }
             {
+                let bg = self.fused_restore_bg.as_ref().ok_or_else(|| {
+                    RenderHardwareError::Execution("missing fused restore UI bind group".into())
+                })?;
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_rv_fused_restore_ui_rgba8"),
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(&self.restore_ui_rgba8_pipe);
-                pass.set_bind_group(
-                    0,
-                    self.fused_restore_bg
-                        .as_ref()
-                        .expect("rv_fused_restore_ui_bg"),
-                    &[],
-                );
+                pass.set_bind_group(0, bg, &[]);
                 pass.dispatch_workgroups(wg8_x, wg8_y, 1);
             }
-            passes_active += 3 + fused_passes;
+            passes_active += 1 + fused_passes;
             self.last_output = RealVideoOutputKind::FusedCineRgba8;
         } else if config.cinema_cartridge.is_some() || config.clob_v2.is_some() {
             if self.cinema_runner.is_none() {
@@ -5593,20 +5812,34 @@ impl RealVideoPostPipeState {
                 self.cinema_out_tex = Some(out_tex);
                 self.cinema_out_view = Some(out_view);
                 self.cinema_unpack_bg = None;
-                self.cinema_bound = false;
+                self.last_cinema_hdr_key = None;
                 self.last_cinema_cartridge = None;
                 self.last_cinema_clob = None;
             }
 
-            let targets = self.targets.as_ref().expect("rv_targets");
-            let cine = self.cinema_runner.as_mut().expect("rv_cinema");
-            if !self.cinema_bound {
-                cine.bind_external_hdr(
-                    device,
-                    &targets.cinema_masked_hdr_view,
-                    Some(&targets.bridge_depth_view),
-                );
-                self.cinema_bound = true;
+            let core = self.core_targets.as_ref().ok_or_else(|| {
+                RenderHardwareError::Execution("missing real-video core targets".into())
+            })?;
+            let cinema_hdr_view = if hdr_tag == 3 {
+                &self
+                    .cinema_mask_targets
+                    .as_ref()
+                    .ok_or_else(|| {
+                        RenderHardwareError::Execution(
+                            "missing cinema masked HDR target".into(),
+                        )
+                    })?
+                    .cinema_masked_hdr_view
+            } else {
+                &core.bridge_hdr_view
+            };
+            let cine = self.cinema_runner.as_mut().ok_or_else(|| {
+                RenderHardwareError::Execution("missing CinemaCartridgeGpuRunner".into())
+            })?;
+            let desired_hdr_key = (self.alloc_gen, hdr_tag);
+            if self.last_cinema_hdr_key != Some(desired_hdr_key) {
+                cine.bind_external_hdr(device, cinema_hdr_view, Some(&core.bridge_depth_view));
+                self.last_cinema_hdr_key = Some(desired_hdr_key);
             }
             let desired_cartridge = config
                 .cinema_cartridge
@@ -5636,9 +5869,15 @@ impl RealVideoPostPipeState {
                 let out_buf = self
                     .cinema_runner
                     .as_ref()
-                    .expect("rv_cinema")
+                    .ok_or_else(|| {
+                        RenderHardwareError::Execution(
+                            "missing CinemaCartridgeGpuRunner output".into(),
+                        )
+                    })?
                     .output_buffer();
-                let out_view = self.cinema_out_view.as_ref().expect("rv_cinema_out_view");
+                let out_view = self.cinema_out_view.as_ref().ok_or_else(|| {
+                    RenderHardwareError::Execution("missing cinema output texture view".into())
+                })?;
                 self.cinema_unpack_bg =
                     Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("rh_rv_cinema_unpack_bg"),
@@ -5668,16 +5907,15 @@ impl RealVideoPostPipeState {
                     }));
             }
             {
+                let bg = self.cinema_unpack_bg.as_ref().ok_or_else(|| {
+                    RenderHardwareError::Execution("missing cinema unpack bind group".into())
+                })?;
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_rv_cinema_unpack_rgba8"),
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(&self.unpack_rgba8_pipe);
-                pass.set_bind_group(
-                    0,
-                    self.cinema_unpack_bg.as_ref().expect("rv_cinema_unpack_bg"),
-                    &[],
-                );
+                pass.set_bind_group(0, bg, &[]);
                 pass.dispatch_workgroups(wg8_x, wg8_y, 1);
             }
             passes_active += cine_passes + 1;
@@ -5690,47 +5928,83 @@ impl RealVideoPostPipeState {
             };
         }
 
-        passes_active
+        Ok(passes_active)
     }
 
     fn output_texture(&self) -> Option<&wgpu::Texture> {
         match self.last_output {
             RealVideoOutputKind::None => None,
-            RealVideoOutputKind::PortraitHdr => self.targets.as_ref().map(|t| &t.portrait_out_tex),
-            RealVideoOutputKind::CameraHdr => self.targets.as_ref().map(|t| &t.camera_out_tex),
+            RealVideoOutputKind::PortraitHdr => {
+                self.portrait_targets.as_ref().map(|p| &p.portrait_out_tex)
+            }
+            RealVideoOutputKind::CameraHdr => {
+                self.camera_targets.as_ref().map(|c| &c.camera_out_tex)
+            }
             RealVideoOutputKind::FusedCineRgba8 => self.fused_out_tex.as_ref(),
             RealVideoOutputKind::CinemaRgba8 => self.cinema_out_tex.as_ref(),
         }
     }
 
-    fn vram_bytes(&self) -> u64 {
-        let mut bytes =
-            self.bridge_u_buf.size() + self.portrait_u_buf.size() + self.camera_u_buf.size();
-        if let Some(t) = self.targets.as_ref() {
-            let px = u64::from(t.width) * u64::from(t.height);
-            let q_px = u64::from(t.q_w) * u64::from(t.q_h);
-            let m_px = u64::from(t.mask_w) * u64::from(t.mask_h);
-            // bridge_hdr(8) + bridge_depth(4) + bridge_guide(4) + cinema_masked_hdr(8) + portrait_out(8) + camera_out(8) = 40 B/px
-            bytes += px * 40 + t.portrait_surfaces_buf.size() + (q_px + m_px) * 4;
+    fn vram_breakdown(&self) -> RealVideoVramBreakdown {
+        let mut bd = RealVideoVramBreakdown {
+            uniform_and_dummy_bytes: self.bridge_u_buf.size()
+                + self.portrait_u_buf.size()
+                + self.camera_u_buf.size()
+                + self.dummy_portrait_surfaces_buf.size()
+                + self.dummy_pixsoma_surfaces_buf.size()
+                + 8, // two 1x1 4 B/px dummy textures
+            ..RealVideoVramBreakdown::default()
+        };
+        if let Some(core) = self.core_targets.as_ref() {
+            let px = u64::from(core.width) * u64::from(core.height);
+            // bridge_hdr(8) + bridge_depth(4) = 12 B/px
+            bd.bridge_core_bytes = px * 12;
         }
-        if let Some(ps_tex) = self.pixsoma_bridge_tex.as_ref() {
-            bytes += ps_tex.vram_bytes;
+        if let Some(p) = self.portrait_targets.as_ref()
+            && let Some(core) = self.core_targets.as_ref()
+        {
+            let px = u64::from(core.width) * u64::from(core.height);
+            // portrait_out(8) + portrait_surfaces_buf(16) = 24 B/px
+            bd.portrait_bytes = px * 8 + p.portrait_surfaces_buf.size();
+        }
+        if let Some(c) = self.camera_targets.as_ref()
+            && let Some(core) = self.core_targets.as_ref()
+        {
+            let px = u64::from(core.width) * u64::from(core.height);
+            let q_px = u64::from(c.q_w) * u64::from(c.q_h);
+            let m_px = u64::from(c.mask_w) * u64::from(c.mask_h);
+            // bridge_guide(4) + camera_out(8) + mask_a(q*4) + mask_b(m*4)
+            bd.camera_bytes = px * 12 + (q_px + m_px) * 4;
+        }
+        if self.cinema_mask_targets.is_some()
+            && let Some(core) = self.core_targets.as_ref()
+        {
+            let px = u64::from(core.width) * u64::from(core.height);
+            // cinema_masked_hdr(8)
+            bd.cinema_mask_bytes = px * 8;
+        }
+        if let Some(ui) = self.pixsoma_ui_mask.as_ref() {
+            bd.pixsoma_ui_mask_bytes = ui.vram_bytes;
         }
         if let Some(ps) = self.pixsoma_runner.as_ref() {
-            bytes += ps.resident_vram_bytes();
+            bd.pixsoma_runner_bytes = ps.resident_vram_bytes();
         }
         if let Some(fused) = self.fused_cine_runner.as_ref() {
             let px = u64::from(fused.width()) * u64::from(fused.height());
             let q_px = u64::from(fused.width().div_ceil(4)) * u64::from(fused.height().div_ceil(4));
             // fused runner output_tex(4) + fused_out_tex(4) + 6 quarter-res Rgba16F aux textures
-            bytes += px * 8 + q_px * 6 * 8;
+            bd.fused_cine_bytes = px * 8 + q_px * 6 * 8;
         }
         if let Some(cine) = self.cinema_runner.as_ref() {
             let px = u64::from(cine.width()) * u64::from(cine.height());
             let q_px = u64::from(cine.width().div_ceil(4)) * u64::from(cine.height().div_ceil(4));
-            bytes += cine.output_buffer().size() + px * 4 + q_px * 6 * 8;
+            bd.cinema_bytes = cine.output_buffer().size() + px * 4 + q_px * 6 * 8;
         }
-        bytes
+        bd
+    }
+
+    fn vram_bytes(&self) -> u64 {
+        self.vram_breakdown().total_bytes()
     }
 }
 
@@ -7001,7 +7275,6 @@ impl RayPipeline {
             .map_or((0, 0, 0, 0, 0, 0), |s| {
                 let tables = [
                     s.bridge_a_bg_table.stats(),
-                    s.bridge_pixsoma_bg_table.stats(),
                     s.cinema_mask_hdr_bg_table.stats(),
                     s.cinema_unpack_bg_table.stats(),
                     s.fused_restore_bg_table.stats(),
@@ -8835,7 +9108,7 @@ impl RayPipeline {
                     full_hdr_stor_buf,
                     surf_key,
                     hdr_key,
-                );
+                )?;
                 real_video_post_dispatched = real_video_post_passes_active > 0;
                 real_video_post_encode_ms = (t_rv.elapsed().as_secs_f64() * 1000.0) as f32;
                 compute_passes += real_video_post_passes_active;
@@ -13580,7 +13853,6 @@ mod tests {
 
         let shaders = [
             ("rh_rv_bridge_pack_a", WGSL_RV_BRIDGE_PACK_A),
-            ("rh_rv_bridge_pack_pixsoma", WGSL_RV_BRIDGE_PACK_PIXSOMA),
             ("rh_rv_mask_cinema_hdr", WGSL_RV_MASK_CINEMA_HDR),
             ("rh_rv_unpack_rgba8", WGSL_RV_UNPACK_RGBA8),
             ("rh_rv_restore_ui_rgba8", WGSL_RV_RESTORE_LOCKED_UI_RGBA8),
@@ -15056,5 +15328,463 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn real_video_vram_footprint_and_collapsed_bridge_parity_gpu() {
+        use super::super::denoiser::{
+            PixSomaV2SurfaceCompact, SURFACE_FLAG_LOCKED_TEXT_OR_UI,
+        };
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        // Legacy (pre-collapse, unconditional RealVideoPostTargets + 4-tex pixsoma_bridge_tex)
+        // 1080p bridge VRAM accounting helper for apples-to-apples BEFORE vs AFTER comparison.
+        let legacy_bridge_bytes = |w: u32, h: u32, has_pixsoma: bool| -> u64 {
+            let px = u64::from(w) * u64::from(h);
+            let q_px = u64::from(w.div_ceil(4)) * u64::from(h.div_ceil(4));
+            let m_px = u64::from(w.div_ceil(8)) * u64::from(h.div_ceil(8));
+            // bridge_hdr(8) + depth(4) + guide(4) + cinema_masked_hdr(8) + portrait_out(8) + camera_out(8)
+            // + portrait_surfaces_buf(16) + camera mask_a(q*4) + camera mask_b(m*4)
+            let targets = px * 56 + (q_px + m_px) * 4;
+            // motion(8) + normal(8) + albedo_rough(8) + ui_mask(4) = 28 B/px
+            let ps_bridge = if has_pixsoma { px * 28 } else { 0 };
+            targets + ps_bridge
+        };
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            eprintln!(
+                "real_video_vram_footprint test skipped: {}",
+                dev.adapter_summary()
+            );
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+
+        // 1. Default OFF must allocate 0 bytes.
+        let pipe_off = RayPipeline::new();
+        assert!(pipe_off.real_video_post_state.is_none());
+
+        // 2. Measure actual 1080p VRAM breakdown across every stage combination.
+        let (w_hd, h_hd) = (1920u32, 1080u32);
+        let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
+        let mut rv = RealVideoPostPipeState::new(device);
+        let mut reset_pending = false;
+        rv.ensure_core_size(device, w_hd, h_hd);
+
+        let configs: [(&str, RealVideoPostConfig); 6] = [
+            (
+                "portrait_only",
+                RealVideoPostConfig {
+                    enabled: true,
+                    portrait: Some(PortraitRealismConfig::cinema_portrait()),
+                    ..RealVideoPostConfig::default()
+                },
+            ),
+            (
+                "camera_only",
+                RealVideoPostConfig {
+                    enabled: true,
+                    camera: Some(RealVideoCameraConfig::alpine_action_60fps()),
+                    ..RealVideoPostConfig::default()
+                },
+            ),
+            (
+                "cinema_only",
+                RealVideoPostConfig {
+                    enabled: true,
+                    cinema_cartridge: Some(CinemaStockCartridge::alpine_snow_daylight()),
+                    ..RealVideoPostConfig::default()
+                },
+            ),
+            (
+                "pixsoma_plus_cinema",
+                RealVideoPostConfig {
+                    enabled: true,
+                    cinema_cartridge: Some(CinemaStockCartridge::alpine_snow_daylight()),
+                    pixsoma_weights: Some(PixSomaV2Weights::open_hdr_t4_trained()),
+                    ..RealVideoPostConfig::default()
+                },
+            ),
+            ("alpine_cinema", RealVideoPostConfig::alpine_cinema()),
+            (
+                "full_3_stage",
+                RealVideoPostConfig {
+                    enabled: true,
+                    camera: Some(RealVideoCameraConfig::alpine_action_60fps()),
+                    portrait: Some(PortraitRealismConfig::cinema_portrait()),
+                    cinema_cartridge: Some(CinemaStockCartridge::alpine_snow_daylight()),
+                    clob_v2: Some(ClobV2::neutral_identity()),
+                    pixsoma_weights: Some(PixSomaV2Weights::open_hdr_t4_trained()),
+                },
+            ),
+        ];
+
+        for (label, cfg) in &configs {
+            rv.sync_stage_allocations(device, w_hd, h_hd, cfg, &mut reset_pending);
+            let before_bridge = legacy_bridge_bytes(w_hd, h_hd, cfg.pixsoma_weights.is_some());
+            let bd = rv.vram_breakdown();
+            let after_bridge = bd.bridge_bytes();
+            assert!(
+                after_bridge < before_bridge,
+                "{label}: expected bridge VRAM reduction ({after_bridge} vs {before_bridge})"
+            );
+            assert_eq!(bd.portrait_bytes > 0, cfg.portrait.is_some(), "{label} portrait gate");
+            assert_eq!(bd.camera_bytes > 0, cfg.camera.is_some(), "{label} camera gate");
+            assert_eq!(
+                bd.pixsoma_ui_mask_bytes > 0,
+                cfg.pixsoma_weights.is_some(),
+                "{label} pixsoma_ui_mask gate"
+            );
+            let need_mask_tex = (cfg.pixsoma_weights.is_some()
+                || cfg.cinema_cartridge.is_some()
+                || cfg.clob_v2.is_some())
+                && (cfg.portrait.is_some() || cfg.camera.is_some());
+            assert_eq!(bd.cinema_mask_bytes > 0, need_mask_tex, "{label} cinema_mask gate");
+            println!(
+                "[RV VRAM 1080p] {label:20} | bridge BEFORE={:6.2} MiB ({before_bridge} B) -> AFTER={:6.2} MiB ({after_bridge} B) | saved={:6.2} MiB ({:+.1}%) | core={:.2} port={:.2} cam={:.2} cmask={:.2} uimask={:.2}",
+                mib(before_bridge),
+                mib(after_bridge),
+                mib(before_bridge - after_bridge),
+                -((before_bridge - after_bridge) as f64) * 100.0 / (before_bridge as f64),
+                mib(bd.bridge_core_bytes),
+                mib(bd.portrait_bytes),
+                mib(bd.camera_bytes),
+                mib(bd.cinema_mask_bytes),
+                mib(bd.pixsoma_ui_mask_bytes),
+            );
+        }
+
+        // Verify PixSomaV2GpuRunner::new_external() skips both full-res internal Rgba16F HDR tex
+        // (2 * 15.82 MiB = 31.64 MiB saved at 1080p on top of bridge savings).
+        let ps_weights = PixSomaV2Weights::open_hdr_t4_trained();
+        let ps_ext = PixSomaV2GpuRunner::new_external(
+            device,
+            w_hd,
+            h_hd,
+            &ps_weights,
+            PixSomaV2Scale::Quarter,
+        );
+        assert_eq!(ps_ext.has_internal_fullres_hdr(), (false, false));
+        let ps_full_saved = u64::from(w_hd) * u64::from(h_hd) * 16;
+        let alpine_before_total = legacy_bridge_bytes(w_hd, h_hd, true) + ps_full_saved;
+        rv.sync_stage_allocations(
+            device,
+            w_hd,
+            h_hd,
+            &RealVideoPostConfig::alpine_cinema(),
+            &mut reset_pending,
+        );
+        let alpine_after_bridge = rv.vram_breakdown().bridge_bytes();
+        let alpine_after_total = alpine_after_bridge; // ps_ext adds 0 full-res I/O HDR bytes
+        println!(
+            "[RV VRAM 1080p] alpine_cinema+ext_io | BEFORE={:6.2} MiB ({alpine_before_total} B) -> AFTER={:6.2} MiB ({alpine_after_total} B) | TOTAL SAVED={:6.2} MiB ({} B)",
+            mib(alpine_before_total),
+            mib(alpine_after_total),
+            mib(alpine_before_total - alpine_after_total),
+            alpine_before_total - alpine_after_total,
+        );
+        drop(ps_ext);
+        drop(rv);
+
+        // 3. Direct PixSomaV2SurfaceCompact packing parity (collapsed Pass 1 vs CPU reference).
+        let (w, h) = (32u32, 24u32);
+        let n_px = (w * h) as usize;
+        let mut cam =
+            PerspectiveCamera3D::new(Vec3::new(0.0, 1.0, 4.0), 50.0, w as f32 / h as f32);
+        cam.look_at(Vec3::new(0.0, 0.5, -1.0), Vec3::Y);
+        let wall = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, 0.5, -1.2))
+                * Mat4::from_scale(Vec3::new(4.0, 3.0, 0.3)),
+            [0.65, 0.45, 0.30, 1.0],
+            0.35,
+            0.0,
+        );
+        let items = vec![wall];
+        let mut surfaces = build_raycast_surfaces_for_items(&cam, w, h, &items);
+        let mut locked_count = 0usize;
+        for (i, s) in surfaces.iter_mut().enumerate() {
+            s.motion_flags_id[0] = ((i % 7) as f32) - 3.0;
+            s.motion_flags_id[1] = (((i / 7) % 5) as f32) - 2.0;
+            if i < 16 {
+                let flags = s.motion_flags_id[2].to_bits() | SURFACE_FLAG_LOCKED_TEXT_OR_UI;
+                s.motion_flags_id[2] = f32::from_bits(flags);
+                locked_count += 1;
+            }
+        }
+        assert_eq!(locked_count, 16);
+
+        let full_surface_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("rv_par_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let full_decal_surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("rv_par_decal"),
+            contents: &vec![0u8; n_px * 64],
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hdr_bytes = (n_px * 16) as u64;
+        let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rv_par_hdr"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rv_par_final_tex"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let final_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+        input.draw_items = items;
+        input.lights = vec![ClusteredLight3D::directional(
+            Vec3::new(-0.35, -0.65, -0.65).normalize().to_array(),
+            [1.0, 0.96, 0.90],
+            6.0,
+            false,
+        )];
+        let mut cfg = UnifiedPipelineConfig::default();
+        cfg.enable_occlusion_culling = false;
+        cfg.enable_decals = false;
+        cfg.enable_ssgi = false;
+        cfg.enable_ssr = false;
+        cfg.enable_sss = false;
+        cfg.enable_volumetric_fog = false;
+        cfg.enable_taa = false;
+        cfg.scene.gi.ambient_energy = 0.1;
+        cfg.rays = UnifiedRayConfig {
+            enable_rt_shadows: true,
+            enable_restir_di: true,
+            enable_rt_gi_bounce: false,
+            enable_foreplay_denoiser: false,
+            enable_foreplay_sr: false,
+            trace_resolution_scale: 1.0,
+            backend: RayBackendKind::ComputeCwbvh8,
+            ..Default::default()
+        };
+        input.config = cfg;
+
+        let mut pipe = RayPipeline::new();
+        pipe.set_real_video_post_config(RealVideoPostConfig::alpine_cinema());
+        let step_out = pipe
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0xABCD_0001,
+                0xABCD_0002,
+            )
+            .expect("collapsed alpine_cinema step");
+        assert!(step_out.real_video_post_dispatched);
+        let ps_runner = pipe
+            .real_video_post_state
+            .as_ref()
+            .and_then(|s| s.pixsoma_runner.as_ref())
+            .expect("pixsoma_runner present");
+        assert_eq!(ps_runner.has_internal_fullres_hdr(), (false, false));
+        assert_eq!(ps_runner.surfaces_buffer().size(), (n_px * 16) as u64);
+
+        // Read back directly-packed PixSomaV2SurfaceCompact output via a COPY_SRC test buffer
+        // (PixSomaV2GpuRunner::surfaces_buffer() is STORAGE | COPY_DST without COPY_SRC).
+        let readback_surf_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rv_par_sbuf_dst"),
+            size: (n_px * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rv_par_sbuf_rb"),
+            size: readback_surf_buf.size(),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        {
+            let rv_st = pipe
+                .real_video_post_state
+                .as_ref()
+                .expect("real_video_post_state present");
+            let core = rv_st.core_targets.as_ref().expect("core_targets present");
+            let ui_mask = rv_st.pixsoma_ui_mask.as_ref().expect("ui_mask present");
+            let cam_right = (cam.rotation * Vec3::X).normalize();
+            let cam_up = (cam.rotation * Vec3::Y).normalize();
+            let cam_fwd_u = (cam.rotation * Vec3::NEG_Z).normalize();
+            let bu = RealVideoBridgeUniforms {
+                dims: [w, h, BRIDGE_FLAG_WRITE_PIXSOMA, 0],
+                cam_origin: [cam.position.x, cam.position.y, cam.position.z, 0.0],
+                cam_right: [cam_right.x, cam_right.y, cam_right.z, 0.0],
+                cam_up: [cam_up.x, cam_up.y, cam_up.z, 0.0],
+                cam_fwd: [cam_fwd_u.x, cam_fwd_u.y, cam_fwd_u.z, 0.0],
+            };
+            queue.write_buffer(&rv_st.bridge_u_buf, 0, bytemuck::bytes_of(&bu));
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("rv_par_bridge_bg"),
+                layout: &rv_st.bridge_a_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: rv_st.bridge_u_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: full_hdr_stor_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: full_surface_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&core.bridge_hdr_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&core.bridge_depth_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&rv_st.dummy_guide_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: rv_st.dummy_portrait_surfaces_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: readback_surf_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(&ui_mask.ui_mask_view),
+                    },
+                ],
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rv_par_sbuf_enc"),
+            });
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rv_par_bridge_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&rv_st.bridge_a_pipe);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+            }
+            enc.copy_buffer_to_buffer(&readback_surf_buf, 0, &rb, 0, readback_surf_buf.size());
+            queue.submit(Some(enc.finish()));
+        }
+        let slice = rb.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().expect("sbuf map recv").expect("sbuf map ok");
+        let data = slice.get_mapped_range().expect("sbuf mapped");
+        let packed: &[PixSomaV2SurfaceCompact] = bytemuck::cast_slice(&data);
+        assert_eq!(packed.len(), n_px);
+
+        let f16_to_f32 = |bits: u16| -> f32 {
+            let s = u32::from(bits & 0x8000) << 16;
+            let e = u32::from((bits >> 10) & 0x1F);
+            let m = u32::from(bits & 0x03FF);
+            if e == 0 {
+                let mag = (m as f32) * 5.960_464_5e-8;
+                if s != 0 { -mag } else { mag }
+            } else if e == 31 {
+                f32::NAN
+            } else {
+                f32::from_bits(s | ((e + 112) << 23) | (m << 13))
+            }
+        };
+        let cam_fwd = (cam.rotation * Vec3::NEG_Z).normalize();
+        let mut max_depth_err = 0.0f32;
+        let mut max_mot_err = 0.0f32;
+        let mut locked_flag_ok = 0usize;
+        for (i, (surf, cp)) in surfaces.iter().zip(packed.iter()).enumerate() {
+            let depth_f16 = (cp.depth_flags_rough & 0xFFFF) as u16;
+            let flags = (cp.depth_flags_rough >> 16) & 0x0FFF;
+            let rough4 = cp.depth_flags_rough >> 28;
+            let decoded_d = f16_to_f32(depth_f16);
+            assert!(decoded_d.is_finite(), "pixel {i} non-finite depth");
+
+            let expected_z = if surf.pos_depth[3] >= 0.0 {
+                let p = Vec3::new(surf.pos_depth[0], surf.pos_depth[1], surf.pos_depth[2]);
+                let z = (p - cam.position).dot(cam_fwd);
+                if z > 0.0 { z.clamp(1e-4, 65000.0) } else { -1.0 }
+            } else {
+                -1.0
+            };
+            max_depth_err = max_depth_err.max((decoded_d - expected_z).abs());
+
+            let mx = f16_to_f32((cp.motion_f16x2 & 0xFFFF) as u16);
+            let my = f16_to_f32((cp.motion_f16x2 >> 16) as u16);
+            assert!(mx.is_finite() && my.is_finite(), "pixel {i} non-finite motion");
+            max_mot_err = max_mot_err.max((mx - surf.motion_flags_id[0]).abs());
+            max_mot_err = max_mot_err.max((my - surf.motion_flags_id[1]).abs());
+
+            let expect_locked = (surf.motion_flags_id[2].to_bits() & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0;
+            let got_locked = (flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0;
+            assert_eq!(got_locked, expect_locked, "pixel {i} locked UI flag mismatch");
+            if got_locked {
+                locked_flag_ok += 1;
+            }
+            let expect_rough4 = (surf.normal_roughness[3].clamp(0.0, 1.0) * 15.0).round().min(15.0) as u32;
+            assert_eq!(rough4, expect_rough4, "pixel {i} rough4 mismatch");
+        }
+        drop(data);
+        rb.unmap();
+        assert_eq!(locked_flag_ok, 16);
+        assert!(max_depth_err < 0.01, "max_depth_err={max_depth_err}");
+        assert!(max_mot_err < 0.01, "max_mot_err={max_mot_err}");
+
+        // Opt-in latency gate for Apple M5 benchmarking (skipped by default).
+        if let Ok(raw_budget) = std::env::var("FP_ASSERT_REAL_VIDEO_M5_MS")
+            && let Ok(budget_ms) = raw_budget.parse::<f32>()
+        {
+            assert!(
+                step_out.real_video_post_encode_ms <= budget_ms,
+                "real_video_post_encode_ms {:.3} > budget {:.3}",
+                step_out.real_video_post_encode_ms,
+                budget_ms
+            );
+        }
+
+        // Verify alpine_cinema passes collapsed: bridge(1) + camera(3) + mask(1) + fused(4) + restore(1) = 10
+        // (down from 12 before collapsing bridge_pack_pixsoma + encode_pack_external_surfaces).
+        let alpine_passes = step_out.real_video_post_passes_active;
+        println!(
+            "[RV COLLAPSED BRIDGE PARITY] alpine_passes={alpine_passes} | encode_ms={:.3} | max_depth_err={max_depth_err:.6} | max_mot_err={max_mot_err:.6} | locked_ok={locked_flag_ok}",
+            step_out.real_video_post_encode_ms
+        );
+        assert!(
+            alpine_passes <= 10,
+            "expected collapsed alpine_cinema passes <= 10 (got {alpine_passes})"
+        );
     }
 }

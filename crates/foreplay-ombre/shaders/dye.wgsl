@@ -75,10 +75,13 @@ fn tidy(@builtin(global_invocation_id) id: vec3u) {
     var p = parcels[id.x]; let seed = id.x * 3u + g.births.y;
     let det = p.wide.x * (p.wide.y * p.wide.z - p.lean.z * p.lean.z) - p.lean.x * (p.lean.x * p.wide.z - p.lean.z * p.lean.y) + p.lean.y * (p.lean.x * p.lean.z - p.wide.y * p.lean.y);
     let deep = p.amount * g.show[p.kind & 3u] / (6.2832 * pow(max(det, 1e-36), 1.0 / 3.0));
-    let stays = deep / g.step.w;
-    if (stays < 1.0) {
-        if (chance(seed) > stays || !(p.amount > 0.0)) { return; }
-        p.amount /= max(stays, 1e-6);
+    if (!(p.amount > 0.0)) { return; }
+    if (g.step.w > 0.0) {
+        let stays = deep / g.step.w;
+        if (stays < 1.0) {
+            if (chance(seed) > stays) { return; }
+            p.amount /= max(stays, 1e-6);
+        }
     }
     // where thousands share a cell, some speak for the rest
     let own = g.stuff[p.kind & 3u].x; let c0 = vec3i(floor((p.at - g.origin.xyz) / g.origin.w));

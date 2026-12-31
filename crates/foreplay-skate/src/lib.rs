@@ -52,6 +52,9 @@ impl SkateMesh {
     pub fn tube(line: &[bevy_math::Vec3], radius: f32, sides: u32, closed: bool) -> Self {
         use bevy_math::Vec3;
         let (n, mut m) = (line.len(), Self::default());
+        if n < 2 || sides < 3 {
+            return m;
+        }
         for i in 0..n {
             let (a, b) = if closed {
                 (line[(i + n - 1) % n], line[(i + 1) % n])
@@ -92,5 +95,27 @@ impl SkateMesh {
             }
         }
         m
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy_math::Vec3;
+
+    #[test]
+    fn tube_guards_degenerate_line_and_sides() {
+        let seg = [Vec3::ZERO, Vec3::X];
+        for closed in [false, true] {
+            assert!(SkateMesh::tube(&[], 0.03, 8, closed).positions.is_empty());
+            assert!(SkateMesh::tube(&[Vec3::ZERO], 0.03, 8, closed).positions.is_empty());
+            for sides in 0..3 {
+                assert!(SkateMesh::tube(&seg, 0.03, sides, closed).positions.is_empty());
+            }
+            let valid = SkateMesh::tube(&seg, 0.03, 3, closed);
+            assert_eq!(valid.positions.len(), 6);
+            assert!(!valid.triangles.is_empty());
+            assert!(valid.positions.iter().all(|p| p.is_finite()));
+        }
     }
 }

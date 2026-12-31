@@ -9,6 +9,7 @@ use bevy_math::{DMat3, DVec2, DVec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::building_pieces::PieceMesh;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::OnceLock;
 
 /// How far out a rotor's axle stands, and how high its hub sits.
 pub const AXLE: (f64, f64) = (0.52, 0.100);
@@ -49,15 +50,18 @@ const LINES: [[f64; 4]; 9] = [
 ];
 
 /// The hull's sizes at every step along z.
-fn stations() -> Vec<[f64; 4]> {
-    let of = |k: usize| eased(&LINES.map(|l| [l[0], l[k]]), 5);
-    let (w, up, low) = (of(1), of(2), of(3));
-    (0..w.len()).map(|i| [w[i].x, w[i].y, up[i].y, low[i].y]).collect()
+fn stations() -> &'static [[f64; 4]] {
+    static STATIONS: OnceLock<Vec<[f64; 4]>> = OnceLock::new();
+    STATIONS.get_or_init(|| {
+        let of = |k: usize| eased(&LINES.map(|l| [l[0], l[k]]), 5);
+        let (w, up, low) = (of(1), of(2), of(3));
+        (0..w.len()).map(|i| [w[i].x, w[i].y, up[i].y, low[i].y]).collect()
+    })
 }
 
 fn at(z: f64) -> [f64; 4] {
     let s = stations();
-    let i = s.windows(2).position(|w| z <= w[1][0]).unwrap_or(s.len() - 2);
+    let i = s.partition_point(|row| row[0] < z).saturating_sub(1).min(s.len() - 2);
     let t = ((z - s[i][0]) / (s[i + 1][0] - s[i][0])).clamp(0.0, 1.0);
     std::array::from_fn(|k| s[i][k] + (s[i + 1][k] - s[i][k]) * t)
 }
@@ -406,7 +410,7 @@ pub fn drone() -> BuildingModel {
     sting(&mut b);
     runners(&mut b);
     (0..4).for_each(|k| arm(&mut b, k));
-    b.m
+    b.finish()
 }
 
 /// A rotor of three twisted blades round +Y, its hub at the origin. It bites when it turns from +Z
@@ -447,7 +451,7 @@ pub fn rotor(back: bool) -> BuildingModel {
     b.put(turned(&[[-0.0060, 0.0], [-0.0060, 0.0170], [-0.0045, 0.0185], [0.0060, 0.0185], [0.0085, 0.0160], [0.0085, 0.0]], DVec3::ZERO, DVec3::Y, 28), GREY);
     b.put(turned(&[[0.0080, 0.0098], [0.0150, 0.0098], [0.0162, 0.0086], [0.0162, 0.0]], DVec3::ZERO, DVec3::Y, 6), BRIGHT);
     b.put(turned(&[[0.0150, 0.0050], [0.0230, 0.0050], [0.0250, 0.0030], [0.0250, 0.0]], DVec3::ZERO, DVec3::Y, 14), STEEL);
-    b.m
+    b.finish()
 }
 
 #[cfg(test)]
@@ -472,8 +476,11 @@ mod tests {
             assert!(wide < 0.2875 && wide > 0.27, "{wide}");
             assert!(low > -0.012 && high < 0.03, "{low} {high}");
         }
+        let t0 = std::time::Instant::now();
         let d = drone();
-        println!("{} triangles", d.triangles(0));
+        let dt = t0.elapsed();
+        println!("drone: {} triangles, {} shapes, {:.2} ms", d.triangles(0), d.shapes.len(), dt.as_secs_f64() * 1e3);
+        assert!(d.shapes.len() <= 16, "drone shapes {}", d.shapes.len());
         assert!((10_000..90_000).contains(&d.triangles(0)), "{}", d.triangles(0));
         for (stuff, p) in points(&d) {
             assert!(p.is_finite());

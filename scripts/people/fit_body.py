@@ -594,7 +594,14 @@ def write_fpsm(path, pos, tris, normals=None, uvs=None):
 
 def build_fit_command(mesh, out, name, a, surface_assets_dir=None):
     cmd = ["cargo", "run", "--release", "-q", "-p", "foreplay-people", "--example", "fit_body", "--",
-           str(mesh), str(out), "--name", name, "--fat", str(a.fat)]
+           str(mesh), str(out), "--name", name]
+    auto_layers = bool(getattr(a, "auto_layers", False))
+    if auto_layers:
+        cmd += ["--auto-layers"]
+    if a.fat is not None:
+        cmd += ["--fat", str(a.fat)]
+    elif not auto_layers:
+        cmd += ["--fat", "0.25"]
     if a.sex:
         cmd += ["--sex", a.sex]
     if a.height:
@@ -705,12 +712,22 @@ def summarise(names, out):
     measures = list(rows[0]["model"].keys())
     sliders = list(rows[0]["sliders"].keys())
     gaps = list(rows[0]["gaps"].keys())
+    has_body_fat = any("body_fat" in r for r in rows)
+    has_layers = any("body_layers" in r for r in rows)
     with open(out / "summary.csv", "w") as f:
-        head = ["name", "sex", "height_m", "mass_kg", "rms_cm"] + [f"model {m}" for m in measures] \
+        extra_head = (["body_fat"] if has_body_fat else []) + (
+            ["tone", "brawn", "flesh"] if has_layers else []
+        )
+        head = ["name", "sex", "height_m", "mass_kg", "rms_cm"] + extra_head \
+            + [f"model {m}" for m in measures] \
             + [f"ours {m}" for m in measures] + [f"gap {g}" for g in gaps] + sliders
         f.write(",".join(f'"{h}"' for h in head) + "\n")
         for r in rows:
-            vals = [r["name"], r["sex"], r["height_m"], r["mass_kg"], r["rms_cm"]] \
+            extra_vals = ([r.get("body_fat", "")] if has_body_fat else [])
+            if has_layers:
+                ly = r.get("body_layers") or {}
+                extra_vals += [ly.get("tone", ""), ly.get("brawn", ""), ly.get("flesh", "")]
+            vals = [r["name"], r["sex"], r["height_m"], r["mass_kg"], r["rms_cm"]] + extra_vals \
                 + [r["model"][m] for m in measures] + [r["ours"][m] for m in measures] \
                 + [r["gaps"][g] for g in gaps] + [r["sliders"][s] for s in sliders]
             f.write(",".join(f'"{v}"' if isinstance(v, str) else f"{v}" for v in vals) + "\n")
@@ -723,6 +740,18 @@ def summarise(names, out):
                      + f" | {', '.join(r['at_limit']) or '-'} |")
     lines.append("| **average** | " + " | ".join(
         f"{sum(r['gaps'][g] for r in rows) / len(rows):.2f}" for g in gaps) + " | |")
+    if has_layers:
+        lines += ["", "Estimated body layers (`--auto-layers`):", "",
+                  "| body | body_fat | tone | brawn | flesh |",
+                  "|---|---|---|---|---|"]
+        for r in rows:
+            ly = r.get("body_layers")
+            if ly:
+                bf = r.get("body_fat", 0.0)
+                lines.append(
+                    f"| {r['name']} | {bf:.3f} | {ly.get('tone', 0.0):.2f} | "
+                    f"{ly.get('brawn', 0.0):+.2f} | {ly.get('flesh', 0.0):+.2f} |"
+                )
     lines += ["", "Largest measure differences (model vs ours):", ""]
     diffs = []
     for r in rows:
@@ -743,7 +772,11 @@ def main():
     ap.add_argument("--name", help="preset name for a single model (default: the file name)")
     ap.add_argument("--sex", help="woman, man, or 0..1 (default: the fit decides)")
     ap.add_argument("--height", type=float, help="real height in metres, if the model's units are odd")
-    ap.add_argument("--fat", type=float, default=0.25, help="body fat fraction (sets mass, not shape)")
+    ap.add_argument("--fat", type=float, default=None,
+                    help="body fat fraction (sets mass, not shape; default 0.25 unless --auto-layers is set)")
+    ap.add_argument("--auto-layers", action="store_true",
+                    help="infer realistic body_fat and per-region BodyLayers from the source profile "
+                         "(an explicit --fat still overrides the estimated body_fat)")
     ap.add_argument("--out", help="folder for the presets (default: ~/Foreplay Bodies)")
     ap.add_argument("--wrap", action="store_true",
                     help="also copy the model's surface shape onto our body (NAME.fpwrap); "
@@ -777,6 +810,8 @@ def main():
     a = ap.parse_args()
     if a.bake_maps is not None and not (16 <= a.bake_maps <= 4096):
         ap.error("--bake-maps SIZE must be in 16..=4096")
+    if a.auto_layers and a.fat is not None:
+        print(f"Note: explicit --fat {a.fat:.3f} overrides the body_fat estimated by --auto-layers.")
     if a.face_warp:
         a.face = True
     if a.face and a.wrap:

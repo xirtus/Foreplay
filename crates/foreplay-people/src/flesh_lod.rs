@@ -238,20 +238,36 @@ fn mode_stiffness(m: &SoftMode, slack_ctrl: f32, firmness: f32, tension: f32, su
     let give = m.fat * m.fat / FAT
         + m.muscle * m.muscle / (MUSCLE * (1.0 + TENSED * tension.clamp(0.0, 1.0)));
     let own = std::f32::consts::FRAC_PI_2.powi(2) / give.max(1e-6);
-    own * (1.0 + support) / (1.0 + SLACK_SOFT * slack) * firmness.max(0.05).powi(2)
+    let fs = if m.freq_scale.is_finite() {
+        m.freq_scale.clamp(0.45, 2.2)
+    } else {
+        1.0
+    };
+    own * (1.0 + support) / (1.0 + SLACK_SOFT * slack) * firmness.max(0.05).powi(2) * (fs * fs)
 }
 
 fn mode_damping(m: &SoftMode, tension: f32) -> f32 {
     let f = m.fat * m.fat / FAT;
     let mus = m.muscle * m.muscle / MUSCLE;
-    DAMPING
-        + (TENSED_DAMPING - DAMPING) * (tension / TENSED_AT).clamp(0.0, 1.0) * mus / (f + mus).max(1e-9)
+    let base = DAMPING
+        + (TENSED_DAMPING - DAMPING) * (tension / TENSED_AT).clamp(0.0, 1.0) * mus / (f + mus).max(1e-9);
+    let ds = if m.damp_scale.is_finite() {
+        m.damp_scale.clamp(0.35, 2.5)
+    } else {
+        1.0
+    };
+    (base * ds).clamp(0.05, 2.5)
 }
 
 fn mode_reach(m: &SoftMode, slack_ctrl: f32, tension: f32) -> f32 {
     let slack = slack_ctrl * m.loose;
     let mus = MUSCLE_REACH * m.muscle * (1.0 - 0.8 * tension.clamp(0.0, 1.0));
-    (FAT_REACH * m.fat + mus) * (1.0 + SLACK_REACH * slack) + 1e-4
+    let hs = if m.hang_scale.is_finite() {
+        m.hang_scale.clamp(0.35, 2.5)
+    } else {
+        1.0
+    };
+    ((FAT_REACH * m.fat + mus) * (1.0 + SLACK_REACH * slack) + 1e-4) * hs
 }
 
 fn count_240hz_subticks(mj: &ModalJiggle, dt: f32) -> usize {
@@ -399,9 +415,14 @@ pub fn step_modal_lod<'a>(
             }
         }
         let on = o.normalize_or(Vec3A::Y);
+        let hs = if m.hang_scale.is_finite() {
+            m.hang_scale.clamp(0.25, 2.5)
+        } else {
+            1.0
+        };
         mode_goal[mi] = Vec3A::from_array(skin[vi]) + on * (mj.breath[vi] * air);
         mode_out[mi] = on;
-        mode_pull[mi] = p;
+        mode_pull[mi] = p * hs;
         if let Some(t) = drive.tension {
             let (mut ts, mut wt) = (0.0f32, 0.0f32);
             for &(idx, w) in &m.members {
@@ -441,7 +462,18 @@ pub fn step_modal_lod<'a>(
                     pl += p * k;
                     wt += k;
                 }
-                h.off = held((pl / wt.max(1e-6)) / h.stiffness(), h.depth);
+                let h_fs = if mj.hang_freq_scale[hi].is_finite() {
+                    mj.hang_freq_scale[hi].clamp(0.45, 2.2)
+                } else {
+                    1.0
+                };
+                let h_hs = if mj.hang_sag_scale[hi].is_finite() {
+                    mj.hang_sag_scale[hi].clamp(0.25, 2.5)
+                } else {
+                    1.0
+                };
+                let k = h.stiffness() * h_fs * h_fs;
+                h.off = held((pl / wt.max(1e-6)) * h_hs / k, h.depth * h_hs.clamp(0.35, 2.5));
                 h.vel = Vec3A::ZERO;
                 (h.trail, h.trail_vel) = (Vec3A::ZERO, Vec3A::ZERO);
                 (mj.hang_pace[hi], mj.hang_speed[hi]) = (Vec3A::ZERO, Vec3A::ZERO);
@@ -816,6 +848,85 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn lod_mode_helpers_and_stepping_match_soft_mode_scales() {
+        use crate::body_layers::{BodyArchetype, SoftTissueProfile};
+        use crate::muscles::VoluntaryFlex;
+        use crate::{Jiggle, Motion, Person, PersonRecipe};
+        use foreplay_skin::BodyMotion;
+
+        // Neutral scales match baseline identically.
+        let mut m = SoftMode {
+            fat: 0.45,
+            muscle: 0.35,
+            loose: 0.25,
+            support: 0.20,
+            active: true,
+            ..SoftMode::default()
+        };
+        let k_base = mode_stiffness(&m, 0.5, 1.0, 0.3, m.support);
+        let d_base = mode_damping(&m, 0.3);
+        let r_base = mode_reach(&m, 0.5, 0.3);
+
+        m.freq_scale = 1.4;
+        m.damp_scale = 1.6;
+        m.hang_scale = 1.3;
+        let k_scaled = mode_stiffness(&m, 0.5, 1.0, 0.3, m.support);
+        let d_scaled = mode_damping(&m, 0.3);
+        let r_scaled = mode_reach(&m, 0.5, 0.3);
+        assert!((k_scaled / k_base - 1.4 * 1.4).abs() < 1e-5);
+        assert!((d_scaled - (d_base * 1.6).clamp(0.05, 2.5)).abs() < 1e-6);
+        assert!((r_scaled / r_base - 1.3).abs() < 1e-5);
+
+        // NaN/negative scales safely fall back to 1.0 / lower clamp.
+        m.freq_scale = f32::NAN;
+        m.damp_scale = f32::INFINITY;
+        m.hang_scale = f32::NAN;
+        assert!((mode_stiffness(&m, 0.5, 1.0, 0.3, m.support) - k_base).abs() < 1e-6);
+        assert!((mode_damping(&m, 0.3) - d_base).abs() < 1e-6);
+        assert!((mode_reach(&m, 0.5, 0.3) - r_base).abs() < 1e-6);
+
+        // End-to-end Mid60HzNoHang stepping inherits SoftTissueProfile regional scaling.
+        let woman = Person::new(&PersonRecipe::woman(3, 1.66, 68.0)).unwrap();
+        let jiggle = Jiggle::new(&woman).unwrap();
+        let mut mj_unprofiled = ModalJiggle::from_jiggle(&woman, &jiggle);
+        let mut mj_profiled = ModalJiggle::from_jiggle(&woman, &jiggle);
+        let curvy = SoftTissueProfile::compute(
+            &BodyArchetype::PlusCurvy.layers(),
+            &VoluntaryFlex::RELAXED,
+            0.36,
+        );
+        mj_profiled.apply_soft_tissue_profile(&curvy);
+
+        let mut cache_u = ModalLodCache::default();
+        let mut cache_p = ModalLodCache::default();
+        let pose = Motion::Idle.pose(&woman.anatomy, 0.0);
+        let mut mats = woman.bone_matrices(&pose).unwrap();
+        let tilt_rot = Mat3A::from_rotation_x(0.6);
+        for m in &mut mats {
+            for k in 0..4 {
+                let col = tilt_rot * Vec3A::new(m[0][k], m[1][k], m[2][k]);
+                (m[0][k], m[1][k], m[2][k]) = (col.x, col.y, col.z);
+            }
+        }
+        let skin = woman.skin(&mats);
+        let drive = JiggleDrive { tension: None, motion: BodyMotion::default() };
+        let mid_plan = FleshLodPlan {
+            tier: LodTier::Mid60HzNoHang,
+            tick_hz: 60.0,
+            run_hang: false,
+            step_this_frame: true,
+        };
+        let (out_u, _) = step_modal_lod(&mut mj_unprofiled, &mut cache_u, &mats, &skin, &drive, 1.0 / 60.0, mid_plan);
+        let (out_p, _) = step_modal_lod(&mut mj_profiled, &mut cache_p, &mats, &skin, &drive, 1.0 / 60.0, mid_plan);
+        let max_diff = out_u
+            .iter()
+            .zip(out_p.iter())
+            .flat_map(|(a, b)| (0..3).map(move |k| (a[k] - b[k]).abs()))
+            .fold(0.0f32, f32::max);
+        assert!(max_diff > 1e-4, "expected Mid60HzNoHang LOD step to reflect SoftTissueProfile, got {max_diff}");
     }
 
     impl FleshLodState {

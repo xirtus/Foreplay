@@ -421,6 +421,80 @@ class FitBodyTexturesTest(unittest.TestCase):
             self.assertEqual(assets["material_count"], 2)
             self.assertEqual([tf["path"] for tf in manifest["texture_files"]], ["baseColorTexture.png", "baseColorTexture_1.png"])
 
+    def test_auto_layers_cli_forwarding_override_and_summary(self):
+        import types
+
+        def mk_args(**overrides):
+            base = dict(
+                fat=None,
+                auto_layers=False,
+                sex=None,
+                height=None,
+                wrap=False,
+                keep_head=False,
+                keep_feet=False,
+                reach_m=None,
+                rounds=None,
+                min_cos=None,
+                along_normal=None,
+                face=False,
+                face_warp=False,
+                bake_maps=None,
+            )
+            base.update(overrides)
+            return types.SimpleNamespace(**base)
+
+        # Default backward compatibility: no --auto-layers, default --fat 0.25.
+        cmd_default = fit_body.build_fit_command(
+            Path("/tmp/model.fpm"), Path("/tmp/out"), "hero", mk_args()
+        )
+        self.assertNotIn("--auto-layers", cmd_default)
+        self.assertIn("--fat", cmd_default)
+        self.assertEqual(cmd_default[cmd_default.index("--fat") + 1], "0.25")
+
+        # --auto-layers alone: forwards --auto-layers and omits --fat so Rust infers it.
+        cmd_auto = fit_body.build_fit_command(
+            Path("/tmp/model.fpm"), Path("/tmp/out"), "hero", mk_args(auto_layers=True)
+        )
+        self.assertIn("--auto-layers", cmd_auto)
+        self.assertNotIn("--fat", cmd_auto)
+
+        # --auto-layers with explicit --fat: forwards both so explicit --fat overrides estimated fat.
+        cmd_override = fit_body.build_fit_command(
+            Path("/tmp/model.fpm"), Path("/tmp/out"), "hero", mk_args(auto_layers=True, fat=0.18)
+        )
+        self.assertIn("--auto-layers", cmd_override)
+        self.assertIn("--fat", cmd_override)
+        self.assertEqual(cmd_override[cmd_override.index("--fat") + 1], "0.18")
+
+        # Summary includes body_fat and body_layers fields when present.
+        with tempfile.TemporaryDirectory(prefix="fp-summary-test-") as tmp:
+            out = Path(tmp)
+            rep = {
+                "name": "lean",
+                "sex": 0.0,
+                "height_m": 1.68,
+                "mass_kg": 56.0,
+                "body_fat": 0.112,
+                "rms_cm": 0.42,
+                "model": {"waist girth": 58.0},
+                "ours": {"waist girth": 58.4},
+                "gaps": {"torso": 0.4},
+                "at_limit": [],
+                "sliders": {"waist": -0.5},
+                "body_layers": {"tone": 1.41, "brawn": -0.17, "flesh": -0.31},
+            }
+            (out / "lean-report.json").write_text(json.dumps(rep))
+            fit_body.summarise(["lean"], out)
+            csv_text = (out / "summary.csv").read_text()
+            self.assertIn('"body_fat"', csv_text)
+            self.assertIn('"tone"', csv_text)
+            self.assertIn("0.112", csv_text)
+            self.assertIn("1.41", csv_text)
+            md_text = (out / "reach.md").read_text()
+            self.assertIn("Estimated body layers", md_text)
+            self.assertIn("0.112", md_text)
+
 
 if __name__ == "__main__":
     unittest.main()

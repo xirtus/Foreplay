@@ -82,6 +82,17 @@ pub struct CausticEnergyReceipt {
     pub samples_rejected_nonfinite: usize,
 }
 
+/// Exact breakdown of caustic splats rejected by [`GaussianCausticReceiver`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CausticDropStats {
+    /// Total rejected splats (`nonfinite + geometric`).
+    pub total: u64,
+    /// Splats rejected for non-finite inputs, optics extinction, or overflow.
+    pub nonfinite: u64,
+    /// Splats rejected for finite geometric/domain/bounds/TIR/kernel failures.
+    pub geometric: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RejectKind {
     /// Non-finite sample input, optics extinction, or intermediate/receipt overflow.
@@ -105,6 +116,8 @@ pub struct GaussianCausticReceiver {
     // zero-allocation for bounded footprints).
     x_weights: Vec<(usize, f64)>,
     z_weights: Vec<(usize, f64)>,
+    dropped_splat_nonfinite_count: u64,
+    dropped_splat_geometric_count: u64,
 }
 
 impl GaussianCausticReceiver {
@@ -128,7 +141,39 @@ impl GaussianCausticReceiver {
             cell_power_w: vec![DVec3::ZERO; count],
             x_weights: Vec::new(),
             z_weights: Vec::new(),
+            dropped_splat_nonfinite_count: 0,
+            dropped_splat_geometric_count: 0,
         })
+    }
+
+    /// Total number of failed caustic splats rejected on this receiver.
+    #[must_use]
+    pub fn dropped_splat_count(&self) -> u64 {
+        self.dropped_splat_nonfinite_count
+            .saturating_add(self.dropped_splat_geometric_count)
+    }
+
+    /// Exact breakdown of failed caustic splats rejected on this receiver.
+    #[must_use]
+    pub fn dropped_splat_stats(&self) -> CausticDropStats {
+        CausticDropStats {
+            total: self.dropped_splat_count(),
+            nonfinite: self.dropped_splat_nonfinite_count,
+            geometric: self.dropped_splat_geometric_count,
+        }
+    }
+
+    fn record_drop(&mut self, kind: RejectKind) {
+        match kind {
+            RejectKind::NonFinite => {
+                self.dropped_splat_nonfinite_count =
+                    self.dropped_splat_nonfinite_count.saturating_add(1);
+            }
+            RejectKind::Geometric => {
+                self.dropped_splat_geometric_count =
+                    self.dropped_splat_geometric_count.saturating_add(1);
+            }
+        }
     }
 
     /// Row-major RGB power deposited in each square receiver cell.
@@ -149,7 +194,8 @@ impl GaussianCausticReceiver {
     /// Trace a sample to this receiver and splat its direct refracted power. The caller resolves
     /// geometry occlusion on the refracted center segment. Each footprint is normalized over
     /// the same physical ±3σ support, so portions beyond the receiver are lost instead of
-    /// brightening in-bounds cells. Invalid or non-entering samples leave the receiver intact.
+    /// brightening in-bounds cells. Invalid or non-entering samples leave the receiver intact
+    /// and increment [`Self::dropped_splat_count`] / [`Self::dropped_splat_stats`].
     #[must_use]
     pub fn accumulate(
         &mut self,
@@ -157,10 +203,39 @@ impl GaussianCausticReceiver {
         optics: &JerlovWaterOptics,
         is_occluded: impl FnOnce(Vec3, Vec3) -> bool,
     ) -> Option<GaussianCausticReceipt> {
-        self.accumulate_checked(sample, optics, is_occluded).ok()
+        match self.accumulate_checked(sample, optics, is_occluded) {
+            Ok(receipt) => Some(receipt),
+            Err(_) => None,
+        }
+    }
+
+    /// Like [`Self::accumulate`], returning both the optional receipt and the updated
+    /// [`CausticDropStats`] snapshot so failed splat counts are never silently dropped.
+    #[must_use]
+    pub fn accumulate_with_stats(
+        &mut self,
+        sample: GaussianCausticSample,
+        optics: &JerlovWaterOptics,
+        is_occluded: impl FnOnce(Vec3, Vec3) -> bool,
+    ) -> (Option<GaussianCausticReceipt>, CausticDropStats) {
+        let receipt = self.accumulate(sample, optics, is_occluded);
+        (receipt, self.dropped_splat_stats())
     }
 
     fn accumulate_checked(
+        &mut self,
+        sample: GaussianCausticSample,
+        optics: &JerlovWaterOptics,
+        is_occluded: impl FnOnce(Vec3, Vec3) -> bool,
+    ) -> Result<GaussianCausticReceipt, RejectKind> {
+        let result = self.accumulate_inner(sample, optics, is_occluded);
+        if let Err(kind) = result {
+            self.record_drop(kind);
+        }
+        result
+    }
+
+    fn accumulate_inner(
         &mut self,
         sample: GaussianCausticSample,
         optics: &JerlovWaterOptics,
@@ -403,6 +478,7 @@ pub fn calibrate_gaussian_caustic_batch(
                     transmitted_w += sample_transmitted;
                     samples_accepted += 1;
                 } else {
+                    receiver.record_drop(RejectKind::NonFinite);
                     samples_rejected_nonfinite += 1;
                 }
             }
@@ -789,6 +865,101 @@ pub struct GaussianCausticsGpuTiming {
     pub vram_mib: f64,
 }
 
+/// Typed GPU poll/readback error for [`GaussianCausticsGpuRunner`].
+#[derive(Debug)]
+pub enum GaussianCausticsGpuError {
+    /// Hardware timestamp queries were not enabled on the `wgpu::Device`.
+    TimestampQueriesUnavailable,
+    /// `wgpu::Device::poll` returned an error before GPU work or buffer mapping completed.
+    DevicePoll(wgpu::PollError),
+    /// The `map_async` callback reported a buffer-mapping failure.
+    MapAsync(wgpu::BufferAsyncError),
+    /// The internal `map_async` completion channel closed unexpectedly.
+    ChannelClosed,
+    /// `BufferSlice::get_mapped_range` failed after mapping completed.
+    MappedRange(wgpu::MapRangeError),
+    /// Mapped buffer size or alignment did not match the expected caustic layout.
+    InvalidReadbackLayout,
+}
+
+impl std::fmt::Display for GaussianCausticsGpuError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TimestampQueriesUnavailable => {
+                f.write_str("wgpu TIMESTAMP_QUERY is unavailable for gaussian_caustics timing")
+            }
+            Self::DevicePoll(err) => write!(f, "gaussian_caustics device poll failed: {err}"),
+            Self::MapAsync(err) => write!(f, "gaussian_caustics map_async failed: {err}"),
+            Self::ChannelClosed => {
+                f.write_str("gaussian_caustics map_async completion channel closed")
+            }
+            Self::MappedRange(err) => {
+                write!(f, "gaussian_caustics get_mapped_range failed: {err}")
+            }
+            Self::InvalidReadbackLayout => {
+                f.write_str("gaussian_caustics readback buffer layout mismatch")
+            }
+        }
+    }
+}
+
+impl std::error::Error for GaussianCausticsGpuError {}
+
+fn complete_mapped_read<T, M>(
+    poll_res: Result<wgpu::PollStatus, wgpu::PollError>,
+    recv_res: Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError>,
+    get_range: impl FnOnce() -> Result<M, wgpu::MapRangeError>,
+    read_fn: impl FnOnce(&M) -> Result<T, GaussianCausticsGpuError>,
+    unmap: impl FnOnce(),
+) -> Result<T, GaussianCausticsGpuError> {
+    if let Err(err) = poll_res {
+        unmap();
+        return Err(GaussianCausticsGpuError::DevicePoll(err));
+    }
+    match recv_res {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            unmap();
+            return Err(GaussianCausticsGpuError::MapAsync(err));
+        }
+        Err(_) => {
+            unmap();
+            return Err(GaussianCausticsGpuError::ChannelClosed);
+        }
+    }
+    let result = match get_range() {
+        Ok(data) => read_fn(&data),
+        Err(err) => Err(GaussianCausticsGpuError::MappedRange(err)),
+    };
+    unmap();
+    result
+}
+
+fn map_buffer_read_checked<T>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    slice: wgpu::BufferSlice<'_>,
+    read_fn: impl FnOnce(&[u8]) -> Result<T, GaussianCausticsGpuError>,
+) -> Result<T, GaussianCausticsGpuError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+    let recv_res = if poll_res.is_ok() {
+        rx.recv()
+    } else {
+        Err(std::sync::mpsc::RecvError)
+    };
+    complete_mapped_read(
+        poll_res,
+        recv_res,
+        || slice.get_mapped_range(),
+        |view| read_fn(view),
+        || buffer.unmap(),
+    )
+}
+
 /// Live `wgpu 30` zero-readback 3-pass (`clear -> splat -> resolve`) GPU compute runner
 /// compiling [`GAUSSIAN_CAUSTICS_WGSL`] directly.
 ///
@@ -801,6 +972,7 @@ pub struct GaussianCausticsGpuRunner {
     max_samples: u32,
     grid_w: u32,
     grid_h: u32,
+    cell_count: u32,
     active_samples: u32,
     clear_pipeline: wgpu::ComputePipeline,
     splat_pipeline: wgpu::ComputePipeline,
@@ -848,6 +1020,7 @@ impl GaussianCausticsGpuRunner {
             cell_count <= u64::from(MAX_CAUSTICS_DISPATCH_ITEMS),
             "receiver grid {grid_w}x{grid_h} ({cell_count} cells) exceeds 2D dispatch capacity {MAX_CAUSTICS_DISPATCH_ITEMS}"
         );
+        let cell_count_u32 = cell_count as u32;
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gaussian_caustics_gpu_runner_wgsl"),
@@ -1007,6 +1180,7 @@ impl GaussianCausticsGpuRunner {
             max_samples,
             grid_w,
             grid_h,
+            cell_count: cell_count_u32,
             active_samples: 0,
             clear_pipeline,
             splat_pipeline,
@@ -1103,11 +1277,7 @@ impl GaussianCausticsGpuRunner {
         sample_count: u32,
         timed: bool,
     ) {
-        let cell_count = self
-            .grid_w
-            .checked_mul(self.grid_h)
-            .expect("caustics receiver grid cell count fits in u32");
-        let (cell_wx, cell_wy) = compute_2d_dispatch_dims(cell_count, 64);
+        let (cell_wx, cell_wy) = compute_2d_dispatch_dims(self.cell_count, 64);
         assert!(
             cell_wx <= MAX_DISPATCH_WORKGROUPS_PER_AXIS
                 && cell_wy <= MAX_DISPATCH_WORKGROUPS_PER_AXIS,
@@ -1186,6 +1356,44 @@ impl GaussianCausticsGpuRunner {
         queue.submit(std::iter::once(encoder.finish()));
     }
 
+    /// Submit one 3-pass dispatch and return `(total_ms, clear_ms, splat_ms, resolve_ms)` with
+    /// typed error propagation for missing timestamp support or GPU poll/readback failures.
+    pub fn try_dispatch_timed_breakdown(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        sample_count: u32,
+    ) -> Result<(f64, f64, f64, f64), GaussianCausticsGpuError> {
+        let timed = self.timing_queries.is_some();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gaussian_caustics_timed_dispatch"),
+        });
+        self.encode_passes_internal(&mut encoder, sample_count, timed);
+        queue.submit(std::iter::once(encoder.finish()));
+        if !timed {
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(GaussianCausticsGpuError::DevicePoll)?;
+            return Err(GaussianCausticsGpuError::TimestampQueriesUnavailable);
+        }
+        let staging = self
+            .timing_staging
+            .as_ref()
+            .ok_or(GaussianCausticsGpuError::TimestampQueriesUnavailable)?;
+        let period_ns = f64::from(queue.get_timestamp_period());
+        map_buffer_read_checked(device, staging, staging.slice(..48), |data| {
+            let ticks: &[u64] = bytemuck::try_cast_slice(data)
+                .map_err(|_| GaussianCausticsGpuError::InvalidReadbackLayout)?;
+            if ticks.len() < 6 {
+                return Err(GaussianCausticsGpuError::InvalidReadbackLayout);
+            }
+            let clear_ms = (ticks[1].saturating_sub(ticks[0]) as f64) * period_ns * 1e-6;
+            let splat_ms = (ticks[3].saturating_sub(ticks[2]) as f64) * period_ns * 1e-6;
+            let resolve_ms = (ticks[5].saturating_sub(ticks[4]) as f64) * period_ns * 1e-6;
+            Ok((clear_ms + splat_ms + resolve_ms, clear_ms, splat_ms, resolve_ms))
+        })
+    }
+
     /// Submit one 3-pass dispatch and return `(total_ms, clear_ms, splat_ms, resolve_ms)` when
     /// `TIMESTAMP_QUERY` is available on `device`.
     pub fn dispatch_timed_breakdown(
@@ -1194,39 +1402,14 @@ impl GaussianCausticsGpuRunner {
         queue: &wgpu::Queue,
         sample_count: u32,
     ) -> Option<(f64, f64, f64, f64)> {
-        let timed = self.timing_queries.is_some();
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("gaussian_caustics_timed_dispatch"),
-        });
-        self.encode_passes_internal(&mut encoder, sample_count, timed);
-        queue.submit(std::iter::once(encoder.finish()));
-        if !timed {
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            return None;
+        match self.try_dispatch_timed_breakdown(device, queue, sample_count) {
+            Ok(breakdown) => Some(breakdown),
+            Err(GaussianCausticsGpuError::TimestampQueriesUnavailable) => None,
+            Err(err) => {
+                eprintln!("GaussianCausticsGpuRunner::dispatch_timed_breakdown error: {err}");
+                None
+            }
         }
-        let staging = self.timing_staging.as_ref()?;
-        let slice = staging.slice(..48);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        if !rx.recv().ok()?.is_ok() {
-            staging.unmap();
-            return None;
-        }
-        let Ok(data) = slice.get_mapped_range() else {
-            staging.unmap();
-            return None;
-        };
-        let ticks: &[u64] = bytemuck::cast_slice(&data);
-        let period_ns = f64::from(queue.get_timestamp_period());
-        let clear_ms = (ticks[1].saturating_sub(ticks[0]) as f64) * period_ns * 1e-6;
-        let splat_ms = (ticks[3].saturating_sub(ticks[2]) as f64) * period_ns * 1e-6;
-        let resolve_ms = (ticks[5].saturating_sub(ticks[4]) as f64) * period_ns * 1e-6;
-        drop(data);
-        staging.unmap();
-        Some((clear_ms + splat_ms + resolve_ms, clear_ms, splat_ms, resolve_ms))
     }
 
     /// Submit one 3-pass dispatch and return total hardware GPU time in milliseconds.
@@ -1261,7 +1444,10 @@ impl GaussianCausticsGpuRunner {
                 self.encode_passes(&mut enc, sample_count);
             }
             queue.submit(std::iter::once(enc.finish()));
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            if let Err(err) = device.poll(wgpu::PollType::wait_indefinitely()) {
+                eprintln!("GaussianCausticsGpuRunner::benchmark_gpu_ms warmup poll error: {err}");
+                return None;
+            }
         }
         let mut totals = Vec::with_capacity(measured_runs as usize);
         let mut clears = Vec::with_capacity(measured_runs as usize);
@@ -1298,16 +1484,20 @@ impl GaussianCausticsGpuRunner {
         })
     }
 
-    /// Diagnostic / test readback of the resolved `grid_w × grid_h` irradiance buffer (`W/m²`).
-    /// Live rendering paths should bind [`Self::output_buffer`] directly without readback.
-    pub fn readback_irradiance(
+    /// Diagnostic / test readback of the resolved `grid_w × grid_h` irradiance buffer (`W/m²`)
+    /// with typed error propagation. Live rendering paths should bind [`Self::output_buffer`]
+    /// directly without readback.
+    pub fn try_readback_irradiance(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         out: &mut Vec<[f32; 4]>,
-    ) -> Result<(), wgpu::BufferAsyncError> {
-        let cell_count = (self.grid_w as usize) * (self.grid_h as usize);
-        let bytes = (cell_count * std::mem::size_of::<[f32; 4]>()) as u64;
+    ) -> Result<(), GaussianCausticsGpuError> {
+        let cell_count = usize::try_from(self.cell_count)
+            .map_err(|_| GaussianCausticsGpuError::InvalidReadbackLayout)?;
+        let bytes = cell_count
+            .checked_mul(std::mem::size_of::<[f32; 4]>())
+            .ok_or(GaussianCausticsGpuError::InvalidReadbackLayout)? as u64;
         out.clear();
         let rb = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gaussian_caustics_readback"),
@@ -1321,20 +1511,33 @@ impl GaussianCausticsGpuRunner {
         encoder.copy_buffer_to_buffer(&self.out_irradiance_buf, 0, &rb, 0, bytes);
         queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = rb.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().expect("gaussian_caustics readback channel")?;
-        let view = slice
-            .get_mapped_range()
-            .expect("mapped gaussian_caustics buffer");
-        out.extend_from_slice(bytemuck::cast_slice(&view));
-        drop(view);
-        rb.unmap();
-        Ok(())
+        map_buffer_read_checked(device, &rb, rb.slice(..), |data| {
+            let pixels: &[[f32; 4]] = bytemuck::try_cast_slice(data)
+                .map_err(|_| GaussianCausticsGpuError::InvalidReadbackLayout)?;
+            if pixels.len() != cell_count {
+                return Err(GaussianCausticsGpuError::InvalidReadbackLayout);
+            }
+            out.extend_from_slice(pixels);
+            Ok(())
+        })
+    }
+
+    /// Diagnostic / test readback of the resolved `grid_w × grid_h` irradiance buffer (`W/m²`).
+    /// Live rendering paths should bind [`Self::output_buffer`] directly without readback.
+    pub fn readback_irradiance(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        out: &mut Vec<[f32; 4]>,
+    ) -> Result<(), wgpu::BufferAsyncError> {
+        self.try_readback_irradiance(device, queue, out)
+            .map_err(|err| match err {
+                GaussianCausticsGpuError::MapAsync(async_err) => async_err,
+                other => {
+                    eprintln!("GaussianCausticsGpuRunner::readback_irradiance error: {other}");
+                    wgpu::BufferAsyncError
+                }
+            })
     }
 }
 
@@ -2981,5 +3184,285 @@ mod tests {
                 .count(),
             3
         );
+    }
+
+    #[test]
+    fn dropped_splat_count_tracks_malformed_and_nonfinite_while_clean_inputs_stay_zero() {
+        let optics = calibrated_clear_water();
+        let valid = GaussianCausticSample {
+            surface_position_m: Vec3::ZERO,
+            outward_normal: Vec3::Y,
+            direction_to_sun: Vec3::Y,
+            incident_power_w: Vec3::new(4.0, 3.0, 2.0),
+            receiver_sigma_xz_m: Vec2::splat(0.12),
+        };
+
+        // Clean inputs keep dropped_splat_count == 0 across accumulate and accumulate_with_stats.
+        let mut clean =
+            GaussianCausticReceiver::new(-2.0, Vec2::splat(-2.0), 0.1, [40, 40]).unwrap();
+        assert_eq!(clean.dropped_splat_count(), 0);
+        assert_eq!(clean.dropped_splat_stats(), CausticDropStats::default());
+        let r0 = clean.accumulate(valid, &optics, |_, _| false);
+        assert!(r0.is_some());
+        let (r1, stats_after_clean) = clean.accumulate_with_stats(valid, &optics, |_, _| false);
+        assert!(r1.is_some());
+        assert_eq!(clean.dropped_splat_count(), 0);
+        assert_eq!(stats_after_clean, CausticDropStats::default());
+
+        // Malformed and non-finite inputs increment exact counters without corrupting valid energy.
+        let mut mixed =
+            GaussianCausticReceiver::new(-2.0, Vec2::splat(-2.0), 0.1, [40, 40]).unwrap();
+        let first_ok = mixed.accumulate(valid, &optics, |_, _| false).unwrap();
+        assert_eq!(mixed.dropped_splat_count(), 0);
+
+        let nonfinite_samples = [
+            GaussianCausticSample {
+                surface_position_m: Vec3::new(f32::NAN, 0.0, 0.0),
+                ..valid
+            },
+            GaussianCausticSample {
+                outward_normal: Vec3::new(0.0, f32::INFINITY, 0.0),
+                ..valid
+            },
+            GaussianCausticSample {
+                incident_power_w: Vec3::new(1.0, f32::NAN, 1.0),
+                ..valid
+            },
+            GaussianCausticSample {
+                receiver_sigma_xz_m: Vec2::new(f32::MAX, 0.1),
+                ..valid
+            },
+        ];
+        for s in nonfinite_samples {
+            let (res, stats) = mixed.accumulate_with_stats(s, &optics, |_, _| false);
+            assert!(res.is_none());
+            assert_eq!(stats, mixed.dropped_splat_stats());
+        }
+        assert_eq!(mixed.dropped_splat_stats().nonfinite, nonfinite_samples.len() as u64);
+        assert_eq!(mixed.dropped_splat_stats().geometric, 0);
+
+        let geometric_samples = [
+            GaussianCausticSample {
+                surface_position_m: Vec3::new(0.0, -3.0, 0.0),
+                ..valid
+            },
+            GaussianCausticSample {
+                outward_normal: Vec3::ZERO,
+                ..valid
+            },
+            GaussianCausticSample {
+                incident_power_w: Vec3::new(-1.0, 1.0, 1.0),
+                ..valid
+            },
+            GaussianCausticSample {
+                receiver_sigma_xz_m: Vec2::new(0.0, 0.1),
+                ..valid
+            },
+            GaussianCausticSample {
+                direction_to_sun: Vec3::NEG_Y,
+                ..valid
+            },
+        ];
+        for s in geometric_samples {
+            let (res, stats) = mixed.accumulate_with_stats(s, &optics, |_, _| false);
+            assert!(res.is_none());
+            assert_eq!(stats, mixed.dropped_splat_stats());
+        }
+
+        // Bad optics (NaN extinction vs negative extinction).
+        let mut nan_optics = optics;
+        nan_optics.absorption = Vec3::new(f32::NAN, 0.1, 0.1);
+        assert!(mixed.accumulate(valid, &nan_optics, |_, _| false).is_none());
+        let mut neg_optics = optics;
+        neg_optics.absorption = Vec3::new(-0.1, 0.1, 0.1);
+        assert!(mixed.accumulate(valid, &neg_optics, |_, _| false).is_none());
+
+        let expected_nonfinite = nonfinite_samples.len() as u64 + 1;
+        let expected_geometric = geometric_samples.len() as u64 + 1;
+        let expected_total = expected_nonfinite + expected_geometric;
+        assert_eq!(
+            mixed.dropped_splat_stats(),
+            CausticDropStats {
+                total: expected_total,
+                nonfinite: expected_nonfinite,
+                geometric: expected_geometric,
+            }
+        );
+        assert_eq!(mixed.dropped_splat_count(), expected_total);
+
+        // Energy from the lone valid sample is untouched and strictly finite.
+        let non_finite_cells = mixed
+            .cell_power_w()
+            .iter()
+            .filter(|p| !p.is_finite())
+            .count();
+        assert_eq!(non_finite_cells, 0);
+        let grid_sum: DVec3 = mixed.cell_power_w().iter().copied().sum();
+        assert!(grid_sum.abs_diff_eq(first_ok.received_w, 1e-12));
+        assert!(accounted(first_ok).abs_diff_eq(valid.incident_power_w.as_dvec3(), 1e-12));
+
+        // Batch helper stays 1-to-1 with receiver drop stats.
+        let mut batch_vec = vec![valid];
+        batch_vec.extend_from_slice(&nonfinite_samples);
+        batch_vec.extend_from_slice(&geometric_samples);
+        let mut batch_rx =
+            GaussianCausticReceiver::new(-2.0, Vec2::splat(-2.0), 0.1, [40, 40]).unwrap();
+        let receipt = calibrate_gaussian_caustic_batch(&mut batch_rx, &batch_vec, &optics, |_, _| false);
+        assert_eq!(receipt.samples_accepted, 1);
+        assert_eq!(batch_rx.dropped_splat_stats().nonfinite, receipt.samples_rejected_nonfinite as u64);
+        assert_eq!(batch_rx.dropped_splat_stats().geometric, receipt.samples_rejected as u64);
+        assert_eq!(
+            batch_rx.dropped_splat_count(),
+            (receipt.samples_rejected + receipt.samples_rejected_nonfinite) as u64
+        );
+        assert!(receipt.residual_rel_err < 1e-12);
+    }
+
+    #[test]
+    fn mapped_read_error_propagation_never_panics_and_always_unmaps() {
+        let mut unmapped = false;
+        let ok = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Ok(())),
+            || Ok(vec![42_u8; 4]),
+            |bytes| Ok(bytes[0]),
+            || unmapped = true,
+        );
+        assert_eq!(ok.unwrap(), 42);
+        assert!(unmapped);
+
+        let mut unmapped = false;
+        let poll_err = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            Ok(Ok(())),
+            || Ok(vec![0_u8; 4]),
+            |_| Ok(()),
+            || unmapped = true,
+        );
+        assert!(matches!(
+            poll_err,
+            Err(GaussianCausticsGpuError::DevicePoll(wgpu::PollError::Timeout))
+        ));
+        assert!(unmapped);
+
+        let mut unmapped = false;
+        let closed_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Err(std::sync::mpsc::RecvError),
+            || Ok(vec![0_u8; 4]),
+            |_| Ok(()),
+            || unmapped = true,
+        );
+        assert!(matches!(closed_err, Err(GaussianCausticsGpuError::ChannelClosed)));
+        assert!(unmapped);
+
+        let mut unmapped = false;
+        let map_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Err(wgpu::BufferAsyncError)),
+            || Ok(vec![0_u8; 4]),
+            |_| Ok(()),
+            || unmapped = true,
+        );
+        assert!(matches!(
+            map_err,
+            Err(GaussianCausticsGpuError::MapAsync(wgpu::BufferAsyncError))
+        ));
+        assert!(unmapped);
+
+        let rd = crate::WgpuRenderDevice::new_or_fallback();
+        if let Some(device) = rd.device() {
+            let unmapped_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gc_unmapped_err_test"),
+                size: 16,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut unmapped = false;
+            let range_err = complete_mapped_read(
+                Ok(wgpu::PollStatus::QueueEmpty),
+                Ok(Ok(())),
+                || unmapped_buf.slice(..).get_mapped_range(),
+                |_| Ok(()),
+                || unmapped = true,
+            );
+            assert!(matches!(range_err, Err(GaussianCausticsGpuError::MappedRange(_))));
+            assert!(unmapped);
+        }
+
+        // Display strings remain informative across variants.
+        assert!(!GaussianCausticsGpuError::TimestampQueriesUnavailable.to_string().is_empty());
+        assert!(!GaussianCausticsGpuError::ChannelClosed.to_string().is_empty());
+        assert!(!GaussianCausticsGpuError::InvalidReadbackLayout.to_string().is_empty());
+        assert!(
+            !GaussianCausticsGpuError::DevicePoll(wgpu::PollError::Timeout)
+                .to_string()
+                .is_empty()
+        );
+        assert!(
+            !GaussianCausticsGpuError::MapAsync(wgpu::BufferAsyncError)
+                .to_string()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn gaussian_caustics_gpu_runner_try_readback_and_timing_hygiene() {
+        let rd = crate::WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (rd.device(), rd.queue()) else {
+            return;
+        };
+
+        let optics = JerlovWaterOptics::from_jerlov_type(JerlovWaterType::Coastal3C);
+        let [w, h] = [16_u32, 16_u32];
+        let y_m = -2.0_f32;
+        let cell_m = 0.1_f32;
+        let min_xz = Vec2::splat(-0.8);
+        let valid = GaussianCausticSample {
+            surface_position_m: Vec3::ZERO,
+            outward_normal: Vec3::Y,
+            direction_to_sun: Vec3::Y,
+            incident_power_w: Vec3::splat(25.0),
+            receiver_sigma_xz_m: Vec2::splat(0.14),
+        };
+        let poisoned = GaussianCausticSample {
+            surface_position_m: Vec3::new(f32::NAN, 0.0, 0.0),
+            ..valid
+        };
+        let gpu_samples = [
+            GaussianCausticSampleGpu::from_sample(valid, false),
+            GaussianCausticSampleGpu::from_sample(poisoned, false),
+        ];
+
+        let mut runner = GaussianCausticsGpuRunner::new(device, gpu_samples.len() as u32, w, h);
+        let active = runner.prepare_frame(queue, &gpu_samples, y_m, min_xz, cell_m, &optics);
+        assert_eq!(active, 2);
+
+        let timing_res = runner.try_dispatch_timed_breakdown(device, queue, active);
+        if runner.has_timestamp_queries() {
+            let (total_ms, clear_ms, splat_ms, resolve_ms) =
+                timing_res.expect("timed breakdown succeeds when TIMESTAMP_QUERY enabled");
+            assert!(total_ms.is_finite() && total_ms >= 0.0);
+            assert!(clear_ms.is_finite() && clear_ms >= 0.0);
+            assert!(splat_ms.is_finite() && splat_ms >= 0.0);
+            assert!(resolve_ms.is_finite() && resolve_ms >= 0.0);
+        } else {
+            assert!(matches!(
+                timing_res,
+                Err(GaussianCausticsGpuError::TimestampQueriesUnavailable)
+            ));
+        }
+
+        let mut out = Vec::new();
+        runner
+            .try_readback_irradiance(device, queue, &mut out)
+            .expect("try_readback_irradiance succeeds");
+        assert_eq!(out.len(), (w * h) as usize);
+        let non_finite = out.iter().flat_map(|v| v.iter()).filter(|x| !x.is_finite()).count();
+        assert_eq!(non_finite, 0);
+        let sum = out.iter().fold(DVec3::ZERO, |acc, px| {
+            acc + DVec3::new(f64::from(px[0]), f64::from(px[1]), f64::from(px[2]))
+        });
+        assert!(sum.x > 0.0 && sum.x < sum.y && sum.y < sum.z);
     }
 }

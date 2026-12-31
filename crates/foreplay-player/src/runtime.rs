@@ -919,6 +919,15 @@ impl PlayerRuntime {
         self.latest_crowd_stats.as_ref()
     }
 
+    /// Returns the [`foreplay_motion::crowd_instinct::VitalStepSummary`] recorded
+    /// by the attached living crowd's most recent vital step, if a crowd is attached.
+    #[must_use]
+    pub fn last_vital_summary(&self) -> Option<foreplay_motion::crowd_instinct::VitalStepSummary> {
+        self.living_crowd
+            .as_ref()
+            .map(crate::living_runtime::PlayerLivingRuntime::last_vital_summary)
+    }
+
     /// Returns the count of live `18`-dim biped GPU crowd input vectors retained
     /// from the most recent `living_crowd` tick.
     #[must_use]
@@ -2885,6 +2894,7 @@ mod tests {
         // Default runtime keeps all living/survival/persona attachments None (zero overhead).
         assert!(runtime.living_actor().is_none());
         assert!(runtime.living_crowd().is_none());
+        assert!(runtime.last_vital_summary().is_none());
         assert!(runtime.survival_kernel().is_none());
         assert!(runtime.persona_pool().is_none());
 
@@ -2958,6 +2968,18 @@ mod tests {
             .latest_crowd_stats()
             .expect("4-species crowd emitted CrowdStepStats");
         assert_eq!(crowd_stats.total_agents, 16);
+        let vital_summary = runtime
+            .last_vital_summary()
+            .expect("living crowd surfaced VitalStepSummary");
+        assert_eq!(vital_summary.lanes_stepped, 16);
+        assert_eq!(vital_summary.finite_lanes, 16);
+        assert!(vital_summary.dt_valid);
+        assert!(vital_summary.effective_dt_s > 0.0);
+        assert!(vital_summary.min_sp_o2 > 0.8);
+        assert_eq!(
+            Some(vital_summary),
+            runtime.living_crowd().map(|c| c.last_vital_summary())
+        );
         let crowd = runtime.living_crowd().unwrap();
         let vitals = crowd.vitals();
         assert_eq!(vitals.len(), 16);

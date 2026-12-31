@@ -33,7 +33,7 @@ const MERCHANT_PAYROLL_RESERVE_DAYS: i64 = 180;
 
 #[inline]
 const fn quarter_town_id(index: usize) -> u16 {
-    (index % (usize::from(u16::MAX) + 1)) as u16
+    (index % ((u16::MAX as usize) + 1)) as u16
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

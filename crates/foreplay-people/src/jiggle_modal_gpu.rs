@@ -68,7 +68,8 @@ pub(crate) struct ModeStatic {
     pub(crate) w23: u32,
     pub(crate) params_p: [u32; 2],
     pub(crate) norm_tense_p: [u32; 2],
-    pub(crate) _pad1: [u32; 2],
+    /// `[damp_scale, hang_scale]` packed into former padding (zero VRAM growth; `0.0 => 1.0` in WGSL).
+    pub(crate) damp_hang: [f32; 2],
 }
 
 #[repr(C)]
@@ -241,6 +242,27 @@ pub(crate) fn pack_unorm16x2(a: f32, b: f32) -> u32 {
     let qa = (a.clamp(0.0, 1.0) * 65535.0).round() as u32;
     let qb = (b.clamp(0.0, 1.0) * 65535.0).round() as u32;
     qa | (qb << 16)
+}
+
+/// Packs breast `share_len` (bits `0..16`), `hang_damp_scale` (bits `16..24`, `0.01` step),
+/// and `hang_sag_scale` (bits `24..32`, `0.01` step) into `HangStatic::share_len` (`16 B`, zero
+/// VRAM growth). `1.0` encodes exactly as `100`; `0` decodes as neutral `1.0`.
+#[inline]
+pub(crate) fn pack_hang_len_scales(share_len: u16, damp_scale: f32, sag_scale: f32) -> u32 {
+    let q_scale = |v: f32, lo: f32, hi: f32| -> u32 {
+        let s = if v.is_finite() { v.clamp(lo, hi) } else { 1.0 };
+        (s * 100.0).round().clamp(1.0, 255.0) as u32
+    };
+    let dq = q_scale(damp_scale, 0.35, 2.5);
+    let hq = q_scale(sag_scale, 0.25, 2.5);
+    u32::from(share_len) | (dq << 16) | (hq << 24)
+}
+
+#[inline]
+pub(crate) fn pack_mode_damp_hang(damp_scale: f32, hang_scale: f32) -> [f32; 2] {
+    let ds = if damp_scale.is_finite() { damp_scale.clamp(0.35, 2.5) } else { 1.0 };
+    let hs = if hang_scale.is_finite() { hang_scale.clamp(0.25, 2.5) } else { 1.0 };
+    [ds, hs]
 }
 
 pub(crate) fn pack_bones(b: [u16; 4]) -> u32 {
@@ -576,7 +598,7 @@ impl ModalJiggleBatchGpu {
                     w23: pack_unorm16x2(ws[2], ws[3]),
                     params_p: [pack_f16x2(md.fat, md.muscle), pack_f16x2(md.loose, md.support)],
                     norm_tense_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, 0.0)],
-                    _pad1: [0; 2],
+                    damp_hang: pack_mode_damp_hang(md.damp_scale, md.hang_scale),
                 });
                 mstate.push(ModeState {
                     off: [md.off.x, md.off.y, md.off.z, 0.0],

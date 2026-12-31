@@ -425,12 +425,21 @@ impl SpatialInterestFilter {
         let r = self.view_distance_chunks;
 
         for dx in -r..=r {
+            let Some(cx) = center.x.checked_add(dx) else {
+                continue;
+            };
             for dy in -r..=r {
+                let Some(cy) = center.y.checked_add(dy) else {
+                    continue;
+                };
                 for dz in -r..=r {
+                    let Some(cz) = center.z.checked_add(dz) else {
+                        continue;
+                    };
                     let coord = ChunkCoord {
-                        x: center.x + dx,
-                        y: center.y + dy,
-                        z: center.z + dz,
+                        x: cx,
+                        y: cy,
+                        z: cz,
                     };
                     if let Some(bucket) = self.chunk_index.get(&coord) {
                         for &entity in bucket {
@@ -913,12 +922,21 @@ impl BitsetSpatialInterest {
             let max_sq = self.max_view_distance_sq;
 
             for dx in -r..=r {
+                let Some(cx) = center.x.checked_add(dx) else {
+                    continue;
+                };
                 for dy in -r..=r {
+                    let Some(cy) = center.y.checked_add(dy) else {
+                        continue;
+                    };
                     for dz in -r..=r {
+                        let Some(cz) = center.z.checked_add(dz) else {
+                            continue;
+                        };
                         let coord = ChunkCoord {
-                            x: center.x + dx,
-                            y: center.y + dy,
-                            z: center.z + dz,
+                            x: cx,
+                            y: cy,
+                            z: cz,
                         };
                         let bucket = self.hash_chunk(coord);
                         let mut cur = self.cell_heads[bucket];
@@ -1146,5 +1164,19 @@ mod tests {
         assert_eq!(d4.entered_iter().collect::<Vec<_>>(), vec![0, 64]);
         assert_eq!(d4.stayed_count(), 0);
         assert_eq!(d4.exited_count(), 0);
+    }
+
+    #[test]
+    fn spatial_interest_handles_extreme_world_coords_without_chunk_overflow() {
+        let mut filter = SpatialInterestFilter::new(1.0, 2);
+        let e = NodeId::new(1, 1).unwrap();
+        assert!(filter.update_entity(e, [1e20, -1e20, 1e20]));
+        let visible = filter.visible_entities([1e20, -1e20, 1e20]);
+        assert!(visible.contains(&e));
+
+        let mut bitset = BitsetSpatialInterest::new(2, 8, 1.0, 2);
+        assert!(bitset.update_entity(0, [1e20, -1e20, 1e20]));
+        let delta = bitset.update_observer(0, [1e20, -1e20, 1e20]);
+        assert_eq!(delta.entered_iter().collect::<Vec<_>>(), vec![0]);
     }
 }

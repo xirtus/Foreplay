@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! cargo run --release -p foreplay-people --example fit_body -- MODEL.obj|MODEL.fpm OUT_DIR
-//!     [--name NAME] [--sex woman|man|0..1] [--height METRES] [--fat 0.25]
+//!     [--name NAME] [--sex woman|man|0..1] [--height METRES] [--fat 0.25] [--auto-layers]
 //!     [--wrap] [--keep-head] [--keep-feet] [--reach-m M] [--rounds LIST|N]
 //!     [--min-cos C] [--along-normal A] [--face] [--face-warp]
 //!     [--surface-assets DIR] [--bake-maps [SIZE]]
@@ -43,13 +43,18 @@
 use foreplay_anatomy::landmarks::{LANDMARK_DEFS, LandmarkId};
 use foreplay_anatomy::soa::fixed_name_str;
 use foreplay_people::BodyArea;
-use foreplay_people::body_fit::{BodyFit, FitMesh, FitOptions, Profile, align, fit, read_fpm, read_obj};
-use foreplay_people::body_wrap::{WrapOptions, silhouette_iou, wrap, wrap_person, write_wrap};
-use foreplay_people::face_fit::{FaceOptions, Likeness, fit_face, fit_face_warp};
-use foreplay_people::scan_bake::{
-    BakeOptions, BakedImage, SourceSurface, bake_person_surface_maps, encode_disp16_visual,
-    render_bake_contact_sheet,
+use foreplay_people::body_fit::{
+    BodyFit, FitMesh, FitOptions, Profile, align, estimate_body_layers_from_profile, fit,
+    fit_with_body_layers, read_fpm, read_obj,
 };
+use foreplay_people::body_layers::{BodyLayers, Bone, FatPad, Muscle};
+use foreplay_people::body_wrap::{WrapOptions, silhouette_iou, wrap, wrap_person, write_wrap};
+use foreplay_people::face_fit::{FaceOptions, Likeness, fit_face, fit_face_aligned, fit_face_warp};
+use foreplay_people::scan_bake::{
+    BakeOptions, BakedImage, HeadAlignment, SourceSurface, align_head_pose_for_fit,
+    bake_person_surface_maps, encode_disp16_visual, render_bake_contact_sheet,
+};
+use foreplay_people::scan_face::ScanFaces;
 use foreplay_people::Person;
 use image::{Luma, Rgb, RgbImage, RgbaImage};
 use std::collections::HashSet;
@@ -133,6 +138,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut opt = FitOptions::default();
     let mut wrap_opt = WrapOptions::default();
     let mut name = None;
+    let mut auto_layers = false;
+    let mut fat_explicit = false;
     let mut do_wrap = false;
     let mut do_face = false;
     let mut do_face_warp = false;
@@ -152,7 +159,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 })
             }
             "--height" => opt.height_m = Some(val()?.parse()?),
-            "--fat" => opt.body_fat = val()?.parse()?,
+            "--fat" => {
+                let v: f32 = val()?.parse()?;
+                if !v.is_finite() || !(0.04..=0.55).contains(&v) {
+                    return Err("--fat must be in 0.04..=0.55".into());
+                }
+                opt.body_fat = v;
+                fat_explicit = true;
+            }
+            "--auto-layers" => {
+                auto_layers = true;
+                i += 1;
+                continue;
+            }
             "--threads" => opt.threads = val()?.parse()?,
             "--reach-m" => {
                 let v: f32 = val()?.parse()?;
@@ -235,7 +254,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("--bake-maps requires --surface-assets DIR (with surface_mesh.fpsm)".into());
     }
     if pos.len() != 2 {
-        return Err("usage: fit_body MODEL.obj|MODEL.fpm OUT_DIR [--name N] [--sex woman|man] [--height M] [--fat F] [--wrap] [--keep-head] [--keep-feet] [--reach-m M] [--rounds LIST|N] [--min-cos C] [--along-normal A] [--face] [--face-warp] [--surface-assets DIR] [--bake-maps [SIZE]]".into());
+        return Err("usage: fit_body MODEL.obj|MODEL.fpm OUT_DIR [--name N] [--sex woman|man] [--height M] [--fat F] [--auto-layers] [--wrap] [--keep-head] [--keep-feet] [--reach-m M] [--rounds LIST|N] [--min-cos C] [--along-normal A] [--face] [--face-warp] [--surface-assets DIR] [--bake-maps [SIZE]]".into());
     }
     let input = PathBuf::from(&pos[0]);
     let out = PathBuf::from(&pos[1]);
@@ -252,11 +271,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         read_obj(&String::from_utf8_lossy(&bytes))
     };
     let t = Instant::now();
-    let mut f = fit(&mesh, &opt)?;
+    let mut estimated_layers: Option<BodyLayers> = None;
+    let mut f = if auto_layers && !fat_explicit {
+        let (fit_res, layers) = fit_with_body_layers(&mesh, &opt)?;
+        estimated_layers = Some(layers);
+        fit_res
+    } else {
+        let fit_res = fit(&mesh, &opt)?;
+        if auto_layers {
+            let (est_fat, layers) =
+                estimate_body_layers_from_profile(&fit_res.source_profile, fit_res.preset.sex);
+            println!(
+                "auto-layers: explicit --fat {:.3} overrides estimated body_fat {:.3}",
+                opt.body_fat, est_fat
+            );
+            estimated_layers = Some(layers);
+        }
+        fit_res
+    };
     f.preset.name = name.clone();
     let secs = t.elapsed().as_secs_f32();
-    std::fs::write(out.join(format!("{name}.fpbody")), f.preset.to_text())?;
-    let mut report = report(&f, secs);
+    let mut fpbody_text = f.preset.to_text();
+    if let Some(layers) = estimated_layers.as_ref() {
+        fpbody_text.push_str(&format_body_layers_text(layers));
+    }
+    std::fs::write(out.join(format!("{name}.fpbody")), fpbody_text)?;
+    let mut report = report(&f, secs, estimated_layers.as_ref());
     std::fs::write(out.join(format!("{name}-report.txt")), &report)?;
     picture(&f).save(out.join(format!("{name}-compare.png")))?;
     print!("{report}");
@@ -267,22 +307,57 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut composed_person: Option<Person> = None;
     let mut composed_likeness: Option<Likeness> = None;
     let mut applied_face_warp = None;
+    let mut face_pose_json: Option<String> = None;
     if do_face {
         let t = Instant::now();
-        let face = fit_face(&f, &FaceOptions::default())?;
+        let face_opt = FaceOptions::default();
+        let (face, head_align) = if mesh_max_extent(&f.source.positions) <= 0.55 {
+            fit_face_aligned(&f.source, f.preset.sex, &face_opt)?
+        } else {
+            let face = fit_face(&f, &face_opt)?;
+            let xf = align_head_for_report(&f);
+            (face, xf)
+        };
+        let (yaw_deg, pitch_deg, roll_deg) = head_alignment_ypr_deg(&head_align);
+        let align_res_mm = if head_align.residual_m.is_finite() {
+            head_align.residual_m * 1000.0
+        } else {
+            f32::NAN
+        };
+        let align_res_label = if align_res_mm.is_finite() {
+            format!("{align_res_mm:.2} mm")
+        } else {
+            "n/a".to_string()
+        };
         println!(
-            "face: {:.2} mm from the model with the average face, {:.2} mm with its own; head {:.0} % of ours ({:.1} s){}",
+            "face: {:.2} mm from the model with the average face, {:.2} mm with its own; head {:.0} % of ours; pose yaw={yaw_deg:+.1} deg, pitch={pitch_deg:+.1} deg, roll={roll_deg:+.1} deg (align res {align_res_label}) ({:.1} s){}",
             face.before_mm,
             face.after_mm,
             100.0 * face.size,
             t.elapsed().as_secs_f32(),
             if face.unusual > 1.5 { "\n  this face is far from real ones, so the likeness is loose" } else { "" }
         );
+        face_pose_json = Some(format!(
+            "{{\"yaw_deg\": {yaw_deg:.2}, \"pitch_deg\": {pitch_deg:.2}, \"roll_deg\": {roll_deg:.2}, \"align_residual_mm\": {}, \"before_mm\": {:.3}, \"after_mm\": {:.3}, \"head_size\": {:.3}}}",
+            if align_res_mm.is_finite() {
+                format!("{align_res_mm:.3}")
+            } else {
+                "null".to_string()
+            },
+            face.before_mm,
+            face.after_mm,
+            face.size
+        ));
         let likeness = Likeness::new(&f.preset, &face);
         let path = out.join(format!("{name}.fpperson"));
-        std::fs::write(&path, likeness.to_text())?;
+        let mut fpperson_text = likeness.to_text();
+        if let Some(layers) = estimated_layers.as_ref() {
+            fpperson_text.push_str(&format_body_layers_text(layers));
+        }
+        std::fs::write(&path, fpperson_text)?;
         println!("wrote {}", path.display());
-        let mut person = likeness.person(1)?;
+        let mut person =
+            build_person_with_layers(&f.preset, Some(&likeness), estimated_layers.as_ref(), 1)?;
         if do_face_warp {
             let t = Instant::now();
             let (fw, before_mm, after_mm) = fit_face_warp(&f, &person, 0.015)?;
@@ -305,7 +380,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let anchor_person = match composed_person.as_ref() {
         Some(p) => p.clone(),
-        None => f.preset.person(1)?,
+        None => build_person_with_layers(&f.preset, None, estimated_layers.as_ref(), 1)?,
     };
     let phys_json = physiology_json(&f, &anchor_person);
     let phys_path = out.join(format!("{name}-physiology.json"));
@@ -378,7 +453,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let person = if let Some(likeness) = composed_likeness.as_ref() {
                 let mut l = likeness.clone();
                 l.body.wrap = None;
-                let mut p = l.person(1)?;
+                let mut p = build_person_with_layers(
+                    &f.preset,
+                    Some(&l),
+                    estimated_layers.as_ref(),
+                    1,
+                )?;
                 if let Some(fw) = applied_face_warp.as_ref() {
                     fw.apply(&mut p)?;
                 }
@@ -387,7 +467,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 let mut p = f.preset.clone();
                 p.wrap = Some(std::sync::Arc::new(w.offsets.clone()));
-                p.person(1)?
+                build_person_with_layers(&p, None, estimated_layers.as_ref(), 1)?
             };
             let back = person.pose(&w.pose)?;
             let mut worst = 0.0f32;
@@ -526,9 +606,221 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     std::fs::write(
         out.join(format!("{name}-report.json")),
-        json(&f, &phys_json, bake_json.as_deref()),
+        json(
+            &f,
+            &phys_json,
+            bake_json.as_deref(),
+            estimated_layers.as_ref(),
+            face_pose_json.as_deref(),
+        ),
     )?;
     Ok(())
+}
+
+fn mesh_max_extent(positions: &[[f32; 3]]) -> f32 {
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [f32::MIN; 3];
+    let mut any = false;
+    for p in positions {
+        if p.iter().all(|v| v.is_finite()) {
+            any = true;
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    if !any {
+        return 0.0;
+    }
+    (0..3).map(|k| hi[k] - lo[k]).fold(0.0f32, f32::max)
+}
+
+fn align_head_for_report(f: &BodyFit) -> HeadAlignment {
+    let index = &ScanFaces::builtin().identity.index;
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [f32::MIN; 3];
+    let mut any = false;
+    for &vi in index {
+        if let Some(p) = f.fitted.positions.get(vi as usize)
+            && p.iter().all(|v| v.is_finite())
+        {
+            any = true;
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    if !any {
+        return HeadAlignment::default();
+    }
+    let crop_lo = [lo[0] - 0.10, lo[1] - 0.02, lo[2] - 0.10];
+    let crop_hi = [hi[0] + 0.10, hi[1] + 0.10, hi[2] + 0.10];
+    let src = &f.source;
+    let in_box = |idx: u32| {
+        src.positions.get(idx as usize).is_some_and(|p| {
+            p.iter().all(|v| v.is_finite())
+                && (0..3).all(|k| p[k] >= crop_lo[k] && p[k] <= crop_hi[k])
+        })
+    };
+    let tris: Vec<[u32; 3]> = src
+        .triangles
+        .iter()
+        .copied()
+        .filter(|t| t.iter().all(|&i| in_box(i)))
+        .collect();
+    let mut remap = vec![u32::MAX; src.positions.len()];
+    let mut positions = Vec::new();
+    let mut compact_tris = Vec::with_capacity(tris.len());
+    for t in tris {
+        let mut out = [0u32; 3];
+        for (slot, &vi) in out.iter_mut().zip(&t) {
+            let idx = vi as usize;
+            if remap[idx] == u32::MAX {
+                remap[idx] = positions.len() as u32;
+                positions.push(src.positions[idx]);
+            }
+            *slot = remap[idx];
+        }
+        compact_tris.push(out);
+    }
+    align_head_pose_for_fit(&positions, &compact_tris)
+}
+
+/// Converts [`HeadAlignment::rotation`] (`source -> basis`) into the source
+/// head's pose `(yaw_deg, pitch_deg, roll_deg)` relative to canonical upright
+/// basis space using intrinsic `Y-X-Z` Euler angles.
+fn head_alignment_ypr_deg(xf: &HeadAlignment) -> (f32, f32, f32) {
+    let [x, y, z, w] = xf.rotation;
+    let norm = (x * x + y * y + z * z + w * w).sqrt();
+    if !norm.is_finite() || norm <= 1e-6 {
+        return (0.0, 0.0, 0.0);
+    }
+    // Invert `source -> basis` to express source head tilt relative to upright.
+    let (x, y, z, w) = (-x / norm, -y / norm, -z / norm, w / norm);
+    let r00 = 1.0 - 2.0 * (y * y + z * z);
+    let r02 = 2.0 * (x * z + w * y);
+    let r10 = 2.0 * (x * y + w * z);
+    let r11 = 1.0 - 2.0 * (x * x + z * z);
+    let r12 = 2.0 * (y * z - w * x);
+    let r20 = 2.0 * (x * z - w * y);
+    let r22 = 1.0 - 2.0 * (x * x + y * y);
+    let sin_pitch = (-r12).clamp(-1.0, 1.0);
+    let pitch = sin_pitch.asin();
+    let (yaw, roll) = if pitch.cos().abs() < 1e-5 {
+        ((-r20).atan2(r00), 0.0)
+    } else {
+        (r02.atan2(r22), r10.atan2(r11))
+    };
+    (yaw.to_degrees(), pitch.to_degrees(), roll.to_degrees())
+}
+
+fn format_body_layers_text(layers: &BodyLayers) -> String {
+    let mut s = String::new();
+    let _ = writeln!(s, "# Estimated body layers (--auto-layers)");
+    let _ = writeln!(s, "tone = {:.3}", layers.tone);
+    let _ = writeln!(s, "brawn = {:.3}", layers.brawn);
+    let _ = writeln!(s, "flesh = {:.3}", layers.flesh);
+    for m in Muscle::ALL {
+        let v = layers.muscle(m)[0];
+        if v.abs() >= 0.01 {
+            let _ = writeln!(s, "{} = {:.3}", m.name(), v);
+        }
+    }
+    for p in FatPad::ALL {
+        let v = layers.fat(p);
+        if v.abs() >= 0.01 {
+            let _ = writeln!(s, "{} = {:.3}", p.name(), v);
+        }
+    }
+    for b in Bone::ALL {
+        let v = layers.bone(b);
+        if v.abs() >= 0.01 {
+            let _ = writeln!(s, "{} = {:.3}", b.name(), v);
+        }
+    }
+    s
+}
+
+fn body_layers_json(layers: &BodyLayers) -> String {
+    let muscles = Muscle::ALL
+        .iter()
+        .map(|&m| format!("{}: {:.3}", json_escape_str(m.name()), layers.muscle(m)[0]))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let fat_pads = FatPad::ALL
+        .iter()
+        .map(|&p| format!("{}: {:.3}", json_escape_str(p.name()), layers.fat(p)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let bones = Bone::ALL
+        .iter()
+        .map(|&b| format!("{}: {:.3}", json_escape_str(b.name()), layers.bone(b)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{{\"tone\": {:.3}, \"brawn\": {:.3}, \"flesh\": {:.3}, \"muscles\": {{{muscles}}}, \"fat_pads\": {{{fat_pads}}}, \"bones\": {{{bones}}}}}",
+        layers.tone, layers.brawn, layers.flesh
+    )
+}
+
+fn build_person_with_layers(
+    preset: &foreplay_people::body_fit::BodyPreset,
+    likeness: Option<&Likeness>,
+    layers: Option<&BodyLayers>,
+    seed: u64,
+) -> Result<Person, foreplay_people::person::PersonError> {
+    if let Some(l) = likeness {
+        if let Some(ly) = layers {
+            let mut r = l.recipe(seed);
+            r.layers = *ly;
+            let mut p = if l.face.is_empty() {
+                match l.body.scan {
+                    Some(c) => Person::from_measured(&r, c)?,
+                    None => Person::new(&r)?,
+                }
+            } else {
+                match l.body.scan {
+                    Some(c) => Person::from_body_and_scan_face(&r, c, &l.face)?,
+                    None => Person::with_scan_face(&r, &l.face)?,
+                }
+            };
+            if let Some(w) = l
+                .body
+                .wrap
+                .as_ref()
+                .filter(|w| w.len() == p.body.rest_positions.len())
+            {
+                p.add_rest_offsets(w);
+            }
+            if let Some(fw) = &l.face_warp {
+                fw.apply(&mut p).map_err(|e| {
+                    foreplay_people::person::PersonError::Pose(format!("face_warp: {e}"))
+                })?;
+            }
+            Ok(p)
+        } else {
+            l.person(seed)
+        }
+    } else if let Some(ly) = layers {
+        let mut r = preset.recipe(seed);
+        r.layers = *ly;
+        let mut p = match preset.scan {
+            Some(c) => Person::from_measured(&r, c)?,
+            None => Person::new(&r)?,
+        };
+        if let Some(w) = preset
+            .wrap
+            .as_ref()
+            .filter(|w| w.len() == p.body.rest_positions.len())
+        {
+            p.add_rest_offsets(w);
+        }
+        Ok(p)
+    } else {
+        preset.person(seed)
+    }
 }
 
 #[cfg(test)]
@@ -626,9 +918,58 @@ mod tests {
             assert_eq!(got_i16, want_i16, "disp16 mismatch at ({x},{y})");
         }
     }
+
+    #[test]
+    fn head_alignment_ypr_recovers_yaw_pitch_roll() {
+        let (yaw_t, pitch_t, roll_t) = (25.0f32.to_radians(), (-15.0f32).to_radians(), 8.0f32.to_radians());
+        let (sy, cy) = (0.5 * yaw_t).sin_cos();
+        let (sp, cp) = (0.5 * pitch_t).sin_cos();
+        let (sr, cr) = (0.5 * roll_t).sin_cos();
+        // q_src = q_y * q_x * q_z; HeadAlignment stores inverse (source -> basis).
+        let w = cy * cp * cr + sy * sp * sr;
+        let x = cy * sp * cr + sy * cp * sr;
+        let y = sy * cp * cr - cy * sp * sr;
+        let z = cy * cp * sr - sy * sp * cr;
+        let xf = HeadAlignment {
+            scale: 1.0,
+            rotation: [-x, -y, -z, w],
+            translation: [0.0; 3],
+            residual_m: 0.002,
+        };
+        let (yaw, pitch, roll) = head_alignment_ypr_deg(&xf);
+        assert!((yaw - 25.0).abs() < 0.05, "yaw={yaw}");
+        assert!((pitch + 15.0).abs() < 0.05, "pitch={pitch}");
+        assert!((roll - 8.0).abs() < 0.05, "roll={roll}");
+    }
+
+    #[test]
+    fn body_layers_text_and_json_emit_expected_keys() {
+        let mut layers = BodyLayers::NONE;
+        layers.tone = 1.45;
+        layers.brawn = 0.35;
+        layers.flesh = -0.15;
+        layers.set_fat(FatPad::Flanks, -0.4);
+        layers.set_muscle(Muscle::Quads, 0.9);
+        layers.set_bone(Bone::Collarbones, 0.6);
+        let text = format_body_layers_text(&layers);
+        assert!(text.contains("tone = 1.450"));
+        assert!(text.contains("flank_fat = -0.400"));
+        assert!(text.contains("quads = 0.900"));
+        assert!(text.contains("collarbones = 0.600"));
+        let js = body_layers_json(&layers);
+        assert!(js.contains("\"tone\": 1.450"));
+        assert!(js.contains("\"fat_pads\""));
+        assert!(js.contains("\"muscles\""));
+        assert!(js.contains("\"bones\""));
+        // Verify BodyPreset::from_text remains backwards-compatible with appended layer lines.
+        let p = foreplay_people::body_fit::BodyPreset::from_text(&format!(
+            "sex = 0.0\nheight_m = 1.68\nbody_fat = 0.14\n{text}"
+        ));
+        assert!((p.body_fat - 0.14).abs() < 1e-4);
+    }
 }
 
-fn report(f: &BodyFit, secs: f32) -> String {
+fn report(f: &BodyFit, secs: f32, layers: Option<&BodyLayers>) -> String {
     let p = &f.preset;
     let mut s = String::new();
     let _ = writeln!(s, "Body fit: {}", p.name);
@@ -656,9 +997,44 @@ fn report(f: &BodyFit, secs: f32) -> String {
     );
     let _ = writeln!(
         s,
-        "  sex {:.2} (0 woman .. 1 man), height {:.3} m, mass {:.1} kg",
-        p.sex, p.height_m, p.mass_kg
+        "  sex {:.2} (0 woman .. 1 man), height {:.3} m, mass {:.1} kg, body_fat {:.3}",
+        p.sex, p.height_m, p.mass_kg, p.body_fat
     );
+    if let Some(ly) = layers {
+        let _ = writeln!(
+            s,
+            "  body layers (auto): tone {:.2}, brawn {:+.2}, flesh {:+.2}",
+            ly.tone, ly.brawn, ly.flesh
+        );
+        let _ = writeln!(
+            s,
+            "    fat pads (cm): flank {:+.2}, belly {:+.2}/{:+.2}, hip {:+.2}, buttock {:+.2}, chest {:+.2}",
+            ly.fat(FatPad::Flanks),
+            ly.fat(FatPad::UpperBelly),
+            ly.fat(FatPad::LowerBelly),
+            ly.fat(FatPad::Hips),
+            ly.fat(FatPad::Buttocks),
+            ly.fat(FatPad::Chest),
+        );
+        let _ = writeln!(
+            s,
+            "    muscles: quads {:+.2}, glutes {:+.2}, calves {:+.2}, delts {:+.2}, lats {:+.2}, pecs {:+.2}",
+            ly.muscle(Muscle::Quads)[0],
+            ly.muscle(Muscle::Glutes)[0],
+            ly.muscle(Muscle::Calves)[0],
+            ly.muscle(Muscle::Delts)[0],
+            ly.muscle(Muscle::Lats)[0],
+            ly.muscle(Muscle::Pecs)[0],
+        );
+        let _ = writeln!(
+            s,
+            "    bones (sd): collarbones {:+.2}, ribcage_w {:+.2}, ribcage_d {:+.2}, pelvis {:+.2}",
+            ly.bone(Bone::Collarbones),
+            ly.bone(Bone::RibcageWidth),
+            ly.bone(Bone::RibcageDepth),
+            ly.bone(Bone::Pelvis),
+        );
+    }
     let _ = writeln!(s, "  tape            model    ours   (cm)");
     for ((n, a), (_, b)) in f.source_profile.tape.iter().zip(&f.fitted_profile.tape) {
         if *a <= 0.0 {
@@ -1518,7 +1894,13 @@ fn align_surface_to_body_fit(
 }
 
 /// Numbers only, for batch summaries.
-fn json(f: &BodyFit, phys_json: &str, bake_json: Option<&str>) -> String {
+fn json(
+    f: &BodyFit,
+    phys_json: &str,
+    bake_json: Option<&str>,
+    layers: Option<&BodyLayers>,
+    face_pose_json: Option<&str>,
+) -> String {
     let pairs = |v: &[(&str, f32)]| {
         v.iter()
             .map(|(n, x)| format!("{}: {x:.3}", json_escape_str(n)))
@@ -1537,12 +1919,19 @@ fn json(f: &BodyFit, phys_json: &str, bake_json: Option<&str>) -> String {
             .join(", ")
     });
     let bake_field = bake_json.map_or(String::new(), |b| format!(", \"bake\": {b}"));
+    let layers_field = layers.map_or(String::new(), |ly| {
+        format!(", \"body_layers\": {}", body_layers_json(ly))
+    });
+    let face_pose_field = face_pose_json.map_or(String::new(), |fp| {
+        format!(", \"face_pose\": {fp}")
+    });
     format!(
-        "{{\"name\": {}, \"sex\": {:.3}, \"height_m\": {:.3}, \"mass_kg\": {:.1}, \"rms_cm\": {:.3}, \"start_rms_cm\": {:.3}, \"model\": {{{}}}, \"ours\": {{{}}}, \"gaps\": {{{}}}, \"at_limit\": [{}], \"sliders\": {{{}}}, \"scan\": [{}], \"physiology\": {phys_json}{bake_field}}}\n",
+        "{{\"name\": {}, \"sex\": {:.3}, \"height_m\": {:.3}, \"mass_kg\": {:.1}, \"body_fat\": {:.3}, \"rms_cm\": {:.3}, \"start_rms_cm\": {:.3}, \"model\": {{{}}}, \"ours\": {{{}}}, \"gaps\": {{{}}}, \"at_limit\": [{}], \"sliders\": {{{}}}, \"scan\": [{}], \"physiology\": {phys_json}{layers_field}{face_pose_field}{bake_field}}}\n",
         json_escape_str(&f.preset.name),
         f.preset.sex,
         f.preset.height_m,
         f.preset.mass_kg,
+        f.preset.body_fat,
         f.rms_cm,
         f.start_rms_cm,
         pairs(&f.source_profile.tape),

@@ -132,6 +132,9 @@ impl WaterMap {
     /// highest water surface wins where triangles overlap.
     #[must_use]
     pub fn from_triangles(positions: &[[f32; 3]], indices: &[u32], origin: [f32; 2], size_m: f32, res: u32) -> Self {
+        if res == 0 || !size_m.is_finite() || size_m <= 0.0 {
+            return Self { origin, size_m, res: 0, heights: Vec::new() };
+        }
         let n = res as usize;
         let mut heights = vec![-1.0e9f32; n * n];
         let cell = size_m / res as f32;
@@ -171,15 +174,26 @@ impl WaterMap {
     /// Water height at a world point, if any.
     #[must_use]
     pub fn height_at(&self, x: f32, z: f32) -> Option<f32> {
+        if self.res == 0 || !self.size_m.is_finite() || self.size_m <= 0.0 || !x.is_finite() || !z.is_finite() {
+            return None;
+        }
         let cell = self.size_m / self.res as f32;
         let ix = ((x - self.origin[0]) / cell).floor();
         let iz = ((z - self.origin[1]) / cell).floor();
         if ix < 0.0 || iz < 0.0 || ix >= self.res as f32 || iz >= self.res as f32 {
             return None;
         }
-        let h = self.heights[iz as usize * self.res as usize + ix as usize];
+        let idx = iz as usize * self.res as usize + ix as usize;
+        let h = *self.heights.get(idx)?;
         (h > -1.0e8).then_some(h)
     }
+}
+
+struct CachedRainBind {
+    scene_color: wgpu::TextureView,
+    scene_depth: wgpu::TextureView,
+    receiver: wgpu::TextureView,
+    group: wgpu::BindGroup,
 }
 
 /// The world rain pass. Create once, give it the level's water, draw it every
@@ -189,6 +203,7 @@ pub struct RainWorldPass {
     layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
+    water_tex: wgpu::Texture,
     water_view: wgpu::TextureView,
     water: [f32; 4],
     wet_tex: Option<wgpu::Texture>,
@@ -201,6 +216,7 @@ pub struct RainWorldPass {
     bead_start: wgpu::Buffer,
     bead: [f32; 4],
     spectrum: std::cell::Cell<(f32, RainSpectrum)>,
+    bind_cache: std::cell::RefCell<Option<CachedRainBind>>,
     srgb: bool,
 }
 
@@ -302,13 +318,14 @@ impl RainWorldPass {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let water_view = Self::water_texture(device, None, &WaterMap { origin: [0.0; 2], size_m: 1.0, res: 1, heights: vec![-1.0e9] });
+        let (water_tex, water_view) = Self::water_texture(device, None, &WaterMap { origin: [0.0; 2], size_m: 1.0, res: 1, heights: vec![-1.0e9] });
         let (wet_tex, wet_view) = Self::wet_texture(device, 1, 1);
         Self {
             pipeline,
             layout,
             uniform,
             sampler,
+            water_tex,
             water_view,
             water: [0.0; 4],
             wet_tex: Some(wet_tex),
@@ -321,6 +338,7 @@ impl RainWorldPass {
             bead_start: Self::storage(device, 4 * (foreplay_wetness::beads::PACK_BUCKETS as u64 + 1)),
             bead: [0.0; 4],
             spectrum: std::cell::Cell::new((0.0, RainSpectrum::new(0.0))),
+            bind_cache: std::cell::RefCell::new(None),
             srgb: color_format.is_srgb(),
         }
     }
@@ -350,6 +368,7 @@ impl RainWorldPass {
         let bytes: &[u8] = bytemuck::cast_slice(&records);
         if self.beads.size() < bytes.len() as u64 {
             self.beads = Self::storage(device, (bytes.len() as u64).next_power_of_two());
+            *self.bind_cache.get_mut() = None;
         }
         queue.write_buffer(&self.beads, 0, bytes);
         queue.write_buffer(&self.bead_start, 0, bytemuck::cast_slice(&starts));
@@ -375,11 +394,15 @@ impl RainWorldPass {
     /// rock and paths darken, shine and hold puddles by it; up to 8 materials.
     pub fn set_wet_map(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, map: &foreplay_wetness::WetMap) {
         let (w, h) = (map.nx as u32, map.nz as u32);
+        if w == 0 || h == 0 {
+            return;
+        }
         let same = self.wet_tex.as_ref().is_some_and(|t| t.width() == w && t.height() == h);
         if !same {
             let (t, v) = Self::wet_texture(device, w, h);
             self.wet_tex = Some(t);
             self.wet_view = v;
+            *self.bind_cache.get_mut() = None;
         }
         let texels = map.texels();
         if let Some(t) = &self.wet_tex {
@@ -397,7 +420,7 @@ impl RainWorldPass {
         }
     }
 
-    fn water_texture(device: &wgpu::Device, queue: Option<&wgpu::Queue>, map: &WaterMap) -> wgpu::TextureView {
+    fn water_texture(device: &wgpu::Device, queue: Option<&wgpu::Queue>, map: &WaterMap) -> (wgpu::Texture, wgpu::TextureView) {
         let size = wgpu::Extent3d { width: map.res, height: map.res, depth_or_array_layers: 1 };
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("rain world water map"),
@@ -417,13 +440,43 @@ impl RainWorldPass {
                 size,
             );
         }
-        tex.create_view(&Default::default())
+        let view = tex.create_view(&Default::default());
+        (tex, view)
     }
 
     /// Give the pass the level's water (once, or when it changes).
     pub fn set_water_map(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, map: &WaterMap) {
-        self.water_view = Self::water_texture(device, Some(queue), map);
+        if map.res == 0 || map.heights.len() < (map.res as usize).saturating_mul(map.res as usize) {
+            self.water = [0.0; 4];
+            return;
+        }
+        if self.water_tex.width() == map.res && self.water_tex.height() == map.res {
+            let size = wgpu::Extent3d { width: map.res, height: map.res, depth_or_array_layers: 1 };
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &self.water_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                bytemuck::cast_slice(&map.heights[..map.res as usize * map.res as usize]),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * map.res), rows_per_image: Some(map.res) },
+                size,
+            );
+        } else {
+            let (tex, view) = Self::water_texture(device, Some(queue), map);
+            self.water_tex = tex;
+            self.water_view = view;
+            *self.bind_cache.get_mut() = None;
+        }
         self.water = [map.origin[0], map.origin[1], map.size_m, 1.0];
+    }
+
+    fn spectrum_for(&self, rain_mm_h: f32) -> (f32, RainSpectrum) {
+        let rate = sanitize_rate(rain_mm_h);
+        let (cached_rate, cached_spec) = self.spectrum.get();
+        if cached_rate.to_bits() != rate.to_bits() {
+            let next = RainSpectrum::new(rate);
+            self.spectrum.set((rate, next));
+            (rate, next)
+        } else {
+            (rate, cached_spec)
+        }
     }
 
     /// Draw the rain into `pass` (its colour target holds the level's frame).
@@ -445,18 +498,16 @@ impl RainWorldPass {
             return;
         }
         let (w, h) = (camera.resolution[0].max(1) as f32, camera.resolution[1].max(1) as f32);
-        if self.spectrum.get().0 != settings.rain_mm_h {
-            self.spectrum.set((settings.rain_mm_h, RainSpectrum::new(settings.rain_mm_h)));
-        }
-        let rain = self.spectrum.get().1;
+        let (rain_mm_h, rain) = self.spectrum_for(settings.rain_mm_h);
         let table = |d: &[f32; 32]| std::array::from_fn(|i| std::array::from_fn(|j| d[4 * i + j]));
         // Leaf drips average 4.5 mm across.
-        let drips = settings.drip_mm_h.max(0.0) / 3.6e6 / (std::f32::consts::PI / 6.0 * 0.0045f32.powi(3) * 1.04);
+        let drip_mm_h = sanitize_rate(settings.drip_mm_h);
+        let drips = drip_mm_h / 3.6e6 / (std::f32::consts::PI / 6.0 * 0.0045f32.powi(3) * 1.04);
         let u = Uniform {
             view_proj: camera.view_proj,
             inv_view_proj: camera.inv_view_proj,
             eye: [camera.eye[0], camera.eye[1], camera.eye[2], camera.time_s],
-            params: [settings.rain_mm_h, camera.slowmo.max(1.0), camera.shutter_s.max(1e-6), settings.debug as f32],
+            params: [rain_mm_h, camera.slowmo.max(1.0), camera.shutter_s.max(1e-6), settings.debug as f32],
             wind: [settings.wind[0], settings.wind[1], settings.wind[2], settings.splash_distance_m],
             res: [w, h, 1.0 / w, 1.0 / h],
             sun: [camera.sun_dir[0], camera.sun_dir[1], camera.sun_dir[2], camera.sun_strength],
@@ -472,25 +523,46 @@ impl RainWorldPass {
             bead: self.bead,
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("rain world"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(scene_color) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(scene_depth) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.water_view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.wet_view) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(receiver.unwrap_or(&self.no_receiver)) },
-                wgpu::BindGroupEntry { binding: 7, resource: self.beads.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 8, resource: self.bead_start.as_entire_binding() },
-            ],
+        let receiver_view = receiver.unwrap_or(&self.no_receiver);
+        let mut cache = self.bind_cache.borrow_mut();
+        let hit = cache.as_ref().is_some_and(|c| {
+            c.scene_color == *scene_color
+                && c.scene_depth == *scene_depth
+                && c.receiver == *receiver_view
         });
+        if !hit {
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("rain world"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(scene_color) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(scene_depth) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.water_view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.wet_view) },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(receiver_view) },
+                    wgpu::BindGroupEntry { binding: 7, resource: self.beads.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 8, resource: self.bead_start.as_entire_binding() },
+                ],
+            });
+            *cache = Some(CachedRainBind {
+                scene_color: scene_color.clone(),
+                scene_depth: scene_depth.clone(),
+                receiver: receiver_view.clone(),
+                group,
+            });
+        }
+        let bind = &cache.as_ref().expect("rain world bind group cached").group;
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &bind, &[]);
+        pass.set_bind_group(0, bind, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+#[inline]
+fn sanitize_rate(mm_h: f32) -> f32 {
+    if mm_h.is_finite() { mm_h.max(0.0) } else { 0.0 }
 }
 
 #[cfg(test)]
@@ -503,5 +575,25 @@ mod tests {
         let map = WaterMap::from_triangles(&p, &[0, 1, 2, 0, 2, 3], [-1.0, -1.0], 4.0, 16);
         assert_eq!(map.height_at(1.0, 1.0), Some(1.0));
         assert_eq!(map.height_at(-0.5, -0.5), None);
+    }
+
+    #[test]
+    fn water_map_guards_empty_and_non_finite() {
+        let empty = WaterMap::from_triangles(&[], &[], [0.0, 0.0], 4.0, 0);
+        assert_eq!(empty.height_at(0.0, 0.0), None);
+        let bad = WaterMap::from_triangles(&[], &[], [0.0, 0.0], f32::NAN, 8);
+        assert_eq!(bad.height_at(0.0, 0.0), None);
+        let valid = WaterMap { origin: [0.0, 0.0], size_m: 4.0, res: 2, heights: vec![1.0; 4] };
+        assert_eq!(valid.height_at(f32::NAN, 0.0), None);
+        assert_eq!(valid.height_at(0.0, f32::INFINITY), None);
+    }
+
+    #[test]
+    fn nan_rain_rate_is_sanitized_to_zero_without_thrashing() {
+        assert_eq!(sanitize_rate(f32::NAN), 0.0);
+        assert_eq!(sanitize_rate(f32::INFINITY), 0.0);
+        assert_eq!(sanitize_rate(-5.0), 0.0);
+        assert_eq!(sanitize_rate(-0.0).to_bits(), 0.0f32.to_bits());
+        assert_eq!(sanitize_rate(12.5), 12.5);
     }
 }

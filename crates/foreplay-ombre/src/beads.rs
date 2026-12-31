@@ -137,10 +137,29 @@ impl Beads {
         if self.most == 0 || !dt.is_finite() || dt < 0.0 || !surface.is_finite() {
             return;
         }
-        for b in std::mem::take(&mut self.fresh) {
-            // from the top down; the card takes room from below when it tears one
-            self.slot = if self.slot == 0 { self.most - 1 } else { self.slot - 1 };
-            queue.write_buffer(&self.all, u64::from(self.slot) * size_of::<Bead>() as u64, bytemuck::bytes_of(&b));
+        if !self.fresh.is_empty() {
+            // Upload newly added beads in at most 2 contiguous ring writes while reusing `self.fresh` capacity.
+            let n = self.fresh.len();
+            let keep = n.min(self.most as usize);
+            let skip = ((n - keep) % self.most as usize) as u32;
+            let start_slot = (self.slot % self.most + self.most - skip) % self.most;
+            let hi = if start_slot == 0 { self.most } else { start_slot };
+            let stride = size_of::<Bead>() as u64;
+            let tail = &mut self.fresh[n - keep..];
+            let first = keep.min(hi as usize);
+            tail[..first].reverse();
+            let first_offset = u64::from(hi - first as u32) * stride;
+            queue.write_buffer(&self.all, first_offset, bytemuck::cast_slice(&tail[..first]));
+            let rest = keep - first;
+            if rest > 0 {
+                tail[first..].reverse();
+                let second_slot = self.most - rest as u32;
+                queue.write_buffer(&self.all, u64::from(second_slot) * stride, bytemuck::cast_slice(&tail[first..]));
+                self.slot = second_slot;
+            } else {
+                self.slot = hi - first as u32;
+            }
+            self.fresh.clear();
         }
         let w = cloud.water();
         let o = self.oil;
@@ -170,7 +189,11 @@ impl Beads {
     }
 
     pub(crate) fn tell(&self, queue: &wgpu::Queue, behind: bool) {
-        let n = [self.tint.extend(self.oil.index / 1.339).to_array(), [self.behind, f32::from(u8::from(behind)), self.fades, 0.0]];
+        let tint = if self.tint.is_finite() { self.tint.max(Vec3::ZERO) } else { Vec3::ZERO };
+        let index = if self.oil.index.is_finite() && self.oil.index > 0.0 { self.oil.index } else { 1.48 };
+        let behind_dist = if self.behind.is_finite() && self.behind > 0.0 { self.behind } else { 0.2 };
+        let fades = if self.fades.is_finite() { self.fades.clamp(0.0, 1.0) } else { 0.0 };
+        let n = [tint.extend(index / 1.339).to_array(), [behind_dist, f32::from(u8::from(behind)), fades, 0.0]];
         queue.write_buffer(&self.look, 0, bytemuck::cast_slice(&n));
     }
 

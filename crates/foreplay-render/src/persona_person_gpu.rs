@@ -20,9 +20,12 @@ use crate::{
     WgpuRenderDevice,
     persona_gpu::{
         PersonaCameraOverride, PersonaGpuFrameDispatch, PersonaMeshInput,
-        PersonaStudioLightingOverride,
+        PersonaStudioLightingOverride, persona_camera_for_bounds,
     },
     persona_portrait::PortraitLookdevPreset,
+    rays_house::denoiser::{
+        PORTRAIT_FLAG_SKIN, PortraitRealismConfig, PortraitRealismGpuRunner, PortraitSurfaceGuide,
+    },
 };
 
 /// Neutral SRMF fallback matching `persona_gpu.rs` (`[128, 150, 255, 128]`).
@@ -291,6 +294,336 @@ pub fn render_person_surface_maps_rgba(
         Some(&opts.camera),
         lighting.as_ref(),
     )
+}
+
+/// Opt-in cinema portrait photometric post-grade driven by
+/// [`PortraitRealismGpuRunner`] (Burley 2D hemoglobin micro-SSS, tight facial
+/// crevice contact AO, dual-lobe GGX specular, and LogC4 micro-contrast).
+///
+/// Disabled by default so existing [`render_person_surface_maps_rgba`] callers
+/// remain bit-identical.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PortraitCinemaPostConfig {
+    /// Master enable gate (`false` by default for zero regression).
+    pub enabled: bool,
+    /// Photometric realism uniform configuration uploaded to [`PortraitRealismGpuRunner`].
+    pub realism: PortraitRealismConfig,
+}
+
+impl Default for PortraitCinemaPostConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            realism: PortraitRealismConfig::cinema_portrait(),
+        }
+    }
+}
+
+impl PortraitCinemaPostConfig {
+    /// Enabled cinema portrait preset with tuned hemoglobin SSS, tight crevice AO,
+    /// dual-lobe GGX specular, and LogC4 micro-contrast.
+    #[must_use]
+    pub const fn cinema_enabled() -> Self {
+        Self {
+            enabled: true,
+            realism: PortraitRealismConfig::cinema_portrait(),
+        }
+    }
+}
+
+fn srgb_u8_to_linear(v: u8) -> f32 {
+    let x = f32::from(v) / 255.0;
+    if x <= 0.040_45 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb_u8(v: f32) -> u8 {
+    let x = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    (linear_to_srgb(x).clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn sample_rgba8_bilinear_linear(
+    data: &[u8],
+    w: u32,
+    h: u32,
+    u: f32,
+    v: f32,
+) -> ([f32; 3], f32) {
+    if w == 0 || h == 0 {
+        return ([0.72, 0.54, 0.46], 0.45);
+    }
+    let Some(expected) = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|px| px.checked_mul(4))
+    else {
+        return ([0.72, 0.54, 0.46], 0.45);
+    };
+    if data.len() < expected {
+        return ([0.72, 0.54, 0.46], 0.45);
+    }
+    let uu = if u.is_finite() { u.clamp(0.0, 1.0) } else { 0.0 };
+    let vv = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let fx = (uu * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+    let fy = (vv * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+    let x0 = fx.floor() as u32;
+    let y0 = fy.floor() as u32;
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let load = |x: u32, y: u32| -> ([f32; 3], f32) {
+        let off = ((y as usize) * (w as usize) + (x as usize)) * 4;
+        (
+            [
+                srgb_u8_to_linear(data[off]),
+                srgb_u8_to_linear(data[off + 1]),
+                srgb_u8_to_linear(data[off + 2]),
+            ],
+            f32::from(data[off + 1]) / 255.0,
+        )
+    };
+    let (c00, g00) = load(x0, y0);
+    let (c10, g10) = load(x1, y0);
+    let (c01, g01) = load(x0, y1);
+    let (c11, g11) = load(x1, y1);
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let rgb = std::array::from_fn(|k| {
+        lerp(lerp(c00[k], c10[k], tx), lerp(c01[k], c11[k], tx), ty)
+    });
+    let g_lin = lerp(lerp(g00, g10, tx), lerp(g01, g11, tx), ty);
+    (rgb, g_lin)
+}
+
+/// Rasterizes compact 16-byte [`PortraitSurfaceGuide`] records matching the exact
+/// camera framing used by [`render_person_surface_maps_rgba`], returning the
+/// surface guide buffer, camera-space key light direction, and unit-depth pixel size.
+#[must_use]
+pub fn build_person_surface_guides(
+    person: &Person,
+    flex: Option<&VoluntaryFlex>,
+    baked: Option<&BakedSurfaceMaps>,
+    opts: &PersonGpuRenderOptions,
+) -> (Vec<PortraitSurfaceGuide>, [f32; 3], f32) {
+    let w = opts.width.max(1);
+    let h = opts.height.max(1);
+    let pixel_count = (w as usize) * (h as usize);
+    let (positions, normals, uvs, indices) =
+        build_person_render_positions(person, flex, baked, opts.disp_scale);
+
+    let mut bmin = Vec3::splat(f32::INFINITY);
+    let mut bmax = Vec3::splat(f32::NEG_INFINITY);
+    for &p in &positions {
+        if p.is_finite() {
+            bmin = bmin.min(p);
+            bmax = bmax.max(p);
+        }
+    }
+    if !bmin.is_finite() || !bmax.is_finite() {
+        bmin = Vec3::new(-0.3, 0.0, -0.3);
+        bmax = Vec3::new(0.3, 1.7, 0.3);
+    }
+
+    let aspect = w as f32 / h as f32;
+    let (cam, base_key, _, _) = persona_camera_for_bounds(
+        (bmin, bmax),
+        aspect,
+        opts.camera.yaw_deg,
+        opts.camera.pitch_deg,
+        1.10,
+        1.08,
+        opts.camera.target_y_bias,
+        opts.camera.fov_y_deg,
+        opts.camera.zoom,
+    );
+    let target = (bmin + bmax) * 0.5
+        + Vec3::Y
+            * ((bmax.y - bmin.y).max(1e-4)
+                * if opts.camera.target_y_bias.is_finite() {
+                    opts.camera.target_y_bias
+                } else {
+                    0.0
+                });
+    let cam_fwd = (target - cam.position).normalize_or(Vec3::NEG_Z);
+    let cam_right = cam_fwd.cross(Vec3::Y).normalize_or(Vec3::X);
+    let cam_up = cam_right.cross(cam_fwd).normalize_or(Vec3::Y);
+
+    let lighting = opts
+        .lighting_override
+        .or_else(|| opts.lookdev.lighting_override());
+    let key_world = lighting
+        .and_then(|l| {
+            let v = Vec3::from_array(l.key_direction);
+            (v.is_finite() && v.length_squared() > 1e-12).then(|| v.normalize())
+        })
+        .unwrap_or(base_key);
+    let key_cam = Vec3::new(
+        key_world.dot(cam_right),
+        key_world.dot(cam_up),
+        key_world.dot(-cam_fwd),
+    )
+    .normalize_or(Vec3::new(0.4767, 0.5562, 0.6808));
+
+    let fov_rad = opts.camera.fov_y_deg.clamp(10.0, 90.0).to_radians();
+    let world_units_per_px = (2.0 * (fov_rad * 0.5).tan() / h as f32).clamp(1e-5, 0.1);
+
+    let mut guides = vec![PortraitSurfaceGuide::new(Vec3::Z, -1.0, [0.0; 3], 1.0, 0); pixel_count];
+    let mut zbuf = vec![f32::INFINITY; pixel_count];
+    let vp = cam.view_projection_matrix();
+    let base_skin = person.skin_albedo();
+    let wf = w as f32;
+    let hf = h as f32;
+
+    for tri in indices.chunks_exact(3) {
+        let [i0, i1, i2] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+        let (Some(&wp0), Some(&wp1), Some(&wp2)) =
+            (positions.get(i0), positions.get(i1), positions.get(i2))
+        else {
+            continue;
+        };
+        let p0 = vp * wp0.extend(1.0);
+        let p1 = vp * wp1.extend(1.0);
+        let p2 = vp * wp2.extend(1.0);
+        if p0.w <= 1e-4 || p1.w <= 1e-4 || p2.w <= 1e-4 {
+            continue;
+        }
+        let s0 = Vec3::new((p0.x / p0.w * 0.5 + 0.5) * wf, (0.5 - p0.y / p0.w * 0.5) * hf, p0.z / p0.w);
+        let s1 = Vec3::new((p1.x / p1.w * 0.5 + 0.5) * wf, (0.5 - p1.y / p1.w * 0.5) * hf, p1.z / p1.w);
+        let s2 = Vec3::new((p2.x / p2.w * 0.5 + 0.5) * wf, (0.5 - p2.y / p2.w * 0.5) * hf, p2.z / p2.w);
+        let area = (s1.x - s0.x) * (s2.y - s0.y) - (s2.x - s0.x) * (s1.y - s0.y);
+        if area.abs() < 1e-5 {
+            continue;
+        }
+        let min_x = s0.x.min(s1.x).min(s2.x).floor().max(0.0) as u32;
+        let max_x = s0.x.max(s1.x).max(s2.x).ceil().min((w - 1) as f32) as u32;
+        let min_y = s0.y.min(s1.y).min(s2.y).floor().max(0.0) as u32;
+        let max_y = s0.y.max(s1.y).max(s2.y).ceil().min((h - 1) as f32) as u32;
+        let n0 = normals.get(i0).copied().unwrap_or(Vec3::Z);
+        let n1 = normals.get(i1).copied().unwrap_or(Vec3::Z);
+        let n2 = normals.get(i2).copied().unwrap_or(Vec3::Z);
+        let uv0 = uvs.get(i0).copied().unwrap_or(Vec2::ZERO);
+        let uv1 = uvs.get(i1).copied().unwrap_or(Vec2::ZERO);
+        let uv2 = uvs.get(i2).copied().unwrap_or(Vec2::ZERO);
+        let z0 = (wp0 - cam.position).dot(cam_fwd);
+        let z1 = (wp1 - cam.position).dot(cam_fwd);
+        let z2 = (wp2 - cam.position).dot(cam_fwd);
+
+        for py in min_y..=max_y {
+            let fy = py as f32 + 0.5;
+            for px in min_x..=max_x {
+                let fx = px as f32 + 0.5;
+                let w0 = ((s1.x - fx) * (s2.y - fy) - (s2.x - fx) * (s1.y - fy)) / area;
+                let w1 = ((s2.x - fx) * (s0.y - fy) - (s0.x - fx) * (s1.y - fy)) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                    continue;
+                }
+                let ndc_z = w0 * s0.z + w1 * s1.z + w2 * s2.z;
+                let idx = (py as usize) * (w as usize) + (px as usize);
+                if ndc_z >= 0.0 && ndc_z <= 1.0 && ndc_z < zbuf[idx] {
+                    let view_z = w0 * z0 + w1 * z1 + w2 * z2;
+                    if !view_z.is_finite() || view_z <= 0.0 {
+                        continue;
+                    }
+                    zbuf[idx] = ndc_z;
+                    let wn = (n0 * w0 + n1 * w1 + n2 * w2).normalize_or(Vec3::Z);
+                    let n_cam = Vec3::new(wn.dot(cam_right), wn.dot(cam_up), wn.dot(-cam_fwd));
+                    let uv = uv0 * w0 + uv1 * w1 + uv2 * w2;
+                    let (albedo_lin, roughness) = match baked {
+                        Some(maps) => {
+                            let (rgb, _) = sample_rgba8_bilinear_linear(
+                                &maps.albedo.rgba,
+                                maps.albedo.width,
+                                maps.albedo.height,
+                                uv.x,
+                                uv.y,
+                            );
+                            let (_, r_lin) = sample_rgba8_bilinear_linear(
+                                &maps.srmf.rgba,
+                                maps.srmf.width,
+                                maps.srmf.height,
+                                uv.x,
+                                uv.y,
+                            );
+                            (rgb, r_lin.clamp(0.08, 0.98))
+                        }
+                        None => (base_skin, 0.45),
+                    };
+                    guides[idx] = PortraitSurfaceGuide::new(
+                        n_cam,
+                        view_z,
+                        albedo_lin,
+                        roughness,
+                        PORTRAIT_FLAG_SKIN,
+                    );
+                }
+            }
+        }
+    }
+
+    (guides, key_cam.to_array(), world_units_per_px)
+}
+
+/// Renders a [`Person`] portrait with optional cinema photometric post-grade
+/// ([`PortraitRealismGpuRunner`]: hemoglobin micro-SSS, tight crevice contact AO,
+/// dual-lobe GGX specular, and LogC4 micro-contrast).
+///
+/// When `cinema.enabled` is `false`, `master_strength <= 0.0`, or no hardware GPU
+/// device is available, returns the exact output of [`render_person_surface_maps_rgba`].
+pub fn render_person_with_cinema_post(
+    gpu: &WgpuRenderDevice,
+    person: &Person,
+    flex: Option<&VoluntaryFlex>,
+    baked: Option<&BakedSurfaceMaps>,
+    opts: &PersonGpuRenderOptions,
+    cinema: &PortraitCinemaPostConfig,
+) -> Result<Vec<u8>, String> {
+    let base_rgba = render_person_surface_maps_rgba(gpu, person, flex, baked, opts)?;
+    if !cinema.enabled || !cinema.realism.master_strength.is_finite() || cinema.realism.master_strength <= 0.0 {
+        return Ok(base_rgba);
+    }
+    let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+        return Ok(base_rgba);
+    };
+    if opts.width == 0 || opts.height == 0 {
+        return Err(format!(
+            "invalid cinema portrait dimensions: {}x{}",
+            opts.width, opts.height
+        ));
+    }
+
+    let (guides, key_cam, world_units_per_px) =
+        build_person_surface_guides(person, flex, baked, opts);
+    let input_hdr: Vec<[f32; 4]> = base_rgba
+        .chunks_exact(4)
+        .map(|px| {
+            [
+                srgb_u8_to_linear(px[0]),
+                srgb_u8_to_linear(px[1]),
+                srgb_u8_to_linear(px[2]),
+                f32::from(px[3]) / 255.0,
+            ]
+        })
+        .collect();
+
+    let mut cfg = cinema.realism;
+    cfg.sun_or_key_dir_xyz = key_cam;
+    cfg.world_units_per_px = world_units_per_px;
+    let mut runner = PortraitRealismGpuRunner::new(device, opts.width, opts.height, cfg);
+    runner.upload_frame(queue, &input_hdr, &guides);
+    let _gpu_ms = runner.dispatch_timed(device, queue);
+    let out_hdr = runner.readback_output_hdr(device, queue);
+
+    let mut out_rgba = Vec::with_capacity(base_rgba.len());
+    for (src, dst) in base_rgba.chunks_exact(4).zip(out_hdr) {
+        out_rgba.push(linear_to_srgb_u8(dst[0]));
+        out_rgba.push(linear_to_srgb_u8(dst[1]));
+        out_rgba.push(linear_to_srgb_u8(dst[2]));
+        out_rgba.push(src[3]);
+    }
+    Ok(out_rgba)
 }
 
 #[cfg(test)]
@@ -578,5 +911,72 @@ mod tests {
             mad_srmf > 0.05,
             "baked SRMF map must affect GPU shading (mad={mad_srmf:.3})"
         );
+    }
+
+    #[test]
+    fn cinema_portrait_post_guide_and_metal_pass_change_skin_without_touching_bg() {
+        assert!(!PortraitCinemaPostConfig::default().enabled);
+        let person = Person::new(&PersonRecipe::woman(99, 1.68, 60.0)).expect("person");
+        let opts = PersonGpuRenderOptions {
+            width: 160,
+            height: 200,
+            camera: PersonaCameraOverride {
+                fov_y_deg: 28.0,
+                yaw_deg: 14.0,
+                pitch_deg: 3.0,
+                zoom: 1.45,
+                target_y_bias: 0.16,
+            },
+            lookdev: PortraitLookdevPreset::RembrandtWarm,
+            ..Default::default()
+        };
+        let (guides, key_cam, wu_per_px) = build_person_surface_guides(&person, None, None, &opts);
+        assert_eq!(guides.len(), (opts.width * opts.height) as usize);
+        assert!(key_cam.iter().all(|v| v.is_finite()));
+        assert!(wu_per_px > 0.0 && wu_per_px.is_finite());
+        let skin_hits = guides.iter().filter(|g| g.depth > 0.0).count();
+        let sky_hits = guides.iter().filter(|g| g.depth < 0.0).count();
+        assert!(skin_hits > 1000 && sky_hits > 1000, "skin={skin_hits} sky={sky_hits}");
+
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let off = render_person_with_cinema_post(
+            &gpu,
+            &person,
+            None,
+            None,
+            &opts,
+            &PortraitCinemaPostConfig::default(),
+        )
+        .expect("disabled cinema post succeeds");
+        let raw = render_person_surface_maps_rgba(&gpu, &person, None, None, &opts)
+            .expect("raw render succeeds");
+        assert_eq!(off, raw, "disabled cinema post must be bit-identical to raw render");
+
+        if gpu.device().is_none() {
+            return;
+        }
+        let on = render_person_with_cinema_post(
+            &gpu,
+            &person,
+            None,
+            None,
+            &opts,
+            &PortraitCinemaPostConfig::cinema_enabled(),
+        )
+        .expect("enabled cinema post succeeds");
+        let mut skin_changed = 0usize;
+        let mut bg_drift_max = 0u8;
+        for ((src, dst), guide) in off.chunks_exact(4).zip(on.chunks_exact(4)).zip(&guides) {
+            let diff = src[0].abs_diff(dst[0]).max(src[1].abs_diff(dst[1])).max(src[2].abs_diff(dst[2]));
+            if guide.depth > 0.0 {
+                if diff >= 2 {
+                    skin_changed += 1;
+                }
+            } else {
+                bg_drift_max = bg_drift_max.max(diff);
+            }
+        }
+        assert!(skin_changed > 200, "cinema post must grade skin pixels (changed={skin_changed})");
+        assert!(bg_drift_max <= 1, "sky/background pixels must stay untouched (max_drift={bg_drift_max})");
     }
 }

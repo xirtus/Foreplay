@@ -172,6 +172,15 @@ pub(crate) fn drop_sources(lips: &[Lip]) -> Vec<[f32; 12]> {
     out
 }
 
+#[derive(Debug)]
+struct FallsBindCache {
+    scene_depth: wgpu::TextureView,
+    sun_depth: wgpu::TextureView,
+    sun_sampler: wgpu::Sampler,
+    behind: wgpu::TextureView,
+    group: wgpu::BindGroup,
+}
+
 /// Draws [`Lip`]s as falling water.
 #[derive(Debug)]
 pub struct FallsRenderer {
@@ -189,8 +198,10 @@ pub struct FallsRenderer {
     no_map: wgpu::TextureView,
     no_behind: wgpu::TextureView,
     no_sampler: wgpu::Sampler,
-    group: Option<wgpu::BindGroup>,
+    bind_cache: Option<FallsBindCache>,
     lips: Vec<Lip>,
+    scratch_lips: Vec<Lip>,
+    scratch_raw: Vec<[f32; 12]>,
     pub look: FallsLook,
 }
 
@@ -284,8 +295,10 @@ impl FallsRenderer {
             no_map,
             no_behind,
             no_sampler: device.create_sampler(&wgpu::SamplerDescriptor { compare: Some(wgpu::CompareFunction::LessEqual), ..Default::default() }),
-            group: None,
+            bind_cache: None,
             lips: lips.to_vec(),
+            scratch_lips: Vec::with_capacity(lips.len()),
+            scratch_raw: Vec::with_capacity(lips.len()),
             look,
         }
     }
@@ -314,33 +327,61 @@ impl FallsRenderer {
             more: [if behind.is_some() { 1.0 } else { 0.0 }, k.strands.clamp(0.0, 1.0), if k.pour { 1.0 } else { 0.0 }, if k.film { 1.0 } else { 0.0 }],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        let raw: Vec<[f32; 12]> = Self::far_to_near(&self.lips, frame.view.eye, k.gravity)
-            .iter()
-            .map(raw_lip)
-            .collect();
-        if !raw.is_empty() {
-            queue.write_buffer(&self.lip_buffer, 0, bytemuck::cast_slice(&raw));
+        self.scratch_lips.clear();
+        self.scratch_lips.extend_from_slice(&self.lips);
+        let eye = frame.view.eye;
+        let gravity = k.gravity;
+        self.scratch_lips.sort_by(|a, b| {
+            b.at(b.fall * 0.7, gravity)
+                .distance_squared(eye)
+                .total_cmp(&a.at(a.fall * 0.7, gravity).distance_squared(eye))
+        });
+        self.scratch_raw.clear();
+        self.scratch_raw.extend(self.scratch_lips.iter().map(raw_lip));
+        if !self.scratch_raw.is_empty() {
+            queue.write_buffer(&self.lip_buffer, 0, bytemuck::cast_slice(&self.scratch_raw));
         }
-        let resources = [
-            self.frame.as_entire_binding(),
-            self.params.as_entire_binding(),
-            self.lip_buffer.as_entire_binding(),
-            wgpu::BindingResource::TextureView(scene_depth),
-            wgpu::BindingResource::TextureView(sun.map_or(&self.no_map, |s| s.depth)),
-            wgpu::BindingResource::Sampler(sun.map_or(&self.no_sampler, |s| s.sampler)),
-            wgpu::BindingResource::TextureView(behind.unwrap_or(&self.no_behind)),
-            self.sources.as_entire_binding(),
-            wgpu::BindingResource::TextureView(&self.torn),
-            wgpu::BindingResource::Sampler(&self.torn_sampler),
-        ];
-        let entries: Vec<_> = resources.into_iter().enumerate().map(|(i, resource)| wgpu::BindGroupEntry { binding: i as u32, resource }).collect();
-        self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("tryst falls"), layout: &self.layout, entries: &entries }));
+        let sun_depth = sun.map_or(&self.no_map, |s| s.depth);
+        let sun_sampler = sun.map_or(&self.no_sampler, |s| s.sampler);
+        let behind_view = behind.unwrap_or(&self.no_behind);
+        let hit = self.bind_cache.as_ref().is_some_and(|c| {
+            c.scene_depth == *scene_depth
+                && c.sun_depth == *sun_depth
+                && c.sun_sampler == *sun_sampler
+                && c.behind == *behind_view
+        });
+        if !hit {
+            let entries = [
+                wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: self.params.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: self.lip_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(scene_depth) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(sun_depth) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(sun_sampler) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(behind_view) },
+                wgpu::BindGroupEntry { binding: 7, resource: self.sources.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.torn) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&self.torn_sampler) },
+            ];
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("tryst falls"),
+                layout: &self.layout,
+                entries: &entries,
+            });
+            self.bind_cache = Some(FallsBindCache {
+                scene_depth: scene_depth.clone(),
+                sun_depth: sun_depth.clone(),
+                sun_sampler: sun_sampler.clone(),
+                behind: behind_view.clone(),
+                group,
+            });
+        }
     }
 
     /// Draws into a pass with the host's colour and depth (read only) attached.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(group) = self.group.as_ref().filter(|_| !self.lips.is_empty()) else { return };
-        pass.set_bind_group(0, group, &[]);
+        let Some(cache) = self.bind_cache.as_ref().filter(|_| !self.lips.is_empty()) else { return };
+        pass.set_bind_group(0, &cache.group, &[]);
         if self.look.sheets() > 0 {
             pass.set_pipeline(&self.foam);
             pass.draw(0..6, 0..self.lips.len() as u32);

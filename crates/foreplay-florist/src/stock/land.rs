@@ -116,9 +116,11 @@ fn habits() -> Habits {
     Habits { draws: &[Draw::Area, Draw::Line, Draw::Spot], rank: 1000, variants: 1, depth: [f32::NEG_INFINITY, f32::INFINITY], slope: [0.0, 90.0], ..Habits::default() }
 }
 
+type SheetSample<'a> = dyn Fn(&dyn Ground, Vec2, f32) -> Option<([f32; 2], Option<Matter>)> + 'a;
+
 /// Lays a grid over the drawing. `at` gets the point and how far inside the edge it is, and gives
 /// a height to start from (else the ground), what is added, and how much of it counts.
-fn sheet(ask: &Ask<'_>, margin: f32, at: &dyn Fn(&dyn Ground, Vec2, f32) -> Option<([f32; 2], Option<Matter>)>) -> Result<Grown, String> {
+fn sheet(ask: &Ask<'_>, margin: f32, at: &SheetSample<'_>) -> Result<Grown, String> {
     let (Some(shape), Some(ground)) = (ask.shape, ask.ground) else { return Err("Draw it on a map".into()) };
     let Some([lo, hi]) = shape.bounds() else { return Ok(Grown::default()) };
     let (lo, hi) = (lo - margin, hi + margin);

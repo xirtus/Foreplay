@@ -89,7 +89,16 @@ struct Sheets {
     glow: [wgpu::TextureView; 2],
     lay: [wgpu::BindGroup; 2],
     /// The scene as it was before the cloud, for the drops to show upside down.
-    behind: Option<wgpu::Texture>,
+    behind: Option<(wgpu::Texture, wgpu::TextureView)>,
+}
+
+/// Cached bead render bind groups keyed by resource handles to avoid per-frame recreation.
+#[derive(Debug)]
+struct BeadBindCache {
+    beads: wgpu::Buffer,
+    behind: wgpu::TextureView,
+    depth: Option<wgpu::TextureView>,
+    groups: [wgpu::BindGroup; 2],
 }
 
 /// What one cloud needs to be drawn.
@@ -105,6 +114,7 @@ pub struct Drawn {
     sun_group: [wgpu::BindGroup; 2],
     eye_no_depth: [wgpu::BindGroup; 2],
     eye_depth: Option<(wgpu::TextureView, [wgpu::BindGroup; 2])>,
+    bead_cache: Option<BeadBindCache>,
     /// For your own things under the cloud: see [`SHADOW_WGSL`].
     pub shadow: wgpu::BindGroup,
     shadow_b: wgpu::Buffer,
@@ -187,14 +197,13 @@ fn texture(dev: &wgpu::Device, label: &str, size: [u32; 3], format: wgpu::Textur
 type Target<'a> = (&'a wgpu::TextureView, Option<u32>, bool);
 
 fn paint<'a>(enc: &'a mut wgpu::CommandEncoder, to: &[Target<'_>]) -> wgpu::RenderPass<'a> {
-    let all: Vec<_> = to
-        .iter()
-        .map(|&(view, depth_slice, clear)| {
-            let load = if clear { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
-            Some(wgpu::RenderPassColorAttachment { view, depth_slice, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })
-        })
-        .collect();
-    enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("ombre"), color_attachments: &all, depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None })
+    let mut all: [Option<wgpu::RenderPassColorAttachment<'_>>; 4] = [None, None, None, None];
+    let count = to.len().min(all.len());
+    for (slot, &(view, depth_slice, clear)) in all.iter_mut().zip(to.iter().take(count)) {
+        let load = if clear { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
+        *slot = Some(wgpu::RenderPassColorAttachment { view, depth_slice, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } });
+    }
+    enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("ombre"), color_attachments: &all[..count], depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None })
 }
 
 /// Where a box is in the picture; all of the picture if it reaches behind the eye.
@@ -336,7 +345,7 @@ impl Picture {
     /// Room to draw this cloud in.
     #[must_use]
     pub fn drawn(&self, dev: &wgpu::Device, queue: &wgpu::Queue, cloud: &Cloud, care: Care) -> Drawn {
-        let care = Care { slabs: care.slabs.clamp(1, MOST_SLABS), light: (care.light.0, care.light.1.clamp(1, MOST_SLABS)), shrink: care.shrink.max(1) };
+        let care = Care { slabs: care.slabs.clamp(1, MOST_SLABS), light: (care.light.0.max(1), care.light.1.clamp(1, MOST_SLABS)), shrink: care.shrink.max(1) };
         let uniform = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
         let store = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
         let buffer = |label, size: u64, usage| dev.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
@@ -371,7 +380,7 @@ impl Picture {
         let shadow = group(dev, &self.shadow_layout, &[shadow_b.as_entire_binding(), bands.as_entire_binding(), wgpu::BindingResource::TextureView(&lit), wgpu::BindingResource::Sampler(&self.lin)]);
         let sun_group = [0, 1].map(|turn| self.smears(dev, cloud, turn, &sun, &bands, &self.no_light, &self.no_depth));
         let eye_no_depth = [0, 1].map(|turn| self.smears(dev, cloud, turn, &eye, &bands, &lit, &self.no_depth));
-        Drawn { care, eye, sun, bands, shade_view, lit, pile, sun_group, eye_no_depth, eye_depth: None, shadow, shadow_b, sheets: None, part: [0.0, 0.0, 1.0, 1.0] }
+        Drawn { care, eye, sun, bands, shade_view, lit, pile, sun_group, eye_no_depth, eye_depth: None, bead_cache: None, shadow, shadow_b, sheets: None, part: [0.0, 0.0, 1.0, 1.0] }
     }
 
     fn smears(&self, dev: &wgpu::Device, cloud: &Cloud, turn: usize, v: &View, bands: &wgpu::Buffer, light: &wgpu::TextureView, depth: &wgpu::TextureView) -> wgpu::BindGroup {
@@ -404,10 +413,13 @@ impl Picture {
     /// Sorts the cloud and works out how much sun comes through it. Call it before drawing the
     /// scene, so that the scene can ask for the cloud's shadow.
     pub fn prepare(&self, dev: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, cloud: &Cloud, d: &mut Drawn, shot: &Shot, size: (u32, u32), depth: bool) {
+        if size.0 == 0 || size.1 == 0 {
+            return;
+        }
         let (low, high) = cloud.edges();
         let corners: [Vec3; 8] = std::array::from_fn(|i| Vec3::new(if i & 1 > 0 { high.x } else { low.x }, if i & 2 > 0 { high.y } else { low.y }, if i & 4 > 0 { high.z } else { low.z }));
         // from the sun: a square that just holds the cloud
-        let sun = shot.sun.normalize();
+        let sun = shot.sun.normalize_or(Vec3::Y);
         let (a, b) = sun.any_orthonormal_pair();
         let mid = (low + high) * 0.5;
         let reach = corners.iter().map(|c| (*c - mid).dot(a).abs().max((*c - mid).dot(b).abs())).fold(1e-6, f32::max);
@@ -422,14 +434,15 @@ impl Picture {
             let way = (mid - shot.eye).normalize_or(Vec3::NEG_Z);
             far = way.extend(-way.dot(shot.eye));
         }
-        let small = (size.0.div_ceil(d.care.shrink), size.1.div_ceil(d.care.shrink));
+        let small = (size.0.div_ceil(d.care.shrink).max(1), size.1.div_ceil(d.care.shrink).max(1));
         d.part = part(&vp, &corners);
         let depths = corners.map(|c| far.dot(c.extend(1.0)));
         let (z0, z1) = (depths.iter().copied().fold(f32::MAX, f32::min).max(0.0), depths.iter().copied().fold(0.0, f32::max));
         let shows: [f32; STUFFS] = std::array::from_fn(|i| cloud.stuffs()[i].map_or(1.0, |s| s.shows()));
+        let back = if vp.determinant().abs() > 1e-12 { vp.inverse() } else { Mat4::IDENTITY };
         let base = Raw {
             clip: vp.to_cols_array_2d(),
-            back: vp.inverse().to_cols_array_2d(),
+            back: back.to_cols_array_2d(),
             deep: far.to_array(),
             size: [small.0 as f32, small.1 as f32, z0, 1.0 / (z1 - z0).max(1e-9)],
             many: [d.care.slabs, u32::from(shot.reversed_depth) + if depth { 2 } else { 0 }, 0, 0],
@@ -475,6 +488,7 @@ impl Picture {
         drop(pass);
         if d.sheets.as_ref().is_none_or(|s| s.size != small) {
             d.sheets = Some(self.sheets(dev, &d.bands, small));
+            d.bead_cache = None;
         }
     }
 
@@ -500,27 +514,34 @@ impl Picture {
         };
         drop(paint(enc, &[(&s.before[0], None, true)]));
         clear_open(enc, &s.glow[0]);
-        let fat = beads.map(|b| {
+        let bead_count = beads.map(|b| {
             let scene = hdr.texture();
             let can = scene.usage().contains(wgpu::TextureUsages::COPY_SRC);
             if can {
                 let size = scene.size();
-                if s.behind.as_ref().is_none_or(|t| t.size() != size || t.format() != scene.format()) {
-                    s.behind = Some(texture(dev, "ombre behind", [size.width, size.height, 0], scene.format(), wgpu::TextureUsages::COPY_DST));
+                if s.behind.as_ref().is_none_or(|(t, _)| t.size() != size || t.format() != scene.format()) {
+                    let tex = texture(dev, "ombre behind", [size.width, size.height, 0], scene.format(), wgpu::TextureUsages::COPY_DST);
+                    let view = tex.create_view(&Default::default());
+                    s.behind = Some((tex, view));
                 }
-                if let Some(t) = &s.behind {
+                if let Some((t, _)) = &s.behind {
                     enc.copy_texture_to_texture(scene.as_image_copy(), t.as_image_copy(), size);
                 }
             }
             b.tell(queue, can);
-            let behind = s.behind.as_ref().map_or_else(|| s.col.clone(), |t| t.create_view(&Default::default()));
-            let v = wgpu::BindingResource::TextureView;
-            let groups = [0, 1].map(|i| {
-                let which = wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &self.which, offset: 0, size: std::num::NonZeroU64::new(16) });
-                group(dev, &self.bead_layout, &[d.eye.raw.as_entire_binding(), b.all.as_entire_binding(), b.look.as_entire_binding(), which, v(&s.before[i]), v(&behind), v(depth.unwrap_or(&self.no_depth)), wgpu::BindingResource::Sampler(&self.lin), d.bands.as_entire_binding()])
-            });
-            (groups, b.most())
+            let behind = s.behind.as_ref().map_or(&s.col, |(_, v)| v);
+            let stale = d.bead_cache.as_ref().is_none_or(|c| c.beads != b.all || c.behind != *behind || c.depth.as_ref() != depth);
+            if stale {
+                let v = wgpu::BindingResource::TextureView;
+                let groups = [0, 1].map(|i| {
+                    let which = wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &self.which, offset: 0, size: std::num::NonZeroU64::new(16) });
+                    group(dev, &self.bead_layout, &[d.eye.raw.as_entire_binding(), b.all.as_entire_binding(), b.look.as_entire_binding(), which, v(&s.before[i]), v(behind), v(depth.unwrap_or(&self.no_depth)), wgpu::BindingResource::Sampler(&self.lin), d.bands.as_entire_binding()])
+                });
+                d.bead_cache = Some(BeadBindCache { beads: b.all.clone(), behind: behind.clone(), depth: depth.cloned(), groups });
+            }
+            b.most()
         });
+        let bead_groups = bead_count.and_then(|many| d.bead_cache.as_ref().map(|c| (&c.groups, many)));
         let mut now = 0;
         for k in 0..d.care.slabs {
             {
@@ -536,11 +557,11 @@ impl Picture {
             pass.draw(0..3, 0..1);
             drop(pass);
             now = 1 - now;
-            if let Some((groups, many)) = &fat {
+            if let Some((groups, many)) = bead_groups {
                 let mut pass = paint(enc, &[(&s.glow[now], None, false)]);
                 pass.set_pipeline(&self.bead);
                 pass.set_bind_group(0, &groups[now], &[k * STRIDE as u32]);
-                pass.draw(0..6, 0..*many);
+                pass.draw(0..6, 0..many);
             }
         }
         let mut pass = paint(enc, &[(hdr, None, false)]);

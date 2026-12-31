@@ -86,7 +86,7 @@ impl Scent {
             p.age += dt;
         }
         // an hour later nothing smells it
-        self.puffs.retain(|p| p.age < 3600.0);
+        self.puffs.retain(|p| p.age.is_finite() && p.age < 3600.0 && p.at.is_finite());
     }
 
     /// Blood's share of the water at a place. Sharks notice about one part in a million.
@@ -98,6 +98,9 @@ impl Scent {
     /// The share, and the way in which it grows fastest (zero where there is nothing to follow).
     #[must_use]
     pub fn smell(&self, at: Vec3) -> (f32, Vec3) {
+        if !at.is_finite() {
+            return (0.0, Vec3::ZERO);
+        }
         let (mut sum, mut up) = (0.0, Vec3::ZERO);
         for p in &self.puffs {
             let (w, d) = (p.wide2(), p.at - at);
@@ -186,7 +189,7 @@ impl Slick {
             }
             p.age += dt;
         }
-        self.patches.retain(|p| p.age < 600.0);
+        self.patches.retain(|p| p.age.is_finite() && p.age < 600.0 && p.at.is_finite());
     }
 
     /// Thickness at a place, m.
@@ -307,5 +310,8 @@ mod tests {
         scent.step(1.0, |_| Vec3::NAN);
         let (c, dir) = scent.smell(Vec3::X * 0.1);
         assert!(c.is_finite() && dir.is_finite());
+        let (cn, dirn) = scent.smell(Vec3::NAN);
+        assert_eq!((cn, dirn), (0.0, Vec3::ZERO));
+        assert_eq!(scent.share(Vec3::NAN), 0.0);
     }
 }

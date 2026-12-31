@@ -1932,7 +1932,7 @@ impl GdVm {
                 let v = self.eval_expr(expr, locals, ctx)?;
                 match op {
                     UnaryOp::Neg => match v {
-                        IrValue::I64(i) => Ok(IrValue::I64(-i)),
+                        IrValue::I64(i) => Ok(IrValue::I64(i.wrapping_neg())),
                         IrValue::F64(f) => Ok(IrValue::F64(-f)),
                         IrValue::Vec2([x, y]) => Ok(IrValue::Vec2([-x, -y])),
                         IrValue::Vec3([x, y, z]) => Ok(IrValue::Vec3([-x, -y, -z])),
@@ -2738,7 +2738,7 @@ fn apply_assign_op(old: &IrValue, rhs: &IrValue, op: &AssignOp) -> Result<IrValu
 fn eval_binary_op(lhs: &IrValue, rhs: &IrValue, op: &BinOp) -> Result<IrValue, VmError> {
     match op {
         BinOp::Add => match (lhs, rhs) {
-            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a + b)),
+            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a.wrapping_add(*b))),
             (IrValue::F64(a), IrValue::F64(b)) => Ok(IrValue::F64(a + b)),
             (IrValue::I64(a), IrValue::F64(b)) => Ok(IrValue::F64(*a as f64 + b)),
             (IrValue::F64(a), IrValue::I64(b)) => Ok(IrValue::F64(a + *b as f64)),
@@ -2778,7 +2778,7 @@ fn eval_binary_op(lhs: &IrValue, rhs: &IrValue, op: &BinOp) -> Result<IrValue, V
             }),
         },
         BinOp::Sub => match (lhs, rhs) {
-            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a - b)),
+            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a.wrapping_sub(*b))),
             (IrValue::F64(a), IrValue::F64(b)) => Ok(IrValue::F64(a - b)),
             (IrValue::I64(a), IrValue::F64(b)) => Ok(IrValue::F64(*a as f64 - b)),
             (IrValue::F64(a), IrValue::I64(b)) => Ok(IrValue::F64(a - *b as f64)),
@@ -2793,7 +2793,7 @@ fn eval_binary_op(lhs: &IrValue, rhs: &IrValue, op: &BinOp) -> Result<IrValue, V
             }),
         },
         BinOp::Mul => match (lhs, rhs) {
-            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a * b)),
+            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a.wrapping_mul(*b))),
             (IrValue::F64(a), IrValue::F64(b)) => Ok(IrValue::F64(a * b)),
             (IrValue::I64(a), IrValue::F64(b)) => Ok(IrValue::F64(*a as f64 * b)),
             (IrValue::F64(a), IrValue::I64(b)) => Ok(IrValue::F64(a * *b as f64)),
@@ -2822,7 +2822,7 @@ fn eval_binary_op(lhs: &IrValue, rhs: &IrValue, op: &BinOp) -> Result<IrValue, V
                 if *b == 0 {
                     return Err(VmError::DivisionByZero);
                 }
-                Ok(IrValue::I64(a / b))
+                Ok(IrValue::I64(a.wrapping_div(*b)))
             }
             (IrValue::F64(a), IrValue::F64(b)) => {
                 if *b == 0.0 {
@@ -2851,7 +2851,7 @@ fn eval_binary_op(lhs: &IrValue, rhs: &IrValue, op: &BinOp) -> Result<IrValue, V
                 if *b == 0 {
                     return Err(VmError::DivisionByZero);
                 }
-                Ok(IrValue::I64(a % b))
+                Ok(IrValue::I64(a.wrapping_rem(*b)))
             }
             _ => Err(VmError::TypeError {
                 message: format!("cannot modulo {lhs:?} by {rhs:?}"),
@@ -5813,7 +5813,7 @@ fn slot_values_equal(a: SlotVal, b: SlotVal) -> bool {
 fn eval_slot_bin(lhs: SlotVal, rhs: SlotVal, op: FastBinOp) -> Result<SlotVal, VmError> {
     match op {
         FastBinOp::Add => match (lhs, rhs) {
-            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a + b)),
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a.wrapping_add(b))),
             (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a + b)),
             (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 + b)),
             (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a + b as f64)),
@@ -5828,7 +5828,7 @@ fn eval_slot_bin(lhs: SlotVal, rhs: SlotVal, op: FastBinOp) -> Result<SlotVal, V
             }),
         },
         FastBinOp::Sub => match (lhs, rhs) {
-            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a - b)),
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a.wrapping_sub(b))),
             (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a - b)),
             (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 - b)),
             (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a - b as f64)),
@@ -5847,7 +5847,7 @@ fn eval_slot_bin(lhs: SlotVal, rhs: SlotVal, op: FastBinOp) -> Result<SlotVal, V
             }),
         },
         FastBinOp::Mul => match (lhs, rhs) {
-            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a * b)),
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a.wrapping_mul(b))),
             (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a * b)),
             (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 * b)),
             (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a * b as f64)),
@@ -5880,7 +5880,7 @@ fn eval_slot_bin(lhs: SlotVal, rhs: SlotVal, op: FastBinOp) -> Result<SlotVal, V
                 if b == 0 {
                     return Err(VmError::DivisionByZero);
                 }
-                Ok(SlotVal::I64(a / b))
+                Ok(SlotVal::I64(a.wrapping_div(b)))
             }
             (SlotVal::F64(a), SlotVal::F64(b)) => {
                 if b == 0.0 {
@@ -5909,7 +5909,7 @@ fn eval_slot_bin(lhs: SlotVal, rhs: SlotVal, op: FastBinOp) -> Result<SlotVal, V
                 if b == 0 {
                     return Err(VmError::DivisionByZero);
                 }
-                Ok(SlotVal::I64(a % b))
+                Ok(SlotVal::I64(a.wrapping_rem(b)))
             }
             _ => Err(VmError::TypeError {
                 message: format!("cannot modulo {:?} by {:?}", lhs.into_ir(), rhs.into_ir()),
@@ -6014,7 +6014,7 @@ fn exec_slot_ops(
             }
             SlotOp::Add { dst, a, b } => {
                 regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
-                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x + y),
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x.wrapping_add(y)),
                     (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x + y),
                     (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 + y),
                     (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x + y as f64),
@@ -6023,7 +6023,7 @@ fn exec_slot_ops(
             }
             SlotOp::Sub { dst, a, b } => {
                 regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
-                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x - y),
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x.wrapping_sub(y)),
                     (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x - y),
                     (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 - y),
                     (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x - y as f64),
@@ -6032,7 +6032,7 @@ fn exec_slot_ops(
             }
             SlotOp::Mul { dst, a, b } => {
                 regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
-                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x * y),
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x.wrapping_mul(y)),
                     (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x * y),
                     (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 * y),
                     (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x * y as f64),
@@ -6072,7 +6072,7 @@ fn exec_slot_ops(
             }
             SlotOp::Neg { dst, src } => {
                 regs[dst as usize] = match regs[src as usize] {
-                    SlotVal::I64(i) => SlotVal::I64(-i),
+                    SlotVal::I64(i) => SlotVal::I64(i.wrapping_neg()),
                     SlotVal::F64(f) => SlotVal::F64(-f),
                     SlotVal::Vec2([x, y]) => SlotVal::Vec2([-x, -y]),
                     SlotVal::Vec3([x, y, z]) => SlotVal::Vec3([-x, -y, -z]),
@@ -6132,7 +6132,7 @@ fn exec_slot_ops(
                     Math1Op::Floor => SlotVal::F64(va.to_f64_arg().floor()),
                     Math1Op::Ceil => SlotVal::F64(va.to_f64_arg().ceil()),
                     Math1Op::Round => SlotVal::F64(va.to_f64_arg().round()),
-                    Math1Op::AbsI => SlotVal::I64(va.to_i64_arg().abs()),
+                    Math1Op::AbsI => SlotVal::I64(va.to_i64_arg().wrapping_abs()),
                     Math1Op::SignI => SlotVal::I64(va.to_i64_arg().signum()),
                 };
             }
@@ -6653,5 +6653,237 @@ func write_then_fail() -> int:
         assert!(vme.call_method("write_then_fail", &[], &mut ne).is_err());
         assert_eq!(vme.member_vars.get("value"), Some(&IrValue::I64(9)));
         assert_eq!(ne.properties.get("value"), Some(&IrValue::I64(9)));
+    }
+
+    #[test]
+    fn wrapping_i64_arithmetic_and_div_by_zero_parity_bytecode_and_ast() {
+        let src = r#"
+extends Node
+
+func do_add(a: int, b: int) -> int:
+    return a + b
+
+func do_sub(a: int, b: int) -> int:
+    return a - b
+
+func do_mul(a: int, b: int) -> int:
+    return a * b
+
+func do_div(a: int, b: int) -> int:
+    return a / b
+
+func do_mod(a: int, b: int) -> int:
+    return a % b
+
+func do_neg(a: int) -> int:
+    return -a
+
+func do_absi(a: int) -> int:
+    return absi(a)
+"#;
+        let mut fast_vm = GdVm::from_source(src).unwrap();
+        let mut ast_vm = GdVm::from_source(src).unwrap();
+        let mut nf = make_node(10, "FastMath");
+        let mut na = make_node(10, "AstMath");
+
+        let cases: &[(&str, &[IrValue], IrValue)] = &[
+            (
+                "do_div",
+                &[IrValue::I64(i64::MIN), IrValue::I64(-1)],
+                IrValue::I64(i64::MIN),
+            ),
+            (
+                "do_mod",
+                &[IrValue::I64(i64::MIN), IrValue::I64(-1)],
+                IrValue::I64(0),
+            ),
+            (
+                "do_add",
+                &[IrValue::I64(i64::MAX), IrValue::I64(1)],
+                IrValue::I64(i64::MIN),
+            ),
+            (
+                "do_sub",
+                &[IrValue::I64(i64::MIN), IrValue::I64(1)],
+                IrValue::I64(i64::MAX),
+            ),
+            (
+                "do_mul",
+                &[IrValue::I64(i64::MAX), IrValue::I64(2)],
+                IrValue::I64(-2),
+            ),
+            (
+                "do_neg",
+                &[IrValue::I64(i64::MIN)],
+                IrValue::I64(i64::MIN),
+            ),
+            (
+                "do_absi",
+                &[IrValue::I64(i64::MIN)],
+                IrValue::I64(i64::MIN),
+            ),
+        ];
+
+        for &(func, args, ref expected) in cases {
+            let fast_res = fast_vm.call_method(func, args, &mut nf).unwrap();
+            let ast_res = call_ast_reference(&mut ast_vm, func, args, &mut na).unwrap();
+            assert_eq!(
+                fast_res.return_value.as_ref(),
+                Some(expected),
+                "bytecode {func}({args:?}) mismatch"
+            );
+            assert_eq!(
+                ast_res.return_value.as_ref(),
+                Some(expected),
+                "AST {func}({args:?}) mismatch"
+            );
+        }
+
+        // Division and modulo by zero still return VmError::DivisionByZero on both VMs.
+        for func in ["do_div", "do_mod"] {
+            for lhs in [1_i64, i64::MIN] {
+                let args = [IrValue::I64(lhs), IrValue::I64(0)];
+                assert_eq!(
+                    fast_vm.call_method(func, &args, &mut nf),
+                    Err(VmError::DivisionByZero),
+                    "bytecode {func}({lhs}, 0)"
+                );
+                assert_eq!(
+                    call_ast_reference(&mut ast_vm, func, &args, &mut na),
+                    Err(VmError::DivisionByZero),
+                    "AST {func}({lhs}, 0)"
+                );
+            }
+        }
+
+        // Direct coverage of eval_slot_bin for all wrapping i64 operators.
+        assert_eq!(
+            eval_slot_bin(SlotVal::I64(i64::MAX), SlotVal::I64(1), FastBinOp::Add),
+            Ok(SlotVal::I64(i64::MIN))
+        );
+        assert_eq!(
+            eval_slot_bin(SlotVal::I64(i64::MIN), SlotVal::I64(1), FastBinOp::Sub),
+            Ok(SlotVal::I64(i64::MAX))
+        );
+        assert_eq!(
+            eval_slot_bin(SlotVal::I64(i64::MAX), SlotVal::I64(2), FastBinOp::Mul),
+            Ok(SlotVal::I64(-2))
+        );
+        assert_eq!(
+            eval_slot_bin(SlotVal::I64(i64::MIN), SlotVal::I64(-1), FastBinOp::Div),
+            Ok(SlotVal::I64(i64::MIN))
+        );
+        assert_eq!(
+            eval_slot_bin(SlotVal::I64(i64::MIN), SlotVal::I64(-1), FastBinOp::Mod),
+            Ok(SlotVal::I64(0))
+        );
+        assert_eq!(
+            eval_slot_bin(SlotVal::I64(1), SlotVal::I64(0), FastBinOp::Div),
+            Err(VmError::DivisionByZero)
+        );
+        assert_eq!(
+            eval_slot_bin(SlotVal::I64(1), SlotVal::I64(0), FastBinOp::Mod),
+            Err(VmError::DivisionByZero)
+        );
+    }
+
+    #[test]
+    fn vm_array_sort_min_max_and_resize_guard_regressions() {
+        let src = r#"
+extends Node
+var words = ["delta", "alpha", "charlie", "bravo"]
+var nums = [3.0, 1.0, 2.0]
+var mixed = ["b", 2, "a", 1.5, false, null]
+var buf = [1, 2, 3]
+
+func sort_words():
+    words.sort()
+    return [words.min(), words.max()]
+
+func sort_with_nan(n):
+    nums.append(n)
+    nums.append(n)
+    nums.sort()
+    return [nums.min(), nums.max()]
+
+func sort_mixed():
+    mixed.sort()
+    return [mixed.min(), mixed.max()]
+
+func try_resize(n):
+    return buf.resize(n)
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(11, "ArrGuard");
+
+        let word_mm = vm.call_method("sort_words", &[], &mut node).unwrap();
+        assert_eq!(
+            vm.member_vars.get("words"),
+            Some(&IrValue::Array(vec![
+                IrValue::String("alpha".into()),
+                IrValue::String("bravo".into()),
+                IrValue::String("charlie".into()),
+                IrValue::String("delta".into()),
+            ]))
+        );
+        assert_eq!(
+            word_mm.return_value,
+            Some(IrValue::Array(vec![
+                IrValue::String("alpha".into()),
+                IrValue::String("delta".into()),
+            ]))
+        );
+
+        let nan_mm = vm
+            .call_method("sort_with_nan", &[IrValue::F64(f64::NAN)], &mut node)
+            .unwrap();
+        let Some(IrValue::Array(mm_items)) = nan_mm.return_value else {
+            panic!("expected [min, max] array");
+        };
+        assert_eq!(mm_items[0], IrValue::F64(1.0));
+        assert!(matches!(mm_items[1], IrValue::F64(v) if v.is_nan()));
+
+        let mixed_mm = vm.call_method("sort_mixed", &[], &mut node).unwrap();
+        assert_eq!(
+            vm.member_vars.get("mixed"),
+            Some(&IrValue::Array(vec![
+                IrValue::Nil,
+                IrValue::Bool(false),
+                IrValue::F64(1.5),
+                IrValue::I64(2),
+                IrValue::String("a".into()),
+                IrValue::String("b".into()),
+            ]))
+        );
+        assert_eq!(
+            mixed_mm.return_value,
+            Some(IrValue::Array(vec![
+                IrValue::Nil,
+                IrValue::String("b".into()),
+            ]))
+        );
+
+        // Resize rejection returns VmError::TypeError and leaves `buf` intact.
+        for bad in [
+            IrValue::I64(1_i64 << 40),
+            IrValue::I64(-1),
+            IrValue::I64((crate::builtins_catalog::MAX_ARRAY_RESIZE_LEN as i64) + 1),
+        ] {
+            assert!(
+                matches!(
+                    vm.call_method("try_resize", &[bad.clone()], &mut node),
+                    Err(VmError::TypeError { .. })
+                ),
+                "expected VmError::TypeError for resize({bad:?})"
+            );
+            assert_eq!(
+                vm.member_vars.get("buf"),
+                Some(&IrValue::Array(vec![
+                    IrValue::I64(1),
+                    IrValue::I64(2),
+                    IrValue::I64(3),
+                ]))
+            );
+        }
     }
 }
