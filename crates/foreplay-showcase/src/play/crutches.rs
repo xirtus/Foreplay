@@ -28,9 +28,10 @@ const HOLE: Vec3 = v(0.004, 0.004, 0.004);
 const UPPER: f32 = 0.0125;
 const LOWER: f32 = 0.0110;
 /// The shaft stands behind the middle of the grip, metres.
-const BEHIND: f32 = 0.060;
-/// How far the part above the grip leans back, radians: as the forearm that walks on it.
-const LEAN: f32 = foreplay_motion::crutches::BEND;
+const BEHIND: f32 = 0.070;
+/// How far the part above the grip leans back, radians. The forearm leans by
+/// [`BEND`](foreplay_motion::crutches::BEND) and gets thicker to the elbow, and the tube stays behind it.
+const LEAN: f32 = 0.33;
 /// The buttons that set the length sit this far apart: one inch.
 const STEP: f32 = 0.0254;
 
@@ -61,7 +62,7 @@ impl Crutch {
         let long = (high / STEP).round() * STEP;
         // From the palm to the wrist it is as far as from the wrist to the knuckles. GUESS.
         let palm = 0.35 * forearm;
-        Some(Self { long, cuff: palm + forearm - 0.064, thick: 0.034, arm: 0.36 * forearm })
+        Some(Self { long, cuff: palm + forearm - 0.064, thick: 0.034, arm: 0.50 * forearm })
     }
 
     /// The crutch in its own axes.
@@ -276,7 +277,7 @@ mod tests {
         assert!(p.at[1].0.distance(v(-0.3, 0.80, 0.1)) < 1e-4);
     }
 
-    /// Prints where the forearm really is at the cuff.
+    /// The forearm of who walks on them lies in the cuff: before the tube, and not through the plastic.
     #[test]
     fn the_cuff_goes_round_the_forearm() {
         use foreplay_motion::reflex::Wits;
@@ -287,30 +288,30 @@ mod tests {
             let mut mover = Mover::new(&library, &person, [0.0; 3], 0.0).expect("legs");
             let long = mover.on_crutches(&person, Some(foreplay_people::Side::Left), 0.017).expect("hands");
             let c = Crutch { long, ..Crutch::fit(&person).expect("arms") };
-            println!("{c:?}");
             let fore = ["L", "R"].map(|s| ["ulna", "radius"].map(|b| bone_index(&person.anatomy, &format!("{b}.{s}")).expect("a forearm")));
-            for i in 0..200 {
+            let (mut n, mut deep, mut worst) = (0, 0, 0.0f32);
+            for i in 0..260 {
                 mover.follow_on([0.0, 0.0, i as f32 / 100.0], 0.0, [0.0, 0.0, 0.6], 1.0 / 60.0, Wits::default(), &|_| 0.0);
-                if i < 80 || i % 40 != 0 {
+                if i < 80 || i % 12 != 0 {
                     continue;
                 }
                 let skin = person.pose(&mover.pose(0.0)).expect("a pose");
                 for (k, h) in mover.crutches().expect("crutches").into_iter().enumerate() {
                     let own = Mat4::from_rotation_translation(h.turn, h.grip).inverse();
-                    let mats = person.bone_matrices(&mover.pose(0.0)).expect("bones");
-                    for n in ["humerus", "ulna", "carpal_proximal", "finger_proximal_3", "finger_proximal_2", "finger_proximal_5"] {
-                        let b = bone_index(&person.anatomy, &format!("{n}.{}", ["L", "R"][k])).expect("a bone");
-                        let at = person.anatomy.bones()[b].head;
-                        let p = Vec3::from(foreplay_anatomy::pose::affine_point(&mats[b], [at[0], at[1], at[2]]));
-                        println!("    {n} {:.3}", own.transform_point3(p));
-                    }
-                    for up in [0.5 * c.cuff, c.cuff - 0.03, c.cuff, c.cuff + 0.03] {
-                        let ring: Vec<Vec3> = skin.iter().zip(&person.body.bones).filter(|(_, b)| fore[k].contains(&(b[0] as usize))).map(|(p, _)| own.transform_point3((*p).into())).filter(|p| (p.y - up).abs() < 0.008).collect();
-                        let (lo, hi) = ring.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), p| (a.min(*p), b.max(*p)));
-                        println!("  {i} hand {k} at {up:.3}: x {:.3}..{:.3} z {:.3}..{:.3}", lo.x, hi.x, lo.z, hi.z);
+                    let at = |p: &[f32; 3]| own.transform_point3((*p).into());
+                    let ring = skin.iter().zip(&person.body.bones).filter(|(_, b)| fore[k].contains(&(b[0] as usize))).map(|(p, _)| at(p)).filter(|p| (p.y - c.cuff).abs() < 0.03);
+                    for p in ring {
+                        // Out of the middle of the ring.
+                        let mid = -BEHIND - LEAN * (p.y - 0.025) + UPPER + 0.5 * c.arm + 0.003;
+                        let past = Vec3::new(p.x, 0.0, (p.z - mid).min(0.0)).length() - 0.5 * c.arm;
+                        (n, worst) = (n + 1, worst.max(past));
+                        deep += usize::from(past > 0.006);
                     }
                 }
             }
+            println!("{c:?}: {deep} of {n} points, {worst:.3} at worst");
+            // Flesh gives way by a few millimetres. GUESS: how far.
+            assert!(n > 200 && deep * 50 < n && worst < 0.016, "{deep} of {n} points, {worst:.3} m at worst");
         }
     }
 

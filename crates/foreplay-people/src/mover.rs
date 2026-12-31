@@ -15,7 +15,7 @@ use bevy_math::{Quat, Vec3};
 use foreplay_anatomy::pose::Side;
 use crate::grip::{Grasp, Handle, Hands, Place};
 use foreplay_motion::body::{BodyBone, BodyDriver, BodyPose, GENNY};
-use foreplay_motion::crutches::Crutch;
+use foreplay_motion::crutches::{Arms, Crutch, Crutches};
 use foreplay_motion::joints::Ankle;
 use foreplay_motion::supple::Supple;
 use foreplay_motion::database::Database;
@@ -283,12 +283,39 @@ impl Mover {
             self.comes = 0.0;
         }
         let leg = spares.map(|s| usize::from(matches!(s, Side::Right)));
-        self.reflex.on_crutches(&self.library.db.skeleton, leg);
+        let arms = leg.and_then(|_| self.arms(person));
+        self.reflex.on_crutches(&self.library.db.skeleton, leg, arms);
         if leg.is_none() {
             self.grasp = None;
             self.ends.iter_mut().for_each(|e| e.crutches = None);
         }
         self.reflex.crutch().map(|long| long * self.scale)
+    }
+
+    /// The arms of this person, in the lengths of the motion, as they stand now.
+    fn arms(&self, person: &Person) -> Option<Arms> {
+        let mats = person.bone_matrices(&self.pose(0.0)).ok()?;
+        let a = &person.anatomy;
+        let at = |name: &str| {
+            let b = foreplay_anatomy::pose::bone_index(a, name)?;
+            let p = a.bones()[b].head;
+            Some(Vec3::from(foreplay_anatomy::pose::affine_point(&mats[b], [p[0], p[1], p[2]])))
+        };
+        let [shoulder, elbow, wrist] = [at("humerus.L")?, at("ulna.L")?, at("carpal_proximal.L")?];
+        let sk = &self.library.db.skeleton;
+        let theirs = self.scaled.pos[sk.find(&["LeftArm"])?];
+        let palm = {
+            let own = Crutches::arms(sk);
+            own.lower - sk.offsets[sk.find(&["LeftHand"])?].length()
+        };
+        let k = self.scale;
+        let ahead = self.scaled.rot[0] * Vec3::Z;
+        let away = Quat::from_rotation_y(-ahead.x.atan2(ahead.z));
+        Some(Arms {
+            upper: shoulder.distance(elbow) / k,
+            lower: elbow.distance(wrist) / k + palm,
+            shoulder: away * (shoulder - theirs) / k,
+        })
     }
 
     /// Their crutches now, left and right, in the world: where the palm holds each, how it is

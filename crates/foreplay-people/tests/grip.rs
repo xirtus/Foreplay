@@ -132,6 +132,8 @@ fn crutches_stand_and_are_held() {
         let long = mover.on_crutches(&person, Some(Side::Left), 0.016).unwrap();
         assert!((0.65..1.1).contains(&long), "{long}");
         let (mut z, mut before) = (0.0, None);
+        let mut seen = [[180.0_f32, 0.0_f32, 0.0, 0.0, 0.0]; 2];
+        let arm = ["humerus", "ulna", "carpal_proximal"].map(|n| ["L", "R"].map(|s| bones.iter().position(|b| b.name == format!("{n}.{s}")).unwrap()));
         for i in 0..600 {
             let t = i as f32 / 60.0;
             let speed = if t > 1.0 { 0.65 } else { 0.0 };
@@ -148,9 +150,18 @@ fn crutches_stand_and_are_held() {
                 let rest = bones[wrists[k]].head + hands[k].at;
                 let palm = Vec3::from(foreplay_anatomy::pose::affine_point(&mats[wrists[k]], rest.to_array()));
                 assert!(t < 0.8 || palm.distance(c.grip) < 0.008, "hand {k} is {} m off at {t}", palm.distance(c.grip));
+                if t > 2.0 {
+                    let [a, b, h] = arm.map(|j| Vec3::from(foreplay_anatomy::pose::affine_point(&mats[j[k]], bones[j[k]].head.to_array())));
+                    let elbow = (b - a).angle_between(h - b).to_degrees();
+                    let one = &mut seen[usize::from(c.stands)];
+                    *one = [one[0].min(elbow), one[1].max(elbow), one[2] + elbow, one[3] + (b - h).angle_between(c.turn * Vec3::Y), one[4] + 1.0];
+                }
             }
             before = Some(now);
         }
+        // Pushing down on them with an elbow that is a little bent, along the cuff.
+        let [_, _, sum, leans, many] = seen[1];
+        assert!((15.0..40.0).contains(&(sum / many)) && (0.20..0.36).contains(&(leans / many)), "{seen:?}");
         assert!(mover.on_crutches(&person, None, 0.0).is_none() && mover.crutches().is_none());
     }
 }

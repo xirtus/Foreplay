@@ -22,11 +22,14 @@
 //!   <https://doi.org/10.1186/s12984-024-01333-w>.
 //! - The good foot lands longer before the crutches leave than the crutches
 //!   land before it leaves: Rzepnicka et al. 2020 (PubMed 32307449).
+//! - In the middle of their stand the elbow is bent by 14 degrees, on
+//!   crutches under the arms: Shiokawa 1993 (PubMed 8283113). On these it is
+//!   25 to 35 here, as fitters advise 15 to 30 for who stands.
 //! - The trunk nods by 9 degrees: <https://doi.org/10.26603/001c.29517>.
 //!
 //! GUESS, as nobody seems to have written them down: how round and stride
 //! share a change of pace, where in the nod the trunk is when, how the other
-//! leg hangs, how high the tips are lifted, and how wide they stand.
+//! leg hangs, how low they go, how high the tips are lifted, and how wide they stand.
 
 use crate::body::{heel_turn, heel_up};
 use crate::ik::limb;
@@ -66,7 +69,7 @@ const ASIDE: f32 = 0.018;
 const TIP_UP: f32 = 0.045;
 const FOOT_UP: f32 = 0.075;
 /// Up and down, for a stride of a metre.
-const DIPS: f32 = 0.055;
+const DIPS: f32 = 0.045;
 const LEANS: f32 = 0.15;
 const NODS: f32 = 0.079;
 /// Thigh ahead and knee bent of the leg that hangs, and how it swings.
@@ -75,6 +78,19 @@ const HANGS: [f32; 3] = [0.30, 1.42, 0.11];
 const PALM: f32 = 0.085;
 /// Elbow of who stands on fitted crutches: 15 to 30 degrees are advised.
 const ELBOW: f32 = 0.42;
+/// Who walks on them carries the shoulders this much lower than who stands
+/// upright: by the lean of the trunk and the bend of the knee, as built here.
+const GOES_LOW: f32 = 0.045;
+
+/// The arms of somebody whose body is not the skeleton's own, in its lengths.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arms {
+    pub upper: f32,
+    /// From the elbow to the middle of the palm.
+    pub lower: f32,
+    /// Where their left shoulder is from the skeleton's, for who faces +Z.
+    pub shoulder: Vec3,
+}
 
 /// One crutch now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -143,6 +159,7 @@ pub struct Crutches {
     pub spares: usize,
     /// From the middle of the grip to the end of the tip; see [`Self::fits`].
     pub long: f32,
+    arms: Arms,
     phase: f32,
     pace: Vec3,
     foot: Step,
@@ -170,29 +187,40 @@ impl Crutches {
     /// On crutches that fit, sparing the left (0) or the right (1) leg.
     #[must_use]
     pub fn new(sk: &Skeleton, spares: usize) -> Self {
-        Self { spares, long: Self::fits(sk), phase: STANDS, pace: Vec3::ZERO, foot: Step::default(), heel: 0.0, tips: [Step::default(); 2], level: 0.0, tuck: 0.0, low: [0.0; 2], fresh: true }
+        Self::with(sk, spares, Self::arms(sk))
     }
 
-    /// Grip to tip for this body: the elbow is a little bent when it stands
+    /// The same for somebody with arms of their own.
+    #[must_use]
+    pub fn with(sk: &Skeleton, spares: usize, arms: Arms) -> Self {
+        Self { spares, long: Self::fits(sk, &arms), arms, phase: STANDS, pace: Vec3::ZERO, foot: Step::default(), heel: 0.0, tips: [Step::default(); 2], level: 0.0, tuck: 0.0, low: [0.0; 2], fresh: true }
+    }
+
+    /// The arms of the skeleton.
+    #[must_use]
+    pub fn arms(sk: &Skeleton) -> Arms {
+        let long = |n: &str| sk.find(&[n]).map_or(0.27, |j| sk.offsets[j].length());
+        Arms { upper: long("LeftForeArm"), lower: long("LeftHand") + PALM * size(sk), shoulder: Vec3::ZERO }
+    }
+
+    /// Grip to tip for these arms: the elbow is a little bent when the body stands
     /// upright with the tips beside the feet.
     #[must_use]
-    pub fn fits(sk: &Skeleton) -> f32 {
+    pub fn fits(sk: &Skeleton, arms: &Arms) -> f32 {
         let size = size(sk);
-        let named = |n: &str| sk.find(&[n]).map_or(0.0, |j| sk.offsets[j].length());
-        let (upper, lower) = (named("LeftForeArm"), named("LeftHand") + PALM * size);
         let hip = |k: &str| sk.find(&[k]).map_or(0.0, |j| -sk.offsets[j].y);
         let legs = hip("LeftLeg") + hip("LeftShin") + hip("LeftFoot") + crate::own::ANKLE * size;
-        let mut up = 0.0;
+        let mut up = arms.shoulder.y;
         let mut j = sk.find(&["LeftArm"]);
         while let Some(i) = j.filter(|i| sk.parents[*i].is_some()) {
             up += sk.offsets[i].y;
             j = sk.parents[i];
         }
         // The upper arm goes back by a part of the bend, and the forearm ahead.
-        let reach = legs + up;
+        let reach = legs + up - GOES_LOW * size;
         let out = (WIDE - 0.175) * size;
         let along = (reach * reach - out * out).sqrt();
-        along - upper * (ELBOW * 0.75).cos() - lower * (ELBOW * 0.25).cos()
+        along - arms.upper * (ELBOW * 0.75).cos() - arms.lower * (ELBOW * 0.25).cos()
     }
 
     /// They are somewhere else now.
@@ -308,7 +336,7 @@ impl Crutches {
         // Nobody's arms are longer than they are: the body comes down to tips far off, and is down
         // when they get there.
         let (comes, then) = if up { (smooth((at - LIFT) / (PLANT - LIFT)), velocity * (PLANT - at) * round + Vec3::Y * (dips - dip(PLANT))) } else { (1.0, Vec3::ZERO) };
-        let short = (0..2).map(|k| self.short(sk, g, k, if up { self.tips[k].to } else { self.tips[k].at } - then, size)).fold(0.0, f32::max);
+        let short = (0..2).map(|k| self.short(sk, g, k, if up { self.tips[k].to } else { self.tips[k].at } - then, facing)).fold(0.0, f32::max);
         let bows = short.min(0.16 * size) * comes;
 
         // The good leg. Its heel comes up when the body has gone past it.
@@ -388,7 +416,7 @@ impl Crutches {
         let (ankle, foot) = hang(bent + self.tuck);
         place(sk, g, leg, ankle, ahead + out * 0.1, foot);
 
-        let crutches = [0, 1].map(|k| self.arm(sk, g, k, size, facing));
+        let crutches = [0, 1].map(|k| self.arm(sk, g, k, facing, up));
         let mut contact = [false; 2];
         contact[good] = stands;
         let mut under = [self.level; 2];
@@ -397,33 +425,39 @@ impl Crutches {
         Stance { contact, crutches: crutches.map(|c| Crutch { stands: !up, ..c }), level: self.level, under }
     }
 
-    /// Upper arm, and elbow to tip past the bend at the grip.
-    fn lengths(&self, sk: &Skeleton, size: f32) -> [f32; 3] {
-        let long = |n: &str| sk.find(&[n]).map_or(0.27, |j| sk.offsets[j].length());
-        let lower = long("LeftHand") + PALM * size;
-        [long("LeftForeArm"), lower, (self.long * self.long + lower * lower + 2.0 * self.long * lower * BEND.cos()).sqrt()]
+    /// Upper arm, forearm, and elbow to tip past the bend at the grip.
+    fn lengths(&self) -> [f32; 3] {
+        let Arms { upper, lower, .. } = self.arms;
+        [upper, lower, (self.long * self.long + lower * lower + 2.0 * self.long * lower * BEND.cos()).sqrt()]
+    }
+
+    /// Their own shoulder.
+    fn shoulder(&self, g: &Globals, arm: usize, k: usize, facing: Quat) -> Vec3 {
+        g.pos[arm] + facing * (self.arms.shoulder * Vec3::new([1.0, -1.0][k], 1.0, 1.0))
     }
 
     /// How far the shoulder has to come down for this arm to get to its tip.
-    fn short(&self, sk: &Skeleton, g: &Globals, k: usize, tip: Vec3, size: f32) -> f32 {
-        let [upper, _, piece] = self.lengths(sk, size);
+    fn short(&self, sk: &Skeleton, g: &Globals, k: usize, tip: Vec3, facing: Quat) -> f32 {
+        let [upper, _, piece] = self.lengths();
         let Some(arm) = sk.find(&[["LeftArm", "RightArm"][k]]) else { return 0.0 };
-        let d = g.pos[arm] - tip;
+        let d = self.shoulder(g, arm, k, facing) - tip;
         let most = (upper + piece) * 0.998;
         let side = d.with_y(0.0).length().min(most);
         (d.y - (most * most - side * side).sqrt()).max(0.0)
     }
 
     /// Forearm and crutch are one piece that turns about the tip.
-    fn arm(&self, sk: &Skeleton, g: &mut Globals, k: usize, size: f32, facing: Quat) -> Crutch {
+    fn arm(&self, sk: &Skeleton, g: &mut Globals, k: usize, facing: Quat, lifted: bool) -> Crutch {
         let side = ["Left", "Right"][k];
         let tip = self.tips[k].at;
         let [Some(arm), Some(fore), Some(hand)] = ["Arm", "ForeArm", "Hand"].map(|j| sk.find(&[&format!("{side}{j}")])) else {
             return Crutch { tip, ..Crutch::default() };
         };
         let (ahead, out) = (facing * Vec3::Z, facing * Vec3::X * if k == 0 { 1.0 } else { -1.0 });
-        let [upper, lower, piece] = self.lengths(sk, size);
-        let shoulder = g.pos[arm];
+        let [upper, lower, piece] = self.lengths();
+        let shoulder = self.shoulder(g, arm, k, facing);
+        // A tip in the air comes along when the arm is at its end.
+        let tip = if lifted { shoulder + (tip - shoulder).clamp_length_max((piece + upper) * 0.998) } else { tip };
         let d = tip - shoulder;
         let dir = d.normalize_or(Vec3::NEG_Y);
         let far = d.length().clamp((piece - upper).abs() + 0.01, (piece + upper) * 0.9995);
@@ -437,7 +471,9 @@ impl Crutches {
         let a = (self.long * BEND.sin() / piece).clamp(-1.0, 1.0).asin();
         let fore_way = (down * a.cos() + front * a.sin()).normalize();
         let grip = elbow + fore_way * lower;
-        limb(sk, g, [arm, fore, hand], elbow + fore_way * sk.offsets[hand].length(), pole);
+        // The skeleton's own arm lies the same way.
+        let wrist = g.pos[arm] + (elbow - shoulder).normalize_or(Vec3::NEG_Y) * sk.offsets[fore].length() + fore_way * sk.offsets[hand].length();
+        limb(sk, g, [arm, fore, hand], wrist, pole);
         // Up the shaft of the crutch as it is held, which is as long as it is.
         let up = (elbow + down * piece - grip).normalize_or(Vec3::NEG_Y) * -1.0;
         let fwd = (ahead - up * ahead.dot(up)).normalize_or(front);
@@ -506,7 +542,7 @@ mod tests {
             let t = i as f32 * dt - 1.0;
             let (speed, yaw) = if t < 0.0 { (0.0, 0.0) } else { goes(t) };
             if i == 5 {
-                r.on_crutches(&db.skeleton, Some(spares));
+                r.on_crutches(&db.skeleton, Some(spares), None);
             }
             let v = Quat::from_rotation_y(yaw) * Vec3::Z * speed;
             pos += v * dt;
@@ -547,7 +583,7 @@ mod tests {
                 let beyond = p.g.pos[leg.ankle].z - p.crutches[0].tip.z;
                 assert!((0.15..0.75).contains(&beyond), "{beyond}");
             }
-            let long = Crutches::fits(sk);
+            let long = Crutches::fits(sk, &Crutches::arms(sk));
             let (mut high, mut elbows, mut knees, mut trunk) = ([f32::MAX, f32::MIN], [f32::MAX, f32::MIN], [f32::MAX, f32::MIN], [f32::MAX, f32::MIN]);
             let see = |r: &mut [f32; 2], x: f32| *r = [r[0].min(x), r[1].max(x)];
             for (i, p) in all.iter().enumerate() {
