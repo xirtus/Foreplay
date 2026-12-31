@@ -189,50 +189,14 @@ pub fn compute_analytical_masks(height: &HeightField, sun_dir: Vec3) -> Analytic
         }
     });
 
-    // Pass 2: Topological D8 drainage flow accumulation (descending elevation sort).
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_unstable_by(|&a, &b| {
-        let ha = height.data.get(a).copied().unwrap_or(0.0);
-        let hb = height.data.get(b).copied().unwrap_or(0.0);
-        hb.total_cmp(&ha).then_with(|| a.cmp(&b))
-    });
-
-    let mut raw_accum = vec![1.0_f32; n];
-    for &idx in &order {
-        let cx = idx % w;
-        let cz = idx / w;
-        let hc = height.data.get(idx).copied().unwrap_or(0.0);
-        let mut best_slope = 0.0_f32;
-        let mut best_target: Option<usize> = None;
-
-        for dz in -1_i32..=1 {
-            for dx in -1_i32..=1 {
-                if dx == 0 && dz == 0 {
-                    continue;
-                }
-                let nx = cx as i32 + dx;
-                let nz = cz as i32 + dz;
-                if nx < 0 || nz < 0 || nx >= w as i32 || nz >= h as i32 {
-                    continue;
-                }
-                let n_idx = nz as usize * w + nx as usize;
-                let hn = height.data.get(n_idx).copied().unwrap_or(hc);
-                let dist = if dx == 0 || dz == 0 {
-                    cell_m
-                } else {
-                    cell_m * std::f32::consts::SQRT_2
-                };
-                let drop_slope = (hc - hn) / dist;
-                if drop_slope > best_slope {
-                    best_slope = drop_slope;
-                    best_target = Some(n_idx);
-                }
-            }
-        }
-        if let Some(target) = best_target {
-            raw_accum[target] += raw_accum[idx];
-        }
-    }
+    // Pass 2: Topological D8 drainage flow accumulation via O(N) Kahn pass.
+    let raw_accum = if height.data.len() >= n {
+        crate::hydrology::compute_flow_counts_row_major_d8(&height.data[..n], w, h, cell_m)
+    } else {
+        let mut padded = vec![0.0_f32; n];
+        padded[..height.data.len()].copy_from_slice(&height.data);
+        crate::hydrology::compute_flow_counts_row_major_d8(&padded, w, h, cell_m)
+    };
 
     let max_excess = raw_accum
         .iter()

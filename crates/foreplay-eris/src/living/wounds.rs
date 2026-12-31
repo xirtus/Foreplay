@@ -535,6 +535,17 @@ impl Injury {
         self.care == Care::Treated && now < self.since + days * DAY
     }
 
+    /// This leg takes no weight, and they go on two crutches: up to six weeks after a broken ankle
+    /// ([NHS Fife](https://nhsfife.org/services/all-services/patient-advice/ankle-fractures-non-weight-bearing)).
+    /// GUESS: as long after a broken shin or thigh. The surgeon decides, and the leaflets name no number.
+    pub fn on_crutches(&self, now: Time) -> bool {
+        let days = match self.what {
+            Wound::BrokenAnkle | Wound::BrokenShin | Wound::BrokenThigh => 42,
+            _ => 0,
+        };
+        self.care == Care::Treated && now < self.since + days * DAY
+    }
+
     /// How much of it goes away in a day.
     fn mends(&self) -> f32 {
         let f = self.what.facts();
@@ -1343,6 +1354,18 @@ mod tests {
         let mut i = Injury::new(Wound::SprainedAnkle, true, 0, 0);
         i.treat();
         assert!(!i.in_a_sling(DAY));
+    }
+
+    #[test]
+    fn crutches_are_for_broken_legs_that_were_seen_to() {
+        for what in Wound::ALL.iter().copied() {
+            let mut i = Injury::new(what, true, 0, 0);
+            assert!(!i.on_crutches(DAY), "{what:?}: from the clinic");
+            i.treat();
+            let broken = matches!(what, Wound::BrokenAnkle | Wound::BrokenShin | Wound::BrokenThigh);
+            assert_eq!(i.on_crutches(40 * DAY), broken, "{what:?}");
+            assert!(!i.on_crutches(43 * DAY));
+        }
     }
 
     /// The proud, the poor and those with a shift do not go, and pay for it later.

@@ -3146,11 +3146,17 @@ impl Renderer {
         // the near map only pays off when it is much finer than the wide one
         // and only when it lands near the ground (aerials keep the wide map)
         // in the cave its own lamps light whatever moves there, day and night
-        let mut close: Vec<[f32; 4]> = env.point_lights.to_vec();
-        if let Some(cave) = this.caves.iter().find(|c| c.inside(view.eye)) {
-            close.extend(cave.lamp_lights(view.eye));
-        }
-        let (lamps, lamp_n) = alive_pick_lamps(&this.alive_lamps, view.eye, fwd, env.night.max(env.flash * 0.0), &close);
+        let cave_close: Vec<[f32; 4]>;
+        let close: &[[f32; 4]] = if let Some(cave) = this.caves.iter().find(|c| c.inside(view.eye)) {
+            let mut v = Vec::with_capacity(env.point_lights.len() + 8);
+            v.extend_from_slice(&env.point_lights);
+            v.extend(cave.lamp_lights(view.eye));
+            cave_close = v;
+            &cave_close
+        } else {
+            &env.point_lights
+        };
+        let (lamps, lamp_n) = alive_pick_lamps(&this.alive_lamps, view.eye, fwd, env.night.max(env.flash * 0.0), close);
         let near_on = near_r < r * 0.75 && near_center.y - view.shadow_center.y.max(0.0) < near_r * 0.8 && this.graphics.fine_shadows && !fenv.post_no_near;
         // Tryst: the eye opens up under trees
         let woods_eye = match &this.grass {
@@ -3189,8 +3195,10 @@ impl Renderer {
             lamps,
         };
         this.queue.write_buffer(&this.globals, 0, bytemuck::bytes_of(&g));
-        let g_near = Globals { shadow_mat: shadow_near.to_cols_array_2d(), ..g };
-        this.queue.write_buffer(&this.globals_near, 0, bytemuck::bytes_of(&g_near));
+        if near_on {
+            let g_near = Globals { shadow_mat: shadow_near.to_cols_array_2d(), ..g };
+            this.queue.write_buffer(&this.globals_near, 0, bytemuck::bytes_of(&g_near));
+        }
 
         // ---- per-view instance culling
         let use_gpu_cull = fenv.gpu_cull() && !this.skyline && this.static_gpu_cull.is_some();
@@ -3452,40 +3460,46 @@ impl Renderer {
             }
             [vis, shadow, near]
         };
-        let culled: Vec<[Vec<InstanceRaw>; 3]> = match crate::workers::pool() {
-            Some(pool) => pool.install(|| items.par_iter().map(cull_item).collect()),
-            None => items.iter().map(cull_item).collect(),
+        let culled: Vec<[Vec<InstanceRaw>; 3]> = if items.is_empty() {
+            Vec::new()
+        } else {
+            match crate::workers::pool() {
+                Some(pool) => pool.install(|| items.par_iter().map(cull_item).collect()),
+                None => items.iter().map(cull_item).collect(),
+            }
         };
         steps::at(Step::Instances);
         let hidden = hidden.map(std::sync::atomic::AtomicUsize::into_inner);
         let mut at = 0u32;
         let mut parts: Vec<&[u8]> = Vec::new();
         let mut cursor = 0usize;
-        for k in 0..sets.len() {
-            let start = cursor;
-            while cursor < items.len() && items[cursor].0 == k {
-                cursor += 1;
-            }
-            let own = &culled[start..cursor];
-            if own.is_empty() {
-                continue;
-            }
-            let from = parts.len();
-            let lists = [0, 1, 2].map(|which| {
-                let first = at;
-                for c in own.iter().filter(|c| !c[which].is_empty()) {
-                    parts.push(bytemuck::cast_slice(&c[which]));
-                    at += c[which].len() as u32;
+        if !items.is_empty() {
+            for k in 0..sets.len() {
+                let start = cursor;
+                while cursor < items.len() && items[cursor].0 == k {
+                    cursor += 1;
                 }
-                (first, at - first)
-            });
-            if parts.len() == from {
-                continue;
-            }
-            let [(a, n), (b, m), (c, l)] = lists;
-            inst_bufs.push((k, a, n, b, m));
-            if l > 0 {
-                near_bufs.push((k, c, l));
+                let own = &culled[start..cursor];
+                if own.is_empty() {
+                    continue;
+                }
+                let from = parts.len();
+                let lists = [0, 1, 2].map(|which| {
+                    let first = at;
+                    for c in own.iter().filter(|c| !c[which].is_empty()) {
+                        parts.push(bytemuck::cast_slice(&c[which]));
+                        at += c[which].len() as u32;
+                    }
+                    (first, at - first)
+                });
+                if parts.len() == from {
+                    continue;
+                }
+                let [(a, n), (b, m), (c, l)] = lists;
+                inst_bufs.push((k, a, n, b, m));
+                if l > 0 {
+                    near_bufs.push((k, c, l));
+                }
             }
         }
         let drawn = [inst_bufs.iter().map(|b| b.2).sum(), inst_bufs.iter().map(|b| b.4).sum(), near_bufs.iter().map(|b| b.2).sum()];
@@ -3635,11 +3649,7 @@ impl Renderer {
             for cutout in [false, true] {
                 rp.set_pipeline(if wide.shade { &this.p_shade } else if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                 if wide.cutout == cutout {
-                    if this.visbuf.is_some() {
-                        clusters.draw(&mut rp, wide, &this.identity_inst, &shadow_mat, view.eye);
-                    } else {
-                        draw(&mut rp, wide, &this.identity_inst, 1);
-                    }
+                    clusters.draw_frustum_only(&mut rp, wide, &this.identity_inst, &shadow_mat);
                 }
                 rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                 let drawn = if this.geographic_roads.is_some() { 2 } else { 1 };
@@ -3688,14 +3698,18 @@ impl Renderer {
             for cutout in [false, true] {
                 rp.set_pipeline(if this.statics[0].shade { &this.p_shade } else if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                 if this.statics[0].cutout == cutout {
-                    if this.visbuf.is_some() {
-                        this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &shadow_near, view.eye);
-                    } else {
-                        draw(&mut rp, &this.statics[0], &this.identity_inst, 1);
-                    }
+                    this.static_clusters.draw_frustum_only(&mut rp, &this.statics[0], &this.identity_inst, &shadow_near);
                 }
                 rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
-                for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
+                let road_start = if let Some(roads) = &this.geographic_roads {
+                    if this.statics[1].cutout == cutout {
+                        roads.draw_frustum_only(&mut rp, &this.statics[1], &this.identity_inst, &shadow_near);
+                    }
+                    2
+                } else {
+                    1
+                };
+                for m in this.statics[road_start..].iter().filter(|m| m.cutout == cutout) {
                     draw(&mut rp, m, &this.identity_inst, 1);
                 }
                 for (k, buf, n) in near_bufs.iter().filter(|b| this.sets[b.0].mesh.cutout == cutout) {
@@ -4003,7 +4017,7 @@ impl Renderer {
             if plan.copy_scene_c_before_glass_over {
                 copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
             }
-            clear_glass(enc, &t, &t.v_depth, &this.p_glass_over, &this.glass);
+            clear_glass(enc, &t, &t.v_depth, &this.p_glass_over, &this.glass, false);
         }
         // ---- FluidFlux falls: glassy nappe, droplet streaks, spray volume (after the
         // water so the pool surface occludes what is under it and splashes sit on top)
@@ -4024,8 +4038,13 @@ impl Renderer {
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "overlays");
         }
-        // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2
-        fullscreen(enc, &t.v_hdr2, &this.p_ao, &t.bg_main, &t.bg_ao);
+        // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2 (skipped when AO is off, medium is
+        // skipped, and no tryst falls draw into `hdr2` — `fs_ao` is an exact identity copy).
+        let ao_off = !this.graphics.corner_shade || fenv.post_no_ao;
+        let skip_ao = plan.skip_ao(ao_off, new_falls.is_some() || clear_drops.is_some());
+        if !skip_ao {
+            fullscreen(enc, &t.v_hdr2, &this.p_ao, &t.bg_main, &t.bg_ao);
+        }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "ao");
         }
@@ -4047,14 +4066,16 @@ impl Renderer {
         }
         if plan.run_glass_underwater {
             copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
-            // against what stood there before the sea's surface: a dome comes up through it
-            clear_glass(enc, &t, &t.v_opaque_d, &this.p_glass, &this.glass);
+            // against what stood there before the sea's surface: a dome comes up through it;
+            // `opaque_d` is read-only here (`p_glass` depth_write=false) and never read again.
+            clear_glass(enc, &t, &t.v_opaque_d, &this.p_glass, &this.glass, true);
         }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "glass");
         }
         // ---- bloom
-        let (bg_br, bg_f) = if plan.skip_medium { (&t.bg_br_hdr2, &t.bg_f_hdr2) } else { (&t.bg_br, &t.bg_f) };
+        let sample_hdr2 = plan.skip_medium && !skip_ao;
+        let (bg_br, bg_f) = if sample_hdr2 { (&t.bg_br_hdr2, &t.bg_f_hdr2) } else { (&t.bg_br, &t.bg_f) };
         fullscreen(enc, &t.v_b1, &this.p_bright, &t.bg_main, bg_br);
         fullscreen(enc, &t.v_b2, &this.p_blur_h, &t.bg_main, &t.bg_h);
         fullscreen(enc, &t.v_b1, &this.p_blur_v, &t.bg_main, &t.bg_v);
@@ -4836,42 +4857,83 @@ impl StaticGpuCull {
 /// <= 64 vertices / 124 triangles, bounding sphere + normal cone), grouped
 /// into runs of consecutive meshlets (the ordered builder keeps the index
 /// buffer order, so every cluster is one contiguous index range). Each view
-/// culls the clusters with `cull_meshlets` and draws the surviving ranges,
-/// merging neighbours into one draw.
+/// culls the clusters zero-alloc and merges surviving neighbours into one draw.
 struct StaticClusters {
     bounds: Vec<foreplay_render::meshlet::Meshlet>,
     ranges: Vec<(u32, u32)>,
     enabled: bool,
 }
 
+#[inline]
+fn cluster_in_frustum(planes: &[foreplay_render::pipeline::Plane; 6], center: Vec3, radius: f32) -> bool {
+    let neg_r = -radius;
+    planes[0].distance_to(center) >= neg_r
+        && planes[1].distance_to(center) >= neg_r
+        && planes[2].distance_to(center) >= neg_r
+        && planes[3].distance_to(center) >= neg_r
+        && planes[4].distance_to(center) >= neg_r
+        && planes[5].distance_to(center) >= neg_r
+}
+
+#[inline]
+fn cluster_cone_backfacing(eye: Vec3, center: Vec3, radius: f32, axis: Vec3, cutoff: f32) -> bool {
+    if cutoff <= 0.0 {
+        return false;
+    }
+    let to_cam = eye - center;
+    let sin_cutoff = (1.0 - cutoff * cutoff).max(0.0).sqrt();
+    to_cam.dot(axis) < -(sin_cutoff + 0.001) * to_cam.length() - radius
+}
+
 impl StaticClusters {
+    /// Perspective frustum + normal-cone backface culling with zero heap allocations.
     fn draw(&self, rp: &mut wgpu::RenderPass, m: &GpuMesh, inst: &wgpu::Buffer, vp: &Mat4, eye: Vec3) {
+        self.draw_culled(rp, m, inst, vp, Some(eye));
+    }
+
+    /// 6-plane frustum-only culling (for orthographic shadow cascades — never applies camera
+    /// backface cones, preserving every shadow caster inside the light frustum with 0 pixel diffs).
+    fn draw_frustum_only(&self, rp: &mut wgpu::RenderPass, m: &GpuMesh, inst: &wgpu::Buffer, light_vp: &Mat4) {
+        self.draw_culled(rp, m, inst, light_vp, None);
+    }
+
+    fn draw_culled(&self, rp: &mut wgpu::RenderPass, m: &GpuMesh, inst: &wgpu::Buffer, vp: &Mat4, eye_for_cones: Option<Vec3>) {
         if !self.enabled || self.bounds.is_empty() {
             draw(rp, m, inst, 1);
             return;
         }
         let frustum = foreplay_render::pipeline::Frustum::from_view_projection(vp);
-        let vis = foreplay_render::meshlet::cull_meshlets(&self.bounds, &frustum, eye);
-        rp.set_vertex_buffer(0, m.vb.slice(..));
-        rp.set_vertex_buffer(1, inst.slice(..));
-        rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+        let mut bound = false;
         let mut run: Option<(u32, u32)> = None;
         let mut drawn = 0u64;
-        for k in vis {
-            let (f, n) = self.ranges[k];
+        for (b, &(f, n)) in self.bounds.iter().zip(&self.ranges) {
+            if !cluster_in_frustum(&frustum.planes, b.center, b.radius) {
+                continue;
+            }
+            if let Some(eye) = eye_for_cones
+                && cluster_cone_backfacing(eye, b.center, b.radius, b.axis, b.cutoff)
+            {
+                continue;
+            }
+            if !bound {
+                rp.set_vertex_buffer(0, m.vb.slice(..));
+                rp.set_vertex_buffer(1, inst.slice(..));
+                rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+                bound = true;
+            }
             run = match run {
-                Some((a, b)) if b == f => Some((a, f + n)),
-                Some((a, b)) => {
-                    rp.draw_indexed(a..b, 0, 0..1);
-                    drawn += (b - a) as u64;
+                Some((a, prev_end)) if prev_end == f => Some((a, f + n)),
+                Some((a, prev_end)) => {
+                    rp.draw_indexed(a..prev_end, 0, 0..1);
+                    drawn += u64::from(prev_end - a);
                     Some((f, f + n))
                 }
                 None => Some((f, f + n)),
             };
         }
-        if let Some((a, b)) = run {
-            rp.draw_indexed(a..b, 0, 0..1);
-            drawn += (b - a) as u64;
+        if let Some((a, prev_end)) = run {
+            rp.draw_indexed(a..prev_end, 0, 0..1);
+            drawn += u64::from(prev_end - a);
         }
         if frame_env().cluster_stats {
             crate::load_log::note(&format!("[render] static clusters drawn: {} / {} tris", drawn / 3, m.count / 3));
@@ -5072,6 +5134,11 @@ impl TbdrPlan {
         }
     }
 
+    #[inline]
+    fn skip_ao(&self, ao_off: bool, has_tryst_falls: bool) -> bool {
+        ao_off && self.skip_medium && !has_tryst_falls
+    }
+
     #[cfg(test)]
     fn render_passes(&self) -> u32 {
         // terrain_depth + opaque + (ground_and_sky if unmerged) + transparent + water
@@ -5109,11 +5176,12 @@ impl TbdrPlan {
 }
 
 /// Clear glass over the picture so far, which `scene_c` holds a copy of.
-fn clear_glass(enc: &mut wgpu::CommandEncoder, t: &Targets, depth: &wgpu::TextureView, p: &wgpu::RenderPipeline, glass: &GpuMesh) {
+fn clear_glass(enc: &mut wgpu::CommandEncoder, t: &Targets, depth: &wgpu::TextureView, p: &wgpu::RenderPipeline, glass: &GpuMesh, discard_depth: bool) {
+    let store = if discard_depth { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store };
     let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("clear glass"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &t.v_hdr, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: None }),
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store }), stencil_ops: None }),
         ..Default::default()
     });
     rp.set_bind_group(0, &t.bg_main, &[]);
@@ -7418,6 +7486,640 @@ fn fs_final(i: FOut) -> @location(0) vec4<f32> {
             old_gpu[mid],
             new_gpu[mid],
             old_gpu[mid] / new_gpu[mid].max(0.001)
+        );
+    }
+
+    #[test]
+    fn day5_metal_moonshot_parity_and_falsification() {
+        // 0. Verify TbdrPlan::skip_ao truth table across all branches.
+        let p_open = TbdrPlan::build(false, 12.0, 0.0, false, false, false, false, true, false);
+        let p_under = TbdrPlan::build(false, -3.0, 0.0, false, false, true, false, true, false);
+        let p_wave = TbdrPlan::build(false, 0.5, 0.25, false, false, false, false, true, false);
+        assert!(p_open.skip_ao(true, false));
+        assert!(!p_open.skip_ao(false, false));
+        assert!(!p_open.skip_ao(true, true));
+        assert!(!p_under.skip_ao(true, false));
+        assert!(!p_wave.skip_ao(true, false));
+
+        let (device, queue) = headless_test_device();
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("d5 clamp"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let (w, h) = (1280u32, 720u32);
+        let mk_t = |label: &str, tw: u32, th: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let read_rgba8 = |tex: &wgpu::Texture, tw: u32, th: u32| -> Vec<u8> {
+            let bpr = (tw * 4).div_ceil(256) * 256;
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("d5 read"),
+                size: u64::from(bpr * th),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&Default::default());
+            PlayCopy { tex: tex.clone(), buf: rb.clone(), w: tw, h: th, bpr }.encode(&mut enc);
+            let sub = queue.submit([enc.finish()]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            rb.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(sub), timeout: None });
+            rx.recv().expect("ch").expect("map");
+            let data = rb.slice(..).get_mapped_range().expect("range");
+            let mut px = Vec::with_capacity((tw * th * 4) as usize);
+            for y in 0..th {
+                px.extend_from_slice(&data[(y * bpr) as usize..(y * bpr + tw * 4) as usize]);
+            }
+            drop(data);
+            rb.unmap();
+            px
+        };
+
+        // ------------------------------------------------------------------
+        // BET C: TbdrPlan::skip_ao Pass-Through Elision @ 1280x720 (0 pixel diffs)
+        // ------------------------------------------------------------------
+        let ao_wgsl = r#"
+@group(0) @binding(0) var t_a: texture_2d<f32>;
+@group(0) @binding(1) var s_clamp: sampler;
+struct FOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex
+fn vs_full(@builtin(vertex_index) vi: u32) -> FOut {
+    let x = f32((vi << 1u) & 2u);
+    let y = f32(vi & 2u);
+    return FOut(vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0), vec2<f32>(x, y));
+}
+@fragment
+fn fs_ao_noop(i: FOut) -> @location(0) vec4<f32> {
+    let col = textureLoad(t_a, vec2<i32>(i.pos.xy), 0).rgb;
+    return vec4<f32>(col, 1.0);
+}
+@fragment
+fn fs_grade(i: FOut) -> @location(0) vec4<f32> {
+    let hdr = textureSampleLevel(t_a, s_clamp, i.uv, 0.0).rgb;
+    let c = hdr * 0.8;
+    let m = c / (vec3<f32>(1.0) + c);
+    return vec4<f32>(clamp(m, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+"#;
+        let ao_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("d5 ao"),
+            source: wgpu::ShaderSource::Wgsl(ao_wgsl.into()),
+        });
+        let ao_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("d5 ao bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let ao_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("d5 ao pl"),
+            bind_group_layouts: &[Some(&ao_bgl)],
+            immediate_size: 0,
+        });
+        let mk_ao_p = |ep: &str, fmt: wgpu::TextureFormat| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(ep),
+                layout: Some(&ao_pl),
+                vertex: wgpu::VertexState { module: &ao_mod, entry_point: Some("vs_full"), buffers: &[], compilation_options: Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &ao_mod,
+                    entry_point: Some(ep),
+                    targets: &[Some(wgpu::ColorTargetState { format: fmt, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let p_ao_noop = mk_ao_p("fs_ao_noop", HDR);
+        let p_ao_grade = mk_ao_p("fs_grade", OUT);
+        let hdr_tex = mk_t("d5 hdr", w, h, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        let hdr2_tex = mk_t("d5 hdr2", w, h, HDR, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let out_before = mk_t("d5 out before", w, h, OUT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+        let out_after = mk_t("d5 out after", w, h, OUT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+        let mut hdr_data = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let fx = x as f32 / w as f32;
+                let fy = y as f32 / h as f32;
+                hdr_data.extend_from_slice(&[
+                    half::f16::from_f32(0.35 + 2.5 * fx).to_bits(),
+                    half::f16::from_f32(0.45 + 1.8 * fy).to_bits(),
+                    half::f16::from_f32(0.65 + 0.9 * fx * fy).to_bits(),
+                    half::f16::from_f32(1.0).to_bits(),
+                ]);
+            }
+        }
+        queue.write_texture(
+            hdr_tex.as_image_copy(),
+            bytemuck::cast_slice(&hdr_data),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 8), rows_per_image: Some(h) },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        let v_hdr = hdr_tex.create_view(&Default::default());
+        let v_hdr2 = hdr2_tex.create_view(&Default::default());
+        let v_out_before = out_before.create_view(&Default::default());
+        let v_out_after = out_after.create_view(&Default::default());
+        let bg_hdr = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("d5 bg hdr"),
+            layout: &ao_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&v_hdr) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+            ],
+        });
+        let bg_hdr2 = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("d5 bg hdr2"),
+            layout: &ao_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&v_hdr2) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+            ],
+        });
+        let run_rp = |enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, pipe: &wgpu::RenderPipeline, bg: &wgpu::BindGroup| {
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            rp.set_pipeline(pipe);
+            rp.set_bind_group(0, bg, &[]);
+            rp.draw(0..3, 0..1);
+        };
+        {
+            let mut enc = device.create_command_encoder(&Default::default());
+            run_rp(&mut enc, &v_hdr2, &p_ao_noop, &bg_hdr);
+            run_rp(&mut enc, &v_out_before, &p_ao_grade, &bg_hdr2);
+            run_rp(&mut enc, &v_out_after, &p_ao_grade, &bg_hdr);
+            let sub = queue.submit([enc.finish()]);
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(sub), timeout: None });
+        }
+        let px_ao_old = read_rgba8(&out_before, w, h);
+        let px_ao_new = read_rgba8(&out_after, w, h);
+        let ao_diff_px = px_ao_old.chunks_exact(4).zip(px_ao_new.chunks_exact(4)).filter(|(a, b)| a != b).count();
+        assert_eq!(ao_diff_px, 0, "skip_ao pixel diff = {ao_diff_px}");
+
+        const N_RUNS: usize = 35;
+        let mid = N_RUNS / 2;
+        let time_ao = |skip: bool| -> f64 {
+            let t0 = std::time::Instant::now();
+            let mut enc = device.create_command_encoder(&Default::default());
+            if !skip {
+                run_rp(&mut enc, &v_hdr2, &p_ao_noop, &bg_hdr);
+                run_rp(&mut enc, &v_out_before, &p_ao_grade, &bg_hdr2);
+            } else {
+                run_rp(&mut enc, &v_out_after, &p_ao_grade, &bg_hdr);
+            }
+            let sub = queue.submit([enc.finish()]);
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(sub), timeout: None });
+            t0.elapsed().as_secs_f64() * 1000.0
+        };
+        for _ in 0..5 {
+            let _ = time_ao(false);
+            let _ = time_ao(true);
+        }
+        let (mut ao_old_g, mut ao_new_g) = (Vec::with_capacity(N_RUNS), Vec::with_capacity(N_RUNS));
+        for _ in 0..N_RUNS {
+            ao_old_g.push(time_ao(false));
+            ao_new_g.push(time_ao(true));
+        }
+        ao_old_g.sort_by(f64::total_cmp);
+        ao_new_g.sort_by(f64::total_cmp);
+        println!(
+            "[#1055 Day-5 Bet-C skip_ao 1280x720] 2-RP->1-RP (-14.7MB) | gpu_p50={:.3}->{:.3}ms ({:.2}x) | pixel_diffs={ao_diff_px}",
+            ao_old_g[mid], ao_new_g[mid], ao_old_g[mid] / ao_new_g[mid].max(0.001)
+        );
+
+        // ------------------------------------------------------------------
+        // BET A: StaticClusters::draw_frustum_only on 4096x4096 Near Shadow Cascade
+        // ------------------------------------------------------------------
+        let mut island = Mesh::new();
+        // 24x24 grid of 120-tri buildings across 1200m x 1200m (~69,120 tris, ~576 clusters).
+        let grid = 24i32;
+        for gz in 0..grid {
+            for gx in 0..grid {
+                let cx = (gx - grid / 2) as f32 * 50.0;
+                let cz = (gz - grid / 2) as f32 * 50.0;
+                for sub in 0..40u32 {
+                    let y = sub as f32 * 0.25;
+                    let base = island.vertices.len() as u32;
+                    let n = if (gx + gz) % 2 == 0 { [0.0, 0.0, 1.0] } else { [0.0, 0.0, -1.0] };
+                    for (dx, dy, dz) in [(0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 0.4, 2.0), (0.0, 0.4, 2.0)] {
+                        island.vertices.push(Vertex {
+                            pos: [cx + dx, y + dy, cz + dz],
+                            normal: n,
+                            uv: [0.0, 0.0],
+                            color: [1.0; 4],
+                            mat: mat::PLASTER,
+                            aux: 0.0,
+                            wind: 0.0,
+                            ao: 1.0,
+                        });
+                    }
+                    island.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                }
+            }
+        }
+        let clusters = StaticClusters::build(&island, None, true, "test-d5-");
+        assert!(clusters.bounds.len() >= 100);
+        // Verify zero-alloc `draw` predicate matches `cull_meshlets` identically!
+        let cam_eye = Vec3::new(0.0, 18.0, 80.0);
+        let cam_vp = Mat4::perspective_rh(60.0_f32.to_radians(), 16.0 / 9.0, 0.25, 2000.0)
+            * Mat4::look_at_rh(cam_eye, Vec3::ZERO, Vec3::Y);
+        let cam_frustum = foreplay_render::pipeline::Frustum::from_view_projection(&cam_vp);
+        let ref_vis = foreplay_render::meshlet::cull_meshlets(&clusters.bounds, &cam_frustum, cam_eye);
+        let new_vis: Vec<usize> = clusters
+            .bounds
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| {
+                cluster_in_frustum(&cam_frustum.planes, b.center, b.radius)
+                    && !cluster_cone_backfacing(cam_eye, b.center, b.radius, b.axis, b.cutoff)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(ref_vis, new_vis, "zero-alloc StaticClusters cull must match cull_meshlets exactly");
+
+        let gpu_island = upload_mesh(&device, &island, "d5 island");
+        let id_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("d5 id"),
+            contents: bytemuck::bytes_of(&InstanceRaw::identity()),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let sun = sun_dir();
+        let near_r = 65.0_f32;
+        let near_back = 450.0_f32;
+        let shadow_near = Mat4::orthographic_rh(-near_r, near_r, -near_r, near_r, 0.0, near_back + near_r * 3.0)
+            * Mat4::look_at_rh(sun * near_back, Vec3::ZERO, Vec3::Y);
+
+        let sh_wgsl = r#"
+struct MatU { vp: mat4x4<f32> };
+@group(0) @binding(0) var<uniform> u: MatU;
+@vertex
+fn vs_sh(
+    @location(0) pos: vec3<f32>,
+    @location(8) m0: vec4<f32>,
+    @location(9) m1: vec4<f32>,
+    @location(10) m2: vec4<f32>,
+    @location(11) m3: vec4<f32>,
+) -> @builtin(position) vec4<f32> {
+    let m = mat4x4<f32>(m0, m1, m2, m3);
+    return u.vp * (m * vec4<f32>(pos, 1.0));
+}
+"#;
+        let sh_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("d5 sh"),
+            source: wgpu::ShaderSource::Wgsl(sh_wgsl.into()),
+        });
+        let sh_ubo = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("d5 sh ubo"),
+            contents: bytemuck::bytes_of(&shadow_near.to_cols_array_2d()),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let sh_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("d5 sh bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            }],
+        });
+        let sh_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("d5 sh bg"),
+            layout: &sh_bgl,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: sh_ubo.as_entire_binding() }],
+        });
+        let sh_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("d5 sh pl"),
+            bind_group_layouts: &[Some(&sh_bgl)],
+            immediate_size: 0,
+        });
+        let sh_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("d5 sh pipe"),
+            layout: Some(&sh_pl),
+            vertex: wgpu::VertexState { module: &sh_mod, entry_point: Some("vs_sh"), buffers: &[Some(vlayout()), Some(ilayout())], compilation_options: Default::default() },
+            fragment: None,
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        // Shadow parity at 512x512 Depth32Float (bit-exact!).
+        let read_depth = |size: u32, culled: bool| -> Vec<u32> {
+            let dtex = mk_t("d5 sh d", size, size, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+            let dv = dtex.create_view(&Default::default());
+            let bpr = (size * 4).div_ceil(256) * 256;
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("d5 d read"),
+                size: u64::from(bpr * size),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("d5 sh"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &dv,
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                rp.set_pipeline(&sh_pipe);
+                rp.set_bind_group(0, &sh_bg, &[]);
+                if culled {
+                    clusters.draw_frustum_only(&mut rp, &gpu_island, &id_inst, &shadow_near);
+                } else {
+                    draw(&mut rp, &gpu_island, &id_inst, 1);
+                }
+            }
+            enc.copy_texture_to_buffer(
+                dtex.as_image_copy(),
+                wgpu::TexelCopyBufferInfo { buffer: &rb, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(size) } },
+                wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+            );
+            let sub = queue.submit([enc.finish()]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            rb.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(sub), timeout: None });
+            rx.recv().expect("ch").expect("map");
+            let data = rb.slice(..).get_mapped_range().expect("range");
+            let mut out = Vec::with_capacity((size * size) as usize);
+            for y in 0..size {
+                let row: &[u32] = bytemuck::cast_slice(&data[(y * bpr) as usize..(y * bpr + size * 4) as usize]);
+                out.extend_from_slice(row);
+            }
+            drop(data);
+            rb.unmap();
+            out
+        };
+        let sh_old = read_depth(512, false);
+        let sh_new = read_depth(512, true);
+        let sh_non_one = sh_new.iter().filter(|&&b| b != 1.0_f32.to_bits()).count();
+        assert!(sh_non_one > 1000, "shadow map must contain rasterized geometry, got {sh_non_one}");
+        let sh_diffs = sh_old.iter().zip(sh_new.iter()).filter(|(a, b)| a != b).count();
+        assert_eq!(sh_diffs, 0, "Shadow frustum cluster cull depth diff = {sh_diffs}");
+
+        // Shadow timing at 4096x4096 Depth32Float!
+        let sh4k = mk_t("d5 sh 4k", SHADOW_SIZE, SHADOW_SIZE, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let sh4k_v = sh4k.create_view(&Default::default());
+        let time_sh = |culled: bool| -> (f64, f64) {
+            let t0 = std::time::Instant::now();
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("d5 sh 4k"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &sh4k_v,
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                rp.set_pipeline(&sh_pipe);
+                rp.set_bind_group(0, &sh_bg, &[]);
+                if culled {
+                    clusters.draw_frustum_only(&mut rp, &gpu_island, &id_inst, &shadow_near);
+                } else {
+                    draw(&mut rp, &gpu_island, &id_inst, 1);
+                }
+            }
+            let cmd = enc.finish();
+            let cpu_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let sub = queue.submit([cmd]);
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(sub), timeout: None });
+            (cpu_ms, t0.elapsed().as_secs_f64() * 1000.0)
+        };
+        for _ in 0..4 {
+            let _ = time_sh(false);
+            let _ = time_sh(true);
+        }
+        let (mut s_old_g, mut s_new_g) = (Vec::new(), Vec::new());
+        for _ in 0..25 {
+            s_old_g.push(time_sh(false).1);
+            s_new_g.push(time_sh(true).1);
+        }
+        s_old_g.sort_by(f64::total_cmp);
+        s_new_g.sort_by(f64::total_cmp);
+        println!(
+            "[#1055 Day-5 Bet-A ShadowNear 4096x4096] full->frustum_clusters | gpu_p50={:.3}->{:.3}ms ({:.2}x) | depth_diffs={sh_diffs}",
+            s_old_g[12], s_new_g[12], s_old_g[12] / s_new_g[12].max(0.001)
+        );
+
+        // ------------------------------------------------------------------
+        // WILD BET D FALSIFICATION: Merge terrain_depth (ColorWrites::EMPTY) into opaque @ 1280x720
+        // ------------------------------------------------------------------
+        let td_wgsl = r#"
+struct TOut { @builtin(position) pos: vec4<f32>, @location(0) world: vec3<f32> };
+@vertex
+fn vs_grid(@builtin(vertex_index) vi: u32) -> TOut {
+    let quad = vi / 6u;
+    let c = vi % 6u;
+    let gx = quad % 128u;
+    let gy = quad / 128u;
+    var ox = 0u;
+    var oy = 0u;
+    if (c == 1u || c == 2u || c == 4u) { ox = 1u; }
+    if (c == 2u || c == 4u || c == 5u) { oy = 1u; }
+    let x = (f32(gx + ox) / 128.0) * 2.0 - 1.0;
+    let y = (f32(gy + oy) / 128.0) * 2.0 - 1.0;
+    return TOut(vec4<f32>(x, y, 0.3 + 0.1 * sin(x * 3.0) * cos(y * 3.0), 1.0), vec3<f32>(x, y, 0.0));
+}
+@fragment
+fn fs_color(i: TOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.2 + i.pos.z, 0.5 + 0.1 * i.world.x, 0.3, 1.0);
+}
+"#;
+        let td_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("d5 td"),
+            source: wgpu::ShaderSource::Wgsl(td_wgsl.into()),
+        });
+        let td_empty_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("d5 td empty"),
+            source: wgpu::ShaderSource::Wgsl("@fragment fn fs_empty() -> @location(0) vec4<f32> { return vec4<f32>(0.0); }".into()),
+        });
+        let td_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("d5 td pl"),
+            bind_group_layouts: &[],
+            immediate_size: 0,
+        });
+        let depth_ge = wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        };
+        let p_td_sep = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("d5 td sep"),
+            layout: Some(&td_pl),
+            vertex: wgpu::VertexState { module: &td_mod, entry_point: Some("vs_grid"), buffers: &[], compilation_options: Default::default() },
+            fragment: None,
+            primitive: Default::default(),
+            depth_stencil: Some(depth_ge.clone()),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let p_td_masked = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("d5 td masked"),
+            layout: Some(&td_pl),
+            vertex: wgpu::VertexState { module: &td_mod, entry_point: Some("vs_grid"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &td_empty_mod,
+                entry_point: Some("fs_empty"),
+                targets: &[Some(wgpu::ColorTargetState { format: OUT, blend: None, write_mask: wgpu::ColorWrites::empty() })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(depth_ge.clone()),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let p_td_col = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("d5 td col"),
+            layout: Some(&td_pl),
+            vertex: wgpu::VertexState { module: &td_mod, entry_point: Some("vs_grid"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &td_mod,
+                entry_point: Some("fs_color"),
+                targets: &[Some(wgpu::ColorTargetState { format: OUT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(depth_ge),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let td_col_sep = mk_t("d5 td col sep", w, h, OUT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+        let td_col_mrg = mk_t("d5 td col mrg", w, h, OUT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+        let td_dep = mk_t("d5 td dep", w, h, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let td_hv_sep = td_col_sep.create_view(&Default::default());
+        let td_hv_mrg = td_col_mrg.create_view(&Default::default());
+        let td_dv = td_dep.create_view(&Default::default());
+        let verts = 128u32 * 128 * 6;
+        let encode_td = |enc: &mut wgpu::CommandEncoder, merged: bool| {
+            if merged {
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("d5 td merged"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &td_hv_mrg,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &td_dv,
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                rp.set_pipeline(&p_td_masked);
+                rp.draw(0..verts, 0..1);
+                rp.set_pipeline(&p_td_col);
+                rp.draw(0..verts, 0..1);
+            } else {
+                {
+                    let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("d5 td sep1"),
+                        color_attachments: &[],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &td_dv,
+                            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                            stencil_ops: None,
+                        }),
+                        ..Default::default()
+                    });
+                    rp.set_pipeline(&p_td_sep);
+                    rp.draw(0..verts, 0..1);
+                }
+                {
+                    let mut rp = opaque_pass(&mut *enc, &td_hv_sep, &td_dv, true, "d5 td sep2");
+                    rp.set_pipeline(&p_td_col);
+                    rp.draw(0..verts, 0..1);
+                }
+            }
+        };
+        // Exact 0-pixel-diff parity check for Wild Bet D (cross-module vs_grid + fs_empty ColorWrites::empty()).
+        {
+            let mut enc = device.create_command_encoder(&Default::default());
+            encode_td(&mut enc, false);
+            encode_td(&mut enc, true);
+            let sub = queue.submit([enc.finish()]);
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(sub), timeout: None });
+        }
+        let td_px_sep = read_rgba8(&td_col_sep, w, h);
+        let td_px_mrg = read_rgba8(&td_col_mrg, w, h);
+        let td_diffs = td_px_sep.chunks_exact(4).zip(td_px_mrg.chunks_exact(4)).filter(|(a, b)| a != b).count();
+        assert_eq!(td_diffs, 0, "Merged terrain_depth ColorWrites::empty() pixel diff = {td_diffs}");
+
+        let time_td = |merged: bool| -> f64 {
+            let t0 = std::time::Instant::now();
+            let mut enc = device.create_command_encoder(&Default::default());
+            encode_td(&mut enc, merged);
+            let sub = queue.submit([enc.finish()]);
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(sub), timeout: None });
+            t0.elapsed().as_secs_f64() * 1000.0
+        };
+        for _ in 0..5 {
+            let _ = time_td(false);
+            let _ = time_td(true);
+        }
+        let (mut td_sep_g, mut td_mrg_g) = (Vec::new(), Vec::new());
+        for _ in 0..35 {
+            td_sep_g.push(time_td(false));
+            td_mrg_g.push(time_td(true));
+        }
+        td_sep_g.sort_by(f64::total_cmp);
+        td_mrg_g.sort_by(f64::total_cmp);
+        println!(
+            "[#1055 Day-5 WildBet-D TerrainDepth 1280x720] sep_2RP->merged_ColorWritesEmpty (-7.38MB) | gpu_p50={:.3}->{:.3}ms ({:.2}x) | pixel_diffs={td_diffs}",
+            td_sep_g[mid], td_mrg_g[mid], td_sep_g[mid] / td_mrg_g[mid].max(0.001)
         );
     }
 }

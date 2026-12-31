@@ -104,7 +104,7 @@ jobs:
               "foreplay-persona": 8,
               "foreplay-people": 7,
               "foreplay-polyamour": 7,
-              "foreplay-gameplay": 6,
+              "foreplay-gameplay": 18,     # measured 38m cold dep compile + tests w/ co-packed crates (Shard 13/20 #1388)
               "foreplay-fauna": 6,
               "foreplay-harness": 5,
               "foreplay-physics": 4,
@@ -129,6 +129,7 @@ jobs:
           # Reserve dedicated shards (one slice per shard) when MAX_SHARDS allows.
           SOLO_SLICE_CRATES = {
               "foreplay-showcase",
+              "foreplay-gameplay",
           }
 
           root = pathlib.Path(".")

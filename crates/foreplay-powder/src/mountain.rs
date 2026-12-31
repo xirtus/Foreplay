@@ -231,16 +231,19 @@ fn sluff(top: &mut [f32], rock: &[f32], n: usize, cell: f32, depth: f32) {
 
 impl Mountain {
     /// Many have come down a trail before: it is packed to `rho` over `half` metres to both sides of a line, and lies as
-    /// much lower as that takes. Beside it the snow stands as it fell, with a soft edge.
+    /// much lower as that takes. Beside it the snow stands as it fell, with a soft edge. Cracks under it are full: the
+    /// first who came down broke their roofs, and the rest stamped them shut.
     pub fn tread(&mut self, line: &[Vec3], half: f32, rho: f32) {
         const EDGE: f32 = 0.55;
+        // So far to the side of it skis and legs still press on a roof.
+        const PRESS: f32 = 0.6;
         self.ridden.resize(self.n * self.n, 0.0);
         self.packed = rho;
         let reach = half + EDGE;
         for w in line.windows(2) {
             let (a, b) = (Vec2::new(w[0].x, w[0].z), Vec2::new(w[1].x, w[1].z));
             let grid = |p: Vec2| ((p - self.from) / self.cell).round().as_ivec2().clamp(bevy_math::IVec2::ZERO, bevy_math::IVec2::splat(self.n as i32 - 1));
-            let (lo, hi) = (grid(a.min(b) - reach), grid(a.max(b) + reach));
+            let (lo, hi) = (grid(a.min(b) - reach - PRESS), grid(a.max(b) + reach + PRESS));
             for j in lo.y..=hi.y {
                 for i in lo.x..=hi.x {
                     let p = self.from + Vec2::new(i as f32, j as f32) * self.cell;
@@ -248,6 +251,10 @@ impl Mountain {
                     let off = p.distance(a.lerp(b, along));
                     let k = j as usize * self.n + i as usize;
                     self.ridden[k] = self.ridden[k].max(1.0 - step(half - 0.5 * EDGE, half + 0.5 * EDGE, off));
+                    if off < reach + PRESS && self.hides[k] {
+                        self.bed[k] = self.bed[k].max(self.roof[k]);
+                        (self.hides[k], self.cracked[k]) = (false, false);
+                    }
                 }
             }
         }

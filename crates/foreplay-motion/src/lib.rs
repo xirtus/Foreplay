@@ -107,6 +107,7 @@ pub mod choice;
 pub mod comfort;
 pub mod control;
 pub mod crowd_instinct;
+pub mod crutches;
 pub mod dance;
 pub mod database;
 pub mod duo;

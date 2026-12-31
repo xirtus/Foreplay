@@ -7,11 +7,14 @@
 //! WHAT is `kerb`, `slab` or `down`, MOOD `calm`, `happy`, `sad`, `angry` or
 //! `afraid` (which also sets their pace); with `falls` they
 //! may end up on the ground; TOP is what they wear above the trousers;
-//! ACHES is what hurts and how much, such as `knee=0.8,ribs=0.5`. With 0 rays it prints what happens when.
+//! ACHES is what hurts and how much, such as `knee=0.8,ribs=0.5`;
+//! `crutches=1` stands them on two plain sticks, off the left leg. With 0 rays it prints what happens when.
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_motion::mood::Bearing;
 use foreplay_motion::own::Style;
 use foreplay_motion::reflex::{Aches, Startle, Wits};
+use foreplay_anatomy::pose::Side;
+use foreplay_motion::crutches::{BEND, Crutch};
 use foreplay_people::PoseSpec;
 use foreplay_people::face::FaceMuscles;
 use foreplay_people::mover::{MotionLibrary, Mover};
@@ -35,6 +38,36 @@ const THREADS: usize = 12;
 /// Slabs across and along.
 const SLAB: [f32; 2] = [0.60, 0.40];
 const KERB: f32 = 0.14;
+/// Half the thickness of a crutch's grip.
+const STICK: f32 = 0.016;
+
+/// A round bar.
+fn bar(s: &mut Set, a: Vec3, b: Vec3, radius: f32, c: Vec3, stuff: Stuff) {
+    let along = (b - a).normalize();
+    let (x, y) = along.any_orthonormal_pair();
+    let pts: Vec<(Vec3, Vec3)> = [(a, 0.0), (a, 1.0), (b, 1.0), (b, 0.0)]
+        .iter()
+        .flat_map(|(p, w)| (0..25).map(move |i| {
+            let (sin, cos) = (i as f32 / 24.0 * std::f32::consts::TAU).sin_cos();
+            (*p + (x * cos + y * sin) * radius * w, c)
+        }))
+        .collect();
+    s.painted(4, 25, false, &pts, stuff);
+}
+
+/// Something to judge the walk by, not what a crutch looks like.
+fn stick(s: &mut Set, c: &Crutch) {
+    let (up, ahead) = (c.turn * Vec3::Y, c.turn * Vec3::Z);
+    let metal = Stuff::Solid { rough: 0.35, coat: 0.5 };
+    let rubber = Stuff::Solid { rough: 0.8, coat: 0.2 };
+    let neck = c.grip - ahead * 0.055;
+    let cuff = neck + Quat::from_axis_angle(c.turn * Vec3::X, -BEND) * up * 0.21;
+    let foot = c.tip + up * 0.05;
+    bar(s, foot, neck, 0.011, v(0.45, 0.46, 0.48), metal);
+    bar(s, neck, cuff, 0.011, v(0.45, 0.46, 0.48), metal);
+    bar(s, c.tip, foot, 0.019, v(0.03, 0.03, 0.03), rubber);
+    bar(s, neck, c.grip + ahead * 0.06, STICK, v(0.03, 0.03, 0.03), rubber);
+}
 
 /// How the slab around a point lies: its middle, its height, its tilt.
 fn slab(x: f32, z: f32, what: &str) -> (Vec3, Quat) {
@@ -136,6 +169,7 @@ fn main() {
     // What hurts, such as "knee=0.8,ribs=0.6": legs on the left, the rest on the right.
     let mut aches = Aches::default();
     let mut slung = false;
+    let mut crutched = false;
     for a in arg(20, "").split(',').filter_map(|a| a.split_once('=')) {
         let much = a.1.parse().unwrap_or(0.8);
         match a.0 {
@@ -150,10 +184,11 @@ fn main() {
                 aches.shoulder[1] = 1.0;
                 slung = true;
             }
+            "crutches" => crutched = true,
             other => panic!("nothing hurts at {other}"),
         }
     }
-    let speed = num(16, 1.35) * Bearing::of(&mood).pace * aches.pace();
+    let speed = num(16, 1.35) * if crutched { 1.0 } else { Bearing::of(&mood).pace * aches.pace() };
     let somebody = || GamePerson::named_in(&arg(2, "Zuri"), 60_000, |o| *o = o.base_body()).expect("nobody of that name");
     let mut one = somebody();
     let library = MotionLibrary::own(&Style::relaxed());
@@ -163,6 +198,9 @@ fn main() {
         let mut legs = Mover::new(&library, &one.person, place(0.0).to_array(), 0.0).expect("legs");
         legs.carries_mood(mood);
         legs.aches(aches);
+        if crutched {
+            legs.on_crutches(&one.person, Some(Side::Left), STICK).expect("hands");
+        }
         legs.may_fall(arg(18, "") == "falls");
         let mut p = place(0.0);
         for i in 0..=(upto / DT) as usize {
@@ -203,7 +241,7 @@ fn main() {
     let man = one.person.recipe.sex > 0.5;
     let top = arg(19, if man { "t-shirt" } else { "sweatshirt" });
     let set = [(top.as_str(), Some([0.30, 0.075, 0.050])), ("sweatpants", Some([0.055, 0.060, 0.072]))];
-    let mut poses: Vec<(f32, Vec3, PoseSpec, (Vec3, Quat), [f32; 7], Option<Startle>)> = vec![];
+    let mut poses: Vec<(f32, Vec3, PoseSpec, (Vec3, Quat), [f32; 7], Option<Startle>, Option<[Crutch; 2]>)> = vec![];
     // How the head is held follows from the face, so the face goes first.
     let feel = |one: &mut GamePerson, t: f32, p: Vec3, feels: [f32; 7], hit: Option<Startle>| {
         [one.feels.happy, one.feels.sad, one.feels.angry, one.feels.afraid, one.feels.disgusted, one.feels.surprised, one.feels.pain] = std::array::from_fn(|k| feels[k].max(0.7 * mood[k]));
@@ -216,14 +254,14 @@ fn main() {
     let mut before = somebody();
     walk(&one, zero + to, &mut |t, p, legs, hit| {
         legs.hold_head(feel(&mut before, t, p, legs.feels(), hit));
-        poses.push((t, p, legs.pose(0.0), legs.skull(), legs.feels(), hit));
+        poses.push((t, p, legs.pose(0.0), legs.skull(), legs.feels(), hit, legs.crutches()));
     });
     let mut sling = if slung { Sling::new(&one.person, false) } else { None };
     let mut clothes: Option<Clothes> = None;
     let mut next = 0;
     let mut was: Vec<[f32; 3]> = vec![];
     // The cloth needs a second of walking before the first picture.
-    for (t, p, spec, (skull, turn), feels, hit) in poses.into_iter().filter(|p| p.0 > zero + from - 1.0) {
+    for (t, p, spec, (skull, turn), feels, hit, crutches) in poses.into_iter().filter(|p| p.0 > zero + from - 1.0) {
         feel(&mut one, t, p, feels, hit);
         let mut skin = one.person.pose(&spec).unwrap();
         let c = match &mut clothes {
@@ -245,6 +283,9 @@ fn main() {
         one.let_hair_fall(turn);
         let mut s = Set { scene: Scene::default() };
         s.person(&one.draws(&skin, skull, turn, Mat4::IDENTITY));
+        for c in crutches.iter().flatten() {
+            stick(&mut s, c);
+        }
         if let Some(sling) = &mut sling {
             let laid = Laid { mats: one.person.bone_matrices(&spec).unwrap(), skin: skin.clone(), skull, turn };
             let worn: Vec<_> = worn.iter().map(|c| (c.at.clone(), foreplay_drape::trim::normals(&c.at, &c.tris))).collect();

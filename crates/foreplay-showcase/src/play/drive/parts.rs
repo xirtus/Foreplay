@@ -15,7 +15,7 @@ use crate::mesh::{Mesh, Vertex, mat};
 use crate::play::{Texture, TexturedDraw};
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_crumple::cycles::{CYCLES, Goes, Stand};
-pub use self::afar::{Shelf, looks};
+pub use self::afar::{DENTS, Shelf, looks};
 pub(in crate::play) use self::afar::WHOLE;
 use foreplay_crumple::kit::{Car, Finish, Trim};
 use foreplay_crumple::afar::Far;
@@ -554,12 +554,13 @@ impl PartsSkin {
         let (pos, rot) = (car.pos, car.rot);
         // folding metal, panels that swing and cloth in the wind need the whole car
         let calm = !shell.crashing() && shell.dangling().is_empty() && car.airbags().is_none();
-        let step = if calm { afar::step(self.step, far) } else { 0 };
+        let distant = far > afar::DENTS;
+        let step = if calm || distant { afar::step(self.step, far) } else { 0 };
         let light = if step == 0 {
             None
         } else {
             let there = || (0..pat.parts.len()).map(|k| shell.wreck().drawn(k)).collect();
-            self.light.get(pat, shell.revision(), car.ride().is_some(), || new.get(pat), || (shell.skin(pos, rot).0, there()))
+            self.light.get(pat, shell.revision(), car.ride().is_some(), || new.get(pat), || (shell.skin(pos, rot).0, there())).or_else(|| self.light.last().filter(|_| distant))
         };
         self.step = if light.is_some() { step } else { 0 };
         let light = light.as_deref().map(|l| l.step(step));
@@ -647,7 +648,8 @@ impl PartsSkin {
                 pair.draw(Mat4::from_rotation_translation(x.body.rot, x.body.pos), out);
             }
         }
-        for (d, pair) in shell.dangling().iter().zip(&self.dangling) {
+        // the lighter ones have such a panel where it was
+        for (d, pair) in shell.dangling().iter().zip(&self.dangling).filter(|_| light.is_none()) {
             let ((q, m), o) = (d.place(), shell.origin());
             // it turns in the frame of the drawing, the mesh is in that of the car
             pair.draw(frame * Mat4::from_rotation_translation(q, q * o + m - o), out);

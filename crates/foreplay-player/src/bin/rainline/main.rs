@@ -1171,6 +1171,7 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
     for (hunter, prey, far, name) in [
         (Species::Puma, Species::Deer, 4.6, "hunt-puma-deer"),
         (Species::Puma, Species::Elk, 5.5, "hunt-puma-elk"),
+        (Species::Bear, Species::Deer, 4.6, "hunt-bear-deer"),
         (Species::Coyote, Species::Rabbit, 2.5, "hunt-coyote-hare"),
         (Species::Fox, Species::Rabbit, 2.1, "hunt-fox-hare"),
         (Species::Bobcat, Species::Squirrel, 2.0, "hunt-bobcat-squirrel"),
@@ -1214,8 +1215,14 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
                     }
                 }
                 if eats {
-                    for _ in 0..60 {
+                    // (It may still have some way to go, round to the belly.)
+                    let mut meal = 0;
+                    for _ in 0..600 {
                         wild.frame(0.05, None);
+                        meal = if wild.catch(hunter).is_some_and(|c| c.2) { meal + 1 } else { 0 };
+                        if meal == 60 {
+                            break;
+                        }
                     }
                     shoot(&wild, k, far, &format!("{name}-eats"), time)?;
                     break;

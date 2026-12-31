@@ -44,6 +44,7 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("gull", &gull::WESTERN),
         ("pelican", &pelican::CALIFORNIAN),
         ("cormorant", &cormorant::DOUBLE_CRESTED),
+        ("goldfinch", &foreplay_fauna::goldfinch::MALE),
         ("tern", &tern::ELEGANT),
         ("eagle", &eagle::GOLDEN),
         ("hawk", &hawk::RED_TAILED),
@@ -800,7 +801,6 @@ impl Bird {
         };
         let lone = |b: u8| -> Held { ([b, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]) };
         // Feet under the tail.
-        let first = self.tris.len();
         for side in [1.0f32, -1.0] {
             shoe(
                 &mut self.tris,
@@ -808,14 +808,18 @@ impl Bird {
                 None,
             );
         }
-        // Trunk and head, by how far back they lie.
+        // Portrait triangles have positions but no bind weights. For the
+        // drake estimate station from the depth of its extended neck.
         let neck = kind.fly.marks[0];
-        let tail_at = kind.fly.marks[2];
+        let drake = (kind.who == foreplay_eyes::AnimalEye::Mallard)
+            .then(|| (kind.held(true), neck / -body.slice(neck).at.z));
         let held = |p: Vec3| -> Held {
+            if let Some((bind, scale)) = &drake {
+                return bind(false, -p.z * scale);
+            }
             let head = smooth(0.95 * neck, 0.30 * neck, -p.z);
             ([SKULL, TRUNK, 0, 0], [head, 1.0 - head, 0.0, 0.0])
         };
-        let _ = (first, tail_at);
         for t in &mut self.tris {
             let tail = t.kind >= PLUME && self.feathers[usize::from(t.kind - PLUME)].kind == TAIL;
             for c in &mut t.c {
@@ -1396,7 +1400,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             crate::yard::behind(d)
         } else if kind.flipper.is_some() {
             crate::penguin::behind(kind.who, d)
-        } else if ["golden eagle", "red-tailed hawk", "sandhill crane", "greater roadrunner", "mallard drake", "greylag goose", "wild turkey", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
+        } else if ["American goldfinch", "golden eagle", "red-tailed hawk", "sandhill crane", "greater roadrunner", "mallard drake", "greylag goose", "wild turkey", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
             hills(d)
         } else {
             sea(d)
