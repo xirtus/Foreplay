@@ -609,6 +609,19 @@ fn creature(it: &Creature, get: &dyn Fn(usize, &str) -> String) {
         .expect("the picture could not be saved");
 }
 
+/// What the mouth of an ape does as it feels so, or gives such a call.
+fn ape_mouth(name: &str, (mood, much): &(String, f32)) -> (foreplay_fauna::primate::mouth::Mouth, Glance) {
+    let feeling = Feeling::ALL.into_iter().find(|f| format!("{f:?}").to_lowercase() == *mood);
+    // Those that nobody has counted make a macaque's faces here, to show that their mouths work.
+    let face = foreplay_fauna::mien::apes::face(name).unwrap_or(&foreplay_fauna::mien::apes::MACAQUE);
+    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let mut mien = foreplay_fauna::mien::Mien::new(face, seed);
+    assert!(feeling.is_some() || mien.utter(Some(&mood.replace('_', " "))), "{name} does not know {mood}");
+    mien.loud = *much;
+    (0..90).for_each(|_| mien.step(1.0 / 60.0, &feeling.map_or(Mood::default(), |f| Mood::of(f, *much))));
+    (foreplay_fauna::primate::mouth::Mouth::of(&mien), foreplay_fauna::primate::mouth::looks(&mien, Glance::default()))
+}
+
 /// The bodies that games get of the grown swimmers and birds: `game NAME`
 /// shows one from `eye`, `head` or `side`, at rest.
 fn game(get: &dyn Fn(usize, &str) -> String) {
@@ -617,6 +630,9 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
     // What the eyes do in each picture; only some have lids that move.
     let eyes = Some(eyes()).filter(|e| !e.is_empty()).unwrap_or(vec![Glance::default()]);
     let ape = f::primate::called(&name).map(|kind| (kind, f::primate::game::Rig::new(kind)));
+    // `MOOD="calm;play;hoot"`: an ape's mouth in each picture.
+    let mouths: Vec<_> = if ape.is_some() { moods().iter().map(|m| ape_mouth(&name, m)).collect() } else { Vec::new() };
+    let eyes = if mouths.len() > eyes.len() { mouths.iter().map(|m| m.1).collect() } else { eyes };
     let grown = ape.as_ref().map(|(kind, _)| kind.grow(get(6, "1").parse().unwrap_or(1.0), get(5, "20000").parse().unwrap_or(20_000)));
     let seal = |kind| f::seal_life::Frame::new(kind);
     let seeing = match name.as_str() {
@@ -669,9 +685,10 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
     let still = |p: &Vec3| (bevy_math::Quat::IDENTITY, *p);
     let poses: Vec<Pose> = eyes
         .iter()
-        .map(|glance| {
+        .enumerate()
+        .map(|(i, glance)| {
             if let Some((kind, rig)) = &ape {
-                let mut pose = rig.poses(&(kind.stands)(&rig.build), glance);
+                let mut pose = rig.faces(&(kind.stands)(&rig.build), glance, &mouths.get(i).copied().unwrap_or_default().0);
                 pose.joints.iter_mut().for_each(|j| j.1 *= k);
                 return pose;
             }
@@ -706,6 +723,15 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
         let (s, c) = turn.to_radians().sin_cos();
         (body.rest[j], vec3(s, 0.45, c).normalize() * far)
     });
+    // An ape's face from the front, or that far round it.
+    let (at, from) = if get(3, "") == "face" && ape.is_some() {
+        let n = body.rest.len();
+        let lips = 0.5 * (poses[0].joints[n - 5].1 + poses[0].joints[n - 2].1);
+        let eyes = ball_at * vec3(0.0, 1.0, 1.0);
+        (eyes.lerp(lips, 0.6), bevy_math::Quat::from_rotation_y(turn.to_radians()) * (gaze * vec3(0.0, 1.0, 1.0)).normalize() * 9.0 * eyes.distance(lips))
+    } else {
+        (at, from)
+    };
     let mut camera = Camera::new(at + from, at, 3.0);
     camera.fine = 0.2;
     let (w, h) = (900, 675);

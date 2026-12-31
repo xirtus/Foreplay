@@ -76,6 +76,11 @@ impl Head {
         a.y + (b.y - a.y) * t * t + 1.6 * self.scale * (t * 4.0).cos() * (1.0 - t).max(0.0)
     }
 
+    /// How far above the line between the lips; `m` is the same place on the left.
+    pub(super) fn gap(&self, p: Vec3, m: Vec3) -> f32 {
+        m.y - self.lips(m.x) + 0.8 * self.scale * noise(p * 0.06 / self.scale)
+    }
+
     /// Out along the gaze.
     #[must_use]
     pub fn gaze(&self) -> Vec3 {
@@ -208,7 +213,7 @@ impl Head {
 
         // Lips: a rolled edge on both sides of a thin gap.
         let [mid, end] = self.mouth;
-        let gap = m.y - self.lips(m.x) + 0.8 * k * noise(p * 0.06 / k);
+        let gap = self.gap(p, m);
         let there = smooth(end.x * 1.16, end.x * 0.80, m.x) * smooth(end.z - 26.0 * k, end.z - 6.0 * k, m.z);
         let lip = 0.045 * end.x;
         let roll = (-((gap - 2.0 * lip) / (1.6 * lip)).powi(2)).exp() + 1.1 * (-((gap + 2.2 * lip) / (1.9 * lip)).powi(2)).exp();

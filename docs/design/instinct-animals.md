@@ -371,6 +371,10 @@ measured and what is guessed, stands at the head of `gait/eyes.rs`.
   their eyes, lids and brows, and a `Blinker::ape(name, seed)` stepped with the world gives
   that glance: each kind blinks as often and as long as Tada and others counted in 2013
   (10.1371/journal.pone.0066018), and looks elsewhere with as many of its blinks.
+- Their faces: step a `Mien::new(mien::apes::face(name)?, seed)` with a `Mood`, then
+  `rig.faces(&stance, &mouth::looks(&mien, glance), &mouth::Mouth::of(&mien))`. Which faces they
+  make when is `mien/apes.rs`, with its sources; how far lips and jaw go is by eye. A macaque
+  smacks its lips with `utter(Some(apes::LIP_SMACK))` and `loud` up and down five times a second.
 - Crocodiles and alligators shut the eye from below, draw it in, and have a third lid that
   sweeps over the ball from the lower front (`Glance::third`). They have no brow. A blink comes
   every few minutes. The sources are in `gait/eyes.rs`. The third lid is dull here; a real one

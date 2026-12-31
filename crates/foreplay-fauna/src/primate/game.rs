@@ -4,6 +4,7 @@
 use super::body::{Body, Digit, Frame, On, Reach, Stance, flip, mirror};
 use super::coat::{Tuft, tuft};
 use super::head::Head;
+use super::mouth::{Lips, Mouth};
 use super::{Kind, body::Build};
 use crate::coat::smooth;
 use crate::flesh::{self, Vertex, each};
@@ -37,6 +38,7 @@ pub struct Rig {
     pub rest: Vec<(Quat, Vec3)>,
     body: Body,
     lids: Lids,
+    lips: Lips,
 }
 
 /// Upright, arms and thighs half raised to the front and out, digits spread:
@@ -159,7 +161,9 @@ impl Rig {
         let body = Body::new(open, &spread(&build));
         let rest = bones(&body);
         let lids = lids(&body, rest.len());
-        Self { build, rest, body, lids }
+        let skull = body.bone(0, On::Head);
+        let lips = Lips::new(kind.name, *build.head, (skull.turn, skull.at), rest.len() + lids.rest().into_iter().count());
+        Self { build, rest, body, lids, lips }
     }
 
     /// The pose of a stance: what [`flesh::Body::posed`] asks for. Its eyes are open and look
@@ -172,6 +176,12 @@ impl Rig {
     /// The same with its eyes, lids and brows as `glance` has them.
     #[must_use]
     pub fn poses(&self, stance: &Stance, glance: &Glance) -> Pose {
+        self.faces(stance, glance, &Mouth::default())
+    }
+
+    /// And its mouth as `mouth` has it: see [`Mouth::of`].
+    #[must_use]
+    pub fn faces(&self, stance: &Stance, glance: &Glance, mouth: &Mouth) -> Pose {
         let body = Body::new(self.build.clone(), stance);
         let mut now = bones(&body);
         if self.rest.len() > now.len() {
@@ -181,6 +191,7 @@ impl Rig {
         }
         let mut joints: Vec<_> = now.iter().zip(&self.rest).map(|(n, r)| ((n.0 * r.0.inverse()).normalize(), n.1)).collect();
         self.lids.sees(&mut joints, self.rest[HEAD].1, glance);
+        self.lips.opens(&mut joints, self.rest[HEAD].1, mouth);
         Pose {
             joints,
             stream: Vec3::ZERO,
@@ -271,6 +282,9 @@ fn skins(body: &Body, fine: f32) -> Vec<Skin> {
         all.push(Piece { frame: skull, low: at - 2.0 * head.ball, high: at + 2.0 * head.ball, cell: 0.075 * head.ball });
     }
     let mouth = head.mouth;
+    // The groove between the lips, along which they are cut.
+    let [low, high] = [mouth[0].y.min(mouth[1].y) - 9.0 * k, mouth[0].y.max(mouth[1].y) + 9.0 * k];
+    all.push(Piece { frame: skull, low: vec3(-1.16 * mouth[1].x, low, mouth[1].z - 12.0 * k), high: vec3(1.16 * mouth[1].x, high, mouth[0].z + 26.0 * k), cell: 1.1 * k });
     all.push(Piece {
         frame: skull,
         low: vec3(-2.1 * mouth[1].x, 1.5 * mouth[0].y, head.eye.z - 40.0 * k),
@@ -368,13 +382,14 @@ impl Kind {
             c.body.indices.extend(s.tris.iter().flatten().map(|&i| first + i as u32));
         }
         rig.lids.wear(&mut c.body, &|x, y| beside(&head, x, y));
+        rig.lips.cut(&mut c.body, 2.6 * head.scale / fine);
         c.body = c.body.furred_in(locks, 0.8);
         for s in [1.0f32, -1.0] {
             let side = vec3(s, 1.0, 1.0);
             let gaze = skull.turn * (head.gaze() * side);
             c.eye(self.sight, rig.lids.ball(s < 0.0) as u8, skull.put(head.eye * side) * MM, [gaze * head.ball * MM, skull.turn * (Vec3::NEG_X * s)], 0.70);
         }
-        c.body.rest = rig.rest.iter().map(|r| r.1).chain(rig.lids.rest()).collect();
+        c.body.rest = rig.rest.iter().map(|r| r.1).chain(rig.lids.rest()).chain(rig.lips.rest()).collect();
         c.body
     }
 }
@@ -391,7 +406,7 @@ mod tests {
             let body = kind.grow(0.6, 500);
             let name = kind.name;
             let bones = if rig.build.tail.is_some() { TAIL + TAILS } else { TAIL };
-            assert_eq!(body.rest.len(), bones + rig.lids.rest().into_iter().count(), "{name}");
+            assert_eq!(body.rest.len(), bones + rig.lids.rest().into_iter().count() + super::super::mouth::BONES, "{name}");
             assert_eq!(body.eyes.len(), 2, "{name}");
             for v in &body.vertices {
                 assert!(v.grain.is_finite() && v.normal.is_finite() && v.colour.is_finite(), "{name} {v:?}");
