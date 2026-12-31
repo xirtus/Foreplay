@@ -6,7 +6,7 @@ use super::{
     DriveSession, EXIT_M, Error, Field, Graphics, Lane, Mesh, Path, STEP_S, Vertex, View,
     WalkInput, WalkReceipt, Walking, World, fs, smooth, walker_entry, walking_session,
 };
-use crate::walk::SnowPlant;
+use crate::rainline::walk::SnowPlant;
 use bevy_math::{FloatExt, Quat, Vec2, Vec3, Vec3Swizzles};
 use serde::Serialize;
 use std::f32::consts::TAU;

@@ -28,7 +28,7 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
-use crate::types::{
+use crate::fernbank_island::types::{
     CameraFrame, DynamicInstance, HudSnapshot, ISLAND_RADIUS_M, IslandVertex, PlayMode,
     TUNNEL_RING_RADIUS_M, TranslucentVertex, WeatherPreset,
 };
@@ -1094,13 +1094,19 @@ impl IslandRenderer {
         });
     }
 
-    /// Uploads a reusable instanced prop mesh into `slot` (cars, boats, NPCs, spiders, sharks, surfboards).
+    /// Uploads a reusable instanced prop mesh into `slot` (cars, boats, NPCs, spiders, sharks, surfboards, and custom game props).
     pub fn upload_prop_mesh(&mut self, slot: usize, verts: &[IslandVertex], idx: &[u32]) {
         if slot >= self.prop_meshes.len() {
             self.prop_meshes.resize_with(slot + 1, || None);
         }
         let label = format!("fernbank_prop_slot_{slot}");
         self.prop_meshes[slot] = upload_mesh(&self.device, &label, verts, idx);
+    }
+
+    /// Returns `true` if a prop mesh is currently uploaded into `slot`.
+    #[must_use]
+    pub fn has_prop_mesh(&self, slot: usize) -> bool {
+        self.prop_meshes.get(slot).and_then(|m| m.as_ref()).is_some()
     }
 
     /// Uploads all instanced wind-sway grass tufts for single-draw-call meadow rendering.
@@ -1354,15 +1360,14 @@ impl IslandRenderer {
         Ok(())
     }
 
-    /// Renders a clean full-resolution frame offscreen and saves it as a PNG at `path`.
-    pub fn render_to_png(
+    /// Renders a clean full-resolution frame offscreen and returns it as an [`image::RgbaImage`].
+    pub fn render_to_rgba(
         &mut self,
-        path: &Path,
         camera: &CameraFrame,
         weather: WeatherPreset,
         time_s: f32,
         instances: &[(usize, DynamicInstance)],
-    ) -> Result<(), String> {
+    ) -> Result<image::RgbaImage, String> {
         let width = self.width;
         let height = self.height;
 
@@ -1472,15 +1477,26 @@ impl IslandRenderer {
         drop(mapped);
         readback.unmap();
 
+        image::RgbaImage::from_raw(width, height, pixels)
+            .ok_or_else(|| "Failed to construct RgbaImage from GPU readback".to_string())
+    }
+
+    /// Renders a clean full-resolution frame offscreen and saves it as a PNG at `path`.
+    pub fn render_to_png(
+        &mut self,
+        path: &Path,
+        camera: &CameraFrame,
+        weather: WeatherPreset,
+        time_s: f32,
+        instances: &[(usize, DynamicInstance)],
+    ) -> Result<(), String> {
+        let img = self.render_to_rgba(camera, weather, time_s, instances)?;
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("Failed to create directory {}: {e}", parent.display()))?;
             }
         }
-
-        let img = image::RgbaImage::from_raw(width, height, pixels)
-            .ok_or_else(|| "Failed to construct RgbaImage from GPU readback".to_string())?;
         img.save(path)
             .map_err(|e| format!("Failed to save PNG to {}: {e}", path.display()))?;
         Ok(())
@@ -2406,7 +2422,7 @@ fn build_grass_tuft_mesh(device: &wgpu::Device) -> GpuMesh {
 #[cfg(test)]
 mod lens_post_tests {
     use super::*;
-    use crate::types::{CameraFrame, WeatherPreset};
+    use crate::fernbank_island::types::{CameraFrame, WeatherPreset};
     use bevy_math::Vec3;
 
     fn smoke_camera() -> CameraFrame {

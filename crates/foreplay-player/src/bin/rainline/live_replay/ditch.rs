@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use bevy_math::{Vec2, Vec3Swizzles};
 
 use super::{CAPTURE_TIME, Command, Response, TIMEOUT, request_in, support};
-use crate::{
+use crate::rainline::{
     World,
     graphics::{Graphics, ditch_view},
     live_reach::{Authoring, Publication, ReachChange},

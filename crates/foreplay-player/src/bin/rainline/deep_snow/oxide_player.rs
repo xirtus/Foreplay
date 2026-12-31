@@ -2,9 +2,9 @@
 //! Rainline's local Oxide Andreas Xirtus mount and snow-contact skinning.
 //! The asset stays in its existing local mount. No character simulation is added.
 
-use crate::{Mesh, Vertex};
+use crate::rainline::{Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use foreplay_player::character_motion::{
+use crate::character_motion::{
     CharacterHyperMotion, MOTION_JOINTS, MotionRig, MotionRotations, find_oxide_motion_directory,
 };
 use std::{

@@ -78,7 +78,7 @@ impl Model {
                 asset: path.canonicalize().unwrap_or(path),
                 content_fingerprint: format!(
                     "{:016x}",
-                    foreplay_player::embedded_pack::fnv1a_64(&bytes)
+                    crate::embedded_pack::fnv1a_64(&bytes)
                 ),
                 solid_triangles,
                 glazing_triangles,

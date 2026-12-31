@@ -1,0 +1,294 @@
+[foreplay_scene name="earth_coastal_pier" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=1.15]
+[feel_spec key="water.swell_height" value=0.85]
+[feel_spec key="water.wind_speed" value=12.5]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="earth_coastal_pier" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_pier_landfall"
+display_name_id = "planet_earth"
+module_id = "earth_coastal_pier"
+music_stem_manifest = "res://assets/audio/stems/earth_coastal_pier_encore.stems.json"
+sky_preset = "santa_monica_golden_hour"
+visibility_json = "{\"cymatic_buoy_basin\":[\"pier_pilings_deck\",\"preview_stage\",\"voltekka_steam_corridor\"],\"evacuation_lane\":[\"pier_pilings_deck\"],\"jib_crane_berth\":[\"preview_stage\",\"voltekka_steam_corridor\"],\"pier_pilings_deck\":[\"evacuation_lane\",\"preview_stage\",\"cymatic_buoy_basin\"],\"preview_stage\":[\"pier_pilings_deck\",\"jib_crane_berth\",\"cymatic_buoy_basin\",\"voltekka_steam_corridor\"],\"voltekka_steam_corridor\":[\"preview_stage\",\"jib_crane_berth\",\"cymatic_buoy_basin\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 12
+walkmesh_json = "[{\"room_id\":\"evacuation_lane\",\"vertices\":[[-12.0,2.8,22.0],[12.0,2.8,22.0],[12.0,3.6,46.0]],\"surface\":\"Wood\"},{\"room_id\":\"evacuation_lane\",\"vertices\":[[-12.0,2.8,22.0],[12.0,3.6,46.0],[-12.0,3.6,46.0]],\"surface\":\"Wood\"},{\"room_id\":\"pier_pilings_deck\",\"vertices\":[[-10.0,2.8,-2.0],[10.0,2.8,-2.0],[10.0,2.8,22.0]],\"surface\":\"Wood\"},{\"room_id\":\"pier_pilings_deck\",\"vertices\":[[-10.0,2.8,-2.0],[10.0,2.8,22.0],[-10.0,2.8,22.0]],\"surface\":\"Wood\"},{\"room_id\":\"preview_stage\",\"vertices\":[[-12.0,3.0,-26.0],[12.0,3.0,-26.0],[12.0,3.0,-2.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"preview_stage\",\"vertices\":[[-12.0,3.0,-26.0],[12.0,3.0,-2.0],[-12.0,3.0,-2.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"jib_crane_berth\",\"vertices\":[[12.0,4.2,-24.0],[26.0,4.2,-24.0],[26.0,4.2,-4.0]],\"surface\":\"Metal\"},{\"room_id\":\"jib_crane_berth\",\"vertices\":[[12.0,4.2,-24.0],[26.0,4.2,-4.0],[12.0,4.2,-4.0]],\"surface\":\"Metal\"},{\"room_id\":\"cymatic_buoy_basin\",\"vertices\":[[-36.0,0.2,-30.0],[-12.0,0.2,-30.0],[-12.0,0.2,2.0]],\"surface\":\"Water\"},{\"room_id\":\"cymatic_buoy_basin\",\"vertices\":[[-36.0,0.2,-30.0],[-12.0,0.2,2.0],[-36.0,0.2,2.0]],\"surface\":\"Water\"},{\"room_id\":\"voltekka_steam_corridor\",\"vertices\":[[-10.0,2.8,-50.0],[10.0,2.8,-50.0],[10.0,2.8,-26.0]],\"surface\":\"Metal\"},{\"room_id\":\"voltekka_steam_corridor\",\"vertices\":[[-10.0,2.8,-50.0],[10.0,2.8,-26.0],[-10.0,2.8,-26.0]],\"surface\":\"Metal\"}]"
+
+[node id="3:1" name="evacuation_lane" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 4.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/earth_pier/evacuation_lane.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 3.2, 34.0)
+rotation_yaw_deg = 0.0
+
+[node id="4:1" name="pier_pilings_deck" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 4.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/earth_pier/pier_pilings.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 2.8, 10.0)
+rotation_yaw_deg = 0.0
+
+[node id="5:1" name="preview_stage" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 5.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/earth_pier/preview_stage.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 3.0, -14.0)
+rotation_yaw_deg = 0.0
+
+[node id="6:1" name="jib_crane_berth" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(7.0, 6.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/earth_pier/jib_crane_berth.kit.json")
+planar_reflection = false
+position = Vec3(19.0, 4.2, -14.0)
+rotation_yaw_deg = -90.0
+
+[node id="7:1" name="cymatic_buoy_basin" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 3.0, 16.0)
+kit_asset = ResourcePath("res://assets/kits/earth_pier/cymatic_buoy_basin.kit.json")
+planar_reflection = true
+position = Vec3(-24.0, 0.2, -14.0)
+rotation_yaw_deg = 0.0
+
+[node id="8:1" name="voltekka_steam_corridor" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 4.5, 12.0)
+kit_asset = ResourcePath("res://assets/kits/earth_pier/voltekka_breakwater.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 2.8, -38.0)
+rotation_yaw_deg = 0.0
+
+[node id="9:1" name="wp_pier_landfall" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_pier_landfall"
+locked = false
+placement_id = "wp_pier_landfall"
+placement_kind = "Waypoint"
+position = Vec3(0.0, 3.4, 38.0)
+room_id = "evacuation_lane"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="10:1" name="npc_jem_pier_hero" type="CharacterBody3D" parent="5:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_pier_hero"
+placement_kind = "Npc"
+position = Vec3(0.0, 3.0, -10.0)
+posture_max = 100.0
+room_id = "preview_stage"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="11:1" name="npc_rio_evac_warden" type="CharacterBody3D" parent="3:1" groups=["companion", "allies", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/rio.persona.json")
+display_name_id = "knight_rio"
+locked = false
+placement_id = "npc_rio_evac_warden"
+placement_kind = "Npc"
+position = Vec3(-4.0, 3.2, 32.0)
+room_id = "evacuation_lane"
+rotation_yaw_deg = 165.0
+security_dc = 0
+
+[node id="12:1" name="enemy_pizzazz_rival" type="CharacterBody3D" parent="8:1" groups=["boss", "enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/personas/vesper.persona.json")
+display_name_id = "rival_pizzazz"
+gas_attack_power = 26.0
+gas_defense_power = 14.0
+gas_health = 950.0
+gas_max_health = 950.0
+locked = false
+placement_id = "enemy_pizzazz_rival"
+placement_kind = "Npc"
+position = Vec3(0.0, 2.8, -42.0)
+posture_max = 200.0
+room_id = "voltekka_steam_corridor"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="13:1" name="placeable_jib_crane" type="StaticBody3D" parent="6:1" groups=["crane", "destructible", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/earth_pier/jib_crane.kit.json")
+display_name_id = "placeable_jib_crane"
+locked = false
+placement_id = "placeable_jib_crane"
+placement_kind = "Placeable"
+position = Vec3(19.5, 4.2, -14.0)
+room_id = "jib_crane_berth"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="14:1" name="trig_cymatic_buoy_north" type="Area3D" parent="7:1" groups=["cymatics", "neptune_event", "interactive", "kotor_trigger"]]
+asset_path = ResourcePath("res://assets/kits/earth_pier/harmonic_buoy.kit.json")
+display_name_id = "trig_cymatic_buoy_north"
+hook_on_enter = "emit_cymatic_calming_pulse"
+locked = false
+placement_id = "trig_cymatic_buoy_north"
+placement_kind = "Trigger"
+position = Vec3(-22.0, 0.4, -22.0)
+room_id = "cymatic_buoy_basin"
+rotation_yaw_deg = 0.0
+script_hooks_json = "{\"on_enter\":\"emit_cymatic_calming_pulse\"}"
+security_dc = 0
+
+[node id="15:1" name="trig_cymatic_buoy_south" type="Area3D" parent="7:1" groups=["cymatics", "neptune_event", "interactive", "kotor_trigger"]]
+asset_path = ResourcePath("res://assets/kits/earth_pier/harmonic_buoy.kit.json")
+display_name_id = "trig_cymatic_buoy_south"
+hook_on_enter = "emit_cymatic_calming_pulse"
+locked = false
+placement_id = "trig_cymatic_buoy_south"
+placement_kind = "Trigger"
+position = Vec3(-22.0, 0.4, -6.0)
+room_id = "cymatic_buoy_basin"
+rotation_yaw_deg = 0.0
+script_hooks_json = "{\"on_enter\":\"emit_cymatic_calming_pulse\"}"
+security_dc = 0
+
+[node id="16:1" name="trig_voltekka_steam_flash" type="Area3D" parent="8:1" groups=["voltekka", "steam_wall", "neptune_event", "kotor_trigger"]]
+display_name_id = "trig_voltekka_steam_flash"
+hook_on_trigger = "trigger_voltekka_steam_flash"
+locked = false
+placement_id = "trig_voltekka_steam_flash"
+placement_kind = "Trigger"
+position = Vec3(0.0, 2.8, -36.0)
+room_id = "voltekka_steam_corridor"
+rotation_yaw_deg = 0.0
+script_hooks_json = "{\"on_trigger\":\"trigger_voltekka_steam_flash\"}"
+security_dc = 0
+
+[node id="17:1" name="trig_evacuation_checkpoint" type="Area3D" parent="3:1" groups=["evacuation", "quest_objective", "kotor_trigger"]]
+display_name_id = "trig_evacuation_checkpoint"
+locked = false
+placement_id = "trig_evacuation_checkpoint"
+placement_kind = "Trigger"
+position = Vec3(0.0, 3.2, 30.0)
+room_id = "evacuation_lane"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="18:1" name="trans_return_dove_pier" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/shuttle_beacon.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_pier"
+placement_kind = "ModuleTransition"
+position = Vec3(0.0, 3.5, 43.0)
+room_id = "evacuation_lane"
+rotation_yaw_deg = 180.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="19:1" name="cam_coastal_pier_stage" type="Camera3D" parent="5:1" groups=["camera_anchor", "kotor_cameraanchor"]]
+display_name_id = "cam_coastal_pier_stage"
+locked = false
+placement_id = "cam_coastal_pier_stage"
+placement_kind = "CameraAnchor"
+position = Vec3(0.0, 6.2, 2.0)
+room_id = "preview_stage"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="20:1" name="floor_evacuation_lane" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 2.95, 34.0)
+room_id = "evacuation_lane"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="21:1" name="floor_pier_pilings_deck" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 2.55, 10.0)
+room_id = "pier_pilings_deck"
+size = Vec3(20.0, 0.5, 24.0)
+
+[node id="22:1" name="floor_preview_stage" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 2.75, -14.0)
+room_id = "preview_stage"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="23:1" name="floor_jib_crane_berth" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(19.0, 3.9499998, -14.0)
+room_id = "jib_crane_berth"
+size = Vec3(14.0, 0.5, 20.0)
+
+[node id="24:1" name="floor_cymatic_buoy_basin" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-24.0, -0.049999997, -14.0)
+room_id = "cymatic_buoy_basin"
+size = Vec3(24.0, 0.5, 32.0)
+
+[node id="25:1" name="floor_voltekka_steam_corridor" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 2.55, -38.0)
+room_id = "voltekka_steam_corridor"
+size = Vec3(20.0, 0.5, 24.0)
+
+[node id="26:1" name="env_earth_coastal_pier" type="WorldEnvironment" parent="1:1" groups=["environment", "noir"]]
+day_of_year = 228.0
+fog_density = 0.006
+latitude_deg = 34.01
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "santa_monica_golden_hour"
+solar_time_hours = 17.8
+turbidity = 2.4
+wetness = 0.55
+
+[node id="27:1" name="SantaMonicaNeptuneOcean" type="OceanWater3D" parent="1:1" groups=["water", "neptune_ocean"]]
+choppiness = 1.15
+foam_threshold = 0.52
+jerlov_turbidity = 0.28
+position = Vec3(0.0, 0.2, -16.0)
+swell_height = 0.85
+water_authority = "neptune_v0_3_0"
+wind_speed = 12.5
+
+[node id="28:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="29:1" name="StarlightSpringArm" type="SpringArm3D" parent="10:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="30:1" name="StarlightMainCamera3D" type="Camera3D" parent="29:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="31:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="32:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)

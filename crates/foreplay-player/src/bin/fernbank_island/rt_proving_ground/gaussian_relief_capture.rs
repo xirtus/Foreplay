@@ -6,7 +6,7 @@ use super::{
     WgpuRenderDevice, WorldFieldCell32, WorldFieldCellUnpacked, build_terrain_patch_item,
     dark_capture_ray_config, matsynth_bundle, matsynth_layer_to_causal_tile, save_unified_outputs,
 };
-use crate::types::{ISLAND_SEED, MAT_BASALT_CLIFF};
+use crate::fernbank_island::types::{ISLAND_SEED, MAT_BASALT_CLIFF};
 use bevy_math::Vec4;
 use foreplay_render::rays_house::causal_matsynth::MAX_GAUSSIAN_RELIEF_LOBES;
 use serde::Serialize;

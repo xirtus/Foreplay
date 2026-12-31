@@ -125,6 +125,32 @@ pub struct DynamicInstance {
     pub _pad: [u32; 3],
 }
 
+/// Internal `_pad[1]` tag marking `_pad[0]` as an explicit renderer prop slot.
+pub(super) const INSTANCE_SLOT_TAG_EXPLICIT: u32 = 1;
+/// Internal `_pad[1]` tag marking an instance produced by `IslandState::build_dynamic_instances()`.
+pub(super) const INSTANCE_SLOT_TAG_BUILTIN: u32 = 2;
+
+impl DynamicInstance {
+    /// Tag this instance to render using custom prop slot `custom_slot` (matching
+    /// `IslandState::upload_custom_prop`).
+    #[must_use]
+    pub const fn with_custom_slot(mut self, custom_slot: usize) -> Self {
+        self._pad = [
+            (super::CUSTOM_PROP_SLOT_BASE + custom_slot) as u32,
+            INSTANCE_SLOT_TAG_EXPLICIT,
+            0,
+        ];
+        self
+    }
+
+    /// Tag this instance to render using an explicit renderer prop slot index.
+    #[must_use]
+    pub const fn with_prop_slot(mut self, slot: usize) -> Self {
+        self._pad = [slot as u32, INSTANCE_SLOT_TAG_EXPLICIT, 0];
+        self
+    }
+}
+
 /// Unified fluid query result shared by ocean, barrel surf, river, plunge pool, and alpine lake.
 #[derive(Clone, Copy, Debug)]
 pub struct FluidSample {

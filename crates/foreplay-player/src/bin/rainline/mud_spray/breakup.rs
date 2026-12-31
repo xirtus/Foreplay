@@ -3,7 +3,7 @@
 //! Surface and body impacts stay with the carrier's swept collision.
 
 use super::{Kind, MAX_PARTICLES, Particle, SURFACE};
-use crate::{Mesh, Vertex, View};
+use crate::rainline::{Mesh, Vertex, View};
 use bevy_math::Vec3;
 use serde::Serialize;
 

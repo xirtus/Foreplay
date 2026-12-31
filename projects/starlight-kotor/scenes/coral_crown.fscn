@@ -1,0 +1,308 @@
+[foreplay_scene name="coral_crown" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=1.25]
+[feel_spec key="water.swell_height" value=1.15]
+[feel_spec key="water.wind_speed" value=10.5]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="coral_crown" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_coral_crown_beach"
+display_name_id = "planet_coral_crown"
+module_id = "coral_crown"
+music_stem_manifest = "res://assets/audio/stems/coral_crown.stems.json"
+sky_preset = "coral_crown_tropical_zenith"
+visibility_json = "{\"elder_coral_atoll\":[\"tidal_wreck_causeway\",\"sunken_acoustic_spire\"],\"reef_beach_landing\":[\"tidal_wreck_causeway\"],\"sunken_acoustic_spire\":[\"elder_coral_atoll\"],\"tidal_wreck_causeway\":[\"reef_beach_landing\",\"elder_coral_atoll\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 14
+walkmesh_json = "[{\"room_id\":\"reef_beach_landing\",\"vertices\":[[-47.0,3.1061244,14.0],[-21.0,3.1061244,14.0],[-21.0,3.1061244,38.0]],\"surface\":\"Walk\"},{\"room_id\":\"reef_beach_landing\",\"vertices\":[[-47.0,3.1061244,14.0],[-21.0,3.1061244,38.0],[-47.0,3.1061244,38.0]],\"surface\":\"Walk\"},{\"room_id\":\"tidal_wreck_causeway\",\"vertices\":[[-19.0,0.25,-8.0],[7.0,0.25,-8.0],[7.0,0.25,16.0]],\"surface\":\"Water\"},{\"room_id\":\"tidal_wreck_causeway\",\"vertices\":[[-19.0,0.25,-8.0],[7.0,0.25,16.0],[-19.0,0.25,16.0]],\"surface\":\"Water\"},{\"room_id\":\"elder_coral_atoll\",\"vertices\":[[5.0,2.6143107,-22.0],[31.0,2.6143107,-22.0],[31.0,2.6143107,2.0]],\"surface\":\"Walk\"},{\"room_id\":\"elder_coral_atoll\",\"vertices\":[[5.0,2.6143107,-22.0],[31.0,2.6143107,2.0],[5.0,2.6143107,2.0]],\"surface\":\"Walk\"},{\"room_id\":\"sunken_acoustic_spire\",\"vertices\":[[18.0,0.4,-46.0],[46.0,0.4,-46.0],[46.0,0.4,-18.0]],\"surface\":\"Water\"},{\"room_id\":\"sunken_acoustic_spire\",\"vertices\":[[18.0,0.4,-46.0],[46.0,0.4,-18.0],[18.0,0.4,-18.0]],\"surface\":\"Water\"},{\"room_id\":\"elder_coral_atoll\",\"vertices\":[[15.984516,2.6143107,-13.455116],[20.015484,2.6143107,-6.544884],[-3.9845157,0.25,7.455116]],\"surface\":\"Water\"},{\"room_id\":\"elder_coral_atoll\",\"vertices\":[[15.984516,2.6143107,-13.455116],[-3.9845157,0.25,7.455116],[-8.015484,0.25,0.5448842]],\"surface\":\"Water\"},{\"room_id\":\"elder_coral_atoll\",\"vertices\":[[21.374645,2.6143107,-7.852498],[14.625354,2.6143107,-12.147502],[28.625355,0.4,-34.147503]],\"surface\":\"Water\"},{\"room_id\":\"elder_coral_atoll\",\"vertices\":[[21.374645,2.6143107,-7.852498],[28.625355,0.4,-34.147503],[35.374645,0.4,-29.852497]],\"surface\":\"Water\"},{\"room_id\":\"reef_beach_landing\",\"vertices\":[[-31.528713,3.1061244,29.145273],[-36.471287,3.1061244,22.854727],[-8.471287,0.25,0.85472655]],\"surface\":\"Water\"},{\"room_id\":\"reef_beach_landing\",\"vertices\":[[-31.528713,3.1061244,29.145273],[-8.471287,0.25,0.85472655],[-3.5287137,0.25,7.145273]],\"surface\":\"Water\"}]"
+
+[node id="3:1" name="reef_beach_landing" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(13.0, 6.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/coral_crown/reef_beach.kit.json")
+planar_reflection = false
+position = Vec3(-34.0, 3.1061244, 26.0)
+rotation_yaw_deg = -40.0
+
+[node id="4:1" name="tidal_wreck_causeway" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(13.0, 5.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/coral_crown/tidal_wreck.kit.json")
+planar_reflection = true
+position = Vec3(-6.0, 0.25, 4.0)
+rotation_yaw_deg = -40.0
+
+[node id="5:1" name="elder_coral_atoll" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(13.0, 7.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/coral_crown/elder_atoll.kit.json")
+planar_reflection = false
+position = Vec3(18.0, 2.6143107, -10.0)
+rotation_yaw_deg = 0.0
+
+[node id="6:1" name="sunken_acoustic_spire" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 12.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/coral_crown/acoustic_spire.kit.json")
+planar_reflection = true
+position = Vec3(32.0, 0.4, -32.0)
+rotation_yaw_deg = -45.0
+
+[node id="7:1" name="wp_coral_crown_beach" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_coral_crown_beach"
+locked = false
+placement_id = "wp_coral_crown_beach"
+placement_kind = "Waypoint"
+position = Vec3(-34.0, 3.1061244, 26.0)
+room_id = "reef_beach_landing"
+rotation_yaw_deg = -40.0
+security_dc = 0
+
+[node id="8:1" name="npc_jem_coral_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_coral_hero"
+placement_kind = "Npc"
+position = Vec3(-32.0, 3.1061244, 24.0)
+posture_max = 100.0
+room_id = "reef_beach_landing"
+rotation_yaw_deg = -40.0
+security_dc = 0
+
+[node id="9:1" name="loot_low_tide_armada_wreck" type="StaticBody3D" parent="4:1" groups=["tidal_wreck", "low_tide_exposed", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/kits/coral_crown/sunken_wreck_cache.kit.json")
+display_name_id = "holocron"
+locked = false
+placement_id = "loot_low_tide_armada_wreck"
+placement_kind = "LootContainer"
+position = Vec3(-6.0, 0.25, 4.0)
+room_id = "tidal_wreck_causeway"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="10:1" name="wb_coral_elder_bench" type="StaticBody3D" parent="5:1" groups=["workbench", "interactive", "kotor_workbench"]]
+asset_path = ResourcePath("res://assets/props/amp_workbench.mesh.json")
+display_name_id = "wb_coral_elder_bench"
+locked = false
+placement_id = "wb_coral_elder_bench"
+placement_kind = "Workbench"
+position = Vec3(14.0, 2.6143107, -10.0)
+room_id = "elder_coral_atoll"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="11:1" name="placeable_acoustic_spire_beacon" type="StaticBody3D" parent="6:1" groups=["acoustic_spire", "shattered_echo_unlock", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/coral_crown/disruptor_spire.kit.json")
+display_name_id = "placeable_acoustic_spire_beacon"
+locked = false
+placement_id = "placeable_acoustic_spire_beacon"
+placement_kind = "Placeable"
+position = Vec3(32.0, 0.4, -32.0)
+room_id = "sunken_acoustic_spire"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="12:1" name="trans_return_dove_coral_crown" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_coral_crown"
+placement_kind = "ModuleTransition"
+position = Vec3(-40.0, 3.1061244, 32.0)
+room_id = "reef_beach_landing"
+rotation_yaw_deg = 140.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="13:1" name="floor_reef_beach_landing" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-34.0, 2.8561244, 26.0)
+room_id = "reef_beach_landing"
+size = Vec3(26.0, 0.5, 24.0)
+
+[node id="14:1" name="floor_tidal_wreck_causeway" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-6.0, 0.0, 4.0)
+room_id = "tidal_wreck_causeway"
+size = Vec3(26.0, 0.5, 24.0)
+
+[node id="15:1" name="floor_elder_coral_atoll" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(18.0, 2.3643107, -10.0)
+room_id = "elder_coral_atoll"
+size = Vec3(26.0, 0.5, 24.0)
+
+[node id="16:1" name="floor_sunken_acoustic_spire" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(32.0, 0.15, -32.0)
+room_id = "sunken_acoustic_spire"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="17:1" name="env_coral_crown" type="WorldEnvironment" parent="1:1" groups=["environment"]]
+biome = "TropicalArchipelago"
+day_of_year = 165.0
+fog_density = 0.005
+kotor_parity = "Lehon"
+latitude_deg = 16.5
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "coral_crown_tropical_zenith"
+solar_time_hours = 11.4
+turbidity = 2.1
+wetness = 0.68
+
+[node id="18:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="19:1" name="StarlightSpringArm" type="SpringArm3D" parent="8:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="20:1" name="StarlightMainCamera3D" type="Camera3D" parent="19:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="21:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="22:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="23:1" name="CoralCrownNeptuneTidalBay" type="OceanWater3D" parent="1:1" groups=["water", "tidal_shorebreak"]]
+choppiness = 1.25
+depth_min_m = -4.5
+foam_threshold = 0.44
+jerlov_turbidity = 0.16
+position = Vec3(0.0, 0.0, 0.0)
+swell_height = 1.15
+water_authority = "neptune_v0_3_0"
+water_biome_tag = "tidal_shorebreak"
+wind_speed = 10.5
+
+[node id="24:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 12
+corridor_count = 1
+ground_digest_hex = "2c103c69a68eefc8"
+ground_revision = 3
+max_elevation_m = 4.0
+min_elevation_m = -2.200000047683716
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 1
+rock_outcrop_count = 9
+surface_response_profile = "TidalCoralSand+NeptuneShorebreak"
+world_field_cells = 1370
+world_field_digest_hex = "21e67e077a132ed3"
+
+[node id="25:1" name="coral_sea_stack_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 8.5
+position = Vec3(-44.0, -2.7, -28.0)
+radius_m = 4.400000095367432
+rock_archetype = "RiverCobble"
+triangle_count = 432
+
+[node id="26:1" name="coral_sea_stack_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 9.199999809265137
+position = Vec3(42.0, -2.7, 26.0)
+radius_m = 4.599999904632568
+rock_archetype = "RiverCobble"
+triangle_count = 432
+
+[node id="27:1" name="coral_sea_stack_outcrop_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 7.199999809265137
+position = Vec3(-14.0, -2.7, -40.0)
+radius_m = 3.799999952316284
+rock_archetype = "RiverCobble"
+triangle_count = 432
+
+[node id="28:1" name="coral_sea_stack_cascade_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 1.192508339881897
+position = Vec3(2.1423187, -0.7573793, -17.693018)
+radius_m = 0.883339524269104
+rock_archetype = "RiverCobble"
+triangle_count = 432
+
+[node id="29:1" name="coral_sea_stack_cascade_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 2.6044366359710693
+position = Vec3(-6.222686, -2.4408438, -22.36588)
+radius_m = 1.9292123317718506
+rock_archetype = "RiverCobble"
+triangle_count = 432
+
+[node id="30:1" name="coral_sea_stack_cascade_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.9395502805709839
+position = Vec3(34.189217, -0.6212129, -15.805344)
+radius_m = 0.6959631443023682
+rock_archetype = "RiverCobble"
+triangle_count = 432
+
+[node id="31:1" name="coral_crown_palm_tree_00" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1140
+canopy_triangles = 672
+position = Vec3(27.917831, 1.0641463, -3.2525826)
+scale = 0.9956877827644348
+species = "coastal_palm"
+
+[node id="32:1" name="coral_crown_palm_tree_01" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1140
+canopy_triangles = 672
+position = Vec3(-47.28322, 0.9770922, 28.897552)
+scale = 1.1401946544647217
+species = "coastal_palm"
+
+[node id="33:1" name="coral_crown_palm_tree_02" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1140
+canopy_triangles = 672
+position = Vec3(-27.577269, 1.2769462, 9.787872)
+scale = 1.4273375272750854
+species = "coastal_palm"
+
+[node id="34:1" name="coral_crown_palm_tree_03" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1140
+canopy_triangles = 672
+position = Vec3(-36.609592, 2.3837087, 16.32306)
+scale = 1.3456478118896484
+species = "coastal_palm"
+
+[node id="35:1" name="coral_crown_palm_tree_04" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1140
+canopy_triangles = 672
+position = Vec3(-26.151918, 3.507718, 31.794678)
+scale = 1.2818803787231445
+species = "coastal_palm"
+
+[node id="36:1" name="coral_crown_palm_tree_05" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1140
+canopy_triangles = 672
+position = Vec3(-22.402988, 1.5679924, 35.20674)
+scale = 1.074916958808899
+species = "coastal_palm"

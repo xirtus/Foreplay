@@ -13,10 +13,20 @@ use foreplay_abilities::{
     GameplayTagContainer,
 };
 use foreplay_core::camera_rig::{CameraRig, CameraRigConfig, LockOnTarget};
+use foreplay_core::shared_anim::{
+    AnimActionState, CoordFrame, RigSkeletonMap, SharedAnimInput, SharedAnimOutput,
+    SharedAnimRuntime,
+};
 use foreplay_core::world_director::{
     DirectedActor, DirectedActorId, DirectorObserver, DirectorTier, TierHysteresisBand,
     WorldDirector, WorldDirectorConfig,
 };
+use foreplay_fps::sisko_bridge::{
+    SiskoBallisticWorld, SiskoHitZone, SiskoObstacle, SiskoStepReport, SiskoSurfaceEvent,
+    SiskoSurfaceMaterial, SiskoTargetSnapshot,
+};
+pub use foreplay_rpg::kotor_modules::HydratedKotorArea;
+use foreplay_rpg::kotor_modules::WalkmeshSurfaceKind;
 mod crossing;
 mod encounter;
 mod locomotion;
@@ -113,15 +123,30 @@ pub struct HydratedGameSession {
     pub locomotion: Option<Locomotion>,
     pub ravine: Option<Ravine>,
     pub temple_walk: Option<TempleWalk>,
+    pub kotor_area: Option<HydratedKotorArea>,
+    pub sisko_ballistics: Option<SiskoBallisticWorld>,
+    pub kotor_sisko_obstacles: Vec<SiskoObstacle>,
+    pub kotor_sisko_targets: Vec<SiskoTargetSnapshot>,
+    pub last_sisko_hits: usize,
+    pub last_sisko_stops: usize,
+    pub total_sisko_hits: usize,
+    pub total_sisko_stops: usize,
+    pub shared_anim: Option<SharedAnimRuntime>,
+    pub last_anim_root_y_bits: u32,
     pub combatants: BTreeMap<NodeId, HydratedCombatant>,
     pub camera_rig: Option<CameraRig>,
     pub physics_world: PhysicsWorldState,
     focal_position: Vec3,
     focal_velocity: Vec3,
+    generic_move_input: Vec2,
+    generic_jump_queued: bool,
+    generic_interact_count: u64,
     lock_on_targets: Vec<LockOnTarget>,
     noir_tracked_entities: Vec<(u64, NoirDetailKind, Vec3)>,
     last_water_height_at_origin: Option<f32>,
     last_sky_daylight_factor: Option<f32>,
+    sisko_report_hash: u64,
+    last_anim_pose_hash: u64,
 }
 
 impl HydratedGameSession {
@@ -186,12 +211,20 @@ impl HydratedGameSession {
         let crossing = TrafficCrossing::hydrate(&scene);
         let world_director = hydrate_world_director(&scene);
         let combatants = hydrate_combatants(&scene);
+        let kotor_area = HydratedKotorArea::from_ir_scene(&scene);
+        let (kotor_sisko_obstacles, kotor_sisko_targets) = kotor_area
+            .as_ref()
+            .map(extract_kotor_sisko_geometry)
+            .unwrap_or_default();
+        let sisko_ballistics = hydrate_sisko_ballistics(&scene, kotor_area.as_ref());
+        let shared_anim = hydrate_shared_anim(&scene, kotor_area.as_ref());
 
         let initial_focal = determine_initial_focal_position(
             &scene,
             skate_world.as_ref(),
             sable_spinner.as_ref(),
             &combatants,
+            kotor_area.as_ref(),
         );
         let (camera_rig, lock_on_targets) =
             match hydrate_camera_rig(&scene, initial_focal, &physics_world) {
@@ -226,6 +259,16 @@ impl HydratedGameSession {
             locomotion,
             ravine,
             temple_walk,
+            kotor_area,
+            sisko_ballistics,
+            kotor_sisko_obstacles,
+            kotor_sisko_targets,
+            last_sisko_hits: 0,
+            last_sisko_stops: 0,
+            total_sisko_hits: 0,
+            total_sisko_stops: 0,
+            shared_anim,
+            last_anim_root_y_bits: 0,
             crossing,
             corridor,
             world_director,
@@ -234,11 +277,44 @@ impl HydratedGameSession {
             physics_world,
             focal_position: initial_focal,
             focal_velocity: Vec3::ZERO,
+            generic_move_input: Vec2::ZERO,
+            generic_jump_queued: false,
+            generic_interact_count: 0,
             lock_on_targets,
             noir_tracked_entities,
             last_water_height_at_origin,
             last_sky_daylight_factor,
+            sisko_report_hash: 0xCBF2_9CE4_8422_2325,
+            last_anim_pose_hash: 0,
         }
+    }
+
+    /// Supplies live directional movement, jump, and interact input for generic `.fscn`
+    /// windowed sessions (WASD / Arrow keys / Space / E).
+    pub fn apply_generic_input(&mut self, move_xz: Vec2, jump: bool, interact: bool) {
+        self.generic_move_input = if move_xz.is_finite() {
+            move_xz.clamp_length_max(1.0)
+        } else {
+            Vec2::ZERO
+        };
+        if jump {
+            self.generic_jump_queued = true;
+        }
+        if interact {
+            self.generic_interact_count = self.generic_interact_count.saturating_add(1);
+        }
+    }
+
+    /// Current world-space focal position tracked by this session.
+    #[must_use]
+    pub fn focal_position(&self) -> Vec3 {
+        self.focal_position
+    }
+
+    /// Cumulative interact pulse counter triggered via [`Self::apply_generic_input`].
+    #[must_use]
+    pub fn generic_interact_count(&self) -> u64 {
+        self.generic_interact_count
     }
 
     /// Advances every hydrated subsystem deterministically by one `120 Hz` tick (`1.0 / 120.0` s).
@@ -296,6 +372,99 @@ impl HydratedGameSession {
                 Quat::IDENTITY,
                 self.focal_velocity,
             );
+        }
+
+        if self.temple_walk.is_none()
+            && self.skate_world.is_none()
+            && self.sable_spinner.is_none()
+            && (self.generic_move_input.length_squared() > 1e-4 || self.generic_jump_queued)
+        {
+            let move_speed = 5.0_f32;
+            let desired_vel = Vec3::new(
+                self.generic_move_input.x * move_speed,
+                if self.generic_jump_queued { 4.2 } else { 0.0 },
+                -self.generic_move_input.y * move_speed,
+            );
+            let candidate = self.focal_position + desired_vel * dt;
+            if let Some(area) = &self.kotor_area {
+                if let Some((surface, ground_y, _room)) =
+                    area.query_walkmesh(candidate.x, candidate.z)
+                {
+                    if surface.is_walkable() {
+                        self.focal_position = Vec3::new(
+                            candidate.x,
+                            if self.generic_jump_queued {
+                                ground_y + 0.35
+                            } else {
+                                ground_y
+                            },
+                            candidate.z,
+                        );
+                        self.focal_velocity = desired_vel;
+                    } else {
+                        self.focal_velocity = Vec3::ZERO;
+                    }
+                } else {
+                    self.focal_position = candidate;
+                    self.focal_velocity = desired_vel;
+                }
+            } else {
+                self.focal_position = candidate;
+                self.focal_velocity = desired_vel;
+            }
+            self.generic_jump_queued = false;
+        } else if self.temple_walk.is_none()
+            && self.skate_world.is_none()
+            && self.sable_spinner.is_none()
+        {
+            self.focal_velocity = Vec3::ZERO;
+        }
+
+        if let Some(ballistics) = &mut self.sisko_ballistics {
+            let report = ballistics.step_fixed_120hz(
+                &self.kotor_sisko_obstacles,
+                &self.kotor_sisko_targets,
+            );
+            let step_hits = report.hit_proposals.len();
+            let step_stops = report
+                .surface_events
+                .iter()
+                .filter(|ev| matches!(ev, SiskoSurfaceEvent::Stopped { .. }))
+                .count();
+            self.last_sisko_hits = step_hits;
+            self.last_sisko_stops = step_stops;
+            self.total_sisko_hits = self.total_sisko_hits.saturating_add(step_hits);
+            self.total_sisko_stops = self.total_sisko_stops.saturating_add(step_stops);
+            fold_sisko_step_report(&mut self.sisko_report_hash, &report);
+        }
+
+        if let Some(anim) = &mut self.shared_anim {
+            let horiz_speed = Vec2::new(self.focal_velocity.x, self.focal_velocity.z).length();
+            let action = if self.focal_velocity.y > 0.5 {
+                AnimActionState::Jump
+            } else if horiz_speed > 4.2 {
+                AnimActionState::Run
+            } else if horiz_speed > 0.25 {
+                AnimActionState::Walk
+            } else {
+                AnimActionState::Idle
+            };
+            let pose = anim.step(
+                &SharedAnimInput {
+                    action,
+                    speed_mps: horiz_speed,
+                    vertical_mps: self.focal_velocity.y,
+                    ..Default::default()
+                },
+                dt,
+            );
+            let root_y = pose
+                .canonical_component_space
+                .get(1)
+                .or_else(|| pose.canonical_component_space.first())
+                .map_or(0.0, |joint| joint.translation.y);
+            self.last_anim_root_y_bits = canonical_f32_bits(root_y);
+            self.last_anim_pose_hash = hash_shared_anim_output(&pose);
         }
 
         if let Some(rig) = &mut self.camera_rig {
@@ -438,6 +607,15 @@ impl HydratedGameSession {
         if !self.combatants.is_empty() {
             names.push("AbilitySystemComponent".to_string());
             names.push("DuelState".to_string());
+        }
+        if self.kotor_area.is_some() {
+            names.push("kotor_area".to_string());
+        }
+        if self.sisko_ballistics.is_some() {
+            names.push("sisko_ballistics".to_string());
+        }
+        if self.shared_anim.is_some() {
+            names.push("shared_anim".to_string());
         }
         if self.camera_rig.is_some() {
             names.push("CameraRig".to_string());
@@ -596,6 +774,36 @@ impl HydratedGameSession {
                     fnv1a_u64(&mut h, u64::from(part.broken));
                 }
             }
+        }
+
+        if let Some(area) = &self.kotor_area {
+            fnv1a_u64(&mut h, 10);
+            fnv1a_bytes(&mut h, area.module_id.as_bytes());
+            fnv1a_u64(&mut h, area.rooms.len() as u64);
+            fnv1a_u64(&mut h, area.placements.len() as u64);
+            fnv1a_u64(&mut h, area.walkmesh.len() as u64);
+            fnv1a_u64(&mut h, area.visibility.len() as u64);
+        }
+
+        if let Some(ballistics) = &self.sisko_ballistics {
+            fnv1a_u64(&mut h, 11);
+            fnv1a_u64(&mut h, ballistics.state_hash());
+            fnv1a_u64(&mut h, self.kotor_sisko_obstacles.len() as u64);
+            fnv1a_u64(&mut h, self.kotor_sisko_targets.len() as u64);
+            fnv1a_u64(&mut h, self.last_sisko_hits as u64);
+            fnv1a_u64(&mut h, self.last_sisko_stops as u64);
+            fnv1a_u64(&mut h, self.total_sisko_hits as u64);
+            fnv1a_u64(&mut h, self.total_sisko_stops as u64);
+            fnv1a_u64(&mut h, self.sisko_report_hash);
+        }
+
+        if let Some(anim) = &self.shared_anim {
+            fnv1a_u64(&mut h, 12);
+            fnv1a_u64(&mut h, anim.active_action() as u64);
+            fnv1a_f32(&mut h, anim.stride_phase());
+            fnv1a_u64(&mut h, anim.clip_bank().len() as u64);
+            fnv1a_u64(&mut h, u64::from(self.last_anim_root_y_bits));
+            fnv1a_u64(&mut h, self.last_anim_pose_hash);
         }
 
         if let Some(rig) = &self.camera_rig {
@@ -1558,17 +1766,384 @@ fn build_default_ability_spec(id: &str) -> GameplayAbilitySpec {
     }
 }
 
+fn extract_kotor_sisko_geometry(
+    area: &HydratedKotorArea,
+) -> (Vec<SiskoObstacle>, Vec<SiskoTargetSnapshot>) {
+    let mut obstacles = Vec::new();
+    let mut targets = Vec::new();
+
+    let room_positions: BTreeMap<&str, Vec3> = area
+        .rooms
+        .iter()
+        .map(|r| (r.room_id.as_str(), Vec3::from_array(r.position)))
+        .collect();
+
+    // 1. Room perimeter bulkheads (omitting wall faces that open onto a visible neighbor room).
+    for room in &area.rooms {
+        let center = Vec3::from_array(room.position);
+        let hx = room.bounds_half_extents[0].abs().max(0.5);
+        let hy = room.bounds_half_extents[1].abs().max(1.0);
+        let hz = room.bounds_half_extents[2].abs().max(0.5);
+        let rot = Quat::from_rotation_y(room.rotation_yaw_deg.to_radians());
+
+        let mut visible_neighbor_dirs: Vec<Vec3> = Vec::new();
+        if let Some(neighbors) = area.visibility.get(&room.room_id) {
+            for nid in neighbors {
+                if let Some(&npos) = room_positions.get(nid.as_str()) {
+                    let delta = Vec3::new(npos.x - center.x, 0.0, npos.z - center.z);
+                    if delta.length_squared() > 1e-4 {
+                        visible_neighbor_dirs.push(delta.normalize());
+                    }
+                }
+            }
+        }
+        for (other_id, neighbors) in &area.visibility {
+            if other_id != &room.room_id
+                && neighbors.iter().any(|n| n == &room.room_id)
+                && let Some(&npos) = room_positions.get(other_id.as_str())
+            {
+                let delta = Vec3::new(npos.x - center.x, 0.0, npos.z - center.z);
+                if delta.length_squared() > 1e-4 {
+                    visible_neighbor_dirs.push(delta.normalize());
+                }
+            }
+        }
+
+        let wall_specs = [
+            (Vec3::new(hx, hy * 0.5, 0.0), Vec3::X, hz.hypot(hy * 0.5)),
+            (Vec3::new(-hx, hy * 0.5, 0.0), Vec3::NEG_X, hz.hypot(hy * 0.5)),
+            (Vec3::new(0.0, hy * 0.5, hz), Vec3::Z, hx.hypot(hy * 0.5)),
+            (Vec3::new(0.0, hy * 0.5, -hz), Vec3::NEG_Z, hx.hypot(hy * 0.5)),
+        ];
+
+        for (local_offset, local_normal, face_radius) in wall_specs {
+            let world_normal = (rot * local_normal).normalize_or_zero();
+            let is_portal = visible_neighbor_dirs
+                .iter()
+                .any(|dir| dir.dot(world_normal) > 0.55);
+            if is_portal {
+                continue;
+            }
+            obstacles.push(SiskoObstacle {
+                center: center + rot * local_offset,
+                normal: world_normal,
+                face_radius,
+                thickness: 0.75,
+                material: SiskoSurfaceMaterial::Metal,
+            });
+        }
+    }
+
+    // 2. Placements -> shootable character/bot targets AND solid cover/bulkhead obstacles.
+    for pl in &area.placements {
+        let kind_l = pl.kind_label.to_ascii_lowercase();
+        let has_tag = |needle: &str| pl.tags.iter().any(|t| t.eq_ignore_ascii_case(needle));
+
+        let is_bot = kind_l == "cutebot" || kind_l == "kotor_cutebot" || has_tag("kotor_cutebot");
+        let is_npc = kind_l == "npc"
+            || kind_l == "kotor_npc"
+            || has_tag("kotor_npc")
+            || has_tag("enemy")
+            || has_tag("hostile")
+            || has_tag("target");
+
+        if is_bot || is_npc {
+            let mut entity_id = 0xCBF2_9CE4_8422_2325_u64;
+            fnv1a_bytes(&mut entity_id, pl.id.as_bytes());
+            if entity_id < 1024 {
+                entity_id = entity_id.wrapping_add(1024);
+            }
+            let (height_offset, radius, surface) = if is_bot {
+                (0.65_f32, 0.40_f32, SiskoSurfaceMaterial::Metal)
+            } else {
+                (1.05_f32, 0.45_f32, SiskoSurfaceMaterial::Flesh)
+            };
+            targets.push(SiskoTargetSnapshot {
+                entity_id,
+                center: Vec3::new(pl.position[0], pl.position[1] + height_offset, pl.position[2]),
+                radius,
+                hit_zone: SiskoHitZone::Torso,
+                surface,
+                current_health: 100.0,
+            });
+            continue;
+        }
+
+        let is_locked_door = (kind_l == "door" || kind_l == "kotor_door" || has_tag("kotor_door"))
+            && pl.locked;
+        let is_cover_prop = is_locked_door
+            || has_tag("cover")
+            || has_tag("bulkhead")
+            || has_tag("barricade")
+            || matches!(
+                kind_l.as_str(),
+                "placeable"
+                    | "kotor_placeable"
+                    | "workbench"
+                    | "kotor_workbench"
+                    | "iceterminal"
+                    | "kotor_iceterminal"
+                    | "lootcontainer"
+                    | "kotor_lootcontainer"
+            );
+        if is_cover_prop {
+            let rot = Quat::from_rotation_y(pl.rotation_yaw_deg.to_radians());
+            let normal = (rot * Vec3::Z).normalize_or_zero();
+            let normal = if normal.length_squared() > 1e-6 {
+                normal
+            } else {
+                Vec3::Z
+            };
+            let is_bulkhead = is_locked_door || has_tag("bulkhead");
+            obstacles.push(SiskoObstacle {
+                center: Vec3::new(
+                    pl.position[0],
+                    pl.position[1] + if is_bulkhead { 1.5 } else { 0.9 },
+                    pl.position[2],
+                ),
+                normal,
+                face_radius: if is_bulkhead { 2.0 } else { 0.9 },
+                thickness: if is_bulkhead { 0.75 } else { 0.55 },
+                material: SiskoSurfaceMaterial::Metal,
+            });
+        }
+    }
+
+    // 3. NonWalk walkmesh boundaries -> metallic barrier cover slabs.
+    for tri in &area.walkmesh {
+        if tri.surface != WalkmeshSurfaceKind::NonWalk {
+            continue;
+        }
+        let a = Vec3::from_array(tri.vertices[0]);
+        let b = Vec3::from_array(tri.vertices[1]);
+        let c = Vec3::from_array(tri.vertices[2]);
+        let centroid = (a + b + c) / 3.0;
+        let edges = [b - a, c - b, a - c];
+        let longest = edges
+            .into_iter()
+            .map(|e| Vec3::new(e.x, 0.0, e.z))
+            .max_by(|lhs, rhs| lhs.length_squared().total_cmp(&rhs.length_squared()))
+            .unwrap_or(Vec3::X);
+        let len = longest.length();
+        if len > 1e-4 {
+            let normal = Vec3::new(-longest.z / len, 0.0, longest.x / len);
+            obstacles.push(SiskoObstacle {
+                center: Vec3::new(centroid.x, centroid.y + 1.2, centroid.z),
+                normal,
+                face_radius: (len * 0.5).clamp(0.5, 4.0),
+                thickness: 0.65,
+                material: SiskoSurfaceMaterial::Metal,
+            });
+        }
+    }
+
+    (obstacles, targets)
+}
+
+fn canonical_f32_bits(v: f32) -> u32 {
+    if v.is_nan() {
+        0x7FC0_0000
+    } else if v == 0.0 {
+        0
+    } else {
+        v.to_bits()
+    }
+}
+
+fn sisko_material_tag(material: SiskoSurfaceMaterial) -> u64 {
+    match material {
+        SiskoSurfaceMaterial::Flesh => 1,
+        SiskoSurfaceMaterial::Metal => 2,
+        SiskoSurfaceMaterial::Concrete => 3,
+        SiskoSurfaceMaterial::Wood => 4,
+        SiskoSurfaceMaterial::Glass => 5,
+    }
+}
+
+fn fold_sisko_step_report(h: &mut u64, report: &SiskoStepReport) {
+    fnv1a_u64(h, report.tick);
+    fnv1a_u64(h, report.active_projectiles_after_step as u64);
+    fnv1a_u64(h, report.hit_proposals.len() as u64);
+    for proposal in &report.hit_proposals {
+        fnv1a_u64(h, proposal.proposal_id);
+        fnv1a_u64(h, proposal.projectile_id);
+        fnv1a_u64(h, proposal.target_id);
+        fnv1a_f32(h, proposal.proposed_damage);
+        fnv1a_vec3(h, proposal.world_point);
+        fnv1a_u64(h, u64::from(proposal.projected_lethal));
+    }
+    fnv1a_u64(h, report.surface_events.len() as u64);
+    for ev in &report.surface_events {
+        match ev {
+            SiskoSurfaceEvent::Penetrated {
+                projectile_id,
+                material,
+                effective_thickness,
+                entry_point,
+                exit_point,
+                remaining_energy,
+                ..
+            } => {
+                fnv1a_u64(h, 1);
+                fnv1a_u64(h, *projectile_id);
+                fnv1a_u64(h, sisko_material_tag(*material));
+                fnv1a_f32(h, *effective_thickness);
+                fnv1a_vec3(h, *entry_point);
+                fnv1a_vec3(h, *exit_point);
+                fnv1a_f32(h, *remaining_energy);
+            }
+            SiskoSurfaceEvent::Ricocheted {
+                projectile_id,
+                material,
+                point,
+                grazing_deg,
+                new_direction,
+                ..
+            } => {
+                fnv1a_u64(h, 2);
+                fnv1a_u64(h, *projectile_id);
+                fnv1a_u64(h, sisko_material_tag(*material));
+                fnv1a_vec3(h, *point);
+                fnv1a_f32(h, *grazing_deg);
+                fnv1a_vec3(h, *new_direction);
+            }
+            SiskoSurfaceEvent::Stopped {
+                projectile_id,
+                material,
+                point,
+                ..
+            } => {
+                fnv1a_u64(h, 3);
+                fnv1a_u64(h, *projectile_id);
+                fnv1a_u64(h, sisko_material_tag(*material));
+                fnv1a_vec3(h, *point);
+            }
+        }
+    }
+}
+
+fn hash_shared_anim_output(pose: &SharedAnimOutput) -> u64 {
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    fnv1a_u64(&mut h, pose.action as u64);
+    fnv1a_f32(&mut h, pose.stride_phase);
+    fnv1a_f32(&mut h, pose.action_phase);
+    fnv1a_u64(&mut h, u64::from(pose.crossfading));
+    fnv1a_u64(&mut h, pose.canonical_local_pose.joints.len() as u64);
+    for joint in &pose.canonical_local_pose.joints {
+        fnv1a_vec3(&mut h, joint.translation);
+        fnv1a_quat(&mut h, joint.rotation);
+        fnv1a_vec3(&mut h, joint.scale);
+    }
+    if let Some(weights) = &pose.facial_weights {
+        fnv1a_u64(&mut h, 1);
+        for &w in weights {
+            fnv1a_f32(&mut h, w);
+        }
+    } else {
+        fnv1a_u64(&mut h, 0);
+    }
+    h
+}
+
+fn hydrate_sisko_ballistics(
+    scene: &IrScene,
+    kotor_area: Option<&HydratedKotorArea>,
+) -> Option<SiskoBallisticWorld> {
+    let has_knobs = scene.feel_overrides.keys().any(|k| k.starts_with("sisko."));
+    let has_node = scene.nodes.values().any(|n| {
+        has_group(n, "sisko")
+            || has_group(n, "ballistics")
+            || has_group(n, "shooter")
+            || has_group(n, "fps")
+            || n.properties.contains_key("sisko_weapon")
+            || n.properties.contains_key("ballistic_weapon")
+    });
+    let kotor_combat = kotor_area.is_some_and(|a| a.combat_allowed);
+
+    if !has_knobs && !has_node && !kotor_combat {
+        return None;
+    }
+
+    let gravity_y = scene
+        .feel_overrides
+        .get("sisko.gravity_y")
+        .copied()
+        .filter(|v| v.is_finite())
+        .map_or(-9.81_f32, |v| v as f32);
+    Some(SiskoBallisticWorld::with_gravity_and_history(
+        Vec3::new(0.0, gravity_y, 0.0),
+        foreplay_fps::sisko_bridge::SISKO_DEFAULT_HISTORY_FRAMES,
+    ))
+}
+
+fn hydrate_shared_anim(
+    scene: &IrScene,
+    kotor_area: Option<&HydratedKotorArea>,
+) -> Option<SharedAnimRuntime> {
+    let has_knobs = scene
+        .feel_overrides
+        .keys()
+        .any(|k| k.starts_with("shared_anim."));
+    let anim_node = scene.nodes.values().find(|n| {
+        has_group(n, "shared_anim")
+            || has_group(n, "kotor_npc")
+            || has_group(n, "kotor_cutebot")
+            || n.class_name == "CharacterBody3D"
+            || n.properties.contains_key("instinct_pack")
+            || n.properties.contains_key("fipack_path")
+            || n.properties.contains_key("rig_preset")
+    });
+    let has_kotor_characters = kotor_area.is_some_and(|a| {
+        a.placements.iter().any(|p| {
+            p.tags
+                .iter()
+                .any(|t| t == "kotor_npc" || t == "kotor_cutebot")
+                || p.kind_label == "Npc"
+                || p.kind_label == "CuteBot"
+        })
+    });
+
+    if !has_knobs && anim_node.is_none() && !has_kotor_characters {
+        return None;
+    }
+
+    let rig = match anim_node.and_then(|n| prop_str(n, "rig_preset")) {
+        Some("meshy_tpose") => RigSkeletonMap::meshy_tpose_24(CoordFrame::PersonaMeshyYUpMinusXLeft),
+        Some("sasquatch") => RigSkeletonMap::sasquatch_preset(),
+        _ => RigSkeletonMap::canonical_humanoid(CoordFrame::ForeplayYUpPlusXLeft),
+    };
+    let mut rt = SharedAnimRuntime::new(rig);
+    if let Some(pack_path) = anim_node.and_then(|n| {
+        prop_str(n, "fipack_path").or_else(|| prop_str(n, "instinct_pack"))
+    }) {
+        let path = Path::new(pack_path);
+        if path.is_file() {
+            let _ = rt.load_instinct_fipack_path(path);
+        }
+    }
+    Some(rt)
+}
+
 fn determine_initial_focal_position(
     scene: &IrScene,
     skate: Option<&SkateWorld>,
     spinner: Option<&SableSpinnerRig>,
     combatants: &BTreeMap<NodeId, HydratedCombatant>,
+    kotor_area: Option<&HydratedKotorArea>,
 ) -> Vec3 {
     if let Some(sp) = spinner {
         return sp.position;
     }
     if let Some(sk) = skate {
         return sk.board.position;
+    }
+    if let Some(area) = kotor_area
+        && let Some(spawn) = area
+            .placements
+            .iter()
+            .find(|p| p.id == area.default_spawn_waypoint)
+    {
+        return Vec3::from_array(spawn.position);
     }
     if let Some(player_node) = scene
         .nodes
@@ -2186,5 +2761,340 @@ stagger_on_break = true
     fn invalid_fscn_returns_hydration_error() {
         let err = HydratedGameSession::from_fscn_str("not valid fscn syntax [[[").unwrap_err();
         assert!(matches!(err, HydrationError::Parse(_)));
+    }
+
+    #[test]
+    fn kotor_fmod_area_roundtrip_hydrates_kotor_area_shared_anim_and_sisko_ballistics() {
+        use foreplay_rpg::kotor_modules::{
+            AreaPlacement, AreaPlacementKind, FmodAreaPackage, RoomLayoutEntry,
+            WalkmeshSurfaceKind, WalkmeshTriangle,
+        };
+
+        let pkg = FmodAreaPackage {
+            module_id: "starlight_docking_bay".into(),
+            display_name_id: "mod_starlight_dock".into(),
+            sky_preset: "synth_horizon".into(),
+            music_stem_manifest: "res://audio/dock_stems.moan.json".into(),
+            default_spawn_waypoint: "wp_airlock".into(),
+            combat_allowed: true,
+            rooms: vec![
+                RoomLayoutEntry {
+                    room_id: "airlock".into(),
+                    kit_asset: "res://kits/dock_airlock.poly".into(),
+                    position: [0.0, 0.0, 0.0],
+                    rotation_yaw_deg: 0.0,
+                    bounds_half_extents: [6.0, 3.5, 6.0],
+                    planar_reflection: false,
+                },
+                RoomLayoutEntry {
+                    room_id: "hangar_floor".into(),
+                    kit_asset: "res://kits/dock_hangar.poly".into(),
+                    position: [0.0, 0.0, 12.0],
+                    rotation_yaw_deg: 0.0,
+                    bounds_half_extents: [10.0, 5.0, 10.0],
+                    planar_reflection: true,
+                },
+            ],
+            visibility: BTreeMap::from([
+                ("airlock".into(), vec!["hangar_floor".into()]),
+                ("hangar_floor".into(), vec!["airlock".into()]),
+            ]),
+            walkmesh: vec![WalkmeshTriangle {
+                room_id: "airlock".into(),
+                vertices: [[-5.0, 0.0, -5.0], [5.0, 0.0, -5.0], [0.0, 0.0, 5.0]],
+                surface: WalkmeshSurfaceKind::Metal,
+            }],
+            placements: vec![
+                AreaPlacement {
+                    id: "wp_airlock".into(),
+                    room_id: "airlock".into(),
+                    kind: AreaPlacementKind::Waypoint,
+                    display_name_id: "wp_airlock".into(),
+                    asset_res_path: None,
+                    position: [0.0, 0.0, -1.0],
+                    rotation_yaw_deg: 0.0,
+                    script_hooks: BTreeMap::from([(
+                        "on_enter".into(),
+                        "res://scripts/airlock_enter.gd".into(),
+                    )]),
+                    dialogue_ref: None,
+                    target_module: None,
+                    target_waypoint: None,
+                    locked: false,
+                    security_dc: 0,
+                    tags: vec!["spawn".into()],
+                },
+                AreaPlacement {
+                    id: "npc_rio_engineer".into(),
+                    room_id: "hangar_floor".into(),
+                    kind: AreaPlacementKind::Npc,
+                    display_name_id: "npc_rio".into(),
+                    asset_res_path: Some("res://actors/rio.glb".into()),
+                    position: [2.0, 0.0, 10.0],
+                    rotation_yaw_deg: 180.0,
+                    script_hooks: BTreeMap::from([(
+                        "on_use".into(),
+                        "res://scripts/rio_talk.gd".into(),
+                    )]),
+                    dialogue_ref: Some("res://dialogue/rio_dock.dlg.json".into()),
+                    target_module: None,
+                    target_waypoint: None,
+                    locked: false,
+                    security_dc: 0,
+                    tags: vec!["companion".into()],
+                },
+            ],
+        };
+        pkg.validate().expect("valid package");
+
+        let fscn = pkg.to_ir_scene().to_fscn_string();
+        let (session, receipt) = assert_template_deterministic_120hz(&fscn);
+
+        for expected in ["kotor_area", "shared_anim", "sisko_ballistics"] {
+            assert!(
+                receipt.active_subsystems.iter().any(|s| s == expected),
+                "missing hydrated subsystem '{expected}' in {:?}",
+                receipt.active_subsystems
+            );
+        }
+
+        let area = session.kotor_area.as_ref().expect("kotor_area hydrated");
+        assert_eq!(area.module_id, "starlight_docking_bay");
+        assert_eq!(area.rooms.len(), 2);
+        assert_eq!(area.rooms[0].kit_asset, "res://kits/dock_airlock.poly");
+        assert_eq!(area.walkmesh.len(), 1);
+        assert_eq!(area.visibility, pkg.visibility);
+        let rio = area
+            .placements
+            .iter()
+            .find(|p| p.id == "npc_rio_engineer")
+            .expect("rio placement hydrated");
+        assert_eq!(rio.asset_path.as_deref(), Some("res://actors/rio.glb"));
+        assert_eq!(
+            rio.dialogue_ref.as_deref(),
+            Some("res://dialogue/rio_dock.dlg.json")
+        );
+        assert_eq!(
+            rio.script_hooks.get("on_use").map(String::as_str),
+            Some("res://scripts/rio_talk.gd")
+        );
+
+        let ballistics = session
+            .sisko_ballistics
+            .as_ref()
+            .expect("sisko_ballistics hydrated");
+        assert_eq!(ballistics.current_tick(), 120);
+        assert!(session.shared_anim.is_some());
+    }
+
+    #[test]
+    fn kotor_sisko_bulkhead_cover_stops_shots_and_open_sightline_hits_deterministically() {
+        use foreplay_fps::sisko_bridge::{SiskoFireRequest, SiskoWeaponBallisticProfile};
+        use foreplay_rpg::kotor_modules::{
+            AreaPlacement, AreaPlacementKind, FmodAreaPackage, RoomLayoutEntry,
+            WalkmeshSurfaceKind, WalkmeshTriangle,
+        };
+
+        let pkg = FmodAreaPackage {
+            module_id: "starlight_cover_bay".into(),
+            display_name_id: "mod_starlight_cover_bay".into(),
+            sky_preset: "synth_horizon".into(),
+            music_stem_manifest: "res://audio/dock_stems.moan.json".into(),
+            default_spawn_waypoint: "wp_airlock".into(),
+            combat_allowed: true,
+            rooms: vec![
+                RoomLayoutEntry {
+                    room_id: "airlock".into(),
+                    kit_asset: "res://kits/dock_airlock.poly".into(),
+                    position: [0.0, 0.0, 0.0],
+                    rotation_yaw_deg: 0.0,
+                    bounds_half_extents: [6.0, 3.5, 6.0],
+                    planar_reflection: false,
+                },
+                RoomLayoutEntry {
+                    room_id: "hangar_floor".into(),
+                    kit_asset: "res://kits/dock_hangar.poly".into(),
+                    position: [0.0, 0.0, 12.0],
+                    rotation_yaw_deg: 0.0,
+                    bounds_half_extents: [10.0, 5.0, 10.0],
+                    planar_reflection: true,
+                },
+            ],
+            visibility: BTreeMap::from([
+                ("airlock".into(), vec!["hangar_floor".into()]),
+                ("hangar_floor".into(), vec!["airlock".into()]),
+            ]),
+            walkmesh: vec![
+                WalkmeshTriangle {
+                    room_id: "airlock".into(),
+                    vertices: [[-5.0, 0.0, -5.0], [5.0, 0.0, -5.0], [0.0, 0.0, 5.0]],
+                    surface: WalkmeshSurfaceKind::Metal,
+                },
+                WalkmeshTriangle {
+                    room_id: "airlock".into(),
+                    vertices: [[3.5, 0.0, -3.0], [5.0, 0.0, -3.0], [4.25, 0.0, -1.5]],
+                    surface: WalkmeshSurfaceKind::NonWalk,
+                },
+            ],
+            placements: vec![
+                AreaPlacement {
+                    id: "wp_airlock".into(),
+                    room_id: "airlock".into(),
+                    kind: AreaPlacementKind::Waypoint,
+                    display_name_id: "wp_airlock".into(),
+                    asset_res_path: None,
+                    position: [0.0, 0.0, -1.0],
+                    rotation_yaw_deg: 0.0,
+                    script_hooks: BTreeMap::new(),
+                    dialogue_ref: None,
+                    target_module: None,
+                    target_waypoint: None,
+                    locked: false,
+                    security_dc: 0,
+                    tags: vec!["spawn".into()],
+                },
+                AreaPlacement {
+                    id: "npc_open_target".into(),
+                    room_id: "hangar_floor".into(),
+                    kind: AreaPlacementKind::Npc,
+                    display_name_id: "npc_open_target".into(),
+                    asset_res_path: Some("res://actors/trooper.glb".into()),
+                    position: [0.0, 0.0, 10.0],
+                    rotation_yaw_deg: 180.0,
+                    script_hooks: BTreeMap::new(),
+                    dialogue_ref: None,
+                    target_module: None,
+                    target_waypoint: None,
+                    locked: false,
+                    security_dc: 0,
+                    tags: vec!["enemy".into()],
+                },
+                AreaPlacement {
+                    id: "npc_behind_bulkhead".into(),
+                    room_id: "airlock".into(),
+                    kind: AreaPlacementKind::Npc,
+                    display_name_id: "npc_behind_bulkhead".into(),
+                    asset_res_path: Some("res://actors/scout.glb".into()),
+                    position: [-8.0, 0.0, -1.0],
+                    rotation_yaw_deg: 90.0,
+                    script_hooks: BTreeMap::new(),
+                    dialogue_ref: None,
+                    target_module: None,
+                    target_waypoint: None,
+                    locked: false,
+                    security_dc: 0,
+                    tags: vec!["enemy".into()],
+                },
+                AreaPlacement {
+                    id: "cover_crate".into(),
+                    room_id: "airlock".into(),
+                    kind: AreaPlacementKind::Placeable,
+                    display_name_id: "cover_crate".into(),
+                    asset_res_path: None,
+                    position: [3.5, 0.0, 2.0],
+                    rotation_yaw_deg: 0.0,
+                    script_hooks: BTreeMap::new(),
+                    dialogue_ref: None,
+                    target_module: None,
+                    target_waypoint: None,
+                    locked: false,
+                    security_dc: 0,
+                    tags: vec!["cover".into()],
+                },
+            ],
+        };
+        pkg.validate().expect("valid package");
+        let fscn = pkg.to_ir_scene().to_fscn_string();
+
+        // 1. Baseline hydration builds non-empty obstacles & targets and folds SharedAnim pose.
+        let mut baseline = HydratedGameSession::from_fscn_str(&fscn).expect("hydrates");
+        assert!(
+            !baseline.kotor_sisko_obstacles.is_empty(),
+            "hydrated KOTOR rooms/placements must populate kotor_sisko_obstacles"
+        );
+        assert!(
+            baseline.kotor_sisko_targets.len() >= 2,
+            "hydrated KOTOR NPC placements must populate kotor_sisko_targets"
+        );
+        let baseline_receipt = baseline.run_headless_ticks(20);
+        assert_eq!(baseline.total_sisko_hits, 0);
+        assert_eq!(baseline.total_sisko_stops, 0);
+        assert_ne!(
+            baseline.last_anim_root_y_bits, 0,
+            "SharedAnimRuntime::step pose root Y must be retained in session telemetry"
+        );
+
+        // 2. Firing directly into the -X airlock metal bulkhead is stopped by cover before
+        //    reaching the target behind the wall (stops >= 1, hits == 0).
+        let mut cover_session = HydratedGameSession::from_fscn_str(&fscn).expect("hydrates");
+        cover_session
+            .sisko_ballistics
+            .as_mut()
+            .expect("sisko hydrated")
+            .spawn_projectile(SiskoFireRequest {
+                owner_id: 1,
+                origin: Vec3::new(0.0, 1.05, -1.0),
+                direction: Vec3::NEG_X,
+                profile: SiskoWeaponBallisticProfile::sonic_pistol(),
+            })
+            .expect("spawns cover shot");
+        let cover_receipt = cover_session.run_headless_ticks(20);
+        assert!(
+            cover_session.total_sisko_stops >= 1,
+            "shot into hydrated KOTOR bulkhead must be stopped by cover (stops={})",
+            cover_session.total_sisko_stops
+        );
+        assert_eq!(
+            cover_session.total_sisko_hits, 0,
+            "target behind solid KOTOR bulkhead must not be hit"
+        );
+        assert_ne!(
+            cover_receipt.state_hash_u64, baseline_receipt.state_hash_u64,
+            "cover stop report must fold into deterministic state_hash_u64"
+        );
+
+        // 3. Firing along the open airlock->hangar portal sightline lands a hit on
+        //    npc_open_target and changes state_hash_u64 deterministically.
+        let run_open_shot = || {
+            let mut session = HydratedGameSession::from_fscn_str(&fscn).expect("hydrates");
+            session
+                .sisko_ballistics
+                .as_mut()
+                .expect("sisko hydrated")
+                .spawn_projectile(SiskoFireRequest {
+                    owner_id: 1,
+                    origin: Vec3::new(0.0, 1.05, -1.0),
+                    direction: Vec3::Z,
+                    profile: SiskoWeaponBallisticProfile::sonic_pistol(),
+                })
+                .expect("spawns open sightline shot");
+            let receipt = session.run_headless_ticks(20);
+            (session, receipt)
+        };
+        let (hit_session_a, hit_receipt_a) = run_open_shot();
+        let (hit_session_b, hit_receipt_b) = run_open_shot();
+
+        assert!(
+            hit_session_a.total_sisko_hits >= 1,
+            "shot along open KOTOR portal sightline must hit target (hits={})",
+            hit_session_a.total_sisko_hits
+        );
+        assert_eq!(
+            hit_session_a.total_sisko_stops, 0,
+            "open sightline shot should not be stopped by a bulkhead"
+        );
+        assert_eq!(
+            hit_receipt_a.state_hash_u64, hit_receipt_b.state_hash_u64,
+            "open sightline hit state_hash_u64 must be bit-deterministic"
+        );
+        assert_ne!(
+            hit_receipt_a.state_hash_u64, baseline_receipt.state_hash_u64,
+            "landing a Sisko hit must change state_hash_u64 vs baseline"
+        );
+        assert_ne!(
+            hit_receipt_a.state_hash_u64, cover_receipt.state_hash_u64,
+            "open sightline hit and cover stop must yield distinct state hashes"
+        );
+        assert_eq!(hit_session_a.total_sisko_hits, hit_session_b.total_sisko_hits);
     }
 }

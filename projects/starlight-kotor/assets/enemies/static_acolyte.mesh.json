@@ -1,0 +1,18 @@
+{
+  "schema": "foreplay.starlight.procedural_mesh.v1",
+  "category": "enemy_combatant",
+  "mesh_id": "static_acolyte",
+  "geometry_authority": "foreplay-polyamour",
+  "rig_preset": "canonical_humanoid_24",
+  "height_m": 1.92,
+  "pbr_material": {
+    "base_color_rgb": [
+      0.58,
+      0.16,
+      0.22
+    ],
+    "roughness": 0.34,
+    "metallic": 0.72
+  },
+  "meshy_credits_spent": 0
+}

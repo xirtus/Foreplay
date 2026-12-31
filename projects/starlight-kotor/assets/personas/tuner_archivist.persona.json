@@ -1,0 +1,29 @@
+{
+  "schema": "foreplay.starlight.persona.v1",
+  "generator": "starlight_kotor::persona_cast::synthesize_human_lead",
+  "character_id": "tuner_archivist",
+  "roster_alias": "tuner_archivist",
+  "display_name": "Tuner Archivist",
+  "archetype": "HumanLead",
+  "coord_frame": "GennyYUpPlusXLeft",
+  "meshy_credits_spent": 0,
+  "arkit52_lipsync_enabled": true,
+  "persona_body_preset": "Male Lean Slender",
+  "height_cm": 178.0,
+  "hair_groom": {
+    "strand_count": 132,
+    "tip_rgb": [
+      0.78,
+      0.82,
+      0.88
+    ]
+  },
+  "outfit": {
+    "jacket_rgb": [
+      0.22,
+      0.44,
+      0.52
+    ],
+    "star_earring_holo_emitters": false
+  }
+}

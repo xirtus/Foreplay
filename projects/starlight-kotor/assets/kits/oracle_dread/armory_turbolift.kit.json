@@ -1,0 +1,18 @@
+{
+  "schema": "foreplay.starlight.arch_kit.v1",
+  "geometry_authority": "foreplay-polyamour",
+  "world_id": "oracle_dread",
+  "kit_piece": "armory_turbolift",
+  "procedural_sop": "box_extrude_bevel_trim",
+  "collision": "convex_hull_and_walkmesh",
+  "pbr_material": {
+    "base_color_rgb": [
+      0.28,
+      0.31,
+      0.38
+    ],
+    "roughness": 0.42,
+    "metallic": 0.55
+  },
+  "meshy_credits_spent": 0
+}

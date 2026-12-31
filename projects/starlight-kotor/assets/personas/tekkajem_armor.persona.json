@@ -1,0 +1,29 @@
+{
+  "schema": "foreplay.starlight.persona.v1",
+  "generator": "starlight_kotor::persona_cast::synthesize_human_lead",
+  "character_id": "tekkajem_armor",
+  "roster_alias": "jem",
+  "display_name": "Star Light Tekka Armor",
+  "archetype": "HumanLead",
+  "coord_frame": "GennyYUpPlusXLeft",
+  "meshy_credits_spent": 0,
+  "arkit52_lipsync_enabled": true,
+  "persona_body_preset": "Female Athletic Toned",
+  "height_cm": 174.0,
+  "hair_groom": {
+    "strand_count": 168,
+    "tip_rgb": [
+      0.99,
+      0.56,
+      0.84
+    ]
+  },
+  "outfit": {
+    "jacket_rgb": [
+      0.94,
+      0.95,
+      0.98
+    ],
+    "star_earring_holo_emitters": true
+  }
+}

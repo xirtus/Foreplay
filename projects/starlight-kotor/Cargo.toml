@@ -1,0 +1,67 @@
+[package]
+name = "starlight-kotor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0"
+description = "Pure-Rust KOTOR 3 spiritual successor (The Vibe / Project Starlight / TekkaJem) built on Foreplay (fp-engine)"
+
+# Standalone game project: keeps fp-engine's workspace Cargo.toml clean.
+[workspace]
+
+[features]
+default = []
+interactive = [
+    "dep:bytemuck",
+    "dep:foreplay-player",
+    "dep:image",
+    "dep:pollster",
+    "dep:wgpu",
+    "dep:winit",
+]
+
+[[bin]]
+name = "starlight-kotor"
+path = "src/main.rs"
+
+[[bin]]
+name = "starlight-play"
+path = "src/bin/starlight_play.rs"
+required-features = ["interactive"]
+
+[dependencies]
+foreplay-abilities = { path = "../../crates/foreplay-abilities" }
+foreplay-ai = { path = "../../crates/foreplay-ai" }
+foreplay-assets = { path = "../../crates/foreplay-assets" }
+foreplay-audio = { path = "../../crates/foreplay-audio" }
+foreplay-core = { path = "../../crates/foreplay-core" }
+foreplay-fps = { path = "../../crates/foreplay-fps" }
+foreplay-ir = { path = "../../crates/foreplay-ir" }
+foreplay-net = { path = "../../crates/foreplay-net" }
+foreplay-persona = { path = "../../crates/foreplay-persona" }
+foreplay-polyamour = { path = "../../crates/foreplay-polyamour" }
+foreplay-rpg = { path = "../../crates/foreplay-rpg" }
+neptune = { git = "https://github.com/xirtus/neptune", tag = "v0.3.0", default-features = false, features = ["vapor"] }
+bevy_ecs = { version = "0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
+bevy_math = { version = "0.20.1", default-features = false, features = ["std", "alloc"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+# Optional interactive 3D Metal/wgpu playable binary deps (zero GPU deps in headless default build).
+bytemuck = { version = "1.25.2", features = ["derive"], optional = true }
+foreplay-player = { path = "../../crates/foreplay-player", optional = true }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"], optional = true }
+pollster = { version = "1.0.1", optional = true }
+wgpu = { version = "30.0.2", optional = true }
+winit = { version = "0.30.13", optional = true }
+
+[dev-dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+pollster = "1.0.1"
+wgpu = "30.0.2"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"

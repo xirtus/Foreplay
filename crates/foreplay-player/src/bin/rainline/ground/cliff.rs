@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use super::{noise, river_x, smooth, terrain_height};
-use crate::{Mesh, Vertex, scans};
+use crate::rainline::{Mesh, Vertex, scans};
 use bevy_math::{Quat, Vec3};
 use foreplay_core::{
     rock_forge::RockBedding,

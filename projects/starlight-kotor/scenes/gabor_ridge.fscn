@@ -1,0 +1,309 @@
+[foreplay_scene name="gabor_ridge" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=0.55]
+[feel_spec key="water.swell_height" value=0.18]
+[feel_spec key="water.wind_speed" value=6.0]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="gabor_ridge" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_gabor_ridge_lz"
+display_name_id = "planet_gabor_ridge"
+module_id = "gabor_ridge"
+music_stem_manifest = "res://assets/audio/stems/gabor_ridge.stems.json"
+sky_preset = "gabor_monsoon_jungle"
+visibility_json = "{\"iron_tour_bunker\":[\"iron_tour_war_camp\"],\"iron_tour_war_camp\":[\"minefield_swamp\",\"iron_tour_bunker\"],\"jungle_drop_clearing\":[\"minefield_swamp\"],\"minefield_swamp\":[\"jungle_drop_clearing\",\"iron_tour_war_camp\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 14
+walkmesh_json = "[{\"room_id\":\"jungle_drop_clearing\",\"vertices\":[[-45.0,3.0205822,15.0],[-23.0,3.0205822,15.0],[-23.0,3.0205822,37.0]],\"surface\":\"Walk\"},{\"room_id\":\"jungle_drop_clearing\",\"vertices\":[[-45.0,3.0205822,15.0],[-23.0,3.0205822,37.0],[-45.0,3.0205822,37.0]],\"surface\":\"Walk\"},{\"room_id\":\"minefield_swamp\",\"vertices\":[[-20.0,1.8249437,-8.0],[8.0,1.8249437,-8.0],[8.0,1.8249437,20.0]],\"surface\":\"Water\"},{\"room_id\":\"minefield_swamp\",\"vertices\":[[-20.0,1.8249437,-8.0],[8.0,1.8249437,20.0],[-20.0,1.8249437,20.0]],\"surface\":\"Water\"},{\"room_id\":\"iron_tour_war_camp\",\"vertices\":[[8.0,7.9670143,-20.0],[32.0,7.9670143,-20.0],[32.0,7.9670143,4.0]],\"surface\":\"Walk\"},{\"room_id\":\"iron_tour_war_camp\",\"vertices\":[[8.0,7.9670143,-20.0],[32.0,7.9670143,4.0],[8.0,7.9670143,4.0]],\"surface\":\"Walk\"},{\"room_id\":\"iron_tour_bunker\",\"vertices\":[[20.0,9.128777,-44.0],[44.0,9.128777,-44.0],[44.0,9.128777,-20.0]],\"surface\":\"Metal\"},{\"room_id\":\"iron_tour_bunker\",\"vertices\":[[20.0,9.128777,-44.0],[44.0,9.128777,-20.0],[20.0,9.128777,-20.0]],\"surface\":\"Metal\"},{\"room_id\":\"iron_tour_bunker\",\"vertices\":[[28.42229,9.128777,-33.788853],[35.57771,9.128777,-30.211145],[23.57771,7.9670143,-6.2111454]],\"surface\":\"Walk\"},{\"room_id\":\"iron_tour_bunker\",\"vertices\":[[28.42229,9.128777,-33.788853],[23.57771,7.9670143,-6.2111454],[16.42229,7.9670143,-9.788855]],\"surface\":\"Walk\"},{\"room_id\":\"iron_tour_war_camp\",\"vertices\":[[18.103601,7.9670143,-11.521885],[21.896399,7.9670143,-4.4781156],[-4.1036005,1.8249437,9.521885]],\"surface\":\"Walk\"},{\"room_id\":\"iron_tour_war_camp\",\"vertices\":[[18.103601,7.9670143,-11.521885],[-4.1036005,1.8249437,9.521885],[-7.8963995,1.8249437,2.4781156]],\"surface\":\"Walk\"},{\"room_id\":\"jungle_drop_clearing\",\"vertices\":[[-31.675047,3.0205822,29.254934],[-36.32495,3.0205822,22.745066],[-8.324953,1.8249437,2.7450662]],\"surface\":\"Walk\"},{\"room_id\":\"jungle_drop_clearing\",\"vertices\":[[-31.675047,3.0205822,29.254934],[-8.324953,1.8249437,2.7450662],[-3.6750472,1.8249437,9.254934]],\"surface\":\"Walk\"}]"
+
+[node id="3:1" name="jungle_drop_clearing" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(11.0, 6.0, 11.0)
+kit_asset = ResourcePath("res://assets/kits/gabor_ridge/drop_clearing.kit.json")
+planar_reflection = false
+position = Vec3(-34.0, 3.0205822, 26.0)
+rotation_yaw_deg = -35.0
+
+[node id="4:1" name="minefield_swamp" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 6.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/gabor_ridge/minefield_swamp.kit.json")
+planar_reflection = true
+position = Vec3(-6.0, 1.8249437, 6.0)
+rotation_yaw_deg = 0.0
+
+[node id="5:1" name="iron_tour_war_camp" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 6.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/gabor_ridge/war_camp.kit.json")
+planar_reflection = false
+position = Vec3(20.0, 7.9670143, -8.0)
+rotation_yaw_deg = -45.0
+
+[node id="6:1" name="iron_tour_bunker" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 6.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/gabor_ridge/iron_bunker.kit.json")
+planar_reflection = false
+position = Vec3(32.0, 9.128777, -32.0)
+rotation_yaw_deg = 0.0
+
+[node id="7:1" name="wp_gabor_ridge_lz" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_gabor_ridge_lz"
+locked = false
+placement_id = "wp_gabor_ridge_lz"
+placement_kind = "Waypoint"
+position = Vec3(-34.0, 3.0205822, 26.0)
+room_id = "jungle_drop_clearing"
+rotation_yaw_deg = -35.0
+security_dc = 0
+
+[node id="8:1" name="npc_jem_gabor_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_gabor_hero"
+placement_kind = "Npc"
+position = Vec3(-32.0, 3.0205822, 24.0)
+posture_max = 100.0
+room_id = "jungle_drop_clearing"
+rotation_yaw_deg = -35.0
+security_dc = 0
+
+[node id="9:1" name="trig_minefield_perimeter" type="Area3D" parent="4:1" groups=["minefield", "demolitions_check", "kotor_trigger"]]
+display_name_id = "trig_minefield_perimeter"
+locked = false
+placement_id = "trig_minefield_perimeter"
+placement_kind = "Trigger"
+position = Vec3(-10.0, 1.8249437, 2.0)
+room_id = "minefield_swamp"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="10:1" name="wb_iron_tour_armory" type="StaticBody3D" parent="5:1" groups=["workbench", "interactive", "kotor_workbench"]]
+asset_path = ResourcePath("res://assets/props/amp_workbench.mesh.json")
+display_name_id = "wb_iron_tour_armory"
+locked = false
+placement_id = "wb_iron_tour_armory"
+placement_kind = "Workbench"
+position = Vec3(23.0, 7.9670143, -8.0)
+room_id = "iron_tour_war_camp"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="11:1" name="trans_gabor_shuttle_citadel" type="Area3D" parent="6:1" groups=["module_transition", "iron_tour_shuttle", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/gabor_ridge/iron_shuttle.kit.json")
+display_name_id = "planet_citadel_city"
+locked = false
+placement_id = "trans_gabor_shuttle_citadel"
+placement_kind = "ModuleTransition"
+position = Vec3(37.0, 9.128777, -36.0)
+room_id = "iron_tour_bunker"
+rotation_yaw_deg = 0.0
+security_dc = 0
+target_module = "citadel_city"
+target_waypoint = "wp_citadel_starport"
+
+[node id="12:1" name="trans_return_dove_gabor_ridge" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_gabor_ridge"
+placement_kind = "ModuleTransition"
+position = Vec3(-39.0, 3.0205822, 31.0)
+room_id = "jungle_drop_clearing"
+rotation_yaw_deg = 145.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="13:1" name="floor_jungle_drop_clearing" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-34.0, 2.7705822, 26.0)
+room_id = "jungle_drop_clearing"
+size = Vec3(22.0, 0.5, 22.0)
+
+[node id="14:1" name="floor_minefield_swamp" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-6.0, 1.5749437, 6.0)
+room_id = "minefield_swamp"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="15:1" name="floor_iron_tour_war_camp" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(20.0, 7.7170143, -8.0)
+room_id = "iron_tour_war_camp"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="16:1" name="floor_iron_tour_bunker" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(32.0, 8.878777, -32.0)
+room_id = "iron_tour_bunker"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="17:1" name="env_gabor_ridge" type="WorldEnvironment" parent="1:1" groups=["environment", "noir"]]
+biome = "WarTornJungle"
+day_of_year = 195.0
+fog_density = 0.019
+kotor_parity = "Dxun"
+latitude_deg = 9.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "gabor_monsoon_jungle"
+solar_time_hours = 13.5
+turbidity = 4.8
+wetness = 0.94
+
+[node id="18:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="19:1" name="StarlightSpringArm" type="SpringArm3D" parent="8:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="20:1" name="StarlightMainCamera3D" type="Camera3D" parent="19:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="21:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="22:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="23:1" name="GaborSwampCreek" type="OceanWater3D" parent="1:1" groups=["water", "swamp_rain"]]
+choppiness = 0.55
+depth_min_m = -1.6
+foam_threshold = 0.62
+jerlov_turbidity = 0.68
+position = Vec3(-20.0, 1.0, 0.0)
+swell_height = 0.18
+water_authority = "ProceduralRiverGenerator+WorldField"
+water_biome_tag = "swamp_rain"
+wind_speed = 6.0
+
+[node id="24:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 14
+corridor_count = 1
+ground_digest_hex = "1ce072d5903a6072"
+ground_revision = 4
+max_elevation_m = 10.099225997924805
+min_elevation_m = -0.6418262720108032
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 0
+rock_outcrop_count = 8
+surface_response_profile = "MuddyLoam+SwampRain+AlloyBunker"
+world_field_cells = 1225
+world_field_digest_hex = "f6bc49a1ecf7bcb2"
+
+[node id="25:1" name="gabor_ridge_slate_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 9.0
+position = Vec3(40.0, 9.520582, 26.0)
+radius_m = 4.199999809265137
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="26:1" name="gabor_ridge_slate_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 7.800000190734863
+position = Vec3(-42.0, 1.7561338, -34.0)
+radius_m = 3.799999952316284
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="27:1" name="gabor_ridge_slate_cascade_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.9315258264541626
+position = Vec3(-31.806034, 1.8654754, -12.31714)
+radius_m = 0.6900191307067871
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="28:1" name="gabor_ridge_slate_cascade_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.9843132495880127
+position = Vec3(-32.074444, 1.8971021, -25.692394)
+radius_m = 0.7291209101676941
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="29:1" name="gabor_ridge_slate_cascade_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.1296159327030182
+position = Vec3(-32.357662, 1.9826967, -12.378213)
+radius_m = 0.09601179510354996
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="30:1" name="gabor_ridge_slate_cascade_03" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.13362017273902893
+position = Vec3(-30.713686, 1.9723632, -12.754692)
+radius_m = 0.09897790104150772
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="31:1" name="gabor_jungle_willow_tree_00" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3090
+canopy_triangles = 4128
+position = Vec3(13.128887, 7.075932, 41.2649)
+scale = 1.1583528518676758
+species = "weeping_willow"
+
+[node id="32:1" name="gabor_jungle_willow_tree_01" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3090
+canopy_triangles = 4128
+position = Vec3(-3.89579, 3.4460955, -24.22004)
+scale = 1.5204815864562988
+species = "weeping_willow"
+
+[node id="33:1" name="gabor_jungle_willow_tree_02" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3090
+canopy_triangles = 4128
+position = Vec3(13.853966, 7.632814, 31.885612)
+scale = 1.5518698692321777
+species = "weeping_willow"
+
+[node id="34:1" name="gabor_jungle_willow_tree_03" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3090
+canopy_triangles = 4128
+position = Vec3(-10.460293, 2.2295935, -5.4921265)
+scale = 1.4237185716629028
+species = "weeping_willow"
+
+[node id="35:1" name="gabor_jungle_willow_tree_04" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3090
+canopy_triangles = 4128
+position = Vec3(5.736412, 5.7847548, 38.651184)
+scale = 1.5620250701904297
+species = "weeping_willow"
+
+[node id="36:1" name="gabor_jungle_willow_tree_05" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3090
+canopy_triangles = 4128
+position = Vec3(-30.152176, 2.45295, -35.81041)
+scale = 1.5293948650360107
+species = "weeping_willow"

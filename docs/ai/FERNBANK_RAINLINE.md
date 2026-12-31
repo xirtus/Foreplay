@@ -1,12 +1,31 @@
-# Fernbank and Rainline are reference scenes
+# Fernbank and Rainline are promoted reusable AAA bases
 
-They are valuable, working areas of the engine, but they are not drop-in
-libraries. Start with a runnable check before copying code:
+Both **Fernbank Island** and **Rainline** are promoted into reusable `MPL-2.0`
+library modules inside `foreplay-player` (`foreplay_player::fernbank_island`
+and `foreplay_player::rainline`), while their standalone binaries remain thin
+wrappers over the exact same code. Start with a runnable check:
 
 ```sh
 cargo run --locked -p foreplay-player --bin fernbank_island -- --smoke
 cargo run --locked -p foreplay-player --bin rainline -- --verify-snow-drive
 ```
+
+## Library Entry Points (Promoted `MPL-2.0` Bases)
+
+- **`foreplay_player::rainline`** (`crates/foreplay-player/src/bin/rainline/lib_mod.rs`):
+  Exposes `World::build_default()`, `Graphics::offscreen()`, `Graphics::set_walk_body()`,
+  `Graphics::capture()`, `Graphics::run_windowed_default()`, `View`, `preset_view()`,
+  `Mesh`, and `Vertex` — giving games real Hornbeam/beech/fern botanical canopies,
+  1K PBR mossy RockForge boulders, Causeway roads, and Neptune GPU waterfalls
+  (`ShallowWaterGrid` + `extract_lip_segments_cpu` + `FluidWaterfallStreaksGpu` +
+  `FluidParticlesGpu::plunge_pool_boil` + `FluidSprayVolume` + `JerlovWaterOptics`).
+- **`foreplay_player::fernbank_island`** (`crates/foreplay-player/src/bin/fernbank_island/lib_mod.rs`):
+  Exposes `IslandState`, `IslandWorld`, `IslandRenderer`, `IslandGameplay`,
+  `upload_custom_prop()` (`CUSTOM_PROP_SLOT_BASE`), `build_dynamic_instances()`,
+  `step_mechanics()`, and `render_capture_rgba()` — giving games Fernbank's 80 KB
+  Rayleigh/Mie/shadow/caustics/instanced-grass/wet-lens renderer, triple waterfalls,
+  underwater glass tunnel & observation domes, and built-in swimming, surfing,
+  wingsuit, jetpack, vehicles, and skate mechanics.
 
 ## Fernbank
 

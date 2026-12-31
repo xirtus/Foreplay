@@ -7,7 +7,7 @@ use std::path::Path;
 use bevy_math::{Vec2, Vec3Swizzles};
 
 use super::{CAPTURE_TIME, Command, Response, request_in, support};
-use crate::{
+use crate::rainline::{
     World,
     checkpoint::Checkpoint,
     graphics::{Graphics, cave_view},
@@ -118,7 +118,7 @@ pub(crate) fn run_cave(output: &Path) -> Result<(), Box<dyn Error>> {
         return Err("portal Flora changed outside its dirty footprint or did not recook".into());
     }
     let flow = &edit.water;
-    let crate::water::CaveWaterReceipts::Single {
+    let crate::rainline::water::CaveWaterReceipts::Single {
         original: original_flow,
         redirected,
     } = &flow.receipts
@@ -170,7 +170,7 @@ pub(crate) fn run_cave(output: &Path) -> Result<(), Box<dyn Error>> {
     {
         return Err("a cave command outside the authored region modified the reach".into());
     }
-    let occupied_view = crate::View {
+    let occupied_view = crate::rainline::View {
         eye: occupied_eye,
         ..viewport
     };

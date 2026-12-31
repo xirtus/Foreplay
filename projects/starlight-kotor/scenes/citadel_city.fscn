@@ -1,0 +1,314 @@
+[foreplay_scene name="citadel_city" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=0.3]
+[feel_spec key="water.swell_height" value=0.08]
+[feel_spec key="water.wind_speed" value=4.5]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="citadel_city" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_citadel_starport"
+display_name_id = "planet_citadel_city"
+module_id = "citadel_city"
+music_stem_manifest = "res://assets/audio/stems/citadel_city.stems.json"
+sky_preset = "citadel_golden_siege"
+visibility_json = "{\"gabor_tower_crown_palace\":[\"royal_causeway_siege\"],\"merchant_fountain_plaza\":[\"starport_barricade\",\"royal_causeway_siege\"],\"royal_causeway_siege\":[\"merchant_fountain_plaza\",\"gabor_tower_crown_palace\"],\"starport_barricade\":[\"merchant_fountain_plaza\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 14
+walkmesh_json = "[{\"room_id\":\"starport_barricade\",\"vertices\":[[-13.0,2.0037754,28.0],[13.0,2.0037754,28.0],[13.0,2.0037754,48.0]],\"surface\":\"Metal\"},{\"room_id\":\"starport_barricade\",\"vertices\":[[-13.0,2.0037754,28.0],[13.0,2.0037754,48.0],[-13.0,2.0037754,48.0]],\"surface\":\"Metal\"},{\"room_id\":\"merchant_fountain_plaza\",\"vertices\":[[-15.0,4.9848466,-1.0],[15.0,4.9848466,-1.0],[15.0,4.9848466,25.0]],\"surface\":\"Walk\"},{\"room_id\":\"merchant_fountain_plaza\",\"vertices\":[[-15.0,4.9848466,-1.0],[15.0,4.9848466,25.0],[-15.0,4.9848466,25.0]],\"surface\":\"Walk\"},{\"room_id\":\"royal_causeway_siege\",\"vertices\":[[-10.0,10.401954,-26.0],[10.0,10.401954,-26.0],[10.0,10.401954,-2.0]],\"surface\":\"Walk\"},{\"room_id\":\"royal_causeway_siege\",\"vertices\":[[-10.0,10.401954,-26.0],[10.0,10.401954,-2.0],[-10.0,10.401954,-2.0]],\"surface\":\"Walk\"},{\"room_id\":\"gabor_tower_crown_palace\",\"vertices\":[[-16.0,13.0,-50.0],[16.0,13.0,-50.0],[16.0,13.0,-26.0]],\"surface\":\"Carpet\"},{\"room_id\":\"gabor_tower_crown_palace\",\"vertices\":[[-16.0,13.0,-50.0],[16.0,13.0,-26.0],[-16.0,13.0,-26.0]],\"surface\":\"Carpet\"},{\"room_id\":\"gabor_tower_crown_palace\",\"vertices\":[[-4.0,13.0,-38.0],[4.0,13.0,-38.0],[4.0,10.401954,-14.0]],\"surface\":\"Walk\"},{\"room_id\":\"gabor_tower_crown_palace\",\"vertices\":[[-4.0,13.0,-38.0],[4.0,10.401954,-14.0],[-4.0,10.401954,-14.0]],\"surface\":\"Walk\"},{\"room_id\":\"merchant_fountain_plaza\",\"vertices\":[[-4.0,4.9848466,12.0],[4.0,4.9848466,12.0],[4.0,2.0037754,38.0]],\"surface\":\"Walk\"},{\"room_id\":\"merchant_fountain_plaza\",\"vertices\":[[-4.0,4.9848466,12.0],[4.0,2.0037754,38.0],[-4.0,2.0037754,38.0]],\"surface\":\"Walk\"},{\"room_id\":\"merchant_fountain_plaza\",\"vertices\":[[4.0,4.9848466,12.0],[-4.0,4.9848466,12.0],[-4.0,10.401954,-14.0]],\"surface\":\"Walk\"},{\"room_id\":\"merchant_fountain_plaza\",\"vertices\":[[4.0,4.9848466,12.0],[-4.0,10.401954,-14.0],[4.0,10.401954,-14.0]],\"surface\":\"Walk\"}]"
+
+[node id="3:1" name="starport_barricade" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(13.0, 6.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/citadel_city/starport_barricade.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 2.0037754, 38.0)
+rotation_yaw_deg = 180.0
+
+[node id="4:1" name="merchant_fountain_plaza" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(15.0, 7.0, 13.0)
+kit_asset = ResourcePath("res://assets/kits/citadel_city/fountain_plaza.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 4.9848466, 12.0)
+rotation_yaw_deg = 180.0
+
+[node id="5:1" name="royal_causeway_siege" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 6.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/citadel_city/royal_causeway.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 10.401954, -14.0)
+rotation_yaw_deg = 180.0
+
+[node id="6:1" name="gabor_tower_crown_palace" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(16.0, 11.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/citadel_city/gabor_tower_palace.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 13.0, -38.0)
+rotation_yaw_deg = 0.0
+
+[node id="7:1" name="wp_citadel_starport" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_citadel_starport"
+locked = false
+placement_id = "wp_citadel_starport"
+placement_kind = "Waypoint"
+position = Vec3(0.0, 2.0037754, 38.0)
+room_id = "starport_barricade"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="8:1" name="npc_jem_citadel_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_citadel_hero"
+placement_kind = "Npc"
+position = Vec3(2.0, 2.0037754, 36.0)
+posture_max = 100.0
+room_id = "starport_barricade"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="9:1" name="placeable_citadel_grand_fountain" type="StaticBody3D" parent="4:1" groups=["fountain", "water_landmark", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/citadel_city/marble_fountain.kit.json")
+display_name_id = "placeable_citadel_grand_fountain"
+locked = false
+placement_id = "placeable_citadel_grand_fountain"
+placement_kind = "Placeable"
+position = Vec3(0.0, 4.9848466, 12.0)
+room_id = "merchant_fountain_plaza"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="10:1" name="enemy_siege_vanguard_01" type="CharacterBody3D" parent="5:1" groups=["enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/siege_trooper.mesh.json")
+display_name_id = "order_ancient"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_siege_vanguard_01"
+placement_kind = "Npc"
+position = Vec3(0.0, 10.401954, -14.0)
+posture_max = 85.0
+room_id = "royal_causeway_siege"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="11:1" name="npc_gabor_tower_sovereign" type="CharacterBody3D" parent="6:1" groups=["palace", "dialogue", "quest_climax", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/citadel_sovereign.persona.json")
+display_name_id = "npc_gabor_tower_sovereign"
+locked = false
+placement_id = "npc_gabor_tower_sovereign"
+placement_kind = "Npc"
+position = Vec3(0.0, 13.0, -42.0)
+room_id = "gabor_tower_crown_palace"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="12:1" name="trans_return_dove_citadel" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_citadel"
+placement_kind = "ModuleTransition"
+position = Vec3(0.0, 2.0037754, 44.0)
+room_id = "starport_barricade"
+rotation_yaw_deg = 0.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="13:1" name="floor_starport_barricade" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 1.7537754, 38.0)
+room_id = "starport_barricade"
+size = Vec3(26.0, 0.5, 20.0)
+
+[node id="14:1" name="floor_merchant_fountain_plaza" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 4.7348466, 12.0)
+room_id = "merchant_fountain_plaza"
+size = Vec3(30.0, 0.5, 26.0)
+
+[node id="15:1" name="floor_royal_causeway_siege" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 10.151954, -14.0)
+room_id = "royal_causeway_siege"
+size = Vec3(20.0, 0.5, 24.0)
+
+[node id="16:1" name="floor_gabor_tower_crown_palace" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 12.75, -38.0)
+room_id = "gabor_tower_crown_palace"
+size = Vec3(32.0, 0.5, 24.0)
+
+[node id="17:1" name="env_citadel_city" type="WorldEnvironment" parent="1:1" groups=["environment"]]
+biome = "SiegeCapital"
+day_of_year = 175.0
+fog_density = 0.008
+kotor_parity = "Onderon"
+latitude_deg = 37.5
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "citadel_golden_siege"
+solar_time_hours = 16.4
+turbidity = 3.4
+wetness = 0.3
+
+[node id="18:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="19:1" name="StarlightSpringArm" type="SpringArm3D" parent="8:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="20:1" name="StarlightMainCamera3D" type="Camera3D" parent="19:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="21:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="22:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="23:1" name="CitadelFountainPlazas" type="OceanWater3D" parent="1:1" groups=["water", "fountain_plazas"]]
+choppiness = 0.3
+depth_min_m = -1.1
+foam_threshold = 0.7
+jerlov_turbidity = 0.18
+position = Vec3(0.0, 4.8848467, 12.0)
+swell_height = 0.08
+water_authority = "WorldField+FountainBasin"
+water_biome_tag = "fountain_plazas"
+wind_speed = 4.5
+
+[node id="24:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 10
+corridor_count = 1
+ground_digest_hex = "06fdb82de9cc5825"
+ground_revision = 3
+max_elevation_m = 16.5
+min_elevation_m = 2.0
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 1
+rock_outcrop_count = 8
+surface_response_profile = "GraniteFlagstone+FountainWetBasalt"
+world_field_cells = 1225
+world_field_digest_hex = "8847a2d4c008ab0e"
+
+[node id="25:1" name="citadel_bastion_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 9.5
+position = Vec3(-34.0, 5.0959697, 22.0)
+radius_m = 4.199999809265137
+rock_archetype = "LayeredSandstone"
+triangle_count = 432
+
+[node id="26:1" name="citadel_bastion_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 9.5
+position = Vec3(34.0, 5.102342, 22.0)
+radius_m = 4.199999809265137
+rock_archetype = "LayeredSandstone"
+triangle_count = 432
+
+[node id="27:1" name="citadel_bastion_outcrop_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 11.0
+position = Vec3(-34.0, 13.849041, -24.0)
+radius_m = 4.5
+rock_archetype = "LayeredSandstone"
+triangle_count = 432
+
+[node id="28:1" name="citadel_bastion_outcrop_03" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 11.0
+position = Vec3(34.0, 13.855413, -24.0)
+radius_m = 4.5
+rock_archetype = "LayeredSandstone"
+triangle_count = 432
+
+[node id="29:1" name="citadel_bastion_cascade_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.6219723224639893
+position = Vec3(30.697433, 7.7713614, 6.171253)
+radius_m = 0.4607202410697937
+rock_archetype = "LayeredSandstone"
+triangle_count = 432
+
+[node id="30:1" name="citadel_bastion_cascade_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 1.713431715965271
+position = Vec3(23.299726, 4.6744356, 14.408984)
+radius_m = 1.2692086696624756
+rock_archetype = "LayeredSandstone"
+triangle_count = 432
+
+[node id="31:1" name="citadel_courtyard_oak_tree_00" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2248
+canopy_triangles = 1768
+position = Vec3(43.504333, 8.320371, 12.770569)
+scale = 1.079099416732788
+species = "urban_street_oak"
+
+[node id="32:1" name="citadel_courtyard_oak_tree_01" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2248
+canopy_triangles = 1768
+position = Vec3(-16.684631, 5.9736023, 7.1157074)
+scale = 1.091554880142212
+species = "urban_street_oak"
+
+[node id="33:1" name="citadel_courtyard_oak_tree_02" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2248
+canopy_triangles = 1768
+position = Vec3(41.204002, 10.28397, 2.6633873)
+scale = 1.2402830123901367
+species = "urban_street_oak"
+
+[node id="34:1" name="citadel_courtyard_oak_tree_03" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2248
+canopy_triangles = 1768
+position = Vec3(14.608986, 2.7562826, 25.890038)
+scale = 1.3007899522781372
+species = "urban_street_oak"
+
+[node id="35:1" name="citadel_courtyard_oak_tree_04" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2248
+canopy_triangles = 1768
+position = Vec3(16.838394, 3.6360445, 19.56522)
+scale = 1.012454628944397
+species = "urban_street_oak"
+
+[node id="36:1" name="citadel_courtyard_oak_tree_05" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2248
+canopy_triangles = 1768
+position = Vec3(25.178223, 9.646966, -6.9545174)
+scale = 1.1078108549118042
+species = "urban_street_oak"

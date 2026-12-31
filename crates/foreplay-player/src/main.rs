@@ -83,8 +83,10 @@ mod showcase_wisp;
 mod temple_sound;
 mod temple_view;
 
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
 use foreplay_ir::{IrScene, IrValue, NodeId};
+use foreplay_platform::KeyCode as PlatformKeyCode;
+use foreplay_platform::input_map::InputEvent;
 use foreplay_player::portable_persona::PortablePersonaScene;
 use foreplay_player::runtime::create_ir_node;
 use foreplay_player::showcase::Game;
@@ -795,6 +797,238 @@ fn sync_request(
     client.read_event().expect("read event succeeds")
 }
 
+/// Interactive input + swapchain-blit controller for generic `.fscn` scenes launched in
+/// `--windowed` mode (forwarding WASD / Arrow / Space / E into both [`HydratedGameSession`]
+/// and [`PlayerRuntime::input_server`] and uploading rendered RGBA8 frames into the swapchain).
+struct GenericFscnView {
+    session: HydratedGameSession,
+    pressed_keys: std::collections::BTreeSet<KeyCode>,
+    jump_queued: bool,
+    interact_queued: bool,
+    blitter: wgpu::util::TextureBlitter,
+    staging: Option<(wgpu::Texture, u32, u32, wgpu::TextureFormat)>,
+}
+
+impl GenericFscnView {
+    fn new(scene: IrScene, device: &wgpu::Device, swapchain_format: wgpu::TextureFormat) -> Self {
+        Self {
+            session: HydratedGameSession::from_ir_scene(scene),
+            pressed_keys: std::collections::BTreeSet::new(),
+            jump_queued: false,
+            interact_queued: false,
+            blitter: wgpu::util::TextureBlitter::new(device, swapchain_format),
+            staging: None,
+        }
+    }
+
+    fn map_platform_key(code: KeyCode) -> Option<PlatformKeyCode> {
+        match code {
+            KeyCode::KeyW => Some(PlatformKeyCode::KeyW),
+            KeyCode::KeyA => Some(PlatformKeyCode::KeyA),
+            KeyCode::KeyS => Some(PlatformKeyCode::KeyS),
+            KeyCode::KeyD => Some(PlatformKeyCode::KeyD),
+            KeyCode::KeyE => Some(PlatformKeyCode::KeyE),
+            KeyCode::Space => Some(PlatformKeyCode::Space),
+            KeyCode::ArrowUp => Some(PlatformKeyCode::ArrowUp),
+            KeyCode::ArrowDown => Some(PlatformKeyCode::ArrowDown),
+            KeyCode::ArrowLeft => Some(PlatformKeyCode::ArrowLeft),
+            KeyCode::ArrowRight => Some(PlatformKeyCode::ArrowRight),
+            KeyCode::ShiftLeft => Some(PlatformKeyCode::ShiftLeft),
+            KeyCode::ShiftRight => Some(PlatformKeyCode::ShiftRight),
+            KeyCode::Enter => Some(PlatformKeyCode::Enter),
+            KeyCode::Tab => Some(PlatformKeyCode::Tab),
+            _ => None,
+        }
+    }
+
+    fn key(&mut self, code: KeyCode, pressed: bool, runtime: Option<&mut PlayerRuntime>) {
+        if pressed {
+            self.pressed_keys.insert(code);
+            if code == KeyCode::Space {
+                self.jump_queued = true;
+            }
+            if code == KeyCode::KeyE {
+                self.interact_queued = true;
+            }
+        } else {
+            self.pressed_keys.remove(&code);
+        }
+
+        if let (Some(rt), Some(pk)) = (runtime, Self::map_platform_key(code)) {
+            let shift = self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                || self.pressed_keys.contains(&KeyCode::ShiftRight);
+            rt.input_server.feed_event(InputEvent::Key {
+                key: pk,
+                pressed,
+                ctrl: false,
+                shift,
+                alt: false,
+                meta: false,
+            });
+        }
+    }
+
+    fn focus_lost(&mut self, mut runtime: Option<&mut PlayerRuntime>) {
+        let held: Vec<KeyCode> = self.pressed_keys.iter().copied().collect();
+        self.pressed_keys.clear();
+        self.jump_queued = false;
+        self.interact_queued = false;
+        if let Some(rt) = runtime.as_mut() {
+            for code in held {
+                if let Some(pk) = Self::map_platform_key(code) {
+                    rt.input_server.feed_event(InputEvent::Key {
+                        key: pk,
+                        pressed: false,
+                        ctrl: false,
+                        shift: false,
+                        alt: false,
+                        meta: false,
+                    });
+                }
+            }
+        }
+    }
+
+    fn step(&mut self, runtime: &mut PlayerRuntime) {
+        let mut x = 0.0_f32;
+        let mut y = 0.0_f32;
+        if self.pressed_keys.contains(&KeyCode::KeyA)
+            || self.pressed_keys.contains(&KeyCode::ArrowLeft)
+        {
+            x -= 1.0;
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyD)
+            || self.pressed_keys.contains(&KeyCode::ArrowRight)
+        {
+            x += 1.0;
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyW)
+            || self.pressed_keys.contains(&KeyCode::ArrowUp)
+        {
+            y += 1.0;
+        }
+        if self.pressed_keys.contains(&KeyCode::KeyS)
+            || self.pressed_keys.contains(&KeyCode::ArrowDown)
+        {
+            y -= 1.0;
+        }
+        let jump = std::mem::take(&mut self.jump_queued);
+        let interact = std::mem::take(&mut self.interact_queued);
+
+        self.session
+            .apply_generic_input(Vec2::new(x, y), jump, interact);
+        // Step HydratedGameSession at 120 Hz (2 fixed substeps per 60 Hz frame).
+        self.session.step_120hz();
+        self.session.step_120hz();
+
+        // Mirror live focal movement back onto the scene's primary player/hero node so
+        // `runtime.render_rgba` reflects interactive WASD/Space/Arrow movement immediately.
+        let focal = self.session.focal_position().to_array();
+        if let Some(player_node) = runtime
+            .scene_tree
+            .active_scene
+            .nodes
+            .values_mut()
+            .find(|n| {
+                n.groups.iter().any(|g| g == "players" || g == "hero")
+                    || n.class_name == "CharacterBody3D"
+                    || n.name.to_ascii_lowercase().contains("player")
+                    || n.name.to_ascii_lowercase().contains("hero")
+            })
+        {
+            player_node
+                .properties
+                .insert("position".into(), IrValue::Vec3(focal));
+        }
+    }
+
+    fn draw(&mut self, runtime: &mut PlayerRuntime, target: &wgpu::Texture) -> Result<(), String> {
+        let width = target.width().max(1);
+        let height = target.height().max(1);
+        let rendered = runtime
+            .render_rgba(width, height)
+            .map_err(|err| format!("generic .fscn render_rgba failed: {err}"))?;
+        let device = runtime
+            .render_device
+            .device()
+            .ok_or("missing GPU device for generic .fscn blit")?;
+        let queue = runtime
+            .render_device
+            .queue()
+            .ok_or("missing GPU queue for generic .fscn blit")?;
+
+        let src_format = if target.format().is_srgb() {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+
+        let needs_recreate = !matches!(
+            &self.staging,
+            Some((_, w, h, fmt)) if *w == rendered.width && *h == rendered.height && *fmt == src_format
+        );
+        if needs_recreate {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("generic_fscn_rgba8_staging"),
+                size: wgpu::Extent3d {
+                    width: rendered.width.max(1),
+                    height: rendered.height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: src_format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.staging = Some((tex, rendered.width, rendered.height, src_format));
+        }
+
+        let Some((staging_tex, tex_w, tex_h, _)) = &self.staging else {
+            return Err("missing staging texture for generic .fscn blit".into());
+        };
+        let expected_bytes = (*tex_w as usize)
+            .saturating_mul(*tex_h as usize)
+            .saturating_mul(4);
+        if rendered.rgba8.len() < expected_bytes {
+            return Err(format!(
+                "short RGBA8 buffer: got {} bytes, need {expected_bytes}",
+                rendered.rgba8.len()
+            ));
+        }
+
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: staging_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &rendered.rgba8[..expected_bytes],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * (*tex_w)),
+                rows_per_image: Some(*tex_h),
+            },
+            wgpu::Extent3d {
+                width: *tex_w,
+                height: *tex_h,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        let src_view = staging_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let dst_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("generic_fscn_swapchain_blit"),
+        });
+        self.blitter.copy(device, &mut encoder, &src_view, &dst_view);
+        queue.submit(Some(encoder.finish()));
+        Ok(())
+    }
+}
+
 /// Minimal winit 0.30 desktop window runner
 struct PlayerApp {
     scene: IrScene,
@@ -805,6 +1039,7 @@ struct PlayerApp {
     presenter: Option<SurfaceSwapchainPresenter<'static>>,
     baked_probe_launch: Option<baked_probe_view::Launch>,
     baked_probe_view: Option<baked_probe_view::View>,
+    generic_fscn: Option<GenericFscnView>,
     temple: Option<temple_view::TempleView>,
     mounted: Option<hyper_view::Options>,
     hyper: Option<hyper_view::View>,
@@ -1016,6 +1251,18 @@ impl ApplicationHandler for PlayerApp {
                             }
                         }
                     }
+                    if self.hyper.is_none()
+                        && self.oxide.is_none()
+                        && self.temple.is_none()
+                        && self.showcase.is_none()
+                        && self.baked_probe_view.is_none()
+                    {
+                        self.generic_fscn = Some(GenericFscnView::new(
+                            self.scene.clone(),
+                            device,
+                            presenter.format(),
+                        ));
+                    }
                     self.presenter = Some(presenter);
                 } else if self.mounted.is_some()
                     || self.oxide_mode
@@ -1124,6 +1371,8 @@ impl ApplicationHandler for PlayerApp {
                         if code == KeyCode::KeyR && event.state.is_pressed() {
                             view.restart(&self.scene);
                         }
+                    } else if let Some(view) = &mut self.generic_fscn {
+                        view.key(code, event.state.is_pressed(), self.runtime.as_mut());
                     }
                 }
             }
@@ -1192,6 +1441,9 @@ impl ApplicationHandler for PlayerApp {
                 if let Some(view) = &mut self.temple {
                     view.focus_lost();
                 }
+                if let Some(view) = &mut self.generic_fscn {
+                    view.focus_lost(self.runtime.as_mut());
+                }
             }
             WindowEvent::Occluded(false) => {
                 self.retry.wake();
@@ -1224,10 +1476,10 @@ impl ApplicationHandler for PlayerApp {
                         runtime.poll_debug_ipc();
                         runtime.poll_polyamour_live_link();
                     } else {
-                        runtime.step_frame(1.0 / 60.0);
-                        if self.baked_probe_view.is_none() {
-                            let _ = runtime.render_rgba(800, 600);
+                        if let Some(view) = &mut self.generic_fscn {
+                            view.step(runtime);
                         }
+                        runtime.step_frame(1.0 / 60.0);
                     }
 
                     if let (Some(presenter), Some(device), Some(queue)) = (
@@ -1294,6 +1546,13 @@ impl ApplicationHandler for PlayerApp {
                             oxide_quit = v.quit;
                         }
                         if let Some(view) = &mut self.baked_probe_view
+                            && let Err(error) = view.draw(runtime, &frame.texture)
+                        {
+                            self.failure = Some(error);
+                            event_loop.exit();
+                            return;
+                        }
+                        if let Some(view) = &mut self.generic_fscn
                             && let Err(error) = view.draw(runtime, &frame.texture)
                         {
                             self.failure = Some(error);
@@ -1391,6 +1650,7 @@ fn run_windowed_with_personas(
         presenter: None,
         baked_probe_launch,
         baked_probe_view: None,
+        generic_fscn: None,
         temple: None,
         hyper: None,
         oxide_mode: args

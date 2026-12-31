@@ -75,10 +75,12 @@ otherwise the next agent will rebuild it.
 | Waterfall authoring and contacts | [WATERFALLS.md](WATERFALLS.md) | Authored river/bed/spillway plus Neptune waterfall and plunge couplings |
 | Shooting, projectiles, hit feedback | [COMBAT_SISKO.md](COMBAT_SISKO.md) | Sisko for projectile/hit results; Foreplay owns input/camera/animation; Oxide owns gear/ammo |
 | Survival, inventory, building, saves, co-op | [OXIDE.md](OXIDE.md) | `oxide-mst` fixed-tick authoritative world; native player adapter |
+| KOTOR-style cRPG modules, 2DA tables, dialogue, RTwP d20, influence, event scripts | [KOTOR_RPG.md](KOTOR_RPG.md) | `foreplay-rpg::{kotor_immersive,kotor_modules}`; `foreplay-script::kotor_events`; `foreplay-core::humanoid_retarget` |
 | Cars, trucks, driving feel, road surface | [DRIVING.md](DRIVING.md) | `foreplay-gameplay::vehicle`; Causeway for road support/runoff; Kotor only once wired |
 | Wetness, grip, mud, snow, footprints, shared surface response | [GAUSSIAN_CAUSAL_FIELD.md](GAUSSIAN_CAUSAL_FIELD.md) | `foreplay-core::causal_field::WorldField` + `ResponsePalette`; render splats are projections |
+| RaysGauss 3DGS/4DGS wire bridge, SDF bricks, Actor Soul, SexOS slabs | [RAYSGAUSS.md](RAYSGAUSS.md) | `foreplay-raysgauss` (`MPL-2.0`); read-only `WorldField` push-forward, `GpuSparseSdfTree`, `CoordFrame`, `HostDirectStorageLend` |
 | Weather, snowfall, contact trails, ice | [SNOW_WEATHER.md](SNOW_WEATHER.md) | The scene's existing pack/schedule/contact owner; [`foreplay-snow`](../../crates/foreplay-snow/README.md) for snow that is dug, packed, thrown or built with |
-| Fernbank or Rainline scenes and their variations | [FERNBANK_RAINLINE.md](FERNBANK_RAINLINE.md) | Reference executables and design records, not drop-in libraries |
+| Fernbank or Rainline scenes and their variations | [FERNBANK_RAINLINE.md](FERNBANK_RAINLINE.md) | Promoted reusable `MPL-2.0` AAA world/water/mechanics bases in `foreplay_player::rainline` & `foreplay_player::fernbank_island` (plus thin `rainline` / `fernbank_island` binaries) |
 
 The new headless contract example is
 [`crates/foreplay-physics/examples/agent_starter.rs`](../../crates/foreplay-physics/examples/agent_starter.rs).
@@ -101,7 +103,7 @@ Do not copy a pin from a guide, a sibling checkout or a branch without checking
 | Neptune | `neptune v0.3.0`, `default-features = false`, feature `vapor` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | `0d57c00959f6259fcd6a71a59f65233d08a516ee` | Used by the native player. A newer local Neptune checkout is **not** a dependency. |
 | Oxide MST | `oxide-mst v0.1.0` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | `d2a367d8fb910e78f68eb4c4631d47ad7859f365` | Used by `--oxide` / `--mst` and the `oxide_mst` adapter modules. |
 | Causeway | `rev = c80c625…` in [foreplay-terrain](../../crates/foreplay-terrain/Cargo.toml) | `c80c625058bd0dc9a9bfb993293d008b5255885e` | Used for road/trail support and runoff. |
-| Sisko | — | — | Not in this Cargo graph. `sisko-core v0.1.0` exists separately; do not import it from a GAME task until the pin and adapter are added in ENGINE R&D. |
+| Sisko | `sisko-core v0.1.0` (`rev = 8a31ead…`) in [foreplay-fps](../../crates/foreplay-fps/Cargo.toml) | `8a31ead46aae55685357b1c3754d027ca76272cf` | Pinned (`MPL-2.0`) and wired via `foreplay_fps::sisko_bridge` (120 Hz fixed-step `SiskoBallisticWorld` + single-delivery `SiskoHitProposal`). |
 | Kotor Drive | — | — | Not in this Cargo graph. Treat it as a transfer-case/replay boundary, not an installed physics engine. |
 
 The `codex/project-capabilities` worktree contains a more complete `foreplay-kit`

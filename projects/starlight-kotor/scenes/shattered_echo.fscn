@@ -1,0 +1,307 @@
+[foreplay_scene name="shattered_echo" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=1.85]
+[feel_spec key="water.swell_height" value=2.6]
+[feel_spec key="water.wind_speed" value=24.0]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="shattered_echo" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_shattered_echo_breach"
+display_name_id = "planet_shattered_echo"
+module_id = "shattered_echo"
+music_stem_manifest = "res://assets/audio/stems/shattered_echo.stems.json"
+sky_preset = "shattered_echo_lightning_maelstrom"
+visibility_json = "{\"armada_wall_mech_trench\":[\"storm_ocean_dive_breach\",\"starlight_rooftop_uplink\"],\"echo_bridge_gauntlet\":[\"starlight_rooftop_uplink\",\"shattered_echo_core\"],\"shattered_echo_core\":[\"echo_bridge_gauntlet\"],\"starlight_rooftop_uplink\":[\"armada_wall_mech_trench\",\"echo_bridge_gauntlet\"],\"storm_ocean_dive_breach\":[\"armada_wall_mech_trench\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 18
+walkmesh_json = "[{\"room_id\":\"storm_ocean_dive_breach\",\"vertices\":[[-14.0,0.65382373,34.0],[14.0,0.65382373,34.0],[14.0,0.65382373,54.0]],\"surface\":\"Water\"},{\"room_id\":\"storm_ocean_dive_breach\",\"vertices\":[[-14.0,0.65382373,34.0],[14.0,0.65382373,54.0],[-14.0,0.65382373,54.0]],\"surface\":\"Water\"},{\"room_id\":\"armada_wall_mech_trench\",\"vertices\":[[-13.0,5.6638513,9.0],[13.0,5.6638513,9.0],[13.0,5.6638513,31.0]],\"surface\":\"Metal\"},{\"room_id\":\"armada_wall_mech_trench\",\"vertices\":[[-13.0,5.6638513,9.0],[13.0,5.6638513,31.0],[-13.0,5.6638513,31.0]],\"surface\":\"Metal\"},{\"room_id\":\"starlight_rooftop_uplink\",\"vertices\":[[-14.0,14.446623,-12.0],[14.0,14.446623,-12.0],[14.0,14.446623,8.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"starlight_rooftop_uplink\",\"vertices\":[[-14.0,14.446623,-12.0],[14.0,14.446623,8.0],[-14.0,14.446623,8.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"echo_bridge_gauntlet\",\"vertices\":[[-10.0,22.850761,-34.0],[10.0,22.850761,-34.0],[10.0,22.850761,-14.0]],\"surface\":\"Metal\"},{\"room_id\":\"echo_bridge_gauntlet\",\"vertices\":[[-10.0,22.850761,-34.0],[10.0,22.850761,-14.0],[-10.0,22.850761,-14.0]],\"surface\":\"Metal\"},{\"room_id\":\"shattered_echo_core\",\"vertices\":[[-16.0,26.546177,-56.0],[16.0,26.546177,-56.0],[16.0,26.546177,-32.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"shattered_echo_core\",\"vertices\":[[-16.0,26.546177,-56.0],[16.0,26.546177,-32.0],[-16.0,26.546177,-32.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"armada_wall_mech_trench\",\"vertices\":[[-4.0,5.6638513,20.0],[4.0,5.6638513,20.0],[4.0,0.65382373,44.0]],\"surface\":\"Metal\"},{\"room_id\":\"armada_wall_mech_trench\",\"vertices\":[[-4.0,5.6638513,20.0],[4.0,0.65382373,44.0],[-4.0,0.65382373,44.0]],\"surface\":\"Metal\"},{\"room_id\":\"armada_wall_mech_trench\",\"vertices\":[[4.0,5.6638513,20.0],[-4.0,5.6638513,20.0],[-4.0,14.446623,-2.0]],\"surface\":\"Metal\"},{\"room_id\":\"armada_wall_mech_trench\",\"vertices\":[[4.0,5.6638513,20.0],[-4.0,14.446623,-2.0],[4.0,14.446623,-2.0]],\"surface\":\"Metal\"},{\"room_id\":\"echo_bridge_gauntlet\",\"vertices\":[[-4.0,22.850761,-24.0],[4.0,22.850761,-24.0],[4.0,14.446623,-2.0]],\"surface\":\"Metal\"},{\"room_id\":\"echo_bridge_gauntlet\",\"vertices\":[[-4.0,22.850761,-24.0],[4.0,14.446623,-2.0],[-4.0,14.446623,-2.0]],\"surface\":\"Metal\"},{\"room_id\":\"echo_bridge_gauntlet\",\"vertices\":[[4.0,22.850761,-24.0],[-4.0,22.850761,-24.0],[-4.0,26.546177,-44.0]],\"surface\":\"Metal\"},{\"room_id\":\"echo_bridge_gauntlet\",\"vertices\":[[4.0,22.850761,-24.0],[-4.0,26.546177,-44.0],[4.0,26.546177,-44.0]],\"surface\":\"Metal\"}]"
+
+[node id="3:1" name="storm_ocean_dive_breach" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 7.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/shattered_echo/storm_ocean_breach.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 0.65382373, 44.0)
+rotation_yaw_deg = 180.0
+
+[node id="4:1" name="armada_wall_mech_trench" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(13.0, 8.0, 11.0)
+kit_asset = ResourcePath("res://assets/kits/shattered_echo/armada_mech_trench.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 5.6638513, 20.0)
+rotation_yaw_deg = 180.0
+
+[node id="5:1" name="starlight_rooftop_uplink" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 9.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/shattered_echo/rooftop_uplink.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 14.446623, -2.0)
+rotation_yaw_deg = 180.0
+
+[node id="6:1" name="echo_bridge_gauntlet" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 8.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/shattered_echo/echo_gauntlet.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 22.850761, -24.0)
+rotation_yaw_deg = 180.0
+
+[node id="7:1" name="shattered_echo_core" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(16.0, 14.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/shattered_echo/shattered_core.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 26.546177, -44.0)
+rotation_yaw_deg = 0.0
+
+[node id="8:1" name="wp_shattered_echo_breach" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_shattered_echo_breach"
+locked = false
+placement_id = "wp_shattered_echo_breach"
+placement_kind = "Waypoint"
+position = Vec3(0.0, 0.65382373, 44.0)
+room_id = "storm_ocean_dive_breach"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="9:1" name="npc_jem_climax_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/tekkajem_armor.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_armor"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_climax_hero"
+placement_kind = "Npc"
+position = Vec3(2.0, 0.65382373, 42.0)
+posture_max = 100.0
+room_id = "storm_ocean_dive_breach"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="10:1" name="placeable_pegas_mech_trench_support" type="StaticBody3D" parent="4:1" groups=["mech_support", "armada_wall", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/personas/pegas.mech.json")
+display_name_id = "mech_pegas"
+locked = false
+placement_id = "placeable_pegas_mech_trench_support"
+placement_kind = "Placeable"
+position = Vec3(-4.0, 5.6638513, 20.0)
+room_id = "armada_wall_mech_trench"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="11:1" name="wb_starlight_rooftop_rally" type="StaticBody3D" parent="5:1" groups=["workbench", "rooftop_uplink", "interactive", "kotor_workbench"]]
+asset_path = ResourcePath("res://assets/props/amp_workbench.mesh.json")
+display_name_id = "wb_starlight_rooftop_rally"
+locked = false
+placement_id = "wb_starlight_rooftop_rally"
+placement_kind = "Workbench"
+position = Vec3(4.0, 14.446623, -2.0)
+room_id = "starlight_rooftop_uplink"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="12:1" name="enemy_armada_gauntlet_captain" type="CharacterBody3D" parent="6:1" groups=["enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/armada_vanguard.mesh.json")
+display_name_id = "order_ancient"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_armada_gauntlet_captain"
+placement_kind = "Npc"
+position = Vec3(0.0, 22.850761, -24.0)
+posture_max = 85.0
+room_id = "echo_bridge_gauntlet"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="13:1" name="boss_shattered_echo_finale" type="CharacterBody3D" parent="7:1" groups=["final_boss", "encore_showdown", "enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/shattered_echo_boss.mesh.json")
+display_name_id = "order_bad"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "boss_shattered_echo_finale"
+placement_kind = "Npc"
+position = Vec3(0.0, 26.546177, -48.0)
+posture_max = 85.0
+room_id = "shattered_echo_core"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="14:1" name="trans_extract_platinum_dove_climax" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_extract_platinum_dove_climax"
+placement_kind = "ModuleTransition"
+position = Vec3(0.0, 0.65382373, 50.0)
+room_id = "storm_ocean_dive_breach"
+rotation_yaw_deg = 0.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="15:1" name="floor_storm_ocean_dive_breach" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 0.40382373, 44.0)
+room_id = "storm_ocean_dive_breach"
+size = Vec3(28.0, 0.5, 20.0)
+
+[node id="16:1" name="floor_armada_wall_mech_trench" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 5.4138513, 20.0)
+room_id = "armada_wall_mech_trench"
+size = Vec3(26.0, 0.5, 22.0)
+
+[node id="17:1" name="floor_starlight_rooftop_uplink" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 14.196623, -2.0)
+room_id = "starlight_rooftop_uplink"
+size = Vec3(28.0, 0.5, 20.0)
+
+[node id="18:1" name="floor_echo_bridge_gauntlet" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 22.600761, -24.0)
+room_id = "echo_bridge_gauntlet"
+size = Vec3(20.0, 0.5, 20.0)
+
+[node id="19:1" name="floor_shattered_echo_core" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 26.296177, -44.0)
+room_id = "shattered_echo_core"
+size = Vec3(32.0, 0.5, 24.0)
+
+[node id="20:1" name="env_shattered_echo" type="WorldEnvironment" parent="1:1" groups=["environment", "noir"]]
+biome = "MegaStormRuin"
+day_of_year = 355.0
+fog_density = 0.02
+kotor_parity = "StarForge_Malachor"
+latitude_deg = -62.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "shattered_echo_lightning_maelstrom"
+solar_time_hours = 19.6
+turbidity = 6.5
+wetness = 0.96
+
+[node id="21:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="22:1" name="StarlightSpringArm" type="SpringArm3D" parent="9:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="23:1" name="StarlightMainCamera3D" type="Camera3D" parent="22:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="24:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="25:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="26:1" name="ShatteredEchoStormOcean" type="OceanWater3D" parent="1:1" groups=["water", "storm_ocean_dive"]]
+choppiness = 1.85
+depth_min_m = -45.0
+foam_threshold = 0.34
+jerlov_turbidity = 0.42
+position = Vec3(0.0, 0.0, 44.0)
+swell_height = 2.6
+water_authority = "neptune_v0_3_0+ProceduralRiverGenerator"
+water_biome_tag = "storm_ocean_dive"
+wind_speed = 24.0
+
+[node id="27:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 0
+corridor_count = 1
+ground_digest_hex = "93d239bf1e3cb966"
+ground_revision = 4
+max_elevation_m = 36.502315521240234
+min_elevation_m = -0.5143328309059143
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 0
+rock_outcrop_count = 13
+surface_response_profile = "StormWetBasalt+SeaFoamOceanDive+AlloyCore"
+world_field_cells = 1369
+world_field_digest_hex = "4caa56e6c267b90f"
+
+[node id="28:1" name="PlungePoolAnchor_00" type="Node3D" parent="1:1" groups=["water", "plunge_pool"]]
+drop_height_m = 15.75174617767334
+mist_intensity = 2.025174617767334
+pool_radius_m = 7.5
+position = Vec3(28.129198, 3.7482538, 6.440078)
+
+[node id="29:1" name="shattered_echo_monolith_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 15.0
+position = Vec3(-42.0, 10.109327, 34.0)
+radius_m = 4.800000190734863
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="30:1" name="shattered_echo_monolith_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 17.0
+position = Vec3(-44.0, 22.503963, 0.0)
+radius_m = 5.0
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="31:1" name="shattered_echo_monolith_outcrop_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 16.0
+position = Vec3(-42.0, 33.65854, -34.0)
+radius_m = 4.599999904632568
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="32:1" name="shattered_echo_monolith_outcrop_03" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 16.5
+position = Vec3(46.0, 34.38252, -34.0)
+radius_m = 4.599999904632568
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="33:1" name="shattered_echo_monolith_outcrop_04" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 14.5
+position = Vec3(46.0, 10.833309, 34.0)
+radius_m = 4.400000095367432
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="34:1" name="shattered_echo_monolith_cascade_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.48284050822257996
+position = Vec3(-30.143124, 32.48933, -40.50686)
+radius_m = 0.35765963792800903
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432

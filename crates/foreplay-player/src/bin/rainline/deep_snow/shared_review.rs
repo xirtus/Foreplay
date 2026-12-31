@@ -5,7 +5,7 @@ use super::{
     CELL, COLS, DeepPlay, DriveSession, EXIT_M, Field, Graphics, Lane, OFFSET, ParkedTruck, ROWS,
     STEP_S, SnowWalkResistance, VehicleInput, View, WalkInput, Walking, World,
 };
-use crate::{mud_k10, road, snow_tools::SnowAction, walk::WalkEvents};
+use crate::rainline::{mud_k10, road, snow_tools::SnowAction, walk::WalkEvents};
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use serde_json::{Value, json};
 use std::{error::Error, fs, path::Path};

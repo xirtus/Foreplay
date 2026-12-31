@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bounded voxel connectivity and rigid motion for the Rainline snow ledge.
 
-use crate::{Mesh, snow_ledge_mesh};
+use crate::rainline::{Mesh, snow_ledge_mesh};
 use bevy_math::{Quat, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;

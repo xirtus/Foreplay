@@ -5,7 +5,7 @@ use super::{
     BowWave, COLS, DeepPlay, DeepTruck, Field, Lane, PARTICLE_CAP, Particle, ROWS, TruckReceipt,
     Vec3,
 };
-use crate::{
+use crate::rainline::{
     mud_k10::K10,
     snow_tools::{SnowTools, SnowToolsCheckpoint},
     snowman_play::{SnowmanCheckpoint, SnowmanPlay},
@@ -298,8 +298,8 @@ pub(crate) fn snapshot_fingerprint(payload: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::snow_tools::SnowAction;
-    use crate::walk::WalkInput;
+    use crate::rainline::snow_tools::SnowAction;
+    use crate::rainline::walk::WalkInput;
     use bevy_math::Vec2;
     use foreplay_physics::vehicle::VehicleInput;
     use std::fs;

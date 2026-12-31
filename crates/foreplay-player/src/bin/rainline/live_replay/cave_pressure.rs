@@ -9,7 +9,7 @@ use foreplay_ir::{EditorCommand, IrValue};
 use foreplay_polyamour::RainlineCavePortalId;
 
 use super::{CAPTURE_TIME, Command, Response, TIMEOUT, request_in, support};
-use crate::{
+use crate::rainline::{
     View, World,
     checkpoint::Checkpoint,
     graphics::{Graphics, cave_portal_view},
@@ -427,7 +427,7 @@ struct LiveFlowReceipt {
 }
 
 fn flow_check(
-    edit: &crate::live_reach::CaveUpdate,
+    edit: &crate::rainline::live_reach::CaveUpdate,
     moved_passage: usize,
     expected: SurfaceTransfer,
 ) -> Result<LiveFlowReceipt, Box<dyn Error>> {

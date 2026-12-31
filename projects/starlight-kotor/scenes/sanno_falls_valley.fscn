@@ -1,0 +1,380 @@
+[foreplay_scene name="sanno_falls_valley" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=0.72]
+[feel_spec key="water.swell_height" value=0.32]
+[feel_spec key="water.wind_speed" value=5.5]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="sanno_falls_valley" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = false
+default_spawn_waypoint = "wp_sanno_meadow_arrival"
+display_name_id = "planet_earth"
+module_id = "sanno_falls_valley"
+music_stem_manifest = "res://assets/audio/stems/sanno_falls_epilogue.stems.json"
+sky_preset = "sanno_golden_epilogue"
+visibility_json = "{\"rainbow_overlook_terrace\":[\"starlight_meadow_landing\",\"sanno_plunge_basin\",\"upper_cliff_shrine\"],\"sanno_plunge_basin\":[\"rainbow_overlook_terrace\",\"upper_cliff_shrine\"],\"starlight_meadow_landing\":[\"rainbow_overlook_terrace\"],\"upper_cliff_shrine\":[\"rainbow_overlook_terrace\",\"sanno_plunge_basin\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 8
+walkmesh_json = "[{\"room_id\":\"starlight_meadow_landing\",\"vertices\":[[-36.0,4.7817287,-40.0],[-8.0,4.7817287,-40.0],[-8.0,4.7817287,-12.0]],\"surface\":\"Walk\"},{\"room_id\":\"starlight_meadow_landing\",\"vertices\":[[-36.0,4.7817287,-40.0],[-8.0,4.7817287,-12.0],[-36.0,4.7817287,-12.0]],\"surface\":\"Walk\"},{\"room_id\":\"rainbow_overlook_terrace\",\"vertices\":[[-32.0,3.7178857,-10.0],[-8.0,3.7178857,-10.0],[-8.0,3.7178857,14.0]],\"surface\":\"Walk\"},{\"room_id\":\"rainbow_overlook_terrace\",\"vertices\":[[-32.0,3.7178857,-10.0],[-8.0,3.7178857,14.0],[-32.0,3.7178857,14.0]],\"surface\":\"Walk\"},{\"room_id\":\"sanno_plunge_basin\",\"vertices\":[[-9.926546,3.7216282,-10.27469],[18.073454,3.7216282,-10.27469],[18.073454,3.7216282,17.725311]],\"surface\":\"Water\"},{\"room_id\":\"sanno_plunge_basin\",\"vertices\":[[-9.926546,3.7216282,-10.27469],[18.073454,3.7216282,17.725311],[-9.926546,3.7216282,17.725311]],\"surface\":\"Water\"},{\"room_id\":\"upper_cliff_shrine\",\"vertices\":[[-34.0,24.107176,18.0],[-10.0,24.107176,18.0],[-10.0,24.107176,42.0]],\"surface\":\"Walk\"},{\"room_id\":\"upper_cliff_shrine\",\"vertices\":[[-34.0,24.107176,18.0],[-10.0,24.107176,42.0],[-34.0,24.107176,42.0]],\"surface\":\"Walk\"}]"
+
+[node id="3:1" name="starlight_meadow_landing" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 6.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/earth_sanno/meadow_landing.kit.json")
+planar_reflection = false
+position = Vec3(-22.0, 4.7817287, -26.0)
+rotation_yaw_deg = 0.0
+
+[node id="4:1" name="rainbow_overlook_terrace" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 6.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/earth_sanno/rainbow_overlook.kit.json")
+planar_reflection = false
+position = Vec3(-20.0, 3.7178857, 2.0)
+rotation_yaw_deg = 0.0
+
+[node id="5:1" name="sanno_plunge_basin" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 8.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/earth_sanno/sanno_plunge_pool.kit.json")
+planar_reflection = true
+position = Vec3(4.0734534, 3.7216282, 3.7253103)
+rotation_yaw_deg = 0.0
+
+[node id="6:1" name="upper_cliff_shrine" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 6.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/earth_sanno/cliff_shrine.kit.json")
+planar_reflection = false
+position = Vec3(-22.0, 24.107176, 30.0)
+rotation_yaw_deg = 0.0
+
+[node id="7:1" name="wp_sanno_meadow_arrival" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_sanno_meadow_arrival"
+locked = false
+placement_id = "wp_sanno_meadow_arrival"
+placement_kind = "Waypoint"
+position = Vec3(-22.0, 4.7817287, -28.0)
+room_id = "starlight_meadow_landing"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="8:1" name="npc_jem_sanno_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_sanno_hero"
+placement_kind = "Npc"
+position = Vec3(-22.0, 4.7817287, -24.0)
+posture_max = 100.0
+room_id = "starlight_meadow_landing"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="9:1" name="npc_synergy_sanno_epilogue" type="CharacterBody3D" parent="4:1" groups=["companion", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/synergy.persona.json")
+display_name_id = "companion_synergy"
+locked = false
+placement_id = "npc_synergy_sanno_epilogue"
+placement_kind = "Npc"
+position = Vec3(-18.0, 3.7178857, 2.0)
+room_id = "rainbow_overlook_terrace"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="10:1" name="placeable_starlight_guitar_stand" type="StaticBody3D" parent="6:1" groups=["epilogue_shrine", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/props/starlight_amp_shrine.mesh.json")
+display_name_id = "placeable_starlight_guitar_stand"
+locked = false
+placement_id = "placeable_starlight_guitar_stand"
+placement_kind = "Placeable"
+position = Vec3(-22.0, 24.107176, 32.0)
+room_id = "upper_cliff_shrine"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="11:1" name="cam_sanno_falls_vista" type="Camera3D" parent="4:1" groups=["camera_anchor", "kotor_cameraanchor"]]
+display_name_id = "cam_sanno_falls_vista"
+locked = false
+placement_id = "cam_sanno_falls_vista"
+placement_kind = "CameraAnchor"
+position = Vec3(-16.0, 6.917886, -2.0)
+room_id = "rainbow_overlook_terrace"
+rotation_yaw_deg = -60.0
+security_dc = 0
+
+[node id="12:1" name="trans_return_dove_sanno" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/meadow_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_sanno"
+placement_kind = "ModuleTransition"
+position = Vec3(-22.0, 4.7817287, -36.0)
+room_id = "starlight_meadow_landing"
+rotation_yaw_deg = 0.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="13:1" name="floor_starlight_meadow_landing" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-22.0, 4.5317287, -26.0)
+room_id = "starlight_meadow_landing"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="14:1" name="floor_rainbow_overlook_terrace" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-20.0, 3.4678857, 2.0)
+room_id = "rainbow_overlook_terrace"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="15:1" name="floor_sanno_plunge_basin" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(4.0734534, 3.4716282, 3.7253103)
+room_id = "sanno_plunge_basin"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="16:1" name="floor_upper_cliff_shrine" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-22.0, 23.857176, 30.0)
+room_id = "upper_cliff_shrine"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="17:1" name="env_sanno_falls_valley" type="WorldEnvironment" parent="1:1" groups=["environment"]]
+day_of_year = 168.0
+fog_density = 0.007
+latitude_deg = 36.2
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "sanno_golden_epilogue"
+solar_time_hours = 16.8
+turbidity = 2.1
+wetness = 0.64
+
+[node id="18:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="19:1" name="StarlightSpringArm" type="SpringArm3D" parent="8:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="20:1" name="StarlightMainCamera3D" type="Camera3D" parent="19:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="21:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="22:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="23:1" name="SannoFallsProceduralPlunge" type="OceanWater3D" parent="1:1" groups=["water", "procedural_river", "waterfall_plunge", "mist_rainbow"]]
+choppiness = 0.72
+depth_min_m = -4.2
+foam_threshold = 0.38
+jerlov_turbidity = 0.18
+plunge_pool_count = 1
+position = Vec3(5.0, 4.0, -4.0)
+swell_height = 0.32
+water_authority = "ProceduralRiverGenerator+neptune"
+water_biome = "SannoFallsPlunge"
+waterfall_drop_m = 18.966989517211914
+wind_speed = 5.5
+
+[node id="24:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 22
+corridor_count = 1
+ground_digest_hex = "55edb7e5eaa4856d"
+ground_revision = 4
+max_elevation_m = 33.281707763671875
+min_elevation_m = -0.5371730327606201
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 0
+rock_outcrop_count = 18
+world_field_cells = 3482
+world_field_digest_hex = "d5c9e7a6e4a3edbf"
+
+[node id="25:1" name="PlungePoolAnchor_00" type="Node3D" parent="1:1" groups=["water", "plunge_pool", "mist_emitter"]]
+audio_intensity = 2.0
+drop_height_m = 18.966989517211914
+foam_intensity = 2.5
+mist_intensity = 3.0
+pool_radius_m = 17.030805587768555
+position = Vec3(4.0734534, 3.7216282, 7.7253103)
+
+[node id="26:1" name="MistRainbowAnchor_00" type="Node3D" parent="1:1" groups=["water", "mist_rainbow", "vfx"]]
+arc_radius_m = 19.585426330566406
+mist_intensity = 3.0
+position = Vec3(4.2526703, 6.921628, 1.4937935)
+sun_azimuth_deg = 218.0
+
+[node id="27:1" name="sanno_escarpment_rock_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 8.5
+position = Vec3(-12.0, 23.005413, 22.0)
+radius_m = 4.0
+response_card_id = 0
+rock_archetype = "BlockyGranite"
+rotation_yaw_deg = 0.0
+triangle_count = 432
+
+[node id="28:1" name="sanno_escarpment_rock_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 9.0
+position = Vec3(22.0, 22.745136, 22.0)
+radius_m = 4.199999809265137
+response_card_id = 0
+rock_archetype = "BlockyGranite"
+rotation_yaw_deg = 55.0
+triangle_count = 432
+
+[node id="29:1" name="sanno_escarpment_rock_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 7.199999809265137
+position = Vec3(32.0, 12.714112, 14.0)
+radius_m = 3.799999952316284
+response_card_id = 0
+rock_archetype = "BlockyGranite"
+rotation_yaw_deg = 110.0
+triangle_count = 432
+
+[node id="30:1" name="sanno_escarpment_rock_03" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 6.800000190734863
+position = Vec3(-36.0, 17.682215, 16.0)
+radius_m = 3.5999999046325684
+response_card_id = 0
+rock_archetype = "BlockyGranite"
+rotation_yaw_deg = 165.0
+triangle_count = 432
+
+[node id="31:1" name="sanno_escarpment_rock_04" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 5.199999809265137
+position = Vec3(36.0, 6.6708493, -14.0)
+radius_m = 3.0
+response_card_id = 0
+rock_archetype = "BlockyGranite"
+rotation_yaw_deg = 220.0
+triangle_count = 432
+
+[node id="32:1" name="sanno_escarpment_rock_05" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 5.0
+position = Vec3(-42.0, 9.431363, -28.0)
+radius_m = 3.200000047683716
+response_card_id = 0
+rock_archetype = "BlockyGranite"
+rotation_yaw_deg = 275.0
+triangle_count = 432
+
+[node id="33:1" name="sanno_valley_cascade_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.7692437767982483
+position = Vec3(-44.209152, 10.99608, -44.63226)
+radius_m = 0.5698102116584778
+response_card_id = 0
+rock_archetype = "SlateSlabs"
+rotation_yaw_deg = -0.0
+triangle_count = 432
+
+[node id="34:1" name="sanno_valley_cascade_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 2.055410861968994
+position = Vec3(-37.352234, 8.047678, -44.41858)
+radius_m = 1.522526502609253
+response_card_id = 0
+rock_archetype = "BlockyGranite"
+rotation_yaw_deg = -5.843760967254639
+triangle_count = 432
+
+[node id="35:1" name="sanno_meadow_tree_00" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1344
+canopy_triangles = 1120
+position = Vec3(26.41877, 3.899928, -30.85876)
+rotation_yaw_deg = 40.194725036621094
+scale = 1.3898407220840454
+species = "japanese_maple"
+tree_hash_hex = "b01bfcdc97d0e71d"
+
+[node id="36:1" name="sanno_meadow_tree_01" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3052
+canopy_triangles = 4048
+position = Vec3(27.7883, 5.3071156, 7.485943)
+rotation_yaw_deg = 337.5470275878906
+scale = 0.9709855318069458
+species = "weeping_willow"
+tree_hash_hex = "70b034f38ef3085c"
+
+[node id="37:1" name="sanno_meadow_tree_02" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1344
+canopy_triangles = 1120
+position = Vec3(36.11413, 6.8353233, -22.843063)
+rotation_yaw_deg = 262.9822692871094
+scale = 1.156035304069519
+species = "japanese_maple"
+tree_hash_hex = "b01bfcdc97d0e71d"
+
+[node id="38:1" name="sanno_meadow_tree_03" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2218
+canopy_triangles = 1640
+position = Vec3(32.30442, 6.3814297, 0.46432877)
+rotation_yaw_deg = 315.4443359375
+scale = 1.314374327659607
+species = "urban_street_oak"
+tree_hash_hex = "95c06092a7f37dd3"
+
+[node id="39:1" name="sanno_meadow_tree_04" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3052
+canopy_triangles = 4048
+position = Vec3(-29.756683, 24.749784, 39.895775)
+rotation_yaw_deg = 111.08563995361328
+scale = 1.387463092803955
+species = "weeping_willow"
+tree_hash_hex = "70b034f38ef3085c"
+
+[node id="40:1" name="sanno_meadow_tree_05" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1344
+canopy_triangles = 1120
+position = Vec3(-39.974262, 8.21401, -3.648529)
+rotation_yaw_deg = 343.13287353515625
+scale = 0.9811030626296997
+species = "japanese_maple"
+tree_hash_hex = "b01bfcdc97d0e71d"
+
+[node id="41:1" name="sanno_meadow_tree_06" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2218
+canopy_triangles = 1640
+position = Vec3(20.85225, 4.0702925, -26.68499)
+rotation_yaw_deg = 77.11314392089844
+scale = 1.2241290807724
+species = "urban_street_oak"
+tree_hash_hex = "95c06092a7f37dd3"
+
+[node id="42:1" name="sanno_meadow_tree_07" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2218
+canopy_triangles = 1640
+position = Vec3(22.276253, 5.297119, 7.4854813)
+rotation_yaw_deg = 278.27569580078125
+scale = 1.3581569194793701
+species = "urban_street_oak"
+tree_hash_hex = "95c06092a7f37dd3"

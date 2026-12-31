@@ -14,9 +14,9 @@ use std::sync::OnceLock;
 
 use bevy_math::{Vec2, Vec3};
 
-use crate::pcg_flora::GrassInstance;
-use crate::rocky_shore_sim::bed_height;
-use crate::types::SURF_COVE_POS;
+use crate::fernbank_island::pcg_flora::GrassInstance;
+use crate::fernbank_island::rocky_shore_sim::bed_height;
+use crate::fernbank_island::types::SURF_COVE_POS;
 
 use super::{camp_clearance, cell_hash, smoothstep, uniform, value_noise};
 
@@ -80,7 +80,7 @@ struct RockFootprint {
 fn rock_footprints() -> &'static [RockFootprint] {
     static FOOTPRINTS: OnceLock<Vec<RockFootprint>> = OnceLock::new();
     FOOTPRINTS.get_or_init(|| {
-        let Ok(rocks) = crate::shore_rockforge::cook_rocks() else {
+        let Ok(rocks) = crate::fernbank_island::shore_rockforge::cook_rocks() else {
             return Vec::new();
         };
         rocks

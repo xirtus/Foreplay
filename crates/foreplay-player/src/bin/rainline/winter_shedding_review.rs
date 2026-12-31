@@ -2,7 +2,7 @@
 //! Authored winter gusts, snow-cap silhouettes and camera-locked review frames.
 
 use super::{ContactPlay, Graphics, Season, View, World, road};
-use crate::{Mesh, Vertex, snow_caps::CapAnchor, snow_ledge_mesh};
+use crate::rainline::{Mesh, Vertex, snow_caps::CapAnchor, snow_ledge_mesh};
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use foreplay_gameplay::VehicleInput;
 use serde_json::{Value, json};

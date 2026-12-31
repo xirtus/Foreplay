@@ -9,7 +9,7 @@ use foreplay_ir::{
     road::RoadTerrain,
     terrain_recipe::{TERRAIN_RECIPE_CLASS, TerrainFeature, TerrainRecipe, TerrainRecipeBinding},
 };
-use foreplay_player::runtime::create_ir_node;
+use crate::runtime::create_ir_node;
 use foreplay_terrain::{
     HeightField,
     interchange::write_heightfield_obj,

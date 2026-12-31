@@ -7,7 +7,7 @@ use super::{
     FloraAnchors, IslandGeometry, IslandVertex, IslandWorld, Rng, distance_to_polyline_xz, fbm2,
     hash_2d, hash_to_unit,
 };
-use crate::types::{MAT_FOLIAGE_PALM, MAT_WILDFLOWER};
+use crate::fernbank_island::types::{MAT_FOLIAGE_PALM, MAT_WILDFLOWER};
 
 const CELL_M: f32 = 7.5;
 
@@ -240,7 +240,7 @@ fn draw_flower(geometry: &mut IslandGeometry, root: Vec3, height: f32, angle: f3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::ISLAND_SEED;
+    use crate::fernbank_island::types::ISLAND_SEED;
 
     #[test]
     fn hillside_understory_has_ferns_and_blooms_with_a_bounded_mesh() {

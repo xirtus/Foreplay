@@ -7,7 +7,7 @@ use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use foreplay_ir::rock_recipe::{RockFormation, RockOutput, RockPassageSpec, RockRecipe};
 use foreplay_terrain::{roads::authored::RoadPatchMesh, rockforge::carve_bound_terrain_surface};
 
-use crate::interchange_replay::TUNNEL_EXIT_Z_M;
+use crate::rainline::interchange_replay::TUNNEL_EXIT_Z_M;
 
 use super::{
     CookedInterchange, Mesh, SupportId, Terrain, VALLEY_COLUMNS, VALLEY_ROWS, Vertex, noise, smooth,

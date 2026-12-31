@@ -1,0 +1,91 @@
+[application]
+name = "The Vibe (Project Starlight - KOTOR 3)"
+main_scene = "res://scenes/platinum_dove.fscn"
+
+[physics]
+physics_ticks_per_second = 120
+
+[display]
+window_width = 1920
+window_height = 1080
+renderer = "Forward+"
+
+[input]
+galaxy_map = [
+  { type = "Key", keycode = "M" },
+]
+interact = [
+  { type = "Key", keycode = "E" },
+  { type = "JoyButton", button = 2 },
+]
+jump = [
+  { type = "Key", keycode = "Space" },
+]
+move_left = [
+  { type = "Key", keycode = "A" },
+]
+move_right = [
+  { type = "Key", keycode = "D" },
+]
+ollie = [
+  { type = "JoyAxis", axis = 3, direction = 1.00, deadzone = 0.30 },
+]
+tactical_pause = [
+  { type = "Key", keycode = "Space" },
+]
+toggle_combat_mode = [
+  { type = "Key", keycode = "Tab" },
+]
+ui_accept = [
+  { type = "Key", keycode = "Space" },
+  { type = "Key", keycode = "Enter" },
+  { type = "JoyButton", button = 0 },
+]
+ui_cancel = [
+  { type = "Key", keycode = "Escape" },
+  { type = "JoyButton", button = 1 },
+]
+ui_down = [
+  { type = "Key", keycode = "Down" },
+  { type = "Key", keycode = "S" },
+  { type = "JoyAxis", axis = 1, direction = 1.00, deadzone = 0.50 },
+]
+ui_left = [
+  { type = "Key", keycode = "Left" },
+  { type = "Key", keycode = "A" },
+  { type = "JoyAxis", axis = 0, direction = -1.00, deadzone = 0.50 },
+]
+ui_right = [
+  { type = "Key", keycode = "Right" },
+  { type = "Key", keycode = "D" },
+  { type = "JoyAxis", axis = 0, direction = 1.00, deadzone = 0.50 },
+]
+ui_up = [
+  { type = "Key", keycode = "Up" },
+  { type = "Key", keycode = "W" },
+  { type = "JoyAxis", axis = 1, direction = -1.00, deadzone = 0.50 },
+]
+vibe_pulse = [
+  { type = "Key", keycode = "Q" },
+]
+
+[starlight_scenes]
+station_zero = "res://scenes/station_zero.fscn"
+platinum_dove = "res://scenes/platinum_dove.fscn"
+earth_coastal_pier = "res://scenes/earth_coastal_pier.fscn"
+waldaria_sasquatch_canopy = "res://scenes/waldaria_sasquatch_canopy.fscn"
+ahto_pacific_arcology = "res://scenes/ahto_pacific_arcology.fscn"
+helios_dust_canyons = "res://scenes/helios_dust_canyons.fscn"
+sanno_falls_valley = "res://scenes/sanno_falls_valley.fscn"
+neon_angeles = "res://scenes/neon_angeles.fscn"
+orbital_ring = "res://scenes/orbital_ring.fscn"
+obsidian_choir = "res://scenes/obsidian_choir.fscn"
+shadow_arcade = "res://scenes/shadow_arcade.fscn"
+gabor_ridge = "res://scenes/gabor_ridge.fscn"
+citadel_city = "res://scenes/citadel_city.fscn"
+coral_crown = "res://scenes/coral_crown.fscn"
+mutan_foundry = "res://scenes/mutan_foundry.fscn"
+duel_spire = "res://scenes/duel_spire.fscn"
+oracle_dread = "res://scenes/oracle_dread.fscn"
+mainframe = "res://scenes/mainframe.fscn"
+shattered_echo = "res://scenes/shattered_echo.fscn"

@@ -11,7 +11,7 @@ use foreplay_core::rock_forge::{FracturedRockPiece, cook_rock_recipe};
 use foreplay_ir::rock_recipe::{
     RockFormation, RockRecipe, RockSilhouette, RockWeathering, RockWeatheringKind,
 };
-use foreplay_player::rock_water::RockWaterMesh;
+use crate::rock_water::RockWaterMesh;
 
 use super::rocky_shore_sim::bed_height;
 use super::types::{IslandVertex, SURF_COVE_POS};

@@ -1,0 +1,321 @@
+[foreplay_scene name="helios_dust_canyons" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="helios_dust_canyons" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_helios_skimmer_grid"
+display_name_id = "planet_helios_dust"
+module_id = "helios_dust_canyons"
+music_stem_manifest = "res://assets/audio/stems/helios_dust_skimmer.stems.json"
+sky_preset = "helios_twin_sun_dunes"
+visibility_json = "{\"dune_finish_outpost\":[\"red_mesa_chicane\"],\"mirage_oasis_seep\":[\"red_mesa_chicane\"],\"red_mesa_chicane\":[\"skimmer_start_gate\",\"mirage_oasis_seep\",\"dune_finish_outpost\"],\"skimmer_start_gate\":[\"red_mesa_chicane\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 8
+walkmesh_json = "[{\"room_id\":\"skimmer_start_gate\",\"vertices\":[[-58.0,1.0,22.0],[-30.0,1.0,22.0],[-30.0,1.0,50.0]],\"surface\":\"Walk\"},{\"room_id\":\"skimmer_start_gate\",\"vertices\":[[-58.0,1.0,22.0],[-30.0,1.0,50.0],[-58.0,1.0,50.0]],\"surface\":\"Walk\"},{\"room_id\":\"red_mesa_chicane\",\"vertices\":[[-16.0,1.0,-12.0],[16.0,1.0,-12.0],[16.0,1.0,20.0]],\"surface\":\"Walk\"},{\"room_id\":\"red_mesa_chicane\",\"vertices\":[[-16.0,1.0,-12.0],[16.0,1.0,20.0],[-16.0,1.0,20.0]],\"surface\":\"Walk\"},{\"room_id\":\"mirage_oasis_seep\",\"vertices\":[[-46.0,18.500082,-38.0],[-22.0,18.500082,-38.0],[-22.0,18.500082,-14.0]],\"surface\":\"Water\"},{\"room_id\":\"mirage_oasis_seep\",\"vertices\":[[-46.0,18.500082,-38.0],[-22.0,18.500082,-14.0],[-46.0,18.500082,-14.0]],\"surface\":\"Water\"},{\"room_id\":\"dune_finish_outpost\",\"vertices\":[[28.0,1.0,-48.0],[56.0,1.0,-48.0],[56.0,1.0,-20.0]],\"surface\":\"Walk\"},{\"room_id\":\"dune_finish_outpost\",\"vertices\":[[28.0,1.0,-48.0],[56.0,1.0,-20.0],[28.0,1.0,-20.0]],\"surface\":\"Walk\"}]"
+
+[node id="3:1" name="skimmer_start_gate" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 6.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/helios_dust/skimmer_start_gate.kit.json")
+planar_reflection = false
+position = Vec3(-44.0, 1.0, 36.0)
+rotation_yaw_deg = -45.0
+
+[node id="4:1" name="red_mesa_chicane" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(16.0, 8.0, 16.0)
+kit_asset = ResourcePath("res://assets/kits/helios_dust/red_mesa_chicane.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 1.0, 4.0)
+rotation_yaw_deg = -45.0
+
+[node id="5:1" name="mirage_oasis_seep" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 5.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/helios_dust/oasis_seep.kit.json")
+planar_reflection = true
+position = Vec3(-34.0, 18.500082, -26.0)
+rotation_yaw_deg = 0.0
+
+[node id="6:1" name="dune_finish_outpost" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 6.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/helios_dust/dune_outpost.kit.json")
+planar_reflection = false
+position = Vec3(42.0, 1.0, -34.0)
+rotation_yaw_deg = -45.0
+
+[node id="7:1" name="wp_helios_skimmer_grid" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_helios_skimmer_grid"
+locked = false
+placement_id = "wp_helios_skimmer_grid"
+placement_kind = "Waypoint"
+position = Vec3(-44.0, 1.0, 36.0)
+room_id = "skimmer_start_gate"
+rotation_yaw_deg = -45.0
+security_dc = 0
+
+[node id="8:1" name="npc_jem_helios_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_helios_hero"
+placement_kind = "Npc"
+position = Vec3(-40.0, 1.0, 32.0)
+posture_max = 100.0
+room_id = "skimmer_start_gate"
+rotation_yaw_deg = -45.0
+security_dc = 0
+
+[node id="9:1" name="placeable_sand_skimmer_rig" type="StaticBody3D" parent="3:1" groups=["skimmer_vehicle", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/vehicles/starlight_skimmer.mesh.json")
+display_name_id = "placeable_sand_skimmer_rig"
+locked = false
+placement_id = "placeable_sand_skimmer_rig"
+placement_kind = "Placeable"
+position = Vec3(-36.0, 1.0, 28.0)
+room_id = "skimmer_start_gate"
+rotation_yaw_deg = -45.0
+security_dc = 0
+
+[node id="10:1" name="enemy_dune_raider_01" type="CharacterBody3D" parent="4:1" groups=["enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/dune_raider.mesh.json")
+display_name_id = "enemy_dune_raider"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_dune_raider_01"
+placement_kind = "Npc"
+position = Vec3(2.0, 1.0, 4.0)
+posture_max = 85.0
+room_id = "red_mesa_chicane"
+rotation_yaw_deg = 135.0
+security_dc = 0
+
+[node id="11:1" name="loot_helios_echo_relay" type="StaticBody3D" parent="6:1" groups=["echo_relay", "quest_item", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/props/echo_relay_beacon.mesh.json")
+display_name_id = "holocron"
+locked = false
+placement_id = "loot_helios_echo_relay"
+placement_kind = "LootContainer"
+position = Vec3(44.0, 1.0, -36.0)
+room_id = "dune_finish_outpost"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="12:1" name="trans_return_dove_helios" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/desert_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_helios"
+placement_kind = "ModuleTransition"
+position = Vec3(-50.0, 1.0, 42.0)
+room_id = "skimmer_start_gate"
+rotation_yaw_deg = -45.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="13:1" name="floor_skimmer_start_gate" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-44.0, 0.75, 36.0)
+room_id = "skimmer_start_gate"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="14:1" name="floor_red_mesa_chicane" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 0.75, 4.0)
+room_id = "red_mesa_chicane"
+size = Vec3(32.0, 0.5, 32.0)
+
+[node id="15:1" name="floor_mirage_oasis_seep" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-34.0, 18.250082, -26.0)
+room_id = "mirage_oasis_seep"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="16:1" name="floor_dune_finish_outpost" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(42.0, 0.75, -34.0)
+room_id = "dune_finish_outpost"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="17:1" name="env_helios_dust_canyons" type="WorldEnvironment" parent="1:1" groups=["environment"]]
+day_of_year = 210.0
+fog_density = 0.005
+latitude_deg = 24.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "helios_twin_sun_dunes"
+solar_time_hours = 15.2
+turbidity = 4.8
+wetness = 0.04
+
+[node id="18:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="19:1" name="StarlightSpringArm" type="SpringArm3D" parent="8:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="20:1" name="StarlightMainCamera3D" type="Camera3D" parent="19:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="21:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="22:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="23:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 4
+corridor_count = 1
+ground_digest_hex = "462cb037deff9fa4"
+ground_revision = 3
+max_elevation_m = 19.690767288208008
+min_elevation_m = 1.0
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 0
+rock_outcrop_count = 22
+world_field_cells = 4225
+world_field_digest_hex = "898464790d102699"
+
+[node id="24:1" name="helios_sandstone_mesa_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 16.0
+position = Vec3(36.0, 14.5, 34.0)
+radius_m = 6.199999809265137
+response_card_id = 0
+rock_archetype = "LayeredSandstone"
+rotation_yaw_deg = 0.0
+triangle_count = 432
+
+[node id="25:1" name="helios_sandstone_mesa_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 14.5
+position = Vec3(18.0, 14.402423, 44.0)
+radius_m = 5.5
+response_card_id = 0
+rock_archetype = "LayeredSandstone"
+rotation_yaw_deg = 37.0
+triangle_count = 432
+
+[node id="26:1" name="helios_sandstone_mesa_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 15.199999809265137
+position = Vec3(46.0, 8.114392, 12.0)
+radius_m = 6.0
+response_card_id = 0
+rock_archetype = "LayeredSandstone"
+rotation_yaw_deg = 74.0
+triangle_count = 432
+
+[node id="27:1" name="helios_sandstone_mesa_03" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 14.0
+position = Vec3(-42.0, 5.0720806, -4.0)
+radius_m = 5.800000190734863
+response_card_id = 0
+rock_archetype = "LayeredSandstone"
+rotation_yaw_deg = 111.0
+triangle_count = 432
+
+[node id="28:1" name="helios_sandstone_mesa_04" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 16.5
+position = Vec3(-28.0, 14.8067465, -40.0)
+radius_m = 6.400000095367432
+response_card_id = 0
+rock_archetype = "LayeredSandstone"
+rotation_yaw_deg = 148.0
+triangle_count = 432
+
+[node id="29:1" name="helios_sandstone_mesa_05" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 13.800000190734863
+position = Vec3(4.0, 7.679144, -46.0)
+radius_m = 5.599999904632568
+response_card_id = 0
+rock_archetype = "LayeredSandstone"
+rotation_yaw_deg = 185.0
+triangle_count = 432
+
+[node id="30:1" name="helios_sandstone_mesa_06" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 12.800000190734863
+position = Vec3(-12.0, 3.6951694, 48.0)
+radius_m = 5.199999809265137
+response_card_id = 0
+rock_archetype = "LayeredSandstone"
+rotation_yaw_deg = 222.0
+triangle_count = 432
+
+[node id="31:1" name="helios_sandstone_mesa_07" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 13.399999618530273
+position = Vec3(48.0, 0.0, -10.0)
+radius_m = 5.0
+response_card_id = 0
+rock_archetype = "LayeredSandstone"
+rotation_yaw_deg = 259.0
+triangle_count = 432
+
+[node id="32:1" name="helios_oasis_palm_00" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1140
+canopy_triangles = 672
+position = Vec3(-39.0, 18.401773, -23.0)
+rotation_yaw_deg = 0.0
+scale = 0.9200000166893005
+species = "coastal_palm"
+tree_hash_hex = "3ee6c8bc0519e042"
+
+[node id="33:1" name="helios_oasis_palm_01" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1140
+canopy_triangles = 672
+position = Vec3(-36.0, 16.963007, -31.0)
+rotation_yaw_deg = 82.0
+scale = 0.9200000166893005
+species = "coastal_palm"
+tree_hash_hex = "3ee6c8bc0519e042"
+
+[node id="34:1" name="helios_oasis_palm_02" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1140
+canopy_triangles = 672
+position = Vec3(-29.0, 17.931824, -29.0)
+rotation_yaw_deg = 164.0
+scale = 0.9200000166893005
+species = "coastal_palm"
+tree_hash_hex = "3ee6c8bc0519e042"
+
+[node id="35:1" name="helios_oasis_palm_03" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1140
+canopy_triangles = 672
+position = Vec3(-31.0, 15.71139, -21.0)
+rotation_yaw_deg = 246.0
+scale = 0.9200000166893005
+species = "coastal_palm"
+tree_hash_hex = "3ee6c8bc0519e042"

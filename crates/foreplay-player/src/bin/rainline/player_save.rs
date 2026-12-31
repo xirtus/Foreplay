@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     fn player_save_fits_full_vehicle_and_foot_fields_with_winter_neptune() {
-        use crate::{contact_trail::drive::MAX_FOOT_CELLS, foot_surface::FOOT_CELL_M};
+        use crate::rainline::{contact_trail::drive::MAX_FOOT_CELLS, foot_surface::FOOT_CELL_M};
         use foreplay_platform::save_slot::MAX_PAYLOAD;
 
         let directory = Directory::new();
@@ -537,7 +537,7 @@ mod tests {
         let foot = dense_checkpoint(MAX_FOOT_CELLS, FOOT_CELL_M, 1601, -4_992);
         player.contact_trail = Some(tire.clone());
         player.foot_trail = Some(foot.clone());
-        player.seasons = Some(crate::seasonal_play::storage_budget_fixture());
+        player.seasons = Some(crate::rainline::seasonal_play::storage_budget_fixture());
 
         // Four 42×42 receiver grids, with long finite f32 encodings in each
         // of the depth, X/Z flux and foam arrays.

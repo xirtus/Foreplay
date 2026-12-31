@@ -1,0 +1,16 @@
+{
+  "schema": "foreplay.starlight.procedural_mesh.v1",
+  "category": "props",
+  "mesh_id": "master_mod_bench",
+  "geometry_authority": "foreplay-polyamour",
+  "pbr_material": {
+    "base_color_rgb": [
+      0.74,
+      0.78,
+      0.86
+    ],
+    "roughness": 0.22,
+    "metallic": 0.85
+  },
+  "meshy_credits_spent": 0
+}

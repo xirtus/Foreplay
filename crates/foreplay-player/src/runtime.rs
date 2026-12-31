@@ -2446,7 +2446,7 @@ mod tests {
         scene
             .nodes
             .insert(effect_id, inline.to_ir_node(effect_id, "InlineEmber"));
-        let mut runtime = PlayerRuntime::new(scene);
+        let runtime = PlayerRuntime::new(scene);
         assert_eq!(runtime.continuum_scene_error(), None);
         let binding = runtime.continuum_scene_binding().expect("inline binding");
         assert_eq!(

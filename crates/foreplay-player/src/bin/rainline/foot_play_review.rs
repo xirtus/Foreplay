@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Drive the real Rainline walker through the three soft-ground surfaces.
 
-use crate::{
+use crate::rainline::{
     View,
     contact_trail::drive::DriveSession,
     foot_surface::{self, FootZone},

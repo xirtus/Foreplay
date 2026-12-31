@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Reconstruct the surface of a small transient snow impact from finite kernels.
 
-use crate::{
+use crate::rainline::{
     Mesh, Vertex, View, contact_trail::drive::base_height, graphics::Graphics,
     seasonal_play::RainlineSeason,
 };
@@ -21,7 +21,7 @@ pub(super) fn capture(
     output: &Path,
     time: f32,
 ) -> Result<serde_json::Value, Box<dyn Error>> {
-    let approach = &crate::foot_surface::zones()?[0];
+    let approach = &crate::rainline::foot_surface::zones()?[0];
     let anchor = approach.point(2.25, 0.32);
     let bed = base_height(anchor);
     let translation = Vec3::new(anchor.x, bed, anchor.y);

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use bevy_math::{Vec2, Vec3};
-use foreplay_player::road_neptune::transfer_road_outlet_to_neptune;
+use crate::road_neptune::transfer_road_outlet_to_neptune;
 use foreplay_terrain::roads::surface_state::{RoadDrainOutlet, RoadSurfaceState};
 use foreplay_terrain::roads::{GradedRoadPolyline, authored::AuthoredRoadNetwork};
 use neptune::ShallowWaterGrid;

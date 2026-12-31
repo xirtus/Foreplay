@@ -1,0 +1,259 @@
+[foreplay_scene name="oracle_dread" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="oracle_dread" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_oracle_detention_cell"
+display_name_id = "planet_oracle_dread"
+module_id = "oracle_dread"
+music_stem_manifest = "res://assets/audio/stems/oracle_dread.stems.json"
+sky_preset = "oracle_deep_space_gold"
+visibility_json = "{\"armory_turbolift_bay\":[\"gold_observation_gallery\",\"oracle_command_bridge\"],\"detention_block\":[\"interrogation_cell_wing\"],\"gold_observation_gallery\":[\"interrogation_cell_wing\",\"armory_turbolift_bay\"],\"interrogation_cell_wing\":[\"detention_block\",\"gold_observation_gallery\"],\"oracle_command_bridge\":[\"armory_turbolift_bay\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 18
+walkmesh_json = "[{\"room_id\":\"detention_block\",\"vertices\":[[-11.0,0.4046817,30.0],[11.0,0.4046817,30.0],[11.0,0.4046817,50.0]],\"surface\":\"Metal\"},{\"room_id\":\"detention_block\",\"vertices\":[[-11.0,0.4046817,30.0],[11.0,0.4046817,50.0],[-11.0,0.4046817,50.0]],\"surface\":\"Metal\"},{\"room_id\":\"interrogation_cell_wing\",\"vertices\":[[-11.0,1.8219177,8.0],[11.0,1.8219177,8.0],[11.0,1.8219177,28.0]],\"surface\":\"Metal\"},{\"room_id\":\"interrogation_cell_wing\",\"vertices\":[[-11.0,1.8219177,8.0],[11.0,1.8219177,28.0],[-11.0,1.8219177,28.0]],\"surface\":\"Metal\"},{\"room_id\":\"gold_observation_gallery\",\"vertices\":[[-16.0,4.838241,-15.0],[16.0,4.838241,-15.0],[16.0,4.838241,7.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"gold_observation_gallery\",\"vertices\":[[-16.0,4.838241,-15.0],[16.0,4.838241,7.0],[-16.0,4.838241,7.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"armory_turbolift_bay\",\"vertices\":[[-11.0,7.408837,-33.0],[11.0,7.408837,-33.0],[11.0,7.408837,-15.0]],\"surface\":\"Metal\"},{\"room_id\":\"armory_turbolift_bay\",\"vertices\":[[-11.0,7.408837,-33.0],[11.0,7.408837,-15.0],[-11.0,7.408837,-15.0]],\"surface\":\"Metal\"},{\"room_id\":\"oracle_command_bridge\",\"vertices\":[[-15.0,8.395318,-52.0],[15.0,8.395318,-52.0],[15.0,8.395318,-32.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"oracle_command_bridge\",\"vertices\":[[-15.0,8.395318,-52.0],[15.0,8.395318,-32.0],[-15.0,8.395318,-32.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"armory_turbolift_bay\",\"vertices\":[[-4.0,7.408837,-24.0],[4.0,7.408837,-24.0],[4.0,4.838241,-4.0]],\"surface\":\"Metal\"},{\"room_id\":\"armory_turbolift_bay\",\"vertices\":[[-4.0,7.408837,-24.0],[4.0,4.838241,-4.0],[-4.0,4.838241,-4.0]],\"surface\":\"Metal\"},{\"room_id\":\"armory_turbolift_bay\",\"vertices\":[[4.0,7.408837,-24.0],[-4.0,7.408837,-24.0],[-4.0,8.395318,-42.0]],\"surface\":\"Metal\"},{\"room_id\":\"armory_turbolift_bay\",\"vertices\":[[4.0,7.408837,-24.0],[-4.0,8.395318,-42.0],[4.0,8.395318,-42.0]],\"surface\":\"Metal\"},{\"room_id\":\"detention_block\",\"vertices\":[[4.0,0.4046817,40.0],[-4.0,0.4046817,40.0],[-4.0,1.8219177,18.0]],\"surface\":\"Metal\"},{\"room_id\":\"detention_block\",\"vertices\":[[4.0,0.4046817,40.0],[-4.0,1.8219177,18.0],[4.0,1.8219177,18.0]],\"surface\":\"Metal\"},{\"room_id\":\"gold_observation_gallery\",\"vertices\":[[-4.0,4.838241,-4.0],[4.0,4.838241,-4.0],[4.0,1.8219177,18.0]],\"surface\":\"Metal\"},{\"room_id\":\"gold_observation_gallery\",\"vertices\":[[-4.0,4.838241,-4.0],[4.0,1.8219177,18.0],[-4.0,1.8219177,18.0]],\"surface\":\"Metal\"}]"
+
+[node id="3:1" name="detention_block" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(11.0, 5.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/oracle_dread/detention_block.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 0.4046817, 40.0)
+rotation_yaw_deg = 180.0
+
+[node id="4:1" name="interrogation_cell_wing" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(11.0, 5.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/oracle_dread/interrogation_wing.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 1.8219177, 18.0)
+rotation_yaw_deg = 180.0
+
+[node id="5:1" name="gold_observation_gallery" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(16.0, 9.0, 11.0)
+kit_asset = ResourcePath("res://assets/kits/oracle_dread/curved_gold_gallery.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 4.838241, -4.0)
+rotation_yaw_deg = 180.0
+
+[node id="6:1" name="armory_turbolift_bay" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(11.0, 6.0, 9.0)
+kit_asset = ResourcePath("res://assets/kits/oracle_dread/armory_turbolift.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 7.408837, -24.0)
+rotation_yaw_deg = 180.0
+
+[node id="7:1" name="oracle_command_bridge" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(15.0, 9.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/oracle_dread/command_bridge.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 8.395318, -42.0)
+rotation_yaw_deg = 0.0
+
+[node id="8:1" name="wp_oracle_detention_cell" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_oracle_detention_cell"
+locked = false
+placement_id = "wp_oracle_detention_cell"
+placement_kind = "Waypoint"
+position = Vec3(0.0, 0.4046817, 40.0)
+room_id = "detention_block"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="9:1" name="npc_jem_oracle_captive" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_oracle_captive"
+placement_kind = "Npc"
+position = Vec3(2.0, 0.4046817, 38.0)
+posture_max = 100.0
+room_id = "detention_block"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="10:1" name="term_detention_release_ice" type="StaticBody3D" parent="4:1" groups=["ice_terminal", "prison_break", "kotor_iceterminal"]]
+asset_path = ResourcePath("res://assets/kits/oracle_dread/security_console.kit.json")
+display_name_id = "term_detention_release_ice"
+locked = true
+placement_id = "term_detention_release_ice"
+placement_kind = "IceTerminal"
+position = Vec3(4.0, 1.8219177, 18.0)
+room_id = "interrogation_cell_wing"
+rotation_yaw_deg = -90.0
+security_dc = 15
+
+[node id="11:1" name="enemy_golden_armada_guard_01" type="CharacterBody3D" parent="5:1" groups=["enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/golden_armada_elite.mesh.json")
+display_name_id = "order_ancient"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_golden_armada_guard_01"
+placement_kind = "Npc"
+position = Vec3(0.0, 4.838241, -4.0)
+posture_max = 85.0
+room_id = "gold_observation_gallery"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="12:1" name="wb_oracle_armory_bench" type="StaticBody3D" parent="6:1" groups=["workbench", "interactive", "kotor_workbench"]]
+asset_path = ResourcePath("res://assets/props/amp_workbench.mesh.json")
+display_name_id = "wb_oracle_armory_bench"
+locked = false
+placement_id = "wb_oracle_armory_bench"
+placement_kind = "Workbench"
+position = Vec3(-4.0, 7.408837, -24.0)
+room_id = "armory_turbolift_bay"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="13:1" name="boss_oracle_bridge_nemesis" type="CharacterBody3D" parent="7:1" groups=["boss", "leviathan_twist", "enemies", "gas_combatant", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/oracle_commander.mesh.json")
+display_name_id = "infiltrator_andro"
+gas_attack_power = 26.0
+gas_defense_power = 14.0
+gas_health = 950.0
+gas_max_health = 950.0
+locked = false
+placement_id = "boss_oracle_bridge_nemesis"
+placement_kind = "Npc"
+position = Vec3(0.0, 8.395318, -45.0)
+posture_max = 200.0
+room_id = "oracle_command_bridge"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="14:1" name="trans_escape_platinum_dove_oracle" type="Area3D" parent="7:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_escape_platinum_dove_oracle"
+placement_kind = "ModuleTransition"
+position = Vec3(6.0, 8.395318, -39.0)
+room_id = "oracle_command_bridge"
+rotation_yaw_deg = -90.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="15:1" name="floor_detention_block" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 0.15468171, 40.0)
+room_id = "detention_block"
+size = Vec3(22.0, 0.5, 20.0)
+
+[node id="16:1" name="floor_interrogation_cell_wing" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 1.5719177, 18.0)
+room_id = "interrogation_cell_wing"
+size = Vec3(22.0, 0.5, 20.0)
+
+[node id="17:1" name="floor_gold_observation_gallery" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 4.588241, -4.0)
+room_id = "gold_observation_gallery"
+size = Vec3(32.0, 0.5, 22.0)
+
+[node id="18:1" name="floor_armory_turbolift_bay" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 7.158837, -24.0)
+room_id = "armory_turbolift_bay"
+size = Vec3(22.0, 0.5, 18.0)
+
+[node id="19:1" name="floor_oracle_command_bridge" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 8.145318, -42.0)
+room_id = "oracle_command_bridge"
+size = Vec3(30.0, 0.5, 20.0)
+
+[node id="20:1" name="env_oracle_dread" type="WorldEnvironment" parent="1:1" groups=["environment", "noir"]]
+biome = "GoldDreadnought"
+day_of_year = 180.0
+fog_density = 0.007
+kotor_parity = "Leviathan"
+latitude_deg = 0.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "oracle_deep_space_gold"
+solar_time_hours = 23.4
+turbidity = 1.2
+wetness = 0.2
+
+[node id="21:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="22:1" name="StarlightSpringArm" type="SpringArm3D" parent="9:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="23:1" name="StarlightMainCamera3D" type="Camera3D" parent="22:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="24:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="25:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="26:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 0
+corridor_count = 1
+ground_digest_hex = "3017c1913c43a1c2"
+ground_revision = 2
+max_elevation_m = 8.399999618530273
+min_elevation_m = -0.13685984909534454
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 0
+rock_outcrop_count = 2
+surface_response_profile = "AlloyHullDeck+ConduitCoolant"
+world_field_cells = 1188
+world_field_digest_hex = "427119635723498f"
+
+[node id="27:1" name="oracle_gold_monolith_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 9.5
+position = Vec3(-28.0, 4.112243, -4.0)
+radius_m = 3.4000000953674316
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="28:1" name="oracle_gold_monolith_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 9.5
+position = Vec3(28.0, 4.112243, -4.0)
+radius_m = 3.4000000953674316
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432

@@ -10,7 +10,7 @@ use foreplay_flora::{
 use super::{
     BARK, Mesh, Plant, SEED, TAU, add_blade, add_sedges, add_tree, put, scans, terrain_height,
 };
-use crate::mud_trail;
+use crate::rainline::mud_trail;
 
 // Station and signed offset along the terrace, followed by canopy height.
 // Close trunks frame the bends, leaving gaps between the larger groves.

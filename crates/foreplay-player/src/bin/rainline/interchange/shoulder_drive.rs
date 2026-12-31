@@ -2,7 +2,7 @@
 //! Native crossover from the travel lane onto a milled shoulder and back.
 
 use super::{CookedInterchange, SupportId};
-use crate::interchange_replay::{
+use crate::rainline::interchange_replay::{
     DriveGate, DriveReport, DriveRoute, DriveSurface, RoutePoint, SupportMesh, run_verified,
 };
 use bevy_math::{Vec2, Vec3Swizzles};

@@ -1,0 +1,325 @@
+[foreplay_scene name="obsidian_choir" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=0.65]
+[feel_spec key="water.swell_height" value=0.22]
+[feel_spec key="water.wind_speed" value=8.0]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="obsidian_choir" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_obsidian_choir_landing"
+display_name_id = "planet_obsidian_choir"
+module_id = "obsidian_choir"
+music_stem_manifest = "res://assets/audio/stems/obsidian_choir.stems.json"
+sky_preset = "obsidian_ash_eclipse"
+visibility_json = "{\"ash_valley_landing\":[\"tomb_of_first_chord\",\"tomb_of_broken_crown\"],\"dobrai_ichor_cavern\":[\"tomb_of_hollow_amp\",\"tomb_of_iron_choir\"],\"tomb_of_broken_crown\":[\"ash_valley_landing\",\"tomb_of_iron_choir\"],\"tomb_of_first_chord\":[\"ash_valley_landing\",\"tomb_of_hollow_amp\"],\"tomb_of_hollow_amp\":[\"tomb_of_first_chord\",\"dobrai_ichor_cavern\"],\"tomb_of_iron_choir\":[\"tomb_of_broken_crown\",\"dobrai_ichor_cavern\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 24
+walkmesh_json = "[{\"room_id\":\"ash_valley_landing\",\"vertices\":[[-12.0,6.9479523,30.0],[12.0,6.9479523,30.0],[12.0,6.9479523,50.0]],\"surface\":\"Walk\"},{\"room_id\":\"ash_valley_landing\",\"vertices\":[[-12.0,6.9479523,30.0],[12.0,6.9479523,50.0],[-12.0,6.9479523,50.0]],\"surface\":\"Walk\"},{\"room_id\":\"tomb_of_first_chord\",\"vertices\":[[-36.0,10.760827,6.0],[-16.0,10.760827,6.0],[-16.0,10.760827,26.0]],\"surface\":\"Walk\"},{\"room_id\":\"tomb_of_first_chord\",\"vertices\":[[-36.0,10.760827,6.0],[-16.0,10.760827,26.0],[-36.0,10.760827,26.0]],\"surface\":\"Walk\"},{\"room_id\":\"tomb_of_broken_crown\",\"vertices\":[[16.0,10.6486025,6.0],[36.0,10.6486025,6.0],[36.0,10.6486025,26.0]],\"surface\":\"Walk\"},{\"room_id\":\"tomb_of_broken_crown\",\"vertices\":[[16.0,10.6486025,6.0],[36.0,10.6486025,26.0],[16.0,10.6486025,26.0]],\"surface\":\"Walk\"},{\"room_id\":\"tomb_of_hollow_amp\",\"vertices\":[[-36.0,9.115152,-24.0],[-16.0,9.115152,-24.0],[-16.0,9.115152,-4.0]],\"surface\":\"Metal\"},{\"room_id\":\"tomb_of_hollow_amp\",\"vertices\":[[-36.0,9.115152,-24.0],[-16.0,9.115152,-4.0],[-36.0,9.115152,-4.0]],\"surface\":\"Metal\"},{\"room_id\":\"tomb_of_iron_choir\",\"vertices\":[[16.0,9.115913,-24.0],[36.0,9.115913,-24.0],[36.0,9.115913,-4.0]],\"surface\":\"Walk\"},{\"room_id\":\"tomb_of_iron_choir\",\"vertices\":[[16.0,9.115913,-24.0],[36.0,9.115913,-4.0],[16.0,9.115913,-4.0]],\"surface\":\"Walk\"},{\"room_id\":\"dobrai_ichor_cavern\",\"vertices\":[[-15.0,1.0983618,-52.0],[15.0,1.0983618,-52.0],[15.0,1.0983618,-28.0]],\"surface\":\"Water\"},{\"room_id\":\"dobrai_ichor_cavern\",\"vertices\":[[-15.0,1.0983618,-52.0],[15.0,1.0983618,-28.0],[-15.0,1.0983618,-28.0]],\"surface\":\"Water\"},{\"room_id\":\"ash_valley_landing\",\"vertices\":[[2.7131202,6.9479523,37.060787],[-2.7131202,6.9479523,42.939213],[-28.71312,10.760827,18.939213]],\"surface\":\"Walk\"},{\"room_id\":\"ash_valley_landing\",\"vertices\":[[2.7131202,6.9479523,37.060787],[-28.71312,10.760827,18.939213],[-23.28688,10.760827,13.060786]],\"surface\":\"Walk\"},{\"room_id\":\"ash_valley_landing\",\"vertices\":[[2.7131202,6.9479523,42.939213],[-2.7131202,6.9479523,37.060787],[23.28688,10.6486025,13.060786]],\"surface\":\"Walk\"},{\"room_id\":\"ash_valley_landing\",\"vertices\":[[2.7131202,6.9479523,42.939213],[23.28688,10.6486025,13.060786],[28.71312,10.6486025,18.939213]],\"surface\":\"Walk\"},{\"room_id\":\"dobrai_ichor_cavern\",\"vertices\":[[-2.8284268,1.0983618,-42.828426],[2.8284268,1.0983618,-37.171574],[-23.171574,9.115152,-11.171574]],\"surface\":\"Walk\"},{\"room_id\":\"dobrai_ichor_cavern\",\"vertices\":[[-2.8284268,1.0983618,-42.828426],[-23.171574,9.115152,-11.171574],[-28.828426,9.115152,-16.828426]],\"surface\":\"Walk\"},{\"room_id\":\"dobrai_ichor_cavern\",\"vertices\":[[-2.8284268,1.0983618,-37.171574],[2.8284268,1.0983618,-42.828426],[28.828426,9.115913,-16.828426]],\"surface\":\"Walk\"},{\"room_id\":\"dobrai_ichor_cavern\",\"vertices\":[[-2.8284268,1.0983618,-37.171574],[28.828426,9.115913,-16.828426],[23.171574,9.115913,-11.171574]],\"surface\":\"Walk\"},{\"room_id\":\"tomb_of_broken_crown\",\"vertices\":[[30.0,10.6486025,16.0],[22.0,10.6486025,16.0],[22.0,9.115913,-14.0]],\"surface\":\"Walk\"},{\"room_id\":\"tomb_of_broken_crown\",\"vertices\":[[30.0,10.6486025,16.0],[22.0,9.115913,-14.0],[30.0,9.115913,-14.0]],\"surface\":\"Walk\"},{\"room_id\":\"tomb_of_first_chord\",\"vertices\":[[-22.0,10.760827,16.0],[-30.0,10.760827,16.0],[-30.0,9.115152,-14.0]],\"surface\":\"Walk\"},{\"room_id\":\"tomb_of_first_chord\",\"vertices\":[[-22.0,10.760827,16.0],[-30.0,9.115152,-14.0],[-22.0,9.115152,-14.0]],\"surface\":\"Walk\"}]"
+
+[node id="3:1" name="ash_valley_landing" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 6.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/obsidian_choir/ash_landing.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 6.9479523, 40.0)
+rotation_yaw_deg = 180.0
+
+[node id="4:1" name="tomb_of_first_chord" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 7.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/obsidian_choir/tomb_01.kit.json")
+planar_reflection = false
+position = Vec3(-26.0, 10.760827, 16.0)
+rotation_yaw_deg = 90.0
+
+[node id="5:1" name="tomb_of_broken_crown" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 7.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/obsidian_choir/tomb_02.kit.json")
+planar_reflection = false
+position = Vec3(26.0, 10.6486025, 16.0)
+rotation_yaw_deg = -90.0
+
+[node id="6:1" name="tomb_of_hollow_amp" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 7.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/obsidian_choir/tomb_03.kit.json")
+planar_reflection = false
+position = Vec3(-26.0, 9.115152, -14.0)
+rotation_yaw_deg = 90.0
+
+[node id="7:1" name="tomb_of_iron_choir" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 7.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/obsidian_choir/tomb_04.kit.json")
+planar_reflection = false
+position = Vec3(26.0, 9.115913, -14.0)
+rotation_yaw_deg = -90.0
+
+[node id="8:1" name="dobrai_ichor_cavern" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(15.0, 9.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/obsidian_choir/dobrai_cavern.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 1.0983618, -40.0)
+rotation_yaw_deg = 0.0
+
+[node id="9:1" name="wp_obsidian_choir_landing" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_obsidian_choir_landing"
+locked = false
+placement_id = "wp_obsidian_choir_landing"
+placement_kind = "Waypoint"
+position = Vec3(0.0, 6.9479523, 40.0)
+room_id = "ash_valley_landing"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="10:1" name="npc_jem_obsidian_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_obsidian_hero"
+placement_kind = "Npc"
+position = Vec3(2.0, 6.9479523, 38.0)
+posture_max = 100.0
+room_id = "ash_valley_landing"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="11:1" name="enemy_static_acolyte_01" type="CharacterBody3D" parent="4:1" groups=["enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/static_acolyte.mesh.json")
+display_name_id = "order_bad"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_static_acolyte_01"
+placement_kind = "Npc"
+position = Vec3(-26.0, 10.760827, 16.0)
+posture_max = 85.0
+room_id = "tomb_of_first_chord"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="12:1" name="term_hollow_amp_ice" type="StaticBody3D" parent="6:1" groups=["ice_terminal", "interactive", "kotor_iceterminal"]]
+asset_path = ResourcePath("res://assets/kits/obsidian_choir/tomb_console.kit.json")
+display_name_id = "term_hollow_amp_ice"
+locked = false
+placement_id = "term_hollow_amp_ice"
+placement_kind = "IceTerminal"
+position = Vec3(-26.0, 9.115152, -14.0)
+room_id = "tomb_of_hollow_amp"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="13:1" name="loot_obsidian_echo_relay" type="StaticBody3D" parent="7:1" groups=["echo_relay", "quest_item", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/props/echo_relay_beacon.mesh.json")
+display_name_id = "holocron"
+locked = false
+placement_id = "loot_obsidian_echo_relay"
+placement_kind = "LootContainer"
+position = Vec3(26.0, 9.115913, -14.0)
+room_id = "tomb_of_iron_choir"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="14:1" name="boss_dobrai_ichor_lord" type="CharacterBody3D" parent="8:1" groups=["boss", "enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/characters/dobrai_boss_ue5.glb")
+display_name_id = "boss_dobrai"
+gas_attack_power = 26.0
+gas_defense_power = 14.0
+gas_health = 950.0
+gas_max_health = 950.0
+locked = false
+placement_id = "boss_dobrai_ichor_lord"
+placement_kind = "Npc"
+position = Vec3(0.0, 1.0983618, -43.0)
+posture_max = 200.0
+room_id = "dobrai_ichor_cavern"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="15:1" name="trans_return_dove_obsidian" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_obsidian"
+placement_kind = "ModuleTransition"
+position = Vec3(0.0, 6.9479523, 46.0)
+room_id = "ash_valley_landing"
+rotation_yaw_deg = 0.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="16:1" name="floor_ash_valley_landing" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 6.6979523, 40.0)
+room_id = "ash_valley_landing"
+size = Vec3(24.0, 0.5, 20.0)
+
+[node id="17:1" name="floor_tomb_of_first_chord" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-26.0, 10.510827, 16.0)
+room_id = "tomb_of_first_chord"
+size = Vec3(20.0, 0.5, 20.0)
+
+[node id="18:1" name="floor_tomb_of_broken_crown" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(26.0, 10.3986025, 16.0)
+room_id = "tomb_of_broken_crown"
+size = Vec3(20.0, 0.5, 20.0)
+
+[node id="19:1" name="floor_tomb_of_hollow_amp" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-26.0, 8.865152, -14.0)
+room_id = "tomb_of_hollow_amp"
+size = Vec3(20.0, 0.5, 20.0)
+
+[node id="20:1" name="floor_tomb_of_iron_choir" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(26.0, 8.865913, -14.0)
+room_id = "tomb_of_iron_choir"
+size = Vec3(20.0, 0.5, 20.0)
+
+[node id="21:1" name="floor_dobrai_ichor_cavern" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 0.84836185, -40.0)
+room_id = "dobrai_ichor_cavern"
+size = Vec3(30.0, 0.5, 24.0)
+
+[node id="22:1" name="env_obsidian_choir" type="WorldEnvironment" parent="1:1" groups=["environment", "noir"]]
+biome = "AshTombworld"
+day_of_year = 290.0
+fog_density = 0.018
+kotor_parity = "Korriban"
+latitude_deg = -18.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "obsidian_ash_eclipse"
+solar_time_hours = 17.2
+turbidity = 6.2
+wetness = 0.25
+
+[node id="23:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="24:1" name="StarlightSpringArm" type="SpringArm3D" parent="10:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="25:1" name="StarlightMainCamera3D" type="Camera3D" parent="24:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="26:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="27:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="28:1" name="DobraiIchorPool" type="OceanWater3D" parent="1:1" groups=["water", "ichor_pool"]]
+choppiness = 0.65
+depth_min_m = -3.2
+foam_threshold = 0.55
+jerlov_turbidity = 0.78
+position = Vec3(0.0, 0.79836184, -40.0)
+swell_height = 0.22
+water_authority = "WorldField+ThermalIchor"
+water_biome_tag = "ichor_pool"
+wind_speed = 8.0
+
+[node id="29:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 0
+corridor_count = 1
+ground_digest_hex = "39ac079b186cc673"
+ground_revision = 3
+max_elevation_m = 21.41228485107422
+min_elevation_m = 0.8570502400398254
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 0
+rock_outcrop_count = 14
+surface_response_profile = "VolcanicAsh+IchorWetBasalt"
+world_field_cells = 1369
+world_field_digest_hex = "1a4f75c567082534"
+
+[node id="30:1" name="ThermalVentAnchor_00" type="Area3D" parent="1:1" groups=["thermal_vent", "hazard_plume"]]
+depth_m = 1.7999999523162842
+position = Vec3(-8.0, 1.1332177, -42.0)
+updraft_speed_mps = 3.4000000953674316
+vent_temp_c = 165.0
+
+[node id="31:1" name="ThermalVentAnchor_01" type="Area3D" parent="1:1" groups=["thermal_vent", "hazard_plume"]]
+depth_m = 1.7999999523162842
+position = Vec3(8.0, 1.1332178, -42.0)
+updraft_speed_mps = 3.5999999046325684
+vent_temp_c = 172.0
+
+[node id="32:1" name="obsidian_obelisk_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 13.0
+position = Vec3(-42.0, 20.358494, 32.0)
+radius_m = 4.5
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="33:1" name="obsidian_obelisk_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 13.0
+position = Vec3(42.0, 20.358494, 32.0)
+radius_m = 4.5
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="34:1" name="obsidian_obelisk_outcrop_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 14.5
+position = Vec3(-44.0, 17.354967, -4.0)
+radius_m = 4.800000190734863
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="35:1" name="obsidian_obelisk_outcrop_03" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 14.5
+position = Vec3(44.0, 17.354967, -4.0)
+radius_m = 4.800000190734863
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="36:1" name="obsidian_obelisk_outcrop_04" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 12.0
+position = Vec3(-40.0, 14.325256, -38.0)
+radius_m = 4.199999809265137
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="37:1" name="obsidian_obelisk_outcrop_05" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 12.0
+position = Vec3(40.0, 14.325256, -38.0)
+radius_m = 4.199999809265137
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432

@@ -11,6 +11,8 @@ pub mod debug_ipc;
 pub mod embedded_pack;
 pub mod fernbank_brand;
 pub mod fernbank_cloth_vellum;
+#[path = "bin/fernbank_island/lib_mod.rs"]
+pub mod fernbank_island;
 pub mod fernbank_locomotion;
 pub mod fernbank_world_fx;
 pub mod fluid_flux_mannequin;
@@ -26,6 +28,8 @@ pub mod oxide_mst;
 pub mod persona_runtime;
 pub mod polyamour_runtime;
 pub mod portable_persona;
+#[path = "bin/rainline/lib_mod.rs"]
+pub mod rainline;
 pub mod road_neptune;
 pub mod rock_water;
 pub mod runtime;

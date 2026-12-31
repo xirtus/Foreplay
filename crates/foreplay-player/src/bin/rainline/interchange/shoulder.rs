@@ -2,7 +2,7 @@
 //! Terrain relief and sparse roadside details from exact Causeway support edges.
 
 use super::{CookedInterchange, GALVANIZED, SupportId, Terrain, noise, smooth};
-use crate::{Mesh, flora, scans};
+use crate::rainline::{Mesh, flora, scans};
 use bevy_math::{Quat, Vec2, Vec3, Vec3Swizzles};
 use foreplay_core::seed_tree_pcg::SeedTreeRng;
 use foreplay_terrain::roads::interchange::InterchangeSurface;

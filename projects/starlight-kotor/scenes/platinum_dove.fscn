@@ -1,0 +1,823 @@
+[foreplay_scene name="platinum_dove" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="platinum_dove" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = false
+default_spawn_waypoint = "wp_dove_boarding_ramp"
+display_name_id = "ship_home"
+module_id = "platinum_dove"
+music_stem_manifest = "res://assets/audio/stems/platinum_dove_lounge.stems.json"
+sky_preset = "starfield_transit_nebula"
+visibility_json = "{\"boarding_airlock\":[\"main_hold\",\"roof_turret_pods\",\"engine_hyperdrive_room\",\"port_corridor\",\"starboard_corridor\"],\"bow_security_corridor\":[\"main_hold\",\"cockpit_bridge\"],\"cargo_hold\":[\"starboard_corridor\"],\"cockpit_bridge\":[\"bow_security_corridor\"],\"engine_hyperdrive_room\":[\"boarding_airlock\"],\"main_hold\":[\"bow_security_corridor\",\"boarding_airlock\",\"port_corridor\",\"starboard_corridor\"],\"medical_bay\":[\"port_corridor\"],\"port_corridor\":[\"main_hold\",\"boarding_airlock\",\"medical_bay\",\"port_dormitory\"],\"port_dormitory\":[\"port_corridor\"],\"roof_turret_pods\":[\"boarding_airlock\"],\"starboard_corridor\":[\"main_hold\",\"boarding_airlock\",\"starboard_lounge_workbench\",\"cargo_hold\"],\"starboard_lounge_workbench\":[\"starboard_corridor\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 88
+walkmesh_json = "[{\"room_id\":\"main_hold\",\"vertices\":[[7.5,0.0,3.106602],[7.5,0.0,-3.106602],[4.6,0.0,-1.9053826]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[7.5,0.0,3.106602],[4.6,0.0,-1.9053826],[4.6,0.0,1.9053826]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[4.6,0.0,1.9053826],[4.6,0.0,-1.9053826],[3.4,-0.35,-1.4083263]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[4.6,0.0,1.9053826],[3.4,-0.35,-1.4083263],[3.4,-0.35,1.4083263]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[0.0,-0.35,0.0],[3.4,-0.35,1.4083263],[3.4,-0.35,-1.4083263]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[7.5,0.0,-3.106602],[3.1066017,0.0,-7.5],[1.9053825,0.0,-4.6]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[7.5,0.0,-3.106602],[1.9053825,0.0,-4.6],[4.6,0.0,-1.9053826]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[4.6,0.0,-1.9053826],[1.9053825,0.0,-4.6],[1.4083261,-0.35,-3.4]],\"surface\":\"Wood\"},{\"room_id\":\"main_hold\",\"vertices\":[[4.6,0.0,-1.9053826],[1.4083261,-0.35,-3.4],[3.4,-0.35,-1.4083263]],\"surface\":\"Wood\"},{\"room_id\":\"main_hold\",\"vertices\":[[0.0,-0.35,0.0],[3.4,-0.35,-1.4083263],[1.4083261,-0.35,-3.4]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[3.1066017,0.0,-7.5],[-3.1066015,0.0,-7.5000005],[-1.9053823,0.0,-4.6000004]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[3.1066017,0.0,-7.5],[-1.9053823,0.0,-4.6000004],[1.9053825,0.0,-4.6]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[1.9053825,0.0,-4.6],[-1.9053823,0.0,-4.6000004],[-1.408326,-0.35,-3.4]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[1.9053825,0.0,-4.6],[-1.408326,-0.35,-3.4],[1.4083261,-0.35,-3.4]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[0.0,-0.35,0.0],[1.4083261,-0.35,-3.4],[-1.408326,-0.35,-3.4]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-3.1066015,0.0,-7.5000005],[-7.500001,0.0,-3.1066005],[-4.600001,0.0,-1.9053817]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-3.1066015,0.0,-7.5000005],[-4.600001,0.0,-1.9053817],[-1.9053823,0.0,-4.6000004]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-1.9053823,0.0,-4.6000004],[-4.600001,0.0,-1.9053817],[-3.4000003,-0.35,-1.4083256]],\"surface\":\"Wood\"},{\"room_id\":\"main_hold\",\"vertices\":[[-1.9053823,0.0,-4.6000004],[-3.4000003,-0.35,-1.4083256],[-1.408326,-0.35,-3.4]],\"surface\":\"Wood\"},{\"room_id\":\"main_hold\",\"vertices\":[[0.0,-0.35,0.0],[-1.408326,-0.35,-3.4],[-3.4000003,-0.35,-1.4083256]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-7.500001,0.0,-3.1066005],[-7.4999995,0.0,3.1066036],[-4.6,0.0,1.9053836]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-7.500001,0.0,-3.1066005],[-4.6,0.0,1.9053836],[-4.600001,0.0,-1.9053817]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-4.600001,0.0,-1.9053817],[-4.6,0.0,1.9053836],[-3.3999999,-0.35,1.408327]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-4.600001,0.0,-1.9053817],[-3.3999999,-0.35,1.408327],[-3.4000003,-0.35,-1.4083256]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[0.0,-0.35,0.0],[-3.4000003,-0.35,-1.4083256],[-3.3999999,-0.35,1.408327]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-7.4999995,0.0,3.1066036],[-3.106603,0.0,7.5],[-1.9053832,0.0,4.6]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-7.4999995,0.0,3.1066036],[-1.9053832,0.0,4.6],[-4.6,0.0,1.9053836]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-4.6,0.0,1.9053836],[-1.9053832,0.0,4.6],[-1.4083266,-0.35,3.4]],\"surface\":\"Wood\"},{\"room_id\":\"main_hold\",\"vertices\":[[-4.6,0.0,1.9053836],[-1.4083266,-0.35,3.4],[-3.3999999,-0.35,1.408327]],\"surface\":\"Wood\"},{\"room_id\":\"main_hold\",\"vertices\":[[0.0,-0.35,0.0],[-3.3999999,-0.35,1.408327],[-1.4083266,-0.35,3.4]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-3.106603,0.0,7.5],[3.1066031,0.0,7.4999995],[1.9053833,0.0,4.6]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-3.106603,0.0,7.5],[1.9053833,0.0,4.6],[-1.9053832,0.0,4.6]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-1.9053832,0.0,4.6],[1.9053833,0.0,4.6],[1.4083267,-0.35,3.3999999]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[-1.9053832,0.0,4.6],[1.4083267,-0.35,3.3999999],[-1.4083266,-0.35,3.4]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[0.0,-0.35,0.0],[-1.4083266,-0.35,3.4],[1.4083267,-0.35,3.3999999]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[3.1066031,0.0,7.4999995],[7.5,0.0,3.106602],[4.6,0.0,1.9053826]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[3.1066031,0.0,7.4999995],[4.6,0.0,1.9053826],[1.9053833,0.0,4.6]],\"surface\":\"Carpet\"},{\"room_id\":\"main_hold\",\"vertices\":[[1.9053833,0.0,4.6],[4.6,0.0,1.9053826],[3.4,-0.35,1.4083263]],\"surface\":\"Wood\"},{\"room_id\":\"main_hold\",\"vertices\":[[1.9053833,0.0,4.6],[3.4,-0.35,1.4083263],[1.4083267,-0.35,3.3999999]],\"surface\":\"Wood\"},{\"room_id\":\"main_hold\",\"vertices\":[[0.0,-0.35,0.0],[1.4083267,-0.35,3.3999999],[3.4,-0.35,1.4083263]],\"surface\":\"Carpet\"},{\"room_id\":\"bow_security_corridor\",\"vertices\":[[-3.1,0.0,-15.5],[3.1,0.0,-15.5],[3.1,0.0,-7.5]],\"surface\":\"Metal\"},{\"room_id\":\"bow_security_corridor\",\"vertices\":[[-3.1,0.0,-15.5],[3.1,0.0,-7.5],[-3.1,0.0,-7.5]],\"surface\":\"Metal\"},{\"room_id\":\"cockpit_bridge\",\"vertices\":[[-5.4,0.0,-20.5],[5.4,0.0,-20.5],[5.4,0.0,-15.5]],\"surface\":\"NeonGlass\"},{\"room_id\":\"cockpit_bridge\",\"vertices\":[[-5.4,0.0,-20.5],[5.4,0.0,-15.5],[-5.4,0.0,-15.5]],\"surface\":\"NeonGlass\"},{\"room_id\":\"cockpit_bridge\",\"vertices\":[[-5.4,0.0,-20.5],[5.4,0.0,-20.5],[3.2,0.0,-25.5]],\"surface\":\"NeonGlass\"},{\"room_id\":\"cockpit_bridge\",\"vertices\":[[-5.4,0.0,-20.5],[3.2,0.0,-25.5],[-3.2,0.0,-25.5]],\"surface\":\"NeonGlass\"},{\"room_id\":\"boarding_airlock\",\"vertices\":[[-4.5,0.0,7.5],[4.5,0.0,7.5],[4.5,0.0,10.0]],\"surface\":\"Metal\"},{\"room_id\":\"boarding_airlock\",\"vertices\":[[-4.5,0.0,7.5],[4.5,0.0,10.0],[-4.5,0.0,10.0]],\"surface\":\"Metal\"},{\"room_id\":\"boarding_airlock\",\"vertices\":[[-4.5,0.0,10.0],[-1.5,0.0,10.0],[-1.5,0.0,13.0]],\"surface\":\"Metal\"},{\"room_id\":\"boarding_airlock\",\"vertices\":[[-4.5,0.0,10.0],[-1.5,0.0,13.0],[-4.5,0.0,13.0]],\"surface\":\"Metal\"},{\"room_id\":\"boarding_airlock\",\"vertices\":[[1.5,0.0,10.0],[4.5,0.0,10.0],[4.5,0.0,13.0]],\"surface\":\"Metal\"},{\"room_id\":\"boarding_airlock\",\"vertices\":[[1.5,0.0,10.0],[4.5,0.0,13.0],[1.5,0.0,13.0]],\"surface\":\"Metal\"},{\"room_id\":\"boarding_airlock\",\"vertices\":[[-4.5,0.0,13.0],[4.5,0.0,13.0],[4.5,0.0,15.5]],\"surface\":\"Metal\"},{\"room_id\":\"boarding_airlock\",\"vertices\":[[-4.5,0.0,13.0],[4.5,0.0,15.5],[-4.5,0.0,15.5]],\"surface\":\"Metal\"},{\"room_id\":\"boarding_airlock\",\"vertices\":[[-9.5,-1.1,10.5],[-4.5,0.0,10.5],[-4.5,0.0,14.5]],\"surface\":\"Metal\"},{\"room_id\":\"boarding_airlock\",\"vertices\":[[-9.5,-1.1,10.5],[-4.5,0.0,14.5],[-9.5,-1.1,14.5]],\"surface\":\"Metal\"},{\"room_id\":\"roof_turret_pods\",\"vertices\":[[-1.5,4.2,10.0],[1.5,4.2,10.0],[1.5,4.2,13.0]],\"surface\":\"Metal\"},{\"room_id\":\"roof_turret_pods\",\"vertices\":[[-1.5,4.2,10.0],[1.5,4.2,13.0],[-1.5,4.2,13.0]],\"surface\":\"Metal\"},{\"room_id\":\"engine_hyperdrive_room\",\"vertices\":[[-6.5,0.0,15.5],[6.5,0.0,15.5],[6.5,0.0,24.5]],\"surface\":\"Metal\"},{\"room_id\":\"engine_hyperdrive_room\",\"vertices\":[[-6.5,0.0,15.5],[6.5,0.0,24.5],[-6.5,0.0,24.5]],\"surface\":\"Metal\"},{\"room_id\":\"port_corridor\",\"vertices\":[[-11.5,0.0,-6.0],[-7.5,0.0,-6.0],[-7.5,0.0,7.5]],\"surface\":\"Metal\"},{\"room_id\":\"port_corridor\",\"vertices\":[[-11.5,0.0,-6.0],[-7.5,0.0,7.5],[-11.5,0.0,7.5]],\"surface\":\"Metal\"},{\"room_id\":\"port_corridor\",\"vertices\":[[-11.5,0.0,7.5],[-4.5,0.0,7.5],[-4.5,0.0,10.2]],\"surface\":\"Metal\"},{\"room_id\":\"port_corridor\",\"vertices\":[[-11.5,0.0,7.5],[-4.5,0.0,10.2],[-11.5,0.0,10.2]],\"surface\":\"Metal\"},{\"room_id\":\"medical_bay\",\"vertices\":[[-15.5,0.0,-15.0],[-5.5,0.0,-15.0],[-5.5,0.0,-6.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"medical_bay\",\"vertices\":[[-15.5,0.0,-15.0],[-5.5,0.0,-6.0],[-15.5,0.0,-6.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"port_dormitory\",\"vertices\":[[-20.5,0.0,-6.0],[-11.5,0.0,-6.0],[-11.5,0.0,9.0]],\"surface\":\"Carpet\"},{\"room_id\":\"port_dormitory\",\"vertices\":[[-20.5,0.0,-6.0],[-11.5,0.0,9.0],[-20.5,0.0,9.0]],\"surface\":\"Carpet\"},{\"room_id\":\"starboard_corridor\",\"vertices\":[[7.5,0.0,-6.0],[11.5,0.0,-6.0],[11.5,0.0,7.5]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_corridor\",\"vertices\":[[7.5,0.0,-6.0],[11.5,0.0,7.5],[7.5,0.0,7.5]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_corridor\",\"vertices\":[[4.5,0.0,7.5],[11.5,0.0,7.5],[11.5,0.0,10.2]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_corridor\",\"vertices\":[[4.5,0.0,7.5],[11.5,0.0,10.2],[4.5,0.0,10.2]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_lounge_workbench\",\"vertices\":[[5.5,0.0,-8.0],[19.5,0.0,-8.0],[19.5,0.0,-6.0]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_lounge_workbench\",\"vertices\":[[5.5,0.0,-8.0],[19.5,0.0,-6.0],[5.5,0.0,-6.0]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_lounge_workbench\",\"vertices\":[[5.5,0.0,-15.0],[19.5,0.0,-15.0],[19.5,0.0,-13.0]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_lounge_workbench\",\"vertices\":[[5.5,0.0,-15.0],[19.5,0.0,-13.0],[5.5,0.0,-13.0]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_lounge_workbench\",\"vertices\":[[5.5,0.0,-13.0],[7.5,0.0,-13.0],[7.5,0.0,-8.0]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_lounge_workbench\",\"vertices\":[[5.5,0.0,-13.0],[7.5,0.0,-8.0],[5.5,0.0,-8.0]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_lounge_workbench\",\"vertices\":[[7.5,0.0,-13.0],[12.5,0.0,-13.0],[12.5,0.0,-8.0]],\"surface\":\"Carpet\"},{\"room_id\":\"starboard_lounge_workbench\",\"vertices\":[[7.5,0.0,-13.0],[12.5,0.0,-8.0],[7.5,0.0,-8.0]],\"surface\":\"Carpet\"},{\"room_id\":\"starboard_lounge_workbench\",\"vertices\":[[12.5,0.0,-13.0],[19.5,0.0,-13.0],[19.5,0.0,-8.0]],\"surface\":\"Metal\"},{\"room_id\":\"starboard_lounge_workbench\",\"vertices\":[[12.5,0.0,-13.0],[19.5,0.0,-8.0],[12.5,0.0,-8.0]],\"surface\":\"Metal\"},{\"room_id\":\"cargo_hold\",\"vertices\":[[11.5,0.0,-6.0],[20.5,0.0,-6.0],[20.5,0.0,4.0]],\"surface\":\"Metal\"},{\"room_id\":\"cargo_hold\",\"vertices\":[[11.5,0.0,-6.0],[20.5,0.0,4.0],[11.5,0.0,4.0]],\"surface\":\"Metal\"},{\"room_id\":\"cargo_hold\",\"vertices\":[[11.5,0.0,4.0],[14.5,0.0,4.0],[14.5,0.0,11.0]],\"surface\":\"Metal\"},{\"room_id\":\"cargo_hold\",\"vertices\":[[11.5,0.0,4.0],[14.5,0.0,11.0],[11.5,0.0,11.0]],\"surface\":\"Metal\"},{\"room_id\":\"cargo_hold\",\"vertices\":[[14.5,0.0,4.0],[20.5,0.0,4.0],[20.5,0.0,11.0]],\"surface\":\"Wood\"},{\"room_id\":\"cargo_hold\",\"vertices\":[[14.5,0.0,4.0],[20.5,0.0,11.0],[14.5,0.0,11.0]],\"surface\":\"Wood\"}]"
+
+[node id="3:1" name="main_hold" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(7.5, 4.2, 7.5)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/main_hold_octagon.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 0.0, 0.0)
+rotation_yaw_deg = 0.0
+
+[node id="4:1" name="bow_security_corridor" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(3.1, 3.4, 4.0)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/bow_security_corridor.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 0.0, -11.5)
+rotation_yaw_deg = 0.0
+
+[node id="5:1" name="cockpit_bridge" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(5.4, 3.4, 5.0)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/cockpit_bridge_canopy.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 0.0, -20.5)
+rotation_yaw_deg = 0.0
+
+[node id="6:1" name="boarding_airlock" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(8.0, 4.0, 4.0)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/boarding_airlock_ramp.kit.json")
+planar_reflection = false
+position = Vec3(-1.5, 0.0, 11.5)
+rotation_yaw_deg = 0.0
+
+[node id="7:1" name="roof_turret_pods" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(2.4, 2.5, 2.4)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/roof_turret_pods.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 4.2, 11.5)
+rotation_yaw_deg = 0.0
+
+[node id="8:1" name="engine_hyperdrive_room" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(6.5, 4.4, 4.5)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/engine_hyperdrive_room.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 0.0, 20.0)
+rotation_yaw_deg = 180.0
+
+[node id="9:1" name="port_corridor" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(5.0, 3.4, 8.2)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/port_corridor_ring.kit.json")
+planar_reflection = false
+position = Vec3(-9.5, 0.0, 2.0)
+rotation_yaw_deg = 0.0
+
+[node id="10:1" name="medical_bay" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(5.0, 3.4, 4.5)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/medical_bay.kit.json")
+planar_reflection = true
+position = Vec3(-10.5, 0.0, -10.5)
+rotation_yaw_deg = 0.0
+
+[node id="11:1" name="port_dormitory" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(4.5, 3.4, 7.5)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/port_dormitory_bunks.kit.json")
+planar_reflection = false
+position = Vec3(-16.0, 0.0, 1.5)
+rotation_yaw_deg = 90.0
+
+[node id="12:1" name="starboard_corridor" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(5.0, 3.4, 8.2)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/starboard_corridor_ring.kit.json")
+planar_reflection = false
+position = Vec3(9.5, 0.0, 2.0)
+rotation_yaw_deg = 0.0
+
+[node id="13:1" name="starboard_lounge_workbench" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(7.0, 3.6, 4.5)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/starboard_lounge_workbench.kit.json")
+planar_reflection = false
+position = Vec3(12.5, 0.0, -10.5)
+rotation_yaw_deg = 0.0
+
+[node id="14:1" name="cargo_hold" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(4.5, 3.8, 8.5)
+kit_asset = ResourcePath("res://assets/kits/platinum_dove/cargo_hold_gallery.kit.json")
+planar_reflection = false
+position = Vec3(16.0, 0.0, 2.5)
+rotation_yaw_deg = -90.0
+
+[node id="15:1" name="npc_star_light_captain" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_star_light_captain"
+placement_kind = "Npc"
+position = Vec3(0.0, -0.35, 2.1)
+posture_max = 100.0
+room_id = "main_hold"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="16:1" name="placeable_vibe_galaxy_map" type="StaticBody3D" parent="3:1" groups=["galaxy_map", "vibe_map", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/holo_galaxy_map.kit.json")
+display_name_id = "force_name"
+hook_on_use = "open_galaxy_map_ui"
+locked = false
+placement_id = "placeable_vibe_galaxy_map"
+placement_kind = "Placeable"
+position = Vec3(0.0, -0.35, 0.0)
+room_id = "main_hold"
+rotation_yaw_deg = 0.0
+script_hooks_json = "{\"on_use\":\"open_galaxy_map_ui\"}"
+security_dc = 0
+
+[node id="17:1" name="placeable_echo_deck_table" type="StaticBody3D" parent="3:1" groups=["minigame", "echo_deck", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/echo_deck_table.kit.json")
+display_name_id = "pazaak"
+locked = false
+placement_id = "placeable_echo_deck_table"
+placement_kind = "Placeable"
+position = Vec3(-4.8, 0.0, 2.0)
+room_id = "main_hold"
+rotation_yaw_deg = 45.0
+security_dc = 0
+
+[node id="18:1" name="cam_dove_main_hold" type="Camera3D" parent="3:1" groups=["camera_anchor", "kotor_cameraanchor"]]
+display_name_id = "cam_dove_main_hold"
+locked = false
+placement_id = "cam_dove_main_hold"
+placement_kind = "CameraAnchor"
+position = Vec3(0.0, 2.9, 6.2)
+room_id = "main_hold"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="19:1" name="npc_echo_os_holo" type="CharacterBody3D" parent="4:1" groups=["companion", "holo_ai", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/synergy.persona.json")
+display_name_id = "ai_synergy"
+locked = false
+placement_id = "npc_echo_os_holo"
+placement_kind = "Npc"
+position = Vec3(-1.8, 0.0, -10.4)
+room_id = "bow_security_corridor"
+rotation_yaw_deg = 65.0
+security_dc = 0
+
+[node id="20:1" name="term_echo_os_console" type="StaticBody3D" parent="4:1" groups=["echo_os", "ship_systems", "interactive", "kotor_iceterminal"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/echo_os_console.kit.json")
+display_name_id = "ai_synergy"
+hook_on_use = "open_echo_os_diagnostics"
+locked = false
+placement_id = "term_echo_os_console"
+placement_kind = "IceTerminal"
+position = Vec3(-2.2, 0.0, -11.5)
+room_id = "bow_security_corridor"
+rotation_yaw_deg = 90.0
+script_hooks_json = "{\"on_use\":\"open_echo_os_diagnostics\"}"
+security_dc = 0
+
+[node id="21:1" name="loot_bow_security_locker" type="StaticBody3D" parent="4:1" groups=["security_locker", "stash", "interactive", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/security_locker.kit.json")
+display_name_id = "loot_bow_security_locker"
+locked = true
+placement_id = "loot_bow_security_locker"
+placement_kind = "LootContainer"
+position = Vec3(2.3, 0.0, -12.0)
+room_id = "bow_security_corridor"
+rotation_yaw_deg = -90.0
+security_dc = 12
+
+[node id="22:1" name="placeable_cockpit_nav_console" type="StaticBody3D" parent="5:1" groups=["cockpit", "navigation", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/nav_console.kit.json")
+display_name_id = "ship_home"
+hook_on_use = "open_galaxy_map_ui"
+locked = false
+placement_id = "placeable_cockpit_nav_console"
+placement_kind = "Placeable"
+position = Vec3(0.0, 0.0, -23.0)
+room_id = "cockpit_bridge"
+rotation_yaw_deg = 0.0
+script_hooks_json = "{\"on_use\":\"open_galaxy_map_ui\"}"
+security_dc = 0
+
+[node id="23:1" name="placeable_pilot_helm" type="StaticBody3D" parent="5:1" groups=["cockpit", "pilot_seat", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/pilot_chair.kit.json")
+display_name_id = "placeable_pilot_helm"
+locked = false
+placement_id = "placeable_pilot_helm"
+placement_kind = "Placeable"
+position = Vec3(-1.45, 0.0, -21.8)
+room_id = "cockpit_bridge"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="24:1" name="placeable_copilot_station" type="StaticBody3D" parent="5:1" groups=["cockpit", "copilot_seat", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/copilot_chair.kit.json")
+display_name_id = "placeable_copilot_station"
+locked = false
+placement_id = "placeable_copilot_station"
+placement_kind = "Placeable"
+position = Vec3(1.45, 0.0, -21.8)
+room_id = "cockpit_bridge"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="25:1" name="npc_rio_pilot" type="CharacterBody3D" parent="5:1" groups=["companion", "pilot", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/rio.persona.json")
+display_name_id = "knight_rio"
+locked = false
+placement_id = "npc_rio_pilot"
+placement_kind = "Npc"
+position = Vec3(-1.45, 0.0, -20.6)
+room_id = "cockpit_bridge"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="26:1" name="wp_dove_boarding_ramp" type="StaticBody3D" parent="6:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_dove_boarding_ramp"
+locked = false
+placement_id = "wp_dove_boarding_ramp"
+placement_kind = "Waypoint"
+position = Vec3(-3.2, 0.0, 12.2)
+room_id = "boarding_airlock"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="27:1" name="trans_dove_boarding_ramp" type="Area3D" parent="6:1" groups=["module_transition", "boarding_ramp", "planet_exit", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/boarding_ramp.kit.json")
+display_name_id = "planet_earth"
+locked = false
+placement_id = "trans_dove_boarding_ramp"
+placement_kind = "ModuleTransition"
+position = Vec3(-9.0, -1.1, 12.5)
+room_id = "boarding_airlock"
+rotation_yaw_deg = -90.0
+security_dc = 0
+target_module = "earth_coastal_pier"
+target_waypoint = "wp_pier_landfall"
+
+[node id="28:1" name="trig_turret_ladder_shaft" type="Area3D" parent="6:1" groups=["turret_ladder", "deck_transition", "interactive", "kotor_trigger"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/turret_ladder_shaft.kit.json")
+display_name_id = "trig_turret_ladder_shaft"
+hook_on_use = "climb_to_roof_turret_pods"
+locked = false
+placement_id = "trig_turret_ladder_shaft"
+placement_kind = "Trigger"
+position = Vec3(0.0, 0.0, 9.6)
+room_id = "boarding_airlock"
+rotation_yaw_deg = 0.0
+script_hooks_json = "{\"on_use\":\"climb_to_roof_turret_pods\"}"
+security_dc = 0
+
+[node id="29:1" name="bot_chime01_charging_bay" type="CharacterBody3D" parent="6:1" groups=["companion", "hover_drone", "charging_bay", "kotor_cutebot"]]
+asset_path = ResourcePath("res://assets/personas/chime01.bot.json")
+display_name_id = "bot_mutan"
+locked = false
+placement_id = "bot_chime01_charging_bay"
+placement_kind = "CuteBot"
+position = Vec3(3.4, 0.0, 11.8)
+room_id = "boarding_airlock"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="30:1" name="trig_roof_turret_pod" type="Area3D" parent="7:1" groups=["turret", "orbital_ambush", "minigame", "interactive", "kotor_trigger"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/turret_chair.kit.json")
+display_name_id = "trig_roof_turret_pod"
+hook_on_use = "launch_orbital_turret_defense"
+locked = false
+placement_id = "trig_roof_turret_pod"
+placement_kind = "Trigger"
+position = Vec3(0.0, 4.2, 11.5)
+room_id = "roof_turret_pods"
+rotation_yaw_deg = 0.0
+script_hooks_json = "{\"on_use\":\"launch_orbital_turret_defense\"}"
+security_dc = 0
+
+[node id="31:1" name="term_engine_diagnostics" type="StaticBody3D" parent="8:1" groups=["hyperdrive", "diagnostics", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/hyperdrive_console.kit.json")
+display_name_id = "term_engine_diagnostics"
+hook_on_use = "inspect_hyperdrive_core"
+locked = false
+placement_id = "term_engine_diagnostics"
+placement_kind = "Placeable"
+position = Vec3(0.0, 0.0, 17.6)
+room_id = "engine_hyperdrive_room"
+rotation_yaw_deg = 180.0
+script_hooks_json = "{\"on_use\":\"inspect_hyperdrive_core\"}"
+security_dc = 0
+
+[node id="32:1" name="placeable_hyperdrive_port" type="StaticBody3D" parent="8:1" groups=["hyperdrive", "turbine", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/hyperdrive_turbine.kit.json")
+display_name_id = "placeable_hyperdrive_port"
+locked = false
+placement_id = "placeable_hyperdrive_port"
+placement_kind = "Placeable"
+position = Vec3(-4.4, 0.0, 22.0)
+room_id = "engine_hyperdrive_room"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="33:1" name="placeable_hyperdrive_starboard" type="StaticBody3D" parent="8:1" groups=["hyperdrive", "turbine", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/hyperdrive_turbine.kit.json")
+display_name_id = "placeable_hyperdrive_starboard"
+locked = false
+placement_id = "placeable_hyperdrive_starboard"
+placement_kind = "Placeable"
+position = Vec3(4.4, 0.0, 22.0)
+room_id = "engine_hyperdrive_room"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="34:1" name="npc_aegis11_mech" type="CharacterBody3D" parent="8:1" groups=["companion", "mech", "ventral_drop_bay", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/pegas.mech.json")
+display_name_id = "mech_pegas"
+locked = false
+placement_id = "npc_aegis11_mech"
+placement_kind = "Npc"
+position = Vec3(0.0, 0.0, 21.8)
+room_id = "engine_hyperdrive_room"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="35:1" name="placeable_ventral_drop_hatch" type="Area3D" parent="8:1" groups=["ventral_drop_bay", "interactive", "kotor_trigger"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/ventral_drop_hatch.kit.json")
+display_name_id = "mech_pegas"
+locked = false
+placement_id = "placeable_ventral_drop_hatch"
+placement_kind = "Trigger"
+position = Vec3(0.0, 0.0, 22.6)
+room_id = "engine_hyperdrive_room"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="36:1" name="door_port_ring_bulkhead" type="StaticBody3D" parent="9:1" groups=["door", "bulkhead", "kotor_door"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/ring_bulkhead_door.kit.json")
+display_name_id = "door_port_ring_bulkhead"
+locked = false
+placement_id = "door_port_ring_bulkhead"
+placement_kind = "Door"
+position = Vec3(-7.6, 0.0, 0.0)
+room_id = "port_corridor"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="37:1" name="placeable_pitch_tonic_tank" type="StaticBody3D" parent="10:1" groups=["medbay", "kolto_tank", "heal", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/pitch_tonic_tank.kit.json")
+display_name_id = "placeable_pitch_tonic_tank"
+hook_on_use = "restore_party_vitals"
+locked = false
+placement_id = "placeable_pitch_tonic_tank"
+placement_kind = "Placeable"
+position = Vec3(-12.5, 0.0, -12.2)
+room_id = "medical_bay"
+rotation_yaw_deg = 35.0
+script_hooks_json = "{\"on_use\":\"restore_party_vitals\"}"
+security_dc = 0
+
+[node id="38:1" name="placeable_med_bed" type="StaticBody3D" parent="10:1" groups=["medbay", "med_bed", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/med_bed.kit.json")
+display_name_id = "placeable_med_bed"
+locked = false
+placement_id = "placeable_med_bed"
+placement_kind = "Placeable"
+position = Vec3(-8.4, 0.0, -11.8)
+room_id = "medical_bay"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="39:1" name="wp_medbay_quiet_corner" type="StaticBody3D" parent="10:1" groups=["companion_conversation", "quiet_corner", "kotor_waypoint"]]
+display_name_id = "wp_medbay_quiet_corner"
+locked = false
+placement_id = "wp_medbay_quiet_corner"
+placement_kind = "Waypoint"
+position = Vec3(-13.2, 0.0, -8.2)
+room_id = "medical_bay"
+rotation_yaw_deg = -45.0
+security_dc = 0
+
+[node id="40:1" name="wp_bunk_star_light" type="StaticBody3D" parent="11:1" groups=["bunk", "quarters", "kotor_waypoint"]]
+display_name_id = "hero_stage"
+locked = false
+placement_id = "wp_bunk_star_light"
+placement_kind = "Waypoint"
+position = Vec3(-18.6, 0.0, -4.2)
+room_id = "port_dormitory"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="41:1" name="npc_cassidy_bunk" type="CharacterBody3D" parent="11:1" groups=["companion", "bandmate", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/cassidy.persona.json")
+display_name_id = "band_kimber"
+locked = false
+placement_id = "npc_cassidy_bunk"
+placement_kind = "Npc"
+position = Vec3(-18.2, 0.0, -0.6)
+room_id = "port_dormitory"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="42:1" name="npc_nadia_bunk" type="CharacterBody3D" parent="11:1" groups=["companion", "bandmate", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/nadia.persona.json")
+display_name_id = "band_aja"
+locked = false
+placement_id = "npc_nadia_bunk"
+placement_kind = "Npc"
+position = Vec3(-18.2, 0.0, 3.0)
+room_id = "port_dormitory"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="43:1" name="npc_tessa_bunk" type="CharacterBody3D" parent="11:1" groups=["companion", "bandmate", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/tessa.persona.json")
+display_name_id = "band_shana"
+locked = false
+placement_id = "npc_tessa_bunk"
+placement_kind = "Npc"
+position = Vec3(-18.2, 0.0, 6.6)
+room_id = "port_dormitory"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="44:1" name="placeable_wardrobe_mirror" type="StaticBody3D" parent="11:1" groups=["wardrobe", "appearance", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/wardrobe_mirror.kit.json")
+display_name_id = "placeable_wardrobe_mirror"
+hook_on_use = "open_persona_wardrobe"
+locked = false
+placement_id = "placeable_wardrobe_mirror"
+placement_kind = "Placeable"
+position = Vec3(-14.2, 0.0, 7.6)
+room_id = "port_dormitory"
+rotation_yaw_deg = 180.0
+script_hooks_json = "{\"on_use\":\"open_persona_wardrobe\"}"
+security_dc = 0
+
+[node id="45:1" name="loot_crew_footlocker" type="StaticBody3D" parent="11:1" groups=["storage", "stash", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/tour_case_locker.kit.json")
+display_name_id = "loot_crew_footlocker"
+locked = false
+placement_id = "loot_crew_footlocker"
+placement_kind = "LootContainer"
+position = Vec3(-13.6, 0.0, -4.4)
+room_id = "port_dormitory"
+rotation_yaw_deg = -45.0
+security_dc = 0
+
+[node id="46:1" name="door_starboard_ring_bulkhead" type="StaticBody3D" parent="12:1" groups=["door", "bulkhead", "kotor_door"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/ring_bulkhead_door.kit.json")
+display_name_id = "door_starboard_ring_bulkhead"
+locked = false
+placement_id = "door_starboard_ring_bulkhead"
+placement_kind = "Door"
+position = Vec3(7.6, 0.0, 0.0)
+room_id = "starboard_corridor"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="47:1" name="wb_amp_star_blade" type="StaticBody3D" parent="13:1" groups=["workbench", "five_slot_mod", "interactive", "kotor_workbench"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/amp_workbench_console.kit.json")
+display_name_id = "saber"
+hook_on_use = "open_five_slot_workbench"
+locked = false
+placement_id = "wb_amp_star_blade"
+placement_kind = "Workbench"
+position = Vec3(15.5, 0.0, -12.8)
+room_id = "starboard_lounge_workbench"
+rotation_yaw_deg = 180.0
+script_hooks_json = "{\"on_use\":\"open_five_slot_workbench\"}"
+security_dc = 0
+
+[node id="48:1" name="placeable_vibe_sparring_mat" type="StaticBody3D" parent="13:1" groups=["sparring_mat", "vibe_training", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/vibe_sparring_mat.kit.json")
+display_name_id = "force_name"
+locked = false
+placement_id = "placeable_vibe_sparring_mat"
+placement_kind = "Placeable"
+position = Vec3(10.0, 0.0, -10.5)
+room_id = "starboard_lounge_workbench"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="49:1" name="placeable_starboard_holo_projector" type="StaticBody3D" parent="13:1" groups=["echo_os", "holo_projector", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/holo_projector.kit.json")
+display_name_id = "ai_synergy"
+locked = false
+placement_id = "placeable_starboard_holo_projector"
+placement_kind = "Placeable"
+position = Vec3(7.4, 0.0, -13.6)
+room_id = "starboard_lounge_workbench"
+rotation_yaw_deg = 135.0
+security_dc = 0
+
+[node id="50:1" name="door_holding_alcove" type="StaticBody3D" parent="13:1" groups=["holding_alcove", "force_cage", "door", "kotor_door"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/force_cage_door.kit.json")
+display_name_id = "door_holding_alcove"
+locked = true
+placement_id = "door_holding_alcove"
+placement_kind = "Door"
+position = Vec3(17.5, 0.0, -8.2)
+room_id = "starboard_lounge_workbench"
+rotation_yaw_deg = -90.0
+security_dc = 14
+
+[node id="51:1" name="npc_static9_guard" type="CharacterBody3D" parent="13:1" groups=["companion", "droid", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/static9.bot.json")
+display_name_id = "bot_hk"
+locked = false
+placement_id = "npc_static9_guard"
+placement_kind = "Npc"
+position = Vec3(15.4, 0.0, -8.8)
+room_id = "starboard_lounge_workbench"
+rotation_yaw_deg = -120.0
+security_dc = 0
+
+[node id="52:1" name="npc_bramble_hammock" type="CharacterBody3D" parent="14:1" groups=["companion", "sasquatch", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/characters/bramble_sasquatch.glb")
+dialogue_ref = ResourcePath("res://assets/dialogue/bramble_dove.dlg.json")
+display_name_id = "sasquatch_ally"
+locked = false
+placement_id = "npc_bramble_hammock"
+placement_kind = "Npc"
+position = Vec3(17.6, 0.0, 7.8)
+room_id = "cargo_hold"
+rotation_yaw_deg = -125.0
+security_dc = 0
+
+[node id="53:1" name="placeable_bramble_signal_drums" type="StaticBody3D" parent="14:1" groups=["signal_drums", "sasquatch", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/waldaria/sasquatch_signal_drums.kit.json")
+display_name_id = "placeable_bramble_signal_drums"
+locked = false
+placement_id = "placeable_bramble_signal_drums"
+placement_kind = "Placeable"
+position = Vec3(18.4, 0.0, 5.2)
+room_id = "cargo_hold"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="54:1" name="placeable_chime_fabricator_gallery" type="StaticBody3D" parent="14:1" groups=["fabricator", "diorama_gallery", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/fabricator_diorama_gallery.kit.json")
+display_name_id = "bot_mutan"
+locked = false
+placement_id = "placeable_chime_fabricator_gallery"
+placement_kind = "Placeable"
+position = Vec3(14.2, 0.0, -3.5)
+room_id = "cargo_hold"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="55:1" name="smuggler_compartment" type="StaticBody3D" parent="14:1" groups=["smuggler_compartment", "secret_hatch", "stash", "interactive", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/smuggler_floor_hatch.kit.json")
+display_name_id = "smuggler_compartment"
+hook_on_use = "open_smuggler_compartment"
+locked = true
+placement_id = "smuggler_compartment"
+placement_kind = "LootContainer"
+position = Vec3(17.2, 0.0, 1.5)
+room_id = "cargo_hold"
+rotation_yaw_deg = 0.0
+script_hooks_json = "{\"on_use\":\"open_smuggler_compartment\"}"
+security_dc = 16
+
+[node id="56:1" name="loot_cargo_crates" type="StaticBody3D" parent="14:1" groups=["cargo", "crates", "loot", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/cargo_crate_stack.kit.json")
+display_name_id = "loot_cargo_crates"
+locked = false
+placement_id = "loot_cargo_crates"
+placement_kind = "LootContainer"
+position = Vec3(18.2, 0.0, -1.8)
+room_id = "cargo_hold"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="57:1" name="floor_main_hold" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, -0.25, 0.0)
+room_id = "main_hold"
+size = Vec3(15.0, 0.5, 15.0)
+
+[node id="58:1" name="floor_bow_security_corridor" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, -0.25, -11.5)
+room_id = "bow_security_corridor"
+size = Vec3(6.2, 0.5, 8.0)
+
+[node id="59:1" name="floor_cockpit_bridge" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, -0.25, -20.5)
+room_id = "cockpit_bridge"
+size = Vec3(10.8, 0.5, 10.0)
+
+[node id="60:1" name="floor_boarding_airlock" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-1.5, -0.25, 11.5)
+room_id = "boarding_airlock"
+size = Vec3(16.0, 0.5, 8.0)
+
+[node id="61:1" name="floor_roof_turret_pods" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 3.9499998, 11.5)
+room_id = "roof_turret_pods"
+size = Vec3(4.8, 0.5, 4.8)
+
+[node id="62:1" name="floor_engine_hyperdrive_room" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, -0.25, 20.0)
+room_id = "engine_hyperdrive_room"
+size = Vec3(13.0, 0.5, 9.0)
+
+[node id="63:1" name="floor_port_corridor" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-9.5, -0.25, 2.0)
+room_id = "port_corridor"
+size = Vec3(10.0, 0.5, 16.4)
+
+[node id="64:1" name="floor_medical_bay" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-10.5, -0.25, -10.5)
+room_id = "medical_bay"
+size = Vec3(10.0, 0.5, 9.0)
+
+[node id="65:1" name="floor_port_dormitory" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-16.0, -0.25, 1.5)
+room_id = "port_dormitory"
+size = Vec3(9.0, 0.5, 15.0)
+
+[node id="66:1" name="floor_starboard_corridor" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(9.5, -0.25, 2.0)
+room_id = "starboard_corridor"
+size = Vec3(10.0, 0.5, 16.4)
+
+[node id="67:1" name="floor_starboard_lounge_workbench" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(12.5, -0.25, -10.5)
+room_id = "starboard_lounge_workbench"
+size = Vec3(14.0, 0.5, 9.0)
+
+[node id="68:1" name="floor_cargo_hold" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(16.0, -0.25, 2.5)
+room_id = "cargo_hold"
+size = Vec3(9.0, 0.5, 17.0)
+
+[node id="69:1" name="env_platinum_dove" type="WorldEnvironment" parent="1:1" groups=["environment"]]
+day_of_year = 180.0
+latitude_deg = 12.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "starfield_transit_nebula"
+solar_time_hours = 22.5
+star_brightness = 2.8
+
+[node id="70:1" name="PlatinumDovePolyamourShell" type="Node3D" parent="1:1" groups=["polyamour_shell", "architecture"]]
+boundary_edge_count = 0
+bounds_max = Vec3(19.4, 6.7596183, 24.05)
+bounds_min = Vec3(-19.75, -1.32, -25.2)
+exterior_hull_asset = "res://assets/ships/platinum_dove_exterior.glb"
+face_count = 6152
+is_manifold = true
+part_count = 10
+position = Vec3(0.0, 0.0, 0.0)
+procedural_authority = "foreplay-polyamour"
+sop_dag_nodes_cooked = 6
+triangle_count = 12338
+vertex_count = 6521
+
+[node id="71:1" name="PlatinumDoveExteriorHull" type="MeshInstance3D" parent="70:1" groups=["ship_exterior", "hero_asset"]]
+asset_res_path = "res://assets/ships/platinum_dove_exterior.glb"
+mount_scale = 15.0
+mounted_bounds_m = Vec3(28.545, 7.5299997, 21.119999)
+position = Vec3(0.0, 1.5, 0.0)
+triangle_count = 30000
+
+[node id="72:1" name="poly_main_hold_octagonal_pit" type="MeshInstance3D" parent="70:1" groups=["polyamour_mesh", "geometry"]]
+boundary_edge_count = 0
+bounds_max = Vec3(7.8252697, 4.15, 7.8252687)
+bounds_min = Vec3(-7.82527, -0.6, -7.8252697)
+is_manifold = true
+position = Vec3(-0.00000023841858, 1.7750001, -0.00000047683716)
+room_id = "main_hold"
+triangle_count = 1644
+vertex_count = 920
+
+[node id="73:1" name="poly_vibe_map_pedestal" type="MeshInstance3D" parent="70:1" groups=["polyamour_mesh", "geometry"]]
+boundary_edge_count = 0
+bounds_max = Vec3(1.2749537, 2.2, 1.2749537)
+bounds_min = Vec3(-1.2749537, -0.35, -1.2749537)
+is_manifold = true
+position = Vec3(0.0, 0.925, 0.0)
+room_id = "main_hold"
+triangle_count = 1912
+vertex_count = 974
+
+[node id="74:1" name="poly_corridor_bulkhead_ribs" type="MeshInstance3D" parent="70:1" groups=["polyamour_mesh", "geometry"]]
+boundary_edge_count = 0
+bounds_max = Vec3(11.85, 3.59, 10.530001)
+bounds_min = Vec3(-11.85, 0.0, -15.55)
+is_manifold = true
+position = Vec3(0.0, 1.795, -2.5099998)
+room_id = "bow_security_corridor"
+triangle_count = 996
+vertex_count = 552
+
+[node id="75:1" name="poly_cockpit_canopy_frame" type="MeshInstance3D" parent="70:1" groups=["polyamour_mesh", "geometry"]]
+boundary_edge_count = 0
+bounds_max = Vec3(5.41, 3.71, -15.34)
+bounds_min = Vec3(-5.41, 0.0, -25.2)
+is_manifold = true
+position = Vec3(0.0, 1.855, -20.27)
+room_id = "cockpit_bridge"
+triangle_count = 1674
+vertex_count = 893
+
+[node id="76:1" name="poly_boarding_ramp_and_turret_shaft" type="MeshInstance3D" parent="70:1" groups=["polyamour_mesh", "geometry"]]
+boundary_edge_count = 0
+bounds_max = Vec3(4.15, 4.2799997, 15.07)
+bounds_min = Vec3(-9.5, -1.32, 9.93)
+is_manifold = true
+position = Vec3(-2.675, 1.4799998, 12.5)
+room_id = "boarding_airlock"
+triangle_count = 1084
+vertex_count = 576
+
+[node id="77:1" name="poly_roof_turret_pod_assembly" type="MeshInstance3D" parent="70:1" groups=["polyamour_mesh", "geometry"]]
+boundary_edge_count = 0
+bounds_max = Vec3(2.31, 6.7596183, 13.809999)
+bounds_min = Vec3(-2.31, 4.02, 8.38)
+is_manifold = true
+position = Vec3(0.0, 5.389809, 11.094999)
+room_id = "roof_turret_pods"
+triangle_count = 900
+vertex_count = 470
+
+[node id="78:1" name="poly_hyperdrive_turbines_and_drop_bay" type="MeshInstance3D" parent="70:1" groups=["polyamour_mesh", "geometry"]]
+boundary_edge_count = 0
+bounds_max = Vec3(5.94, 3.7199998, 24.05)
+bounds_min = Vec3(-5.94, -0.14, 17.24)
+is_manifold = true
+position = Vec3(0.0, 1.7899998, 20.645)
+room_id = "engine_hyperdrive_room"
+triangle_count = 2320
+vertex_count = 1168
+
+[node id="79:1" name="poly_starboard_workbench_and_holding_alcove" type="MeshInstance3D" parent="70:1" groups=["polyamour_mesh", "geometry"]]
+boundary_edge_count = 0
+bounds_max = Vec3(17.62, 3.19, -6.41)
+bounds_min = Vec3(7.7499995, 0.0, -13.974999)
+is_manifold = true
+position = Vec3(12.685, 1.595, -10.192499)
+room_id = "starboard_lounge_workbench"
+triangle_count = 356
+vertex_count = 196
+
+[node id="80:1" name="poly_medbay_kolto_tank_and_dorm_bunks" type="MeshInstance3D" parent="70:1" groups=["polyamour_mesh", "geometry"]]
+boundary_edge_count = 0
+bounds_max = Vec3(-7.825, 3.02, 8.07)
+bounds_min = Vec3(-19.75, 0.0, -13.25)
+is_manifold = true
+position = Vec3(-13.7875, 1.51, -2.5900002)
+room_id = "medical_bay"
+triangle_count = 700
+vertex_count = 376
+
+[node id="81:1" name="poly_cargo_hold_diorama_and_smuggler_hatch" type="MeshInstance3D" parent="70:1" groups=["polyamour_mesh", "geometry"]]
+boundary_edge_count = 0
+bounds_max = Vec3(19.4, 2.35, 9.509999)
+bounds_min = Vec3(13.05, -0.02, -4.5937147)
+is_manifold = true
+position = Vec3(16.225, 1.165, 2.4581423)
+room_id = "cargo_hold"
+triangle_count = 752
+vertex_count = 396
+
+[node id="82:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="83:1" name="StarlightSpringArm" type="SpringArm3D" parent="15:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="84:1" name="StarlightMainCamera3D" type="Camera3D" parent="83:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="85:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="86:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)

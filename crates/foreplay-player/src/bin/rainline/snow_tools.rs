@@ -6,7 +6,7 @@ use super::{
     deep_snow::{Field, SnowPlacement},
     road,
 };
-use crate::walk::PLAYER_WEIGHT_N;
+use crate::rainline::walk::PLAYER_WEIGHT_N;
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 
@@ -556,7 +556,7 @@ fn add_ball(mesh: &mut Mesh, center: Vec3, radius: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{deep_snow::Lane, snowman_play::SnowmanPlay};
+    use crate::rainline::{deep_snow::Lane, snowman_play::SnowmanPlay};
 
     #[test]
     fn scoop_pack_wall_and_ball_close_the_shared_field() {

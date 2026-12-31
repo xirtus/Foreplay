@@ -7,7 +7,7 @@ use std::path::Path;
 use bevy_math::Vec3Swizzles;
 
 use super::{CAPTURE_TIME, Command, Response, request_in, support};
-use crate::{
+use crate::rainline::{
     World,
     checkpoint::Checkpoint,
     graphics::{Graphics, cave_portal_view},

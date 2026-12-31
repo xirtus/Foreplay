@@ -1,0 +1,29 @@
+{
+  "schema": "foreplay.starlight.persona.v1",
+  "generator": "starlight_kotor::persona_cast::synthesize_human_lead",
+  "character_id": "nadia",
+  "roster_alias": "aja",
+  "display_name": "Nadia",
+  "archetype": "HumanLead",
+  "coord_frame": "GennyYUpPlusXLeft",
+  "meshy_credits_spent": 0,
+  "arkit52_lipsync_enabled": true,
+  "persona_body_preset": "Female Athletic Toned",
+  "height_cm": 173.0,
+  "hair_groom": {
+    "strand_count": 140,
+    "tip_rgb": [
+      0.18,
+      0.52,
+      0.96
+    ]
+  },
+  "outfit": {
+    "jacket_rgb": [
+      0.12,
+      0.34,
+      0.72
+    ],
+    "star_earring_holo_emitters": false
+  }
+}

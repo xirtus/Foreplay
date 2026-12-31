@@ -13,7 +13,7 @@ use super::{
     LONG_CELLS, MAX_CROSS_CELLS, MAX_LEDGER_RESIDUAL_M3, MAX_LONG_CELLS, WaterReceiver,
     layout_fits, route_distances, water_cell,
 };
-use crate::Mesh;
+use crate::rainline::Mesh;
 
 const MAX_ROUTES: usize = 32;
 const MAX_STACKED_CELLS: usize = 8192;

@@ -80,7 +80,7 @@ impl CaveWater {
         Ok(self)
     }
 
-    pub(in crate::water) fn sample_roof(
+    pub(in crate::rainline::water) fn sample_roof(
         &mut self,
         mut roof_y_at: impl FnMut(Vec3) -> Option<f32>,
     ) -> Result<(), String> {
@@ -134,7 +134,7 @@ impl CaveWater {
         Ok(())
     }
 
-    pub(in crate::water) fn pressure_stats(&self) -> CavePressureStats {
+    pub(in crate::rainline::water) fn pressure_stats(&self) -> CavePressureStats {
         let Some(pressure) = &self.pressure else {
             return CavePressureStats::default();
         };
@@ -607,7 +607,7 @@ fn throat_volume(head_m: f32, local_depth_m: f32, opening_m: f32, dt: f32) -> f6
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::water::cave::CaveWaterCheckpoint;
+    use crate::rainline::water::cave::CaveWaterCheckpoint;
 
     fn route() -> [Vec3; 4] {
         [

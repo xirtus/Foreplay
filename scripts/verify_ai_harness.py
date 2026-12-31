@@ -37,6 +37,10 @@ PINS = {
         "0.1.0",
         "#c80c625058bd0dc9a9bfb993293d008b5255885e",
     ),
+    "sisko-core": (
+        "0.1.0",
+        "#8a31ead46aae55685357b1c3754d027ca76272cf",
+    ),
 }
 
 
@@ -66,9 +70,9 @@ def main() -> int:
         if not str(pkg.get("source", "")).endswith(suffix):
             errors.append(f"{name} lock source does not end in {suffix}")
 
-    if any(name in packages for name in ("sisko-core", "kotor-drive")):
+    if "kotor-drive" in packages:
         errors.append(
-            "Sisko/Kotor is now in Cargo.lock; update COMBAT_SISKO/DRIVING and this check"
+            "Kotor Drive is now in Cargo.lock; update DRIVING.md and this check"
         )
 
     player = tomllib.loads(
@@ -89,6 +93,14 @@ def main() -> int:
         "c80c625058bd0dc9a9bfb993293d008b5255885e"
     ):
         errors.append("Causeway pin changed; update DRIVING.md")
+
+    fps = tomllib.loads(
+        (ROOT / "crates" / "foreplay-fps" / "Cargo.toml").read_text()
+    )["dependencies"]
+    if fps.get("sisko-core", {}).get("rev") != (
+        "8a31ead46aae55685357b1c3754d027ca76272cf"
+    ):
+        errors.append("Sisko pin changed in foreplay-fps; update COMBAT_SISKO.md")
 
     agents = (ROOT / "AGENTS.md").read_text()
     if "docs/ai/README.md" not in agents:
@@ -134,7 +146,7 @@ def main() -> int:
 
     print(
         "AI harness OK: "
-        f"{len(REQUIRED_DOCS)} guides, 3 pinned systems, "
+        f"{len(REQUIRED_DOCS)} guides, {len(PINS)} pinned systems, "
         "AGENTS entry point, starter example and relative links."
     )
     return 0

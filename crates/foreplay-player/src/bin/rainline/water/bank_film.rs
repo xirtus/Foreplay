@@ -56,7 +56,7 @@ impl BankFilm {
                 };
                 let (gx, gz) = (gx as usize, gz as usize);
                 let i = gz * grid.width + gx;
-                let height = crate::road::ground_height(xz.x, xz.y);
+                let height = crate::rainline::road::ground_height(xz.x, xz.y);
                 if grid.is_cell_solid(gx, gz)
                     || grid.water_depth[i] > super::MIN_WET
                     || grid.effective_bed_height(gx, gz) - height > 0.25
@@ -124,7 +124,7 @@ impl BankFilm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ground, live_cave::LiveCave, road::LiveDitch, water::Creek};
+    use crate::rainline::{ground, live_cave::LiveCave, road::LiveDitch, water::Creek};
 
     #[test]
     fn rainline_bank_film_balances_the_neptune_spray_and_reconstructs_on_reopen() {
@@ -162,7 +162,7 @@ mod tests {
             if amount > 0.0 {
                 let xz = Vec2::from_array(ORIGIN_XZ)
                     + (Vec2::new(x as f32, z as f32) + Vec2::splat(0.5)) * CELL_M;
-                assert_eq!(height, crate::road::ground_height(xz.x, xz.y));
+                assert_eq!(height, crate::rainline::road::ground_height(xz.x, xz.y));
                 let [gx, gz] = super::super::water_cell(&creek.grid, xz).unwrap();
                 assert!(!creek.grid.is_cell_solid(gx as usize, gz as usize));
                 assert!(creek.depth_at(xz).unwrap() <= super::super::MIN_WET);

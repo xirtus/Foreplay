@@ -2,14 +2,14 @@
 //! Contact-trail runoff on Rainline's Causeway terrace and local Neptune pools.
 
 use bevy_math::Vec2;
-use foreplay_player::road_neptune::deliver_neptune_cell_volume;
+use crate::road_neptune::deliver_neptune_cell_volume;
 use foreplay_terrain::contact_trail::{
     ContactTrail, TrailMaterial, TrailRain, TrailRunoff, TrailWaterReceipt,
 };
 use serde::{Deserialize, Serialize};
 
 use super::drive::{SUPPORT_ID, base_height};
-use crate::{
+use crate::rainline::{
     Mesh,
     mud_trail::{self, MudWaterSurface, puddles::Puddle},
     seasonal_water::{self, SeasonalWaterReceipt, WinterIceContact},
@@ -840,11 +840,11 @@ mod tests {
         let mut drainage = TrailDrainage::new().unwrap();
         let mut car = ContactTrail::new(ContactTrailConfig::default()).unwrap();
         let mut foot = ContactTrail::new(ContactTrailConfig {
-            cell_size_m: crate::foot_surface::FOOT_CELL_M,
+            cell_size_m: crate::rainline::foot_surface::FOOT_CELL_M,
             max_cells: 56_000,
         })
         .unwrap();
-        let zones = crate::foot_surface::zones().unwrap();
+        let zones = crate::rainline::foot_surface::zones().unwrap();
         let sites = zones
             .each_ref()
             .map(|zone| (zone.support_id, zone.material));

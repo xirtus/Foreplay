@@ -11,7 +11,7 @@ use super::{
     FloraAnchors, IslandGeometry, IslandVertex, IslandWorld, MAT_FOLIAGE_PINE, Rng,
     distance_to_polyline_xz, fbm2, has_clearance,
 };
-use crate::{
+use crate::fernbank_island::{
     assets::load_coastal_pachira,
     paved_causeway::{APRON, EDGE, FIRST_KNOT, LAST_KNOT, SupportId},
 };
@@ -316,7 +316,7 @@ fn fern(seed: u64) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::ISLAND_SEED;
+    use crate::fernbank_island::types::ISLAND_SEED;
 
     #[test]
     fn coastal_flora_keeps_the_clear_zone_and_meets_its_geometry_budget() {
@@ -352,7 +352,7 @@ mod tests {
         );
         if mounted_variants > 0 {
             assert!(geometry.solid_vertices.iter().any(|vertex| {
-                vertex.material_id == crate::types::MAT_MOUNTED_VEHICLE
+                vertex.material_id == crate::fernbank_island::types::MAT_MOUNTED_VEHICLE
                     && vertex.tint_pack.to_le_bytes()[0] != 255
             }));
         }

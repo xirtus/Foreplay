@@ -5,8 +5,8 @@ use super::{
     BERM_DENSITY, CELL, COLS, Cell, Field, OFFSET, PACKED_DENSITY, POWDER_DENSITY, ROWS, mud_k10,
     road, smooth,
 };
-use crate::foot_surface::{BOOT_HALF_LENGTH_M, BOOT_HALF_WIDTH_M};
-use crate::walk::PLAYER_WEIGHT_N;
+use crate::rainline::foot_surface::{BOOT_HALF_LENGTH_M, BOOT_HALF_WIDTH_M};
+use crate::rainline::walk::PLAYER_WEIGHT_N;
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_core::causal_field::{
     GaussianKernel3, ResponseCardId, ResponseEnv, ResponsePalette, WorldFieldCell32,
@@ -1566,7 +1566,7 @@ fn valid_transfer(field: &Field, point: Vec2, radius: f32, mass_kg: f64) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::deep_snow::Lane;
+    use crate::rainline::deep_snow::Lane;
     use bevy_math::Vec3Swizzles;
 
     fn deep_point() -> (Lane, Vec2) {

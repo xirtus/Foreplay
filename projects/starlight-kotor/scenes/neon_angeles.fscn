@@ -1,0 +1,360 @@
+[foreplay_scene name="neon_angeles" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=0.42]
+[feel_spec key="water.swell_height" value=0.14]
+[feel_spec key="water.wind_speed" value=6.5]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="neon_angeles" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_neon_angeles_arrival"
+display_name_id = "planet_neon_angeles"
+module_id = "neon_angeles"
+music_stem_manifest = "res://assets/audio/stems/neon_angeles.stems.json"
+sky_preset = "neon_cyber_rain_noir"
+visibility_json = "{\"jemmobile_neon_lanes\":[\"skyway_landing_pad\",\"misfits_broadcast_plaza\",\"starlight_arcade_strip\"],\"misfits_broadcast_plaza\":[\"jemmobile_neon_lanes\",\"understreet_rain_drain\",\"static_choir_substation\"],\"skyway_landing_pad\":[\"jemmobile_neon_lanes\"],\"starlight_arcade_strip\":[\"jemmobile_neon_lanes\",\"understreet_rain_drain\"],\"static_choir_substation\":[\"misfits_broadcast_plaza\"],\"understreet_rain_drain\":[\"starlight_arcade_strip\",\"misfits_broadcast_plaza\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 24
+walkmesh_json = "[{\"room_id\":\"skyway_landing_pad\",\"vertices\":[[-48.0,6.1591535,22.0],[-24.0,6.1591535,22.0],[-24.0,6.1591535,46.0]],\"surface\":\"Metal\"},{\"room_id\":\"skyway_landing_pad\",\"vertices\":[[-48.0,6.1591535,22.0],[-24.0,6.1591535,46.0],[-48.0,6.1591535,46.0]],\"surface\":\"Metal\"},{\"room_id\":\"jemmobile_neon_lanes\",\"vertices\":[[-26.0,2.3702762,-2.0],[2.0,2.3702762,-2.0],[2.0,2.3702762,26.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"jemmobile_neon_lanes\",\"vertices\":[[-26.0,2.3702762,-2.0],[2.0,2.3702762,26.0],[-26.0,2.3702762,26.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"misfits_broadcast_plaza\",\"vertices\":[[-26.0,1.8023751,-32.0],[2.0,1.8023751,-32.0],[2.0,1.8023751,-4.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"misfits_broadcast_plaza\",\"vertices\":[[-26.0,1.8023751,-32.0],[2.0,1.8023751,-4.0],[-26.0,1.8023751,-4.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"starlight_arcade_strip\",\"vertices\":[[2.0,2.25813,-4.0],[26.0,2.25813,-4.0],[26.0,2.25813,20.0]],\"surface\":\"Walk\"},{\"room_id\":\"starlight_arcade_strip\",\"vertices\":[[2.0,2.25813,-4.0],[26.0,2.25813,20.0],[2.0,2.25813,20.0]],\"surface\":\"Walk\"},{\"room_id\":\"understreet_rain_drain\",\"vertices\":[[6.0,2.2741644,-34.0],[30.0,2.2741644,-34.0],[30.0,2.2741644,-10.0]],\"surface\":\"Water\"},{\"room_id\":\"understreet_rain_drain\",\"vertices\":[[6.0,2.2741644,-34.0],[30.0,2.2741644,-10.0],[6.0,2.2741644,-10.0]],\"surface\":\"Water\"},{\"room_id\":\"static_choir_substation\",\"vertices\":[[-24.0,-1.1546562,-54.0],[0.0,-1.1546562,-54.0],[0.0,-1.1546562,-34.0]],\"surface\":\"Metal\"},{\"room_id\":\"static_choir_substation\",\"vertices\":[[-24.0,-1.1546562,-54.0],[0.0,-1.1546562,-34.0],[-24.0,-1.1546562,-34.0]],\"surface\":\"Metal\"},{\"room_id\":\"jemmobile_neon_lanes\",\"vertices\":[[-14.702899,2.3702762,9.051383],[-9.297101,2.3702762,14.948617],[-33.2971,6.1591535,36.948616]],\"surface\":\"Walk\"},{\"room_id\":\"jemmobile_neon_lanes\",\"vertices\":[[-14.702899,2.3702762,9.051383],[-33.2971,6.1591535,36.948616],[-38.7029,6.1591535,31.051384]],\"surface\":\"Walk\"},{\"room_id\":\"jemmobile_neon_lanes\",\"vertices\":[[-8.0,2.3702762,12.0],[-16.0,2.3702762,12.0],[-16.0,1.8023751,-18.0]],\"surface\":\"Walk\"},{\"room_id\":\"jemmobile_neon_lanes\",\"vertices\":[[-8.0,2.3702762,12.0],[-16.0,1.8023751,-18.0],[-8.0,1.8023751,-18.0]],\"surface\":\"Walk\"},{\"room_id\":\"jemmobile_neon_lanes\",\"vertices\":[[-11.391771,2.3702762,15.953487],[-12.608229,2.3702762,8.046513],[13.391771,2.25813,4.046513]],\"surface\":\"Walk\"},{\"room_id\":\"jemmobile_neon_lanes\",\"vertices\":[[-11.391771,2.3702762,15.953487],[13.391771,2.25813,4.046513],[14.608229,2.25813,11.953487]],\"surface\":\"Walk\"},{\"room_id\":\"misfits_broadcast_plaza\",\"vertices\":[[-11.471345,1.8023751,-14.035089],[-12.528655,1.8023751,-21.964912],[17.471346,2.2741644,-25.964912]],\"surface\":\"Walk\"},{\"room_id\":\"misfits_broadcast_plaza\",\"vertices\":[[-11.471345,1.8023751,-14.035089],[17.471346,2.2741644,-25.964912],[18.528654,2.2741644,-18.035088]],\"surface\":\"Walk\"},{\"room_id\":\"misfits_broadcast_plaza\",\"vertices\":[[-8.0,1.8023751,-18.0],[-16.0,1.8023751,-18.0],[-16.0,-1.1546562,-44.0]],\"surface\":\"Walk\"},{\"room_id\":\"misfits_broadcast_plaza\",\"vertices\":[[-8.0,1.8023751,-18.0],[-16.0,-1.1546562,-44.0],[-8.0,-1.1546562,-44.0]],\"surface\":\"Walk\"},{\"room_id\":\"starlight_arcade_strip\",\"vertices\":[[17.964912,2.25813,8.528655],[10.035089,2.25813,7.471345],[14.035089,2.2741644,-22.528654]],\"surface\":\"Walk\"},{\"room_id\":\"starlight_arcade_strip\",\"vertices\":[[17.964912,2.25813,8.528655],[14.035089,2.2741644,-22.528654],[21.964912,2.2741644,-21.471346]],\"surface\":\"Walk\"}]"
+
+[node id="3:1" name="skyway_landing_pad" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 6.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/neon_angeles/skyway_pad.kit.json")
+planar_reflection = true
+position = Vec3(-36.0, 6.1591535, 34.0)
+rotation_yaw_deg = -45.0
+
+[node id="4:1" name="jemmobile_neon_lanes" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 6.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/neon_angeles/jemmobile_lanes.kit.json")
+planar_reflection = true
+position = Vec3(-12.0, 2.3702762, 12.0)
+rotation_yaw_deg = -45.0
+
+[node id="5:1" name="misfits_broadcast_plaza" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 8.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/neon_angeles/misfits_plaza.kit.json")
+planar_reflection = true
+position = Vec3(-12.0, 1.8023751, -18.0)
+rotation_yaw_deg = 0.0
+
+[node id="6:1" name="starlight_arcade_strip" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 6.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/neon_angeles/arcade_strip.kit.json")
+planar_reflection = true
+position = Vec3(14.0, 2.25813, 8.0)
+rotation_yaw_deg = 90.0
+
+[node id="7:1" name="understreet_rain_drain" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 5.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/neon_angeles/rain_drain.kit.json")
+planar_reflection = true
+position = Vec3(18.0, 2.2741644, -22.0)
+rotation_yaw_deg = 0.0
+
+[node id="8:1" name="static_choir_substation" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 6.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/neon_angeles/static_substation.kit.json")
+planar_reflection = false
+position = Vec3(-12.0, -1.1546562, -44.0)
+rotation_yaw_deg = 0.0
+
+[node id="9:1" name="wp_neon_angeles_arrival" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_neon_angeles_arrival"
+locked = false
+placement_id = "wp_neon_angeles_arrival"
+placement_kind = "Waypoint"
+position = Vec3(-36.0, 6.1591535, 34.0)
+room_id = "skyway_landing_pad"
+rotation_yaw_deg = -45.0
+security_dc = 0
+
+[node id="10:1" name="npc_jem_neon_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_neon_hero"
+placement_kind = "Npc"
+position = Vec3(-34.0, 6.1591535, 32.0)
+posture_max = 100.0
+room_id = "skyway_landing_pad"
+rotation_yaw_deg = -45.0
+security_dc = 0
+
+[node id="11:1" name="placeable_jemmobile_coupe" type="StaticBody3D" parent="4:1" groups=["jemmobile", "vehicle", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/vehicles/jemmobile.mesh.json")
+display_name_id = "placeable_jemmobile_coupe"
+locked = false
+placement_id = "placeable_jemmobile_coupe"
+placement_kind = "Placeable"
+position = Vec3(-12.0, 2.3702762, 12.0)
+room_id = "jemmobile_neon_lanes"
+rotation_yaw_deg = -45.0
+security_dc = 0
+
+[node id="12:1" name="npc_pizzazz_broadcast" type="CharacterBody3D" parent="5:1" groups=["rivals", "misfits", "dialogue", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/vesper.persona.json")
+display_name_id = "rival_pizzazz"
+locked = false
+placement_id = "npc_pizzazz_broadcast"
+placement_kind = "Npc"
+position = Vec3(-12.0, 1.8023751, -22.0)
+room_id = "misfits_broadcast_plaza"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="13:1" name="wb_neon_arcade_bench" type="StaticBody3D" parent="6:1" groups=["workbench", "interactive", "kotor_workbench"]]
+asset_path = ResourcePath("res://assets/props/amp_workbench.mesh.json")
+display_name_id = "wb_neon_arcade_bench"
+locked = false
+placement_id = "wb_neon_arcade_bench"
+placement_kind = "Workbench"
+position = Vec3(17.0, 2.25813, 8.0)
+room_id = "starlight_arcade_strip"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="14:1" name="enemy_understreet_static_01" type="CharacterBody3D" parent="7:1" groups=["enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/static_raider.mesh.json")
+display_name_id = "order_bad"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_understreet_static_01"
+placement_kind = "Npc"
+position = Vec3(18.0, 2.2741644, -22.0)
+posture_max = 85.0
+room_id = "understreet_rain_drain"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="15:1" name="term_neon_substation_ice" type="StaticBody3D" parent="8:1" groups=["ice_terminal", "interactive", "kotor_iceterminal"]]
+asset_path = ResourcePath("res://assets/kits/neon_angeles/ice_console.kit.json")
+display_name_id = "term_neon_substation_ice"
+locked = true
+placement_id = "term_neon_substation_ice"
+placement_kind = "IceTerminal"
+position = Vec3(-8.0, -1.1546562, -44.0)
+room_id = "static_choir_substation"
+rotation_yaw_deg = -90.0
+security_dc = 14
+
+[node id="16:1" name="trans_return_dove_neon_angeles" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_neon_angeles"
+placement_kind = "ModuleTransition"
+position = Vec3(-41.0, 6.1591535, 39.0)
+room_id = "skyway_landing_pad"
+rotation_yaw_deg = 135.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="17:1" name="floor_skyway_landing_pad" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-36.0, 5.9091535, 34.0)
+room_id = "skyway_landing_pad"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="18:1" name="floor_jemmobile_neon_lanes" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-12.0, 2.1202762, 12.0)
+room_id = "jemmobile_neon_lanes"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="19:1" name="floor_misfits_broadcast_plaza" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-12.0, 1.5523751, -18.0)
+room_id = "misfits_broadcast_plaza"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="20:1" name="floor_starlight_arcade_strip" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(14.0, 2.00813, 8.0)
+room_id = "starlight_arcade_strip"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="21:1" name="floor_understreet_rain_drain" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(18.0, 2.0241644, -22.0)
+room_id = "understreet_rain_drain"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="22:1" name="floor_static_choir_substation" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-12.0, -1.4046562, -44.0)
+room_id = "static_choir_substation"
+size = Vec3(24.0, 0.5, 20.0)
+
+[node id="23:1" name="env_neon_angeles" type="WorldEnvironment" parent="1:1" groups=["environment", "noir"]]
+biome = "NeonCyberCity"
+day_of_year = 310.0
+fog_density = 0.015
+kotor_parity = "Taris"
+latitude_deg = 34.05
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "neon_cyber_rain_noir"
+solar_time_hours = 21.8
+turbidity = 4.2
+wetness = 0.88
+
+[node id="24:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="25:1" name="StarlightSpringArm" type="SpringArm3D" parent="10:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="26:1" name="StarlightMainCamera3D" type="Camera3D" parent="25:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="27:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="28:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="29:1" name="NeonAngelesRainCanal" type="OceanWater3D" parent="1:1" groups=["water", "rain_puddles"]]
+choppiness = 0.42
+depth_min_m = -1.4
+foam_threshold = 0.65
+jerlov_turbidity = 0.48
+position = Vec3(35.0, 0.5, 0.0)
+swell_height = 0.14
+water_authority = "ProceduralRiverGenerator+WorldField"
+water_biome_tag = "rain_puddles"
+wind_speed = 6.5
+
+[node id="30:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 10
+corridor_count = 1
+ground_digest_hex = "e706e07375e56ca3"
+ground_revision = 4
+max_elevation_m = 7.2112345695495605
+min_elevation_m = -1.349123239517212
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 1
+rock_outcrop_count = 9
+surface_response_profile = "WetNeonAsphalt+RainPuddles"
+world_field_cells = 1369
+world_field_digest_hex = "1ba2e4671dcfc8a6"
+
+[node id="31:1" name="neon_angeles_pier_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 7.5
+position = Vec3(-44.0, -0.28225815, -36.0)
+radius_m = 3.799999952316284
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="32:1" name="neon_angeles_pier_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 8.199999809265137
+position = Vec3(46.0, 6.2603545, 28.0)
+radius_m = 4.0
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="33:1" name="neon_angeles_pier_outcrop_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 6.800000190734863
+position = Vec3(-46.0, 1.2396456, 6.0)
+radius_m = 3.5
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="34:1" name="neon_angeles_pier_cascade_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.662507951259613
+position = Vec3(-43.78528, 4.6033053, 19.057785)
+radius_m = 0.4907466173171997
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="35:1" name="neon_angeles_pier_cascade_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 2.046293258666992
+position = Vec3(-43.122547, 1.5214013, 8.59046)
+radius_m = 1.515772819519043
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="36:1" name="neon_angeles_pier_cascade_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.2693993151187897
+position = Vec3(-43.200924, 1.6698939, 0.3386463)
+radius_m = 0.19955505430698395
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="37:1" name="neon_angeles_boulevard_tree_00" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2240
+canopy_triangles = 1720
+position = Vec3(20.250603, 6.7962456, 40.949463)
+scale = 1.1587259769439697
+species = "urban_street_oak"
+
+[node id="38:1" name="neon_angeles_boulevard_tree_01" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2240
+canopy_triangles = 1720
+position = Vec3(3.9365845, 6.5682654, 28.896881)
+scale = 1.0128827095031738
+species = "urban_street_oak"
+
+[node id="39:1" name="neon_angeles_boulevard_tree_02" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2240
+canopy_triangles = 1720
+position = Vec3(43.80278, 6.2942004, 25.234055)
+scale = 1.2188529968261719
+species = "urban_street_oak"
+
+[node id="40:1" name="neon_angeles_boulevard_tree_03" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2240
+canopy_triangles = 1720
+position = Vec3(2.3524094, 6.541013, 47.21074)
+scale = 1.2044460773468018
+species = "urban_street_oak"
+
+[node id="41:1" name="neon_angeles_boulevard_tree_04" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2240
+canopy_triangles = 1720
+position = Vec3(8.008453, 0.43028167, -36.767815)
+scale = 0.995235025882721
+species = "urban_street_oak"
+
+[node id="42:1" name="neon_angeles_boulevard_tree_05" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 2240
+canopy_triangles = 1720
+position = Vec3(-20.711168, 1.6992357, 5.563484)
+scale = 1.060969591140747
+species = "urban_street_oak"

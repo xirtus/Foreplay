@@ -17,8 +17,8 @@ use cave::{
 };
 pub(super) use cave::{CavePressureStats, StackedCaveStep};
 use foreplay_ir::{IrScene, IrValue};
-use foreplay_player::road_neptune::{RoadNeptuneReceipt, transfer_road_outlet_to_neptune};
-use foreplay_player::rock_water::{RockWaterEdit, RockWaterMesh, RockWaterObstacles};
+use crate::road_neptune::{RoadNeptuneReceipt, transfer_road_outlet_to_neptune};
+use crate::rock_water::{RockWaterEdit, RockWaterMesh, RockWaterObstacles};
 use foreplay_terrain::roads::surface_state::{RoadRainStep, RoadSurfaceState, RoadWaterReceipt};
 use neptune::{
     FluidLipExtractorConfig, GpuLipSegment, ShallowWaterGrid, extract_lip_segments_cpu,

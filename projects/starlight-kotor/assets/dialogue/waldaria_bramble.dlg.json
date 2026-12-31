@@ -1,0 +1,77 @@
+{
+  "schema": "foreplay.starlight.kotor_dialogue.v1",
+  "dialogue_id": "waldaria_bramble",
+  "module_id": "waldaria_sasquatch_canopy",
+  "entry_node": "bramble_drums_greeting",
+  "speakers": [
+    "bramble",
+    "jem",
+    "rio"
+  ],
+  "nodes": [
+    {
+      "id": "bramble_drums_greeting",
+      "speaker": "bramble",
+      "text": "The river drums are choked by slaver timber. Does your Starlight carry harmony or only noise?",
+      "replies": [
+        {
+          "id": "good_vibe_calm",
+          "text": "[Persuade DC 10] Let us tune the canopy drums together and break the dam.",
+          "skill_check": {
+            "skill": "Persuade",
+            "dc": 10
+          },
+          "vibe_shift": {
+            "harmony": 12,
+            "grounded": 8
+          },
+          "influence": {
+            "bramble": 20
+          },
+          "next": "bramble_oath"
+        },
+        {
+          "id": "repair_drums",
+          "text": "[Repair DC 12] I can brace the drum resonators before we strike the log-jam.",
+          "skill_check": {
+            "skill": "Repair",
+            "dc": 12
+          },
+          "vibe_shift": {
+            "harmony": 8,
+            "grounded": 14
+          },
+          "influence": {
+            "bramble": 15
+          },
+          "next": "bramble_oath"
+        },
+        {
+          "id": "ego_threat",
+          "text": "Clear the dam or we blast through the whole ridge.",
+          "vibe_shift": {
+            "harmony": -14,
+            "grounded": -6
+          },
+          "influence": {
+            "bramble": -10
+          },
+          "next": "bramble_reluctant"
+        }
+      ]
+    },
+    {
+      "id": "bramble_oath",
+      "speaker": "bramble",
+      "text": "My drums answer the Platinum Dove. Bramble walks with Star Light.",
+      "recruits": "bramble",
+      "replies": []
+    },
+    {
+      "id": "bramble_reluctant",
+      "speaker": "bramble",
+      "text": "Noise breaks wood, not chains. Prove your chord at the waterfall lip.",
+      "replies": []
+    }
+  ]
+}

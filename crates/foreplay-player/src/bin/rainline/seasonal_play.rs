@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The normal Rainline climate and the native four-season review.
 
-use crate::{
+use crate::rainline::{
     World,
     contact_trail::{drainage::TrailDrainage, drive::base_height},
     ground, mud_trail, road, season_visual,
@@ -22,7 +22,7 @@ pub(crate) use foreplay_physics::xtricky_snow::seasonal::{Season, SeasonalContac
 
 pub(crate) const SUPPORT_ID: u64 = 1604;
 pub(crate) const DETAIL_SIDE: u32 = 256;
-pub(crate) const DETAIL_SIDE_M: f32 = DETAIL_SIDE as f32 * crate::foot_surface::FOOT_CELL_M;
+pub(crate) const DETAIL_SIDE_M: f32 = DETAIL_SIDE as f32 * crate::rainline::foot_surface::FOOT_CELL_M;
 const GEOMETRY_TILE_SIDE: i32 = 32;
 const GEOMETRY_TILE_M: f32 = DETAIL_SIDE_M / GEOMETRY_TILE_SIDE as f32;
 const PACK_ORIGIN: Vec2 = Vec2::new(-50.0, -68.75);
@@ -93,7 +93,7 @@ pub(super) fn storage_budget_fixture() -> SeasonSave {
         pack: pack.checkpoint(),
         season_seconds: 80,
         automatic: true,
-        clumps: crate::snow_clumps::storage_budget_fixture(),
+        clumps: crate::rainline::snow_clumps::storage_budget_fixture(),
         ledge: Some(ledge.checkpoint()),
         shed_caps: ShedCaps::default(),
     }

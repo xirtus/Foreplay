@@ -6,7 +6,7 @@ use super::{
     TICKS_PER_FRAME, View, World, camera, check_road, draw_state, drive, driving_view,
     original_rake, road, road_probe, terrain_height,
 };
-use crate::{
+use crate::rainline::{
     graphics::{FrameLayers, PlayerSave, extent},
     snow_ledge::{FractureMode, SnowLedge},
 };

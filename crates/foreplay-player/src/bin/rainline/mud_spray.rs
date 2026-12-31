@@ -711,7 +711,7 @@ impl Particle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Vertex;
+    use crate::rainline::Vertex;
     use bevy_math::Quat;
 
     fn contact(depth: f32, wetness: f32, speed: f32, slip: f32) -> K10Contact {

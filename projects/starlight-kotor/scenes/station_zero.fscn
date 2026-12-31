@@ -1,0 +1,266 @@
+[foreplay_scene name="station_zero" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="station_zero" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_cryo_bay_wake"
+display_name_id = "planet_station_zero"
+module_id = "station_zero"
+music_stem_manifest = "res://assets/audio/stems/station_zero_derelict.stems.json"
+sky_preset = "orbital_derelict_void"
+visibility_json = "{\"airlock_corridor\":[\"reactor_deck\",\"hangar_bay\"],\"chime_vent_duct\":[\"cryo_bay\",\"reactor_deck\"],\"cryo_bay\":[\"chime_vent_duct\",\"reactor_deck\"],\"hangar_bay\":[\"airlock_corridor\"],\"reactor_deck\":[\"cryo_bay\",\"chime_vent_duct\",\"airlock_corridor\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 12
+walkmesh_json = "[{\"room_id\":\"cryo_bay\",\"vertices\":[[-10.0,0.0,-10.0],[10.0,0.0,-10.0],[10.0,0.0,10.0]],\"surface\":\"Metal\"},{\"room_id\":\"cryo_bay\",\"vertices\":[[-10.0,0.0,-10.0],[10.0,0.0,10.0],[-10.0,0.0,10.0]],\"surface\":\"Metal\"},{\"room_id\":\"chime_vent_duct\",\"vertices\":[[10.0,1.5,-24.0],[18.0,1.5,-24.0],[18.0,1.5,0.0]],\"surface\":\"Metal\"},{\"room_id\":\"chime_vent_duct\",\"vertices\":[[10.0,1.5,-24.0],[18.0,1.5,0.0],[10.0,1.5,0.0]],\"surface\":\"Metal\"},{\"room_id\":\"reactor_deck\",\"vertices\":[[-8.0,2.4,-36.0],[8.0,2.4,-36.0],[8.0,0.0,-12.0]],\"surface\":\"Metal\"},{\"room_id\":\"reactor_deck\",\"vertices\":[[-8.0,2.4,-36.0],[8.0,0.0,-12.0],[-8.0,0.0,-12.0]],\"surface\":\"Metal\"},{\"room_id\":\"reactor_deck\",\"vertices\":[[-12.0,-0.4,-36.0],[-8.0,-0.4,-36.0],[-8.0,-0.4,-12.0]],\"surface\":\"Hazard\"},{\"room_id\":\"reactor_deck\",\"vertices\":[[-12.0,-0.4,-36.0],[-8.0,-0.4,-12.0],[-12.0,-0.4,-12.0]],\"surface\":\"Hazard\"},{\"room_id\":\"airlock_corridor\",\"vertices\":[[-6.0,2.4,-52.0],[6.0,2.4,-52.0],[6.0,2.4,-36.0]],\"surface\":\"Metal\"},{\"room_id\":\"airlock_corridor\",\"vertices\":[[-6.0,2.4,-52.0],[6.0,2.4,-36.0],[-6.0,2.4,-36.0]],\"surface\":\"Metal\"},{\"room_id\":\"hangar_bay\",\"vertices\":[[-18.0,2.4,-84.0],[18.0,2.4,-84.0],[18.0,2.4,-52.0]],\"surface\":\"Metal\"},{\"room_id\":\"hangar_bay\",\"vertices\":[[-18.0,2.4,-84.0],[18.0,2.4,-52.0],[-18.0,2.4,-52.0]],\"surface\":\"Metal\"}]"
+
+[node id="3:1" name="cryo_bay" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 4.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/station_zero/cryo_bay.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 0.0, 0.0)
+rotation_yaw_deg = 0.0
+
+[node id="4:1" name="chime_vent_duct" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(4.0, 1.5, 12.0)
+kit_asset = ResourcePath("res://assets/kits/station_zero/service_vent.kit.json")
+planar_reflection = false
+position = Vec3(14.0, 1.5, -12.0)
+rotation_yaw_deg = 0.0
+
+[node id="5:1" name="reactor_deck" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 6.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/station_zero/reactor_deck.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 0.0, -24.0)
+rotation_yaw_deg = 0.0
+
+[node id="6:1" name="airlock_corridor" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(6.0, 3.5, 8.0)
+kit_asset = ResourcePath("res://assets/kits/station_zero/airlock_corridor.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 2.4, -44.0)
+rotation_yaw_deg = 0.0
+
+[node id="7:1" name="hangar_bay" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(18.0, 9.0, 16.0)
+kit_asset = ResourcePath("res://assets/kits/station_zero/hangar_bay.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 2.4, -68.0)
+rotation_yaw_deg = 0.0
+
+[node id="8:1" name="wp_cryo_bay_wake" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_cryo_bay_wake"
+locked = false
+placement_id = "wp_cryo_bay_wake"
+placement_kind = "Waypoint"
+position = Vec3(0.0, 0.0, 4.0)
+room_id = "cryo_bay"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="9:1" name="npc_jem_opener" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_opener"
+placement_kind = "Npc"
+position = Vec3(0.0, 0.0, 3.0)
+posture_max = 100.0
+room_id = "cryo_bay"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="10:1" name="bot_chime01_vent" type="CharacterBody3D" parent="4:1" groups=["companion", "hover_drone", "vent_route", "kotor_cutebot"]]
+asset_path = ResourcePath("res://assets/personas/chime01.bot.json")
+display_name_id = "bot_mutan"
+locked = false
+placement_id = "bot_chime01_vent"
+placement_kind = "CuteBot"
+position = Vec3(14.0, 1.5, -6.0)
+room_id = "chime_vent_duct"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="11:1" name="door_cryo_bulkhead" type="StaticBody3D" parent="3:1" groups=["door", "locked_bulkhead", "kotor_door"]]
+asset_path = ResourcePath("res://assets/kits/station_zero/bulkhead_door.kit.json")
+display_name_id = "door_cryo_bulkhead"
+locked = true
+placement_id = "door_cryo_bulkhead"
+placement_kind = "Door"
+position = Vec3(0.0, 0.0, -9.8)
+room_id = "cryo_bay"
+rotation_yaw_deg = 0.0
+security_dc = 14
+
+[node id="12:1" name="term_station_ice" type="StaticBody3D" parent="5:1" groups=["ice_terminal", "interactive", "kotor_iceterminal"]]
+asset_path = ResourcePath("res://assets/kits/station_zero/ice_terminal.kit.json")
+display_name_id = "term_station_ice"
+hook_on_use = "station_zero_ice_grid"
+locked = true
+placement_id = "term_station_ice"
+placement_kind = "IceTerminal"
+position = Vec3(6.0, 1.2, -24.0)
+room_id = "reactor_deck"
+rotation_yaw_deg = -90.0
+script_hooks_json = "{\"on_use\":\"station_zero_ice_grid\"}"
+security_dc = 12
+
+[node id="13:1" name="enemy_mining_sentinel_01" type="CharacterBody3D" parent="5:1" groups=["enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/mining_sentinel.mesh.json")
+display_name_id = "enemy_mining_sentinel"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_mining_sentinel_01"
+placement_kind = "Npc"
+position = Vec3(-2.5, 1.2, -26.0)
+posture_max = 85.0
+room_id = "reactor_deck"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="14:1" name="loot_star_blade_case" type="StaticBody3D" parent="5:1" groups=["loot", "quest_item", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/weapons/twin-blades-of-the-moon.mesh.json")
+display_name_id = "saber"
+locked = false
+placement_id = "loot_star_blade_case"
+placement_kind = "LootContainer"
+position = Vec3(5.5, 0.8, -19.0)
+room_id = "reactor_deck"
+rotation_yaw_deg = -45.0
+security_dc = 0
+
+[node id="15:1" name="door_airlock_seal" type="StaticBody3D" parent="6:1" groups=["door", "airlock", "kotor_door"]]
+asset_path = ResourcePath("res://assets/kits/station_zero/airlock_door.kit.json")
+display_name_id = "door_airlock_seal"
+locked = true
+placement_id = "door_airlock_seal"
+placement_kind = "Door"
+position = Vec3(0.0, 2.4, -51.5)
+room_id = "airlock_corridor"
+rotation_yaw_deg = 0.0
+security_dc = 15
+
+[node id="16:1" name="trig_airlock_vent_override" type="Area3D" parent="6:1" groups=["trigger", "vent_override", "kotor_trigger"]]
+display_name_id = "trig_airlock_vent_override"
+locked = false
+placement_id = "trig_airlock_vent_override"
+placement_kind = "Trigger"
+position = Vec3(0.0, 2.4, -44.0)
+room_id = "airlock_corridor"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="17:1" name="trans_board_platinum_dove" type="Area3D" parent="7:1" groups=["module_transition", "ship_boarding", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/boarding_ramp.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_board_platinum_dove"
+placement_kind = "ModuleTransition"
+position = Vec3(0.0, 2.4, -76.0)
+room_id = "hangar_bay"
+rotation_yaw_deg = 0.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="18:1" name="cam_station_zero_opener" type="Camera3D" parent="3:1" groups=["camera_anchor", "kotor_cameraanchor"]]
+display_name_id = "cam_station_zero_opener"
+locked = false
+placement_id = "cam_station_zero_opener"
+placement_kind = "CameraAnchor"
+position = Vec3(0.0, 2.6, 8.5)
+room_id = "cryo_bay"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="19:1" name="floor_cryo_bay" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, -0.25, 0.0)
+room_id = "cryo_bay"
+size = Vec3(20.0, 0.5, 20.0)
+
+[node id="20:1" name="floor_chime_vent_duct" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(14.0, 1.25, -12.0)
+room_id = "chime_vent_duct"
+size = Vec3(8.0, 0.5, 24.0)
+
+[node id="21:1" name="floor_reactor_deck" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, -0.25, -24.0)
+room_id = "reactor_deck"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="22:1" name="floor_airlock_corridor" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 2.15, -44.0)
+room_id = "airlock_corridor"
+size = Vec3(12.0, 0.5, 16.0)
+
+[node id="23:1" name="floor_hangar_bay" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 2.15, -68.0)
+room_id = "hangar_bay"
+size = Vec3(36.0, 0.5, 32.0)
+
+[node id="24:1" name="env_station_zero" type="WorldEnvironment" parent="1:1" groups=["environment", "noir"]]
+day_of_year = 14.0
+fog_density = 0.014
+latitude_deg = 0.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "orbital_derelict_void"
+solar_time_hours = 23.2
+star_brightness = 2.6
+
+[node id="25:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="26:1" name="StarlightSpringArm" type="SpringArm3D" parent="9:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="27:1" name="StarlightMainCamera3D" type="Camera3D" parent="26:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="28:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="29:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)

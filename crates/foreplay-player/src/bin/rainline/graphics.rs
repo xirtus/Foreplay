@@ -312,6 +312,17 @@ pub struct Graphics {
     opaque_layout: wgpu::BindGroupLayout,
 }
 
+impl std::fmt::Debug for Graphics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Graphics")
+            .field("adapter", &self.adapter.name)
+            .field("backend", &self.adapter.backend)
+            .field("size", &self.size)
+            .field("format", &self.format)
+            .finish()
+    }
+}
+
 struct FrameTargets {
     main_depth: wgpu::TextureView,
     sampled_depth: wgpu::TextureView,
@@ -1419,6 +1430,18 @@ impl Graphics {
         &self.adapter
     }
 
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    pub fn run_windowed_default(world: World) -> Result<(), String> {
+        windowed(world, false, None).map_err(|error| error.to_string())
+    }
+
     pub(super) fn live_rock_draw_counts(&self) -> Option<[usize; 2]> {
         Some([
             self.reach_rock.as_ref()?.count as usize,
@@ -1544,17 +1567,20 @@ impl Graphics {
         });
     }
 
-    pub(super) fn set_walk_body(&mut self, mesh: &Mesh) {
+    pub fn set_walk_body(&mut self, mesh: &Mesh) {
         if mesh.indices.is_empty() {
             self.walk_body = None;
             return;
         }
         let vertices: &[u8] = bytemuck::cast_slice(&mesh.vertices);
+        let indices: &[u8] = bytemuck::cast_slice(&mesh.indices);
         if let Some(body) = &self.walk_body
             && body.count as usize == mesh.indices.len()
             && body.vertex.size() == vertices.len() as u64
+            && body.index.size() == indices.len() as u64
         {
             self.queue.write_buffer(&body.vertex, 0, vertices);
+            self.queue.write_buffer(&body.index, 0, indices);
             return;
         }
         self.walk_body = Some(Uploaded {
@@ -1569,8 +1595,8 @@ impl Graphics {
                 .device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Rainline walk pose indices"),
-                    contents: bytemuck::cast_slice(&mesh.indices),
-                    usage: wgpu::BufferUsages::INDEX,
+                    contents: indices,
+                    usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
                 }),
             count: mesh.indices.len() as u32,
         });
@@ -2252,6 +2278,10 @@ impl Graphics {
         self.capture_hero(view, time, false)
     }
 
+    pub fn capture_into_rgba(&mut self, view: View, time: f32) -> Result<RgbaImage, String> {
+        self.capture(view, time)
+    }
+
     pub fn capture_hero(
         &mut self,
         view: View,
@@ -2636,7 +2666,7 @@ impl ContactPlay {
 
     fn project_snow_ledge(&mut self, graphics: &mut Graphics) {
         let ledge = self.session.snow_ledge();
-        let revision = ledge.map(crate::snow_ledge::SnowLedge::revision);
+        let revision = ledge.map(crate::rainline::snow_ledge::SnowLedge::revision);
         if revision == self.snow_ledge_projection {
             return;
         }

@@ -1,0 +1,19 @@
+2DA V2.b
+id	name_id	kotor_parity	tier	zones	biome	water_biome	echo_relay	map_x	map_y	fuel_cost	requires_relays
+station_zero	planet_station_zero	Peragus	0	4	DerelictCarrier	none	false	-8.0	0.0	0	0
+earth	planet_earth	Dantooine_Home	0	6	ValleyCoastCity	ocean_pier_waterfall	false	0.0	0.0	0	0
+orbital_ring	planet_orbital_ring	Telos	0	5	OrbitalPolarIce	ice_vault	false	-4.0	2.0	1	0
+neon_angeles	planet_neon_angeles	Taris	1	6	NeonCyberCity	rain_puddles	false	-2.0	4.0	1	0
+ahto_pacific	planet_ahto_pacific	Manaan	1	5	OceanArcology	deep_ocean_currents	true	3.0	3.5	2	0
+helios_dust	planet_helios_dust	Tatooine	1	5	DuneMesaCanyon	oasis_dry	true	5.0	-2.0	2	0
+waldaria	planet_waldaria	Kashyyyk	1	6	SasquatchCanopyRiver	swe_rapids_waterfall	true	2.0	-4.5	2	0
+obsidian_choir	planet_obsidian_choir	Korriban	1	6	AshTombworld	ichor_pool	true	6.5	-5.0	3	0
+shadow_arcade	planet_shadow_arcade	NarShaddaa	2	5	RefugeeNeonMoon	rain_slick_streets	false	-5.5	-3.0	2	1
+gabor_ridge	planet_gabor_ridge	Dxun	2	4	WarTornJungle	swamp_rain	false	-7.0	4.0	2	1
+citadel_city	planet_citadel_city	Onderon	2	4	SiegeCapital	fountain_plazas	false	-6.5	4.8	2	1
+coral_crown	planet_coral_crown	Lehon	2	4	TropicalArchipelago	tidal_shorebreak	false	9.0	1.0	4	4
+mutan_foundry	planet_mutan_foundry	M4_78	2	4	RobotMegabase	coolant_basins	false	-3.0	-6.0	3	1
+duel_spire	planet_duel_spire	Yavin_Arena	2	3	OrbitalBazaar	none	false	4.5	5.5	1	0
+oracle_dread	planet_oracle_dread	Leviathan	3	5	GoldDreadnought	none	false	1.5	0.5	0	3
+mainframe	planet_mainframe	ForceEcho	3	4	HoloMindspace	mirror_pool	false	0.0	0.0	0	2
+shattered_echo	planet_shattered_echo	StarForge_Malachor	4	5	MegaStormRuin	storm_ocean_dive	false	12.0	0.0	5	4

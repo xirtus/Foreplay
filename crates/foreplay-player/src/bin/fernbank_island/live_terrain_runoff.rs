@@ -391,7 +391,7 @@ fn on_river_receiver(river: &[Vec3], point: Vec2, bed_y: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{coastal_relief, types::ISLAND_SEED};
+    use crate::fernbank_island::{coastal_relief, types::ISLAND_SEED};
 
     #[test]
     fn live_runoff_uses_one_storm_and_conserves_measured_storage() {

@@ -5,7 +5,7 @@ use bevy_math::{Vec2, Vec3};
 use neptune::ShallowWaterGrid;
 use serde::Serialize;
 
-use crate::{Mesh, Vertex, water::Creek};
+use crate::rainline::{Mesh, Vertex, water::Creek};
 
 pub(crate) const ICE_SURFACE: u32 = 72;
 const ICE_DENSITY_RATIO: f32 = 0.917;
@@ -245,7 +245,7 @@ impl RiverFloes {
             let mut lane = Vec::<FloeKnot>::new();
             for station in -104..109 {
                 let z = station as f32 * 0.56;
-                let point = Vec2::new(crate::river_x(z) + offset, z);
+                let point = Vec2::new(crate::rainline::river_x(z) + offset, z);
                 let sample = if (-24.3..=-18.0).contains(&z) {
                     None
                 } else {
@@ -423,7 +423,7 @@ mod tests {
         assert!(ice.vertices.len() < MAX_FLOES * 16);
         let [x, _, z] = ice.vertices[0].position;
         assert!(creek.depth_at(Vec2::new(x, z)).unwrap() > 0.1);
-        assert!(creek.depth_at(Vec2::new(crate::river_x(9.0), 9.0)).unwrap() > 0.1);
+        assert!(creek.depth_at(Vec2::new(crate::rainline::river_x(9.0), 9.0)).unwrap() > 0.1);
         assert_eq!(creek.volume_m3(), before);
         assert!(surface.mesh(8.0, 4.5).indices.is_empty());
     }

@@ -1,0 +1,29 @@
+{
+  "schema": "foreplay.starlight.persona.v1",
+  "generator": "starlight_kotor::persona_cast::synthesize_human_lead",
+  "character_id": "jem",
+  "roster_alias": "jem",
+  "display_name": "Star Light",
+  "archetype": "HumanLead",
+  "coord_frame": "GennyYUpPlusXLeft",
+  "meshy_credits_spent": 0,
+  "arkit52_lipsync_enabled": true,
+  "persona_body_preset": "Female Athletic Toned",
+  "height_cm": 172.0,
+  "hair_groom": {
+    "strand_count": 168,
+    "tip_rgb": [
+      0.99,
+      0.56,
+      0.84
+    ]
+  },
+  "outfit": {
+    "jacket_rgb": [
+      0.92,
+      0.24,
+      0.6
+    ],
+    "star_earring_holo_emitters": true
+  }
+}

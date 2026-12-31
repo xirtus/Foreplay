@@ -1,0 +1,56 @@
+{
+  "schema": "foreplay.starlight.harmonix_stems.v1",
+  "track_id": "ahto_pacific_arcology",
+  "bpm": 112,
+  "time_signature": [
+    4,
+    4
+  ],
+  "musical_key": "C lydian",
+  "mood": "oceanic_glass_arcology",
+  "loop_bars": 16,
+  "stems": [
+    {
+      "name": "drums",
+      "bus": "percussion",
+      "default_gain_db": 0.0,
+      "combat_gain_db": 1.5,
+      "waveform": "procedural_drum_synth"
+    },
+    {
+      "name": "bass",
+      "bus": "low_end",
+      "default_gain_db": -1.0,
+      "combat_gain_db": 1.0,
+      "waveform": "analog_saw_sub"
+    },
+    {
+      "name": "synth",
+      "bus": "harmony",
+      "default_gain_db": -1.5,
+      "combat_gain_db": 0.5,
+      "waveform": "prism_fm_pad"
+    },
+    {
+      "name": "vocals",
+      "bus": "lead_vox",
+      "default_gain_db": -3.0,
+      "combat_gain_db": 2.0,
+      "waveform": "starlight_choir_lead"
+    }
+  ],
+  "stingers": {
+    "combat_enter": {
+      "bars": 1,
+      "quantize": "beat"
+    },
+    "voltekka_burst": {
+      "bars": 2,
+      "quantize": "half_bar"
+    },
+    "vibe_harmony_resolve": {
+      "bars": 2,
+      "quantize": "bar"
+    }
+  }
+}

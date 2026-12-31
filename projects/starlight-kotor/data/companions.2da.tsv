@@ -1,0 +1,16 @@
+2DA V2.b
+id	name_id	species	homeworld	base_harmony	base_grounded	primary_skill	trainable_class	can_solo_mission
+jem	hero_stage	Human	earth	55	30	Persuade	starlight_icon	true
+mutan	bot_mutan	MutanBot	station_zero	40	60	Repair	none	true
+pegas	mech_pegas	TekMech	earth	30	40	Security	none	false
+synergy	ai_synergy	HoloAI	mainframe	10	-20	ComputerUse	none	false
+kimber	band_kimber	Human	earth	45	50	ComputerUse	stagecraft_weaver	true
+aja	band_aja	Human	earth	35	65	Repair	power_chord_knight	false
+shana	band_shana	Human	earth	60	70	Awareness	pure_tuner	false
+bramble	sasquatch_ally	Sasquatch	waldaria	25	80	Awareness	power_chord_knight	true
+static9	bot_hk	StaticBot	helios_dust	-85	15	Security	none	false
+andro	infiltrator_andro	Human	orbital_ring	-10	35	Security	noise_assassin	true
+rio	knight_rio	Human	earth	50	45	Persuade	prism_guardian	true
+pizzazz	rival_pizzazz	Human	neon_angeles	-55	-60	Persuade	feedback_overlord	false
+roxy	rival_roxy	Human	neon_angeles	-40	-45	Security	noise_assassin	false
+stormer	rival_stormer	Human	neon_angeles	20	10	ComputerUse	stagecraft_weaver	false

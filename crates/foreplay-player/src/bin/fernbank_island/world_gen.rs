@@ -58,6 +58,12 @@ pub struct IslandWorld {
 
 impl IslandWorld {
     /// Construct the deterministic Fernbank Island world from `seed`.
+    /// Alias for [`Self::new`] for reusable library callers.
+    #[must_use]
+    pub fn generate(seed: u64) -> Self {
+        Self::new(seed)
+    }
+
     pub fn new(seed: u64) -> Self {
         let h1 = hash_u64(seed ^ 0x9E37_79B9_7F4A_7C15);
         let h2 = hash_u64(seed ^ 0xBF58_476D_1CE4_E5B9);

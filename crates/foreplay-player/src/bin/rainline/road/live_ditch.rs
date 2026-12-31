@@ -9,7 +9,7 @@ use super::{
     ABUTMENT_TRANSITION, CROSSING_Z, EDGE, HALF_SPAN, Mesh, Road, Support, Vertex,
     WEST_OUTFALL_NAME, WEST_OUTFALL_XZ, ground_support, river_x, road, smooth, support_with_ground,
 };
-use crate::ground::surface_vertex;
+use crate::rainline::ground::surface_vertex;
 
 const PATCH_MIN: Vec2 = Vec2::new(-6.5, 22.0);
 const PATCH_MAX: Vec2 = Vec2::new(1.5, 25.0);
@@ -118,7 +118,7 @@ impl LiveDitch {
             && patch_edge_distance(xz) > PITCH + 0.10
             && road_distance(road, xz) > PROTECTED_ROAD_DISTANCE_M + ROAD_SUPPORT_BLEND_M
             && self.channel_distance(xz) >= 0.25
-            && (-0.18..1.65).contains(&(height - crate::river_surface(xz.y)))
+            && (-0.18..1.65).contains(&(height - crate::rainline::river_surface(xz.y)))
     }
 
     pub fn outlet(&self) -> DitchOutlet {
@@ -395,7 +395,7 @@ fn road_distance(road: &Road, point: Vec2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::road::{RoadSupportLayer, route, support_below};
+    use crate::rainline::road::{RoadSupportLayer, route, support_below};
     use foreplay_ir::rainline_bank::RainlineBankSculpt;
 
     #[test]
@@ -501,7 +501,7 @@ mod tests {
                 }
                 let contour = grid_point(column, row, PITCH);
                 let mesh_height = ditch.height_at(contour).unwrap();
-                if (crate::road::ground_height(contour.x, contour.y) - mesh_height).abs() <= 0.001 {
+                if (crate::rainline::road::ground_height(contour.x, contour.y) - mesh_height).abs() <= 0.001 {
                     continue;
                 }
                 let step = Vec2::Y * 0.0001;
@@ -548,7 +548,7 @@ mod tests {
         let under = ditch.support_below(creek).unwrap();
         assert_eq!(Some(under), support_below(creek));
         assert_eq!(under.layer, RoadSupportLayer::Bed);
-        assert_eq!(under.height_m, crate::road::ground_height(creek.x, creek.z));
+        assert_eq!(under.height_m, crate::rainline::road::ground_height(creek.x, creek.z));
         assert!(
             ditch
                 .support_below(creek.with_y(under.height_m - 0.002))

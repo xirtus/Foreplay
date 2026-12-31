@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Authored surface layers on the Rainline timber terrace.
 
-use crate::{contact_trail::drive, mud_trail};
+use crate::rainline::{contact_trail::drive, mud_trail};
 use bevy_math::{Vec2, Vec3Swizzles};
 use foreplay_terrain::contact_trail::TrailMaterial;
 use std::sync::LazyLock;

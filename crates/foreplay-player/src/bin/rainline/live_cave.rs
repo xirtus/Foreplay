@@ -949,7 +949,7 @@ mod tests {
     fn cave_capsule_enters_and_leaves_the_original_terrain_boundary() {
         let cave = LiveCave::build().unwrap();
         let start = Vec2::new(15.25, PATCH_MIN.y - 0.025);
-        let floor = crate::road::ground_height(start.x, start.y);
+        let floor = crate::rainline::road::ground_height(start.x, start.y);
         let mut eye = Vec3::new(start.x, floor + EYE_HEIGHT_M, start.y);
         const DT: f32 = 1.0 / 60.0;
         let motion = Vec3::Z * 0.035;
@@ -963,7 +963,7 @@ mod tests {
             eye = cave.step_player(eye, -motion, DT);
         }
         assert!(eye.z < PATCH_MIN.y);
-        let outside = crate::road::ground_height(eye.x, eye.z);
+        let outside = crate::rainline::road::ground_height(eye.x, eye.z);
         assert!((eye.y - EYE_HEIGHT_M - outside).abs() < 0.12);
     }
 }

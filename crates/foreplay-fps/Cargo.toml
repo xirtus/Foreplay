@@ -8,6 +8,7 @@ description = "Clean-room, rollback-ready FPS/TPS camera rig, procedural weapon 
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+sisko-core = { git = "https://github.com/xirtus/sisko", rev = "8a31ead46aae55685357b1c3754d027ca76272cf" }
 bevy_ecs = { workspace = true }
 bevy_math = { workspace = true }
 serde = { workspace = true }

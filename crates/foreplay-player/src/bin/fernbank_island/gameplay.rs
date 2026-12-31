@@ -214,6 +214,18 @@ pub struct IslandGameplay {
     prev_jump: bool,
 }
 
+impl std::fmt::Debug for IslandGameplay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IslandGameplay")
+            .field("mode", &self.mode)
+            .field("weather", &self.weather)
+            .field("sim_time_s", &self.sim_time_s)
+            .field("tick_count", &self.tick_count)
+            .field("player_pos", &self.player_pos)
+            .finish()
+    }
+}
+
 impl IslandGameplay {
     /// Initialize all 6 gameplay physics rigs, SupraSurfer NPC cast, sharks, and cave spiders.
     #[must_use]

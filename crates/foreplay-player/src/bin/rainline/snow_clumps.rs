@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A bounded pool of mass-bearing tire clumps with deterministic settling.
 
-use crate::{Mesh, Vertex, snow_impact};
+use crate::rainline::{Mesh, Vertex, snow_impact};
 use bevy_math::{Quat, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 

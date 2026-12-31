@@ -1,0 +1,235 @@
+[foreplay_scene name="duel_spire" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="duel_spire" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_duel_spire_hangar"
+display_name_id = "planet_duel_spire"
+module_id = "duel_spire"
+music_stem_manifest = "res://assets/audio/stems/duel_spire.stems.json"
+sky_preset = "orbital_nebula_arena"
+visibility_json = "{\"collectors_hangar\":[\"hologram_duel_ring\"],\"hologram_duel_ring\":[\"collectors_hangar\",\"starlight_mod_dock\"],\"starlight_mod_dock\":[\"hologram_duel_ring\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 10
+walkmesh_json = "[{\"room_id\":\"collectors_hangar\",\"vertices\":[[-38.0,2.0,8.0],[-14.0,2.0,8.0],[-14.0,2.0,32.0]],\"surface\":\"Metal\"},{\"room_id\":\"collectors_hangar\",\"vertices\":[[-38.0,2.0,8.0],[-14.0,2.0,32.0],[-38.0,2.0,32.0]],\"surface\":\"Metal\"},{\"room_id\":\"hologram_duel_ring\",\"vertices\":[[-14.0,0.6,-14.0],[14.0,0.6,-14.0],[14.0,0.6,14.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"hologram_duel_ring\",\"vertices\":[[-14.0,0.6,-14.0],[14.0,0.6,14.0],[-14.0,0.6,14.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"starlight_mod_dock\",\"vertices\":[[15.0,2.0,-31.0],[37.0,2.0,-31.0],[37.0,2.0,-9.0]],\"surface\":\"Metal\"},{\"room_id\":\"starlight_mod_dock\",\"vertices\":[[15.0,2.0,-31.0],[37.0,2.0,-9.0],[15.0,2.0,-9.0]],\"surface\":\"Metal\"},{\"room_id\":\"collectors_hangar\",\"vertices\":[[-23.561157,2.0,23.170496],[-28.438843,2.0,16.829504],[-2.438843,0.6,-3.1704957]],\"surface\":\"Metal\"},{\"room_id\":\"collectors_hangar\",\"vertices\":[[-23.561157,2.0,23.170496],[-2.438843,0.6,-3.1704957],[2.438843,0.6,3.1704957]],\"surface\":\"Metal\"},{\"room_id\":\"hologram_duel_ring\",\"vertices\":[[2.438843,0.6,3.1704957],[-2.438843,0.6,-3.1704957],[23.561157,2.0,-23.170496]],\"surface\":\"Metal\"},{\"room_id\":\"hologram_duel_ring\",\"vertices\":[[2.438843,0.6,3.1704957],[23.561157,2.0,-23.170496],[28.438843,2.0,-16.829504]],\"surface\":\"Metal\"}]"
+
+[node id="3:1" name="collectors_hangar" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 7.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/duel_spire/collectors_hangar.kit.json")
+planar_reflection = true
+position = Vec3(-26.0, 2.0, 20.0)
+rotation_yaw_deg = -38.0
+
+[node id="4:1" name="hologram_duel_ring" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 10.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/duel_spire/hologram_duel_ring.kit.json")
+planar_reflection = true
+position = Vec3(0.0, 0.6, 0.0)
+rotation_yaw_deg = 0.0
+
+[node id="5:1" name="starlight_mod_dock" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(11.0, 6.0, 11.0)
+kit_asset = ResourcePath("res://assets/kits/duel_spire/mod_dock.kit.json")
+planar_reflection = false
+position = Vec3(26.0, 2.0, -20.0)
+rotation_yaw_deg = -38.0
+
+[node id="6:1" name="wp_duel_spire_hangar" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_duel_spire_hangar"
+locked = false
+placement_id = "wp_duel_spire_hangar"
+placement_kind = "Waypoint"
+position = Vec3(-26.0, 2.0, 20.0)
+room_id = "collectors_hangar"
+rotation_yaw_deg = -38.0
+security_dc = 0
+
+[node id="7:1" name="npc_jem_duel_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_duel_hero"
+placement_kind = "Npc"
+position = Vec3(-24.0, 2.0, 18.0)
+posture_max = 100.0
+room_id = "collectors_hangar"
+rotation_yaw_deg = -38.0
+security_dc = 0
+
+[node id="8:1" name="enemy_hologram_champion" type="CharacterBody3D" parent="4:1" groups=["duel_arena", "enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/holo_duelist.mesh.json")
+display_name_id = "knight_rio"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_hologram_champion"
+placement_kind = "Npc"
+position = Vec3(3.0, 0.6, -3.0)
+posture_max = 85.0
+room_id = "hologram_duel_ring"
+rotation_yaw_deg = 142.0
+security_dc = 0
+
+[node id="9:1" name="wb_duel_spire_master_mod_dock" type="StaticBody3D" parent="5:1" groups=["workbench", "mod_dock", "interactive", "kotor_workbench"]]
+asset_path = ResourcePath("res://assets/props/master_mod_bench.mesh.json")
+display_name_id = "wb_duel_spire_master_mod_dock"
+locked = false
+placement_id = "wb_duel_spire_master_mod_dock"
+placement_kind = "Workbench"
+position = Vec3(26.0, 2.0, -20.0)
+room_id = "starlight_mod_dock"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="10:1" name="trans_return_dove_duel_spire" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_duel_spire"
+placement_kind = "ModuleTransition"
+position = Vec3(-31.0, 2.0, 25.0)
+room_id = "collectors_hangar"
+rotation_yaw_deg = 142.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="11:1" name="floor_collectors_hangar" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-26.0, 1.75, 20.0)
+room_id = "collectors_hangar"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="12:1" name="floor_hologram_duel_ring" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 0.35000002, 0.0)
+room_id = "hologram_duel_ring"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="13:1" name="floor_starlight_mod_dock" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(26.0, 1.75, -20.0)
+room_id = "starlight_mod_dock"
+size = Vec3(22.0, 0.5, 22.0)
+
+[node id="14:1" name="env_duel_spire" type="WorldEnvironment" parent="1:1" groups=["environment"]]
+biome = "OrbitalBazaar"
+day_of_year = 120.0
+fog_density = 0.006
+kotor_parity = "Yavin_Arena"
+latitude_deg = 0.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "orbital_nebula_arena"
+solar_time_hours = 20.5
+turbidity = 1.5
+wetness = 0.15
+
+[node id="15:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="16:1" name="StarlightSpringArm" type="SpringArm3D" parent="7:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="17:1" name="StarlightMainCamera3D" type="Camera3D" parent="16:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="18:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="19:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="20:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 4
+corridor_count = 1
+ground_digest_hex = "ae02589a8047a6bb"
+ground_revision = 2
+max_elevation_m = 2.0
+min_elevation_m = 0.6000000238418579
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 0
+rock_outcrop_count = 2
+surface_response_profile = "AlloyHullDeck+ModDockCoolant"
+world_field_cells = 961
+world_field_digest_hex = "72d06268d2a1ddde"
+
+[node id="21:1" name="duel_spire_trophy_mineral_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 6.5
+position = Vec3(-32.0, 1.5, -26.0)
+radius_m = 3.200000047683716
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="22:1" name="duel_spire_trophy_mineral_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 6.5
+position = Vec3(32.0, 1.5, 26.0)
+radius_m = 3.200000047683716
+rock_archetype = "ColumnarBasalt"
+triangle_count = 432
+
+[node id="23:1" name="duel_spire_bonsai_tree_00" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1284
+canopy_triangles = 1024
+position = Vec3(-6.6004543, 2.0, 27.329948)
+scale = 0.8754382133483887
+species = "japanese_maple"
+
+[node id="24:1" name="duel_spire_bonsai_tree_01" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1284
+canopy_triangles = 1024
+position = Vec3(-13.043804, 2.0, -26.651136)
+scale = 0.6570644378662109
+species = "japanese_maple"
+
+[node id="25:1" name="duel_spire_bonsai_tree_02" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1284
+canopy_triangles = 1024
+position = Vec3(-5.748955, 2.0, 31.662025)
+scale = 0.6772522926330566
+species = "japanese_maple"
+
+[node id="26:1" name="duel_spire_bonsai_tree_03" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 1284
+canopy_triangles = 1024
+position = Vec3(-29.518524, 2.0, 37.80488)
+scale = 0.8816038370132446
+species = "japanese_maple"

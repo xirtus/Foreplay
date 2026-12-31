@@ -1,0 +1,197 @@
+{
+  "renderer": "starlight-kotor/examples/render_showcase (wgpu 30 AAA PBR + foreplay_player::rainline + foreplay_player::fernbank_island)",
+  "gpu_adapter": "Apple M5",
+  "gpu_backend": "Metal",
+  "gpu_device_type": "IntegratedGpu",
+  "resolution": [
+    1280,
+    720
+  ],
+  "msaa_samples": 4,
+  "exported_obj": {
+    "filename": "platinum_dove_interior.obj",
+    "vertex_count": 6521,
+    "triangle_count": 12338,
+    "is_manifold": true,
+    "boundary_edge_count": 0,
+    "obj_bytes": 1296303,
+    "sha256": "311a8cf68070c61c19d8101ccdde831257a3f46342abc6ebb28322203f8d685f"
+  },
+  "shots": [
+    {
+      "filename": "01_platinum_dove_exterior.png",
+      "title": "Platinum Dove Exterior (Meshy 4K PBR GLB + Thruster Plumes + Shadows)",
+      "engine": "starlight_kotor::renderer_pbr",
+      "resolution": [
+        1280,
+        720
+      ],
+      "vertex_count": 23194,
+      "triangle_count": 30488,
+      "cpu_prep_ms": 441.13,
+      "gpu_render_ms": 56.06,
+      "total_ms": 574.45,
+      "non_background_coverage_pct": 99.7,
+      "mean_luminance": 0.2438,
+      "luminance_stddev": 0.2093,
+      "clipped_white_pct": 0.95,
+      "crushed_black_pct": 0.0,
+      "png_bytes": 963061,
+      "sha256": "9f7016b350969b7178bf34874c6f082e2cdb48daea54bb15d035c6ad556ba82c"
+    },
+    {
+      "filename": "02_platinum_dove_interior_ebon_hawk.png",
+      "title": "Platinum Dove Enclosed Starship Cabin (Bulkheads + Ceiling Ribs + Holo-Table + Real GLB Mutan, Star Light & Bramble)",
+      "engine": "starlight_kotor::renderer_pbr",
+      "pose": "enclosed_cabin_real_glb_party",
+      "resolution": [
+        1280,
+        720
+      ],
+      "vertex_count": 508874,
+      "triangle_count": 358318,
+      "cpu_prep_ms": 1156.17,
+      "gpu_render_ms": 198.92,
+      "total_ms": 1532.43,
+      "non_background_coverage_pct": 99.02,
+      "mean_luminance": 0.5034,
+      "luminance_stddev": 0.2057,
+      "clipped_white_pct": 0.0,
+      "crushed_black_pct": 0.01,
+      "png_bytes": 1164207,
+      "sha256": "66e455f9b2732eb1a51cc17566b1bd93e5d2eb2e88a47428c8ed3b93eadf882d"
+    },
+    {
+      "filename": "03_bramble_sasquatch_hero.png",
+      "title": "Bramble the Crimson Sasquatch Hero (SharedAnimRuntime Idle + Grounded PCF Shadow)",
+      "engine": "starlight_kotor::renderer_pbr",
+      "pose": "shared_anim_idle",
+      "resolution": [
+        1280,
+        720
+      ],
+      "vertex_count": 39057,
+      "triangle_count": 55388,
+      "cpu_prep_ms": 704.21,
+      "gpu_render_ms": 33.28,
+      "total_ms": 828.4,
+      "non_background_coverage_pct": 69.1,
+      "mean_luminance": 0.3002,
+      "luminance_stddev": 0.1471,
+      "clipped_white_pct": 0.0,
+      "crushed_black_pct": 0.0,
+      "png_bytes": 801061,
+      "sha256": "ad19f4ebfc1fb925342afed70670f2d80b1068f5e8008685a26254d772c0bbe9"
+    },
+    {
+      "filename": "04_dobrai_boss_overlord.png",
+      "title": "Dobrai Boss Overlord Reveal (SharedAnimRuntime Idle + Grounded PCF Shadow)",
+      "engine": "starlight_kotor::renderer_pbr",
+      "pose": "shared_anim_idle",
+      "resolution": [
+        1280,
+        720
+      ],
+      "vertex_count": 29747,
+      "triangle_count": 32376,
+      "cpu_prep_ms": 419.17,
+      "gpu_render_ms": 16.65,
+      "total_ms": 475.35,
+      "non_background_coverage_pct": 71.64,
+      "mean_luminance": 0.2243,
+      "luminance_stddev": 0.1615,
+      "clipped_white_pct": 0.0,
+      "crushed_black_pct": 0.0,
+      "png_bytes": 847051,
+      "sha256": "112e9e57c9b93ba487297d0139f195ec7b4d1fc310f0962861c4f53d6071d41f"
+    },
+    {
+      "filename": "05_waldaria_river_waterfall.png",
+      "title": "Waldaria River Waterfall (foreplay_player::rainline + Neptune GPU Waterfall + Real GLB Mutan, Star Light & Bramble)",
+      "engine": "foreplay_player::rainline + Neptune GPU Waterfall",
+      "pose": "rainline_neptune_real_glb_party_eye(4.35,3.22,-5.60)_party_tris344696",
+      "resolution": [
+        1280,
+        720
+      ],
+      "vertex_count": 4022033,
+      "triangle_count": 2121708,
+      "cpu_prep_ms": 3355.27,
+      "gpu_render_ms": 1614.8,
+      "total_ms": 4999.08,
+      "non_background_coverage_pct": 93.76,
+      "mean_luminance": 0.3518,
+      "luminance_stddev": 0.166,
+      "clipped_white_pct": 0.0,
+      "crushed_black_pct": 0.0,
+      "png_bytes": 1535110,
+      "sha256": "17941103fce772e7fe9d2893d4cd2e66789f8c9fe89661c799a33685aec52af0"
+    },
+    {
+      "filename": "06_ahto_pacific_arcology.png",
+      "title": "Ahto Pacific Coastal Vista (foreplay_player::fernbank_island AAA Coastal World + Platinum Dove)",
+      "engine": "foreplay_player::fernbank_island + Platinum Dove",
+      "pose": "fernbank_coastal_dove_eye(-164.0,28.0,-248.0)_dove_tris30024",
+      "resolution": [
+        1280,
+        720
+      ],
+      "vertex_count": 268587,
+      "triangle_count": 153439,
+      "cpu_prep_ms": 2832.72,
+      "gpu_render_ms": 105.52,
+      "total_ms": 2956.08,
+      "non_background_coverage_pct": 66.95,
+      "mean_luminance": 0.5747,
+      "luminance_stddev": 0.1197,
+      "clipped_white_pct": 0.0,
+      "crushed_black_pct": 0.0,
+      "png_bytes": 1033268,
+      "sha256": "64daf4679dab2038e51f71b8d5c384ed5c76291ed74cf713132fc85f82164ff4"
+    },
+    {
+      "filename": "07_helios_dust_canyons.png",
+      "title": "Helios Dust Canyons (Aeolian Sand + Extended Track + Star-Skimmer + Recessed Oasis + Twin Suns)",
+      "engine": "starlight_kotor::renderer_pbr",
+      "pose": "twin_suns_star_skimmer",
+      "resolution": [
+        1280,
+        720
+      ],
+      "vertex_count": 60458,
+      "triangle_count": 85060,
+      "cpu_prep_ms": 41.28,
+      "gpu_render_ms": 14.49,
+      "total_ms": 77.81,
+      "non_background_coverage_pct": 97.7,
+      "mean_luminance": 0.5667,
+      "luminance_stddev": 0.1691,
+      "clipped_white_pct": 0.0,
+      "crushed_black_pct": 0.0,
+      "png_bytes": 985874,
+      "sha256": "28234ba2003eae267760f689f4054580cc6eafe30d7d68ef2fe728e99ac2da8c"
+    },
+    {
+      "filename": "08_starlight_genny_party_closeup.png",
+      "title": "Star Light Hero Party Closeup (Real PBR GLB Mutan, Star Light & Bramble + PCF Shadows)",
+      "engine": "starlight_kotor::renderer_pbr",
+      "pose": "real_glb_party_mutan(shared_anim_idle)_starlight(shared_anim_idle)_bramble(shared_anim_idle)",
+      "resolution": [
+        1280,
+        720
+      ],
+      "vertex_count": 477656,
+      "triangle_count": 347912,
+      "cpu_prep_ms": 974.67,
+      "gpu_render_ms": 136.1,
+      "total_ms": 1182.95,
+      "non_background_coverage_pct": 98.81,
+      "mean_luminance": 0.3755,
+      "luminance_stddev": 0.1489,
+      "clipped_white_pct": 0.0,
+      "crushed_black_pct": 0.04,
+      "png_bytes": 1165055,
+      "sha256": "a925d076a188bc012b79c3aae2f616ac5c726b8453e83fe93f377dd8e4001b3b"
+    }
+  ]
+}

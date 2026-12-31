@@ -112,7 +112,7 @@ pub(super) struct WaterRefresh {
     pub lips: Vec<neptune::GpuLipSegment>,
     pub bank_film: super::water::bank_film::BankFilm,
     pub tick: u64,
-    pub runoff: Option<foreplay_player::road_neptune::RoadNeptuneReceipt>,
+    pub runoff: Option<crate::road_neptune::RoadNeptuneReceipt>,
     revision: u64,
 }
 

@@ -1,0 +1,297 @@
+[foreplay_scene name="mutan_foundry" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=0.35]
+[feel_spec key="water.swell_height" value=0.12]
+[feel_spec key="water.wind_speed" value=4.0]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="mutan_foundry" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_mutan_foundry_arrival"
+display_name_id = "planet_mutan_foundry"
+module_id = "mutan_foundry"
+music_stem_manifest = "res://assets/audio/stems/mutan_foundry.stems.json"
+sky_preset = "foundry_smelter_overcast"
+visibility_json = "{\"architect_core_nexus\":[\"coolant_basin_atrium\"],\"assembly_conveyor_hall\":[\"foundry_receiving_bay\",\"coolant_basin_atrium\"],\"coolant_basin_atrium\":[\"assembly_conveyor_hall\",\"architect_core_nexus\"],\"foundry_receiving_bay\":[\"assembly_conveyor_hall\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 14
+walkmesh_json = "[{\"room_id\":\"foundry_receiving_bay\",\"vertices\":[[-46.0,2.0,15.0],[-22.0,2.0,15.0],[-22.0,2.0,37.0]],\"surface\":\"Metal\"},{\"room_id\":\"foundry_receiving_bay\",\"vertices\":[[-46.0,2.0,15.0],[-22.0,2.0,37.0],[-46.0,2.0,37.0]],\"surface\":\"Metal\"},{\"room_id\":\"assembly_conveyor_hall\",\"vertices\":[[-23.0,2.0,-5.0],[7.0,2.0,-5.0],[7.0,2.0,21.0]],\"surface\":\"Metal\"},{\"room_id\":\"assembly_conveyor_hall\",\"vertices\":[[-23.0,2.0,-5.0],[7.0,2.0,21.0],[-23.0,2.0,21.0]],\"surface\":\"Metal\"},{\"room_id\":\"coolant_basin_atrium\",\"vertices\":[[2.0,2.0,-21.0],[30.0,2.0,-21.0],[30.0,2.0,5.0]],\"surface\":\"Metal\"},{\"room_id\":\"coolant_basin_atrium\",\"vertices\":[[2.0,2.0,-21.0],[30.0,2.0,5.0],[2.0,2.0,5.0]],\"surface\":\"Metal\"},{\"room_id\":\"architect_core_nexus\",\"vertices\":[[21.0,6.0,-42.0],[47.0,6.0,-42.0],[47.0,6.0,-18.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"architect_core_nexus\",\"vertices\":[[21.0,6.0,-42.0],[47.0,6.0,-18.0],[21.0,6.0,-18.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"architect_core_nexus\",\"vertices\":[[30.904171,6.0,-32.53295],[37.09583,6.0,-27.467049],[19.095829,2.0,-5.4670486]],\"surface\":\"Metal\"},{\"room_id\":\"architect_core_nexus\",\"vertices\":[[30.904171,6.0,-32.53295],[19.095829,2.0,-5.4670486],[12.904171,2.0,-10.532951]],\"surface\":\"Metal\"},{\"room_id\":\"assembly_conveyor_hall\",\"vertices\":[[-10.27684,2.0,4.711231],[-5.72316,2.0,11.288769],[-31.72316,2.0,29.288769]],\"surface\":\"Metal\"},{\"room_id\":\"assembly_conveyor_hall\",\"vertices\":[[-10.27684,2.0,4.711231],[-31.72316,2.0,29.288769],[-36.27684,2.0,22.711231]],\"surface\":\"Metal\"},{\"room_id\":\"assembly_conveyor_hall\",\"vertices\":[[-5.7811995,2.0,11.328201],[-10.218801,2.0,4.6717987],[13.781199,2.0,-11.328201]],\"surface\":\"Metal\"},{\"room_id\":\"assembly_conveyor_hall\",\"vertices\":[[-5.7811995,2.0,11.328201],[13.781199,2.0,-11.328201],[18.218801,2.0,-4.6717987]],\"surface\":\"Metal\"}]"
+
+[node id="3:1" name="foundry_receiving_bay" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 7.0, 11.0)
+kit_asset = ResourcePath("res://assets/kits/mutan_foundry/receiving_bay.kit.json")
+planar_reflection = true
+position = Vec3(-34.0, 2.0, 26.0)
+rotation_yaw_deg = -35.0
+
+[node id="4:1" name="assembly_conveyor_hall" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(15.0, 9.0, 13.0)
+kit_asset = ResourcePath("res://assets/kits/mutan_foundry/assembly_hall.kit.json")
+planar_reflection = false
+position = Vec3(-8.0, 2.0, 8.0)
+rotation_yaw_deg = -35.0
+
+[node id="5:1" name="coolant_basin_atrium" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 8.0, 13.0)
+kit_asset = ResourcePath("res://assets/kits/mutan_foundry/coolant_atrium.kit.json")
+planar_reflection = true
+position = Vec3(16.0, 2.0, -8.0)
+rotation_yaw_deg = 0.0
+
+[node id="6:1" name="architect_core_nexus" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(13.0, 10.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/mutan_foundry/architect_nexus.kit.json")
+planar_reflection = true
+position = Vec3(34.0, 6.0, -30.0)
+rotation_yaw_deg = 0.0
+
+[node id="7:1" name="wp_mutan_foundry_arrival" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_mutan_foundry_arrival"
+locked = false
+placement_id = "wp_mutan_foundry_arrival"
+placement_kind = "Waypoint"
+position = Vec3(-34.0, 2.0, 26.0)
+room_id = "foundry_receiving_bay"
+rotation_yaw_deg = -35.0
+security_dc = 0
+
+[node id="8:1" name="npc_jem_foundry_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_foundry_hero"
+placement_kind = "Npc"
+position = Vec3(-32.0, 2.0, 24.0)
+posture_max = 100.0
+room_id = "foundry_receiving_bay"
+rotation_yaw_deg = -35.0
+security_dc = 0
+
+[node id="9:1" name="bot_mutan_foundry_foreman" type="CharacterBody3D" parent="4:1" groups=["factory_network", "companion", "kotor_cutebot"]]
+asset_path = ResourcePath("res://assets/personas/chime01.bot.json")
+display_name_id = "bot_mutan"
+locked = false
+placement_id = "bot_mutan_foundry_foreman"
+placement_kind = "CuteBot"
+position = Vec3(-11.0, 2.0, 8.0)
+room_id = "assembly_conveyor_hall"
+rotation_yaw_deg = 45.0
+security_dc = 0
+
+[node id="10:1" name="wb_foundry_fabrication_bench" type="StaticBody3D" parent="4:1" groups=["workbench", "interactive", "kotor_workbench"]]
+asset_path = ResourcePath("res://assets/props/amp_workbench.mesh.json")
+display_name_id = "wb_foundry_fabrication_bench"
+locked = false
+placement_id = "wb_foundry_fabrication_bench"
+placement_kind = "Workbench"
+position = Vec3(-4.0, 2.0, 8.0)
+room_id = "assembly_conveyor_hall"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="11:1" name="enemy_rogue_sentinel_01" type="CharacterBody3D" parent="5:1" groups=["enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/foundry_sentinel.mesh.json")
+display_name_id = "bot_hk"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_rogue_sentinel_01"
+placement_kind = "Npc"
+position = Vec3(16.0, 2.0, -8.0)
+posture_max = 85.0
+room_id = "coolant_basin_atrium"
+rotation_yaw_deg = 135.0
+security_dc = 0
+
+[node id="12:1" name="term_architect_core_ice" type="StaticBody3D" parent="6:1" groups=["ice_terminal", "factory_override", "kotor_iceterminal"]]
+asset_path = ResourcePath("res://assets/kits/mutan_foundry/archon_console.kit.json")
+display_name_id = "term_architect_core_ice"
+locked = false
+placement_id = "term_architect_core_ice"
+placement_kind = "IceTerminal"
+position = Vec3(34.0, 6.0, -30.0)
+room_id = "architect_core_nexus"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="13:1" name="trans_return_dove_mutan_foundry" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_mutan_foundry"
+placement_kind = "ModuleTransition"
+position = Vec3(-39.0, 2.0, 31.0)
+room_id = "foundry_receiving_bay"
+rotation_yaw_deg = 145.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="14:1" name="floor_foundry_receiving_bay" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-34.0, 1.75, 26.0)
+room_id = "foundry_receiving_bay"
+size = Vec3(24.0, 0.5, 22.0)
+
+[node id="15:1" name="floor_assembly_conveyor_hall" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-8.0, 1.75, 8.0)
+room_id = "assembly_conveyor_hall"
+size = Vec3(30.0, 0.5, 26.0)
+
+[node id="16:1" name="floor_coolant_basin_atrium" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(16.0, 1.75, -8.0)
+room_id = "coolant_basin_atrium"
+size = Vec3(28.0, 0.5, 26.0)
+
+[node id="17:1" name="floor_architect_core_nexus" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(34.0, 5.75, -30.0)
+room_id = "architect_core_nexus"
+size = Vec3(26.0, 0.5, 24.0)
+
+[node id="18:1" name="env_mutan_foundry" type="WorldEnvironment" parent="1:1" groups=["environment", "noir"]]
+biome = "RobotMegabase"
+day_of_year = 90.0
+fog_density = 0.014
+kotor_parity = "M4_78"
+latitude_deg = 22.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "foundry_smelter_overcast"
+solar_time_hours = 14.0
+turbidity = 5.0
+wetness = 0.42
+
+[node id="19:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="20:1" name="StarlightSpringArm" type="SpringArm3D" parent="8:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="21:1" name="StarlightMainCamera3D" type="Camera3D" parent="20:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="22:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="23:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="24:1" name="MutanCoolantBasins" type="OceanWater3D" parent="1:1" groups=["water", "coolant_basins"]]
+choppiness = 0.35
+depth_min_m = -4.0
+foam_threshold = 0.68
+jerlov_turbidity = 0.34
+position = Vec3(16.0, -1.5, -8.0)
+swell_height = 0.12
+water_authority = "WorldField+CoolantExchanger"
+water_biome_tag = "coolant_basins"
+wind_speed = 4.0
+
+[node id="25:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 0
+corridor_count = 1
+ground_digest_hex = "ffbd8bae7259bf30"
+ground_revision = 3
+max_elevation_m = 6.0
+min_elevation_m = -2.5
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 1
+rock_outcrop_count = 6
+surface_response_profile = "AlloyHullDeck+CoolantWetBasalt"
+world_field_cells = 1225
+world_field_digest_hex = "a0739d4345af4f65"
+
+[node id="26:1" name="foundry_slag_ore_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 8.5
+position = Vec3(-42.0, 4.61, -30.0)
+radius_m = 4.199999809265137
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="27:1" name="foundry_slag_ore_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 7.800000190734863
+position = Vec3(42.0, 1.5, 28.0)
+radius_m = 4.0
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="28:1" name="foundry_slag_ore_cascade_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 1.0883647203445435
+position = Vec3(-35.71986, 3.9161353, -26.196745)
+radius_m = 0.8061960935592651
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="29:1" name="foundry_slag_ore_cascade_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 1.9922733306884766
+position = Vec3(-35.709522, 1.9443549, -18.255657)
+radius_m = 1.4757579565048218
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="30:1" name="foundry_slag_ore_cascade_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.9191425442695618
+position = Vec3(-4.3322945, 3.4303963, -24.510534)
+radius_m = 0.6808463335037231
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="31:1" name="foundry_slag_ore_cascade_03" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 2.65779185295105
+position = Vec3(-4.6366224, 1.7960466, -14.393913)
+radius_m = 1.9687347412109375
+rock_archetype = "BlockyGranite"
+triangle_count = 432
+
+[node id="32:1" name="MutanFoundryFactoryNetwork" type="Node3D" parent="1:1" groups=["factory_network", "belt_transport_line", "m4_78_megabase"]]
+belt_link_count = 4
+belt_transport_active_items = 10
+belt_transport_line_count = 2
+belt_transport_total_slots = 384
+dispatched_chime_units = 8
+factory_authority = "foreplay_rpg::factory_waves::FactoryNetwork"
+machine_count = 7
+position = Vec3(-8.0, 2.0, 8.0)
+power_demand_mw = 110.0
+power_generation_mw = 160.0
+satisfaction_ratio = 1.0
+ticks_simulated = 24

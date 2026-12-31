@@ -3,7 +3,7 @@
 use std::f32::consts::TAU;
 
 use bevy_math::{Vec2, Vec3};
-use foreplay_player::rock_water::{RockWaterMesh, RockWaterObstacles};
+use crate::rock_water::{RockWaterMesh, RockWaterObstacles};
 use foreplay_terrain::shore_contact::{
     ShoreContactConfig, ShoreContactField, ShoreContactSample, ShoreFoamConfig, ShoreFoamField,
     ShoreMemorySnapshot, WetForcing,

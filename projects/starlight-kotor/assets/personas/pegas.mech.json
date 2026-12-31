@@ -1,0 +1,12 @@
+{
+  "schema": "foreplay.starlight.procedural_mech.v1",
+  "generator": "starlight_kotor::persona_cast::synthesize_pegas_mech",
+  "character_id": "pegas",
+  "roster_alias": "aegis11",
+  "display_name": "Aegis-11",
+  "archetype": "HeavyMechCompanion",
+  "height_m": 11.4,
+  "coord_frame": "ForeplayYUpPlusXLeft",
+  "meshy_credits_spent": 0,
+  "geometry_authority": "foreplay-polyamour"
+}

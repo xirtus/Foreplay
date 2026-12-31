@@ -2,7 +2,7 @@
 //! Draw the committed contact field on the native Rainline soil and water passes.
 
 use super::drive;
-use crate::{
+use crate::rainline::{
     Mesh, Vertex, View, World,
     foot_surface::{self, FootZone},
     graphics, interchange, mud_trail,
@@ -59,7 +59,7 @@ impl LiveProjection {
     pub(crate) fn winter_meshes(
         &self,
         trail: &ContactTrail,
-        window: Option<crate::seasonal_play::SnowContactWindow>,
+        window: Option<crate::rainline::seasonal_play::SnowContactWindow>,
     ) -> (Mesh, Mesh, Option<RefinementReceipt>) {
         let (mut ground, water) = self.meshes(trail);
         let receipt = window.and_then(|window| {

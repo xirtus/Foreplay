@@ -1190,7 +1190,7 @@ pub(super) fn capture(path: &Path) -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::walk::PLAYER_WEIGHT_N;
+    use crate::rainline::walk::PLAYER_WEIGHT_N;
 
     #[test]
     fn parked_truck_keeps_dismount_and_walking_outside_the_body() {

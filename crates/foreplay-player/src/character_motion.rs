@@ -39,6 +39,7 @@ const JOINTS: &[(&str, &str)] = &[
 
 /// Target skeleton data needed by the rotation retargeter. Rainline's `Andreas`
 /// builds this from the same GLB bones the procedural palette already uses.
+#[derive(Debug)]
 pub struct MotionRig {
     pub names: Vec<String>,
     pub parents: Vec<i32>,
@@ -68,6 +69,7 @@ impl MotionRig {
     }
 }
 
+#[derive(Debug)]
 struct Clip {
     motion: MountedMotion,
     source_joints: HashMap<&'static str, usize>,
@@ -218,6 +220,7 @@ fn blend(a: MotionRotations, b: MotionRotations, weight: f32) -> MotionRotations
 }
 
 /// Idle/walk half of the Oxide `HyperMotion` bank, shared with the main player.
+#[derive(Debug)]
 pub struct CharacterHyperMotion {
     idle: Clip,
     walk: Clip,

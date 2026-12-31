@@ -16,7 +16,7 @@ use neptune::ShallowWaterGrid;
 use serde::{Deserialize, Serialize};
 
 use super::{GRAVITY, SURFACE, compare_flow, volume_m3, water_cell};
-use crate::{Mesh, Vertex};
+use crate::rainline::{Mesh, Vertex};
 
 const CELL_M: f32 = 0.28;
 // Fixed stations keep the running solver and its checkpoint stable when the portal moves.

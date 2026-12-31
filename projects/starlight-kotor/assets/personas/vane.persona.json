@@ -1,0 +1,29 @@
+{
+  "schema": "foreplay.starlight.persona.v1",
+  "generator": "starlight_kotor::persona_cast::synthesize_human_lead",
+  "character_id": "vane",
+  "roster_alias": "andro",
+  "display_name": "Vane",
+  "archetype": "HumanLead",
+  "coord_frame": "GennyYUpPlusXLeft",
+  "meshy_credits_spent": 0,
+  "arkit52_lipsync_enabled": true,
+  "persona_body_preset": "Male Lean Slender",
+  "height_cm": 179.0,
+  "hair_groom": {
+    "strand_count": 136,
+    "tip_rgb": [
+      0.34,
+      0.42,
+      0.56
+    ]
+  },
+  "outfit": {
+    "jacket_rgb": [
+      0.14,
+      0.16,
+      0.22
+    ],
+    "star_earring_holo_emitters": false
+  }
+}

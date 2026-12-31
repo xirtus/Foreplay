@@ -1,0 +1,823 @@
+{
+  "schema": "starlight.asset-audit/v1",
+  "glb_count": 115,
+  "total_bytes": 1000639340,
+  "total_mb": 954.28,
+  "flagged_count": 15,
+  "flagged": [
+    {
+      "path": "characters/aja.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "characters/dobrai.glb",
+      "flags": [
+        "UNRIGGED_STATIC_MESH"
+      ]
+    },
+    {
+      "path": "characters/jem.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "characters/pizzazz.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "characters/shana.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "characters/stormer.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK",
+        "KNOWN_INNERTHIGH_SKIN_DEFECT"
+      ]
+    },
+    {
+      "path": "characters/synergy.glb",
+      "flags": [
+        "LOW_POLY_10K_TRIS"
+      ]
+    },
+    {
+      "path": "launch/rail-booster.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "space-cast/andro.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "space-cast/barry.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "space-cast/emmett.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "vehicles/hover-taxi.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "vehicles/misfits-van.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "vehicles/star-drone.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "vehicles/synergy-eye.glb",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "path": "animations/reused-death.glb",
+      "bytes": 436068,
+      "sha256": "aa59f5a40e6670f107a7b81f59b9e6cbb8d44a976d6e5c3b0e34e4b05bd00dff",
+      "flags": []
+    },
+    {
+      "path": "characters/aja.glb",
+      "bytes": 33949240,
+      "sha256": "70b3a309216275f86d947d95533f08e05a779a91c904a6528d77d5d67aef20a7",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "characters/dobrai-creature.glb",
+      "bytes": 4049328,
+      "sha256": "7b0b7310b00066f551a5b17c8971dedeece5d03ad51318cf917d2b245002269e",
+      "flags": []
+    },
+    {
+      "path": "characters/dobrai.glb",
+      "bytes": 19099516,
+      "sha256": "256034b5338e97c881b0968fb1da90417daed641982f6d9b7672147431122c20",
+      "flags": [
+        "UNRIGGED_STATIC_MESH"
+      ]
+    },
+    {
+      "path": "characters/jem.glb",
+      "bytes": 47266580,
+      "sha256": "38e0e4a6492966efc951a6d1990dbd09b0fad7ed75da4f3c7edc271dcf00dc6c",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "characters/jerrica.glb",
+      "bytes": 23040908,
+      "sha256": "fa56c853f67ef60f4dcc9a93a39215f230397c3010fc8a13c593f6830a848069",
+      "flags": []
+    },
+    {
+      "path": "characters/kimber.glb",
+      "bytes": 20186216,
+      "sha256": "f3a93ef3484808bbf5b667e7984e2ea265a66b77ed050f201891033ef835f2be",
+      "flags": []
+    },
+    {
+      "path": "characters/pizzazz.glb",
+      "bytes": 34511416,
+      "sha256": "5322ebc8006caa10f9a6fd5c2095f8ddd739bc7cd77b35f81e159e2a38ac7f30",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "characters/rambos.glb",
+      "bytes": 18116940,
+      "sha256": "893dae50736b3a8e594efef1088c305e7a7c3d07935003fecee48c403aaf979c",
+      "flags": []
+    },
+    {
+      "path": "characters/red-soldier.glb",
+      "bytes": 25940600,
+      "sha256": "a332194cdd0060220ac527c64a99a61c6b516563f1b7afea54ee5bdc6fd4340a",
+      "flags": []
+    },
+    {
+      "path": "characters/roxy.glb",
+      "bytes": 12359324,
+      "sha256": "dc45fb79a43270b3015be059566b5a2a9b22179fb08ad134a7150a56d49e80bd",
+      "flags": []
+    },
+    {
+      "path": "characters/shana.glb",
+      "bytes": 40943284,
+      "sha256": "e400e54503a0986c70882f1bc27d3158a18b3fcdbc64a5b95b5b9cd67f1c7602",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "characters/stormer.glb",
+      "bytes": 38389012,
+      "sha256": "7b9900713c639e051d1fe153ae792e45f25ec496ef3ecfe7187e03cb35181438",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK",
+        "KNOWN_INNERTHIGH_SKIN_DEFECT"
+      ]
+    },
+    {
+      "path": "characters/synergy.glb",
+      "bytes": 20682260,
+      "sha256": "11cc3b359df3f8bfd94daa56aa41587a0f380ee1268fd90bb19fba9dc68bab95",
+      "flags": [
+        "LOW_POLY_10K_TRIS"
+      ]
+    },
+    {
+      "path": "characters/tekkajem.glb",
+      "bytes": 5103156,
+      "sha256": "86bee9c86eb531d98e1ed46d510f30ee433e3c0c66f7f8a7d655c84d74f16de5",
+      "flags": []
+    },
+    {
+      "path": "humans/jem-hair.glb",
+      "bytes": 805508,
+      "sha256": "7d548dcf9b234022b02dc6158cfd78dbb9ace618a5a6fd96cc1d7c7548540393",
+      "flags": []
+    },
+    {
+      "path": "humans/rosebud-woman.glb",
+      "bytes": 7533924,
+      "sha256": "310934e0d98b50a81444731231a9c42bf6808e201c8f93e42b962f3bdb030b92",
+      "flags": []
+    },
+    {
+      "path": "humans/synergy-hair.glb",
+      "bytes": 805508,
+      "sha256": "7d548dcf9b234022b02dc6158cfd78dbb9ace618a5a6fd96cc1d7c7548540393",
+      "flags": []
+    },
+    {
+      "path": "launch/carrier.glb",
+      "bytes": 25207256,
+      "sha256": "afdbead689613ce0fea7792231214353f2bdc6f20ce0b575f84b1c69fda37134",
+      "flags": []
+    },
+    {
+      "path": "launch/rail-booster.glb",
+      "bytes": 26371932,
+      "sha256": "b9e517c843a4c4f4c2c60993c9d226701370f190803aa586d675be6b849e7bcf",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "launch/shuttle.glb",
+      "bytes": 21540096,
+      "sha256": "2ea16aeaccb444da1bf289beea591b3d49957cace8bc5bfc315b61abeeae5a3b",
+      "flags": []
+    },
+    {
+      "path": "props/deep-mech.glb",
+      "bytes": 1424092,
+      "sha256": "f87dc056f546db0e6f167655fdba0c9013f32cb72ef98f0e32eb054c054df495",
+      "flags": []
+    },
+    {
+      "path": "props/drum-kit.glb",
+      "bytes": 1355376,
+      "sha256": "602d80c62c1699a716932534947faf36619ebd1ba1e9800941366730223b89e7",
+      "flags": []
+    },
+    {
+      "path": "props/futuristic-speedboat.glb",
+      "bytes": 8410248,
+      "sha256": "b819b35334fbc7c8bc67071bd2ca463db59ef0419c1664526a9261d2c3318b4d",
+      "flags": []
+    },
+    {
+      "path": "props/glider.glb",
+      "bytes": 1228600,
+      "sha256": "79516a185b3f0f93a8589973ad66b3f0c157c1ef4ca55cc9f0a6cd0dedad2de1",
+      "flags": []
+    },
+    {
+      "path": "props/golden-skimmer.glb",
+      "bytes": 884324,
+      "sha256": "020063754b31d7f0c0b41a2b6b1757f0c3ca4621b6cc429940ecad53fd723a00",
+      "flags": []
+    },
+    {
+      "path": "props/guitar-roxy.glb",
+      "bytes": 732796,
+      "sha256": "5a8a93c52807a2698dec433eaea03726e075deb4265e4bbdbba5dd635eb40bb3",
+      "flags": []
+    },
+    {
+      "path": "props/guitar.glb",
+      "bytes": 705188,
+      "sha256": "8451b5e8e11591ae5e1bbbb8c1e0136de0ccda9631a3681b179eaa40e5c4ab27",
+      "flags": []
+    },
+    {
+      "path": "props/interference-drone.glb",
+      "bytes": 497064,
+      "sha256": "fdbcc97e0c44d60a971f70f5b4337eedff858c538d79257f5ddb4cb57c269906",
+      "flags": []
+    },
+    {
+      "path": "props/keytar-stormer.glb",
+      "bytes": 659068,
+      "sha256": "b6f4ea5b3dd20b8956b0e0e9cd326619320b8fc268703aadc66335bf3630f63d",
+      "flags": []
+    },
+    {
+      "path": "props/keytar.glb",
+      "bytes": 665052,
+      "sha256": "bd9422f0b79cdd0e197df26e8a901a0f39189c813ae959b350a8ac6ab8bdd50a",
+      "flags": []
+    },
+    {
+      "path": "props/microphone.glb",
+      "bytes": 182356,
+      "sha256": "d26f30ee797437d6de6667da5190c3009cf549557a222d928e888cb0c50562eb",
+      "flags": []
+    },
+    {
+      "path": "props/radam-drone.glb",
+      "bytes": 782452,
+      "sha256": "4088e9ff81f0716f428385632325917d127bab227937718018fc19825d2e1025",
+      "flags": []
+    },
+    {
+      "path": "props/radam-drop-pod.glb",
+      "bytes": 1178188,
+      "sha256": "57175e9e89b879bde5cc7c51aed3fa203216aaf3d39e9275d977b19c2515b85b",
+      "flags": []
+    },
+    {
+      "path": "props/relay-leech-rig.glb",
+      "bytes": 1059232,
+      "sha256": "d3e62dbf7b558ac733184f817b9c3e67381d5022bdf01030704b0064c99293a7",
+      "flags": []
+    },
+    {
+      "path": "props/shield-emitter.glb",
+      "bytes": 674200,
+      "sha256": "028682b49667b734518af0fc834744f61f595b604b85399646ad9c39c4c9ca91",
+      "flags": []
+    },
+    {
+      "path": "props/speedboat.glb",
+      "bytes": 1137564,
+      "sha256": "e3c9b100ca217837f26275ebc85b26847c8f09cb7b909d8bdbdabf7949ed97f1",
+      "flags": []
+    },
+    {
+      "path": "props/sub-scooter.glb",
+      "bytes": 1187944,
+      "sha256": "3d0a98639202c4d03525840717c15f493f91d0993fb08d590ce081aceffcf81e",
+      "flags": []
+    },
+    {
+      "path": "space/golden-armada.glb",
+      "bytes": 18655240,
+      "sha256": "9b9513b8c36aaca6817ca9e9e8842c49eb9dab9f751aa3ffc7fea352fc1ff88d",
+      "flags": []
+    },
+    {
+      "path": "space/pegas.glb",
+      "bytes": 18417844,
+      "sha256": "2ef1661646a955674dc74aeb017e15b631ff7e9942c286473796ed6e6e3fcb59",
+      "flags": []
+    },
+    {
+      "path": "space-cast/andro.glb",
+      "bytes": 29061604,
+      "sha256": "dc92361b7acd5f519c5dfb653ddcce15c067b6651aa2224b6f1c7c36b7aea070",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "space-cast/barry.glb",
+      "bytes": 28691932,
+      "sha256": "52d116a3610af6bfdf3d63c60f6f0255a9a0c4390769fb8e225235ffd5785fc6",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "space-cast/emmett.glb",
+      "bytes": 28792552,
+      "sha256": "08420d919f11a52bfc4119214d32eb3cffa0b1225fb5ae65f1610cb2d491884c",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "space-cast/mutan.glb",
+      "bytes": 17172756,
+      "sha256": "74a26dd54417087816fb40b5054b406eeb1ccb1d75005b58d4fa735327b64a5f",
+      "flags": []
+    },
+    {
+      "path": "tekkaman.glb",
+      "bytes": 18370836,
+      "sha256": "07bb907d8b21c0151d013ad955224eea2249e01058773f041e78bf014c309610",
+      "flags": []
+    },
+    {
+      "path": "vegetation/anthurium_botany_01.glb",
+      "bytes": 2924996,
+      "sha256": "aa2fc401b09c1150a1a4fd38f6c5cdfa61de4cb60bf40dcfbdc88d4ae9708ab0",
+      "flags": []
+    },
+    {
+      "path": "vegetation/calathea_orbifolia_01.glb",
+      "bytes": 2516476,
+      "sha256": "29280f5b807f132530cf89cc9b767f0f8d39de50ffe23248e30bf4b7545be598",
+      "flags": []
+    },
+    {
+      "path": "vegetation/fern_02.glb",
+      "bytes": 1760696,
+      "sha256": "630f5c05a39bd14811b0d626d6674eeda0fe363844a8a374a9b3acea8ed16731",
+      "flags": []
+    },
+    {
+      "path": "vegetation/island_tree_01.glb",
+      "bytes": 7959908,
+      "sha256": "902160cd6b29f9be71e9063f1294af74148d9e395a515bfdcec6133a9241cbba",
+      "flags": []
+    },
+    {
+      "path": "vegetation/island_tree_02.glb",
+      "bytes": 7154144,
+      "sha256": "a6df3d15c228d4651a11a963f484cdbdf5c4dc9ac6c6e1d5c62f7c17a542d796",
+      "flags": []
+    },
+    {
+      "path": "vegetation/island_tree_03.glb",
+      "bytes": 8297156,
+      "sha256": "7e4d196cc1486b7ecd6924bacdee2c8dbb1984c56cacf4c68c2850bebec6edf3",
+      "flags": []
+    },
+    {
+      "path": "vegetation/pachira_aquatica_01.glb",
+      "bytes": 3702204,
+      "sha256": "7433933bcc39bc60c7dd78cb897dc0ad577198792c55bb370b85eb6c90e2cda2",
+      "flags": []
+    },
+    {
+      "path": "vegetation/shrub_sorrel_01.glb",
+      "bytes": 1860144,
+      "sha256": "b9f828df2b238d9112eb4ba13e26aa4c81722c74476771bf76762d13d95def5e",
+      "flags": []
+    },
+    {
+      "path": "vehicles/blimp.glb",
+      "bytes": 24387656,
+      "sha256": "23db6f9a49900f7591340e2bc98ae59fa260db6372c81573bf4154bb598b8d33",
+      "flags": []
+    },
+    {
+      "path": "vehicles/hover-taxi.glb",
+      "bytes": 29803516,
+      "sha256": "1756225edcf6d4195e30ff37c42e8e88bafdb8c5fe4d0b4f76ef381e53e8680b",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "vehicles/jemmobile.glb",
+      "bytes": 8101492,
+      "sha256": "fa5c77577d9d5a39c5127215702641b65fdcecada0dbef08a14386bb70b1d1ca",
+      "flags": []
+    },
+    {
+      "path": "vehicles/misfits-van.glb",
+      "bytes": 39389636,
+      "sha256": "cede5ebaf7e6d9a09610c216649d94489942875fce9a6bc593871eb6168a29a6",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "vehicles/news-copter.glb",
+      "bytes": 22858904,
+      "sha256": "46962a7cc41afd62cff7f3f87d0050a1e99d091e23781a8dd11d055eb8ea0e76",
+      "flags": []
+    },
+    {
+      "path": "vehicles/rt/news-copter.glb",
+      "bytes": 2631060,
+      "sha256": "92ed38b9ceb28e09dc711b9a8ee7df98a36d9ebdc55467e641004a4383abab66",
+      "flags": []
+    },
+    {
+      "path": "vehicles/rt/skylane-blimp.glb",
+      "bytes": 2493820,
+      "sha256": "f895b000edfce2e7b0575885b452730fa4cc9a211bdb00f749c4a74cea3fcc10",
+      "flags": []
+    },
+    {
+      "path": "vehicles/rt/skylane-limo.glb",
+      "bytes": 2288428,
+      "sha256": "96e885c3352d93dba43a4500b4693ee3d2c8fcdab6690b0d68eab38af3bbb377",
+      "flags": []
+    },
+    {
+      "path": "vehicles/rt/skylane-taxi.glb",
+      "bytes": 2211460,
+      "sha256": "e9af12a7ed2803e3b1d995efc20472df173faf6759bad0416d9e2df156f95490",
+      "flags": []
+    },
+    {
+      "path": "vehicles/rt/skylane-van.glb",
+      "bytes": 3430380,
+      "sha256": "0ca3da459d8d0027ec0da2e517734496604107145323a2df1df71b45c50b2205",
+      "flags": []
+    },
+    {
+      "path": "vehicles/rt/starlet-probe.glb",
+      "bytes": 1547196,
+      "sha256": "fc66cbce773389df69f2f4ea2d9e223e975aad9cdfde3e0d502b4adffa6363c4",
+      "flags": []
+    },
+    {
+      "path": "vehicles/rt/synergy-eye.glb",
+      "bytes": 4183616,
+      "sha256": "39c8a72b3355026cae3134ee65169d481ce7e714e2b8bef3c361e89cd6c45e4c",
+      "flags": []
+    },
+    {
+      "path": "vehicles/star-drone.glb",
+      "bytes": 27547256,
+      "sha256": "d5ce8dafe72bc1f4d59d7071170c8c3fc6721354fa52dad724cada4f5c188322",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "vehicles/starlight-limo.glb",
+      "bytes": 25366352,
+      "sha256": "b2a4e7761d37be5a5fed2d587649828cccf8ccc015db96897752848f53ed0545",
+      "flags": []
+    },
+    {
+      "path": "vehicles/synergy-eye.glb",
+      "bytes": 45976196,
+      "sha256": "d20824dec259ec2527a57853fb25f840c70e2026341bd81d5b346429cf5d6d68",
+      "flags": [
+        "OVER_25MB_NEEDS_COOK"
+      ]
+    },
+    {
+      "path": "weapons/twin-blades-of-the-moon.glb",
+      "bytes": 7366728,
+      "sha256": "8b5bfaf6091b1d5a02c264e0fbe954645e7ad3dc83a90bd105c20e03d5eb688e",
+      "flags": []
+    },
+    {
+      "path": "wildlife/anglerfish.glb",
+      "bytes": 2414080,
+      "sha256": "5c0b068d468322399cd2d4718c459b066471165fa82050346427ad715a076d9e",
+      "flags": []
+    },
+    {
+      "path": "wildlife/batray.glb",
+      "bytes": 1073392,
+      "sha256": "a4b8fd6e8ce9bcd567770881f279a6492a1ee75559225c45554684d7306e3215",
+      "flags": []
+    },
+    {
+      "path": "wildlife/bee.glb",
+      "bytes": 921560,
+      "sha256": "580a9bf5ce18929237968c3a907319860ceecf14e9500d26476a9bd4ab1b674f",
+      "flags": []
+    },
+    {
+      "path": "wildlife/bluewhale.glb",
+      "bytes": 5105952,
+      "sha256": "43b4fc134c0af87f725d25aa4a1114dd75888196fb41dcfea24834045b41e136",
+      "flags": []
+    },
+    {
+      "path": "wildlife/butterfly-morpho.glb",
+      "bytes": 1133780,
+      "sha256": "936fee02272c05adf24a38af431295a6a47dd87dcff2896c55b1c6e2c113ac0f",
+      "flags": []
+    },
+    {
+      "path": "wildlife/butterfly.glb",
+      "bytes": 1022776,
+      "sha256": "4599f0bde33db48a43ff597dfaf0c656be10877935d1f06fc74354afe1b7b796",
+      "flags": []
+    },
+    {
+      "path": "wildlife/condor.glb",
+      "bytes": 2350372,
+      "sha256": "6d836a8753b83e8ec1788508346c33c2af12900aac7415ef958684b7920fd0b6",
+      "flags": []
+    },
+    {
+      "path": "wildlife/crocodile.glb",
+      "bytes": 8053300,
+      "sha256": "974b79075f8f49c6f8432f96598c568057bd6453fbb8ed665af272e3953adc60",
+      "flags": []
+    },
+    {
+      "path": "wildlife/flamingo.glb",
+      "bytes": 2071304,
+      "sha256": "067b31efc07644551cceb2b393b8317f9e2135ce398200274a21418353b3eca0",
+      "flags": []
+    },
+    {
+      "path": "wildlife/garibaldi.glb",
+      "bytes": 1178660,
+      "sha256": "bd378913d42366fc0db18db4e0b6357ac09af5cc213b65ee450d70b74534802d",
+      "flags": []
+    },
+    {
+      "path": "wildlife/goblinshark.glb",
+      "bytes": 2344940,
+      "sha256": "9364fc16d5b835e7c1d34ff30c3c5607c470c38471e0c0d14c8eb957597690a7",
+      "flags": []
+    },
+    {
+      "path": "wildlife/hammerhead.glb",
+      "bytes": 3049796,
+      "sha256": "30a3da2c0d6531742462fc1d9cb10426349e59b6c04b66872f54cec98653b85a",
+      "flags": []
+    },
+    {
+      "path": "wildlife/horseshoecrab.glb",
+      "bytes": 2705252,
+      "sha256": "3a0c1203f9fa49f69ebc57977911586a2908a7754db4b1dcaf5316c304b2125b",
+      "flags": []
+    },
+    {
+      "path": "wildlife/hummingbird.glb",
+      "bytes": 1694400,
+      "sha256": "72bbeb331450e737b82472fa7e5998c8de474c7926097199939786cc355ba286",
+      "flags": []
+    },
+    {
+      "path": "wildlife/leopardshark.glb",
+      "bytes": 1697920,
+      "sha256": "1c6a66bc4b564b1d0754e73b78764aac86e84654f81ee2cc851e2f7740dddf04",
+      "flags": []
+    },
+    {
+      "path": "wildlife/megalodon.glb",
+      "bytes": 3936932,
+      "sha256": "dc72ee9de9e5f7c18a2c706734233c74621b4497251a569c8823d31342cb9a50",
+      "flags": []
+    },
+    {
+      "path": "wildlife/moonjelly.glb",
+      "bytes": 2178564,
+      "sha256": "cd14fd452efce1a77fc214a1e9e7e4c470d390a1d489c236c6a2020c5d8ba6b7",
+      "flags": []
+    },
+    {
+      "path": "wildlife/parrot.glb",
+      "bytes": 2052592,
+      "sha256": "98df4175c1d05e5d9937602646b21aa667c32c49fb46928b84030418e1bab423",
+      "flags": []
+    },
+    {
+      "path": "wildlife/piranha.glb",
+      "bytes": 2048464,
+      "sha256": "c73512777ee1874758b12aabff9c13185145f8eea4608672cae282a02eb99841",
+      "flags": []
+    },
+    {
+      "path": "wildlife/pufferfish.glb",
+      "bytes": 2273120,
+      "sha256": "5d445f13937f53ca3145e34a6a64feb8c0145499c117a433e3f306aa62358a0e",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/ant.glb",
+      "bytes": 723692,
+      "sha256": "2aef6d79c8d2e44e999fcc810db178a5987b6e2b3ce95071cb9197350afac4fd",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/birdorange.glb",
+      "bytes": 279176,
+      "sha256": "3aa8bb46da3ca10e90ab7c6c6f4d2c191731a3f344535a6af41aaa76dd16a9f6",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/blue_crab.glb",
+      "bytes": 788048,
+      "sha256": "620d7da14a96f9f2c1594c15969869cd96574b36fafe5aabf109b53b9b24ae07",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/butterfly_monarch_voxel.glb",
+      "bytes": 1957004,
+      "sha256": "f267058c43eae533fd6c166ce72da2e7d3e479dd0423ebae3dc1cf9c940267e7",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/butterfly_orange.glb",
+      "bytes": 1624976,
+      "sha256": "4ba7b7b0e58e452b19b23c85ef46da1ea48e7d578725571ea8dc61959ff46904",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/butterfly_teal.glb",
+      "bytes": 1612120,
+      "sha256": "84846100f10593bc07276a49f5e90e40b990ed38ad6b88f61002d74670d78c0f",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/crow.glb",
+      "bytes": 1401844,
+      "sha256": "14edcc2c8a963c14116d1eef9e2aa966bf74f56cdda33474b0927ceb50fb9a55",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/fish_bluescale.glb",
+      "bytes": 1046544,
+      "sha256": "094670e69ecd826fe3a83929a285eaeab69faa2e0a9b6f917c9e02c8aca9ab98",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/fish_fantail.glb",
+      "bytes": 909264,
+      "sha256": "fb0eb018aec616dd56ad1b3db4bea10aa4b969003baab9ac12332b7a39408fd2",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/fish_flamefin.glb",
+      "bytes": 934852,
+      "sha256": "fde2e9c915f01a3c1ad1504f3f20da3eff7c508f337b130852b633edf2e2a59a",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/fish_rockfish.glb",
+      "bytes": 886716,
+      "sha256": "0ab3e2a0f859fcfff1bc753f397d6b83147d06c88b879067c6b01553ef64bfe3",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/mariposa_luz.glb",
+      "bytes": 1867304,
+      "sha256": "da705123aa3aad38edf7d33542ccbc82d76a71858f5596d64d7ecce60bc05736",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/monkey_b1.glb",
+      "bytes": 5487272,
+      "sha256": "66ffe690288c6389c59191ee914aed4a6e00beea0ad706fbad0060de9eb971a1",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/monkey_b2.glb",
+      "bytes": 5583836,
+      "sha256": "fdbe8e1a677d752dbfaab698300b223412c2793e89ae2e379cf778e27453dafb",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/monkey_b3.glb",
+      "bytes": 5399068,
+      "sha256": "28a4c2c6098259a99af052dc351c414df81b1695241dac6a74622c2f7ab5fa49",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/pigeon.glb",
+      "bytes": 615016,
+      "sha256": "4af97051905d7e00c86aa010d80bc14e175caa8832ad58d643e9e859ada5bb25",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/riverturtle.glb",
+      "bytes": 1237440,
+      "sha256": "cf50b82f40638bb0f37e678ed5162fdef2a9335326a63d202164eb6bca50b1de",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/spider_argiope.glb",
+      "bytes": 404984,
+      "sha256": "733556df7eb071b6c60cc5e690764eb69635b2dc9f79c50e4b3444ee6142d799",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/tortoise.glb",
+      "bytes": 6803600,
+      "sha256": "36a453c0b92590b03c1e76533f13f54068e8678def5b6b54e4abb76d5eff1824",
+      "flags": []
+    },
+    {
+      "path": "wildlife/real/treefrog.glb",
+      "bytes": 575136,
+      "sha256": "fee31e7c4cf868ced1f446ad19e8f81533fb3e27004f2f311756d13da8cdb1c1",
+      "flags": []
+    },
+    {
+      "path": "wildlife/sealion.glb",
+      "bytes": 1309856,
+      "sha256": "ddb189175b27fb4c59097976f06c77a8c9be48a21c6c19c3ce35f861fd64d545",
+      "flags": []
+    },
+    {
+      "path": "wildlife/seaotter.glb",
+      "bytes": 1871776,
+      "sha256": "a7b27b85f21c8b44a3af8e7b293149df44354c2eb3ca75b1cb00700e23dd8c9f",
+      "flags": []
+    },
+    {
+      "path": "wildlife/seaturtle.glb",
+      "bytes": 6048312,
+      "sha256": "bcefb18494d8aa91ee8732ec309a1f272e348254fdc67625c20eeefef9ad7e46",
+      "flags": []
+    },
+    {
+      "path": "wildlife/spidercrab.glb",
+      "bytes": 2359508,
+      "sha256": "c02a65914766c2e5382708b5cffb853de9a1d9f40eb2951ee9730ee53553eddd",
+      "flags": []
+    },
+    {
+      "path": "wildlife/toucan.glb",
+      "bytes": 1828348,
+      "sha256": "bf61daace3501323c4532e8f82d1f7a28a5a400bbbfcc8a9d36bf5adf4e93c95",
+      "flags": []
+    },
+    {
+      "path": "wildlife/whalecalf.glb",
+      "bytes": 3752492,
+      "sha256": "20e75b9b8967a5a19725efe3eb9bda942006c2c125a44900215ce2728b21d229",
+      "flags": []
+    }
+  ]
+}

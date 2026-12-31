@@ -4,7 +4,7 @@
 use super::{
     ContactPlay, Graphics, Season, View, World, base_height, road, seasonal_play, snow_rake_view,
 };
-use crate::{
+use crate::rainline::{
     contact_trail::drive::{self, DriveSession, Route},
     foot_surface,
     walk::{STANDING_EYE_M, WalkInput},

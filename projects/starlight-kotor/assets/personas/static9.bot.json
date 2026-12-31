@@ -1,0 +1,12 @@
+{
+  "schema": "foreplay.starlight.procedural_bot.v1",
+  "generator": "starlight_kotor::persona_cast::synthesize_static9_droid",
+  "character_id": "static9",
+  "roster_alias": "static9",
+  "display_name": "STATIC-9",
+  "archetype": "AssassinDroid",
+  "height_m": 1.88,
+  "coord_frame": "ForeplayYUpPlusXLeft",
+  "meshy_credits_spent": 0,
+  "geometry_authority": "foreplay-polyamour"
+}

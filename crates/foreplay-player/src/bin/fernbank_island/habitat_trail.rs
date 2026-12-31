@@ -157,7 +157,7 @@ impl HabitatTrail {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{terrain_benchmark::protected_probes, types::ISLAND_SEED};
+    use crate::fernbank_island::{terrain_benchmark::protected_probes, types::ISLAND_SEED};
 
     #[test]
     fn native_trail_is_visible_supported_and_preserves_surveyed_road_and_water() {

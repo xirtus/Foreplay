@@ -1,0 +1,320 @@
+[foreplay_scene name="orbital_ring" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=0.15]
+[feel_spec key="water.swell_height" value=0.05]
+[feel_spec key="water.wind_speed" value=3.0]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="orbital_ring" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_orbital_ring_dock"
+display_name_id = "planet_orbital_ring"
+module_id = "orbital_ring"
+music_stem_manifest = "res://assets/audio/stems/orbital_ring.stems.json"
+sky_preset = "orbital_aurora_ice"
+visibility_json = "{\"cryo_tram_causeway\":[\"orbital_promenade\",\"polar_ice_vault\"],\"haven_docking_spoke\":[\"orbital_promenade\"],\"orbital_promenade\":[\"haven_docking_spoke\",\"restoration_conservatory\",\"cryo_tram_causeway\"],\"polar_ice_vault\":[\"cryo_tram_causeway\"],\"restoration_conservatory\":[\"orbital_promenade\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 18
+walkmesh_json = "[{\"room_id\":\"haven_docking_spoke\",\"vertices\":[[-45.0,6.167391,15.0],[-23.0,6.167391,15.0],[-23.0,6.167391,37.0]],\"surface\":\"Metal\"},{\"room_id\":\"haven_docking_spoke\",\"vertices\":[[-45.0,6.167391,15.0],[-23.0,6.167391,37.0],[-45.0,6.167391,37.0]],\"surface\":\"Metal\"},{\"room_id\":\"orbital_promenade\",\"vertices\":[[-25.0,6.708453,-1.0],[1.0,6.708453,-1.0],[1.0,6.708453,25.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"orbital_promenade\",\"vertices\":[[-25.0,6.708453,-1.0],[1.0,6.708453,25.0],[-25.0,6.708453,25.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"restoration_conservatory\",\"vertices\":[[6.0,6.600494,4.0],[30.0,6.600494,4.0],[30.0,6.600494,28.0]],\"surface\":\"Walk\"},{\"room_id\":\"restoration_conservatory\",\"vertices\":[[6.0,6.600494,4.0],[30.0,6.600494,28.0],[6.0,6.600494,28.0]],\"surface\":\"Walk\"},{\"room_id\":\"cryo_tram_causeway\",\"vertices\":[[0.0,6.7356634,-18.0],[20.0,6.7356634,-18.0],[20.0,6.7356634,6.0]],\"surface\":\"Metal\"},{\"room_id\":\"cryo_tram_causeway\",\"vertices\":[[0.0,6.7356634,-18.0],[20.0,6.7356634,6.0],[0.0,6.7356634,6.0]],\"surface\":\"Metal\"},{\"room_id\":\"polar_ice_vault\",\"vertices\":[[14.0,-2.9185262,-46.0],[42.0,-2.9185262,-46.0],[42.0,-2.9185262,-18.0]],\"surface\":\"Walk\"},{\"room_id\":\"polar_ice_vault\",\"vertices\":[[14.0,-2.9185262,-46.0],[42.0,-2.9185262,-18.0],[14.0,-2.9185262,-18.0]],\"surface\":\"Walk\"},{\"room_id\":\"cryo_tram_causeway\",\"vertices\":[[7.4670486,6.7356634,-9.095829],[12.532951,6.7356634,-2.904171],[-9.467049,6.708453,15.095829]],\"surface\":\"Metal\"},{\"room_id\":\"cryo_tram_causeway\",\"vertices\":[[7.4670486,6.7356634,-9.095829],[-9.467049,6.708453,15.095829],[-14.532951,6.708453,8.904171]],\"surface\":\"Metal\"},{\"room_id\":\"cryo_tram_causeway\",\"vertices\":[[13.288769,6.7356634,-3.72316],[6.711231,6.7356634,-8.27684],[24.711231,-2.9185262,-34.27684]],\"surface\":\"Metal\"},{\"room_id\":\"cryo_tram_causeway\",\"vertices\":[[13.288769,6.7356634,-3.72316],[24.711231,-2.9185262,-34.27684],[31.288769,-2.9185262,-29.72316]],\"surface\":\"Metal\"},{\"room_id\":\"haven_docking_spoke\",\"vertices\":[[-31.852497,6.167391,29.374645],[-36.147503,6.167391,22.625355],[-14.147502,6.708453,8.625354]],\"surface\":\"Metal\"},{\"room_id\":\"haven_docking_spoke\",\"vertices\":[[-31.852497,6.167391,29.374645],[-14.147502,6.708453,8.625354],[-9.852498,6.708453,15.374646]],\"surface\":\"Metal\"},{\"room_id\":\"orbital_promenade\",\"vertices\":[[-12.528655,6.708453,15.964911],[-11.471345,6.708453,8.035089],[18.528654,6.600494,12.035089]],\"surface\":\"Metal\"},{\"room_id\":\"orbital_promenade\",\"vertices\":[[-12.528655,6.708453,15.964911],[18.528654,6.600494,12.035089],[17.471346,6.600494,19.964912]],\"surface\":\"Metal\"}]"
+
+[node id="3:1" name="haven_docking_spoke" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(11.0, 6.0, 11.0)
+kit_asset = ResourcePath("res://assets/kits/orbital_ring/docking_spoke.kit.json")
+planar_reflection = true
+position = Vec3(-34.0, 6.167391, 26.0)
+rotation_yaw_deg = -35.0
+
+[node id="4:1" name="orbital_promenade" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(13.0, 7.0, 13.0)
+kit_asset = ResourcePath("res://assets/kits/orbital_ring/promenade.kit.json")
+planar_reflection = true
+position = Vec3(-12.0, 6.708453, 12.0)
+rotation_yaw_deg = -35.0
+
+[node id="5:1" name="restoration_conservatory" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 8.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/orbital_ring/conservatory.kit.json")
+planar_reflection = false
+position = Vec3(18.0, 6.600494, 16.0)
+rotation_yaw_deg = 0.0
+
+[node id="6:1" name="cryo_tram_causeway" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 5.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/orbital_ring/cryo_causeway.kit.json")
+planar_reflection = false
+position = Vec3(10.0, 6.7356634, -6.0)
+rotation_yaw_deg = -40.0
+
+[node id="7:1" name="polar_ice_vault" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 8.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/orbital_ring/polar_ice_vault.kit.json")
+planar_reflection = true
+position = Vec3(28.0, -2.9185262, -32.0)
+rotation_yaw_deg = 0.0
+
+[node id="8:1" name="wp_orbital_ring_dock" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_orbital_ring_dock"
+locked = false
+placement_id = "wp_orbital_ring_dock"
+placement_kind = "Waypoint"
+position = Vec3(-34.0, 6.167391, 26.0)
+room_id = "haven_docking_spoke"
+rotation_yaw_deg = -35.0
+security_dc = 0
+
+[node id="9:1" name="npc_jem_orbital_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_orbital_hero"
+placement_kind = "Npc"
+position = Vec3(-32.0, 6.167391, 24.0)
+posture_max = 100.0
+room_id = "haven_docking_spoke"
+rotation_yaw_deg = -35.0
+security_dc = 0
+
+[node id="10:1" name="wb_orbital_promenade" type="StaticBody3D" parent="4:1" groups=["workbench", "interactive", "kotor_workbench"]]
+asset_path = ResourcePath("res://assets/props/amp_workbench.mesh.json")
+display_name_id = "wb_orbital_promenade"
+locked = false
+placement_id = "wb_orbital_promenade"
+placement_kind = "Workbench"
+position = Vec3(-16.0, 6.708453, 12.0)
+room_id = "orbital_promenade"
+rotation_yaw_deg = 45.0
+security_dc = 0
+
+[node id="11:1" name="npc_harmonic_restorer" type="CharacterBody3D" parent="5:1" groups=["friendly", "dialogue", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/tuner_archivist.persona.json")
+display_name_id = "order_good"
+locked = false
+placement_id = "npc_harmonic_restorer"
+placement_kind = "Npc"
+position = Vec3(18.0, 6.600494, 16.0)
+room_id = "restoration_conservatory"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="12:1" name="loot_polar_ice_holocron" type="StaticBody3D" parent="7:1" groups=["ice_vault", "quest_item", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/props/prism_cassette_vault.mesh.json")
+display_name_id = "holocron"
+locked = false
+placement_id = "loot_polar_ice_holocron"
+placement_kind = "LootContainer"
+position = Vec3(28.0, -2.9185262, -36.0)
+room_id = "polar_ice_vault"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="13:1" name="trans_return_dove_orbital_ring" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_orbital_ring"
+placement_kind = "ModuleTransition"
+position = Vec3(-39.0, 6.167391, 31.0)
+room_id = "haven_docking_spoke"
+rotation_yaw_deg = 145.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="14:1" name="floor_haven_docking_spoke" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-34.0, 5.917391, 26.0)
+room_id = "haven_docking_spoke"
+size = Vec3(22.0, 0.5, 22.0)
+
+[node id="15:1" name="floor_orbital_promenade" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-12.0, 6.458453, 12.0)
+room_id = "orbital_promenade"
+size = Vec3(26.0, 0.5, 26.0)
+
+[node id="16:1" name="floor_restoration_conservatory" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(18.0, 6.350494, 16.0)
+room_id = "restoration_conservatory"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="17:1" name="floor_cryo_tram_causeway" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(10.0, 6.4856634, -6.0)
+room_id = "cryo_tram_causeway"
+size = Vec3(20.0, 0.5, 24.0)
+
+[node id="18:1" name="floor_polar_ice_vault" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(28.0, -3.1685262, -32.0)
+room_id = "polar_ice_vault"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="19:1" name="env_orbital_ring" type="WorldEnvironment" parent="1:1" groups=["environment"]]
+biome = "OrbitalPolarIce"
+day_of_year = 15.0
+fog_density = 0.008
+kotor_parity = "Telos"
+latitude_deg = 72.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "orbital_aurora_ice"
+solar_time_hours = 10.5
+turbidity = 1.8
+wetness = 0.35
+
+[node id="20:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="21:1" name="StarlightSpringArm" type="SpringArm3D" parent="9:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="22:1" name="StarlightMainCamera3D" type="Camera3D" parent="21:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="23:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="24:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="25:1" name="PolarIceVaultMeltBasin" type="OceanWater3D" parent="1:1" groups=["water", "ice_vault"]]
+choppiness = 0.15
+depth_min_m = -2.0
+foam_threshold = 0.85
+jerlov_turbidity = 0.12
+position = Vec3(28.0, -3.4185262, -32.0)
+swell_height = 0.05
+water_authority = "WorldField+PowderSnow"
+water_biome_tag = "ice_vault"
+wind_speed = 3.0
+
+[node id="26:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 8
+corridor_count = 1
+ground_digest_hex = "5c1e9868109fa4e1"
+ground_revision = 3
+max_elevation_m = 6.799360275268555
+min_elevation_m = -3.9176063537597656
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 0
+rock_outcrop_count = 8
+surface_response_profile = "PowderSnow+WetSlush+AlloyHullDeck"
+world_field_cells = 1296
+world_field_digest_hex = "c75051aab69812e9"
+
+[node id="27:1" name="orbital_ice_rib_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 9.5
+position = Vec3(42.0, -4.0870333, -34.0)
+radius_m = 4.199999809265137
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="28:1" name="orbital_ice_rib_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 8.800000190734863
+position = Vec3(12.0, -3.291531, -44.0)
+radius_m = 4.0
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="29:1" name="orbital_ice_rib_outcrop_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 7.599999904632568
+position = Vec3(-28.0, -3.651454, -38.0)
+radius_m = 3.5999999046325684
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="30:1" name="orbital_ice_rib_cascade_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.7116815447807312
+position = Vec3(-36.843315, -2.3341775, -28.290638)
+radius_m = 0.5271714925765991
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="31:1" name="orbital_ice_rib_cascade_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 3.2180657386779785
+position = Vec3(-38.265926, -3.7263563, -41.89109)
+radius_m = 2.3837523460388184
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="32:1" name="orbital_ice_rib_cascade_02" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 0.3732828199863434
+position = Vec3(-45.324654, -3.746945, -40.63354)
+radius_m = 0.27650579810142517
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="33:1" name="orbital_biodome_tree_00" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3620
+canopy_triangles = 2880
+position = Vec3(44.89411, 5.821827, -6.000229)
+scale = 0.8723143339157104
+species = "alpine_pine"
+
+[node id="34:1" name="orbital_biodome_tree_01" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3620
+canopy_triangles = 2880
+position = Vec3(16.758266, 6.6265497, 8.990036)
+scale = 1.0169612169265747
+species = "alpine_pine"
+
+[node id="35:1" name="orbital_biodome_tree_02" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3620
+canopy_triangles = 2880
+position = Vec3(31.184753, 6.2538567, 27.269478)
+scale = 1.0135523080825806
+species = "alpine_pine"
+
+[node id="36:1" name="orbital_biodome_tree_03" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3620
+canopy_triangles = 2880
+position = Vec3(12.664951, 6.6982737, 25.142342)
+scale = 0.8877145051956177
+species = "alpine_pine"
+
+[node id="37:1" name="orbital_biodome_tree_04" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3620
+canopy_triangles = 2880
+position = Vec3(29.44722, 6.3060403, 45.91564)
+scale = 0.9261460900306702
+species = "alpine_pine"
+
+[node id="38:1" name="orbital_biodome_tree_05" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3620
+canopy_triangles = 2880
+position = Vec3(45.78911, 5.794089, 20.788269)
+scale = 1.0403636693954468
+species = "alpine_pine"

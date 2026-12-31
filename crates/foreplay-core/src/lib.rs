@@ -64,6 +64,7 @@ pub mod scene_residency;
 pub mod sdf_caves;
 pub mod sector_loader;
 pub mod seed_tree_pcg;
+pub mod shared_anim;
 pub mod showcase_district;
 pub mod simd_multiverse_cow;
 pub mod skeleton_modifiers;

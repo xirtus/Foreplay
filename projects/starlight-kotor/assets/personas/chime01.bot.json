@@ -1,0 +1,13 @@
+{
+  "schema": "foreplay.starlight.procedural_bot.v1",
+  "generator": "starlight_kotor::persona_cast::synthesize_chime01_bot",
+  "character_id": "chime01",
+  "roster_alias": "mutan",
+  "display_name": "Chime-01",
+  "archetype": "MutanCompanionBot",
+  "height_m": 0.82,
+  "compact_height_m": 0.56,
+  "coord_frame": "PersonaMeshyYUpMinusXLeft",
+  "meshy_credits_spent": 0,
+  "geometry_authority": "foreplay-polyamour"
+}

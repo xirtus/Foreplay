@@ -11,6 +11,7 @@ pub mod factory_waves;
 pub mod hyper_items;
 pub mod inventory;
 pub mod kotor_immersive;
+pub mod kotor_modules;
 pub mod loot;
 pub mod moore_story;
 pub mod perks_upgrades;
@@ -57,6 +58,14 @@ pub use kotor_immersive::{
     IceNodeStatus, IceOutcome, IceProbeStep, KotorImmersiveError, KotorSkill, QueuedCombatAction,
     QueuedCombatActionKind, SaveKind, SavingThrowBonuses, SavingThrowRecord, SkillCheckGate,
     TWODA_DELETED_CELL, TwoDaTable,
+};
+pub use kotor_modules::{
+    AreaPlacement, AreaPlacementKind, CombatPlayMode, CompanionInfluenceMatrix,
+    CompanionInfluenceRecord, DisplayNameMode, DisplayNameTable, DualAxisAlignment,
+    DualCombatController, EncoreBeatReport, FmodAreaPackage, GearModSlotKind, GearModSpec,
+    KotorModuleError, ModdedGearInstance, ModdedGearTotals, PartySkillOutcome, PartySkillResolver,
+    RoomLayoutEntry, WalkmeshSurfaceKind, WalkmeshTriangle, WorkbenchBreakdownSpec,
+    WorkbenchBreakdownTable,
 };
 pub use loot::{DeterministicRng, LootEntry, LootTable};
 pub use perks_upgrades::{

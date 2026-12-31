@@ -10,7 +10,7 @@ use super::{
     GRASS_EXTENT_M, GRASS_STEP_M, GrassInstance, IslandGeometry, IslandWorld, grass_candidates,
     grass_grid_side, sample_grass,
 };
-use crate::world_gen::TERRAIN_NORMAL_RADIUS_M;
+use crate::fernbank_island::world_gen::TERRAIN_NORMAL_RADIUS_M;
 
 #[derive(Clone, Copy)]
 struct DirtyBounds {
@@ -339,7 +339,7 @@ mod tests {
     use foreplay_terrain::HeightField;
 
     use super::*;
-    use crate::{
+    use crate::fernbank_island::{
         arch_mesh::build_island_geometry_with_flora,
         pcg_flora::{build_dryad_flora_and_rocks, build_grass_instances},
         types::ISLAND_SEED,

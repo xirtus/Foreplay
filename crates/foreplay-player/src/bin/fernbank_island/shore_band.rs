@@ -1456,7 +1456,7 @@ fn hash_ledger(hasher: &mut Hasher, ledger: &BandLedger) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rocky_shore_sim::ShoreSim;
+    use crate::fernbank_island::rocky_shore_sim::ShoreSim;
 
     const DT: f32 = 1.0 / 60.0;
     const P_ORIGIN: Vec2 = Vec2::new(-8.0, -10.0);
@@ -1858,7 +1858,7 @@ mod tests {
 #[cfg(test)]
 mod attempt3_diag {
     use super::*;
-    use crate::rocky_shore_sim::ShoreSim;
+    use crate::fernbank_island::rocky_shore_sim::ShoreSim;
 
     #[test]
     fn diag_band_boundary_surface() {

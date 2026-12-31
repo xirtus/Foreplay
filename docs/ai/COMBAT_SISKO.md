@@ -20,13 +20,57 @@ for event in events {
 This is the actual public API in the upstream
 [`ballistics` module](https://github.com/xirtus/sisko/blob/v0.1.0/crates/sisko-core/src/ballistics.rs).
 
-## Important availability fact
+## Availability & Foreplay adapter
 
-**Sisko is not in this checkout's Cargo graph yet.** Adding `sisko-core` and
-the Foreplay adapter is ENGINE R&D. In GAME mode, use the combat path already
-wired into the game. Existing `foreplay-fps` combat and `foreplay-abilities`
-are still the code a game compiles against today; do not paste the snippet
-above into a crate that does not declare `sisko-core`.
+**`sisko-core` v0.1.0 (`MPL-2.0`) is pinned in `crates/foreplay-fps/Cargo.toml`**
+at commit `8a31ead46aae55685357b1c3754d027ca76272cf` (tag `v0.1.0`). Do **not**
+import `sisko-demo` (GPL-3.0-only) into any MPL-2.0 runtime crate.
+
+Games and engine runtime crates should integrate through the single-authority
+adapter in [`crates/foreplay-fps/src/sisko_bridge.rs`](../../crates/foreplay-fps/src/sisko_bridge.rs)
+(`foreplay_fps::sisko_bridge`):
+
+```rust
+use bevy_math::Vec3;
+use foreplay_fps::sisko_bridge::{
+    SiskoBallisticWorld, SiskoFireRequest, SiskoHitDeliveryGate, SiskoHitZone,
+    SiskoSurfaceMaterial, SiskoTargetSnapshot, SiskoWeaponBallisticProfile,
+};
+
+let mut world = SiskoBallisticWorld::new();
+world
+    .spawn_projectile(SiskoFireRequest {
+        owner_id: 1,
+        origin: Vec3::new(0.0, 1.6, 0.0),
+        direction: Vec3::Z,
+        profile: SiskoWeaponBallisticProfile::pulse_amp(),
+    })
+    .expect("valid fire request");
+
+let targets = [SiskoTargetSnapshot {
+    entity_id: 77,
+    center: Vec3::new(0.0, 1.6, 5.0),
+    radius: 0.35,
+    hit_zone: SiskoHitZone::Head,
+    surface: SiskoSurfaceMaterial::Flesh,
+    current_health: 100.0,
+}];
+let mut gate = SiskoHitDeliveryGate::new();
+let report = world.step_fixed_120hz(&[], &targets);
+for proposal in &report.hit_proposals {
+    if gate.try_claim(proposal) {
+        // Apply `proposal.proposed_damage` once to your single health authority.
+        println!(
+            "apply {} damage to entity {}",
+            proposal.proposed_damage, proposal.target_id
+        );
+    }
+}
+```
+
+Legacy `foreplay_fps::ballistics` still compiles for callers not yet migrated;
+do **not** run both `foreplay_fps::ballistics` and `foreplay_fps::sisko_bridge`
+for the same shot.
 
 ## Ownership
 
@@ -59,12 +103,13 @@ above into a crate that does not declare `sisko-core`.
 
 ## Verify
 
-In an **ENGINE R&D** checkout that declares Sisko:
+Run the `foreplay-fps` Sisko bridge suite (warnings denied) and verify the
+dependency pin + MPL-2.0 runtime boundary:
 
 ```sh
-cargo test --locked -p sisko-core
+RUSTFLAGS="-D warnings" cargo test -p foreplay-fps --lib sisko_bridge
+cargo tree -p foreplay-fps -i sisko-core
 ```
 
-The upstream release also provides a small GPL demo (`cargo run -p sisko-demo`).
-The combat design record is not in this checkout. Here, run the relevant
-existing `foreplay-fps`/gameplay tests for the path you actually touched.
+The upstream release also provides a standalone GPL demo (`cargo run -p sisko-demo`
+in the upstream `sisko` repo); never depend on `sisko-demo` from Foreplay runtime crates.

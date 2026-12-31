@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Repeatable controls and evidence for the windowed 601 player-save check.
 
-use crate::{
+use crate::rainline::{
     View,
     contact_trail::{
         drainage::DrainageCheckpoint,

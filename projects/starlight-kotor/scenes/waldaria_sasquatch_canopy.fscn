@@ -1,0 +1,265 @@
+[foreplay_scene name="waldaria_sasquatch_canopy" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=0.95]
+[feel_spec key="water.swell_height" value=0.45]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="waldaria_sasquatch_canopy" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_canopy_landing_pad"
+display_name_id = "planet_waldaria"
+module_id = "waldaria_sasquatch_canopy"
+music_stem_manifest = "res://assets/audio/stems/waldaria_canopy_drums.stems.json"
+sky_preset = "waldaria_emerald_mist"
+visibility_json = "{\"bramble_village_deck\":[\"canopy_landing_walkway\",\"signal_drum_bough\",\"waterfall_lip_dam\"],\"canopy_landing_walkway\":[\"bramble_village_deck\"],\"plunge_pool_gorge\":[\"waterfall_lip_dam\"],\"signal_drum_bough\":[\"bramble_village_deck\"],\"waterfall_lip_dam\":[\"bramble_village_deck\",\"plunge_pool_gorge\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 10
+walkmesh_json = "[{\"room_id\":\"canopy_landing_walkway\",\"vertices\":[[-12.0,18.0,16.0],[12.0,18.0,16.0],[12.0,18.0,36.0]],\"surface\":\"Wood\"},{\"room_id\":\"canopy_landing_walkway\",\"vertices\":[[-12.0,18.0,16.0],[12.0,18.0,36.0],[-12.0,18.0,36.0]],\"surface\":\"Wood\"},{\"room_id\":\"bramble_village_deck\",\"vertices\":[[-14.0,18.0,-14.0],[14.0,18.0,-14.0],[14.0,18.0,14.0]],\"surface\":\"Wood\"},{\"room_id\":\"bramble_village_deck\",\"vertices\":[[-14.0,18.0,-14.0],[14.0,18.0,14.0],[-14.0,18.0,14.0]],\"surface\":\"Wood\"},{\"room_id\":\"signal_drum_bough\",\"vertices\":[[-32.0,20.5,-12.0],[-16.0,20.5,-12.0],[-16.0,20.5,4.0]],\"surface\":\"Wood\"},{\"room_id\":\"signal_drum_bough\",\"vertices\":[[-32.0,20.5,-12.0],[-16.0,20.5,4.0],[-32.0,20.5,4.0]],\"surface\":\"Wood\"},{\"room_id\":\"waterfall_lip_dam\",\"vertices\":[[16.0,12.0,-26.0],[36.0,12.0,-26.0],[36.0,16.0,-2.0]],\"surface\":\"Water\"},{\"room_id\":\"waterfall_lip_dam\",\"vertices\":[[16.0,12.0,-26.0],[36.0,16.0,-2.0],[16.0,16.0,-2.0]],\"surface\":\"Water\"},{\"room_id\":\"plunge_pool_gorge\",\"vertices\":[[12.0,2.0,-58.0],[40.0,2.0,-58.0],[40.0,2.0,-30.0]],\"surface\":\"Water\"},{\"room_id\":\"plunge_pool_gorge\",\"vertices\":[[12.0,2.0,-58.0],[40.0,2.0,-30.0],[12.0,2.0,-30.0]],\"surface\":\"Water\"}]"
+
+[node id="3:1" name="canopy_landing_walkway" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 5.0, 10.0)
+kit_asset = ResourcePath("res://assets/kits/waldaria/flora_canopy_walkway.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 18.0, 26.0)
+rotation_yaw_deg = 0.0
+
+[node id="4:1" name="bramble_village_deck" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 6.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/waldaria/sasquatch_village_deck.kit.json")
+planar_reflection = false
+position = Vec3(0.0, 18.0, 0.0)
+rotation_yaw_deg = 0.0
+
+[node id="5:1" name="signal_drum_bough" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(8.0, 5.0, 8.0)
+kit_asset = ResourcePath("res://assets/kits/waldaria/signal_drum_bough.kit.json")
+planar_reflection = false
+position = Vec3(-24.0, 20.5, -4.0)
+rotation_yaw_deg = 90.0
+
+[node id="6:1" name="waterfall_lip_dam" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(10.0, 5.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/waldaria/waterfall_lip_dam.kit.json")
+planar_reflection = true
+position = Vec3(26.0, 14.0, -14.0)
+rotation_yaw_deg = -90.0
+
+[node id="7:1" name="plunge_pool_gorge" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 6.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/waldaria/plunge_pool_gorge.kit.json")
+planar_reflection = true
+position = Vec3(26.0, 2.0, -44.0)
+rotation_yaw_deg = 0.0
+
+[node id="8:1" name="wp_canopy_landing_pad" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_canopy_landing_pad"
+locked = false
+placement_id = "wp_canopy_landing_pad"
+placement_kind = "Waypoint"
+position = Vec3(0.0, 18.0, 30.0)
+room_id = "canopy_landing_walkway"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="9:1" name="npc_jem_canopy_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_canopy_hero"
+placement_kind = "Npc"
+position = Vec3(0.0, 18.0, 26.0)
+posture_max = 100.0
+room_id = "canopy_landing_walkway"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="10:1" name="npc_bramble_chief" type="CharacterBody3D" parent="4:1" groups=["companion", "sasquatch", "npc", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/characters/bramble_sasquatch.glb")
+dialogue_ref = ResourcePath("res://assets/dialogue/waldaria_bramble.dlg.json")
+display_name_id = "sasquatch_ally"
+locked = false
+placement_id = "npc_bramble_chief"
+placement_kind = "Npc"
+position = Vec3(0.0, 18.0, -3.0)
+room_id = "bramble_village_deck"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="11:1" name="placeable_signal_drums" type="StaticBody3D" parent="5:1" groups=["signal_drums", "repair_check", "interactive", "kotor_placeable"]]
+asset_path = ResourcePath("res://assets/kits/waldaria/sasquatch_signal_drums.kit.json")
+display_name_id = "placeable_signal_drums"
+locked = false
+placement_id = "placeable_signal_drums"
+placement_kind = "Placeable"
+position = Vec3(-25.0, 20.5, -4.0)
+room_id = "signal_drum_bough"
+rotation_yaw_deg = 90.0
+security_dc = 0
+
+[node id="12:1" name="enemy_slaver_logger_01" type="CharacterBody3D" parent="6:1" groups=["enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/slaver_logger_bot.mesh.json")
+display_name_id = "enemy_slaver_logger"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_slaver_logger_01"
+placement_kind = "Npc"
+position = Vec3(24.0, 14.0, -14.0)
+posture_max = 85.0
+room_id = "waterfall_lip_dam"
+rotation_yaw_deg = -90.0
+security_dc = 0
+
+[node id="13:1" name="trig_slaver_log_jam_dam" type="Area3D" parent="6:1" groups=["dam_break", "river_surge", "quest_objective", "kotor_trigger"]]
+asset_path = ResourcePath("res://assets/kits/waldaria/slaver_log_jam.kit.json")
+display_name_id = "trig_slaver_log_jam_dam"
+hook_on_trigger = "break_waldaria_log_jam"
+locked = false
+placement_id = "trig_slaver_log_jam_dam"
+placement_kind = "Trigger"
+position = Vec3(26.0, 13.5, -18.0)
+room_id = "waterfall_lip_dam"
+rotation_yaw_deg = 0.0
+script_hooks_json = "{\"on_trigger\":\"break_waldaria_log_jam\"}"
+security_dc = 0
+
+[node id="14:1" name="loot_echo_relay_plunge" type="StaticBody3D" parent="7:1" groups=["echo_relay", "quest_item", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/props/echo_relay_beacon.mesh.json")
+display_name_id = "holocron"
+locked = false
+placement_id = "loot_echo_relay_plunge"
+placement_kind = "LootContainer"
+position = Vec3(26.0, 2.0, -46.0)
+room_id = "plunge_pool_gorge"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="15:1" name="trans_return_dove_waldaria" type="Area3D" parent="3:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/canopy_landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_waldaria"
+placement_kind = "ModuleTransition"
+position = Vec3(0.0, 18.0, 33.0)
+room_id = "canopy_landing_walkway"
+rotation_yaw_deg = 180.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="16:1" name="cam_waldaria_canopy" type="Camera3D" parent="4:1" groups=["camera_anchor", "kotor_cameraanchor"]]
+display_name_id = "cam_waldaria_canopy"
+locked = false
+placement_id = "cam_waldaria_canopy"
+placement_kind = "CameraAnchor"
+position = Vec3(0.0, 21.8, 12.0)
+room_id = "bramble_village_deck"
+rotation_yaw_deg = 180.0
+security_dc = 0
+
+[node id="17:1" name="floor_canopy_landing_walkway" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 17.75, 26.0)
+room_id = "canopy_landing_walkway"
+size = Vec3(24.0, 0.5, 20.0)
+
+[node id="18:1" name="floor_bramble_village_deck" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(0.0, 17.75, 0.0)
+room_id = "bramble_village_deck"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="19:1" name="floor_signal_drum_bough" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-24.0, 20.25, -4.0)
+room_id = "signal_drum_bough"
+size = Vec3(16.0, 0.5, 16.0)
+
+[node id="20:1" name="floor_waterfall_lip_dam" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(26.0, 13.75, -14.0)
+room_id = "waterfall_lip_dam"
+size = Vec3(20.0, 0.5, 24.0)
+
+[node id="21:1" name="floor_plunge_pool_gorge" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(26.0, 1.75, -44.0)
+room_id = "plunge_pool_gorge"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="22:1" name="env_waldaria_sasquatch_canopy" type="WorldEnvironment" parent="1:1" groups=["environment", "noir"]]
+day_of_year = 142.0
+fog_density = 0.011
+latitude_deg = 45.5
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "waldaria_emerald_mist"
+solar_time_hours = 9.2
+turbidity = 3.2
+wetness = 0.75
+
+[node id="23:1" name="WaldariaProceduralRiverPlunge" type="OceanWater3D" parent="1:1" groups=["water", "procedural_river", "waterfall_plunge"]]
+choppiness = 0.95
+foam_threshold = 0.42
+log_jam_dam_active = true
+position = Vec3(26.0, 2.0, -32.0)
+river_generator = "ProceduralRiverGenerator"
+swell_height = 0.45
+waterfall_drop_m = 12.0
+wind_speed = 7.5
+
+[node id="24:1" name="WaldariaFloraCanopy" type="Node3D" parent="1:1" groups=["flora", "canopy"]]
+canopy_deck_elevation_m = 18.0
+flora_biome = "waldaria_giant_redwood_canopy"
+position = Vec3(0.0, 0.0, 0.0)
+wind_sway_strength = 0.35
+
+[node id="25:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="26:1" name="StarlightSpringArm" type="SpringArm3D" parent="9:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="27:1" name="StarlightMainCamera3D" type="Camera3D" parent="26:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="28:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="29:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)

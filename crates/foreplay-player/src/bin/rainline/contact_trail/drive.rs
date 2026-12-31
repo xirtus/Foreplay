@@ -2,7 +2,7 @@
 //! Persistent contact-trail proof on the native Rainline timber terrace.
 
 use super::drainage::{DrainageCheckpoint, DrainageReceipt, TrailDrainage};
-use crate::{
+use crate::rainline::{
     View, foot_surface, ground, mud_trail,
     player_save::VehicleState,
     road,
@@ -885,7 +885,7 @@ impl DriveSession {
             season: self.season.as_ref(),
         }
         .ground_height(center);
-        let ledge = crate::snow_ledge::SnowLedge::new(Vec3::new(center.x, ground, center.y), along);
+        let ledge = crate::rainline::snow_ledge::SnowLedge::new(Vec3::new(center.x, ground, center.y), along);
         if !ledge.clears_road(road::clears_causeway) {
             return Err("the snow ledge fixture overlaps the protected Causeway".into());
         }
@@ -896,7 +896,7 @@ impl DriveSession {
         Ok(center)
     }
 
-    pub(crate) fn snow_ledge(&self) -> Option<&crate::snow_ledge::SnowLedge> {
+    pub(crate) fn snow_ledge(&self) -> Option<&crate::rainline::snow_ledge::SnowLedge> {
         self.season.as_ref().and_then(RainlineSeason::snow_ledge)
     }
 

@@ -1,0 +1,12 @@
+# Build artifacts
+/target/
+target/
+
+# Raw uncooked binary GLB assets & cooked GPU cache (rebuilt automatically on launch)
+assets/**/*.glb
+*.glb
+assets/cache/
+*.fpcache
+
+# OS metadata
+.DS_Store

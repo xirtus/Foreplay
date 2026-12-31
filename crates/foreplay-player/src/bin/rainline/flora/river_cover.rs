@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use super::{Mesh, Rng, SEED, add_sedges, river_surface, terrain_height};
-use crate::ground::RiverBoulder;
-use crate::road::LiveDitch;
+use crate::rainline::ground::RiverBoulder;
+use crate::rainline::road::LiveDitch;
 use bevy_math::{Quat, Vec2, Vec3, Vec3Swizzles};
 use foreplay_ir::rainline_bank::RainlineBankPin;
 use std::sync::Arc;
@@ -202,7 +202,7 @@ fn resolve_ditch(id: usize, xz: Vec2, ditch: &LiveDitch) -> RiverPlantState {
     let xz = pin.map_or(xz, |pin| Vec2::from_array(pin.root_xz_m));
     let height = ditch
         .height_at(xz)
-        .unwrap_or_else(|| crate::road::ground_height(xz.x, xz.y));
+        .unwrap_or_else(|| crate::rainline::road::ground_height(xz.x, xz.y));
     let gap_m = ditch.channel_distance(xz);
     let root = Vec3::new(xz.x, height, xz.y);
     let mut state = RiverPlantState {
@@ -286,7 +286,7 @@ fn bake(state: &RiverPlantState) -> Option<Arc<Mesh>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ground::river_obstacles;
+    use crate::rainline::ground::river_obstacles;
     use foreplay_ir::rainline_bank::{RainlineBankRecipe, RainlineBankSculpt};
 
     #[test]

@@ -14,7 +14,7 @@ use super::{
     project::mesh_eq,
     support,
 };
-use crate::{
+use crate::rainline::{
     World,
     checkpoint::Checkpoint,
     graphics::{Graphics, reach_view},

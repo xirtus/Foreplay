@@ -59,6 +59,7 @@ pub mod fp_parkour;
 pub mod heroic_combat;
 pub mod hyper_fps_rig;
 pub mod locomotion;
+pub mod sisko_bridge;
 pub mod unified_controller;
 pub mod unified_sandbox;
 pub mod voyager_port;
@@ -99,6 +100,14 @@ pub use heroic_combat::{
 pub use locomotion::{
     LeanState, LocomotionInput, LocomotionMode, TacticalLocomotion, TacticalLocomotionConfig,
     TraversalPhase, TraversalProbe, VaultKind,
+};
+pub use sisko_bridge::{
+    SISKO_DEFAULT_HISTORY_FRAMES, SISKO_FIXED_DT, SISKO_FIXED_TICK_HZ, SiskoActiveProjectile,
+    SiskoBallisticEvent, SiskoBallisticSolver, SiskoBallisticWorld, SiskoBridgeError,
+    SiskoFireRequest, SiskoHitDeliveryGate, SiskoHitFeedbackEvent, SiskoHitFeedbackKind,
+    SiskoHitProposal, SiskoHitZone, SiskoHitboxHistoryFrame, SiskoHitboxHistoryRing, SiskoObstacle,
+    SiskoProjectile, SiskoRawTarget, SiskoRewindHit, SiskoStepReport, SiskoSurfaceEvent,
+    SiskoSurfaceMaterial, SiskoTargetSnapshot, SiskoWeaponBallisticProfile, SiskoWeaponKind,
 };
 pub use weapon::{
     ActivePerspective, HeatStatus, OpticSpec, PerspectiveMode, PerspectiveRig, ProceduralWeaponRig,

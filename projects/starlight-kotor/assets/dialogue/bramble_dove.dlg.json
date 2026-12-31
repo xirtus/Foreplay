@@ -1,0 +1,50 @@
+{
+  "schema": "foreplay.starlight.kotor_dialogue.v1",
+  "dialogue_id": "bramble_dove",
+  "module_id": "platinum_dove",
+  "entry_node": "cargo_hold_drums",
+  "speakers": [
+    "bramble",
+    "jem",
+    "chime01"
+  ],
+  "nodes": [
+    {
+      "id": "cargo_hold_drums",
+      "speaker": "bramble",
+      "text": "The hull hums in G dorian when the hyperdrive spools. Good acoustics for rehearsal.",
+      "replies": [
+        {
+          "id": "jam_session",
+          "text": "Let's rehearse a Voltekka encore rhythm before our next jump.",
+          "vibe_shift": {
+            "harmony": 6,
+            "grounded": 6
+          },
+          "influence": {
+            "bramble": 15
+          },
+          "next": "bramble_ready"
+        },
+        {
+          "id": "check_hammock",
+          "text": "Need more timber bracing for the cargo hold hammock?",
+          "vibe_shift": {
+            "harmony": 4,
+            "grounded": 8
+          },
+          "influence": {
+            "bramble": 10
+          },
+          "next": "bramble_ready"
+        }
+      ]
+    },
+    {
+      "id": "bramble_ready",
+      "speaker": "bramble",
+      "text": "Drums tuned. Give the signal on the bridge whenever we drop out of hyperspace.",
+      "replies": []
+    }
+  ]
+}

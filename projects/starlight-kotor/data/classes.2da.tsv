@@ -1,0 +1,14 @@
+2DA V2.b
+id	label	tier	hitdie	skill_pts	vibe_gain	crit_bonus	alignment_req
+roadie	Roadie	base	10	2	1	0	any
+tour_driver	TourDriver	base	8	4	2	0	any
+backstage_phantom	BackstagePhantom	base	6	6	2	1	any
+power_chord_knight	PowerChordKnight	vibe	10	2	4	1	any
+stagecraft_weaver	StagecraftWeaver	vibe	8	4	4	0	any
+lead_vocalist	LeadVocalist	vibe	6	4	6	0	any
+starlight_icon	StarlightIcon	prestige	8	4	7	0	good
+pure_tuner	PureTuner	prestige	10	3	6	1	good
+prism_guardian	PrismGuardian	prestige	10	2	6	2	good
+feedback_overlord	FeedbackOverlord	prestige	10	2	7	2	bad
+noise_assassin	NoiseAssassin	prestige	8	5	6	2	bad
+static_siren	StaticSiren	prestige	6	4	8	0	bad

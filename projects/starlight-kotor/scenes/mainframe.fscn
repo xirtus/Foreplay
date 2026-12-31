@@ -1,0 +1,296 @@
+[foreplay_scene name="mainframe" format=1]
+[feel_spec key="duel.deflect_window_ticks" value=8.0]
+[feel_spec key="duel.posture_max" value=100.0]
+[feel_spec key="hero.Health" value=120.0]
+[feel_spec key="hero.MaxHealth" value=120.0]
+[feel_spec key="hero.MoveSpeed" value=6.5]
+[feel_spec key="water.choppiness" value=0.08]
+[feel_spec key="water.swell_height" value=0.03]
+[feel_spec key="water.wind_speed" value=1.2]
+[feel_spec key="world_director.tier0_promote_radius" value=35.0]
+
+[node id="1:1" name="mainframe" type="Node3D" groups=["kotor_module_root"]]
+combat_allowed = true
+default_spawn_waypoint = "wp_mainframe_threshold"
+display_name_id = "planet_mainframe"
+module_id = "mainframe"
+music_stem_manifest = "res://assets/audio/stems/mainframe.stems.json"
+sky_preset = "mainframe_starlight_void"
+visibility_json = "{\"echo_threshold_nexus\":[\"follow_the_light_maze\"],\"follow_the_light_maze\":[\"echo_threshold_nexus\",\"memory_mirror_vault\"],\"harmonic_core_sanctum\":[\"memory_mirror_vault\"],\"memory_mirror_vault\":[\"follow_the_light_maze\",\"harmonic_core_sanctum\"]}"
+
+[node id="2:1" name="kotor_walkmesh" type="NavigationRegion3D" parent="1:1" groups=["kotor_walkmesh"]]
+triangle_count = 14
+walkmesh_json = "[{\"room_id\":\"echo_threshold_nexus\",\"vertices\":[[-41.0,0.8,15.0],[-19.0,0.8,15.0],[-19.0,0.8,37.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"echo_threshold_nexus\",\"vertices\":[[-41.0,0.8,15.0],[-19.0,0.8,37.0],[-41.0,0.8,37.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"follow_the_light_maze\",\"vertices\":[[-18.0,0.6,-4.0],[10.0,0.6,-4.0],[10.0,0.6,24.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"follow_the_light_maze\",\"vertices\":[[-18.0,0.6,-4.0],[10.0,0.6,24.0],[-18.0,0.6,24.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"memory_mirror_vault\",\"vertices\":[[2.0,0.2,-22.0],[30.0,0.2,-22.0],[30.0,0.2,6.0]],\"surface\":\"Water\"},{\"room_id\":\"memory_mirror_vault\",\"vertices\":[[2.0,0.2,-22.0],[30.0,0.2,6.0],[2.0,0.2,6.0]],\"surface\":\"Water\"},{\"room_id\":\"harmonic_core_sanctum\",\"vertices\":[[20.0,2.8,-40.0],[44.0,2.8,-40.0],[44.0,2.8,-16.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"harmonic_core_sanctum\",\"vertices\":[[20.0,2.8,-40.0],[44.0,2.8,-16.0],[20.0,2.8,-16.0]],\"surface\":\"NeonGlass\"},{\"room_id\":\"echo_threshold_nexus\",\"vertices\":[[-27.90361,0.8,29.406633],[-32.09639,0.8,22.593367],[-6.09639,0.6,6.5933666]],\"surface\":\"NeonGlass\"},{\"room_id\":\"echo_threshold_nexus\",\"vertices\":[[-27.90361,0.8,29.406633],[-6.09639,0.6,6.5933666],[-1.9036102,0.6,13.406633]],\"surface\":\"NeonGlass\"},{\"room_id\":\"follow_the_light_maze\",\"vertices\":[[-1.324141,0.6,12.973177],[-6.675859,0.6,7.0268235],[13.324141,0.2,-10.973177]],\"surface\":\"NeonGlass\"},{\"room_id\":\"follow_the_light_maze\",\"vertices\":[[-1.324141,0.6,12.973177],[13.324141,0.2,-10.973177],[18.67586,0.2,-5.0268235]],\"surface\":\"NeonGlass\"},{\"room_id\":\"harmonic_core_sanctum\",\"vertices\":[[28.876524,2.8,-30.49878],[35.123474,2.8,-25.50122],[19.123476,0.2,-5.5012197]],\"surface\":\"NeonGlass\"},{\"room_id\":\"harmonic_core_sanctum\",\"vertices\":[[28.876524,2.8,-30.49878],[19.123476,0.2,-5.5012197],[12.876525,0.2,-10.49878]],\"surface\":\"NeonGlass\"}]"
+
+[node id="3:1" name="echo_threshold_nexus" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(11.0, 7.0, 11.0)
+kit_asset = ResourcePath("res://assets/kits/mainframe/echo_threshold.kit.json")
+planar_reflection = true
+position = Vec3(-30.0, 0.8, 26.0)
+rotation_yaw_deg = -40.0
+
+[node id="4:1" name="follow_the_light_maze" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 8.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/mainframe/light_darkness_maze.kit.json")
+planar_reflection = true
+position = Vec3(-4.0, 0.6, 10.0)
+rotation_yaw_deg = 0.0
+
+[node id="5:1" name="memory_mirror_vault" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(14.0, 9.0, 14.0)
+kit_asset = ResourcePath("res://assets/kits/mainframe/memory_mirror_vault.kit.json")
+planar_reflection = true
+position = Vec3(16.0, 0.2, -8.0)
+rotation_yaw_deg = 0.0
+
+[node id="6:1" name="harmonic_core_sanctum" type="Node3D" parent="1:1" groups=["kotor_room"]]
+bounds_half_extents = Vec3(12.0, 10.0, 12.0)
+kit_asset = ResourcePath("res://assets/kits/mainframe/harmonic_sanctum.kit.json")
+planar_reflection = true
+position = Vec3(32.0, 2.8, -28.0)
+rotation_yaw_deg = 0.0
+
+[node id="7:1" name="wp_mainframe_threshold" type="StaticBody3D" parent="3:1" groups=["spawn", "kotor_waypoint"]]
+display_name_id = "wp_mainframe_threshold"
+locked = false
+placement_id = "wp_mainframe_threshold"
+placement_kind = "Waypoint"
+position = Vec3(-30.0, 0.8, 26.0)
+room_id = "echo_threshold_nexus"
+rotation_yaw_deg = -40.0
+security_dc = 0
+
+[node id="8:1" name="npc_jem_mindspace_hero" type="CharacterBody3D" parent="3:1" groups=["players", "hero", "gas_combatant", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/jem.persona.json")
+combat_stance = "Operator"
+display_name_id = "hero_stage"
+gas_abilities = ["ga_star_blade_combo", "ga_good_vibe_cymatic_pulse", "ga_voltekka_encore_burst", "ga_roll_evade"]
+gas_attack_power = 24.0
+gas_defense_power = 14.0
+gas_health = 120.0
+gas_mana = 100.0
+gas_max_health = 120.0
+gas_max_mana = 100.0
+gas_stamina = 100.0
+gas_tags = ["Faction.Starlight", "Vibe.Good"]
+locked = false
+move_speed = 6.5
+placement_id = "npc_jem_mindspace_hero"
+placement_kind = "Npc"
+position = Vec3(-28.0, 0.8, 24.0)
+posture_max = 100.0
+room_id = "echo_threshold_nexus"
+rotation_yaw_deg = -40.0
+security_dc = 0
+
+[node id="9:1" name="npc_synergy_hologram_guide" type="CharacterBody3D" parent="3:1" groups=["synergy", "dialogue", "follow_the_light", "kotor_npc"]]
+asset_path = ResourcePath("res://assets/personas/synergy.persona.json")
+display_name_id = "ai_synergy"
+locked = false
+placement_id = "npc_synergy_hologram_guide"
+placement_kind = "Npc"
+position = Vec3(-26.0, 0.8, 22.0)
+room_id = "echo_threshold_nexus"
+rotation_yaw_deg = 140.0
+security_dc = 0
+
+[node id="10:1" name="trig_follow_the_light_beacon" type="Area3D" parent="4:1" groups=["follow_the_light", "darkness_maze", "kotor_trigger"]]
+display_name_id = "trig_follow_the_light_beacon"
+locked = false
+placement_id = "trig_follow_the_light_beacon"
+placement_kind = "Trigger"
+position = Vec3(-4.0, 0.6, 10.0)
+room_id = "follow_the_light_maze"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="11:1" name="enemy_shadow_echo_reflection" type="CharacterBody3D" parent="5:1" groups=["mirror_trial", "enemies", "gas_combatant", "ztarget_target", "kotor_npc"]]
+ai_tier = "Tier0FullActive"
+asset_path = ResourcePath("res://assets/enemies/shadow_echo_self.mesh.json")
+display_name_id = "hero_armor"
+gas_attack_power = 12.0
+gas_defense_power = 8.0
+gas_health = 110.0
+gas_max_health = 110.0
+locked = false
+placement_id = "enemy_shadow_echo_reflection"
+placement_kind = "Npc"
+position = Vec3(16.0, 0.2, -8.0)
+posture_max = 85.0
+room_id = "memory_mirror_vault"
+rotation_yaw_deg = 135.0
+security_dc = 0
+
+[node id="12:1" name="loot_starlight_knight_crystal" type="StaticBody3D" parent="6:1" groups=["prestige_awakening", "quest_item", "kotor_lootcontainer"]]
+asset_path = ResourcePath("res://assets/props/harmonic_core_crystal.mesh.json")
+display_name_id = "holocron"
+locked = false
+placement_id = "loot_starlight_knight_crystal"
+placement_kind = "LootContainer"
+position = Vec3(32.0, 2.8, -28.0)
+room_id = "harmonic_core_sanctum"
+rotation_yaw_deg = 0.0
+security_dc = 0
+
+[node id="13:1" name="trans_return_dove_mainframe" type="Area3D" parent="6:1" groups=["module_transition", "ship_return", "kotor_moduletransition"]]
+asset_path = ResourcePath("res://assets/kits/platinum_dove/landing_pad.kit.json")
+display_name_id = "ship_home"
+locked = false
+placement_id = "trans_return_dove_mainframe"
+placement_kind = "ModuleTransition"
+position = Vec3(37.0, 2.8, -32.0)
+room_id = "harmonic_core_sanctum"
+rotation_yaw_deg = 0.0
+security_dc = 0
+target_module = "platinum_dove"
+target_waypoint = "wp_dove_boarding_ramp"
+
+[node id="14:1" name="floor_echo_threshold_nexus" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-30.0, 0.55, 26.0)
+room_id = "echo_threshold_nexus"
+size = Vec3(22.0, 0.5, 22.0)
+
+[node id="15:1" name="floor_follow_the_light_maze" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(-4.0, 0.35000002, 10.0)
+room_id = "follow_the_light_maze"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="16:1" name="floor_memory_mirror_vault" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(16.0, -0.049999997, -8.0)
+room_id = "memory_mirror_vault"
+size = Vec3(28.0, 0.5, 28.0)
+
+[node id="17:1" name="floor_harmonic_core_sanctum" type="StaticBody3D" parent="1:1" groups=["room_floor", "geometry"]]
+position = Vec3(32.0, 2.55, -28.0)
+room_id = "harmonic_core_sanctum"
+size = Vec3(24.0, 0.5, 24.0)
+
+[node id="18:1" name="env_mainframe" type="WorldEnvironment" parent="1:1" groups=["environment", "noir"]]
+biome = "HoloMindspace"
+day_of_year = 1.0
+fog_density = 0.022
+kotor_parity = "ForceEcho"
+latitude_deg = 0.0
+position = Vec3(0.0, 0.0, 0.0)
+sky_preset = "mainframe_starlight_void"
+solar_time_hours = 0.5
+turbidity = 1.0
+wetness = 0.6
+
+[node id="19:1" name="WorldDirector" type="Node" parent="1:1" groups=["ai_director", "world_director"]]
+max_demotions_per_tick = 128
+max_promotions_per_tick = 64
+tier0_demote_radius = 45.0
+tier0_promote_radius = 35.0
+tier1_demote_radius = 110.0
+tier1_promote_radius = 90.0
+tier2_demote_radius = 260.0
+tier2_promote_radius = 220.0
+
+[node id="20:1" name="StarlightSpringArm" type="SpringArm3D" parent="8:1" groups=["cameras", "ztarget"]]
+desired_length = 5.5
+margin = 0.22
+min_length = 0.9
+position = Vec3(0.0, 1.65, 0.0)
+recovery_speed = 7.5
+z_target_enabled = true
+
+[node id="21:1" name="StarlightMainCamera3D" type="Camera3D" parent="20:1" groups=["cameras"]]
+current = true
+far = 2500.0
+fov = 68.0
+near = 0.05
+position = Vec3(0.0, 1.2, 5.5)
+
+[node id="22:1" name="KeySunLight" type="DirectionalLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(1.0, 0.94, 0.86, 1.0)
+light_energy = 1.65
+position = Vec3(14.0, 26.0, 18.0)
+rotation = Quat(-0.34, 0.3, 0.11, 0.88)
+
+[node id="23:1" name="StarlightAccentLight" type="OmniLight3D" parent="1:1" groups=["lights"]]
+light_color = Color(0.96, 0.42, 0.78, 1.0)
+light_energy = 2.8
+omni_range = 36.0
+position = Vec3(-10.0, 6.0, -12.0)
+
+[node id="24:1" name="MainframeMirrorPool" type="OceanWater3D" parent="1:1" groups=["water", "mirror_pool"]]
+choppiness = 0.08
+depth_min_m = -1.5
+foam_threshold = 0.95
+jerlov_turbidity = 0.06
+position = Vec3(16.0, -0.4, -8.0)
+swell_height = 0.03
+water_authority = "WorldField+PlanarMirrorPool"
+water_biome_tag = "mirror_pool"
+wind_speed = 1.2
+
+[node id="25:1" name="ProceduralGroundRevision" type="Node3D" parent="1:1" groups=["procedural_ground", "world_field"]]
+botanical_tree_count = 6
+corridor_count = 1
+ground_digest_hex = "c7586bce6c249bd8"
+ground_revision = 2
+max_elevation_m = 3.0
+min_elevation_m = -0.5
+position = Vec3(0.0, 0.0, 0.0)
+reef_clearance_count = 1
+rock_outcrop_count = 2
+surface_response_profile = "SeaFoamMirrorPool+AlloyHoloDeck"
+world_field_cells = 1089
+world_field_digest_hex = "68bb83c6a7003b02"
+
+[node id="26:1" name="mainframe_memory_shard_outcrop_00" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 8.800000190734863
+position = Vec3(-38.0, 1.7289062, -26.0)
+radius_m = 3.5999999046325684
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="27:1" name="mainframe_memory_shard_outcrop_01" type="Node3D" parent="1:1" groups=["rock_forge", "procedural_geometry"]]
+height_m = 8.800000190734863
+position = Vec3(38.0, 0.100000024, 26.0)
+radius_m = 3.5999999046325684
+rock_archetype = "SlateSlabs"
+triangle_count = 432
+
+[node id="28:1" name="mainframe_echo_willow_tree_00" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3060
+canopy_triangles = 4048
+position = Vec3(26.039742, 0.6, 41.96537)
+scale = 1.270473837852478
+species = "weeping_willow"
+
+[node id="29:1" name="mainframe_echo_willow_tree_01" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3060
+canopy_triangles = 4048
+position = Vec3(35.162254, 0.6, 19.224178)
+scale = 1.0269343852996826
+species = "weeping_willow"
+
+[node id="30:1" name="mainframe_echo_willow_tree_02" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3060
+canopy_triangles = 4048
+position = Vec3(-36.438152, 0.6, 7.0600395)
+scale = 1.1925721168518066
+species = "weeping_willow"
+
+[node id="31:1" name="mainframe_echo_willow_tree_03" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3060
+canopy_triangles = 4048
+position = Vec3(14.179108, 3.0, -41.490765)
+scale = 0.9989529252052307
+species = "weeping_willow"
+
+[node id="32:1" name="mainframe_echo_willow_tree_04" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3060
+canopy_triangles = 4048
+position = Vec3(-29.900541, 2.1466272, -25.616331)
+scale = 1.0164421796798706
+species = "weeping_willow"
+
+[node id="33:1" name="mainframe_echo_willow_tree_05" type="Node3D" parent="1:1" groups=["flora", "botanical_tree"]]
+bark_triangles = 3060
+canopy_triangles = 4048
+position = Vec3(-25.67233, 0.6, 13.74007)
+scale = 1.1408849954605103
+species = "weeping_willow"

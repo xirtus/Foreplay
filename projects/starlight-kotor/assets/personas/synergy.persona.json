@@ -1,0 +1,29 @@
+{
+  "schema": "foreplay.starlight.persona.v1",
+  "generator": "starlight_kotor::persona_cast::synthesize_human_lead",
+  "character_id": "synergy",
+  "roster_alias": "synergy",
+  "display_name": "Synergy",
+  "archetype": "HumanLead",
+  "coord_frame": "GennyYUpPlusXLeft",
+  "meshy_credits_spent": 0,
+  "arkit52_lipsync_enabled": true,
+  "persona_body_preset": "Female Athletic Toned",
+  "height_cm": 174.0,
+  "hair_groom": {
+    "strand_count": 144,
+    "tip_rgb": [
+      0.68,
+      0.42,
+      1.0
+    ]
+  },
+  "outfit": {
+    "jacket_rgb": [
+      0.36,
+      0.24,
+      0.88
+    ],
+    "star_earring_holo_emitters": true
+  }
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Thin, welded snow volumes deposited on the existing rock and bark surfaces.
 
-use crate::{Mesh, Vertex, snow_impact};
+use crate::rainline::{Mesh, Vertex, snow_impact};
 use bevy_math::{Quat, Vec2, Vec3, Vec3Swizzles};
 use foreplay_flora::hornbeam::HornbeamWindPose;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

@@ -9,7 +9,7 @@ use foreplay_ir::road::{
     ROAD_TERRAIN_PROPERTY, RoadCrossingKind, RoadCrossingSpec, RoadMaterial, RoadSpec, RoadTerrain,
 };
 use foreplay_ir::{EditorCommand, IrScene, NodeId};
-use foreplay_player::road_neptune::{RoadNeptuneReceipt, transfer_road_outlet_to_neptune};
+use crate::road_neptune::{RoadNeptuneReceipt, transfer_road_outlet_to_neptune};
 use foreplay_terrain::roads::authored::{AuthoredRoad, cook_bound_network, cook_bound_road};
 use foreplay_terrain::roads::crossing::{
     CookedRoadCrossing, RoadSupportLayer, cook_bound_crossing,
@@ -1084,7 +1084,7 @@ fn noise(mut key: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foreplay_player::PlayerRuntime;
+    use crate::PlayerRuntime;
 
     #[test]
     fn rainline_paved_render_triangles_match_support() {
