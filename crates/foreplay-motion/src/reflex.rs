@@ -347,8 +347,22 @@ impl Cradle {
         }
     }
 
+    /// The joints of an arm, where the wrist is in this place, and which way the elbow goes.
+    fn wrist(sk: &Skeleton, g: &Globals, k: usize, place: [f32; 4]) -> Option<([usize; 3], Vec3, Vec3)> {
+        let side = ["Left", "Right"][k];
+        let [arm, fore, hand] = ["Arm", "ForeArm", "Hand"].map(|j| sk.find(&[&format!("{side}{j}")]));
+        let (arm, fore, hand, chest) = (arm?, fore?, hand?, sk.find(&["Chest"])?);
+        let turn = g.rot[chest];
+        // Left is +x.
+        let out = turn * Vec3::X * if k == 0 { 1.0 } else { -1.0 };
+        let (up, ahead) = (turn * Vec3::Y, turn * Vec3::Z);
+        let (upper, lower) = (sk.offsets[fore].length(), sk.offsets[hand].length());
+        let wrist = g.pos[arm] + up * (upper * place[0] + lower * place[3]) + ahead * lower * place[1] - out * lower * place[2];
+        Some(([arm, fore, hand], wrist, out * 0.9 - up * 0.3 - ahead * 0.35))
+    }
+
     fn hold(&self, sk: &Skeleton, g: &mut Globals) {
-        for (k, side) in ["Left", "Right"].into_iter().enumerate() {
+        for k in 0..2 {
             let much: f32 = self.held[k].iter().sum();
             if much < 1e-3 {
                 continue;
@@ -359,16 +373,9 @@ impl Cradle {
                     *t += p * w / much;
                 }
             }
-            let names = ["Arm", "ForeArm", "Hand"].map(|j| sk.find(&[&format!("{side}{j}")]));
-            let ([Some(arm), Some(fore), Some(hand)], Some(chest)) = (names, sk.find(&["Chest"])) else { continue };
-            let turn = g.rot[chest];
-            // Left is +x.
-            let out = turn * Vec3::X * if k == 0 { 1.0 } else { -1.0 };
-            let (up, ahead) = (turn * Vec3::Y, turn * Vec3::Z);
-            let (upper, lower) = (sk.offsets[fore].length(), sk.offsets[hand].length());
-            let wrist = g.pos[arm] + up * (upper * to[0] + lower * to[3]) + ahead * lower * to[1] - out * lower * to[2];
+            let Some(([arm, fore, hand], wrist, pole)) = Self::wrist(sk, g, k, to) else { continue };
             let mut there = g.clone();
-            crate::ik::limb(sk, &mut there, [arm, fore, hand], wrist, out * 0.9 - up * 0.3 - ahead * 0.35);
+            crate::ik::limb(sk, &mut there, [arm, fore, hand], wrist, pole);
             for j in [arm, fore] {
                 // The shorter way round.
                 let by = there.rot[j] * g.rot[j].inverse();
@@ -377,6 +384,11 @@ impl Cradle {
             }
         }
     }
+}
+
+/// Where a sling has the wrist of the left (0) or right arm on this body, and which way its elbow goes.
+pub(crate) fn in_a_sling(sk: &Skeleton, g: &Globals, arm: usize) -> Option<(Vec3, Vec3)> {
+    Cradle::wrist(sk, g, arm, Cradle::PLACES[0]).map(|(_, wrist, pole)| (wrist, pole))
 }
 
 /// The reactions of one walking body. Lengths are those of the matcher's
