@@ -48,8 +48,9 @@ use foreplay_render::rays_house::denoiser::{
     PixSomaV2GpuRunner, PixSomaV2Scale, PixSomaV2SurfaceCompact, PixSomaV2Weights,
 };
 use foreplay_render::rays_house::pixsoma_full_c64::{
-    PixSomaFullC64GpuRunner, PixSomaFullC64Weights, PIXSOMA_C64_GBUFFER_CH, PIXSOMA_C64_HIDDEN_CH,
-    PIXSOMA_C64_PARAM_COUNT, PIXSOMA_C64_TEMPORAL_CH,
+    PixSomaFullC64ExternalInputs, PixSomaFullC64GpuRunner, PixSomaFullC64Weights,
+    PIXSOMA_C64_GBUFFER_CH, PIXSOMA_C64_HIDDEN_CH, PIXSOMA_C64_MAX_STRIP_H,
+    PIXSOMA_C64_PARAM_COUNT, PIXSOMA_C64_STRIP_HEIGHT, PIXSOMA_C64_TEMPORAL_CH,
 };
 use foreplay_render::{TemporalCinemaConfig, TemporalCinemaStabilizerGpuRunner};
 use foreplay_snow::cover::Land;
@@ -78,14 +79,13 @@ const PIXSOMA_OPEN_HDR_LAMBDA: f32 = 0.35;
 const PIXSOMA_OPEN_HDR_SPARSE_FLOOR: f32 = 0.0;
 /// Hard resident VRAM ceiling for opt-in `PixSomaFullC64GpuRunner` so 16 GiB hosts never spike.
 const PIXSOMA_C64_MAX_VRAM_BYTES: u64 = 512 * 1024 * 1024;
-/// Per-pixel VRAM of the linked `origin/master` (#1239) FP32 `PixSomaFullC64GpuRunner`:
-/// `feat_a/b (2*64*4) + gbuf (16*4) + temp_a/b (2*8*4) + raw_hdr/masks/out_hdr/out_delta (4*16) = 704 B/px`.
-/// Note: PR #1338 packs C64 into FP16 strip-windowed storage (~`142.18 B/px` @ 1080p); update this
-/// constant to match once #1338 merges.
-const PIXSOMA_C64_BYTES_PER_PX: u64 =
-    ((PIXSOMA_C64_HIDDEN_CH * 2 + PIXSOMA_C64_GBUFFER_CH + PIXSOMA_C64_TEMPORAL_CH * 2 + 16) * 4)
-        as u64;
-const PIXSOMA_C64_DEFAULT_SCALE: u32 = 4;
+/// Full-frame per-pixel VRAM of `#1338`'s FP16 strip-windowed `PixSomaFullC64GpuRunner`:
+/// `gbuf (16*2) + raw_hdr (4*2) + masks (2*2) + temp_a/b (2*8*2) + out_hdr/out_delta (2*16) = 108 B/px`.
+/// Together with the 144-row FP16 feature strip window (`2 * w * min(h, 144) * 64 * 2 B`),
+/// total resident VRAM at 1920x1080 is `142.18 B/px` (`281.16 MiB` vs `1,392.3 MiB` FP32).
+const PIXSOMA_C64_FULL_FRAME_BYTES_PER_PX: u64 =
+    (PIXSOMA_C64_GBUFFER_CH * 2 + 8 + 4 + PIXSOMA_C64_TEMPORAL_CH * 2 * 2 + 16 * 2) as u64;
+const PIXSOMA_C64_DEFAULT_SCALE: u32 = 1;
 
 const IMP_AZIMUTHS: usize = 16;
 const IMP_CELL: usize = 256;
@@ -2162,14 +2162,30 @@ struct ScorecardReport {
     per_frame: Vec<ScorecardFrame>,
 }
 
-/// Estimate `(total_vram_bytes, max_single_buffer_bytes)` for `PixSomaFullC64GpuRunner`.
+/// Estimate `(total_vram_bytes, max_single_buffer_bytes)` for `#1338`'s FP16 strip-windowed
+/// `PixSomaFullC64GpuRunner` (exact match to `PixSomaFullC64GpuRunner::estimate_resident_vram_bytes`,
+/// ~`142.18 B/px` at 1920x1080 with `max_single_buffer = gbuf_buf.max(feat_buf)`).
 fn estimate_pixsoma_c64_vram(width: u32, height: u32) -> Option<(u64, u64)> {
-    let pixels = u64::from(width.max(1)).checked_mul(u64::from(height.max(1)))?;
-    let total_px = pixels.checked_mul(PIXSOMA_C64_BYTES_PER_PX)?;
-    let weights_b = (PIXSOMA_C64_PARAM_COUNT as u64).checked_mul(4)?;
-    let total = total_px.checked_add(weights_b)?.checked_add(4096)?;
-    let feat_buf = pixels.checked_mul((PIXSOMA_C64_HIDDEN_CH * 4) as u64)?;
-    Some((total, feat_buf))
+    const UNIFORM_DYNAMIC_STRIDE: u64 = 256;
+    const FIXED_UNIFORMS_BYTES: u64 = 32 + UNIFORM_DYNAMIC_STRIDE * 2 + 32;
+    let w = u64::from(width.max(1));
+    let h = u64::from(height.max(1));
+    let pixels = w.checked_mul(h)?;
+    let strip_count = h.div_ceil(u64::from(PIXSOMA_C64_STRIP_HEIGHT));
+    let max_strip_h = h.min(u64::from(PIXSOMA_C64_MAX_STRIP_H));
+    let strip_pixels = w.checked_mul(max_strip_h)?;
+
+    let full_frame_bytes = pixels.checked_mul(PIXSOMA_C64_FULL_FRAME_BYTES_PER_PX)?;
+    let feat_buf = strip_pixels.checked_mul((PIXSOMA_C64_HIDDEN_CH * 2) as u64)?;
+    let gbuf_buf = pixels.checked_mul((PIXSOMA_C64_GBUFFER_CH * 2) as u64)?;
+    let strip_u_bytes = strip_count.checked_mul(UNIFORM_DYNAMIC_STRIDE)?;
+    let weights_bytes = (PIXSOMA_C64_PARAM_COUNT as u64).checked_mul(4)?;
+    let total = FIXED_UNIFORMS_BYTES
+        .checked_add(strip_u_bytes)?
+        .checked_add(weights_bytes)?
+        .checked_add(full_frame_bytes)?
+        .checked_add(feat_buf.checked_mul(2)?)?;
+    Some((total, gbuf_buf.max(feat_buf)))
 }
 
 /// Explicit VRAM + `max_storage_buffer_binding_size` guard for `PixSomaFullC64GpuRunner`.
@@ -2178,12 +2194,12 @@ fn check_pixsoma_c64_budget(
     height: u32,
     max_storage_binding_bytes: u64,
 ) -> Result<u64, String> {
-    let (total_bytes, feat_bytes) = estimate_pixsoma_c64_vram(width, height)
+    let (total_bytes, max_buf_bytes) = estimate_pixsoma_c64_vram(width, height)
         .ok_or_else(|| format!("PixSomaFullC64 dimensions {width}x{height} overflow u64"))?;
-    if feat_bytes > max_storage_binding_bytes {
+    if max_buf_bytes > max_storage_binding_bytes {
         return Err(format!(
-            "PixSomaFullC64 {width}x{height} feature buffer {:.1} MiB exceeds device max_storage_buffer_binding_size {:.1} MiB (use --pixsoma-c64-scale 4 for 480x270)",
-            feat_bytes as f64 / (1024.0 * 1024.0),
+            "PixSomaFullC64 {width}x{height} peak storage buffer {:.1} MiB exceeds device max_storage_buffer_binding_size {:.1} MiB (use --pixsoma-c64-scale 2 or 4)",
+            max_buf_bytes as f64 / (1024.0 * 1024.0),
             max_storage_binding_bytes as f64 / (1024.0 * 1024.0),
         ));
     }
@@ -2289,8 +2305,10 @@ fn compute_taa_reprojection_guide(
     }
 }
 
-fn need_hdr_surf_extract(cinema_mode: bool, pixsoma_c64_enabled: bool) -> bool {
-    cinema_mode || pixsoma_c64_enabled
+fn need_hdr_surf_extract(cinema_mode: bool, _pixsoma_c64_enabled: bool) -> bool {
+    // PixSomaFullC64 runs 100% GPU-resident via `C64ExternalResidentBridge::dispatch_external_resident`
+    // (zero CPU readback / downsample / upload); only `--cinema` extracts HDR/surface diagnostics.
+    cinema_mode
 }
 
 /// Count non-finite (`NaN`/`Inf`) pixels across a linear HDR `RGB` buffer.
@@ -2309,84 +2327,306 @@ fn count_non_finite_rgba_hdr(buf: &[[f32; 4]]) -> usize {
         .count()
 }
 
-/// Pack downsampled `16`-channel G-buffer + linear HDR inputs for `PixSomaFullC64GpuRunner`,
-/// matching `docs/moonshots/pixsoma-dlss5/pixsoma_colab_train.py` (`GBUFFER_CHANNELS = 16`):
-/// `[0..3]=direct_hdr, [3..6]=soma_gi, [6..9]=albedo, [9..12]=normal, [12]=depth, [13]=rough,
-/// [14]=metal, [15]=mat_flag`.
-fn downsample_for_pixsoma_c64(
-    src_w: u32,
-    src_h: u32,
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct C64UnpackUniforms {
+    /// `[src_w, src_h, dst_w, dst_h]`
+    dims: [u32; 4],
+}
+
+/// Zero-readback GPU surface unpacker bridging `carve_live`'s `Rgba16Float` HDR + `Rgba32Uint`
+/// `PixSomaV2SurfaceCompact` MRT directly into `PixSomaFullC64ExternalInputs` (`Rgba16Float` HDR,
+/// `R32Float` linear depth, `Rgba16Float` normal+mat_flag, `Rgba16Float` albedo+rough).
+/// Uses `4/4` write-only storage textures and passes strict `Capabilities::empty()` Naga checks.
+const C64_EXTERNAL_UNPACK_WGSL: &str = r#"
+struct C64UnpackUniforms {
+    dims: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: C64UnpackUniforms;
+@group(0) @binding(1) var src_hdr: texture_2d<f32>;
+@group(0) @binding(2) var src_surf: texture_2d<u32>;
+@group(0) @binding(3) var dst_hdr: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(4) var dst_depth: texture_storage_2d<r32float, write>;
+@group(0) @binding(5) var dst_normal: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var dst_albedo: texture_storage_2d<rgba16float, write>;
+
+const SURFACE_FLAG_SSS_SNOW_U: u32 = 512u;
+
+fn is_finite_f32(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn clean_f32(v: f32, fallback: f32) -> f32 {
+    return select(fallback, v, is_finite_f32(v));
+}
+
+fn decode_oct_snorm(p: u32) -> vec3<f32> {
+    let o = unpack2x16snorm(p);
+    var x = o.x;
+    var y = o.y;
+    let z = 1.0 - abs(x) - abs(y);
+    if (z < 0.0) {
+        let tx = x;
+        x = (1.0 - abs(y)) * select(-1.0, 1.0, tx >= 0.0);
+        y = (1.0 - abs(tx)) * select(-1.0, 1.0, y >= 0.0);
+    }
+    let v = vec3<f32>(x, y, z);
+    let l2 = dot(v, v);
+    if (l2 > 1e-8) {
+        return v * inverseSqrt(l2);
+    }
+    return vec3<f32>(0.0, 1.0, 0.0);
+}
+
+fn decode_rgb9e5(bits: u32) -> vec3<f32> {
+    let exp_s = i32((bits >> 27u) & 0x1fu) - 24;
+    let scale = exp2(f32(exp_s));
+    let r = f32(bits & 0x1ffu) * scale;
+    let g = f32((bits >> 9u) & 0x1ffu) * scale;
+    let b = f32((bits >> 18u) & 0x1ffu) * scale;
+    return clamp(vec3<f32>(clean_f32(r, 0.0), clean_f32(g, 0.0), clean_f32(b, 0.0)), vec3<f32>(0.0), vec3<f32>(4.0));
+}
+
+fn decode_f16_u16(bits: u32) -> f32 {
+    let h = bits & 0xffffu;
+    let sign = (h & 0x8000u) << 16u;
+    let exp_h = (h >> 10u) & 0x1fu;
+    let mant = h & 0x03ffu;
+    if (exp_h == 31u) {
+        return 0.0;
+    }
+    let normal = bitcast<f32>(sign | ((exp_h + 112u) << 23u) | (mant << 13u));
+    let sub = select(-1.0, 1.0, sign == 0u) * (f32(mant) * 5.960464477539063e-8);
+    return select(normal, sub, exp_h == 0u);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_unpack_c64_external(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let src_w = u.dims.x;
+    let src_h = u.dims.y;
+    let dst_w = u.dims.z;
+    let dst_h = u.dims.w;
+    if (gid.x >= dst_w || gid.y >= dst_h || src_w == 0u || src_h == 0u) {
+        return;
+    }
+    let sx = min(u32(floor((f32(gid.x) + 0.5) * f32(src_w) / f32(dst_w))), src_w - 1u);
+    let sy = min(u32(floor((f32(gid.y) + 0.5) * f32(src_h) / f32(dst_h))), src_h - 1u);
+    let sc = vec2<i32>(i32(sx), i32(sy));
+    let dc = vec2<i32>(i32(gid.x), i32(gid.y));
+
+    let hdr = textureLoad(src_hdr, sc, 0);
+    let hr = clamp(clean_f32(hdr.x, 0.0), 0.0, 65000.0);
+    let hg = clamp(clean_f32(hdr.y, 0.0), 0.0, 65000.0);
+    let hb = clamp(clean_f32(hdr.z, 0.0), 0.0, 65000.0);
+    textureStore(dst_hdr, dc, vec4<f32>(hr, hg, hb, 1.0));
+
+    let s = textureLoad(src_surf, sc, 0);
+    let n = decode_oct_snorm(s.x);
+    let alb = decode_rgb9e5(s.y);
+    let d_raw = decode_f16_u16(s.w);
+    let depth_m = select(0.0, clamp(d_raw, 0.0, 65000.0), is_finite_f32(d_raw) && d_raw > 0.0);
+    let flags = (s.w >> 16u) & 0xfffu;
+    let rough = f32((s.w >> 28u) & 0xfu) / 15.0;
+    let mat_flag = select(select(0.0, 0.5, depth_m > 0.0), 1.0, (flags & SURFACE_FLAG_SSS_SNOW_U) != 0u);
+
+    textureStore(dst_depth, dc, vec4<f32>(depth_m, 0.0, 0.0, 0.0));
+    textureStore(dst_normal, dc, vec4<f32>(n.x, n.y, n.z, mat_flag));
+    textureStore(dst_albedo, dc, vec4<f32>(alb.x, alb.y, alb.z, rough));
+}
+"#;
+
+/// Resident GPU bridge wiring `carve_live`'s scene HDR + compact surface MRT straight into
+/// `PixSomaFullC64GpuRunner::bind_external_inputs` + `encode_resident` with zero CPU readback.
+struct C64ExternalResidentBridge {
+    pipe: wgpu::ComputePipeline,
+    bg: wgpu::BindGroup,
     dst_w: u32,
     dst_h: u32,
-    hdr_rgb: &[[f32; 3]],
-    surf: &[PixSomaV2SurfaceCompact],
-    gbuf_out: &mut [f32],
-    hdr_out: &mut [[f32; 3]],
-) {
-    let sx_scale = src_w as f32 / dst_w.max(1) as f32;
-    let sy_scale = src_h as f32 / dst_h.max(1) as f32;
-    let src_wu = src_w as usize;
-    let dst_wu = dst_w as usize;
-    for dy in 0..dst_h as usize {
-        let sy = ((dy as f32 + 0.5) * sy_scale).floor().min((src_h - 1) as f32) as usize;
-        for dx in 0..dst_w as usize {
-            let sx = ((dx as f32 + 0.5) * sx_scale).floor().min((src_w - 1) as f32) as usize;
-            let si = sy * src_wu + sx;
-            let di = dy * dst_wu + dx;
-            let rgb = hdr_rgb[si];
-            let hdr = [
-                if rgb[0].is_finite() { rgb[0].clamp(0.0, 65_000.0) } else { 0.0 },
-                if rgb[1].is_finite() { rgb[1].clamp(0.0, 65_000.0) } else { 0.0 },
-                if rgb[2].is_finite() { rgb[2].clamp(0.0, 65_000.0) } else { 0.0 },
-            ];
-            hdr_out[di] = hdr;
-            let s = surf[si];
-            let n = decode_oct_snorm16x2(s.normal_oct);
-            let exp_s = ((s.albedo_rgb9e5 >> 27) & 0x1f) as i32;
-            let scale = 2.0_f32.powi(exp_s - 24);
-            let alb = [
-                (s.albedo_rgb9e5 & 0x1ff) as f32 * scale,
-                ((s.albedo_rgb9e5 >> 9) & 0x1ff) as f32 * scale,
-                ((s.albedo_rgb9e5 >> 18) & 0x1ff) as f32 * scale,
-            ];
-            let d_f16 = half::f16::from_bits((s.depth_flags_rough & 0xffff) as u16).to_f32();
-            // Normalized depth in [0, 1] (sky sentinel d_f16 <= 0 maps to far plane 1.0).
-            let depth_norm = if d_f16 > 0.0 { (d_f16 / 100.0).clamp(0.0, 1.0) } else { 1.0 };
-            let flags = (s.depth_flags_rough >> 16) & 0xfff;
-            let rough = ((s.depth_flags_rough >> 28) & 0xf) as f32 / 15.0;
-            // `carve_live` shades single-pass; split conservatively into direct (0.80) + GI (0.20)
-            // matching `pixsoma_colab_train.py`'s `direct + soma_gi = raw_hdr` invariant.
-            let direct = [hdr[0] * 0.80, hdr[1] * 0.80, hdr[2] * 0.80];
-            let soma_gi = [hdr[0] * 0.20, hdr[1] * 0.20, hdr[2] * 0.20];
-            let metal = 0.0_f32;
-            let mat_flag = if (flags & SURFACE_FLAG_SSS_SNOW) != 0 {
-                1.0
-            } else if d_f16 > 0.0 {
-                0.5 // foliage / spruce / fir
-            } else {
-                0.0 // sky
-            };
-            let base = di * PIXSOMA_C64_GBUFFER_CH;
-            let slot = &mut gbuf_out[base..base + PIXSOMA_C64_GBUFFER_CH];
-            slot.copy_from_slice(&[
-                direct[0],
-                direct[1],
-                direct[2],
-                soma_gi[0],
-                soma_gi[1],
-                soma_gi[2],
-                alb[0].clamp(0.0, 4.0),
-                alb[1].clamp(0.0, 4.0),
-                alb[2].clamp(0.0, 4.0),
-                n.x,
-                n.y,
-                n.z,
-                depth_norm,
-                rough,
-                metal,
-                mat_flag,
-            ]);
+    _u_buf: wgpu::Buffer,
+    _hdr_tex: wgpu::Texture,
+    _depth_tex: wgpu::Texture,
+    _normal_tex: wgpu::Texture,
+    _albedo_tex: wgpu::Texture,
+    _motion_dummy_tex: wgpu::Texture,
+}
+
+impl C64ExternalResidentBridge {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        src_w: u32,
+        src_h: u32,
+        src_hdr_view: &wgpu::TextureView,
+        src_surf_view: &wgpu::TextureView,
+        c64: &mut PixSomaFullC64GpuRunner,
+    ) -> Self {
+        let (dst_w, dst_h) = c64.dimensions();
+        let mk_tex = |label: &str, w: u32, h: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let rw = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;
+        let hdr_tex = mk_tex("carve_c64_ext_hdr", dst_w, dst_h, wgpu::TextureFormat::Rgba16Float, rw);
+        let depth_tex = mk_tex("carve_c64_ext_depth", dst_w, dst_h, wgpu::TextureFormat::R32Float, rw);
+        let normal_tex = mk_tex("carve_c64_ext_normal", dst_w, dst_h, wgpu::TextureFormat::Rgba16Float, rw);
+        let albedo_tex = mk_tex("carve_c64_ext_albedo", dst_w, dst_h, wgpu::TextureFormat::Rgba16Float, rw);
+        let motion_dummy_tex = mk_tex(
+            "carve_c64_ext_motion_dummy",
+            1,
+            1,
+            wgpu::TextureFormat::Rgba16Float,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let normal_view = normal_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let albedo_view = albedo_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let motion_view = motion_dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let u_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("carve_c64_unpack_u"),
+            size: std::mem::size_of::<C64UnpackUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let u = C64UnpackUniforms { dims: [src_w, src_h, dst_w, dst_h] };
+        queue.write_buffer(&u_buf, 0, bytemuck::bytes_of(&u));
+
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("carve_c64_unpack_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::Rgba16Float, view_dimension: wgpu::TextureViewDimension::D2 },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::R32Float, view_dimension: wgpu::TextureViewDimension::D2 },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::Rgba16Float, view_dimension: wgpu::TextureViewDimension::D2 },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::Rgba16Float, view_dimension: wgpu::TextureViewDimension::D2 },
+                    count: None,
+                },
+            ],
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("carve_c64_unpack_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(src_hdr_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(src_surf_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&hdr_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&depth_view) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&normal_view) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&albedo_view) },
+            ],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("carve_c64_unpack_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(C64_EXTERNAL_UNPACK_WGSL.into()),
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("carve_c64_unpack_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("carve_c64_unpack_pipe"),
+            layout: Some(&pl),
+            module: &shader,
+            entry_point: Some("cs_unpack_c64_external"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let bound_hdr = if src_w == dst_w && src_h == dst_h { src_hdr_view } else { &hdr_view };
+        c64.bind_external_inputs(
+            device,
+            queue,
+            PixSomaFullC64ExternalInputs {
+                hdr_view: bound_hdr,
+                depth_view: &depth_view,
+                motion_view: &motion_view,
+                normal_view: Some(&normal_view),
+                albedo_rough_view: Some(&albedo_view),
+                locked_ui_mask_view: None,
+                depth_is_ndc_01: false,
+                depth_near_far: [0.1, 1000.0],
+            },
+        );
+
+        Self {
+            pipe,
+            bg,
+            dst_w,
+            dst_h,
+            _u_buf: u_buf,
+            _hdr_tex: hdr_tex,
+            _depth_tex: depth_tex,
+            _normal_tex: normal_tex,
+            _albedo_tex: albedo_tex,
+            _motion_dummy_tex: motion_dummy_tex,
         }
+    }
+
+    /// Encode zero-readback GPU surface unpack + `PixSomaFullC64GpuRunner::encode_resident`
+    /// onto `encoder` with zero CPU downsample and zero staging round-trips.
+    fn dispatch_external_resident(
+        &self,
+        c64: &mut PixSomaFullC64GpuRunner,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("carve_c64_unpack_external"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipe);
+            pass.set_bind_group(0, &self.bg, &[]);
+            pass.dispatch_workgroups(self.dst_w.div_ceil(8), self.dst_h.div_ceil(8), 1);
+        }
+        c64.encode_resident(encoder);
     }
 }
 
@@ -2742,7 +2982,9 @@ fn main() {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba32Uint,
-        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        usage: wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let surf_view = surf_tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -3374,10 +3616,15 @@ fn main() {
     // -> single-pass FusedPixSomaCineGpuRunner (12,432 B FPCINE01 AlpineSnowDaylight).
     let hdr_bpr = (LIVE_W * 8).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let surf_bpr = (LIVE_W * 16).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let active_hdr_view = if real_video { &hdr_view } else { &hdr_scene_view };
+    let active_surf_view = if real_video { &surf_view } else { &surf_scene_view };
     let rv_cfg = build_alpine_real_video_camera_config();
     let mut rv_runner = cinema_mode.then(|| {
         let mut r = RealVideoCameraGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
         r.set_config(&queue, &rv_cfg);
+        // Retain internal `hdr_in_tex` populated by `rv.upload_frame(...)`: the scene/plume
+        // shaders write alpha = 1.0, whereas `cs_real_video_camera` reads linear depth and
+        // locked-UI sentinels from `hdr_in.a`.
         r
     });
     let rv_out_view = rv_runner
@@ -3427,7 +3674,7 @@ fn main() {
     let mut c64_ms = 0.0_f64;
     let mut c64_non_finite_count = 0usize;
     let mut c64_mean_abs_delta = 0.0_f64;
-    let mut c64_runner = if pixsoma_c64_enabled {
+    let mut c64_runner_and_bridge = if pixsoma_c64_enabled {
         let max_binding = device.limits().max_storage_buffer_binding_size;
         match check_pixsoma_c64_budget(c64_w, c64_h, max_binding) {
             Ok(_est_bytes) => {
@@ -3450,7 +3697,16 @@ fn main() {
                 let mut r = PixSomaFullC64GpuRunner::new(&device, &queue, c64_w, c64_h, &weights);
                 r.set_lambda(&queue, pixsoma_lambda);
                 c64_vram_mib = r.resident_vram_bytes() as f64 / (1024.0 * 1024.0);
-                Some(r)
+                let bridge = C64ExternalResidentBridge::new(
+                    &device,
+                    &queue,
+                    LIVE_W,
+                    LIVE_H,
+                    active_hdr_view,
+                    active_surf_view,
+                    &mut r,
+                );
+                Some((r, bridge))
             }
             Err(reason) => {
                 eprintln!("WARN: --pixsoma-c64 skipped by VRAM guard: {reason}");
@@ -3462,7 +3718,7 @@ fn main() {
         None
     };
 
-    let needs_extract = need_hdr_surf_extract(cinema_mode, c64_runner.is_some());
+    let needs_extract = need_hdr_surf_extract(cinema_mode, c64_runner_and_bridge.is_some());
     let hdr_stage_buf = needs_extract.then(|| {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("carve_hdr_stage"),
@@ -3730,38 +3986,23 @@ fn main() {
         }
     }
 
-    // Opt-in PixSomaFullC64GpuRunner live timing & finiteness verification (once on frame 0 scene).
-    if let Some(c64) = c64_runner.as_mut() {
+    // Opt-in PixSomaFullC64GpuRunner live timing & finiteness verification (zero CPU readback /
+    // zero CPU downsample via `#1338` `C64ExternalResidentBridge::dispatch_external_resident`).
+    if let Some((c64, bridge)) = c64_runner_and_bridge.as_mut() {
         let c64_px = (c64_w as usize) * (c64_h as usize);
-        let ps_surf_buf = pixsoma_runner.as_ref().map(|p| p.surfaces_buffer());
-        extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu, ps_surf_buf);
-        pack_rv_inputs(&u0, &hdr_f16_cpu, &surf_cpu, &mut hdr_rgb_cpu, &mut rv_guide_cpu);
-        let mut gbuf_c64 = vec![0.0_f32; c64_px * PIXSOMA_C64_GBUFFER_CH];
-        let mut hdr_c64 = vec![[0.0_f32; 3]; c64_px];
-        downsample_for_pixsoma_c64(
-            LIVE_W,
-            LIVE_H,
-            c64_w,
-            c64_h,
-            &hdr_rgb_cpu,
-            &surf_cpu,
-            &mut gbuf_c64,
-            &mut hdr_c64,
-        );
-        c64.upload_inputs(&queue, &gbuf_c64, &hdr_c64, None, None);
-        // Warmup 1 frame, then time 1 GPU dispatch cleanly.
+        // Warmup 1 resident GPU frame, then time 1 resident GPU dispatch cleanly.
         let mut w_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("carve_c64_warm"),
+            label: Some("carve_c64_warm_resident"),
         });
-        c64.encode_pass(&mut w_enc);
+        bridge.dispatch_external_resident(c64, &mut w_enc);
         queue.submit(Some(w_enc.finish()));
         let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
 
         let t_c64 = Instant::now();
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("carve_c64_run"),
+            label: Some("carve_c64_run_resident"),
         });
-        c64.encode_pass(&mut enc);
+        bridge.dispatch_external_resident(c64, &mut enc);
         let rb_bytes = (c64_px as u64) * 16;
         let rb = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("carve_c64_rb"),
@@ -4177,7 +4418,7 @@ fn main() {
     if pixsoma_c64_enabled {
         println!(
             "pixsoma_full_c64: active={} dims={}x{} vram={c64_vram_mib:.2}MiB ms={c64_ms:.3}ms non_finite={c64_non_finite_count} mean_abs_delta={c64_mean_abs_delta:.6} | note={}",
-            c64_runner.is_some(),
+            c64_runner_and_bridge.is_some(),
             c64_w,
             c64_h,
             c64_guard_note.as_deref().unwrap_or("none"),
@@ -4637,15 +4878,131 @@ mod tests {
     }
 
     #[test]
-    fn pixsoma_c64_vram_guard_allows_quarter_and_rejects_full_1080p() {
+    fn pixsoma_c64_vram_guard_matches_fp16_strip_window_budget() {
         let default_binding = 128 * 1024 * 1024;
-        // Quarter-res 480x270 = ~87 MiB total, ~31.6 MiB feature buffer -> ALLOWED.
-        let ok_bytes = check_pixsoma_c64_budget(LIVE_W / 4, LIVE_H / 4, default_binding)
-            .expect("quarter-res PixSomaFullC64 must fit safely");
-        assert!(ok_bytes < 100 * 1024 * 1024, "unexpectedly large quarter-res VRAM: {ok_bytes}");
-        // Full 1080p = ~1.36 GiB total, ~506 MiB feature buffer -> REJECTED cleanly.
-        assert!(check_pixsoma_c64_budget(LIVE_W, LIVE_H, default_binding).is_err());
-        assert!(check_pixsoma_c64_budget(LIVE_W, LIVE_H, 2 * 1024 * 1024 * 1024).is_err());
+        // Exact byte parity against #1338 PixSomaFullC64GpuRunner::estimate_resident_vram_bytes.
+        for (w, h) in [(LIVE_W / 4, LIVE_H / 4), (LIVE_W / 2, LIVE_H / 2), (LIVE_W, LIVE_H), (3840, 2160)] {
+            let (est_total, _) = estimate_pixsoma_c64_vram(w, h).expect("valid dims");
+            let runner_total = PixSomaFullC64GpuRunner::estimate_resident_vram_bytes(w, h);
+            assert_eq!(est_total, runner_total, "VRAM mismatch at {w}x{h}");
+        }
+        // Quarter-res 480x270 (~30 MiB) & Full 1080p (~281.16 MiB, 142.18 B/px, 63.3 MiB peak buf) -> ALLOWED!
+        let q_bytes = check_pixsoma_c64_budget(LIVE_W / 4, LIVE_H / 4, default_binding)
+            .expect("quarter-res FP16 strip-window PixSomaFullC64 must fit safely");
+        assert!(q_bytes < 40 * 1024 * 1024, "unexpectedly large quarter-res VRAM: {q_bytes}");
+        let fhd_bytes = check_pixsoma_c64_budget(LIVE_W, LIVE_H, default_binding)
+            .expect("full 1080p FP16 strip-window PixSomaFullC64 must fit safely in 512 MiB / 128 MiB binding");
+        let bpp = fhd_bytes as f64 / f64::from(LIVE_W * LIVE_H);
+        assert!((bpp - 142.18).abs() < 0.05, "expected ~142.18 B/px @ 1080p, got {bpp:.3}");
+        assert!(fhd_bytes < 290 * 1024 * 1024, "unexpectedly large 1080p VRAM: {fhd_bytes}");
+        // 4K (3840x2160 = ~1040 MiB total, ~253 MiB gbuf) and overflow -> REJECTED cleanly.
+        assert!(check_pixsoma_c64_budget(3840, 2160, default_binding).is_err());
+        assert!(check_pixsoma_c64_budget(3840, 2160, 2 * 1024 * 1024 * 1024).is_err());
+        assert!(check_pixsoma_c64_budget(u32::MAX, u32::MAX, u64::MAX).is_err());
+    }
+
+    #[test]
+    fn c64_external_unpack_wgsl_passes_strict_naga_and_resident_gpu_dispatch() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        let module = wgpu::naga::front::wgsl::parse_str(C64_EXTERNAL_UNPACK_WGSL)
+            .unwrap_or_else(|e| panic!("C64_EXTERNAL_UNPACK_WGSL parse failed:\n{}", e.emit_to_string(C64_EXTERNAL_UNPACK_WGSL)));
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .expect("C64_EXTERNAL_UNPACK_WGSL must validate with Capabilities::empty()");
+
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        })) else {
+            return;
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("carve_c64_resident_test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            return;
+        };
+
+        let (sw, sh) = (64u32, 32u32);
+        let (dw, dh) = (32u32, 16u32);
+        let src_hdr = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test_src_hdr"),
+            size: wgpu::Extent3d { width: sw, height: sh, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let src_surf = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test_src_surf"),
+            size: wgpu::Extent3d { width: sw, height: sh, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let hdr_px: Vec<[u16; 4]> = vec![
+            [
+                half::f16::from_f32(1.4).to_bits(),
+                half::f16::from_f32(1.2).to_bits(),
+                half::f16::from_f32(1.0).to_bits(),
+                half::f16::from_f32(1.0).to_bits(),
+            ];
+            (sw * sh) as usize
+        ];
+        let depth_bits = half::f16::from_f32(8.0).to_bits() as u32;
+        let surf_px: Vec<[u32; 4]> = vec![[0, 0x7807_e1f8, 0, depth_bits | (SURFACE_FLAG_SSS_SNOW << 16)]; (sw * sh) as usize];
+        queue.write_texture(
+            src_hdr.as_image_copy(),
+            bytemuck::cast_slice(&hdr_px),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(sw * 8), rows_per_image: Some(sh) },
+            wgpu::Extent3d { width: sw, height: sh, depth_or_array_layers: 1 },
+        );
+        queue.write_texture(
+            src_surf.as_image_copy(),
+            bytemuck::cast_slice(&surf_px),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(sw * 16), rows_per_image: Some(sh) },
+            wgpu::Extent3d { width: sw, height: sh, depth_or_array_layers: 1 },
+        );
+        let src_hdr_v = src_hdr.create_view(&wgpu::TextureViewDescriptor::default());
+        let src_surf_v = src_surf.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let weights = PixSomaFullC64Weights::deterministic_test_baseline();
+        let mut c64 = PixSomaFullC64GpuRunner::new(&device, &queue, dw, dh, &weights);
+        let bridge = C64ExternalResidentBridge::new(&device, &queue, sw, sh, &src_hdr_v, &src_surf_v, &mut c64);
+        assert!(c64.has_external_inputs(), "resident external inputs must be bound");
+
+        let rb_bytes = u64::from(dw * dh) * 16;
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test_c64_resident_rb"),
+            size: rb_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("test_c64_resident") });
+        bridge.dispatch_external_resident(&mut c64, &mut enc);
+        enc.copy_buffer_to_buffer(c64.output_hdr_buffer(), 0, &rb, 0, rb_bytes);
+        queue.submit(Some(enc.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        rb.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        rx.recv().expect("ch").expect("map");
+        let view = rb.slice(..).get_mapped_range().expect("range");
+        let out: &[[f32; 4]] = bytemuck::cast_slice(&view);
+        assert_eq!(out.len(), (dw * dh) as usize);
+        assert_eq!(count_non_finite_rgba_hdr(out), 0, "resident C64 output must have 0 non-finite pixels");
+        assert!(out.iter().any(|p| p[0] > 0.05 && p[1] > 0.05 && p[2] > 0.05), "resident C64 output must preserve sunlit HDR");
     }
 
     #[test]
@@ -4682,7 +5039,7 @@ mod tests {
     fn static_camera_off_center_reprojection_is_zero_and_plume_velocity_preserved() {
         assert!(!need_hdr_surf_extract(false, false));
         assert!(need_hdr_surf_extract(true, false));
-        assert!(need_hdr_surf_extract(false, true));
+        assert!(!need_hdr_surf_extract(false, true));
         assert!(need_hdr_surf_extract(true, true));
 
         let u0 = build_carve_uniforms(LIVE_W, LIVE_H, 0.0, 0.0, true);

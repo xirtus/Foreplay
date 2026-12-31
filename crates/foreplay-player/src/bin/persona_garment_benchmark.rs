@@ -217,7 +217,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         path,
         u64::try_from(*revision)?,
     )?;
-    let source = gltf::Gltf::from_slice(&bytes)?;
+    let source = foreplay_assets::parse_gltf_from_slice_checked(&bytes)?;
     let profile =
         SecondaryMotionProfile::from_glb_extras(source.as_json().extras.as_ref().map(|x| x.get()))?
             .ok_or("missing secondary motion profile")?;

@@ -639,6 +639,15 @@ impl Wound {
                 let rim = 1.5 * self.detail.skin * self.wide;
                 self.rive.sever(0, |p| egg(p - on, jaw) < 1.0 && ends.iter().all(|e| e.distance(p) > rim));
             }
+            // Cut out all round, it does not hang on by the last threads of the web under it.
+            if !g.skin.is_empty() && g.cuts == 2 && far > 2.4 * self.jaw {
+                g.cuts = 3;
+                let s = &mut self.rive.sheets[0];
+                let own = s.whole(g.skin[0].0);
+                if !own.iter().zip(&s.fast).any(|(o, f)| *o && *f) {
+                    s.tied.iter_mut().zip(&own).filter(|t| *t.1).for_each(|t| *t.0 = false);
+                }
+            }
             if !g.flesh.is_empty() && g.cuts == 0 && far > 2.4 * self.jaw {
                 g.cuts = 2;
                 self.meat.snap(back.transform_point3(teeth), 1.7 * self.jaw);

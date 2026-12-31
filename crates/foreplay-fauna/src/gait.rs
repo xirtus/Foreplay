@@ -245,8 +245,6 @@ pub struct Walker {
     /// How far the trunk is bent into its turn, and how fast it speeds up.
     /// Both have weight: the last number is where each is on its way to.
     curl: [f32; 2],
-    /// 0 to 1: how quickly it sets off and stops. It dies down slowly, so that a stop ends as it began.
-    haste: f32,
     push: [f32; 2],
     /// How far the shoulders are let down to reach the ground.
     bow: f32,
@@ -494,7 +492,6 @@ impl Walker {
             drop: 0.0,
             lean: 0.0,
             curl: [0.0; 2],
-            haste: 0.0,
             push: [0.0; 2],
             bow: 0.0,
             lips: f32::NAN,
@@ -965,18 +962,10 @@ impl Walker {
             5.0 * quick,
             dt,
         );
-        // Eased twice like curl, so that no start kinks the head. It is twice as fast in alarm, in
-        // a leap, with prey in its hold, and when it goes or wants to go at a brisk walk or faster
-        // (0.55 of the root of g times the hip's height; an amble is below 0.4): a hare must lean
-        // into its start before it is over, but a cat that ambles off must not shake its throat.
-        // The two bounds are chosen so that both hold, not measured on animals.
-        let wild = self.fall.is_some() || self.grip.is_some() || self.leap.is_some() || self.load.is_some();
-        let brisk = (want.speed.max(self.speed) / (9.81 * h).sqrt() - 0.4) / 0.15;
-        let haste = if wild { 1.0 } else { want.alarm.max(brisk).clamp(0.0, 1.0) };
-        self.haste = haste.max(toward(self.haste, haste, 1.0 * quick, dt));
-        let eases = 7.0 * (1.0 + self.haste) * quick;
-        self.push[1] = toward(self.push[1], gain, eases, dt);
-        self.push[0] = toward(self.push[0], self.push[1], eases, dt);
+        // Double-ease push like curl so acceleration onset never kinks the head. A quick one
+        // takes the kink away, and both together take the time of a single one at 7.
+        self.push[1] = toward(self.push[1], gain, 28.0 * quick, dt);
+        self.push[0] = toward(self.push[0], self.push[1], 9.3 * quick, dt);
         self.curl[1] = toward(self.curl[1], self.bent(want.turn), 4.0 * quick, dt);
         self.curl[0] = toward(self.curl[0], self.curl[1], 4.0 * quick, dt);
         // Down as soon as a leg needs it. At a walk it stays about as low as its
@@ -1026,7 +1015,8 @@ impl Walker {
         let most = 3.0 * self.speed.abs() + 4.0 * (9.81 * self.plan.hip).sqrt();
         for f in &mut self.feet {
             let up = f.air.map_or(0.0, &fold);
-            if turns && f.late.was.is_none() {
+            // Also when it only just set off or stopped: the stride jumps every time.
+            if turns && !matches!(f.late.was, Some((.., None))) {
                 f.late.was = Some((f.seen.0, f.seen.1, None));
             }
             let late = &mut f.late;
@@ -2336,6 +2326,27 @@ mod tests {
         assert_eq!(balls(&a), balls(&reference));
         assert!(std::ptr::eq(a.contacts.get(), b.contacts.get()));
         assert_ne!(balls(&a), balls(&b));
+    }
+
+    /// Dragging something heavy, a cat sets off and stops again within a moment.
+    #[test]
+    fn feet_stay_where_they_are_as_it_stops_and_starts_at_once() {
+        for plan in [Plan::puma(3), Plan::deer(3)] {
+            let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+            let dt = 1.0 / 48.0;
+            let mut most = 0.0f32;
+            for n in 0..2400 {
+                let was = w.hooves();
+                // Steady for a second, then on and off at every step for a third of one.
+                let on = n % 64 < 48 || n % 2 == 0;
+                w.speed = if on { 0.6 } else { 0.0 };
+                w.step(dt, &if on { Intent::go(0.6) } else { Intent::STAND }, |_| 0.0);
+                for (a, b) in was.iter().zip(w.hooves()) {
+                    most = most.max(a.distance(b));
+                }
+            }
+            assert!(most < 0.25 * plan.hip, "{}: a foot jumps by {most:.2} m", plan.name);
+        }
     }
 
     /// Nobody we know of has measured the trunk of a big cat; that of a walking

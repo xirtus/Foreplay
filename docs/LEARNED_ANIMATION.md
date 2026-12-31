@@ -620,6 +620,22 @@ shares are guesses. It moves the body only: the avatar goes on where the player 
 fall (next part). Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
 `cargo run --release -p foreplay-showcase --example stumble_stills -- OUT Zuri kerb -0.2 1.2 0.1 480 600 40`.
 
+### On crutches (`crutches.rs`)
+
+A leg that takes no weight: both crutches are set down together, the good foot swings through between
+them, the other hangs with its knee bent. `Mover::on_crutches(&person, Some(Side::Left), radius)` gives
+them to somebody who stands and says how long a crutch must be to fit; `None` takes them away. Walk
+them by `follow_on` as always, at about `crutches::PACE` (0.6 m/s). `Mover::crutches()` says for each
+side where the palm holds, how the crutch is turned, where its tip is and whether that stands on the
+ground. The hands close round the grips by themselves.
+
+* Everything that stands stays where it is. Forearm and crutch are one stiff piece from the elbow to
+  the tip, so where shoulder and tip are says how far the elbow bends.
+* At 0.73 m/s it comes out as measured: a round of 1.74 s, the good foot on the ground for 73 % of it,
+  the crutches for 55 %. Sources and guesses are at the top of the file.
+* It goes over kerbs, turns on the spot and stops on three points. Nobody trips on crutches yet, and
+  stairs are taken like kerbs.
+
 ### Falling, and getting up again (`fall.rs`)
 
 With `Reflex::may_fall` a trip can end on the ground. How often follows the study of older people tripped on

@@ -543,7 +543,7 @@ fn load_glb_to_island_mesh_roots(
     root_suffix: Option<&str>,
 ) -> Option<(Vec<IslandVertex>, Vec<u32>)> {
     let bytes = std::fs::read(path).ok()?;
-    let gltf = gltf::Gltf::from_slice(&bytes).ok()?;
+    let gltf = foreplay_assets::parse_gltf_from_slice_checked(&bytes).ok()?;
     let blob = gltf.blob.as_deref()?;
 
     let mut positions = Vec::new();
