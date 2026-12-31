@@ -1858,105 +1858,6 @@ fn benchmark_light_sampling_ab() -> LightSamplingVarianceAbReceipt {
     }
 }
 
-const WGSL_UNPACK_RGBA8_TO_LINEAR_HDR: &str = r#"
-@group(0) @binding(0) var<storage, read> src_rgba: array<u32>;
-@group(0) @binding(1) var<storage, read_write> dst_hdr: array<vec4<f32>>;
-
-@compute @workgroup_size(256, 1, 1)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let idx = gid.x;
-    if (idx >= arrayLength(&src_rgba) || idx >= arrayLength(&dst_hdr)) {
-        return;
-    }
-    let p = src_rgba[idx];
-    let srgb = vec3<f32>(
-        f32(p & 0xFFu),
-        f32((p >> 8u) & 0xFFu),
-        f32((p >> 16u) & 0xFFu),
-    ) / 255.0;
-    let safe = max(srgb, vec3<f32>(1e-7));
-    let linear = select(vec3<f32>(0.0), pow(safe, vec3<f32>(2.2)), srgb > vec3<f32>(0.0));
-    let a = f32((p >> 24u) & 0xFFu) / 255.0;
-    dst_hdr[idx] = vec4<f32>(linear, a);
-}
-"#;
-
-/// Zero-readback GPU compute bridge that unpacks `ResidentWavefrontState::out_rgba_buffer()`
-/// (packed RGBA8 `array<u32>`) into linear `array<vec4<f32>>` HDR for `ForeplaySrUpscaler`.
-pub(crate) struct RestirRgbaToHdrBridge {
-    pipeline: wgpu::ComputePipeline,
-    bind_group: wgpu::BindGroup,
-    hdr_buf: wgpu::Buffer,
-    workgroups_x: u32,
-}
-
-impl RestirRgbaToHdrBridge {
-    pub(crate) fn new(
-        device: &wgpu::Device,
-        src_rgba_buf: &wgpu::Buffer,
-        pixel_count: u32,
-    ) -> Self {
-        let hdr_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rays_house_restir_to_sr_linear_hdr"),
-            size: u64::from(pixel_count.max(1)) * 16,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("rays_house_unpack_rgba8_to_linear_hdr"),
-            source: wgpu::ShaderSource::Wgsl(WGSL_UNPACK_RGBA8_TO_LINEAR_HDR.into()),
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("rays_house_unpack_rgba8_to_linear_hdr_pipe"),
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("rays_house_unpack_rgba8_to_linear_hdr_bg"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: src_rgba_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: hdr_buf.as_entire_binding(),
-                },
-            ],
-        });
-        Self {
-            pipeline,
-            bind_group,
-            hdr_buf,
-            workgroups_x: pixel_count.div_ceil(256).max(1),
-        }
-    }
-
-    pub(crate) fn hdr_buffer(&self) -> &wgpu::Buffer {
-        &self.hdr_buf
-    }
-
-    pub(crate) fn dispatch(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("rays_house_unpack_rgba8_to_linear_hdr_enc"),
-        });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("rays_house_unpack_rgba8_to_linear_hdr_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.dispatch_workgroups(self.workgroups_x, 1, 1);
-        }
-        queue.submit(Some(encoder.finish()));
-    }
-}
-
 struct CompetitiveGpuBenchResult {
     p50_ms: f64,
     p95_ms: f64,
@@ -1988,8 +1889,6 @@ fn run_1080p_competitive_gpu_bench(
     let mut comp_res =
         comp_engine.prepare_resident(device, tris, &[], &[], lights, comp_tw, comp_th);
     let mut comp_sr = ForeplaySrUpscaler::new(ForeplaySrConfig::new(comp_w, comp_h, 0.5));
-    let hdr_bridge =
-        RestirRgbaToHdrBridge::new(device, comp_res.out_rgba_buffer(), comp_tw * comp_th);
     let trace_mv_init = vec![[0.0_f32, 0.0]; (comp_tw * comp_th) as usize];
     let lowres_mv_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("rays_house_1080p_lowres_mv"),
@@ -2001,9 +1900,8 @@ fn run_1080p_competitive_gpu_bench(
     for _ in 0..2 {
         let _ = comp_res
             .render_frame_resident(device, queue, &comp_cfg, &comp_adv, cam, None, false);
-        hdr_bridge.dispatch(device, queue);
         comp_sr
-            .upscale_resident_buffers(device, queue, hdr_bridge.hdr_buffer(), &lowres_mv_buf, 1)
+            .upscale_resident_buffers(device, queue, comp_res.out_hdr_buffer(), &lowres_mv_buf, 1)
             .map_err(|e| format!("1080p ForeplaySR resident warmup failed: {e}"))?;
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
     }
@@ -2015,9 +1913,8 @@ fn run_1080p_competitive_gpu_bench(
         let r = comp_res
             .render_frame_resident(device, queue, &comp_cfg, &comp_adv, cam, None, false);
         assert!(!r.bvh_rebuilt);
-        hdr_bridge.dispatch(device, queue);
         comp_sr
-            .upscale_resident_buffers(device, queue, hdr_bridge.hdr_buffer(), &lowres_mv_buf, 1)
+            .upscale_resident_buffers(device, queue, comp_res.out_hdr_buffer(), &lowres_mv_buf, 1)
             .map_err(|e| format!("1080p ForeplaySR resident upscale failed: {e}"))?;
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         comp_frame_ms_samples.push(t0.elapsed().as_secs_f64() * 1000.0);
@@ -3818,7 +3715,7 @@ mod tests {
     }
 
     #[test]
-    fn restir_rgba_to_hdr_bridge_unpacks_real_restir_output() {
+    fn restir_out_hdr_buffer_exposes_pre_tonemap_linear_hdr() {
         let rd = WgpuRenderDevice::new_or_fallback();
         let (Some(device), Some(queue)) = (rd.device(), rd.queue()) else {
             return;
@@ -3829,9 +3726,9 @@ mod tests {
         ]
         .concat();
         let lights = vec![RestirLight::point(
-            Vec3::new(0.0, 2.2, -0.5),
+            Vec3::new(0.0, 0.8, 0.0),
             [1.0, 0.93, 0.86],
-            28.0,
+            120.0,
         )];
         let cam = GpuPathCamera {
             origin: Vec3::new(0.0, 2.2, 4.2),
@@ -3849,21 +3746,19 @@ mod tests {
         adv.enable_restir_pg = true;
         let (w, h) = (32u32, 32u32);
         let mut res = engine.prepare_resident(device, &tris, &[], &[], &lights, w, h);
-        let bridge = RestirRgbaToHdrBridge::new(device, res.out_rgba_buffer(), w * h);
         let _ = res.render_frame_resident(device, queue, &cfg, &adv, &cam, None, false);
-        bridge.dispatch(device, queue);
 
         let bytes = u64::from(w * h) * 16;
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("test_restir_hdr_bridge_readback"),
+            label: Some("test_restir_out_hdr_readback"),
             size: bytes,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("test_restir_hdr_bridge_copy"),
+            label: Some("test_restir_out_hdr_copy"),
         });
-        enc.copy_buffer_to_buffer(bridge.hdr_buffer(), 0, &readback, 0, bytes);
+        enc.copy_buffer_to_buffer(res.out_hdr_buffer(), 0, &readback, 0, bytes);
         queue.submit(Some(enc.finish()));
         let slice = readback.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3876,7 +3771,14 @@ mod tests {
         let pixels: &[[f32; 4]] = bytemuck::cast_slice(&mapped);
         assert_eq!(pixels.len(), (w * h) as usize);
         assert!(pixels.iter().all(|p| p.iter().all(|c| c.is_finite())));
-        assert!(pixels.iter().any(|p| p[0] > 0.0 || p[1] > 0.0 || p[2] > 0.0));
+        let max_rgb = pixels
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_rgb > 1.0,
+            "out_hdr_buffer must contain unclamped pre-tonemap linear HDR radiance > 1.0, got max_rgb={max_rgb}"
+        );
         // Must reflect real spatially-varying ReSTIR output, not a static constant buffer.
         let first = pixels[0];
         assert!(pixels.iter().any(|&p| p != first));

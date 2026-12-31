@@ -369,7 +369,6 @@ fn gate_bench_breakdown(
     adv.enable_restir_pg = true;
     let mut res = engine.prepare_resident(device, &tris, &[], &[], &lights, tw, th);
     let mut sr = ForeplaySrUpscaler::new(ForeplaySrConfig::new(ow, oh, 0.5));
-    let hdr_bridge = crate::RestirRgbaToHdrBridge::new(device, res.out_rgba_buffer(), tw * th);
     let mv = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("breakdown_lowres_mv"),
         contents: bytemuck::cast_slice(&vec![[0.0_f32, 0.0]; (tw * th) as usize]),
@@ -401,8 +400,7 @@ fn gate_bench_breakdown(
     };
     for _ in 0..2 {
         let _ = res.render_frame_resident(device, queue, &cfg, &adv, &cam, None, false);
-        hdr_bridge.dispatch(device, queue);
-        let _ = sr.upscale_resident_buffers(device, queue, hdr_bridge.hdr_buffer(), &mv, 1);
+        let _ = sr.upscale_resident_buffers(device, queue, res.out_hdr_buffer(), &mv, 1);
         wait_gpu(device);
     }
     let ns = f64::from(queue.get_timestamp_period());
@@ -411,9 +409,8 @@ fn gate_bench_breakdown(
         let t0 = clock();
         ts(0);
         let _ = res.render_frame_resident(device, queue, &cfg, &adv, &cam, None, false);
-        hdr_bridge.dispatch(device, queue);
         ts(1);
-        let _ = sr.upscale_resident_buffers(device, queue, hdr_bridge.hdr_buffer(), &mv, 1);
+        let _ = sr.upscale_resident_buffers(device, queue, res.out_hdr_buffer(), &mv, 1);
         ts(2);
         wait_gpu(device);
         cpu.push(clock() - t0);
@@ -533,6 +530,14 @@ pub fn compare_hdr_ab(ia: &[f32], ib: &[f32]) -> Option<ShaderAbDiff> {
     })
 }
 
+fn stat_if_present(name: &str, v: Vec<f64>) -> Option<MsStat> {
+    if v.is_empty() {
+        None
+    } else {
+        Some(stat(name, v))
+    }
+}
+
 /// Haar-NRC inference: two shader variants on the same scene and frames, fresh renderers.
 /// Comparing a variant with itself measures the run-to-run noise of the GPU.
 #[derive(Clone, Debug, PartialEq)]
@@ -540,10 +545,14 @@ pub struct NrcInferAbReport {
     pub width: u32,
     pub height: u32,
     pub frames: u32,
-    /// GPU time of the inference pass, first run.
-    pub a: MsStat,
-    /// GPU time of the inference pass, second run.
-    pub b: MsStat,
+    /// Name of the first variant.
+    pub a_name: String,
+    /// Name of the second variant.
+    pub b_name: String,
+    /// GPU time of the timed stage, first run (`None` when timestamps were unavailable).
+    pub a_timing: Option<MsStat>,
+    /// GPU time of the timed stage, second run (`None` when timestamps were unavailable).
+    pub b_timing: Option<MsStat>,
     /// Largest per-channel difference in the last frame's linear HDR image (`f32::INFINITY` if any sample is non-finite).
     pub max_abs_diff: f32,
     /// RMS difference over the last frame's linear HDR image (`f64::INFINITY` if any sample is non-finite).
@@ -557,17 +566,22 @@ pub struct NrcInferAbReport {
 impl NrcInferAbReport {
     #[must_use]
     pub fn line(&self) -> String {
+        let fmt_ms = |s: &Option<MsStat>, prefix: &str| match s {
+            Some(stat) => format!(
+                "{prefix}_p50_ms={:.3} {prefix}_p95_ms={:.3}",
+                stat.p50_ms, stat.p95_ms
+            ),
+            None => format!("{prefix}_p50_ms=unavailable {prefix}_p95_ms=unavailable"),
+        };
         format!(
-            "nrc_infer_ab a={} b={} res={}x{} frames={} a_p50_ms={:.3} a_p95_ms={:.3} b_p50_ms={:.3} b_p95_ms={:.3} max_abs_diff={:.6} rmse={:.7} mean={:.5} non_finite={}",
-            self.a.name,
-            self.b.name,
+            "nrc_infer_ab a={} b={} res={}x{} frames={} {} {} max_abs_diff={:.6} rmse={:.7} mean={:.5} non_finite={}",
+            self.a_name,
+            self.b_name,
             self.width,
             self.height,
             self.frames,
-            self.a.p50_ms,
-            self.a.p95_ms,
-            self.b.p50_ms,
-            self.b.p95_ms,
+            fmt_ms(&self.a_timing, "a"),
+            fmt_ms(&self.b_timing, "b"),
             self.max_abs_diff,
             self.rmse,
             self.mean,
@@ -591,9 +605,40 @@ pub fn nrc_infer_ab(
         ..RayShaderChoice::default()
     };
     let mut r = shader_ab(rd, width, height, frames, pick(a), pick(b), "nrc_infer")?;
-    r.a.name = format!("{a:?}");
-    r.b.name = format!("{b:?}");
+    r.a_name = format!("{a:?}");
+    r.b_name = format!("{b:?}");
+    if let Some(ref mut s) = r.a_timing {
+        s.name = r.a_name.clone();
+    }
+    if let Some(ref mut s) = r.b_timing {
+        s.name = r.b_name.clone();
+    }
     Some(r)
+}
+
+fn build_shader_ab_report(
+    width: u32,
+    height: u32,
+    frames: u32,
+    ta: Vec<f64>,
+    tb: Vec<f64>,
+    ia: &[f32],
+    ib: &[f32],
+) -> Option<NrcInferAbReport> {
+    let diff = compare_hdr_ab(ia, ib)?;
+    Some(NrcInferAbReport {
+        width,
+        height,
+        frames,
+        a_name: "a".to_string(),
+        b_name: "b".to_string(),
+        a_timing: stat_if_present("a", ta),
+        b_timing: stat_if_present("b", tb),
+        max_abs_diff: diff.max_abs_diff,
+        rmse: diff.rmse,
+        mean: diff.mean,
+        non_finite_count: diff.non_finite_count,
+    })
 }
 
 /// Render `frames` frames twice, once with each shader choice, and compare the last
@@ -660,18 +705,7 @@ pub fn shader_ab(
     };
     let (ta, ia) = run(a)?;
     let (tb, ib) = run(b)?;
-    let diff = compare_hdr_ab(&ia, &ib)?;
-    Some(NrcInferAbReport {
-        width,
-        height,
-        frames,
-        a: stat("a", ta),
-        b: stat("b", tb),
-        max_abs_diff: diff.max_abs_diff,
-        rmse: diff.rmse,
-        mean: diff.mean,
-        non_finite_count: diff.non_finite_count,
-    })
+    build_shader_ab_report(width, height, frames, ta, tb, &ia, &ib)
 }
 
 #[cfg(test)]
@@ -729,5 +763,46 @@ mod tests {
         assert_eq!(diff.max_abs_diff, 0.0);
         assert_eq!(diff.rmse, 0.0);
         assert!((diff.mean - 0.625).abs() < 1e-12);
+    }
+
+    #[test]
+    fn build_shader_ab_report_preserves_unavailable_timing() {
+        let img = [0.5_f32; 8];
+        let unavailable = build_shader_ab_report(2, 1, 2, vec![], vec![], &img, &img)
+            .expect("image diff still returned without timestamps");
+        assert!(unavailable.a_timing.is_none());
+        assert!(unavailable.b_timing.is_none());
+        let line = unavailable.line();
+        assert!(
+            line.contains("a_p50_ms=unavailable a_p95_ms=unavailable b_p50_ms=unavailable b_p95_ms=unavailable"),
+            "must not fabricate 0.000 ms timings: {line}"
+        );
+        assert_eq!(unavailable.non_finite_count, 0);
+        assert_eq!(unavailable.rmse, 0.0);
+
+        let partial = build_shader_ab_report(2, 1, 2, vec![], vec![1.0], &img, &img)
+            .expect("partial timing preserved");
+        assert!(partial.a_timing.is_none());
+        assert!(partial.b_timing.is_some());
+
+        let report = build_shader_ab_report(
+            2,
+            1,
+            4,
+            vec![1.0, 1.2, 1.4],
+            vec![0.8, 0.9, 1.0],
+            &img,
+            &img,
+        )
+        .expect("valid samples produce a report");
+        let a_stat = report.a_timing.as_ref().expect("a timing present");
+        let b_stat = report.b_timing.as_ref().expect("b timing present");
+        assert!((a_stat.p50_ms - 1.2).abs() < 1e-12);
+        assert!((a_stat.p95_ms - 1.4).abs() < 1e-12);
+        assert!((b_stat.p50_ms - 0.9).abs() < 1e-12);
+        assert!((b_stat.p95_ms - 1.0).abs() < 1e-12);
+        assert!(report.line().contains("a_p50_ms=1.200 a_p95_ms=1.400"));
+        assert_eq!(report.non_finite_count, 0);
+        assert_eq!(report.rmse, 0.0);
     }
 }
