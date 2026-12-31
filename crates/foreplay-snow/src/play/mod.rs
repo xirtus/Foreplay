@@ -776,6 +776,7 @@ impl Play {
             clasp: false,
         };
         let free = !self.arms.busy();
+        self.snowball_happens();
         if i.shovel {
             if self.shovel.out {
                 self.shovel.stow(&mut self.snow);
@@ -903,15 +904,10 @@ impl Play {
     pub fn has_a_ball(&self) -> bool {
         self.cast.you.as_ref().is_some_and(|y| self.cast.kg > 0.0 && y.me.armed() && y.me.free())
     }
-    /// The walker's own body takes snow with both hands, presses it and throws it, as the rivals do.
-    /// Whether it has anything to do with that now; what it has no move for is left to the hands alone.
-    fn snowball_yourself(&mut self, i: &Input) -> bool {
-        let asks = !std::mem::replace(&mut self.cast.fires, i.fire) && i.fire;
-        let (to, ready) = (self.rests_on(), self.has_a_ball());
-        let (p, _, built) = self.dig_point();
-        let snow = self.snow.f.depth(p.x, p.z) > 0.04;
-        let Some(you) = self.cast.you.as_mut() else { return false };
-        you.me.aim(to);
+    /// What the walker's own hands did with a snowball since the last time. It counts whatever they have
+    /// been told to take up since then: otherwise a ball that has left the hand would be nowhere.
+    fn snowball_happens(&mut self) {
+        let Some(you) = self.cast.you.as_mut() else { return };
         if let Some(at) = you.now.scooped {
             self.cast.kg = you.take_up(&mut self.snow, at);
             self.events.push(Event::Scoop(1.0));
@@ -922,6 +918,16 @@ impl Play {
             self.balls.throw(&mut self.snow, arms::Thrown { p: from, q: Quat::IDENTITY, speed: v.length(), r, kg, pack: 0.65, mesh }, v);
             self.events.push(Event::Throw(0.4));
         }
+    }
+    /// The walker's own body takes snow with both hands, presses it and throws it, as the rivals do.
+    /// Whether it has anything to do with that now; what it has no move for is left to the hands alone.
+    fn snowball_yourself(&mut self, i: &Input) -> bool {
+        let asks = !std::mem::replace(&mut self.cast.fires, i.fire) && i.fire;
+        let (to, ready) = (self.rests_on(), self.has_a_ball());
+        let (p, _, built) = self.dig_point();
+        let snow = self.snow.f.depth(p.x, p.z) > 0.04;
+        let Some(you) = self.cast.you.as_mut() else { return false };
+        you.me.aim(to);
         if ready && i.put {
             // from here on it is one of the balls that become part of what is built
             if let Some(b) = you.me.drop_ball() {

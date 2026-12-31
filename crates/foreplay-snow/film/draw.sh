@@ -18,7 +18,8 @@ for a in "$@"; do
     [ -e $last ] || { wait $w && over=1 || { echo "act $a stopped early"; break; }; }
     [ -e $d/film-$(printf %04d $((k*300))).png ] || break
     out=act$a-$(printf %03d $((p+k))).mp4
-    ffmpeg -v error -y -framerate 30 -start_number $((k*300)) -i $d/film-%04d.png -frames:v 300 -c:v libx264 -crf 16 -preset fast -pix_fmt yuv420p /tmp/film/$out && cp /tmp/film/$out "$here/" && for i in $(seq $((k*300)) $((k*300+299))); do rm -f $d/film-$(printf %04d $i).png; done
+    ffmpeg -v error -y -framerate 30 -start_number $((k*300)) -i $d/film-%04d.png -frames:v 300 -c:v libx264 -crf 16 -preset fast -pix_fmt yuv420p /tmp/film/$out && cp /tmp/film/$out "$here/" || { echo "act $a: piece $((p+k)) could not be made"; over=""; kill $w; break; }
+    for i in $(seq $((k*300)) $((k*300+299))); do rm -f $d/film-$(printf %04d $i).png; done
     k=$((k+1))
     [ -n "$over" ] && ls $d | grep -q png && over=""
   done
