@@ -551,6 +551,14 @@ pub struct World {
     pub(crate) rumor_note_posts: u64,
     pub(crate) rumor_learned: u64,
     pub(crate) feel_soa: Option<crate::living::batch::CitizenFeelSoa>,
+    /// Zero-allocation dirty-venue CSR meeting batcher (zero bytes in `Fold`/`pack`).
+    pub(crate) venue_csr: crate::living::batch::DirtyVenueCsr,
+    /// Opt-in flag routing ambient venue meetings through [`crate::living::batch::DirtyVenueCsr`].
+    pub venue_csr_meet: bool,
+    pub(crate) venue_csr_seeded: bool,
+    pub(crate) venue_csr_of: Vec<u32>,
+    pub(crate) venue_csr_pairs: Vec<(PlaceId, Id, Id)>,
+    pub(crate) venue_csr_stats: crate::living::batch::MeetBatchStats,
     pub(crate) prof_on: bool,
     pub(crate) adv_prof: AdvProfile,
     pub(crate) rng: Rng,
@@ -688,6 +696,12 @@ impl World {
             rumor_note_posts: 0,
             rumor_learned: 0,
             feel_soa: None,
+            venue_csr: crate::living::batch::DirtyVenueCsr::with_capacity(0, 0),
+            venue_csr_meet: false,
+            venue_csr_seeded: false,
+            venue_csr_of: Vec::new(),
+            venue_csr_pairs: Vec::new(),
+            venue_csr_stats: crate::living::batch::MeetBatchStats::default(),
             prof_on: false,
             adv_prof: AdvProfile::default(),
             rng: Rng::new(seed),
@@ -990,6 +1004,9 @@ impl World {
             pressed: 0.0,
         });
         self.land.places[at as usize].here.push(id);
+        if matches!(soul, Soul::Person(_)) {
+            self.mark_venue_dirty(at);
+        }
         let soon = self.now + self.rng.below(20 * 60) as Time;
         self.alarm(id, soon);
         id
@@ -1270,15 +1287,184 @@ impl World {
         self.far_wildlife_lod = true;
     }
 
-    /// Enables both the [`PhaseWheel`] scheduler and non-lossy [`CityRumorBoard`] tracking.
+    fn seed_venue_csr_if_needed(&mut self) {
+        if self.venue_csr_seeded {
+            return;
+        }
+        self.venue_csr.ensure_venues(self.land.places.len());
+        self.venue_csr
+            .last_met_s
+            .resize(self.beings.len(), f32::NEG_INFINITY);
+        self.venue_csr.last_met_s.fill(f32::NEG_INFINITY);
+        for (idx, b) in self.beings.iter().enumerate() {
+            if !b.alive {
+                continue;
+            }
+            let Soul::Person(pi) = b.soul else { continue };
+            let mut latest: Time = 0;
+            for t in &self.folk[pi as usize].ties {
+                if t.met > latest {
+                    latest = t.met;
+                }
+            }
+            if latest > 0 {
+                self.venue_csr.last_met_s[idx] = latest as f32;
+            }
+        }
+        self.venue_csr_seeded = true;
+    }
+
+    #[inline]
+    pub(crate) fn is_csr_meet_eligible(&self, id: Id) -> bool {
+        let Some(b) = self.beings.get(id as usize) else {
+            return false;
+        };
+        b.alive
+            && b.trip.is_none()
+            && matches!(b.soul, Soul::Person(_))
+            && !self.is_player(id)
+            && !matches!(
+                b.act,
+                Act::Sleep
+                    | Act::Burgle
+                    | Act::Jail
+                    | Act::Heal
+                    | Act::Steal
+                    | Act::Wash
+                    | Act::Toilet
+            )
+    }
+
+    fn populate_venue_csr_of(&mut self) {
+        let places = self.land.places.len();
+        let n = self.beings.len();
+        self.venue_csr_of.resize(n, u32::MAX);
+        self.venue_csr_of.fill(u32::MAX);
+        for id in 0..n as Id {
+            if self.is_csr_meet_eligible(id) {
+                let at = self.beings[id as usize].at;
+                if (at as usize) < places {
+                    self.venue_csr_of[id as usize] = at;
+                }
+            }
+        }
+    }
+
+    fn init_venue_csr(&mut self) {
+        if self.venue_csr_seeded {
+            self.venue_csr.ensure_venues(self.land.places.len());
+            return;
+        }
+        self.seed_venue_csr_if_needed();
+        self.venue_csr.ensure_venues(self.land.places.len());
+        self.populate_venue_csr_of();
+        self.venue_csr.rebuild_csr(&self.venue_csr_of);
+    }
+
+    #[inline]
+    pub(crate) fn mark_venue_dirty(&mut self, place: PlaceId) {
+        if !self.venue_csr_meet && !self.venue_csr_seeded {
+            return;
+        }
+        if !self.venue_csr_seeded {
+            self.init_venue_csr();
+        }
+        self.venue_csr.ensure_venues(self.land.places.len());
+        self.venue_csr.mark_dirty(place as usize);
+    }
+
+    /// Activates dirty-venue CSR meeting batching ([`crate::living::batch::DirtyVenueCsr`])
+    /// with the exact `6 * HOUR` repeat-meeting cooldown and deterministic bounded pairs.
+    pub fn enable_venue_csr_meet(&mut self) {
+        self.init_venue_csr();
+        self.venue_csr_meet = true;
+    }
+
+    /// Whether dirty-venue CSR meeting batching is active.
+    pub fn is_venue_csr_meet_enabled(&self) -> bool {
+        self.venue_csr_meet
+    }
+
+    /// Cumulative [`crate::living::batch::MeetBatchStats`] recorded across
+    /// [`Self::dispatch_dirty_venue_meets`] passes.
+    pub fn venue_csr_stats(&self) -> crate::living::batch::MeetBatchStats {
+        self.venue_csr_stats
+    }
+
+    /// Rebuilds the CSR table over currently eligible citizens while preserving
+    /// the dirty-venue bitset, dispatches bounded meeting pairs for dirty venues
+    /// outside the `6 * HOUR` repeat-meeting cooldown, and runs live
+    /// [`World::meet`] evaluations.
+    pub fn dispatch_dirty_venue_meets(&mut self) -> crate::living::batch::MeetBatchStats {
+        let places = self.land.places.len();
+        if places == 0 || self.beings.is_empty() {
+            self.venue_csr.ensure_venues(places);
+            self.venue_csr.clear_dirty();
+            return crate::living::batch::MeetBatchStats::default();
+        }
+        let just_built = !self.venue_csr_seeded;
+        if just_built {
+            self.init_venue_csr();
+        } else {
+            self.venue_csr.ensure_venues(places);
+        }
+        if !self.venue_csr.has_dirty() {
+            return crate::living::batch::MeetBatchStats::default();
+        }
+        let t_col = self.prof_on.then(Instant::now);
+        if !just_built {
+            self.populate_venue_csr_of();
+            self.venue_csr
+                .rebuild_csr_preserving_dirty(&self.venue_csr_of);
+        }
+        let now_s = self.now as f32;
+        let mut pairs = std::mem::take(&mut self.venue_csr_pairs);
+        pairs.clear();
+        let stats = self.venue_csr.dispatch_dirty_meets_by_venue(
+            now_s,
+            crate::living::batch::MEET_COOLDOWN_S,
+            |venue, a, b| {
+                pairs.push((venue as PlaceId, a, b));
+            },
+        );
+        if let Some(t) = t_col {
+            self.adv_prof.meet_collect_ns += t.elapsed().as_nanos() as u64;
+        }
+        self.venue_csr_stats.dirty_venues_visited += stats.dirty_venues_visited;
+        self.venue_csr_stats.skipped_small += stats.skipped_small;
+        self.venue_csr_stats.skipped_cooldown += stats.skipped_cooldown;
+        self.venue_csr_stats.pairs_emitted += stats.pairs_emitted;
+
+        for &(here, a, b) in &pairs {
+            if a == b || (here as usize) >= self.land.places.len() {
+                continue;
+            }
+            if !self.is_csr_meet_eligible(a) || !self.is_csr_meet_eligible(b) {
+                continue;
+            }
+            if self.beings[a as usize].at != here || self.beings[b as usize].at != here {
+                continue;
+            }
+            self.own_dice(0xD1A7_C5A1_0000_0000u64 ^ (u64::from(a) << 32) ^ u64::from(b));
+            self.meet(a, b, here);
+        }
+        pairs.clear();
+        self.venue_csr_pairs = pairs;
+        stats
+    }
+
+    /// Enables the [`PhaseWheel`] scheduler, non-lossy [`CityRumorBoard`] tracking,
+    /// and non-lossy [`crate::living::batch::DirtyVenueCsr`] dirty-venue tracking.
     pub fn enable_turbo(&mut self) {
         self.enable_phase_wheel();
         self.init_rumor_board();
+        self.init_venue_csr();
     }
 
-    /// Whether either the phase wheel or rumor ring fast path is active.
+    /// Whether any turbo accelerator (phase wheel, rumor board, or dirty-venue CSR
+    /// meeting batcher) is active.
     pub fn is_turbo(&self) -> bool {
-        self.phase_wheel.is_some() || self.rumor_board.is_some()
+        self.phase_wheel.is_some() || self.rumor_board.is_some() || self.venue_csr_meet
     }
 
     /// Whether O(1) rumor ring replacement is active (`FP_ERIS_RUMOR=1`).
@@ -1382,6 +1568,9 @@ impl World {
 
     /// Lives through `seconds` of game time.
     pub fn advance(&mut self, seconds: Time) {
+        if self.venue_csr_meet && !self.venue_csr_seeded {
+            self.init_venue_csr();
+        }
         let end = self.now + seconds;
         while self.now < end {
             // With somebody watching, the street moves in between.
@@ -1852,6 +2041,9 @@ impl World {
         };
         let seconds = (seconds * pace).max(5.0) as Time;
         self.land.places[from as usize].here.retain(|&o| o != id);
+        if self.is_person(id) {
+            self.mark_venue_dirty(from);
+        }
         let own_car = mode == Mode::Drive && self.is_person(id) && self.who(id).car == Some(from);
         let mut arrive = self.now + seconds;
         let (mut crash, mut staged) = (false, false);
@@ -1920,6 +2112,9 @@ impl World {
         let place = trip.plan.place;
         self.beings[id as usize].at = place;
         self.land.places[place as usize].here.push(id);
+        if self.is_person(id) {
+            self.mark_venue_dirty(place);
+        }
         if self.is_player(id) {
             self.turns_up_again(id, place);
         }
@@ -2014,6 +2209,9 @@ impl World {
             self.recycle_why_buf(trip.plan.why);
             self.beings[id as usize].at = at;
             self.land.places[at as usize].here.push(id);
+            if self.is_person(id) {
+                self.mark_venue_dirty(at);
+            }
         }
         self.settle_work(id);
         self.beings[id as usize].act = Act::Idle;
@@ -2379,6 +2577,14 @@ impl World {
                 self.newcomer(t);
             }
         }
+        if self.venue_csr_meet {
+            if !self.venue_csr_seeded {
+                self.init_venue_csr();
+            }
+            if self.venue_csr.has_dirty() {
+                let _ = self.dispatch_dirty_venue_meets();
+            }
+        }
         if let Some(t) = t_hr {
             self.adv_prof.hourly_ns += t.elapsed().as_nanos() as u64;
         }
@@ -2405,6 +2611,9 @@ impl World {
             }
         } else {
             self.land.places[at as usize].here.retain(|&o| o != id);
+            if self.is_person(id) {
+                self.mark_venue_dirty(at);
+            }
         }
         if self.is_person(id) {
             self.people.retain(|&o| o != id);
@@ -2799,5 +3008,266 @@ mod turbo_tests {
             (dist_after - len_after).abs() < 1e-2,
             "route_dist_fast must reflect edited roads (dist={dist_after}, legs={len_after})"
         );
+    }
+
+    #[test]
+    fn dirty_venue_csr_marks_dirty_on_arrive_depart_and_interrupt_and_enforces_6h_cooldown() {
+        let mut w = World::small(7);
+        let m0 = w.all_money();
+        w.enable_venue_csr_meet();
+        assert!(w.is_venue_csr_meet_enabled());
+        assert!(w.is_turbo());
+
+        let a = w.people[0];
+        let b = w.people[1];
+        let c = w.people[2];
+        let venue = w
+            .land
+            .places
+            .iter()
+            .position(|p| p.here.is_empty() && !p.kind.wild())
+            .expect("empty town venue") as PlaceId;
+        let venue2 = w
+            .land
+            .places
+            .iter()
+            .enumerate()
+            .position(|(i, p)| i as PlaceId != venue && p.here.is_empty() && !p.kind.wild())
+            .expect("second empty town venue") as PlaceId;
+
+        let t0 = 12 * HOUR;
+        w.now = t0;
+        for id in [a, b, c] {
+            w.beings[id as usize].felt = t0;
+            w.beings[id as usize].hunger = 0.1;
+            w.beings[id as usize].tired = 0.1;
+            w.beings[id as usize].health = 1.0;
+            let p = w.who_mut(id);
+            p.car = None;
+            p.drunk = 0.0;
+            p.nature.hot = 0.1;
+            p.nature.kind = 0.8;
+        }
+        w.who_mut(a).ties.retain(|t| t.who != b);
+        w.who_mut(a).sync_tie_cache();
+        w.who_mut(b).ties.retain(|t| t.who != a);
+        w.who_mut(b).sync_tie_cache();
+
+        // Departure marks origin venue dirty.
+        let from_a = w.beings[a as usize].at;
+        w.venue_csr.clear_dirty();
+        assert!(!w.venue_csr.has_dirty());
+        w.set_off(
+            a,
+            Plan {
+                act: Act::Idle,
+                place: venue,
+                lasts: 2 * HOUR,
+                why: Vec::new(),
+            },
+        );
+        assert!(w.beings[a as usize].trip.is_some());
+        assert!(
+            w.venue_csr.is_dirty(from_a as usize),
+            "set_off departure must mark origin venue dirty"
+        );
+
+        // Arrival with singleton marks venue dirty and skips small (< 2).
+        w.venue_csr.clear_dirty();
+        w.arrive(a);
+        assert!(w.venue_csr.is_dirty(venue as usize));
+        let s1 = w.dispatch_dirty_venue_meets();
+        assert_eq!(s1.dirty_venues_visited, 1);
+        assert_eq!(s1.skipped_small, 1);
+        assert_eq!(s1.pairs_emitted, 0);
+
+        // Second citizen arrives -> dirty venue emits (a, b) and updates real ties.
+        w.set_off(
+            b,
+            Plan {
+                act: Act::Idle,
+                place: venue,
+                lasts: 2 * HOUR,
+                why: Vec::new(),
+            },
+        );
+        w.venue_csr.clear_dirty();
+        w.arrive(b);
+        assert!(w.venue_csr.is_dirty(venue as usize));
+        let s2 = w.dispatch_dirty_venue_meets();
+        assert_eq!(s2.dirty_venues_visited, 1);
+        assert_eq!(s2.pairs_emitted, 1);
+        assert_eq!(s2.skipped_cooldown, 0);
+        assert!(
+            w.who(a).tie(b).is_some_and(|t| t.met == t0),
+            "live World::meet must record meeting at t0"
+        );
+
+        // 1 second before 6 * HOUR cooldown expires -> blocked in O(1).
+        w.now = t0 + 6 * HOUR - 1;
+        w.mark_venue_dirty(venue);
+        let s3 = w.dispatch_dirty_venue_meets();
+        assert_eq!(s3.dirty_venues_visited, 1);
+        assert_eq!(s3.pairs_emitted, 0);
+        assert_eq!(s3.skipped_cooldown, 1);
+
+        // Exactly at +6 * HOUR -> eligible again and updates tie timestamp.
+        w.now = t0 + 6 * HOUR;
+        w.mark_venue_dirty(venue);
+        let s4 = w.dispatch_dirty_venue_meets();
+        assert_eq!(s4.dirty_venues_visited, 1);
+        assert_eq!(s4.pairs_emitted, 1);
+        assert_eq!(s4.skipped_cooldown, 0);
+        assert!(
+            w.who(a).tie(b).is_some_and(|t| t.met == t0 + 6 * HOUR),
+            "meeting must re-enable at exact 6 * HOUR boundary"
+        );
+
+        // Mid-trip interrupt marks the drop-off venue dirty (`Act::Sleep` at `from_c`
+        // prevents `set_off_inner` and `meet_people` from marking `from_c`, isolating
+        // `interrupt`'s own `mark_venue_dirty`).
+        let from_c = w.beings[c as usize].at;
+        w.set_off(
+            c,
+            Plan {
+                act: Act::Idle,
+                place: venue2,
+                lasts: HOUR,
+                why: Vec::new(),
+            },
+        );
+        assert!(w.beings[c as usize].trip.is_some());
+        w.venue_csr.clear_dirty();
+        w.interrupt(
+            c,
+            Plan {
+                act: Act::Sleep,
+                place: from_c,
+                lasts: HOUR,
+                why: Vec::new(),
+            },
+        );
+        assert!(
+            w.venue_csr.is_dirty(from_c as usize),
+            "interrupt mid-trip must mark drop-off venue dirty"
+        );
+        assert_eq!(w.all_money(), m0, "money must remain strictly conserved");
+    }
+
+    #[test]
+    fn dirty_venue_csr_live_world_determinism_money_conservation_and_fold_roundtrip() {
+        let run_csr = |direct_field: bool| {
+            let mut w = World::small(19);
+            let m0 = w.all_money();
+            if direct_field {
+                w.venue_csr_meet = true;
+            } else {
+                w.enable_venue_csr_meet();
+            }
+            w.advance(3 * DAY);
+            assert_eq!(w.all_money(), m0, "CSR money drift");
+            for (eid, ev) in w.book.events.numbered().skip(1) {
+                assert!(ev.cause < eid, "causal order violated: ev={eid} cause={}", ev.cause);
+            }
+            let stats = w.venue_csr_stats();
+            assert!(
+                stats.dirty_venues_visited > 0 && stats.pairs_emitted > 0,
+                "live CSR must visit dirty venues and emit pairs, got {stats:?}"
+            );
+            let digest = w
+                .people
+                .iter()
+                .filter(|&&id| w.beings[id as usize].alive)
+                .fold(0xcbf2_9ce4_8422_2325u64, |h, &id| {
+                    let p = w.who(id);
+                    h.wrapping_mul(0x100_0000_01b3)
+                        ^ u64::from(id)
+                        ^ (p.money as u64)
+                        ^ (p.ties.len() as u64).rotate_left(17)
+                });
+            (
+                w.now,
+                w.all_money(),
+                w.people.len(),
+                w.book.events.len(),
+                w.tally.decisions,
+                stats,
+                digest,
+            )
+        };
+
+        let r1 = run_csr(false);
+        let r2 = run_csr(false);
+        assert_eq!(r1, r2, "wired DirtyVenueCsr path must be bit-for-bit deterministic");
+        // Direct field opt-in matches `enable_venue_csr_meet()` bit-for-bit.
+        let d1 = run_csr(true);
+        let d2 = run_csr(true);
+        assert_eq!(d1, d2, "direct venue_csr_meet field opt-in must be deterministic");
+        assert_eq!(
+            d1, r1,
+            "direct venue_csr_meet = true must match enable_venue_csr_meet() bit-for-bit"
+        );
+
+        // Fold / unfold round-trip adds zero bytes and preserves money + CSR cooldown seeding.
+        let mut wf = World::small(23);
+        let m0 = wf.all_money();
+        wf.enable_venue_csr_meet();
+        wf.advance(DAY);
+        assert_eq!(wf.all_money(), m0);
+        let land = wf.land.clone();
+        let bytes = wf.fold();
+        let mut wu = World::unfold(land, &bytes);
+        assert!(!wu.is_venue_csr_meet_enabled());
+        wu.enable_venue_csr_meet();
+        wu.advance(DAY);
+        assert_eq!(wu.all_money(), m0, "money drift after CSR fold/unfold");
+        assert!(wu.venue_csr_stats().pairs_emitted > 0);
+
+        // Non-lossy `enable_turbo()` remains bit-exact with stock World.
+        let mut stock = World::small(7);
+        stock.advance(2 * DAY);
+        let mut turbo = World::small(7);
+        turbo.enable_turbo();
+        turbo.advance(2 * DAY);
+        assert_eq!(turbo.all_money(), stock.all_money());
+        assert_eq!(turbo.people.len(), stock.people.len());
+        assert_eq!(turbo.book.events.len(), stock.book.events.len());
+    }
+
+    #[test]
+    fn dirty_venue_csr_empty_and_shrunk_worlds_never_panic() {
+        // 1. Completely empty world (0 places, 0 beings).
+        let mut empty = World::empty(Land::default(), 1);
+        empty.enable_venue_csr_meet();
+        empty.mark_venue_dirty(0);
+        let s0 = empty.dispatch_dirty_venue_meets();
+        assert_eq!(s0, crate::living::batch::MeetBatchStats::default());
+        empty.advance(2 * HOUR);
+        assert_eq!(empty.now, 2 * HOUR);
+
+        // 2. Direct unseeded `venue_csr_meet = true` on empty world.
+        let mut unseeded = World::empty(Land::default(), 2);
+        unseeded.venue_csr_meet = true;
+        assert_eq!(
+            unseeded.dispatch_dirty_venue_meets(),
+            crate::living::batch::MeetBatchStats::default()
+        );
+
+        // 3. Shrunk places and shrunk beings after dirtying high venue indices.
+        let mut shrunk = World::small(5);
+        shrunk.enable_venue_csr_meet();
+        let hi = (shrunk.land.places.len() - 1) as PlaceId;
+        shrunk.mark_venue_dirty(hi);
+        shrunk.land.places.truncate(2);
+        let _ = shrunk.dispatch_dirty_venue_meets();
+        assert_eq!(shrunk.venue_csr.venues(), 2);
+
+        shrunk.beings.truncate(3);
+        shrunk.people.retain(|&id| (id as usize) < 3);
+        for p in &mut shrunk.land.places {
+            p.here.retain(|&id| (id as usize) < 3);
+        }
+        shrunk.mark_venue_dirty(0);
+        let _ = shrunk.dispatch_dirty_venue_meets();
     }
 }

@@ -994,6 +994,12 @@ impl IslandGame {
         &self.scene.layout
     }
 
+    /// Compact read-only snapshot of live island society, traffic, and acoustics.
+    #[must_use]
+    pub fn society_snapshot(&self) -> super::society_live::IslandSocietySnapshot {
+        self.alive.society_snapshot()
+    }
+
     /// What the body is doing, for the HUD and animation.
     pub fn avatar_mode(&self) -> AvatarMode {
         if self.driving.is_some() { AvatarMode::Driving } else { self.anim.mode }
@@ -2100,7 +2106,23 @@ impl IslandGame {
             Some((fps, ms, scale)) => format!("{fps:.0} fps  {ms:.1} ms  res {:.0}%", scale * 100.0),
             None => format!("scripted  t {frame_time:.2}s"),
         };
-        let lines = [mode.to_string(), format!("x {:.0}  y {:.1}  z {:.0}   {}", p.x, p.y, p.z, self.alive.weather.label()), fps];
+        let soc = self.alive.society_snapshot();
+        let society = format!(
+            "society  d{} {:02}:00  drv {}  cong {:.0}%  disp {}  news {}  {:.0} dB",
+            soc.day,
+            soc.hour,
+            soc.active_drivers,
+            soc.mean_congestion * 100.0,
+            soc.active_dispatches,
+            soc.active_memes,
+            soc.ambient_db_spl,
+        );
+        let lines = [
+            mode.to_string(),
+            format!("x {:.0}  y {:.1}  z {:.0}   {}", p.x, p.y, p.z, self.alive.weather.label()),
+            fps,
+            society,
+        ];
         let mut texts: Vec<HudText> = lines.into_iter().enumerate().map(|(k, text)| HudText { pos: Vec2::new(0.025, 0.035 + 0.025 * k as f32), size_px: 14.0, rgba: [0.85, 0.9, 0.95, 0.85], text }).collect();
         let mut rects = Vec::new();
         if let (Some(i), true) = (self.driving, self.view_mode != ViewMode::Free) {

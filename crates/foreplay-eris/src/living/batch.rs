@@ -568,6 +568,12 @@ pub struct DirtyVenueCsr {
     max_pairs_per_venue: usize,
 }
 
+impl Default for DirtyVenueCsr {
+    fn default() -> Self {
+        Self::with_capacity(0, 0)
+    }
+}
+
 impl DirtyVenueCsr {
     /// Pre-allocates CSR storage for `venues` venues and `citizens` citizens.
     pub fn with_capacity(venues: usize, citizens: usize) -> Self {
@@ -593,11 +599,55 @@ impl DirtyVenueCsr {
         self.venues
     }
 
+    /// Resizes venue-indexed tables to cover `venues` venues while preserving
+    /// existing dirty bits for still-valid venues and masking out any stale bits
+    /// at or above `venues`.
+    pub fn ensure_venues(&mut self, venues: usize) {
+        let words = venues.div_ceil(64);
+        if self.venues == venues
+            && self.offsets.len() == venues + 1
+            && self.cursor.len() == venues
+            && self.dirty_venues.len() == words
+        {
+            return;
+        }
+        let old_venues = self.venues;
+        let shrunk = venues < old_venues;
+        let tail = self
+            .offsets
+            .get(old_venues)
+            .copied()
+            .unwrap_or(0)
+            .min(self.members.len() as u32);
+        self.venues = venues;
+        if shrunk {
+            self.offsets.resize(venues + 1, 0);
+            self.offsets.fill(0);
+            self.members.clear();
+        } else {
+            self.offsets.resize(venues + 1, tail);
+        }
+        self.cursor.resize(venues, 0);
+        self.dirty_venues.resize(words, 0);
+        if let Some(last) = self.dirty_venues.last_mut() {
+            let rem = venues & 63;
+            if rem != 0 {
+                *last &= (1u64 << rem) - 1;
+            }
+        }
+    }
+
     /// Returns the contiguous slice of citizens currently at `venue`.
     #[inline]
     pub fn venue_members(&self, venue: usize) -> &[u32] {
+        if venue >= self.venues || venue + 1 >= self.offsets.len() {
+            return &[];
+        }
         let start = self.offsets[venue] as usize;
         let end = self.offsets[venue + 1] as usize;
+        if start > end || end > self.members.len() {
+            return &[];
+        }
         &self.members[start..end]
     }
 
@@ -609,6 +659,42 @@ impl DirtyVenueCsr {
         }
     }
 
+    /// Returns `true` if `venue` is marked dirty.
+    #[inline]
+    pub fn is_dirty(&self, venue: usize) -> bool {
+        venue < self.venues
+            && self
+                .dirty_venues
+                .get(venue >> 6)
+                .is_some_and(|&word| (word & (1u64 << (venue & 63))) != 0)
+    }
+
+    /// Returns `true` if at least one venue is currently marked dirty.
+    #[inline]
+    pub fn has_dirty(&self) -> bool {
+        self.dirty_venues.iter().any(|&w| w != 0)
+    }
+
+    /// Number of venues currently marked dirty.
+    #[inline]
+    pub fn dirty_venue_count(&self) -> usize {
+        self.dirty_venues
+            .iter()
+            .map(|w| w.count_ones() as usize)
+            .sum()
+    }
+
+    /// Records `now_s` as the latest meeting timestamp for `citizen`, growing
+    /// `last_met_s` lazily when new citizen IDs appear.
+    #[inline]
+    pub fn record_met(&mut self, citizen: u32, now_s: f32) {
+        let idx = citizen as usize;
+        if idx >= self.last_met_s.len() {
+            self.last_met_s.resize(idx + 1, f32::NEG_INFINITY);
+        }
+        self.last_met_s[idx] = now_s;
+    }
+
     /// Clears all dirty venue bits.
     #[inline]
     pub fn clear_dirty(&mut self) {
@@ -618,8 +704,9 @@ impl DirtyVenueCsr {
     /// Marks every venue with at least two members as dirty.
     pub fn mark_populated_dirty(&mut self) {
         self.dirty_venues.fill(0);
-        for v in 0..self.venues {
-            if self.offsets[v + 1] - self.offsets[v] >= 2 {
+        let limit = self.venues.min(self.offsets.len().saturating_sub(1));
+        for v in 0..limit {
+            if self.offsets[v + 1].saturating_sub(self.offsets[v]) >= 2 {
                 self.dirty_venues[v >> 6] |= 1u64 << (v & 63);
             }
         }
@@ -629,6 +716,20 @@ impl DirtyVenueCsr {
     ///
     /// Performs zero heap allocations once capacities cover `venues` and `venue_of_citizen.len()`.
     pub fn rebuild_csr(&mut self, venue_of_citizen: &[u32]) {
+        self.rebuild_csr_inner(venue_of_citizen, true);
+    }
+
+    /// Rebuilds the CSR table via 2-pass counting sort while preserving the
+    /// caller-maintained `dirty_venues` bitset (for example, bits marked on
+    /// live arrivals, departures, and interrupts).
+    ///
+    /// Performs zero heap allocations once capacities cover `venues` and
+    /// `venue_of_citizen.len()`.
+    pub fn rebuild_csr_preserving_dirty(&mut self, venue_of_citizen: &[u32]) {
+        self.rebuild_csr_inner(venue_of_citizen, false);
+    }
+
+    fn rebuild_csr_inner(&mut self, venue_of_citizen: &[u32], mark_populated: bool) {
         let venues = self.venues;
         let n_cit = venue_of_citizen.len();
 
@@ -645,9 +746,16 @@ impl DirtyVenueCsr {
         if self.dirty_venues.len() != words {
             self.dirty_venues.resize(words, 0);
         }
-        self.dirty_venues.fill(0);
+        if mark_populated {
+            self.dirty_venues.fill(0);
+        } else if let Some(last) = self.dirty_venues.last_mut() {
+            let rem = venues & 63;
+            if rem != 0 {
+                *last &= (1u64 << rem) - 1;
+            }
+        }
 
-        if self.last_met_s.len() < n_cit {
+        if self.last_met_s.len() != n_cit {
             self.last_met_s.resize(n_cit, f32::NEG_INFINITY);
         }
 
@@ -659,14 +767,14 @@ impl DirtyVenueCsr {
             }
         }
 
-        // Prefix sum into offsets & cursor; mark populated venues dirty.
+        // Prefix sum into offsets & cursor; optionally mark populated venues dirty.
         let mut acc = 0u32;
         for vi in 0..venues {
             let cnt = self.offsets[vi + 1];
             self.offsets[vi] = acc;
             self.cursor[vi] = acc;
             acc += cnt;
-            if cnt >= 2 {
+            if mark_populated && cnt >= 2 {
                 self.dirty_venues[vi >> 6] |= 1u64 << (vi & 63);
             }
         }
@@ -696,6 +804,17 @@ impl DirtyVenueCsr {
         cooldown_s: f32,
         mut on_pair: impl FnMut(u32, u32),
     ) -> MeetBatchStats {
+        self.dispatch_dirty_meets_by_venue(now_s, cooldown_s, |_venue, a, b| on_pair(a, b))
+    }
+
+    /// Like [`Self::dispatch_dirty_meets`], passing `(venue, a, b)` for each
+    /// emitted meeting pair.
+    pub fn dispatch_dirty_meets_by_venue(
+        &mut self,
+        now_s: f32,
+        cooldown_s: f32,
+        mut on_pair: impl FnMut(usize, u32, u32),
+    ) -> MeetBatchStats {
         let mut stats = MeetBatchStats::default();
         let cap = self.max_pairs_per_venue;
         let venues = self.venues;
@@ -723,7 +842,7 @@ impl DirtyVenueCsr {
 
                 let start = offsets[v] as usize;
                 let end = offsets[v + 1] as usize;
-                if end - start < 2 || cap == 0 {
+                if end > members.len() || end.saturating_sub(start) < 2 || cap == 0 {
                     stats.skipped_small += 1;
                     continue;
                 }
@@ -774,10 +893,10 @@ impl DirtyVenueCsr {
                         last_met[c5] = now_s;
                         last_met[c6] = now_s;
                         last_met[c7] = now_s;
-                        on_pair(u0, u1);
-                        on_pair(u2, u3);
-                        on_pair(u4, u5);
-                        on_pair(u6, u7);
+                        on_pair(v, u0, u1);
+                        on_pair(v, u2, u3);
+                        on_pair(v, u4, u5);
+                        on_pair(v, u6, u7);
                         pairs_here += 4;
                         if pairs_here >= cap {
                             break;
@@ -806,7 +925,7 @@ impl DirtyVenueCsr {
                         if let Some(first) = pending.take() {
                             last_met[first as usize] = now_s;
                             last_met[ci] = now_s;
-                            on_pair(first, u);
+                            on_pair(v, first, u);
                             pairs_here += 1;
                             if pairs_here >= cap {
                                 break;
@@ -829,7 +948,7 @@ impl DirtyVenueCsr {
                         if let Some(first) = pending.take() {
                             last_met[first as usize] = now_s;
                             last_met[ci] = now_s;
-                            on_pair(first, cit);
+                            on_pair(v, first, cit);
                             pairs_here += 1;
                             if pairs_here >= cap {
                                 break;
@@ -1356,5 +1475,71 @@ mod tests {
         assert_eq!(r.venues, 64);
         assert_eq!(r.pairs_emitted, r.naive_pairs_emitted);
         assert!(r.max_mood_diff <= 1e-6, "max_mood_diff={}", r.max_mood_diff);
+    }
+
+    #[test]
+    fn csr_ensure_venues_and_preserving_dirty_handle_growth_shrink_and_by_venue_dispatch() {
+        let mut csr = DirtyVenueCsr::default();
+        assert_eq!(csr.venues(), 0);
+        assert!(!csr.has_dirty());
+        assert!(csr.venue_members(0).is_empty());
+
+        // Grow across the 64-venue word boundary, mark venues 2 and 68 dirty.
+        csr.ensure_venues(70);
+        csr.mark_dirty(2);
+        csr.mark_dirty(68);
+        assert_eq!(csr.dirty_venue_count(), 2);
+        assert!(csr.is_dirty(2));
+        assert!(csr.is_dirty(68));
+
+        // Shrink below 64: stale bit 68 is masked out while venue 2 stays dirty.
+        csr.ensure_venues(10);
+        assert_eq!(csr.venues(), 10);
+        assert_eq!(csr.dirty_venue_count(), 1);
+        assert!(csr.is_dirty(2));
+        assert!(!csr.is_dirty(68));
+
+        // Rebuild preserving dirty bits: venue 5 has 4 citizens but is NOT dirty.
+        let venue_of = vec![2u32, 5, 2, 5, 5, 5, u32::MAX];
+        csr.rebuild_csr_preserving_dirty(&venue_of);
+        assert!(csr.is_dirty(2));
+        assert!(!csr.is_dirty(5));
+        assert_eq!(csr.venue_members(2), &[0, 2]);
+        assert_eq!(csr.venue_members(5), &[1, 3, 4, 5]);
+
+        let mut pairs = Vec::new();
+        let stats = csr.dispatch_dirty_meets_by_venue(10_000.0, MEET_COOLDOWN_S, |v, a, b| {
+            pairs.push((v, a, b));
+        });
+        assert_eq!(stats.dirty_venues_visited, 1);
+        assert_eq!(stats.pairs_emitted, 1);
+        assert_eq!(pairs, vec![(2, 0, 2)]);
+        assert!(!csr.has_dirty());
+
+        // Growing venues AFTER a rebuild preserves valid offsets for both existing
+        // and newly appended empty venues without panicking or underflowing.
+        csr.ensure_venues(16);
+        assert_eq!(csr.venues(), 16);
+        assert_eq!(csr.venue_members(2), &[0, 2]);
+        assert_eq!(csr.venue_members(5), &[1, 3, 4, 5]);
+        assert!(csr.venue_members(10).is_empty());
+        assert!(csr.venue_members(15).is_empty());
+        csr.mark_populated_dirty();
+        assert_eq!(csr.dirty_venue_count(), 2);
+        assert!(csr.is_dirty(2));
+        assert!(csr.is_dirty(5));
+        assert!(!csr.is_dirty(10));
+        csr.clear_dirty();
+
+        // record_met enforces cooldown for newly grown citizen IDs as well.
+        csr.record_met(9, 10_000.0);
+        assert_eq!(csr.last_met_s.len(), 10);
+        assert_eq!(csr.last_met_s[9], 10_000.0);
+
+        // Shrinking all the way to 0 venues clears slices cleanly with zero panics.
+        csr.ensure_venues(0);
+        assert_eq!(csr.venues(), 0);
+        assert!(!csr.has_dirty());
+        assert!(csr.venue_members(0).is_empty());
     }
 }

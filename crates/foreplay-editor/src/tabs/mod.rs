@@ -27,6 +27,7 @@ pub(crate) mod rock_forge;
 pub(crate) mod rock_terrain;
 pub mod script;
 pub mod shader_editor;
+pub mod society_studio;
 pub mod spreadsheet;
 pub(crate) mod terrain_brush;
 pub mod threejs_studio;
@@ -71,6 +72,7 @@ pub enum EditorTab {
     NeptuneBuilder,
     Florist,
     ArborStudio,
+    SocietyStudio,
 }
 
 impl EditorTab {
@@ -105,6 +107,7 @@ impl EditorTab {
             Self::NeptuneBuilder => "Neptune Shore Builder",
             Self::Florist => "Florist (place anything)",
             Self::ArborStudio => "Arbor Studio (2,237 Species)",
+            Self::SocietyStudio => "Society Studio (Eris)",
         }
     }
 }
@@ -124,6 +127,7 @@ pub fn build_default_dock_state() -> DockState<EditorTab> {
         EditorTab::MandalaGraph,
         EditorTab::Florist,
         EditorTab::ArborStudio,
+        EditorTab::SocietyStudio,
         EditorTab::PersonaStudio,
         EditorTab::NeptuneBuilder,
         EditorTab::ScriptView,
@@ -255,6 +259,9 @@ impl TabViewer for EditorTabViewer<'_> {
             }
             EditorTab::Florist => florist::show(self.app, ui),
             EditorTab::ArborStudio => arbor_studio::show(self.app, ui),
+            EditorTab::SocietyStudio => {
+                self.app.society_studio.draw_ui(ui);
+            }
         }
     }
 }
@@ -322,6 +329,21 @@ mod tests {
         let mut app = ForeplayEditorApp::new("NeptuneBuilderTabTest");
         let mut tab = EditorTab::NeptuneBuilder;
         assert_eq!(tab.title(), "Neptune Shore Builder");
+        assert!(build_default_dock_state().find_tab(&tab).is_some());
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut viewer = EditorTabViewer::new(&mut app);
+            viewer.ui(ui, &mut tab);
+        });
+        assert!(!out.shapes.is_empty());
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn society_studio_tab_is_registered_and_renders_headlessly() {
+        let mut app = ForeplayEditorApp::new("SocietyStudioTabTest");
+        let mut tab = EditorTab::SocietyStudio;
+        assert_eq!(tab.title(), "Society Studio (Eris)");
         assert!(build_default_dock_state().find_tab(&tab).is_some());
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {

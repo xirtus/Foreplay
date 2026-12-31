@@ -2,6 +2,7 @@
 //! draws, holding the clock and weather ([`WeatherSystem`]), the GPU rain
 //! ([`RainPass`]: falling streaks, ground splashes, lightning bolts), the
 //! procedural sound ([`GameAudio`]), the AI traffic ([`Traffic`]), the
+//! live town society bridge ([`IslandSocietyBridge`]), the
 //! passers-by ([`Crowd`]) and the ground marks (footprints, tyre ruts, skid
 //! marks pressed into the renderer's `GroundDeformField`).
 //!
@@ -16,6 +17,9 @@ use super::drive::Garage;
 use super::crowd::Crowd;
 use super::riders::Riders;
 use super::game::IslandGame;
+use super::society_live::{
+    IslandSocietyBridge, IslandSocietySnapshot, merge_crowd_histograms, nearest_plaza_distance_m,
+};
 use super::traffic::Traffic;
 use super::weather::WeatherSystem;
 use super::world::IslandWorld;
@@ -23,12 +27,14 @@ use super::{DynDraw, OverlayPass, PlayFrame, PlayInput, TexturedDraw};
 use crate::render::{Env, GroundStamp};
 use crate::scene::Scene;
 use bevy_math::{Mat4, Vec2, Vec3};
-use foreplay_audio::{EngineTelemetry, IslandAmbience, IslandSound, StepSurface};
+use foreplay_audio::{CrowdMoodHistogram, EngineTelemetry, IslandAmbience, IslandSound, StepSurface};
 use foreplay_core::world_groundwork::{ColliderSurfaceType, GameplayEvent, GameplayEventBus, GameplayEventCursor};
+use foreplay_eris::society::{HostIncident, RoadGraph};
 use foreplay_gameplay::{AvatarEvent, AvatarMode, Surface, VehicleEvent, WorldQuery};
 use std::sync::Arc;
 
 const DT: f32 = super::game::DT;
+const SOCIETY_SEED: u64 = 0x50C1_E771_FE4B_0001;
 
 /// Everything that makes the island feel alive.
 pub struct Alive {
@@ -36,6 +42,7 @@ pub struct Alive {
     pub rain: RainPass,
     pub audio: GameAudio,
     pub traffic: Traffic,
+    pub society: IslandSocietyBridge,
     pub crowd: Option<Crowd>,
     /// Friends at soccer, hacky sack and hockey.
     pub games: super::pitch::Games,
@@ -66,6 +73,7 @@ pub struct Alive {
     prev_eye: Option<Vec3>,
     amb_t: f32,
     shore: f32,
+    society_hist: CrowdMoodHistogram,
     blade_prog: f32,
     tick: u64,
     rng: u64,
@@ -73,7 +81,11 @@ pub struct Alive {
 
 impl std::fmt::Debug for Alive {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Alive").field("clock", &self.weather.label()).field("traffic", &self.traffic.active()).finish()
+        f.debug_struct("Alive")
+            .field("clock", &self.weather.label())
+            .field("traffic", &self.traffic.active())
+            .field("society_edges", &self.society.graph().edge_count())
+            .finish()
     }
 }
 
@@ -145,11 +157,15 @@ impl Alive {
         let games = crowd.as_ref().map(|c| super::pitch::Games::new(lay, &world, &c.stands));
         let bus = GameplayEventBus::default();
         let cursor = bus.subscribe();
+        let traffic = Traffic::new(lay);
+        let society = IslandSocietyBridge::new(lay, &traffic, SOCIETY_SEED);
+        let society_hist = society.mood_histogram();
         Self {
             weather,
             rain: RainPass::default(),
             audio: GameAudio::new(),
-            traffic: Traffic::new(lay),
+            traffic,
+            society,
             crowd,
             games: games.unwrap_or_default(),
             riders: None,
@@ -171,11 +187,19 @@ impl Alive {
             prev_eye: None,
             amb_t: 0.0,
             shore: 60.0,
+            society_hist,
             blade_prog: 1.0,
             tick: 0,
             rng: 0x7777_1234_5678_9abc,
             scene,
         }
+    }
+
+    /// Compact read-only snapshot of live island society, traffic congestion,
+    /// dispatches, and crowd acoustics.
+    #[must_use]
+    pub fn society_snapshot(&self) -> IslandSocietySnapshot {
+        self.society.snapshot(&self.traffic)
     }
 
     fn rand(&mut self) -> f32 {
@@ -240,6 +264,8 @@ impl Alive {
         walk_avoid.extend(player);
         walk_avoid.extend(a.bailout.positions());
         a.traffic.step(DT, &mut g.garage, &world, g.driving, a.eye, &walk_avoid);
+        a.society.sync_traffic(&mut a.traffic);
+        a.society.step(DT);
         a.bailout.step(&mut g.garage, &mut a.traffic, a.riders.as_ref(), &world, a.eye, t);
         a.games.step(DT, anim.pos, &world);
         if let Some(c) = a.crowd.as_mut() {
@@ -326,10 +352,13 @@ impl Alive {
         {
             b.sounds(s.clock, &mut a.audio.mix);
         }
-        if let Some(c) = &mut a.crowd {
+        let local_crowd_hist = if let Some(c) = &mut a.crowd {
             c.sound_lag = a.audio.lag();
             c.sounds(&mut a.audio.mix);
-        }
+            Some(if a.eye.is_finite() { c.crowd_mood_histogram(a.eye) } else { CrowdMoodHistogram::CALM_EMPTY })
+        } else {
+            None
+        };
 
         // ---- cars: engines, tyres, crashes, ruts and skid marks
         a.wheel_marks.resize(g.garage.cars.len(), [Vec3::splat(f32::MAX); 4]);
@@ -357,7 +386,12 @@ impl Alive {
                         a.bus.publish(GameplayEvent::VehicleImpact { vehicle_id: i as u64, position: point.to_array(), normal: normal.to_array(), surface: ColliderSurfaceType::Metal, impulse });
                     }
                     VehicleEvent::GlassShattered { pos, .. } => a.audio.mix.play(IslandSound::Glass { pos }),
-                    VehicleEvent::Exploded { pos } => a.audio.mix.play(IslandSound::Explosion { pos }),
+                    VehicleEvent::Exploded { pos } => {
+                        a.audio.mix.play(IslandSound::Explosion { pos });
+                        if let Some(edge) = a.society.nearest_edge(&a.traffic, pos, 60.0) {
+                            let _ = a.society.report_incident(HostIncident::Fire { edge, severity_u8: 3 });
+                        }
+                    }
                     VehicleEvent::Landed { speed } if speed > 3.0 => a.audio.mix.play(IslandSound::Crash { pos: car.pos, impulse: speed * 40.0 }),
                     _ => {}
                 }
@@ -501,6 +535,13 @@ impl Alive {
             if a.tick < 40 {
                 a.audio.mix.snap_ambience();
             }
+            a.society.set_listener_distance_m(nearest_plaza_distance_m(lay, e));
+            a.society_hist = a.society.push_acoustics(&mut a.audio);
+            if let Some(local) = local_crowd_hist {
+                a.audio.apply_society_acoustics(merge_crowd_histograms(local, a.society_hist));
+            }
+        } else if let Some(local) = local_crowd_hist {
+            a.audio.apply_society_acoustics(merge_crowd_histograms(local, a.society_hist));
         }
         a.audio.tick(DT);
     }

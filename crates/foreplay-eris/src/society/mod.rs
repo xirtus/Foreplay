@@ -178,12 +178,7 @@ impl SocietyState {
             0.0
         };
         let dual = self.town_dual_culture(town);
-        let barge_ins = self
-            .media
-            .active_in(town)
-            .iter()
-            .filter(|m| m.kind.is_interrupt() && m.sentiment.is_finite() && m.sentiment >= 0.0)
-            .count() as u32;
+        let barge_ins = u32::try_from(self.media.barge_in_count(town)).unwrap_or(u32::MAX);
         town_crowd_acoustic_profile(&dual, mean_congestion, barge_ins, total_people, distance_m)
     }
 
