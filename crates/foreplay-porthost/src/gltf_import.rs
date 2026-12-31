@@ -133,172 +133,17 @@ pub struct GlbImportedBundle {
     pub animations: Vec<GlbAnimationClip>,
 }
 
-/// Validates binary `.glb` container framing before passing bytes to `gltf-1.4.1`.
-///
-/// Mirrors `foreplay_assets::glb::validate_glb_framing` locally so `foreplay-porthost`
-/// stays free of `foreplay-assets` -> `foreplay-persona` (`bevy_ecs`, `matsynth`, `zip`).
-fn validate_glb_framing(bytes: &[u8]) -> Result<usize, GlbImportError> {
-    if bytes.len() < 12 {
-        return Err(GlbImportError::GlbBinary(format!(
-            "GLB input truncated: {} bytes (minimum 12-byte header required)",
-            bytes.len()
-        )));
-    }
-    if &bytes[..4] != b"glTF" {
-        return Err(GlbImportError::GlbBinary(
-            "missing `glTF` magic header".to_owned(),
-        ));
-    }
-    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-    if version != 2 {
-        return Err(GlbImportError::GlbBinary(format!(
-            "unsupported GLB version {version} (expected 2)"
-        )));
-    }
-    let total_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
-    if total_len < 12 {
-        return Err(GlbImportError::GlbBinary(format!(
-            "invalid GLB total_len {total_len} (< 12-byte header)"
-        )));
-    }
-    if total_len > bytes.len() {
-        return Err(GlbImportError::GlbBinary(format!(
-            "GLB total_len {total_len} exceeds input size {}",
-            bytes.len()
-        )));
-    }
-    if !total_len.is_multiple_of(4) {
-        return Err(GlbImportError::GlbBinary(format!(
-            "GLB total_len {total_len} is not 4-byte aligned"
-        )));
-    }
-
-    let mut offset = 12usize;
-    let mut chunk_index = 0usize;
-    while offset < total_len {
-        let header_end = offset.checked_add(8).ok_or_else(|| {
-            GlbImportError::GlbBinary("GLB chunk header offset overflow".to_owned())
-        })?;
-        if header_end > total_len {
-            return Err(GlbImportError::GlbBinary(format!(
-                "truncated GLB chunk {chunk_index} header at offset {offset} (total_len {total_len})"
-            )));
-        }
-        let chunk_len = u32::from_le_bytes([
-            bytes[offset],
-            bytes[offset + 1],
-            bytes[offset + 2],
-            bytes[offset + 3],
-        ]) as usize;
-        if !chunk_len.is_multiple_of(4) {
-            return Err(GlbImportError::GlbBinary(format!(
-                "GLB chunk {chunk_index} length {chunk_len} is not 4-byte aligned"
-            )));
-        }
-        let chunk_type = &bytes[offset + 4..header_end];
-        if chunk_index == 0 && chunk_type != b"JSON" {
-            return Err(GlbImportError::GlbBinary(
-                "first GLB chunk must have type `JSON`".to_owned(),
-            ));
-        }
-        if chunk_index == 1 && chunk_type != b"BIN\0" {
-            return Err(GlbImportError::GlbBinary(
-                "second GLB chunk must have type `BIN\\0`".to_owned(),
-            ));
-        }
-        let chunk_end = header_end.checked_add(chunk_len).ok_or_else(|| {
-            GlbImportError::GlbBinary(format!(
-                "GLB chunk {chunk_index} length {chunk_len} overflows offset"
-            ))
-        })?;
-        if chunk_end > total_len {
-            return Err(GlbImportError::GlbBinary(format!(
-                "GLB chunk {chunk_index} end {chunk_end} exceeds total_len {total_len}"
-            )));
-        }
-        offset = chunk_end;
-        chunk_index += 1;
-    }
-
-    if chunk_index == 0 {
-        return Err(GlbImportError::GlbBinary(
-            "GLB container contains no chunks (missing mandatory JSON chunk)".to_owned(),
-        ));
-    }
-
-    Ok(total_len)
-}
-
-/// Validates indices that `gltf-json-1.4.1`'s `Validate` indexes unchecked or omits.
-/// Mirrors `foreplay_assets::glb::validate_gltf_document_links`.
-fn validate_gltf_document_links(doc: &gltf::Document) -> Result<(), GlbImportError> {
-    let root = doc.as_json();
-    let accessor_count = root.accessors.len();
-    for (mesh_idx, mesh) in root.meshes.iter().enumerate() {
-        for (prim_idx, prim) in mesh.primitives.iter().enumerate() {
-            if let Some(pos_idx) = prim
-                .attributes
-                .get(&gltf::json::validation::Checked::Valid(
-                    gltf::Semantic::Positions,
-                ))
-                && pos_idx.value() >= accessor_count
-            {
-                return Err(GlbImportError::InvalidAccessor(format!(
-                    "meshes[{mesh_idx}].primitives[{prim_idx}].attributes.POSITION accessor {} out of bounds (accessors={accessor_count})",
-                    pos_idx.value()
-                )));
-            }
-        }
-    }
-    let node_count = root.nodes.len();
-    for (anim_idx, anim) in root.animations.iter().enumerate() {
-        for (ch_idx, channel) in anim.channels.iter().enumerate() {
-            if channel.target.node.value() >= node_count {
-                return Err(GlbImportError::InvalidAccessor(format!(
-                    "animation[{anim_idx}].channels[{ch_idx}].target.node {} out of bounds (nodes={node_count})",
-                    channel.target.node.value()
-                )));
-            }
-            if !matches!(
-                channel.target.path,
-                gltf::json::validation::Checked::Valid(_)
-            ) {
-                return Err(GlbImportError::InvalidAccessor(format!(
-                    "animation[{anim_idx}].channels[{ch_idx}].target.path is invalid"
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Parses a binary `.glb` or JSON `.gltf` slice after framing and link validation.
-fn parse_gltf_from_slice_checked(bytes: &[u8]) -> Result<gltf::Gltf, GlbImportError> {
-    let gltf = if bytes.starts_with(b"glTF") {
-        let total_len = validate_glb_framing(bytes)?;
-        gltf::Gltf::from_slice_without_validation(&bytes[..total_len])?
-    } else {
-        gltf::Gltf::from_slice_without_validation(bytes)?
-    };
-    validate_gltf_document_links(&gltf.document)?;
-    use gltf::json::validation::Validate;
-    let root = gltf.document.as_json();
-    let mut errors = Vec::new();
-    root.validate(root, gltf::json::Path::new, &mut |path, error| {
-        errors.push((path(), error));
-    });
-    if !errors.is_empty() {
-        return Err(GlbImportError::Gltf(gltf::Error::Validation(errors)));
-    }
-    Ok(gltf)
-}
-
 /// Imports glTF binary (`.glb`) or JSON (`.gltf`) slice into a complete `GlbImportedBundle`.
 pub fn import_glb_bytes_to_ir(
     bytes: &[u8],
     scene_name_override: Option<&str>,
 ) -> Result<GlbImportedBundle, GlbImportError> {
-    let gltf = parse_gltf_from_slice_checked(bytes)?;
+    let gltf = foreplay_assets::parse_gltf_from_slice_checked(bytes).map_err(|err| match err {
+        foreplay_assets::GlbLoadError::Gltf(e) => GlbImportError::Gltf(e),
+        foreplay_assets::GlbLoadError::InvalidGlbFraming(msg) => GlbImportError::GlbBinary(msg),
+        foreplay_assets::GlbLoadError::InvalidAccessor(msg) => GlbImportError::InvalidAccessor(msg),
+        other => GlbImportError::GlbBinary(other.to_string()),
+    })?;
     let (doc, blob_data) = (gltf.document, gltf.blob);
 
     let blob_ref = blob_data.as_deref();

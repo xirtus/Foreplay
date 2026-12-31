@@ -2630,6 +2630,7 @@ name = "foreplay-porthost"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-assets",
  "foreplay-ir",
  "gltf",
  "image",
@@ -5775,7 +5776,7 @@ dependencies = [
 [[package]]
 name = "savile"
 version = "0.3.0"
-source = "git+https://github.com/xirtus/savile?rev=c9202781808562b102028e5cb83a234d8f7225e3#c9202781808562b102028e5cb83a234d8f7225e3"
+source = "git+https://github.com/xirtus/savile?rev=352acda263d7771128f3f347983366cd7fac0169#352acda263d7771128f3f347983366cd7fac0169"
 dependencies = [
  "bevy_math",
 ]

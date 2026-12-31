@@ -42,6 +42,7 @@ DEFAULT_BACKOFF_SECONDS = 1.5
 MAX_BACKOFF_SECONDS = 15.0
 DEFAULT_LIMIT = 100
 GRAPHQL_PAGE_SIZE = 100
+MAX_MERGE_QUEUE_ENTRIES = 5000
 
 EXIT_OK = 0
 EXIT_BLOCKED = 1
@@ -143,12 +144,16 @@ query($owner: String!, $name: String!, $first: Int!, $after: String) {
 """
 
 QUERY_MERGE_QUEUE = """\
-query($owner: String!, $name: String!, $branch: String!) {
+query($owner: String!, $name: String!, $branch: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     mergeQueue(branch: $branch) {
       nextEntryEstimatedTimeToMerge
-      entries(first: 100) {
+      entries(first: 100, after: $after) {
         totalCount
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
         nodes {
           position
           state
@@ -353,6 +358,27 @@ def _count_threads(nodes: Any) -> tuple[int, int]:
     return unresolved, outdated_unresolved
 
 
+def _next_page_cursor(
+    page_info: Any,
+    seen_cursors: set[str],
+    context: str,
+) -> str | None:
+    """Validate GraphQL ``pageInfo`` and return the next cursor, or ``None``."""
+    if page_info is None:
+        return None
+    if not isinstance(page_info, dict):
+        raise ApiError(f"{context} malformed pageInfo payload")
+    if not bool(page_info.get("hasNextPage", False)):
+        return None
+    cursor = page_info.get("endCursor")
+    if not isinstance(cursor, str) or not cursor.strip():
+        raise ApiError(f"{context} pagination missing endCursor")
+    if cursor in seen_cursors:
+        raise ApiError(f"{context} pagination cursor stalled")
+    seen_cursors.add(cursor)
+    return cursor
+
+
 def _collect_review_thread_counts(
     owner: str,
     name: str,
@@ -366,26 +392,20 @@ def _collect_review_thread_counts(
     if not isinstance(initial_conn, dict):
         raise ApiError(f"PR #{pr_number}: malformed reviewThreads payload")
 
+    context = f"PR #{pr_number}: reviewThreads"
     unresolved, outdated_unresolved = _count_threads(initial_conn.get("nodes"))
     total_count = int(initial_conn.get("totalCount") or 0)
-    page_info = initial_conn.get("pageInfo") or {}
-    has_next = bool(page_info.get("hasNextPage", False))
-    cursor = page_info.get("endCursor")
     seen_cursors: set[str] = set()
+    cursor = _next_page_cursor(initial_conn.get("pageInfo"), seen_cursors, context)
 
-    while has_next:
-        if not cursor or not isinstance(cursor, str):
-            raise ApiError(f"PR #{pr_number}: reviewThreads pagination missing endCursor")
-        if cursor in seen_cursors:
-            raise ApiError(f"PR #{pr_number}: reviewThreads pagination cursor stalled")
-        seen_cursors.add(cursor)
-
+    while cursor is not None:
         data = _run_graphql(
             QUERY_REVIEW_THREADS,
             {"owner": owner, "name": name, "number": pr_number, "after": cursor},
             runner,
         )
-        pr_node = (data.get("repository") or {}).get("pullRequest")
+        repo_node = data.get("repository")
+        pr_node = repo_node.get("pullRequest") if isinstance(repo_node, dict) else None
         if not isinstance(pr_node, dict):
             raise ApiError(f"PR #{pr_number}: missing pullRequest during thread pagination")
         conn = pr_node.get("reviewThreads")
@@ -396,9 +416,7 @@ def _collect_review_thread_counts(
         outdated_unresolved += o_add
         if conn.get("totalCount") is not None:
             total_count = max(total_count, int(conn["totalCount"]))
-        page_info = conn.get("pageInfo") or {}
-        has_next = bool(page_info.get("hasNextPage", False))
-        cursor = page_info.get("endCursor")
+        cursor = _next_page_cursor(conn.get("pageInfo"), seen_cursors, context)
 
     return unresolved, outdated_unresolved, total_count
 
@@ -514,14 +532,15 @@ def fetch_open_prs(
             if isinstance(node, dict):
                 snapshots.append(_snapshot_from_node(owner, name, node, runner))
 
-        page_info = conn.get("pageInfo") or {}
-        if not page_info.get("hasNextPage", False) or len(snapshots) >= limit:
+        if len(snapshots) >= limit:
             break
-        next_cursor = page_info.get("endCursor")
-        if not next_cursor or not isinstance(next_cursor, str) or next_cursor in seen_cursors:
+        cursor = _next_page_cursor(
+            conn.get("pageInfo"),
+            seen_cursors,
+            f"pullRequests ({owner}/{name})",
+        )
+        if cursor is None:
             break
-        seen_cursors.add(next_cursor)
-        cursor = next_cursor
 
     return default_branch, snapshots
 
@@ -531,24 +550,59 @@ def fetch_merge_queue(
     name: str,
     branch: str,
     runner: CommandRunner,
+    *,
+    max_entries: int = MAX_MERGE_QUEUE_ENTRIES,
 ) -> MergeQueueSummary | None:
-    data = _run_graphql(
-        QUERY_MERGE_QUEUE,
-        {"owner": owner, "name": name, "branch": branch},
-        runner,
-    )
-    repo_node = data.get("repository")
-    if not isinstance(repo_node, dict):
-        return None
-    mq = repo_node.get("mergeQueue")
-    if not isinstance(mq, dict):
-        return None
-    entries_conn = mq.get("entries") or {}
-    raw_nodes = entries_conn.get("nodes") or []
-    total_entries = int(entries_conn.get("totalCount") or 0)
+    if max_entries <= 0:
+        raise UsageError(f"max_entries must be >= 1, got {max_entries}")
+
+    context = f"mergeQueue ({owner}/{name}@{branch})"
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
     state_counts: dict[str, int] = {}
     entries: list[dict[str, Any]] = []
-    if isinstance(raw_nodes, list):
+    total_entries = 0
+    eta: int | None = None
+    first_page = True
+
+    while True:
+        data = _run_graphql(
+            QUERY_MERGE_QUEUE,
+            {"owner": owner, "name": name, "branch": branch, "after": cursor},
+            runner,
+        )
+        repo_node = data.get("repository")
+        if not isinstance(repo_node, dict):
+            if first_page:
+                return None
+            raise ApiError(f"{context} missing repository during pagination")
+        mq = repo_node.get("mergeQueue")
+        if not isinstance(mq, dict):
+            if first_page:
+                return None
+            raise ApiError(f"{context} missing mergeQueue during pagination")
+
+        if eta is None:
+            eta_raw = mq.get("nextEntryEstimatedTimeToMerge")
+            if eta_raw is not None:
+                eta = int(eta_raw)
+
+        entries_conn = mq.get("entries")
+        if entries_conn is None and first_page:
+            entries_conn = {}
+        if not isinstance(entries_conn, dict):
+            raise ApiError(f"{context} malformed entries payload")
+
+        raw_total = entries_conn.get("totalCount")
+        if raw_total is not None:
+            total_entries = max(total_entries, int(raw_total))
+
+        raw_nodes = entries_conn.get("nodes")
+        if raw_nodes is None:
+            raw_nodes = []
+        if not isinstance(raw_nodes, list):
+            raise ApiError(f"{context} malformed entries.nodes payload")
+
         for node in raw_nodes:
             if not isinstance(node, dict):
                 continue
@@ -564,8 +618,16 @@ def fetch_merge_queue(
                     "headRefOid": pr.get("headRefOid") if isinstance(pr, dict) else "",
                 }
             )
-    eta_raw = mq.get("nextEntryEstimatedTimeToMerge")
-    eta = int(eta_raw) if eta_raw is not None else None
+            if len(entries) > max_entries:
+                raise ApiError(f"{context} exceeded entry cap ({max_entries})")
+
+        first_page = False
+        cursor = _next_page_cursor(entries_conn.get("pageInfo"), seen_cursors, context)
+        if cursor is None:
+            break
+        if len(entries) >= max_entries:
+            raise ApiError(f"{context} exceeded entry cap ({max_entries})")
+
     return MergeQueueSummary(
         branch=branch,
         total_entries=total_entries,
@@ -620,6 +682,10 @@ def evaluate_gate(snap: PrSnapshot) -> GateVerdict:
         reasons.append(f"ci={snap.ci_state}")
         has_hard_blocker = True
 
+    if not snap.head_ref_oid.strip():
+        reasons.append("missing_head_ref_oid")
+        has_hard_blocker = True
+
     if snap.unresolved_threads > 0:
         reasons.append(f"unresolved_threads={snap.unresolved_threads}")
         has_hard_blocker = True
@@ -671,11 +737,15 @@ def build_merge_command(
             f"invalid merge strategy {strategy!r}; "
             f"expected one of {', '.join(MERGE_STRATEGIES)}"
         )
+    head_oid = snap.head_ref_oid.strip()
+    if not head_oid:
+        raise ApiError(
+            f"PR #{snap.number}: refusing merge without headRefOid (--match-head-commit)"
+        )
     cmd = ["gh", "pr", "merge", str(snap.number), "-R", repo, f"--{strategy}"]
     if delete_branch:
         cmd.append("--delete-branch")
-    if snap.head_ref_oid:
-        cmd.extend(["--match-head-commit", snap.head_ref_oid])
+    cmd.extend(["--match-head-commit", head_oid])
     return cmd
 
 

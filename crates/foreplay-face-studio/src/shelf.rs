@@ -157,6 +157,7 @@ impl FaceStudioPanel {
             Page::Outfits => self.outfits(ui),
             Page::Pieces => self.pieces(ui),
             Page::Tailor => self.tailor(ui),
+            Page::Pattern => self.pattern(ui),
             Page::EyeShape => {
                 heading(ui, "Outline");
                 self.eye_outline(ui);

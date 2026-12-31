@@ -668,14 +668,23 @@ impl Plan {
                 let k = if self.name == "male grey wolf" { 0.46 } else { 0.55 };
                 let own = self.name == "male grey wolf";
                 let nose = if own {
-                    point(vec2(0.74, -0.10), vec2(1.62, -1.12), 0.42)
+                    // The black point drops below the lower rim before it fades into the bridge.
+                    point(vec2(0.74, -0.10), vec2(1.52, -1.60), 0.42)
                 } else {
                     point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56 * k)
                 };
-                let ring = if own { vec2(q.x / 1.26, (q.y + 0.06) / 1.06).length() } else { ring };
+                let rim = if own {
+                    // Under the eye the black gives way to short pale hair across
+                    // a wider band. Keep the midpoint and the wet lid edge.
+                    let ring = vec2(q.x / 1.26, (q.y + 0.06) / 1.06).length() / 0.88;
+                    let fade = 0.13 * smooth(-0.20, -0.75, q.y);
+                    smooth(1.13 + fade, 0.86 - fade, ring)
+                } else {
+                    smooth(1.13, 0.86, ring / (0.60 + 0.40 * k))
+                };
                 return nose
                     .max(point(vec2(-0.85, 0.05), vec2(-1.95, -0.12), 0.36 * k))
-                    .max(smooth(1.13, 0.86, ring / if own { 0.88 } else { 0.60 + 0.40 * k }));
+                    .max(rim);
             }
             point(vec2(0.85, -0.12), vec2(2.35, -0.82), 0.46).max(point(
                 vec2(-0.85, 0.08),
@@ -735,7 +744,9 @@ impl Plan {
                 * smooth(-3.0, -1.5, q.x)
                 * smooth(1.5, 1.1, q.x);
             let line = smooth(0.20, 0.05, fold + own) * (0.62 + 0.20 * smooth(-0.4, -2.2, q.x));
-            let wing = smooth(0.10 + 0.16 * far, 0.02 + 0.08 * far, wing + 0.6 * own);
+            // Keep the lash line at the corner, then let the grizzled temple show through.
+            let wing = smooth(0.10 + 0.16 * far, 0.02 + 0.08 * far, wing + own)
+                * (0.52 + 0.48 * smooth(-2.1, -0.95, q.x));
             colour
                 .lerp(vec3(0.430, 0.365, 0.290), 0.74 * tan)
                 .lerp(vec3(0.060, 0.040, 0.026), line)
@@ -1429,7 +1440,7 @@ impl Plan {
                 ..round
             },
             (_, "male grey wolf") => Slit {
-                up: 0.545,
+                up: 0.475,
                 low: 0.565,
                 ends: [1.38, 1.24],
                 level: 0.60,

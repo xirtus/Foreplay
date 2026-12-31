@@ -20,7 +20,7 @@ pub(crate) struct Dressing {
     occasion: Option<Occasion>,
     rack: Rack,
     /// The piece whose colour and cut are shown.
-    piece: Option<&'static str>,
+    pub(crate) piece: Option<&'static str>,
     seed: u64,
 }
 
@@ -281,7 +281,7 @@ impl FaceStudioPanel {
     }
 
     /// What they have on, as chips that open the piece.
-    fn worn(&mut self, ui: &mut Ui) {
+    pub(crate) fn worn(&mut self, ui: &mut Ui) {
         if self.draft.wear.is_empty() {
             hint(ui, "They wear plain sportswear.");
             return;
@@ -290,10 +290,15 @@ impl FaceStudioPanel {
             ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
             let names: Vec<_> = self.draft.wear.pieces().iter().map(Own::name).collect();
             for n in names {
-                let on = self.page == Page::Tailor && self.dressing.piece == Some(n);
+                let here = matches!(self.page, Page::Tailor | Page::Pattern);
+                let on = here && self.dressing.piece == Some(n);
                 let r = chip(ui, on, &words(n)).on_hover_text("Its colour, cloth and cut.");
                 self.name(format!("worn {n}"), r.rect);
                 if r.clicked() {
+                    if self.page == Page::Pattern {
+                        self.dressing.piece = Some(n);
+                        continue;
+                    }
                     self.go(Page::Tailor);
                     self.open_piece(n);
                 }
@@ -418,7 +423,7 @@ impl FaceStudioPanel {
     }
 
     /// One change to a piece that is one step to undo.
-    fn change(&mut self, name: &str, how: impl FnOnce(&mut Own)) {
+    pub(crate) fn change(&mut self, name: &str, how: impl FnOnce(&mut Own)) {
         self.edit(|d| {
             if let Some(p) = d.wear.get_mut(name) {
                 how(p);
