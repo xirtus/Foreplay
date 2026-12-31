@@ -6,13 +6,17 @@
   "status": "shipping",
   "crate": "foreplay-gameplay",
   "paths": [
-    "crates/foreplay-gameplay/src/surface.rs"
+    "crates/foreplay-gameplay/src/surface.rs",
+    "crates/foreplay-gameplay/src/spatial.rs"
   ],
   "entry": [
     "SurfaceResponse",
     "MaterialMix",
     "Material",
-    "ContactPatch"
+    "ContactPatch",
+    "Perception",
+    "Observer",
+    "Forecast"
   ],
   "used_by": [
     "crates/foreplay-gameplay/src/vehicle/mod.rs"
@@ -24,7 +28,9 @@
     "core"
   ],
   "license": "MPL-2.0",
-  "docs": [],
+  "docs": [
+    "docs/ai/SPATIAL_INSTINCT.md"
+  ],
   "repo": "",
   "notes": ""
 }

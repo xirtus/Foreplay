@@ -18,13 +18,41 @@ fn ground_operators_conserve_mass() {
             let a = i as f32 * 0.31;
             s.f.stamp_foot(a * 0.4 - 3.0, a.sin() * 2.0 + 4.0, a, 0.31, 0.115, 45.0, i);
             s.f.plough(a * 0.3, 3.0, a * 0.3 + 0.1, 3.05, 0.12, 0.1, 0.5, 0.0);
-            s.f.press(a - 5.0, -3.0, 0.2, 60.0, 0.7);
+            s.f.apply_contact(&foreplay_ground::GroundContact {
+                flat: 0.7,
+                ..foreplay_ground::GroundContact::paw([a - 5.0, -3.0], 0.0, 0.2, 60.0)
+            });
         }
         for _ in 0..200 {
             s.f.relax(400);
         }
         close(s.f.mass(), m0, m0 * 2e-6);
     }
+}
+#[test]
+fn apply_contact_supports_foot_paw_tyre_and_ignores_empty() {
+    let mut s = fresh(BOTH[0], -6.0);
+    let dry = foreplay_ground::GroundContact::paw([0.0, -3.0], 0.0, 0.2, 0.0);
+    let tiny = foreplay_ground::GroundContact::foot([0.0, -3.0], 0.0, [0.0, 0.05], 60.0);
+    assert_eq!(s.f.apply_contact(&dry), 0.0);
+    assert_eq!(s.f.apply_contact(&tiny), 0.0);
+
+    let tyre = foreplay_ground::GroundContact::tyre(
+        [-4.0, 9.0],
+        std::f32::consts::FRAC_PI_2,
+        [0.30, 0.06],
+        60.0,
+    );
+    let before_along = s.f.density(-4.0, 9.22);
+    let before_across = s.f.density(-3.78, 9.0);
+    assert!(s.f.apply_contact(&tyre) > 0.0);
+    assert!(s.f.density(-4.0, 9.22) > before_along, "rotated tyre compacts long axis (+z)");
+    assert_eq!(s.f.density(-3.78, 9.0), before_across, "narrow axis (+x) stays untouched");
+
+    let foot = foreplay_ground::GroundContact::foot([3.0, -3.0], 0.0, [0.14, 0.06], 60.0);
+    assert!(s.f.apply_contact(&foot) > 0.0);
+    let paw = foreplay_ground::GroundContact::paw([-3.0, -3.0], 0.0, 0.12, 60.0);
+    assert!(s.f.apply_contact(&paw) > 0.0);
 }
 #[test]
 fn footprint_is_deep_and_has_a_rim() {
@@ -665,4 +693,501 @@ fn melt_water_goes_into_the_soil_where_the_snow_stood() {
     println!("the ground's surface went from {before:.3} to {:.3} full of water", sat(&shared));
     assert!(sat(&shared) > before + 0.02);
     assert!(!shared.map.changed_since(&mut seen).is_empty());
+}
+
+fn decode_f16(bits: u16) -> f32 {
+    let sign = if (bits & 0x8000) != 0 { -1.0 } else { 1.0 };
+    let exp = ((bits >> 10) & 0x1f) as i32;
+    let frac = (bits & 0x3ff) as f32;
+    if exp == 0 {
+        sign * frac * 2.0f32.powi(-24)
+    } else if exp == 31 {
+        if frac == 0.0 {
+            sign * f32::INFINITY
+        } else {
+            f32::NAN
+        }
+    } else {
+        sign * (1.0 + frac / 1024.0) * 2.0f32.powi(exp - 15)
+    }
+}
+
+#[test]
+fn signed_half_preserves_refrozen_ice_and_nonneg_bits() {
+    let old_nonneg_half = |x: f32| -> u16 {
+        let b = x.max(0.0).to_bits();
+        let e = (b >> 23) as i32 - 112;
+        if e <= 0 {
+            0
+        } else {
+            ((e as u32) << 10 | (b >> 13) & 0x3ff).min(0x7bff) as u16 + ((b >> 12) & 1) as u16
+        }
+    };
+    for x in [
+        0.0f32,
+        1e-8,
+        5e-5,
+        6.103_515_6e-5,
+        0.001,
+        0.05,
+        0.1,
+        0.2,
+        0.35,
+        0.5,
+        0.6,
+        0.75,
+        0.9,
+        1.0,
+        1.5,
+        4.0,
+        100.0,
+        65504.0,
+        65519.0,
+    ] {
+        assert_eq!(half(x), old_nonneg_half(x), "non-negative mismatch at {x}");
+    }
+    assert_eq!(half(-0.0), 0);
+    assert_eq!(half(f32::NAN), 0);
+    assert_eq!(half(65520.0), 0x7bff);
+    assert_eq!(half(-65520.0), 0xfbff);
+    assert_eq!(half(f32::INFINITY), 0x7bff);
+    assert_eq!(half(f32::NEG_INFINITY), 0xfbff);
+
+    let mut f = Field::new(Grid::new(32, 0.02));
+    assert_eq!(f.wet_channel(0), 0.0);
+    f.liq = vec![0.0; f.h.len()];
+    f.ice = vec![0.0; f.h.len()];
+    f.ice[7] = 0.75;
+    let w_ice = decode_f16(half(f.wet_channel(7)));
+    assert!(
+        w_ice < -0.74 && w_ice > -0.76,
+        "negative -ice must round-trip through half(): got {w_ice}"
+    );
+    let crusted = smooth(0.2, 0.9, -w_ice);
+    assert!(crusted > 0.7, "surface.wgsl crusted must activate: {crusted}");
+
+    f.liq[7] = 0.25;
+    let w_liq = decode_f16(half(f.wet_channel(7)));
+    assert!(w_liq > 0.24 && w_liq < 0.26, "liquid wins over ice: {w_liq}");
+    assert_eq!(smooth(0.2, 0.9, -w_liq), 0.0);
+
+    for ice in [0.05f32, 0.2, 0.5, 0.6, 0.8, 0.95, 1.0] {
+        let got = decode_f16(half(-ice));
+        assert!(
+            got < 0.0 && (got + ice).abs() <= 1e-3,
+            "negative -{ice} decode mismatch: {got}"
+        );
+    }
+}
+
+#[test]
+fn snowfall_wind_shelters_lee_and_conserves_total_mass() {
+    let make = || {
+        let mut s = Snow::new(Detail {
+            cells: 128,
+            ..Detail::BROWSER
+        });
+        let Grid { gn, cell, half: hf, .. } = s.f.g;
+        let rho = props(-6.0).fresh_rho;
+        s.f.temp = -6.0;
+        for j in 0..gn {
+            for i in 0..gn {
+                let k = j * gn + i;
+                let x = i as f32 * cell - hf;
+                let dx = x - 0.55;
+                s.f.ground[k] = 0.0;
+                s.f.h[k] = 0.40 + 0.20 * (-dx * dx / 0.12).dexp();
+                s.f.rho[k] = rho;
+                s.f.loose[k] = 0.0;
+            }
+        }
+        s.f.stamp_foot(-0.45, 0.0, 0.0, 0.31, 0.115, 60.0, 1);
+        s.start_mass = s.f.mass();
+        s
+    };
+    let avg_dh = |before: &[f32], s: &Snow, x0: f32, x1: f32, z0: f32, z1: f32| -> f32 {
+        let Grid { gn, cell, half: hf, .. } = s.f.g;
+        let (mut sum, mut n) = (0.0f64, 0usize);
+        for j in 0..gn {
+            let z = j as f32 * cell - hf;
+            if z < z0 || z > z1 {
+                continue;
+            }
+            for i in 0..gn {
+                let x = i as f32 * cell - hf;
+                if x < x0 || x > x1 {
+                    continue;
+                }
+                let k = j * gn + i;
+                sum += (s.f.h[k] - before[k]) as f64;
+                n += 1;
+            }
+        }
+        assert!(n > 0);
+        (sum / n as f64) as f32
+    };
+
+    let mut s = make();
+    let before = s.f.h.clone();
+    let m0 = s.total();
+    let mut rng = Rng(42);
+    let kg_m2 = 2.0;
+    let field_area = (s.f.g.gn * s.f.g.gn) as f64 * s.f.g.area as f64;
+    let expected_kg = kg_m2 as f64 * field_area;
+    let added = s.snowfall_wind(kg_m2, &mut rng, 16, [6.0, 0.0]);
+    close(added, expected_kg, expected_kg * 1e-5);
+    close(s.total() - m0, expected_kg, expected_kg * 1e-5);
+    close(s.ledger().drift, 0.0, expected_kg * 1e-6);
+
+    let lee = avg_dh(&before, &s, -0.48, -0.42, -0.06, 0.06);
+    let ridge = avg_dh(&before, &s, 0.51, 0.59, -0.06, 0.06);
+    let flat = avg_dh(&before, &s, -0.96, -0.84, 0.54, 0.66);
+    let ratio = lee / ridge;
+    assert!(
+        ratio > 2.0 && lee > flat * 2.0,
+        "expected lee fill >2x ridge & flat under wind: lee={lee:.5} ridge={ridge:.5} flat={flat:.5} ratio={ratio:.2}x"
+    );
+
+    // Zero wind keeps uniform noise pattern while conserving total mass (including partial tile sweep).
+    let mut z = make();
+    let z_before = z.f.h.clone();
+    let zm0 = z.total();
+    let z_added = z.snowfall_wind(kg_m2, &mut Rng(42), 16, [0.0, 0.0]);
+    close(z_added, expected_kg, expected_kg * 1e-5);
+    close(z.total() - zm0, expected_kg, expected_kg * 1e-5);
+    close(z.ledger().drift, 0.0, expected_kg * 1e-6);
+    let z_lee = avg_dh(&z_before, &z, -0.48, -0.42, -0.06, 0.06);
+    let z_ridge = avg_dh(&z_before, &z, 0.51, 0.59, -0.06, 0.06);
+    assert!(
+        z_lee / z_ridge < 1.5,
+        "zero wind must not show strong lee bias: {z_lee:.5} vs {z_ridge:.5}"
+    );
+
+    let p_m0 = z.total();
+    let p_exp = 1.0 * field_area;
+    let p_added = z.snowfall_wind(1.0, &mut Rng(7), 4, [6.0, -3.0]);
+    close(p_added, p_exp, p_exp * 1e-5);
+    close(z.total() - p_m0, p_exp, p_exp * 1e-5);
+    close(z.ledger().drift, 0.0, p_exp * 1e-5);
+
+    // Non-positive / NaN / zero-tile calls are no-ops.
+    let before_noop = z.total();
+    assert_eq!(z.snowfall_wind(0.0, &mut Rng(1), 4, [6.0, 0.0]), 0.0);
+    assert_eq!(z.snowfall_wind(-1.0, &mut Rng(1), 4, [6.0, 0.0]), 0.0);
+    assert_eq!(z.snowfall_wind(f32::NAN, &mut Rng(1), 4, [6.0, 0.0]), 0.0);
+    assert_eq!(z.snowfall_wind(1.0, &mut Rng(1), 0, [6.0, 0.0]), 0.0);
+    assert_eq!(z.total(), before_noop);
+}
+
+#[cfg(not(feature = "render"))]
+#[test]
+fn shaders_translate_for_a_mac_default_features() {
+    use naga::{back::msl, front::wgsl, proc::BoundsCheckPolicies, valid};
+    let shaders = |fine: bool| {
+        let common = include_str!("render/shaders/common.wgsl").replace(
+            "//HEIGHT",
+            if fine {
+                "fn height(x: vec2f) -> f32 { return textureSampleLevel(height_t, lin_s, huv(x), 0.).r; }"
+            } else {
+                "fn height(x: vec2f) -> f32 { let q = clamp((x + g.ground.z) / g.ground.y, vec2f(0.), vec2f(g.ground.x - 1.001)); let i = vec2i(q); let f = fract(q);
+                    return mix(mix(textureLoad(height_t, i, 0).r, textureLoad(height_t, i + vec2i(1, 0), 0).r, f.x), mix(textureLoad(height_t, i + vec2i(0, 1), 0).r, textureLoad(height_t, i + vec2i(1, 1), 0).r, f.x), f.y); }"
+            },
+        );
+        let light = include_str!("render/shaders/light.wgsl");
+        let lit = |s: &str| [&common, light, s].concat();
+        [
+            ("snow surfaces", [&common, light, include_str!("render/shaders/surface.wgsl"), include_str!("render/shaders/machine.wgsl")].concat()),
+            ("snow powder", lit(include_str!("render/shaders/powder.wgsl"))),
+            ("snow shadows", [&common, include_str!("render/shaders/needle_depth.wgsl")].concat()),
+            ("snow finishing", include_str!("render/shaders/post.wgsl").into()),
+            ("snow distance", include_str!("render/shaders/resolve.wgsl").into()),
+            ("snow light glow", include_str!("render/shaders/light_glow.wgsl").into()),
+        ]
+    };
+    for (name, s) in [true, false].into_iter().flat_map(shaders) {
+        let m = wgsl::parse_str(&s).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&s)));
+        let info =
+            valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty())
+                .validate(&m)
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let o = msl::Options {
+            lang_version: (2, 4),
+            fake_missing_bindings: true,
+            bounds_check_policies: BoundsCheckPolicies::default(),
+            ..Default::default()
+        };
+        let (out, info) = msl::write_string(&m, &info, &o, &msl::PipelineOptions::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(out.contains("metal_stdlib"));
+        for (e, r) in m.entry_points.iter().zip(info.entry_point_names) {
+            assert!(r.is_ok(), "{name}, {}: {r:?}", e.name);
+        }
+    }
+}
+
+/// CPU mirror of `render/shaders/light_glow.wgsl` (`cs_light_glow`) for dirty-rect parity checks.
+fn light_glow_texel_ref(
+    heights: &[f32],
+    gn: usize,
+    cell: f32,
+    half_w: f32,
+    sun: [f32; 3],
+    reach: f32,
+    ix: usize,
+    iy: usize,
+) -> [u8; 4] {
+    let ss = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let h_at = |x: f32, z: f32| {
+        let max_f = gn as f32 - 1.001;
+        let qx = ((x + half_w) / cell).clamp(0.0, max_f);
+        let qz = ((z + half_w) / cell).clamp(0.0, max_f);
+        let (i, j) = (qx.floor() as usize, qz.floor() as usize);
+        let (fx, fz) = (qx - i as f32, qz - j as f32);
+        let i1 = (i + 1).min(gn - 1);
+        let j1 = (j + 1).min(gn - 1);
+        let a = heights[j * gn + i] * (1.0 - fx) + heights[j * gn + i1] * fx;
+        let b = heights[j1 * gn + i] * (1.0 - fx) + heights[j1 * gn + i1] * fx;
+        a * (1.0 - fz) + b * fz
+    };
+    let xz = [ix as f32 * cell - half_w, iy as f32 * cell - half_w];
+    let y0 = heights[iy * gn + ix];
+    let (mut sh, mut rim, mut t) = (1.0f32, 0.0f32, 0.0155f32);
+    let py = y0 + 0.003;
+    for _ in 0..16 {
+        let x = xz[0] + sun[0] * t;
+        let z = xz[1] + sun[2] * t;
+        if x.abs().max(z.abs()) > half_w - 0.05 {
+            break;
+        }
+        let dh = h_at(x, z) - (py + sun[1] * t);
+        sh = sh.min(1.0 - ss(-0.13 * t - 0.004, 0.07 * t + 0.006, dh));
+        if t <= 0.25 {
+            rim = rim.max(dh * (-t * 8.0).exp());
+        }
+        t = t * 1.36 + 0.004;
+        if t > reach || sh <= 0.01 {
+            break;
+        }
+    }
+    let (mut o, mut a) = (0.0f32, 0.0f32);
+    for i in 0..10 {
+        let r = if i < 5 { 0.055 } else { 0.19 };
+        if i == 5 {
+            a += 0.6;
+        }
+        a += 1.2566;
+        let scale = r * (0.7 + 0.6 * (i as f32 * 0.618).fract());
+        let (qx, qz) = (a.cos() * scale, a.sin() * scale);
+        let len = (qx * qx + qz * qz).sqrt();
+        let e = ((h_at(xz[0] + qx, xz[1] + qz) - y0) / len).clamp(0.0, 3.0);
+        o += e / (1.0 + e);
+    }
+    let ao = (1.0 - o / 10.0 * 1.45).clamp(0.0, 1.0).max(1e-5).powf(1.15);
+    let glow = (ss(0.008, 0.11, rim) * (1.0 - sh) * ao).clamp(0.0, 1.0);
+    let q8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    [q8(sh), q8(ao), q8(glow), 255]
+}
+
+#[test]
+fn light_glow_dirty_rect_matches_full_recompute_and_glows_rims() {
+    let gn = 192usize;
+    let cell = 0.02f32;
+    let half_w = gn as f32 * cell * 0.5;
+    let reach = 1.9f32;
+    // Golden-hour sun azimuth -62 deg, elevation 23 deg.
+    let (az, el) = (-62.0f32.to_radians(), 23.0f32.to_radians());
+    let sun = [el.cos() * az.sin(), el.sin(), el.cos() * az.cos()];
+
+    let mut heights = vec![0.40f32; gn * gn];
+    let recompute = |h: &[f32], out: &mut [[u8; 4]], rects: &[DirtyRect]| {
+        for r in rects {
+            for y in r.y0..r.y1 {
+                for x in r.x0..r.x1 {
+                    out[y as usize * gn + x as usize] =
+                        light_glow_texel_ref(h, gn, cell, half_w, sun, reach, x as usize, y as usize);
+                }
+            }
+        }
+    };
+    let full_rect = [DirtyRect {
+        x0: 0,
+        y0: 0,
+        x1: gn as u32,
+        y1: gn as u32,
+    }];
+    let mut dirty_buf = vec![[0u8; 4]; gn * gn];
+    recompute(&heights, &mut dirty_buf, &full_rect);
+    // Flat snowfield: fully lit, open sky, zero glow.
+    let mid = gn / 2 * gn + gn / 2;
+    assert_eq!(dirty_buf[mid], [255, 255, 0, 255]);
+
+    // Carve a boot-sized print with a raised rim on a single tile run.
+    let (tx, tz, tw, th) = (96usize, 96usize, 12usize, 12usize);
+    for y in tz..tz + th {
+        for x in tx..tx + tw {
+            let dx = x as f32 - (tx as f32 + 5.5);
+            let dy = y as f32 - (tz as f32 + 5.5);
+            let d = (dx * dx + dy * dy).sqrt();
+            if d < 3.5 {
+                heights[y * gn + x] = 0.24;
+            } else if d < 5.5 {
+                heights[y * gn + x] = 0.46;
+            }
+        }
+    }
+    let rects = expand_light_rects(&[[tx as u32, tz as u32, tw as u32, th as u32]], gn, cell, sun, reach);
+    assert_eq!(rects.len(), 1);
+    let updated_texels = (rects[0].width() * rects[0].height()) as usize;
+    assert!(updated_texels < gn * gn, "dirty rect must be smaller than full grid");
+    recompute(&heights, &mut dirty_buf, &rects);
+
+    let mut full_buf = vec![[0u8; 4]; gn * gn];
+    recompute(&heights, &mut full_buf, &full_rect);
+    assert_eq!(dirty_buf, full_buf, "dirty-rect light+glow must match full recompute bit-for-bit");
+
+    // Verify shadow, AO cavity darkening, and backlit SSS glow all activate inside the carved print.
+    let (mut min_sh, mut min_ao, mut max_glow) = (255u8, 255u8, 0u8);
+    for px in &full_buf {
+        min_sh = min_sh.min(px[0]);
+        min_ao = min_ao.min(px[1]);
+        max_glow = max_glow.max(px[2]);
+    }
+    assert!(min_sh < 80, "expected crisp self-shadow in carved print: min_sh={min_sh}");
+    assert!(min_ao < 180, "expected cavity AO in carved print: min_ao={min_ao}");
+    assert!(max_glow > 20, "expected backlit SSS glow behind sunlit rim: max_glow={max_glow}");
+
+    // Scattered non-overlapping runs stay separate; > MAX_LG_RECTS collapses safely to 1 bounding rect.
+    let far_runs = [[4u32, 4, 8, 8], [180, 180, 8, 8]];
+    let sep = expand_light_rects(&far_runs, gn, cell, sun, reach);
+    assert_eq!(sep.len(), 2, "far-apart runs should not merge unnecessarily");
+    let many: Vec<[u32; 4]> = (0..=MAX_LG_RECTS)
+        .map(|k| [((k * 16) % gn) as u32, ((k * 32) % gn) as u32, 1, 1])
+        .collect();
+    assert!(expand_light_rects(&many, 512, cell, sun, 0.2).len() <= MAX_LG_RECTS);
+    assert!(expand_light_rects(&[], gn, cell, sun, reach).is_empty());
+    assert!(expand_light_rects(&far_runs, 0, cell, sun, reach).is_empty());
+}
+
+#[test]
+fn snow_pack_and_cover_and_wind_parity() {
+    use crate::cover::{Cover, Column, Plank};
+    use foreplay_lattice::mat3::{I3, mm, mt, polar};
+
+    // 1. SnowPack::stress + plastic vs foreplay_lattice reference polar/svd.
+    let sp = mpm::SnowPack::default();
+    let mut rng = Rng(0x5a5a_1234);
+    for case in 0..64 {
+        let f = if case == 0 {
+            I3
+        } else {
+            [
+                1.0 + rng.s() * 0.08, rng.s() * 0.06, rng.s() * 0.06,
+                rng.s() * 0.06, 1.0 + rng.s() * 0.08, rng.s() * 0.06,
+                rng.s() * 0.06, rng.s() * 0.06, 1.0 + rng.s() * 0.08,
+            ]
+        };
+        let tmat = [
+            1.0 + rng.s() * 0.02, rng.s() * 0.01, rng.s() * 0.01,
+            rng.s() * 0.01, 1.0 + rng.s() * 0.02, rng.s() * 0.01,
+            rng.s() * 0.01, rng.s() * 0.01, 1.0 + rng.s() * 0.02,
+        ];
+        let p0 = mpm::Particle {
+            x: v3(0.0, 0.0, 0.0), v: v3(0.0, 0.0, 0.0), c: [0.0; 9],
+            f, kg: 0.0012, vol: 3.5e-6, m: 0.9 + (case % 12) as f32 * 0.025,
+            weak: 0.8, still: 0.0, dens: 300.0,
+        };
+        let (_, st_fast) = mpm::Material::stress(&sp, &p0, 30.0);
+        let rho = p0.kg / p0.vol;
+        let hard = (sp.xi * (1.0 - p0.m)).min(1.0).dexp() * (0.55 + 0.45 * p0.weak);
+        let e = rho * 30.0 * 30.0 * hard;
+        let (mu, la) = (e / (2.0 * 1.2), e * 0.2 / (1.2 * 0.6));
+        let r = polar(&p0.f);
+        let mut df = [0.0f32; 9];
+        for i in 0..9 { df[i] = p0.f[i] - r[i]; }
+        let pf = mm(&df, &mt(&p0.f));
+        let mut st_ref = [0.0f32; 9];
+        for i in 0..9 { st_ref[i] = 2.0 * mu * pf[i]; }
+        let j = mpm::det(&p0.f);
+        let pj = la * (j - 1.0) * j;
+        st_ref[0] += pj; st_ref[4] += pj; st_ref[8] += pj;
+        for i in 0..9 {
+            let tol = 1e-3 * st_ref[i].abs().max(1.0);
+            assert!((st_fast[i] - st_ref[i]).abs() <= tol, "case {case} st[{i}]: {} vs {}", st_fast[i], st_ref[i]);
+        }
+
+        let mut p_fast = p0;
+        let mut p_ref = p0;
+        mpm::Material::plastic(&sp, &mut p_fast, &tmat, 0.003);
+        let f_new = mm(&tmat, &p_ref.f);
+        let (u, s, vv) = mpm::svd(&f_new);
+        let (lo, hi) = (1.0 - sp.theta_c * (0.6 + 0.4 * p_ref.weak), 1.0 + sp.theta_s * p_ref.weak);
+        let n = [clamp(s[0], lo, hi), clamp(s[1], lo, hi), clamp(s[2], lo, hi)];
+        p_ref.m = clamp(p_ref.m * (s[0] * s[1] * s[2]) / (n[0] * n[1] * n[2]), 0.6, 1.6);
+        if p_ref.m > 1.12 {
+            p_ref.f = I3;
+        } else {
+            let us = [
+                u[0] * n[0], u[1] * n[1], u[2] * n[2],
+                u[3] * n[0], u[4] * n[1], u[5] * n[2],
+                u[6] * n[0], u[7] * n[1], u[8] * n[2],
+            ];
+            p_ref.f = mm(&us, &mt(&vv));
+        }
+        assert!((p_fast.m - p_ref.m).abs() < 1e-5, "case {case} m: {} vs {}", p_fast.m, p_ref.m);
+        for i in 0..9 {
+            assert!((p_fast.f[i] - p_ref.f[i]).abs() < 1e-5, "case {case} f[{i}]: {} vs {}", p_fast.f[i], p_ref.f[i]);
+        }
+    }
+
+    // 2. Cover::settle() preserves mass and handles tile seams + pouring.
+    for pours in [false, true] {
+        let land = |x: f32, z: f32| Column {
+            bed: if x > 3.15 { -1.2 } else { 0.0 } - 0.1 * z,
+            depth: 1.0,
+            rho: 120.0,
+            loose: 0.0,
+        };
+        let mut cov = Cover::new(0.05);
+        cov.pours = pours;
+        // Straddle the x = 3.2 m (64 * 0.05) tile seam!
+        let p = Plank { x: 3.18, z: 3.18, along: (0.0, 1.0), half: 0.4, wide: 0.25 };
+        cov.lay(&land, &p, 180.0, 200.0);
+        let before = cov.mass(&land);
+        let laid = before.0 - before.1;
+        for _ in 0..10 {
+            cov.settle(&land);
+        }
+        let after = cov.mass(&land);
+        // `before.1` is untouched ground under the created tiles; compare total mass including `laid`.
+        assert!((((after.0 - after.1) / laid) - 1.0).abs() < 2e-3, "pours={pours}: {before:?} -> {after:?} (laid={laid})");
+        if pours {
+            assert!(!cov.falls.is_empty(), "expected loose snow to pour across drop seam");
+        }
+    }
+
+    // 3. Full-field parallel snowfall_wind matches serial bit-for-bit.
+    let seed = |parallel: bool| {
+        let mut f = Field::new(Grid::new(128, 0.02));
+        f.temp = -6.0;
+        f.parallel = parallel;
+        for j in 0..f.g.gn {
+            for i in 0..f.g.gn {
+                let k = j * f.g.gn + i;
+                f.ground[k] = 0.2 * (i as f32 * 0.05).sin();
+                f.h[k] = 0.35 + 0.15 * (j as f32 * 0.07).cos();
+                f.rho[k] = 180.0;
+            }
+        }
+        f
+    };
+    let (mut fa, mut fb) = (seed(false), seed(true));
+    let aa = fa.snowfall_wind(1.5, &mut Rng(99), 64, [5.0, -2.0]);
+    let ab = fb.snowfall_wind(1.5, &mut Rng(99), 64, [5.0, -2.0]);
+    assert_eq!(aa.to_bits(), ab.to_bits());
+    assert_eq!(fa.h, fb.h);
+    assert_eq!(fa.rho, fb.rho);
+    assert_eq!(fa.dirty, fb.dirty);
 }

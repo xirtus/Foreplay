@@ -29,15 +29,116 @@ struct Skin<'a> {
     near: Vec<Vec<u32>>,
 }
 
-/// What leaving a vertex out would do: the triangles that go and the ones that come.
-struct Step {
+/// Precomputed triangle basis for repeated closest-point queries against the same face.
+#[derive(Clone, Copy)]
+struct TriGeom {
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    ab: Vec3,
+    ac: Vec3,
+    bc: Vec3,
+    n: Vec3,
+    inv_n2: f32,
+    inv_ab2: f32,
+    inv_bc2: f32,
+    inv_ca2: f32,
+    n0: Vec3,
+    n1: Vec3,
+    n2: Vec3,
+}
+
+impl TriGeom {
+    #[inline]
+    fn new(v: &[Vertex], tri: [u32; 3]) -> Self {
+        let a = Vec3::from(v[tri[0] as usize].pos);
+        let b = Vec3::from(v[tri[1] as usize].pos);
+        let c = Vec3::from(v[tri[2] as usize].pos);
+        let ab = b - a;
+        let ac = c - a;
+        let bc = c - b;
+        let ca = a - c;
+        let n = ab.cross(ac);
+        let l2 = n.length_squared();
+        Self {
+            a,
+            b,
+            c,
+            ab,
+            ac,
+            bc,
+            n,
+            inv_n2: if l2 > 0.0 { 1.0 / l2 } else { 0.0 },
+            inv_ab2: 1.0 / ab.length_squared().max(1e-20),
+            inv_bc2: 1.0 / bc.length_squared().max(1e-20),
+            inv_ca2: 1.0 / ca.length_squared().max(1e-20),
+            n0: Vec3::from(v[tri[0] as usize].normal),
+            n1: Vec3::from(v[tri[1] as usize].normal),
+            n2: Vec3::from(v[tri[2] as usize].normal),
+        }
+    }
+
+    #[inline]
+    fn nearest(&self, p: Vec3) -> (f32, Vec3) {
+        let ap = p - self.a;
+        if self.inv_n2 > 0.0 {
+            let v = ap.cross(self.ac).dot(self.n) * self.inv_n2;
+            let w = self.ab.cross(ap).dot(self.n) * self.inv_n2;
+            if v >= 0.0 && w >= 0.0 && v + w <= 1.0 {
+                let s = Vec3::new(1.0 - v - w, v, w);
+                let q = self.a * s.x + self.b * s.y + self.c * s.z;
+                return (p.distance_squared(q), s);
+            }
+        }
+        let t0 = (ap.dot(self.ab) * self.inv_ab2).clamp(0.0, 1.0);
+        let d0 = p.distance_squared(self.a + self.ab * t0);
+        let t1 = ((p - self.b).dot(self.bc) * self.inv_bc2).clamp(0.0, 1.0);
+        let d1 = p.distance_squared(self.b + self.bc * t1);
+        let t2 = ((p - self.c).dot(self.a - self.c) * self.inv_ca2).clamp(0.0, 1.0);
+        let d2 = p.distance_squared(self.c + (self.a - self.c) * t2);
+        if d0 <= d1 && d0 <= d2 {
+            (d0, Vec3::new(1.0 - t0, t0, 0.0))
+        } else if d1 <= d2 {
+            (d1, Vec3::new(0.0, 1.0 - t1, t1))
+        } else {
+            (d2, Vec3::new(t2, 0.0, 1.0 - t2))
+        }
+    }
+}
+
+/// Reusable scratch buffers for `Skin::step` eliminating per-candidate heap churn.
+#[derive(Default)]
+struct StepBuf {
     from: usize,
     gone: Vec<u32>,
-    new: Vec<([u32; 3], Vec<u32>)>,
+    new_tri: Vec<[u32; 3]>,
+    new_geom: Vec<TriGeom>,
+    new_on_start: Vec<usize>,
+    new_on_data: Vec<u32>,
+    out: Vec<u32>,
+    counts: Vec<usize>,
+    assign_buf: Vec<(usize, u32)>,
+    other_ring: Vec<(u32, u32)>,
     error: f32,
 }
 
+impl StepBuf {
+    fn clear(&mut self) {
+        self.gone.clear();
+        self.new_tri.clear();
+        self.new_geom.clear();
+        self.new_on_start.clear();
+        self.new_on_data.clear();
+        self.out.clear();
+        self.counts.clear();
+        self.assign_buf.clear();
+        self.other_ring.clear();
+        self.error = 0.0;
+    }
+}
+
 /// Shares of the corners at the point of a triangle nearest to `p`.
+#[cfg(test)]
 fn nearest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let n = ab.cross(ac);
@@ -70,8 +171,8 @@ impl Skin<'_> {
     }
 
     /// The vertices joined to `v`, each with the number of triangles on that edge.
-    fn ring(&self, v: usize) -> Vec<(u32, u32)> {
-        let mut out: Vec<(u32, u32)> = Vec::with_capacity(8);
+    fn ring_into(&self, v: usize, out: &mut Vec<(u32, u32)>) {
+        out.clear();
         for &t in &self.near[v] {
             for i in self.tri[t as usize] {
                 if i as usize == v {
@@ -83,89 +184,140 @@ impl Skin<'_> {
                 }
             }
         }
-        out
     }
 
-    /// Leave `u` out and join its triangles to its neighbour `to`. `None` where that goes past
-    /// the limits or tears the skin.
-    fn step(&self, u: usize, to: u32, ring: &[(u32, u32)], most: f32, l: &Limits) -> Option<Step> {
-        let shared = ring.iter().find(|r| r.0 == to)?.1;
-        let other = self.ring(to as usize);
+    /// Leave `u` out and join its triangles to its neighbour `to`, writing into `buf`.
+    /// Returns `false` where that goes past the limits or tears the skin.
+    fn step_into(
+        &self,
+        u: usize,
+        to: u32,
+        ring: &[(u32, u32)],
+        most: f32,
+        l: &Limits,
+        buf: &mut StepBuf,
+    ) -> bool {
+        let Some(shared) = ring.iter().find(|r| r.0 == to).map(|r| r.1) else {
+            return false;
+        };
+        buf.clear();
+        self.ring_into(to as usize, &mut buf.other_ring);
         // an edge has no common neighbours but the corners across from it
-        let common = ring.iter().filter(|r| other.iter().any(|o| o.0 == r.0));
-        if common.count() != shared as usize {
-            return None;
+        let common = ring
+            .iter()
+            .filter(|r| buf.other_ring.iter().any(|o| o.0 == r.0))
+            .count();
+        if common != shared as usize {
+            return false;
         }
-        let mut new = Vec::with_capacity(8);
-        let mut out = vec![u as u32];
+        buf.from = u;
+        buf.out.push(u as u32);
+        let edge_sq = l.edge * l.edge;
+        let n = |t: [u32; 3]| {
+            let [a, b, c] = t.map(|i| self.pos(i));
+            (b - a).cross(c - a)
+        };
         for &t in &self.near[u] {
             let old = self.tri[t as usize];
-            out.extend(&self.on[t as usize]);
+            buf.out.extend_from_slice(&self.on[t as usize]);
             if old.contains(&to) {
                 continue;
             }
             let tri = old.map(|i| if i as usize == u { to } else { i });
-            let n = |t: [u32; 3]| {
-                let [a, b, c] = t.map(|i| self.pos(i));
-                (b - a).cross(c - a)
-            };
-            let (x, y) = (n(old), n(tri));
-            if x.dot(y) <= 0.3 * x.length() * y.length() {
-                return None;
+            let g = TriGeom::new(self.v, tri);
+            let old_n = n(old);
+            let dot = old_n.dot(g.n);
+            if dot <= 0.0 || dot * dot <= 0.09 * old_n.length_squared() * g.n.length_squared() {
+                return false;
             }
-            let long = |i: usize| {
-                self.pos(tri[i])
-                    .distance_squared(self.pos(tri[(i + 1) % 3]))
-            };
-            if (0..3).any(|i| tri[i] == to && long(i).max(long((i + 2) % 3)) > l.edge * l.edge) {
-                return None;
+            let d01 = g.ab.length_squared();
+            let d12 = g.bc.length_squared();
+            let d20 = g.ac.length_squared();
+            if (tri[0] == to && d01.max(d20) > edge_sq)
+                || (tri[1] == to && d12.max(d01) > edge_sq)
+                || (tri[2] == to && d20.max(d12) > edge_sq)
+            {
+                return false;
             }
-            new.push((tri, Vec::new()));
+            buf.new_tri.push(tri);
+            buf.new_geom.push(g);
         }
+        let max_d_sq = (most * l.far) * (most * l.far);
+        let inv_far = 1.0 / l.far;
+        let inv_bend = 1.0 / l.bend;
         let mut error = 0.0f32;
-        for i in out {
+        let n_new = buf.new_tri.len();
+        for &i in &buf.out {
             let p = self.pos(i);
-            let mut best = (f32::MAX, 0, Vec3::ZERO);
-            for (k, (t, _)) in new.iter().enumerate() {
-                let c = t.map(|i| self.pos(i));
-                let s = nearest(p, c);
-                let d = p.distance_squared(c[0] * s.x + c[1] * s.y + c[2] * s.z);
+            let mut best = (f32::MAX, 0usize, Vec3::ZERO);
+            for (k, g) in buf.new_geom.iter().enumerate() {
+                let (d, s) = g.nearest(p);
                 if d < best.0 {
                     best = (d, k, s);
                 }
             }
             let (d, k, s) = best;
-            let n = new.get(k)?.0.map(|i| Vec3::from(self.v[i as usize].normal));
-            let n = (n[0] * s.x + n[1] * s.y + n[2] * s.z).normalize_or_zero();
-            let bend = n.distance(Vec3::from(self.v[i as usize].normal));
-            error = error.max(d.sqrt() / l.far).max(bend / l.bend);
-            if error > most {
-                return None;
+            if d > max_d_sq {
+                return false;
             }
-            new[k].1.push(i);
+            let Some(g) = buf.new_geom.get(k) else {
+                return false;
+            };
+            let nv = (g.n0 * s.x + g.n1 * s.y + g.n2 * s.z).normalize_or_zero();
+            let bend = nv.distance(Vec3::from(self.v[i as usize].normal));
+            error = error.max(d.sqrt() * inv_far).max(bend * inv_bend);
+            if error > most {
+                return false;
+            }
+            buf.assign_buf.push((k, i));
         }
-        Some(Step {
-            from: u,
-            gone: self.near[u].clone(),
-            new,
-            error,
-        })
+        // Pack per-triangle `on` lists contiguously in `buf.new_on_data`.
+        buf.new_on_start.reserve(n_new + 1);
+        buf.counts.resize(n_new, 0);
+        for &(k, _) in &buf.assign_buf {
+            buf.counts[k] += 1;
+        }
+        let mut off = 0usize;
+        for c in &mut buf.counts {
+            buf.new_on_start.push(off);
+            let cnt = *c;
+            *c = off;
+            off += cnt;
+        }
+        buf.new_on_start.push(off);
+        buf.new_on_data.resize(off, 0);
+        for &(k, i) in &buf.assign_buf {
+            let pos = buf.counts[k];
+            buf.new_on_data[pos] = i;
+            buf.counts[k] = pos + 1;
+        }
+        buf.gone.extend_from_slice(&self.near[u]);
+        buf.error = error;
+        true
     }
 
-    fn take(&mut self, s: Step) {
+    fn take(&mut self, s: &StepBuf) {
         for t in &s.gone {
             for i in self.tri[*t as usize] {
-                self.near[i as usize].retain(|k| k != t);
+                let list = &mut self.near[i as usize];
+                if let Some(pos) = list.iter().position(|k| k == t) {
+                    list.swap_remove(pos);
+                }
             }
-            self.on[*t as usize] = Vec::new();
+            self.on[*t as usize].clear();
         }
         debug_assert!(self.near[s.from].is_empty());
         // there are always fewer new ones than old ones
-        for (t, (tri, on)) in s.gone.iter().zip(s.new) {
-            self.tri[*t as usize] = tri;
-            self.on[*t as usize] = on;
+        for (idx, t) in s.gone.iter().zip(s.new_tri.iter().enumerate()) {
+            let (new_idx, &tri) = t;
+            self.tri[*idx as usize] = tri;
+            let lo = s.new_on_start[new_idx];
+            let hi = s.new_on_start[new_idx + 1];
+            let slot = &mut self.on[*idx as usize];
+            slot.clear();
+            slot.extend_from_slice(&s.new_on_data[lo..hi]);
             for i in tri {
-                self.near[i as usize].push(*t);
+                self.near[i as usize].push(*idx);
             }
         }
     }
@@ -175,6 +327,8 @@ impl Skin<'_> {
 /// vertices at the same place, such as the sharp edge of a cut end, they stay together.
 #[must_use]
 pub fn thin(m: &Piece, limits: &Limits) -> Piece {
+    const NONE: u32 = u32::MAX;
+    const MULTI: u32 = u32::MAX - 1;
     let tri: Vec<[u32; 3]> = m
         .indices
         .chunks_exact(3)
@@ -192,59 +346,147 @@ pub fn thin(m: &Piece, limits: &Limits) -> Piece {
         tri,
         near,
     };
-    // the vertex at the same place, on the other side of a sharp edge
-    let mut at: HashMap<[u32; 3], Vec<u32>> = HashMap::new();
+    // Precompute twin-vertex index once instead of hashing every vertex on every pass.
+    let mut at: HashMap<[u32; 3], u32> = HashMap::with_capacity(m.vertices.len());
+    let mut twins = vec![NONE; m.vertices.len()];
     for (i, v) in m.vertices.iter().enumerate() {
-        at.entry(v.pos.map(f32::to_bits))
-            .or_default()
-            .push(i as u32);
+        let key = v.pos.map(f32::to_bits);
+        if let Some(&first) = at.get(&key) {
+            if first == MULTI {
+                twins[i] = MULTI;
+            } else if twins[first as usize] == NONE {
+                twins[first as usize] = i as u32;
+                twins[i] = first;
+            } else {
+                let prev = twins[first as usize];
+                twins[first as usize] = MULTI;
+                twins[prev as usize] = MULTI;
+                twins[i] = MULTI;
+                at.insert(key, MULTI);
+            }
+        } else {
+            at.insert(key, i as u32);
+        }
     }
-    let twin = |i: u32| at[&m.vertices[i as usize].pos.map(f32::to_bits)].as_slice();
-    for most in [0.15, 0.4, 0.7, 1.0, 1.0, 1.0] {
+    let mut alive = vec![true; s.tri.len()];
+    let mut dirty = vec![true; m.vertices.len()];
+    let mut next_dirty = vec![false; m.vertices.len()];
+    let mut ring_u = Vec::with_capacity(16);
+    let mut ring_o = Vec::with_capacity(16);
+    let mut cand_a = StepBuf::default();
+    let mut cand_b = StepBuf::default();
+    let mut best_a = StepBuf::default();
+    let mut best_b = StepBuf::default();
+    let mut prev_most = -1.0f32;
+    let mut touched_verts = Vec::with_capacity(64);
+    for most in [0.15f32, 0.4, 0.7, 1.0, 1.0, 1.0] {
+        let same_most = most.to_bits() == prev_most.to_bits();
+        if !same_most {
+            dirty.fill(true);
+            prev_most = most;
+        }
+        next_dirty.fill(false);
         let mut some = false;
         for u in 0..m.vertices.len() {
+            if same_most && !dirty[u] {
+                continue;
+            }
             if s.near[u].is_empty() {
                 continue;
             }
-            let ring = s.ring(u);
-            let border = ring.iter().any(|r| r.1 == 1);
-            let both = twin(u as u32);
-            if both.len() > 2 || (border != (both.len() == 2)) {
+            let twin_u = twins[u];
+            if twin_u == MULTI {
                 continue;
             }
-            let other = both.iter().copied().find(|o| *o as usize != u);
-            let mut best: Option<Vec<Step>> = None;
-            let error = |b: &[Step]| b.iter().fold(0.0f32, |e, s| e.max(s.error));
-            for &(to, sides) in &ring {
+            s.ring_into(u, &mut ring_u);
+            let border = ring_u.iter().any(|r| r.1 == 1);
+            if border != (twin_u != NONE) {
+                continue;
+            }
+            let mut has_best = false;
+            let mut has_best_b = false;
+            let mut best_err = most;
+            for &(to, sides) in &ring_u {
                 // the border shrinks only along itself
                 if border && sides != 1 {
                     continue;
                 }
-                let most = best.as_ref().map_or(most, |b| error(b));
-                let Some(one) = s.step(u, to, &ring, most, limits) else {
+                if !s.step_into(u, to, &ring_u, best_err, limits, &mut cand_a) {
                     continue;
-                };
-                let mut steps = vec![one];
-                if let Some(o) = other {
-                    let ring = s.ring(o as usize);
-                    let far = ring.iter().find(|r| {
+                }
+                let mut cand_err = cand_a.error;
+                let mut cand_has_b = false;
+                if twin_u != NONE {
+                    s.ring_into(twin_u as usize, &mut ring_o);
+                    let far = ring_o.iter().find(|r| {
                         r.1 == 1 && m.vertices[r.0 as usize].pos == m.vertices[to as usize].pos
                     });
-                    let Some(two) = far.and_then(|f| s.step(o as usize, f.0, &ring, most, limits))
-                    else {
+                    let Some(f) = far else {
                         continue;
                     };
-                    steps.push(two);
+                    if !s.step_into(twin_u as usize, f.0, &ring_o, best_err, limits, &mut cand_b) {
+                        continue;
+                    }
+                    cand_err = cand_err.max(cand_b.error);
+                    cand_has_b = true;
                 }
-                if best.as_ref().is_none_or(|b| error(&steps) < error(b)) {
-                    best = Some(steps);
+                if !has_best || cand_err < best_err {
+                    has_best = true;
+                    has_best_b = cand_has_b;
+                    best_err = cand_err;
+                    std::mem::swap(&mut best_a, &mut cand_a);
+                    if cand_has_b {
+                        std::mem::swap(&mut best_b, &mut cand_b);
+                    }
                 }
             }
-            for step in best.into_iter().flatten() {
-                s.take(step);
+            if has_best {
+                // Mark 1-ring of affected vertices (and their neighbors) dirty for repeated `most` passes.
+                touched_verts.clear();
+                for &ti in &best_a.gone {
+                    touched_verts.extend_from_slice(&s.tri[ti as usize]);
+                }
+                if has_best_b {
+                    for &ti in &best_b.gone {
+                        touched_verts.extend_from_slice(&s.tri[ti as usize]);
+                    }
+                }
+                for &ti in &best_a.gone[best_a.new_tri.len()..] {
+                    alive[ti as usize] = false;
+                }
+                s.take(&best_a);
                 some = true;
+                if has_best_b {
+                    for &ti in &best_b.gone[best_b.new_tri.len()..] {
+                        alive[ti as usize] = false;
+                    }
+                    s.take(&best_b);
+                }
+                for &vi in &touched_verts {
+                    let vu = vi as usize;
+                    dirty[vu] = true;
+                    next_dirty[vu] = true;
+                    if twins[vu] != NONE && twins[vu] != MULTI {
+                        let tw = twins[vu] as usize;
+                        dirty[tw] = true;
+                        next_dirty[tw] = true;
+                    }
+                    for &nt in &s.near[vu] {
+                        for nv in s.tri[nt as usize] {
+                            let nvu = nv as usize;
+                            dirty[nvu] = true;
+                            next_dirty[nvu] = true;
+                            if twins[nvu] != NONE && twins[nvu] != MULTI {
+                                let tw = twins[nvu] as usize;
+                                dirty[tw] = true;
+                                next_dirty[tw] = true;
+                            }
+                        }
+                    }
+                }
             }
         }
+        std::mem::swap(&mut dirty, &mut next_dirty);
         if !some && most >= 1.0 {
             break;
         }
@@ -255,8 +497,7 @@ pub fn thin(m: &Piece, limits: &Limits) -> Piece {
     };
     let mut map = vec![u32::MAX; m.vertices.len()];
     for (k, t) in s.tri.iter().enumerate() {
-        // a triangle that went is in no vertex's list
-        if !s.near[t[0] as usize].contains(&(k as u32)) {
+        if !alive[k] {
             continue;
         }
         for i in t {

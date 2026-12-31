@@ -20,8 +20,9 @@ pub mod wasm_webgpu;
 pub use aot_gdscript::{AotGdscriptError, AotTranspileReceipt, GdscriptAotTranspiler};
 pub use archive::{FpckArchive, FpckError, TocEntry, fnv1a_64};
 pub use bundle::{
-    ExportConfig, ExportError, ExportOutput, ExportTarget, ProjectExporter,
-    verify_self_contained_export_binary, verify_self_contained_export_bytes,
+    ExportConfig, ExportError, ExportOutput, ExportTarget, ProjectExporter, RunnerSource,
+    validate_runner_binary, verify_self_contained_export_binary,
+    verify_self_contained_export_bytes,
 };
 pub use causal_compiler::{
     BeamSearchConfig, CapturedScan, CausalCompilerError, CausalOfflineCompiler,

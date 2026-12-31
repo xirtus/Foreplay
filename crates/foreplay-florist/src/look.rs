@@ -245,6 +245,18 @@ impl Heap {
     }
 
     fn set(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, scene: &wgpu::Buffer, all: &[&Planted]) -> Result<(), ScatterError> {
+        self.set_with_seeds(dev, queue, layout, scene, all, None)
+    }
+
+    fn set_with_seeds(
+        &mut self,
+        dev: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        scene: &wgpu::Buffer,
+        all: &[&Planted],
+        seeds: Option<&[u32]>,
+    ) -> Result<(), ScatterError> {
         // each shape once in each colour
         let mut known: HashMap<(usize, usize, [u32; 4]), Option<u32>> = HashMap::new();
         let (mut shapes, mut parts, mut rows, mut sways) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -252,7 +264,7 @@ impl Heap {
         let mut whose: Vec<((PatchId, SlotKey), Range<u32>)> = Vec::new();
         for p in all {
             let models: Vec<Vec<Option<u32>>> = p
-                .models
+                .models()
                 .iter()
                 .map(|m| {
                     let shape = Arc::as_ptr(&m.grown) as usize;
@@ -280,11 +292,11 @@ impl Heap {
                         .collect()
                 })
                 .collect();
-            for s in &p.stands {
+            for s in p.stands() {
                 if s.place.size <= 0.0 {
                     continue;
                 }
-                let m = &p.models[s.model as usize];
+                let m = &p.models()[s.model as usize];
                 let base = matrix(&s.place);
                 let own = (s.place.key ^ (s.place.key >> 32)) as u32;
                 let from = instances.len() as u32;
@@ -315,6 +327,11 @@ impl Heap {
             self.draw.set_prototypes(dev, &protos)?;
             (self.skins, self.bind) = Self::skins(dev, layout, scene, &rows);
             self.shapes = shapes;
+        }
+        if let Some(seeds) = seeds {
+            for (inst, &seed) in instances.iter_mut().zip(seeds) {
+                inst.seed = seed;
+            }
         }
         self.draw.set_instances(dev, &instances)?;
         if !parts.is_empty() {
@@ -618,7 +635,7 @@ impl Painter {
                     if much > 0.0 {
                         // the last one that was painted is seen, and a weak one is pale
                         let q = |v: f32| (v.clamp(0.0, 1.0).sqrt() * 255.0) as u32;
-                        dots[z as usize * AREAS + x as usize] = q(colour[0]) | q(colour[1]) << 8 | q(colour[2]) << 16 | ((0.35 + 0.65 * much) * 255.0) as u32 * u32::from(much > 0.02) << 24;
+                        dots[z as usize * AREAS + x as usize] = q(colour[0]) | q(colour[1]) << 8 | q(colour[2]) << 16 | ((((0.35 + 0.65 * much) * 255.0) as u32 * u32::from(much > 0.02)) << 24);
                     }
                 }
             }
@@ -726,11 +743,12 @@ impl Painter {
     fn lay_turf(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, world: &World, at: Vec2) -> Result<(), ScatterError> {
         let map = &world.map;
         let mut planted = Planted::default();
-        planted.models = self
+        *planted.models_mut() = self
             .turf_kinds
             .iter()
             .map(|g| crate::world::Model { grown: g.clone(), dyes: vec![None], shape: Arc::as_ptr(g) as u64 })
             .collect();
+        let [a, b] = foreplay_bouquet::Ground::bounds(&**map);
         let mut tones = Vec::new();
         for (cell, from, to, wide) in [(0.27f32, 0.0f32, 22.0f32, 1.0f32), (0.55, 22.0, 60.0, 1.35), (1.3, 60.0, 140.0, 2.0)] {
             let lo = ((at - to) / cell).floor().as_ivec2();
@@ -743,7 +761,6 @@ impl Painter {
                     if d < from || d >= to {
                         continue;
                     }
-                    let [a, b] = foreplay_bouquet::Ground::bounds(&**map);
                     if p.x <= a[0] || p.y <= a[1] || p.x >= b[0] || p.y >= b[1] {
                         continue;
                     }
@@ -762,7 +779,7 @@ impl Painter {
                     let up = foreplay_bouquet::Ground::normal(&**map, p.x, p.y);
                     let turn = bevy_math::Quat::from_rotation_arc(Vec3::Y, Vec3::Y.lerp(up, 0.6).normalize())
                         * bevy_math::Quat::from_rotation_y(c(4) * std::f32::consts::TAU);
-                    planted.stands.push(crate::world::Stand {
+                    planted.stands_mut().push(crate::world::Stand {
                         model: (c(5) * self.turf_kinds.len() as f32) as u32,
                         place: foreplay_bouquet::Place {
                             key: 0,
@@ -778,11 +795,7 @@ impl Painter {
                 }
             }
         }
-        self.turf.set(dev, queue, &self.layout, &self.scene, &[&planted])?;
-        for (i, t) in self.turf.instances.iter_mut().zip(tones) {
-            i.seed = t;
-        }
-        self.turf.draw.set_instances(dev, &self.turf.instances)
+        self.turf.set_with_seeds(dev, queue, &self.layout, &self.scene, &[&planted], Some(&tones))
     }
 
     /// Draws a picture.
@@ -878,7 +891,7 @@ impl Painter {
             self.draw_ground(&mut pass, &sun_vp[i], at, i + 1);
             for (k, h) in heaps.iter().enumerate() {
                 // from far away the grass throws no shadow one could see
-                if !h.instances.is_empty() && !(k == 2 && i == 1) {
+                if !(h.instances.is_empty() || (k == 2 && i == 1)) {
                     h.draw.draw_depth(&mut pass, i as u32 + 1);
                 }
             }
@@ -1063,4 +1076,20 @@ pub fn open(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), Stri
         ..Default::default()
     }))
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn light_wgsl_parses_and_validates_with_naga() {
+        let src = [include_str!("../shaders/scene.wgsl"), include_str!("../shaders/light.wgsl")].concat();
+        let module = wgpu::naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::default(),
+        );
+        validator.validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+        assert!(module.entry_points.iter().any(|e| e.name == "vs"));
+        assert!(module.entry_points.iter().any(|e| e.name == "fs"));
+    }
 }

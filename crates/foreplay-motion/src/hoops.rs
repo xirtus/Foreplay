@@ -17,8 +17,11 @@
 
 use crate::ball::{BOUNCE, Ball, GRAVITY, Hoop, RADIUS, Touch, shot};
 use crate::duo::{Build, Fingers};
+use crate::feeling::Feels;
+use crate::give::Give;
 use crate::limbs::{Aim, One, Sign, Trunk, ease};
 use crate::skeleton::{Globals, wrap_pi};
+use crate::using::UseMood;
 use bevy_math::{Quat, Vec3};
 
 /// How far from the hips a ball is dribbled at most, and from where on it got
@@ -100,6 +103,10 @@ pub struct Playing {
     pub ball: Vec3,
     /// The ball just left for the basket.
     pub shot: bool,
+    /// Emotional tone while holding, aiming, scoring, or missing.
+    pub mood: UseMood,
+    /// Smoothly blended affect `[happy, sad, angry, afraid, disgusted, surprised, pain]`.
+    pub affect: Feels,
 }
 
 /// Somebody who plays.
@@ -117,8 +124,10 @@ pub struct Hooper {
     touching: [Touching; 2],
     /// The middle of the ball each hand reaches for, seen from the body.
     reach: [Vec3; 2],
-    /// How much of the body is ours, how low it is, how far it bows.
+    /// How much of the body is ours, how much the hips/trunk square to `m.yaw`
+    /// over locomotion legs, how low it is, how far it bows.
     own: f32,
+    turn: f32,
     low: f32,
     bow: f32,
     /// How fast what is held goes to its place.
@@ -143,6 +152,16 @@ pub struct Hooper {
     tug: Vec3,
     /// How far the ball in a dribble will be from where it should come up.
     stray: Vec3,
+    /// Seconds remaining of `Pleased` after scoring (`Touch::NET`).
+    scored_for: f32,
+    /// Seconds remaining of `Wry` after rim/backboard hit without scoring.
+    wry_for: f32,
+    /// Smoothly blended affect channels.
+    affect: Feels,
+    /// Waist, back and neck give a little to starts, stops, turns and jumps.
+    give: Option<Give>,
+    /// Previous root position for teleport detection.
+    give_root: Option<Vec3>,
 }
 
 fn low_enough(low: f32, want: f32) -> bool {
@@ -196,6 +215,7 @@ fn dribble(top: f32) -> (f32, f32, f32) {
 impl Hooper {
     #[must_use]
     pub fn new(build: Build, skill: f32, seed: u32) -> Self {
+        let give = Give::new(&build.sk);
         let mut one = One::new(build);
         one.calm = true;
         let rest = Touching { side: Vec3::Y, fingers: Vec3::Z, elbow: Vec3::NEG_Z };
@@ -210,6 +230,7 @@ impl Hooper {
             touching: [rest; 2],
             reach: [Vec3::new(0.0, 1.0, 0.35); 2],
             own: 0.0,
+            turn: 0.0,
             low: 0.0,
             bow: 0.0,
             pull: Vec3::ZERO,
@@ -224,6 +245,11 @@ impl Hooper {
             crowd: Vec3::ZERO,
             tug: Vec3::ZERO,
             stray: Vec3::ZERO,
+            scored_for: 0.0,
+            wry_for: 0.0,
+            affect: [0.0; 7],
+            give,
+            give_root: None,
         }
     }
 
@@ -311,6 +337,8 @@ impl Hooper {
         let speed = m.velocity.with_y(0.0).length();
         let mut touch = Touch::default();
         out.shot = false;
+        self.scored_for = (self.scored_for - dt).max(0.0);
+        self.wry_for = (self.wry_for - dt).max(0.0);
         let rate = wrap_pi(m.yaw - self.yaw.unwrap_or(m.yaw)) / dt.max(1e-3);
         self.yaw = Some(m.yaw);
         self.turning += (rate.clamp(-8.0, 8.0) - self.turning) * (1.0 - (-12.0 * dt).exp());
@@ -349,14 +377,12 @@ impl Hooper {
                 // From the floor nobody takes it that rushes past.
                 let slow = p.y > 0.6 * size || (m.velocity - ball.velocity).with_y(0.0).length() < 1.3;
                 let near = slow && p.with_y(0.0).length() < 0.70 * size && p.z > if p.y < 0.5 * size { 0.38 } else { 0.25 } * size && p.y < 2.1 * size;
-                if ours && want == Want::Get && matches!(self.phase, Phase::Free) {
-                    if near && self.with.iter().all(|w| *w > 0.97) && self.gap.iter().all(|g| *g < 0.07) {
-                        self.phase = Phase::Hold;
-                        // The hands give with it, but not into the chest.
-                        let mut give = yaw.inverse() * (ball.velocity - m.velocity) * 0.4;
-                        give.z = give.z.max(-0.3);
-                        self.pull = m.velocity + yaw * give;
-                    }
+                if ours && want == Want::Get && matches!(self.phase, Phase::Free) && near && self.with.iter().all(|w| *w > 0.97) && self.gap.iter().all(|g| *g < 0.07) {
+                    self.phase = Phase::Hold;
+                    // The hands give with it, but not into the chest.
+                    let mut give = yaw.inverse() * (ball.velocity - m.velocity) * 0.4;
+                    give.z = give.z.max(-0.3);
+                    self.pull = m.velocity + yaw * give;
                 }
                 free = true;
             }
@@ -399,11 +425,9 @@ impl Hooper {
                         // Off it goes, to where the hand will be: the other
                         // one, if it is to change.
                         let mut spot = spot;
-                        if let Want::Dribble(h) = want {
-                            if h != hand {
-                                self.hand = h.min(1);
-                                spot.x = -spot.x;
-                            }
+                        if let Want::Dribble(h) = want && h != hand {
+                            self.hand = h.min(1);
+                            spot.x = -spot.x;
                         }
                         let y = over(ball).max(0.02);
                         let down = -ball.velocity.y;
@@ -492,6 +516,31 @@ impl Hooper {
         out.ball = ball.at;
         self.hands(dt, m, want, ball, free, top);
         self.body(dt, m, want, ball, hoop, out);
+        if touch.contains(Touch::NET) {
+            self.scored_for = 1.8;
+            self.wry_for = 0.0;
+        } else if (touch.contains(Touch::RIM) || touch.contains(Touch::BOARD)) && self.scored_for <= 0.0 {
+            self.wry_for = 1.5;
+        }
+        let mood = if self.scored_for > 0.0 {
+            UseMood::Pleased
+        } else if matches!(self.phase, Phase::Shot { .. }) {
+            UseMood::Focus
+        } else if self.wry_for > 0.0 {
+            UseMood::Wry
+        } else if matches!(self.phase, Phase::Hold) {
+            UseMood::Focus
+        } else {
+            UseMood::Neutral
+        };
+        let target = mood.feels();
+        let blend = 1.0 - (-6.0 * dt.max(0.0)).exp();
+        for (cur, dst) in self.affect.iter_mut().zip(target) {
+            let v = *cur + (dst - *cur) * blend;
+            *cur = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        }
+        out.mood = mood;
+        out.affect = self.affect;
         touch
     }
 
@@ -657,7 +706,7 @@ impl Hooper {
     }
 
     /// The whole body to go with it.
-    fn body(&mut self, dt: f32, m: Moving, want: Want, ball: &Ball, hoop: Option<&Hoop>, out: &mut Playing) {
+    fn body(&mut self, dt: f32, m: Moving, want: Want, ball: &mut Ball, hoop: Option<&Hoop>, out: &mut Playing) {
         let size = self.one.build.size;
         let yaw = Quat::from_rotation_y(m.yaw);
         let speed = m.velocity.with_y(0.0).length();
@@ -667,23 +716,35 @@ impl Hooper {
         let mut quick = 5.0;
         // A ball that is far ahead is leant after.
         let reach = (0.9 * (at.z / size - 0.48)).clamp(0.0, 0.4);
+        // Hands reach relative to `m.yaw`; when a moving locomotion body's
+        // heading lags behind while reaching for or holding the ball, square
+        // the hips/trunk up to `m.yaw` while keeping the locomotion feet planted.
+        let yaw_lag = m.body.map_or(0.0, |b| wrap_pi(m.yaw - crate::skeleton::yaw_of(b.rot[0])).abs());
         let mut own = f32::from(u8::from(m.body.is_none() || speed < 0.15));
+        let mut want_turn = 0.0;
         match self.phase {
-            Phase::Free if want == Want::Get && at.with_y(0.0).length() < if at.y < 0.6 * size { 0.80 } else { 1.15 } * size && at.y < 1.6 * size => {
-                // Whose arms are short goes down further.
-                let short = low_enough(self.low, self.stoop(at)) && self.gap.iter().any(|g| *g > 0.045);
-                self.stretch = (self.stretch + if short { 0.9 * dt } else { 0.0 }).min(0.35);
-                low = self.stoop(at) + 0.5 * self.stretch;
-                bow = 0.05 + 1.15 * self.stoop(at) + self.stretch;
+            Phase::Free if want == Want::Get && at.with_y(0.0).length() < if at.y < 0.6 * size { 0.80 } else { 1.15 } * size && at.y < 2.2 * size => {
+                if at.y < 1.6 * size {
+                    // Whose arms are short goes down further.
+                    let short = low_enough(self.low, self.stoop(at)) && self.gap.iter().any(|g| *g > 0.045);
+                    self.stretch = (self.stretch + if short { 0.9 * dt } else { 0.0 }).min(0.35);
+                    low = self.stoop(at) + 0.5 * self.stretch;
+                    bow = 0.05 + 1.15 * self.stoop(at) + self.stretch;
+                }
                 own = f32::from(u8::from(m.body.is_none() || speed < 0.8));
+                want_turn = f32::from(u8::from(m.body.is_some() && own < 1.0 && yaw_lag > 0.35));
             }
             Phase::Free => own = f32::from(u8::from(m.body.is_none())),
             Phase::Hold => {
                 // Comes up with the ball.
                 low = self.stoop(at).max(0.10);
                 bow = 0.05 + 1.15 * self.stoop(at).max(0.06) + reach;
+                want_turn = f32::from(u8::from(m.body.is_some() && own < 1.0 && yaw_lag > 0.35));
             }
-            Phase::Push | Phase::Air { .. } => (low, bow) = (0.20, 0.22 + reach),
+            Phase::Push | Phase::Air { .. } => {
+                (low, bow) = (0.20, 0.22 + reach);
+                want_turn = f32::from(u8::from(m.body.is_some() && own < 1.0 && yaw_lag > 0.35));
+            }
             Phase::Shot { t, .. } => {
                 own = 1.0;
                 quick = 30.0;
@@ -709,6 +770,7 @@ impl Hooper {
         self.low += (low - self.low) * near;
         self.bow += (bow - self.bow) * near;
         self.own = toward(self.own, own, dt / 0.22);
+        self.turn = toward(self.turn, want_turn, dt / 0.22);
         let watch = match (self.phase, hoop) {
             (Phase::Shot { .. } | Phase::After { .. }, Some(h)) => h.rim,
             (Phase::Free, _) if want == Want::Get => ball.at,
@@ -731,11 +793,79 @@ impl Hooper {
         self.one.stand((m.at + Vec3::Y * jump, yaw), &trunk, feet, g);
         if let Some(body) = m.body {
             self.join(body, ease(self.own), g);
+            if self.own < 1.0 && self.turn > 0.0 {
+                self.square_torso(yaw, ease(self.turn), g);
+            }
         }
         if self.own < 1.0 {
             self.sink(yaw, yaw * aside, 1.0 - ease(self.own), g);
         }
         self.one.look(yaw, &trunk, watch, g);
+        if let Some(give) = &mut self.give && dt.is_finite() && dt > 0.0 {
+            let root = g.pos[0];
+            if !root.is_finite() {
+                give.reset();
+                self.give_root = None;
+            } else if dt > 0.25 {
+                give.reset();
+                self.give_root = Some(root);
+            } else {
+                if self.give_root.is_some_and(|prev| prev.distance_squared(root) > (12.0 * dt).max(1.0).powi(2)) {
+                    give.reset();
+                }
+                self.give_root = Some(root);
+                give.rides(dt, &self.one, g);
+            }
+        }
+        let pre_arms = g.clone();
+        let base_body = (self.own < 1.0 && m.body.is_some()).then_some(&pre_arms);
+        self.solve_arms(m, yaw, ball, base_body, out);
+        let active_push = match self.phase {
+            Phase::Hold | Phase::Push => true,
+            Phase::Shot { t, .. } => t < DIP + RISE,
+            _ => false,
+        };
+        let near = active_push || matches!(self.phase, Phase::Air { t, takes, .. } if t > 0.5 * takes);
+        let world_push = if near { self.crowded(ball.at, yaw, &out.body) } else { Vec3::ZERO };
+        let mut applied = Vec3::ZERO;
+        if active_push && world_push.length_squared() > 1e-8 {
+            let push = world_push.clamp_length_max((5.5 * dt).clamp(0.02, 0.10));
+            ball.at += push;
+            out.ball = ball.at;
+            applied = push;
+            let dir = push.normalize_or_zero();
+            let rel_v = (ball.velocity - m.velocity).with_y(0.0);
+            let inward = rel_v.dot(dir);
+            if inward < 0.0 {
+                let bounce = -1.25 * inward * dir;
+                ball.velocity += bounce;
+                if matches!(self.phase, Phase::Hold) {
+                    self.pull += bounce;
+                }
+            }
+            if push.length_squared() > 1e-6 {
+                let local_push = yaw.inverse() * push;
+                for hand in 0..2 {
+                    if self.with[hand] > 0.01 {
+                        self.reach[hand] += local_push;
+                    }
+                }
+                out.body.clone_from(&pre_arms);
+                self.solve_arms(m, yaw, ball, base_body, out);
+            }
+        }
+        let more = yaw.inverse() * world_push;
+        if matches!(self.phase, Phase::Hold) {
+            // And off the body it is held in front of.
+            let left = world_push - applied;
+            self.tug += left * 1.5 + applied * 0.5;
+        }
+        self.crowd = ((self.crowd + more * (22.0 * dt)) * (-1.5 * dt).exp()).clamp_length_max(0.22 * size);
+    }
+
+    /// Solves both arms onto the ball (or swing/guard) and updates palm gaps and `tug`.
+    fn solve_arms(&mut self, m: Moving, yaw: Quat, ball: &Ball, base_body: Option<&Globals>, out: &mut Playing) {
+        let g = &mut out.body;
         self.tug = Vec3::ZERO;
         for hand in 0..2 {
             let t = self.touching[hand];
@@ -750,9 +880,14 @@ impl Hooper {
             if self.own >= 1.0 || m.body.is_none() {
                 self.one.arm_along(hand, &[(easy, 1.0), (on, share)], g);
             } else if share > 0.0 {
-                let swing = g.clone();
-                self.one.arm_along(hand, &[(easy, 1.0), (on, share)], g);
-                self.arm_between(hand, &swing, share.max(ease(self.own)), g);
+                if let Some(swing) = base_body {
+                    self.one.arm_along(hand, &[(easy, 1.0), (on, share)], g);
+                    self.arm_between(hand, swing, share.max(ease(self.own)), g);
+                } else {
+                    let swing = g.clone();
+                    self.one.arm_along(hand, &[(easy, 1.0), (on, share)], g);
+                    self.arm_between(hand, &swing, share.max(ease(self.own)), g);
+                }
             }
             out.fingers[hand] = Fingers {
                 curl: 0.30 - 0.12 * share,
@@ -767,46 +902,89 @@ impl Hooper {
             }
             out.touches[hand] = self.with[hand] > 0.97 && self.gap[hand] < 0.05 && !matches!(self.phase, Phase::Free | Phase::Air { .. } | Phase::After { .. });
         }
-        let near = match self.phase {
-            Phase::Hold | Phase::Push => true,
-            Phase::Air { t, takes, .. } => t > 0.5 * takes,
-            _ => false,
-        };
-        let more = if near { yaw.inverse() * self.crowded(ball.at, &out.body) } else { Vec3::ZERO };
-        if matches!(self.phase, Phase::Hold) {
-            // And off the body it is held in front of.
-            self.tug += yaw * more * 1.5;
-        }
-        self.crowd = ((self.crowd + more * (22.0 * dt)) * (-1.5 * dt).exp()).clamp_length_max(0.22 * size);
     }
 
-    /// Which way the ball has to go, and how far, to be off the trunk, the
-    /// thighs and the arm that has nothing to do with it.
-    fn crowded(&self, ball: Vec3, g: &Globals) -> Vec3 {
+    /// Which way the ball has to go, and how far, to be off the trunk, head,
+    /// thighs, shins and arms.
+    fn crowded(&self, ball: Vec3, yaw: Quat, g: &Globals) -> Vec3 {
         let size = self.one.build.size;
         let j = &self.one.joints;
-        let trunk = (g.pos[0], g.pos[j.arms[0][1]].lerp(g.pos[j.arms[1][1]], 0.5), 0.17);
-        let thighs = j.legs.map(|l| (g.pos[l[0]], g.pos[l[1]], 0.085));
+        let hips = g.pos[0];
+        let shape = &self.one.build.shape;
+        let thighs = j.legs.map(|l| (g.pos[l[0]], g.pos[l[1]], 0.088));
+        let shins = j.legs.map(|l| (g.pos[l[1]], g.pos[l[2]], 0.068));
         let idle = 1 - self.hand;
-        let arm = (g.pos[j.arms[idle][2]], g.pos[j.arms[idle][3]], if self.with[idle] < 0.5 { 0.055 } else { -1.0 });
-        let mut out = Vec3::ZERO;
-        let shins = j.legs.map(|l| (g.pos[l[1]], g.pos[l[2]], 0.065));
-        let head = (g.pos[j.neck[0]], g.pos[j.neck[2]] + Vec3::Y * (0.10 * size), 0.105);
+        let idle_on = self.with[idle] < 0.5;
+        let idle_upper = (g.pos[j.arms[idle][1]], g.pos[j.arms[idle][2]], if idle_on { 0.062 } else { -1.0 });
+        let idle_fore = (g.pos[j.arms[idle][2]], g.pos[j.arms[idle][3]], if idle_on { 0.055 } else { -1.0 });
         // Of an arm that holds it, the part before the wrist.
         let fore = [0, 1].map(|h| {
             let [_, _, elbow, wrist] = j.arms[h].map(|j| g.pos[j]);
-            (elbow, elbow.lerp(wrist, 0.6), if self.with[h] < 0.5 { -1.0 } else { 0.035 })
+            (elbow, elbow.lerp(wrist, 0.6), if self.with[h] < 0.5 { -1.0 } else { 0.038 })
         });
-        for (a, b, thick) in [trunk, head, thighs[0], thighs[1], shins[0], shins[1], arm, fore[0], fore[1]] {
-            let d = b - a;
-            let on = a + d * ((ball - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
-            let off = (ball - on).with_y(0.0);
-            let short = thick * size + RADIUS + 0.02 - (ball - on).length();
-            if short > 0.0 {
-                out += off.normalize_or(Vec3::Z) * short;
+        let capsules = [thighs[0], thighs[1], shins[0], shins[1], idle_upper, idle_fore, fore[0], fore[1]];
+        let want_gap = RADIUS + 0.015;
+        let mut p = ball;
+        // 3 iterations of Gauss-Seidel projection resolving deepest penetration
+        // first so paired constraints (e.g. left/right thighs) never cancel out.
+        for _ in 0..3 {
+            let mut order: [(usize, f32); 9] = [(0, 0.0); 9];
+            let mut count = 0usize;
+
+            let skin_short = want_gap - shape.gap(g, p);
+            if skin_short > 0.0 {
+                order[count] = (0, skin_short);
+                count += 1;
+            }
+            for (idx, &(a, b, thick)) in capsules.iter().enumerate() {
+                if thick < 0.0 {
+                    continue;
+                }
+                let d = b - a;
+                let on = a + d * ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                let short = thick * size + want_gap - (p - on).length();
+                if short > 0.0 {
+                    order[count] = (idx + 1, short);
+                    count += 1;
+                }
+            }
+            if count == 0 {
+                break;
+            }
+            order[..count].sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
+            let mut moved = false;
+            for &(kind, _) in &order[..count] {
+                let fallback = (p - hips).with_y(0.0).normalize_or(yaw * Vec3::Z);
+                if kind == 0 {
+                    let short = want_gap - shape.gap(g, p);
+                    if short > 1e-5 {
+                        let e = 0.01;
+                        let grad = Vec3::new(
+                            shape.gap(g, p + Vec3::X * e) - shape.gap(g, p - Vec3::X * e),
+                            0.0,
+                            shape.gap(g, p + Vec3::Z * e) - shape.gap(g, p - Vec3::Z * e),
+                        );
+                        let dir = grad.normalize_or(fallback);
+                        p += dir * short;
+                        moved = true;
+                    }
+                } else {
+                    let (a, b, thick) = capsules[kind - 1];
+                    let d = b - a;
+                    let on = a + d * ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                    let short = thick * size + want_gap - (p - on).length();
+                    if short > 1e-5 {
+                        let dir = (p - on).with_y(0.0).normalize_or(fallback);
+                        p += dir * short;
+                        moved = true;
+                    }
+                }
+            }
+            if !moved {
+                break;
             }
         }
-        out
+        (p - ball).with_y(0.0)
     }
 
     fn palm(&self, hand: usize, g: &Globals) -> Vec3 {
@@ -842,6 +1020,25 @@ impl Hooper {
         let rot: Vec<Quat> = (0..sk.names.len()).map(|j| local(body, j).slerp(local(ours, j), share)).collect();
         let root = body.pos[0].lerp(ours.pos[0], share);
         sk.fk(root, &rot, ours);
+    }
+
+    /// Squares the hips and trunk toward `yaw` while keeping the locomotion
+    /// feet planted where the supplied body placed them.
+    fn square_torso(&self, yaw: Quat, share: f32, g: &mut Globals) {
+        let delta = wrap_pi(crate::skeleton::yaw_of(yaw) - crate::skeleton::yaw_of(g.rot[0]));
+        if delta.abs() < 1e-4 {
+            return;
+        }
+        let one = &self.one;
+        let legs = one.joints.legs;
+        let feet = legs.map(|l| (g.pos[l[2]], g.rot[l[2]], g.pos[l[1]] - g.pos[l[0]].lerp(g.pos[l[2]], 0.5)));
+        let q = Quat::from_rotation_y(delta * share);
+        one.rules.spin(g, 0, q);
+        for (leg, (foot, turn, knee)) in legs.into_iter().zip(feet) {
+            let ahead = (knee + yaw * Vec3::Z * 0.05).normalize_or(yaw * Vec3::Z);
+            one.limb(leg, foot, ahead, Vec3::NEG_Y, Vec3::Z, g);
+            one.set(leg[2], turn, g);
+        }
     }
 
     /// Over a walk or a run: lower in the hips and the chest further down, the
@@ -1033,7 +1230,7 @@ mod tests {
             for seed in 0..4 {
                 let mut g = Game::new(skill, seed);
                 let mut open = false;
-                for i in 0..(150.0 / DT) as usize {
+                for _ in 0..(150.0 / DT) as usize {
                     let touch = g.step();
                     if g.now.shot {
                         (shots, open) = (shots + 1, true);
@@ -1088,5 +1285,226 @@ mod tests {
         assert!(leap.iter().all(|v| *v < 9.0), "{leap:?}");
         assert!(hop < 13.0);
         assert!(pain.iter().all(|p| *p < 1.5), "{pain:?}");
+    }
+
+    /// Basketball emits Focus during hold/shot, Pleased after scoring, Wry on
+    /// rim/board miss, and Neutral otherwise, with bounded smooth affect.
+    #[test]
+    fn hoops_mood_and_affect_follow_play() {
+        let mut g = Game::new(0.95, 1);
+        let mut saw_focus = false;
+        let mut saw_pleased = false;
+        for _ in 0..(45.0 / DT) as usize {
+            g.step();
+            assert!(g.now.affect.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+            if matches!(g.me.phase, Phase::Hold | Phase::Shot { .. }) && g.me.scored_for <= 0.0 && g.me.wry_for <= 0.0 {
+                assert_eq!(g.now.mood, UseMood::Focus);
+                saw_focus = true;
+            }
+            if g.now.mood == UseMood::Pleased {
+                saw_pleased = true;
+            }
+        }
+        assert!(saw_focus && saw_pleased, "focus={saw_focus} pleased={saw_pleased}");
+
+        // Direct rim hit without scoring triggers Wry for ~1.5 s then returns to Neutral.
+        let hoop = Hoop::new(Vec3::ZERO, 0.0);
+        let mut me = Hooper::new(Build::plain(1.80), 0.1, 7);
+        let mut ball = Ball::at(hoop.rim + Vec3::new(0.24, 0.25, 0.0));
+        ball.velocity = Vec3::new(0.0, -3.5, 0.0);
+        let mut now = Playing::default();
+        let m = Moving { at: Vec3::new(0.0, 0.0, 4.0), yaw: std::f32::consts::PI, velocity: Vec3::ZERO, body: None };
+        let mut saw_wry = false;
+        for _ in 0..90 {
+            let touch = me.step(DT, m, Want::Nothing, &mut ball, true, Some(&hoop), &mut now);
+            if touch.contains(Touch::RIM) || touch.contains(Touch::BOARD) {
+                assert_eq!(now.mood, UseMood::Wry);
+                saw_wry = true;
+            }
+        }
+        assert!(saw_wry, "expected rim hit to trigger Wry");
+        for _ in 0..120 {
+            me.step(DT, m, Want::Nothing, &mut ball, true, Some(&hoop), &mut now);
+        }
+        assert_eq!(now.mood, UseMood::Neutral);
+    }
+
+    /// Crowded clearance resolves measured torso skin and paired thighs cleanly
+    /// regardless of facing yaw.
+    #[test]
+    fn crowded_clears_skin_and_thighs_at_any_yaw() {
+        for yaw_angle in [0.0f32, std::f32::consts::FRAC_PI_2, std::f32::consts::PI, -1.2] {
+            let yaw = Quat::from_rotation_y(yaw_angle);
+            let me = Hooper::new(Build::plain(1.80), 0.8, 2);
+            let mut g = Globals::default();
+            let trunk = Trunk { shift: Vec3::ZERO, bend: Vec3::ZERO, look: Vec3::ONE, tilt: 0.0 };
+            me.one.stand((Vec3::ZERO, yaw), &trunk, [[0.0, 0.08, 0.0], [0.0, -0.08, 0.0]], &mut g);
+            // Put the ball right between the thighs / in front of the pelvis.
+            let ball = Vec3::new(0.0, 0.72, 0.0) + yaw * Vec3::new(0.0, 0.0, 0.06);
+            let push = me.crowded(ball, yaw, &g);
+            assert!(push.length() > 0.05, "yaw {yaw_angle}: push {push:?}");
+            // Push must point outward along facing forward, never world +Z.
+            assert!(push.dot(yaw * Vec3::Z) > 0.04, "yaw {yaw_angle}: push {push:?}");
+            let clear = ball + push;
+            assert!(me.one.build.shape.gap(&g, clear) >= RADIUS + 0.01, "yaw {yaw_angle}");
+        }
+    }
+
+    fn run_hoops(rate: f32, seconds: f32, much: f32, move_at: impl Fn(f32) -> (Vec3, Vec3)) -> (Vec<[Quat; 2]>, f32, f32) {
+        let mut me = Hooper::new(Build::plain(1.80), 0.8, 5);
+        me.give();
+        if let Some(g) = &mut me.give {
+            g.much = much;
+        }
+        let hoop = Hoop::new(Vec3::new(0.0, 0.0, -4.0), 0.0);
+        let (p0, _) = move_at(0.0);
+        let mut prev_at = p0;
+        let mut ball = Ball::at(p0 + Vec3::new(0.0, 1.06, 0.35));
+        let mut now = Playing::default();
+        let chest = me.one.joints.trunk[3];
+        let head = me.one.joints.neck[2];
+        let legs = me.one.joints.legs;
+        let dt = 1.0 / rate;
+        let mut poses = Vec::new();
+        let mut max_palm_gap = 0.0f32;
+        let mut max_foot_drift = 0.0f32;
+        let steps = (seconds * rate) as usize;
+        for i in 0..steps {
+            let t = i as f32 * dt;
+            let (at, velocity) = move_at(t);
+            if at.distance_squared(prev_at) > 1.0 {
+                ball.at += at - prev_at;
+            }
+            prev_at = at;
+            let m = Moving { at, yaw: 0.0, velocity, body: None };
+            me.step(dt, m, Want::Hold, &mut ball, true, Some(&hoop), &mut now);
+            if i > (0.5 * rate) as usize {
+                for hand in 0..2 {
+                    if now.touches[hand] {
+                        max_palm_gap = max_palm_gap.max(me.gap[hand]);
+                    }
+                }
+                for l in legs {
+                    let ankle = now.body.pos[l[2]];
+                    let feet_base = at.y;
+                    if (ankle.y - feet_base).is_finite() {
+                        max_foot_drift = max_foot_drift.max((ankle.y - feet_base - 0.08).abs());
+                    }
+                }
+            }
+            poses.push([now.body.rot[chest], now.body.rot[head]]);
+        }
+        (poses, max_palm_gap, max_foot_drift)
+    }
+
+    fn quat_deg(a: Quat, b: Quat) -> f32 {
+        let d = a * b.inverse();
+        let sin = d.xyz().length();
+        2.0 * sin.atan2(d.w.abs()).to_degrees()
+    }
+
+    fn max_give_delta(a: &[[Quat; 2]], b: &[[Quat; 2]], range: std::ops::Range<usize>) -> [f32; 2] {
+        range.fold([0.0f32; 2], |m, i| {
+            [m[0].max(quat_deg(a[i][0], b[i][0])), m[1].max(quat_deg(a[i][1], b[i][1]))]
+        })
+    }
+
+    #[test]
+    fn standing_still() {
+        let path = |_| (Vec3::ZERO, Vec3::ZERO);
+        // Let initial Hold crouch/bow/ball settle over the first two seconds, then check steady state.
+        let (soft, palm, _) = run_hoops(60.0, 3.5, 1.0, path);
+        let (stiff, _, _) = run_hoops(60.0, 3.5, 0.0, path);
+        let d = max_give_delta(&soft, &stiff, 150..210);
+        assert!(d[0] < 0.05 && d[1] < 0.05, "unexpected sway while still: {d:?}");
+        assert!(palm < 0.05, "palm gap: {palm}");
+    }
+
+    #[test]
+    fn hard_stop_or_impulse_gives_and_settles() {
+        let path = |t: f32| {
+            if t < 1.0 {
+                (Vec3::new(0.0, 0.0, 3.0 * t), Vec3::new(0.0, 0.0, 3.0))
+            } else if t < 1.25 {
+                let s = t - 1.0;
+                let v = 3.0 * (1.0 - s / 0.25);
+                (Vec3::new(0.0, 0.0, 3.0 + 3.0 * s - 6.0 * s * s), Vec3::new(0.0, 0.0, v))
+            } else {
+                (Vec3::new(0.0, 0.0, 3.375), Vec3::ZERO)
+            }
+        };
+        let (soft, palm, _) = run_hoops(60.0, 3.0, 1.0, path);
+        let (stiff, _, _) = run_hoops(60.0, 3.0, 0.0, path);
+        let peak = max_give_delta(&soft, &stiff, 60..105);
+        let settled = max_give_delta(&soft, &stiff, 160..180);
+        assert!(peak[0] > 0.3 && peak[1] > 0.3, "expected clear give on hard stop: {peak:?}");
+        assert!(settled[0] < 0.2 && settled[1] < 0.2, "expected give to settle: {settled:?}");
+        assert!(palm < 0.05, "palm gap: {palm}");
+    }
+
+    #[test]
+    fn rate_consistent_and_teleport_safe() {
+        let sway = |t: f32| {
+            let x = 0.25 * (3.5 * t).sin();
+            let vx = 0.875 * (3.5 * t).cos();
+            (Vec3::new(x, 0.0, 1.6 * t), Vec3::new(vx, 0.0, 1.6))
+        };
+        let (soft60, palm60, _) = run_hoops(60.0, 2.5, 1.0, sway);
+        let (stiff60, _, _) = run_hoops(60.0, 2.5, 0.0, sway);
+        let (soft120, palm120, _) = run_hoops(120.0, 2.5, 1.0, sway);
+        let (stiff120, _, _) = run_hoops(120.0, 2.5, 0.0, sway);
+        let d60 = max_give_delta(&soft60, &stiff60, 60..150);
+        let d120 = max_give_delta(&soft120, &stiff120, 120..300);
+        assert!(d60[0] > 0.1 && d60[1] > 0.1, "expected give during sway: {d60:?}");
+        for k in 0..2 {
+            assert!((d60[k] - d120[k]).abs() < 0.35 * d60[k].max(0.5), "rate drift [{k}]: {d60:?} vs {d120:?}");
+        }
+        assert!(palm60 < 0.05 && palm120 < 0.05, "palm gap: {palm60} {palm120}");
+
+        // Teleport 50 m instantaneously (with the held ball): give resets cleanly so the only
+        // residual give is the small turn as gaze snaps toward the distant hoop (< 0.2 / 0.5 deg).
+        let jump = |t: f32| (if t < 0.5 { Vec3::ZERO } else { Vec3::new(50.0, 0.0, 0.0) }, Vec3::ZERO);
+        let (jsoft, _, _) = run_hoops(60.0, 1.0, 1.0, jump);
+        let (jstiff, _, _) = run_hoops(60.0, 1.0, 0.0, jump);
+        let jd = max_give_delta(&jsoft, &jstiff, 30..60);
+        assert!(jd[0].is_finite() && jd[1].is_finite() && jd[0] < 0.2 && jd[1] < 0.5, "teleport spike: {jd:?}");
+        // On the exact teleport frame (30), give.reset() keeps chest and head pinned
+        // (allowing < 0.02 deg for tiny pre-jump settle differences between soft and stiff runs).
+        let frame_of_jump = max_give_delta(&jsoft, &jstiff, 30..31);
+        assert!(frame_of_jump[0] < 0.02 && frame_of_jump[1] < 0.02, "jump frame spike: {frame_of_jump:?}");
+    }
+
+    /// When locomotion lags behind `m.yaw` during an overhead catch (between
+    /// `1.6 * size` and `2.2 * size`), `Hooper` squares up the hips/torso to
+    /// `m.yaw` while keeping the locomotion stride feet planted, without crouching.
+    #[test]
+    fn lagging_body_squares_up_for_overhead_catch() {
+        let build = Build::plain(1.60);
+        let size = build.size;
+        let mut me = Hooper::new(build.clone(), 0.8, 1);
+        let trunk = Trunk { shift: Vec3::ZERO, bend: Vec3::ZERO, look: Vec3::ONE, tilt: 0.0 };
+        let vel = Vec3::new(0.9, 0.0, 0.0);
+        let mut ball = Ball::at(Vec3::ZERO);
+        let mut now = Playing::default();
+        let mut lagging = Globals::default();
+        for step_i in 0..20 {
+            let at = vel * (step_i as f32 * DT);
+            // Moving locomotion body faces -Z while `m.yaw` faces +X (~105° mismatch), with distinct stride feet.
+            me.one.stand((at, Quat::from_rotation_y(-3.05)), &trunk, [[0.25, 0.08, 0.0], [-0.25, -0.08, 0.0]], &mut lagging);
+            let m = Moving { at, yaw: 1.40, velocity: vel, body: Some(&lagging) };
+            // Hold the ball inside the (1.6 * size, 2.2 * size) overhead window relative to the player.
+            ball.at = at + Quat::from_rotation_y(m.yaw) * Vec3::new(-0.15, 1.80 * size, 0.40 * size);
+            ball.velocity = vel;
+            me.step(DT, m, Want::Get, &mut ball, true, None, &mut now);
+        }
+        assert!(me.own == 0.0, "moving torso correction must keep full-body own at 0, got {}", me.own);
+        assert!(me.turn > 0.99, "expected Hooper to square hips/torso, got turn={}", me.turn);
+        assert!(me.stretch == 0.0, "overhead reach must not crouch/stretch, got {}", me.stretch);
+        let off = wrap_pi(1.40 - crate::skeleton::yaw_of(now.body.rot[0])).abs();
+        assert!(off < 0.05, "hips should square up to m.yaw, off={off:.3} rad");
+        for leg in me.one.joints.legs {
+            let drift = now.body.pos[leg[2]].distance(lagging.pos[leg[2]]);
+            assert!(drift < 0.02, "locomotion foot drifted by {drift:.4} m");
+        }
     }
 }

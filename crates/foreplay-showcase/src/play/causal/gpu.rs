@@ -42,8 +42,8 @@ pub struct SplatGpu {
     ubuf: wgpu::Buffer,
     ibuf: wgpu::Buffer,
     icap: usize,
-    dummy_depth: wgpu::TextureView,
-    depth_copy: Option<(wgpu::Texture, wgpu::TextureView, wgpu::Extent3d)>,
+    dummy_bg: wgpu::BindGroup,
+    depth_copy: Option<(wgpu::Texture, wgpu::TextureView, wgpu::Extent3d, wgpu::BindGroup)>,
 }
 
 impl SplatGpu {
@@ -110,7 +110,16 @@ impl SplatGpu {
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        Self { bgl, soft, hard, hard_format, ubuf, ibuf, icap, dummy_depth: dummy.create_view(&Default::default()), depth_copy: None }
+        let dummy_depth = dummy.create_view(&Default::default());
+        let dummy_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("causal splats dummy bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&dummy_depth) },
+            ],
+        });
+        Self { bgl, soft, hard, hard_format, ubuf, ibuf, icap, dummy_bg, depth_copy: None }
     }
 
     fn make_ibuf(device: &wgpu::Device, cap: usize) -> wgpu::Buffer {
@@ -139,7 +148,7 @@ impl SplatGpu {
         let dtex = depth.texture();
         let soft = dtex.usage().contains(wgpu::TextureUsages::COPY_SRC) && dtex.format() == wgpu::TextureFormat::Depth32Float && dtex.size().width == w && dtex.size().height == h && dtex.sample_count() == 1;
         if soft {
-            let need = self.depth_copy.as_ref().is_none_or(|(_, _, e)| *e != dtex.size());
+            let need = self.depth_copy.as_ref().is_none_or(|(_, _, e, _)| *e != dtex.size());
             if need {
                 let t = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("causal depth copy"),
@@ -152,9 +161,17 @@ impl SplatGpu {
                     view_formats: &[],
                 });
                 let v = t.create_view(&Default::default());
-                self.depth_copy = Some((t, v, dtex.size()));
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("causal splats bg"),
+                    layout: &self.bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: self.ubuf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&v) },
+                    ],
+                });
+                self.depth_copy = Some((t, v, dtex.size(), bg));
             }
-            let (t, _, e) = self.depth_copy.as_ref().expect("depth copy");
+            let (t, _, e, _) = self.depth_copy.as_ref().expect("depth copy");
             encoder.copy_texture_to_texture(dtex.as_image_copy(), t.as_image_copy(), *e);
         }
         let sun_h = sun_dir.y.max(0.0);
@@ -174,12 +191,7 @@ impl SplatGpu {
             self.ibuf = Self::make_ibuf(device, self.icap);
         }
         queue.write_buffer(&self.ibuf, 0, bytemuck::cast_slice(instances));
-        let depth_view = if soft { &self.depth_copy.as_ref().expect("depth copy").1 } else { &self.dummy_depth };
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("causal splats bg"),
-            layout: &self.bgl,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.ubuf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(depth_view) }],
-        });
+        let bg = if soft { &self.depth_copy.as_ref().expect("depth copy").3 } else { &self.dummy_bg };
         let hard_ok = !soft && dtex.format() == self.hard_format;
         let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("causal splats"),
@@ -188,7 +200,7 @@ impl SplatGpu {
             ..Default::default()
         });
         rp.set_pipeline(if hard_ok { &self.hard } else { &self.soft });
-        rp.set_bind_group(0, &bg, &[]);
+        rp.set_bind_group(0, bg, &[]);
         rp.set_vertex_buffer(0, self.ibuf.slice(..));
         rp.draw(0..4, 0..instances.len() as u32);
     }

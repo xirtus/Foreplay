@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use super::{
     Bedrock, CarveConfig, CarveOutput, JumpLine, LandPath, PathNetwork, PlacedJump,
     carve::{
-        Front, Reach, beds_at_surface, carve_bedrock, drainage, lay_back_walls, shed_scree, soften,
-        spread_down,
+        Front, Reach, beds_at_surface, carve_bedrock_while, drainage, lay_back_walls_while,
+        shed_scree, soften, spread_down,
     },
     fractal,
     jump::place_jumps,
@@ -240,6 +240,14 @@ pub fn carve_with_routes(
     ground: &HeightField,
     config: &RouteCarveConfig,
 ) -> Result<RouteCarveOutput> {
+    Ok(carve_with_routes_while(ground, config, &|| true)?.expect("unconditional route carving"))
+}
+
+pub(super) fn carve_with_routes_while<F: Fn() -> bool + Sync + ?Sized>(
+    ground: &HeightField,
+    config: &RouteCarveConfig,
+    wanted: &F,
+) -> Result<Option<RouteCarveOutput>> {
     let shaping = &config.shaping;
     let numbers = [
         shaping.ditch_depth_m,
@@ -267,12 +275,17 @@ pub fn carve_with_routes(
             "route settings must be finite, grades above zero, roughness within 0..=1 and path spacing at least 10 m".into(),
         ));
     }
-    let mut land = carve_bedrock(ground, &config.carve)?;
+    let Some(mut land) = carve_bedrock_while(ground, &config.carve, wanted)? else {
+        return Ok(None);
+    };
+    if !wanted() {
+        return Ok(None);
+    }
     let (w, h) = (ground.width, ground.height);
     let cells = land.height.data.len();
     let mask = |name: &str, data: Vec<f32>| MaskField::from_f32(name, w, h, data);
     if config.routes.is_empty() && config.paths.is_none() {
-        return Ok(RouteCarveOutput {
+        return Ok(Some(RouteCarveOutput {
             land,
             footprint: mask("road_footprint", vec![0.0; cells])?,
             compaction: mask("road_compaction", vec![0.0; cells])?,
@@ -281,16 +294,29 @@ pub fn carve_with_routes(
             trodden: mask("path_trodden", vec![0.0; cells])?,
             routes: Vec::new(),
             paths: Vec::new(),
-        });
+        }));
     }
 
     let mut routes = Vec::with_capacity(config.routes.len());
     for route in &config.routes {
-        routes.push(fit_route(&land, route, shaping)?);
+        if !wanted() {
+            return Ok(None);
+        }
+        let Some(road) = fit_route(&land, route, shaping, wanted)? else {
+            return Ok(None);
+        };
+        routes.push(road);
     }
-    let mut formed = Formed::new(cells);
-    if !routes.is_empty() {
+    let mut formed = if routes.is_empty() {
+        Formed::new(cells)
+    } else {
+        if !wanted() {
+            return Ok(None);
+        }
         let near = nearest_routes(&land.height, &routes);
+        if !wanted() {
+            return Ok(None);
+        }
         let seed = fold_seed_u64(config.carve.bedrock.seed) ^ 0x4F0A_D5E1;
         let (receiver, order) = drainage(
             &land.height.data,
@@ -299,21 +325,44 @@ pub fn carve_with_routes(
             f64::from(land.height.cell_size),
             seed,
         );
+        if !wanted() {
+            return Ok(None);
+        }
         collect_water(&land, &near, &receiver, &order, &mut routes, &config.carve);
         for route in &mut routes {
             run_ditches(route, shaping);
         }
 
-        formed = grade_routes(&mut land, &near, &routes, config);
+        if !wanted() {
+            return Ok(None);
+        }
+        let Some(mut formed) = grade_routes(&mut land, &near, &routes, config, wanted) else {
+            return Ok(None);
+        };
+        if !wanted() {
+            return Ok(None);
+        }
         wash_gullies(&mut land, &mut formed, &receiver, &routes, shaping, seed);
-    }
+        formed
+    };
     let paths = match &config.paths {
-        Some(network) => wear_paths(&mut land, &mut formed, &routes, network),
+        Some(network) => {
+            let Some(paths) = wear_paths(&mut land, &mut formed, &routes, network, wanted) else {
+                return Ok(None);
+            };
+            paths
+        }
         None => Vec::new(),
     };
 
+    if !wanted() {
+        return Ok(None);
+    }
     let bedrock = Bedrock::new(config.carve.bedrock);
     let beds = beds_at_surface(&land.rock, &bedrock);
+    if !wanted() {
+        return Ok(None);
+    }
     let soil = values(&land.soil_m);
     let hardness = beds
         .iter()
@@ -337,7 +386,7 @@ pub fn carve_with_routes(
     land.hardness = mask("hardness", hardness)?;
     land.bed_tone = mask("bed_tone", beds.iter().map(|b| b.1).collect())?;
     land.cut_m = mask("cut_m", cut)?;
-    Ok(RouteCarveOutput {
+    Ok(Some(RouteCarveOutput {
         land,
         footprint: mask("road_footprint", formed.footprint)?,
         compaction: mask("road_compaction", formed.compaction)?,
@@ -346,11 +395,16 @@ pub fn carve_with_routes(
         trodden: mask("path_trodden", formed.trodden)?,
         routes,
         paths,
-    })
+    }))
 }
 
 /// Find the line, fit its grade and cut it into one metre stations.
-fn fit_route(land: &CarveOutput, route: &LandRoute, shaping: &RouteShaping) -> Result<FormedRoute> {
+fn fit_route<F: Fn() -> bool + ?Sized>(
+    land: &CarveOutput,
+    route: &LandRoute,
+    shaping: &RouteShaping,
+    wanted: &F,
+) -> Result<Option<FormedRoute>> {
     route
         .spec
         .validate()
@@ -366,6 +420,9 @@ fn fit_route(land: &CarveOutput, route: &LandRoute, shaping: &RouteShaping) -> R
     let points = if route.follow_land {
         let mut points: Vec<Vec2> = Vec::new();
         for pair in pins.windows(2) {
+            if !wanted() {
+                return Ok(None);
+            }
             let leg = follow_land(land, pair[0], pair[1], route.max_grade, trail);
             let skip = usize::from(!points.is_empty());
             points.extend(leg.into_iter().skip(skip));
@@ -449,14 +506,14 @@ fn fit_route(land: &CarveOutput, route: &LandRoute, shaping: &RouteShaping) -> R
         }
         spec.points_m.push(end);
     }
-    Ok(FormedRoute {
+    Ok(Some(FormedRoute {
         spec,
         length_m: length,
         stations,
         crossings: Vec::new(),
         jumps,
         rough: route.rough,
-    })
+    }))
 }
 
 /// Coarse route from the shared planner, then moved sideways onto the contour.
@@ -803,12 +860,13 @@ fn ditch_profile(route: &FormedRoute, shaping: &RouteShaping) -> Vec<[f32; 2]> {
 }
 
 /// Cut and fill, then let walls and scree answer.
-fn grade_routes(
+fn grade_routes<F: Fn() -> bool + Sync + ?Sized>(
     land: &mut CarveOutput,
     near: &[Near],
     routes: &[FormedRoute],
     config: &RouteCarveConfig,
-) -> Formed {
+    wanted: &F,
+) -> Option<Formed> {
     let n = near.len();
     let (w, shaping) = (land.height.width as usize, &config.shaping);
     let cell = land.height.cell_size;
@@ -979,14 +1037,17 @@ fn grade_routes(
         }
     }
 
+    wanted().then_some(())?;
     let bedrock = Bedrock::new(config.carve.bedrock);
     let before = land.rock.data.clone();
-    lay_back_walls(
+    lay_back_walls_while(
         &mut land.rock,
         &bedrock,
         &config.carve,
         shaping.cut_steepness.max(1.0),
-    );
+        wanted,
+    )
+    .then_some(())?;
     // Scree treats the road as it treats a stream: crews and water clear it.
     let blocked: Vec<f32> = values(&land.channel)
         .into_iter()
@@ -994,6 +1055,7 @@ fn grade_routes(
         .map(|(c, &g)| if g { 1.0 } else { c })
         .collect();
     let mut scree = shed_scree(&land.rock, &blocked, &config.carve);
+    wanted().then_some(())?;
     for i in 0..n {
         if graded[i] {
             scree[i] = 0.0;
@@ -1004,6 +1066,7 @@ fn grade_routes(
         land.height.data[i] = land.rock.data[i] + scree[i];
     }
     spread_down(&land.height.data, w, &mut fill_top, heap, fall_per_m * cell);
+    wanted().then_some(())?;
     for i in 0..n {
         if own[i].is_finite() {
             fill_top[i] = own[i];
@@ -1015,7 +1078,7 @@ fn grade_routes(
             land.height.data[i] = fill_top[i];
         }
     }
-    formed
+    Some(formed)
 }
 
 /// Water let out below the road cuts down the slope until it meets a stream.
@@ -1279,6 +1342,7 @@ fn dig(land: &mut CarveOutput, formed: &mut Formed, reaches: &[Reach], seed: u32
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::landform::carve_bedrock;
     use crate::layered_erosion::{ErosionMasks, LayeredErosionConfig, erode_layered};
     use foreplay_ir::road::BmxTrailProfile as Trail;
 

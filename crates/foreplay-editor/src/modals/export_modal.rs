@@ -37,6 +37,7 @@ impl ExportPlatformPreset {
 pub struct ExportModalState {
     pub selected_preset: ExportPlatformPreset,
     pub export_path: String,
+    pub runner_binary_path: String,
     pub debug_build: bool,
     pub embed_pck: bool,
     pub strip_symbols: bool,
@@ -51,6 +52,7 @@ impl Default for ExportModalState {
         Self {
             selected_preset: ExportPlatformPreset::LinuxSteamDeck,
             export_path: "build/linux/ForeplayParkDemo.x86_64".into(),
+            runner_binary_path: String::new(),
             debug_build: true,
             embed_pck: true,
             strip_symbols: false,
@@ -147,6 +149,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 ui.label("Export Path:");
                 ui.text_edit_singleline(&mut app.export_modal_state.export_path);
             });
+            ui.horizontal(|ui| {
+                ui.label("Runner Binary:");
+                ui.text_edit_singleline(&mut app.export_modal_state.runner_binary_path);
+            });
 
             ui.horizontal(|ui| {
                 ui.checkbox(
@@ -230,10 +236,14 @@ pub fn run_real_export(app: &mut ForeplayEditorApp, full_binary: bool) {
         foreplay_porthost::export_ir_to_tscn(&app.session.tree.active_scene).into_bytes();
     let script_bytes = app.script_buffer.as_bytes().to_vec();
 
-    let config = ExportConfig::new(&scene_name, "foreplay_game", "res://scenes/main.fscn")
+    let runner_binary_path = app.export_modal_state.runner_binary_path.trim().to_string();
+    let mut config = ExportConfig::new(&scene_name, "foreplay_game", "res://scenes/main.fscn")
         .with_file("scenes/main.fscn", fscn_bytes)
         .with_file("scenes/main.tscn", tscn_bytes)
         .with_file("scripts/main.gd", script_bytes);
+    if !runner_binary_path.is_empty() {
+        config = config.with_runner_binary(runner_binary_path);
+    }
 
     if !full_binary {
         // Pure FPCK Archive packaging

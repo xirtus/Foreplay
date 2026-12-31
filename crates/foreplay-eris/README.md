@@ -135,6 +135,50 @@ for clue in clues::all(&world) {
 
 People answer from what they saw or were told, so they can be wrong, and whoever did it admits it only to somebody they trust. `--example detective` walks through towns and counts how often asking around leads to the right person.
 
+## The player in the street
+
+Walk up to anybody and greet, insult, calm or threaten them, show a gun, hold up a till, take a car, or walk behind somebody for too long. What they do comes from their nature, what they remember and what they were told, and it goes on into their day. A robbed clerk may quit, and twelve days later knows your face.
+
+```rust
+use foreplay_eris::living::{encounter::Guise, player::Do};
+
+world.player_enters(place);
+world.choose(Do::Insult(who));                          // also Greet, Calm, Threaten, Gun, HoldUp, TakeCar, GiveUp
+world.trails(who, metres_behind, dt);                   // for a player who walks by themselves
+world.wears(Guise { mask: true, clothes: 3, ..world.guise() });
+for r in world.take_reactions() {                       // who, does, because, and the words for a voice
+    println!("{}: {}", world.name(r.who), r.says);
+}
+```
+
+The police know what somebody told them and nothing else (`World::sought`): a face, clothes, a car, and where that was. They look there first, then round about. An officer says stop before they arrest; whoever goes on is running, and the officer saw which way.
+
+What a town does (`--example street`, 12 towns of about 80, people awake at 10 in the morning):
+
+| The player | What people do |
+|---|---|
+| threatens them | warn 36 %, tell the police 33 %, run 22 %, fight 9 %, shoot 1 % |
+| takes out a gun | freeze 40 %, tell the police 35 %, run 22 %, warn 2 %, are police and say stop 1 % |
+| holds up the till with a gun | hand it over and press the button 41 %, hand it over 37 %, run 8 %, shoot 7 % |
+
+Robbing a till and then sitting in the park for two days, 60 times each: 52 are caught with a bare face, 40 with a mask and the same jacket, 3 with a mask and another jacket.
+
+**When the game moves the bodies** (the hill town of the showcase, `play/crowd/street.rs`), it says who saw what, and Eris says what they do about it:
+
+```rust
+world.stages_player();                                  // blows, shots and arrests are the game's to show
+world.sees_gun(who);                                    // they have it in view; puts_gun_away() when it is gone
+world.player_threatens(who);                            // it points at them
+world.player_greets(who);
+world.player_strikes(who, blow);                        // hit or shot by the player; what it did, for who saw it
+```
+
+**Voices:** `--example sentences` prints every sentence people say to the player, for a voice to read. Lines that name somebody ("You held up Dot's Diner.") are not among them and stay words on the screen. The showcase gives each passer-by a voice that suits them from the folder in `FP_VOICES`.
+
+A game with bodies does the chase itself: `would_arrest` and `officer_sees` when an officer has the player in view, then `officer_catches` or `player_got_away`. In Fernbank an officer runs a little slower than a sprint, gives up twelve seconds after losing sight, and whoever is arrested is let out the next morning.
+
+Not there yet: the shares are guesses about people and not measured, and an officer who chases never shoots first.
+
 ## In a game
 
 ```rust

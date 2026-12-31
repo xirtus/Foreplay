@@ -13,7 +13,7 @@ use crate::rights::{Right, Rights};
 use crate::{fit, learn, measure, read, report};
 use foreplay_motion::comfort::Body;
 use foreplay_motion::face_instinct::FaceInstinct;
-use foreplay_motion::instinct::{IN, Instinct, OUT, TIPS, axes, bend};
+use foreplay_motion::instinct::{IN, Instinct, OUT, TIPS, axes};
 use foreplay_motion::own;
 use foreplay_motion::pack::{InstinctPack, PackBusInfo, PackLicense, PackMetadata};
 use foreplay_motion::rig_instinct::{
@@ -564,6 +564,30 @@ pub fn scan_and_fit(
                 skipped_files.entry(e).or_default().push(rel);
             }
         }
+    }
+
+    if takes.is_empty() {
+        let rig_mode = if opts.rig_mode == RigMode::Universal {
+            "universal"
+        } else {
+            "humanoid"
+        };
+        progress(PipelineProgress {
+            stage: Stage::Done,
+            fraction: 1.0,
+            message: "No animation clips found in folder".to_string(),
+            loss: None,
+        });
+        return Ok(ScanResult {
+            folders: folders.to_vec(),
+            clips: Vec::new(),
+            skipped_files,
+            families: 0,
+            rig_mode: rig_mode.to_string(),
+            aux_channel_names: Vec::new(),
+            universal_specs: Vec::new(),
+            universal_spec: None,
+        });
     }
 
     progress(PipelineProgress {
@@ -1307,7 +1331,7 @@ fn build_aux_pairs(
                     present.push((ci, tr));
                 }
             }
-            if present.is_empty() {
+            if present.is_empty() || frame_count == 0 || most_per_clip == 0 {
                 return Vec::new();
             }
             let step = frame_count.div_ceil(most_per_clip).max(1);
@@ -1349,7 +1373,7 @@ fn build_universal_pairs(
         .par_iter()
         .flat_map_iter(|t| {
             let frame_count = t.frames.len();
-            if frame_count == 0 {
+            if frame_count == 0 || most_per_clip == 0 {
                 return Vec::new();
             }
             let step = frame_count.div_ceil(most_per_clip).max(1);
@@ -1422,19 +1446,9 @@ fn det_adam_update(
     }
 }
 
-fn det_core_weight(k: usize) -> f32 {
-    match k {
-        0..=2 => 2.0,
-        3..=5 => 0.8,
-        6 | 10 => 1.5,
-        7 | 11 | 14 | 18 => 1.6,
-        8 | 12 | 15 | 19 => 1.0,
-        _ => 0.4,
-    }
-}
-
 fn det_learn_core(
     data: &[learn::Pair],
+    linked: &[bool],
     hidden: &[usize],
     seconds: f32,
     seed: u64,
@@ -1487,7 +1501,7 @@ fn det_learn_core(
         layers,
         sources,
     };
-    if data.is_empty() {
+    if data.is_empty() || net.sizes.contains(&0) {
         return net;
     }
     let zero = |net: &Instinct| {
@@ -1498,59 +1512,36 @@ fn det_learn_core(
     };
     let (mut m1, mut m2) = (zero(&net), zero(&net));
     let batch_size = data.len().min(64).max(1);
+    let chunk_cap = batch_size.min(32);
+    let mut packed = learn::PackedWeights::new(&net.sizes);
+    let mut grad = learn::FlatGrads::new(&net.layers);
+    let mut scratch = learn::BatchScratch::new(&net.sizes, chunk_cap + chunk_cap.div_ceil(4));
+    let mut pick = vec![0usize; batch_size];
     let steps = det_steps(seconds);
     let mut last_loss = 0.0f32;
     for step in 1..=steps {
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
             break;
         }
-        let mut g = zero(&net);
+        for slot in &mut pick {
+            *slot = (d.next() * n) as usize % data.len();
+        }
+        packed.pack(&net.sizes, &net.layers);
+        grad.zero();
         let mut loss = 0.0f32;
-        for _ in 0..batch_size {
-            let idx = (d.next() * n) as usize % data.len();
-            let p = &data[idx];
-            let mut v: Vec<Vec<f32>> =
-                vec![(0..IN).map(|i| (p.x[i] - net.mean[i]) * net.scale[i]).collect()];
-            let mut slope: Vec<Vec<f32>> = Vec::with_capacity(net.layers.len());
-            let last = net.layers.len() - 1;
-            for (l, (w, b)) in net.layers.iter().enumerate() {
-                let x = &v[l];
-                let (mut o, mut s) = (Vec::with_capacity(b.len()), Vec::with_capacity(b.len()));
-                for (row, bias) in w.chunks_exact(x.len()).zip(b) {
-                    let z = row.iter().zip(x).map(|(a, b)| a * b).sum::<f32>() + bias;
-                    let (y, dy) = if l == last { (z, 1.0) } else { bend(z) };
-                    o.push(y);
-                    s.push(dy);
-                }
-                v.push(o);
-                slope.push(s);
-            }
-            let mut e: Vec<f32> = v[last + 1]
-                .iter()
-                .zip(&p.y)
-                .enumerate()
-                .map(|(i, (a, b))| {
-                    let w = det_core_weight(i / 6);
-                    loss += w * (a - b).powi(2) / OUT as f32;
-                    2.0 * w * (a - b) / OUT as f32
-                })
-                .collect();
-            for l in (0..=last).rev() {
-                let x = &v[l];
-                let (w, _) = &net.layers[l];
-                let mut next = vec![0.0; x.len()];
-                for (r, s) in slope[l].iter().enumerate() {
-                    let dy = e[r] * s;
-                    g[l].1[r] += dy;
-                    let row = &w[r * x.len()..(r + 1) * x.len()];
-                    let grow = &mut g[l].0[r * x.len()..(r + 1) * x.len()];
-                    for i in 0..x.len() {
-                        grow[i] += dy * x[i];
-                        next[i] += dy * row[i];
-                    }
-                }
-                e = next;
-            }
+        for (ci, chunk) in pick.chunks(chunk_cap).enumerate() {
+            loss += learn::process_core_chunk(
+                &net,
+                &packed,
+                learn::CoreChunk {
+                    data,
+                    linked,
+                    indices: chunk,
+                    slot_base: ci * chunk_cap,
+                },
+                &mut scratch,
+                &mut grad,
+            );
         }
         let part = (step - 1) as f32 / steps as f32;
         let rate = 2e-3 * (0.5 + 0.5 * (part * std::f32::consts::PI).cos()) + 1e-5;
@@ -1560,8 +1551,9 @@ fn det_learn_core(
         );
         let denom = batch_size as f32;
         for l in 0..net.layers.len() {
-            det_adam_update(&mut net.layers[l].0, &g[l].0, &mut m1[l].0, &mut m2[l].0, denom, rate, c1, c2, 1e-3);
-            det_adam_update(&mut net.layers[l].1, &g[l].1, &mut m1[l].1, &mut m2[l].1, denom, rate, c1, c2, 0.0);
+            let (gw, gb) = grad.layer_slices(l, net.layers[l].0.len(), net.layers[l].1.len());
+            det_adam_update(&mut net.layers[l].0, gw, &mut m1[l].0, &mut m2[l].0, denom, rate, c1, c2, 1e-3);
+            det_adam_update(&mut net.layers[l].1, gb, &mut m1[l].1, &mut m2[l].1, denom, rate, c1, c2, 0.0);
         }
         last_loss = loss / denom;
         if step == steps || step % 10 == 0 {
@@ -1651,7 +1643,7 @@ fn det_learn_rig(
         layers,
         sources,
     };
-    if data.is_empty() {
+    if data.is_empty() || net.sizes.contains(&0) {
         return net;
     }
     let zero = |net: &RigInstinct| {
@@ -1661,80 +1653,41 @@ fn det_learn_rig(
             .collect::<Vec<_>>()
     };
     let (mut m1, mut m2) = (zero(&net), zero(&net));
+    let channel_spans: Vec<(usize, usize)> = net
+        .schema
+        .channels
+        .iter()
+        .zip(&offsets)
+        .map(|(ch, &off)| (off, ch.output_width()))
+        .collect();
     let batch_size = data.len().min(64).max(1);
+    let chunk_cap = batch_size.min(32);
+    let mut packed = learn::PackedWeights::new(&net.sizes);
+    let mut grad = learn::FlatGrads::new(&net.layers);
+    let mut scratch = learn::BatchScratch::new(&net.sizes, chunk_cap);
+    let mut pick = vec![0usize; batch_size];
     let steps = det_steps(seconds);
     let mut last_loss = 0.0f32;
     for step in 1..=steps {
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
             break;
         }
-        let mut g = zero(&net);
+        for slot in &mut pick {
+            *slot = (d.next() * n) as usize % data.len();
+        }
+        packed.pack(&net.sizes, &net.layers);
+        grad.zero();
         let mut loss = 0.0f32;
-        for _ in 0..batch_size {
-            let idx = (d.next() * n) as usize % data.len();
-            let p = &data[idx];
-            let mut v: Vec<Vec<f32>> = vec![
-                (0..in_dim)
-                    .map(|i| (p.x[i] - net.mean[i]) * net.scale[i])
-                    .collect(),
-            ];
-            let mut slope: Vec<Vec<f32>> = Vec::with_capacity(net.layers.len());
-            let last = net.layers.len() - 1;
-            for (l, (w, b)) in net.layers.iter().enumerate() {
-                let x = &v[l];
-                let (mut o, mut s) = (Vec::with_capacity(b.len()), Vec::with_capacity(b.len()));
-                for (row, bias) in w.chunks_exact(x.len()).zip(b) {
-                    let z = row.iter().zip(x).map(|(a, b)| a * b).sum::<f32>() + bias;
-                    let (y, dy) = if l == last { (z, 1.0) } else { bend(z) };
-                    o.push(y);
-                    s.push(dy);
-                }
-                v.push(o);
-                slope.push(s);
-            }
-            let mut active_dims = 0usize;
-            for (ci, ch) in net.schema.channels.iter().enumerate() {
-                if p.mask.get(ci).copied().unwrap_or(false) {
-                    active_dims += ch.output_width();
-                }
-            }
-            if active_dims == 0 {
-                continue;
-            }
-            let inv_n = 1.0 / active_dims as f32;
-            let mut e = vec![0.0f32; out_dim];
-            for (ci, ch) in net.schema.channels.iter().enumerate() {
-                if !p.mask.get(ci).copied().unwrap_or(false) {
-                    continue;
-                }
-                let off = offsets[ci];
-                for k in 0..ch.output_width() {
-                    let i = off + k;
-                    let diff = v[last + 1][i] - p.y[i];
-                    let w = if k < 6 { 1.0 } else { 1.5 };
-                    loss += w * diff * diff * inv_n;
-                    e[i] = 2.0 * w * diff * inv_n;
-                }
-            }
-            for l in (0..=last).rev() {
-                let x = &v[l];
-                let (w, _) = &net.layers[l];
-                let mut next = vec![0.0; x.len()];
-                for (r, s) in slope[l].iter().enumerate() {
-                    let dy = e[r] * s;
-                    if dy == 0.0 {
-                        continue;
-                    }
-                    g[l].1[r] += dy;
-                    let row = &w[r * x.len()..(r + 1) * x.len()];
-                    let grow = &mut g[l].0[r * x.len()..(r + 1) * x.len()];
-                    for i in 0..x.len() {
-                        grow[i] += dy * x[i];
-                        next[i] += dy * row[i];
-                    }
-                }
-                e = next;
-            }
+        for chunk in pick.chunks(chunk_cap) {
+            loss += learn::process_rig_chunk(
+                &net,
+                &packed,
+                &channel_spans,
+                data,
+                chunk,
+                &mut scratch,
+                &mut grad,
+            );
         }
         let part = (step - 1) as f32 / steps as f32;
         let rate = 2e-3 * (0.5 + 0.5 * (part * std::f32::consts::PI).cos()) + 1e-5;
@@ -1744,8 +1697,9 @@ fn det_learn_rig(
         );
         let denom = batch_size as f32;
         for l in 0..net.layers.len() {
-            det_adam_update(&mut net.layers[l].0, &g[l].0, &mut m1[l].0, &mut m2[l].0, denom, rate, c1, c2, 1e-3);
-            det_adam_update(&mut net.layers[l].1, &g[l].1, &mut m1[l].1, &mut m2[l].1, denom, rate, c1, c2, 0.0);
+            let (gw, gb) = grad.layer_slices(l, net.layers[l].0.len(), net.layers[l].1.len());
+            det_adam_update(&mut net.layers[l].0, gw, &mut m1[l].0, &mut m2[l].0, denom, rate, c1, c2, 1e-3);
+            det_adam_update(&mut net.layers[l].1, gb, &mut m1[l].1, &mut m2[l].1, denom, rate, c1, c2, 0.0);
         }
         last_loss = loss / denom;
         if step == steps || step % 10 == 0 {
@@ -1783,9 +1737,69 @@ fn det_exam_rig_deg(net: &RigInstinct, data: &[learn::RigPair]) -> f32 {
     }
 }
 
+/// Clip disposition for the local audit. Universal buses with one family
+/// split sampled pairs, so no member is a clean clip-level holdout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Split {
+    Excluded,
+    Study,
+    Skipped,
+    Duplicate,
+    Train,
+    Holdout,
+    PairSplit,
+}
+
+/// Preserve the original training order and fallback, with exactly one
+/// source of truth for both fitting and reporting.
+fn clip_splits<'a>(names: impl Iterator<Item = &'a str>, universal: bool) -> Vec<Split> {
+    let families: Vec<_> = names.map(kin).collect();
+    let mut kins: Vec<_> = families.iter().collect();
+    kins.sort();
+    kins.dedup();
+    if universal && kins.len() < 2 {
+        return vec![Split::PairSplit; families.len()];
+    }
+    let mut splits: Vec<_> = families.iter().map(|name| {
+        if kins.binary_search(&name).is_ok_and(|k| k % 7 == 3) {
+            Split::Holdout
+        } else {
+            Split::Train
+        }
+    }).collect();
+    if splits.len() > 1 && !splits.contains(&Split::Holdout) {
+        *splits.last_mut().unwrap() = Split::Holdout;
+    }
+    splits
+}
+
+fn write_splits(dir: &Path, clips: &[DiscoveredClip], splits: &[Split], pack: &[u8]) -> Result<(), String> {
+    assert_eq!(clips.len(), splits.len());
+    let rows: Vec<_> = clips.iter().zip(splits).map(|(c, split)| {
+        serde_json::json!({
+            "folder_index": c.folder_index,
+            "relative_path": c.rel_path,
+            "move": c.name,
+            "family": kin(&c.name),
+            "frames": c.frame_count,
+            "right": format!("{:?}", c.right),
+            "universal_group": c.universal_group,
+            "split": split,
+        })
+    }).collect();
+    let receipt = serde_json::json!({
+        "version": 1,
+        "pack_fnv1a64": format!("{:016x}", foreplay_motion::pack::fnv1a_64(pack)),
+        "clips": rows,
+    });
+    std::fs::write(dir.join("splits.json"), receipt.to_string()).map_err(|e| e.to_string())
+}
+
 fn train_universal_bus(
     spec: &fit::UniversalSpec,
     clips: &[&DiscoveredClip],
+    splits: &[Split],
     seconds: f32,
     hidden_width: usize,
     sources_str: String,
@@ -1795,30 +1809,16 @@ fn train_universal_bus(
     base_frac: f32,
     span_frac: f32,
 ) -> Result<(RigInstinct, f32, usize, usize), String> {
-    let mut kins: Vec<String> = clips.iter().map(|c| kin(&c.name)).collect();
-    kins.sort();
-    kins.dedup();
-    let (train_pairs, exam_pairs, train_clips_n, exam_clips_n) = if kins.len() >= 2 {
-        let mut exam_clips = Vec::new();
-        let mut train_clips = Vec::new();
-        for c in clips {
-            let is_exam = kins.binary_search(&kin(&c.name)).is_ok_and(|k| k % 7 == 3);
-            if is_exam {
-                exam_clips.push(*c);
-            } else {
-                train_clips.push(*c);
-            }
-        }
-        if exam_clips.is_empty() && train_clips.len() > 1 {
-            exam_clips.push(train_clips.pop().unwrap());
-        }
+    let (train_pairs, exam_pairs, train_clips_n, exam_clips_n) = if !splits.contains(&Split::PairSplit) {
+        let (train_clips, exam_clips): (Vec<_>, Vec<_>) = clips.iter().zip(splits)
+            .partition::<Vec<_>, _>(|(_, split)| **split == Split::Train);
         let train_takes: Vec<&read::Take> = train_clips
             .iter()
-            .filter_map(|c| c.universal_take.as_ref())
+            .filter_map(|(c, _)| c.universal_take.as_ref())
             .collect();
         let exam_takes: Vec<&read::Take> = exam_clips
             .iter()
-            .filter_map(|c| c.universal_take.as_ref())
+            .filter_map(|(c, _)| c.universal_take.as_ref())
             .collect();
         (
             build_universal_pairs(spec, &train_takes, 200),
@@ -1940,13 +1940,19 @@ pub fn train_and_export(
 
     // Partition selected trainable clips strictly by class/bus.
     let mut chosen_humanoid: Vec<(usize, &DiscoveredClip, &report::Row)> = Vec::new();
-    let mut chosen_univ_by_group: BTreeMap<usize, Vec<&DiscoveredClip>> = BTreeMap::new();
+    let mut splits = vec![Split::Excluded; scan.clips.len()];
+    let mut chosen_univ_by_group: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut all_selected_rights: Vec<Right> = Vec::new();
     let mut all_sources: Vec<String> = Vec::new();
     let mut study_selected = 0usize;
 
     for (i, clip) in scan.clips.iter().enumerate() {
         let is_sel = selected.get(i).copied().unwrap_or(clip.default_selected);
+        if clip.right == Right::Study {
+            splits[i] = Split::Study;
+        } else if !clip.is_trainable() {
+            splits[i] = Split::Skipped;
+        }
         if !is_sel {
             continue;
         }
@@ -1956,11 +1962,12 @@ pub fn train_and_export(
         }
         if clip.is_universal {
             if let (Some(gid), Some(_)) = (clip.universal_group, clip.universal_take.as_ref()) {
-                chosen_univ_by_group.entry(gid).or_default().push(clip);
+                chosen_univ_by_group.entry(gid).or_default().push(i);
                 all_selected_rights.push(clip.right);
                 all_sources.push(format!("{:?} {}", clip.right, clip.group));
             }
         } else if let Some(ref row) = clip.row {
+            splits[i] = Split::Duplicate; // Retained rows are assigned after deduplication.
             chosen_humanoid.push((i, clip, row));
             all_selected_rights.push(clip.right);
             all_sources.push(format!("{:?} {}", clip.right, clip.group));
@@ -1985,6 +1992,7 @@ pub fn train_and_export(
     });
 
     // Deduplicate humanoid clips (keeping aux tracks aligned).
+    let mut school_indices = Vec::new();
     let (school_clips, school): (Vec<&DiscoveredClip>, Vec<&report::Row>) =
         if !chosen_humanoid.is_empty() {
             let indexed_rows: Vec<(usize, &report::Row)> = chosen_humanoid
@@ -1993,6 +2001,7 @@ pub fn train_and_export(
                 .map(|(pos, (_, _, r))| (pos, *r))
                 .collect();
             let kept = without_copies_indexed(&sk, indexed_rows);
+            school_indices.extend(kept.iter().map(|&p| chosen_humanoid[p].0));
             let s_clips: Vec<&DiscoveredClip> = kept.iter().map(|&p| chosen_humanoid[p].1).collect();
             let s_rows: Vec<&report::Row> = kept.iter().map(|&p| chosen_humanoid[p].2).collect();
             (s_clips, s_rows)
@@ -2038,22 +2047,16 @@ pub fn train_and_export(
     let mut exam_dcs: Vec<&DiscoveredClip> = Vec::new();
     let mut class_dcs: Vec<&DiscoveredClip> = Vec::new();
     let aux_schemas: Vec<RigSchema> = if train_humanoid {
-        let mut kins: Vec<String> = school.iter().map(|r| kin(&r.name)).collect();
-        kins.sort();
-        kins.dedup();
-        let test_fn = |r: &report::Row| kins.binary_search(&kin(&r.name)).is_ok_and(|k| k % 7 == 3);
-        for (&dc, &r) in school_clips.iter().zip(&school) {
-            if test_fn(r) {
-                exam_rows.push(r);
-                exam_dcs.push(dc);
+        let assignments = clip_splits(school.iter().map(|r| r.name.as_str()), false);
+        for (k, split) in assignments.into_iter().enumerate() {
+            splits[school_indices[k]] = split;
+            if split == Split::Holdout {
+                exam_rows.push(school[k]);
+                exam_dcs.push(school_clips[k]);
             } else {
-                class_rows.push(r);
-                class_dcs.push(dc);
+                class_rows.push(school[k]);
+                class_dcs.push(school_clips[k]);
             }
-        }
-        if exam_rows.is_empty() && class_rows.len() > 1 {
-            exam_rows.push(class_rows.pop().unwrap());
-            exam_dcs.push(class_dcs.pop().unwrap());
         }
         let owned: Vec<DiscoveredClip> = school_clips
             .iter()
@@ -2078,7 +2081,7 @@ pub fn train_and_export(
     let mut total_holdout_clips = 0usize;
     let mut total_frames: usize = school.iter().map(|r| r.clip.len()).sum();
     for cs in chosen_univ_by_group.values() {
-        total_frames += cs.iter().map(|c| c.frame_count).sum::<usize>();
+        total_frames += cs.iter().map(|&i| scan.clips[i].frame_count).sum::<usize>();
     }
     let raw_count = chosen_humanoid.len()
         + chosen_univ_by_group
@@ -2101,10 +2104,10 @@ pub fn train_and_export(
     // 1. Train isolated `/rig/biped/core` (`FPINST01`).
     let mut progress_cursor = 0.1f32;
     if train_humanoid {
-        let data: Vec<learn::Pair> = class_rows
+        let (data, linked): (Vec<_>, Vec<_>) = class_rows
             .par_iter()
-            .flat_map_iter(|r| learn::pairs(&sk, &r.clip, 200))
-            .collect();
+            .flat_map_iter(|r| learn::sequence(&sk, &r.clip, 200))
+            .unzip();
         let span = if rig_bus_count == 0 { 0.78 } else { 0.35 };
         progress(PipelineProgress {
             stage: Stage::Training,
@@ -2127,6 +2130,7 @@ pub fn train_and_export(
         let net = if let Some(seed) = config.seed {
             det_learn_core(
                 &data,
+                &linked,
                 &[config.size, config.size],
                 core_secs,
                 seed,
@@ -2135,8 +2139,9 @@ pub fn train_and_export(
                 core_prog,
             )
         } else {
-            learn::learn_with_progress(
+            learn::learn_sequence(
                 &data,
+                &linked,
                 &[config.size, config.size],
                 core_secs,
                 instinct_sources.clone(),
@@ -2257,7 +2262,12 @@ pub fn train_and_export(
     let mut first_univ_ch_count = 0usize;
     let mut first_univ_err = 0.0f32;
     let mut first_univ_tips: Vec<String> = Vec::new();
-    for (gid, u_clips) in chosen_univ_by_group {
+    for (gid, indices) in chosen_univ_by_group {
+        let u_clips: Vec<_> = indices.iter().map(|&i| &scan.clips[i]).collect();
+        let assignments = clip_splits(u_clips.iter().map(|c| c.name.as_str()), true);
+        for (&i, &split) in indices.iter().zip(&assignments) {
+            splits[i] = split;
+        }
         let spec = &scan.universal_specs[gid];
         let bus_seed = config
             .seed
@@ -2266,6 +2276,7 @@ pub fn train_and_export(
         let (net, err_deg, tr_n, ex_n) = train_universal_bus(
             spec,
             &u_clips,
+            &assignments,
             per_bus_secs,
             config.size,
             instinct_sources.clone(),
@@ -2499,6 +2510,7 @@ pub fn train_and_export(
         warnings,
         sources: all_sources,
     };
+    write_splits(&config.out_dir, &scan.clips, &splits, &pack.to_bytes())?;
     let manifest_json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     std::fs::write(&manifest_path, manifest_json).map_err(|e| e.to_string())?;
 
@@ -2603,6 +2615,48 @@ pub fn inspect_pack(path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Same initial weights and samples, changing only the temporal term.
+    #[test]
+    fn temporal_holdout_on_unseen_run_speed() {
+        use foreplay_motion::own::{self, Style};
+        let sk = own::skeleton();
+        let style = Style::default();
+        let (rows, links): (Vec<_>, Vec<_>) = [
+            own::walk(&style), own::run(&style, 2.8), own::run(&style, 4.5),
+        ].iter().flat_map(|c| learn::sequence(&sk, c, 200)).unzip();
+        let exam = learn::pairs(&sk, &own::run(&style, 3.6), 200);
+        let errors = |linked: &[bool]| {
+            let net = det_learn_core(&rows, linked, &[24], 6.0, 17, String::new(), None, |_, _| {});
+            let residuals: Vec<Vec<_>> = exam.iter().map(|p| {
+                net.answer(&p.x).iter().zip(p.y).map(|(a, b)| a - b).collect()
+            }).collect();
+            let mut pose = 0.0;
+            let mut delta = 0.0;
+            for pair in residuals.windows(3) {
+                for (now, prev) in pair[2].iter().zip(&pair[0]) {
+                    pose += now * now;
+                    delta += (now - prev).powi(2);
+                }
+            }
+            let n = ((exam.len() - 2) * OUT) as f32;
+            (pose / n, delta / n)
+        };
+        let plain = errors(&[]);
+        let paired = errors(&links);
+        println!("holdout (pose MSE, change MSE) independent {plain:?}, paired {paired:?}");
+        assert!(paired.0 <= plain.0 * 1.05 && paired.1 < plain.1);
+    }
+
+    #[test]
+    fn clip_split_uses_families_and_records_fallbacks() {
+        use Split::*;
+        assert_eq!(clip_splits(["a", "b", "c", "d_left", "d_right"].into_iter(), false),
+            [Train, Train, Train, Holdout, Holdout]);
+        assert_eq!(clip_splits(["a", "b"].into_iter(), true), [Train, Holdout]);
+        assert_eq!(clip_splits(["a1", "a2"].into_iter(), true), [PairSplit, PairSplit]);
+        assert_eq!(clip_splits(["a1", "a2"].into_iter(), false), [Train, Holdout]);
+    }
 
     #[test]
     fn repo_guard_detects_git_root_and_allows_temp() {
@@ -2922,6 +2976,11 @@ mod tests {
             .expect("run b");
         let bytes_a = std::fs::read(&out_a.pack_path).expect("read a");
         let bytes_b = std::fs::read(&out_b.pack_path).expect("read b");
+        let ledger: serde_json::Value = serde_json::from_slice(&std::fs::read(dir_a.join("splits.json")).unwrap()).unwrap();
+        assert_eq!(ledger["pack_fnv1a64"], format!("{:016x}", foreplay_motion::pack::fnv1a_64(&bytes_a)));
+        let rows = ledger["clips"].as_array().unwrap();
+        assert_eq!(rows.iter().filter(|c| c["split"] == "train").count(), out_a.manifest.train_clip_count);
+        assert_eq!(rows.iter().filter(|c| c["split"] == "holdout").count(), out_a.manifest.holdout_clip_count);
         assert_eq!(bytes_a, bytes_b, ".fipack bytes must be bit-exact identical");
         assert_eq!(
             foreplay_motion::pack::fnv1a_64(&bytes_a),
@@ -2953,4 +3012,257 @@ mod tests {
         assert!(html.contains("clips/&lt;svg onload=&quot;boom&quot;&gt;&#39;.glb"));
         assert!(html.contains("note &lt;tag&gt; &amp; &#39;quote&#39; &quot;d&quot;"));
     }
+
+    #[test]
+    fn multi_species_quadruped_avian_arachnid_fpack02_and_crowd_bank_strict_isolation() {
+        use crate::animal::{FaunaSkeletonDesc, build_multi_species_scan};
+        use foreplay_motion::crowd_instinct::{CrowdInstinctBank, CrowdLod};
+        use foreplay_motion::face_instinct::FaceContext;
+        use foreplay_motion::rig_instinct::{InstinctBus, RigError};
+
+        // 1. Synthesize distinct multi-species takes: equine/canine quadruped,
+        //    winged avian, and 8-legged arachnid.
+        let quad_desc = FaunaSkeletonDesc::quadruped("equine_horse", 1.15);
+        let avian_desc = FaunaSkeletonDesc::avian("peregrine_falcon", 1.10);
+        let arach_desc = FaunaSkeletonDesc::arachnid("widow_spider", 0.38);
+
+        let quad_takes = quad_desc
+            .synthesize_training_takes(3, 24, 11)
+            .expect("quad takes");
+        let avian_takes = avian_desc
+            .synthesize_training_takes(3, 24, 22)
+            .expect("avian takes");
+        let arach_takes = arach_desc
+            .synthesize_training_takes(3, 24, 33)
+            .expect("arach takes");
+
+        // Under RigMode::Auto, non-humanoid skeletons fail humanoid Parts::of and
+        // route automatically into discover_universal_schema -> isolated RigClasses.
+        for take in [&quad_takes[0], &avian_takes[0], &arach_takes[0]] {
+            assert!(
+                fit::Parts::of(&take.joints, &take.parents).is_err(),
+                "non-humanoid skeleton '{}' must not misclassify as humanoid",
+                take.name
+            );
+        }
+
+        let q_refs: Vec<&read::Take> = quad_takes.iter().collect();
+        let a_refs: Vec<&read::Take> = avian_takes.iter().collect();
+        let s_refs: Vec<&read::Take> = arach_takes.iter().collect();
+        assert_eq!(
+            fit::discover_universal_schema(&q_refs, &[])
+                .expect("discover quad")
+                .schema
+                .rig_class,
+            RigClass::Quadruped
+        );
+        assert_eq!(
+            fit::discover_universal_schema(&a_refs, &[])
+                .expect("discover avian")
+                .schema
+                .rig_class,
+            RigClass::Avian
+        );
+        assert_eq!(
+            fit::discover_universal_schema(&s_refs, &[])
+                .expect("discover arach")
+                .schema
+                .rig_class,
+            RigClass::Arachnid
+        );
+
+        // 2. Train each species independently and export FPACK02 via
+        //    train_and_export (which packs with InstinctPack::new_multi_bus).
+        let scan = build_multi_species_scan(&[
+            (&quad_desc, quad_takes),
+            (&avian_desc, avian_takes),
+            (&arach_desc, arach_takes),
+        ])
+        .expect("build scan");
+        let out_dir = unique_temp_dir("multi_species_fpack02");
+        let cfg = PackConfig {
+            name: "Multi Species FPACK02 Pack".into(),
+            author: "Rehearsal".into(),
+            license: PackLicense::Open,
+            out_dir: out_dir.clone(),
+            minutes: 0.01,
+            size: 24,
+            rig_mode: RigMode::Auto,
+            created_utc: Some("2026-01-01T00:00:00Z".into()),
+            seed: Some(0x50EC_1E50),
+            ..PackConfig::default()
+        };
+        let selected = vec![true; scan.clips.len()];
+        let exported =
+            train_and_export(&scan, &selected, &cfg, None, |_| {}).expect("train_and_export");
+
+        // 3. Reload strictly from raw FPACK02 bytes via InstinctPack::from_bytes.
+        let raw_bytes = std::fs::read(&exported.pack_path).expect("read exported .fipack");
+        assert!(raw_bytes.starts_with(b"FPACK02"), "expected FPACK02 magic");
+        let reloaded = InstinctPack::from_bytes(&raw_bytes).expect("InstinctPack::from_bytes");
+        assert_eq!(reloaded.buses().len(), 3);
+
+        let bus_quad = reloaded.bus("/rig/quadruped").expect("quadruped bus");
+        let bus_avian = reloaded.bus("/rig/avian").expect("avian bus");
+        let bus_arach = reloaded.bus("/rig/arachnid").expect("arachnid bus");
+        assert_eq!(bus_quad.rig_class(), &RigClass::Quadruped);
+        assert_eq!(bus_avian.rig_class(), &RigClass::Avian);
+        assert_eq!(bus_arach.rig_class(), &RigClass::Arachnid);
+
+        // Also verify InstinctBus direct checked routing + cross-class ClassMismatch.
+        let instinct_bus = InstinctBus::new(reloaded.buses().to_vec());
+        let root_pose = (foreplay_motion::Vec3::new(0.0, 0.8, 0.0), foreplay_motion::Quat::IDENTITY);
+        for (ns, cls, wrong_cls, rig) in [
+            ("/rig/quadruped", RigClass::Quadruped, RigClass::Avian, bus_quad),
+            ("/rig/avian", RigClass::Avian, RigClass::Arachnid, bus_avian),
+            ("/rig/arachnid", RigClass::Arachnid, RigClass::Quadruped, bus_arach),
+        ] {
+            let tips = vec![foreplay_motion::Vec3::new(0.2, 0.2, 0.2); rig.schema.tips.len()];
+            let mut out = vec![0.0f32; rig.schema.output_dim()];
+            let written = instinct_bus
+                .route_and_predict_into(ns, &cls, Some(rig.schema_hash()), root_pose, &tips, &mut out)
+                .expect("matching species route must succeed");
+            assert_eq!(written, rig.schema.output_dim());
+            assert!(out.iter().all(|v| v.is_finite()));
+
+            assert_eq!(
+                instinct_bus.route_and_predict_into(ns, &wrong_cls, None, root_pose, &tips, &mut out),
+                Err(RigError::ClassMismatch {
+                    expected: cls.clone(),
+                    got: wrong_cls,
+                })
+            );
+        }
+
+        // 4. Mount all 3 species into CrowdInstinctBank and verify finite posed
+        //    outputs per species + strict zero cross-talk (RigError::ClassMismatch).
+        let mut bank = CrowdInstinctBank::new(&FaceInstinct::neutral("multi-species-test"));
+        let sp_quad = bank.register_rig_species(bus_quad);
+        let sp_avian = bank.register_rig_species(bus_avian);
+        let sp_arach = bank.register_rig_species(bus_arach);
+
+        let h_quad = bank.species_schema_hash(sp_quad).expect("quad hash");
+        let h_avian = bank.species_schema_hash(sp_avian).expect("avian hash");
+        let h_arach = bank.species_schema_hash(sp_arach).expect("arach hash");
+
+        let in_quad = vec![0.25f32; bus_quad.schema.input_dim()];
+        let in_avian = vec![0.35f32; bus_avian.schema.input_dim()];
+        let in_arach = vec![0.15f32; bus_arach.schema.input_dim()];
+
+        let a_quad = bank
+            .add_agent_checked(sp_quad, &RigClass::Quadruped, CrowdLod::HeroLod0, &in_quad, FaceContext::default(), 1)
+            .expect("add quadruped agent");
+        let a_avian = bank
+            .add_agent_checked(sp_avian, &RigClass::Avian, CrowdLod::HeroLod0, &in_avian, FaceContext::default(), 2)
+            .expect("add avian agent");
+        let a_arach = bank
+            .add_agent_checked(sp_arach, &RigClass::Arachnid, CrowdLod::HeroLod0, &in_arach, FaceContext::default(), 3)
+            .expect("add arachnid agent");
+
+        // Cross-class add_agent_checked must fail with ClassMismatch.
+        assert_eq!(
+            bank.add_agent_checked(sp_quad, &RigClass::Avian, CrowdLod::HeroLod0, &in_quad, FaceContext::default(), 4),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Quadruped,
+                got: RigClass::Avian,
+            })
+        );
+        assert_eq!(
+            bank.add_agent_checked(sp_avian, &RigClass::Arachnid, CrowdLod::HeroLod0, &in_avian, FaceContext::default(), 5),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Avian,
+                got: RigClass::Arachnid,
+            })
+        );
+        assert_eq!(
+            bank.add_agent_checked(sp_arach, &RigClass::BipedCore, CrowdLod::HeroLod0, &in_arach, FaceContext::default(), 6),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Arachnid,
+                got: RigClass::BipedCore,
+            })
+        );
+
+        // Step all 3 species cleanly through checked multi-species routes.
+        let routes = [
+            (sp_quad, "/rig/quadruped", &RigClass::Quadruped, Some(h_quad)),
+            (sp_avian, "/rig/avian", &RigClass::Avian, Some(h_avian)),
+            (sp_arach, "/rig/arachnid", &RigClass::Arachnid, Some(h_arach)),
+        ];
+        let stats = bank
+            .step_multi_species_checked(1.0 / 60.0, &routes)
+            .expect("multi-species crowd step");
+        assert_eq!(stats.body_evaluated, 3);
+
+        for (agent, expected_cls, expected_out_dim) in [
+            (a_quad, RigClass::Quadruped, bus_quad.schema.output_dim()),
+            (a_avian, RigClass::Avian, bus_avian.schema.output_dim()),
+            (a_arach, RigClass::Arachnid, bus_arach.schema.output_dim()),
+        ] {
+            assert_eq!(bank.agent_rig_class(agent), Some(&expected_cls));
+            let posed = bank.agent_body_output(agent).expect("agent output");
+            assert_eq!(posed.len(), expected_out_dim);
+            assert!(
+                posed.iter().all(|v| v.is_finite()),
+                "expected all-finite posed output for {expected_cls:?}"
+            );
+            assert!(
+                posed.iter().any(|v| v.abs() > 1e-6),
+                "expected non-trivial posed output for {expected_cls:?}"
+            );
+        }
+
+        // Cross-class routing, input mutation, and species stepping must strictly
+        // fail with RigError::ClassMismatch (zero cross-talk).
+        assert_eq!(
+            bank.route_agent_checked(a_quad, "/rig/avian", &RigClass::Quadruped, None),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Quadruped,
+                got: RigClass::Avian,
+            })
+        );
+        assert_eq!(
+            bank.route_agent_checked(a_avian, "/rig/arachnid", &RigClass::Avian, None),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Avian,
+                got: RigClass::Arachnid,
+            })
+        );
+        assert_eq!(
+            bank.route_agent_checked(a_arach, "/rig/quadruped", &RigClass::Arachnid, None),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Arachnid,
+                got: RigClass::Quadruped,
+            })
+        );
+        assert_eq!(
+            bank.set_agent_input_checked(a_quad, &RigClass::Arachnid, &in_arach),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Quadruped,
+                got: RigClass::Arachnid,
+            })
+        );
+        assert_eq!(
+            bank.step_species_checked(sp_avian, &RigClass::Quadruped, 1.0 / 60.0),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Avian,
+                got: RigClass::Quadruped,
+            })
+        );
+        let bad_routes = [
+            (sp_quad, "/rig/quadruped", &RigClass::Avian, None),
+        ];
+        assert_eq!(
+            bank.step_multi_species_checked(1.0 / 60.0, &bad_routes),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Quadruped,
+                got: RigClass::Avian,
+            })
+        );
+
+        let _ = std::fs::remove_dir_all(&out_dir);
+    }
 }
+
+#[cfg(test)]
+#[path = "temporal_pilot.rs"]
+mod temporal_pilot;

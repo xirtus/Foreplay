@@ -171,44 +171,59 @@ impl World {
     }
 
     /// Two people have just met, by chance or not. Something may begin.
-    pub(crate) fn court(&mut self, a: Id, b: Id, here: PlaceId) {
+    pub(crate) fn court(&mut self, a: Id, b: Id, here: PlaceId) -> bool {
         if self.partner(a) == Some(b) || !self.may_love(a, b) {
-            return;
+            return false;
         }
-        for (x, y) in [(a, b), (b, a)] {
+        let now = self.now;
+        let mut changed = false;
+        let mut sparks = [0.0f32; 2];
+        for (slot, (x, y)) in [(a, b), (b, a)].into_iter().enumerate() {
             // What the player feels is nobody else's to say.
             if self.is_player(x) {
                 continue;
             }
             let p = self.who(x);
-            let true_to = if p.heart.partner.is_some() {
-                p.heart.bond * (0.6 + 0.4 * p.nature.honest)
-            } else {
-                0.0
-            };
-            let like = p.likes(y);
-            let taken = self.who(y).heart.partner.is_some();
-            // A heart that is full has little room for another.
-            let full = p
-                .ties
-                .iter()
-                .filter(|t| t.who != y)
-                .fold(0.0, |m: f32, t| m.max(t.spark));
-            let pull = (self.chemistry(x, y) * (0.45 + 0.55 * p.heart.yearns) + like * 0.35)
-                * (1.0 - true_to)
-                * (1.0 - 0.45 * full)
-                * if taken { 0.75 } else { 1.0 };
-            // Not quite over the last one yet.
-            let pull = if p.heart.partner.is_none() && self.now < p.heart.since + 8 * DAY {
-                pull - 0.15 * f32::from(u8::from(p.heart.since > 0))
-            } else {
-                pull
-            };
-            let now = self.now;
-            let t = self.who_mut(x).tie_mut(y);
-            if t.still > now {
+            let ti = p.tie_idx(y);
+            if let Some(i) = ti
+                && p.ties[i].still > now
+            {
+                sparks[slot] = p.ties[i].spark;
                 continue;
             }
+            let like = ti.map_or(0.0, |i| p.ties[i].like);
+            let pull = if like < -0.1 {
+                0.0
+            } else {
+                let true_to = if p.heart.partner.is_some() {
+                    p.heart.bond * (0.6 + 0.4 * p.nature.honest)
+                } else {
+                    0.0
+                };
+                let taken = self.who(y).heart.partner.is_some();
+                // A heart that is full has little room for another.
+                let full = if p.has_spark {
+                    p.ties
+                        .iter()
+                        .filter(|t| t.who != y)
+                        .fold(0.0, |m: f32, t| m.max(t.spark))
+                } else {
+                    0.0
+                };
+                let pull = (self.chemistry(x, y) * (0.45 + 0.55 * p.heart.yearns) + like * 0.35)
+                    * (1.0 - true_to)
+                    * (1.0 - 0.45 * full)
+                    * if taken { 0.75 } else { 1.0 };
+                // Not quite over the last one yet.
+                if p.heart.partner.is_none() && now < p.heart.since + 8 * DAY {
+                    pull - 0.15 * f32::from(u8::from(p.heart.since > 0))
+                } else {
+                    pull
+                }
+            };
+            let idx = ti.unwrap_or_else(|| self.who_mut(x).tie_mut_idx(y));
+            let pm = self.who_mut(x);
+            let t = &mut pm.ties[idx];
             t.still = now + 10 * HOUR;
             let was = t.spark;
             t.spark = if like < -0.1 || pull < 0.5 {
@@ -216,42 +231,51 @@ impl World {
             } else {
                 was + (pull.min(1.0) - was) * 0.22
             };
-            if was < 0.45 && t.spark >= 0.45 {
-                let why = t.because;
-                let e = self.note(What::FellInLove, x, Some(y), Some(here), why, 0);
+            let (spark, because) = (t.spark, t.because);
+            if spark > 0.0 {
+                pm.has_spark = true;
+            }
+            pm.update_tie_least(idx);
+            sparks[slot] = spark;
+            if was < 0.45 && spark >= 0.45 {
+                let e = self.note(What::FellInLove, x, Some(y), Some(here), because, 0);
                 self.beings[x as usize].threads.love = e;
                 self.who_mut(x).tie_mut(y).because = e;
+                changed = true;
             }
             // Not everybody keeps it to themselves, whoever is at home.
             let p = self.who(x);
-            let holds = p.heart.bond * p.nature.honest;
-            let drawn = self
-                .chemistry(x, y)
-                .max(p.tie(y).map_or(0.0, |t| t.spark) * 2.0)
-                - 0.45;
-            if p.heart.partner.is_some()
-                && like > -0.1
-                && self
+            if p.heart.partner.is_some() && like > -0.1 {
+                let holds = p.heart.bond * p.nature.honest;
+                let drawn = self.chemistry(x, y).max(spark * 2.0) - 0.45;
+                if self
                     .rng
                     .chance(0.12 * drawn * (1.0 - holds) * (0.4 + 0.6 * self.who(x).nature.bold))
-            {
-                let why = self.who(x).tie(y).map_or(0, |t| t.because);
-                self.note(What::Flirted, x, Some(y), Some(here), why, 0);
+                {
+                    let why = self.who(x).tie(y).map_or(0, |t| t.because);
+                    self.note(What::Flirted, x, Some(y), Some(here), why, 0);
+                    changed = true;
+                }
             }
         }
         // Whoever dares speaks up.
-        for (x, y) in [(a, b), (b, a)] {
+        for (slot, (x, y)) in [(a, b), (b, a)].into_iter().enumerate() {
             let p = self.who(x);
-            let spark = p.tie(y).map_or(0.0, |t| t.spark);
+            let spark = if changed {
+                p.tie(y).map_or(0.0, |t| t.spark)
+            } else {
+                sparks[slot]
+            };
             let dares = 0.1 + 0.55 * p.nature.bold;
             if spark < 0.45 || p.heart.partner.is_some() && p.heart.bond > 0.35 {
                 continue;
             }
             if self.rng.chance(dares) {
                 self.ask_out(x, y, here);
-                return;
+                return true;
             }
         }
+        changed
     }
 
     /// `x` asks `y`, who says yes or no.
@@ -492,6 +516,7 @@ impl World {
             t.known = (t.known + 0.08).min(1.0);
             t.like = (t.like + 0.05).min(1.0);
             t.spark = (t.spark + 0.05).min(1.0);
+            p.has_spark = true;
         }
         let cross = self.who(a).heart.cross;
         if self
@@ -748,6 +773,7 @@ impl World {
         }
         near_party_guests.sort_unstable();
         near_party_guests.dedup();
+        let has_parties = !near_feast_towns.is_empty() || !near_party_guests.is_empty();
         let mut wake = Vec::new();
         for &id in &self.people {
             let b = &self.beings[id as usize];
@@ -767,8 +793,10 @@ impl World {
                         && (p.likes(f.who) > 0.3 || p.parents.is_some_and(|pa| pa.contains(&f.who)))
                 });
             let met = !p.vows.is_empty() && self.expected(id).is_some_and(|(v, _)| near(v.by));
-            let party = near_feast_towns.contains(&b.town)
-                || (!near_party_guests.is_empty() && near_party_guests.binary_search(&id).is_ok());
+            let party = has_parties
+                && (near_feast_towns.contains(&b.town)
+                    || (!near_party_guests.is_empty()
+                        && near_party_guests.binary_search(&id).is_ok()));
             let circle = !p.circles.is_empty() && self.gathering(id).is_some_and(|g| near(g.2));
             if date || last || met || party || circle {
                 wake.push(id);
@@ -1064,35 +1092,76 @@ impl World {
 
     /// Some of those who share a home are couples, and some have children.
     pub(crate) fn old_loves(&mut self, people: &[Id], seed: u64) {
-        let mut r = Rng::new(seed ^ 0x10e5);
-        for (i, &a) in people.iter().enumerate() {
-            for &b in &people[i + 1..] {
-                if self.partner(a).is_some()
-                    || self.partner(b).is_some()
-                    || !self.live_together(a, b)
-                    || !self.may_love(a, b)
-                    || !r.chance(0.75)
-                {
-                    continue;
-                }
-                let (bond, married) = (r.range(0.45, 0.9), r.chance(0.65));
-                for (x, y) in [(a, b), (b, a)] {
-                    let t = self.who_mut(x).tie_mut(y);
-                    (t.like, t.known, t.spark, t.friends) = (0.4 + bond * 0.5, 1.0, bond, true);
-                    t.trust = 0.4 + 0.5 * bond;
-                    let h = &mut self.who_mut(x).heart;
-                    (h.partner, h.bond, h.married, h.kissed) = (Some(y), bond, married, true);
-                    h.guest = x == b;
-                }
-                let young = self.who(a).age.min(self.who(b).age);
-                if (24..55).contains(&young) && r.chance(0.6) {
-                    for _ in 0..1 + r.below(2) {
-                        // Nobody was a parent before they were grown up.
-                        let most = (young - 19).min(17);
-                        let age = r.below(most as usize + 1) as Time;
-                        let day = r.below(YEAR as usize) as Time;
-                        self.child([a, b], ((17 - age) * YEAR + day + 1) * DAY);
+        if people.len() < 2 {
+            return;
+        }
+        let mut homed: Vec<(PlaceId, u32)> = Vec::with_capacity(people.len());
+        for (i, &id) in people.iter().enumerate() {
+            let p = self.who(id);
+            if let Some(home) = p.home
+                && p.heart.partner.is_none()
+                && p.age >= 18
+            {
+                homed.push((home, i as u32));
+            }
+        }
+        if homed.len() < 2 {
+            return;
+        }
+        homed.sort_unstable();
+        let mut pairs: Vec<(u32, u32)> = Vec::new();
+        let mut start = 0;
+        while start < homed.len() {
+            let home = homed[start].0;
+            let mut end = start + 1;
+            while end < homed.len() && homed[end].0 == home {
+                end += 1;
+            }
+            for p in start..end {
+                let i = homed[p].1;
+                let a = people[i as usize];
+                for q in p + 1..end {
+                    let j = homed[q].1;
+                    let b = people[j as usize];
+                    if self.may_love(a, b) {
+                        pairs.push((i, j));
                     }
+                }
+            }
+            start = end;
+        }
+        if pairs.is_empty() {
+            return;
+        }
+        // Restore exact nested-(i, j) traversal order so RNG draws and mutations stay bit-exact.
+        pairs.sort_unstable();
+        let mut r = Rng::new(seed ^ 0x10e5);
+        for (i, j) in pairs {
+            let (a, b) = (people[i as usize], people[j as usize]);
+            if self.partner(a).is_some() || self.partner(b).is_some() || !r.chance(0.75) {
+                continue;
+            }
+            let (bond, married) = (r.range(0.45, 0.9), r.chance(0.65));
+            for (x, y) in [(a, b), (b, a)] {
+                let pm = self.who_mut(x);
+                let t = pm.tie_mut(y);
+                (t.like, t.known, t.spark, t.friends) = (0.4 + bond * 0.5, 1.0, bond, true);
+                t.trust = 0.4 + 0.5 * bond;
+                if bond > 0.0 {
+                    pm.has_spark = true;
+                }
+                let h = &mut self.who_mut(x).heart;
+                (h.partner, h.bond, h.married, h.kissed) = (Some(y), bond, married, true);
+                h.guest = x == b;
+            }
+            let young = self.who(a).age.min(self.who(b).age);
+            if (24..55).contains(&young) && r.chance(0.6) {
+                for _ in 0..1 + r.below(2) {
+                    // Nobody was a parent before they were grown up.
+                    let most = (young - 19).min(17);
+                    let age = r.below(most as usize + 1) as Time;
+                    let day = r.below(YEAR as usize) as Time;
+                    self.child([a, b], ((17 - age) * YEAR + day + 1) * DAY);
                 }
             }
         }
@@ -1130,5 +1199,148 @@ mod tests {
             }
         }
         assert!(seen.len() >= 2, "expected phase variety, got {seen:?}");
+    }
+}
+
+#[cfg(test)]
+mod wave6_tests {
+    use super::*;
+    use crate::living::land::Land;
+
+    fn legacy_old_loves(w: &mut World, people: &[Id], seed: u64) {
+        let mut r = Rng::new(seed ^ 0x10e5);
+        for (i, &a) in people.iter().enumerate() {
+            for &b in &people[i + 1..] {
+                if w.partner(a).is_some()
+                    || w.partner(b).is_some()
+                    || !w.live_together(a, b)
+                    || !w.may_love(a, b)
+                    || !r.chance(0.75)
+                {
+                    continue;
+                }
+                let (bond, married) = (r.range(0.45, 0.9), r.chance(0.65));
+                for (x, y) in [(a, b), (b, a)] {
+                    let pm = w.who_mut(x);
+                    let t = pm.tie_mut(y);
+                    (t.like, t.known, t.spark, t.friends) = (0.4 + bond * 0.5, 1.0, bond, true);
+                    t.trust = 0.4 + 0.5 * bond;
+                    if bond > 0.0 {
+                        pm.has_spark = true;
+                    }
+                    let h = &mut w.who_mut(x).heart;
+                    (h.partner, h.bond, h.married, h.kissed) = (Some(y), bond, married, true);
+                    h.guest = x == b;
+                }
+                let young = w.who(a).age.min(w.who(b).age);
+                if (24..55).contains(&young) && r.chance(0.6) {
+                    for _ in 0..1 + r.below(2) {
+                        let most = (young - 19).min(17);
+                        let age = r.below(most as usize + 1) as Time;
+                        let day = r.below(YEAR as usize) as Time;
+                        w.child([a, b], ((17 - age) * YEAR + day + 1) * DAY);
+                    }
+                }
+            }
+        }
+    }
+
+    fn assert_world_love_eq(fast: &mut World, oracle: &mut World) {
+        assert_eq!(fast.folk.len(), oracle.folk.len());
+        for (p, q) in fast.folk.iter().zip(&oracle.folk) {
+            assert_eq!(p.heart.partner, q.heart.partner);
+            assert_eq!(p.heart.bond.to_bits(), q.heart.bond.to_bits());
+            assert_eq!(p.heart.married, q.heart.married);
+            assert_eq!(p.heart.kissed, q.heart.kissed);
+            assert_eq!(p.heart.guest, q.heart.guest);
+            assert_eq!(p.has_spark, q.has_spark);
+            assert_eq!(p.ties.len(), q.ties.len());
+            for (ta, tb) in p.ties.iter().zip(&q.ties) {
+                assert_eq!(ta.who, tb.who);
+                assert_eq!(ta.like.to_bits(), tb.like.to_bits());
+                assert_eq!(ta.known.to_bits(), tb.known.to_bits());
+                assert_eq!(ta.spark.to_bits(), tb.spark.to_bits());
+                assert_eq!(ta.trust.to_bits(), tb.trust.to_bits());
+                assert_eq!(ta.friends, tb.friends);
+            }
+        }
+        assert_eq!(fast.kids.len(), oracle.kids.len());
+        for (ka, kb) in fast.kids.iter().zip(&oracle.kids) {
+            assert_eq!(ka.name, kb.name);
+            assert_eq!(ka.parents, kb.parents);
+            assert_eq!(ka.with, kb.with);
+            assert_eq!(ka.grown, kb.grown);
+            assert_eq!(ka.gone, kb.gone);
+        }
+        assert_eq!(fast.book.events.len(), oracle.book.events.len());
+        assert_eq!(fast.rng.bits(), oracle.rng.bits());
+    }
+
+    #[test]
+    fn old_loves_matches_legacy_oracle_bit_for_bit() {
+        for seed in [1u64, 7, 42] {
+            let homes_count = 48;
+            let land = Land::grow(seed, 1, homes_count);
+            let homes: Vec<PlaceId> = land.in_town(0, PlaceKind::Home).collect();
+            let mut w = World::empty(land, seed);
+            let total = homes.len() * 4;
+            let mut all = Vec::with_capacity(total);
+            for i in 0..total {
+                let home = if i % 11 == 0 {
+                    None
+                } else {
+                    // Scramble home assignment so same-home indices are non-contiguous.
+                    Some(homes[(i * 7 + (i / homes.len()) * 3) % homes.len()])
+                };
+                let id = w.person(0, home);
+                // Mix ages including minors and wide gaps, plus a few kin pairs.
+                if i % 13 == 0 {
+                    w.who_mut(id).age = 16;
+                } else if i % 5 == 0 {
+                    w.who_mut(id).age = 24 + (i as u32 % 30);
+                } else if i % 17 == 0 {
+                    w.who_mut(id).age = 70;
+                }
+                all.push(id);
+            }
+            if all.len() >= 10 {
+                let a = all[2];
+                let b = all[9];
+                let home = w.who(a).home;
+                w.who_mut(b).home = home;
+                w.who_mut(a).parents = Some([all[0], all[1]]);
+                w.who_mut(b).parents = Some([all[0], all[3]]);
+                let pre_a = all[4];
+                let pre_b = all[5];
+                w.who_mut(pre_a).heart.partner = Some(pre_b);
+                w.who_mut(pre_b).heart.partner = Some(pre_a);
+            }
+            let mut oracle = w.clone();
+            w.old_loves(&all, seed + 99);
+            legacy_old_loves(&mut oracle, &all, seed + 99);
+            assert_world_love_eq(&mut w, &mut oracle);
+        }
+    }
+
+    #[test]
+    fn old_loves_handles_empty_single_and_all_homeless() {
+        let land = Land::grow(3, 1, 8);
+        let mut w = World::empty(land, 3);
+        let mut oracle = w.clone();
+        w.old_loves(&[], 3);
+        legacy_old_loves(&mut oracle, &[], 3);
+        assert_world_love_eq(&mut w, &mut oracle);
+
+        let a = w.person(0, None);
+        let mut oracle = w.clone();
+        w.old_loves(&[a], 5);
+        legacy_old_loves(&mut oracle, &[a], 5);
+        assert_world_love_eq(&mut w, &mut oracle);
+
+        let b = w.person(0, None);
+        let mut oracle = w.clone();
+        w.old_loves(&[a, b], 7);
+        legacy_old_loves(&mut oracle, &[a, b], 7);
+        assert_world_love_eq(&mut w, &mut oracle);
     }
 }

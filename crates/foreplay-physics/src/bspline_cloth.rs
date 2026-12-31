@@ -177,6 +177,95 @@ impl BSplineControlCageExtraction {
     }
 }
 
+/// Reusable per-step scratch buffers for [`BSplineClothPatch`] (zero steady-state heap
+/// allocations inside [`BSplineClothPatch::step`]).
+#[derive(Debug, Clone, Default)]
+pub struct BSplineScratch {
+    forces: Vec<Vec3>,
+    diag_stiff: Vec<f32>,
+}
+
+impl PartialEq for BSplineScratch {
+    #[inline]
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct CollisionAxisStencil {
+    span_start: usize,
+    weights: [f32; 4],
+}
+
+/// Precomputed static 1D `(u, v)` Greville-grid basis weights for
+/// [`BSplineClothPatch::resolve_collisions`], eliminating `2 * (nu + 2) * (nv + 2)` calls to
+/// [`eval_basis_derivs_for_degree`] every substep.
+#[derive(Debug, Clone, Default)]
+struct GrevilleCollisionStencilCache {
+    nu: usize,
+    nv: usize,
+    degree: usize,
+    u_stencils: Vec<CollisionAxisStencil>,
+    v_stencils: Vec<CollisionAxisStencil>,
+}
+
+impl GrevilleCollisionStencilCache {
+    #[inline]
+    fn is_valid_for(&self, nu: usize, nv: usize, degree: usize) -> bool {
+        self.nu == nu
+            && self.nv == nv
+            && self.degree == degree
+            && self.u_stencils.len() == nu + 2
+            && self.v_stencils.len() == nv + 2
+    }
+
+    fn rebuild(
+        &mut self,
+        nu: usize,
+        nv: usize,
+        degree: usize,
+        knots_u: &[f32],
+        knots_v: &[f32],
+    ) {
+        self.nu = nu;
+        self.nv = nv;
+        self.degree = degree;
+        self.u_stencils.clear();
+        self.v_stencils.clear();
+        if nu <= degree || nv <= degree || knots_u.len() <= nu || knots_v.len() <= nv {
+            return;
+        }
+        let su_samples = nu + 2;
+        let sv_samples = nv + 2;
+        self.u_stencils.reserve(su_samples);
+        self.v_stencils.reserve(sv_samples);
+        for su_i in 0..su_samples {
+            let u = su_i as f32 / (su_samples - 1) as f32;
+            let (su, bu, _, _) = eval_basis_derivs_for_degree(degree, nu, knots_u, u);
+            self.u_stencils.push(CollisionAxisStencil {
+                span_start: su - degree,
+                weights: bu,
+            });
+        }
+        for sv_i in 0..sv_samples {
+            let v = sv_i as f32 / (sv_samples - 1) as f32;
+            let (sv, bv, _, _) = eval_basis_derivs_for_degree(degree, nv, knots_v, v);
+            self.v_stencils.push(CollisionAxisStencil {
+                span_start: sv - degree,
+                weights: bv,
+            });
+        }
+    }
+}
+
+impl PartialEq for GrevilleCollisionStencilCache {
+    #[inline]
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// $C^1$-smooth quadratic/cubic B-spline finite-element cloth patch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BSplineClothPatch {
@@ -202,6 +291,10 @@ pub struct BSplineClothPatch {
     pub thickness: f32,
     membrane_qps: Vec<MembraneGaussPoint>,
     bending_qps: Vec<BendingGaussPoint>,
+    #[serde(skip)]
+    scratch: BSplineScratch,
+    #[serde(skip)]
+    collision_stencils: GrevilleCollisionStencilCache,
 }
 
 impl BSplineClothPatch {
@@ -307,6 +400,8 @@ impl BSplineClothPatch {
             thickness: 0.005,
             membrane_qps: Vec::new(),
             bending_qps: Vec::new(),
+            scratch: BSplineScratch::default(),
+            collision_stencils: GrevilleCollisionStencilCache::default(),
         };
 
         patch.precompute_quadrature(area_density.max(1.0e-3));
@@ -565,14 +660,25 @@ impl BSplineClothPatch {
                 self.inv_mass[idx] = 1.0 / m.max(1.0e-4);
             }
         }
+        self.collision_stencils.rebuild(
+            self.nu,
+            self.nv,
+            self.degree,
+            &self.knots_u,
+            &self.knots_v,
+        );
     }
 
     /// Accumulates split membrane (1-pt Gauss) + curvature bending (2x2 Gauss) internal
-    /// forces and effective diagonal stiffness estimates per control point.
-    fn compute_internal_forces(&self) -> (Vec<Vec3>, Vec<f32>) {
+    /// forces and effective diagonal stiffness estimates per control point into `self.scratch`.
+    fn compute_internal_forces(&mut self) {
         let n = self.control_points.len();
-        let mut forces = vec![Vec3::ZERO; n];
-        let mut diag_stiff = vec![0.0_f32; n];
+        self.scratch.forces.clear();
+        self.scratch.forces.resize(n, Vec3::ZERO);
+        self.scratch.diag_stiff.clear();
+        self.scratch.diag_stiff.resize(n, 0.0_f32);
+        let forces = &mut self.scratch.forces;
+        let diag_stiff = &mut self.scratch.diag_stiff;
         let p = self.degree;
         let width = p + 1;
 
@@ -688,8 +794,6 @@ impl BSplineClothPatch {
                 }
             }
         }
-
-        (forces, diag_stiff)
     }
 
     /// Advances the $C^1$ B-spline cloth simulation by `dt` seconds over `substeps`
@@ -702,7 +806,7 @@ impl BSplineClothPatch {
         capsules: &[(Vec3, Vec3, f32)],
         floor_y: Option<f32>,
     ) {
-        if dt <= 0.0 || self.control_points.is_empty() {
+        if !dt.is_finite() || dt <= 0.0 || self.control_points.is_empty() {
             return;
         }
         let steps = substeps.max(1);
@@ -710,7 +814,7 @@ impl BSplineClothPatch {
         let dt2 = sub_dt * sub_dt;
 
         for _ in 0..steps {
-            let (forces, diag_stiff) = self.compute_internal_forces();
+            self.compute_internal_forces();
 
             for i in 0..self.control_points.len() {
                 let w = self.inv_mass[i];
@@ -723,8 +827,8 @@ impl BSplineClothPatch {
 
                 // Damped implicit-Euler diagonal stabilization: dx = f * dt^2 / (m + k_diag * dt^2)
                 let m = 1.0 / w;
-                let denom = (m + diag_stiff[i] * dt2).max(1.0e-8);
-                let accel_step = (forces[i] + m * gravity) * (dt2 / denom);
+                let denom = (m + self.scratch.diag_stiff[i] * dt2).max(1.0e-8);
+                let accel_step = (self.scratch.forces[i] + m * gravity) * (dt2 / denom);
                 self.control_points[i] += vel + accel_step;
             }
 
@@ -734,6 +838,9 @@ impl BSplineClothPatch {
     }
 
     fn resolve_collisions(&mut self, capsules: &[(Vec3, Vec3, f32)], floor_y: Option<f32>) {
+        if capsules.is_empty() && floor_y.is_none() {
+            return;
+        }
         // 1. Direct control-point projection
         for (i, cp) in self.control_points.iter_mut().enumerate() {
             if self.inv_mass[i] <= 0.0 {
@@ -758,34 +865,44 @@ impl BSplineClothPatch {
         }
 
         // 2. Smooth surface sample projection (distributes push to active B-spline stencil)
-        let p = self.degree;
-        let width = p + 1;
-        let su_samples = self.nu + 2;
-        let sv_samples = self.nv + 2;
-        for sv_i in 0..sv_samples {
-            let v = sv_i as f32 / (sv_samples - 1) as f32;
-            for su_i in 0..su_samples {
-                let u = su_i as f32 / (su_samples - 1) as f32;
-                let (su, bu, _, _) = eval_basis_derivs_for_degree(p, self.nu, &self.knots_u, u);
-                let (sv, bv, _, _) = eval_basis_derivs_for_degree(p, self.nv, &self.knots_v, v);
+        if !self
+            .collision_stencils
+            .is_valid_for(self.nu, self.nv, self.degree)
+        {
+            self.collision_stencils.rebuild(
+                self.nu,
+                self.nv,
+                self.degree,
+                &self.knots_u,
+                &self.knots_v,
+            );
+        }
+        let width = self.degree + 1;
+        let nu = self.nu;
+        let thickness = self.thickness;
+        let inv_mass = &self.inv_mass;
+        let control_points = &mut self.control_points;
+        let u_stencils = &self.collision_stencils.u_stencils;
+        let v_stencils = &self.collision_stencils.v_stencils;
 
+        for v_st in v_stencils {
+            for u_st in u_stencils {
                 let mut pos = Vec3::ZERO;
-                for (lv, &b_v) in bv.iter().enumerate().take(width) {
-                    let j = sv - p + lv;
-                    for (lu, &b_u) in bu.iter().enumerate().take(width) {
-                        let i = su - p + lu;
-                        pos += self.control_points[j * self.nu + i] * (b_u * b_v);
+                for (lv, &b_v) in v_st.weights.iter().enumerate().take(width) {
+                    let row = (v_st.span_start + lv) * nu;
+                    for (lu, &b_u) in u_st.weights.iter().enumerate().take(width) {
+                        pos += control_points[row + u_st.span_start + lu] * (b_u * b_v);
                     }
                 }
 
                 let mut target = pos;
                 if let Some(fy) = floor_y
-                    && target.y < fy + self.thickness
+                    && target.y < fy + thickness
                 {
-                    target.y = fy + self.thickness;
+                    target.y = fy + thickness;
                 }
                 for &(ca, cb, r) in capsules {
-                    let eff_r = r + self.thickness;
+                    let eff_r = r + thickness;
                     let closest = closest_point_on_segment(target, ca, cb);
                     let rel = target - closest;
                     let d2 = rel.length_squared();
@@ -802,12 +919,11 @@ impl BSplineClothPatch {
                 }
 
                 let mut w_sq_sum = 0.0_f32;
-                for (lv, &b_v) in bv.iter().enumerate().take(width) {
-                    let j = sv - p + lv;
-                    for (lu, &b_u) in bu.iter().enumerate().take(width) {
-                        let i = su - p + lu;
-                        let idx = j * self.nu + i;
-                        if self.inv_mass[idx] > 0.0 {
+                for (lv, &b_v) in v_st.weights.iter().enumerate().take(width) {
+                    let row = (v_st.span_start + lv) * nu;
+                    for (lu, &b_u) in u_st.weights.iter().enumerate().take(width) {
+                        let idx = row + u_st.span_start + lu;
+                        if inv_mass[idx] > 0.0 {
                             let w = b_u * b_v;
                             w_sq_sum += w * w;
                         }
@@ -817,14 +933,13 @@ impl BSplineClothPatch {
                     continue;
                 }
                 let inv_w = 1.0 / w_sq_sum;
-                for (lv, &b_v) in bv.iter().enumerate().take(width) {
-                    let j = sv - p + lv;
-                    for (lu, &b_u) in bu.iter().enumerate().take(width) {
-                        let i = su - p + lu;
-                        let idx = j * self.nu + i;
-                        if self.inv_mass[idx] > 0.0 {
+                for (lv, &b_v) in v_st.weights.iter().enumerate().take(width) {
+                    let row = (v_st.span_start + lv) * nu;
+                    for (lu, &b_u) in u_st.weights.iter().enumerate().take(width) {
+                        let idx = row + u_st.span_start + lu;
+                        if inv_mass[idx] > 0.0 {
                             let w = b_u * b_v;
-                            self.control_points[idx] += corr * (w * inv_w);
+                            control_points[idx] += corr * (w * inv_w);
                         }
                     }
                 }
@@ -1700,6 +1815,279 @@ mod tests {
                     "O(1) upsample normal mismatch at ({u},{v})"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn bspline_cloth_step_ignores_non_finite_and_non_positive_dt() {
+        let mut patch = BSplineClothPatch::rectangular(
+            5,
+            5,
+            Vec3::new(-0.4, 1.35, -0.4),
+            Vec3::new(0.8, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.8),
+            80.0,
+            0.15,
+        );
+        patch.pin_control_point(0, 0);
+        patch.pin_control_point(4, 0);
+
+        let capsule = (Vec3::new(0.0, 0.8, 0.0), Vec3::new(0.0, 1.15, 0.0), 0.22);
+        let gravity = Vec3::new(0.0, -9.81, 0.0);
+        patch.step(1.0 / 60.0, 2, gravity, &[capsule], Some(0.0));
+
+        let cps_before = patch.control_points.clone();
+        let prev_before = patch.prev_control_points.clone();
+
+        for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.016] {
+            patch.step(bad_dt, 4, gravity, &[capsule], Some(0.0));
+            assert_eq!(
+                patch.control_points, cps_before,
+                "control_points mutated on bad dt={bad_dt}"
+            );
+            assert_eq!(
+                patch.prev_control_points, prev_before,
+                "prev_control_points mutated on bad dt={bad_dt}"
+            );
+            assert!(
+                patch.control_points.iter().all(|p| p.is_finite()),
+                "non-finite control_points after bad dt={bad_dt}"
+            );
+        }
+    }
+
+    #[test]
+    fn bspline_cloth_scratch_and_collision_stencil_zero_steady_state_realloc_and_partial_eq() {
+        let mut patch = BSplineClothPatch::rectangular(
+            6,
+            6,
+            Vec3::new(-0.5, 1.25, -0.5),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            90.0,
+            0.12,
+        );
+        patch.pin_control_point(0, 0);
+        patch.pin_control_point(5, 0);
+        let capsule = (Vec3::new(0.0, 0.7, 0.0), Vec3::new(0.0, 1.1, 0.0), 0.22);
+        let gravity = Vec3::new(0.0, -9.81, 0.0);
+
+        // Collision stencils are precomputed at construction time.
+        assert!(patch.collision_stencils.is_valid_for(6, 6, CUBIC_DEGREE));
+        let u_ptr_init = patch.collision_stencils.u_stencils.as_ptr();
+        let u_cap_init = patch.collision_stencils.u_stencils.capacity();
+        let v_ptr_init = patch.collision_stencils.v_stencils.as_ptr();
+        let v_cap_init = patch.collision_stencils.v_stencils.capacity();
+
+        // Warmup step allocates scratch once.
+        patch.step(1.0 / 60.0, 3, gravity, &[capsule], Some(0.0));
+        let forces_ptr = patch.scratch.forces.as_ptr();
+        let forces_cap = patch.scratch.forces.capacity();
+        let stiff_ptr = patch.scratch.diag_stiff.as_ptr();
+        let stiff_cap = patch.scratch.diag_stiff.capacity();
+        assert!(forces_cap >= patch.control_points.len());
+        assert!(stiff_cap >= patch.control_points.len());
+
+        for _ in 0..12 {
+            patch.step(1.0 / 60.0, 4, gravity, &[capsule], Some(0.0));
+            assert_eq!(patch.scratch.forces.as_ptr(), forces_ptr);
+            assert_eq!(patch.scratch.forces.capacity(), forces_cap);
+            assert_eq!(patch.scratch.diag_stiff.as_ptr(), stiff_ptr);
+            assert_eq!(patch.scratch.diag_stiff.capacity(), stiff_cap);
+            assert_eq!(patch.collision_stencils.u_stencils.as_ptr(), u_ptr_init);
+            assert_eq!(patch.collision_stencils.u_stencils.capacity(), u_cap_init);
+            assert_eq!(patch.collision_stencils.v_stencils.as_ptr(), v_ptr_init);
+            assert_eq!(patch.collision_stencils.v_stencils.capacity(), v_cap_init);
+        }
+
+        // PartialEq must ignore skipped scratch & cached stencil state (e.g., after serde deserialize).
+        let mut simulated_deserialized = patch.clone();
+        simulated_deserialized.scratch = BSplineScratch::default();
+        simulated_deserialized.collision_stencils = GrevilleCollisionStencilCache::default();
+        assert_eq!(patch, simulated_deserialized);
+
+        // Lazy rebuild after deserialization must produce bit-identical results.
+        patch.step(1.0 / 60.0, 3, gravity, &[capsule], Some(0.0));
+        simulated_deserialized.step(1.0 / 60.0, 3, gravity, &[capsule], Some(0.0));
+        assert!(simulated_deserialized.collision_stencils.is_valid_for(6, 6, CUBIC_DEGREE));
+        assert_eq!(patch.control_points, simulated_deserialized.control_points);
+        assert_eq!(
+            patch.prev_control_points,
+            simulated_deserialized.prev_control_points
+        );
+    }
+
+    fn reference_uncached_resolve_collisions(
+        patch: &mut BSplineClothPatch,
+        capsules: &[(Vec3, Vec3, f32)],
+        floor_y: Option<f32>,
+    ) {
+        for (i, cp) in patch.control_points.iter_mut().enumerate() {
+            if patch.inv_mass[i] <= 0.0 {
+                continue;
+            }
+            if let Some(fy) = floor_y
+                && cp.y < fy + patch.thickness
+            {
+                cp.y = fy + patch.thickness;
+            }
+            for &(ca, cb, r) in capsules {
+                let eff_r = r + patch.thickness;
+                let closest = closest_point_on_segment(*cp, ca, cb);
+                let rel = *cp - closest;
+                let d2 = rel.length_squared();
+                if d2 < eff_r * eff_r {
+                    let d = d2.sqrt();
+                    let n = if d > 1.0e-6 { rel / d } else { Vec3::Y };
+                    *cp = closest + n * eff_r;
+                }
+            }
+        }
+
+        let p = patch.degree;
+        let width = p + 1;
+        let su_samples = patch.nu + 2;
+        let sv_samples = patch.nv + 2;
+        for sv_i in 0..sv_samples {
+            let v = sv_i as f32 / (sv_samples - 1) as f32;
+            for su_i in 0..su_samples {
+                let u = su_i as f32 / (su_samples - 1) as f32;
+                let (su, bu, _, _) = eval_basis_derivs_for_degree(p, patch.nu, &patch.knots_u, u);
+                let (sv, bv, _, _) = eval_basis_derivs_for_degree(p, patch.nv, &patch.knots_v, v);
+                let mut pos = Vec3::ZERO;
+                for (lv, &b_v) in bv.iter().enumerate().take(width) {
+                    let j = sv - p + lv;
+                    for (lu, &b_u) in bu.iter().enumerate().take(width) {
+                        let i = su - p + lu;
+                        pos += patch.control_points[j * patch.nu + i] * (b_u * b_v);
+                    }
+                }
+                let mut target = pos;
+                if let Some(fy) = floor_y
+                    && target.y < fy + patch.thickness
+                {
+                    target.y = fy + patch.thickness;
+                }
+                for &(ca, cb, r) in capsules {
+                    let eff_r = r + patch.thickness;
+                    let closest = closest_point_on_segment(target, ca, cb);
+                    let rel = target - closest;
+                    let d2 = rel.length_squared();
+                    if d2 < eff_r * eff_r {
+                        let d = d2.sqrt();
+                        let n = if d > 1.0e-6 { rel / d } else { Vec3::Y };
+                        target = closest + n * eff_r;
+                    }
+                }
+                let corr = target - pos;
+                if corr.length_squared() <= 1.0e-12 {
+                    continue;
+                }
+                let mut w_sq_sum = 0.0_f32;
+                for (lv, &b_v) in bv.iter().enumerate().take(width) {
+                    let j = sv - p + lv;
+                    for (lu, &b_u) in bu.iter().enumerate().take(width) {
+                        let i = su - p + lu;
+                        let idx = j * patch.nu + i;
+                        if patch.inv_mass[idx] > 0.0 {
+                            let w = b_u * b_v;
+                            w_sq_sum += w * w;
+                        }
+                    }
+                }
+                if w_sq_sum <= 1.0e-10 {
+                    continue;
+                }
+                let inv_w = 1.0 / w_sq_sum;
+                for (lv, &b_v) in bv.iter().enumerate().take(width) {
+                    let j = sv - p + lv;
+                    for (lu, &b_u) in bu.iter().enumerate().take(width) {
+                        let i = su - p + lu;
+                        let idx = j * patch.nu + i;
+                        if patch.inv_mass[idx] > 0.0 {
+                            let w = b_u * b_v;
+                            patch.control_points[idx] += corr * (w * inv_w);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bspline_cloth_cached_stencil_and_scratch_exact_numerical_parity() {
+        let capsule = (Vec3::new(0.0, 0.75, 0.0), Vec3::new(0.0, 1.15, 0.0), 0.24);
+        let gravity = Vec3::new(0.0, -9.81, 0.0);
+
+        for quadratic in [false, true] {
+            let mut fast = if quadratic {
+                BSplineClothPatch::rectangular_quadratic(
+                    5,
+                    5,
+                    Vec3::new(-0.4, 1.3, -0.4),
+                    Vec3::new(0.8, 0.0, 0.0),
+                    Vec3::new(0.0, 0.0, 0.8),
+                    85.0,
+                    0.14,
+                )
+            } else {
+                BSplineClothPatch::rectangular(
+                    5,
+                    5,
+                    Vec3::new(-0.4, 1.3, -0.4),
+                    Vec3::new(0.8, 0.0, 0.0),
+                    Vec3::new(0.0, 0.0, 0.8),
+                    85.0,
+                    0.14,
+                )
+            };
+            fast.pin_control_point(0, 0);
+            fast.pin_control_point(4, 0);
+            let mut reference = fast.clone();
+
+            let dt = 1.0 / 60.0;
+            let substeps = 3_u32;
+            let sub_dt = dt / (substeps as f32);
+            let dt2 = sub_dt * sub_dt;
+
+            for _ in 0..25 {
+                fast.step(dt, substeps, gravity, &[capsule], Some(0.0));
+
+                for _ in 0..substeps {
+                    reference.scratch = BSplineScratch::default();
+                    reference.compute_internal_forces();
+                    for i in 0..reference.control_points.len() {
+                        let w = reference.inv_mass[i];
+                        if w <= 0.0 {
+                            reference.prev_control_points[i] = reference.control_points[i];
+                            continue;
+                        }
+                        let vel = (reference.control_points[i] - reference.prev_control_points[i])
+                            * reference.damping;
+                        reference.prev_control_points[i] = reference.control_points[i];
+                        let m = 1.0 / w;
+                        let denom = (m + reference.scratch.diag_stiff[i] * dt2).max(1.0e-8);
+                        let accel_step =
+                            (reference.scratch.forces[i] + m * gravity) * (dt2 / denom);
+                        reference.control_points[i] += vel + accel_step;
+                    }
+                    reference_uncached_resolve_collisions(&mut reference, &[capsule], Some(0.0));
+                }
+            }
+
+            let mut max_err = 0.0_f32;
+            for (&a, &b) in fast
+                .control_points
+                .iter()
+                .zip(reference.control_points.iter())
+            {
+                max_err = max_err.max(a.distance(b));
+            }
+            assert!(
+                max_err < 1.0e-6,
+                "BSplineClothPatch cached vs uncached parity error={max_err} (quadratic={quadratic})"
+            );
+            assert_eq!(fast.control_points, reference.control_points);
         }
     }
 }

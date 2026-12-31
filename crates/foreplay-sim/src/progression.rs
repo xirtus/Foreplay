@@ -31,6 +31,7 @@ use crate::SimError;
 use crate::clock::SimClock;
 use crate::digest::SimHasher;
 use crate::events::{SimEventQueue, SimOutcome};
+use crate::finite_math::{finite_pos_f32, sanitize_f32, sanitize_f64};
 use crate::ids::{ItemId, MeterId, StableEntityIndex, StableSimId, StatId, TagId};
 use crate::inventory::{SimInventory, SimItemCatalog};
 use crate::modifiers::{StatModifier, StatModifierStack};
@@ -265,6 +266,8 @@ pub enum ProgressionError {
     },
     #[error("unknown ability resource {0:?}")]
     UnknownResource(AbilityResourceId),
+    #[error("invalid non-finite or negative ability amount {amount}")]
+    InvalidAmount { amount: f64 },
     #[error("unknown skill tree {0:?}")]
     UnknownSkillTree(SkillTreeId),
     #[error("unknown skill node {node:?} in tree {tree:?}")]
@@ -409,14 +412,24 @@ impl AbilityResourcePool {
     }
 
     /// Defines or replaces a resource slot, clamping `current` into `[0.0, max]`.
+    /// Rejects non-finite or negative `current`/`max`, or non-finite `regen_per_sec`.
     pub fn set_slot(&mut self, id: AbilityResourceId, current: f64, max: f64, regen_per_sec: f64) {
-        let clamped_max = max.max(0.0);
+        if !current.is_finite()
+            || current < 0.0
+            || !max.is_finite()
+            || max < 0.0
+            || !regen_per_sec.is_finite()
+        {
+            return;
+        }
+        let clamped_max = sanitize_f64(max, 0.0);
+        let clamped_current = sanitize_f64(current.clamp(0.0, clamped_max), 0.0);
         self.slots.insert(
             id,
             AbilityResourceSlot {
-                current: current.clamp(0.0, clamped_max),
+                current: clamped_current,
                 max: clamped_max,
-                regen_per_sec,
+                regen_per_sec: sanitize_f64(regen_per_sec, 0.0),
             },
         );
     }
@@ -430,31 +443,67 @@ impl AbilityResourcePool {
     /// Returns `true` if `id` exists and has at least `amount`.
     #[must_use]
     pub fn has_at_least(&self, id: AbilityResourceId, amount: f64) -> bool {
+        if !amount.is_finite() || amount < 0.0 {
+            return false;
+        }
         self.slots
             .get(&id)
-            .is_some_and(|s| s.current + 1e-9 >= amount)
+            .is_some_and(|s| s.current.is_finite() && s.current + 1e-9 >= amount)
     }
 
-    /// Applies `delta` (positive or negative) clamped to `[0.0, slot.max]`.
+    /// Applies `delta` (positive or negative finite value) clamped to `[0.0, slot.max]`.
     pub fn apply_delta(
         &mut self,
         id: AbilityResourceId,
         delta: f64,
     ) -> Result<f64, ProgressionError> {
+        if !delta.is_finite() {
+            return Err(ProgressionError::InvalidAmount { amount: delta });
+        }
         let slot = self
             .slots
             .get_mut(&id)
             .ok_or(ProgressionError::UnknownResource(id))?;
-        slot.current = (slot.current + delta).clamp(0.0, slot.max);
+        if !slot.current.is_finite() || !slot.max.is_finite() || slot.max < 0.0 {
+            return Err(ProgressionError::InvalidAmount {
+                amount: if !slot.current.is_finite() {
+                    slot.current
+                } else {
+                    slot.max
+                },
+            });
+        }
+        let sum = slot.current + delta;
+        slot.current = if sum.is_infinite() {
+            if sum.is_sign_positive() {
+                slot.max
+            } else {
+                0.0
+            }
+        } else {
+            sanitize_f64(sum.clamp(0.0, slot.max), 0.0)
+        };
         Ok(slot.current)
     }
 
-    /// Consumes `amount`, returning [`ProgressionError::InsufficientResource`] if lacking.
+    /// Consumes non-negative finite `amount`, returning [`ProgressionError::InsufficientResource`] if lacking.
     pub fn consume(&mut self, id: AbilityResourceId, amount: f64) -> Result<f64, ProgressionError> {
+        if !amount.is_finite() || amount < 0.0 {
+            return Err(ProgressionError::InvalidAmount { amount });
+        }
         let slot = self
             .slots
             .get_mut(&id)
             .ok_or(ProgressionError::UnknownResource(id))?;
+        if !slot.current.is_finite() || !slot.max.is_finite() || slot.max < 0.0 {
+            return Err(ProgressionError::InvalidAmount {
+                amount: if !slot.current.is_finite() {
+                    slot.current
+                } else {
+                    slot.max
+                },
+            });
+        }
         if slot.current + 1e-9 < amount {
             return Err(ProgressionError::InsufficientResource {
                 resource: id,
@@ -462,7 +511,7 @@ impl AbilityResourcePool {
                 available: slot.current,
             });
         }
-        slot.current = (slot.current - amount).clamp(0.0, slot.max);
+        slot.current = sanitize_f64((slot.current - amount).clamp(0.0, slot.max), 0.0);
         Ok(slot.current)
     }
 
@@ -470,8 +519,20 @@ impl AbilityResourcePool {
     pub fn step_regen(&mut self, hz: u32) {
         let dt = 1.0 / f64::from(hz.max(1));
         for slot in self.slots.values_mut() {
-            if slot.regen_per_sec != 0.0 {
-                slot.current = (slot.current + slot.regen_per_sec * dt).clamp(0.0, slot.max);
+            if !slot.max.is_finite() || slot.max < 0.0 {
+                slot.max = 0.0;
+            }
+            if !slot.current.is_finite() || slot.current < 0.0 {
+                slot.current = 0.0;
+            } else if slot.current > slot.max {
+                slot.current = slot.max;
+            }
+            if !slot.regen_per_sec.is_finite() || slot.regen_per_sec == 0.0 {
+                continue;
+            }
+            let next = slot.current + slot.regen_per_sec * dt;
+            if next.is_finite() {
+                slot.current = sanitize_f64(next.clamp(0.0, slot.max), 0.0);
             }
         }
     }
@@ -585,7 +646,7 @@ impl AbilityCueSpec {
                 ability,
                 stage,
                 montage_id,
-                play_rate,
+                play_rate: sanitize_f32(play_rate, 1.0),
             },
         }
     }
@@ -832,30 +893,146 @@ impl std::fmt::Debug for AbilityEffectTargets<'_> {
 fn validate_costs(
     costs: &[AbilityCost],
     meters: Option<&SurvivalMeters>,
+    survival_schema: Option<&SurvivalSchema>,
     resources: Option<&AbilityResourcePool>,
 ) -> Result<(), ProgressionError> {
+    let mut meter_totals: BTreeMap<MeterId, f64> = BTreeMap::new();
+    let mut resource_totals: BTreeMap<AbilityResourceId, f64> = BTreeMap::new();
+
     for cost in costs {
         match *cost {
             AbilityCost::Meter { meter, amount } => {
-                let available = meters.and_then(|m| m.get(meter)).unwrap_or(0.0);
-                if available + 1e-9 < amount {
-                    return Err(ProgressionError::InsufficientMeter {
-                        meter,
-                        needed: amount,
-                        available,
-                    });
+                if !amount.is_finite() || amount < 0.0 {
+                    return Err(ProgressionError::InvalidAmount { amount });
                 }
+                let entry = meter_totals.entry(meter).or_insert(0.0);
+                let sum = *entry + amount;
+                if !sum.is_finite() {
+                    return Err(ProgressionError::InvalidAmount { amount: sum });
+                }
+                *entry = sum;
             }
             AbilityCost::Resource { resource, amount } => {
-                let available = resources.and_then(|r| r.get(resource)).unwrap_or(0.0);
-                if available + 1e-9 < amount {
+                if !amount.is_finite() || amount < 0.0 {
+                    return Err(ProgressionError::InvalidAmount { amount });
+                }
+                let entry = resource_totals.entry(resource).or_insert(0.0);
+                let sum = *entry + amount;
+                if !sum.is_finite() {
+                    return Err(ProgressionError::InvalidAmount { amount: sum });
+                }
+                *entry = sum;
+            }
+        }
+    }
+
+    for (meter, needed) in meter_totals {
+        let available = meters.and_then(|m| m.get(meter)).unwrap_or(0.0);
+        if !available.is_finite() {
+            return Err(ProgressionError::InvalidAmount { amount: available });
+        }
+        if available + 1e-9 < needed {
+            return Err(ProgressionError::InsufficientMeter {
+                meter,
+                needed,
+                available,
+            });
+        }
+        if let (Some(m), Some(schema)) = (meters, survival_schema)
+            && (schema.meter(meter).is_none() || m.get(meter).is_none())
+        {
+            return Err(ProgressionError::Vitals(SimError::UnknownMeter(meter)));
+        }
+    }
+
+    for (resource, needed) in resource_totals {
+        let available = resources.and_then(|r| r.get(resource)).unwrap_or(0.0);
+        if !available.is_finite() {
+            return Err(ProgressionError::InvalidAmount { amount: available });
+        }
+        if let Some(pool) = resources {
+            let Some(slot) = pool.slots.get(&resource) else {
+                if needed > 0.0 {
                     return Err(ProgressionError::InsufficientResource {
                         resource,
-                        needed: amount,
-                        available,
+                        needed,
+                        available: 0.0,
                     });
                 }
+                return Err(ProgressionError::UnknownResource(resource));
+            };
+            if !slot.current.is_finite() || !slot.max.is_finite() || slot.max < 0.0 {
+                return Err(ProgressionError::InvalidAmount {
+                    amount: if !slot.current.is_finite() {
+                        slot.current
+                    } else {
+                        slot.max
+                    },
+                });
             }
+        }
+        if available + 1e-9 < needed {
+            return Err(ProgressionError::InsufficientResource {
+                resource,
+                needed,
+                available,
+            });
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_payloads(
+    payloads: &[AbilityEffectPayload],
+    targets: &AbilityEffectTargets<'_>,
+) -> Result<(), ProgressionError> {
+    for payload in payloads {
+        match payload {
+            AbilityEffectPayload::StatDelta {
+                stat, magnitude, ..
+            } => {
+                if !magnitude.is_finite() {
+                    return Err(ProgressionError::Vitals(SimError::NonFiniteStatValue {
+                        stat: *stat,
+                        value: *magnitude,
+                    }));
+                }
+            }
+            AbilityEffectPayload::MeterDelta { meter, delta } => {
+                if !delta.is_finite() {
+                    return Err(ProgressionError::Vitals(SimError::NonFiniteVitalValue {
+                        value: *delta,
+                    }));
+                }
+                if let (Some(meters), Some(schema)) =
+                    (targets.meters.as_deref(), targets.survival_schema)
+                    && (schema.meter(*meter).is_none() || meters.get(*meter).is_none())
+                {
+                    return Err(ProgressionError::Vitals(SimError::UnknownMeter(*meter)));
+                }
+            }
+            AbilityEffectPayload::ResourceDelta { resource, delta } => {
+                if !delta.is_finite() {
+                    return Err(ProgressionError::InvalidAmount { amount: *delta });
+                }
+                if let Some(pool) = targets.resources.as_deref() {
+                    let slot = pool
+                        .slots
+                        .get(resource)
+                        .ok_or(ProgressionError::UnknownResource(*resource))?;
+                    if !slot.current.is_finite() || !slot.max.is_finite() || slot.max < 0.0 {
+                        return Err(ProgressionError::InvalidAmount {
+                            amount: if !slot.current.is_finite() {
+                                slot.current
+                            } else {
+                                slot.max
+                            },
+                        });
+                    }
+                }
+            }
+            AbilityEffectPayload::GameplayEffect { .. } => {}
         }
     }
     Ok(())
@@ -894,6 +1071,7 @@ fn apply_payloads(
     payloads: &[AbilityEffectPayload],
     targets: &mut AbilityEffectTargets<'_>,
 ) -> Result<(), ProgressionError> {
+    validate_payloads(payloads, targets)?;
     for payload in payloads {
         match payload {
             AbilityEffectPayload::StatDelta {
@@ -987,12 +1165,14 @@ pub fn try_cast_ability(
         return Err(ProgressionError::BlockedByTags(ability_id));
     }
 
-    // Atomic cost pre-check before mutating any meter or resource pool.
+    // Atomic cost and payload target pre-checks before mutating cooldowns, meters, resources, or cues.
     validate_costs(
         &spec.costs,
         targets.meters.as_deref(),
+        targets.survival_schema,
         targets.resources.as_deref(),
     )?;
+    validate_payloads(&spec.effects, targets)?;
     drain_costs(&spec.costs, targets)?;
 
     if spec.cooldown_ticks > 0 {
@@ -1283,7 +1463,9 @@ pub fn step_abilities_system(
     mut query: Query<AbilityStepQueryItem<'_>>,
 ) {
     let schema_ref = schema.as_deref();
-    for (&entity_id, mut caster, mut meters, mut resources, mut stats, mut asc) in &mut query {
+    let mut items: Vec<_> = query.iter_mut().collect();
+    items.sort_by_key(|(id, ..)| **id);
+    for (&entity_id, mut caster, mut meters, mut resources, mut stats, mut asc) in items {
         let mut targets = AbilityEffectTargets {
             entity_id,
             meters: meters.as_deref_mut(),
@@ -1620,10 +1802,12 @@ pub fn evaluate_unlocks_system(
         Option<&SkillTreeProgress>,
     )>,
 ) {
-    for (&entity, mut unlock_state, eval_ctx, skill_progress) in &mut query {
-        if !unlock_state.is_dirty() {
-            continue;
-        }
+    let mut dirty_items: Vec<_> = query
+        .iter_mut()
+        .filter(|(_, unlock_state, _, _)| unlock_state.is_dirty())
+        .collect();
+    dirty_items.sort_by_key(|(id, ..)| **id);
+    for (&entity, mut unlock_state, eval_ctx, skill_progress) in dirty_items {
         let mut ctx = eval_ctx.cloned().unwrap_or_default();
         if let Some(progress) = skill_progress {
             ctx.sync_from_skill_progress(progress);
@@ -2590,11 +2774,16 @@ impl CharacterPreviewState {
     /// Sets turntable yaw in radians, canonically wrapping into `[0.0, TAU)` and filtering non-finite values.
     pub fn set_yaw_rad(&mut self, yaw_rad: f32) {
         let normalized = if yaw_rad.is_finite() {
-            yaw_rad.rem_euclid(TAU)
+            let w = yaw_rad.rem_euclid(TAU);
+            if !w.is_finite() || w >= TAU || w <= 0.0 {
+                0.0
+            } else {
+                w
+            }
         } else {
             0.0
         };
-        if (self.yaw_rad - normalized).abs() > f32::EPSILON {
+        if !self.yaw_rad.is_finite() || (self.yaw_rad - normalized).abs() > f32::EPSILON {
             self.yaw_rad = normalized;
             self.dirty = true;
         }
@@ -2603,20 +2792,34 @@ impl CharacterPreviewState {
     /// Rotates turntable yaw by `delta_rad`, wrapping into `[0.0, TAU)`.
     pub fn rotate_yaw_rad(&mut self, delta_rad: f32) {
         if delta_rad.is_finite() {
-            self.set_yaw_rad(self.yaw_rad + delta_rad);
+            let base = if self.yaw_rad.is_finite() {
+                self.yaw_rad
+            } else {
+                0.0
+            };
+            self.set_yaw_rad(base + delta_rad);
         }
     }
 
-    /// Sets camera zoom, clamping to `[min_zoom, max_zoom]` and filtering non-finite values.
+    /// Sets camera zoom, validating finite positive `[min_zoom, max_zoom]` bounds before clamping.
     pub fn set_zoom(&mut self, zoom: f32) {
-        let lo = self.min_zoom.min(self.max_zoom);
-        let hi = self.min_zoom.max(self.max_zoom);
+        let min_z = finite_pos_f32(self.min_zoom, DEFAULT_PREVIEW_MIN_ZOOM);
+        let max_z = finite_pos_f32(self.max_zoom, DEFAULT_PREVIEW_MAX_ZOOM);
+        let (lo, hi) = if min_z <= max_z {
+            (min_z, max_z)
+        } else {
+            (max_z, min_z)
+        };
+        self.min_zoom = lo;
+        self.max_zoom = hi;
         let clamped = if zoom.is_finite() {
             zoom.clamp(lo, hi)
+        } else if self.zoom.is_finite() {
+            self.zoom.clamp(lo, hi)
         } else {
             lo
         };
-        if (self.zoom - clamped).abs() > f32::EPSILON {
+        if !self.zoom.is_finite() || (self.zoom - clamped).abs() > f32::EPSILON {
             self.zoom = clamped;
             self.dirty = true;
         }
@@ -2705,6 +2908,11 @@ const fn equip_slot_ordinal(slot: EquipSlot) -> u8 {
         EquipSlot::Accessory2 => 7,
         EquipSlot::Consumable1 => 8,
         EquipSlot::Consumable2 => 9,
+        EquipSlot::Hands => 10,
+        EquipSlot::Necklace => 11,
+        EquipSlot::Throwable => 12,
+        EquipSlot::Backpack => 13,
+        EquipSlot::Ammo => 14,
     }
 }
 

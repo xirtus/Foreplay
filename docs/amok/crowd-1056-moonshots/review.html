@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Project Review — Foreplay #1056 Crowd Moonshots (M8 + M-OUT-1..6)</title>
+  <style>
+    :root {
+      --bg: #0a0b0f;
+      --surface: #12141c;
+      --surface-2: #181b26;
+      --border: #262a3a;
+      --text: #eef0f6;
+      --muted: #98a0b8;
+      --gold: #e5b85b;
+      --gold-dim: rgba(229, 184, 91, 0.14);
+      --cyan: #5ce1e6;
+      --cyan-dim: rgba(92, 225, 230, 0.12);
+      --green: #4ade80;
+      --amber: #f59e0b;
+      --red: #f87171;
+      --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 420px at 12% -5%, rgba(229,184,91,0.12), transparent 60%),
+        radial-gradient(760px 400px at 90% 0%, rgba(92,225,230,0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1220px; margin: 0 auto; padding: 36px 24px 80px; }
+    .hero {
+      padding: 40px 36px; border: 1px solid var(--border); border-radius: 20px;
+      background: linear-gradient(145deg, rgba(24,27,38,0.94), rgba(14,16,23,0.98));
+      box-shadow: 0 24px 70px rgba(0,0,0,0.45); margin-bottom: 28px;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px;
+      font: 600 12px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--gold); background: var(--gold-dim); border: 1px solid rgba(229,184,91,0.35); margin-bottom: 16px;
+    }
+    h1 { margin: 0 0 10px; font-size: clamp(28px, 4.2vw, 44px); letter-spacing: -0.025em; line-height: 1.1; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 16.5px; max-width: 78ch; }
+    .nav {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px;
+      padding-top: 20px; border-top: 1px solid var(--border);
+    }
+    .nav a {
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .nav a:hover { border-color: var(--gold); color: var(--gold); text-decoration: none; }
+    .kpis {
+      display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      margin-bottom: 32px;
+    }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
+    .kpi .label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .kpi .val { font-size: 29px; font-weight: 700; margin: 10px 0 4px; letter-spacing: -0.02em; }
+    .kpi .val.gold { color: var(--gold); }
+    .kpi .val.cyan { color: var(--cyan); }
+    .kpi .val.green { color: var(--green); }
+    .kpi .note { font-size: 12.5px; color: var(--muted); }
+    section { margin-bottom: 40px; }
+    h2 { display: flex; align-items: center; gap: 10px; font-size: 22px; margin: 0 0 14px; letter-spacing: -0.015em; }
+    h2 .tag {
+      font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--gold);
+    }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
+    .wave {
+      display: grid; grid-template-columns: 165px 1fr 90px; gap: 14px; align-items: center;
+      padding: 12px 0; border-bottom: 1px solid rgba(38,42,58,0.65);
+    }
+    .wave:last-child { border-bottom: none; }
+    .wave-name { font: 600 13px/1.3 var(--mono); color: var(--text); }
+    .wave-track { display: flex; gap: 6px; background: var(--surface-2); border-radius: 8px; padding: 6px; min-height: 36px; align-items: center; }
+    .lane {
+      flex: 1; padding: 5px 10px; border-radius: 6px; font: 600 12px/1.2 var(--mono);
+      background: rgba(92,225,230,0.16); color: var(--cyan); border: 1px solid rgba(92,225,230,0.35);
+      text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .lane.spine { background: var(--gold-dim); color: var(--gold); border-color: rgba(229,184,91,0.4); }
+    .lane.kill { background: rgba(248,113,113,0.12); color: var(--red); border-color: rgba(248,113,113,0.32); }
+    .wave-meta { font: 500 12px/1 var(--mono); color: var(--muted); text-align: right; }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .btn {
+      cursor: pointer; font: 600 12px/1 var(--mono); padding: 8px 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
+    }
+    .btn.active, .btn:hover { color: var(--gold); border-color: var(--gold); background: var(--gold-dim); }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 11px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 2px 6px; border-radius: 5px; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font: 700 11px/1 var(--mono); text-transform: uppercase; }
+    .badge.pass { background: rgba(74,222,128,0.14); color: var(--green); border: 1px solid rgba(74,222,128,0.35); }
+    .badge.gold { background: var(--gold-dim); color: var(--gold); border: 1px solid rgba(229,184,91,0.4); }
+    .badge.cyan { background: var(--cyan-dim); color: var(--cyan); border: 1px solid rgba(92,225,230,0.35); }
+    .badge.kill { background: rgba(248,113,113,0.14); color: var(--red); border: 1px solid rgba(248,113,113,0.35); }
+    .grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    .highlight { border-left: 3px solid var(--gold); }
+    .highlight.cyan { border-left-color: var(--cyan); }
+    .highlight h3 { margin: 0 0 6px; font-size: 16px; }
+    .highlight p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .gallery { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    figure {
+      margin: 0; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden; cursor: zoom-in;
+      transition: transform 140ms ease, border-color 140ms ease;
+    }
+    figure:hover { transform: translateY(-2px); border-color: var(--gold); }
+    figure img { width: 100%; height: 220px; object-fit: cover; display: block; background: #07080b; }
+    figcaption { padding: 12px 14px; font-size: 13px; color: var(--muted); }
+    figcaption strong { color: var(--text); display: block; margin-bottom: 2px; }
+    .lightbox {
+      position: fixed; inset: 0; background: rgba(5,6,10,0.92); display: none;
+      align-items: center; justify-content: center; flex-direction: column; padding: 24px; z-index: 999; cursor: zoom-out;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 94vw; max-height: 82vh; border-radius: 12px; border: 1px solid var(--border); }
+    .lightbox p { color: var(--muted); margin-top: 12px; font-size: 14px; max-width: 72ch; text-align: center; }
+    footer {
+      border-top: 1px solid var(--border); padding-top: 22px; margin-top: 40px;
+      color: var(--muted); font: 500 12.5px/1.5 var(--mono);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">AMOK Orchestrator &bull; Real Apple M5 Metal Falsification &bull; 2026-12-27</div>
+      <h1>Foreplay #1056 — All 7 Crowd Moonshots Falsified</h1>
+      <p class="subtitle">
+        Tested <strong>M8</strong> plus <strong>M-OUT-1..6</strong> on real Apple M5 Metal (<code>1280&times;720</code>, <code>--release</code>, <code>N = 10,000</code> finished <code>GENNY</code> people) and isolated <code>rustc -O</code> probe (<code>M-OUT-5</code>). Shipped the <strong>2 verified winners ON by default</strong> (<code>M8</code> + <code>M-OUT-1</code>), deleted all 4 losing bets cleanly from runtime code &amp; VRAM (reclaiming <strong>32.49 MiB</strong> of dead allocations), and uncovered a <strong>29k–31k tri/hero <code>EyeOrDetail</code> bottleneck</strong> for the next model/LOD wave.
+      </p>
+      <nav class="nav">
+        <a href="#waves">Amdahl Waves</a>
+        <a href="#progression">R1 &rarr; AMOK</a>
+        <a href="#ablation">7-Bet Ablation</a>
+        <a href="#gaps">Zero-Gap Audit</a>
+        <a href="#gallery">Visual Proof</a>
+        <a href="#parking">Parking Lot</a>
+      </nav>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi"><div class="label">10k Sweep GPU</div><div class="val cyan">3.88 ms</div><div class="note"><strong>235.6 FPS</strong> tot (4.24 ms) &bull; 2.09&times; vs R1</div></div>
+      <div class="kpi"><div class="label">10k Overview GPU</div><div class="val green">2.56 ms</div><div class="note"><strong>390.6 FPS</strong> &bull; 3.32&times; vs R1 (8.50 ms)</div></div>
+      <div class="kpi"><div class="label">10k Street / Close</div><div class="val gold">4.05 / 4.27 ms</div><div class="note">246.9 / 234.2 FPS &bull; zero holes</div></div>
+      <div class="kpi"><div class="label">Instance Buffers</div><div class="val green">1.68 MiB</div><div class="note"><strong>-83.8%</strong> vs R1 (10.40 MiB) &bull; O(N) for K&le;85</div></div>
+      <div class="kpi"><div class="label">Dead Bets Killed</div><div class="val gold">4 / 6</div><div class="note">32.49 MiB reclaimed &bull; zero bloat</div></div>
+    </section>
+
+    <section id="waves">
+      <h2><span class="tag">AMDAHL</span> Execution Waves &amp; Critical Path</h2>
+      <div class="card">
+        <div class="wave">
+          <div class="wave-name">Wave 0 &bull; Spine</div>
+          <div class="wave-track"><div class="lane spine">S0: M8 Prefix-Sum + Partitioned IBO + CrowdMoonshotFlags</div></div>
+          <div class="wave-meta">serial</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 1 &bull; Falsify</div>
+          <div class="wave-track">
+            <div class="lane">M8 + M-OUT-1,2,3,4,6 on Metal</div>
+            <div class="lane">M-OUT-5 Grist Probe (subagent)</div>
+          </div>
+          <div class="wave-meta">N = 2</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 2 &bull; Prune</div>
+          <div class="wave-track">
+            <div class="lane spine">Ship M8 + M-OUT-1 ON</div>
+            <div class="lane kill">Delete M-OUT-2,3,4,6 (-32.56 MiB)</div>
+          </div>
+          <div class="wave-meta">gold</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 3 &bull; Gate</div>
+          <div class="wave-track">
+            <div class="lane">Fresh Zero-Trust GAP_AUDITOR</div>
+            <div class="lane">Final 34 PNGs + 8/8 Tests</div>
+          </div>
+          <div class="wave-meta">final</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="progression">
+      <h2><span class="tag">SCORE</span> Round 1 &rarr; Round 2 &rarr; Round 3 &rarr; AMOK (Apple M5 Metal, 1280&times;720)</h2>
+      <div class="card" style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr><th>Metric</th><th>R1 Baseline</th><th>R2 gsplat (#1113)</th><th>R3 32B VBO (#1138)</th><th>AMOK (M8 + M-OUT-1)</th><th>Net vs R1</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Sweep N=10,000 GPU</strong></td><td>8.11 ms</td><td>5.45 ms</td><td>4.55 ms</td><td><strong>3.88 ms (235.6 FPS tot)</strong></td><td><span class="badge pass">2.09&times;</span></td></tr>
+            <tr><td><strong>10k Overview (9,372 imp)</strong></td><td>8.50 ms</td><td>2.46 ms</td><td>—</td><td><strong>2.56 ms (390.6 FPS)</strong></td><td><span class="badge pass">3.32&times;</span></td></tr>
+            <tr><td><strong>10k Street (eye height)</strong></td><td>5.97 ms</td><td>5.71 ms</td><td>4.82 ms</td><td><strong>4.05 ms (246.9 FPS)</strong></td><td><span class="badge pass">-32.2%</span></td></tr>
+            <tr><td><strong>10k Close-Up (2 m hero)</strong></td><td>6.12 ms</td><td>6.08 ms</td><td>5.08 ms</td><td><strong>4.27 ms (234.2 FPS)</strong></td><td><span class="badge pass">-30.2%</span></td></tr>
+            <tr><td><strong>Instance Buffers VRAM</strong></td><td>10.40 MiB</td><td>5.95 MiB</td><td>5.95 MiB</td><td><strong>1.68 MiB (0.92 MiB 3d)</strong></td><td><span class="badge gold">-83.8%</span></td></tr>
+            <tr><td><strong>3D Meshes (VBO + IBO)</strong></td><td>30.28 MiB</td><td>30.28 MiB</td><td>18.20 MiB</td><td><strong>18.20 MiB</strong></td><td><span class="badge gold">-39.9%</span></td></tr>
+            <tr><td><strong>PoseAtlas VRAM</strong></td><td>667 KiB</td><td>667 KiB</td><td>667 KiB</td><td><strong>667.0 KiB (683,008 B)</strong></td><td><span class="badge cyan">L1/L2 safe</span></td></tr>
+            <tr><td><strong>Parity N=64 / N=256</strong></td><td>&lt;1.0%</td><td>&lt;1.0%</td><td>0.174% / 0.215%</td><td><strong>0.175% / 0.216%</strong> (SSIM 0.9840 / 0.9763)</td><td><span class="badge pass">PASS</span></td></tr>
+            <tr><td><strong>Walk-In 24 max jump</strong></td><td>—</td><td>—</td><td>2.00%</td><td><strong>2.00%</strong></td><td><span class="badge pass">PASS</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="ablation">
+      <h2><span class="tag">FALSIFY</span> All 7 Bets — Filterable Ablation Matrix</h2>
+      <div class="filters">
+        <button class="btn active" data-filter="all">All (7)</button>
+        <button class="btn" data-filter="pass">Shipped ON (2)</button>
+        <button class="btn" data-filter="kill">Graveyarded (5)</button>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table id="slice-table">
+          <thead>
+            <tr><th>ID</th><th>Bet</th><th>Measured Delta (Metal / rustc -O)</th><th>Visual / Parity</th><th>Verdict</th></tr>
+          </thead>
+          <tbody>
+            <tr data-status="pass">
+              <td><code>M8</code></td>
+              <td><strong>O(N) 3-Stage Prefix-Sum Compaction</strong><br /><span style="color:var(--muted)"><code>cs_cull_and_count &rarr; cs_prefix_sum_buckets &rarr; cs_scatter_3d</code> (<code>K &le; 85</code>)</span></td>
+              <td><code>instances_3d + pending_3d</code>: 5.50 &rarr; <strong>1.22 MiB</strong> (<code>-77.8%</code> @ K=4, <code>-98.9%</code> @ K=82); <code>cull=0.026–0.030 ms</code></td>
+              <td>SSIM 0.9840 / 0.9763, 0 reallocs</td>
+              <td><span class="badge pass">SHIPPED ON</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>M-OUT-1</code></td>
+              <td><strong>Hardware Backface Cull on Closed Skin</strong><br /><span style="color:var(--muted)"><code>Skin</code> = <code>cull_mode: Back</code>; <code>Cloth+Eye+Hair</code> = <code>None</code></span></td>
+              <td>Closeup <strong>-0.28 ms</strong> (-5.6%), Street <strong>-0.14 ms</strong>, Overview <strong>-0.08 ms</strong>, 0 extra VRAM</td>
+              <td>PSNR 48.29 dB, SSIM 0.9996, <strong>zero holes</strong></td>
+              <td><span class="badge pass">SHIPPED ON</span></td>
+            </tr>
+            <tr data-status="kill">
+              <td><code>M-OUT-2</code></td>
+              <td><strong>GPU 64-Tri Skull-Occlusion Hair Cull</strong><br /><span style="color:var(--muted)">Azimuth+height sorted clusters + inscribed cranium cone</span></td>
+              <td>Culled only <strong>16 / 6,952 (0.2%)</strong>; cost <strong>29.89 MiB</strong> IBO + <strong>+0.03 ms</strong> closeup</td>
+              <td>PSNR 75.32 dB (harmless but useless)</td>
+              <td><span class="badge kill">GRAVEYARD</span></td>
+            </tr>
+            <tr data-status="kill">
+              <td><code>M-OUT-3</code></td>
+              <td><strong>64-Frame Single-Tap Pose Cache</strong><br /><span style="color:var(--muted)">Resample 16&rarr;64 frames/cycle (<code>+2.60 MiB</code>)</span></td>
+              <td>Closeup -0.18 ms, Overview -0.13 ms, <strong>Street +0.29 ms</strong> (L1/L2 pressure)</td>
+              <td>PSNR 33.34 dB, SSIM 0.9907</td>
+              <td><span class="badge kill">GRAVEYARD</span></td>
+            </tr>
+            <tr data-status="kill">
+              <td><code>M-OUT-4</code></td>
+              <td><strong>Hair Shimmer / AA Damper</strong><br /><span style="color:var(--muted)"><code>fwidth(n)</code> distance-gated smoothing (10..42 m)</span></td>
+              <td>PanRMS 0.12629 &rarr; 0.12616 (<strong>-0.10%</strong>); cost <strong>+0.23–0.25 ms</strong></td>
+              <td>Imperceptible gain for real ms cost</td>
+              <td><span class="badge kill">GRAVEYARD</span></td>
+            </tr>
+            <tr data-status="kill">
+              <td><code>M-OUT-5</code></td>
+              <td><strong>Iguazu::Grist M4 Cross-Pollination</strong><br /><span style="color:var(--muted)">Subagent probe (<code>m_out_5_probe.rs</code>, <code>rustc -O</code>)</span></td>
+              <td>Grist <code>Grain</code> is <strong>already 32 B</strong> (verbatim NO-GO); fused in-place saves <strong>-50% live VRAM</strong> / 24B static <strong>-62.5%</strong></td>
+              <td>Follow-up PR outside #1056</td>
+              <td><span class="badge gold">ADAPTED GO</span></td>
+            </tr>
+            <tr data-status="kill">
+              <td><code>M-OUT-6</code></td>
+              <td><strong>Rest-Height 2-Zone Cloth Tint</strong><br /><span style="color:var(--muted)">Bit 2 in <code>color_mat.a</code> cut at <code>y &lt; 0.56 * h</code></span></td>
+              <td>Street -0.05 ms, Closeup +0.10 ms, 0 extra bytes</td>
+              <td><strong>FAIL:</strong> bled onto shirt cuffs/hem &amp; dresses</td>
+              <td><span class="badge kill">GRAVEYARD</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="gaps">
+      <h2><span class="tag">AUDIT</span> Zero-Gap Ledger &amp; Upstream Discovery</h2>
+      <div class="grid-2">
+        <div class="card highlight">
+          <h3>Zero-Trust GAP_AUDITOR Gate</h3>
+          <p id="gap-summary"><strong>0 open P0 / 0 open P1</strong> after Kintsugi closure: added explicit <code>MAX_CROWD_ARCHETYPES = 85</code> &amp; <code>MAX_CROWD_PEOPLE_CAPACITY = 2,000,000</code> guards (<code>G1</code>/<code>G3</code>), fixed honest <code>draw_calls_3d = 2*K*3</code> (<code>26</code> total draws, <code>G2</code>), deleted dead <code>[0..B]</code> slice from <code>indirect_3d_buf</code> (<code>G4</code>), enforced all-3-vertex <code>mat == 0</code> check for <code>cull_mode: Back</code> + WGSL <code>arrayLength</code> guards (<code>G6</code>), and pruned dead fields/comments (<code>G5</code>/<code>G7</code>).</p>
+        </div>
+        <div class="card highlight cyan">
+          <h3>Huge Upstream Discovery: <code>EyeOrDetail = 29k–31k</code> Tris/Hero!</h3>
+          <p><code>Selene: 29,058</code> &bull; <code>Leander: 29,722</code> &bull; <code>Imani: 29,186</code> &bull; <code>Tunde: 30,816</code> (<strong>25–30% of every HeroLod0!</strong>). Not backface-culled here because lashes/brows share <code>mat=3</code> as open ribbons. Splitting closed eyeballs or decimating <code>30k &rarr; 3k</code> in <code>foreplay-persona</code> is the #1 win once model work opens.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="gallery">
+      <h2><span class="tag">PROOF</span> Real Captured PNGs (Apple M5 Metal)</h2>
+      <div class="gallery">
+        <figure data-caption="Final shipped M8 + M-OUT-1: 10,000 people overview, 2.56 ms (390.6 FPS), 9,372 impostors.">
+          <img src="./assets/crowd_10k_overview.png" alt="10k Overview" />
+          <figcaption><strong>10k Overview (Shipped M8 + M-OUT-1)</strong>2.56 ms &bull; 390.6 FPS &bull; 26 indirect draws</figcaption>
+        </figure>
+        <figure data-caption="Final shipped M8 + M-OUT-1: eye-height street view, 4.05 ms (246.9 FPS).">
+          <img src="./assets/crowd_10k_street_level.png" alt="10k Street Level" />
+          <figcaption><strong>10k Street Level (Shipped M8 + M-OUT-1)</strong>4.05 ms &bull; 246.9 FPS &bull; zero holes</figcaption>
+        </figure>
+        <figure data-caption="Final shipped M8 + M-OUT-1: 2 m close-up hero, 4.27 ms (234.2 FPS), zero holes on closed Skin.">
+          <img src="./assets/crowd_10k_hero_closeup.png" alt="10k Hero Close-Up" />
+          <figcaption><strong>10k Hero Close-Up (Shipped M8 + M-OUT-1)</strong>4.27 ms &bull; 234.2 FPS &bull; PSNR 48.29 dB</figcaption>
+        </figure>
+        <figure data-caption="Ref (left) vs Fast (right) at N=256: full delta 0.216%, SSIM 0.9763.">
+          <img src="./assets/side_by_side_256.png" alt="N=256 Parity" />
+          <figcaption><strong>N=256 Parity (Ref vs Fast)</strong>0.216% full delta &bull; SSIM 0.9763</figcaption>
+        </figure>
+        <figure data-caption="24-frame walk-in sequence (100 m &rarr; 1.6 m): max adjacent brightness jump 2.00%.">
+          <img src="./assets/walk_24_strip.png" alt="Walk-In 24 Strip" />
+          <figcaption><strong>Walk-In 24 Strip (100 m &rarr; 1.6 m)</strong>Max adjacent jump: 2.00%</figcaption>
+        </figure>
+        <figure data-caption="WHY M-OUT-6 WAS KILLED: rest-height y &lt; 0.56 * h bled blue-grey across shirt cuffs &amp; hem and olive across dress skirt.">
+          <img src="./assets/crowd_10k_closeup_2zone.png" alt="M-OUT-6 Killed Proof" />
+          <figcaption><strong>Killed Bet Proof: M-OUT-6 (2-Zone Bleed)</strong>Visual inspection caught cuff/hem &amp; dress bleed</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="parking">
+      <h2><span class="tag">HONEST</span> Parking Lot &amp; Next High-Leverage Moves</h2>
+      <div class="card">
+        <ul style="margin:0;padding-left:18px;color:var(--muted)">
+          <li><strong><code>foreplay-persona</code> (Claude Dec 31+):</strong> Split/decimate <code>EyeOrDetail</code> (<code>29k–31k &rarr; 3k</code> tris/hero, <strong>-25% HeroLod0</strong>) &amp; tag Savile <code>Top</code>/<code>Bottom</code> garment slot ID for leak-free 2-zone cloth tint.</li>
+          <li><strong><code>Iguazu::Grist</code> follow-up PR (from <code>M-OUT-5</code>):</strong> Fuse <code>GRIST_CRYSTAL_PACK_WGSL</code> in-place (<strong>-50% live VRAM</strong>) + adopt <code>M8</code> 1-wg prefix-sum for deterministic multi-material piles.</li>
+          <li><strong>Pre-existing unrelated CI shards on <code>#1138</code>:</strong> Shard 2 (<code>foreplay-rays-gate</code>), Shard 7 (<code>foreplay-harness</code>), Shard 10 (<code>foreplay-player</code> SIGSEGV after ALSA error).</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer>
+      <span>Generated by <strong>AMOK Orchestrator</strong> &bull; Offline self-contained HTML</span>
+      <span>Run: <code>docs/amok/crowd-1056-moonshots/review.html</code></span>
+    </footer>
+  </div>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true">
+    <img id="lb-img" alt="" />
+    <p id="lb-cap"></p>
+  </div>
+
+  <script>
+    const buttons = document.querySelectorAll('.btn[data-filter]');
+    const rows = document.querySelectorAll('#slice-table tbody tr');
+    buttons.forEach(btn => btn.addEventListener('click', () => {
+      buttons.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const f = btn.dataset.filter;
+      rows.forEach(r => { r.style.display = (f === 'all' || r.dataset.status === f) ? '' : 'none'; });
+    }));
+    const lb = document.getElementById('lightbox');
+    const lbImg = document.getElementById('lb-img');
+    const lbCap = document.getElementById('lb-cap');
+    document.querySelectorAll('.gallery figure').forEach(fig => {
+      fig.addEventListener('click', () => {
+        const img = fig.querySelector('img');
+        lbImg.src = img.src;
+        lbImg.alt = img.alt;
+        lbCap.textContent = fig.dataset.caption || img.alt;
+        lb.classList.add('open');
+      });
+    });
+    lb.addEventListener('click', () => lb.classList.remove('open'));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('open'); });
+  </script>
+</body>
+</html>

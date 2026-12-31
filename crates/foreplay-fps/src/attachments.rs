@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::ballistics::Projectile;
+use crate::finite_math::{Fnv1a64, safe_clamp_f32, sanitize_f32};
 use crate::weapon::{OpticSpec, ProceduralWeaponRig, WeaponFeelConfig};
 
 /// Modular weapon attachment socket kind.
@@ -493,7 +494,9 @@ impl AttachmentInventory {
     /// Returns total number of individual attachment items stored across all IDs.
     #[must_use]
     pub fn total_items(&self) -> u32 {
-        self.entries.values().map(|e| e.quantity).sum()
+        self.entries
+            .values()
+            .fold(0_u32, |acc, e| acc.saturating_add(e.quantity))
     }
 
     /// Returns read-only view of all stored attachment stacks.
@@ -654,27 +657,47 @@ impl WeaponBuild {
         Ok(detached)
     }
 
-    /// Unequips `slot` and cascades to detach any child slots that are no longer unlocked.
+    /// Unequips `slot` and iteratively cascades to detach any surviving attachments whose slots
+    /// are no longer unlocked OR whose `required_tags` are no longer satisfied.
     ///
-    /// Returns all detached parts in deterministic slot order (`slot` plus cascaded children).
+    /// Returns all detached parts in deterministic slot order (`slot` plus cascaded dependents).
     pub fn unequip(&mut self, slot: AttachmentSlotKind) -> Vec<AttachmentPart> {
         let Some(removed_root) = self.equipped.remove(&slot) else {
             return Vec::new();
         };
 
-        let reachable = compute_unlocked_slots(&self.base.base_unlocked_slots, &self.equipped);
         let mut detached = vec![removed_root];
-        let mut orphaned_slots = Vec::new();
 
-        for &s in &AttachmentSlotKind::ALL {
-            if self.equipped.contains_key(&s) && !reachable.contains(&s) {
-                orphaned_slots.push(s);
+        loop {
+            let reachable = compute_unlocked_slots(&self.base.base_unlocked_slots, &self.equipped);
+
+            let mut active_tags = self.base.platform_tags.clone();
+            for surviving in self.equipped.values() {
+                active_tags.extend(surviving.provided_tags.iter().cloned());
             }
-        }
 
-        for orphan_slot in orphaned_slots {
-            if let Some(child) = self.equipped.remove(&orphan_slot) {
-                detached.push(child);
+            let mut cascade_slots = Vec::new();
+            for &s in &AttachmentSlotKind::ALL {
+                if let Some(part) = self.equipped.get(&s) {
+                    let slot_unreachable = !reachable.contains(&s);
+                    let missing_required_tag = part
+                        .required_tags
+                        .iter()
+                        .any(|req| !active_tags.contains(req));
+                    if slot_unreachable || missing_required_tag {
+                        cascade_slots.push(s);
+                    }
+                }
+            }
+
+            if cascade_slots.is_empty() {
+                break;
+            }
+
+            for orphan_slot in cascade_slots {
+                if let Some(child) = self.equipped.remove(&orphan_slot) {
+                    detached.push(child);
+                }
             }
         }
         detached
@@ -714,63 +737,95 @@ impl WeaponBuild {
         let mut mass_delta = 0.0_f32;
         let mut noise_delta = 0.0_f32;
         let mut is_suppressed = self.base.integrally_suppressed;
-        let mut optic = self.base.base_feel.optic.clone();
-        let mut camo_primary = self.base.default_camo_primary_rgba;
-        let mut camo_secondary = self.base.default_camo_secondary_rgba;
+        let mut optic = sanitize_optic(&self.base.base_feel.optic);
+        let mut camo_primary = sanitize_rgba(self.base.default_camo_primary_rgba);
+        let mut camo_secondary = sanitize_rgba(self.base.default_camo_secondary_rgba);
 
         for slot in AttachmentSlotKind::ALL {
             let Some(part) = self.equipped.get(&slot) else {
                 continue;
             };
             let m = &part.stats;
-            recoil_pitch_mult *= m.recoil_pitch_mult.max(0.05);
-            recoil_yaw_mult *= m.recoil_yaw_mult.max(0.05);
-            ads_speed_mult *= m.ads_speed_mult.max(0.1);
-            sway_damping_mult *= m.sway_damping_mult.max(0.1);
-            sway_damping_bonus += m.sway_damping_bonus;
-            muzzle_velocity_mult *= m.muzzle_velocity_mult.max(0.1);
-            muzzle_velocity_bonus += m.muzzle_velocity_bonus_mps;
-            penetration_mult *= m.penetration_energy_mult.max(0.0);
-            penetration_bonus += m.penetration_energy_bonus;
-            damage_mult *= m.damage_mult.max(0.05);
-            fire_rate_mult *= m.fire_rate_mult.max(0.1);
-            reload_time_mult *= m.reload_time_mult.max(0.1);
-            hip_spread_mult *= m.hip_spread_mult.max(0.05);
+            recoil_pitch_mult = (recoil_pitch_mult
+                * safe_clamp_f32(m.recoil_pitch_mult, 0.05, 100.0, 1.0))
+            .min(1.0e4);
+            recoil_yaw_mult =
+                (recoil_yaw_mult * safe_clamp_f32(m.recoil_yaw_mult, 0.05, 100.0, 1.0)).min(1.0e4);
+            ads_speed_mult =
+                (ads_speed_mult * safe_clamp_f32(m.ads_speed_mult, 0.1, 100.0, 1.0)).min(1.0e4);
+            sway_damping_mult = (sway_damping_mult
+                * safe_clamp_f32(m.sway_damping_mult, 0.1, 100.0, 1.0))
+            .min(1.0e4);
+            sway_damping_bonus += safe_clamp_f32(m.sway_damping_bonus, -1000.0, 1000.0, 0.0);
+            muzzle_velocity_mult = (muzzle_velocity_mult
+                * safe_clamp_f32(m.muzzle_velocity_mult, 0.1, 100.0, 1.0))
+            .min(1.0e4);
+            muzzle_velocity_bonus +=
+                safe_clamp_f32(m.muzzle_velocity_bonus_mps, -10_000.0, 10_000.0, 0.0);
+            penetration_mult = (penetration_mult
+                * safe_clamp_f32(m.penetration_energy_mult, 0.0, 100.0, 1.0))
+            .min(1.0e4);
+            penetration_bonus +=
+                safe_clamp_f32(m.penetration_energy_bonus, -100_000.0, 100_000.0, 0.0);
+            damage_mult =
+                (damage_mult * safe_clamp_f32(m.damage_mult, 0.05, 100.0, 1.0)).min(1.0e4);
+            fire_rate_mult =
+                (fire_rate_mult * safe_clamp_f32(m.fire_rate_mult, 0.1, 100.0, 1.0)).min(1.0e4);
+            reload_time_mult =
+                (reload_time_mult * safe_clamp_f32(m.reload_time_mult, 0.1, 100.0, 1.0)).min(1.0e4);
+            hip_spread_mult =
+                (hip_spread_mult * safe_clamp_f32(m.hip_spread_mult, 0.05, 100.0, 1.0)).min(1.0e4);
 
             if let Some(ov) = m.magazine_capacity_override {
                 mag_cap_override = Some(ov);
             }
             mag_cap_delta = mag_cap_delta.saturating_add(m.magazine_capacity_delta);
-            mass_delta += m.mass_kg_delta;
-            noise_delta += m.noise_db_delta;
+            mass_delta += safe_clamp_f32(m.mass_kg_delta, -100.0, 100.0, 0.0);
+            noise_delta += safe_clamp_f32(m.noise_db_delta, -300.0, 300.0, 0.0);
             is_suppressed |= m.grants_suppression;
 
             if let Some(opt) = &m.optic_override {
-                optic = opt.clone();
+                optic = sanitize_optic(opt);
             }
             if let Some(c1) = m.camo_primary_rgba {
-                camo_primary = c1;
+                camo_primary = sanitize_rgba(c1);
             }
             if let Some(c2) = m.camo_secondary_rgba {
-                camo_secondary = c2;
+                camo_secondary = sanitize_rgba(c2);
             }
         }
 
         let base_feel = &self.base.base_feel;
-        let recoil_pitch_kick_deg =
-            (base_feel.recoil_pitch_kick_deg * recoil_pitch_mult).clamp(0.05, 25.0);
-        let recoil_yaw_kick_deg =
-            (base_feel.recoil_yaw_kick_deg * recoil_yaw_mult).clamp(0.0, 20.0);
-        let ads_blend_speed = (base_feel.ads_blend_speed * ads_speed_mult).clamp(1.0, 40.0);
-        let sway_damping =
-            (base_feel.sway_damping * sway_damping_mult + sway_damping_bonus).clamp(1.0, 100.0);
+        let base_pitch = sanitize_f32(base_feel.recoil_pitch_kick_deg, 2.2).max(0.0);
+        let base_yaw = sanitize_f32(base_feel.recoil_yaw_kick_deg, 0.65).max(0.0);
+        let base_ads = sanitize_f32(base_feel.ads_blend_speed, 10.0).max(0.1);
+        let base_sway = sanitize_f32(base_feel.sway_damping, 20.0).max(0.1);
 
-        let muzzle_velocity_mps = (self.base.base_muzzle_velocity_mps * muzzle_velocity_mult
-            + muzzle_velocity_bonus)
-            .max(10.0);
-        let penetration_energy =
-            (self.base.base_penetration_energy * penetration_mult + penetration_bonus).max(0.0);
-        let penetration_energy_bonus = penetration_energy - self.base.base_penetration_energy;
+        let recoil_pitch_kick_deg = safe_clamp_f32(base_pitch * recoil_pitch_mult, 0.05, 25.0, 2.2);
+        let recoil_yaw_kick_deg = safe_clamp_f32(base_yaw * recoil_yaw_mult, 0.0, 20.0, 0.65);
+        let ads_blend_speed = safe_clamp_f32(base_ads * ads_speed_mult, 1.0, 40.0, 10.0);
+        let sway_damping = safe_clamp_f32(
+            base_sway * sway_damping_mult + sway_damping_bonus,
+            1.0,
+            100.0,
+            20.0,
+        );
+
+        let base_muzzle = sanitize_f32(self.base.base_muzzle_velocity_mps, 880.0).max(10.0);
+        let muzzle_velocity_mps = safe_clamp_f32(
+            base_muzzle * muzzle_velocity_mult + muzzle_velocity_bonus,
+            10.0,
+            1.0e5,
+            base_muzzle,
+        );
+        let base_pen = sanitize_f32(self.base.base_penetration_energy, 520.0).max(0.0);
+        let penetration_energy = safe_clamp_f32(
+            base_pen * penetration_mult + penetration_bonus,
+            0.0,
+            1.0e7,
+            base_pen,
+        );
+        let penetration_energy_bonus = sanitize_f32(penetration_energy - base_pen, 0.0);
 
         let base_mag = mag_cap_override.unwrap_or(self.base.base_magazine_capacity);
         let mag_signed = i64::from(base_mag).saturating_add(i64::from(mag_cap_delta));
@@ -782,6 +837,13 @@ impl WeaponBuild {
         feel_config.ads_blend_speed = ads_blend_speed;
         feel_config.sway_damping = sway_damping;
         feel_config.optic = optic.clone();
+
+        let base_damage = sanitize_f32(self.base.base_damage, 34.0).max(0.1);
+        let base_rpm = sanitize_f32(self.base.base_fire_rate_rpm, 750.0).max(1.0);
+        let base_reload = sanitize_f32(self.base.base_reload_time_s, 2.1).max(0.1);
+        let base_spread = sanitize_f32(self.base.base_hip_spread_deg, 1.8).max(0.0);
+        let base_noise = sanitize_f32(self.base.base_noise_db, 158.0).max(20.0);
+        let base_mass = sanitize_f32(self.base.base_mass_kg, 3.1).max(0.2);
 
         CompiledWeaponStats {
             recoil_pitch_multiplier: recoil_pitch_mult,
@@ -795,14 +857,14 @@ impl WeaponBuild {
             muzzle_velocity_mps,
             penetration_energy,
             penetration_energy_bonus,
-            base_damage: (self.base.base_damage * damage_mult).max(0.1),
-            fire_rate_rpm: (self.base.base_fire_rate_rpm * fire_rate_mult).max(1.0),
-            reload_time_s: (self.base.base_reload_time_s * reload_time_mult).max(0.1),
-            hip_spread_deg: (self.base.base_hip_spread_deg * hip_spread_mult).max(0.0),
+            base_damage: safe_clamp_f32(base_damage * damage_mult, 0.1, 1.0e6, base_damage),
+            fire_rate_rpm: safe_clamp_f32(base_rpm * fire_rate_mult, 1.0, 1.0e5, base_rpm),
+            reload_time_s: safe_clamp_f32(base_reload * reload_time_mult, 0.1, 1.0e3, base_reload),
+            hip_spread_deg: safe_clamp_f32(base_spread * hip_spread_mult, 0.0, 90.0, base_spread),
             magazine_capacity,
             is_suppressed,
-            noise_db: (self.base.base_noise_db + noise_delta).max(20.0),
-            total_mass_kg: (self.base.base_mass_kg + mass_delta).max(0.2),
+            noise_db: safe_clamp_f32(base_noise + noise_delta, 20.0, 250.0, base_noise),
+            total_mass_kg: safe_clamp_f32(base_mass + mass_delta, 0.2, 500.0, base_mass),
             optic,
             camo_primary_rgba: camo_primary,
             camo_secondary_rgba: camo_secondary,
@@ -823,39 +885,51 @@ impl WeaponBuild {
         self.compile_stats().to_weapon_rig()
     }
 
-    /// Deterministic FNV-1a 64-bit hash over weapon ID, mounted parts, and synthesized stats.
+    /// Canonical 64-bit FNV-1a digest over weapon ID, mounted parts, and all compiled stats
+    /// (with `-0.0` and `NaN` canonicalization).
     #[must_use]
-    pub fn state_hash(&self) -> u64 {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        let mix_bytes = |h: &mut u64, bytes: &[u8]| {
-            for &b in bytes {
-                *h ^= u64::from(b);
-                *h = h.wrapping_mul(0x0000_0100_0000_01b3);
-            }
-        };
-        let mix_str = |h: &mut u64, s: &str| {
-            mix_bytes(h, &(s.len() as u64).to_le_bytes());
-            mix_bytes(h, s.as_bytes());
-        };
-
-        mix_str(&mut h, &self.base.weapon_id);
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str(&self.base.weapon_id);
         for slot in AttachmentSlotKind::ALL {
             if let Some(part) = self.equipped.get(&slot) {
-                mix_bytes(&mut h, &[slot as u8]);
-                mix_str(&mut h, &part.id);
+                h.write_u8(slot as u8);
+                h.write_str(&part.id);
             }
         }
         let stats = self.compile_stats();
-        mix_bytes(&mut h, &stats.recoil_pitch_kick_deg.to_bits().to_le_bytes());
-        mix_bytes(&mut h, &stats.recoil_yaw_kick_deg.to_bits().to_le_bytes());
-        mix_bytes(&mut h, &stats.ads_blend_speed.to_bits().to_le_bytes());
-        mix_bytes(&mut h, &stats.sway_damping.to_bits().to_le_bytes());
-        mix_bytes(&mut h, &stats.muzzle_velocity_mps.to_bits().to_le_bytes());
-        mix_bytes(&mut h, &stats.penetration_energy.to_bits().to_le_bytes());
-        mix_bytes(&mut h, &stats.magazine_capacity.to_le_bytes());
-        mix_bytes(&mut h, &[u8::from(stats.is_suppressed)]);
-        mix_bytes(&mut h, &stats.optic.magnification.to_bits().to_le_bytes());
-        h
+        h.write_f32(stats.recoil_pitch_kick_deg);
+        h.write_f32(stats.recoil_yaw_kick_deg);
+        h.write_f32(stats.ads_blend_speed);
+        h.write_f32(stats.sway_damping);
+        h.write_f32(stats.muzzle_velocity_mps);
+        h.write_f32(stats.penetration_energy);
+        h.write_f32(stats.base_damage);
+        h.write_f32(stats.fire_rate_rpm);
+        h.write_f32(stats.reload_time_s);
+        h.write_f32(stats.hip_spread_deg);
+        h.write_u32(stats.magazine_capacity);
+        h.write_bool(stats.is_suppressed);
+        h.write_f32(stats.noise_db);
+        h.write_f32(stats.total_mass_kg);
+        h.write_f32(stats.optic.magnification);
+        h.write_f32(stats.optic.hip_fov_deg);
+        h.write_f32(stats.optic.base_ads_fov_deg);
+        h.write_bool(stats.optic.uses_scope_overlay);
+        h.write_f32(stats.optic.min_sensitivity_scale);
+        for c in stats.camo_primary_rgba {
+            h.write_f32(c);
+        }
+        for c in stats.camo_secondary_rgba {
+            h.write_f32(c);
+        }
+        h.finish()
+    }
+
+    /// Deterministic FNV-1a 64-bit hash over weapon ID, mounted parts, and synthesized stats.
+    #[must_use]
+    pub fn state_hash(&self) -> u64 {
+        self.state_digest()
     }
 
     fn simulate_equip(
@@ -1004,6 +1078,28 @@ impl WeaponBuild {
 
         Ok((candidate, detached))
     }
+}
+
+/// Sanitizes an [`OpticSpec`] against non-finite or inverted bounds.
+fn sanitize_optic(optic: &OpticSpec) -> OpticSpec {
+    let hip_fov_deg = safe_clamp_f32(optic.hip_fov_deg, 8.0, 170.0, 90.0);
+    OpticSpec {
+        magnification: safe_clamp_f32(optic.magnification, 1.0, 64.0, 1.0),
+        hip_fov_deg,
+        base_ads_fov_deg: safe_clamp_f32(optic.base_ads_fov_deg, 8.0, hip_fov_deg, 72.0),
+        uses_scope_overlay: optic.uses_scope_overlay,
+        min_sensitivity_scale: safe_clamp_f32(optic.min_sensitivity_scale, 0.01, 1.0, 0.15),
+    }
+}
+
+/// Sanitizes an RGBA color array to finite `[0.0, 1.0]` components.
+fn sanitize_rgba(rgba: [f32; 4]) -> [f32; 4] {
+    [
+        safe_clamp_f32(rgba[0], 0.0, 1.0, 0.0),
+        safe_clamp_f32(rgba[1], 0.0, 1.0, 0.0),
+        safe_clamp_f32(rgba[2], 0.0, 1.0, 0.0),
+        safe_clamp_f32(rgba[3], 0.0, 1.0, 1.0),
+    ]
 }
 
 /// Fixed-point socket reachability from `base_unlocked` across currently mounted attachments.

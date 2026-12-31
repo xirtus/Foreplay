@@ -107,7 +107,7 @@ impl View {
             let mut parked = self.passage.home.take().unwrap();
             self.renderer.swap_interface(&mut parked.1);
             self.game = parked.0;
-            self.renderer = parked.1;
+            self.renderer = ViewSlot::new(parked.1);
         } else {
             let game = self.game.open_transfer(&self.project)?;
             let (d, q, fmt) = &self.scene_device;
@@ -118,7 +118,7 @@ impl View {
             self.renderer.swap_interface(&mut next);
             self.passage.home = Some(Box::new((
                 std::mem::replace(&mut self.game, game),
-                std::mem::replace(&mut self.renderer, next),
+                std::mem::replace(&mut self.renderer, ViewSlot::new(next)).into_inner(),
             )));
         }
         self.notice = None;

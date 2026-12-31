@@ -203,3 +203,141 @@ fn the_shaders_are_valid() {
         .unwrap();
     }
 }
+
+#[test]
+fn solid_matches_naive_box_blur_across_normal_and_tiny_grids() {
+    for (n, radius) in [([11, 9, 10], 1.2f32), ([3, 2, 4], 5.0f32)] {
+        let h = 0.5f32;
+        let len = n[0] * n[1] * n[2];
+        let v: Vec<f32> = (0..len)
+            .map(|i| ((i as f32 * 0.37).sin() - 0.1) * 0.8)
+            .collect();
+        let g = grid::Grid {
+            n,
+            origin: Vec3::ZERO,
+            h,
+            v: v.clone(),
+        };
+        let got = g.solid(radius);
+        let k = 1.0 / h;
+        let r = ((radius * k * 0.62).round() as isize).max(1);
+        let w = 1.0 / (2 * r + 1) as f64;
+        let mut cur: Vec<f32> = v.iter().map(|d| (0.5 - d * k).clamp(0.0, 1.0)).collect();
+        let [nx, ny, nz] = n;
+        let idx = |x: usize, y: usize, z: usize| x + nx * (y + ny * z);
+        for axis in 0..3 {
+            for _ in 0..2 {
+                let mut next = vec![0.0f32; len];
+                for z in 0..nz {
+                    for y in 0..ny {
+                        for x in 0..nx {
+                            let mut s = 0.0f64;
+                            for d in -r..=r {
+                                let (xx, yy, zz) = match axis {
+                                    0 => (x as isize + d, y as isize, z as isize),
+                                    1 => (x as isize, y as isize + d, z as isize),
+                                    _ => (x as isize, y as isize, z as isize + d),
+                                };
+                                if xx >= 0
+                                    && yy >= 0
+                                    && zz >= 0
+                                    && xx < nx as isize
+                                    && yy < ny as isize
+                                    && zz < nz as isize
+                                {
+                                    s += f64::from(cur[idx(xx as usize, yy as usize, zz as usize)]);
+                                }
+                            }
+                            next[idx(x, y, z)] = (s * w) as f32;
+                        }
+                    }
+                }
+                cur = next;
+            }
+        }
+        for (i, (&a, &b)) in got.iter().zip(&cur).enumerate() {
+            assert!((a - b).abs() < 1e-6, "grid {n:?} idx {i}: {a} vs {b}");
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn bench_quarry_hot_paths() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let specs = [
+        ("granite_128_w84", Lithology::Granite, Vec3::new(0.40, 0.31, 0.36), 0.84, 128, 4888u64),
+        ("sandstone_112_w35", Lithology::Sandstone, Vec3::new(0.38, 0.23, 0.34), 0.35, 112, 4910u64),
+        ("pebble_48_w60", Lithology::Granite, Vec3::new(0.03, 0.015, 0.023), 0.60, 48, 4889u64),
+    ];
+
+    for (name, lith, size, wear, cells, seed) in specs {
+        let mut spec = StoneSpec::new(lith, size, seed);
+        spec.wear = wear;
+        spec.buried = 0.04;
+        spec.cells = cells;
+        spec.relief = 1.2;
+
+        // Warmup + single detailed phase breakdown
+        let t_cook = Instant::now();
+        let v = cook(black_box(&spec)).unwrap();
+        let d_cook = t_cook.elapsed().as_secs_f64() * 1000.0;
+        let g = &v.grid;
+        let l = spec.size.max_element();
+        let t_nets = Instant::now();
+        let fine = mesh::nets(g);
+        let d_nets = t_nets.elapsed().as_secs_f64() * 1000.0;
+        let full = fine.i.len() / 3;
+        let t_c1 = Instant::now();
+        let _c1 = mesh::coarser(&fine, &[full / 5], l * 0.004);
+        let d_c1 = t_c1.elapsed().as_secs_f64() * 1000.0;
+        let t_third = Instant::now();
+        let mut wide = g.third();
+        wide.keep_largest();
+        wide.close();
+        let thin = mesh::nets(&wide);
+        let swell = (fine.volume() - thin.volume()) / thin.area();
+        for d in &mut wide.v {
+            *d -= swell;
+        }
+        wide.close();
+        let d_third = t_third.elapsed().as_secs_f64() * 1000.0;
+        let targets: Vec<usize> = std::iter::successors(Some(full / 25), |t| Some(t / 5))
+            .take_while(|t| *t >= 90)
+            .collect();
+        let t_c2 = Instant::now();
+        let _c2 = mesh::coarser(&mesh::nets(&wide), &targets, l * 0.02);
+        let d_c2 = t_c2.elapsed().as_secs_f64() * 1000.0;
+        let t_sol = Instant::now();
+        let _n = g.solid(l * 0.018);
+        let _m = g.solid(l * 0.06);
+        let _f = g.solid(l * 0.17);
+        let d_sol = t_sol.elapsed().as_secs_f64() * 1000.0;
+        let t_seat = Instant::now();
+        let _s = seat::seat(g, l);
+        let d_seat = t_seat.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "PHASE {name} (grid={:?}, fine_tris={full}): cook={d_cook:.1} nets={d_nets:.1} coarser1={d_c1:.1} third={d_third:.1} coarser2={d_c2:.1} solid3={d_sol:.1} seat={d_seat:.1} ms",
+            g.n
+        );
+
+        let rounds = if cells >= 100 { 3 } else { 5 };
+        let mut ms = Vec::with_capacity(rounds);
+        let mut chk = 0.0f64;
+        for _ in 0..rounds {
+            let t0 = Instant::now();
+            let r = quarry(black_box(&spec)).unwrap();
+            ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            chk = f64::from(r.volume) + r.lods[0].indices.len() as f64;
+        }
+        ms.sort_by(|a, b| a.total_cmp(b));
+        let p50 = ms[ms.len() / 2];
+        let p99 = ms[(ms.len() * 99 / 100).min(ms.len() - 1)];
+        println!(
+            "BENCH {name}: min={:.1} p50={p50:.1} p99={p99:.1} ms chk={chk:.6}",
+            ms[0]
+        );
+    }
+}

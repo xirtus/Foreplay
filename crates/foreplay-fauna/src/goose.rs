@@ -4,6 +4,7 @@
 //! (iNaturalist 151742738), that of head and bill off a close one of a farm
 //! goose from the side (`tools/free_photos.py`). Guessed are how wide it is and its eyeball.
 
+use bevy_math::FloatExt;
 use crate::beak::{Bill, Lid, clouds, seam, sheets, slit};
 use crate::coat::smooth;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
@@ -46,7 +47,7 @@ fn paint(s: Spot) -> Vec3 {
             // Pale bars over the dark flanks.
             let flank = DARK.lerp(GREY, 0.35).lerp(PALE, 0.90 * smooth(0.80, 0.88, s.u + 0.06 * s.v * s.v));
             // A thin pale rim behind the bill.
-            let head = head * (0.36 + 0.66 * smooth(0.30, 0.95, s.u)) * (1.0 - 0.45 * (1.0 - furrow(s.q, s.r)) * smooth(0.22, 0.36, s.q));
+            let head = head * (0.80 + 0.25 * s.u).lerp((0.06 + 1.25 * smooth(0.42, 0.95, s.u)) * (1.0 - 0.60 * s.v * s.v), smooth(0.10, 0.22, s.q)) * (1.0 - 0.25 * (1.0 - furrow(s.q, s.r)) * smooth(0.22, 0.36, s.q));
             let head = head.lerp(PALE, 0.75 * smooth(0.035, 0.012, s.q + 0.012 * odd));
             let c = head.lerp(breast, neck);
             let c = c.lerp(flank, smooth(1.15, 1.35, s.q + 0.1 * odd) * smooth(1.25, 1.55, s.r) * smooth(2.6, 2.2, s.r + 0.3 * odd));
@@ -69,21 +70,26 @@ fn furrow(q: f32, r: f32) -> f32 {
     0.5 + 0.5 * (15.0 * r.abs() + 9.0 * q + 1.3 * (11.0 * q + 3.0 * r.abs()).sin()).sin()
 }
 
-/// Feathers lie closed on head and neck. Those of the neck are long and
-/// slender, and part in furrows.
+/// Short and as fine as fur on the head; those of the neck cling into plump
+/// pointed locks, 17 mm to be seen of each and 6 mm wide in a photograph, with
+/// dark between them.
 fn closed(q: f32, r: f32) -> Option<Cut> {
-    let long = level(&[[0.0, 4.5], [0.12, 6.0], [0.24, 13.0], [0.36, 28.0], [0.75, 38.0], [1.0, 36.0], [1.2, 40.0], [2.0, 54.0], [3.0, 64.0]], q);
-    let neck = smooth(0.18, 0.36, q) * smooth(1.05, 0.85, q);
+    let long = level(&[[0.0, 4.5], [0.10, 6.5], [0.15, 11.0], [0.22, 20.0], [0.32, 28.0], [0.75, 34.0], [1.0, 34.0], [1.2, 40.0], [2.0, 54.0], [3.0, 64.0]], q);
+    let neck = smooth(0.10, 0.24, q) * smooth(1.08, 0.88, q);
     // Broad and round from the breast on.
     let broad = smooth(0.85, 1.10, q);
+    let head = 1.0 - smooth(0.08, 0.22, q);
     (q < 0.98 || r.abs() > 1.45).then_some(Cut {
         long,
-        half: 0.80 + 0.085 * long * (1.0 - broad) + 0.40 * long * broad,
-        point: (0.55 + 0.35 * neck) * (1.0 - broad),
-        loose: 0.50 - 0.15 * neck,
-        fall: 0.0,
-        lift: 0.5 + 0.085 * long * neck + 0.035 * long * broad,
-        base: 0.25 + 3.2 * neck * furrow(q, r),
+        half: (0.45 + (0.085 + 0.060 * neck) * long) * (1.0 - broad) + 0.40 * long * broad,
+        point: (0.55 - 0.15 * neck) * (1.0 - broad),
+        loose: 0.60 - 0.30 * neck,
+        // They sweep round to the throat, in waves.
+        fall: neck * (0.30 + 0.16 * (7.0 * q + 2.2 * r.abs()).sin()) * smooth(0.1, 0.8, r.abs()) * smooth(3.1, 2.5, r.abs()),
+        lift: 0.25 + 0.19 * long * neck + 0.035 * long * broad,
+        base: 0.25 + 1.6 * neck * furrow(q, r),
+        comb: 1.0 + 4.0 * neck + 3.0 * head,
+        lock: neck,
     })
 }
 
@@ -91,7 +97,7 @@ fn closed(q: f32, r: f32) -> Option<Cut> {
 fn dye(q: Vec3) -> Vec3 {
     let side = vec2(q.z, q.y);
     let cloud = clouds(side * 0.15);
-    let c = vec3(0.660, 0.330, 0.085).lerp(vec3(0.620, 0.235, 0.115), smooth(6.0, 20.0, q.z + 3.0 * cloud));
+    let c = vec3(0.640, 0.300, 0.110).lerp(vec3(0.600, 0.250, 0.170), smooth(4.0, 17.0, q.z + 3.0 * cloud));
     let c = c.lerp(vec3(0.600, 0.225, 0.215), 0.9 * smooth(18.0, 42.0, q.z - 0.9 * q.y + 5.0 * cloud));
     // Worn white threads, and small stains.
     let worn = smooth(0.62, 0.95, clouds(vec2(q.z * 0.5 + q.y * 0.3, q.y * 1.3 - q.z * 0.2)).abs());
@@ -108,7 +114,7 @@ fn teeth(q: Vec3, h: f32) -> f32 {
 fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
     let c = dye(q) * (1.0 + 0.08 * sheets(q));
     let c = c.lerp(vec3(0.600, 0.220, 0.220), 0.6 * smooth(0.30, 0.12, h));
-    let c = c.lerp(vec3(0.640, 0.590, 0.530), smooth(49.0, 53.5, q.z));
+    let c = c.lerp(vec3(0.640, 0.590, 0.530), 0.8 * smooth(45.0, 54.0, q.z));
     if upper {
         c.lerp(vec3(0.130, 0.045, 0.035), 0.85 * teeth(q, h)).lerp(vec3(0.090, 0.012, 0.012), 0.95 * slit(q, HOLE[0], HOLE[1], [1.5, 2.3]))
     } else {
@@ -118,7 +124,7 @@ fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
 
 fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
     let side = vec2(q.z, q.y);
-    let rough = 0.10 * sheets(q) + 0.16 * clouds(side * 0.45) + 0.07 * clouds(side * 1.6);
+    let rough = 0.05 * sheets(q) + 0.12 * clouds(side * 0.45) + 0.03 * clouds(side * 1.6);
     let edge = 0.25 * smooth(0.10, 0.0, h) + rough;
     if upper {
         edge + 0.5 * teeth(q, h) + 1.4 * slit(q, HOLE[0], HOLE[1], [1.2, 1.9]) - 0.35 * slit(q, HOLE[0], HOLE[1], [2.4, 3.2])
@@ -152,19 +158,19 @@ pub static GREYLAG: Kind = Kind {
             [0.0, -8.4, 45.0, 18.7, 17.5],
             [0.2, -15.6, 51.4, 21.6, 20.5],
             [0.0, -23.0, 57.2, 23.6, 23.5],
-            [-1.4, -30.4, 60.8, 24.9, 25.0],
-            [-3.7, -37.5, 63.6, 26.6, 25.5],
-            [-8.7, -43.7, 65.3, 26.8, 25.5],
-            [-15.5, -48.6, 61.1, 26.5, 25.2],
-            [-23.5, -52.1, 56.3, 25.8, 25.0],
-            [-32.4, -54.6, 52.7, 26.3, 24.5],
-            [-42.5, -56.6, 48.6, 27.4, 24.0],
-            [-53.4, -58.3, 44.6, 29.4, 23.5],
-            [-65.2, -59.6, 41.2, 31.2, 23.5],
-            [-90.0, -60.5, 37.0, 28.5, 23.5],
-            [-120.0, -61.5, 33.5, 27.0, 23.5],
-            [-150.0, -62.0, 31.0, 27.0, 24.5],
-            [-180.0, -62.0, 32.5, 26.0, 28.0],
+            [-1.4, -30.4, 60.8, 24.0, 25.0],
+            [-3.7, -37.5, 63.6, 24.2, 25.5],
+            [-8.7, -43.7, 65.3, 23.6, 25.5],
+            [-15.5, -48.6, 61.1, 22.6, 25.6],
+            [-23.5, -52.1, 56.3, 21.6, 25.8],
+            [-32.4, -54.6, 52.7, 20.8, 25.6],
+            [-42.5, -56.6, 48.6, 20.4, 25.2],
+            [-53.4, -58.3, 44.6, 20.2, 24.6],
+            [-65.2, -59.6, 41.2, 20.2, 24.0],
+            [-90.0, -60.5, 37.0, 20.4, 23.5],
+            [-120.0, -61.5, 33.5, 21.0, 23.5],
+            [-150.0, -62.0, 31.0, 22.5, 24.5],
+            [-180.0, -62.0, 32.5, 24.0, 28.0],
             [-205.1, -62.6, 38.0, 25.8, 32.0],
             [-250.6, -54.7, 56.3, 37.0, 44.2],
             [-299.2, -68.2, 79.6, 81.4, 69.6],
@@ -190,19 +196,19 @@ pub static GREYLAG: Kind = Kind {
             [0.0, -8.4, 45.0, 18.7, 17.5],
             [0.2, -15.6, 51.4, 21.6, 20.5],
             [0.0, -23.0, 57.2, 23.6, 23.5],
-            [-1.4, -30.4, 60.8, 24.9, 25.0],
-            [-3.7, -37.5, 63.6, 26.6, 25.5],
-            [-8.7, -43.7, 65.3, 26.8, 25.5],
-            [-15.5, -48.6, 61.1, 26.5, 25.2],
-            [-23.5, -52.1, 56.3, 25.8, 25.0],
-            [-32.4, -54.6, 52.7, 26.3, 24.5],
-            [-42.5, -56.6, 48.6, 27.4, 24.0],
-            [-53.4, -58.3, 44.6, 29.4, 23.5],
-            [-65.2, -59.6, 41.2, 31.2, 23.5],
-            [-90.0, -60.7, 37.0, 28.5, 23.5],
-            [-119.7, -64.7, 33.5, 27.0, 23.5],
-            [-148.4, -73.7, 31.0, 27.0, 24.5],
-            [-174.1, -89.1, 32.5, 26.0, 28.0],
+            [-1.4, -30.4, 60.8, 24.0, 25.0],
+            [-3.7, -37.5, 63.6, 24.2, 25.5],
+            [-8.7, -43.7, 65.3, 23.6, 25.5],
+            [-15.5, -48.6, 61.1, 22.6, 25.6],
+            [-23.5, -52.1, 56.3, 21.6, 25.8],
+            [-32.4, -54.6, 52.7, 20.8, 25.6],
+            [-42.5, -56.6, 48.6, 20.4, 25.2],
+            [-53.4, -58.3, 44.6, 20.2, 24.6],
+            [-65.2, -59.6, 41.2, 20.2, 24.0],
+            [-90.0, -60.7, 37.0, 20.4, 23.5],
+            [-119.7, -64.7, 33.5, 21.0, 23.5],
+            [-148.4, -73.7, 31.0, 22.5, 24.5],
+            [-174.1, -89.1, 32.5, 24.0, 28.0],
             [-191.5, -107.2, 38.0, 25.8, 32.0],
             [-213.9, -147.6, 56.3, 37.0, 44.2],
             [-220.0, -197.6, 79.6, 81.4, 69.6],

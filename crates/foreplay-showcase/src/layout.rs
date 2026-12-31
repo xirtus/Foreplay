@@ -6,6 +6,9 @@
 //!
 //! Axes: +X east, -Z north, +Y up, metres, sea level y = 0.
 
+mod fields;
+pub(crate) use fields::Field;
+
 use crate::noise::{fbm, lerp, ridged, smoothstep};
 use bevy_math::{Vec2, Vec3};
 
@@ -204,6 +207,11 @@ impl Grid<f32> {
 }
 
 pub struct Layout {
+    /// Runtime data belongs to this finished map, even with several hosts in a process.
+    pub(crate) collision: std::sync::Arc<crate::play::world::Collision>,
+    pub(crate) caves: [std::sync::OnceLock<std::sync::Arc<crate::cave::IslandCave>>; 2],
+    /// Exact collision readback from this scene's untransformed harbour mesh and site revision.
+    pub(crate) harbor_volumes: std::sync::OnceLock<(u64, crate::harbor::Volumes)>,
     /// Optional local offline-fitted PBR replacement for the natural rock layer.
     pub(crate) fitted_rock: Option<std::path::PathBuf>,
     /// Photometric references used by the Kotor film stage.
@@ -214,6 +222,9 @@ pub struct Layout {
     /// rgba = road, paved, dirt, forest (0..1); `clear` grid separately.
     pub masks: Grid<[f32; 4]>,
     pub clear: Grid<f32>,
+    /// Tree, grass and debris suitability plus generated land share. Only
+    /// trail-island owns this grid. Keep it through late forest repaints.
+    pub(crate) ecology: Vec<[u8; 4]>,
     pub roads: Vec<Road>,
     pub town: Town,
     pub harbor: Harbor,
@@ -424,8 +435,11 @@ fn rocky_coast(x: f32, z: f32) -> f32 {
 }
 
 /// Raw terrain before roads/features.
-fn base_height(x: f32, z: f32) -> f32 {
-    let s = coast_s(x, z);
+fn base_height(x: f32, z: f32, s: f32) -> f32 {
+    // Below both cliff bands the old blend was lerp(sea, sea, 0).
+    if s <= -0.03 {
+        return sea_height(x, z, s);
+    }
     let land = lowland_height(x, z, s);
     let sea = sea_height(x, z, s);
     let mut h = if s >= 0.0 { land } else { sea };
@@ -565,6 +579,13 @@ pub(crate) fn pull((d, y): (f32, f32), half: f32) -> (f32, f32) {
     (y, 1.0 - smoothstep(0.0, MOUTH, d - half))
 }
 
+fn blend_density(site: Option<&[u8; 4]>, layer: usize, authored: f32) -> f32 {
+    let Some(site) = site else { return authored };
+    let local = f32::from(site[layer]) / 255.0;
+    let share = f32::from(site[3]) / 255.0;
+    authored + share * (local - authored)
+}
+
 impl Layout {
     /// Empty renderer grids and neutral metadata for a separately authored level.
     pub(crate) fn blank() -> Self {
@@ -590,11 +611,15 @@ impl Layout {
         };
 
         Self {
+            collision: Default::default(),
+            caves: Default::default(),
+            harbor_volumes: std::sync::OnceLock::new(),
             fitted_rock: None,
             film_materials: None,
             height,
             masks,
             clear,
+            ecology: Vec::new(),
             roads: Vec::new(),
             town: Town {
                 plaza: Vec3::ZERO,
@@ -642,29 +667,48 @@ impl Layout {
     }
 
     pub fn new() -> Self {
-        let mut lay = Self::bare();
-        lay.build_skatepark();
+        Self::new_while(&|| true).expect("unconditional island layout")
+    }
+
+    pub(crate) fn new_while(wanted: &(dyn Fn() -> bool + Sync)) -> Option<Self> {
+        let (mut lay, fields) = Self::bare_with_fields(wanted)?;
+        wanted().then_some(())?;
+        lay.build_skatepark(&fields);
         lay.build_pitch();
         lay.build_rink();
         crate::sea_door::SeaDoor::form(&mut lay);
         lay.build_court();
-        lay
+        Some(lay)
     }
 
     /// The island before the skate park, for land that grows on it first.
+    #[cfg(test)]
     pub(crate) fn bare() -> Self {
+        Self::bare_with_fields(&|| true).expect("unconditional island layout").0
+    }
+
+    fn bare_with_fields(wanted: &(dyn Fn() -> bool + Sync)) -> Option<(Self, Vec<Field>)> {
+        Self::with_earthworks(wanted, |lay, _| {
+            lay.cliff = crate::cliff::Cliff::build(lay);
+            Some(())
+        })
+    }
+
+    /// The falls settle against the authored height field, before the clinic
+    /// and TerrainForge change the ground. They do not consume later dirt
+    /// roads or cliffs. Each branch builds its final escarpment exactly once.
+    pub(crate) fn with_earthworks(
+        wanted: &(dyn Fn() -> bool + Sync),
+        earthworks: impl FnOnce(&mut Self, &[Field]) -> Option<()>,
+    ) -> Option<(Self, Vec<Field>)> {
+        wanted().then_some(())?;
         let mut lay = Self::blank();
-        // 1. analytic terrain
-        for j in 0..lay.height.nz {
-            for i in 0..lay.height.nx {
-                let w = lay.height.world(i, j);
-                let k = lay.height.idx(i, j);
-                lay.height.data[k] = base_height(w.x, w.y);
-            }
-        }
+        let fields = lay.analytic_terrain();
+        wanted().then_some(())?;
         lay.carve_lake_falls_river();
         lay.build_town();
         lay.build_harbor();
+        wanted().then_some(())?;
         lay.build_roads();
         lay.recarve_river();
         lay.carve_ford();
@@ -673,15 +717,25 @@ impl Layout {
         lay.place_landmarks();
         lay.paint_greek_village();
         lay.clear_cave_mouth(crate::cave::SITE);
-        lay.paint_forest();
-        {
-            let mut cas = std::mem::take(&mut lay.cascade);
-            cas.finish(&|x, z| lay.h(x, z));
-            lay.cascade = cas;
-        }
-        lay.clinic = crate::clinic::Clinic::form(&mut lay);
-        lay.cliff = crate::cliff::Cliff::build(&lay);
-        lay
+        wanted().then_some(())?;
+        lay.paint_forest(&fields);
+        wanted().then_some(())?;
+        let mut cas = std::mem::take(&mut lay.cascade);
+        // Snapshot just the scalar grid. Nothing else in the layout needs
+        // copying and the worker can free this grid as soon as it finishes.
+        let bed = lay.height.clone();
+        lay.cascade = std::thread::scope(|scope| {
+            let falls = std::thread::Builder::new().name("island-waterfall".into())
+                .stack_size(4 << 20).spawn_scoped(scope, move || {
+                    cas.finish_while(&|x, z| bed.sample(x, z), wanted).then_some(cas)
+                }).expect("waterfall worker");
+            lay.clinic = crate::clinic::Clinic::form(&mut lay);
+            let land = if wanted() { earthworks(&mut lay, &fields) } else { None };
+            // Join both paths before returning, even on a close during the land cook.
+            let cascade = falls.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+            land.and(cascade)
+        })?;
+        wanted().then_some((lay, fields))
     }
 
     pub fn h(&self, x: f32, z: f32) -> f32 {
@@ -693,6 +747,14 @@ impl Layout {
         let dx = self.h(x + e, z) - self.h(x - e, z);
         let dz = self.h(x, z + e) - self.h(x, z - e);
         Vec3::new(-dx, 2.0 * e, -dz).normalize()
+    }
+
+    /// Blend authored placement with the cooked biome away from settlements.
+    pub(crate) fn site_density(&self, p: Vec2, layer: usize, authored: f32) -> f32 {
+        if self.ecology.is_empty() { return authored; }
+        let i = ((p.x + EXT_X) / CELL).round().clamp(0.0, (self.masks.nx - 1) as f32) as usize;
+        let j = ((p.y + EXT_Z) / CELL).round().clamp(0.0, (self.masks.nz - 1) as f32) as usize;
+        blend_density(self.ecology.get(self.masks.idx(i, j)), layer, authored)
     }
 
     pub fn masks(&self, x: f32, z: f32) -> Masks {
@@ -2008,7 +2070,7 @@ impl Layout {
     }
 
     /// Open the mine: bare ground at its mouths and a footpath to each from the nearest road or trail.
-    pub(crate) fn open_mine(&mut self) {
+    pub(crate) fn open_mine(&mut self, fields: &[Field]) {
         let sites = crate::cave::mine::sites();
         self.mine = Some(sites);
         for site in sites {
@@ -2029,30 +2091,7 @@ impl Layout {
                 }
             }
         }
-        self.paint_forest();
-    }
-
-    pub(crate) fn paint_forest(&mut self) {
-        let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
-        let nx = self.masks.nx;
-        for j in 0..self.masks.nz {
-            for i in 0..nx {
-                let w = self.masks.world(i, j);
-                let k = j * nx + i;
-                let s = coast_s(w.x, w.y);
-                if s < 0.02 {
-                    continue;
-                }
-                let n = fbm(w * 0.01, 4, 211) * 0.5 + 0.5;
-                // plateau + slopes: dense; lowland: patchy groves
-                let h = self.height.data[k];
-                let plateau = smoothstep(25.0, 40.0, h);
-                let near_lake = 1.0 - smoothstep(60.0, 110.0, w.distance(lc));
-                let f = (plateau * smoothstep(0.35, 0.6, n) + (1.0 - plateau) * smoothstep(0.55, 0.75, n)) * (1.0 - near_lake * 0.6);
-                let f = f * smoothstep(0.03, 0.1, s);
-                self.masks.data[k][3] = f.clamp(0.0, 1.0) * (1.0 - self.clear.data[k]);
-            }
-        }
+        self.paint_forest(fields);
     }
 }
 

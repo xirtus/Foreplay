@@ -17,18 +17,16 @@ use crate::PhysicsWorldState;
 use bevy_math::{Quat, Vec3};
 use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
 /// Wrap an angle in radians cleanly into `[-pi, pi]`.
+#[inline]
 #[must_use]
-fn wrap_angle_pi(mut angle: f32) -> f32 {
-    while angle > PI {
-        angle -= 2.0 * PI;
+fn wrap_angle_pi(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while angle < -PI {
-        angle += 2.0 * PI;
-    }
-    angle
+    (angle + PI).rem_euclid(TAU) - PI
 }
 
 // ============================================================================
@@ -1271,5 +1269,17 @@ mod tests {
         assert!(tank.apply_knob("tank.cannon_recoil_impulse", 150_000.0));
         assert!((tank.cannon_recoil_impulse - 150_000.0).abs() < 1e-2);
         assert!(!tank.apply_knob("tank.unknown", 1.0));
+    }
+
+    #[test]
+    fn wrap_angle_pi_is_o1_and_finite_guarded() {
+        assert_eq!(wrap_angle_pi(0.0), 0.0);
+        for x in [PI, -PI, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle_pi(x);
+            assert!(w.is_finite() && (-PI..=PI).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle_pi(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NAN), 0.0);
     }
 }

@@ -28,6 +28,11 @@ use bevy_ecs::prelude::Component;
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
 
+use crate::finite_math::{
+    Fnv1a64, safe_clamp_f32, safe_dt, safe_normalize_vec3, sanitize_f32, sanitize_vec3,
+    wrap_angle_rad,
+};
+
 const GRAVITY_MPS2: f32 = 9.81;
 const AIR_DENSITY_KG_M3: f32 = 1.225;
 
@@ -123,20 +128,25 @@ impl AerodynamicPolar {
     /// smoothly into a post-stall decay curve without discontinuities.
     #[must_use]
     pub fn lift_coeff(&self, alpha_rad: f32) -> f32 {
-        let clamped = alpha_rad.clamp(-PI * 0.5, PI * 0.5);
-        let eff = clamped - self.zero_lift_aoa_rad;
-        let stall_eff = (self.stall_angle_rad - self.zero_lift_aoa_rad).max(0.05);
+        let clamped = safe_clamp_f32(alpha_rad, -PI * 0.5, PI * 0.5, 0.0);
+        let zero_lift = sanitize_f32(self.zero_lift_aoa_rad, -3.0_f32.to_radians());
+        let slope = sanitize_f32(self.lift_slope_per_rad, 2.65);
+        let stall_angle = sanitize_f32(self.stall_angle_rad, 22.0_f32.to_radians());
+        let post_decay = sanitize_f32(self.post_stall_decay, 3.4).max(0.0);
+
+        let eff = clamped - zero_lift;
+        let stall_eff = (stall_angle - zero_lift).max(0.05);
 
         let abs_eff = eff.abs();
         if abs_eff <= stall_eff {
-            self.lift_slope_per_rad * eff
+            slope * eff
         } else {
             let sign = eff.signum();
-            let cl_peak = self.lift_slope_per_rad * stall_eff;
+            let cl_peak = slope * stall_eff;
             let excess = abs_eff - stall_eff;
             // Smooth exponential drop toward separated flat-plate lift while staying C0/C1 smooth
             // near the stall peak.
-            let decay = (-self.post_stall_decay * excess * excess).exp();
+            let decay = (-post_decay * excess * excess).exp();
             let separated = 0.85 * (2.0 * abs_eff).sin().max(0.0);
             sign * (cl_peak * decay + separated * (1.0 - decay))
         }
@@ -146,29 +156,36 @@ impl AerodynamicPolar {
     /// parasitic `Cd0` + induced `Cl^2 / (pi * AR * e)` + post-stall separation drag.
     #[must_use]
     pub fn drag_coeff(&self, alpha_rad: f32) -> f32 {
-        let clamped = alpha_rad.clamp(-PI * 0.5, PI * 0.5);
+        let clamped = safe_clamp_f32(alpha_rad, -PI * 0.5, PI * 0.5, 0.0);
+        let zero_lift = sanitize_f32(self.zero_lift_aoa_rad, -3.0_f32.to_radians());
+        let stall_angle = sanitize_f32(self.stall_angle_rad, 22.0_f32.to_radians());
+        let cd0 = sanitize_f32(self.cd0, 0.16).max(0.0);
+        let ar = sanitize_f32(self.aspect_ratio, 2.0).max(0.05);
+        let oswald = sanitize_f32(self.oswald_efficiency, 0.80).max(0.05);
+        let post_drag = sanitize_f32(self.post_stall_drag_coeff, 0.95).max(0.0);
+
         let cl = self.lift_coeff(clamped);
-        let denom = (PI * self.aspect_ratio * self.oswald_efficiency).max(0.1);
+        let denom = (PI * ar * oswald).max(0.1);
         let induced = (cl * cl) / denom;
 
-        let eff = (clamped - self.zero_lift_aoa_rad).abs();
-        let stall_eff = (self.stall_angle_rad - self.zero_lift_aoa_rad).max(0.05);
+        let eff = (clamped - zero_lift).abs();
+        let stall_eff = (stall_angle - zero_lift).max(0.05);
         let post_stall = if eff > stall_eff {
             let excess = eff - stall_eff;
             let s = excess.sin();
-            self.post_stall_drag_coeff * s * s
+            post_drag * s * s
         } else {
             0.0
         };
 
-        (self.cd0 + induced + post_stall).max(0.02)
+        sanitize_f32(cd0 + induced + post_stall, 0.16).max(0.02)
     }
 
     /// Aerodynamic glide ratio `L / D = Cl / Cd` at the given angle of attack.
     #[must_use]
     pub fn glide_ratio(&self, alpha_rad: f32) -> f32 {
         let cd = self.drag_coeff(alpha_rad);
-        self.lift_coeff(alpha_rad) / cd.max(1e-4)
+        sanitize_f32(self.lift_coeff(alpha_rad) / cd.max(1e-4), 0.0)
     }
 
     /// Returns the angle of attack (radians) that maximizes `L / D` in the attached-flow regime.
@@ -176,11 +193,15 @@ impl AerodynamicPolar {
     pub fn optimal_aoa_rad(&self) -> f32 {
         // Maximum L/D occurs when induced drag equals parasitic drag:
         // Cl* = sqrt(Cd0 * pi * AR * e)
-        let cl_star = (self.cd0 * PI * self.aspect_ratio * self.oswald_efficiency)
-            .max(0.0)
-            .sqrt();
-        let alpha_star = self.zero_lift_aoa_rad + cl_star / self.lift_slope_per_rad.max(0.1);
-        alpha_star.clamp(self.zero_lift_aoa_rad, self.stall_angle_rad)
+        let zero_lift = sanitize_f32(self.zero_lift_aoa_rad, -3.0_f32.to_radians());
+        let stall_angle = sanitize_f32(self.stall_angle_rad, 22.0_f32.to_radians());
+        let cd0 = sanitize_f32(self.cd0, 0.16).max(0.0);
+        let ar = sanitize_f32(self.aspect_ratio, 2.0).max(0.0);
+        let oswald = sanitize_f32(self.oswald_efficiency, 0.80).max(0.0);
+        let slope = sanitize_f32(self.lift_slope_per_rad, 2.65).max(0.1);
+        let cl_star = (cd0 * PI * ar * oswald).max(0.0).sqrt();
+        let alpha_star = zero_lift + cl_star / slope;
+        safe_clamp_f32(alpha_star, zero_lift, stall_angle, zero_lift)
     }
 
     /// Normalized proximity to stall in `[0.0, 1.0]`.
@@ -188,10 +209,13 @@ impl AerodynamicPolar {
     /// Begins rising past 75% of the stall angle and reaches `1.0` at or beyond stall.
     #[must_use]
     pub fn stall_proximity(&self, alpha_rad: f32) -> f32 {
-        let eff = (alpha_rad - self.zero_lift_aoa_rad).max(0.0);
-        let stall_eff = (self.stall_angle_rad - self.zero_lift_aoa_rad).max(0.05);
+        let alpha = sanitize_f32(alpha_rad, 0.0);
+        let zero_lift = sanitize_f32(self.zero_lift_aoa_rad, -3.0_f32.to_radians());
+        let stall_angle = sanitize_f32(self.stall_angle_rad, 22.0_f32.to_radians());
+        let eff = (alpha - zero_lift).max(0.0);
+        let stall_eff = (stall_angle - zero_lift).max(0.05);
         let ratio = eff / stall_eff;
-        ((ratio - 0.72) / 0.28).clamp(0.0, 1.0)
+        safe_clamp_f32((ratio - 0.72) / 0.28, 0.0, 1.0, 0.0)
     }
 }
 
@@ -241,27 +265,41 @@ impl WindShearConfig {
     /// (`0.0..=1.0`) at the given world position and simulation time.
     #[must_use]
     pub fn sample(&self, position: Vec3, time_s: f32) -> (Vec3, f32) {
-        let alt_factor = (position.y.max(0.0) / 100.0).min(15.0);
-        let shear = self.base_wind_mps + self.altitude_shear_per_100m * alt_factor;
+        let position = sanitize_vec3(position, Vec3::ZERO);
+        let time_s = sanitize_f32(time_s, 0.0);
+        let base_wind = sanitize_vec3(self.base_wind_mps, Vec3::ZERO);
+        let alt_shear = sanitize_vec3(self.altitude_shear_per_100m, Vec3::ZERO);
+        let alt_factor = safe_clamp_f32(position.y / 100.0, 0.0, 15.0, 0.0);
+        let shear = sanitize_vec3(base_wind + alt_shear * alt_factor, Vec3::ZERO);
 
-        if self.turbulence_amplitude_mps <= 0.0 {
+        let turb_amp = sanitize_f32(self.turbulence_amplitude_mps, 0.0);
+        if turb_amp <= 0.0 {
             return (shear, 0.0);
         }
 
-        let k = self.spatial_frequency;
-        let w = self.temporal_frequency;
-        let px = position.x * k;
-        let py = position.y * k * 1.3;
-        let pz = position.z * k;
-        let t = time_s * w;
+        let wrap_phase_f64 = |v: f64| -> f32 {
+            if !v.is_finite() {
+                return 0.0;
+            }
+            ((v + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI)
+                as f32
+        };
+        let k = f64::from(sanitize_f32(self.spatial_frequency, 0.0));
+        let w = f64::from(sanitize_f32(self.temporal_frequency, 0.0));
+        let px = f64::from(position.x) * k;
+        let py = f64::from(position.y) * k * 1.3;
+        let pz = f64::from(position.z) * k;
+        let t = f64::from(time_s) * w;
 
-        let gx = (px + t).sin() * (pz * 0.7 - t * 0.6).cos();
-        let gy = 0.45 * (py * 1.1 + t * 1.3).sin() * (px * 0.5 + pz * 0.5).cos();
-        let gz = (pz - t * 0.8).cos() * (py * 0.8 + t * 0.5).sin();
+        let gx = wrap_phase_f64(px + t).sin() * wrap_phase_f64(pz * 0.7 - t * 0.6).cos();
+        let gy = 0.45
+            * wrap_phase_f64(py * 1.1 + t * 1.3).sin()
+            * wrap_phase_f64(px * 0.5 + pz * 0.5).cos();
+        let gz = wrap_phase_f64(pz - t * 0.8).cos() * wrap_phase_f64(py * 0.8 + t * 0.5).sin();
 
-        let gust = Vec3::new(gx, gy, gz) * self.turbulence_amplitude_mps;
-        let intensity = (gust.length() / self.turbulence_amplitude_mps.max(1e-4)).clamp(0.0, 1.0);
-        (shear + gust, intensity)
+        let gust = sanitize_vec3(Vec3::new(gx, gy, gz) * turb_amp, Vec3::ZERO);
+        let intensity = safe_clamp_f32(gust.length() / turb_amp.max(1e-4), 0.0, 1.0, 0.0);
+        (sanitize_vec3(shear + gust, shear), intensity)
     }
 }
 
@@ -523,7 +561,7 @@ impl WingsuitAerialController {
     /// Creates a grounded controller with the given configuration.
     #[must_use]
     pub fn new(config: WingsuitAerialConfig) -> Self {
-        let base_fov = config.base_fov_deg;
+        let base_fov = sanitize_f32(config.base_fov_deg, 90.0);
         Self {
             config,
             mode: AerialMode::Grounded,
@@ -562,10 +600,15 @@ impl WingsuitAerialController {
     ) -> Self {
         let mut ctrl = Self::new(config);
         ctrl.mode = mode;
-        ctrl.position = position;
-        ctrl.velocity = velocity;
+        ctrl.position = sanitize_vec3(position, Vec3::ZERO);
+        ctrl.velocity = sanitize_vec3(velocity, Vec3::ZERO);
         ctrl.yaw_rad = wrap_angle_rad(yaw_rad);
-        ctrl.pitch_rad = pitch_rad.clamp(config.max_pitch_down_rad, config.max_pitch_up_rad);
+        ctrl.pitch_rad = safe_clamp_f32(
+            pitch_rad,
+            config.max_pitch_down_rad,
+            config.max_pitch_up_rad,
+            0.0,
+        );
         ctrl.wingsuit_deploy_alpha = if matches!(mode, AerialMode::Wingsuit) {
             1.0
         } else {
@@ -576,24 +619,24 @@ impl WingsuitAerialController {
         } else {
             0.0
         };
-        ctrl.last_airspeed_mps = velocity.length();
+        ctrl.last_airspeed_mps = sanitize_f32(ctrl.velocity.length(), 0.0);
         ctrl
     }
 
     /// Returns the unit forward vector of the pilot's body in world space.
     #[must_use]
     pub fn body_forward(&self) -> Vec3 {
-        let (sy, cy) = self.yaw_rad.sin_cos();
-        let (sp, cp) = self.pitch_rad.sin_cos();
+        let (sy, cy) = wrap_angle_rad(self.yaw_rad).sin_cos();
+        let (sp, cp) = sanitize_f32(self.pitch_rad, 0.0).sin_cos();
         Vec3::new(sy * cp, sp, cy * cp)
     }
 
     /// Returns `(forward, wing_right, wing_up)` orthonormal basis vectors of the banked body.
     #[must_use]
     pub fn body_basis(&self) -> (Vec3, Vec3, Vec3) {
-        let (sy, cy) = self.yaw_rad.sin_cos();
-        let (sp, cp) = self.pitch_rad.sin_cos();
-        let (sr, cr) = self.roll_rad.sin_cos();
+        let (sy, cy) = wrap_angle_rad(self.yaw_rad).sin_cos();
+        let (sp, cp) = sanitize_f32(self.pitch_rad, 0.0).sin_cos();
+        let (sr, cr) = sanitize_f32(self.roll_rad, 0.0).sin_cos();
 
         let forward = Vec3::new(sy * cp, sp, cy * cp);
         let right_unbanked = Vec3::new(cy, 0.0, -sy);
@@ -616,7 +659,28 @@ impl WingsuitAerialController {
 
     /// Advances the aerial flight simulation by one fixed step `dt` (seconds).
     pub fn tick(&mut self, dt: f32, input: AerialInput) -> AerialTickOutput {
-        if dt <= 0.0 || !dt.is_finite() {
+        self.position = sanitize_vec3(self.position, Vec3::ZERO);
+        self.velocity = sanitize_vec3(self.velocity, Vec3::ZERO);
+        self.yaw_rad = wrap_angle_rad(self.yaw_rad);
+        self.pitch_rad = safe_clamp_f32(
+            self.pitch_rad,
+            self.config.max_pitch_down_rad,
+            self.config.max_pitch_up_rad,
+            0.0,
+        );
+        self.roll_rad = safe_clamp_f32(self.roll_rad, -PI * 0.5, PI * 0.5, 0.0);
+        self.wingsuit_deploy_alpha = safe_clamp_f32(self.wingsuit_deploy_alpha, 0.0, 1.0, 0.0);
+        self.canopy_deploy_alpha = safe_clamp_f32(self.canopy_deploy_alpha, 0.0, 1.0, 0.0);
+        self.flare_alpha = safe_clamp_f32(self.flare_alpha, 0.0, 1.0, 0.0);
+        self.grapple_elapsed_s = sanitize_f32(self.grapple_elapsed_s, 0.0).max(0.0);
+        self.grapple_cooldown_remaining_s =
+            sanitize_f32(self.grapple_cooldown_remaining_s, 0.0).max(0.0);
+        self.sim_time_s = sanitize_f32(self.sim_time_s, 0.0).max(0.0);
+        self.last_aoa_rad = sanitize_f32(self.last_aoa_rad, 0.0);
+        self.last_airspeed_mps = sanitize_f32(self.last_airspeed_mps, 0.0).max(0.0);
+
+        let dt = safe_dt(dt, 0.1);
+        if dt <= 0.0 {
             return AerialTickOutput {
                 mode: self.mode,
                 airspeed_mps: self.last_airspeed_mps,
@@ -633,16 +697,25 @@ impl WingsuitAerialController {
             };
         }
 
-        let pitch_in = input.pitch_input.clamp(-1.0, 1.0);
-        let roll_in = input.roll_input.clamp(-1.0, 1.0);
-        let yaw_in = input.yaw_input.clamp(-1.0, 1.0);
+        let pitch_in = safe_clamp_f32(input.pitch_input, -1.0, 1.0, 0.0);
+        let roll_in = safe_clamp_f32(input.roll_input, -1.0, 1.0, 0.0);
+        let yaw_in = safe_clamp_f32(input.yaw_input, -1.0, 1.0, 0.0);
+        let ground_height_m = safe_clamp_f32(input.ground_height_m, -1.0e6, 1.0e6, 0.0);
+        let sanitized_input = AerialInput {
+            pitch_input: pitch_in,
+            roll_input: roll_in,
+            yaw_input: yaw_in,
+            grapple_fire_anchor: input.grapple_fire_anchor.filter(|v| v.is_finite()),
+            ground_height_m,
+            ..input
+        };
 
-        self.sim_time_s += dt;
+        self.sim_time_s = sanitize_f32(self.sim_time_s + dt, 0.0);
         self.tick_count = self.tick_count.wrapping_add(1);
         self.grapple_cooldown_remaining_s = (self.grapple_cooldown_remaining_s - dt).max(0.0);
 
         // 1. Handle explicit mode transitions.
-        self.handle_mode_transitions(&input);
+        self.handle_mode_transitions(&sanitized_input);
 
         // 2. Sample deterministic wind shear & turbulence at current position.
         let (wind_vel, turbulence_intensity) =
@@ -651,7 +724,7 @@ impl WingsuitAerialController {
         // 3. Step mode-specific aerodynamics & kinematics.
         let (aoa_rad, glide_ratio, stall_proximity, inflation_shock) = match self.mode {
             AerialMode::Grounded => {
-                self.step_grounded(dt, input.ground_height_m);
+                self.step_grounded(dt, ground_height_m);
                 (0.0, 0.0, 0.0, 0.0)
             }
             AerialMode::Freefall => {
@@ -660,30 +733,46 @@ impl WingsuitAerialController {
             }
             AerialMode::Wingsuit => self.step_wingsuit(dt, pitch_in, roll_in, wind_vel),
             AerialMode::Parachute => {
-                let shock =
-                    self.step_parachute(dt, pitch_in, roll_in, yaw_in, input.flare_held, wind_vel);
+                let shock = self.step_parachute(
+                    dt,
+                    pitch_in,
+                    roll_in,
+                    yaw_in,
+                    sanitized_input.flare_held,
+                    wind_vel,
+                );
                 (0.0, 0.0, 0.0, shock)
             }
             AerialMode::GrappleBoost => {
-                self.step_grapple_boost(dt, pitch_in, roll_in, input.grapple_release, wind_vel);
+                self.step_grapple_boost(
+                    dt,
+                    pitch_in,
+                    roll_in,
+                    sanitized_input.grapple_release,
+                    wind_vel,
+                );
                 (0.0, 0.0, 0.0, 0.0)
             }
         };
 
-        // 4. Integrate position.
-        self.position += self.velocity * dt;
+        // 4. Integrate position safely.
+        self.velocity = sanitize_vec3(self.velocity, Vec3::ZERO);
+        let next_pos = self.position + self.velocity * dt;
+        if next_pos.is_finite() {
+            self.position = next_pos;
+        }
 
         // 5. Terrain touchdown & soft-landing check.
         let (touched_down, soft_landing, touchdown_damage) =
-            self.resolve_ground_contact(input.ground_height_m);
+            self.resolve_ground_contact(ground_height_m);
 
         // 6. Compute airspeed, 1P weapon combat availability, and camera/audio immersion cues.
-        let airspeed_mps = (self.velocity - wind_vel).length();
-        self.last_aoa_rad = aoa_rad;
+        let airspeed_mps = sanitize_f32((self.velocity - wind_vel).length(), 0.0).max(0.0);
+        self.last_aoa_rad = sanitize_f32(aoa_rad, 0.0);
         self.last_airspeed_mps = airspeed_mps;
 
         let can_aim = self.can_aim_weapon();
-        let weapon_fired = can_aim && input.weapon_fire_pressed;
+        let weapon_fired = can_aim && sanitized_input.weapon_fire_pressed;
         let weapon_aim_stability = if !can_aim {
             0.0
         } else if self.mode == AerialMode::Grounded {
@@ -694,8 +783,17 @@ impl WingsuitAerialController {
             let swing_penalty = (self.roll_rad.abs() / 0.5).min(0.25);
             let flare_penalty = 0.12 * self.flare_alpha;
             let turb_penalty = 0.15 * turbulence_intensity;
-            let ads_bonus = if input.weapon_aim_held { 0.10 } else { 0.0 };
-            (0.88 - swing_penalty - flare_penalty - turb_penalty + ads_bonus).clamp(0.35, 1.0)
+            let ads_bonus = if sanitized_input.weapon_aim_held {
+                0.10
+            } else {
+                0.0
+            };
+            safe_clamp_f32(
+                0.88 - swing_penalty - flare_penalty - turb_penalty + ads_bonus,
+                0.35,
+                1.0,
+                0.35,
+            )
         };
 
         let cue = self.update_camera_audio_cue(
@@ -710,9 +808,9 @@ impl WingsuitAerialController {
         AerialTickOutput {
             mode: self.mode,
             airspeed_mps,
-            aoa_rad,
-            glide_ratio,
-            sink_rate_mps: -self.velocity.y,
+            aoa_rad: self.last_aoa_rad,
+            glide_ratio: sanitize_f32(glide_ratio, 0.0),
+            sink_rate_mps: sanitize_f32(-self.velocity.y, 0.0),
             can_aim_weapon: can_aim,
             weapon_fired,
             weapon_aim_stability,
@@ -731,14 +829,15 @@ impl WingsuitAerialController {
 
         // Grapple fire takes priority while airborne when anchor is in range & off cooldown.
         if let Some(anchor) = input.grapple_fire_anchor
+            && anchor.is_finite()
             && self.mode != AerialMode::Grounded
             && self.mode != AerialMode::GrappleBoost
             && self.grapple_cooldown_remaining_s <= 0.0
         {
             let dist = (anchor - self.position).length();
-            if dist > self.config.grapple_release_distance_m
-                && dist <= self.config.grapple_max_range_m
-            {
+            let release_dist = sanitize_f32(self.config.grapple_release_distance_m, 10.0).max(0.1);
+            let max_range = sanitize_f32(self.config.grapple_max_range_m, 120.0).max(release_dist);
+            if dist.is_finite() && dist > release_dist && dist <= max_range {
                 self.mode = AerialMode::GrappleBoost;
                 self.grapple_anchor = Some(anchor);
                 self.grapple_elapsed_s = 0.0;
@@ -768,16 +867,20 @@ impl WingsuitAerialController {
             && matches!(self.mode, AerialMode::Freefall | AerialMode::Parachute)
         {
             let speed = self.velocity.length();
-            if speed > 2.0 {
+            if speed.is_finite() && speed > 2.0 {
                 // Align heading with current horizontal velocity so deployment preserves momentum
                 // smoothly without a sudden snap.
                 let horiz = Vec3::new(self.velocity.x, 0.0, self.velocity.z);
-                if horiz.length_squared() > 1.0 {
-                    self.yaw_rad = horiz.x.atan2(horiz.z);
+                if horiz.length_squared() > 1.0 && horiz.length_squared().is_finite() {
+                    self.yaw_rad = wrap_angle_rad(horiz.x.atan2(horiz.z));
                 }
-                let flight_pitch = (self.velocity.y / speed).clamp(-1.0, 1.0).asin();
-                self.pitch_rad = (flight_pitch + self.config.polar.optimal_aoa_rad())
-                    .clamp(self.config.max_pitch_down_rad, self.config.max_pitch_up_rad);
+                let flight_pitch = safe_clamp_f32(self.velocity.y / speed, -1.0, 1.0, 0.0).asin();
+                self.pitch_rad = safe_clamp_f32(
+                    flight_pitch + self.config.polar.optimal_aoa_rad(),
+                    self.config.max_pitch_down_rad,
+                    self.config.max_pitch_up_rad,
+                    0.0,
+                );
             }
             self.mode = AerialMode::Wingsuit;
             self.wingsuit_deploy_alpha = 0.0;
@@ -806,13 +909,15 @@ impl WingsuitAerialController {
         self.pitch_rad = approach_exp(self.pitch_rad, target_pitch, 4.0, dt);
         self.roll_rad = approach_exp(self.roll_rad, roll_in * 0.45, 5.0, dt);
 
-        let v_air = self.velocity - wind_vel;
-        let speed = v_air.length();
+        let v_air = sanitize_vec3(self.velocity - wind_vel, Vec3::ZERO);
+        let speed = sanitize_f32(v_air.length(), 0.0);
 
         // Quadratic drag tuned to freefall terminal speed (54 m/s belly-to-earth).
-        let drag_k = GRAVITY_MPS2 / (self.config.freefall_terminal_speed_mps.max(10.0).powi(2));
+        let term = sanitize_f32(self.config.freefall_terminal_speed_mps, 54.0).max(10.0);
+        let drag_k = GRAVITY_MPS2 / (term * term);
         let drag_accel = if speed > 1e-4 {
-            -v_air * (drag_k * speed)
+            let capped_speed = speed.min(10_000.0);
+            -safe_normalize_vec3(v_air, Vec3::ZERO) * (drag_k * capped_speed * capped_speed)
         } else {
             Vec3::ZERO
         };
@@ -825,7 +930,10 @@ impl WingsuitAerialController {
             (fwd_xz * (-pitch_in * 6.0) + right_xz * (roll_in * 5.0)).clamp_length_max(7.5);
 
         let accel = Vec3::new(0.0, -GRAVITY_MPS2, 0.0) + drag_accel + track_accel;
-        self.velocity += accel * dt;
+        let next_vel = self.velocity + accel * dt;
+        if next_vel.is_finite() {
+            self.velocity = next_vel;
+        }
     }
 
     fn step_wingsuit(
@@ -836,7 +944,8 @@ impl WingsuitAerialController {
         wind_vel: Vec3,
     ) -> (f32, f32, f32, f32) {
         // Smoothly finish wingsuit inflation after deploy.
-        let deploy_rate = 1.0 / self.config.wingsuit_deploy_duration_s.max(0.05);
+        let deploy_dur = sanitize_f32(self.config.wingsuit_deploy_duration_s, 0.35).max(0.05);
+        let deploy_rate = 1.0 / deploy_dur;
         self.wingsuit_deploy_alpha = (self.wingsuit_deploy_alpha + deploy_rate * dt).min(1.0);
 
         // Longitudinal aerodynamic pitch trim (weathercock stability + pilot AoA authority):
@@ -844,14 +953,16 @@ impl WingsuitAerialController {
         // - Pulling up (pitch_in > 0) commands higher AoA up to & slightly past stall (~28 deg)
         //   for high-G dive-to-climb zoom pullouts and realistic stall warning/buffeting.
         // - Pushing down (pitch_in < 0) pitches smoothly into a tucked high-speed dive.
-        let speed_now = self.velocity.length();
+        let speed_now = sanitize_f32(self.velocity.length(), 0.0);
         let flight_pitch = if speed_now > 1.0 {
-            (self.velocity.y / speed_now).clamp(-1.0, 1.0).asin()
+            safe_clamp_f32(self.velocity.y / speed_now, -1.0, 1.0, 0.0).asin()
         } else {
             self.pitch_rad
         };
         let opt_aoa = self.config.polar.optimal_aoa_rad();
-        let stall_aoa = self.config.polar.stall_angle_rad;
+        let stall_aoa = sanitize_f32(self.config.polar.stall_angle_rad, 22.0_f32.to_radians());
+        let min_pitch = sanitize_f32(self.config.max_pitch_down_rad, -68.0_f32.to_radians());
+        let max_pitch = sanitize_f32(self.config.max_pitch_up_rad, 55.0_f32.to_radians());
         let target_pitch = if pitch_in >= 0.0 {
             let desired_aoa = if pitch_in <= 0.8 {
                 lerp(opt_aoa, stall_aoa, pitch_in / 0.8)
@@ -862,37 +973,38 @@ impl WingsuitAerialController {
                     (pitch_in - 0.8) / 0.2,
                 )
             };
-            (flight_pitch + desired_aoa)
-                .clamp(self.config.max_pitch_down_rad, self.config.max_pitch_up_rad)
+            safe_clamp_f32(flight_pitch + desired_aoa, min_pitch, max_pitch, 0.0)
         } else {
             let dive_alpha = -pitch_in;
             lerp(
-                (flight_pitch + opt_aoa)
-                    .clamp(self.config.max_pitch_down_rad, self.config.max_pitch_up_rad),
-                self.config.max_pitch_down_rad,
+                safe_clamp_f32(flight_pitch + opt_aoa, min_pitch, max_pitch, 0.0),
+                min_pitch.min(max_pitch),
                 dive_alpha,
             )
         };
         self.pitch_rad = approach_exp(
             self.pitch_rad,
             target_pitch,
-            self.config.pitch_rate_rad_s * 2.4,
+            sanitize_f32(self.config.pitch_rate_rad_s, 2.2).max(0.0) * 2.4,
             dt,
         );
-        let target_roll = roll_in * self.config.max_bank_roll_rad;
+        let max_bank = sanitize_f32(self.config.max_bank_roll_rad, 52.0_f32.to_radians())
+            .abs()
+            .min(1.45);
+        let target_roll = roll_in * max_bank;
         self.roll_rad = approach_exp(
             self.roll_rad,
             target_roll,
-            self.config.roll_rate_rad_s * 2.2,
+            sanitize_f32(self.config.roll_rate_rad_s, 3.1).max(0.0) * 2.2,
             dt,
         );
 
         let (forward, wing_right, wing_up) = self.body_basis();
-        let v_air = self.velocity - wind_vel;
-        let airspeed = v_air.length();
+        let v_air = sanitize_vec3(self.velocity - wind_vel, Vec3::ZERO);
+        let airspeed = sanitize_f32(v_air.length(), 0.0);
 
         let (aoa_rad, glide_ratio, stall_prox) = if airspeed > 0.5 {
-            let vel_dir = v_air / airspeed;
+            let vel_dir = safe_normalize_vec3(v_air, forward);
             let v_fwd = v_air.dot(forward);
             let v_up = v_air.dot(wing_up);
             let v_side = v_air.dot(wing_right);
@@ -904,50 +1016,69 @@ impl WingsuitAerialController {
             // A flexible ram-air wingsuit streamlines/luffs when pitched steeply nose-down
             // rather than stalling inverted; clamp aerodynamic AoA floor near zero-lift so
             // steep dives accelerate smoothly without inverted drag or vertical nosedive lock.
-            let aero_aoa = aoa.max(polar.zero_lift_aoa_rad - 2.5_f32.to_radians());
+            let zero_lift = sanitize_f32(polar.zero_lift_aoa_rad, -3.0_f32.to_radians());
+            let aero_aoa = aoa.max(zero_lift - 2.5_f32.to_radians());
             let cl = polar.lift_coeff(aero_aoa) * self.wingsuit_deploy_alpha;
 
             // Aerodynamic tuck when actively diving nose-down contracts effective wing area &
             // parasitic drag so terminal dive speed smoothly builds up to `max_wingsuit_speed_mps`
             // (~72 m/s). Pulling up (`pitch_in >= 0`) immediately spreads full wing area for
             // high-G dive-to-climb zoom energy exchange.
-            let dive_tuck =
-                (-pitch_in).clamp(0.0, 1.0) * ((-self.pitch_rad - 0.20) / 0.75).clamp(0.0, 1.0);
+            let dive_tuck = safe_clamp_f32(-pitch_in, 0.0, 1.0, 0.0)
+                * safe_clamp_f32((-self.pitch_rad - 0.20) / 0.75, 0.0, 1.0, 0.0);
             let tuck_area_scale = 1.0 - 0.50 * dive_tuck;
             let tuck_drag_scale = 1.0 - 0.38 * dive_tuck;
-            let eff_area = self.config.wing_area_m2 * tuck_area_scale;
+            let wing_area = sanitize_f32(self.config.wing_area_m2, 2.25).max(0.1);
+            let eff_area = wing_area * tuck_area_scale;
             let cd = (polar.drag_coeff(aero_aoa) * tuck_drag_scale).max(0.08);
 
-            let q = 0.5 * AIR_DENSITY_KG_M3 * airspeed * airspeed;
+            let capped_airspeed = airspeed.min(10_000.0);
+            let q = 0.5 * AIR_DENSITY_KG_M3 * capped_airspeed * capped_airspeed;
             let lift_mag = q * eff_area * cl;
             let drag_mag = q * eff_area * cd;
 
             // Lift acts perpendicular to v_air in the wing_up plane (tilting laterally when banked).
-            let lift_dir = (wing_up - vel_dir * wing_up.dot(vel_dir)).normalize_or_zero();
+            let lift_dir =
+                safe_normalize_vec3(wing_up - vel_dir * wing_up.dot(vel_dir), Vec3::ZERO);
             let drag_dir = -vel_dir;
 
             // Strong lateral keel stability eliminates sideways slip for smooth coordinated turns.
             let sideslip_damping = -wing_right * (v_side * 4.5 * self.wingsuit_deploy_alpha);
 
-            let mass = self.config.pilot_mass_kg.max(10.0);
+            let mass = sanitize_f32(self.config.pilot_mass_kg, 80.0).max(10.0);
             let aero_accel = (lift_dir * lift_mag + drag_dir * drag_mag) / mass;
             let total_accel = Vec3::new(0.0, -GRAVITY_MPS2, 0.0) + aero_accel + sideslip_damping;
 
-            self.velocity += total_accel * dt;
+            if total_accel.is_finite() {
+                let next_vel = self.velocity + total_accel * dt;
+                if next_vel.is_finite() {
+                    self.velocity = next_vel;
+                }
+            }
 
             // Enforce maximum dive speed cap smoothly.
+            let max_speed = sanitize_f32(self.config.max_wingsuit_speed_mps, 72.0).max(1.0);
             let new_speed = self.velocity.length();
-            if new_speed > self.config.max_wingsuit_speed_mps {
-                self.velocity *= self.config.max_wingsuit_speed_mps / new_speed;
+            if new_speed.is_finite() && new_speed > max_speed {
+                self.velocity *= max_speed / new_speed;
+            } else if !new_speed.is_finite() {
+                self.velocity = safe_normalize_vec3(self.velocity, forward) * max_speed;
             }
 
             // Coordinated banked turn: bank angle drives smooth yaw rate and keel authority curves
             // the horizontal velocity vector in lockstep so there is zero nausea-inducing slip.
-            let horiz_speed = Vec3::new(self.velocity.x, 0.0, self.velocity.z).length();
+            let horiz_speed = sanitize_f32(
+                Vec3::new(self.velocity.x, 0.0, self.velocity.z).length(),
+                0.0,
+            );
             if horiz_speed > 2.0 {
-                let bank_yaw_rate = (GRAVITY_MPS2 * self.roll_rad.tan() / horiz_speed.max(10.0)
-                    * 1.45)
-                    .clamp(-2.8, 2.8);
+                let safe_roll = safe_clamp_f32(self.roll_rad, -1.45, 1.45, 0.0);
+                let bank_yaw_rate = safe_clamp_f32(
+                    GRAVITY_MPS2 * safe_roll.tan() / horiz_speed.max(10.0) * 1.45,
+                    -2.8,
+                    2.8,
+                    0.0,
+                );
                 self.yaw_rad = wrap_angle_rad(self.yaw_rad + bank_yaw_rate * dt);
 
                 let (sy, cy) = self.yaw_rad.sin_cos();
@@ -978,10 +1109,16 @@ impl WingsuitAerialController {
         wind_vel: Vec3,
     ) -> f32 {
         let prev_alpha = self.canopy_deploy_alpha;
-        let deploy_rate = 1.0 / self.config.parachute_deploy_duration_s.max(0.1);
+        let deploy_dur = sanitize_f32(self.config.parachute_deploy_duration_s, 0.65).max(0.1);
+        let deploy_rate = 1.0 / deploy_dur;
         self.canopy_deploy_alpha = (self.canopy_deploy_alpha + deploy_rate * dt).min(1.0);
         let inflation_shock = if self.canopy_deploy_alpha < 1.0 {
-            ((self.canopy_deploy_alpha - prev_alpha) / dt.max(1e-4) * 0.45).clamp(0.0, 1.0)
+            safe_clamp_f32(
+                (self.canopy_deploy_alpha - prev_alpha) / dt.max(1e-4) * 0.45,
+                0.0,
+                1.0,
+                0.0,
+            )
         } else {
             0.0
         };
@@ -1003,19 +1140,18 @@ impl WingsuitAerialController {
         self.pitch_rad = approach_exp(self.pitch_rad, target_pitch, 5.0, dt);
 
         // Target sink speed: ~4.8 m/s steady canopy, slowed to < 1.8 m/s when flaring.
-        let target_sink = lerp(
-            self.config.parachute_terminal_sink_mps,
-            self.config.parachute_flare_sink_mps,
-            self.flare_alpha,
-        );
+        let terminal_sink = sanitize_f32(self.config.parachute_terminal_sink_mps, 4.8).max(0.1);
+        let flare_sink = sanitize_f32(self.config.parachute_flare_sink_mps, 1.25).max(0.1);
+        let target_sink = lerp(terminal_sink, flare_sink, self.flare_alpha);
         let target_vy = -target_sink;
 
         // Forward ram-air canopy glide speed (braked down during flare).
         let (sy, cy) = self.yaw_rad.sin_cos();
         let fwd_xz = Vec3::new(sy, 0.0, cy);
-        let forward_speed = self.config.parachute_cruise_speed_mps
+        let cruise_speed = sanitize_f32(self.config.parachute_cruise_speed_mps, 7.5).max(0.0);
+        let forward_speed = cruise_speed
             * (1.0 - 0.55 * self.flare_alpha)
-            * (1.0 - 0.35 * pitch_in.clamp(-0.5, 1.0));
+            * (1.0 - 0.35 * safe_clamp_f32(pitch_in, -0.5, 1.0, 0.0));
         let target_horiz =
             fwd_xz * forward_speed.max(1.5) + Vec3::new(wind_vel.x, 0.0, wind_vel.z) * 0.55;
 
@@ -1039,51 +1175,66 @@ impl WingsuitAerialController {
         wind_vel: Vec3,
     ) {
         self.grapple_elapsed_s += dt;
-        let Some(anchor) = self.grapple_anchor else {
+        let Some(anchor) = self.grapple_anchor.filter(|v| v.is_finite()) else {
             self.exit_grapple_to_wingsuit();
             return;
         };
 
         let to_anchor = anchor - self.position;
         let dist = to_anchor.length();
+        let release_dist = sanitize_f32(self.config.grapple_release_distance_m, 10.0).max(0.1);
+        let max_dur = sanitize_f32(self.config.grapple_max_duration_s, 2.4).max(0.1);
 
         if release_requested
-            || dist <= self.config.grapple_release_distance_m
-            || self.grapple_elapsed_s >= self.config.grapple_max_duration_s
+            || !dist.is_finite()
+            || dist <= release_dist
+            || self.grapple_elapsed_s >= max_dur
         {
             self.exit_grapple_to_wingsuit();
             return;
         }
 
-        let dir = to_anchor / dist.max(1e-4);
+        let dir = safe_normalize_vec3(to_anchor, Vec3::ZERO);
 
         // Winch reel-in thrust + upward terrain-skim bias so skimming cliffs/ground builds huge
         // sling-boost airspeed without slamming into the ground.
-        let skim_up = Vec3::Y * (self.config.grapple_skim_lift_mps2 + pitch_in * 4.0);
-        let v_air = self.velocity - wind_vel;
-        let light_drag = -v_air * (0.004 * v_air.length());
-        let accel = dir * self.config.grapple_reel_accel_mps2
-            + skim_up
-            + Vec3::new(0.0, -GRAVITY_MPS2 * 0.35, 0.0)
-            + light_drag;
+        let skim_lift = sanitize_f32(self.config.grapple_skim_lift_mps2, 11.5);
+        let reel_accel = sanitize_f32(self.config.grapple_reel_accel_mps2, 42.0);
+        let skim_up = Vec3::Y * (skim_lift + pitch_in * 4.0);
+        let v_air = sanitize_vec3(self.velocity - wind_vel, Vec3::ZERO);
+        let air_len = sanitize_f32(v_air.length(), 0.0).min(10_000.0);
+        let light_drag = -safe_normalize_vec3(v_air, Vec3::ZERO) * (0.004 * air_len * air_len);
+        let accel =
+            dir * reel_accel + skim_up + Vec3::new(0.0, -GRAVITY_MPS2 * 0.35, 0.0) + light_drag;
 
-        self.velocity += accel * dt;
+        if accel.is_finite() {
+            let next_vel = self.velocity + accel * dt;
+            if next_vel.is_finite() {
+                self.velocity = next_vel;
+            }
+        }
+        let max_speed = sanitize_f32(self.config.max_wingsuit_speed_mps, 72.0).max(1.0);
         let speed = self.velocity.length();
-        if speed > self.config.max_wingsuit_speed_mps {
-            self.velocity *= self.config.max_wingsuit_speed_mps / speed;
+        if speed.is_finite() && speed > max_speed {
+            self.velocity *= max_speed / speed;
+        } else if !speed.is_finite() {
+            self.velocity = dir * max_speed;
         }
 
         // Orient pilot toward the sling trajectory with subtle bank feedback.
         let horiz = Vec3::new(self.velocity.x, 0.0, self.velocity.z);
-        if horiz.length_squared() > 1.0 {
+        if horiz.length_squared() > 1.0 && horiz.length_squared().is_finite() {
             let target_yaw = horiz.x.atan2(horiz.z);
             let yaw_err = wrap_angle_rad(target_yaw - self.yaw_rad);
             self.yaw_rad = wrap_angle_rad(self.yaw_rad + yaw_err * (6.0 * dt).min(1.0));
         }
-        let target_pitch = (self.velocity.y / speed.max(1.0))
-            .clamp(-0.9, 0.9)
-            .asin()
-            .clamp(self.config.max_pitch_down_rad, self.config.max_pitch_up_rad);
+        let speed_clamped = sanitize_f32(self.velocity.length(), 1.0).max(1.0);
+        let target_pitch = safe_clamp_f32(
+            safe_clamp_f32(self.velocity.y / speed_clamped, -0.9, 0.9, 0.0).asin(),
+            self.config.max_pitch_down_rad,
+            self.config.max_pitch_up_rad,
+            0.0,
+        );
         self.pitch_rad = approach_exp(self.pitch_rad, target_pitch, 6.0, dt);
         self.roll_rad = approach_exp(self.roll_rad, roll_in * 0.45, 5.0, dt);
         self.wingsuit_deploy_alpha = 1.0;
@@ -1092,7 +1243,8 @@ impl WingsuitAerialController {
     fn exit_grapple_to_wingsuit(&mut self) {
         self.grapple_anchor = None;
         self.grapple_elapsed_s = 0.0;
-        self.grapple_cooldown_remaining_s = self.config.grapple_cooldown_s;
+        self.grapple_cooldown_remaining_s =
+            sanitize_f32(self.config.grapple_cooldown_s, 1.5).max(0.0);
         self.mode = AerialMode::Wingsuit;
         self.wingsuit_deploy_alpha = 1.0;
     }
@@ -1104,13 +1256,14 @@ impl WingsuitAerialController {
         }
 
         if self.position.y <= ground_height_m && self.velocity.y <= 0.0 {
-            let impact_sink_mps = (-self.velocity.y).max(0.0);
-            let soft = impact_sink_mps <= self.config.safe_touchdown_sink_mps;
+            let impact_sink_mps = sanitize_f32(-self.velocity.y, 0.0).max(0.0);
+            let safe_sink = sanitize_f32(self.config.safe_touchdown_sink_mps, 2.6).max(0.0);
+            let dmg_per_mps = sanitize_f32(self.config.fall_damage_per_mps, 12.0).max(0.0);
+            let soft = impact_sink_mps <= safe_sink;
             let damage = if soft {
                 0.0
             } else {
-                (impact_sink_mps - self.config.safe_touchdown_sink_mps)
-                    * self.config.fall_damage_per_mps
+                sanitize_f32((impact_sink_mps - safe_sink) * dmg_per_mps, 0.0).max(0.0)
             };
 
             self.position.y = ground_height_m;
@@ -1135,29 +1288,32 @@ impl WingsuitAerialController {
         inflation_shock: f32,
     ) -> AerialCameraAudioCue {
         // Dynamic wide-angle speed-FOV (90° -> 114°).
-        let speed_norm =
-            ((airspeed_mps - 8.0) / (self.config.max_wingsuit_speed_mps - 8.0)).clamp(0.0, 1.0);
+        let max_ws_speed = sanitize_f32(self.config.max_wingsuit_speed_mps, 72.0);
+        let speed_span = (max_ws_speed - 8.0).max(1e-3);
+        let speed_norm = safe_clamp_f32((airspeed_mps - 8.0) / speed_span, 0.0, 1.0, 0.0);
         let grapple_fov_bonus = if self.mode == AerialMode::GrappleBoost {
             0.12
         } else {
             0.0
         };
-        let target_fov = lerp(
-            self.config.base_fov_deg,
-            self.config.max_fov_deg,
-            (speed_norm + grapple_fov_bonus).min(1.0),
-        );
+        let base_fov = sanitize_f32(self.config.base_fov_deg, 90.0);
+        let max_fov = sanitize_f32(self.config.max_fov_deg, 114.0);
+        let target_fov = lerp(base_fov, max_fov, (speed_norm + grapple_fov_bonus).min(1.0));
         let fov_deg = approach_exp(self.last_cue.fov_deg, target_fov, 8.0, dt);
 
         // Subtle peripheral fisheye boost kicking in above ~32 m/s.
-        let high_speed_norm = ((airspeed_mps - 32.0) / 40.0).clamp(0.0, 1.0);
-        let target_fisheye = (high_speed_norm * high_speed_norm * 0.16
-            + if self.mode == AerialMode::GrappleBoost {
-                0.04
-            } else {
-                0.0
-            })
-        .clamp(0.0, 0.20);
+        let high_speed_norm = safe_clamp_f32((airspeed_mps - 32.0) / 40.0, 0.0, 1.0, 0.0);
+        let target_fisheye = safe_clamp_f32(
+            high_speed_norm * high_speed_norm * 0.16
+                + if self.mode == AerialMode::GrappleBoost {
+                    0.04
+                } else {
+                    0.0
+                },
+            0.0,
+            0.20,
+            0.0,
+        );
         let fisheye_boost = approach_exp(self.last_cue.fisheye_boost, target_fisheye, 7.0, dt);
 
         // Smooth camera roll banking.
@@ -1166,30 +1322,38 @@ impl WingsuitAerialController {
             approach_exp(self.last_cue.camera_roll_deg, target_roll_deg, 10.0, dt);
 
         // Airframe buffeting vibration near stall, turbulence, or canopy inflation.
+        let stall_prox = safe_clamp_f32(stall_proximity, 0.0, 1.0, 0.0);
+        let turb = safe_clamp_f32(turbulence_intensity, 0.0, 1.0, 0.0);
+        let shock = safe_clamp_f32(inflation_shock, 0.0, 1.0, 0.0);
         let stall_buffet = if self.mode == AerialMode::Wingsuit {
-            stall_proximity * stall_proximity * 0.85
+            stall_prox * stall_prox * 0.85
         } else {
             0.0
         };
-        let turb_buffet = turbulence_intensity * speed_norm * 0.35;
-        let target_buffet = (stall_buffet + turb_buffet + inflation_shock * 0.75).clamp(0.0, 1.0);
+        let turb_buffet = turb * speed_norm * 0.35;
+        let target_buffet =
+            safe_clamp_f32(stall_buffet + turb_buffet + shock * 0.75, 0.0, 1.0, 0.0);
         let buffeting_intensity =
             approach_exp(self.last_cue.buffeting_intensity, target_buffet, 12.0, dt);
 
-        let stall_warning = self.mode == AerialMode::Wingsuit && stall_proximity >= 0.65;
+        let stall_warning = self.mode == AerialMode::Wingsuit && stall_prox >= 0.65;
 
         // Wind-rush gain scales smoothly with dynamic pressure / airspeed.
         let target_wind = if self.mode == AerialMode::Grounded {
             0.0
         } else {
-            (speed_norm.powf(0.85) * 0.92 + turbulence_intensity * 0.08).clamp(0.0, 1.0)
+            safe_clamp_f32(speed_norm.powf(0.85) * 0.92 + turb * 0.08, 0.0, 1.0, 0.0)
         };
         let wind_rush_gain = approach_exp(self.last_cue.wind_rush_gain, target_wind, 9.0, dt);
 
         // Canopy-flap audio gain during parachute inflation, flaring, and turbulent descent.
         let target_canopy = if self.mode == AerialMode::Parachute {
-            (0.22 + inflation_shock * 0.7 + self.flare_alpha * 0.35 + turbulence_intensity * 0.25)
-                .clamp(0.0, 1.0)
+            safe_clamp_f32(
+                0.22 + shock * 0.7 + self.flare_alpha * 0.35 + turb * 0.25,
+                0.0,
+                1.0,
+                0.0,
+            )
         } else {
             0.0
         };
@@ -1197,7 +1361,7 @@ impl WingsuitAerialController {
             approach_exp(self.last_cue.canopy_flap_gain, target_canopy, 10.0, dt);
 
         let target_winch = if self.mode == AerialMode::GrappleBoost {
-            (0.55 + 0.45 * speed_norm).clamp(0.0, 1.0)
+            safe_clamp_f32(0.55 + 0.45 * speed_norm, 0.0, 1.0, 0.0)
         } else {
             0.0
         };
@@ -1256,66 +1420,19 @@ impl WingsuitAerialController {
 
 #[inline]
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    let a = sanitize_f32(a, 0.0);
+    let b = sanitize_f32(b, a);
+    let t = sanitize_f32(t, 0.0);
     a + (b - a) * t
 }
 
 #[inline]
 fn approach_exp(current: f32, target: f32, rate: f32, dt: f32) -> f32 {
-    let alpha = 1.0 - (-rate * dt).exp();
-    current + (target - current) * alpha
-}
-
-#[inline]
-fn wrap_angle_rad(mut angle: f32) -> f32 {
-    while angle > PI {
-        angle -= 2.0 * PI;
-    }
-    while angle < -PI {
-        angle += 2.0 * PI;
-    }
-    angle
-}
-
-struct Fnv1a64(u64);
-
-impl Fnv1a64 {
-    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-
-    const fn new() -> Self {
-        Self(Self::OFFSET_BASIS)
-    }
-
-    fn write_bytes(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 ^= u64::from(b);
-            self.0 = self.0.wrapping_mul(Self::PRIME);
-        }
-    }
-
-    fn write_u8(&mut self, v: u8) {
-        self.write_bytes(&[v]);
-    }
-
-    fn write_u64(&mut self, v: u64) {
-        self.write_bytes(&v.to_le_bytes());
-    }
-
-    fn write_f32(&mut self, v: f32) {
-        // Canonicalize -0.0 to +0.0 for cross-platform bit-exactness.
-        let canonical = if v == 0.0 { 0.0_f32 } else { v };
-        self.write_bytes(&canonical.to_bits().to_le_bytes());
-    }
-
-    fn write_vec3(&mut self, v: Vec3) {
-        self.write_f32(v.x);
-        self.write_f32(v.y);
-        self.write_f32(v.z);
-    }
-
-    const fn finish(self) -> u64 {
-        self.0
-    }
+    let cur = sanitize_f32(current, 0.0);
+    let tgt = sanitize_f32(target, cur);
+    let r = sanitize_f32(rate, 0.0).max(0.0);
+    let alpha = safe_clamp_f32(1.0 - (-r * dt).exp(), 0.0, 1.0, 0.0);
+    cur + (tgt - cur) * alpha
 }
 
 #[cfg(test)]

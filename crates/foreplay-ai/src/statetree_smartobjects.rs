@@ -25,6 +25,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::blackboard::{Blackboard, EntityId};
+use crate::finite_math::{
+    fnv1a_init, mix_bool, mix_f32, mix_quat, mix_str, mix_u8, mix_u32, mix_u64, mix_usize,
+    mix_vec3, safe_clamp_f32, sanitize_f32, sanitize_quat, sanitize_unit_vec3, sanitize_vec3,
+};
 use crate::htn::{WorldCondition, WorldEffect};
 use crate::serde_math;
 use crate::utility::Consideration;
@@ -32,6 +36,8 @@ use crate::utility::Consideration;
 mod quat_serde {
     use bevy_math::Quat;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::finite_math::sanitize_quat;
 
     pub(crate) fn serialize<S: Serializer>(q: &Quat, serializer: S) -> Result<S::Ok, S::Error> {
         [q.x, q.y, q.z, q.w].serialize(serializer)
@@ -41,7 +47,7 @@ mod quat_serde {
         deserializer: D,
     ) -> Result<Quat, D::Error> {
         let [x, y, z, w] = <[f32; 4]>::deserialize(deserializer)?;
-        Ok(Quat::from_xyzw(x, y, z, w))
+        Ok(sanitize_quat(Quat::from_xyzw(x, y, z, w)))
     }
 }
 
@@ -465,11 +471,7 @@ impl StateTreeAsset {
                     })
                     .collect();
 
-                candidates.sort_by(|a, b| {
-                    b.2.partial_cmp(&a.2)
-                        .unwrap_or(Ordering::Equal)
-                        .then_with(|| a.0.cmp(&b.0))
-                });
+                candidates.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
 
                 for (_, child_id, _) in candidates {
                     let saved_len = out_path.len();
@@ -519,8 +521,139 @@ pub struct StateTreeStepOutput {
     pub triggered_transition: Option<StateTransitionTrigger>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TransitionCandidate {
+    priority: TransitionPriority,
+    depth: usize,
+    trans_idx: usize,
+    matched_event_idx: Option<usize>,
+}
+
+impl TransitionCandidate {
+    fn cmp_order(a: &Self, b: &Self) -> Ordering {
+        b.priority
+            .cmp(&a.priority)
+            .then_with(|| b.depth.cmp(&a.depth))
+            .then_with(|| a.trans_idx.cmp(&b.trans_idx))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CompletionCandidate {
+    priority: TransitionPriority,
+    specificity: u8,
+    trans_idx: usize,
+}
+
+impl CompletionCandidate {
+    fn cmp_order(a: &Self, b: &Self) -> Ordering {
+        b.priority
+            .cmp(&a.priority)
+            .then_with(|| b.specificity.cmp(&a.specificity))
+            .then_with(|| a.trans_idx.cmp(&b.trans_idx))
+    }
+}
+
+fn fnv1a_str(s: &str) -> u64 {
+    mix_str(fnv1a_init(), s)
+}
+
+#[derive(Debug, Default)]
+struct StateTreeTransitionScratch {
+    candidates: Vec<TransitionCandidate>,
+    completion_candidates: Vec<CompletionCandidate>,
+    /// Epoch-stamped open-addressed table mapping event tag hashes to their first `pending_events` index.
+    event_table_slots: Vec<usize>,
+    event_table_epochs: Vec<u32>,
+    event_table_hashes: Vec<u64>,
+    event_epoch: u32,
+}
+
+impl Clone for StateTreeTransitionScratch {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl StateTreeTransitionScratch {
+    fn next_event_epoch(&mut self) -> u32 {
+        self.event_epoch = self.event_epoch.wrapping_add(1);
+        if self.event_epoch == 0 {
+            self.event_table_epochs.fill(0);
+            self.event_epoch = 1;
+        }
+        self.event_epoch
+    }
+
+    fn rebuild_event_lookup(&mut self, pending_events: &VecDeque<StateTreeEvent>) {
+        if pending_events.is_empty() {
+            return;
+        }
+        let needed = pending_events
+            .len()
+            .saturating_mul(2)
+            .next_power_of_two()
+            .max(16);
+        if self.event_table_slots.len() < needed {
+            self.event_table_slots.resize(needed, 0);
+            self.event_table_epochs.resize(needed, 0);
+            self.event_table_hashes.resize(needed, 0);
+        }
+        let epoch = self.next_event_epoch();
+        let mask = self.event_table_slots.len() - 1;
+        for (ev_idx, ev) in pending_events.iter().enumerate() {
+            let hash = fnv1a_str(&ev.tag);
+            let mut slot = (hash as usize) & mask;
+            loop {
+                if self.event_table_epochs[slot] != epoch {
+                    self.event_table_epochs[slot] = epoch;
+                    self.event_table_slots[slot] = ev_idx;
+                    self.event_table_hashes[slot] = hash;
+                    break;
+                }
+                let existing_idx = self.event_table_slots[slot];
+                if self.event_table_hashes[slot] == hash
+                    && pending_events
+                        .get(existing_idx)
+                        .is_some_and(|e| e.tag == ev.tag)
+                {
+                    // Preserve the earliest matching event index to match `Iterator::position`.
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+    }
+
+    fn find_event_index(
+        &self,
+        pending_events: &VecDeque<StateTreeEvent>,
+        tag: &str,
+    ) -> Option<usize> {
+        if pending_events.is_empty() || self.event_table_slots.is_empty() {
+            return None;
+        }
+        let hash = fnv1a_str(tag);
+        let mask = self.event_table_slots.len() - 1;
+        let epoch = self.event_epoch;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            if self.event_table_epochs[slot] != epoch {
+                return None;
+            }
+            let ev_idx = self.event_table_slots[slot];
+            if self.event_table_hashes[slot] == hash
+                && pending_events.get(ev_idx).is_some_and(|e| e.tag == tag)
+            {
+                return Some(ev_idx);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
 /// Per-entity Bevy `0.20` ECS runtime instance for executing a [`StateTreeAsset`].
-#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Component, Clone, Debug, Serialize, Deserialize)]
 pub struct StateTreeInstance {
     pub active_path: Vec<StateNodeId>,
     pub state_ticks: BTreeMap<StateNodeId, u32>,
@@ -529,6 +662,20 @@ pub struct StateTreeInstance {
     pub pending_completion: Option<(StateNodeId, StateRunStatus)>,
     pub run_status: StateRunStatus,
     pub total_ticks: u64,
+    #[serde(skip)]
+    scratch: StateTreeTransitionScratch,
+}
+
+impl PartialEq for StateTreeInstance {
+    fn eq(&self, other: &Self) -> bool {
+        self.active_path == other.active_path
+            && self.state_ticks == other.state_ticks
+            && self.pending_events == other.pending_events
+            && self.delayed_transition == other.delayed_transition
+            && self.pending_completion == other.pending_completion
+            && self.run_status == other.run_status
+            && self.total_ticks == other.total_ticks
+    }
 }
 
 impl Default for StateTreeInstance {
@@ -547,6 +694,7 @@ impl StateTreeInstance {
             pending_completion: None,
             run_status: StateRunStatus::Running,
             total_ticks: 0,
+            scratch: StateTreeTransitionScratch::default(),
         }
     }
 
@@ -614,7 +762,7 @@ impl StateTreeInstance {
             .ok_or(StateTreeError::NoValidEntryState(asset.root))?;
 
         let entered = self.enter_range_top_down(&new_path, 0, asset, blackboard);
-        self.active_path = new_path.clone();
+        self.active_path.clone_from(&new_path);
 
         Ok(StateTreeStepOutput {
             exited_states: exited,
@@ -712,43 +860,39 @@ impl StateTreeInstance {
         asset: &StateTreeAsset,
         blackboard: &mut Blackboard,
     ) -> StateTreeStepOutput {
-        // 1. Check expired delayed transition first.
-        if let Some(delayed) = self.delayed_transition.clone()
-            && delayed.remaining_ticks == 0
-        {
-            self.delayed_transition = None;
-            if let Some(depth) = self
+        // 1. Check expired delayed transition first without cloning while armed.
+        if self
+            .delayed_transition
+            .as_ref()
+            .is_some_and(|d| d.remaining_ticks == 0)
+            && let Some(delayed) = self.delayed_transition.take()
+            && let Some(depth) = self
                 .active_path
                 .iter()
                 .position(|&s| s == delayed.source_state)
-                && let Some(node) = asset.node(delayed.source_state)
-                && let Some(trans) = node.transitions.get(delayed.transition_index)
-                && trans.enabled
-                && trans.conditions.iter().all(|c| c.evaluate(blackboard))
-                && let Some(result) = self.commit_transition(
-                    asset,
-                    blackboard,
-                    depth,
-                    trans,
-                    false,
-                    delayed.event_tag.as_deref(),
-                )
-            {
-                return result;
-            }
+            && let Some(node) = asset.node(delayed.source_state)
+            && let Some(trans) = node.transitions.get(delayed.transition_index)
+            && trans.enabled
+            && trans.conditions.iter().all(|c| c.evaluate(blackboard))
+            && let Some(result) = self.commit_transition(
+                asset,
+                blackboard,
+                depth,
+                trans,
+                false,
+                delayed.event_tag.as_deref(),
+            )
+        {
+            return result;
         }
 
-        // 2. Collect non-completion transition candidates (OnEvent / OnTickCondition) sorted by
-        //    priority DESC, then deeper depth DESC, then declaration index ASC.
-        #[derive(Clone)]
-        struct Candidate {
-            priority: TransitionPriority,
-            depth: usize,
-            trans_idx: usize,
-            matched_event_idx: Option<usize>,
-        }
+        // 2. Collect non-completion transition candidates (OnEvent / OnTickCondition) into
+        //    reusable scratch, tracking the best winner in one pass and sorting only on fallback.
+        let mut candidates = std::mem::take(&mut self.scratch.candidates);
+        candidates.clear();
+        let mut best_pos: Option<usize> = None;
+        let mut event_lookup_built = false;
 
-        let mut candidates = Vec::new();
         for (depth, &state_id) in self.active_path.iter().enumerate() {
             let Some(node) = asset.node(state_id) else {
                 continue;
@@ -757,138 +901,148 @@ impl StateTreeInstance {
                 if !trans.enabled {
                     continue;
                 }
-                match &trans.trigger {
+                let matched_event_idx = match &trans.trigger {
                     StateTransitionTrigger::OnTickCondition => {
-                        if trans.conditions.iter().all(|c| c.evaluate(blackboard)) {
-                            candidates.push(Candidate {
-                                priority: trans.priority,
-                                depth,
-                                trans_idx,
-                                matched_event_idx: None,
-                            });
+                        if !trans.conditions.iter().all(|c| c.evaluate(blackboard)) {
+                            continue;
                         }
+                        None
                     }
                     StateTransitionTrigger::OnEvent(tag) => {
-                        if let Some(ev_idx) = self.pending_events.iter().position(|e| &e.tag == tag)
-                            && trans.conditions.iter().all(|c| c.evaluate(blackboard))
-                        {
-                            candidates.push(Candidate {
-                                priority: trans.priority,
-                                depth,
-                                trans_idx,
-                                matched_event_idx: Some(ev_idx),
-                            });
+                        if self.pending_events.is_empty() {
+                            continue;
                         }
+                        if !event_lookup_built {
+                            self.scratch.rebuild_event_lookup(&self.pending_events);
+                            event_lookup_built = true;
+                        }
+                        let Some(ev_idx) = self.scratch.find_event_index(&self.pending_events, tag)
+                        else {
+                            continue;
+                        };
+                        if !trans.conditions.iter().all(|c| c.evaluate(blackboard)) {
+                            continue;
+                        }
+                        Some(ev_idx)
                     }
                     StateTransitionTrigger::OnStateCompleted
-                    | StateTransitionTrigger::OnStateFailed => {}
+                    | StateTransitionTrigger::OnStateFailed => continue,
+                };
+                let cand = TransitionCandidate {
+                    priority: trans.priority,
+                    depth,
+                    trans_idx,
+                    matched_event_idx,
+                };
+                let pos = candidates.len();
+                if best_pos.is_none_or(|b| {
+                    TransitionCandidate::cmp_order(&cand, &candidates[b]) == Ordering::Less
+                }) {
+                    best_pos = Some(pos);
                 }
+                candidates.push(cand);
             }
         }
 
-        candidates.sort_by(|a, b| {
-            b.priority
-                .cmp(&a.priority)
-                .then_with(|| b.depth.cmp(&a.depth))
-                .then_with(|| a.trans_idx.cmp(&b.trans_idx))
-        });
-
-        for cand in candidates {
-            let source_state = self.active_path[cand.depth];
-            let trans = &asset.nodes[source_state.0].transitions[cand.trans_idx];
-            if trans.delay_ticks > 0 {
-                let already_armed = self.delayed_transition.as_ref().is_some_and(|d| {
-                    d.source_state == source_state && d.transition_index == cand.trans_idx
-                });
-                if !already_armed {
-                    let event_tag = cand
-                        .matched_event_idx
-                        .and_then(|i| self.pending_events.get(i))
-                        .map(|e| e.tag.clone());
-                    self.delayed_transition = Some(PendingDelayedTransition {
-                        source_state,
-                        transition_index: cand.trans_idx,
-                        remaining_ticks: trans.delay_ticks,
-                        event_tag,
-                    });
+        let applied = if let Some(best_i) = best_pos {
+            let best = candidates[best_i];
+            if let Some(out) = self.try_apply_candidate(asset, blackboard, best) {
+                Some(out)
+            } else if candidates.len() > 1 {
+                candidates.swap_remove(best_i);
+                candidates.sort_by(TransitionCandidate::cmp_order);
+                let mut found = None;
+                for &cand in &candidates {
+                    if let Some(out) = self.try_apply_candidate(asset, blackboard, cand) {
+                        found = Some(out);
+                        break;
+                    }
                 }
-                return StateTreeStepOutput {
-                    sustained_states: self.active_path.clone(),
-                    active_path: self.active_path.clone(),
-                    run_status: self.run_status,
-                    ..Default::default()
-                };
+                found
+            } else {
+                None
             }
-
-            let event_tag = cand
-                .matched_event_idx
-                .and_then(|i| self.pending_events.get(i))
-                .map(|e| e.tag.clone());
-            if let Some(result) = self.commit_transition(
-                asset,
-                blackboard,
-                cand.depth,
-                trans,
-                false,
-                event_tag.as_deref(),
-            ) {
-                if trans.consume_event
-                    && let Some(ev_idx) = cand.matched_event_idx
-                {
-                    self.pending_events.remove(ev_idx);
-                }
-                return result;
-            }
+        } else {
+            None
+        };
+        self.scratch.candidates = candidates;
+        if let Some(out) = applied {
+            return out;
         }
 
         // 3. Evaluate completion transitions from completed state up toward root.
         if let Some((completed_state, status)) = self.pending_completion.take()
             && let Some(start_depth) = self.active_path.iter().position(|&s| s == completed_state)
         {
+            let mut comp_candidates = std::mem::take(&mut self.scratch.completion_candidates);
+            let mut comp_out = None;
+
             for depth in (0..=start_depth).rev() {
                 let state_id = self.active_path[depth];
                 let Some(node) = asset.node(state_id) else {
                     continue;
                 };
-                // Prioritize OnStateFailed over generic OnStateCompleted on failure, or by priority.
-                let mut comp_indices: Vec<(TransitionPriority, u8, usize)> = node
-                    .transitions
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, trans)| {
-                        if !trans.enabled {
-                            return None;
-                        }
-                        let specificity = match (&trans.trigger, status) {
-                            (StateTransitionTrigger::OnStateFailed, StateRunStatus::Failed) => 2u8,
-                            (
-                                StateTransitionTrigger::OnStateCompleted,
-                                StateRunStatus::Succeeded | StateRunStatus::Failed,
-                            ) => 1u8,
-                            _ => return None,
+                comp_candidates.clear();
+                let mut best_comp: Option<usize> = None;
+                for (idx, trans) in node.transitions.iter().enumerate() {
+                    if !trans.enabled {
+                        continue;
+                    }
+                    let specificity = match (&trans.trigger, status) {
+                        (StateTransitionTrigger::OnStateFailed, StateRunStatus::Failed) => 2u8,
+                        (
+                            StateTransitionTrigger::OnStateCompleted,
+                            StateRunStatus::Succeeded | StateRunStatus::Failed,
+                        ) => 1u8,
+                        _ => continue,
+                    };
+                    if trans.conditions.iter().all(|c| c.evaluate(blackboard)) {
+                        let cand = CompletionCandidate {
+                            priority: trans.priority,
+                            specificity,
+                            trans_idx: idx,
                         };
-                        if trans.conditions.iter().all(|c| c.evaluate(blackboard)) {
-                            Some((trans.priority, specificity, idx))
-                        } else {
-                            None
+                        let pos = comp_candidates.len();
+                        if best_comp.is_none_or(|b| {
+                            CompletionCandidate::cmp_order(&cand, &comp_candidates[b])
+                                == Ordering::Less
+                        }) {
+                            best_comp = Some(pos);
                         }
-                    })
-                    .collect();
+                        comp_candidates.push(cand);
+                    }
+                }
 
-                comp_indices.sort_by(|a, b| {
-                    b.0.cmp(&a.0)
-                        .then_with(|| b.1.cmp(&a.1))
-                        .then_with(|| a.2.cmp(&b.2))
-                });
-
-                for (_, _, trans_idx) in comp_indices {
-                    let trans = &node.transitions[trans_idx];
+                if let Some(best_i) = best_comp {
+                    let best = comp_candidates[best_i];
+                    let trans = &node.transitions[best.trans_idx];
                     if let Some(result) =
                         self.commit_transition(asset, blackboard, depth, trans, true, None)
                     {
-                        return result;
+                        comp_out = Some(result);
+                        break;
+                    }
+                    if comp_candidates.len() > 1 {
+                        comp_candidates.swap_remove(best_i);
+                        comp_candidates.sort_by(CompletionCandidate::cmp_order);
+                        for &cand in &comp_candidates {
+                            let trans = &node.transitions[cand.trans_idx];
+                            if let Some(result) =
+                                self.commit_transition(asset, blackboard, depth, trans, true, None)
+                            {
+                                comp_out = Some(result);
+                                break;
+                            }
+                        }
+                        if comp_out.is_some() {
+                            break;
+                        }
                     }
                 }
+            }
+            self.scratch.completion_candidates = comp_candidates;
+            if let Some(result) = comp_out {
+                return result;
             }
 
             // Unhandled completion propagates terminal status and cleans active states bottom-up.
@@ -908,10 +1062,55 @@ impl StateTreeInstance {
 
         StateTreeStepOutput {
             sustained_states: self.active_path.clone(),
-            active_path: self.active_path.clone(),
+            active_path: Vec::new(),
             run_status: self.run_status,
             ..Default::default()
         }
+    }
+
+    fn try_apply_candidate(
+        &mut self,
+        asset: &StateTreeAsset,
+        blackboard: &mut Blackboard,
+        cand: TransitionCandidate,
+    ) -> Option<StateTreeStepOutput> {
+        let source_state = self.active_path[cand.depth];
+        let trans = &asset.nodes[source_state.0].transitions[cand.trans_idx];
+        if trans.delay_ticks > 0 {
+            let already_armed = self.delayed_transition.as_ref().is_some_and(|d| {
+                d.source_state == source_state && d.transition_index == cand.trans_idx
+            });
+            if !already_armed {
+                let event_tag = cand
+                    .matched_event_idx
+                    .and_then(|i| self.pending_events.get(i))
+                    .map(|e| e.tag.clone());
+                self.delayed_transition = Some(PendingDelayedTransition {
+                    source_state,
+                    transition_index: cand.trans_idx,
+                    remaining_ticks: trans.delay_ticks,
+                    event_tag,
+                });
+            }
+            return Some(StateTreeStepOutput {
+                sustained_states: self.active_path.clone(),
+                active_path: Vec::new(),
+                run_status: self.run_status,
+                ..Default::default()
+            });
+        }
+
+        if let Some(result) =
+            self.commit_transition(asset, blackboard, cand.depth, trans, false, None)
+        {
+            if trans.consume_event
+                && let Some(ev_idx) = cand.matched_event_idx
+            {
+                self.pending_events.remove(ev_idx);
+            }
+            return Some(result);
+        }
+        None
     }
 
     fn commit_transition(
@@ -976,7 +1175,7 @@ impl StateTreeInstance {
                 let sustained_states = new_path[..lcp].to_vec();
                 let entered_states = self.enter_range_top_down(&new_path, lcp, asset, blackboard);
 
-                self.active_path = new_path.clone();
+                self.active_path.clone_from(&new_path);
                 self.pending_completion = None;
                 if let Some(delayed) = &self.delayed_transition
                     && !self.active_path.contains(&delayed.source_state)
@@ -1033,6 +1232,77 @@ impl StateTreeInstance {
             entered.push(state_id);
         }
         entered
+    }
+
+    /// Computes a canonical FNV-1a state digest over the active path, tick counters,
+    /// queued events, delayed transitions, completion state, and run status.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        fn mix_status(h: u64, status: StateRunStatus) -> u64 {
+            let tag = match status {
+                StateRunStatus::Running => 0u8,
+                StateRunStatus::Succeeded => 1,
+                StateRunStatus::Failed => 2,
+                StateRunStatus::Stopped => 3,
+            };
+            mix_u8(h, tag)
+        }
+
+        let mut h = fnv1a_init();
+        h = mix_usize(h, self.active_path.len());
+        for &id in &self.active_path {
+            h = mix_usize(h, id.0);
+        }
+        h = mix_usize(h, self.state_ticks.len());
+        for (&id, &ticks) in &self.state_ticks {
+            h = mix_usize(h, id.0);
+            h = mix_u32(h, ticks);
+        }
+        h = mix_usize(h, self.pending_events.len());
+        for ev in &self.pending_events {
+            h = mix_str(h, &ev.tag);
+            match &ev.origin {
+                Some(origin) => {
+                    h = mix_u8(h, 1);
+                    h = mix_str(h, origin);
+                }
+                None => {
+                    h = mix_u8(h, 0);
+                }
+            }
+        }
+        match &self.delayed_transition {
+            Some(delayed) => {
+                h = mix_u8(h, 1);
+                h = mix_usize(h, delayed.source_state.0);
+                h = mix_usize(h, delayed.transition_index);
+                h = mix_u32(h, delayed.remaining_ticks);
+                match &delayed.event_tag {
+                    Some(tag) => {
+                        h = mix_u8(h, 1);
+                        h = mix_str(h, tag);
+                    }
+                    None => {
+                        h = mix_u8(h, 0);
+                    }
+                }
+            }
+            None => {
+                h = mix_u8(h, 0);
+            }
+        }
+        match self.pending_completion {
+            Some((state_id, status)) => {
+                h = mix_u8(h, 1);
+                h = mix_usize(h, state_id.0);
+                h = mix_status(h, status);
+            }
+            None => {
+                h = mix_u8(h, 0);
+            }
+        }
+        h = mix_status(h, self.run_status);
+        mix_u64(h, self.total_ticks)
     }
 }
 
@@ -1133,7 +1403,7 @@ impl SmartObjectSlotTemplate {
     }
 
     pub fn with_entry_rotation(mut self, rotation: Quat) -> Self {
-        self.entry_rotation = rotation;
+        self.entry_rotation = sanitize_quat(rotation);
         self
     }
 
@@ -1218,8 +1488,8 @@ impl SmartObjectSlot {
             slot_kind: t.slot_kind.clone(),
             activity_tags: t.activity_tags.clone(),
             required_user_tags: t.required_user_tags.clone(),
-            entry_offset: t.entry_offset,
-            entry_rotation: t.entry_rotation,
+            entry_offset: sanitize_vec3(t.entry_offset, Vec3::ZERO),
+            entry_rotation: sanitize_quat(t.entry_rotation),
             reservation_ttl_ticks: t.reservation_ttl_ticks,
             enabled: t.enabled,
             state: SmartObjectSlotState::Free,
@@ -1233,20 +1503,32 @@ impl SmartObjectSlot {
         policy: TagMergingPolicy,
         required_tags: &[&str],
     ) -> bool {
+        self.matches_activity_tags_generic(parent_tags, policy, required_tags)
+    }
+
+    fn matches_activity_tags_generic<S: AsRef<str>>(
+        &self,
+        parent_tags: &BTreeSet<String>,
+        policy: TagMergingPolicy,
+        required_tags: &[S],
+    ) -> bool {
         if required_tags.is_empty() {
             return true;
         }
         match policy {
-            TagMergingPolicy::Combine => required_tags
-                .iter()
-                .all(|tag| self.activity_tags.contains(*tag) || parent_tags.contains(*tag)),
+            TagMergingPolicy::Combine => required_tags.iter().all(|tag| {
+                let tag = tag.as_ref();
+                self.activity_tags.contains(tag) || parent_tags.contains(tag)
+            }),
             TagMergingPolicy::Override => {
                 let effective = if self.activity_tags.is_empty() {
                     parent_tags
                 } else {
                     &self.activity_tags
                 };
-                required_tags.iter().all(|tag| effective.contains(*tag))
+                required_tags
+                    .iter()
+                    .all(|tag| effective.contains(tag.as_ref()))
             }
         }
     }
@@ -1263,6 +1545,13 @@ impl SmartObjectSlot {
                 .required_user_tags
                 .iter()
                 .all(|req| user_tags.contains(req))
+    }
+
+    fn matches_slot_user_tags_opt(&self, user_tags: Option<&BTreeSet<String>>) -> bool {
+        match user_tags {
+            None => self.required_user_tags.is_empty(),
+            Some(tags) => self.required_user_tags.iter().all(|req| tags.contains(req)),
+        }
     }
 }
 
@@ -1286,8 +1575,12 @@ impl SmartObjectInstance {
     /// Computes world-space entry `(position, rotation)` for `slot_index`.
     pub fn slot_world_transform(&self, slot_index: usize) -> Option<(Vec3, Quat)> {
         let slot = self.slots.get(slot_index)?;
-        let world_pos = self.position + self.rotation * slot.entry_offset;
-        let world_rot = (self.rotation * slot.entry_rotation).normalize();
+        let rot = sanitize_quat(self.rotation);
+        let entry_rot = sanitize_quat(slot.entry_rotation);
+        let base_pos = sanitize_vec3(self.position, Vec3::ZERO);
+        let entry_offset = sanitize_vec3(slot.entry_offset, Vec3::ZERO);
+        let world_pos = sanitize_vec3(base_pos + rot * entry_offset, base_pos);
+        let world_rot = sanitize_quat(rot * entry_rot);
         Some((world_pos, world_rot))
     }
 }
@@ -1405,8 +1698,8 @@ impl SmartObjectRegistry {
             SmartObjectInstance {
                 id,
                 def_id: def.def_id.clone(),
-                position,
-                rotation: rotation.normalize(),
+                position: sanitize_vec3(position, Vec3::ZERO),
+                rotation: sanitize_quat(rotation),
                 enabled: true,
                 activity_tags: def.activity_tags.clone(),
                 required_user_tags: def.required_user_tags.clone(),
@@ -1471,20 +1764,54 @@ impl SmartObjectRegistry {
         query_pos: Vec3,
         required_tag: &str,
     ) -> Option<SlotClaimHandle> {
-        let required_tags = if required_tag.is_empty() {
-            Vec::new()
+        if required_tag.is_empty() {
+            self.find_and_claim_slot_with_tags(
+                agent_id,
+                query_pos,
+                &[],
+                None,
+                None,
+                ClaimPriority::Normal,
+                None,
+            )
         } else {
-            vec![required_tag.to_string()]
-        };
-        self.find_and_claim_slot_filtered(&SmartObjectClaimQuery {
+            let tags = [required_tag];
+            self.find_and_claim_slot_with_tags(
+                agent_id,
+                query_pos,
+                &tags,
+                None,
+                None,
+                ClaimPriority::Normal,
+                None,
+            )
+        }
+    }
+
+    /// Zero-allocation slice-based variant of [`Self::find_and_claim_slot_filtered`].
+    ///
+    /// Avoids heap allocations for required activity tags and empty user tag sets, and
+    /// prunes objects/slots by coarse squared distance before computing slot entry transforms.
+    #[allow(clippy::too_many_arguments)]
+    pub fn find_and_claim_slot_with_tags(
+        &mut self,
+        agent_id: EntityId,
+        query_pos: Vec3,
+        required_tags: &[&str],
+        user_tags: Option<&BTreeSet<String>>,
+        max_distance: Option<f32>,
+        priority: ClaimPriority,
+        reservation_ttl_ticks: Option<u32>,
+    ) -> Option<SlotClaimHandle> {
+        self.find_and_claim_slot_impl(
             agent_id,
             query_pos,
             required_tags,
-            user_tags: BTreeSet::new(),
-            max_distance: None,
-            priority: ClaimPriority::Normal,
-            reservation_ttl_ticks: None,
-        })
+            user_tags,
+            max_distance,
+            priority,
+            reservation_ttl_ticks,
+        )
     }
 
     /// Atomically finds and claims the best matching slot under full tag, range, priority, and TTL filters.
@@ -1492,31 +1819,99 @@ impl SmartObjectRegistry {
         &mut self,
         query: &SmartObjectClaimQuery,
     ) -> Option<SlotClaimHandle> {
-        let req_refs: Vec<&str> = query.required_tags.iter().map(String::as_str).collect();
-        let max_dist_sq = query
-            .max_distance
-            .filter(|d| d.is_finite() && *d >= 0.0)
-            .map(|d| d * d);
+        self.find_and_claim_slot_impl(
+            query.agent_id,
+            query.query_pos,
+            &query.required_tags,
+            Some(&query.user_tags),
+            query.max_distance,
+            query.priority,
+            query.reservation_ttl_ticks,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn find_and_claim_slot_impl<S: AsRef<str>>(
+        &mut self,
+        agent_id: EntityId,
+        query_pos: Vec3,
+        required_tags: &[S],
+        user_tags: Option<&BTreeSet<String>>,
+        max_distance: Option<f32>,
+        priority: ClaimPriority,
+        reservation_ttl_ticks: Option<u32>,
+    ) -> Option<SlotClaimHandle> {
+        if !query_pos.is_finite() {
+            return None;
+        }
+        let max_dist = match max_distance {
+            None => None,
+            Some(d) if d.is_nan() || d < 0.0 => return None,
+            Some(d) if d.is_infinite() => None,
+            Some(d) => Some(d),
+        };
+        let max_dist_sq = max_dist.map(|d| d * d);
 
         // Candidate tuple: (needs_preemption, dist_sq, object_id, slot_index)
         let mut best: Option<(bool, f32, SmartObjectId, usize)> = None;
+        let mut best_free_dist = f32::INFINITY;
 
         for (&object_id, obj) in &self.objects {
-            if !obj.enabled {
+            if !obj.enabled || obj.slots.is_empty() {
                 continue;
             }
+            let parent_user_ok = match user_tags {
+                None => obj.required_user_tags.is_empty(),
+                Some(tags) => obj.required_user_tags.iter().all(|req| tags.contains(req)),
+            };
+            if !parent_user_ok {
+                continue;
+            }
+
+            let obj_base = sanitize_vec3(obj.position, Vec3::ZERO);
+            let obj_dist_sq = query_pos.distance_squared(obj_base);
+
+            // Coarse object-level squared-distance reject before touching slot transforms or tags.
+            let obj_cap_dist = match max_dist {
+                Some(limit) if best.is_some_and(|b| !b.0) => Some(limit.min(best_free_dist)),
+                Some(limit) => Some(limit),
+                None if best.is_some_and(|b| !b.0) => Some(best_free_dist),
+                None => None,
+            };
+            if let Some(cap) = obj_cap_dist
+                && cap.is_finite()
+                && obj_dist_sq.is_finite()
+            {
+                let mut max_offset_sq = 0.0f32;
+                let mut any_enabled = false;
+                for slot in &obj.slots {
+                    if !slot.enabled {
+                        continue;
+                    }
+                    any_enabled = true;
+                    let off = sanitize_vec3(slot.entry_offset, Vec3::ZERO);
+                    let r_sq = off.length_squared();
+                    if r_sq > max_offset_sq {
+                        max_offset_sq = r_sq;
+                    }
+                }
+                if !any_enabled {
+                    continue;
+                }
+                if max_offset_sq.is_finite() {
+                    let max_r = max_offset_sq.sqrt() * 1.001 + 1e-3;
+                    let bound = cap + max_r;
+                    let bound_sq = bound * bound;
+                    if bound_sq.is_finite() && obj_dist_sq > bound_sq {
+                        continue;
+                    }
+                }
+            }
+
+            let mut obj_rot: Option<Quat> = None;
+
             for (slot_index, slot) in obj.slots.iter().enumerate() {
                 if !slot.enabled {
-                    continue;
-                }
-                if !slot.matches_activity_tags(
-                    &obj.activity_tags,
-                    obj.tag_merging_policy,
-                    &req_refs,
-                ) {
-                    continue;
-                }
-                if !slot.matches_user_tags(&obj.required_user_tags, &query.user_tags) {
                     continue;
                 }
 
@@ -1525,9 +1920,12 @@ impl SmartObjectRegistry {
                     SmartObjectSlotState::Claimed {
                         agent_id: holder,
                         priority: holder_prio,
+                        expires_at_tick,
                         ..
                     } => {
-                        if holder != query.agent_id && query.priority > holder_prio {
+                        if expires_at_tick.is_some_and(|exp| self.current_tick >= exp) {
+                            false
+                        } else if holder != agent_id && priority > holder_prio {
                             true
                         } else {
                             continue;
@@ -1536,10 +1934,53 @@ impl SmartObjectRegistry {
                     SmartObjectSlotState::Occupied { .. } => continue,
                 };
 
-                let Some((entry_pos, _)) = obj.slot_world_transform(slot_index) else {
+                // A free slot always outranks a preemptable slot regardless of distance.
+                if needs_preemption && best.is_some_and(|b| !b.0) {
                     continue;
+                }
+                if !slot.matches_activity_tags_generic(
+                    &obj.activity_tags,
+                    obj.tag_merging_policy,
+                    required_tags,
+                ) {
+                    continue;
+                }
+                if !slot.matches_slot_user_tags_opt(user_tags) {
+                    continue;
+                }
+
+                let slot_offset = sanitize_vec3(slot.entry_offset, Vec3::ZERO);
+                let dist_sq = if slot_offset == Vec3::ZERO {
+                    obj_dist_sq
+                } else {
+                    // Per-slot coarse squared-distance reject before quaternion rotation.
+                    let slot_cap = if !needs_preemption {
+                        obj_cap_dist
+                    } else {
+                        max_dist
+                    };
+                    if let Some(cap) = slot_cap
+                        && cap.is_finite()
+                        && obj_dist_sq.is_finite()
+                    {
+                        let r_sq = slot_offset.length_squared();
+                        if r_sq.is_finite() {
+                            let safe_r = r_sq.sqrt() * 1.001 + 1e-3;
+                            let bound = cap + safe_r;
+                            let bound_sq = bound * bound;
+                            if bound_sq.is_finite() && obj_dist_sq > bound_sq {
+                                continue;
+                            }
+                        }
+                    }
+
+                    let rot = *obj_rot.get_or_insert_with(|| sanitize_quat(obj.rotation));
+                    let entry_pos = sanitize_vec3(obj_base + rot * slot_offset, obj_base);
+                    query_pos.distance_squared(entry_pos)
                 };
-                let dist_sq = query.query_pos.distance_squared(entry_pos);
+                if !dist_sq.is_finite() {
+                    continue;
+                }
                 if let Some(limit_sq) = max_dist_sq
                     && dist_sq > limit_sq
                 {
@@ -1550,25 +1991,26 @@ impl SmartObjectRegistry {
                 let replace = match best {
                     None => true,
                     Some(cur) => {
-                        (cand.0, cand.1.to_bits(), cand.2, cand.3)
-                            < (cur.0, cur.1.to_bits(), cur.2, cur.3)
+                        cand.0
+                            .cmp(&cur.0)
+                            .then_with(|| cand.1.total_cmp(&cur.1))
+                            .then_with(|| cand.2.cmp(&cur.2))
+                            .then_with(|| cand.3.cmp(&cur.3))
+                            == Ordering::Less
                     }
                 };
                 if replace {
                     best = Some(cand);
+                    if !needs_preemption {
+                        best_free_dist = dist_sq.sqrt();
+                    }
                 }
             }
         }
 
         let (_, _, object_id, slot_index) = best?;
-        self.claim_slot(
-            object_id,
-            slot_index,
-            query.agent_id,
-            query.priority,
-            query.reservation_ttl_ticks,
-        )
-        .ok()
+        self.claim_slot(object_id, slot_index, agent_id, priority, reservation_ttl_ticks)
+            .ok()
     }
 
     /// Explicitly claims `(object_id, slot_index)` for `agent_id`.
@@ -1600,6 +2042,10 @@ impl SmartObjectRegistry {
 
         match slot.state {
             SmartObjectSlotState::Free => {}
+            SmartObjectSlotState::Claimed {
+                expires_at_tick: Some(exp),
+                ..
+            } if self.current_tick >= exp => {}
             SmartObjectSlotState::Claimed {
                 agent_id: holder,
                 priority: holder_prio,
@@ -1650,6 +2096,14 @@ impl SmartObjectRegistry {
         if !obj.enabled {
             return Err(SmartObjectError::Disabled(handle.object_id));
         }
+        let slot_enabled = obj
+            .slots
+            .get(handle.slot_index)
+            .ok_or(SmartObjectError::InvalidClaimHandle(handle))?
+            .enabled;
+        if !slot_enabled {
+            return Err(SmartObjectError::Disabled(handle.object_id));
+        }
         let world_tf = obj
             .slot_world_transform(handle.slot_index)
             .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
@@ -1690,10 +2144,16 @@ impl SmartObjectRegistry {
             .objects
             .get_mut(&handle.object_id)
             .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
+        if !obj.enabled {
+            return Err(SmartObjectError::Disabled(handle.object_id));
+        }
         let slot = obj
             .slots
             .get_mut(handle.slot_index)
             .ok_or(SmartObjectError::InvalidClaimHandle(handle))?;
+        if !slot.enabled {
+            return Err(SmartObjectError::Disabled(handle.object_id));
+        }
 
         let valid = match slot.state {
             SmartObjectSlotState::Claimed {
@@ -1811,6 +2271,79 @@ impl SmartObjectRegistry {
         }
         expired
     }
+
+    /// Computes a canonical FNV-1a state digest over all registered objects, slots, and claims.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_u64(h, self.current_tick);
+        h = mix_u64(h, self.next_object_id);
+        h = mix_u64(h, self.next_claim_generation);
+        h = mix_usize(h, self.objects.len());
+        for (&obj_id, obj) in &self.objects {
+            h = mix_u64(h, obj_id.0);
+            h = mix_str(h, &obj.def_id);
+            h = mix_vec3(h, obj.position);
+            h = mix_quat(h, obj.rotation);
+            h = mix_bool(h, obj.enabled);
+            h = mix_u8(
+                h,
+                match obj.tag_merging_policy {
+                    TagMergingPolicy::Combine => 0,
+                    TagMergingPolicy::Override => 1,
+                },
+            );
+            h = mix_usize(h, obj.slots.len());
+            for slot in &obj.slots {
+                h = mix_str(h, &slot.name);
+                h = mix_str(h, &slot.slot_kind);
+                h = mix_vec3(h, slot.entry_offset);
+                h = mix_quat(h, slot.entry_rotation);
+                h = mix_u32(h, slot.reservation_ttl_ticks);
+                h = mix_bool(h, slot.enabled);
+                match slot.state {
+                    SmartObjectSlotState::Free => {
+                        h = mix_u8(h, 0);
+                    }
+                    SmartObjectSlotState::Claimed {
+                        agent_id,
+                        priority,
+                        claim_generation,
+                        claimed_at_tick,
+                        expires_at_tick,
+                    } => {
+                        h = mix_u8(h, 1);
+                        h = mix_u64(h, agent_id.0);
+                        h = mix_u8(h, priority as u8);
+                        h = mix_u64(h, claim_generation);
+                        h = mix_u64(h, claimed_at_tick);
+                        match expires_at_tick {
+                            Some(exp) => {
+                                h = mix_u8(h, 1);
+                                h = mix_u64(h, exp);
+                            }
+                            None => {
+                                h = mix_u8(h, 0);
+                            }
+                        }
+                    }
+                    SmartObjectSlotState::Occupied {
+                        agent_id,
+                        priority,
+                        claim_generation,
+                        started_at_tick,
+                    } => {
+                        h = mix_u8(h, 2);
+                        h = mix_u64(h, agent_id.0);
+                        h = mix_u8(h, priority as u8);
+                        h = mix_u64(h, claim_generation);
+                        h = mix_u64(h, started_at_tick);
+                    }
+                }
+            }
+        }
+        h
+    }
 }
 
 // ============================================================================
@@ -1902,8 +2435,8 @@ impl ZoneLane {
             zone_id,
             points,
             cumulative_distances: Vec::new(),
-            width: width.max(0.25),
-            speed_limit: speed_limit.max(0.1),
+            width: sanitize_f32(width, 0.25).max(0.25),
+            speed_limit: sanitize_f32(speed_limit, 0.1).max(0.1),
             direction: LaneDirection::Forward,
             tags: BTreeSet::new(),
             closed: false,
@@ -1936,7 +2469,13 @@ impl ZoneLane {
         self.cumulative_distances.push(0.0);
         let mut total = 0.0f32;
         for pair in self.points.windows(2) {
-            total += (pair[1] - pair[0]).length();
+            let seg = (pair[1] - pair[0]).length();
+            if seg.is_finite() {
+                let next = total + seg;
+                if next.is_finite() {
+                    total = next;
+                }
+            }
             self.cumulative_distances.push(total);
         }
     }
@@ -1963,28 +2502,42 @@ impl ZoneLane {
 
     /// Samples `(world_position, forward_tangent)` at `distance` along the lane.
     pub fn sample_at_distance(&self, distance: f32) -> Option<(Vec3, Vec3)> {
-        if self.points.is_empty() {
+        if self.points.is_empty() || !distance.is_finite() {
             return None;
         }
         if self.points.len() == 1 {
-            return Some((self.points[0], Vec3::X));
+            let p0 = self.points[0];
+            return p0.is_finite().then_some((p0, Vec3::X));
         }
-        let clamped = distance.clamp(0.0, self.total_length());
+        if self.cumulative_distances.len() != self.points.len() {
+            return None;
+        }
+        let total_len = self.total_length();
+        if !total_len.is_finite() || total_len < 0.0 {
+            return None;
+        }
+        let clamped = distance.clamp(0.0, total_len);
         for i in 0..(self.points.len() - 1) {
             let d0 = self.cumulative_distances[i];
             let d1 = self.cumulative_distances[i + 1];
+            if !d0.is_finite() || !d1.is_finite() {
+                return None;
+            }
             if clamped <= d1 || i + 2 == self.points.len() {
+                let p0 = self.points[i];
+                let p1 = self.points[i + 1];
+                if !p0.is_finite() || !p1.is_finite() {
+                    return None;
+                }
                 let seg_len = d1 - d0;
                 let t = if seg_len > f32::EPSILON {
-                    ((clamped - d0) / seg_len).clamp(0.0, 1.0)
+                    safe_clamp_f32((clamped - d0) / seg_len, 0.0, 1.0)
                 } else {
                     0.0
                 };
-                let p0 = self.points[i];
-                let p1 = self.points[i + 1];
                 let pos = p0.lerp(p1, t);
-                let tan = (p1 - p0).normalize_or(Vec3::X);
-                return Some((pos, tan));
+                let tan = sanitize_unit_vec3(p1 - p0, Vec3::X);
+                return pos.is_finite().then_some((pos, tan));
             }
         }
         None
@@ -1992,37 +2545,53 @@ impl ZoneLane {
 
     /// Finds `(distance_along_lane, distance_squared, closest_point)` for `point`.
     pub fn nearest_point(&self, point: Vec3) -> Option<(f32, f32, Vec3)> {
-        if self.points.is_empty() {
+        if self.points.is_empty() || !point.is_finite() {
             return None;
         }
         if self.points.len() == 1 {
             let p = self.points[0];
-            return Some((0.0, point.distance_squared(p), p));
+            if !p.is_finite() {
+                return None;
+            }
+            let dist_sq = point.distance_squared(p);
+            return dist_sq.is_finite().then_some((0.0, dist_sq, p));
+        }
+        if self.cumulative_distances.len() != self.points.len() {
+            return None;
         }
         let mut best_dist_sq = f32::INFINITY;
         let mut best_along = 0.0;
         let mut best_pos = self.points[0];
+        let mut found = false;
         for i in 0..(self.points.len() - 1) {
             let a = self.points[i];
             let b = self.points[i + 1];
+            let d0 = self.cumulative_distances[i];
+            let d1 = self.cumulative_distances[i + 1];
+            if !a.is_finite() || !b.is_finite() || !d0.is_finite() || !d1.is_finite() {
+                continue;
+            }
             let ab = b - a;
             let ab_len_sq = ab.length_squared();
-            let t = if ab_len_sq > f32::EPSILON {
-                ((point - a).dot(ab) / ab_len_sq).clamp(0.0, 1.0)
+            let t = if ab_len_sq.is_finite() && ab_len_sq > f32::EPSILON {
+                safe_clamp_f32((point - a).dot(ab) / ab_len_sq, 0.0, 1.0)
             } else {
                 0.0
             };
             let proj = a + ab * t;
             let dist_sq = point.distance_squared(proj);
-            if dist_sq < best_dist_sq {
+            if dist_sq.is_finite() && dist_sq < best_dist_sq {
                 best_dist_sq = dist_sq;
-                let d0 = self.cumulative_distances[i];
-                let d1 = self.cumulative_distances[i + 1];
                 best_along = d0 + (d1 - d0) * t;
                 best_pos = proj;
+                found = true;
             }
         }
-        Some((best_along, best_dist_sq, best_pos))
+        if found && best_along.is_finite() && best_pos.is_finite() {
+            Some((best_along, best_dist_sq, best_pos))
+        } else {
+            None
+        }
     }
 }
 
@@ -2042,38 +2611,296 @@ pub struct ZoneLaneRoute {
     pub total_cost: f32,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct AStarQueueEntry {
-    f_score: f32,
-    g_score: f32,
-    lane_id: LaneId,
+const NO_LANE_SLOT: u32 = u32::MAX;
+
+#[inline]
+fn hash_lane_id(id: u32) -> usize {
+    (id.wrapping_mul(0x9E37_79B1)) as usize
 }
 
-impl Eq for AStarQueueEntry {}
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AStarDenseQueueEntry {
+    f_score: f32,
+    g_score: f32,
+    slot_idx: u32,
+}
 
-impl Ord for AStarQueueEntry {
+impl Eq for AStarDenseQueueEntry {}
+
+impl Ord for AStarDenseQueueEntry {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Reverse order for min-heap via BinaryHeap<AStarQueueEntry>.
+        // Reverse order for min-heap via BinaryHeap<AStarDenseQueueEntry>.
+        // `slot_idx` increases monotonically with `LaneId` (built from BTreeMap order).
         other
             .f_score
             .total_cmp(&self.f_score)
             .then_with(|| other.g_score.total_cmp(&self.g_score))
-            .then_with(|| other.lane_id.cmp(&self.lane_id))
+            .then_with(|| other.slot_idx.cmp(&self.slot_idx))
     }
 }
 
-impl PartialOrd for AStarQueueEntry {
+impl PartialOrd for AStarDenseQueueEntry {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct DenseLaneEdge {
+    target_slot: u32,
+    kind: LaneLinkKind,
+    opposite_direction: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DenseLaneNode {
+    lane_id: LaneId,
+    end_point: Vec3,
+    total_length: f32,
+    width: f32,
+    closed: bool,
+    direction: LaneDirection,
+    edge_start: u32,
+    edge_len: u32,
+    tag_start: u32,
+    tag_len: u32,
+    tag_mask: u64,
+}
+
+impl DenseLaneNode {
+    #[inline]
+    fn is_open_directed(&self) -> bool {
+        !self.closed && self.direction != LaneDirection::None
+    }
+}
+
+#[inline]
+fn lane_passes_tags(
+    node: &DenseLaneNode,
+    required_mask: u64,
+    needs_slice_check: bool,
+    required_tag_ids: &[u32],
+    lane_tags: &[u32],
+) -> bool {
+    if (node.tag_mask & required_mask) != required_mask {
+        return false;
+    }
+    if !needs_slice_check {
+        return true;
+    }
+    let start = node.tag_start as usize;
+    let tags = &lane_tags[start..start + node.tag_len as usize];
+    required_tag_ids
+        .iter()
+        .all(|req| tags.binary_search(req).is_ok())
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AStarSlotState {
+    epoch: u32,
+    closed: bool,
+    g_score: f32,
+    parent_slot: u32,
+    via_link: LaneLinkKind,
+}
+
+impl Default for AStarSlotState {
+    fn default() -> Self {
+        Self {
+            epoch: 0,
+            closed: false,
+            g_score: f32::INFINITY,
+            parent_slot: NO_LANE_SLOT,
+            via_link: LaneLinkKind::Outgoing,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ZoneGraphAStarScratch {
+    dirty: bool,
+    nodes: Vec<DenseLaneNode>,
+    edges: Vec<DenseLaneEdge>,
+    id_table_keys: Vec<u32>,
+    id_table_vals: Vec<u32>,
+    tag_ids: BTreeMap<String, u32>,
+    lane_tags: Vec<u32>,
+    required_tag_ids: Vec<u32>,
+    slot_states: Vec<AStarSlotState>,
+    open: BinaryHeap<AStarDenseQueueEntry>,
+    search_epoch: u32,
+}
+
+impl Default for ZoneGraphAStarScratch {
+    fn default() -> Self {
+        Self {
+            dirty: true,
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            id_table_keys: Vec::new(),
+            id_table_vals: Vec::new(),
+            tag_ids: BTreeMap::new(),
+            lane_tags: Vec::new(),
+            required_tag_ids: Vec::new(),
+            slot_states: Vec::new(),
+            open: BinaryHeap::new(),
+            search_epoch: 0,
+        }
+    }
+}
+
+impl ZoneGraphAStarScratch {
+    fn next_search_epoch(&mut self) -> u32 {
+        self.search_epoch = self.search_epoch.wrapping_add(1);
+        if self.search_epoch == 0 {
+            for st in &mut self.slot_states {
+                st.epoch = 0;
+            }
+            self.search_epoch = 1;
+        }
+        self.search_epoch
+    }
+
+    fn slot_of(&self, id: LaneId) -> Option<usize> {
+        if self.id_table_vals.is_empty() {
+            return None;
+        }
+        let mask = self.id_table_vals.len() - 1;
+        let mut probe = hash_lane_id(id.0) & mask;
+        loop {
+            let val = self.id_table_vals[probe];
+            if val == NO_LANE_SLOT {
+                return None;
+            }
+            if self.id_table_keys[probe] == id.0 {
+                return Some(val as usize);
+            }
+            probe = (probe + 1) & mask;
+        }
+    }
+
+    fn rebuild_dense(&mut self, lanes: &BTreeMap<LaneId, ZoneLane>) {
+        self.nodes.clear();
+        self.edges.clear();
+        self.lane_tags.clear();
+        self.tag_ids.clear();
+
+        let lane_count = lanes.len();
+        let table_len = if lane_count == 0 {
+            0
+        } else {
+            lane_count.saturating_mul(2).next_power_of_two().max(16)
+        };
+        self.id_table_keys.clear();
+        self.id_table_vals.clear();
+        if table_len > 0 {
+            self.id_table_keys.resize(table_len, 0);
+            self.id_table_vals.resize(table_len, NO_LANE_SLOT);
+            let mask = table_len - 1;
+            for (slot_idx, (&lane_id, _)) in lanes.iter().enumerate() {
+                let mut probe = hash_lane_id(lane_id.0) & mask;
+                while self.id_table_vals[probe] != NO_LANE_SLOT {
+                    probe = (probe + 1) & mask;
+                }
+                self.id_table_keys[probe] = lane_id.0;
+                self.id_table_vals[probe] = slot_idx as u32;
+            }
+        }
+
+        self.nodes.reserve(lane_count);
+        for (&lane_id, lane) in lanes {
+            let edge_start = self.edges.len() as u32;
+            for link in &lane.links {
+                if let Some(target_slot) = self.slot_of(link.target_lane) {
+                    self.edges.push(DenseLaneEdge {
+                        target_slot: target_slot as u32,
+                        kind: link.kind,
+                        opposite_direction: link.opposite_direction,
+                    });
+                }
+            }
+            let edge_len = (self.edges.len() as u32) - edge_start;
+
+            let tag_start_usize = self.lane_tags.len();
+            let mut tag_mask = 0u64;
+            for tag in &lane.tags {
+                let tag_id = if let Some(&existing) = self.tag_ids.get(tag) {
+                    existing
+                } else {
+                    let id = self.tag_ids.len() as u32;
+                    self.tag_ids.insert(tag.clone(), id);
+                    id
+                };
+                if tag_id < 64 {
+                    tag_mask |= 1u64 << tag_id;
+                }
+                self.lane_tags.push(tag_id);
+            }
+            if self.lane_tags.len() - tag_start_usize > 1 {
+                self.lane_tags[tag_start_usize..].sort_unstable();
+            }
+            let tag_len = (self.lane_tags.len() - tag_start_usize) as u32;
+
+            self.nodes.push(DenseLaneNode {
+                lane_id,
+                end_point: lane.end_point(),
+                total_length: sanitize_f32(lane.total_length(), 0.0).max(0.0),
+                width: sanitize_f32(lane.width, 0.25).max(0.25),
+                closed: lane.closed,
+                direction: lane.direction,
+                edge_start,
+                edge_len,
+                tag_start: tag_start_usize as u32,
+                tag_len,
+                tag_mask,
+            });
+        }
+
+        self.slot_states
+            .resize(lane_count, AStarSlotState::default());
+        self.dirty = false;
+    }
+}
+
+#[derive(Default)]
+struct AStarScratchCell(std::sync::Mutex<ZoneGraphAStarScratch>);
+
+impl AStarScratchCell {
+    #[inline]
+    fn mark_dirty(&mut self) {
+        self.0
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .dirty = true;
+    }
+}
+
+impl Clone for AStarScratchCell {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for AStarScratchCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AStarScratchCell(..)")
+    }
+}
+
 /// Multi-lane ZoneGraph topology supporting passing-lane queries and admissible A\* lane routing.
-#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Resource, Clone, Debug, Serialize, Deserialize)]
 pub struct ZoneGraphTopology {
-    pub lanes: BTreeMap<LaneId, ZoneLane>,
+    lanes: BTreeMap<LaneId, ZoneLane>,
     /// Extra cost penalty applied when executing an adjacent lane change during [`Self::route_lanes`].
     pub lane_change_penalty: f32,
+    #[serde(skip)]
+    astar_scratch: AStarScratchCell,
+}
+
+impl PartialEq for ZoneGraphTopology {
+    fn eq(&self, other: &Self) -> bool {
+        self.lanes == other.lanes && self.lane_change_penalty == other.lane_change_penalty
+    }
 }
 
 impl Default for ZoneGraphTopology {
@@ -2087,13 +2914,24 @@ impl ZoneGraphTopology {
         Self {
             lanes: BTreeMap::new(),
             lane_change_penalty: 2.5,
+            astar_scratch: AStarScratchCell::default(),
         }
     }
 
     pub fn add_lane(&mut self, lane: ZoneLane) -> LaneId {
         let id = lane.id;
         self.lanes.insert(id, lane);
+        self.astar_scratch.mark_dirty();
         id
+    }
+
+    /// Read-only view of all lanes indexed by [`LaneId`].
+    ///
+    /// Mutations must go through [`Self::add_lane`], [`Self::lane_mut`],
+    /// [`Self::set_lane_closed`], or [`Self::connect_lanes`] so the internal
+    /// dense A\* routing cache is always invalidated.
+    pub fn lanes(&self) -> &BTreeMap<LaneId, ZoneLane> {
+        &self.lanes
     }
 
     pub fn lane(&self, id: LaneId) -> Option<&ZoneLane> {
@@ -2101,12 +2939,17 @@ impl ZoneGraphTopology {
     }
 
     pub fn lane_mut(&mut self, id: LaneId) -> Option<&mut ZoneLane> {
-        self.lanes.get_mut(&id)
+        let lane = self.lanes.get_mut(&id)?;
+        self.astar_scratch.mark_dirty();
+        Some(lane)
     }
 
     pub fn set_lane_closed(&mut self, id: LaneId, closed: bool) -> bool {
         if let Some(lane) = self.lanes.get_mut(&id) {
-            lane.closed = closed;
+            if lane.closed != closed {
+                lane.closed = closed;
+                self.astar_scratch.mark_dirty();
+            }
             true
         } else {
             false
@@ -2127,6 +2970,7 @@ impl ZoneGraphTopology {
         if let Some(src) = self.lanes.get_mut(&from) {
             src.links
                 .push(ZoneLaneLink::new(to, kind).with_opposite_direction(opposite_direction));
+            self.astar_scratch.mark_dirty();
             true
         } else {
             false
@@ -2175,6 +3019,9 @@ impl ZoneGraphTopology {
         world_pos: Vec3,
         required_tags: &[&str],
     ) -> Option<(LaneId, f32, Vec3)> {
+        if !world_pos.is_finite() {
+            return None;
+        }
         let mut best: Option<(f32, LaneId, f32, Vec3)> = None;
         for (&id, lane) in &self.lanes {
             if !lane.is_traversable(required_tags) {
@@ -2183,10 +3030,13 @@ impl ZoneGraphTopology {
             let Some((along, dist_sq, closest)) = lane.nearest_point(world_pos) else {
                 continue;
             };
+            if !dist_sq.is_finite() || !along.is_finite() || !closest.is_finite() {
+                continue;
+            }
             let replace = match best {
                 None => true,
                 Some((best_sq, best_id, _, _)) => {
-                    (dist_sq.to_bits(), id) < (best_sq.to_bits(), best_id)
+                    dist_sq.total_cmp(&best_sq).then_with(|| id.cmp(&best_id)) == Ordering::Less
                 }
             };
             if replace {
@@ -2239,12 +3089,9 @@ impl ZoneGraphTopology {
                 continue;
             }
 
-            // Encode speed_limit descending deterministically via Reverse(f32::to_bits).
-            let key = (
-                side_rank,
-                Reverse(dest.speed_limit.max(0.0).to_bits()),
-                dest.id,
-            );
+            // Encode sanitized speed_limit descending deterministically via Reverse(f32::to_bits).
+            let safe_speed = sanitize_f32(dest.speed_limit, 0.0).max(0.0);
+            let key = (side_rank, Reverse(safe_speed.to_bits()), dest.id);
             let replace = match best {
                 None => true,
                 Some(cur) => key < cur,
@@ -2270,13 +3117,57 @@ impl ZoneGraphTopology {
         required_tags: &[&str],
         allow_lane_changes: bool,
     ) -> Option<ZoneLaneRoute> {
-        let start = self.lanes.get(&start_lane)?;
-        let goal = self.lanes.get(&goal_lane)?;
-        if !start.is_traversable(required_tags) || !goal.is_traversable(required_tags) {
+        let mut guard = self
+            .astar_scratch
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let scratch = &mut *guard;
+        if scratch.dirty {
+            scratch.rebuild_dense(&self.lanes);
+        }
+
+        let start_slot = scratch.slot_of(start_lane)?;
+        let goal_slot = scratch.slot_of(goal_lane)?;
+
+        let mut required_mask = 0u64;
+        let mut needs_tag_slice_check = false;
+        scratch.required_tag_ids.clear();
+        for &req in required_tags {
+            let Some(&tag_id) = scratch.tag_ids.get(req) else {
+                return None;
+            };
+            if tag_id < 64 {
+                required_mask |= 1u64 << tag_id;
+            } else {
+                needs_tag_slice_check = true;
+                scratch.required_tag_ids.push(tag_id);
+            }
+        }
+
+        let start_node = scratch.nodes[start_slot];
+        let goal_node = scratch.nodes[goal_slot];
+        if !start_node.is_open_directed()
+            || !goal_node.is_open_directed()
+            || !lane_passes_tags(
+                &start_node,
+                required_mask,
+                needs_tag_slice_check,
+                &scratch.required_tag_ids,
+                &scratch.lane_tags,
+            )
+            || !lane_passes_tags(
+                &goal_node,
+                required_mask,
+                needs_tag_slice_check,
+                &scratch.required_tag_ids,
+                &scratch.lane_tags,
+            )
+        {
             return None;
         }
 
-        if start_lane == goal_lane {
+        if start_slot == goal_slot {
             return Some(ZoneLaneRoute {
                 lanes: vec![start_lane],
                 steps: vec![ZoneLaneRouteStep {
@@ -2288,37 +3179,56 @@ impl ZoneGraphTopology {
             });
         }
 
-        let goal_anchor = goal.end_point();
-        let penalty = self.lane_change_penalty.max(0.0);
+        let start_anchor = start_node.end_point;
+        let goal_anchor = goal_node.end_point;
+        if !start_anchor.is_finite() || !goal_anchor.is_finite() {
+            return None;
+        }
+        let initial_h = start_anchor.distance(goal_anchor);
+        if !initial_h.is_finite() {
+            return None;
+        }
+        let penalty = sanitize_f32(self.lane_change_penalty, 0.0).max(0.0);
 
-        let mut g_scores: BTreeMap<LaneId, f32> = BTreeMap::new();
-        let mut came_from: BTreeMap<LaneId, (LaneId, LaneLinkKind)> = BTreeMap::new();
-        let mut closed_set: BTreeSet<LaneId> = BTreeSet::new();
-        let mut open = BinaryHeap::new();
+        let epoch = scratch.next_search_epoch();
+        scratch.open.clear();
 
-        g_scores.insert(start_lane, 0.0);
-        open.push(AStarQueueEntry {
-            f_score: start.end_point().distance(goal_anchor),
+        scratch.slot_states[start_slot] = AStarSlotState {
+            epoch,
+            closed: false,
             g_score: 0.0,
-            lane_id: start_lane,
+            parent_slot: NO_LANE_SLOT,
+            via_link: LaneLinkKind::Outgoing,
+        };
+        scratch.open.push(AStarDenseQueueEntry {
+            f_score: initial_h,
+            g_score: 0.0,
+            slot_idx: start_slot as u32,
         });
 
-        while let Some(current) = open.pop() {
-            if current.lane_id == goal_lane {
+        while let Some(current) = scratch.open.pop() {
+            let cur_slot = current.slot_idx as usize;
+            if cur_slot == goal_slot {
                 let mut rev_steps = Vec::new();
-                let mut cursor = goal_lane;
+                let mut cursor = goal_slot;
                 loop {
-                    let g = g_scores.get(&cursor).copied().unwrap_or(0.0);
-                    let via = came_from.get(&cursor).map(|(_, kind)| *kind);
+                    let st = scratch.slot_states[cursor];
+                    let g = if st.epoch == epoch { st.g_score } else { 0.0 };
+                    let (parent, via) = if st.epoch == epoch && st.parent_slot != NO_LANE_SLOT {
+                        (Some(st.parent_slot as usize), Some(st.via_link))
+                    } else {
+                        (None, None)
+                    };
+                    let lane_id = scratch.nodes[cursor].lane_id;
                     rev_steps.push(ZoneLaneRouteStep {
-                        lane_id: cursor,
+                        lane_id,
                         via_link: via,
                         cumulative_cost: g,
                     });
-                    if cursor == start_lane {
+                    if cursor == start_slot {
                         break;
                     }
-                    cursor = came_from.get(&cursor)?.0;
+                    cursor = parent?;
                 }
                 rev_steps.reverse();
                 let lanes = rev_steps.iter().map(|s| s.lane_id).collect();
@@ -2329,21 +3239,29 @@ impl ZoneGraphTopology {
                 });
             }
 
-            if !closed_set.insert(current.lane_id) {
+            let cur_state = &mut scratch.slot_states[cur_slot];
+            if cur_state.epoch == epoch && cur_state.closed {
                 continue;
             }
-            let Some(cur_lane) = self.lanes.get(&current.lane_id) else {
-                continue;
-            };
+            cur_state.epoch = epoch;
+            cur_state.closed = true;
 
-            for link in &cur_lane.links {
-                let traversable_link = match link.kind {
+            let cur_node = scratch.nodes[cur_slot];
+            let cur_end = cur_node.end_point;
+            if !cur_end.is_finite() {
+                continue;
+            }
+            let edge_start = cur_node.edge_start as usize;
+            let edge_end = edge_start + cur_node.edge_len as usize;
+
+            for edge in &scratch.edges[edge_start..edge_end] {
+                let traversable_link = match edge.kind {
                     LaneLinkKind::Outgoing
                     | LaneLinkKind::Merging
                     | LaneLinkKind::Splitting
                     | LaneLinkKind::Intersecting => true,
                     LaneLinkKind::AdjacentLeft | LaneLinkKind::AdjacentRight => {
-                        allow_lane_changes && !link.opposite_direction
+                        allow_lane_changes && !edge.opposite_direction
                     }
                     LaneLinkKind::Incoming => false,
                 };
@@ -2351,46 +3269,142 @@ impl ZoneGraphTopology {
                     continue;
                 }
 
-                let next_id = link.target_lane;
-                if closed_set.contains(&next_id) {
+                let next_slot = edge.target_slot as usize;
+                let prev_state = scratch.slot_states[next_slot];
+                if prev_state.epoch == epoch && prev_state.closed {
                     continue;
                 }
-                let Some(next_lane) = self.lanes.get(&next_id) else {
+                let next_node = scratch.nodes[next_slot];
+                if !next_node.is_open_directed()
+                    || !lane_passes_tags(
+                        &next_node,
+                        required_mask,
+                        needs_tag_slice_check,
+                        &scratch.required_tag_ids,
+                        &scratch.lane_tags,
+                    )
+                {
                     continue;
-                };
-                if !next_lane.is_traversable(required_tags) {
+                }
+                let next_end = next_node.end_point;
+                if !next_end.is_finite() {
                     continue;
                 }
 
-                let anchor_dist = cur_lane.end_point().distance(next_lane.end_point());
-                let step_cost = match link.kind {
+                let anchor_dist = cur_end.distance(next_end);
+                if !anchor_dist.is_finite() {
+                    continue;
+                }
+                let step_cost = match edge.kind {
                     LaneLinkKind::AdjacentLeft | LaneLinkKind::AdjacentRight => {
-                        let min_lateral = 0.5 * (cur_lane.width + next_lane.width);
+                        let min_lateral = 0.5 * (cur_node.width + next_node.width);
                         anchor_dist.max(min_lateral) + penalty
                     }
-                    _ => next_lane.total_length().max(anchor_dist).max(0.01),
+                    _ => next_node.total_length.max(anchor_dist).max(0.01),
                 };
+                if !step_cost.is_finite() {
+                    continue;
+                }
 
                 let tentative_g = current.g_score + step_cost;
-                let prev_best = g_scores.get(&next_id).copied().unwrap_or(f32::INFINITY);
+                if !tentative_g.is_finite() {
+                    continue;
+                }
+                let prev_best = if prev_state.epoch == epoch {
+                    prev_state.g_score
+                } else {
+                    f32::INFINITY
+                };
                 if tentative_g < prev_best {
-                    g_scores.insert(next_id, tentative_g);
-                    came_from.insert(next_id, (current.lane_id, link.kind));
-                    let h = if next_id == goal_lane {
+                    let h = if next_slot == goal_slot {
                         0.0
                     } else {
-                        next_lane.end_point().distance(goal_anchor)
+                        next_end.distance(goal_anchor)
                     };
-                    open.push(AStarQueueEntry {
-                        f_score: tentative_g + h,
+                    let f = tentative_g + h;
+                    if !h.is_finite() || !f.is_finite() {
+                        continue;
+                    }
+                    scratch.slot_states[next_slot] = AStarSlotState {
+                        epoch,
+                        closed: false,
                         g_score: tentative_g,
-                        lane_id: next_id,
+                        parent_slot: cur_slot as u32,
+                        via_link: edge.kind,
+                    };
+                    scratch.open.push(AStarDenseQueueEntry {
+                        f_score: f,
+                        g_score: tentative_g,
+                        slot_idx: edge.target_slot,
                     });
                 }
             }
         }
 
         None
+    }
+
+    /// Computes a canonical FNV-1a state digest over the lane graph topology and settings.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_f32(h, self.lane_change_penalty);
+        h = mix_usize(h, self.lanes.len());
+        for (&lane_id, lane) in &self.lanes {
+            h = mix_u32(h, lane_id.0);
+            h = mix_u32(h, lane.zone_id);
+            h = mix_usize(h, lane.points.len());
+            for &pt in &lane.points {
+                h = mix_vec3(h, pt);
+            }
+            h = mix_f32(h, lane.width);
+            h = mix_f32(h, lane.speed_limit);
+            h = mix_u8(
+                h,
+                match lane.direction {
+                    LaneDirection::None => 0,
+                    LaneDirection::Forward => 1,
+                    LaneDirection::Backward => 2,
+                },
+            );
+            h = mix_bool(h, lane.closed);
+            h = mix_usize(h, lane.tags.len());
+            for tag in &lane.tags {
+                h = mix_str(h, tag);
+            }
+            h = mix_usize(h, lane.links.len());
+            for link in &lane.links {
+                h = mix_u32(h, link.target_lane.0);
+                h = mix_u8(
+                    h,
+                    match link.kind {
+                        LaneLinkKind::Outgoing => 0,
+                        LaneLinkKind::Incoming => 1,
+                        LaneLinkKind::AdjacentLeft => 2,
+                        LaneLinkKind::AdjacentRight => 3,
+                        LaneLinkKind::Merging => 4,
+                        LaneLinkKind::Splitting => 5,
+                        LaneLinkKind::Intersecting => 6,
+                    },
+                );
+                h = mix_bool(h, link.opposite_direction);
+                match link.source_distance {
+                    Some(d) => {
+                        h = mix_u8(h, 1);
+                        h = mix_f32(h, d);
+                    }
+                    None => h = mix_u8(h, 0),
+                }
+                match link.target_distance {
+                    Some(d) => {
+                        h = mix_u8(h, 1);
+                        h = mix_f32(h, d);
+                    }
+                    None => h = mix_u8(h, 0),
+                }
+            }
+        }
+        h
     }
 }
 
@@ -3151,5 +4165,748 @@ mod tests {
             .sample_at_distance(along)
             .unwrap();
         assert!((sample_pos - Vec3::new(80.0, 5.0, -2.5)).length() < 1e-3);
+    }
+}
+
+#[cfg(test)]
+mod wave6_tests {
+    use super::*;
+    use crate::blackboard::BlackboardValue;
+
+    #[derive(Clone, Copy, PartialEq)]
+    struct OracleQueueEntry {
+        f_score: f32,
+        g_score: f32,
+        lane_id: LaneId,
+    }
+
+    impl Eq for OracleQueueEntry {}
+
+    impl Ord for OracleQueueEntry {
+        fn cmp(&self, other: &Self) -> Ordering {
+            other
+                .f_score
+                .total_cmp(&self.f_score)
+                .then_with(|| other.g_score.total_cmp(&self.g_score))
+                .then_with(|| other.lane_id.cmp(&self.lane_id))
+        }
+    }
+
+    impl PartialOrd for OracleQueueEntry {
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    fn oracle_route_lanes(
+        graph: &ZoneGraphTopology,
+        start_lane: LaneId,
+        goal_lane: LaneId,
+        required_tags: &[&str],
+        allow_lane_changes: bool,
+    ) -> Option<ZoneLaneRoute> {
+        let start = graph.lanes.get(&start_lane)?;
+        let goal = graph.lanes.get(&goal_lane)?;
+        if !start.is_traversable(required_tags) || !goal.is_traversable(required_tags) {
+            return None;
+        }
+        if start_lane == goal_lane {
+            return Some(ZoneLaneRoute {
+                lanes: vec![start_lane],
+                steps: vec![ZoneLaneRouteStep {
+                    lane_id: start_lane,
+                    via_link: None,
+                    cumulative_cost: 0.0,
+                }],
+                total_cost: 0.0,
+            });
+        }
+        let start_anchor = start.end_point();
+        let goal_anchor = goal.end_point();
+        if !start_anchor.is_finite() || !goal_anchor.is_finite() {
+            return None;
+        }
+        let initial_h = start_anchor.distance(goal_anchor);
+        if !initial_h.is_finite() {
+            return None;
+        }
+        let penalty = sanitize_f32(graph.lane_change_penalty, 0.0).max(0.0);
+
+        let mut g_scores: BTreeMap<LaneId, f32> = BTreeMap::new();
+        let mut came_from: BTreeMap<LaneId, (LaneId, LaneLinkKind)> = BTreeMap::new();
+        let mut closed_set: BTreeSet<LaneId> = BTreeSet::new();
+        let mut open = BinaryHeap::new();
+        g_scores.insert(start_lane, 0.0);
+        open.push(OracleQueueEntry {
+            f_score: initial_h,
+            g_score: 0.0,
+            lane_id: start_lane,
+        });
+
+        while let Some(current) = open.pop() {
+            if current.lane_id == goal_lane {
+                let mut rev_steps = Vec::new();
+                let mut cursor = goal_lane;
+                loop {
+                    let g = g_scores.get(&cursor).copied().unwrap_or(0.0);
+                    let via = came_from.get(&cursor).map(|(_, kind)| *kind);
+                    rev_steps.push(ZoneLaneRouteStep {
+                        lane_id: cursor,
+                        via_link: via,
+                        cumulative_cost: g,
+                    });
+                    if cursor == start_lane {
+                        break;
+                    }
+                    cursor = came_from.get(&cursor)?.0;
+                }
+                rev_steps.reverse();
+                let lanes = rev_steps.iter().map(|s| s.lane_id).collect();
+                return Some(ZoneLaneRoute {
+                    lanes,
+                    steps: rev_steps,
+                    total_cost: current.g_score,
+                });
+            }
+            if !closed_set.insert(current.lane_id) {
+                continue;
+            }
+            let Some(cur_lane) = graph.lanes.get(&current.lane_id) else {
+                continue;
+            };
+            let cur_end = cur_lane.end_point();
+            if !cur_end.is_finite() {
+                continue;
+            }
+            for link in &cur_lane.links {
+                let ok = match link.kind {
+                    LaneLinkKind::Outgoing
+                    | LaneLinkKind::Merging
+                    | LaneLinkKind::Splitting
+                    | LaneLinkKind::Intersecting => true,
+                    LaneLinkKind::AdjacentLeft | LaneLinkKind::AdjacentRight => {
+                        allow_lane_changes && !link.opposite_direction
+                    }
+                    LaneLinkKind::Incoming => false,
+                };
+                if !ok {
+                    continue;
+                }
+                let next_id = link.target_lane;
+                if closed_set.contains(&next_id) {
+                    continue;
+                }
+                let Some(next_lane) = graph.lanes.get(&next_id) else {
+                    continue;
+                };
+                if !next_lane.is_traversable(required_tags) {
+                    continue;
+                }
+                let next_end = next_lane.end_point();
+                if !next_end.is_finite() {
+                    continue;
+                }
+                let anchor_dist = cur_end.distance(next_end);
+                if !anchor_dist.is_finite() {
+                    continue;
+                }
+                let step_cost = match link.kind {
+                    LaneLinkKind::AdjacentLeft | LaneLinkKind::AdjacentRight => {
+                        let cur_w = sanitize_f32(cur_lane.width, 0.25).max(0.25);
+                        let next_w = sanitize_f32(next_lane.width, 0.25).max(0.25);
+                        anchor_dist.max(0.5 * (cur_w + next_w)) + penalty
+                    }
+                    _ => sanitize_f32(next_lane.total_length(), 0.0)
+                        .max(0.0)
+                        .max(anchor_dist)
+                        .max(0.01),
+                };
+                if !step_cost.is_finite() {
+                    continue;
+                }
+                let tentative_g = current.g_score + step_cost;
+                if !tentative_g.is_finite() {
+                    continue;
+                }
+                let prev_best = g_scores.get(&next_id).copied().unwrap_or(f32::INFINITY);
+                if tentative_g < prev_best {
+                    let h = if next_id == goal_lane {
+                        0.0
+                    } else {
+                        next_end.distance(goal_anchor)
+                    };
+                    let f = tentative_g + h;
+                    if !h.is_finite() || !f.is_finite() {
+                        continue;
+                    }
+                    g_scores.insert(next_id, tentative_g);
+                    came_from.insert(next_id, (current.lane_id, link.kind));
+                    open.push(OracleQueueEntry {
+                        f_score: f,
+                        g_score: tentative_g,
+                        lane_id: next_id,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    fn oracle_find_and_claim_slot_filtered(
+        registry: &mut SmartObjectRegistry,
+        query: &SmartObjectClaimQuery,
+    ) -> Option<SlotClaimHandle> {
+        if !query.query_pos.is_finite() {
+            return None;
+        }
+        let max_dist_sq = match query.max_distance {
+            None => None,
+            Some(d) if d.is_nan() || d < 0.0 => return None,
+            Some(d) if d.is_infinite() => None,
+            Some(d) => Some(d * d),
+        };
+        let req_refs: Vec<&str> = query.required_tags.iter().map(String::as_str).collect();
+        let mut best: Option<(bool, f32, SmartObjectId, usize)> = None;
+        for (&object_id, obj) in &registry.objects {
+            if !obj.enabled {
+                continue;
+            }
+            for (slot_index, slot) in obj.slots.iter().enumerate() {
+                if !slot.enabled
+                    || !slot.matches_activity_tags(
+                        &obj.activity_tags,
+                        obj.tag_merging_policy,
+                        &req_refs,
+                    )
+                    || !slot.matches_user_tags(&obj.required_user_tags, &query.user_tags)
+                {
+                    continue;
+                }
+                let needs_preemption = match slot.state {
+                    SmartObjectSlotState::Free => false,
+                    SmartObjectSlotState::Claimed {
+                        agent_id: holder,
+                        priority: holder_prio,
+                        expires_at_tick,
+                        ..
+                    } => {
+                        if expires_at_tick.is_some_and(|exp| registry.current_tick >= exp) {
+                            false
+                        } else if holder != query.agent_id && query.priority > holder_prio {
+                            true
+                        } else {
+                            continue;
+                        }
+                    }
+                    SmartObjectSlotState::Occupied { .. } => continue,
+                };
+                let Some((entry_pos, _)) = obj.slot_world_transform(slot_index) else {
+                    continue;
+                };
+                let dist_sq = query.query_pos.distance_squared(entry_pos);
+                if !dist_sq.is_finite() {
+                    continue;
+                }
+                if let Some(limit_sq) = max_dist_sq
+                    && dist_sq > limit_sq
+                {
+                    continue;
+                }
+                let cand = (needs_preemption, dist_sq, object_id, slot_index);
+                if best.is_none_or(|cur| {
+                    cand.0
+                        .cmp(&cur.0)
+                        .then_with(|| cand.1.total_cmp(&cur.1))
+                        .then_with(|| cand.2.cmp(&cur.2))
+                        .then_with(|| cand.3.cmp(&cur.3))
+                        == Ordering::Less
+                }) {
+                    best = Some(cand);
+                }
+            }
+        }
+        let (_, _, object_id, slot_index) = best?;
+        registry
+            .claim_slot(
+                object_id,
+                slot_index,
+                query.agent_id,
+                query.priority,
+                query.reservation_ttl_ticks,
+            )
+            .ok()
+    }
+
+    #[test]
+    fn statetree_scratch_reuse_fallback_and_digest_parity() {
+        let mut tree = StateTreeAsset::new("wave6_tree", "Root");
+        let root = tree.root;
+        let active = tree.add_child(root, "Active").unwrap();
+        let locked = tree.add_child(root, "Locked").unwrap();
+        let alt = tree.add_child(root, "Alt").unwrap();
+        let sub_a = tree.add_child(active, "SubA").unwrap();
+        let sub_b = tree.add_child(active, "SubB").unwrap();
+
+        tree.node_mut(locked)
+            .unwrap()
+            .enter_conditions
+            .push(WorldCondition::Equals {
+                key: "unlock".into(),
+                value: BlackboardValue::Bool(true),
+            });
+
+        // High-priority event targets Locked (fails enter condition) -> lazy sort falls back to sub_b!
+        tree.node_mut(sub_a).unwrap().transitions.push(
+            StateTransition::to_state(StateTransitionTrigger::OnEvent("go".into()), locked)
+                .with_priority(TransitionPriority::Critical),
+        );
+        tree.node_mut(sub_a).unwrap().transitions.push(
+            StateTransition::to_state(StateTransitionTrigger::OnEvent("go".into()), sub_b)
+                .with_priority(TransitionPriority::High),
+        );
+        tree.node_mut(sub_b).unwrap().transitions.push(
+            StateTransition::to_state(StateTransitionTrigger::OnEvent("back".into()), sub_a)
+                .with_priority(TransitionPriority::Normal),
+        );
+        tree.node_mut(active).unwrap().transitions.push(
+            StateTransition::to_state(StateTransitionTrigger::OnEvent("escape".into()), alt)
+                .with_priority(TransitionPriority::Medium),
+        );
+        tree.node_mut(alt).unwrap().transitions.push(
+            StateTransition::to_state(StateTransitionTrigger::OnStateFailed, active)
+                .with_priority(TransitionPriority::High),
+        );
+        tree.node_mut(alt).unwrap().transitions.push(
+            StateTransition::to_state(StateTransitionTrigger::OnStateCompleted, active)
+                .with_priority(TransitionPriority::Low),
+        );
+
+        let mut bb = Blackboard::new();
+        bb.set_bool("unlock", false);
+        let mut inst = StateTreeInstance::new();
+        inst.start(&tree, &mut bb).unwrap();
+        assert_eq!(inst.active_path, vec![root, active, sub_a]);
+
+        // Warm transition + event table scratch with duplicate event tags and fallback.
+        for i in 0..12 {
+            inst.send_event(format!("noise_{i}"));
+        }
+        inst.send_event("go");
+        inst.send_event("go");
+        let step1 = inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(step1.exited_states, vec![sub_a]);
+        assert_eq!(step1.entered_states, vec![sub_b]);
+        assert_eq!(step1.sustained_states, vec![root, active]);
+
+        let cand_ptr = inst.scratch.candidates.as_ptr();
+        let cand_cap = inst.scratch.candidates.capacity();
+        let ev_ptr = inst.scratch.event_table_slots.as_ptr();
+        let ev_cap = inst.scratch.event_table_slots.capacity();
+        let path_ptr = inst.active_path.as_ptr();
+        let path_cap = inst.active_path.capacity();
+
+        // Steady-state ping-pong transitions must reuse all scratch buffers with zero reallocation.
+        for tick in 0..32 {
+            for i in 0..8 {
+                inst.send_event(format!("noise_{i}"));
+            }
+            if tick % 2 == 0 {
+                inst.send_event("back");
+            } else {
+                inst.send_event("go");
+            }
+            let _ = inst.step_tick(&tree, &mut bb).unwrap();
+            assert_eq!(inst.scratch.candidates.as_ptr(), cand_ptr);
+            assert_eq!(inst.scratch.candidates.capacity(), cand_cap);
+            assert_eq!(inst.scratch.event_table_slots.as_ptr(), ev_ptr);
+            assert_eq!(inst.scratch.event_table_slots.capacity(), ev_cap);
+            assert_eq!(inst.active_path.as_ptr(), path_ptr);
+            assert_eq!(inst.active_path.capacity(), path_cap);
+        }
+
+        // Round-trip serialization ignores scratch while keeping PartialEq and state_digest identical.
+        let digest_before = inst.state_digest();
+        let cloned = inst.clone();
+        assert_eq!(inst, cloned);
+        assert_eq!(cloned.state_digest(), digest_before);
+
+        // Completion transition uses reusable completion_candidates buffer.
+        inst.send_event("escape");
+        let esc = inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(esc.active_path, vec![root, alt]);
+        inst.complete_active_state(StateRunStatus::Failed);
+        let recovered = inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(recovered.active_path, vec![root, active, sub_a]);
+        let comp_ptr = inst.scratch.completion_candidates.as_ptr();
+        let comp_cap = inst.scratch.completion_candidates.capacity();
+        assert!(comp_cap > 0);
+        inst.send_event("escape");
+        inst.step_tick(&tree, &mut bb).unwrap();
+        inst.complete_active_state(StateRunStatus::Failed);
+        inst.step_tick(&tree, &mut bb).unwrap();
+        assert_eq!(inst.scratch.completion_candidates.as_ptr(), comp_ptr);
+        assert_eq!(inst.scratch.completion_candidates.capacity(), comp_cap);
+    }
+
+    #[test]
+    fn smartobject_zero_alloc_slice_claim_and_distance_reject_parity() {
+        let mut fast_reg = SmartObjectRegistry::new();
+        let mut oracle_reg = SmartObjectRegistry::new();
+
+        let bench_def = SmartObjectDef::new("bench")
+            .with_activity_tag("sit")
+            .with_activity_tag("rest")
+            .with_slot(SmartObjectSlotTemplate::new(
+                "left",
+                "seat",
+                Vec3::new(-1.5, 0.0, 0.25),
+            ))
+            .with_slot(SmartObjectSlotTemplate::new(
+                "right",
+                "seat",
+                Vec3::new(1.5, 0.0, -0.25),
+            ))
+            .with_slot(
+                SmartObjectSlotTemplate::new("vip", "seat", Vec3::new(0.0, 0.0, 1.0))
+                    .with_required_user_tag("vip"),
+            )
+            .with_slot(
+                SmartObjectSlotTemplate::new("origin_slot", "stand", Vec3::ZERO)
+                    .with_activity_tag("idle"),
+            );
+
+        let override_def = SmartObjectDef::new("booth")
+            .with_activity_tag("sit")
+            .with_tag_merging_policy(TagMergingPolicy::Override)
+            .with_slot(
+                SmartObjectSlotTemplate::new("s0", "terminal", Vec3::new(2.0, 0.0, 0.0))
+                    .with_activity_tag("hack"),
+            );
+
+        for i in 0..64u32 {
+            let angle = (i as f32) * 0.37;
+            let pos = Vec3::new((i as f32) * 4.0, 0.0, ((i % 8) as f32) * 3.0);
+            let rot = Quat::from_rotation_y(angle);
+            let def = if i % 7 == 0 { &override_def } else { &bench_def };
+            fast_reg.register_object(def, pos, rot);
+            oracle_reg.register_object(def, pos, rot);
+        }
+
+        let mut vip_tags = BTreeSet::new();
+        vip_tags.insert("vip".into());
+
+        // Compare slice API, filtered API, and reference oracle across rotated multi-slot objects.
+        for agent in 1..40u64 {
+            let qpos = Vec3::new((agent as f32) * 6.5, 0.0, ((agent % 5) as f32) * 4.0);
+            let (tags_slice, tags_owned, user_opt, user_owned, max_d, prio): (
+                &[&str],
+                Vec<String>,
+                Option<&BTreeSet<String>>,
+                BTreeSet<String>,
+                Option<f32>,
+                ClaimPriority,
+            ) = match agent % 4 {
+                0 => (&["sit"], vec!["sit".into()], None, BTreeSet::new(), Some(25.0), ClaimPriority::Normal),
+                1 => (&["idle"], vec!["idle".into()], None, BTreeSet::new(), Some(18.0), ClaimPriority::Low),
+                2 => (&["sit", "rest"], vec!["sit".into(), "rest".into()], Some(&vip_tags), vip_tags.clone(), Some(40.0), ClaimPriority::High),
+                _ => (&["hack"], vec!["hack".into()], None, BTreeSet::new(), None, ClaimPriority::AboveNormal),
+            };
+
+            let fast_claim = fast_reg.find_and_claim_slot_with_tags(
+                EntityId(agent),
+                qpos,
+                tags_slice,
+                user_opt,
+                max_d,
+                prio,
+                Some(10),
+            );
+            let oracle_claim = oracle_find_and_claim_slot_filtered(
+                &mut oracle_reg,
+                &SmartObjectClaimQuery {
+                    agent_id: EntityId(agent),
+                    query_pos: qpos,
+                    required_tags: tags_owned,
+                    user_tags: user_owned,
+                    max_distance: max_d,
+                    priority: prio,
+                    reservation_ttl_ticks: Some(10),
+                },
+            );
+            assert_eq!(fast_claim, oracle_claim, "claim mismatch at agent {agent}");
+            assert_eq!(
+                fast_reg.state_digest(),
+                oracle_reg.state_digest(),
+                "digest mismatch at agent {agent}"
+            );
+        }
+
+        // Single-tag shortcut matches oracle identically.
+        let short_fast = fast_reg.find_and_claim_slot(EntityId(200), Vec3::new(12.0, 0.0, 3.0), "sit");
+        let short_oracle = oracle_find_and_claim_slot_filtered(
+            &mut oracle_reg,
+            &SmartObjectClaimQuery {
+                agent_id: EntityId(200),
+                query_pos: Vec3::new(12.0, 0.0, 3.0),
+                required_tags: vec!["sit".into()],
+                user_tags: BTreeSet::new(),
+                max_distance: None,
+                priority: ClaimPriority::Normal,
+                reservation_ttl_ticks: None,
+            },
+        );
+        assert_eq!(short_fast, short_oracle);
+        assert_eq!(fast_reg.state_digest(), oracle_reg.state_digest());
+
+        // Filtered API matches oracle identically under preemption.
+        let pre_query = SmartObjectClaimQuery {
+            agent_id: EntityId(201),
+            query_pos: Vec3::new(12.0, 0.0, 3.0),
+            required_tags: vec!["sit".into()],
+            user_tags: BTreeSet::new(),
+            max_distance: Some(12.0),
+            priority: ClaimPriority::High,
+            reservation_ttl_ticks: Some(5),
+        };
+        assert_eq!(
+            fast_reg.find_and_claim_slot_filtered(&pre_query),
+            oracle_find_and_claim_slot_filtered(&mut oracle_reg, &pre_query)
+        );
+        assert_eq!(fast_reg.state_digest(), oracle_reg.state_digest());
+    }
+
+    #[test]
+    fn zonegraph_dense_epoch_astar_route_parity_and_scratch_reuse() {
+        let mut graph = ZoneGraphTopology::new();
+        let cols = 16u32;
+        let rows = 8u32;
+        for r in 0..rows {
+            for c in 0..cols {
+                let id = LaneId(r * cols + c + 1);
+                let x0 = (c as f32) * 10.0;
+                let z0 = (r as f32) * 4.0;
+                let mut lane = ZoneLane::new(
+                    id,
+                    r,
+                    vec![Vec3::new(x0, 0.0, z0), Vec3::new(x0 + 10.0, 0.0, z0)],
+                    3.5,
+                    15.0 + (r as f32) * 2.0,
+                )
+                .with_tag("common");
+                if r % 2 == 0 {
+                    lane = lane.with_tag("even_row");
+                }
+                if (r * 3 + c) % 13 == 0 && !(r == 0 && c == 0) && !(r == rows - 1 && c == cols - 1)
+                {
+                    lane = lane.with_closed(true);
+                }
+                // Exercise the >64-tag dense slice fallback alongside the u64 mask fast path.
+                lane = lane.with_tag(format!("unique_tag_{}", r * cols + c));
+                graph.add_lane(lane);
+            }
+        }
+        for r in 0..rows {
+            for c in 0..cols {
+                let id = LaneId(r * cols + c + 1);
+                if c + 1 < cols {
+                    let next = LaneId(r * cols + c + 2);
+                    let kind = match (r + c) % 3 {
+                        0 => LaneLinkKind::Outgoing,
+                        1 => LaneLinkKind::Merging,
+                        _ => LaneLinkKind::Splitting,
+                    };
+                    graph.connect_lanes(id, next, kind, false);
+                }
+                if r + 1 < rows {
+                    let adj = LaneId((r + 1) * cols + c + 1);
+                    graph.connect_adjacent_lanes(id, adj, (r + c) % 7 == 0);
+                }
+            }
+        }
+
+        let start = LaneId(1);
+        let goal = LaneId(rows * cols);
+        let digest_before = graph.state_digest();
+
+        let fast_with_lc = graph.route_lanes(start, goal, &["common"], true);
+        let oracle_with_lc = oracle_route_lanes(&graph, start, goal, &["common"], true);
+        assert_eq!(fast_with_lc, oracle_with_lc);
+        assert!(fast_with_lc.is_some());
+
+        // Exercise >64-tag slice fallback returning Ok on a single-lane match.
+        let self_tag = format!("unique_tag_{}", rows * cols - 1);
+        assert_eq!(
+            graph.route_lanes(goal, goal, &["common", self_tag.as_str()], true),
+            oracle_route_lanes(&graph, goal, goal, &["common", self_tag.as_str()], true)
+        );
+
+        // Warm open heap + scratch across all test queries before asserting steady-state reuse.
+        for step in 0..40u32 {
+            let s = LaneId((step % (rows * cols)) + 1);
+            let g = LaneId(((step * 17 + 9) % (rows * cols)) + 1);
+            let allow_lc = step % 2 == 0;
+            let unique_tag = format!("unique_tag_{}", (step * 17 + 9) % (rows * cols));
+            let tags: &[&str] = match step % 3 {
+                0 => &["common"],
+                1 => &["common", "even_row"],
+                _ => &["common", unique_tag.as_str()],
+            };
+            assert_eq!(
+                graph.route_lanes(s, g, tags, allow_lc),
+                oracle_route_lanes(&graph, s, g, tags, allow_lc),
+                "warmup route mismatch at step {step}"
+            );
+        }
+
+        let (states_ptr, states_cap, nodes_ptr, edges_ptr, open_cap) = {
+            let guard = graph.astar_scratch.0.lock().unwrap();
+            (
+                guard.slot_states.as_ptr(),
+                guard.slot_states.capacity(),
+                guard.nodes.as_ptr(),
+                guard.edges.as_ptr(),
+                guard.open.capacity(),
+            )
+        };
+
+        // Repeated steady-state queries reuse all buffers with zero reallocation.
+        for step in 0..40u32 {
+            let s = LaneId((step % (rows * cols)) + 1);
+            let g = LaneId(((step * 17 + 9) % (rows * cols)) + 1);
+            let allow_lc = step % 2 == 0;
+            let unique_tag = format!("unique_tag_{}", (step * 17 + 9) % (rows * cols));
+            let tags: &[&str] = match step % 3 {
+                0 => &["common"],
+                1 => &["common", "even_row"],
+                _ => &["common", unique_tag.as_str()],
+            };
+            assert_eq!(
+                graph.route_lanes(s, g, tags, allow_lc),
+                oracle_route_lanes(&graph, s, g, tags, allow_lc),
+                "route mismatch at step {step}"
+            );
+            let guard = graph.astar_scratch.0.lock().unwrap();
+            assert!(!guard.dirty);
+            assert_eq!(guard.slot_states.as_ptr(), states_ptr);
+            assert_eq!(guard.slot_states.capacity(), states_cap);
+            assert_eq!(guard.nodes.as_ptr(), nodes_ptr);
+            assert_eq!(guard.edges.as_ptr(), edges_ptr);
+            assert_eq!(guard.open.capacity(), open_cap);
+        }
+
+        // Topology mutation marks dirty and produces exact rerouted parity.
+        assert!(graph.set_lane_closed(LaneId(2), true));
+        assert_eq!(
+            graph.route_lanes(start, goal, &["common"], true),
+            oracle_route_lanes(&graph, start, goal, &["common"], true)
+        );
+        assert_ne!(graph.state_digest(), digest_before);
+        let cloned = graph.clone();
+        assert_eq!(graph, cloned);
+        assert_eq!(graph.state_digest(), cloned.state_digest());
+    }
+
+    #[test]
+    fn zonegraph_lane_mut_invalidates_dense_routing_cache() {
+        let mut graph = ZoneGraphTopology::new();
+        let l1 = LaneId(1);
+        let l2 = LaneId(2);
+        let l3 = LaneId(3);
+        let l4 = LaneId(4);
+        graph.add_lane(
+            ZoneLane::new(
+                l1,
+                0,
+                vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0)],
+                3.5,
+                15.0,
+            )
+            .with_tag("car"),
+        );
+        graph.add_lane(
+            ZoneLane::new(
+                l2,
+                0,
+                vec![Vec3::new(10.0, 0.0, 0.0), Vec3::new(20.0, 0.0, 0.0)],
+                3.5,
+                15.0,
+            )
+            .with_tag("car"),
+        );
+        graph.add_lane(
+            ZoneLane::new(
+                l3,
+                0,
+                vec![Vec3::new(20.0, 0.0, 0.0), Vec3::new(30.0, 0.0, 0.0)],
+                3.5,
+                15.0,
+            )
+            .with_tag("car"),
+        );
+        graph.add_lane(
+            ZoneLane::new(
+                l4,
+                1,
+                vec![Vec3::new(10.0, 0.0, 4.0), Vec3::new(20.0, 0.0, 4.0)],
+                3.5,
+                15.0,
+            )
+            .with_tag("car"),
+        );
+        graph.connect_lanes(l1, l2, LaneLinkKind::Outgoing, false);
+        graph.connect_lanes(l2, l3, LaneLinkKind::Outgoing, false);
+        graph.connect_lanes(l1, l4, LaneLinkKind::Outgoing, false);
+        graph.connect_lanes(l4, l3, LaneLinkKind::Outgoing, false);
+
+        // Read-only accessor reflects all lanes.
+        assert_eq!(graph.lanes().len(), 4);
+
+        // Warm dense cache.
+        let initial = graph.route_lanes(l1, l3, &["car"], true);
+        assert_eq!(initial, oracle_route_lanes(&graph, l1, l3, &["car"], true));
+        assert_eq!(initial.as_ref().unwrap().lanes, vec![l1, l2, l3]);
+        assert!(!graph.astar_scratch.0.lock().unwrap().dirty);
+
+        // No-op lookups / unchanged closed state must not spuriously dirty the cache.
+        assert!(graph.lane_mut(LaneId(999)).is_none());
+        assert!(!graph.astar_scratch.0.lock().unwrap().dirty);
+        assert!(graph.set_lane_closed(l2, false));
+        assert!(!graph.astar_scratch.0.lock().unwrap().dirty);
+
+        // Same-length mutation via lane_mut (closing a lane) must invalidate cache.
+        graph.lane_mut(l2).unwrap().closed = true;
+        assert!(graph.astar_scratch.0.lock().unwrap().dirty);
+        let rerouted = graph.route_lanes(l1, l3, &["car"], true);
+        assert_eq!(rerouted, oracle_route_lanes(&graph, l1, l3, &["car"], true));
+        assert_eq!(rerouted.as_ref().unwrap().lanes, vec![l1, l4, l3]);
+
+        // Tag removal via lane_mut must invalidate cache.
+        graph.lane_mut(l4).unwrap().tags.remove("car");
+        assert!(graph.route_lanes(l1, l3, &["car"], true).is_none());
+        assert_eq!(
+            graph.route_lanes(l1, l3, &["car"], true),
+            oracle_route_lanes(&graph, l1, l3, &["car"], true)
+        );
+
+        // Re-opening l2 and removing its outgoing link via lane_mut must invalidate cache.
+        {
+            let lane = graph.lane_mut(l2).unwrap();
+            lane.closed = false;
+            lane.links.clear();
+        }
+        assert!(graph.route_lanes(l1, l3, &["car"], true).is_none());
+        assert_eq!(
+            graph.route_lanes(l1, l3, &["car"], true),
+            oracle_route_lanes(&graph, l1, l3, &["car"], true)
+        );
+
+        // Geometry mutation via lane_mut must invalidate cache.
+        graph.lane_mut(l4).unwrap().tags.insert("car".into());
+        graph.lane_mut(l4).unwrap().points =
+            vec![Vec3::new(10.0, 0.0, 50.0), Vec3::new(20.0, 0.0, 50.0)];
+        assert_eq!(
+            graph.route_lanes(l1, l3, &["car"], true),
+            oracle_route_lanes(&graph, l1, l3, &["car"], true)
+        );
     }
 }

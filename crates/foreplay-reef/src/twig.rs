@@ -3,8 +3,7 @@
 //! from its neighbours, forks when it has gone far enough, and stops when it meets another branch
 //! or the edge of the colony.
 
-use std::collections::HashMap;
-
+use crate::piece::FastMap;
 use bevy_math::Vec3;
 use foreplay_quarry::noise::{Rng, noise};
 
@@ -58,7 +57,7 @@ pub(crate) fn grow(
     let mut nodes: Vec<Node> = Vec::new();
     let mut stems: Vec<u32> = Vec::new();
     let cell = |p: Vec3| ((p / h.apart).floor()).to_array().map(|v| v as i32);
-    let mut near: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
+    let mut near: FastMap<[i32; 3], Vec<usize>> = FastMap::default();
     let mut tips = Vec::new();
     let mut stem = 0;
     // where each branch began, and how far from the root

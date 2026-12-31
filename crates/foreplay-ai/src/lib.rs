@@ -47,6 +47,7 @@ pub mod companion;
 pub mod crowd;
 pub mod encounter_director;
 pub mod eyes;
+pub(crate) mod finite_math;
 pub mod flock;
 pub mod flow_lane;
 pub mod goap;
@@ -202,12 +203,8 @@ impl Default for AiAgentComponent {
 impl AiAgentComponent {
     pub fn new(position: Vec3, forward: Vec3) -> Self {
         Self {
-            position,
-            forward: if forward.length_squared() > 0.0 {
-                forward.normalize()
-            } else {
-                Vec3::NEG_Z
-            },
+            position: finite_math::sanitize_vec3(position, Vec3::ZERO),
+            forward: finite_math::sanitize_unit_vec3(forward, Vec3::NEG_Z),
             ..Self::default()
         }
     }
@@ -247,8 +244,11 @@ impl AiAgentComponent {
             self.blackboard.set_entity("primary_threat", top.source);
             self.blackboard
                 .set_float("primary_threat_confidence", f64::from(top.confidence));
+            self.blackboard
+                .set_vec3("primary_threat_pos", top.last_known_position);
         } else {
             self.blackboard.remove("primary_threat");
+            self.blackboard.remove("primary_threat_pos");
             self.blackboard.set_float("primary_threat_confidence", 0.0);
         }
 
@@ -331,6 +331,41 @@ impl AiAgentComponent {
         self.planner = snap.planner;
         self.root_task = snap.root_task;
         self.active_plan = snap.active_plan;
+    }
+
+    /// Computes a canonical FNV-1a state digest across kinematics, blackboard, perception,
+    /// utility brain, planner configuration, and active HTN plan.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = finite_math::fnv1a_init();
+        h = finite_math::mix_u64(h, self.tick);
+        h = finite_math::mix_vec3(h, self.position);
+        h = finite_math::mix_vec3(h, self.forward);
+        h = finite_math::mix_vec3(h, self.velocity);
+        h = finite_math::mix_u64(h, self.blackboard.state_digest());
+        h = finite_math::mix_u64(h, self.perception.state_digest());
+        h = finite_math::mix_u64(h, self.utility_brain.state_digest());
+        h = finite_math::mix_usize(h, self.planner.max_depth);
+        h = finite_math::mix_usize(h, self.planner.max_expansions);
+        match &self.root_task {
+            Some(root) => {
+                h = finite_math::mix_u8(h, 1);
+                h = finite_math::mix_str(h, root);
+            }
+            None => {
+                h = finite_math::mix_u8(h, 0);
+            }
+        }
+        match &self.active_plan {
+            Some(plan) => {
+                h = finite_math::mix_u8(h, 1);
+                h = finite_math::mix_u64(h, plan.state_digest());
+            }
+            None => {
+                h = finite_math::mix_u8(h, 0);
+            }
+        }
+        h
     }
 }
 

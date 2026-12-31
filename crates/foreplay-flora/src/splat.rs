@@ -1179,6 +1179,84 @@ fn jacobi_cov_to_quat_scale(cov: Mat3, leaf_size: f32) -> (Quat, Vec3) {
     (Quat::from_mat3(&basis).normalize(), scale)
 }
 
+// ============================================================================
+// 7. ImpostorSilhouetteStrip (canonical MPL-2.0 definition in foreplay-core::omm_impostor)
+// ============================================================================
+
+pub use foreplay_core::omm_impostor::{
+    IMPOSTOR_OUTLINE_NEAR, IMPOSTOR_OUTLINE_REACH, IMPOSTOR_OUTLINE_ROWS, IMPOSTOR_OUTLINE_STRIPS,
+    IMPOSTOR_OUTLINE_TURNS, ImpostorOutlineLut, ImpostorSilhouetteStrip,
+    WGSL_IMPOSTOR_SILHOUETTE_STRIP,
+};
+
+/// Flora [`TreeModel`] baking helper for [`ImpostorOutlineLut`].
+pub trait ImpostorOutlineLutTreeExt {
+    /// Bake a tight `16×18 × 8` silhouette LUT directly from a [`TreeModel`]'s bark + leaf geometry
+    /// by projecting points onto an `8×8` hemi-octahedral software coverage/depth atlas (`64×64` cells).
+    fn bake_from_tree_model(model: &TreeModel) -> Self;
+}
+
+impl ImpostorOutlineLutTreeExt for ImpostorOutlineLut {
+    fn bake_from_tree_model(model: &TreeModel) -> Self {
+        let centre = Vec3::new(0.0, model.height * 0.5, 0.0);
+        let mut pts = Vec::with_capacity(model.bark.len() / 4 + model.leaves.len() / 2 + 2);
+        for bv in model.bark.iter().step_by(4) {
+            pts.push(Vec3::from_array(bv.pos));
+        }
+        for lv in model.leaves.iter().step_by(2) {
+            pts.push(Vec3::from_array(lv.pos));
+        }
+        Self::bake_from_points(&pts, centre, model.radius)
+    }
+}
+
+/// Result of iterative depth-parallax view reconstruction on an impostor card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImpostorParallaxHit {
+    pub uv: [f32; 2],
+    pub depth: f32,
+    pub alpha: f32,
+    pub steps_taken: u32,
+}
+
+/// Iterative depth-parallax view reconstruction (`impostor.js` `PARALLAX_STEPS`, `damp = 0.65`)
+/// matching [`WGSL_IMPOSTOR_SILHOUETTE_STRIP`].
+///
+/// `sample_depth_alpha(uv)` returns `(normalized_depth_0_to_1, coverage_alpha_0_to_1)`.
+#[must_use]
+pub fn reconstruct_impostor_parallax_cpu<F: Fn([f32; 2]) -> (f32, f32)>(
+    start_uv: [f32; 2],
+    view_local: Vec3,
+    steps: u32,
+    sample_depth_alpha: F,
+) -> Option<ImpostorParallaxHit> {
+    let vz = view_local.z.abs().max(0.25);
+    let ray_step = [view_local.x / vz, -view_local.y / vz];
+    let mut uv = start_uv;
+    let max_steps = steps.clamp(1, 8);
+    let mut last_hit = None;
+
+    for i in 0..max_steps {
+        if uv[0] < 0.0 || uv[0] > 1.0 || uv[1] < 0.0 || uv[1] > 1.0 {
+            break;
+        }
+        let (d, a) = sample_depth_alpha(uv);
+        if a <= 0.05 {
+            break;
+        }
+        last_hit = Some(ImpostorParallaxHit {
+            uv,
+            depth: d,
+            alpha: a,
+            steps_taken: i + 1,
+        });
+        let delta = (0.5 - d) * 0.65 / max_steps as f32;
+        uv[0] = (uv[0] + ray_step[0] * delta).clamp(0.0, 1.0);
+        uv[1] = (uv[1] + ray_step[1] * delta).clamp(0.0, 1.0);
+    }
+    last_hit
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1190,6 +1268,60 @@ mod tests {
         assert_eq!(std::mem::size_of::<RelightableFloraSplat48>(), 48);
         assert_eq!(std::mem::size_of::<LightFieldKan2KiB>(), 2048);
         assert_eq!(std::mem::size_of::<FarCanopyAggregate64>(), 64);
+        assert_eq!(std::mem::size_of::<ImpostorSilhouetteStrip>(), 16);
+    }
+
+    #[test]
+    fn impostor_silhouette_strip_eliminates_sky_overdraw_and_naga_validates() {
+        let spruce = grow::grow(&species::SPRUCE, 17);
+        let lut = ImpostorOutlineLut::bake_from_tree_model(&spruce);
+        assert_eq!(
+            lut.strips.len(),
+            IMPOSTOR_OUTLINE_ROWS * IMPOSTOR_OUTLINE_TURNS * IMPOSTOR_OUTLINE_STRIPS
+        );
+        let cover = lut.average_coverage_at(0.0);
+        assert!(
+            cover > 0.05 && cover < 0.70,
+            "tight silhouette strip coverage should beat full quad (1.0), got {cover}"
+        );
+
+        let birch = grow::grow(&species::BIRCH, 17);
+        let birch_lut = ImpostorOutlineLut::bake_from_tree_model(&birch);
+        let birch_cover = birch_lut.average_coverage_at(0.0);
+        assert!(
+            birch_cover > 0.05 && birch_cover < 0.85,
+            "birch impostor strips should tighten relative to full square, got {birch_cover}"
+        );
+
+        let oak = grow::grow(&species::OAK, 17);
+        let oak_lut = ImpostorOutlineLut::bake_from_tree_model(&oak);
+        let oak_strips = oak_lut.lookup_strips(Vec3::Z);
+        assert!(
+            oak_strips[0].area() < oak_strips[4].area() + 0.05,
+            "oak trunk strip should not exceed crown strip area"
+        );
+
+        let hit = reconstruct_impostor_parallax_cpu(
+            [0.5, 0.5],
+            Vec3::new(0.25, 0.1, 0.96),
+            5,
+            |uv| {
+                let r = ((uv[0] - 0.5).powi(2) + (uv[1] - 0.5).powi(2)).sqrt();
+                if r < 0.45 { (0.35, 0.95) } else { (0.5, 0.0) }
+            },
+        )
+        .expect("center parallax ray hits crown");
+        assert_eq!(hit.steps_taken, 5);
+        assert!(hit.alpha > 0.9);
+
+        let module = naga::front::wgsl::parse_str(WGSL_IMPOSTOR_SILHOUETTE_STRIP)
+            .unwrap_or_else(|e| panic!("WGSL_IMPOSTOR_SILHOUETTE_STRIP parse failed: {}", e.emit_to_string(WGSL_IMPOSTOR_SILHOUETTE_STRIP)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("WGSL_IMPOSTOR_SILHOUETTE_STRIP validation failed: {}", e.emit_to_string(WGSL_IMPOSTOR_SILHOUETTE_STRIP)));
     }
 
     #[test]

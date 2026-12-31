@@ -144,15 +144,21 @@ impl SeaState {
 /// Solve omega² = g k tanh(k d) for k (Newton, a few iterations).
 #[must_use]
 pub fn wavenumber(omega: f32, depth: f32) -> f32 {
+    if !omega.is_finite() || !depth.is_finite() || omega <= 0.0 {
+        return 1e-4;
+    }
     let d = depth.max(0.05);
     let mut k = (omega * omega / G).max(omega / (G * d).sqrt());
     for _ in 0..8 {
         let th = (k * d).tanh();
         let f = G * k * th - omega * omega;
         let df = G * th + G * k * d * (1.0 - th * th);
+        if !df.is_finite() || df.abs() < 1e-6 {
+            break;
+        }
         k = (k - f / df).max(1e-4);
     }
-    k
+    if k.is_finite() { k } else { 1e-4 }
 }
 
 /// Tunables of the breaking surf set (exposed for the renderer).
@@ -214,14 +220,43 @@ impl SurfSet {
     /// `depth_profile(s)` = still water depth at distance `s` (m) offshore
     /// along the beach centre line (<= 0 on land).
     #[must_use]
-    pub fn new(params: SurfWaveParams, depth_profile: impl Fn(f32) -> f32) -> Self {
+    pub fn new(mut params: SurfWaveParams, depth_profile: impl Fn(f32) -> f32) -> Self {
+        let def = SurfWaveParams::default();
+        if !params.beach.is_finite() {
+            params.beach = def.beach;
+        }
+        if !params.dir.is_finite() || params.dir.length_squared() < 1e-8 {
+            params.dir = def.dir;
+        }
+        params.period = if params.period.is_finite() {
+            params.period.max(0.05)
+        } else {
+            def.period
+        };
+        params.h0 = if params.h0.is_finite() { params.h0.max(0.0) } else { def.h0 };
+        params.gamma = if params.gamma.is_finite() { params.gamma.max(0.0) } else { def.gamma };
+        params.peak = if params.peak.is_finite() { params.peak } else { def.peak };
+        params.break_s = if params.break_s.is_finite() { params.break_s } else { def.break_s };
+        params.peel_angle = if params.peel_angle.is_finite() { params.peel_angle } else { def.peel_angle };
+        params.half_extent = if params.half_extent.is_finite() {
+            params.half_extent.max(0.0)
+        } else {
+            def.half_extent
+        };
+        params.fade_s = if params.fade_s.is_finite() {
+            params.fade_s.clamp(0.0, 4096.0)
+        } else {
+            def.fade_s
+        };
+
         let omega = TAU / params.period;
         let ds = 1.0;
         let n = (params.fade_s / ds) as usize + 2;
         let mut phase = Vec::with_capacity(n);
         let mut depth_tab = Vec::with_capacity(n);
         let mut hshoal = Vec::with_capacity(n);
-        let d_ref = depth_profile(params.fade_s).max(4.0);
+        let d_ref_raw = depth_profile(params.fade_s);
+        let d_ref = if d_ref_raw.is_finite() { d_ref_raw.max(4.0) } else { 4.0 };
         // shoaling coefficient (group-velocity flux conservation, Green's law limit)
         let cg = |d: f32| {
             let k = wavenumber(omega, d);
@@ -233,13 +268,15 @@ impl SurfSet {
         let mut acc = 0.0;
         for i in 0..n {
             let s = i as f32 * ds;
-            let d = depth_profile(s).max(0.05);
+            let d_raw = depth_profile(s);
+            let d = if d_raw.is_finite() { d_raw.max(0.05) } else { 0.05 };
             if i > 0 {
                 acc += wavenumber(omega, d) * ds;
             }
             phase.push(acc);
             depth_tab.push(d);
-            let ks = (cg_ref / cg(d.max(0.3))).sqrt().min(2.2);
+            let ks_raw = (cg_ref / cg(d.max(0.3))).sqrt();
+            let ks = if ks_raw.is_finite() { ks_raw.min(2.2) } else { 1.0 };
             hshoal.push(params.h0 * ks);
         }
         Self {
@@ -253,6 +290,9 @@ impl SurfSet {
     }
 
     fn table(&self, tab: &[f32], s: f32) -> f32 {
+        if !s.is_finite() {
+            return tab[0];
+        }
         let f = (s / self.ds).clamp(0.0, (tab.len() - 1) as f32);
         let i = (f.floor() as usize).min(tab.len() - 2);
         lerp(tab[i], tab[i + 1], f - i as f32)
@@ -292,9 +332,15 @@ impl SurfSet {
     /// Sample the set at a world point. `depth` = local still-water depth.
     #[must_use]
     pub fn sample(&self, x: f32, z: f32, t: f32, depth: f32) -> WaveSample {
+        if !x.is_finite() || !z.is_finite() || !t.is_finite() || !depth.is_finite() {
+            return WaveSample::default();
+        }
         let p = &self.params;
+        if p.fade_s <= 0.0 || p.half_extent <= 0.0 {
+            return WaveSample::default();
+        }
         let (s, l) = self.local(x, z);
-        if depth <= 0.02 || s < -5.0 || s > p.fade_s || l.abs() > p.half_extent {
+        if !s.is_finite() || !l.is_finite() || depth <= 0.02 || s < -5.0 || s > p.fade_s || l.abs() > p.half_extent {
             return WaveSample::default();
         }
         let lat = 1.0 - smoothstep(p.half_extent * 0.6, p.half_extent, l.abs());
@@ -302,7 +348,11 @@ impl SurfSet {
         let d = depth.max(0.05);
         let sc = s.max(0.0);
         let k = wavenumber(self.omega, d);
-        let theta = self.table(&self.phase, sc) + self.omega * t;
+        let t_phase = t.rem_euclid(p.period);
+        let theta = self.table(&self.phase, sc) + self.omega * t_phase;
+        if !theta.is_finite() {
+            return WaveSample::default();
+        }
         // phi in (-pi, pi]: 0 = crest, negative = front (shoreward) face
         let phi = (theta + PI).rem_euclid(TAU) - PI;
         let h_shoal = self.table(&self.hshoal, sc);
@@ -343,6 +393,9 @@ impl SurfSet {
         let crest = (-(phi + 0.35).powi(2) / 0.5).exp();
         let breaking =
             (near_break * crest * smoothstep(0.4, 0.9, ratio.max(inside))).clamp(0.0, 1.0) * fade;
+        if !height.is_finite() || !grad.is_finite() || !flow.is_finite() || !breaking.is_finite() {
+            return WaveSample::default();
+        }
         WaveSample {
             height,
             grad,
@@ -355,12 +408,19 @@ impl SurfSet {
     /// (helper for AI / tests): returns the s of the crest just offshore of `s`.
     #[must_use]
     pub fn next_crest_s(&self, s: f32, t: f32) -> f32 {
-        let theta0 = self.table(&self.phase, s.max(0.0)) + self.omega * t;
+        if !s.is_finite() || !t.is_finite() {
+            return self.params.fade_s;
+        }
+        let omega_t = self.omega * t.rem_euclid(self.params.period);
+        let theta0 = self.table(&self.phase, s.max(0.0)) + omega_t;
+        if !theta0.is_finite() {
+            return self.params.fade_s;
+        }
         // crest where theta = 2 pi n; find next n above theta0
         let target = (theta0 / TAU).ceil() * TAU;
         let mut ss = s.max(0.0);
         while ss < self.params.fade_s {
-            if self.table(&self.phase, ss) + self.omega * t >= target {
+            if self.table(&self.phase, ss) + omega_t >= target {
                 return ss;
             }
             ss += 0.5;
@@ -409,5 +469,64 @@ mod tests {
         let face = hi - lo;
         assert!((1.5..=2.6).contains(&face), "face {face}");
         assert!(brk > 0.3, "breaking {brk}");
+    }
+
+    #[test]
+    fn surf_set_guards_nan_zero_period_and_huge_fade_s() {
+        let huge = SurfSet::new(
+            SurfWaveParams {
+                period: 0.0,
+                fade_s: 1e12,
+                ..SurfWaveParams::default()
+            },
+            |s| (s * 0.035).max(0.0),
+        );
+        assert!(huge.params.period >= 0.05);
+        assert!(huge.params.fade_s <= 4096.0);
+        assert!(huge.phase.len() <= 4098);
+        assert!(huge.phase.iter().all(|v| v.is_finite()));
+
+        let nan_set = SurfSet::new(
+            SurfWaveParams {
+                period: f32::NAN,
+                fade_s: f32::INFINITY,
+                h0: f32::NAN,
+                ..SurfWaveParams::default()
+            },
+            |_| f32::NAN,
+        );
+        assert!(nan_set.params.period >= 0.05 && nan_set.params.fade_s <= 4096.0);
+        let smp = nan_set.sample(f32::NAN, 0.0, f32::INFINITY, 2.0);
+        assert_eq!(smp, WaveSample::default());
+        assert!(nan_set.next_crest_s(f32::NAN, 0.0).is_finite());
+        assert!(nan_set.next_crest_s(10.0, f32::INFINITY).is_finite());
+    }
+
+    #[test]
+    fn surf_set_zero_extents_and_large_time_remain_finite() {
+        let zero_fade = SurfSet::new(
+            SurfWaveParams { fade_s: 0.0, ..SurfWaveParams::default() },
+            |s| (s * 0.035).max(0.0),
+        );
+        let s0 = zero_fade.sample(0.0, 0.0, 1.0, 2.0);
+        assert!(s0.height.is_finite() && s0.grad.is_finite() && s0.flow.is_finite() && s0.breaking.is_finite());
+
+        let zero_half = SurfSet::new(
+            SurfWaveParams { half_extent: 0.0, ..SurfWaveParams::default() },
+            |s| (s * 0.035).max(0.0),
+        );
+        let s1 = zero_half.sample(0.0, -20.0, 1.0, 2.0);
+        assert!(s1.height.is_finite() && s1.grad.is_finite() && s1.flow.is_finite() && s1.breaking.is_finite());
+
+        // Short period + huge time would overflow omega * t -> Inf -> rem_euclid = NaN without period reduction.
+        let fast = SurfSet::new(
+            SurfWaveParams { period: 0.05, ..SurfWaveParams::default() },
+            |s| (s * 0.035).max(0.0),
+        );
+        let p = fast.params;
+        let w = p.beach + p.dir * p.break_s + Vec2::new(-p.dir.y, p.dir.x) * p.peak;
+        let s2 = fast.sample(w.x, w.y, 1e38, p.break_s * 0.035);
+        assert!(s2.height.is_finite() && s2.grad.is_finite() && s2.flow.is_finite() && s2.breaking.is_finite());
+        assert!(fast.next_crest_s(20.0, 1e38).is_finite());
     }
 }

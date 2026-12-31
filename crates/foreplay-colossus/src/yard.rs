@@ -127,6 +127,9 @@ impl Yard {
 
     /// Lets `dt` seconds pass. `pose` gives the giant at a time this many seconds before the end.
     pub fn step(&mut self, dt: f32, s: &Skeleton, mut pose: impl FnMut(f32) -> Pose) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
         self.left = (self.left + dt).min(STEP * 4.0);
         while self.left >= STEP {
             self.left -= STEP;
@@ -156,6 +159,9 @@ impl Yard {
     /// Hot gas over the yard for `dt` seconds; `heat` gives its temperature at a place, kelvin.
     /// Paint blisters and burns from some 600 K, and goes on burning for a while.
     pub fn scorch(&mut self, dt: f32, heat: impl Fn(Vec3) -> f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
         for k in 0..self.boxes.len() {
             let hot = heat(self.place(k).0);
             let b = &mut self.boxes[k];

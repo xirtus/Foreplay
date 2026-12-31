@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Project Review — Ten Thousand Finished People in One Picture (#1056)</title>
+  <style>
+    :root {
+      --bg: #0a0b0f;
+      --surface: #12141c;
+      --surface-2: #181b26;
+      --border: #262a3a;
+      --text: #eef0f6;
+      --muted: #98a0b8;
+      --gold: #e5b85b;
+      --gold-dim: rgba(229, 184, 91, 0.14);
+      --cyan: #5ce1e6;
+      --cyan-dim: rgba(92, 225, 230, 0.12);
+      --green: #4ade80;
+      --amber: #f59e0b;
+      --red: #f87171;
+      --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 420px at 12% -5%, rgba(229,184,91,0.12), transparent 60%),
+        radial-gradient(760px 400px at 90% 0%, rgba(92,225,230,0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 36px 24px 80px; }
+
+    .hero {
+      padding: 40px 36px;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      background: linear-gradient(145deg, rgba(24,27,38,0.94), rgba(14,16,23,0.98));
+      box-shadow: 0 24px 70px rgba(0,0,0,0.45);
+      margin-bottom: 28px;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 4px 12px; border-radius: 999px;
+      font: 600 12px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--gold); background: var(--gold-dim);
+      border: 1px solid rgba(229,184,91,0.35); margin-bottom: 16px;
+    }
+    h1 { margin: 0 0 10px; font-size: clamp(28px, 4.2vw, 44px); letter-spacing: -0.025em; line-height: 1.1; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 16.5px; max-width: 78ch; }
+    .nav {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px;
+      padding-top: 20px; border-top: 1px solid var(--border);
+    }
+    .nav a {
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .nav a:hover { border-color: var(--gold); color: var(--gold); text-decoration: none; }
+
+    .kpis {
+      display: grid; gap: 14px;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      margin-bottom: 32px;
+    }
+    .kpi {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 20px;
+    }
+    .kpi .label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .kpi .val { font-size: 29px; font-weight: 700; margin: 10px 0 4px; letter-spacing: -0.02em; }
+    .kpi .val.gold { color: var(--gold); }
+    .kpi .val.cyan { color: var(--cyan); }
+    .kpi .val.green { color: var(--green); }
+    .kpi .note { font-size: 12.5px; color: var(--muted); }
+
+    section { margin-bottom: 40px; }
+    h2 {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 22px; margin: 0 0 14px; letter-spacing: -0.015em;
+    }
+    h2 .tag {
+      font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--gold);
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 22px;
+    }
+
+    .wave {
+      display: grid; grid-template-columns: 165px 1fr 110px; gap: 14px; align-items: center;
+      padding: 12px 0; border-bottom: 1px solid rgba(38,42,58,0.65);
+    }
+    .wave:last-child { border-bottom: none; }
+    .wave-name { font: 600 13px/1.3 var(--mono); color: var(--text); }
+    .wave-track {
+      display: flex; gap: 6px; background: var(--surface-2); border-radius: 8px;
+      padding: 6px; min-height: 36px; align-items: center; flex-wrap: wrap;
+    }
+    .lane {
+      flex: 1; padding: 5px 10px; border-radius: 6px; font: 600 12px/1.2 var(--mono);
+      background: rgba(92,225,230,0.16); color: var(--cyan);
+      border: 1px solid rgba(92,225,230,0.35); text-align: center;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .lane.spine { background: var(--gold-dim); color: var(--gold); border-color: rgba(229,184,91,0.4); }
+    .wave-meta { font: 500 12px/1 var(--mono); color: var(--muted); text-align: right; }
+
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .btn {
+      cursor: pointer; font: 600 12px/1 var(--mono); padding: 8px 12px;
+      border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--muted);
+    }
+    .btn.active, .btn:hover { color: var(--gold); border-color: var(--gold); background: var(--gold-dim); }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 11px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 2px 6px; border-radius: 5px; }
+    .badge {
+      display: inline-block; padding: 3px 8px; border-radius: 999px;
+      font: 700 11px/1 var(--mono); text-transform: uppercase;
+    }
+    .badge.pass { background: rgba(74,222,128,0.14); color: var(--green); border: 1px solid rgba(74,222,128,0.35); }
+    .badge.gold { background: var(--gold-dim); color: var(--gold); border: 1px solid rgba(229,184,91,0.4); }
+    .badge.cyan { background: var(--cyan-dim); color: var(--cyan); border: 1px solid rgba(92,225,230,0.35); }
+    .badge.warn { background: rgba(245,158,11,0.14); color: var(--amber); border: 1px solid rgba(245,158,11,0.35); }
+
+    .grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    .grid-3 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .highlight { border-left: 3px solid var(--gold); }
+    .highlight.cyan { border-left-color: var(--cyan); }
+    .highlight h3 { margin: 0 0 6px; font-size: 16px; }
+    .highlight p { margin: 0; color: var(--muted); font-size: 13.5px; }
+
+    .gallery { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+    figure {
+      margin: 0; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden; cursor: zoom-in;
+      transition: transform 140ms ease, border-color 140ms ease;
+    }
+    figure.wide { grid-column: 1 / -1; }
+    figure:hover { transform: translateY(-2px); border-color: var(--gold); }
+    figure img { width: 100%; height: 240px; object-fit: cover; display: block; background: #07080b; }
+    figure.wide img { height: auto; max-height: 420px; object-fit: contain; }
+    figcaption { padding: 12px 14px; font-size: 13px; color: var(--muted); }
+    figcaption strong { color: var(--text); display: block; margin-bottom: 2px; }
+
+    .lightbox {
+      position: fixed; inset: 0; background: rgba(5,6,10,0.92);
+      display: none; align-items: center; justify-content: center; flex-direction: column;
+      padding: 24px; z-index: 999; cursor: zoom-out;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 94vw; max-height: 82vh; border-radius: 12px; border: 1px solid var(--border); }
+    .lightbox p { color: var(--muted); margin-top: 12px; font-size: 14px; max-width: 72ch; text-align: center; }
+
+    footer {
+      border-top: 1px solid var(--border); padding-top: 22px; margin-top: 40px;
+      color: var(--muted); font: 500 12.5px/1.5 var(--mono);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+    }
+    @media (max-width: 680px) {
+      .hero { padding: 28px 20px; }
+      .wave { grid-template-columns: 1fr; }
+      .wave-meta { text-align: left; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">AMOK Orchestrator &bull; 150% Review &bull; xirtus/Foreplay#1056 &bull; 2026-12-27</div>
+      <h1>Ten Thousand Finished People in One Picture</h1>
+      <p class="subtitle">
+        GPU-driven indirect 4-tier LOD crowd engine (<code>HeroLod0</code> / <code>NearLod1</code> / <code>CrowdLod2</code> / deferred octahedral <code>ImpostorLod3</code>) running <strong>10,000 real finished <code>GENNY</code> people</strong> at <strong>176.4 FPS (5.67 ms)</strong> on Apple M5 Metal in <strong>14 indirect draw calls</strong>, <strong>62.9 MiB VRAM</strong>, <strong>0.165%–0.199% brightness parity</strong> vs full-hero reference, and <strong>zero-pop</strong> 24-frame <code>100 m &rarr; 1.6 m</code> walk-in.
+      </p>
+      <nav class="nav">
+        <a href="#bench">Scaling Table</a>
+        <a href="#waves">Amdahl Waves</a>
+        <a href="#slices">Slice Matrix</a>
+        <a href="#gaps">Zero-Gap Audit</a>
+        <a href="#beyond">150% Beyond Gaps</a>
+        <a href="#ecosystem">Ecosystem</a>
+        <a href="#gallery">Visual Proof</a>
+        <a href="#parking">Parking Lot</a>
+      </nav>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi"><div class="label">10,000 People @ 1280&times;720</div><div class="val cyan">176.4 FPS</div><div class="note">5.36 ms GPU + 0.28 ms PGA + 0.02 ms LOD (6.93 ms / 144 FPS w/ 10k AI)</div></div>
+      <div class="kpi"><div class="label">Ref vs Fast Parity</div><div class="val green">0.199%</div><div class="note">N=256 full-frame lum delta (&lt;1% gate) &bull; SSIM 0.9768 &bull; 4.69&times; faster</div></div>
+      <div class="kpi"><div class="label">Open P0 / P1 Gaps</div><div class="val green">0 / 0</div><div class="note">P1-1 GPU swap-mask bug caught &amp; closed by Ashizukai</div></div>
+      <div class="kpi"><div class="label">Indirect Draw Calls</div><div class="val gold">14</div><div class="note">12 3D skinned + 1 impostor + 1 ground shadow (0 reallocs)</div></div>
+      <div class="kpi"><div class="label">10k Persistent VRAM</div><div class="val">62.9 MiB</div><div class="note">30.3 MiB meshes + 32.0 MiB impostors + 667 KiB Pose Atlas</div></div>
+    </section>
+
+    <section id="bench">
+      <h2><span class="tag">METAL</span> Hardware Scaling Sweep (Apple M5, 1280&times;720, Median of 10 Synced Frames)</h2>
+      <div class="card" style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th class="num">N People</th>
+              <th class="num">Ref Hero GPU</th>
+              <th class="num">Fast GPU</th>
+              <th class="num">LOD/Pack CPU</th>
+              <th class="num">PGA GPU</th>
+              <th class="num">Total (Render+PGA)</th>
+              <th class="num">FPS</th>
+              <th class="num">Speedup</th>
+              <th class="num">Draws</th>
+              <th>Visible Tiers (H / N / C / I)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td class="num"><strong>8</strong></td><td class="num">2.53 ms</td><td class="num">0.85 ms</td><td class="num">0.000 ms</td><td class="num">0.312 ms</td><td class="num">1.16 ms</td><td class="num">861.6</td><td class="num">2.98&times;</td><td class="num">14</td><td><code>0 / 8 / 0 / 0</code></td></tr>
+            <tr><td class="num"><strong>16</strong></td><td class="num">3.21 ms</td><td class="num">0.64 ms</td><td class="num">0.000 ms</td><td class="num">0.261 ms</td><td class="num">0.90 ms</td><td class="num">1106.3</td><td class="num">4.98&times;</td><td class="num">14</td><td><code>0 / 16 / 1 / 0</code></td></tr>
+            <tr><td class="num"><strong>64</strong></td><td class="num">6.24 ms</td><td class="num">1.12 ms</td><td class="num">0.000 ms</td><td class="num">0.227 ms</td><td class="num">1.35 ms</td><td class="num">741.4</td><td class="num">5.57&times;</td><td class="num">14</td><td><code>1 / 49 / 18 / 0</code></td></tr>
+            <tr><td class="num"><strong>256</strong></td><td class="num">17.09 ms</td><td class="num">3.64 ms</td><td class="num">0.001 ms</td><td class="num">0.213 ms</td><td class="num">3.86 ms</td><td class="num">259.4</td><td class="num">4.69&times;</td><td class="num">14</td><td><code>14 / 99 / 104 / 0</code></td></tr>
+            <tr><td class="num"><strong>1,024</strong></td><td class="num">&mdash;</td><td class="num">4.40 ms</td><td class="num">0.003 ms</td><td class="num">0.231 ms</td><td class="num">4.64 ms</td><td class="num">215.6</td><td class="num">&mdash;</td><td class="num">14</td><td><code>15 / 121 / 337 / 87</code></td></tr>
+            <tr style="background:rgba(92,225,230,0.06)"><td class="num"><strong>10,000</strong></td><td class="num">&mdash;</td><td class="num"><strong>5.36 ms</strong></td><td class="num">0.022 ms</td><td class="num">0.281 ms</td><td class="num"><strong>5.67 ms</strong></td><td class="num"><strong>176.4</strong></td><td class="num">&mdash;</td><td class="num"><strong>14</strong></td><td><code>15 / 121 / 392 / 2575</code></td></tr>
+          </tbody>
+        </table>
+        <p style="margin:14px 0 0;color:var(--muted);font-size:13px">
+          <strong>10k Camera Views:</strong> Overview (<code>9,372</code> visible) = <code>2.35 ms</code> (425 FPS) &bull; Street-Level (<code>2,632</code> visible) = <code>5.22 ms</code> (192 FPS) &bull; Hero Close-Up at 2.0 m (<code>2,052</code> visible) = <code>5.51 ms</code> (182 FPS).<br />
+          <strong>Full 10,000-Agent AI + Vitals Budget (S1, <code>foreplay-motion</code>):</strong> <code>CrowdVitalsSoA</code> = <code>0.068 ms</code> + <code>CrowdInstinctBank</code> = <code>1.191 ms</code> &rarr; combined 10k simulation + Metal render = <strong>6.93 ms (144.3 FPS)</strong>.
+        </p>
+      </div>
+    </section>
+
+    <section id="waves">
+      <h2><span class="tag">AMDAHL</span> Execution Waves &amp; Critical Path (16 GiB RAM Serial-Safe Cache)</h2>
+      <div class="card">
+        <div class="wave">
+          <div class="wave-name">Wave 0 &bull; Spine</div>
+          <div class="wave-track"><div class="lane spine">S0: crowd_lod.rs (4-tier hysteresis, swap mask, 10k 82-GENNY layout)</div></div>
+          <div class="wave-meta">7426197b8</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 1 &bull; Core</div>
+          <div class="wave-track">
+            <div class="lane">S1: 10k CrowdInstinctBank + 0-Readback GPU PGA</div>
+            <div class="lane">S2: Real Finished GENNY 3-Tier LODs + 667 KiB Pose Atlas</div>
+          </div>
+          <div class="wave-meta">bd9e9aa / 3c86bf4</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 2 &bull; GPU</div>
+          <div class="wave-track">
+            <div class="lane">S3: Deferred Octahedral Impostor Baker (&lt;1% Parity)</div>
+            <div class="lane">S4: Indirect Cull/Compact + 10k Metal Proof Gate</div>
+          </div>
+          <div class="wave-meta">a85628a / c530918</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 3 &bull; 150%</div>
+          <div class="wave-track">
+            <div class="lane spine">Gate 2 Ashizukai Audit &rarr; P1-1 Closure + Ground Shadows + Hex Crowd</div>
+          </div>
+          <div class="wave-meta">1d9d48182</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="slices">
+      <h2><span class="tag">MATRIX</span> Slices &amp; Verifiers (24/24 Release Tests + Metal Gate)</h2>
+      <div class="filters">
+        <button class="btn active" data-filter="all">All</button>
+        <button class="btn" data-filter="pass">Verified</button>
+        <button class="btn" data-filter="gold">150% Upgrade</button>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table id="slice-table">
+          <thead>
+            <tr><th>ID</th><th>Slice</th><th>Owned Paths (100% MPL-2.0)</th><th>Verifier</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            <tr data-status="pass">
+              <td><code>S0</code></td>
+              <td><strong>LOD Policy, Swap Mask &amp; 10k Layout</strong><br /><span style="color:var(--muted)">10k hex crowd in 1.29 ms, min sep 1.35 m, 82 GENNY casts</span></td>
+              <td><code>foreplay-persona/src/crowd_lod.rs</code></td>
+              <td><code>cargo test -p foreplay-persona --release --lib crowd_lod</code> (7/7)</td>
+              <td><span class="badge pass">PASS</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>S1</code></td>
+              <td><strong>10k Living AI &amp; Zero-Readback GPU PGA</strong><br /><span style="color:var(--muted)">10k Vitals 68 &micro;s, Instinct 1.19 ms, Metal PGA 281 &micro;s</span></td>
+              <td><code>foreplay-motion/src/crowd_instinct.rs</code><br /><code>foreplay-render/src/persona_crowd_anim_gpu.rs</code></td>
+              <td><code>crowd_</code> (6/6) + <code>persona_crowd_anim_gpu</code> (4/4)</td>
+              <td><span class="badge pass">PASS</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>S2</code></td>
+              <td><strong>Real Finished GENNY 3D LODs &amp; Pose Atlas</strong><br /><span style="color:var(--muted)">4 finished people (97k–171k &rarr; 10k &rarr; 2.4k tris), 0.00–0.19% lum drift</span></td>
+              <td><code>foreplay-persona/src/crowd_archetype.rs</code></td>
+              <td><code>cargo test -p foreplay-persona --release --lib crowd_archetype</code> (3/3)</td>
+              <td><span class="badge pass">PASS</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>S3</code></td>
+              <td><strong>Deferred Octahedral Impostor Baker &amp; Relight</strong><br /><span style="color:var(--muted)">17.4 ms bake, 8 MiB/arch, 0.04%–0.74% fg brightness parity @ 4 angles</span></td>
+              <td><code>foreplay-render/src/crowd_impostor.rs</code></td>
+              <td><code>cargo test -p foreplay-render --release --lib crowd_impostor</code> (2/2)</td>
+              <td><span class="badge pass">PASS</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>S4</code></td>
+              <td><strong>GPU-Driven Indirect 10k Renderer &amp; Proof Gate</strong><br /><span style="color:var(--muted)">14 indirect draws, 0 reallocs, 34 Metal PNGs + metrics.json</span></td>
+              <td><code>foreplay-render/src/crowd_renderer.rs</code><br /><code>examples/ten_thousand_people_gate.rs</code></td>
+              <td><code>crowd_renderer</code> (2/2) + <code>ten_thousand_people_gate</code></td>
+              <td><span class="badge pass">PASS</span></td>
+            </tr>
+            <tr data-status="gold">
+              <td><code>150%</code></td>
+              <td><strong>P1-1 Swap-Mask Fix + Shadows + Hex Plaza</strong><br /><span style="color:var(--muted)">Enforced turn/blink GPU hold, 1-draw ground shadows, fg-masked parity</span></td>
+              <td><code>crowd_lod.rs</code>, <code>crowd_renderer.rs</code>, <code>ten_thousand_people_gate.rs</code></td>
+              <td><code>crowd_renderer_swap_mask_holds_tier_until_turn_or_blink</code> + Gate</td>
+              <td><span class="badge gold">150%</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="gaps">
+      <h2><span class="tag">AUDIT</span> Zero-Gap Ledger (Fresh Gate 2 Ashizukai)</h2>
+      <div class="card" style="overflow-x:auto">
+        <table>
+          <thead><tr><th>ID</th><th>Severity</th><th>Gap Found</th><th>Fix Applied</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><code>P1-1</code></td><td><span class="badge gold">P1</span></td>
+              <td><code>CROWD_CULL_COMPACT_WGSL</code> computed hysteresis &amp; <code>SwapMaskContext</code> deferral but ignored them under default <code>crossfade_width_m = 4.0</code>; hardcoded frame-0 <code>prev_tier = 0</code> caused false frame-0 deferrals.</td>
+              <td>Added <code>0xFFFF_FFFF</code> uninitialized sentinel, enforced <code>active_tier</code> hold when deferred, bounded cross-fade to authorized adjacent swaps, and proved hold-until-turn/blink on Metal GPU.</td>
+              <td><span class="badge pass">CLOSED</span></td>
+            </tr>
+            <tr>
+              <td><code>P2-1</code></td><td><span class="badge cyan">P2</span></td>
+              <td>Side-by-side brightness parity measured full-frame only without isolating crowd foreground pixels.</td>
+              <td>Added clean-backdrop foreground union &amp; core masks alongside full-frame parity in <code>metrics.json</code> (<code>0.165% / 0.199%</code> full; <code>2.34% / 2.89%</code> core fg).</td>
+              <td><span class="badge pass">CLOSED</span></td>
+            </tr>
+            <tr>
+              <td><code>P2-3</code></td><td><span class="badge cyan">P2</span></td>
+              <td>Stationary/conversing cycles (<code>0</code>/<code>3</code>) played walking stride on <code>ImpostorLod3</code> past <code>52 m</code>.</td>
+              <td>Clamped impostor phase to neutral stance <code>0.0</code> for idle/conversing cycles.</td>
+              <td><span class="badge pass">CLOSED</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="beyond">
+      <h2><span class="tag">150%</span> Beyond Gaps — Competitive Edge</h2>
+      <div class="grid-2">
+        <div class="card highlight">
+          <h3>Shared 667 KiB Pose Atlas + Live Cloth-Fold Replay</h3>
+          <p>Implements #1056 Wild Ideas #1 &amp; #2: 222-bone Genny rigs across 4 gait cycles &times; 16 frames plus live-captured <code>Attire</code> cloth-fold normal sway packed into one <code>667 KiB</code> GPU buffer sampled by all 10,000 people with zero CPU skinning. <strong>Measured:</strong> <code>176.4 FPS</code> @ 10,000 people.</p>
+        </div>
+        <div class="card highlight cyan">
+          <h3>Deferred Octahedral Relighting (&lt;1% Brightness Parity)</h3>
+          <p>Instead of flat pre-lit billboards that darken or pop under sun changes, <code>CrowdImpostorAtlas</code> bakes <code>8&times;8</code> supersampled Albedo+Alpha &amp; WorldNormal+MaterialTag layers in <code>17.4 ms</code> and shades both 3D tiers and impostors with the exact same <code>CROWD_SHARED_LIGHTING_WGSL</code>. <strong>Measured:</strong> <code>0.199%</code> delta, <code>SSIM 0.9768</code>.</p>
+        </div>
+        <div class="card highlight">
+          <h3>1-Draw-Call Instanced Soft Sun/Contact Shadows</h3>
+          <p>Reuses the GPU compute visible stream to emit soft elliptical sun-offset ground shadows under every person's feet in a single indirect draw call, eliminating plaza floating at street level and close-up. <strong>Measured:</strong> <code>+0.05 ms</code> total across 10,000 people.</p>
+        </div>
+        <div class="card highlight cyan">
+          <h3>Real GPU Attention-Masked LOD Swaps + Organic Hex Plaza</h3>
+          <p>Implements #1056 Wild Idea #3 directly in WGSL compute: holds tiers on still cameras until camera turn (<code>&ge;0.45 rad/s</code>) or blink, backed by complementary blue-noise cross-fade and 19&deg;-rotated hexagonal crowd dispersion (<code>min sep 1.35 m</code>).</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="ecosystem">
+      <h2><span class="tag">ECOSYSTEM</span> Tool &amp; Invention Integrations (Zero New Dependencies)</h2>
+      <div class="grid-3">
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px">GENNY 82-Person Cast &amp; Finished</h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px">All 10,000 people instantiate real <code>cast_person</code> + <code>Finished::new</code> + sewn <code>Attire::new</code> meshes and 82 authentic skin/hair/cloth identities.</p>
+        </div>
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px">CrowdInstinctBank &amp; CrowdVitalsSoA</h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px">Extended Wave 2's 1k quantized crowd brain with <code>ImpostorLod3</code> 16-frame stagger to step 10,000 living people in <code>1.26 ms</code> CPU with zero allocs.</p>
+        </div>
+        <div class="card">
+          <span class="badge cyan">WIRED</span>
+          <h3 style="margin:10px 0 6px">PersonaCrowdAnimGpuPipeline &amp; WGSL</h3>
+          <p style="margin:0;color:var(--muted);font-size:13.5px">Eliminated CPU readback stall via <code>encode_crowd_pga_pass</code> (<code>0.281 ms</code> Metal) and reused Foreplay skin/hair shading &amp; blue-noise LOD dithering.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="gallery">
+      <h2><span class="tag">PROOF</span> Real Hardware Metal Visual Captures (Click to Zoom)</h2>
+      <div class="gallery">
+        <figure data-caption="10,000 Finished GENNY People — Elevated Overview (9,372 simultaneously visible in frustum, 2.35 ms / 425 FPS on Apple M5 Metal, organic 19° hex crowd).">
+          <img src="./assets/crowd_10k_overview.png" alt="10,000 People Overview" />
+          <figcaption><strong>10,000 People Overview (2.35 ms &bull; 425 FPS)</strong>9,372 simultaneously visible on organic hexagonal sunlit square.</figcaption>
+        </figure>
+        <figure data-caption="10,000 Finished People — Eye-Level Street View (1.65 m eye height, 2,632 visible: HeroLod0 up close + NearLod1 + CrowdLod2 + ImpostorLod3 to horizon, 5.22 ms / 192 FPS, grounded contact shadows).">
+          <img src="./assets/crowd_10k_street_level.png" alt="10,000 People Street Level" />
+          <figcaption><strong>Street-Level Crowd (5.22 ms &bull; 192 FPS)</strong>Full finished people up close + soft elliptical sun shadows.</figcaption>
+        </figure>
+        <figure data-caption="10,000 People — 2.0 m Hero Close-Up (full HeroLod0 finished person with face, eyes, hair strands, sewn shirt buttons/pocket/belt & trousers; 2,052 people in view at 5.51 ms / 182 FPS).">
+          <img src="./assets/crowd_10k_hero_closeup.png" alt="Hero Close-Up at 2m" />
+          <figcaption><strong>2.0 m Hero Close-Up (5.51 ms &bull; 182 FPS)</strong>Full finished GENNY person up close, never a thin copy.</figcaption>
+        </figure>
+        <figure data-caption="Side-by-Side Reference vs Fast (N = 64, 1280x720 each): Left = 64 full HeroLod0 (6.24 ms), Right = FastMultiTier (1.12 ms, 5.57x speedup). Full brightness delta 0.165%, PSNR 30.26 dB, SSIM 0.9840.">
+          <img src="./assets/side_by_side_64.png" alt="Side by Side N=64" />
+          <figcaption><strong>Reference vs Fast — N=64 (0.165% delta &bull; 5.57&times;)</strong>PSNR 30.26 dB &bull; SSIM 0.9840 (Left: Ref, Right: Fast).</figcaption>
+        </figure>
+        <figure class="wide" data-caption="Side-by-Side Reference vs Fast (N = 256, 1280x720 each): Left = 256 full HeroLod0 (17.09 ms), Right = FastMultiTier with 108 ImpostorLod3 + 193 CrowdLod2 (3.64 ms, 4.69x speedup). Full brightness delta 0.199%, PSNR 27.82 dB, SSIM 0.9768.">
+          <img src="./assets/side_by_side_256.png" alt="Side by Side N=256" />
+          <figcaption><strong>Reference vs Fast — N=256 w/ 108 Impostors (0.199% delta &bull; SSIM 0.9768 &bull; 4.69&times;)</strong>Left: 256 full HeroLod0 (17.09 ms) &bull; Right: FastMultiTier (3.64 ms) — visually indistinguishable.</figcaption>
+        </figure>
+        <figure class="wide" data-caption="24-Frame Continuous Walk-In (100 m to 1.6 m through 10,000 people @ 24 fps, 6x4 contact sheet). Transitions seamlessly across ImpostorLod3 -> CrowdLod2 -> NearLod1 -> HeroLod0 with max adjacent-frame brightness jump 2.01% and zero popping.">
+          <img src="./assets/walk_24_strip.png" alt="24-Frame Walk-In Contact Sheet" />
+          <figcaption><strong>24-Frame Walk-In Sequence (100 m &rarr; 1.6 m through 10,000 People)</strong>Max adjacent-frame brightness jump 2.01% across all 4 tiers &amp; 3 blue-noise cross-fade bands; zero popping or identity change.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="parking">
+      <h2><span class="tag">HONEST</span> Parking Lot &amp; Residual Risks</h2>
+      <div class="card">
+        <ul style="margin:0;padding-left:18px;color:var(--muted)">
+          <li><strong>RTX 3070 Hardware Run:</strong> All timings above were measured on real Apple M5 Metal GPU (<code>5.67 ms</code> / <code>176.4 FPS</code>); re-run <code>ten_thousand_people_gate</code> on <code>x17</code> (RTX 3070 Vulkan) for discrete-GPU numbers.</li>
+          <li><strong>Fernbank Live Scene Hookup:</strong> <code>crates/foreplay-showcase/src/play/render.rs</code> was intentionally left untouched to avoid colliding with active <code>#1055</code>; wire <code>CrowdRenderer</code> once <code>#1055</code> lands.</li>
+          <li><strong>Expanded Archetype Diversity:</strong> Current bank uses <code>K = 4</code> real finished <code>GENNY</code> people mapped across all 82 identities; expanding to <code>K = 8</code> with disk-cached <code>Attire::to_bytes</code> + 2-zone top/trouser tinting will remove close-up outfit twinning.</li>
+          <li><strong>Readback Error Propagation (P2-2):</strong> Debug/offscreen readback helpers still call <code>.expect(...)</code> on <code>map_async</code> (hot render path is 100% panic-free); convert to <code>Result</code> before live device-lost handling.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer>
+      <span>Generated by <strong>AMOK Orchestrator</strong> &bull; Offline self-contained HTML &bull; 100% MPL-2.0</span>
+      <span>Run: <code>docs/amok/ten-thousand-people-1056/review.html</code></span>
+    </footer>
+  </div>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true">
+    <img id="lb-img" alt="" />
+    <p id="lb-cap"></p>
+  </div>
+
+  <script>
+    const buttons = document.querySelectorAll('.btn[data-filter]');
+    const rows = document.querySelectorAll('#slice-table tbody tr');
+    buttons.forEach(btn => btn.addEventListener('click', () => {
+      buttons.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const f = btn.dataset.filter;
+      rows.forEach(r => { r.style.display = (f === 'all' || r.dataset.status === f) ? '' : 'none'; });
+    }));
+
+    const lb = document.getElementById('lightbox');
+    const lbImg = document.getElementById('lb-img');
+    const lbCap = document.getElementById('lb-cap');
+    document.querySelectorAll('.gallery figure').forEach(fig => {
+      fig.addEventListener('click', () => {
+        const img = fig.querySelector('img');
+        lbImg.src = img.src;
+        lbImg.alt = img.alt;
+        lbCap.textContent = fig.dataset.caption || img.alt;
+        lb.classList.add('open');
+      });
+    });
+    lb.addEventListener('click', () => lb.classList.remove('open'));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('open'); });
+  </script>
+</body>
+</html>

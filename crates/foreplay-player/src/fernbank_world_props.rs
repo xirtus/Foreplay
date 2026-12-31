@@ -668,6 +668,83 @@ struct DecodedMipTexture {
     mip_levels: Vec<Vec<u8>>,
 }
 
+#[allow(dead_code)]
+pub(crate) struct SrgbMipLut {
+    pub(crate) to_lin: [f32; 256],
+    thresh: [f32; 255],
+    bucket_lo: [u8; 4096],
+    bucket_hi: [u8; 4096],
+}
+
+#[inline]
+fn raw_lin_to_srgb(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+}
+
+impl SrgbMipLut {
+    fn build() -> Self {
+        let mut to_lin = [0.0_f32; 256];
+        for (i, slot) in to_lin.iter_mut().enumerate() {
+            *slot = (i as f32 / 255.0).powf(2.2);
+        }
+        let mut thresh = [1.0_f32; 255];
+        for (k, slot) in thresh.iter_mut().enumerate() {
+            let target = (k + 1) as u8;
+            let mut lo = 0.0_f32;
+            let mut hi = 1.0_f32;
+            // Exact IEEE-754 bisection: smallest f32 in [0, 1] mapping to >= target.
+            while hi.to_bits() - lo.to_bits() > 1 {
+                let mid = f32::from_bits(lo.to_bits() + ((hi.to_bits() - lo.to_bits()) >> 1));
+                if raw_lin_to_srgb(mid) >= target {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            *slot = hi;
+        }
+        let mut bucket_lo = [0u8; 4096];
+        let mut bucket_hi = [0u8; 4096];
+        for i in 0..4096 {
+            bucket_lo[i] = raw_lin_to_srgb(i as f32 / 4096.0);
+            bucket_hi[i] = raw_lin_to_srgb((i + 1) as f32 / 4096.0);
+        }
+        Self {
+            to_lin,
+            thresh,
+            bucket_lo,
+            bucket_hi,
+        }
+    }
+
+    /// Exact bitwise-identical match for
+    /// `(v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8`.
+    #[inline]
+    #[allow(dead_code)]
+    pub(crate) fn lin_to_srgb(&self, v: f32) -> u8 {
+        if !(v > 0.0) {
+            return 0;
+        }
+        if v >= 1.0 {
+            return 255;
+        }
+        let idx = ((v * 4096.0) as usize).min(4095);
+        let mut out = self.bucket_lo[idx];
+        if out != self.bucket_hi[idx] {
+            while (out as usize) < 255 && v >= self.thresh[out as usize] {
+                out += 1;
+            }
+        }
+        out
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn srgb_mip_lut() -> &'static SrgbMipLut {
+    static LUT: OnceLock<SrgbMipLut> = OnceLock::new();
+    LUT.get_or_init(SrgbMipLut::build)
+}
+
 fn build_srgb_mip_chain(img: image::RgbaImage) -> DecodedMipTexture {
     // Cap oversized textures at 1024px while keeping all standard 8..1024px props at full resolution.
     let base = if img.width() > 1024 || img.height() > 1024 {
@@ -686,13 +763,8 @@ fn build_srgb_mip_chain(img: image::RgbaImage) -> DecodedMipTexture {
     let mut mip_levels = Vec::with_capacity(mip_count);
     mip_levels.push(base.into_raw());
 
-    let mut srgb_to_lin = [0.0_f32; 256];
-    for (i, slot) in srgb_to_lin.iter_mut().enumerate() {
-        *slot = (i as f32 / 255.0).powf(2.2);
-    }
-    let lin_to_srgb = |v: f32| -> u8 {
-        (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
-    };
+    let lut = srgb_mip_lut();
+    let srgb_to_lin = &lut.to_lin;
 
     let mut pw = width;
     let mut ph = height;
@@ -701,28 +773,62 @@ fn build_srgb_mip_chain(img: image::RgbaImage) -> DecodedMipTexture {
         let nh = (ph / 2).max(1);
         let prev = mip_levels.last().expect("at least base mip exists");
         let mut next = vec![0u8; (nw * nh * 4) as usize];
-        for y in 0..nh {
-            let sy0 = (y * 2).min(ph - 1);
-            let sy1 = (y * 2 + 1).min(ph - 1);
-            for x in 0..nw {
-                let sx0 = (x * 2).min(pw - 1);
-                let sx1 = (x * 2 + 1).min(pw - 1);
-                let mut lr = 0.0_f32;
-                let mut lg = 0.0_f32;
-                let mut lb = 0.0_f32;
-                let mut la = 0.0_f32;
-                for (px, py) in [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)] {
-                    let off = ((py * pw + px) * 4) as usize;
-                    lr += srgb_to_lin[prev[off] as usize];
-                    lg += srgb_to_lin[prev[off + 1] as usize];
-                    lb += srgb_to_lin[prev[off + 2] as usize];
-                    la += f32::from(prev[off + 3]) * (1.0 / 255.0);
+        if pw & 1 == 0 && ph & 1 == 0 {
+            let row_bytes = (pw * 4) as usize;
+            for y in 0..nh as usize {
+                let row0 = &prev[(y * 2) * row_bytes..(y * 2 + 1) * row_bytes];
+                let row1 = &prev[(y * 2 + 1) * row_bytes..(y * 2 + 2) * row_bytes];
+                let dst_row = &mut next[y * (nw as usize * 4)..(y + 1) * (nw as usize * 4)];
+                for x in 0..nw as usize {
+                    let s0 = x * 8;
+                    let s1 = s0 + 4;
+                    let lr = srgb_to_lin[row0[s0] as usize]
+                        + srgb_to_lin[row0[s1] as usize]
+                        + srgb_to_lin[row1[s0] as usize]
+                        + srgb_to_lin[row1[s1] as usize];
+                    let lg = srgb_to_lin[row0[s0 + 1] as usize]
+                        + srgb_to_lin[row0[s1 + 1] as usize]
+                        + srgb_to_lin[row1[s0 + 1] as usize]
+                        + srgb_to_lin[row1[s1 + 1] as usize];
+                    let lb = srgb_to_lin[row0[s0 + 2] as usize]
+                        + srgb_to_lin[row0[s1 + 2] as usize]
+                        + srgb_to_lin[row1[s0 + 2] as usize]
+                        + srgb_to_lin[row1[s1 + 2] as usize];
+                    let la = f32::from(row0[s0 + 3]) * (1.0 / 255.0)
+                        + f32::from(row0[s1 + 3]) * (1.0 / 255.0)
+                        + f32::from(row1[s0 + 3]) * (1.0 / 255.0)
+                        + f32::from(row1[s1 + 3]) * (1.0 / 255.0);
+                    let d = x * 4;
+                    dst_row[d] = lut.lin_to_srgb(lr * 0.25);
+                    dst_row[d + 1] = lut.lin_to_srgb(lg * 0.25);
+                    dst_row[d + 2] = lut.lin_to_srgb(lb * 0.25);
+                    dst_row[d + 3] = ((la * 0.25 * 255.0) + 0.5).clamp(0.0, 255.0) as u8;
                 }
-                let out_off = ((y * nw + x) * 4) as usize;
-                next[out_off] = lin_to_srgb(lr * 0.25);
-                next[out_off + 1] = lin_to_srgb(lg * 0.25);
-                next[out_off + 2] = lin_to_srgb(lb * 0.25);
-                next[out_off + 3] = ((la * 0.25 * 255.0) + 0.5).clamp(0.0, 255.0) as u8;
+            }
+        } else {
+            for y in 0..nh {
+                let sy0 = (y * 2).min(ph - 1);
+                let sy1 = (y * 2 + 1).min(ph - 1);
+                for x in 0..nw {
+                    let sx0 = (x * 2).min(pw - 1);
+                    let sx1 = (x * 2 + 1).min(pw - 1);
+                    let mut lr = 0.0_f32;
+                    let mut lg = 0.0_f32;
+                    let mut lb = 0.0_f32;
+                    let mut la = 0.0_f32;
+                    for (px, py) in [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)] {
+                        let off = ((py * pw + px) * 4) as usize;
+                        lr += srgb_to_lin[prev[off] as usize];
+                        lg += srgb_to_lin[prev[off + 1] as usize];
+                        lb += srgb_to_lin[prev[off + 2] as usize];
+                        la += f32::from(prev[off + 3]) * (1.0 / 255.0);
+                    }
+                    let out_off = ((y * nw + x) * 4) as usize;
+                    next[out_off] = lut.lin_to_srgb(lr * 0.25);
+                    next[out_off + 1] = lut.lin_to_srgb(lg * 0.25);
+                    next[out_off + 2] = lut.lin_to_srgb(lb * 0.25);
+                    next[out_off + 3] = ((la * 0.25 * 255.0) + 0.5).clamp(0.0, 255.0) as u8;
+                }
             }
         }
         mip_levels.push(next);
@@ -6411,5 +6517,67 @@ mod tests {
             pollster::block_on(guard.pop()).is_none(),
             "Triplanar basalt, concrete, snow, waterfall, and zone beacons must produce zero Metal validation errors"
         );
+    }
+
+    #[test]
+    fn srgb_mip_lut_and_chain_are_bitwise_exact() {
+        let lut = srgb_mip_lut();
+        // Check exact parity at every threshold boundary and across 65k uniform samples + edges.
+        for v in [f32::NAN, f32::NEG_INFINITY, -0.5, -0.0, 0.0, 1.0, 1.5, f32::INFINITY] {
+            assert_eq!(lut.lin_to_srgb(v), raw_lin_to_srgb(v), "edge v={v}");
+        }
+        for &t in &lut.thresh {
+            let prev = f32::from_bits(t.to_bits() - 1);
+            let next = f32::from_bits(t.to_bits() + 1);
+            for v in [prev, t, next] {
+                assert_eq!(lut.lin_to_srgb(v), raw_lin_to_srgb(v), "boundary v={v}");
+            }
+        }
+        for i in 0..=65_536u32 {
+            let v = i as f32 / 65_536.0;
+            assert_eq!(lut.lin_to_srgb(v), raw_lin_to_srgb(v), "sample i={i}");
+        }
+        // Check full mip chain parity against direct powf reference on even & odd dims.
+        for (w, h) in [(64u32, 64), (35, 29)] {
+            let raw: Vec<u8> = (0..(w * h * 4) as usize)
+                .map(|i| (i.wrapping_mul(73) ^ (i >> 3)) as u8)
+                .collect();
+            let img = image::RgbaImage::from_raw(w, h, raw.clone()).expect("img");
+            let opt = build_srgb_mip_chain(img);
+            let mut ref_mips = vec![raw];
+            let mut pw = w;
+            let mut ph = h;
+            while ref_mips.len() < opt.mip_levels.len() {
+                let nw = (pw / 2).max(1);
+                let nh = (ph / 2).max(1);
+                let prev = ref_mips.last().unwrap();
+                let mut next = vec![0u8; (nw * nh * 4) as usize];
+                for y in 0..nh {
+                    let sy0 = (y * 2).min(ph - 1);
+                    let sy1 = (y * 2 + 1).min(ph - 1);
+                    for x in 0..nw {
+                        let sx0 = (x * 2).min(pw - 1);
+                        let sx1 = (x * 2 + 1).min(pw - 1);
+                        let (mut lr, mut lg, mut lb, mut la) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                        for (px, py) in [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)] {
+                            let off = ((py * pw + px) * 4) as usize;
+                            lr += (prev[off] as f32 / 255.0).powf(2.2);
+                            lg += (prev[off + 1] as f32 / 255.0).powf(2.2);
+                            lb += (prev[off + 2] as f32 / 255.0).powf(2.2);
+                            la += f32::from(prev[off + 3]) * (1.0 / 255.0);
+                        }
+                        let out_off = ((y * nw + x) * 4) as usize;
+                        next[out_off] = raw_lin_to_srgb(lr * 0.25);
+                        next[out_off + 1] = raw_lin_to_srgb(lg * 0.25);
+                        next[out_off + 2] = raw_lin_to_srgb(lb * 0.25);
+                        next[out_off + 3] = ((la * 0.25 * 255.0) + 0.5).clamp(0.0, 255.0) as u8;
+                    }
+                }
+                ref_mips.push(next);
+                pw = nw;
+                ph = nh;
+            }
+            assert_eq!(opt.mip_levels, ref_mips, "dim=({w},{h})");
+        }
     }
 }

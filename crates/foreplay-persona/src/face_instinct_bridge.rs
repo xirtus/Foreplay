@@ -11,10 +11,14 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use foreplay_motion::{
     EgmFaceConstraints, FACE_MUSCLE_CHANNELS, FaceContext, FaceInstinct, FaceJepa, FaceMuscleState,
     MicroExpressionKind, RigClass, SomaFaceCraft, SpeechVisemeDriver,
 };
+pub use foreplay_motion::face_instinct::{BiologicalTimingProfile, TimedPhoneme};
 use foreplay_people::{FaceMuscles, MicroPulse, MicroPulseKind, RestingFace};
 
 use crate::face_cast::{CastMember, default_cast_member};
@@ -408,6 +412,83 @@ pub fn face_muscles_to_instinct(m: &FaceMuscles) -> FaceMuscleState {
     state
 }
 
+/// Evaluates a timed phoneme stream at `fps` frames per second via
+/// [`FaceMuscleState::from_timed_phonemes`] (peak-preserving bilabial `m/b/p`
+/// and labiodental `f/v` closure envelopes) and converts every frame cleanly
+/// into `foreplay-people`'s [`FaceMuscles`].
+#[must_use]
+pub fn timed_phonemes_to_face_muscles(phonemes: &[TimedPhoneme], fps: f32) -> Vec<FaceMuscles> {
+    FaceMuscleState::from_timed_phonemes(phonemes, fps)
+        .iter()
+        .map(instinct_to_face_muscles)
+        .collect()
+}
+
+/// Preserves speech-critical lip, jaw, and lower-lip-tuck channels over resting
+/// tone so fast 60–100 ms `m/b/p` bilabials stay sealed and `f/v` labiodentals
+/// keep crisp lower-lip-to-upper-teeth contact.
+#[inline]
+fn preserve_speech_contact(dst: &mut FaceMuscles, speech: &FaceMuscles) {
+    dst.lips_together = speech.lips_together;
+    dst.lip_press = speech.lip_press;
+    dst.lip_tighten = speech.lip_tighten;
+    dst.roll_lower_lip = speech.roll_lower_lip;
+    dst.levator_labii = [
+        dst.levator_labii[0].max(speech.levator_labii[0]),
+        dst.levator_labii[1].max(speech.levator_labii[1]),
+    ];
+    dst.orbicularis_oris = speech.orbicularis_oris;
+    dst.funnel = speech.funnel;
+    dst.mentalis = speech.mentalis;
+    dst.jaw_open = speech.jaw_open;
+    dst.jaw_forward = speech.jaw_forward;
+    dst.tongue_out = speech.tongue_out;
+    dst.tongue_side = speech.tongue_side;
+    dst.tongue_up = speech.tongue_up;
+}
+
+const PENDING_STARTER_SOURCE: &str = "living-persona-pending-starter";
+
+static STARTER_FACE_INSTINCT: OnceLock<FaceInstinct> = OnceLock::new();
+static STARTER_FACE_SPAWNED: AtomicBool = AtomicBool::new(false);
+
+struct StarterFaceSpawnGuard {
+    completed: bool,
+}
+
+impl Drop for StarterFaceSpawnGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            STARTER_FACE_SPAWNED.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// Ensures at most one process-wide background thread trains the default
+/// starter [`FaceInstinct`]. Returns immediately (`< 1 ms`) without blocking.
+fn ensure_starter_face_instinct_loading() {
+    if STARTER_FACE_INSTINCT.get().is_some() {
+        return;
+    }
+    if STARTER_FACE_SPAWNED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let spawn_res = std::thread::Builder::new()
+        .name("persona-face-starter".into())
+        .spawn(|| {
+            let mut guard = StarterFaceSpawnGuard { completed: false };
+            let trained = FaceInstinct::train_default_starter();
+            let _ = STARTER_FACE_INSTINCT.set(trained);
+            guard.completed = true;
+        });
+    if spawn_res.is_err() {
+        STARTER_FACE_SPAWNED.store(false, Ordering::Release);
+    }
+}
+
 /// Live neural facial controller bound to a Persona cast member (defaulting to
 /// [`default_cast_member`] from the newest face set).
 ///
@@ -425,15 +506,24 @@ pub struct LivingPersonaFace {
     pub clock_s: f32,
     pub prev_state: FaceMuscleState,
     pub state: FaceMuscleState,
+    /// `true` while running on a lightweight neutral placeholder waiting for
+    /// the process-wide background starter [`FaceInstinct`] to finish training.
+    /// Cleared once swapped in or whenever the caller installs a custom
+    /// instinct.
+    pub awaiting_starter: bool,
 }
 
 impl Default for LivingPersonaFace {
     fn default() -> Self {
-        Self::new(
-            default_cast_member(),
-            FaceInstinct::train_default_starter(),
-            0x5F1E_2036,
-        )
+        let (instinct, awaiting_starter) = if let Some(ready) = STARTER_FACE_INSTINCT.get() {
+            (ready.clone(), false)
+        } else {
+            ensure_starter_face_instinct_loading();
+            (FaceInstinct::neutral(PENDING_STARTER_SOURCE), true)
+        };
+        let mut face = Self::new(default_cast_member(), instinct, 0x5F1E_2036);
+        face.awaiting_starter = awaiting_starter;
+        face
     }
 }
 
@@ -452,7 +542,37 @@ impl LivingPersonaFace {
             clock_s: 0.0,
             prev_state: FaceMuscleState::neutral(),
             state: FaceMuscleState::neutral(),
+            awaiting_starter: false,
         }
+    }
+
+    /// Replaces the active [`FaceInstinct`] controller and cancels any pending
+    /// background starter swap.
+    pub fn set_instinct(&mut self, instinct: FaceInstinct) {
+        self.instinct = instinct;
+        self.awaiting_starter = false;
+    }
+
+    /// Polls the process-wide background starter [`FaceInstinct`] and hot-swaps
+    /// it in once ready, without ever overwriting an explicitly installed
+    /// [`FaceInstinct`] (via [`Self::new`], [`Self::set_instinct`], or direct
+    /// replacement of `self.instinct`).
+    ///
+    /// Returns `true` if the trained starter was mounted on this call.
+    pub fn poll_starter(&mut self) -> bool {
+        if !self.awaiting_starter {
+            return false;
+        }
+        if self.instinct.sources != PENDING_STARTER_SOURCE {
+            self.awaiting_starter = false;
+            return false;
+        }
+        if let Some(ready) = STARTER_FACE_INSTINCT.get() {
+            self.instinct = ready.clone();
+            self.awaiting_starter = false;
+            return true;
+        }
+        false
     }
 
     /// Attaches a trained [`FaceJepa`] anticipatory dynamics world model.
@@ -465,6 +585,48 @@ impl LivingPersonaFace {
     /// Attaches or replaces the compact `< 4 KB` [`SomaFaceCraft`] personality delta.
     pub fn set_craft(&mut self, craft: Option<SomaFaceCraft>) {
         self.craft = craft;
+    }
+
+    /// Calibrates the underlying [`FaceInstinct`]'s per-channel temporal inertia
+    /// from a [`BiologicalTimingProfile`] (`~0.55 s` Duchenne smile onset,
+    /// `~0.60 s` brow raise onset, staggered recruitment).
+    #[must_use]
+    pub fn with_biological_timing(mut self, profile: &BiologicalTimingProfile) -> Self {
+        profile.apply_to_face_instinct(&mut self.instinct);
+        self
+    }
+
+    /// Evaluates a biological staggered expression transition from `from` to `to`
+    /// at `elapsed_s` (applying organic `3%–6%` L/R asymmetry while preserving
+    /// airtight lip seals and full blinks) and composites it cleanly underneath
+    /// the single unified [`RestingFace`] blink/gaze/pulse owner.
+    #[must_use]
+    pub fn step_biological_expression(
+        &mut self,
+        from: &FaceMuscleState,
+        to: &FaceMuscleState,
+        elapsed_s: f32,
+        profile: &BiologicalTimingProfile,
+        dt_s: f32,
+    ) -> FaceMuscles {
+        let dt = if dt_s.is_finite() && dt_s > 0.0 {
+            dt_s.clamp(0.0, 0.25)
+        } else {
+            0.0
+        };
+        self.clock_s += dt;
+        if let Some(p) = self.active_pulse
+            && self.clock_s >= p.start_s + p.duration_s
+        {
+            self.active_pulse = None;
+        }
+        self.prev_state = self.state;
+        self.state = profile.evaluate_transition(from, to, elapsed_s);
+        let mut expr = instinct_to_face_muscles(&self.state);
+        // `RestingFace` is the single unified blink owner.
+        expr.blink = [0.0, 0.0];
+        self.resting
+            .under_with_pulse(&expr, self.clock_s, self.active_pulse)
     }
 
     /// Triggers a brief involuntary micro-expression pulse inside the unified
@@ -516,6 +678,7 @@ impl LivingPersonaFace {
         lookahead_ctx: Option<&FaceContext>,
         dt_s: f32,
     ) -> FaceMuscles {
+        let _ = self.poll_starter();
         let dt = if dt_s.is_finite() && dt_s > 0.0 {
             dt_s.clamp(0.0, 0.25)
         } else {
@@ -579,6 +742,7 @@ impl LivingPersonaFace {
     ) -> LivingFaceTickOutput {
         use foreplay_skin::{SkinRegion, vitals::DRIP_G_M2};
 
+        let _ = self.poll_starter();
         let inp = input.sanitized();
         let mut ctx = vitals_to_face_context(skin_vitals, &inp);
         let vis = speech_visemes.map(|raw| {
@@ -737,16 +901,109 @@ impl LivingPersonaFace {
         raw.iter()
             .map(|st| {
                 self.clock_s += dt;
-                let speech_m = instinct_to_face_muscles(st);
+                if let Some(p) = self.active_pulse
+                    && self.clock_s >= p.start_s + p.duration_s
+                {
+                    self.active_pulse = None;
+                }
+                let mut speech_m = instinct_to_face_muscles(st);
+                // `RestingFace` is the single unified blink owner.
+                speech_m.blink = [0.0, 0.0];
                 let mut out = self
                     .resting
                     .under_with_pulse(&speech_m, self.clock_s, self.active_pulse);
-                // Preserve crisp speech lip closure (`m/b/p`) & labiodental (`f/v`)
-                // untouched by resting tone so bilabial stops always shut fully.
-                out.lips_together = speech_m.lips_together;
-                out.lip_press = speech_m.lip_press;
-                out.roll_lower_lip = speech_m.roll_lower_lip;
-                out.jaw_open = speech_m.jaw_open;
+                preserve_speech_contact(&mut out, &speech_m);
+                out
+            })
+            .collect()
+    }
+
+    /// Evaluates explicit [`TimedPhoneme`] segments via Wave 3's peak-preserving
+    /// [`FaceMuscleState::from_timed_phonemes`] envelopes (`>= 0.92` seal on
+    /// fast 60–100 ms `m/b/p` bilabials, crisp lower-lip-to-upper-teeth contact
+    /// on `f/v` labiodentals), composited underneath the single unified
+    /// [`RestingFace`] blink/gaze/pulse owner (zero duplicate blink stacking).
+    #[must_use]
+    pub fn speak_timed_phonemes(&mut self, phonemes: &[TimedPhoneme], fps: f32) -> Vec<FaceMuscles> {
+        let raw = FaceMuscleState::from_timed_phonemes(phonemes, fps);
+        let safe_fps = if fps.is_finite() && fps > 0.0 {
+            fps
+        } else {
+            30.0
+        };
+        let dt = 1.0 / safe_fps;
+        raw.iter()
+            .map(|st| {
+                self.clock_s += dt;
+                if let Some(p) = self.active_pulse
+                    && self.clock_s >= p.start_s + p.duration_s
+                {
+                    self.active_pulse = None;
+                }
+                let mut speech_m = instinct_to_face_muscles(st);
+                // Keep `RestingFace` as the exclusive blink owner.
+                speech_m.blink = [0.0, 0.0];
+                let mut out = self
+                    .resting
+                    .under_with_pulse(&speech_m, self.clock_s, self.active_pulse);
+                preserve_speech_contact(&mut out, &speech_m);
+                out
+            })
+            .collect()
+    }
+
+    /// Evaluates explicit [`TimedPhoneme`] segments layered with an optional
+    /// biological expression transition (e.g. a Duchenne smile ramping over
+    /// `~0.55 s` with organic `3%–6%` L/R asymmetry) while keeping bilabial
+    /// `m/b/p` lip seals airtight, labiodental `f/v` contacts crisp, and
+    /// [`RestingFace`] as the single unified blink owner.
+    #[must_use]
+    pub fn speak_timed_phonemes_with_timing(
+        &mut self,
+        phonemes: &[TimedPhoneme],
+        fps: f32,
+        base_expression: Option<&FaceMuscleState>,
+        timing: &BiologicalTimingProfile,
+    ) -> Vec<FaceMuscles> {
+        let raw = FaceMuscleState::from_timed_phonemes(phonemes, fps);
+        let safe_fps = if fps.is_finite() && fps > 0.0 {
+            fps
+        } else {
+            30.0
+        };
+        let dt = 1.0 / safe_fps;
+        let neutral = FaceMuscleState::neutral();
+        raw.iter()
+            .enumerate()
+            .map(|(i, st)| {
+                self.clock_s += dt;
+                if let Some(p) = self.active_pulse
+                    && self.clock_s >= p.start_s + p.duration_s
+                {
+                    self.active_pulse = None;
+                }
+                let mut speech_m = instinct_to_face_muscles(st);
+                // Start from biologically timed upper/mid-face expression when requested.
+                let mut combined = if let Some(target_expr) = base_expression {
+                    let elapsed = (i as f32 + 1.0) * dt;
+                    let expr_st = timing.evaluate_transition(&neutral, target_expr, elapsed);
+                    instinct_to_face_muscles(&expr_st)
+                } else {
+                    speech_m.clone()
+                };
+                if base_expression.is_some() {
+                    // Oral speech articulation overrides mouth/jaw expression channels so
+                    // smiling never breaks an airtight `m/b/p` lip seal or `f/v` tuck.
+                    speech_m.blink = [0.0, 0.0];
+                    preserve_speech_contact(&mut combined, &speech_m);
+                    // Preserve mild upper-cheek smile co-activation while keeping blink owned by RestingFace.
+                }
+                // `RestingFace` is the single unified blink owner.
+                combined.blink = [0.0, 0.0];
+                let mut out =
+                    self.resting
+                        .under_with_pulse(&combined, self.clock_s, self.active_pulse);
+                preserve_speech_contact(&mut out, &speech_m);
                 out
             })
             .collect()
@@ -1241,6 +1498,19 @@ mod tests {
         assert!(sprint_ctx.valence < rest_ctx.valence - 0.3);
 
         let mut living_rest = LivingPersonaFace::default();
+        let wait_t0 = std::time::Instant::now();
+        while living_rest.awaiting_starter
+            && wait_t0.elapsed() < std::time::Duration::from_secs(10)
+        {
+            if living_rest.poll_starter() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            !living_rest.awaiting_starter,
+            "background starter should finish mounting before neural vitals comparison"
+        );
         let mut rest_muscles = FaceMuscles::default();
         let mut rest_rf = living_rest.cast.resting_face();
         let mut out_rest = None;
@@ -1257,6 +1527,7 @@ mod tests {
         let out_rest = out_rest.unwrap();
 
         let mut living_sprint = LivingPersonaFace::default();
+        assert!(!living_sprint.awaiting_starter);
         let mut sprint_muscles = FaceMuscles::default();
         let mut sprint_rf = living_sprint.cast.resting_face();
         let visemes = [0.55f32, 0.25, 0.1, 0.0, 0.0, 0.7];
@@ -1365,5 +1636,200 @@ mod tests {
         assert!(out.spectral_skin.cyanosis_index.is_finite());
         assert!(out.spectral_skin.erythema_index.is_finite());
         assert!(out.spectral_skin.specular_roughness.is_finite());
+    }
+
+    #[test]
+    fn default_is_non_blocking_and_never_clobbers_explicit_instinct_override() {
+        use foreplay_skin::{Physique, Vitals};
+        use std::time::{Duration, Instant};
+
+        // 1. LivingPersonaFace::default() must never block synchronously on training.
+        let t0 = Instant::now();
+        let mut living = LivingPersonaFace::default();
+        let elapsed = t0.elapsed();
+        println!(
+            "LivingPersonaFace::default() non-blocking latency: {:.3} us",
+            elapsed.as_secs_f64() * 1e6
+        );
+        assert!(
+            elapsed < Duration::from_millis(50),
+            "LivingPersonaFace::default() stalled for {:.2} ms (budget < 50 ms)",
+            elapsed.as_secs_f64() * 1e3
+        );
+
+        // 2. Wait for the background starter thread to finish populating OnceLock.
+        let wait_start = Instant::now();
+        while STARTER_FACE_INSTINCT.get().is_none()
+            && wait_start.elapsed() < Duration::from_secs(10)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            STARTER_FACE_INSTINCT.get().is_some(),
+            "background starter thread did not complete in time"
+        );
+
+        // 3. A pending face auto-swaps in the trained starter via poll_starter().
+        let mut pending = LivingPersonaFace::new(
+            default_cast_member(),
+            FaceInstinct::neutral(PENDING_STARTER_SOURCE),
+            1,
+        );
+        pending.awaiting_starter = true;
+        assert!(pending.poll_starter());
+        assert!(!pending.awaiting_starter);
+        assert_ne!(pending.instinct.sources, PENDING_STARTER_SOURCE);
+
+        // 4. Direct override of `pub instinct` must NEVER be clobbered by poll_starter
+        //    or step_with_vitals even if `awaiting_starter` was still true.
+        let custom = FaceInstinct::neutral("user-custom-face-override");
+        let mut direct_override = LivingPersonaFace::new(
+            default_cast_member(),
+            FaceInstinct::neutral(PENDING_STARTER_SOURCE),
+            2,
+        );
+        direct_override.awaiting_starter = true;
+        direct_override.instinct = custom.clone();
+        assert!(!direct_override.poll_starter());
+        assert!(!direct_override.awaiting_starter);
+        assert_eq!(direct_override.instinct, custom);
+
+        let skin = Vitals::new(Physique::default());
+        let vitals_in = LivingVitalsInput::default();
+        let mut muscles = FaceMuscles::default();
+        let mut resting = direct_override.cast.resting_face();
+        let _ = direct_override.step_with_vitals(
+            1.0 / 60.0,
+            &skin,
+            &vitals_in,
+            None,
+            &mut muscles,
+            &mut resting,
+        );
+        assert_eq!(direct_override.instinct, custom);
+
+        // 5. Explicit `set_instinct` cancels awaiting_starter and preserves override.
+        living.set_instinct(custom.clone());
+        assert!(!living.awaiting_starter);
+        assert!(!living.poll_starter());
+        assert_eq!(living.instinct, custom);
+    }
+
+    #[test]
+    fn timed_phonemes_and_biological_timing_preserve_closures_and_single_blink() {
+        let mut living = LivingPersonaFace::new(
+            cast_member("Elowen").expect("Elowen in cast"),
+            FaceInstinct::neutral("timed-speech-test"),
+            42,
+        );
+        let resting_ref = living.resting.clone();
+        let fps = 60.0f32;
+        let dt = 1.0 / fps;
+
+        // Fast 70 ms m/b/p bilabials + 80 ms f/v labiodentals + open vowels.
+        let phonemes = [
+            TimedPhoneme::new("aa", 0.00, 0.14),
+            TimedPhoneme::new("m", 0.14, 0.21), // 70 ms
+            TimedPhoneme::new("aa", 0.21, 0.35),
+            TimedPhoneme::new("b", 0.35, 0.42), // 70 ms
+            TimedPhoneme::new("aa", 0.42, 0.56),
+            TimedPhoneme::new("p", 0.56, 0.63), // 70 ms
+            TimedPhoneme::new("ee", 0.63, 0.75),
+            TimedPhoneme::new("f", 0.75, 0.83), // 80 ms
+            TimedPhoneme::new("aa", 0.83, 0.96),
+            TimedPhoneme::new("v", 0.96, 1.04), // 80 ms
+            TimedPhoneme::new("oo", 1.04, 1.20),
+        ];
+
+        let timing = BiologicalTimingProfile::default();
+        let smile = FaceMuscleState::big_smile();
+        let frames =
+            living.speak_timed_phonemes_with_timing(&phonemes, fps, Some(&smile), &timing);
+        assert_eq!(frames.len(), 72);
+
+        // Verify bilabial seals stay >= 0.92 even while smiling biologically.
+        for &(t0, t1, label) in &[(0.14f32, 0.21f32, "m"), (0.35, 0.42, "b"), (0.56, 0.63, "p")] {
+            let max_seal = frames
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    let t = (*i as f32 + 0.5) * dt;
+                    t >= t0 && t <= t1
+                })
+                .map(|(_, f)| f.lips_together[0].min(f.lips_together[1]))
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_seal >= 0.92,
+                "70ms '{label}' bilabial seal under smile must stay >= 0.92 (got {max_seal:.3})"
+            );
+        }
+
+        // Verify labiodental f/v lower-lip tuck stays crisp.
+        for &(t0, t1, label) in &[(0.75f32, 0.83f32, "f"), (0.96, 1.04, "v")] {
+            let max_roll = frames
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    let t = (*i as f32 + 0.5) * dt;
+                    t >= t0 && t <= t1
+                })
+                .map(|(_, f)| f.roll_lower_lip[0].min(f.roll_lower_lip[1]))
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_roll >= 0.84,
+                "80ms '{label}' labiodental roll_lower_lip must stay >= 0.84 (got {max_roll:.3})"
+            );
+        }
+
+        // Verify biological smile onset + organic 3%-6% L/R asymmetry at ~0.55 s (frame 33).
+        let peak_f = &frames[32];
+        let zl = peak_f.zygomaticus_major[0];
+        let zr = peak_f.zygomaticus_major[1];
+        let asym = (zl - zr).abs() / zl.max(zr).max(1e-6);
+        assert!(
+            zl > 0.85 && (0.03..=0.06).contains(&asym),
+            "expected Duchenne smile peak near 0.55s with 3-6% L/R asym (l={zl:.4}, r={zr:.4}, asym={asym:.4})"
+        );
+
+        // Single blink owner check across 6 seconds (silence with resting blinks only).
+        let mut blink_living = LivingPersonaFace::new(
+            cast_member("Elowen").expect("Elowen in cast"),
+            FaceInstinct::neutral("single-blink-test"),
+            42,
+        );
+        blink_living.resting = resting_ref.clone();
+        let long_sil = [TimedPhoneme::new("sil", 0.0, 6.0)];
+        let sil_frames = blink_living.speak_timed_phonemes(&long_sil, 30.0);
+        let mut saw_blink = false;
+        let mut max_blink_diff = 0.0f32;
+        for (i, f) in sil_frames.iter().enumerate() {
+            let t = (i as f32 + 1.0) / 30.0;
+            let ref_m = resting_ref.at(t);
+            assert!(f.blink[0] <= 1.0 && f.blink[1] <= 1.0);
+            max_blink_diff = max_blink_diff.max((f.blink[0] - ref_m.blink[0]).abs());
+            if f.blink[0] > 0.5 {
+                saw_blink = true;
+            }
+        }
+        assert!(saw_blink, "expected at least one RestingFace blink in 6 s");
+        assert!(
+            max_blink_diff < 1e-5,
+            "bridge must emit RestingFace's exact single blink waveform (max diff {max_blink_diff:.6})"
+        );
+
+        // Pure helper & invalid-input safety.
+        assert!(timed_phonemes_to_face_muscles(&[], 60.0).is_empty());
+        assert!(blink_living.speak_timed_phonemes(&phonemes, f32::NAN).is_empty());
+        let mut bio_face = LivingPersonaFace::new(
+            cast_member("Elowen").expect("Elowen in cast"),
+            FaceInstinct::neutral("bio"),
+            7,
+        )
+        .with_biological_timing(&timing);
+        let brow = FaceMuscleState::surprised();
+        let b_peak =
+            bio_face.step_biological_expression(&FaceMuscleState::neutral(), &brow, 0.60, &timing, 0.016);
+        assert!(b_peak.frontalis_inner[0] >= 0.85);
+        assert!(b_peak.frontalis_inner[0] > b_peak.frontalis_inner[1]);
     }
 }

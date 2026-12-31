@@ -287,6 +287,7 @@ impl ScanPerson {
             },
             face: self.face_numbers(),
             skin_tone: Some(self.skin_tone),
+            face_warp: None,
         })
     }
 

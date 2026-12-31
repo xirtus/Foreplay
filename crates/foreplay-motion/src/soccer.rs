@@ -280,6 +280,7 @@ impl Footballer {
     /// Puts them somewhere else, or on ground of another height.
     pub fn move_to(&mut self, at: Vec3) {
         self.legs.at = at;
+        self.legs.reset_give();
     }
 
     /// Whether they are in the middle of a kick or of stopping the ball.
@@ -1257,5 +1258,69 @@ mod tests {
             kicks += usize::from(game.now.iter().any(|n| n.kicked));
         }
         assert!(kicks > 2, "{kicks}");
+    }
+
+    #[test]
+    fn move_to_teleport_resets_give_without_spike() {
+        let angle_deg = |a: Quat, b: Quat| {
+            let q = (a.conjugate() * b).normalize();
+            (2.0 * Vec3::new(q.x, q.y, q.z).length().atan2(q.w.abs())).to_degrees()
+        };
+        let chest_head = |p: &Footballer| (p.one.joints.trunk[3], p.one.joints.neck[2]);
+
+        // Build real momentum and prime Give before teleporting.
+        let mut primed = someone(Vec3::ZERO, 0.0, 0.9, 13);
+        let (chest, head) = chest_head(&primed);
+        let mut ball = Ball::of(Make::SOCCER, Vec3::new(0.0, 0.11, 20.0));
+        let mut out = Playing::default();
+        for _ in 0..30 {
+            primed.step(DT, Want::Run(Vec3::Z * 4.5), &mut ball, true, &[], &mut out);
+        }
+
+        // Large teleport via move_to matches a fresh Give baseline with zero spike.
+        let mut big = primed.clone();
+        let mut big_ref = primed.clone();
+        big.move_to(Vec3::new(15.0, 0.0, 0.0));
+        big_ref.legs.at = Vec3::new(15.0, 0.0, 0.0);
+        big_ref.legs.reset_give();
+        let mut ball_a = Ball::of(Make::SOCCER, Vec3::new(15.0, 0.11, 20.0));
+        let mut ball_b = ball_a;
+        let (mut out_a, mut out_b) = (Playing::default(), Playing::default());
+        big.step(DT, Want::Watch, &mut ball_a, true, &[], &mut out_a);
+        big_ref.step(DT, Want::Watch, &mut ball_b, true, &[], &mut out_b);
+        assert!(out_a.body.pos.iter().all(|v| v.is_finite()));
+        assert!(out_a.body.rot.iter().all(|q| q.is_finite()));
+        assert!(angle_deg(out_a.body.rot[chest], out_b.body.rot[chest]) < 1e-4);
+        assert!(angle_deg(out_a.body.rot[head], out_b.body.rot[head]) < 1e-4);
+
+        // Small move_to (< 1 m threshold) also clears Give so there is no impulse spike.
+        let target = primed.place().0 + Vec3::new(0.5, 0.0, 0.0);
+        let mut moved = primed.clone();
+        let mut steady = primed.clone();
+        let mut unreset = primed;
+        moved.move_to(target);
+        steady.legs.at = target;
+        steady.legs.reset_give();
+        unreset.legs.at = target;
+        let (mut bm, mut bs, mut bu) = (ball, ball, ball);
+        let (mut om, mut os, mut ou) = (Playing::default(), Playing::default(), Playing::default());
+        moved.step(DT, Want::Watch, &mut bm, true, &[], &mut om);
+        steady.step(DT, Want::Watch, &mut bs, true, &[], &mut os);
+        unreset.step(DT, Want::Watch, &mut bu, true, &[], &mut ou);
+        assert!(angle_deg(om.body.rot[chest], os.body.rot[chest]) < 1e-4);
+        assert!(angle_deg(om.body.rot[head], os.body.rot[head]) < 1e-4);
+        assert!(
+            angle_deg(ou.body.rot[chest], os.body.rot[chest]) > 0.05
+                || angle_deg(ou.body.rot[head], os.body.rot[head]) > 0.05,
+            "expected unreset 0.5 m jump to show Give spike"
+        );
+
+        // dt > 0.25 and NaN safety after move_to.
+        big.step(0.5, Want::Watch, &mut ball_a, true, &[], &mut out_a);
+        assert!(out_a.body.pos.iter().all(|v| v.is_finite()));
+        assert!(out_a.body.rot.iter().all(|q| q.is_finite()));
+        big.legs.pose(f32::NAN, &big.one, &mut out_a.body);
+        assert!(out_a.body.pos.iter().all(|v| v.is_finite()));
+        assert!(out_a.body.rot.iter().all(|q| q.is_finite()));
     }
 }

@@ -26,6 +26,9 @@ use crate::gpu_scratch::{
 /// Workgroup size for [`PERSONA_CROWD_PGA_COMPUTE_WGSL`] (`cs_crowd_pga_eval_and_inertialize`).
 pub const CROWD_PGA_WORKGROUP_SIZE: u32 = 64;
 
+/// Initial persistent NPC capacity pre-allocated for the zero-readback GPU-resident path.
+pub const DEFAULT_CROWD_GPU_NPC_CAPACITY: usize = 10_000;
+
 /// 16-byte aligned uniform block (`16` bytes) for [`PERSONA_CROWD_PGA_COMPUTE_WGSL`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -39,6 +42,10 @@ pub struct CrowdAnimDispatchUniforms {
     /// Accumulated locomotion clock in seconds.
     pub time_s: f32,
 }
+
+/// Alias for [`CrowdAnimDispatchUniforms`] used by the zero-readback GPU-resident path
+/// ([`PersonaCrowdAnimGpuPipeline::upload_crowd_inputs`]).
+pub type CrowdAnimParamsGpu = CrowdAnimDispatchUniforms;
 
 const _: () = assert!(std::mem::size_of::<CrowdAnimDispatchUniforms>() == 16);
 const _: () = assert!(std::mem::size_of::<CrowdAnimDispatchUniforms>().is_multiple_of(16));
@@ -470,12 +477,25 @@ pub struct PersonaCrowdAnimGpuPipeline {
     pub module: wgpu::ShaderModule,
     pub bind_group_layout: wgpu::BindGroupLayout,
     pub pipeline: wgpu::ComputePipeline,
+    device: wgpu::Device,
+    // Persistent GPU-resident buffers for zero-readback single-encoder crowd dispatches.
+    resident_uniforms_buf: wgpu::Buffer,
+    resident_gait_buf: wgpu::Buffer,
+    resident_npcs_buf: wgpu::Buffer,
+    resident_prev_joints_buf: wgpu::Buffer,
+    resident_out_joints_buf: wgpu::Buffer,
+    resident_bind_group: wgpu::BindGroup,
+    resident_npc_capacity: usize,
+    resident_joint_capacity: usize,
+    resident_realloc_count: u64,
+    // Pooled scratch buffers for synchronous readback helpers (`dispatch_10k_npcs`, etc.).
     buffer_pool: Mutex<GpuBufferPool>,
 }
 
 impl PersonaCrowdAnimGpuPipeline {
     /// Compiles [`PERSONA_CROWD_PGA_COMPUTE_WGSL`], validates the compute pipeline on
-    /// `device`, and warms up the uniform & 448-byte gait storage buffers via `queue`.
+    /// `device`, and warms up both the pooled readback buffers and the persistent
+    /// 10,000-NPC GPU-resident buffers via `queue`.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, String> {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let (module, bind_group_layout, pipeline) = compile_pipeline_objects(device);
@@ -498,6 +518,25 @@ impl PersonaCrowdAnimGpuPipeline {
             wgpu::BufferUsages::STORAGE,
         );
 
+        let resident_npc_capacity = DEFAULT_CROWD_GPU_NPC_CAPACITY;
+        let resident_joint_capacity = DEFAULT_CROWD_GPU_NPC_CAPACITY;
+        let (
+            resident_uniforms_buf,
+            resident_gait_buf,
+            resident_npcs_buf,
+            resident_prev_joints_buf,
+            resident_out_joints_buf,
+            resident_bind_group,
+        ) = create_resident_resources(
+            device,
+            queue,
+            &bind_group_layout,
+            &default_uniforms,
+            &default_gait,
+            resident_npc_capacity,
+            resident_joint_capacity,
+        );
+
         if let Some(err) = pollster::block_on(scope.pop()) {
             return Err(format!("persona_crowd_anim_gpu validation error: {err}"));
         }
@@ -506,8 +545,154 @@ impl PersonaCrowdAnimGpuPipeline {
             module,
             bind_group_layout,
             pipeline,
+            device: device.clone(),
+            resident_uniforms_buf,
+            resident_gait_buf,
+            resident_npcs_buf,
+            resident_prev_joints_buf,
+            resident_out_joints_buf,
+            resident_bind_group,
+            resident_npc_capacity,
+            resident_joint_capacity,
+            resident_realloc_count: 0,
             buffer_pool: Mutex::new(buffer_pool),
         })
+    }
+
+    /// Uploads crowd NPC states and dispatch parameters into the persistent GPU-resident
+    /// buffers with **zero per-frame buffer re-allocation** once capacity is sufficient.
+    ///
+    /// Grows persistent GPU buffers geometrically only if `npcs.len() > capacity` or
+    /// `npcs.len() * params.joints_per_npc.max(1) > joint_capacity`.
+    pub fn upload_crowd_inputs(
+        &mut self,
+        queue: &wgpu::Queue,
+        npcs: &[CrowdNpcStateGpu],
+        params: &CrowdAnimParamsGpu,
+    ) {
+        let joints_per_npc = params.joints_per_npc.max(1);
+        let needed_npcs = npcs.len();
+        let needed_joints = needed_npcs.saturating_mul(joints_per_npc as usize);
+
+        if needed_npcs > self.resident_npc_capacity || needed_joints > self.resident_joint_capacity
+        {
+            let next_npc_cap = if needed_npcs > self.resident_npc_capacity {
+                needed_npcs.max(self.resident_npc_capacity.saturating_mul(2))
+            } else {
+                self.resident_npc_capacity
+            };
+            let next_joint_cap = if needed_joints > self.resident_joint_capacity {
+                needed_joints.max(self.resident_joint_capacity.saturating_mul(2))
+            } else {
+                self.resident_joint_capacity
+            };
+
+            if next_npc_cap != self.resident_npc_capacity {
+                self.resident_npcs_buf = create_resident_npcs_buffer(&self.device, next_npc_cap);
+                self.resident_npc_capacity = next_npc_cap;
+            }
+            if next_joint_cap != self.resident_joint_capacity {
+                let (prev_buf, out_buf) =
+                    create_resident_joint_buffers(&self.device, next_joint_cap);
+                self.resident_prev_joints_buf = prev_buf;
+                self.resident_out_joints_buf = out_buf;
+                self.resident_joint_capacity = next_joint_cap;
+            }
+            self.resident_bind_group = build_resident_bind_group(
+                &self.device,
+                &self.bind_group_layout,
+                &self.resident_uniforms_buf,
+                &self.resident_gait_buf,
+                &self.resident_npcs_buf,
+                &self.resident_prev_joints_buf,
+                &self.resident_out_joints_buf,
+            );
+            self.resident_realloc_count += 1;
+        }
+
+        let effective_npc_count = if params.npc_count == 0 {
+            u32::try_from(needed_npcs).unwrap_or(u32::MAX)
+        } else {
+            params
+                .npc_count
+                .min(u32::try_from(needed_npcs).unwrap_or(u32::MAX))
+        };
+        let uniforms = CrowdAnimParamsGpu {
+            npc_count: effective_npc_count,
+            joints_per_npc,
+            dt: params.dt,
+            time_s: params.time_s,
+        };
+        queue.write_buffer(&self.resident_uniforms_buf, 0, bytemuck::bytes_of(&uniforms));
+        if !npcs.is_empty() {
+            queue.write_buffer(&self.resident_npcs_buf, 0, bytemuck::cast_slice(npcs));
+        }
+    }
+
+    /// Updates the persistent 448-byte [`FourierHermiteGait448`] harmonic coefficient buffer
+    /// used by [`Self::encode_crowd_pga_pass`] with zero buffer reallocation.
+    pub fn upload_crowd_gait(&self, queue: &wgpu::Queue, gait: &FourierHermiteGait448) {
+        const _: () = assert!(FOURIER_TOTAL_FLOATS == 112);
+        queue.write_buffer(
+            &self.resident_gait_buf,
+            0,
+            bytemuck::cast_slice(&gait.coeffs),
+        );
+    }
+
+    /// Clears the persistent GPU-resident inertialization history buffer (`b_prev_joints`)
+    /// directly inside `encoder` with zero CPU stall.
+    pub fn clear_resident_inertial_history(&self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.clear_buffer(&self.resident_prev_joints_buf, 0, None);
+    }
+
+    /// Encodes `cs_crowd_pga_eval_and_inertialize` into `encoder`, writing Study-normalized
+    /// [`PgaMotor3D`] outputs straight into [`Self::output_buffer`] with **zero**
+    /// `copy_buffer_to_buffer` readback and **zero** CPU stall.
+    pub fn encode_crowd_pga_pass(&self, encoder: &mut wgpu::CommandEncoder, npc_count: u32) {
+        let cap = u32::try_from(self.resident_npc_capacity).unwrap_or(u32::MAX);
+        let dispatch_count = npc_count.min(cap);
+        if dispatch_count == 0 {
+            return;
+        }
+        let workgroups = dispatch_count.div_ceil(CROWD_PGA_WORKGROUP_SIZE);
+        encode_compute_pass(
+            encoder,
+            "cs_crowd_pga_eval_and_inertialize_resident",
+            &self.pipeline,
+            &[&self.resident_bind_group],
+            [workgroups, 1, 1],
+        );
+    }
+
+    /// Exposes the persistent GPU-resident `STORAGE` buffer of computed [`PgaMotor3D`] joint
+    /// outputs so downstream indirect crowd renderers can bind it directly in the same
+    /// [`wgpu::CommandEncoder`].
+    #[inline]
+    #[must_use]
+    pub fn output_buffer(&self) -> &wgpu::Buffer {
+        &self.resident_out_joints_buf
+    }
+
+    /// Current persistent NPC capacity of the zero-readback GPU-resident buffers.
+    #[inline]
+    #[must_use]
+    pub const fn resident_npc_capacity(&self) -> usize {
+        self.resident_npc_capacity
+    }
+
+    /// Current persistent [`PgaMotor3D`] output joint capacity of [`Self::output_buffer`].
+    #[inline]
+    #[must_use]
+    pub const fn resident_joint_capacity(&self) -> usize {
+        self.resident_joint_capacity
+    }
+
+    /// Number of times the GPU-resident buffers grew after pipeline construction.
+    #[inline]
+    #[must_use]
+    pub const fn resident_realloc_count(&self) -> u64 {
+        self.resident_realloc_count
     }
 
     /// Validates [`PERSONA_CROWD_PGA_COMPUTE_WGSL`] and its compute pipeline layout on `device`.
@@ -742,6 +927,120 @@ fn compile_pipeline_objects(
         cache: None,
     });
     (module, bind_group_layout, pipeline)
+}
+
+fn create_resident_npcs_buffer(device: &wgpu::Device, npc_capacity: usize) -> wgpu::Buffer {
+    let bytes = (npc_capacity.max(1) * std::mem::size_of::<CrowdNpcStateGpu>()) as u64;
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("persona_crowd_pga_resident_npcs"),
+        size: bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_resident_joint_buffers(
+    device: &wgpu::Device,
+    joint_capacity: usize,
+) -> (wgpu::Buffer, wgpu::Buffer) {
+    let bytes = (joint_capacity.max(1) * std::mem::size_of::<PgaMotor3D>()) as u64;
+    let prev_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("persona_crowd_pga_resident_prev_joints"),
+        size: bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let out_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("persona_crowd_pga_resident_out_joints"),
+        size: bytes,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    (prev_buf, out_buf)
+}
+
+fn build_resident_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniforms_buf: &wgpu::Buffer,
+    gait_buf: &wgpu::Buffer,
+    npcs_buf: &wgpu::Buffer,
+    prev_joints_buf: &wgpu::Buffer,
+    out_joints_buf: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("persona_crowd_pga_resident_bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: gait_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: npcs_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: prev_joints_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: out_joints_buf.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+fn create_resident_resources(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    default_uniforms: &CrowdAnimDispatchUniforms,
+    default_gait: &FourierHermiteGait448,
+    npc_capacity: usize,
+    joint_capacity: usize,
+) -> (
+    wgpu::Buffer,
+    wgpu::Buffer,
+    wgpu::Buffer,
+    wgpu::Buffer,
+    wgpu::Buffer,
+    wgpu::BindGroup,
+) {
+    let uniforms_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("persona_crowd_pga_resident_uniforms"),
+        size: std::mem::size_of::<CrowdAnimDispatchUniforms>() as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let gait_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("persona_crowd_pga_resident_gait"),
+        size: std::mem::size_of::<FourierHermiteGait448>() as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&uniforms_buf, 0, bytemuck::bytes_of(default_uniforms));
+    queue.write_buffer(&gait_buf, 0, bytemuck::cast_slice(&default_gait.coeffs));
+
+    let npcs_buf = create_resident_npcs_buffer(device, npc_capacity);
+    let (prev_buf, out_buf) = create_resident_joint_buffers(device, joint_capacity);
+    let bind_group = build_resident_bind_group(
+        device,
+        layout,
+        &uniforms_buf,
+        &gait_buf,
+        &npcs_buf,
+        &prev_buf,
+        &out_buf,
+    );
+    (uniforms_buf, gait_buf, npcs_buf, prev_buf, out_buf, bind_group)
 }
 
 #[cfg(test)]
@@ -1010,5 +1309,142 @@ mod tests {
             last_step_delta < 1e-3,
             "inertializer must settle near target: {last_step_delta}"
         );
+    }
+
+    #[test]
+    fn gpu_resident_zero_readback_10k_pga_pass_reuses_buffers_and_matches_readback() {
+        use std::time::Instant;
+
+        let render_device = crate::WgpuRenderDevice::new_or_fallback();
+        if cfg!(target_os = "macos") {
+            assert!(
+                render_device.device().is_some(),
+                "macOS Metal hardware device must be available for zero-readback crowd PGA test"
+            );
+        }
+        let (Some(device), Some(queue)) = (render_device.device(), render_device.queue()) else {
+            return;
+        };
+
+        let mut pipeline = PersonaCrowdAnimGpuPipeline::new(device, queue)
+            .expect("PersonaCrowdAnimGpuPipeline creation must succeed");
+        let gait = FourierHermiteGait448::default_humanoid();
+        let npcs = make_test_npcs(10_000);
+        pipeline.upload_crowd_gait(queue, &gait);
+
+        // 1. Run 8 consecutive zero-readback GPU-resident frames for N = 10,000 NPCs.
+        let pool_metrics_before = pipeline.buffer_pool_metrics().expect("pool metrics");
+        let reallocs_before = pipeline.resident_realloc_count();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let t_batch_start = Instant::now();
+        for frame in 0..8u32 {
+            let params = CrowdAnimParamsGpu {
+                npc_count: 10_000,
+                joints_per_npc: 1,
+                dt: 1.0 / 60.0,
+                time_s: (frame as f32) * (1.0 / 60.0),
+            };
+            pipeline.upload_crowd_inputs(queue, &npcs, &params);
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("test_zero_readback_10k_crowd_pga"),
+            });
+            pipeline.encode_crowd_pga_pass(&mut encoder, 10_000);
+            queue.submit(Some(encoder.finish()));
+        }
+        let encode_submit_us = t_batch_start.elapsed().as_secs_f64() * 1e6 / 8.0;
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let gpu_sync_us = t_batch_start.elapsed().as_secs_f64() * 1e6 / 8.0;
+
+        if let Some(err) = pollster::block_on(scope.pop()) {
+            panic!("zero-readback 10k crowd PGA pass validation error: {err}");
+        }
+        let pool_metrics_after = pipeline.buffer_pool_metrics().expect("pool metrics");
+        let pool_delta = pool_metrics_after.delta_since(pool_metrics_before);
+        assert_eq!(
+            pool_delta,
+            GpuAllocMetrics::default(),
+            "zero-readback path must not touch the synchronous readback buffer pool"
+        );
+        assert_eq!(
+            pipeline.resident_realloc_count(),
+            reallocs_before,
+            "8 consecutive 10k frames must reuse persistent GPU buffers with zero reallocations"
+        );
+        assert!(
+            pipeline.output_buffer().size() >= (10_000 * std::mem::size_of::<PgaMotor3D>()) as u64
+        );
+
+        println!(
+            "[metal-10k-pga-zero-readback] encode+submit={encode_submit_us:.1} us/frame | gpu_synced={gpu_sync_us:.1} us/frame | reallocs={} | readbacks=0",
+            pipeline.resident_realloc_count()
+        );
+
+        // 2. Output parity against the existing readback path (`dispatch_10k_npcs`).
+        let reference = pipeline
+            .dispatch_10k_npcs(device, queue, &npcs, &gait, 1.0 / 60.0, 0.35)
+            .expect("reference 10k readback dispatch must succeed");
+
+        let parity_params = CrowdAnimParamsGpu {
+            npc_count: 10_000,
+            joints_per_npc: 1,
+            dt: 1.0 / 60.0,
+            time_s: 0.35,
+        };
+        pipeline.upload_crowd_inputs(queue, &npcs, &parity_params);
+        let out_bytes = (10_000 * std::mem::size_of::<PgaMotor3D>()) as u64;
+        let verify_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test_resident_parity_staging"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let scope_parity = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("test_resident_parity_encoder"),
+        });
+        pipeline.clear_resident_inertial_history(&mut encoder);
+        pipeline.encode_crowd_pga_pass(&mut encoder, 10_000);
+        encoder.copy_buffer_to_buffer(pipeline.output_buffer(), 0, &verify_staging, 0, out_bytes);
+        queue.submit(Some(encoder.finish()));
+        if let Some(err) = pollster::block_on(scope_parity.pop()) {
+            panic!("parity check validation error: {err}");
+        }
+        let resident_out = read_mapped_pod::<PgaMotor3D>(device, &verify_staging, 10_000)
+            .expect("test parity staging readback");
+        assert_eq!(resident_out.len(), reference.len());
+        assert_eq!(
+            resident_out, reference,
+            "GPU-resident encode_crowd_pga_pass output must match dispatch_10k_npcs bit-for-bit"
+        );
+        for (i, motor) in resident_out.iter().enumerate() {
+            assert_unit_motor(motor, i);
+        }
+
+        // 3. Grow-on-demand check (> 10,000 NPCs grows once, then reuses).
+        let npcs_12k = make_test_npcs(12_000);
+        let params_12k = CrowdAnimParamsGpu {
+            npc_count: 12_000,
+            joints_per_npc: 1,
+            dt: 1.0 / 60.0,
+            time_s: 0.5,
+        };
+        let scope_grow = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        pipeline.upload_crowd_inputs(queue, &npcs_12k, &params_12k);
+        assert_eq!(pipeline.resident_realloc_count(), 1);
+        assert!(pipeline.resident_npc_capacity() >= 12_000);
+        assert!(pipeline.resident_joint_capacity() >= 12_000);
+        let mut enc_grow = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("test_resident_grow_12k"),
+        });
+        pipeline.encode_crowd_pga_pass(&mut enc_grow, 12_000);
+        queue.submit(Some(enc_grow.finish()));
+
+        // Repeat 12k frame must not reallocate.
+        pipeline.upload_crowd_inputs(queue, &npcs_12k, &params_12k);
+        assert_eq!(pipeline.resident_realloc_count(), 1);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        if let Some(err) = pollster::block_on(scope_grow.pop()) {
+            panic!("12k grow-on-demand validation error: {err}");
+        }
     }
 }

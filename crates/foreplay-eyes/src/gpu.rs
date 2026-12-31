@@ -43,16 +43,23 @@ fn srgb(x: f32) -> f32 {
 }
 
 fn mips(size: u32, texel: impl Fn(f32, f32) -> [f32; 4]) -> Vec<Vec<u8>> {
+    if size == 0 {
+        return Vec::new();
+    }
     let n = size as usize;
+    let inv_size = 1.0 / size as f32;
     let mut now: Vec<[f32; 4]> = (0..n * n)
         .map(|k| {
             // Four looks a texel, or the fibres shimmer.
             let mut sum = [0.0; 4];
             for j in 0..4 {
                 let (dx, dy) = ((j % 2) as f32 * 0.5 + 0.25, (j / 2) as f32 * 0.5 + 0.25);
-                let got = texel(((k % n) as f32 + dx) / size as f32 * 2.0 - 1.0, 1.0 - ((k / n) as f32 + dy) / size as f32 * 2.0);
-                for c in 0..4 {
-                    sum[c] += 0.25 * got[c];
+                let got = texel(
+                    ((k % n) as f32 + dx) * inv_size * 2.0 - 1.0,
+                    1.0 - ((k / n) as f32 + dy) * inv_size * 2.0,
+                );
+                for (s, v) in sum.iter_mut().zip(got) {
+                    *s += 0.25 * v;
                 }
             }
             sum
@@ -61,15 +68,33 @@ fn mips(size: u32, texel: impl Fn(f32, f32) -> [f32; 4]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut n = n;
     loop {
-        out.push(now.iter().flat_map(|t| [srgb(t[0]), srgb(t[1]), srgb(t[2]), t[3].clamp(0.0, 1.0)]).map(|v| (v * 255.0 + 0.5) as u8).collect());
-        if n == 1 {
+        out.push(
+            now.iter()
+                .flat_map(|t| [srgb(t[0]), srgb(t[1]), srgb(t[2]), t[3].clamp(0.0, 1.0)])
+                .map(|v| (v * 255.0 + 0.5) as u8)
+                .collect(),
+        );
+        if n <= 1 {
             return out;
         }
-        let half = n / 2;
+        let half = (n / 2).max(1);
         now = (0..half * half)
             .map(|k| {
-                let (x, y) = (2 * (k % half), 2 * (k / half));
-                std::array::from_fn(|c| 0.25 * (now[y * n + x][c] + now[y * n + x + 1][c] + now[(y + 1) * n + x][c] + now[(y + 1) * n + x + 1][c]))
+                let (gx, gy) = (k % half, k / half);
+                let x0 = 2 * gx;
+                let x1 = if gx + 1 == half { n } else { x0 + 2 };
+                let y0 = 2 * gy;
+                let y1 = if gy + 1 == half { n } else { y0 + 2 };
+                let inv = 1.0 / ((x1 - x0) * (y1 - y0)) as f32;
+                let mut sum = [0.0f32; 4];
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        for (s, v) in sum.iter_mut().zip(now[y * n + x]) {
+                            *s += v;
+                        }
+                    }
+                }
+                std::array::from_fn(|c| sum[c] * inv)
             })
             .collect();
         n = half;
@@ -137,5 +162,44 @@ mod tests {
         // The iris lies behind the top of the cornea.
         let [[_, r, z, _], [root, ..], ..] = p.shape;
         assert!(root < z + r);
+    }
+
+    #[test]
+    fn mips_handles_zero_unit_non_po2_and_po2_sizes() {
+        let constant = |_, _| [0.25, 0.5, 0.75, 0.5];
+        assert!(mips(0, constant).is_empty());
+
+        let m1 = mips(1, constant);
+        assert_eq!(m1.len(), 1);
+        assert_eq!(m1[0].len(), 4);
+
+        let m3 = mips(3, |x, y| {
+            // Distinct corner values verify odd-size downsampling averages all 9 texels.
+            let v = if x > 0.3 && y < -0.3 { 1.0 } else { 0.0 };
+            [v, v, v, v]
+        });
+        assert_eq!(m3.len(), 2);
+        assert_eq!(m3[0].len(), 3 * 3 * 4);
+        assert_eq!(m3[1].len(), 4);
+        assert!(m3[1][3] > 0, "bottom-right odd texel must contribute to 1x1 mip");
+
+        let m64 = mips(64, constant);
+        assert_eq!(m64.len(), 7);
+        assert_eq!(m64[0].len(), 64 * 64 * 4);
+        assert_eq!(m64[6].len(), 4);
+
+        let eye = Eye {
+            anatomy: EyeAnatomy::default(),
+            iris: crate::IrisMaps::grow(&crate::IrisRecipe::preset(crate::IrisPreset::Blue, 1), 32, 16),
+            sclera: crate::ScleraMaps::grow(&crate::ScleraRecipe::default(), 0.51, 32, 16),
+            surface: crate::EyeSurface::default(),
+        };
+        let p0 = eye.picture(0);
+        assert_eq!(p0.size, 0);
+        assert!(p0.layers[0].is_empty() && p0.layers[1].is_empty());
+        let p1 = eye.picture(1);
+        assert_eq!(p1.layers[0].len(), 1);
+        let p3 = eye.picture(3);
+        assert_eq!(p3.layers[0].len(), 2);
     }
 }

@@ -5,6 +5,10 @@ use std::collections::VecDeque;
 
 use foreplay_ir::FeelSpecKnob;
 
+use crate::finite_math::{
+    fnv1a_init, mix_bool, mix_f32, mix_u8, mix_u16, mix_u32, mix_u64, mix_usize, sanitize_f32,
+};
+
 const MAX_VARIANTS: usize = 16;
 const MAX_WINDOW: usize = 32;
 
@@ -112,7 +116,7 @@ impl ChallengeDirectorConfig {
             unit: "ratio".into(),
             min: 0.0,
             max: 1.0,
-            default_value: f64::from(value),
+            default_value: f64::from(sanitize_f32(value, 0.0).clamp(0.0, 1.0)),
         })
         .collect()
     }
@@ -307,6 +311,39 @@ impl ChallengeDirector {
         } else {
             choice(self.active, WithinComfortBand)
         }
+    }
+
+    /// Computes a canonical FNV-1a state digest over configuration, authored variants,
+    /// active tier, opt-in flag, and rolling observation window.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = fnv1a_init();
+        h = mix_usize(h, self.config.window);
+        h = mix_usize(h, self.config.min_attempts);
+        h = mix_f32(h, self.config.minimum_confidence);
+        h = mix_f32(h, self.config.comfort_low);
+        h = mix_f32(h, self.config.comfort_high);
+        h = mix_usize(h, self.variants.len());
+        for v in &self.variants {
+            h = mix_u32(h, v.id);
+            h = mix_u16(h, v.difficulty);
+        }
+        h = mix_usize(h, self.active);
+        h = mix_bool(h, self.enabled);
+        match self.latest_attempt {
+            Some(attempt) => {
+                h = mix_u8(h, 1);
+                h = mix_u64(h, attempt);
+            }
+            None => {
+                h = mix_u8(h, 0);
+            }
+        }
+        h = mix_usize(h, self.observations.len());
+        for &obs in &self.observations {
+            h = mix_f32(h, obs);
+        }
+        h
     }
 }
 

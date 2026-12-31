@@ -21,8 +21,12 @@
 //! over the standing foot, and how high somebody lifts a leg before they
 //! rather push through.
 
+mod workload;
+pub use workload::{Approach, FLEX_GROUPS};
+
 use crate::body::{heel_turn, heel_up};
 use crate::duo::{Build, Fingers};
+use crate::give::Give;
 use crate::limbs::One;
 use crate::own::{Style, Upper, smooth};
 use crate::skeleton::{Globals, wrap_pi};
@@ -76,8 +80,27 @@ pub struct Wading {
     pub body: Globals,
     pub fingers: [Fingers; 2],
     pub treads: [Tread; 2],
+    /// Remaining horizontal skid speed per boot, metres per second.
+    pub slip_mps: [f32; 2],
     /// How deep they stand.
     pub deep: f32,
+    /// Smoothed exertion for animation only (0 at rest, 1 working hard).
+    pub exertion: f32,
+    /// Chest expansion, -1 to 1. The face follows this same cycle.
+    pub breath: f32,
+    /// Remaining sideways (left positive) and upward eye turns, radians,
+    /// after head motion. Zero lets the resting face look around freely.
+    pub eye_turn: [f32; 2],
+    /// Brief protective blink on a snow impact, 0 open to 1 shut.
+    pub flinch: f32,
+    /// Preparatory tension, 0 at ease to 1 braced.
+    pub brace: f32,
+    /// Filtered grip estimate of the approaching surface.
+    pub grip: f32,
+    /// Weight in each hand, kg, including snow carried by the action.
+    pub load_kg: [f32; 2],
+    /// Additional left/right muscle effort in [`FLEX_GROUPS`] order.
+    pub flex: [[f32; 2]; FLEX_GROUPS.len()],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -152,7 +175,17 @@ pub struct Wader {
     /// Bent over something before them, radians.
     pub(crate) over: f32,
     seed: u32,
-    clock: f32,
+    breath_phase: f32,
+    breath_rate: f32,
+    preview: Approach,
+    prepared: Approach,
+    skid: [Vec3; 2],
+    catch: f32,
+    focus: Option<Vec3>,
+    exertion: f32,
+    /// Waist, back and neck give a little to steps, surges and stops.
+    give: Option<Give>,
+    give_root: Option<Vec3>,
 }
 
 fn mix(a: f32, b: f32, x: f32) -> f32 {
@@ -163,8 +196,11 @@ fn mix(a: f32, b: f32, x: f32) -> f32 {
 /// deep.
 #[must_use]
 pub fn speed(deep: f32, effort: f32) -> f32 {
-    let terrain = 1.30 + 8.2 * deep.max(0.0);
-    (effort / (1.5 * terrain)).sqrt()
+    (effort / cost(deep)).sqrt()
+}
+
+fn cost(deep: f32) -> f32 {
+    1.5 * (1.30 + 8.2 * deep.max(0.0))
 }
 
 impl Wader {
@@ -178,6 +214,7 @@ impl Wader {
         let ground = 0.5 * (feet[0].at.y + feet[1].at.y);
         let mut one = One::new(build);
         one.calm = true;
+        let give = Give::new(&one.build.sk);
         Self {
             one,
             style: Style::relaxed(),
@@ -205,13 +242,31 @@ impl Wader {
             wide: 0.0,
             over: 0.0,
             seed,
-            clock: seed as f32 * 0.7,
+            // Keep large seeds from swallowing sub-frame increments in f32.
+            // Same cast member, same resting tempo. Keep gait RNG independent.
+            breath_phase: (seed.wrapping_mul(2_654_435_769) >> 8) as f32 * (TAU / 16_777_216.0),
+            breath_rate: 0.95 + 0.10 * (seed.wrapping_mul(2_246_822_519) >> 8) as f32 / 16_777_216.0,
+            preview: Approach::default(),
+            prepared: Approach::default(),
+            skid: [Vec3::ZERO; 2],
+            catch: 0.0,
+            focus: None,
+            exertion: 0.0,
+            give,
+            give_root: None,
         }
     }
 
     #[must_use]
     pub fn build(&self) -> &Build {
         &self.one.build
+    }
+
+    /// Length and width of the winter sole in metres. Use the same scale
+    /// as ankle clearance and toe reach in the gait solver.
+    #[must_use]
+    pub fn boot_size(&self) -> [f32; 2] {
+        [0.31, 0.115].map(|m| m * self.one.build.size)
     }
 
     /// Under the hips, the heading and the speed.
@@ -260,9 +315,42 @@ impl Wader {
 
     /// Everything `dt` seconds later.
     pub fn step(&mut self, dt: f32, wish: &Wish, snow: Snow, now: &mut Wading) {
-        self.clock += dt;
+        if !dt.is_finite() {
+            if let Some(give) = &mut self.give {
+                give.reset();
+            }
+            self.give_root = None;
+            return;
+        }
+        self.step_working(dt, wish, snow, now, 0.0);
+        if let Some(give) = &mut self.give {
+            let root = now.body.pos[self.one.joints.trunk[0]];
+            if !root.is_finite() {
+                give.reset();
+                self.give_root = None;
+            } else if dt > 0.0 {
+                let max_step = (12.0 * dt).max(1.0);
+                let jumped = self
+                    .give_root
+                    .is_some_and(|was| was.distance_squared(root) > max_step * max_step);
+                if dt > 0.25 || jumped {
+                    give.reset();
+                    self.give_root = Some(root);
+                } else {
+                    self.give_root = Some(root);
+                    give.rides(dt, &self.one, &mut now.body);
+                }
+            }
+        }
+        self.follow_focus(now);
+    }
+
+    /// Extra effort from lifting, digging or carrying.
+    pub(crate) fn step_working(&mut self, dt: f32, wish: &Wish, snow: Snow, now: &mut Wading, effort: f32) {
         let near = |rate: f32| 1.0 - (-rate * dt).exp();
         let size = self.one.build.size;
+
+        self.prepare(dt, now);
 
         // They go where they face, and turn by steps: the deeper, the less with each.
         let k = (self.deep / 0.40).clamp(0.0, 1.0);
@@ -336,13 +424,27 @@ impl Wader {
         let whole = (self.feet[0].load + self.feet[1].load).max(0.01);
         self.deep += ((sunk[0] + sunk[1]) / whole - self.deep) * near(3.0);
         now.deep = self.deep;
+        now.slip_mps = self.skid.map(Vec3::length);
         let _ = other;
+
+        // Invert speed() using achieved speed, so pushing into a bank at
+        // walking speed costs more than walking on a path. The load gain and
+        // recovery times are animation tuning, not a stamina simulation.
+        let watts = cost(self.deep) * v * v / size;
+        let carried = self.prepared.load_kg.iter().sum::<f32>() / (75.0 * size.powi(3));
+        let demand = (watts / 9.0 + effort + 1.5 * carried).clamp(0.0, 1.0);
+        self.exertion += (demand - self.exertion) * near(if demand > self.exertion { 1.4 } else { 0.32 });
+        self.breath_phase = (self.breath_phase + dt * self.breath_rate * TAU / mix(4.2, 2.2, self.exertion)).rem_euclid(TAU);
+        now.flinch = 0.0;
+        now.exertion = self.exertion;
+        now.breath = self.breath_phase.sin();
 
         self.pose(dt, wish, (stride, k), snow, now);
         for (t, f) in now.treads.iter_mut().zip(&self.feet) {
             let ahead = Quat::from_rotation_y(f.yaw) * Vec3::Z * (0.045 * size);
             (t.at, t.yaw, t.load, t.swings, t.velocity) = (f.at + ahead, f.yaw, f.load, f.air.is_some(), f.velocity);
         }
+        now.recruit(effort);
     }
 
     /// Where a foot stands beside the hips.
@@ -391,6 +493,7 @@ impl Wader {
             high: from.y,
             round: (0.015 + 0.055 * k) * s * size,
         };
+        self.skid[next] = Vec3::ZERO;
         self.feet[next].air = Some(air);
         self.aim(next, heading, (stride, duty), snow, Vec3::new(0.012 * b, 0.02 * k * c, 0.0), 1.0);
     }
@@ -482,7 +585,11 @@ impl Wader {
             // As far as the weight on it presses it, not faster than it falls.
             let load = self.feet[f].load;
             let yaw = self.feet[f].yaw;
-            let hold = snow_hold(snow, was, yaw, load);
+            let hold = if self.skid[f] != Vec3::ZERO {
+                self.slide_plant(f, dt, snow)
+            } else {
+                snow_hold(snow, was, yaw, load)
+            };
             let foot = &mut self.feet[f];
             let gap = foot.at.y - hold;
             let want = if gap > 0.0 { (gap * 14.0).min(1.5) } else { 0.0 };
@@ -514,7 +621,14 @@ impl Wader {
         // Over the foot that carries.
         let mean = (self.feet[0].at * self.feet[0].load + self.feet[1].at * self.feet[1].load) / (self.feet[0].load + self.feet[1].load).max(0.01);
         let side = (heading.inverse() * (mean - self.at)).x;
-        let want = side * mix(0.80, mix(0.32, 0.62, k.min(1.0)), going);
+        let relaxed = Style::relaxed();
+        let sway_gain = (self.style.sway / relaxed.sway).clamp(0.7, 1.25);
+        // Move the pelvis toward the support leg before the next boot sinks.
+        // Counterweight an asymmetric hand load on the opposite side.
+        let load = self.prepared.load_kg.map(|kg| (kg / 12.0).min(1.0));
+        let counter = load[1] - load[0];
+        let want = side * (mix(0.80, sway_gain * mix(0.32, 0.62, k.min(1.0)), going)
+            + 0.12 * now.brace * going) + 0.025 * size * counter;
         let q = 7.5;
         self.sway[1] = (self.sway[1] + (want - self.sway[0]) * q * q * dt) / (1.0 + q * dt).powi(2);
         self.sway[0] += self.sway[1] * dt;
@@ -523,10 +637,11 @@ impl Wader {
         let work = k.min(1.0) * going;
         // Most of the push comes as the weight goes up onto the new foot.
         let push = (-((u - 0.42) / 0.26).powi(2)).exp();
-        let bow = 0.10 * work + 0.10 * work * push + 3.0 * self.low.min(0.12) + self.over;
+        let duck = self.prepared.duck;
+        let bow = 0.52 * duck + 0.08 * now.brace + 0.10 * work + 0.10 * work * push + 3.0 * self.low.min(0.12) + self.over;
         // The chest leans over the foot that stands, most when it stands alone: 2 to 4 degrees on
         // uneven ground (CMU 03, 36).
-        let lean = mix(0.5 * sway / size, w.sin() * mix(0.025, 0.055, k.min(1.0)), going);
+        let lean = 0.055 * counter + mix(0.5 * sway / size, w.sin() * mix(0.025, 0.055, k.min(1.0)), going);
         let mut turn = heading * Quat::from_rotation_x(0.35 * bow);
         let mut hips = self.at + heading * Vec3::new(sway, 0.0, (-0.05 * work - 0.35 * bow * 0.3) * size - 0.35 * self.low);
         turn = turn.normalize();
@@ -547,8 +662,11 @@ impl Wader {
         let stand = floor[0] * self.feet[0].load + floor[1] * self.feet[1].load;
         let stand = stand / (self.feet[0].load + self.feet[1].load).max(0.01);
         // Up over the standing foot, down between two.
-        let vault = mix(0.945, 0.912 + 0.020 * (1.0 - (2.0 * w - 0.5).cos()), going) - 0.012 * work;
-        let easy = stand + (SOLE + vault) * size - self.low;
+        // Vary the rise without changing mean clearance or moving the soles.
+        let rise = 0.020 * (self.style.bounce / relaxed.bounce).clamp(0.6, 1.2);
+        let vault = mix(0.945, 0.932 - rise * (2.0 * w - 0.5).cos(), going) - 0.012 * work;
+        let lower = (0.19 * duck + 0.045 * now.brace) * size;
+        let easy = stand + (SOLE + vault) * size - self.low.max(lower);
         let want = top.min(easy);
         let rate = if want < self.height { 16.0 + 160.0 * (self.height - want) / size } else { 9.0 };
         self.height += (want - self.height) * near(rate);
@@ -563,10 +681,16 @@ impl Wader {
         }
 
         let v = self.velocity.length() / size;
-        let breath = (self.clock * TAU / mix(4.2, 2.2, work)).sin() * (1.0 + 1.2 * work);
-        let style = &self.style;
+        let breath = now.breath * (1.0 + 1.2 * self.exertion);
+        // Only sustained hard work draws the shoulders in and softens
+        // the swing. Keep the inherited style and leave foot timing alone.
+        let tired = smooth((self.exertion - 0.45) / 0.55);
+        let mut style = self.style;
+        style.lean += 2.0 * tired;
+        style.arm_swing *= 1.0 - 0.18 * tired;
+        style.elbow += 3.0 * tired;
         let walk = Upper {
-            lean: style.lean + 1.0 + 6.0 * work,
+            lean: style.lean + 1.0 + 6.0 * work - 0.35 * breath,
             head_down: style.head_down,
             arm_swing: style.arm_swing * (v / 1.3).min(1.2) + 9.0 * work,
             arm_back: 1.0 - 9.0 * work,
@@ -578,21 +702,56 @@ impl Wader {
             arm_down: 79.0,
             twist: 0.0,
         };
-        let upper = Upper::standing(style, breath).lerp(&walk, going);
+        let upper = Upper::standing(&style, breath).lerp(&walk, going);
         let knees = [0, 1].map(|f| 0.06 + self.apart + self.feet[f].air.map_or(0.0, |a| 0.28 * work * (PI * (a.t / a.takes).min(1.0)).sin()));
         // Arms go out against a fall, the one on the high side further.
-        let arms = [1.0, -1.0].map(|s| [0.13 + 0.24 * work - 1.6 * s * sway * work, 0.05 * work + 0.8 * bow, 0.25 * work]);
+        let arms = [0, 1].map(|i| {
+            let s = if i == 0 { 1.0 } else { -1.0 };
+            [
+                0.13 + 0.24 * work - 1.6 * s * sway * work + 0.18 * (1.0 - self.prepared.grip),
+                0.05 * work + 0.8 * bow + 0.15 * load[i],
+                0.25 * work + 0.45 * load[i],
+            ]
+        });
         let bend = Vec3::new(bow, lean, 0.0);
         let g = &mut now.body;
         self.one.carry(&Carriage { hips, turn, upper, w, bend, soles, knees, arms }, g);
 
-        let ahead = if v > 0.2 { self.velocity.normalize() } else { heading * Vec3::Z };
+        // Turning and backing up can point the feet and view in opposite
+        // directions. Respect explicit facing even without a separate look.
+        let ahead = if wish.face.is_some() || wish.velocity.with_y(0.0).length_squared() > 0.04 {
+            Quat::from_rotation_y(self.yaw + self.left.clamp(-0.42, 0.42)) * Vec3::Z
+        } else if v > 0.2 {
+            self.velocity.normalize()
+        } else {
+            heading * Vec3::Z
+        };
         let far = mix(9.0, 4.5, work);
         let spot = wish.look.unwrap_or(self.at + ahead * far + Vec3::Y * mix(1.35, 0.6, work) * size) - self.at;
+        // Orient the eyes faster than the head. Do not steer the neck twice.
+        // A near target is fixed in world space as the body steps toward it.
+        let target = self.at + spot;
+        let focus = self.focus.get_or_insert(self.at + self.eyes);
+        *focus += (target - *focus) * near(24.0);
+        if wish.look.is_none() && going < 0.02 && self.spin.abs() < 0.05 {
+            self.focus = None;
+        }
         self.eyes += (spot - self.eyes) * near(5.0);
         self.one.gaze(heading, self.at + self.eyes, g);
         self.at_ease(g);
-        now.fingers = [Fingers { curl: 0.30, ..Fingers::default() }; 2];
+        now.fingers = load.map(|kg| Fingers { curl: 0.30 + 0.60 * kg, ..Fingers::default() });
+    }
+
+    /// Re-evaluate after balance and Give without advancing either filter.
+    pub(crate) fn follow_focus(&self, now: &mut Wading) {
+        now.eye_turn = self.focus.map_or([0.0; 2], |target| {
+            let head = self.one.joints.neck[2];
+            let local = now.body.rot[head].inverse() * (target - self.one.eyes(&now.body));
+            // A point directly behind the skull has no preferred side.
+            let z = local.z.max(0.15 * self.one.build.size);
+            [local.x.atan2(z).clamp(-0.48, 0.48),
+             local.y.atan2(local.x.hypot(z)).clamp(-0.35, 0.35)]
+        });
     }
 
     /// How much of the weight each foot carries, none for one that is off the ground.
@@ -705,6 +864,106 @@ mod tests {
     const DT: f32 = 1.0 / 60.0;
     const CELL: f32 = 0.05;
 
+    #[test]
+    fn breath_keeps_phase_with_load_and_recovers_after_a_stop() {
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        let mut me = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, u32::MAX);
+        let mut now = Wading::default();
+        let mut peak = 0.0_f32;
+        let mut low = 1.0_f32;
+        for tick in 0..1800 {
+            let before = me.breath_phase.sin();
+            let load = if tick < 480 { 0.35 } else { 0.0 };
+            me.step_working(1.0 / 120.0, &Wish::default(), &snow, &mut now, 1.5 * load);
+            assert!((now.breath - before).abs() <= 1.05 * TAU / (120.0 * 2.2) + 1e-5);
+            peak = peak.max(now.exertion);
+            low = low.min(now.breath);
+            assert!(now.treads.iter().all(|f| !f.swings));
+        }
+        assert!(peak > 0.50 && now.exertion < 0.02 && low < -0.99);
+    }
+
+    #[test]
+    fn looks_into_turn_and_explicit_target_overrides_it() {
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        let mut me = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 3);
+        let mut now = Wading::default();
+        let mut wish = Wish { velocity: Vec3::X, ..Default::default() };
+        for _ in 0..10 { me.step(DT, &wish, &snow, &mut now); }
+        assert!(me.eyes.x.atan2(me.eyes.z) > me.yaw + 0.05);
+        wish.look = Some(Vec3::new(-2.0, 1.4, 4.0));
+        for _ in 0..24 { me.step(DT, &wish, &snow, &mut now); }
+        assert!(me.eyes.x < 0.0);
+    }
+
+    #[test]
+    fn eyes_lead_the_neck_then_release_to_idle() {
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        let mut me = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 71);
+        let mut now = Wading::default();
+        let mut wish = Wish::default();
+        for _ in 0..60 { me.step(DT, &wish, &snow, &mut now); }
+        wish.look = Some(Vec3::new(2.0, 1.65, 4.0));
+        for _ in 0..5 { me.step(DT, &wish, &snow, &mut now); }
+        let lead = now.eye_turn[0];
+        for _ in 0..90 { me.step(DT, &wish, &snow, &mut now); }
+        assert!(lead > 0.10 && now.eye_turn[0].abs() < lead, "{lead} {:?}", now.eye_turn);
+        me.step(DT, &Wish::default(), &snow, &mut now);
+        assert_eq!(now.eye_turn, [0.0; 2]);
+    }
+
+    #[test]
+    fn individual_rhythms_replay_without_advancing_gait_rng() {
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        let sample = |seed| {
+            let mut walker = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, seed);
+            let mut now = Wading::default();
+            for _ in 0..240 { walker.step(DT, &Wish::default(), &snow, &mut now); }
+            assert_eq!(walker.seed, seed);
+            (walker.breath_rate, now.breath)
+        };
+        assert_eq!(sample(7), sample(7));
+        // Previously the phase repeated every six cast members.
+        let (a, b) = (sample(7), sample(13));
+        assert_ne!(a.0, b.0);
+        assert_ne!(a.1, b.1);
+    }
+
+    #[test]
+    fn backpedalling_keeps_the_look_ahead_without_a_target() {
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        let mut me = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 3);
+        let mut now = Wading::default();
+        let wish = Wish { velocity: Vec3::NEG_Z * 0.6, face: Some(0.0), ..Wish::default() };
+        for _ in 0..180 { me.step(DT, &wish, &snow, &mut now); }
+        assert!(me.at.z < -1.0 && me.eyes.z > 4.0);
+        assert!(now.eye_turn[0].abs() < 0.15 && now.eye_turn[1].abs() < 0.15);
+    }
+
+    #[test]
+    fn sustained_work_changes_carriage_without_retiming_the_boots() {
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        let mut easy = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 7);
+        let mut hard = easy.clone();
+        let (mut a, mut b) = (Wading::default(), Wading::default());
+        let wish = Wish { velocity: Vec3::Z * 0.9, ..Wish::default() };
+        let wrist = easy.build().sk.find(&["LeftHand"]).unwrap();
+        let mut change = 0.0_f32;
+        for _ in 0..300 {
+            easy.step_working(DT, &wish, &snow, &mut a, 0.0);
+            hard.step_working(DT, &wish, &snow, &mut b, 0.8);
+            for f in 0..2 {
+                assert_eq!(a.treads[f].lands, b.treads[f].lands);
+                assert_eq!(a.treads[f].at, b.treads[f].at);
+            }
+            change = change.max(a.body.pos[wrist].distance(b.body.pos[wrist]));
+        }
+        assert!(change > 0.01 && b.exertion > 0.9);
+        let tall = Wader::new(Build::plain(1.90), Vec3::ZERO, 0.0, &snow, 7);
+        assert_eq!(easy.boot_size(), [0.31, 0.115]);
+        assert!(tall.boot_size()[0] > easy.boot_size()[0]);
+    }
+
     /// Snow of one depth that keeps every hole.
     struct Yard {
         deep: f32,
@@ -809,5 +1068,110 @@ mod tests {
             assert!(slide < 0.02 && pain < 1.0 && jerk < 90.0 && off < 0.045 && room > 0.11, "{i}: {slide} {pain} {jerk} {off} {room}");
             assert!(i > 4 || over > 0.01, "{i}: {over}");
         }
+    }
+
+    fn angle_deg(a: Quat, b: Quat) -> f32 {
+        let q = (a.conjugate() * b).normalize();
+        (2.0 * Vec3::new(q.x, q.y, q.z).length().atan2(q.w.abs())).to_degrees()
+    }
+
+    fn run_wader_pair(
+        rate: f32,
+        seconds: f32,
+        wish_at: impl Fn(f32) -> Wish,
+    ) -> ([f32; 2], [f32; 2]) {
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        let dt = 1.0 / rate;
+        let mut live = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 19);
+        let mut stiff = live.clone();
+        assert!(live.give.is_some());
+        stiff.give.as_mut().unwrap().much = 0.0;
+        let chest = live.one.joints.trunk[3];
+        let head = live.one.joints.neck[2];
+        let mut out_l = Wading::default();
+        let mut out_s = Wading::default();
+        let mut peak = [0.0f32; 2];
+        let mut end = [0.0f32; 2];
+        let steps = (seconds * rate) as usize;
+        for i in 0..steps {
+            let wish = wish_at(i as f32 * dt);
+            live.step(dt, &wish, &snow, &mut out_l);
+            stiff.step(dt, &wish, &snow, &mut out_s);
+            let d_chest = angle_deg(out_l.body.rot[chest], out_s.body.rot[chest]);
+            let d_head = angle_deg(out_l.body.rot[head], out_s.body.rot[head]);
+            peak = [peak[0].max(d_chest), peak[1].max(d_head)];
+            end = [d_chest, d_head];
+        }
+        (peak, end)
+    }
+
+    #[test]
+    fn standing_still() {
+        // Initial hip-height settle (0.93 -> 0.945) produces a tiny sub-0.1 deg twitch.
+        let (peak, end) = run_wader_pair(60.0, 2.0, |_| Wish::default());
+        assert!(peak[0] < 0.10 && peak[1] < 0.10, "peak {peak:?}");
+        assert!(end[0] < 0.05 && end[1] < 0.05, "end {end:?}");
+    }
+
+    #[test]
+    fn surge_stop_gives_and_settles() {
+        let (peak, end) = run_wader_pair(60.0, 4.0, |t| {
+            let v = if t < 0.5 || t >= 1.5 { Vec3::ZERO } else { Vec3::Z * 1.6 };
+            Wish { velocity: v, effort: 5.0, ..Wish::default() }
+        });
+        assert!(peak[0] > 0.25 && peak[1] > 0.25, "peak {peak:?}");
+        assert!(end[0] < peak[0] * 0.25 && end[1] < peak[1] * 0.25, "peak {peak:?} end {end:?}");
+    }
+
+    #[test]
+    fn rate_consistent_and_teleport_safe() {
+        let wish_at = |t: f32| {
+            let v = if t < 0.4 || t >= 1.4 { Vec3::ZERO } else { Vec3::Z * 1.5 };
+            Wish { velocity: v, effort: 5.0, ..Wish::default() }
+        };
+        let (p60, _) = run_wader_pair(60.0, 2.5, wish_at);
+        let (p120, _) = run_wader_pair(120.0, 2.5, wish_at);
+        for k in 0..2 {
+            let ratio = p120[k] / p60[k].max(1e-4);
+            assert!((0.65..1.55).contains(&ratio), "p60 {p60:?} p120 {p120:?}");
+        }
+
+        // Teleport resets Give cleanly without a spike.
+        let snow = |_: f32, _: f32, _: f32| 0.0;
+        let mut live = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 29);
+        let mut stiff = live.clone();
+        stiff.give.as_mut().unwrap().much = 0.0;
+        let chest = live.one.joints.trunk[3];
+        let head = live.one.joints.neck[2];
+        let mut out_l = Wading::default();
+        let mut out_s = Wading::default();
+        let go = Wish { velocity: Vec3::Z * 1.5, effort: 5.0, ..Wish::default() };
+        for _ in 0..30 {
+            live.step(DT, &go, &snow, &mut out_l);
+            stiff.step(DT, &go, &snow, &mut out_s);
+        }
+        let jump = Vec3::new(10.0, 0.0, 0.0);
+        live.at += jump;
+        stiff.at += jump;
+        for f in &mut live.feet { f.at += jump; }
+        for f in &mut stiff.feet { f.at += jump; }
+        live.step(DT, &Wish::default(), &snow, &mut out_l);
+        stiff.step(DT, &Wish::default(), &snow, &mut out_s);
+        let d_chest = angle_deg(out_l.body.rot[chest], out_s.body.rot[chest]);
+        let d_head = angle_deg(out_l.body.rot[head], out_s.body.rot[head]);
+        assert!(d_chest < 1e-3 && d_head < 1e-3, "teleport spike {d_chest} {d_head}");
+
+        // dt > 0.25 resets cleanly without NaN or hang.
+        live.step(0.5, &Wish::default(), &snow, &mut out_l);
+        assert!(out_l.body.pos.iter().all(|v| v.is_finite()));
+        assert!(out_l.body.rot.iter().all(|q| q.is_finite()));
+
+        // NaN dt resets Give and clears give_root safely.
+        let mut nan_case = Wader::new(Build::plain(1.75), Vec3::ZERO, 0.0, &snow, 31);
+        let mut out_n = Wading::default();
+        nan_case.step(DT, &Wish::default(), &snow, &mut out_n);
+        assert!(nan_case.give_root.is_some());
+        nan_case.step(f32::NAN, &Wish::default(), &snow, &mut out_n);
+        assert!(nan_case.give_root.is_none());
     }
 }

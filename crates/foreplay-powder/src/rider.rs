@@ -256,7 +256,7 @@ impl Rider {
             sunk: s.sunk,
             turn: wish.turn * s.turned.cos(),
             shoves: s.shoves,
-            tuck: wish.tuck,
+            tuck: wish.tuck.min(1.0),
             stops: if s.turned == 0.0 { wish.hard() * ((s.edge.abs() - 0.45) / 0.25).clamp(0.0, 1.0) * ((s.speed() - 0.6) / 1.5).clamp(0.0, 1.0) } else { 0.0 },
             flies: s.air > 0.05,
             flight: if s.air > 0.0 { [s.air, s.lands] } else if s.leaves < 0.2 { [-s.leaves, 1.4] } else { [-9.0, 0.0] },

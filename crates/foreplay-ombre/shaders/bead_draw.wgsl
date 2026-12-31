@@ -35,7 +35,7 @@ fn seen(from_: vec3f, way: vec3f) -> vec3f {
     return c;
 }
 @fragment fn bead_fs(i: Ball) -> @location(0) vec4f {
-    let b = beads[i.i]; let along = b.size * (1.0 + b.long); let across = b.size / sqrt(1.0 + b.long);
+    let b = beads[i.i]; let stretch = max(1.0 + b.long, 0.2); let along = b.size * stretch; let across = b.size / sqrt(stretch);
     let way = normalize(i.at - s.eye.xyz);
     let o = round_(s.eye.xyz - b.at, b, along, across); let d = round_(way, b, along, across);
     let k = dot(o, d) / dot(d, d); let near = o - d * k; let q = 1.0 - dot(near, near);
@@ -55,9 +55,12 @@ fn seen(from_: vec3f, way: vec3f) -> vec3f {
     c += s.sun_colour.rgb * (pow(max(dot(back, s.sun.xyz), 0.0), 900.0) * 6.0 * (0.05 + shine));
     var hidden = 1.0;
     if ((s.many.y & 2u) != 0u) {
-        let uv = i.clip.xy / s.size.xy; let z = textureLoad(depth_t, vec2i(uv * vec2f(textureDimensions(depth_t))), 0);
+        let uv = i.clip.xy / s.size.xy; let dim_u = textureDimensions(depth_t);
+        let px = clamp(vec2i(uv * vec2f(dim_u)), vec2i(0), max(vec2i(dim_u) - vec2i(1), vec2i(0)));
+        let z = textureLoad(depth_t, px, 0);
         let w = s.back * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, z, 1.0);
-        if (z != select(1.0, 0.0, (s.many.y & 1u) != 0u) && dot(s.deep, vec4f(w.xyz / w.w - at, 0.0)) < 0.0) { hidden = 0.0; }
+        let inv_w = select(1.0 / w.w, 1.0, abs(w.w) < 1e-9);
+        if (z != select(1.0, 0.0, (s.many.y & 1u) != 0u) && dot(s.deep, vec4f(w.xyz * inv_w - at, 0.0)) < 0.0) { hidden = 0.0; }
     }
     let col = textureLoad(before_t, vec2i(i.clip.xy), 0); var veil = vec3f(0.0);
     for (var j = 0; j < 8; j++) { veil += bands.to_rgb[j].rgb * exp(-dot(bands.swallow[j] + bands.scatter[j], col)); }

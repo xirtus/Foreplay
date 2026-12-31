@@ -320,6 +320,7 @@ mod tests {
         let mut score = [0; 2];
         // Enough people that no lucky or unlucky dribble decides.
         let mut all = [0; 2];
+        let mut worst_deep = 0.0f32;
         for n in 1..=10 {
             let person = Person::random(n).unwrap();
             let mut p = Player::new(&person, 0.9, n as u32).unwrap();
@@ -343,11 +344,12 @@ mod tests {
                     slips += usize::from(!(-0.04..0.05).contains(&gap));
                 }
             }
+            worst_deep = worst_deep.min(deep);
             println!("{n}: {deep:.3} deep, {far:.3} off, {slips} slips in {seen} looks");
-            // Turning hard, a dribble can still brush the body.
-            assert!(slips * 10 <= seen && deep > -0.11 && far < 0.07, "{n}: {deep} {far} {slips}");
+            assert!(slips * 10 <= seen && deep > -0.05 && far < 0.07, "{n}: {deep} {far} {slips}");
             all = [all[0] + slips, all[1] + seen];
         }
+        println!("worst deep: {worst_deep:.3} m");
         // In fast hands now and then a finger is late.
         assert!(all[0] * 40 <= all[1], "{all:?}");
         println!("{} of {}", score[1], score[0]);

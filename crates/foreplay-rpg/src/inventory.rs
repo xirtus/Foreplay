@@ -4,6 +4,7 @@ use bevy_ecs::prelude::Component;
 use foreplay_abilities::{AbilitySystemComponent, EffectContext};
 use serde::{Deserialize, Serialize};
 
+use crate::digest::Fnv1a64;
 use crate::{ItemCatalog, RpgError};
 
 /// Stack of identical items inside an `Inventory`.
@@ -31,23 +32,42 @@ impl Inventory {
     }
 
     /// Computes total carried weight across all stacks.
+    ///
+    /// Non-finite or negative item weights in the catalog are treated defensively as `0.0`
+    /// here so queries remain finite; [`Self::add_item`] explicitly rejects invalid weights.
     pub fn current_weight(&self, catalog: &ItemCatalog) -> f64 {
         self.slots
             .iter()
             .map(|s| {
-                let unit = catalog.get(&s.item_id).map_or(0.0, |d| d.weight);
+                let unit = catalog
+                    .get(&s.item_id)
+                    .map_or(0.0, |d| if d.weight.is_finite() && d.weight >= 0.0 { d.weight } else { 0.0 });
                 unit * f64::from(s.quantity)
             })
             .sum()
     }
 
-    /// Returns total quantity of `item_id` across all stacks.
+    /// Returns total quantity of `item_id` across all stacks (saturating on overflow).
     pub fn count(&self, item_id: &str) -> u32 {
         self.slots
             .iter()
             .filter(|s| s.item_id == item_id)
-            .map(|s| s.quantity)
-            .sum()
+            .fold(0u32, |acc, s| acc.saturating_add(s.quantity))
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over inventory capacity and slots.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("Inventory");
+        h.write_usize(self.max_slots);
+        h.write_f64(self.max_weight);
+        h.write_usize(self.slots.len());
+        for stack in &self.slots {
+            h.write_str(&stack.item_id);
+            h.write_u32(stack.quantity);
+        }
+        h.finish()
     }
 
     /// Atomically adds `quantity` of `item_id`, respecting `max_stack`, `max_slots`, and `max_weight`.
@@ -65,8 +85,20 @@ impl Inventory {
             .ok_or_else(|| RpgError::UnknownItem(item_id.to_string()))?;
 
         let current_w = self.current_weight(catalog);
+        if !def.weight.is_finite() || def.weight < 0.0 {
+            return Err(RpgError::WeightExceeded {
+                current: current_w,
+                added: def.weight,
+                max: self.max_weight,
+            });
+        }
         let added_w = def.weight * f64::from(quantity);
-        if current_w + added_w > self.max_weight + 1e-9 {
+        if !self.max_weight.is_finite()
+            || self.max_weight < 0.0
+            || !current_w.is_finite()
+            || !added_w.is_finite()
+            || !(current_w + added_w <= self.max_weight + 1e-9)
+        {
             return Err(RpgError::WeightExceeded {
                 current: current_w,
                 added: added_w,
@@ -140,7 +172,8 @@ impl Inventory {
     pub fn sort_deterministic(&mut self, catalog: &ItemCatalog) {
         let mut totals: BTreeMap<String, u32> = BTreeMap::new();
         for s in &self.slots {
-            *totals.entry(s.item_id.clone()).or_insert(0) += s.quantity;
+            let entry = totals.entry(s.item_id.clone()).or_insert(0);
+            *entry = entry.saturating_add(s.quantity);
         }
 
         let mut keys: Vec<String> = totals.keys().cloned().collect();
@@ -197,7 +230,7 @@ impl Inventory {
     }
 }
 
-/// Named equipment / quickbar slots.
+/// Named equipment / quickbar slots (15 Hyper `E_Equipment_Slots`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum EquipSlot {
     MainHand,
@@ -210,9 +243,33 @@ pub enum EquipSlot {
     Accessory2,
     Consumable1,
     Consumable2,
+    Hands,
+    Necklace,
+    Throwable,
+    Backpack,
+    Ammo,
 }
 
 impl EquipSlot {
+    /// All 15 canonical equipment slots matching Hyper `E_Equipment_Slots`.
+    pub const ALL: [Self; 15] = [
+        Self::MainHand,
+        Self::OffHand,
+        Self::Head,
+        Self::Chest,
+        Self::Legs,
+        Self::Feet,
+        Self::Accessory1,
+        Self::Accessory2,
+        Self::Consumable1,
+        Self::Consumable2,
+        Self::Hands,
+        Self::Necklace,
+        Self::Throwable,
+        Self::Backpack,
+        Self::Ammo,
+    ];
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::MainHand => "MainHand",
@@ -225,6 +282,11 @@ impl EquipSlot {
             Self::Accessory2 => "Accessory2",
             Self::Consumable1 => "Consumable1",
             Self::Consumable2 => "Consumable2",
+            Self::Hands => "Hands",
+            Self::Necklace => "Necklace",
+            Self::Throwable => "Throwable",
+            Self::Backpack => "Backpack",
+            Self::Ammo => "Ammo",
         }
     }
 
@@ -244,7 +306,23 @@ impl EquipmentSlots {
         Self::default()
     }
 
-    /// Equips `item_id` from `inventory` into `slot`, applying its `GameplayEffect` buffs and slotted ability.
+    /// Computes a deterministic 64-bit FNV-1a digest over all equipped slots.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("EquipmentSlots");
+        h.write_usize(self.equipped.len());
+        for (slot, item_id) in &self.equipped {
+            h.write_str(slot.as_str());
+            h.write_str(item_id);
+        }
+        h.finish()
+    }
+
+    /// Atomically equips `item_id` from `inventory` into `slot`, applying its `GameplayEffect`
+    /// buffs and slotted ability. If removing `item_id` or returning a previously equipped item
+    /// fails (`WeightExceeded`, `InventoryFull`, `UnknownItem`, etc.), `inventory`, `self`, and
+    /// `asc` remain completely unchanged.
     pub fn equip(
         &mut self,
         slot: EquipSlot,
@@ -264,8 +342,22 @@ impl EquipmentSlots {
             });
         }
 
-        inventory.remove_item(item_id, 1)?;
-        let previous = self.unequip(slot, inventory, asc, catalog)?;
+        // Simulate the full inventory swap on a clone before committing any state mutation.
+        let mut next_inv = inventory.clone();
+        next_inv.remove_item(item_id, 1)?;
+        if let Some(prev_id) = self.equipped.get(&slot) {
+            next_inv.add_item(prev_id, 1, catalog)?;
+        }
+
+        // All fallible inventory checks succeeded; commit atomically.
+        *inventory = next_inv;
+        let previous = self.equipped.remove(&slot);
+        if previous.is_some() {
+            asc.remove_effects_by_source(&slot.source_key());
+            if let Some(bound_ability) = asc.unbind_slot_ability(slot.as_str()) {
+                asc.revoke_ability(&bound_ability);
+            }
+        }
 
         let src_key = slot.source_key();
         let ctx = EffectContext {

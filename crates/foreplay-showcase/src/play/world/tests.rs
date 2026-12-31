@@ -215,7 +215,7 @@ fn an_off_roader_fords_the_river_and_climbs_out() {
     let lay = lay();
     // boulders (flank rocks, exit slabs) are props in game: register them so
     // the test sees the same crossing whatever order tests run in
-    IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+    IslandWorld::register_props(lay, &crate::scene::Scene::build_level("fernbank-island").content.instanced);
     let w = IslandWorld::new(lay);
     let f = lay.ford.as_ref().expect("ford");
     // the bar is 0.3-0.6 m under the surface on the crossing line
@@ -247,7 +247,7 @@ fn an_off_roader_fords_the_river_and_climbs_out() {
 #[test]
 fn the_crawl_trail_ledges_are_climbable_in_low_range() {
     let lay = lay();
-    IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+    IslandWorld::register_props(lay, &crate::scene::Scene::build_level("fernbank-island").content.instanced);
     let w = IslandWorld::new(lay);
     let t = &lay.crawl_trail;
     let ledges: Vec<_> = lay.crawl_rocks.iter().filter_map(|r| r.ledge).collect();
@@ -278,7 +278,7 @@ fn the_crawl_trail_ledges_are_climbable_in_low_range() {
 #[test]
 fn a_crawler_in_low_range_walks_out_over_the_exit_slab() {
     let lay = lay();
-    IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+    IslandWorld::register_props(lay, &crate::scene::Scene::build_level("fernbank-island").content.instanced);
     let w = IslandWorld::new(lay);
     let f = lay.ford.as_ref().expect("ford");
     let start = Vec2::new(f.centre.x, f.centre.z) - f.across * (f.river_half + 14.0);
@@ -348,6 +348,20 @@ fn the_cave_can_be_walked() {
 fn trail_layout() -> &'static Layout {
     static L: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
     L.get_or_init(|| crate::launch::level_layout("trail-island"))
+}
+
+#[test]
+fn fernbank_and_trail_keep_separate_collision_and_road_geometry() {
+    use crate::play::hero::ground::island_roads;
+    let first = IslandWorld::new(test_layout());
+    let second = IslandWorld::new(trail_layout());
+    assert!(first.lay.railway.is_none() && second.lay.railway.is_some());
+    assert!(!Arc::ptr_eq(&first.st, &second.st));
+    assert!(!Arc::ptr_eq(&first.st.roads, &second.st.roads));
+    for w in [&first, &second] {
+        assert!(Arc::ptr_eq(&w.st, &IslandWorld::new(w.lay).st));
+        assert!(Arc::ptr_eq(&w.st.roads, &island_roads(w.lay).0));
+    }
 }
 
 /// Someone walks into the hill at one end of the mine and out at the other, and into the chamber.

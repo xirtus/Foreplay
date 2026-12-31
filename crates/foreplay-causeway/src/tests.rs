@@ -329,3 +329,62 @@ fn small_paths_wear_the_grass_off_and_know_their_way() {
     // it runs along z here, one way or the other
     assert!(land.heading(0.1, 0.0).sin().abs() > 0.99, "{}", land.heading(0.1, 0.0));
 }
+
+#[test]
+#[ignore]
+fn bench_causeway_hot_paths() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn measure(name: &str, rounds: usize, mut f: impl FnMut() -> usize) {
+        black_box(f());
+        let mut ms = Vec::with_capacity(rounds);
+        let mut chk = 0;
+        for _ in 0..rounds {
+            let t0 = Instant::now();
+            chk = f();
+            ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        ms.sort_by(f64::total_cmp);
+        println!(
+            "BENCH {name}: min={:.2} p50={:.2} p99={:.2} ms chk={chk}",
+            ms[0],
+            ms[ms.len() / 2],
+            ms[(ms.len() * 99 / 100).min(ms.len() - 1)]
+        );
+    }
+
+    measure("road_country", 3, || {
+        let r = Road::new(black_box(Build::country(4)));
+        r.cells.len() + r.cracks.len() * 17
+    });
+    measure("road_dirt", 3, || {
+        let r = Road::new(black_box(Build::dirt(4)));
+        r.cells.len() + r.cracks.len() * 17
+    });
+    measure("mud_fracture", 5, || {
+        let b = mud(black_box(1.6));
+        b.cracks.len() * 13 + b.pieces.len()
+    });
+    let base_land = hillside();
+    measure("land_rain", 5, || {
+        let mut l = base_land.clone();
+        l.rain(black_box(0.05));
+        l.plots.iter().filter(|p| p.water > p.h).count()
+    });
+    #[cfg(feature = "render")]
+    {
+        let (n, cell) = (120usize, 0.1f32);
+        let h: Vec<f32> = (0..n * n)
+            .map(|k| 3.0 * foreplay_lattice::util::smooth(1.6, 3.4, (k % n) as f32 * cell - 6.0))
+            .collect();
+        let (none, hard) = (vec![0.0f32; n * n], vec![0.8f32; n * n]);
+        let masks = crate::land::Masks { hard: &hard, tone: &none, bare: &none, washed: &none, fill_m: &none, trodden: &none, packed: &none };
+        let way = (0..12).map(|k| crate::Way { x: 0.0, z: k as f32 - 5.5, half: 1.0 }).collect();
+        let bank_land = crate::Land::new(n, [-6.0; 2], cell, &h, &masks, way, 1.0);
+        measure("bank_cook", 2, || {
+            let made = crate::bank::banks(black_box(&bank_land), [0.0, -5.0], [0.0, 1.0], 30.0);
+            made.iter().map(|p| p.lods[0].vertices.len() * 7 + p.lods[0].indices.len()).sum()
+        });
+    }
+}

@@ -945,7 +945,7 @@ fn verify_skin_eye_kan_subpipeline(render_device: &WgpuRenderDevice) -> usize {
 
     let eye_u = PersonaEyeUniforms::from_physiological(&active, [0.2, 0.5, 0.4]);
     let micro_u = PersonaSkinMicroUniforms::from_physiological(&active, 0.125);
-    assert_eq!(std::mem::size_of::<PersonaEyeUniforms>(), 240);
+    assert_eq!(std::mem::size_of::<PersonaEyeUniforms>(), 464);
     assert_eq!(std::mem::size_of::<PersonaSkinMicroUniforms>(), 32);
     assert!((eye_u.cornea_ior - CORNEA_IOR).abs() < 1e-6);
     assert!((eye_u.tear_ior - TEAR_FILM_IOR).abs() < 1e-6);

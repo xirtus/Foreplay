@@ -1,12 +1,21 @@
 //! Slot- and weight-bounded ECS inventory with O(1) interned item lookups and `foreplay_rpg::Inventory` bridge.
 
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, World};
 use foreplay_rpg::inventory::{EquipSlot, Inventory as RpgInventory, ItemStack as RpgItemStack};
 use serde::{Deserialize, Serialize};
 
 use crate::SimError;
 use crate::events::{InventoryCmd, SimEventQueue, SimOutcome};
 use crate::ids::{ItemId, StableEntityIndex, StableSimId, StringInterner};
+
+/// Default perishable decay duration in a regular bag (`1,000 s` at `120 Hz`).
+pub const HYPER_DECAY_BAG_TICKS: u32 = 120_000;
+
+/// Default perishable decay duration in a preserving bin (`4,000 s` at `120 Hz`).
+pub const HYPER_DECAY_PRESERVING_TICKS: u32 = 480_000;
+
+/// Quarter-tick rate ratio between bag decay (`+4`/tick) and preserving bin decay (`+1`/tick).
+pub const HYPER_PRESERVING_RATE: u32 = 4;
 
 /// Static item definition indexed by [`ItemId`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -17,10 +26,43 @@ pub struct SimItemDef {
     pub equip_slot: Option<EquipSlot>,
 }
 
+/// Companion perishable metadata stored on [`SimItemCatalog`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PerishableDef {
+    /// Decay duration in regular bag ticks at `120 Hz` (default `120_000`; normalized limit is `* 4`).
+    pub decay_limit_ticks: u32,
+    /// Optional byproduct item credited when the front unit expires.
+    pub byproduct: Option<ItemId>,
+}
+
+impl PerishableDef {
+    /// Creates a perishable definition with explicit bag-tick decay limit and optional byproduct.
+    #[must_use]
+    pub const fn new(decay_limit_ticks: u32, byproduct: Option<ItemId>) -> Self {
+        Self {
+            decay_limit_ticks,
+            byproduct,
+        }
+    }
+
+    /// Creates a standard Hyper perishable (`120,000` ticks bag / `480,000` ticks preserving bin).
+    #[must_use]
+    pub const fn default_hyper(byproduct: Option<ItemId>) -> Self {
+        Self {
+            decay_limit_ticks: HYPER_DECAY_BAG_TICKS,
+            byproduct,
+        }
+    }
+}
+
 /// O(1) array-backed item catalog indexed directly by `ItemId.0`.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SimItemCatalog {
     defs: Vec<Option<SimItemDef>>,
+    #[serde(default)]
+    perishables: Vec<Option<PerishableDef>>,
+    #[serde(default)]
+    container_items: Vec<bool>,
 }
 
 impl SimItemCatalog {
@@ -39,6 +81,42 @@ impl SimItemCatalog {
         self.defs[idx] = Some(def);
     }
 
+    /// Registers perishable decay metadata for `id`.
+    pub fn register_perishable(&mut self, id: ItemId, def: PerishableDef) {
+        let idx = id.index();
+        if idx >= self.perishables.len() {
+            self.perishables.resize(idx + 1, None);
+        }
+        self.perishables[idx] = Some(def);
+    }
+
+    /// Looks up perishable metadata for `id` in O(1).
+    #[must_use]
+    pub fn perishable_of(&self, id: ItemId) -> Option<&PerishableDef> {
+        self.perishables.get(id.index()).and_then(Option::as_ref)
+    }
+
+    /// Returns `true` if any perishable item has been registered.
+    #[must_use]
+    pub fn has_perishables(&self) -> bool {
+        self.perishables.iter().any(Option::is_some)
+    }
+
+    /// Marks or unmarks `id` as a container item (rejected from nested container transfers).
+    pub fn mark_container(&mut self, id: ItemId, is_container: bool) {
+        let idx = id.index();
+        if idx >= self.container_items.len() {
+            self.container_items.resize(idx + 1, false);
+        }
+        self.container_items[idx] = is_container;
+    }
+
+    /// Returns `true` if `id` is registered as a container item.
+    #[must_use]
+    pub fn is_container(&self, id: ItemId) -> bool {
+        self.container_items.get(id.index()).copied().unwrap_or(false)
+    }
+
     /// Looks up an item definition in O(1).
     #[must_use]
     pub fn get(&self, id: ItemId) -> Option<&SimItemDef> {
@@ -51,6 +129,38 @@ impl SimItemCatalog {
 pub struct SimItemStack {
     pub item: ItemId,
     pub quantity: u32,
+    /// Front-unit perishable clock in scaled quarter-ticks (`+4`/tick bag, `+1`/tick preserving).
+    #[serde(default)]
+    pub age_ticks: Option<u32>,
+    /// Optional per-stack durability counter.
+    #[serde(default)]
+    pub durability: Option<u32>,
+    /// Optional unique item instance identifier.
+    #[serde(default)]
+    pub instance_id: Option<u64>,
+}
+
+impl SimItemStack {
+    /// Creates a plain stack with no perishable clock, durability, or instance ID.
+    #[must_use]
+    pub const fn new(item: ItemId, quantity: u32) -> Self {
+        Self {
+            item,
+            quantity,
+            age_ticks: None,
+            durability: None,
+            instance_id: None,
+        }
+    }
+}
+
+#[inline]
+fn merge_older_age(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.max(y)),
+        (Some(x), None) | (None, Some(x)) => Some(x),
+        (None, None) => None,
+    }
 }
 
 /// Marker component inserted whenever an entity's [`SimInventory`] mutates.
@@ -61,6 +171,21 @@ pub struct SimItemStack {
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DirtyInventory;
 
+/// Drains [`DirtyInventory`] markers from every entity whose inventory mutated since the last
+/// flush, returning their [`StableSimId`]s in ascending deterministic order.
+pub fn flush_dirty_inventories(world: &mut World) -> Vec<StableSimId> {
+    let mut query = world.query_filtered::<(Entity, &StableSimId), With<DirtyInventory>>();
+    let mut dirty: Vec<(StableSimId, Entity)> =
+        query.iter(world).map(|(entity, &id)| (id, entity)).collect();
+    dirty.sort_by_key(|(id, _)| *id);
+    let mut flushed = Vec::with_capacity(dirty.len());
+    for (id, entity) in dirty {
+        world.entity_mut(entity).remove::<DirtyInventory>();
+        flushed.push(id);
+    }
+    flushed
+}
+
 /// Deterministic, slot-bounded and weight-bounded ECS inventory component.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SimInventory {
@@ -68,6 +193,15 @@ pub struct SimInventory {
     pub max_weight: f64,
     pub slots: Vec<SimItemStack>,
     pub equipped: Vec<(EquipSlot, ItemId)>,
+    /// Preserving container (e.g. preserving bin): decays perishables at 1/4th regular bag rate.
+    #[serde(default)]
+    pub preserving: bool,
+    /// Dynamic sizing: grows beyond `max_slots` and compacts empty gaps automatically.
+    #[serde(default)]
+    pub dynamic_sizing: bool,
+    /// Vendor shelf container: exempt from perishable decay.
+    #[serde(default)]
+    pub is_vendor: bool,
 }
 
 impl SimInventory {
@@ -79,6 +213,9 @@ impl SimInventory {
             max_weight,
             slots: Vec::new(),
             equipped: Vec::new(),
+            preserving: false,
+            dynamic_sizing: false,
+            is_vendor: false,
         }
     }
 
@@ -146,7 +283,7 @@ impl SimInventory {
             }
         }
         let needed_slots = remaining.div_ceil(max_stack) as usize;
-        if self.slots.len() + needed_slots > self.max_slots {
+        if !self.dynamic_sizing && self.slots.len() + needed_slots > self.max_slots {
             return Err(SimError::InventoryFull {
                 max_slots: self.max_slots,
             });
@@ -154,11 +291,24 @@ impl SimInventory {
         Ok(())
     }
 
-    /// Atomically adds `quantity` of `item`, respecting `max_stack`, `max_slots`, and `max_weight`.
+    /// Atomically adds `quantity` of `item`, respecting `max_stack`, `max_slots` (unless
+    /// `dynamic_sizing`), and `max_weight`.
     pub fn add(
         &mut self,
         item: ItemId,
         quantity: u32,
+        catalog: &SimItemCatalog,
+    ) -> Result<(), SimError> {
+        self.add_with_age(item, quantity, None, catalog)
+    }
+
+    /// Atomically adds `quantity` of `item` with an explicit perishable `age_ticks` (retaining
+    /// older `max` age when merging into existing stacks).
+    pub fn add_with_age(
+        &mut self,
+        item: ItemId,
+        quantity: u32,
+        age_ticks: Option<u32>,
         catalog: &SimItemCatalog,
     ) -> Result<(), SimError> {
         if quantity == 0 {
@@ -170,6 +320,7 @@ impl SimInventory {
             .ok_or(SimError::UnknownItem(item))?
             .max_stack
             .max(1);
+        let incoming_age = age_ticks.or_else(|| catalog.perishable_of(item).map(|_| 0));
 
         let mut remaining = quantity;
         for stack in &mut self.slots {
@@ -177,6 +328,7 @@ impl SimInventory {
                 let room = max_stack - stack.quantity;
                 let take = room.min(remaining);
                 stack.quantity += take;
+                stack.age_ticks = merge_older_age(stack.age_ticks, incoming_age);
                 remaining -= take;
                 if remaining == 0 {
                     break;
@@ -188,8 +340,14 @@ impl SimInventory {
             self.slots.push(SimItemStack {
                 item,
                 quantity: take,
+                age_ticks: incoming_age,
+                durability: None,
+                instance_id: None,
             });
             remaining -= take;
+        }
+        if self.dynamic_sizing {
+            self.slots.retain(|s| s.quantity > 0);
         }
         Ok(())
     }
@@ -223,7 +381,8 @@ impl SimInventory {
         Ok(())
     }
 
-    /// Splits `split_qty` off slot `slot_index` into a new stack if a free slot is available.
+    /// Splits `split_qty` off slot `slot_index` into a new stack if a free slot is available,
+    /// inheriting perishable `age_ticks` and `durability`.
     pub fn split_stack(&mut self, slot_index: usize, split_qty: u32) -> Result<(), SimError> {
         let Some(stack) = self.slots.get(slot_index).copied() else {
             return Err(SimError::InvalidSlotIndex {
@@ -237,7 +396,7 @@ impl SimInventory {
                 available: stack.quantity,
             });
         }
-        if self.slots.len() >= self.max_slots {
+        if !self.dynamic_sizing && self.slots.len() >= self.max_slots {
             return Err(SimError::InventoryFull {
                 max_slots: self.max_slots,
             });
@@ -246,11 +405,63 @@ impl SimInventory {
         self.slots.push(SimItemStack {
             item: stack.item,
             quantity: split_qty,
+            age_ticks: stack.age_ticks,
+            durability: stack.durability,
+            instance_id: None,
         });
         Ok(())
     }
 
-    /// Atomically transfers `quantity` of `item` from `self` into `target`.
+    /// Merges compatible stack `src` into `dst` up to `max_stack`, retaining the **older (`max`)**
+    /// perishable `age_ticks` and compacting away `src` if emptied.
+    pub fn merge_stacks(
+        &mut self,
+        dst: usize,
+        src: usize,
+        catalog: &SimItemCatalog,
+    ) -> Result<(), SimError> {
+        let len = self.slots.len();
+        if dst >= len {
+            return Err(SimError::InvalidSlotIndex {
+                slot_index: dst,
+                len,
+            });
+        }
+        if src >= len {
+            return Err(SimError::InvalidSlotIndex {
+                slot_index: src,
+                len,
+            });
+        }
+        if dst == src {
+            return Ok(());
+        }
+        let dst_item = self.slots[dst].item;
+        let src_item = self.slots[src].item;
+        if dst_item != src_item {
+            return Err(SimError::IncompatibleStackMerge { dst_item, src_item });
+        }
+        let max_stack = catalog
+            .get(dst_item)
+            .ok_or(SimError::UnknownItem(dst_item))?
+            .max_stack
+            .max(1);
+        let room = max_stack.saturating_sub(self.slots[dst].quantity);
+        let moved = room.min(self.slots[src].quantity);
+        if moved > 0 {
+            let older_age = merge_older_age(self.slots[dst].age_ticks, self.slots[src].age_ticks);
+            self.slots[dst].quantity += moved;
+            self.slots[dst].age_ticks = older_age;
+            self.slots[src].quantity -= moved;
+            if self.slots[src].quantity == 0 {
+                self.slots.remove(src);
+            }
+        }
+        Ok(())
+    }
+
+    /// Atomically transfers `quantity` of `item` from `self` into `target`, rejecting nested
+    /// containers and preserving / max-merging perishable `age_ticks`.
     pub fn transfer(
         &mut self,
         target: &mut SimInventory,
@@ -258,6 +469,9 @@ impl SimInventory {
         quantity: u32,
         catalog: &SimItemCatalog,
     ) -> Result<(), SimError> {
+        if catalog.is_container(item) {
+            return Err(SimError::NestedContainerTransfer { item });
+        }
         let available = self.count(item);
         if available < quantity {
             return Err(SimError::InsufficientItems {
@@ -266,9 +480,81 @@ impl SimInventory {
                 available,
             });
         }
-        target.add(item, quantity, catalog)?;
+        if quantity == 0 {
+            return Ok(());
+        }
+        // Compute oldest age among source stacks that will be drained (back-to-front matching remove()).
+        let mut remaining = quantity;
+        let mut transferred_age: Option<u32> = None;
+        for stack in self.slots.iter().rev() {
+            if stack.item == item {
+                let take = stack.quantity.min(remaining);
+                if take > 0 {
+                    transferred_age = merge_older_age(transferred_age, stack.age_ticks);
+                    remaining -= take;
+                    if remaining == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        target.add_with_age(item, quantity, transferred_age, catalog)?;
         self.remove(item, quantity)?;
         Ok(())
+    }
+
+    /// Advances perishable front-unit decay clocks by one tick (`+4` bag / `+1` preserving against
+    /// `decay_limit_ticks * 4`). Vendor shelves skip decay. Returns `true` if any stack mutated.
+    pub fn step_perishables_for(
+        &mut self,
+        entity: StableSimId,
+        catalog: &SimItemCatalog,
+        outcomes: &mut SimEventQueue<SimOutcome>,
+    ) -> bool {
+        if self.is_vendor || self.slots.is_empty() {
+            return false;
+        }
+        let step_rate = if self.preserving {
+            1
+        } else {
+            HYPER_PRESERVING_RATE
+        };
+        let mut mutated = false;
+        let mut expired: Vec<(ItemId, Option<ItemId>)> = Vec::new();
+        for stack in &mut self.slots {
+            let Some(perishable) = catalog.perishable_of(stack.item) else {
+                continue;
+            };
+            let limit = perishable
+                .decay_limit_ticks
+                .saturating_mul(HYPER_PRESERVING_RATE);
+            if limit == 0 {
+                continue;
+            }
+            let next_age = stack.age_ticks.unwrap_or(0).saturating_add(step_rate);
+            mutated = true;
+            if next_age >= limit {
+                stack.quantity = stack.quantity.saturating_sub(1);
+                stack.age_ticks = if stack.quantity > 0 { Some(0) } else { None };
+                expired.push((stack.item, perishable.byproduct));
+            } else {
+                stack.age_ticks = Some(next_age);
+            }
+        }
+        if !expired.is_empty() {
+            self.slots.retain(|s| s.quantity > 0);
+            for (item, byproduct) in expired {
+                if let Some(byprod) = byproduct {
+                    let _ = self.add(byprod, 1, catalog);
+                }
+                outcomes.push(SimOutcome::ItemExpired {
+                    entity,
+                    item,
+                    byproduct,
+                });
+            }
+        }
+        mutated
     }
 
     /// Atomically equips `item` from inventory into `slot`, returning any previously equipped item to inventory.
@@ -349,16 +635,16 @@ impl SimInventory {
         let slots = inv
             .slots
             .iter()
-            .map(|s| SimItemStack {
-                item: interner.intern_item(&s.item_id),
-                quantity: s.quantity,
-            })
+            .map(|s| SimItemStack::new(interner.intern_item(&s.item_id), s.quantity))
             .collect();
         Self {
             max_slots: inv.max_slots,
             max_weight: inv.max_weight,
             slots,
             equipped: Vec::new(),
+            preserving: false,
+            dynamic_sizing: false,
+            is_vendor: false,
         }
     }
 }
@@ -462,6 +748,25 @@ pub fn process_inventory_commands(
                     }
                 }
             }
+            InventoryCmd::MergeStacks { entity, dst, src } => {
+                let Some(e) = resolve_entity(entity, &index, &inventories) else {
+                    outcomes.push(SimOutcome::CommandRejected {
+                        error: SimError::UnknownEntity(entity),
+                    });
+                    continue;
+                };
+                if let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(e) {
+                    match inv.merge_stacks(dst, src, &catalog) {
+                        Ok(()) => {
+                            if !is_dirty {
+                                commands.entity(e).insert(DirtyInventory);
+                            }
+                            outcomes.push(SimOutcome::InventoryApplied { entity });
+                        }
+                        Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
+                    }
+                }
+            }
             InventoryCmd::Transfer {
                 from,
                 to,
@@ -545,6 +850,32 @@ pub fn process_inventory_commands(
                     }
                 }
             }
+        }
+    }
+}
+
+/// `SimPhase::Inventory` system advancing perishable front-unit decay clocks deterministically.
+pub fn step_perishables(
+    mut commands: Commands,
+    catalog: Res<SimItemCatalog>,
+    mut outcomes: ResMut<SimEventQueue<SimOutcome>>,
+    mut inventories: Query<(Entity, &StableSimId, &mut SimInventory, Has<DirtyInventory>)>,
+) {
+    if !catalog.has_perishables() {
+        return;
+    }
+    let mut order: Vec<(StableSimId, Entity)> = inventories
+        .iter()
+        .filter(|(_, _, inv, _)| !inv.is_vendor && !inv.slots.is_empty())
+        .map(|(e, &id, _, _)| (id, e))
+        .collect();
+    order.sort_by_key(|(id, _)| *id);
+    for (stable_id, e) in order {
+        if let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(e)
+            && inv.step_perishables_for(stable_id, &catalog, &mut outcomes)
+            && !is_dirty
+        {
+            commands.entity(e).insert(DirtyInventory);
         }
     }
 }

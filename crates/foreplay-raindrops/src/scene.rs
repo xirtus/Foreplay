@@ -303,24 +303,86 @@ pub struct Timeline {
     /// Simulation seconds per loop when looped and aligned (a whole number of
     /// hero periods, so every loop lands its impact in the hold); 0 = free.
     pub loop_sim: f32,
+    /// Precomputed cumulative simulation time at each key from `w = 0.0`.
+    prefix: Vec<f64>,
+    /// Snapshot of `keys` matching `prefix` so direct edits to `keys` never read stale cache.
+    prefix_keys: Vec<(f32, f32)>,
+}
+
+/// 16-point Gauss-Legendre positive nodes and weights on `[-1, 1]`.
+const GL16: [(f64, f64); 8] = [
+    (0.095_012_509_837_637_44, 0.189_450_610_455_068_5),
+    (0.281_603_550_779_258_9, 0.182_603_415_044_923_59),
+    (0.458_016_777_657_227_39, 0.169_156_519_395_002_54),
+    (0.617_876_244_402_643_8, 0.149_595_988_816_576_73),
+    (0.755_404_408_355_003, 0.124_628_971_255_533_87),
+    (0.865_631_202_387_831_8, 0.095_158_511_682_492_78),
+    (0.944_575_023_073_232_6, 0.062_253_523_938_647_89),
+    (0.989_400_934_991_649_9, 0.027_152_459_411_754_09),
+];
+
+fn integrate_segment(k0: (f32, f32), k1: (f32, f32), w_end: f64) -> f64 {
+    let w0 = f64::from(k0.0);
+    let w1 = f64::from(k1.0);
+    let dw = w1 - w0;
+    if dw <= 1e-9 || w_end <= w0 {
+        return 0.0;
+    }
+    let f0 = f64::from(k0.1.max(1e-12));
+    let f1 = f64::from(k1.1.max(1e-12));
+    let u_end = ((w_end - w0) / dw).clamp(0.0, 1.0);
+    let lf0 = f0.ln();
+    let dlf = f1.ln() - lf0;
+    if dlf.abs() < 1e-12 {
+        return (u_end * dw) / f0;
+    }
+    let half = 0.5 * u_end;
+    let mut sum = 0.0;
+    for &(node, weight) in &GL16 {
+        for sign in [-1.0, 1.0] {
+            let x = half * (1.0 + sign * node);
+            let s = x * x * (3.0 - 2.0 * x);
+            sum += weight * (-(lf0 + dlf * s)).exp();
+        }
+    }
+    sum * half * dw
+}
+
+fn build_prefix(keys: &[(f32, f32)]) -> Vec<f64> {
+    let mut prefix = Vec::with_capacity(keys.len());
+    if keys.is_empty() {
+        return prefix;
+    }
+    let f0 = f64::from(keys[0].1.max(1e-12));
+    let mut acc = f64::from(keys[0].0) / f0;
+    prefix.push(acc);
+    for pair in keys.windows(2) {
+        acc += integrate_segment(pair[0], pair[1], f64::from(pair[1].0));
+        prefix.push(acc);
+    }
+    prefix
 }
 
 impl Timeline {
+    fn from_keys(keys: Vec<(f32, f32)>, looped: bool) -> Self {
+        let prefix = build_prefix(&keys);
+        let prefix_keys = keys.clone();
+        Self { keys, looped, offset: 0.0, loop_sim: 0.0, prefix, prefix_keys }
+    }
+
     #[must_use]
     pub fn constant(factor: f32) -> Self {
-        Self { keys: vec![(0.0, factor)], looped: false, offset: 0.0, loop_sim: 0.0 }
+        Self::from_keys(vec![(0.0, factor)], false)
     }
 
     /// The showcase: realtime rain, ramp into 200x as a hero drop lands, hold,
     /// ramp back out. Interpolation is in log(speed) with smoothstep.
     #[must_use]
     pub fn showcase() -> Self {
-        Self {
-            keys: vec![(0.0, 1.0), (3.0, 1.0), (4.2, 200.0), (16.0, 200.0), (17.2, 1.0), (20.0, 1.0)],
-            looped: true,
-            offset: 0.0,
-            loop_sim: 0.0,
-        }
+        Self::from_keys(
+            vec![(0.0, 1.0), (3.0, 1.0), (4.2, 200.0), (16.0, 200.0), (17.2, 1.0), (20.0, 1.0)],
+            true,
+        )
     }
 
     /// Wall time at which the showcase hero impact lands (early in the hold).
@@ -352,26 +414,40 @@ impl Timeline {
     /// Slow-motion factor at wall time `w`.
     #[must_use]
     pub fn factor_at(&self, w: f32) -> f32 {
-        let w = if self.looped && self.period() > 0.0 { w.rem_euclid(self.period()) } else { w };
         let k = &self.keys;
+        if k.is_empty() {
+            return 1.0;
+        }
+        let w = if !w.is_finite() {
+            0.0
+        } else if self.looped && self.period() > 0.0 {
+            w.rem_euclid(self.period())
+        } else {
+            w
+        };
         if k.len() == 1 || w <= k[0].0 {
-            return k[0].1;
+            return k[0].1.max(1e-12);
         }
-        for i in 1..k.len() {
-            if w <= k[i].0 {
-                let (w0, f0) = k[i - 1];
-                let (w1, f1) = k[i];
-                let x = ((w - w0) / (w1 - w0).max(1e-6)).clamp(0.0, 1.0);
-                let s = x * x * (3.0 - 2.0 * x);
-                return (f0.ln() + (f1.ln() - f0.ln()) * s).exp();
-            }
+        let i = k.partition_point(|&(kw, _)| kw < w);
+        if i == 0 {
+            return k[0].1.max(1e-12);
         }
-        k[k.len() - 1].1
+        if i < k.len() {
+            let (w0, f0) = k[i - 1];
+            let (w1, f1) = k[i];
+            let x = ((w - w0) / (w1 - w0).max(1e-6)).clamp(0.0, 1.0);
+            let s = x * x * (3.0 - 2.0 * x);
+            return (f0.max(1e-12).ln() + (f1.max(1e-12).ln() - f0.max(1e-12).ln()) * s).exp();
+        }
+        k[k.len() - 1].1.max(1e-12)
     }
 
     /// Simulation time reached after `w` wall seconds (integral of 1/factor).
     #[must_use]
     pub fn sim_time(&self, w: f32) -> f32 {
+        if !w.is_finite() || self.keys.is_empty() {
+            return self.offset;
+        }
         if self.looped && self.loop_sim > 0.0 && self.period() > 0.0 {
             let n = (w / self.period()).floor();
             return n * self.loop_sim + self.offset + self.raw_sim(w - n * self.period());
@@ -379,15 +455,50 @@ impl Timeline {
         self.offset + self.raw_sim(w)
     }
 
-    fn raw_sim(&self, w: f32) -> f32 {
-        let step = 1.0 / 240.0;
-        let mut acc = 0.0f32;
-        let mut x = 0.0f32;
-        while x + step <= w {
-            acc += step / self.factor_at(x + 0.5 * step);
-            x += step;
+    fn integrate_span(&self, w: f64) -> f64 {
+        let k = &self.keys;
+        if k.is_empty() {
+            return 0.0;
         }
-        acc + (w - x) / self.factor_at(w)
+        let f0 = f64::from(k[0].1.max(1e-12));
+        if k.len() == 1 || w <= f64::from(k[0].0) {
+            return w / f0;
+        }
+        let last = k.len() - 1;
+        let cache_valid = self.prefix.len() == k.len() && self.prefix_keys == *k;
+        if cache_valid {
+            if w >= f64::from(k[last].0) {
+                let fl = f64::from(k[last].1.max(1e-12));
+                return self.prefix[last] + (w - f64::from(k[last].0)) / fl;
+            }
+            let idx = k.partition_point(|&(kw, _)| f64::from(kw) < w);
+            return self.prefix[idx - 1] + integrate_segment(k[idx - 1], k[idx], w);
+        }
+        let mut acc = f64::from(k[0].0) / f0;
+        for pair in k.windows(2) {
+            if w <= f64::from(pair[1].0) {
+                return acc + integrate_segment(pair[0], pair[1], w);
+            }
+            acc += integrate_segment(pair[0], pair[1], f64::from(pair[1].0));
+        }
+        let fl = f64::from(k[last].1.max(1e-12));
+        acc + (w - f64::from(k[last].0)) / fl
+    }
+
+    fn raw_sim(&self, w: f32) -> f32 {
+        if !w.is_finite() || self.keys.is_empty() {
+            return 0.0;
+        }
+        let period = self.period();
+        if self.looped && period > 0.0 {
+            let p = f64::from(period);
+            let wf = f64::from(w);
+            let n = (wf / p).floor();
+            let rem = wf - n * p;
+            let per_loop = self.integrate_span(p);
+            return (n * per_loop + self.integrate_span(rem)) as f32;
+        }
+        self.integrate_span(f64::from(w)) as f32
     }
 }
 
@@ -450,5 +561,81 @@ mod tests {
                 assert!(tl.factor_at(w) > 150.0);
             }
         }
+    }
+
+    #[test]
+    fn timeline_prefix_sum_matches_reference_and_is_sub_microsecond() {
+        let tl = Timeline::showcase();
+        let ref_sim = |w: f32| -> f64 {
+            let n = 40_000usize;
+            let step = f64::from(w) / n as f64;
+            let mut acc = 0.0f64;
+            for i in 0..n {
+                let mid = (i as f64 + 0.5) * step;
+                acc += step / f64::from(tl.factor_at(mid as f32));
+            }
+            acc
+        };
+        for w in [0.0f32, 1.5, 3.0, 3.6, 4.2, 10.0, 16.5, 20.0, 37.3, 600.0] {
+            let got = f64::from(tl.sim_time(w));
+            let want = ref_sim(w);
+            assert!(
+                (got - want).abs() < 1e-3,
+                "w={w}: got={got} want={want} diff={}",
+                (got - want).abs()
+            );
+        }
+        // Mutating public `keys` directly must still produce exact results.
+        let mut edited = Timeline::showcase();
+        edited.keys[2].1 = 50.0;
+        edited.keys[3].1 = 50.0;
+        let got_edited = edited.sim_time(10.0);
+        let expected_step = {
+            let n = 20_000usize;
+            let step = 10.0 / n as f64;
+            (0..n).map(|i| step / f64::from(edited.factor_at(((i as f64 + 0.5) * step) as f32))).sum::<f64>() as f32
+        };
+        assert!((got_edited - expected_step).abs() < 1e-3, "{got_edited} vs {expected_step}");
+
+        // Edge cases: non-finite input must not panic or return NaN.
+        assert!(tl.sim_time(f32::NAN).is_finite());
+        assert!(tl.sim_time(f32::INFINITY).is_finite());
+        assert!(tl.factor_at(f32::NAN).is_finite());
+
+        // Timing: compare legacy O(w) 1/240 step loop vs O(1) prefix-sum at w = 600.0.
+        let legacy_raw_sim = |w: f32| -> f32 {
+            let step = 1.0 / 240.0;
+            let mut acc = 0.0f32;
+            let mut x = 0.0f32;
+            while x + step <= w {
+                acc += step / tl.factor_at(x + 0.5 * step);
+                x += step;
+            }
+            acc + (w - x) / tl.factor_at(w)
+        };
+        let t_old = std::time::Instant::now();
+        let mut old_sink = 0.0f32;
+        for i in 0..20u32 {
+            old_sink += legacy_raw_sim(600.0 + (i as f32) * 1e-4);
+        }
+        let old_ns = t_old.elapsed().as_nanos() as f64 / 20.0;
+        assert!(old_sink.is_finite());
+
+        let iters = 10_000u32;
+        let t0 = std::time::Instant::now();
+        let mut sink = 0.0f32;
+        for i in 0..iters {
+            sink += tl.sim_time(600.0 + (i as f32) * 1e-4);
+        }
+        let elapsed_ns = t0.elapsed().as_nanos() as f64 / f64::from(iters);
+        assert!(sink.is_finite());
+        eprintln!(
+            "Timeline::sim_time(600.0): legacy={:.1} us -> prefix_sum={:.1} ns ({:.0}x)",
+            old_ns / 1000.0,
+            elapsed_ns,
+            old_ns / elapsed_ns.max(1.0)
+        );
+        #[cfg(not(debug_assertions))]
+        assert!(elapsed_ns < 1000.0, "sim_time(600.0) took {elapsed_ns:.1} ns >= 1000 ns");
     }
 }

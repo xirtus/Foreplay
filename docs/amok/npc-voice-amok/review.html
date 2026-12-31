@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#954 Zero-GPL NPC Voice Stack — AMOK Review</title>
+<style>
+  :root {
+    --bg: #0c0f14; --panel: #131922; --line: #232d3c; --fg: #e8eef7;
+    --muted: #8b9bb4; --gold: #f5b942; --teal: #35d0ba; --ok: #42d392; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--fg); padding: 32px 24px 64px;
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 16px; border-bottom: 1px solid var(--line); padding-bottom: 18px; }
+  h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); margin-top: 4px; font-size: 14px; }
+  .badge { background: rgba(66,211,146,.14); color: var(--ok); border: 1px solid rgba(66,211,146,.38); border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin: 22px 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .kpi { font-size: 28px; font-weight: 800; color: var(--gold); letter-spacing: -0.02em; }
+  .kpi.teal { color: var(--teal); }
+  .kpi.ok { color: var(--ok); }
+  .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+  .note { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  section { margin-top: 28px; }
+  h2 { font-size: 18px; margin: 0 0 12px; color: #fff; border-left: 3px solid var(--gold); padding-left: 10px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 13.5px; }
+  th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; background: #10151d; }
+  tr:last-child td { border-bottom: none; }
+  code { background: #1a2230; padding: 1px 6px; border-radius: 5px; font-size: 12.5px; color: #b7d5ff; }
+  .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(66,211,146,.15); color: var(--ok); }
+  .pill.p2 { background: rgba(245,185,66,.15); color: var(--gold); }
+  .svgbox { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  footer { color: var(--muted); font-size: 12.5px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>#954 Zero-GPL Real-Time NPC Voice Stack</h1>
+      <div class="sub">AMOK Final Wave · <code>foreplay-audio</code> + <code>foreplay-persona</code> + <code>foreplay-showcase</code> · Apple M5 (<code>--release</code>, <code>CARGO_BUILD_JOBS=2</code>)</div>
+    </div>
+    <div class="badge">VERDICT: SHIP · 0 P0 / 0 P1</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">16-NPC Streaming Ring p99</div>
+      <div class="kpi teal">30.4 µs</div>
+      <div class="note">p50 14.9 µs · max 33.2 µs · <b>148×</b> under 4.5 ms SLA</div>
+    </div>
+    <div class="card">
+      <div class="label">Atomic Barge-In p99</div>
+      <div class="kpi ok">42 ns</div>
+      <div class="note">p50 0 ns · wait-free wrapping epoch cancel</div>
+    </div>
+    <div class="card">
+      <div class="label">16-NPC Spatial Audio p99</div>
+      <div class="kpi">143.6 µs</div>
+      <div class="note">p50 83.3 µs · +8 culled · set_voice p99 1.0 µs</div>
+    </div>
+    <div class="card">
+      <div class="label">16-NPC Persona Face p99</div>
+      <div class="kpi ok">0.92 µs</div>
+      <div class="note">p50 0.71 µs · 0..=14 visemes + RMS envelope</div>
+    </div>
+    <div class="card">
+      <div class="label">Unsafe / GPL Deps</div>
+      <div class="kpi ok">0 / 0</div>
+      <div class="note"><code>voice_stream.rs</code> safe SPSC · <code>ZERO_GPL_OK</code></div>
+    </div>
+  </div>
+
+  <section>
+    <h2>Measured Latency vs. 4,500 µs Real-Time SLA (log scale, µs)</h2>
+    <div class="svgbox">
+      <svg viewBox="0 0 860 220" width="100%" role="img" aria-label="16-NPC voice latency comparison">
+        <defs>
+          <linearGradient id="gTeal" x1="0" x2="1"><stop offset="0" stop-color="#1ca796"/><stop offset="1" stop-color="#35d0ba"/></linearGradient>
+          <linearGradient id="gGold" x1="0" x2="1"><stop offset="0" stop-color="#d4951d"/><stop offset="1" stop-color="#f5b942"/></linearGradient>
+          <linearGradient id="gOk" x1="0" x2="1"><stop offset="0" stop-color="#229968"/><stop offset="1" stop-color="#42d392"/></linearGradient>
+        </defs>
+        <!-- log10 ticks from 0.1 us (x=210) to 10000 us (x=820): width 610, 5 decades => 122 px/decade -->
+        <g stroke="#232d3c" stroke-width="1">
+          <line x1="210" y1="20" x2="210" y2="178"/>
+          <line x1="332" y1="20" x2="332" y2="178"/>
+          <line x1="454" y1="20" x2="454" y2="178"/>
+          <line x1="576" y1="20" x2="576" y2="178"/>
+          <line x1="698" y1="20" x2="698" y2="178"/>
+          <line x1="820" y1="20" x2="820" y2="178"/>
+        </g>
+        <!-- SLA 4500 us => log10(4500)=3.653 => (3.653 - (-1))/5 * 610 = 567.7 => x=778 -->
+        <line x1="778" y1="14" x2="778" y2="184" stroke="#ff6b6b" stroke-width="2" stroke-dasharray="5 4"/>
+        <text x="772" y="12" fill="#ff6b6b" font-size="11" text-anchor="end" font-weight="700">SLA 4,500 µs</text>
+
+        <text x="200" y="50" fill="#e8eef7" font-size="13" text-anchor="end">Persona 16-NPC p99</text>
+        <rect x="210" y="34" width="118" height="22" rx="4" fill="url(#gOk)"/>
+        <text x="336" y="50" fill="#42d392" font-size="12" font-weight="700">0.92 µs (4,891× headroom)</text>
+
+        <text x="200" y="88" fill="#e8eef7" font-size="13" text-anchor="end">set_voice 16+8 p99</text>
+        <rect x="210" y="72" width="122" height="22" rx="4" fill="url(#gOk)"/>
+        <text x="340" y="88" fill="#42d392" font-size="12" font-weight="700">1.0 µs (4,500× headroom)</text>
+
+        <text x="200" y="126" fill="#e8eef7" font-size="13" text-anchor="end">Stereo SPSC Ring p99</text>
+        <rect x="210" y="110" width="303" height="22" rx="4" fill="url(#gTeal)"/>
+        <text x="521" y="126" fill="#35d0ba" font-size="12" font-weight="700">30.4 µs (148× headroom)</text>
+
+        <text x="200" y="164" fill="#e8eef7" font-size="13" text-anchor="end">Spatial Audio 16+8 p99</text>
+        <rect x="210" y="148" width="385" height="22" rx="4" fill="url(#gGold)"/>
+        <text x="603" y="164" fill="#f5b942" font-size="12" font-weight="700">143.6 µs (31.3× headroom)</text>
+
+        <g fill="#8b9bb4" font-size="11" text-anchor="middle">
+          <text x="210" y="198">0.1 µs</text>
+          <text x="332" y="198">1 µs</text>
+          <text x="454" y="198">10 µs</text>
+          <text x="576" y="198">100 µs</text>
+          <text x="698" y="198">1,000 µs</text>
+          <text x="820" y="198">10,000 µs</text>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <h2>Amdahl Wave &amp; Verification Matrix</h2>
+    <table>
+      <thead><tr><th>Slice</th><th>Owned Scope</th><th>Key Delivery</th><th>Verifier Result</th></tr></thead>
+      <tbody>
+        <tr><td><b>S0</b></td><td><code>PR #1103</code> (merged <code>2857b596e</code>)</td><td><code>MAX_ACTIVE_VOICES=16</code> active-only cap, hoisted SVF, <code>VisemeWeights</code>, RMS fallback, <code>prefix_max_end</code></td><td><span class="pill">7/7 CI GREEN</span></td></tr>
+        <tr><td><b>S1</b></td><td><code>play/{voices,crowd}.rs</code></td><td><code>G8</code> <code>VoiceEffort::Sung</code> reach for <code>.sung.csv</code> + live raw CSV &amp; decoded <code>BandStem</code> RMS + <code>rate&gt;0</code> + dedup</td><td><span class="pill">1/1 PASS (0.00s)</span></td></tr>
+        <tr><td><b>S2</b></td><td><code>voice_stream.rs</code> + bench</td><td>Safe <code>Send+!Sync+!Clone</code> SPSC channel, <code>pool.barge_in</code>, clamped equal-power stereo mix, 2-thread test</td><td><span class="pill">115/115 + BENCH</span></td></tr>
+        <tr><td><b>S3</b></td><td><code>npc_voice.rs</code> + contract gate</td><td>Strict col-4 <code>0..=14</code> &amp; 5-weight checks, <code>check_voice_contract.py --check-rust-parity --check-gpl</code></td><td><span class="pill">9/9 + 5/5 + ZERO_GPL</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Zero-Gap Audit Closure (<code>Ashizukai</code> 88b17b5b)</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Sev</th><th>Defect Caught</th><th>Gold Fix</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td><b>A1</b></td><td>P1</td><td><code>VoiceStreamRing</code> was <code>Sync</code> &amp; cloneable</td><td>Split <code>(VoiceStreamProducer, VoiceStreamConsumer)</code> with <code>PhantomData&lt;Cell&lt;()&gt;&gt;</code> (0 <code>unsafe</code>)</td><td><span class="pill">CLOSED</span></td></tr>
+        <tr><td><b>A2</b></td><td>P1</td><td>Unchecked <code>offset_samples</code> &amp; PCM truncation</td><td>Reject <code>pcm.len() &gt; 960</code>, <code>visemes &gt; 8</code>, <code>offset_samples &gt;= pcm.len()</code></td><td><span class="pill">CLOSED</span></td></tr>
+        <tr><td><b>A3</b></td><td>P1</td><td><code>barge_in</code> overflow &amp; future-epoch/wrap bugs</td><td><code>wrapping_add(1)</code>, <code>epoch != cur_epoch</code>, <code>tail</code>-before-<code>head</code> <code>wrapping_sub</code></td><td><span class="pill">CLOSED</span></td></tr>
+        <tr><td><b>A4</b></td><td>P1</td><td>Missing pool <code>barge_in</code>, stereo pan &amp; clamp</td><td><code>pool.barge_in(slot)</code>, <code>set_gain_pan</code>, clamped <code>mix_into_stereo</code></td><td><span class="pill">CLOSED</span></td></tr>
+        <tr><td><b>A5</b></td><td>P2</td><td>Serial single-threaded bench only</td><td>Added 2-thread SPSC + mid-stream <code>barge_in</code> + ring-full test</td><td><span class="pill">CLOSED</span></td></tr>
+        <tr><td><b>A6</b></td><td>P2</td><td><code>rate == 0</code> &amp; duplicate CSV entries</td><td>Guard <code>!rate.is_finite() || rate &lt;= 0.0</code>, dedup preferring <code>Sung</code></td><td><span class="pill">CLOSED</span></td></tr>
+        <tr><td><b>A7</b></td><td>P2</td><td>Silent fallback on bad col-4 / 5–8-col CSV</td><td>Strict <code>0..=14</code> parse &amp; <code>got == 0 || got == 5</code> finite weights</td><td><span class="pill">CLOSED</span></td></tr>
+        <tr><td><b>P2</b></td><td><span class="pill p2">DEFERRED</span></td><td><code>codecs.rs:284</code> rate guard + cache base <code>SpokenLine</code>; quest rigs Dec 31; live TTS weights ear-check</td><td>Tracked in <code>PARKING_LOT.md</code></td><td><span class="pill p2">PARKED</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <footer>
+    Host caveat: measured on Apple Silicon M5 (16 GiB RAM, shared Cargo lock, <code>CARGO_BUILD_JOBS=2</code>). Verify frame-time/audio targets on x17 before shipping. Zero external CDNs; zero GPL links into <code>MPL-2.0</code> Foreplay crates; zero AI attribution.
+  </footer>
+</div>
+</body>
+</html>

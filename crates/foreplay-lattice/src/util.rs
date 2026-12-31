@@ -97,7 +97,7 @@ pub fn qspin(q: Q, w: V3, dt: f32) -> Q {
 
 #[inline(always)]
 pub fn clamp(x: f32, a: f32, b: f32) -> f32 {
-    if x < a {
+    if !(x >= a) {
         a
     } else if x > b {
         b
@@ -364,4 +364,21 @@ pub fn slices<T: Send, F: Fn(usize, &mut [T]) + Sync + Send>(
     }
     let _ = par;
     a.chunks_mut(n).enumerate().for_each(|(i, s)| f(i, s));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_handles_nan_and_infinities() {
+        assert_eq!(clamp(f32::NAN, -2.0, 3.0), -2.0);
+        assert_eq!(clamp(f32::NAN, 0.0, 1.0), 0.0);
+        assert_eq!(clamp(f32::NEG_INFINITY, -2.0, 3.0), -2.0);
+        assert_eq!(clamp(f32::INFINITY, -2.0, 3.0), 3.0);
+        assert_eq!(clamp(-5.0, -2.0, 3.0), -2.0);
+        assert_eq!(clamp(5.0, -2.0, 3.0), 3.0);
+        assert_eq!(clamp(1.25, -2.0, 3.0), 1.25);
+        assert_eq!(clamp(-0.0, 0.0, 1.0).to_bits(), (-0.0f32).to_bits());
+    }
 }

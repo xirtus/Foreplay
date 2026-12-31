@@ -1545,6 +1545,10 @@ impl PhysicsBackend for SkatePortArcadeBackend {
 pub struct PhysicsServer3D {
     active: Box<dyn PhysicsBackend>,
     world_state: Arc<RwLock<PhysicsWorldState>>,
+    /// Active Rapier space when backed by [`RapierBackend3D`], kept in lockstep on
+    /// [`Self::add_body`] and [`Self::inject_state`] so newly added bodies are registered
+    /// before `sync_rapier_to_world_state` prunes bodies removed from Rapier.
+    rapier_space: Option<Arc<RwLock<RapierSpace3D>>>,
 }
 
 impl PhysicsServer3D {
@@ -1554,6 +1558,7 @@ impl PhysicsServer3D {
         Self {
             active: initial,
             world_state: Arc::new(RwLock::new(PhysicsWorldState::new())),
+            rapier_space: None,
         }
     }
 
@@ -1565,6 +1570,7 @@ impl PhysicsServer3D {
         Self {
             active: Box::new(backend),
             world_state: state,
+            rapier_space: None,
         }
     }
 
@@ -1576,6 +1582,7 @@ impl PhysicsServer3D {
         Self {
             active: Box::new(backend),
             world_state: state,
+            rapier_space: None,
         }
     }
 
@@ -1584,10 +1591,11 @@ impl PhysicsServer3D {
     pub fn new_rapier() -> Self {
         let state = Arc::new(RwLock::new(PhysicsWorldState::new()));
         let space = Arc::new(RwLock::new(RapierSpace3D::new()));
-        let backend = RapierBackend3D::new(space, state.clone());
+        let backend = RapierBackend3D::new(space.clone(), state.clone());
         Self {
             active: Box::new(backend),
             world_state: state,
+            rapier_space: Some(space),
         }
     }
 
@@ -1596,37 +1604,64 @@ impl PhysicsServer3D {
     #[must_use]
     pub fn new_rapier_with_space(space: Arc<RwLock<RapierSpace3D>>) -> Self {
         let state = Arc::new(RwLock::new(PhysicsWorldState::new()));
-        let backend = RapierBackend3D::new(space, state.clone());
+        let backend = RapierBackend3D::new(space.clone(), state.clone());
         Self {
             active: Box::new(backend),
             world_state: state,
+            rapier_space: Some(space),
         }
     }
 
     /// Add a physics body to the server simulation.
     pub fn add_body(&mut self, body: PhysicsBody3D) {
-        self.world_state.write().unwrap().add_body(body);
+        if let Some(space) = &self.rapier_space {
+            let mut space = space
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            HotswapPhysicsBridge3D::sync_body_to_rapier(&body, &mut space);
+        }
+        self.world_state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .add_body(body);
     }
 
     /// Retrieve a cloned snapshot of a body by ID.
     #[must_use]
     pub fn get_body(&self, id: NodeId) -> Option<PhysicsBody3D> {
-        self.world_state.read().unwrap().get_body(id).cloned()
+        self.world_state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_body(id)
+            .cloned()
     }
 
     /// Extract a full snapshot of the physical world state.
     #[must_use]
     pub fn extract_state(&self) -> PhysicsWorldState {
-        self.world_state.read().unwrap().clone()
+        self.world_state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Inject a physical world state snapshot.
     pub fn inject_state(&mut self, state: PhysicsWorldState) {
-        *self.world_state.write().unwrap() = state;
+        if let Some(space) = &self.rapier_space {
+            let mut space = space
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            HotswapPhysicsBridge3D::sync_world_to_rapier(&state, &mut space);
+        }
+        *self
+            .world_state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = state;
     }
 
     /// Live A/B hotswap of physics implementation mid-session (`skate2-rust-port` workflow).
     pub fn hotswap_backend(&mut self, next: Box<dyn PhysicsBackend>) -> Box<dyn PhysicsBackend> {
+        self.rapier_space = None;
         std::mem::replace(&mut self.active, next)
     }
 
@@ -1636,25 +1671,40 @@ impl PhysicsServer3D {
         &mut self,
         kind: PhysicsBackendKind,
     ) -> Box<dyn PhysicsBackend> {
-        let next: Box<dyn PhysicsBackend> = match kind {
-            PhysicsBackendKind::StandardRigid => Box::new(StandardRigidBackend::from_shared_state(
-                self.world_state.clone(),
-            )),
-            PhysicsBackendKind::SkatePortArcade => Box::new(
-                SkatePortArcadeBackend::from_shared_state(self.world_state.clone()),
-            ),
-            PhysicsBackendKind::Rapier3D => {
-                let mut space = RapierSpace3D::new();
-                HotswapPhysicsBridge3D::swap_to_rapier(
-                    &self.world_state.read().unwrap(),
-                    &mut space,
-                );
-                Box::new(RapierBackend3D::new(
-                    Arc::new(RwLock::new(space)),
-                    self.world_state.clone(),
-                ))
-            }
-        };
+        let (next, rapier_space): (Box<dyn PhysicsBackend>, Option<Arc<RwLock<RapierSpace3D>>>) =
+            match kind {
+                PhysicsBackendKind::StandardRigid => (
+                    Box::new(StandardRigidBackend::from_shared_state(
+                        self.world_state.clone(),
+                    )),
+                    None,
+                ),
+                PhysicsBackendKind::SkatePortArcade => (
+                    Box::new(SkatePortArcadeBackend::from_shared_state(
+                        self.world_state.clone(),
+                    )),
+                    None,
+                ),
+                PhysicsBackendKind::Rapier3D => {
+                    let mut space = RapierSpace3D::new();
+                    HotswapPhysicsBridge3D::sync_world_to_rapier(
+                        &self
+                            .world_state
+                            .read()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        &mut space,
+                    );
+                    let space = Arc::new(RwLock::new(space));
+                    (
+                        Box::new(RapierBackend3D::new(
+                            space.clone(),
+                            self.world_state.clone(),
+                        )),
+                        Some(space),
+                    )
+                }
+            };
+        self.rapier_space = rapier_space;
         std::mem::replace(&mut self.active, next)
     }
 

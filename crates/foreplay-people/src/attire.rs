@@ -30,7 +30,9 @@ use crate::wardrobe::Dressed;
 use crate::wash::{Wash, rubbed};
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 16;
+// 18 uses the hanger's adaptive settling. A full 30-frame settle can
+// leave different folds even with the same pattern, body and edge length.
+const MADE: u32 = 18;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -375,7 +377,7 @@ impl Attire {
 
     /// Of the skin that gives way, what is still drawn, and the triangles around it.
     fn seen(person: &Person, hidden: &[u32], mut gives: Vec<(u32, f32)>) -> (Vec<(u32, f32)>, Vec<[u32; 3]>) {
-        let mut hides = vec![false; person.rest_skin().len()];
+        let mut hides = vec![false; person.body.rest_positions.len()];
         hidden.iter().for_each(|i| hides[*i as usize] = true);
         let mut drawn = vec![false; hides.len()];
         person.triangles().iter().filter(|t| !t.iter().all(|i| hides[*i as usize])).flatten().for_each(|i| drawn[*i as usize] = true);
@@ -387,7 +389,7 @@ impl Attire {
 
     /// What sits on the skin, where nothing covers it.
     fn cut(person: &Person, layers: &[Finished], hidden: &[u32], gives: &[(u32, f32)]) -> Result<Vec<Close>, PersonError> {
-        let mut hides = vec![false; person.rest_skin().len()];
+        let mut hides = vec![false; person.body.rest_positions.len()];
         let mut by = vec![0.0; hides.len()];
         gives.iter().for_each(|(i, g)| by[*i as usize] = *g);
         hidden.iter().for_each(|i| hides[*i as usize] = true);
@@ -492,8 +494,12 @@ impl Attire {
     /// Names what [`Self::new`] would make: the same person in the same outfit has the same key.
     #[must_use]
     pub fn key(person: &Person, outfit: &Outfit, edge: f32, finer: bool) -> u64 {
+        Self::recipe_key(MADE, person, outfit, edge, finer)
+    }
+
+    fn recipe_key(revision: u32, person: &Person, outfit: &Outfit, edge: f32, finer: bool) -> u64 {
         let mut h = DefaultHasher::new();
-        h.write_u32(MADE);
+        h.write_u32(revision);
         h.write(outfit.to_string().as_bytes());
         h.write_u32(edge.to_bits());
         h.write_u8(finer.into());
@@ -528,11 +534,14 @@ impl Attire {
         let (sewn, shoes, hidden) = (Vec::<Dyed>::get(&mut b)?, Vec::<(Rider, Dyed)>::get(&mut b)?, Vec::<u32>::get(&mut b)?);
         let gives = Vec::<(u32, f32)>::get(&mut b)?;
         let bones = person.anatomy.bones().len();
+        // Expressions displace points, never add them. Validate every index
+        // against the original count without cloning the full skin per point.
+        let points = person.body.rest_positions.len();
         let whole = sewn.len() == ready.cloths.len()
             && sewn.iter().zip(&ready.cloths).all(|(d, c)| d.whole(c.rest.len()))
             && shoes.iter().all(|(r, d)| r.whole(bones) && d.whole(r.points()))
             && ready.cloths.iter().all(|c| c.rides_on(bones))
-            && hidden.iter().chain(gives.iter().map(|(i, _)| i)).all(|i| (*i as usize) < person.rest_skin().len());
+            && hidden.iter().chain(gives.iter().map(|(i, _)| i)).all(|i| (*i as usize) < points);
         if !whole {
             return None;
         }
@@ -569,6 +578,16 @@ mod tests {
     use crate::PersonRecipe;
     use std::time::Instant;
 
+    #[test]
+    fn adaptive_settling_invalidates_fixed_duration_outfits() {
+        let person = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
+        let outfit = Outfit::parse("jeans, black t-shirt, court sneakers").unwrap();
+        let old = Attire::recipe_key(17, &person, &outfit, 0.028, false);
+        let current = Attire::key(&person, &outfit, 0.028, false);
+        assert_ne!(current, old);
+        assert_eq!(current, Attire::key(&person, &outfit, 0.028, false));
+    }
+
     /// Dressed once, kept in a file, worn walking and sitting: the cloth stays on the body, the
     /// file gives the same clothes, and somebody else's or half a file gives none.
     #[test]
@@ -585,6 +604,10 @@ mod tests {
             println!("{wear}: hung in {hung:?}, read in {:?}, {} kB, {} skin points hidden", t.elapsed(), b.len() / 1000, a.hidden.len());
             assert!(Attire::from_bytes(&b[..b.len() / 2], &p, &outfit).is_none());
             assert!(a.hidden.len() > p.rest_skin().len() / 8, "{}", a.hidden.len());
+            let valid = a.hidden[0];
+            a.hidden[0] = p.body.rest_positions.len() as u32;
+            assert!(Attire::from_bytes(&a.to_bytes(), &p, &outfit).is_none());
+            a.hidden[0] = valid;
             let sits = { let mut s = Motion::Idle.pose(&p.anatomy, 0.0); for (n, by) in [("femur", -83.0), ("tibia", 83.0)] { s.rotate_sym(n, [1.0, 0.0, 0.0], by); } s };
             let (mut spent, mut most) = (0.0, 0usize);
             for k in 0..120 {

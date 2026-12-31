@@ -5,6 +5,7 @@
 use std::{borrow::Cow, fmt::Write as _};
 
 use bevy_math::Vec3;
+use foreplay_assets::{parse_glb_from_slice_checked, parse_gltf_from_slice_checked};
 use gltf::{
     accessor::{DataType, Dimensions},
     binary::Glb,
@@ -175,7 +176,7 @@ pub fn apply_groom_root(
     {
         return Err(invalid("edited character exceeds GLB length"));
     }
-    let _ = gltf::Gltf::from_slice(&glb.json).map_err(invalid)?;
+    let _ = parse_gltf_from_slice_checked(&glb.json).map_err(invalid)?;
     glb.to_vec().map_err(invalid)
 }
 
@@ -200,7 +201,7 @@ pub struct PersonaSculpt {
 impl PersonaSculpt {
     pub fn components(bytes: &[u8]) -> Result<Vec<SculptComponent>, SculptError> {
         let glb = source_glb(bytes)?;
-        let gltf = gltf::Gltf::from_slice(&glb.json).map_err(invalid)?;
+        let gltf = parse_gltf_from_slice_checked(&glb.json).map_err(invalid)?;
         let mut components = Vec::new();
         for mesh in gltf.meshes() {
             for primitive in mesh
@@ -233,7 +234,7 @@ impl PersonaSculpt {
     ) -> Result<Self, SculptError> {
         let glb = source_glb(bytes)?;
         let bin = glb.bin.as_deref().ok_or(SculptError::UnsupportedGeometry)?;
-        let gltf = gltf::Gltf::from_slice(&glb.json).map_err(invalid)?;
+        let gltf = parse_gltf_from_slice_checked(&glb.json).map_err(invalid)?;
         let buffer = gltf
             .buffers()
             .next()
@@ -549,20 +550,13 @@ impl PersonaSculpt {
             return Err(invalid("edited character exceeds GLB length"));
         }
         glb.bin = Some(Cow::Owned(bin));
-        let _ = gltf::Gltf::from_slice(&glb.json).map_err(invalid)?;
+        let _ = parse_gltf_from_slice_checked(&glb.json).map_err(invalid)?;
         glb.to_vec().map_err(invalid)
     }
 }
 
 fn source_glb(bytes: &[u8]) -> Result<Glb<'_>, SculptError> {
-    let [g, l, t, f, _, _, _, _, a, b, c, d, ..] = bytes else {
-        return Err(invalid("missing GLB header"));
-    };
-    if [*g, *l, *t, *f] != *b"glTF" || u32::from_le_bytes([*a, *b, *c, *d]) as usize != bytes.len()
-    {
-        return Err(invalid("invalid GLB header or length"));
-    }
-    let glb = Glb::from_slice(bytes).map_err(invalid)?;
+    let glb = parse_glb_from_slice_checked(bytes).map_err(invalid)?;
     let chunk_size = 20 + glb.json.len() + glb.bin.as_ref().map_or(0, |bin| 8 + bin.len());
     if chunk_size != bytes.len() {
         return Err(invalid("unexpected GLB chunks"));
@@ -930,5 +924,89 @@ mod tests {
             PersonaSculpt::open(&source, 0, 0, 0),
             Err(SculptError::InvalidSource(_))
         ));
+
+        // Wave-14 total_len < 12 witness (104 ^ 96 = 8 < 12) and truncated prefixes.
+        let mut minimal = Vec::with_capacity(104);
+        let json = br#"{"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"name":"Root"}]}"#;
+        let padded = json.len().next_multiple_of(4) + 4;
+        minimal.extend_from_slice(b"glTF");
+        minimal.extend_from_slice(&2u32.to_le_bytes());
+        minimal.extend_from_slice(&((12 + 8 + padded) as u32).to_le_bytes());
+        minimal.extend_from_slice(&(padded as u32).to_le_bytes());
+        minimal.extend_from_slice(b"JSON");
+        minimal.extend_from_slice(json);
+        while minimal.len() < 12 + 8 + padded {
+            minimal.push(b' ');
+        }
+        assert_eq!(minimal.len(), 104);
+        let mut mutated = minimal.clone();
+        mutated[8] ^= 96;
+        assert_eq!(
+            u32::from_le_bytes([mutated[8], mutated[9], mutated[10], mutated[11]]),
+            8
+        );
+        let profile = tissue_profile();
+        assert!(matches!(
+            PersonaSculpt::open(&mutated, 0, 0, 0),
+            Err(SculptError::InvalidSource(_))
+        ));
+        assert!(matches!(
+            PersonaSculpt::components(&mutated),
+            Err(SculptError::InvalidSource(_))
+        ));
+        assert!(matches!(
+            inspect_secondary_motion(&mutated),
+            Err(SculptError::InvalidSource(_))
+        ));
+        assert!(matches!(
+            attach_secondary_motion(&mutated, &profile),
+            Err(SculptError::InvalidSource(_))
+        ));
+
+        // Truncated prefixes, chunk length overflow, bad version, bad chunk type, and chunkless header.
+        for prefix_len in 0..=20 {
+            assert!(PersonaSculpt::components(&minimal[..prefix_len]).is_err());
+        }
+        for total_len in [12u32, 13, 14, 15, 20, 108, u32::MAX] {
+            let mut bad = minimal.clone();
+            bad[8..12].copy_from_slice(&total_len.to_le_bytes());
+            assert!(PersonaSculpt::open(&bad, 0, 0, 0).is_err());
+        }
+        for bad_chunk_len in [1u32, 88, u32::MAX - 3, u32::MAX] {
+            let mut bad = minimal.clone();
+            bad[12..16].copy_from_slice(&bad_chunk_len.to_le_bytes());
+            assert!(PersonaSculpt::components(&bad).is_err());
+        }
+        let mut bad_version = minimal.clone();
+        bad_version[4..8].copy_from_slice(&1u32.to_le_bytes());
+        assert!(PersonaSculpt::components(&bad_version).is_err());
+        let mut bad_chunk_type = minimal.clone();
+        bad_chunk_type[16..20].copy_from_slice(b"BIN\0");
+        assert!(PersonaSculpt::components(&bad_chunk_type).is_err());
+
+        // Hostile JSON chunks: `b"glTF"` magic with total_len < 12, and OOB POSITION/animation links.
+        let hostile_json_payloads: &[&[u8]] = &[
+            b"glTF\x02\x00\x00\x00\x04\x00\x00\x00",
+            br#"{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":9}}]}]}"#,
+            br#"{"asset":{"version":"2.0"},"animations":[{"samplers":[{"input":0,"output":0}],"channels":[{"sampler":0,"target":{"node":7,"path":"translation"}}]}]}"#,
+        ];
+        for payload in hostile_json_payloads {
+            let mut glb_json = payload.to_vec();
+            while !glb_json.len().is_multiple_of(4) {
+                glb_json.push(b' ');
+            }
+            let total = (20 + glb_json.len()) as u32;
+            let mut hostile = Vec::with_capacity(total as usize);
+            hostile.extend_from_slice(b"glTF");
+            hostile.extend_from_slice(&2u32.to_le_bytes());
+            hostile.extend_from_slice(&total.to_le_bytes());
+            hostile.extend_from_slice(&(glb_json.len() as u32).to_le_bytes());
+            hostile.extend_from_slice(b"JSON");
+            hostile.extend_from_slice(&glb_json);
+            assert!(PersonaSculpt::components(&hostile).is_err());
+            assert!(PersonaSculpt::open(&hostile, 0, 0, 0).is_err());
+            assert!(inspect_secondary_motion(&hostile).is_err());
+            assert!(attach_secondary_motion(&hostile, &profile).is_err());
+        }
     }
 }

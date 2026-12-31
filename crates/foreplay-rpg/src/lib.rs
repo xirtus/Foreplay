@@ -14,11 +14,107 @@ pub mod kotor_immersive;
 pub mod loot;
 pub mod moore_story;
 pub mod perks_upgrades;
+pub mod progression;
 pub mod quest;
 pub mod save;
 pub mod settlement;
 pub mod spatial_grid;
 pub mod turn_combat;
+
+pub(crate) mod digest {
+    const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct Fnv1a64(u64);
+
+    impl Fnv1a64 {
+        #[inline]
+        pub(crate) const fn new() -> Self {
+            Self(FNV1A_OFFSET_BASIS)
+        }
+
+        #[inline]
+        pub(crate) fn write_bytes(&mut self, bytes: &[u8]) {
+            let mut h = self.0;
+            for &b in bytes {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(FNV1A_PRIME);
+            }
+            self.0 = h;
+        }
+
+        #[inline]
+        pub(crate) fn write_bool(&mut self, v: bool) {
+            self.write_bytes(&[u8::from(v)]);
+        }
+
+        #[inline]
+        pub(crate) fn write_u8(&mut self, v: u8) {
+            self.write_bytes(&[v]);
+        }
+
+        #[inline]
+        pub(crate) fn write_u16(&mut self, v: u16) {
+            self.write_bytes(&v.to_le_bytes());
+        }
+
+        #[inline]
+        pub(crate) fn write_u32(&mut self, v: u32) {
+            self.write_bytes(&v.to_le_bytes());
+        }
+
+        #[inline]
+        pub(crate) fn write_i32(&mut self, v: i32) {
+            self.write_bytes(&v.to_le_bytes());
+        }
+
+        #[inline]
+        pub(crate) fn write_u64(&mut self, v: u64) {
+            self.write_bytes(&v.to_le_bytes());
+        }
+
+        #[inline]
+        pub(crate) fn write_usize(&mut self, v: usize) {
+            self.write_u64(v as u64);
+        }
+
+        #[inline]
+        pub(crate) fn write_f32(&mut self, v: f32) {
+            let bits = if v == 0.0 {
+                0.0_f32.to_bits()
+            } else if v.is_nan() {
+                0x7fc0_0000
+            } else {
+                v.to_bits()
+            };
+            self.write_bytes(&bits.to_le_bytes());
+        }
+
+        #[inline]
+        pub(crate) fn write_f64(&mut self, v: f64) {
+            let bits = if v == 0.0 {
+                0.0_f64.to_bits()
+            } else if v.is_nan() {
+                0x7ff8_0000_0000_0000
+            } else {
+                v.to_bits()
+            };
+            self.write_bytes(&bits.to_le_bytes());
+        }
+
+        #[inline]
+        pub(crate) fn write_str(&mut self, s: &str) {
+            self.write_usize(s.len());
+            self.write_bytes(s.as_bytes());
+        }
+
+        #[inline]
+        pub(crate) const fn finish(self) -> u64 {
+            self.0
+        }
+    }
+}
 
 use std::collections::BTreeMap;
 
@@ -58,13 +154,20 @@ pub use kotor_immersive::{
     QueuedCombatActionKind, SaveKind, SavingThrowBonuses, SavingThrowRecord, SkillCheckGate,
     TWODA_DELETED_CELL, TwoDaTable,
 };
-pub use loot::{DeterministicRng, LootEntry, LootTable};
+pub use loot::{DeterministicRng, LootEntry, LootTable, sanitize_spawn_chance};
 pub use perks_upgrades::{
     ActiveVisualAttachment, EquipmentVisualMount, GearAttributeMapping, GearUpgradeTable,
     NonlinearCurveParams, PerkDefinition, PerkRegistry, PerkSlotColor, PerkSocket,
     PerkUpgradeError, SocketAttachmentSpec, SynthesizedPerkLoadout, UpgradeAttemptOutcome,
     UpgradeCurveStats, UpgradeMaterialCost, UpgradeTierSpec, UpgradeableItem,
     VisualSocketTransition, WeaponDrawState,
+};
+pub use progression::{
+    HYPER_BASE_XP_THRESHOLD, HYPER_CHARACTER_SKILL_TAG, HYPER_INTERVAL_COUNT, HYPER_MAX_LEVEL,
+    HYPER_POINT_INCREMENTS, HYPER_SKILL_TRACK_COUNT, HYPER_SKILL_TRACKS, HYPER_START_LEVEL,
+    HYPER_XP_CURVE_STEP, HYPER_XP_CURVE_THRESHOLDS, HYPER_XP_GROWTH_FACTOR, HyperSkillTrack,
+    LevelError, LevelManager, PointPoolKind, SkillTrackState, XpAwardOutcome,
+    compute_hyper_xp_thresholds,
 };
 pub use quest::{
     DialogueChoice, DialogueCondition, DialogueContext, DialogueGraph, DialogueNode, QuestDef,
@@ -530,18 +633,21 @@ mod tests {
                     min_quantity: 1,
                     max_quantity: 3,
                     weight: 60,
+                    spawn_chance: 1.0,
                 },
                 LootEntry {
                     item_id: "health_potion".into(),
                     min_quantity: 1,
                     max_quantity: 2,
                     weight: 30,
+                    spawn_chance: 1.0,
                 },
                 LootEntry {
                     item_id: "iron_sword".into(),
                     min_quantity: 1,
                     max_quantity: 1,
                     weight: 10,
+                    spawn_chance: 1.0,
                 },
             ],
         };

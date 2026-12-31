@@ -9,12 +9,11 @@
 //!   with vertical spring-damping buoyancy and yaw alignment (`BP_FluxSwimmingComponent`).
 //! - [`FluidEcsWorld`]: self-contained fixed-timestep ECS driver benchmarked at `10,000+` ticks/sec.
 
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 use std::fmt;
 
 use bevy_ecs::prelude::{
-    Component, Entity, IntoScheduleConfigs, Mut, Query, Res, ResMut, Resource, Schedule, SystemSet,
-    World,
+    Component, Entity, Mut, Query, Res, ResMut, Resource, SystemSet, World,
 };
 use bevy_math::Vec3;
 use foreplay_core::causal_field::{DIRTY_HYDRO, ResponseEnv, WorldField};
@@ -27,6 +26,7 @@ use foreplay_physics::fluid_buoyancy::{
 };
 
 use crate::causal_ecs::{CausalEnvResource, CausalWorldFieldResource, ResponsePaletteResource};
+use crate::direct_pipeline::CachedSystemRunner;
 
 /// Fixed ECS schedule stages for [`FluidEcsWorld`].
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -551,6 +551,15 @@ impl SwimmingAvatarController {
 }
 
 #[inline]
+fn wrap_angle_pi(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
+    }
+    let wrapped = (angle + PI).rem_euclid(TAU) - PI;
+    if wrapped.is_finite() { wrapped } else { 0.0 }
+}
+
+#[inline]
 fn turn_yaw_toward(
     current_yaw: f32,
     planar_dir: Vec3,
@@ -558,18 +567,18 @@ fn turn_yaw_toward(
     rot_speed_deg: f32,
     dt: f32,
 ) -> f32 {
-    if planar_dir.length() <= min_dir_len {
+    if !current_yaw.is_finite() {
+        return 0.0;
+    }
+    if !planar_dir.is_finite() || planar_dir.length() <= min_dir_len {
         return current_yaw;
     }
     let target_yaw = planar_dir.z.atan2(planar_dir.x);
-    let mut diff = target_yaw - current_yaw;
-    while diff > PI {
-        diff -= 2.0 * PI;
-    }
-    while diff < -PI {
-        diff += 2.0 * PI;
-    }
+    let diff = wrap_angle_pi(target_yaw - current_yaw);
     let max_step = rot_speed_deg.to_radians() * dt;
+    if !max_step.is_finite() || max_step <= 0.0 {
+        return current_yaw;
+    }
     current_yaw + diff.clamp(-max_step, max_step)
 }
 
@@ -603,11 +612,16 @@ pub fn step_fluid_buoyancy_system(
     let env_val = causal_env
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
-    let default_cards = ResponsePaletteResource::default();
-    let cards = palette.as_deref().map_or_else(
-        || default_cards.gpu_cards(),
-        ResponsePaletteResource::gpu_cards,
-    );
+    let cards = if world_field.is_some()
+        && !matches!(mode, CausalFluidCouplingMode::SurfaceSamplerOnly)
+    {
+        palette.as_deref().map_or_else(
+            || ResponsePaletteResource::cached_default().gpu_cards(),
+            ResponsePaletteResource::gpu_cards,
+        )
+    } else {
+        &[]
+    };
 
     for mut body in &mut query {
         let BuoyancyBodyComponent {
@@ -683,11 +697,16 @@ pub fn step_fluid_swimming_system(
     let env_val = causal_env
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
-    let default_cards = ResponsePaletteResource::default();
-    let cards = palette.as_deref().map_or_else(
-        || default_cards.gpu_cards(),
-        ResponsePaletteResource::gpu_cards,
-    );
+    let cards = if world_field.is_some()
+        && !matches!(mode, CausalFluidCouplingMode::SurfaceSamplerOnly)
+    {
+        palette.as_deref().map_or_else(
+            || ResponsePaletteResource::cached_default().gpu_cards(),
+            ResponsePaletteResource::gpu_cards,
+        )
+    } else {
+        &[]
+    };
 
     for mut actor in &mut query {
         let SwimmingActorComponent {
@@ -789,11 +808,16 @@ pub fn step_fluid_coupled_system(
     let env_val = causal_env
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
-    let default_cards = ResponsePaletteResource::default();
-    let cards = palette.as_deref().map_or_else(
-        || default_cards.gpu_cards(),
-        ResponsePaletteResource::gpu_cards,
-    );
+    let cards = if world_field.is_some()
+        && !matches!(mode, CausalFluidCouplingMode::SurfaceSamplerOnly)
+    {
+        palette.as_deref().map_or_else(
+            || ResponsePaletteResource::cached_default().gpu_cards(),
+            ResponsePaletteResource::gpu_cards,
+        )
+    } else {
+        &[]
+    };
 
     if let Some(wf) = world_field.as_deref() {
         for mut body in &mut body_q {
@@ -920,10 +944,86 @@ pub fn step_fluid_coupled_system(
     }
 }
 
+#[allow(clippy::type_complexity)]
+type FluidBuoyancyParams = (
+    Option<Res<'static, FluidEcsClock>>,
+    Option<Res<'static, crate::clock::SimClock>>,
+    Option<Res<'static, FluidSurfaceResource>>,
+    Option<Res<'static, CausalFluidCouplingMode>>,
+    Option<Res<'static, CausalWorldFieldResource>>,
+    Option<Res<'static, ResponsePaletteResource>>,
+    Option<Res<'static, CausalEnvResource>>,
+    Query<'static, 'static, &'static mut BuoyancyBodyComponent>,
+);
+
+#[allow(clippy::type_complexity)]
+type FluidSwimmingParams = (
+    Option<Res<'static, FluidEcsClock>>,
+    Option<Res<'static, crate::clock::SimClock>>,
+    Option<Res<'static, FluidSurfaceResource>>,
+    Option<Res<'static, CausalFluidCouplingMode>>,
+    Option<Res<'static, CausalWorldFieldResource>>,
+    Option<Res<'static, ResponsePaletteResource>>,
+    Option<Res<'static, CausalEnvResource>>,
+    Query<'static, 'static, &'static mut SwimmingActorComponent>,
+);
+
+struct FluidEcsRunners {
+    buoyancy: CachedSystemRunner<FluidBuoyancyParams>,
+    swimming: CachedSystemRunner<FluidSwimmingParams>,
+}
+
+impl FluidEcsRunners {
+    fn new(world: &mut World) -> Self {
+        Self {
+            buoyancy: CachedSystemRunner::new(world),
+            swimming: CachedSystemRunner::new(world),
+        }
+    }
+
+    #[inline]
+    fn step(&mut self, world: &mut World) {
+        self.buoyancy
+            .run_deferred_manual(
+                world,
+                |(clock, sim_clock, fluid, coupling, world_field, palette, causal_env, query)| {
+                    step_fluid_buoyancy_system(
+                        clock,
+                        sim_clock,
+                        fluid,
+                        coupling,
+                        world_field,
+                        palette,
+                        causal_env,
+                        query,
+                    );
+                },
+            )
+            .expect("step_fluid_buoyancy_system params valid");
+        self.swimming
+            .run_deferred_manual(
+                world,
+                |(clock, sim_clock, fluid, coupling, world_field, palette, causal_env, query)| {
+                    step_fluid_swimming_system(
+                        clock,
+                        sim_clock,
+                        fluid,
+                        coupling,
+                        world_field,
+                        palette,
+                        causal_env,
+                        query,
+                    );
+                },
+            )
+            .expect("step_fluid_swimming_system params valid");
+    }
+}
+
 /// Standalone headless Bevy `0.20.1` ECS world for multi-pontoon buoyancy and swimming.
 pub struct FluidEcsWorld {
     world: World,
-    schedule: Schedule,
+    runners: FluidEcsRunners,
 }
 
 impl fmt::Debug for FluidEcsWorld {
@@ -950,20 +1050,9 @@ impl FluidEcsWorld {
         world.insert_resource(FluidSurfaceResource { sampler });
         world.insert_resource(CausalFluidCouplingMode::SurfaceSamplerOnly);
 
-        let mut schedule = Schedule::default();
-        schedule.configure_sets(
-            (
-                FluidEcsPhase::Clock,
-                FluidEcsPhase::Buoyancy,
-                FluidEcsPhase::Swimming,
-            )
-                .chain(),
-        );
-        schedule.add_systems(advance_fluid_ecs_clock.in_set(FluidEcsPhase::Clock));
-        schedule.add_systems(step_fluid_buoyancy_system.in_set(FluidEcsPhase::Buoyancy));
-        schedule.add_systems(step_fluid_swimming_system.in_set(FluidEcsPhase::Swimming));
+        let runners = FluidEcsRunners::new(&mut world);
 
-        Self { world, schedule }
+        Self { world, runners }
     }
 
     /// Replace the active [`FluidSurfaceSampler`] backend.
@@ -988,7 +1077,17 @@ impl FluidEcsWorld {
 
     /// Advance the headless ECS world by one fixed tick.
     pub fn tick(&mut self) {
-        self.schedule.run(&mut self.world);
+        self.world.increment_change_tick();
+        let next_tick = {
+            let mut clock = self.world.resource_mut::<FluidEcsClock>();
+            clock.tick = clock.tick.saturating_add(1);
+            clock.elapsed_secs = (clock.tick as f32) * clock.dt;
+            clock.tick
+        };
+        if (next_tick & 0xFFFF) == 0 {
+            self.world.check_change_ticks();
+        }
+        self.runners.step(&mut self.world);
     }
 
     /// Advance `count` fixed ticks.
@@ -1258,5 +1357,64 @@ mod tests {
         let s = ecs.swimmer(swimmer).expect("swimmer");
         assert_eq!(s.mode(), SwimmingMode::Swimming);
         assert!(s.state.position.x > 0.05);
+    }
+
+    #[test]
+    fn turn_yaw_toward_is_o1_and_finite_guarded() {
+        assert_eq!(wrap_angle_pi(0.0), 0.0);
+        for x in [PI, -PI, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle_pi(x);
+            assert!(w.is_finite() && (-PI..=PI).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle_pi(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NAN), 0.0);
+
+        // Non-hang O(1) checks on extreme finite and non-finite yaw values.
+        let dir = Vec3::new(1.0, 0.0, 0.0);
+        for extreme in [1.5e8_f32, -1.5e8_f32] {
+            let out = turn_yaw_toward(extreme, dir, 0.05, 180.0, 1.0 / 60.0);
+            assert!(out.is_finite(), "extreme={extreme}, out={out}");
+        }
+        assert_eq!(
+            turn_yaw_toward(f32::INFINITY, dir, 0.05, 180.0, 1.0 / 60.0),
+            0.0
+        );
+        assert_eq!(
+            turn_yaw_toward(f32::NEG_INFINITY, dir, 0.05, 180.0, 1.0 / 60.0),
+            0.0
+        );
+        assert_eq!(turn_yaw_toward(f32::NAN, dir, 0.05, 180.0, 1.0 / 60.0), 0.0);
+
+        // Shortest-arc wrap across +/-PI and non-finite input resilience.
+        let toward_neg = turn_yaw_toward(3.0, Vec3::new(-1.0, 0.0, -0.14), 0.05, 180.0, 0.1);
+        assert!(
+            toward_neg > 3.0,
+            "expected positive shortest-arc turn across +PI, got {toward_neg}"
+        );
+        let toward_pos = turn_yaw_toward(-3.0, Vec3::new(-1.0, 0.0, 0.14), 0.05, 180.0, 0.1);
+        assert!(
+            toward_pos < -3.0,
+            "expected negative shortest-arc turn across -PI, got {toward_pos}"
+        );
+        assert_eq!(
+            turn_yaw_toward(1.0, Vec3::new(f32::NAN, 0.0, 1.0), 0.05, 180.0, 0.1),
+            1.0
+        );
+        assert_eq!(turn_yaw_toward(1.0, dir, 0.05, 180.0, f32::NAN), 1.0);
+        assert_eq!(turn_yaw_toward(1.0, dir, 0.05, 180.0, -0.1), 1.0);
+
+        // End-to-end avatar controller survives extreme/non-finite yaw in Dry & Wading modes.
+        for yaw in [1.5e8_f32, -1.5e8_f32, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            let mut dry_avatar = SwimmingAvatarController::new(Vec3::new(0.0, 0.5, 0.0));
+            dry_avatar.yaw = yaw;
+            dry_avatar.step(1.0 / 60.0, Vec3::X, 0.0, 0.5, [0.0, 0.0]);
+            assert!(dry_avatar.yaw.is_finite(), "dry yaw={yaw} -> {}", dry_avatar.yaw);
+
+            let mut wade_avatar = SwimmingAvatarController::new(Vec3::new(0.0, -0.6, 0.0));
+            wade_avatar.yaw = yaw;
+            wade_avatar.step(1.0 / 60.0, Vec3::X, 0.0, -0.6, [0.0, 0.0]);
+            assert!(wade_avatar.yaw.is_finite(), "wade yaw={yaw} -> {}", wade_avatar.yaw);
+        }
     }
 }

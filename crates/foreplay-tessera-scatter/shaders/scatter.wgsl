@@ -157,8 +157,12 @@ fn on_ground(inst: Instance, part: vec3f, turn: f32, at: vec3f, normal: vec3f) -
 // A fibre of a rug's pile. Pressed, it leans over its own foot, away from the instance's +y and
 // along its +x, the way the nap runs, at its full length. No two lean quite alike.
 fn in_pile(inst: Instance, g: GroundCell, part: vec3f, turn: f32, at: vec3f, normal: vec3f) -> Point {
-    let up = normalize(vec3f(inst.r0.y, inst.r1.y, inst.r2.y));
-    let nap = normalize(vec3f(inst.r0.x, inst.r1.x, inst.r2.x));
+    let up_raw = vec3f(inst.r0.y, inst.r1.y, inst.r2.y);
+    let nap_raw = vec3f(inst.r0.x, inst.r1.x, inst.r2.x);
+    let up2 = dot(up_raw, up_raw);
+    let nap2 = dot(nap_raw, nap_raw);
+    let up = select(vec3f(0.0, 1.0, 0.0), up_raw * inverseSqrt(max(up2, 1e-20)), up2 > 1e-20);
+    let nap = select(vec3f(1.0, 0.0, 0.0), nap_raw * inverseSqrt(max(nap2, 1e-20)), nap2 > 1e-20);
     let side = cross(nap, up);
     let astray = (turn - 0.5) * 0.9;
     let along = nap * cos(astray) + side * sin(astray);
@@ -173,6 +177,19 @@ fn in_pile(inst: Instance, g: GroundCell, part: vec3f, turn: f32, at: vec3f, nor
 // ---- cull ----
 @group(1) @binding(0) var<storage, read_write> indirect: array<atomic<u32>>;   // 5 u32 per bucket
 @group(1) @binding(1) var<storage, read_write> visible_out: array<u32>;
+
+// Bitcast finiteness checks cannot be optimized away under Metal fast-math.
+fn is_finite_f32(x: f32) -> bool {
+    return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn is_finite_vec3(v: vec3f) -> bool {
+    return is_finite_f32(v.x) && is_finite_f32(v.y) && is_finite_f32(v.z);
+}
+
+fn is_finite_vec4(v: vec4f) -> bool {
+    return is_finite_f32(v.x) && is_finite_f32(v.y) && is_finite_f32(v.z) && is_finite_f32(v.w);
+}
 
 fn max_scale(i: Instance) -> f32 {
     let c0 = vec3f(i.r0.x, i.r1.x, i.r2.x);
@@ -192,12 +209,18 @@ fn root_of(i: Instance) -> vec3f { return vec3f(i.r0.w, i.r1.w, i.r2.w); }
 fn cs_cull(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) nwg: vec3u) {
     let id = gid.x + gid.y * nwg.x * 256u;
     if (id >= frame.counts.x) { return; }
-    let stand = respond(instances[id]);
+    let raw_inst = instances[id];
+    if (raw_inst.proto >= arrayLength(&protos)) { return; }
+    if (!is_finite_vec4(raw_inst.r0) || !is_finite_vec4(raw_inst.r1) || !is_finite_vec4(raw_inst.r2)) { return; }
+    let stand = respond(raw_inst);
     if (stand.gone) { return; }
     let inst = stand.inst;
+    let s = max_scale(inst);
+    if (!is_finite_f32(s) || s <= 0.0) { return; }
     let pr = protos[inst.proto];
     let c = xform(inst, pr.center_radius.xyz);
-    let r = pr.center_radius.w * max_scale(inst);
+    let r = pr.center_radius.w * s;
+    if (!is_finite_vec3(c) || !is_finite_f32(r)) { return; }
     let how = response_of(inst.proto);
     var reach = r + select(frame.ground.w, 0.0, how == IGNORE || how == RIGID);
     if (how >= LITTER && frame.ground.w > 0.0) { reach += r; }   // it may lie over to the side
@@ -208,12 +231,23 @@ fn cs_cull(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) n
     }
     let d = max(distance(frame.cam_pos_proj_scale.xyz, c), 1e-4);
     let px = 2.0 * r * frame.cam_pos_proj_scale.w / d;
+    if (!is_finite_f32(px)) { return; }
+    let n_buckets = arrayLength(&buckets);
     for (var l = 0u; l < pr.lod_count; l = l + 1u) {
         let b = pr.first_bucket + l;
+        if (b >= n_buckets) { return; }
         if (px >= buckets[b].min_px) {
-            let slot = atomicAdd(&indirect[b * 5u + 1u], 1u);
-            visible_out[buckets[b].segment + slot] = id;
-            return;
+            let cap = buckets[b].capacity;
+            var slot = atomicLoad(&indirect[b * 5u + 1u]);
+            loop {
+                if (slot >= cap) { return; }
+                let res = atomicCompareExchangeWeak(&indirect[b * 5u + 1u], slot, slot + 1u);
+                if (res.exchanged) {
+                    visible_out[buckets[b].segment + slot] = id;
+                    return;
+                }
+                slot = res.old_value;
+            }
         }
     }
 }
@@ -256,8 +290,11 @@ fn vs_main(v: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
     let cx = vec3f(inst.r0.x, inst.r1.x, inst.r2.x);
     let cy = vec3f(inst.r0.y, inst.r1.y, inst.r2.y);
     let cz = vec3f(inst.r0.z, inst.r1.z, inst.r2.z);
-    let n = normalize(cx * (v.normal.x / dot(cx, cx)) + cy * (v.normal.y / dot(cy, cy))
-        + cz * (v.normal.z / dot(cz, cz)));
+    let raw_n = cx * (v.normal.x / max(dot(cx, cx), 1e-20))
+        + cy * (v.normal.y / max(dot(cy, cy), 1e-20))
+        + cz * (v.normal.z / max(dot(cz, cz), 1e-20));
+    let raw_n2 = dot(raw_n, raw_n);
+    let n = select(vec3f(0.0, 1.0, 0.0), raw_n * inverseSqrt(max(raw_n2, 1e-20)), raw_n2 > 1e-20);
     let blown = in_wind(inst, v.part.w, xform(inst, v.pos), n);
     let p = on_ground(inst, part_of(inst, v.part), v.part.w, blown.at, blown.normal);
     o.world = p.at;
@@ -313,7 +350,8 @@ fn surface_of(i: VsOut, ff: bool) -> ScatterSurface {
 
 // Shading normal, turned to the viewer's side on the back of two-sided pieces.
 fn facing_normal(i: VsOut, ff: bool) -> vec3f {
-    let n = normalize(i.normal);
+    let n2 = dot(i.normal, i.normal);
+    let n = select(vec3f(0.0, 1.0, 0.0), i.normal * inverseSqrt(max(n2, 1e-20)), n2 > 1e-20);
     let two_sided = (protos[i.seed_proto.y].flags & 1u) != 0u;
     return select(n, -n, two_sided && !ff);
 }

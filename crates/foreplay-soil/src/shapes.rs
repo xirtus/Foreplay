@@ -166,14 +166,21 @@ fn ball(level: u32) -> (Vec<V3>, Vec<u32>) {
 /// with the crumbs it is made of. `crumb` 0 gives a clean ped, 1 a crumbly lump. Radius about 1.
 pub fn clod(seed: u32, crumb: f32) -> Prototype {
     let mut r = Rng(seed.wrapping_mul(2654435761) | 1);
-    let planes: Vec<(V3, f32)> = (0..12).map(|_| (r.dir(), 0.55 + 0.35 * r.f())).collect();
+    let planes: [(V3, f32); 12] = std::array::from_fn(|_| {
+        let n = r.dir();
+        let h = 0.55 + 0.35 * r.f();
+        (n, 1.0 / h)
+    });
     let off = v3(r.f(), r.f(), r.f()) * 50.0;
     let squash = v3(1.15, 0.62 + 0.30 * r.f(), 0.75 + 0.35 * r.f());
     let shape = |d: V3| -> (V3, f32) {
         // how far out the nearest broken face is, corners worn round
         let mut inv = 0.0f32;
-        for (n, h) in &planes {
-            inv += (d.dot(*n) / h).max(0.0).powi(20);
+        for &(n, inv_h) in &planes {
+            let proj = d.dot(n) * inv_h;
+            if proj > 0.0 {
+                inv += proj.powi(20);
+            }
         }
         let mut rad = inv.powf(-1.0 / 20.0).min(1.18);
         let q = d * rad;
@@ -196,12 +203,12 @@ pub fn clod(seed: u32, crumb: f32) -> Prototype {
     let lods = [4u32, 3, 2, 1]
         .iter()
         .map(|&l| {
-            let (v, i) = ball(l);
+            let (v, i) = cached_ball(l);
             let mut m = Mesh {
                 v: Vec::with_capacity(v.len()),
-                i,
+                i: i.to_vec(),
             };
-            for d in v {
+            for &d in v {
                 let (q, seam) = shape(d);
                 m.vert(q, d, [d.x, d.z], seam);
             }
@@ -210,6 +217,20 @@ pub fn clod(seed: u32, crumb: f32) -> Prototype {
         })
         .collect();
     Prototype::new(Kind::Clod, lods)
+}
+
+fn cached_ball(level: u32) -> &'static (Vec<V3>, Vec<u32>) {
+    use std::sync::OnceLock;
+    static B1: OnceLock<(Vec<V3>, Vec<u32>)> = OnceLock::new();
+    static B2: OnceLock<(Vec<V3>, Vec<u32>)> = OnceLock::new();
+    static B3: OnceLock<(Vec<V3>, Vec<u32>)> = OnceLock::new();
+    static B4: OnceLock<(Vec<V3>, Vec<u32>)> = OnceLock::new();
+    match level {
+        1 => B1.get_or_init(|| ball(1)),
+        2 => B2.get_or_init(|| ball(2)),
+        3 => B3.get_or_init(|| ball(3)),
+        _ => B4.get_or_init(|| ball(4)),
+    }
 }
 
 /// How a field stone fills its place: its real top, so moss and leaves lie on the rock itself.
@@ -843,17 +864,6 @@ pub struct Shapes {
 
 impl Shapes {
     pub fn grow(seed: u32) -> Shapes {
-        fn put(
-            all: &mut Vec<Prototype>,
-            n: u32,
-            mut f: impl FnMut(u32) -> Prototype,
-        ) -> std::ops::Range<u32> {
-            let s = all.len() as u32;
-            for k in 0..n {
-                all.push(f(k));
-            }
-            s..s + n
-        }
         let leaf_kind = |k: u32| match k % 8 {
             0 | 1 | 4 | 6 => LeafKind::Beech,
             2 | 5 => LeafKind::Oak,
@@ -862,48 +872,108 @@ impl Shapes {
         };
         let mut v = Vec::new();
         let s = seed.wrapping_mul(977);
-        // each rock is its own job
-        let (rocks, small) = std::thread::scope(|t| {
-            let rocks: Vec<_> = (0..5)
-                .map(|k| t.spawn(move || field_stone(k, s.wrapping_add(k * 11 + 3))))
-                .collect();
-            let small: Vec<_> = (0..5)
-                .map(|k| t.spawn(move || pebble(k, s.wrapping_add(k * 11 + 4))))
-                .collect();
-            let done = "a rock cooks to the end";
-            (
-                rocks
-                    .into_iter()
-                    .map(|j| j.join().expect(done))
-                    .collect::<Vec<_>>(),
-                small
-                    .into_iter()
-                    .map(|j| j.join().expect(done))
-                    .collect::<Vec<_>>(),
-            )
-        });
-        let (rocks, seats): (Vec<_>, Vec<_>) = rocks.into_iter().unzip();
-        Shapes {
-            clods: put(&mut v, 10, |k| clod(s + k * 7 + 1, (k % 3) as f32 * 0.5)),
-            stones: put(&mut v, 5, |k| rocks[k as usize].clone()),
-            seats,
-            pebbles: put(&mut v, 5, |k| small[k as usize].clone()),
-            crisp: put(&mut v, 16, |k| {
-                leaf(
-                    leaf_kind(k),
-                    s + k * 13 + 5,
-                    0.55 + 0.45 * (k % 3) as f32 * 0.5,
+        // Cook rocks, pebbles, and procedural families in parallel across available cores.
+        let (rocks, small, clods_v, crisp_v, pressed_v, scraps_v, twigs_v, roots_v, rootlets_v, star_v, cushion_v, feather_v, sorrel_v) =
+            std::thread::scope(|t| {
+                let rocks: Vec<_> = (0..5)
+                    .map(|k| t.spawn(move || field_stone(k, s.wrapping_add(k * 11 + 3))))
+                    .collect();
+                let small: Vec<_> = (0..5)
+                    .map(|k| t.spawn(move || pebble(k, s.wrapping_add(k * 11 + 4))))
+                    .collect();
+                let clods_j = t.spawn(move || {
+                    (0..10)
+                        .map(|k| clod(s + k * 7 + 1, (k % 3) as f32 * 0.5))
+                        .collect::<Vec<_>>()
+                });
+                let crisp_j = t.spawn(move || {
+                    (0..16)
+                        .map(|k| {
+                            leaf(
+                                leaf_kind(k),
+                                s + k * 13 + 5,
+                                0.55 + 0.45 * (k % 3) as f32 * 0.5,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                });
+                let pressed_j = t.spawn(move || {
+                    (0..10)
+                        .map(|k| leaf(leaf_kind(k), s + k * 17 + 7, 0.22))
+                        .collect::<Vec<_>>()
+                });
+                let scraps_j = t.spawn(move || {
+                    (0..6).map(|k| scrap(s + k * 19 + 9)).collect::<Vec<_>>()
+                });
+                let twigs_j = t.spawn(move || {
+                    (0..7).map(|k| twig(s + k * 23 + 11)).collect::<Vec<_>>()
+                });
+                let roots_j = t.spawn(move || {
+                    (0..5)
+                        .map(|k| root(s + k * 29 + 13, false))
+                        .collect::<Vec<_>>()
+                });
+                let rootlets_j = t.spawn(move || {
+                    (0..5)
+                        .map(|k| root(s + k * 31 + 15, true))
+                        .collect::<Vec<_>>()
+                });
+                let star_j = t.spawn(move || {
+                    (0..5)
+                        .map(|k| moss(MossKind::Star, s + k * 37 + 17))
+                        .collect::<Vec<_>>()
+                });
+                let cushion_j = t.spawn(move || {
+                    (0..5)
+                        .map(|k| moss(MossKind::Cushion, s + k * 41 + 19))
+                        .collect::<Vec<_>>()
+                });
+                let feather_j = t.spawn(move || {
+                    (0..5)
+                        .map(|k| moss(MossKind::Feather, s + k * 43 + 21))
+                        .collect::<Vec<_>>()
+                });
+                let sorrel_j = t.spawn(move || {
+                    (0..4).map(|k| sorrel(s + k * 47 + 23)).collect::<Vec<_>>()
+                });
+                let done = "a shape cooks to the end";
+                (
+                    rocks.into_iter().map(|j| j.join().expect(done)).collect::<Vec<_>>(),
+                    small.into_iter().map(|j| j.join().expect(done)).collect::<Vec<_>>(),
+                    clods_j.join().expect(done),
+                    crisp_j.join().expect(done),
+                    pressed_j.join().expect(done),
+                    scraps_j.join().expect(done),
+                    twigs_j.join().expect(done),
+                    roots_j.join().expect(done),
+                    rootlets_j.join().expect(done),
+                    star_j.join().expect(done),
+                    cushion_j.join().expect(done),
+                    feather_j.join().expect(done),
+                    sorrel_j.join().expect(done),
                 )
-            }),
-            pressed: put(&mut v, 10, |k| leaf(leaf_kind(k), s + k * 17 + 7, 0.22)),
-            scraps: put(&mut v, 6, |k| scrap(s + k * 19 + 9)),
-            twigs: put(&mut v, 7, |k| twig(s + k * 23 + 11)),
-            roots: put(&mut v, 5, |k| root(s + k * 29 + 13, false)),
-            rootlets: put(&mut v, 5, |k| root(s + k * 31 + 15, true)),
-            star: put(&mut v, 5, |k| moss(MossKind::Star, s + k * 37 + 17)),
-            cushion: put(&mut v, 5, |k| moss(MossKind::Cushion, s + k * 41 + 19)),
-            feather: put(&mut v, 5, |k| moss(MossKind::Feather, s + k * 43 + 21)),
-            sorrel: put(&mut v, 4, |k| sorrel(s + k * 47 + 23)),
+            });
+        let (rocks, seats): (Vec<_>, Vec<_>) = rocks.into_iter().unzip();
+        let mut push_all = |items: Vec<Prototype>| -> std::ops::Range<u32> {
+            let start = v.len() as u32;
+            v.extend(items);
+            start..v.len() as u32
+        };
+        Shapes {
+            clods: push_all(clods_v),
+            stones: push_all(rocks),
+            seats,
+            pebbles: push_all(small),
+            crisp: push_all(crisp_v),
+            pressed: push_all(pressed_v),
+            scraps: push_all(scraps_v),
+            twigs: push_all(twigs_v),
+            roots: push_all(roots_v),
+            rootlets: push_all(rootlets_v),
+            star: push_all(star_v),
+            cushion: push_all(cushion_v),
+            feather: push_all(feather_v),
+            sorrel: push_all(sorrel_v),
             all: v,
         }
     }

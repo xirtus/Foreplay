@@ -20,7 +20,7 @@ jobs:
           SHOTS: ${{ inputs.shots }}
         run: |
           named=${SHOTS:-$(sed -n 's/.*\[powder film: *\([a-z ]*\)\].*/\1/p' <<< "$MESSAGE" | head -n1)}
-          all="backflip storm elk carve moguls drop pipe rollers falla fallb eyesa eyesb tumble spin stop gate race friends face steep slab"
+          all="backflip storm elk carve moguls drop pipe rollers falla fallb eyesa eyesb tumble spin stop gate race friends face steep slab traila trailb"
           jq -Rrc '"shots=" + (split(" ") | map(select(. != "")) | tojson)' <<< "${named:-$all}" >> "$GITHUB_OUTPUT"
   shot:
     needs: pick
@@ -38,7 +38,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: powder-film
-      - run: pip install oidn==0.2.1 numpy pillow
+      - run: pip install oidn==0.2.1 numpy pillow scipy
       - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev libtbb12
       - run: cargo build --release -p foreplay-showcase --example ski_stills
       - run: crates/foreplay-showcase/film/powder.sh ${{ matrix.shot }} film

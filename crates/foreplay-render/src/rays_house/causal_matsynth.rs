@@ -842,13 +842,14 @@ impl MatsynthCausalTile {
 /// Extract dynamic blackbody point lights from burning [`MatsynthCausalTile`]s whose
 /// coupled [`WorldFieldCell32`] exceeds [`ResponseCardGpu128`]'s `ignition_temp_c`
 /// with `fuel > 0.01` (or glows as hot embers `temperature_c > 350 C`).
-#[must_use]
-pub fn extract_combustion_lights(
+/// Append dynamic combustion [`RaysHouseLight`]s into reusable `out` without allocating in steady state.
+pub fn extract_combustion_lights_into(
     tiles: &[MatsynthCausalTile],
     cells: &[WorldFieldCell32],
     cards: &[ResponseCardGpu128],
-) -> Vec<RaysHouseLight> {
-    let mut out = Vec::new();
+    out: &mut Vec<RaysHouseLight>,
+) {
+    out.clear();
     let env = ResponseEnv::default();
 
     for tile in tiles {
@@ -890,6 +891,16 @@ pub fn extract_combustion_lights(
             dir_kind: [0.0, 1.0, 0.0, 0.0],
         });
     }
+}
+
+#[must_use]
+pub fn extract_combustion_lights(
+    tiles: &[MatsynthCausalTile],
+    cells: &[WorldFieldCell32],
+    cards: &[ResponseCardGpu128],
+) -> Vec<RaysHouseLight> {
+    let mut out = Vec::new();
+    extract_combustion_lights_into(tiles, cells, cards, &mut out);
     out
 }
 
@@ -1222,7 +1233,7 @@ pub const WGSL_CAUSAL_MATSYNTH_EVAL: &str = r#"
 @group(0) @binding(2) var<storage, read> cells: array<WorldFieldCell32Gpu>;
 @group(0) @binding(3) var<storage, read> cards: array<ResponseCardGpu128>;
 @group(0) @binding(4) var<storage, read> deltas: array<ClusterProjectionDeltaGpu>;
-@group(0) @binding(5) var<storage, read_write> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(5) var<storage, read_write> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(6) var<storage, read_write> surface_aux: array<CausalSurfaceEvalAux>;
 
 fn sample_matsynth_texel(tile_idx: u32, uv: vec2<f32>) -> MatsynthTexel32 {
@@ -1253,7 +1264,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
     clear_gaussian_debug(tidx);
-    var surf = trace_surf[tidx];
+    var surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0 || tile_count == 0u) {
         surface_aux[tidx] = CausalSurfaceEvalAux(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
         return;
@@ -1603,7 +1614,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Write back causal-modulated surface record for downstream M1/M2/M3 passes
     surf.normal_roughness = vec4<f32>(n_world, eff_rough);
     surf.albedo_metallic = vec4<f32>(diff_albedo, surf.albedo_metallic.a);
-    trace_surf[tidx] = surf;
+    trace_surf[tidx] = rh_pack_surface(surf);
 
     surface_aux[tidx] = CausalSurfaceEvalAux(
         vec4<f32>(diff_albedo, holoprism_ao),
@@ -1621,7 +1632,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 /// micro-glints, thin-film structural iridescence, and blackbody crack glow.
 pub const WGSL_CAUSAL_MATSYNTH_SHADE: &str = r#"
 @group(0) @binding(0) var<uniform> u: CausalMatsynthUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> surface_aux: array<CausalSurfaceEvalAux>;
 @group(0) @binding(3) var<storage, read> tiles: array<MatsynthCausalTileGpu>;
 @group(0) @binding(4) var<storage, read_write> denoiser_in: array<DenoiserPixelInput>;
@@ -1673,7 +1684,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let aux = surface_aux[tidx];
     if (aux.cheb_shadow_irid.w < 0.5) { return; }
 
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) { return; }
 
     let n = safe_normalize(surf.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
@@ -1739,7 +1750,7 @@ struct CellAccumAtomic {
 };
 
 @group(0) @binding(0) var<uniform> u: CausalMatsynthUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> trace_hdr: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> tiles: array<MatsynthCausalTileGpu>;
 @group(0) @binding(4) var<storage, read_write> cell_accum: array<CellAccumAtomic>;
@@ -1751,7 +1762,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tile_count = u.dims.z;
     if (gid.x >= tw || gid.y >= th || tile_count == 0u) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) { return; }
 
     let world_p = surf.pos_depth.xyz;
@@ -1877,13 +1888,21 @@ fn gaussian_intersect(tile_index: u32, o_uvw: vec3<f32>, d_uvw: vec3<f32>) -> ve
 }
 "#;
 
+fn causal_common_wgsl() -> String {
+    format!(
+        "{WGSL_CAUSAL_COMMON}\n{}\n{}",
+        super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE,
+        super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
+    )
+}
+
 fn make_compute_pipeline(
     device: &wgpu::Device,
     label: &str,
     bgl: &wgpu::BindGroupLayout,
     body: &str,
 ) -> wgpu::ComputePipeline {
-    let src = format!("{WGSL_CAUSAL_COMMON}\n{body}");
+    let src = format!("{}\n{body}", causal_common_wgsl());
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(src.into()),
@@ -2143,10 +2162,19 @@ impl CausalMatsynthPipeline {
     /// Extract dynamic combustion [`RaysHouseLight`]s from the attached scene.
     #[must_use]
     pub fn combustion_lights(&self) -> Vec<RaysHouseLight> {
+        let mut out = Vec::new();
+        self.fill_combustion_lights(&mut out);
+        out
+    }
+
+    /// Populate `out` with dynamic combustion [`RaysHouseLight`]s from the attached scene
+    /// without allocating in steady state.
+    pub fn fill_combustion_lights(&self, out: &mut Vec<RaysHouseLight>) {
         let Some(s) = &self.scene else {
-            return Vec::new();
+            out.clear();
+            return;
         };
-        extract_combustion_lights(&s.tiles, &s.cells, &s.cards)
+        extract_combustion_lights_into(&s.tiles, &s.cells, &s.cards, out);
     }
 
     /// Upload pending Causal Matsynth state and ensure trace-resolution buffers and bind groups
@@ -2362,26 +2390,32 @@ impl CausalMatsynthPipeline {
         );
     }
 
-    /// Encode [`WGSL_CAUSAL_MATSYNTH_EVAL`] onto `enc` (runs right after `rh_prep` and before
-    /// `build_guide` / M1 / M2 / M3).
-    pub fn encode_eval_pass(
+    /// Whether radiative drying/combustion feedback dispatches should run this frame.
+    #[inline]
+    #[must_use]
+    pub fn needs_radiative_feedback(&self) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|s| !s.tiles.is_empty() && s.enable_radiative_feedback)
+            && self.shaders.is_some()
+    }
+
+    /// Encode [`WGSL_CAUSAL_MATSYNTH_EVAL`] directly into an already-open `ComputePass`
+    /// (runs right after `rh_prep` and before `build_guide` / M1 / M2 / M3).
+    pub fn encode_eval_into_pass(
         &self,
-        enc: &mut wgpu::CommandEncoder,
+        pass: &mut wgpu::ComputePass<'_>,
         pool: &GpuBufferPool,
         tw: u32,
         th: u32,
-    ) {
+    ) -> bool {
         if !self.is_active() {
-            return;
+            return false;
         }
         let Some(shaders) = &self.shaders else {
-            return;
+            return false;
         };
         let (wx, wy) = compute_image_dispatch_dims(tw, th);
-        let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("cm_eval_pass"),
-            timestamp_writes: None,
-        });
         if self.gaussian_debug_dimensions != [0; 2]
             && let Some(gaussian) = &self.gaussian_eval
         {
@@ -2392,10 +2426,52 @@ impl CausalMatsynthPipeline {
             pass.set_bind_group(0, pool.bind_group("bg_cm_eval"), &[]);
         }
         pass.dispatch_workgroups(wx, wy, 1);
+        true
+    }
+
+    /// Encode [`WGSL_CAUSAL_MATSYNTH_EVAL`] onto `enc` (runs right after `rh_prep` and before
+    /// `build_guide` / M1 / M2 / M3).
+    pub fn encode_eval_pass(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        pool: &GpuBufferPool,
+        tw: u32,
+        th: u32,
+    ) {
+        if !self.is_active() || self.shaders.is_none() {
+            return;
+        }
+        let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("cm_eval_pass"),
+            timestamp_writes: None,
+        });
+        let _ = self.encode_eval_into_pass(&mut pass, pool, tw, th);
     }
 
     pub(super) fn gaussian_debug_dimensions(&self) -> [u32; 2] {
         self.gaussian_debug_dimensions
+    }
+
+    /// Encode [`WGSL_CAUSAL_MATSYNTH_SHADE`] directly into an already-open `ComputePass`
+    /// (runs after direct/GI lighting and before `ForeplayDenoiser` / `resolve_hdr`).
+    pub fn encode_shade_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        pool: &GpuBufferPool,
+        tw: u32,
+        th: u32,
+    ) -> bool {
+        if !self.is_active() {
+            return false;
+        }
+        let Some(shaders) = &self.shaders else {
+            return false;
+        };
+        let (wx, wy) = compute_image_dispatch_dims(tw, th);
+        pass.set_pipeline(&shaders.shade_pipe);
+        pass.set_bind_group(0, pool.bind_group("bg_cm_shade"), &[]);
+        pass.dispatch_workgroups(wx, wy, 1);
+        true
     }
 
     /// Encode [`WGSL_CAUSAL_MATSYNTH_SHADE`] onto `enc` (runs after direct/GI lighting and before
@@ -2407,20 +2483,44 @@ impl CausalMatsynthPipeline {
         tw: u32,
         th: u32,
     ) {
-        if !self.is_active() {
+        if !self.is_active() || self.shaders.is_none() {
             return;
         }
-        let Some(shaders) = &self.shaders else {
-            return;
-        };
-        let (wx, wy) = compute_image_dispatch_dims(tw, th);
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("cm_shade_pass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&shaders.shade_pipe);
-        pass.set_bind_group(0, pool.bind_group("bg_cm_shade"), &[]);
+        let _ = self.encode_shade_into_pass(&mut pass, pool, tw, th);
+    }
+
+    /// Encode radiative accumulation + [`WGSL_RADIATIVE_DRYING_FEEDBACK`] into an already-open
+    /// `ComputePass` (runs after `resolve_hdr`).
+    ///
+    /// Callers MUST invoke `enc.clear_buffer(pool.buffer("cm_cell_accum"), 0, None)` on the
+    /// enclosing `CommandEncoder` before opening `pass`.
+    pub fn encode_radiative_feedback_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        pool: &GpuBufferPool,
+        tw: u32,
+        th: u32,
+    ) -> u32 {
+        if !self.needs_radiative_feedback() {
+            return 0;
+        }
+        let Some(shaders) = &self.shaders else {
+            return 0;
+        };
+        let (wx, wy) = compute_image_dispatch_dims(tw, th);
+        let (cx, cy) = compute_2d_dispatch_dims(self.last_cell_count.max(1), 64);
+        pass.set_pipeline(&shaders.accum_pipe);
+        pass.set_bind_group(0, pool.bind_group("bg_cm_accum"), &[]);
         pass.dispatch_workgroups(wx, wy, 1);
+
+        pass.set_pipeline(&shaders.feedback_pipe);
+        pass.set_bind_group(0, pool.bind_group("bg_cm_feedback"), &[]);
+        pass.dispatch_workgroups(cx, cy, 1);
+        2
     }
 
     /// Encode [`WGSL_RADIATIVE_DRYING_FEEDBACK`] onto `enc` (runs after `resolve_hdr`).
@@ -2431,36 +2531,15 @@ impl CausalMatsynthPipeline {
         tw: u32,
         th: u32,
     ) {
-        let Some(scene) = &self.scene else {
-            return;
-        };
-        if scene.tiles.is_empty() || !scene.enable_radiative_feedback {
+        if !self.needs_radiative_feedback() {
             return;
         }
-        let Some(shaders) = &self.shaders else {
-            return;
-        };
         enc.clear_buffer(pool.buffer("cm_cell_accum"), 0, None);
-        let (wx, wy) = compute_image_dispatch_dims(tw, th);
-        let (cx, cy) = compute_2d_dispatch_dims(self.last_cell_count.max(1), 64);
-        {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("cm_radiative_accum_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&shaders.accum_pipe);
-            pass.set_bind_group(0, pool.bind_group("bg_cm_accum"), &[]);
-            pass.dispatch_workgroups(wx, wy, 1);
-        }
-        {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("cm_radiative_feedback_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&shaders.feedback_pipe);
-            pass.set_bind_group(0, pool.bind_group("bg_cm_feedback"), &[]);
-            pass.dispatch_workgroups(cx, cy, 1);
-        }
+        let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("cm_radiative_feedback_pass"),
+            timestamp_writes: None,
+        });
+        let _ = self.encode_radiative_feedback_into_pass(&mut pass, pool, tw, th);
     }
 
     /// Live GPU VRAM bytes owned by Causal Matsynth buffers in `pool`.
@@ -2602,14 +2681,21 @@ mod tests {
         // Mirror the two shader assemblies built by `CausalMatsynthGpuShaders::compile` and
         // `CausalMatsynthGaussianEval::compile`; the Gaussian pipeline needs the lobe helpers,
         // the HoloPrism-only pipeline needs the disabled Gaussian stubs.
-        let disabled =
-            format!("{WGSL_CAUSAL_COMMON}\n{WGSL_GAUSSIAN_DISABLED}\n{WGSL_CAUSAL_MATSYNTH_EVAL}");
+        let common = causal_common_wgsl();
+        let disabled = format!("{common}\n{WGSL_GAUSSIAN_DISABLED}\n{WGSL_CAUSAL_MATSYNTH_EVAL}");
         let gaussian = format!(
-            "{WGSL_CAUSAL_COMMON}\n{}\n{}\n{WGSL_CAUSAL_MATSYNTH_EVAL}",
+            "{common}\n{}\n{}\n{WGSL_CAUSAL_MATSYNTH_EVAL}",
             gaussian_relief::WGSL_GAUSSIAN_RELIEF_COMMON,
             include_str!("causal_matsynth/gaussian_relief_live.wgsl"),
         );
-        for (label, source) in [("holoprism-only", disabled), ("gaussian", gaussian)] {
+        let shade = format!("{common}\n{WGSL_CAUSAL_MATSYNTH_SHADE}");
+        let accum = format!("{common}\n{WGSL_RADIATIVE_DRYING_ACCUM}");
+        for (label, source) in [
+            ("holoprism-only", disabled),
+            ("gaussian", gaussian),
+            ("shade", shade),
+            ("accum", accum),
+        ] {
             let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap_or_else(|err| {
                 panic!(
                     "[{label}] Naga WGSL parse failed:\n{}",

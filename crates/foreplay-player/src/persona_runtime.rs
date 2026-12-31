@@ -24,7 +24,7 @@ use foreplay_persona::{
     HairCardAtlas, HairCardQuad, HairLockCluster, HairStrand, PatternPanel2D, PersonaBodyParams,
     PersonaDirtyFlags, PersonaExpressionState, PersonaLodTier, PersonaRigOutput,
     PersonaSpeechAudioBridge, RAW_EXPRESSION_COUNT, SeamEdge, SkinComplexionParams,
-    SkinOpticsVertex, StrandToCardBaker, pack_skin_optics_vertices,
+    SkinOpticsVertex, SpectralSkinEvaluation, StrandToCardBaker,
 };
 use foreplay_physics::persona_cloth::{PersonaBodyCapsule, PersonaClothRig};
 use foreplay_render::persona_gpu::{PersonaGpuFrameDispatch, PersonaLodBudget};
@@ -96,6 +96,14 @@ pub struct PersonaResidentSlot {
     /// evaluation routes through [`DnaV28Rig::evaluate_for_tier`] instead of
     /// the legacy 263→808 pack rig solver. `None` keeps the legacy path.
     pub dna_v28: Option<DnaV28Rig>,
+    /// Optional live 8-band spectral skin evaluation pushed by `LivingPlayerActor`.
+    live_spectral_skin: Option<SpectralSkinEvaluation>,
+    /// Reusable per-resident scratch buffer for 2-byte [`SkinOpticsVertex`] packing
+    /// (zero steady-state heap allocations per `update_resident` frame).
+    skin_optics_scratch: Vec<SkinOpticsVertex>,
+    /// Cache key `(scatter_radius_mm.to_bits(), identity_hash, vertex_count)` so
+    /// steady-state frames skip per-vertex `sin`/`cos` packing when unchanged.
+    skin_optics_key: Option<(u32, u64, usize)>,
 }
 
 impl PersonaResidentSlot {
@@ -143,6 +151,9 @@ impl PersonaResidentSlot {
             cloth,
             lod: PersonaLodTier::HeroLod0,
             dna_v28: None,
+            live_spectral_skin: None,
+            skin_optics_scratch: Vec::new(),
+            skin_optics_key: None,
         };
         if let Some(bytes) = dna_bytes {
             slot.attach_dna_v28(&bytes)?;
@@ -185,7 +196,39 @@ impl PersonaResidentSlot {
         self.dna_v28 = Some(rig);
         Ok(())
     }
+
+    /// Sets or clears a live 8-band [`SpectralSkinEvaluation`] (e.g. from
+    /// [`crate::living_runtime::LivingPlayerActor`]) that will be packed into
+    /// [`foreplay_persona::SkinWgslUniforms`] on the next frame dispatch.
+    pub fn set_live_spectral_skin(&mut self, spectral: Option<SpectralSkinEvaluation>) {
+        if self.live_spectral_skin != spectral {
+            self.live_spectral_skin = spectral;
+            self.dirty.skin_dirty = true;
+        }
+    }
+
+    /// Borrows the current live 8-band [`SpectralSkinEvaluation`], if any.
+    #[must_use]
+    pub fn live_spectral_skin(&self) -> Option<&SpectralSkinEvaluation> {
+        self.live_spectral_skin.as_ref()
+    }
+
+    /// Returns the allocated capacity of the reusable [`SkinOpticsVertex`] scratch buffer.
+    #[must_use]
+    pub fn skin_optics_scratch_capacity(&self) -> usize {
+        self.skin_optics_scratch.capacity()
+    }
+
+    /// Returns the base address of the reusable [`SkinOpticsVertex`] scratch buffer
+    /// (for zero-churn allocation invariance verification).
+    #[must_use]
+    pub fn skin_optics_scratch_ptr_addr(&self) -> usize {
+        self.skin_optics_scratch.as_ptr() as usize
+    }
 }
+
+/// Alias for [`PersonaPlayerManager`] matching the live runtime pool naming.
+pub type PersonaRuntimePool = PersonaPlayerManager;
 
 /// Runtime manager owning Fernbank resident (`"2855"`–`"2858"`) and hero
 /// (`"actor_male"`, `"actor_female"`) [`PersonaResidentSlot`] instances.
@@ -227,6 +270,33 @@ impl PersonaPlayerManager {
     #[must_use]
     pub fn resident_mut(&mut self, id: &str) -> Option<&mut PersonaResidentSlot> {
         self.residents.get_mut(id)
+    }
+
+    /// Sets or clears a live 8-band [`SpectralSkinEvaluation`] on the resident
+    /// registered under `id`. Returns `true` if the resident exists.
+    pub fn set_live_spectral_skin(
+        &mut self,
+        id: &str,
+        spectral: Option<SpectralSkinEvaluation>,
+    ) -> bool {
+        let Some(slot) = self.residents.get_mut(id) else {
+            return false;
+        };
+        slot.set_live_spectral_skin(spectral);
+        true
+    }
+
+    /// Propagates a live 8-band [`SpectralSkinEvaluation`] across all registered residents.
+    pub fn set_live_spectral_skin_all(&mut self, spectral: Option<SpectralSkinEvaluation>) {
+        for slot in self.residents.values_mut() {
+            slot.set_live_spectral_skin(spectral);
+        }
+    }
+
+    /// Borrows the live 8-band [`SpectralSkinEvaluation`] for `id`, if registered and set.
+    #[must_use]
+    pub fn live_spectral_skin(&self, id: &str) -> Option<&SpectralSkinEvaluation> {
+        self.residents.get(id)?.live_spectral_skin()
     }
 
     /// Opt-in: attaches canonical DNA 2.8 bytes to the registered resident
@@ -320,7 +390,7 @@ impl PersonaPlayerManager {
     }
 }
 
-fn build_frame_dispatch(slot: &PersonaResidentSlot) -> PersonaGpuFrameDispatch {
+fn build_frame_dispatch(slot: &mut PersonaResidentSlot) -> PersonaGpuFrameDispatch {
     let budget = PersonaLodBudget::from_tier(slot.lod);
     let base_vert_count = slot
         .pack
@@ -346,15 +416,20 @@ fn build_frame_dispatch(slot: &PersonaResidentSlot) -> PersonaGpuFrameDispatch {
         PersonaLodTier::ImpostorLod3 => 0,
     };
 
-    let skin_verts = if active_vert_count == 0 {
-        Vec::new()
-    } else {
-        build_skin_optics_samples(
+    let next_key = (
+        slot.pack.skin_complexion.scatter_radius_mm.to_bits(),
+        slot.pack.identity_hash,
+        active_vert_count,
+    );
+    if slot.skin_optics_key != Some(next_key) {
+        fill_skin_optics_samples_into(
             &slot.pack.skin_complexion,
             slot.pack.identity_hash,
             active_vert_count,
-        )
-    };
+            &mut slot.skin_optics_scratch,
+        );
+        slot.skin_optics_key = Some(next_key);
+    }
 
     let hair_quads: &[HairCardQuad] = if budget.use_hair_cards {
         let limit = match slot.lod {
@@ -378,31 +453,44 @@ fn build_frame_dispatch(slot: &PersonaResidentSlot) -> PersonaGpuFrameDispatch {
         &[]
     };
 
-    PersonaGpuFrameDispatch::from_persona(
+    let mut dispatch = PersonaGpuFrameDispatch::from_persona(
         &slot.pack.skin_complexion,
         slot.lod,
-        &skin_verts,
+        &slot.skin_optics_scratch,
         hair_quads,
-    )
+    );
+    if let Some(spectral) = &slot.live_spectral_skin {
+        dispatch.uniforms = slot
+            .pack
+            .skin_complexion
+            .pack_wgsl_uniforms_with_spectral(spectral);
+    }
+    dispatch
 }
 
-fn build_skin_optics_samples(
+fn fill_skin_optics_samples_into(
     complexion: &SkinComplexionParams,
     identity_hash: u64,
     vertex_count: usize,
-) -> Vec<SkinOpticsVertex> {
+    out: &mut Vec<SkinOpticsVertex>,
+) {
+    out.clear();
+    if vertex_count == 0 {
+        return;
+    }
     let base_scatter = (complexion.scatter_radius_mm / 3.0).clamp(0.15, 0.95);
     let seed_bias = ((identity_hash & 0xFF) as f32) / 255.0 * 0.08;
-    let mut radii = Vec::with_capacity(vertex_count);
-    let mut thicknesses = Vec::with_capacity(vertex_count);
+    let inv_count = 1.0 / (vertex_count.max(1) as f32);
+    out.reserve(vertex_count.saturating_sub(out.len()));
     for i in 0..vertex_count {
-        let phase = (i as f32 / vertex_count.max(1) as f32) * std::f32::consts::TAU;
+        let phase = (i as f32 * inv_count) * std::f32::consts::TAU;
         let r = (base_scatter + 0.12 * phase.sin() + seed_bias).clamp(0.05, 1.0);
         let t = (0.55 + 0.30 * phase.cos() - 0.5 * seed_bias).clamp(0.05, 1.0);
-        radii.push(r);
-        thicknesses.push(t);
+        out.push(SkinOpticsVertex {
+            scatter_radius_u8: (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+            thickness_u8: (t.clamp(0.0, 1.0) * 255.0).round() as u8,
+        });
     }
-    pack_skin_optics_vertices(&radii, &thicknesses)
 }
 
 fn try_load_fernbank_persona_pack(id: &str) -> Option<PersonaCookedPack> {
@@ -1441,7 +1529,7 @@ mod tests {
         slot.attach_dna_v28(&dna).unwrap();
         assert!(slot.dna_v28.is_some());
         let character = DnaV28Character::from_bytes(&dna).unwrap();
-        let raw_count = character.document.definition.raw_control_names.len();
+        let raw_count = character.document().definition.raw_control_names.len();
         assert_eq!(raw_count, RAW_EXPRESSION_COUNT);
         let direct0 = character
             .evaluate_persona_output(&slot.expr_state.raw_expressions[..raw_count], 0)
@@ -1509,9 +1597,9 @@ mod tests {
         };
         let dna = std::fs::read(&path).unwrap();
         let character = DnaV28Character::from_bytes(&dna).unwrap();
-        let raw_count = character.document.definition.raw_control_names.len();
+        let raw_count = character.document().definition.raw_control_names.len();
         assert!(raw_count < RAW_EXPRESSION_COUNT);
-        assert!(character.document.descriptor.lod_count > 1);
+        assert!(character.document().descriptor.lod_count > 1);
 
         let mut slot = PersonaResidentSlot::from_pack(
             "actor_female",
@@ -1544,7 +1632,7 @@ mod tests {
         );
         assert_eq!(
             body.rig_output.joint_deltas.len(),
-            character.document.definition.joint_names.len()
+            character.document().definition.joint_names.len()
         );
     }
 
@@ -1564,7 +1652,7 @@ mod tests {
 
         // Restrict the attached document to one LOD so NearLod1 evaluation fails.
         let mut character = DnaV28Character::from_bytes(&dna).unwrap();
-        character.document.descriptor.lod_count = 1;
+        character.document_mut().descriptor.lod_count = 1;
         slot.dna_v28 = Some(DnaV28Rig::new(character));
         slot.dirty.expression_dirty = true;
         let mut manager = PersonaPlayerManager {
@@ -1604,7 +1692,7 @@ mod tests {
             "from_pack must auto-attach embedded DNA 2.8"
         );
         let character = DnaV28Character::from_bytes(&dna).unwrap();
-        let raw_count = character.document.definition.raw_control_names.len();
+        let raw_count = character.document().definition.raw_control_names.len();
         assert_eq!(
             slot.rig_output,
             character
@@ -1656,5 +1744,82 @@ mod tests {
         let mut bad = pack.clone();
         bad.dna_v28 = Some(b"not dna".to_vec());
         assert!(PersonaResidentSlot::try_from_pack("2855", bad).is_err());
+    }
+
+    #[test]
+    fn persona_runtime_pool_reuses_skin_optics_scratch_and_packs_live_spectral_uniforms() {
+        let mut pool = PersonaRuntimePool::from_fernbank_or_synthetic();
+
+        // First HeroLod0 tick allocates the per-resident scratch buffer once.
+        let first = pool
+            .update_resident("actor_male", 2.5, None, 0.0, 1.0 / 60.0)
+            .expect("first HeroLod0 dispatch");
+        assert!(
+            !first.uniforms.has_spectral_optics(),
+            "legacy dispatch without live spectral skin keeps zero-padded .w lanes"
+        );
+        let cap_after_first = pool
+            .resident("actor_male")
+            .unwrap()
+            .skin_optics_scratch_capacity();
+        let ptr_after_first = pool
+            .resident("actor_male")
+            .unwrap()
+            .skin_optics_scratch_ptr_addr();
+        assert!(cap_after_first > 0);
+
+        // Consecutive updates across HeroLod0 -> NearLod1 -> CrowdLod2 -> HeroLod0
+        // must reuse the exact same scratch allocation with zero capacity churn.
+        for dist in [2.5_f32, 10.0, 25.0, 3.0, 2.0, 12.0, 2.5] {
+            let _ = pool
+                .update_resident("actor_male", dist, None, 0.0, 1.0 / 60.0)
+                .expect("steady-state dispatch");
+            let slot = pool.resident("actor_male").unwrap();
+            assert_eq!(
+                slot.skin_optics_scratch_capacity(),
+                cap_after_first,
+                "scratch capacity churned at dist={dist}"
+            );
+            assert_eq!(
+                slot.skin_optics_scratch_ptr_addr(),
+                ptr_after_first,
+                "scratch buffer reallocated at dist={dist}"
+            );
+        }
+
+        // Inject a live hypoxic 8-band SpectralSkinEvaluation and verify GPU uniform packing.
+        let spectral = foreplay_persona::evaluate_spectral_skin(
+            &foreplay_persona::SpectralSkinInput {
+                melanin: 0.28,
+                blood_volume: 0.68,
+                sp_o2: 0.72,
+                flush: 0.42,
+                sweat: 0.55,
+                ..foreplay_persona::SpectralSkinInput::default()
+            },
+        );
+        assert!(pool.set_live_spectral_skin("actor_male", Some(spectral)));
+        let live = pool
+            .update_resident("actor_male", 2.5, None, 0.0, 1.0 / 60.0)
+            .expect("live spectral dispatch");
+        assert!(live.uniforms.has_spectral_optics());
+        let mfp = live.uniforms.spectral_burley_mfp_mm();
+        assert!(mfp[0] > mfp[1] && mfp[1] >= mfp[2] && mfp[2] > 0.0);
+        assert!(live.uniforms.spectral_cyanosis() > 0.25);
+        assert!(live.uniforms.spectral_erythema() > 0.0);
+        assert!(live.uniforms.spectral_roughness() > 0.0);
+        let expected = pool
+            .resident("actor_male")
+            .unwrap()
+            .pack
+            .skin_complexion
+            .pack_wgsl_uniforms_with_spectral(&spectral);
+        assert_eq!(live.uniforms, expected);
+        assert_eq!(
+            pool.resident("actor_male")
+                .unwrap()
+                .skin_optics_scratch_ptr_addr(),
+            ptr_after_first
+        );
     }
 }

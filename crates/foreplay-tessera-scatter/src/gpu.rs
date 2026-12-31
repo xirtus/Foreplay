@@ -804,8 +804,18 @@ impl ScatterRenderer {
     /// zeros hides an instance.
     pub fn move_instances(&self, queue: &wgpu::Queue, first: u32, instances: &[ScatterInstance]) -> Result<(), ScatterError> {
         let count = self.set.as_ref().map_or(0, |s| s.count);
-        if first as usize + instances.len() > count as usize {
+        if u64::from(first).saturating_add(instances.len() as u64) > u64::from(count) {
             return Err(ScatterError(format!("{} instances from {first} on, but only {count} are set", instances.len())));
+        }
+        let np = self.geometry.protos_cpu.len();
+        for (i, inst) in instances.iter().enumerate() {
+            if inst.proto as usize >= np {
+                return Err(ScatterError(format!(
+                    "instance {} names prototype {} (only {np})",
+                    u64::from(first) + i as u64,
+                    inst.proto
+                )));
+            }
         }
         if let (Some(set), false) = (&self.set, instances.is_empty()) {
             queue.write_buffer(&set.instances, u64::from(first) * 64, bytemuck::cast_slice(instances));
@@ -1081,15 +1091,25 @@ impl ScatterRenderer {
         let mut empty = vec![true; self.geometry.buckets_cpu.len()];
         for i in instances {
             let Some(p) = self.geometry.protos_cpu.get(i.proto as usize) else { continue };
+            if !i.m.iter().flatten().all(|x| x.is_finite()) {
+                continue;
+            }
             let (first, n) = (p.first_bucket as usize, p.lod_count as usize);
+            let col = |j: usize| i.m[0][j] * i.m[0][j] + i.m[1][j] * i.m[1][j] + i.m[2][j] * i.m[2][j];
+            let s = col(0).max(col(1)).max(col(2)).sqrt();
+            if !(s > 0.0 && s.is_finite()) {
+                continue;
+            }
             if p.sway[0] > 0.0 || p.sway[1] > 0.0 || p.flags >> 1 != 0 {
                 empty[first..first + n].fill(false);
                 continue;
             }
             let c0 = p.center_radius;
             let c = [0, 1, 2].map(|r| i.m[r][0] * c0[0] + i.m[r][1] * c0[1] + i.m[r][2] * c0[2] + i.m[r][3]);
-            let col = |j: usize| i.m[0][j] * i.m[0][j] + i.m[1][j] * i.m[1][j] + i.m[2][j] * i.m[2][j];
-            let r = c0[3] * col(0).max(col(1)).max(col(2)).sqrt() * 1.001 + 1e-3;
+            let r = c0[3] * s * 1.001 + 1e-3;
+            if !c.iter().all(|x| x.is_finite()) || !r.is_finite() {
+                continue;
+            }
             if planes.iter().any(|p| p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3] < -r) {
                 continue;
             }

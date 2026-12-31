@@ -1,5 +1,7 @@
 //! Deterministic crafting queue with upfront reservation, per-batch delivery, and exact cancel refunds.
 
+use std::collections::VecDeque;
+
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource};
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +15,204 @@ pub const CRAFT_QUEUE_CAP_BENCH: usize = 6;
 
 /// Default queue capacity for portable / hand crafting (active + waiting).
 pub const CRAFT_QUEUE_CAP_PORTABLE: usize = 4;
+
+/// Retry delay in ticks when a completed crafting batch cannot fit in output storage (`1 s @ 120 Hz`).
+pub const CRAFT_BLOCKED_RETRY_TICKS: u32 = 120;
+
+/// Hyper fuel burn duration for wood logs (`60 s` at `120 Hz`).
+pub const FUEL_BURN_TICKS_LOG: u32 = 7_200;
+
+/// Hyper fuel burn duration for coal (`60 s` at `120 Hz`).
+pub const FUEL_BURN_TICKS_COAL: u32 = 7_200;
+
+/// Hyper fuel burn duration for wood planks (`35 s` at `120 Hz`).
+pub const FUEL_BURN_TICKS_PLANK: u32 = 4_200;
+
+/// Hyper fuel burn duration for sticks (`15 s` at `120 Hz`).
+pub const FUEL_BURN_TICKS_STICK: u32 = 1_800;
+
+/// Optional station-owned fuel burner component (`HYPER_SPEC.md` §2).
+///
+/// When `lit` is `true`, burns `remaining_burn_ticks` every tick even while the crafting queue is
+/// idle, and auto-consumes the next eligible fuel unit from [`StationStorage`] when depleted.
+/// When `requires_fuel` is `true` and the burner is unlit or out of fuel, active crafting pauses
+/// without losing `ticks_remaining_in_batch`.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FuelBurner {
+    pub requires_fuel: bool,
+    pub lit: bool,
+    pub remaining_burn_ticks: u32,
+    #[serde(default)]
+    pub fuel_durations: Vec<(ItemId, u32)>,
+}
+
+impl FuelBurner {
+    /// Creates a fuel burner component (initially unlit with 0 burn ticks remaining).
+    #[must_use]
+    pub fn new(requires_fuel: bool) -> Self {
+        Self {
+            requires_fuel,
+            lit: false,
+            remaining_burn_ticks: 0,
+            fuel_durations: Vec::new(),
+        }
+    }
+
+    /// Builder setting accepted `(fuel_item, burn_ticks)` pairs.
+    #[must_use]
+    pub fn with_fuel_durations(mut self, fuel_durations: Vec<(ItemId, u32)>) -> Self {
+        self.fuel_durations = fuel_durations;
+        self
+    }
+
+    /// Registers or updates the burn duration in ticks for `fuel_item`.
+    pub fn register_fuel(&mut self, fuel_item: ItemId, burn_ticks: u32) {
+        if let Some(entry) = self
+            .fuel_durations
+            .iter_mut()
+            .find(|(item, _)| *item == fuel_item)
+        {
+            entry.1 = burn_ticks;
+        } else {
+            self.fuel_durations.push((fuel_item, burn_ticks));
+        }
+    }
+
+    /// Returns the configured burn duration in ticks for `fuel_item`, if accepted.
+    #[must_use]
+    pub fn duration_for(&self, fuel_item: ItemId) -> Option<u32> {
+        self.fuel_durations
+            .iter()
+            .find(|(item, _)| *item == fuel_item)
+            .map(|(_, ticks)| *ticks)
+    }
+
+    /// Attempts to consume 1 eligible fuel unit from `storage` to refill `remaining_burn_ticks`.
+    pub fn try_auto_refuel(&mut self, storage: &mut SimInventory) -> Option<(ItemId, u32)> {
+        for &(fuel_item, burn_ticks) in &self.fuel_durations {
+            if burn_ticks > 0 && storage.count(fuel_item) > 0 && storage.remove(fuel_item, 1).is_ok()
+            {
+                self.remaining_burn_ticks = self.remaining_burn_ticks.saturating_add(burn_ticks);
+                return Some((fuel_item, burn_ticks));
+            }
+        }
+        None
+    }
+
+    /// Advances fuel burning by 1 tick. Returns `(can_advance_craft, refueled_item_and_ticks)`.
+    pub fn step_tick(
+        &mut self,
+        storage: Option<&mut SimInventory>,
+    ) -> (bool, Option<(ItemId, u32)>) {
+        if !self.lit {
+            return (!self.requires_fuel, None);
+        }
+        let mut refueled = None;
+        if self.remaining_burn_ticks == 0
+            && let Some(inv) = storage
+        {
+            refueled = self.try_auto_refuel(inv);
+        }
+        if self.remaining_burn_ticks > 0 {
+            self.remaining_burn_ticks -= 1;
+            (true, refueled)
+        } else {
+            (!self.requires_fuel, refueled)
+        }
+    }
+}
+
+/// Optional station-local inventory component for station fuel, inputs, and finished outputs.
+#[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StationStorage(pub SimInventory);
+
+/// Dense `u64` bitset component tracking unlocked crafting recipes per actor (`RecipeId(u32)`).
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecipeKnowledge {
+    pub bits: Vec<u64>,
+}
+
+impl RecipeKnowledge {
+    /// Creates an empty knowledge bitset.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns `true` if `recipe` is unlocked.
+    #[must_use]
+    pub fn is_known(&self, recipe: RecipeId) -> bool {
+        let word = recipe.index() / 64;
+        let bit = recipe.index() % 64;
+        self.bits
+            .get(word)
+            .is_some_and(|w| (w & (1u64 << bit)) != 0)
+    }
+
+    /// Unlocks `recipe`, returning `true` if it was newly unlocked or `false` if already known.
+    pub fn unlock(&mut self, recipe: RecipeId) -> bool {
+        let word = recipe.index() / 64;
+        let bit = recipe.index() % 64;
+        if word >= self.bits.len() {
+            self.bits.resize(word + 1, 0);
+        }
+        let mask = 1u64 << bit;
+        let was_known = (self.bits[word] & mask) != 0;
+        self.bits[word] |= mask;
+        !was_known
+    }
+
+    /// Clears `recipe` from knowledge, returning `true` if it was previously known.
+    pub fn forget(&mut self, recipe: RecipeId) -> bool {
+        let word = recipe.index() / 64;
+        let bit = recipe.index() % 64;
+        let Some(slot) = self.bits.get_mut(word) else {
+            return false;
+        };
+        let mask = 1u64 << bit;
+        let was_known = (*slot & mask) != 0;
+        *slot &= !mask;
+        was_known
+    }
+
+    /// Returns total number of unlocked recipes.
+    #[must_use]
+    pub fn known_count(&self) -> usize {
+        self.bits.iter().map(|w| w.count_ones() as usize).sum()
+    }
+}
+
+/// Atomically validates and unlocks `recipe_id` in `knowledge`, optionally consuming 1 unit of
+/// `lesson_item` from `actor_inv`. Rejects already-known or output-less recipes (`outputs.is_empty()`,
+/// e.g. Hyper `Sprinkler`) without consuming the lesson item.
+pub fn learn_recipe(
+    actor: StableSimId,
+    recipe_id: RecipeId,
+    lesson_item: Option<ItemId>,
+    recipes: &RecipeCatalog,
+    knowledge: &mut RecipeKnowledge,
+    actor_inv: &mut SimInventory,
+    outcomes: &mut SimEventQueue<SimOutcome>,
+) -> Result<(), SimError> {
+    let recipe = recipes
+        .get(recipe_id)
+        .ok_or(SimError::UnknownRecipe(recipe_id))?;
+    if recipe.outputs.is_empty() {
+        return Err(SimError::InvalidRecipeOutput(recipe_id));
+    }
+    if knowledge.is_known(recipe_id) {
+        return Err(SimError::RecipeAlreadyKnown(recipe_id));
+    }
+    if let Some(item) = lesson_item {
+        actor_inv.remove(item, 1)?;
+    }
+    knowledge.unlock(recipe_id);
+    outcomes.push(SimOutcome::RecipeUnlocked {
+        actor,
+        recipe: recipe_id,
+    });
+    Ok(())
+}
 
 /// Interned ingredient/output quantity pair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +235,8 @@ pub struct SimRecipe {
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipeCatalog {
     recipes: Vec<Option<SimRecipe>>,
+    #[serde(default)]
+    recipe_xp: Vec<u32>,
 }
 
 impl RecipeCatalog {
@@ -53,6 +255,21 @@ impl RecipeCatalog {
         self.recipes[idx] = Some(recipe);
     }
 
+    /// Registers crafting XP granted upon each delivered batch of `id`.
+    pub fn register_xp(&mut self, id: RecipeId, xp: u32) {
+        let idx = id.index();
+        if idx >= self.recipe_xp.len() {
+            self.recipe_xp.resize(idx + 1, 0);
+        }
+        self.recipe_xp[idx] = xp;
+    }
+
+    /// Returns crafting XP granted per delivered batch of `id` (`0` if unset).
+    #[must_use]
+    pub fn xp_of(&self, id: RecipeId) -> u32 {
+        self.recipe_xp.get(id.index()).copied().unwrap_or(0)
+    }
+
     /// Looks up a recipe in O(1).
     #[must_use]
     pub fn get(&self, id: RecipeId) -> Option<&SimRecipe> {
@@ -60,7 +277,7 @@ impl RecipeCatalog {
     }
 }
 
-/// In-flight or queued crafting job with upfront-reserved per-batch inputs.
+/// In-flight or queued crafting job with upfront-reserved (or deferred) per-batch inputs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CraftingJob {
     pub job_id: u64,
@@ -70,6 +287,12 @@ pub struct CraftingJob {
     pub completed_batches: u32,
     pub ticks_remaining_in_batch: u32,
     pub reserved_per_batch: Vec<RecipeIngredient>,
+    /// When `true` (carried/portable order), inputs are validated at enqueue and debited on batch delivery.
+    #[serde(default)]
+    pub deferred_debit: bool,
+    /// When `true`, inputs/outputs/refunds target the station's [`StationStorage`] component.
+    #[serde(default)]
+    pub use_station_storage: bool,
 }
 
 /// ECS component holding a station's or player's active and waiting crafting jobs.
@@ -80,7 +303,7 @@ pub struct CraftingQueue {
     pub max_queue_len: usize,
     pub next_job_id: u64,
     pub active: Option<CraftingJob>,
-    pub waiting: Vec<CraftingJob>,
+    pub waiting: VecDeque<CraftingJob>,
 }
 
 impl Default for CraftingQueue {
@@ -99,7 +322,7 @@ impl CraftingQueue {
             max_queue_len: CRAFT_QUEUE_CAP_BENCH,
             next_job_id: 1,
             active: None,
-            waiting: Vec::new(),
+            waiting: VecDeque::new(),
         }
     }
 
@@ -112,7 +335,7 @@ impl CraftingQueue {
             max_queue_len: CRAFT_QUEUE_CAP_PORTABLE,
             next_job_id: 1,
             active: None,
-            waiting: Vec::new(),
+            waiting: VecDeque::new(),
         }
     }
 
@@ -143,6 +366,34 @@ impl CraftingQueue {
         recipes: &RecipeCatalog,
         actor_inv: &mut SimInventory,
     ) -> Result<u64, SimError> {
+        self.enqueue_with_options(owner, recipe_id, batches, recipes, actor_inv, false, false)
+    }
+
+    /// Validates inputs for `batches` in `actor_inv` without reserving upfront; inputs are debited
+    /// atomically at batch delivery (Hyper carried/portable crafting rule).
+    pub fn enqueue_deferred(
+        &mut self,
+        owner: StableSimId,
+        recipe_id: RecipeId,
+        batches: u32,
+        recipes: &RecipeCatalog,
+        actor_inv: &mut SimInventory,
+    ) -> Result<u64, SimError> {
+        self.enqueue_with_options(owner, recipe_id, batches, recipes, actor_inv, true, false)
+    }
+
+    /// Enqueues a crafting job with explicit `deferred_debit` and `use_station_storage` flags.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_with_options(
+        &mut self,
+        owner: StableSimId,
+        recipe_id: RecipeId,
+        batches: u32,
+        recipes: &RecipeCatalog,
+        source_inv: &mut SimInventory,
+        deferred_debit: bool,
+        use_station_storage: bool,
+    ) -> Result<u64, SimError> {
         if batches == 0 {
             return Err(SimError::InvalidBatchCount);
         }
@@ -154,6 +405,9 @@ impl CraftingQueue {
         let recipe = recipes
             .get(recipe_id)
             .ok_or(SimError::UnknownRecipe(recipe_id))?;
+        if recipe.outputs.is_empty() {
+            return Err(SimError::InvalidRecipeOutput(recipe_id));
+        }
 
         if let Some(req_station) = recipe.station
             && self.station_id != Some(req_station)
@@ -164,10 +418,10 @@ impl CraftingQueue {
             });
         }
 
-        // Verify all ingredients upfront before removing any (atomic reservation).
+        // Verify all ingredients upfront before removing any (atomic validation).
         for ing in &recipe.inputs {
             let needed = ing.quantity.saturating_mul(batches);
-            let available = actor_inv.count(ing.item);
+            let available = source_inv.count(ing.item);
             if available < needed {
                 return Err(SimError::InsufficientItems {
                     item: ing.item,
@@ -176,10 +430,15 @@ impl CraftingQueue {
                 });
             }
         }
-        for ing in &recipe.inputs {
-            let needed = ing.quantity.saturating_mul(batches);
-            actor_inv.remove(ing.item, needed)?;
-        }
+        let reserved_per_batch = if deferred_debit {
+            Vec::new()
+        } else {
+            for ing in &recipe.inputs {
+                let needed = ing.quantity.saturating_mul(batches);
+                source_inv.remove(ing.item, needed)?;
+            }
+            recipe.inputs.clone()
+        };
 
         let job_id = self.next_job_id;
         self.next_job_id = self.next_job_id.wrapping_add(1);
@@ -190,15 +449,31 @@ impl CraftingQueue {
             total_batches: batches,
             completed_batches: 0,
             ticks_remaining_in_batch: recipe.duration_ticks.max(1),
-            reserved_per_batch: recipe.inputs.clone(),
+            reserved_per_batch,
+            deferred_debit,
+            use_station_storage,
         };
 
         if self.active.is_none() {
             self.active = Some(job);
         } else {
-            self.waiting.push(job);
+            self.waiting.push_back(job);
         }
         Ok(job_id)
+    }
+
+    /// Returns `true` if `job_id` is present and configured to use `StationStorage`.
+    #[must_use]
+    pub fn job_uses_station_storage(&self, job_id: u64) -> bool {
+        if let Some(active) = &self.active
+            && active.job_id == job_id
+        {
+            return active.use_station_storage;
+        }
+        self.waiting
+            .iter()
+            .find(|j| j.job_id == job_id)
+            .is_some_and(|j| j.use_station_storage)
     }
 
     /// Cancels `job_id`, refunding ONLY unfinished batches to `actor_inv`.
@@ -212,7 +487,7 @@ impl CraftingQueue {
         let (job, was_active) = if self.active.as_ref().is_some_and(|j| j.job_id == job_id) {
             (self.active.take().unwrap(), true)
         } else if let Some(pos) = self.waiting.iter().position(|j| j.job_id == job_id) {
-            (self.waiting.remove(pos), false)
+            (self.waiting.remove(pos).expect("position in bounds"), false)
         } else {
             return Err(SimError::UnknownCraftJob(job_id));
         };
@@ -227,24 +502,31 @@ impl CraftingQueue {
                     if was_active {
                         self.active = Some(job);
                     } else {
-                        self.waiting.insert(0, job);
+                        self.waiting.push_front(job);
                     }
                     return Err(err);
                 }
             }
         }
 
-        if was_active && !self.waiting.is_empty() {
-            self.active = Some(self.waiting.remove(0));
+        if was_active {
+            self.active = self.waiting.pop_front();
         }
         Ok(unfinished)
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn find_entity_for_inv(
     stable: StableSimId,
     index: &StableEntityIndex,
-    inventories: &Query<(Entity, &StableSimId, &mut SimInventory, Has<DirtyInventory>)>,
+    inventories: &Query<(
+        Entity,
+        &StableSimId,
+        &mut SimInventory,
+        Has<DirtyInventory>,
+        Option<&mut RecipeKnowledge>,
+    )>,
 ) -> Option<Entity> {
     if let Some(e) = index.get(stable)
         && inventories.contains(e)
@@ -253,14 +535,21 @@ fn find_entity_for_inv(
     }
     inventories
         .iter()
-        .find(|(_, id, _, _)| **id == stable)
-        .map(|(e, _, _, _)| e)
+        .find(|(_, id, _, _, _)| **id == stable)
+        .map(|(e, _, _, _, _)| e)
 }
 
+#[allow(clippy::type_complexity)]
 fn find_entity_for_queue(
     stable: StableSimId,
     index: &StableEntityIndex,
-    queues: &Query<(Entity, &StableSimId, &mut CraftingQueue)>,
+    queues: &Query<(
+        Entity,
+        &StableSimId,
+        &mut CraftingQueue,
+        Option<&mut FuelBurner>,
+        Option<&mut StationStorage>,
+    )>,
 ) -> Option<Entity> {
     if let Some(e) = index.get(stable)
         && queues.contains(e)
@@ -269,22 +558,94 @@ fn find_entity_for_queue(
     }
     queues
         .iter()
-        .find(|(_, id, _)| **id == stable)
-        .map(|(e, _, _)| e)
+        .find(|(_, id, _, _, _)| **id == stable)
+        .map(|(e, _, _, _, _)| e)
 }
 
-/// `SimPhase::Crafting` system: processes [`CraftCmd`]s and advances active [`CraftingQueue`]s.
-#[allow(clippy::too_many_arguments)]
+fn deliver_batch_to_inventory(
+    inv: &mut SimInventory,
+    recipe: &SimRecipe,
+    deferred_debit: bool,
+    items: &SimItemCatalog,
+) -> Result<(), SimError> {
+    if !deferred_debit && recipe.outputs.len() == 1 {
+        let out = recipe.outputs[0];
+        return inv.add(out.item, out.quantity, items);
+    }
+    let mut staged = inv.clone();
+    if deferred_debit {
+        for ing in &recipe.inputs {
+            staged.remove(ing.item, ing.quantity)?;
+        }
+    }
+    for out in &recipe.outputs {
+        staged.add(out.item, out.quantity, items)?;
+    }
+    *inv = staged;
+    Ok(())
+}
+
+/// `SimPhase::Crafting` system: processes [`CraftCmd`]s, steps [`FuelBurner`]s (including idle burn),
+/// and advances active [`CraftingQueue`]s.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn step_crafting(
+    commands: Commands,
+    cmd_queue: ResMut<SimEventQueue<CraftCmd>>,
+    outcomes: ResMut<SimEventQueue<SimOutcome>>,
+    recipes: Res<RecipeCatalog>,
+    items: Res<SimItemCatalog>,
+    index: Res<StableEntityIndex>,
+    queues: Query<(
+        Entity,
+        &StableSimId,
+        &mut CraftingQueue,
+        Option<&mut FuelBurner>,
+        Option<&mut StationStorage>,
+    )>,
+    inventories: Query<(
+        Entity,
+        &StableSimId,
+        &mut SimInventory,
+        Has<DirtyInventory>,
+        Option<&mut RecipeKnowledge>,
+    )>,
+) {
+    let _ = step_crafting_tracked(
+        commands,
+        cmd_queue,
+        outcomes,
+        recipes,
+        items,
+        index,
+        queues,
+        inventories,
+    );
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn step_crafting_tracked(
     mut commands: Commands,
     mut cmd_queue: ResMut<SimEventQueue<CraftCmd>>,
     mut outcomes: ResMut<SimEventQueue<SimOutcome>>,
     recipes: Res<RecipeCatalog>,
     items: Res<SimItemCatalog>,
     index: Res<StableEntityIndex>,
-    mut queues: Query<(Entity, &StableSimId, &mut CraftingQueue)>,
-    mut inventories: Query<(Entity, &StableSimId, &mut SimInventory, Has<DirtyInventory>)>,
-) {
+    mut queues: Query<(
+        Entity,
+        &StableSimId,
+        &mut CraftingQueue,
+        Option<&mut FuelBurner>,
+        Option<&mut StationStorage>,
+    )>,
+    mut inventories: Query<(
+        Entity,
+        &StableSimId,
+        &mut SimInventory,
+        Has<DirtyInventory>,
+        Option<&mut RecipeKnowledge>,
+    )>,
+) -> bool {
+    let mut deferred_commands = false;
     if !cmd_queue.is_empty() {
         for cmd in cmd_queue.drain() {
             match cmd {
@@ -293,7 +654,14 @@ pub fn step_crafting(
                     actor,
                     recipe,
                     batches,
+                }
+                | CraftCmd::EnqueueDeferred {
+                    station,
+                    actor,
+                    recipe,
+                    batches,
                 } => {
+                    let deferred = matches!(cmd, CraftCmd::EnqueueDeferred { .. });
                     let Some(q_entity) = find_entity_for_queue(station, &index, &queues) else {
                         outcomes.push(SimOutcome::CommandRejected {
                             error: SimError::UnknownEntity(station),
@@ -306,13 +674,44 @@ pub fn step_crafting(
                         });
                         continue;
                     };
-                    if let (Ok((_, _, mut queue)), Ok((_, _, mut inv, is_dirty))) =
-                        (queues.get_mut(q_entity), inventories.get_mut(a_entity))
+                    if let (
+                        Ok((_, _, mut queue, _, mut station_storage_opt)),
+                        Ok((_, _, mut inv, is_dirty, knowledge_opt)),
+                    ) = (queues.get_mut(q_entity), inventories.get_mut(a_entity))
                     {
-                        match queue.enqueue(actor, recipe, batches, &recipes, &mut inv) {
+                        if let Some(knowledge) = knowledge_opt
+                            && !knowledge.is_known(recipe)
+                        {
+                            outcomes.push(SimOutcome::CommandRejected {
+                                error: SimError::RecipeNotKnown(recipe),
+                            });
+                            continue;
+                        }
+                        let prefer_station_storage = !deferred
+                            && station_storage_opt.as_ref().is_some_and(|st| {
+                                recipes.get(recipe).is_some_and(|r| {
+                                    !r.inputs.is_empty()
+                                        && r.inputs.iter().all(|ing| {
+                                            st.0.count(ing.item)
+                                                >= ing.quantity.saturating_mul(batches)
+                                        })
+                                })
+                            });
+                        let res = if prefer_station_storage {
+                            let st = station_storage_opt.as_deref_mut().unwrap();
+                            queue.enqueue_with_options(
+                                actor, recipe, batches, &recipes, &mut st.0, false, true,
+                            )
+                        } else {
+                            queue.enqueue_with_options(
+                                actor, recipe, batches, &recipes, &mut inv, deferred, false,
+                            )
+                        };
+                        match res {
                             Ok(job_id) => {
-                                if !is_dirty {
+                                if !prefer_station_storage && !deferred && !is_dirty {
                                     commands.entity(a_entity).insert(DirtyInventory);
+                                    deferred_commands = true;
                                 }
                                 outcomes.push(SimOutcome::CraftEnqueued {
                                     station,
@@ -342,13 +741,24 @@ pub fn step_crafting(
                         });
                         continue;
                     };
-                    if let (Ok((_, _, mut queue)), Ok((_, _, mut inv, is_dirty))) =
-                        (queues.get_mut(q_entity), inventories.get_mut(a_entity))
+                    if let (
+                        Ok((_, _, mut queue, _, mut station_storage_opt)),
+                        Ok((_, _, mut inv, is_dirty, _)),
+                    ) = (queues.get_mut(q_entity), inventories.get_mut(a_entity))
                     {
-                        match queue.cancel(job_id, &mut inv, &items) {
+                        let use_station =
+                            queue.job_uses_station_storage(job_id) && station_storage_opt.is_some();
+                        let res = if use_station {
+                            let st = station_storage_opt.as_deref_mut().unwrap();
+                            queue.cancel(job_id, &mut st.0, &items)
+                        } else {
+                            queue.cancel(job_id, &mut inv, &items)
+                        };
+                        match res {
                             Ok(refunded_batches) => {
-                                if !is_dirty {
+                                if !use_station && !is_dirty {
                                     commands.entity(a_entity).insert(DirtyInventory);
+                                    deferred_commands = true;
                                 }
                                 outcomes.push(SimOutcome::CraftCancelled {
                                     station,
@@ -360,12 +770,79 @@ pub fn step_crafting(
                         }
                     }
                 }
+                CraftCmd::ToggleBurner { station, lit } => {
+                    let Some(q_entity) = find_entity_for_queue(station, &index, &queues) else {
+                        outcomes.push(SimOutcome::CommandRejected {
+                            error: SimError::UnknownEntity(station),
+                        });
+                        continue;
+                    };
+                    if let Ok((_, _, _, Some(mut burner), _)) = queues.get_mut(q_entity) {
+                        burner.lit = lit;
+                    }
+                }
+                CraftCmd::LearnRecipe {
+                    actor,
+                    recipe,
+                    lesson_item,
+                } => {
+                    let Some(a_entity) = find_entity_for_inv(actor, &index, &inventories) else {
+                        outcomes.push(SimOutcome::CommandRejected {
+                            error: SimError::UnknownEntity(actor),
+                        });
+                        continue;
+                    };
+                    if let Ok((_, _, mut inv, is_dirty, Some(mut knowledge))) =
+                        inventories.get_mut(a_entity)
+                    {
+                        match learn_recipe(
+                            actor,
+                            recipe,
+                            lesson_item,
+                            &recipes,
+                            &mut knowledge,
+                            &mut inv,
+                            &mut outcomes,
+                        ) {
+                            Ok(()) => {
+                                if lesson_item.is_some() && !is_dirty {
+                                    commands.entity(a_entity).insert(DirtyInventory);
+                                    deferred_commands = true;
+                                }
+                            }
+                            Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
+                        }
+                    } else {
+                        outcomes.push(SimOutcome::CommandRejected {
+                            error: SimError::UnknownEntity(actor),
+                        });
+                    }
+                }
             }
         }
     }
 
-    // Advance active jobs across all crafting stations.
-    for (_, &station_id, mut queue) in &mut queues {
+    // Advance fuel burners (including idle lit stations) and active jobs across all crafting stations.
+    for (_, &station_id, mut queue, burner_opt, mut station_storage_opt) in &mut queues {
+        let can_craft = if let Some(mut burner) = burner_opt {
+            let storage_inv = station_storage_opt.as_deref_mut().map(|s| &mut s.0);
+            let (ok, refueled) = burner.step_tick(storage_inv);
+            if let Some((fuel_item, _)) = refueled {
+                outcomes.push(SimOutcome::FuelConsumed {
+                    station: station_id,
+                    item: fuel_item,
+                    remaining_ticks: burner.remaining_burn_ticks,
+                });
+            }
+            ok
+        } else {
+            true
+        };
+        if !can_craft {
+            // Pause without losing `ticks_remaining_in_batch`.
+            continue;
+        }
+
         let Some(job) = queue.active.as_mut() else {
             continue;
         };
@@ -380,17 +857,37 @@ pub fn step_crafting(
         let owner = job.owner;
         let job_id = job.job_id;
         let total_batches = job.total_batches;
+        let deferred_debit = job.deferred_debit;
+        let use_station_storage = job.use_station_storage;
 
         if let Some(recipe) = recipes.get(recipe_id) {
-            if let Some(owner_entity) = find_entity_for_inv(owner, &index, &inventories)
-                && let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(owner_entity)
+            let mut delivery_err = None;
+            if use_station_storage
+                && let Some(st) = station_storage_opt.as_deref_mut()
             {
-                for out in &recipe.outputs {
-                    let _ = inv.add(out.item, out.quantity, &items);
+                if let Err(err) =
+                    deliver_batch_to_inventory(&mut st.0, recipe, deferred_debit, &items)
+                {
+                    delivery_err = Some(err);
                 }
-                if !is_dirty {
+            } else if (!recipe.outputs.is_empty() || deferred_debit)
+                && let Some(owner_entity) = find_entity_for_inv(owner, &index, &inventories)
+                && let Ok((_, _, mut inv, is_dirty, _)) = inventories.get_mut(owner_entity)
+            {
+                if let Err(err) =
+                    deliver_batch_to_inventory(&mut inv, recipe, deferred_debit, &items)
+                {
+                    delivery_err = Some(err);
+                } else if !is_dirty {
                     commands.entity(owner_entity).insert(DirtyInventory);
+                    deferred_commands = true;
                 }
+            }
+            if let Some(error) = delivery_err {
+                // Retain the batch intact and retry after CRAFT_BLOCKED_RETRY_TICKS (1 s @ 120 Hz).
+                job.ticks_remaining_in_batch = CRAFT_BLOCKED_RETRY_TICKS;
+                outcomes.push(SimOutcome::CommandRejected { error });
+                continue;
             }
             job.completed_batches += 1;
             let completed_batches = job.completed_batches;
@@ -401,24 +898,25 @@ pub fn step_crafting(
                 completed_batches,
                 total_batches,
             });
+            let xp = recipes.xp_of(recipe_id);
+            if xp > 0 {
+                outcomes.push(SimOutcome::CraftXpGranted {
+                    actor: owner,
+                    recipe: recipe_id,
+                    xp,
+                });
+            }
 
             if completed_batches >= total_batches {
-                queue.active = if queue.waiting.is_empty() {
-                    None
-                } else {
-                    Some(queue.waiting.remove(0))
-                };
+                queue.active = queue.waiting.pop_front();
             } else {
                 job.ticks_remaining_in_batch = recipe.duration_ticks.max(1);
             }
         } else {
-            queue.active = if queue.waiting.is_empty() {
-                None
-            } else {
-                Some(queue.waiting.remove(0))
-            };
+            queue.active = queue.waiting.pop_front();
         }
     }
+    deferred_commands
 }
 
 #[cfg(test)]

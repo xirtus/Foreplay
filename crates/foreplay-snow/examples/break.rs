@@ -57,7 +57,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         let (x, z) = (-3.4, -1.5);
         for i in -8..=8 {
             for j in -8..=8 {
-                s.f.press(x + i as f32 * 0.1, z + j as f32 * 0.1, 0.12, 60.0, 0.0);
+                s.f.apply_contact(&foreplay_ground::GroundContact {
+                    flat: 0.0,
+                    ..foreplay_ground::GroundContact::paw(
+                        [x + i as f32 * 0.1, z + j as f32 * 0.1],
+                        0.0,
+                        0.12,
+                        60.0,
+                    )
+                });
             }
         }
         let ground = s.f.surf(x, z);

@@ -2735,6 +2735,37 @@ fn head_framing(
         )
 }
 
+fn resolve_posed_world_matrix(
+    nodes: &[foreplay_assets::glb::GlbNode],
+    trs: &[([f32; 3], [f32; 4], [f32; 3])],
+    idx: usize,
+    cache: &mut [Option<Mat4>],
+    visiting: &mut [bool],
+) -> Mat4 {
+    if let Some(mat) = cache[idx] {
+        return mat;
+    }
+    let (translation, rotation, scale) = trs[idx];
+    let local = Mat4::from_scale_rotation_translation(
+        Vec3::from_array(scale),
+        Quat::from_array(rotation).normalize(),
+        Vec3::from_array(translation),
+    );
+    if visiting[idx] {
+        return local;
+    }
+    visiting[idx] = true;
+    let world = match nodes[idx].parent {
+        Some(parent_idx) if parent_idx < nodes.len() => {
+            resolve_posed_world_matrix(nodes, trs, parent_idx, cache, visiting) * local
+        }
+        _ => local,
+    };
+    visiting[idx] = false;
+    cache[idx] = Some(world);
+    world
+}
+
 /// Round-45 bounded pose path: samples one authored source-GLB animation clip
 /// at `time` using linear/step keyframe interpolation (the same rules as the
 /// Player's portable-persona pose sampler) and returns posed node world
@@ -2753,10 +2784,16 @@ fn sample_glb_clip_world(
         return Err(format!("clip '{clip_name}' has no valid duration"));
     }
     let time = time.clamp(0.0, clip.duration);
-    let mut nodes = asset.nodes.clone();
+    // Extract only the POD local TRS transforms; borrow topology (`parent`) directly from
+    // `&asset.nodes` instead of cloning every `GlbNode` (names + child Vecs).
+    let mut trs: Vec<([f32; 3], [f32; 4], [f32; 3])> = asset
+        .nodes
+        .iter()
+        .map(|node| (node.translation, node.rotation, node.scale))
+        .collect();
     for track in &clip.tracks {
         let times = &track.timestamps;
-        if track.target_node >= nodes.len() || times.is_empty() {
+        if track.target_node >= trs.len() || times.is_empty() {
             return Err(format!("clip '{clip_name}' has unusable keyframes"));
         }
         let right = times.partition_point(|key| *key <= time);
@@ -2774,7 +2811,7 @@ fn sample_glb_clip_world(
                 )
             }
         };
-        let node = &mut nodes[track.target_node];
+        let (translation, rotation, scale) = &mut trs[track.target_node];
         match &track.values {
             GlbTrackValues::Translations(values) => {
                 if right_index >= values.len() || left >= values.len() {
@@ -2782,7 +2819,7 @@ fn sample_glb_clip_world(
                 }
                 let a = Vec3::from_array(values[left]);
                 let b = Vec3::from_array(values[right_index]);
-                node.translation = a.lerp(b, fraction).to_array();
+                *translation = a.lerp(b, fraction).to_array();
             }
             GlbTrackValues::Scales(values) => {
                 if right_index >= values.len() || left >= values.len() {
@@ -2790,7 +2827,7 @@ fn sample_glb_clip_world(
                 }
                 let a = Vec3::from_array(values[left]);
                 let b = Vec3::from_array(values[right_index]);
-                node.scale = a.lerp(b, fraction).to_array();
+                *scale = a.lerp(b, fraction).to_array();
             }
             GlbTrackValues::Rotations(values) => {
                 if right_index >= values.len() || left >= values.len() {
@@ -2798,7 +2835,7 @@ fn sample_glb_clip_world(
                 }
                 let a = Quat::from_array(values[left]).normalize();
                 let b = Quat::from_array(values[right_index]).normalize();
-                node.rotation = a.slerp(b, fraction).to_array();
+                *rotation = a.slerp(b, fraction).to_array();
             }
             GlbTrackValues::MorphWeights(_) => {
                 return Err(format!(
@@ -2807,16 +2844,15 @@ fn sample_glb_clip_world(
             }
         }
     }
-    let posed = foreplay_assets::glb::LoadedGlbAsset {
-        nodes,
-        default_scene: None,
-        scenes: Vec::new(),
-        meshes: Vec::new(),
-        materials: Vec::new(),
-        skins: Vec::new(),
-        animations: Vec::new(),
-    };
-    Ok(posed.compute_node_world_matrices())
+    let mut cache: Vec<Option<Mat4>> = vec![None; trs.len()];
+    let mut visiting = vec![false; trs.len()];
+    for idx in 0..trs.len() {
+        resolve_posed_world_matrix(&asset.nodes, &trs, idx, &mut cache, &mut visiting);
+    }
+    Ok(cache
+        .into_iter()
+        .map(|m| m.unwrap_or(Mat4::IDENTITY))
+        .collect())
 }
 
 #[cfg(test)]
@@ -2832,6 +2868,82 @@ mod tests {
         assert_eq!(resolved_authored_strand_budget(None), usize::MAX);
         assert_eq!(resolved_authored_strand_budget(Some(0)), 0);
         assert_eq!(resolved_authored_strand_budget(Some(68_005)), 68_005);
+    }
+
+    #[test]
+    fn sample_glb_clip_world_resolves_hierarchy_without_cloning_nodes() {
+        use foreplay_assets::glb::{
+            GlbAnimationClip, GlbAnimationProperty, GlbAnimationTrack, GlbNode, LoadedGlbAsset,
+        };
+
+        let asset = LoadedGlbAsset {
+            default_scene: None,
+            scenes: Vec::new(),
+            nodes: vec![
+                GlbNode {
+                    index: 0,
+                    name: Some("Root".into()),
+                    parent: None,
+                    children: vec![1],
+                    translation: [1.0, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                    mesh_index: None,
+                    skin_index: None,
+                    camera_index: None,
+                },
+                GlbNode {
+                    index: 1,
+                    name: Some("Head".into()),
+                    parent: Some(0),
+                    children: Vec::new(),
+                    translation: [0.0, 2.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                    mesh_index: None,
+                    skin_index: None,
+                    camera_index: None,
+                },
+            ],
+            meshes: Vec::new(),
+            materials: Vec::new(),
+            skins: Vec::new(),
+            animations: vec![GlbAnimationClip {
+                name: "nod".into(),
+                duration: 1.0,
+                tracks: vec![
+                    GlbAnimationTrack {
+                        target_node: 0,
+                        property: GlbAnimationProperty::Translation,
+                        interpolation: GlbInterpolation::Linear,
+                        timestamps: vec![0.0, 1.0],
+                        values: GlbTrackValues::Translations(vec![
+                            [1.0, 0.0, 0.0],
+                            [3.0, 0.0, 0.0],
+                        ]),
+                    },
+                    GlbAnimationTrack {
+                        target_node: 1,
+                        property: GlbAnimationProperty::Scale,
+                        interpolation: GlbInterpolation::Step,
+                        timestamps: vec![0.0, 1.0],
+                        values: GlbTrackValues::Scales(vec![[2.0, 2.0, 2.0], [4.0, 4.0, 4.0]]),
+                    },
+                ],
+            }],
+        };
+
+        let world = sample_glb_clip_world(&asset, "nod", 0.5).expect("clip samples");
+        assert_eq!(world.len(), 2);
+        let expected_root = Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
+        let expected_head = expected_root
+            * Mat4::from_scale_rotation_translation(
+                Vec3::splat(2.0),
+                Quat::IDENTITY,
+                Vec3::new(0.0, 2.0, 0.0),
+            );
+        assert!(world[0].abs_diff_eq(expected_root, 1e-5));
+        assert!(world[1].abs_diff_eq(expected_head, 1e-5));
     }
 
     #[test]

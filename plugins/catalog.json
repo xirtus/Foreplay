@@ -860,7 +860,14 @@
       "living::city::City",
       "living::plan::Plan",
       "living::isla::plan",
-      "living::player::Do"
+      "living::player::Do",
+      "Footing",
+      "society::SocietyState",
+      "society::time_crystal::TimeCrystalCity",
+      "society::causal_ledger::CausalLedger",
+      "society::culture_field::CultureField",
+      "society::acoustic_gossip::AcousticBroadcast",
+      "society::cartridge::ErisCityCartridge"
     ],
     "used_by": [
       "crates/foreplay-showcase/src/play/combat/enemies.rs",
@@ -887,10 +894,11 @@
     ],
     "license": "MPL-2.0",
     "docs": [
-      "crates/foreplay-eris/README.md"
+      "crates/foreplay-eris/README.md",
+      "docs/ai/SPATIAL_INSTINCT.md"
     ],
     "repo": "",
-    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Many spaces in one building: Land::house, World::guests, World::project. The player as one more person: World::join, choices, choose. Who finds whom: --example love; World::closeness says how two people are close, for animation. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
+    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Many spaces in one building: Land::house, World::guests, World::project. The player as one more person: World::join, choices, choose. Who finds whom: --example love; World::closeness says how two people are close, for animation. Browser pages (first life, town map): scripts/eris_page.sh. Drop-in society layer: society::{SocietyState, TimeCrystalCity, CausalLedger, CultureField, AcousticBroadcast, ErisCityCartridge}. Units: metres and seconds."
   },
   {
     "id": "export",
@@ -1087,6 +1095,7 @@
       "crates/foreplay-showcase/src/groundtex.rs",
       "crates/foreplay-showcase/src/walltex.rs",
       "crates/foreplay-showcase/src/rocktex.rs",
+      "crates/foreplay-showcase/src/rocktex/mipmaps.rs",
       "crates/foreplay-showcase/src/views.rs",
       "crates/foreplay-showcase/src/wild.rs",
       "crates/foreplay-showcase/src/ledge.rs",
@@ -1097,7 +1106,17 @@
       "crates/foreplay-showcase/src/play/birds.rs",
       "crates/foreplay-showcase/src/play/beasts.rs",
       "crates/foreplay-showcase/src/play/screen.rs",
-      "crates/foreplay-showcase/src/play/parked.rs"
+      "crates/foreplay-showcase/src/play/parked.rs",
+      "crates/foreplay-showcase/build.rs",
+      "crates/foreplay-showcase/src/lib.rs",
+      "crates/foreplay-showcase/src/layout/fields.rs",
+      "crates/foreplay-showcase/src/cave.rs",
+      "crates/foreplay-showcase/src/cave/file.rs",
+      "crates/foreplay-showcase/src/cooked.rs",
+      "crates/foreplay-showcase/src/light_book.rs",
+      "crates/foreplay-showcase/src/scene/assembly.rs",
+      "crates/foreplay-showcase/src/scene/city.rs",
+      "crates/foreplay-showcase/src/vegetation/cache.rs"
     ],
     "entry": [
       "Scene",
@@ -1112,7 +1131,9 @@
       "level"
     ],
     "license": "GPL-3.0-only",
-    "docs": [],
+    "docs": [
+      "docs/ai/ISLAND_STARTUP.md"
+    ],
     "repo": "",
     "notes": "The sandbox template starts here. More levels register in foreplay_showcase::launch::LEVELS."
   },
@@ -1489,6 +1510,34 @@
     ],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "frame-upload-arena",
+    "name": "Frame upload staging arena",
+    "category": "core",
+    "summary": "Zero-allocation multi-buffered linear staging arena that coalesces per-frame buffer and 256-byte-aligned texture row uploads into one contiguous COPY_BUFFER_ALIGNMENT-padded GPU copy.",
+    "status": "shipping",
+    "crate": "foreplay-core",
+    "paths": [
+      "crates/foreplay-core/src/frame_upload_arena.rs"
+    ],
+    "entry": [
+      "FrameUploadArena",
+      "ArenaAlloc",
+      "PaddedTextureAlloc"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "core",
+      "gpu",
+      "upload"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Triple-buffered staging slice allocator inside foreplay-core with zero unsafe code."
   },
   {
     "id": "genny",
@@ -2015,7 +2064,11 @@
       "crates/foreplay-showcase/src/steps.rs",
       "crates/foreplay-showcase/src/visbuf.rs",
       "crates/foreplay-showcase/src/visbuf_cook.rs",
-      "crates/foreplay-showcase/src/shaders"
+      "crates/foreplay-showcase/src/shaders",
+      "crates/foreplay-showcase/src/render/pipelines.rs",
+      "crates/foreplay-showcase/src/material_stream.rs",
+      "crates/foreplay-showcase/src/grassfield.rs",
+      "crates/foreplay-showcase/src/static_clusters.rs"
     ],
     "entry": [
       "Renderer",
@@ -2030,7 +2083,9 @@
       "core"
     ],
     "license": "GPL-3.0-only",
-    "docs": [],
+    "docs": [
+      "docs/ai/ISLAND_STARTUP.md"
+    ],
     "repo": "",
     "notes": "FP_GPU_TIMES=1 puts the GPU time of each pass and the triangles per view on the frame line. FP_SHADOW_EVERY=N redraws the wide shadow map every Nth frame while the light holds still (default 4). FP_GPU_SKIN=0 skins characters on the CPU, FP_CULL_THREADS sets the threads (workers.rs) that share the culling and the people's poses, skin and clothes; 1 leaves it all to the frame's own thread. Instances are looked at by neighbourhood (cull.rs); FP_HOODS=0 looks at every one, to compare. Leaves and grass draw their depth first and only what is seen of them is shaded (FP_CUTOUT_Z=0: every layer, to compare). Clusters, caves, cliffs and baked light are kept in FP_CACHE_DIR (else the user's cache folder), so only the first start builds them. Moving meshes get fewer triangles from afar, so that nothing shifts by a whole pixel (far.rs, FP_FAR=0 draws them whole). steps::now() names the step the last frame has reached, for a host that watches for freezes."
   },
@@ -2162,7 +2217,8 @@
       "crates/foreplay-motion",
       "crates/foreplay-showcase/src/play/hero/learned.rs",
       "crates/foreplay-showcase/src/play/hero/jump.rs",
-      "crates/foreplay-showcase/src/play/hero/fight.rs"
+      "crates/foreplay-showcase/src/play/hero/fight.rs",
+      "crates/foreplay-render/src/instinct_skin_palette.rs"
     ],
     "entry": [
       "bvh::parse",
@@ -2218,7 +2274,10 @@
       "foreplay_people::lands::Lands",
       "foreplay_people::playing::Player",
       "ice::Glider",
-      "ice::Runners"
+      "ice::Runners",
+      "AdviserBank",
+      "AdviserRoute",
+      "InstinctSkinPalettePass"
     ],
     "used_by": [],
     "controls": {},
@@ -2231,7 +2290,8 @@
     "license": "MPL-2.0",
     "docs": [
       "docs/LEARNED_ANIMATION.md",
-      "docs/design/instinct-animals.md"
+      "docs/design/instinct-animals.md",
+      "docs/ai/SPATIAL_INSTINCT.md"
     ],
     "repo": "",
     "notes": "Moves the player on foot in any direction (side steps, backing up, turning on the spot, jumps and landings included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
@@ -3081,10 +3141,14 @@
     "crate": "foreplay-showcase",
     "paths": [
       "crates/foreplay-showcase/src/play/app.rs",
+      "crates/foreplay-showcase/src/play/app/launch_macos.rs",
       "crates/foreplay-showcase/src/play/game.rs",
       "crates/foreplay-showcase/src/play/hud.rs",
       "crates/foreplay-showcase/src/play/mod.rs",
-      "crates/foreplay-showcase/src/launch.rs"
+      "crates/foreplay-showcase/src/launch.rs",
+      "crates/foreplay-showcase/src/launch/startup.rs",
+      "crates/foreplay-showcase/src/play/host.rs",
+      "crates/foreplay-showcase/src/play/weather_fx.rs"
     ],
     "entry": [
       "Game",
@@ -3102,7 +3166,9 @@
       "core"
     ],
     "license": "GPL-3.0-only",
-    "docs": [],
+    "docs": [
+      "docs/ai/ISLAND_STARTUP.md"
+    ],
     "repo": "",
     "notes": "Next: split the island out of IslandGame so a template can bring its own level (WorldQuery + Scene)."
   },
@@ -4013,13 +4079,17 @@
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
-      "crates/foreplay-gameplay/src/surface.rs"
+      "crates/foreplay-gameplay/src/surface.rs",
+      "crates/foreplay-gameplay/src/spatial.rs"
     ],
     "entry": [
       "SurfaceResponse",
       "MaterialMix",
       "Material",
-      "ContactPatch"
+      "ContactPatch",
+      "Perception",
+      "Observer",
+      "Forecast"
     ],
     "used_by": [
       "crates/foreplay-gameplay/src/vehicle/mod.rs"
@@ -4031,7 +4101,9 @@
       "core"
     ],
     "license": "MPL-2.0",
-    "docs": [],
+    "docs": [
+      "docs/ai/SPATIAL_INSTINCT.md"
+    ],
     "repo": "",
     "notes": ""
   },
@@ -4193,7 +4265,10 @@
       "paint_ground",
       "route_road_anisotropic",
       "grade_terrain_with_roads",
-      "GpuComputePool"
+      "GpuComputePool",
+      "advance_succession",
+      "ContactTrail",
+      "SoleLoad"
     ],
     "used_by": [
       "fernbank-island"
@@ -4208,7 +4283,8 @@
     "license": "MPL-2.0",
     "docs": [
       "docs/ai/README.md",
-      "docs/design/terrainforge.md"
+      "docs/design/terrainforge.md",
+      "docs/ai/SPATIAL_INSTINCT.md"
     ],
     "repo": "",
     "notes": "Called TerrainForge in docs/ai. Authoring and level generation: a game uses it to build or edit its world, and the island level reads the same height fields. Rocks bound to terrain come from RockForge (rockforge plugin)."
@@ -4334,18 +4410,21 @@
     "id": "town-lives",
     "name": "A town that lives by itself",
     "category": "world",
-    "summary": "People of the hill town with a home behind a real front door, a job, meals, money, sleep, friends and love. Eris decides what each does and why; a few have a body that walks there, sits down at the café, stands and talks, and goes home. Two who come to blows take it to the plaza and fight with bare hands; one goes down and gets up, and a sore leg limps until it has healed. The badly hurt turn pale, go to the clinic and lie in a bed of the hospital by the harbour until they are well. A day takes an hour. Whoever is inside a house is not drawn yet.",
+    "summary": "People of the hill town with a home behind a real front door, a job, meals, money, sleep, friends and love. Eris decides what each does and why; a few have a body that walks there, sits down at the café, stands and talks, and goes home. Two who come to blows take it to the plaza and fight with bare hands; one goes down and gets up, and a sore leg limps until it has healed. The badly hurt turn pale, go to the clinic and lie in a bed of the hospital by the harbour until they are well. They answer the player too: say hello with E, raise a gun, point it at somebody, walk behind them, hit or shoot them, and each does what they are like: talks, stands there, runs, goes to the police, hits back, or draws a gun of their own. A day takes an hour. Whoever is inside a house is not drawn yet.",
     "status": "experimental",
     "crate": "foreplay-showcase",
     "paths": [
       "crates/foreplay-showcase/src/play/lives.rs",
       "crates/foreplay-showcase/src/play/brawl.rs",
       "crates/foreplay-showcase/src/play/footpaths.rs",
-      "crates/foreplay-showcase/src/play/crowd.rs"
+      "crates/foreplay-showcase/src/play/crowd.rs",
+      "crates/foreplay-showcase/src/play/crowd/street.rs",
+      "crates/foreplay-showcase/src/play/crowd/blows.rs"
     ],
     "entry": [
       "Lives",
       "Crowd::live_here",
+      "Crowd::hello",
       "Footpaths"
     ],
     "used_by": [],

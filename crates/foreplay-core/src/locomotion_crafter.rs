@@ -1769,9 +1769,11 @@ impl PhaseSyncedBlendSpace {
 
     /// Adds a clip keyed by `speed_mps` and registers it in the internal sync group.
     pub fn add_clip(&mut self, speed_mps: f32, clip: AuthoredTrsClip) {
+        if !speed_mps.is_finite() {
+            return;
+        }
         self.clips.push((speed_mps, clip));
-        self.clips
-            .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        self.clips.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.rebuild_sync_entries();
     }
 
@@ -3162,6 +3164,14 @@ fn evaluate_style_overlay_pose(
 mod tests {
     use super::*;
 
+    /// Numerically stable shortest-arc geodesic angle between two unit quaternions.
+    /// Avoids `glam::Quat::angle_between`'s `acos_approx(abs(dot))` cancellation,
+    /// where a single `f32` ULP near `dot == 1.0` produces `6.91e-4 rad` (above `1e-4`).
+    fn quat_angle_exact(a: Quat, b: Quat) -> f32 {
+        let dq = a.normalize().conjugate() * b.normalize();
+        2.0 * Vec3::new(dq.x, dq.y, dq.z).length().atan2(dq.w.abs())
+    }
+
     fn yaw_from_quat(q: Quat) -> f32 {
         let fwd = q * Vec3::Z;
         fwd.x.atan2(fwd.z)
@@ -3386,11 +3396,10 @@ mod tests {
         let eval0 = inert.evaluate_at(&in_pose, 0.0);
         for i in 0..rig.bone_count() {
             assert!((eval0.joints[i].translation - out_pose.joints[i].translation).length() < 1e-4);
+            let angle = quat_angle_exact(eval0.joints[i].rotation, out_pose.joints[i].rotation);
             assert!(
-                eval0.joints[i]
-                    .rotation
-                    .angle_between(out_pose.joints[i].rotation)
-                    < 1e-4
+                angle < 1e-4,
+                "joint {i}: angle {angle:.3e} rad >= 1e-4"
             );
         }
 
@@ -3752,11 +3761,11 @@ mod tests {
                     .length()
                     < 1e-4
             );
+            let angle =
+                quat_angle_exact(eval_after_interrupt.joints[i].rotation, mid_pose.joints[i].rotation);
             assert!(
-                eval_after_interrupt.joints[i]
-                    .rotation
-                    .angle_between(mid_pose.joints[i].rotation)
-                    < 1e-4
+                angle < 1e-4,
+                "joint {i}: angle {angle:.3e} rad >= 1e-4"
             );
         }
     }
@@ -3883,5 +3892,36 @@ mod tests {
             left_swing_angle > right_swing_angle + 0.10,
             "limp_asymmetry=1.0 must noticeably attenuate right-leg swing ({left_swing_angle} vs {right_swing_angle})"
         );
+    }
+
+    #[test]
+    fn test_phase_synced_blend_space_ignores_nan_and_sorts_with_total_cmp() {
+        let rig = HumanoidRigMap::standard_humanoid();
+        let walk = LocomotionClipCrafter::synthesize_clip(
+            "Walk",
+            GaitArchetype::NeutralWalk,
+            &rig,
+            60.0,
+            1,
+        );
+        let sprint = LocomotionClipCrafter::synthesize_clip(
+            "Sprint",
+            GaitArchetype::HeroicSprint,
+            &rig,
+            60.0,
+            1,
+        );
+        let mut bs = PhaseSyncedBlendSpace::new("NanGuard");
+        bs.add_clip(sprint.authored_speed_mps, sprint.clone());
+        bs.add_clip(f32::NAN, walk.clone());
+        bs.add_clip(f32::INFINITY, walk.clone());
+        bs.add_clip(walk.authored_speed_mps, walk.clone());
+        assert_eq!(bs.clips.len(), 2);
+        assert!(bs.clips[0].0 <= bs.clips[1].0);
+
+        // Even if a NaN key is pushed directly into the public Vec, sorting stays panic-free.
+        bs.clips.push((f32::NAN, walk.clone()));
+        bs.add_clip(2.0, walk);
+        assert_eq!(bs.clips.len(), 4);
     }
 }

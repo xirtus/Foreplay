@@ -20,6 +20,55 @@ use bevy_ecs::prelude::Component;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::digest::SimHasher;
+
+/// Default round count consumed per trigger pull in [`FireMode::Burst`] when
+/// `WeaponSpec::shots_per_fire <= 1`.
+pub const DEFAULT_BURST_ROUNDS: u32 = 3;
+
+/// Upper finite ceiling for combat damage, armor, stamina, and poise magnitudes.
+/// Chosen so pairwise products (`<= 1e18`) can never overflow `f64::MAX`.
+pub const MAX_COMBAT_FINITE: f64 = 1e9;
+
+const MAX_CRIT_MULTIPLIER: f64 = 1e4;
+const MIN_ATTACHMENT_MUL: f64 = 1e-4;
+const MAX_ATTACHMENT_MUL: f64 = 1e4;
+
+/// Clamps `value` to `[min, max]`, mapping `NaN` to `min`, `-INF` to `min`, `+INF` to `max`,
+/// and normalizing `-0.0` to `+0.0`.
+#[inline]
+fn sanitize_bounded(value: f64, min: f64, max: f64) -> f64 {
+    let clamped = if value.is_nan() {
+        min
+    } else {
+        value.clamp(min, max)
+    };
+    if clamped == 0.0 { 0.0 } else { clamped }
+}
+
+/// Sanitizes an additive attachment stat delta: non-finite values map to `0.0`.
+#[inline]
+fn sanitize_additive_delta(value: f64) -> f64 {
+    if !value.is_finite() {
+        0.0
+    } else {
+        let clamped = value.clamp(-MAX_COMBAT_FINITE, MAX_COMBAT_FINITE);
+        if clamped == 0.0 { 0.0 } else { clamped }
+    }
+}
+
+/// Sanitizes a multiplicative attachment stat delta so it is always strictly finite and `> 0.0`.
+/// Non-finite values (`NaN`, `±INF`) map to the neutral multiplier `1.0`; `<= 0.0` clamps to
+/// `MIN_ATTACHMENT_MUL`.
+#[inline]
+fn sanitize_multiplier_delta(value: f64) -> f64 {
+    if !value.is_finite() {
+        1.0
+    } else {
+        value.clamp(MIN_ATTACHMENT_MUL, MAX_ATTACHMENT_MUL)
+    }
+}
+
 // ============================================================================
 // Row 13 — CombatSystem
 // ============================================================================
@@ -267,6 +316,18 @@ pub enum CombatError {
     UnsupportedFireMode,
 }
 
+/// Charge/release lifecycle for throwable equipment (`BP_Equipment_Throwable`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThrowableState {
+    #[default]
+    Idle,
+    Charging {
+        elapsed_ticks: u32,
+        max_charge_ticks: u32,
+    },
+    Released,
+}
+
 /// Per-entity runtime weapon combat state.
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WeaponCombatState {
@@ -278,6 +339,8 @@ pub struct WeaponCombatState {
     pub attack_elapsed_ticks: Option<u32>,
     pub combo_index: u8,
     pub hit_applied_this_swing: bool,
+    #[serde(default)]
+    pub throwable_state: ThrowableState,
 }
 
 impl WeaponCombatState {
@@ -297,6 +360,7 @@ impl WeaponCombatState {
             attack_elapsed_ticks: None,
             combo_index: 0,
             hit_applied_this_swing: false,
+            throwable_state: ThrowableState::Idle,
         }
     }
 
@@ -307,6 +371,58 @@ impl WeaponCombatState {
             Some(elapsed) => spec.attack_window.phase_at(elapsed),
             None => AttackPhase::Idle,
         }
+    }
+
+    /// Begins charging a throwable (`BP_Equipment_Throwable`).
+    ///
+    /// Rejects if reloading, on cooldown, mid-attack, or already charging.
+    pub fn begin_throw_charge(&mut self, max_charge_ticks: u32) -> Result<(), CombatError> {
+        if self.reload_remaining_ticks > 0 {
+            return Err(CombatError::Reloading {
+                remaining_ticks: self.reload_remaining_ticks,
+            });
+        }
+        if self.cooldown_remaining_ticks > 0 {
+            return Err(CombatError::OnCooldown {
+                remaining_ticks: self.cooldown_remaining_ticks,
+            });
+        }
+        if self.attack_elapsed_ticks.is_some()
+            || matches!(self.throwable_state, ThrowableState::Charging { .. })
+        {
+            return Err(CombatError::AttackInProgress);
+        }
+        self.throwable_state = ThrowableState::Charging {
+            elapsed_ticks: 0,
+            max_charge_ticks: max_charge_ticks.max(1),
+        };
+        Ok(())
+    }
+
+    /// Cancels an active throwable charge, returning the weapon cleanly to [`ThrowableState::Idle`]
+    /// so attacks can resume immediately (`HYPER_SPEC.md` §7 edge case).
+    ///
+    /// Returns `true` if a charge was actively cancelled.
+    pub fn cancel_throw_charge(&mut self) -> bool {
+        let was_charging = matches!(self.throwable_state, ThrowableState::Charging { .. });
+        self.throwable_state = ThrowableState::Idle;
+        was_charging
+    }
+
+    /// Releases a charging throwable, transitioning to [`ThrowableState::Released`] and returning
+    /// the normalized charge fraction in `[0.0, 1.0]`. Returns `None` if not currently charging.
+    pub fn release_throw(&mut self) -> Option<f64> {
+        let ThrowableState::Charging {
+            elapsed_ticks,
+            max_charge_ticks,
+        } = self.throwable_state
+        else {
+            return None;
+        };
+        let denom = max_charge_ticks.max(1);
+        let charge_ratio = f64::from(elapsed_ticks.min(denom)) / f64::from(denom);
+        self.throwable_state = ThrowableState::Released;
+        Some(charge_ratio)
     }
 
     /// Attempts to begin an attack, validating cooldown, reload, stamina, and ammo.
@@ -327,11 +443,13 @@ impl WeaponCombatState {
                 remaining_ticks: self.cooldown_remaining_ticks,
             });
         }
-        if self.attack_elapsed_ticks.is_some() {
+        if self.attack_elapsed_ticks.is_some()
+            || matches!(self.throwable_state, ThrowableState::Charging { .. })
+        {
             return Err(CombatError::AttackInProgress);
         }
-        let stamina_needed = spec.attributes.stamina_cost.max(0.0);
-        if *attacker_stamina < stamina_needed {
+        let stamina_needed = sanitize_bounded(spec.attributes.stamina_cost, 0.0, MAX_COMBAT_FINITE);
+        if !attacker_stamina.is_finite() || *attacker_stamina < stamina_needed {
             return Err(CombatError::InsufficientStamina {
                 needed: stamina_needed,
                 available: *attacker_stamina,
@@ -342,12 +460,27 @@ impl WeaponCombatState {
             if self.ammo_in_mag == 0 {
                 return Err(CombatError::OutOfAmmo);
             }
-            let consumed = spec.shots_per_fire.max(1).min(self.ammo_in_mag);
+            let desired_rounds = match self.active_fire_mode {
+                FireMode::Burst => {
+                    if spec.shots_per_fire > 1 {
+                        spec.shots_per_fire
+                    } else {
+                        DEFAULT_BURST_ROUNDS
+                    }
+                }
+                FireMode::Single | FireMode::Automatic => spec.shots_per_fire.max(1),
+            };
+            let consumed = desired_rounds.max(1).min(self.ammo_in_mag);
             self.ammo_in_mag -= consumed;
         }
 
         *attacker_stamina = (*attacker_stamina - stamina_needed).max(0.0);
-        self.attack_elapsed_ticks = Some(0);
+        self.throwable_state = ThrowableState::Idle;
+        self.attack_elapsed_ticks = if spec.attack_window.total_ticks() == 0 {
+            None
+        } else {
+            Some(0)
+        };
         self.hit_applied_this_swing = false;
         self.cooldown_remaining_ticks = spec.attributes.time_between_attacks_ticks;
         self.combo_index = self.combo_index.wrapping_add(1);
@@ -369,6 +502,7 @@ impl WeaponCombatState {
         }
         self.reload_remaining_ticks = spec.reload_ticks.max(1);
         self.attack_elapsed_ticks = None;
+        self.throwable_state = ThrowableState::Idle;
         Ok(())
     }
 
@@ -388,7 +522,7 @@ impl WeaponCombatState {
         Err(CombatError::UnsupportedFireMode)
     }
 
-    /// Advances cooldowns, reload timer, and active attack window by one 120 Hz tick.
+    /// Advances cooldowns, reload timer, throwable charge, and active attack window by one 120 Hz tick.
     pub fn step_tick(&mut self, spec: &WeaponSpec) {
         if self.cooldown_remaining_ticks > 0 {
             self.cooldown_remaining_ticks -= 1;
@@ -404,6 +538,14 @@ impl WeaponCombatState {
             }
         }
 
+        if let ThrowableState::Charging {
+            ref mut elapsed_ticks,
+            max_charge_ticks,
+        } = self.throwable_state
+        {
+            *elapsed_ticks = elapsed_ticks.saturating_add(1).min(max_charge_ticks);
+        }
+
         if let Some(elapsed) = self.attack_elapsed_ticks {
             let next = elapsed.saturating_add(1);
             if next >= spec.attack_window.total_ticks() {
@@ -413,6 +555,36 @@ impl WeaponCombatState {
                 self.attack_elapsed_ticks = Some(next);
             }
         }
+    }
+
+    /// Computes a canonical FNV-1a 64-bit digest over all weapon combat state.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = SimHasher::new();
+        h.write_u32(self.ammo_in_mag);
+        h.write_u32(self.reserve_ammo);
+        h.write_u8(self.active_fire_mode.bit());
+        h.write_u32(self.reload_remaining_ticks);
+        h.write_u32(self.cooldown_remaining_ticks);
+        h.write_bool(self.attack_elapsed_ticks.is_some());
+        if let Some(elapsed) = self.attack_elapsed_ticks {
+            h.write_u32(elapsed);
+        }
+        h.write_u8(self.combo_index);
+        h.write_bool(self.hit_applied_this_swing);
+        match self.throwable_state {
+            ThrowableState::Idle => h.write_u8(0),
+            ThrowableState::Charging {
+                elapsed_ticks,
+                max_charge_ticks,
+            } => {
+                h.write_u8(1);
+                h.write_u32(elapsed_ticks);
+                h.write_u32(max_charge_ticks);
+            }
+            ThrowableState::Released => h.write_u8(2),
+        }
+        h.finish()
     }
 }
 
@@ -448,17 +620,37 @@ pub fn resolve_attack_hit(
     current_tick: u64,
     crit_roll: f64,
 ) -> HitOutcome {
-    let base = attacker.base_damage.max(0.0);
-    let crit_chance = attacker.crit_chance.clamp(0.0, 1.0);
-    let crit_mult = attacker.crit_multiplier.max(1.0);
-    let is_crit = crit_chance > 0.0 && crit_roll >= 0.0 && crit_roll < crit_chance;
-    let raw_damage = if is_crit { base * crit_mult } else { base };
+    let base = sanitize_bounded(attacker.base_damage, 0.0, MAX_COMBAT_FINITE);
+    let crit_chance = sanitize_bounded(attacker.crit_chance, 0.0, 1.0);
+    let crit_mult = sanitize_bounded(attacker.crit_multiplier, 1.0, MAX_CRIT_MULTIPLIER);
+    let is_crit =
+        crit_chance > 0.0 && crit_roll.is_finite() && crit_roll >= 0.0 && crit_roll < crit_chance;
+    let raw_damage = sanitize_bounded(
+        if is_crit { base * crit_mult } else { base },
+        0.0,
+        MAX_COMBAT_FINITE,
+    );
 
-    let effective_armor = (defender_armor.max(0.0) - attacker.armor_penetration.max(0.0)).max(0.0);
-    let armor_reduction = effective_armor / (effective_armor + 100.0);
-    let mitigated_damage = raw_damage * (1.0 - armor_reduction);
+    let armor_pen = sanitize_bounded(attacker.armor_penetration, 0.0, MAX_COMBAT_FINITE);
+    let armor_reduction = if defender_armor.is_infinite() && defender_armor.is_sign_positive() {
+        1.0
+    } else {
+        let armor = sanitize_bounded(defender_armor, 0.0, MAX_COMBAT_FINITE);
+        let effective_armor = (armor - armor_pen).max(0.0);
+        let denom = effective_armor + 100.0;
+        if denom.is_finite() && denom > 0.0 {
+            (effective_armor / denom).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    };
+    let mitigated_damage = sanitize_bounded(
+        raw_damage * (1.0 - armor_reduction),
+        0.0,
+        MAX_COMBAT_FINITE,
+    );
 
-    let stun = attacker.stun_damage.max(0.0);
+    let stun = sanitize_bounded(attacker.stun_damage, 0.0, MAX_COMBAT_FINITE);
     let (final_damage, defense_outcome) = resolve_incoming_hit(
         mitigated_damage,
         stun,
@@ -473,7 +665,7 @@ pub fn resolve_attack_hit(
         final_damage,
         is_crit,
         stun_damage: stun,
-        stamina_spent: attacker.stamina_cost.max(0.0),
+        stamina_spent: sanitize_bounded(attacker.stamina_cost, 0.0, MAX_COMBAT_FINITE),
         defense_outcome,
     }
 }
@@ -540,8 +732,8 @@ impl DefenseState {
     /// Creates a fresh defense state with full stamina and poise.
     #[must_use]
     pub fn new(max_stamina: f64, max_poise: f64) -> Self {
-        let s = max_stamina.max(0.0);
-        let p = max_poise.max(0.0);
+        let s = sanitize_bounded(max_stamina, 0.0, MAX_COMBAT_FINITE);
+        let p = sanitize_bounded(max_poise, 0.0, MAX_COMBAT_FINITE);
         Self {
             blocking: false,
             guard_raised_tick: None,
@@ -561,6 +753,7 @@ impl DefenseState {
         if !attrs.can_defend
             || self.guard_broken_remaining_ticks > 0
             || self.stagger_remaining_ticks > 0
+            || !self.stamina.is_finite()
             || self.stamina <= 0.0
         {
             return false;
@@ -586,9 +779,26 @@ impl DefenseState {
         if self.guard_broken_remaining_ticks > 0 {
             self.guard_broken_remaining_ticks -= 1;
             if self.guard_broken_remaining_ticks == 0 {
-                self.poise = attrs.max_poise.max(0.0);
+                self.poise = sanitize_bounded(attrs.max_poise, 0.0, MAX_COMBAT_FINITE);
             }
         }
+    }
+
+    /// Computes a canonical FNV-1a 64-bit digest over all defense state.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = SimHasher::new();
+        h.write_bool(self.blocking);
+        h.write_bool(self.guard_raised_tick.is_some());
+        if let Some(tick) = self.guard_raised_tick {
+            h.write_u64(tick);
+        }
+        h.write_f64(self.stamina);
+        h.write_f64(self.max_stamina);
+        h.write_f64(self.poise);
+        h.write_u32(self.guard_broken_remaining_ticks);
+        h.write_u32(self.stagger_remaining_ticks);
+        h.finish()
     }
 }
 
@@ -626,10 +836,16 @@ pub fn resolve_incoming_hit(
     state: &mut DefenseState,
     attrs: &DefenseAttributes,
 ) -> (f64, DefenseOutcome) {
-    let damage = incoming_damage.max(0.0);
-    let stun = stun_damage.max(0.0);
+    let damage = sanitize_bounded(incoming_damage, 0.0, MAX_COMBAT_FINITE);
+    let stun = sanitize_bounded(stun_damage, 0.0, MAX_COMBAT_FINITE);
+    state.stamina = sanitize_bounded(state.stamina, 0.0, MAX_COMBAT_FINITE);
+    state.poise = sanitize_bounded(state.poise, 0.0, MAX_COMBAT_FINITE);
 
-    if !attrs.can_defend || !state.blocking || state.guard_broken_remaining_ticks > 0 {
+    if !attrs.can_defend
+        || !state.blocking
+        || state.guard_broken_remaining_ticks > 0
+        || state.stagger_remaining_ticks > 0
+    {
         return (damage, DefenseOutcome::Unblocked);
     }
 
@@ -643,17 +859,27 @@ pub fn resolve_incoming_hit(
         );
     }
 
-    let base_stamina_cost = damage * attrs.guard_stamina_drain_per_damage.max(0.0);
+    let block_mitigation = sanitize_bounded(attrs.block_mitigation, 0.0, 1.0);
+    let drain_per_damage =
+        sanitize_bounded(attrs.guard_stamina_drain_per_damage, 0.0, MAX_COMBAT_FINITE);
+    let parry_stamina_scale = sanitize_bounded(attrs.parry_stamina_scale, 0.0, 1.0);
+    let parry_reflect_fraction =
+        sanitize_bounded(attrs.parry_reflect_fraction, 0.0, MAX_COMBAT_FINITE);
+    let base_stamina_cost = damage * drain_per_damage;
 
-    // 1. Check perfect-parry window.
-    if let Some(raised_tick) = state.guard_raised_tick
+    // 1. Check perfect-parry window (requires positive stamina).
+    if state.stamina > 0.0
+        && let Some(raised_tick) = state.guard_raised_tick
         && current_tick >= raised_tick
         && (current_tick - raised_tick) <= u64::from(attrs.perfect_parry_window_ticks)
     {
-        let parry_stamina =
-            (base_stamina_cost * attrs.parry_stamina_scale.clamp(0.0, 1.0)).min(state.stamina);
+        let parry_stamina = (base_stamina_cost * parry_stamina_scale).min(state.stamina);
         state.stamina = (state.stamina - parry_stamina).max(0.0);
-        let reflected = damage * attrs.parry_reflect_fraction.max(0.0);
+        if state.stamina == 0.0 {
+            state.blocking = false;
+            state.guard_raised_tick = None;
+        }
+        let reflected = sanitize_bounded(damage * parry_reflect_fraction, 0.0, MAX_COMBAT_FINITE);
         return (
             0.0,
             DefenseOutcome::PerfectParry {
@@ -665,16 +891,17 @@ pub fn resolve_incoming_hit(
     }
 
     // 2. Check stamina exhaustion or poise depletion -> guard break.
-    let stamina_exhausted = base_stamina_cost > state.stamina;
+    let stamina_exhausted = base_stamina_cost > state.stamina || state.stamina == 0.0;
     let poise_broken = stun > 0.0 && stun >= state.poise;
     if stamina_exhausted || poise_broken {
         let drained = state.stamina.min(base_stamina_cost);
-        let absorbed_ratio = if base_stamina_cost > 0.0 {
+        let absorbed_ratio = if base_stamina_cost > 0.0 && base_stamina_cost.is_finite() {
             (drained / base_stamina_cost).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let mitigated = damage * attrs.block_mitigation.clamp(0.0, 1.0) * absorbed_ratio;
+        let mitigated =
+            sanitize_bounded(damage * block_mitigation * absorbed_ratio, 0.0, damage);
         let overflow_damage = (damage - mitigated).max(0.0);
 
         state.stamina = (state.stamina - drained).max(0.0);
@@ -696,7 +923,7 @@ pub fn resolve_incoming_hit(
     // 3. Standard block succeeds.
     state.stamina = (state.stamina - base_stamina_cost).max(0.0);
     state.poise = (state.poise - stun).max(0.0);
-    let damage_mitigated = damage * attrs.block_mitigation.clamp(0.0, 1.0);
+    let damage_mitigated = sanitize_bounded(damage * block_mitigation, 0.0, damage);
     let chip_damage = (damage - damage_mitigated).max(0.0);
 
     (
@@ -822,6 +1049,15 @@ pub struct AttachmentLoadout {
     equipped: Vec<WeaponAttachmentSpec>,
 }
 
+/// Fully compiled weapon specification including effective attachment handling scales
+/// (`recoil_scale` and `spread_scale`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EffectiveWeaponStats {
+    pub weapon: WeaponSpec,
+    pub recoil_scale: f64,
+    pub spread_scale: f64,
+}
+
 impl AttachmentLoadout {
     /// Creates an empty loadout for a weapon with `weapon_compatibility_mask`.
     #[must_use]
@@ -907,41 +1143,78 @@ impl AttachmentLoadout {
 
     /// Aggregates all equipped attachment stat deltas in canonical slot order
     /// (mirrors `BFL_WeaponAttachment::Combines the assigned attributes`).
+    ///
+    /// Sanitizes non-finite additive deltas to `0.0` and keeps all multiplicative
+    /// deltas (`damage_mul`, `range_mul`, `recoil_mul`, `spread_mul`) strictly
+    /// finite and positive.
     #[must_use]
     pub fn aggregate_delta(&self) -> AttachmentStatDelta {
         let mut total = AttachmentStatDelta::default();
         for att in &self.equipped {
             let d = &att.stat_delta;
-            total.damage_add += d.damage_add;
-            total.damage_mul *= d.damage_mul;
-            total.crit_chance_add += d.crit_chance_add;
-            total.crit_multiplier_add += d.crit_multiplier_add;
-            total.armor_penetration_add += d.armor_penetration_add;
+            total.damage_add =
+                sanitize_additive_delta(total.damage_add + sanitize_additive_delta(d.damage_add));
+            total.damage_mul = sanitize_multiplier_delta(
+                total.damage_mul * sanitize_multiplier_delta(d.damage_mul),
+            );
+            total.crit_chance_add = sanitize_additive_delta(
+                total.crit_chance_add + sanitize_additive_delta(d.crit_chance_add),
+            );
+            total.crit_multiplier_add = sanitize_additive_delta(
+                total.crit_multiplier_add + sanitize_additive_delta(d.crit_multiplier_add),
+            );
+            total.armor_penetration_add = sanitize_additive_delta(
+                total.armor_penetration_add + sanitize_additive_delta(d.armor_penetration_add),
+            );
             total.mag_size_add = total.mag_size_add.saturating_add(d.mag_size_add);
             total.reload_ticks_delta = total
                 .reload_ticks_delta
                 .saturating_add(d.reload_ticks_delta);
-            total.range_mul *= d.range_mul;
-            total.recoil_mul *= d.recoil_mul;
-            total.spread_mul *= d.spread_mul;
+            total.range_mul = sanitize_multiplier_delta(
+                total.range_mul * sanitize_multiplier_delta(d.range_mul),
+            );
+            total.recoil_mul = sanitize_multiplier_delta(
+                total.recoil_mul * sanitize_multiplier_delta(d.recoil_mul),
+            );
+            total.spread_mul = sanitize_multiplier_delta(
+                total.spread_mul * sanitize_multiplier_delta(d.spread_mul),
+            );
         }
         total
     }
 
-    /// Compiles an effective [`WeaponSpec`] by applying all equipped attachment modifiers.
+    /// Compiles an [`EffectiveWeaponStats`] applying all equipped attachment modifiers,
+    /// including `recoil_mul` (`recoil_scale`) and `spread_mul` (`spread_scale`).
     #[must_use]
-    pub fn apply_to_weapon(&self, base: &WeaponSpec) -> WeaponSpec {
+    pub fn apply_to_weapon_full(&self, base: &WeaponSpec) -> EffectiveWeaponStats {
         let delta = self.aggregate_delta();
         let mut out = base.clone();
-        out.attributes.base_damage =
-            ((base.attributes.base_damage + delta.damage_add) * delta.damage_mul).max(0.0);
+        let base_damage = sanitize_bounded(base.attributes.base_damage, 0.0, MAX_COMBAT_FINITE);
+        let base_crit_chance = sanitize_bounded(base.attributes.crit_chance, 0.0, 1.0);
+        let base_crit_mult =
+            sanitize_bounded(base.attributes.crit_multiplier, 1.0, MAX_CRIT_MULTIPLIER);
+        let base_armor_pen =
+            sanitize_bounded(base.attributes.armor_penetration, 0.0, MAX_COMBAT_FINITE);
+        let base_range = sanitize_bounded(base.range_m, 0.1, MAX_COMBAT_FINITE);
+
+        out.attributes.base_damage = sanitize_bounded(
+            (base_damage + delta.damage_add).max(0.0) * delta.damage_mul,
+            0.0,
+            MAX_COMBAT_FINITE,
+        );
         out.attributes.crit_chance =
-            (base.attributes.crit_chance + delta.crit_chance_add).clamp(0.0, 1.0);
-        out.attributes.crit_multiplier =
-            (base.attributes.crit_multiplier + delta.crit_multiplier_add).max(1.0);
-        out.attributes.armor_penetration =
-            (base.attributes.armor_penetration + delta.armor_penetration_add).max(0.0);
-        out.range_m = (base.range_m * delta.range_mul).max(0.1);
+            sanitize_bounded(base_crit_chance + delta.crit_chance_add, 0.0, 1.0);
+        out.attributes.crit_multiplier = sanitize_bounded(
+            base_crit_mult + delta.crit_multiplier_add,
+            1.0,
+            MAX_CRIT_MULTIPLIER,
+        );
+        out.attributes.armor_penetration = sanitize_bounded(
+            base_armor_pen + delta.armor_penetration_add,
+            0.0,
+            MAX_COMBAT_FINITE,
+        );
+        out.range_m = sanitize_bounded(base_range * delta.range_mul, 0.1, MAX_COMBAT_FINITE);
 
         if matches!(base.kind, WeaponKind::Ranged { .. }) {
             let mag = i64::from(base.max_mag_rounds) + i64::from(delta.mag_size_add);
@@ -949,7 +1222,17 @@ impl AttachmentLoadout {
             let reload = i64::from(base.reload_ticks) + i64::from(delta.reload_ticks_delta);
             out.reload_ticks = reload.clamp(1, i64::from(u32::MAX)) as u32;
         }
-        out
+        EffectiveWeaponStats {
+            weapon: out,
+            recoil_scale: delta.recoil_mul,
+            spread_scale: delta.spread_mul,
+        }
+    }
+
+    /// Compiles an effective [`WeaponSpec`] by applying all equipped attachment modifiers.
+    #[must_use]
+    pub fn apply_to_weapon(&self, base: &WeaponSpec) -> WeaponSpec {
+        self.apply_to_weapon_full(base).weapon
     }
 
     /// Returns all active visual/audio overrides in canonical slot order.
@@ -960,6 +1243,50 @@ impl AttachmentLoadout {
             overrides.extend_from_slice(&att.visual_overrides);
         }
         overrides
+    }
+
+    /// Computes a canonical, insertion-order-independent FNV-1a 64-bit digest over this loadout.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = SimHasher::new();
+        h.write_u64(self.weapon_compatibility_mask);
+        h.write_u32(self.equipped.len() as u32);
+        for att in &self.equipped {
+            h.write_u32(att.id);
+            h.write_u32(att.socket_tag);
+            h.write_u8(att.slot as u8);
+            h.write_u64(att.compatibility_mask);
+            h.write_u8(att.conflict_slots_mask);
+            let d = &att.stat_delta;
+            h.write_f64(d.damage_add);
+            h.write_f64(d.damage_mul);
+            h.write_f64(d.crit_chance_add);
+            h.write_f64(d.crit_multiplier_add);
+            h.write_f64(d.armor_penetration_add);
+            h.write_i32(d.mag_size_add);
+            h.write_i32(d.reload_ticks_delta);
+            h.write_f64(d.range_mul);
+            h.write_f64(d.recoil_mul);
+            h.write_f64(d.spread_mul);
+            h.write_u32(att.visual_overrides.len() as u32);
+            for ov in &att.visual_overrides {
+                match *ov {
+                    AttachmentVisualOverride::MuzzleVfx(id) => {
+                        h.write_u8(1);
+                        h.write_u32(id);
+                    }
+                    AttachmentVisualOverride::FireSound(id) => {
+                        h.write_u8(2);
+                        h.write_u32(id);
+                    }
+                    AttachmentVisualOverride::SilencerSound(id) => {
+                        h.write_u8(3);
+                        h.write_u32(id);
+                    }
+                }
+            }
+        }
+        h.finish()
     }
 }
 

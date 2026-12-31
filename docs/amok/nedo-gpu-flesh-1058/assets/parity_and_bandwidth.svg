@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 500" width="980" height="500" role="img" aria-label="Wave 5 Upload Bandwidth Compression and Parity Scorecard">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#11141f"/>
+      <stop offset="100%" stop-color="#0b0d14"/>
+    </linearGradient>
+    <linearGradient id="gold2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d49d35"/>
+      <stop offset="100%" stop-color="#f3cf7a"/>
+    </linearGradient>
+    <linearGradient id="cyan2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2bb8c2"/>
+      <stop offset="100%" stop-color="#6ff2f6"/>
+    </linearGradient>
+    <linearGradient id="green2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#6ee7b7"/>
+    </linearGradient>
+  </defs>
+  <rect width="980" height="500" rx="16" fill="url(#bg2)" stroke="#262a3a" stroke-width="1.5"/>
+
+  <text x="34" y="42" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="21" font-weight="700">Host-to-GPU Upload Compression &amp; Exact Numerical Parity Scorecard</text>
+  <text x="34" y="64" fill="#98a0b8" font-family="ui-monospace,Menlo,monospace" font-size="12">100-Person Crowd Bandwidth (Log10 KB/Frame) + Verified CPU-Oracle Parity &amp; Portability Limits</text>
+
+  <!-- Left Panel: Upload Bandwidth -->
+  <rect x="34" y="84" width="444" height="384" rx="12" fill="#151926" stroke="#262a3a"/>
+  <text x="54" y="114" fill="#e5b85b" font-family="ui-monospace,Menlo,monospace" font-size="12" font-weight="700">100-PERSON FLESH UPLOAD / FRAME (LOG10 KB)</text>
+
+  <!-- Legacy 30,608 KB -> bar width 360 -->
+  <text x="54" y="148" fill="#cbd2e4" font-family="-apple-system,Inter,sans-serif" font-size="13" font-weight="600">Legacy Skin Upload (1.84M verts x 16 B)</text>
+  <rect x="54" y="158" width="380" height="24" rx="5" fill="#47516b"/>
+  <text x="64" y="174" fill="#ffffff" font-family="ui-monospace,Menlo,monospace" font-size="11.5" font-weight="700">30,609 KB / frame (1.0x baseline)</text>
+
+  <!-- Wave 4 Resident DualBone 32B: 801.6 KB -> log10(801.6)=2.904 vs log10(30609)=4.486 (scale from 100 KB=2.0 -> (v-2)/2.5 * 380) -->
+  <text x="54" y="216" fill="#cbd2e4" font-family="-apple-system,Inter,sans-serif" font-size="13" font-weight="600">Wave 4 Resident (DualBone 32 B + CPU muscles)</text>
+  <rect x="54" y="226" width="248" height="24" rx="5" fill="#f59e0b"/>
+  <text x="64" y="242" fill="#0b0d14" font-family="ui-monospace,Menlo,monospace" font-size="11.5" font-weight="700">801.6 KB / frame (38.2x smaller)</text>
+
+  <!-- Wave 5 DualBone16 + CPU muscles: 446.4 KB -->
+  <text x="54" y="284" fill="#cbd2e4" font-family="-apple-system,Inter,sans-serif" font-size="13" font-weight="600">Wave 5 DualBone16 (16 B/bone + CPU muscles)</text>
+  <rect x="54" y="294" width="182" height="24" rx="5" fill="url(#gold2)"/>
+  <text x="64" y="310" fill="#0b0d14" font-family="ui-monospace,Menlo,monospace" font-size="11.5" font-weight="700">446.4 KB / frame (68.6x smaller)</text>
+
+  <!-- Wave 5 DualBone16 + GPU muscles attached: 360.0 KB -->
+  <text x="54" y="352" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="13" font-weight="700">Wave 5 DualBone16 + GPU Muscles Attached</text>
+  <rect x="54" y="362" width="154" height="26" rx="5" fill="url(#cyan2)"/>
+  <text x="216" y="379" fill="#6ff2f6" font-family="ui-monospace,Menlo,monospace" font-size="12" font-weight="700">360.0 KB (85.0x cut)</text>
+
+  <!-- Summary note -->
+  <rect x="54" y="408" width="404" height="44" rx="8" fill="#10131e" stroke="#2a3146"/>
+  <text x="68" y="427" fill="#98a0b8" font-family="ui-monospace,Menlo,monospace" font-size="11">All 3 shaders respect wgpu::Limits::default():</text>
+  <text x="68" y="443" fill="#6ee7b7" font-family="ui-monospace,Menlo,monospace" font-size="11">&lt;= 8 storage buffers/stage &#8226; &lt;= 10.8 KB SRAM &#8226; 0 unsafe</text>
+
+  <!-- Right Panel: Exact Parity Scorecard -->
+  <rect x="498" y="84" width="448" height="384" rx="12" fill="#151926" stroke="#262a3a"/>
+  <text x="518" y="114" fill="#5ce1e6" font-family="ui-monospace,Menlo,monospace" font-size="12" font-weight="700">CPU-ORACLE PARITY &amp; SAFETY RECEIPTS</text>
+
+  <!-- Rows -->
+  <g font-family="ui-monospace,Menlo,monospace" font-size="11.5">
+    <rect x="518" y="130" width="408" height="46" rx="8" fill="#10131e" stroke="#24353a"/>
+    <text x="532" y="149" fill="#eef0f6" font-weight="700">NedoNetGpu vs Savile CPU forward_into</text>
+    <text x="532" y="166" fill="#6ee7b7">moves = 0.00000000 &#8226; dirs = 1.02e-6 &#8226; alpha = 0.0</text>
+
+    <rect x="518" y="186" width="408" height="46" rx="8" fill="#10131e" stroke="#24353a"/>
+    <text x="532" y="205" fill="#eef0f6" font-weight="700">NedoClothBatchGpu Grad &amp; 17-Capsule SDF</text>
+    <text x="532" y="222" fill="#6ee7b7">grad_rel = 1.2e-7 &#8226; E -30.90% &#8226; pen = 0.0000 mm</text>
+
+    <rect x="518" y="242" width="408" height="46" rx="8" fill="#10131e" stroke="#24353a"/>
+    <text x="532" y="261" fill="#eef0f6" font-weight="700">MovingMusclesBatchGpu (30f Full read_at)</text>
+    <text x="532" y="278" fill="#6ee7b7">stretch 0.00517 &#8226; effort 0.00138 &#8226; thick 0.00605</text>
+
+    <rect x="518" y="298" width="408" height="46" rx="8" fill="#10131e" stroke="#24353a"/>
+    <text x="532" y="317" fill="#eef0f6" font-weight="700">ResidentFleshBatchGpu DualBone16 (30f)</text>
+    <text x="532" y="334" fill="#6ee7b7">skin max 0.147 mm &#8226; flesh rms 0.42-0.90 mm &#8226; rigid 0</text>
+
+    <rect x="518" y="354" width="408" height="46" rx="8" fill="#10131e" stroke="#24353a"/>
+    <text x="532" y="373" fill="#eef0f6" font-weight="700">Hanger::hang_multigrid (18/18 Sweep)</text>
+    <text x="532" y="390" fill="#6ee7b7">0 / 0 crossings (down from 13) &#8226; 1,312 vs 1,382 v</text>
+
+    <rect x="518" y="410" width="408" height="42" rx="8" fill="#141a14" stroke="#2d5a3b"/>
+    <text x="532" y="435" fill="#4ade80" font-weight="700">FINAL GAP_AUDITOR VERDICT: SHIP (0 P0 / 0 P1)</text>
+  </g>
+
+  <text x="34" y="488" fill="#6f7894" font-family="ui-monospace,Menlo,monospace" font-size="10.5">All values extracted verbatim from unified v2 test &amp; release benchmark runs (9/9 gates PASS, 0 warnings).</text>
+</svg>

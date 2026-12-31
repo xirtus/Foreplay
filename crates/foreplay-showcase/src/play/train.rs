@@ -10,7 +10,7 @@ use crate::mesh::{Mesh, Vertex, mat};
 use crate::railway::{self, Railway};
 use bevy_math::{Affine3A, Mat4, Vec2, Vec3};
 use foreplay_rail::bench::{Bench, Shop, bench_id, poses};
-use foreplay_rail::lite::{Lite, Piece, STEPS, Step, cook_id};
+use foreplay_rail::lite::{Lite, Piece, STEPS};
 use foreplay_rail::ride::{Cars, Driver, Pace, Plan, Running};
 use foreplay_rail::model::{Door, Way};
 use foreplay_rail::track::bays;
@@ -18,8 +18,10 @@ use foreplay_rail::train::{Stock, Working, puffs};
 use foreplay_rail::{cab, engine};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
+
+mod cache;
 
 /// Bones, pages and corners of one piece, ready to draw.
 #[derive(Clone, Debug)]
@@ -41,7 +43,7 @@ struct Look {
     doors: Vec<Door>,
     /// The finest step weighs more than all the others: it stays in its file until someone comes
     /// close. Without a file it is `steps[0]`.
-    fine: Option<PathBuf>,
+    fine: Option<cache::Fine>,
     close: Mutex<Close>,
 }
 
@@ -61,17 +63,17 @@ const LEAVE: f32 = 45.0;
 impl Look {
     /// The finest step for somebody `far` away; `None` while it is on its way.
     fn close(&self, far: f32, wait: bool) -> Option<Arc<Vec<Part>>> {
-        let path = self.fine.as_ref()?;
+        let fine = self.fine.as_ref()?;
         let mut c = self.close.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if far > LEAVE {
             *c = Close::Away;
         } else if far < FETCH && matches!(*c, Close::Away) {
             let (tell, from) = std::sync::mpsc::channel();
-            let path = path.clone();
+            let fine = fine.clone();
             let spawned = std::thread::Builder::new().name("train near".into()).spawn(move || {
-                let step = file::read(&path).and_then(|b| Lite::from_bytes(&b)).and_then(|l| l.steps.into_iter().next());
+                let step = fine.read();
                 // nobody listens any more: they have walked away
-                let _ = tell.send(step.unwrap_or_default().into_iter().map(part).collect());
+                let _ = tell.send(step.into_iter().map(part).collect());
             });
             if spawned.is_ok() {
                 *c = Close::Coming(from);
@@ -83,7 +85,6 @@ impl Look {
                 *c = Close::Here(Arc::new(g));
             }
         }
-        // an empty step is a file that went away: the next step does
         if let Close::Here(p) = &*c { (!p.is_empty()).then(|| p.clone()) } else { None }
     }
 }
@@ -111,7 +112,7 @@ fn vertex(d: &foreplay_rail::lite::Dot, clear: bool) -> Vertex {
     }
 }
 
-fn look(l: Lite, doors: Vec<Door>, fine: Option<PathBuf>) -> Look {
+fn look(l: Lite, doors: Vec<Door>, fine: Option<cache::Fine>) -> Look {
     let image = |w: u32, h: u32, b: Vec<u8>| -> Texture { Arc::new(image::RgbaImage::from_raw(w, h, b).expect("a whole page")) };
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for d in l.steps.iter().flatten().flat_map(|p| &p.dots) {
@@ -129,31 +130,6 @@ fn look(l: Lite, doors: Vec<Door>, fine: Option<PathBuf>) -> Look {
 }
 
 const NAME: &str = "train-";
-
-/// Reads a light model from its files, or works it out and writes them. The finest step has a file
-/// of its own, named in the answer, when there is a coarser one; `steps[0]` is empty then.
-fn fetch(name: &str, id: u64, make: impl FnOnce() -> Lite) -> (Lite, Option<PathBuf>) {
-    let folder = if cfg!(test) { None } else { file::folder() };
-    let path = |part: &str| folder.as_ref().map(|d| d.join(format!("{NAME}{name}{part}-{id:016x}.bin")));
-    let (all, fine) = (path("_far"), path("_near"));
-    if let Some(l) = all.as_deref().and_then(file::read).and_then(|b| Lite::from_bytes(&b)) {
-        let split = l.steps.first().is_some_and(Vec::is_empty);
-        if !split || fine.as_ref().is_some_and(|f| f.exists()) {
-            return (l, fine.filter(|_| split));
-        }
-    }
-    let mut l = make();
-    let keep = |p: &Path, part: &str, l: &Lite| file::write(p, &format!("{NAME}{name}{part}-"), &l.to_bytes()).map_err(|e| crate::load_log::note(&format!("[train] {name} not kept: {e}"))).is_ok();
-    let mut apart = None;
-    if l.steps.len() > 1 && let Some(p) = fine {
-        let near = Lite { pages: vec![], steps: vec![std::mem::take(&mut l.steps[0])] };
-        if keep(&p, "_near", &near) { apart = Some(p) } else { l.steps[0] = near.steps.into_iter().next().unwrap_or_default() }
-    }
-    if let Some(p) = all {
-        keep(&p, "_far", &l);
-    }
-    (l, apart)
-}
 
 /// Vehicles that differ only in their number share a model.
 fn kind(s: Stock) -> &'static str {
@@ -182,31 +158,22 @@ const VARIANTS: u32 = 6;
 
 fn work(rail: &Railway, tell: &std::sync::mpsc::Sender<News>) {
     let t = std::time::Instant::now();
-    let id = cook_id();
-    let near = [Step { fine: 0.0025, long: 9.0, least: 0.0, painted: true }];
-    let looks = (0..VARIANTS).map(|v| look(fetch(&format!("bay{v}"), id, || Lite::new(&railway::near_bay(&rail.track, v), &[], &near)).0, vec![], None)).collect();
+    let dir = if cfg!(test) { None } else { file::folder() };
+    let looks = (0..VARIANTS).map(|v| cache::bay(dir.as_deref(), &rail.track, v)).collect();
     if tell.send(News::Bays(looks)).is_err() {
         return;
     }
     let straight = foreplay_rail::alignment::Alignment::straight(400.0, 50.0);
     let rest = rail.train.at(&straight, 0.0);
     let mut known: HashMap<&str, (Option<Arc<Plan>>, Arc<Look>)> = HashMap::new();
+    let mut restored = 0;
     for (i, s) in rail.train.stock.iter().enumerate() {
-        let (plan, look) = known.entry(kind(*s)).or_insert_with(|| {
-            let model = s.build();
-            // pipes and rods want a finer hand than rooms
-            let mut steps = STEPS;
-            if matches!(s, Stock::Engine | Stock::Tender) {
-                (steps[0].fine, steps[1].fine) = (0.0005, 0.002);
-            }
-            let (l, fine) = fetch(kind(*s), id, || Lite::new(&model, &rest[i].pose, &steps));
-            (s.plan(&model).map(Arc::new), Arc::new(look(l, model.doors, fine)))
-        });
+        let (plan, look) = known.entry(kind(*s)).or_insert_with(|| cache::car(dir.as_deref(), *s, &rest[i].pose, &mut restored));
         if tell.send(News::Car(i, plan.clone(), look.clone())).is_err() {
             return;
         }
     }
-    crate::load_log::note(&format!("[train] ready in {:?}", t.elapsed()));
+    crate::load_log::note(&format!("[train] ready in {:?}, {restored} stock kinds restored, {} cooked", t.elapsed(), known.len() - restored));
 }
 
 /// A vehicle that can be opened: its pieces, each on a bone of its own.

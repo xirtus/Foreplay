@@ -19,22 +19,35 @@ pub struct Soup {
 #[must_use]
 pub fn nets(g: &Grid) -> Soup {
     let [nx, ny, nz] = g.n;
-    let mut id = vec![u32::MAX; g.v.len()];
+    let nxy = nx * ny;
+    let v = &g.v;
+    let mut id = vec![u32::MAX; v.len()];
     let mut m = Soup::default();
     let at = |x: usize, y: usize, z: usize| x + nx * (y + ny * z);
+    let corner_offsets = [0, 1, nx, nx + 1, nxy, nxy + 1, nxy + nx, nxy + nx + 1];
     for z in 0..nz - 1 {
+        let z_off = z * nxy;
         for y in 0..ny - 1 {
+            let y_off = z_off + y * nx;
             for x in 0..nx - 1 {
-                let c: [f32; 8] =
-                    std::array::from_fn(|k| g.at(x + (k & 1), y + (k >> 1 & 1), z + (k >> 2 & 1)));
-                let inside = c.iter().filter(|v| **v < 0.0).count();
-                if inside == 0 || inside == 8 {
+                let k0 = y_off + x;
+                let mut c = [0.0f32; 8];
+                let mut mask = 0u8;
+                for ci in 0..8 {
+                    let val = v[k0 + corner_offsets[ci]];
+                    c[ci] = val;
+                    if val < 0.0 {
+                        mask |= 1u8 << ci;
+                    }
+                }
+                if mask == 0 || mask == 0xFF {
                     continue;
                 }
                 let (mut s, mut n) = (Vec3::ZERO, 0.0);
                 for a in 0..8usize {
+                    let a_in = (mask & (1u8 << a)) != 0;
                     for b in [a | 1, a | 2, a | 4] {
-                        if b != a && (c[a] < 0.0) != (c[b] < 0.0) {
+                        if b != a && a_in != ((mask & (1u8 << b)) != 0) {
                             let t = c[a] / (c[a] - c[b]);
                             let q = |k: usize| {
                                 Vec3::new((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2 & 1) as f32)
@@ -56,7 +69,7 @@ pub fn nets(g: &Grid) -> Soup {
                     base + Vec3::splat(0.02 * g.h),
                     base + Vec3::splat(0.98 * g.h),
                 );
-                id[at(x, y, z)] = m.p.len() as u32;
+                id[k0] = m.p.len() as u32;
                 m.p.push(p);
             }
         }
@@ -77,36 +90,39 @@ pub fn nets(g: &Grid) -> Soup {
     };
     let pos = std::mem::take(&mut m.p);
     for z in 1..nz - 1 {
+        let z_off = z * nxy;
         for y in 1..ny - 1 {
+            let y_off = z_off + y * nx;
             for x in 1..nx - 1 {
-                let v = g.at(x, y, z) < 0.0;
-                if v != (g.at(x + 1, y, z) < 0.0) {
+                let k0 = y_off + x;
+                let s0 = v[k0] < 0.0;
+                if s0 != (v[k0 + 1] < 0.0) {
                     quad(
                         at(x, y - 1, z - 1),
                         at(x, y, z - 1),
-                        at(x, y, z),
+                        k0,
                         at(x, y - 1, z),
-                        !v,
+                        !s0,
                         &pos,
                     );
                 }
-                if v != (g.at(x, y + 1, z) < 0.0) {
+                if s0 != (v[k0 + nx] < 0.0) {
                     quad(
                         at(x - 1, y, z - 1),
                         at(x - 1, y, z),
-                        at(x, y, z),
+                        k0,
                         at(x, y, z - 1),
-                        !v,
+                        !s0,
                         &pos,
                     );
                 }
-                if v != (g.at(x, y, z + 1) < 0.0) {
+                if s0 != (v[k0 + nxy] < 0.0) {
                     quad(
                         at(x - 1, y - 1, z),
                         at(x, y - 1, z),
-                        at(x, y, z),
+                        k0,
                         at(x - 1, y, z),
-                        !v,
+                        !s0,
                         &pos,
                     );
                 }
@@ -222,7 +238,6 @@ struct Edge {
     a: u32,
     b: u32,
     age: u32,
-    p: DVec3,
 }
 impl PartialEq for Edge {
     fn eq(&self, o: &Self) -> bool {
@@ -244,16 +259,6 @@ impl Ord for Edge {
     }
 }
 
-/// The vertices joined to `v`, sorted.
-fn ring(v: usize, near: &[Vec<u32>], tri: &[[u32; 3]], out: &mut Vec<u32>) {
-    out.clear();
-    for &t in &near[v] {
-        out.extend(tri[t as usize].iter().filter(|i| **i != v as u32));
-    }
-    out.sort_unstable();
-    out.dedup();
-}
-
 /// Collapse edges, least change first, down to each number of triangles in `targets` (falling).
 /// Closed in, closed out. Stops early rather than move the skin by more than `far` metres.
 #[must_use]
@@ -265,11 +270,41 @@ pub fn coarser(m: &Soup, targets: &[usize], far: f32) -> Vec<Soup> {
 /// every level, so pieces at different levels still meet without a crack. Empty holds none.
 #[must_use]
 pub fn coarser_held(m: &Soup, targets: &[usize], far: f32, held: &[bool]) -> Vec<Soup> {
+    const NONE: u32 = u32::MAX;
     let fixed = |v: u32| held.get(v as usize).copied().unwrap_or(false);
     let mut p: Vec<DVec3> = m.p.iter().map(|v| v.as_dvec3()).collect();
     let mut tri: Vec<[u32; 3]> = m.i.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
     let mut live = vec![true; tri.len()];
-    let mut near: Vec<Vec<u32>> = vec![Vec::new(); p.len()];
+    // Flat doubly-linked incidence lists over the 3 * tri.len() corner slots: zero per-vertex
+    // heap allocations and O(1) unlink/relink on collapse.
+    let mut head = vec![NONE; p.len()];
+    let mut next = vec![NONE; tri.len() * 3];
+    let mut prev = vec![NONE; tri.len() * 3];
+    let link = |slot: u32, v: usize, head: &mut [u32], next: &mut [u32], prev: &mut [u32]| {
+        let s = slot as usize;
+        let h = head[v];
+        next[s] = h;
+        prev[s] = NONE;
+        if h != NONE {
+            prev[h as usize] = slot;
+        }
+        head[v] = slot;
+    };
+    let unlink = |slot: u32, v: usize, head: &mut [u32], next: &mut [u32], prev: &mut [u32]| {
+        let s = slot as usize;
+        let pr = prev[s];
+        let nx = next[s];
+        if pr != NONE {
+            next[pr as usize] = nx;
+        } else {
+            head[v] = nx;
+        }
+        if nx != NONE {
+            prev[nx as usize] = pr;
+        }
+        next[s] = NONE;
+        prev[s] = NONE;
+    };
     let mut q = vec![Quadric::default(); p.len()];
     for (k, t) in tri.iter().enumerate() {
         let [a, b, c] = t.map(|i| p[i as usize]);
@@ -277,9 +312,15 @@ pub fn coarser_held(m: &Soup, targets: &[usize], far: f32, held: &[bool]) -> Vec
         let area = n.length();
         let n = n.normalize_or_zero();
         let f = Quadric::plane(n, -n.dot(a), area);
-        for &i in t {
+        for (corner, &i) in t.iter().enumerate() {
             q[i as usize].add(&f);
-            near[i as usize].push(k as u32);
+            link(
+                (k * 3 + corner) as u32,
+                i as usize,
+                &mut head,
+                &mut next,
+                &mut prev,
+            );
         }
     }
     let mut age = vec![0u32; p.len()];
@@ -295,21 +336,22 @@ pub fn coarser_held(m: &Soup, targets: &[usize], far: f32, held: &[bool]) -> Vec
             a,
             b,
             age: age[a as usize].wrapping_add(age[b as usize]),
-            p: x,
         }
     };
-    let mut heap = BinaryHeap::new();
+    let mut init_edges = Vec::with_capacity(tri.len() * 3 / 2 + 16);
     for t in &tri {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             if a < b {
-                heap.push(edge(a, b, &p, &q, &age));
+                init_edges.push(edge(a, b, &p, &q, &age));
             }
         }
     }
+    let mut heap = BinaryHeap::from(init_edges);
     let mut count = tri.len();
     let mut out = Vec::new();
-    let mut ring_a = Vec::new();
-    let mut ring_b = Vec::new();
+    let mut seen = vec![0u32; p.len()];
+    let mut stamp = 0u32;
+    let far_sq = f64::from(far * far);
     for &target in targets {
         let mut last = count;
         while count > target {
@@ -319,75 +361,108 @@ pub fn coarser_held(m: &Soup, targets: &[usize], far: f32, held: &[bool]) -> Vec
                     break;
                 }
                 last = count;
+                let mut rebuilt = Vec::with_capacity(count * 3 / 2 + 16);
                 for (t, _) in tri.iter().zip(&live).filter(|(_, l)| **l) {
                     for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                         if a < b {
-                            heap.push(edge(a, b, &p, &q, &age));
+                            rebuilt.push(edge(a, b, &p, &q, &age));
                         }
                     }
                 }
+                heap = BinaryHeap::from(rebuilt);
                 continue;
             };
             let (a, b) = (e.a as usize, e.b as usize);
             if fixed(e.a) || fixed(e.b) {
                 continue;
             }
-            if near[a].is_empty() || near[b].is_empty() || e.age != age[a].wrapping_add(age[b]) {
+            if head[a] == NONE || head[b] == NONE || e.age != age[a].wrapping_add(age[b]) {
                 continue;
             }
             // squared distance, averaged over the skin the edge stands for
             let skin = q[a].0[0] + q[a].0[4] + q[a].0[7] + q[b].0[0] + q[b].0[4] + q[b].0[7];
-            if e.cost > f64::from(far * far) * skin {
+            if e.cost > far_sq * skin {
                 continue;
             }
             // exactly two common neighbours, or the surface would pinch
-            ring(a, &near, &tri, &mut ring_a);
-            ring(b, &near, &tri, &mut ring_b);
-            if ring_a
-                .iter()
-                .filter(|i| ring_b.binary_search(i).is_ok())
-                .count()
-                != 2
-            {
+            if stamp >= u32::MAX - 8 {
+                seen.fill(0);
+                stamp = 0;
+            }
+            stamp += 2;
+            let mut slot = head[a];
+            while slot != NONE {
+                for &u in &tri[(slot / 3) as usize] {
+                    if u != e.a && u != e.b {
+                        seen[u as usize] = stamp;
+                    }
+                }
+                slot = next[slot as usize];
+            }
+            let mut common = 0usize;
+            slot = head[b];
+            while slot != NONE {
+                for &u in &tri[(slot / 3) as usize] {
+                    if u != e.a && u != e.b && seen[u as usize] == stamp {
+                        seen[u as usize] = stamp + 1;
+                        common += 1;
+                    }
+                }
+                slot = next[slot as usize];
+            }
+            if common != 2 {
                 continue;
             }
             // no triangle may turn over
-            let turns = |v: usize, o: usize, to: DVec3| {
-                near[v].iter().any(|&t| {
-                    let t = tri[t as usize];
-                    if t.contains(&(o as u32)) {
-                        return false;
+            let turns = |v: usize, o: u32, to: DVec3| {
+                let mut s = head[v];
+                while s != NONE {
+                    let t = tri[(s / 3) as usize];
+                    if !t.contains(&o) {
+                        let old = t.map(|i| p[i as usize]);
+                        let new = t.map(|i| if i == v as u32 { to } else { p[i as usize] });
+                        let f = |c: [DVec3; 3]| (c[1] - c[0]).cross(c[2] - c[0]);
+                        let (x, y) = (f(old), f(new));
+                        let d = x.dot(y);
+                        if d <= 0.0 || d * d <= 0.01 * x.length_squared() * y.length_squared() {
+                            return true;
+                        }
                     }
-                    let old = t.map(|i| p[i as usize]);
-                    let new = t.map(|i| if i == v as u32 { to } else { p[i as usize] });
-                    let f = |c: [DVec3; 3]| (c[1] - c[0]).cross(c[2] - c[0]);
-                    let (x, y) = (f(old), f(new));
-                    x.dot(y) <= 0.1 * x.length() * y.length()
-                })
+                    s = next[s as usize];
+                }
+                false
             };
-            let places = [e.p, (p[a] + p[b]) * 0.5, p[a], p[b]];
+            let mut qs = q[a];
+            qs.add(&q[b]);
+            let best_p = qs.best(p[a], p[b]);
+            let places = [best_p, (p[a] + p[b]) * 0.5, p[a], p[b]];
             let Some(to) = places
                 .into_iter()
-                .find(|to| !turns(a, b, *to) && !turns(b, a, *to))
+                .find(|to| !turns(a, e.b, *to) && !turns(b, e.a, *to))
             else {
                 continue;
             };
-            let moved = std::mem::take(&mut near[b]);
-            for t in moved {
-                let c = &mut tri[t as usize];
-                if c.contains(&(a as u32)) {
-                    live[t as usize] = false;
+            while head[b] != NONE {
+                let slot = head[b];
+                let t = (slot / 3) as usize;
+                let c = tri[t];
+                if c.contains(&e.a) {
+                    live[t] = false;
                     count -= 1;
-                    for i in *c {
-                        near[i as usize].retain(|k| *k != t);
+                    for (corner, &v) in c.iter().enumerate() {
+                        unlink(
+                            (t * 3 + corner) as u32,
+                            v as usize,
+                            &mut head,
+                            &mut next,
+                            &mut prev,
+                        );
                     }
                 } else {
-                    for i in c.iter_mut() {
-                        if *i == b as u32 {
-                            *i = a as u32;
-                        }
-                    }
-                    near[a].push(t);
+                    let corner = (slot % 3) as usize;
+                    unlink(slot, b, &mut head, &mut next, &mut prev);
+                    tri[t][corner] = e.a;
+                    link(slot, a, &mut head, &mut next, &mut prev);
                 }
             }
             p[a] = to;
@@ -395,9 +470,16 @@ pub fn coarser_held(m: &Soup, targets: &[usize], far: f32, held: &[bool]) -> Vec
             q[a].add(&s);
             age[a] = age[a].wrapping_add(1);
             age[b] = age[b].wrapping_add(1);
-            ring(a, &near, &tri, &mut ring_a);
-            for &n in &ring_a {
-                heap.push(edge(a as u32, n, &p, &q, &age));
+            stamp += 2;
+            let mut emit = head[a];
+            while emit != NONE {
+                for &u in &tri[(emit / 3) as usize] {
+                    if u != e.a && seen[u as usize] != stamp {
+                        seen[u as usize] = stamp;
+                        heap.push(edge(e.a, u, &p, &q, &age));
+                    }
+                }
+                emit = next[emit as usize];
             }
         }
         if count > target + target / 4 {

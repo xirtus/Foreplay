@@ -49,6 +49,20 @@ const MAX_VARIANT_DEPTH: usize = 8;
 /// Maximum length in bytes for encoded strings / node paths inside multiplayer packets.
 const MAX_WIRE_STRING_BYTES: usize = 4096;
 
+/// Maximum entities permitted in a single decoded late-joiner snapshot.
+const MAX_SNAPSHOT_ENTITIES: usize = 65_536;
+
+/// Maximum initial properties permitted per entity in a decoded late-joiner snapshot.
+const MAX_SNAPSHOT_INITIAL_PROPERTIES: usize = 256;
+
+/// Minimum wire bit size of one encoded late-joiner entity record
+/// (64-bit object_id + 10-bit scene_path len + 10-bit spawn_path len + 32-bit authority
+/// + 4-bit IrValue tag + 10-bit prop_count).
+const MIN_SNAPSHOT_ENTITY_BITS: usize = 130;
+
+/// Minimum wire bit size of one encoded initial property entry (10-bit name len + 4-bit IrValue tag).
+const MIN_SNAPSHOT_PROPERTY_BITS: usize = 14;
+
 /// Deterministic network object identifier allocated by [`MultiplayerSpawner`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct NetObjectId(pub u64);
@@ -311,6 +325,11 @@ fn read_string_bits(r: &mut BitPackReader<'_>) -> Result<String, MultiplayerErro
             max: MAX_WIRE_STRING_BYTES,
         });
     }
+    if len.saturating_mul(8) > r.bits_remaining() {
+        return Err(MultiplayerError::CodecError(
+            IrisNetError::UnexpectedEndOfStream,
+        ));
+    }
     let mut bytes = Vec::with_capacity(len);
     for _ in 0..len {
         bytes.push(r.read_bits(8)? as u8);
@@ -478,7 +497,7 @@ fn decode_ir_value(r: &mut BitPackReader<'_>, depth: usize) -> Result<IrValue, M
                     max: 256,
                 });
             }
-            let mut out = Vec::with_capacity(len);
+            let mut out = Vec::with_capacity(len.min(r.bits_remaining() / 4));
             for _ in 0..len {
                 out.push(decode_ir_value(r, depth + 1)?);
             }
@@ -2291,6 +2310,17 @@ impl MultiplayerSpawner {
         let _snap_auth = r.read_signed_bits(32)?;
         let next_id = read_u64_bits(&mut r)?;
         let count = r.read_compact_u32()? as usize;
+        if count > MAX_SNAPSHOT_ENTITIES {
+            return Err(MultiplayerError::PayloadTooLarge {
+                size: count,
+                max: MAX_SNAPSHOT_ENTITIES,
+            });
+        }
+        if count > r.bits_remaining() / MIN_SNAPSHOT_ENTITY_BITS {
+            return Err(MultiplayerError::CodecError(
+                IrisNetError::UnexpectedEndOfStream,
+            ));
+        }
 
         let mut spawned = Vec::with_capacity(count);
         for _ in 0..count {
@@ -2304,6 +2334,16 @@ impl MultiplayerSpawner {
             let custom_spawn_arg = decode_ir_value(&mut r, 0)?;
 
             let prop_count = r.read_compact_u32()? as usize;
+            if prop_count > MAX_SNAPSHOT_INITIAL_PROPERTIES {
+                return Err(MultiplayerError::TooManyProperties {
+                    max: MAX_SNAPSHOT_INITIAL_PROPERTIES,
+                });
+            }
+            if prop_count > r.bits_remaining() / MIN_SNAPSHOT_PROPERTY_BITS {
+                return Err(MultiplayerError::CodecError(
+                    IrisNetError::UnexpectedEndOfStream,
+                ));
+            }
             let mut initial_properties = Vec::with_capacity(prop_count);
             for _ in 0..prop_count {
                 let name = read_string_bits(&mut r)?;
@@ -3078,5 +3118,76 @@ mod tests {
             assert_eq!(router.wire_scratch.as_ptr(), rpc_ptr);
             assert_eq!(router.wire_scratch.capacity(), rpc_cap);
         }
+    }
+
+    #[test]
+    fn late_joiner_snapshot_rejects_hostile_entity_and_property_counts_without_oom() {
+        let mut spawner = MultiplayerSpawner::new("/root/World", SERVER_PEER_ID);
+        spawner.add_spawnable_scene("res://hero.fscn", None);
+
+        // 1. Huge declared entity count (u32::MAX) in a tiny buffer must fail cleanly before Vec::with_capacity.
+        let mut hostile_count = Vec::new();
+        {
+            let mut w = ScratchBitWriter::new(&mut hostile_count);
+            write_magic_version(
+                &mut w,
+                MultiplayerSpawner::SNAPSHOT_MAGIC,
+                MultiplayerSpawner::SNAPSHOT_VERSION,
+            )
+            .unwrap();
+            w.write_signed_bits(SERVER_PEER_ID, 32).unwrap();
+            write_u64_bits(&mut w, 10).unwrap();
+            w.write_compact_u32(u32::MAX).unwrap();
+        }
+        assert!(matches!(
+            spawner.apply_late_joiner_snapshot(SERVER_PEER_ID, &hostile_count),
+            Err(MultiplayerError::PayloadTooLarge { .. })
+        ));
+
+        // 2. Declared entity count within ceiling (1000) but exceeding remaining bits fails with EOF before alloc.
+        let mut truncated_entities = Vec::new();
+        {
+            let mut w = ScratchBitWriter::new(&mut truncated_entities);
+            write_magic_version(
+                &mut w,
+                MultiplayerSpawner::SNAPSHOT_MAGIC,
+                MultiplayerSpawner::SNAPSHOT_VERSION,
+            )
+            .unwrap();
+            w.write_signed_bits(SERVER_PEER_ID, 32).unwrap();
+            write_u64_bits(&mut w, 10).unwrap();
+            w.write_compact_u32(1000).unwrap();
+        }
+        assert!(matches!(
+            spawner.apply_late_joiner_snapshot(SERVER_PEER_ID, &truncated_entities),
+            Err(MultiplayerError::CodecError(
+                IrisNetError::UnexpectedEndOfStream
+            ))
+        ));
+
+        // 3. Huge declared initial_properties count (u32::MAX) fails cleanly before Vec::with_capacity.
+        let mut hostile_props = Vec::new();
+        {
+            let mut w = ScratchBitWriter::new(&mut hostile_props);
+            write_magic_version(
+                &mut w,
+                MultiplayerSpawner::SNAPSHOT_MAGIC,
+                MultiplayerSpawner::SNAPSHOT_VERSION,
+            )
+            .unwrap();
+            w.write_signed_bits(SERVER_PEER_ID, 32).unwrap();
+            write_u64_bits(&mut w, 10).unwrap();
+            w.write_compact_u32(1).unwrap();
+            write_u64_bits(&mut w, 1).unwrap();
+            write_string_bits(&mut w, "res://hero.fscn").unwrap();
+            write_string_bits(&mut w, "/root/World").unwrap();
+            w.write_signed_bits(SERVER_PEER_ID, 32).unwrap();
+            encode_ir_value(&mut w, &IrValue::Nil).unwrap();
+            w.write_compact_u32(u32::MAX).unwrap();
+        }
+        assert!(matches!(
+            spawner.apply_late_joiner_snapshot(SERVER_PEER_ID, &hostile_props),
+            Err(MultiplayerError::TooManyProperties { .. })
+        ));
     }
 }

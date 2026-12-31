@@ -25,12 +25,11 @@
 use super::app::{DynRes, InputState, TICK};
 use super::game::IslandGame;
 use super::Game;
-use crate::launch::{island_game, play_scene, project_options, LaunchOptions, PluginGate};
+use crate::launch::{IslandStart, project_options, LaunchOptions, PluginGate};
 use crate::draw_aside::{Drawer, Frame, Lent};
 use crate::late_look::{LateLook, LateMouse, Taken};
 use crate::show::{Picture, Shower};
 use crate::render::Renderer;
-use crate::scene::Scene;
 use crate::steps::{self, Step};
 use bevy_math::Vec2;
 use std::path::Path;
@@ -44,9 +43,6 @@ const MAX_TICKS: u32 = 24;
 
 /// One island game played inside a host program.
 pub struct HostSession {
-    /// Kept alive for the renderer and the game.
-    #[allow(dead_code)]
-    scene: Arc<Scene>,
     game: PluginGate<IslandGame>,
     renderer: Lent<Renderer>,
     /// Records a frame while the game works out the next, and that frame.
@@ -105,37 +101,31 @@ impl HostSession {
         }
         let opts = match project {
             Some(p) => project_options(Path::new(&p), &rest)?.2,
-            None => LaunchOptions { play: true, ..Default::default() }.with_args(&rest),
+            None => LaunchOptions::default().with_args(&rest),
         };
         Self::with_options(opts)
     }
 
     /// Build from explicit options.
     pub fn with_options(opts: LaunchOptions) -> Result<Self, String> {
+        if !crate::launch::LEVELS.contains(&opts.level.as_str()) {
+            return Err(format!("unknown level {}", opts.level));
+        }
         if opts.level.starts_with("kotor-") {
             return Err(format!("{} runs in its own window, not inside another program", opts.level));
         }
-        crate::load_log::begin();
-        let scene = Arc::new(play_scene(&opts.level));
-        crate::load_log::note("[start] level built");
-        let renderer = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
-        crate::load_log::note("[start] renderer ready");
         let panel = opts.live_panel()?;
-        super::wardrobe::choose(panel.settings.clothes);
-        let mut game = island_game(scene.clone(), &opts);
-        crate::load_log::note("[start] game ready");
+        let start = IslandStart::begin(&opts, panel.settings);
+        let (mut renderer, mut game) = start.finish(&opts, None)?;
         // the host plays the sound: never open the machine's output device
         game.inner.alive.audio.use_virtual();
-        let mut renderer = renderer;
         renderer.live_ocean = true;
-        renderer.prepare_overlays(&mut game.overlays());
         crate::load_log::note("[start] people, cars and train ready to draw");
         let mut input = InputState::new();
         input.panel = panel;
         let (width, height) = (opts.width.unwrap_or(1280), opts.height.unwrap_or(720));
         let dynres = DynRes::new(opts.budget_ms.unwrap_or(16.7), 0.5, opts.render_scale);
         Ok(Self {
-            scene,
             game,
             renderer: Lent::new(renderer),
             drawer: None,
@@ -489,7 +479,7 @@ mod tests {
                 culls.push(s.renderer.last_encode_ms.0[1]);
             }
             culls.sort_by(f32::total_cmp);
-            println!("{at} FP_HOODS={hoods}: {:.2} ms, {:?} things", culls[2], s.renderer.last_instances);
+            println!("{at} FP_HOODS={hoods}: {:.2} ms, {:?} things; {}", culls[2], s.renderer.last_instances, crate::steps::spent(5));
             if let Some(d) = std::env::var_os("FP_SHOTS") {
                 s.frame(0.0).save(Path::new(&d).join(format!("hoods-{at}-{}.png", seen.len()))).expect("save");
             }

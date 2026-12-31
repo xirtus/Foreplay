@@ -204,7 +204,7 @@ impl FloraDynamicState {
             max_angular_vel_rad_s,
             max_frame_disp_m,
             snow_load: light.season[3],
-            wind_speed_mps: light.wind[2],
+            wind_speed_mps: light.wind[2].max(0.0) * crate::env::MPS,
             prev_time_sec: (env.time - 1.0 / 60.0).max(0.0),
             curr_time_sec: env.time,
             instance_flags: GPU_INSTANCE_LEANS | GPU_INSTANCE_CUTOUT_OMM,

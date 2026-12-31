@@ -491,10 +491,10 @@ impl winit::application::ApplicationHandler for App {
                 st.queue.submit(Some(enc.finish()));
                 st.window.pre_present_notify();
                 st.queue.present(frame);
-                if st.frame % 30 == 0 {
-                    if let Some(t) = st.renderer.read_timings(&st.device) {
-                        st.gpu_ms = t[0] + t[1] + t[2];
-                    }
+                if st.frame % 30 == 0
+                    && let Some(t) = st.renderer.read_timings(&st.device)
+                {
+                    st.gpu_ms = t[0] + t[1] + t[2];
                 }
                 if st.title_at.elapsed().as_secs_f32() > 0.25 {
                     st.title_at = now;

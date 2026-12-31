@@ -56,30 +56,6 @@ fn clean_finite(v: f32, fallback: f32) -> f32 {
     if v.is_finite() { v } else { fallback }
 }
 
-/// 4-way unrolled dot product that auto-vectorizes cleanly to NEON/SSE FMA.
-#[inline]
-fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
-    let mut s0 = 0.0f32;
-    let mut s1 = 0.0f32;
-    let mut s2 = 0.0f32;
-    let mut s3 = 0.0f32;
-    let ca = a.chunks_exact(4);
-    let cb = b.chunks_exact(4);
-    let ra = ca.remainder();
-    let rb = cb.remainder();
-    for (xa, xb) in ca.zip(cb) {
-        s0 += xa[0] * xb[0];
-        s1 += xa[1] * xb[1];
-        s2 += xa[2] * xb[2];
-        s3 += xa[3] * xb[3];
-    }
-    let mut sum = (s0 + s1) + (s2 + s3);
-    for (&xa, &xb) in ra.iter().zip(rb.iter()) {
-        sum += xa * xb;
-    }
-    sum
-}
-
 /// 4-way unrolled `dst[i] += alpha * src[i]` that auto-vectorizes to FMA.
 #[inline]
 fn axpy_f32(dst: &mut [f32], src: &[f32], alpha: f32) {
@@ -458,15 +434,12 @@ impl Mlp2 {
         x: &[f32; IN],
     ) -> ([f32; HID], [f32; OUT]) {
         let mut h = [0.0f32; HID];
-        for i in 0..HID {
-            let row = &self.w1[i * IN..(i + 1) * IN];
-            h[i] = (self.b1[i] + dot_f32(row, x)).tanh();
+        crate::instinct::matvec_f32_rows4(&self.w1, &self.b1, x, &mut h, false);
+        for v in &mut h {
+            *v = v.tanh();
         }
         let mut y = [0.0f32; OUT];
-        for o in 0..OUT {
-            let row = &self.w2[o * HID..(o + 1) * HID];
-            y[o] = self.b2[o] + dot_f32(row, &h);
-        }
+        crate::instinct::matvec_f32_rows4(&self.w2, &self.b2, &h, &mut y, false);
         (h, y)
     }
 
@@ -2379,4 +2352,117 @@ fn solve_spd_cholesky(
         }
     }
     Some(x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn forward_scalar_ref<const IN: usize, const HID: usize, const OUT: usize>(
+        mlp: &Mlp2,
+        x: &[f32; IN],
+    ) -> ([f32; HID], [f32; OUT]) {
+        let mut h = [0.0f32; HID];
+        for i in 0..HID {
+            let row = &mlp.w1[i * IN..(i + 1) * IN];
+            let mut sum = mlp.b1[i];
+            for j in 0..IN {
+                sum += row[j] * x[j];
+            }
+            h[i] = sum.tanh();
+        }
+        let mut y = [0.0f32; OUT];
+        for o in 0..OUT {
+            let row = &mlp.w2[o * HID..(o + 1) * HID];
+            let mut sum = mlp.b2[o];
+            for i in 0..HID {
+                sum += row[i] * h[i];
+            }
+            y[o] = sum;
+        }
+        (h, y)
+    }
+
+    #[test]
+    fn face_jepa_forward_stack_simd_matches_scalar_reference_and_zero_nan() {
+        let jepa = FaceJepa::train_default_starter();
+
+        // Check encoder (146 -> 32 -> 24), predictor (41 -> 24 -> 24), and decoder (24 -> 32 -> 65).
+        let state = FaceMuscleState::smile();
+        let prev = FaceMuscleState::neutral();
+        let ctx = FaceContext {
+            valence: 0.85,
+            arousal: 0.6,
+            social_smile: 0.9,
+            gaze_x: -0.25,
+            speech_open: 0.3,
+            ..FaceContext::default()
+        };
+        let enc_in = build_encoder_input(&state, &prev, &ctx);
+        let (eh_simd, ey_simd) = jepa
+            .encoder
+            .forward_stack::<ENC_IN_DIM, ENC_HIDDEN_DIM, JEPA_LATENT_DIM>(&enc_in);
+        let (eh_ref, ey_ref) =
+            forward_scalar_ref::<ENC_IN_DIM, ENC_HIDDEN_DIM, JEPA_LATENT_DIM>(&jepa.encoder, &enc_in);
+        for (a, b) in eh_simd.iter().zip(&eh_ref) {
+            assert!(a.is_finite() && (a - b).abs() < 1e-5, "enc h diff: {a} vs {b}");
+        }
+        for (a, b) in ey_simd.iter().zip(&ey_ref) {
+            assert!(a.is_finite() && (a - b).abs() < 1e-5, "enc y diff: {a} vs {b}");
+        }
+
+        let (z, _) = layer_norm_forward(&ey_simd);
+        let mut pred_in = [0.0f32; PRED_IN_DIM];
+        pred_in[..JEPA_LATENT_DIM].copy_from_slice(&z);
+        pred_in[JEPA_LATENT_DIM..JEPA_LATENT_DIM + FACE_CONTEXT_DIM]
+            .copy_from_slice(&ctx.sanitized().to_array());
+        pred_in[PRED_IN_DIM - 1] = dt_gate(1.0 / 30.0);
+        let (ph_simd, py_simd) = jepa
+            .predictor
+            .forward_stack::<PRED_IN_DIM, PRED_HIDDEN_DIM, JEPA_LATENT_DIM>(&pred_in);
+        let (ph_ref, py_ref) =
+            forward_scalar_ref::<PRED_IN_DIM, PRED_HIDDEN_DIM, JEPA_LATENT_DIM>(&jepa.predictor, &pred_in);
+        for (a, b) in ph_simd.iter().zip(&ph_ref) {
+            assert!(a.is_finite() && (a - b).abs() < 1e-5, "pred h diff: {a} vs {b}");
+        }
+        for (a, b) in py_simd.iter().zip(&py_ref) {
+            assert!(a.is_finite() && (a - b).abs() < 1e-5, "pred y diff: {a} vs {b}");
+        }
+
+        let (dh_simd, dy_simd) = jepa
+            .decoder
+            .forward_stack::<JEPA_LATENT_DIM, DEC_HIDDEN_DIM, FACE_MUSCLE_CHANNELS>(&z);
+        let (dh_ref, dy_ref) =
+            forward_scalar_ref::<JEPA_LATENT_DIM, DEC_HIDDEN_DIM, FACE_MUSCLE_CHANNELS>(&jepa.decoder, &z);
+        for (a, b) in dh_simd.iter().zip(&dh_ref) {
+            assert!(a.is_finite() && (a - b).abs() < 1e-5, "dec h diff: {a} vs {b}");
+        }
+        for (a, b) in dy_simd.iter().zip(&dy_ref) {
+            assert!(a.is_finite() && (a - b).abs() < 1e-5, "dec y diff: {a} vs {b}");
+        }
+
+        // Non-finite state/context/dt inputs must remain strictly finite through step_anticipatory.
+        let mut bad_state = FaceMuscleState::neutral();
+        bad_state.values[0] = f32::NAN;
+        bad_state.values[16] = f32::INFINITY;
+        bad_state.values[57] = f32::NEG_INFINITY;
+        let bad_ctx = FaceContext {
+            valence: f32::NAN,
+            arousal: f32::INFINITY,
+            gaze_x: f32::NEG_INFINITY,
+            ..FaceContext::default()
+        };
+        let out = jepa
+            .step_anticipatory(
+                &RigClass::BipedFace,
+                &bad_state,
+                &bad_state,
+                &bad_ctx,
+                Some(&bad_ctx),
+                f32::NAN,
+                None,
+            )
+            .expect("anticipatory step must succeed for BipedFace");
+        assert!(out.values.iter().all(|v| v.is_finite()));
+    }
 }

@@ -108,6 +108,45 @@ fn pack(v: &Vertex) -> [u32; 4] {
     [v.pos[0].to_bits(), v.pos[1].to_bits(), v.pos[2].to_bits(), pack_normal(v.normal)]
 }
 
+fn pack_meshes_into(meshes: &[std::sync::Arc<Mesh>], dst: &mut [u8]) -> usize {
+    const PIECE: usize = 1 << 14;
+    let total_verts: usize = meshes.iter().map(|m| m.vertices.len()).sum();
+    let total_bytes = total_verts * 16;
+    assert!(dst.len() >= total_bytes, "pack_meshes_into dst ({}) < need ({total_bytes})", dst.len());
+    let mut rest = &mut dst[..total_bytes];
+    if (rest.as_ptr() as usize) % 4 == 0 {
+        let mut typed: &mut [[u32; 4]] = bytemuck::cast_slice_mut(rest);
+        let mut pieces: Vec<(&mut [[u32; 4]], &[Vertex])> = Vec::new();
+        for m in meshes {
+            for from in m.vertices.chunks(PIECE) {
+                let (here, after) = typed.split_at_mut(from.len());
+                pieces.push((here, from));
+                typed = after;
+            }
+        }
+        crate::workers::each_mut(&mut pieces, |_, (to, from)| {
+            for (t, v) in to.iter_mut().zip(*from) {
+                *t = pack(v);
+            }
+        });
+    } else {
+        let mut pieces: Vec<(&mut [u8], &[Vertex])> = Vec::new();
+        for m in meshes {
+            for from in m.vertices.chunks(PIECE) {
+                let (here, after) = rest.split_at_mut(from.len() * 16);
+                pieces.push((here, from));
+                rest = after;
+            }
+        }
+        crate::workers::each_mut(&mut pieces, |_, (to, from)| {
+            for (t, v) in to.chunks_exact_mut(16).zip(*from) {
+                t.copy_from_slice(bytemuck::bytes_of(&pack(v)));
+            }
+        });
+    }
+    total_bytes
+}
+
 /// The size of a new buffer when one of `has` bytes does not do for `need`: too small, or so large
 /// that it takes the graphics memory from others. A crowd comes and goes, so there is some room to
 /// both sides.
@@ -160,8 +199,10 @@ pub(crate) struct Mover {
     bgl: wgpu::BindGroupLayout,
     looks: HashMap<u64, Look>,
     jobs: Vec<Job>,
-    /// This frame's places and normals.
+    /// This frame's places and normals (lazily allocated only by legacy [`Self::pack`]).
     moved: Vec<[u32; 4]>,
+    /// Total vertices queued this frame for [`Self::pack_into`] / [`Self::pack_into_write_only`].
+    moved_len: usize,
     moved_buf: Option<wgpu::Buffer>,
     params: Option<wgpu::Buffer>,
     out: Option<wgpu::Buffer>,
@@ -203,6 +244,7 @@ impl Mover {
             looks: HashMap::new(),
             jobs: Vec::new(),
             moved: Vec::new(),
+            moved_len: 0,
             moved_buf: None,
             params: None,
             out: None,
@@ -227,6 +269,7 @@ impl Mover {
         self.frame += 1;
         self.jobs.clear();
         self.moved.clear();
+        self.moved_len = 0;
         let f = self.frame;
         let mut kept = 0;
         self.looks.retain(|_, l| {
@@ -240,7 +283,7 @@ impl Mover {
     /// Takes `m`, whose [`look_of`] is `look`; `None` when it has to be sent whole, because the
     /// look is new or this frame's buffer is full. `radius` and `cell`: see [`Far::want`].
     pub fn add(&mut self, device: &wgpu::Device, look: u64, m: &Arc<Mesh>, radius: f32, cell: f32) -> Option<Moved> {
-        if ((self.moved.len() + m.vertices.len()) * WORDS * 4) as u64 > self.most {
+        if ((self.moved_len + m.vertices.len()) * WORDS * 4) as u64 > self.most {
             return None;
         }
         let frame = self.frame;
@@ -268,10 +311,10 @@ impl Mover {
             });
             self.kept += bytes;
         }
-        let to = self.moved.len();
+        let to = self.moved_len;
         self.jobs.push(Job { look, count: m.vertices.len() as u32, to: to as u32 });
-        // filled in by `pack`, all together
-        self.moved.resize(to + m.vertices.len(), [0; 4]);
+        // No zero-fill here; `pack_into` / `pack_into_write_only` write every slot directly.
+        self.moved_len = to + m.vertices.len();
         l.kept.as_mut().map(|k| {
             k.far.want(device, m, radius, cell);
             Moved { indices: k.indices.clone(), count: m.indices.len() as u32, base: to as i32, far: k.far.clone() }
@@ -292,22 +335,40 @@ impl Mover {
 
     /// The bytes to send this frame; `meshes` are those that [`Self::add`] took, in order.
     pub fn pack(&mut self, meshes: &[std::sync::Arc<Mesh>]) -> &[u8] {
-        const PIECE: usize = 1 << 14;
-        let mut rest = &mut self.moved[..];
-        let mut pieces: Vec<(&mut [[u32; 4]], &[Vertex])> = Vec::new();
+        self.moved.resize(self.moved_len, [0; 4]);
+        let dst: &mut [u8] = bytemuck::cast_slice_mut(&mut self.moved);
+        let written = pack_meshes_into(meshes, dst);
+        &bytemuck::cast_slice(&self.moved)[..written]
+    }
+
+    /// Pack directly into caller-owned mapped memory `dst` without allocating or zero-filling
+    /// `self.moved`. Returns the exact byte count written (`self.vertices() * 16`).
+    pub fn pack_into(&mut self, meshes: &[std::sync::Arc<Mesh>], dst: &mut [u8]) -> usize {
+        let need = self.moved_len * 16;
+        assert!(dst.len() >= need, "pack_into dst ({}) < need ({need})", dst.len());
+        pack_meshes_into(meshes, &mut dst[..need])
+    }
+
+    /// Pack directly into a wgpu `WriteOnly` mapped staging slice using an L1-resident chunk buffer,
+    /// avoiding any full-frame intermediate allocation or zero-fill. Returns bytes written.
+    pub fn pack_into_write_only(&mut self, meshes: &[std::sync::Arc<Mesh>], mut dst: wgpu::WriteOnly<'_, [u8]>) -> usize {
+        const CHUNK: usize = 1024;
+        let need = self.moved_len * 16;
+        assert!(dst.len() >= need, "pack_into_write_only dst ({}) < need ({need})", dst.len());
+        let mut scratch = [[0u32; 4]; CHUNK];
+        let mut off = 0usize;
         for m in meshes {
-            for from in m.vertices.chunks(PIECE) {
-                let (here, after) = rest.split_at_mut(from.len());
-                pieces.push((here, from));
-                rest = after;
+            for from in m.vertices.chunks(CHUNK) {
+                for (t, v) in scratch[..from.len()].iter_mut().zip(from) {
+                    *t = pack(v);
+                }
+                let bytes: &[u8] = bytemuck::cast_slice(&scratch[..from.len()]);
+                let end = off + bytes.len();
+                dst.slice(off..end).copy_from_slice(bytes);
+                off = end;
             }
         }
-        crate::workers::each_mut(&mut pieces, |_, (to, from)| {
-            for (t, v) in to.iter_mut().zip(*from) {
-                *t = pack(v);
-            }
-        });
-        bytemuck::cast_slice(&self.moved)
+        off
     }
 
     fn room(device: &wgpu::Device, most: u64, slot: &mut Option<wgpu::Buffer>, need: u64, usage: wgpu::BufferUsages, label: &str) -> bool {
@@ -316,9 +377,9 @@ impl Mover {
         true
     }
 
-    /// Where the bytes of [`Self::pack`] go before [`Self::encode`].
+    /// Where the bytes of [`Self::pack`] / [`Self::pack_into`] go before [`Self::encode`].
     pub fn moved_buffer(&mut self, device: &wgpu::Device) -> &wgpu::Buffer {
-        if Self::room(device, self.most, &mut self.moved_buf, (self.moved.len() * 16) as u64, wgpu::BufferUsages::STORAGE, "moved") {
+        if Self::room(device, self.most, &mut self.moved_buf, (self.moved_len * 16) as u64, wgpu::BufferUsages::STORAGE, "moved") {
             self.generation += 1;
         }
         self.moved_buf.as_ref().expect("made above")
@@ -326,7 +387,7 @@ impl Mover {
 
     /// How many vertices move this frame.
     pub fn vertices(&self) -> u32 {
-        self.moved.len() as u32
+        self.moved_len as u32
     }
 
     /// Whole vertices, after [`Self::encode`].
@@ -339,7 +400,7 @@ impl Mover {
             return;
         }
         let grown = Self::room(device, self.most, &mut self.params, self.jobs.len() as u64 * JOB_STRIDE, wgpu::BufferUsages::UNIFORM, "move jobs")
-            | Self::room(device, self.most, &mut self.out, (self.moved.len() * WORDS * 4) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX, "moved vertices");
+            | Self::room(device, self.most, &mut self.out, (self.moved_len * WORDS * 4) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX, "moved vertices");
         self.generation += u64::from(grown);
         let (Some(moved), Some(params), Some(out)) = (&self.moved_buf, &self.params, &self.out) else { return };
         let mut p = vec![0u8; self.jobs.len() * JOB_STRIDE as usize];

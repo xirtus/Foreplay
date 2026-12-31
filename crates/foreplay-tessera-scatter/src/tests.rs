@@ -756,3 +756,226 @@ fn the_gpu_feels_the_same_gusts_as_the_cpu() {
         assert!((a[3] - cpu).abs() < 1e-3, "at {a:?} the CPU says {cpu}");
     }
 }
+
+fn unit_quad(min_px: f32, material: u32) -> ScatterPrototype {
+    ScatterPrototype {
+        lods: vec![ScatterLod {
+            vertices: [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]
+                .map(|p| crate::ScatterVertex { pos: [p[0], 0.0, p[1]], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], aux: 1.0 })
+                .to_vec(),
+            indices: vec![0, 2, 1, 1, 2, 3],
+            min_px,
+        }],
+        material,
+        two_sided: true,
+    }
+}
+
+#[test]
+fn move_instances_rejects_invalid_proto() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let mut sc = crate::ScatterRenderer::new(
+        &device,
+        &[unit_quad(0.0, 0)],
+        crate::DEFAULT_MATERIAL_WGSL,
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureFormat::Depth32Float,
+    )
+    .expect("renderer");
+    let valid = ScatterInstance {
+        m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        proto: 0,
+        ..Default::default()
+    };
+    sc.set_instances(&device, &[valid]).expect("instances");
+    let bad = ScatterInstance { proto: 1, ..valid };
+    assert!(sc.move_instances(&queue, 0, &[bad]).is_err(), "out-of-range proto must fail");
+    let huge = ScatterInstance { proto: u32::MAX, ..valid };
+    assert!(sc.move_instances(&queue, 0, &[huge]).is_err(), "u32::MAX proto must fail");
+}
+
+#[test]
+fn zero_matrix_and_degenerate_scales_yield_zero_draws_and_finite_normals() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let protos = [unit_quad(0.0, 0)];
+    let wgsl = "
+        struct GBufferOut { @location(0) normal: vec4f };
+        fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
+            return GBufferOut(vec4f(n, 1.0));
+        }";
+    let mut sc = crate::ScatterRenderer::with_options(
+        &device,
+        &protos,
+        wgsl,
+        &crate::ScatterOptions {
+            output: crate::ScatterOutput::GBuffer(&[wgpu::TextureFormat::Rgba16Float]),
+            depth_format: wgpu::TextureFormat::Depth32Float,
+            depth_view_format: wgpu::TextureFormat::Depth32Float,
+            depth_views: 0,
+            extra_layout: None,
+        },
+    )
+    .expect("renderer");
+    let cam = camera::look_at([0.0, 2.0, 0.2], [0.0, 0.0, 0.0], 50f32.to_radians(), 64, 64, 0.1, 20.0);
+
+    // Zero-matrix hidden instance + non-finite scale/position with min_px = 0.0 must all be culled.
+    let hidden = [
+        ScatterInstance::default(),
+        ScatterInstance {
+            m: [[f32::NAN, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+            proto: 0,
+            ..Default::default()
+        },
+        ScatterInstance {
+            m: [[1.0, 0.0, 0.0, f32::INFINITY], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+            proto: 0,
+            ..Default::default()
+        },
+        ScatterInstance {
+            m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, f32::NAN], [0.0, 0.0, 1.0, 0.0]],
+            proto: 0,
+            ..Default::default()
+        },
+    ];
+    assert_eq!(select_cpu(&protos, &hidden, &cam), vec![None; hidden.len()]);
+    sc.set_instances(&device, &hidden).expect("instances");
+    let mut enc = device.create_command_encoder(&Default::default());
+    sc.encode_cull(&queue, &mut enc, &cam, &crate::ScatterLight::default());
+    queue.submit([enc.finish()]);
+    assert_eq!(sc.read_lod_counts(&device, &queue), vec![vec![0]], "zero/non-finite instances must cull even at min_px = 0.0");
+
+    // Degenerate single-axis-zero scale (cy = 0 while vertex normal = +Y) still draws, and must produce finite normals.
+    let flat_y = ScatterInstance {
+        m: [[2.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 2.0, 0.0]],
+        proto: 0,
+        ..Default::default()
+    };
+    sc.set_instances(&device, &[flat_y]).expect("instances");
+    let tex = |format| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    };
+    let (color, depth) = (tex(wgpu::TextureFormat::Rgba16Float), tex(wgpu::TextureFormat::Depth32Float));
+    let (cv, dv) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
+    let rb = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 64 * 512,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    sc.encode_cull(&queue, &mut enc, &cam, &crate::ScatterLight::default());
+    {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &cv,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &dv,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        sc.draw(&mut pass);
+    }
+    enc.copy_texture_to_buffer(
+        color.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &rb,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(512), rows_per_image: Some(64) },
+        },
+        wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+    );
+    queue.submit([enc.finish()]);
+    rb.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    let raw = rb.slice(..).get_mapped_range().expect("map");
+    let halves: &[u16] = bytemuck::cast_slice(&raw);
+    let mut drawn_pixels = 0usize;
+    for px in halves.chunks_exact(4) {
+        for &h in px {
+            assert_ne!(h & 0x7c00, 0x7c00, "degenerate scale produced NaN/Inf normal channel: {px:?}");
+        }
+        if px[3] != 0 {
+            drawn_pixels += 1;
+        }
+    }
+    assert!(drawn_pixels > 100, "expected flat-Y quad to rasterize, got {drawn_pixels} pixels");
+}
+
+#[test]
+fn over_capacity_move_instances_clamps_without_corrupting_next_bucket() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    // Proto 0 = red, Proto 1 = green.
+    let wgsl = "
+        fn scatter_material(s: ScatterSurface) -> vec4f {
+            if (s.material == 0u) { return vec4f(1.0, 0.0, 0.0, 1.0); }
+            return vec4f(0.0, 1.0, 0.0, 1.0);
+        }";
+    let mut sc = crate::ScatterRenderer::new(
+        &device,
+        &[unit_quad(0.0, 0), unit_quad(0.0, 1)],
+        wgsl,
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureFormat::Depth32Float,
+    )
+    .expect("renderer");
+    let at = |x: f32, proto: u32| ScatterInstance {
+        m: [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        proto,
+        ..Default::default()
+    };
+    // Bucket 0 gets capacity 1 (segment 0..1); Bucket 1 gets capacity 3 (segment 1..4).
+    sc.set_instances(&device, &[at(-1.2, 0), at(-1.2, 1), at(-1.2, 1), at(1.2, 1)]).expect("instances");
+    // Over-subscribe bucket 0 by turning indices 1 and 2 into proto 0 (3 total > cap 1), while index 3 stays proto 1 on the right.
+    sc.move_instances(&queue, 0, &[at(-1.2, 0), at(-1.2, 0), at(-1.2, 0), at(1.2, 1)]).expect("move");
+
+    let cam = camera::look_at([0.0, 4.0, 0.1], [0.0, 0.0, 0.0], 50f32.to_radians(), 64, 64, 0.1, 20.0);
+    let light = crate::ScatterLight {
+        sun_dir: [0.0, 1.0, 0.0],
+        sun_color: [1.0; 3],
+        sky_color: [0.0; 3],
+        ground_color: [0.0; 3],
+        translucency: 0.0,
+    };
+    let pixels = picture(&device, &queue, &sc, |enc| sc.encode_cull(&queue, enc, &cam, &light));
+    let counts = sc.read_lod_counts(&device, &queue);
+    assert_eq!(counts, vec![vec![1], vec![1]], "bucket 0 must clamp to capacity 1 without overflowing into bucket 1");
+
+    // Right side (x = +1.2) must still render green from bucket 1 (uncorrupted by bucket 0).
+    let right_green = (0..64)
+        .flat_map(|y| (36..64).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let i = y * 256 + x * 4;
+            pixels[i + 1] > 100 && pixels[i] < 10
+        })
+        .count();
+    assert!(right_green > 20, "bucket 1 quad must still render green uncorrupted (got {right_green} pixels)");
+}

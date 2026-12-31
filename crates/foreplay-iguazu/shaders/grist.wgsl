@@ -1,16 +1,26 @@
 // SPDX-License-Identifier: MPL-2.0
 // Many small grains from few simulated clumps.
-//   link   every clump goes into a hashed grid
-//   form   a clump looks at its neighbours: how the sand round it is spread, which way is out, and
-//          from both how many grains it is worth
-//   tally  adds them up against the room there is
-//   deal   hands each clump its share as chunks of sixteen
-//   grind  places the grains of four chunks
+//   link         every clump goes into a hashed grid
+//   form         a clump looks at its neighbours: how the sand round it is spread, which way is out,
+//                and from both how many grains it is worth
+//   scan_blocks  deterministic per-256-clump exclusive prefix sum (reuses dead `next` and `heads`)
+//   scan_roots   exclusive prefix sum over block totals + merged `tally` (dispatch & draw args)
+//   deal         deterministic zero-atomic chunk emission in exact input order
+//   grind        places the grains of four chunks (raw sim `GRIST_WGSL` OR fused in-place crystal)
 struct Settings {
     view_proj: mat4x4f,
     eye: vec4f,    // w: pixels that one metre covers at one metre
     grain: vec4f,  // radius, least radius in pixels, layers of grains over a clump, cell of the grid
     count: vec4u,  // clumps, mask of the grid, chunks there is room for, most chunks for one clump
+    pack: vec4u,   // x: 0 = raw sim GRIST_WGSL, 1 = fused in-place crystal; y: scan block count; z: mat count
+}
+struct CrystalMat {
+    color_a: vec4f,  // xyz linear color A, w = wet_darken
+    color_b: vec4f,  // xyz linear color B, w = reserved
+    shape_bits: u32, // cleavage_planes | (angularity<<8) | (glint<<16) | (rough<<24)
+    seed_salt: u32,
+    pad0: u32,
+    pad1: u32,
 }
 struct Clump { at: vec3f, spacing: f32, velocity: vec3f, wet: f32, seed: u32, spread: f32, pad: vec2f }
 // where the grains of a clump may lie: `a`, `b`, `c` turn a point of the unit ball into an offset
@@ -26,9 +36,13 @@ struct Grain { at: vec3f, radius: f32, packed: vec4u }
 // chunks wanted, chunks dealt, the arguments for `grind` (3) and for drawing (4), clumps that get any
 @group(0) @binding(6) var<storage, read_write> sums: array<atomic<u32>, 10>;
 @group(0) @binding(7) var<storage, read_write> grains: array<Grain>;
+@group(0) @binding(8) var<uniform> materials: array<CrystalMat, 8>;
 
 const CHUNK = 16u;
 const MOST_SEEN = 192u; // clumps looked at in one crowded spot
+const SCAN_WG = 256u;
+
+var<workgroup> wg_scan: array<u32, 256>;
 
 fn slot(c: vec3i) -> u32 {
     let q = bitcast<vec3u>(c) * vec3u(73856093u, 19349663u, 83492791u);
@@ -98,24 +112,103 @@ fn share() -> f32 {
     return clamp(room / max(f32(atomicLoad(&sums[0])), 1.), 1e-4, 1.);
 }
 fn dealt(f: Form) -> f32 { if (f.a.w <= 0.) { return 0.; } return max(f.a.w * share(), 1.); }
+fn chunk_count_for(i: u32) -> u32 {
+    if (i >= s.count.x) { return 0u; }
+    let n = dealt(forms[i]);
+    if (n <= 0.) { return 0u; }
+    return u32(ceil(n / f32(CHUNK)));
+}
 
+// `M8` deterministic exclusive prefix sum, pass 1: per-256-clump block scan.
+// Reuses `next` (local exclusive offsets) and `heads` (block sums) after `form` finishes reading them.
+@compute @workgroup_size(256) fn scan_blocks(
+    @builtin(workgroup_id) wid: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+) {
+    let i = wid.x * SCAN_WG + lid.x;
+    let k = chunk_count_for(i);
+    wg_scan[lid.x] = k;
+    workgroupBarrier();
+
+    // Hillis-Steele inclusive scan across 256 lanes.
+    for (var offset = 1u; offset < SCAN_WG; offset = offset << 1u) {
+        var add_val = 0u;
+        if (lid.x >= offset) {
+            add_val = wg_scan[lid.x - offset];
+        }
+        workgroupBarrier();
+        wg_scan[lid.x] = wg_scan[lid.x] + add_val;
+        workgroupBarrier();
+    }
+
+    let inclusive = wg_scan[lid.x];
+    if (i < s.count.x) {
+        next[i] = inclusive - k;
+    }
+    if (lid.x == SCAN_WG - 1u && wid.x < arrayLength(&heads)) {
+        atomicStore(&heads[wid.x], inclusive);
+    }
+}
+
+// `M8` deterministic exclusive prefix sum, pass 2 (merged with `tally`):
+// scans block totals and writes indirect dispatch & draw args before `deal`.
+@compute @workgroup_size(1) fn scan_roots() {
+    let num_blocks = min(s.pack.y, arrayLength(&heads));
+    var running = 0u;
+    for (var b = 0u; b < num_blocks; b = b + 1u) {
+        let total = atomicLoad(&heads[b]);
+        atomicStore(&heads[b], running);
+        running = select(0xffffffffu, running + total, running <= 0xffffffffu - total);
+    }
+    let n = min(running, s.count.z);
+    atomicStore(&sums[1], n);
+    atomicStore(&sums[2], (n + 3u) / 4u);
+    atomicStore(&sums[3], 1u);
+    atomicStore(&sums[4], 1u);
+    atomicStore(&sums[5], 6u);
+    atomicStore(&sums[6], n * CHUNK);
+    atomicStore(&sums[7], 0u);
+    atomicStore(&sums[8], 0u);
+}
+
+// Deterministic zero-atomic chunk emission in exact input clump order.
 @compute @workgroup_size(64) fn deal(@builtin(global_invocation_id) id: vec3u) {
     let i = id.x; if (i >= s.count.x) { return; }
-    let n = dealt(forms[i]); if (n <= 0.) { return; }
-    let k = u32(ceil(n / f32(CHUNK))); let first = atomicAdd(&sums[1], k);
-    for (var c = 0u; c < k && first + c < s.count.z; c++) { chunks[first + c] = vec2u(i, c); }
+    let k = chunk_count_for(i); if (k == 0u) { return; }
+    let b = i / SCAN_WG;
+    if (b >= arrayLength(&heads)) { return; }
+    let first = atomicLoad(&heads[b]) + next[i];
+    if (first >= s.count.z) { return; }
+    let limit = min(k, s.count.z - first);
+    for (var c = 0u; c < limit; c++) { chunks[first + c] = vec2u(i, c); }
 }
 
-@compute @workgroup_size(1) fn tally() {
-    let n = min(atomicLoad(&sums[1]), s.count.z); atomicStore(&sums[1], n);
-    atomicStore(&sums[2], (n + 3u) / 4u); atomicStore(&sums[3], 1u); atomicStore(&sums[4], 1u);
-    atomicStore(&sums[5], 6u); atomicStore(&sums[6], n * CHUNK); atomicStore(&sums[7], 0u); atomicStore(&sums[8], 0u);
+fn is_finite_f32(x: f32) -> bool {
+    return x == x && abs(x) <= 3.4028234e38;
 }
 
-fn packed_normal(n: vec3f) -> u32 {
-    var e = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+fn finite01(x: f32) -> f32 {
+    return select(0.0, clamp(x, 0.0, 1.0), is_finite_f32(x));
+}
+
+fn finite01_vec3(v: vec3f) -> vec3f {
+    return vec3f(finite01(v.x), finite01(v.y), finite01(v.z));
+}
+
+fn norm3_safe(v: vec3f) -> vec3f {
+    let len2 = dot(v, v);
+    if (!(len2 >= 1.0e-16 && len2 < 1.0e30)) {
+        return vec3f(0.0, 0.0, 1.0);
+    }
+    return v * inverseSqrt(len2);
+}
+
+fn packed_normal(n_in: vec3f) -> u32 {
+    let n = norm3_safe(n_in);
+    let denom = max(abs(n.x) + abs(n.y) + abs(n.z), 1.0e-8);
+    var e = n.xy / denom;
     if (n.z < 0.) { e = (1. - abs(e.yx)) * select(vec2f(-1.), vec2f(1.), e >= vec2f(0.)); }
-    return pack2x16snorm(e);
+    return pack2x16snorm(clamp(e, vec2f(-1.0), vec2f(1.0)));
 }
 
 @compute @workgroup_size(64) fn grind(@builtin(global_invocation_id) id: vec3u) {
@@ -137,8 +230,70 @@ fn packed_normal(n: vec3f) -> u32 {
         // inside a heap one large grain is all there is: it keeps light from showing through
         o = vec3f(0.); r = max(r, .5 * gap * heaped * (1. - open)); clear = .6;
     }
-    g.at = me.at + o; g.radius = r;
-    let speed = length(me.velocity); // speed and direction, as half floats are not on every card
-    g.packed = vec4u(bitcast<u32>(speed), packed_normal(select(vec3f(0., 0., 1.), me.velocity / max(speed, 1e-20), speed > 1e-20)), packed_normal(up), pack4x8unorm(vec4f(me.wet, l2.y, clear, heaped * open)));
+    let speed = length(me.velocity);
+    let vel_dir = select(vec3f(0., 0., 1.), me.velocity / max(speed, 1e-20), speed > 1e-20);
+    let oct_vel = packed_normal(vel_dir);
+    let oct_up = packed_normal(up);
+
+    if (s.pack.x == 1u) {
+        // Fused in-place `matsynth` `GristGrainPacked` crystal output: zero `out_grains` mirror, zero pack pass!
+        if (!(r > 0.0) || !is_finite_f32(r)) {
+            // Park empty chunk tail slots strictly behind the camera near plane (clip.w < 0)
+            // using the world-space forward row of `view_proj` so hardware clip-culls even downward views.
+            let fwd = norm3_safe(vec3f(s.view_proj[0].w, s.view_proj[1].w, s.view_proj[2].w));
+            g.at = s.eye.xyz - fwd * 1.0e5;
+            g.radius = 0.0;
+            g.packed = vec4u(oct_up, 0u, 0u, 0u);
+        } else {
+            let max_mat = max(s.pack.z, 1u) - 1u;
+            // Decode FTZ-immune normal-float tag (`0x3f80_0000 | id`); default `0.0` maps to slot `0`.
+            let tag_bits = bitcast<u32>(me.pad.x);
+            let raw_mat = select(0u, tag_bits & 7u, (tag_bits & 0x7f800000u) == 0x3f800000u);
+            let mat_id = min(raw_mat, max_mat);
+            let mat = materials[mat_id];
+            let wet = finite01(me.wet);
+            // Hash persistent `(me.seed ^ mat.seed_salt, k, mat.seed_salt)` — immune to buffer index flicker
+            // AND immune to 1-ULP `link` warp-order quantization flips in `oct_up`.
+            let pm = mixed(vec3u(me.seed ^ mat.seed_salt, k, mat.seed_salt ^ 0x9e3779b9u));
+            let grain_seed = pm.x;
+            let pl = vec3f(pm >> vec3u(8u)) * (1.0 / 16777216.0);
+
+            let planes = min(mat.shape_bits & 0xffu, 8u);
+            let angularity = f32((mat.shape_bits >> 8u) & 0xffu) / 255.0;
+            let glint_base = f32((mat.shape_bits >> 16u) & 0xffu) / 255.0;
+            let rough_base = f32((mat.shape_bits >> 24u) & 0xffu) / 255.0;
+
+            let base_axis = norm3_safe(up + vel_dir * (0.05 * min(clamp(speed, 0.0, 20.0), 1.0)));
+            let jitter_scale = 0.18 + 0.85 * angularity;
+            let faceted_n = norm3_safe(base_axis + (pl - vec3f(0.5)) * (2.0 * jitter_scale));
+
+            let wet_dark = 1.0 - wet * min(finite01(mat.color_a.w), 0.95);
+            let col_a = finite01_vec3(mat.color_a.xyz);
+            let col_b = finite01_vec3(mat.color_b.xyz);
+            let rgb = clamp(mix(col_a, col_b, pl.y) * wet_dark, vec3f(0.0), vec3f(1.0));
+            let glint_u = u32(round(clamp(glint_base * (0.65 + 0.70 * pl.z), 0.0, 1.0) * 255.0));
+            let rough_u = u32(round(clamp(rough_base * (0.85 + 0.30 * pl.x), 0.0, 1.0) * 255.0));
+            let ang_u = u32(round(angularity * 255.0));
+            let out_shape = (planes & 0xffu) | (ang_u << 8u) | (glint_u << 16u) | (rough_u << 24u);
+
+            g.at = me.at + o;
+            g.radius = r;
+            g.packed = vec4u(
+                packed_normal(faceted_n),
+                pack4x8unorm(vec4f(rgb, wet)),
+                grain_seed,
+                out_shape,
+            );
+        }
+    } else {
+        g.at = me.at + o;
+        g.radius = r;
+        g.packed = vec4u(
+            bitcast<u32>(speed),
+            oct_vel,
+            oct_up,
+            pack4x8unorm(vec4f(me.wet, l2.y, clear, heaped * open)),
+        );
+    }
     grains[id.x] = g;
 }

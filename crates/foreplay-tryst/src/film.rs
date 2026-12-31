@@ -86,12 +86,15 @@ impl Eddies {
     fn field(&self) -> Vec<[f32; 2]> {
         let [nx, ny] = SIZE;
         let mut out = vec![[0.0; 2]; nx * ny];
+        let mut cols = vec![(0.0f32, 0.0f32); nx];
         for (k, phase, v) in &self.0 {
             // cos(a + b) from its parts, so the waves cost no cosine per texel
-            let cols: Vec<_> = (0..nx).map(|x| (k[0] * x as f32 / nx as f32 * TAU).sin_cos()).collect();
+            for (x, slot) in cols.iter_mut().enumerate() {
+                *slot = (k[0] * x as f32 / nx as f32 * TAU).sin_cos();
+            }
             for (y, row) in out.chunks_exact_mut(nx).enumerate() {
                 let (sy, cy) = (k[1] * y as f32 / ny as f32 * TAU + phase).sin_cos();
-                for (o, (sx, cx)) in row.iter_mut().zip(&cols) {
+                for (o, &(sx, cx)) in row.iter_mut().zip(&cols) {
                     let c = cx * cy - sx * sy;
                     o[0] += v[0] * c;
                     o[1] += v[1] * c;
@@ -103,6 +106,7 @@ impl Eddies {
 }
 
 /// The four texels round a place, and their shares.
+#[inline]
 fn corners(at: [f32; 2]) -> [(usize, f32); 4] {
     let [nx, ny] = SIZE;
     let (x, y) = (at[0].floor(), at[1].floor());
@@ -112,23 +116,28 @@ fn corners(at: [f32; 2]) -> [(usize, f32); 4] {
     [(y0 * nx + x0, (1.0 - u) * (1.0 - v)), (y0 * nx + x1, u * (1.0 - v)), (y1 * nx + x0, (1.0 - u) * v), (y1 * nx + x1, u * v)]
 }
 
-/// Softens over the neighbours, 1 2 1 each way.
-fn soften(n: &[f32]) -> Vec<f32> {
+/// Softens over the neighbours, 1 2 1 each way, into reusable scratch buffers.
+fn soften_into(src: &[f32], tmp: &mut [f32], dst: &mut [f32]) {
     let [nx, ny] = SIZE;
-    let mut a = vec![0.0; n.len()];
-    for (o, r) in a.chunks_exact_mut(nx).zip(n.chunks_exact(nx)) {
-        for x in 0..nx {
-            o[x] = 0.25 * (r[(x + nx - 1) % nx] + r[(x + 1) % nx]) + 0.5 * r[x];
+    for (o, r) in tmp.chunks_exact_mut(nx).zip(src.chunks_exact(nx)) {
+        o[0] = 0.25 * (r[nx - 1] + r[1]) + 0.5 * r[0];
+        for x in 1..nx - 1 {
+            o[x] = 0.25 * (r[x - 1] + r[x + 1]) + 0.5 * r[x];
         }
+        o[nx - 1] = 0.25 * (r[nx - 2] + r[0]) + 0.5 * r[nx - 1];
     }
-    let mut b = vec![0.0; n.len()];
     for y in 0..ny {
-        let (up, down) = ((y + ny - 1) % ny * nx, (y + 1) % ny * nx);
+        let up = if y == 0 { (ny - 1) * nx } else { (y - 1) * nx };
+        let mid = y * nx;
+        let down = if y + 1 == ny { 0 } else { (y + 1) * nx };
+        let out = &mut dst[mid..mid + nx];
+        let ru = &tmp[up..up + nx];
+        let rm = &tmp[mid..mid + nx];
+        let rd = &tmp[down..down + nx];
         for x in 0..nx {
-            b[y * nx + x] = 0.25 * (a[up + x] + a[down + x]) + 0.5 * a[y * nx + x];
+            out[x] = 0.25 * (ru[x] + rd[x]) + 0.5 * rm[x];
         }
     }
-    b
 }
 
 impl Film {
@@ -136,65 +145,97 @@ impl Film {
     #[must_use]
     pub fn tear(seed: u32) -> Self {
         let [nx, ny] = SIZE;
+        let cells = nx * ny;
         let start = Eddies::new(seed, [2.0, 0.22], 90, TURBULENCE).field();
         // the air tugs at the sheet, harder the faster it falls
         let tug = Eddies::new(seed ^ 0x5bd1, [0.7, 0.07], 90, 1.0).field();
         // four particles a texel, set out evenly: an even sheet has no grain
-        let mut bits: Vec<Bit> = (0..4 * nx * ny)
+        let mut bits: Vec<Bit> = (0..4 * cells)
             .map(|i| {
                 let (x, y) = (i % (2 * nx), i / (2 * nx));
                 let at = [x as f32 * 0.5 + 0.25, y as f32 * 0.5 + 0.25];
                 Bit { at, vel: start[(y / 2) * nx + x / 2] }
             })
             .collect();
-        let dt = AIR / ((LAYERS - 1) * STEPS_PER_LAYER) as f32;
+        let total_steps = (LAYERS - 1) * STEPS_PER_LAYER;
+        let dt = AIR / total_steps as f32;
         let mut layers = Vec::with_capacity(LAYERS);
-        for step in 0..=(LAYERS - 1) * STEPS_PER_LAYER {
+        let mut n = vec![0.0f32; cells];
+        let mut flow = vec![[0.0f32; 2]; cells];
+        let mut soft = vec![0.0f32; cells];
+        let mut tmp = vec![0.0f32; cells];
+        let mut wide = vec![0.0f32; cells];
+        let mut hold = vec![0.0f32; cells];
+        let mut cell_push = vec![[0.0f32; 2]; cells];
+
+        for step in 0..=total_steps {
             let air = step as f32 * dt;
-            let mut n = vec![0.0f32; nx * ny];
-            let mut flow = vec![[0.0f32; 2]; nx * ny];
+            n.fill(0.0);
+            flow.fill([0.0; 2]);
             for b in &bits {
                 for (c, w) in corners(b.at) {
-                    n[c] += 0.25 * w;
-                    flow[c][0] += 0.25 * w * b.vel[0];
-                    flow[c][1] += 0.25 * w * b.vel[1];
+                    let wt = 0.25 * w;
+                    n[c] += wt;
+                    flow[c][0] += wt * b.vel[0];
+                    flow[c][1] += wt * b.vel[1];
                 }
             }
-            let soft = soften(&n);
+            soften_into(&n, &mut tmp, &mut soft);
             if step % STEPS_PER_LAYER == 0 {
                 layers.push(soft.iter().map(|n| (n / (n + 1.0) * 255.0).round() as u8).collect());
+            }
+            if step == total_steps {
+                break;
             }
             // metres per texel, now
             let tall = stretch(air) * PERIOD / ny as f32;
             let cell = [WIDTH / nx as f32, tall];
-            let wide = soften(&soften(&soft));
+            let inv_2cx = 0.5 / cell[0];
+            let inv_2cy = 0.5 / cell[1];
+            let inv_cx = 1.0 / cell[0];
+            let inv_cy = 1.0 / cell[1];
+            soften_into(&soft, &mut tmp, &mut hold);
+            soften_into(&hold, &mut tmp, &mut wide);
             // the pull of surface tension toward thicker water, and the push back once it is round
-            let hold: Vec<f32> = wide.iter().zip(&soft).map(|(w, n)| 0.009 * w.min(5.0) - 0.02 * (n - 7.0).max(0.0)).collect();
+            for ((h, &w), &s) in hold.iter_mut().zip(&wide).zip(&soft) {
+                *h = 0.009 * w.min(5.0) - 0.02 * (s - 7.0).max(0.0);
+            }
             let gust = 0.028 * (GRAVITY * air).powi(2).min(120.0);
+            for y in 0..ny {
+                let row = y * nx;
+                let up = if y == 0 { (ny - 1) * nx } else { row - nx };
+                let down = if y + 1 == ny { 0 } else { row + nx };
+                for x in 0..nx {
+                    let c = row + x;
+                    let xl = if x == 0 { nx - 1 } else { x - 1 };
+                    let xr = if x + 1 == nx { 0 } else { x + 1 };
+                    let dx = hold[row + xr] - hold[row + xl];
+                    let dy = hold[down + x] - hold[up + x];
+                    // thick water shrugs the air off
+                    let light = gust / (0.6 + soft[c]);
+                    cell_push[c] = [dx * inv_2cx + light * tug[c][0], dy * inv_2cy + light * tug[c][1]];
+                }
+            }
             // stretching slows what moves along the fall (it moves into water going its way)
             let slows = stretch(air) / stretch(air + dt);
             for b in &mut bits {
                 let (mut mean, mut mass, mut push) = ([0.0; 2], 0.0, [0.0; 2]);
                 for (c, w) in corners(b.at) {
-                    let (x, y) = (c % nx, c / nx);
-                    let dx = hold[y * nx + (x + 1) % nx] - hold[y * nx + (x + nx - 1) % nx];
-                    let dy = hold[(y + 1) % ny * nx + x] - hold[(y + ny - 1) % ny * nx + x];
-                    // thick water shrugs the air off
-                    let light = gust / (0.6 + soft[c]);
-                    push[0] += w * (dx / (2.0 * cell[0]) + light * tug[c][0]);
-                    push[1] += w * (dy / (2.0 * cell[1]) + light * tug[c][1]);
+                    let p = cell_push[c];
+                    push[0] += w * p[0];
+                    push[1] += w * p[1];
                     mean[0] += w * flow[c][0];
                     mean[1] += w * flow[c][1];
                     mass += w * n[c];
                 }
                 // water that meets water goes on together
                 let stick = 1.0 - (-dt * 14.0 * mass.min(4.0)).exp();
-                for a in 0..2 {
-                    b.vel[a] += (mean[a] / mass.max(1e-6) - b.vel[a]) * stick + push[a] * dt;
-                }
+                let inv_mass = 1.0 / mass.max(1e-6);
+                b.vel[0] += (mean[0] * inv_mass - b.vel[0]) * stick + push[0] * dt;
+                b.vel[1] += (mean[1] * inv_mass - b.vel[1]) * stick + push[1] * dt;
                 b.vel[1] *= slows;
-                b.at[0] = (b.at[0] + b.vel[0] * dt / cell[0]).rem_euclid(nx as f32);
-                b.at[1] = (b.at[1] + b.vel[1] * dt / cell[1]).rem_euclid(ny as f32);
+                b.at[0] = (b.at[0] + b.vel[0] * dt * inv_cx).rem_euclid(nx as f32);
+                b.at[1] = (b.at[1] + b.vel[1] * dt * inv_cy).rem_euclid(ny as f32);
             }
         }
         Self { layers }

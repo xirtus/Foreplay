@@ -425,7 +425,12 @@ impl DampedModalMode {
 
     #[inline]
     fn energy(&self) -> f64 {
-        self.y1 * self.y1 + self.y2 * self.y2
+        // Exact phase-independent squared amplitude bound for y[n] = 2*r*cos(w)*y1 - r^2*y2.
+        // At zero crossings (y1 ~= 0), y1^2 + y2^2 underestimates peak^2 by ~1/sin^2(w).
+        let c = 0.5 * self.two_r_cos_w;
+        let denom = (self.r_sq - c * c).max(1e-8);
+        let num = self.y1 * self.y1 + self.r_sq * self.y2 * self.y2 - self.two_r_cos_w * self.y1 * self.y2;
+        (num.max(0.0) / denom).max(self.y1 * self.y1 + self.y2 * self.y2)
     }
 
     fn reset(&mut self) {

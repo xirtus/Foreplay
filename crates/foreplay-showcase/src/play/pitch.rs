@@ -435,21 +435,47 @@ impl Game {
         self.rx = Some(rx);
     }
 
-    fn poll(&mut self) {
-        let Some(rx) = &self.rx else { return };
-        let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
-        while let Some((i, c)) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
-            match c {
-                Comes::Body(body, me) => {
-                    let gear = self.gear(&body, &me, i);
-                    self.friends[i] = Some(Friend::new(*body, *me, gear));
-                }
-                Comes::Clothes(c) => {
-                    if let Some(f) = &mut self.friends[i] {
-                        f.who.body.change_into(*c);
-                    }
+    fn apply(&mut self, i: usize, c: Comes) {
+        match c {
+            Comes::Body(body, me) => {
+                let gear = self.gear(&body, &me, i);
+                self.friends[i] = Some(Friend::new(*body, *me, gear));
+            }
+            Comes::Clothes(c) => {
+                if let Some(f) = &mut self.friends[i] {
+                    f.who.body.change_into(*c);
                 }
             }
+        }
+    }
+
+    fn poll(&mut self) {
+        let Some(rx) = self.rx.take() else { return };
+        let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
+        while let Some((i, c)) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
+            self.apply(i, c);
+        }
+        self.rx = Some(rx);
+        if self.play.is_none() && self.friends.iter().all(Option::is_some) {
+            self.begin();
+        }
+    }
+
+    /// Block until nearby friend bodies arrive so tests start play on a deterministic tick.
+    #[cfg(test)]
+    pub(crate) fn wait_ready(&mut self, eye: Vec3) {
+        if self.play.is_some() {
+            return;
+        }
+        if self.rx.is_none() && self.field.at.distance(eye) < COMES {
+            self.call();
+        }
+        if let Some(rx) = self.rx.take() {
+            while let Ok((i, c)) = rx.recv() {
+                self.apply(i, c);
+            }
+            // Keep the drained channel so `step()` does not spawn a second thread.
+            self.rx = Some(rx);
         }
         if self.play.is_none() && self.friends.iter().all(Option::is_some) {
             self.begin();
@@ -860,6 +886,14 @@ impl Games {
         let pitch = lay.pitch.map(Game::soccer);
         let hacky = pitch.is_some().then(|| Game::hacky(&Places::new(lay), world, &keep)).flatten();
         Self { all: pitch.into_iter().chain(hacky).chain(lay.rink.map(Game::hockey)).chain(lay.court.map(Game::roller)).collect(), ..Self::default() }
+    }
+
+    /// Wait for nearby friend threads to finish delivering bodies (tests only).
+    #[cfg(test)]
+    pub(crate) fn wait_ready(&mut self, eye: Vec3) {
+        for g in &mut self.all {
+            g.wait_ready(eye);
+        }
     }
 
     pub fn step(&mut self, dt: f32, eye: Vec3, world: &dyn WorldQuery) {

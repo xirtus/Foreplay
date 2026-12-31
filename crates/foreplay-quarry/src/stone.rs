@@ -227,10 +227,8 @@ impl Face {
     fn plain(&self, p: Vec3) -> f32 {
         self.n.dot(p) - self.d
     }
-    /// The real broken surface: broad waves, finer ones on top, and where the break jumped
-    /// from one level to the next, small risers.
-    fn relief(&self, p: Vec3) -> f32 {
-        let q = Vec3::new(self.u.dot(p), self.w.dot(p), 0.0) * self.freq + self.off;
+    fn relief_uv(&self, u: f32, w: f32) -> f32 {
+        let q = Vec3::new(u, w, 0.0) * self.freq + self.off;
         let f = fbm(q, 5, 0.47);
         let k = 5.0;
         let t = f * k;
@@ -241,14 +239,80 @@ impl Face {
         let torn = 0.5 - (1.0 - fbm(q * 3.7, 4, 0.55).abs() * 1.7);
         self.amp * (f + (step - f) * self.hackle.min(1.0) + (0.10 + 0.55 * coarse) * torn)
     }
-    fn at(&self, p: Vec3, band: f32) -> f32 {
-        let d = self.plain(p);
-        // the relief only matters near the face
-        if d.abs() > band {
-            d
-        } else {
-            d - self.relief(p)
+}
+
+/// Cached 2D heightfield of a [`Face`]'s relief over the grid's projected `(u, w)` footprint.
+/// `Face::relief` depends only on `(u.dot(p), w.dot(p))`, so evaluating it once on a 2D plane
+/// replaces millions of identical-plane 10-octave 3D `fbm` calls with bilinear reads.
+struct FaceField {
+    u_min: f32,
+    w_min: f32,
+    inv_step: f32,
+    nu: usize,
+    nw: usize,
+    vals: Vec<f32>,
+}
+
+impl FaceField {
+    fn build(f: &Face, lo_rel: Vec3, hi_rel: Vec3, step: f32) -> Self {
+        let (mut u_min, mut u_max) = (f32::INFINITY, f32::NEG_INFINITY);
+        let (mut w_min, mut w_max) = (f32::INFINITY, f32::NEG_INFINITY);
+        for k in 0..8 {
+            let p = Vec3::new(
+                if k & 1 == 0 { lo_rel.x } else { hi_rel.x },
+                if k & 2 == 0 { lo_rel.y } else { hi_rel.y },
+                if k & 4 == 0 { lo_rel.z } else { hi_rel.z },
+            );
+            let u = f.u.dot(p);
+            let w = f.w.dot(p);
+            u_min = u_min.min(u);
+            u_max = u_max.max(u);
+            w_min = w_min.min(w);
+            w_max = w_max.max(w);
         }
+        u_min -= step;
+        w_min -= step;
+        let inv_step = 1.0 / step;
+        let nu = ((u_max - u_min) * inv_step).ceil() as usize + 2;
+        let nw = ((w_max - w_min) * inv_step).ceil() as usize + 2;
+        let mut vals = Vec::with_capacity(nu * nw);
+        for iw in 0..nw {
+            let w = w_min + iw as f32 * step;
+            for iu in 0..nu {
+                let u = u_min + iu as f32 * step;
+                vals.push(f.relief_uv(u, w));
+            }
+        }
+        Self {
+            u_min,
+            w_min,
+            inv_step,
+            nu,
+            nw,
+            vals,
+        }
+    }
+
+    #[inline]
+    fn at(&self, f: &Face, p: Vec3, band: f32) -> f32 {
+        let d = f.plain(p);
+        if d.abs() > band {
+            return d;
+        }
+        let fu = ((f.u.dot(p) - self.u_min) * self.inv_step).clamp(0.0, (self.nu - 2) as f32);
+        let fw = ((f.w.dot(p) - self.w_min) * self.inv_step).clamp(0.0, (self.nw - 2) as f32);
+        let iu = fu as usize;
+        let iw = fw as usize;
+        let tu = fu - iu as f32;
+        let tw = fw - iw as f32;
+        let row = iw * self.nu + iu;
+        let a = self.vals[row];
+        let b = self.vals[row + 1];
+        let c = self.vals[row + self.nu];
+        let e = self.vals[row + self.nu + 1];
+        let r0 = a + (b - a) * tu;
+        let r1 = c + (e - c) * tu;
+        d - (r0 + (r1 - r0) * tw)
     }
 }
 
@@ -400,8 +464,40 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
         },
     };
     let pad = Vec3::splat(h * 4.0 + amp * 2.0);
-    let mut g = Grid::new(mid - half * 1.02 - pad, mid + half * 1.02 + pad, h);
+    let lo_rel = -(half * 1.02 + pad);
+    let hi_rel = half * 1.02 + pad;
+    let mut g = Grid::new(mid + lo_rel, mid + hi_rel, h);
     let band = amp * 3.0 + h * 3.0;
+    // Sample each face's 2D heightfield at half a voxel to preserve sub-cell hackle/relief.
+    let face_step = h * 0.5;
+    let (face_fields, gone_fields) = std::thread::scope(|sc| {
+        let ff_jobs: Vec<_> = faces
+            .iter()
+            .map(|f| sc.spawn(move || FaceField::build(f, lo_rel, hi_rel, face_step)))
+            .collect();
+        let gf_jobs: Vec<_> = gone
+            .iter()
+            .map(|c| {
+                sc.spawn(move || {
+                    [
+                        FaceField::build(&c[0], lo_rel, hi_rel, face_step),
+                        FaceField::build(&c[1], lo_rel, hi_rel, face_step),
+                        FaceField::build(&c[2], lo_rel, hi_rel, face_step),
+                    ]
+                })
+            })
+            .collect();
+        (
+            ff_jobs
+                .into_iter()
+                .map(|j| j.join().expect("face field"))
+                .collect::<Vec<_>>(),
+            gf_jobs
+                .into_iter()
+                .map(|j| j.join().expect("gone field"))
+                .collect::<Vec<_>>(),
+        )
+    });
     g.update(|p, _, _| {
         let p = p - mid;
         let mut m = f32::NEG_INFINITY;
@@ -417,16 +513,19 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
         } else {
             0.0
         };
-        let edge = |f: &Face| {
+        let edge = |f: &Face, ff: &FaceField| {
             let a = f.n.dot(beds.up);
-            f.at(p, band) - 2.0 * k.jut * l * hard * (1.0 - a * a)
+            ff.at(f, p, band) - 2.0 * k.jut * l * hard * (1.0 - a * a)
         };
-        for f in &faces {
-            m = m.max(edge(f));
+        for (f, ff) in faces.iter().zip(&face_fields) {
+            m = m.max(edge(f, ff));
         }
-        for c in &gone {
+        for (c, cf) in gone.iter().zip(&gone_fields) {
             // inside the missing block when beyond all three of its faces
-            let out = c.iter().fold(f32::INFINITY, |a, f| a.min(edge(f)));
+            let out = c
+                .iter()
+                .zip(cf)
+                .fold(f32::INFINITY, |a, (f, ff)| a.min(edge(f, ff)));
             m = m.max(out);
         }
         m
@@ -434,35 +533,59 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
 
     let mut fresh = vec![1.0f32; g.v.len()];
     let patch = r.offset();
+    let mut old_v = vec![0.0f32; g.v.len()];
+    let mut solid_buf = vec![0.0f32; g.v.len()];
+    let mut blur_tmp = vec![0.0f32; g.v.len()];
 
     // Weathering. The air gets at a corner from three sides, at an edge from two: rock wears
     // away as fast as it stands proud, soft beds faster than hard ones, and slowly underground.
-    let wear = |g: &mut Grid, fresh: &mut Vec<f32>, amount: f32, radius: f32| {
+    let wear = |g: &mut Grid,
+                fresh: &mut Vec<f32>,
+                old_v: &mut Vec<f32>,
+                solid_buf: &mut Vec<f32>,
+                blur_tmp: &mut Vec<f32>,
+                amount: f32,
+                radius: f32| {
         let deep = k.round * l * amount * 2.2;
         let ledge = k.ledge * l * amount.min(0.6) * 1.6;
         let total = deep * 0.7 + ledge * 1.2;
         // the skin moves a cell or two at a time
         let times = (total / (1.6 * h)).ceil().clamp(1.0, 24.0);
         for _ in 0..times as u32 {
-            let s = g.solid(radius);
-            let old = g.clone();
-            g.update(|p, i, d| {
-                if d > h * 4.0 || d < -(total + h * 6.0) {
-                    return d;
+            g.solid_into(radius, solid_buf, blur_tmp);
+            let s = solid_buf.as_slice();
+            old_v.copy_from_slice(&g.v);
+            let old_s = old_v.as_slice();
+            let (gn, go, gh) = (g.n, g.origin, g.h);
+            crate::grid::layers(&mut g.v, gn[0] * gn[1], |z, sl| {
+                for y in 0..gn[1] {
+                    for x in 0..gn[0] {
+                        let local = x + gn[0] * y;
+                        let d = sl[local];
+                        if d > gh * 4.0 || d < -(total + gh * 6.0) {
+                            continue;
+                        }
+                        let i = local + z * gn[0] * gn[1];
+                        let p = go + Vec3::new(x as f32, y as f32, z as f32) * gh;
+                        // what happens at the nearest point of the skin happens to all behind it
+                        let q = p - crate::grid::slope_in(old_s, gn, i) * d;
+                        let shut = crate::grid::sample_raw(s, gn, go, gh, q);
+                        let proud = (1.0 - 2.0 * shut).max(0.0);
+                        let air = 0.45 + 0.55 * smooth(-0.25, 0.05, q.y / l);
+                        let uneven = 1.0 + 0.8 * noise(q * (4.3 / l) + patch);
+                        let mut cut = deep * proud * proud.sqrt() * uneven;
+                        if ledge > 0.0 {
+                            let soft = 1.0 - beds.hardness(q - mid);
+                            // sheltered ground wears less
+                            cut += ledge
+                                * soft
+                                * (0.4 + 1.2 * proud)
+                                * uneven
+                                * smooth(0.75, 0.45, shut);
+                        }
+                        sl[local] = d + cut * air / times;
+                    }
                 }
-                // what happens at the nearest point of the skin happens to all behind it
-                let q = p - old.slope(i) * d;
-                let shut = old.sample_of(&s, q);
-                let proud = (1.0 - 2.0 * shut).max(0.0);
-                let air = 0.45 + 0.55 * smooth(-0.25, 0.05, q.y / l);
-                let uneven = 1.0 + 0.8 * noise(q * (4.3 / l) + patch);
-                let mut cut = deep * proud * proud.sqrt() * uneven;
-                if ledge > 0.0 {
-                    let soft = 1.0 - beds.hardness(q - mid);
-                    // sheltered ground wears less
-                    cut += ledge * soft * (0.4 + 1.2 * proud) * uneven * smooth(0.75, 0.45, shut);
-                }
-                d + cut * air / times
             });
         }
         let keep = (1.0 - 2.4 * amount).clamp(0.0, 1.0);
@@ -471,22 +594,63 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
         }
     };
     let river = smooth(0.7, 1.0, spec.wear);
-    wear(&mut g, &mut fresh, spec.wear, l * (0.07 + 0.17 * river));
+    wear(
+        &mut g,
+        &mut fresh,
+        &mut old_v,
+        &mut solid_buf,
+        &mut blur_tmp,
+        spec.wear,
+        l * (0.07 + 0.17 * river),
+    );
     if river > 0.0 {
-        wear(&mut g, &mut fresh, river * 1.5, l * 0.24);
+        wear(
+            &mut g,
+            &mut fresh,
+            &mut old_v,
+            &mut solid_buf,
+            &mut blur_tmp,
+            river * 1.5,
+            l * 0.24,
+        );
     }
 
     // Flakes: a blow on an edge takes off a thin shell and leaves a shallow, slightly hollow
     // scar. Half the blows are old and wear with the rest.
     let old = spec.chips / 2;
-    strike(&mut g, &mut fresh, old, l, amp, &mut r);
-    wear(&mut g, &mut fresh, 0.06 + 0.35 * spec.wear, l * 0.045);
-    strike(&mut g, &mut fresh, spec.chips - old, l * 0.75, amp, &mut r);
-    wear(&mut g, &mut fresh, 0.03 + 0.10 * spec.wear, l * 0.018);
+    strike(&mut g, &mut fresh, &mut solid_buf, &mut blur_tmp, old, l, amp, &mut r);
+    wear(
+        &mut g,
+        &mut fresh,
+        &mut old_v,
+        &mut solid_buf,
+        &mut blur_tmp,
+        0.06 + 0.35 * spec.wear,
+        l * 0.045,
+    );
+    strike(
+        &mut g,
+        &mut fresh,
+        &mut solid_buf,
+        &mut blur_tmp,
+        spec.chips - old,
+        l * 0.75,
+        amp,
+        &mut r,
+    );
+    wear(
+        &mut g,
+        &mut fresh,
+        &mut old_v,
+        &mut solid_buf,
+        &mut blur_tmp,
+        0.03 + 0.10 * spec.wear,
+        l * 0.018,
+    );
 
     // Small bites out of the edges, too late to be worn round.
     let bites = (spec.chips as f32 * 2.5 * (1.0 - river) * (1.2 - spec.wear)) as u32;
-    strike(&mut g, &mut fresh, bites, l * 0.32, amp, &mut r);
+    strike(&mut g, &mut fresh, &mut solid_buf, &mut blur_tmp, bites, l * 0.32, amp, &mut r);
 
     // Shells and thin beds, in the shape itself: a river has rolled most of them away.
     let broken = Broken::new(
@@ -498,13 +662,23 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
         r.offset(),
         r.next_u64() as u32,
     );
-    let old = g.clone();
-    g.update(|p, i, d| {
-        if d > 0.004 * l + h * 3.0 || d < -(0.05 * l + h * 6.0) {
-            return d;
+    old_v.copy_from_slice(&g.v);
+    let old_s = old_v.as_slice();
+    let (gn, go, gh) = (g.n, g.origin, g.h);
+    crate::grid::layers(&mut g.v, gn[0] * gn[1], |z, sl| {
+        for y in 0..gn[1] {
+            for x in 0..gn[0] {
+                let local = x + gn[0] * y;
+                let d = sl[local];
+                if d > 0.004 * l + gh * 3.0 || d < -(0.05 * l + gh * 6.0) {
+                    continue;
+                }
+                let i = local + z * gn[0] * gn[1];
+                let p = go + Vec3::new(x as f32, y as f32, z as f32) * gh;
+                let n = crate::grid::slope_in(old_s, gn, i);
+                sl[local] = d + broken.cut(p - n * d - mid, n);
+            }
         }
-        let n = old.slope(i);
-        d + broken.cut(p - n * d - mid, n)
     });
 
     crack(&mut g, &mut fresh, spec, &faces, mid, l, &mut r);
@@ -512,9 +686,10 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
     // Grain: pits where a crystal or a shell fell out, coarser on old skin.
     let grain = r.offset();
     let pit = k.pit * l * spec.relief * (1.0 - 0.6 * river);
+    let grain_band = pit * 8.0 + h * 4.0;
     let f = (0.16 / h).min(26.0 / l * 1.6);
     g.update(|p, i, d| {
-        if d.abs() > band {
+        if d.abs() > grain_band {
             return d;
         }
         let a = 0.55 + 0.45 * (1.0 - fresh[i]);
@@ -538,17 +713,24 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
     let s = l / (hi - lo).max_element();
     let from = Vec3::new((lo.x + hi.x) * 0.5, lo.y, (lo.z + hi.z) * 0.5);
     let to = Vec3::Y * (-spec.buried * (hi.y - lo.y) * s);
-    let hard =
-        g.v.iter()
-            .enumerate()
-            .map(|(i, d)| {
-                if d.abs() < h * 3.0 {
-                    beds.hardness(g.place(i) - mid).clamp(0.0, 1.0)
-                } else {
-                    0.0
+    let mut hard = vec![0.0f32; g.v.len()];
+    let gv = &g.v;
+    let (gn, go, gh) = (g.n, g.origin, g.h);
+    crate::grid::layers(&mut hard, gn[0] * gn[1], |z, sl| {
+        let z_off = z * gn[0] * gn[1];
+        let pz = go.z + z as f32 * gh;
+        for y in 0..gn[1] {
+            let y_off = y * gn[0];
+            let py = go.y + y as f32 * gh;
+            for x in 0..gn[0] {
+                let d = gv[z_off + y_off + x];
+                if d.abs() < gh * 3.0 {
+                    let p = Vec3::new(go.x + x as f32 * gh, py, pz);
+                    sl[y_off + x] = beds.hardness(p - mid).clamp(0.0, 1.0);
                 }
-            })
-            .collect();
+            }
+        }
+    });
     g.origin = (g.origin - from) * s + to;
     g.h *= s;
     for d in &mut g.v {
@@ -590,11 +772,21 @@ fn proud_point(g: &Grid, s: &[f32], r: &mut Rng) -> Option<(Vec3, Vec3)> {
     Some((p, n))
 }
 
-fn strike(g: &mut Grid, fresh: &mut [f32], count: u32, l: f32, amp: f32, r: &mut Rng) {
+fn strike(
+    g: &mut Grid,
+    fresh: &mut [f32],
+    solid_buf: &mut Vec<f32>,
+    blur_tmp: &mut Vec<f32>,
+    count: u32,
+    l: f32,
+    amp: f32,
+    r: &mut Rng,
+) {
     if count == 0 {
         return;
     }
-    let s = g.solid(l * 0.05);
+    g.solid_into(l * 0.05, solid_buf, blur_tmp);
+    let s = solid_buf.as_slice();
     for _ in 0..count {
         let Some((p, n)) = proud_point(g, &s, r) else {
             return;
@@ -663,8 +855,13 @@ fn crack(
         let old = &old;
         g.update(|p, i, v| {
             let q = p - mid;
+            let plain = n.dot(q) - d;
+            // fbm(..., 3, 0.45) stays well inside 2.5 in magnitude.
+            if plain.abs() > open * 4.0 + 0.045 * l * 2.5 {
+                return v;
+            }
             let warp = 0.045 * l * fbm(q * (3.0 / l) + off, 3, 0.45);
-            let e = (n.dot(q) - d + warp).abs();
+            let e = (plain + warp).abs();
             if e > open * 4.0 {
                 return v;
             }

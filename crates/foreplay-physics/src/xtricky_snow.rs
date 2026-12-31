@@ -65,19 +65,36 @@ fn fnv1a_vec3(hash: &mut u64, v: Vec3) {
 }
 
 #[inline]
-fn wrap_angle_pi(mut angle: f32) -> f32 {
-    while angle > PI {
-        angle -= TAU;
+fn wrap_angle_pi(angle: f32) -> f32 {
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while angle < -PI {
-        angle += TAU;
-    }
-    angle
+    (angle + PI).rem_euclid(TAU) - PI
 }
 
 #[inline]
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+#[inline]
+fn clamped_axis_window(
+    center: f32,
+    search_cells: f64,
+    len: usize,
+) -> Option<std::ops::RangeInclusive<usize>> {
+    if len == 0 || !center.is_finite() || !search_cells.is_finite() || search_cells < 0.0 {
+        return None;
+    }
+    let max_idx = (len - 1) as f64;
+    let lo = f64::from(center).floor() - search_cells;
+    let hi = f64::from(center).ceil() + search_cells;
+    if !lo.is_finite() || !hi.is_finite() || hi < 0.0 || lo > max_idx {
+        return None;
+    }
+    let min_i = lo.clamp(0.0, max_idx) as usize;
+    let max_i = hi.clamp(0.0, max_idx) as usize;
+    (min_i <= max_i).then_some(min_i..=max_i)
 }
 
 // ============================================================================
@@ -285,21 +302,82 @@ impl SnowpackField {
         (sum / self.cells.len() as f64) as f32
     }
 
-    /// Bilinearly sample total surface elevation (`base_elevation_m + snow_depth_m`) at `(world_x, world_z)`.
-    #[must_use]
-    pub fn sample_height(&self, world_x: f32, world_z: f32) -> f32 {
+    #[inline]
+    fn has_valid_grid(&self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self.cell_size_m.is_finite()
+            && self.cell_size_m > 0.0
+            && self.origin_x.is_finite()
+            && self.origin_z.is_finite()
+            && self
+                .width
+                .checked_mul(self.height)
+                .is_some_and(|n| self.cells.len() >= n)
+    }
+
+    #[inline]
+    fn bilinear_coords(
+        &self,
+        world_x: f32,
+        world_z: f32,
+    ) -> Option<(usize, usize, usize, usize, f32, f32)> {
+        if !self.has_valid_grid() || !world_x.is_finite() || !world_z.is_finite() {
+            return None;
+        }
         let (fx, fz) = self.world_to_grid(world_x, world_z);
+        if !fx.is_finite() || !fz.is_finite() {
+            return None;
+        }
         let max_x = (self.width - 1) as f32;
         let max_z = (self.height - 1) as f32;
         let cx = fx.clamp(0.0, max_x);
         let cz = fz.clamp(0.0, max_z);
 
-        let x0 = cx.floor() as usize;
-        let z0 = cz.floor() as usize;
+        let x0 = (cx.floor() as usize).min(self.width - 1);
+        let z0 = (cz.floor() as usize).min(self.height - 1);
         let x1 = (x0 + 1).min(self.width - 1);
         let z1 = (z0 + 1).min(self.height - 1);
         let tx = cx - x0 as f32;
         let tz = cz - z0 as f32;
+        Some((x0, z0, x1, z1, tx, tz))
+    }
+
+    /// Compute a bounds-safe inclusive `(gx_range, gz_range)` cell window centered at continuous
+    /// grid coordinates `(center_fx, center_fz)` with world-space search radius `radius_m`.
+    /// Returns `None` for invalid grids, non-finite inputs, or disjoint windows.
+    #[inline]
+    fn clamped_grid_window(
+        &self,
+        center_fx: f32,
+        center_fz: f32,
+        radius_m: f32,
+    ) -> Option<(
+        std::ops::RangeInclusive<usize>,
+        std::ops::RangeInclusive<usize>,
+    )> {
+        if !self.has_valid_grid()
+            || !center_fx.is_finite()
+            || !center_fz.is_finite()
+            || !radius_m.is_finite()
+            || radius_m < 0.0
+        {
+            return None;
+        }
+        // Compute window bounds in f64 before casting to usize so negative/huge coordinates and
+        // extreme radius/cell_size ratios can never overflow isize or wrap to usize::MAX.
+        let search_cells = (f64::from(radius_m) / f64::from(self.cell_size_m)).ceil() + 1.0;
+        let gx_range = clamped_axis_window(center_fx, search_cells, self.width)?;
+        let gz_range = clamped_axis_window(center_fz, search_cells, self.height)?;
+        Some((gx_range, gz_range))
+    }
+
+    /// Bilinearly sample total surface elevation (`base_elevation_m + snow_depth_m`) at `(world_x, world_z)`.
+    #[must_use]
+    pub fn sample_height(&self, world_x: f32, world_z: f32) -> f32 {
+        let Some((x0, z0, x1, z1, tx, tz)) = self.bilinear_coords(world_x, world_z) else {
+            return 0.0;
+        };
 
         let h00 = self.cell_surface_y(x0, z0);
         let h10 = self.cell_surface_y(x1, z0);
@@ -320,6 +398,9 @@ impl SnowpackField {
     /// Sample world-space surface normal via central finite differences.
     #[must_use]
     pub fn sample_normal(&self, world_x: f32, world_z: f32) -> Vec3 {
+        if !self.has_valid_grid() || !world_x.is_finite() || !world_z.is_finite() {
+            return Vec3::Y;
+        }
         let eps = self.cell_size_m * 0.5;
         let hl = self.sample_height(world_x - eps, world_z);
         let hr = self.sample_height(world_x + eps, world_z);
@@ -333,18 +414,15 @@ impl SnowpackField {
     /// Sample full interpolated snowpack state at `(world_x, world_z)`.
     #[must_use]
     pub fn sample_snow(&self, world_x: f32, world_z: f32) -> SnowSample {
-        let (fx, fz) = self.world_to_grid(world_x, world_z);
-        let max_x = (self.width - 1) as f32;
-        let max_z = (self.height - 1) as f32;
-        let cx = fx.clamp(0.0, max_x);
-        let cz = fz.clamp(0.0, max_z);
-
-        let x0 = cx.floor() as usize;
-        let z0 = cz.floor() as usize;
-        let x1 = (x0 + 1).min(self.width - 1);
-        let z1 = (z0 + 1).min(self.height - 1);
-        let tx = cx - x0 as f32;
-        let tz = cz - z0 as f32;
+        let Some((x0, z0, x1, z1, tx, tz)) = self.bilinear_coords(world_x, world_z) else {
+            return SnowSample {
+                surface_y: 0.0,
+                normal: Vec3::Y,
+                snow_depth_m: 0.0,
+                compaction: 0.0,
+                drift_bias: 0.0,
+            };
+        };
 
         let c00 = self.cells[z0 * self.width + x0];
         let c10 = self.cells[z0 * self.width + x1];
@@ -436,12 +514,12 @@ impl SnowpackField {
 
         // 2. Mass-conserving wind-drift redistribution into ridges/banks
         let wind_speed = wind.length();
-        if wind_speed > 0.25 {
+        if wind_speed > 0.25 && self.has_valid_grid() {
             let wind_dir = wind / wind_speed;
             let step_x = wind_dir.x.round() as isize;
             let step_z = wind_dir.y.round() as isize;
             if step_x != 0 || step_z != 0 {
-                let n = self.cells.len();
+                let n = self.width * self.height;
                 let mut delta_depth = vec![0.0_f32; n];
                 let mut incoming_compaction_weighted = vec![0.0_f32; n];
 
@@ -450,17 +528,16 @@ impl SnowpackField {
 
                 for gz in 0..self.height {
                     for gx in 0..self.width {
-                        let nx = gx as isize + step_x;
-                        let nz = gz as isize + step_z;
-                        if nx < 0
-                            || nz < 0
-                            || nx >= self.width as isize
-                            || nz >= self.height as isize
-                        {
+                        let Some(nx) = gx.checked_add_signed(step_x).filter(|&x| x < self.width)
+                        else {
                             continue;
-                        }
+                        };
+                        let Some(nz) = gz.checked_add_signed(step_z).filter(|&z| z < self.height)
+                        else {
+                            continue;
+                        };
                         let src_idx = gz * self.width + gx;
-                        let dst_idx = (nz as usize) * self.width + (nx as usize);
+                        let dst_idx = nz * self.width + nx;
 
                         let src = self.cells[src_idx];
                         let dst = self.cells[dst_idx];
@@ -559,7 +636,8 @@ impl SnowpackField {
         pressure: f32,
         vel: Vec3,
     ) -> Option<SnowSprayPlume> {
-        if !world_x.is_finite()
+        if !self.has_valid_grid()
+            || !world_x.is_finite()
             || !world_z.is_finite()
             || !width_m.is_finite()
             || !pressure.is_finite()
@@ -586,24 +664,15 @@ impl SnowpackField {
         let side_xz = Vec2::new(-dir_xz.y, dir_xz.x);
 
         let (center_fx, center_fz) = self.world_to_grid(world_x, world_z);
-        let search_cells = ((berm_outer.max(along_radius)) / self.cell_size_m).ceil() as isize + 1;
-        let gx_min = (center_fx.floor() as isize - search_cells).max(0) as usize;
-        let gx_max =
-            (center_fx.ceil() as isize + search_cells).min((self.width - 1) as isize) as usize;
-        let gz_min = (center_fz.floor() as isize - search_cells).max(0) as usize;
-        let gz_max =
-            (center_fz.ceil() as isize + search_cells).min((self.height - 1) as isize) as usize;
-
-        if gx_min > gx_max || gz_min > gz_max {
-            return None;
-        }
+        let (gx_range, gz_range) =
+            self.clamped_grid_window(center_fx, center_fz, berm_outer.max(along_radius))?;
 
         // Collect trough candidates and berm candidates separately so we can guarantee exact mass conservation.
         let mut trough_cells: Vec<(usize, f32)> = Vec::new();
         let mut berm_cells: Vec<(usize, f32)> = Vec::new();
 
-        for gz in gz_min..=gz_max {
-            for gx in gx_min..=gx_max {
+        for gz in gz_range {
+            for gx in gx_range.clone() {
                 let (wx, wz) = self.grid_to_world(gx, gz);
                 let rel = Vec2::new(wx - world_x, wz - world_z);
                 let along = rel.dot(dir_xz).abs();
@@ -777,6 +846,9 @@ impl SnowpackField {
         max_world_xz: Vec2,
         reference_depth_m: f32,
     ) -> usize {
+        if !self.has_valid_grid() || !min_world_xz.is_finite() || !max_world_xz.is_finite() {
+            return 0;
+        }
         let lo = min_world_xz.min(max_world_xz);
         let hi = min_world_xz.max(max_world_xz);
         let mut updated = 0_usize;
@@ -799,6 +871,9 @@ impl SnowpackField {
 
     /// Synchronizes the entire [`SnowpackField`] into [`WorldField`].
     pub fn sync_to_world_field(&self, field: &mut WorldField, reference_depth_m: f32) -> usize {
+        if !self.has_valid_grid() {
+            return 0;
+        }
         let (x0, z0) = self.grid_to_world(0, 0);
         let (x1, z1) = self.grid_to_world(self.width - 1, self.height - 1);
         self.update_world_field_region(
@@ -857,6 +932,9 @@ impl SnowpackField {
     /// Pulls CausalField thermal/compaction evolution (e.g. `PhysTalkCommand::InjectHeat` or
     /// `WorldField::step` melt/crust sweeps) back into [`SnowpackField`].
     pub fn pull_from_world_field(&mut self, field: &WorldField) -> usize {
+        if !self.has_valid_grid() {
+            return 0;
+        }
         let mut pulled = 0_usize;
         for gz in 0..self.height {
             for gx in 0..self.width {
@@ -2095,5 +2173,164 @@ mod tests {
         let card = &palette.get(ResponseCardId::PowderSnow.as_u16()).gpu;
         let eval = snow.evaluate_response_at(0.0, 0.0, card, &ResponseEnv::default());
         assert!(eval.friction_mu.is_finite() && eval.sinkage_m > 0.0);
+    }
+
+    #[test]
+    fn carve_trench_oob_negative_and_positive_and_extreme_coords() {
+        let mut field = SnowpackField::new(16, 16, 0.5, 0.60);
+        let initial_digest = field.digest();
+        let vel = Vec3::new(0.0, 0.0, -14.0);
+
+        for (wx, wz) in [
+            (-1000.0, 0.0),
+            (-50.0, 0.0),
+            (10_000.0, 0.0),
+            (0.0, -1000.0),
+            (0.0, -50.0),
+            (0.0, 10_000.0),
+            (-1000.0, -1000.0),
+            (10_000.0, 10_000.0),
+            (-1.0e30, 0.0),
+            (1.0e30, 0.0),
+            (0.0, -1.0e30),
+            (0.0, 1.0e30),
+        ] {
+            assert!(
+                field.carve_trench(wx, wz, 1.2, 1.0, vel).is_none(),
+                "out-of-bounds carve at ({wx}, {wz}) must return None without hanging"
+            );
+        }
+
+        assert_eq!(
+            field.digest(),
+            initial_digest,
+            "out-of-bounds carves must not mutate the snowpack"
+        );
+    }
+
+    #[test]
+    fn carve_trench_and_grid_helpers_guard_non_finite_and_invalid_dimensions() {
+        let vel = Vec3::new(0.0, 0.0, -14.0);
+        let mut field = SnowpackField::new(16, 16, 0.5, 0.60);
+        let initial_digest = field.digest();
+
+        // Non-finite world coordinates, carve parameters, and velocity.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(field.carve_trench(bad, 0.0, 1.2, 1.0, vel).is_none());
+            assert!(field.carve_trench(0.0, bad, 1.2, 1.0, vel).is_none());
+            assert!(field.carve_trench(0.0, 0.0, bad, 1.0, vel).is_none());
+            assert!(field.carve_trench(0.0, 0.0, 1.2, bad, vel).is_none());
+            assert!(field
+                .carve_trench(0.0, 0.0, 1.2, 1.0, Vec3::new(bad, 0.0, -10.0))
+                .is_none());
+            assert!(field.sample_height(bad, 0.0).is_finite());
+            assert!(field.sample_snow(bad, 0.0).surface_y.is_finite());
+        }
+        assert_eq!(field.digest(), initial_digest);
+
+        // NaN bounds passed to update_world_field_region must not update the whole grid.
+        let mut wf = WorldField::new(1.0);
+        assert_eq!(
+            field.update_world_field_region(
+                &mut wf,
+                Vec2::new(f32::NAN, -1.0),
+                Vec2::new(1.0, 1.0),
+                0.6
+            ),
+            0
+        );
+
+        // Overflowing world_x - origin_x.
+        let mut huge_origin = SnowpackField::new(8, 8, 1.0, 0.5);
+        huge_origin.origin_x = -1.0e38;
+        assert!(huge_origin.carve_trench(1.0e38, 0.0, 1.0, 1.0, vel).is_none());
+        assert!(huge_origin.sample_height(1.0e38, 0.0).is_finite());
+
+        // Zero-dimension, short-buffer, and invalid cell_size_m/origin grids.
+        let zero_w = SnowpackField {
+            width: 0,
+            height: 4,
+            cell_size_m: 1.0,
+            origin_x: 0.0,
+            origin_z: 0.0,
+            cells: Vec::new(),
+            last_temp_c: -4.0,
+            freeze_thaw_cycles: 0,
+        };
+        let zero_h = SnowpackField {
+            width: 4,
+            height: 0,
+            ..zero_w.clone()
+        };
+        let short_buf = SnowpackField {
+            width: 4,
+            height: 4,
+            cells: vec![SnowCell::default(); 3],
+            ..zero_w.clone()
+        };
+        for mut bad_grid in [zero_w, zero_h, short_buf] {
+            assert!(bad_grid.carve_trench(0.0, 0.0, 1.0, 1.0, vel).is_none());
+            assert_eq!(bad_grid.sample_height(0.0, 0.0), 0.0);
+            assert_eq!(bad_grid.sample_snow(0.0, 0.0).surface_y, 0.0);
+            assert_eq!(bad_grid.sample_normal(0.0, 0.0), Vec3::Y);
+            assert_eq!(bad_grid.sync_to_world_field(&mut wf, 0.5), 0);
+            assert_eq!(bad_grid.pull_from_world_field(&wf), 0);
+            bad_grid.step_weather(0.25, 0.0, Vec2::new(5.0, 0.0), -5.0);
+        }
+
+        for bad_cs in [0.0, -0.5, f32::NAN, f32::INFINITY] {
+            let mut bad_grid = SnowpackField::new(8, 8, 1.0, 0.5);
+            bad_grid.cell_size_m = bad_cs;
+            let cells_before = bad_grid.cells.clone();
+            assert!(bad_grid.carve_trench(0.0, 0.0, 1.0, 1.0, vel).is_none());
+            assert_eq!(bad_grid.sample_height(0.0, 0.0), 0.0);
+            assert_eq!(bad_grid.sample_snow(0.0, 0.0).surface_y, 0.0);
+            assert_eq!(bad_grid.sample_normal(0.0, 0.0), Vec3::Y);
+            bad_grid.step_weather(0.25, 0.0, Vec2::new(8.0, 0.0), -5.0);
+            assert_eq!(bad_grid.cells, cells_before);
+        }
+
+        let mut bad_origin = SnowpackField::new(8, 8, 1.0, 0.5);
+        bad_origin.origin_x = f32::NAN;
+        assert!(bad_origin.carve_trench(0.0, 0.0, 1.0, 1.0, vel).is_none());
+        assert_eq!(bad_origin.sample_height(0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn carve_trench_clips_safely_at_grid_boundaries() {
+        let mut field = SnowpackField::new(16, 16, 0.5, 0.60);
+        let vol_before = field.total_snow_volume();
+        let (min_x, min_z) = field.grid_to_world(0, 0);
+        let (max_x, max_z) = field.grid_to_world(field.width - 1, field.height - 1);
+        let vel = Vec3::new(0.0, 0.0, -16.0);
+
+        for (wx, wz) in [
+            (min_x - 0.25, 0.0),
+            (min_x, min_z),
+            (max_x + 0.25, 0.0),
+            (max_x, max_z),
+            (0.0, min_z - 0.25),
+            (0.0, max_z + 0.25),
+        ] {
+            let _ = field.carve_trench(wx, wz, 1.2, 1.0, vel);
+        }
+
+        let vol_after = field.total_snow_volume();
+        assert!(
+            (vol_after - vol_before).abs() < 1e-3,
+            "boundary-clipped carves must conserve snow mass: before={vol_before}, after={vol_after}"
+        );
+    }
+
+    #[test]
+    fn wrap_angle_pi_is_o1_and_finite_guarded() {
+        assert_eq!(wrap_angle_pi(0.0), 0.0);
+        for x in [PI, -PI, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle_pi(x);
+            assert!(w.is_finite() && (-PI..=PI).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle_pi(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle_pi(f32::NAN), 0.0);
     }
 }

@@ -38,6 +38,7 @@
 //! nothing more urgent is going on, and plays with its own side and with
 //! [`Cast::toys`]: [`Deed::Play`], with the rest in [`Cast::wish`].
 
+use crate::acoustic::{ALERT_AUDIBILITY_THRESHOLD, HeardSound, audibility, db_at_distance};
 use crate::brain::{Brain, Choice, Curve, End, FactId, Is, Mind, Reason, Task, TaskId, Watch};
 use crate::inner::Feels;
 use crate::play::{Act, Around, Play, Sight, Sort, Wish};
@@ -100,6 +101,32 @@ pub enum Role {
     Hunter,
 }
 
+/// A face-to-face social gesture or conversation between two characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Social {
+    Wave,
+    Handshake,
+    Hug,
+    HoldHands,
+    Talk,
+    Argue,
+}
+
+impl Social {
+    /// Target horizontal spacing between partners for [`foreplay_motion::duo`], metres.
+    #[must_use]
+    pub const fn spacing(self) -> f32 {
+        match self {
+            Self::Wave => 2.6,
+            Self::Handshake => 1.06,
+            Self::Hug => 1.0,
+            Self::HoldHands => 0.72,
+            Self::Talk => 1.15,
+            Self::Argue => 1.35,
+        }
+    }
+}
+
 /// What a character is doing now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deed {
@@ -130,6 +157,8 @@ pub enum Deed {
     Use(ThingId),
     /// Out of curiosity or for fun: see [`Cast::wish`].
     Play(Act),
+    /// Meets another character face-to-face: `go` leads to the duo spacing spot.
+    Meet(Who, Social),
 }
 
 /// What makes somebody use things. Without one, a character does not.
@@ -152,6 +181,27 @@ struct Using {
     /// Since when it is there.
     there: Option<f64>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Meeting {
+    with: Who,
+    kind: Social,
+    /// Duration (seconds) once both partners have arrived and begun.
+    duration: f64,
+    /// Safety deadline for walking to the meeting spots before arrival.
+    approach_until: f64,
+    /// Interaction deadline, set once both partners arrive via `begin_meeting`.
+    until: Option<f64>,
+    at: Vec3,
+}
+
+impl Meeting {
+    fn expired(self, now: f64) -> bool {
+        self.until.map_or(now >= self.approach_until, |end| now >= end)
+    }
+}
+
+const MEETING_APPROACH_SECS: f64 = 20.0;
 
 impl Life {
     #[must_use]
@@ -278,6 +328,8 @@ pub struct Character {
     thought: f64,
     next: f64,
     order: Order,
+    meeting: Option<Meeting>,
+    social_cool: f64,
 }
 
 impl Character {
@@ -333,6 +385,8 @@ impl Character {
             thought: 0.0,
             next: 0.0,
             order: STAND,
+            meeting: None,
+            social_cool: 0.0,
         }
     }
 
@@ -388,6 +442,11 @@ impl Character {
         self.cover
     }
 
+    /// Last place a sound caught its attention, and when.
+    pub fn heard(&self) -> Option<(Vec3, f64)> {
+        self.heard
+    }
+
     fn eye(&self) -> Vec3 {
         self.at + Vec3::Y * if self.crouched { 0.9 } else { 1.6 }
     }
@@ -402,8 +461,12 @@ pub struct Cast {
     sounds: Vec<Sound>,
     /// Who may attack whom now, by the one attacked.
     turns: BTreeMap<Who, CombatAttackTokenPool>,
-    /// Characters by square of ground, rebuilt every step.
+    /// Characters by square of ground, rebuilt only when `grid_dirty`.
     grid: Vec<((i32, i32), Who)>,
+    /// Set whenever characters are added/renewed, accessed mutably, or cross a square.
+    grid_dirty: bool,
+    /// Reusable scratch buffer of player positions for [`Cast::step`].
+    players_buf: Vec<Vec3>,
     /// Turns given by hand, for bosses and duels: melee, flank, guns.
     pub at_once: Option<(usize, usize, usize)>,
     /// What can be used here, and what draws people or keeps them away.
@@ -413,14 +476,31 @@ pub struct Cast {
     pub toys: Vec<Sight>,
     /// The time of day, 0 to 24.
     pub hour: f32,
+    /// Next time opportunistic friendly social pairing runs.
+    social_next: f64,
 }
 
 const SQUARE: f32 = 16.0;
+/// Maximum horizontal query radius accepted by [`Cast::around`], in metres.
+/// Rejects `NaN`/`±inf`/extreme radii in O(1) to prevent range-loop DoS.
+const MAX_AROUND_RADIUS: f32 = 4096.0;
 /// Near enough to a spot to begin, metres.
 const AT_SPOT: f32 = 0.15;
 
+fn cell_coord_f64(v: f64) -> i32 {
+    if !v.is_finite() {
+        return 0;
+    }
+    (v / f64::from(SQUARE))
+        .floor()
+        .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
+}
+
 fn square(p: Vec3) -> (i32, i32) {
-    ((p.x / SQUARE).floor() as i32, (p.z / SQUARE).floor() as i32)
+    (
+        cell_coord_f64(f64::from(p.x)),
+        cell_coord_f64(f64::from(p.z)),
+    )
 }
 
 impl Cast {
@@ -437,15 +517,18 @@ impl Cast {
         // Not everybody thinks in the same frame.
         c.next = self.now + f64::from(who % 8) * 0.03;
         self.all.push(c);
+        self.grid_dirty = true;
         who
     }
 
     /// Somebody new in an old place, who knows nothing of what was before.
     pub fn renew(&mut self, who: Who, c: Character) {
         let last = self.all.len() - 1;
+        self.end_meeting(who);
         self.let_go(who);
         self.add(c);
         self.all.swap_remove(who as usize);
+        self.grid_dirty = true;
         debug_assert_eq!(self.all.len(), last + 1);
     }
 
@@ -463,6 +546,7 @@ impl Cast {
     }
 
     pub fn get_mut(&mut self, who: Who) -> &mut Character {
+        self.grid_dirty = true;
         &mut self.all[who as usize]
     }
 
@@ -487,6 +571,79 @@ impl Cast {
             from,
             when: self.now,
         });
+    }
+
+    /// Broadcasts a rendered sound at its exact acoustic source origin `pos`
+    /// (metres — e.g. speaker mouth height `foot + Vec3::Y * 1.5`, **not** a
+    /// foot position) with source level `db_spl_1m` against `crowd_ambient_db`,
+    /// using exact inverse-square attenuation from each listener's ear/eye
+    /// height and `ground.sees(eye, pos)` wall occlusion with no implicit
+    /// vertical offset.
+    ///
+    /// Listeners with `audibility >= 0.35` record `heard` memory, turn toward
+    /// `pos` (when not engaged with a visible foe), and wake on the next
+    /// [`Cast::step`]. Returns every living listener (excluding `source`) that
+    /// received `audibility > 0.0`.
+    pub fn hear_acoustic(
+        &mut self,
+        source: Option<Who>,
+        pos: Vec3,
+        db_spl_1m: f32,
+        crowd_ambient_db: f32,
+        ground: &dyn Ground,
+    ) -> Vec<HeardSound> {
+        if !pos.is_finite() || !db_spl_1m.is_finite() || !crowd_ambient_db.is_finite() {
+            return Vec::new();
+        }
+        let now = self.now;
+        let mut heard_by = Vec::new();
+        for i in 0..self.all.len() {
+            let listener = i as Who;
+            if source == Some(listener) {
+                continue;
+            }
+            let (eye, health) = {
+                let c = &self.all[i];
+                (c.eye(), c.health)
+            };
+            if health <= 0.0 {
+                continue;
+            }
+            let dist = eye.distance(pos);
+            // Fast unoccluded cull avoids raycasting listeners beyond hearing range.
+            if db_at_distance(db_spl_1m, dist, false, crowd_ambient_db) <= 0.0 {
+                continue;
+            }
+            let occluded = !ground.sees(eye, pos);
+            let snr_db = db_at_distance(db_spl_1m, dist, occluded, crowd_ambient_db);
+            let aud = audibility(db_spl_1m, dist, occluded, crowd_ambient_db);
+            if aud <= 0.0 {
+                continue;
+            }
+            heard_by.push(HeardSound {
+                listener,
+                audibility: aud,
+                snr_db,
+                occluded,
+            });
+            if aud >= ALERT_AUDIBILITY_THRESHOLD {
+                let c = &mut self.all[i];
+                c.heard = Some((pos, now));
+                if c.role != Role::Player {
+                    c.next = now;
+                    if c.foe.is_none_or(|f| !f.seen_now) {
+                        let to_src = (pos - c.at).with_y(0.0);
+                        if to_src.length_squared() > 1e-4 {
+                            c.face = to_src.normalize();
+                        }
+                        if c.order.deed == Deed::Stand {
+                            c.order.face = Some(pos);
+                        }
+                    }
+                }
+            }
+        }
+        heard_by
     }
 
     /// Lets a character know where an enemy is, as if somebody had pointed.
@@ -544,6 +701,157 @@ impl Cast {
         }
     }
 
+    fn threatened_or_hurt(&self, c: &Character) -> bool {
+        let recently_hurt =
+            c.hurt_at.is_finite() && c.hurt_at > -1e300 && (self.now - c.hurt_at) < 4.0;
+        c.health <= 0.0
+            || c.health < c.last_health - 0.001
+            || c.health < 0.5
+            || recently_hurt
+            || c.foe.is_some()
+            || c.danger.is_some()
+    }
+
+    fn meeting_order(&self, me: Who, m: Meeting) -> Order {
+        let c = &self.all[me as usize];
+        let other = &self.all[m.with as usize];
+        let far = c.at.xz().distance(m.at.xz());
+        Order {
+            deed: Deed::Meet(m.with, m.kind),
+            go: (far > 0.05).then_some(m.at),
+            run: false,
+            face: Some(other.at),
+            ..STAND
+        }
+    }
+
+    /// Ends any active dyadic [`Deed::Meet`] involving `who` and its partner,
+    /// resetting both orders to [`STAND`] with a brief social cooldown.
+    pub fn end_meeting(&mut self, who: Who) {
+        if (who as usize) >= self.all.len() {
+            return;
+        }
+        let Some(m) = self.all[who as usize].meeting.take() else {
+            return;
+        };
+        let cool = self.now + 18.0;
+        let a = &mut self.all[who as usize];
+        a.social_cool = a.social_cool.max(cool);
+        if matches!(a.order.deed, Deed::Meet(_, _)) {
+            a.order = STAND;
+            a.next = a.next.min(self.now);
+        }
+        if (m.with as usize) < self.all.len() {
+            let b = &mut self.all[m.with as usize];
+            if b.meeting.is_some_and(|o| o.with == who) {
+                b.meeting = None;
+                b.social_cool = b.social_cool.max(cool);
+                if matches!(b.order.deed, Deed::Meet(_, _)) {
+                    b.order = STAND;
+                    b.next = b.next.min(self.now);
+                }
+            }
+        }
+    }
+
+    /// Starts the interaction clock for an active dyadic [`Deed::Meet`] once
+    /// both partners have arrived and faced each other, so walking time does
+    /// not cut off handshakes, hugs, or waves.
+    ///
+    /// Returns `true` if a mutual meeting involving `who` is active.
+    pub fn begin_meeting(&mut self, who: Who) -> bool {
+        if (who as usize) >= self.all.len() {
+            return false;
+        }
+        let Some(mut ma) = self.all[who as usize].meeting else {
+            return false;
+        };
+        let partner = ma.with;
+        if (partner as usize) >= self.all.len() {
+            return false;
+        }
+        let Some(mut mb) = self.all[partner as usize].meeting else {
+            return false;
+        };
+        if mb.with != who {
+            return false;
+        }
+        if ma.until.is_none() || mb.until.is_none() {
+            let until = Some(self.now + ma.duration.max(mb.duration));
+            ma.until = until;
+            mb.until = until;
+            self.all[who as usize].meeting = Some(ma);
+            self.all[partner as usize].meeting = Some(mb);
+        }
+        true
+    }
+
+    /// Pairs two characters into a synchronized face-to-face [`Deed::Meet`]
+    /// with duo-compatible facing and spacing for `seconds`.
+    ///
+    /// Rejects invalid or identical ids, player roles, hostile sides, or
+    /// threatened/hurt characters.
+    pub fn pair_meet(&mut self, a: Who, b: Who, kind: Social, seconds: f32) -> bool {
+        if a == b
+            || (a as usize) >= self.all.len()
+            || (b as usize) >= self.all.len()
+            || !seconds.is_finite()
+            || seconds <= 0.0
+        {
+            return false;
+        }
+        let (ca, cb) = (&self.all[a as usize], &self.all[b as usize]);
+        if ca.role == Role::Player
+            || cb.role == Role::Player
+            || self.against(ca.side, cb.side)
+            || self.threatened_or_hurt(ca)
+            || self.threatened_or_hurt(cb)
+        {
+            return false;
+        }
+        self.end_meeting(a);
+        self.end_meeting(b);
+        self.let_go(a);
+        self.let_go(b);
+
+        let (at_a, at_b) = (self.all[a as usize].at, self.all[b as usize].at);
+        let fallback = self.all[a as usize]
+            .face
+            .with_y(0.0)
+            .normalize_or(Vec3::Z);
+        let dir = (at_b - at_a).with_y(0.0).normalize_or(fallback);
+        let mid = (at_a + at_b) * 0.5;
+        let half = 0.5 * kind.spacing();
+        let spot_a = (mid - dir * half).with_y(at_a.y);
+        let spot_b = (mid + dir * half).with_y(at_b.y);
+        let duration = f64::from(seconds);
+        let approach_until = self.now + MEETING_APPROACH_SECS;
+
+        let ma = Meeting {
+            with: b,
+            kind,
+            duration,
+            approach_until,
+            until: None,
+            at: spot_a,
+        };
+        let mb = Meeting {
+            with: a,
+            kind,
+            duration,
+            approach_until,
+            until: None,
+            at: spot_b,
+        };
+        self.all[a as usize].meeting = Some(ma);
+        self.all[b as usize].meeting = Some(mb);
+        let order_a = self.meeting_order(a, ma);
+        let order_b = self.meeting_order(b, mb);
+        self.all[a as usize].order = order_a;
+        self.all[b as usize].order = order_b;
+        true
+    }
+
     /// What shows on its face: a start when an enemy turns up or a blow lands,
     /// then anger or fear, by how bold it is, how badly hurt and who it is; relief
     /// when the enemy falls. For whoever draws it: nothing here decides by it.
@@ -587,7 +895,7 @@ impl Cast {
         let runs = matches!(c.order.deed, Deed::Flee);
         let dread = (1.0 - nerve + 0.6 * weak * weak + if runs { 0.4 } else { 0.0 }).min(1.0);
         let bereft = c.leader.is_some_and(|l| self.all[l as usize].health <= 0.0);
-        Feels {
+        let mut out = Feels {
             happy: 0.45 * fades(c.won_at, 1.0, 3.0) * c.health * (1.0 - threat),
             sad: 0.35 * weak * weak + if bereft { 0.5 } else { 0.0 },
             angry: threat * (1.0 - dread) * (0.85 + 0.15 * pain),
@@ -604,7 +912,25 @@ impl Cast {
                 ..Feels::CALM
             },
             pain,
-        )
+        );
+        if let Deed::Meet(_, social) = c.order.deed {
+            let social_feel = match social {
+                Social::Argue => Feels {
+                    angry: 0.55,
+                    ..Feels::CALM
+                },
+                Social::Wave
+                | Social::Handshake
+                | Social::Hug
+                | Social::HoldHands
+                | Social::Talk => Feels {
+                    happy: 0.35 * c.health * (1.0 - threat),
+                    ..Feels::CALM
+                },
+            };
+            out = out.and(social_feel, 1.0);
+        }
+        out
     }
 
     /// What it is doing and what moved it to, in a few words: the task, then
@@ -654,10 +980,7 @@ impl Cast {
         b.doing().map_or(Vec::new(), |d| b.explain(d.task, &[]))
     }
 
-    /// Lives through `dt` seconds. Characters near a player think four times a
-    /// second, the ones far off every two seconds.
-    pub fn step(&mut self, dt: f32, ground: &impl Ground) {
-        self.now += f64::from(dt);
+    fn rebuild_grid(&mut self) {
         self.grid.clear();
         self.grid.extend(
             self.all
@@ -667,12 +990,24 @@ impl Cast {
                 .map(|(i, c)| (square(c.at), i as Who)),
         );
         self.grid.sort_unstable();
-        let players: Vec<Vec3> = self
-            .all
-            .iter()
-            .filter(|c| c.role == Role::Player)
-            .map(|c| c.at)
-            .collect();
+        self.grid_dirty = false;
+    }
+
+    /// Lives through `dt` seconds. Characters near a player think four times a
+    /// second, the ones far off every two seconds.
+    pub fn step(&mut self, dt: f32, ground: &impl Ground) {
+        self.now += f64::from(dt);
+        if self.grid_dirty {
+            self.rebuild_grid();
+        }
+        let mut players = std::mem::take(&mut self.players_buf);
+        players.clear();
+        players.extend(
+            self.all
+                .iter()
+                .filter(|c| c.role == Role::Player)
+                .map(|c| c.at),
+        );
         for i in 0..self.all.len() {
             let c = &mut self.all[i];
             if c.role == Role::Player {
@@ -694,11 +1029,25 @@ impl Cast {
                 c.next = self.now;
             }
             c.last_health = c.health;
-            c.brain.pass_steps(self.now);
-            if c.next <= self.now {
+            if let Some(m) = self.all[i].meeting {
+                let expired = m.expired(self.now);
+                let partner_broken = match self.all.get(m.with as usize) {
+                    Some(other) => {
+                        self.threatened_or_hurt(other) || self.against(self.all[i].side, other.side)
+                    }
+                    None => true,
+                };
+                let broken = self.threatened_or_hurt(&self.all[i]) || partner_broken;
+                if expired || broken {
+                    self.end_meeting(i as Who);
+                }
+            }
+            self.all[i].brain.pass_steps(self.now);
+            if self.all[i].next <= self.now {
+                let at = self.all[i].at;
                 let far = players
                     .iter()
-                    .map(|p| p.distance(c.at))
+                    .map(|p| p.distance(at))
                     .fold(f32::INFINITY, f32::min);
                 let pause = if players.is_empty() || far < 45.0 {
                     0.25
@@ -707,14 +1056,86 @@ impl Cast {
                 } else {
                     2.0
                 };
-                c.next = self.now + pause;
+                self.all[i].next = self.now + pause;
                 self.think(i as Who, ground);
             }
+            if let Some(m) = self.all[i].meeting {
+                let order = self.meeting_order(i as Who, m);
+                self.all[i].order = order;
+            }
             self.steer(i as Who, ground, &players);
+        }
+        self.players_buf = players;
+        if self.now >= self.social_next && self.now >= 0.5 {
+            self.social_next = self.now + 1.0;
+            self.pair_opportunistic(ground);
         }
         let now = self.now;
         // Kept as long as the slowest thinker needs.
         self.sounds.retain(|s| now - s.when < 2.1);
+    }
+
+    /// Gently pairs idle, unthreatened, healthy `Bystander` / `Companion`
+    /// characters with `Life` within `1.2..=5.5 m` into friendly greetings or
+    /// short talks.
+    fn pair_opportunistic(&mut self, ground: &impl Ground) {
+        let tick = self.now.floor() as u64;
+        let eligible = |cast: &Self, who: Who| -> bool {
+            let c = &cast.all[who as usize];
+            matches!(c.role, Role::Bystander | Role::Companion)
+                && c.life.as_ref().is_some_and(|l| l.using().is_none())
+                && c.meeting.is_none()
+                && c.social_cool <= cast.now
+                && !cast.threatened_or_hurt(c)
+                && matches!(c.order.deed, Deed::Stand | Deed::Walk)
+                && c.leader
+                    .is_none_or(|l| cast.all[l as usize].at.distance(c.at) < 6.0)
+        };
+        let n = self.all.len() as Who;
+        for a in 0..n {
+            if !eligible(self, a) {
+                continue;
+            }
+            let (at_a, eye_a, side_a) = (
+                self.all[a as usize].at,
+                self.all[a as usize].eye(),
+                self.all[a as usize].side,
+            );
+            let mut chosen: Option<(Who, Social, f32)> = None;
+            self.around(at_a, 5.5, |b, cb| {
+                if chosen.is_some() || b <= a || !eligible(self, b) {
+                    return;
+                }
+                if self.against(side_a, cb.side) {
+                    return;
+                }
+                let dist = at_a.xz().distance(cb.at.xz());
+                if !(1.2..=5.5).contains(&dist) || !ground.sees(eye_a, cb.eye()) {
+                    return;
+                }
+                let mut h = u64::from(a).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ u64::from(b).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+                    ^ tick.wrapping_mul(0x94D0_49BB_1331_11EB);
+                h ^= h >> 30;
+                h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                h ^= h >> 27;
+                if (h & 0xFF) < 64 {
+                    let (kind, seconds) = if dist > 2.4 && ((h >> 8) & 3) == 0 {
+                        (Social::Wave, 3.2)
+                    } else {
+                        match (h >> 8) % 3 {
+                            0 => (Social::Wave, 3.0),
+                            1 => (Social::Handshake, 4.0),
+                            _ => (Social::Talk, 6.0),
+                        }
+                    };
+                    chosen = Some((b, kind, seconds));
+                }
+            });
+            if let Some((b, kind, seconds)) = chosen {
+                self.pair_meet(a, b, kind, seconds);
+            }
+        }
     }
 
     /// Moves everybody by the velocity they want, for games and tests that have
@@ -725,7 +1146,11 @@ impl Cast {
             .iter_mut()
             .filter(|c| c.health > 0.0 && c.role != Role::Player)
         {
+            let before = square(c.at);
             c.at += c.velocity * dt;
+            if square(c.at) != before {
+                self.grid_dirty = true;
+            }
             let to = c.order.face.map_or(c.velocity, |f| f - c.at).with_y(0.0);
             if to.length_squared() > 0.01 {
                 // Turns about as fast as a person does.
@@ -738,6 +1163,7 @@ impl Cast {
     }
 
     fn fall(&mut self, who: Who) {
+        self.end_meeting(who);
         self.let_go(who);
         let now = self.now;
         for t in self.turns.values_mut() {
@@ -750,15 +1176,36 @@ impl Cast {
 
     /// Calls `f` for everybody alive within `radius`.
     fn around(&self, at: Vec3, radius: f32, mut f: impl FnMut(Who, &Character)) {
-        let (lo, hi) = (
-            square(at - Vec3::splat(radius)),
-            square(at + Vec3::splat(radius)),
+        if self.grid.is_empty()
+            || !at.is_finite()
+            || !radius.is_finite()
+            || radius < 0.0
+            || radius > MAX_AROUND_RADIUS
+        {
+            return;
+        }
+        let r = f64::from(radius);
+        let lo = (
+            cell_coord_f64(f64::from(at.x) - r),
+            cell_coord_f64(f64::from(at.z) - r),
         );
-        for x in lo.0..=hi.0 {
+        let hi = (
+            cell_coord_f64(f64::from(at.x) + r),
+            cell_coord_f64(f64::from(at.z) + r),
+        );
+        let min_x = self.grid[0].0.0;
+        let max_x = self.grid[self.grid.len() - 1].0.0;
+        let x0 = lo.0.max(min_x);
+        let x1 = hi.0.min(max_x);
+        if x0 > x1 || lo.1 > hi.1 {
+            return;
+        }
+        let r_sq = radius * radius;
+        for x in x0..=x1 {
             let from = self.grid.partition_point(|g| g.0 < (x, lo.1));
             for &(_, who) in self.grid[from..].iter().take_while(|g| g.0 <= (x, hi.1)) {
                 let c = &self.all[who as usize];
-                if c.at.distance_squared(at) <= radius * radius {
+                if c.at.distance_squared(at) <= r_sq {
                     f(who, c);
                 }
             }
@@ -888,6 +1335,19 @@ impl Cast {
     fn think(&mut self, me: Who, ground: &impl Ground) {
         self.sense(me, ground);
         let now = self.now;
+        if let Some(m) = self.all[me as usize].meeting {
+            let expired = m.expired(now);
+            let broken = self.threatened_or_hurt(&self.all[me as usize])
+                || self.threatened_or_hurt(&self.all[m.with as usize])
+                || self.against(self.all[me as usize].side, self.all[m.with as usize].side);
+            if expired || broken {
+                self.end_meeting(me);
+            } else {
+                let order = self.meeting_order(me, m);
+                self.all[me as usize].order = order;
+                return;
+            }
+        }
         let using = self.all[me as usize].life.as_ref().and_then(|l| l.using);
         if using.is_some_and(|u| {
             u.there
@@ -1354,9 +1814,10 @@ impl Cast {
                 radius: o.radius,
                 max_speed: o.run,
             };
+            let partner = c.meeting.map(|m| m.with);
             let mut crowd = vec![agent(me, c, want)];
             self.around(c.at, 5.0, |who, o| {
-                if who != me && (o.at.y - c.at.y).abs() < 2.0 {
+                if who != me && partner != Some(who) && (o.at.y - c.at.y).abs() < 2.0 {
                     crowd.push(agent(who, o, o.velocity));
                 }
             });
@@ -1685,5 +2146,281 @@ fn grow(role: Role) -> RoleMind {
         mind: Arc::new(m),
         facts: f,
         tasks: t,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn idle_bystander(at: Vec3, side: u8) -> Character {
+        Character::new(Role::Bystander, side, at).living(Life::new(28.0, vec![0.0, 0.0, 0.0]))
+    }
+
+    #[test]
+    fn pair_meet_validates_spacing_facing_and_rejects_invalid_pairs() {
+        let mut cast = Cast::new();
+        cast.enemies(1, 2);
+        let a = cast.add(idle_bystander(Vec3::ZERO, 1));
+        let b = cast.add(idle_bystander(Vec3::new(3.0, 0.0, 0.0), 1));
+        let foe = cast.add(idle_bystander(Vec3::new(1.0, 0.0, 0.0), 2));
+
+        assert!(!cast.pair_meet(a, a, Social::Wave, 4.0));
+        assert!(!cast.pair_meet(a, 99, Social::Wave, 4.0));
+        assert!(!cast.pair_meet(a, foe, Social::Talk, 4.0));
+        assert!(!cast.pair_meet(a, b, Social::Talk, 0.0));
+
+        // Hurt character is rejected.
+        cast.get_mut(b).health = 0.4;
+        assert!(!cast.pair_meet(a, b, Social::Hug, 4.0));
+        cast.get_mut(b).health = 1.0;
+
+        // Remove the enemy before testing unobstructed social spacing and facing.
+        cast.get_mut(foe).health = 0.0;
+
+        // Test every Social kind's target spacing and facing.
+        for kind in [
+            Social::Wave,
+            Social::Handshake,
+            Social::Hug,
+            Social::HoldHands,
+            Social::Talk,
+            Social::Argue,
+        ] {
+            cast.get_mut(a).at = Vec3::new(0.0, 0.0, 0.0);
+            cast.get_mut(b).at = Vec3::new(3.0, 0.0, 0.0);
+            assert!(cast.pair_meet(a, b, kind, 8.0));
+            assert_eq!(cast.order(a).deed, Deed::Meet(b, kind));
+            assert_eq!(cast.order(b).deed, Deed::Meet(a, kind));
+            let feel = cast.feels(a);
+            if kind == Social::Argue {
+                assert!(feel.angry >= 0.54, "{kind:?}: {feel:?}");
+            } else {
+                assert!(feel.happy >= 0.34, "{kind:?}: {feel:?}");
+            }
+            for _ in 0..180 {
+                cast.step(1.0 / 60.0, &Open);
+                cast.carry(1.0 / 60.0);
+            }
+            let dist = cast.get(a).at.xz().distance(cast.get(b).at.xz());
+            assert!(
+                (dist - kind.spacing()).abs() < 0.25,
+                "{kind:?}: dist={dist:.3}, expected={:.3}",
+                kind.spacing()
+            );
+            let dir_ab = (cast.get(b).at - cast.get(a).at).with_y(0.0).normalize();
+            assert!(cast.get(a).face.with_y(0.0).normalize().dot(dir_ab) > 0.9);
+            assert!(cast.get(b).face.with_y(0.0).normalize().dot(-dir_ab) > 0.9);
+        }
+    }
+
+    #[test]
+    fn opportunistic_bystander_greeting_and_threat_cancellation() {
+        let mut cast = Cast::new();
+        cast.enemies(1, 2);
+        let a = cast.add(idle_bystander(Vec3::new(0.0, 0.0, 0.0), 1));
+        let b = cast.add(idle_bystander(Vec3::new(2.2, 0.0, 0.0), 1));
+        let mut met = None;
+        for _ in 0..1200 {
+            cast.step(1.0 / 60.0, &Open);
+            cast.carry(1.0 / 60.0);
+            if let Deed::Meet(with, kind) = cast.order(a).deed {
+                assert_eq!(with, b);
+                assert_eq!(cast.order(b).deed, Deed::Meet(a, kind));
+                assert_ne!(kind, Social::Argue);
+                met = Some(kind);
+                break;
+            }
+        }
+        assert!(met.is_some(), "idle bystanders should opportunistically meet");
+
+        // Threat (bang) cancels BOTH partners immediately on the next step/think!
+        cast.noise(Noise::Bang, Vec3::new(1.0, 0.0, 2.0), 40.0, None);
+        for _ in 0..20 {
+            cast.step(1.0 / 60.0, &Open);
+            cast.carry(1.0 / 60.0);
+        }
+        assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)), "{:?}", cast.order(a).deed);
+        assert!(!matches!(cast.order(b).deed, Deed::Meet(_, _)), "{:?}", cast.order(b).deed);
+
+        // Also verify immediate cancellation when one partner takes damage.
+        cast.get_mut(a).danger = None;
+        cast.get_mut(b).danger = None;
+        assert!(cast.pair_meet(a, b, Social::Talk, 8.0));
+        cast.get_mut(a).health = 0.7;
+        cast.step(1.0 / 60.0, &Open);
+        assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)));
+        assert!(!matches!(cast.order(b).deed, Deed::Meet(_, _)));
+    }
+
+    #[test]
+    fn approach_time_does_not_eat_social_duration() {
+        let mut cast = Cast::new();
+        let a = cast.add(idle_bystander(Vec3::new(0.0, 0.0, 0.0), 1));
+        let b = cast.add(idle_bystander(Vec3::new(5.5, 0.0, 0.0), 1));
+        assert!(cast.pair_meet(a, b, Social::Handshake, 3.0));
+
+        // Simulate 4.5 s of walking (> 3.0 s social duration) before arrival.
+        for _ in 0..270 {
+            cast.step(1.0 / 60.0, &Open);
+        }
+        assert_eq!(cast.order(a).deed, Deed::Meet(b, Social::Handshake));
+        assert_eq!(cast.order(b).deed, Deed::Meet(a, Social::Handshake));
+
+        // Once both partners arrive, the full 3.0 s interaction window starts.
+        assert!(cast.begin_meeting(a));
+        for _ in 0..174 {
+            cast.step(1.0 / 60.0, &Open);
+        }
+        assert_eq!(cast.order(a).deed, Deed::Meet(b, Social::Handshake));
+        assert_eq!(cast.order(b).deed, Deed::Meet(a, Social::Handshake));
+        for _ in 0..12 {
+            cast.step(1.0 / 60.0, &Open);
+        }
+        assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)));
+        assert!(!matches!(cast.order(b).deed, Deed::Meet(_, _)));
+
+        // If partners never arrive, the approach timeout cleans both up.
+        cast.get_mut(a).social_cool = 0.0;
+        cast.get_mut(b).social_cool = 0.0;
+        assert!(cast.pair_meet(a, b, Social::Wave, 3.0));
+        for _ in 0..1205 {
+            cast.step(1.0 / 60.0, &Open);
+        }
+        assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)));
+        assert!(!matches!(cast.order(b).deed, Deed::Meet(_, _)));
+    }
+}
+
+#[cfg(test)]
+mod wave6_tests {
+    use super::*;
+
+    #[test]
+    fn around_guards_non_finite_and_extreme_radius() {
+        let mut cast = Cast::new();
+        let a = cast.add(Character::new(Role::Bystander, 1, Vec3::ZERO));
+        cast.step(1.0 / 60.0, &Open);
+
+        assert_eq!(square(Vec3::NAN), (0, 0));
+        assert_eq!(square(Vec3::INFINITY), (0, 0));
+        assert_eq!(square(Vec3::NEG_INFINITY), (0, 0));
+        assert_eq!(
+            square(Vec3::new(f32::MAX, 0.0, f32::MIN)),
+            (i32::MAX, i32::MIN)
+        );
+
+        let mut seen = Vec::new();
+        for (at, radius) in [
+            (Vec3::NAN, 5.0),
+            (Vec3::INFINITY, 5.0),
+            (Vec3::NEG_INFINITY, 5.0),
+            (Vec3::ZERO, f32::NAN),
+            (Vec3::ZERO, f32::INFINITY),
+            (Vec3::ZERO, f32::NEG_INFINITY),
+            (Vec3::ZERO, -1.0),
+            (Vec3::ZERO, f32::MAX),
+            (Vec3::ZERO, MAX_AROUND_RADIUS + 1.0),
+        ] {
+            cast.around(at, radius, |who, _| seen.push(who));
+        }
+        assert!(
+            seen.is_empty(),
+            "invalid queries must return empty: {seen:?}"
+        );
+
+        cast.around(Vec3::ZERO, 5.0, |who, _| seen.push(who));
+        assert_eq!(seen, vec![a]);
+    }
+
+    #[test]
+    fn corrupted_meeting_partner_does_not_panic() {
+        let mut cast = Cast::new();
+        let a = cast.add(Character::new(Role::Bystander, 1, Vec3::ZERO));
+        cast.all[a as usize].meeting = Some(Meeting {
+            with: 9999,
+            kind: Social::Talk,
+            duration: 5.0,
+            approach_until: 100.0,
+            until: None,
+            at: Vec3::ZERO,
+        });
+        cast.step(1.0 / 60.0, &Open);
+        assert!(cast.all[a as usize].meeting.is_none());
+        assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)));
+    }
+
+    #[test]
+    fn grid_dirty_skips_stationary_rebuild_and_matches_oracle() {
+        let mut cast = Cast::new();
+        let a = cast.add(Character::new(Role::Bystander, 1, Vec3::ZERO));
+        let b = cast.add(Character::new(
+            Role::Bystander,
+            1,
+            Vec3::new(15.5, 0.0, 0.0),
+        ));
+        let c = cast.add(Character::new(
+            Role::Bystander,
+            1,
+            Vec3::new(32.0, 0.0, 0.0),
+        ));
+        assert!(cast.grid_dirty);
+        cast.step(1.0 / 60.0, &Open);
+        assert!(!cast.grid_dirty);
+
+        let expected_initial = vec![
+            (square(cast.get(a).at), a),
+            (square(cast.get(b).at), b),
+            (square(cast.get(c).at), c),
+        ];
+        assert_eq!(cast.grid, expected_initial);
+
+        let grid_ptr = cast.grid.as_ptr();
+        cast.carry(1.0 / 60.0);
+        assert!(!cast.grid_dirty);
+        cast.step(1.0 / 60.0, &Open);
+        assert!(!cast.grid_dirty);
+        assert_eq!(cast.grid.as_ptr(), grid_ptr);
+        assert_eq!(cast.grid, expected_initial);
+
+        cast.all[b as usize].velocity = Vec3::new(1.0, 0.0, 0.0);
+        cast.carry(0.2);
+        assert_eq!(square(cast.get(b).at), (0, 0));
+        assert!(!cast.grid_dirty);
+
+        cast.carry(1.0);
+        assert_eq!(square(cast.get(b).at), (1, 0));
+        assert!(cast.grid_dirty);
+        cast.step(1.0 / 60.0, &Open);
+        assert!(!cast.grid_dirty);
+
+        let mut oracle: Vec<((i32, i32), Who)> = cast
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(_, ch)| ch.health > 0.0)
+            .map(|(i, ch)| (square(ch.at), i as Who))
+            .collect();
+        oracle.sort_unstable();
+        assert_eq!(cast.grid, oracle);
+    }
+
+    #[test]
+    fn players_buf_reuses_allocation_across_steps() {
+        let mut cast = Cast::new();
+        let p = cast.add(Character::new(Role::Player, 2, Vec3::new(1.0, 0.0, 2.0)));
+        let _npc = cast.add(Character::new(Role::Bystander, 1, Vec3::ZERO));
+        cast.step(1.0 / 60.0, &Open);
+        let first_ptr = cast.players_buf.as_ptr();
+        let first_cap = cast.players_buf.capacity();
+        assert!(first_cap >= 1);
+        for i in 0..10 {
+            cast.get_mut(p).at = Vec3::new(i as f32, 0.0, 2.0);
+            cast.step(1.0 / 60.0, &Open);
+            assert_eq!(cast.players_buf.as_ptr(), first_ptr);
+            assert_eq!(cast.players_buf.capacity(), first_cap);
+            assert_eq!(cast.players_buf.len(), 1);
+            assert_eq!(cast.players_buf[0], Vec3::new(i as f32, 0.0, 2.0));
+        }
     }
 }

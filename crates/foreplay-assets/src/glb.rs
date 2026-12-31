@@ -22,6 +22,12 @@ pub enum GlbLoadError {
     /// Underlying `gltf` crate parse or validation failure.
     #[error("glTF parse error: {0}")]
     Gltf(#[from] gltf::Error),
+    /// Malformed binary `.glb` header or chunk framing.
+    #[error("invalid GLB container framing: {0}")]
+    InvalidGlbFraming(String),
+    /// Accessor metadata violates glTF 2.0 bounds/types required by `gltf` readers.
+    #[error("invalid glTF accessor metadata: {0}")]
+    InvalidAccessor(String),
     /// A glTF buffer references the GLB binary chunk, but no BIN chunk is present.
     #[error("missing GLB binary chunk referenced by buffer {0}")]
     MissingBinaryChunk(usize),
@@ -527,9 +533,271 @@ const fn decode_base64_char(b: u8) -> Option<u8> {
     }
 }
 
+/// Validates binary `.glb` container framing before passing bytes to `gltf::Gltf::from_slice`.
+///
+/// Returns the validated `total_len` from the 12-byte GLB header so callers can slice
+/// `&bytes[..total_len]` without exposing `gltf-1.4.1/src/binary.rs` to:
+/// - arithmetic underflow (`header.length - 12` when `total_len < 12`),
+/// - OOB/overflowing chunk lengths, or
+/// - unvalidated trailing bytes after `total_len`.
+fn validate_glb_framing(bytes: &[u8]) -> Result<usize, GlbLoadError> {
+    if bytes.len() < 12 {
+        return Err(GlbLoadError::InvalidGlbFraming(format!(
+            "GLB input truncated: {} bytes (minimum 12-byte header required)",
+            bytes.len()
+        )));
+    }
+    if &bytes[..4] != b"glTF" {
+        return Err(GlbLoadError::InvalidGlbFraming(
+            "missing `glTF` magic header".to_owned(),
+        ));
+    }
+    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    if version != 2 {
+        return Err(GlbLoadError::InvalidGlbFraming(format!(
+            "unsupported GLB version {version} (expected 2)"
+        )));
+    }
+    let total_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+    if total_len < 12 {
+        return Err(GlbLoadError::InvalidGlbFraming(format!(
+            "invalid GLB total_len {total_len} (< 12-byte header)"
+        )));
+    }
+    if total_len > bytes.len() {
+        return Err(GlbLoadError::InvalidGlbFraming(format!(
+            "GLB total_len {total_len} exceeds input size {}",
+            bytes.len()
+        )));
+    }
+    if !total_len.is_multiple_of(4) {
+        return Err(GlbLoadError::InvalidGlbFraming(format!(
+            "GLB total_len {total_len} is not 4-byte aligned"
+        )));
+    }
+
+    let mut offset = 12usize;
+    let mut chunk_index = 0usize;
+    while offset < total_len {
+        let header_end = offset.checked_add(8).ok_or_else(|| {
+            GlbLoadError::InvalidGlbFraming("GLB chunk header offset overflow".to_owned())
+        })?;
+        if header_end > total_len {
+            return Err(GlbLoadError::InvalidGlbFraming(format!(
+                "truncated GLB chunk {chunk_index} header at offset {offset} (total_len {total_len})"
+            )));
+        }
+        let chunk_len = u32::from_le_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]) as usize;
+        if !chunk_len.is_multiple_of(4) {
+            return Err(GlbLoadError::InvalidGlbFraming(format!(
+                "GLB chunk {chunk_index} length {chunk_len} is not 4-byte aligned"
+            )));
+        }
+        let chunk_type = &bytes[offset + 4..header_end];
+        if chunk_index == 0 && chunk_type != b"JSON" {
+            return Err(GlbLoadError::InvalidGlbFraming(
+                "first GLB chunk must have type `JSON`".to_owned(),
+            ));
+        }
+        if chunk_index == 1 && chunk_type != b"BIN\0" {
+            return Err(GlbLoadError::InvalidGlbFraming(
+                "second GLB chunk must have type `BIN\\0`".to_owned(),
+            ));
+        }
+        let chunk_end = header_end.checked_add(chunk_len).ok_or_else(|| {
+            GlbLoadError::InvalidGlbFraming(format!(
+                "GLB chunk {chunk_index} length {chunk_len} overflows offset"
+            ))
+        })?;
+        if chunk_end > total_len {
+            return Err(GlbLoadError::InvalidGlbFraming(format!(
+                "GLB chunk {chunk_index} end {chunk_end} exceeds total_len {total_len}"
+            )));
+        }
+        offset = chunk_end;
+        chunk_index += 1;
+    }
+
+    if chunk_index == 0 {
+        return Err(GlbLoadError::InvalidGlbFraming(
+            "GLB container contains no chunks (missing mandatory JSON chunk)".to_owned(),
+        ));
+    }
+
+    Ok(total_len)
+}
+
+/// Validates indices that `gltf-json-1.4.1`'s `Validate` either unwraps/indexes unchecked
+/// (`mesh.rs:151` `root.accessors[pos_accessor_index]`) or omits (`animation.rs:160`
+/// `Animation.channels[i].target.node` and `target.path`).
+fn validate_gltf_document_links(doc: &gltf::Document) -> Result<(), GlbLoadError> {
+    let root = doc.as_json();
+    let accessor_count = root.accessors.len();
+    for (mesh_idx, mesh) in root.meshes.iter().enumerate() {
+        for (prim_idx, prim) in mesh.primitives.iter().enumerate() {
+            if let Some(pos_idx) = prim
+                .attributes
+                .get(&gltf::json::validation::Checked::Valid(
+                    gltf::Semantic::Positions,
+                ))
+                && pos_idx.value() >= accessor_count
+            {
+                return Err(GlbLoadError::InvalidAccessor(format!(
+                    "meshes[{mesh_idx}].primitives[{prim_idx}].attributes.POSITION accessor {} out of bounds (accessors={accessor_count})",
+                    pos_idx.value()
+                )));
+            }
+        }
+    }
+    let node_count = root.nodes.len();
+    for (anim_idx, anim) in root.animations.iter().enumerate() {
+        for (ch_idx, channel) in anim.channels.iter().enumerate() {
+            if channel.target.node.value() >= node_count {
+                return Err(GlbLoadError::InvalidAccessor(format!(
+                    "animation[{anim_idx}].channels[{ch_idx}].target.node {} out of bounds (nodes={node_count})",
+                    channel.target.node.value()
+                )));
+            }
+            if !matches!(
+                channel.target.path,
+                gltf::json::validation::Checked::Valid(_)
+            ) {
+                return Err(GlbLoadError::InvalidAccessor(format!(
+                    "animation[{anim_idx}].channels[{ch_idx}].target.path is invalid"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validates binary `.glb` container framing and parses the container without exposing
+/// `gltf-1.4.1/src/binary.rs` to underflow or OOB chunk slicing.
+pub fn parse_glb_from_slice_checked(bytes: &[u8]) -> Result<gltf::binary::Glb<'_>, GlbLoadError> {
+    let total_len = validate_glb_framing(bytes)?;
+    Ok(gltf::binary::Glb::from_slice(&bytes[..total_len])?)
+}
+
+/// Parses a binary `.glb` or JSON `.gltf` slice after enforcing GLB container framing invariants.
+///
+/// Use this instead of raw `gltf::Gltf::from_slice` so malformed `b"glTF"` headers cannot
+/// trigger debug arithmetic underflow (`total_len < 12`) or OOB chunk slicing in `gltf-1.4.1`,
+/// and out-of-bounds `POSITION`/animation links cannot panic `gltf-json-1.4.1` validation.
+pub fn parse_gltf_from_slice_checked(bytes: &[u8]) -> Result<gltf::Gltf, GlbLoadError> {
+    let gltf = if bytes.starts_with(b"glTF") {
+        let total_len = validate_glb_framing(bytes)?;
+        gltf::Gltf::from_slice_without_validation(&bytes[..total_len])?
+    } else {
+        gltf::Gltf::from_slice_without_validation(bytes)?
+    };
+    validate_gltf_document_links(&gltf.document)?;
+    use gltf::json::validation::Validate;
+    let root = gltf.document.as_json();
+    let mut errors = Vec::new();
+    root.validate(root, gltf::json::Path::new, &mut |path, error| {
+        errors.push((path(), error));
+    });
+    if !errors.is_empty() {
+        return Err(GlbLoadError::Gltf(gltf::Error::Validation(errors)));
+    }
+    Ok(gltf)
+}
+
+fn validate_accessor_view_span(
+    view: &gltf::buffer::View<'_>,
+    offset: usize,
+    count: usize,
+    elem_size: usize,
+    label: &str,
+) -> Result<(), GlbLoadError> {
+    view.offset().checked_add(view.length()).ok_or_else(|| {
+        GlbLoadError::InvalidAccessor(format!("{label}: bufferView offset+length overflow"))
+    })?;
+    let stride = view.stride().unwrap_or(elem_size);
+    if stride < elem_size {
+        return Err(GlbLoadError::InvalidAccessor(format!(
+            "{label}: bufferView stride {stride} < element size {elem_size}"
+        )));
+    }
+    let tail_steps = count.checked_sub(1).ok_or_else(|| {
+        GlbLoadError::InvalidAccessor(format!("{label}: accessor count must be >= 1"))
+    })?;
+    let span = stride
+        .checked_mul(tail_steps)
+        .and_then(|s| s.checked_add(elem_size))
+        .and_then(|s| offset.checked_add(s))
+        .ok_or_else(|| {
+            GlbLoadError::InvalidAccessor(format!("{label}: accessor byte span overflow"))
+        })?;
+    let _ = span;
+    Ok(())
+}
+
+/// Guards `gltf-1.4.1/src/accessor/util.rs` readers against debug `debug_assert_eq!`,
+/// `unreachable!()`, `count - 1` underflow, and `usize` span overflow on malformed glTF JSON.
+fn validate_accessor(
+    accessor: &gltf::Accessor<'_>,
+    allowed_types: &[gltf::accessor::DataType],
+    expected_dims: gltf::accessor::Dimensions,
+    label: &str,
+) -> Result<(), GlbLoadError> {
+    if !allowed_types.contains(&accessor.data_type()) {
+        return Err(GlbLoadError::InvalidAccessor(format!(
+            "{label}: unsupported component data type {:?}",
+            accessor.data_type()
+        )));
+    }
+    if accessor.dimensions() != expected_dims {
+        return Err(GlbLoadError::InvalidAccessor(format!(
+            "{label}: expected {:?} dimensions, got {:?}",
+            expected_dims,
+            accessor.dimensions()
+        )));
+    }
+    let count = accessor.count();
+    if count == 0 {
+        return Err(GlbLoadError::InvalidAccessor(format!(
+            "{label}: accessor count is 0"
+        )));
+    }
+    let elem_size = accessor.size();
+    if elem_size == 0 {
+        return Err(GlbLoadError::InvalidAccessor(format!(
+            "{label}: accessor element size is 0"
+        )));
+    }
+    if let Some(view) = accessor.view() {
+        validate_accessor_view_span(&view, accessor.offset(), count, elem_size, label)?;
+    }
+    if let Some(sparse) = accessor.sparse() {
+        let sparse_count = sparse.count();
+        if sparse_count == 0 {
+            return Err(GlbLoadError::InvalidAccessor(format!(
+                "{label}: sparse accessor count is 0"
+            )));
+        }
+        let indices = sparse.indices();
+        validate_accessor_view_span(
+            &indices.view(),
+            indices.offset(),
+            sparse_count,
+            indices.index_type().size(),
+            label,
+        )?;
+        let values = sparse.values();
+        validate_accessor_view_span(&values.view(), values.offset(), sparse_count, elem_size, label)?;
+    }
+    Ok(())
+}
+
 /// Parses binary `.glb` or JSON `.gltf` (with embedded `data:` buffers) into [`LoadedGlbAsset`].
 pub fn load_glb_or_gltf_bytes(bytes: &[u8]) -> Result<LoadedGlbAsset, GlbLoadError> {
-    let gltf = gltf::Gltf::from_slice(bytes)?;
+    let gltf = parse_gltf_from_slice_checked(bytes)?;
     let doc = gltf.document;
     let blob = gltf.blob;
 
@@ -591,6 +859,50 @@ pub fn load_glb_or_gltf_bytes(bytes: &[u8]) -> Result<LoadedGlbAsset, GlbLoadErr
     for mesh in doc.meshes() {
         let mut primitives = Vec::new();
         for prim in mesh.primitives() {
+            use gltf::Semantic;
+            use gltf::accessor::{DataType, Dimensions};
+            if let Some(acc) = prim.get(&Semantic::Positions) {
+                validate_accessor(&acc, &[DataType::F32], Dimensions::Vec3, "POSITION")?;
+            }
+            if let Some(acc) = prim.get(&Semantic::Normals) {
+                validate_accessor(&acc, &[DataType::F32], Dimensions::Vec3, "NORMAL")?;
+            }
+            if let Some(acc) = prim.get(&Semantic::TexCoords(0)) {
+                validate_accessor(
+                    &acc,
+                    &[DataType::U8, DataType::U16, DataType::F32],
+                    Dimensions::Vec2,
+                    "TEXCOORD_0",
+                )?;
+            }
+            if let Some(acc) = prim.get(&Semantic::Tangents) {
+                validate_accessor(&acc, &[DataType::F32], Dimensions::Vec4, "TANGENT")?;
+            }
+            if let Some(acc) = prim.get(&Semantic::Joints(0)) {
+                validate_accessor(
+                    &acc,
+                    &[DataType::U8, DataType::U16],
+                    Dimensions::Vec4,
+                    "JOINTS_0",
+                )?;
+            }
+            if let Some(acc) = prim.get(&Semantic::Weights(0)) {
+                validate_accessor(
+                    &acc,
+                    &[DataType::U8, DataType::U16, DataType::F32],
+                    Dimensions::Vec4,
+                    "WEIGHTS_0",
+                )?;
+            }
+            if let Some(acc) = prim.indices() {
+                validate_accessor(
+                    &acc,
+                    &[DataType::U8, DataType::U16, DataType::U32],
+                    Dimensions::Scalar,
+                    "indices",
+                )?;
+            }
+
             let reader = prim.reader(get_buffer_data);
             let positions = reader
                 .read_positions()
@@ -684,6 +996,14 @@ pub fn load_glb_or_gltf_bytes(bytes: &[u8]) -> Result<LoadedGlbAsset, GlbLoadErr
     for skin in doc.skins() {
         let joints: Vec<usize> = skin.joints().map(|j| j.index()).collect();
         let skeleton_root = skin.skeleton().map(|s| s.index());
+        if let Some(acc) = skin.inverse_bind_matrices() {
+            validate_accessor(
+                &acc,
+                &[gltf::accessor::DataType::F32],
+                gltf::accessor::Dimensions::Mat4,
+                "inverseBindMatrices",
+            )?;
+        }
         let reader = skin.reader(get_buffer_data);
         let inverse_bind_matrices = reader
             .read_inverse_bind_matrices()
@@ -721,6 +1041,56 @@ pub fn load_glb_or_gltf_bytes(bytes: &[u8]) -> Result<LoadedGlbAsset, GlbLoadErr
                 gltf::animation::Interpolation::Step => GlbInterpolation::Step,
                 gltf::animation::Interpolation::CubicSpline => GlbInterpolation::CubicSpline,
             };
+
+            let input_acc = channel.sampler().input();
+            validate_accessor(
+                &input_acc,
+                &[gltf::accessor::DataType::F32],
+                gltf::accessor::Dimensions::Scalar,
+                "animation.input",
+            )?;
+            let output_acc = channel.sampler().output();
+            {
+                use gltf::accessor::{DataType, Dimensions};
+                match channel.target().property() {
+                    gltf::animation::Property::Translation | gltf::animation::Property::Scale => {
+                        validate_accessor(
+                            &output_acc,
+                            &[DataType::F32],
+                            Dimensions::Vec3,
+                            "animation.output",
+                        )?;
+                    }
+                    gltf::animation::Property::Rotation => {
+                        validate_accessor(
+                            &output_acc,
+                            &[
+                                DataType::I8,
+                                DataType::U8,
+                                DataType::I16,
+                                DataType::U16,
+                                DataType::F32,
+                            ],
+                            Dimensions::Vec4,
+                            "animation.output",
+                        )?;
+                    }
+                    gltf::animation::Property::MorphTargetWeights => {
+                        validate_accessor(
+                            &output_acc,
+                            &[
+                                DataType::I8,
+                                DataType::U8,
+                                DataType::I16,
+                                DataType::U16,
+                                DataType::F32,
+                            ],
+                            Dimensions::Scalar,
+                            "animation.output",
+                        )?;
+                    }
+                }
+            }
 
             let reader = channel.reader(get_buffer_data);
             let timestamps: Vec<f32> = reader
@@ -1121,5 +1491,167 @@ mod tests {
         }"#;
         let err2 = load_glb_or_gltf_bytes(bad_base64_gltf).expect_err("bad base64 must fail");
         assert!(matches!(err2, GlbLoadError::InvalidEmbeddedBuffer { .. }));
+    }
+
+    fn build_minimal_valid_glb() -> Vec<u8> {
+        let json =
+            br#"{"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"name":"Root"}]}"#;
+        let json_padded_len = (json.len() + 3) & !3;
+        let total_len = 12 + 8 + json_padded_len;
+        let mut out = Vec::with_capacity(total_len);
+        out.extend_from_slice(b"glTF");
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&(total_len as u32).to_le_bytes());
+        out.extend_from_slice(&(json_padded_len as u32).to_le_bytes());
+        out.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
+        out.extend_from_slice(json);
+        while out.len() < total_len {
+            out.push(b' ');
+        }
+        out
+    }
+
+    #[test]
+    fn wave14_glb_underflow_witness_never_panics() {
+        // Witness A: minimal GLB (len=100) with byte 8 XOR 96 => total_len = 4 < 12.
+        let mut mutated_100 = build_minimal_valid_glb();
+        assert_eq!(mutated_100.len(), 100);
+        mutated_100[8] ^= 96;
+        assert_eq!(
+            u32::from_le_bytes([
+                mutated_100[8],
+                mutated_100[9],
+                mutated_100[10],
+                mutated_100[11]
+            ]),
+            4
+        );
+        let err_100 = load_glb_or_gltf_bytes(&mutated_100)
+            .expect_err("total_len < 12 must return Err without panicking");
+        assert!(
+            matches!(err_100, GlbLoadError::InvalidGlbFraming(_)),
+            "{err_100:?}"
+        );
+
+        // Witness B: 104-byte GLB (Shard 9/12 repro: 104 ^ 96 = 8 < 12).
+        let mut mutated_104 = build_minimal_valid_glb();
+        mutated_104.extend_from_slice(b"    ");
+        mutated_104[8..12].copy_from_slice(&104u32.to_le_bytes());
+        mutated_104[12..16].copy_from_slice(&84u32.to_le_bytes());
+        mutated_104[8] ^= 96;
+        assert_eq!(
+            u32::from_le_bytes([
+                mutated_104[8],
+                mutated_104[9],
+                mutated_104[10],
+                mutated_104[11]
+            ]),
+            8
+        );
+        let err_104 = load_glb_or_gltf_bytes(&mutated_104)
+            .expect_err("total_len=8 < 12 must return Err without panicking");
+        assert!(
+            matches!(err_104, GlbLoadError::InvalidGlbFraming(_)),
+            "{err_104:?}"
+        );
+        assert!(matches!(
+            parse_glb_from_slice_checked(&mutated_104),
+            Err(GlbLoadError::InvalidGlbFraming(_))
+        ));
+        assert!(matches!(
+            parse_gltf_from_slice_checked(&mutated_104),
+            Err(GlbLoadError::InvalidGlbFraming(_))
+        ));
+        assert!(crate::fernbank_cook::extract_embedded_png_from_glb(&mutated_104).is_err());
+    }
+
+    #[test]
+    fn systematic_glb_header_and_chunk_edge_cases_never_panic() {
+        let base = build_minimal_valid_glb();
+
+        // 1. Truncated prefixes from 0..=20 bytes starting with "glTF".
+        for prefix_len in 0..=20 {
+            let res = load_glb_or_gltf_bytes(&base[..prefix_len]);
+            assert!(res.is_err(), "prefix_len {prefix_len} should fail cleanly");
+        }
+
+        // 2. total_len edge values: 0..=19 (including < 12 and unaligned), bytes.len() + 4, u32::MAX.
+        for total_len in (0..=19u32)
+            .chain([base.len() as u32 + 4, u32::MAX - 3, u32::MAX])
+        {
+            let mut buf = base.clone();
+            buf[8..12].copy_from_slice(&total_len.to_le_bytes());
+            assert!(
+                load_glb_or_gltf_bytes(&buf).is_err(),
+                "total_len={total_len} must fail cleanly"
+            );
+        }
+
+        // 3. Invalid GLB versions.
+        for version in [0u32, 1, 3, u32::MAX] {
+            let mut buf = base.clone();
+            buf[4..8].copy_from_slice(&version.to_le_bytes());
+            assert!(
+                load_glb_or_gltf_bytes(&buf).is_err(),
+                "version={version} must fail cleanly"
+            );
+        }
+
+        // 4. Chunk 0 edge cases: u32::MAX, overflow, unaligned, wrong type, truncated chunk header.
+        for chunk_len in [1u32, 2, 3, 5, 85, u32::MAX - 3, u32::MAX] {
+            let mut buf = base.clone();
+            buf[12..16].copy_from_slice(&chunk_len.to_le_bytes());
+            assert!(
+                load_glb_or_gltf_bytes(&buf).is_err(),
+                "chunk0_len={chunk_len} must fail cleanly"
+            );
+        }
+        for bad_type in [*b"BIN\0", *b"JUNK", *b"\0\0\0\0"] {
+            let mut buf = base.clone();
+            buf[16..20].copy_from_slice(&bad_type);
+            assert!(load_glb_or_gltf_bytes(&buf).is_err());
+        }
+
+        // Truncated chunk header (total_len = 16 leaves only 4 bytes after 12-byte GLB header).
+        let mut trunc_chunk_hdr = base.clone();
+        trunc_chunk_hdr[8..12].copy_from_slice(&16u32.to_le_bytes());
+        assert!(load_glb_or_gltf_bytes(&trunc_chunk_hdr).is_err());
+
+        // 5. Chunk 1 (BIN) edge cases on a rigged GLB with BIN chunk.
+        let (rigged_glb, rigged_json) = build_synthetic_rigged_glb_and_json();
+        let json_len = u32::from_le_bytes([
+            rigged_glb[12],
+            rigged_glb[13],
+            rigged_glb[14],
+            rigged_glb[15],
+        ]) as usize;
+        let chunk1_off = 20 + json_len;
+        for chunk1_len in [1u32, 2, 3, 999_999, u32::MAX - 3, u32::MAX] {
+            let mut buf = rigged_glb.clone();
+            buf[chunk1_off..chunk1_off + 4].copy_from_slice(&chunk1_len.to_le_bytes());
+            assert!(load_glb_or_gltf_bytes(&buf).is_err());
+        }
+        let mut bad_chunk1_type = rigged_glb.clone();
+        bad_chunk1_type[chunk1_off + 4..chunk1_off + 8].copy_from_slice(b"JSON");
+        assert!(load_glb_or_gltf_bytes(&bad_chunk1_type).is_err());
+
+        // 6. Exhaustive single-byte XOR corruption sweep across every byte of minimal & rigged GLB.
+        for fixture in [&base, &rigged_glb] {
+            for offset in 0..fixture.len() {
+                for xor in [0x01u8, 0x04, 0x20, 0x60, 0x80, 0xFF] {
+                    let mut mutated = fixture.clone();
+                    mutated[offset] ^= xor;
+                    let _ = load_glb_or_gltf_bytes(&mutated);
+                }
+            }
+        }
+
+        // 7. Valid GLB (including trailing bytes past total_len) and JSON glTF still load.
+        assert!(load_glb_or_gltf_bytes(&base).is_ok());
+        let mut with_trailing = base.clone();
+        with_trailing.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+        assert!(load_glb_or_gltf_bytes(&with_trailing).is_ok());
+        assert!(load_glb_or_gltf_bytes(&rigged_glb).is_ok());
+        assert!(load_glb_or_gltf_bytes(rigged_json.as_bytes()).is_ok());
     }
 }

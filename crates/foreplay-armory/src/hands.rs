@@ -99,7 +99,7 @@ pub fn right_hand(r: f64, trigger: bool) -> BuildingModel {
     let round = |d: f64, w: f64| ring(WRIST + on * d, DVec3::Y, side, 0.0275 * w, 0.0235 * w, 2.3, 26);
     b.put(lofted(&[round(-0.012, 0.93), round(-0.004, 1.02), round(0.012, 1.10), round(0.030, 1.20), round(0.034, 1.22), round(0.036, 1.18)]), LEATHER);
     b.put(lofted(&[round(-0.006, 1.02), round(-0.005, 1.08), round(0.009, 1.15), round(0.010, 1.08)]), (Stuff::Dark, 0.0));
-    b.m
+    b.finish()
 }
 
 /// A sleeve from the origin to `long` along +Z, in folds that crowd towards its end.
@@ -125,7 +125,7 @@ pub fn sleeve(long: f64) -> BuildingModel {
     b.put(lofted(&rings), (Stuff::Cloth, 1.0));
     let hem = |z: f64, r: f64| ring(v3(0.0, 0.0, long + z), DVec3::X, DVec3::Y, r, r * 0.95, 2.0, 30);
     b.put(lofted(&[hem(-0.026, 0.0400), hem(-0.024, 0.0425), hem(-0.002, 0.0425), hem(0.0, 0.0405)]), (Stuff::Cloth, 1.0));
-    b.m
+    b.finish()
 }
 
 #[cfg(test)]

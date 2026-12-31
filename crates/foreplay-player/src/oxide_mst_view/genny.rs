@@ -6,18 +6,31 @@
 //! blows, and tools held in the fingers. Bodies are built on a worker thread;
 //! until one is ready the old rig is drawn.
 
+#[cfg(feature = "gpl-showcase-genny")]
 use std::collections::HashMap;
+#[cfg(feature = "gpl-showcase-genny")]
 use std::sync::{Arc, mpsc};
 
-use bevy_math::{Mat4, Quat, Vec3};
-use foreplay_gameplay::{AnimState, AvatarMode, SIM_DT, WorldQuery};
+#[cfg(feature = "gpl-showcase-genny")]
+use bevy_math::{Mat4, Quat};
+use bevy_math::Vec3;
+#[cfg(feature = "gpl-showcase-genny")]
+use foreplay_gameplay::SIM_DT;
+use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+#[cfg(feature = "gpl-showcase-genny")]
 use foreplay_motion::combat::{Arms, Blow, Move, Target};
+#[cfg(feature = "gpl-showcase-genny")]
 use foreplay_motion::{database::Database, own};
 use foreplay_player::oxide_mst::weapons::OxideWeaponKind;
+#[cfg(feature = "gpl-showcase-genny")]
 use foreplay_showcase::mesh::{Vertex, mat};
+#[cfg(feature = "gpl-showcase-genny")]
 use foreplay_showcase::play::combat::fight::Cue;
+#[cfg(feature = "gpl-showcase-genny")]
 use foreplay_showcase::play::hero::{Hero, anim::Held, rig::R_HAND};
+#[cfg(feature = "gpl-showcase-genny")]
 use foreplay_showcase::play::people::{FAR_HAIR, GamePerson};
+#[cfg(feature = "gpl-showcase-genny")]
 use foreplay_showcase::play::ragdoll::Ragdoll;
 
 use super::character::WeaponGrip;
@@ -29,6 +42,7 @@ use super::{ActiveHotbarSlot, DynColorVertex, HotbarTool, OxideSim, TravelerLook
 pub(super) type Who = Option<oxide_mst::ids::PlayerId>;
 
 /// What a traveler does in one frame.
+#[cfg_attr(not(feature = "gpl-showcase-genny"), allow(dead_code))]
 pub(super) struct Doing {
     pub(super) anim: AnimState,
     pub(super) act: ActionPose,
@@ -95,6 +109,31 @@ impl OxideSim {
     }
 }
 
+#[cfg(not(feature = "gpl-showcase-genny"))]
+#[derive(Default)]
+pub(super) struct People;
+
+#[cfg(not(feature = "gpl-showcase-genny"))]
+impl People {
+    pub(super) fn keep(&mut self, _here: impl Fn(oxide_mst::ids::PlayerId) -> bool) {}
+
+    pub(super) fn draws(&self, _who: Who) -> bool {
+        false
+    }
+
+    pub(super) fn stage(
+        &mut self,
+        _who: Who,
+        _look: TravelerLook,
+        _doing: &Doing,
+        _world: &dyn WorldQuery,
+        _out: &mut Vec<DynColorVertex>,
+    ) -> Option<WeaponGrip> {
+        None
+    }
+}
+
+#[cfg(feature = "gpl-showcase-genny")]
 struct Body {
     look: TravelerLook,
     hero: Hero,
@@ -105,8 +144,10 @@ struct Body {
     limp: Option<(Ragdoll, f32)>,
 }
 
+#[cfg(feature = "gpl-showcase-genny")]
 type Built = (Who, TravelerLook, Option<Box<Hero>>);
 
+#[cfg(feature = "gpl-showcase-genny")]
 pub(super) struct People {
     bodies: HashMap<Who, Body>,
     /// Asked for, not there yet. A look that could not be built stays here.
@@ -116,6 +157,7 @@ pub(super) struct People {
     built: mpsc::Receiver<(Built, Arc<Database>)>,
 }
 
+#[cfg(feature = "gpl-showcase-genny")]
 impl Default for People {
     fn default() -> Self {
         let (send, built) = mpsc::channel();
@@ -130,6 +172,7 @@ impl Default for People {
 }
 
 /// The person of a look; Andreas keeps his own scan.
+#[cfg(feature = "gpl-showcase-genny")]
 const fn person(look: TravelerLook) -> Option<&'static str> {
     match look {
         TravelerLook::Andreas => None,
@@ -138,6 +181,7 @@ const fn person(look: TravelerLook) -> Option<&'static str> {
     }
 }
 
+#[cfg(feature = "gpl-showcase-genny")]
 impl People {
     /// Forget everyone who left.
     pub(super) fn keep(&mut self, here: impl Fn(oxide_mst::ids::PlayerId) -> bool) {
@@ -279,6 +323,7 @@ impl People {
     }
 }
 
+#[cfg(feature = "gpl-showcase-genny")]
 impl Body {
     /// The game times a blow from 0 to 1 and lands it halfway; our move has
     /// its own moments for the same, so each half is stretched to fit.
@@ -347,6 +392,7 @@ impl Body {
 
 /// Skin, shirt or trousers, unpacked from what the play kit's own skin shader
 /// reads. Plain vertices keep their colour.
+#[cfg(feature = "gpl-showcase-genny")]
 fn colour(v: &Vertex) -> [f32; 3] {
     if v.mat != mat::PERSON_SKIN {
         return [v.color[0], v.color[1], v.color[2]];
@@ -364,6 +410,7 @@ fn colour(v: &Vertex) -> [f32; 3] {
     .to_array()
 }
 
+#[cfg(feature = "gpl-showcase-genny")]
 fn stage_mesh(vertices: &[Vertex], indices: &[u32], model: Mat4, out: &mut Vec<DynColorVertex>) {
     let ready: Vec<DynColorVertex> = vertices
         .iter()
@@ -390,12 +437,12 @@ fn stage_mesh(vertices: &[Vertex], indices: &[u32], model: Mat4, out: &mut Vec<D
     out.extend(indices.iter().map(|i| ready[*i as usize]));
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpl-showcase-genny"))]
 #[path = "../../../foreplay-motion/examples/common/stage.rs"]
 #[allow(dead_code)]
 mod stage;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpl-showcase-genny"))]
 mod tests {
     use bevy_math::Vec2;
     use foreplay_gameplay::{Surface, WaterSample};

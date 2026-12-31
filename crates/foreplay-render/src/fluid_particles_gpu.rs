@@ -5132,10 +5132,12 @@ mod tests {
         assert_eq!(after_stats.alive_count, 24_576);
         assert_eq!(indirect.instance_count, 24_576);
         assert_eq!(indirect.vertex_count, 6);
-        assert!(
-            batched_ms_per_step < 0.5 && per_frame_ms < 0.5,
-            "24,576-particle Metal GPU step must stay under 0.5 ms/frame (batched={batched_ms_per_step:.4} ms, per_frame={per_frame_ms:.4} ms)"
-        );
+        if device_wrap.hardware_capabilities().device_type != wgpu::DeviceType::Cpu {
+            assert!(
+                batched_ms_per_step < 0.5 && per_frame_ms < 0.5,
+                "24,576-particle Metal GPU step must stay under 0.5 ms/frame (batched={batched_ms_per_step:.4} ms, per_frame={per_frame_ms:.4} ms)"
+            );
+        }
         assert!(
             after_stats.mean_mist_size_m > initial_stats.mean_mist_size_m + 0.15,
             "mist particle sizes must expand positively during billowing/boil: before={}, after={}",

@@ -259,7 +259,7 @@ impl Tool {
             typed = Some(r.id);
         }
         let area = p.mix.iter().all(|m| self.shelf.get(&m.kind).is_some_and(|k| k.card().family == Family::Areas));
-        let count = self.world.get(id).map_or(0, |w| w.stands.len());
+        let count = self.world.get(id).map_or(0, |w| w.stands().len());
         let all_whole = p.mix.iter().all(|m| self.shelf.get(&m.kind).is_none_or(|k| whole(&**k, &k.habits(&m.settings), &p.shape)));
         if area {
             ui.label(small("Nobody sees it in the game. It tells people and animals what this place is for."));
@@ -458,7 +458,7 @@ impl Tool {
     /// The dials of one thing.
     fn one_panel(&mut self, ui: &mut egui::Ui, p: &mut foreplay_bouquet::Patch, key: u64, named: &mut Vec<(String, egui::Pos2)>) -> Option<(egui::Id, bool)> {
         let mut told = None;
-        let stand = self.world.get(p.id).and_then(|w| w.stands.iter().find(|s| s.place.key == key)).copied();
+        let stand = self.world.get(p.id).and_then(|w| w.stands().iter().find(|s| s.place.key == key)).copied();
         let Some(stand) = stand else {
             ui.label(small("It is not there any more."));
             return None;

@@ -475,7 +475,15 @@ impl Debris {
             };
             let low = p.x.y - round(&p) * 1.5 < field.surf(p.x.x, p.x.z);
             if low && hit > 1.2 && p.kg > 0.02 {
-                field.press(p.x.x, p.x.z, p.r * 1.1, 2.0 + hit * hit * rho * 0.0006, 0.6);
+                field.apply_contact(&foreplay_ground::GroundContact {
+                    flat: 0.6,
+                    ..foreplay_ground::GroundContact::paw(
+                        [p.x.x, p.x.z],
+                        0.0,
+                        p.r * 1.1,
+                        2.0 + hit * hit * rho * 0.0006,
+                    )
+                });
             }
             let due = p.rest > if crowded { 1.5 } else { 45.0 } && sunk < self.settle;
             if hit > self.bears(rho, p.r) * p.hard && p.age > 0.03 && p.r > self.crumb {
@@ -605,7 +613,15 @@ impl Debris {
                 }
                 contact = true;
                 if hit > 1.2 && p.kg > 0.02 {
-                    field.press(p.x.x, p.x.z, p.r * 1.1, 2.0 + hit * hit * rho * 0.0006, 0.6);
+                    field.apply_contact(&foreplay_ground::GroundContact {
+                        flat: 0.6,
+                        ..foreplay_ground::GroundContact::paw(
+                            [p.x.x, p.x.z],
+                            0.0,
+                            p.r * 1.1,
+                            2.0 + hit * hit * rho * 0.0006,
+                        )
+                    });
                 }
             }
             if has {

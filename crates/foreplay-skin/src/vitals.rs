@@ -251,6 +251,12 @@ const REST_VO2: f32 = 3.5;
 const LATENT: f32 = 2430.0;
 
 impl Vitals {
+    /// Maximum substeps executed by a single [`Self::advance`] call so huge or
+    /// non-finite durations cannot hang in a `u32::MAX` loop.
+    pub const MAX_SUBSTEPS: u32 = 24_000;
+    /// Target maximum substep duration (seconds).
+    const MAX_STEP_S: f32 = 0.25;
+
     /// Someone rested and comfortable.
     #[must_use]
     pub fn new(who: Physique) -> Self {
@@ -278,15 +284,24 @@ impl Vitals {
 
     /// Runs the body for a stretch of time in steps of a quarter second.
     pub fn advance(&mut self, seconds: f32, drive: &Drive, air: &Surroundings) {
-        let n = (seconds / 0.25).ceil().max(1.0);
-        for _ in 0..n as u32 {
-            self.step(seconds / n, drive, air);
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return;
+        }
+        let n = (seconds / Self::MAX_STEP_S)
+            .ceil()
+            .clamp(1.0, Self::MAX_SUBSTEPS as f32) as u32;
+        let dt = (seconds / n as f32).min(Self::MAX_STEP_S);
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        for _ in 0..n {
+            self.step(dt, drive, air);
         }
     }
 
     /// Moves the body on by `dt` seconds (a frame).
     pub fn step(&mut self, dt: f32, drive: &Drive, air: &Surroundings) {
-        if dt <= 0.0 {
+        if !dt.is_finite() || dt <= 0.0 {
             return;
         }
         self.clock += dt;
@@ -510,6 +525,61 @@ impl Vitals {
             tremor_hz: 8.5,
             pump: self.pump,
             pant,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_vitals_finite(v: &Vitals, label: &str) {
+        assert!(v.clock.is_finite(), "{label}: clock");
+        assert!(v.heart_bpm.is_finite(), "{label}: heart_bpm");
+        assert!(v.vo2.is_finite(), "{label}: vo2");
+        assert!(v.debt.is_finite(), "{label}: debt");
+        assert!(v.ventilation.is_finite(), "{label}: ventilation");
+        assert!(v.core_c.is_finite(), "{label}: core_c");
+        assert!(v.shiver_w.is_finite(), "{label}: shiver_w");
+        assert!(v.sweat_g.is_finite(), "{label}: sweat_g");
+        assert!(v.dripped_g.is_finite(), "{label}: dripped_g");
+        assert!(v.breath_phase.is_finite(), "{label}: breath_phase");
+        assert!(v.beat_phase.is_finite(), "{label}: beat_phase");
+        for r in SkinRegion::ALL {
+            assert!(v.skin_c[r].is_finite(), "{label}: skin_c[{r:?}]");
+            assert!(v.skin.water[r].is_finite(), "{label}: water[{r:?}]");
+            assert!(v.skin.flush[r].is_finite(), "{label}: flush[{r:?}]");
+        }
+    }
+
+    #[test]
+    fn advance_and_step_reject_non_finite_non_positive_and_cap_huge_dt() {
+        let drive = Drive::run(3.2);
+        let air = Surroundings::mild();
+        let base = Vitals::new(Physique::default());
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.0] {
+            let mut v = base.clone();
+            v.advance(bad, &drive, &air);
+            assert_eq!(v.clock, base.clock, "advance({bad}) mutated clock");
+            assert_vitals_finite(&v, &format!("advance({bad})"));
+
+            let mut s = base.clone();
+            s.step(bad, &drive, &air);
+            assert_eq!(s.clock, base.clock, "step({bad}) mutated clock");
+            assert_vitals_finite(&s, &format!("step({bad})"));
+        }
+
+        for huge in [1.0e20_f32, f32::MAX] {
+            let mut v = base.clone();
+            v.advance(huge, &drive, &air);
+            assert!(v.clock > 0.0);
+            assert!(
+                v.clock <= Vitals::MAX_SUBSTEPS as f32 * Vitals::MAX_STEP_S + 1.0,
+                "advance({huge}) clock uncapped: {}",
+                v.clock
+            );
+            assert_vitals_finite(&v, &format!("advance({huge})"));
         }
     }
 }

@@ -130,6 +130,40 @@ pub struct PlayerRuntime {
     rocks: rock_scene::RockScene,
     flora: flora_scene::FloraScene,
     portable_personas: crate::portable_persona::PortablePersonaScene,
+    /// Optional live `MPL-2.0` character physiological/facial/spectral actor.
+    living_actor: Option<crate::living_runtime::LivingPlayerActor>,
+    /// Fallback `(effort, fear, arousal)` drive when stepping `living_actor` without a survival kernel.
+    living_drive: (f32, f32, f32),
+    /// Optional 6-band speech visemes forwarded to `living_actor`.
+    living_speech_visemes: Option<[f32; 6]>,
+    /// Most recent frame emitted by `living_actor`.
+    latest_living_frame: Option<crate::living_runtime::LivingPlayerFrame>,
+    /// Optional heterogeneous 4-species NPC/fauna crowd runtime.
+    living_crowd: Option<crate::living_runtime::PlayerLivingRuntime>,
+    /// Most recent telemetry emitted by `living_crowd`.
+    latest_crowd_stats: Option<foreplay_motion::CrowdStepStats>,
+    /// Count of live `18`-dim biped GPU crowd input vectors retained from `living_crowd`.
+    latest_crowd_gpu_inputs_count: usize,
+    /// Optional authoritative survival kernel feeding `SimLivingSnapshot` into `living_actor`.
+    survival_kernel: Option<crate::sim_bridge::LiveSurvivalKernel>,
+    /// Optional forced-drain meter name passed to `survival_kernel.step(...)`.
+    survival_forced_drain: Option<String>,
+    /// External pad pulse delta passed to `survival_kernel.step(...)`.
+    survival_pad_delta: f64,
+    /// Environmental exposure multiplier passed to `survival_kernel.step(...)`.
+    survival_exposure: f64,
+    /// Optional live Persona runtime pool receiving `LivingPlayerFrame.face.spectral_skin`.
+    persona_pool: Option<crate::persona_runtime::PersonaRuntimePool>,
+    /// Optional target resident ID in `persona_pool` to update with live spectral optics each tick.
+    living_persona_resident_id: Option<String>,
+    /// Most recent GPU frame dispatch emitted for `living_persona_resident_id`.
+    latest_persona_dispatch: Option<foreplay_render::persona_gpu::PersonaGpuFrameDispatch>,
+    /// Optional unified `MPL-2.0` living-society runtime stepped on each frame.
+    society: Option<crate::society_runtime::SocietyRuntime>,
+    /// Most recent telemetry receipt emitted by `society`.
+    latest_society_receipt: Option<crate::society_runtime::SocietyRuntimeReceipt>,
+    /// Reusable per-frame physics body sync scratch buffer (zero steady-state heap allocs).
+    body_positions_scratch: Vec<(NodeId, Vec3)>,
 
     node_scripts: BTreeMap<u64, NodeScriptBinding>,
     feel_knobs: BTreeMap<String, f64>,
@@ -161,13 +195,24 @@ impl std::fmt::Debug for PlayerRuntime {
                 &self.live_polyamour_meshes.len(),
             )
             .field("ray_config", &self.ray_config)
+            .field("society_active", &self.society.is_some())
             .finish()
     }
 }
 
 impl PlayerRuntime {
-    /// Creates a new `PlayerRuntime` booting from an `IrScene`.
-    pub fn new(mut scene: IrScene) -> Self {
+    /// Creates a new `PlayerRuntime` booting from an `IrScene`, attempting OS default audio output.
+    pub fn new(scene: IrScene) -> Self {
+        Self::new_with_audio_driver(scene, CpalAudioDriver::try_start_default_output(48000))
+    }
+
+    /// Creates a new headless `PlayerRuntime` using a virtual audio driver (never opens OS audio).
+    #[must_use]
+    pub fn new_headless(scene: IrScene) -> Self {
+        Self::new_with_audio_driver(scene, CpalAudioDriver::new_virtual(48000))
+    }
+
+    fn new_with_audio_driver(mut scene: IrScene, audio_driver: CpalAudioDriver) -> Self {
         // Ensure root node exists if scene empty
         if scene.nodes.is_empty() {
             let root_id = NodeId {
@@ -205,7 +250,6 @@ impl PlayerRuntime {
             });
         let character_controller = CharacterBody3DController::new(default_char_id, Vec3::ZERO);
 
-        let audio_driver = CpalAudioDriver::try_start_default_output(48000);
         let audio_buffer = AudioRingBuffer::new(48000);
         let input_server = InputServer::new(foreplay_platform::InputMap::with_godot_defaults());
         let gamepad_bridge = GilrsGamepadBridge::try_new_or_virtual();
@@ -312,11 +356,12 @@ impl PlayerRuntime {
             }
         }
 
-        let roads = road_surface::RoadScene::load(&scene, &mut physics_space);
+        let mut roads = road_surface::RoadScene::load(&scene, &mut physics_space);
         for diagnostic in &roads.diagnostics {
             eprintln!("Foreplay road: {diagnostic}");
         }
         let rocks = rock_scene::RockScene::load(&scene, &mut physics_space, &roads.cave_sources);
+        rocks.bake_contact(&mut roads.draws);
         for diagnostic in &rocks.diagnostics {
             eprintln!("Foreplay RockForge: {diagnostic}");
         }
@@ -346,6 +391,23 @@ impl PlayerRuntime {
             rocks,
             flora: flora_scene::FloraScene::default(),
             portable_personas: crate::portable_persona::PortablePersonaScene::default(),
+            living_actor: None,
+            living_drive: (0.0, 0.0, 0.15),
+            living_speech_visemes: None,
+            latest_living_frame: None,
+            living_crowd: None,
+            latest_crowd_stats: None,
+            latest_crowd_gpu_inputs_count: 0,
+            survival_kernel: None,
+            survival_forced_drain: None,
+            survival_pad_delta: 0.0,
+            survival_exposure: 1.0,
+            persona_pool: None,
+            living_persona_resident_id: None,
+            latest_persona_dispatch: None,
+            society: None,
+            latest_society_receipt: None,
+            body_positions_scratch: Vec::new(),
             polyamour_server: None,
             tick_count: 0,
             simulation_elapsed: 0.0,
@@ -590,16 +652,26 @@ impl PlayerRuntime {
 
         // 1. Step 3D physics
         self.physics_space.step(dt);
+        let contact = self.character_controller.get_slide_collisions().iter().find_map(|hit| {
+            let id = hit.collider_id?;
+            self.rocks.draws.contains_key(&id).then_some((id, hit.position, hit.normal))
+        });
+        self.rocks.record_slide(&mut self.scene_tree.active_scene, contact, dt);
 
-        // Sync physics transforms back into scene nodes
-        let body_positions: Vec<(NodeId, Vec3)> = self
-            .physics_space
-            .node_to_body
-            .keys()
-            .filter_map(|&id| self.physics_space.get_body_position(id).map(|p| (id, p)))
-            .collect();
+        // Sync physics transforms back into scene nodes using a reusable scratch buffer.
+        self.body_positions_scratch.clear();
+        for &id in self.physics_space.node_to_body.keys() {
+            // Static RockForge colliders contain world-space vertices. The
+            // identity body pose is not the saved recipe's placement.
+            if self.rocks.draws.contains_key(&id) {
+                continue;
+            }
+            if let Some(pos) = self.physics_space.get_body_position(id) {
+                self.body_positions_scratch.push((id, pos));
+            }
+        }
 
-        for (id, pos) in body_positions {
+        for &(id, pos) in &self.body_positions_scratch {
             if let Some(node) = self.scene_tree.active_scene.nodes.get_mut(&id) {
                 node.properties
                     .insert("position".into(), IrValue::Vec3([pos.x, pos.y, pos.z]));
@@ -655,6 +727,64 @@ impl PlayerRuntime {
         if dt.is_finite() && dt > 0.0 {
             self.portable_personas
                 .advance_secondary_motion(&self.scene_tree.active_scene, self.simulation_elapsed);
+
+            // 3. Step optional authoritative survival kernel -> SimLivingSnapshot.
+            if let Some(kernel) = self.survival_kernel.as_mut() {
+                let _ = kernel.step(
+                    self.survival_forced_drain.as_deref(),
+                    self.survival_pad_delta,
+                    self.survival_exposure,
+                    &[],
+                );
+            }
+            let live_snapshot = self
+                .survival_kernel
+                .as_ref()
+                .and_then(|kernel| kernel.latest_living_snapshot());
+
+            // 4. Step optional LivingPlayerActor and propagate 8-band spectral skin
+            //    directly into PersonaRuntimePool -> SkinWgslUniforms.
+            if let Some(actor) = self.living_actor.as_mut() {
+                let frame = if let Some(snapshot) = live_snapshot {
+                    actor.step_with_sim_snapshot(dt, snapshot, self.living_speech_visemes.as_ref())
+                } else {
+                    let (effort, fear, arousal) = self.living_drive;
+                    actor.step(
+                        dt,
+                        effort,
+                        fear,
+                        arousal,
+                        self.living_speech_visemes.as_ref(),
+                    )
+                };
+
+                if let Some(pool) = self.persona_pool.as_mut() {
+                    if let Some(resident_id) = self.living_persona_resident_id.as_deref() {
+                        pool.set_live_spectral_skin(resident_id, Some(frame.face.spectral_skin));
+                        self.latest_persona_dispatch =
+                            pool.update_resident(resident_id, 3.0, None, 0.0, dt);
+                    } else {
+                        pool.set_live_spectral_skin_all(Some(frame.face.spectral_skin));
+                    }
+                }
+                self.latest_living_frame = Some(frame);
+            }
+
+            // 5. Step optional heterogeneous 4-species PlayerLivingRuntime crowd.
+            if let Some(crowd) = self.living_crowd.as_mut()
+                && let Ok(stats) = crowd.step(dt)
+            {
+                self.latest_crowd_stats = Some(stats);
+                self.latest_crowd_gpu_inputs_count = crowd.crowd_gpu_inputs().len();
+            }
+
+            // 6. Step optional unified MPL-2.0 SocietyRuntime hub.
+            if let Some(society) = self.society.as_mut() {
+                society.step(dt);
+                let population =
+                    u32::try_from(society.state().traffic.drivers.len()).unwrap_or(u32::MAX);
+                self.latest_society_receipt = Some(society.receipt(0, population, 25.0));
+            }
         }
 
         PlayerTickSummary {
@@ -727,6 +857,192 @@ impl PlayerRuntime {
     ) {
         self.portable_personas
             .set_tissue_view(camera, viewport_height, camera_cut);
+    }
+
+    /// Attaches a live [`crate::living_runtime::LivingPlayerActor`] stepped on each frame.
+    pub fn attach_living_actor(&mut self, actor: crate::living_runtime::LivingPlayerActor) {
+        self.living_actor = Some(actor);
+        self.latest_living_frame = None;
+    }
+
+    /// Borrows the attached [`crate::living_runtime::LivingPlayerActor`], if any.
+    #[must_use]
+    pub fn living_actor(&self) -> Option<&crate::living_runtime::LivingPlayerActor> {
+        self.living_actor.as_ref()
+    }
+
+    /// Mutably borrows the attached [`crate::living_runtime::LivingPlayerActor`], if any.
+    #[must_use]
+    pub fn living_actor_mut(&mut self) -> Option<&mut crate::living_runtime::LivingPlayerActor> {
+        self.living_actor.as_mut()
+    }
+
+    /// Configures the fallback `(effort, fear, arousal)` drive used when stepping
+    /// `living_actor` without an attached [`crate::sim_bridge::LiveSurvivalKernel`].
+    pub fn set_living_drive(&mut self, effort: f32, fear: f32, arousal: f32) {
+        self.living_drive = (effort, fear, arousal);
+    }
+
+    /// Configures optional 6-band speech visemes passed to `living_actor` on each tick.
+    pub fn set_living_speech_visemes(&mut self, visemes: Option<[f32; 6]>) {
+        self.living_speech_visemes = visemes;
+    }
+
+    /// Returns the most recent [`crate::living_runtime::LivingPlayerFrame`] emitted during stepping.
+    #[must_use]
+    pub fn latest_living_frame(&self) -> Option<&crate::living_runtime::LivingPlayerFrame> {
+        self.latest_living_frame.as_ref()
+    }
+
+    /// Attaches a heterogeneous 4-species [`crate::living_runtime::PlayerLivingRuntime`] crowd.
+    pub fn attach_living_crowd(&mut self, crowd: crate::living_runtime::PlayerLivingRuntime) {
+        self.latest_crowd_gpu_inputs_count = crowd.crowd_gpu_inputs().len();
+        self.living_crowd = Some(crowd);
+        self.latest_crowd_stats = None;
+    }
+
+    /// Borrows the attached [`crate::living_runtime::PlayerLivingRuntime`], if any.
+    #[must_use]
+    pub fn living_crowd(&self) -> Option<&crate::living_runtime::PlayerLivingRuntime> {
+        self.living_crowd.as_ref()
+    }
+
+    /// Mutably borrows the attached [`crate::living_runtime::PlayerLivingRuntime`], if any.
+    #[must_use]
+    pub fn living_crowd_mut(&mut self) -> Option<&mut crate::living_runtime::PlayerLivingRuntime> {
+        self.living_crowd.as_mut()
+    }
+
+    /// Returns the most recent [`foreplay_motion::CrowdStepStats`] emitted by the attached crowd.
+    #[must_use]
+    pub fn latest_crowd_stats(&self) -> Option<&foreplay_motion::CrowdStepStats> {
+        self.latest_crowd_stats.as_ref()
+    }
+
+    /// Returns the [`foreplay_motion::crowd_instinct::VitalStepSummary`] recorded
+    /// by the attached living crowd's most recent vital step, if a crowd is attached.
+    #[must_use]
+    pub fn last_vital_summary(&self) -> Option<foreplay_motion::crowd_instinct::VitalStepSummary> {
+        self.living_crowd
+            .as_ref()
+            .map(crate::living_runtime::PlayerLivingRuntime::last_vital_summary)
+    }
+
+    /// Returns the count of live `18`-dim biped GPU crowd input vectors retained
+    /// from the most recent `living_crowd` tick.
+    #[must_use]
+    pub const fn latest_crowd_gpu_inputs_count(&self) -> usize {
+        self.latest_crowd_gpu_inputs_count
+    }
+
+    /// Borrows the live `18`-dim biped GPU crowd input vectors encoded by the
+    /// attached [`crate::living_runtime::PlayerLivingRuntime`] pose bridge
+    /// (`&[]` when no crowd is attached or the bridge is disabled).
+    #[must_use]
+    pub fn living_crowd_gpu_inputs(&self) -> &[[f32; foreplay_motion::instinct::IN]] {
+        self.living_crowd
+            .as_ref()
+            .map_or(&[], crate::living_runtime::PlayerLivingRuntime::crowd_gpu_inputs)
+    }
+
+    /// Attaches an authoritative [`crate::sim_bridge::LiveSurvivalKernel`] stepped each frame
+    /// and feeding live [`foreplay_sim::SimLivingSnapshot`] data into `living_actor`.
+    pub fn attach_survival_kernel(&mut self, kernel: crate::sim_bridge::LiveSurvivalKernel) {
+        self.survival_kernel = Some(kernel);
+    }
+
+    /// Borrows the attached [`crate::sim_bridge::LiveSurvivalKernel`], if any.
+    #[must_use]
+    pub fn survival_kernel(&self) -> Option<&crate::sim_bridge::LiveSurvivalKernel> {
+        self.survival_kernel.as_ref()
+    }
+
+    /// Mutably borrows the attached [`crate::sim_bridge::LiveSurvivalKernel`], if any.
+    #[must_use]
+    pub fn survival_kernel_mut(&mut self) -> Option<&mut crate::sim_bridge::LiveSurvivalKernel> {
+        self.survival_kernel.as_mut()
+    }
+
+    /// Sets per-tick inputs passed to `survival_kernel.step(...)`.
+    pub fn set_survival_step_inputs(
+        &mut self,
+        forced_drain: Option<&str>,
+        pad_delta: f64,
+        exposure: f64,
+    ) {
+        self.survival_forced_drain = forced_drain.map(str::to_owned);
+        self.survival_pad_delta = pad_delta;
+        self.survival_exposure = exposure;
+    }
+
+    /// Attaches a [`crate::persona_runtime::PersonaRuntimePool`] receiving live
+    /// `LivingPlayerFrame.face.spectral_skin` updates on each frame.
+    ///
+    /// When `target_resident_id` is `Some(id)`, that resident is updated every tick and
+    /// its latest [`foreplay_render::persona_gpu::PersonaGpuFrameDispatch`] is cached on
+    /// [`Self::latest_persona_dispatch`].
+    pub fn attach_persona_pool(
+        &mut self,
+        pool: crate::persona_runtime::PersonaRuntimePool,
+        target_resident_id: Option<&str>,
+    ) {
+        self.persona_pool = Some(pool);
+        self.living_persona_resident_id = target_resident_id.map(str::to_owned);
+        self.latest_persona_dispatch = None;
+    }
+
+    /// Borrows the attached [`crate::persona_runtime::PersonaRuntimePool`], if any.
+    #[must_use]
+    pub fn persona_pool(&self) -> Option<&crate::persona_runtime::PersonaRuntimePool> {
+        self.persona_pool.as_ref()
+    }
+
+    /// Mutably borrows the attached [`crate::persona_runtime::PersonaRuntimePool`], if any.
+    #[must_use]
+    pub fn persona_pool_mut(&mut self) -> Option<&mut crate::persona_runtime::PersonaRuntimePool> {
+        self.persona_pool.as_mut()
+    }
+
+    /// Returns the most recent [`foreplay_render::persona_gpu::PersonaGpuFrameDispatch`]
+    /// emitted when `living_actor` updates the attached `persona_pool`.
+    #[must_use]
+    pub fn latest_persona_dispatch(
+        &self,
+    ) -> Option<&foreplay_render::persona_gpu::PersonaGpuFrameDispatch> {
+        self.latest_persona_dispatch.as_ref()
+    }
+
+    /// Attaches a unified `MPL-2.0` [`crate::society_runtime::SocietyRuntime`] stepped on each frame.
+    pub fn attach_society_runtime(&mut self, society: crate::society_runtime::SocietyRuntime) {
+        self.society = Some(society);
+        self.latest_society_receipt = None;
+    }
+
+    /// Borrows the attached [`crate::society_runtime::SocietyRuntime`], if any.
+    #[must_use]
+    pub fn society_runtime(&self) -> Option<&crate::society_runtime::SocietyRuntime> {
+        self.society.as_ref()
+    }
+
+    /// Mutably borrows the attached [`crate::society_runtime::SocietyRuntime`], if any.
+    #[must_use]
+    pub fn society_runtime_mut(&mut self) -> Option<&mut crate::society_runtime::SocietyRuntime> {
+        self.society.as_mut()
+    }
+
+    /// Returns the most recent [`crate::society_runtime::SocietyRuntimeReceipt`] emitted during
+    /// stepping.
+    #[must_use]
+    pub fn latest_society_receipt(
+        &self,
+    ) -> Option<&crate::society_runtime::SocietyRuntimeReceipt> {
+        self.latest_society_receipt.as_ref()
+    }
+
+    /// Returns the current allocated capacity of the reusable physics body-position scratch buffer.
+    #[must_use]
+    pub fn body_positions_scratch_capacity(&self) -> usize {
+        self.body_positions_scratch.capacity()
     }
 
     /// Renders the current 3D/2D scene offscreen onto an RGBA8 buffer.
@@ -1782,6 +2098,38 @@ fn extract_rgb_prop(node: &IrNode, prop: &str) -> Option<[f32; 3]> {
     }
 }
 
+/// Read additional exposure separately from the saved generation recipe.
+pub fn surface_history(node: &IrNode) -> foreplay_render::weather_surface::history::SurfaceHistory {
+    let read = |key| extract_f32_prop(node, key).unwrap_or(0.0);
+    foreplay_render::weather_surface::history::SurfaceHistory::new(
+        read("surface_wetness"),
+        read("surface_stain"),
+        read("surface_scorch"),
+        read("surface_polish"),
+    )
+}
+
+/// Update only exposure channels of a generated stone or tree. An unrelated
+/// property with the same name blocks the entire write.
+pub fn write_surface_history(
+    node: &mut IrNode,
+    history: foreplay_render::weather_surface::history::SurfaceHistory,
+) -> bool {
+    if !rock_scene::is_rock(node) && !flora_scene::is_flora(node) {
+        return false;
+    }
+    let keys = ["surface_wetness", "surface_stain", "surface_scorch", "surface_polish"];
+    if keys.iter().any(|key| node.properties.contains_key(*key) && extract_f32_prop(node, key).is_none()) {
+        return false;
+    }
+    for (key, value) in keys.into_iter().zip(history.channels()) {
+        if extract_f32_prop(node, key).unwrap_or(0.0) != value {
+            node.properties.insert(key.into(), IrValue::F64(f64::from(value)));
+        }
+    }
+    true
+}
+
 fn extract_f32_prop(node: &IrNode, prop: &str) -> Option<f32> {
     match node.properties.get(prop) {
         Some(IrValue::F64(v)) => Some(*v as f32),
@@ -2371,7 +2719,7 @@ mod tests {
         assert_eq!(producer.render_radius_scale(), 0.16);
         assert_eq!(
             producer.seed_sha256(),
-            "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5"
+            "7627d070c69b1f6d4c56efbd0747511b96a17eab85efa8088d3396a20f7b9c61"
         );
         assert_eq!(binding.seed_sha256, producer.seed_sha256());
 
@@ -2530,5 +2878,189 @@ mod tests {
             runtime.continuum_particle_effect().is_some(),
             "an explicit attach survives a no-node scene sync"
         );
+    }
+
+    #[test]
+    fn player_runtime_headless_ticks_living_survival_spectral_gpu_and_crowd_end_to_end() {
+        let mut scene = IrScene::new("LivingEndToEnd");
+        let player_id = NodeId::new(1, 1).unwrap();
+        let mut player = create_ir_node(player_id, "Hero", "RigidBody3D");
+        player
+            .properties
+            .insert("position".into(), IrValue::Vec3([0.0, 2.0, 0.0]));
+        scene.nodes.insert(player_id, player);
+
+        let mut runtime = PlayerRuntime::new(scene);
+        // Default runtime keeps all living/survival/persona attachments None (zero overhead).
+        assert!(runtime.living_actor().is_none());
+        assert!(runtime.living_crowd().is_none());
+        assert!(runtime.last_vital_summary().is_none());
+        assert!(runtime.survival_kernel().is_none());
+        assert!(runtime.persona_pool().is_none());
+
+        let kernel =
+            crate::sim_bridge::LiveSurvivalKernel::from_spec(&crate::sim_bridge::HyperSurvivalSpec::canonical_hyper());
+        assert!(kernel.latest_living_snapshot().is_none());
+        runtime.attach_survival_kernel(kernel);
+        runtime.set_survival_step_inputs(Some("Stamina"), -1.2, 1.0);
+        runtime.attach_living_actor(crate::living_runtime::LivingPlayerActor::new(0.22));
+        runtime.attach_living_crowd(crate::living_runtime::PlayerLivingRuntime::new_crowd(16));
+        runtime.attach_persona_pool(
+            crate::persona_runtime::PersonaRuntimePool::from_fernbank_or_synthetic(),
+            Some("actor_male"),
+        );
+
+        // First headless tick warms up scratch buffers and steps the full pipeline.
+        let first_summary = runtime.run_headless_ticks(1, 1.0 / 60.0);
+        assert_eq!(first_summary.tick, 1);
+        let body_cap_after_first = runtime.body_positions_scratch_capacity();
+        assert!(body_cap_after_first >= 1);
+        let persona_ptr_after_first = runtime
+            .persona_pool()
+            .unwrap()
+            .resident("actor_male")
+            .unwrap()
+            .skin_optics_scratch_ptr_addr();
+
+        // Run 19 more headless ticks and verify zero churn + full physiological/GPU/crowd coupling.
+        let summary = runtime.run_headless_ticks(19, 1.0 / 60.0);
+        assert_eq!(summary.tick, 20);
+        assert_eq!(runtime.body_positions_scratch_capacity(), body_cap_after_first);
+        assert_eq!(
+            runtime
+                .persona_pool()
+                .unwrap()
+                .resident("actor_male")
+                .unwrap()
+                .skin_optics_scratch_ptr_addr(),
+            persona_ptr_after_first
+        );
+
+        let snap = runtime
+            .survival_kernel()
+            .unwrap()
+            .latest_living_snapshot()
+            .expect("survival kernel emitted SimLivingSnapshot");
+        assert!(snap.heart_bpm.is_finite() && snap.heart_bpm > 120.0);
+        assert!(snap.effort >= 0.8);
+
+        let frame = runtime
+            .latest_living_frame()
+            .expect("living actor emitted LivingPlayerFrame");
+        assert_eq!(frame.sim, snap);
+        assert!(frame.face.muscles.jaw_open.is_finite());
+        assert!(frame.face.spectral_skin.subsurface_radii_mm[0] > frame.face.spectral_skin.subsurface_radii_mm[1]);
+        assert!(frame.face.spectral_skin.subsurface_radii_mm[1] >= frame.face.spectral_skin.subsurface_radii_mm[2]);
+        assert!(frame.face.spectral_skin.subsurface_radii_mm[2] > 0.0);
+
+        let dispatch = runtime
+            .latest_persona_dispatch()
+            .expect("persona pool emitted GPU dispatch");
+        assert!(
+            dispatch.uniforms.has_spectral_optics(),
+            "SkinWgslUniforms must have non-zero .w spectral lanes"
+        );
+        let mfp = dispatch.uniforms.spectral_burley_mfp_mm();
+        assert!(mfp[0] > mfp[1] && mfp[1] >= mfp[2] && mfp[2] > 0.0);
+        assert!(dispatch.uniforms.spectral_roughness() > 0.0);
+
+        let crowd_stats = runtime
+            .latest_crowd_stats()
+            .expect("4-species crowd emitted CrowdStepStats");
+        assert_eq!(crowd_stats.total_agents, 16);
+        let vital_summary = runtime
+            .last_vital_summary()
+            .expect("living crowd surfaced VitalStepSummary");
+        assert_eq!(vital_summary.lanes_stepped, 16);
+        assert_eq!(vital_summary.finite_lanes, 16);
+        assert!(vital_summary.dt_valid);
+        assert!(vital_summary.effective_dt_s > 0.0);
+        assert!(vital_summary.min_sp_o2 > 0.8);
+        assert_eq!(
+            Some(vital_summary),
+            runtime.living_crowd().map(|c| c.last_vital_summary())
+        );
+        let crowd = runtime.living_crowd().unwrap();
+        let vitals = crowd.vitals();
+        assert_eq!(vitals.len(), 16);
+        for i in 0..16 {
+            assert!(vitals.heart_bpm[i].is_finite());
+            assert!(vitals.core_temp_c[i].is_finite());
+            assert!(vitals.sp_o2[i].is_finite());
+            let out = crowd.crowd().agent_body_output(i).expect("agent body output");
+            assert!(out.iter().all(|v| v.is_finite()));
+        }
+
+        // Trigger hypoxia on the live actor and verify cyanosis propagates straight into GPU uniforms.
+        runtime
+            .living_actor_mut()
+            .unwrap()
+            .set_hypoxia_spo2(Some(0.70));
+        let _ = runtime.run_headless_ticks(1, 1.0 / 60.0);
+        let hypoxic_dispatch = runtime.latest_persona_dispatch().unwrap();
+        assert!(
+            hypoxic_dispatch.uniforms.spectral_cyanosis() > 0.25,
+            "expected hypoxia cyanosis in GPU uniforms > 0.25, got {}",
+            hypoxic_dispatch.uniforms.spectral_cyanosis()
+        );
+    }
+
+    #[test]
+    fn player_runtime_society_runtime_steps_deterministically_and_guards_dt() {
+        let make_society = || {
+            let ledger = foreplay_eris::society::SupplyLedger::new(100_000, 50_000, 50_000, 100);
+            let mut soc = crate::society_runtime::SocietyRuntime::new(16, 4, ledger, 0x50C1_E771);
+            assert_eq!(soc.seed_commuters(12), 12);
+            let incident = foreplay_eris::society::HostIncident::Crash {
+                edge: 0,
+                driver: 1,
+                severity_u8: 5,
+            };
+            assert!(matches!(soc.report_incident(incident), Some((_, Some(_)))));
+            soc
+        };
+
+        let mut rt_a = PlayerRuntime::new_headless(IrScene::new("SocietyUnitA"));
+        assert!(rt_a.society_runtime().is_none());
+        assert!(rt_a.latest_society_receipt().is_none());
+        for bad_dt in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0] {
+            let _ = rt_a.step_frame(bad_dt);
+            assert!(rt_a.latest_society_receipt().is_none());
+        }
+
+        rt_a.attach_society_runtime(make_society());
+        assert!(rt_a.society_runtime().is_some());
+        assert!(rt_a.latest_society_receipt().is_none());
+
+        let mut rt_b = PlayerRuntime::new_headless(IrScene::new("SocietyUnitB"));
+        rt_b.attach_society_runtime(make_society());
+
+        let _ = rt_a.run_headless_ticks(4, 15.0);
+        let _ = rt_b.run_headless_ticks(4, 15.0);
+        let r_a = *rt_a
+            .latest_society_receipt()
+            .expect("receipt after stepping attached society");
+        let r_b = *rt_b
+            .latest_society_receipt()
+            .expect("deterministic peer receipt");
+        assert_eq!(r_a, r_b);
+        assert_eq!(r_a.ledger_delta_cents, 0);
+        assert!(r_a.active_memes >= 1);
+        assert!(r_a.barge_in_count >= 1);
+        assert!(r_a.ambient_db_spl.is_finite());
+        assert!(r_a.mean_congestion.is_finite() && r_a.mean_congestion >= 0.0);
+        assert!(r_a.crowd_murmur_rms.is_finite() && r_a.crowd_murmur_rms >= 0.0);
+        assert!(r_a.sim_price_multiplier.is_finite() && r_a.sim_price_multiplier >= 1.0);
+
+        for bad_dt in [0.0, -0.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let _ = rt_a.step_frame(bad_dt);
+            assert_eq!(rt_a.latest_society_receipt(), Some(&r_a));
+        }
+
+        let _ = rt_a.step_frame(3_600.0);
+        let r_next = *rt_a.latest_society_receipt().expect("receipt after hour step");
+        assert_ne!(r_next.checksum, r_a.checksum);
+        assert_eq!(r_next.hour, (r_a.hour + 1) % 24);
+        assert!(r_next.ambient_db_spl.is_finite());
     }
 }

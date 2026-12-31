@@ -574,7 +574,12 @@ impl Ray {
                 self.way.at += self.way.ahead() * on;
             }
             Goes::Rim(rim, _) => {
-                self.beat = (self.beat + dt * rim.rate(quick)).fract();
+                let rate = rim.rate(quick);
+                self.beat = (self.beat + dt * rate).fract();
+                let angle = self.beat * std::f32::consts::TAU;
+                let push = (0.5 + 0.12 * (2.0 * angle).cos()) * self.work;
+                let high = angle.sin() * self.work;
+                self.ride.step(dt, push, 0.5 * self.work, high, rate);
             }
         }
     }
@@ -598,9 +603,13 @@ impl Ray {
                 0.12 * self.ride.nod(),
                 0.62,
             ),
-            // The middle of one that waves its rim stays level and still,
-            // its head a little up.
-            Goes::Rim(..) => (0.0, 0.10 * self.work, 0.22),
+            // The middle of one that waves its rim stays nearly level with a
+            // subtle heave and nod coupled to the traveling wave.
+            Goes::Rim(..) => (
+                0.004 * wide * self.ride.up(),
+                0.10 * self.work + 0.03 * self.ride.nod(),
+                0.22,
+            ),
         };
         let trunk = Quat::from_rotation_y(yaw)
             * Quat::from_rotation_x(-tilt - nod)
@@ -713,6 +722,20 @@ mod tests {
         crate::swim::look_over(&grow(), &ray.pose(), 1.72);
         let ray = STINGRAY.swimmer(Vec3::ZERO, 0.0, 0.0);
         crate::swim::look_over(&STINGRAY.grow(), &ray.pose(), 2.5);
+    }
+
+    #[test]
+    fn stingray_rim_carries_subtle_ride_heave_and_nod() {
+        let mut ray = STINGRAY.swimmer(Vec3::ZERO, 0.0, 0.1);
+        let (mut min_y, mut max_y) = (f32::MAX, f32::MIN);
+        for _ in 0..600 {
+            ray.step(1.0 / 60.0, vec3(8.0, 0.0, 0.0), false);
+            let dy = ray.pose().joints[0].1.y - ray.way.at.y;
+            min_y = min_y.min(dy);
+            max_y = max_y.max(dy);
+        }
+        assert!(max_y - min_y > 1e-4, "no rim heave: {min_y}..{max_y}");
+        assert!(max_y - min_y < 0.05, "excessive rim heave: {min_y}..{max_y}");
     }
 
     #[test]

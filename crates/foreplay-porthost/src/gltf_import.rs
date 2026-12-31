@@ -138,21 +138,13 @@ pub fn import_glb_bytes_to_ir(
     bytes: &[u8],
     scene_name_override: Option<&str>,
 ) -> Result<GlbImportedBundle, GlbImportError> {
-    let gltf_res = gltf::Gltf::from_slice(bytes);
-    let (doc, blob_data) = match gltf_res {
-        Ok(g) => (g.document, g.blob),
-        Err(e) => {
-            // Check if gltf::binary::Glb can parse it
-            if bytes.starts_with(b"glTF") {
-                let glb = gltf::binary::Glb::from_slice(bytes)
-                    .map_err(|err| GlbImportError::GlbBinary(err.to_string()))?;
-                let inner_gltf = gltf::Gltf::from_slice(&glb.json)?;
-                (inner_gltf.document, glb.bin.map(|b| b.into_owned()))
-            } else {
-                return Err(GlbImportError::Gltf(e));
-            }
-        }
-    };
+    let gltf = foreplay_assets::parse_gltf_from_slice_checked(bytes).map_err(|err| match err {
+        foreplay_assets::GlbLoadError::Gltf(e) => GlbImportError::Gltf(e),
+        foreplay_assets::GlbLoadError::InvalidGlbFraming(msg) => GlbImportError::GlbBinary(msg),
+        foreplay_assets::GlbLoadError::InvalidAccessor(msg) => GlbImportError::InvalidAccessor(msg),
+        other => GlbImportError::GlbBinary(other.to_string()),
+    })?;
+    let (doc, blob_data) = (gltf.document, gltf.blob);
 
     let blob_ref = blob_data.as_deref();
     let get_buffer_data = |buffer: gltf::Buffer| -> Option<&[u8]> {
@@ -1004,5 +996,111 @@ mod tests {
         let truncated_header = b"glTF\x02\x00\x00\x00\xFF\x00\x00\x00";
         let res2 = import_glb_bytes_to_ir(truncated_header, None);
         assert!(res2.is_err());
+    }
+
+    fn build_minimal_valid_glb() -> Vec<u8> {
+        let json = br#"{"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"name":"Root"}]}"#;
+        let padded_json_len = json.len().next_multiple_of(4);
+        let total_len = 12 + 8 + padded_json_len;
+        let mut out = Vec::with_capacity(total_len);
+        out.extend_from_slice(b"glTF");
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&(total_len as u32).to_le_bytes());
+        out.extend_from_slice(&(padded_json_len as u32).to_le_bytes());
+        out.extend_from_slice(b"JSON");
+        out.extend_from_slice(json);
+        while out.len() < total_len {
+            out.push(b' ');
+        }
+        out
+    }
+
+    #[test]
+    fn wave14_glb_underflow_and_truncated_chunks_never_panic() {
+        // Witness A: minimal GLB (len=100) with byte 8 XOR 96 => total_len = 4 < 12.
+        let mut mutated_100 = build_minimal_valid_glb();
+        assert_eq!(mutated_100.len(), 100);
+        mutated_100[8] ^= 96;
+        assert_eq!(
+            u32::from_le_bytes([
+                mutated_100[8],
+                mutated_100[9],
+                mutated_100[10],
+                mutated_100[11]
+            ]),
+            4
+        );
+        assert!(import_glb_bytes_to_ir(&mutated_100, None).is_err());
+
+        // Witness B: 104-byte GLB (104 ^ 96 = 8 < 12).
+        let mut mutated_104 = build_minimal_valid_glb();
+        mutated_104.extend_from_slice(b"    ");
+        mutated_104[8..12].copy_from_slice(&104u32.to_le_bytes());
+        mutated_104[12..16].copy_from_slice(&84u32.to_le_bytes());
+        mutated_104[8] ^= 96;
+        assert!(import_glb_bytes_to_ir(&mutated_104, None).is_err());
+
+        let base = build_minimal_valid_glb();
+        // Truncated prefixes from 0..=20 bytes.
+        for prefix_len in 0..=20 {
+            assert!(
+                import_glb_bytes_to_ir(&base[..prefix_len], None).is_err(),
+                "prefix_len={prefix_len} must return Err"
+            );
+        }
+        // Invalid total_len values (underflow, unaligned, out-of-bounds, overflow).
+        for total_len in (0..=19u32).chain([base.len() as u32 + 4, u32::MAX - 3, u32::MAX]) {
+            let mut buf = base.clone();
+            buf[8..12].copy_from_slice(&total_len.to_le_bytes());
+            assert!(
+                import_glb_bytes_to_ir(&buf, None).is_err(),
+                "total_len={total_len} must return Err"
+            );
+        }
+        // Invalid GLB versions.
+        for version in [0u32, 1, 3, u32::MAX] {
+            let mut buf = base.clone();
+            buf[4..8].copy_from_slice(&version.to_le_bytes());
+            assert!(
+                import_glb_bytes_to_ir(&buf, None).is_err(),
+                "version={version} must return Err"
+            );
+        }
+        // Chunk 0 length/type corruption and truncated chunk 1 header.
+        for chunk_len in [1u32, 2, 3, 5, 84, u32::MAX - 3, u32::MAX] {
+            let mut buf = base.clone();
+            buf[12..16].copy_from_slice(&chunk_len.to_le_bytes());
+            assert!(
+                import_glb_bytes_to_ir(&buf, None).is_err(),
+                "chunk0_len={chunk_len} must return Err"
+            );
+        }
+        for bad_type in [*b"BIN\0", *b"JUNK", *b"\0\0\0\0"] {
+            let mut buf = base.clone();
+            buf[16..20].copy_from_slice(&bad_type);
+            assert!(import_glb_bytes_to_ir(&buf, None).is_err());
+        }
+        // Truncated BIN chunk header (4 bytes after JSON chunk, total_len includes them).
+        let mut trunc_bin = base.clone();
+        trunc_bin.extend_from_slice(&[0x04, 0x00, 0x00, 0x00]);
+        let new_len = trunc_bin.len() as u32;
+        trunc_bin[8..12].copy_from_slice(&new_len.to_le_bytes());
+        assert!(import_glb_bytes_to_ir(&trunc_bin, None).is_err());
+
+        // Bad second chunk type.
+        let mut bad_chunk1 = base.clone();
+        bad_chunk1.extend_from_slice(&0u32.to_le_bytes());
+        bad_chunk1.extend_from_slice(b"JSON");
+        let new_len = bad_chunk1.len() as u32;
+        bad_chunk1[8..12].copy_from_slice(&new_len.to_le_bytes());
+        assert!(import_glb_bytes_to_ir(&bad_chunk1, None).is_err());
+
+        // Out-of-bounds POSITION accessor & animation target.node in JSON glTF.
+        let oob_pos = br#"{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":9}}]}]}"#;
+        assert!(import_glb_bytes_to_ir(oob_pos, None).is_err());
+        let oob_anim = br#"{"asset":{"version":"2.0"},"animations":[{"samplers":[{"input":0,"output":0}],"channels":[{"sampler":0,"target":{"node":7,"path":"translation"}}]}]}"#;
+        assert!(import_glb_bytes_to_ir(oob_anim, None).is_err());
+        let bad_anim_path = br#"{"asset":{"version":"2.0"},"nodes":[{}],"animations":[{"samplers":[{"input":0,"output":0}],"channels":[{"sampler":0,"target":{"node":0,"path":"bogus"}}]}]}"#;
+        assert!(import_glb_bytes_to_ir(bad_anim_path, None).is_err());
     }
 }

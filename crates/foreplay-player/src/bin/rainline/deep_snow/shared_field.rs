@@ -2,8 +2,8 @@
 //! Conservative material transfers on the K10 and walker contact grid.
 
 use super::{
-    BERM_DENSITY, CELL, COLS, Cell, Field, OFFSET, PACKED_DENSITY, POWDER_DENSITY, ROWS, mud_k10,
-    road, smooth,
+    BERM_DENSITY, CELL, COLS, Cell, Field, OFFSET, PACKED_DENSITY, POWDER_DENSITY, ROWS,
+    clamped_axis_window, mud_k10, road, smooth,
 };
 use crate::foot_surface::{BOOT_HALF_LENGTH_M, BOOT_HALF_WIDTH_M};
 use crate::walk::PLAYER_WEIGHT_N;
@@ -1357,12 +1357,21 @@ impl Field {
     /// Cells in the body's elliptical footprint, with their smooth radial
     /// weight. This is the cut footprint, not the pile footprint.
     fn body_donor_nodes(&self, center: Vec2, direction: Vec2, across: Vec2) -> Vec<(usize, f32)> {
+        if !center.is_finite() || !direction.is_finite() || !across.is_finite() {
+            return Vec::new();
+        }
         let local = self.lane.local(center);
-        let grid = ((local - OFFSET) / CELL).floor().as_ivec2();
-        let span = (BODY_SWEEP_HALF_LENGTH_M / CELL).ceil() as i32 + 1;
+        let grid = (local - OFFSET) / CELL;
+        let span = (f64::from(BODY_SWEEP_HALF_LENGTH_M) / f64::from(CELL)).ceil() + 1.0;
+        let (Some(x_range), Some(z_range)) = (
+            clamped_axis_window(grid.x, span, ROWS),
+            clamped_axis_window(grid.y, span, COLS),
+        ) else {
+            return Vec::new();
+        };
         let mut nodes = Vec::with_capacity(48);
-        for x in (grid.x - span).max(0)..=(grid.x + span).min(ROWS as i32 - 1) {
-            for z in (grid.y - span).max(0)..=(grid.y + span).min(COLS as i32 - 1) {
+        for x in x_range {
+            for z in z_range.clone() {
                 let q = OFFSET + Vec2::new(x as f32, z as f32) * CELL;
                 let point = self.lane.point(q.x, q.y);
                 let weight = body_footprint_weight(point, center, direction, across);
@@ -1370,7 +1379,7 @@ impl Field {
                 {
                     continue;
                 }
-                nodes.push((x as usize * COLS + z as usize, weight));
+                nodes.push((x * COLS + z, weight));
             }
         }
         nodes
@@ -1386,11 +1395,22 @@ impl Field {
         across: Vec2,
         sigma_m: f32,
     ) -> Vec<(usize, f64)> {
+        if !center.is_finite()
+            || !direction.is_finite()
+            || !across.is_finite()
+            || !sigma_m.is_finite()
+            || sigma_m <= 0.0
+        {
+            return Vec::new();
+        }
         let centers = [
             center + across * BODY_SWEEP_SIDE_OFFSET_M,
             center - across * BODY_SWEEP_SIDE_OFFSET_M,
             center + direction * BODY_SWEEP_FRONT_OFFSET_M,
         ];
+        if centers.iter().any(|c| !c.is_finite()) {
+            return Vec::new();
+        }
         let shares = [
             BODY_SWEEP_SIDE_SHARE,
             BODY_SWEEP_SIDE_SHARE,
@@ -1404,13 +1424,21 @@ impl Field {
             )
             .expect("body pile Gaussian has finite positive scales")
         });
-        let reach = BODY_SWEEP_FRONT_OFFSET_M.max(BODY_SWEEP_SIDE_OFFSET_M) + 3.0 * sigma_m + CELL;
+        let reach = f64::from(BODY_SWEEP_FRONT_OFFSET_M.max(BODY_SWEEP_SIDE_OFFSET_M))
+            + 3.0 * f64::from(sigma_m)
+            + f64::from(CELL);
         let local = self.lane.local(center);
-        let grid = ((local - OFFSET) / CELL).floor().as_ivec2();
-        let span = (reach / CELL).ceil() as i32;
+        let grid = (local - OFFSET) / CELL;
+        let span = (reach / f64::from(CELL)).ceil();
+        let (Some(x_range), Some(z_range)) = (
+            clamped_axis_window(grid.x, span, ROWS),
+            clamped_axis_window(grid.y, span, COLS),
+        ) else {
+            return Vec::new();
+        };
         let mut nodes = Vec::with_capacity(180);
-        for x in (grid.x - span).max(0)..=(grid.x + span).min(ROWS as i32 - 1) {
-            for z in (grid.y - span).max(0)..=(grid.y + span).min(COLS as i32 - 1) {
+        for x in x_range {
+            for z in z_range.clone() {
                 let q = OFFSET + Vec2::new(x as f32, z as f32) * CELL;
                 let point = self.lane.point(q.x, q.y);
                 if body_footprint_weight(point, center, direction, across) > 0.05
@@ -1424,7 +1452,7 @@ impl Field {
                     weight += shares[k] * kernel.weight_within_three_sigma(sample).unwrap_or(0.0);
                 }
                 if weight > 1.0e-10 {
-                    nodes.push((x as usize * COLS + z as usize, weight));
+                    nodes.push((x * COLS + z, weight));
                 }
             }
         }
@@ -1500,19 +1528,28 @@ impl Field {
     }
 
     fn nodes(&self, point: Vec2, radius: f32, mask: impl Fn(Vec2) -> bool) -> Vec<(usize, f64)> {
+        if !point.is_finite() || !radius.is_finite() || radius <= 0.0 {
+            return Vec::new();
+        }
         let local = self.lane.local(point);
-        let grid = ((local - OFFSET) / CELL).floor().as_ivec2();
-        let span = (radius / CELL).ceil() as i32 + 1;
+        let grid = (local - OFFSET) / CELL;
+        let span = (f64::from(radius) / f64::from(CELL)).ceil() + 1.0;
+        let (Some(x_range), Some(z_range)) = (
+            clamped_axis_window(grid.x, span, ROWS),
+            clamped_axis_window(grid.y, span, COLS),
+        ) else {
+            return Vec::new();
+        };
         let radius_squared = radius.powi(2);
         let mut samples = Vec::new();
-        for x in (grid.x - span).max(0)..=(grid.x + span).min(ROWS as i32 - 1) {
-            for z in (grid.y - span).max(0)..=(grid.y + span).min(COLS as i32 - 1) {
+        for x in x_range {
+            for z in z_range.clone() {
                 let delta = OFFSET + Vec2::new(x as f32, z as f32) * CELL - local;
                 // Rotate the grid offset back to world axes for boot masks.
                 let world_delta = self.lane.forward * delta.x + self.lane.across() * delta.y;
                 let weight = (1.0 - delta.length_squared() / radius_squared).max(0.0);
                 if weight > 0.0 && mask(world_delta) {
-                    samples.push((x as usize * COLS + z as usize, f64::from(weight.powi(2))));
+                    samples.push((x * COLS + z, f64::from(weight.powi(2))));
                 }
             }
         }
@@ -2119,5 +2156,100 @@ mod tests {
         assert!(packed.penetration_m < deep.penetration_m);
         assert!(packed.speed_scale > deep.speed_scale + 0.05);
         assert!(packed.drag_force_n < deep.drag_force_n);
+    }
+
+    #[test]
+    fn grid_queries_reject_non_finite_negative_and_oob_without_overflow() {
+        let (lane, center, snow) = field();
+        let dir = lane.forward;
+        let across = Vec2::new(dir.y, -dir.x);
+        let bad_points = [
+            Vec2::new(f32::NAN, 0.0),
+            Vec2::new(0.0, f32::NAN),
+            Vec2::new(f32::INFINITY, 0.0),
+            Vec2::new(f32::NEG_INFINITY, 0.0),
+            Vec2::new(0.0, f32::INFINITY),
+            Vec2::new(0.0, f32::NEG_INFINITY),
+            Vec2::new(1.0e20, 0.0),
+            Vec2::new(-1.0e20, 0.0),
+            Vec2::new(0.0, 1.0e20),
+            Vec2::new(0.0, -1.0e20),
+        ];
+        for p in bad_points {
+            assert!(
+                snow.body_donor_nodes(p, dir, across).is_empty(),
+                "body_donor_nodes must be empty for {p:?}"
+            );
+            assert!(
+                snow.body_pile_weights(p, dir, across, BODY_SWEEP_LOOSE_SIGMA_M)
+                    .is_empty(),
+                "body_pile_weights must be empty for {p:?}"
+            );
+            assert!(
+                snow.nodes(p, 0.35, |_| true).is_empty(),
+                "nodes must be empty for {p:?}"
+            );
+        }
+        for bad_r in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -0.5,
+            -1.0e20,
+            0.0,
+        ] {
+            assert!(
+                snow.nodes(center, bad_r, |_| true).is_empty(),
+                "nodes must be empty for radius={bad_r}"
+            );
+            assert!(
+                snow.body_pile_weights(center, dir, across, bad_r)
+                    .is_empty(),
+                "body_pile_weights must be empty for sigma={bad_r}"
+            );
+        }
+        assert!(
+            snow.body_donor_nodes(center, Vec2::new(f32::NAN, 0.0), across)
+                .is_empty()
+        );
+        assert!(
+            snow.body_donor_nodes(center, dir, Vec2::new(0.0, f32::INFINITY))
+                .is_empty()
+        );
+        // Huge finite radius clamps to grid bounds without overflow.
+        let huge_nodes = snow.nodes(center, 1.0e20, |_| true);
+        assert_eq!(huge_nodes.len(), ROWS * COLS);
+        assert!(
+            huge_nodes
+                .iter()
+                .all(|&(i, w)| i < ROWS * COLS && w.is_finite() && w > 0.0)
+        );
+        let huge_pile = snow.body_pile_weights(center, dir, across, 1.0e20);
+        assert!(huge_pile.len() <= ROWS * COLS);
+        assert!(
+            huge_pile
+                .iter()
+                .all(|&(i, w)| i < ROWS * COLS && w.is_finite() && w > 0.0)
+        );
+        // Normal interior parity: matches full-grid scan of every cell.
+        let radius = 0.35;
+        let boot = snow.nodes(center, radius, |_| true);
+        let local = lane.local(center);
+        let radius_sq = radius * radius;
+        let mut expected_boot = Vec::new();
+        for x in 0..ROWS {
+            for z in 0..COLS {
+                let delta = OFFSET + Vec2::new(x as f32, z as f32) * CELL - local;
+                let w = (1.0 - delta.length_squared() / radius_sq).max(0.0);
+                if w > 0.0 {
+                    expected_boot.push((x * COLS + z, f64::from(w.powi(2))));
+                }
+            }
+        }
+        assert_eq!(boot, expected_boot);
+        let donors = snow.body_donor_nodes(center, dir, across);
+        let piles = snow.body_pile_weights(center, dir, across, BODY_SWEEP_LOOSE_SIGMA_M);
+        assert!(!donors.is_empty() && donors.iter().all(|&(i, w)| i < ROWS * COLS && w > 0.0));
+        assert!(!piles.is_empty() && piles.iter().all(|&(i, w)| i < ROWS * COLS && w > 0.0));
     }
 }

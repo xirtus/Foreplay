@@ -152,9 +152,12 @@ impl GroundMap {
     }
 
     /// The cells of the square that reaches `reach` metres to each side of world (x, z), for
-    /// [`GroundMap::update_in`]. Empty when that square misses the map.
+    /// [`GroundMap::update_in`]. Empty when that square misses the map or any input is non-finite.
     #[must_use]
     pub fn around(&self, x: f32, z: f32, reach: f32) -> Tile {
+        if !(x.is_finite() && z.is_finite() && reach.is_finite() && reach >= 0.0 && self.cell.is_finite() && self.cell > 0.0) {
+            return Tile { at: [0, 0], size: [0, 0] };
+        }
         let span = |a: usize, p: f32| {
             let cells = |p: f32| (p - self.corner[a]) / self.cell;
             // negative floats turn into 0
@@ -279,5 +282,20 @@ mod tests {
             _ => None,
         });
         assert_eq!(span, Some(size_of::<Cell>()));
+    }
+
+    #[test]
+    fn around_returns_empty_on_non_finite_or_negative_reach() {
+        let map = GroundMap::new([32, 32], 0.1, [0.0, 0.0]);
+        for (x, z, r) in [
+            (f32::NAN, 1.0, 0.5),
+            (1.0, f32::INFINITY, 0.5),
+            (1.0, 1.0, f32::NAN),
+            (1.0, 1.0, f32::INFINITY),
+            (1.0, 1.0, f32::NEG_INFINITY),
+            (1.0, 1.0, -0.2),
+        ] {
+            assert_eq!(map.around(x, z, r), Tile { at: [0, 0], size: [0, 0] }, "({x}, {z}, {r})");
+        }
     }
 }

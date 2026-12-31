@@ -20,8 +20,8 @@
 use std::fmt;
 
 use bevy_ecs::prelude::{
-    Commands, Component, DetectChanges, Entity, IntoScheduleConfigs, Query, Ref, Res, ResMut,
-    Resource, Schedule, SystemSet, With, World,
+    Commands, Component, DetectChanges, Entity, Has, IntoScheduleConfigs, Local, Query, Ref, Res,
+    ResMut, Resource, Schedule, SystemSet, With, World,
 };
 use foreplay_rpg::inventory::EquipSlot;
 use foreplay_rpg::perks_upgrades::WeaponDrawState;
@@ -34,8 +34,12 @@ use crate::combat_defense::{
     AttackWindow, CombatAttributes, CombatError, DefenseAttributes, DefenseOutcome, DefenseState,
     FireMode, MeleeAttackKind, WeaponCombatState, WeaponSpec, resolve_attack_hit,
 };
-use crate::crafting::{CraftingQueue, RecipeCatalog, RecipeIngredient, SimRecipe, step_crafting};
+use crate::crafting::{
+    CraftingQueue, FuelBurner, RecipeCatalog, RecipeIngredient, RecipeKnowledge, SimRecipe,
+    StationStorage, step_crafting,
+};
 use crate::digest::SimHasher;
+use crate::direct_pipeline::CachedSystemRunner;
 use crate::events::{CraftCmd, InventoryCmd, SimEventQueue, SimOutcome, VitalsCmd};
 use crate::ids::{
     ItemId, MeterId, RecipeId, StableEntityIndex, StableIdAllocator, StableSimId, StationId,
@@ -46,7 +50,8 @@ use crate::inventory::{
     process_inventory_commands,
 };
 use crate::vitals::{
-    ActiveStateEffects, MeterDef, SurvivalMeters, SurvivalSchema, step_survival_vitals,
+    ActiveStateEffects, ActorHealth, EffectTickAges, MeterDef, RecoveryRngState, SurvivalMeters,
+    SurvivalSchema, step_survival_vitals,
 };
 
 /// Default pond world anchor (`[18.0, 0.0, 14.0]`).
@@ -1116,10 +1121,448 @@ pub enum DemoEvent {
 // HyperDemoWorld (Pure Bevy 0.20.1 ECS Host)
 // ============================================================================
 
+#[allow(clippy::type_complexity)]
+type DemoCombatInputParams = (
+    Commands<'static, 'static>,
+    Res<'static, SimClock>,
+    Res<'static, HyperDemoConfig>,
+    Res<'static, HyperDemoCatalogIds>,
+    ResMut<'static, SimRng>,
+    ResMut<'static, StableIdAllocator>,
+    ResMut<'static, StableEntityIndex>,
+    ResMut<'static, DemoSession>,
+    Res<'static, SurvivalSchema>,
+    Res<'static, DemoInput>,
+    ResMut<'static, SimEventQueue<DemoEvent>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static mut SpatialTransform,
+            &'static mut PlayerCombatState,
+            &'static mut SimInventory,
+            &'static mut SurvivalMeters,
+        ),
+        With<PlayerHeroTag>,
+    >,
+    Query<'static, 'static, &'static mut MonsterBoss>,
+);
+
+#[allow(clippy::type_complexity)]
+type DemoInteractInputParams = (
+    Res<'static, SimClock>,
+    Res<'static, HyperDemoCatalogIds>,
+    ResMut<'static, DemoSession>,
+    Res<'static, SurvivalSchema>,
+    Res<'static, SimItemCatalog>,
+    Res<'static, DemoInput>,
+    ResMut<'static, SimEventQueue<DemoEvent>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static SpatialTransform,
+            &'static mut PlayerCombatState,
+            &'static mut SimInventory,
+            &'static mut SurvivalMeters,
+        ),
+        With<PlayerHeroTag>,
+    >,
+    Query<'static, 'static, &'static mut GatherSpot>,
+    Query<'static, 'static, &'static mut BossLootDrop>,
+);
+
+#[allow(clippy::type_complexity)]
+type DemoInventoryCmdParams = (
+    Commands<'static, 'static>,
+    ResMut<'static, SimEventQueue<InventoryCmd>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Res<'static, SimItemCatalog>,
+    Res<'static, StableEntityIndex>,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut SimInventory,
+            Has<DirtyInventory>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type DemoCraftingParams = (
+    Commands<'static, 'static>,
+    ResMut<'static, SimEventQueue<CraftCmd>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Res<'static, RecipeCatalog>,
+    Res<'static, SimItemCatalog>,
+    Res<'static, StableEntityIndex>,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut CraftingQueue,
+            Option<&'static mut FuelBurner>,
+            Option<&'static mut StationStorage>,
+        ),
+    >,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut SimInventory,
+            Has<DirtyInventory>,
+            Option<&'static mut RecipeKnowledge>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type DemoSurvivalVitalsParams = (
+    Res<'static, SimClock>,
+    Res<'static, SurvivalSchema>,
+    Res<'static, StableEntityIndex>,
+    ResMut<'static, SimRng>,
+    ResMut<'static, SimEventQueue<VitalsCmd>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Local<'static, crate::vitals::VitalsScratch>,
+    Query<
+        'static,
+        'static,
+        (
+            Entity,
+            &'static StableSimId,
+            &'static mut SurvivalMeters,
+            Option<&'static mut ActiveStateEffects>,
+            Option<&'static mut EffectTickAges>,
+            Option<&'static mut RecoveryRngState>,
+        ),
+    >,
+    Query<'static, 'static, (Entity, &'static StableSimId, &'static mut ActorHealth)>,
+);
+
+#[allow(clippy::type_complexity)]
+type DemoDeerParams = (
+    Res<'static, SimClock>,
+    ResMut<'static, SimRng>,
+    ResMut<'static, DemoSession>,
+    ResMut<'static, SimEventQueue<DemoEvent>>,
+    Query<'static, 'static, &'static PondSite>,
+    Query<
+        'static,
+        'static,
+        (&'static SpatialTransform, &'static PlayerCombatState),
+        With<PlayerHeroTag>,
+    >,
+    Query<'static, 'static, &'static mut DeerActor>,
+);
+
+#[allow(clippy::type_complexity)]
+type DemoArrowsParams = (
+    Commands<'static, 'static>,
+    Res<'static, SimClock>,
+    Res<'static, HyperDemoCatalogIds>,
+    ResMut<'static, SimRng>,
+    ResMut<'static, DemoSession>,
+    ResMut<'static, StableIdAllocator>,
+    ResMut<'static, StableEntityIndex>,
+    ResMut<'static, SimEventQueue<DemoEvent>>,
+    Query<'static, 'static, (Entity, &'static mut ArrowProjectile)>,
+    Query<'static, 'static, &'static mut MonsterBoss>,
+);
+
+#[allow(clippy::type_complexity)]
+type DemoBossParams = (
+    Commands<'static, 'static>,
+    Res<'static, SimClock>,
+    Res<'static, HyperDemoConfig>,
+    Res<'static, HyperDemoCatalogIds>,
+    ResMut<'static, SimRng>,
+    ResMut<'static, DemoSession>,
+    Res<'static, SurvivalSchema>,
+    ResMut<'static, StableIdAllocator>,
+    ResMut<'static, StableEntityIndex>,
+    ResMut<'static, SimEventQueue<DemoEvent>>,
+    ResMut<'static, SimEventQueue<SimOutcome>>,
+    Query<'static, 'static, &'static mut MonsterBoss>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static StableSimId,
+            &'static SpatialTransform,
+            &'static mut PlayerCombatState,
+            &'static mut SurvivalMeters,
+        ),
+        With<PlayerHeroTag>,
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type DemoBookkeepingParams = (
+    Res<'static, SimClock>,
+    Res<'static, HyperDemoCatalogIds>,
+    ResMut<'static, DemoSession>,
+    Res<'static, SimEventQueue<SimOutcome>>,
+    ResMut<'static, SimEventQueue<DemoEvent>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static SurvivalMeters,
+            Ref<'static, SimInventory>,
+            &'static mut PlayerCombatState,
+        ),
+        With<PlayerHeroTag>,
+    >,
+    Query<'static, 'static, &'static mut GatherSpot>,
+);
+
+struct HyperDemoRunners {
+    combat_input: CachedSystemRunner<DemoCombatInputParams>,
+    interact_input: CachedSystemRunner<DemoInteractInputParams>,
+    inventory_cmds: CachedSystemRunner<DemoInventoryCmdParams>,
+    crafting: CachedSystemRunner<DemoCraftingParams>,
+    survival_vitals: CachedSystemRunner<DemoSurvivalVitalsParams>,
+    deer: CachedSystemRunner<DemoDeerParams>,
+    arrows: CachedSystemRunner<DemoArrowsParams>,
+    boss: CachedSystemRunner<DemoBossParams>,
+    bookkeeping: CachedSystemRunner<DemoBookkeepingParams>,
+}
+
+impl HyperDemoRunners {
+    fn new(world: &mut World) -> Self {
+        Self {
+            combat_input: CachedSystemRunner::new(world),
+            interact_input: CachedSystemRunner::new(world),
+            inventory_cmds: CachedSystemRunner::new(world),
+            crafting: CachedSystemRunner::new(world),
+            survival_vitals: CachedSystemRunner::new(world),
+            deer: CachedSystemRunner::new(world),
+            arrows: CachedSystemRunner::new(world),
+            boss: CachedSystemRunner::new(world),
+            bookkeeping: CachedSystemRunner::new(world),
+        }
+    }
+
+    #[inline]
+    fn step(&mut self, world: &mut World) {
+        self.combat_input
+            .run(
+                world,
+                |(
+                    commands,
+                    clock,
+                    config,
+                    ids,
+                    rng,
+                    id_alloc,
+                    entity_index,
+                    session,
+                    schema,
+                    input,
+                    events,
+                    outcomes,
+                    player_q,
+                    boss_q,
+                )| {
+                    step_player_combat_input_system(
+                        commands,
+                        clock,
+                        config,
+                        ids,
+                        rng,
+                        id_alloc,
+                        entity_index,
+                        session,
+                        schema,
+                        input,
+                        events,
+                        outcomes,
+                        player_q,
+                        boss_q,
+                    );
+                },
+            )
+            .expect("step_player_combat_input_system params valid");
+        self.interact_input
+            .run_deferred_manual(
+                world,
+                |(
+                    clock,
+                    ids,
+                    session,
+                    schema,
+                    item_catalog,
+                    input,
+                    events,
+                    outcomes,
+                    player_q,
+                    spots_q,
+                    drops_q,
+                )| {
+                    step_player_interact_input_system(
+                        clock,
+                        ids,
+                        session,
+                        schema,
+                        item_catalog,
+                        input,
+                        events,
+                        outcomes,
+                        player_q,
+                        spots_q,
+                        drops_q,
+                    );
+                },
+            )
+            .expect("step_player_interact_input_system params valid");
+        self.inventory_cmds
+            .run(
+                world,
+                |(commands, queue, outcomes, catalog, index, inventories)| {
+                    process_inventory_commands(commands, queue, outcomes, catalog, index, inventories);
+                },
+            )
+            .expect("process_inventory_commands params valid");
+        self.crafting
+            .run(
+                world,
+                |(commands, cmd_queue, outcomes, recipes, items, index, queues, inventories)| {
+                    step_crafting(
+                        commands,
+                        cmd_queue,
+                        outcomes,
+                        recipes,
+                        items,
+                        index,
+                        queues,
+                        inventories,
+                    );
+                },
+            )
+            .expect("step_crafting params valid");
+        self.survival_vitals
+            .run_deferred_manual(
+                world,
+                |(clock, schema, index, rng, cmd_queue, outcomes, local, query, actor_healths)| {
+                    step_survival_vitals(
+                        clock,
+                        schema,
+                        index,
+                        rng,
+                        cmd_queue,
+                        outcomes,
+                        local,
+                        query,
+                        actor_healths,
+                    );
+                },
+            )
+            .expect("step_survival_vitals params valid");
+        self.deer
+            .run_deferred_manual(
+                world,
+                |(clock, rng, session, events, pond_q, player_q, deer_q)| {
+                    step_deer_ecosystem_system(
+                        clock, rng, session, events, pond_q, player_q, deer_q,
+                    );
+                },
+            )
+            .expect("step_deer_ecosystem_system params valid");
+        self.arrows
+            .run(
+                world,
+                |(
+                    commands,
+                    clock,
+                    ids,
+                    rng,
+                    session,
+                    id_alloc,
+                    entity_index,
+                    events,
+                    arrows_q,
+                    boss_q,
+                )| {
+                    step_arrow_projectiles_system(
+                        commands,
+                        clock,
+                        ids,
+                        rng,
+                        session,
+                        id_alloc,
+                        entity_index,
+                        events,
+                        arrows_q,
+                        boss_q,
+                    );
+                },
+            )
+            .expect("step_arrow_projectiles_system params valid");
+        self.boss
+            .run(
+                world,
+                |(
+                    commands,
+                    clock,
+                    config,
+                    ids,
+                    rng,
+                    session,
+                    schema,
+                    id_alloc,
+                    entity_index,
+                    events,
+                    outcomes,
+                    boss_q,
+                    player_q,
+                )| {
+                    step_monster_boss_system(
+                        commands,
+                        clock,
+                        config,
+                        ids,
+                        rng,
+                        session,
+                        schema,
+                        id_alloc,
+                        entity_index,
+                        events,
+                        outcomes,
+                        boss_q,
+                        player_q,
+                    );
+                },
+            )
+            .expect("step_monster_boss_system params valid");
+        self.bookkeeping
+            .run_deferred_manual(
+                world,
+                |(clock, ids, session, outcomes, events, player_q, spots_q)| {
+                    step_bookkeeping_system(
+                        clock, ids, session, outcomes, events, player_q, spots_q,
+                    );
+                },
+            )
+            .expect("step_bookkeeping_system params valid");
+    }
+}
+
 /// Self-contained pure-Rust `bevy_ecs 0.20.1` headless simulation for the Hyper Demo loop.
 pub struct HyperDemoWorld {
     world: World,
-    schedule: Schedule,
+    runners: Box<HyperDemoRunners>,
 }
 
 impl fmt::Debug for HyperDemoWorld {
@@ -1378,7 +1821,14 @@ impl HyperDemoWorld {
         world.insert_resource(SimEventQueue::<SimOutcome>::new());
         world.insert_resource(SimEventQueue::<DemoEvent>::new());
 
-        let mut schedule = Schedule::default();
+        let runners = Box::new(HyperDemoRunners::new(&mut world));
+
+        Self { world, runners }
+    }
+
+    /// Registers all [`HyperDemoWorld`] systems on a reference `bevy_ecs::Schedule` for parity tests.
+    #[doc(hidden)]
+    pub fn register_schedule(schedule: &mut Schedule) {
         schedule.configure_sets(
             (
                 HyperDemoPhase::Clock,
@@ -1411,8 +1861,6 @@ impl HyperDemoWorld {
                 .in_set(HyperDemoPhase::CombatAndBoss),
         );
         schedule.add_systems(step_bookkeeping_system.in_set(HyperDemoPhase::Bookkeeping));
-
-        Self { world, schedule }
     }
 
     /// Read-only access to the underlying `bevy_ecs::World`.
@@ -1476,11 +1924,28 @@ impl HyperDemoWorld {
         start_demo_in_world(&mut self.world, hero)
     }
 
+    #[inline]
+    fn step_one_tick(&mut self) {
+        self.world.increment_change_tick();
+        self.world
+            .resource_mut::<SimEventQueue<SimOutcome>>()
+            .clear();
+        let next_tick = {
+            let mut clock = self.world.resource_mut::<SimClock>();
+            clock.advance();
+            clock.tick
+        };
+        if (next_tick & 0xFFFF) == 0 {
+            self.world.check_change_ticks();
+        }
+        self.runners.step(&mut self.world);
+    }
+
     /// Advances one fixed 120 Hz tick with the supplied [`DemoInput`], returning a zero-alloc
     /// slice of events emitted during that tick.
     pub fn step_input(&mut self, input: DemoInput) -> &[DemoEvent] {
         *self.world.resource_mut::<DemoInput>() = input;
-        self.schedule.run(&mut self.world);
+        self.step_one_tick();
         self.world.resource::<SimEventQueue<DemoEvent>>().as_slice()
     }
 
@@ -1498,7 +1963,7 @@ impl HyperDemoWorld {
     pub fn step_n(&mut self, ticks: u64) {
         *self.world.resource_mut::<DemoInput>() = DemoInput::default();
         for _ in 0..ticks {
-            self.schedule.run(&mut self.world);
+            self.step_one_tick();
         }
     }
 
@@ -1792,6 +2257,7 @@ impl HyperDemoWorld {
             }
             inv.remove(ids.item_campfire, 1)?;
         }
+        mark_inventory_dirty(&mut self.world, player_entity);
         let dir = normalize3_or(tf.facing, [0.0, 0.0, 1.0]);
         let pos = [
             tf.position[0] + dir[0] * 1.8,
@@ -1832,6 +2298,7 @@ impl HyperDemoWorld {
             inv.equip(slot, item, &catalog)?;
             inv.equipped_in(EquipSlot::MainHand) == Some(ids.item_iron_blade)
         };
+        mark_inventory_dirty(&mut self.world, player_entity);
         if let Some(mut combat) = self.world.get_mut::<PlayerCombatState>(player_entity) {
             combat.apply_equipped_blade(iron_blade_equipped);
         }
@@ -1846,6 +2313,11 @@ impl HyperDemoWorld {
     /// Collects nearby uncollected [`BossLootDrop`]s within [`DEFAULT_LOOT_PICKUP_RADIUS_M`].
     pub fn collect_nearby_loot(&mut self) -> Vec<DemoEvent> {
         execute_collect_nearby_loot(&mut self.world, DEFAULT_LOOT_PICKUP_RADIUS_M)
+    }
+
+    /// Drains [`DirtyInventory`] markers from every mutated inventory entity in deterministic ID order.
+    pub fn flush_dirty_inventories(&mut self) -> Vec<StableSimId> {
+        crate::inventory::flush_dirty_inventories(&mut self.world)
     }
 
     /// Computes a canonical FNV-1a 64-bit digest invariant to Bevy ECS entity slot ordering.
@@ -3636,6 +4108,7 @@ fn execute_player_bow_shot(
     if let Some(mut i) = world.get_mut::<SimInventory>(player_entity) {
         *i = inv;
     }
+    mark_inventory_dirty(world, player_entity);
     if let Some(mut m) = world.get_mut::<SurvivalMeters>(player_entity) {
         *m = meters;
     }
@@ -3791,18 +4264,9 @@ fn build_boss_defeat_drop(
     let drop_num = session.next_loot_drop_id;
     session.next_loot_drop_id = session.next_loot_drop_id.wrapping_add(1);
     let items = vec![
-        SimItemStack {
-            item: ids.item_boss_trophy,
-            quantity: 1,
-        },
-        SimItemStack {
-            item: ids.item_boss_hide,
-            quantity: 2,
-        },
-        SimItemStack {
-            item: ids.item_iron_ore,
-            quantity: 4,
-        },
+        SimItemStack::new(ids.item_boss_trophy, 1),
+        SimItemStack::new(ids.item_boss_hide, 2),
+        SimItemStack::new(ids.item_iron_ore, 4),
     ];
 
     session.boss_defeated = true;
@@ -3852,6 +4316,13 @@ fn find_nearest_ready_spot(world: &World, player_pos: [f32; 3]) -> Option<Stable
         }
     }
     best.map(|(id, _)| id)
+}
+
+/// Inserts [`DirtyInventory`] on `entity` only when absent to avoid archetype/command churn.
+fn mark_inventory_dirty(world: &mut World, entity: Entity) {
+    if !world.entity(entity).contains::<DirtyInventory>() {
+        world.entity_mut(entity).insert(DirtyInventory);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3983,9 +4454,7 @@ fn execute_gather_spot(
     if let Some(mut m) = world.get_mut::<SurvivalMeters>(player_entity) {
         *m = meters;
     }
-    if !world.entity(player_entity).contains::<DirtyInventory>() {
-        world.entity_mut(player_entity).insert(DirtyInventory);
-    }
+    mark_inventory_dirty(world, player_entity);
     *world.resource_mut::<DemoSession>() = session;
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
@@ -4028,9 +4497,7 @@ fn enqueue_craft_on_station_entity(
     if let Some(mut i) = world.get_mut::<SimInventory>(actor_entity) {
         *i = inv;
     }
-    if !world.entity(actor_entity).contains::<DirtyInventory>() {
-        world.entity_mut(actor_entity).insert(DirtyInventory);
-    }
+    mark_inventory_dirty(world, actor_entity);
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
         .push(SimOutcome::CraftEnqueued {
@@ -4119,9 +4586,7 @@ fn execute_use_healing_tonic(world: &mut World) -> Result<DemoEvent, HyperDemoEr
     if let Some(mut m) = world.get_mut::<SurvivalMeters>(player_entity) {
         *m = meters;
     }
-    if !world.entity(player_entity).contains::<DirtyInventory>() {
-        world.entity_mut(player_entity).insert(DirtyInventory);
-    }
+    mark_inventory_dirty(world, player_entity);
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
         .extend(outcomes.drain());
@@ -4234,9 +4699,7 @@ fn execute_collect_nearby_loot(world: &mut World, radius_m: f32) -> Vec<DemoEven
     if let Some(mut i) = world.get_mut::<SimInventory>(player_entity) {
         *i = inv;
     }
-    if !world.entity(player_entity).contains::<DirtyInventory>() {
-        world.entity_mut(player_entity).insert(DirtyInventory);
-    }
+    mark_inventory_dirty(world, player_entity);
     *world.resource_mut::<DemoSession>() = session;
     world
         .resource_mut::<SimEventQueue<DemoEvent>>()
@@ -5072,10 +5535,7 @@ mod tests {
                 id: drop_sim_id,
                 drop_id: 999,
                 position: herb_spot.position,
-                items: vec![SimItemStack {
-                    item: ids.item_wood,
-                    quantity: 2,
-                }],
+                items: vec![SimItemStack::new(ids.item_wood, 2)],
                 collected: false,
             });
             let collected = sim.collect_nearby_loot();
@@ -5102,5 +5562,39 @@ mod tests {
         assert_eq!(wood_dirty, 2);
         assert_eq!(changed_clean, 1);
         assert_eq!(changed_dirty, 0);
+    }
+
+    #[test]
+    fn dirty_inventory_marks_campfire_equip_bow_and_flushes() {
+        let mut sim = HyperDemoWorld::default();
+        sim.start_demo(HeroKind::Manny).unwrap();
+        let ids = sim.ids();
+        let player_id = sim.world().resource::<DemoSession>().player_id.unwrap();
+        let player_ent = sim.player_entity().unwrap();
+        let catalog = sim.world().resource::<SimItemCatalog>().clone();
+        {
+            let mut inv = sim.world_mut().get_mut::<SimInventory>(player_ent).unwrap();
+            inv.add(ids.item_campfire, 1, &catalog).unwrap();
+            inv.add(ids.item_iron_blade, 1, &catalog).unwrap();
+        }
+        let _ = sim.flush_dirty_inventories();
+        assert!(!sim.world().entity(player_ent).contains::<DirtyInventory>());
+
+        sim.place_campfire().unwrap();
+        assert!(sim.world().entity(player_ent).contains::<DirtyInventory>());
+        assert_eq!(sim.flush_dirty_inventories(), vec![player_id]);
+        assert!(!sim.world().entity(player_ent).contains::<DirtyInventory>());
+        assert!(sim.flush_dirty_inventories().is_empty());
+
+        sim.equip_item(EquipSlot::MainHand, ids.item_iron_blade)
+            .unwrap();
+        assert!(sim.world().entity(player_ent).contains::<DirtyInventory>());
+        assert_eq!(sim.flush_dirty_inventories(), vec![player_id]);
+        assert!(!sim.world().entity(player_ent).contains::<DirtyInventory>());
+
+        sim.player_bow_shot(Some([1.0, 0.0, 0.0])).unwrap();
+        assert!(sim.world().entity(player_ent).contains::<DirtyInventory>());
+        assert_eq!(sim.flush_dirty_inventories(), vec![player_id]);
+        assert!(!sim.world().entity(player_ent).contains::<DirtyInventory>());
     }
 }

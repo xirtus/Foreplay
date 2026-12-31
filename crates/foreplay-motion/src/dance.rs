@@ -28,6 +28,7 @@
 use crate::beat::Beat;
 use crate::duo::{Build, Fingers, Together};
 use crate::figures::{Hold, Step, next_figure};
+use crate::give::Give;
 use crate::limbs::{Aim, One, STAND, Sign, Trunk, ease};
 use crate::skeleton::Globals;
 use bevy_math::{Quat, Vec2, Vec3};
@@ -274,6 +275,9 @@ pub struct Dance {
     ends: Vec<Mark>,
     drawn: u32,
     end: Option<f32>,
+    /// Waist, back and neck of each partner, and the previous step for idempotent `at(t)`.
+    give: [Option<Give>; 2],
+    prev: Option<(f32, [Option<Give>; 2], f32)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -402,6 +406,12 @@ impl Dance {
     #[must_use]
     pub fn new(style: Style, builds: [Build; 2], floor: Floor, beat: Beat, seed: u32) -> Self {
         let size = 0.5 * (builds[0].size + builds[1].size);
+        let give = builds.each_ref().map(|b| {
+            let mut g = Give::new(&b.sk)?;
+            // Partners keep a firmer frame in hold than walking solo.
+            g.much = if style.latin() { 0.45 } else { 0.65 };
+            Some(g)
+        });
         let ones = builds.map(|b| {
             let mut one = One::new(b);
             one.calm = true;
@@ -411,6 +421,7 @@ impl Dance {
             style, floor, beat, seed, ones, size,
             gaps: [0.36 * size, 0.70 * size, 1.25 * size], blade: [0.5, 2.50], habits: [[[0.0; Hold::COUNT]; 2]; 2],
             keys: vec![], feet: Default::default(), next: (0.0, 0), last: 0.0, ends: vec![], drawn: 0, end: None,
+            give, prev: None,
         };
         dance.fit();
         dance.open();
@@ -475,6 +486,29 @@ impl Dance {
         let eyes = [0, 1].map(|k| self.ones[k].eyes(&out.bodies[k]));
         for k in 0..2 {
             self.head(k, &v, eyes[1 - k], &mut out.bodies[k]);
+        }
+        let dt = match &self.prev {
+            Some((was, snapshot, prev_dt)) if seconds == *was => {
+                self.give = snapshot.clone();
+                *prev_dt
+            }
+            Some((was, _, _)) if seconds > *was && seconds - *was <= 0.25 => {
+                let d = seconds - *was;
+                self.prev = Some((seconds, self.give.clone(), d));
+                d
+            }
+            _ => {
+                for g in self.give.iter_mut().flatten() {
+                    g.reset();
+                }
+                self.prev = Some((seconds, self.give.clone(), 0.0));
+                0.0
+            }
+        };
+        for k in 0..2 {
+            if let Some(give) = &mut self.give[k] {
+                give.rides(dt, &self.ones[k], &mut out.bodies[k]);
+            }
         }
         let still = out.bodies.clone();
         for k in 0..2 {

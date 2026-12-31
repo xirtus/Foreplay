@@ -836,6 +836,7 @@ fn main() {
             if fight && num("AT", 0.0) < 2.0 && num("AT", 0.0) as usize != k {
                 continue;
             }
+            one.one.live(&foreplay_showcase::play::people::snow_face(now), i as f32 * DT);
             if plain {
                 one.pose = one.me.pose(&now.body, now.fingers);
             } else {

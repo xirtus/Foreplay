@@ -27,6 +27,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -64,6 +65,15 @@ _SCOPED_PLACE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("scripts", re.compile(r"\bscripts/([a-z0-9_-]{2,32}\.(?:py|sh))\b")),
     ("tools", re.compile(r"\btools/([a-z0-9_-]{2,28})(?:/|\b)")),
 ]
+
+_FILE_PATH_PATTERN = re.compile(
+    r"\b((?:crates|scripts|tools|plugins|docs|apps)/[a-z0-9_./-]*[a-z0-9_-]+\.[a-z0-9]{1,10})\b"
+)
+
+_PR_FILES_CACHE_TTL_S = 300.0
+# GitHub REST API `pulls/{n}/files` hard-caps responses at 3,000 files (30 * 100).
+_PR_FILES_MAX_PAGES = 30
+_PR_FILES_CACHE: dict[tuple[str, int, str], tuple[float, list[str] | None]] = {}
 
 _PLACE_STOPWORDS = {
     "src", "tests", "lib", "main", "mod", "bin", "docs", "examples", "assets",
@@ -148,6 +158,46 @@ def extract_places(text: str, repo: str = "") -> list[str]:
                 continue
             found.add(f"{repo_low}:{prefix}/{tok}" if repo_low else tok)
     return sorted(found)
+
+
+def normalize_pr_files(files: list[str], repo: str = "") -> list[str]:
+    """Normalize exact relative file paths and optionally scope them by repo."""
+    repo_low = (repo or "").strip().lower()
+    norm: set[str] = set()
+    for raw in files:
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip().replace("\\", "/")
+        while cleaned.startswith("./"):
+            cleaned = cleaned[2:]
+        cleaned = cleaned.lstrip("/").lower()
+        if not cleaned or ".." in cleaned.split("/"):
+            continue
+        norm.add(f"{repo_low}:{cleaned}" if repo_low else cleaned)
+    return sorted(norm)
+
+
+def extract_file_paths(text: str, repo: str = "") -> list[str]:
+    """Extract explicit repo-relative file paths (e.g. `crates/foo/src/a.rs`) from text."""
+    low = (text or "").lower()
+    paths = [m.group(1).strip("._-/ ") for m in _FILE_PATH_PATTERN.finditer(low)]
+    return normalize_pr_files(paths, repo=repo)
+
+
+def _strip_repo_prefix(scoped: str, repo: str = "") -> str:
+    prefix = f"{(repo or '').strip().lower()}:"
+    if prefix != ":" and scoped.startswith(prefix):
+        return scoped[len(prefix):]
+    return scoped
+
+
+def _coarse_places_covered_by_files(file_paths: list[str], repo: str = "") -> set[str]:
+    """Return coarse crate/tool/script place tokens narrowed by explicit file paths."""
+    covered: set[str] = set()
+    for fp in file_paths:
+        rel = _strip_repo_prefix(fp, repo=repo)
+        covered.update(extract_places(rel, repo=repo))
+    return covered
 
 
 def detect_affinity(title: str, body: str) -> list[str]:
@@ -238,22 +288,30 @@ def compute_mission_control(
     canon_tool = _canonical_tool_name(target_tool)
     enriched: list[dict[str, Any]] = []
     for raw in board_items:
+        repo = raw.get("repo") or ""
+        body = raw.get("body") or ""
+        where_code = extract_section(body, "Where the code is") if body else ""
+        next_step = raw.get("next_step") or (extract_section(body, "Next step") if body else "")
+        preferred_blob = "\n".join([raw.get("title") or "", where_code, next_step])
         if "places" in raw and raw["places"] is not None:
             places = list(raw["places"])
         else:
-            body = raw.get("body") or ""
-            repo = raw.get("repo") or ""
-            where_code = extract_section(body, "Where the code is") if body else ""
-            next_step = raw.get("next_step") or (extract_section(body, "Next step") if body else "")
-            preferred_blob = "\n".join([raw.get("title") or "", where_code, next_step])
             places = extract_places(preferred_blob, repo=repo)
             if not places and body:
                 filtered_body = _strip_markdown_sections(body, _EXCLUDED_PLACE_SECTIONS)
                 places = extract_places(f"{raw.get('title') or ''}\n{filtered_body}", repo=repo)
-        affinity = detect_affinity(raw.get("title") or "", raw.get("body") or raw.get("next_step") or "")
+        if "exact_files" in raw and raw["exact_files"] is not None:
+            exact_files = normalize_pr_files(list(raw["exact_files"]), repo=repo)
+        else:
+            exact_files = extract_file_paths(preferred_blob, repo=repo)
+            if not exact_files and body:
+                filtered_body = _strip_markdown_sections(body, _EXCLUDED_PLACE_SECTIONS)
+                exact_files = extract_file_paths(f"{raw.get('title') or ''}\n{filtered_body}", repo=repo)
+        affinity = detect_affinity(raw.get("title") or "", body or raw.get("next_step") or "")
         item = {
             **raw,
             "places": places,
+            "exact_files": exact_files,
             "affinity": affinity,
             "suggested_tool": _TOOL_HINTS.get(affinity[0], "Any"),
         }
@@ -271,20 +329,72 @@ def compute_mission_control(
             place_to_items[p].append(it)
 
     pr_place_map: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    pr_exact_file_map: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    pr_meta_by_key: dict[str, dict[str, Any]] = {}
     for pr in (open_prs or []):
-        pr_places = extract_places(
-            f"{pr.get('title','')} {(pr.get('body') or '')[:2500]}",
-            repo=pr.get("repo") or "",
-        )
+        pr_repo = pr.get("repo") or ""
+        pr_key = pr.get("key") or f"{pr_repo}#{pr.get('number')}"
+        raw_files = pr.get("files")
+        has_exact_files = isinstance(raw_files, list)
+        exact_files = normalize_pr_files(raw_files, repo=pr_repo) if has_exact_files else []
+        if has_exact_files:
+            rel_files = [_strip_repo_prefix(fp, repo=pr_repo) for fp in exact_files]
+            pr_places = extract_places("\n".join(rel_files), repo=pr_repo)
+        else:
+            pr_places = extract_places(
+                f"{pr.get('title','')} {(pr.get('body') or '')[:2500]}",
+                repo=pr_repo,
+            )
+        meta = {
+            "key": pr_key,
+            "number": pr.get("number"),
+            "title": (pr.get("title") or "")[:72],
+            "repo": pr_repo,
+            "has_exact_files": has_exact_files,
+            "exact_files": exact_files,
+            "exact_file_set": set(exact_files),
+            "places": pr_places,
+        }
+        pr_meta_by_key[pr_key] = meta
         for p in pr_places:
             pr_place_map[p].append(
                 {
-                    "key": pr.get("key") or f"{pr.get('repo','')}#{pr.get('number')}",
+                    "key": pr_key,
                     "number": pr.get("number"),
-                    "title": (pr.get("title") or "")[:72],
-                    "repo": pr.get("repo") or "",
+                    "title": meta["title"],
+                    "repo": pr_repo,
                 }
             )
+        for fp in exact_files:
+            pr_exact_file_map[fp].append(meta)
+
+    # Exact file-level PR-vs-PR collisions (zero false positives on disjoint files in same crate)
+    pr_pair_seen: set[tuple[str, str]] = set()
+    pr_collisions: list[dict[str, Any]] = []
+    for _fp, metas in sorted(pr_exact_file_map.items()):
+        if len(metas) < 2:
+            continue
+        for i in range(len(metas)):
+            for j in range(i + 1, len(metas)):
+                a_pr, b_pr = metas[i], metas[j]
+                if a_pr["key"] == b_pr["key"]:
+                    continue
+                pair_k = tuple(sorted((a_pr["key"], b_pr["key"])))
+                if pair_k in pr_pair_seen:
+                    continue
+                pr_pair_seen.add(pair_k)
+                shared_raw = sorted(a_pr["exact_file_set"] & b_pr["exact_file_set"])
+                shared_disp = [_strip_repo_prefix(s, repo=a_pr["repo"]) for s in shared_raw]
+                pr_collisions.append(
+                    {
+                        "pair": list(pair_k),
+                        "severity": "pr-file",
+                        "shared_files": shared_disp,
+                        "a": {"key": a_pr["key"], "repo": a_pr["repo"], "number": a_pr["number"], "title": a_pr["title"]},
+                        "b": {"key": b_pr["key"], "repo": b_pr["repo"], "number": b_pr["number"], "title": b_pr["title"]},
+                    }
+                )
+    pr_collisions.sort(key=lambda c: (-len(c["shared_files"]), c["pair"][0], c["pair"][1]))
 
     collisions_by_key: dict[str, list[dict[str, Any]]] = defaultdict(list)
     hot_places: list[dict[str, Any]] = []
@@ -296,16 +406,41 @@ def compute_mission_control(
         key_low = (it.get("key") or "").lower()
         if key_low == "xirtus/foreplay#957" or "coordinate everybody" in t_low:
             continue
+        it_repo = it.get("repo") or ""
+        it_files = it.get("exact_files") or []
+        it_file_set = set(it_files)
+        covered_coarse = _coarse_places_covered_by_files(it_files, repo=it_repo)
         pr_shared: dict[str, tuple[dict[str, Any], set[str]]] = {}
-        for p in it["places"]:
-            for pr in pr_place_map.get(p, []):
-                if pr["key"] == it["key"]:
-                    continue
-                entry = pr_shared.get(pr["key"])
-                if entry is None:
-                    pr_shared[pr["key"]] = (pr, {p})
-                else:
-                    entry[1].add(p)
+
+        # Match handover against each PR using exact files when both sides have them
+        for pr_key, pr_meta in sorted(pr_meta_by_key.items()):
+            if pr_key == it["key"]:
+                continue
+            shared: set[str] = set()
+            if pr_meta["has_exact_files"]:
+                if it_file_set:
+                    for fp in it_file_set & pr_meta["exact_file_set"]:
+                        shared.add(_strip_repo_prefix(fp, repo=it_repo))
+                # Only fall back to coarse crate match for places not narrowed by an explicit file path
+                uncovered_places = [p for p in it["places"] if p not in covered_coarse]
+                for p in uncovered_places:
+                    if p in pr_meta["places"]:
+                        shared.add(p)
+            else:
+                for p in it["places"]:
+                    if p in pr_meta["places"]:
+                        shared.add(p)
+            if shared:
+                pr_shared[pr_key] = (
+                    {
+                        "key": pr_meta["key"],
+                        "number": pr_meta["number"],
+                        "title": pr_meta["title"],
+                        "repo": pr_meta["repo"],
+                    },
+                    shared,
+                )
+
         for _pr_key, (pr, shared_set) in sorted(pr_shared.items()):
             collisions_by_key[it["key"]].append(
                 {
@@ -504,6 +639,7 @@ def compute_mission_control(
             "active": len(enriched) - len(dispatch_queue),
             "active_collisions": sum(1 for c in collisions_flat if c["severity"] == "active"),
             "heads_up_overlaps": sum(1 for c in collisions_flat if c["severity"] != "active"),
+            "pr_file_collisions": len(pr_collisions),
             "hot_places": len(hot_places),
             "expiring_soon": len(expiring_soon),
             "open_questions": len(open_routes),
@@ -514,6 +650,7 @@ def compute_mission_control(
         "expiring_soon": expiring_soon,
         "hot_places": hot_places[:20],
         "collisions": collisions_flat[:24],
+        "pr_collisions": pr_collisions[:24],
         "dispatch_queue": dispatch_queue,
         "waiting_matrix": waiting_matrix,
         "open_routes": open_routes[:20],
@@ -526,6 +663,65 @@ def _gh_get(endpoint: str) -> Any:
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or f"gh api failed for {endpoint}")
     return json.loads(proc.stdout) if proc.stdout.strip() else None
+
+
+def _gh_get_pr_files(
+    repo: str,
+    pr_number: int,
+    head_sha: str = "",
+    *,
+    cache: dict[tuple[str, int, str], tuple[float, list[str] | None]] | None = None,
+    ttl_s: float = _PR_FILES_CACHE_TTL_S,
+    max_pages: int = _PR_FILES_MAX_PAGES,
+    now_ts: float | None = None,
+) -> list[str] | None:
+    """Fetch and cache exact file paths touched by a PR via `pulls/{n}/files`.
+
+    Returns `None` on offline/rate-limit/API errors or when the page limit is
+    reached before pagination completes, so callers never treat a truncated
+    file list as complete and instead fall back to PR title/body matching.
+    """
+    store = _PR_FILES_CACHE if cache is None else cache
+    now = time.time() if now_ts is None else now_ts
+    cache_key = (repo.strip().lower(), int(pr_number), head_sha or "")
+    cached = store.get(cache_key)
+    if cached is not None and (now - cached[0]) < ttl_s:
+        return None if cached[1] is None else list(cached[1])
+
+    per_page = 100
+    collected: list[str] = []
+    seen: set[str] = set()
+    exhausted = False
+    try:
+        for page in range(1, max_pages + 1):
+            chunk = _gh_get(f"repos/{repo}/pulls/{pr_number}/files?per_page={per_page}&page={page}")
+            if not isinstance(chunk, list):
+                return None
+            if not chunk:
+                exhausted = True
+                break
+            for entry in chunk:
+                if not isinstance(entry, dict):
+                    continue
+                for field in ("filename", "previous_filename"):
+                    val = entry.get(field)
+                    if isinstance(val, str) and val and val not in seen:
+                        seen.add(val)
+                        collected.append(val)
+            if len(chunk) < per_page:
+                exhausted = True
+                break
+    except (subprocess.TimeoutExpired, OSError, json.JSONDecodeError, RuntimeError, TypeError, ValueError):
+        return None
+
+    if not exhausted:
+        # Truncated before end of pagination (e.g., max_pages cap or GitHub's 3,000-file limit).
+        # Cache `None` for the TTL so we neither miss later files nor hammer the API on every refresh.
+        store[cache_key] = (now, None)
+        return None
+
+    store[cache_key] = (now, list(collected))
+    return collected
 
 
 def _gh_get_room_comments(
@@ -576,15 +772,20 @@ def _fetch_live_snapshot(tool_name: str = "Gemini") -> dict[str, Any]:
             )
         raw_prs = _gh_get(f"repos/{repo}/pulls?state=open&per_page=25&sort=updated&direction=desc") or []
         for pr in raw_prs:
-            open_prs.append(
-                {
-                    "key": f"{repo}#{pr.get('number')}",
-                    "repo": repo,
-                    "number": pr.get("number"),
-                    "title": pr.get("title") or "",
-                    "body": pr.get("body") or "",
-                }
-            )
+            pr_num = int(pr.get("number") or 0)
+            head_sha = (pr.get("head") or {}).get("sha") or ""
+            pr_entry: dict[str, Any] = {
+                "key": f"{repo}#{pr_num}",
+                "repo": repo,
+                "number": pr_num,
+                "title": pr.get("title") or "",
+                "body": pr.get("body") or "",
+            }
+            if pr_num > 0:
+                pr_files = _gh_get_pr_files(repo, pr_num, head_sha=head_sha)
+                if pr_files is not None:
+                    pr_entry["files"] = pr_files
+            open_prs.append(pr_entry)
         raw_rooms = _gh_get(f"repos/{repo}/issues?labels=room&state=open&per_page=15") or []
         for rm in raw_rooms:
             if "pull_request" in rm or not rm.get("comments"):
@@ -662,11 +863,14 @@ def main() -> int:
         return 0
 
     if cmd == "collisions":
-        if not snap["collisions"]:
+        pr_cols = snap.get("pr_collisions") or []
+        if not snap["collisions"] and not pr_cols:
             print("Zero overlaps detected across active handovers.")
             return 0
         for c in snap["collisions"]:
             print(f"[{c['severity']:8}] #{c['a']['number']} ({c['a']['holder']}) x #{c['b']['number']} ({c['b']['holder']}): {', '.join(c['shared_places'])}")
+        for pc in pr_cols:
+            print(f"[{pc['severity']:8}] PR #{pc['a']['number']} x PR #{pc['b']['number']}: {', '.join(pc['shared_files'])}")
         return 0
 
     if cmd == "dispatch":

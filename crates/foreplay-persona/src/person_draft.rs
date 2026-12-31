@@ -16,7 +16,9 @@ use foreplay_people::body_shape::{BodyArea, BodyDetail, BodyShape};
 use foreplay_people::face_mix::{FacePart, mix_faces};
 use foreplay_people::scan_face::IDENTITY;
 use foreplay_people::tailored::Outfit;
-use foreplay_people::{BodyType, Hormones, Life, Person, PersonError, PersonRecipe, body_type};
+use foreplay_people::{
+    BodyArchetype, BodyType, Hormones, Life, Person, PersonError, PersonRecipe, body_type,
+};
 
 use crate::aging::{FaceAge, age_person};
 use crate::face_cast::{CastMember, all_cast, cast_body, cast_member, cast_person_with};
@@ -315,7 +317,7 @@ pub fn body_dials() -> impl Iterator<Item = BodyDial> {
         group,
         range,
         ends,
-        sides: group == BodyGroup::Muscles,
+        sides: matches!(group, BodyGroup::Muscles | BodyGroup::Fat),
     };
     let whole = [
         ("brawn", [-1.2, 1.5], ["slight", "muscular"]),
@@ -426,10 +428,21 @@ impl BodyDraft {
     /// The body for someone, with the hormones, age, fat and muscle of `face`.
     #[must_use]
     pub fn recipe(&self, face: &FaceDraft) -> PersonRecipe {
+        self.recipe_with_archetype(face, None)
+    }
+
+    fn recipe_with_archetype(
+        &self,
+        face: &FaceDraft,
+        archetype: Option<BodyArchetype>,
+    ) -> PersonRecipe {
         let who = face.member();
         let own = cast_body(who);
         let of = |name: &str| body_type(name).map(|b: &BodyType| own.clone().with_build(b));
         let mut r = self.build.and_then(of).unwrap_or_else(|| own.clone());
+        if let Some(arch) = archetype {
+            r = arch.apply_to_recipe(r);
+        }
         if let Some((b, t)) = self
             .toward
             .and_then(|(n, t)| Some((of(n)?, t.clamp(0.0, 1.0))))
@@ -487,7 +500,8 @@ impl BodyDraft {
                 r.layers.set_muscle_side(m, 0, had[0] + l);
                 r.layers.set_muscle_side(m, 1, had[1] + right);
             } else if let Some(p) = FatPad::from_name(name) {
-                r.layers.set_fat(p, r.layers.fat(p) + l);
+                r.layers.set_fat_side(p, 0, r.layers.fat_side(p, 0) + l);
+                r.layers.set_fat_side(p, 1, r.layers.fat_side(p, 1) + right);
             } else if let Some(b) = Bone::from_name(name) {
                 r.layers.set_bone(b, r.layers.bone(b) + l);
             } else if let Some(a) = BodyArea::from_name(name) {
@@ -533,11 +547,19 @@ impl BodyDraft {
                 "mass" => out.mass_kg = Some(number(v)?),
                 "fitness" => out.fitness = Some(number(v)?),
                 n => {
-                    let ok = match v.split_once('/') {
-                        Some((l, r)) => {
-                            out.set(n, Some(0), number(l)?) && out.set(n, Some(1), number(r)?)
+                    let ok = if let Some(base) = n.strip_suffix(".l") {
+                        body_dial(base).is_some_and(|d| d.sides)
+                            && out.set(base, Some(0), number(v)?)
+                    } else if let Some(base) = n.strip_suffix(".r") {
+                        body_dial(base).is_some_and(|d| d.sides)
+                            && out.set(base, Some(1), number(v)?)
+                    } else {
+                        match v.split_once('/') {
+                            Some((l, r)) => {
+                                out.set(n, Some(0), number(l)?) && out.set(n, Some(1), number(r)?)
+                            }
+                            None => out.set(n, None, number(v)?),
                         }
-                        None => out.set(n, None, number(v)?),
                     };
                     if !ok {
                         return Err(bad());
@@ -573,6 +595,8 @@ impl std::fmt::Display for BodyDraft {
 pub struct PersonDraft {
     pub face: FaceDraft,
     pub body: BodyDraft,
+    /// Optional named body archetype applied before body dials.
+    pub archetype: Option<BodyArchetype>,
     /// Real clothes; empty is plain sportswear.
     pub wear: Outfit,
 }
@@ -584,8 +608,27 @@ impl PersonDraft {
         Some(Self {
             face: FaceDraft::of(cast)?,
             body: BodyDraft::default(),
+            archetype: None,
             wear: Outfit::default(),
         })
+    }
+
+    /// Sets the body archetype applied before body dials.
+    #[must_use]
+    pub fn with_archetype(mut self, archetype: BodyArchetype) -> Self {
+        self.archetype = Some(archetype);
+        self
+    }
+
+    /// Converts this draft into a [`PersonRecipe`], applying [`Self::archetype`]
+    /// before body dials.
+    #[must_use]
+    pub fn to_recipe(&self) -> PersonRecipe {
+        let made = self.face.resolve();
+        PersonRecipe {
+            skin_tone: made.params.melanin,
+            ..self.body.recipe_with_archetype(&self.face, self.archetype)
+        }
     }
 
     /// As a posable game person, in their base body (nothing painted on; hang
@@ -597,7 +640,7 @@ impl PersonDraft {
         let made = self.face.resolve();
         let recipe = PersonRecipe {
             skin_tone: made.params.melanin,
-            ..self.body.recipe(&self.face)
+            ..self.body.recipe_with_archetype(&self.face, self.archetype)
         };
         let mut p = cast_person_with(self.face.member(), &recipe, made.params.eye_shape)?;
         let bad = |e: crate::FaceRigError| PersonError::Pose(e.to_string());
@@ -617,9 +660,19 @@ impl PersonDraft {
     /// Says what is not understood.
     pub fn parse(text: &str) -> Result<Self, String> {
         let line = |k: &str| text.lines().find_map(|l| l.trim().strip_prefix(k));
+        let archetype = match line("archetype=").map(str::trim).filter(|s| !s.is_empty()) {
+            Some(name) => Some(
+                BodyArchetype::ALL
+                    .into_iter()
+                    .find(|arch| arch.name() == name)
+                    .ok_or_else(|| format!("no archetype is called \"{name}\""))?,
+            ),
+            None => None,
+        };
         Ok(Self {
             face: FaceDraft::parse(text)?,
             body: BodyDraft::parse(line("body=").unwrap_or(""))?,
+            archetype,
             wear: Outfit::parse(line("wear=").unwrap_or(""))?,
         })
     }
@@ -628,6 +681,9 @@ impl PersonDraft {
 impl std::fmt::Display for PersonDraft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.face)?;
+        if let Some(arch) = self.archetype {
+            writeln!(f, "archetype={}", arch.name())?;
+        }
         if self.body != BodyDraft::default() {
             writeln!(f, "body={}", self.body)?;
         }
@@ -712,5 +768,44 @@ mod tests {
         let more = BodyDraft::default().recipe(&face);
         assert!(more.mass_kg.unwrap() > own.mass_kg.unwrap() * 1.1);
         assert_eq!(more.height_m, own.height_m);
+    }
+
+    #[test]
+    fn asymmetric_fat_pads_round_trip_without_flattening() {
+        let base = PersonDraft::of("Selene").unwrap();
+        let text = format!("{base}body=lower_belly_fat.l=3, lower_belly_fat.r=-1\n");
+        let parsed = PersonDraft::parse(&text).unwrap();
+        let saved = parsed.to_string();
+        assert!(saved.contains("lower_belly_fat=3/-1"), "{saved}");
+        let reparsed = PersonDraft::parse(&saved).unwrap();
+        assert_eq!(reparsed, parsed);
+        let recipe = reparsed.to_recipe();
+        assert!((recipe.layers.fat_side(FatPad::LowerBelly, 0) - 3.0).abs() < 1e-6);
+        assert!((recipe.layers.fat_side(FatPad::LowerBelly, 1) - (-1.0)).abs() < 1e-6);
+        assert!((recipe.layers.fat(FatPad::LowerBelly) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn archetype_round_trips_through_person_draft() {
+        let base = PersonDraft::of("Selene").unwrap();
+        let base_recipe = base.to_recipe();
+        let text = format!("{base}archetype=powerlifter\n");
+        let parsed = PersonDraft::parse(&text).unwrap();
+        assert_eq!(parsed.archetype, Some(BodyArchetype::Powerlifter));
+        assert_eq!(
+            parsed,
+            base.clone().with_archetype(BodyArchetype::Powerlifter)
+        );
+        let saved = parsed.to_string();
+        assert!(saved.contains("archetype=powerlifter"), "{saved}");
+        let reparsed = PersonDraft::parse(&saved).unwrap();
+        assert_eq!(reparsed, parsed);
+        let recipe = reparsed.to_recipe();
+        assert_ne!(recipe.body_fat, base_recipe.body_fat);
+        assert_ne!(recipe.layers.tone, base_recipe.layers.tone);
+        assert_ne!(recipe.layers, base_recipe.layers);
+        assert!((recipe.body_fat - 0.19).abs() < 1e-6);
+        assert!((recipe.layers.tone - 1.25).abs() < 1e-6);
+        assert!(PersonDraft::parse(&format!("{base}archetype=not_real\n")).is_err());
     }
 }

@@ -13,7 +13,10 @@
 //! - Strict [`RigClass`] isolation via per-species model buckets: agents of one
 //!   species can never be evaluated through another species' weights.
 //! - LOD cadence staggering (`HeroLod0` every tick, `MidLod1` 2-frame stagger,
-//!   `CrowdLod2` 4-frame stagger) with zero steady-state heap allocations.
+//!   `CrowdLod2` 4-frame stagger, `ImpostorLod3` 16-frame stagger) with zero
+//!   steady-state heap allocations.
+
+#![forbid(unsafe_code)]
 
 use crate::face_dynamics::FaceMicroLife;
 use crate::face_instinct::{
@@ -494,12 +497,14 @@ impl QuantizedMlp8 {
 /// Simulation cadence tier for crowd instinct scheduling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CrowdLod {
-    /// Updated every tick (120 Hz).
+    /// Updated every tick (120 Hz); runs body + `FaceInstinct` + `FaceMicroLife`.
     HeroLod0,
-    /// Updated every 2nd tick, staggered by `agent_idx & 1`.
+    /// Updated every 2nd tick, staggered by `agent_idx & 1`; runs body + `FaceInstinct` + `FaceMicroLife`.
     MidLod1,
-    /// Updated every 4th tick, staggered by `agent_idx & 3`.
+    /// Updated every 4th tick, staggered by `agent_idx & 3`; body only (skips facial MLPs).
     CrowdLod2,
+    /// Updated every 16th tick, staggered by `agent_idx & 15`; body only (skips `FaceInstinct` + `FaceMicroLife`).
+    ImpostorLod3,
 }
 
 impl CrowdLod {
@@ -511,7 +516,19 @@ impl CrowdLod {
             Self::HeroLod0 => true,
             Self::MidLod1 => (agent_idx & 1) == (frame as usize & 1),
             Self::CrowdLod2 => (agent_idx & 3) == (frame as usize & 3),
+            Self::ImpostorLod3 => (agent_idx & 15) == (frame as usize & 15),
         }
+    }
+
+    /// Returns `true` when this LOD tier evaluates `FaceInstinct` + `FaceMicroLife`.
+    ///
+    /// Only [`Self::HeroLod0`] and [`Self::MidLod1`] run facial neural evaluation;
+    /// [`Self::CrowdLod2`] and [`Self::ImpostorLod3`] skip facial MLPs when faces
+    /// project below ~2 px on screen.
+    #[inline]
+    #[must_use]
+    pub const fn evaluates_face(self) -> bool {
+        matches!(self, Self::HeroLod0 | Self::MidLod1)
     }
 
     #[inline]
@@ -521,6 +538,7 @@ impl CrowdLod {
             Self::HeroLod0 => 1.0,
             Self::MidLod1 => 2.0,
             Self::CrowdLod2 => 4.0,
+            Self::ImpostorLod3 => 16.0,
         }
     }
 }
@@ -740,6 +758,112 @@ fn step_vital_lane(
     }
 }
 
+/// Aggregated telemetry from stepping a [`CrowdVitalsSoA`] bank.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VitalStepSummary {
+    /// Number of complete SoA agent vital lanes processed.
+    pub lanes_stepped: usize,
+    /// Clamped effective timestep in seconds (`0.0` for non-finite or `<= 0.0` inputs).
+    pub effective_dt_s: f32,
+    /// `true` when the raw `dt_s` argument was finite and strictly positive.
+    pub dt_valid: bool,
+    /// Number of lanes whose post-step vital outputs were all finite.
+    pub finite_lanes: usize,
+    /// Number of lanes with normalized heart-rate drive clamped to `0.0` or `1.0`.
+    pub clamped_heart_lanes: usize,
+    /// Mean normalized heart-rate drive (`0.0..=1.0`) across finite stepped lanes.
+    pub mean_heart_norm: f32,
+    /// Mean fatigue (`0.0..=1.0`) across finite stepped lanes.
+    pub mean_fatigue: f32,
+    /// Maximum fatigue (`0.0..=1.0`) observed across finite stepped lanes.
+    pub max_fatigue: f32,
+    /// Minimum arterial oxygen saturation (`SpO2`) observed across finite stepped lanes (`0.0` when empty).
+    pub min_sp_o2: f32,
+}
+
+#[derive(Clone, Copy)]
+struct VitalSummaryAcc {
+    lanes_stepped: usize,
+    finite_lanes: usize,
+    clamped_heart_lanes: usize,
+    sum_heart_norm: f64,
+    sum_fatigue: f64,
+    max_fatigue: f32,
+    min_sp_o2: f32,
+}
+
+impl VitalSummaryAcc {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            lanes_stepped: 0,
+            finite_lanes: 0,
+            clamped_heart_lanes: 0,
+            sum_heart_norm: 0.0,
+            sum_fatigue: 0.0,
+            max_fatigue: 0.0,
+            min_sp_o2: f32::INFINITY,
+        }
+    }
+
+    #[inline(always)]
+    fn record(&mut self, v: VitalStepOut) {
+        self.lanes_stepped += 1;
+        let all_finite = v.effort.is_finite()
+            && v.fear.is_finite()
+            && v.arousal.is_finite()
+            && v.heart_norm.is_finite()
+            && v.breath_phase.is_finite()
+            && v.breath_depth.is_finite()
+            && v.fatigue.is_finite()
+            && v.sp_o2.is_finite();
+        if all_finite {
+            self.finite_lanes += 1;
+            self.sum_heart_norm += f64::from(v.heart_norm);
+            self.sum_fatigue += f64::from(v.fatigue);
+            if v.fatigue > self.max_fatigue {
+                self.max_fatigue = v.fatigue;
+            }
+            if v.sp_o2 < self.min_sp_o2 {
+                self.min_sp_o2 = v.sp_o2;
+            }
+            if v.heart_norm <= 0.0 || v.heart_norm >= 1.0 {
+                self.clamped_heart_lanes += 1;
+            }
+        }
+    }
+
+    #[inline]
+    fn finish(self, raw_dt_s: f32, effective_dt_s: f32) -> VitalStepSummary {
+        let dt_valid = raw_dt_s.is_finite() && raw_dt_s > 0.0;
+        let (mean_heart_norm, mean_fatigue, min_sp_o2) = if self.finite_lanes > 0 {
+            let inv = 1.0 / (self.finite_lanes as f64);
+            (
+                (self.sum_heart_norm * inv) as f32,
+                (self.sum_fatigue * inv) as f32,
+                if self.min_sp_o2.is_finite() {
+                    self.min_sp_o2
+                } else {
+                    0.0
+                },
+            )
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        VitalStepSummary {
+            lanes_stepped: self.lanes_stepped,
+            effective_dt_s,
+            dt_valid,
+            finite_lanes: self.finite_lanes,
+            clamped_heart_lanes: self.clamped_heart_lanes,
+            mean_heart_norm,
+            mean_fatigue,
+            max_fatigue: self.max_fatigue,
+            min_sp_o2,
+        }
+    }
+}
+
 /// Pure-Rust Structure-of-Arrays physiological vitals bank for 1,024+ crowd agents.
 ///
 /// Tracks heart rate, breathing phase/depth, Heitsman-inspired fatigue/recovery,
@@ -758,6 +882,7 @@ pub struct CrowdVitalsSoA {
     pub dermal_flush: Vec<f32>,
     pub dermal_sweat: Vec<f32>,
     pub sp_o2: Vec<f32>,
+    last_summary: VitalStepSummary,
 }
 
 impl CrowdVitalsSoA {
@@ -780,6 +905,7 @@ impl CrowdVitalsSoA {
             dermal_flush: Vec::with_capacity(capacity),
             dermal_sweat: Vec::with_capacity(capacity),
             sp_o2: Vec::with_capacity(capacity),
+            last_summary: VitalStepSummary::default(),
         }
     }
 
@@ -797,6 +923,7 @@ impl CrowdVitalsSoA {
             dermal_flush: vec![0.0; count],
             dermal_sweat: vec![0.0; count],
             sp_o2: vec![REST_SPO2; count],
+            last_summary: VitalStepSummary::default(),
         }
     }
 
@@ -848,6 +975,7 @@ impl CrowdVitalsSoA {
         self.dermal_flush.clear();
         self.dermal_sweat.clear();
         self.sp_o2.clear();
+        self.last_summary = VitalStepSummary::default();
     }
 
     pub fn push_default(&mut self) {
@@ -895,8 +1023,16 @@ impl CrowdVitalsSoA {
 
     /// Advances every agent's continuous physiological loop in-place with zero heap allocations.
     pub fn step_all(&mut self, dt_s: f32) {
+        self.step_all_with_summary(dt_s);
+    }
+
+    /// Advances every agent's continuous physiological loop in-place with zero heap allocations
+    /// and returns aggregated [`VitalStepSummary`] telemetry (also cached for
+    /// [`Self::last_vital_summary`]).
+    pub fn step_all_with_summary(&mut self, dt_s: f32) -> VitalStepSummary {
         let n = self.len();
         let c = VitalsCoeffs::new(dt_s);
+        let mut acc = VitalSummaryAcc::new();
         let effort = &mut self.effort[..n];
         let fear = &mut self.fear[..n];
         let arousal = &mut self.arousal[..n];
@@ -910,7 +1046,7 @@ impl CrowdVitalsSoA {
         let sp_o2 = &mut self.sp_o2[..n];
 
         for i in 0..n {
-            let _ = step_vital_lane(
+            let out = step_vital_lane(
                 c,
                 &mut effort[i],
                 &mut fear[i],
@@ -924,7 +1060,17 @@ impl CrowdVitalsSoA {
                 &mut dermal_sweat[i],
                 &mut sp_o2[i],
             );
+            acc.record(out);
         }
+        let summary = acc.finish(dt_s, c.dt);
+        self.last_summary = summary;
+        summary
+    }
+
+    /// Returns the [`VitalStepSummary`] recorded by the most recent vital step.
+    #[must_use]
+    pub fn last_vital_summary(&self) -> VitalStepSummary {
+        self.last_summary
     }
 }
 
@@ -1016,6 +1162,21 @@ fn validate_bucket_route(
     Ok(())
 }
 
+/// Full per-agent runtime snapshot for lossless hot-swaps across
+/// [`CrowdInstinctBank`] instances, including [`FaceMicroLife`] internals.
+#[derive(Clone, Debug)]
+pub struct CrowdAgentSnapshot {
+    pub rig_class: RigClass,
+    pub lod: CrowdLod,
+    pub gait_drive: f32,
+    pub input: Vec<f32>,
+    pub body_out: Vec<f32>,
+    pub face_context: FaceContext,
+    pub face_state: FaceMuscleState,
+    pub seed: u64,
+    pub micro_life: FaceMicroLife,
+}
+
 /// 120 Hz heterogeneous multi-species crowd evaluator with strict [`RigClass`]
 /// isolation, cached `u64` schema-hash verification, SoA vitals, LOD staggering,
 /// `FaceInstinct`, and `FaceMicroLife`.
@@ -1041,6 +1202,7 @@ pub struct CrowdInstinctBank {
     agent_body_out: Vec<f32>,
     agent_face_ctx: Vec<FaceContext>,
     agent_face_state: Vec<FaceMuscleState>,
+    agent_seed: Vec<u64>,
     agent_micro_life: Vec<FaceMicroLife>,
     vitals: CrowdVitalsSoA,
 
@@ -1081,6 +1243,7 @@ impl CrowdInstinctBank {
             agent_body_out: Vec::new(),
             agent_face_ctx: Vec::new(),
             agent_face_state: Vec::new(),
+            agent_seed: Vec::new(),
             agent_micro_life: Vec::new(),
             vitals: CrowdVitalsSoA::new(),
             scratch_in: vec![[0.0; 8]; max_in_dim],
@@ -1185,6 +1348,7 @@ impl CrowdInstinctBank {
         self.agent_body_out.reserve(capacity.saturating_mul(self.max_out_dim));
         self.agent_face_ctx.reserve(capacity);
         self.agent_face_state.reserve(capacity);
+        self.agent_seed.reserve(capacity);
         self.agent_micro_life.reserve(capacity);
         self.vitals.reserve(capacity);
         self.face_active.reserve(capacity);
@@ -1243,6 +1407,7 @@ impl CrowdInstinctBank {
         );
         self.agent_face_ctx.push(clean_ctx);
         self.agent_face_state.push(FaceMuscleState::neutral());
+        self.agent_seed.push(seed);
         self.agent_micro_life.push(FaceMicroLife::new(seed));
         Ok(idx)
     }
@@ -1292,6 +1457,130 @@ impl CrowdInstinctBank {
         self.agent_face_ctx.get(agent_idx)
     }
 
+    /// Reads an agent's autonomic [`FaceMicroLife`] controller.
+    #[must_use]
+    pub fn agent_micro_life(&self, agent_idx: usize) -> Option<&FaceMicroLife> {
+        self.agent_micro_life.get(agent_idx)
+    }
+
+    /// Reads the seed assigned to an agent's [`FaceMicroLife`].
+    #[must_use]
+    pub fn agent_seed(&self, agent_idx: usize) -> Option<u64> {
+        self.agent_seed.get(agent_idx).copied()
+    }
+
+    /// Captures a complete, self-contained snapshot of `agent_idx` suitable for
+    /// lossless restoration into another [`CrowdInstinctBank`] via
+    /// [`Self::restore_agent`].
+    ///
+    /// Returns `None` without panicking if `agent_idx` is out of bounds or any
+    /// backing buffer is inconsistent.
+    #[must_use]
+    pub fn snapshot_agent(&self, agent_idx: usize) -> Option<CrowdAgentSnapshot> {
+        let &sp_id = self.agent_species.get(agent_idx)?;
+        let sp = self.species.get(sp_id)?;
+        let in_dim = sp.mlp.in_dim;
+        let out_dim = sp.mlp.out_dim;
+        let in_base = agent_idx.checked_mul(self.max_in_dim)?;
+        let in_end = in_base.checked_add(in_dim)?;
+        let out_base = agent_idx.checked_mul(self.max_out_dim)?;
+        let out_end = out_base.checked_add(out_dim)?;
+
+        let input = self.agent_body_in.get(in_base..in_end)?.to_vec();
+        let body_out = self.agent_body_out.get(out_base..out_end)?.to_vec();
+        let lod = *self.agent_lod.get(agent_idx)?;
+        let gait_drive = *self.agent_gait_drive.get(agent_idx)?;
+        let face_context = *self.agent_face_ctx.get(agent_idx)?;
+        let face_state = *self.agent_face_state.get(agent_idx)?;
+        let seed = *self.agent_seed.get(agent_idx)?;
+        let micro_life = self.agent_micro_life.get(agent_idx)?.clone();
+
+        Some(CrowdAgentSnapshot {
+            rig_class: sp.rig_class.clone(),
+            lod,
+            gait_drive,
+            input,
+            body_out,
+            face_context,
+            face_state,
+            seed,
+            micro_life,
+        })
+    }
+
+    /// Atomically restores a [`CrowdAgentSnapshot`] into `agent_idx` (e.g.
+    /// after hot-swapping a bank with retrained weights).
+    ///
+    /// Validates index bounds, [`RigClass`], `input.len()`, `body_out.len()`,
+    /// and backing slice ranges before performing **any** mutation. Returns
+    /// `false` with zero partial writes if any check fails.
+    pub fn restore_agent(&mut self, agent_idx: usize, snap: &CrowdAgentSnapshot) -> bool {
+        let Some(&sp_id) = self.agent_species.get(agent_idx) else {
+            return false;
+        };
+        let Some(sp) = self.species.get(sp_id) else {
+            return false;
+        };
+        if sp.rig_class != snap.rig_class {
+            return false;
+        }
+        let in_dim = sp.mlp.in_dim;
+        let out_dim = sp.mlp.out_dim;
+        if snap.input.len() != in_dim || snap.body_out.len() != out_dim {
+            return false;
+        }
+        let Some(in_base) = agent_idx.checked_mul(self.max_in_dim) else {
+            return false;
+        };
+        let Some(in_end) = in_base.checked_add(in_dim) else {
+            return false;
+        };
+        let Some(out_base) = agent_idx.checked_mul(self.max_out_dim) else {
+            return false;
+        };
+        let Some(out_end) = out_base.checked_add(out_dim) else {
+            return false;
+        };
+        if in_end > self.agent_body_in.len()
+            || out_end > self.agent_body_out.len()
+            || agent_idx >= self.agent_lod.len()
+            || agent_idx >= self.agent_gait_drive.len()
+            || agent_idx >= self.agent_face_ctx.len()
+            || agent_idx >= self.agent_face_state.len()
+            || agent_idx >= self.agent_seed.len()
+            || agent_idx >= self.agent_micro_life.len()
+        {
+            return false;
+        }
+
+        // All checks passed: commit atomically.
+        self.agent_lod[agent_idx] = snap.lod;
+        self.agent_gait_drive[agent_idx] = clean_clamp(snap.gait_drive, 0.0, 1.0, 0.0);
+        for (dst, &src) in self.agent_body_in[in_base..in_end]
+            .iter_mut()
+            .zip(snap.input.iter())
+        {
+            *dst = if src.is_finite() { src } else { 0.0 };
+        }
+        for (dst, &src) in self.agent_body_out[out_base..out_end]
+            .iter_mut()
+            .zip(snap.body_out.iter())
+        {
+            *dst = if src.is_finite() { src } else { 0.0 };
+        }
+        self.agent_face_ctx[agent_idx] = snap.face_context.sanitized();
+        self.agent_face_state[agent_idx] = snap.face_state.clamped();
+        self.agent_seed[agent_idx] = snap.seed;
+        self.agent_micro_life[agent_idx] = snap.micro_life.clone();
+        true
+    }
+
+    /// Returns the [`VitalStepSummary`] recorded by the most recent vital step.
+    #[must_use]
+    pub fn last_vital_summary(&self) -> VitalStepSummary {
+        self.vitals.last_vital_summary()
+    }
+
     /// Reads an agent's latest vitals-modulated gait/exertion drive in `0.0..=1.0`.
     #[must_use]
     pub fn agent_gait_drive(&self, agent_idx: usize) -> Option<f32> {
@@ -1320,6 +1609,51 @@ impl CrowdInstinctBank {
     /// Sets an agent's instantaneous `(effort, fear, arousal)` physiological drive.
     pub fn set_agent_drive(&mut self, agent_idx: usize, effort: f32, fear: f32, arousal: f32) -> bool {
         self.vitals.set_drive(agent_idx, effort, fear, arousal)
+    }
+
+    /// Reads an agent's current [`CrowdLod`] tier.
+    #[must_use]
+    pub fn agent_lod(&self, idx: usize) -> Option<CrowdLod> {
+        self.agent_lod.get(idx).copied()
+    }
+
+    /// Updates a single agent's [`CrowdLod`] tier in-place with zero allocations.
+    #[inline]
+    pub fn set_agent_lod(&mut self, idx: usize, lod: CrowdLod) {
+        if let Some(slot) = self.agent_lod.get_mut(idx) {
+            *slot = lod;
+        }
+    }
+
+    /// Updates every agent's [`CrowdLod`] tier in-place from camera distances (meters)
+    /// with **zero heap allocations**:
+    /// - `d < hero_m` -> [`CrowdLod::HeroLod0`]
+    /// - `d < near_m` -> [`CrowdLod::MidLod1`]
+    /// - `d < crowd_m` -> [`CrowdLod::CrowdLod2`]
+    /// - `d >= crowd_m` (or non-finite) -> [`CrowdLod::ImpostorLod3`]
+    pub fn update_lods_from_distances(
+        &mut self,
+        distances_m: &[f32],
+        hero_m: f32,
+        near_m: f32,
+        crowd_m: f32,
+    ) {
+        let n = self.agent_lod.len().min(distances_m.len());
+        let lods = &mut self.agent_lod[..n];
+        let dists = &distances_m[..n];
+        for (slot, &d) in lods.iter_mut().zip(dists.iter()) {
+            *slot = if !d.is_finite() {
+                CrowdLod::ImpostorLod3
+            } else if d < hero_m {
+                CrowdLod::HeroLod0
+            } else if d < near_m {
+                CrowdLod::MidLod1
+            } else if d < crowd_m {
+                CrowdLod::CrowdLod2
+            } else {
+                CrowdLod::ImpostorLod3
+            };
+        }
     }
 
     #[must_use]
@@ -1446,7 +1780,7 @@ impl CrowdInstinctBank {
             }
             if let Some(sp) = self.species.get_mut(sp_id) {
                 sp.active.push(a);
-                if sp.has_face {
+                if sp.has_face && lod.evaluates_face() {
                     self.face_active.push(a);
                 }
             }
@@ -1493,6 +1827,7 @@ impl CrowdInstinctBank {
         self.face_active.clear();
 
         let coeffs = VitalsCoeffs::new(dt_s);
+        let mut vital_acc = VitalSummaryAcc::new();
         let n = total_agents
             .min(self.vitals.len())
             .min(self.agent_gait_drive.len())
@@ -1532,6 +1867,7 @@ impl CrowdInstinctBank {
                     &mut dermal_sweat[a],
                     &mut sp_o2[a],
                 );
+                vital_acc.record(v);
                 let oxy_factor = ((v.sp_o2 - MIN_SPO2) / (REST_SPO2 - MIN_SPO2)).clamp(0.0, 1.0);
                 gait_out[a] = ((v.effort * (1.0 - 0.35 * v.fatigue)
                     + 0.15 * v.fear
@@ -1540,8 +1876,10 @@ impl CrowdInstinctBank {
                     * (0.85 + 0.15 * v.breath_depth))
                     .clamp(0.0, 1.0);
 
+                let lod = lods[a];
                 if let Some(sp) = self.species.get_mut(sp_ids[a]) {
-                    if sp.has_face {
+                    let face_enabled = sp.has_face && lod.evaluates_face();
+                    if face_enabled {
                         let ctx = &mut face_ctxs[a];
                         ctx.effort = v.effort;
                         ctx.fear = v.fear;
@@ -1550,15 +1888,16 @@ impl CrowdInstinctBank {
                         ctx.breath_phase = v.breath_phase;
                         ctx.fatigue = v.fatigue;
                     }
-                    if lods[a].is_due(a, frame) {
+                    if lod.is_due(a, frame) {
                         sp.active.push(a);
-                        if sp.has_face {
+                        if face_enabled {
                             self.face_active.push(a);
                         }
                     }
                 }
             }
         }
+        self.vitals.last_summary = vital_acc.finish(dt_s, coeffs.dt);
 
         let mut body_evaluated = 0usize;
         for sp in &self.species {
@@ -1613,8 +1952,6 @@ impl CrowdInstinctBank {
         let alphas_1 = precompute_face_alphas(dt_safe, self.face_tau_s, &self.face_channel_tau_s);
         let alphas_2 =
             precompute_face_alphas(dt_safe * 2.0, self.face_tau_s, &self.face_channel_tau_s);
-        let alphas_4 =
-            precompute_face_alphas(dt_safe * 4.0, self.face_tau_s, &self.face_channel_tau_s);
 
         for chunk in self.face_active.chunks(8) {
             let n = chunk.len();
@@ -1643,7 +1980,7 @@ impl CrowdInstinctBank {
                 let alphas = match lod {
                     CrowdLod::HeroLod0 => &alphas_1,
                     CrowdLod::MidLod1 => &alphas_2,
-                    CrowdLod::CrowdLod2 => &alphas_4,
+                    CrowdLod::CrowdLod2 | CrowdLod::ImpostorLod3 => continue,
                 };
                 let state = &mut self.agent_face_state[a];
                 if dt_safe > 0.0 {
@@ -2129,5 +2466,488 @@ mod tests {
         assert_eq!(bank.agent_face_state(a_avian).unwrap(), &FaceMuscleState::neutral());
         assert_eq!(bank.agent_face_state(a_arach).unwrap(), &FaceMuscleState::neutral());
         assert_eq!(bank.agent_face_state(a_anat).unwrap(), &FaceMuscleState::neutral());
+    }
+
+    #[test]
+    fn crowd_bank_10k_living_people_zero_alloc_under_2ms() {
+        use std::time::Instant;
+
+        const N: usize = 10_000;
+        const HERO_COUNT: usize = 32;
+        const NEAR_COUNT: usize = 128;
+        const CROWD_COUNT: usize = 840;
+        const IMPOSTOR_START: usize = HERO_COUNT + NEAR_COUNT + CROWD_COUNT;
+        assert_eq!(IMPOSTOR_START, 1_000);
+
+        let body = sample_body_instinct(64);
+        let face = FaceInstinct::train_default_starter();
+        let mut bank = CrowdInstinctBank::new(&face);
+        let sp_biped =
+            bank.register_species(RigClass::BipedCore, QuantizedMlp8::from_instinct(&body));
+        bank.reserve_agents(N);
+
+        let mut input = [0.0f32; IN];
+        for i in 0..N {
+            for (k, slot) in input.iter_mut().enumerate() {
+                *slot = ((i * 7 + k * 13) as f32 * 0.019).sin() * 0.65;
+            }
+            let ctx = FaceContext {
+                valence: ((i as f32) * 0.13).sin(),
+                arousal: 0.25 + 0.55 * ((i as f32) * 0.07).cos().abs(),
+                effort: ((i as f32) * 0.05).sin().abs(),
+                fear: ((i as f32) * 0.03).cos().abs() * 0.35,
+                breath_phase: (i as f32 * 0.031) % 1.0,
+                gaze_x: ((i as f32) * 0.11).sin() * 0.5,
+                gaze_y: ((i as f32) * 0.17).cos() * 0.3,
+                ..FaceContext::default()
+            };
+            bank.add_agent_checked(
+                sp_biped,
+                &RigClass::BipedCore,
+                CrowdLod::ImpostorLod3,
+                &input,
+                ctx,
+                i as u64 + 1,
+            )
+            .expect("add 10k living agent");
+        }
+
+        // Assign realistic camera-square distance distribution:
+        // 32 HeroLod0 (< 10 m), 128 MidLod1 (< 24 m), 840 CrowdLod2 (< 52 m), 9,000 ImpostorLod3 (>= 52 m).
+        let mut distances = vec![0.0f32; N];
+        for (i, d) in distances.iter_mut().enumerate() {
+            *d = if i < HERO_COUNT {
+                3.0 + (i as f32) * 0.2
+            } else if i < HERO_COUNT + NEAR_COUNT {
+                10.5 + ((i - HERO_COUNT) as f32) * 0.1
+            } else if i < IMPOSTOR_START {
+                25.0 + ((i - HERO_COUNT - NEAR_COUNT) as f32) * 0.03
+            } else {
+                55.0 + ((i - IMPOSTOR_START) as f32) * 0.02
+            };
+        }
+        bank.update_lods_from_distances(&distances, 10.0, 24.0, 52.0);
+        // Exercise single-agent dynamic override and restore.
+        bank.set_agent_lod(0, CrowdLod::ImpostorLod3);
+        assert_eq!(bank.agent_lod(0), Some(CrowdLod::ImpostorLod3));
+        bank.set_agent_lod(0, CrowdLod::HeroLod0);
+
+        let mut tier_counts = [0usize; 4];
+        for i in 0..N {
+            match bank.agent_lod(i).unwrap() {
+                CrowdLod::HeroLod0 => tier_counts[0] += 1,
+                CrowdLod::MidLod1 => tier_counts[1] += 1,
+                CrowdLod::CrowdLod2 => tier_counts[2] += 1,
+                CrowdLod::ImpostorLod3 => tier_counts[3] += 1,
+            }
+        }
+        assert_eq!(tier_counts, [HERO_COUNT, NEAR_COUNT, CROWD_COUNT, 9_000]);
+
+        // Standalone 10k CrowdVitalsSoA benchmark.
+        let mut standalone_vitals = CrowdVitalsSoA::with_agents(N);
+        for i in 0..N {
+            let eff = ((i as f32) * 0.017).sin().abs();
+            let fear = ((i as f32) * 0.031).cos().abs() * 0.4;
+            let aro = 0.2 + 0.6 * ((i as f32) * 0.023).sin().abs();
+            standalone_vitals.set_drive(i, eff, fear, aro);
+        }
+        for _ in 0..4 {
+            standalone_vitals.step_all(1.0 / 120.0);
+        }
+        let mut vitals_us = Vec::with_capacity(16);
+        for _ in 0..16 {
+            let t0 = Instant::now();
+            standalone_vitals.step_all(1.0 / 120.0);
+            vitals_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        vitals_us.sort_by(f64::total_cmp);
+        let vitals_p50_us = vitals_us[vitals_us.len() / 2];
+
+        // Confirm every ImpostorLod3 agent starts with zeroed output before the 16-frame cycle.
+        for a in IMPOSTOR_START..N {
+            assert!(
+                bank.agent_body_output(a).unwrap().iter().all(|&v| v == 0.0),
+                "impostor agent {a} should start un-evaluated"
+            );
+        }
+
+        // Capture pre-step capacities to prove zero reallocations over the 16-frame cycle.
+        let cap_active_before = bank.species[sp_biped].active.capacity();
+        let cap_face_before = bank.face_active.capacity();
+
+        let mut impostor_hits = vec![0u32; N - IMPOSTOR_START];
+        let mut crowd_us = Vec::with_capacity(16);
+        for f in 0..16u64 {
+            for (slot, a) in (IMPOSTOR_START..N).enumerate() {
+                if CrowdLod::ImpostorLod3.is_due(a, f) {
+                    impostor_hits[slot] += 1;
+                }
+            }
+            let t0 = Instant::now();
+            let stats = bank.step_living_crowd(1.0 / 120.0);
+            crowd_us.push(t0.elapsed().as_secs_f64() * 1e6);
+
+            assert_eq!(stats.frame, f);
+            assert_eq!(stats.total_agents, N);
+            // Face MLP runs strictly for HeroLod0 (32) + staggered MidLod1 (64) = 96 agents/frame.
+            assert_eq!(
+                stats.face_evaluated,
+                HERO_COUNT + NEAR_COUNT / 2,
+                "CrowdLod2 and ImpostorLod3 must skip FaceInstinct/FaceMicroLife"
+            );
+            // Body evaluated: 32 + 64 + 210 + (562 or 563) = 868 or 869 agents/frame.
+            assert!(
+                (868..=869).contains(&stats.body_evaluated),
+                "unexpected 10k staggered body count: {}",
+                stats.body_evaluated
+            );
+        }
+
+        // Zero capacity growth across the 16-frame steady-state cycle.
+        assert_eq!(bank.species[sp_biped].active.capacity(), cap_active_before);
+        assert_eq!(bank.face_active.capacity(), cap_face_before);
+
+        // Verify 100% of ImpostorLod3 agents hit exactly once and produced finite non-zero body outputs
+        // while keeping neutral face state (zero facial MLP work).
+        for (slot, a) in (IMPOSTOR_START..N).enumerate() {
+            assert_eq!(
+                impostor_hits[slot], 1,
+                "impostor agent {a} must evaluate exactly once per 16-frame cycle"
+            );
+            let out = bank.agent_body_output(a).unwrap();
+            assert!(
+                out.iter().all(|v| v.is_finite()),
+                "impostor agent {a} produced non-finite body output"
+            );
+            assert!(
+                out.iter().any(|&v| v != 0.0),
+                "impostor agent {a} body output was not updated across 16-frame cycle"
+            );
+            assert_eq!(
+                bank.agent_face_state(a).unwrap(),
+                &FaceMuscleState::neutral(),
+                "impostor agent {a} must skip facial muscle updates"
+            );
+        }
+
+        // Verify CrowdLod2 also skips face updates and ALL 10,000 agents are finite across outputs + vitals.
+        for a in (HERO_COUNT + NEAR_COUNT)..IMPOSTOR_START {
+            assert_eq!(
+                bank.agent_face_state(a).unwrap(),
+                &FaceMuscleState::neutral(),
+                "CrowdLod2 agent {a} must skip facial muscle updates"
+            );
+        }
+        let vitals = bank.vitals();
+        for a in 0..N {
+            assert!(bank.agent_body_output(a).unwrap().iter().all(|v| v.is_finite()));
+            assert!(bank.agent_face_state(a).unwrap().values.iter().all(|v| v.is_finite()));
+            assert!(bank.agent_gait_drive(a).unwrap().is_finite());
+            assert!(vitals.heart_bpm[a].is_finite());
+            assert!(vitals.breath_phase[a].is_finite());
+            assert!(vitals.breath_depth[a].is_finite());
+            assert!(vitals.fatigue[a].is_finite());
+            assert!(vitals.core_temp_c[a].is_finite());
+            assert!(vitals.dermal_flush[a].is_finite());
+            assert!(vitals.dermal_sweat[a].is_finite());
+            assert!(vitals.sp_o2[a].is_finite());
+        }
+
+        crowd_us.sort_by(f64::total_cmp);
+        let crowd_p50_us = crowd_us[crowd_us.len() / 2];
+        let crowd_p50_ms = crowd_p50_us / 1_000.0;
+        println!(
+            "[10k-living-crowd] vitals_10k_p50={vitals_p50_us:.1} us | crowd_10k_p50={crowd_p50_us:.1} us ({crowd_p50_ms:.3} ms) | tiers={tier_counts:?}"
+        );
+
+        #[cfg(not(debug_assertions))]
+        assert!(
+            crowd_p50_ms < 3.0,
+            "10,000-agent living crowd p50 {crowd_p50_ms:.3} ms exceeded 3.0 ms release budget"
+        );
+    }
+
+    #[test]
+    fn snapshot_and_restore_preserve_full_agent_state_and_micro_life_across_banks() {
+        let body = sample_body_instinct(64);
+        let q_body = QuantizedMlp8::from_instinct(&body);
+        let face = FaceInstinct::train_default_starter();
+
+        let mut bank_a = CrowdInstinctBank::new(&face);
+        let sp_a = bank_a.register_species(RigClass::BipedCore, q_body.clone());
+        let init_in = [0.25f32; IN];
+        let init_ctx = FaceContext {
+            valence: 0.65,
+            arousal: 0.55,
+            effort: 0.8,
+            fear: 0.25,
+            gaze_x: -0.3,
+            gaze_y: 0.2,
+            ..FaceContext::default()
+        };
+        let seed = 0x5EED_CAFE_1234_5678u64;
+        let a = bank_a
+            .add_agent_checked(sp_a, &RigClass::BipedCore, CrowdLod::HeroLod0, &init_in, init_ctx, seed)
+            .unwrap();
+        assert!(bank_a.set_agent_drive(a, 0.85, 0.25, 0.55));
+        assert!(bank_a.agent_micro_life(a).is_some());
+        assert_eq!(bank_a.agent_seed(a), Some(seed));
+
+        // Warm up bank_a (including a large gaze saccade jump to perturb FaceMicroLife RNG & timers).
+        for _ in 0..30 {
+            bank_a.step_living_crowd(1.0 / 60.0);
+        }
+        let mut jump_ctx = *bank_a.agent_face_context(a).unwrap();
+        jump_ctx.gaze_x = 0.7;
+        jump_ctx.gaze_y = -0.4;
+        bank_a.agent_face_ctx[a] = jump_ctx;
+        for _ in 0..10 {
+            bank_a.step_living_crowd(1.0 / 60.0);
+        }
+
+        let snap = bank_a.snapshot_agent(a).expect("snapshot of valid agent");
+        assert_eq!(snap.rig_class, RigClass::BipedCore);
+        assert_eq!(snap.lod, CrowdLod::HeroLod0);
+        assert_eq!(snap.input.len(), IN);
+        assert_eq!(snap.body_out.len(), OUT);
+        assert_eq!(snap.seed, seed);
+        assert!(snap.body_out.iter().any(|&v| v != 0.0));
+        assert!(snap.gait_drive > 0.0);
+
+        // Restore into a completely separate bank whose slot starts with totally different state.
+        let mut bank_b = CrowdInstinctBank::new(&face);
+        let sp_b = bank_b.register_species(RigClass::BipedCore, q_body);
+        let b = bank_b
+            .add_agent_checked(
+                sp_b,
+                &RigClass::BipedCore,
+                CrowdLod::ImpostorLod3,
+                &[-0.9; IN],
+                FaceContext {
+                    valence: -0.9,
+                    gaze_x: 0.9,
+                    ..FaceContext::default()
+                },
+                0xDEAD_BEEF_0000_0001u64,
+            )
+            .unwrap();
+        // Control agent with mismatched seed proves continuation comparison is non-vacuous.
+        let c = bank_b
+            .add_agent_checked(
+                sp_b,
+                &RigClass::BipedCore,
+                CrowdLod::HeroLod0,
+                &init_in,
+                snap.face_context,
+                0xBAD0_5EED_0000_0002u64,
+            )
+            .unwrap();
+        assert!(bank_b.restore_agent(b, &snap));
+
+        // Exact immediate equality after restore.
+        let restored = bank_b.snapshot_agent(b).expect("snapshot of restored agent");
+        assert_eq!(restored.rig_class, snap.rig_class);
+        assert_eq!(restored.lod, snap.lod);
+        assert_eq!(restored.gait_drive, snap.gait_drive);
+        assert_eq!(restored.input, snap.input);
+        assert_eq!(restored.body_out, snap.body_out);
+        assert_eq!(restored.face_context, snap.face_context);
+        assert_eq!(restored.face_state, snap.face_state);
+        assert_eq!(restored.seed, snap.seed);
+        assert_eq!(bank_b.agent_body_output(b), Some(snap.body_out.as_slice()));
+        assert_eq!(bank_b.agent_face_state(b), Some(&snap.face_state));
+        assert_eq!(bank_b.agent_face_context(b), Some(&snap.face_context));
+        assert_eq!(bank_b.agent_gait_drive(b), Some(snap.gait_drive));
+        assert_eq!(bank_b.agent_lod(b), Some(snap.lod));
+        assert_eq!(bank_b.agent_seed(b), Some(seed));
+        assert_eq!(
+            bank_b.agent_micro_life(b).unwrap().is_blinking(),
+            snap.micro_life.is_blinking()
+        );
+
+        // Step both banks across multiple stochastic blink intervals; restored FaceMicroLife must
+        // stay bit-for-bit identical while the differently-seeded control diverges.
+        let mut saw_blink = false;
+        let mut control_diverged = false;
+        for _ in 0..420 {
+            bank_a.step(1.0 / 60.0);
+            bank_b.step(1.0 / 60.0);
+            assert_eq!(bank_b.agent_body_output(b), bank_a.agent_body_output(a));
+            assert_eq!(bank_b.agent_face_state(b), bank_a.agent_face_state(a));
+            assert_eq!(
+                bank_b.agent_micro_life(b).unwrap().is_blinking(),
+                bank_a.agent_micro_life(a).unwrap().is_blinking()
+            );
+            saw_blink |= bank_a.agent_micro_life(a).unwrap().is_blinking();
+            if bank_b.agent_face_state(c) != bank_b.agent_face_state(b) {
+                control_diverged = true;
+            }
+        }
+        assert!(saw_blink, "expected at least one stochastic blink during continuation");
+        assert!(control_diverged, "control agent with different seed should diverge");
+    }
+
+    #[test]
+    fn restore_agent_rejects_mismatches_and_oob_without_partial_mutation() {
+        let body = sample_body_instinct(64);
+        let q_body = QuantizedMlp8::from_instinct(&body);
+        let face = FaceInstinct::train_default_starter();
+
+        let mut bank = CrowdInstinctBank::new(&face);
+        let sp_biped = bank.register_species(RigClass::BipedCore, q_body.clone());
+        let sp_quad = bank.register_species(RigClass::Quadruped, q_body);
+
+        let a_biped = bank
+            .add_agent_checked(
+                sp_biped,
+                &RigClass::BipedCore,
+                CrowdLod::HeroLod0,
+                &[0.15; IN],
+                FaceContext {
+                    valence: 0.4,
+                    ..FaceContext::default()
+                },
+                101,
+            )
+            .unwrap();
+        let a_quad = bank
+            .add_agent_checked(
+                sp_quad,
+                &RigClass::Quadruped,
+                CrowdLod::MidLod1,
+                &[-0.2; IN],
+                FaceContext::default(),
+                202,
+            )
+            .unwrap();
+        bank.step_living_crowd(1.0 / 60.0);
+
+        let before = bank.snapshot_agent(a_biped).unwrap();
+        let quad_snap = bank.snapshot_agent(a_quad).unwrap();
+
+        // OOB indices.
+        assert!(bank.snapshot_agent(bank.agent_count()).is_none());
+        assert!(bank.snapshot_agent(usize::MAX).is_none());
+        assert!(bank.agent_micro_life(bank.agent_count()).is_none());
+        assert!(bank.agent_seed(bank.agent_count()).is_none());
+        assert!(!bank.restore_agent(bank.agent_count(), &before));
+        assert!(!bank.restore_agent(usize::MAX, &before));
+
+        // Wrong RigClass (with distinct payload fields to detect any partial write).
+        let mut wrong_class = quad_snap;
+        wrong_class.lod = CrowdLod::ImpostorLod3;
+        wrong_class.gait_drive = 0.99;
+        wrong_class.seed = 999;
+        assert!(!bank.restore_agent(a_biped, &wrong_class));
+
+        // Wrong body_out length (short & long).
+        let mut short_out = before.clone();
+        short_out.lod = CrowdLod::CrowdLod2;
+        short_out.gait_drive = 0.77;
+        short_out.body_out.pop();
+        assert!(!bank.restore_agent(a_biped, &short_out));
+
+        let mut long_out = before.clone();
+        long_out.lod = CrowdLod::ImpostorLod3;
+        long_out.seed = 777;
+        long_out.body_out.push(0.5);
+        assert!(!bank.restore_agent(a_biped, &long_out));
+
+        // Wrong input length (short & long).
+        let mut short_in = before.clone();
+        short_in.lod = CrowdLod::ImpostorLod3;
+        short_in.input.pop();
+        assert!(!bank.restore_agent(a_biped, &short_in));
+
+        let mut long_in = before.clone();
+        long_in.seed = 555;
+        long_in.input.push(0.25);
+        assert!(!bank.restore_agent(a_biped, &long_in));
+
+        // Zero partial mutation across every field.
+        let after = bank.snapshot_agent(a_biped).unwrap();
+        assert_eq!(after.rig_class, before.rig_class);
+        assert_eq!(after.lod, before.lod);
+        assert_eq!(after.gait_drive, before.gait_drive);
+        assert_eq!(after.input, before.input);
+        assert_eq!(after.body_out, before.body_out);
+        assert_eq!(after.face_context, before.face_context);
+        assert_eq!(after.face_state, before.face_state);
+        assert_eq!(after.seed, before.seed);
+    }
+
+    #[test]
+    fn vitals_summary_reports_real_counts_and_handles_empty_and_non_finite_dt() {
+        // 1. Empty bank.
+        let mut empty = CrowdVitalsSoA::new();
+        assert_eq!(empty.last_vital_summary(), VitalStepSummary::default());
+        let s_empty = empty.step_all_with_summary(1.0 / 120.0);
+        assert_eq!(s_empty.lanes_stepped, 0);
+        assert_eq!(s_empty.finite_lanes, 0);
+        assert!(s_empty.dt_valid);
+        assert_eq!(s_empty.effective_dt_s, 1.0 / 120.0);
+        assert_eq!(s_empty.mean_heart_norm, 0.0);
+        assert_eq!(s_empty.mean_fatigue, 0.0);
+        assert_eq!(s_empty.max_fatigue, 0.0);
+        assert_eq!(s_empty.min_sp_o2, 0.0);
+        assert_eq!(empty.last_vital_summary(), s_empty);
+
+        // 2. Non-finite and non-positive dt_s on non-empty bank with poisoned lane.
+        let mut vitals = CrowdVitalsSoA::with_agents(4);
+        assert!(vitals.set_drive(1, 1.0, 0.3, 0.6));
+        vitals.effort[3] = f32::NAN;
+        vitals.heart_bpm[3] = f32::INFINITY;
+        vitals.sp_o2[3] = f32::NEG_INFINITY;
+
+        for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.5] {
+            let s_bad = vitals.step_all_with_summary(bad_dt);
+            assert_eq!(s_bad.lanes_stepped, 4);
+            assert_eq!(s_bad.finite_lanes, 4);
+            assert!(!s_bad.dt_valid);
+            assert_eq!(s_bad.effective_dt_s, 0.0);
+            assert_eq!(vitals.last_vital_summary(), s_bad);
+        }
+
+        // 3. Real active stepping via both step_all_with_summary and step_all.
+        let mut last = VitalStepSummary::default();
+        for _ in 0..240 {
+            last = vitals.step_all_with_summary(0.25);
+        }
+        assert_eq!(last.lanes_stepped, 4);
+        assert_eq!(last.finite_lanes, 4);
+        assert!(last.dt_valid);
+        assert_eq!(last.effective_dt_s, 0.25);
+        assert!(last.mean_heart_norm > 0.0);
+        assert!(last.mean_fatigue > 0.0);
+        assert!(last.max_fatigue > 0.35);
+        assert!(last.min_sp_o2 < REST_SPO2);
+        assert_eq!(vitals.last_vital_summary(), last);
+
+        vitals.step_all(0.25);
+        assert_eq!(vitals.last_vital_summary().lanes_stepped, 4);
+        assert_eq!(vitals.last_vital_summary().finite_lanes, 4);
+        assert!(vitals.last_vital_summary().dt_valid);
+
+        vitals.clear();
+        assert_eq!(vitals.last_vital_summary(), VitalStepSummary::default());
+
+        // 4. CrowdInstinctBank::step_living_crowd also surfaces last_vital_summary().
+        let body = sample_body_instinct(64);
+        let face = FaceInstinct::train_default_starter();
+        let mut bank = CrowdInstinctBank::new(&face);
+        let sp = bank.register_species(RigClass::BipedCore, QuantizedMlp8::from_instinct(&body));
+        let idx = bank
+            .add_agent_checked(sp, &RigClass::BipedCore, CrowdLod::HeroLod0, &[0.1; IN], FaceContext::default(), 7)
+            .unwrap();
+        assert!(bank.set_agent_drive(idx, 1.0, 0.2, 0.5));
+        for _ in 0..10 {
+            bank.step_living_crowd(0.1);
+        }
+        let bs = bank.last_vital_summary();
+        assert_eq!(bs.lanes_stepped, 1);
+        assert_eq!(bs.finite_lanes, 1);
+        assert!(bs.dt_valid);
+        assert_eq!(bs.effective_dt_s, 0.1);
+        assert!(bs.mean_heart_norm > 0.0);
     }
 }

@@ -131,6 +131,18 @@ impl RockMaterial {
     /// Sample at a recipe-relative position. Include a fractured piece's assembly offset.
     #[must_use]
     pub fn sample(&self, position_m: Vec3, masks: RockMaterialMasks) -> RockSurfaceSample {
+        self.sample_filtered(position_m, masks, 0.0)
+    }
+
+    /// Fade unresolved mineral and pore frequencies toward the lattice mean.
+    /// Use local vertex spacing in meters when baking per-vertex materials.
+    #[must_use]
+    pub fn sample_filtered(
+        &self,
+        position_m: Vec3,
+        masks: RockMaterialMasks,
+        pitch_m: f32,
+    ) -> RockSurfaceSample {
         let world = position_m.as_dvec3() + self.geology_origin_m.as_dvec3();
         let lithology = match self.formation {
             RockFormation::LayeredSandstone
@@ -143,12 +155,16 @@ impl RockMaterial {
         let n = self.bedding_normal.as_dvec3();
         let grain_frame = world + n * (world.dot(n) * lithology);
         let sample = |scale_m: f32, salt: u64| {
+            let gain = (2.0 - 4.0 * pitch_m.max(0.0) / scale_m).clamp(0.0, 1.0);
+            if gain == 0.0 {
+                return (0.5, Vec3::ZERO);
+            }
             let (value, gradient) =
                 lattice(grain_frame / f64::from(scale_m), self.mineral_seed ^ salt);
             let normal_gradient = self.bedding_normal * gradient.dot(self.bedding_normal);
             (
-                value,
-                (gradient + normal_gradient * lithology as f32) / scale_m,
+                if gain == 1.0 { value } else { 0.5 + (value - 0.5) * gain },
+                (gradient + normal_gradient * lithology as f32) * gain / scale_m,
             )
         };
         let (grain, grain_gradient) = sample(self.grain_scale_m, 1);
@@ -315,6 +331,10 @@ mod tests {
         };
         let dark = material.sample(Vec3::ZERO, wet);
         let dry = material.sample(Vec3::ZERO, masks);
+        assert_eq!(dry, material.sample_filtered(Vec3::ZERO, masks, 0.0));
+        let coarse = material.sample_filtered(Vec3::ONE, masks, 1.0);
+        assert_eq!(coarse.height_gradient, Vec3::ZERO);
+        assert_eq!(coarse, material.sample_filtered(Vec3::ZERO, masks, 1.0));
         assert!(dark.roughness < dry.roughness);
         assert!(dark.albedo.iter().zip(dry.albedo).all(|(a, b)| *a < b));
         let delta = Vec3::X * 0.000_01;

@@ -141,11 +141,58 @@ impl Draped {
     }
 }
 
-struct Thread {
-    a: u32,
-    b: u32,
-    rest: f32,
-    pull: f32,
+#[inline(always)]
+fn solve_slice_pair(
+    (ax, ay, az): (&mut [f32], &mut [f32], &mut [f32]),
+    (bx, by, bz): (&mut [f32], &mut [f32], &mut [f32]),
+    half_rest: &[f32],
+    half_pull: f32,
+) {
+    let n = half_rest.len();
+    for i in 0..n {
+        let dx = bx[i] - ax[i];
+        let dy = by[i] - ay[i];
+        let dz = bz[i] - az[i];
+        let l2 = dx * dx + dy * dy + dz * dz;
+        let inv = 1.0 / l2.max(1e-12).sqrt();
+        let s = half_pull - half_rest[i] * inv;
+        let mx = dx * s;
+        let my = dy * s;
+        let mz = dz * s;
+        ax[i] += mx;
+        ay[i] += my;
+        az[i] += mz;
+        bx[i] -= mx;
+        by[i] -= my;
+        bz[i] -= mz;
+    }
+}
+
+#[inline(always)]
+fn solve_pair(
+    px: &mut [f32],
+    py: &mut [f32],
+    pz: &mut [f32],
+    a: usize,
+    b: usize,
+    half_rest: f32,
+    half_pull: f32,
+) {
+    let dx = px[b] - px[a];
+    let dy = py[b] - py[a];
+    let dz = pz[b] - pz[a];
+    let l2 = dx * dx + dy * dy + dz * dz;
+    let inv = 1.0 / l2.max(1e-12).sqrt();
+    let s = half_pull - half_rest * inv;
+    let mx = dx * s;
+    let my = dy * s;
+    let mz = dz * s;
+    px[a] += mx;
+    py[a] += my;
+    pz[a] += mz;
+    px[b] -= mx;
+    py[b] -= my;
+    pz[b] -= mz;
 }
 
 fn ease(x: f32) -> f32 {
@@ -237,49 +284,91 @@ impl Drape {
                 at + out * (rng.gauss() * 0.002 * f.y.min(0.2) / 0.2)
             })
             .collect();
-        let mut threads = Vec::new();
+        let count = p.len();
+        let mut px = Vec::with_capacity(count);
+        let mut py = Vec::with_capacity(count);
+        let mut pz = Vec::with_capacity(count);
+        for &pt in &p {
+            px.push(pt.x);
+            py.push(pt.y);
+            pz.push(pt.z);
+        }
+        let start_x = px.clone();
+        let start_y = py.clone();
+        let start_z = pz.clone();
+
+        // Partition threads into regular per-type rest-length arrays so every vertical/diagonal/bend
+        // inner loop runs stride-1 across `i` without carrying `(a, b)` indices or stalling on
+        // consecutive writes to the same vertex.
+        let mut grown_tab = vec![0.0_f32; n * nx * ny];
         let patches: Vec<f32> = (0..n * ny * 2).map(|_| rng.range(0.3, 1.7)).collect();
         for k in 0..n {
             for j in 0..ny {
+                let row_ease = ease((j as f32 / ny as f32 - 0.05) * 5.0);
+                let patch_base = (k * ny + j / 3) * 2;
                 for i in 0..nx {
                     let u = i as f32 / (nx - 1) as f32 * 2.0 - 1.0;
-                    let grown = 1.0
+                    grown_tab[at(k, i, j)] = 1.0
                         + self.excess
                             * u.abs().powf(2.2)
-                            * patches[(k * ny + j / 3) * 2 + usize::from(u > 0.0)]
-                            * ease((j as f32 / ny as f32 - 0.05) * 5.0);
-                    let mut tie = |i2: usize, j2: usize, more: f32, pull: f32| {
-                        let (a, b) = (at(k, i, j), at(k, i2, j2));
-                        threads.push(Thread {
-                            a: a as u32,
-                            b: b as u32,
-                            rest: flat[a].distance(flat[b]) * more,
-                            pull,
-                        });
-                    };
+                            * patches[patch_base + usize::from(u > 0.0)]
+                            * row_ease;
+                }
+            }
+        }
+        let v_stride = (ny - 1) * nx;
+        let h_stride = ny * (nx - 1);
+        let d_stride = (ny - 1) * (nx - 1);
+        let by_stride = ny.saturating_sub(2) * nx;
+        let bx_stride = ny * nx.saturating_sub(2);
+        let half_d = 0.5 * 0.35;
+        let half_by = 0.5 * (0.03 + 0.20 * self.stiff);
+        let half_bx = 0.5 * (0.10 + 0.45 * self.stiff);
+        let b5_rows = (0..ny.saturating_sub(5))
+            .take_while(|&j| 1.0 - ease(j as f32 / ny as f32 * 3.2) > 0.0)
+            .count();
+        let mut rest_v = vec![0.0_f32; n * v_stride];
+        let mut rest_h = vec![0.0_f32; n * h_stride];
+        let mut rest_d1 = vec![0.0_f32; n * d_stride];
+        let mut rest_d2 = vec![0.0_f32; n * d_stride];
+        let mut rest_by = vec![0.0_f32; n * by_stride];
+        let mut rest_bx = vec![0.0_f32; n * bx_stride];
+        let mut rest_b5 = vec![0.0_f32; n * b5_rows * nx];
+        let b5_hp: Vec<f32> = (0..b5_rows)
+            .map(|j| 0.5 * 0.75 * (1.0 - ease(j as f32 / ny as f32 * 3.2)) * self.stiff)
+            .collect();
+        for k in 0..n {
+            let kb = k * ny * nx;
+            for j in 0..ny {
+                for i in 0..nx {
+                    let a = kb + j * nx + i;
+                    let grown = grown_tab[a];
+                    let fa = flat[a];
                     if j + 1 < ny {
-                        tie(i, j + 1, grown, 1.0);
+                        rest_v[k * v_stride + j * nx + i] = fa.distance(flat[a + nx]) * grown * 0.5;
                     }
                     if i + 1 < nx {
-                        tie(i + 1, j, 1.0, 1.0);
+                        rest_h[k * h_stride + j * (nx - 1) + i] = fa.distance(flat[a + 1]) * 0.5;
                         if j + 1 < ny {
-                            tie(i + 1, j + 1, 0.5 + 0.5 * grown, 0.35);
+                            rest_d1[k * d_stride + j * (nx - 1) + i] =
+                                fa.distance(flat[a + nx + 1]) * (0.5 + 0.5 * grown) * half_d;
                         }
                     }
                     if i > 0 && j + 1 < ny {
-                        tie(i - 1, j + 1, 0.5 + 0.5 * grown, 0.35);
+                        rest_d2[k * d_stride + j * (nx - 1) + (i - 1)] =
+                            fa.distance(flat[a + nx - 1]) * (0.5 + 0.5 * grown) * half_d;
                     }
-                    // leather resists folding, across more than along
                     if j + 2 < ny {
-                        tie(i, j + 2, grown, 0.03 + 0.20 * self.stiff);
+                        rest_by[k * by_stride + j * nx + i] =
+                            fa.distance(flat[a + 2 * nx]) * grown * half_by;
                     }
-                    // the base is as thick as a finger and bends in a wide arc
-                    let thick = 1.0 - ease(j as f32 / ny as f32 * 3.2);
-                    if j + 5 < ny && thick > 0.0 {
-                        tie(i, j + 5, 1.0, 0.75 * thick * self.stiff);
+                    if j < b5_rows {
+                        rest_b5[(k * b5_rows + j) * nx + i] =
+                            fa.distance(flat[a + 5 * nx]) * b5_hp[j];
                     }
                     if i + 2 < nx {
-                        tie(i + 2, j, 1.0, 0.10 + 0.45 * self.stiff);
+                        rest_bx[k * bx_stride + j * (nx - 2) + i] =
+                            fa.distance(flat[a + 2]) * half_bx;
                     }
                 }
             }
@@ -298,58 +387,186 @@ impl Drape {
             .map(|_| (rng.range(0.7, 1.35), rng.next_u64() as u32))
             .collect();
         let eddy = rng.next_u64() as u32;
-        let fixed = |q: usize| (q / nx) % ny < held;
-        let start = p.clone();
-        let mut v = vec![Vec3::ZERO; p.len()];
+        let mut vx = vec![0.0_f32; count];
+        let mut vy = vec![0.0_f32; count];
+        let mut vz = vec![0.0_f32; count];
+        let mut old_x = vec![0.0_f32; count];
+        let mut old_y = vec![0.0_f32; count];
+        let mut old_z = vec![0.0_f32; count];
+
         let (step, steps) = (0.05_f32, 220);
+        let inv_step_damp = 0.98 / step;
         let speed = self.stream.length().max(0.05) * self.eddies;
+        let floor = self.floor;
+        let held_c = held.min(ny);
+        let strap_len = ny * nx;
+        let dm = nx - 1;
+
         for s in 0..steps {
             let now = s as f32 * step;
-            let old = p.clone();
-            for q in 0..p.len() {
-                if fixed(q) {
-                    continue;
+            old_x.copy_from_slice(&px);
+            old_y.copy_from_slice(&py);
+            old_z.copy_from_slice(&pz);
+            for (k, &(heavy, seed)) in own.iter().enumerate() {
+                let kb = k * strap_len;
+                let grav = self.weight * heavy;
+                for q in kb + held_c * nx..kb + strap_len {
+                    let (cx, cy, cz) = (px[q], py[q], pz[q]);
+                    let swx = wander(cy * 5.0 + now * 0.12, eddy)
+                        + 0.5 * wander(cz * 9.0 - now * 0.1, seed);
+                    let swy = wander(cx * 6.5 - now * 0.1, eddy ^ 5)
+                        + 0.5 * wander(cx * 8.0 + cz * 3.0, seed ^ 5);
+                    let swz = wander(cx * 4.0 + cy * 4.0 + now * 0.14, eddy ^ 9)
+                        + 0.8 * wander(cy * 7.0 + cx * 3.0, seed ^ 9);
+                    let vnx = vx[q] + (self.stream.x + swx * speed - vx[q]) * (2.2 * step);
+                    let vny = vy[q] + ((self.stream.y + swy * speed - vy[q]) * 2.2 - grav) * step;
+                    let vnz = vz[q] + (self.stream.z + swz * speed - vz[q]) * (2.2 * step);
+                    vx[q] = vnx;
+                    vy[q] = vny;
+                    vz[q] = vnz;
+                    px[q] = cx + vnx * step;
+                    py[q] = cy + vny * step;
+                    pz[q] = cz + vnz * step;
                 }
-                let (heavy, seed) = own[q / (nx * ny)];
-                let c = p[q];
-                // eddies of a hand's breadth and more, a few of them each strap's own
-                let swirl = Vec3::new(
-                    wander(c.y * 5.0 + now * 0.12, eddy)
-                        + 0.5 * wander(c.z * 9.0 - now * 0.1, seed),
-                    1.0 * wander(c.x * 6.5 - now * 0.1, eddy ^ 5)
-                        + 0.5 * wander(c.x * 8.0 + c.z * 3.0, seed ^ 5),
-                    wander(c.x * 4.0 + c.y * 4.0 + now * 0.14, eddy ^ 9)
-                        + 0.8 * wander(c.y * 7.0 + c.x * 3.0, seed ^ 9),
-                );
-                let water = self.stream + swirl * speed;
-                let push = (water - v[q]) * 2.2 - Vec3::Y * (self.weight * heavy);
-                v[q] += push * step;
-                p[q] += v[q] * step;
             }
             // at the end it only has to get its lengths right
-            for _ in 0..if s + 20 < steps { 14 } else { 45 } {
-                for t in &threads {
-                    let (a, b) = (t.a as usize, t.b as usize);
-                    let d = p[b] - p[a];
-                    let long = d.length().max(1e-6);
-                    let fix = d * ((long - t.rest) / long * 0.5 * t.pull);
-                    p[a] += fix;
-                    p[b] -= fix;
+            let iters = if s + 20 < steps { 14 } else { 45 };
+            for _ in 0..iters {
+                for k in 0..n {
+                    let kb = k * strap_len;
+                    let pxk = &mut px[kb..kb + strap_len];
+                    let pyk = &mut py[kb..kb + strap_len];
+                    let pzk = &mut pz[kb..kb + strap_len];
+                    let rv = &rest_v[k * v_stride..];
+                    let rh = &rest_h[k * h_stride..];
+                    let rd1 = &rest_d1[k * d_stride..];
+                    let rd2 = &rest_d2[k * d_stride..];
+                    let rby = &rest_by[k * by_stride..];
+                    let rbx = &rest_bx[k * bx_stride..];
+                    let rb5 = &rest_b5[k * b5_rows * nx..];
+
+                    // Vertical (even then odd rows) — split_at_mut proves zero aliasing for SIMD.
+                    for phase in 0..2 {
+                        for j in (phase..ny - 1).step_by(2) {
+                            let r = j * nx;
+                            let r2 = r + nx;
+                            let (ax, bx) = pxk.split_at_mut(r2);
+                            let (ay, by) = pyk.split_at_mut(r2);
+                            let (az, bz) = pzk.split_at_mut(r2);
+                            solve_slice_pair(
+                                (&mut ax[r..r + nx], &mut ay[r..r + nx], &mut az[r..r + nx]),
+                                (&mut bx[..nx], &mut by[..nx], &mut bz[..nx]),
+                                &rv[r..r + nx],
+                                0.5,
+                            );
+                        }
+                    }
+                    // Horizontal (even then odd columns).
+                    for j in 0..ny {
+                        let r = j * nx;
+                        let ro = j * dm;
+                        for i in (0..dm).step_by(2) {
+                            solve_pair(pxk, pyk, pzk, r + i, r + i + 1, rh[ro + i], 0.5);
+                        }
+                        for i in (1..dm).step_by(2) {
+                            solve_pair(pxk, pyk, pzk, r + i, r + i + 1, rh[ro + i], 0.5);
+                        }
+                    }
+                    // Diagonals (even then odd rows) — split_at_mut proves zero aliasing for SIMD.
+                    for phase in 0..2 {
+                        for j in (phase..ny - 1).step_by(2) {
+                            let r = j * nx;
+                            let r2 = r + nx;
+                            let ro = j * dm;
+                            let (ax, bx) = pxk.split_at_mut(r2);
+                            let (ay, by) = pyk.split_at_mut(r2);
+                            let (az, bz) = pzk.split_at_mut(r2);
+                            solve_slice_pair(
+                                (&mut ax[r..r + dm], &mut ay[r..r + dm], &mut az[r..r + dm]),
+                                (&mut bx[1..1 + dm], &mut by[1..1 + dm], &mut bz[1..1 + dm]),
+                                &rd1[ro..ro + dm],
+                                half_d,
+                            );
+                            solve_slice_pair(
+                                (&mut ax[r + 1..r + 1 + dm], &mut ay[r + 1..r + 1 + dm], &mut az[r + 1..r + 1 + dm]),
+                                (&mut bx[..dm], &mut by[..dm], &mut bz[..dm]),
+                                &rd2[ro..ro + dm],
+                                half_d,
+                            );
+                        }
+                    }
+                    // Along-strand bending (j -> j + 2).
+                    if ny > 2 {
+                        for j in 0..ny - 2 {
+                            let r = j * nx;
+                            let r2 = r + 2 * nx;
+                            let (ax, bx) = pxk.split_at_mut(r2);
+                            let (ay, by) = pyk.split_at_mut(r2);
+                            let (az, bz) = pzk.split_at_mut(r2);
+                            solve_slice_pair(
+                                (&mut ax[r..r + nx], &mut ay[r..r + nx], &mut az[r..r + nx]),
+                                (&mut bx[..nx], &mut by[..nx], &mut bz[..nx]),
+                                &rby[r..r + nx],
+                                half_by,
+                            );
+                        }
+                    }
+                    // Thick base arc bending (j -> j + 5).
+                    for (j, &hp) in b5_hp.iter().enumerate() {
+                        let r = j * nx;
+                        let r2 = r + 5 * nx;
+                        let (ax, bx) = pxk.split_at_mut(r2);
+                        let (ay, by) = pyk.split_at_mut(r2);
+                        let (az, bz) = pzk.split_at_mut(r2);
+                        solve_slice_pair(
+                            (&mut ax[r..r + nx], &mut ay[r..r + nx], &mut az[r..r + nx]),
+                            (&mut bx[..nx], &mut by[..nx], &mut bz[..nx]),
+                            &rb5[r..r + nx],
+                            hp,
+                        );
+                    }
+                    // Cross-strand bending (i -> i + 2).
+                    if nx > 2 {
+                        let bxm = nx - 2;
+                        for j in 0..ny {
+                            let r = j * nx;
+                            let ro = j * bxm;
+                            for i in 0..bxm {
+                                solve_pair(pxk, pyk, pzk, r + i, r + i + 2, rbx[ro + i], half_bx);
+                            }
+                        }
+                    }
                 }
                 for &(a, b) in &welds {
-                    let mid = (p[a] + p[b]) * 0.5;
-                    (p[a], p[b]) = (mid, mid);
+                    let mx = (px[a] + px[b]) * 0.5;
+                    let my = (py[a] + py[b]) * 0.5;
+                    let mz = (pz[a] + pz[b]) * 0.5;
+                    px[a] = mx;
+                    px[b] = mx;
+                    py[a] = my;
+                    py[b] = my;
+                    pz[a] = mz;
+                    pz[b] = mz;
                 }
-                for (q, p) in p.iter_mut().enumerate() {
-                    if fixed(q) {
-                        *p = start[q];
-                    }
-                    p.y = p.y.max(self.floor);
+                for k in 0..n {
+                    let kb = k * strap_len;
+                    let fix_end = kb + held_c * nx;
+                    px[kb..fix_end].copy_from_slice(&start_x[kb..fix_end]);
+                    py[kb..fix_end].copy_from_slice(&start_y[kb..fix_end]);
+                    pz[kb..fix_end].copy_from_slice(&start_z[kb..fix_end]);
+                }
+                for y in &mut py {
+                    *y = y.max(floor);
                 }
             }
-            for q in 0..p.len() {
-                v[q] = (p[q] - old[q]) / step * 0.98;
+            for q in 0..count {
+                vx[q] = (px[q] - old_x[q]) * inv_step_damp;
+                vy[q] = (py[q] - old_y[q]) * inv_step_damp;
+                vz[q] = (pz[q] - old_z[q]) * inv_step_damp;
             }
+        }
+        for q in 0..count {
+            p[q] = Vec3::new(px[q], py[q], pz[q]);
         }
 
         let mut normals = vec![Vec3::ZERO; p.len()];

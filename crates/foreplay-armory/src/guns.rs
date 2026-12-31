@@ -129,14 +129,35 @@ pub fn colour(stuff: Stuff, tint: f32) -> ([f32; 3], Finish) {
 
 #[derive(Default)]
 pub(crate) struct Bench {
-    pub(crate) m: BuildingModel,
+    buckets: Vec<(Look, PieceMesh)>,
 }
 
 impl Bench {
     pub(crate) fn put(&mut self, mesh: PieceMesh, look: Look) {
-        self.m.tint = look.1;
-        self.m.once(mesh, look.0);
-        self.m.tint = 0.0;
+        if mesh.indices.is_empty() {
+            return;
+        }
+        let tint = if look.1 == 0.0 { 0.0 } else { look.1 };
+        let key = (look.0, tint.to_bits());
+        let dst = if let Some((_, m)) = self.buckets.iter_mut().find(|((s, t), _)| (*s, t.to_bits()) == key) {
+            m
+        } else {
+            self.buckets.push(((look.0, tint), PieceMesh::default()));
+            &mut self.buckets.last_mut().expect("just pushed").1
+        };
+        let base = dst.vertices.len() as u32;
+        dst.vertices.extend_from_slice(&mesh.vertices);
+        dst.indices.extend(mesh.indices.iter().map(|&i| i + base));
+    }
+
+    pub(crate) fn finish(self) -> BuildingModel {
+        let mut m = BuildingModel::default();
+        for ((stuff, tint), mesh) in self.buckets {
+            m.tint = tint;
+            m.once(mesh, stuff);
+        }
+        m.tint = 0.0;
+        m
     }
 
     /// The same on both sides.
@@ -688,7 +709,7 @@ pub fn gun(what: Gun) -> (BuildingModel, Marks) {
         Gun::Marksman => marksman(),
         Gun::Coil => coil(),
     };
-    (b.m, marks)
+    (b.finish(), marks)
 }
 
 #[cfg(test)]
@@ -700,6 +721,7 @@ mod tests {
         for what in Gun::ALL {
             let (m, marks) = gun(what);
             let t = m.triangles(0);
+            assert!(m.shapes.len() <= 16, "{what:?} shapes {}", m.shapes.len());
             assert!((4_000..60_000).contains(&t), "{what:?} {t}");
             let all: Vec<(Stuff, DVec3)> = m
                 .pieces
@@ -713,7 +735,7 @@ mod tests {
                 })
                 .collect();
             let (lo, hi) = all.iter().fold((DVec3::MAX, DVec3::MIN), |(lo, hi), (_, p)| (lo.min(*p), hi.max(*p)));
-            println!("{what:?} {t} triangles, from {lo:.3} to {hi:.3}");
+            println!("{what:?} {t} triangles, {} shapes, from {lo:.3} to {hi:.3}", m.shapes.len());
             assert!(lo.is_finite() && hi.is_finite());
             assert!((hi.z - marks.muzzle.z).abs() < 0.006, "{what:?} ends at {}", hi.z);
             assert!(hi.x < 0.07 && lo.x > -0.07, "{what:?} {lo} {hi}");

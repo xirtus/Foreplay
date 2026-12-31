@@ -1,5 +1,7 @@
 pub mod anatomy;
 pub mod arbor_nanite_gpu;
+pub mod arbor_workgraph_pass;
+pub mod flora_cwbvh_bridge;
 pub mod atmosphere;
 pub mod benchmark;
 pub mod det_math;
@@ -8,11 +10,14 @@ pub mod canvas2d;
 pub mod canvas2d_gpu;
 pub mod celestial;
 pub mod cine_postprocess;
+pub mod clob_v2;
 pub mod clustered_decals;
 pub mod clustered_lighting;
 pub mod console_magic;
 pub mod continuum;
 pub mod continuum_vfx;
+pub mod crowd_impostor;
+pub mod crowd_renderer;
 pub mod iguazu;
 pub mod cwbvh_batch_ray;
 pub mod destructible_meshlet;
@@ -47,6 +52,8 @@ pub mod gpu_scratch;
 pub mod gpu_visbuf_3dgs_sr;
 pub mod hybrid_rt_gi;
 pub mod hybrid_visbuf_sdf;
+pub mod instinct_crowd_gpu;
+pub mod instinct_skin_palette;
 pub mod late_frame_warp;
 pub mod lightmapper_bake;
 pub mod lumen_vsm_hair_volumes;
@@ -85,6 +92,7 @@ pub mod persona_crowd_anim_gpu;
 pub mod persona_frame_graph;
 pub mod persona_gpu;
 pub mod persona_hair_gpu;
+pub mod persona_person_gpu;
 pub mod persona_portrait;
 pub mod persona_skin_eye_gpu;
 pub mod pipeline;
@@ -92,6 +100,7 @@ pub mod pipeline_cache;
 pub mod precipitation;
 pub mod presentation;
 pub mod rays_house;
+pub use rays_house::pipeline::{PIXSOMA_V2_WEIGHTS_ENV, RealVideoPostConfig};
 pub mod screen_space_gi;
 pub mod sexos_gpu;
 pub mod shader;
@@ -137,7 +146,13 @@ pub use celestial::{
 };
 pub use cine_postprocess::{
     COLOR_GRADE_LUT_LEN, COLOR_GRADE_LUT_SIZE, CineCameraLens, ColorGradeLut3D, ColorGradePreset,
-    FilmPostConfig, FilmPostReceipt, UnifiedFilmPostPass,
+    FilmPostConfig, FilmPostReceipt, REAL_VIDEO_FLAG_LOCKED_TEXT_UI, RealVideoGpuTiming,
+    RealVideoGuidePixel, TemporalCinemaConfig, TemporalCinemaStabilizerGpuRunner,
+    TemporalExposureState, UnifiedFilmPostPass,
+};
+pub use clob_v2::{
+    CLOB_V2_MAGIC, CLOB_V2_TOTAL_BYTES, ClobV2, ClobV2Error, PAIRED_CARTRIDGE_BYTES,
+    ShadowFloor32,
 };
 pub use clustered_lighting::{
     CLUSTER_BINNING_COMPUTE_WGSL, CSM_CASCADE_COUNT, ClusterAabb, ClusterGridConfig,
@@ -286,7 +301,8 @@ pub use persona_frame_graph::{
 };
 pub use persona_gpu::{
     PERSONA_DEFORM_COMPUTE_WGSL, PERSONA_HAIR_CARD_WGSL, PERSONA_MESH_SSS_WGSL,
-    PERSONA_SKIN_SSS_WGSL, PersonaAuthoredSkinChannels, PersonaCharacterSubmesh,
+    PERSONA_SKIN_SSS_WGSL, PersonaAuthoredSkinChannels, PersonaCameraOverride,
+    PersonaCharacterSubmesh,
     PersonaDeformUniforms, PersonaEyeIrisAuthored, PersonaEyeLookOverride, PersonaGpuFrameDispatch,
     PersonaHairCardQuadGpu, PersonaHairUniforms, PersonaLineupEntry, PersonaLodBudget,
     PersonaMeshInput, PersonaSkinFrameUniforms, PersonaSkinningMode, PersonaStudioLightingOverride,

@@ -134,8 +134,9 @@ impl Swing {
         let along = pad.along.normalize_or(Vec3::Z);
         let across = (Vec3::X - along * along.x).normalize_or(Vec3::Y);
         let own = Mat3::from_cols(along, across.cross(along), across).transpose();
-        // One at the side is moved out onto the skin, if it is written down deeper.
-        if pad.both_sides {
+        // Project side pads onto the skin. The udder's paired quarters hang
+        // between the legs, where projecting outwards would bind them to the thighs.
+        if pad.both_sides && !matches!(pad.name, "fore udder" | "hind udder") {
             let beside = |v: &Vec3| ((own * (*v - pad.centre)) / pad.half).truncate().length();
             let near = body.vertices[..body.under.len()].iter().map(|v| v.pos).filter(|v| v.x * side > 0.0);
             if let Some(skin) = near.filter(|v| beside(v) < 0.8).max_by(|a, b| (a.x * side).total_cmp(&(b.x * side))) {
@@ -361,7 +362,7 @@ impl Soft {
         let before: Vec<Vec3> = all[..skin].iter().map(|v| v.0).collect();
         let normals: Vec<Vec3> = all.iter().map(|v| v.1).collect();
         for s in &self.swings {
-            let off = (s.off + s.vel * self.left) * self.amount;
+            let off = (s.off + s.vel * self.left).clamp_length_max(REACH * s.pad.deep) * self.amount;
             for &(i, rides, swells) in &s.skin {
                 let i = i as usize;
                 all[i].0 += off * rides + normals[i] * (s.swells * swells * self.amount);

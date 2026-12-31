@@ -61,11 +61,22 @@ impl Grid {
     /// The box around the rock.
     #[must_use]
     pub fn bounds(&self) -> (Vec3, Vec3) {
+        let [nx, ny, nz] = self.n;
         let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        for (i, _) in self.v.iter().enumerate().filter(|(_, d)| **d < 0.0) {
-            let p = self.place(i);
-            lo = lo.min(p);
-            hi = hi.max(p);
+        let mut idx = 0usize;
+        for z in 0..nz {
+            let pz = self.origin.z + z as f32 * self.h;
+            for y in 0..ny {
+                let py = self.origin.y + y as f32 * self.h;
+                for x in 0..nx {
+                    if self.v[idx] < 0.0 {
+                        let p = Vec3::new(self.origin.x + x as f32 * self.h, py, pz);
+                        lo = lo.min(p);
+                        hi = hi.max(p);
+                    }
+                    idx += 1;
+                }
+            }
         }
         (lo, hi)
     }
@@ -73,10 +84,30 @@ impl Grid {
     pub fn close(&mut self) {
         let [nx, ny, nz] = self.n;
         let e = self.h * 0.5;
-        for (i, d) in self.v.iter_mut().enumerate() {
-            let (x, y, z) = (i % nx, i / nx % ny, i / (nx * ny));
-            if x < 2 || y < 2 || z < 2 || x + 2 >= nx || y + 2 >= ny || z + 2 >= nz {
-                *d = d.max(e);
+        let nxy = nx * ny;
+        for z in 0..nz {
+            let z_edge = z < 2 || z + 2 >= nz;
+            let z_off = z * nxy;
+            if z_edge {
+                for d in &mut self.v[z_off..z_off + nxy] {
+                    *d = d.max(e);
+                }
+                continue;
+            }
+            for y in 0..ny {
+                let y_off = z_off + y * nx;
+                if y < 2 || y + 2 >= ny {
+                    for d in &mut self.v[y_off..y_off + nx] {
+                        *d = d.max(e);
+                    }
+                } else {
+                    for x in 0..2.min(nx) {
+                        self.v[y_off + x] = self.v[y_off + x].max(e);
+                    }
+                    for x in nx.saturating_sub(2)..nx {
+                        self.v[y_off + x] = self.v[y_off + x].max(e);
+                    }
+                }
             }
         }
     }
@@ -101,36 +132,12 @@ impl Grid {
     /// The same for another field on this grid.
     #[must_use]
     pub fn sample_of(&self, v: &[f32], p: Vec3) -> f32 {
-        let q = (p - self.origin) / self.h;
-        let mut i = [0usize; 3];
-        let mut t = [0f32; 3];
-        for a in 0..3 {
-            let c = q[a].clamp(0.0, (self.n[a] - 1) as f32);
-            i[a] = (c as usize).min(self.n[a] - 2);
-            t[a] = c - i[a] as f32;
-        }
-        let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        let e = |y: usize, z: usize| {
-            let k = i[0] + self.n[0] * (i[1] + y + self.n[1] * (i[2] + z));
-            l(v[k], v[k + 1], t[0])
-        };
-        l(l(e(0, 0), e(1, 0), t[1]), l(e(0, 1), e(1, 1), t[1]), t[2])
+        sample_raw(v, self.n, self.origin, self.h, p)
     }
     /// Direction of steepest rise at a grid point, length 1 (or 0 on the border).
     #[must_use]
     pub fn slope(&self, i: usize) -> Vec3 {
-        let [nx, ny, nz] = self.n;
-        let (x, y, z) = (i % nx, i / nx % ny, i / (nx * ny));
-        if x == 0 || y == 0 || z == 0 || x + 1 == nx || y + 1 == ny || z + 1 == nz {
-            return Vec3::ZERO;
-        }
-        let v = &self.v;
-        Vec3::new(
-            v[i + 1] - v[i - 1],
-            v[i + nx] - v[i - nx],
-            v[i + nx * ny] - v[i - nx * ny],
-        )
-        .normalize_or_zero()
+        slope_in(&self.v, self.n, i)
     }
     #[must_use]
     pub fn gradient(&self, p: Vec3) -> Vec3 {
@@ -143,73 +150,41 @@ impl Grid {
     /// than a half.
     #[must_use]
     pub fn solid(&self, radius: f32) -> Vec<f32> {
-        let k = 1.0 / self.h;
-        let mut o: Vec<f32> = self
-            .v
-            .iter()
-            .map(|d| (0.5 - d * k).clamp(0.0, 1.0))
-            .collect();
-        // two box passes an axis are close to a round falloff
-        let r = ((radius * k * 0.62).round() as usize).max(1);
-        for axis in 0..3 {
-            for _ in 0..2 {
-                self.blur(&mut o, axis, r);
-            }
-        }
-        o
+        let mut out = vec![0.0f32; self.v.len()];
+        let mut tmp = vec![0.0f32; self.v.len()];
+        self.solid_into(radius, &mut out, &mut tmp);
+        out
     }
-    fn blur(&self, v: &mut Vec<f32>, axis: usize, r: usize) {
-        let [nx, ny, nz] = self.n;
-        let line = |src: &dyn Fn(usize) -> f32, n: usize, put: &mut dyn FnMut(usize, f32)| {
-            // air beyond the grid
-            let g = |i: isize| {
-                if i < 0 || i >= n as isize {
-                    0.0
-                } else {
-                    f64::from(src(i as usize))
-                }
-            };
-            let r = r as isize;
-            let w = 1.0 / (2 * r + 1) as f64;
-            let mut s: f64 = (-r..=r).map(&g).sum();
-            for i in 0..n as isize {
-                put(i as usize, (s * w) as f32);
-                s += g(i + r + 1) - g(i - r);
+
+    /// Reusable-buffer version of [`Grid::solid`]. Fuses `clamp + 2x blur_x + 2x blur_y` inside
+    /// L2-resident per-layer scratch buffers, then streams `2x blur_z` with zero transpose.
+    pub(crate) fn solid_into(&self, radius: f32, out: &mut Vec<f32>, tmp: &mut Vec<f32>) {
+        let len = self.v.len();
+        out.resize(len, 0.0);
+        tmp.resize(len, 0.0);
+        let [nx, ny, _] = self.n;
+        let nxy = nx * ny;
+        let k = 1.0 / self.h;
+        let r = ((radius * k * 0.62).round() as usize).max(1);
+        let src = &self.v;
+        // Pass 1: fuse clamp + 2x blur_x + 2x blur_y per z-layer in L2-resident scratch.
+        layers(tmp, nxy, |z, out_z| {
+            let z_src = &src[z * nxy..(z + 1) * nxy];
+            let mut scratch = vec![0.0f32; nxy];
+            let mut sum = vec![0.0f64; nx];
+            for (dst, &d) in scratch.iter_mut().zip(z_src) {
+                *dst = (0.5 - d * k).clamp(0.0, 1.0);
             }
-        };
-        let src = std::mem::take(v);
-        let mut out = vec![0.0; src.len()];
-        if axis == 2 {
-            // work on layers of constant y, then put them back
-            let mut t = vec![0.0; src.len()];
-            layers(&mut t, nx * nz, |y, l| {
-                for x in 0..nx {
-                    line(&|z| src[x + nx * (y + ny * z)], nz, &mut |z, q| {
-                        l[x + nx * z] = q;
-                    });
-                }
-            });
-            layers(&mut out, nx * ny, |z, l| {
-                for y in 0..ny {
-                    let a = nx * (z + nz * y);
-                    l[nx * y..nx * (y + 1)].copy_from_slice(&t[a..a + nx]);
-                }
-            });
-        } else {
-            layers(&mut out, nx * ny, |z, l| {
-                let s = &src[z * nx * ny..(z + 1) * nx * ny];
-                if axis == 0 {
-                    for y in 0..ny {
-                        line(&|x| s[x + nx * y], nx, &mut |x, q| l[x + nx * y] = q);
-                    }
-                } else {
-                    for x in 0..nx {
-                        line(&|y| s[x + nx * y], ny, &mut |y, q| l[x + nx * y] = q);
-                    }
-                }
-            });
-        }
-        *v = out;
+            blur_x_slice(&scratch, out_z, nx, ny, r);
+            blur_x_slice(out_z, &mut scratch, nx, ny, r);
+            blur_y_slice(&scratch, out_z, nx, ny, r, &mut sum);
+            blur_y_slice(out_z, &mut scratch, nx, ny, r, &mut sum);
+            out_z.copy_from_slice(&scratch);
+        });
+        // Pass 2: 2x z-axis box blur streaming sequentially through L2-resident layer sums.
+        blur_z(tmp, out, self.n, r);
+        blur_z(out, tmp, self.n, r);
+        std::mem::swap(out, tmp);
     }
     /// A grid of cells three times as wide. Pits and hairline cracks are averaged away.
     #[must_use]
@@ -276,4 +251,197 @@ impl Grid {
             }
         }
     }
+}
+
+/// Trilinear sample of raw scalar buffer `v` on grid `(n, origin, h)`.
+#[inline]
+pub(crate) fn sample_raw(v: &[f32], n: [usize; 3], origin: Vec3, h: f32, p: Vec3) -> f32 {
+    let q = (p - origin) / h;
+    let mut i = [0usize; 3];
+    let mut t = [0f32; 3];
+    for a in 0..3 {
+        let c = q[a].clamp(0.0, (n[a] - 1) as f32);
+        i[a] = (c as usize).min(n[a] - 2);
+        t[a] = c - i[a] as f32;
+    }
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let e = |y: usize, z: usize| {
+        let k = i[0] + n[0] * (i[1] + y + n[1] * (i[2] + z));
+        lerp(v[k], v[k + 1], t[0])
+    };
+    lerp(
+        lerp(e(0, 0), e(1, 0), t[1]),
+        lerp(e(0, 1), e(1, 1), t[1]),
+        t[2],
+    )
+}
+
+/// Direction of steepest rise in raw SDF buffer `v` at flat index `i` (length 1, or 0 on border).
+#[inline]
+pub(crate) fn slope_in(v: &[f32], n: [usize; 3], i: usize) -> Vec3 {
+    let [nx, ny, nz] = n;
+    let nxy = nx * ny;
+    let z = i / nxy;
+    let rem = i - z * nxy;
+    let y = rem / nx;
+    let x = rem - y * nx;
+    if x == 0 || y == 0 || z == 0 || x + 1 == nx || y + 1 == ny || z + 1 == nz {
+        return Vec3::ZERO;
+    }
+    Vec3::new(
+        v[i + 1] - v[i - 1],
+        v[i + nx] - v[i - nx],
+        v[i + nxy] - v[i - nxy],
+    )
+    .normalize_or_zero()
+}
+
+fn blur_x_slice(src: &[f32], dst: &mut [f32], nx: usize, ny: usize, r: usize) {
+    let w = 1.0 / (2 * r + 1) as f64;
+    let init_end = r.min(nx - 1);
+    let mid_end = nx.saturating_sub(r + 1);
+    for y in 0..ny {
+        let row = &src[y * nx..(y + 1) * nx];
+        let out = &mut dst[y * nx..(y + 1) * nx];
+        let mut s = 0.0f64;
+        for &val in &row[..=init_end] {
+            s += f64::from(val);
+        }
+        if r < mid_end {
+            for x in 0..r {
+                out[x] = (s * w) as f32;
+                s += f64::from(row[x + r + 1]);
+            }
+            for x in r..mid_end {
+                out[x] = (s * w) as f32;
+                s += f64::from(row[x + r + 1]) - f64::from(row[x - r]);
+            }
+            for x in mid_end..nx {
+                out[x] = (s * w) as f32;
+                s -= f64::from(row[x - r]);
+            }
+        } else {
+            for x in 0..nx {
+                out[x] = (s * w) as f32;
+                if x + r + 1 < nx {
+                    s += f64::from(row[x + r + 1]);
+                }
+                if x >= r {
+                    s -= f64::from(row[x - r]);
+                }
+            }
+        }
+    }
+}
+
+fn blur_y_slice(
+    src: &[f32],
+    dst: &mut [f32],
+    nx: usize,
+    ny: usize,
+    r: usize,
+    sum: &mut [f64],
+) {
+    let w = 1.0 / (2 * r + 1) as f64;
+    sum.fill(0.0);
+    let init_end = r.min(ny - 1);
+    for y in 0..=init_end {
+        let row = &src[y * nx..(y + 1) * nx];
+        for x in 0..nx {
+            sum[x] += f64::from(row[x]);
+        }
+    }
+    let mid_end = ny.saturating_sub(r + 1);
+    if r < mid_end {
+        for y in 0..r {
+            let out = &mut dst[y * nx..(y + 1) * nx];
+            let add = &src[(y + r + 1) * nx..(y + r + 2) * nx];
+            for x in 0..nx {
+                out[x] = (sum[x] * w) as f32;
+                sum[x] += f64::from(add[x]);
+            }
+        }
+        for y in r..mid_end {
+            let out = &mut dst[y * nx..(y + 1) * nx];
+            let add = &src[(y + r + 1) * nx..(y + r + 2) * nx];
+            let sub = &src[(y - r) * nx..(y - r + 1) * nx];
+            for x in 0..nx {
+                out[x] = (sum[x] * w) as f32;
+                sum[x] += f64::from(add[x]) - f64::from(sub[x]);
+            }
+        }
+        for y in mid_end..ny {
+            let out = &mut dst[y * nx..(y + 1) * nx];
+            let sub = &src[(y - r) * nx..(y - r + 1) * nx];
+            for x in 0..nx {
+                out[x] = (sum[x] * w) as f32;
+                sum[x] -= f64::from(sub[x]);
+            }
+        }
+    } else {
+        for y in 0..ny {
+            let out = &mut dst[y * nx..(y + 1) * nx];
+            for x in 0..nx {
+                out[x] = (sum[x] * w) as f32;
+            }
+            if y + r + 1 < ny {
+                let add = &src[(y + r + 1) * nx..(y + r + 2) * nx];
+                for x in 0..nx {
+                    sum[x] += f64::from(add[x]);
+                }
+            }
+            if y >= r {
+                let sub = &src[(y - r) * nx..(y - r + 1) * nx];
+                for x in 0..nx {
+                    sum[x] -= f64::from(sub[x]);
+                }
+            }
+        }
+    }
+}
+
+/// Separable box blur along z (air = 0 outside the grid), chunked so reads and writes stream
+/// sequentially through an L2-resident layer sum with zero transpose.
+fn blur_z(src: &[f32], dst: &mut [f32], n: [usize; 3], r: usize) {
+    let [nx, ny, nz] = n;
+    let nxy = nx * ny;
+    let w = 1.0 / (2 * r + 1) as f64;
+    let n_chunks = (nz / (r.max(1) * 4)).clamp(1, threads());
+    let per = nz.div_ceil(n_chunks).max(1);
+    std::thread::scope(|sc| {
+        for (c, part) in dst.chunks_mut(per * nxy).enumerate() {
+            let z0 = c * per;
+            let z_len = part.len() / nxy;
+            let z1 = z0 + z_len;
+            sc.spawn(move || {
+                let mut sum = vec![0.0f64; nxy];
+                let init_end = (z0 + r).min(nz - 1);
+                let init_start = z0.saturating_sub(r);
+                for z in init_start..=init_end {
+                    let sl = &src[z * nxy..(z + 1) * nxy];
+                    for k in 0..nxy {
+                        sum[k] += f64::from(sl[k]);
+                    }
+                }
+                for (dz, z) in (z0..z1).enumerate() {
+                    let out = &mut part[dz * nxy..(dz + 1) * nxy];
+                    for k in 0..nxy {
+                        out[k] = (sum[k] * w) as f32;
+                    }
+                    if z + r + 1 < nz {
+                        let add = &src[(z + r + 1) * nxy..(z + r + 2) * nxy];
+                        for k in 0..nxy {
+                            sum[k] += f64::from(add[k]);
+                        }
+                    }
+                    if z >= r {
+                        let sub = &src[(z - r) * nxy..(z - r + 1) * nxy];
+                        for k in 0..nxy {
+                            sum[k] -= f64::from(sub[k]);
+                        }
+                    }
+                }
+            });
+        }
+    });
 }

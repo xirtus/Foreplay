@@ -16,9 +16,10 @@ use foreplay_persona::{
     BodyControlGroup, BodyControlId, BodyControlRegistry, BodyControlSide, BodyControlSpec,
     BodyControlSymmetry, PersonaToolCommand, RAW_EXPRESSION_COUNT, ReaBudgetTarget,
     ReaCharacterSpec, ReaExtractionPlan, ReaIngestStatus, ReaSourceKind, SkinComplexionParams,
-    TOTAL_PSD_CHANNELS,
+    SkinWgslUniforms, SpectralSkinEvaluation, TOTAL_PSD_CHANNELS,
     face_library::{PersonaFaceId, PersonaFacePose},
 };
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
 use super_persona::{
@@ -26,7 +27,9 @@ use super_persona::{
     CommitReceipt, RightsLedger, SuperPersonaIdentitySculpt,
 };
 
+use crate::super_persona_body_studio::BiologicalBodyStudioState;
 use crate::super_persona_instinct::SuperPersonaInstinctState;
+use crate::super_persona_lookdev::StudioLookdevRig;
 use crate::super_persona_physiology::PhysiologyActivityPreset;
 use crate::super_persona_preview::{
     self, PreviewLook, SuperPersonaMacroPreview, SuperPersonaPreview, locate_local_mhr_starter,
@@ -34,7 +37,10 @@ use crate::super_persona_preview::{
 use crate::super_persona_session::{
     PreviewDocumentAgreement, PreviewGeometrySource, SuperPersonaSession,
 };
-use foreplay_render::{WgpuRenderDevice, persona_portrait::render_library_face};
+use foreplay_render::{
+    WgpuRenderDevice,
+    persona_portrait::{PortraitLookdevPreset, render_library_face_with_lookdev},
+};
 
 use crate::theme::{
     CHROMA_CYAN_2D, CHROMA_MAGENTA_AI, STUDIO_OBSIDIAN_TEXT_MUTED, STUDIO_OBSIDIAN_TEXT_NORMAL,
@@ -45,6 +51,58 @@ mod dimensional_playback;
 mod source_intake;
 mod wardrobe;
 pub(crate) use source_intake::{SceneControl, ScenePerson, load_scene_person};
+
+/// Converts a linear-light sRGB component in `[0.0, 1.0]` to an 8-bit sRGB channel.
+fn linear_channel_to_srgb_u8(linear: f32) -> u8 {
+    let c = if linear.is_finite() {
+        linear.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let srgb = if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (srgb.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Converts a live [`SpectralSkinEvaluation`]'s linear dermal albedo to an `egui::Color32` swatch.
+fn spectral_albedo_swatch_color32(spectral: &SpectralSkinEvaluation) -> egui::Color32 {
+    egui::Color32::from_rgb(
+        linear_channel_to_srgb_u8(spectral.albedo_rgb[0]),
+        linear_channel_to_srgb_u8(spectral.albedo_rgb[1]),
+        linear_channel_to_srgb_u8(spectral.albedo_rgb[2]),
+    )
+}
+
+/// Renders a compact live 8-Band Spectral Skin Optics readout + dermal albedo swatch.
+fn draw_spectral_skin_readout(ui: &mut Ui, spectral: &SpectralSkinEvaluation) {
+    let swatch = spectral_albedo_swatch_color32(spectral);
+    ui.horizontal_wrapped(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 14.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 3.0, swatch);
+        ui.painter().rect_stroke(
+            rect,
+            3.0,
+            egui::Stroke::new(1.0, STUDIO_OBSIDIAN_TEXT_MUTED),
+            egui::StrokeKind::Inside,
+        );
+        ui.label(
+            RichText::new(format!(
+                "8-Band Spectral Skin — Burley MFP R {:.2} / G {:.2} / B {:.2} mm | Cyanosis {:.0}% | Erythema {:.0}% | Roughness {:.2}",
+                spectral.subsurface_radii_mm[0],
+                spectral.subsurface_radii_mm[1],
+                spectral.subsurface_radii_mm[2],
+                spectral.cyanosis_index * 100.0,
+                spectral.erythema_index * 100.0,
+                spectral.specular_roughness,
+            ))
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+    });
+}
 
 /// Case-insensitive match for the Super Persona body-control filter. Matches
 /// canonical name, registry label, group label and side label.
@@ -583,6 +641,242 @@ impl FaceBoardPreset {
     }
 }
 
+/// Physical fabric presets driving garment XPBD drape and serialization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FabricPreset {
+    #[default]
+    Cotton,
+    Silk,
+    Denim,
+    HeavyWool,
+    Leather,
+    AthleticMesh,
+}
+
+impl FabricPreset {
+    pub const ALL: [Self; 6] = [
+        Self::Cotton,
+        Self::Silk,
+        Self::Denim,
+        Self::HeavyWool,
+        Self::Leather,
+        Self::AthleticMesh,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Cotton => "Cotton",
+            Self::Silk => "Silk",
+            Self::Denim => "Denim",
+            Self::HeavyWool => "Heavy Wool",
+            Self::Leather => "Leather",
+            Self::AthleticMesh => "Athletic Mesh",
+        }
+    }
+
+    /// `(stiffness, damping, areal_weight_gsm, friction)` physical baseline.
+    #[must_use]
+    pub const fn defaults(self) -> (f32, f32, f32, f32) {
+        match self {
+            Self::Cotton => (0.72, 0.16, 165.0, 0.48),
+            Self::Silk => (0.28, 0.08, 65.0, 0.20),
+            Self::Denim => (0.91, 0.24, 410.0, 0.68),
+            Self::HeavyWool => (0.84, 0.30, 520.0, 0.74),
+            Self::Leather => (0.96, 0.34, 640.0, 0.58),
+            Self::AthleticMesh => (0.42, 0.11, 130.0, 0.32),
+        }
+    }
+}
+
+/// Wired garment XPBD drape profile replacing the old dummy stiffness/damping sliders.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FabricDrapeProfile {
+    pub preset: FabricPreset,
+    pub custom_override: bool,
+    /// Stretch/seam stiffness in `0.05..=1.0`.
+    pub stiffness: f32,
+    /// Velocity drape damping in `0.0..=0.8`.
+    pub damping: f32,
+    /// Fabric areal mass in grams per square metre (`40..=700 g/m²`).
+    pub areal_weight_gsm: f32,
+    /// Skin-to-fabric contact friction coefficient (`0.05..=1.0`).
+    pub friction: f32,
+}
+
+impl Default for FabricDrapeProfile {
+    fn default() -> Self {
+        Self::from_preset(FabricPreset::Cotton)
+    }
+}
+
+impl FabricDrapeProfile {
+    #[must_use]
+    pub const fn from_preset(preset: FabricPreset) -> Self {
+        let (stiffness, damping, areal_weight_gsm, friction) = preset.defaults();
+        Self {
+            preset,
+            custom_override: false,
+            stiffness,
+            damping,
+            areal_weight_gsm,
+            friction,
+        }
+    }
+
+    pub fn apply_preset(&mut self, preset: FabricPreset) {
+        *self = Self::from_preset(preset);
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Derived XPBD stretch compliance in `m/N` (lower = stiffer seam response).
+    #[must_use]
+    pub fn xpbd_compliance(&self) -> f32 {
+        let s = if self.stiffness.is_finite() {
+            self.stiffness.clamp(0.05, 1.0)
+        } else {
+            0.72
+        };
+        let mass_kg_m2 = if self.areal_weight_gsm.is_finite() {
+            self.areal_weight_gsm.clamp(40.0, 700.0) * 0.001
+        } else {
+            0.165
+        };
+        ((1.0 - s).powi(2) * 4.5e-3 + 1.0e-5) / mass_kg_m2.max(0.04)
+    }
+
+    /// Derived bending rigidity factor in `0.0..=1.0`.
+    #[must_use]
+    pub fn bend_stiffness(&self) -> f32 {
+        let s = if self.stiffness.is_finite() {
+            self.stiffness.clamp(0.05, 1.0)
+        } else {
+            0.72
+        };
+        let w_norm = if self.areal_weight_gsm.is_finite() {
+            ((self.areal_weight_gsm - 40.0) / 660.0).clamp(0.0, 1.0)
+        } else {
+            0.2
+        };
+        (0.55 * s + 0.45 * w_norm).clamp(0.02, 1.0)
+    }
+
+    /// Estimated free-hem gravity sag in millimetres under 1 g.
+    #[must_use]
+    pub fn gravity_sag_mm(&self) -> f32 {
+        let d = if self.damping.is_finite() {
+            self.damping.clamp(0.0, 0.8)
+        } else {
+            0.16
+        };
+        let f = if self.friction.is_finite() {
+            self.friction.clamp(0.05, 1.0)
+        } else {
+            0.48
+        };
+        let w_norm = if self.areal_weight_gsm.is_finite() {
+            (self.areal_weight_gsm / 165.0).clamp(0.25, 4.5)
+        } else {
+            1.0
+        };
+        let soft = (1.05 - self.stiffness.clamp(0.05, 1.0)).max(0.05);
+        (14.0 * soft * w_norm * (1.0 - 0.15 * f - 0.08 * d)).clamp(0.3, 95.0)
+    }
+
+    /// Compact one-line summary for UI telemetry.
+    #[must_use]
+    pub fn summary_line(&self) -> String {
+        let mode = if self.custom_override {
+            "custom"
+        } else {
+            "preset"
+        };
+        format!(
+            "{} ({mode}) · {:.0} g/m² · stiff {:.2} · damp {:.2} · fric {:.2} · bend {:.2} · sag {:.1} mm · comp {:.2e}",
+            self.preset.label(),
+            self.areal_weight_gsm,
+            self.stiffness,
+            self.damping,
+            self.friction,
+            self.bend_stiffness(),
+            self.gravity_sag_mm(),
+            self.xpbd_compliance(),
+        )
+    }
+
+    /// Structured serialization summary for garment pipelines and preview manifests.
+    #[must_use]
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "preset": self.preset.label(),
+            "custom_override": self.custom_override,
+            "stiffness": self.stiffness,
+            "damping": self.damping,
+            "areal_weight_gsm": self.areal_weight_gsm,
+            "friction": self.friction,
+            "xpbd_compliance": self.xpbd_compliance(),
+            "bend_stiffness": self.bend_stiffness(),
+            "gravity_sag_mm": self.gravity_sag_mm(),
+        })
+    }
+
+    /// Deterministic FNV-1a 64-bit hash folded into preview invalidation stamps.
+    #[must_use]
+    pub fn revision_hash(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        let mix = |state: &mut u64, bytes: &[u8]| {
+            for &b in bytes {
+                *state ^= u64::from(b);
+                *state = state.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        let mix_f32 = |state: &mut u64, v: f32| {
+            let c = if v.is_finite() && v != 0.0 { v } else { 0.0 };
+            mix(state, &c.to_bits().to_le_bytes());
+        };
+        mix(&mut h, &[self.preset as u8, u8::from(self.custom_override)]);
+        mix_f32(&mut h, self.stiffness);
+        mix_f32(&mut h, self.damping);
+        mix_f32(&mut h, self.areal_weight_gsm);
+        mix_f32(&mut h, self.friction);
+        h
+    }
+}
+
+fn skin_params_hash(skin: &SkinComplexionParams) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    for v in [skin.melanin, skin.hemoglobin_flush] {
+        let c = if v.is_finite() && v != 0.0 { v } else { 0.0 };
+        for &b in &c.to_bits().to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    h
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StudioPreviewHashes {
+    lookdev: u64,
+    fabric: u64,
+    body_studio: u64,
+    skin: u64,
+}
+
+impl Default for StudioPreviewHashes {
+    fn default() -> Self {
+        Self {
+            lookdev: StudioLookdevRig::default().render_hash(),
+            fabric: FabricDrapeProfile::default().revision_hash(),
+            body_studio: BiologicalBodyStudioState::default().state_hash(),
+            skin: skin_params_hash(&SkinComplexionParams::default()),
+        }
+    }
+}
+
 /// Dockable Persona Studio editor panel backed by [`PersonaMcpSession`].
 #[derive(Debug)]
 pub struct PersonaStudioPanel {
@@ -591,8 +885,21 @@ pub struct PersonaStudioPanel {
     pub selected_expression_index: usize,
     pub draft_atlas_cols: u32,
     pub draft_atlas_rows: u32,
-    pub draft_garment_stiffness: f32,
-    pub draft_garment_damping: f32,
+    /// Wired fabric drape preset & XPBD parameters for the Clothing tab.
+    pub fabric_drape: FabricDrapeProfile,
+    /// Physical portrait lens, lighting rig, turntable, and live auto-preview state.
+    pub lookdev_rig: StudioLookdevRig,
+    /// Accumulated turntable spin clock in seconds for render rate-limiting.
+    turntable_clock_s: f64,
+    /// Turntable clock value at the last preview render.
+    turntable_last_render_s: f64,
+    /// Yaw angle (degrees) at the last preview render.
+    turntable_last_rendered_yaw_deg: f32,
+    /// Wired non-yaw lookdev hash at the last preview render so lens/lighting
+    /// edits during auto-spin bypass the turntable throttle immediately.
+    turntable_last_non_yaw_hash: u64,
+    /// Bilateral 17-muscle/13-fat/15-bone layers, pose flex, soft-tissue & scan-bake state.
+    pub body_studio: BiologicalBodyStudioState,
     pub selected_rea_source: ReaSourceKind,
     pub rea_budget: ReaBudgetTarget,
     pub last_rea_plan: Option<ReaExtractionPlan>,
@@ -668,8 +975,12 @@ pub struct PersonaStudioPanel {
     source_intake: SourceIntake,
 }
 
-/// Identity of the derived frame a rendered preview belongs to. If it
-/// differs from the current `SuperPersonaPreview`, the image is stale.
+/// Identity of the derived preview frame a rendered preview belongs to.
+///
+/// Only includes parameters actually consumed by
+/// `render_super_persona_preview()` so unwired fabric drape edits,
+/// `live_auto_preview` toggles, or sub-threshold turntable ticks never thrash
+/// redundant GPU re-renders.
 #[derive(Clone, Debug, PartialEq)]
 struct SuperPersonaPreviewStamp {
     revision: u64,
@@ -681,10 +992,40 @@ struct SuperPersonaPreviewStamp {
     skin: bool,
     /// Which persisted state the pixels were rendered from.
     source: PreviewGeometrySource,
+    /// Hash of complexion parameters consumed by the preview path.
+    skin_hash: u64,
+    /// Strictly `StudioLookdevRig::camera_and_lighting_hash()`.
+    lookdev_hash: u64,
+    /// Non-zero when rendered via Live Biological Body Preview; zero for MHR.
+    bio_preview_hash: u64,
 }
 
 impl SuperPersonaPreviewStamp {
     fn of(preview: &SuperPersonaPreview, skin: bool) -> Self {
+        Self::of_with_hashes(
+            preview,
+            skin,
+            StudioPreviewHashes::default().skin,
+            StudioLookdevRig::default().camera_and_lighting_hash(),
+        )
+    }
+
+    #[allow(dead_code)]
+    fn of_with_skin_hash(preview: &SuperPersonaPreview, skin: bool, skin_hash: u64) -> Self {
+        Self::of_with_hashes(
+            preview,
+            skin,
+            skin_hash,
+            StudioLookdevRig::default().camera_and_lighting_hash(),
+        )
+    }
+
+    fn of_with_hashes(
+        preview: &SuperPersonaPreview,
+        skin: bool,
+        skin_hash: u64,
+        lookdev_hash: u64,
+    ) -> Self {
         Self {
             revision: preview.revision,
             source_path: preview.source_path.clone(),
@@ -693,10 +1034,42 @@ impl SuperPersonaPreviewStamp {
             override_count: preview.override_count,
             skin,
             source: PreviewGeometrySource::BodyControls,
+            skin_hash,
+            lookdev_hash,
+            bio_preview_hash: 0,
         }
     }
 
+    #[allow(dead_code)]
     fn of_macro(preview: &SuperPersonaMacroPreview, skin: bool) -> Self {
+        Self::of_macro_with_hashes(
+            preview,
+            skin,
+            StudioPreviewHashes::default().skin,
+            StudioLookdevRig::default().camera_and_lighting_hash(),
+        )
+    }
+
+    #[allow(dead_code)]
+    fn of_macro_with_skin_hash(
+        preview: &SuperPersonaMacroPreview,
+        skin: bool,
+        skin_hash: u64,
+    ) -> Self {
+        Self::of_macro_with_hashes(
+            preview,
+            skin,
+            skin_hash,
+            StudioLookdevRig::default().camera_and_lighting_hash(),
+        )
+    }
+
+    fn of_macro_with_hashes(
+        preview: &SuperPersonaMacroPreview,
+        skin: bool,
+        skin_hash: u64,
+        lookdev_hash: u64,
+    ) -> Self {
         Self {
             revision: preview.revision,
             source_path: preview.source_path.clone(),
@@ -705,6 +1078,29 @@ impl SuperPersonaPreviewStamp {
             override_count: preview.override_count,
             skin,
             source: PreviewGeometrySource::HumanoitMacro,
+            skin_hash,
+            lookdev_hash,
+            bio_preview_hash: 0,
+        }
+    }
+
+    fn of_biological(
+        archetype: foreplay_people::BodyArchetype,
+        skin_hash: u64,
+        lookdev_hash: u64,
+        bio_preview_hash: u64,
+    ) -> Self {
+        Self {
+            revision: 0,
+            source_path: PathBuf::from(format!("biological://{}", archetype.name())),
+            moved_vertices: 0,
+            max_displacement_bits: 0,
+            override_count: 0,
+            skin: true,
+            source: PreviewGeometrySource::BodyControls,
+            skin_hash,
+            lookdev_hash,
+            bio_preview_hash: bio_preview_hash.max(1),
         }
     }
 }
@@ -712,6 +1108,7 @@ impl SuperPersonaPreviewStamp {
 /// Studio-local (never persisted) render of the derived MHR preview.
 struct SuperPersonaPreviewUi {
     stamp: Option<SuperPersonaPreviewStamp>,
+    last_attempted_stamp: Option<SuperPersonaPreviewStamp>,
     size: u32,
     rgba: Option<Vec<u8>>,
     texture: Option<egui::TextureHandle>,
@@ -745,6 +1142,7 @@ impl Default for SuperPersonaPreviewUi {
     fn default() -> Self {
         Self {
             stamp: None,
+            last_attempted_stamp: None,
             size: super_persona_preview::PREVIEW_RENDER_SIZE,
             rgba: None,
             texture: None,
@@ -757,6 +1155,7 @@ impl std::fmt::Debug for SuperPersonaPreviewUi {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SuperPersonaPreviewUi")
             .field("stamp", &self.stamp)
+            .field("last_attempted_stamp", &self.last_attempted_stamp)
             .field("size", &self.size)
             .field("has_rgba", &self.rgba.is_some())
             .field("has_texture", &self.texture.is_some())
@@ -1409,6 +1808,7 @@ struct PortraitRequest {
     identity: PersonaFaceId,
     weights: [f32; RAW_EXPRESSION_COUNT],
     skin: SkinComplexionParams,
+    lookdev: PortraitLookdevPreset,
 }
 
 #[derive(Default)]
@@ -1467,13 +1867,14 @@ impl FacePreview {
             std::thread::spawn(move || {
                 static GPU: OnceLock<WgpuRenderDevice> = OnceLock::new();
                 let gpu = GPU.get_or_init(WgpuRenderDevice::new_or_fallback);
-                let result = render_library_face(
+                let result = render_library_face_with_lookdev(
                     gpu,
                     request.identity,
                     &request.weights,
                     &request.skin,
                     SIZE,
                     SIZE,
+                    request.lookdev,
                 );
                 let _ = sender.send(result);
                 context.request_repaint();
@@ -1526,14 +1927,24 @@ impl PersonaStudioPanel {
     /// Creates a new [`PersonaStudioPanel`] with a fresh [`PersonaMcpSession`].
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
+        let lookdev_rig = StudioLookdevRig::default();
+        let mut non_yaw_rig = lookdev_rig.clone();
+        non_yaw_rig.yaw_deg = 0.0;
+        let turntable_last_non_yaw_hash = non_yaw_rig.camera_and_lighting_hash();
+        let turntable_last_rendered_yaw_deg = lookdev_rig.yaw_deg;
         Self {
             session: PersonaMcpSession::new(name),
             active_tab: PersonaStudioTab::Body,
             selected_expression_index: 0,
             draft_atlas_cols: 4,
             draft_atlas_rows: 4,
-            draft_garment_stiffness: 0.85,
-            draft_garment_damping: 0.12,
+            fabric_drape: FabricDrapeProfile::default(),
+            lookdev_rig,
+            turntable_clock_s: 0.0,
+            turntable_last_render_s: 0.0,
+            turntable_last_rendered_yaw_deg,
+            turntable_last_non_yaw_hash,
+            body_studio: BiologicalBodyStudioState::default(),
             selected_rea_source: ReaSourceKind::UeMetaHumanDna,
             rea_budget: ReaBudgetTarget::default(),
             last_rea_plan: None,
@@ -1991,10 +2402,227 @@ impl PersonaStudioPanel {
         }
     }
 
+    /// Modulates `base` skin complexion with live whole-body physiology and, when
+    /// available, the live 8-band [`SpectralSkinEvaluation`] from `LivingPersonaFace`.
+    #[must_use]
+    pub fn live_preview_skin_complexion(
+        &self,
+        base: &SkinComplexionParams,
+    ) -> SkinComplexionParams {
+        let mut live = self.super_persona.physiology_skin_complexion(base);
+        if let Some(face_out) = self.super_persona.living_face_output() {
+            let s = &face_out.spectral_skin;
+            if s.subsurface_radii_mm[0].is_finite() && s.subsurface_radii_mm[0] > 0.0 {
+                live.scatter_radius_mm =
+                    (0.5 * live.scatter_radius_mm + 0.5 * s.subsurface_radii_mm[0])
+                        .clamp(0.05, 20.0);
+            }
+            if s.erythema_index.is_finite() {
+                live.hemoglobin_flush =
+                    (live.hemoglobin_flush + 0.12 * s.erythema_index.clamp(0.0, 1.0))
+                        .clamp(0.0, 1.0);
+            }
+            if s.specular_roughness.is_finite() {
+                let sheen_boost = ((0.52 - s.specular_roughness).max(0.0) * 0.45).clamp(0.0, 0.25);
+                live.oil_sheen = (live.oil_sheen + sheen_boost).clamp(0.0, 1.0);
+            }
+        }
+        live
+    }
+
+    /// Builds 128-byte [`SkinWgslUniforms`] for the live preview carrying both
+    /// physiology-modulated complexion and 8-band spectral `.w` lanes.
+    #[must_use]
+    pub fn live_preview_skin_wgsl_uniforms(
+        &self,
+        base: &SkinComplexionParams,
+    ) -> SkinWgslUniforms {
+        let live = self.live_preview_skin_complexion(base);
+        if let Some(face_out) = self.super_persona.living_face_output() {
+            live.pack_wgsl_uniforms_with_spectral(&face_out.spectral_skin)
+        } else {
+            let sp_o2 = (self.super_persona.physiology_summary().spo2_pct / 100.0).clamp(0.0, 1.0);
+            live.to_wgsl_uniforms_spectral(sp_o2)
+        }
+    }
+
+    fn studio_preview_hashes(&self) -> StudioPreviewHashes {
+        StudioPreviewHashes {
+            lookdev: self.lookdev_rig.render_hash(),
+            fabric: self.fabric_drape.revision_hash(),
+            body_studio: self.body_studio.state_hash(),
+            skin: skin_params_hash(&self.session.archetype.skin),
+        }
+    }
+
+    /// Combined hash over Studio inspection/workbench state (lookdev rig,
+    /// fabric drape, and biological body workbench) for UI dirty badges.
+    ///
+    /// Deliberately decoupled from [`SuperPersonaPreviewStamp`] so unwired
+    /// turntable ticks, fabric edits, and body-workbench drags never thrash
+    /// identical MHR GPU re-renders.
+    #[must_use]
+    pub fn studio_state_revision_hash(&self) -> u64 {
+        let hashes = self.studio_preview_hashes();
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        for part in [hashes.lookdev, hashes.fabric, hashes.body_studio] {
+            for &b in &part.to_le_bytes() {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        h
+    }
+
+    /// Serialized summary of the active garment [`FabricDrapeProfile`].
+    #[must_use]
+    pub fn garment_summary_json(&self) -> String {
+        serde_json::to_string_pretty(&self.fabric_drape.to_json_value())
+            .unwrap_or_else(|_| self.fabric_drape.summary_line())
+    }
+
+    fn lookdev_non_yaw_hash(&self) -> u64 {
+        let mut copy = self.lookdev_rig.clone();
+        copy.yaw_deg = 0.0;
+        copy.camera_and_lighting_hash()
+    }
+
+    fn turntable_allows_auto_render(&self) -> bool {
+        if !self.lookdev_rig.turntable_auto_spin {
+            return true;
+        }
+        let elapsed_s = (self.turntable_clock_s - self.turntable_last_render_s).max(0.0);
+        let raw_delta = if self.lookdev_rig.yaw_deg.is_finite()
+            && self.turntable_last_rendered_yaw_deg.is_finite()
+        {
+            (self.lookdev_rig.yaw_deg - self.turntable_last_rendered_yaw_deg).rem_euclid(360.0)
+        } else {
+            180.0
+        };
+        let yaw_delta_deg = if raw_delta > 180.0 {
+            360.0 - raw_delta
+        } else {
+            raw_delta
+        };
+        elapsed_s >= 0.10 || yaw_delta_deg >= 2.0
+    }
+
+    fn can_auto_render_for_stamp(&self, stamp: &SuperPersonaPreviewStamp) -> bool {
+        let only_turntable_yaw_changed = self.lookdev_rig.turntable_auto_spin
+            && self
+                .super_persona_preview_ui
+                .stamp
+                .as_ref()
+                .is_some_and(|cached| {
+                    cached.revision == stamp.revision
+                        && cached.source_path == stamp.source_path
+                        && cached.moved_vertices == stamp.moved_vertices
+                        && cached.max_displacement_bits == stamp.max_displacement_bits
+                        && cached.override_count == stamp.override_count
+                        && cached.skin == stamp.skin
+                        && cached.source == stamp.source
+                        && cached.skin_hash == stamp.skin_hash
+                        && cached.bio_preview_hash == stamp.bio_preview_hash
+                        && self.turntable_last_non_yaw_hash == self.lookdev_non_yaw_hash()
+                });
+        !only_turntable_yaw_changed || self.turntable_allows_auto_render()
+    }
+
+    fn record_preview_render_clock(&mut self) {
+        self.turntable_last_render_s = self.turntable_clock_s;
+        self.turntable_last_rendered_yaw_deg = self.lookdev_rig.yaw_deg;
+        self.turntable_last_non_yaw_hash = self.lookdev_non_yaw_hash();
+    }
+
+    fn current_biological_preview_stamp(&self) -> SuperPersonaPreviewStamp {
+        SuperPersonaPreviewStamp::of_biological(
+            self.body_studio.selected_archetype,
+            skin_params_hash(&self.session.archetype.skin),
+            self.lookdev_rig.camera_and_lighting_hash(),
+            self.body_studio.preview_geometry_hash(),
+        )
+    }
+
+    fn render_biological_preview_internal(&mut self) -> Result<(), String> {
+        let size = self.super_persona_preview_ui.size;
+        let attempted_stamp = self.current_biological_preview_stamp();
+        let camera = self.lookdev_rig.to_camera_override();
+        let lighting = self.lookdev_rig.to_lighting_override();
+        let complexion = self.live_preview_skin_complexion(&self.session.archetype.skin);
+        let flex = self.body_studio.to_voluntary_flex();
+        let rendered = self
+            .body_studio
+            .build_preview_person(1)
+            .map_err(|err| format!("biological preview person build failed: {err:?}"))
+            .and_then(|person| {
+                super_persona_preview::render_biological_person_preview_rgba(
+                    &person,
+                    Some(&flex),
+                    &complexion,
+                    &camera,
+                    &lighting,
+                    size,
+                    size,
+                )
+            });
+        self.super_persona_preview_ui.last_attempted_stamp = Some(attempted_stamp.clone());
+        self.record_preview_render_clock();
+        match rendered {
+            Ok(rgba) => {
+                self.super_persona_preview_ui.stamp = Some(attempted_stamp);
+                self.super_persona_preview_ui.rgba = Some(rgba);
+                self.super_persona_preview_ui.texture = None;
+                self.super_persona_preview_ui.error = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.super_persona_preview_ui.error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    /// Invalidates the cached preview stamp and immediately re-renders when a
+    /// preview source is active and `lookdev_rig.live_auto_preview` is enabled.
+    ///
+    /// Call only for parameters consumed by [`Self::render_super_persona_preview`]
+    /// (MHR controls, skin look toggle, complexion, biological preview toggle).
+    /// Unwired fabric drape edits update [`Self::studio_state_revision_hash`]
+    /// without thrashing GPU renders.
+    pub fn notify_studio_state_changed(&mut self) {
+        self.super_persona_preview_ui.last_attempted_stamp = None;
+        let bio_active = self.body_studio.live_biological_preview;
+        if (self.super_persona.preview_base().is_some() || bio_active)
+            && self.lookdev_rig.live_auto_preview
+        {
+            let has_frame = bio_active
+                || match self.super_persona.preview_geometry_source() {
+                    PreviewGeometrySource::BodyControls => self.super_persona.preview().is_some(),
+                    PreviewGeometrySource::HumanoitMacro => {
+                        self.super_persona.macro_preview().is_some()
+                    }
+                };
+            if has_frame {
+                let _ = self.render_super_persona_preview();
+            } else {
+                self.super_persona_preview_ui.stamp = None;
+            }
+        } else {
+            self.super_persona_preview_ui.stamp = None;
+        }
+    }
+
     /// Renders the current derived preview frame headlessly through the
-    /// Persona character renderer. Pixels are staged on the panel and loaded
-    /// into an `egui` texture by the next [`Self::draw`].
+    /// Persona character renderer using the live lookdev camera and lighting
+    /// overrides. When `body_studio.live_biological_preview` is enabled (or no
+    /// local MHR starter GLB is available), renders the live biological body
+    /// directly via [`foreplay_people::Person`].
     pub fn render_super_persona_preview(&mut self) -> Result<(), String> {
+        if self.body_studio.live_biological_preview
+            || (self.super_persona.preview_base().is_none() && locate_local_mhr_starter().is_none())
+        {
+            return self.render_biological_preview_internal();
+        }
         let Some(base) = self.super_persona.preview_base() else {
             let message =
                 "load an MHR preview base and open a Super Persona project first".to_string();
@@ -2008,6 +2636,10 @@ impl PersonaStudioPanel {
             PreviewLook::Clay
         };
         let skin = self.super_persona_preview_skin;
+        let skin_hash = skin_params_hash(&self.session.archetype.skin);
+        let lookdev_hash = self.lookdev_rig.camera_and_lighting_hash();
+        let camera = self.lookdev_rig.to_camera_override();
+        let lighting = self.lookdev_rig.to_lighting_override();
         // Round-40: look JSON -> typed RuntimeLookDocument -> preview params.
         // Opt-in only; None keeps the legacy render path byte-identical.
         let runtime_look_document = if self.super_persona_preview_use_runtime_look && skin {
@@ -2015,6 +2647,7 @@ impl PersonaStudioPanel {
         } else {
             None
         };
+        let attempted_stamp: SuperPersonaPreviewStamp;
         let rendered = match self.super_persona.preview_geometry_source() {
             PreviewGeometrySource::BodyControls => {
                 let Some(preview) = self.super_persona.preview() else {
@@ -2022,6 +2655,12 @@ impl PersonaStudioPanel {
                     self.super_persona_preview_ui.error = Some(message.clone());
                     return Err(message);
                 };
+                attempted_stamp = SuperPersonaPreviewStamp::of_with_hashes(
+                    preview,
+                    skin,
+                    skin_hash,
+                    lookdev_hash,
+                );
                 let (posed_root, posed_tips) = self.super_persona.posed_root_and_tips();
                 let pelvis_opt = if self.super_persona.physiology().regional_plugin_enabled {
                     let drive = self
@@ -2051,10 +2690,8 @@ impl PersonaStudioPanel {
                     .map(foreplay_persona::runtime_look::RuntimeLookDocument::preview_params);
                 let base_complexion =
                     super_persona_preview::preview_look_complexion(look_params.as_ref());
-                let live_complexion = self
-                    .super_persona
-                    .physiology_skin_complexion(&base_complexion);
-                super_persona_preview::render_preview_rgba_with_pelvis_and_complexion(
+                let live_complexion = self.live_preview_skin_complexion(&base_complexion);
+                super_persona_preview::render_preview_rgba_with_lookdev(
                     base,
                     preview,
                     size,
@@ -2064,8 +2701,10 @@ impl PersonaStudioPanel {
                     look_params.as_ref(),
                     pelvis_opt.as_ref().map(|(c, d, b)| (*c, d, b.as_deref())),
                     Some(&live_complexion),
+                    Some(&camera),
+                    Some(&lighting),
                 )
-                .map(|rgba| (rgba, SuperPersonaPreviewStamp::of(preview, skin)))
+                .map(|rgba| (rgba, attempted_stamp.clone()))
             }
             PreviewGeometrySource::HumanoitMacro => {
                 let Some(preview) = self.super_persona.macro_preview() else {
@@ -2079,17 +2718,27 @@ impl PersonaStudioPanel {
                     self.super_persona_preview_ui.error = Some(message.clone());
                     return Err(message);
                 };
-                super_persona_preview::render_macro_preview_rgba_look(
+                attempted_stamp = SuperPersonaPreviewStamp::of_macro_with_hashes(
+                    preview,
+                    skin,
+                    skin_hash,
+                    lookdev_hash,
+                );
+                super_persona_preview::render_macro_preview_rgba_with_lookdev(
                     base,
                     preview,
                     size,
                     size,
                     look,
                     super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
+                    Some(&camera),
+                    Some(&lighting),
                 )
-                .map(|rgba| (rgba, SuperPersonaPreviewStamp::of_macro(preview, skin)))
+                .map(|rgba| (rgba, attempted_stamp.clone()))
             }
         };
+        self.super_persona_preview_ui.last_attempted_stamp = Some(attempted_stamp);
+        self.record_preview_render_clock();
         match rendered {
             Ok((rgba, stamp)) => {
                 self.super_persona_preview_ui.stamp = Some(stamp);
@@ -2150,7 +2799,7 @@ impl PersonaStudioPanel {
             )
         })?;
         let character = crate::dna_v28_preview::load_dna_v28_character(&fixture.face)?;
-        let raw_control_count = character.document.definition.raw_control_names.len();
+        let raw_control_count = character.document().definition.raw_control_names.len();
         let raw = vec![0.0_f32; raw_control_count];
         let frame = crate::dna_v28_preview::evaluate_dna_v28_preview(&character, &raw, 0)?;
         if frame.mesh_count != crate::dna_v28_preview::MC_TINA_FACE_LOD0_MESHES
@@ -2487,9 +3136,47 @@ impl PersonaStudioPanel {
                 height_cm: height,
                 waist_cm: waist,
             });
+            self.notify_studio_state_changed();
+        }
+
+        let dt = ui.input(|i| i.stable_dt);
+        if self.lookdev_rig.step_turntable(dt) {
+            if dt.is_finite() && dt > 0.0 {
+                self.turntable_clock_s += f64::from(dt.clamp(0.0, 0.25));
+            }
+            ui.ctx().request_repaint();
+        }
+        if self.body_studio.step_poke_response(dt) {
+            ui.ctx().request_repaint();
         }
 
         self.draw_super_persona_body_section(ui);
+        ui.collapsing("Studio Lookdev & Portrait Camera", |ui| {
+            let lookdev_before = self.lookdev_rig.camera_and_lighting_hash();
+            let _ = self.lookdev_rig.draw_ui(ui);
+            if self.lookdev_rig.camera_and_lighting_hash() != lookdev_before
+                && self.lookdev_rig.live_auto_preview
+                && (self.super_persona.preview_base().is_some()
+                    || self.body_studio.live_biological_preview)
+            {
+                ui.ctx().request_repaint();
+            }
+        });
+        ui.collapsing(
+            "Biological Body Studio (10 Archetypes · 17 Muscles · 13 Bilateral Fat Pads · 15 Bones · 8-Region Soft Tissue)",
+            |ui| {
+                let bio_before = self.body_studio.preview_geometry_hash();
+                let mode_before = self.body_studio.live_biological_preview;
+                let _ = self.body_studio.draw_ui(ui);
+                if (self.body_studio.preview_geometry_hash() != bio_before
+                    || self.body_studio.live_biological_preview != mode_before)
+                    && self.lookdev_rig.live_auto_preview
+                    && self.body_studio.live_biological_preview
+                {
+                    ui.ctx().request_repaint();
+                }
+            },
+        );
         self.draw_super_persona_physiology_panel(ui);
         self.draw_super_persona_instinct_panel(ui);
     }
@@ -2719,6 +3406,7 @@ impl PersonaStudioPanel {
                 .small()
                 .color(STUDIO_OBSIDIAN_TEXT_MUTED),
             );
+            draw_spectral_skin_readout(ui, &face_out.spectral_skin);
         }
         if let Some(drive) = summary.pelvic_drive {
             ui.label(
@@ -3660,13 +4348,28 @@ impl PersonaStudioPanel {
                 }
             }
             let base_loaded = self.super_persona.preview_base().is_some();
+            let bio_mode = self.body_studio.live_biological_preview;
+            let no_mhr_available = !base_loaded && locate_local_mhr_starter().is_none();
+            let render_label = if bio_mode {
+                "Render biological preview"
+            } else if no_mhr_available {
+                "Render preview (bio fallback)"
+            } else {
+                "Render MHR preview"
+            };
+            let can_render = base_loaded || bio_mode || no_mhr_available;
             if ui
-                .add_enabled(base_loaded, egui::Button::new("Render MHR preview"))
+                .add_enabled(can_render, egui::Button::new(render_label))
                 .clicked()
             {
                 match self.render_super_persona_preview() {
                     Ok(()) => {
-                        self.last_status = Some("Rendered derived MHR preview".to_string());
+                        let msg = if bio_mode || no_mhr_available {
+                            "Rendered live biological body preview"
+                        } else {
+                            "Rendered derived MHR preview"
+                        };
+                        self.last_status = Some(msg.to_string());
                     }
                     Err(error) => {
                         self.last_status = Some(format!("Error: {error}"));
@@ -3674,14 +4377,102 @@ impl PersonaStudioPanel {
                 }
             }
             if ui
-                .add_enabled(base_loaded, egui::Button::new("Clear preview"))
+                .add_enabled(
+                    base_loaded || self.super_persona_preview_ui.stamp.is_some(),
+                    egui::Button::new("Clear preview"),
+                )
                 .clicked()
             {
                 self.super_persona.clear_preview();
                 self.super_persona_preview_ui = SuperPersonaPreviewUi::default();
                 self.last_status = Some("Cleared derived MHR preview".to_string());
             }
+            if ui
+                .checkbox(
+                    &mut self.body_studio.live_biological_preview,
+                    "Live Biological Body Preview (No MHR GLB required)",
+                )
+                .on_hover_text(
+                    "Renders the live foreplay-people biological body directly with archetype, \
+                     bilateral body layers, voluntary flex, and live lookdev camera/lighting.",
+                )
+                .changed()
+            {
+                self.notify_studio_state_changed();
+            }
+            ui.checkbox(&mut self.lookdev_rig.live_auto_preview, "Live auto-preview")
+                .on_hover_text(
+                    "Automatically refresh the preview when wired parameters (body controls, \
+                     skin look, complexion, lens, lighting, orbit, or biological layers) change. \
+                     Auto-spin turntable updates are rate-limited (0.10 s / 2.0 deg).",
+                );
         });
+
+        let showing_bio_preview = self.body_studio.live_biological_preview
+            || (self.super_persona.preview_base().is_none()
+                && self
+                    .super_persona_preview_ui
+                    .stamp
+                    .as_ref()
+                    .is_some_and(|s| s.bio_preview_hash != 0));
+        if showing_bio_preview {
+            let bio_stamp = self.current_biological_preview_stamp();
+            ui.label(
+                RichText::new(format!(
+                    "Biological body preview · {} · body_fat {:.0}% · pump {:.0}% · lookdev {} · Studio rev 0x{:08x}",
+                    crate::super_persona_body_studio::body_archetype_label(
+                        self.body_studio.selected_archetype
+                    ),
+                    self.body_studio.body_fat * 100.0,
+                    self.body_studio.vascular_pump * 100.0,
+                    self.lookdev_rig.summary_line(),
+                    self.studio_state_revision_hash() & 0xffff_ffff,
+                ))
+                .small()
+                .monospace()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+            );
+            let bio_throttled = !self.can_auto_render_for_stamp(&bio_stamp);
+            if self.body_studio.live_biological_preview
+                && self.super_persona_preview_ui.stamp.as_ref() != Some(&bio_stamp)
+                && self.lookdev_rig.live_auto_preview
+                && self.super_persona_preview_ui.last_attempted_stamp.as_ref() != Some(&bio_stamp)
+                && !bio_throttled
+            {
+                let _ = self.render_super_persona_preview();
+            }
+            let show_bio_tex = self.super_persona_preview_ui.stamp.as_ref() == Some(&bio_stamp)
+                || (bio_throttled
+                    && self
+                        .super_persona_preview_ui
+                        .stamp
+                        .as_ref()
+                        .is_some_and(|s| s.bio_preview_hash != 0));
+            if show_bio_tex {
+                if self.super_persona_preview_ui.texture.is_none() {
+                    if let Some(rgba) = self.super_persona_preview_ui.rgba.as_ref() {
+                        let size = self.super_persona_preview_ui.size as usize;
+                        let image = egui::ColorImage::from_rgba_unmultiplied([size, size], rgba);
+                        self.super_persona_preview_ui.texture = Some(ui.ctx().load_texture(
+                            "super-persona-mhr-preview",
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+                if let Some(texture) = &self.super_persona_preview_ui.texture {
+                    ui.add(egui::Image::new((texture.id(), egui::vec2(384.0, 384.0))));
+                }
+            }
+            if let Some(error) = self.super_persona_preview_ui.error.clone() {
+                ui.label(
+                    RichText::new(format!("Biological preview render error: {error}"))
+                        .small()
+                        .color(CHROMA_MAGENTA_AI),
+                );
+            }
+            return;
+        }
 
         let has_uvs = self
             .super_persona
@@ -3704,9 +4495,7 @@ impl PersonaStudioPanel {
             .changed()
         {
             self.super_persona_preview_skin = skin_look;
-            if self.super_persona_preview_ui.stamp.is_some() {
-                let _ = self.render_super_persona_preview();
-            }
+            self.notify_studio_state_changed();
         }
         if !has_uvs && self.super_persona.preview_base().is_some() {
             ui.label(
@@ -3875,6 +4664,8 @@ impl PersonaStudioPanel {
             );
         }
 
+        let skin_hash = skin_params_hash(&self.session.archetype.skin);
+        let lookdev_hash = self.lookdev_rig.camera_and_lighting_hash();
         let (revision, vertices, triangles, moved, max_mm, overrides, stamp, macro_meta) =
             match self.super_persona.preview_geometry_source() {
                 PreviewGeometrySource::BodyControls => {
@@ -3895,7 +4686,12 @@ impl PersonaStudioPanel {
                         preview.moved_vertices,
                         preview.max_displacement_mm(),
                         preview.override_count,
-                        SuperPersonaPreviewStamp::of(preview, skin_look),
+                        SuperPersonaPreviewStamp::of_with_hashes(
+                            preview,
+                            skin_look,
+                            skin_hash,
+                            lookdev_hash,
+                        ),
                         None,
                     )
                 }
@@ -3917,7 +4713,12 @@ impl PersonaStudioPanel {
                         preview.moved_vertices,
                         preview.max_displacement_mm(),
                         preview.override_count,
-                        SuperPersonaPreviewStamp::of_macro(preview, skin_look),
+                        SuperPersonaPreviewStamp::of_macro_with_hashes(
+                            preview,
+                            skin_look,
+                            skin_hash,
+                            lookdev_hash,
+                        ),
                         Some((preview.lod1_vertex_count, preview.mapping_max_error_m)),
                     )
                 }
@@ -3994,7 +4795,36 @@ impl PersonaStudioPanel {
             }
         }
 
-        if self.super_persona_preview_ui.stamp.as_ref() == Some(&stamp) {
+        ui.label(
+            RichText::new(format!(
+                "Lookdev · {} | Fabric · {} | Studio rev 0x{:08x}",
+                self.lookdev_rig.summary_line(),
+                self.fabric_drape.summary_line(),
+                self.studio_state_revision_hash() & 0xffff_ffff,
+            ))
+            .small()
+            .monospace()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
+
+        let turntable_throttled = !self.can_auto_render_for_stamp(&stamp);
+        if self.super_persona_preview_ui.stamp.as_ref() != Some(&stamp)
+            && self.lookdev_rig.live_auto_preview
+            && self.super_persona.preview_base().is_some()
+            && self.super_persona_preview_ui.last_attempted_stamp.as_ref() != Some(&stamp)
+            && !turntable_throttled
+        {
+            let _ = self.render_super_persona_preview();
+        }
+
+        let show_mhr_tex = self.super_persona_preview_ui.stamp.as_ref() == Some(&stamp)
+            || (turntable_throttled
+                && self
+                    .super_persona_preview_ui
+                    .stamp
+                    .as_ref()
+                    .is_some_and(|s| s.bio_preview_hash == 0));
+        if show_mhr_tex {
             if self.super_persona_preview_ui.texture.is_none() {
                 if let Some(rgba) = self.super_persona_preview_ui.rgba.as_ref() {
                     let size = self.super_persona_preview_ui.size as usize;
@@ -4010,14 +4840,12 @@ impl PersonaStudioPanel {
                 ui.add(egui::Image::new((texture.id(), egui::vec2(384.0, 384.0))));
             }
         } else if self.super_persona_preview_ui.stamp.is_some() {
-            ui.label(
-                RichText::new(
-                    "The rendered MHR image is from a previous derived frame — click \
-                     Render MHR preview to refresh it for this revision.",
-                )
-                .small()
-                .color(STUDIO_OBSIDIAN_TEXT_MUTED),
-            );
+            let msg = if self.lookdev_rig.live_auto_preview {
+                "Auto-preview could not refresh this state yet (see error below) — click Render MHR preview to retry."
+            } else {
+                "Live auto-preview is off — click Render MHR preview to refresh it for this state."
+            };
+            ui.label(RichText::new(msg).small().color(STUDIO_OBSIDIAN_TEXT_MUTED));
         }
         if let Some(error) = self.super_persona_preview_ui.error.clone() {
             ui.label(
@@ -4051,12 +4879,26 @@ impl PersonaStudioPanel {
         ui.collapsing("Expression channels", |ui| {
             self.draw_expression_channels(ui)
         });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Portrait lighting:")
+                    .small()
+                    .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+            );
+            for preset in crate::super_persona_lookdev::StudioLightRigPreset::ALL {
+                let selected = self.lookdev_rig.light_preset == preset;
+                if ui.selectable_label(selected, preset.label()).clicked() && !selected {
+                    self.lookdev_rig.set_light_preset(preset);
+                }
+            }
+        });
         if let Some(identity) = self.session.archetype.face_identity {
             self.portrait.draw(
                 PortraitRequest {
                     identity,
                     weights: self.session.expression.raw_expressions,
                     skin: self.session.archetype.skin,
+                    lookdev: self.lookdev_rig.light_preset.to_portrait_lookdev_preset(),
                 },
                 ui,
             );
@@ -4165,18 +5007,82 @@ impl PersonaStudioPanel {
 
     fn draw_clothing_tab(&mut self, ui: &mut Ui) {
         ui.label(
-            RichText::new("2D-to-3D Garment Drape & XPBD")
+            RichText::new("2D-to-3D Garment Drape & Fabric Profile")
                 .strong()
                 .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
         );
-        ui.add(
-            egui::Slider::new(&mut self.draft_garment_stiffness, 0.1..=1.0).text("Seam Stiffness"),
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            for preset in FabricPreset::ALL {
+                let selected = !self.fabric_drape.custom_override
+                    && self.fabric_drape.preset == preset;
+                if ui.selectable_label(selected, preset.label()).clicked() {
+                    self.fabric_drape.apply_preset(preset);
+                    self.last_status = Some(format!(
+                        "Applied fabric drape preset: {}",
+                        preset.label()
+                    ));
+                    changed = true;
+                }
+            }
+        });
+        let mut slider_changed = false;
+        slider_changed |= ui
+            .add(
+                egui::Slider::new(&mut self.fabric_drape.stiffness, 0.05..=1.0)
+                    .text("Seam Stiffness"),
+            )
+            .changed();
+        slider_changed |= ui
+            .add(
+                egui::Slider::new(&mut self.fabric_drape.damping, 0.0..=0.8)
+                    .text("Drape Damping"),
+            )
+            .changed();
+        slider_changed |= ui
+            .add(
+                egui::Slider::new(&mut self.fabric_drape.areal_weight_gsm, 40.0..=700.0)
+                    .suffix(" g/m²")
+                    .text("Areal Weight"),
+            )
+            .changed();
+        slider_changed |= ui
+            .add(
+                egui::Slider::new(&mut self.fabric_drape.friction, 0.05..=1.0)
+                    .text("Skin Friction"),
+            )
+            .changed();
+        if slider_changed {
+            self.fabric_drape.custom_override = true;
+            changed = true;
+        }
+        ui.label(
+            RichText::new(self.fabric_drape.summary_line())
+                .small()
+                .monospace()
+                .color(CHROMA_CYAN_2D),
         );
-        ui.add(egui::Slider::new(&mut self.draft_garment_damping, 0.0..=0.5).text("Drape Damping"));
-        if ui.button("Reset Garment Defaults").clicked() {
-            self.draft_garment_stiffness = 0.85;
-            self.draft_garment_damping = 0.12;
-            self.last_status = Some("Reset garment XPBD defaults".to_string());
+        ui.horizontal(|ui| {
+            if ui.button("Reset Garment Defaults").clicked() {
+                self.fabric_drape.reset();
+                self.last_status = Some("Reset garment fabric drape to Cotton defaults".to_string());
+                changed = true;
+            }
+        });
+        ui.collapsing("Serialized Garment XPBD Summary (JSON)", |ui| {
+            ui.label(
+                RichText::new(self.garment_summary_json())
+                    .small()
+                    .monospace()
+                    .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+            );
+        });
+        if changed {
+            self.last_status = Some(format!(
+                "Updated fabric drape (studio rev 0x{:08x}): {}",
+                self.studio_state_revision_hash() & 0xffff_ffff,
+                self.fabric_drape.summary_line(),
+            ));
         }
     }
 
@@ -4196,6 +5102,20 @@ impl PersonaStudioPanel {
             .changed();
         if m_changed || f_changed {
             let _ = self.dispatch(PersonaToolCommand::SetComplexion { melanin, flush });
+            self.notify_studio_state_changed();
+        }
+        ui.separator();
+        ui.label(
+            RichText::new("8-Band Spectral Skin Optics")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        if let Some(face_out) = self.super_persona.living_face_output() {
+            draw_spectral_skin_readout(ui, &face_out.spectral_skin);
+        } else {
+            let sp_o2 = (self.super_persona.physiology_summary().spo2_pct / 100.0).clamp(0.0, 1.0);
+            let spectral = self.session.archetype.skin.evaluate_spectral(sp_o2);
+            draw_spectral_skin_readout(ui, &spectral);
         }
     }
 
@@ -4204,6 +5124,10 @@ impl PersonaStudioPanel {
             .id_salt("persona-source-intake")
             .show(ui, |ui| {
                 self.source_intake.draw(ui, false);
+                ui.separator();
+                ui.collapsing("Tripo / 3D-Scan Import & Bake Command Builder", |ui| {
+                    self.body_studio.draw_scan_bake_ui(ui);
+                });
                 ui.separator();
                 ui.collapsing("Extraction budget estimates", |ui| {
                     self.draw_rea_estimates(ui)
@@ -6553,5 +7477,234 @@ mod tests {
             live_height
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn super_persona_spectral_skin_telemetry_and_preview_uniforms() {
+        let mut panel = PersonaStudioPanel::new("SpectralHero");
+        let base = SkinComplexionParams::default();
+
+        // Step resting physiology and verify live spectral uniforms + swatch.
+        panel
+            .super_persona
+            .step_physiology_with_anatomy_bus(1.0, None);
+        let rest_u = panel.live_preview_skin_wgsl_uniforms(&base);
+        assert_eq!(std::mem::size_of::<SkinWgslUniforms>(), 128);
+        assert!(rest_u.has_spectral_optics());
+        let rest_mfp = rest_u.spectral_burley_mfp_mm();
+        assert!(rest_mfp[0] > rest_mfp[1] && rest_mfp[1] >= rest_mfp[2] && rest_mfp[2] > 0.0);
+
+        // Step exerted high-altitude run to drive flush, sweat, and hypoxia shifts.
+        panel.super_persona.physiology_mut().preset = PhysiologyActivityPreset::Run;
+        panel.super_persona.physiology_mut().altitude_m = 4800.0;
+        panel
+            .super_persona
+            .step_physiology_with_anatomy_bus(60.0, None);
+        let exerted_u = panel.live_preview_skin_wgsl_uniforms(&base);
+        let exerted_complexion = panel.live_preview_skin_complexion(&base);
+        assert!(exerted_u.has_spectral_optics());
+        assert!(
+            exerted_u.spectral_roughness() < rest_u.spectral_roughness(),
+            "exerted sweat must lower spectral roughness ({} < {})",
+            exerted_u.spectral_roughness(),
+            rest_u.spectral_roughness()
+        );
+        assert!(
+            exerted_complexion.hemoglobin_flush >= base.hemoglobin_flush,
+            "exerted complexion must include live dermal flush"
+        );
+
+        // Verify linear-to-sRGB dermal albedo swatch produces visible non-black skin color.
+        let spectral = panel
+            .super_persona
+            .living_face_output()
+            .map(|o| o.spectral_skin)
+            .unwrap_or_else(|| {
+                let sp_o2 =
+                    (panel.super_persona.physiology_summary().spo2_pct / 100.0).clamp(0.0, 1.0);
+                base.evaluate_spectral(sp_o2)
+            });
+        let swatch = spectral_albedo_swatch_color32(&spectral);
+        assert!(swatch.r() > swatch.b(), "dermal skin swatch should be warm ({swatch:?})");
+
+        // Headless egui draw on both Body (Physiology panel) and Skin tabs renders cleanly.
+        let ctx = egui::Context::default();
+        for tab in [PersonaStudioTab::Body, PersonaStudioTab::Skin] {
+            panel.select_tab(tab);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.draw(ui));
+            assert!(!out.shapes.is_empty());
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn super_persona_fabric_drape_presets_and_live_auto_preview_stamp_invalidation() {
+        use crate::super_persona_lookdev::{StudioLensPreset, StudioLightRigPreset};
+        use foreplay_people::body_layers::Muscle;
+
+        let mut panel = PersonaStudioPanel::new("StudioLookdevHero");
+        assert!(panel.lookdev_rig.live_auto_preview);
+
+        // All 6 fabric presets produce distinct, finite physical parameters & JSON summaries.
+        let mut prev_hashes = std::collections::BTreeSet::new();
+        for preset in FabricPreset::ALL {
+            panel.fabric_drape.apply_preset(preset);
+            assert!(panel.fabric_drape.xpbd_compliance().is_finite());
+            assert!(panel.fabric_drape.bend_stiffness().is_finite());
+            assert!(panel.fabric_drape.gravity_sag_mm().is_finite());
+            let json = panel.garment_summary_json();
+            assert!(json.contains(preset.label()));
+            assert!(prev_hashes.insert(panel.fabric_drape.revision_hash()));
+        }
+        assert_eq!(prev_hashes.len(), 6);
+
+        // Studio inspection revision hash tracks lookdev, lens, light, fabric,
+        // turntable, and body workbench edits for UI dirty badges.
+        let base_hashes = panel.studio_preview_hashes();
+        let rev0 = panel.studio_state_revision_hash();
+
+        panel.lookdev_rig.set_lens_preset(StudioLensPreset::Telephoto135mm);
+        let after_lens = panel.studio_preview_hashes();
+        let rev1 = panel.studio_state_revision_hash();
+        assert_ne!(after_lens.lookdev, base_hashes.lookdev);
+        assert_ne!(rev1, rev0);
+
+        // Lighting preset maps to live GPU PortraitLookdevPreset and invalidates PortraitRequest.
+        assert_eq!(
+            panel.lookdev_rig.light_preset.to_portrait_lookdev_preset(),
+            PortraitLookdevPreset::StudioNeutral
+        );
+        let portrait_before = PortraitRequest {
+            identity: PersonaFaceId::Dario,
+            weights: panel.session.expression.raw_expressions,
+            skin: panel.session.archetype.skin,
+            lookdev: panel.lookdev_rig.light_preset.to_portrait_lookdev_preset(),
+        };
+        panel.lookdev_rig.set_light_preset(StudioLightRigPreset::RembrandtWarm);
+        let after_light = panel.studio_preview_hashes();
+        let rev2 = panel.studio_state_revision_hash();
+        assert_ne!(after_light.lookdev, after_lens.lookdev);
+        assert_ne!(rev2, rev1);
+        let portrait_after = PortraitRequest {
+            identity: PersonaFaceId::Dario,
+            weights: panel.session.expression.raw_expressions,
+            skin: panel.session.archetype.skin,
+            lookdev: panel.lookdev_rig.light_preset.to_portrait_lookdev_preset(),
+        };
+        assert_eq!(portrait_after.lookdev, PortraitLookdevPreset::RembrandtWarm);
+        assert_ne!(portrait_after, portrait_before);
+
+        panel.lookdev_rig.set_light_preset(StudioLightRigPreset::RimDrama);
+        assert_eq!(
+            panel.lookdev_rig.light_preset.to_portrait_lookdev_preset(),
+            PortraitLookdevPreset::RimDrama
+        );
+        panel.lookdev_rig.set_light_preset(StudioLightRigPreset::DaylightNeutral);
+        assert_eq!(
+            panel.lookdev_rig.light_preset.to_portrait_lookdev_preset(),
+            PortraitLookdevPreset::DaylightSoft
+        );
+        panel.lookdev_rig.set_light_preset(StudioLightRigPreset::CinemaNoir);
+        assert_eq!(
+            panel.lookdev_rig.light_preset.to_portrait_lookdev_preset(),
+            PortraitLookdevPreset::RimDrama
+        );
+
+        panel.fabric_drape.apply_preset(FabricPreset::Silk);
+        let after_fabric = panel.studio_preview_hashes();
+        let rev3 = panel.studio_state_revision_hash();
+        assert_ne!(after_fabric.fabric, after_light.fabric);
+        assert_ne!(rev3, rev2);
+
+        panel.body_studio.set_muscle(Muscle::Pecs, 0, 1.5);
+        let after_body = panel.studio_preview_hashes();
+        let rev4 = panel.studio_state_revision_hash();
+        assert_ne!(after_body.body_studio, after_fabric.body_studio);
+        assert_ne!(rev4, rev3);
+
+        // Wired lookdev_hash tracks camera_and_lighting_hash(); unwired fabric
+        // edits and sub-threshold turntable ticks must not invalidate or thrash
+        // cached preview stamps.
+        let cached_lookdev_hash = panel.lookdev_rig.camera_and_lighting_hash();
+        let cached_stamp = SuperPersonaPreviewStamp {
+            revision: 0,
+            source_path: PathBuf::from("dummy.glb"),
+            moved_vertices: 0,
+            max_displacement_bits: 0,
+            override_count: 0,
+            skin: false,
+            source: PreviewGeometrySource::BodyControls,
+            skin_hash: base_hashes.skin,
+            lookdev_hash: cached_lookdev_hash,
+            bio_preview_hash: 0,
+        };
+        panel.super_persona_preview_ui.stamp = Some(cached_stamp.clone());
+        panel.record_preview_render_clock();
+
+        // Unwired fabric edit leaves stamp's wired lookdev/bio/skin hashes intact.
+        panel.fabric_drape.apply_preset(FabricPreset::Denim);
+        assert_eq!(panel.lookdev_rig.camera_and_lighting_hash(), cached_lookdev_hash);
+        assert_eq!(panel.super_persona_preview_ui.stamp.as_ref(), Some(&cached_stamp));
+
+        // Sub-threshold turntable spin tick (< 0.10 s and < 2.0 deg) is rate-limited.
+        panel.lookdev_rig.turntable_auto_spin = true;
+        let rev_before_spin = panel.studio_state_revision_hash();
+        let ctx = egui::Context::default();
+        panel.select_tab(PersonaStudioTab::Body);
+        let mut tiny_spin = egui::RawInput::default();
+        tiny_spin.predicted_dt = 0.02;
+        let mut out = ctx.run_ui(tiny_spin, |ui| panel.draw(ui));
+        out.textures_delta.clear();
+        assert_ne!(panel.studio_state_revision_hash(), rev_before_spin);
+        assert!(!panel.turntable_allows_auto_render());
+        assert_eq!(
+            panel.super_persona_preview_ui.stamp.as_ref(),
+            Some(&cached_stamp),
+            "sub-threshold turntable ticks must not invalidate cached MHR preview stamps"
+        );
+
+        // Crossing the 0.10 s / 2.0 deg threshold allows the next turntable refresh.
+        let mut step_spin = egui::RawInput::default();
+        step_spin.predicted_dt = 0.15;
+        let mut out = ctx.run_ui(step_spin, |ui| panel.draw(ui));
+        out.textures_delta.clear();
+        assert!(panel.turntable_allows_auto_render());
+        assert_ne!(panel.lookdev_rig.camera_and_lighting_hash(), cached_lookdev_hash);
+        panel.lookdev_rig.turntable_auto_spin = false;
+
+        // Wired bio_preview_hash updates with archetype/body edits.
+        let bio_stamp_before = panel.current_biological_preview_stamp();
+        assert_ne!(bio_stamp_before.bio_preview_hash, 0);
+        panel
+            .body_studio
+            .apply_archetype(foreplay_people::BodyArchetype::Powerlifter);
+        let bio_stamp_after = panel.current_biological_preview_stamp();
+        assert_ne!(bio_stamp_after.bio_preview_hash, bio_stamp_before.bio_preview_hash);
+
+        // Wired complexion changes shift skin_hash and invalidate stale MHR stamps.
+        panel
+            .dispatch(PersonaToolCommand::SetComplexion {
+                melanin: 0.72,
+                flush: 0.55,
+            })
+            .expect("complexion update");
+        let after_skin = panel.studio_preview_hashes();
+        assert_ne!(after_skin.skin, after_body.skin);
+        assert_ne!(after_skin.skin, cached_stamp.skin_hash);
+        panel.notify_studio_state_changed();
+        assert!(panel.super_persona_preview_ui.stamp.is_none());
+
+        // Headless draw across Body, Clothing, Skin, and ReaImport renders cleanly.
+        for tab in [
+            PersonaStudioTab::Body,
+            PersonaStudioTab::Clothing,
+            PersonaStudioTab::Skin,
+            PersonaStudioTab::ReaImport,
+        ] {
+            panel.select_tab(tab);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.draw(ui));
+            assert!(!out.shapes.is_empty());
+            out.textures_delta.clear();
+        }
     }
 }

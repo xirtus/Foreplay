@@ -11,6 +11,10 @@ use foreplay_ir::FeelSpecKnob;
 use serde::{Deserialize, Serialize};
 
 use crate::FpsError;
+use crate::finite_math::{
+    Fnv1a64, safe_clamp_f32, safe_dt, sanitize_f32, sanitize_knob_f64, sanitize_vec2,
+    step_spring_1d, step_spring_vec2,
+};
 
 /// Perspective policy matching Voyager's `GamePerspectiveModeEnum`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -124,23 +128,55 @@ impl PerspectiveRig {
 
     /// Advances smooth FPP/TPP camera blend and stance eye height.
     pub fn tick(&mut self, dt: f32, crouched_or_sliding: bool) {
-        let dt = dt.max(0.0);
+        self.blend_alpha = safe_clamp_f32(self.blend_alpha, 0.0, 1.0, 0.0);
+        let standing = sanitize_f32(self.standing_eye_height_z, 1.65);
+        let crouched = sanitize_f32(self.crouched_eye_height_z, 1.05);
+        self.eye_height_z = sanitize_f32(self.eye_height_z, standing);
+
+        let dt = safe_dt(dt, 1.0);
+        if dt <= 0.0 {
+            return;
+        }
         let target_alpha = match self.active {
             ActivePerspective::Fpp => 0.0,
             ActivePerspective::Tpp => 1.0,
         };
-        let step = (self.blend_speed * dt).min(1.0);
+        let speed = sanitize_f32(self.blend_speed, 8.0).max(0.0);
+        let step = safe_clamp_f32(speed * dt, 0.0, 1.0, 0.0);
         self.blend_alpha += (target_alpha - self.blend_alpha) * step;
         if (self.blend_alpha - target_alpha).abs() < 1e-4 {
             self.blend_alpha = target_alpha;
         }
 
         let target_eye = if crouched_or_sliding {
-            self.crouched_eye_height_z
+            crouched
         } else {
-            self.standing_eye_height_z
+            standing
         };
         self.eye_height_z += (target_eye - self.eye_height_z) * step;
+    }
+
+    /// Canonical 64-bit FNV-1a state digest for deterministic rollback & oracle tracing.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_u8(match self.mode {
+            PerspectiveMode::FppLock => 0,
+            PerspectiveMode::FppToTpp => 1,
+            PerspectiveMode::TppLock => 2,
+            PerspectiveMode::TppToFppSwitch => 3,
+        });
+        h.write_u8(match self.active {
+            ActivePerspective::Fpp => 0,
+            ActivePerspective::Tpp => 1,
+        });
+        h.write_f32(self.blend_alpha);
+        h.write_f32(self.blend_speed);
+        h.write_bool(self.hide_owner_head_mesh);
+        h.write_f32(self.eye_height_z);
+        h.write_f32(self.standing_eye_height_z);
+        h.write_f32(self.crouched_eye_height_z);
+        h.finish()
     }
 }
 
@@ -183,26 +219,31 @@ impl Default for OpticSpec {
 impl OpticSpec {
     /// Target vertical FOV when fully aimed down sights.
     pub fn ads_fov_deg(&self) -> f32 {
-        let mag = self.magnification.max(1.0);
-        (self.base_ads_fov_deg / mag).clamp(8.0, self.hip_fov_deg)
+        let mag = sanitize_f32(self.magnification, 1.0).max(1.0);
+        let hip_fov = sanitize_f32(self.hip_fov_deg, 90.0).max(8.0);
+        let base_ads = sanitize_f32(self.base_ads_fov_deg, 72.0);
+        safe_clamp_f32(base_ads / mag, 8.0, hip_fov, 8.0)
     }
 
     /// Interpolated FOV for a given `ads_alpha` in `[0.0, 1.0]`.
     pub fn interpolated_fov_deg(&self, ads_alpha: f32) -> f32 {
-        let a = ads_alpha.clamp(0.0, 1.0);
-        self.hip_fov_deg + (self.ads_fov_deg() - self.hip_fov_deg) * a
+        let a = safe_clamp_f32(ads_alpha, 0.0, 1.0, 0.0);
+        let hip_fov = sanitize_f32(self.hip_fov_deg, 90.0).max(8.0);
+        hip_fov + (self.ads_fov_deg() - hip_fov) * a
     }
 
     /// Interpolated magnification factor for a given `ads_alpha` in `[0.0, 1.0]`.
     pub fn interpolated_magnification(&self, ads_alpha: f32) -> f32 {
-        let a = ads_alpha.clamp(0.0, 1.0);
-        1.0 + (self.magnification.max(1.0) - 1.0) * a
+        let a = safe_clamp_f32(ads_alpha, 0.0, 1.0, 0.0);
+        let mag = sanitize_f32(self.magnification, 1.0).max(1.0);
+        1.0 + (mag - 1.0) * a
     }
 
     /// Mouse look sensitivity multiplier scaled inversely with current magnification.
     pub fn sensitivity_multiplier(&self, ads_alpha: f32) -> f32 {
-        let mag = self.interpolated_magnification(ads_alpha);
-        (1.0 / mag).clamp(self.min_sensitivity_scale, 1.0)
+        let mag = self.interpolated_magnification(ads_alpha).max(1.0);
+        let min_scale = safe_clamp_f32(self.min_sensitivity_scale, 0.01, 1.0, 0.15);
+        safe_clamp_f32(1.0 / mag, min_scale, 1.0, min_scale)
     }
 }
 
@@ -350,28 +391,52 @@ impl ProceduralWeaponRig {
     /// passing `0.0` alternates left/right deterministically from `shot_sequence`.
     pub fn fire_shot(&mut self, yaw_sign_bias: f32) {
         self.shot_sequence = self.shot_sequence.wrapping_add(1);
-        let ads_mult = 1.0 - (1.0 - self.config.ads_recoil_scale) * self.ads_alpha;
+        self.ads_alpha = safe_clamp_f32(self.ads_alpha, 0.0, 1.0, 0.0);
+        self.recoil_angles_deg = sanitize_vec2(self.recoil_angles_deg, Vec2::ZERO);
+        self.recoil_velocity_deg = sanitize_vec2(self.recoil_velocity_deg, Vec2::ZERO);
+        self.kickback_z = sanitize_f32(self.kickback_z, 0.0).max(0.0);
+        self.kickback_vel_z = sanitize_f32(self.kickback_vel_z, 0.0);
+        self.heat = safe_clamp_f32(self.heat, 0.0, 1.0, 0.0);
 
-        let pitch_kick = self.config.recoil_pitch_kick_deg * ads_mult;
-        let yaw_dir = if yaw_sign_bias.abs() > 1e-4 {
-            yaw_sign_bias.clamp(-1.0, 1.0)
+        let ads_recoil_scale = safe_clamp_f32(self.config.ads_recoil_scale, 0.0, 2.0, 0.72);
+        let ads_mult = 1.0 - (1.0 - ads_recoil_scale) * self.ads_alpha;
+
+        let pitch_kick = sanitize_f32(self.config.recoil_pitch_kick_deg, 2.2).max(0.0) * ads_mult;
+        let yaw_bias = sanitize_f32(yaw_sign_bias, 0.0);
+        let yaw_dir = if yaw_bias.abs() > 1e-4 {
+            safe_clamp_f32(yaw_bias, -1.0, 1.0, 0.0)
         } else if self.shot_sequence.is_multiple_of(2) {
             1.0
         } else {
             -1.0
         };
-        let yaw_kick = self.config.recoil_yaw_kick_deg * yaw_dir * ads_mult;
+        let yaw_kick =
+            sanitize_f32(self.config.recoil_yaw_kick_deg, 0.65).max(0.0) * yaw_dir * ads_mult;
+        let recoil_limit = sanitize_f32(self.config.recoil_pitch_limit_deg, 18.0)
+            .abs()
+            .max(0.1);
 
-        self.recoil_angles_deg.y =
-            (self.recoil_angles_deg.y + pitch_kick).min(self.config.recoil_pitch_limit_deg);
-        self.recoil_angles_deg.x += yaw_kick;
-        self.recoil_velocity_deg.y += pitch_kick * 4.0;
-        self.recoil_velocity_deg.x += yaw_kick * 3.0;
+        self.recoil_angles_deg.y = safe_clamp_f32(
+            self.recoil_angles_deg.y + pitch_kick,
+            -recoil_limit,
+            recoil_limit,
+            0.0,
+        );
+        self.recoil_angles_deg.x = safe_clamp_f32(
+            self.recoil_angles_deg.x + yaw_kick,
+            -recoil_limit,
+            recoil_limit,
+            0.0,
+        );
+        self.recoil_velocity_deg.y =
+            sanitize_f32(self.recoil_velocity_deg.y + pitch_kick * 4.0, 0.0);
+        self.recoil_velocity_deg.x = sanitize_f32(self.recoil_velocity_deg.x + yaw_kick * 3.0, 0.0);
 
-        self.kickback_z = (self.kickback_z + self.config.recoil_kickback_z * ads_mult).min(0.15);
-        self.kickback_vel_z += self.config.recoil_kickback_z * 6.0;
+        let kb_kick = sanitize_f32(self.config.recoil_kickback_z, 0.035).max(0.0);
+        self.kickback_z = safe_clamp_f32(self.kickback_z + kb_kick * ads_mult, 0.0, 0.15, 0.0);
+        self.kickback_vel_z = sanitize_f32(self.kickback_vel_z + kb_kick * 6.0, 0.0);
 
-        self.heat = (self.heat + 0.08).min(1.0);
+        self.heat = safe_clamp_f32(self.heat + 0.08, 0.0, 1.0, 0.0);
         self.heat_status = if self.heat >= 0.99 {
             HeatStatus::Overheated
         } else if self.heat >= 0.5 {
@@ -383,72 +448,157 @@ impl ProceduralWeaponRig {
 
     /// Advances sway spring, idle breathing, recoil recovery, ADS blend, and heat cooling.
     pub fn tick(&mut self, dt: f32, input: WeaponRigInput) {
-        let dt = dt.clamp(0.0, 0.1);
+        self.sway_offset = sanitize_vec2(self.sway_offset, Vec2::ZERO);
+        self.sway_velocity = sanitize_vec2(self.sway_velocity, Vec2::ZERO);
+        self.breath_phase = sanitize_f32(self.breath_phase, 0.0);
+        self.breath_offset = sanitize_vec2(self.breath_offset, Vec2::ZERO);
+        self.recoil_angles_deg = sanitize_vec2(self.recoil_angles_deg, Vec2::ZERO);
+        self.recoil_velocity_deg = sanitize_vec2(self.recoil_velocity_deg, Vec2::ZERO);
+        self.kickback_z = sanitize_f32(self.kickback_z, 0.0).max(0.0);
+        self.kickback_vel_z = sanitize_f32(self.kickback_vel_z, 0.0);
+        self.ads_alpha = safe_clamp_f32(self.ads_alpha, 0.0, 1.0, 0.0);
+        self.heat = safe_clamp_f32(self.heat, 0.0, 1.0, 0.0);
+
+        let dt = safe_dt(dt, 0.1);
         if dt <= 0.0 {
             return;
         }
 
+        let look_delta = sanitize_vec2(input.look_delta, Vec2::ZERO);
+        let local_move_vel = sanitize_vec2(input.local_move_vel, Vec2::ZERO);
+
         // 1. ADS blend interpolation.
         let target_ads = if input.ads_held { 1.0 } else { 0.0 };
-        let ads_step = (self.config.ads_blend_speed * dt).min(1.0);
+        let ads_speed = sanitize_f32(self.config.ads_blend_speed, 10.0).max(0.0);
+        let ads_step = safe_clamp_f32(ads_speed * dt, 0.0, 1.0, 0.0);
         self.ads_alpha += (target_ads - self.ads_alpha) * ads_step;
         if (self.ads_alpha - target_ads).abs() < 1e-4 {
             self.ads_alpha = target_ads;
         }
 
-        // 2. Spring-damped weapon sway (lags opposite to look delta & strafe).
+        // 2. Unconditionally stable spring-damped weapon sway (lags opposite to look delta & strafe).
         let ads_sway_damp = 1.0 - 0.55 * self.ads_alpha;
-        let target_sway = Vec2::new(
-            (-input.look_delta.x * self.config.sway_look_scale - input.local_move_vel.x * 0.004)
-                * ads_sway_damp,
-            (-input.look_delta.y * self.config.sway_look_scale) * ads_sway_damp,
+        let sway_look_scale = sanitize_f32(self.config.sway_look_scale, 0.08);
+        let target_sway = sanitize_vec2(
+            Vec2::new(
+                (-look_delta.x * sway_look_scale - local_move_vel.x * 0.004) * ads_sway_damp,
+                (-look_delta.y * sway_look_scale) * ads_sway_damp,
+            ),
+            Vec2::ZERO,
         );
-        let sway_accel = (target_sway - self.sway_offset) * self.config.sway_stiffness
-            - self.sway_velocity * self.config.sway_damping;
-        self.sway_velocity += sway_accel * dt;
-        self.sway_offset += self.sway_velocity * dt;
-        let max_sway = self.config.sway_max_offset.max(1e-4);
-        if self.sway_offset.length() > max_sway {
-            self.sway_offset = self.sway_offset.normalize() * max_sway;
+        let sway_k = sanitize_f32(self.config.sway_stiffness, 140.0).max(0.0);
+        let sway_c = sanitize_f32(self.config.sway_damping, 20.0).max(0.0);
+        step_spring_vec2(
+            &mut self.sway_offset,
+            &mut self.sway_velocity,
+            target_sway,
+            sway_k,
+            sway_c,
+            dt,
+        );
+        let max_sway = sanitize_f32(self.config.sway_max_offset, 0.12).max(1e-4);
+        let sway_len = self.sway_offset.length();
+        if sway_len > max_sway && sway_len.is_finite() {
+            self.sway_offset = (self.sway_offset / sway_len) * max_sway;
+        } else if !sway_len.is_finite() {
+            self.sway_offset = Vec2::ZERO;
+            self.sway_velocity = Vec2::ZERO;
         }
 
         // 3. Idle breathing figure-8 oscillation.
         let tau = core::f32::consts::TAU;
-        self.breath_phase = (self.breath_phase + tau * self.config.breath_frequency_hz * dt) % tau;
+        let breath_freq = sanitize_f32(self.config.breath_frequency_hz, 0.35).max(0.0);
+        let next_phase = self.breath_phase + tau * breath_freq * dt;
+        self.breath_phase = if next_phase.is_finite() {
+            next_phase.rem_euclid(tau)
+        } else {
+            0.0
+        };
+        let ads_breath_scale = safe_clamp_f32(self.config.ads_breath_scale, 0.0, 1.0, 0.30);
         let breath_scale = if input.hold_breath {
             0.10
         } else {
-            1.0 - (1.0 - self.config.ads_breath_scale) * self.ads_alpha
+            1.0 - (1.0 - ads_breath_scale) * self.ads_alpha
         };
-        let amp = self.config.breath_amplitude * breath_scale;
+        let amp = sanitize_f32(self.config.breath_amplitude, 0.008).max(0.0) * breath_scale;
         self.breath_offset = Vec2::new(
             (self.breath_phase * 0.5).sin() * amp * 0.5,
             self.breath_phase.sin() * amp,
         );
 
-        // 4. Spring-damped recoil pitch/yaw recovery back to neutral aim.
-        let recoil_accel = -self.recoil_angles_deg * self.config.recoil_recovery_stiffness
-            - self.recoil_velocity_deg * self.config.recoil_recovery_damping;
-        self.recoil_velocity_deg += recoil_accel * dt;
-        self.recoil_angles_deg += self.recoil_velocity_deg * dt;
-        self.recoil_angles_deg.y = self.recoil_angles_deg.y.clamp(
-            -self.config.recoil_pitch_limit_deg,
-            self.config.recoil_pitch_limit_deg,
+        // 4. Unconditionally stable spring-damped recoil pitch/yaw recovery back to neutral aim.
+        let recoil_k = sanitize_f32(self.config.recoil_recovery_stiffness, 95.0).max(0.0);
+        let recoil_c = sanitize_f32(self.config.recoil_recovery_damping, 17.0).max(0.0);
+        step_spring_vec2(
+            &mut self.recoil_angles_deg,
+            &mut self.recoil_velocity_deg,
+            Vec2::ZERO,
+            recoil_k,
+            recoil_c,
+            dt,
         );
+        let recoil_limit = sanitize_f32(self.config.recoil_pitch_limit_deg, 18.0)
+            .abs()
+            .max(0.1);
+        self.recoil_angles_deg.y =
+            safe_clamp_f32(self.recoil_angles_deg.y, -recoil_limit, recoil_limit, 0.0);
+        self.recoil_angles_deg.x =
+            safe_clamp_f32(self.recoil_angles_deg.x, -recoil_limit, recoil_limit, 0.0);
 
-        // 5. Z-axis kickback spring recovery.
-        let kb_accel = -self.kickback_z * self.config.recoil_recovery_stiffness
-            - self.kickback_vel_z * self.config.recoil_recovery_damping;
-        self.kickback_vel_z += kb_accel * dt;
-        self.kickback_z = (self.kickback_z + self.kickback_vel_z * dt).max(0.0);
+        // 5. Unconditionally stable Z-axis kickback spring recovery.
+        step_spring_1d(
+            &mut self.kickback_z,
+            &mut self.kickback_vel_z,
+            0.0,
+            recoil_k,
+            recoil_c,
+            dt,
+        );
+        if self.kickback_z <= 0.0 {
+            self.kickback_z = 0.0;
+            if self.kickback_vel_z < 0.0 {
+                self.kickback_vel_z = 0.0;
+            }
+        } else {
+            self.kickback_z = self.kickback_z.min(0.15);
+        }
 
         // 6. Passive weapon cooling.
-        self.heat = (self.heat - 0.15 * dt).max(0.0);
+        self.heat = safe_clamp_f32(self.heat - 0.15 * dt, 0.0, 1.0, 0.0);
         if self.heat < 0.25 {
             self.heat_status = HeatStatus::Cool;
         } else if self.heat < 0.99 && self.heat_status != HeatStatus::Overheated {
             self.heat_status = HeatStatus::Warm;
         }
+    }
+
+    /// Canonical 64-bit FNV-1a state digest for deterministic rollback & oracle tracing.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_vec2(self.sway_offset);
+        h.write_vec2(self.sway_velocity);
+        h.write_f32(self.breath_phase);
+        h.write_vec2(self.breath_offset);
+        h.write_vec2(self.recoil_angles_deg);
+        h.write_vec2(self.recoil_velocity_deg);
+        h.write_f32(self.kickback_z);
+        h.write_f32(self.kickback_vel_z);
+        h.write_f32(self.ads_alpha);
+        h.write_u32(self.shot_sequence);
+        h.write_f32(self.heat);
+        h.write_u8(match self.heat_status {
+            HeatStatus::Cool => 0,
+            HeatStatus::Warm => 1,
+            HeatStatus::Overheated => 2,
+        });
+        h.write_f32(self.config.sway_stiffness);
+        h.write_f32(self.config.sway_damping);
+        h.write_f32(self.config.recoil_pitch_kick_deg);
+        h.write_f32(self.config.recoil_recovery_stiffness);
+        h.write_f32(self.config.ads_blend_speed);
+        h.write_f32(self.config.optic.magnification);
+        h.finish()
     }
 
     /// Combined procedural aim offset `(yaw, pitch)` from sway + breathing (in radians).
@@ -540,20 +690,34 @@ impl ProceduralWeaponRig {
 
     /// Applies a `FeelSpecKnob` override by key, clamping to valid bounds.
     pub fn apply_feel_knob(&mut self, key: &str, value: f64) -> Result<(), FpsError> {
-        let v = value as f32;
         match key {
-            "weapon.sway_stiffness" => self.config.sway_stiffness = v.clamp(20.0, 400.0),
-            "weapon.sway_damping" => self.config.sway_damping = v.clamp(2.0, 60.0),
-            "weapon.breath_amplitude" => self.config.breath_amplitude = v.clamp(0.0, 0.05),
+            "weapon.sway_stiffness" => {
+                self.config.sway_stiffness =
+                    sanitize_knob_f64(value, 20.0, 400.0, self.config.sway_stiffness);
+            }
+            "weapon.sway_damping" => {
+                self.config.sway_damping =
+                    sanitize_knob_f64(value, 2.0, 60.0, self.config.sway_damping);
+            }
+            "weapon.breath_amplitude" => {
+                self.config.breath_amplitude =
+                    sanitize_knob_f64(value, 0.0, 0.05, self.config.breath_amplitude);
+            }
             "weapon.recoil_pitch_kick_deg" => {
-                self.config.recoil_pitch_kick_deg = v.clamp(0.1, 12.0);
+                self.config.recoil_pitch_kick_deg =
+                    sanitize_knob_f64(value, 0.1, 12.0, self.config.recoil_pitch_kick_deg);
             }
             "weapon.recoil_recovery_stiffness" => {
-                self.config.recoil_recovery_stiffness = v.clamp(10.0, 300.0);
+                self.config.recoil_recovery_stiffness =
+                    sanitize_knob_f64(value, 10.0, 300.0, self.config.recoil_recovery_stiffness);
             }
-            "weapon.ads_blend_speed" => self.config.ads_blend_speed = v.clamp(2.0, 30.0),
+            "weapon.ads_blend_speed" => {
+                self.config.ads_blend_speed =
+                    sanitize_knob_f64(value, 2.0, 30.0, self.config.ads_blend_speed);
+            }
             "weapon.optic_magnification" => {
-                self.config.optic.magnification = v.clamp(1.0, 16.0);
+                self.config.optic.magnification =
+                    sanitize_knob_f64(value, 1.0, 16.0, self.config.optic.magnification);
             }
             other => return Err(FpsError::UnknownFeelKnob(other.to_string())),
         }

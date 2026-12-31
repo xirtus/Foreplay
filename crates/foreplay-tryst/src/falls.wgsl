@@ -188,6 +188,12 @@ fn sun_reach(q: vec3f) -> f32 {
     return sum * 0.25;
 }
 
+fn linear_depth(d: f32) -> f32 {
+    let denom = d + p.depth.x;
+    let safe = select(min(denom, -1e-6), max(denom, 1e-6), p.depth.y >= 0.0);
+    return p.depth.y / safe;
+}
+
 @fragment
 fn fs_falls(i: VOut) -> @location(0) vec4f {
     let tau = i.flow.w;
@@ -196,12 +202,8 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     let w = max(fwidth(i.flow.xy), vec2f(1e-5));
     let seed = layer * 3.7;
     let d = water(i.flow.x, i.flow.y, air, seed, w);
-    // the same water a step toward the sun: how much of it stands in the light
-    let side = normalize(cross(vec3f(0.0, 1.0, 0.0), i.normal) + vec3f(1e-5, 0.0, 0.0));
-    let s = f.sun_dir.xyz;
     let slope_x = dpdx(d);
     let slope_y = dpdy(d);
-    let toward = water(i.flow.x + sign(dot(s, side)) * 0.10, i.flow.y + 0.035, air, seed, w);
 
     // thin water breaks into strands; the more flows, the later. Outer layers are only strands.
     let flow = clamp(i.lip.y * 0.6, 0.0, 1.0);
@@ -230,12 +232,17 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
 
     // fade where the sheet meets rock, and in front of the eye
     let dims = vec2i(textureDimensions(scene_depth));
-    let behind = p.depth.y / (textureLoad(scene_depth, min(vec2i(i.clip.xy), dims - 1), 0) + p.depth.x);
-    let here = p.depth.y / (i.clip.z + p.depth.x);
+    let behind = linear_depth(textureLoad(scene_depth, min(vec2i(i.clip.xy), dims - 1), 0));
+    let here = linear_depth(i.clip.z);
     a *= smoothstep(0.0, p.depth.z, behind - here) * smoothstep(0.4, 1.6, here);
     if (a < 0.004) {
         discard;
     }
+
+    // the same water a step toward the sun: how much of it stands in the light
+    let side = normalize(cross(vec3f(0.0, 1.0, 0.0), i.normal) + vec3f(1e-5, 0.0, 0.0));
+    let s = f.sun_dir.xyz;
+    let toward = water(i.flow.x + sign(dot(s, side)) * 0.10, i.flow.y + 0.035, air, seed, w);
 
     // aerated water: sunlight wanders inside it, so it is lit nearly all round, with the
     // strands shading one another
@@ -255,7 +262,7 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
         let slope = clamp(bend, vec2f(-1.0), vec2f(1.0));
         let shift = vec2i(slope * f32(dims.y) * 0.45 / max(here, 4.0));
         var at = clamp(vec2i(i.clip.xy) + shift, vec2i(0), dims - 1);
-        if (p.depth.y / (textureLoad(scene_depth, at, 0) + p.depth.x) < here) {
+        if (linear_depth(textureLoad(scene_depth, at, 0)) < here) {
             at = min(vec2i(i.clip.xy), dims - 1);
         }
         let through = textureLoad(behind_color, at, 0).rgb * exp(-vec3f(0.55, 0.16, 0.12) * (0.4 + 1.6 * d));
@@ -554,13 +561,9 @@ fn fs_film(i: VOut) -> @location(0) vec4f {
     }
     let n = film_water(uv, air, dx, dy);
 
-    // round like the threads it is made of: the slope of the water's face, metres per metre
+    // derivatives must stay in uniform control flow before discard
     let step_x = max(0.024, 1.5 * length(vec2f(dpdx(i.flow.x), dpdy(i.flow.x))));
     let step_y = max(0.004, 0.024 / speed);
-    let nx = film_water(uv + vec2f(step_x * per.x, 0.0), air, dx, dy);
-    let ny = film_water(uv + vec2f(0.0, step_y * per.y), air, dx, dy);
-    let deep = 0.036;
-    let slope = clamp(vec2f(sqrt(nx) - sqrt(n), sqrt(ny) - sqrt(n)) * deep / vec2f(step_x, step_y * speed), vec2f(-2.4), vec2f(2.4));
 
     // water thinner than this has opened into a hole
     let gone = 0.62 * p.look.z * smoothstep(0.10, 0.95, air) + layer * 0.35;
@@ -569,12 +572,18 @@ fn fs_film(i: VOut) -> @location(0) vec4f {
     a *= 1.0 - smoothstep(0.55, 0.98, abs(i.flow.z) + (0.5 - min(n, 1.0)) * 0.35);
     a *= smoothstep(-0.7, -0.25, tau) * (1.0 - smoothstep(0.95, 1.0, tau / i.lip.z));
     let dims = vec2i(textureDimensions(scene_depth));
-    let behind = p.depth.y / (textureLoad(scene_depth, min(vec2i(i.clip.xy), dims - 1), 0) + p.depth.x);
-    let here = p.depth.y / (i.clip.z + p.depth.x);
+    let behind = linear_depth(textureLoad(scene_depth, min(vec2i(i.clip.xy), dims - 1), 0));
+    let here = linear_depth(i.clip.z);
     a *= smoothstep(0.0, p.depth.z * 0.5, behind - here) * smoothstep(0.4, 1.6, here);
     if (a < 0.004) {
         discard;
     }
+
+    // round like the threads it is made of: the slope of the water's face, metres per metre
+    let nx = film_water(uv + vec2f(step_x * per.x, 0.0), air, dx, dy);
+    let ny = film_water(uv + vec2f(0.0, step_y * per.y), air, dx, dy);
+    let deep = 0.036;
+    let slope = clamp(vec2f(sqrt(nx) - sqrt(n), sqrt(ny) - sqrt(n)) * deep / vec2f(step_x, step_y * speed), vec2f(-2.4), vec2f(2.4));
 
     let view = normalize(f.eye.xyz - i.world);
     let s = f.sun_dir.xyz;
@@ -594,7 +603,7 @@ fn fs_film(i: VOut) -> @location(0) vec4f {
     let off = vec2f(-dot(bent - face, right), dot(bent - face, cross(right, view)));
     let shift = vec2i(off * f32(dims.y) * 0.55 / max(here, 4.0));
     var at = clamp(vec2i(i.clip.xy) + shift, vec2i(0), dims - 1);
-    if (p.depth.y / (textureLoad(scene_depth, at, 0) + p.depth.x) < here) {
+    if (linear_depth(textureLoad(scene_depth, at, 0)) < here) {
         at = min(vec2i(i.clip.xy), dims - 1);
     }
     let thick = min(n, 6.0);

@@ -1751,10 +1751,16 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
 "#;
 
 /// Vertex/fragment shader (`vs_persona_skin_micro`, `fs_persona_skin_micro`,
-/// `vs_persona_sss_quad`, `fs_persona_sss_separable`) extending Separable SSS with:
+/// `fs_persona_skin_micro_mrt`, `vs_persona_sss_quad`, `fs_persona_sss_separable`)
+/// extending Separable SSS with:
 /// - 3×3 Voronoi sweat micro-droplet normal perturbation & aqueous bead specular,
 /// - `u32`-packed tight-garment strain/wetness contact indentation & blush,
 /// - `oral_jaw_open`-driven oral-cavity AO darkening.
+///
+/// `fs_persona_skin_micro` keeps single-target forward compatibility (`diffuse + spec`)
+/// for `persona_frame_graph.rs`, while `fs_persona_skin_micro_mrt` emits the exact
+/// 3-target MRT contract (`diffuse_hdr`, `spec_hdr`, octahedral `depth_optics`)
+/// consumed by `fs_persona_sss_separable`.
 pub const PERSONA_SKIN_MICRO_WGSL: &str = r#"
 struct PersonaSkinFrameUniforms {
     view_proj: mat4x4<f32>,
@@ -1784,7 +1790,10 @@ struct PersonaSkinMicroUniforms {
 
 @group(1) @binding(0) var t_skin_irradiance: texture_2d<f32>;
 @group(1) @binding(1) var t_skin_depth_optics: texture_2d<f32>;
+// Retained at binding 2 for @group(1) layout parity with persona_gpu.rs;
+// fs_persona_sss_separable samples exact texels via textureLoad.
 @group(1) @binding(2) var s_skin_linear: sampler;
+@group(1) @binding(3) var t_skin_specular: texture_2d<f32>;
 
 struct SkinMicroVertexIn {
     @builtin(vertex_index) vid: u32,
@@ -1969,8 +1978,21 @@ fn vs_persona_skin_micro(in: SkinMicroVertexIn) -> SkinMicroVertexOut {
     return out;
 }
 
-@fragment
-fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
+struct SkinMicroShaded {
+    diffuse_hdr: vec3<f32>,
+    spec_hdr: vec3<f32>,
+    linear_view_dist_m: f32,
+    local_scatter: f32,
+    world_normal: vec3<f32>,
+};
+
+struct SkinMicroMrtOut {
+    @location(0) diffuse_hdr: vec4<f32>,
+    @location(1) spec_hdr: vec4<f32>,
+    @location(2) depth_optics: vec4<f32>,
+};
+
+fn eval_persona_skin_micro(in: SkinMicroVertexOut) -> SkinMicroShaded {
     let melanin = clamp(u_skin.pigment_scatter.x, 0.0, 1.0);
     let base_flush = clamp(u_skin.pigment_scatter.y, 0.0, 1.0);
     let scatter_radius_mm = max(u_skin.pigment_scatter.z, 0.05);
@@ -1983,6 +2005,18 @@ fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
 
     let local_scatter = clamp(in.scatter_thickness.x, 0.0, 1.0);
     let local_thickness = clamp(in.scatter_thickness.y, 0.0, 1.0);
+
+    // Optional 8-band spectral skin optics packed into separable_sss_weights[0..6].w
+    // (0.0 on all .w lanes preserves legacy zero-padded shading identically).
+    let burley_mfp = vec3<f32>(
+        max(u_skin.separable_sss_weights[0].w, 0.0),
+        max(u_skin.separable_sss_weights[1].w, 0.0),
+        max(u_skin.separable_sss_weights[2].w, 0.0),
+    );
+    let cyanosis = clamp(u_skin.separable_sss_weights[3].w, 0.0, 1.0);
+    let erythema = clamp(u_skin.separable_sss_weights[4].w, 0.0, 1.0);
+    let spec_rough = clamp(u_skin.separable_sss_weights[5].w, 0.0, 1.0);
+    let has_spectral = (burley_mfp.x > 0.0) || (spec_rough > 0.0);
 
     let garment_strain = clamp(in.garment_contact.x, 0.0, 1.0);
     let garment_wetness = clamp(in.garment_contact.y, 0.0, 1.0);
@@ -2027,22 +2061,45 @@ fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
     let thinness = 1.0 - local_thickness;
     let vascular_color = vec3<f32>(0.88, 0.19, 0.16);
     let dermal_base = vec3<f32>(0.76, 0.56, 0.48) * melanin_gain;
-    let albedo = mix(dermal_base, vascular_color * melanin_gain, hemoglobin_flush * (0.25 + 0.55 * thinness));
+    var albedo = mix(dermal_base, vascular_color * melanin_gain, hemoglobin_flush * (0.25 + 0.55 * thinness));
+    if (has_spectral) {
+        let erythema_tint = vec3<f32>(0.90, 0.21, 0.18) * melanin_gain;
+        let cyanosis_tint = vec3<f32>(0.34, 0.28, 0.58) * melanin_gain;
+        albedo = mix(albedo, erythema_tint, erythema * (0.18 + 0.32 * thinness));
+        albedo = mix(albedo, cyanosis_tint, cyanosis * (0.28 + 0.42 * thinness));
+    }
 
-    // 6-tap Separable SSS diffuse wrap & backscatter.
+    // 6-tap Separable SSS diffuse wrap & backscatter weighted by Burley MFP when populated.
     let n_dot_l = dot(n_perturbed, light_dir);
     let wrap_base = clamp((n_dot_l + 0.35 * local_scatter) / (1.0 + 0.35 * local_scatter), 0.0, 1.0);
+    let has_burley = burley_mfp.x > 0.0;
+    let effective_scatter_mm = select(scatter_radius_mm, burley_mfp.x, has_burley);
+    let sss_norm = clamp(effective_scatter_mm / 3.0, 0.15, 2.0) * local_scatter;
+    let spectral_wrap_rgb = select(
+        vec3<f32>(1.0),
+        clamp(burley_mfp / max(burley_mfp.x, 1e-4), vec3<f32>(0.20), vec3<f32>(1.0)),
+        has_burley,
+    );
     var sss_irradiance = vec3<f32>(0.0);
-    let sss_norm = clamp(scatter_radius_mm / 3.0, 0.15, 2.0) * local_scatter;
     for (var k: u32 = 0u; k < 6u; k = k + 1u) {
         let tap_w = u_skin.separable_sss_weights[k].rgb;
-        let tap_wrap = clamp(n_dot_l + (0.08 * f32(k + 1u)) * sss_norm, 0.0, 1.0);
-        sss_irradiance = sss_irradiance + tap_w * mix(max(n_dot_l, 0.0), tap_wrap, 0.72);
+        let tap_wrap = clamp(
+            vec3<f32>(n_dot_l) + vec3<f32>(0.08 * f32(k + 1u) * sss_norm) * spectral_wrap_rgb,
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+        sss_irradiance = sss_irradiance + tap_w * mix(vec3<f32>(max(n_dot_l, 0.0)), tap_wrap, 0.72);
     }
 
     let back_dot = clamp(dot(view_dir, -light_dir + n_base * 0.45), 0.0, 1.0);
     let back_sss = pow(max(back_dot, 1e-5), 2.5) * thinness * hemoglobin_flush * 0.45;
-    let diffuse_sss = albedo * (sss_irradiance + vec3<f32>(0.85, 0.22, 0.14) * back_sss + vec3<f32>(0.04) * wrap_base);
+    let back_tint_base = vec3<f32>(0.85, 0.22, 0.14);
+    let back_tint = select(
+        back_tint_base,
+        mix(back_tint_base * (1.0 + 0.35 * erythema), vec3<f32>(0.38, 0.24, 0.62), cyanosis * 0.65),
+        has_spectral,
+    );
+    let diffuse_sss = albedo * (sss_irradiance + back_tint * back_sss + vec3<f32>(0.04) * wrap_base);
 
     // Oral-cavity AO darkening driven by `oral_jaw_open` + garment contact indentation AO.
     let jaw_open = clamp(u_micro.micro_physiology.x, 0.0, 1.0);
@@ -2063,15 +2120,51 @@ fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
     let fresnel_skin = fresnel_schlick_micro(h_dot_v, f0_skin);
     let fresnel_drop = fresnel_schlick_micro(h_dot_v, f0_droplet);
 
-    let rough_base = clamp(0.46 - 0.18 * local_sweat + 0.10 * (pore.z - 0.5), 0.10, 0.85);
-    let rough_oil = clamp(0.16 - 0.08 * local_sweat, 0.04, 0.45);
+    let rough_base_legacy = clamp(0.46 - 0.18 * local_sweat + 0.10 * (pore.z - 0.5), 0.10, 0.85);
+    let rough_oil_legacy = clamp(0.16 - 0.08 * local_sweat, 0.04, 0.45);
+    let has_spec_rough = spec_rough > 0.0;
+    let rough_base = select(
+        rough_base_legacy,
+        clamp(mix(rough_base_legacy, spec_rough + 0.08 * (pore.z - 0.5), 0.75), 0.08, 0.85),
+        has_spec_rough,
+    );
+    let rough_oil = select(
+        rough_oil_legacy,
+        clamp(mix(rough_oil_legacy, spec_rough * 0.35, 0.65), 0.04, 0.45),
+        has_spec_rough,
+    );
     let spec_base = ggx_ndf_micro(n_dot_h, rough_base) * fresnel_skin * 0.35;
     let spec_oil = ggx_ndf_micro(n_dot_h, rough_oil) * fresnel_skin * (oil_sheen * 0.65 + local_sweat * 0.85);
     let spec_drop = ggx_ndf_micro(n_dot_h, 0.025) * fresnel_drop * droplets.z * 1.35;
     let specular = vec3<f32>(spec_base + spec_oil + spec_drop) * clamp(n_dot_l, 0.0, 1.0) / max(4.0 * n_dot_v, 0.1);
 
-    let color = (diffuse_sss + specular) * light_radiance * total_ao;
-    return vec4<f32>(max(color, vec3<f32>(0.0)), local_scatter);
+    let diffuse_hdr = max(diffuse_sss * light_radiance * total_ao, vec3<f32>(0.0));
+    let spec_hdr = max(specular * light_radiance * total_ao, vec3<f32>(0.0));
+    let linear_view_dist_m = clamp(length(u_frame.camera_pos_time.xyz - in.world_pos), 1e-4, 60000.0);
+    return SkinMicroShaded(
+        diffuse_hdr,
+        spec_hdr,
+        linear_view_dist_m,
+        local_scatter,
+        n_base,
+    );
+}
+
+@fragment
+fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
+    let s = eval_persona_skin_micro(in);
+    return vec4<f32>(s.diffuse_hdr + s.spec_hdr, 1.0);
+}
+
+@fragment
+fn fs_persona_skin_micro_mrt(in: SkinMicroVertexOut) -> SkinMicroMrtOut {
+    let s = eval_persona_skin_micro(in);
+    let oct_n = pack_oct_normal(s.world_normal);
+    var out: SkinMicroMrtOut;
+    out.diffuse_hdr = vec4<f32>(s.diffuse_hdr, s.local_scatter);
+    out.spec_hdr = vec4<f32>(s.spec_hdr, 1.0);
+    out.depth_optics = vec4<f32>(s.linear_view_dist_m, s.local_scatter, oct_n.x, oct_n.y);
+    return out;
 }
 
 @vertex
@@ -2084,29 +2177,103 @@ fn vs_persona_sss_quad(@builtin(vertex_index) vid: u32) -> SssQuadOut {
     return out;
 }
 
+fn pack_oct_normal(n: vec3<f32>) -> vec2<f32> {
+    let denom = max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    var p = n.xy / denom;
+    if (n.z < 0.0) {
+        p = (vec2<f32>(1.0) - abs(p.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0));
+    }
+    return p;
+}
+
+fn unpack_oct_normal(e: vec2<f32>) -> vec3<f32> {
+    var v = vec3<f32>(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) {
+        let t = max(-v.z, 0.0);
+        v.x = v.x + select(t, -t, v.x >= 0.0);
+        v.y = v.y + select(t, -t, v.y >= 0.0);
+    }
+    let l2 = dot(v, v);
+    if (l2 > 1e-8) {
+        return v * inverseSqrt(l2);
+    }
+    return vec3<f32>(0.0, 0.0, 1.0);
+}
+
+fn unpack_depth_optics_normal(optics: vec4<f32>) -> vec3<f32> {
+    return unpack_oct_normal(optics.zw);
+}
+
 @fragment
 fn fs_persona_sss_separable(in: SssQuadOut) -> @location(0) vec4<f32> {
-    let center = textureSampleLevel(t_skin_irradiance, s_skin_linear, in.uv, 0.0);
-    let depth_optics = textureSampleLevel(t_skin_depth_optics, s_skin_linear, in.uv, 0.0);
-    let scatter_scale = clamp(u_skin.pigment_scatter.z * 0.5, 0.0, 4.0) * depth_optics.g;
-    let step_uv = u_frame.inv_viewport_blur_dir.xy * u_frame.inv_viewport_blur_dir.zw * scatter_scale;
+    let dims = textureDimensions(t_skin_irradiance);
+    let max_coord = vec2<i32>(i32(dims.x) - 1, i32(dims.y) - 1);
+    let center_px = clamp(vec2<i32>(in.clip_pos.xy), vec2<i32>(0, 0), max_coord);
+
+    let center = textureLoad(t_skin_irradiance, center_px, 0);
+    let is_vert_pass = u_frame.inv_viewport_blur_dir.w > 0.5;
+    let spec = select(
+        vec3<f32>(0.0),
+        textureLoad(t_skin_specular, center_px, 0).rgb,
+        is_vert_pass,
+    );
+    let center_optics = textureLoad(t_skin_depth_optics, center_px, 0);
+    if (center_optics.g <= 0.001 || center_optics.r <= 0.0001) {
+        return vec4<f32>(center.rgb + spec, center.a);
+    }
+
+    let center_z = center_optics.r;
+    let center_n = unpack_depth_optics_normal(center_optics);
+    let dist_scale = clamp(0.65 / max(center_z, 0.12), 0.25, 2.5);
+    let scatter_scale = clamp(u_skin.pigment_scatter.z * 0.5, 0.0, 4.0)
+        * center_optics.g
+        * dist_scale;
+    let blur_dir = u_frame.inv_viewport_blur_dir.zw;
+    // Reject cross-edge bleeding across >= 8-12 mm geometric discontinuities (5 cm -> ~1.2e-4).
+    let depth_sharpness = 180.0;
 
     var accum = center.rgb * u_skin.separable_sss_weights[0].rgb;
     var weight_sum = u_skin.separable_sss_weights[0].rgb;
 
-    var offsets = array<f32, 5>(0.45, 1.15, 2.0, 3.1, 4.5);
+    var offsets = array<f32, 5>(0.75, 1.5, 2.5, 3.75, 5.25);
     for (var k: u32 = 1u; k < 6u; k = k + 1u) {
         let w = u_skin.separable_sss_weights[k].rgb;
-        let off = step_uv * offsets[k - 1u];
-        let s_pos = textureSampleLevel(t_skin_irradiance, s_skin_linear, clamp(in.uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-        let s_neg = textureSampleLevel(t_skin_irradiance, s_skin_linear, clamp(in.uv - off, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-        accum = accum + (s_pos + s_neg) * 0.5 * w;
-        weight_sum = weight_sum + w;
+        let off_f = blur_dir * (offsets[k - 1u] * scatter_scale);
+        let step_px = vec2<i32>(round(off_f));
+        if (step_px.x == 0 && step_px.y == 0) {
+            continue;
+        }
+
+        let pos_px = center_px + step_px;
+        if (pos_px.x >= 0 && pos_px.y >= 0 && pos_px.x <= max_coord.x && pos_px.y <= max_coord.y) {
+            let pos_optics = textureLoad(t_skin_depth_optics, pos_px, 0);
+            let pos_mask = step(0.001, pos_optics.g) * step(0.0001, pos_optics.r);
+            let pos_dz = exp(-abs(pos_optics.r - center_z) * depth_sharpness);
+            let pos_n = unpack_depth_optics_normal(pos_optics);
+            let pos_ndot = max(dot(pos_n, center_n), 0.0);
+            let w_pos = w * (0.5 * pos_mask * pos_dz * pos_ndot * pos_ndot);
+            let s_pos = textureLoad(t_skin_irradiance, pos_px, 0).rgb;
+            accum = accum + s_pos * w_pos;
+            weight_sum = weight_sum + w_pos;
+        }
+
+        let neg_px = center_px - step_px;
+        if (neg_px.x >= 0 && neg_px.y >= 0 && neg_px.x <= max_coord.x && neg_px.y <= max_coord.y) {
+            let neg_optics = textureLoad(t_skin_depth_optics, neg_px, 0);
+            let neg_mask = step(0.001, neg_optics.g) * step(0.0001, neg_optics.r);
+            let neg_dz = exp(-abs(neg_optics.r - center_z) * depth_sharpness);
+            let neg_n = unpack_depth_optics_normal(neg_optics);
+            let neg_ndot = max(dot(neg_n, center_n), 0.0);
+            let w_neg = w * (0.5 * neg_mask * neg_dz * neg_ndot * neg_ndot);
+            let s_neg = textureLoad(t_skin_irradiance, neg_px, 0).rgb;
+            accum = accum + s_neg * w_neg;
+            weight_sum = weight_sum + w_neg;
+        }
     }
 
     let diffused = accum / max(weight_sum, vec3<f32>(1e-4));
     let blended = mix(center.rgb, diffused, clamp(u_frame.light_color_sss_scale.w, 0.0, 1.0));
-    return vec4<f32>(blended, center.a);
+    return vec4<f32>(blended + spec, center.a);
 }
 "#;
 
@@ -2423,9 +2590,24 @@ mod tests {
         assert!(PERSONA_EYE_WGSL.contains("fn intersect_cornea_sphere"));
         assert!(PERSONA_EYE_WGSL.contains("t_eye_albedo"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn vs_persona_skin_micro"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("struct SkinMicroShaded"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("struct SkinMicroMrtOut"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn eval_persona_skin_micro"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn fs_persona_skin_micro"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn fs_persona_skin_micro_mrt"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("pack_oct_normal(s.world_normal)"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn eval_voronoi_sweat_droplets"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn unpack_garment_contact_u32"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[0].w"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[3].w"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[4].w"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[5].w"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn pack_oct_normal"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn unpack_oct_normal"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("var t_skin_specular: texture_2d<f32>"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("textureLoad(t_skin_depth_optics"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("let depth_sharpness = 180.0;"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("let is_vert_pass = u_frame.inv_viewport_blur_dir.w > 0.5;"));
         assert!(PERSONA_KAN_FASCIA_WGSL.contains("@compute @workgroup_size(64)"));
         assert!(PERSONA_KAN_FASCIA_WGSL.contains("fn eval_chebyshev_deg4_clenshaw"));
         assert!(PERSONA_KAN_FASCIA_WGSL.contains("fn cs_kan_fascia_eval"));
@@ -2525,6 +2707,35 @@ mod tests {
                 entry_point: Some("fs_persona_skin_micro"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let _skin_micro_mrt_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("persona_skin_micro_mrt_pipeline"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &skin_micro_sm,
+                entry_point: Some("vs_persona_skin_micro"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 48,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &vertex_attrs,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &skin_micro_sm,
+                entry_point: Some("fs_persona_skin_micro_mrt"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[
+                    Some(wgpu::TextureFormat::Rgba16Float.into()),
+                    Some(wgpu::TextureFormat::Rgba16Float.into()),
+                    Some(wgpu::TextureFormat::Rgba16Float.into()),
+                ],
             }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,

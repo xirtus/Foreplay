@@ -414,6 +414,63 @@ fn cave_menu_lens(sec: f32) -> hyper_draw::Lens {
     }
 }
 
+/// Owning slot allowing `View` to drop its GPU `Renderer` before constructing
+/// a replacement map without changing field-split borrows or using `unsafe`.
+pub(super) struct ViewSlot<T>(Option<Box<T>>);
+
+impl<T> ViewSlot<T> {
+    #[inline]
+    pub(super) fn new(value: T) -> Self {
+        Self(Some(Box::new(value)))
+    }
+    #[inline]
+    pub(super) fn take(&mut self) -> Option<Box<T>> {
+        self.0.take()
+    }
+    #[inline]
+    pub(super) fn replace(&mut self, value: T) {
+        self.0 = Some(Box::new(value));
+    }
+    #[inline]
+    pub(super) fn into_inner(mut self) -> T {
+        *self.0.take().expect("active ViewSlot")
+    }
+}
+
+impl<T> std::ops::Deref for ViewSlot<T> {
+    type Target = T;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.0.as_deref().expect("active ViewSlot")
+    }
+}
+
+impl<T> std::ops::DerefMut for ViewSlot<T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_deref_mut().expect("active ViewSlot")
+    }
+}
+
+pub(super) struct SceneParts {
+    config: Options,
+    menu: bool,
+    game: Campaign,
+    keys: Keys,
+    prefs: Preferences,
+    renderer: Renderer,
+    tour: Option<Tour>,
+    widgets: crate::hyper_widgets::Widgets,
+    chart: Option<crate::hyper_chart::Chart>,
+    story: crate::hyper_story::Story,
+    fernbank_ocean_school: OceanAnimalSchool,
+    fernbank_sky_flock: SkyFlockSystem,
+    fernbank_waterfall_site: crate::fernbank_waterfall::WaterfallCliffSite,
+    fernbank_flood_pulse: crate::fernbank_waterfall::FloodPulseState,
+    fernbank_waterfall_mesh: crate::fernbank_waterfall::WaterfallCascadeMesh,
+    hyper_demo: Option<Box<HyperDemoWorld>>,
+}
+
 pub(crate) struct View {
     passage: passage::Passage,
     preview: Option<loading::Preview>,
@@ -428,7 +485,7 @@ pub(crate) struct View {
     chart: Option<crate::hyper_chart::Chart>,
     story: crate::hyper_story::Story,
     game: Campaign,
-    renderer: Renderer,
+    renderer: ViewSlot<Renderer>,
     keys: Keys,
     config: Options,
     project: Project,
@@ -460,8 +517,7 @@ pub(crate) struct View {
     fernbank_guard_held: bool,
     fernbank_combat_pose: crate::fernbank_enemies::PlayerCombatPoseState,
     fernbank_micro: Box<crate::fernbank_micro_realism::FernbankMicroRealism>,
-    fernbank_step_dist: f32,
-    fernbank_next_foot: crate::fernbank_micro_realism::FootSide,
+    fernbank_steps: crate::fernbank_micro_realism::footsteps::Steps,
     fernbank_waterfall_site: crate::fernbank_waterfall::WaterfallCliffSite,
     fernbank_flood_pulse: crate::fernbank_waterfall::FloodPulseState,
     fernbank_waterfall_mesh: crate::fernbank_waterfall::WaterfallCascadeMesh,
@@ -529,12 +585,11 @@ fn create_boxed_hyper_demo(hero: HeroKind) -> Box<HyperDemoWorld> {
 }
 
 impl View {
-    pub(crate) fn new(
-        d: &Device,
-        q: &Queue,
-        fmt: TextureFormat,
-        mut config: Options,
-    ) -> Result<Self, String> {
+    pub(super) fn resolve_level_config(
+        project: &Project,
+        config: &mut Options,
+        already_resolved: bool,
+    ) -> Result<(u32, bool, u32), String> {
         if config.wayfarer && config.vistas
             || config.walk.is_some_and(|w| w.wayfarer() != config.wayfarer)
         {
@@ -542,8 +597,9 @@ impl View {
                 "Select --wayfarer only with a Wayfarer walk. Vistas require the showcase.".into(),
             );
         }
-        let project = Project::mount(&config.archive)?;
-        if let Some(mode) = config.walk {
+        if !already_resolved
+            && let Some(mode) = config.walk
+        {
             if config.arrival.is_some() || !matches!(config.level.as_str(), "showcase" | "menu") {
                 return Err("For guided walks, omit other levels and arrivals".into());
             }
@@ -556,10 +612,6 @@ impl View {
         }
         let id = project.resolve(&config.level)?;
         let menu = id == project.menu;
-        // Log the menu map name from project metadata without instantiating a throwaway scene.
-        if menu && let Some((_, name)) = project.maps().find(|&(map_id, _)| map_id == id) {
-            println!("Startup {name}");
-        }
         let cave_menu =
             !config.isolated && !config.vistas && config.profile == AssetProfile::Hyper && menu;
         let start_map = if cave_menu {
@@ -569,22 +621,55 @@ impl View {
         } else {
             id
         };
+        if config.vistas && (config.walk.is_some() || !menu || config.arrival.is_some()) {
+            return Err(
+                "Launch --vistas from the showcase menu without another walk or arrival".into(),
+            );
+        }
+        Ok((id, menu, start_map))
+    }
+
+    pub(super) fn validate_and_resolve_level(
+        project: &Project,
+        config: &mut Options,
+    ) -> Result<(u32, bool, u32), String> {
+        Self::resolve_level_config(project, config, false)
+    }
+
+    fn load_scene_parts(
+        d: &Device,
+        q: &Queue,
+        fmt: TextureFormat,
+        mut config: Options,
+        project: &Project,
+        reuse_prefs: Option<(bool, bool)>,
+        already_resolved: bool,
+    ) -> Result<SceneParts, String> {
+        let (id, menu, start_map) =
+            Self::resolve_level_config(project, &mut config, already_resolved)?;
+        // Log the menu map name from project metadata without instantiating a throwaway scene.
+        if menu && let Some((_, name)) = project.maps().find(|&(map_id, _)| map_id == id) {
+            println!("Startup {name}");
+        }
         let mut game = Campaign::open(
             &config.archive,
-            &project,
+            project,
             start_map,
             config.arrival.as_deref(),
         )?;
         attach_profile_extra_floor(config.profile, &mut game);
         if config.wayfarer {
-            game.enable_wayfarer(&project)?;
+            game.enable_wayfarer(project)?;
         } else if config.walk.is_none() || config.walk == Some(Walk::Progression) {
             game.enable_player_level_clock()?;
         }
         let mut keys = Keys::load(&config.archive)?;
         let mut prefs =
             Preferences::open(config.isolated, game.tuning.min_zoom, game.tuning.max_zoom);
-        if !config.isolated
+        if let Some((secondary, golden)) = reuse_prefs {
+            prefs.live.secondary = secondary;
+            prefs.live.options.golden = golden;
+        } else if !config.isolated
             && config.profile == AssetProfile::Hyper
             && config.walk.is_none()
             && prefs.is_default_unpersisted()
@@ -614,11 +699,11 @@ impl View {
             .sky
             .configure(&config.time, config.weather.as_deref())?;
         let tour = if let Some(mode) = config.walk {
-            Some(Tour::load(mode, &project, || {
+            Some(Tour::load(mode, project, || {
                 let mut game =
-                    Campaign::open(&config.archive, &project, id, config.arrival.as_deref())?;
+                    Campaign::open(&config.archive, project, id, config.arrival.as_deref())?;
                 if config.wayfarer {
-                    game.enable_wayfarer(&project)?;
+                    game.enable_wayfarer(project)?;
                 } else if mode == Walk::Progression {
                     game.enable_player_level_clock()?;
                 }
@@ -635,28 +720,12 @@ impl View {
             widgets.play_entries(),
             widgets.settings_entries()
         );
-        let sound = if config.muted {
-            None
-        } else {
-            let mut audio = Box::new(crate::hyper_audio::Sound::load(&config.archive)?);
-            if config.wayfarer {
-                audio.add_chime();
-            }
-            if config.profile == AssetProfile::Fernbank {
-                audio.enable_fernbank_soundscape();
-            }
-            Some(audio)
-        };
         let chart = game
             .atlas
             .as_ref()
             .map(|a| crate::hyper_chart::Chart::load(&config.archive, &renderer.ui, a))
             .transpose()?;
         let story = crate::hyper_story::Story::load(&config.archive, &renderer.ui)?;
-        let mut slots = slots::Slots::new(config.isolated, config.wayfarer);
-        if !config.isolated {
-            slots.read(&game);
-        }
         let fernbank_waterfall_site =
             crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
         let fernbank_flood_pulse = crate::fernbank_waterfall::FloodPulseState::default();
@@ -749,6 +818,206 @@ impl View {
             } else {
                 None
             };
+        Ok(SceneParts {
+            config,
+            menu,
+            game,
+            keys,
+            prefs,
+            renderer,
+            tour,
+            widgets,
+            chart,
+            story,
+            fernbank_ocean_school,
+            fernbank_sky_flock,
+            fernbank_waterfall_site,
+            fernbank_flood_pulse,
+            fernbank_waterfall_mesh,
+            hyper_demo,
+        })
+    }
+
+    pub(super) fn release_world_for_swap(&mut self, d: &Device) {
+        if let Some(audio) = self.sound.as_deref_mut() {
+            audio.reset();
+        }
+        self.inspect.close();
+        drop(self.renderer.take());
+        self.game.release_world_memory();
+        self.chart = None;
+        self.tour = None;
+        self.hyper_demo = None;
+        self.preview = None;
+        self.passage = Default::default();
+        self.fernbank_waterfall_mesh.vertices = Vec::new();
+        self.fernbank_waterfall_mesh.indices = Vec::new();
+        self.fernbank_waterfall_mesh.ledge_splashes = Vec::new();
+        self.fernbank_waterfall_mesh.plunge_emitters = Vec::new();
+        self.fernbank_ocean_school = OceanAnimalSchool::default();
+        self.fernbank_sky_flock = SkyFlockSystem::default();
+        self.fernbank_ocean_transforms.clear();
+        self.fernbank_sky_transforms.clear();
+        // Drain deferred Metal/Vulkan frees before constructing the next world.
+        let _ = d.poll(wgpu::PollType::wait_indefinitely());
+    }
+
+    pub(super) fn install_scene_parts(&mut self, parts: SceneParts) -> Result<(), String> {
+        let menu = parts.menu;
+        self.config = parts.config;
+        self.game = parts.game;
+        self.keys = parts.keys;
+        self.zoom = parts.prefs.live.options.zoom;
+        self.prefs = parts.prefs;
+        self.renderer.replace(parts.renderer);
+        self.tour = parts.tour;
+        self.widgets = parts.widgets;
+        self.chart = parts.chart;
+        self.story = parts.story;
+        if !self.config.isolated {
+            self.slots.read(&self.game);
+        }
+        self.fernbank_ocean_school = parts.fernbank_ocean_school;
+        self.fernbank_sky_flock = parts.fernbank_sky_flock;
+        self.fernbank_waterfall_site = parts.fernbank_waterfall_site;
+        self.fernbank_flood_pulse = parts.fernbank_flood_pulse;
+        self.fernbank_waterfall_mesh = parts.fernbank_waterfall_mesh;
+        self.fernbank_waterfall_emit_accum = 0.0;
+        self.fernbank_loco = FernbankLocomotionExt::new();
+        self.fernbank_encounter =
+            FernbankEncounterDirector::default_fernbank_zone(FERNBANK_ENCOUNTER_SEED);
+        self.fernbank_guard_held = false;
+        self.fernbank_combat_pose = crate::fernbank_enemies::PlayerCombatPoseState::new();
+        self.fernbank_micro = Box::new(crate::fernbank_micro_realism::FernbankMicroRealism::new());
+        self.fernbank_steps = Default::default();
+        self.fernbank_zones = crate::fernbank_zones::ZoneFastTravel::new();
+        self.fernbank_voyager = crate::fernbank_zones::VoyagerLiveArena::new();
+        self.fernbank_vehicles = Box::new(crate::fernbank_vehicles::FernbankVehicleMode::new(
+            crate::fernbank_vehicles::VehicleArchetype::ApexGT,
+        ));
+        self.fernbank_sports = Box::new(crate::fernbank_sports::FernbankSportsMode::new());
+        self.fernbank_raingame = Box::new(crate::fernbank_raingame::FernbankRaingameMode::new());
+        self.fernbank_held_w = false;
+        self.fernbank_held_s = false;
+        self.fernbank_held_a = false;
+        self.fernbank_held_d = false;
+        self.fernbank_held_space = false;
+        self.fernbank_space_released = false;
+        self.fernbank_held_shift = false;
+        self.fernbank_held_q = false;
+        self.fernbank_held_e = false;
+        self.fernbank_held_r = false;
+        self.fernbank_held_z = false;
+        self.fernbank_held_c = false;
+        self.fernbank_revert_pressed = false;
+        self.fernbank_vfx_emit_accum = 0.0;
+        self.voyager_weapon = VoyagerWeaponController::new(
+            VoyagerWeaponArchetype::Carbine,
+            VOYAGER_DEFAULT_RESERVE_AMMO,
+        );
+        self.voyager_ads = false;
+        self.voyager_trigger_held = false;
+        self.fernbank_director = DynamicEncounterDirector::default();
+        self.fernbank_ocean_transforms.clear();
+        self.fernbank_sky_transforms.clear();
+        self.fernbank_show_zone_map = false;
+        self.fernbank_voyager_equipped = false;
+        self.fernbank_voyager_recoil = 0.0;
+        self.hyper_demo = parts.hyper_demo;
+        self.hyper_demo_origin = bevy_math::Vec3::ZERO;
+        self.hyper_demo_rot = 0.0;
+        self.hyper_demo_static_cache = HyperDemoStaticGroundCache::default();
+        self.hyper_demo_guard_held = false;
+        self.hyper_demo_shift_held = false;
+        self.hyper_demo_pending_melee = None;
+        self.hyper_demo_pending_bow = false;
+        self.hyper_demo_pending_dodge = false;
+        self.hyper_demo_pending_gather = false;
+        self.hyper_demo_pending_collect_loot = false;
+        self.hyper_demo_pending_tonic = false;
+        self.hyper_demo_recipe_cursor = 0;
+        self.passage = Default::default();
+        self.preview = None;
+        self.entered_loading = false;
+        self.cut = None;
+        self.gestures = Default::default();
+        self.hit = None;
+        self.page = if menu { Page::Intro } else { Page::Game };
+        self.return_to = Page::Home;
+        self.selection = 0;
+        self.body_request = None;
+        self.album = Default::default();
+        self.chest = Default::default();
+        self.book = Default::default();
+        self.section = 0;
+        self.remap = false;
+        self.tab_hit = None;
+        self.started = Instant::now();
+        self.last = Instant::now();
+        self.dt = 0.;
+        self.notice = None;
+        self.cursor = None;
+        self.right_drag = false;
+        self.mouse_look_captured = false;
+        self.recent_inputs_count = 0;
+        self.finish_live_setup(menu)
+    }
+
+    fn finish_live_setup(&mut self, menu: bool) -> Result<(), String> {
+        if !menu && self.config.wayfarer && self.tour.is_none() {
+            self.open_book(true);
+        }
+        if self.config.vistas {
+            if self.config.walk.is_some() || !menu || self.config.arrival.is_some() {
+                return Err(
+                    "Launch --vistas from the showcase menu without another walk or arrival".into(),
+                );
+            }
+            self.switch(Page::Vistas);
+        }
+        self.sync_body(true);
+        if !menu && !self.config.vistas && self.game.map == self.project.showcase {
+            self.restart_hyper_demo();
+        }
+        self.anchor_fernbank_starter_camp();
+        self.zoom = self
+            .zoom
+            .clamp(self.game.tuning.min_zoom, self.game.tuning.max_zoom);
+        println!(
+            "Arrival {}   {:?}   {} player starts",
+            self.game.arrival().title,
+            self.game.player.position,
+            self.game.counts().starts
+        );
+        Ok(())
+    }
+
+    pub(crate) fn new(
+        d: &Device,
+        q: &Queue,
+        fmt: TextureFormat,
+        config: Options,
+    ) -> Result<Self, String> {
+        let project = Project::mount(&config.archive)?;
+        let parts = Self::load_scene_parts(d, q, fmt, config, &project, None, false)?;
+        let sound = if parts.config.muted {
+            None
+        } else {
+            let mut audio = Box::new(crate::hyper_audio::Sound::load(&parts.config.archive)?);
+            if parts.config.wayfarer {
+                audio.add_chime();
+            }
+            if parts.config.profile == AssetProfile::Fernbank {
+                audio.enable_fernbank_soundscape();
+            }
+            Some(audio)
+        };
+        let mut slots = slots::Slots::new(parts.config.isolated, parts.config.wayfarer);
+        if !parts.config.isolated {
+            slots.read(&parts.game);
+        }
+        let inspect = crate::hyper_inspect::Inspect::load(&parts.config.archive)?;
+        let menu = parts.menu;
         let mut view = Self {
             passage: Default::default(),
             preview: None,
@@ -756,23 +1025,23 @@ impl View {
             cut: None,
             scene_device: (d.clone(), q.clone(), fmt),
             slots,
-            inspect: crate::hyper_inspect::Inspect::load(&config.archive)?,
+            inspect,
             gestures: Default::default(),
-            story,
-            chart,
+            story: parts.story,
+            chart: parts.chart,
             sound,
-            widgets,
+            widgets: parts.widgets,
             hit: None,
-            game,
-            renderer,
-            keys,
-            config,
+            game: parts.game,
+            renderer: ViewSlot::new(parts.renderer),
+            keys: parts.keys,
+            config: parts.config,
             project,
             page: if menu { Page::Intro } else { Page::Game },
             return_to: Page::Home,
             selection: 0,
-            zoom: prefs.live.options.zoom,
-            prefs,
+            zoom: parts.prefs.live.options.zoom,
+            prefs: parts.prefs,
             body_request: None,
             album: Default::default(),
             chest: Default::default(),
@@ -780,7 +1049,7 @@ impl View {
             section: 0,
             remap: false,
             tab_hit: None,
-            tour,
+            tour: parts.tour,
             started: Instant::now(),
             last: Instant::now(),
             dt: 0.,
@@ -797,11 +1066,10 @@ impl View {
             fernbank_guard_held: false,
             fernbank_combat_pose: crate::fernbank_enemies::PlayerCombatPoseState::new(),
             fernbank_micro: Box::new(crate::fernbank_micro_realism::FernbankMicroRealism::new()),
-            fernbank_step_dist: 0.0,
-            fernbank_next_foot: crate::fernbank_micro_realism::FootSide::Left,
-            fernbank_waterfall_site,
-            fernbank_flood_pulse,
-            fernbank_waterfall_mesh,
+            fernbank_steps: Default::default(),
+            fernbank_waterfall_site: parts.fernbank_waterfall_site,
+            fernbank_flood_pulse: parts.fernbank_flood_pulse,
+            fernbank_waterfall_mesh: parts.fernbank_waterfall_mesh,
             fernbank_waterfall_emit_accum: 0.0,
             fernbank_zones: crate::fernbank_zones::ZoneFastTravel::new(),
             fernbank_voyager: crate::fernbank_zones::VoyagerLiveArena::new(),
@@ -830,15 +1098,15 @@ impl View {
             ),
             voyager_ads: false,
             voyager_trigger_held: false,
-            fernbank_ocean_school,
-            fernbank_sky_flock,
+            fernbank_ocean_school: parts.fernbank_ocean_school,
+            fernbank_sky_flock: parts.fernbank_sky_flock,
             fernbank_director: DynamicEncounterDirector::default(),
             fernbank_ocean_transforms: Vec::new(),
             fernbank_sky_transforms: Vec::new(),
             fernbank_show_zone_map: false,
             fernbank_voyager_equipped: false,
             fernbank_voyager_recoil: 0.0,
-            hyper_demo,
+            hyper_demo: parts.hyper_demo,
             hyper_demo_origin: bevy_math::Vec3::ZERO,
             hyper_demo_rot: 0.0,
             hyper_demo_static_cache: HyperDemoStaticGroundCache::default(),
@@ -853,31 +1121,7 @@ impl View {
             hyper_demo_recipe_cursor: 0,
             initialized: false,
         };
-        if !menu && view.config.wayfarer && view.tour.is_none() {
-            view.open_book(true);
-        }
-        if view.config.vistas {
-            if view.config.walk.is_some() || !menu || view.config.arrival.is_some() {
-                return Err(
-                    "Launch --vistas from the showcase menu without another walk or arrival".into(),
-                );
-            }
-            view.switch(Page::Vistas);
-        }
-        view.sync_body(true);
-        if !menu && !view.config.vistas && view.game.map == view.project.showcase {
-            view.restart_hyper_demo();
-        }
-        view.anchor_fernbank_starter_camp();
-        view.zoom = view
-            .zoom
-            .clamp(view.game.tuning.min_zoom, view.game.tuning.max_zoom);
-        println!(
-            "Arrival {}   {:?}   {} player starts",
-            view.game.arrival().title,
-            view.game.player.position,
-            view.game.counts().starts
-        );
+        view.finish_live_setup(menu)?;
         Ok(view)
     }
     pub(crate) fn closing(&mut self) {
@@ -1019,7 +1263,7 @@ impl View {
     }
     fn step_fernbank_environment(&mut self, dt_s: f32) {
         use crate::fernbank_micro_realism::{
-            FootSide, MicroRealismInput, SurfaceBurstKind, SurfaceMaterial,
+            MicroRealismInput, SoleSite, SurfaceBurstKind, SurfaceMaterial, footsteps,
         };
         use foreplay_render::gaussian_causal_splats::CausalMaterialKind;
         let driving = self.fernbank_vehicles.occupied;
@@ -1066,46 +1310,43 @@ impl View {
                 [0.0, 1.0, 0.0]
             };
 
-        let elev_above_sea = sea_level.map_or(pos.y, |wy| pos.y - wy);
-        let base_surface = if ground_normal[1] < 0.78 || elev_above_sea > 18.0 {
-            SurfaceMaterial::Rock
-        } else if elev_above_sea < 1.35 {
-            SurfaceMaterial::WetSand
-        } else if elev_above_sea < 2.6 {
-            SurfaceMaterial::DrySand
-        } else {
-            SurfaceMaterial::Grass
+        let classify = |elev_above_sea: f32, depth: f32| {
+            let base = if ground_normal[1] < 0.78 || elev_above_sea > 18.0 {
+                SurfaceMaterial::Rock
+            } else if elev_above_sea < 1.35 {
+                SurfaceMaterial::WetSand
+            } else if elev_above_sea < 2.6 {
+                SurfaceMaterial::DrySand
+            } else {
+                SurfaceMaterial::Grass
+            };
+            let puddle = rain_intensity > 0.35 && depth <= 0.03 && ground_normal[1] > 0.92;
+            SurfaceMaterial::classify(base, depth, puddle)
         };
-        let in_puddle = rain_intensity > 0.35 && water_depth_m <= 0.03 && ground_normal[1] > 0.92;
-        let surface = SurfaceMaterial::classify(base_surface, water_depth_m, in_puddle);
+        let surface = classify(sea_level.map_or(pos.y, |wy| pos.y - wy), water_depth_m);
 
-        // Footstep cadence for both micro-realism footprints/splashes and live modal audio (disabled while driving).
-        let mut foot_plant = None;
-        if !driving && grounded && horiz_speed > 0.35 {
-            self.fernbank_step_dist += horiz_speed * dt_s;
-            if self.fernbank_step_dist >= 0.92 {
-                self.fernbank_step_dist -= 0.92;
-                let foot = self.fernbank_next_foot;
-                self.fernbank_next_foot = match foot {
-                    FootSide::Left => FootSide::Right,
-                    FootSide::Right => FootSide::Left,
-                };
-                foot_plant = Some(foot);
-                let wet_sand = water_depth_m > 0.01
-                    || matches!(
-                        surface,
-                        SurfaceMaterial::WetSand
-                            | SurfaceMaterial::ShallowWater
-                            | SurfaceMaterial::Puddle
-                    )
-                    || rain_intensity > 0.25;
-                if let Some(sound) = &mut self.sound {
-                    sound.trigger_fernbank_footstep(wet_sand);
-                }
-            }
-        } else {
-            self.fernbank_step_dist = 0.0;
-        }
+        // One fixed-tick phase supplies both the mounted gait and its shoe
+        // contacts. Suppress steps during slides, boarding and mounted travel.
+        let walking = grounded && !driving && horiz_speed > 0.35
+            && !self.game.player.mounted && !self.game.riding()
+            && self.fernbank_loco.slide_ticks_remaining == 0
+            && !self.fernbank_loco.wingsuit_active
+            && self.fernbank_sports.active_sport == crate::fernbank_sports::ActiveSport::None;
+        let soles = self.renderer.actor.fernbank_soles(
+            &mut self.fernbank_steps, dt_s, vel, self.game.yaw,
+        );
+        let travel = if walking { horiz_speed * dt_s } else { 0. };
+        let airborne = !driving && self.game.player.mode == Mode::Airborne;
+        let contact = self.fernbank_steps.touchdown(dt_s, airborne, travel, soles).and_then(|(foot, offset)| {
+            let position = footsteps::ground_point(pos.to_array(), self.game.yaw, offset, |x, z, above| {
+                self.fernbank_effective_floor_at(x, z, above)
+            })?;
+            let water = self.game.water_surface_at(bevy_math::Vec3::from_array(position));
+            let height = water.map_or(position[1], |wy| position[1] - wy);
+            let depth = water.map_or(0., |wy| (wy - position[1]).max(0.));
+            Some((foot, SoleSite { position, surface: classify(height, depth), depth }))
+        });
+        let (foot_plant, sole) = contact.unzip();
 
         // Advance mountain flood pulse and compute waterfall proximity.
         self.fernbank_flood_pulse.update(dt_s);
@@ -1143,10 +1384,17 @@ impl View {
             sun_exposure: (sky_sample.day * (1.0 - rain_intensity * 0.7)).clamp(0.0, 1.0),
             waterfall_proximity,
             foot_plant,
+            sole,
             sprint_cut: false,
             camera_submerged: underwater,
         };
         self.fernbank_micro.step(&micro_input);
+        if let (Some(site), Some(sound)) = (sole, &mut self.sound) {
+            let splash = self.fernbank_micro.splash_events().iter()
+                .find(|s| s.foot == foot_plant)
+                .map(|s| s.audio_intensity);
+            sound.trigger_fernbank_footstep(site, horiz_speed, rain_intensity, splash);
+        }
 
         // Spawn real 3D HDR splash, drip, and surface kick-up bursts into fernbank_vfx_pass + causal splats.
         for splash in self.fernbank_micro.splash_events().to_vec() {
@@ -1391,6 +1639,7 @@ impl View {
         self.clear_fernbank_mode_inputs();
     }
     fn clear_fernbank_mode_inputs(&mut self) {
+        self.fernbank_steps.suspend();
         self.fernbank_held_w = false;
         self.fernbank_held_s = false;
         self.fernbank_held_a = false;
@@ -3350,9 +3599,8 @@ impl View {
         }
     }
     fn profile(&mut self) {
-        self.renderer
-            .actor
-            .set_body(!self.renderer.actor.is_secondary());
+        let next_secondary = !self.renderer.actor.is_secondary();
+        self.renderer.actor.set_body(next_secondary);
         self.prefs.live.secondary = self.renderer.actor.is_secondary();
         if let Some(demo) = &mut self.hyper_demo
             && demo.phase() == DemoPhase::CaveMenu
@@ -3435,7 +3683,7 @@ impl View {
                 self.fernbank_combat_pose.reset();
                 self.fernbank_micro =
                     Box::new(crate::fernbank_micro_realism::FernbankMicroRealism::new());
-                self.fernbank_step_dist = 0.0;
+                self.fernbank_steps = Default::default();
                 self.fernbank_flood_pulse = crate::fernbank_waterfall::FloodPulseState::default();
                 self.fernbank_waterfall_emit_accum = 0.0;
                 self.fernbank_zones = crate::fernbank_zones::ZoneFastTravel::new();
@@ -4902,6 +5150,7 @@ impl View {
     fn simulate(&mut self, dt: f64) -> Result<(), String> {
         self.handle_fernbank_zone_map_actions();
         if self.passage.confirm.is_some() && self.tour.is_none() {
+            self.fernbank_steps.suspend();
             return Ok(());
         }
         if let Some(p) = &mut self.preview {
@@ -4974,7 +5223,7 @@ impl View {
                         self.fernbank_combat_pose.reset();
                         self.fernbank_micro =
                             Box::new(crate::fernbank_micro_realism::FernbankMicroRealism::new());
-                        self.fernbank_step_dist = 0.0;
+                        self.fernbank_steps = Default::default();
                         self.fernbank_flood_pulse =
                             crate::fernbank_waterfall::FloodPulseState::default();
                         self.fernbank_waterfall_emit_accum = 0.0;
@@ -5696,6 +5945,7 @@ pub(crate) fn gallery(options: Options, folder: &Path) -> Result<(), String> {
     }
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let gpu = foreplay_render::WgpuRenderDevice::new_or_fallback();
+    crate::showcase_draw::report_adapter(&gpu);
     let d = gpu
         .device()
         .ok_or("A GPU is required for level presentation")?;
@@ -5730,11 +5980,16 @@ pub(crate) fn gallery(options: Options, folder: &Path) -> Result<(), String> {
     let mut snap = |v: &mut View, title: &str| -> Result<(), String> {
         let start = Instant::now();
         v.paint(d, q, &target)?;
+        // Gallery only. Measure through completion before readback and PNG encoding.
+        d.poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| e.to_string())?;
+        let paint_ms = start.elapsed().as_secs_f64() * 1e3;
         let digest = hyper_draw::capture(d, q, &target, &folder.join(format!("{title}.png")))?;
         let (visible, loaded, missing) = v.renderer.stats();
         let (people, residents) = v.renderer.people();
         let record = serde_json::json!({"frame":title,"pixel_hash":format!("{digest:016x}"),
-            "visible":visible,"loaded":loaded,"missing":missing,"cover":v.renderer.vegetation(),"resident_draws":people,"residents":residents,"secondary":v.renderer.actor.is_secondary(),"golden":v.renderer.golden,"status":v.game.play.status(),"time_including_png_ms":start.elapsed().as_secs_f64()*1e3,
+            "visible":visible,"loaded":loaded,"missing":missing,"cover":v.renderer.vegetation(),"resident_draws":people,"residents":residents,"secondary":v.renderer.actor.is_secondary(),"golden":v.renderer.golden,"status":v.game.play.status(),"paint_through_gpu_ms":paint_ms,
+            "time_including_png_ms":start.elapsed().as_secs_f64()*1e3,
             "position":v.game.player.position.to_array(),"tick":v.walk_tick(),"map":v.game.map,"scene_tick":v.game.tick,"instances":v.game.counts().instances,"digest":format!("{:016x}",v.game.digest())});
         println!("{record}");
         frames.push(record);

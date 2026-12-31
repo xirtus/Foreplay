@@ -29,7 +29,7 @@
 //! - [`TemporalAA`] (5-tap Catmull-Rom + YCoCg variance clipping + reactive mask + RCAS)
 //!   (`subsurface_taa.rs`) followed by GPU HDR Exposure + AgX/ACES/Neutral Tonemap Resolve.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -62,11 +62,12 @@ use crate::gpu_particles_advanced::{
     ParticleSpawnMetrics,
 };
 use crate::gpu_scratch::{
-    CachedTexture2D, ComputeBinding, FNV1A_64_OFFSET, GpuAllocMetrics, GpuBufferPool, Texture2DKey,
-    align_up_u32, bgl_buffer, bgl_sampler, bgl_texture, bgl_uniform_dynamic,
-    copy_mapped_bytes_into, copy_mapped_pod_into, create_compute_bgl, create_texture_2d,
-    encode_compute_pass, fnv1a_bytes, fnv1a_mix_u64, linearize_depth_ndc as linearize_depth_core,
-    map_and_wait_read_buffers, pack_rgba32f_to_rgba16f_bytes_into, write_texture_2d,
+    CachedTexture2D, ComputeBinding, FNV1A_64_OFFSET, GpuAllocMetrics, GpuBufferPool,
+    GpuStagingRing, StagingFlushStats, Texture2DKey, align_up_u32, bgl_buffer, bgl_sampler,
+    bgl_texture, bgl_uniform_dynamic, copy_mapped_bytes_into, copy_mapped_pod_into,
+    create_compute_bgl, create_texture_2d, encode_compute_pass, fnv1a_bytes, fnv1a_mix_u64,
+    linearize_depth_ndc as linearize_depth_core, map_and_wait_read_buffers,
+    pack_rgba32f_to_rgba16f_bytes_into, write_texture_2d,
 };
 use crate::lightmapper_bake::{
     LightmapBakeOutput, LightmapSh1Texel, Sh9Probe, TetrahedralProbeVolume,
@@ -1849,6 +1850,7 @@ struct ClusteredDecalSurface {
 @group(0) @binding(3) var t_g2: texture_2d<f32>;
 @group(0) @binding(4) var t_g3: texture_2d<f32>;
 @group(0) @binding(5) var t_depth: texture_depth_2d;
+@group(0) @binding(6) var s_depth: sampler;
 @group(1) @binding(0) var<storage, read_write> s_depth_ndc: array<f32>;
 @group(1) @binding(1) var<storage, read_write> s_surfaces: array<ClusteredDecalSurface>;
 @group(1) @binding(2) var<storage, read_write> s_motion_uv: array<vec2<f32>>;
@@ -1863,8 +1865,11 @@ fn cs_unpack_gbuffer(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let idx = gid.y * w + gid.x;
     let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let depth_uv = (vec2<f32>(coord) + vec2<f32>(0.5)) / vec2<f32>(f32(w), f32(h));
 
-    let depth = textureLoad(t_depth, coord, 0);
+    // Use textureSampleLevel with a nearest non-filtering sampler instead of textureLoad:
+    // Naga's GLSL backend rejects textureLoad on texture_depth_2d.
+    let depth = textureSampleLevel(t_depth, s_depth, depth_uv, 0);
     s_depth_ndc[idx] = depth;
 
     if (depth >= 0.99999) {
@@ -3130,6 +3135,7 @@ struct UnifiedGpuLayouts {
     hdr_combine_bgl: wgpu::BindGroupLayout,
     tonemap_bgl: wgpu::BindGroupLayout,
     shadow_sampler: wgpu::Sampler,
+    depth_sampler: wgpu::Sampler,
     pmrem_sampler: wgpu::Sampler,
     default_sampler: wgpu::Sampler,
     _def_tex_2d: wgpu::Texture,
@@ -3494,6 +3500,8 @@ pub struct UnifiedSceneRenderer {
     pipeline_cache: Option<PipelineCacheRegistry>,
     layouts: Option<UnifiedGpuLayouts>,
     gpu: UnifiedGpuCache,
+    staging_ring: GpuStagingRing,
+    staging_dedup_cache: HashMap<&'static str, (usize, u64)>,
     scratch: UnifiedFrameScratch,
     occlusion_rasterizer: MaskedOcclusionRasterizer,
     prev_camera: Option<PerspectiveCamera3D>,
@@ -3512,6 +3520,8 @@ pub struct UnifiedSceneRenderer {
 #[allow(clippy::too_many_arguments)]
 fn ensure_unified_particle_overlay_bindings(
     gpu: &mut UnifiedGpuCache,
+    staging_ring: &mut GpuStagingRing,
+    dedup_cache: &mut HashMap<&'static str, (usize, u64)>,
     layouts: &UnifiedGpuLayouts,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -3544,7 +3554,10 @@ fn ensure_unified_particle_overlay_bindings(
             0,
         ],
     };
-    gpu.pool.write_pod(
+    write_pool_pod_dedup(
+        staging_ring,
+        dedup_cache,
+        &mut gpu.pool,
         device,
         queue,
         "u_part_cam",
@@ -3599,6 +3612,131 @@ fn ensure_unified_particle_overlay_bindings(
         });
 }
 
+/// Maximum byte payload eligible for FNV-1a dirty-hash staging deduplication.
+/// Larger buffers upload unconditionally so CPU hashing never exceeds staging copy cost.
+const STAGING_DEDUP_MAX_BYTES: usize = 64 * 1024;
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn write_pool_bytes_dedup(
+    staging_ring: &mut GpuStagingRing,
+    dedup_cache: &mut HashMap<&'static str, (usize, u64)>,
+    pool: &mut GpuBufferPool,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    key: &'static str,
+    bytes: &[u8],
+    usage: wgpu::BufferUsages,
+) {
+    if bytes.len() <= STAGING_DEDUP_MAX_BYTES {
+        let _ = staging_ring.stage_pool_bytes_dedup(
+            pool,
+            device,
+            queue,
+            key,
+            bytes,
+            usage,
+            dedup_cache,
+        );
+    } else {
+        dedup_cache.remove(key);
+        let _ = staging_ring.stage_pool_bytes(pool, device, queue, key, bytes, usage);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn write_pool_pod_dedup<T: Pod>(
+    staging_ring: &mut GpuStagingRing,
+    dedup_cache: &mut HashMap<&'static str, (usize, u64)>,
+    pool: &mut GpuBufferPool,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    key: &'static str,
+    val: &T,
+    usage: wgpu::BufferUsages,
+) {
+    write_pool_bytes_dedup(
+        staging_ring,
+        dedup_cache,
+        pool,
+        device,
+        queue,
+        key,
+        bytemuck::bytes_of(val),
+        usage,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn write_pool_slice_dedup<T: Pod>(
+    staging_ring: &mut GpuStagingRing,
+    dedup_cache: &mut HashMap<&'static str, (usize, u64)>,
+    pool: &mut GpuBufferPool,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    key: &'static str,
+    slice: &[T],
+    usage: wgpu::BufferUsages,
+) {
+    write_pool_bytes_dedup(
+        staging_ring,
+        dedup_cache,
+        pool,
+        device,
+        queue,
+        key,
+        bytemuck::cast_slice(slice),
+        usage,
+    );
+}
+
+/// Shared per-frame `wgpu::CommandEncoder` collapsing adjacent passes into a single
+/// `queue.submit()`. Validation error scopes and synchronous `pop()` stalls are gated
+/// behind `#[cfg(debug_assertions)]` so release frames never stall mid-pipeline.
+struct FrameEncoder {
+    encoder: wgpu::CommandEncoder,
+    #[cfg(debug_assertions)]
+    scope: wgpu::ErrorScopeGuard,
+    #[cfg(debug_assertions)]
+    label: &'static str,
+}
+
+impl FrameEncoder {
+    fn new(device: &wgpu::Device, label: &'static str) -> Self {
+        #[cfg(debug_assertions)]
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some(label),
+        });
+        Self {
+            encoder,
+            #[cfg(debug_assertions)]
+            scope,
+            #[cfg(debug_assertions)]
+            label,
+        }
+    }
+
+    #[inline]
+    fn encoder_mut(&mut self) -> &mut wgpu::CommandEncoder {
+        &mut self.encoder
+    }
+
+    fn finish_and_submit(self, queue: &wgpu::Queue) -> Result<(), RenderHardwareError> {
+        queue.submit(Some(self.encoder.finish()));
+        #[cfg(debug_assertions)]
+        if let Some(err) = pollster::block_on(self.scope.pop()) {
+            return Err(RenderHardwareError::Execution(format!(
+                "{} validation error: {err}",
+                self.label
+            )));
+        }
+        Ok(())
+    }
+}
+
 impl UnifiedSceneRenderer {
     /// Create a unified scene renderer bound to `render_device`'s hardware `wgpu::Device`
     /// (or deterministic software fallback when no hardware adapter is present).
@@ -3621,6 +3759,8 @@ impl UnifiedSceneRenderer {
             pipeline_cache,
             layouts,
             gpu: UnifiedGpuCache::default(),
+            staging_ring: GpuStagingRing::new(),
+            staging_dedup_cache: HashMap::new(),
             scratch: UnifiedFrameScratch::default(),
             occlusion_rasterizer: MaskedOcclusionRasterizer::new(256, 144),
             prev_camera: None,
@@ -3637,6 +3777,13 @@ impl UnifiedSceneRenderer {
     #[must_use]
     pub fn pipeline_cache(&self) -> Option<&PipelineCacheRegistry> {
         self.pipeline_cache.as_ref()
+    }
+
+    /// Per-frame staging flush statistics from the most recent [`GpuStagingRing::flush`].
+    #[inline]
+    #[must_use]
+    pub const fn last_staging_flush_stats(&self) -> StagingFlushStats {
+        self.staging_ring.last_flush_stats()
     }
 
     /// Cumulative GPU texture/buffer/bind-group allocation & reuse metrics across all unified passes.
@@ -3728,6 +3875,67 @@ impl UnifiedSceneRenderer {
     #[inline]
     pub fn ray_pipeline_mut(&mut self) -> &mut RayPipeline {
         self.gpu.ray_pipeline.get_or_insert_with(RayPipeline::new)
+    }
+
+    /// Trace Rays House once more over the surfaces of the last frame, without drawing them
+    /// again. `input` must describe the same view and scene; lights and materials may differ.
+    pub(crate) fn retrace_rays(
+        &mut self,
+        render_device: Option<&WgpuRenderDevice>,
+        input: &UnifiedRenderFrameInput,
+    ) -> Result<(), RenderHardwareError> {
+        let rd = render_device.ok_or_else(|| {
+            RenderHardwareError::Execution("retrace_rays needs a render device".into())
+        })?;
+        let (w, h) = (input.width.max(1), input.height.max(1));
+        let surface_bytes = u64::from(w) * u64::from(h) * size_of::<RaysHouseSurface>() as u64;
+        if !self.gpu.has_rays_buffers
+            || self.gpu.pool.buffer("u_ray_surface_stor").size() < surface_bytes
+        {
+            return Err(RenderHardwareError::Execution(
+                "retrace_rays needs a frame drawn at the same size first".into(),
+            ));
+        }
+        let mut active_cam = input.camera;
+        active_cam.aspect_ratio = (w as f32) / (h as f32);
+        let surf_buf_tag = self.gpu.pool.generation_hash(
+            &["u_ray_surface_stor", "u_surf_stor", "u_linear_hdr_stor"],
+            &[],
+            &[],
+        );
+        let final_hdr_tag = self.gpu.pool.generation_hash(&[], &["u_final_hdr"], &[]);
+        let ray_pipe = self.gpu.ray_pipeline.get_or_insert_with(RayPipeline::new);
+        let (Some(device), Some(queue)) = (rd.device(), rd.queue()) else {
+            return Err(RenderHardwareError::Execution(
+                "retrace_rays needs a render device".into(),
+            ));
+        };
+        ray_pipe.execute_pre_tonemap(
+            rd,
+            device,
+            queue,
+            input,
+            &active_cam,
+            [0.0, 0.0],
+            self.gpu.pool.buffer("u_ray_surface_stor"),
+            self.gpu.pool.buffer("u_surf_stor"),
+            self.gpu.pool.buffer("u_linear_hdr_stor"),
+            &self.gpu.pool.texture("u_final_hdr").view,
+            surf_buf_tag,
+            final_hdr_tag,
+        )?;
+        Ok(())
+    }
+
+    /// Exchange the Rays House pipelines, and with them all ray history, of two renderers.
+    pub(crate) fn swap_ray_pipelines(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.gpu.ray_pipeline, &mut other.gpu.ray_pipeline);
+        for r in [&mut self.gpu.ray_pipeline, &mut other.gpu.ray_pipeline]
+            .into_iter()
+            .flatten()
+        {
+            r.mark_moved_to_new_renderer();
+        }
     }
 
     /// Clear accumulated temporal histories (TAA, SSR, volumetric fog, previous camera) — e.g. on camera cut.
@@ -3864,6 +4072,7 @@ impl UnifiedSceneRenderer {
         mut profile: Option<&mut UnifiedEncoderTimestamps<'_>>,
     ) -> Result<UnifiedRenderFrameOutput, RenderHardwareError> {
         input.validate_baked_lighting_receivers()?;
+        self.staging_ring.begin_frame();
         let frame_t0 = Instant::now();
         let (w, h) = (input.width.max(1), input.height.max(1));
         let pixel_count = (w as usize) * (h as usize);
@@ -4231,14 +4440,20 @@ impl UnifiedSceneRenderer {
             directional_count,
         );
         let total_clusters = grid.total_clusters() as u64;
-        self.gpu.pool.write_slice(
+        write_pool_slice_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
             device,
             queue,
             "u_lights",
             lights_slice,
             wgpu::BufferUsages::STORAGE,
         );
-        self.gpu.pool.write_pod(
+        write_pool_pod_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
             device,
             queue,
             "u_cluster_u",
@@ -4282,7 +4497,10 @@ impl UnifiedSceneRenderer {
         } else {
             &shadow_plan.shadow_entries
         };
-        self.gpu.pool.write_slice(
+        write_pool_slice_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
             device,
             queue,
             "u_shadow_entries",
@@ -4303,7 +4521,10 @@ impl UnifiedSceneRenderer {
             self.scratch.shadow_job_bytes[i * ubo_align..i * ubo_align + sh_u_sz]
                 .copy_from_slice(bytemuck::bytes_of(&u));
         }
-        self.gpu.pool.write_bytes(
+        write_pool_bytes_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
             device,
             queue,
             "u_shadow_jobs",
@@ -4344,9 +4565,16 @@ impl UnifiedSceneRenderer {
             ],
             viewport_depth: [w as f32, h as f32, active_cam.near, active_cam.far],
         };
-        self.gpu
-            .pool
-            .write_pod(device, queue, "u_cam", &cam_u, wgpu::BufferUsages::UNIFORM);
+        write_pool_pod_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
+            device,
+            queue,
+            "u_cam",
+            &cam_u,
+            wgpu::BufferUsages::UNIFORM,
+        );
         let _ =
             self.gpu
                 .pool
@@ -4358,7 +4586,10 @@ impl UnifiedSceneRenderer {
         } else {
             &input.bone_palettes
         };
-        self.gpu.pool.write_slice(
+        write_pool_slice_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
             device,
             queue,
             "u_palettes",
@@ -4507,21 +4738,30 @@ impl UnifiedSceneRenderer {
                 .filter_map(|draw| input.imported_pbr_textures.get(draw.draw_index)?.clone()),
         );
         if !packed_items.is_empty() {
-            self.gpu.pool.write_slice(
+            write_pool_slice_dedup(
+                &mut self.staging_ring,
+                &mut self.staging_dedup_cache,
+                &mut self.gpu.pool,
                 device,
                 queue,
                 "u_items_vb",
                 &self.scratch.packed_verts,
                 wgpu::BufferUsages::VERTEX,
             );
-            self.gpu.pool.write_slice(
+            write_pool_slice_dedup(
+                &mut self.staging_ring,
+                &mut self.staging_dedup_cache,
+                &mut self.gpu.pool,
                 device,
                 queue,
                 "u_items_ib",
                 &self.scratch.packed_indices,
                 wgpu::BufferUsages::INDEX,
             );
-            self.gpu.pool.write_bytes(
+            write_pool_bytes_dedup(
+                &mut self.staging_ring,
+                &mut self.staging_dedup_cache,
+                &mut self.gpu.pool,
                 device,
                 queue,
                 "u_items_model_u",
@@ -4596,7 +4836,10 @@ impl UnifiedSceneRenderer {
             .ensure_readback(device, "u_uv_sss_rb", vec4_bytes);
 
         let unpack_u = UnifiedUnpackUniforms { dims: [w, h, 0, 0] };
-        self.gpu.pool.write_pod(
+        write_pool_pod_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
             device,
             queue,
             "u_unpack_u",
@@ -4640,6 +4883,10 @@ impl UnifiedSceneRenderer {
                             binding: 5,
                             resource: wgpu::BindingResource::TextureView(v.tex_view("u_depth")),
                         },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: wgpu::BindingResource::Sampler(&layouts.depth_sampler),
+                        },
                     ],
                 })
             });
@@ -4655,18 +4902,293 @@ impl UnifiedSceneRenderer {
             ],
         );
 
-        // Encode Pass 0 (Cluster Bin) + Pass 1 (Shadow Atlas) + Pass 2 (G-Buffer MRT + MultiMesh Indirect) + Pass 3 (Unpack)
         let (wg_x, wg_y) = (w.div_ceil(8), h.div_ceil(8));
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("unified_geometry_shadow_encoder"),
+        let blocking_cpu = readback_mode == UnifiedReadbackMode::BlockingCapture;
+        let blocking_decals = blocking_cpu && input.config.enable_decals && !input.decals.is_empty();
+
+        // Stage all remaining steady-state per-frame uniforms & storage buffers ahead of the
+        // FrameEncoder so every pooled upload coalesces into 1 `queue.write_buffer` + 1 blit pass.
+        let primary_dir_has_shadow = packed_lights
+            .iter()
+            .take(directional_count as usize)
+            .any(|l| l.spot_shadow[2] >= 0.0);
+        let direct_global_u = UnifiedDirectGlobalUniforms {
+            view_proj: active_vp.to_cols_array_2d(),
+            inv_view_proj: inv_active_vp.to_cols_array_2d(),
+            view: active_cam.view_matrix().to_cols_array_2d(),
+            cam_pos: [
+                active_cam.position.x,
+                active_cam.position.y,
+                active_cam.position.z,
+                1.0,
+            ],
+            viewport_depth: [w as f32, h as f32, active_cam.near, active_cam.far],
+            cluster_log_params: [
+                cluster_uniforms.depth_params[2],
+                cluster_uniforms.depth_params[3],
+                input.config.scene.shadow.cascade_blend_margin,
+                input.config.scene.shadow.pcf_softness_scale,
+            ],
+            cluster_grid_dims: cluster_uniforms.grid_dims,
+            light_counts: [
+                active_light_count,
+                directional_count,
+                shadow_res,
+                input.config.frame_index,
+            ],
+            shadow_stabilize: [
+                shadow_plan.cascade_jitter_texels[0],
+                shadow_plan.cascade_jitter_texels[1],
+                (input.config.scene.shadow.stabilization_mode as u32) as f32,
+                if primary_dir_has_shadow { 1.0 } else { 0.0 },
+            ],
+            clear_color: input.config.scene.clear_color,
+            csm_cascades: shadow_plan.cascades,
+        };
+        write_pool_pod_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
+            device,
+            queue,
+            "u_direct_global",
+            &direct_global_u,
+            wgpu::BufferUsages::UNIFORM,
+        );
+
+        let (gi_uniforms, gpu_refl_probes, gpu_sdf_probes, gpu_lm_probes) =
+            input.config.scene.gi.pack_gpu_buffers();
+        let pgi_cam_u = ProbeGiCamUniform {
+            inv_view_proj: inv_active_vp.to_cols_array_2d(),
+            cam_pos: [
+                active_cam.position.x,
+                active_cam.position.y,
+                active_cam.position.z,
+                1.0,
+            ],
+            dims: [w, h, 0, 0],
+        };
+        write_pool_pod_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
+            device,
+            queue,
+            "u_pgi_cam",
+            &pgi_cam_u,
+            wgpu::BufferUsages::UNIFORM,
+        );
+        write_pool_pod_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
+            device,
+            queue,
+            "u_gi_u",
+            &gi_uniforms,
+            wgpu::BufferUsages::UNIFORM,
+        );
+        write_pool_slice_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
+            device,
+            queue,
+            "u_refl_probes",
+            &gpu_refl_probes,
+            wgpu::BufferUsages::STORAGE,
+        );
+        write_pool_slice_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
+            device,
+            queue,
+            "u_sdf_probes",
+            &gpu_sdf_probes,
+            wgpu::BufferUsages::STORAGE,
+        );
+        write_pool_slice_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
+            device,
+            queue,
+            "u_lm_sh_probes",
+            &gpu_lm_probes,
+            wgpu::BufferUsages::STORAGE,
+        );
+
+        let active_tet_vol = input.tetrahedral_probes.as_ref().or_else(|| {
+            input
+                .lightmap_bake
+                .as_ref()
+                .and_then(|b| b.probe_volume.as_ref())
         });
+        let has_baked_sh1 = input
+            .lightmap_bake
+            .as_ref()
+            .is_some_and(|b| !b.sh0_irradiance.is_empty());
+        let has_tet_probes = active_tet_vol.is_some_and(|v| !v.probes.is_empty());
+        let lightmap_gi_applied =
+            (has_baked_sh1 || has_tet_probes) && input.config.lightmap_gi_intensity > 1e-5;
+        if lightmap_gi_applied {
+            self.scratch.sh1_texels.clear();
+            if let Some(ref lm) = input.lightmap_bake {
+                let n = lm.sh0_irradiance.len();
+                for i in 0..n {
+                    self.scratch.sh1_texels.push(LightmapSh1Texel {
+                        sh0: lm.sh0_irradiance[i],
+                        sh1_x: lm.sh1_x.get(i).copied().unwrap_or([0.0; 4]),
+                        sh1_y: lm.sh1_y.get(i).copied().unwrap_or([0.0; 4]),
+                        sh1_z: lm.sh1_z.get(i).copied().unwrap_or([0.0; 4]),
+                    });
+                }
+            } else {
+                self.scratch.sh1_texels.push(LightmapSh1Texel::default());
+            }
+            let dummy_tet = [Sh9Probe::default()];
+            let (tet_slice, tet_dims, tet_min, tet_max) = if let Some(tv) = active_tet_vol {
+                (&tv.probes[..], tv.grid_dims, tv.bounds_min, tv.bounds_max)
+            } else {
+                (&dummy_tet[..], [0, 0, 0], Vec3::ZERO, Vec3::ONE)
+            };
+            let (lm_w, lm_h) = input
+                .lightmap_bake
+                .as_ref()
+                .map_or((0, 0), |b| (b.width, b.height));
+            let lm_u = UnifiedBakedLmUniforms {
+                dims: [w, h, lm_w, lm_h],
+                flags_tet_xy: [
+                    u32::from(has_baked_sh1),
+                    u32::from(has_tet_probes),
+                    tet_dims[0],
+                    tet_dims[1],
+                ],
+                tet_z_pad: [tet_dims[2], 0, 0, 0],
+                inv_view_proj: inv_active_vp.to_cols_array_2d(),
+                cam_pos: [
+                    active_cam.position.x,
+                    active_cam.position.y,
+                    active_cam.position.z,
+                    1.0,
+                ],
+                tet_bounds_min: [tet_min.x, tet_min.y, tet_min.z, 0.0],
+                tet_bounds_max: [tet_max.x, tet_max.y, tet_max.z, 0.0],
+                params: [input.config.lightmap_gi_intensity, 0.0, 0.0, 0.0],
+            };
+            write_pool_pod_dedup(
+                &mut self.staging_ring,
+                &mut self.staging_dedup_cache,
+                &mut self.gpu.pool,
+                device,
+                queue,
+                "u_lm_u",
+                &lm_u,
+                wgpu::BufferUsages::UNIFORM,
+            );
+            write_pool_slice_dedup(
+                &mut self.staging_ring,
+                &mut self.staging_dedup_cache,
+                &mut self.gpu.pool,
+                device,
+                queue,
+                "u_sh1",
+                &self.scratch.sh1_texels,
+                wgpu::BufferUsages::STORAGE,
+            );
+            write_pool_slice_dedup(
+                &mut self.staging_ring,
+                &mut self.staging_dedup_cache,
+                &mut self.gpu.pool,
+                device,
+                queue,
+                "u_tet_probes",
+                tet_slice,
+                wgpu::BufferUsages::STORAGE,
+            );
+        }
+
+        if gpu_particle_count > 0 || gpu_ribbon_vcount > 0 {
+            ensure_unified_particle_overlay_bindings(
+                &mut self.gpu,
+                &mut self.staging_ring,
+                &mut self.staging_dedup_cache,
+                layouts,
+                device,
+                queue,
+                input,
+                &active_cam,
+                active_vp,
+                gpu_particle_count,
+                gpu_ribbon_vcount,
+            );
+        }
+
+        let sparse_rays_pack = !blocking_cpu
+            && !self
+                .gpu
+                .ray_pipeline
+                .as_ref()
+                .is_some_and(RayPipeline::needs_full_rays_surface);
+        let (rays_trace_w, rays_trace_h) = if input.config.rays.any_enabled() {
+            crate::rays_house::pipeline::trace_dims(&input.config.rays, w, h)
+        } else {
+            (w, h)
+        };
+        if !blocking_cpu {
+            if input.config.rays.any_enabled() && sparse_rays_pack {
+                let sparse_u: [u32; 4] = [w, h, rays_trace_w, rays_trace_h];
+                write_pool_pod_dedup(
+                    &mut self.staging_ring,
+                    &mut self.staging_dedup_cache,
+                    &mut self.gpu.pool,
+                    device,
+                    queue,
+                    "u_rays_sparse_u",
+                    &sparse_u,
+                    wgpu::BufferUsages::UNIFORM,
+                );
+            } else {
+                let comb_u: [u32; 4] = [w, h, 0, 0];
+                write_pool_pod_dedup(
+                    &mut self.staging_ring,
+                    &mut self.staging_dedup_cache,
+                    &mut self.gpu.pool,
+                    device,
+                    queue,
+                    "u_hdr_comb_u",
+                    &comb_u,
+                    wgpu::BufferUsages::UNIFORM,
+                );
+            }
+        }
+        let tm_u = GpuTonemapUniforms::from(input.config.scene.hdr);
+        write_pool_pod_dedup(
+            &mut self.staging_ring,
+            &mut self.staging_dedup_cache,
+            &mut self.gpu.pool,
+            device,
+            queue,
+            "u_tonemap_u",
+            &tm_u,
+            wgpu::BufferUsages::UNIFORM,
+        );
+
+        // Encode Pass 0 (Cluster Bin) + Pass 1 (Shadow Atlas) + Pass 2 (G-Buffer MRT + MultiMesh Indirect) + Pass 3 (Unpack)
+        // into the shared `FrameEncoder` so zero-copy frames submit once instead of fragmenting across 3-5 encoders.
+        let mut frame_enc: Option<FrameEncoder> =
+            Some(FrameEncoder::new(device, "unified_frame_encoder"));
+        let encoder = frame_enc.as_mut().expect("frame encoder").encoder_mut();
+        let _ = self
+            .staging_ring
+            .flush(device, queue, &self.gpu.pool, encoder);
         let geometry_query = profile
             .as_deref_mut()
-            .and_then(|t| t.begin(&mut encoder, "geometry_shadows"));
+            .and_then(|t| t.begin(encoder, "geometry_shadows"));
 
         encode_compute_pass(
-            &mut encoder,
+            encoder,
             "unified_cluster_bin_pass",
             &pipes.cluster_bin_pipeline,
             &[self.gpu.pool.bind_group("bg_cluster_bin")],
@@ -4822,7 +5344,7 @@ impl UnifiedSceneRenderer {
         }
 
         encode_compute_pass(
-            &mut encoder,
+            encoder,
             "unified_gbuffer_unpack_pass",
             &pipes.unpack_pipeline,
             &[
@@ -4831,7 +5353,6 @@ impl UnifiedSceneRenderer {
             ],
             [wg_x, wg_y, 1],
         );
-        let blocking_cpu = readback_mode == UnifiedReadbackMode::BlockingCapture;
         if blocking_cpu {
             encoder.copy_buffer_to_buffer(
                 self.gpu.pool.buffer("u_depth_stor"),
@@ -4866,17 +5387,14 @@ impl UnifiedSceneRenderer {
             profile
                 .as_deref()
                 .expect("active frame profiler")
-                .end(&mut encoder, query);
+                .end(encoder, query);
         }
-        queue.submit(Some(encoder.finish()));
-        if let Some(err) = pollster::block_on(scope.pop()) {
-            return Err(RenderHardwareError::Execution(format!(
-                "Unified G-buffer/shadow pass validation error: {err}"
-            )));
-        }
-
-        if blocking_cpu {
-            // Opt-in verification/capture path: batched single-poll readback into CPU scratch Vecs
+        if blocking_decals {
+            // Clustered decals read back and rewrite `u_surf_stor` before deferred lighting.
+            frame_enc
+                .take()
+                .expect("frame encoder")
+                .finish_and_submit(queue)?;
             let (rb_d, rb_s, rb_m, rb_u) = (
                 self.gpu.pool.buffer("u_depth_rb"),
                 self.gpu.pool.buffer("u_surf_rb"),
@@ -4894,7 +5412,7 @@ impl UnifiedSceneRenderer {
 
         // Stage 6: Clustered Decals GPU Projection (cached zero-alloc runner; blocking CPU-bridge only)
         let mut decals_output = None;
-        if blocking_cpu && input.config.enable_decals && !input.decals.is_empty() {
+        if blocking_decals {
             let mut decal_cfg = input.config.decal_config;
             decal_cfg.width = w;
             decal_cfg.height = h;
@@ -4924,50 +5442,8 @@ impl UnifiedSceneRenderer {
         }
 
         // Stage 7: Clustered Direct PBR + GI Probes + Baked L1 SH / Tetrahedral Probes
-        let primary_dir_has_shadow = packed_lights
-            .iter()
-            .take(directional_count as usize)
-            .any(|l| l.spot_shadow[2] >= 0.0);
-        let direct_global_u = UnifiedDirectGlobalUniforms {
-            view_proj: active_vp.to_cols_array_2d(),
-            inv_view_proj: inv_active_vp.to_cols_array_2d(),
-            view: active_cam.view_matrix().to_cols_array_2d(),
-            cam_pos: [
-                active_cam.position.x,
-                active_cam.position.y,
-                active_cam.position.z,
-                1.0,
-            ],
-            viewport_depth: [w as f32, h as f32, active_cam.near, active_cam.far],
-            cluster_log_params: [
-                cluster_uniforms.depth_params[2],
-                cluster_uniforms.depth_params[3],
-                input.config.scene.shadow.cascade_blend_margin,
-                input.config.scene.shadow.pcf_softness_scale,
-            ],
-            cluster_grid_dims: cluster_uniforms.grid_dims,
-            light_counts: [
-                active_light_count,
-                directional_count,
-                shadow_res,
-                input.config.frame_index,
-            ],
-            shadow_stabilize: [
-                shadow_plan.cascade_jitter_texels[0],
-                shadow_plan.cascade_jitter_texels[1],
-                (input.config.scene.shadow.stabilization_mode as u32) as f32,
-                if primary_dir_has_shadow { 1.0 } else { 0.0 },
-            ],
-            clear_color: input.config.scene.clear_color,
-            csm_cascades: shadow_plan.cascades,
-        };
-        self.gpu.pool.write_pod(
-            device,
-            queue,
-            "u_direct_global",
-            &direct_global_u,
-            wgpu::BufferUsages::UNIFORM,
-        );
+        // (`u_direct_global`, `u_pgi_cam`, `u_gi_u`, probe buffers, and baked LM buffers were
+        // staged & flushed via `self.staging_ring` before Pass 0.)
         self.gpu.pool.ensure_storage(
             device,
             "u_direct_out",
@@ -5105,54 +5581,6 @@ impl UnifiedSceneRenderer {
             self.gpu.last_pmrem_fingerprint = Some(pmrem_fp);
         }
 
-        let (gi_uniforms, gpu_refl_probes, gpu_sdf_probes, gpu_lm_probes) =
-            input.config.scene.gi.pack_gpu_buffers();
-        let pgi_cam_u = ProbeGiCamUniform {
-            inv_view_proj: inv_active_vp.to_cols_array_2d(),
-            cam_pos: [
-                active_cam.position.x,
-                active_cam.position.y,
-                active_cam.position.z,
-                1.0,
-            ],
-            dims: [w, h, 0, 0],
-        };
-        self.gpu.pool.write_pod(
-            device,
-            queue,
-            "u_pgi_cam",
-            &pgi_cam_u,
-            wgpu::BufferUsages::UNIFORM,
-        );
-        self.gpu.pool.write_pod(
-            device,
-            queue,
-            "u_gi_u",
-            &gi_uniforms,
-            wgpu::BufferUsages::UNIFORM,
-        );
-        self.gpu.pool.write_slice(
-            device,
-            queue,
-            "u_refl_probes",
-            &gpu_refl_probes,
-            wgpu::BufferUsages::STORAGE,
-        );
-        self.gpu.pool.write_slice(
-            device,
-            queue,
-            "u_sdf_probes",
-            &gpu_sdf_probes,
-            wgpu::BufferUsages::STORAGE,
-        );
-        self.gpu.pool.write_slice(
-            device,
-            queue,
-            "u_lm_sh_probes",
-            &gpu_lm_probes,
-            wgpu::BufferUsages::STORAGE,
-        );
-
         let pgi_gen = self.gpu.pool.generation_hash(
             &[
                 "u_pgi_cam",
@@ -5210,82 +5638,7 @@ impl UnifiedSceneRenderer {
             &["u_depth_stor", "u_surf_stor", "u_ind_diff", "u_ind_spec"],
         );
 
-        let active_tet_vol = input.tetrahedral_probes.as_ref().or_else(|| {
-            input
-                .lightmap_bake
-                .as_ref()
-                .and_then(|b| b.probe_volume.as_ref())
-        });
-        let has_baked_sh1 = input
-            .lightmap_bake
-            .as_ref()
-            .is_some_and(|b| !b.sh0_irradiance.is_empty());
-        let has_tet_probes = active_tet_vol.is_some_and(|v| !v.probes.is_empty());
-        let lightmap_gi_applied =
-            (has_baked_sh1 || has_tet_probes) && input.config.lightmap_gi_intensity > 1e-5;
-
         if lightmap_gi_applied {
-            self.scratch.sh1_texels.clear();
-            if let Some(ref lm) = input.lightmap_bake {
-                let n = lm.sh0_irradiance.len();
-                for i in 0..n {
-                    self.scratch.sh1_texels.push(LightmapSh1Texel {
-                        sh0: lm.sh0_irradiance[i],
-                        sh1_x: lm.sh1_x.get(i).copied().unwrap_or([0.0; 4]),
-                        sh1_y: lm.sh1_y.get(i).copied().unwrap_or([0.0; 4]),
-                        sh1_z: lm.sh1_z.get(i).copied().unwrap_or([0.0; 4]),
-                    });
-                }
-            } else {
-                self.scratch.sh1_texels.push(LightmapSh1Texel::default());
-            }
-            let dummy_tet = [Sh9Probe::default()];
-            let (tet_slice, tet_dims, tet_min, tet_max) = if let Some(tv) = active_tet_vol {
-                (&tv.probes[..], tv.grid_dims, tv.bounds_min, tv.bounds_max)
-            } else {
-                (&dummy_tet[..], [0, 0, 0], Vec3::ZERO, Vec3::ONE)
-            };
-            let (lm_w, lm_h) = input
-                .lightmap_bake
-                .as_ref()
-                .map_or((0, 0), |b| (b.width, b.height));
-            let lm_u = UnifiedBakedLmUniforms {
-                dims: [w, h, lm_w, lm_h],
-                flags_tet_xy: [
-                    u32::from(has_baked_sh1),
-                    u32::from(has_tet_probes),
-                    tet_dims[0],
-                    tet_dims[1],
-                ],
-                tet_z_pad: [tet_dims[2], 0, 0, 0],
-                inv_view_proj: inv_active_vp.to_cols_array_2d(),
-                cam_pos: [
-                    active_cam.position.x,
-                    active_cam.position.y,
-                    active_cam.position.z,
-                    1.0,
-                ],
-                tet_bounds_min: [tet_min.x, tet_min.y, tet_min.z, 0.0],
-                tet_bounds_max: [tet_max.x, tet_max.y, tet_max.z, 0.0],
-                params: [input.config.lightmap_gi_intensity, 0.0, 0.0, 0.0],
-            };
-            self.gpu
-                .pool
-                .write_pod(device, queue, "u_lm_u", &lm_u, wgpu::BufferUsages::UNIFORM);
-            self.gpu.pool.write_slice(
-                device,
-                queue,
-                "u_sh1",
-                &self.scratch.sh1_texels,
-                wgpu::BufferUsages::STORAGE,
-            );
-            self.gpu.pool.write_slice(
-                device,
-                queue,
-                "u_tet_probes",
-                tet_slice,
-                wgpu::BufferUsages::STORAGE,
-            );
             let _ = self.gpu.pool.ensure_buffer_bind_group(
                 device,
                 "bg_baked_lm",
@@ -5302,15 +5655,14 @@ impl UnifiedSceneRenderer {
             );
         }
 
-        let light_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mut light_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("unified_deferred_lighting_encoder"),
-        });
+        let light_enc = frame_enc
+            .get_or_insert_with(|| FrameEncoder::new(device, "unified_deferred_lighting_encoder"))
+            .encoder_mut();
         let lighting_query = profile
             .as_deref_mut()
-            .and_then(|t| t.begin(&mut light_enc, "deferred_lighting"));
+            .and_then(|t| t.begin(light_enc, "deferred_lighting"));
         encode_compute_pass(
-            &mut light_enc,
+            light_enc,
             "unified_direct_pbr_pass",
             &pipes.direct_pbr_pipeline,
             &[
@@ -5320,7 +5672,7 @@ impl UnifiedSceneRenderer {
             [wg_x, wg_y, 1],
         );
         encode_compute_pass(
-            &mut light_enc,
+            light_enc,
             "unified_probe_gi_pass",
             &pipes.probe_gi_pipeline,
             &[
@@ -5331,7 +5683,7 @@ impl UnifiedSceneRenderer {
         );
         if lightmap_gi_applied {
             encode_compute_pass(
-                &mut light_enc,
+                light_enc,
                 "unified_baked_lightmap_gi_pass",
                 &pipes.baked_lm_pipeline,
                 &[self.gpu.pool.bind_group("bg_baked_lm")],
@@ -5365,22 +5717,36 @@ impl UnifiedSceneRenderer {
             profile
                 .as_deref()
                 .expect("active frame profiler")
-                .end(&mut light_enc, query);
+                .end(light_enc, query);
         }
-        queue.submit(Some(light_enc.finish()));
-        if let Some(err) = pollster::block_on(light_scope.pop()) {
-            return Err(RenderHardwareError::Execution(format!(
-                "Unified lighting pass validation error: {err}"
-            )));
-        }
-
         if blocking_cpu {
+            frame_enc
+                .take()
+                .expect("frame encoder")
+                .finish_and_submit(queue)?;
             let (rb_dir, rb_id, rb_is) = (
                 self.gpu.pool.buffer("u_direct_rb"),
                 self.gpu.pool.buffer("u_ind_diff_rb"),
                 self.gpu.pool.buffer("u_ind_spec_rb"),
             );
-            map_and_wait_read_buffers(device, &[rb_dir, rb_id, rb_is])?;
+            if blocking_decals {
+                map_and_wait_read_buffers(device, &[rb_dir, rb_id, rb_is])?;
+            } else {
+                let (rb_d, rb_s, rb_m, rb_u) = (
+                    self.gpu.pool.buffer("u_depth_rb"),
+                    self.gpu.pool.buffer("u_surf_rb"),
+                    self.gpu.pool.buffer("u_motion_rb"),
+                    self.gpu.pool.buffer("u_uv_sss_rb"),
+                );
+                map_and_wait_read_buffers(
+                    device,
+                    &[rb_d, rb_s, rb_m, rb_u, rb_dir, rb_id, rb_is],
+                )?;
+                copy_mapped_pod_into(rb_d, pixel_count, &mut self.scratch.depth_ndc)?;
+                copy_mapped_pod_into(rb_s, pixel_count, &mut self.scratch.surfaces)?;
+                copy_mapped_pod_into(rb_m, pixel_count, &mut self.scratch.motion_uv)?;
+                copy_mapped_pod_into(rb_u, pixel_count, &mut self.scratch.uv_sss)?;
+            }
             copy_mapped_pod_into(rb_dir, pixel_count, &mut self.scratch.direct_hdr)?;
             copy_mapped_pod_into(rb_id, pixel_count, &mut self.scratch.ind_diff_hdr)?;
             copy_mapped_pod_into(rb_is, pixel_count, &mut self.scratch.ind_spec_hdr)?;
@@ -5393,22 +5759,6 @@ impl UnifiedSceneRenderer {
         let mut overlay_f16_is_final = false;
         self.scratch.reactive_mask.clear();
         self.scratch.reactive_mask.resize(pixel_count, 0.0_f32);
-
-        // Bind particle/trail overlay resources for both the blocking capture overlay and the
-        // zero-readback GPU-only overlay (which blends straight onto `u_final_hdr`).
-        if gpu_particle_count > 0 || gpu_ribbon_vcount > 0 {
-            ensure_unified_particle_overlay_bindings(
-                &mut self.gpu,
-                layouts,
-                device,
-                queue,
-                &input,
-                &active_cam,
-                active_vp,
-                gpu_particle_count,
-                gpu_ribbon_vcount,
-            );
-        }
 
         if blocking_cpu
             && (!input.gdshader_draws.is_empty() || gpu_particle_count > 0 || gpu_ribbon_vcount > 0)
@@ -5653,13 +6003,11 @@ impl UnifiedSceneRenderer {
                 .pool
                 .ensure_readback(device, "u_overlay_rb", u64::from(padded * h));
 
-            let ov_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let mut ov_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("unified_gdshader_particle_encoder"),
-            });
+            let mut ov_frame = FrameEncoder::new(device, "unified_gdshader_particle_encoder");
+            let ov_enc = ov_frame.encoder_mut();
             let overlay_query = profile
                 .as_deref_mut()
-                .and_then(|t| t.begin(&mut ov_enc, "surface_overlay"));
+                .and_then(|t| t.begin(ov_enc, "surface_overlay"));
             {
                 let mut rpass = ov_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("unified_gdshader_particle_pass"),
@@ -5731,7 +6079,7 @@ impl UnifiedSceneRenderer {
 
             if gdshader_draws_executed > 0 {
                 encode_compute_pass(
-                    &mut ov_enc,
+                    ov_enc,
                     "unified_post_gdshader_depth_unpack",
                     &pipes.unpack_pipeline,
                     &[
@@ -5749,7 +6097,7 @@ impl UnifiedSceneRenderer {
                 );
             }
             copy_tex_to_buf(
-                &mut ov_enc,
+                ov_enc,
                 &self.gpu.pool.texture("u_overlay").texture,
                 self.gpu.pool.buffer("u_overlay_rb"),
                 padded,
@@ -5760,14 +6108,9 @@ impl UnifiedSceneRenderer {
                 profile
                     .as_deref()
                     .expect("active frame profiler")
-                    .end(&mut ov_enc, query);
+                    .end(ov_enc, query);
             }
-            queue.submit(Some(ov_enc.finish()));
-            if let Some(err) = pollster::block_on(ov_scope.pop()) {
-                return Err(RenderHardwareError::Execution(format!(
-                    "Unified .gdshader/particle pass validation error: {err}"
-                )));
-            }
+            ov_frame.finish_and_submit(queue)?;
 
             let ov_rb = self.gpu.pool.buffer("u_overlay_rb");
             if gdshader_draws_executed > 0 {
@@ -6083,15 +6426,8 @@ impl UnifiedSceneRenderer {
         let linear_hdr_bytes = (pixel_count * std::mem::size_of::<[f32; 4]>()).max(16) as u64;
         if input.config.rays.any_enabled() {
             // Rays House reads surfaces and pre-rays HDR only where its trace pixels land, so
-            // pack just those unless a full-frame reader needs every pixel.
-            let sparse_rays_pack = !blocking_cpu
-                && !self
-                    .gpu
-                    .ray_pipeline
-                    .as_ref()
-                    .is_some_and(RayPipeline::needs_full_rays_surface);
-            let (rays_trace_w, rays_trace_h) =
-                crate::rays_house::pipeline::trace_dims(&input.config.rays, w, h);
+            // pack just those unless a full-frame reader needs every pixel (`sparse_rays_pack`,
+            // `rays_trace_w`, `rays_trace_h`, and uniform staging happened before Pass 0).
             let rays_surface_bytes =
                 (pixel_count * std::mem::size_of::<RaysHouseSurface>()).max(64) as u64;
             self.gpu.pool.ensure_storage(
@@ -6117,14 +6453,6 @@ impl UnifiedSceneRenderer {
                     linear_hdr_bytes,
                     wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
                 );
-                let sparse_u: [u32; 4] = [w, h, rays_trace_w, rays_trace_h];
-                self.gpu.pool.write_pod(
-                    device,
-                    queue,
-                    "u_rays_sparse_u",
-                    &sparse_u,
-                    wgpu::BufferUsages::UNIFORM,
-                );
                 let _ = self.gpu.pool.ensure_buffer_bind_group(
                     device,
                     "bg_rays_sparse_pack",
@@ -6148,14 +6476,6 @@ impl UnifiedSceneRenderer {
                     "u_linear_hdr_stor",
                     linear_hdr_bytes,
                     wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-                );
-                let comb_u: [u32; 4] = [w, h, 0, 0];
-                self.gpu.pool.write_pod(
-                    device,
-                    queue,
-                    "u_hdr_comb_u",
-                    &comb_u,
-                    wgpu::BufferUsages::UNIFORM,
                 );
                 let comb_gen = self.gpu.pool.generation_hash(
                     &[
@@ -6221,16 +6541,18 @@ impl UnifiedSceneRenderer {
                 );
             }
 
-            let ray_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let mut ray_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("unified_rays_house_seam_encoder"),
-            });
+            // Flush accumulated geometry + lighting + ray-surface prep before
+            // `RayPipeline::execute_pre_tonemap` submits its own command buffer.
+            let mut ray_frame = frame_enc
+                .take()
+                .unwrap_or_else(|| FrameEncoder::new(device, "unified_rays_house_seam_encoder"));
+            let ray_enc = ray_frame.encoder_mut();
             let ray_query = profile
                 .as_deref_mut()
-                .and_then(|t| t.begin(&mut ray_enc, "ray_surface_prepare"));
+                .and_then(|t| t.begin(ray_enc, "ray_surface_prepare"));
             if sparse_rays_pack {
                 encode_compute_pass(
-                    &mut ray_enc,
+                    ray_enc,
                     "unified_pack_rays_house_sparse",
                     &pipes.rays_sparse_pack_pipeline,
                     &[self.gpu.pool.bind_group("bg_rays_sparse_pack")],
@@ -6238,7 +6560,7 @@ impl UnifiedSceneRenderer {
                 );
             } else {
                 encode_compute_pass(
-                    &mut ray_enc,
+                    ray_enc,
                     "unified_pack_rays_house_surface",
                     &pipes.rays_pack_pipeline,
                     &[self.gpu.pool.bind_group("bg_rays_pack")],
@@ -6247,7 +6569,7 @@ impl UnifiedSceneRenderer {
             }
             if !blocking_cpu && !sparse_rays_pack {
                 encode_compute_pass(
-                    &mut ray_enc,
+                    ray_enc,
                     "unified_pre_rays_hdr_combine",
                     &pipes.hdr_combine_pipeline,
                     &[self.gpu.pool.bind_group("bg_hdr_combine")],
@@ -6258,14 +6580,9 @@ impl UnifiedSceneRenderer {
                 profile
                     .as_deref()
                     .expect("active frame profiler")
-                    .end(&mut ray_enc, query);
+                    .end(ray_enc, query);
             }
-            queue.submit(Some(ray_enc.finish()));
-            if let Some(err) = pollster::block_on(ray_scope.pop()) {
-                return Err(RenderHardwareError::Execution(format!(
-                    "Unified Rays House surface-pack validation error: {err}"
-                )));
-            }
+            ray_frame.finish_and_submit(queue)?;
             self.gpu.has_rays_buffers = true;
 
             let jitter_px = if input.config.enable_taa {
@@ -6347,14 +6664,6 @@ impl UnifiedSceneRenderer {
                 linear_hdr_bytes,
                 wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             );
-            let comb_u: [u32; 4] = [w, h, 0, 0];
-            self.gpu.pool.write_pod(
-                device,
-                queue,
-                "u_hdr_comb_u",
-                &comb_u,
-                wgpu::BufferUsages::UNIFORM,
-            );
             let comb_gen = self.gpu.pool.generation_hash(
                 &[
                     "u_hdr_comb_u",
@@ -6405,14 +6714,6 @@ impl UnifiedSceneRenderer {
                 });
         }
 
-        let tm_u = GpuTonemapUniforms::from(input.config.scene.hdr);
-        self.gpu.pool.write_pod(
-            device,
-            queue,
-            "u_tonemap_u",
-            &tm_u,
-            wgpu::BufferUsages::UNIFORM,
-        );
         let tm_gen = self
             .gpu
             .pool
@@ -6466,13 +6767,14 @@ impl UnifiedSceneRenderer {
             false
         };
 
-        let tm_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mut tm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("unified_tonemap_encoder"),
-        });
+        // Reuse the open FrameEncoder on zero-copy non-rays frames (1 submit/frame total!).
+        let mut tm_frame = frame_enc
+            .take()
+            .unwrap_or_else(|| FrameEncoder::new(device, "unified_tonemap_encoder"));
+        let tm_enc = tm_frame.encoder_mut();
         let tonemap_query = profile
             .as_deref_mut()
-            .and_then(|t| t.begin(&mut tm_enc, "hdr_resolve_and_tonemap"));
+            .and_then(|t| t.begin(tm_enc, "hdr_resolve_and_tonemap"));
         // The native-resolution intersections follow the same pixel rays as the unified G-buffer.
         // Keep macro depth at reduced tracing resolution to avoid stamping across silhouettes.
         let mut resolved_gaussian_depth = false;
@@ -6488,7 +6790,7 @@ impl UnifiedSceneRenderer {
                 .get_or_insert_with(|| GaussianDepthResolve::new(device))
                 .encode(
                     device,
-                    &mut tm_enc,
+                    tm_enc,
                     &mut self.gpu.pool,
                     queue,
                     samples,
@@ -6508,7 +6810,7 @@ impl UnifiedSceneRenderer {
         }
         if !blocking_cpu && !rays_applied {
             encode_compute_pass(
-                &mut tm_enc,
+                tm_enc,
                 "unified_gpu_hdr_combine_pass",
                 &pipes.hdr_combine_pipeline,
                 &[self.gpu.pool.bind_group("bg_hdr_combine")],
@@ -6590,7 +6892,7 @@ impl UnifiedSceneRenderer {
             )?;
             if groom.segment_count() > 0 {
                 pass.draw(
-                    &mut tm_enc,
+                    tm_enc,
                     &self.gpu.pool.texture("u_final_hdr").view,
                     &self.gpu.pool.texture("u_depth").view,
                 );
@@ -6702,7 +7004,7 @@ impl UnifiedSceneRenderer {
         if blocking_cpu {
             if transparent_capture {
                 copy_tex_to_buf(
-                    &mut tm_enc,
+                    tm_enc,
                     &self.gpu.pool.texture("u_final_hdr").texture,
                     self.gpu.pool.buffer("u_alpha_hdr_rb"),
                     hdr_row_pitch,
@@ -6719,7 +7021,7 @@ impl UnifiedSceneRenderer {
                 );
             }
             copy_tex_to_buf(
-                &mut tm_enc,
+                tm_enc,
                 &self.gpu.pool.texture("u_ldr").texture,
                 self.gpu.pool.buffer("u_ldr_rb"),
                 ldr_padded,
@@ -6730,7 +7032,7 @@ impl UnifiedSceneRenderer {
             let write_idx = self.gpu.async_ring.write_cursor;
             if let Some(dst_buf) = self.gpu.async_ring.slots[write_idx].buffer.as_ref() {
                 copy_tex_to_buf(
-                    &mut tm_enc,
+                    tm_enc,
                     &self.gpu.pool.texture("u_ldr").texture,
                     dst_buf,
                     ldr_padded,
@@ -6743,14 +7045,9 @@ impl UnifiedSceneRenderer {
             profile
                 .as_deref()
                 .expect("active frame profiler")
-                .end(&mut tm_enc, query);
+                .end(tm_enc, query);
         }
-        queue.submit(Some(tm_enc.finish()));
-        if let Some(err) = pollster::block_on(tm_scope.pop()) {
-            return Err(RenderHardwareError::Execution(format!(
-                "Unified tonemap resolve validation error: {err}"
-            )));
-        }
+        tm_frame.finish_and_submit(queue)?;
 
         if blocking_cpu {
             let ldr_rb = self.gpu.pool.buffer("u_ldr_rb");
@@ -7359,6 +7656,7 @@ fn create_unified_layouts(device: &wgpu::Device, queue: &wgpu::Queue) -> Unified
                 wgpu::TextureSampleType::Depth,
                 wgpu::TextureViewDimension::D2,
             ),
+            bgl_sampler(6, cs, wgpu::SamplerBindingType::NonFiltering),
         ],
     );
     let unpack_buf_bgl = create_compute_bgl(device, "unified_unpack_buf_bgl", &[CB::StorageRw; 4]);
@@ -7500,6 +7798,17 @@ fn create_unified_layouts(device: &wgpu::Device, queue: &wgpu::Queue) -> Unified
         wgpu::MipmapFilterMode::Nearest,
         Some(wgpu::CompareFunction::LessEqual),
     );
+    let depth_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("unified_depth_nearest_sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Nearest,
+        mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+        compare: None,
+        ..Default::default()
+    });
     let pmrem_sampler = make_sampler(
         "unified_pmrem_sampler",
         wgpu::AddressMode::ClampToEdge,
@@ -7583,6 +7892,7 @@ fn create_unified_layouts(device: &wgpu::Device, queue: &wgpu::Queue) -> Unified
         hdr_combine_bgl,
         tonemap_bgl,
         shadow_sampler,
+        depth_sampler,
         pmrem_sampler,
         default_sampler,
         _def_tex_2d,

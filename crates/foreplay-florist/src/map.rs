@@ -232,13 +232,14 @@ impl Map {
     /// Bare level ground, for tests.
     #[must_use]
     pub fn level(size_m: f32, side: usize) -> Self {
+        let side = side.max(2);
         let base = vec![Soil { colour: [0.10, 0.12, 0.05], ..Soil::default() }; side * side];
         Self::new(side, Vec2::splat(-size_m * 0.5), size_m / (side - 1) as f32, None, &base)
     }
 
     #[must_use]
     pub fn size_m(&self) -> f32 {
-        (self.side - 1) as f32 * self.cell
+        self.side.saturating_sub(1) as f32 * self.cell
     }
 
     /// One point of the ground, counted from the corner.
@@ -257,6 +258,12 @@ impl Map {
     /// The point of the ground nearest to a place.
     #[must_use]
     pub fn soil_at(&self, x: f32, z: f32) -> Soil {
+        if self.side == 0 {
+            return Soil::default();
+        }
+        if self.side == 1 {
+            return *self.now.at(0, 0);
+        }
         let (i, j, u, v) = self.grid(x, z);
         *self.now.at(i + usize::from(u > 0.5), j + usize::from(v > 0.5))
     }
@@ -269,6 +276,17 @@ impl Map {
 
     /// Lays a change over the land as it is now.
     pub fn change(&mut self, c: &LandChange) {
+        if c.width < 2
+            || c.depth < 2
+            || !c.cell.is_finite()
+            || c.cell <= 0.0
+            || c.height.len() < c.width.saturating_mul(c.depth)
+            || self.side < 2
+            || !self.cell.is_finite()
+            || self.cell <= 0.0
+        {
+            return;
+        }
         let inside = |v: f32| v.clamp(0.0, self.side as f32) as usize;
         let from = (Vec2::from(c.origin_xz) - self.origin) / self.cell;
         let to = from + Vec2::new((c.width - 1) as f32, (c.depth - 1) as f32) * c.cell / self.cell;
@@ -311,6 +329,9 @@ impl Map {
     /// Distance to the nearest way, wherever ways between these points can matter: two sweeps
     /// over the grid.
     fn measure_ways(&mut self, lo: [usize; 2], hi: [usize; 2]) {
+        if self.side == 0 || !self.cell.is_finite() || self.cell <= 0.0 {
+            return;
+        }
         let far = (FAR_WAY / self.cell).ceil() as usize + 1;
         let wider = |k: usize| (lo.map(|v| v.saturating_sub(k)), hi.map(|v| (v + k).min(self.side)));
         // ways twice as far away still count for the points at the rim
@@ -367,6 +388,11 @@ impl Map {
     }
 
     fn grid(&self, x: f32, z: f32) -> (usize, usize, f32, f32) {
+        if self.side < 2 || !self.cell.is_finite() || self.cell <= 0.0 {
+            return (0, 0, 0.0, 0.0);
+        }
+        let x = if x.is_finite() { x } else { self.origin.x };
+        let z = if z.is_finite() { z } else { self.origin.y };
         let top = (self.side - 1) as f32;
         let g = ((Vec2::new(x, z) - self.origin) / self.cell).clamp(Vec2::ZERO, Vec2::splat(top));
         let (i, j) = ((g.x as usize).min(self.side - 2), (g.y as usize).min(self.side - 2));
@@ -374,6 +400,12 @@ impl Map {
     }
 
     fn mix(&self, x: f32, z: f32, of: impl Fn(usize, usize) -> f32) -> f32 {
+        if self.side == 0 {
+            return 0.0;
+        }
+        if self.side == 1 {
+            return of(0, 0);
+        }
         let (i, j, u, v) = self.grid(x, z);
         let row = |j: usize| of(i, j) + (of(i + 1, j) - of(i, j)) * u;
         let (a, b) = (row(j), row(j + 1));
@@ -516,5 +548,44 @@ mod tests {
         let back = road.untouched();
         assert!(map.tiles().iter().zip(back.tiles()).all(|(a, b)| Arc::ptr_eq(a, b)));
         assert!(back.to_way(-680.0, 3.0) > 1.0e5);
+    }
+
+    #[test]
+    fn small_dimensions_and_degenerate_land_changes_do_not_panic() {
+        let mut tiny = Map::level(10.0, 1);
+        assert!(tiny.side >= 2);
+        assert!(tiny.height(0.0, 0.0).is_finite());
+        assert!(tiny.height(f32::NAN, f32::INFINITY).is_finite());
+
+        // Direct 0x0 and 1x1 LandChange must be ignored without panicking.
+        for (w, d) in [(0, 0), (1, 1), (1, 4), (4, 1)] {
+            tiny.change(&LandChange {
+                width: w,
+                depth: d,
+                origin_xz: [0.0, 0.0],
+                cell: 1.0,
+                height: vec![[5.0, 1.0]; w * d],
+                matter: Vec::new(),
+                colour: None,
+            });
+        }
+        // Undersized height buffer must also be ignored safely.
+        tiny.change(&LandChange {
+            width: 4,
+            depth: 4,
+            origin_xz: [0.0, 0.0],
+            cell: 1.0,
+            height: Vec::new(),
+            matter: Vec::new(),
+            colour: None,
+        });
+
+        // 1x1 and 0x0 Map constructed internally must not panic in grid/mix/soil_at.
+        let one = Map::new(1, Vec2::ZERO, 1.0, None, &[Soil { height: 2.5, ..Soil::default() }]);
+        assert_eq!(one.height(0.0, 0.0), 2.5);
+        assert_eq!(one.soil_at(0.0, 0.0).height, 2.5);
+        let zero = Map::new(0, Vec2::ZERO, 1.0, None, &[]);
+        assert_eq!(zero.height(0.0, 0.0), 0.0);
+        assert_eq!(zero.soil_at(0.0, 0.0), Soil::default());
     }
 }

@@ -322,6 +322,7 @@ impl Optics {
         frame[40] = self.brightness;
         frame[41] = self.lights.len() as f32;
         frame[42] = self.water_depth;
+        frame[43] = f32::from(self.fernbank_hdr);
         frame[LAMP_END..LAMP_END + 4].copy_from_slice(&eye.extend(time).to_array());
         sky.write(&mut frame[LAMP_END + 4..]);
         if self.fernbank_hdr {
@@ -426,3 +427,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "fernbank_bounce_gpu.rs"]
+mod fernbank_bounce_gpu;

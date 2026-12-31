@@ -808,27 +808,129 @@ struct AliveUnitSnapshot {
     z: f32,
 }
 
+impl AliveUnitSnapshot {
+    #[inline(always)]
+    fn axis_coord(&self, axis: SweepAxis) -> f32 {
+        match axis {
+            SweepAxis::X => self.x,
+            SweepAxis::Y => self.y,
+            SweepAxis::Z => self.z,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SweepAxis {
+    #[default]
+    X,
+    Y,
+    Z,
+}
+
+const MAX_DENSE_ID_LEN: usize = 65_536;
+
+/// Reusable O(1) dense ID-to-index lookup scratch with safe sparse fallback.
+#[derive(Clone, Debug, Default)]
+struct DenseIdIndex {
+    dense: Vec<u32>,
+    sparse: Vec<(u32, u32)>,
+    use_sparse: bool,
+}
+
+impl DenseIdIndex {
+    fn clear(&mut self) {
+        self.dense.clear();
+        self.sparse.clear();
+        self.use_sparse = false;
+    }
+
+    fn rebuild<T>(&mut self, items: &[T], id_of: impl Fn(&T) -> u32) {
+        self.clear();
+        if items.is_empty() {
+            return;
+        }
+        let mut max_id = 0_u32;
+        for item in items {
+            max_id = max_id.max(id_of(item));
+        }
+        let dense_cap = (items.len().saturating_mul(4).saturating_add(64)).min(MAX_DENSE_ID_LEN);
+        if (max_id as usize) < dense_cap {
+            self.dense.resize(max_id as usize + 1, u32::MAX);
+            for (idx, item) in items.iter().enumerate() {
+                let slot = &mut self.dense[id_of(item) as usize];
+                if *slot == u32::MAX {
+                    *slot = idx as u32;
+                }
+            }
+        } else {
+            self.use_sparse = true;
+            self.sparse.reserve(items.len());
+            for (idx, item) in items.iter().enumerate() {
+                self.sparse.push((id_of(item), idx as u32));
+            }
+            self.sparse.sort_by_key(|&(id, _)| id);
+        }
+    }
+
+    #[inline]
+    fn get(&self, id: u32) -> Option<usize> {
+        if !self.use_sparse {
+            let idx = *self.dense.get(id as usize)?;
+            (idx != u32::MAX).then_some(idx as usize)
+        } else {
+            let pos = self.sparse.partition_point(|&(k, _)| k < id);
+            self.sparse
+                .get(pos)
+                .filter(|&&(k, _)| k == id)
+                .map(|&(_, idx)| idx as usize)
+        }
+    }
+}
+
+const MAX_SAP_SHIFTS: usize = 16;
+
 #[derive(Clone, Debug)]
 struct FactionScratch {
     entries: Vec<AliveUnitSnapshot>,
+    axis: SweepAxis,
     min_x: f32,
     max_x: f32,
     min_y: f32,
     max_y: f32,
     min_z: f32,
     max_z: f32,
+    /// Masks slots in `entries` whose updated snapshot lives in `overlay`.
+    moved_mask: Vec<bool>,
+    /// Deferred position updates stored as sorted runs (with an optional unsorted tail from `overlay_dirty_from`).
+    overlay: Vec<AliveUnitSnapshot>,
+    /// Reusable merge buffer for zero steady-state heap allocation.
+    overlay_scratch: Vec<AliveUnitSnapshot>,
+    /// Cumulative end indices of sorted runs within `overlay[..overlay_dirty_from]`.
+    overlay_runs: Vec<usize>,
+    /// Start index of the unsorted tail in `overlay`.
+    overlay_dirty_from: usize,
+    #[cfg(test)]
+    sap_shifts: usize,
 }
 
 impl Default for FactionScratch {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            axis: SweepAxis::X,
             min_x: f32::INFINITY,
             max_x: f32::NEG_INFINITY,
             min_y: f32::INFINITY,
             max_y: f32::NEG_INFINITY,
             min_z: f32::INFINITY,
             max_z: f32::NEG_INFINITY,
+            moved_mask: Vec::new(),
+            overlay: Vec::new(),
+            overlay_scratch: Vec::new(),
+            overlay_runs: Vec::new(),
+            overlay_dirty_from: 0,
+            #[cfg(test)]
+            sap_shifts: 0,
         }
     }
 }
@@ -836,12 +938,47 @@ impl Default for FactionScratch {
 impl FactionScratch {
     fn clear(&mut self) {
         self.entries.clear();
+        self.axis = SweepAxis::X;
         self.min_x = f32::INFINITY;
         self.max_x = f32::NEG_INFINITY;
         self.min_y = f32::INFINITY;
         self.max_y = f32::NEG_INFINITY;
         self.min_z = f32::INFINITY;
         self.max_z = f32::NEG_INFINITY;
+        self.moved_mask.clear();
+        self.overlay.clear();
+        self.overlay_runs.clear();
+        self.overlay_dirty_from = 0;
+        #[cfg(test)]
+        {
+            self.sap_shifts = 0;
+        }
+    }
+
+    #[inline]
+    fn cmp_entries(
+        a: &AliveUnitSnapshot,
+        b: &AliveUnitSnapshot,
+        axis: SweepAxis,
+    ) -> std::cmp::Ordering {
+        a.axis_coord(axis)
+            .total_cmp(&b.axis_coord(axis))
+            .then_with(|| a.id.cmp(&b.id))
+    }
+
+    #[inline]
+    fn sort_slice(slice: &mut [AliveUnitSnapshot], axis: SweepAxis) {
+        match axis {
+            SweepAxis::X => {
+                slice.sort_unstable_by(|a, b| a.x.total_cmp(&b.x).then_with(|| a.id.cmp(&b.id)))
+            }
+            SweepAxis::Y => {
+                slice.sort_unstable_by(|a, b| a.y.total_cmp(&b.y).then_with(|| a.id.cmp(&b.id)))
+            }
+            SweepAxis::Z => {
+                slice.sort_unstable_by(|a, b| a.z.total_cmp(&b.z).then_with(|| a.id.cmp(&b.id)))
+            }
+        }
     }
 
     fn expand_bounds(&mut self, x: f32, y: f32, z: f32) {
@@ -853,8 +990,7 @@ impl FactionScratch {
         self.max_z = self.max_z.max(z);
     }
 
-    fn push(&mut self, unit_idx: usize, id: u32, x: f32, y: f32, z: f32) -> usize {
-        let slot = self.entries.len();
+    fn push(&mut self, unit_idx: usize, id: u32, x: f32, y: f32, z: f32) {
         self.entries.push(AliveUnitSnapshot {
             unit_idx,
             id,
@@ -863,18 +999,275 @@ impl FactionScratch {
             z,
         });
         self.expand_bounds(x, y, z);
-        slot
     }
 
-    fn update_pos(&mut self, slot: usize, x: f32, y: f32, z: f32) {
-        let entry = &mut self.entries[slot];
-        entry.x = x;
-        entry.y = y;
-        entry.z = z;
+    /// Selects the widest spatial axis (defaulting to X on ties) and sorts `entries`
+    /// canonically for O(log N + K) sweep-and-prune queries.
+    fn sort_sap(&mut self, unit_slots: &mut [usize]) {
+        self.moved_mask.clear();
+        self.overlay.clear();
+        self.overlay_runs.clear();
+        self.overlay_dirty_from = 0;
+
+        let span_x = self.max_x - self.min_x;
+        let span_y = self.max_y - self.min_y;
+        let span_z = self.max_z - self.min_z;
+        self.axis = if span_z.is_finite() && (!span_x.is_finite() || span_z > span_x) {
+            if span_y.is_finite() && span_y > span_z {
+                SweepAxis::Y
+            } else {
+                SweepAxis::Z
+            }
+        } else if span_y.is_finite() && (!span_x.is_finite() || span_y > span_x) {
+            SweepAxis::Y
+        } else {
+            SweepAxis::X
+        };
+
+        Self::sort_slice(&mut self.entries, self.axis);
+
+        for (slot, entry) in self.entries.iter().enumerate() {
+            unit_slots[entry.unit_idx] = slot;
+        }
+    }
+
+    fn merge_ranges(
+        overlay: &mut [AliveUnitSnapshot],
+        scratch: &mut Vec<AliveUnitSnapshot>,
+        start: usize,
+        mid: usize,
+        end: usize,
+        axis: SweepAxis,
+    ) {
+        scratch.clear();
+        let (mut i, mut j) = (start, mid);
+        while i < mid && j < end {
+            if Self::cmp_entries(&overlay[i], &overlay[j], axis).is_le() {
+                scratch.push(overlay[i]);
+                i += 1;
+            } else {
+                scratch.push(overlay[j]);
+                j += 1;
+            }
+        }
+        scratch.extend_from_slice(&overlay[i..mid]);
+        scratch.extend_from_slice(&overlay[j..end]);
+        overlay[start..end].copy_from_slice(scratch);
+    }
+
+    fn flush_dirty_overlay(&mut self) {
+        let len = self.overlay.len();
+        if self.overlay_dirty_from >= len {
+            return;
+        }
+        let axis = self.axis;
+        Self::sort_slice(&mut self.overlay[self.overlay_dirty_from..len], axis);
+        self.overlay_runs.push(len);
+        self.overlay_dirty_from = len;
+
+        // Collapse trailing runs while prev_len <= last_len (binary-counter LSM invariant).
+        while self.overlay_runs.len() >= 2 {
+            let r_len = self.overlay_runs.len();
+            let end = self.overlay_runs[r_len - 1];
+            let mid = self.overlay_runs[r_len - 2];
+            let start = if r_len >= 3 {
+                self.overlay_runs[r_len - 3]
+            } else {
+                0
+            };
+            if mid - start <= end - mid {
+                Self::merge_ranges(
+                    &mut self.overlay,
+                    &mut self.overlay_scratch,
+                    start,
+                    mid,
+                    end,
+                    axis,
+                );
+                self.overlay_runs.pop();
+                *self.overlay_runs.last_mut().unwrap() = end;
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Merges any deferred overlay entries back into `entries` in sorted order while keeping
+    /// `entries.capacity()` unchanged, and rebuilds `unit_slots`.
+    fn flush_overlay(&mut self, unit_slots: &mut [usize]) {
+        if self.overlay.is_empty() {
+            return;
+        }
+        let axis = self.axis;
+        self.flush_dirty_overlay();
+        while self.overlay_runs.len() >= 2 {
+            let r_len = self.overlay_runs.len();
+            let end = self.overlay_runs[r_len - 1];
+            let mid = self.overlay_runs[r_len - 2];
+            let start = if r_len >= 3 {
+                self.overlay_runs[r_len - 3]
+            } else {
+                0
+            };
+            Self::merge_ranges(
+                &mut self.overlay,
+                &mut self.overlay_scratch,
+                start,
+                mid,
+                end,
+                axis,
+            );
+            self.overlay_runs.pop();
+            *self.overlay_runs.last_mut().unwrap() = end;
+        }
+
+        let mut write = 0;
+        for read in 0..self.entries.len() {
+            if !self.moved_mask[read] {
+                self.entries[write] = self.entries[read];
+                write += 1;
+            }
+        }
+
+        self.overlay_scratch.clear();
+        let (mut i, mut j) = (0, 0);
+        let ov_len = self.overlay.len();
+        while i < write && j < ov_len {
+            if Self::cmp_entries(&self.entries[i], &self.overlay[j], axis).is_le() {
+                self.overlay_scratch.push(self.entries[i]);
+                i += 1;
+            } else {
+                self.overlay_scratch.push(self.overlay[j]);
+                j += 1;
+            }
+        }
+        self.overlay_scratch
+            .extend_from_slice(&self.entries[i..write]);
+        self.overlay_scratch
+            .extend_from_slice(&self.overlay[j..ov_len]);
+        debug_assert_eq!(self.overlay_scratch.len(), self.entries.len());
+        self.entries.copy_from_slice(&self.overlay_scratch);
+
+        for (slot, entry) in self.entries.iter().enumerate() {
+            unit_slots[entry.unit_idx] = slot;
+        }
+
+        self.moved_mask.clear();
+        self.overlay.clear();
+        self.overlay_runs.clear();
+        self.overlay_dirty_from = 0;
+    }
+
+    /// Updates a moved unit's position while preserving SAP axis ordering and `unit_slots`.
+    /// Moves that would shift past more than [`MAX_SAP_SHIFTS`] neighbors (e.g. clustered units
+    /// moving along the sweep axis) are diverted in O(1) to a sorted-run overlay to avoid
+    /// quadratic per-tick maintenance while preserving exact sequential visibility.
+    fn update_pos_sorted(
+        &mut self,
+        mut slot: usize,
+        x: f32,
+        y: f32,
+        z: f32,
+        unit_slots: &mut [usize],
+    ) {
+        let axis = self.axis;
+        let len = self.entries.len();
+
+        // If this unit was already diverted to the overlay (e.g. a direct caller moving the same
+        // unit twice without flushing), flush first so each unit lives in exactly one place.
+        if !self.moved_mask.is_empty() && self.moved_mask[slot] {
+            let unit_idx = self.entries[slot].unit_idx;
+            self.flush_overlay(unit_slots);
+            slot = unit_slots[unit_idx];
+        }
+
+        let moved_key = match axis {
+            SweepAxis::X => x,
+            SweepAxis::Y => y,
+            SweepAxis::Z => z,
+        };
+
+        let shifts_left_too_far = slot > MAX_SAP_SHIFTS
+            && moved_key
+                .total_cmp(&self.entries[slot - MAX_SAP_SHIFTS - 1].axis_coord(axis))
+                .is_lt();
+        let shifts_right_too_far = slot + MAX_SAP_SHIFTS + 1 < len
+            && self.entries[slot + MAX_SAP_SHIFTS + 1]
+                .axis_coord(axis)
+                .total_cmp(&moved_key)
+                .is_lt();
+
+        if shifts_left_too_far || shifts_right_too_far {
+            if self.moved_mask.is_empty() {
+                self.moved_mask.resize(len, false);
+            }
+            self.moved_mask[slot] = true;
+            let orig = self.entries[slot];
+            self.overlay.push(AliveUnitSnapshot {
+                unit_idx: orig.unit_idx,
+                id: orig.id,
+                x,
+                y,
+                z,
+            });
+            self.expand_bounds(x, y, z);
+            return;
+        }
+
+        self.entries[slot].x = x;
+        self.entries[slot].y = y;
+        self.entries[slot].z = z;
         self.expand_bounds(x, y, z);
+
+        let has_mask = !self.moved_mask.is_empty();
+        let moved = self.entries[slot];
+
+        while slot > 0
+            && moved_key
+                .total_cmp(&self.entries[slot - 1].axis_coord(axis))
+                .is_lt()
+        {
+            let prev = self.entries[slot - 1];
+            self.entries[slot] = prev;
+            if has_mask {
+                self.moved_mask[slot] = self.moved_mask[slot - 1];
+            }
+            unit_slots[prev.unit_idx] = slot;
+            slot -= 1;
+            #[cfg(test)]
+            {
+                self.sap_shifts += 1;
+            }
+        }
+
+        while slot + 1 < len
+            && self.entries[slot + 1]
+                .axis_coord(axis)
+                .total_cmp(&moved_key)
+                .is_lt()
+        {
+            let next = self.entries[slot + 1];
+            self.entries[slot] = next;
+            if has_mask {
+                self.moved_mask[slot] = self.moved_mask[slot + 1];
+            }
+            unit_slots[next.unit_idx] = slot;
+            slot += 1;
+            #[cfg(test)]
+            {
+                self.sap_shifts += 1;
+            }
+        }
+
+        self.entries[slot] = moved;
+        if has_mask {
+            self.moved_mask[slot] = false;
+        }
+        unit_slots[moved.unit_idx] = slot;
     }
 
     fn retain_alive(&mut self, units: &[BattleUnit]) {
+        debug_assert!(self.overlay.is_empty());
         self.entries.retain(|e| units[e.unit_idx].alive);
         self.min_x = f32::INFINITY;
         self.max_x = f32::NEG_INFINITY;
@@ -903,14 +1296,206 @@ impl FactionScratch {
             && y - pad <= self.max_y
     }
 
+    /// Outward bidirectional SAP nearest-enemy search preserving the exact deterministic
+    /// tie-break (`dist < best_dist || (dist == best_dist && e.id < best_id)`).
+    #[inline]
+    fn find_nearest_enemy(&mut self, pos: Vec3, weapon_range_m: f64) -> Option<(usize, f32, u32)> {
+        let range_pad = weapon_range_m as f32 + 1e-3;
+        if !self.within_aabb(pos.x, pos.y, pos.z, range_pad) {
+            return None;
+        }
+        if !pos.x.is_finite()
+            || !pos.y.is_finite()
+            || !pos.z.is_finite()
+            || !range_pad.is_finite()
+            || range_pad < 0.0
+        {
+            return None;
+        }
+        if self.overlay_dirty_from < self.overlay.len() {
+            self.flush_dirty_overlay();
+        }
+        match self.axis {
+            SweepAxis::X => self.find_nearest_along(pos, weapon_range_m, range_pad, |e| e.x, pos.x),
+            SweepAxis::Y => self.find_nearest_along(pos, weapon_range_m, range_pad, |e| e.y, pos.y),
+            SweepAxis::Z => self.find_nearest_along(pos, weapon_range_m, range_pad, |e| e.z, pos.z),
+        }
+    }
+
+    #[inline(always)]
+    fn find_nearest_along(
+        &self,
+        pos: Vec3,
+        weapon_range_m: f64,
+        range_pad: f32,
+        coord: impl Fn(&AliveUnitSnapshot) -> f32 + Copy,
+        pos_axis: f32,
+    ) -> Option<(usize, f32, u32)> {
+        let mut best_target: Option<(usize, f32, u32)> = None;
+        let mut cutoff_sq = range_pad * range_pad;
+        let mut max_da = range_pad;
+
+        let mut sweep = |entries: &[AliveUnitSnapshot], skip_mask: Option<&[bool]>| {
+            let len = entries.len();
+            let mid = entries.partition_point(|e| coord(e).total_cmp(&pos_axis).is_lt());
+            let mut left = mid;
+            let mut right = mid;
+
+            let visit = |idx: usize,
+                         best_target: &mut Option<(usize, f32, u32)>,
+                         cutoff_sq: &mut f32,
+                         max_da: &mut f32| {
+                if let Some(mask) = skip_mask
+                    && mask[idx]
+                {
+                    return;
+                }
+                let e = &entries[idx];
+                let dx = pos.x - e.x;
+                if dx.abs() > range_pad {
+                    return;
+                }
+                let dz = pos.z - e.z;
+                if dz.abs() > range_pad {
+                    return;
+                }
+                let dy = pos.y - e.y;
+                if dy.abs() > range_pad {
+                    return;
+                }
+                let d_sq = dx * dx + dy * dy + dz * dz;
+                if d_sq > *cutoff_sq {
+                    return;
+                }
+                let dist = d_sq.sqrt();
+                if f64::from(dist) <= weapon_range_m {
+                    let better = match *best_target {
+                        None => true,
+                        Some((_, best_dist, best_id)) => {
+                            dist < best_dist || (dist == best_dist && e.id < best_id)
+                        }
+                    };
+                    if better {
+                        *best_target = Some((e.unit_idx, dist, e.id));
+                        *cutoff_sq = d_sq + d_sq * 1e-5 + 1e-6;
+                        *max_da = (cutoff_sq.sqrt() * (1.0 + 1e-5) + 1e-4).min(range_pad);
+                    }
+                }
+            };
+
+            loop {
+                let left_da = if left > 0 {
+                    let da = pos_axis - coord(&entries[left - 1]);
+                    if da.is_finite() && da.abs() <= max_da {
+                        Some(da.abs())
+                    } else {
+                        left = 0;
+                        None
+                    }
+                } else {
+                    None
+                };
+
+                let right_da = if right < len {
+                    let da = coord(&entries[right]) - pos_axis;
+                    if da.is_finite() && da.abs() <= max_da {
+                        Some(da.abs())
+                    } else {
+                        right = len;
+                        None
+                    }
+                } else {
+                    None
+                };
+
+                match (left_da, right_da) {
+                    (Some(ld), Some(rd)) => {
+                        if ld <= rd {
+                            left -= 1;
+                            visit(left, &mut best_target, &mut cutoff_sq, &mut max_da);
+                        } else {
+                            let idx = right;
+                            right += 1;
+                            visit(idx, &mut best_target, &mut cutoff_sq, &mut max_da);
+                        }
+                    }
+                    (Some(_), None) => {
+                        left -= 1;
+                        visit(left, &mut best_target, &mut cutoff_sq, &mut max_da);
+                    }
+                    (None, Some(_)) => {
+                        let idx = right;
+                        right += 1;
+                        visit(idx, &mut best_target, &mut cutoff_sq, &mut max_da);
+                    }
+                    (None, None) => break,
+                }
+            }
+        };
+
+        let skip_mask = (!self.moved_mask.is_empty()).then_some(self.moved_mask.as_slice());
+        sweep(&self.entries, skip_mask);
+
+        let mut start = 0;
+        for &end in &self.overlay_runs {
+            sweep(&self.overlay[start..end], None);
+            start = end;
+        }
+
+        best_target
+    }
+
+    #[inline]
+    fn axis_slice(&self, center: Vec3, r_pad: f32) -> &[AliveUnitSnapshot] {
+        debug_assert!(self.overlay.is_empty());
+        if !r_pad.is_finite() || r_pad < 0.0 || !center.is_finite() {
+            return &[];
+        }
+        let r_search = r_pad * (1.0 + 1e-5) + 1e-4;
+        let (start, end) = match self.axis {
+            SweepAxis::X => {
+                let lo = center.x - r_search;
+                let hi = center.x + r_search;
+                (
+                    self.entries.partition_point(|e| e.x.total_cmp(&lo).is_lt()),
+                    self.entries.partition_point(|e| e.x.total_cmp(&hi).is_le()),
+                )
+            }
+            SweepAxis::Y => {
+                let lo = center.y - r_search;
+                let hi = center.y + r_search;
+                (
+                    self.entries.partition_point(|e| e.y.total_cmp(&lo).is_lt()),
+                    self.entries.partition_point(|e| e.y.total_cmp(&hi).is_le()),
+                )
+            }
+            SweepAxis::Z => {
+                let lo = center.z - r_search;
+                let hi = center.z + r_search;
+                (
+                    self.entries.partition_point(|e| e.z.total_cmp(&lo).is_lt()),
+                    self.entries.partition_point(|e| e.z.total_cmp(&hi).is_le()),
+                )
+            }
+        };
+        if start >= end {
+            &[]
+        } else {
+            &self.entries[start..end]
+        }
+    }
+
     #[inline]
     fn any_in_radius(&self, center: Vec3, radius: f32) -> bool {
+        if !radius.is_finite() || radius < 0.0 {
+            return false;
+        }
         let r_pad = radius + 1e-3;
         if !self.within_aabb(center.x, center.y, center.z, r_pad) {
             return false;
         }
         let r_pad_sq = r_pad * r_pad;
-        for e in &self.entries {
+        for e in self.axis_slice(center, r_pad) {
             let dx = e.x - center.x;
             if dx.abs() > r_pad {
                 continue;
@@ -932,12 +1517,15 @@ impl FactionScratch {
     }
 
     fn collect_in_radius(&self, center: Vec3, radius: f32, out: &mut Vec<usize>) {
+        if !radius.is_finite() || radius < 0.0 {
+            return;
+        }
         let r_pad = radius + 1e-3;
         if !self.within_aabb(center.x, center.y, center.z, r_pad) {
             return;
         }
         let r_pad_sq = r_pad * r_pad;
-        for e in &self.entries {
+        for e in self.axis_slice(center, r_pad) {
             let dx = e.x - center.x;
             if dx.abs() > r_pad {
                 continue;
@@ -962,6 +1550,8 @@ impl FactionScratch {
 struct BattleScratch {
     factions: [FactionScratch; 2],
     unit_slots: Vec<usize>,
+    post_index: DenseIdIndex,
+    vehicle_index: DenseIdIndex,
     pending_damage: Vec<(usize, usize, f64)>,
     capture_bonuses: Vec<usize>,
     helios_units: Vec<usize>,
@@ -1438,6 +2028,15 @@ impl InstantActionMatch {
         self.tick = self.tick.saturating_add(1);
         let dt = self.dt_secs();
 
+        self.scratch
+            .0
+            .post_index
+            .rebuild(&self.command_posts, |cp| cp.id);
+        self.scratch
+            .0
+            .vehicle_index
+            .rebuild(&self.vehicles, |v| v.id);
+
         self.step_respawns();
         self.step_unit_movement_and_combat(dt);
         self.step_command_post_capture(dt);
@@ -1477,10 +2076,11 @@ impl InstantActionMatch {
             }
 
             let spawn_pos = self
-                .command_posts
-                .iter()
-                .find(|cp| cp.id == post_id)
-                .map_or(Vec3::ZERO, |cp| cp.position);
+                .scratch
+                .0
+                .post_index
+                .get(post_id)
+                .map_or(Vec3::ZERO, |cp_idx| self.command_posts[cp_idx].position);
 
             let jitter_x = (self.rng.next_f64() - 0.5) as f32 * 2.0;
             let jitter_z = (self.rng.next_f64() - 0.5) as f32 * 2.0;
@@ -1500,21 +2100,21 @@ impl InstantActionMatch {
         scratch.factions[0].clear();
         scratch.factions[1].clear();
         scratch.unit_slots.clear();
+        scratch.unit_slots.resize(unit_len, usize::MAX);
 
         for (idx, u) in self.units.iter().enumerate() {
             if u.alive {
-                let slot = scratch.factions[u.faction.index()].push(
+                scratch.factions[u.faction.index()].push(
                     idx,
                     u.id,
                     u.position.x,
                     u.position.y,
                     u.position.z,
                 );
-                scratch.unit_slots.push(slot);
-            } else {
-                scratch.unit_slots.push(usize::MAX);
             }
         }
+        scratch.factions[0].sort_sap(&mut scratch.unit_slots);
+        scratch.factions[1].sort_sap(&mut scratch.unit_slots);
 
         for i in 0..unit_len {
             let (fire_cd_cur, faction, pos, class, mounted_vid, target_post_id) = {
@@ -1540,10 +2140,11 @@ impl InstantActionMatch {
                 // Determine movement speed & weapon parameters (vehicle overrides infantry when mounted).
                 let profile = class.profile();
                 let (speed_mps, weapon_range_m, weapon_damage, fire_cd) = match mounted_vid {
-                    Some(vid) => self
-                        .vehicles
-                        .iter()
-                        .find(|v| v.id == vid && v.alive)
+                    Some(vid) => scratch
+                        .vehicle_index
+                        .get(vid)
+                        .map(|v_idx| &self.vehicles[v_idx])
+                        .filter(|v| v.alive)
                         .map_or(
                             (
                                 profile.move_speed_mps,
@@ -1571,12 +2172,9 @@ impl InstantActionMatch {
 
                 // Move toward target command post if assigned.
                 if let Some(target_post_id) = target_post_id
-                    && let Some(cp_pos) = self
-                        .command_posts
-                        .iter()
-                        .find(|cp| cp.id == target_post_id)
-                        .map(|cp| cp.position)
+                    && let Some(cp_idx) = scratch.post_index.get(target_post_id)
                 {
+                    let cp_pos = self.command_posts[cp_idx].position;
                     let delta = cp_pos - pos;
                     let d_sq = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
                     if d_sq > 2.25 {
@@ -1588,65 +2186,34 @@ impl InstantActionMatch {
                             cur_pos = new_pos;
                             self.units[i].position = new_pos;
                             if let Some(vid) = mounted_vid
-                                && let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid)
+                                && let Some(v_idx) = scratch.vehicle_index.get(vid)
                             {
-                                v.position = new_pos;
+                                self.vehicles[v_idx].position = new_pos;
                             }
                             let f_idx = faction.index();
                             let slot = scratch.unit_slots[i];
-                            scratch.factions[f_idx]
-                                .update_pos(slot, new_pos.x, new_pos.y, new_pos.z);
+                            scratch.factions[f_idx].update_pos_sorted(
+                                slot,
+                                new_pos.x,
+                                new_pos.y,
+                                new_pos.z,
+                                &mut scratch.unit_slots,
+                            );
                         }
                     }
                 }
 
-                // Deterministic nearest-enemy acquisition & firing.
+                // Deterministic nearest-enemy acquisition & firing via sorted SAP scratch.
                 if fire_cd_cur == 0 {
-                    let opp = &scratch.factions[faction.opponent().index()];
-                    let range_pad = weapon_range_m as f32 + 1e-3;
-                    if opp.within_aabb(cur_pos.x, cur_pos.y, cur_pos.z, range_pad) {
-                        let mut best_target: Option<(usize, f32, u32)> = None;
-                        let mut cutoff_sq = range_pad * range_pad;
-                        for e in &opp.entries {
-                            let dx = cur_pos.x - e.x;
-                            if dx.abs() > range_pad {
-                                continue;
-                            }
-                            let dz = cur_pos.z - e.z;
-                            if dz.abs() > range_pad {
-                                continue;
-                            }
-                            let dy = cur_pos.y - e.y;
-                            if dy.abs() > range_pad {
-                                continue;
-                            }
-                            let d_sq = dx * dx + dy * dy + dz * dz;
-                            if d_sq > cutoff_sq {
-                                continue;
-                            }
-                            let dist = d_sq.sqrt();
-                            if f64::from(dist) <= weapon_range_m {
-                                let better = match best_target {
-                                    None => true,
-                                    Some((_, best_dist, best_id)) => {
-                                        dist < best_dist || (dist == best_dist && e.id < best_id)
-                                    }
-                                };
-                                if better {
-                                    best_target = Some((e.unit_idx, dist, e.id));
-                                    cutoff_sq = d_sq + d_sq * 1e-5 + 1e-6;
-                                }
-                            }
-                        }
-
-                        if let Some((target_idx, _, _)) = best_target {
-                            // Deterministic +/-10% damage variance via SimRng.
-                            let roll = 0.90 + self.rng.next_f64() * 0.20;
-                            scratch
-                                .pending_damage
-                                .push((i, target_idx, weapon_damage * roll));
-                            self.units[i].fire_cooldown_ticks = fire_cd;
-                        }
+                    let opp = &mut scratch.factions[faction.opponent().index()];
+                    if let Some((target_idx, _, _)) = opp.find_nearest_enemy(cur_pos, weapon_range_m)
+                    {
+                        // Deterministic +/-10% damage variance via SimRng.
+                        let roll = 0.90 + self.rng.next_f64() * 0.20;
+                        scratch
+                            .pending_damage
+                            .push((i, target_idx, weapon_damage * roll));
+                        self.units[i].fire_cooldown_ticks = fire_cd;
                     }
                 }
             }
@@ -1667,9 +2234,9 @@ impl InstantActionMatch {
                 target.alive = false;
                 target.respawn_timer_ticks = respawn_delay;
                 if let Some(vid) = target_vid
-                    && let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid)
+                    && let Some(v_idx) = scratch.vehicle_index.get(vid)
                 {
-                    v.pilot_unit_id = None;
+                    self.vehicles[v_idx].pilot_unit_id = None;
                 }
 
                 let attacker = &mut self.units[attacker_idx];
@@ -1681,6 +2248,8 @@ impl InstantActionMatch {
                         .saturating_add(1);
             }
         }
+        scratch.factions[0].flush_overlay(&mut scratch.unit_slots);
+        scratch.factions[1].flush_overlay(&mut scratch.unit_slots);
         if any_killed {
             let units = &self.units;
             scratch.factions[0].retain_alive(units);
@@ -2938,5 +3507,360 @@ mod tests {
         let c_json = serde_json::to_string(&camp).unwrap();
         let c_back: SectorConquestCampaign = serde_json::from_str(&c_json).unwrap();
         assert_eq!(camp.state_digest(), c_back.state_digest());
+    }
+
+    fn find_nearest_enemy_bruteforce(
+        entries: &[AliveUnitSnapshot],
+        pos: Vec3,
+        weapon_range_m: f64,
+    ) -> Option<(usize, f32, u32)> {
+        let range_pad = weapon_range_m as f32 + 1e-3;
+        let mut best_target: Option<(usize, f32, u32)> = None;
+        let mut cutoff_sq = range_pad * range_pad;
+        for e in entries {
+            let dx = pos.x - e.x;
+            if dx.abs() > range_pad {
+                continue;
+            }
+            let dz = pos.z - e.z;
+            if dz.abs() > range_pad {
+                continue;
+            }
+            let dy = pos.y - e.y;
+            if dy.abs() > range_pad {
+                continue;
+            }
+            let d_sq = dx * dx + dy * dy + dz * dz;
+            if d_sq > cutoff_sq {
+                continue;
+            }
+            let dist = d_sq.sqrt();
+            if f64::from(dist) <= weapon_range_m {
+                let better = match best_target {
+                    None => true,
+                    Some((_, best_dist, best_id)) => {
+                        dist < best_dist || (dist == best_dist && e.id < best_id)
+                    }
+                };
+                if better {
+                    best_target = Some((e.unit_idx, dist, e.id));
+                    cutoff_sq = d_sq + d_sq * 1e-5 + 1e-6;
+                }
+            }
+        }
+        best_target
+    }
+
+    #[test]
+    fn thousand_unit_sap_matches_bruteforce_exact_tie_breaks() {
+        let mut rng = SimRng::new(0x51a7_b477_1e00_1000);
+        let mut helios = Vec::with_capacity(500);
+        let mut umbra = Vec::with_capacity(500);
+
+        // 500 Helios + 500 Umbra across a 400m x 120m battlefield, including deliberate
+        // symmetric equidistant tie-break pairs with inverted ID ordering.
+        for i in 0..500_usize {
+            let hx = (rng.next_f64() as f32 - 0.5) * 400.0;
+            let hy = (rng.next_f64() as f32 - 0.5) * 10.0;
+            let hz = (rng.next_f64() as f32 - 0.5) * 120.0;
+            helios.push(AliveUnitSnapshot {
+                unit_idx: i * 2,
+                id: (i as u32) * 2 + 1,
+                x: hx,
+                y: hy,
+                z: hz,
+            });
+        }
+
+        // Plant 100 exact symmetric tie-break pairs around the first 50 Helios units,
+        // placing the higher ID before the lower ID on the sweep axis.
+        for pair in 0..50_usize {
+            let anchor = helios[pair];
+            let d = 12.0_f32 + (pair as f32) * 0.25;
+            let high_id = 10_000 - (pair as u32) * 2;
+            let low_id = high_id - 1;
+            umbra.push(AliveUnitSnapshot {
+                unit_idx: pair * 4 + 1,
+                id: high_id,
+                x: anchor.x - d,
+                y: anchor.y,
+                z: anchor.z,
+            });
+            umbra.push(AliveUnitSnapshot {
+                unit_idx: pair * 4 + 3,
+                id: low_id,
+                x: anchor.x + d,
+                y: anchor.y,
+                z: anchor.z,
+            });
+        }
+        // Plant exact same-position stack ties (dx=dy=dz=0) with reverse IDs.
+        for stack in 0..20_usize {
+            let anchor = helios[50 + stack];
+            umbra.push(AliveUnitSnapshot {
+                unit_idx: 200 + stack * 2 + 1,
+                id: 20_000 - stack as u32,
+                x: anchor.x,
+                y: anchor.y,
+                z: anchor.z,
+            });
+            umbra.push(AliveUnitSnapshot {
+                unit_idx: 200 + stack * 2 + 3,
+                id: 5_000 - stack as u32,
+                x: anchor.x,
+                y: anchor.y,
+                z: anchor.z,
+            });
+        }
+        while umbra.len() < 500 {
+            let k = umbra.len();
+            umbra.push(AliveUnitSnapshot {
+                unit_idx: 500 + k,
+                id: 30_000 + (500 - k) as u32,
+                x: (rng.next_f64() as f32 - 0.5) * 400.0,
+                y: (rng.next_f64() as f32 - 0.5) * 10.0,
+                z: (rng.next_f64() as f32 - 0.5) * 120.0,
+            });
+        }
+
+        let mut sap = FactionScratch::default();
+        let mut unit_slots = vec![usize::MAX; 1_500];
+        for e in &umbra {
+            sap.push(e.unit_idx, e.id, e.x, e.y, e.z);
+        }
+        sap.sort_sap(&mut unit_slots);
+
+        let ranges = [22.0_f64, 42.0, 85.0, 140.0];
+        for (q_idx, h) in helios.iter().enumerate() {
+            let pos = Vec3::new(h.x, h.y, h.z);
+            let range = ranges[q_idx % ranges.len()];
+            let got = sap.find_nearest_enemy(pos, range);
+            let expected = find_nearest_enemy_bruteforce(&umbra, pos, range);
+            assert_eq!(
+                got, expected,
+                "SAP mismatch at query {q_idx} (pos={pos:?}, range={range})"
+            );
+        }
+
+        // Verify incremental sorted position updates keep exact parity.
+        for move_idx in 0..100_usize {
+            let e = &mut umbra[move_idx];
+            e.x += if move_idx % 2 == 0 { 17.5 } else { -19.25 };
+            e.z += 3.5;
+            let slot = unit_slots[e.unit_idx];
+            sap.update_pos_sorted(slot, e.x, e.y, e.z, &mut unit_slots);
+            assert_eq!(sap.entries[unit_slots[e.unit_idx]].unit_idx, e.unit_idx);
+        }
+        for (q_idx, h) in helios.iter().enumerate() {
+            let pos = Vec3::new(h.x, h.y, h.z);
+            let range = ranges[q_idx % ranges.len()];
+            assert_eq!(
+                sap.find_nearest_enemy(pos, range),
+                find_nearest_enemy_bruteforce(&umbra, pos, range),
+                "post-update SAP mismatch at query {q_idx}"
+            );
+        }
+
+        // Also test Z-dominant battlefield orientation and radius queries.
+        let mut z_umbra = Vec::with_capacity(500);
+        let mut z_sap = FactionScratch::default();
+        let mut z_slots = vec![usize::MAX; 500];
+        for i in 0..500_usize {
+            let snap = AliveUnitSnapshot {
+                unit_idx: i,
+                id: (500 - i) as u32,
+                x: (i % 5) as f32,
+                y: 0.0,
+                z: (i as f32) * 1.5 - 375.0,
+            };
+            z_umbra.push(snap);
+            z_sap.push(snap.unit_idx, snap.id, snap.x, snap.y, snap.z);
+        }
+        z_sap.sort_sap(&mut z_slots);
+        assert_eq!(z_sap.axis, SweepAxis::Z);
+        for probe in 0..50_usize {
+            let pos = Vec3::new(2.0, 0.0, (probe as f32) * 15.0 - 370.0);
+            assert_eq!(
+                z_sap.find_nearest_enemy(pos, 42.0),
+                find_nearest_enemy_bruteforce(&z_umbra, pos, 42.0)
+            );
+        }
+
+        // Timing sanity check: 1,000-unit match steps cleanly with zero scratch churn.
+        let mut m = InstantActionMatch::new(MatchConfig {
+            rng_seed: 0x1000_ba77_1e00_0001,
+            tickets_per_faction: 2_000,
+            ..MatchConfig::default()
+        });
+        let p_west = m.add_command_post(
+            "West",
+            Vec3::new(-180.0, 0.0, 0.0),
+            16.0,
+            Some(FactionId::Helios),
+        );
+        let p_mid = m.add_command_post("Mid", Vec3::new(0.0, 0.0, 0.0), 16.0, None);
+        let p_east = m.add_command_post(
+            "East",
+            Vec3::new(180.0, 0.0, 0.0),
+            16.0,
+            Some(FactionId::Umbra),
+        );
+        for i in 0..500_u32 {
+            let row = (i / 25) as f32;
+            let col = (i % 25) as f32;
+            let hid = m.spawn_unit(
+                FactionId::Helios,
+                UnitClass::Vanguard,
+                Vec3::new(-160.0 + row * 7.5, 0.0, (col - 12.0) * 5.0),
+            );
+            m.units[(hid - 1) as usize].preferred_spawn_post_id = Some(p_west);
+            m.units[(hid - 1) as usize].target_post_id = Some(p_mid);
+            let uid = m.spawn_unit(
+                FactionId::Umbra,
+                UnitClass::Vanguard,
+                Vec3::new(160.0 - row * 7.5, 0.0, (12.0 - col) * 5.0),
+            );
+            m.units[(uid - 1) as usize].preferred_spawn_post_id = Some(p_east);
+            m.units[(uid - 1) as usize].target_post_id = Some(p_mid);
+        }
+        m.step_tick();
+        let cap_f0 = m.scratch.0.factions[0].entries.capacity();
+        let cap_f1 = m.scratch.0.factions[1].entries.capacity();
+        let cap_posts = m.scratch.0.post_index.dense.capacity();
+        let cap_slots = m.scratch.0.unit_slots.capacity();
+        m.step_n(30);
+        assert_eq!(m.scratch.0.factions[0].entries.capacity(), cap_f0);
+        assert_eq!(m.scratch.0.factions[1].entries.capacity(), cap_f1);
+        assert_eq!(m.scratch.0.post_index.dense.capacity(), cap_posts);
+        assert_eq!(m.scratch.0.unit_slots.capacity(), cap_slots);
+    }
+
+    #[test]
+    fn dense_id_index_handles_dense_sparse_and_duplicate_ids() {
+        let mut idx = DenseIdIndex::default();
+
+        // Dense normal IDs (including duplicate ID first-match preservation)
+        let dense_items = [10_u32, 3, 7, 3, 1];
+        idx.rebuild(&dense_items, |&id| id);
+        assert!(!idx.use_sparse);
+        assert_eq!(idx.get(10), Some(0));
+        assert_eq!(idx.get(3), Some(1));
+        assert_eq!(idx.get(7), Some(2));
+        assert_eq!(idx.get(1), Some(4));
+        assert_eq!(idx.get(99), None);
+
+        // Sparse/adversarial huge IDs fall back cleanly without huge allocation
+        let sparse_items = [u32::MAX, 1_000_000_000, 42, 1_000_000_000];
+        idx.rebuild(&sparse_items, |&id| id);
+        assert!(idx.use_sparse);
+        assert!(idx.dense.is_empty());
+        assert_eq!(idx.get(u32::MAX), Some(0));
+        assert_eq!(idx.get(1_000_000_000), Some(1));
+        assert_eq!(idx.get(42), Some(2));
+        assert_eq!(idx.get(7), None);
+    }
+
+    #[test]
+    fn clustered_moving_units_avoid_quadratic_sap_maintenance() {
+        // 1. 10,000 same-class units starting at the exact same position moving toward a command
+        // post along +X with no enemies must not incur O(N^2) SAP shifts per tick.
+        let mut m = InstantActionMatch::new(MatchConfig {
+            rng_seed: 0xc105_7e2d_0000_0001,
+            tickets_per_faction: 2_000,
+            ..MatchConfig::default()
+        });
+        let cp = m.add_command_post("East", Vec3::new(100.0, 0.0, 0.0), 14.0, None);
+        const N: u32 = 10_000;
+        for _ in 0..N {
+            let uid = m.spawn_unit(FactionId::Helios, UnitClass::Vanguard, Vec3::ZERO);
+            m.units[(uid - 1) as usize].target_post_id = Some(cp);
+        }
+
+        let start = Instant::now();
+        let mut total_shifts = 0usize;
+        for _ in 0..10 {
+            m.step_tick();
+            total_shifts += m.scratch.0.factions[0].sap_shifts;
+        }
+        let elapsed = start.elapsed();
+
+        assert!(m.units.iter().all(|u| u.position.x > 0.0));
+        // Previously performed N*(N-1)/2 = 49,995,000 shifts per tick (499,950,000 across 10 ticks).
+        assert!(
+            total_shifts <= (N as usize) * MAX_SAP_SHIFTS,
+            "clustered movement shifted too many entries: {total_shifts} across 10 ticks ({elapsed:?})"
+        );
+        assert!(
+            m.scratch.0.factions[0].overlay.is_empty(),
+            "overlay must be flushed at end of tick"
+        );
+
+        // 2. Interleaved clustered moves + queries must preserve exact nearest-enemy parity
+        // against brute force, including exact tie-breaks and repeated moves on the same unit.
+        const M: usize = 512;
+        let mut snaps = Vec::with_capacity(M);
+        let mut sap = FactionScratch::default();
+        let mut slots = vec![usize::MAX; M];
+        for i in 0..M {
+            let snap = AliveUnitSnapshot {
+                unit_idx: i,
+                id: (M - i) as u32,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            };
+            snaps.push(snap);
+            sap.push(snap.unit_idx, snap.id, snap.x, snap.y, snap.z);
+        }
+        sap.sort_sap(&mut slots);
+        for i in 0..M {
+            snaps[i].x = if i % 3 == 0 { 0.05 } else { 0.04 + (i as f32) * 1e-4 };
+            let slot = slots[i];
+            sap.update_pos_sorted(slot, snaps[i].x, snaps[i].y, snaps[i].z, &mut slots);
+            assert_eq!(sap.entries[slots[i]].unit_idx, i);
+            let probe = Vec3::new(10.0, 0.0, 0.0);
+            assert_eq!(
+                sap.find_nearest_enemy(probe, 42.0),
+                find_nearest_enemy_bruteforce(&snaps, probe, 42.0),
+                "interleaved clustered overlay mismatch at step {i}"
+            );
+        }
+        assert!(
+            sap.sap_shifts <= M * MAX_SAP_SHIFTS,
+            "interleaved clustered moves shifted too many entries: {}",
+            sap.sap_shifts
+        );
+
+        // Repeated move on an already-diverted unit must not duplicate entries.
+        let diverted_idx = sap
+            .moved_mask
+            .iter()
+            .enumerate()
+            .find_map(|(slot, &m)| m.then_some(sap.entries[slot].unit_idx))
+            .expect("expected at least one clustered unit diverted to overlay");
+        snaps[diverted_idx].x = 2.0;
+        let diverted_slot = slots[diverted_idx];
+        sap.update_pos_sorted(
+            diverted_slot,
+            snaps[diverted_idx].x,
+            snaps[diverted_idx].y,
+            snaps[diverted_idx].z,
+            &mut slots,
+        );
+        sap.flush_overlay(&mut slots);
+        assert_eq!(sap.entries.len(), M);
+        assert!(sap.overlay.is_empty());
+        assert!(
+            sap.entries
+                .windows(2)
+                .all(|w| FactionScratch::cmp_entries(&w[0], &w[1], sap.axis).is_le())
+        );
+        for (slot, e) in sap.entries.iter().enumerate() {
+            assert_eq!(slots[e.unit_idx], slot);
+        }
+        assert_eq!(
+            sap.find_nearest_enemy(Vec3::new(10.0, 0.0, 0.0), 42.0),
+            find_nearest_enemy_bruteforce(&snaps, Vec3::new(10.0, 0.0, 0.0), 42.0)
+        );
     }
 }

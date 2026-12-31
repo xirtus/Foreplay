@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 
+use foreplay_assets::parse_gltf_from_slice_checked;
 use foreplay_persona::secondary_motion::{SECONDARY_MOTION_EXTRAS_KEY, SecondaryMotionProfile};
 use gltf::{Gltf, binary::Glb, buffer::Source, image::Source as ImageSource};
 use serde_json::Value;
@@ -14,7 +15,7 @@ pub fn inspect_secondary_motion(
     bytes: &[u8],
 ) -> Result<Option<SecondaryMotionProfile>, SculptError> {
     let glb = source_glb(bytes)?;
-    let gltf = Gltf::from_slice(&glb.json).map_err(invalid)?;
+    let gltf = parse_gltf_from_slice_checked(&glb.json).map_err(invalid)?;
     let profile = SecondaryMotionProfile::from_glb_extras(
         gltf.as_json().extras.as_ref().map(|extras| extras.get()),
     )
@@ -31,7 +32,7 @@ pub fn attach_secondary_motion(
     profile: &SecondaryMotionProfile,
 ) -> Result<Vec<u8>, SculptError> {
     let mut glb = source_glb(bytes)?;
-    let gltf = Gltf::from_slice(&glb.json).map_err(invalid)?;
+    let gltf = parse_gltf_from_slice_checked(&glb.json).map_err(invalid)?;
     validate_profile(&glb, &gltf, profile)?;
     let mut document: Value = serde_json::from_slice(&glb.json).map_err(invalid)?;
     let document_map = document

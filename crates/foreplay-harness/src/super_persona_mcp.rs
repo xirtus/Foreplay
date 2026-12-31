@@ -1385,6 +1385,1311 @@ fn export_gate_status_value(
 /// Handles one Super Persona method call. `params` must be an object (or
 /// null for an empty object). Errors are deterministic plain-text messages;
 /// the RPC layer maps them to `-32602 Invalid params`.
+#[inline(never)]
+fn handle_super_persona_show(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(method, object, &["path"])?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    Ok(show_value(&path, &program))
+}
+
+#[inline(never)]
+fn handle_super_persona_set_title(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "title", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let title = required_string(method, object, "title")?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    let receipt = program
+        .apply(
+            expected,
+            SuperPersonaCommand::SetTitle { title },
+            &actor,
+            request_id.as_deref(),
+        )
+        .map_err(|error| format!("{method}: {error}"))?;
+    program
+        .save(&path)
+        .map_err(|error| format!("{method}: {error}"))?;
+    Ok(outcome_value(method, &path, &receipt, &program))
+}
+
+#[inline(never)]
+fn handle_super_persona_replace_look(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "look", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let look_value = object
+        .get("look")
+        .ok_or_else(|| format!("{method}: missing 'look'"))?;
+    let look: MhpkgLookSpec = serde_json::from_value(look_value.clone())
+        .map_err(|error| format!("{method}: invalid look specification: {error}"))?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ReplaceLook { look },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_set_body_control(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &[
+            "path",
+            "expected_revision",
+            "control",
+            "value",
+            "actor",
+            "request_id",
+        ],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let control = required_string(method, object, "control")?;
+    let spec = BodyControlRegistry::lookup(&control).ok_or_else(|| {
+        format!(
+            "{method}: unknown body control '{control}' (expected a canonical dotted name such as 'build.muscle_mass')"
+        )
+    })?;
+    let number = object
+        .get("value")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| format!("{method}: 'value' must be a number"))?;
+    let value = number as f32;
+    if !value.is_finite() {
+        return Err(format!("{method}: 'value' must be finite"));
+    }
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    // For an idempotent replay the full SetBodyControls command must be
+    // reconstructed against the state that preceded the original
+    // request, otherwise a later revision would change the derived
+    // command and turn the replay into an idempotency conflict.
+    let replay_base = request_id.as_deref().and_then(|request_id| {
+        program
+            .history()
+            .iter()
+            .rev()
+            .find(|record| record.request_id.as_deref() == Some(request_id))
+            .and_then(|record| match &record.change {
+                SuperPersonaChange::Command(SuperPersonaCommand::SetBodyControls {
+                    ..
+                }) => Some(record.before.body_controls.clone()),
+                _ => None,
+            })
+    });
+    let mut controls = match replay_base {
+        Some(state) => state.unwrap_or_default(),
+        None => program.body_controls().cloned().unwrap_or_default(),
+    };
+    controls.set(spec.id, value).map_err(|error| {
+        format!("{method}: invalid body control '{}': {error}", spec.name)
+    })?;
+    let receipt = program
+        .apply(
+            expected,
+            SuperPersonaCommand::SetBodyControls { controls },
+            &actor,
+            request_id.as_deref(),
+        )
+        .map_err(|error| format!("{method}: {error}"))?;
+    program
+        .save(&path)
+        .map_err(|error| format!("{method}: {error}"))?;
+    Ok(outcome_value(method, &path, &receipt, &program))
+}
+
+#[inline(never)]
+fn handle_super_persona_set_body_controls(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &[
+            "path",
+            "expected_revision",
+            "controls",
+            "actor",
+            "request_id",
+        ],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let controls_value = object
+        .get("controls")
+        .ok_or_else(|| format!("{method}: missing 'controls'"))?;
+    let controls: BodyControlState = parse_body_controls_json(&controls_value.to_string())
+        .map_err(|error| format!("{method}: {error}"))?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    let receipt = program
+        .apply(
+            expected,
+            SuperPersonaCommand::SetBodyControls { controls },
+            &actor,
+            request_id.as_deref(),
+        )
+        .map_err(|error| format!("{method}: {error}"))?;
+    program
+        .save(&path)
+        .map_err(|error| format!("{method}: {error}"))?;
+    Ok(outcome_value(method, &path, &receipt, &program))
+}
+
+#[inline(never)]
+fn handle_super_persona_reset_body_controls(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ResetBodyControls,
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_clear_body_controls(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ClearBodyControls,
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_attach_character_document(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &[
+            "path",
+            "expected_revision",
+            "character_document_path",
+            "actor",
+            "request_id",
+        ],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let raw_document_path = required_string(method, object, "character_document_path")?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let document_path =
+        state.resolve_character_document_path(method, &raw_document_path)?;
+    let document = CharacterDocument::open(&document_path)
+        .map_err(|error| format!("{method}: {error}"))?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    let outcome = apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::AttachCharacterDocument { document },
+        &actor,
+        request_id.as_deref(),
+    )?;
+    state.remember_character_document_path(&path, &document_path);
+    Ok(outcome)
+}
+
+#[inline(never)]
+fn handle_super_persona_set_character_control(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &[
+            "path",
+            "expected_revision",
+            "control",
+            "value",
+            "actor",
+            "request_id",
+        ],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let control = required_string(method, object, "control")?;
+    let number = object
+        .get("value")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| format!("{method}: 'value' must be a number"))?;
+    let value = number as f32;
+    if !value.is_finite() {
+        return Err(format!("{method}: 'value' must be finite"));
+    }
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    // Like the single body-control helper, an idempotent replay must
+    // rebuild the complete map from the ledger entry's pre-command
+    // document so a later revision cannot change the derived command.
+    let replay_base = request_id.as_deref().and_then(|request_id| {
+        program
+            .history()
+            .iter()
+            .rev()
+            .find(|record| record.request_id.as_deref() == Some(request_id))
+            .and_then(|record| match &record.change {
+                SuperPersonaChange::Command(
+                    SuperPersonaCommand::SetCharacterControls { .. },
+                ) => Some(
+                    record
+                        .before
+                        .character_document
+                        .as_ref()
+                        .map(|document| document.controls().clone()),
+                ),
+                _ => None,
+            })
+    });
+    let mut controls = match replay_base {
+        Some(base) => base.unwrap_or_default(),
+        None => program.character_controls().cloned().unwrap_or_default(),
+    };
+    controls.insert(control, value);
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::SetCharacterControls { controls },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_set_character_controls(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &[
+            "path",
+            "expected_revision",
+            "controls",
+            "actor",
+            "request_id",
+        ],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let controls_value = object
+        .get("controls")
+        .ok_or_else(|| format!("{method}: missing 'controls'"))?;
+    let controls: BTreeMap<String, f32> = serde_json::from_value(controls_value.clone())
+        .map_err(|error| format!("{method}: invalid character controls: {error}"))?;
+    if let Some((name, _)) = controls.iter().find(|(_, value)| !value.is_finite()) {
+        return Err(format!(
+            "{method}: character control '{name}' value must be finite"
+        ));
+    }
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::SetCharacterControls { controls },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_clear_character_document(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ClearCharacterDocument,
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_publish_body_controls_to_character_document(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    let receipt = program
+        .publish_body_controls_to_character_document(
+            expected,
+            &actor,
+            request_id.as_deref(),
+        )
+        .map_err(|error| format!("{method}: {error}"))?;
+    program
+        .save(&path)
+        .map_err(|error| format!("{method}: {error}"))?;
+    Ok(outcome_value(method, &path, &receipt, &program))
+}
+
+#[inline(never)]
+fn handle_super_persona_set_humanoit_macro(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "state", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let state_value = object
+        .get("state")
+        .ok_or_else(|| format!("{method}: missing 'state'"))?;
+    let macro_state = parse_humanoit_macro_json(&state_value.to_string())
+        .map_err(|error| format!("{method}: invalid humanoit macro state: {error}"))?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::SetHumanoitMacro { state: macro_state },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_reset_humanoit_macro(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ResetHumanoitMacro,
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_clear_humanoit_macro(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ClearHumanoitMacro,
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_publish_humanoit_macro_to_character_document(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    let receipt = program
+        .publish_humanoit_macro_to_character_document(
+            expected,
+            &actor,
+            request_id.as_deref(),
+        )
+        .map_err(|error| format!("{method}: {error}"))?;
+    program
+        .save(&path)
+        .map_err(|error| format!("{method}: {error}"))?;
+    Ok(outcome_value(method, &path, &receipt, &program))
+}
+
+#[inline(never)]
+fn handle_super_persona_set_character_face_pose(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "pose", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let pose_value = object
+        .get("pose")
+        .ok_or_else(|| format!("{method}: missing 'pose'"))?;
+    let pose_text = pose_value
+        .as_str()
+        .ok_or_else(|| format!("{method}: 'pose' must be a string"))?;
+    let pose = parse_character_face_pose(pose_text)
+        .map_err(|error| format!("{method}: {error}"))?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::SetCharacterFacePose { pose },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_clear_character_face_pose(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ClearCharacterFacePose,
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_set_character_rights_ledger(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "ledger", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let ledger_value = object
+        .get("ledger")
+        .ok_or_else(|| format!("{method}: missing 'ledger'"))?;
+    let ledger = parse_rights_ledger_json(&ledger_value.to_string())
+        .map_err(|error| format!("{method}: {error}"))?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::SetCharacterRightsLedger { ledger },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_clear_character_rights_ledger(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ClearCharacterRightsLedger,
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_set_character_authored_groom(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "groom", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let groom_value = object
+        .get("groom")
+        .ok_or_else(|| format!("{method}: missing 'groom'"))?;
+    let groom = parse_character_groom_json(&groom_value.to_string())
+        .map_err(|error| format!("{method}: {error}"))?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::SetCharacterAuthoredGroom { groom },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_clear_character_authored_groom(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ClearCharacterAuthoredGroom,
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_set_character_garment(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &[
+            "path",
+            "expected_revision",
+            "garment",
+            "actor",
+            "request_id",
+        ],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let garment_value = object
+        .get("garment")
+        .ok_or_else(|| format!("{method}: missing 'garment'"))?;
+    let garment = parse_character_garment_json(&garment_value.to_string())
+        .map_err(|error| format!("{method}: {error}"))?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::SetCharacterGarment { garment },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_clear_character_garment(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &[
+            "path",
+            "expected_revision",
+            "garment_id",
+            "actor",
+            "request_id",
+        ],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let garment_id = required_string(method, object, "garment_id")?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ClearCharacterGarment { garment_id },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_set_character_animation_clip(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "clip", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let clip_value = object
+        .get("clip")
+        .ok_or_else(|| format!("{method}: missing 'clip'"))?;
+    let clip = parse_character_animation_clip_json(&clip_value.to_string())
+        .map_err(|error| format!("{method}: {error}"))?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::SetCharacterAnimationClip { clip },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_clear_character_animation_clip(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &[
+            "path",
+            "expected_revision",
+            "clip_name",
+            "actor",
+            "request_id",
+        ],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let clip_name = required_string(method, object, "clip_name")?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::ClearCharacterAnimationClip { clip_name },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_set_identity_sculpt(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "sculpt", "actor", "request_id"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let sculpt_value = object
+        .get("sculpt")
+        .ok_or_else(|| format!("{method}: missing 'sculpt'"))?;
+    let sculpt = parse_identity_sculpt_json(&sculpt_value.to_string())
+        .map_err(|error| format!("{method}: {error}"))?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::SetIdentitySculpt { sculpt },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_begin_provider_job_submission(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &[
+            "path",
+            "expected_revision",
+            "ledger",
+            "job_id",
+            "exact_request",
+            "actor",
+            "request_id",
+        ],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let ledger_value = object
+        .get("ledger")
+        .ok_or_else(|| format!("{method}: missing 'ledger'"))?;
+    let ledger = parse_provider_job_ledger_json(&ledger_value.to_string())
+        .map_err(|error| format!("{method}: {error}"))?;
+    let job_id = required_string(method, object, "job_id")?;
+    let exact_request_value = object
+        .get("exact_request")
+        .ok_or_else(|| format!("{method}: missing 'exact_request'"))?;
+    let exact_request = parse_exact_request_json(&exact_request_value.to_string())
+        .map_err(|error| format!("{method}: {error}"))?;
+    let actor = optional_actor(method, object)?;
+    let request_id = optional_request_id(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    apply_and_save(
+        method,
+        &path,
+        &mut program,
+        expected,
+        SuperPersonaCommand::BeginProviderJobSubmission {
+            ledger,
+            job_id,
+            exact_request,
+        },
+        &actor,
+        request_id.as_deref(),
+    )
+}
+
+#[inline(never)]
+fn handle_super_persona_provider_job_status(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(method, object, &["path", "expected_revision", "job_id"])?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let job_id = match object.get("job_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(job_id)) if !job_id.is_empty() => Some(job_id.clone()),
+        Some(Value::String(_)) => {
+            return Err(format!("{method}: 'job_id' must not be empty"));
+        }
+        Some(_) => return Err(format!("{method}: 'job_id' must be a string")),
+    };
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    check_expected_revision(method, &program, expected)?;
+    let ledger = program.snapshot().provider_job_ledger.as_ref();
+    let mut jobs = Vec::new();
+    if let Some(ledger) = ledger {
+        for (id, job) in ledger.iter() {
+            if job_id.as_deref().is_some_and(|wanted| wanted != id) {
+                continue;
+            }
+            jobs.push(json!({
+                "job_id": id,
+                "state_name": provider_job_state_name(job.state()),
+                "state": job.state(),
+                "review_digest": job.review_digest(),
+                "request": job.request(),
+            }));
+        }
+    }
+    if let Some(requested) = &job_id
+        && jobs.is_empty()
+    {
+        return Err(format!("{method}: provider job '{requested}' not found"));
+    }
+    Ok(json!({
+        "success": true,
+        "path": path.display().to_string(),
+        "project_id": program.project_id(),
+        "revision": program.revision(),
+        "ledger_present": ledger.is_some(),
+        "job_count": jobs.len(),
+        "requested_job_id": job_id,
+        "jobs": jobs,
+    }))
+}
+
+#[inline(never)]
+fn handle_super_persona_export_gate_status(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "known_license_ids"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let known_license_ids = required_known_license_ids(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    check_expected_revision(method, &program, expected)?;
+    Ok(export_gate_status_value(
+        &path,
+        &program,
+        &known_license_ids,
+    ))
+}
+
+#[inline(never)]
+fn handle_super_persona_export_revision_package(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &[
+            "path",
+            "expected_revision",
+            "known_license_ids",
+            "destination",
+            "character_document_path",
+        ],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let known_license_ids = required_known_license_ids(method, object)?;
+    let raw_destination = required_string(method, object, "destination")?;
+    let explicit_document_path = optional_character_document_path(state, method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let previous_selection = state.load_selection(method)?;
+    let program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    check_expected_revision(method, &program, expected)?;
+    let path_text = path
+        .to_str()
+        .ok_or_else(|| format!("{method}: project path is not valid UTF-8"))?
+        .to_string();
+    let document_path = match explicit_document_path {
+        Some(document_path) => document_path,
+        None => {
+            let remembered = state
+                .remembered_character_document_path(&path_text)
+                .or_else(|| {
+                    previous_selection
+                        .as_ref()
+                        .filter(|previous| previous.project_path == path_text)
+                        .and_then(|previous| previous.character_document_path.clone())
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "{method}: no character_document_path was supplied and the selection has no remembered document path"
+                    )
+                })?;
+            state.resolve_character_document_path(method, &remembered)?
+        }
+    };
+    let destination = state.resolve_export_destination(method, &raw_destination)?;
+    let policy = RightsPolicy::new(known_license_ids.iter().cloned());
+    let manifest = program
+        .export_revision_package(&policy, &document_path, &destination)
+        .map_err(|error| format!("{method}: {error}"))?;
+    let manifest_path = destination.join(SUPER_PERSONA_EXPORT_MANIFEST_FILE);
+    let digests = json!({
+        "canonical_digest": &manifest.canonical_digest,
+        "editable_digest": &manifest.editable_digest,
+        "provenance_digest": &manifest.provenance_digest,
+        "project_sha256": &manifest.project_sha256,
+        "character_document_sha256": &manifest.character_document_sha256,
+        "reference_byte_ledger_sha256": &manifest.reference_byte_ledger_sha256,
+    });
+    let manifest_json = serde_json::to_value(&manifest)
+        .map_err(|error| format!("{method}: cannot encode export manifest: {error}"))?;
+    Ok(json!({
+        "success": true,
+        "path": destination.display().to_string(),
+        "package_path": destination.display().to_string(),
+        "manifest_path": manifest_path.display().to_string(),
+        "project_path": path.display().to_string(),
+        "character_document_path": document_path.display().to_string(),
+        "revision": manifest.revision,
+        "cleared_asset_ids": &manifest.cleared_asset_ids,
+        "file_count": manifest.files.len(),
+        "digests": digests,
+        "manifest": manifest_json,
+    }))
+}
+
+#[inline(never)]
+fn handle_super_persona_select_character(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(
+        method,
+        object,
+        &["path", "expected_revision", "character_document_path"],
+    )?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let previous_selection = state.load_selection(method)?;
+    let program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    check_expected_revision(method, &program, expected)?;
+    let path_text = path
+        .to_str()
+        .ok_or_else(|| format!("{method}: project path is not valid UTF-8"))?
+        .to_string();
+    let explicit_document_path = optional_character_document_path(state, method, object)?;
+    if let Some(document_path) = &explicit_document_path {
+        let loaded = CharacterDocument::open(document_path)
+            .map_err(|error| format!("{method}: {error}"))?;
+        let selected = program
+            .character_document()
+            .expect("character document presence checked above");
+        if loaded.source().sha256 != selected.source().sha256
+            || loaded.source().relative_path != selected.source().relative_path
+        {
+            return Err(format!(
+                "{method}: character document source does not match the selected program document"
+            ));
+        }
+    }
+    let character_document_path = match explicit_document_path {
+        Some(document_path) => Some(document_path),
+        None => state
+            .remembered_character_document_path(&path_text)
+            .or_else(|| {
+                previous_selection
+                    .as_ref()
+                    .filter(|previous| previous.project_path == path_text)
+                    .and_then(|previous| previous.character_document_path.clone())
+            })
+            .map(PathBuf::from),
+    };
+    let selection = SuperPersonaSelection::from_program(
+        &path,
+        &program,
+        character_document_path
+            .and_then(|document_path| document_path.to_str().map(str::to_string)),
+    )
+    .map_err(|error| format!("{method}: {error}"))?;
+    state.persist_selection(method, Some(selection.clone()))?;
+    let selection_token = selection_target_token(&selection);
+    Ok(json!({
+        "success": true,
+        "selection": selection,
+        "selection_token": selection_token,
+        "persisted": state.selection_state_path.is_some(),
+    }))
+}
+
+#[inline(never)]
+fn handle_super_persona_get_selection(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(method, object, &[])?;
+    let selection = state.load_selection(method)?;
+    let selection_token = selection.as_ref().map(selection_target_token);
+    Ok(json!({
+        "success": true,
+        "selected": selection.is_some(),
+        "selection": selection,
+        "selection_token": selection_token,
+    }))
+}
+
+#[inline(never)]
+fn handle_super_persona_clear_selection(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(method, object, &[])?;
+    let previous = state.load_selection(method)?;
+    state.persist_selection(method, None)?;
+    Ok(json!({
+        "success": true,
+        "cleared": previous.is_some(),
+        "selection": null,
+        "selection_token": null,
+    }))
+}
+
+#[inline(never)]
+fn handle_super_persona_undo(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(method, object, &["path", "expected_revision"])?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let expected = required_revision(method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let mut program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    let receipt = program
+        .undo(expected)
+        .map_err(|error| format!("{method}: {error}"))?;
+    program
+        .save(&path)
+        .map_err(|error| format!("{method}: {error}"))?;
+    Ok(outcome_value(method, &path, &receipt, &program))
+}
+
+#[inline(never)]
+fn handle_super_persona_save(
+    state: &SuperPersonaMcp, method: &str,
+    object: &Map<String, Value>,
+) -> Result<Value, String> {
+    allow_keys(method, object, &["path", "expected_revision"])?;
+    let raw_path = optional_target_path(state, method, object)?;
+    let path = state.resolve_project_file(method, &raw_path)?;
+    let program =
+        SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+    if let Some(value) = object.get("expected_revision") {
+        let expected = value.as_u64().ok_or_else(|| {
+            format!("{method}: 'expected_revision' must be a non-negative integer")
+        })?;
+        if expected != program.revision() {
+            let error = SuperPersonaError::StaleRevision {
+                expected,
+                actual: program.revision(),
+            };
+            return Err(format!("{method}: {error}"));
+        }
+    }
+    program
+        .save(&path)
+        .map_err(|error| format!("{method}: {error}"))?;
+    Ok(json!({
+        "success": true,
+        "path": path.display().to_string(),
+        "command": method,
+        "saved": true,
+        "program": ProgramSummary::from_program(&program),
+    }))
+}
+
 pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result<Value, String> {
     let method = method.strip_prefix("foreplay/").unwrap_or(method);
     let empty = Value::Object(Map::new());
@@ -1394,1131 +2699,42 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
         _ => return Err(format!("{method}: params must be an object")),
     };
     match method {
-        "super_persona_show" => {
-            allow_keys(method, object, &["path"])?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            Ok(show_value(&path, &program))
-        }
-        "super_persona_set_title" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "title", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let title = required_string(method, object, "title")?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            let receipt = program
-                .apply(
-                    expected,
-                    SuperPersonaCommand::SetTitle { title },
-                    &actor,
-                    request_id.as_deref(),
-                )
-                .map_err(|error| format!("{method}: {error}"))?;
-            program
-                .save(&path)
-                .map_err(|error| format!("{method}: {error}"))?;
-            Ok(outcome_value(method, &path, &receipt, &program))
-        }
-        "super_persona_replace_look" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "look", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let look_value = object
-                .get("look")
-                .ok_or_else(|| format!("{method}: missing 'look'"))?;
-            let look: MhpkgLookSpec = serde_json::from_value(look_value.clone())
-                .map_err(|error| format!("{method}: invalid look specification: {error}"))?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ReplaceLook { look },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_set_body_control" => {
-            allow_keys(
-                method,
-                object,
-                &[
-                    "path",
-                    "expected_revision",
-                    "control",
-                    "value",
-                    "actor",
-                    "request_id",
-                ],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let control = required_string(method, object, "control")?;
-            let spec = BodyControlRegistry::lookup(&control).ok_or_else(|| {
-                format!(
-                    "{method}: unknown body control '{control}' (expected a canonical dotted name such as 'build.muscle_mass')"
-                )
-            })?;
-            let number = object
-                .get("value")
-                .and_then(Value::as_f64)
-                .ok_or_else(|| format!("{method}: 'value' must be a number"))?;
-            let value = number as f32;
-            if !value.is_finite() {
-                return Err(format!("{method}: 'value' must be finite"));
-            }
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            // For an idempotent replay the full SetBodyControls command must be
-            // reconstructed against the state that preceded the original
-            // request, otherwise a later revision would change the derived
-            // command and turn the replay into an idempotency conflict.
-            let replay_base = request_id.as_deref().and_then(|request_id| {
-                program
-                    .history()
-                    .iter()
-                    .rev()
-                    .find(|record| record.request_id.as_deref() == Some(request_id))
-                    .and_then(|record| match &record.change {
-                        SuperPersonaChange::Command(SuperPersonaCommand::SetBodyControls {
-                            ..
-                        }) => Some(record.before.body_controls.clone()),
-                        _ => None,
-                    })
-            });
-            let mut controls = match replay_base {
-                Some(state) => state.unwrap_or_default(),
-                None => program.body_controls().cloned().unwrap_or_default(),
-            };
-            controls.set(spec.id, value).map_err(|error| {
-                format!("{method}: invalid body control '{}': {error}", spec.name)
-            })?;
-            let receipt = program
-                .apply(
-                    expected,
-                    SuperPersonaCommand::SetBodyControls { controls },
-                    &actor,
-                    request_id.as_deref(),
-                )
-                .map_err(|error| format!("{method}: {error}"))?;
-            program
-                .save(&path)
-                .map_err(|error| format!("{method}: {error}"))?;
-            Ok(outcome_value(method, &path, &receipt, &program))
-        }
-        "super_persona_set_body_controls" => {
-            allow_keys(
-                method,
-                object,
-                &[
-                    "path",
-                    "expected_revision",
-                    "controls",
-                    "actor",
-                    "request_id",
-                ],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let controls_value = object
-                .get("controls")
-                .ok_or_else(|| format!("{method}: missing 'controls'"))?;
-            let controls: BodyControlState = parse_body_controls_json(&controls_value.to_string())
-                .map_err(|error| format!("{method}: {error}"))?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            let receipt = program
-                .apply(
-                    expected,
-                    SuperPersonaCommand::SetBodyControls { controls },
-                    &actor,
-                    request_id.as_deref(),
-                )
-                .map_err(|error| format!("{method}: {error}"))?;
-            program
-                .save(&path)
-                .map_err(|error| format!("{method}: {error}"))?;
-            Ok(outcome_value(method, &path, &receipt, &program))
-        }
-        "super_persona_reset_body_controls" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ResetBodyControls,
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_clear_body_controls" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ClearBodyControls,
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_attach_character_document" => {
-            allow_keys(
-                method,
-                object,
-                &[
-                    "path",
-                    "expected_revision",
-                    "character_document_path",
-                    "actor",
-                    "request_id",
-                ],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let raw_document_path = required_string(method, object, "character_document_path")?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let document_path =
-                state.resolve_character_document_path(method, &raw_document_path)?;
-            let document = CharacterDocument::open(&document_path)
-                .map_err(|error| format!("{method}: {error}"))?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            let outcome = apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::AttachCharacterDocument { document },
-                &actor,
-                request_id.as_deref(),
-            )?;
-            state.remember_character_document_path(&path, &document_path);
-            Ok(outcome)
-        }
-        "super_persona_set_character_control" => {
-            allow_keys(
-                method,
-                object,
-                &[
-                    "path",
-                    "expected_revision",
-                    "control",
-                    "value",
-                    "actor",
-                    "request_id",
-                ],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let control = required_string(method, object, "control")?;
-            let number = object
-                .get("value")
-                .and_then(Value::as_f64)
-                .ok_or_else(|| format!("{method}: 'value' must be a number"))?;
-            let value = number as f32;
-            if !value.is_finite() {
-                return Err(format!("{method}: 'value' must be finite"));
-            }
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            // Like the single body-control helper, an idempotent replay must
-            // rebuild the complete map from the ledger entry's pre-command
-            // document so a later revision cannot change the derived command.
-            let replay_base = request_id.as_deref().and_then(|request_id| {
-                program
-                    .history()
-                    .iter()
-                    .rev()
-                    .find(|record| record.request_id.as_deref() == Some(request_id))
-                    .and_then(|record| match &record.change {
-                        SuperPersonaChange::Command(
-                            SuperPersonaCommand::SetCharacterControls { .. },
-                        ) => Some(
-                            record
-                                .before
-                                .character_document
-                                .as_ref()
-                                .map(|document| document.controls().clone()),
-                        ),
-                        _ => None,
-                    })
-            });
-            let mut controls = match replay_base {
-                Some(base) => base.unwrap_or_default(),
-                None => program.character_controls().cloned().unwrap_or_default(),
-            };
-            controls.insert(control, value);
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::SetCharacterControls { controls },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_set_character_controls" => {
-            allow_keys(
-                method,
-                object,
-                &[
-                    "path",
-                    "expected_revision",
-                    "controls",
-                    "actor",
-                    "request_id",
-                ],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let controls_value = object
-                .get("controls")
-                .ok_or_else(|| format!("{method}: missing 'controls'"))?;
-            let controls: BTreeMap<String, f32> = serde_json::from_value(controls_value.clone())
-                .map_err(|error| format!("{method}: invalid character controls: {error}"))?;
-            if let Some((name, _)) = controls.iter().find(|(_, value)| !value.is_finite()) {
-                return Err(format!(
-                    "{method}: character control '{name}' value must be finite"
-                ));
-            }
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::SetCharacterControls { controls },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_clear_character_document" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ClearCharacterDocument,
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_publish_body_controls_to_character_document" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            let receipt = program
-                .publish_body_controls_to_character_document(
-                    expected,
-                    &actor,
-                    request_id.as_deref(),
-                )
-                .map_err(|error| format!("{method}: {error}"))?;
-            program
-                .save(&path)
-                .map_err(|error| format!("{method}: {error}"))?;
-            Ok(outcome_value(method, &path, &receipt, &program))
-        }
-        "super_persona_set_humanoit_macro" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "state", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let state_value = object
-                .get("state")
-                .ok_or_else(|| format!("{method}: missing 'state'"))?;
-            let macro_state = parse_humanoit_macro_json(&state_value.to_string())
-                .map_err(|error| format!("{method}: invalid humanoit macro state: {error}"))?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::SetHumanoitMacro { state: macro_state },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_reset_humanoit_macro" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ResetHumanoitMacro,
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_clear_humanoit_macro" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ClearHumanoitMacro,
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_publish_humanoit_macro_to_character_document" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            let receipt = program
-                .publish_humanoit_macro_to_character_document(
-                    expected,
-                    &actor,
-                    request_id.as_deref(),
-                )
-                .map_err(|error| format!("{method}: {error}"))?;
-            program
-                .save(&path)
-                .map_err(|error| format!("{method}: {error}"))?;
-            Ok(outcome_value(method, &path, &receipt, &program))
-        }
-        "super_persona_set_character_face_pose" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "pose", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let pose_value = object
-                .get("pose")
-                .ok_or_else(|| format!("{method}: missing 'pose'"))?;
-            let pose_text = pose_value
-                .as_str()
-                .ok_or_else(|| format!("{method}: 'pose' must be a string"))?;
-            let pose = parse_character_face_pose(pose_text)
-                .map_err(|error| format!("{method}: {error}"))?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::SetCharacterFacePose { pose },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_clear_character_face_pose" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ClearCharacterFacePose,
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_set_character_rights_ledger" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "ledger", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let ledger_value = object
-                .get("ledger")
-                .ok_or_else(|| format!("{method}: missing 'ledger'"))?;
-            let ledger = parse_rights_ledger_json(&ledger_value.to_string())
-                .map_err(|error| format!("{method}: {error}"))?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::SetCharacterRightsLedger { ledger },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_clear_character_rights_ledger" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ClearCharacterRightsLedger,
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_set_character_authored_groom" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "groom", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let groom_value = object
-                .get("groom")
-                .ok_or_else(|| format!("{method}: missing 'groom'"))?;
-            let groom = parse_character_groom_json(&groom_value.to_string())
-                .map_err(|error| format!("{method}: {error}"))?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::SetCharacterAuthoredGroom { groom },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_clear_character_authored_groom" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ClearCharacterAuthoredGroom,
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_set_character_garment" => {
-            allow_keys(
-                method,
-                object,
-                &[
-                    "path",
-                    "expected_revision",
-                    "garment",
-                    "actor",
-                    "request_id",
-                ],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let garment_value = object
-                .get("garment")
-                .ok_or_else(|| format!("{method}: missing 'garment'"))?;
-            let garment = parse_character_garment_json(&garment_value.to_string())
-                .map_err(|error| format!("{method}: {error}"))?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::SetCharacterGarment { garment },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_clear_character_garment" => {
-            allow_keys(
-                method,
-                object,
-                &[
-                    "path",
-                    "expected_revision",
-                    "garment_id",
-                    "actor",
-                    "request_id",
-                ],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let garment_id = required_string(method, object, "garment_id")?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ClearCharacterGarment { garment_id },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_set_character_animation_clip" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "clip", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let clip_value = object
-                .get("clip")
-                .ok_or_else(|| format!("{method}: missing 'clip'"))?;
-            let clip = parse_character_animation_clip_json(&clip_value.to_string())
-                .map_err(|error| format!("{method}: {error}"))?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::SetCharacterAnimationClip { clip },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_clear_character_animation_clip" => {
-            allow_keys(
-                method,
-                object,
-                &[
-                    "path",
-                    "expected_revision",
-                    "clip_name",
-                    "actor",
-                    "request_id",
-                ],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let clip_name = required_string(method, object, "clip_name")?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::ClearCharacterAnimationClip { clip_name },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_set_identity_sculpt" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "sculpt", "actor", "request_id"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let sculpt_value = object
-                .get("sculpt")
-                .ok_or_else(|| format!("{method}: missing 'sculpt'"))?;
-            let sculpt = parse_identity_sculpt_json(&sculpt_value.to_string())
-                .map_err(|error| format!("{method}: {error}"))?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::SetIdentitySculpt { sculpt },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_begin_provider_job_submission" => {
-            allow_keys(
-                method,
-                object,
-                &[
-                    "path",
-                    "expected_revision",
-                    "ledger",
-                    "job_id",
-                    "exact_request",
-                    "actor",
-                    "request_id",
-                ],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let ledger_value = object
-                .get("ledger")
-                .ok_or_else(|| format!("{method}: missing 'ledger'"))?;
-            let ledger = parse_provider_job_ledger_json(&ledger_value.to_string())
-                .map_err(|error| format!("{method}: {error}"))?;
-            let job_id = required_string(method, object, "job_id")?;
-            let exact_request_value = object
-                .get("exact_request")
-                .ok_or_else(|| format!("{method}: missing 'exact_request'"))?;
-            let exact_request = parse_exact_request_json(&exact_request_value.to_string())
-                .map_err(|error| format!("{method}: {error}"))?;
-            let actor = optional_actor(method, object)?;
-            let request_id = optional_request_id(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            apply_and_save(
-                method,
-                &path,
-                &mut program,
-                expected,
-                SuperPersonaCommand::BeginProviderJobSubmission {
-                    ledger,
-                    job_id,
-                    exact_request,
-                },
-                &actor,
-                request_id.as_deref(),
-            )
-        }
-        "super_persona_provider_job_status" => {
-            allow_keys(method, object, &["path", "expected_revision", "job_id"])?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let job_id = match object.get("job_id") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(job_id)) if !job_id.is_empty() => Some(job_id.clone()),
-                Some(Value::String(_)) => {
-                    return Err(format!("{method}: 'job_id' must not be empty"));
-                }
-                Some(_) => return Err(format!("{method}: 'job_id' must be a string")),
-            };
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            check_expected_revision(method, &program, expected)?;
-            let ledger = program.snapshot().provider_job_ledger.as_ref();
-            let mut jobs = Vec::new();
-            if let Some(ledger) = ledger {
-                for (id, job) in ledger.iter() {
-                    if job_id.as_deref().is_some_and(|wanted| wanted != id) {
-                        continue;
-                    }
-                    jobs.push(json!({
-                        "job_id": id,
-                        "state_name": provider_job_state_name(job.state()),
-                        "state": job.state(),
-                        "review_digest": job.review_digest(),
-                        "request": job.request(),
-                    }));
-                }
-            }
-            if let Some(requested) = &job_id
-                && jobs.is_empty()
-            {
-                return Err(format!("{method}: provider job '{requested}' not found"));
-            }
-            Ok(json!({
-                "success": true,
-                "path": path.display().to_string(),
-                "project_id": program.project_id(),
-                "revision": program.revision(),
-                "ledger_present": ledger.is_some(),
-                "job_count": jobs.len(),
-                "requested_job_id": job_id,
-                "jobs": jobs,
-            }))
-        }
-        "super_persona_export_gate_status" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "known_license_ids"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let known_license_ids = required_known_license_ids(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            check_expected_revision(method, &program, expected)?;
-            Ok(export_gate_status_value(
-                &path,
-                &program,
-                &known_license_ids,
-            ))
-        }
-        "super_persona_export_revision_package" => {
-            allow_keys(
-                method,
-                object,
-                &[
-                    "path",
-                    "expected_revision",
-                    "known_license_ids",
-                    "destination",
-                    "character_document_path",
-                ],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let known_license_ids = required_known_license_ids(method, object)?;
-            let raw_destination = required_string(method, object, "destination")?;
-            let explicit_document_path = optional_character_document_path(state, method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let previous_selection = state.load_selection(method)?;
-            let program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            check_expected_revision(method, &program, expected)?;
-            let path_text = path
-                .to_str()
-                .ok_or_else(|| format!("{method}: project path is not valid UTF-8"))?
-                .to_string();
-            let document_path = match explicit_document_path {
-                Some(document_path) => document_path,
-                None => {
-                    let remembered = state
-                        .remembered_character_document_path(&path_text)
-                        .or_else(|| {
-                            previous_selection
-                                .as_ref()
-                                .filter(|previous| previous.project_path == path_text)
-                                .and_then(|previous| previous.character_document_path.clone())
-                        })
-                        .ok_or_else(|| {
-                            format!(
-                                "{method}: no character_document_path was supplied and the selection has no remembered document path"
-                            )
-                        })?;
-                    state.resolve_character_document_path(method, &remembered)?
-                }
-            };
-            let destination = state.resolve_export_destination(method, &raw_destination)?;
-            let policy = RightsPolicy::new(known_license_ids.iter().cloned());
-            let manifest = program
-                .export_revision_package(&policy, &document_path, &destination)
-                .map_err(|error| format!("{method}: {error}"))?;
-            let manifest_path = destination.join(SUPER_PERSONA_EXPORT_MANIFEST_FILE);
-            let digests = json!({
-                "canonical_digest": &manifest.canonical_digest,
-                "editable_digest": &manifest.editable_digest,
-                "provenance_digest": &manifest.provenance_digest,
-                "project_sha256": &manifest.project_sha256,
-                "character_document_sha256": &manifest.character_document_sha256,
-                "reference_byte_ledger_sha256": &manifest.reference_byte_ledger_sha256,
-            });
-            let manifest_json = serde_json::to_value(&manifest)
-                .map_err(|error| format!("{method}: cannot encode export manifest: {error}"))?;
-            Ok(json!({
-                "success": true,
-                "path": destination.display().to_string(),
-                "package_path": destination.display().to_string(),
-                "manifest_path": manifest_path.display().to_string(),
-                "project_path": path.display().to_string(),
-                "character_document_path": document_path.display().to_string(),
-                "revision": manifest.revision,
-                "cleared_asset_ids": &manifest.cleared_asset_ids,
-                "file_count": manifest.files.len(),
-                "digests": digests,
-                "manifest": manifest_json,
-            }))
-        }
-        "super_persona_select_character" => {
-            allow_keys(
-                method,
-                object,
-                &["path", "expected_revision", "character_document_path"],
-            )?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let previous_selection = state.load_selection(method)?;
-            let program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            check_expected_revision(method, &program, expected)?;
-            let path_text = path
-                .to_str()
-                .ok_or_else(|| format!("{method}: project path is not valid UTF-8"))?
-                .to_string();
-            let explicit_document_path = optional_character_document_path(state, method, object)?;
-            if let Some(document_path) = &explicit_document_path {
-                let loaded = CharacterDocument::open(document_path)
-                    .map_err(|error| format!("{method}: {error}"))?;
-                let selected = program
-                    .character_document()
-                    .expect("character document presence checked above");
-                if loaded.source().sha256 != selected.source().sha256
-                    || loaded.source().relative_path != selected.source().relative_path
-                {
-                    return Err(format!(
-                        "{method}: character document source does not match the selected program document"
-                    ));
-                }
-            }
-            let character_document_path = match explicit_document_path {
-                Some(document_path) => Some(document_path),
-                None => state
-                    .remembered_character_document_path(&path_text)
-                    .or_else(|| {
-                        previous_selection
-                            .as_ref()
-                            .filter(|previous| previous.project_path == path_text)
-                            .and_then(|previous| previous.character_document_path.clone())
-                    })
-                    .map(PathBuf::from),
-            };
-            let selection = SuperPersonaSelection::from_program(
-                &path,
-                &program,
-                character_document_path
-                    .and_then(|document_path| document_path.to_str().map(str::to_string)),
-            )
-            .map_err(|error| format!("{method}: {error}"))?;
-            state.persist_selection(method, Some(selection.clone()))?;
-            let selection_token = selection_target_token(&selection);
-            Ok(json!({
-                "success": true,
-                "selection": selection,
-                "selection_token": selection_token,
-                "persisted": state.selection_state_path.is_some(),
-            }))
-        }
-        "super_persona_get_selection" => {
-            allow_keys(method, object, &[])?;
-            let selection = state.load_selection(method)?;
-            let selection_token = selection.as_ref().map(selection_target_token);
-            Ok(json!({
-                "success": true,
-                "selected": selection.is_some(),
-                "selection": selection,
-                "selection_token": selection_token,
-            }))
-        }
-        "super_persona_clear_selection" => {
-            allow_keys(method, object, &[])?;
-            let previous = state.load_selection(method)?;
-            state.persist_selection(method, None)?;
-            Ok(json!({
-                "success": true,
-                "cleared": previous.is_some(),
-                "selection": null,
-                "selection_token": null,
-            }))
-        }
-        "super_persona_undo" => {
-            allow_keys(method, object, &["path", "expected_revision"])?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let expected = required_revision(method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let mut program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            let receipt = program
-                .undo(expected)
-                .map_err(|error| format!("{method}: {error}"))?;
-            program
-                .save(&path)
-                .map_err(|error| format!("{method}: {error}"))?;
-            Ok(outcome_value(method, &path, &receipt, &program))
-        }
-        "super_persona_save" => {
-            allow_keys(method, object, &["path", "expected_revision"])?;
-            let raw_path = optional_target_path(state, method, object)?;
-            let path = state.resolve_project_file(method, &raw_path)?;
-            let program =
-                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
-            if let Some(value) = object.get("expected_revision") {
-                let expected = value.as_u64().ok_or_else(|| {
-                    format!("{method}: 'expected_revision' must be a non-negative integer")
-                })?;
-                if expected != program.revision() {
-                    let error = SuperPersonaError::StaleRevision {
-                        expected,
-                        actual: program.revision(),
-                    };
-                    return Err(format!("{method}: {error}"));
-                }
-            }
-            program
-                .save(&path)
-                .map_err(|error| format!("{method}: {error}"))?;
-            Ok(json!({
-                "success": true,
-                "path": path.display().to_string(),
-                "command": method,
-                "saved": true,
-                "program": ProgramSummary::from_program(&program),
-            }))
-        }
+        "super_persona_show" => handle_super_persona_show(state, method, object),
+        "super_persona_set_title" => handle_super_persona_set_title(state, method, object),
+        "super_persona_replace_look" => handle_super_persona_replace_look(state, method, object),
+        "super_persona_set_body_control" => handle_super_persona_set_body_control(state, method, object),
+        "super_persona_set_body_controls" => handle_super_persona_set_body_controls(state, method, object),
+        "super_persona_reset_body_controls" => handle_super_persona_reset_body_controls(state, method, object),
+        "super_persona_clear_body_controls" => handle_super_persona_clear_body_controls(state, method, object),
+        "super_persona_attach_character_document" => handle_super_persona_attach_character_document(state, method, object),
+        "super_persona_set_character_control" => handle_super_persona_set_character_control(state, method, object),
+        "super_persona_set_character_controls" => handle_super_persona_set_character_controls(state, method, object),
+        "super_persona_clear_character_document" => handle_super_persona_clear_character_document(state, method, object),
+        "super_persona_publish_body_controls_to_character_document" => handle_super_persona_publish_body_controls_to_character_document(state, method, object),
+        "super_persona_set_humanoit_macro" => handle_super_persona_set_humanoit_macro(state, method, object),
+        "super_persona_reset_humanoit_macro" => handle_super_persona_reset_humanoit_macro(state, method, object),
+        "super_persona_clear_humanoit_macro" => handle_super_persona_clear_humanoit_macro(state, method, object),
+        "super_persona_publish_humanoit_macro_to_character_document" => handle_super_persona_publish_humanoit_macro_to_character_document(state, method, object),
+        "super_persona_set_character_face_pose" => handle_super_persona_set_character_face_pose(state, method, object),
+        "super_persona_clear_character_face_pose" => handle_super_persona_clear_character_face_pose(state, method, object),
+        "super_persona_set_character_rights_ledger" => handle_super_persona_set_character_rights_ledger(state, method, object),
+        "super_persona_clear_character_rights_ledger" => handle_super_persona_clear_character_rights_ledger(state, method, object),
+        "super_persona_set_character_authored_groom" => handle_super_persona_set_character_authored_groom(state, method, object),
+        "super_persona_clear_character_authored_groom" => handle_super_persona_clear_character_authored_groom(state, method, object),
+        "super_persona_set_character_garment" => handle_super_persona_set_character_garment(state, method, object),
+        "super_persona_clear_character_garment" => handle_super_persona_clear_character_garment(state, method, object),
+        "super_persona_set_character_animation_clip" => handle_super_persona_set_character_animation_clip(state, method, object),
+        "super_persona_clear_character_animation_clip" => handle_super_persona_clear_character_animation_clip(state, method, object),
+        "super_persona_set_identity_sculpt" => handle_super_persona_set_identity_sculpt(state, method, object),
+        "super_persona_begin_provider_job_submission" => handle_super_persona_begin_provider_job_submission(state, method, object),
+        "super_persona_provider_job_status" => handle_super_persona_provider_job_status(state, method, object),
+        "super_persona_export_gate_status" => handle_super_persona_export_gate_status(state, method, object),
+        "super_persona_export_revision_package" => handle_super_persona_export_revision_package(state, method, object),
+        "super_persona_select_character" => handle_super_persona_select_character(state, method, object),
+        "super_persona_get_selection" => handle_super_persona_get_selection(state, method, object),
+        "super_persona_clear_selection" => handle_super_persona_clear_selection(state, method, object),
+        "super_persona_undo" => handle_super_persona_undo(state, method, object),
+        "super_persona_save" => handle_super_persona_save(state, method, object),
         other => Err(format!("unknown Super Persona method '{other}'")),
     }
 }

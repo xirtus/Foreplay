@@ -99,7 +99,9 @@ struct Smear { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(
     let col = 1e4 * p.amount * length(cross(j0, j1)) / (6.2832 * sqrt(l0 * l1));
     o.col = vec4f(0.0); o.col[slot] = col;
     if ((s.many.y & 4u) == 0u) {
-        let way = normalize(p.at - s.eye.xyz); let x = dot(way, s.sun.xyz);
+        let to_p = p.at - s.eye.xyz;
+        let way = to_p / max(length(to_p), 1e-6);
+        let x = dot(way, s.sun.xyz);
         let forward = mix(0.8, 0.64 / pow(1.36 - 1.2 * x, 1.5) , 0.25);
         // a slab is lit through the side it turns to the eye
         let far = dot(s.deep, vec4f(p.at, 1.0));
@@ -118,10 +120,12 @@ struct Two { @location(0) col: vec4f, @location(1) light: vec4f }
     var g = max(exp(-0.5 * dot(i.q, i.q)) - 0.0149, 0.0);
     if ((s.many.y & 2u) != 0u) {
         // the share of it in front of the scene
-        let uv = i.clip.xy / s.size.xy; let dims = vec2f(textureDimensions(depth_t));
-        let z = textureLoad(depth_t, vec2i(uv * dims), 0);
+        let uv = i.clip.xy / s.size.xy; let dim_u = textureDimensions(depth_t); let dims = vec2f(dim_u);
+        let px = clamp(vec2i(uv * dims), vec2i(0), max(vec2i(dim_u) - vec2i(1), vec2i(0)));
+        let z = textureLoad(depth_t, px, 0);
         let w = s.back * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, z, 1.0);
-        let far = dot(s.deep, vec4f(w.xyz / w.w, 1.0));
+        let inv_w = select(1.0 / w.w, 1.0, abs(w.w) < 1e-9);
+        let far = dot(s.deep, vec4f(w.xyz * inv_w, 1.0));
         let open_ = z == select(1.0, 0.0, (s.many.y & 1u) != 0u);
         if (!open_) { g *= smoothstep(-1.5, 1.5, (far - i.far.x) / i.far.y); }
     }

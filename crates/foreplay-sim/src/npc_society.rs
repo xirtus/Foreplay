@@ -48,6 +48,9 @@ use crate::SimError;
 use crate::clock::SimClock;
 use crate::digest::SimHasher;
 use crate::events::SimEventQueue;
+use crate::finite_math::{
+    clamp_finite_f32, finite_nonneg_f32, is_finite_vec3_f32, normalize3_safe, sanitize_f32,
+};
 use crate::ids::{ItemId, StableSimId};
 use crate::inventory::{SimInventory, SimItemCatalog};
 use crate::social_economy::{
@@ -514,22 +517,25 @@ impl StealthProfile {
     /// weapon state, and motion.
     #[must_use]
     pub fn visual_conspicuity(&self) -> f32 {
-        let light = self.light_level.clamp(0.05, 1.0);
-        let weather = self.weather_visibility_mult.clamp(0.1, 1.5);
+        let light = clamp_finite_f32(self.light_level, 0.05, 1.0, 0.05);
+        let weather = clamp_finite_f32(self.weather_visibility_mult, 0.1, 1.5, 1.0);
         let posture = if self.crouching { 0.50 } else { 1.0 };
         let weapon = if self.weapon_drawn { 1.35 } else { 1.0 };
-        let motion = 1.0 + (self.speed_mps.max(0.0) * 0.05).min(0.40);
-        light * weather * posture * weapon * motion
+        let speed = finite_nonneg_f32(self.speed_mps);
+        let motion = 1.0 + (speed * 0.05).min(0.40);
+        sanitize_f32(light * weather * posture * weapon * motion, 0.05)
     }
 
     /// Computes net acoustic signature above `weather_noise_floor`.
     #[must_use]
     pub fn acoustic_signature(&self) -> f32 {
-        let base_noise = (self.speed_mps.max(0.0) / 5.0).clamp(0.0, 1.5);
+        let speed = finite_nonneg_f32(self.speed_mps);
+        let base_noise = clamp_finite_f32(speed / 5.0, 0.0, 1.5, 0.0);
         let crouch_mult = if self.crouching { 0.40 } else { 1.0 };
         let weapon_bonus = if self.weapon_drawn { 0.10 } else { 0.0 };
         let raw_noise = base_noise * crouch_mult + weapon_bonus;
-        (raw_noise - self.weather_noise_floor.max(0.0)).max(0.0)
+        let floor = finite_nonneg_f32(self.weather_noise_floor);
+        finite_nonneg_f32(raw_noise - floor)
     }
 }
 
@@ -543,9 +549,18 @@ pub struct SuspicionMeter {
 }
 
 impl SuspicionMeter {
-    /// Adds `delta` (clamped to `[0.0, 100.0]`) and updates `alertness` using `config`.
+    /// Adds finite `delta` (clamped to `[0.0, 100.0]`) and updates `alertness` using `config`.
     pub fn apply_delta(&mut self, delta: f32, tick: u64, config: &EnhancedPerceptionConfig) {
-        self.level = (self.level + delta).clamp(0.0, 100.0);
+        self.level = clamp_finite_f32(self.level, 0.0, 100.0, 0.0);
+        self.peak_level = clamp_finite_f32(self.peak_level, 0.0, 100.0, self.level);
+        if delta.is_finite() {
+            let next = self.level + delta;
+            self.level = if next.is_infinite() {
+                if next.is_sign_positive() { 100.0 } else { 0.0 }
+            } else {
+                clamp_finite_f32(next, 0.0, 100.0, self.level)
+            };
+        }
         if self.level > self.peak_level {
             self.peak_level = self.level;
         }
@@ -747,51 +762,64 @@ impl EnhancedPerceptionAgent {
         stealth: &StealthProfile,
         occluded: bool,
     ) -> (f32, bool) {
+        if !is_finite_vec3_f32(target_pos) || !is_finite_vec3_f32(self.memory.observer_pos) {
+            return (0.0, false);
+        }
         let forward = normalize3(self.memory.observer_forward);
         let delta = sub3(target_pos, self.memory.observer_pos);
         let dist = len3(delta);
-        let weather_vis = stealth.weather_visibility_mult.clamp(0.1, 1.5);
+        if !dist.is_finite() {
+            return (0.0, false);
+        }
+        let weather_vis = clamp_finite_f32(stealth.weather_visibility_mult, 0.1, 1.5, 1.0);
         let conspicuity = stealth.visual_conspicuity();
 
-        let eff_foveal = self.config.foveal_range * weather_vis;
-        let eff_peripheral = self.config.peripheral_range * weather_vis;
+        let eff_foveal = finite_nonneg_f32(self.config.foveal_range) * weather_vis;
+        let eff_peripheral = finite_nonneg_f32(self.config.peripheral_range) * weather_vis;
+        let foveal_gain = finite_nonneg_f32(self.config.foveal_gain_per_step);
+        let peripheral_gain = finite_nonneg_f32(self.config.peripheral_gain_per_step);
 
         let mut visual_gain = 0.0_f32;
         let mut visible = false;
 
         if !occluded {
             if dist <= f32::EPSILON {
-                visual_gain = self.config.foveal_gain_per_step * conspicuity;
+                visual_gain = foveal_gain * conspicuity;
                 visible = true;
             } else {
                 let dir = [delta[0] / dist, delta[1] / dist, delta[2] / dist];
                 let cos_angle = dot3(dir, forward);
                 if dist <= eff_foveal && cos_angle >= self.config.foveal_half_angle_cos {
-                    let range_att = (1.0 - 0.5 * (dist / eff_foveal.max(1e-3))).clamp(0.2, 1.0);
-                    visual_gain = self.config.foveal_gain_per_step * conspicuity * range_att;
+                    let range_att =
+                        clamp_finite_f32(1.0 - 0.5 * (dist / eff_foveal.max(1e-3)), 0.2, 1.0, 0.2);
+                    visual_gain = foveal_gain * conspicuity * range_att;
                     visible = true;
                 } else if dist <= eff_peripheral
                     && cos_angle >= self.config.peripheral_half_angle_cos
                 {
-                    let range_att = (1.0 - 0.5 * (dist / eff_peripheral.max(1e-3))).clamp(0.2, 1.0);
-                    visual_gain = self.config.peripheral_gain_per_step * conspicuity * range_att;
+                    let range_att = clamp_finite_f32(
+                        1.0 - 0.5 * (dist / eff_peripheral.max(1e-3)),
+                        0.2,
+                        1.0,
+                        0.2,
+                    );
+                    visual_gain = peripheral_gain * conspicuity * range_att;
                     visible = true;
                 }
             }
         }
 
         let acoustic_sig = stealth.acoustic_signature();
-        let sound_gain = if acoustic_sig > 0.0
-            && dist <= self.config.hearing_range
-            && self.config.hearing_range > 0.0
-        {
-            let dist_att = (1.0 - dist / self.config.hearing_range).clamp(0.0, 1.0);
-            acoustic_sig * self.config.hearing_gain_scale * dist_att
+        let hearing_range = finite_nonneg_f32(self.config.hearing_range);
+        let hearing_scale = finite_nonneg_f32(self.config.hearing_gain_scale);
+        let sound_gain = if acoustic_sig > 0.0 && hearing_range > 0.0 && dist <= hearing_range {
+            let dist_att = clamp_finite_f32(1.0 - dist / hearing_range, 0.0, 1.0, 0.0);
+            acoustic_sig * hearing_scale * dist_att
         } else {
             0.0
         };
 
-        (visual_gain + sound_gain, visible)
+        (finite_nonneg_f32(visual_gain + sound_gain), visible)
     }
 
     /// Evaluates whether this NPC detects a crime at `attempt_pos` given the perpetrator's
@@ -1612,23 +1640,46 @@ impl SocietyWorldEnv {
     /// Converts current environment and `tick` into a [`WorldClock`].
     #[must_use]
     pub fn to_world_clock(&self, tick: u64) -> WorldClock {
-        WorldClock::new(
-            tick,
-            normalize_hour(self.hour_of_day),
-            self.day,
-            self.season,
-        )
+        let safe_hour = if self.hour_of_day.is_finite() {
+            normalize_hour(self.hour_of_day)
+        } else {
+            0.0
+        };
+        WorldClock::new(tick, safe_hour, self.day, self.season)
     }
 
     /// Advances `hour_of_day` and `day` by `hours_per_tick`.
     pub fn step_one_tick(&mut self) {
-        if self.hours_per_tick <= 0.0 {
+        self.hour_of_day = if self.hour_of_day.is_finite() {
+            normalize_hour(self.hour_of_day)
+        } else {
+            0.0
+        };
+        if !self.hours_per_tick.is_finite() || self.hours_per_tick <= 0.0 {
             return;
         }
-        let total = self.hour_of_day + self.hours_per_tick;
-        let extra_days = (total / 24.0).floor() as u32;
+        let total = f64::from(self.hour_of_day) + f64::from(self.hours_per_tick);
+        if !total.is_finite() {
+            return;
+        }
+        let extra_days_f = (total / 24.0).floor();
+        let mut extra_days = if extra_days_f >= f64::from(u32::MAX) {
+            u32::MAX
+        } else if extra_days_f <= 0.0 {
+            0
+        } else {
+            extra_days_f as u32
+        };
+        let rem = total.rem_euclid(24.0) as f32;
+        self.hour_of_day = if rem.is_finite() && (0.0..24.0).contains(&rem) {
+            rem
+        } else {
+            if rem.is_finite() && rem >= 24.0 {
+                extra_days = extra_days.saturating_add(1);
+            }
+            0.0
+        };
         self.day = self.day.saturating_add(extra_days);
-        self.hour_of_day = normalize_hour(total);
     }
 }
 
@@ -2230,6 +2281,26 @@ impl LeaderActorState {
             ),
         }
     }
+
+    /// Feeds canonical leader actor state into `hasher`.
+    pub fn hash_into(&self, hasher: &mut SimHasher) {
+        hasher.write_u64(self.leader_id.0);
+        hasher.write_u64(self.state.entity_id.0);
+        hasher.write_f32(self.state.position.x);
+        hasher.write_f32(self.state.position.y);
+        hasher.write_f32(self.state.position.z);
+        hasher.write_f32(self.state.yaw_radians);
+        hasher.write_f32(self.state.speed_mps);
+        hasher.write_bool(self.state.downed);
+    }
+
+    /// Computes canonical FNV-1a 64-bit digest of this leader actor state.
+    #[must_use]
+    pub fn digest(&self) -> u64 {
+        let mut h = SimHasher::new();
+        self.hash_into(&mut h);
+        h.finish()
+    }
 }
 
 /// Events emitted by the companion subsystem.
@@ -2406,7 +2477,8 @@ impl CompanionController {
             path_obstructed: self.path_obstructed,
         };
 
-        let out = self.inner.step_kinematic(dt, leader, &env);
+        let safe_dt = finite_nonneg_f32(dt);
+        let out = self.inner.step_kinematic(safe_dt, leader, &env);
         self.last_output = Some(out);
 
         if out.preempted_for_revive {
@@ -2559,6 +2631,13 @@ pub fn compute_npc_society_digest(world: &mut World) -> u64 {
         h.write_u8(0);
     }
 
+    if let Some(leader) = world.get_resource::<LeaderActorState>() {
+        h.write_u8(1);
+        leader.hash_into(&mut h);
+    } else {
+        h.write_u8(0);
+    }
+
     let mut ids: Vec<StableSimId> = {
         let mut q = world.query::<&StableSimId>();
         q.iter(world).copied().collect()
@@ -2633,13 +2712,7 @@ const fn alertness_tag(tier: AlertnessTier) -> u8 {
 }
 
 fn normalize3(v: [f32; 3]) -> [f32; 3] {
-    let len_sq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    if len_sq <= f32::EPSILON {
-        [0.0, 0.0, 1.0]
-    } else {
-        let inv = len_sq.sqrt().recip();
-        [v[0] * inv, v[1] * inv, v[2] * inv]
-    }
+    normalize3_safe(v, [0.0, 0.0, 1.0])
 }
 
 fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -3369,5 +3442,31 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&comp).unwrap()).unwrap();
         assert_eq!(comp, comp_rt);
         assert_eq!(comp.digest(), comp_rt.digest());
+    }
+
+    #[test]
+    fn society_world_env_carries_day_when_narrowing_rounds_to_midnight() {
+        let mut env = SocietyWorldEnv {
+            hour_of_day: 23.99972152709961_f32,
+            day: 5,
+            season: Season::Spring,
+            weather_shelter_required: false,
+            hours_per_tick: 1.0_f32 / 3600.0_f32,
+        };
+        env.step_one_tick();
+        assert_eq!(env.day, 6);
+        assert_eq!(env.hour_of_day, 0.0);
+
+        // Saturated day count does not wrap.
+        let mut max_env = SocietyWorldEnv {
+            hour_of_day: 23.99972152709961_f32,
+            day: u32::MAX,
+            season: Season::Winter,
+            weather_shelter_required: false,
+            hours_per_tick: 1.0_f32 / 3600.0_f32,
+        };
+        max_env.step_one_tick();
+        assert_eq!(max_env.day, u32::MAX);
+        assert_eq!(max_env.hour_of_day, 0.0);
     }
 }

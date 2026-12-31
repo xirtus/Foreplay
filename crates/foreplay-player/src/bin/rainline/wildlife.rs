@@ -1243,7 +1243,7 @@ impl Wildlife {
                 let up = Vec3::Y * 5.0 * i as f32;
                 bird.step(step, self.aloft + up, CIRCLE[i]);
             }
-            self.wounds(dt.min(0.25), player);
+            self.wounds(step, player);
         }
     }
 
@@ -3143,6 +3143,38 @@ mod tests {
             had >= 2 && wild.sores.had() > 5.0,
             "{hunter:?}: {had} pieces came off"
         );
+    }
+
+    /// In the game a thread works on a wound all the time, and still the whole skin over it goes.
+    #[test]
+    fn a_wound_takes_the_skin_away_while_it_is_worked_on() {
+        let world = World::build().unwrap();
+        let mut wild = Wildlife::new(&world).unwrap();
+        wild.arrive(&Wildlife::grow().unwrap());
+        wild.frame(0.1, None);
+        let of = |d: &Beast| d.kind.species == Species::Deer;
+        let i = wild.herd.iter().position(of).unwrap();
+        let (d, jaw) = (&wild.herd[i], jaw(&Plan::puma(1)));
+        let (at, pose) = (d.walker.on(Part::Belly, 1.0), d.walker.pose());
+        let sores = &mut wild.sores;
+        sores.ready(
+            (i, d.id),
+            Part::Belly,
+            &d.plan,
+            pose.clone(),
+            &wild.meshes[i],
+            at,
+            jaw,
+        );
+        let start = std::time::Instant::now();
+        let mut gone = 0;
+        while gone == 0 && start.elapsed().as_secs() < 60 {
+            let teeth = |_, _| (Does::Tears, (at, Quat::IDENTITY));
+            sores.step(1.0 / 60.0, |_, _| Some((pose.clone(), true)), teeth);
+            gone = sores.news().iter().map(|n| n.1.len()).sum();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(gone > 0, "the whole skin still lies over the wound");
     }
 
     /// One that is seen too soon gives up, and the other one lives on.

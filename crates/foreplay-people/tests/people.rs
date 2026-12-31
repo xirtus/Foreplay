@@ -228,6 +228,7 @@ fn real_hands_and_feet_follow_every_body_and_pose() {
         }
         // Feet show only without shoes; switched off, the scan mesh comes back.
         let skin = p.rest_skin();
+        p.set_outfit(p.outfit.with_painted_clothes());
         let shod = p.mesh(&skin).positions.len();
         let mut o = p.outfit.clone();
         o.barefoot = true;
@@ -446,6 +447,16 @@ fn scan_feature_sliders_keep_to_their_own_measurement() {
 #[test]
 fn the_base_body_is_plain_skin_with_nothing_painted_on() {
     let mut p = Person::new(&PersonRecipe::woman(4, 1.68, 62.0)).unwrap();
+    // Person::new defaults to base_body(): even skin, barefoot, no painted clothes.
+    assert!(p.outfit.plain);
+    assert!(p.outfit.barefoot);
+    assert!(p.regions().iter().all(|r| matches!(r, Region::Skin | Region::Hair)));
+    // Legacy painted clothes remain available via explicit opt-in.
+    p.set_outfit(p.outfit.with_painted_clothes());
+    assert!(p.regions().iter().any(|r| *r == Region::Top));
+    assert!(p.regions().iter().any(|r| *r == Region::Bottom));
+    assert!(p.regions().iter().any(|r| *r == Region::Shoes));
+    assert!(!p.outfit.barefoot);
     p.set_outfit(p.outfit.base_body());
     assert!(p.regions().iter().all(|r| matches!(r, Region::Skin | Region::Hair)));
     assert!(p.outfit.barefoot);

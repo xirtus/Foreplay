@@ -409,7 +409,7 @@ pub fn smashable(what: Smashable, seed: u64, step: usize) -> (BuildingModel, Vec
         for (mesh, look) in p {
             b.put(set(mesh, -by, DMat3::IDENTITY), look);
         }
-        b.m
+        b.finish()
     };
     let pieces = k.pieces.into_iter().map(|p| {
         let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);

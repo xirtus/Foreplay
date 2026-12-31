@@ -503,7 +503,11 @@ pub fn shade_eye(
     let p = eye_surface_point(eye, p, v);
     let lids = eye_lid_distances(eye, p);
     // The shared grown eye unless the classic one is asked for.
-    if std::env::var("FOREPLAY_PERSONA_EYES").as_deref() == Ok("classic") {
+    static CLASSIC_EYES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let classic_eyes = *CLASSIC_EYES.get_or_init(|| {
+        std::env::var("FOREPLAY_PERSONA_EYES").as_deref() == Ok("classic")
+    });
+    if classic_eyes {
         return shade_eye_with(eye, p, v, &lids, lights, sky, iris, seed);
     }
     shade_eye_grown(eye, p, v, &lids, lights, sky, iris, seed)
@@ -844,7 +848,7 @@ mod tests {
 pub fn grown_eye(eye: &EyeGlobe, iris: IrisColour, seed: u32) -> std::sync::Arc<foreplay_eyes::Eye> {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
-    type Key = (u8, u32, u32, u32, u32, [u32; 14], bool);
+    type Key = (u8, u32, u32, u32, u32, [u32; 18], bool);
     static CACHE: OnceLock<Mutex<HashMap<Key, Arc<foreplay_eyes::Eye>>>> = OnceLock::new();
     let mm = |m: f32| (m * 1000.0 * 64.0).round() as u32;
     // The two sides are the same eye unless they were given other colours.
@@ -860,9 +864,14 @@ pub fn grown_eye(eye: &EyeGlobe, iris: IrisColour, seed: u32) -> std::sync::Arc<
             let mut r = eye.look.recipe(eye.side, iris, seed);
             let mut a = r.anatomy.scaled_to(eye.radius * 1000.0);
             a.limbus_radius = eye.iris_radius * 1000.0;
-            a.pupil_radius = eye.pupil_radius * 1000.0;
+            a.pupil_radius = eye
+                .look
+                .affect
+                .pupil_radius(eye.pupil_radius * 1000.0, a.globe_radius);
             r.anatomy = a;
-            Arc::new(foreplay_eyes::Eye::new(a, &r.iris, &r.sclera))
+            let mut built = foreplay_eyes::Eye::new(a, &r.iris, &r.sclera);
+            eye.look.apply_surface(&mut built.surface);
+            Arc::new(built)
         })
         .clone()
 }

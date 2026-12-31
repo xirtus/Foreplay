@@ -375,6 +375,36 @@ impl FaceMuscleState {
         self
     }
 
+    /// Zero-allocation linear blend of `target` onto `self`.
+    ///
+    /// `weight` is clamped to `[0.0, 1.0]` with non-finite values mapped to `0.0`.
+    /// `weight == 0.0` leaves `self` untouched bit-for-bit; `weight == 1.0` writes
+    /// `target.clamped()` verbatim without floating-point rounding drift.
+    #[inline]
+    pub fn blend_with(&mut self, target: &Self, weight: f32) {
+        let w = clean_unit(weight);
+        if w == 0.0 {
+            return;
+        }
+        if w == 1.0 {
+            *self = target.clamped();
+            return;
+        }
+        for (i, dst) in self.values.iter_mut().enumerate() {
+            let (a, b) = if is_bipolar_channel(i) {
+                (clean_bipolar(*dst), clean_bipolar(target.values[i]))
+            } else {
+                (clean_unit(*dst), clean_unit(target.values[i]))
+            };
+            let blended = a + (b - a) * w;
+            *dst = if is_bipolar_channel(i) {
+                clean_bipolar(blended)
+            } else {
+                clean_unit(blended)
+            };
+        }
+    }
+
     #[inline]
     fn set_pair(&mut self, l: usize, r: usize, v: f32) {
         self.values[l] = v;
@@ -723,6 +753,11 @@ impl FaceMuscleState {
         }
         s.values[59] = jaw_l - jaw_r;
         s.values[61] = mouth_l - mouth_r;
+        // Anatomical co-activations where ARKit lacks dedicated nostril-flare or lip-tighten shapes.
+        s.values[48] = s.values[48].max(s.values[12] * 0.45); // noseSneerL -> nostril_flare_l
+        s.values[49] = s.values[49].max(s.values[13] * 0.45); // noseSneerR -> nostril_flare_r
+        s.values[42] = s.values[42].max(s.values[40] * 0.35); // mouthPressL -> lip_tighten_l
+        s.values[43] = s.values[43].max(s.values[41] * 0.35); // mouthPressR -> lip_tighten_r
         s.clamped()
     }
 
@@ -957,10 +992,16 @@ impl FaceMuscleState {
                     24 => st.set_pair(40, 41, v),  // lip_press
                     25 => st.set_pair(44, 45, 1.0 - v), // lips_together (inverted AU25)
                     26 => st.values[57] = v,       // jaw_open
+                    34 => st.set_pair(30, 31, v),  // cheek_puff
                     45 => st.set_pair(10, 11, v),  // blink
                     _ => {}
                 }
             }
+            // Mild co-activation for nostril flare (AU09) and lip tighten (AU24).
+            st.values[48] = st.values[48].max(st.values[12] * 0.45);
+            st.values[49] = st.values[49].max(st.values[13] * 0.45);
+            st.values[42] = st.values[42].max(st.values[40] * 0.35);
+            st.values[43] = st.values[43].max(st.values[41] * 0.35);
             frames.push(st.clamped());
         }
         Ok(frames)
@@ -980,7 +1021,7 @@ fn parse_facs_au_number(col: &str) -> Option<u8> {
     }
     let num: u8 = digits.parse().ok()?;
     match num {
-        1 | 2 | 4 | 5 | 6 | 7 | 9 | 10 | 12 | 14 | 15 | 17 | 20 | 23 | 24 | 25 | 26 | 45 => {
+        1 | 2 | 4 | 5 | 6 | 7 | 9 | 10 | 12 | 14 | 15 | 17 | 20 | 23 | 24 | 25 | 26 | 34 | 45 => {
             Some(num)
         }
         _ => None,
@@ -1314,6 +1355,731 @@ fn split_csv_row(line: &str) -> Vec<String> {
     out
 }
 
+/// Fast attack/release ceiling in seconds for bilabial (`m/b/p`) lip seal envelopes.
+const BILABIAL_MAX_EDGE_S: f32 = 0.015;
+/// Fast attack/release ceiling in seconds for labiodental (`f/v`) contact envelopes.
+const LABIODENTAL_MAX_EDGE_S: f32 = 0.018;
+/// Minimum guaranteed `lips_together` seal floor inside a bilabial plateau (`weight = 1.0`).
+const BILABIAL_SEAL_FLOOR: f32 = 0.94;
+/// Minimum guaranteed lower-lip tuck inside a labiodental plateau (`weight = 1.0`).
+const LABIODENTAL_ROLL_FLOOR: f32 = 0.84;
+/// Maximum allowed `jaw_open` during full bilabial plateau contact.
+const BILABIAL_MAX_JAW_OPEN: f32 = 0.03;
+/// Maximum allowed `jaw_open` during labiodental plateau contact.
+const LABIODENTAL_MAX_JAW_OPEN: f32 = 0.14;
+/// Maximum allowed `lips_together` during labiodental plateau so it stays distinct from `m/b/p`.
+const LABIODENTAL_MAX_LIPS_TOGETHER: f32 = 0.55;
+/// Default exponential smoothing time constant (s) for non-occluded speech transitions.
+const SPEECH_COARTIC_TAU_S: f32 = 0.045;
+/// Fast attack time constant (s) when approaching a bilabial/labiodental contact segment.
+const SPEECH_OCCLUSION_TAU_S: f32 = 0.010;
+/// Lower/upper bounds for organic left/right amplitude asymmetry (`3%..=6%`).
+const MIN_ORGANIC_ASYMMETRY: f32 = 0.03;
+const MAX_ORGANIC_ASYMMETRY: f32 = 0.06;
+
+/// Articulatory contact class for peak-preserving consonant envelope guards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PhonemeContactClass {
+    None,
+    /// Bilabial nasal (`m`).
+    BilabialNasal,
+    /// Bilabial plosive (`b`, `p`).
+    BilabialPlosive,
+    /// Labiodental fricative (`f`, `v`).
+    Labiodental,
+}
+
+/// Normalizes a phoneme token (trim, ASCII lowercase, strips trailing ARPAbet stress digits).
+fn normalize_phoneme(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    lowered
+        .trim_end_matches(|c: char| matches!(c, '0' | '1' | '2'))
+        .to_string()
+}
+
+fn classify_phoneme_contact(norm: &str) -> PhonemeContactClass {
+    match norm {
+        "m" | "em" | "ɱ" => PhonemeContactClass::BilabialNasal,
+        "b" | "p" | "pp" | "mbp" | "bee" | "pee" | "β" | "ɸ" => {
+            PhonemeContactClass::BilabialPlosive
+        }
+        "f" | "v" | "ff" | "fv" | "ef" | "vee" => PhonemeContactClass::Labiodental,
+        _ => PhonemeContactClass::None,
+    }
+}
+
+#[inline]
+fn smoothstep01(u: f32) -> f32 {
+    let x = clean_unit(u);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// A timed phoneme segment for [`FaceMuscleState::from_timed_phonemes`].
+///
+/// Timestamps are in seconds and sanitized safely (non-finite entries become `0.0`,
+/// `weight` is clamped to `0.0..=1.0`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedPhoneme {
+    /// Phoneme symbol (case-insensitive ASCII/ARPAbet/IPA-friendly, e.g. `"m"`, `"b"`, `"p"`, `"f"`, `"v"`, `"aa"`, `"ee"`, `"oo"`, `"sil"`).
+    pub phoneme: String,
+    /// Segment start time in seconds.
+    pub start_s: f32,
+    /// Segment end time in seconds.
+    pub end_s: f32,
+    /// Articulation weight multiplier in `0.0..=1.0`.
+    pub weight: f32,
+}
+
+impl TimedPhoneme {
+    /// Creates a full-weight (`1.0`) timed phoneme segment over `[start_s, end_s]`.
+    #[must_use]
+    pub fn new(phoneme: impl Into<String>, start_s: f32, end_s: f32) -> Self {
+        Self {
+            phoneme: phoneme.into(),
+            start_s,
+            end_s,
+            weight: 1.0,
+        }
+    }
+
+    /// Returns a copy with `weight` clamped to `0.0..=1.0`.
+    #[must_use]
+    pub fn with_weight(mut self, weight: f32) -> Self {
+        self.weight = clean_unit(weight);
+        self
+    }
+
+    /// Returns a sanitized start/end window `(start, end)` with finite non-negative bounds.
+    #[must_use]
+    pub fn sanitized_window(&self) -> (f32, f32) {
+        let s = if self.start_s.is_finite() {
+            self.start_s.max(0.0)
+        } else {
+            0.0
+        };
+        let e = if self.end_s.is_finite() {
+            self.end_s.max(s)
+        } else {
+            s
+        };
+        (s, e)
+    }
+
+    /// Segment duration in seconds (`>= 0.0`, finite).
+    #[must_use]
+    pub fn duration_s(&self) -> f32 {
+        let (s, e) = self.sanitized_window();
+        (e - s).max(0.0)
+    }
+
+    /// Returns `true` for bilabial closure phonemes (`m`, `b`, `p`).
+    #[must_use]
+    pub fn is_bilabial(&self) -> bool {
+        matches!(
+            classify_phoneme_contact(&normalize_phoneme(&self.phoneme)),
+            PhonemeContactClass::BilabialNasal | PhonemeContactClass::BilabialPlosive
+        )
+    }
+
+    /// Returns `true` for labiodental contact phonemes (`f`, `v`).
+    #[must_use]
+    pub fn is_labiodental(&self) -> bool {
+        matches!(
+            classify_phoneme_contact(&normalize_phoneme(&self.phoneme)),
+            PhonemeContactClass::Labiodental
+        )
+    }
+
+    /// Evaluates the flat-top, peak-preserving contact envelope in `0.0..=1.0` at time `t_s`.
+    ///
+    /// Unlike narrow Gaussian/exponential windows that crush fast 60–100 ms stops down to
+    /// `~0.50`, this trapezoidal smoothstep envelope clamps a full `1.0` plateau across the
+    /// core of the segment while keeping crisp attack/release edges.
+    ///
+    /// When `frame_dt_s > 0.0`, the frame whose sample lies closest to the segment midpoint
+    /// is also guaranteed `1.0` so low frame rates cannot alias past a short stop peak.
+    #[must_use]
+    pub fn closure_envelope(&self, t_s: f32, frame_dt_s: f32) -> f32 {
+        if !t_s.is_finite() {
+            return 0.0;
+        }
+        let (start, end) = self.sanitized_window();
+        let dur = end - start;
+        if dur <= 1e-6 || t_s < start || t_s > end {
+            return 0.0;
+        }
+        let class = classify_phoneme_contact(&normalize_phoneme(&self.phoneme));
+        let max_edge = match class {
+            PhonemeContactClass::Labiodental => LABIODENTAL_MAX_EDGE_S,
+            PhonemeContactClass::BilabialNasal
+            | PhonemeContactClass::BilabialPlosive
+            | PhonemeContactClass::None => BILABIAL_MAX_EDGE_S,
+        };
+        let dt = if frame_dt_s.is_finite() && frame_dt_s > 0.0 {
+            frame_dt_s
+        } else {
+            0.0
+        };
+        let center = 0.5 * (start + end);
+        if dt > 0.0 && (t_s - center).abs() <= 0.5 * dt {
+            return 1.0;
+        }
+        let edge = max_edge.min(dur * 0.22);
+        if edge <= 1e-6 {
+            return 1.0;
+        }
+        let local = t_s - start;
+        if local < edge {
+            smoothstep01(local / edge)
+        } else if local > dur - edge {
+            smoothstep01((dur - local) / edge)
+        } else {
+            1.0
+        }
+    }
+
+    /// Returns the articulatory muscle target pose for this phoneme (unweighted by time).
+    #[must_use]
+    pub fn target_pose(&self) -> FaceMuscleState {
+        let norm = normalize_phoneme(&self.phoneme);
+        let w = clean_unit(self.weight);
+        let mut s = match norm.as_str() {
+            "m" | "em" | "ɱ" => FaceMuscleState::bilabial_closure_nasal(),
+            "b" | "p" | "pp" | "mbp" | "bee" | "pee" | "β" | "ɸ" => {
+                FaceMuscleState::bilabial_closure_plosive()
+            }
+            "f" | "v" | "ff" | "fv" | "ef" | "vee" => FaceMuscleState::labiodental_contact(),
+            "a" | "aa" | "ae" | "ah" | "ao" | "aw" | "ay" => {
+                let mut v = FaceMuscleState::neutral();
+                v.values[57] = 0.34; // natural speech jaw_open (not a yawn)
+                v.set_pair(22, 23, 0.28); // depressor_labii
+                v.set_pair(14, 15, 0.16); // levator_labii
+                v.set_pair(24, 25, 0.14); // risorius
+                v
+            }
+            "e" | "eh" | "er" | "ey" | "i" | "ih" | "iy" | "ee" => {
+                let mut v = FaceMuscleState::neutral();
+                v.values[57] = 0.18; // jaw_open
+                v.set_pair(24, 25, 0.38); // risorius spread
+                v.set_pair(16, 17, 0.18); // subtle zygomaticus lift
+                v.set_pair(22, 23, 0.16); // depressor_labii
+                v
+            }
+            "o" | "oh" | "oo" | "ow" | "oy" | "u" | "uh" | "uw" | "w" => {
+                let mut v = FaceMuscleState::neutral();
+                v.values[57] = 0.20; // jaw_open
+                v.values[60] = 0.14; // jaw_forward
+                v.set_pair(26, 27, 0.62); // orbicularis_oris
+                v.set_pair(34, 35, 0.78); // funnel
+                v
+            }
+            "t" | "d" | "n" | "l" | "s" | "z" | "th" | "dh" | "sh" | "zh" | "ch" | "jh"
+            | "ts" => {
+                let mut v = FaceMuscleState::neutral();
+                v.values[57] = 0.11; // crisp alveolar jaw height
+                v.set_pair(24, 25, 0.22); // mild spread
+                v.set_pair(42, 43, 0.16); // light lip tighten
+                v.values[64] = 0.55; // tongue_up
+                if matches!(norm.as_str(), "sh" | "zh" | "ch" | "jh") {
+                    v.set_pair(34, 35, 0.42); // rounded sibilant funnel
+                }
+                v
+            }
+            "k" | "g" | "ng" | "r" | "y" | "h" | "hh" => {
+                let mut v = FaceMuscleState::neutral();
+                v.values[57] = 0.16;
+                v.set_pair(24, 25, 0.12);
+                if norm == "r" {
+                    v.set_pair(34, 35, 0.28);
+                }
+                v
+            }
+            "" | "sil" | "sp" | "spn" | "rest" | "pause" | "_" => FaceMuscleState::neutral(),
+            _ => FaceMuscleState::neutral(),
+        };
+        if w < 1.0 {
+            for val in &mut s.values {
+                *val *= w;
+            }
+        }
+        s.clamped()
+    }
+}
+
+impl FaceMuscleState {
+    /// Bilabial nasal (`m`) full lip-seal pose with firm contact and moderate compression.
+    #[must_use]
+    pub fn bilabial_closure_nasal() -> Self {
+        let mut s = Self::neutral();
+        s.set_pair(44, 45, 0.96); // lips_together
+        s.set_pair(40, 41, 0.48); // lip_press
+        s.set_pair(26, 27, 0.36); // orbicularis_oris
+        s.values[56] = 0.14; // mentalis
+        s.values[57] = 0.0; // jaw_open
+        s.clamped()
+    }
+
+    /// Bilabial plosive (`b`, `p`) airtight lip-seal pose prior to burst release.
+    #[must_use]
+    pub fn bilabial_closure_plosive() -> Self {
+        let mut s = Self::neutral();
+        s.set_pair(44, 45, 0.98); // lips_together
+        s.set_pair(40, 41, 0.76); // lip_press
+        s.set_pair(42, 43, 0.32); // lip_tighten
+        s.set_pair(26, 27, 0.44); // orbicularis_oris
+        s.values[56] = 0.18; // mentalis
+        s.values[57] = 0.0; // jaw_open
+        s.clamped()
+    }
+
+    /// Labiodental fricative (`f`, `v`) pose: lower lip tucked crisply against upper teeth.
+    #[must_use]
+    pub fn labiodental_contact() -> Self {
+        let mut s = Self::neutral();
+        s.set_pair(38, 39, 0.88); // roll_lower_lip
+        s.set_pair(42, 43, 0.56); // lip_tighten
+        s.set_pair(14, 15, 0.34); // levator_labii (slight upper-teeth show)
+        s.set_pair(44, 45, 0.36); // lips_together (distinct from flat bilabial seal)
+        s.set_pair(40, 41, 0.22); // lip_press
+        s.values[56] = 0.28; // mentalis
+        s.values[57] = 0.10; // jaw_open
+        s.clamped()
+    }
+
+    /// Enforces peak-preserving bilabial (`m/b/p`) or labiodental (`f/v`) contact
+    /// on `self` for `phoneme` at timestamp `t_s`, preventing downstream smoothing
+    /// or vowel coarticulation from attenuating fast 60–100 ms closures.
+    pub fn apply_consonant_closure_guard(
+        &mut self,
+        phoneme: &TimedPhoneme,
+        t_s: f32,
+        frame_dt_s: f32,
+    ) {
+        let env = phoneme.closure_envelope(t_s, frame_dt_s);
+        if env <= 0.0 {
+            return;
+        }
+        let w = clean_unit(phoneme.weight);
+        if w <= 0.0 {
+            return;
+        }
+        let class = classify_phoneme_contact(&normalize_phoneme(&phoneme.phoneme));
+        match class {
+            PhonemeContactClass::BilabialNasal | PhonemeContactClass::BilabialPlosive => {
+                let press_floor = if class == PhonemeContactClass::BilabialPlosive {
+                    0.68
+                } else {
+                    0.42
+                };
+                let target_seal = BILABIAL_SEAL_FLOOR * w * env;
+                let target_press = press_floor * w * env;
+                self.values[44] = self.values[44].max(target_seal);
+                self.values[45] = self.values[45].max(target_seal);
+                self.values[40] = self.values[40].max(target_press);
+                self.values[41] = self.values[41].max(target_press);
+                self.values[26] = self.values[26].max(0.32 * w * env);
+                self.values[27] = self.values[27].max(0.32 * w * env);
+                if env >= 0.85 && w >= 0.85 {
+                    self.values[57] = self.values[57].min(BILABIAL_MAX_JAW_OPEN);
+                } else {
+                    let jaw_cap = self.values[57] * (1.0 - env) + BILABIAL_MAX_JAW_OPEN * env;
+                    self.values[57] = self.values[57].min(jaw_cap);
+                }
+            }
+            PhonemeContactClass::Labiodental => {
+                let roll_floor = LABIODENTAL_ROLL_FLOOR * w * env;
+                self.values[38] = self.values[38].max(roll_floor);
+                self.values[39] = self.values[39].max(roll_floor);
+                self.values[42] = self.values[42].max(0.50 * w * env);
+                self.values[43] = self.values[43].max(0.50 * w * env);
+                self.values[14] = self.values[14].max(0.30 * w * env);
+                self.values[15] = self.values[15].max(0.30 * w * env);
+                self.values[56] = self.values[56].max(0.24 * w * env);
+                if env >= 0.85 && w >= 0.85 {
+                    self.values[57] = self.values[57].min(LABIODENTAL_MAX_JAW_OPEN);
+                    self.values[44] = self.values[44].min(LABIODENTAL_MAX_LIPS_TOGETHER);
+                    self.values[45] = self.values[45].min(LABIODENTAL_MAX_LIPS_TOGETHER);
+                }
+            }
+            PhonemeContactClass::None => {}
+        }
+        self.sanitized();
+    }
+
+    /// Evaluates a sequence of [`TimedPhoneme`] segments at `fps` frames per second
+    /// into a coarticulated facial-muscle timeline with peak-preserving bilabial
+    /// (`m/b/p`) and labiodental (`f/v`) closure clamping.
+    ///
+    /// Fast 60–100 ms bilabial phonemes reach `>= 0.92` full lip closure instead
+    /// of being attenuated down to `~0.50` by exponential smoothing, and `f/v`
+    /// segments hold crisp lower-lip-to-upper-teeth contact.
+    ///
+    /// Returns an empty `Vec` if `phonemes` is empty, has zero positive duration,
+    /// or `fps` is non-positive / non-finite.
+    #[must_use]
+    pub fn from_timed_phonemes(phonemes: &[TimedPhoneme], fps: f32) -> Vec<Self> {
+        if phonemes.is_empty() || !fps.is_finite() || fps <= 0.0 {
+            return Vec::new();
+        }
+        let mut total_s = 0.0f32;
+        for p in phonemes {
+            let (_, end) = p.sanitized_window();
+            total_s = total_s.max(end);
+        }
+        if !total_s.is_finite() || total_s <= 1e-6 {
+            return Vec::new();
+        }
+        let frame_count = (total_s * fps).round().max(1.0) as usize;
+        let dt = 1.0 / fps;
+        let mut out = Vec::with_capacity(frame_count);
+        let mut state = Self::neutral();
+
+        let contact_priority = |c: PhonemeContactClass| -> u8 {
+            match c {
+                PhonemeContactClass::BilabialPlosive => 3,
+                PhonemeContactClass::BilabialNasal => 2,
+                PhonemeContactClass::Labiodental => 1,
+                PhonemeContactClass::None => 0,
+            }
+        };
+
+        for idx in 0..frame_count {
+            let t_s = (idx as f32 + 0.5) * dt;
+            // Choose the active phoneme; on overlaps, higher-priority oral closures win.
+            let mut active: Option<&TimedPhoneme> = None;
+            let mut active_prio = 0u8;
+            let mut active_class = PhonemeContactClass::None;
+            for p in phonemes {
+                let (s, e) = p.sanitized_window();
+                if e - s <= 1e-6 || t_s < s || t_s > e {
+                    continue;
+                }
+                let class = classify_phoneme_contact(&normalize_phoneme(&p.phoneme));
+                let prio = contact_priority(class);
+                if active.is_none() || prio >= active_prio {
+                    active = Some(p);
+                    active_prio = prio;
+                    active_class = class;
+                }
+            }
+
+            let target = active.map(TimedPhoneme::target_pose).unwrap_or_else(Self::neutral);
+            let tau = if matches!(
+                active_class,
+                PhonemeContactClass::BilabialNasal
+                    | PhonemeContactClass::BilabialPlosive
+                    | PhonemeContactClass::Labiodental
+            ) {
+                SPEECH_OCCLUSION_TAU_S
+            } else {
+                SPEECH_COARTIC_TAU_S
+            };
+            let alpha = (1.0 - (-dt / tau).exp()).clamp(0.0, 1.0);
+            for c in 0..FACE_MUSCLE_CHANNELS {
+                let cur = if state.values[c].is_finite() {
+                    state.values[c]
+                } else {
+                    0.0
+                };
+                state.values[c] = cur + (target.values[c] - cur) * alpha;
+            }
+            state.sanitized();
+
+            if let Some(p) = active {
+                state.apply_consonant_closure_guard(p, t_s, dt);
+            }
+            out.push(state);
+        }
+        out
+    }
+}
+
+/// Biological expression timing and natural left/right asymmetry profile.
+///
+/// Encodes human muscle recruitment dynamics so expression transitions avoid
+/// robotic instant snaps and exact bilateral mirroring:
+/// - Duchenne smile onset reaches peak near `0.55 s`, with orbicularis oculi
+///   and cheek raiser trailing zygomaticus major by `~0.09 s`.
+/// - Brow raise onset reaches peak near `0.60 s`, with outer frontalis trailing
+///   inner frontalis slightly (`~0.06 s`).
+/// - Organic `3%–6%` left/right amplitude asymmetry (default `4.5%`) and
+///   subtle dominant-side onset lead (`~0.028 s`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BiologicalTimingProfile {
+    /// Time in seconds for a Duchenne smile to reach peak recruitment (~`0.55 s`).
+    pub smile_onset_s: f32,
+    /// Time in seconds for a brow raise to reach peak recruitment (~`0.60 s`).
+    pub brow_raise_onset_s: f32,
+    /// Time in seconds for a smile to relax back toward baseline (~`0.85 s`).
+    pub smile_decay_s: f32,
+    /// Time in seconds for a brow raise to relax back toward baseline (~`0.90 s`).
+    pub brow_decay_s: f32,
+    /// Base onset duration for general emotional muscle channels (~`0.42 s`).
+    pub base_onset_s: f32,
+    /// Delay in seconds for eye-crow/cheek recruitment behind lip corners (~`0.09 s`).
+    pub smile_eye_stagger_s: f32,
+    /// Delay in seconds for outer frontalis behind inner frontalis (~`0.06 s`).
+    pub brow_outer_stagger_s: f32,
+    /// Delay in seconds for lower-face co-activations during expressions (~`0.07 s`).
+    pub lower_face_stagger_s: f32,
+    /// Fractional left/right amplitude asymmetry (`0.03..=0.06`, or `0.0` to disable).
+    pub asymmetry_ratio: f32,
+    /// Dominant side polarity: `>= 0.0` slightly favors left, `< 0.0` slightly favors right.
+    pub dominant_side: f32,
+    /// Onset lead in seconds for the dominant side relative to the opposite side (~`0.028 s`).
+    pub side_onset_lag_s: f32,
+}
+
+impl Default for BiologicalTimingProfile {
+    fn default() -> Self {
+        Self {
+            smile_onset_s: 0.55,
+            brow_raise_onset_s: 0.60,
+            smile_decay_s: 0.85,
+            brow_decay_s: 0.90,
+            base_onset_s: 0.42,
+            smile_eye_stagger_s: 0.09,
+            brow_outer_stagger_s: 0.06,
+            lower_face_stagger_s: 0.07,
+            asymmetry_ratio: 0.045,
+            dominant_side: 1.0,
+            side_onset_lag_s: 0.028,
+        }
+    }
+}
+
+impl BiologicalTimingProfile {
+    /// Returns a copy with all fields clamped to finite, anatomically safe ranges.
+    #[must_use]
+    pub fn sanitized(self) -> Self {
+        let clamp_pos = |v: f32, fallback: f32, min: f32, max: f32| -> f32 {
+            if v.is_finite() && v > 0.0 {
+                v.clamp(min, max)
+            } else {
+                fallback
+            }
+        };
+        let asym = if self.asymmetry_ratio.is_finite() {
+            let a = self.asymmetry_ratio.max(0.0);
+            if a <= 1e-6 {
+                0.0
+            } else {
+                a.clamp(MIN_ORGANIC_ASYMMETRY, MAX_ORGANIC_ASYMMETRY)
+            }
+        } else {
+            0.045
+        };
+        let dom = if self.dominant_side.is_finite() && self.dominant_side < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let lag = if self.side_onset_lag_s.is_finite() {
+            self.side_onset_lag_s.clamp(0.0, 0.12)
+        } else {
+            0.028
+        };
+        Self {
+            smile_onset_s: clamp_pos(self.smile_onset_s, 0.55, 0.15, 2.5),
+            brow_raise_onset_s: clamp_pos(self.brow_raise_onset_s, 0.60, 0.15, 2.5),
+            smile_decay_s: clamp_pos(self.smile_decay_s, 0.85, 0.15, 4.0),
+            brow_decay_s: clamp_pos(self.brow_decay_s, 0.90, 0.15, 4.0),
+            base_onset_s: clamp_pos(self.base_onset_s, 0.42, 0.08, 2.5),
+            smile_eye_stagger_s: if self.smile_eye_stagger_s.is_finite() {
+                self.smile_eye_stagger_s.clamp(0.0, 0.30)
+            } else {
+                0.09
+            },
+            brow_outer_stagger_s: if self.brow_outer_stagger_s.is_finite() {
+                self.brow_outer_stagger_s.clamp(0.0, 0.25)
+            } else {
+                0.06
+            },
+            lower_face_stagger_s: if self.lower_face_stagger_s.is_finite() {
+                self.lower_face_stagger_s.clamp(0.0, 0.25)
+            } else {
+                0.07
+            },
+            asymmetry_ratio: asym,
+            dominant_side: dom,
+            side_onset_lag_s: lag,
+        }
+    }
+
+    /// Computes the `(delay_s, ramp_duration_s)` recruitment window for `channel`.
+    ///
+    /// For rising expressions, staggered channels satisfy `delay_s + ramp_duration_s == peak_s`
+    /// so zygomaticus leads cheek/orbicularis (Duchenne smile peaks at `smile_onset_s`) and
+    /// inner frontalis leads outer frontalis (brow raise peaks at `brow_raise_onset_s`).
+    #[must_use]
+    pub fn channel_timing(&self, channel: usize, rising: bool) -> (f32, f32) {
+        let p = self.sanitized();
+        let (peak_s, base_delay_s) = match channel {
+            // Inner frontalis leads brow raise (~0.60 s onset).
+            0 | 1 => (
+                if rising { p.brow_raise_onset_s } else { p.brow_decay_s },
+                0.0,
+            ),
+            // Outer frontalis lags inner frontalis slightly, arriving at brow peak together.
+            2 | 3 => (
+                if rising { p.brow_raise_onset_s } else { p.brow_decay_s },
+                if rising { p.brow_outer_stagger_s } else { 0.0 },
+            ),
+            // Fast eyelid blinks remain crisp (~0.09 s).
+            10 | 11 => (0.09, 0.0),
+            // Primary smile pull (zygomaticus major, buccinator, risorius).
+            16 | 17 | 18 | 19 | 24 | 25 => (
+                if rising { p.smile_onset_s } else { p.smile_decay_s },
+                0.0,
+            ),
+            // Duchenne secondary recruitment (orbicularis oculi, cheek raiser, zygomaticus minor)
+            // trails lip-corner pull during onset.
+            8 | 9 | 28 | 29 | 46 | 47 => (
+                if rising { p.smile_onset_s } else { p.smile_decay_s },
+                if rising { p.smile_eye_stagger_s } else { 0.0 },
+            ),
+            // Lower-face co-activations stagger slightly behind upper/mid-face initiation.
+            20..=23 | 56..=58 | 60 => (
+                if rising {
+                    p.base_onset_s + p.lower_face_stagger_s
+                } else {
+                    p.base_onset_s * 1.45
+                },
+                if rising { p.lower_face_stagger_s } else { 0.0 },
+            ),
+            // Default emotional channels.
+            _ => (
+                if rising {
+                    p.base_onset_s
+                } else {
+                    p.base_onset_s * 1.45
+                },
+                0.0,
+            ),
+        };
+
+        let side_lag = if rising && channel < 56 && !matches!(channel, 10 | 11) {
+            let is_left = channel % 2 == 0;
+            let is_dominant = (p.dominant_side >= 0.0 && is_left)
+                || (p.dominant_side < 0.0 && !is_left);
+            if is_dominant { 0.0 } else { p.side_onset_lag_s }
+        } else {
+            0.0
+        };
+
+        let delay = (base_delay_s + side_lag).min(peak_s * 0.55);
+        let ramp = (peak_s - delay).max(0.05);
+        (delay, ramp)
+    }
+
+    /// Returns the subtle organic left/right amplitude multiplier for `channel`.
+    ///
+    /// Bilateral pairs (`0..56`) receive deterministic pair-varied asymmetry strictly
+    /// within `[3%, 6%]` (when `asymmetry_ratio > 0.0`), while midline channels (`56..65`)
+    /// return `1.0`.
+    #[must_use]
+    pub fn channel_asymmetry_scale(&self, channel: usize) -> f32 {
+        let p = self.sanitized();
+        if channel >= 56 || p.asymmetry_ratio <= 0.0 {
+            return 1.0;
+        }
+        let pair = channel / 2;
+        let is_left = channel % 2 == 0;
+        let is_dominant = (p.dominant_side >= 0.0 && is_left)
+            || (p.dominant_side < 0.0 && !is_left);
+        if is_dominant {
+            return 1.0;
+        }
+        // Subtle deterministic per-muscle variation centered on asymmetry_ratio, strictly in 3%..=6%.
+        let jitter = (((pair * 7 + 3) % 5) as f32 - 2.0) * 0.004;
+        let pair_asym = (p.asymmetry_ratio + jitter)
+            .clamp(MIN_ORGANIC_ASYMMETRY, MAX_ORGANIC_ASYMMETRY);
+        1.0 - pair_asym
+    }
+
+    /// Applies organic `3%–6%` left/right asymmetry to bilateral channels in `state`.
+    ///
+    /// Airtight speech lip seals (`lips_together >= 0.90`) and full eyelid blinks
+    /// (`blink >= 0.95`) are preserved intact so asymmetry never introduces visual leaks.
+    pub fn apply_asymmetry(&self, state: &mut FaceMuscleState) {
+        let p = self.sanitized();
+        if p.asymmetry_ratio <= 0.0 {
+            return;
+        }
+        for c in 0..56 {
+            let v = state.values[c];
+            if !v.is_finite() {
+                state.values[c] = 0.0;
+                continue;
+            }
+            // Never weaken airtight bilabial lip seals or full blinks.
+            if (matches!(c, 44 | 45) && v >= 0.90) || (matches!(c, 10 | 11) && v >= 0.95) {
+                continue;
+            }
+            state.values[c] = v * p.channel_asymmetry_scale(c);
+        }
+        state.sanitized();
+    }
+
+    /// Evaluates a biological staggered transition from `from` to `to` at `elapsed_s`.
+    ///
+    /// Applies smooth Hermite S-curve recruitment per channel with staggered eye/brow/lower-face
+    /// timing and organic `3%–6%` left/right asymmetry on the target pose.
+    #[must_use]
+    pub fn evaluate_transition(
+        &self,
+        from: &FaceMuscleState,
+        to: &FaceMuscleState,
+        elapsed_s: f32,
+    ) -> FaceMuscleState {
+        let mut target = to.clamped();
+        self.apply_asymmetry(&mut target);
+        let t = if elapsed_s.is_finite() {
+            elapsed_s.max(0.0)
+        } else {
+            0.0
+        };
+        let base = from.clamped();
+        let mut out = FaceMuscleState::neutral();
+        for c in 0..FACE_MUSCLE_CHANNELS {
+            let a = base.values[c];
+            let b = target.values[c];
+            let rising = if is_bipolar_channel(c) {
+                b.abs() >= a.abs()
+            } else {
+                b >= a
+            };
+            let (delay, ramp) = self.channel_timing(c, rising);
+            let u = if t <= delay {
+                0.0
+            } else {
+                (t - delay) / ramp
+            };
+            let s = smoothstep01(u);
+            out.values[c] = a + (b - a) * s;
+        }
+        out.sanitized();
+        out
+    }
+
+    /// Calibrates a [`FaceInstinct`]'s per-channel exponential inertia constants
+    /// (`channel_tau_s`) from this biological timing profile (`tau ≈ onset / 3.0`),
+    /// preserving subtle left/right onset offset and finite bounds.
+    pub fn apply_to_face_instinct(&self, model: &mut FaceInstinct) {
+        let p = self.sanitized();
+        for c in 0..FACE_MUSCLE_CHANNELS {
+            let (delay, ramp) = self.channel_timing(c, true);
+            let tau = ((delay + ramp) / 3.0).clamp(MIN_CHANNEL_TAU_S, MAX_CHANNEL_TAU_S);
+            model.channel_tau_s[c] = tau;
+        }
+        model.tau_s = (p.base_onset_s / 3.0).clamp(MIN_CHANNEL_TAU_S, MAX_CHANNEL_TAU_S);
+    }
+}
+
 /// Isolated 16 -> 48 -> 65 facial-muscle neural controller (`FPFACE01`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceInstinct {
@@ -1366,24 +2132,13 @@ impl FaceInstinct {
         }
 
         let mut h = [0.0f32; FACE_HIDDEN_DIM];
-        for i in 0..FACE_HIDDEN_DIM {
-            let row = &self.w1[i * FACE_CONTEXT_DIM..(i + 1) * FACE_CONTEXT_DIM];
-            let mut sum = self.b1[i];
-            for j in 0..FACE_CONTEXT_DIM {
-                sum += row[j] * x[j];
-            }
-            h[i] = sum.tanh();
+        crate::instinct::matvec_f32_rows4(&self.w1, &self.b1, &x, &mut h, false);
+        for v in &mut h {
+            *v = v.tanh();
         }
 
         let mut out = FaceMuscleState::neutral();
-        for o in 0..FACE_MUSCLE_CHANNELS {
-            let row = &self.w2[o * FACE_HIDDEN_DIM..(o + 1) * FACE_HIDDEN_DIM];
-            let mut sum = self.b2[o];
-            for i in 0..FACE_HIDDEN_DIM {
-                sum += row[i] * h[i];
-            }
-            out.values[o] = sum;
-        }
+        crate::instinct::matvec_f32_rows4(&self.w2, &self.b2, &h, &mut out.values, false);
         out.sanitized();
         out
     }
@@ -1410,6 +2165,49 @@ impl FaceInstinct {
             return Ok(());
         }
         let target = self.predict(ctx);
+        self.apply_step(&target, state, dt);
+        Ok(())
+    }
+
+    /// Opt-in, zero-allocation class-checked step blending an external target
+    /// muscle pose (e.g., `OpenXr68::to_face_muscle_state()`) onto the neural
+    /// prediction before applying physiological temporal inertia on `/rig/biped/face`.
+    ///
+    /// `override_weight` is clamped to `[0.0, 1.0]` with non-finite values treated
+    /// as `0.0` (identical to [`Self::step_checked`]). At `1.0`, the neural MLP pass
+    /// is skipped and `override_target.clamped()` drives the inertia filter directly.
+    /// Rejects non-[`RigClass::BipedFace`] rigs with **zero mutation** to `state`.
+    pub fn step_checked_with_override(
+        &self,
+        target_class: &RigClass,
+        ctx: &FaceContext,
+        override_target: &FaceMuscleState,
+        override_weight: f32,
+        state: &mut FaceMuscleState,
+        dt: f32,
+    ) -> Result<(), RigError> {
+        if target_class != &RigClass::BipedFace {
+            return Err(RigError::ClassMismatch {
+                expected: RigClass::BipedFace,
+                got: target_class.clone(),
+            });
+        }
+        if !dt.is_finite() || dt <= 0.0 {
+            return Ok(());
+        }
+        let w = clean_unit(override_weight);
+        let target = if w == 1.0 {
+            override_target.clamped()
+        } else {
+            let mut pred = self.predict(ctx);
+            pred.blend_with(override_target, w);
+            pred
+        };
+        self.apply_step(&target, state, dt);
+        Ok(())
+    }
+
+    fn apply_step(&self, target: &FaceMuscleState, state: &mut FaceMuscleState, dt: f32) {
         let base_tau = if self.tau_s.is_finite() && self.tau_s > 1e-4 {
             self.tau_s
         } else {
@@ -1422,16 +2220,24 @@ impl FaceInstinct {
             } else {
                 base_tau
             };
-            let alpha = (1.0 - (-dt / tau_i).exp()).clamp(0.0, 1.0);
             let cur = if state.values[i].is_finite() {
                 state.values[i]
             } else {
                 0.0
             };
-            state.values[i] = cur + (target.values[i] - cur) * alpha;
+            let target_v = target.values[i];
+            // Asymmetric physiological muscle inertia: crisper onset (0.68x tau)
+            // for fast emotional rise/surprise/snarl, gentler decay (1.25x tau) on release.
+            let rising = if is_bipolar_channel(i) {
+                target_v.abs() > cur.abs()
+            } else {
+                target_v > cur
+            };
+            let tau_eff = (tau_i * if rising { 0.68 } else { 1.25 }).max(1e-4);
+            let alpha = (1.0 - (-dt / tau_eff).exp()).clamp(0.0, 1.0);
+            state.values[i] = cur + (target_v - cur) * alpha;
         }
         state.sanitized();
-        Ok(())
     }
 
     /// Root-mean-square error across all 65 channels on `samples`.
@@ -1941,7 +2747,8 @@ pub fn default_starter_curriculum() -> Vec<(FaceContext, FaceMuscleState)> {
 
         // Effort / sprint exertion coupled with heart rate and breath phase.
         let exertion = (c.effort * 0.7 + c.heart_norm * 0.35).clamp(0.0, 1.0);
-        let breath_inhale = (c.breath_phase * std::f32::consts::PI).sin().max(0.0);
+        // Sharp inhale across [0, 0.5), gentle exhale relaxation across [0.5, 1.0).
+        let breath_inhale = (c.breath_phase * std::f32::consts::TAU).sin().max(0.0);
         blend_add(
             &mut s,
             &FaceMuscleState::sprint_exertion(),
@@ -2387,7 +3194,7 @@ mod tests {
         let sprint = trained.predict(&FaceContext {
             effort: 1.0,
             heart_norm: 0.95,
-            breath_phase: 0.5,
+            breath_phase: 0.25,
             arousal: 0.6,
             ..Default::default()
         });
@@ -2397,6 +3204,20 @@ mod tests {
             sprint.values[48],
             sprint.values[49],
             sprint.values[57]
+        );
+        // Exhale phase (0.75) relaxes nostril flare relative to peak inhale (0.25).
+        let sprint_exhale = trained.predict(&FaceContext {
+            effort: 1.0,
+            heart_norm: 0.95,
+            breath_phase: 0.75,
+            arousal: 0.6,
+            ..Default::default()
+        });
+        assert!(
+            sprint.values[48] > sprint_exhale.values[48] + 0.05,
+            "inhale should flare nostrils more than exhale: in={} ex={}",
+            sprint.values[48],
+            sprint_exhale.values[48]
         );
 
         // Binary round-trip of trained model preserves exact predictions.
@@ -2578,5 +3399,428 @@ mod tests {
         v1_bytes.truncate(v1_bytes.len() - FACE_MUSCLE_CHANNELS * 4);
         let decoded_v1 = FaceInstinct::from_bytes(&v1_bytes).expect("decode legacy v1");
         assert_eq!(decoded_v1.channel_tau_s, default_channel_tau_s(trained.tau_s));
+    }
+
+    #[test]
+    fn face_instinct_predict_simd_matches_scalar_reference_and_zero_nan() {
+        let model = FaceInstinct::train_default_starter();
+
+        let predict_scalar_ref = |m: &FaceInstinct, ctx: &FaceContext| -> FaceMuscleState {
+            let raw = ctx.sanitized().to_array();
+            let mut x = [0.0f32; FACE_CONTEXT_DIM];
+            for i in 0..FACE_CONTEXT_DIM {
+                let std = m.in_std[i].max(1e-6);
+                x[i] = (raw[i] - m.in_mean[i]) / std;
+            }
+            let mut h = [0.0f32; FACE_HIDDEN_DIM];
+            for i in 0..FACE_HIDDEN_DIM {
+                let row = &m.w1[i * FACE_CONTEXT_DIM..(i + 1) * FACE_CONTEXT_DIM];
+                let mut sum = m.b1[i];
+                for j in 0..FACE_CONTEXT_DIM {
+                    sum += row[j] * x[j];
+                }
+                h[i] = sum.tanh();
+            }
+            let mut out = FaceMuscleState::neutral();
+            for o in 0..FACE_MUSCLE_CHANNELS {
+                let row = &m.w2[o * FACE_HIDDEN_DIM..(o + 1) * FACE_HIDDEN_DIM];
+                let mut sum = m.b2[o];
+                for i in 0..FACE_HIDDEN_DIM {
+                    sum += row[i] * h[i];
+                }
+                out.values[o] = sum;
+            }
+            out.sanitized();
+            out
+        };
+
+        let contexts = [
+            FaceContext::default(),
+            FaceContext {
+                valence: 0.9,
+                arousal: 0.75,
+                social_smile: 1.0,
+                gaze_x: -0.4,
+                gaze_y: 0.3,
+                ..Default::default()
+            },
+            FaceContext {
+                valence: -0.95,
+                arousal: 0.85,
+                dominance: 0.95,
+                pain: 0.6,
+                effort: 0.9,
+                heart_norm: 0.95,
+                breath_phase: 0.5,
+                speech_energy: 0.8,
+                speech_open: 0.7,
+                ..Default::default()
+            },
+            FaceContext {
+                surprise: 0.95,
+                disgust: 0.45,
+                fatigue: 0.7,
+                fear: 0.8,
+                ..Default::default()
+            },
+        ];
+
+        let mut max_diff = 0.0f32;
+        for ctx in &contexts {
+            let simd = model.predict(ctx);
+            let scalar = predict_scalar_ref(&model, ctx);
+            for c in 0..FACE_MUSCLE_CHANNELS {
+                assert!(simd.values[c].is_finite(), "channel {c} must be finite");
+                let diff = (simd.values[c] - scalar.values[c]).abs();
+                max_diff = max_diff.max(diff);
+                assert!(
+                    diff < 1e-5,
+                    "SIMD vs scalar mismatch at ch={c}: simd={} scalar={} diff={diff}",
+                    simd.values[c],
+                    scalar.values[c]
+                );
+            }
+        }
+        assert!(max_diff < 1e-5);
+
+        // Non-finite inputs must produce strictly finite, sanitized muscle outputs.
+        let bad_ctx = FaceContext {
+            valence: f32::NAN,
+            arousal: f32::INFINITY,
+            dominance: f32::NEG_INFINITY,
+            social_smile: f32::NAN,
+            effort: f32::INFINITY,
+            pain: f32::NEG_INFINITY,
+            surprise: f32::NAN,
+            disgust: f32::INFINITY,
+            heart_norm: f32::NAN,
+            breath_phase: f32::INFINITY,
+            fatigue: f32::NEG_INFINITY,
+            fear: f32::NAN,
+            gaze_x: f32::INFINITY,
+            gaze_y: f32::NEG_INFINITY,
+            speech_energy: f32::NAN,
+            speech_open: f32::INFINITY,
+        };
+        let safe = model.predict(&bad_ctx);
+        assert!(safe.values.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn blend_with_and_override_step_are_bounded_and_isolated() {
+        let base = FaceMuscleState::smile();
+        let mut target = FaceMuscleState::surprised();
+        target.values[52] = -0.6; // bipolar gaze left/right
+        target.values[62] = 0.8; // tongue_out
+
+        // weight 0.0 / negative / non-finite preserve baseline bit-for-bit.
+        for w in [0.0, -0.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut st = base;
+            st.blend_with(&target, w);
+            assert_eq!(st, base, "weight {w} should leave baseline unchanged");
+        }
+
+        // weight 1.0 / >1.0 match target.clamped() bit-for-bit.
+        let mut dirty_target = target;
+        dirty_target.values[0] = f32::NAN;
+        dirty_target.values[57] = 1.8;
+        dirty_target.values[53] = -2.4;
+        for w in [1.0, 2.5] {
+            let mut st = base;
+            st.blend_with(&dirty_target, w);
+            assert_eq!(st, dirty_target.clamped(), "weight {w} should match clamped target");
+            assert!(st.values.iter().all(|v| v.is_finite()));
+        }
+
+        // weight 0.5 interpolates unipolar and bipolar channels smoothly.
+        let mut mid = base;
+        mid.blend_with(&target, 0.5);
+        assert!(mid.values.iter().all(|v| v.is_finite()));
+        for i in 0..FACE_MUSCLE_CHANNELS {
+            let expected = 0.5 * (base.values[i] + target.values[i]);
+            assert!((mid.values[i] - expected).abs() < 1e-6, "ch={i}");
+        }
+
+        // Class-checked override rejects non-BipedFace rigs with zero mutation.
+        let model = FaceInstinct::train_default_starter();
+        let ctx = FaceContext {
+            valence: 0.7,
+            arousal: 0.5,
+            social_smile: 0.8,
+            ..Default::default()
+        };
+        let mut guard_st = base;
+        let err = model
+            .step_checked_with_override(&RigClass::Quadruped, &ctx, &target, 1.0, &mut guard_st, 1.0 / 60.0)
+            .unwrap_err();
+        assert_eq!(
+            err,
+            RigError::ClassMismatch {
+                expected: RigClass::BipedFace,
+                got: RigClass::Quadruped,
+            }
+        );
+        assert_eq!(guard_st, base);
+
+        // override_weight 0.0 matches step_checked bit-for-bit.
+        let mut st_base = FaceMuscleState::neutral();
+        let mut st_zero = FaceMuscleState::neutral();
+        model
+            .step_checked(&RigClass::BipedFace, &ctx, &mut st_base, 1.0 / 60.0)
+            .expect("baseline step");
+        model
+            .step_checked_with_override(&RigClass::BipedFace, &ctx, &target, 0.0, &mut st_zero, 1.0 / 60.0)
+            .expect("zero override step");
+        assert_eq!(st_zero, st_base);
+
+        // Large dt with override_weight 1.0 converges directly onto target.clamped().
+        let mut st_full = FaceMuscleState::neutral();
+        for _ in 0..60 {
+            model
+                .step_checked_with_override(&RigClass::BipedFace, &ctx, &dirty_target, 1.0, &mut st_full, 1.0 / 60.0)
+                .expect("full override step");
+        }
+        assert!(st_full.values.iter().all(|v| v.is_finite()));
+        assert!((st_full.values[57] - 1.0).abs() < 1e-3);
+        assert!((st_full.values[53] - (-1.0)).abs() < 1e-3);
+        assert_eq!(st_full.values[0], 0.0);
+    }
+
+    #[test]
+    fn bilabial_and_labiodental_fast_phonemes_preserve_full_closure() {
+        let fps = 60.0f32;
+        let dt = 1.0 / fps;
+
+        // Fail-before baseline: naive DEFAULT_FACE_TAU_S (65 ms) exponential smoothing
+        // attenuates a 70 ms bilabial stop sandwiched between open vowels far below 0.92.
+        let mut naive_state = 0.0f32;
+        let naive_alpha = 1.0 - (-dt / DEFAULT_FACE_TAU_S).exp();
+        let mut naive_peak = 0.0f32;
+        // 4 frames (66.7 ms) of 70 ms stop from 0.0 vowel baseline.
+        for _ in 0..4 {
+            naive_state += (1.0 - naive_state) * naive_alpha;
+            naive_peak = naive_peak.max(naive_state);
+        }
+        assert!(
+            naive_peak < 0.72,
+            "naive 65ms exponential smoothing should attenuate 70ms bilabial stop below 0.72 (got {naive_peak:.3})"
+        );
+
+        // Pass-after: 70 ms `m`, `b`, `p` stops sandwiched between open vowels seal >= 0.92.
+        for stop in ["m", "b", "p"] {
+            let phonemes = [
+                TimedPhoneme::new("aa", 0.00, 0.14),
+                TimedPhoneme::new(stop, 0.14, 0.21), // 70 ms fast bilabial
+                TimedPhoneme::new("aa", 0.21, 0.35),
+            ];
+            let frames = FaceMuscleState::from_timed_phonemes(&phonemes, fps);
+            assert_eq!(frames.len(), 21);
+
+            let mut max_seal_l = 0.0f32;
+            let mut max_seal_r = 0.0f32;
+            let mut min_jaw_at_seal = 1.0f32;
+            for (i, f) in frames.iter().enumerate() {
+                assert!(f.values.iter().all(|v| v.is_finite()));
+                let t = (i as f32 + 0.5) * dt;
+                if (0.14..=0.21).contains(&t) {
+                    max_seal_l = max_seal_l.max(f.values[44]);
+                    max_seal_r = max_seal_r.max(f.values[45]);
+                    if f.values[44] >= 0.92 {
+                        min_jaw_at_seal = min_jaw_at_seal.min(f.values[57]);
+                    }
+                }
+            }
+            assert!(
+                max_seal_l >= 0.92 && max_seal_r >= 0.92,
+                "70ms bilabial '{stop}' must seal >= 0.92 (got l={max_seal_l:.3}, r={max_seal_r:.3}, naive={naive_peak:.3})"
+            );
+            assert!(
+                min_jaw_at_seal <= BILABIAL_MAX_JAW_OPEN + 1e-4,
+                "70ms bilabial '{stop}' jaw_open at peak seal must close <= {BILABIAL_MAX_JAW_OPEN} (got {min_jaw_at_seal:.3})"
+            );
+            println!(
+                "bilabial '{stop}' 70ms: naive_peak={naive_peak:.3} -> seal_l={max_seal_l:.3} seal_r={max_seal_r:.3} jaw_at_seal={min_jaw_at_seal:.3}"
+            );
+        }
+
+        // Fast 60 ms & 100 ms stops also seal >= 0.92 across 24/30/60/120 fps.
+        for &rate in &[24.0f32, 30.0, 60.0, 120.0] {
+            for &dur in &[0.060f32, 0.100] {
+                let seq = [
+                    TimedPhoneme::new("ah", 0.0, 0.12),
+                    TimedPhoneme::new("p", 0.12, 0.12 + dur),
+                    TimedPhoneme::new("oh", 0.12 + dur, 0.30 + dur),
+                ];
+                let frames = FaceMuscleState::from_timed_phonemes(&seq, rate);
+                let peak = frames.iter().map(|f| f.values[44].min(f.values[45])).fold(0.0f32, f32::max);
+                assert!(
+                    peak >= 0.92,
+                    "bilabial 'p' ({}ms @ {rate}fps) must seal >= 0.92, got {peak:.3}",
+                    dur * 1000.0
+                );
+            }
+        }
+
+        // Labiodental `f` and `v` hold crisp lower-lip-to-upper-teeth contact (not flat bilabial seal).
+        for fric in ["f", "v"] {
+            let phonemes = [
+                TimedPhoneme::new("ee", 0.00, 0.12),
+                TimedPhoneme::new(fric, 0.12, 0.20), // 80 ms labiodental
+                TimedPhoneme::new("aa", 0.20, 0.32),
+            ];
+            let frames = FaceMuscleState::from_timed_phonemes(&phonemes, fps);
+            let mut max_roll = 0.0f32;
+            let mut max_tight = 0.0f32;
+            let mut max_upper = 0.0f32;
+            let mut jaw_at_peak = 1.0f32;
+            let mut lips_at_peak = 1.0f32;
+            for f in &frames {
+                if f.values[38] > max_roll {
+                    max_roll = f.values[38].min(f.values[39]);
+                    max_tight = f.values[42].min(f.values[43]);
+                    max_upper = f.values[14].min(f.values[15]);
+                    jaw_at_peak = f.values[57];
+                    lips_at_peak = f.values[44].max(f.values[45]);
+                }
+            }
+            assert!(
+                max_roll >= LABIODENTAL_ROLL_FLOOR,
+                "labiodental '{fric}' roll_lower_lip must reach >= {LABIODENTAL_ROLL_FLOOR} (got {max_roll:.3})"
+            );
+            assert!(
+                max_tight >= 0.50 && max_upper >= 0.30,
+                "labiodental '{fric}' lip_tighten={max_tight:.3} levator_labii={max_upper:.3}"
+            );
+            assert!(
+                jaw_at_peak <= LABIODENTAL_MAX_JAW_OPEN + 1e-4,
+                "labiodental '{fric}' jaw_open too wide: {jaw_at_peak:.3}"
+            );
+            assert!(
+                lips_at_peak <= LABIODENTAL_MAX_LIPS_TOGETHER + 1e-4,
+                "labiodental '{fric}' over-sealed like bilabial: {lips_at_peak:.3}"
+            );
+            println!(
+                "labiodental '{fric}' 80ms: roll_lower={max_roll:.3} tighten={max_tight:.3} upper_lip={max_upper:.3} jaw={jaw_at_peak:.3} lips_together={lips_at_peak:.3}"
+            );
+        }
+
+        // Empty / invalid inputs never panic.
+        assert!(FaceMuscleState::from_timed_phonemes(&[], 60.0).is_empty());
+        assert!(FaceMuscleState::from_timed_phonemes(&[TimedPhoneme::new("m", 0.0, 0.1)], 0.0).is_empty());
+        assert!(FaceMuscleState::from_timed_phonemes(&[TimedPhoneme::new("m", 0.0, 0.1)], f32::NAN).is_empty());
+        assert!(FaceMuscleState::from_timed_phonemes(&[TimedPhoneme::new("m", f32::NAN, f32::INFINITY)], 60.0).is_empty());
+    }
+
+    #[test]
+    fn biological_timing_profile_onset_stagger_and_organic_asymmetry() {
+        let profile = BiologicalTimingProfile::default();
+        let neutral = FaceMuscleState::neutral();
+        let big_smile = FaceMuscleState::big_smile();
+
+        // Duchenne smile onset reaches peak at ~0.55 s (not instant snap).
+        let s0 = profile.evaluate_transition(&neutral, &big_smile, 0.0);
+        let s_early = profile.evaluate_transition(&neutral, &big_smile, 0.18);
+        let s_mid = profile.evaluate_transition(&neutral, &big_smile, 0.275);
+        let s_peak = profile.evaluate_transition(&neutral, &big_smile, 0.55);
+
+        assert_eq!(s0.values[16], 0.0);
+        assert!(
+            s_early.values[16] > 0.05 && s_early.values[16] < 0.35,
+            "smile at 0.18s should still be ramping biologically: {}",
+            s_early.values[16]
+        );
+        // Staggered Duchenne recruitment: zygomaticus leads cheek raiser & orbicularis oculi.
+        assert!(
+            s_early.values[16] / big_smile.values[16]
+                > s_early.values[28] / big_smile.values[28] + 0.05,
+            "zygomaticus ({:.3}) should lead cheek raiser ({:.3}) during smile onset",
+            s_early.values[16] / big_smile.values[16],
+            s_early.values[28] / big_smile.values[28]
+        );
+        // Subtle L/R onset lead: dominant left leads right during ramp.
+        assert!(
+            s_mid.values[16] > s_mid.values[17],
+            "left zygomaticus ({:.3}) should subtly lead right ({:.3}) at mid-onset",
+            s_mid.values[16],
+            s_mid.values[17]
+        );
+        assert!(
+            (s_peak.values[16] - big_smile.values[16]).abs() < 1e-4,
+            "left zygomaticus should reach peak at 0.55s: got {:.4}, target {:.4}",
+            s_peak.values[16],
+            big_smile.values[16]
+        );
+        assert!(
+            (s_peak.values[28] - big_smile.values[28]).abs() < 1e-4,
+            "cheek raiser should finish Duchenne recruitment at 0.55s: got {:.4}, target {:.4}",
+            s_peak.values[28],
+            big_smile.values[28]
+        );
+
+        // Organic 3%-6% L/R asymmetry across bilateral expression channels (zero robotic mirroring).
+        for &(l, r) in &[(16usize, 17usize), (28, 29), (8, 9), (46, 47)] {
+            let lv = s_peak.values[l];
+            let rv = s_peak.values[r];
+            let frac_diff = (lv - rv).abs() / lv.max(rv).max(1e-6);
+            assert!(
+                (MIN_ORGANIC_ASYMMETRY..=MAX_ORGANIC_ASYMMETRY).contains(&frac_diff),
+                "pair ({l},{r}) asymmetry {frac_diff:.4} outside organic 3%..=6% band (l={lv:.4}, r={rv:.4})"
+            );
+        }
+
+        // Brow raise onset reaches peak near 0.60 s with inner frontalis leading outer frontalis.
+        let mut brow_pose = FaceMuscleState::neutral();
+        brow_pose.values[0] = 0.9;
+        brow_pose.values[1] = 0.9;
+        brow_pose.values[2] = 0.9;
+        brow_pose.values[3] = 0.9;
+        let b_early = profile.evaluate_transition(&neutral, &brow_pose, 0.20);
+        let b_pre = profile.evaluate_transition(&neutral, &brow_pose, 0.45);
+        let b_peak = profile.evaluate_transition(&neutral, &brow_pose, 0.60);
+        assert!(
+            b_early.values[0] > b_early.values[2] + 0.03,
+            "inner frontalis ({:.3}) should lead outer frontalis ({:.3}) at 0.20s",
+            b_early.values[0],
+            b_early.values[2]
+        );
+        assert!(b_pre.values[0] < brow_pose.values[0] * 0.95);
+        assert!((b_peak.values[0] - brow_pose.values[0]).abs() < 1e-4);
+        assert!((b_peak.values[2] - brow_pose.values[2]).abs() < 1e-4);
+
+        // Asymmetry guard must never weaken an airtight bilabial lip seal or full blink.
+        let mut sealed = FaceMuscleState::bilabial_closure_plosive();
+        sealed.values[10] = 1.0;
+        sealed.values[11] = 1.0;
+        profile.apply_asymmetry(&mut sealed);
+        assert!(sealed.values[44] >= 0.92 && sealed.values[45] >= 0.92);
+        assert_eq!(sealed.values[10], 1.0);
+        assert_eq!(sealed.values[11], 1.0);
+
+        // Dominant-side polarity flip mirrors which side leads and carries higher peak.
+        let right_dom = BiologicalTimingProfile {
+            dominant_side: -1.0,
+            ..profile
+        };
+        let r_peak = right_dom.evaluate_transition(&neutral, &big_smile, 0.55);
+        assert!(r_peak.values[17] > r_peak.values[16]);
+
+        // apply_to_face_instinct populates valid finite channel_tau_s (blink < smile < brow).
+        let mut model = FaceInstinct::neutral("bio-timing");
+        profile.apply_to_face_instinct(&mut model);
+        assert!(model.channel_tau_s.iter().all(|&t| t.is_finite() && (MIN_CHANNEL_TAU_S..=MAX_CHANNEL_TAU_S).contains(&t)));
+        assert!(model.channel_tau_s[10] < model.channel_tau_s[16]);
+        assert!(model.channel_tau_s[16] < model.channel_tau_s[0]);
+
+        println!(
+            "BiologicalTimingProfile: smile_0.18s_zygo={:.3} cheek={:.3} | smile_0.55s_l={:.4} r={:.4} asym={:.2}% | brow_0.60s_l={:.4} r={:.4} asym={:.2}%",
+            s_early.values[16],
+            s_early.values[28],
+            s_peak.values[16],
+            s_peak.values[17],
+            ((s_peak.values[16] - s_peak.values[17]).abs() / s_peak.values[16]) * 100.0,
+            b_peak.values[0],
+            b_peak.values[1],
+            ((b_peak.values[0] - b_peak.values[1]).abs() / b_peak.values[0]) * 100.0
+        );
     }
 }

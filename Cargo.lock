@@ -2303,6 +2303,7 @@ dependencies = [
  "foreplay-gdext",
  "foreplay-gdscript",
  "foreplay-ir",
+ "foreplay-kit",
  "foreplay-net",
  "foreplay-persona",
  "foreplay-physics",
@@ -2463,12 +2464,15 @@ name = "foreplay-people"
 version = "0.1.0"
 dependencies = [
  "bevy_math",
+ "bytemuck",
  "foreplay-anatomy",
  "foreplay-motion",
  "foreplay-skin",
  "image",
+ "pollster",
  "rayon",
  "savile",
+ "wgpu",
 ]
 
 [[package]]
@@ -2575,6 +2579,7 @@ dependencies = [
  "foreplay-showcase",
  "foreplay-sim",
  "foreplay-skin",
+ "foreplay-snow",
  "foreplay-soil",
  "foreplay-terrain",
  "foreplay-wetness",
@@ -2603,6 +2608,7 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "foil-core",
+ "foreplay-assets",
  "foreplay-core",
  "foreplay-fauna",
  "foreplay-ir",
@@ -2624,6 +2630,7 @@ name = "foreplay-porthost"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-assets",
  "foreplay-ir",
  "gltf",
  "image",
@@ -2738,7 +2745,9 @@ dependencies = [
  "egui-wgpu",
  "foreplay-anatomy",
  "foreplay-core",
+ "foreplay-eyes",
  "foreplay-ir",
+ "foreplay-people",
  "foreplay-persona",
  "foreplay-platform",
  "image",
@@ -2891,6 +2900,7 @@ dependencies = [
  "foreplay-people",
  "foreplay-persona",
  "foreplay-physics",
+ "foreplay-polyamour",
  "foreplay-powder",
  "foreplay-quarry",
  "foreplay-rail",
@@ -2913,6 +2923,9 @@ dependencies = [
  "half",
  "image",
  "mapsynth",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "pollster",
  "rayon",
  "savile",
@@ -2968,6 +2981,7 @@ dependencies = [
  "cpal",
  "foreplay-crumple",
  "foreplay-gameplay",
+ "foreplay-ground",
  "foreplay-lattice",
  "foreplay-motion",
  "foreplay-soil",
@@ -4212,7 +4226,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 [[package]]
 name = "mapsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/mapsynth?rev=758c3d01eb189a45f954a0d6c4a293e6d80fcc4f#758c3d01eb189a45f954a0d6c4a293e6d80fcc4f"
+source = "git+https://github.com/xirtus/mapsynth?rev=8b407c5f54c63415d3c180255ff3d35b8b10f9b9#8b407c5f54c63415d3c180255ff3d35b8b10f9b9"
 dependencies = [
  "image",
 ]
@@ -4404,7 +4418,7 @@ dependencies = [
 [[package]]
 name = "neptune"
 version = "0.4.0"
-source = "git+https://github.com/xirtus/neptune?rev=4f86433e#4f86433e5767872b8fb1d3bc70040b52150e4e57"
+source = "git+https://github.com/xirtus/neptune?rev=3fa867bb#3fa867bb203f1cdae2bf841da6ea8ba9fe8938e2"
 dependencies = [
  "bevy_math",
  "bytemuck",
@@ -5762,7 +5776,7 @@ dependencies = [
 [[package]]
 name = "savile"
 version = "0.3.0"
-source = "git+https://github.com/xirtus/savile?rev=6a5c66e29f01449dedcb73077939e4e66e77f319#6a5c66e29f01449dedcb73077939e4e66e77f319"
+source = "git+https://github.com/xirtus/savile?rev=c9202781808562b102028e5cb83a234d8f7225e3#c9202781808562b102028e5cb83a234d8f7225e3"
 dependencies = [
  "bevy_math",
 ]

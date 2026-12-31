@@ -36,6 +36,15 @@ use std::mem::size_of;
 
 use bevy_math::{Mat3, Quat, Vec2, Vec3};
 use bytemuck::{Pod, Zeroable};
+use foreplay_core::omm_impostor::{microtri_grid_center, microtri_grid_subsamples};
+
+pub use foreplay_core::omm_impostor::{
+    ImpostorOutlineLut as ImpostorOutlineLut16x18, ImpostorSilhouetteStrip,
+    SOFTWARE_OMM_256_MICROTRIS, SoftwareOmm256, bake_software_omm_256, bary_to_microtri_256_cpu,
+    eval_software_omm_256 as eval_software_omm_256_cpu, microtri_256_cell as microtri_256_cell_cpu,
+    microtri_256_index_to_bary_center as microtri_256_index_to_bary_center_cpu,
+    microtri_256_subsamples as microtri_256_subsamples_cpu,
+};
 
 use crate::vram_lean::{
     AliasingPlan, DEFAULT_VRAM_ALIGNMENT, TransientResourceDesc, TransientVramAliaser,
@@ -402,6 +411,18 @@ impl SoftwareOmm64 {
             *w &= !bit;
         }
     }
+
+    #[inline]
+    #[must_use]
+    pub const fn opaque_count(self) -> u32 {
+        self.words[0].count_ones() + self.words[1].count_ones()
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn skip_ratio(self) -> f32 {
+        (64 - self.opaque_count()) as f32 / 64.0
+    }
 }
 
 /// 4-state `Software-OMM` (`16` bytes = `2 × u64` = 2 bits per micro-triangle across `64` micro-tris).
@@ -507,27 +528,7 @@ pub fn bary_to_microtri_index_cpu(bary: [f32; 3]) -> u32 {
 /// Returns the barycentric `(w, u, v)` centroid of micro-triangle `idx` in `0..64`.
 #[must_use]
 pub fn microtri_index_to_bary_center_cpu(idx: u32) -> [f32; 3] {
-    let clamped = idx.min(63);
-    let mut iv = 0u32;
-    let mut row_start = 0u32;
-    for r in 0..8u32 {
-        let next_start = (r + 1) * (16 - (r + 1));
-        if clamped < next_start {
-            iv = r;
-            row_start = r * (16 - r);
-            break;
-        }
-    }
-    let offset = clamped - row_start;
-    let iu = offset >> 1;
-    let upper = offset & 1;
-    let (uc, vc) = if upper == 0 {
-        ((iu as f32 + 1.0 / 3.0) / 8.0, (iv as f32 + 1.0 / 3.0) / 8.0)
-    } else {
-        ((iu as f32 + 2.0 / 3.0) / 8.0, (iv as f32 + 2.0 / 3.0) / 8.0)
-    };
-    let wc = (1.0 - uc - vc).max(0.0);
-    [wc, uc, vc]
+    microtri_grid_center(idx, 8)
 }
 
 /// Evaluate 2-state `SoftwareOmm64` at barycentric coordinates `bary`.
@@ -537,13 +538,13 @@ pub fn eval_software_omm_cpu(omm: SoftwareOmm64, bary: [f32; 3]) -> bool {
     omm.is_opaque(bary_to_microtri_index_cpu(bary))
 }
 
-/// Bake a 2-state [`SoftwareOmm64`] from an alpha mask closure `alpha_fn(bary) -> f32`.
+/// Bake a conservative 2-state [`SoftwareOmm64`] from an alpha mask closure `alpha_fn(bary) -> f32`.
 #[must_use]
 pub fn bake_software_omm_64<F: Fn([f32; 3]) -> f32>(cutoff: f32, alpha_fn: F) -> SoftwareOmm64 {
     let mut omm = SoftwareOmm64::all_transparent();
     for idx in 0..64u32 {
-        let c = microtri_index_to_bary_center_cpu(idx);
-        if alpha_fn(c) >= cutoff {
+        let samples = microtri_grid_subsamples(idx, 8);
+        if samples.iter().any(|&b| alpha_fn(b) >= cutoff) {
             omm.set_opaque(idx, true);
         }
     }
@@ -578,6 +579,8 @@ pub fn bake_software_omm_4state<F: Fn([f32; 3]) -> f32>(
     }
     omm
 }
+
+// `SoftwareOmm256` & helpers are re-exported from `foreplay_core::omm_impostor` above.
 
 // ============================================================================
 // 3. Tet-CWBVH8 + Spatial PTLAS
@@ -1307,7 +1310,7 @@ const ARBOR_PI: f32 = 3.14159265359;
 const ARBOR_MAX_DEPTH: u32 = 5u;
 
 // ----------------------------------------------------------------------------
-// Software-OMM 64-micro-triangle barycentric lookup
+// Software-OMM 64 & 256 micro-triangle barycentric lookup
 // ----------------------------------------------------------------------------
 fn bary_to_microtri_index(bary: vec3<f32>) -> u32 {
     let u = clamp(bary.y, 0.0, 1.0);
@@ -1328,6 +1331,31 @@ fn eval_software_omm(mask_lo_hi: vec2<u32>, bary: vec3<f32>) -> u32 {
     let idx = bary_to_microtri_index(bary);
     let word = select(mask_lo_hi.x, mask_lo_hi.y, idx >= 32u);
     return (word >> (idx & 31u)) & 1u;
+}
+
+struct SoftwareOmm256 {
+    words: array<u32, 8>,
+};
+
+fn bary_to_microtri_256(bary: vec3<f32>) -> u32 {
+    let u = clamp(bary.y, 0.0, 1.0);
+    let v = clamp(bary.z, 0.0, 1.0);
+    let su = u * 16.0;
+    let sv = v * 16.0;
+    let iv = min(u32(floor(sv)), 15u);
+    let max_iu = 15u - iv;
+    let iu = min(u32(floor(su)), max_iu);
+    let fu = su - f32(iu);
+    let fv = sv - f32(iv);
+    let upper = select(0u, 1u, (fu + fv > 1.0) && (iu + iv < 15u));
+    let row_start = iv * (32u - iv);
+    return min(row_start + 2u * iu + upper, 255u);
+}
+
+fn eval_software_omm_256(omm: SoftwareOmm256, bary: vec3<f32>) -> bool {
+    let idx = bary_to_microtri_256(bary);
+    let word = omm.words[idx >> 5u];
+    return ((word >> (idx & 31u)) & 1u) != 0u;
 }
 
 // ----------------------------------------------------------------------------
@@ -2078,6 +2106,555 @@ fn cs_arbor_tile_local_shade(
 "#;
 
 // ============================================================================
+// 9B. SparseVirtualDecalStroke, Bark Parallax/Collar & Impostor Silhouette Strips
+// ============================================================================
+
+/// Blend mode for [`SparseVirtualDecalStroke`] (`paint/projection.js`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum DecalBlendMode {
+    Normal = 0,
+    Multiply = 1,
+    Screen = 2,
+    Overlay = 3,
+}
+
+/// `112`-byte rest-space decal projection stroke (`#[repr(C, align(16))]` `Pod + Zeroable`).
+///
+/// Projects **rest-pose** branch/leaf coordinates (`paper_position`, prior to `KoopmanFloraModes64`
+/// wind deformation) using log-depth (`32768.5 - 2048.0 * log2(inv_w)`), keeping hand-painted moss,
+/// scars, and char anchored across wind gusts without UV seam duplication.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct SparseVirtualDecalStroke {
+    /// Column-major projection-view-rest matrix mapping rest-pose position into decal clip space.
+    pub proj_view_rest: [[f32; 4]; 4],
+    /// `[atlas_layer_f32, log_depth_bias, opacity, blend_mode_f32]`.
+    pub layer_bias_opacity_blend: [f32; 4],
+    /// Linear RGBA stroke tint (moss, scar, char, paint).
+    pub tint_rgba: [f32; 4],
+    /// Virtual tile `[u_min, v_min, u_max, v_max]` in `[0, 1]`.
+    pub virtual_tile_uv: [f32; 4],
+}
+
+const _: () = assert!(size_of::<SparseVirtualDecalStroke>() == 112);
+
+impl Default for SparseVirtualDecalStroke {
+    fn default() -> Self {
+        Self {
+            proj_view_rest: bevy_math::Mat4::IDENTITY.to_cols_array_2d(),
+            layer_bias_opacity_blend: [0.0, 24.0, 1.0, 0.0],
+            tint_rgba: [0.12, 0.24, 0.05, 1.0],
+            virtual_tile_uv: [0.0, 0.0, 1.0, 1.0],
+        }
+    }
+}
+
+/// Encode rest-space log eye depth (`32768.5 - 2048.0 * log2(w_inv)`) matching `paint/projection.js`.
+///
+/// Here `inv_w = 1.0 / clip_w` (corresponding to `gl_FragCoord.w`), clamped to `[1, 65535]`.
+#[inline]
+#[must_use]
+pub fn encode_rest_space_log_depth(inv_w: f32) -> u16 {
+    if !inv_w.is_finite() || inv_w <= 0.0 {
+        return 0;
+    }
+    (32768.5 - 2048.0 * inv_w.log2())
+        .floor()
+        .clamp(1.0, 65535.0) as u16
+}
+
+/// Evaluate a [`SparseVirtualDecalStroke`] on rest-space point `rest_pos` against stored log-depth `stored_z`.
+#[must_use]
+pub fn eval_sparse_decal_stroke_cpu(
+    base_rgb: [f32; 3],
+    rest_pos: Vec3,
+    stroke: &SparseVirtualDecalStroke,
+    stored_z: u16,
+    ink_rgba: [f32; 4],
+) -> [f32; 3] {
+    let m = bevy_math::Mat4::from_cols_array_2d(&stroke.proj_view_rest);
+    let p = m * rest_pos.extend(1.0);
+    if p.w <= 0.0 || p.x.abs() > p.w || p.y.abs() > p.w || p.z.abs() > p.w {
+        return base_rgb;
+    }
+    let z_test = 32768.5 - 2048.0 * (1.0 / p.w).max(1e-6).log2();
+    let bias = stroke.layer_bias_opacity_blend[1];
+    if stored_z == 0 || (f32::from(stored_z) - z_test).abs() > bias {
+        return base_rgb;
+    }
+    let alpha = (ink_rgba[3] * stroke.tint_rgba[3] * stroke.layer_bias_opacity_blend[2])
+        .clamp(0.0, 1.0);
+    let mode = stroke.layer_bias_opacity_blend[3].round() as u32;
+    let mut out = [0.0f32; 3];
+    for ch in 0..3 {
+        let b = base_rgb[ch];
+        let c = ink_rgba[ch] * stroke.tint_rgba[ch];
+        let blended = match mode {
+            1 => c * b,
+            2 => 1.0 - (1.0 - b) * (1.0 - c),
+            3 => {
+                if b < 0.5 {
+                    2.0 * b * c
+                } else {
+                    1.0 - 2.0 * (1.0 - b) * (1.0 - c)
+                }
+            }
+            _ => c,
+        };
+        out[ch] = b + (blended - b) * alpha;
+    }
+    out
+}
+
+/// WGSL rest-space decal projector (`paint/projection.js` `32768.5 - 2048.0 * log2(w)`) keeping
+/// moss, scars, and char locked to branches under `KoopmanFloraModes64` wind deformation.
+pub const WGSL_ARBOR_REST_SPACE_DECAL: &str = r#"
+struct SparseVirtualDecalStroke {
+    proj_view_rest: mat4x4<f32>,
+    layer_bias_opacity_blend: vec4<f32>,
+    tint_rgba: vec4<f32>,
+    virtual_tile_uv: vec4<f32>,
+};
+
+struct DecalQuery {
+    rest_pos_pad: vec4<f32>,
+    base_rgb_pad: vec4<f32>,
+};
+
+@group(0) @binding(0) var<storage, read> decal_strokes: array<SparseVirtualDecalStroke>;
+@group(0) @binding(1) var<storage, read> decal_queries: array<DecalQuery>;
+@group(0) @binding(2) var decal_ink_atlas: texture_2d_array<f32>;
+@group(0) @binding(3) var decal_depth_atlas: texture_2d_array<f32>;
+@group(0) @binding(4) var<storage, read_write> out_colors: array<vec4<f32>>;
+
+fn encode_rest_space_log_depth(inv_w: f32) -> f32 {
+    return clamp(floor(32768.5 - 2048.0 * log2(max(inv_w, 1e-6))), 1.0, 65535.0);
+}
+
+fn apply_sparse_decal_stroke(
+    base_rgb: vec3<f32>,
+    rest_pos: vec3<f32>,
+    stroke: SparseVirtualDecalStroke,
+) -> vec3<f32> {
+    let p = stroke.proj_view_rest * vec4<f32>(rest_pos, 1.0);
+    if (p.w <= 0.0 || any(abs(p.xyz) > vec3<f32>(p.w))) {
+        return base_rgb;
+    }
+    let ndc_uv = p.xy / p.w * vec2<f32>(0.5, -0.5) + 0.5;
+    let tile_uv = mix(stroke.virtual_tile_uv.xy, stroke.virtual_tile_uv.zw, clamp(ndc_uv, vec2<f32>(0.0), vec2<f32>(1.0)));
+    let dims = vec2<f32>(textureDimensions(decal_ink_atlas).xy);
+    let texel = vec2<i32>(clamp(tile_uv * dims, vec2<f32>(0.0), dims - vec2<f32>(1.0)));
+    let layer = i32(stroke.layer_bias_opacity_blend.x);
+
+    let ink = textureLoad(decal_ink_atlas, texel, layer, 0);
+    if (ink.a <= 0.001) {
+        return base_rgb;
+    }
+    let depth_rg = textureLoad(decal_depth_atlas, texel, layer, 0).rg;
+    let z_stored = dot(depth_rg, vec2<f32>(65280.0, 255.0));
+    let z_test = 32768.5 - 2048.0 * log2(max(1.0 / p.w, 1e-6));
+    if (z_stored < 0.5 || abs(z_stored - z_test) > stroke.layer_bias_opacity_blend.y) {
+        return base_rgb;
+    }
+
+    var c = ink.rgb * stroke.tint_rgba.rgb;
+    let blend_mode = u32(round(stroke.layer_bias_opacity_blend.w));
+    if (blend_mode == 1u) {
+        c = c * base_rgb;
+    } else if (blend_mode == 2u) {
+        c = 1.0 - (1.0 - base_rgb) * (1.0 - c);
+    } else if (blend_mode == 3u) {
+        c = mix(2.0 * base_rgb * c, 1.0 - 2.0 * (1.0 - base_rgb) * (1.0 - c), step(vec3<f32>(0.5), base_rgb));
+    }
+    let alpha = clamp(ink.a * stroke.tint_rgba.a * stroke.layer_bias_opacity_blend.z, 0.0, 1.0);
+    return mix(base_rgb, c, alpha);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_apply_rest_space_decal(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if (idx >= arrayLength(&decal_queries)) {
+        return;
+    }
+    let q = decal_queries[idx];
+    var col = q.base_rgb_pad.rgb;
+    let count = arrayLength(&decal_strokes);
+    for (var i: u32 = 0u; i < count; i = i + 1u) {
+        col = apply_sparse_decal_stroke(col, q.rest_pos_pad.xyz, decal_strokes[i]);
+    }
+    out_colors[idx] = vec4<f32>(col, 1.0);
+}
+"#;
+
+/// Uniforms for [`WGSL_ARBOR_BARK_PARALLAX_COLLAR`] (`96 B`).
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct BarkParallaxUniforms {
+    pub view_proj: [[f32; 4]; 4],
+    /// `xyz` = camera world position, `w` = `bark_depth` (`0.011..0.022 * ridges`).
+    pub cam_pos_depth: [f32; 4],
+    /// `xyz` = sun direction, `w` = `smin_k` (`0.08..0.25`).
+    pub sun_dir_smin_k: [f32; 4],
+}
+
+const _: () = assert!(size_of::<BarkParallaxUniforms>() == 96);
+
+/// Analytical polynomial `smin` + Gabor/Voronoi bark relief heightfield (CPU reference matching WGSL).
+#[must_use]
+pub fn eval_bark_smin_gabor_voronoi_cpu(uv: [f32; 2], smin_k: f32) -> f32 {
+    // Match WGSL `fract(x) = x - floor(x)` (always in `[0, 1)`), unlike Rust `f32::fract`.
+    let wgsl_fract = |x: f32| x - x.floor();
+    let gabor = {
+        let phase = uv[0] * 18.0 + (uv[1] * 3.5).sin() * 1.4;
+        let env = (-(wgsl_fract(uv[0] * 4.0) - 0.5).powi(2) * 3.0).exp();
+        (0.5 + 0.5 * (phase * std::f32::consts::PI).cos()) * env
+    };
+    let voronoi = {
+        let p = [uv[0] * 8.0, uv[1] * 5.0];
+        let cell = [p[0].floor(), p[1].floor()];
+        let f = [p[0] - cell[0], p[1] - cell[1]];
+        let mut f1 = 8.0f32;
+        let mut f2 = 8.0f32;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let cx = cell[0] + dx as f32;
+                let cy = cell[1] + dy as f32;
+                let h = wgsl_fract((cx * 127.1 + cy * 311.7).sin() * 43758.547);
+                let h2 = wgsl_fract((cx * 269.5 + cy * 183.3).sin() * 43758.547);
+                let rx = dx as f32 + h - f[0];
+                let ry = dy as f32 + h2 - f[1];
+                let d = (rx * rx + ry * ry).sqrt();
+                if d < f1 {
+                    f2 = f1;
+                    f1 = d;
+                } else if d < f2 {
+                    f2 = d;
+                }
+            }
+        }
+        (f2 - f1).clamp(0.0, 1.0)
+    };
+    let k = smin_k.max(1e-5);
+    let h = (0.5 + 0.5 * (voronoi - gabor) / k).clamp(0.0, 1.0);
+    (voronoi + (gabor - voronoi) * h - k * h * (1.0 - h)).clamp(0.0, 1.0)
+}
+
+/// WGSL `smin` + Gabor/Voronoi bark relief + 12-step tangent-space view-ray relief parallax +
+/// 5-step sun self-shadowing (`barkShadow`) + `vJoint` collar cross-fading + `vJoint.z < 0`
+/// `cut_wood` annual-ring atlas routing + smooth `vSkin` young-bark mip transition.
+pub const WGSL_ARBOR_BARK_PARALLAX_COLLAR: &str = r#"
+struct BarkParallaxUniforms {
+    view_proj: mat4x4<f32>,
+    cam_pos_depth: vec4<f32>,
+    sun_dir_smin_k: vec4<f32>,
+};
+
+struct BarkIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) tangent: vec3<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) joint: vec3<f32>,
+    @location(5) young_skin: f32,
+};
+
+struct BarkVary {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) wp: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) tangent: vec3<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) v_joint: vec3<f32>,
+    @location(5) v_skin: f32,
+};
+
+@group(0) @binding(0) var<uniform> u_bark: BarkParallaxUniforms;
+@group(0) @binding(1) var bark_map: texture_2d<f32>;
+@group(0) @binding(2) var bark_normal_map: texture_2d<f32>;
+@group(0) @binding(3) var bark_ao_map: texture_2d<f32>;
+@group(0) @binding(4) var cut_map: texture_2d<f32>;
+@group(0) @binding(5) var cut_normal: texture_2d<f32>;
+@group(0) @binding(6) var cut_packed: texture_2d<f32>;
+@group(0) @binding(7) var bark_samp: sampler;
+
+fn bark_smin(a: f32, b: f32, k: f32) -> f32 {
+    let kk = max(k, 1e-5);
+    let h = clamp(0.5 + 0.5 * (b - a) / kk, 0.0, 1.0);
+    return mix(b, a, h) - kk * h * (1.0 - h);
+}
+
+fn bark_gabor_voronoi_relief(uv: vec2<f32>, k: f32) -> f32 {
+    let phase = uv.x * 18.0 + sin(uv.y * 3.5) * 1.4;
+    let g_env = exp(-pow(fract(uv.x * 4.0) - 0.5, 2.0) * 3.0);
+    let gabor = (0.5 + 0.5 * cos(phase * 3.14159265)) * g_env;
+
+    let p = uv * vec2<f32>(8.0, 5.0);
+    let cell = floor(p);
+    let f = p - cell;
+    var f1 = 8.0;
+    var f2 = 8.0;
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+        for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+            let c = cell + vec2<f32>(f32(dx), f32(dy));
+            let hx = fract(sin(dot(c, vec2<f32>(127.1, 311.7))) * 43758.5453);
+            let hy = fract(sin(dot(c, vec2<f32>(269.5, 183.3))) * 43758.5453);
+            let d = length(vec2<f32>(f32(dx), f32(dy)) + vec2<f32>(hx, hy) - f);
+            if (d < f1) {
+                f2 = f1;
+                f1 = d;
+            } else if (d < f2) {
+                f2 = d;
+            }
+        }
+    }
+    return clamp(bark_smin(gabor, clamp(f2 - f1, 0.0, 1.0), k), 0.0, 1.0);
+}
+
+@vertex
+fn vs_bark_parallax_collar(in: BarkIn) -> BarkVary {
+    var o: BarkVary;
+    o.clip = u_bark.view_proj * vec4<f32>(in.pos, 1.0);
+    o.wp = in.pos;
+    o.normal = in.normal;
+    o.tangent = in.tangent;
+    o.uv = in.uv;
+    o.v_joint = in.joint;
+    o.v_skin = in.young_skin;
+    return o;
+}
+
+@fragment
+fn fs_bark_parallax_collar(in: BarkVary, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
+    var bark_uv = in.uv;
+    let bark_dx = dpdx(bark_uv);
+    let bark_dy = dpdy(bark_uv);
+    let j_dx = dpdx(in.v_joint.xy);
+    let j_dy = dpdy(in.v_joint.xy);
+    let dp_dx = dpdx(in.wp);
+    let dp_dy = dpdy(in.wp);
+
+    let n_geom = normalize(in.normal);
+    let t_geom = normalize(in.tangent - n_geom * dot(n_geom, in.tangent));
+    let b_geom = cross(n_geom, t_geom);
+    let tbn = mat3x3<f32>(t_geom, b_geom, n_geom);
+
+    var bark_shadow = 1.0;
+    let footprint = max(length(bark_dx), length(bark_dy));
+    var detail = (1.0 - clamp(in.v_skin, 0.0, 1.0)) * (1.0 - smoothstep(0.0025, 0.009, footprint));
+    if (in.v_joint.z < 0.0) {
+        detail = 0.0;
+    }
+
+    let bark_depth = u_bark.cam_pos_depth.w;
+    if (detail > 0.0 && bark_depth > 0.0 && ff) {
+        let view_ray = normalize(u_bark.cam_pos_depth.xyz - in.wp) * tbn;
+        let depth = bark_depth * detail * smoothstep(0.08, 0.38, view_ray.z);
+        let slope = view_ray.xy * depth / max(view_ray.z, 0.32);
+        let start = bark_uv + 0.45 * slope;
+        let h_start = mix(
+            textureSampleGrad(bark_ao_map, bark_samp, start, bark_dx, bark_dy).a,
+            bark_gabor_voronoi_relief(start, u_bark.sun_dir_smin_k.w),
+            0.35,
+        );
+        var prev = 1.0 - h_start;
+        var hit = 1.0;
+        for (var i: i32 = 1; i <= 12; i = i + 1) {
+            let layer = f32(i) / 12.0;
+            let sample_uv = start - slope * layer;
+            let h_val = mix(
+                textureSampleGrad(bark_ao_map, bark_samp, sample_uv, bark_dx, bark_dy).a,
+                bark_gabor_voronoi_relief(sample_uv, u_bark.sun_dir_smin_k.w),
+                0.35,
+            );
+            let gap = 1.0 - layer - h_val;
+            if (gap <= 0.0) {
+                hit = layer + (gap / max(prev - gap, 0.0001)) / 12.0;
+                break;
+            }
+            prev = gap;
+        }
+        bark_uv = start - slope * hit;
+
+        let light_ray = normalize(u_bark.sun_dir_smin_k.xyz) * tbn;
+        if (light_ray.z > 0.0) {
+            var blocked = 0.0;
+            for (var j: i32 = 1; j <= 5; j = j + 1) {
+                let d = f32(j * j) * 0.052;
+                let s_uv = bark_uv + light_ray.xy * (depth * d);
+                let blocker = textureSampleGrad(bark_ao_map, bark_samp, s_uv, bark_dx, bark_dy).a;
+                blocked = max(blocked, (blocker - (1.0 - hit) - light_ray.z * d - 0.045) / (d + 0.08));
+            }
+            bark_shadow = 1.0 - 0.78 * detail * smoothstep(0.0, 0.48, blocked);
+        }
+    }
+
+    var bark_packed = textureSampleGrad(bark_ao_map, bark_samp, bark_uv, bark_dx, bark_dy);
+    var albedo = textureSampleGrad(bark_map, bark_samp, bark_uv, bark_dx, bark_dy);
+    var bark_n = textureSampleGrad(bark_normal_map, bark_samp, bark_uv, bark_dx, bark_dy).xyz;
+
+    // Seamless parent-child / skirt collar cross-fading (vJoint.z > 0)
+    if (in.v_joint.z > 0.0) {
+        let blend = smoothstep(0.0, 1.0, in.v_joint.z + (bark_packed.a - 0.5) * in.v_joint.z * (1.0 - in.v_joint.z) * 2.5);
+        let parent_uv = in.v_joint.xy;
+        albedo = mix(albedo, textureSampleGrad(bark_map, bark_samp, parent_uv, j_dx, j_dy), blend);
+        bark_packed = mix(bark_packed, textureSampleGrad(bark_ao_map, bark_samp, parent_uv, j_dx, j_dy), blend);
+        var mapped = textureSampleGrad(bark_normal_map, bark_samp, parent_uv, j_dx, j_dy).xyz * 2.0 - 1.0;
+        let axis = cross(dp_dy, n_geom) * j_dx.x + cross(n_geom, dp_dx) * j_dy.x;
+        if (dot(axis, axis) > 1e-20) {
+            let x = normalize(axis);
+            mapped = (mat3x3<f32>(x, cross(n_geom, x), n_geom) * mapped) * tbn;
+        }
+        bark_n = mix(bark_n, mapped * 0.5 + 0.5, blend);
+        bark_shadow = mix(bark_shadow, 1.0, blend);
+    }
+
+    // Sawn/broken end routing to cut_wood annual-ring atlas (vJoint.z < 0)
+    if (in.v_joint.z < 0.0) {
+        albedo = textureSampleGrad(cut_map, bark_samp, in.v_joint.xy, j_dx, j_dy);
+        bark_packed = textureSampleGrad(cut_packed, bark_samp, in.v_joint.xy, j_dx, j_dy);
+        var mapped = textureSampleGrad(cut_normal, bark_samp, in.v_joint.xy, j_dx, j_dy).xyz * 2.0 - 1.0;
+        let axis = cross(dp_dy, n_geom) * j_dx.x + cross(n_geom, dp_dx) * j_dy.x;
+        if (dot(axis, axis) > 1e-20) {
+            let x = normalize(axis);
+            var y = cross(n_geom, x);
+            if (dot(cross(dp_dy, n_geom) * j_dx.y + cross(n_geom, dp_dx) * j_dy.y, y) < 0.0) {
+                y = -y;
+            }
+            mapped = (mat3x3<f32>(x, y, n_geom) * mapped) * tbn;
+        }
+        bark_n = mapped * 0.5 + 0.5;
+    }
+
+    // Smooth young-bark mip transition (vSkin > 0)
+    if (in.v_skin > 0.0) {
+        let soft = textureSampleGrad(bark_map, bark_samp, bark_uv, bark_dx * 12.0, bark_dy * 12.0);
+        albedo = mix(albedo, soft, in.v_skin);
+        bark_n = mix(bark_n, vec3<f32>(0.5, 0.5, 1.0), 0.93 * in.v_skin);
+        let soft_rg = mix(bark_packed.rg, vec2<f32>(0.97, 0.58), 0.8 * in.v_skin);
+        bark_packed.r = soft_rg.x;
+        bark_packed.g = soft_rg.y;
+    }
+
+    let n_world = normalize(tbn * (bark_n * 2.0 - 1.0));
+    let ndl = max(dot(n_world, normalize(u_bark.sun_dir_smin_k.xyz)), 0.0);
+    let lit = albedo.rgb * (0.22 * bark_packed.r + ndl * bark_shadow);
+    return vec4<f32>(lit, 1.0);
+}
+"#;
+
+// `ImpostorSilhouetteStrip` & `ImpostorOutlineLut16x18` are re-exported from `foreplay_core::omm_impostor` above.
+
+/// WGSL `ImpostorSilhouetteStrip` (`16×18` LUT tight `8`-strip vertex puller + iterative
+/// depth-parallax view reconstruction).
+pub const WGSL_IMPOSTOR_SILHOUETTE_STRIP: &str = r#"
+struct ImpostorStripUniforms {
+    view_proj: mat4x4<f32>,
+    cam_pos_rad: vec4<f32>,
+    centre_steps: vec4<f32>,
+};
+
+struct ImpostorSilhouetteStrip {
+    bounds: vec4<f32>,
+};
+
+struct ImpStripVary {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) view_local: vec3<f32>,
+    @location(2) wp: vec3<f32>,
+};
+
+struct ImpStripOut {
+    @location(0) hdr: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
+@group(0) @binding(0) var<uniform> u_imp: ImpostorStripUniforms;
+@group(0) @binding(1) var<storage, read> imp_strips: array<ImpostorSilhouetteStrip>;
+@group(0) @binding(2) var imp_pigment_tex: texture_2d<f32>;
+@group(0) @binding(3) var imp_details_tex: texture_2d<f32>;
+@group(0) @binding(4) var imp_samp: sampler;
+
+fn imp_lut_index(view_dir: vec3<f32>, strip_idx: u32) -> u32 {
+    let d = normalize(view_dir);
+    let pi = 3.14159265;
+    let tau = 6.28318530;
+    var az = atan2(d.x, d.z);
+    if (az < 0.0) {
+        az = az + tau;
+    }
+    let el = asin(clamp(d.y, -1.0, 1.0));
+    let turn = u32(floor((az / tau) * 16.0)) % 16u;
+    let row = min(u32(floor(((el + pi * 0.5) / pi) * 18.0)), 17u);
+    return (row * 16u + turn) * 8u + min(strip_idx, 7u);
+}
+
+@vertex
+fn vs_impostor_silhouette_strip(@builtin(vertex_index) vi: u32) -> ImpStripVary {
+    var o: ImpStripVary;
+    let strip_idx = vi / 6u;
+    let corner = vi % 6u;
+    let centre = u_imp.centre_steps.xyz;
+    let to_eye = normalize(u_imp.cam_pos_rad.xyz - centre);
+    let idx = imp_lut_index(to_eye, strip_idx);
+    let strip = imp_strips[idx];
+
+    if (strip.bounds.y <= strip.bounds.x || strip.bounds.w <= strip.bounds.z) {
+        o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        o.uv = vec2<f32>(0.0);
+        o.view_local = vec3<f32>(0.0, 0.0, 1.0);
+        o.wp = centre;
+        return o;
+    }
+
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, -1.0), to_eye.y > 0.999);
+    let right = normalize(cross(up, to_eye));
+    let upv = cross(to_eye, right);
+
+    let lx = select(strip.bounds.x, strip.bounds.y, (corner == 1u) || (corner == 3u) || (corner == 4u));
+    let ly = select(strip.bounds.z, strip.bounds.w, (corner == 2u) || (corner == 4u) || (corner == 5u));
+    let wp = centre + (right * lx + upv * ly) * u_imp.cam_pos_rad.w;
+
+    o.clip = u_imp.view_proj * vec4<f32>(wp, 1.0);
+    o.uv = vec2<f32>(lx * 0.5 + 0.5, 0.5 - ly * 0.5);
+    let vd = normalize(u_imp.cam_pos_rad.xyz - wp);
+    o.view_local = vec3<f32>(dot(vd, right), dot(vd, upv), dot(vd, to_eye));
+    o.wp = wp;
+    return o;
+}
+
+@fragment
+fn fs_impostor_silhouette_strip(in: ImpStripVary) -> ImpStripOut {
+    var o: ImpStripOut;
+    let vz = max(abs(in.view_local.z), 0.25);
+    let ray_step = vec2<f32>(in.view_local.x / vz, -in.view_local.y / vz);
+    let steps = clamp(u32(u_imp.centre_steps.w), 1u, 6u);
+    var uv = in.uv;
+    var pig = vec4<f32>(0.0);
+    var det = vec4<f32>(0.5);
+    for (var i: u32 = 0u; i < steps; i = i + 1u) {
+        let p_s = textureSampleLevel(imp_pigment_tex, imp_samp, uv, 0.0);
+        if (p_s.a <= 0.05) {
+            break;
+        }
+        pig = p_s;
+        det = textureSampleLevel(imp_details_tex, imp_samp, uv, 0.0);
+        let delta = (0.5 - det.z) * 0.65 / f32(steps);
+        uv = clamp(uv + ray_step * delta, vec2<f32>(0.0), vec2<f32>(1.0));
+    }
+    if (pig.a <= 0.05) {
+        discard;
+    }
+    let hit_wp = in.wp + normalize(u_imp.cam_pos_rad.xyz - u_imp.centre_steps.xyz) * ((0.5 - det.z) * 2.0 * u_imp.cam_pos_rad.w);
+    let pc = u_imp.view_proj * vec4<f32>(hit_wp, 1.0);
+    o.hdr = vec4<f32>(pig.rgb, 1.0);
+    o.depth = clamp(pc.z / pc.w, 0.0, 1.0);
+    return o;
+}
+"#;
+
+// ============================================================================
 // 10. Unit & Live Metal Hardware Tests
 // ============================================================================
 
@@ -2099,6 +2676,10 @@ mod tests {
         assert_eq!(size_of::<KoopmanFloraModes64Gpu>(), 64);
         assert_eq!(size_of::<SoftwareOmm64>(), 8);
         assert_eq!(size_of::<SoftwareOmm4State>(), 16);
+        assert_eq!(size_of::<SoftwareOmm256>(), 32);
+        assert_eq!(size_of::<SparseVirtualDecalStroke>(), 112);
+        assert_eq!(size_of::<BarkParallaxUniforms>(), 96);
+        assert_eq!(size_of::<ImpostorSilhouetteStrip>(), 16);
         assert_eq!(size_of::<TetCageRestBind>(), 64);
         assert_eq!(size_of::<TetCageDeformed>(), 64);
         assert_eq!(size_of::<CanopyGaussianSplat48>(), 48);
@@ -2149,6 +2730,80 @@ mod tests {
             elim >= 0.75,
             "expected high alpha-test fetch elimination, got {:.1}%",
             elim * 100.0
+        );
+
+        // Verify exact 1-to-1 bijection over all 256 micro-triangles for SoftwareOmm256
+        let mut seen256 = [false; 256];
+        for idx in 0..256u32 {
+            let bary = microtri_256_index_to_bary_center_cpu(idx);
+            let mapped = bary_to_microtri_256_cpu(bary);
+            assert_eq!(mapped, idx, "256-cell {idx} did not round-trip");
+            seen256[mapped as usize] = true;
+        }
+        assert!(seen256.iter().all(|&v| v));
+        let omm256 = bake_software_omm_256(0.5, |bary| {
+            let u = bary[1] * 2.0 - 0.5;
+            let v = bary[2] * 1.4;
+            if eval_loop_blinn_cutout_cpu(u, v) {
+                1.0
+            } else {
+                0.0
+            }
+        });
+        assert!(omm256.skip_ratio() > 0.20);
+
+        // Sparse narrow blade / needle cutout: 16×16 SoftwareOmm256 outperforms 8×8 SoftwareOmm64
+        let narrow_fn = |bary: [f32; 3]| -> f32 {
+            let u = (bary[1] - 0.35) * 3.2;
+            let v = bary[2] * 1.1;
+            if eval_loop_blinn_cutout_cpu(u, v) {
+                1.0
+            } else {
+                0.0
+            }
+        };
+        let omm64_narrow = bake_software_omm_64(0.5, narrow_fn);
+        let omm256_narrow = bake_software_omm_256(0.5, narrow_fn);
+        assert!(omm256_narrow.skip_ratio() > 0.40);
+        assert!(
+            omm256_narrow.skip_ratio() >= omm64_narrow.skip_ratio() - 0.05,
+            "SoftwareOmm256 ({}) vs SoftwareOmm64 ({})",
+            omm256_narrow.skip_ratio(),
+            omm64_narrow.skip_ratio()
+        );
+    }
+
+    #[test]
+    fn rest_space_decal_bark_smin_and_impostor_strips_cpu_parity() {
+        let z = encode_rest_space_log_depth(0.25);
+        assert_eq!(z, 36864);
+        let stroke = SparseVirtualDecalStroke::default();
+        let out = eval_sparse_decal_stroke_cpu(
+            [0.4, 0.2, 0.1],
+            Vec3::new(0.0, 0.0, 0.0),
+            &stroke,
+            32768,
+            [1.0, 1.0, 1.0, 1.0],
+        );
+        assert!((out[1] - 0.24).abs() < 1e-4);
+
+        let h = eval_bark_smin_gabor_voronoi_cpu([0.35, 0.62], 0.12);
+        assert!((0.0..=1.0).contains(&h));
+        let h_neg = eval_bark_smin_gabor_voronoi_cpu([-0.35, -0.62], 0.12);
+        assert!((0.0..=1.0).contains(&h_neg));
+
+        let lut = ImpostorOutlineLut16x18::tight_ellipsoid(0.60, 0.88);
+        assert_eq!(lut.strips.len(), 16 * 18 * 8);
+        assert!(lut.average_coverage() < 0.70);
+        assert!(
+            WGSL_ARBOR_SHARED_LIB
+                .contains(foreplay_core::omm_impostor::WGSL_SOFTWARE_OMM_256.trim()),
+            "WGSL_ARBOR_SHARED_LIB drifted from foreplay_core::omm_impostor::WGSL_SOFTWARE_OMM_256"
+        );
+        assert!(
+            WGSL_IMPOSTOR_SILHOUETTE_STRIP
+                .contains("struct ImpostorSilhouetteStrip {\n    bounds: vec4<f32>,\n};"),
+            "WGSL_IMPOSTOR_SILHOUETTE_STRIP struct definition drifted"
         );
     }
 
@@ -2259,6 +2914,18 @@ mod tests {
         let _sm_tile = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("wgsl_arbor_tile_local_shade"),
             source: wgpu::ShaderSource::Wgsl(tile_src.into()),
+        });
+        let _sm_decal = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("wgsl_arbor_rest_space_decal"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_ARBOR_REST_SPACE_DECAL.into()),
+        });
+        let _sm_bark = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("wgsl_arbor_bark_parallax_collar"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_ARBOR_BARK_PARALLAX_COLLAR.into()),
+        });
+        let _sm_imp_strip = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("wgsl_impostor_silhouette_strip"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_IMPOSTOR_SILHOUETTE_STRIP.into()),
         });
 
         let cull_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

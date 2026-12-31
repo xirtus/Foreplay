@@ -24,7 +24,7 @@ use crate::motion::bend_fingers;
 use crate::together::Partner;
 use crate::{Person, PoseSpec, Side};
 use bevy_math::{Quat, Vec3};
-use foreplay_motion::using::{Able, Cue, Lies, Now};
+use foreplay_motion::using::{Able, Cue, Lies, Now, UseMood};
 
 /// How index and middle finger, thumb and the others bend round a cigarette.
 const PINCH: [f32; 5] = [0.35, 0.16, 0.20, 0.42, 0.50];
@@ -175,17 +175,87 @@ impl User {
     /// What the face does with it. Feelings go on top.
     #[must_use]
     pub fn face(&self, now: &Now) -> FaceMuscles {
+        let clamp01 = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        let add_pair = |dst: &mut [f32; 2], by: [f32; 2]| {
+            dst[0] = clamp01(dst[0] + by[0]);
+            dst[1] = clamp01(dst[1] + by[1]);
+        };
         let mut m = FaceMuscles {
-            jaw_open: now.jaw,
+            jaw_open: clamp01(now.jaw),
             ..FaceMuscles::default()
         };
-        m.orbicularis_oris = [0.8 * now.purse; 2];
-        m.funnel = [0.35 * now.purse; 2];
+        let purse = clamp01(now.purse);
+        m.orbicularis_oris = [clamp01(0.8 * purse); 2];
+        m.funnel = [clamp01(0.35 * purse); 2];
         match now.cue {
             Cue::Draw | Cue::Light => m.cheek_suck = [0.55; 2],
-            Cue::BreatheOut => m.cheek_puff = [0.15 * (1.0 - now.into); 2],
+            Cue::BreatheOut => m.cheek_puff = [clamp01(0.15 * (1.0 - now.into)); 2],
             Cue::Swallow => m.blink = [0.35; 2],
             _ => {}
+        }
+
+        // Layer subtle beat-mood FACS expressions without breaking sip/swallow jaw/lip contact.
+        let free_lips = (1.0 - purse).clamp(0.0, 1.0);
+        match now.mood {
+            UseMood::Neutral => {}
+            UseMood::Savor => {
+                add_pair(&mut m.blink, [0.22; 2]);
+                add_pair(&mut m.zygomaticus_major, [0.18; 2]);
+                add_pair(&mut m.cheek_raiser, [0.16; 2]);
+                add_pair(&mut m.orbicularis_oculi, [0.10; 2]);
+            }
+            UseMood::Relief => {
+                add_pair(&mut m.frontalis_inner, [0.18; 2]);
+                add_pair(&mut m.zygomaticus_major, [0.20; 2]);
+                add_pair(&mut m.blink, [0.08; 2]);
+                add_pair(&mut m.cheek_puff, [0.08 * (1.0 - 0.5 * clamp01(now.into)); 2]);
+            }
+            UseMood::Focus => {
+                add_pair(&mut m.corrugator, [0.24; 2]);
+                add_pair(&mut m.orbicularis_oculi, [0.18; 2]);
+                add_pair(&mut m.lip_press, [0.16 * free_lips; 2]);
+            }
+            UseMood::Relaxed => {
+                add_pair(&mut m.zygomaticus_major, [0.12; 2]);
+                add_pair(&mut m.cheek_raiser, [0.08; 2]);
+                add_pair(&mut m.frontalis_outer, [0.05; 2]);
+            }
+            UseMood::Pleased => {
+                add_pair(&mut m.zygomaticus_major, [0.30; 2]);
+                add_pair(&mut m.cheek_raiser, [0.20; 2]);
+                add_pair(&mut m.orbicularis_oculi, [0.14; 2]);
+            }
+            UseMood::Chat => {
+                add_pair(&mut m.frontalis_inner, [0.10; 2]);
+                add_pair(&mut m.frontalis_outer, [0.14; 2]);
+                add_pair(&mut m.zygomaticus_major, [0.22; 2]);
+                add_pair(&mut m.cheek_raiser, [0.12; 2]);
+            }
+            UseMood::Wry => {
+                add_pair(&mut m.zygomaticus_major, [0.28, 0.08]);
+                add_pair(&mut m.buccinator, [0.12, 0.05]);
+                add_pair(&mut m.orbicularis_oculi, [0.14, 0.06]);
+                add_pair(&mut m.frontalis_outer, [0.12, 0.0]);
+            }
+        }
+
+        // Smooth continuous affect modulation across beat transitions.
+        let happy = clamp01(now.affect[0]);
+        let sad = clamp01(now.affect[1]);
+        let angry = clamp01(now.affect[2]);
+        let surprised = clamp01(now.affect[5]);
+        if happy > 0.0 {
+            add_pair(&mut m.zygomaticus_major, [0.14 * happy; 2]);
+            add_pair(&mut m.cheek_raiser, [0.10 * happy; 2]);
+        }
+        if sad > 0.0 {
+            add_pair(&mut m.frontalis_inner, [0.12 * sad; 2]);
+        }
+        if angry > 0.0 {
+            add_pair(&mut m.corrugator, [0.18 * angry; 2]);
+        }
+        if surprised > 0.0 {
+            add_pair(&mut m.frontalis_outer, [0.10 * surprised; 2]);
         }
         m
     }
@@ -284,5 +354,93 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn use_mood_layers_distinct_finite_facs_expressions() {
+        let person = Person::random(1).unwrap();
+        let user = User::new(&person).unwrap();
+        let make = |mood: UseMood| {
+            let now = Now {
+                mood,
+                affect: mood.feels(),
+                ..Now::default()
+            };
+            user.face(&now)
+        };
+        let neutral = make(UseMood::Neutral);
+        let savor = make(UseMood::Savor);
+        let relief = make(UseMood::Relief);
+        let focus = make(UseMood::Focus);
+        let relaxed = make(UseMood::Relaxed);
+        let pleased = make(UseMood::Pleased);
+        let chat = make(UseMood::Chat);
+        let wry = make(UseMood::Wry);
+
+        assert_eq!(neutral, FaceMuscles::default());
+
+        let moods = [
+            ("Savor", savor),
+            ("Relief", relief),
+            ("Focus", focus),
+            ("Relaxed", relaxed),
+            ("Pleased", pleased),
+            ("Chat", chat),
+            ("Wry", wry),
+        ];
+        for (name, f) in &moods {
+            assert_ne!(*f, neutral, "{name} should differ from Neutral");
+            for v in [
+                f.frontalis_inner[0],
+                f.frontalis_inner[1],
+                f.frontalis_outer[0],
+                f.frontalis_outer[1],
+                f.corrugator[0],
+                f.corrugator[1],
+                f.orbicularis_oculi[0],
+                f.orbicularis_oculi[1],
+                f.blink[0],
+                f.blink[1],
+                f.zygomaticus_major[0],
+                f.zygomaticus_major[1],
+                f.buccinator[0],
+                f.buccinator[1],
+                f.cheek_raiser[0],
+                f.cheek_raiser[1],
+                f.cheek_puff[0],
+                f.cheek_puff[1],
+                f.lip_press[0],
+                f.lip_press[1],
+                f.jaw_open,
+            ] {
+                assert!(v.is_finite() && (0.0..=1.0).contains(&v), "{name}: {v}");
+            }
+        }
+
+        // Key mood signatures are distinct from one another.
+        assert_ne!(savor, relief);
+        assert_ne!(savor, focus);
+        assert_ne!(savor, relaxed);
+        assert_ne!(relief, focus);
+        assert_ne!(relief, relaxed);
+        assert_ne!(focus, relaxed);
+        assert!(savor.blink[0] > 0.0 && savor.zygomaticus_major[0] > 0.0 && savor.cheek_raiser[0] > 0.0);
+        assert!(relief.frontalis_inner[0] > 0.0 && relief.zygomaticus_major[0] > 0.0 && relief.cheek_puff[0] > 0.0);
+        assert!(focus.corrugator[0] > 0.0 && focus.orbicularis_oculi[0] > 0.0 && focus.lip_press[0] > 0.0);
+        assert!(wry.zygomaticus_major[0] > wry.zygomaticus_major[1]);
+
+        // Drinking sip/swallow lip and jaw muscles are preserved when Savor layers on top.
+        let sipping = user.face(&Now {
+            cue: Cue::Swallow,
+            jaw: 0.16,
+            purse: 0.45,
+            mood: UseMood::Savor,
+            affect: UseMood::Savor.feels(),
+            ..Now::default()
+        });
+        assert!((sipping.jaw_open - 0.16).abs() < 1e-6);
+        assert!((sipping.orbicularis_oris[0] - 0.8 * 0.45).abs() < 1e-6);
+        assert!((sipping.funnel[0] - 0.35 * 0.45).abs() < 1e-6);
+        assert!(sipping.blink[0] > 0.35);
     }
 }

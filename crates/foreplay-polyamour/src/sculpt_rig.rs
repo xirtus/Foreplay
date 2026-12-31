@@ -345,8 +345,8 @@ pub fn compute_heat_bone_weights(
 
     for (v_idx, row) in heat_matrix.into_iter().enumerate() {
         let mut bone_heats: Vec<(usize, f32)> = row.into_iter().enumerate().collect();
-        // Sort descending by heat
-        bone_heats.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        // Sort descending by heat (total_cmp keeps strict weak ordering even on NaN).
+        bone_heats.sort_by(|a, b| b.1.total_cmp(&a.1));
 
         let top_count = bone_heats.len().min(4);
         let mut top_indices = [0u16; 4];

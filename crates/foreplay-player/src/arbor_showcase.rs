@@ -1081,7 +1081,7 @@ impl ArborShowcaseBridge {
             klank_canopy_rays: self.canopy_acoustics.rays_traced,
             klank_open_sky_ratio: self.canopy_acoustics.open_sky_ratio,
             pollinator_agents: self.pollinators.agents.len(),
-            zone_graph_lanes: self.zone_graph.lanes.len(),
+            zone_graph_lanes: self.zone_graph.lanes().len(),
             placement_digest: self.placement_digest,
         }
     }
@@ -1238,7 +1238,7 @@ mod tests {
         for agent in &bridge.pollinators.agents {
             assert!(agent.id.0 >= FERNBANK_ARBOR_ID_BASE);
         }
-        for lane in bridge.zone_graph.lanes.values() {
+        for lane in bridge.zone_graph.lanes().values() {
             assert!(u64::from(lane.id.0) >= FERNBANK_ARBOR_ID_BASE);
         }
         audit_fernbank_surface_strings(&[&t.brand_label])

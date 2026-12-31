@@ -63,7 +63,7 @@ pub fn find(what: Find, seed: u64, step: usize) -> BuildingModel {
         Find::Ribbon => ribbon(&mut b, &mut r),
         Find::Cooler => cooler(&mut b, step),
     }
-    b.m
+    b.finish()
 }
 
 fn jerrycan(b: &mut Bench) {

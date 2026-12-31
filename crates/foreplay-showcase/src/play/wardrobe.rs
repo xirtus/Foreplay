@@ -135,7 +135,7 @@ pub fn choose(set: Clothes) {
     CHOSEN.store(set as u8, Relaxed);
 }
 
-fn chosen() -> Clothes {
+pub(super) fn chosen() -> Clothes {
     if CHOSEN.load(Relaxed) == Clothes::Dark as u8 { Clothes::Dark } else { Clothes::Colorful }
 }
 
@@ -161,65 +161,132 @@ fn worn(set: Clothes, name: &str) -> Option<(String, [[f32; 3]; 3])> {
 
 /// Paints the colours of their clothes on `o`.
 pub fn painted(name: &str, o: &mut Outfit) {
-    if let Some((_, [top, bottom, shoes])) = worn(chosen(), name) {
+    painted_in(chosen(), name, o);
+}
+
+pub(super) fn painted_in(set: Clothes, name: &str, o: &mut Outfit) {
+    if let Some((_, [top, bottom, shoes])) = worn(set, name) {
         (o.top, o.bottom, o.shoes) = (top, bottom, shoes);
     }
+}
+
+/// The opt-out is useful for measuring the cost of garment simulation.
+pub(super) fn sewn() -> bool {
+    !std::env::var("FP_SEWN").is_ok_and(|v| v == "0")
 }
 
 /// The clothes of `name`, cut for `of`: out of the file, or hung now, for as long as they are
 /// `wanted`. `who` names the file: of all that begin so, only the newest of each set is kept.
 pub fn clothes(name: &str, who: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -> Option<Clothed> {
     // `FP_SEWN=0`: everybody keeps the clothes that are painted on, to see what the real ones cost.
-    if std::env::var("FP_SEWN").is_ok_and(|v| v == "0") {
+    if !sewn() {
         return None;
     }
-    let set = chosen();
-    hung(&worn(set, name)?.0, &format!("{who}-{set:?}"), of, wanted)
+    clothes_in(chosen(), name, who, of, wanted).map(|(clothes, _)| clothes)
+}
+
+/// The launch may request the player's clothes before the renderer has
+/// applied the matching global settings. Keep the recipe and key together.
+pub(super) fn clothes_in(set: Clothes, name: &str, who: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -> Option<(Clothed, &'static str)> {
+    outfit_for(set, name, who, of, wanted, Pass::Direct)
+}
+
+fn outfit_for(set: Clothes, name: &str, who: &str, of: &Fitting, wanted: &dyn Fn() -> bool, pass: Pass) -> Option<(Clothed, &'static str)> {
+    hung_from(&worn(set, name)?.0, &format!("{who}-{set:?}"), of, wanted, pass)
 }
 
 /// Any outfit, in the words of [`tailored::Outfit::parse`], as [`clothes`] does it. `kind` names the file.
 pub fn hung(outfit: &str, kind: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -> Option<Clothed> {
+    hung_from(outfit, kind, of, wanted, Pass::Direct).map(|(clothes, _)| clothes)
+}
+
+// The first outfit must never queue behind a simulated crowd in another
+// live session. Serialize NPC fits separately from player fits. Two sessions
+// writing the same cache file must always agree on its slot.
+fn fitting_slot(kind: &str) -> &'static Mutex<()> {
+    static PLAYER_FIT: Mutex<()> = Mutex::new(());
+    static HANGING: Mutex<()> = Mutex::new(());
+    if kind.strip_prefix(super::people::PLAYER).is_some_and(|s| s.starts_with('-')) {
+        &PLAYER_FIT
+    } else {
+        &HANGING
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pass {
+    /// Single garment, including the player's initial outfit.
+    Direct,
+    /// Never wait for a sewing slot.
+    Cached,
+    /// Already checked outside the lock. Check again with the slot held.
+    Missing,
+}
+
+fn hung_from(outfit: &str, kind: &str, of: &Fitting, wanted: &dyn Fn() -> bool, pass: Pass) -> Option<(Clothed, &'static str)> {
+    if !wanted() { return None; }
     let outfit = tailored::Outfit::parse(outfit).ok()?;
     // Tests leave nothing behind.
     let dir = folder().filter(|_| !cfg!(test));
-    let kind = format!("clothes-{kind}-");
-    let file = dir.as_ref().map(|d| d.join(format!("{kind}{:016x}.bin", Attire::key(&of.person, &outfit, EDGE, false))));
-    let kept = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| Attire::from_bytes(&b, &of.person, &outfit));
-    let attire = match kept {
-        Some(a) => a,
-        None => {
-            // One outfit at a time, on one thread: four threads are only a quarter faster, and
-            // all of them together took the cores from the game for minutes.
-            static HANGING: Mutex<()> = Mutex::new(());
-            let _one = HANGING.lock().unwrap_or_else(|e| e.into_inner());
-            foreplay_drape::use_threads(1);
-            let from = Instant::now();
-            let a = Attire::new(&of.person, &outfit, EDGE, false, wanted).ok()??;
-            crate::load_log::note(&format!("[clothes] {kind} hung in {:.1} s", from.elapsed().as_secs_f32()));
-            if let (Some(d), Some(f)) = (&dir, &file)
-                && let Err(e) = keep(d, &kind, f, &a.to_bytes())
-            {
-                eprintln!("clothes: {kind} not kept in {}: {e}", f.display());
-            }
-            a
-        }
-    };
-    of.put_on(attire)
+    let file_prefix = format!("clothes-{kind}-");
+    let file = dir.as_ref().map(|d| d.join(format!("{file_prefix}{:016x}.bin", Attire::key(&of.person, &outfit, EDGE, false))));
+    let read = || file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| Attire::from_bytes(&b, &of.person, &outfit));
+    if pass != Pass::Missing && let Some(a) = read() {
+        return Some((of.put_on(a)?, "hit"));
+    }
+    if pass == Pass::Cached {
+        return None;
+    }
+    let guard = fitting_slot(kind).lock().unwrap_or_else(|e| e.into_inner());
+    if !wanted() { return None; }
+    // Another fitting may have completed while this one waited.
+    if let Some(a) = read() {
+        drop(guard);
+        return Some((of.put_on(a)?, "hit"));
+    }
+    foreplay_drape::use_threads(1);
+    let from = Instant::now();
+    let a = Attire::new(&of.person, &outfit, EDGE, false, wanted).ok()??;
+    crate::load_log::note(&format!("[clothes] {file_prefix} hung in {:.1} s", from.elapsed().as_secs_f32()));
+    if let (Some(d), Some(f)) = (&dir, &file)
+        && let Err(e) = keep(d, &file_prefix, f, &a.to_bytes())
+    {
+        eprintln!("clothes: {file_prefix} not kept in {}: {e}", f.display());
+    }
+    drop(guard);
+    Some((of.put_on(a)?, "cooked"))
 }
 
 /// Dresses everybody of `who` (what `put` knows them by, their name, the name of their file, their
 /// body), and again whenever another set is chosen, until they are no longer `wanted` or `put`
 /// says no. For a worker thread.
-pub fn keep_dressed<T: Copy>(who: &[(T, &str, String, Fitting)], wanted: &dyn Fn() -> bool, mut put: impl FnMut(T, Clothed) -> bool) {
-    loop {
+pub fn keep_dressed<T: Copy>(who: &[(T, &str, String, Fitting)], wanted: &dyn Fn() -> bool, put: impl FnMut(T, Clothed) -> bool) {
+    keep_dressed_with(who, wanted, put, || true);
+}
+
+/// Run the crowd's hair upgrades once, after cached clothes but before slow
+/// fittings. They also run with FP_SEWN=0 and with an entirely warm cache.
+pub(super) fn keep_dressed_with<T: Copy>(
+    who: &[(T, &str, String, Fitting)],
+    wanted: &dyn Fn() -> bool,
+    mut put: impl FnMut(T, Clothed) -> bool,
+    after_hits: impl FnOnce() -> bool,
+) {
+    let mut once = Some(after_hits);
+    while wanted() {
         let set = chosen();
-        for (id, name, file, of) in who {
-            if chosen() != set {
-                break;
-            }
-            if clothes(name, file, of, wanted).is_some_and(|c| !put(*id, c)) {
-                return;
-            }
+        let active = || wanted() && chosen() == set;
+        let result = dress_group(
+            if sewn() { who } else { &[] },
+            &active,
+            |(_, name, file, of), pass| outfit_for(set, name, file, of, &active, pass).map(|(c, _)| c),
+            |(id, ..), c| put(*id, c),
+            || once.take().is_none_or(|run| run()),
+        );
+        match result {
+            Group::Closed => return,
+            Group::Changed => continue,
+            Group::Done => {}
         }
         // Pictures wait for this to end.
         if std::env::var_os("FP_WAIT_MODELS").is_some() {
@@ -234,12 +301,123 @@ pub fn keep_dressed<T: Copy>(who: &[(T, &str, String, Fitting)], wanted: &dyn Fn
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Group {
+    Done,
+    Changed,
+    Closed,
+}
+
+// Retain the exact actor and file for each miss. Only hold one decoded outfit
+// at a time, delivering each before reading the next. A palette change may
+// interrupt either a cache read or the solver, so check again before sending.
+fn dress_group<T, C>(
+    who: &[T],
+    active: &dyn Fn() -> bool,
+    mut load: impl FnMut(&T, Pass) -> Option<C>,
+    mut put: impl FnMut(&T, C) -> bool,
+    after_hits: impl FnOnce() -> bool,
+) -> Group {
+    let mut missing = Vec::new();
+    for actor in who {
+        if !active() { return Group::Changed; }
+        let ready = load(actor, Pass::Cached);
+        if !active() { return Group::Changed; }
+        if let Some(clothes) = ready {
+            if !put(actor, clothes) { return Group::Closed; }
+        } else {
+            missing.push(actor);
+        }
+    }
+    if !active() { return Group::Changed; }
+    if !after_hits() { return Group::Closed; }
+    for actor in missing {
+        if !active() { return Group::Changed; }
+        let ready = load(actor, Pass::Missing);
+        if !active() { return Group::Changed; }
+        if let Some(clothes) = ready && !put(actor, clothes) { return Group::Closed; }
+    }
+    if active() { Group::Done } else { Group::Changed }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::play::band::PLAYERS;
     use crate::play::people::{PLAYER, STORY, TOWN};
     use crate::play::pitch::{FOOTBALLERS, HACKERS, ROLLERS, SKATERS};
+
+    #[test]
+    fn cached_wardrobes_pass_misses_and_keep_their_owner() {
+        let sent = std::cell::RefCell::new(Vec::new());
+        let result = dress_group(
+            &[14, 11, 22, 17],
+            &|| true,
+            |&id, pass| match pass {
+                Pass::Cached => (id % 2 == 1).then_some(id * 10),
+                Pass::Missing => {
+                    assert!(sent.borrow().starts_with(&[11, 17, -1]));
+                    Some(id * 10)
+                }
+                Pass::Direct => unreachable!(),
+            },
+            |&id, clothes| {
+                assert_eq!(clothes, id * 10);
+                sent.borrow_mut().push(id);
+                true
+            },
+            || { sent.borrow_mut().push(-1); true },
+        );
+        assert_eq!(result, Group::Done);
+        assert_eq!(sent.into_inner(), [11, 17, -1, 14, 22]);
+    }
+
+    #[test]
+    fn hair_still_arrives_with_warm_or_disabled_clothes() {
+        for group in [&[1, 2][..], &[]] {
+            let mut upgraded = false;
+            let result = dress_group(
+                group, &|| true,
+                |&id, pass| { assert_eq!(pass, Pass::Cached); Some(id) },
+                |&id, c| { assert_eq!(id, c); true },
+                || { upgraded = true; true },
+            );
+            assert_eq!(result, Group::Done);
+            assert!(upgraded);
+        }
+    }
+
+    #[test]
+    fn wardrobe_change_cancels_old_cache_and_fit_results() {
+        for change in [Pass::Cached, Pass::Missing] {
+            let active = std::cell::Cell::new(true);
+            let result = dress_group(
+                &[1, 2], &|| active.get(),
+                |_, pass| {
+                    if pass != change { return None; }
+                    active.set(false);
+                    Some(())
+                },
+                |_, _| panic!("stale outfit delivered"), || true,
+            );
+            assert_eq!(result, Group::Changed);
+        }
+        let result = dress_group(
+            &[1, 2], &|| true, |&id, _| Some(id),
+            |_, id| { assert_eq!(id, 1); false },
+            || panic!("receiver already closed"),
+        );
+        assert_eq!(result, Group::Closed);
+    }
+
+    #[test]
+    fn player_fitting_never_queues_behind_the_crowd() {
+        let player = fitting_slot(&format!("{PLAYER}-Colorful"));
+        assert!(std::ptr::eq(player, fitting_slot(&format!("{PLAYER}-Dark"))));
+        for name in TOWN.iter().chain(&STORY) {
+            assert!(!std::ptr::eq(player, fitting_slot(&format!("{name}-Colorful"))));
+        }
+    }
 
     #[test]
     fn everyone_has_clothes_of_their_own() {

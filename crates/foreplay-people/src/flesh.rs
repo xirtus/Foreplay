@@ -197,6 +197,12 @@ impl Flesh {
         &self.bulge.tension
     }
 
+    /// Rigid-part mask: `0.0` on hands/feet/head, fading to `1.0` on soft body.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn share(&self) -> &[f32] {
+        &self.share
+    }
+
     /// The body `dt` seconds later: `mats` and `skin` are its pose (y up,
     /// [`Person::bone_matrices`] and [`Person::skin`]), `place` where that
     /// stands in the world. Gives what to add to `skin`.

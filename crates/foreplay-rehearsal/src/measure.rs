@@ -49,16 +49,32 @@ pub fn shape(g: &Globals, ids: &[usize]) -> Vec<Vec3> {
     ids.iter().map(|j| back * (g.pos[*j] - g.pos[0])).collect()
 }
 
-/// Poses of our own moves, thinned out.
+/// Number of canonical body joints compared by [`Ours`].
+pub const POSE_JOINTS: usize = 10;
+
+/// Poses of our own moves, stored flat in a single contiguous buffer (`0` per-pose heap allocs).
 pub struct Ours {
-    pub ids: Vec<usize>,
-    poses: Vec<Vec<Vec3>>,
+    pub ids: [usize; POSE_JOINTS],
+    poses: Vec<[Vec3; POSE_JOINTS]>,
+}
+
+#[inline]
+fn shape_arr(g: &Globals, ids: &[usize; POSE_JOINTS]) -> [Vec3; POSE_JOINTS] {
+    let f = g.rot[0] * Vec3::Z;
+    // Lying down, the way from hips to head says where the body points.
+    let ahead = if f.y.abs() < 0.8 { f } else { g.rot[0] * Vec3::Y * -f.y.signum() };
+    let back = Quat::from_rotation_y(-ahead.x.atan2(ahead.z));
+    std::array::from_fn(|i| back * (g.pos[ids[i]] - g.pos[0]))
 }
 
 impl Ours {
     pub fn new(sk: &Skeleton) -> Ours {
         use foreplay_motion::{combat, own};
-        let ids: Vec<usize> = ["Head", "LeftForeArm", "RightForeArm", "LeftHand", "RightHand", "LeftShin", "RightShin", "LeftFoot", "RightFoot", "Chest"].iter().map(|n| sk.find(&[n]).unwrap()).collect();
+        const NAMES: [&str; POSE_JOINTS] = [
+            "Head", "LeftForeArm", "RightForeArm", "LeftHand", "RightHand",
+            "LeftShin", "RightShin", "LeftFoot", "RightFoot", "Chest",
+        ];
+        let ids: [usize; POSE_JOINTS] = NAMES.map(|n| sk.find(&[n]).unwrap());
         let mut o = Ours { ids, poses: vec![] };
         let db = own::database(&own::Style::default());
         let mut g = Globals::default();
@@ -84,14 +100,35 @@ impl Ours {
     }
 
     pub fn add(&mut self, g: &Globals) {
-        let s = shape(g, &self.ids);
-        if self.poses.is_empty() || self.near(&s) > 0.05 {
+        let s = shape_arr(g, &self.ids);
+        if self.poses.is_empty() || self.near_sum(&s) > 0.05 * POSE_JOINTS as f32 {
             self.poses.push(s);
         }
     }
 
+    #[inline]
+    fn near_sum(&self, s: &[Vec3; POSE_JOINTS]) -> f32 {
+        let mut best = f32::MAX;
+        for p in &self.poses {
+            let mut d = 0.0f32;
+            for i in 0..POSE_JOINTS {
+                d += p[i].distance(s[i]);
+                if d >= best {
+                    break;
+                }
+            }
+            if d < best {
+                best = d;
+            }
+        }
+        best
+    }
+
     /// Mean distance per joint to the nearest pose we have, metres.
     pub fn near(&self, s: &[Vec3]) -> f32 {
+        if let Ok(arr) = <&[Vec3; POSE_JOINTS]>::try_from(s) {
+            return self.near_sum(arr) / POSE_JOINTS as f32;
+        }
         let mut best = f32::MAX;
         for p in &self.poses {
             let mut d = 0.0;
@@ -111,7 +148,10 @@ pub const NEAR: f32 = 0.12;
 pub fn card(sk: &Skeleton, clip: &Clip, body: &Body, ours: &Ours) -> Card {
     let gl = globals(sk, clip);
     let n = gl.len();
-    let fps = clip.fps;
+    if n == 0 {
+        return Card::default();
+    }
+    let fps = if clip.fps.is_finite() && clip.fps > 0.0 { clip.fps } else { 30.0 };
     let tip = TIPS.map(|t| sk.find(&[t]).unwrap());
     let feet = [("LeftFoot", "LeftToeBase"), ("RightFoot", "RightToeBase")].map(|(a, b)| [sk.find(&[a]).unwrap(), sk.find(&[b]).unwrap()]);
     let mut c = Card { seconds: n as f32 / fps, ..Default::default() };
@@ -141,8 +181,8 @@ pub fn card(sk: &Skeleton, clip: &Clip, body: &Body, ours: &Ours) -> Card {
             if p > c.strain.0 { c.strain = (p, sk.names[j].clone()) }
         }
     }
-    let shapes: Vec<Vec<Vec3>> = gl.iter().map(|g| shape(g, &ours.ids)).collect();
-    let near = shapes.iter().step_by(2).filter(|s| ours.near(s) < NEAR).count();
+    let shapes: Vec<[Vec3; POSE_JOINTS]> = gl.iter().map(|g| shape_arr(g, &ours.ids)).collect();
+    let near = shapes.iter().step_by(2).filter(|s| ours.near_sum(s) < NEAR * POSE_JOINTS as f32).count();
     c.covered = near as f32 / n.div_ceil(2) as f32;
     c.beat = beat(&shapes, fps);
     let top = (0..n).max_by(|a, b| busy[*a].total_cmp(&busy[*b])).unwrap_or(0);
@@ -151,10 +191,11 @@ pub fn card(sk: &Skeleton, clip: &Clip, body: &Body, ours: &Ours) -> Card {
 }
 
 /// The shortest time after which the whole pose comes back.
-fn beat(s: &[Vec<Vec3>], fps: f32) -> Option<(f32, f32)> {
+fn beat(s: &[[Vec3; POSE_JOINTS]], fps: f32) -> Option<(f32, f32)> {
     let n = s.len();
-    let apart = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(x, y)| x.distance_squared(*y)).sum::<f32>();
-    let mut mean = vec![Vec3::ZERO; s.first()?.len()];
+    if n == 0 { return None }
+    let apart = |a: &[Vec3; POSE_JOINTS], b: &[Vec3; POSE_JOINTS]| a.iter().zip(b).map(|(x, y)| x.distance_squared(*y)).sum::<f32>();
+    let mut mean = [Vec3::ZERO; POSE_JOINTS];
     for p in s { for (m, x) in mean.iter_mut().zip(p) { *m += *x / n as f32 } }
     let spread = s.iter().map(|p| apart(p, &mean)).sum::<f32>() / n as f32;
     if spread < 1e-3 { return None }
@@ -166,4 +207,26 @@ fn beat(s: &[Vec<Vec3>], fps: f32) -> Option<(f32, f32)> {
     if best < 0.6 { return None }
     let k = (1..v.len().saturating_sub(1)).find(|i| v[*i] >= v[i - 1] && v[*i] >= v[i + 1] && v[*i] > best - 0.05)?;
     Some(((k + from) as f32 / fps, v[k]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_motion::own;
+
+    #[test]
+    fn empty_clip_card_returns_finite_default() {
+        let sk = own::skeleton();
+        let body = Body::human(&sk);
+        let ours = Ours::new(&sk);
+        let empty = Clip {
+            fps: 30.0,
+            root: vec![],
+            rot: vec![],
+        };
+        let c = card(&sk, &empty, &body, &ours);
+        assert_eq!(c.seconds, 0.0);
+        assert!(c.speed.is_finite() && c.lean.is_finite() && c.covered.is_finite());
+        assert_eq!(c.keys, [0, 0, 0]);
+    }
 }

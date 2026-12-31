@@ -14,12 +14,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use foreplay_rpg::hyper_items::Workshop;
 use foreplay_rpg::inventory::Inventory as RpgInventory;
 use foreplay_sim::{
-    ActiveStateEffect, ActiveStateEffects, CraftCmd, CraftingQueue, DEFAULT_SIM_HZ, EffectId,
-    EffectRules, EffectTickAges, InventoryCmd, ItemId, MeterDef, MeterId, MeterRules,
-    RecipeCatalog, RecipeId, RecipeIngredient, SimConfig, SimError, SimInventory, SimItemCatalog,
-    SimItemDef, SimOutcome, SimRecipe, SimRng, SimSnapshot, SimWorld, StableSimId, StateEffectDef,
-    StationId, StringInterner, SurvivalMeters, SurvivalSchema, VitalsCmd, VitalsTickInput,
-    duration_to_ticks, pulse_to_ticks,
+    ActiveStateEffect, ActiveStateEffects, CausalVitalsExposure, CraftCmd, CraftingQueue,
+    DEFAULT_SIM_HZ, EffectId, EffectRules, EffectTickAges, InventoryCmd, ItemId, MeterDef, MeterId,
+    MeterRules, RecipeCatalog, RecipeId, RecipeIngredient, SimConfig, SimError, SimInventory,
+    SimItemCatalog, SimItemDef, SimLivingSnapshot, SimOutcome, SimRecipe, SimRng, SimSnapshot,
+    SimWorld, StableSimId, StateEffectDef, StationId, StringInterner, SurvivalMeters,
+    SurvivalSchema, VitalsCmd, VitalsTickInput, duration_to_ticks, pulse_to_ticks,
 };
 
 /// Default station key used for stationary bench hydration when a recipe specifies no station.
@@ -854,6 +854,8 @@ pub struct LiveSurvivalKernel {
     effect_names: Vec<Option<String>>,
     health_id: Option<MeterId>,
     stamina_id: Option<MeterId>,
+    body_temp_id: Option<MeterId>,
+    latest_living_snapshot: Option<SimLivingSnapshot>,
 }
 
 impl Default for LiveSurvivalKernel {
@@ -891,13 +893,51 @@ impl LiveSurvivalKernel {
         }
         let health_id = bridge.meter_ids.get("Health").copied();
         let stamina_id = bridge.meter_ids.get("Stamina").copied();
+        let body_temp_id = ["BodyTemp", "BodyTemperature", "Temperature", "Temp"]
+            .iter()
+            .find_map(|name| bridge.meter_ids.get(*name).copied());
         Self {
             bridge,
             meter_names,
             effect_names,
             health_id,
             stamina_id,
+            body_temp_id,
+            latest_living_snapshot: None,
         }
+    }
+
+    /// Returns the most recent [`SimLivingSnapshot`] computed on [`Self::step`].
+    #[must_use]
+    pub fn latest_living_snapshot(&self) -> Option<SimLivingSnapshot> {
+        self.latest_living_snapshot
+    }
+
+    /// Derives a [`SimLivingSnapshot`] from the current authoritative survival
+    /// meters and optional [`CausalVitalsExposure`] for explicit drive scalars.
+    #[must_use]
+    pub fn compute_living_snapshot(
+        &self,
+        effort: f32,
+        fear: f32,
+        arousal: f32,
+    ) -> Option<SimLivingSnapshot> {
+        let meters = self.bridge.survival_meters(self.bridge.player_id)?;
+        let causal_exposure = self
+            .bridge
+            .world
+            .entity_of(self.bridge.player_id)
+            .and_then(|e| self.bridge.world.world().get::<CausalVitalsExposure>(e));
+        Some(SimLivingSnapshot::from_survival_vitals(
+            meters,
+            self.health_id,
+            self.stamina_id,
+            self.body_temp_id,
+            causal_exposure,
+            effort,
+            fear,
+            arousal,
+        ))
     }
 
     #[inline]
@@ -1122,6 +1162,30 @@ impl LiveSurvivalKernel {
             .bridge
             .world
             .step_vitals_authoritative(self.bridge.player_id, &input);
+
+        let health_frac = self
+            .meter("Health")
+            .map_or(1.0, |(v, max)| if max > 0.0 { (v / max) as f32 } else { 1.0 })
+            .clamp(0.0, 1.0);
+        let stamina_frac = self
+            .meter("Stamina")
+            .map_or(1.0, |(v, max)| if max > 0.0 { (v / max) as f32 } else { 1.0 })
+            .clamp(0.0, 1.0);
+        let effort = match forced_drain {
+            Some("Stamina") => 0.85f32,
+            Some(_) => 0.50f32,
+            None => ((1.0 - stamina_frac) * 0.35).clamp(0.0, 1.0),
+        };
+        let hazard_fear = if pad_delta.is_finite() && pad_delta < 0.0 {
+            ((-pad_delta * exposure.max(0.0)) / 10.0) as f32
+        } else {
+            0.0
+        };
+        let low_health_fear = ((0.35 - health_frac).max(0.0) / 0.35) * 0.6;
+        let fear = (hazard_fear + low_health_fear).clamp(0.0, 1.0);
+        let arousal = (0.15 + 0.55 * effort + 0.5 * fear).clamp(0.0, 1.0);
+        self.latest_living_snapshot = self.compute_living_snapshot(effort, fear, arousal);
+
         self.map_activated(activated)
     }
 
@@ -2510,5 +2574,34 @@ mod tests {
         assert_eq!(current_a, current_b);
         assert_eq!(active_a, active_b);
         assert_eq!(off_a, off_b);
+    }
+
+    #[test]
+    fn live_survival_kernel_emits_sim_living_snapshot_on_step() {
+        let mut kernel = LiveSurvivalKernel::from_spec(&HyperSurvivalSpec::canonical_hyper());
+        assert!(kernel.latest_living_snapshot().is_none());
+
+        let _ = kernel.step(None, 0.0, 1.0, &[]);
+        let calm = kernel
+            .latest_living_snapshot()
+            .expect("calm snapshot emitted on step");
+        assert!(calm.heart_bpm.is_finite() && calm.heart_bpm < 90.0);
+        assert!(calm.sp_o2.is_finite() && calm.sp_o2 > 0.94);
+
+        let _ = kernel.apply_meter_delta("Stamina", -55.0, true);
+        let _ = kernel.apply_meter_delta("Health", -40.0, true);
+        let _ = kernel.step(Some("Stamina"), -3.0, 1.0, &[]);
+        let stressed = kernel
+            .latest_living_snapshot()
+            .expect("stressed snapshot emitted on step");
+        assert!(
+            stressed.heart_bpm > calm.heart_bpm + 70.0,
+            "expected HR rise: calm={}, stressed={}",
+            calm.heart_bpm,
+            stressed.heart_bpm
+        );
+        assert!(stressed.fatigue_mean > calm.fatigue_mean + 0.3);
+        assert!(stressed.fear > calm.fear + 0.15);
+        assert!(stressed.sweat > calm.sweat + 0.3);
     }
 }

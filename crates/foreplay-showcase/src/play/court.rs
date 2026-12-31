@@ -14,6 +14,7 @@ use foreplay_ai::pulls::ThingId;
 use foreplay_gameplay::WorldQuery;
 use foreplay_motion::ball::{Ball, Hoop, Touch, RADIUS};
 use foreplay_motion::hoops::{Practice, Want};
+use foreplay_motion::using::UseMood;
 use foreplay_people::mover::{MotionLibrary, Mover};
 use foreplay_people::playing::Player;
 use foreplay_people::{FaceMuscles, Person};
@@ -305,7 +306,10 @@ impl Baller {
         spec.root_translation[0] -= near_origin.x;
         spec.root_translation[2] -= near_origin.z;
         if near {
-            body.live(&FaceMuscles::default(), clock);
+            let play = self.player.now();
+            body.feels = body.feels.over(play.affect);
+            let face = hoops_face(play.mood);
+            body.live(&face, clock);
         }
         let (skull, turn) = self.player.skull();
         let Some(mut laid) = body.lay(&spec, skull - near_origin, turn) else { return Vec::new() };
@@ -325,6 +329,32 @@ impl Baller {
         self.eyes = Some(near_origin + body.eyes(laid.skull, laid.turn));
         body.flesh_out(&mut laid, Mat4::from_translation(near_origin), clock);
         body.wears(laid, clock, Mat4::from_translation(near_origin))
+    }
+}
+
+/// Subtle FACS expression for basketball play moments (`Focus`, `Pleased`, `Wry`).
+fn hoops_face(mood: UseMood) -> FaceMuscles {
+    match mood {
+        UseMood::Focus => FaceMuscles {
+            corrugator: [0.22; 2],
+            orbicularis_oculi: [0.16; 2],
+            lip_press: [0.14; 2],
+            ..FaceMuscles::default()
+        },
+        UseMood::Pleased => FaceMuscles {
+            zygomaticus_major: [0.28; 2],
+            cheek_raiser: [0.18; 2],
+            orbicularis_oculi: [0.12; 2],
+            ..FaceMuscles::default()
+        },
+        UseMood::Wry => FaceMuscles {
+            zygomaticus_major: [0.24, 0.06],
+            buccinator: [0.10, 0.04],
+            orbicularis_oculi: [0.12, 0.05],
+            frontalis_outer: [0.10, 0.0],
+            ..FaceMuscles::default()
+        },
+        _ => FaceMuscles::default(),
     }
 }
 

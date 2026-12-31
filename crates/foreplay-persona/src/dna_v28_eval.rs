@@ -57,12 +57,12 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::dna_v28::{
-    DnaV28Behavior, DnaV28Document, DnaV28JointGroup, DnaV28JointRepresentation,
-    DnaV28RotationSequence,
+    DnaV28Behavior, DnaV28BlendShapeChannels, DnaV28Document, DnaV28JointGroup,
+    DnaV28JointRepresentation, DnaV28RbfPoseExt, DnaV28RotationSequence,
 };
 
 /// Errors raised while constructing or running a [`DnaV28Evaluator`].
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum DnaV28EvalError {
     /// Evaluation needs the `bhvr` layer values.
     #[error("DNA document has no decoded `bhvr` behavior layer")]
@@ -207,7 +207,8 @@ struct AnimatedMapPlan {
 }
 
 /// Reusable scratch and output buffers for zero-allocation repeated
-/// evaluations via [`DnaV28Evaluator::evaluate_lod_into`].
+/// evaluations via [`DnaV28EvalPlan::evaluate_lod_into`] and
+/// [`DnaV28Evaluator::evaluate_lod_into`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DnaV28EvalScratch {
     pub lod: u16,
@@ -224,6 +225,7 @@ pub struct DnaV28EvalScratch {
     pub animated_map_outputs: Vec<f32>,
     pub has_animated_map_outputs: bool,
     pub limitations: Vec<&'static str>,
+    quat_active_cols: Vec<(usize, f32)>,
 }
 
 impl DnaV28EvalScratch {
@@ -234,54 +236,69 @@ impl DnaV28EvalScratch {
         Self::default()
     }
 
-    /// Preallocates all internal scratch and output buffers for `evaluator`
-    /// so even the first [`DnaV28Evaluator::evaluate_lod_into`] call performs
+    /// Preallocates all internal scratch and output buffers for `plan`
+    /// so even the first [`DnaV28EvalPlan::evaluate_lod_into`] call performs
     /// zero steady-state heap allocations.
     #[must_use]
-    pub fn for_evaluator(evaluator: &DnaV28Evaluator<'_>) -> Self {
-        let max_rbf_input = evaluator
+    pub fn for_plan(plan: &DnaV28EvalPlan) -> Self {
+        let max_rbf_input = plan
             .rbf_solvers
             .iter()
             .map(|s| s.raw_control_indices.len())
             .max()
             .unwrap_or(0);
-        let max_rbf_poses = evaluator
+        let max_rbf_poses = plan
             .rbf_solvers
             .iter()
             .map(|s| s.pose_indices.len())
             .max()
             .unwrap_or(0);
-        let max_rbf_interp = evaluator
+        let max_rbf_interp = plan
             .rbf_solvers
             .iter()
             .filter(|s| s.solver_type == 1)
             .map(|s| s.pose_indices.len())
             .max()
             .unwrap_or(0);
+        let max_quat_cols = plan
+            .quaternion_groups
+            .iter()
+            .map(|g| g.column_count)
+            .max()
+            .unwrap_or(0);
         Self {
             lod: 0,
-            controls: Vec::with_capacity(evaluator.control_count),
+            controls: Vec::with_capacity(plan.control_count),
             rbf_input: Vec::with_capacity(max_rbf_input),
             rbf_output_weights: Vec::with_capacity(max_rbf_poses),
             rbf_intermediate: Vec::with_capacity(max_rbf_interp),
-            rbf_values: Vec::with_capacity(evaluator.rbf_control_count),
-            psd_values: Vec::with_capacity(evaluator.psd_control_count),
-            joint_outputs: Vec::with_capacity(if evaluator.joint_supported {
-                evaluator.joint_output_count
+            rbf_values: Vec::with_capacity(plan.rbf_control_count),
+            psd_values: Vec::with_capacity(plan.psd_control_count),
+            joint_outputs: Vec::with_capacity(if plan.joint_supported {
+                plan.joint_output_count
             } else {
                 0
             }),
             has_joint_outputs: false,
-            blend_shape_outputs: Vec::with_capacity(if evaluator.blend_shape_supported {
-                evaluator.document.definition.blend_shape_channel_names.len()
+            blend_shape_outputs: Vec::with_capacity(if plan.blend_shape_supported {
+                plan.blend_shape_output_count
             } else {
                 0
             }),
             has_blend_shape_outputs: false,
-            animated_map_outputs: Vec::with_capacity(evaluator.animated_map_output_count),
+            animated_map_outputs: Vec::with_capacity(plan.animated_map_output_count),
             has_animated_map_outputs: false,
             limitations: Vec::new(),
+            quat_active_cols: Vec::with_capacity(max_quat_cols),
         }
+    }
+
+    /// Preallocates all internal scratch and output buffers for `evaluator`
+    /// so even the first [`DnaV28Evaluator::evaluate_lod_into`] call performs
+    /// zero steady-state heap allocations.
+    #[must_use]
+    pub fn for_evaluator(evaluator: &DnaV28Evaluator<'_>) -> Self {
+        Self::for_plan(&evaluator.plan)
     }
 
     /// Evaluated joint deltas from the last [`DnaV28Evaluator::evaluate_lod_into`].
@@ -366,10 +383,13 @@ pub struct DnaV28Evaluation {
     pub limitations: Vec<&'static str>,
 }
 
-/// A precomputed evaluator over one decoded DNA document.
-#[derive(Debug)]
-pub struct DnaV28Evaluator<'a> {
-    document: &'a DnaV28Document,
+/// Owned, precompiled evaluation plan extracted from a [`DnaV28Document`].
+///
+/// Unlike [`DnaV28Evaluator`], `DnaV28EvalPlan` borrows nothing from the
+/// document, so runtime adapters such as [`crate::dna_v28_runtime::DnaV28Character`]
+/// can cache it once and evaluate repeatedly with zero plan-rebuild overhead.
+#[derive(Clone, Debug)]
+pub struct DnaV28EvalPlan {
     raw_control_count: usize,
     psd_control_count: usize,
     ml_control_count: usize,
@@ -379,6 +399,7 @@ pub struct DnaV28Evaluator<'a> {
     psd_lods: Vec<PsdLodPlan>,
     rbf_solvers: Vec<RbfSolverPlan>,
     rbf_solver_indices: Vec<Vec<u16>>,
+    rbf_pose_ext: Vec<DnaV28RbfPoseExt>,
     animated_map_plan: AnimatedMapPlan,
     animated_map_output_count: usize,
     joint_groups: Vec<JointGroupPlan>,
@@ -389,14 +410,16 @@ pub struct DnaV28Evaluator<'a> {
     joint_output_count: usize,
     joint_supported: bool,
     blend_shape_supported: bool,
+    blend_shape_output_count: usize,
+    blend_shape_channels: DnaV28BlendShapeChannels,
 }
 
-impl<'a> DnaV28Evaluator<'a> {
-    /// Builds the evaluator plans for the decoded document.
+impl DnaV28EvalPlan {
+    /// Compiles an owned evaluation plan for `document`.
     ///
     /// Returns [`DnaV28EvalError::MissingBehavior`] when the document has no
     /// `bhvr` layer (there is nothing to evaluate).
-    pub fn new(document: &'a DnaV28Document) -> Result<Self, DnaV28EvalError> {
+    pub fn new(document: &DnaV28Document) -> Result<Self, DnaV28EvalError> {
         let behavior = document
             .behavior
             .as_ref()
@@ -460,7 +483,7 @@ impl<'a> DnaV28Evaluator<'a> {
             joint_output_count,
         )?;
 
-        let (rbf_solvers, rbf_solver_indices) = match &document.rbf {
+        let (rbf_solvers, rbf_solver_indices, rbf_pose_ext) = match &document.rbf {
             Some(rbf) => {
                 let mut solvers = Vec::with_capacity(rbf.solvers.len());
                 for solver in &rbf.solvers {
@@ -480,16 +503,17 @@ impl<'a> DnaV28Evaluator<'a> {
                             .to_vec(),
                     );
                 }
-                (solvers, indices)
+                (solvers, indices, rbf.pose_ext.clone())
             }
-            None => (Vec::new(), Vec::new()),
+            None => (Vec::new(), Vec::new(), Vec::new()),
         };
 
         let animated_map_output_count = document.definition.animated_map_names.len();
         let animated_map_plan = build_animated_map_plan(behavior, animated_map_output_count)?;
+        let blend_shape_output_count = document.definition.blend_shape_channel_names.len();
+        let blend_shape_channels = behavior.blend_shape_channels.clone();
 
         Ok(Self {
-            document,
             raw_control_count,
             psd_control_count,
             ml_control_count,
@@ -499,6 +523,7 @@ impl<'a> DnaV28Evaluator<'a> {
             psd_lods,
             rbf_solvers,
             rbf_solver_indices,
+            rbf_pose_ext,
             animated_map_plan,
             animated_map_output_count,
             joint_groups,
@@ -509,10 +534,12 @@ impl<'a> DnaV28Evaluator<'a> {
             joint_output_count,
             joint_supported,
             blend_shape_supported,
+            blend_shape_output_count,
+            blend_shape_channels,
         })
     }
 
-    /// Control-block counts used by this evaluator.
+    /// Control-block counts used by this plan.
     #[must_use]
     pub fn control_layout(&self) -> DnaV28ControlLayout {
         DnaV28ControlLayout {
@@ -531,8 +558,9 @@ impl<'a> DnaV28Evaluator<'a> {
             limitations.push("RBF layers are absent; RBF controls stay zero");
         }
         if !self.joint_supported {
-            limitations
-                .push("joint evaluation requires a decoded jbmd layer and a supported Euler rotation sequence");
+            limitations.push(
+                "joint evaluation requires a decoded jbmd layer and a supported Euler rotation sequence",
+            );
         }
         if self.ml_control_count != 0 {
             limitations.push("ML layers are not evaluated");
@@ -556,19 +584,14 @@ impl<'a> DnaV28Evaluator<'a> {
         self.psd_control_count
     }
 
-    /// Returns the document this evaluator was built from.
+    /// Number of raw controls expected by this plan.
     #[must_use]
-    pub fn document(&self) -> &'a DnaV28Document {
-        self.document
+    pub fn raw_control_count(&self) -> usize {
+        self.raw_control_count
     }
 
     /// Evaluates the PSD-stage-only view for one LOD and returns values in
     /// PSD-control order (`getPSDControlValues()` equivalent).
-    ///
-    /// This mirrors calling `calculatePSDControls` on a freshly reset
-    /// instance: PSD inputs in the RBF block are still zero. Use
-    /// [`Self::evaluate_rbf`] or [`Self::evaluate_lod`] to include computed
-    /// RBF controls.
     pub fn evaluate_psd(
         &self,
         raw_controls: &[f32],
@@ -632,12 +655,7 @@ impl<'a> DnaV28Evaluator<'a> {
         let Some(solver_indices) = self.rbf_solver_indices.get(lod_index) else {
             return Ok(());
         };
-        let pose_ext = self
-            .document
-            .rbf
-            .as_ref()
-            .map(|rbf| rbf.pose_ext.as_slice())
-            .unwrap_or(&[]);
+        let pose_ext = self.rbf_pose_ext.as_slice();
 
         for &solver_index in solver_indices {
             let Some(solver) = self.rbf_solvers.get(usize::from(solver_index)) else {
@@ -694,7 +712,7 @@ impl<'a> DnaV28Evaluator<'a> {
 
     /// Evaluates every implemented stage for one LOD into reusable `scratch`
     /// buffers, performing zero steady-state heap allocations once warmed or
-    /// created with [`DnaV28EvalScratch::for_evaluator`].
+    /// created with [`DnaV28EvalScratch::for_plan`].
     pub fn evaluate_lod_into(
         &self,
         raw_controls: &[f32],
@@ -718,7 +736,8 @@ impl<'a> DnaV28Evaluator<'a> {
         );
         copy_slice_into(
             &mut scratch.psd_values,
-            &scratch.controls[self.raw_control_count..self.raw_control_count + self.psd_control_count],
+            &scratch.controls
+                [self.raw_control_count..self.raw_control_count + self.psd_control_count],
         );
 
         scratch.limitations.clear();
@@ -732,7 +751,12 @@ impl<'a> DnaV28Evaluator<'a> {
         }
 
         if self.joint_supported {
-            self.evaluate_joints_into(&scratch.controls, lod_index, &mut scratch.joint_outputs)?;
+            self.evaluate_joints_into(
+                &scratch.controls,
+                lod_index,
+                &mut scratch.joint_outputs,
+                &mut scratch.quat_active_cols,
+            )?;
             scratch.has_joint_outputs = true;
         } else {
             scratch.joint_outputs.clear();
@@ -764,14 +788,8 @@ impl<'a> DnaV28Evaluator<'a> {
         Ok(())
     }
 
-    /// Evaluates every implemented stage for one LOD in OpenRigLogic's
-    /// `calculate()` order: RBF controls, PSD controls, BPCM and quaternion
-    /// joint outputs, twist/swing overwrites, then animated maps.
-    ///
-    /// Blend-shape channels are reported as unavailable rather than guessed.
-    /// Joint outputs are deltas and do not include the decoded neutral joint
-    /// transforms. Twist/swing is evaluated if `twsw` was decoded (it
-    /// overwrites driven rotation components); ML layers are not evaluated.
+    /// Evaluates every implemented stage for one LOD and returns an owned
+    /// [`DnaV28Evaluation`].
     pub fn evaluate_lod(
         &self,
         raw_controls: &[f32],
@@ -800,7 +818,12 @@ impl<'a> DnaV28Evaluator<'a> {
         Ok(lod_index)
     }
 
-    fn compute_animated_maps_into(&self, controls: &[f32], lod_index: usize, outputs: &mut Vec<f32>) {
+    fn compute_animated_maps_into(
+        &self,
+        controls: &[f32],
+        lod_index: usize,
+        outputs: &mut Vec<f32>,
+    ) {
         let plan = &self.animated_map_plan;
         ensure_zeroed(outputs, self.animated_map_output_count);
         let row_count = plan.input_indices.len();
@@ -842,6 +865,7 @@ impl<'a> DnaV28Evaluator<'a> {
         controls: &[f32],
         lod_index: usize,
         outputs: &mut Vec<f32>,
+        quat_active_cols: &mut Vec<(usize, f32)>,
     ) -> Result<(), DnaV28EvalError> {
         ensure_zeroed(outputs, self.joint_output_count);
         for group in &self.joint_groups {
@@ -885,16 +909,36 @@ impl<'a> DnaV28Evaluator<'a> {
             if output_count == 0 || input_count == 0 {
                 continue;
             }
+            quat_active_cols.clear();
+            for column in 0..input_count {
+                let input_index = usize::from(group.input_indices[column]);
+                let weight = controls.get(input_index).copied().unwrap_or(0.0);
+                if weight != 0.0 {
+                    quat_active_cols.push((column, weight));
+                }
+            }
             let quaternion_count = output_count / 4;
+            if quat_active_cols.is_empty() {
+                for slot in 0..quaternion_count {
+                    let output = slot * 4;
+                    for component in 0..3 {
+                        if let Some(index) = group.output_indices.get(output + component) {
+                            if let Some(dst) = outputs.get_mut(usize::from(*index)) {
+                                *dst = 0.0;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             for slot in 0..quaternion_count {
                 let mut qx = 0.0_f32;
                 let mut qy = 0.0_f32;
                 let mut qz = 0.0_f32;
                 let mut qw = 1.0_f32;
-                for column in 0..input_count {
-                    let input_index = usize::from(group.input_indices[column]);
-                    let weight = controls.get(input_index).copied().unwrap_or(0.0);
-                    let base = slot * 4 * group.column_count + column;
+                let slot_base = slot * 4 * group.column_count;
+                for &(column, weight) in quat_active_cols.iter() {
+                    let base = slot_base + column;
                     let pose_x = group.quaternion_values[base];
                     let pose_y = group.quaternion_values[base + group.column_count];
                     let pose_z = group.quaternion_values[base + group.column_count * 2];
@@ -909,12 +953,15 @@ impl<'a> DnaV28Evaluator<'a> {
                     let blended_z = pose_z * weight;
                     let blended_w = pose_w * weight + aws;
 
-                    // normalize
+                    // normalize (guard degenerate zero/non-finite quaternion)
                     let xs = blended_x * blended_x;
                     let ys = blended_y * blended_y;
                     let zs = blended_z * blended_z;
                     let ws = blended_w * blended_w;
                     let sum_of_squares = xs + ys + zs + ws;
+                    if !sum_of_squares.is_finite() || sum_of_squares <= 1.0e-12 {
+                        continue;
+                    }
                     let inverse_sqrt = 1.0_f32 / sum_of_squares.sqrt();
                     let qx_pose = blended_x * inverse_sqrt;
                     let qy_pose = blended_y * inverse_sqrt;
@@ -939,8 +986,8 @@ impl<'a> DnaV28Evaluator<'a> {
                 let output = slot * 4;
                 for (component, angle) in angles.iter().enumerate() {
                     if let Some(index) = group.output_indices.get(output + component) {
-                        if let Some(slot) = outputs.get_mut(usize::from(*index)) {
-                            *slot = radians_to_degrees(*angle);
+                        if let Some(dst) = outputs.get_mut(usize::from(*index)) {
+                            *dst = radians_to_degrees(*angle);
                         }
                     }
                 }
@@ -1010,15 +1057,8 @@ impl<'a> DnaV28Evaluator<'a> {
         lod_index: usize,
         outputs: &mut Vec<f32>,
     ) {
-        let Some(behavior) = self.document.behavior.as_ref() else {
-            outputs.clear();
-            return;
-        };
-        let channels = &behavior.blend_shape_channels;
-        ensure_zeroed(
-            outputs,
-            self.document.definition.blend_shape_channel_names.len(),
-        );
+        let channels = &self.blend_shape_channels;
+        ensure_zeroed(outputs, self.blend_shape_output_count);
         let count = usize::from(channels.lods.get(lod_index).copied().unwrap_or(0))
             .min(channels.input_indices.len())
             .min(channels.output_indices.len());
@@ -1031,6 +1071,107 @@ impl<'a> DnaV28Evaluator<'a> {
                 *slot = value;
             }
         }
+    }
+}
+
+/// A precomputed evaluator over one decoded DNA document.
+#[derive(Debug)]
+pub struct DnaV28Evaluator<'a> {
+    document: &'a DnaV28Document,
+    plan: DnaV28EvalPlan,
+}
+
+impl<'a> DnaV28Evaluator<'a> {
+    /// Builds the evaluator plans for the decoded document.
+    ///
+    /// Returns [`DnaV28EvalError::MissingBehavior`] when the document has no
+    /// `bhvr` layer (there is nothing to evaluate).
+    pub fn new(document: &'a DnaV28Document) -> Result<Self, DnaV28EvalError> {
+        let plan = DnaV28EvalPlan::new(document)?;
+        Ok(Self { document, plan })
+    }
+
+    /// Returns the owned compiled evaluation plan.
+    #[must_use]
+    pub fn plan(&self) -> &DnaV28EvalPlan {
+        &self.plan
+    }
+
+    /// Control-block counts used by this evaluator.
+    #[must_use]
+    pub fn control_layout(&self) -> DnaV28ControlLayout {
+        self.plan.control_layout()
+    }
+
+    /// Available evaluation stages and their limitations.
+    #[must_use]
+    pub fn capabilities(&self) -> DnaV28Capabilities {
+        self.plan.capabilities()
+    }
+
+    /// Number of PSD controls produced by [`Self::evaluate_psd`].
+    #[must_use]
+    pub fn psd_control_count(&self) -> usize {
+        self.plan.psd_control_count()
+    }
+
+    /// Returns the document this evaluator was built from.
+    #[must_use]
+    pub fn document(&self) -> &'a DnaV28Document {
+        self.document
+    }
+
+    /// Evaluates the PSD-stage-only view for one LOD and returns values in
+    /// PSD-control order (`getPSDControlValues()` equivalent).
+    ///
+    /// This mirrors calling `calculatePSDControls` on a freshly reset
+    /// instance: PSD inputs in the RBF block are still zero. Use
+    /// [`Self::evaluate_rbf`] or [`Self::evaluate_lod`] to include computed
+    /// RBF controls.
+    pub fn evaluate_psd(
+        &self,
+        raw_controls: &[f32],
+        lod: u16,
+    ) -> Result<Vec<f32>, DnaV28EvalError> {
+        self.plan.evaluate_psd(raw_controls, lod)
+    }
+
+    /// Evaluates the RBF stage for one LOD and returns the RBF control block
+    /// (`getRBFControlValues()` equivalent).
+    pub fn evaluate_rbf(
+        &self,
+        raw_controls: &[f32],
+        lod: u16,
+    ) -> Result<Vec<f32>, DnaV28EvalError> {
+        self.plan.evaluate_rbf(raw_controls, lod)
+    }
+
+    /// Evaluates every implemented stage for one LOD into reusable `scratch`
+    /// buffers, performing zero steady-state heap allocations once warmed or
+    /// created with [`DnaV28EvalScratch::for_evaluator`].
+    pub fn evaluate_lod_into(
+        &self,
+        raw_controls: &[f32],
+        lod: u16,
+        scratch: &mut DnaV28EvalScratch,
+    ) -> Result<(), DnaV28EvalError> {
+        self.plan.evaluate_lod_into(raw_controls, lod, scratch)
+    }
+
+    /// Evaluates every implemented stage for one LOD in OpenRigLogic's
+    /// `calculate()` order: RBF controls, PSD controls, BPCM and quaternion
+    /// joint outputs, twist/swing overwrites, then animated maps.
+    ///
+    /// Blend-shape channels are reported as unavailable rather than guessed.
+    /// Joint outputs are deltas and do not include the decoded neutral joint
+    /// transforms. Twist/swing is evaluated if `twsw` was decoded (it
+    /// overwrites driven rotation components); ML layers are not evaluated.
+    pub fn evaluate_lod(
+        &self,
+        raw_controls: &[f32],
+        lod: u16,
+    ) -> Result<DnaV28Evaluation, DnaV28EvalError> {
+        self.plan.evaluate_lod(raw_controls, lod)
     }
 }
 
@@ -1406,7 +1547,7 @@ fn invert_matrix(matrix: &mut [Vec<f32>]) {
             }
             matrix[i][j] = sum;
         }
-        let mut i_max = 0_usize;
+        let mut i_max = j;
         let mut col_max = 0.0_f32;
         for i in j..n {
             let mut sum = matrix[i][j];
@@ -1421,9 +1562,7 @@ fn invert_matrix(matrix: &mut [Vec<f32>]) {
             }
         }
         if j != i_max {
-            for k in 0..n {
-                matrix.swap(i_max * n + k, j * n + k);
-            }
+            matrix.swap(i_max, j);
             scale[i_max] = scale[j];
         }
         permute[j] = i_max;
@@ -1630,7 +1769,7 @@ fn solve_rbf_solver(
         sum_weight += weight;
     }
     let mut normalization_ratio = 1.0_f32;
-    if sum_weight > 1.0 || solver.normalize_method == 1 {
+    if sum_weight > 0.0 && (sum_weight > 1.0 || solver.normalize_method == 1) {
         normalization_ratio = 1.0 / sum_weight;
     }
     for i in 0..n {
@@ -3093,7 +3232,9 @@ mod tests {
             )),
         ];
         if paths.iter().flatten().any(|path| !path.is_file()) {
-            crate::fixtures::skip_or_fail(&format!("skipping DNA 2.8 absent-data reference check: references are absent"));
+            crate::fixtures::skip_or_fail(
+                "skipping DNA 2.8 absent-data reference check: references are absent",
+            );
             return;
         }
         for path in paths.into_iter().flatten() {
@@ -3205,17 +3346,13 @@ mod tests {
         controls: &mut [f32],
         lod_index: usize,
     ) {
-        let Some(solver_indices) = evaluator.rbf_solver_indices.get(lod_index) else {
+        let plan = &evaluator.plan;
+        let Some(solver_indices) = plan.rbf_solver_indices.get(lod_index) else {
             return;
         };
-        let pose_ext = evaluator
-            .document
-            .rbf
-            .as_ref()
-            .map(|rbf| rbf.pose_ext.as_slice())
-            .unwrap_or(&[]);
+        let pose_ext = plan.rbf_pose_ext.as_slice();
         for &solver_index in solver_indices {
-            let Some(solver) = evaluator.rbf_solvers.get(usize::from(solver_index)) else {
+            let Some(solver) = plan.rbf_solvers.get(usize::from(solver_index)) else {
                 continue;
             };
             for &output_index in &solver.output_control_indices {
@@ -3256,27 +3393,28 @@ mod tests {
         raw_controls: &[f32],
         lod: u16,
     ) -> DnaV28Evaluation {
-        let lod_index = evaluator.check_inputs(raw_controls, lod).unwrap();
-        let mut controls = vec![0.0_f32; evaluator.control_count];
-        controls[..evaluator.raw_control_count].copy_from_slice(raw_controls);
+        let plan = &evaluator.plan;
+        let lod_index = plan.check_inputs(raw_controls, lod).unwrap();
+        let mut controls = vec![0.0_f32; plan.control_count];
+        controls[..plan.raw_control_count].copy_from_slice(raw_controls);
         reference_compute_rbf_alloc(evaluator, &mut controls, lod_index);
-        evaluator.compute_psd_into(&mut controls, lod_index);
-        let rbf_start = evaluator.rbf_start();
-        let rbf_values = controls[rbf_start..rbf_start + evaluator.rbf_control_count].to_vec();
+        plan.compute_psd_into(&mut controls, lod_index);
+        let rbf_start = plan.rbf_start();
+        let rbf_values = controls[rbf_start..rbf_start + plan.rbf_control_count].to_vec();
         let psd_values = controls
-            [evaluator.raw_control_count..evaluator.raw_control_count + evaluator.psd_control_count]
+            [plan.raw_control_count..plan.raw_control_count + plan.psd_control_count]
             .to_vec();
         let mut limitations = Vec::new();
-        if evaluator.rbf_solvers.is_empty() && evaluator.rbf_control_count != 0 {
+        if plan.rbf_solvers.is_empty() && plan.rbf_control_count != 0 {
             limitations.push("RBF layers are absent; RBF controls stay zero");
         }
-        if evaluator.ml_control_count != 0 {
+        if plan.ml_control_count != 0 {
             limitations.push("ML layers are not evaluated");
         }
-        let joint_outputs = if evaluator.joint_supported {
+        let joint_outputs = if plan.joint_supported {
             let mut out = Vec::new();
-            evaluator
-                .evaluate_joints_into(&controls, lod_index, &mut out)
+            let mut active_cols = Vec::new();
+            plan.evaluate_joints_into(&controls, lod_index, &mut out, &mut active_cols)
                 .unwrap();
             Some(out)
         } else {
@@ -3285,18 +3423,18 @@ mod tests {
             );
             None
         };
-        if !evaluator.blend_shape_supported {
+        if !plan.blend_shape_supported {
             limitations.push("blend-shape channel arrays do not fit this document");
         }
-        let blend_shape_outputs = if evaluator.blend_shape_supported {
+        let blend_shape_outputs = if plan.blend_shape_supported {
             let mut out = Vec::new();
-            evaluator.evaluate_blend_shapes_into(&controls, lod_index, &mut out);
+            plan.evaluate_blend_shapes_into(&controls, lod_index, &mut out);
             Some(out)
         } else {
             None
         };
         let mut animated_map_outputs = Vec::new();
-        evaluator.compute_animated_maps_into(&controls, lod_index, &mut animated_map_outputs);
+        plan.compute_animated_maps_into(&controls, lod_index, &mut animated_map_outputs);
         DnaV28Evaluation {
             lod,
             rbf_values,
@@ -3333,7 +3471,7 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             let document = DnaV28Document::parse(&bytes).unwrap();
             let evaluator = DnaV28Evaluator::new(&document).unwrap();
-            let raw = deterministic_raw(evaluator.raw_control_count);
+            let raw = deterministic_raw(evaluator.plan.raw_control_count);
 
             let ref_eval = reference_evaluate_lod_alloc(&evaluator, &raw, 0);
             let wrap_eval = evaluator.evaluate_lod(&raw, 0).unwrap();
@@ -3414,5 +3552,163 @@ mod tests {
                 r_p50 / o_p50.max(1e-9)
             );
         }
+    }
+
+    #[test]
+    fn invert_matrix_handles_zero_diagonal_3x3_pivot() {
+        // Requires row pivots at every column; previously panicked OOB via `matrix.swap(i_max * n + k, j * n + k)`.
+        let original = vec![
+            vec![0.0_f32, 2.0, 1.0],
+            vec![1.0_f32, 0.0, 3.0],
+            vec![4.0_f32, 1.0, 0.0],
+        ];
+        let mut inv = original.clone();
+        invert_matrix(&mut inv);
+        for i in 0..3 {
+            for j in 0..3 {
+                let mut prod = 0.0_f32;
+                for k in 0..3 {
+                    prod += original[i][k] * inv[k][j];
+                }
+                let expected = if i == j { 1.0 } else { 0.0 };
+                assert!(
+                    (prod - expected).abs() < 1.0e-5,
+                    "A * A^-1 mismatch at ({i},{j}): got {prod}, expected {expected}"
+                );
+            }
+        }
+
+        // Pure cyclic permutation matrix (all diagonal entries zero).
+        let perm = vec![
+            vec![0.0_f32, 1.0, 0.0],
+            vec![0.0_f32, 0.0, 1.0],
+            vec![1.0_f32, 0.0, 0.0],
+        ];
+        let mut perm_inv = perm.clone();
+        invert_matrix(&mut perm_inv);
+        for i in 0..3 {
+            for j in 0..3 {
+                let mut prod = 0.0_f32;
+                for k in 0..3 {
+                    prod += perm[i][k] * perm_inv[k][j];
+                }
+                let expected = if i == j { 1.0 } else { 0.0 };
+                assert!((prod - expected).abs() < 1.0e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn solve_rbf_solver_zero_sum_weight_normalized_does_not_nan() {
+        // Interpolative solver with normalize_method == 1 whose clamped weights sum to 0.0.
+        // Previously divided 1.0 / 0.0 = Inf and multiplied 0.0 * Inf = NaN.
+        let solver = RbfSolverPlan {
+            solver_type: 1,
+            distance_method: 0,
+            weight_function: 0,
+            normalize_method: 1,
+            twist_axis: 0,
+            raw_control_indices: vec![0],
+            pose_indices: vec![0, 1],
+            output_control_indices: vec![1, 2],
+            target_scales: vec![1.0, 1.0],
+            distance_targets: vec![vec![0.0], vec![1.0]],
+            radius: 1.0,
+            weight_threshold: 0.0,
+            coefficients: vec![vec![-1.0, -1.0], vec![-1.0, -1.0]],
+        };
+        let mut input = vec![0.5_f32];
+        let mut output = vec![0.0_f32; 2];
+        let mut intermediate = Vec::new();
+        solve_rbf_solver(&solver, &mut input, &mut output, &mut intermediate);
+        assert!(
+            output.iter().all(|v| v.is_finite() && *v == 0.0),
+            "expected finite zeros for sum_weight == 0, got {output:?}"
+        );
+    }
+
+    #[test]
+    fn quaternion_joint_zero_pose_and_sparse_zero_weights_are_finite_and_exact() {
+        // Build a minimal owned plan with two quaternion columns:
+        // col 0 = zero pose quaternion [0,0,0,0] (previously caused 1.0 / 0.0.sqrt() -> NaN at weight == 1.0)
+        // col 1 = valid unit rotation quaternion around X by 30 deg
+        // col 2 = negative-w quaternion with weight == 0.0 (must be skipped cleanly)
+        let half = (30.0_f32.to_radians()) * 0.5;
+        let q1 = [half.sin(), 0.0, 0.0, half.cos()];
+        let q2 = [0.0, 0.5_f32, 0.0, -(0.75_f32.sqrt())];
+        let quat_group = QuaternionJointGroupPlan {
+            input_indices: vec![0, 1, 2],
+            input_counts: vec![3],
+            output_counts: vec![4],
+            column_count: 3,
+            quaternion_values: vec![
+                0.0, q1[0], q2[0], // x
+                0.0, q1[1], q2[1], // y
+                0.0, q1[2], q2[2], // z
+                0.0, q1[3], q2[3], // w
+            ],
+            output_indices: vec![3, 4, 5, 0],
+        };
+        let plan = DnaV28EvalPlan {
+            raw_control_count: 3,
+            psd_control_count: 0,
+            ml_control_count: 0,
+            rbf_control_count: 0,
+            control_count: 3,
+            psd_definitions: Vec::new(),
+            psd_lods: vec![PsdLodPlan {
+                outputs: Vec::new(),
+            }],
+            rbf_solvers: Vec::new(),
+            rbf_solver_indices: Vec::new(),
+            rbf_pose_ext: Vec::new(),
+            animated_map_plan: AnimatedMapPlan {
+                lods: vec![0],
+                input_indices: Vec::new(),
+                output_indices: Vec::new(),
+                from_values: Vec::new(),
+                to_values: Vec::new(),
+                slope_values: Vec::new(),
+                cut_values: Vec::new(),
+                intervals_remaining: Vec::new(),
+            },
+            animated_map_output_count: 0,
+            joint_groups: Vec::new(),
+            quaternion_groups: vec![quat_group],
+            twist_swing_setups: Vec::new(),
+            joint_rotation_sign: [1, 1, 1],
+            joint_rotation_sequence: DnaV28RotationSequence::Xyz,
+            joint_output_count: 9,
+            joint_supported: true,
+            blend_shape_supported: true,
+            blend_shape_output_count: 0,
+            blend_shape_channels: DnaV28BlendShapeChannels {
+                lods: vec![0],
+                input_indices: Vec::new(),
+                output_indices: Vec::new(),
+            },
+        };
+
+        // Trigger zero-quaternion column (col 0 weight = 1.0), active valid col 1 = 1.0, zero-weight col 2 = 0.0.
+        let mut scratch = DnaV28EvalScratch::for_plan(&plan);
+        plan.evaluate_lod_into(&[1.0, 1.0, 0.0], 0, &mut scratch)
+            .unwrap();
+        let joints = scratch.joint_outputs().unwrap();
+        assert!(
+            joints.iter().all(|v| v.is_finite()),
+            "zero quaternion pose produced non-finite joint outputs: {joints:?}"
+        );
+        assert!(
+            (joints[3] - 30.0).abs() < 1.0e-3,
+            "expected ~30 deg X rotation, got {}",
+            joints[3]
+        );
+        assert!(joints[4].abs() < 1.0e-4 && joints[5].abs() < 1.0e-4);
+
+        // All-zero weights must produce exact zero Euler angles.
+        plan.evaluate_lod_into(&[0.0, 0.0, 0.0], 0, &mut scratch)
+            .unwrap();
+        let zero_joints = scratch.joint_outputs().unwrap();
+        assert!(zero_joints.iter().all(|&v| v == 0.0));
     }
 }

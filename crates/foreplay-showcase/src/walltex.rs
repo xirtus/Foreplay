@@ -19,7 +19,7 @@
 //! rg = GL normal xy (0..1), b = roughness, a = height / cavity AO.
 
 use crate::mesh::Rng;
-use image::{Rgba, RgbaImage};
+use image::RgbaImage;
 
 pub const SIZE: u32 = 1024;
 pub const LAYERS: u32 = 3;
@@ -75,6 +75,17 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 fn lin_to_u8(v: f32) -> u8 {
+    static LUT: std::sync::OnceLock<[[u8; 2]; 4096]> = std::sync::OnceLock::new();
+    let bins = LUT.get_or_init(|| {
+        let enc = |x: f32| (x.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+        std::array::from_fn(|b| [enc(b as f32 / 4096.0), enc((b + 1) as f32 / 4096.0)])
+    });
+    if (0.0..1.0).contains(&v) {
+        let [lo, hi] = bins[(v * 4096.0) as usize];
+        if lo == hi {
+            return lo;
+        }
+    }
     (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8
 }
 
@@ -104,30 +115,44 @@ fn blur_wrap(v: &[f32], n: usize, r: i32) -> Vec<f32> {
 /// Image row 0 is the TOP of the wall tile (v up = decreasing row).
 fn pack(alb: &[[f32; 3]], h: &[f32], rough: &[f32], depth_px: f32) -> (RgbaImage, RgbaImage) {
     let n = SIZE as usize;
-    let px_m = TILE_M / SIZE as f32;
+    let mask = n - 1;
+    debug_assert!(n.is_power_of_two());
+    let inv_2px_m = 1.0 / (2.0 * (TILE_M / SIZE as f32));
     let bl = blur_wrap(h, n, 12);
-    let mut a = RgbaImage::new(SIZE, SIZE);
-    let mut d = RgbaImage::new(SIZE, SIZE);
+    let mut a_raw = vec![0u8; n * n * 4];
+    let mut d_raw = vec![0u8; n * n * 4];
     for y in 0..n {
+        let ym = (y.wrapping_sub(1) & mask) * n;
+        let yp = ((y + 1) & mask) * n;
+        let yr = y * n;
+        let ar = &mut a_raw[yr * 4..(yr + n) * 4];
+        let dr = &mut d_raw[yr * 4..(yr + n) * 4];
         for x in 0..n {
-            let k = y * n + x;
-            let at = |i: i32, j: i32| h[(j.rem_euclid(n as i32) as usize) * n + i.rem_euclid(n as i32) as usize];
-            let (xi, yi) = (x as i32, y as i32);
-            let dx = (at(xi + 1, yi) - at(xi - 1, yi)) / (2.0 * px_m);
+            let k = yr + x;
+            let xm = x.wrapping_sub(1) & mask;
+            let xp = (x + 1) & mask;
+            let dx = (h[yr + xp] - h[yr + xm]) * inv_2px_m;
             // rows grow downward, the tile's v grows upward
-            let dy = -(at(xi, yi + 1) - at(xi, yi - 1)) / (2.0 * px_m);
+            let dy = -(h[yp + x] - h[ym + x]) * inv_2px_m;
             let nn = bevy_math::Vec3::new(-dx, -dy, 1.0).normalize();
             let cav = (1.0 + (h[k] - bl[k]) / depth_px).clamp(0.25, 1.0);
             let c = alb[k];
-            a.put_pixel(x as u32, y as u32, Rgba([lin_to_u8(c[0]), lin_to_u8(c[1]), lin_to_u8(c[2]), 255]));
-            d.put_pixel(
-                x as u32,
-                y as u32,
-                Rgba([((nn.x * 0.5 + 0.5) * 255.0).round() as u8, ((nn.y * 0.5 + 0.5) * 255.0).round() as u8, (rough[k].clamp(0.0, 1.0) * 255.0).round() as u8, (cav * 255.0).round() as u8]),
-            );
+            let ap = &mut ar[x * 4..x * 4 + 4];
+            ap[0] = lin_to_u8(c[0]);
+            ap[1] = lin_to_u8(c[1]);
+            ap[2] = lin_to_u8(c[2]);
+            ap[3] = 255;
+            let dp = &mut dr[x * 4..x * 4 + 4];
+            dp[0] = ((nn.x * 0.5 + 0.5) * 255.0).round() as u8;
+            dp[1] = ((nn.y * 0.5 + 0.5) * 255.0).round() as u8;
+            dp[2] = (rough[k].clamp(0.0, 1.0) * 255.0).round() as u8;
+            dp[3] = (cav * 255.0).round() as u8;
         }
     }
-    (a, d)
+    (
+        RgbaImage::from_raw(SIZE, SIZE, a_raw).expect("wall alb"),
+        RgbaImage::from_raw(SIZE, SIZE, d_raw).expect("wall data"),
+    )
 }
 
 /// Crack network: distance (in tile units) to the nearest edge of a jittered
@@ -136,26 +161,37 @@ fn voronoi_edge(u: f32, v: f32, cells: i32, seed: u32) -> (f32, f32) {
     let x = u * cells as f32;
     let y = v * cells as f32;
     let (ix, iy) = (x.floor() as i32, y.floor() as i32);
-    let mut d1 = f32::MAX;
-    let mut d2 = f32::MAX;
+    let mut d1_sq = f32::MAX;
+    let mut d2_sq = f32::MAX;
     let mut id = 0.0;
+    let wrap = |c: i32| {
+        if (0..cells).contains(&c) {
+            c
+        } else {
+            c.rem_euclid(cells)
+        }
+    };
     for j in -1..=1 {
+        let cy = iy + j;
+        let wy = wrap(cy);
         for i in -1..=1 {
-            let (cx, cy) = (ix + i, iy + j);
-            let (wx, wy) = (cx.rem_euclid(cells), cy.rem_euclid(cells));
+            let cx = ix + i;
+            let wx = wrap(cx);
             let px = cx as f32 + 0.15 + 0.7 * hash(wx, wy, seed);
             let py = cy as f32 + 0.15 + 0.7 * hash(wx, wy, seed + 7);
-            let d = ((px - x).powi(2) + (py - y).powi(2)).sqrt();
-            if d < d1 {
-                d2 = d1;
-                d1 = d;
+            let dx = px - x;
+            let dy = py - y;
+            let d_sq = dx * dx + dy * dy;
+            if d_sq < d1_sq {
+                d2_sq = d1_sq;
+                d1_sq = d_sq;
                 id = hash(wx, wy, seed + 13);
-            } else if d < d2 {
-                d2 = d;
+            } else if d_sq < d2_sq {
+                d2_sq = d_sq;
             }
         }
     }
-    ((d2 - d1) * 0.5 / cells as f32, id)
+    ((d2_sq.sqrt() - d1_sq.sqrt()) * 0.5 / cells as f32, id)
 }
 
 fn paint_plaster() -> (RgbaImage, RgbaImage) {
@@ -334,6 +370,51 @@ pub fn build() -> WallTextures {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn voronoi_edge_ref(u: f32, v: f32, cells: i32, seed: u32) -> (f32, f32) {
+        let x = u * cells as f32;
+        let y = v * cells as f32;
+        let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+        let mut d1 = f32::MAX;
+        let mut d2 = f32::MAX;
+        let mut id = 0.0;
+        for j in -1..=1 {
+            for i in -1..=1 {
+                let (cx, cy) = (ix + i, iy + j);
+                let (wx, wy) = (cx.rem_euclid(cells), cy.rem_euclid(cells));
+                let px = cx as f32 + 0.15 + 0.7 * hash(wx, wy, seed);
+                let py = cy as f32 + 0.15 + 0.7 * hash(wx, wy, seed + 7);
+                let d = ((px - x).powi(2) + (py - y).powi(2)).sqrt();
+                if d < d1 {
+                    d2 = d1;
+                    d1 = d;
+                    id = hash(wx, wy, seed + 13);
+                } else if d < d2 {
+                    d2 = d;
+                }
+            }
+        }
+        ((d2 - d1) * 0.5 / cells as f32, id)
+    }
+
+    #[test]
+    fn lut_and_voronoi_match_reference() {
+        for i in 0..=4096 {
+            let v = i as f32 / 4096.0;
+            assert_eq!(lin_to_u8(v), (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8);
+        }
+        for y in 0..64 {
+            for x in 0..64 {
+                let (u, v) = (x as f32 / 64.0, y as f32 / 64.0);
+                let a = voronoi_edge_ref(u, v, 7, 77);
+                let b = voronoi_edge(u, v, 7, 77);
+                assert_eq!(a.1, b.1);
+                assert!((a.0 - b.0).abs() <= 1e-6);
+            }
+        }
+    }
+
     #[test]
     fn wall_layers_tile_and_have_relief() {
         let t = super::build();

@@ -33,8 +33,11 @@ impl StatModifierStack {
         Self::default()
     }
 
-    /// Sets or inserts the base value for `stat`.
+    /// Sets or inserts the base value for `stat`. Non-finite values are ignored.
     pub fn set_base(&mut self, stat: StatId, base: f64) {
+        if !base.is_finite() {
+            return;
+        }
         if let Some(entry) = self.base_values.iter_mut().find(|(id, _)| *id == stat) {
             entry.1 = base;
         } else {
@@ -43,17 +46,20 @@ impl StatModifierStack {
         }
     }
 
-    /// Returns the base value for `stat` (defaults to `0.0` if unset).
+    /// Returns the base value for `stat` (defaults to `0.0` if unset or non-finite).
     #[must_use]
     pub fn base(&self, stat: StatId) -> f64 {
         self.base_values
             .iter()
             .find(|(id, _)| *id == stat)
-            .map_or(0.0, |(_, v)| *v)
+            .map_or(0.0, |(_, v)| if v.is_finite() { *v } else { 0.0 })
     }
 
-    /// Appends a modifier to the stack.
+    /// Appends a finite modifier to the stack. Non-finite magnitudes are ignored.
     pub fn add_modifier(&mut self, modifier: StatModifier) {
+        if !modifier.magnitude.is_finite() {
+            return;
+        }
         self.modifiers.push(modifier);
     }
 
@@ -70,7 +76,8 @@ impl StatModifierStack {
     }
 
     /// Evaluates the effective value of `stat`:
-    /// `Override` (last wins) > `(base + sum(Add)) * product(Multiply)`.
+    /// `Override` (last finite wins) > `(base + sum(Add)) * product(Multiply)`.
+    /// Non-finite inputs are skipped and overflow falls back to the finite `base`.
     #[must_use]
     pub fn evaluate(&self, stat: StatId) -> f64 {
         let base = self.base(stat);
@@ -79,7 +86,7 @@ impl StatModifierStack {
         let mut override_val: Option<f64> = None;
 
         for m in &self.modifiers {
-            if m.stat != stat {
+            if m.stat != stat || !m.magnitude.is_finite() {
                 continue;
             }
             match m.op {
@@ -88,7 +95,8 @@ impl StatModifierStack {
                 ModifierOp::Override => override_val = Some(m.magnitude),
             }
         }
-        override_val.unwrap_or((base + add_sum) * mul_prod)
+        let result = override_val.unwrap_or((base + add_sum) * mul_prod);
+        if result.is_finite() { result } else { base }
     }
 }
 
@@ -113,17 +121,16 @@ impl EffectiveStats {
     /// Recomputes all effective stats from `stack` in canonical ascending `StatId` order.
     pub fn recompute_from(&mut self, stack: &StatModifierStack) {
         self.values.clear();
+        self.values
+            .reserve(stack.base_values.len() + stack.modifiers.len());
         for &(stat, _) in &stack.base_values {
-            if self.values.iter().all(|(id, _)| *id != stat) {
-                self.values.push((stat, 0.0));
-            }
+            self.values.push((stat, 0.0));
         }
         for m in &stack.modifiers {
-            if self.values.iter().all(|(id, _)| *id != m.stat) {
-                self.values.push((m.stat, 0.0));
-            }
+            self.values.push((m.stat, 0.0));
         }
-        self.values.sort_by_key(|(id, _)| *id);
+        self.values.sort_unstable_by_key(|(id, _)| *id);
+        self.values.dedup_by_key(|(id, _)| *id);
         for (stat, val) in &mut self.values {
             *val = stack.evaluate(*stat);
         }
@@ -172,8 +179,27 @@ pub fn process_modifier_commands(
         };
         if let Ok((_, _, mut stack)) = stacks.get_mut(e) {
             match cmd {
-                ModifierCmd::SetBase { stat, base, .. } => stack.set_base(stat, base),
-                ModifierCmd::AddModifier { modifier, .. } => stack.add_modifier(modifier),
+                ModifierCmd::SetBase { stat, base, .. } => {
+                    if !base.is_finite() {
+                        outcomes.push(SimOutcome::CommandRejected {
+                            error: SimError::NonFiniteStatValue { stat, value: base },
+                        });
+                        continue;
+                    }
+                    stack.set_base(stat, base);
+                }
+                ModifierCmd::AddModifier { modifier, .. } => {
+                    if !modifier.magnitude.is_finite() {
+                        outcomes.push(SimOutcome::CommandRejected {
+                            error: SimError::NonFiniteStatValue {
+                                stat: modifier.stat,
+                                value: modifier.magnitude,
+                            },
+                        });
+                        continue;
+                    }
+                    stack.add_modifier(modifier);
+                }
                 ModifierCmd::RemoveSource { source_id, .. } => {
                     stack.remove_source(source_id);
                 }

@@ -774,10 +774,9 @@ pub struct FloraMipLevel {
     pub alpha_coverage: f32,
 }
 
-/// Computes an alpha-coverage-preserving mipmap chain (`SeedThree`) from a base RGBA8 texture.
-///
-/// Averages RGB weighted by alpha (eliminating dark fringe bleed) and binary-searches a per-mip
-/// alpha multiplier so the fraction of texels passing `alpha_cutoff` matches MIP0 across all levels.
+/// Computes an alpha-coverage-preserving mipmap chain (`SeedThree` / `foliage-mips`)
+/// from a base RGBA8 texture using linear-space alpha-weighted filtering, stochastic needle
+/// sub-sampling (`fineness`), and tie-clamped per-quadrant histogram scaling (`max_scale = 1.65`).
 #[must_use]
 pub fn alpha_coverage_mip_chain(
     base_rgba: &[u8],
@@ -785,17 +784,28 @@ pub fn alpha_coverage_mip_chain(
     height: u32,
     alpha_cutoff: f32,
 ) -> Vec<FloraMipLevel> {
+    alpha_coverage_mip_chain_tie_clamped(base_rgba, width, height, alpha_cutoff, 1.65)
+}
+
+/// Tie-clamped, stochastic needle-aware coverage-preserving mipmap chain (`max_scale = 1.65` default).
+#[must_use]
+pub fn alpha_coverage_mip_chain_tie_clamped(
+    base_rgba: &[u8],
+    width: u32,
+    height: u32,
+    alpha_cutoff: f32,
+    max_scale: f32,
+) -> Vec<FloraMipLevel> {
     if width == 0 || height == 0 || base_rgba.len() != (width * height * 4) as usize {
         return Vec::new();
     }
 
     let cutoff = alpha_cutoff.clamp(0.01, 0.99);
+    let cutoff_u8 = (cutoff * 255.0).ceil().clamp(1.0, 254.0) as u8;
+    let scale_cap = max_scale.max(1.0);
     let measure_coverage = |rgba: &[u8]| -> f32 {
         let total = (rgba.len() / 4).max(1);
-        let pass = rgba
-            .chunks_exact(4)
-            .filter(|px| (f32::from(px[3]) / 255.0) >= cutoff)
-            .count();
+        let pass = rgba.chunks_exact(4).filter(|px| px[3] >= cutoff_u8).count();
         pass as f32 / total as f32
     };
 
@@ -809,18 +819,216 @@ pub fn alpha_coverage_mip_chain(
         alpha_coverage: target_coverage,
     });
 
+    // Square power-of-two textures >= 16 use exact quadrant fineness + stochastic needle sub-sampling
+    if width == height && width.is_power_of_two() && width >= 16 {
+        let size = width as usize;
+        let half = size / 2;
+        let mut linear = [0.0f32; 256];
+        for (i, slot) in linear.iter_mut().enumerate() {
+            let x = i as f32 / 255.0;
+            *slot = if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            };
+        }
+        let mut srgb = [0u8; 4097];
+        for (i, slot) in srgb.iter_mut().enumerate() {
+            let x = i as f32 / 4096.0;
+            let v = if x <= 0.0031308 {
+                12.92 * x
+            } else {
+                1.055 * x.powf(1.0 / 2.4) - 0.055
+            };
+            *slot = (255.0 * v).round().clamp(0.0, 255.0) as u8;
+        }
+
+        // Measure per-quadrant edge-to-solid fineness (0 = broadleaf, up to 0.85 = fine conifer needles)
+        let mut edges = [0u32; 4];
+        let mut solid = [0u32; 4];
+        let mut quad_cov = [0u32; 4];
+        for y in 0..size {
+            for x in 0..size {
+                let i = (y * size + x) * 4 + 3;
+                let tile = usize::from(x >= half) + 2 * usize::from(y >= half);
+                let on = base_rgba[i] >= cutoff_u8;
+                if on {
+                    solid[tile] += 1;
+                    quad_cov[tile] += 1;
+                }
+                if (x % half) != 0 && on != (base_rgba[i - 4] >= cutoff_u8) {
+                    edges[tile] += 1;
+                }
+            }
+        }
+        let f_scale = size as f32 / 512.0;
+        let mut fine = [0.0f32; 4];
+        for tile in 0..4 {
+            if solid[tile] > 0 {
+                let val = ((edges[tile] as f32 * f_scale) / solid[tile] as f32 - 0.07) / 0.10;
+                fine[tile] = 0.85 * val.clamp(0.0, 1.0);
+            }
+        }
+        let broad = fine.iter().all(|&a| a == 0.0);
+        let mut sharp = base_rgba.to_vec();
+        let mut current: Vec<u8> = base_rgba.to_vec();
+        let mut n = size / 2;
+        let mut level = 1u32;
+
+        while n >= 1 {
+            let mut next = vec![0u8; n * n * 4];
+            let stride = 8 * n;
+            let mut k = 0usize;
+            for y in 0..n {
+                for x in 0..n {
+                    let i = y * stride * 2 + x * 8;
+                    let j = i + stride;
+                    let a = u32::from(current[i + 3]);
+                    let b = u32::from(current[i + 7]);
+                    let c = u32::from(current[j + 3]);
+                    let d = u32::from(current[j + 7]);
+                    let weight = a + b + c + d;
+                    if weight == 0 {
+                        for ch in 0..3 {
+                            let u = i + ch;
+                            let v = j + ch;
+                            next[k + ch] = ((u32::from(current[u])
+                                + u32::from(current[u + 4])
+                                + u32::from(current[v])
+                                + u32::from(current[v + 4])
+                                + 2)
+                                >> 2) as u8;
+                        }
+                    } else {
+                        let fa = a as f32;
+                        let fb = b as f32;
+                        let fc = c as f32;
+                        let fd = d as f32;
+                        let inv_w = 4096.0 / weight as f32;
+                        for ch in 0..3 {
+                            let u = i + ch;
+                            let v = j + ch;
+                            let sum = linear[current[u] as usize] * fa
+                                + linear[current[u + 4] as usize] * fb
+                                + linear[current[v] as usize] * fc
+                                + linear[current[v + 4] as usize] * fd;
+                            let idx = (sum * inv_w).round().clamp(0.0, 4096.0) as usize;
+                            next[k + ch] = srgb[idx];
+                        }
+                    }
+                    next[k + 3] = ((weight + 2) >> 2) as u8;
+                    k += 4;
+                }
+            }
+
+            if !broad && n >= 8 {
+                let mut picked = vec![0u8; n * n * 4];
+                let mut pk = 0usize;
+                for y in 0..n {
+                    for x in 0..n {
+                        let h1 = ((x as u32 + 1).wrapping_mul(73_856_093))
+                            ^ ((y as u32 + 1).wrapping_mul(19_349_663))
+                            ^ (n as u32);
+                        let hash = h1.wrapping_mul(0x5bd1_e995);
+                        let sy = 2 * y + (((hash >> 28) & 1) as usize);
+                        let sx = 2 * x + (((hash >> 23) & 1) as usize);
+                        let src_i = 4 * (2 * n * sy + sx);
+                        picked[pk..pk + 4].copy_from_slice(&sharp[src_i..src_i + 4]);
+                        pk += 4;
+                    }
+                }
+                sharp = picked;
+                let hn = n / 2;
+                for y in 0..n {
+                    for x in 0..n {
+                        let i = (y * n + x) * 4;
+                        let amount = fine[usize::from(x >= hn) + 2 * usize::from(y >= hn)];
+                        if amount == 0.0 {
+                            continue;
+                        }
+                        let keep = if sharp[i + 3] >= cutoff_u8 { amount } else { 0.0 };
+                        for c in 0..3 {
+                            next[i + c] = (f32::from(next[i + c])
+                                + (f32::from(sharp[i + c]) - f32::from(next[i + c])) * keep)
+                                .round() as u8;
+                        }
+                        next[i + 3] = (f32::from(next[i + 3])
+                            + (f32::from(sharp[i + 3]) - f32::from(next[i + 3])) * amount)
+                            .round() as u8;
+                    }
+                }
+            }
+
+            // Tie-clamped per-quadrant histogram alpha coverage preservation (`scale <= max_scale`)
+            if n >= 2 {
+                let side = n / 2;
+                for (tile, &cov_px) in quad_cov.iter().enumerate() {
+                    let frac = (4.0 * cov_px as f32) / (size * size) as f32;
+                    let target = (frac * (side * side) as f32).round() as u32;
+                    if target == 0 {
+                        continue;
+                    }
+                    let start = ((tile % 2) + (tile / 2) * n) * side * 4 + 3;
+                    let mut hist = [0u32; 256];
+                    for y in 0..side {
+                        let row = start + 4 * y * n;
+                        for x in 0..side {
+                            hist[next[row + x * 4] as usize] += 1;
+                        }
+                    }
+                    let mut total = 0u32;
+                    let mut threshold = u32::from(cutoff_u8);
+                    for i in (1..=255u32).rev() {
+                        let h = hist[i as usize];
+                        total += h;
+                        if total >= target {
+                            threshold = if total - target > target - (total - h) {
+                                i + 1
+                            } else {
+                                i
+                            };
+                            break;
+                        }
+                    }
+                    let scale = scale_cap
+                        .min(f32::from(cutoff_u8) / f32::from(cutoff_u8).min(threshold as f32));
+                    if (scale - 1.0).abs() > 1e-4 {
+                        for y in 0..side {
+                            let row = start + 4 * y * n;
+                            for x in 0..side {
+                                let idx = row + x * 4;
+                                next[idx] =
+                                    ((f32::from(next[idx]) * scale).round()).min(255.0) as u8;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let cov = measure_coverage(&next);
+            chain.push(FloraMipLevel {
+                level,
+                width: n as u32,
+                height: n as u32,
+                rgba8: next.clone(),
+                alpha_coverage: cov,
+            });
+            current = next;
+            n /= 2;
+            level += 1;
+        }
+        return chain;
+    }
+
+    // Rectangular / non-power-of-two fallback
     let mut cur_w = width;
     let mut cur_h = height;
     let mut level = 1u32;
-
     while cur_w > 1 || cur_h > 1 {
         let next_w = (cur_w / 2).max(1);
         let next_h = (cur_h / 2).max(1);
-        let block_w = (width / next_w).max(1);
-        let block_h = (height / next_h).max(1);
         let mut raw_rgb = vec![[0.0f32; 3]; (next_w * next_h) as usize];
         let mut raw_alpha = vec![0.0f32; (next_w * next_h) as usize];
-
         for ny in 0..next_h {
             let y0 = (ny * height) / next_h;
             let y1 = (((ny + 1) * height) / next_h).max(y0 + 1).min(height);
@@ -829,10 +1037,7 @@ pub fn alpha_coverage_mip_chain(
                 let x1 = (((nx + 1) * width) / next_w).max(x0 + 1).min(width);
                 let mut rgb_sum = [0.0f32; 3];
                 let mut a_sum = 0.0f32;
-                let mut w_sum = 0.0f32;
                 let mut count = 0.0f32;
-                let _ = (block_w, block_h);
-
                 for sy in y0..y1 {
                     for sx in x0..x1 {
                         let idx = ((sy * width + sx) * 4) as usize;
@@ -841,44 +1046,38 @@ pub fn alpha_coverage_mip_chain(
                         rgb_sum[1] += f32::from(base_rgba[idx + 1]) * a;
                         rgb_sum[2] += f32::from(base_rgba[idx + 2]) * a;
                         a_sum += a;
-                        w_sum += a;
                         count += 1.0;
                     }
                 }
-
-                let dst_idx = (ny * next_w + nx) as usize;
-                if w_sum > 1e-6 {
-                    raw_rgb[dst_idx] = [rgb_sum[0] / w_sum, rgb_sum[1] / w_sum, rgb_sum[2] / w_sum];
+                let dst = (ny * next_w + nx) as usize;
+                raw_rgb[dst] = if a_sum > 1e-6 {
+                    [rgb_sum[0] / a_sum, rgb_sum[1] / a_sum, rgb_sum[2] / a_sum]
                 } else {
                     let idx = ((y0 * width + x0) * 4) as usize;
-                    raw_rgb[dst_idx] = [
+                    [
                         f32::from(base_rgba[idx]),
                         f32::from(base_rgba[idx + 1]),
                         f32::from(base_rgba[idx + 2]),
-                    ];
-                }
-                raw_alpha[dst_idx] = a_sum / count.max(1.0);
+                    ]
+                };
+                raw_alpha[dst] = a_sum / count.max(1.0);
             }
         }
-
-        // Binary-search multiplicative alpha scale so mip coverage matches MIP0 target_coverage.
         let mut lo = 0.05f32;
-        let mut hi = 16.0f32;
-        for _ in 0..22 {
+        let mut hi = scale_cap;
+        for _ in 0..16 {
             let mid = 0.5 * (lo + hi);
             let pass = raw_alpha
                 .iter()
                 .filter(|&&a| (a * mid).clamp(0.0, 1.0) >= cutoff)
                 .count();
-            let cov = pass as f32 / raw_alpha.len().max(1) as f32;
-            if cov < target_coverage {
+            if (pass as f32 / raw_alpha.len().max(1) as f32) < target_coverage {
                 lo = mid;
             } else {
                 hi = mid;
             }
         }
         let scale = 0.5 * (lo + hi);
-
         let mut next_rgba = vec![0u8; (next_w * next_h * 4) as usize];
         for i in 0..raw_alpha.len() {
             next_rgba[i * 4] = raw_rgb[i][0].round().clamp(0.0, 255.0) as u8;
@@ -886,7 +1085,6 @@ pub fn alpha_coverage_mip_chain(
             next_rgba[i * 4 + 2] = raw_rgb[i][2].round().clamp(0.0, 255.0) as u8;
             next_rgba[i * 4 + 3] = ((raw_alpha[i] * scale).clamp(0.0, 1.0) * 255.0).round() as u8;
         }
-
         let cov = measure_coverage(&next_rgba);
         chain.push(FloraMipLevel {
             level,
@@ -895,12 +1093,10 @@ pub fn alpha_coverage_mip_chain(
             rgba8: next_rgba,
             alpha_coverage: cov,
         });
-
         cur_w = next_w;
         cur_h = next_h;
         level += 1;
     }
-
     chain
 }
 
@@ -1584,13 +1780,14 @@ impl LightFieldKan2KiB {
 
 #[inline]
 fn encode_view_sun_4d(view_dir: Vec3, sun_dir: Vec3, mode: OctahedralProjectionMode) -> [f32; 4] {
-    let vu = BakedOctahedralImpostorSheet::encode_octahedral_uv(view_dir, mode);
-    let su = BakedOctahedralImpostorSheet::encode_octahedral_uv(sun_dir, mode);
+    // Reuse the authoritative bijective octahedral encoding mapped from [0, 1]^2 to [-1, 1]^2.
+    let v_uv = BakedOctahedralImpostorSheet::encode_octahedral_uv(view_dir, mode);
+    let s_uv = BakedOctahedralImpostorSheet::encode_octahedral_uv(sun_dir, mode);
     [
-        (vu[0] * 2.0 - 1.0).clamp(-1.0, 1.0),
-        (vu[1] * 2.0 - 1.0).clamp(-1.0, 1.0),
-        (su[0] * 2.0 - 1.0).clamp(-1.0, 1.0),
-        (su[1] * 2.0 - 1.0).clamp(-1.0, 1.0),
+        (v_uv[0] * 2.0 - 1.0).clamp(-1.0, 1.0),
+        (v_uv[1] * 2.0 - 1.0).clamp(-1.0, 1.0),
+        (s_uv[0] * 2.0 - 1.0).clamp(-1.0, 1.0),
+        (s_uv[1] * 2.0 - 1.0).clamp(-1.0, 1.0),
     ]
 }
 
@@ -1825,25 +2022,71 @@ pub fn distill_light_field_kan_from_sheet(
         Vec3::new(0.2, 0.45, -0.87).normalize(),
         Vec3::new(-0.3, 0.9, -0.3).normalize(),
     ];
-    let step = (sheet.grid_dim / 4).max(1);
-    for ty in (0..sheet.grid_dim).step_by(step as usize) {
-        for tx in (0..sheet.grid_dim).step_by(step as usize) {
+    let step = 1usize;
+    for ty in (0..sheet.grid_dim).step_by(step) {
+        for tx in (0..sheet.grid_dim).step_by(step) {
             let view_dir = sheet.tile_view_direction(tx, ty);
+            // Average opaque canopy texels across a 5x5 tile interior grid instead of 1 center texel
+            let mut sum_rgb = [0.0f32; 3];
+            let mut sum_norm = Vec3::ZERO;
+            let mut sum_depth = 0.0f32;
+            let mut sum_alpha = 0.0f32;
+            let mut sum_sss = 0.0f32;
+            let mut weight_sum = 0.0f32;
+            let mut tap_count = 0.0f32;
+            for oy in 0..5 {
+                let v = 0.20 + oy as f32 * 0.15;
+                for ox in 0..5 {
+                    let u = 0.20 + ox as f32 * 0.15;
+                    let t = sheet.sample_tile_texel(tx, ty, [u, v]);
+                    let a = f32::from(t.albedo_rgba[3]) / 255.0;
+                    sum_alpha += a;
+                    tap_count += 1.0;
+                    if a > 0.08 {
+                        sum_rgb[0] += (f32::from(t.albedo_rgba[0]) / 255.0) * a;
+                        sum_rgb[1] += (f32::from(t.albedo_rgba[1]) / 255.0) * a;
+                        sum_rgb[2] += (f32::from(t.albedo_rgba[2]) / 255.0) * a;
+                        sum_norm += t.world_normal * a;
+                        sum_depth += t.depth_normalized * a;
+                        sum_sss += t.translucency * a;
+                        weight_sum += a;
+                    }
+                }
+            }
             let center = sheet.sample_tile_texel(tx, ty, [0.5, 0.5]);
-            let alpha = f32::from(center.albedo_rgba[3]) / 255.0;
-            let albedo = [
-                f32::from(center.albedo_rgba[0]) / 255.0,
-                f32::from(center.albedo_rgba[1]) / 255.0,
-                f32::from(center.albedo_rgba[2]) / 255.0,
-            ];
+            let (alpha, albedo, normal, depth, sss) = if weight_sum > 1e-4 {
+                (
+                    (sum_alpha / tap_count.max(1.0)).clamp(0.0, 1.0),
+                    [
+                        sum_rgb[0] / weight_sum,
+                        sum_rgb[1] / weight_sum,
+                        sum_rgb[2] / weight_sum,
+                    ],
+                    sum_norm.normalize_or(Vec3::Y),
+                    sum_depth / weight_sum,
+                    sum_sss / weight_sum,
+                )
+            } else {
+                (
+                    f32::from(center.albedo_rgba[3]) / 255.0,
+                    [
+                        f32::from(center.albedo_rgba[0]) / 255.0,
+                        f32::from(center.albedo_rgba[1]) / 255.0,
+                        f32::from(center.albedo_rgba[2]) / 255.0,
+                    ],
+                    center.world_normal,
+                    center.depth_normalized,
+                    center.translucency,
+                )
+            };
             for &sun_dir in &sun_dirs {
-                let backlit = (-view_dir.dot(sun_dir)).max(0.0).powi(2) * center.translucency;
+                let backlit = (-view_dir.dot(sun_dir)).max(0.0).powi(2) * sss;
                 samples.push(LightFieldSample {
                     view_dir,
                     sun_dir,
                     albedo,
-                    normal: center.world_normal,
-                    parallax_depth: center.depth_normalized,
+                    normal,
+                    parallax_depth: depth,
                     alpha,
                     backlit_sss: backlit,
                 });
@@ -2262,6 +2505,710 @@ fn solve_mode_ab(y: &[f64; 16], dt: f64, omega: f64, sigma: f64) -> (f64, f64, f
     (a, b, err)
 }
 
+// ============================================================================
+// 9. Bet M2: Collar Welding (`smin`), Compound Twig Atlas, Colliders & Wind Rig
+// ============================================================================
+
+/// Polynomial smooth minimum (`smin`) for analytical branch-collar filleting (`junction.js`).
+#[inline]
+#[must_use]
+pub fn smin_poly(a: f32, b: f32, k: f32) -> f32 {
+    let kf = k.max(1e-5);
+    let h = (kf - (a - b).abs()).max(0.0) / kf;
+    a.min(b) - h * h * kf * 0.25
+}
+
+/// Output of [`weld_branch_collar_junction`] with `joint = (parent_u, parent_v, blend)`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CollarWeldResult {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    /// Per-vertex `(parent_u, parent_v, blend_weight)` for bark shader collar cross-fading.
+    pub joints: Vec<[f32; 3]>,
+    pub indices: Vec<u32>,
+}
+
+/// Welds a child branch base onto a parent surface (`junction.js` cubic Hermite collar flare
+/// + analytical `smin_poly` fillet) emitting `joint = (parent_u, parent_v, blend)`.
+#[must_use]
+pub fn weld_branch_collar_junction(
+    parent_center: Vec3,
+    parent_normal: Vec3,
+    parent_radius: f32,
+    parent_uv: [f32; 2],
+    child_spine: &[Vec3],
+    child_radii: &[f32],
+    sides: usize,
+) -> CollarWeldResult {
+    let mut out = CollarWeldResult::default();
+    if child_spine.len() < 2 || child_radii.len() != child_spine.len() {
+        return out;
+    }
+    let rad_segs = sides.max(4);
+    let collar_rows = 5usize;
+    let tip_idx = 1usize.min(child_spine.len() - 1);
+    let tip_pos = child_spine[tip_idx];
+    let dir = (tip_pos - child_spine[0]).normalize_or(parent_normal);
+    let frames = parallel_transport_frames(child_spine, Some(parent_normal));
+    let k_smin = child_radii[0].max(0.02) * 0.65;
+
+    // Emit collar flare rings (rows 0..collar_rows) + remaining child spine rings
+    let total_rings = collar_rows + child_spine.len() - 1;
+    let stride = rad_segs + 1;
+
+    for r in 0..total_rings {
+        let (center, tang, n_ax, b_ax, base_rad, t_collar, v_coord) = if r < collar_rows {
+            let t = r as f32 / collar_rows as f32;
+            // Cubic Hermite / Bezier collar blend tucked 0.09*r beneath parent bark
+            let root = parent_center - parent_normal * (0.09 * parent_radius);
+            let ctrl_a = root.lerp(tip_pos, 0.57) + parent_normal * (0.09 * parent_radius);
+            let ctrl_b = tip_pos - dir * (0.38 * tip_pos.distance(parent_center)).min(1.22 * parent_radius);
+            let omt = 1.0 - t;
+            let pos = root * (omt * omt * omt)
+                + ctrl_a * (3.0 * omt * omt * t)
+                + ctrl_b * (3.0 * omt * t * t)
+                + tip_pos * (t * t * t);
+            let fillet = smin_poly(
+                (1.0 - t) * parent_radius * 0.35 + child_radii[0],
+                child_radii[0] * (1.0 + 0.32 * (-15.0 * t).exp()),
+                k_smin,
+            );
+            (
+                pos,
+                frames[0].tangent,
+                frames[0].normal,
+                frames[0].binormal,
+                fillet.max(child_radii[0] * 0.8),
+                t,
+                t * 0.25,
+            )
+        } else {
+            let ci = r - collar_rows + 1;
+            let f = &frames[ci];
+            (
+                f.origin,
+                f.tangent,
+                f.normal,
+                f.binormal,
+                child_radii[ci].max(0.004),
+                1.0,
+                0.25 + f.arc_length,
+            )
+        };
+
+        let blend = if t_collar < 0.06 {
+            1.0
+        } else if t_collar >= 0.55 {
+            0.0
+        } else {
+            let u = (t_collar - 0.06) / 0.49;
+            1.0 - u * u * (3.0 - 2.0 * u)
+        };
+
+        for s in 0..=rad_segs {
+            let u = s as f32 / rad_segs as f32;
+            let ang = u * TAU;
+            let radial = (n_ax * ang.cos() + b_ax * ang.sin()).normalize_or(Vec3::X);
+            let pos = center + radial * base_rad;
+            let blended_n = radial.lerp(parent_normal, blend * 0.65).normalize_or(radial);
+            let _ = tang;
+            out.positions.push(pos.to_array());
+            out.normals.push(blended_n.to_array());
+            out.uvs.push([u, v_coord]);
+            out.joints.push([
+                parent_uv[0] + 0.08 * ang.cos(),
+                parent_uv[1] + 0.08 * ang.sin(),
+                blend,
+            ]);
+        }
+    }
+
+    for r in 0..(total_rings - 1) {
+        for s in 0..rad_segs {
+            let a = (r * stride + s) as u32;
+            let b = a + 1;
+            let c = a + stride as u32;
+            let d = c + 1;
+            out.indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    out
+}
+
+/// Configuration for [`bake_compound_twig_atlas`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CompoundTwigAtlasConfig {
+    /// Output square atlas resolution (default `512`).
+    pub size: u32,
+    pub q0_leaves: usize,
+    pub q1_leaves: usize,
+    pub q2_needle_fascicles: usize,
+    pub q3_needle_fascicles: usize,
+    pub seed: u32,
+}
+
+impl Default for CompoundTwigAtlasConfig {
+    fn default() -> Self {
+        Self {
+            size: 512,
+            q0_leaves: 11,
+            q1_leaves: 15,
+            q2_needle_fascicles: 14,
+            q3_needle_fascicles: 15,
+            seed: 42,
+        }
+    }
+}
+
+/// Baked 2x2 compound twig & conifer needle spray atlas (`_albedo`, `_normal`, `_orm`, `_translucency`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompoundTwigAtlas {
+    pub width: u32,
+    pub height: u32,
+    pub albedo: Vec<u8>,
+    pub normal: Vec<u8>,
+    pub orm: Vec<u8>,
+    pub translucency: Vec<u8>,
+}
+
+/// Fast AABB-culled SDF baker producing a `512x512` (or custom size) 2x2 compound twig
+/// and conifer needle fascicle atlas (`9..=15` leaflets/fascicles per quadrant).
+#[must_use]
+pub fn bake_compound_twig_atlas(config: &CompoundTwigAtlasConfig) -> CompoundTwigAtlas {
+    let size = config.size.clamp(64, 1024) as usize;
+    let half = size / 2;
+    let total_px = size * size;
+    let mut albedo = vec![0u8; total_px * 4];
+    let mut normal = vec![128u8; total_px * 4];
+    let mut orm = vec![0u8; total_px * 4];
+    let mut translucency = vec![0u8; total_px];
+
+    for px in normal.chunks_exact_mut(4) {
+        px[2] = 255;
+        px[3] = 255;
+    }
+
+    let mut sdf_grid = vec![-1e9f32; half * half];
+    bake_broadleaf_quad_aabb(
+        &mut albedo,
+        &mut normal,
+        &mut orm,
+        &mut translucency,
+        &mut sdf_grid,
+        size,
+        half,
+        0,
+        0,
+        config.q0_leaves.clamp(9, 15),
+        config.seed,
+    );
+    bake_broadleaf_quad_aabb(
+        &mut albedo,
+        &mut normal,
+        &mut orm,
+        &mut translucency,
+        &mut sdf_grid,
+        size,
+        half,
+        1,
+        0,
+        config.q1_leaves.clamp(9, 15),
+        config.seed.wrapping_add(17),
+    );
+    bake_conifer_quad_aabb(
+        &mut albedo,
+        &mut normal,
+        &mut orm,
+        &mut translucency,
+        &mut sdf_grid,
+        size,
+        half,
+        0,
+        1,
+        config.q2_needle_fascicles.clamp(9, 15),
+        0.0085,
+    );
+    bake_conifer_quad_aabb(
+        &mut albedo,
+        &mut normal,
+        &mut orm,
+        &mut translucency,
+        &mut sdf_grid,
+        size,
+        half,
+        1,
+        1,
+        config.q3_needle_fascicles.clamp(9, 15),
+        0.0065,
+    );
+
+    CompoundTwigAtlas {
+        width: size as u32,
+        height: size as u32,
+        albedo,
+        normal,
+        orm,
+        translucency,
+    }
+}
+
+#[inline]
+fn sd_segment_2d(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> (f32, f32) {
+    let pax = px - ax;
+    let pay = py - ay;
+    let bax = bx - ax;
+    let bay = by - ay;
+    let denom = bax * bax + bay * bay;
+    let h = if denom > 1e-9 {
+        ((pax * bax + pay * bay) / denom).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dx = pax - bax * h;
+    let dy = pay - bay * h;
+    ((dx * dx + dy * dy).sqrt(), h)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bake_broadleaf_quad_aabb(
+    albedo: &mut [u8],
+    normal: &mut [u8],
+    orm: &mut [u8],
+    translucency: &mut [u8],
+    sdf_grid: &mut [f32],
+    atlas_size: usize,
+    half: usize,
+    qx: usize,
+    qy: usize,
+    n_leaves: usize,
+    seed: u32,
+) {
+    sdf_grid.fill(-1e9);
+    let ox = qx * half;
+    let oy = qy * half;
+    let inv = 1.0 / half as f32;
+    let scale_px = half as f32;
+
+    // 1. Woody rachis AABB
+    let x0 = ((0.47 * scale_px).floor() as isize).max(0) as usize;
+    let x1 = ((0.53 * scale_px).ceil() as isize).min(half as isize) as usize;
+    let y0 = ((0.04 * scale_px).floor() as isize).max(0) as usize;
+    let y1 = ((0.90 * scale_px).ceil() as isize).min(half as isize) as usize;
+    for y in y0..y1 {
+        let v = (y as f32 + 0.5) * inv;
+        for x in x0..x1 {
+            let u = (x as f32 + 0.5) * inv;
+            let (d, h) = sd_segment_2d(u, v, 0.50, 0.06, 0.50, 0.88);
+            let sdf = d - 0.014 * (1.0 - 0.55 * h);
+            let alpha_f = (0.5 - sdf * scale_px).clamp(0.0, 1.0);
+            if alpha_f > 0.0 {
+                sdf_grid[y * half + x] = -sdf;
+                let idx = (oy + y) * atlas_size + (ox + x);
+                let p4 = idx * 4;
+                albedo[p4..p4 + 4].copy_from_slice(&[92, 74, 52, (alpha_f * 255.0).round() as u8]);
+                orm[p4..p4 + 4].copy_from_slice(&[220, 215, 0, 128]);
+                translucency[idx] = 20;
+            }
+        }
+    }
+
+    // 2. AABB-culled serrated leaflets
+    let count = n_leaves.min(15);
+    for i in 0..count {
+        let is_terminal = i == count - 1;
+        let t = if is_terminal {
+            0.88
+        } else {
+            0.16 + 0.68 * (i as f32 / (count - 1).max(1) as f32)
+        };
+        let side = if is_terminal {
+            0.0
+        } else if i % 2 == 0 {
+            1.0
+        } else {
+            -1.0
+        };
+        let ax = 0.50 + 0.04 * (t * 3.14 + seed as f32).sin();
+        let ay = 0.10 + 0.78 * t;
+        let angle = if is_terminal {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            std::f32::consts::FRAC_PI_2 - side * (0.72 + 0.14 * (1.0 - t))
+        };
+        let len = if is_terminal {
+            0.20
+        } else {
+            0.16 + 0.07 * (t * PI).sin()
+        };
+        let hw = len * 0.34;
+        let (sa, ca) = angle.sin_cos();
+        let pad = hw * 1.25 + 0.016;
+        let bx = ax + ca * len;
+        let by = ay + sa * len;
+        let min_x = (((ax.min(bx) - pad) * scale_px).floor() as isize).max(0) as usize;
+        let max_x = (((ax.max(bx) + pad) * scale_px).ceil() as isize).min(half as isize) as usize;
+        let min_y = (((ay.min(by) - pad) * scale_px).floor() as isize).max(0) as usize;
+        let max_y = (((ay.max(by) + pad) * scale_px).ceil() as isize).min(half as isize) as usize;
+
+        for y in min_y..max_y {
+            let v = (y as f32 + 0.5) * inv;
+            let ry = v - ay;
+            for x in min_x..max_x {
+                let u = (x as f32 + 0.5) * inv;
+                let rx = u - ax;
+                let lx = rx * ca + ry * sa;
+                if lx < -0.015 || lx > len + 0.015 {
+                    continue;
+                }
+                let ly = -rx * sa + ry * ca;
+                if ly.abs() > hw * 1.25 + 0.015 {
+                    continue;
+                }
+                let f = (lx / len).clamp(0.0, 1.0);
+                let arch = (4.0 * f * (1.0 - f)).max(0.0).sqrt();
+                let phase = (f * 10.0).fract();
+                let w = hw * arch * (1.0 + 0.14 * (phase - 0.65));
+                let sdf = (ly.abs() - w).max((lx - len).max(-lx));
+                let neg_sdf = -sdf;
+                let gidx = y * half + x;
+                if neg_sdf > sdf_grid[gidx] && neg_sdf > -0.008 {
+                    sdf_grid[gidx] = neg_sdf;
+                    let alpha_f = (0.5 + neg_sdf * scale_px).clamp(0.0, 1.0);
+                    let vein = (1.0 - (ly.abs() * 45.0).min(1.0)).max(0.0);
+                    let tip_mix = f * 0.45 + vein * 0.2;
+                    let idx = (oy + y) * atlas_size + (ox + x);
+                    let p4 = idx * 4;
+                    albedo[p4] = (76.0 + 75.0 * tip_mix) as u8;
+                    albedo[p4 + 1] = (128.0 + 62.0 * tip_mix) as u8;
+                    albedo[p4 + 2] = (46.0 + 28.0 * tip_mix) as u8;
+                    albedo[p4 + 3] = (alpha_f * 255.0).round() as u8;
+                    let gx = -sa * ly.signum();
+                    let gy = ca * ly.signum();
+                    normal[p4] = ((0.5 + 0.28 * gx * (1.0 - vein)) * 255.0).clamp(0.0, 255.0) as u8;
+                    normal[p4 + 1] =
+                        ((0.5 + 0.28 * gy * (1.0 - vein)) * 255.0).clamp(0.0, 255.0) as u8;
+                    normal[p4 + 2] = 240;
+                    normal[p4 + 3] = 255;
+                    let rough = (115.0 + 40.0 * vein) as u8;
+                    let sss = (175.0 - 65.0 * vein) as u8;
+                    orm[p4..p4 + 4].copy_from_slice(&[240, rough, 0, 160]);
+                    translucency[idx] = sss;
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bake_conifer_quad_aabb(
+    albedo: &mut [u8],
+    normal: &mut [u8],
+    orm: &mut [u8],
+    translucency: &mut [u8],
+    sdf_grid: &mut [f32],
+    atlas_size: usize,
+    half: usize,
+    qx: usize,
+    qy: usize,
+    n_fascicles: usize,
+    needle_half_w: f32,
+) {
+    sdf_grid.fill(-1e9);
+    let ox = qx * half;
+    let oy = qy * half;
+    let inv = 1.0 / half as f32;
+    let scale_px = half as f32;
+
+    let x0 = ((0.47 * scale_px).floor() as isize).max(0) as usize;
+    let x1 = ((0.53 * scale_px).ceil() as isize).min(half as isize) as usize;
+    let y0 = ((0.04 * scale_px).floor() as isize).max(0) as usize;
+    let y1 = ((0.92 * scale_px).ceil() as isize).min(half as isize) as usize;
+    for y in y0..y1 {
+        let v = (y as f32 + 0.5) * inv;
+        for x in x0..x1 {
+            let u = (x as f32 + 0.5) * inv;
+            let (d, h) = sd_segment_2d(u, v, 0.50, 0.06, 0.50, 0.90);
+            let sdf = d - 0.015 * (1.0 - 0.5 * h);
+            let alpha_f = (0.5 - sdf * scale_px).clamp(0.0, 1.0);
+            if alpha_f > 0.0 {
+                sdf_grid[y * half + x] = -sdf;
+                let idx = (oy + y) * atlas_size + (ox + x);
+                let p4 = idx * 4;
+                albedo[p4..p4 + 4].copy_from_slice(&[104, 72, 48, (alpha_f * 255.0).round() as u8]);
+                orm[p4..p4 + 4].copy_from_slice(&[210, 220, 0, 128]);
+                translucency[idx] = 15;
+            }
+        }
+    }
+
+    let fasc = n_fascicles.min(15);
+    let pad = needle_half_w + 0.012;
+    for i in 0..fasc {
+        let t = 0.14 + 0.78 * (i as f32 / (fasc - 1).max(1) as f32);
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let sx = 0.50;
+        let sy = 0.10 + 0.78 * t;
+        for p in 0..2 {
+            let spread = 0.14 * (p as f32 - 0.5);
+            let ang = std::f32::consts::FRAC_PI_2 - side * (0.58 + 0.18 * (1.0 - t)) + spread;
+            let len = 0.22 + 0.07 * (t * PI).sin();
+            let bx = sx + ang.cos() * len;
+            let by = sy + ang.sin() * len;
+            let min_x = (((sx.min(bx) - pad) * scale_px).floor() as isize).max(0) as usize;
+            let max_x = (((sx.max(bx) + pad) * scale_px).ceil() as isize).min(half as isize) as usize;
+            let min_y = (((sy.min(by) - pad) * scale_px).floor() as isize).max(0) as usize;
+            let max_y = (((sy.max(by) + pad) * scale_px).ceil() as isize).min(half as isize) as usize;
+            for y in min_y..max_y {
+                let v = (y as f32 + 0.5) * inv;
+                for x in min_x..max_x {
+                    let u = (x as f32 + 0.5) * inv;
+                    let (d, h) = sd_segment_2d(u, v, sx, sy, bx, by);
+                    let neg_sdf = -(d - needle_half_w * (1.0 - 0.55 * h));
+                    let gidx = y * half + x;
+                    if neg_sdf > sdf_grid[gidx] && neg_sdf > -0.008 {
+                        sdf_grid[gidx] = neg_sdf;
+                        let alpha_f = (0.5 + neg_sdf * scale_px).clamp(0.0, 1.0);
+                        let idx = (oy + y) * atlas_size + (ox + x);
+                        let p4 = idx * 4;
+                        albedo[p4] = (54.0 + 48.0 * h) as u8;
+                        albedo[p4 + 1] = (106.0 + 52.0 * h) as u8;
+                        albedo[p4 + 2] = (58.0 + 24.0 * h) as u8;
+                        albedo[p4 + 3] = (alpha_f * 255.0).round() as u8;
+                        normal[p4..p4 + 4].copy_from_slice(&[128, 136, 245, 255]);
+                        orm[p4..p4 + 4].copy_from_slice(&[235, 135, 0, 140]);
+                        translucency[idx] = 140;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Extracts per-row `[left_u, right_u]` tight UV silhouette bounds (`bladeContours`) from an RGBA8 alpha channel.
+#[must_use]
+pub fn blade_contours_from_alpha(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    row_bins: usize,
+    cutoff_u8: u8,
+) -> Vec<[f32; 2]> {
+    let bins = row_bins.max(2);
+    if width == 0 || height == 0 || rgba.len() != (width * height * 4) as usize {
+        return vec![[0.0, 1.0]; bins];
+    }
+    let mut out = Vec::with_capacity(bins);
+    for b in 0..bins {
+        let y0 = (b * height as usize) / bins;
+        let y1 = (((b + 1) * height as usize) / bins).max(y0 + 1).min(height as usize);
+        let mut min_x = width as usize;
+        let mut max_x = 0usize;
+        let mut any = false;
+        for y in y0..y1 {
+            for x in 0..width as usize {
+                if rgba[(y * width as usize + x) * 4 + 3] >= cutoff_u8 {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x + 1);
+                    any = true;
+                }
+            }
+        }
+        if any {
+            out.push([
+                (min_x as f32 / width as f32).clamp(0.0, 1.0),
+                (max_x as f32 / width as f32).clamp(0.0, 1.0),
+            ]);
+        } else {
+            out.push([0.45, 0.55]);
+        }
+    }
+    out
+}
+
+/// Capsule collider covering the trunk or a primary limb.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TreeCapsuleCollider {
+    pub center_a: Vec3,
+    pub center_b: Vec3,
+    pub radius: f32,
+    pub limb_index: usize,
+}
+
+/// Builds trunk + top-8 primary limb capsule colliders (`<= 9` capsules total).
+#[must_use]
+pub fn create_tree_colliders(
+    spines: &[Vec<Vec3>],
+    radii: &[Vec<f32>],
+) -> Vec<TreeCapsuleCollider> {
+    let mut candidates: Vec<(f32, TreeCapsuleCollider)> = Vec::new();
+    for (idx, (pts, rads)) in spines.iter().zip(radii.iter()).enumerate() {
+        if pts.len() < 2 || rads.is_empty() {
+            continue;
+        }
+        let a = pts[0];
+        let b = pts[pts.len() - 1];
+        let max_r = rads.iter().copied().fold(0.0f32, f32::max).max(0.02);
+        let score = if idx == 0 {
+            f32::INFINITY
+        } else {
+            a.distance(b) * max_r
+        };
+        candidates.push((
+            score,
+            TreeCapsuleCollider {
+                center_a: a,
+                center_b: b,
+                radius: max_r,
+                limb_index: idx,
+            },
+        ));
+    }
+    candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+    candidates.truncate(9);
+    candidates.into_iter().map(|(_, c)| c).collect()
+}
+
+/// Single skeletal bone in a [`TreeWindRig`] (`<= 64` bones).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TreeWindBone {
+    pub parent: i16,
+    pub pivot: Vec3,
+    pub tip: Vec3,
+    pub length: f32,
+    pub order: u8,
+}
+
+/// 4-bone linear skinning weights for collar blending (`rig.js`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TreeWindVertexWeight {
+    pub bone_indices: [u8; 4],
+    pub bone_weights: [f32; 4],
+}
+
+/// Compact skeletal wind rig (`<= 64` bones + 4-bone collar weights).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TreeWindRig {
+    pub bones: Vec<TreeWindBone>,
+    pub vertex_weights: Vec<TreeWindVertexWeight>,
+}
+
+/// Builds a `<= 64`-bone hierarchical skeletal wind rig (`up to 6 trunk bones` + greedy
+/// `length / (1 + 0.32*(order - 1))` limb selection + 4-bone collar weights).
+#[must_use]
+pub fn create_tree_wind_rig(
+    spines: &[Vec<Vec3>],
+    orders: &[u8],
+    parents: &[i16],
+    vertex_limb_ids: &[usize],
+    vertex_ts: &[f32],
+    max_bones: usize,
+) -> TreeWindRig {
+    let cap = max_bones.clamp(4, 64);
+    if spines.is_empty() {
+        return TreeWindRig::default();
+    }
+
+    let mut bones = Vec::with_capacity(cap);
+    let mut limb_to_first_bone: Vec<Option<usize>> = vec![None; spines.len()];
+    let mut limb_bone_counts: Vec<usize> = vec![0; spines.len()];
+
+    // Allocate up to 6 sequential trunk bones
+    if let Some(trunk) = spines.first()
+        && trunk.len() >= 2
+    {
+        let trunk_bones = (trunk.len() - 1).clamp(1, 6.min(cap));
+        limb_to_first_bone[0] = Some(0);
+        limb_bone_counts[0] = trunk_bones;
+        for b in 0..trunk_bones {
+            let i0 = (b * (trunk.len() - 1)) / trunk_bones;
+            let i1 = (((b + 1) * (trunk.len() - 1)) / trunk_bones).max(i0 + 1);
+            let p0 = trunk[i0];
+            let p1 = trunk[i1];
+            bones.push(TreeWindBone {
+                parent: if b == 0 { -1 } else { (b - 1) as i16 },
+                pivot: p0,
+                tip: p1,
+                length: p0.distance(p1),
+                order: 0,
+            });
+        }
+    }
+
+    // Rank remaining limbs by `length / (1 + 0.32*(order - 1))`
+    let mut scored: Vec<(f32, usize)> = Vec::new();
+    for (idx, pts) in spines.iter().enumerate().skip(1) {
+        if pts.len() < 2 {
+            continue;
+        }
+        let len: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let ord = orders.get(idx).copied().unwrap_or(1).max(1);
+        let score = len / (1.0 + 0.32 * f32::from(ord - 1));
+        scored.push((score, idx));
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    for (_, idx) in scored {
+        if bones.len() >= cap {
+            break;
+        }
+        let pts = &spines[idx];
+        let p_limb = parents.get(idx).copied().unwrap_or(0).max(0) as usize;
+        let parent_bone = limb_to_first_bone
+            .get(p_limb)
+            .copied()
+            .flatten()
+            .map_or(0i16, |b| b as i16);
+        let bone_id = bones.len();
+        limb_to_first_bone[idx] = Some(bone_id);
+        limb_bone_counts[idx] = 1;
+        bones.push(TreeWindBone {
+            parent: parent_bone,
+            pivot: pts[0],
+            tip: pts[pts.len() - 1],
+            length: pts[0].distance(pts[pts.len() - 1]),
+            order: orders.get(idx).copied().unwrap_or(1),
+        });
+    }
+
+    if bones.is_empty() {
+        return TreeWindRig::default();
+    }
+
+    // Assign 4-bone collar weights (`t < 0.42` blends with parent bone)
+    let n_verts = vertex_limb_ids.len().min(vertex_ts.len());
+    let mut vertex_weights = Vec::with_capacity(n_verts);
+    for i in 0..n_verts {
+        let mut limb = vertex_limb_ids[i].min(spines.len() - 1);
+        while limb > 0 && limb_to_first_bone[limb].is_none() {
+            limb = parents.get(limb).copied().unwrap_or(0).max(0) as usize;
+        }
+        let first_b = limb_to_first_bone[limb].unwrap_or(0);
+        let count_b = limb_bone_counts[limb].max(1);
+        let t = vertex_ts[i].clamp(0.0, 1.0);
+        let local_b = (first_b + ((t * count_b as f32).floor() as usize).min(count_b - 1))
+            .min(bones.len() - 1);
+        let parent_b = bones[local_b].parent;
+        if parent_b >= 0 && t < 0.42 {
+            let parent_w = ((0.42 - t) / 0.42 * 0.5).clamp(0.0, 0.5);
+            vertex_weights.push(TreeWindVertexWeight {
+                bone_indices: [local_b as u8, parent_b as u8, 0, 0],
+                bone_weights: [1.0 - parent_w, parent_w, 0.0, 0.0],
+            });
+        } else {
+            vertex_weights.push(TreeWindVertexWeight {
+                bone_indices: [local_b as u8, 0, 0, 0],
+                bone_weights: [1.0, 0.0, 0.0, 0.0],
+            });
+        }
+    }
+
+    TreeWindRig {
+        bones,
+        vertex_weights,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2528,6 +3475,35 @@ mod tests {
     }
 
     #[test]
+    fn encode_view_sun_4d_distinguishes_plane_reflected_directions() {
+        // Plane spanned by Y and axis (0.85, 0, 0.15) has horizontal normal (-0.15, 0, 0.85).
+        let plane_n = Vec3::new(-0.15, 0.0, 0.85).normalize();
+        let v1 = Vec3::new(0.25, 0.55, 0.78).normalize();
+        let v2 = (v1 - 2.0 * v1.dot(plane_n) * plane_n).normalize();
+        assert!(v1.y > 0.0 && v2.y > 0.0);
+        assert!(v1.distance(v2) > 0.2);
+
+        let sun = Vec3::new(0.4, 0.8, 0.3).normalize();
+        let sun_reflected = (sun - 2.0 * sun.dot(plane_n) * plane_n).normalize();
+
+        for mode in [
+            OctahedralProjectionMode::UpperHemisphere,
+            OctahedralProjectionMode::FullSphere,
+        ] {
+            let e1 = encode_view_sun_4d(v1, sun, mode);
+            let e2 = encode_view_sun_4d(v2, sun, mode);
+            let e3 = encode_view_sun_4d(v1, sun_reflected, mode);
+            for v in e1.into_iter().chain(e2).chain(e3) {
+                assert!((-1.0..=1.0).contains(&v), "out of [-1, 1]: {v}");
+            }
+            let dv = (e1[0] - e2[0]).hypot(e1[1] - e2[1]);
+            let ds = (e1[2] - e3[2]).hypot(e1[3] - e3[3]);
+            assert!(dv > 0.1, "mode {mode:?} collapsed reflected view dirs: {e1:?} vs {e2:?}");
+            assert!(ds > 0.1, "mode {mode:?} collapsed reflected sun dirs: {e1:?} vs {e3:?}");
+        }
+    }
+
+    #[test]
     fn inverse_point_cloud_to_dna_recovers_tree_dimensions_and_envelope() {
         let mut splats = Vec::new();
         // Trunk points from y=0..4, radius ~0.25
@@ -2591,5 +3567,92 @@ mod tests {
         }
         let rmse = (sq_err / 16.0).sqrt();
         assert!(rmse < 0.05, "Koopman 64B mode fit RMSE too high: {rmse}");
+    }
+
+    #[test]
+    fn bet_m2_collar_weld_compound_atlas_tie_clamped_mips_colliders_and_rig() {
+        // 1. Collar weld (`smin` + Hermite + joint)
+        let weld = weld_branch_collar_junction(
+            Vec3::new(0.0, 2.0, 0.0),
+            Vec3::X,
+            0.35,
+            [0.25, 0.5],
+            &[
+                Vec3::new(0.32, 2.0, 0.0),
+                Vec3::new(0.85, 2.3, 0.1),
+                Vec3::new(1.45, 2.6, 0.2),
+            ],
+            &[0.14, 0.10, 0.04],
+            8,
+        );
+        assert!(!weld.positions.is_empty());
+        assert_eq!(weld.joints.len(), weld.positions.len());
+        assert!((weld.joints[0][2] - 1.0).abs() < 1e-4);
+        assert!(weld.joints.last().unwrap()[2] < 0.05);
+
+        // 2. 512x512 AABB-culled compound twig atlas + tie-clamped mips (needle drift <= 15%)
+        let atlas = bake_compound_twig_atlas(&CompoundTwigAtlasConfig::default());
+        assert_eq!(atlas.width, 512);
+        assert_eq!(atlas.albedo.len(), 512 * 512 * 4);
+        assert_eq!(atlas.normal.len(), 512 * 512 * 4);
+        assert_eq!(atlas.orm.len(), 512 * 512 * 4);
+        assert_eq!(atlas.translucency.len(), 512 * 512);
+
+        let mips = alpha_coverage_mip_chain(&atlas.albedo, 512, 512, 0.43);
+        assert!(mips.len() >= 5);
+        // Measure Q2/Q3 conifer needle quadrants at mip-0 vs mip-4 (32x32)
+        let cov_q2_0 = measure_quad_cov(&mips[0].rgba8, 512, 2, 110);
+        let cov_q2_4 = measure_quad_cov(&mips[4].rgba8, 32, 2, 110);
+        let drift = ((cov_q2_4 - cov_q2_0) / cov_q2_0.max(1e-5)).abs();
+        assert!(
+            drift <= 0.15,
+            "conifer mip-4 needle coverage drift {drift:.3} exceeded 15% (mip0={cov_q2_0:.3}, mip4={cov_q2_4:.3})"
+        );
+
+        // 3. Blade contours from alpha
+        let contours = blade_contours_from_alpha(&atlas.albedo, 512, 512, 8, 110);
+        assert_eq!(contours.len(), 8);
+        assert!(contours[3][0] < contours[3][1]);
+
+        // 4. Colliders & <= 64-bone wind rig
+        let mut spines = vec![vec![Vec3::ZERO, Vec3::new(0.0, 3.0, 0.0), Vec3::new(0.0, 6.0, 0.0)]];
+        let mut radii = vec![vec![0.4, 0.25, 0.08]];
+        let mut orders = vec![0u8];
+        let mut parents = vec![-1i16];
+        for i in 0..12 {
+            let a = TAU * (i as f32 / 12.0);
+            spines.push(vec![Vec3::new(0.0, 3.0, 0.0), Vec3::new(a.cos() * 2.0, 4.2, a.sin() * 2.0)]);
+            radii.push(vec![0.15, 0.04]);
+            orders.push(1);
+            parents.push(0);
+        }
+        let colliders = create_tree_colliders(&spines, &radii);
+        assert_eq!(colliders.len(), 9);
+        assert_eq!(colliders[0].limb_index, 0);
+
+        let rig = create_tree_wind_rig(&spines, &orders, &parents, &[0, 1, 2], &[0.1, 0.2, 0.8], 64);
+        assert!(rig.bones.len() <= 64);
+        assert_eq!(rig.vertex_weights.len(), 3);
+        assert!(rig.vertex_weights[1].bone_weights[1] > 0.0);
+
+        let degenerate_rig = create_tree_wind_rig(&[vec![Vec3::ZERO]], &[0], &[-1], &[0], &[0.5], 64);
+        assert!(degenerate_rig.bones.is_empty());
+        assert!(degenerate_rig.vertex_weights.is_empty());
+    }
+
+    fn measure_quad_cov(rgba: &[u8], size: u32, tile: usize, cutoff_u8: u8) -> f32 {
+        let s = size as usize;
+        let half = s / 2;
+        let ox = (tile % 2) * half;
+        let oy = (tile / 2) * half;
+        let mut hits = 0usize;
+        for y in 0..half {
+            for x in 0..half {
+                if rgba[((oy + y) * s + (ox + x)) * 4 + 3] >= cutoff_u8 {
+                    hits += 1;
+                }
+            }
+        }
+        hits as f32 / (half * half) as f32
     }
 }

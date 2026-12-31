@@ -493,21 +493,26 @@ pub fn leaf_sdf_cpu(shape: LeafShape, uv: [f32; 2], _aspect: f32) -> f32 {
             u - w
         }
         LeafShape::SpruceShoot => {
-            let env = (1.0 - v * v * v * 0.6) * wgsl_smoothstep(0.0, 0.08, v);
+            let env = (1.0 - v.max(0.0).powf(2.2) * 0.78)
+                * wgsl_smoothstep(0.0, 0.08, v)
+                * (1.0 - wgsl_smoothstep(0.90, 1.0, v));
             if u > env {
                 return u - env;
             }
-            let k = wgsl_fract(v * 26.0 - u * 1.6);
-            let needle = (k - 0.5).abs() - 0.17;
-            (needle * 0.6).min(u - 0.05)
+            let k = wgsl_fract(v * 11.0 - u * 1.35);
+            let needle = (k - 0.5).abs() - 0.34;
+            (needle * 0.55).min(u - 0.24 * env)
         }
         LeafShape::PineTuft => {
-            let ang = (uv[0] * 0.6).atan2(v + 0.05);
-            if ang.abs() > 0.55 || v > 0.98 {
-                return 0.1;
+            let ang = (uv[0] * 0.85).atan2(v + 0.06);
+            let r = ((uv[0] * 0.75).powi(2) + v * v).sqrt();
+            let tip_r = 0.88 + 0.12 * (ang * 14.0).cos();
+            if ang.abs() > 0.82 || r > tip_r {
+                return 0.12;
             }
-            let k = wgsl_fract(ang * 7.0 + 0.5);
-            ((k - 0.5).abs() - 0.13) * (v + 0.15) * 0.8
+            let k = wgsl_fract(ang * 6.5 + 0.5);
+            let needles = ((k - 0.5).abs() - 0.31) * (v + 0.18) * 0.75;
+            needles.min(r - 0.36)
         }
         LeafShape::FernFrond => {
             let w = 0.95 - 0.2 * v;
@@ -698,6 +703,100 @@ impl LeafCardOmmGrid {
     }
 }
 
+// ============================================================================
+// SoftwareOmm256 (canonical MPL-2.0 definition in foreplay-core::omm_impostor)
+// ============================================================================
+
+pub use foreplay_core::omm_impostor::{
+    SOFTWARE_OMM_256_MICROTRIS, SoftwareOmm256, WGSL_SOFTWARE_OMM_256, bake_software_omm_256,
+    bary_to_microtri_256_cpu, eval_software_omm_256, microtri_256_index_to_bary_center,
+    microtri_256_subsamples,
+};
+
+/// Baked `SoftwareOmm256` pair for a 2-triangle Flora leaf quad (`64 B`, `512` micro-triangles).
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct LeafQuadOmm256Gpu {
+    /// 2-state `SoftwareOmm256` bitmasks for `[tri0, tri1]`.
+    pub omm256: [SoftwareOmm256; 2],
+}
+
+const _: () = assert!(std::mem::size_of::<LeafQuadOmm256Gpu>() == 64);
+
+impl LeafQuadOmm256Gpu {
+    /// Fraction of the `512` quad micro-triangles early-rejected as transparent.
+    #[inline]
+    #[must_use]
+    pub fn early_reject_ratio(&self) -> f32 {
+        0.5 * (self.omm256[0].skip_ratio() + self.omm256[1].skip_ratio())
+    }
+
+    /// Returns `true` if leaf quad UV `(u in [-1, 1], v in [0, 1])` falls in a transparent micro-triangle.
+    #[inline]
+    #[must_use]
+    pub fn alpha_skip_uv(&self, uv: [f32; 2]) -> bool {
+        let (tri, bary) = quad_uv_to_tri_bary(uv);
+        !eval_software_omm_256(self.omm256[tri as usize], bary)
+    }
+}
+
+/// Bake a [`LeafQuadOmm256Gpu`] for a procedural [`LeafShape`].
+#[must_use]
+pub fn bake_leaf_shape_omm_256(shape: LeafShape, aspect: f32) -> LeafQuadOmm256Gpu {
+    let eval_tri = |tri: u32, bary: [f32; 3]| -> f32 {
+        let uv = tri_bary_to_quad_uv(tri, bary);
+        let d = leaf_sdf_cpu(shape, uv, aspect);
+        if d <= 0.0 { 1.0 } else { 0.0 }
+    };
+    LeafQuadOmm256Gpu {
+        omm256: [
+            bake_software_omm_256(0.5, |b| eval_tri(0, b)),
+            bake_software_omm_256(0.5, |b| eval_tri(1, b)),
+        ],
+    }
+}
+
+/// Bake a [`LeafQuadOmm256Gpu`] directly from an RGBA8 alpha leaf card texture.
+#[must_use]
+pub fn bake_alpha_card_omm_256(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    cutoff: f32,
+) -> LeafQuadOmm256Gpu {
+    let Some(min_len) = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4))
+    else {
+        return LeafQuadOmm256Gpu::default();
+    };
+    if width == 0 || height == 0 || rgba.len() < min_len {
+        return LeafQuadOmm256Gpu::default();
+    }
+    let sample_alpha = |tri: u32, bary: [f32; 3]| -> f32 {
+        let uv = tri_bary_to_quad_uv(tri, bary);
+        let tx = ((uv[0] * 0.5 + 0.5).clamp(0.0, 1.0) * (width - 1) as f32).round() as usize;
+        let ty = ((1.0 - uv[1].clamp(0.0, 1.0)) * (height - 1) as f32).round() as usize;
+        let idx = (ty * width as usize + tx) * 4 + 3;
+        f32::from(rgba[idx]) / 255.0
+    };
+    LeafQuadOmm256Gpu {
+        omm256: [
+            bake_software_omm_256(cutoff, |b| sample_alpha(0, b)),
+            bake_software_omm_256(cutoff, |b| sample_alpha(1, b)),
+        ],
+    }
+}
+
+/// Bake one [`LeafQuadOmm256Gpu`] for every species in [`crate::species::ALL`].
+#[must_use]
+pub fn bake_all_species_omm_256() -> Vec<LeafQuadOmm256Gpu> {
+    crate::species::ALL
+        .iter()
+        .map(|sp| bake_leaf_shape_omm_256(sp.leaf, sp.leaf_aspect))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -709,6 +808,55 @@ mod tests {
         assert_eq!(std::mem::size_of::<SoftwareOmm4State>(), 16);
         assert_eq!(std::mem::size_of::<LeafQuadOmmGpu>(), 48);
         assert_eq!(std::mem::size_of::<LeafCardOmmGrid>(), 192);
+        assert_eq!(std::mem::size_of::<SoftwareOmm256>(), 32);
+        assert_eq!(std::mem::size_of::<LeafQuadOmm256Gpu>(), 64);
+    }
+
+    #[test]
+    fn bary_to_microtri_256_is_bijective_and_naga_valid() {
+        let mut seen = [false; 256];
+        for idx in 0..256u32 {
+            let center = microtri_256_index_to_bary_center(idx);
+            let mapped = bary_to_microtri_256_cpu(center);
+            assert_eq!(mapped, idx, "center mismatch for 256-cell {idx}");
+            assert!(!seen[mapped as usize], "duplicate 256-cell {mapped}");
+            seen[mapped as usize] = true;
+            for sub in microtri_256_subsamples(idx) {
+                assert_eq!(
+                    bary_to_microtri_256_cpu(sub),
+                    idx,
+                    "256-subsample escaped cell {idx}"
+                );
+            }
+        }
+        assert!(seen.iter().all(|&v| v));
+
+        // Verify SoftwareOmm256 pushes sparse needle/twig rejection higher than SoftwareOmm64
+        for shape in [
+            LeafShape::SpruceShoot,
+            LeafShape::PineTuft,
+            LeafShape::FernFrond,
+            LeafShape::OakLobed,
+        ] {
+            let omm64 = bake_leaf_shape_omm(shape, 0.55);
+            let omm256 = bake_leaf_shape_omm_256(shape, 0.55);
+            assert!(
+                omm256.early_reject_ratio() >= omm64.early_reject_ratio(),
+                "SoftwareOmm256 ({}) must meet or exceed SoftwareOmm64 ({}) skip ratio for {shape:?}",
+                omm256.early_reject_ratio(),
+                omm64.early_reject_ratio(),
+            );
+        }
+
+        // Parse and validate WGSL_SOFTWARE_OMM_256 via Naga
+        let module = naga::front::wgsl::parse_str(WGSL_SOFTWARE_OMM_256)
+            .unwrap_or_else(|e| panic!("WGSL_SOFTWARE_OMM_256 parse failed: {}", e.emit_to_string(WGSL_SOFTWARE_OMM_256)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("WGSL_SOFTWARE_OMM_256 validation failed: {}", e.emit_to_string(WGSL_SOFTWARE_OMM_256)));
     }
 
     #[test]
