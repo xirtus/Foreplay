@@ -2028,12 +2028,25 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
             knob(q.at + off, turn, q.size, 1.0, e);
         }
     }
-    // What of a slide falls over a rock comes apart into a cloud, as bits of a millimetre.
-    for p in run.sluff.parcels.iter().filter(|p| p.falls) {
-        let dark = foreplay_powder::spray::Clump { at: p.at, velocity: p.velocity, size: 0.001, mass: p.kg / around.len() as f32 }.shadow();
-        // Heavier ones are a wider cloud.
+    // What of a slide falls over an edge comes apart into a cloud, as bits of a millimetre. It takes a dot for every cell
+    // it fills, or they stand in the air as blocks; and it is ragged, thick here and thin there.
+    const DOTS: usize = 700;
+    let cloud: Vec<Vec3> = (0..DOTS)
+        .map(|k| {
+            let (up, round) = (1.0 - (2.0 * k as f32 + 1.0) / DOTS as f32, k as f32 * 2.399_963);
+            let flat = (1.0 - up * up).sqrt();
+            v(flat * round.cos(), up, flat * round.sin()) * ((k * 277 % DOTS) as f32 / DOTS as f32 + 0.001).powf(0.45)
+        })
+        .collect();
+    for (i, p) in run.sluff.parcels.iter().filter(|p| p.falls).enumerate() {
+        let dark = foreplay_powder::spray::Clump { at: p.at, velocity: p.velocity, size: 0.001, mass: p.kg / DOTS as f32 }.shadow();
+        // Heavier ones are a wider cloud, and all are drawn out along the way they go.
         let wide = 0.35 * (p.kg / 1.5).cbrt().clamp(1.0, 3.0);
-        around.iter().for_each(|o| haze.put(p.at + *o * wide, dark));
+        let seed = v(p.kg * 91.7, i as f32 * 3.7, 0.4);
+        for o in &cloud {
+            let rag = (noise(*o * 2.3 + seed) + 0.6 * noise(*o * 6.1 + seed) - 0.45).max(0.0) * 2.6;
+            haze.put(p.at + *o * wide + p.velocity * (0.03 * o.dot(p.velocity.normalize_or_zero())), dark * rag);
+        }
     }
     if run.slab.is_some() {
         haze.soften();
