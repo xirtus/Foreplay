@@ -8,6 +8,7 @@
 
 use crate::coat::smooth;
 use crate::plan::{Bone, Plan, bone};
+use crate::wild_coat::Wild;
 use bevy_math::{Quat, Vec3, vec3};
 
 /// How a muzzle is drawn, left and right: 0 at rest, 1 as far as it goes.
@@ -32,6 +33,10 @@ const CORNER_GOES: Vec3 = vec3(3.0, -15.0, 4.0);
 /// And how far forward beside that.
 const FORWARD: f32 = 0.6;
 const LOWER: [Vec3; 2] = [vec3(17.0, -30.0, -6.0), vec3(1.5, 2.0, -7.0)];
+
+/// A bear shows its upper fangs only with its mouth wide open: from which angle on, to which,
+/// and how far its lip is up then. After two living ones, by eye.
+const BEARS: [f32; 3] = [0.65, 0.95, 0.75];
 
 /// The wrinkles between nose and eyes: their middle and how far they reach, the way from one
 /// to the next, how far that is and how high they stand.
@@ -89,6 +94,11 @@ impl Plan {
         let (Some(first), Some(jaw)) = (self.first_muzzle(), self.jaw()) else { return };
         let on = |id: usize, p: Vec3| pose[id].1 + pose[id].0 * (p - self.bones[id].head);
         let half = pose[bone::HEAD].0.slerp(pose[jaw].0, 0.5);
+        let mut grin = *grin;
+        if self.skin.wild == Some(Wild::Bear) {
+            let up = BEARS[2] * smooth(BEARS[0], BEARS[1], pose[bone::HEAD].0.angle_between(pose[jaw].0));
+            grin.snarl = grin.snarl.map(|s| s.max(up));
+        }
         let mut new = [(Quat::IDENTITY, Vec3::ZERO); MUZZLE];
         for (k, to) in new.iter_mut().enumerate() {
             let (side, what) = (k / EACH, k % EACH);

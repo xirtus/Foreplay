@@ -24,6 +24,15 @@ const WHO: [(&str, &str, [f32; 3], usize); 4] = [
 
 /// Folds of the trousers stand so far out of the jacket over them for a moment when somebody bends fast, metres.
 const UNDER: f32 = 0.06;
+/// So far the shaft of a boot stands out of the trouser leg over it when the ankle bends sharply, metres.
+const SHAFT: f32 = 0.06;
+
+/// How much of a boot at `p` is shaft, 0 to 1: from the ankle up, along the shin.
+fn shaft(p: Vec3, knee: Vec3, ankle: Vec3) -> f32 {
+    let (up, d) = ((knee - ankle).normalize_or_zero(), p - ankle);
+    let high = d.dot(up);
+    if d.distance(up * high) > 0.16 { 0.0 } else { (high / 0.03).clamp(0.0, 1.0) }
+}
 
 struct Friend {
     one: GamePerson,
@@ -55,9 +64,15 @@ impl Friend {
         let mut out = vec![self.gloved(&laid.skin)];
         out.extend(self.one.wears(laid, self.t, Mat4::IDENTITY).iter().map(surface));
         // The trousers, which come first, under the jacket: from the thighs up.
-        let hips = self.me.build().sk.find(&["Hips"]).and_then(|j| body.pos.get(j));
+        let at = |name| self.me.build().sk.find(&[name]).and_then(|j| body.pos.get(j)).copied();
+        let hips = at("Hips");
         if let (Some(trousers), Some(hips)) = (out.get_mut(1), hips) {
-            trousers.gives_way(|p| UNDER * ((0.55 - p.distance(*hips)) / 0.15).clamp(0.0, 1.0));
+            trousers.gives_way(|p| UNDER * ((0.55 - p.distance(hips)) / 0.15).clamp(0.0, 1.0));
+        }
+        // What comes after the jacket is boots and hair; the boots under the trousers.
+        let shins: Vec<_> = [("LeftShin", "LeftFoot"), ("RightShin", "RightFoot")].into_iter().filter_map(|(k, a)| Some((at(k)?, at(a)?))).collect();
+        for s in out.iter_mut().skip(3) {
+            s.gives_way(|p| SHAFT * shins.iter().map(|&(k, a)| shaft(p, k, a)).fold(0.0, f32::max));
         }
         Some(out)
     }
@@ -157,5 +172,20 @@ fn looks(v: &Vertex) -> (Vec3, Made) {
             (Vec3::new(part(v.aux, 0), part(v.aux, 8), part(v.aux, 16)).powf(2.0), Made::Skin)
         }
         _ => (own, Made::Hair),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_shaft_of_a_boot_goes_under_the_trousers() {
+        let (knee, ankle) = (Vec3::new(0.0, 0.52, 0.1), Vec3::new(0.0, 0.1, 0.0));
+        let up = (knee - ankle).normalize();
+        assert_eq!(shaft(ankle + up * 0.1 - Vec3::Z * 0.05, knee, ankle), 1.0, "the back of the shaft");
+        assert_eq!(shaft(Vec3::new(0.0, 0.04, 0.16), knee, ankle), 0.0, "the toe");
+        assert_eq!(shaft(Vec3::new(0.0, 0.0, -0.05), knee, ankle), 0.0, "the heel");
+        assert_eq!(shaft(ankle + up * 0.1 + Vec3::X * 0.3, knee, ankle), 0.0, "something beside the leg");
     }
 }

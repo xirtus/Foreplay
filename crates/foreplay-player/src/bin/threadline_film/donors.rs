@@ -62,7 +62,8 @@ impl DonorAsset {
         let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
         let glb = load_glb_or_gltf_bytes(&bytes)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        let source = gltf::Gltf::from_slice(&bytes).map_err(|error| error.to_string())?;
+        let source = foreplay_assets::parse_gltf_from_slice_checked(&bytes)
+            .map_err(|error| error.to_string())?;
         let blob = source
             .blob
             .as_deref()

@@ -31,6 +31,9 @@ const ANIMALS: &[Row] = &[
     // Blanchard 1987, Yellowstone grizzlies of five years and more: females
     // 135, males 192.
     Row { of: Plan::bear, real: [135.0, 220.0], share: RIGHT },
+    // Medians of females of 6 to 20 years, tenth to ninetieth of a hundred (550
+    // bears, Rode 2020, doi:10.5066/P9TVK3PX).
+    Row { of: Plan::polar_bear, real: [156.0, 264.0], share: RIGHT },
     // Mass = 0.02916 * girth in mm - 5.59, 103 raccoons from West Tennessee.
     Row { of: Plan::raccoon, real: [4.0, 9.0], share: RIGHT },
     // Digimouse (Dogdas and others 2007), a nude mouse of 28 g.

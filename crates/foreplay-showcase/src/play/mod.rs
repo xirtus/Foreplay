@@ -48,6 +48,7 @@ pub mod pitch;
 pub mod instruments;
 pub mod things;
 pub mod skis;
+pub mod crutches;
 pub mod slings;
 pub mod sports;
 pub mod hockey_kit;

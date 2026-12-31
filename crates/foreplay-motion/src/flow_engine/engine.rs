@@ -10,8 +10,8 @@ use crate::choice::{Move, Senses};
 use crate::flow_engine::aux_bridge::{ContactHysteresis, apply_aux_to_pose_frame};
 use crate::flow_engine::bus::{EventSink, FlowBus, StyleVector};
 use crate::flow_engine::flat_mlp::{
-    FPINST04_IN, FlatMlp, Fpinst04Model, FpinstModel, MlpScratch, PhaseContactAux,
-    eval_pose_and_aux_common,
+    FPINST04_IN, FPINST04_POSE_OUT, FlatMlp, Fpinst04Model, FpinstModel, MlpScratch,
+    PhaseContactAux, eval_pose_and_aux_common,
 };
 use crate::flow_engine::layer::blend_pose_masked;
 use crate::flow_engine::pose::{
@@ -471,6 +471,26 @@ impl FlowEngine {
     }
 
     #[inline]
+    fn apply_pose_and_aux_into(
+        pose: &[f32; FPINST04_POSE_OUT],
+        aux: &PhaseContactAux,
+        freq_hz: f32,
+        joint_map: &SkeletonJointMap,
+        hysteresis: &mut ContactHysteresis,
+        out: &mut PoseFrame,
+    ) -> [bool; 2] {
+        let limit = out.count();
+        for (k, slot) in joint_map.joints.iter().enumerate() {
+            if let Some(j) = *slot
+                && j < limit
+            {
+                out.rot[j] = decode_ortho6d_safe(&pose[k * 6..k * 6 + 6]);
+            }
+        }
+        apply_aux_to_pose_frame(hysteresis, aux, freq_hz, out)
+    }
+
+    #[inline]
     #[allow(clippy::too_many_arguments)]
     fn eval_fpinst_mlp_into(
         mlp: &FlatMlp,
@@ -483,15 +503,7 @@ impl FlowEngine {
         out: &mut PoseFrame,
     ) -> (PhaseContactAux, [bool; 2]) {
         let (pose, aux) = eval_pose_and_aux_common(mlp, input, style, scratch);
-        let limit = out.count();
-        for (k, slot) in joint_map.joints.iter().enumerate() {
-            if let Some(j) = *slot
-                && j < limit
-            {
-                out.rot[j] = decode_ortho6d_safe(&pose[k * 6..k * 6 + 6]);
-            }
-        }
-        let locks = apply_aux_to_pose_frame(hysteresis, &aux, freq_hz, out);
+        let locks = Self::apply_pose_and_aux_into(&pose, &aux, freq_hz, joint_map, hysteresis, out);
         (aux, locks)
     }
 
@@ -587,18 +599,38 @@ impl FlowEngine {
         out: &mut PoseFrame,
         events: &mut EventSink,
     ) -> (PhaseContactAux, [bool; 2]) {
+        let (pose, aux) = eval_pose_and_aux_common(mlp, input, style, scratch);
+        self.step_fpinst_pose_aux_into(
+            &pose, aux, freq_hz, dt, joint_map, hysteresis, bus, out, events,
+        )
+    }
+
+    /// Zero-allocation [`FlowEngine`] step consuming a pre-evaluated fused pose
+    /// (`132`-dim ortho6d) and [`PhaseContactAux`] prediction (used by both
+    /// single-model and ensemble runners with a single shared code path).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step_fpinst_pose_aux_into(
+        &mut self,
+        pose: &[f32; FPINST04_POSE_OUT],
+        aux: PhaseContactAux,
+        freq_hz: f32,
+        dt: f32,
+        joint_map: &SkeletonJointMap,
+        hysteresis: &mut ContactHysteresis,
+        bus: &FlowBus,
+        out: &mut PoseFrame,
+        events: &mut EventSink,
+    ) -> (PhaseContactAux, [bool; 2]) {
         events.clear();
         let safe_dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         let prev_base = self.last_base_pose;
         self.scratch_base = *out;
 
-        let (aux, _) = Self::eval_fpinst_mlp_into(
-            mlp,
-            input,
-            style,
+        let _ = Self::apply_pose_and_aux_into(
+            pose,
+            &aux,
             freq_hz,
             joint_map,
-            scratch,
             hysteresis,
             &mut self.scratch_base,
         );

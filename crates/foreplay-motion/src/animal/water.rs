@@ -73,7 +73,8 @@ pub struct Way {
     pub line: [&'static [Mark]; 2],
     /// Speed lost to the water: this times speed squared over length.
     pub drag: f32,
-    /// How much of the way the water comes the tail fin turns to follow.
+    /// How much of the way the water comes the tail fin turns to follow; 0 for a
+    /// tail that ends without one, and goes on with the wave of the body.
     pub feather: f32,
     /// That fin is long, and beats by its middle, not its tip.
     pub trails: bool,
@@ -774,6 +775,30 @@ pub const EEL: Way = Way {
     quick: 8.0,
     ..TROUT
 };
+
+/// A grown axolotl, with a wave 0.60 of its length long. Its tail tip goes 0.097
+/// lengths to either side, whatever the speed, and each beat takes it 0.36
+/// lengths on (0.345 and 0.38 in two studies: D'Août and Aerts 1997 and 1999). It
+/// swings least just behind the head; how much there, and at the snout, is a
+/// guess, as are its strength and its turns.
+pub const AXOLOTL: Way = Way {
+    beats: &[vec2(0.0, 0.0), vec2(3.3, 9.2)],
+    small: [0.0, 0.0],
+    swing: [0.194, 0.200],
+    line: [&AXOLOTL_LINE, &AXOLOTL_LINE],
+    feather: 0.0,
+    strong: 2.5,
+    glides: false,
+    bank: 0.0,
+    // Its hips stand higher than its head; in the water its back is level.
+    nose: 0.11,
+    supple: 2.4,
+    snap: 2.0,
+    quick: 6.0,
+    ..TROUT
+};
+
+const AXOLOTL_LINE: [Mark; 6] = [(0.0, 0.20, 600.0), (0.17, 0.11, 498.0), (0.40, 0.23, 360.0), (0.60, 0.43, 240.0), (0.80, 0.70, 120.0), (1.0, 1.0, 0.0)];
 
 /// Rows about on its breast fins; its tail is for haste. Rates and the change
 /// from fins to tail are the surfperch's.
@@ -1611,7 +1636,7 @@ impl Beat {
         // In a kick at its ease the film shows the way of the tail itself: it
         // is thrown on in line with the peduncle, up as well as down.
         let thrown = (self.off(way, root) - self.off(way, 1.0)).atan2(1.0 - root);
-        feathers.lerp(thrown, self.ease)
+        if way.feather == 0.0 { thrown } else { feathers.lerp(thrown, self.ease) }
     }
 
     /// Lays the joints of a spine on the midline.

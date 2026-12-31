@@ -12,7 +12,10 @@
 use crate::motion::curl_fingers;
 use crate::{Person, PoseSpec};
 use bevy_math::{Quat, Vec3};
+use foreplay_anatomy::pose::Side;
+use crate::grip::{Grasp, Handle, Hands, Place};
 use foreplay_motion::body::{BodyBone, BodyDriver, BodyPose, GENNY};
+use foreplay_motion::crutches::{Arms, Crutch, Crutches};
 use foreplay_motion::joints::Ankle;
 use foreplay_motion::supple::Supple;
 use foreplay_motion::database::Database;
@@ -74,6 +77,8 @@ struct Moment {
     /// The same on the library's skeleton.
     source: Globals,
     raised: f32,
+    /// What they walk on, in the world.
+    crutches: Option<[Crutch; 2]>,
     /// Which feet stand.
     stands: [bool; 2],
 }
@@ -106,6 +111,11 @@ pub struct Mover {
     lying: foreplay_motion::fall::Lying,
     /// How the head is held on top of the walk.
     nod: Quat,
+    /// Hands on crutches, how thick those are, how far the hands have come to them, and how they
+    /// lie on them.
+    hands: Option<(Hands, f32)>,
+    comes: f32,
+    grasp: Option<Grasp>,
 }
 
 /// A person's bones at rest, for a [`BodyDriver`].
@@ -181,6 +191,9 @@ impl Mover {
             level: None,
             lying: Default::default(),
             nod: Quat::IDENTITY,
+            hands: None,
+            comes: 0.0,
+            grasp: None,
         };
         mover.gives(1.0);
         mover.advance(flat, yaw, Vec3::ZERO);
@@ -252,6 +265,81 @@ impl Mover {
         self.reflex.aches = aches;
     }
 
+    /// Gives them two forearm crutches, to spare the leg on this side, or takes them away. For
+    /// somebody who stands, and from then on they walk by [`Self::follow_on`]: both crutches ahead,
+    /// the good foot through between them, the other never on the ground. `radius` is half the
+    /// thickness of the grip, metres. Gives the length from the middle of the grip to the end of the
+    /// tip that a crutch must have to fit them, metres: draw it where [`Self::crutches`] says. The
+    /// hands hold it, fingers and all. They choose [`PACE`](foreplay_motion::crutches::PACE).
+    ///
+    /// `None` for a body without fingers, or when they are taken away.
+    pub fn on_crutches(&mut self, person: &Person, spares: Option<Side>, radius: f32) -> Option<f32> {
+        if spares.is_none() {
+            self.hands = None;
+        } else if let Some((_, was)) = &mut self.hands {
+            *was = radius;
+        } else {
+            self.hands = Some((Hands::new(person)?, radius));
+            self.comes = 0.0;
+        }
+        let leg = spares.map(|s| usize::from(matches!(s, Side::Right)));
+        let arms = leg.and_then(|_| self.arms(person));
+        self.reflex.on_crutches(&self.library.db.skeleton, leg, arms);
+        if leg.is_none() {
+            self.grasp = None;
+            self.ends.iter_mut().for_each(|e| e.crutches = None);
+        }
+        self.reflex.crutch().map(|long| long * self.scale)
+    }
+
+    /// The arms of this person, in the lengths of the motion, as they stand now.
+    fn arms(&self, person: &Person) -> Option<Arms> {
+        let mats = person.bone_matrices(&self.pose(0.0)).ok()?;
+        let a = &person.anatomy;
+        let at = |name: &str| {
+            let b = foreplay_anatomy::pose::bone_index(a, name)?;
+            let p = a.bones()[b].head;
+            Some(Vec3::from(foreplay_anatomy::pose::affine_point(&mats[b], [p[0], p[1], p[2]])))
+        };
+        let [shoulder, elbow, wrist] = [at("humerus.L")?, at("ulna.L")?, at("carpal_proximal.L")?];
+        let sk = &self.library.db.skeleton;
+        let theirs = self.scaled.pos[sk.find(&["LeftArm"])?];
+        let palm = {
+            let own = Crutches::arms(sk);
+            own.lower - sk.offsets[sk.find(&["LeftHand"])?].length()
+        };
+        let k = self.scale;
+        let ahead = self.scaled.rot[0] * Vec3::Z;
+        let away = Quat::from_rotation_y(-ahead.x.atan2(ahead.z));
+        Some(Arms {
+            upper: shoulder.distance(elbow) / k,
+            lower: elbow.distance(wrist) / k + palm,
+            shoulder: away * (shoulder - theirs) / k,
+        })
+    }
+
+    /// Their crutches now, left and right, in the world: where the palm holds each, how it is
+    /// turned (+Y up the shaft from tip to grip, +Z along the handle to the front; the part above
+    /// the grip leans back from +Y by [`BEND`](foreplay_motion::crutches::BEND)), where its tip is
+    /// and whether that stands on the ground.
+    #[must_use]
+    pub fn crutches(&self) -> Option<[Crutch; 2]> {
+        let [was, next] = &self.ends;
+        let (Some(a), Some(b)) = (was.crutches.or(next.crutches), next.crutches) else { return None };
+        let share = self.share();
+        Some([0, 1].map(|k| Crutch {
+            grip: a[k].grip.lerp(b[k].grip, share),
+            turn: a[k].turn.slerp(b[k].turn, share),
+            tip: a[k].tip.lerp(b[k].tip, share),
+            stands: b[k].stands && (a[k].stands || share > 0.999),
+        }))
+    }
+
+    /// How far it is from the last picture to the next.
+    fn share(&self) -> f32 {
+        (1.0 + self.clock * self.library.db.fps).clamp(0.0, 1.0)
+    }
+
     /// Was the last step [`Self::follow_on`]? Then poses are in the world,
     /// height included.
     #[must_use]
@@ -295,7 +383,7 @@ impl Mover {
 
     /// The body as it is now, between the last picture and the next one.
     fn settle(&mut self) {
-        let share = (1.0 + self.clock * self.library.db.fps).clamp(0.0, 1.0);
+        let share = self.share();
         let [was, next] = &self.ends;
         // Somebody who was put elsewhere doesn't fly there.
         if share > 0.999 || was.source.pos.is_empty() || was.source.pos[0].distance(next.source.pos[0]) > 0.7 {
@@ -342,6 +430,7 @@ impl Mover {
         let [was, next] = &mut self.ends;
         next.pose.clone_from(&was.pose);
         next.stands = self.out.contact;
+        next.crutches = None;
         next.source.rot.clone_from(&self.out.globals.rot);
         next.source.pos.clear();
         next.source.pos.extend(self.out.globals.pos.iter().map(|p| *p * k));
@@ -362,6 +451,20 @@ impl Mover {
             &mut next.pose,
         );
         self.lying.drive(&self.driver, &next.source, self.reflex.lies().is_some(), self.reflex.hands(), floor, 1.0 / self.library.db.fps, &mut next.pose);
+        let (Some((hands, radius)), Some(crutches)) = (&mut self.hands, self.reflex.holds()) else { return };
+        let crutches = crutches.map(|c| Crutch { grip: c.grip * k, tip: c.tip * k, ..c });
+        next.crutches = Some(crutches);
+        // The palm presses down on the handle from the side it is on.
+        let handles = [0, 1].map(|k| {
+            let c = &crutches[k];
+            let inward = c.turn * Vec3::X * if k == 0 { -1.0 } else { 1.0 };
+            Some(Handle::stick(c.grip - Vec3::Y * floor, c.turn * Vec3::Z, *radius).facing(inward - 0.8 * (c.turn * Vec3::Y)))
+        });
+        self.comes = (self.comes + 1.0 / self.library.db.fps / 0.6).min(1.0);
+        let mut held = next.pose.clone();
+        self.grasp = Some(hands.take(&self.driver, &mut held, &handles, Place::At(Vec3::ZERO, Quat::IDENTITY)));
+        let share = self.comes * self.comes * (3.0 - 2.0 * self.comes);
+        self.driver.mix(&held, share, &mut next.pose);
     }
 
     /// What [`Self::follow_on`] stands on; 0 after [`Self::follow`].
@@ -378,7 +481,10 @@ impl Mover {
             pose_spec(&self.driver, &self.nodding(), ground + self.raised())
         };
         // A hand that catches a fall opens.
-        curl_fingers(&mut spec, self.curl * (1.0 - 0.85 * self.reflex.hands()));
+        match &self.grasp {
+            Some(grasp) if self.comes > 0.9 => grasp.close(&mut spec),
+            _ => curl_fingers(&mut spec, self.curl * (1.0 - 0.85 * self.reflex.hands())),
+        }
         spec
     }
 

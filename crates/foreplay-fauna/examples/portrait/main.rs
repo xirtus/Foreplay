@@ -1,7 +1,7 @@
 //! Portraits: one animal in the light it lives in.
 //!
 //! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [crocodile|crocodile-head|crocodile-eye|crocodile-top|alligator|alligator-head|alligator-eye|alligator-top|seal|seal-head|seal-face|seal-front|seal-eye|seal-muscles|seal-inside|elephant-bull|elephant-cow|elephant-pup|whale|whale-head|whale-calf|whale-tail|whale-top|whale-side|whale-muscles|whale-inside|whale-heart|humpback|humpback-head|humpback-near|humpback-calf|humpback-tail|humpback-top|humpback-side|humpback-under|humpback-eye|humpback-muscles|humpback-inside|game-humpback|orca|orca-head|orca-side|orca-muscles|orca-face|orca-inside|dolphin|dolphin-head|dolphin-muscles|dolphin-inside|sperm|sperm-head|sperm-near|sperm-front|sperm-side|sperm-eye|sperm-muscles|sperm-face|sperm-inside|sperm-heart|beluga|beluga-head|beluga-near|beluga-front|beluga-side|beluga-top|beluga-under|beluga-tail|beluga-eye|beluga-muscles|beluga-face|beluga-inside|beluga-heart|manatee|manatee-head|manatee-near|manatee-front|manatee-side|manatee-top|manatee-under|manatee-tail|manatee-eye|manatee-muscles|manatee-inside|manatee-skull|game-manatee|game-manatee-near|game-beluga|game-beluga-near|game-beluga-face|manta|manta-head|manta-front|manta-above|manta-under|manta-belly|manta-eye|manta-muscles|manta-inside|game-manta|stingray|stingray-above|stingray-head|stingray-eye|stingray-muscles|stingray-inside|game-stingray|megalodon|megalodon-head|megalodon-mouth|megalodon-side|megalodon-front|megalodon-muscles|megalodon-face|megalodon-inside|megalodon-heart|game-megalodon|white|white-head|white-mouth|white-side|white-front|white-muscles|white-face|white-inside|white-heart|game-white|game-white-bite|hammer|hammer-head|hammer-near|hammer-under|hammer-above|hammer-face|hammer-muscles|hammer-inside|game-hammer|reef|reef-head|reef-near|reef-under|reef-face|reef-muscles|reef-inside|game-reef|game-reef-face|turtle|turtle-head|turtle-muscles|turtle-inside|salmon|salmon-head|salmon-back|salmon-muscles|salmon-inside|crow|crow-head|crow-side|crow-back|crow-feet|crow-muscles|crow-inside|owl|owl-head|owl-face|owl-side|owl-back|owl-feet|owl-muscles|owl-inside|game-owl-sit|condor|condor-head|condor-side|condor-front|condor-wing|condor-muscles|condor-inside|bee|bee-head|bee-wing|bee-muscles|bee-inside|hippo|hippo-head|hippo-front|hippo-eye|sealion|sealion-head|sealion-front|sealion-face|sealion-eye|sealion-bare|game-sealion|game-sealion-land|game-sealion-land-fast|sealion-muscles|sealion-inside|batray|batray-head|batray-front|batray-eye|batray-muscles|batray-inside|shark|shark-head|shark-face|shark-muscles|shark-inside|BEAST|BEAST-head|BEAST-front|BEAST-face|BEAST-bare|toucan|toucan-head|toucan-front|toucan-wing|toucan-feet|toucan-fly|toucan-under|toucan-muscles|toucan-inside|morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|garibaldi-muscles|garibaldi-inside|jelly|jelly-side|jelly-near|jelly-inside|flower|monarch-muscles|monarch-inside|wing|scales|microscope|macaw|macaw-head|macaw-front|macaw-wing|macaw-barbs|macaw-fly|macaw-under|macaw-muscles|macaw-inside|otter|otter-head|otter-front|otter-profile|otter-side|otter-bare|otter-muscles|otter-inside|flamingo|flamingo-head|flamingo-front|flamingo-feet|flamingo-muscles|flamingo-inside|hummingbird|hummingbird-head|hummingbird-front|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare|BIRD|BIRD-head|BIRD-face|BIRD-front|BIRD-toes|BIRD-bones|BIRD-side|BIRD-back|BIRD-feet|BIRD-fly|BIRD-glide|BIRD-under|BIRD-muscles|BIRD-inside|ostrich|ostrich-run|ostrich-front-on|ostrich-face|ostrich-head|ostrich-front|ostrich-eye|ostrich-toes|ostrich-hock|ostrich-bones|ostrich-skull|ostrich-muscles|ostrich-inside|ostrich-heart|game-ostrich|game-ostrich-run|game-ostrich-turn|game-ostrich-graze|game-ostrich-side|game-ostrich-far|game-BIRD|game-BIRD-far|game-BIRD-face|game-BIRD-feet|game-BIRD-swim] [width] [rays]`, with gull, pelican,
-//! cormorant, tern or frigatebird for BIRD, and wolf, bear, raccoon, lynx, mouse,
+//! cormorant, tern or frigatebird for BIRD, and wolf, bear, polar_bear, raccoon, lynx, mouse,
 //! horse or deer for BEAST. Apes and monkeys: gorilla, chimpanzee, orangutan, gibbon, mandrill,
 //! macaque or capuchin, alone or with -game, -game-rest, -bones, -muscles, -organs or -skull.
 //! `NAME-eye` is one eye of any of them from close by.
@@ -1626,6 +1626,7 @@ fn beast_of(what: &str) -> Option<Plan> {
         "greyhound" => Plan::greyhound(3),
         "bulldog" => Plan::bulldog(3),
         "bear" => Plan::bear(3),
+        "polar_bear" => Plan::polar_bear(3),
         "raccoon" => Plan::raccoon(3),
         "lynx" => Plan::lynx(3),
         "puma" => Plan::puma(3),
@@ -1817,6 +1818,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // How big the whole animal is beside a wolf.
     let g = if farm { plan.hip / 0.72 } else { 1.0 };
     let view_is = view;
+    // A long neck needs the picture farther ahead.
+    let ahead = if plan.name == "polar bear" { 0.24 } else { 0.0 };
     let (eye, to, view, open) = match view {
         "lids" => {
             let to = beast.eye;
@@ -1850,7 +1853,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         // From ahead, a little to one side: how broad it is.
         "ahead" => {
             let to = at + (beast.head - at) * 0.30 - Vec3::Y * 0.16 * g;
-            (to + (level + left * 0.42 + Vec3::Y * 0.10).normalize() * 5.5 * far, to, 0.19, 0.0)
+            // Room for antlers.
+            let (to, wide) = if plan.antlers.is_empty() { (to, 0.19) } else { (to + Vec3::Y * 0.22 * g, 0.24) };
+            (to + (level + left * 0.42 + Vec3::Y * 0.10).normalize() * 5.5 * far, to, wide, 0.0)
         }
         "like" | "whole" => {
             let (eye, to, view) = like(&plan, &beast);
@@ -1864,8 +1869,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         ),
         // From the side, far off, to lay over a photograph.
         "side" => (
-            at + vec3(9.0, 0.0, 0.10) * far,
-            at + vec3(0.0, -0.14, 0.10) * far,
+            at + vec3(9.0, 0.0, 0.10 + ahead) * far,
+            at + vec3(0.0, -0.14, 0.10 + ahead) * far,
             0.165,
             0.0,
         ),

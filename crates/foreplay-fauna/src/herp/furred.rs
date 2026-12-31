@@ -70,6 +70,7 @@ pub static PLATYPUS: Kind = Kind {
     shape: platypus_shape,
     dye: platypus_dye,
     grain: platypus_grain,
+    apart: None,
 };
 
 /// 1 on the bare bill with its shield.
@@ -183,6 +184,7 @@ pub static PANGOLIN: Kind = Kind {
     shape: pangolin_shape,
     dye: pangolin_dye,
     grain: pangolin_grain,
+    apart: None,
 };
 
 /// How many scales lie along it up to each place.
@@ -306,7 +308,17 @@ fn pangolin_grain(_: &Kind, at: &At) -> f32 {
 /// A big brown bat in flight, wings 33 cm from tip to tip. Its photograph
 /// was taken from below, so the numbers across it are true and its depth is
 /// from pictures from the side.
-pub static BAT: Kind = Kind {
+pub static BAT: Kind = TABLE;
+
+/// The same without its hands and the skin between them, which are a sheet of
+/// their own in a game's body: see [`super::wing`].
+pub(super) static HANDLESS: Kind = Kind {
+    thick: [[13.0, 6.5, 4.4, 0.01, 0.01], TABLE.thick[1]],
+    shape: handless,
+    ..TABLE
+};
+
+const TABLE: Kind = Kind {
     name: "big brown bat",
     who: AnimalEye::Mouse,
     scale: 3.68e-4,
@@ -355,19 +367,20 @@ pub static BAT: Kind = Kind {
     shape: bat_shape,
     dye: bat_dye,
     grain: bat_grain,
+    apart: None,
 };
 
 /// How high the wing lies at a place along the bat and out from it.
-fn wing_y(p: Vec2) -> f32 {
+pub(super) fn wing_y(p: Vec2) -> f32 {
     let out = p.y;
     // It bellies up between the arm and the trailing edge.
     let hollow = 7.0 * smooth(20.0, 120.0, out) * smooth(480.0, 300.0, out) * (-((p.x - 340.0) / 70.0).powi(2)).exp();
     94.0 - 0.105 * out - hollow
 }
 
-const WRIST: Vec2 = vec2(208.0, 246.0);
+pub(super) const WRIST: Vec2 = vec2(208.0, 246.0);
 /// The long fingers: each bends once.
-const FINGERS: [[Vec2; 3]; 4] = [
+pub(super) const FINGERS: [[Vec2; 3]; 4] = [
     [WRIST, vec2(213.0, 340.0), vec2(236.0, 420.0)],
     [WRIST, vec2(246.0, 424.0), vec2(292.0, 486.0)],
     [WRIST, vec2(286.0, 356.0), vec2(355.0, 430.0)],
@@ -393,7 +406,7 @@ static SAIL: [Patch; 5] = [
 ];
 
 /// How far a place on the wing's sheet is outside its skin.
-fn sail(p: Vec2) -> f32 {
+pub(super) fn sail(p: Vec2) -> f32 {
     let mut best = f32::MAX;
     for s in &SAIL {
         let n = s.corners.len();
@@ -432,7 +445,7 @@ fn sail(p: Vec2) -> f32 {
     best
 }
 
-fn finger(m: Vec3) -> (f32, f32) {
+pub(super) fn finger(m: Vec3) -> (f32, f32) {
     let up = |p: Vec2| vec3(p.x, wing_y(p), p.y);
     let mut best = (f32::MAX, 0.0);
     for (i, f) in FINGERS.iter().enumerate() {
@@ -451,6 +464,12 @@ fn finger(m: Vec3) -> (f32, f32) {
     if thumb < best.0 { (thumb, 9.0) } else { best }
 }
 
+fn handless(_: &Kind, m: Vec3, d: f32) -> f32 {
+    // The thumb stays.
+    let (thumb, which) = finger(m);
+    bat_head(m, if which > 8.0 { join(d, thumb, 1.2) } else { d })
+}
+
 fn bat_shape(_: &Kind, m: Vec3, d: f32) -> f32 {
     let p = vec2(m.x, m.z);
     let up = m.y - wing_y(p);
@@ -462,6 +481,11 @@ fn bat_shape(_: &Kind, m: Vec3, d: f32) -> f32 {
     } else {
         d = d.min(up.abs() * 0.8 - 20.0);
     }
+    bat_head(m, d)
+}
+
+fn bat_head(m: Vec3, d: f32) -> f32 {
+    let mut d = d;
     // Ears: a leaf, hollow in front, with a small blunt blade in it.
     let root = vec3(206.0, 78.0, 19.0);
     let tip = vec3(192.0, 31.0, 34.0);
@@ -491,11 +515,11 @@ fn bat_dye(k: &Kind, at: &At) -> Dye {
     let m = vec3(at.q.x, at.q.y, at.q.z.abs());
     let (trunk, _) = loft(k.rings, m);
     let hide = smooth(1.5, 5.0, trunk);
-    let dark = vec3(0.052, 0.034, 0.030);
-    let bone = vec3(0.110, 0.048, 0.036);
+    let dark = vec3(0.021, 0.015, 0.014);
+    let bone = vec3(0.046, 0.025, 0.021);
     let near = smooth(3.0, 0.5, finger(m).0);
     let bare = mix(dark * (1.0 + 0.25 * noise(at.p * 260.0)), bone, near);
-    let brown = mix(vec3(0.210, 0.098, 0.042), vec3(0.290, 0.170, 0.088), smooth(0.3, -0.5, at.v));
+    let brown = mix(vec3(0.112, 0.060, 0.030), vec3(0.200, 0.135, 0.082), smooth(0.3, -0.5, at.v));
     let brown = brown * (1.0 + 0.22 * noise(at.p * 160.0));
     let face = smooth(192.0, 176.0, m.x);
     let ear = smooth(72.0, 62.0, m.y) * f32::from(m.x < 225.0);
@@ -504,7 +528,7 @@ fn bat_dye(k: &Kind, at: &At) -> Dye {
         colour: mix(brown, bare, skin),
         wet: 0.25 + 0.15 * skin,
         thin: 0.28 * hide * (1.0 - near),
-        fur: 0.0080 * (1.0 - skin),
+        fur: 0.0095 * (1.0 - skin),
     }
 }
 
@@ -528,7 +552,14 @@ pub fn stroke(plan: &Plan, beat: f32) -> Pose {
             let fold = 0.5 - 0.5 * (a - 0.5).sin();
             turn[leg.upper] = Quat::from_rotation_z(s * up) * Quat::from_rotation_y(s * 0.16 * a.sin());
             turn[leg.lower] = Quat::from_rotation_z(s * 0.20 * (a - 0.7).cos()) * Quat::from_rotation_y(-s * 0.22 * (1.0 - fold));
-            turn[leg.cannon] = Quat::from_rotation_z(s * 0.34 * (a - 1.2).cos()) * Quat::from_rotation_y(s * 0.42 * (1.0 - fold));
+            let hand = Quat::from_rotation_z(s * 0.34 * (a - 1.2).cos()) * Quat::from_rotation_y(s * 0.42 * (1.0 - fold));
+            turn[leg.cannon] = hand;
+            // The fingers start at the wrist too.
+            for (k, b) in plan.bones.iter().enumerate() {
+                if b.parent == Some(leg.lower) {
+                    turn[k] = hand;
+                }
+            }
         } else {
             turn[leg.upper] = Quat::from_rotation_z(s * 0.16 * (a - 0.5).cos());
         }

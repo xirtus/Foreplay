@@ -517,6 +517,36 @@ fn organs_are_inside_and_weigh_what_they_should() {
     }
 }
 
+#[test]
+fn horse_stomach_sits_above_the_dorsal_colon() {
+    let plan = Plan::horse(3);
+    let cell = 0.006 * plan.hip;
+    let inside = plan.innards(cell);
+    let organ = |name: &str| inside.organs.iter().find(|o| o.name == name).unwrap();
+    // Check the chart's existing weight targets as well. Shrinking an
+    // organ out of the way would give a misleadingly clear section.
+    for (name, share) in [("stomach", 22.0), ("liver", 10.5), ("spleen", 2.2)] {
+        let ratio = organ(name).litres * 1.05 * 1000.0 / plan.mass / share;
+        assert!((0.8..1.2).contains(&ratio), "{name} at {ratio} of target");
+    }
+    // Compare opposing surfaces at the left gastric body. A narrow strip
+    // catches a sloping edge, so allow a few cells at each sample.
+    for x in [0.04, 0.08, 0.10] {
+        let section = |name: &str| {
+            inside.body.indices[organ(name).indices.clone()]
+                .iter()
+                .map(|&i| inside.body.vertices[i as usize].pos)
+                .filter(|p| (p.x - x).abs() < 2.0 * cell && p.z.abs() < 2.0 * cell)
+                .map(|p| p.y)
+                .fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)))
+        };
+        let (floor, roof) = section("stomach");
+        let (low, high) = section("great colon");
+        assert!(floor < roof && low < high, "missing surface at {x} m");
+        assert!(high - floor < 4.0 * cell, "colon above stomach floor by {} m", high - floor);
+    }
+}
+
 /// Twelve horses in PMC7341236: skull 53.6 cm long, 22.6 across the cheekbones,
 /// jaw 27.2 deep. A live head has skin, lips and muscle on top of that.
 #[test]
@@ -972,6 +1002,61 @@ fn a_cat_creeps_low_and_even() {
     }
 }
 
+/// Told to go on, a frog or a toad hops at the speed it was told, with its hind legs thrown
+/// straight behind it, sits between, and crawls when it goes slowly.
+#[test]
+fn a_bullfrog_hops_along() {
+    hops_along(&Plan::bullfrog(3), [0.08, 0.3, 1.0], 0.35..1.1);
+}
+
+#[test]
+fn a_toad_hops_along() {
+    hops_along(&Plan::toad(3), [0.05, 0.2, 0.5], 0.14..0.40);
+}
+
+fn hops_along(plan: &Plan, speeds: [f32; 3], reach: std::ops::Range<f32>) {
+    let dt = 1.0 / 240.0;
+    for speed in speeds {
+        let mut w = Walker::new(plan, Vec3::ZERO, 0.0);
+        let (mut hops, mut from, mut straight, mut sat) = (0, 0.0, 0.0f32, 0);
+        let mut last = w.pose();
+        for i in 0..1920 {
+            let was = w.leaping().is_some();
+            w.step(dt, &Intent::go(speed), |_| 0.0);
+            let on = w.leaping().is_some();
+            if on && !was {
+                (hops, from) = (hops + 1, w.at.z);
+            } else if was && !on {
+                let far = w.at.z - from;
+                assert!(reach.contains(&far), "a hop of {far} m at {speed}");
+            }
+            sat += usize::from(!on);
+            let pose = w.pose();
+            for leg in &plan.legs[2..] {
+                let chain = [leg.upper, leg.lower, leg.cannon, leg.foot];
+                let whole: f32 = chain.iter().map(|&k| plan.bones[k].head.distance(plan.bones[k].tail)).sum();
+                let foot = &plan.bones[leg.foot];
+                let toe = pose.joints[leg.foot].1 + pose.joints[leg.foot].0 * (foot.tail - foot.head);
+                straight = straight.max(toe.distance(pose.joints[leg.upper].1) / whole);
+                assert!(toe.y > -0.012, "a toe {} m under the ground at {speed}, step {i}", -toe.y);
+                for k in chain {
+                    let turned = pose.joints[k].0.angle_between(last.joints[k].0).to_degrees();
+                    assert!(turned < 18.0, "bone {k} turns {turned} degrees in 1/240 s at {speed}, step {i}");
+                }
+            }
+            last = pose;
+        }
+        let went = w.at.z / (1920.0 * dt);
+        assert!((went / speed - 1.0).abs() < 0.25, "told {speed}, went {went} m/s");
+        if speed < 0.1 {
+            assert_eq!(hops, 0, "it crawls");
+        } else {
+            assert!(hops > 3 && sat > 100, "{hops} hops at {speed}, sat {sat}");
+            assert!(straight > 0.93, "its legs reach {straight} of their length");
+        }
+    }
+}
+
 /// It leaves the ground, lands with its forefeet where it was told, without a
 /// jolt anywhere, and goes on.
 #[test]
@@ -1274,7 +1359,7 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
     let (plain, jaws) = (Plan::puma(3), Plan::puma(3).with_jaws());
     assert!(plain.jaw().is_none() && jaws.jaw() == Some(jaws.bones.len() - 1));
     assert!(jaws.bones[..plain.bones.len()].iter().zip(&plain.bones).all(|(a, b)| a.head == b.head));
-    assert!(Plan::deer(3).with_jaws().jaw().is_none(), "only cats and wolves have jaws yet");
+    assert!(Plan::deer(3).with_jaws().jaw().is_none(), "a deer's mouth stays shut");
     let cell = 0.008;
     let (one, two) = (plain.grow(cell), jaws.grow(cell));
     let still = Walker::new(&jaws, Vec3::ZERO, 0.0).pose();
@@ -1292,11 +1377,11 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
     assert!((wide.gape() - 0.9).abs() < 0.02);
 }
 
-/// Wolves open their mouths and shut their eyes too, whichever is asked for first. Their
+/// Wolves, coyotes, foxes and bears open their mouths and shut their eyes too, whichever is asked for first. Their
 /// fur lies as before, and a howling one opens its mouth.
 #[test]
 fn wolves_have_jaws() {
-    for plan in [Plan::wolf(3), Plan::wolf_male(3)] {
+    for plan in [Plan::wolf(3), Plan::wolf_male(3), Plan::coyote(3), Plan::coyote_lean(3), Plan::fox(3), Plan::fox_lean(3), Plan::bear(3)] {
         let jaws = plan.with_lids().with_jaws();
         assert!(jaws.jaw() == Some(jaws.bones.len() - 1) && jaws.bones.len() == plan.bones.len() + 17, "{}", plan.name);
         assert_eq!(plan.with_jaws().bones.len(), jaws.with_lids().with_jaws().bones.len());
@@ -1319,7 +1404,7 @@ fn wolves_have_jaws() {
         }
         assert!((0.35..0.5).contains(&wide), "the {} howls with its mouth {wide} open", plan.name);
     }
-    for shut in [Plan::fox(3), Plan::coyote(3), Plan::labrador(3)] {
+    for shut in [Plan::fox_cartoon(3), Plan::labrador(3)] {
         assert!(shut.with_jaws().jaw().is_none(), "{}", shut.name);
     }
 }
@@ -1456,7 +1541,7 @@ fn spots(body: &Body, (head, over): (usize, f32), now: &[(Vec3, Vec3, Vec3)], po
 /// they meet all along the slit: nothing of the front of the ball looks out between them.
 #[test]
 fn lids_meet_over_every_eye() {
-    let all: Vec<Plan> = vec![Plan::horse(3), Plan::deer(3), Plan::cow(3), Plan::bear(3), Plan::hare(3, 0.0), Plan::wolf(3), Plan::labrador(3), Plan::hippo(3), Plan::elephant(3), Plan::crocodile(3), Plan::alligator(3), Plan::puma(3).with_jaws()];
+    let all: Vec<Plan> = vec![Plan::horse(3), Plan::deer(3), Plan::cow(3), Plan::bear(3), Plan::hare(3, 0.0), Plan::wolf(3), Plan::wolf_male(3), Plan::labrador(3), Plan::hippo(3), Plan::elephant(3), Plan::crocodile(3), Plan::alligator(3), Plan::puma(3).with_jaws()];
     std::thread::scope(|each| {
         for plan in &all {
             each.spawn(move || {

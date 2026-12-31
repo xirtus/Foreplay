@@ -65,6 +65,11 @@ pub(crate) const SKULL: Skull = Skull {
     (Side(HEAD), [20.6, -15.6, 16.0], [30.9, -75.4, 10.4], 20.6, 23.1, 1.0, 18.9),
     (Side(HEAD), [25.0, -22.0, 2.0], [32.0, -44.0, 8.0], 18.0, 20.0, 1.0, 14.0),
     (Side(HEAD), [30.9, -75.4, 10.4], [42.9, -148.4, 12.7], 23.1, 25.7, 1.0, 17.1),
+    // The upper lip: it hangs down beside the fang and hides it.
+    (Mid(HEAD), [0.0, -13.0, 0.0], [0.0, -36.0, 1.0], 13.0, 16.0, 1.60, 8.0),
+    (Side(HEAD), [29.0, -23.0, -5.0], [35.0, -62.0, -7.0], 12.5, 14.0, 1.0, 10.0),
+    // The lower lip, right before the front teeth.
+    (Mid(HEAD), [0.0, -14.0, -21.0], [0.0, -40.0, -27.0], 15.5, 19.0, 1.50, 8.0),
     // Lower jaw, down to the bone and a finger under it.
     (Mid(HEAD), [0.0, -27.0, -29.0], [0.0, -115.0, -36.0], 24.0, 33.0, 1.35, 9.0),
     (Side(HEAD), [24.0, -100.0, -34.0], [50.0, -215.0, -30.0], 27.0, 36.0, 1.0, 28.0),
@@ -82,6 +87,23 @@ pub(crate) const SKULL: Skull = Skull {
     ],
 };
 
+/// The line between its lips from the front to the corner, ahead and up: on one bear in true
+/// profile, once with its lips just parted (iNaturalist, V. Kovaleva), this skull laid in by eye
+/// and nose.
+const LIPS: [[f32; 2]; 3] = [[-9.4, -13.0], [-30.0, -18.5], [-91.0, -21.0]];
+
+/// Its height so far along the muzzle.
+pub(crate) fn lip_up(ahead: f32) -> f32 {
+    let [a, b, c] = LIPS;
+    let (a, b) = if ahead > b[0] { (a, b) } else { (b, c) };
+    a[1] + (b[1] - a[1]) * (ahead - a[0]) / (b[0] - a[0])
+}
+
+/// That place in the middle, where the head is carried.
+pub(crate) fn lip(z: f32) -> bevy_math::Vec3 {
+    SKULL.at([0.0, z, lip_up(z)]).into()
+}
+
 /// The same head in the measure its colours were laid out in.
 pub(crate) const PAINT: Skull = Skull {
     big: 0.000883,
@@ -91,9 +113,99 @@ pub(crate) const PAINT: Skull = Skull {
     rows: &[],
 };
 
+/// The gaits of a grizzly, which the polar bear shares.
+pub(crate) fn gaits() -> Vec<Gait> {
+    vec![
+        Gait {
+            name: "walk",
+            from: 0.0,
+            lands: [0.18, 0.68, 0.0, 0.5],
+            duty: 0.68,
+            lift: 0.09,
+            bob: [0.012, 2.0, 0.30],
+            rock: [-0.012, 2.0, 0.05],
+            arch: [0.0, 0.0],
+            sway: 0.050,
+            rush: 0.0,
+            stride: 1.0,
+            tip: 1.0,
+        },
+        Gait {
+            name: "running walk",
+            from: 0.60,
+            lands: [0.24, 0.74, 0.0, 0.5],
+            duty: 0.55,
+            lift: 0.13,
+            bob: [0.018, 2.0, 0.26],
+            rock: [-0.012, 2.0, 0.05],
+            arch: [0.0, 0.0],
+            sway: 0.030,
+            rush: 0.1,
+            stride: 1.0,
+            tip: 1.0,
+        },
+        Gait {
+            name: "canter",
+            from: 1.35,
+            lands: [0.56, 0.32, 0.28, 0.0],
+            duty: 0.37,
+            lift: 0.17,
+            bob: [0.040, 1.0, 0.42],
+            rock: [0.085, 1.0, 0.10],
+            arch: [0.12, 0.95],
+            sway: 0.0,
+            rush: 0.3,
+            stride: 1.0,
+            tip: 1.0,
+        },
+        Gait {
+            name: "gallop",
+            from: 3.0,
+            lands: [0.50, 0.37, 0.10, 0.0],
+            duty: 0.24,
+            lift: 0.21,
+            bob: [0.040, 1.0, 0.34],
+            rock: [0.075, 1.0, 0.10],
+            arch: [0.24, 0.93],
+            sway: 0.0,
+            rush: 0.8,
+            stride: 1.0,
+            tip: 1.0,
+        },
+    ]
+}
+
 impl Plan {
     /// A brown bear, dark or honey coloured, with a grizzled hump.
     pub fn bear(seed: u64) -> Self {
+        let mut plan = Self::bear_base(seed);
+        // Fill over the leading edge of the scapula, keeping the grizzly
+        // crest and leg pivots. Carry the loin back into the haunch instead
+        // of falling continuously from the crest to the rump. The slopes are
+        // visual estimates from iNaturalist 304474737 and 243001968.
+        let k = plan.skin.size;
+        for f in &mut plan.flesh {
+            if f.bone == CHEST && f.a.y > 0.84 * k {
+                f.a.z += 0.014 * k;
+                f.b.y += 0.009 * k;
+                f.rb += 0.004 * k;
+            } else if f.bone == LOIN && f.a.y > 0.8 * k {
+                f.a.y += 0.010 * k;
+                f.b.y += 0.045 * k;
+            } else if f.bone == PELVIS && f.a.y > 0.72 * k {
+                f.a.y += 0.061 * k;
+                f.b.y += 0.016 * k;
+            } else if plan.legs[..2].iter().any(|leg| leg.blade == Some(f.bone)) && f.a.y > 0.84 * k {
+                f.a.y += 0.027 * k;
+                f.a.z += 0.046 * k;
+                f.wide *= 1.32;
+            }
+        }
+        plan
+    }
+
+    /// The original grizzly frame, before species-specific adjustments.
+    fn bear_base(seed: u64) -> Self {
         let paw = |claw: f32, wide: f32| Paw {
             toes: 5,
             wide,
@@ -145,10 +257,10 @@ impl Plan {
                 head: SKULL.head(),
                 mask: None,
                 cuts: Vec::new(),
-                mouth: SKULL.at([0.0, -9.4, -11.2]),
+                mouth: SKULL.at([0.0, LIPS[0][0], LIPS[0][1]]),
                 nostril: (SKULL.at([15.4, 16.8, 44.7]), 0.0110),
                 lips: (
-                    [SKULL.at([0.0, -23.3, -5.7]), SKULL.at([0.0, -75.9, -21.4])],
+                    [SKULL.at([0.0, LIPS[1][0], LIPS[1][1]]), SKULL.at([0.0, LIPS[2][0], LIPS[2][1]])],
                     0.0019,
                 ),
                 eye: SKULL.at([51.4, -146.8, 85.7]),
@@ -162,69 +274,32 @@ impl Plan {
                 graze: [1.00, 0.63, -0.65],
                 bow: 1.5,
                 flag: 0.0,
-                gaits: vec![
-                    Gait {
-                        name: "walk",
-                        from: 0.0,
-                        lands: [0.18, 0.68, 0.0, 0.5],
-                        duty: 0.68,
-                        lift: 0.09,
-                        bob: [0.012, 2.0, 0.30],
-                        rock: [-0.012, 2.0, 0.05],
-                        arch: [0.0, 0.0],
-                        sway: 0.050,
-                        rush: 0.0,
-                        stride: 1.0,
-                        tip: 1.0,
-                    },
-                    Gait {
-                        name: "running walk",
-                        from: 0.60,
-                        lands: [0.24, 0.74, 0.0, 0.5],
-                        duty: 0.55,
-                        lift: 0.13,
-                        bob: [0.018, 2.0, 0.26],
-                        rock: [-0.012, 2.0, 0.05],
-                        arch: [0.0, 0.0],
-                        sway: 0.030,
-                        rush: 0.1,
-                        stride: 1.0,
-                        tip: 1.0,
-                    },
-                    Gait {
-                        name: "canter",
-                        from: 1.35,
-                        lands: [0.56, 0.32, 0.28, 0.0],
-                        duty: 0.37,
-                        lift: 0.17,
-                        bob: [0.040, 1.0, 0.42],
-                        rock: [0.085, 1.0, 0.10],
-                        arch: [0.12, 0.95],
-                        sway: 0.0,
-                        rush: 0.3,
-                        stride: 1.0,
-                        tip: 1.0,
-                    },
-                    Gait {
-                        name: "gallop",
-                        from: 3.0,
-                        lands: [0.50, 0.37, 0.10, 0.0],
-                        duty: 0.24,
-                        lift: 0.21,
-                        bob: [0.040, 1.0, 0.34],
-                        rock: [0.075, 1.0, 0.10],
-                        arch: [0.24, 0.93],
-                        sway: 0.0,
-                        rush: 0.8,
-                        stride: 1.0,
-                        tip: 1.0,
-                    },
-                ],
+                gaits: gaits(),
                 size: 1.0,
                 dog: None,
             }
             // Its trunk against its height, from a photograph of one that walks.
             .shorter(0.86),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_upper_blade_sits_under_the_bare_shoulder() {
+        let plan = Plan::bear(1);
+        let skeleton = plan.skeleton(0.008);
+        let mut count = 0;
+        for v in &skeleton.vertices {
+            let p = v.pos / plan.skin.size;
+            if p.y > 0.885 && (0.1..0.4).contains(&p.z) {
+                assert!(plan.outside(v.pos) < 0.0, "exposed shoulder at {p:?}");
+                count += 1;
+            }
+        }
+        assert!(count > 0);
     }
 }
