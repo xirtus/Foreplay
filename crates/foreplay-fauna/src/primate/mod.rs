@@ -5,6 +5,7 @@ pub mod coat;
 pub mod game;
 pub mod head;
 pub mod inside;
+pub mod mouth;
 pub mod skull;
 
 use body::{Build, Shape, Stance, hangs, on_knuckles, on_palms, sits};

@@ -45,6 +45,8 @@
 //! handbooks of behaviour say. That a cat shows little from day to day is a choice:
 //! its muscles could do more.
 
+pub mod apes;
+
 /// What an animal can feel. A [`Mood`] mixes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -731,7 +733,7 @@ impl Mien {
 mod tests {
     use super::*;
 
-    const KINDS: [&Visage; 4] = [&WOLF, &DOG, &CAT, &HORSE];
+    const KINDS: [&Visage; 8] = [&WOLF, &DOG, &CAT, &HORSE, &apes::CHIMPANZEE, &apes::ORANGUTAN, &apes::GORILLA, &apes::MACAQUE];
 
     fn after(kind: &'static Visage, seed: u64, mood: Mood, seconds: f32) -> Mien {
         let mut own = Mien::new(kind, seed);
@@ -778,6 +780,40 @@ mod tests {
             let got = seen(kind, feeling, name);
             assert!((got - share).abs() < 0.04, "{} {name}: {got} for {share}", kind.name);
         }
+    }
+
+    #[test]
+    fn apes_laugh_as_was_counted() {
+        for (kind, name, share) in [
+            (&apes::ORANGUTAN, UPPER_LIP, 0.6545),
+            (&apes::CHIMPANZEE, UPPER_LIP, 0.2578),
+            (&apes::ORANGUTAN, STRETCH, 0.7417),
+            (&apes::CHIMPANZEE, STRETCH, 0.4472),
+            (&apes::ORANGUTAN, LOWER_LIP, 0.6433),
+            (&apes::CHIMPANZEE, LOWER_LIP, 0.7547),
+            (&apes::GORILLA, UPPER_LIP, 831.0 / 1148.0),
+            (&apes::GORILLA, JAW, 1.0),
+        ] {
+            let got = seen(kind, Feeling::Play, name);
+            assert!((got - share).abs() < 0.04, "{} {name}: {got} for {share}", kind.name);
+        }
+        assert!(apes::face("gorilla").is_some() && apes::face("gibbon").is_none());
+    }
+
+    #[test]
+    fn a_macaque_smacks_its_lips() {
+        // Five times a second, about what was measured.
+        let mut m = Mien::new(&apes::MACAQUE, 3);
+        assert!(m.utter(Some(apes::LIP_SMACK)));
+        let (mut wide, mut shut) = (0.0f32, 1.0f32);
+        for i in 0..120 {
+            m.loud = if i % 12 < 6 { 1.0 } else { 0.0 };
+            m.step(1.0 / 60.0, &Mood::default());
+            if i >= 60 {
+                (wide, shut) = (wide.max(m.get(JAW)[0]), shut.min(m.get(JAW)[0]));
+            }
+        }
+        assert!(wide > 0.15 && shut < 0.08, "{wide} {shut}");
     }
 
     #[test]

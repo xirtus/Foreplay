@@ -27,7 +27,7 @@ impl Head {
 
     /// The row of teeth, seen from above: a place on it, `t` from the middle
     /// to the last molar.
-    fn row(&self, t: f32) -> Vec3 {
+    pub(super) fn row(&self, t: f32) -> Vec3 {
         let k = self.scale;
         let wide = 0.64 * self.mouth[1].x;
         let front = self.mouth[0].z - 11.0 * k;
@@ -165,6 +165,12 @@ impl Head {
         d + 0.5 * k * noise(p * 0.06 / k) + 0.22 * k * noise(p * 0.25 / k)
     }
 
+    /// Where the lower jaw turns.
+    pub(super) fn hinge(&self) -> Vec3 {
+        let k = self.scale;
+        vec3(self.ear.x * 0.80, self.ear.y - 0.66 * self.ear_size.x.min(48.0 * k) - 30.0 * self.strength() * k, self.ear.z + 24.0 * k)
+    }
+
     /// Distance to the lower jaw.
     #[must_use]
     pub fn jaw(&self, p: Vec3) -> f32 {
@@ -175,7 +181,7 @@ impl Head {
         let base = self.chin();
         let deep = 0.5 * (gum - base);
         let strong = self.strength();
-        let hinge = vec3(self.ear.x * 0.80, self.ear.y - 0.66 * self.ear_size.x.min(48.0 * k) - 30.0 * strong * k, self.ear.z + 24.0 * k);
+        let hinge = self.hinge();
         let angle = vec3(self.row(1.0).x + 15.0 * k, base + (0.75 + 0.45 * strong) * deep, self.ear.z + (34.0 - 22.0 * strong) * k);
         // The body: a deep bar on each side that meets at the chin.
         let bar = |a: Vec3, b: Vec3, high: [f32; 2], thick: f32| {
