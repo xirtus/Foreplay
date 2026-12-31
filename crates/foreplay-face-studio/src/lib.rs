@@ -19,6 +19,7 @@ pub mod knobs;
 mod salon;
 mod shelf;
 mod stage;
+mod table;
 pub mod theme;
 
 use std::collections::{HashMap, HashSet};
@@ -69,6 +70,7 @@ pub struct FaceStudioPanel {
     people: shelf::People,
     surprise: shelf::Surprise,
     dressing: clothes::Dressing,
+    table: table::Table,
     /// Pictures of cloth.
     bolts: HashMap<String, egui::TextureHandle>,
     cards: Option<Cards>,
@@ -132,6 +134,7 @@ impl Default for FaceStudioPanel {
             people: shelf::People::default(),
             surprise: shelf::Surprise::default(),
             dressing: clothes::Dressing::default(),
+            table: table::Table::default(),
             bolts: HashMap::new(),
             cards: None,
             look: Look {
@@ -200,7 +203,7 @@ impl FaceStudioPanel {
     /// Every small picture on screen has been drawn.
     #[must_use]
     pub fn cards_ready(&self) -> bool {
-        self.cards.as_ref().is_some_and(Cards::idle)
+        self.cards.as_ref().is_some_and(Cards::idle) && self.table_ready()
     }
 
     /// Opens a saved person, or a saved face, and says so in the panel.
@@ -256,7 +259,7 @@ impl FaceStudioPanel {
         self.page = page;
         self.search.clear();
         self.whole_body = matches!(page.area(), Area::Body | Area::Clothes);
-        if matches!(page, Page::Outfits | Page::Pieces) {
+        if matches!(page, Page::Outfits | Page::Pieces | Page::Pattern) {
             self.look_at_clothes(None);
         }
         if let Some((zoom, up)) = page.view() {

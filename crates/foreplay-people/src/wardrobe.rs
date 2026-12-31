@@ -188,13 +188,20 @@ impl Dressed {
         self.add(cut, sewn, fabric);
     }
 
-    /// As [`Self::put_on_loose`], for a [`Design`].
-    pub fn wear_loose(&mut self, design: &Design, fabric: &Fabric) {
-        self.snug |= design.block.is_some();
+    /// The design as this person is given it: no waistband of a man's goes too high.
+    #[must_use]
+    pub fn as_worn(&self, design: &Design) -> Design {
         let mut design = *design;
         if let (Some(high), Top::Waist { rise }) = (self.highest, design.top) {
             design.top = Top::Waist { rise: rise.min(high - self.measures.waist + 0.03) };
         }
+        design
+    }
+
+    /// As [`Self::put_on_loose`], for a [`Design`].
+    pub fn wear_loose(&mut self, design: &Design, fabric: &Fabric) {
+        self.snug |= design.block.is_some();
+        let design = self.as_worn(design);
         let mut sewn = design.cut(&self.measures);
         if !self.worn.is_empty() && !matches!(design.top, Top::Waist { .. }) {
             // held over the shoulders of what is worn already, then let down
