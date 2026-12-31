@@ -1355,7 +1355,7 @@ impl Skin {
                 let hair = if inside { 0.046 - 0.026 * up } else { 0.032 - 0.010 * up };
                 if who == Wild::PolarBear {
                     let white = vec3(0.77, 0.745, 0.68);
-                    (white * if inside { 1.0 - 0.94 * smooth(0.05, 0.75, deep) } else { 1.0 }, white, hair)
+                    (white * if inside { 1.0 - 0.94 * smooth(0.05, 0.75, deep) } else { 1.0 }, white, if inside { hair } else { 0.046 - 0.010 * up })
                 } else {
                     (base.lerp(vec3(0.30, 0.205, 0.115), 0.22) * c, vec3(0.30, 0.205, 0.115), hair)
                 }
