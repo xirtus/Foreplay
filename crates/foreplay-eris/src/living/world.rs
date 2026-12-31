@@ -26,6 +26,84 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::Arc;
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AdvProfile {
+    pub hourly_ns: u64,
+    pub settle_ns: u64,
+    pub love_ns: u64,
+    pub inner_ns: u64,
+    pub ways_ns: u64,
+    pub stuff_ns: u64,
+    pub danger_ns: u64,
+    pub wakes: u64,
+    pub decisions: u64,
+    pub feel_ns: u64,
+    pub weigh_ns: u64,
+    pub decide_ns: u64,
+    pub set_off_ns: u64,
+    pub arrive_ns: u64,
+    pub walked_ns: u64,
+    pub passes_ns: u64,
+    pub steps_ns: u64,
+    pub begin_ns: u64,
+    pub finish_p_ns: u64,
+    pub learn_ns: u64,
+    pub animal_ns: u64,
+    pub animal_dec: u64,
+    pub stale_alarms: u64,
+    pub meet_calls: u64,
+    pub meets: u64,
+    pub meet_collect_ns: u64,
+    pub meet_ties_ns: u64,
+    pub meet_gossip_ns: u64,
+    pub meet_social_ns: u64,
+    pub meet_court_ns: u64,
+    pub meet_help_ns: u64,
+    pub tie_evicts: u64,
+    pub gossip_told: u64,
+    pub gossip_learned: u64,
+}
+
+impl AdvProfile {
+    pub(crate) fn add(&mut self, o: Self) {
+        self.hourly_ns += o.hourly_ns;
+        self.settle_ns += o.settle_ns;
+        self.love_ns += o.love_ns;
+        self.inner_ns += o.inner_ns;
+        self.ways_ns += o.ways_ns;
+        self.stuff_ns += o.stuff_ns;
+        self.danger_ns += o.danger_ns;
+        self.wakes += o.wakes;
+        self.decisions += o.decisions;
+        self.feel_ns += o.feel_ns;
+        self.weigh_ns += o.weigh_ns;
+        self.decide_ns += o.decide_ns;
+        self.set_off_ns += o.set_off_ns;
+        self.arrive_ns += o.arrive_ns;
+        self.walked_ns += o.walked_ns;
+        self.passes_ns += o.passes_ns;
+        self.steps_ns += o.steps_ns;
+        self.begin_ns += o.begin_ns;
+        self.finish_p_ns += o.finish_p_ns;
+        self.learn_ns += o.learn_ns;
+        self.animal_ns += o.animal_ns;
+        self.animal_dec += o.animal_dec;
+        self.stale_alarms += o.stale_alarms;
+        self.meet_calls += o.meet_calls;
+        self.meets += o.meets;
+        self.meet_collect_ns += o.meet_collect_ns;
+        self.meet_ties_ns += o.meet_ties_ns;
+        self.meet_gossip_ns += o.meet_gossip_ns;
+        self.meet_social_ns += o.meet_social_ns;
+        self.meet_court_ns += o.meet_court_ns;
+        self.meet_help_ns += o.meet_help_ns;
+        self.tie_evicts += o.tie_evicts;
+        self.gossip_told += o.gossip_told;
+        self.gossip_learned += o.gossip_learned;
+    }
+}
 
 /// Where money can be. It only ever moves from one purse to another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +221,14 @@ pub struct World {
     /// Derived live indices (rebuilt on unfold; zero bytes in `Fold`/`pack`).
     pub(crate) people: Vec<Id>,
     pub(crate) travelling: Vec<Id>,
+    /// Conservative guard: true while any alive being may have `on` or `dose`.
+    pub(crate) has_stuff: bool,
+    /// Reused scratch arena for `weigh_person` / `decide_arena` (zero bytes in `Fold`/`pack`).
+    pub(crate) offers: crate::living::mind::OfferArena,
+    /// Reused scratch list for `meet_people` (zero bytes in `Fold`/`pack`).
+    pub(crate) meet_buf: Vec<Id>,
+    pub(crate) prof_on: bool,
+    pub(crate) adv_prof: AdvProfile,
     pub(crate) rng: Rng,
     pub(crate) alarms: BinaryHeap<Reverse<(Time, u32, Id)>>,
     pub(crate) next_hour: Time,
@@ -259,6 +345,11 @@ impl World {
             carries: vec![Species::ALL.map(|s| s.nature().start as u32); towns],
             people: Vec::new(),
             travelling: Vec::new(),
+            has_stuff: false,
+            offers: crate::living::mind::OfferArena::default(),
+            meet_buf: Vec::new(),
+            prof_on: false,
+            adv_prof: AdvProfile::default(),
             rng: Rng::new(seed),
             alarms: BinaryHeap::new(),
             next_hour: HOUR,
@@ -736,6 +827,9 @@ impl World {
             };
             let b = &self.beings[id as usize];
             if b.stamp != stamp || !b.alive {
+                if self.prof_on {
+                    self.adv_prof.stale_alarms += 1;
+                }
                 continue;
             }
             self.now = at;
@@ -752,8 +846,15 @@ impl World {
     }
 
     fn wake(&mut self, id: Id) {
+        if self.prof_on {
+            self.adv_prof.wakes += 1;
+        }
         self.own_dice(id.into());
+        let t_feel = self.prof_on.then(Instant::now);
         self.feel(id);
+        if let Some(t) = t_feel {
+            self.adv_prof.feel_ns += t.elapsed().as_nanos() as u64;
+        }
         if !self.beings[id as usize].alive || self.holds_for_fight(id) {
             return;
         }
@@ -766,7 +867,11 @@ impl World {
             } else if let Some(last) = self.awaits(id) {
                 self.alarm(id, last);
             } else {
+                let t_arr = self.prof_on.then(Instant::now);
                 self.arrive(id);
+                if let Some(t) = t_arr {
+                    self.adv_prof.arrive_ns += t.elapsed().as_nanos() as u64;
+                }
             }
             return;
         }
@@ -776,24 +881,40 @@ impl World {
             if self.is_person(id) {
                 self.think_person(id);
             } else {
+                let t_an = self.prof_on.then(Instant::now);
                 self.think_animal(id);
+                if let Some(t) = t_an {
+                    self.adv_prof.animal_ns += t.elapsed().as_nanos() as u64;
+                }
             }
             return;
         }
         let (before, at, part) = (b.pressed, b.at, Habits::part(hour(b.since)));
         if self.is_person(id) {
+            let t_fp = self.prof_on.then(Instant::now);
             self.finish_person(id);
+            if let Some(t) = t_fp {
+                self.adv_prof.finish_p_ns += t.elapsed().as_nanos() as u64;
+            }
+            let t_lr = self.prof_on.then(Instant::now);
             self.learn_from(id, before, part, at);
+            if let Some(t) = t_lr {
+                self.adv_prof.learn_ns += t.elapsed().as_nanos() as u64;
+            }
             if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
                 self.think_person(id);
             }
         } else {
+            let t_an = self.prof_on.then(Instant::now);
             self.finish_animal(id);
             self.beings[id as usize]
                 .brain
                 .end(End::Done, f64::from(self.now));
             if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
                 self.think_animal(id);
+            }
+            if let Some(t) = t_an {
+                self.adv_prof.animal_ns += t.elapsed().as_nanos() as u64;
             }
         }
     }
@@ -882,6 +1003,14 @@ impl World {
 
     /// Sets off to do `plan`, or starts at once when already there.
     pub(crate) fn set_off(&mut self, id: Id, plan: Plan) {
+        let t_so = self.prof_on.then(Instant::now);
+        self.set_off_inner(id, plan);
+        if let Some(t) = t_so {
+            self.adv_prof.set_off_ns += t.elapsed().as_nanos() as u64;
+        }
+    }
+
+    fn set_off_inner(&mut self, id: Id, plan: Plan) {
         self.beings[id as usize].why.clone_from(&plan.why);
         let from = self.beings[id as usize].at;
         if plan.place == from {
@@ -1013,9 +1142,17 @@ impl World {
             }
         }
         if trip.mode != Mode::Drive {
+            let t_wk = self.prof_on.then(Instant::now);
             self.walked(id, &trip.legs);
+            if let Some(t) = t_wk {
+                self.adv_prof.walked_ns += t.elapsed().as_nanos() as u64;
+            }
             if self.beings[id as usize].alive {
+                let t_pb = self.prof_on.then(Instant::now);
                 self.passes_by(id, &trip.legs);
+                if let Some(t) = t_pb {
+                    self.adv_prof.passes_ns += t.elapsed().as_nanos() as u64;
+                }
             }
             if self.is_person(id) && self.beings[id as usize].alive {
                 let mid = trip.legs.get(trip.legs.len() / 2);
@@ -1023,10 +1160,18 @@ impl World {
             }
         }
         if self.beings[id as usize].alive {
+            let t_si = self.prof_on.then(Instant::now);
             self.steps_in(id, place);
+            if let Some(t) = t_si {
+                self.adv_prof.steps_ns += t.elapsed().as_nanos() as u64;
+            }
         }
         if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
+            let t_bg = self.prof_on.then(Instant::now);
             self.begin(id, trip.plan);
+            if let Some(t) = t_bg {
+                self.adv_prof.begin_ns += t.elapsed().as_nanos() as u64;
+            }
         }
     }
 
@@ -1173,11 +1318,23 @@ impl World {
     // ---- once an hour ----
 
     fn hourly(&mut self) {
-        for j in 0..self.jobs.len() {
-            self.settle_shift(j);
-        }
+        let t_hr = self.prof_on.then(Instant::now);
         let today = self.now / DAY;
         let h = self.now % DAY / HOUR;
+        let t_s = self.prof_on.then(Instant::now);
+        for j in 0..self.jobs.len() {
+            let job = &self.jobs[j];
+            if job.holder.is_none()
+                || job.settled >= today + 1
+                || (job.settled == today && h < job.start + job.hours)
+            {
+                continue;
+            }
+            self.settle_shift(j);
+        }
+        if let Some(t) = t_s {
+            self.adv_prof.settle_ns += t.elapsed().as_nanos() as u64;
+        }
         let grows = self.season().growth();
         for p in &mut self.land.places {
             if p.grass_max > 0.0 {
@@ -1190,18 +1347,38 @@ impl World {
             }
         }
         self.small_life();
+        let t_lv = self.prof_on.then(Instant::now);
         self.love_hour(h, today);
+        if let Some(t) = t_lv {
+            self.adv_prof.love_ns += t.elapsed().as_nanos() as u64;
+        }
+        let t_in = self.prof_on.then(Instant::now);
         self.inner_hour();
+        if let Some(t) = t_in {
+            self.adv_prof.inner_ns += t.elapsed().as_nanos() as u64;
+        }
         // Prune any trips cleared outside world/city (e.g. player/law).
         let beings = &self.beings;
         self.travelling.retain(|&i| {
             let b = &beings[i as usize];
             b.alive && b.trip.is_some()
         });
+        let t_wy = self.prof_on.then(Instant::now);
         self.ways_hour(h);
+        if let Some(t) = t_wy {
+            self.adv_prof.ways_ns += t.elapsed().as_nanos() as u64;
+        }
         self.circles_hour(h);
+        let t_st = self.prof_on.then(Instant::now);
         self.stuff_hour(h, today);
+        if let Some(t) = t_st {
+            self.adv_prof.stuff_ns += t.elapsed().as_nanos() as u64;
+        }
+        let t_dg = self.prof_on.then(Instant::now);
         self.danger_hour();
+        if let Some(t) = t_dg {
+            self.adv_prof.danger_ns += t.elapsed().as_nanos() as u64;
+        }
         if let Some(days) = self
             .rules
             .keeps
@@ -1238,6 +1415,9 @@ impl World {
             for t in 0..self.land.towns.len() as u16 {
                 self.newcomer(t);
             }
+        }
+        if let Some(t) = t_hr {
+            self.adv_prof.hourly_ns += t.elapsed().as_nanos() as u64;
         }
     }
 

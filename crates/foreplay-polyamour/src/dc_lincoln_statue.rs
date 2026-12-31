@@ -22,7 +22,6 @@ use crate::nyc_liberty_figure::plates;
 use bevy_math::{DVec2, DVec3};
 use foreplay_people::PoseSpec;
 use foreplay_people::motion::curl_hand;
-use foreplay_people::{Person, PersonRecipe};
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
@@ -217,7 +216,10 @@ pub fn standing_figure(seed: u64, height: f64) -> Result<PieceMesh, String> {
 /// One of our people in `pose`, clothed in smooth cloth with hair and a beard, scaled to `height`
 /// from sole to crown, soles at `y = 0`. Also returns where a chair must hold a seated figure.
 fn clothed(seed: u64, pose: &PoseSpec, height: f64) -> Result<(PieceMesh, [f64; 8]), String> {
-    let mut person = Person::new(&PersonRecipe::man(seed, 1.93, 82.0)).map_err(|e| format!("{e:?}"))?;
+    // one of our finished Genny people, with his own face; `seed` is kept for callers
+    let _ = seed;
+    let who = foreplay_persona::face_cast::cast_member("Dorian").ok_or("no Genny person Dorian")?;
+    let mut person = foreplay_persona::face_cast::cast_person(who).map_err(|e| format!("{e:?}"))?;
     // Carved, not alive: no trace of a smile.
     person.set_face(&foreplay_people::FaceMuscles::default());
     let rest = person.rest_skin();
@@ -247,6 +249,17 @@ fn clothed(seed: u64, pose: &PoseSpec, height: f64) -> Result<(PieceMesh, [f64; 
     let mut pos: Vec<DVec3> = (0..n).map(|i| at(mesh.positions[i])).collect();
     let nrm: Vec<DVec3> = (0..n).map(|i| p3(mesh.normals[i])).collect();
     let mut cloth = vec![false; n];
+    // eyes, teeth, lashes and brows are meshes of their own away from the skin: they keep still,
+    // or pushed out with the skin they would stab through the beard and hair
+    let skin_v: Vec<bool> = (0..n).map(|i| at(mesh.positions[i]).distance(at(posed[src(i)])) < 0.003 * k).collect();
+    let (mut hc, mut hn) = (DVec3::ZERO, 0.0f64);
+    for i in 0..n {
+        if skin_v[i] && head(p3(rest[src(i)])) {
+            hc += pos[i];
+            hn += 1.0;
+        }
+    }
+    let hc = hc / hn.max(1.0);
     for i in 0..n {
         let r = p3(rest[src(i)]);
         if head(r) {
@@ -257,11 +270,21 @@ fn clothed(seed: u64, pose: &PoseSpec, height: f64) -> Result<(PieceMesh, [f64; 
             };
             // 0 at the back of the head, 1 at the face
             let fz = ss(0.45, 0.75, (r.z - lo.z) / (hi.z - lo.z));
-            // a chin beard along the jaw, no moustache
-            let beard = 0.011 * fz * ss(0.858, 0.868, y) * (1.0 - ss(0.884, 0.898, y));
-            // hair over the crown, lower at the back and over the ears
-            let hair = 0.011 * (fz * ss(0.935, 0.962, y) + (1.0 - fz) * ss(0.895, 0.93, y));
-            pos[i] += nrm[i] * (beard + hair) * tall * k;
+            // a chin beard along the jaw from ear to ear, below the lower lip, no moustache: the
+            // jaw line rises from the chin to the ears
+            let top = 0.889 + 0.026 * (1.0 - ss(0.55, 0.95, (r.z - lo.z) / (hi.z - lo.z)));
+            let d0 = (pos[i] - hc).normalize_or_zero();
+            // carved locks: shallow grooves running down the beard and back over the head
+            let locks = 0.82 + 0.18 * (d0.x.atan2(d0.z) * 34.0).sin();
+            let beard = 0.015 * locks * ss(0.3, 0.6, fz) * ss(0.858, 0.863, y) * (1.0 - ss(top - 0.006, top, y));
+            // hair over the crown, brushed back, above the ears
+            let hair = 0.012 * locks * ss(0.915, 0.93, y) * (1.0 - 0.5 * ss(0.75, 1.0, fz) * (1.0 - ss(0.955, 0.975, y)));
+            // pushed out from the middle of the head, a smooth direction, so lips and ears don't fold
+            let dir = (pos[i] - hc).normalize_or_zero();
+            // the inside of the mouth and the eye sockets face inwards: they stay put
+            if skin_v[i] && beard + hair > 0.0 && nrm[i].dot(dir) > 0.25 {
+                pos[i] += dir * (beard + hair) * tall * k;
+            }
         } else if !hand(r) {
             cloth[i] = true;
             // a coat over the body, trousers on the legs
@@ -387,7 +410,22 @@ fn close_holes(m: &mut PieceMesh) {
         if ring.len() < 3 {
             continue;
         }
-        let c = ring.iter().map(|&i| DVec3::from(m.vertices[i as usize].pos.map(f64::from))).sum::<DVec3>() / ring.len() as f64;
+        // only a loop that closes on itself and lies nearly flat (a cuff, a shoe) gets a lid: a fan
+        // over a curved opening (eyes, mouth, the edge of the face) stands out as fins
+        if next.get(ring.last().unwrap()) != Some(&s) {
+            continue;
+        }
+        let pts: Vec<DVec3> = ring.iter().map(|&i| DVec3::from(m.vertices[i as usize].pos.map(f64::from))).collect();
+        let c = pts.iter().sum::<DVec3>() / pts.len() as f64;
+        let mut nrm = DVec3::ZERO;
+        for w in 0..pts.len() {
+            nrm += (pts[w] - c).cross(pts[(w + 1) % pts.len()] - c);
+        }
+        let nrm = nrm.normalize_or_zero();
+        let radius = pts.iter().map(|p| p.distance(c)).sum::<f64>() / pts.len() as f64;
+        if pts.iter().any(|p| (*p - c).dot(nrm).abs() > 0.3 * radius) {
+            continue;
+        }
         let ci = m.vertices.len() as u32;
         m.vertices.push(PieceVertex { pos: c.as_vec3().to_array(), normal: [0.0, 1.0, 0.0], uv: [0.0, 0.0], edge: 0.0 });
         for w in 0..ring.len() {
@@ -506,7 +544,8 @@ pub fn seated_statue(s: &SeatedSpec) -> Result<BuildingModel, String> {
     for v in &mut f.vertices {
         v.pos = (DVec3::from(v.pos.map(f64::from)) + shift).as_vec3().to_array();
     }
-    plates(&mut m, &f, s.height * 0.34, s.height * 0.045, st);
+    // thin shells: a thick one turns inside out through fingers, ears and lips and shows as slivers
+    plates(&mut m, &f, s.height * 0.34, s.height * 0.006, st);
     Ok(m)
 }
 

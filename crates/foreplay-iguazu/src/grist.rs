@@ -245,6 +245,28 @@ impl Grist {
         }
     }
 
+    /// Raw GPU buffer holding the packed output grains written by [`Self::grind`] (32 bytes each).
+    /// Bind directly to downstream compute adapters (such as `mapsynth::grist_bridge::GRIST_CRYSTAL_PACK_WGSL`)
+    /// with zero CPU readback.
+    #[must_use]
+    pub fn grains_buffer(&self) -> &wgpu::Buffer {
+        &self.grains
+    }
+
+    /// GPU indirect-draw arguments buffer populated by [`Self::grind`]
+    /// (`[vertex_count = 6, instance_count, first_vertex = 0, first_instance = 0]`).
+    #[must_use]
+    pub fn draw_buffer(&self) -> &wgpu::Buffer {
+        &self.draw
+    }
+
+    /// GPU atomic counters and indirect dispatch/draw summary buffer populated by [`Self::grind`]
+    /// (`40` bytes; bytes `8..20` hold `grind` dispatch workgroups, bytes `20..36` hold indirect draw args).
+    #[must_use]
+    pub fn sums_buffer(&self) -> &wgpu::Buffer {
+        &self.sums
+    }
+
     /// The grains of the last [`Self::grind`], position and radius, then the packed rest (blocks; for
     /// tests and tools).
     #[must_use]

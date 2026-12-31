@@ -9,10 +9,14 @@ use super::{Event, c3};
 use crate::util::{Rng, clamp, lerp, smooth};
 use crate::volume::Mesh;
 use crate::{Snow, v3};
-use bevy_math::{Quat, Vec2, Vec3};
+use bevy_math::{IVec2, Quat, Vec2, Vec3};
 use foreplay_motion::duo::Build;
 use foreplay_motion::snowball::Order;
 use foreplay_motion::wade::Wish;
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::f32::consts::TAU;
 
 const UP: Vec3 = Vec3::Y;
 
@@ -153,6 +157,75 @@ pub struct Fighter {
     pub actor: Option<Actor>,
     /// how far beside the target this throw goes
     miss: Vec3,
+    /// the corners still to turn on the way to the next cover, the nearest last
+    way: Vec<Vec2>,
+    /// how far from that cover they stand, for snow nobody has dug in yet
+    beside: Vec2,
+}
+/// What keeps feet out of walls: how far, for a place and how much room it needs.
+type Push<'a> = &'a dyn Fn(&Snow, Vec2, f32) -> Vec2;
+
+/// How crooked somebody stands there, in metres from the lowest to the highest snow under them.
+fn uneven(s: &Snow, p: Vec2) -> f32 {
+    let (low, high) = (0..16)
+        .map(|k| p + Vec2::from_angle(k as f32 * TAU / 8.0) * if k < 8 { 0.12 } else { 0.24 })
+        .map(|q| s.f.surf(q.x, q.y))
+        .fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+    high - low
+}
+
+/// The way on foot around the walls, corner by corner, the last one first.
+fn way(s: &Snow, push: Push, from: Vec2, to: Vec2) -> Vec<Vec2> {
+    const STEP: f32 = 0.25;
+    // room for a stride to each side
+    let free = |p: Vec2| push(s, p, 0.1) == Vec2::ZERO && (0..8).all(|k| push(s, p + 0.32 * Vec2::from_angle(k as f32 * TAU / 8.0), 0.1) == Vec2::ZERO);
+    let clear = |a: Vec2, b: Vec2| {
+        let n = (a.distance(b) / 0.12).ceil().max(1.0);
+        (1..n as u32).map(|k| a.lerp(b, k as f32 / n)).all(free)
+    };
+    if clear(from, to) {
+        return vec![to];
+    }
+    let (low, high) = (from.min(to) - 5.0, from.max(to) + 5.0);
+    let size = ((high - low) / STEP).ceil().as_ivec2() + 1;
+    let place = |c: IVec2| low + c.as_vec2() * STEP;
+    let index = |c: IVec2| (c.y * size.x + c.x) as usize;
+    let (start, end) = (((from - low) / STEP).round().as_ivec2(), ((to - low) / STEP).round().as_ivec2());
+    let mut best = vec![(f32::MAX, start); (size.x * size.y) as usize];
+    best[index(start)].0 = 0.0;
+    // lengths in millimetres, which have an order
+    let mut open = BinaryHeap::from([(Reverse(0), start.to_array())]);
+    while let Some((_, c)) = open.pop() {
+        let c = IVec2::from(c);
+        if c == end {
+            break;
+        }
+        for d in (0..9).filter(|k| *k != 4).map(|k| IVec2::new(k % 3 - 1, k / 3 - 1)) {
+            let n = c + d;
+            if n.cmplt(IVec2::ZERO).any() || n.cmpge(size).any() {
+                continue;
+            }
+            let far = best[index(c)].0 + STEP * d.as_vec2().length();
+            if far < best[index(n)].0 && (n == end || free(place(n))) {
+                best[index(n)] = (far, c);
+                open.push((Reverse(((far + place(n).distance(to)) * 1000.0) as u32), n.to_array()));
+            }
+        }
+    }
+    let mut out = vec![to];
+    if best[index(end)].0 == f32::MAX {
+        return out;
+    }
+    let (mut c, mut last) = (end, to);
+    while c != start {
+        let next = best[index(c)].1;
+        if next != start && !clear(last, place(next)) {
+            last = place(c);
+            out.push(last);
+        }
+        c = next;
+    }
+    out
 }
 impl Fighter {
     fn new(name: &'static str, coat: Vec3, knit: Vec3, covers: &'static [(f32, f32)]) -> Self {
@@ -181,6 +254,8 @@ impl Fighter {
             build: None,
             actor: None,
             miss: Vec3::ZERO,
+            way: Vec::new(),
+            beside: Vec2::ZERO,
         }
     }
     /// What they are doing, in words.
@@ -189,9 +264,24 @@ impl Fighter {
     }
     fn go(&mut self, st: St) {
         (self.st, self.t, self.did) = (st, 0.0, false);
+        self.way.clear();
+    }
+    /// Which way to walk now to get to `to`, around the walls, and how far that is still.
+    fn onward(&mut self, s: &Snow, push: Push, to: Vec2) -> (Vec2, f32) {
+        let at = self.body.pos;
+        if self.way.is_empty() {
+            self.way = way(s, push, at, to);
+        }
+        while self.way.len() > 1 && self.way.last().is_some_and(|p| p.distance(at) < 0.3) {
+            self.way.pop();
+        }
+        let next = self.way.last().map_or(to, |p| *p);
+        let far = at.distance(next) + self.way.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+        ((next - at).normalize_or_zero(), far)
     }
     fn spawn(&mut self, s: &mut Snow, i: usize, rng: &mut Rng) {
         self.ci = i % self.covers.len();
+        self.beside = Vec2::ZERO;
         let c = self.covers[self.ci];
         let mut quiet = Vec::new();
         self.body
@@ -264,6 +354,7 @@ impl Fighter {
         rng: &mut Rng,
         eye: Vec3,
         dt: f32,
+        push: Push,
         out: &mut Vec<Event>,
     ) -> (Vec2, f32) {
         self.t += dt;
@@ -301,11 +392,13 @@ impl Fighter {
                     self.go(if self.armed { St::Hide } else { St::Scoop });
                 } else {
                     let deep = clamp(s.f.depth(b.pos.x, b.pos.y) / 0.4, 0.0, 1.0);
-                    vel = d.normalize() * (3.4 / (1.0 + 1.1 * deep));
-                    yaw = d.x.atan2(d.y);
+                    let (on, _) = self.onward(s, push, b.pos + d);
+                    vel = on * (3.4 / (1.0 + 1.1 * deep));
+                    yaw = on.x.atan2(on.y);
                     lean = 0.16;
                     if t > 7.0 {
                         self.ci = (self.ci + 1) % self.covers.len();
+                        self.beside = Vec2::ZERO;
                         self.go(St::Move);
                     }
                 }
@@ -355,6 +448,7 @@ impl Fighter {
                 if t > self.wait {
                     if rng.f() < 0.25 {
                         self.ci = (self.ci + 1 + (rng.f() * 2.0) as usize) % self.covers.len();
+                        self.beside = Vec2::ZERO;
                         self.go(St::Move);
                     } else {
                         self.go(St::Aim);
@@ -421,6 +515,7 @@ impl Fighter {
                 if t > 0.45 {
                     if rng.f() < 0.3 {
                         self.ci = (self.ci + 1 + (rng.f() * 2.0) as usize) % self.covers.len();
+                        self.beside = Vec2::ZERO;
                         self.go(St::Move);
                     } else {
                         self.go(St::Scoop);
@@ -471,7 +566,7 @@ impl Fighter {
         rng: &mut Rng,
         eye: Vec3,
         dt: f32,
-        push: &dyn Fn(&Snow, Vec2, f32) -> Vec2,
+        push: Push,
         out: &mut Vec<Event>,
     ) {
         let Some(mut a) = self.actor.take() else {
@@ -501,21 +596,38 @@ impl Fighter {
         match self.st {
             St::Move => {
                 let c = self.covers[self.ci];
-                let d = Vec2::new(c.0, c.1) - at;
+                let d = Vec2::new(c.0, c.1) + self.beside - at;
                 if d.length() < 0.3 {
                     self.go(if self.armed { St::Hide } else { St::Scoop });
                 } else {
-                    vel = d.normalize() * (2.2 * d.length()).min(2.6);
-                    (wish.face, wish.look) = (None, None);
+                    let (on, far) = self.onward(s, push, at + d);
+                    // who faces another way turns first: setting off at once takes a wide bend
+                    let ahead = on.dot(Vec2::new(self.body.yaw.sin(), self.body.yaw.cos()));
+                    vel = on * (2.2 * far).min(2.6) * smooth(0.2, 0.8, ahead);
+                    (wish.face, wish.look) = ((ahead < 0.8).then(|| on.x.atan2(on.y)), None);
                     if t > 16.0 {
                         self.ci = (self.ci + 1) % self.covers.len();
+                        self.beside = Vec2::ZERO;
                         self.go(St::Move);
                     }
                 }
             }
             St::Scoop => {
                 if first && !self.armed {
-                    a.me.order(Order::Scoop);
+                    // Not in the hole of the last scoops: a step aside the snow is whole.
+                    let here = uneven(s, at);
+                    let c = Vec2::from(self.covers[self.ci]);
+                    let better = (0..24)
+                        .map(|k| c + Vec2::from_angle(k as f32 * TAU / 12.0) * if k < 12 { 0.5 } else { 0.9 })
+                        .filter(|p| p.distance(at) > 0.35 && push(s, *p, 0.5) == Vec2::ZERO)
+                        .map(|p| (uneven(s, p) + 0.02 * p.distance(at), p))
+                        .min_by(|a, b| a.0.total_cmp(&b.0));
+                    if let Some((_, p)) = better.filter(|b| here > 0.12 && b.0 < 0.6 * here) {
+                        self.beside = p - c;
+                        self.go(St::Move);
+                    } else {
+                        a.me.order(Order::Scoop);
+                    }
                 }
                 if a.me.armed() && a.me.free() && self.kg > 0.0 {
                     self.armed = true;
@@ -534,6 +646,7 @@ impl Fighter {
                     let moves = rng.f() < 0.25;
                     if moves {
                         self.ci = (self.ci + 1 + (rng.f() * 2.0) as usize) % self.covers.len();
+                        self.beside = Vec2::ZERO;
                     }
                     self.go(if moves { St::Move } else { St::Aim });
                 }
@@ -555,6 +668,7 @@ impl Fighter {
                     let moves = rng.f() < 0.3;
                     if moves {
                         self.ci = (self.ci + 1 + (rng.f() * 2.0) as usize) % self.covers.len();
+                        self.beside = Vec2::ZERO;
                     }
                     self.go(if moves { St::Move } else { St::Scoop });
                 }
@@ -568,12 +682,16 @@ impl Fighter {
                     a.me.order(Order::Rise);
                     (self.warm, self.alive) = (100.0, true);
                     self.ci = (self.ci + 1) % self.covers.len();
+                    self.beside = Vec2::ZERO;
                     self.go(St::Move);
                 }
             }
         }
-        // walls are in the way
+        // whoever is at a wall all the same goes along it, never into it
         let off = push(s, at + vel * dt, 0.26) / dt.max(1e-4);
+        if let Some(n) = off.try_normalize() {
+            vel -= n * vel.dot(n).min(0.0);
+        }
         vel += off.clamp_length_max(1.2);
         wish.velocity = Vec3::new(vel.x, 0.0, vel.y);
         let mut quiet = Vec::new();
@@ -713,7 +831,7 @@ impl Fight {
         walker: Mark,
         eye: Vec3,
         dt: f32,
-        push: &dyn Fn(&Snow, Vec2, f32) -> Vec2,
+        push: Push,
         out: &mut Vec<Event>,
     ) {
         if !self.on {
@@ -744,6 +862,7 @@ impl Fight {
                 &mut self.rng,
                 eye,
                 dt,
+                push,
                 out,
             );
             let to = to + push(s, to, 0.26);

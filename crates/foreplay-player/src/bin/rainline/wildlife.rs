@@ -15,11 +15,12 @@ use super::blossoms::Blossoms;
 use super::flock::Flock;
 use super::ground::river_surface;
 use super::salmon_run::Run;
+use super::sores::{Does, Sores};
 use super::{Mesh, Vertex, World};
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_eris::living::land::{Land, PlaceKind, Spot};
 use foreplay_eris::living::life::{Act, HOUR, Id, Species};
-use foreplay_eris::living::stalk::{Held, Hunt, Kill, Move, Sight, Stalk};
+use foreplay_eris::living::stalk::{Bite, Held, Hunt, Kill, Move, Sight, Stalk};
 use foreplay_eris::living::story::What;
 use foreplay_eris::living::world::World as Life;
 use foreplay_fauna::wing::Flight;
@@ -45,6 +46,8 @@ const MOUTH: f32 = 1.15;
 const AT_LAST: f32 = 240.0;
 /// So long it takes the other one to start when it is rushed, seconds. A guess.
 const STARTLED: f32 = 0.25;
+/// Blood and torn skin are seen from here, metres.
+const BLOOD: f32 = 35.0;
 /// How far ahead of its middle a drinking deer has its lips.
 const REACH: f32 = 0.9;
 
@@ -85,11 +88,17 @@ const DEER: [f32; 3] = [12.0, 1.15, 8.0];
 const DOE: Kind = kind(Species::Deer, Plan::deer, 0.007, DEER, 0);
 const BUCK: Kind = kind(Species::Deer, Plan::buck, 0.007, DEER, 0);
 const BEAR: Kind = kind(Species::Bear, Plan::bear, 0.009, [7.0, 1.0, 6.5], 66_000);
-const WOLF: Kind = kind(Species::Wolf, Plan::wolf, 0.007, [15.0, 1.3, 9.5], 58_000);
+const WOLF: Kind = kind(
+    Species::Wolf,
+    |seed| Plan::wolf(seed).with_jaws(),
+    0.007,
+    [15.0, 1.3, 9.5],
+    58_000,
+);
 // The cats open their mouths.
 const LYNX: Kind = kind(
     Species::Lynx,
-    |seed| Plan::lynx(seed).with_jaws(),
+    |seed| Plan::lynx(seed).with_jaws().with_toes(),
     0.007,
     [17.0, 0.79, 8.0],
     54_000,
@@ -143,14 +152,14 @@ const COYOTE: Kind = kind(
 const FOX: Kind = kind(Species::Fox, Plan::fox, 0.0042, [13.0, 0.95, 9.0], 46_000);
 const PUMA: Kind = kind(
     Species::Puma,
-    |seed| Plan::puma(seed).with_jaws(),
+    |seed| Plan::puma(seed).with_jaws().with_toes(),
     0.007,
     [18.0, 0.75, 7.0],
     56_000,
 );
 const BOBCAT: Kind = kind(
     Species::Bobcat,
-    |seed| Plan::bobcat(seed).with_jaws(),
+    |seed| Plan::bobcat(seed).with_jaws().with_toes(),
     0.005,
     [16.0, 0.79, 7.5],
     48_000,
@@ -199,6 +208,8 @@ pub(super) struct Ground {
     cost: Vec<Option<f32>>,
     /// How much stands within a few metres.
     cover: Vec<f32>,
+    /// How high ferns and sedges grow on every square metre.
+    herbs: Vec<f32>,
 }
 
 fn middle(cell: usize) -> Vec2 {
@@ -319,12 +330,21 @@ impl Ground {
             water,
             cost: vec![Some(1.0); WIDE * LONG],
             cover: vec![0.0; WIDE * LONG],
+            herbs: vec![0.0; WIDE * LONG],
         };
         // How high things stand on every square metre.
         let mut stands = vec![0.0f32; WIDE * LONG];
         let mesh = &world.solid;
         for t in mesh.indices.chunks_exact(3) {
             let v = [0, 1, 2].map(|k| &mesh.vertices[t[k] as usize]);
+            if matches!(v[0].surface, 4 | 13 | 16..=18 | 20) {
+                let p = Vec3::from(v[0].position);
+                let at = Vec2::new(p.x, p.z);
+                let up = p.y - ground.at(at);
+                if let Some(c) = cell(at).filter(|_| (0.05..1.4).contains(&up)) {
+                    ground.herbs[c] = ground.herbs[c].max(up);
+                }
+            }
             if matches!(
                 v[0].surface,
                 0 | 4 | 5 | 13 | 16..=18 | 20 | 22 | 24 | 26 | 29 | 31 | 32 | 38 | 39 | 60 | 68..=70
@@ -421,6 +441,11 @@ impl Ground {
             let q = p + Vec2::from_angle(k as f32 * TAU / 8.0) * 1.3;
             !self.water(q).is_finite()
         }) && !self.water(p).is_finite()
+    }
+
+    /// Whether somebody can set a foot there, if only just.
+    fn walks(&self, p: Vec2) -> bool {
+        cell(p).is_some_and(|c| self.cost[c].is_some()) && !self.water(p).is_finite()
     }
 
     pub(super) fn slope(&self, p: Vec2) -> f32 {
@@ -659,6 +684,8 @@ struct Catch {
     down: f32,
     /// How often it has pulled at one that stays on its feet.
     pulls: f32,
+    /// How many pieces it has torn off.
+    had: u32,
     /// The other one will go down: it bolts and whirls with the cat on it, and then
     /// its feet give way.
     goes: bool,
@@ -771,36 +798,6 @@ impl Beast {
         self.walker.speed * Vec2::new(self.walker.yaw.sin(), self.walker.yaw.cos())
     }
 
-    /// Where a cat of that hip height, on that side of it, puts its forepaws and its
-    /// teeth. The side of the throat is measured, the paws are a guess.
-    fn held_at(&self, side: f32, hip: f32) -> ([Vec3; 2], Vec3) {
-        let w = &self.walker;
-        let small = self.plan.hip < 0.5 * hip;
-        match w.upper().filter(|_| w.fallen() > 0.6) {
-            // A small one is pinned along its whole length.
-            up if small => {
-                let up = up.unwrap_or(side);
-                (
-                    [w.on(Part::Shoulder, up), w.on(Part::Flank, up)],
-                    w.on(Part::Nape, up),
-                )
-            }
-            Some(up) => (
-                [w.on(Part::Neck, up), w.on(Part::Shoulder, up)],
-                w.on(Part::Throat, up),
-            ),
-            None => {
-                // An elk's nape is too high for a puma that hangs on its shoulder.
-                let high = self.plan.hip > 1.6 * hip;
-                let bite = if high { Part::Neck } else { Part::Nape };
-                (
-                    [w.on(Part::Shoulder, side), w.on(Part::Withers, -side)],
-                    w.on(bite, side),
-                )
-            }
-        }
-    }
-
     /// Where it will be in `t` seconds if it runs on at up to `most`.
     fn soon(&self, t: f32, most: f32) -> Vec2 {
         // It gets up to speed as a frightened one does in `Walker`.
@@ -817,6 +814,12 @@ impl Beast {
         }
         at
     }
+}
+
+/// How far apart its fangs are, in metres: 45 mm for a mountain lion, and the others by
+/// their weight.
+fn jaw(plan: &Plan) -> f32 {
+    0.045 * (plan.mass / 60.0).cbrt()
 }
 
 /// Turns by as much as it takes, no faster than `most`.
@@ -844,6 +847,8 @@ pub(super) struct Wildlife {
     /// Their skins, each with its place among the bones already in it. None until
     /// they have grown: see [`Self::arrive`].
     pub(super) meshes: Vec<Pelt>,
+    /// Where somebody was bitten.
+    pub(super) sores: Sores,
     last_player: Option<Vec2>,
     pace: f32,
     /// How much of Eris's book has been looked at.
@@ -1010,6 +1015,7 @@ impl Wildlife {
             life,
             herd,
             meshes: Vec::new(),
+            sores: Sores::default(),
             last_player: None,
             pace: 0.0,
             read: 0,
@@ -1220,6 +1226,7 @@ impl Wildlife {
             let step = left.min(1.0 / 60.0);
             left -= step;
             self.catches(step);
+            self.keeps_apart();
             // Whoever is dragged comes after the one that drags it.
             let towed = |d: &Beast| d.tows().map(|c| c.prey);
             let last: Vec<usize> = self.herd.iter().filter_map(towed).collect();
@@ -1236,6 +1243,7 @@ impl Wildlife {
                 let up = Vec3::Y * 5.0 * i as f32;
                 bird.step(step, self.aloft + up, CIRCLE[i]);
             }
+            self.wounds(step, player);
         }
     }
 
@@ -1254,7 +1262,45 @@ impl Wildlife {
             crate::road::ground_height(p.x, p.z).max(heap.unwrap_or(f32::MIN)) > p.y
         });
         let land = 3.0 * land.count() as f32;
-        land + self.flock.hidden(eye, at) + 9.0 * self.herd.iter().filter(near).count() as f32
+        land + self.flock.hidden(eye, at)
+            + self.blossoms.hides(eye, at)
+            + 9.0 * self.herd.iter().filter(near).count() as f32
+    }
+
+    /// Where the one at `k` has its teeth, and how much of itself, of its prey, of land and
+    /// plants stands between them and an eye. For pictures.
+    pub(super) fn teeth(&self, k: usize, eye: Vec3) -> (Vec3, f32) {
+        let h = &self.herd[k];
+        let at = h.walker.bite_at();
+        let prey = h.catch.map(|c| &self.herd[c.prey]);
+        let bodies: Vec<_> = std::iter::once(h)
+            .chain(prey)
+            .map(|d| d.walker.trunk_of())
+            .collect();
+        let long = eye.distance(at);
+        let steps = (long / 0.05).ceil() as usize;
+        let much = (0..steps)
+            .map(|n| eye.lerp(at, n as f32 / steps as f32))
+            .filter(|p| p.distance(at) > 0.12);
+        let much = much.map(|p| {
+            let within = bodies.iter().filter(|t| {
+                let line = t.ends[1] - t.ends[0];
+                let on =
+                    ((p - t.ends[0]).dot(line) / line.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                p.distance(t.ends[0] + line * on) < 1.1 * t.thick
+            });
+            let land = crate::road::ground_height(p.x, p.z) > p.y - 0.03;
+            within.count() as f32 + if land { 2.0 } else { 0.0 }
+        });
+        // Belly and throat are where its back is not.
+        let back = prey.map_or(-1.0, |d| {
+            d.walker.trunk_of().back.dot((eye - at).normalize_or_zero())
+        });
+        let hides = 0.25 * much.sum::<f32>() + 9.0 * (back + 0.2).max(0.0);
+        (
+            at,
+            hides + 2.0 * self.flock.hidden(eye, at) + self.blossoms.hides(eye, at),
+        )
     }
 
     /// So many hours on in Eris's book, for pictures.
@@ -1291,6 +1337,30 @@ impl Wildlife {
             let eats = h.doing == Doing::Grazing && h.way.is_empty();
             Some(([k, c.prey], [c.since, c.down], eats))
         })
+    }
+
+    /// The trunks and necks that plants have to go round, nearest to `eye` first: two ends and
+    /// half how thick it is.
+    pub(super) fn bodies(&self, eye: Vec3) -> Vec<(Vec3, Vec3, f32)> {
+        let mut near: Vec<_> = self.herd.iter().filter(|h| h.plan.hip > 0.15).collect();
+        near.sort_by(|a, b| {
+            a.walker
+                .at
+                .distance(eye)
+                .total_cmp(&b.walker.at.distance(eye))
+        });
+        let near = near
+            .into_iter()
+            .take(4)
+            .filter(|h| h.walker.at.distance(eye) < 40.0);
+        near.flat_map(|h| {
+            let trunk = h.walker.trunk_of();
+            let [hips, neck] = trunk.ends;
+            // The head is as far on again as the neck is long, wherever that hangs.
+            let throat = h.walker.on(Part::Throat, 0.0);
+            [(hips, neck, trunk.thick), (neck, throat, 0.6 * trunk.thick)]
+        })
+        .collect()
     }
 
     /// Whether the cat of that kind drags its prey away. For pictures.
@@ -1508,7 +1578,7 @@ impl Wildlife {
         let small = d.plan.hip < 0.6 * h.plan.hip;
         let to = if hunt.wins() {
             // Its paws come down where the other one's shoulders will be by then.
-            let (paws, _) = d.held_at(side, h.plan.hip);
+            let (paws, _) = d.walker.held_at(side, h.plan.hip);
             let most = if flees { self.runs(i) } else { d.walker.speed };
             let mut then = paws;
             for _ in 0..4 {
@@ -1565,6 +1635,7 @@ impl Wildlife {
             pulls: 0.0,
             goes,
             hauls: None,
+            had: 0,
         });
     }
 
@@ -1596,7 +1667,14 @@ impl Wildlife {
                 continue;
             }
             if self.herd[k].doing == Doing::Grazing {
-                self.eats(k, i);
+                if catch.hauls.is_some() {
+                    self.eats(k, i);
+                } else if self.herd[i].since > 1.0 && self.herd[i].walker.fallen() > 0.95 {
+                    // It lies still, so there is a belly to go to.
+                    catch.hauls = Some(0.0);
+                    self.herd[k].catch = Some(catch);
+                    self.goes_round(k, i);
+                }
                 continue;
             }
             catch.since += dt;
@@ -1647,14 +1725,138 @@ impl Wildlife {
         }
     }
 
+    /// Skin breaks and flesh comes off where a cat has its teeth.
+    fn wounds(&mut self, dt: f32, player: Option<Vec3>) {
+        if self.meshes.is_empty() {
+            return;
+        }
+        // What nobody sees is not worked out: it takes as long as all the rest of them.
+        let film = self.sores.film;
+        let seen = |h: &Beast| {
+            film.map_or(
+                player.is_some_and(|p| p.distance(h.walker.at) < BLOOD),
+                |f| f == h.kind.species,
+            )
+        };
+        for (k, h) in self.herd.iter().enumerate() {
+            let Some(catch) = h.catch.filter(|_| seen(h)) else {
+                continue;
+            };
+            let d = &self.herd[catch.prey];
+            let Some(pelt) = self.meshes.get(catch.prey) else {
+                continue;
+            };
+            let part = if catch.hauls.is_some() {
+                Part::Belly
+            } else {
+                Part::Throat
+            };
+            let at = if part == Part::Belly {
+                self.meal(k, catch.prey).0
+            } else {
+                d.walker.held_at(catch.side, h.plan.hip).1
+            };
+            // Before it lies its throat is not where it will be bitten.
+            if part == Part::Belly || catch.down > 0.3 {
+                self.sores.ready(
+                    (catch.prey, d.id),
+                    part,
+                    &d.plan,
+                    d.walker.pose(),
+                    pelt,
+                    at,
+                    jaw(&h.plan),
+                );
+            }
+        }
+        let herd = &self.herd;
+        let near =
+            |d: &Beast| film.is_some() || player.is_some_and(|p| p.distance(d.walker.at) < BLOOD);
+        let pose = |i: usize, id: Id| {
+            herd.get(i)
+                .filter(|d| d.id == id)
+                .map(|d| (d.walker.pose(), near(d)))
+        };
+        let teeth = |i: usize, part: Part| {
+            let none = (Does::Nothing, (Vec3::ZERO, Quat::IDENTITY));
+            let Some((h, catch)) = herd
+                .iter()
+                .find_map(|h| Some((h, h.catch.filter(|c| c.prey == i)?)))
+            else {
+                return none;
+            };
+            let head = h.walker.pose().joints[foreplay_fauna::bone::HEAD].0;
+            let at = h.walker.bite_at();
+            let does = match (part, catch.hauls) {
+                (Part::Throat, None) if h.doing == Doing::Holding => {
+                    let held = herd[i].walker.held_at(catch.side, h.plan.hip).1;
+                    if held.distance(at) < 0.8 * jaw(&h.plan) {
+                        Does::Holds
+                    } else {
+                        return none;
+                    }
+                }
+                (Part::Belly, Some(_)) if h.walker.pulls().is_some() => Does::Tears,
+                _ => return none,
+            };
+            (does, (at, head))
+        };
+        self.sores.step(dt, pose, teeth);
+        for h in &mut self.herd {
+            if let Some(catch) = &mut h.catch
+                && self.sores.gave(catch.prey, Part::Belly)
+            {
+                catch.had += 1;
+                h.walker.gives();
+            }
+        }
+    }
+
+    /// Where the one at `k` next bites into the belly of the one at `i`, and which way it
+    /// pulls: each time a little further on, and deeper.
+    fn meal(&self, k: usize, i: usize) -> (Vec3, Vec3) {
+        let (h, d) = (&self.herd[k], &self.herd[i]);
+        let trunk = d.walker.trunk_of();
+        let had = h.catch.map_or(0, |c| c.had);
+        let (along, turn) = (
+            (trunk.ends[1] - trunk.ends[0]).normalize_or(Vec3::Z),
+            2.4 * had as f32,
+        );
+        let round = 0.35 * jaw(&h.plan) * (had as f32).sqrt().min(3.0);
+        let deep = 0.22 * jaw(&h.plan) * had.min(8) as f32;
+        let at = d.walker.on(Part::Belly, d.walker.upper().unwrap_or(1.0));
+        let at = at + (along * turn.cos() + Vec3::Y * turn.sin()) * round + trunk.back * deep;
+        let back = Vec3::new(h.walker.yaw.sin(), 0.0, h.walker.yaw.cos());
+        (at, Vec3::Y * 1.2 - back)
+    }
+
+    /// Neither a cat nor its prey is in the other one, from the leap to the meal.
+    fn keeps_apart(&mut self) {
+        for k in 0..self.herd.len() {
+            let h = &self.herd[k];
+            let leaps = h.leaps.and(h.hunt).map(|(i, ..)| i);
+            let Some(i) = h.catch.map(|c| c.prey).or(leaps) else {
+                continue;
+            };
+            let (at, one, two) = (
+                h.walker.at,
+                h.walker.trunk_of(),
+                self.herd[i].walker.trunk_of(),
+            );
+            self.herd[k].walker.beside(two);
+            let d = &mut self.herd[i];
+            d.walker.beside(one);
+            if d.doing == Doing::Held {
+                d.walker.held_from(at);
+            }
+        }
+    }
+
     /// The one at `k` is told where the one at `i` is to be held.
     fn grips(&mut self, k: usize, i: usize, side: f32) {
         let d = &self.herd[i];
-        let (paws, bite) = d.held_at(side, self.herd[k].plan.hip);
-        let trunk = d.walker.trunk_of();
-        let w = &mut self.herd[k].walker;
-        w.hold(paws, bite);
-        w.beside(trunk);
+        let (paws, bite) = d.walker.held_at(side, self.herd[k].plan.hip);
+        self.herd[k].walker.hold(paws, bite);
     }
 
     /// It takes its prey by the nape and drags it to cover, and eats there.
@@ -1679,13 +1881,11 @@ impl Wildlife {
         let up = d.walker.upper().unwrap_or(1.0);
         let [neck, shoulder, nape] =
             [Part::Neck, Part::Shoulder, Part::Nape].map(|p| d.walker.on(p, up));
-        let trunk = d.walker.trunk_of();
         let w = &mut self.herd[k].walker;
         if catch.tows() {
             w.drags(nape);
         } else {
             w.hold([neck, shoulder], nape);
-            w.beside(trunk);
         }
     }
 
@@ -1717,17 +1917,25 @@ impl Wildlife {
         let worth = |p: Vec2| {
             let cover = cell(p).map_or(0.0, |c| ground.cover[c].min(12.0));
             let room = if ground.roomy(p, 1.3) { 3.0 } else { 0.0 };
-            0.5 * cover + room + ground.at(at) - ground.at(p)
+            // It goes on the way it faces: turning round with it is the hardest.
+            let ahead =
+                Vec2::new(h.walker.yaw.sin(), h.walker.yaw.cos()).dot((p - at).normalize_or_zero());
+            // Under trees, but not on top of ferns and sedges.
+            let round = (0..9).map(|n| p + Vec2::new((n % 3) as f32 - 1.0, (n / 3) as f32 - 1.0));
+            let herbs = round.filter_map(cell).map(|c| ground.herbs[c]).sum::<f32>() / 9.0;
+            0.5 * cover - 14.0 * herbs + room + ground.at(at) - ground.at(p) + 6.0 * ahead
         };
-        let best = (0..WIDE * LONG)
+        let mut all: Vec<Vec2> = (0..WIDE * LONG)
             .filter(|&c| ground.cost[c].is_some())
             .map(middle)
             .filter(|p| (7.0..15.0).contains(&p.distance(at)))
             .filter(|&p| ground.dry(p) && ground.slope(p) < 0.4 && others(p))
-            .max_by(|a, b| worth(*a).total_cmp(&worth(*b)));
-        let way = best.map_or(Vec::new(), |to| ground.way(at, to, None));
-        let long: f32 = way.windows(2).map(|w| w[0].distance(w[1])).sum();
-        if long > 25.0 { Vec::new() } else { way }
+            .collect();
+        all.sort_by(|a, b| worth(*b).total_cmp(&worth(*a)));
+        let long = |w: &[Vec2]| w.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+        let mut ways = all.into_iter().take(60).map(|to| ground.way(at, to, None));
+        ways.find(|w| !w.is_empty() && long(w) < 25.0)
+            .unwrap_or_default()
     }
 
     /// The way from where it held the other one round to the belly.
@@ -1762,17 +1970,43 @@ impl Wildlife {
         (h.way, h.face, h.beat) = (way, Some(heading(-out)), (0.0, true));
     }
 
+    /// The one at `k` will eat from the one at `i`, which it ran down or found. No two at once.
+    fn dines(&mut self, k: usize, i: usize) {
+        if self
+            .herd
+            .iter()
+            .any(|h| h.catch.is_some_and(|c| c.prey == i))
+        {
+            return;
+        }
+        let kill = Kill {
+            bite: Bite::Throat,
+            fights: 0.0,
+            still: 0.0,
+            breath: 0.0,
+        };
+        self.herd[k].catch = Some(Catch {
+            prey: i,
+            kill,
+            side: 1.0,
+            since: 0.0,
+            down: 0.0,
+            pulls: 0.0,
+            goes: true,
+            hauls: None,
+            had: 0,
+        });
+    }
+
     /// The one at `k` eats from the one at `i`, once it stands there.
     fn eats(&mut self, k: usize, i: usize) {
-        let w = &self.herd[i].walker;
-        let at = w.on(Part::Belly, w.upper().unwrap_or(1.0));
+        let (at, way) = self.meal(k, i);
         let h = &mut self.herd[k];
         let faces = h.face.is_none_or(|to| (to - h.walker.yaw).cos() > 0.97);
         if h.way.is_empty() && faces {
             // It tears at it, and then it chews for a while.
             if h.since % 11.0 < 6.5 {
-                let back = Vec3::new(h.walker.yaw.sin(), 0.0, h.walker.yaw.cos());
-                h.walker.tears(at, Vec3::Y * 1.2 - back);
+                h.walker.tears(at, way);
             } else {
                 h.walker.feeds(at);
             }
@@ -1851,6 +2085,9 @@ impl Wildlife {
                 h.way = if late { vec![prey] } else { Vec::new() };
                 (h.doing, h.since, h.busy) = (Doing::Grazing, 0.0, 75.0);
                 (h.face, h.beat) = (Some(heading(prey - at)), (0.0, true));
+                if !late {
+                    self.dines(k, i);
+                }
                 continue;
             }
             // One that was stalked is told by the hunt when to run.
@@ -2055,12 +2292,14 @@ impl Wildlife {
         if let Act::Carcass(c) = order.0
             && let Some(c) = self.life.carcasses.get(c as usize)
             && self.life.beings[d.id as usize].trip.is_none()
-            && let Some(meat) = self
+            && let Some(m) = self
                 .herd
                 .iter()
-                .find(|m| m.id == c.of && m.doing == Doing::Dead)
+                .position(|m| m.id == c.of && m.doing == Doing::Dead)
         {
+            let meat = &self.herd[m];
             let (lies, near) = (meat.at(), 0.6 + 0.8 * d.size);
+            let down = meat.walker.upper().is_some();
             if at.distance(lies) > near + 0.8 {
                 let beside = lies + (at - lies).normalize_or(Vec2::X) * near;
                 let way = self.ground.way(at, beside, player);
@@ -2070,6 +2309,9 @@ impl Wildlife {
                 let d = &mut self.herd[i];
                 (d.doing, d.since, d.order) = (Doing::Grazing, 0.0, order);
                 (d.busy, d.beat, d.face) = (20.0, (0.0, true), Some(heading(lies - at)));
+                if down {
+                    self.dines(i, m);
+                }
             }
             return;
         }
@@ -2157,6 +2399,14 @@ impl Wildlife {
                     (true, _) => 1.3,
                     // To its meal it goes as near as it must.
                     (_, true) => 0.10,
+                    // With a load it cannot turn round for a place that it went past.
+                    _ if d.doing == Doing::Holding => {
+                        if (w - at).dot(ahead) < 0.0 {
+                            3.5
+                        } else {
+                            1.1
+                        }
+                    }
                     _ => 0.45,
                 }
         }) {
@@ -2268,6 +2518,16 @@ impl Wildlife {
         } else if d.doing == Doing::Holding {
             if d.way.is_empty() || d.catch.is_none_or(|c| c.rests()) {
                 want = Intent::STAND;
+            } else if want.turn.abs() > 0.1
+                && [0.4, 0.8]
+                    .into_iter()
+                    .all(|far| ground.walks(at + ahead * far))
+            {
+                // What it drags trails after it only while it walks: it goes in a curve.
+                // A tight one would wind it up in the other one's legs.
+                want.speed = want.speed.max(0.55 * d.plan.hip);
+                let most = 0.55 * d.plan.hip / 0.9;
+                want.turn = want.turn.clamp(-most, most);
             }
             want.alarm = 0.5;
         } else if d.doing == Doing::Held {
@@ -2730,7 +2990,7 @@ mod tests {
         }
     }
 
-    /// From the leap to the meal no leg of a cat is pulled longer than it is.
+    /// From the leap to the meal no leg of a hunter is pulled longer than it is.
     #[test]
     fn legs_keep_their_length_in_a_hunt() {
         let world = World::build().unwrap();
@@ -2739,6 +2999,9 @@ mod tests {
             (Species::Puma, Species::Elk),
             (Species::Lynx, Species::Rabbit),
             (Species::Bobcat, Species::Rabbit),
+            (Species::Wolf, Species::Deer),
+            (Species::Coyote, Species::Rabbit),
+            (Species::Bear, Species::Deer),
         ];
         std::thread::scope(|s| {
             for (hunter, prey) in hunts {
@@ -2838,6 +3101,80 @@ mod tests {
             }
         }
         panic!("it never got to its meal");
+    }
+
+    /// Whom it eats comes open: skin first, then what lies under it.
+    #[test]
+    fn a_deer_is_torn_open() {
+        let world = World::build().unwrap();
+        for hunter in [Species::Puma, Species::Wolf] {
+            opens(&world, hunter);
+        }
+    }
+
+    fn opens(world: &World, hunter: Species) {
+        let mut wild = Wildlife::new(world).unwrap();
+        wild.arrive(&Wildlife::grow().unwrap());
+        for _ in 0..300 {
+            wild.frame(0.1, None);
+        }
+        assert!(wild.hunt(hunter, Species::Deer));
+        let mut ate = 0.0;
+        for _ in 0..24000 {
+            wild.frame(1.0 / 24.0, None);
+            let Some((_, _, eats)) = wild.catch(hunter) else {
+                continue;
+            };
+            // The throat takes long to work out and is not looked at here.
+            if wild.drags(hunter) {
+                wild.sores.film = Some(hunter);
+            }
+            ate += if eats { 1.0 / 24.0 } else { 0.0 };
+            if ate > 25.0 {
+                break;
+            }
+        }
+        let had = wild.herd.iter().find_map(|h| h.catch).map_or(0, |c| c.had);
+        println!(
+            "{hunter:?}: {had} pieces, {:.0} g in {ate:.0} s",
+            wild.sores.had()
+        );
+        assert!(
+            had >= 2 && wild.sores.had() > 5.0,
+            "{hunter:?}: {had} pieces came off"
+        );
+    }
+
+    /// In the game a thread works on a wound all the time, and still the whole skin over it goes.
+    #[test]
+    fn a_wound_takes_the_skin_away_while_it_is_worked_on() {
+        let world = World::build().unwrap();
+        let mut wild = Wildlife::new(&world).unwrap();
+        wild.arrive(&Wildlife::grow().unwrap());
+        wild.frame(0.1, None);
+        let of = |d: &Beast| d.kind.species == Species::Deer;
+        let i = wild.herd.iter().position(of).unwrap();
+        let (d, jaw) = (&wild.herd[i], jaw(&Plan::puma(1)));
+        let (at, pose) = (d.walker.on(Part::Belly, 1.0), d.walker.pose());
+        let sores = &mut wild.sores;
+        sores.ready(
+            (i, d.id),
+            Part::Belly,
+            &d.plan,
+            pose.clone(),
+            &wild.meshes[i],
+            at,
+            jaw,
+        );
+        let start = std::time::Instant::now();
+        let mut gone = 0;
+        while gone == 0 && start.elapsed().as_secs() < 60 {
+            let teeth = |_, _| (Does::Tears, (at, Quat::IDENTITY));
+            sores.step(1.0 / 60.0, |_, _| Some((pose.clone(), true)), teeth);
+            gone = sores.news().iter().map(|n| n.1.len()).sum();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(gone > 0, "the whole skin still lies over the wound");
     }
 
     /// One that is seen too soon gives up, and the other one lives on.

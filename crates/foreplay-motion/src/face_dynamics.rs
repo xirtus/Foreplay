@@ -9,7 +9,7 @@
 //! Pure Rust with zero external crates, zero global mutable state, and strict
 //! NaN/Inf sanitization on all inputs and outputs.
 
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
 use crate::face_instinct::FaceMuscleState;
 use crate::speech::{self, Talk};
@@ -113,6 +113,8 @@ pub struct FaceMicroLife {
     blink_elapsed_s: f32,
     blink_duration_s: f32,
     blinking: bool,
+    double_blink_pending: bool,
+    fatigue: f32,
     last_gaze: [f32; 2],
     has_gaze: bool,
     saccade_cooldown_s: f32,
@@ -140,6 +142,8 @@ impl FaceMicroLife {
             blink_elapsed_s: 0.0,
             blink_duration_s: BLINK_DURATION_MIN_S,
             blinking: false,
+            double_blink_pending: false,
+            fatigue: 0.0,
             last_gaze: [0.0, 0.0],
             has_gaze: false,
             saccade_cooldown_s,
@@ -181,11 +185,49 @@ impl FaceMicroLife {
         });
     }
 
-    fn start_blink(&mut self) {
+    /// Sets autonomic fatigue level (`0..=1`), lengthening blink closure and
+    /// modestly increasing blink rate and double-blink probability.
+    pub fn set_fatigue(&mut self, fatigue: f32) {
+        self.fatigue = clean_unit(fatigue);
+    }
+
+    fn start_blink(&mut self, arousal: f32, fatigue: f32) {
         self.blinking = true;
         self.blink_elapsed_s = 0.0;
-        self.blink_duration_s = self.rng.range(BLINK_DURATION_MIN_S, BLINK_DURATION_MAX_S);
-        self.blink_cooldown_s = self.rng.range(BLINK_INTERVAL_MIN_S, BLINK_INTERVAL_MAX_S);
+        let dur_scale = (1.0 - 0.22 * arousal + 0.55 * fatigue).clamp(0.72, 1.65);
+        let interval_scale = (1.0 - 0.35 * arousal - 0.28 * fatigue).clamp(0.45, 1.15);
+        self.blink_duration_s =
+            self.rng.range(BLINK_DURATION_MIN_S, BLINK_DURATION_MAX_S) * dur_scale;
+        if self.double_blink_pending {
+            self.double_blink_pending = false;
+            self.blink_cooldown_s =
+                self.rng.range(BLINK_INTERVAL_MIN_S, BLINK_INTERVAL_MAX_S) * interval_scale;
+        } else {
+            let dbl_prob = (0.08 + 0.14 * arousal + 0.10 * fatigue).min(0.35);
+            if self.rng.next_unit() < dbl_prob {
+                self.double_blink_pending = true;
+                self.blink_cooldown_s = self.rng.range(0.10, 0.22);
+            } else {
+                self.blink_cooldown_s =
+                    self.rng.range(BLINK_INTERVAL_MIN_S, BLINK_INTERVAL_MAX_S) * interval_scale;
+            }
+        }
+    }
+
+    /// Advances autonomic life with explicit fatigue (`0..=1`) and overlays blinks,
+    /// Bell's phenomenon, orbicularis follow-through, gaze-lid coupling, vergence,
+    /// saccades, breathing motion, and active micro-expressions onto `state`.
+    pub fn apply_with_fatigue(
+        &mut self,
+        dt: f32,
+        breath_phase: f32,
+        arousal: f32,
+        fatigue: f32,
+        gaze: [f32; 2],
+        state: &mut FaceMuscleState,
+    ) {
+        self.fatigue = clean_unit(fatigue);
+        self.apply(dt, breath_phase, arousal, gaze, state);
     }
 
     /// Advances autonomic life timers by `dt` seconds and overlays blinks, gaze-lid
@@ -221,13 +263,13 @@ impl FaceMicroLife {
             let dy = gy - self.last_gaze[1];
             let jump = (dx * dx + dy * dy).sqrt();
             if jump >= SACCADE_BLINK_THRESHOLD && !self.blinking {
-                self.start_blink();
+                self.start_blink(arousal, self.fatigue);
             }
         }
         self.last_gaze = [gx, gy];
         self.has_gaze = true;
 
-        // 2. Stochastic blink scheduler (2.5–5.5 s interval, 140–220 ms bell curve).
+        // 2. Stochastic blink scheduler scaled by arousal and fatigue (+ double-blink burst).
         let blink_weight = if self.blinking {
             self.blink_elapsed_s += dt_safe;
             let p = (self.blink_elapsed_s / self.blink_duration_s.max(1e-3)).clamp(0.0, 1.0);
@@ -241,7 +283,7 @@ impl FaceMicroLife {
         } else {
             self.blink_cooldown_s -= dt_safe;
             if self.blink_cooldown_s <= 0.0 {
-                self.start_blink();
+                self.start_blink(arousal, self.fatigue);
                 let p = (self.blink_elapsed_s / self.blink_duration_s.max(1e-3)).clamp(0.0, 1.0);
                 (PI * p.powf(0.75)).sin().clamp(0.0, 1.0)
             } else {
@@ -252,6 +294,10 @@ impl FaceMicroLife {
         if blink_weight > 0.0 {
             state.values[10] = state.values[10].max(blink_weight);
             state.values[11] = state.values[11].max(blink_weight);
+            // Lower-lid orbicularis_oculi (8/9) squint follow-through at blink peak.
+            let lid_follow = blink_weight * blink_weight * 0.28;
+            state.values[8] = state.values[8].max(lid_follow);
+            state.values[9] = state.values[9].max(lid_follow);
         }
 
         // 3. Subtle saccadic eye darts biased around target gaze.
@@ -276,10 +322,15 @@ impl FaceMicroLife {
         self.saccade_current[0] += (self.saccade_target[0] - self.saccade_current[0]) * saccade_alpha;
         self.saccade_current[1] += (self.saccade_target[1] - self.saccade_current[1]) * saccade_alpha;
 
-        state.values[52] += self.saccade_current[0];
-        state.values[53] += self.saccade_current[0];
-        state.values[54] += self.saccade_current[1];
-        state.values[55] += self.saccade_current[1];
+        // Subtle horizontal eye vergence (inward convergence for close focus / calm conversation).
+        // +X is character left: left eye inward is negative (52), right eye inward is positive (53).
+        let vergence = (0.015 + 0.030 * (1.0 - arousal)) * (1.0 - 0.5 * gx.abs()).max(0.2);
+        state.values[52] += self.saccade_current[0] - vergence;
+        state.values[53] += self.saccade_current[0] + vergence;
+        // Bell's phenomenon: subtle upward eye roll during blink peak.
+        let bells_up = blink_weight * blink_weight * 0.18;
+        state.values[54] += self.saccade_current[1] + bells_up;
+        state.values[55] += self.saccade_current[1] + bells_up;
 
         // 4. Eyelid-follows-gaze coupling using effective vertical gaze (blink-gated).
         let effective_look_up = clean_bipolar(gy + self.saccade_current[1]);
@@ -294,7 +345,8 @@ impl FaceMicroLife {
         }
 
         // 5. Breathing nostril flare and subtle jaw relax pulse.
-        let breath_inhale = (phase * PI).sin().max(0.0);
+        // Sharp inhale across [0, 0.5) of breath phase, gentle exhale relaxation across [0.5, 1.0).
+        let breath_inhale = (phase * TAU).sin().max(0.0);
         let nostril_pulse = (0.04 + 0.14 * arousal) * breath_inhale;
         let jaw_pulse = (0.015 + 0.045 * arousal) * breath_inhale;
         state.values[48] += nostril_pulse;
@@ -516,10 +568,71 @@ mod tests {
         let mut breath_life = FaceMicroLife::new(55);
         let mut at_zero = FaceMuscleState::neutral();
         breath_life.apply(0.016, 0.0, 0.9, [0.0, 0.0], &mut at_zero);
-        let mut at_peak = FaceMuscleState::neutral();
-        breath_life.apply(0.016, 0.5, 0.9, [0.0, 0.0], &mut at_peak);
-        assert!(at_peak.values[48] > at_zero.values[48] + 0.08);
-        assert!(at_peak.values[57] > at_zero.values[57] + 0.02);
+        let mut at_inhale_peak = FaceMuscleState::neutral();
+        breath_life.apply(0.016, 0.25, 0.9, [0.0, 0.0], &mut at_inhale_peak);
+        let mut at_exhale = FaceMuscleState::neutral();
+        breath_life.apply(0.016, 0.75, 0.9, [0.0, 0.0], &mut at_exhale);
+        assert!(at_inhale_peak.values[48] > at_zero.values[48] + 0.08);
+        assert!(at_inhale_peak.values[57] > at_zero.values[57] + 0.02);
+        assert!(
+            at_exhale.values[48] < at_inhale_peak.values[48] * 0.25,
+            "exhale should relax nostril flare: inhale={} exhale={}",
+            at_inhale_peak.values[48],
+            at_exhale.values[48]
+        );
+    }
+
+    #[test]
+    fn micro_life_bells_phenomenon_orbicularis_vergence_and_fatigue_blinks() {
+        // Vergence converges eyes nasally (left < 0, right > 0) more strongly at low arousal.
+        let mut calm_life = FaceMicroLife::new(11);
+        let mut calm = FaceMuscleState::neutral();
+        calm_life.apply(0.0, 0.0, 0.0, [0.0, 0.0], &mut calm);
+        assert!(calm.values[52] < -0.02 && calm.values[53] > 0.02);
+
+        let mut alert_life = FaceMicroLife::new(11);
+        let mut alert = FaceMuscleState::neutral();
+        alert_life.apply(0.0, 0.0, 1.0, [0.0, 0.0], &mut alert);
+        assert!(
+            calm.values[53] > alert.values[53],
+            "calm conversation should converge more than high arousal: {} vs {}",
+            calm.values[53],
+            alert.values[53]
+        );
+
+        // Trigger blink via saccade jump and verify Bell's phenomenon + lower-lid orbicularis follow-through.
+        let mut b = FaceMicroLife::new(22);
+        let mut s0 = FaceMuscleState::neutral();
+        b.apply(0.016, 0.0, 0.3, [0.0, 0.0], &mut s0);
+        let mut peak_up = 0.0f32;
+        let mut peak_oculi = 0.0f32;
+        let mut peak_blink = 0.0f32;
+        for _ in 0..20 {
+            let mut s = FaceMuscleState::neutral();
+            b.apply(0.016, 0.0, 0.3, [0.7, 0.0], &mut s);
+            peak_blink = peak_blink.max(s.values[10]);
+            peak_oculi = peak_oculi.max(s.values[8]);
+            peak_up = peak_up.max(s.values[54]);
+        }
+        assert!(peak_blink > 0.8);
+        assert!(peak_oculi > 0.18, "lower-lid orbicularis follow-through missing: {peak_oculi}");
+        assert!(peak_up > 0.10, "Bell's phenomenon upward gaze roll missing: {peak_up}");
+
+        // Fatigued blink duration is noticeably longer than alert blink duration.
+        let mut tired_b = FaceMicroLife::new(77);
+        tired_b.set_fatigue(1.0);
+        let mut alert_b = FaceMicroLife::new(77);
+        let mut st = FaceMuscleState::neutral();
+        tired_b.apply(0.016, 0.0, 0.0, [0.0, 0.0], &mut st);
+        alert_b.apply(0.016, 0.0, 1.0, [0.0, 0.0], &mut st);
+        tired_b.start_blink(0.0, 1.0);
+        alert_b.start_blink(1.0, 0.0);
+        assert!(
+            tired_b.blink_duration_s > alert_b.blink_duration_s * 1.4,
+            "fatigued blink ({}) should last longer than alert blink ({})",
+            tired_b.blink_duration_s,
+            alert_b.blink_duration_s
+        );
     }
 
     #[test]

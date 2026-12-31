@@ -87,9 +87,73 @@ pub fn stem(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// Detects BVH linear unit scale (`cm -> 0.01`, `in -> 0.0254`, `m -> 1.0`)
+/// directly from the `HIERARCHY` block so meter-scale (`g1-moves`), inch-scale,
+/// and centimeter-scale (`ACCAD`, `100STYLE`) BVHs all fit at true human size.
+fn bvh_unit_scale(text: &str) -> f32 {
+    let mut stack: Vec<String> = Vec::new();
+    let mut in_end = false;
+    let mut leg_sum = 0.0f32;
+    let mut leg_hits = 0u32;
+    let mut y_span = 0.0f32;
+    for raw in text.lines() {
+        let mut toks = raw.split_whitespace();
+        let Some(key) = toks.next() else { continue };
+        match key {
+            "MOTION" => break,
+            "ROOT" | "JOINT" => {
+                stack.push(toks.collect::<Vec<_>>().join(" ").to_ascii_lowercase());
+                in_end = false;
+            }
+            "End" => in_end = true,
+            "}" => {
+                if in_end {
+                    in_end = false;
+                } else {
+                    stack.pop();
+                }
+            }
+            "OFFSET" if !in_end => {
+                let (Some(x), Some(y), Some(z)) = (
+                    toks.next().and_then(|s| s.parse::<f32>().ok()),
+                    toks.next().and_then(|s| s.parse::<f32>().ok()),
+                    toks.next().and_then(|s| s.parse::<f32>().ok()),
+                ) else {
+                    continue;
+                };
+                let len = (x * x + y * y + z * z).sqrt();
+                if len.is_finite() {
+                    y_span = y_span.max(len);
+                    if let Some(j) = stack.last() {
+                        let base = j.rsplit(':').next().unwrap_or(j);
+                        let is_left_leg = matches!(
+                            base,
+                            "leftleg" | "leftshin" | "leftknee" | "leftcalf" | "leftfoot" | "leftankle" | "ltibia" | "lfoot"
+                        );
+                        if is_left_leg && len > 0.05 {
+                            leg_sum += len;
+                            leg_hits += 1;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let metric = if leg_hits >= 2 { leg_sum } else { y_span * 2.0 };
+    if metric > 50.0 {
+        0.01
+    } else if metric > 10.0 {
+        0.0254
+    } else {
+        1.0
+    }
+}
+
 fn read_bvh(path: &Path) -> Result<Vec<Take>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let (sk, clip) = foreplay_motion::bvh::parse(&text, 0.01).map_err(|e| e.to_string())?;
+    let scale = bvh_unit_scale(&text);
+    let (sk, clip) = foreplay_motion::bvh::parse(&text, scale).map_err(|e| e.to_string())?;
     let n = ((clip.len() as f32 / clip.fps * FPS) as usize).max(1);
     let mut frames = Vec::with_capacity(n);
     for i in 0..n {
@@ -134,6 +198,21 @@ fn between(times: &[f32], t: f32) -> (usize, usize, f32) {
 /// at our rate, because exporters bake densely.
 fn value(how: How, k: usize) -> usize {
     if how == How::Cubic { 3 * k + 1 } else { k }
+}
+
+#[cfg(test)]
+mod bvh_unit_tests {
+    use super::bvh_unit_scale;
+
+    #[test]
+    fn bvh_auto_scales_meters_cm_and_inches() {
+        let cm = "HIERARCHY\nROOT Hips\n{\n  OFFSET 0 0 0\n  JOINT LeftUpLeg\n  {\n    OFFSET 11 0 0\n    JOINT LeftLeg\n    {\n      OFFSET 0 -44.1 0\n      JOINT LeftFoot\n      {\n        OFFSET 0 -36.2 0\n      }\n    }\n  }\n}\nMOTION\n";
+        let inch = "HIERARCHY\nROOT Hips\n{\n  OFFSET 0 0 0\n  JOINT LeftUpLeg\n  {\n    OFFSET 4 0 0\n    JOINT LeftLeg\n    {\n      OFFSET 0 -17.3 0\n      JOINT LeftFoot\n      {\n        OFFSET 0 -14.2 0\n      }\n    }\n  }\n}\nMOTION\n";
+        let meters = "HIERARCHY\nROOT Hips\n{\n  OFFSET 0 0 0\n  JOINT LeftUpLeg\n  {\n    OFFSET 0.098 0 0\n    JOINT LeftLeg\n    {\n      OFFSET 0 -0.392 0\n      JOINT LeftFoot\n      {\n        OFFSET 0 -0.393 0\n      }\n    }\n  }\n}\nMOTION\n";
+        assert_eq!(bvh_unit_scale(cm), 0.01);
+        assert_eq!(bvh_unit_scale(inch), 0.0254);
+        assert_eq!(bvh_unit_scale(meters), 1.0);
+    }
 }
 
 fn read_gltf(path: &Path) -> Result<Vec<Take>, String> {

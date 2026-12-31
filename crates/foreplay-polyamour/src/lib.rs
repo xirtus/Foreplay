@@ -1,6 +1,7 @@
 //! `foreplay-polyamour` — Native Blender / SexOS Polyamour 3D modeling, HalfEdgeMesh,
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
+pub mod arbor_exporters;
 pub mod arbor_geometry;
 pub mod bevel;
 pub mod building_mesh;
@@ -240,6 +241,12 @@ pub mod stained_glass;
 pub mod stone_bridge;
 pub mod wrangle_vm;
 
+pub use arbor_exporters::{
+    ArborExportMesh, export_fbx_ascii, export_glb_bytes, export_gltf_embedded_json,
+    export_leaf_transforms_json, export_obj_mtl, export_ptt_json, export_roblox_rbxmx,
+    export_sprite_sheet_rgba, export_stl, export_treegen_tge1, export_usdz_usda,
+    export_wind_sprite_sheet_rgba,
+};
 pub use arbor_geometry::*;
 pub use geo_detail::*;
 pub use io::*;

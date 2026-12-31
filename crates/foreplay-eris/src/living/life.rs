@@ -1409,6 +1409,10 @@ pub struct Person {
     pub record: u32,
     pub jailed_until: Time,
     pub ties: Vec<Tie>,
+    /// Derived hot key array mirroring `ties[i].who` for the first 32 ties (zero bytes in `pack`).
+    pub(crate) tie_ids: [Id; 32],
+    /// Conservative derived flag: true if any tie may have `spark > 0.0` (zero bytes in `pack`).
+    pub(crate) has_spark: bool,
     /// Employers asked, and when.
     pub asked: Vec<(PlaceId, Time)>,
     pub begged: Time,
@@ -1475,6 +1479,8 @@ impl Person {
             record: 0,
             jailed_until: 0,
             ties: Vec::new(),
+            tie_ids: [Id::MAX; 32],
+            has_spark: false,
             asked: Vec::new(),
             begged: 0,
             tip: None,
@@ -1508,18 +1514,45 @@ impl Person {
         !self.pension && self.student.is_none()
     }
 
+    /// Rebuilds the derived `tie_ids` and `has_spark` caches from `self.ties`.
+    #[inline]
+    pub(crate) fn sync_tie_cache(&mut self) {
+        self.tie_ids = [Id::MAX; 32];
+        let mut has_spark = false;
+        for (i, t) in self.ties.iter().enumerate() {
+            if i < 32 {
+                self.tie_ids[i] = t.who;
+            }
+            if t.spark > 0.0 {
+                has_spark = true;
+            }
+        }
+        self.has_spark = has_spark;
+    }
+
     pub fn tie(&self, who: Id) -> Option<&Tie> {
-        self.ties.iter().find(|t| t.who == who)
+        self.tie_idx(who).map(|i| &self.ties[i])
     }
 
     pub fn likes(&self, who: Id) -> f32 {
         self.tie(who).map_or(0.0, |t| t.like)
     }
 
-    /// Makes room by forgetting the one who matters least.
-    pub fn tie_mut(&mut self, who: Id) -> &mut Tie {
-        let i = match self.ties.iter().position(|t| t.who == who) {
-            Some(i) => i,
+    #[inline]
+    pub(crate) fn tie_idx(&self, who: Id) -> Option<usize> {
+        let n = self.ties.len();
+        if n <= 32 {
+            self.tie_ids[..n].iter().position(|&id| id == who)
+        } else {
+            self.ties.iter().position(|t| t.who == who)
+        }
+    }
+
+    /// Makes room by forgetting the one who matters least, returning `(slot, evicted)`.
+    #[inline]
+    pub(crate) fn tie_mut_idx_ev(&mut self, who: Id) -> (usize, bool) {
+        match self.tie_idx(who) {
+            Some(i) => (i, false),
             None => {
                 let new = Tie {
                     who,
@@ -1538,9 +1571,11 @@ impl Person {
                     met: 0,
                     fought: 0,
                 };
-                if self.ties.len() < 32 {
+                let len = self.ties.len();
+                if len < 32 {
                     self.ties.push(new);
-                    self.ties.len() - 1
+                    self.tie_ids[len] = who;
+                    (len, false)
                 } else {
                     let least = |t: &Tie| {
                         t.known
@@ -1548,14 +1583,34 @@ impl Person {
                             + t.spark * 4.0
                             + if t.owes > 0 { 5.0 } else { 0.0 }
                     };
-                    let i = (0..self.ties.len())
-                        .min_by(|&a, &b| least(&self.ties[a]).total_cmp(&least(&self.ties[b])))
-                        .unwrap_or(0);
-                    self.ties[i] = new;
-                    i
+                    let mut best_i = 0usize;
+                    let mut best_s = least(&self.ties[0]);
+                    for i in 1..len {
+                        let sc = least(&self.ties[i]);
+                        if sc.total_cmp(&best_s).is_lt() {
+                            best_s = sc;
+                            best_i = i;
+                        }
+                    }
+                    self.ties[best_i] = new;
+                    if best_i < 32 {
+                        self.tie_ids[best_i] = who;
+                    }
+                    (best_i, true)
                 }
             }
-        };
+        }
+    }
+
+    /// Makes room by forgetting the one who matters least, returning its slot.
+    #[inline]
+    pub(crate) fn tie_mut_idx(&mut self, who: Id) -> usize {
+        self.tie_mut_idx_ev(who).0
+    }
+
+    /// Makes room by forgetting the one who matters least.
+    pub fn tie_mut(&mut self, who: Id) -> &mut Tie {
+        let i = self.tie_mut_idx(who);
         &mut self.ties[i]
     }
 

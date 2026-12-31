@@ -39,6 +39,7 @@ fn main() {
         "zebra" => Plan::zebra(1),
         "camel" => Plan::camel(1),
         "mouse" => Plan::mouse(1),
+        "rat" => Plan::rat(1),
         "hare" => Plan::hare(1, 0.0),
         "squirrel" => Plan::squirrel(1),
         "elk" => Plan::elk(1),

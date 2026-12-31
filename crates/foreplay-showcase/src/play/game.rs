@@ -431,6 +431,13 @@ pub struct IslandGame {
     posed_from: Vec3,
     /// The player poses beside the game where that can be, a picture late ([`super::hero::person::PersonBody::aside`]).
     pub pose_aside: bool,
+    /// Whom the camera watches of the townspeople: the first of these who is out.
+    watched: Vec<Watch>,
+    /// The camera is to stand still and turn after one of them (`still;` before the names), and
+    /// where it stands, whom it follows and where it looks once it does.
+    still: Option<Option<(Vec3, usize, Vec3)>>,
+    /// Who stands in the middle of the picture, what they do and what is wrong with them.
+    beheld: Option<(String, String, Vec<String>)>,
     fov: f32,
     fov_scale: f32,
     shake: f32,
@@ -548,11 +555,21 @@ impl IslandGame {
     }
 
     /// The player and the passers-by as Persona people (plugin `persona-people`).
+    /// Place and facing of whom the camera is to watch: somebody of the crowd, or, as "story 4",
+    /// one of the people with a story while they are out.
+    fn whereabouts(&self, who: &str) -> Option<(Vec3, f32)> {
+        let Some(n) = who.strip_prefix("story ") else { return self.alive.crowd.as_ref()?.whereabouts(who) };
+        let n = n.parse().ok().filter(|n| *n < self.rpg.npc_count())?;
+        let s = self.rpg.npc_state(n);
+        (!s.indoors).then_some((s.pos, s.yaw))
+    }
+
     pub fn use_persona_people(&mut self) {
         self.hero.use_person(super::people::PLAYER);
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
+        self.rpg.use_persona_people();
         self.alive.riders = Some(super::riders::Riders::default());
         self.combat.use_persona_people(11);
     }
@@ -849,6 +866,9 @@ impl IslandGame {
             seen: (Vec3::ZERO, Vec3::Z),
             posed_from: Vec3::ZERO,
             pose_aside: false,
+            beheld: None,
+            watched: watch(&std::env::var("FP_WATCH_LIFE").unwrap_or_default()),
+            still: None,
             fov: 68.0,
             fov_scale: 1.0,
             shake: 0.0,
@@ -1090,6 +1110,10 @@ impl IslandGame {
                     "bar" => "E: sit at the bar",
                     "drinking fountain" => "E: drink",
                     "smoke break" => "E: have a smoke",
+                    "bench" => "E: sit on the bench",
+                    "chair" => "E: sit down",
+                    "cafe table" => "E: sit at the café",
+                    "bed" => "E: lie down",
                     _ => "E: use it",
                 });
             }
@@ -2287,16 +2311,16 @@ impl Game for IslandGame {
         // FP_WATCH_LIFE=who,metres,degrees[;…]: the same for passers-by; who is a number, or what
         // somebody uses, as "cafe table", "bench" or "chat". 0 degrees is from their front. A fourth
         // number is how high to look, level: 1.55 for a face.
-        static LIFE: std::sync::LazyLock<Vec<(String, f32, f32, Option<f32>)>> = std::sync::LazyLock::new(|| {
-            let v = std::env::var("FP_WATCH_LIFE").unwrap_or_default();
-            v.split(';').filter_map(|b| {
-                let [w, far, a, high @ ..] = &b.split(',').collect::<Vec<_>>()[..] else { return None };
-                Some((w.to_string(), far.parse().ok()?, a.parse().ok()?, high.first().and_then(|h| h.parse().ok())))
-            }).collect()
-        });
-        let watched = LIFE.get((t * 2.0) as usize % LIFE.len().max(1));
-        let (eye, target) = match watched.and_then(|(who, far, a, high)| Some((self.alive.crowd.as_ref()?.whereabouts(who)?, *far, a.to_radians(), high))) {
+        let watched = self.watched.iter().find_map(|(who, far, a, high)| Some((self.whereabouts(who)?, *far, a.to_radians(), high)));
+        let (eye, target) = match watched {
             Some(((at, yaw), far, a, high)) => (at + Vec3::new((yaw + a).sin() * far, high.unwrap_or(1.25 + 0.12 * far), (yaw + a).cos() * far), at + Vec3::Y * high.unwrap_or(0.95)),
+            None => (eye, target),
+        };
+        let (eye, target) = match self.stands_still(dt, t) {
+            Some(shot) => {
+                self.fov = LENS;
+                shot
+            }
             None => (eye, target),
         };
         // the camera was somewhere else (at the start, or after a jump across the island)
@@ -2368,6 +2392,9 @@ impl Game for IslandGame {
         let (mut screen, hud, numbers) = self.hud(t);
         if !self.in_dialogue && self.driving.is_none() && let Some(them) = self.alive.crowd.as_ref().and_then(|c| c.read(eye, target - eye)) {
             screen.somebody(&them.0, &them.1, &them.2);
+            self.beheld = Some(them);
+        } else {
+            self.beheld = None;
         }
         let mut frame = PlayFrame { view, draws, hud, rects: Vec::new(), marks: screen.marks, numbers, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new(), veins: self.hero.veins(), wrinkles: self.hero.wrinkles().into_iter().collect() };
         super::weather_fx::Alive::frame(self, &mut frame, dt, t);
@@ -2389,6 +2416,73 @@ impl Game for IslandGame {
         self.stats = Some((fps, frame_ms, render_scale));
         self.alive.live = true;
     }
+
+    fn goes_on_to(&mut self, hour: f32) {
+        self.alive.weather.hour = hour.rem_euclid(24.0);
+    }
+
+    fn tells(&self) -> Option<String> {
+        let (who, what, ails) = self.beheld.as_ref()?;
+        Some([&[format!("{:05.2} h", self.alive.weather.hour), who.clone(), what.clone()][..], ails].concat().join(" | "))
+    }
+
+    fn watches(&mut self, whom: &str) {
+        let (still, whom) = whom.strip_prefix("still;").map_or((false, whom), |w| (true, w));
+        self.watched = watch(whom);
+        self.still = still.then_some(None);
+    }
+}
+
+/// The lens of a camera that stands still, degrees from top to bottom.
+const LENS: f32 = 42.0;
+
+impl IslandGame {
+    /// Eye and target of a camera on its own feet that turns after one person of the crowd. It
+    /// takes the first who can be seen without a break for four and a half seconds; whoever walks
+    /// comes towards it.
+    fn stands_still(&mut self, dt: f32, t: f32) -> Option<(Vec3, Vec3)> {
+        let shot = self.still?;
+        let scene = self.scene.clone();
+        let world = IslandWorld::new(&scene.layout);
+        let crowd = self.alive.crowd.as_ref()?;
+        if let Some((eye, i, looks)) = shot {
+            let (at, _) = crowd.whereabouts(&i.to_string()).unwrap_or((looks, 0.0));
+            let looks = looks.lerp(at, 1.0 - (-5.0 * dt).exp());
+            self.still = Some(Some((eye, i, looks)));
+            return Some((eye, looks + Vec3::Y * 1.05));
+        }
+        let mut places = self.watched.iter().flat_map(|(who, far, a, high)| crowd.answers(who).map(move |i| (i, *far, a.to_radians(), high.unwrap_or(1.5))));
+        let found = places.find_map(|(i, far, a, high)| {
+            let (at, yaw) = crowd.whereabouts(&i.to_string())?;
+            let way = Vec3::new(yaw.sin(), 0.0, yaw.cos()) * crowd.pace(i) * 4.5;
+            [0.0f32, 0.35, -0.35, 0.7, -0.7, 1.2, -1.2, 1.8, -1.8].iter().flat_map(|more| [a + more, -a - more]).find_map(|a| {
+                let foot = at + way + Vec3::new((yaw + a).sin(), 0.0, (yaw + a).cos()) * far;
+                let eye = foot.with_y(world.height(foot.x, foot.z) + high);
+                // the head and the hips, all the way
+                let seen = |k: usize| {
+                    let p = at + way * (k as f32 / 4.0);
+                    [0.95, 1.5].iter().all(|h| {
+                        let to = p + Vec3::Y * *h;
+                        crate::play::combat::raycast::line_of_sight(&world, eye, to + (eye - to).normalize() * 0.55, t)
+                    })
+                };
+                (!world.blocked_span(eye - Vec3::Y * 0.6, 0.7, 1.2) && (0..5).all(seen)).then_some((eye, i, at))
+            })
+        });
+        self.still = Some(found);
+        found.map(|(eye, _, at)| (eye, at + Vec3::Y * 1.05))
+    }
+}
+
+/// Who, metres, degrees and how high to look: see `FP_WATCH_LIFE`.
+type Watch = (String, f32, f32, Option<f32>);
+
+fn watch(all: &str) -> Vec<Watch> {
+    let one = |b: &str| {
+        let [w, far, a, high @ ..] = &b.split(',').collect::<Vec<_>>()[..] else { return None };
+        Some((w.to_string(), far.parse().ok()?, a.parse().ok()?, high.first().and_then(|h| h.parse().ok())))
+    };
+    all.split(';').filter_map(one).collect()
 }
 
 #[cfg(test)]

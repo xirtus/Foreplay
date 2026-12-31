@@ -339,18 +339,45 @@ impl World {
 
     /// Everything on the way that `id` has just gone.
     pub(crate) fn walked(&mut self, id: Id, legs: &[Leg]) {
+        if self.lying.is_empty() {
+            return;
+        }
         let wide = if self.is_person(id) { 0.4 } else { 0.1 };
+        let mut hits = [0usize; 8];
+        let mut spill = Vec::new();
         for l in legs {
-            let n = self.lies_at(Spot::Road(l.road)).len();
+            let spot = Spot::Road(l.road);
+            let Some(piles) = self.lying.get(&spot) else {
+                continue;
+            };
+            if piles.is_empty() {
+                continue;
+            }
             let (low, high) = (l.s0.min(l.s1), l.s0.max(l.s1));
-            for i in 0..n {
-                let on = self
-                    .lies_at(Spot::Road(l.road))
-                    .get(i)
-                    .is_some_and(|p| (low..=high).contains(&p.along));
+            let mut count = 0usize;
+            spill.clear();
+            for (i, p) in piles.iter().enumerate() {
+                if (low..=high).contains(&p.along) {
+                    if count < hits.len() && spill.is_empty() {
+                        hits[count] = i;
+                        count += 1;
+                    } else {
+                        if spill.is_empty() {
+                            spill.extend_from_slice(&hits[..count]);
+                        }
+                        spill.push(i);
+                    }
+                }
+            }
+            let indices: &[usize] = if spill.is_empty() {
+                &hits[..count]
+            } else {
+                &spill
+            };
+            for &i in indices {
                 // A road is wide, and a small thing walks round a puddle.
-                if on && self.rng.chance(wide) {
-                    self.touch(id, Spot::Road(l.road), i);
+                if self.rng.chance(wide) {
+                    self.touch(id, spot, i);
                 }
                 if !self.beings[id as usize].alive {
                     return;
@@ -361,14 +388,21 @@ impl World {
 
     /// Comes in with what is on the shoes, and meets what lies here.
     pub(crate) fn steps_in(&mut self, id: Id, place: PlaceId) {
+        if self.lying.is_empty() && self.beings[id as usize].on.is_empty() {
+            return;
+        }
         let spot = Spot::At(place);
-        for i in 0..self.lies_at(spot).len() {
+        let n = self.lying.get(&spot).map_or(0, Vec::len);
+        for i in 0..n {
             if self.rng.chance(0.6) {
                 self.touch(id, spot, i);
             }
             if !self.beings[id as usize].alive {
                 return;
             }
+        }
+        if self.beings[id as usize].on.is_empty() {
+            return;
         }
         let mut on = std::mem::take(&mut self.beings[id as usize].on);
         for s in &mut on {
@@ -479,6 +513,7 @@ impl World {
     }
 
     pub(crate) fn smear(&mut self, id: Id, stuff: Stuff, much: f32, event: EventId) {
+        self.has_stuff = true;
         let on = &mut self.beings[id as usize].on;
         if let Some(s) = on.iter_mut().find(|s| s.stuff == stuff) {
             if much > s.much {
@@ -549,6 +584,7 @@ impl World {
         }
         let more = much / (m.deadly * self.mass(id));
         let was = self.beings[id as usize].dose.map_or(0.0, |d| d.much);
+        self.has_stuff = true;
         let dose = &mut self.beings[id as usize].dose;
         match dose {
             Some(d) if d.much > more => d.much += more,
@@ -877,28 +913,33 @@ impl World {
             self.trash_out(today);
         }
         self.mop();
-        for id in 0..self.beings.len() as Id {
-            let b = &mut self.beings[id as usize];
-            if !b.alive || b.on.is_empty() && b.dose.is_none() {
-                continue;
+        if self.has_stuff {
+            let mut any = false;
+            for id in 0..self.beings.len() as Id {
+                let b = &mut self.beings[id as usize];
+                if !b.alive || b.on.is_empty() && b.dose.is_none() {
+                    continue;
+                }
+                any = true;
+                b.on.retain_mut(|s| {
+                    s.much *= 0.5_f32.powf(1.0 / s.stuff.matter().lasts);
+                    s.much > 0.5
+                });
+                let Some(d) = &mut b.dose else { continue };
+                // It works for as long as it is in there.
+                d.much *= 0.5_f32.powf(1.0 / CLEARS);
+                let d = *d;
+                if d.much > 0.4 {
+                    b.health -= 0.09 * d.much * d.much;
+                }
+                if d.much < 0.03 {
+                    b.dose = None;
+                }
+                if b.health <= 0.02 {
+                    self.die(id, None, d.event);
+                }
             }
-            b.on.retain_mut(|s| {
-                s.much *= 0.5_f32.powf(1.0 / s.stuff.matter().lasts);
-                s.much > 0.5
-            });
-            let Some(d) = &mut b.dose else { continue };
-            // It works for as long as it is in there.
-            d.much *= 0.5_f32.powf(1.0 / CLEARS);
-            let d = *d;
-            if d.much > 0.4 {
-                b.health -= 0.09 * d.much * d.much;
-            }
-            if d.much < 0.03 {
-                b.dose = None;
-            }
-            if b.health <= 0.02 {
-                self.die(id, None, d.event);
-            }
+            self.has_stuff = any;
         }
         if h == 12 {
             self.lonely_find_company();

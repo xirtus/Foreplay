@@ -133,7 +133,7 @@ fn main() {
     for s in 0..4 {
         let x = fx - 0.36 + s as f32 * 0.33;
         let z = fz + if s % 2 == 0 { 0.09 } else { -0.09 };
-        soil.press(x, z, 0.135, 0.052, 0.0, 85.0);
+        soil.apply_contact(&foreplay_ground::GroundContact::foot([x, z], 0.0, [0.135, 0.052], 85.0));
     }
     let prints = Shot {
         eye: [fx + 0.1, soil.height(fx, fz) + 0.75, fz + 0.85],

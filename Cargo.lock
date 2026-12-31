@@ -237,7 +237,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
  "x11rb",
 ]
 
@@ -601,7 +601,7 @@ dependencies = [
  "spin",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1653,7 +1653,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2463,12 +2463,15 @@ name = "foreplay-people"
 version = "0.1.0"
 dependencies = [
  "bevy_math",
+ "bytemuck",
  "foreplay-anatomy",
  "foreplay-motion",
  "foreplay-skin",
  "image",
+ "pollster",
  "rayon",
  "savile",
+ "wgpu",
 ]
 
 [[package]]
@@ -2574,6 +2577,7 @@ dependencies = [
  "foreplay-script",
  "foreplay-showcase",
  "foreplay-sim",
+ "foreplay-skin",
  "foreplay-soil",
  "foreplay-terrain",
  "foreplay-wetness",
@@ -2885,6 +2889,7 @@ dependencies = [
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-iguazu",
+ "foreplay-ir",
  "foreplay-motion",
  "foreplay-people",
  "foreplay-persona",
@@ -2894,6 +2899,7 @@ dependencies = [
  "foreplay-rail",
  "foreplay-reef",
  "foreplay-render",
+ "foreplay-rive",
  "foreplay-riviera",
  "foreplay-rpg",
  "foreplay-seaflora",
@@ -4209,7 +4215,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 [[package]]
 name = "mapsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/mapsynth?rev=758c3d01eb189a45f954a0d6c4a293e6d80fcc4f#758c3d01eb189a45f954a0d6c4a293e6d80fcc4f"
+source = "git+https://github.com/xirtus/mapsynth?rev=8b407c5f54c63415d3c180255ff3d35b8b10f9b9#8b407c5f54c63415d3c180255ff3d35b8b10f9b9"
 dependencies = [
  "image",
 ]
@@ -4401,7 +4407,7 @@ dependencies = [
 [[package]]
 name = "neptune"
 version = "0.4.0"
-source = "git+https://github.com/xirtus/neptune?rev=4f86433e#4f86433e5767872b8fb1d3bc70040b52150e4e57"
+source = "git+https://github.com/xirtus/neptune?rev=3fa867bb#3fa867bb203f1cdae2bf841da6ea8ba9fe8938e2"
 dependencies = [
  "bevy_math",
  "bytemuck",
@@ -5681,7 +5687,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5758,8 +5764,8 @@ dependencies = [
 
 [[package]]
 name = "savile"
-version = "0.2.0"
-source = "git+https://github.com/xirtus/savile?rev=f2979d37b3653a19ec0719680045b080fe0e65e4#f2979d37b3653a19ec0719680045b080fe0e65e4"
+version = "0.3.0"
+source = "git+https://github.com/xirtus/savile?rev=6a5c66e29f01449dedcb73077939e4e66e77f319#6a5c66e29f01449dedcb73077939e4e66e77f319"
 dependencies = [
  "bevy_math",
 ]
@@ -6334,10 +6340,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7251,7 +7257,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

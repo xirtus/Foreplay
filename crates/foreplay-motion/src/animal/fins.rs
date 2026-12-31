@@ -178,21 +178,29 @@ impl Wing {
     /// of the folds, in spans from the middle, `full` is how much it beats.
     #[must_use]
     pub fn folds<const N: usize>(&self, folds: [f32; N], phase: f32, full: f32) -> [[f32; 2]; N] {
-        // Every fold bends by the same angle.
-        let sum: f32 = folds.iter().map(|s| 0.5 - s).sum();
+        // Stiff inner shoulder and more compliant wingtip whip weighted by u^1.6.
+        let span_left = (0.5 - folds[0]).max(1e-4);
+        let weight = |s: f32| {
+            let u = ((s - folds[0]) / span_left).clamp(0.0, 1.0);
+            0.65 + 0.70 * u.powf(1.6)
+        };
+        let rest_sum: f32 = folds.iter().map(|s| 0.5 - s).sum();
+        let flex_sum: f32 = folds.iter().map(|&s| (0.5 - s) * weight(s)).sum();
         // The outer ones come late, which takes from the height of the tip.
-        let bend = 0.5 * self.tips[0] / sum * (1.0 + 4.3 * self.late * self.late);
-        let rest = self.tips[1] / sum;
+        let bend = 0.5 * self.tips[0] / flex_sum * (1.0 + 4.3 * self.late * self.late);
+        let rest = self.tips[1] / rest_sum;
         let mut all = [[0.0; 2]; N];
         let mut was = 0.0;
         for (k, s) in folds.into_iter().enumerate() {
-            let late = self.late * (s - folds[0]) / (0.5 - folds[0]);
+            let u = ((s - folds[0]) / span_left).clamp(0.0, 1.0);
+            let whip = u.powf(1.6);
+            let late = self.late * whip;
             let (high, fast) = self.high(phase - late);
-            let up = rest + full * bend * high;
+            let up = rest + full * bend * weight(s) * high;
             // The rear does what the front did a moment ago: that is how a
             // wave runs back, and it lies as steep as it runs slowly.
             let out: f32 = folds.iter().map(|f| (s + 0.06 - f).max(0.0)).sum();
-            let steep = -full * bend * out * fast * self.waves / self.long;
+            let steep = -full * bend * weight(s) * out * fast * self.waves / self.long;
             let twist = steep.atan();
             all[k] = [up, twist - was];
             was = twist;
@@ -365,6 +373,19 @@ impl Oar {
             + run(k + 1) * long * (t3 - t2)
     }
 
+    /// Where the flipper is at `phase`, modulating power-clap excursion versus
+    /// tucked recovery smoothly by `speed` (in body lengths a second).
+    #[must_use]
+    pub fn at_with_speed(&self, phase: f32, speed: f32) -> Vec3 {
+        let base = self.at(phase);
+        let [slow, fast] = self.speeds;
+        let u = ((speed - slow) / (fast - slow).max(1e-3)).clamp(0.0, 1.0);
+        let power = self.push(phase);
+        let lift_scale = 1.0 + u * (0.12 * power - 0.06 * (1.0 - power));
+        let sweep_scale = 1.0 + 0.08 * u * power;
+        vec3(base.x * lift_scale, base.y * sweep_scale, base.z)
+    }
+
     /// How hard it pushes at `phase`, from 0 to 1.
     #[must_use]
     pub fn push(&self, phase: f32) -> f32 {
@@ -382,3 +403,33 @@ impl Oar {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod kintsugi_tests {
+    use super::*;
+
+    #[test]
+    fn wing_folds_whip_nonlinearly_from_stiff_shoulder() {
+        let folds = [0.105, 0.21, 0.31, 0.405];
+        let f = MANTA.folds(folds, 0.0, 1.0);
+        // Inner shoulder fold should bend less than outer wingtip fold.
+        assert!(f[3][0] > f[0][0], "outer {} <= inner {}", f[3][0], f[0][0]);
+        // Tip twist lag is finite and smooth across the cycle.
+        for i in 0..100 {
+            let g = MANTA.folds(folds, i as f32 / 100.0, 1.0);
+            assert!(g.iter().flatten().all(|v| v.is_finite()));
+        }
+    }
+
+    #[test]
+    fn oar_at_with_speed_scales_power_over_recovery() {
+        let slow_pow = SEA_LION.at_with_speed(0.75, SEA_LION.speeds[0]);
+        let fast_pow = SEA_LION.at_with_speed(0.75, SEA_LION.speeds[1]);
+        assert!(fast_pow.length() > slow_pow.length(), "fast {fast_pow:?} slow {slow_pow:?}");
+        // Rest endpoints remain strictly closed at any speed.
+        assert_eq!(
+            SEA_LION.at_with_speed(0.0, SEA_LION.speeds[1]),
+            SEA_LION.at_with_speed(1.0, SEA_LION.speeds[1])
+        );
+    }
+}

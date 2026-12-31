@@ -455,6 +455,7 @@ pub static AFRICAN: Kind = Kind {
         fat: 0.4,
         corners: [0.10, 0.12],
         shade: 0.035,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 3.6],

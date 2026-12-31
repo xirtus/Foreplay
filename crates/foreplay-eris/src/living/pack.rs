@@ -940,6 +940,7 @@ fn person(s: &mut Press, p: &mut Person) {
         ..Tie::default()
     };
     s.list(&mut p.ties, blank, tie);
+    p.sync_tie_cache();
     minded(s, p);
 }
 
@@ -1117,34 +1118,51 @@ impl World {
         s.out.into()
     }
 
-    /// Everybody, one after the other. Of the dead only the name is left.
-    pub(crate) fn pack_all(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        for (id, b) in self.beings.iter().enumerate() {
+    /// Everybody, one after the other, without cloning beings or people.
+    /// Of the dead only the name is left. May fade memories/hearsay/habits in
+    /// place, so call only when `self` is being consumed (e.g. `World::fold`).
+    pub(crate) fn pack_all_mut(&mut self) -> Vec<u8> {
+        let cap = self.people.len().saturating_mul(480).saturating_add(
+            self.beings
+                .len()
+                .saturating_sub(self.people.len())
+                .saturating_mul(32),
+        );
+        let mut s = Press {
+            out: Vec::with_capacity(cap),
+            from: None,
+            now: self.now,
+            book: &self.book,
+            me: 0,
+            dice: 0,
+        };
+        for id in 0..self.beings.len() {
+            let b = &mut self.beings[id];
             // The last days of somebody can still matter to those who mourn.
-            let past = !b.alive && b.felt + 5 * DAY < self.now;
-            out.push(u8::from(past));
+            let past = !b.alive && b.felt + 5 * DAY < s.now;
+            s.out.push(u8::from(past));
             if past {
-                let mut s = Press {
-                    out,
-                    from: None,
-                    now: self.now,
-                    book: &self.book,
-                    me: 0,
-                    dice: 0,
-                };
+                s.me = 0;
+                s.dice = 0;
                 if matches!(b.soul, Soul::Person(_)) {
-                    name(&mut s, &mut b.name.clone());
+                    name(&mut s, &mut b.name);
                 }
-                out = s.out;
             } else {
-                out.extend(self.pack(id as Id));
+                let id = id as Id;
+                s.me = id;
+                s.dice = id.wrapping_mul(2_654_435_761) ^ s.now;
+                being(&mut s, b, id);
+                if let Soul::Person(fi) = b.soul {
+                    let p = &mut self.folk[fi as usize];
+                    fade(p, s.now);
+                    person(&mut s, p);
+                }
             }
         }
-        out
+        s.out
     }
 
-    /// Reads what [`World::pack_all`] wrote into an empty world.
+    /// Reads what [`World::pack_all_mut`] wrote into an empty world.
     pub(crate) fn unpack_all(&mut self, souls: &[u8], packed: &[u8]) {
         let mut at = 0;
         for (id, &soul) in souls.iter().enumerate() {
@@ -1184,7 +1202,7 @@ impl World {
     /// The whole book in few bytes. The numbers of the events stay the same.
     pub fn pack_book(&self) -> Vec<u8> {
         let mut s = Press {
-            out: Vec::new(),
+            out: Vec::with_capacity(self.book.events.known().saturating_mul(12)),
             from: None,
             now: 0,
             book: &self.book,

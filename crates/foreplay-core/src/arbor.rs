@@ -29,6 +29,8 @@ use bevy_math::{Vec2, Vec3};
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
+use crate::arbor_catalog::{SpeciesCategory, SpeciesDnaTable, SpeciesDnaView};
+use crate::arbor_tools::{GrowthSiteConfig, GrowthSiteSim, RockFormationKind, RockMineralGenerator};
 use crate::causal_field::{ResponseCardGpu128, ResponseCardId, ResponseEnv, WorldFieldCell32};
 use crate::pcg_biome_assemblies::{BiomeBlendResult, BiomePreset, WaterZoneKind};
 pub use crate::pcg_botanical_tree::TreeWindVertexAttrib;
@@ -2895,6 +2897,620 @@ impl ArborGenerator {
             }
         }
     }
+
+    /// Generates an [`ArborMeshOutput`] directly from any of the `2,237` catalog entries in
+    /// [`SpeciesDnaTable`], integrating multi-year [`GrowthSiteSim`] scaling, `1..=365`
+    /// phenology evaluation, dense terminal compound twig clusters, and stand competition.
+    #[must_use]
+    pub fn from_dna(
+        entry: &SpeciesDnaView<'_>,
+        env: &PlanetEnvelope,
+        maturity_years: f32,
+        day_of_year: u16,
+        stand_env: Option<&StandCrownEnvelope>,
+        seed: u64,
+    ) -> ArborMeshOutput {
+        let dna = &entry.dna;
+        let combined_seed = seed ^ u64::from(dna.seed).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let years = (maturity_years.round() as u16).clamp(1, 500);
+        let growth = GrowthSiteSim::simulate(
+            dna.height_m.max(0.4),
+            dna.radius_m.max(0.02),
+            years,
+            1.0,
+            &GrowthSiteConfig::default(),
+            combined_seed,
+        );
+        let maturity_01 = growth.development_01.clamp(0.12, 1.0);
+        let pheno = SpeciesDnaTable::embedded().evaluate_phenology_or_default(
+            usize::from(entry.index),
+            day_of_year.clamp(1, 365),
+            combined_seed,
+        );
+
+        let rgb_lin = |c: [u8; 3]| -> [f32; 3] {
+            [
+                (f32::from(c[0]) / 255.0).powf(2.2),
+                (f32::from(c[1]) / 255.0).powf(2.2),
+                (f32::from(c[2]) / 255.0).powf(2.2),
+            ]
+        };
+        let bark_hue = rgb_lin(dna.bark_rgb);
+        let foliage_hue = rgb_lin(pheno.seasonal_tints.foliage_rgb);
+        let flower_hue = rgb_lin(pheno.seasonal_tints.flower_rgb);
+
+        // Handle Geological Presets (25 Rocks + 100 Minerals)
+        if matches!(
+            entry.category,
+            SpeciesCategory::Rock | SpeciesCategory::Mineral
+        ) {
+            let bark_mesh = if entry.category == SpeciesCategory::Mineral {
+                RockMineralGenerator::generate_mineral(
+                    (dna.shape_id % 100) as u8,
+                    dna.height_m.max(0.25),
+                    combined_seed,
+                )
+            } else {
+                let kind = RockFormationKind::ALL
+                    [(dna.shape_id as usize) % RockFormationKind::ALL.len()];
+                RockMineralGenerator::generate_rock(kind, dna.height_m.max(0.4), combined_seed)
+            };
+            let genome = FloraGenome {
+                archetype: FloraArchetype::MossLichen,
+                max_height_m: dna.height_m,
+                bark_hue,
+                foliage_hue,
+                flower_hue,
+                ..FloraGenome::wildflower()
+            };
+            let stats = BotanicalTreeStats {
+                seed: combined_seed,
+                bark_vertex_count: bark_mesh.vertex_count(),
+                bark_triangle_count: bark_mesh.triangle_count(),
+                total_vertex_count: bark_mesh.vertex_count(),
+                total_triangle_count: bark_mesh.triangle_count(),
+                ..Default::default()
+            };
+            return ArborMeshOutput {
+                genome,
+                seed: combined_seed,
+                skeleton: BranchSkeleton::default(),
+                hermite_segments: Vec::new(),
+                bark_mesh,
+                canopy_mesh: BotanicalMeshSurface {
+                    is_open_surface: true,
+                    ..Default::default()
+                },
+                flower_fruit_mesh: None,
+                uv_nectar_guide: Vec::new(),
+                koopman_modes: KoopmanFloraModes64::from_genome_and_env(&genome, env, combined_seed),
+                stand_envelope: stand_env.map(|s| s.sector_reach_q),
+                stats,
+            };
+        }
+
+        let is_conifer = entry.has_tag("conifer")
+            || entry.has_tag("evergreen")
+            || entry.has_tag("pine")
+            || entry.has_tag("spruce")
+            || entry.has_tag("fir")
+            || entry.has_tag("cypress")
+            || entry.has_tag("cedar");
+        let is_palm = entry.has_tag("palm") || entry.kind_name == "palm";
+        let is_fungus = entry.kind_name == "fungus";
+
+        let archetype = if is_fungus {
+            FloraArchetype::GillFungus
+        } else if entry.category == SpeciesCategory::Tree {
+            if is_palm {
+                FloraArchetype::PalmFrond
+            } else if is_conifer {
+                FloraArchetype::ConiferTree
+            } else {
+                FloraArchetype::BroadleafTree
+            }
+        } else if matches!(entry.category, SpeciesCategory::Shrub) {
+            FloraArchetype::ShrubMultiStem
+        } else if entry.kind_name == "cactus" || entry.kind_name == "succulent" {
+            FloraArchetype::SucculentCactus
+        } else if entry.kind_name == "marine" || entry.kind_name == "aquatic" {
+            FloraArchetype::KelpStalk
+        } else if entry.kind_name == "moss" || entry.kind_name == "lichen" {
+            FloraArchetype::MossLichen
+        } else {
+            FloraArchetype::Wildflower
+        };
+
+        let species_preset = match archetype {
+            FloraArchetype::ConiferTree => Some(TreeSpeciesPreset::AlpinePine),
+            FloraArchetype::PalmFrond => Some(TreeSpeciesPreset::CoastalPalm),
+            FloraArchetype::BroadleafTree => {
+                if dna.droop > 0.55 {
+                    Some(TreeSpeciesPreset::WeepingWillow)
+                } else if dna.height_m < 9.0 {
+                    Some(TreeSpeciesPreset::JapaneseMaple)
+                } else {
+                    Some(TreeSpeciesPreset::UrbanStreetOak)
+                }
+            }
+            _ => None,
+        };
+
+        let genome = FloraGenome {
+            archetype,
+            species_preset,
+            apical_dominance: (0.25 + 0.65 * dna.lift).clamp(0.1, 0.96),
+            pipe_exponent: eloy_pipe_exponent(env.prevailing_wind.length()),
+            branching_angle_rad: (0.35 + 0.75 * dna.spread).clamp(0.25, 1.35),
+            phyllotaxis_angle_rad: GOLDEN_ANGLE_RAD,
+            phototropism: (0.15 + 0.45 * dna.lift).clamp(0.05, 0.85),
+            gravitropism: (0.15 - 0.55 * dna.droop).clamp(-0.6, 0.6),
+            wind_compliance: (0.35 + 0.45 * dna.bend).clamp(0.1, 0.95),
+            max_height_m: growth.final_height_m.max(0.3),
+            slenderness_ratio: (dna.height_m / (dna.radius_m * 2.0).max(0.04)).clamp(4.0, 95.0),
+            canopy_density: dna.density.clamp(0.15, 2.0),
+            leaf_area_index: (dna.density * (0.4 + 0.6 * pheno.leaf_frac)).clamp(0.1, 2.2),
+            bark_hue,
+            foliage_hue,
+            flower_hue,
+            drought_tolerance: if entry.has_tag("desert") { 0.9 } else { 0.45 },
+            cold_hardiness: if is_conifer || entry.has_tag("alpine") {
+                0.92
+            } else {
+                0.55
+            },
+        };
+
+        let mut env_tuned = *env;
+        if pheno.flower_open > 0.35 {
+            env_tuned.season_phase = 0.12;
+        } else if pheno.weather.snow > 0.45 {
+            env_tuned.season_phase = 0.85;
+        }
+
+        let mut out = Self::generate(&genome, &env_tuned, maturity_01, stand_env, combined_seed);
+
+        // Upgrade tree/shrub canopy with dense terminal compound twig clusters & voxel sky-AO
+        if matches!(
+            archetype,
+            FloraArchetype::BroadleafTree
+                | FloraArchetype::ConiferTree
+                | FloraArchetype::ShrubMultiStem
+        ) && !out.skeleton.branches.is_empty()
+        {
+            let layout = ConiferBranchletLayout::from_species_dna(dna.shape_id, is_conifer);
+            let dense_cfg = DenseCrownConfig {
+                is_conifer,
+                layout,
+                base_card_size_m: (dna.leaf_size_m * 1.45).clamp(0.08, 0.28),
+                terminal_multiplier: 6,
+                voxel_resolution: 24,
+                foliage_rgb: foliage_hue,
+                tips_rgb: rgb_lin(dna.tips_rgb),
+                height_cap_m: growth.final_height_m * 1.12,
+                width_cap_m: (growth.final_height_m * (0.38 + 0.42 * dna.spread)).max(1.2),
+                depth_cap_m: (growth.final_height_m * (0.38 + 0.42 * dna.spread)).max(1.2),
+                ..DenseCrownConfig::default()
+            };
+            let dense = generate_dense_crown(&out.skeleton, &dense_cfg, combined_seed);
+            if dense.canopy_mesh.triangle_count() > 0 {
+                out.canopy_mesh = dense.canopy_mesh;
+                out.stats.canopy_vertex_count = out.canopy_mesh.vertex_count();
+                out.stats.canopy_triangle_count = out.canopy_mesh.triangle_count();
+                out.stats.leaf_card_count = dense.card_count;
+                out.stats.total_vertex_count =
+                    out.bark_mesh.vertex_count() + out.canopy_mesh.vertex_count();
+                out.stats.total_triangle_count =
+                    out.bark_mesh.triangle_count() + out.canopy_mesh.triangle_count();
+            }
+        }
+
+        out
+    }
+}
+
+// ============================================================================
+// 10b. Dense Compound Branchlet Crowns, Conifer Layouts, Sky-AO & Pruning
+// ============================================================================
+
+/// All 12 conifer & compound branchlet shoot layouts (`branchlet.js`, `shoot-layout.js`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum ConiferBranchletLayout {
+    Awl = 0,
+    Lance = 1,
+    Ranks = 2,
+    Whorl = 3,
+    Spur = 4,
+    Fir = 5,
+    Larch = 6,
+    Coastal = 7,
+    Opposite = 8,
+    Alternate = 9,
+    Sequoia = 10,
+    Fan = 11,
+}
+
+impl ConiferBranchletLayout {
+    pub const ALL: [Self; 12] = [
+        Self::Awl,
+        Self::Lance,
+        Self::Ranks,
+        Self::Whorl,
+        Self::Spur,
+        Self::Fir,
+        Self::Larch,
+        Self::Coastal,
+        Self::Opposite,
+        Self::Alternate,
+        Self::Sequoia,
+        Self::Fan,
+    ];
+
+    #[must_use]
+    pub const fn from_species_dna(shape_id: u16, is_conifer: bool) -> Self {
+        if !is_conifer {
+            return if shape_id.is_multiple_of(2) {
+                Self::Alternate
+            } else {
+                Self::Opposite
+            };
+        }
+        Self::ALL[(shape_id as usize) % Self::ALL.len()]
+    }
+}
+
+/// Parametric specification for a compound terminal twig/branchlet cluster (`5–6` order shoots).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CompoundBranchletSpec {
+    pub layout: ConiferBranchletLayout,
+    pub sub_orders: u8,
+    pub leaves_per_twig: u8,
+    pub card_size_m: f32,
+    pub fascicle_spread_rad: f32,
+}
+
+impl Default for CompoundBranchletSpec {
+    fn default() -> Self {
+        Self {
+            layout: ConiferBranchletLayout::Alternate,
+            sub_orders: 5,
+            leaves_per_twig: 11,
+            card_size_m: 0.16,
+            fascicle_spread_rad: 0.52,
+        }
+    }
+}
+
+/// Tight per-row UV silhouette `[left_u, right_u]` bounds (`bladeContours` from `maps.js`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BladeContourRow {
+    pub left_u: f32,
+    pub right_u: f32,
+}
+
+/// Configuration for [`generate_dense_crown`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DenseCrownConfig {
+    pub is_conifer: bool,
+    pub layout: ConiferBranchletLayout,
+    /// Card width/length in meters (`~2.5x` smaller than legacy 0.65m cards, e.g. `0.18 m`).
+    pub base_card_size_m: f32,
+    /// Terminal card density multiplier (`6..=8` produces 6x–8x denser outer shoot sprays).
+    pub terminal_multiplier: u8,
+    /// Voxel sky-AO grid resolution (`24` or `48`).
+    pub voxel_resolution: usize,
+    pub foliage_rgb: [f32; 3],
+    pub tips_rgb: [f32; 3],
+    pub height_cap_m: f32,
+    pub width_cap_m: f32,
+    pub depth_cap_m: f32,
+}
+
+impl Default for DenseCrownConfig {
+    fn default() -> Self {
+        Self {
+            is_conifer: false,
+            layout: ConiferBranchletLayout::Alternate,
+            base_card_size_m: 0.18,
+            terminal_multiplier: 6,
+            voxel_resolution: 24,
+            foliage_rgb: [0.16, 0.34, 0.11],
+            tips_rgb: [0.24, 0.46, 0.16],
+            height_cap_m: 18.0,
+            width_cap_m: 8.0,
+            depth_cap_m: 8.0,
+        }
+    }
+}
+
+/// Output of [`generate_dense_crown`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct DenseCrownOutput {
+    pub canopy_mesh: BotanicalMeshSurface,
+    pub card_count: usize,
+    /// Per-card `[0.0, 1.0]` outer-crown illumination mask (`openShoots` bloom gating).
+    pub open_shoots: Vec<f32>,
+    /// Silhouette-hugging UV bounds along card height (`bladeContours`).
+    pub blade_contours: Vec<BladeContourRow>,
+    /// Computed coarse voxel sky attenuation grid (`res^3`).
+    pub voxel_sky_ao: Vec<f32>,
+}
+
+/// Continuous volumetric rational asymptote pruning (`pruning.js`).
+/// Leaves inner 80% untouched and smoothly compresses the outer 20% toward `cap`.
+#[must_use]
+pub fn rational_prune_scalar(x: f32, cap: f32) -> f32 {
+    let c = cap.abs().max(0.1);
+    let ax = x.abs();
+    if ax <= 0.8 * c {
+        x
+    } else {
+        x.signum() * c * (1.0 - 0.2 / (5.0 * ax / c - 3.0))
+    }
+}
+
+/// Applies volumetric rational pruning to a 3D crown point (`heightCap`, `widthCap`, `depthCap`).
+#[must_use]
+pub fn rational_prune_point(p: Vec3, height_cap: f32, width_cap: f32, depth_cap: f32) -> Vec3 {
+    let y = if p.y <= 0.8 * height_cap {
+        p.y
+    } else {
+        rational_prune_scalar(p.y, height_cap)
+    };
+    Vec3::new(
+        rational_prune_scalar(p.x, width_cap),
+        y,
+        rational_prune_scalar(p.z, depth_cap),
+    )
+}
+
+/// Computes `openShoots` outer-crown bloom suitability (`0.0..=1.0`) per point by binning
+/// `(height_bin, azimuth_bin)` radial maxima and favoring sunlit outer/crest shoots.
+#[must_use]
+pub fn compute_open_shoots_mask(points: &[Vec3]) -> Vec<f32> {
+    if points.is_empty() {
+        return Vec::new();
+    }
+    const H_BINS: usize = 8;
+    const A_BINS: usize = 16;
+    let min_y = points.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+    let max_y = points
+        .iter()
+        .map(|p| p.y)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .max(min_y + 0.1);
+    let mut max_r = [0.001f32; H_BINS * A_BINS];
+    for &p in points {
+        let hb = (((p.y - min_y) / (max_y - min_y) * (H_BINS as f32 - 0.01)) as usize)
+            .min(H_BINS - 1);
+        let az = (p.z.atan2(p.x) + PI) / TAU;
+        let ab = ((az * A_BINS as f32) as usize).min(A_BINS - 1);
+        let r = (p.x * p.x + p.z * p.z).sqrt();
+        let slot = hb * A_BINS + ab;
+        if r > max_r[slot] {
+            max_r[slot] = r;
+        }
+    }
+    points
+        .iter()
+        .map(|&p| {
+            let hb = (((p.y - min_y) / (max_y - min_y) * (H_BINS as f32 - 0.01)) as usize)
+                .min(H_BINS - 1);
+            let az = (p.z.atan2(p.x) + PI) / TAU;
+            let ab = ((az * A_BINS as f32) as usize).min(A_BINS - 1);
+            let r = (p.x * p.x + p.z * p.z).sqrt();
+            let rad_frac = (r / max_r[hb * A_BINS + ab]).clamp(0.0, 1.0);
+            let crest = ((p.y - min_y) / (max_y - min_y)).clamp(0.0, 1.0);
+            (0.65 * rad_frac.powf(1.4) + 0.35 * crest).clamp(0.0, 1.0)
+        })
+        .collect()
+}
+
+/// Evaluates `res^3` (`24^3` or `48^3`) top-down canopy sky-AO darkening interior cards
+/// (`0.86 * (0.4 * above + 0.15 * 4-neighbors)` -> `0.18 + 0.82 * exp(-vox * 1.28)`).
+#[must_use]
+pub fn evaluate_canopy_voxel_sky_ao(points: &[Vec3], grid_res: usize) -> (Vec<f32>, Vec<f32>) {
+    let res = grid_res.clamp(8, 48);
+    let n3 = res * res * res;
+    if points.is_empty() {
+        return (Vec::new(), vec![1.0; n3]);
+    }
+    let mut bmin = Vec3::splat(f32::INFINITY);
+    let mut bmax = Vec3::splat(f32::NEG_INFINITY);
+    for &p in points {
+        bmin = bmin.min(p);
+        bmax = bmax.max(p);
+    }
+    let span = (bmax - bmin).max(Vec3::splat(0.25));
+    let mut density = vec![0.0f32; n3];
+    let idx_of = |x: usize, y: usize, z: usize| -> usize { (y * res + z) * res + x };
+
+    let mut coords = Vec::with_capacity(points.len());
+    for &p in points {
+        let f = (p - bmin) / span;
+        let x = ((f.x * (res - 1) as f32).round() as usize).min(res - 1);
+        let y = ((f.y * (res - 1) as f32).round() as usize).min(res - 1);
+        let z = ((f.z * (res - 1) as f32).round() as usize).min(res - 1);
+        density[idx_of(x, y, z)] += 0.22;
+        coords.push((x, y, z));
+    }
+
+    // Top-down cumulative sky attenuation propagation
+    let mut accum = vec![0.0f32; n3];
+    for y in (0..res).rev() {
+        for z in 0..res {
+            for x in 0..res {
+                let id = idx_of(x, y, z);
+                let above_att = if y + 1 < res {
+                    let c = accum[idx_of(x, y + 1, z)];
+                    let l = accum[idx_of(x.saturating_sub(1), y + 1, z)];
+                    let r = accum[idx_of((x + 1).min(res - 1), y + 1, z)];
+                    let b = accum[idx_of(x, y + 1, z.saturating_sub(1))];
+                    let f = accum[idx_of(x, y + 1, (z + 1).min(res - 1))];
+                    0.86 * (0.40 * c + 0.15 * (l + r + b + f))
+                } else {
+                    0.0
+                };
+                accum[id] = density[id] + above_att;
+            }
+        }
+    }
+
+    let ao_per_point = coords
+        .into_iter()
+        .map(|(x, y, z)| (0.18 + 0.82 * (-accum[idx_of(x, y, z)] * 1.28).exp()).clamp(0.18, 1.0))
+        .collect();
+    (ao_per_point, accum)
+}
+
+/// Synthesizes dense terminal compound twig clusters (`5-6` order sympodial shoots, `6x-8x`
+/// density with `~2.5x` smaller cards), `openShoots` bloom masking, voxel canopy sky-AO,
+/// `bladeContours` silhouette bounds, and volumetric rational pruning.
+#[must_use]
+pub fn generate_dense_crown(
+    skeleton: &BranchSkeleton,
+    config: &DenseCrownConfig,
+    seed: u64,
+) -> DenseCrownOutput {
+    let mut rng = SeedTreeRng::from_seed(seed ^ 0xDE45_C001);
+    let mut canopy_mesh = BotanicalMeshSurface {
+        is_open_surface: true,
+        ..Default::default()
+    };
+
+    let blade_contours: Vec<BladeContourRow> = (0..8)
+        .map(|r| {
+            let v = (r as f32 + 0.5) / 8.0;
+            let hw = 0.46 * (v * PI).sin().powf(0.55);
+            BladeContourRow {
+                left_u: 0.5 - hw,
+                right_u: 0.5 + hw,
+            }
+        })
+        .collect();
+
+    let mult = usize::from(config.terminal_multiplier.clamp(4, 10));
+    let card_sz = config.base_card_size_m.clamp(0.06, 0.35);
+
+    let mut card_centers = Vec::new();
+    let mut card_dirs = Vec::new();
+    let mut card_pivots = Vec::new();
+    let mut card_phases = Vec::new();
+    let mut card_is_tip = Vec::new();
+
+    for br in &skeleton.branches {
+        if br.order.as_u8() == 0 || br.nodes.len() < 2 {
+            continue;
+        }
+        let n_nodes = br.nodes.len();
+        let start_i = if br.order.as_u8() == 1 { n_nodes / 2 } else { 0 };
+        for ni in start_i..n_nodes {
+            let node = &br.nodes[ni];
+            let base = Vec3::from_array(node.pos);
+            let tan = Vec3::from_array(node.tangent).normalize_or(Vec3::Y);
+            let side = tan.cross(Vec3::Y).normalize_or(Vec3::X);
+            let up = side.cross(tan).normalize_or(Vec3::Y);
+
+            // Spawn order-5/6 sympodial sub-shoots at terminal twig nodes
+            let shoots_here = if br.order.as_u8() >= 2 { mult } else { (mult / 2).max(2) };
+            for s in 0..shoots_here {
+                let frac = s as f32 / shoots_here.max(1) as f32;
+                let az = s as f32 * GOLDEN_ANGLE_RAD + rng.range_f32(-0.3, 0.3);
+                let (sa, ca) = az.sin_cos();
+                let layout_bank = match config.layout {
+                    ConiferBranchletLayout::Whorl | ConiferBranchletLayout::Spur => 0.45,
+                    ConiferBranchletLayout::Ranks | ConiferBranchletLayout::Fir => 0.15,
+                    ConiferBranchletLayout::Sequoia | ConiferBranchletLayout::Fan => 0.25,
+                    _ => 0.35,
+                };
+                let shoot_dir = (tan * (0.55 + 0.35 * ca)
+                    + side * (sa * (0.6 + layout_bank))
+                    + up * (ca * layout_bank + rng.range_f32(-0.15, 0.25)))
+                .normalize_or(Vec3::Y);
+                let reach = card_sz * (0.9 + 1.6 * frac);
+                let raw_pt = base + shoot_dir * reach;
+                let pruned_pt = rational_prune_point(
+                    raw_pt,
+                    config.height_cap_m,
+                    config.width_cap_m,
+                    config.depth_cap_m,
+                );
+                card_centers.push(pruned_pt);
+                card_dirs.push(shoot_dir);
+                card_pivots.push(br.pivot_pos);
+                card_phases.push(br.phase_offset + s as f32 * 0.37);
+                card_is_tip.push(frac > 0.65);
+            }
+        }
+    }
+
+    let open_shoots = compute_open_shoots_mask(&card_centers);
+    let (sky_ao, voxel_sky_ao) =
+        evaluate_canopy_voxel_sky_ao(&card_centers, config.voxel_resolution);
+
+    for (i, &center) in card_centers.iter().enumerate() {
+        let dir = card_dirs[i];
+        let right = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = right.cross(dir).normalize_or(Vec3::Y);
+        let ao = sky_ao.get(i).copied().unwrap_or(0.8);
+        let open = open_shoots.get(i).copied().unwrap_or(0.5);
+        let tint_base = if card_is_tip[i] || open > 0.72 {
+            config.tips_rgb
+        } else {
+            config.foliage_rgb
+        };
+        let shade = 0.72 + 0.28 * ao;
+        let col = [
+            (tint_base[0] * shade).clamp(0.0, 1.0),
+            (tint_base[1] * shade).clamp(0.0, 1.0),
+            (tint_base[2] * shade).clamp(0.0, 1.0),
+            ao,
+        ];
+        let hw = card_sz * 0.5;
+        let hl = card_sz * if config.is_conifer { 1.15 } else { 1.05 };
+        // Crossed 2-plane 3D cluster for volumetric silhouette from all angles
+        let base_v = canopy_mesh.positions.len() as u32;
+        let c0 = blade_contours[1];
+        let c1 = blade_contours[6];
+        let pts = [
+            center - right * hw * (c0.right_u - c0.left_u),
+            center + right * hw * (c0.right_u - c0.left_u),
+            center - right * hw * (c1.right_u - c1.left_u) + up * hl,
+            center + right * hw * (c1.right_u - c1.left_u) + up * hl,
+        ];
+        let uvs = [[c0.left_u, 0.0], [c0.right_u, 0.0], [c1.left_u, 1.0], [c1.right_u, 1.0]];
+        let wind = TreeWindVertexAttrib {
+            branch_pivot_pos: card_pivots[i],
+            hierarchy_order: 3,
+            stiffness: 0.12,
+            leaf_flutter: 0.85,
+            phase_offset: card_phases[i],
+        };
+        for (p, uv) in pts.into_iter().zip(uvs.into_iter()) {
+            canopy_mesh.positions.push(p.to_array());
+            canopy_mesh.normals.push(dir.to_array());
+            canopy_mesh.uvs.push(uv);
+            canopy_mesh.colors.push(col);
+            canopy_mesh.wind_attribs.push(wind);
+        }
+        canopy_mesh.indices.extend_from_slice(&[
+            base_v,
+            base_v + 1,
+            base_v + 2,
+            base_v + 1,
+            base_v + 3,
+            base_v + 2,
+        ]);
+    }
+
+    DenseCrownOutput {
+        card_count: card_centers.len(),
+        canopy_mesh,
+        open_shoots,
+        blade_contours,
+        voxel_sky_ao,
+    }
 }
 
 fn mesh_skeleton_tubes(skeleton: &BranchSkeleton, bark_rgb: [f32; 3]) -> BotanicalMeshSurface {
@@ -3526,5 +4142,68 @@ mod tests {
         assert!(arbor.char_fraction >= 0.65);
         assert!(arbor.foliage_health < 0.35);
         assert!(arbor.emissive_glow > 0.1);
+    }
+
+    #[test]
+    fn from_dna_generates_diverse_catalog_categories_and_dense_crown() {
+        let tbl = SpeciesDnaTable::embedded();
+        let env = PlanetEnvelope::earth_temperate();
+
+        for cat in [
+            SpeciesCategory::Tree,
+            SpeciesCategory::Shrub,
+            SpeciesCategory::Wildflower,
+            SpeciesCategory::Grass,
+            SpeciesCategory::Crop,
+            SpeciesCategory::Fern,
+            SpeciesCategory::Nature,
+            SpeciesCategory::Scenery,
+            SpeciesCategory::Rock,
+            SpeciesCategory::Mineral,
+        ] {
+            let hits = tbl.search(&crate::arbor_catalog::SpeciesQuery {
+                category: Some(cat),
+                limit: Some(2),
+                ..Default::default()
+            });
+            assert!(!hits.is_empty(), "missing category {cat:?}");
+            let view = tbl.view(usize::from(hits[0])).unwrap();
+            let out = ArborGenerator::from_dna(&view, &env, 35.0, 170, None, 101);
+            assert!(
+                out.bark_mesh.triangle_count() > 0,
+                "from_dna produced empty bark/mesh for {:?} ({})",
+                cat,
+                view.common_name
+            );
+        }
+
+        // Dense crown test across all 12 conifer layouts + pruning + sky AO
+        let tree = ArborGenerator::generate(
+            &FloraGenome::from_species(TreeSpeciesPreset::AlpinePine),
+            &env,
+            1.0,
+            None,
+            77,
+        );
+        for layout in ConiferBranchletLayout::ALL {
+            let dense = generate_dense_crown(
+                &tree.skeleton,
+                &DenseCrownConfig {
+                    is_conifer: true,
+                    layout,
+                    base_card_size_m: 0.16,
+                    terminal_multiplier: 6,
+                    voxel_resolution: 24,
+                    ..DenseCrownConfig::default()
+                },
+                77,
+            );
+            assert!(dense.card_count > 40);
+            assert_eq!(dense.open_shoots.len(), dense.card_count);
+            assert_eq!(dense.blade_contours.len(), 8);
+            assert_eq!(dense.voxel_sky_ao.len(), 24 * 24 * 24);
+        }
+        let pruned = rational_prune_point(Vec3::new(15.0, 25.0, -15.0), 18.0, 8.0, 8.0);
+        assert!(pruned.y < 18.0 && pruned.x < 8.0 && pruned.z > -8.0);
     }
 }

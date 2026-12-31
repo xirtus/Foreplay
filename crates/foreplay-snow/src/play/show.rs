@@ -141,7 +141,7 @@ fn wade_setup(p: &mut Play, m: &mut [Vec3; 4]) {
         }
         x += 0.42;
     }
-    p.warp(Vec2::new(-3.4, 9.7), -std::f32::consts::FRAC_PI_2);
+    p.warp(Vec2::new(-3.2, 9.7), -std::f32::consts::FRAC_PI_2);
     m[0] = Vec3::new(7.0, 0.0, 9.4);
 }
 fn wade_on(c: &mut Ctx) {
@@ -175,57 +175,51 @@ fn gloves_setup(p: &mut Play, _: &mut [Vec3; 4]) {
     p.warp(Vec2::new(1.6, 4.3), std::f32::consts::PI);
     p.pitch = -0.75;
 }
+/// Take snow with both hands: until they begin to press it.
+fn take(c: &mut Ctx) {
+    if c.p.cast.you.is_some() {
+        c.p.pitch = -0.75;
+        c.i.scoop = c.p.cast.kg == 0.0;
+        c.done = c.p.cast.you.as_ref().and_then(|y| y.now.ball).is_some_and(|b| b.pressed > 0.0);
+    } else {
+        scoop(c);
+    }
+}
+/// Press it, until it is a ball.
+fn press(c: &mut Ctx) {
+    pack(c);
+    c.done = c.p.has_a_ball();
+}
+/// Take snow and press it, in one go.
+fn make(c: &mut Ctx) {
+    take(c);
+    c.done = c.p.has_a_ball();
+}
+/// Throw it at `to`, until it flies.
+fn throw(c: &mut Ctx, to: Vec3) {
+    look(c.p, to);
+    let own = c.p.cast.you.is_some();
+    c.i.fire = if own { c.p.cast.kg > 0.0 } else { c.t < 0.45 };
+    c.done = own && c.p.cast.kg == 0.0;
+}
 const GLOVES: &[Beat] = &[
     beat(
-        0.8,
-        "The glove is sixteen capsules. They push the snow, and the palm keeps what it catches.",
-        Cam::Eye,
-        idle,
+        7.0,
+        "Both hands go in, close, and keep what is between them. The hole stays.",
+        Cam::Walker([1.25, 0.95, 2.5], [0.0, 0.78, 0.2], 44.0),
+        take,
     ),
     beat(
-        2.4,
-        "The glove is sixteen capsules. They push the snow, and the palm keeps what it catches.",
-        Cam::Eye,
-        scoop,
+        3.4,
+        "Three squeezes, the ball turned each time: smaller, denser, rounder.",
+        Cam::Walker([-0.75, 1.45, 1.55], [0.0, 1.22, 0.15], 38.0),
+        press,
     ),
     beat(
-        1.2,
-        "A handful is a mass in kilograms and a distance field. Fingers close until they touch it.",
-        Cam::Eye,
-        pack,
-    ),
-    beat(
-        1.8,
-        "Digging leaves the hole. Its walls stand where the snow is bonded and slump where it is loose.",
-        Cam::Eye,
-        |c| {
-            c.p.yaw = std::f32::consts::PI + 0.25;
-            scoop(c)
-        },
-    ),
-    beat(
-        1.2,
-        "Two fields become one: a smooth minimum joins them while the hands press.",
-        Cam::Eye,
-        pack,
-    ),
-    beat(
-        1.8,
-        "Two fields become one: a smooth minimum joins them while the hands press.",
-        Cam::Eye,
-        |c| {
-            c.p.yaw = std::f32::consts::PI - 0.25;
-            scoop(c)
-        },
-    ),
-    beat(
-        2.2,
-        "More handfuls. The ball is heavier, denser and rounder, and the wool has snow in it.",
-        Cam::Eye,
-        |c| {
-            c.p.pitch = -0.55;
-            c.i.pack = c.first || (c.t > 1.0 && c.t - c.dt <= 1.0);
-        },
+        2.6,
+        "Three squeezes, the ball turned each time: smaller, denser, rounder.",
+        Cam::Walker([-0.75, 1.45, 1.55], [0.0, 1.22, 0.15], 38.0),
+        |c| c.p.pitch = -0.5,
     ),
 ];
 
@@ -233,78 +227,65 @@ const GLOVES: &[Beat] = &[
 fn impact_setup(p: &mut Play, m: &mut [Vec3; 4]) {
     let (c, n) = board(p);
     let at = c + n * 5.2;
-    p.warp(Vec2::new(at.x, at.z), 0.0);
+    p.warp(Vec2::new(at.x, at.z), n.x.atan2(n.z));
     m[0] = c + Vec3::new(0.05, 0.06, 0.0);
     m[1] = n;
     // the middle of the long crenellated wall, low down
     let w = Vec3::new(0.0, 0.0, 7.8);
     m[2] = Vec3::new(w.x, p.snow.f.surf(w.x, w.z) + 0.45, w.z);
 }
-/// Make a ball while looking down, then turn to the target.
-fn make_ball(c: &mut Ctx) {
-    c.p.pitch = -0.75;
-    scoop(c);
-}
-fn aim_board(c: &mut Ctx) {
-    let t = c.mark[0];
-    look(c.p, t);
-    c.i.fire = c.t < 0.45;
-}
 fn wall_spot(c: &mut Ctx) {
     if c.first {
         let w = c.mark[2];
-        c.p.warp(Vec2::new(w.x + 0.6, w.z - 5.0), 0.0);
+        c.p.warp(Vec2::new(w.x + 0.6, w.z - 5.0), std::f32::consts::PI);
     }
-}
-fn aim_wall(c: &mut Ctx) {
-    let t = c.mark[2];
-    look(c.p, t);
-    c.i.fire = c.t < 0.5;
 }
 const IMPACT: &[Beat] = &[
     beat(
-        2.2,
-        "About a quarter of a kilo, pressed hard.",
-        Cam::Eye,
-        make_ball,
+        9.0,
+        "About a tenth of a kilo, pressed hard.",
+        Cam::Walker([1.65, 1.15, 2.45], [0.1, 0.8, 0.1], 44.0),
+        make,
     ),
     beat(
-        0.6,
-        "About a quarter of a kilo, pressed hard.",
-        Cam::Eye,
-        pack,
+        3.6,
+        "Thrown at the board: part sticks as a splat, the rest breaks into lumps whose sizes follow a power law.",
+        Cam::Walker([-2.3, 1.5, 1.7], [0.7, 0.85, 0.5], 48.0),
+        |c| {
+            let to = c.mark[0];
+            throw(c, to)
+        },
     ),
     beat(
         2.4,
         "Thrown at the board: part sticks as a splat, the rest breaks into lumps whose sizes follow a power law.",
         Cam::Board,
-        aim_board,
+        idle,
     ),
     beat(
-        2.0,
+        9.0,
         "Walls are a volume, not a mesh. Knock out the bottom and what has lost its footing comes down.",
-        Cam::Eye,
+        Cam::At([2.4, 1.2, 5.4], [0.5, 0.75, 2.8], 46.0),
         |c| {
             wall_spot(c);
-            make_ball(c)
+            make(c)
         },
     ),
-    beat(0.5, "", Cam::Eye, pack),
     beat(
-        2.2,
+        3.6,
         "Walls are a volume, not a mesh. Knock out the bottom and what has lost its footing comes down.",
-        Cam::At([1.6, 0.9, 6.3], [0.0, 0.5, 7.8], 46.0),
+        Cam::At([-1.4, 1.7, 0.6], [0.3, 0.7, 5.0], 50.0),
         aim_wall,
     ),
-    beat(2.0, "", Cam::Eye, make_ball),
-    beat(0.5, "", Cam::Eye, pack),
-    beat(
-        2.6,
-        "",
-        Cam::At([1.6, 0.9, 6.3], [0.0, 0.5, 7.8], 46.0),
-        aim_wall,
-    ),
+    beat(2.4, "", Cam::At([1.6, 0.9, 6.3], [0.0, 0.5, 7.8], 46.0), idle),
+    beat(9.0, "", Cam::At([-1.5, 1.0, 4.4], [0.6, 0.75, 2.8], 46.0), make),
+    beat(3.6, "", Cam::At([4.6, 1.5, 3.6], [0.4, 0.7, 5.2], 52.0), aim_wall),
+    beat(2.8, "", Cam::At([1.6, 0.9, 6.3], [0.0, 0.5, 7.8], 46.0), idle),
 ];
+fn aim_wall(c: &mut Ctx) {
+    let to = c.mark[2];
+    throw(c, to);
+}
 
 // ---- 4: shovel ----
 fn shovel_setup(p: &mut Play, m: &mut [Vec3; 4]) {
@@ -570,6 +551,8 @@ const SNOWMAN: &[Beat] = &[
 fn plough_setup(p: &mut Play, _: &mut [Vec3; 4]) {
     p.wall(Vec2::new(3.2, 6.6), Vec2::new(3.5, 10.4), 1.1, 0.34, false);
     p.warp(Vec2::new(-11.8, 8.2), -std::f32::consts::FRAC_PI_2);
+    // Somebody sits in it from the first picture on.
+    p.toggle_cat();
 }
 fn drive(c: &mut Ctx) {
     if c.first && !c.p.cat.on {
@@ -582,7 +565,7 @@ const PLOUGH: &[Beat] = &[
     beat(
         3.6,
         "The blade cuts the column, rolls it into a wave and sheds windrows.",
-        Cam::Cat(-3.0, 4.6, 1.35, 1.3),
+        Cam::Cat(-4.6, 3.0, 1.7, 1.3),
         drive,
     ),
     beat(
@@ -598,12 +581,12 @@ const PLOUGH: &[Beat] = &[
         drive,
     ),
     beat(
-        3.4,
+        2.8,
         "And through a wall.",
         Cam::At([7.4, 1.9, 4.3], [3.4, 0.6, 8.3], 42.0),
         drive,
     ),
-    beat(3.6, "", Cam::Cat(-4.4, -2.6, 2.1, 1.2), |c| {
+    beat(3.6, "", Cam::Cat(-4.8, -0.6, 2.7, 1.2), |c| {
         c.i.walk = Vec2::new(if c.k < 0.6 { 0.8 } else { 0.0 }, -0.12);
     }),
 ];
@@ -645,7 +628,7 @@ const IGLOO: &[Beat] = &[
     beat(
         22.0,
         "Blocks come out of the floor. The spiral ramps up from the first course, so every joint is a shared edge.",
-        Cam::Orbit(4.2, 2.3, 1.2, 0.5, 0.05),
+        Cam::Orbit(4.2, 2.3, 1.5, 0.5, 0.05),
         |c| set_blocks(c, 0.9),
     ),
     beat(

@@ -15,6 +15,7 @@ use crate::living::story::{EventId, What};
 use crate::living::trust::Pledge;
 use crate::living::ways::{Part, Vice};
 use crate::living::world::{Purse, World};
+use std::time::Instant;
 
 pub const CAR: i64 = 260_000;
 
@@ -26,12 +27,37 @@ pub struct Offer {
     pub with: Vec<(FactId, f32)>,
 }
 
-/// Everything somebody could do now.
-#[derive(Debug, Default)]
-struct Offers(Vec<Offer>);
+/// Zero-allocation offer stored inside [`OfferArena`] while weighing a person.
+#[derive(Clone, Copy, Debug)]
+struct RawOffer {
+    task: TaskId,
+    act: Act,
+    place: PlaceId,
+    lasts: Time,
+    why_start: u32,
+    why_end: u32,
+    with_start: u32,
+    with_end: u32,
+    extra_with: Option<(FactId, f32)>,
+}
 
-impl Offers {
-    fn add(
+/// Reused scratch storage for `weigh_person_into` / `decide_arena`: zero heap
+/// allocations per decision after warmup.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OfferArena {
+    items: Vec<RawOffer>,
+    whys: Vec<Why>,
+    withs: Vec<(FactId, f32)>,
+}
+
+impl OfferArena {
+    pub(crate) fn clear(&mut self) {
+        self.items.clear();
+        self.whys.clear();
+        self.withs.clear();
+    }
+
+    pub(crate) fn add(
         &mut self,
         task: TaskId,
         act: Act,
@@ -41,17 +67,78 @@ impl Offers {
         with: &[(FactId, f32)],
     ) {
         if let Some(place) = place {
-            self.0.push(Offer {
+            let why_start = self.whys.len() as u32;
+            self.whys.extend_from_slice(why);
+            let why_end = self.whys.len() as u32;
+            let with_start = self.withs.len() as u32;
+            self.withs.extend_from_slice(with);
+            let with_end = self.withs.len() as u32;
+            self.items.push(RawOffer {
                 task,
-                plan: Plan {
-                    act,
-                    place,
-                    lasts,
-                    why: why.to_vec(),
-                },
-                with: with.to_vec(),
+                act,
+                place,
+                lasts,
+                why_start,
+                why_end,
+                with_start,
+                with_end,
+                extra_with: None,
             });
         }
+    }
+
+    pub(crate) fn to_offers(&self) -> Vec<Offer> {
+        self.items
+            .iter()
+            .map(|o| {
+                let mut with = self.withs[o.with_start as usize..o.with_end as usize].to_vec();
+                if let Some(ew) = o.extra_with {
+                    with.push(ew);
+                }
+                Offer {
+                    task: o.task,
+                    plan: Plan {
+                        act: o.act,
+                        place: o.place,
+                        lasts: o.lasts,
+                        why: self.whys[o.why_start as usize..o.why_end as usize].to_vec(),
+                    },
+                    with,
+                }
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct WhyBuf {
+    data: [Why; 8],
+    len: usize,
+}
+
+impl WhyBuf {
+    fn new(first: Why) -> Self {
+        let mut data = [Why::Hungry; 8];
+        data[0] = first;
+        Self { data, len: 1 }
+    }
+
+    fn empty() -> Self {
+        Self {
+            data: [Why::Hungry; 8],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, w: Why) {
+        if self.len < self.data.len() {
+            self.data[self.len] = w;
+            self.len += 1;
+        }
+    }
+
+    fn as_slice(&self) -> &[Why] {
+        &self.data[..self.len]
     }
 }
 
@@ -68,9 +155,91 @@ impl World {
             return;
         }
         self.tally.decisions += 1;
-        let offers = self.weigh_person(id);
+        if self.prof_on {
+            self.adv_prof.decisions += 1;
+        }
+        let t_w = self.prof_on.then(Instant::now);
+        self.weigh_person_into(id);
+        if let Some(t) = t_w {
+            self.adv_prof.weigh_ns += t.elapsed().as_nanos() as u64;
+        }
         self.go_hungry(id);
-        self.decide(id, offers);
+        let t_d = self.prof_on.then(Instant::now);
+        self.decide_arena(id);
+        if let Some(t) = t_d {
+            self.adv_prof.decide_ns += t.elapsed().as_nanos() as u64;
+        }
+    }
+
+    pub(crate) fn decide_arena(&mut self, id: Id) {
+        let arena = std::mem::take(&mut self.offers);
+        let now = f64::from(self.now);
+        let mut inline = [0.0f32; 64];
+        let mut spill = Vec::new();
+        let n = arena.items.len();
+        let scores: &mut [f32] = if n <= inline.len() {
+            &mut inline[..n]
+        } else {
+            spill.resize(n, 0.0);
+            &mut spill
+        };
+        let mut tmp_with = [(FactId(0), 0.0f32); 8];
+        let mut tmp_spill = Vec::new();
+        let mut look = self.beings[id as usize].brain.look(now);
+        for (i, o) in arena.items.iter().enumerate() {
+            let base = &arena.withs[o.with_start as usize..o.with_end as usize];
+            let slice: &[(FactId, f32)] = match o.extra_with {
+                None => base,
+                Some(ew) if base.len() < tmp_with.len() => {
+                    tmp_with[..base.len()].copy_from_slice(base);
+                    tmp_with[base.len()] = ew;
+                    &tmp_with[..base.len() + 1]
+                }
+                Some(ew) => {
+                    tmp_spill.clear();
+                    tmp_spill.extend_from_slice(base);
+                    tmp_spill.push(ew);
+                    &tmp_spill
+                }
+            };
+            scores[i] = look.offer(o.task, o.place, slice);
+        }
+        let outcome = look.choose();
+        match outcome {
+            Choice::Start(d) => {
+                let best = arena
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| o.task == d.task && o.place == d.target)
+                    .map(|(i, _)| (i, scores[i]))
+                    .reduce(|a, b| if b.1 > a.1 { b } else { a })
+                    .map(|(i, _)| i);
+                let chosen = best.map(|i| {
+                    let o = arena.items[i];
+                    Plan {
+                        act: o.act,
+                        place: o.place,
+                        lasts: o.lasts,
+                        why: arena.whys[o.why_start as usize..o.why_end as usize].to_vec(),
+                    }
+                });
+                self.offers = arena;
+                if let Some(plan) = chosen {
+                    self.beings[id as usize].pressed = self.pressure(id);
+                    self.set_off(id, plan);
+                }
+            }
+            Choice::Keep => {
+                self.offers = arena;
+                let until = self.beings[id as usize].until;
+                self.alarm(id, until);
+            }
+            Choice::Nothing => {
+                self.offers = arena;
+                self.start(id, Act::Idle, 20 * MINUTE);
+            }
+        }
     }
 
     /// Lets the brain choose, and sets off. While something is going on it may
@@ -120,7 +289,8 @@ impl World {
     /// What somebody weighs now, best first, and what speaks for each.
     pub fn weighing(&mut self, id: Id) -> Vec<(String, f32, Vec<Reason>)> {
         let offers = if self.is_person(id) {
-            self.weigh_person(id)
+            self.weigh_person_into(id);
+            self.offers.to_offers()
         } else {
             self.weigh_animal(id)
         };
@@ -139,12 +309,14 @@ impl World {
         out
     }
 
-    fn weigh_person(&mut self, id: Id) -> Vec<Offer> {
+    fn weigh_person_into(&mut self, id: Id) {
         let Town {
             facts: f, tasks: t, ..
         } = town();
         let now = self.now;
         let h = hour(now);
+        let mut w = std::mem::take(&mut self.offers);
+        w.clear();
         // A wound that somebody should look at, or an illness without one.
         let open = self.who(id).worst_open().map(|i| i.bad);
         let care = match open {
@@ -198,7 +370,6 @@ impl World {
             (f.dark, dark(now)),
             (f.awake, rested),
         ];
-        let mut w = Offers::default();
         let near = |k: PlaceKind| self.nearest(at, town, k);
         let part = Habits::part(h);
         let habit = |task: TaskId, place: PlaceId| (f.habit, p.habits.pull(part, task.0, place));
@@ -319,16 +490,17 @@ impl World {
         }
         need_money |= home.is_none() && p.money < self.meal_price(town) * 3;
         let broke = u8::from(need_money).into();
-        let mut chain = vec![Why::Hungry];
+        let mut chain = WhyBuf::new(Why::Hungry);
         if need_money {
-            chain.extend([Why::NoFood, Why::NoMoney]);
+            chain.push(Why::NoFood);
+            chain.push(Why::NoMoney);
             if (11.0..14.0).contains(&h) || (17.0..20.5).contains(&h) {
                 w.add(
                     t.soup,
                     Act::Soup,
                     near(PlaceKind::Chapel),
                     40 * MINUTE,
-                    &chain,
+                    chain.as_slice(),
                     &[],
                 );
             }
@@ -387,11 +559,11 @@ impl World {
         {
             if let Some((place, heard)) = self.employer_to_ask(id) {
                 let mut why = if need_money {
-                    chain.clone()
+                    chain
                 } else if poor > 0.5 {
-                    vec![Why::LowMoney]
+                    WhyBuf::new(Why::LowMoney)
                 } else {
-                    vec![]
+                    WhyBuf::empty()
                 };
                 why.push(Why::NoJob);
                 if heard {
@@ -402,7 +574,7 @@ impl World {
                     Act::SeekWork,
                     Some(place),
                     25 * MINUTE,
-                    &why,
+                    why.as_slice(),
                     &[(f.heard, u8::from(heard).into())],
                 );
             } else {
@@ -412,10 +584,11 @@ impl World {
 
         // ---- money some other way ----
         if p.money < 1_500 && poor > 0.8 && !on_shift {
-            let mut why = chain.clone();
-            if !need_money {
-                why = vec![Why::LowMoney];
-            }
+            let mut why = if need_money {
+                chain
+            } else {
+                WhyBuf::new(Why::LowMoney)
+            };
             if p.job.is_none() {
                 why.push(Why::NoJob);
             }
@@ -435,14 +608,14 @@ impl World {
                             && f.town == town
                     });
                 if let Some(tie) = friend.max_by(|a, b| a.like.total_cmp(&b.like)) {
-                    let mut why = why.clone();
+                    let mut why = why;
                     why.push(Why::AFriendMightHelp);
                     w.add(
                         t.ask,
                         Act::Ask(tie.who),
                         Some(self.beings[tie.who as usize].at),
                         15 * MINUTE,
-                        &why,
+                        why.as_slice(),
                         &[],
                     );
                 }
@@ -453,7 +626,7 @@ impl World {
                     Act::SellCar,
                     near(PlaceKind::Garage).filter(|&g| self.open(g)),
                     30 * MINUTE,
-                    &why,
+                    why.as_slice(),
                     &[],
                 );
             }
@@ -463,14 +636,21 @@ impl World {
             if bent > 0.5 && health > 0.6 {
                 why.push(Why::NothingToLose);
                 let tempted = [(f.temptation, bent)];
-                w.add(t.steal, Act::Steal, shop, 12 * MINUTE, &why, &tempted);
+                w.add(
+                    t.steal,
+                    Act::Steal,
+                    shop,
+                    12 * MINUTE,
+                    why.as_slice(),
+                    &tempted,
+                );
                 if n.bold > 0.45 && bent > 0.55 {
                     w.add(
                         t.mug,
                         Act::Mug,
                         self.robbers_corner(id),
                         70 * MINUTE,
-                        &why,
+                        why.as_slice(),
                         &tempted,
                     );
                 }
@@ -480,7 +660,7 @@ impl World {
                         Act::Burgle,
                         self.empty_home(id),
                         20 * MINUTE,
-                        &why,
+                        why.as_slice(),
                         &tempted,
                     );
                 }
@@ -652,6 +832,16 @@ impl World {
                     &[habit(t.visit, place)],
                 );
             }
+            if self.rules.outdoors > 0.0 && (7.0..23.0).contains(&h) {
+                w.add(
+                    t.square,
+                    Act::Park,
+                    near(PlaceKind::Park),
+                    45 * MINUTE,
+                    &[if p.lonely > p.bored { Why::Lonely } else { Why::Bored }],
+                    &[(f.outdoors, self.rules.outdoors)],
+                );
+            }
             if (7.0..20.0).contains(&h) {
                 let park = near(PlaceKind::Park);
                 w.add(
@@ -756,9 +946,9 @@ impl World {
         );
         // Keeps an eye on the clock before a shift.
         if let Some(l) = leaves {
-            for o in &mut w.0 {
-                if matches!(o.plan.act, Act::Idle | Act::Eat) && o.plan.place == at {
-                    o.plan.lasts = o.plan.lasts.min((l - now).max(3 * MINUTE));
+            for o in &mut w.items {
+                if matches!(o.act, Act::Idle | Act::Eat) && o.place == at {
+                    o.lasts = o.lasts.min((l - now).max(3 * MINUTE));
                 }
             }
         }
@@ -770,25 +960,19 @@ impl World {
         };
         let reach = 3.0 * HOUR as f32 / self.rules.pace * speed;
         let from = self.land.places[at as usize].pos;
-        w.0.retain(|o| {
-            let to = o.plan.place;
+        w.items.retain(|o| {
+            let to = o.place;
             ![t.park, t.bar, t.fish, t.berries, t.game].contains(&o.task)
                 || to == at
                 || self.land.places[to as usize].pos.distance(from) < reach
-                    && self
-                        .land
-                        .route(at, to)
-                        .iter()
-                        .map(|l| l.length())
-                        .sum::<f32>()
-                        < reach
+                    && self.land.route_dist(at, to) < reach
         });
         // Nobody goes for fun to where they are afraid.
         if !self.beings[id as usize].fear.is_empty() {
-            for o in &mut w.0 {
+            for o in &mut w.items {
                 if [t.park, t.bar, t.fish, t.berries, t.game].contains(&o.task) {
-                    let fear = self.peril_at(id, o.plan.place, now);
-                    o.with.push((f.fear, fear.min(1.0)));
+                    let fear = self.peril_at(id, o.place, now);
+                    o.extra_with = Some((f.fear, fear.min(1.0)));
                 }
             }
         }
@@ -796,7 +980,7 @@ impl World {
         for (fact, raw) in known {
             brain.set(fact, raw);
         }
-        w.0
+        self.offers = w;
     }
 
     /// Somebody with nothing to eat and nothing to buy it with says so once.
@@ -858,18 +1042,21 @@ impl World {
             return;
         }
         let now = f64::from(self.now);
-        let saw: Vec<Id> = self.land.places[place as usize]
-            .here
-            .iter()
-            .copied()
-            .filter(|&o| {
-                o != about
-                    && self.is_person(o)
-                    && !matches!(self.beings[o as usize].act, Act::Sleep)
-            })
-            .take(8)
-            .collect();
-        for o in saw {
+        let mut saw = [0 as Id; 8];
+        let mut n_saw = 0usize;
+        for &o in &self.land.places[place as usize].here {
+            if o != about
+                && self.is_person(o)
+                && !matches!(self.beings[o as usize].act, Act::Sleep)
+            {
+                saw[n_saw] = o;
+                n_saw += 1;
+                if n_saw == 8 {
+                    break;
+                }
+            }
+        }
+        for &o in &saw[..n_saw] {
             if self.who_mut(o).hearsay.learn(Word {
                 event,
                 about,
@@ -899,27 +1086,49 @@ impl World {
         self.warm(who, about, worth * weight * minds.max(0.1), because);
     }
 
+    #[inline]
+    fn pair_ties(&self, a: Id, b: Id) -> (Tie, Tie) {
+        let empty = |who: Id| Tie {
+            who,
+            trust: STRANGER,
+            ..Tie::default()
+        };
+        (
+            self.who(a).tie(b).copied().unwrap_or_else(|| empty(b)),
+            self.who(b).tie(a).copied().unwrap_or_else(|| empty(a)),
+        )
+    }
+
     /// Tells the best story it knows. It may come out wrong.
-    fn gossip(&mut self, teller: Id, to: Id, here: PlaceId) {
-        let now = f64::from(self.now);
+    /// Returns `true` if it may have changed ties (via jealousy or learning).
+    fn gossip(&mut self, teller: Id, to: Id, here: PlaceId, like_to: f32, trust_to: f32) -> bool {
         let (a, b) = (self.who(teller), self.who(to));
+        if a.hearsay.list.is_empty() {
+            return false;
+        }
+        let now = f64::from(self.now);
         // What a friend ought to know about the one they love comes first.
-        let theirs = a.hearsay.list.iter().find(|w| {
-            b.heart.partner == Some(w.about)
-                && w.about != teller
-                && self.book.events[w.event as usize].what == What::Flirted
-                && self.book.events[w.event as usize].who != teller
-                && b.hearsay.knows(w.event).is_none()
+        let theirs = b.heart.partner.and_then(|partner| {
+            a.hearsay.list.iter().find(|w| {
+                w.about == partner
+                    && w.about != teller
+                    && self.book.events[w.event as usize].what == What::Flirted
+                    && self.book.events[w.event as usize].who != teller
+                    && b.hearsay.knows(w.event).is_none()
+            })
         });
         let Some(word) = theirs
             .copied()
             .or_else(|| a.hearsay.worth_telling(teller, to, now, &b.hearsay))
         else {
-            return;
+            return false;
         };
         // Not everybody talks, and not to everybody.
         if !self.rng.chance(0.25 + 0.6 * self.who(teller).nature.social) {
-            return;
+            return false;
+        }
+        if self.prof_on {
+            self.adv_prof.gossip_told += 1;
         }
         let e = self.book.events[word.event as usize];
         let there = if word.about == e.who {
@@ -934,12 +1143,16 @@ impl World {
             1.0 - self.who(teller).nature.honest,
         );
         let (told, twist) = word.retold(teller, luck, how, loose, there);
-        let trust =
-            (0.2 + 0.3 * self.who(to).likes(teller) + 0.7 * self.trust(to, teller)).max(0.05);
-        if trust > 0.3 {
+        let trust = (0.2 + 0.3 * like_to + 0.7 * trust_to).max(0.05);
+        let mut changed = false;
+        if trust > 0.3 && self.partner(to).is_some() && e.what == What::Flirted {
             self.takes_it_badly(to, told.about, word.event);
+            changed = true;
         }
         if self.who_mut(to).hearsay.learn(told) {
+            if self.prof_on {
+                self.adv_prof.gossip_learned += 1;
+            }
             let mut because = word.event;
             if twist == Twist::Blame {
                 because = self.note(
@@ -953,13 +1166,15 @@ impl World {
             }
             self.judge(to, told.about, told.worth, 0.3 * trust, because);
             self.hears_of_danger(to, word.event, 0.7 * trust);
+            changed = true;
         }
+        changed
     }
 
     /// Friends pick up each other's habits.
-    fn swap_habits(&mut self, a: Id, b: Id) {
-        for (from, to) in [(a, b), (b, a)] {
-            if self.who(to).likes(from) > 0.4
+    fn swap_habits(&mut self, a: Id, b: Id, like_ab: f32, like_ba: f32) {
+        for (from, to, like_to_from) in [(a, b, like_ba), (b, a, like_ab)] {
+            if like_to_from > 0.4
                 && self.rng.chance(0.12)
                 && let Some(h) = self.who(from).habits.best().copied()
             {
@@ -993,6 +1208,9 @@ impl World {
     }
 
     pub(crate) fn nearest(&self, at: PlaceId, town: u16, kind: PlaceKind) -> Option<PlaceId> {
+        if let Some(res) = self.land.nearest_cached(at, town, kind) {
+            return res;
+        }
         let here = self.land.places[at as usize].pos;
         self.land.in_town(town, kind).min_by(|&a, &b| {
             self.land.places[a as usize]
@@ -1188,19 +1406,23 @@ impl World {
         if self.is_player(id) {
             return;
         }
-        let mut others: Vec<Id> = self.land.places[here as usize]
-            .here
-            .iter()
-            .copied()
-            .filter(|&o| {
-                o != id
-                    && self.is_person(o)
-                    && !matches!(
-                        self.beings[o as usize].act,
-                        Act::Sleep | Act::Jail | Act::Heal
-                    )
-            })
-            .collect();
+        let t_col = self.prof_on.then(Instant::now);
+        let mut others = std::mem::take(&mut self.meet_buf);
+        others.clear();
+        for &o in &self.land.places[here as usize].here {
+            if o != id
+                && self.is_person(o)
+                && !matches!(
+                    self.beings[o as usize].act,
+                    Act::Sleep | Act::Jail | Act::Heal
+                )
+            {
+                others.push(o);
+            }
+        }
+        if let Some(t) = t_col {
+            self.adv_prof.meet_collect_ns += t.elapsed().as_nanos() as u64;
+        }
         for _ in 0..3 {
             if others.is_empty() {
                 break;
@@ -1211,9 +1433,13 @@ impl World {
                 break;
             }
         }
+        self.meet_buf = others;
     }
 
     pub(crate) fn meet(&mut self, a: Id, b: Id, here: PlaceId) {
+        if self.prof_on {
+            self.adv_prof.meet_calls += 1;
+        }
         // The same two in the same room all day meet once. The player may go up to them again.
         let gap = if self.is_player(a) { HOUR } else { 6 * HOUR };
         if self
@@ -1223,6 +1449,10 @@ impl World {
         {
             return;
         }
+        if self.prof_on {
+            self.adv_prof.meets += 1;
+        }
+        let t_ties = self.prof_on.then(Instant::now);
         let (na, nb) = (self.who(a).nature, self.who(b).nature);
         let alike = 1.0
             - ((na.social - nb.social).abs()
@@ -1231,13 +1461,21 @@ impl World {
                 * 0.8;
         let now = self.now;
         let drink = self.who(a).drunk.max(self.who(b).drunk);
-        for (x, y, heat) in [(a, b, nb.hot), (b, a, na.hot)] {
-            let agree = 0.03 * self.who(x).values.alike(&self.who(y).values);
+        let agree = 0.03 * self.who(a).values.alike(&self.who(b).values);
+        let mut idxs = [0usize; 2];
+        for (slot, (x, y, heat)) in [(a, b, nb.hot), (b, a, na.hot)].into_iter().enumerate() {
             let smells = (self.who(y).grime - 0.8).max(0.0);
             let mood = self.rng.range(-0.55, 0.55);
-            let t = self.who_mut(x).tie_mut(y);
+            let (i, evicted) = self.who_mut(x).tie_mut_idx_ev(y);
+            if evicted && self.prof_on {
+                self.adv_prof.tie_evicts += 1;
+            }
+            idxs[slot] = i;
+            let t = &mut self.who_mut(x).ties[i];
             // A week or two without being asked, and it is forgotten.
-            t.irked *= (-(now.saturating_sub(t.met) as f32) / (8.0 * DAY as f32)).exp();
+            if t.irked > 0.0 {
+                t.irked *= (-(now.saturating_sub(t.met) as f32) / (8.0 * DAY as f32)).exp();
+            }
             let warm = 0.16 * (alike - 0.33) + 0.07 * mood
                 - 0.1 * (heat - 0.55).max(0.0)
                 - 0.06 * t.irked
@@ -1253,34 +1491,36 @@ impl World {
             let p = self.who_mut(x);
             p.lonely = (p.lonely - 0.16).max(0.0);
         }
+        let mut ta = self.who(a).ties[idxs[0]];
+        let mut tb = self.who(b).ties[idxs[1]];
         // An old debt is settled when there is money for it.
-        for (x, y) in [(a, b), (b, a)] {
-            let owed = self.who(x).tie(y).map_or(0, |t| t.owes);
-            if owed > 0 && self.who(x).money > owed * 3 && self.who(x).nature.honest > 0.3 {
-                let paid = self.pay(Purse::Person(x), Purse::Person(y), owed);
-                let because = self.who(x).tie(y).map_or(0, |t| t.because);
-                self.note(What::PaidBack, x, Some(y), Some(here), because, paid);
-                self.paid_back(x, y);
-            } else if owed > 0 {
-                let t = self.who_mut(y).tie_mut(x);
-                t.like = (t.like - 0.06).max(-1.0);
+        if ta.owes > 0 || tb.owes > 0 {
+            for (x, y, owed, because) in [(a, b, ta.owes, ta.because), (b, a, tb.owes, tb.because)]
+            {
+                if owed > 0 && self.who(x).money > owed * 3 && self.who(x).nature.honest > 0.3 {
+                    let paid = self.pay(Purse::Person(x), Purse::Person(y), owed);
+                    self.note(What::PaidBack, x, Some(y), Some(here), because, paid);
+                    self.paid_back(x, y);
+                } else if owed > 0 {
+                    let t = self.who_mut(y).tie_mut(x);
+                    t.like = (t.like - 0.06).max(-1.0);
+                }
             }
+            (ta, tb) = self.pair_ties(a, b);
         }
-        let (la, lb) = (self.who(a).likes(b), self.who(b).likes(a));
-        let known = self.who(a).tie(b).map_or(0.0, |t| t.known);
-        let friends = self.who(a).tie(b).is_some_and(|t| t.friends);
-        let trust = self.trust(a, b).min(self.trust(b, a));
-        if la.min(lb) > 0.42 && known > 0.5 && trust > 0.2 && !friends {
-            let why = self.who(a).tie(b).map_or(0, |t| t.because);
-            let e = self.note(What::Friends, a, Some(b), Some(here), why, 0);
+        let min_like = ta.like.min(tb.like);
+        let trust = ta.trust.min(tb.trust);
+        if min_like > 0.42 && ta.known > 0.5 && trust > 0.2 && !ta.friends {
+            let e = self.note(What::Friends, a, Some(b), Some(here), ta.because, 0);
             for (x, y) in [(a, b), (b, a)] {
                 let t = self.who_mut(x).tie_mut(y);
                 t.friends = true;
                 t.foes = false;
                 t.because = e;
             }
-        } else if la.min(lb) < -0.4 && !self.who(a).tie(b).is_some_and(|t| t.foes) {
-            let mut why = self.who(a).tie(b).map_or(0, |t| t.because);
+            (ta, tb) = self.pair_ties(a, b);
+        } else if min_like < -0.4 && !ta.foes {
+            let mut why = ta.because;
             if why == 0 {
                 // Nothing between them. Then one of them brought it along.
                 why = self.strained_by(a);
@@ -1296,18 +1536,18 @@ impl World {
                 t.foes = true;
                 t.because = e;
             }
+            (ta, tb) = self.pair_ties(a, b);
         }
-        if la.min(lb) < -0.38 {
-            let (angry, target) = if na.hot + self.who(a).drunk > nb.hot + self.who(b).drunk {
-                (a, b)
+        if min_like < -0.38 {
+            let (angry, target, why) = if na.hot + self.who(a).drunk > nb.hot + self.who(b).drunk {
+                (a, b, ta.because)
             } else {
-                (b, a)
+                (b, a, tb.because)
             };
             let p = self.who(angry);
-            let heat = p.nature.hot * 0.9 + p.drunk * 0.6 - la.min(lb) * 0.3;
-            let why = p.tie(target).map_or(0, |t| t.because);
+            let heat = p.nature.hot * 0.9 + p.drunk * 0.6 - min_like * 0.3;
             // After one round most people keep out of each other's way.
-            let fought = self.who(a).tie(b).map_or(0, |t| t.fought);
+            let fought = ta.fought;
             let again = fought > 0 && now - fought < 20 * DAY;
             let calm = (na.kind + nb.kind) * 0.5 - drink * 0.5;
             if fought > 0 && calm > 0.45 && now - fought > 2 * DAY && self.rng.chance(calm * 0.3) {
@@ -1318,6 +1558,9 @@ impl World {
                     t.like = 0.05;
                     t.because = e;
                 }
+                if let Some(t) = t_ties {
+                    self.adv_prof.meet_ties_ns += t.elapsed().as_nanos() as u64;
+                }
                 return;
             }
             if heat > 0.72
@@ -1327,49 +1570,99 @@ impl World {
                     .chance((heat - 0.62) * if again { 0.05 } else { 0.3 })
             {
                 self.fight(angry, target, here, why);
+                if let Some(t) = t_ties {
+                    self.adv_prof.meet_ties_ns += t.elapsed().as_nanos() as u64;
+                }
                 return;
             }
         }
+        if let Some(t) = t_ties {
+            self.adv_prof.meet_ties_ns += t.elapsed().as_nanos() as u64;
+        }
         // People who get along talk about others, and copy each other.
+        let t_gos = self.prof_on.then(Instant::now);
+        if ta.like > -0.1 && self.gossip(a, b, here, tb.like, tb.trust) {
+            (ta, tb) = self.pair_ties(a, b);
+        }
+        if tb.like > -0.1 && self.gossip(b, a, here, ta.like, ta.trust) {
+            (ta, tb) = self.pair_ties(a, b);
+        }
+        if let Some(t) = t_gos {
+            self.adv_prof.meet_gossip_ns += t.elapsed().as_nanos() as u64;
+        }
+        let t_soc = self.prof_on.then(Instant::now);
+        self.swap_habits(a, b, ta.like, tb.like);
         for (x, y) in [(a, b), (b, a)] {
-            if self.who(x).likes(y) > -0.1 {
-                self.gossip(x, y, here);
+            let (mut txy, mut tyx) = if x == a { (ta, tb) } else { (tb, ta) };
+            if tyx.sore != 0 && self.may_say_sorry(x, y, here) {
+                (ta, tb) = self.pair_ties(a, b);
+                (txy, tyx) = if x == a { (ta, tb) } else { (tb, ta) };
+            }
+            if txy.like >= 0.3 && tyx.trust >= 0.25 && self.may_comfort(x, y, here) {
+                (ta, tb) = self.pair_ties(a, b);
+                tyx = if x == a { tb } else { ta };
+            }
+            if tyx.like >= 0.12 && self.may_bring(x, y, here) {
+                (ta, tb) = self.pair_ties(a, b);
+                txy = if x == a { ta } else { tb };
+            }
+            if txy.trust >= 0.55 && !self.who(x).secrets.is_empty() && self.may_confide(x, y, here)
+            {
+                (ta, tb) = self.pair_ties(a, b);
+            }
+            if !self.who(x).secrets.is_empty() && self.may_tell_on(x, y, here) {
+                (ta, tb) = self.pair_ties(a, b);
             }
         }
-        self.swap_habits(a, b);
-        for (x, y) in [(a, b), (b, a)] {
-            self.may_say_sorry(x, y, here);
-            self.may_comfort(x, y, here);
-            self.may_bring(x, y, here);
-            self.may_confide(x, y, here);
-            self.may_tell_on(x, y, here);
+        self.rub_off(a, b, ta.like, ta.trust, tb.like, tb.trust);
+        if ta.like > 0.3
+            && ta.known > 0.35
+            && ta.trust > 0.2
+            && tb.like > 0.3
+            && tb.known > 0.35
+            && tb.trust > 0.2
+            && self.promise_to_meet(a, b, here)
+        {
+            (ta, tb) = self.pair_ties(a, b);
         }
-        self.rub_off(a, b);
-        self.promise_to_meet(a, b, here);
-        self.court(a, b, here);
+        if let Some(t) = t_soc {
+            self.adv_prof.meet_social_ns += t.elapsed().as_nanos() as u64;
+        }
+        let t_ct = self.prof_on.then(Instant::now);
+        if self.court(a, b, here) {
+            (ta, tb) = self.pair_ties(a, b);
+        }
+        if let Some(t) = t_ct {
+            self.adv_prof.meet_court_ns += t.elapsed().as_nanos() as u64;
+        }
         // Help, and news of work.
+        let t_hlp = self.prof_on.then(Instant::now);
         for (x, y) in [(a, b), (b, a)] {
             // What the player gives is the player's to say.
             if self.is_player(x) {
                 continue;
             }
+            let mut like_xy = if x == a { ta.like } else { tb.like };
+            let mut dirty = false;
             let giver = self.who(x);
             let need = self.who(y);
             let hard_up = need.money < 900 && need.larder == 0;
-            if hard_up && giver.money > 24_000 && giver.nature.kind + giver.likes(y) * 0.5 > 0.62 {
+            if hard_up && giver.money > 24_000 && giver.nature.kind + like_xy * 0.5 > 0.62 {
                 let gift = 2_000 + (giver.nature.kind * 4_000.0) as i64 / 500 * 500;
                 let why = self.beings[y as usize].threads.money;
                 let gift = self.pay(Purse::Person(x), Purse::Person(y), gift);
                 let e = self.note(What::Gave, x, Some(y), Some(here), why, gift);
                 self.warm(y, x, 0.4, e);
                 self.beings[y as usize].threads.money = e;
+                like_xy = self.who(x).likes(y);
+                dirty = true;
             }
             // A roof, from somebody who likes them.
             if self.who(y).home.is_none()
                 && self.beings[y as usize].town == self.beings[x as usize].town
                 && let Some(roof) = self.who(x).home
-                && self.who(x).likes(y) > 0.3
-                && self.who(x).nature.kind + self.who(x).likes(y) * 0.4 > 0.62
+                && like_xy > 0.3
+                && self.who(x).nature.kind + like_xy * 0.4 > 0.62
                 && self.lives(roof) < 4
             {
                 let why = self.beings[y as usize].threads.home;
@@ -1378,30 +1671,38 @@ impl World {
                 self.who_mut(y).weeks_owed = 0;
                 self.warm(y, x, 0.4, e);
                 self.beings[y as usize].threads.home = e;
+                like_xy = self.who(x).likes(y);
+                dirty = true;
             }
             let jobless = self.who(y).job.is_none() && self.who(y).tip.is_none();
-            if jobless && self.who(x).likes(y) > 0.05 {
-                let told_no = |p: PlaceId| {
-                    self.who(y).asked.iter().any(|a| {
-                        a.0 == p
-                            && now - a.1 < 6 * DAY
-                            && self.book.events[self.beings[y as usize].threads.work as usize].what
-                                != What::RefusedFull
-                    })
-                };
-                let own = self.who(x).job.map(|j| self.jobs[j as usize].place);
-                if let Some(place) = own.filter(|&p| {
-                    !told_no(p)
-                        && self.firm(p).is_some_and(|f| f.hires(self.now))
-                        && self.jobs.iter().any(|j| j.place == p && j.holder.is_none())
-                }) {
-                    let why = self.beings[y as usize].threads.work;
-                    let e = self.note(What::ToldOfWork, x, Some(y), Some(place), why, 0);
-                    self.who_mut(y).tip = Some(place);
-                    self.who_mut(y).asked.retain(|a| a.0 != place);
-                    self.beings[y as usize].threads.work = e;
+            if jobless
+                && like_xy > 0.05
+                && let Some(j) = self.who(x).job
+            {
+                let place = self.jobs[j as usize].place;
+                if self.firm(place).is_some_and(|f| f.hires(self.now)) {
+                    let work_what =
+                        self.book.events[self.beings[y as usize].threads.work as usize].what;
+                    let told_no = self.who(y).asked.iter().any(|a| {
+                        a.0 == place && now - a.1 < 6 * DAY && work_what != What::RefusedFull
+                    });
+                    if !told_no && self.jobs.iter().any(|j| j.place == place && j.holder.is_none())
+                    {
+                        let why = self.beings[y as usize].threads.work;
+                        let e = self.note(What::ToldOfWork, x, Some(y), Some(place), why, 0);
+                        self.who_mut(y).tip = Some(place);
+                        self.who_mut(y).asked.retain(|a| a.0 != place);
+                        self.beings[y as usize].threads.work = e;
+                        dirty = true;
+                    }
                 }
             }
+            if dirty && x == a {
+                (ta, tb) = self.pair_ties(a, b);
+            }
+        }
+        if let Some(t) = t_hlp {
+            self.adv_prof.meet_help_ns += t.elapsed().as_nanos() as u64;
         }
     }
 

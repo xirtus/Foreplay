@@ -13,6 +13,7 @@
 
 use crate::duo::{Build, Fingers};
 use crate::flight::Flight;
+use crate::give::Give;
 use crate::trick::Trick;
 use crate::lounge::{Lounge, Stance, Waits};
 use crate::limbs::{Aim, SLANT, One, Shaft, Trunk};
@@ -210,6 +211,8 @@ pub struct Downhill {
     idle: f32,
     eyes: Vec3,
     clock: f32,
+    /// Waist, back and neck give a little to acceleration and turns.
+    give: Option<Give>,
 }
 
 /// Where a hand is from its shoulder, out, up and ahead, so many seconds after a roller has thrown them off, and how
@@ -256,6 +259,7 @@ impl Downhill {
     #[must_use]
     pub fn new(build: Build, yaw: f32) -> Self {
         let who = (build.size * 1000.0) as usize;
+        let give = Give::new(&build.sk);
         let mut one = One::new(build);
         one.calm = true;
         let rest = |s: f32| [Vec3::new(0.15 * s, -0.33, 0.33), Vec3::ZERO];
@@ -297,6 +301,7 @@ impl Downhill {
             idle: 0.0,
             eyes: Quat::from_rotation_y(yaw) * Vec3::Z * 10.0,
             clock: 0.0,
+            give,
         }
     }
 
@@ -511,6 +516,13 @@ impl Downhill {
         };
         self.eyes += (spot - self.eyes) * near(quick);
         self.one.look(self.stands, &Trunk { look: Vec3::ONE, ..Trunk::default() }, ride.at + self.eyes, g);
+        if let Some(give) = &mut self.give {
+            if self.does.is_some() && self.tricks >= 1.0 && self.reach >= 1.0 {
+                give.reset();
+            } else {
+                give.rides(dt, &self.one, g);
+            }
+        }
 
         if waits.is_some() {
             self.rests(dt, ride, &snow, g);
@@ -962,5 +974,157 @@ impl Downhill {
             let p = &now.body.pos;
             (p[b] - p[a]).angle_between(p[c] - p[b])
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat_ride(at: Vec3, velocity: Vec3, turn: f32) -> Ride {
+        Ride {
+            at,
+            up: Vec3::Y,
+            legs: 0.80,
+            velocity,
+            ground: Vec3::Y,
+            yaw: 0.0,
+            skis: 1.8,
+            edge: 0.0,
+            load: 1.0,
+            sunk: 0.0,
+            turn,
+            tuck: 0.0,
+            stops: 0.0,
+            flies: false,
+            flight: [-9.0, 0.0],
+            tall: 0.0,
+            lands: 0.0,
+            trick: None,
+            shoves: 0.0,
+            close: 0.0,
+            waits: None,
+        }
+    }
+
+    fn run(rate: f32, seconds: f32, much: f32, ride_at: impl Fn(f32) -> Ride) -> (Vec<[Quat; 2]>, f32, f32, f32) {
+        let build = Build::plain(1.75);
+        let mut me = Downhill::new(build, 0.0);
+        if let Some(g) = &mut me.give {
+            g.much = much;
+        }
+        let chest = me.one.joints.trunk[3];
+        let head = me.one.joints.neck[2];
+        let mut now = Skiing::default();
+        let dt = 1.0 / rate;
+        let mut poses = Vec::new();
+        let mut max_boot_miss = 0.0f32;
+        let mut max_grip_miss = 0.0f32;
+        let mut max_plant_drift = 0.0f32;
+        let steps = (seconds * rate) as usize;
+        for i in 0..steps {
+            let t = i as f32 * dt;
+            let ride = ride_at(t);
+            me.step(dt, &ride, |_, _| 0.0, &mut now);
+            let misses = me.misses(&now);
+            max_boot_miss = max_boot_miss.max(misses[0].max(misses[1]));
+            for k in 0..2 {
+                let palm = &me.one.build.palms[k];
+                let wrist = me.one.joints.arms[k][3];
+                let held = now.body.pos[wrist] + now.body.rot[wrist] * (palm.at + palm.faces.normalize() * GRIP);
+                let way = (now.poles[k].tip - now.poles[k].top).normalize_or(Vec3::NEG_Y);
+                let grip = now.poles[k].top + way * (0.06 * me.one.build.size);
+                max_grip_miss = max_grip_miss.max(held.distance(grip));
+                if now.poles[k].set
+                    && let Some((_, spot)) = me.plant[k]
+                {
+                    max_plant_drift = max_plant_drift.max(now.poles[k].tip.distance(spot));
+                }
+            }
+            poses.push([now.body.rot[chest], now.body.rot[head]]);
+        }
+        (poses, max_boot_miss, max_grip_miss, max_plant_drift)
+    }
+
+    fn max_delta(a: &[[Quat; 2]], b: &[[Quat; 2]], range: std::ops::Range<usize>) -> [f32; 2] {
+        range.fold([0.0f32; 2], |m, i| [m[0].max(a[i][0].angle_between(b[i][0]).to_degrees()), m[1].max(a[i][1].angle_between(b[i][1]).to_degrees())])
+    }
+
+    #[test]
+    fn standing_still_stays_still_with_boots_and_grips_pinned() {
+        let ride = |_| flat_ride(Vec3::new(0.0, 0.80, 0.0), Vec3::ZERO, 0.0);
+        // Let Downhill::new's initial hip/back settle over the first two seconds, then check steady state.
+        let (soft, boot, grip, _) = run(60.0, 3.0, 1.0, ride);
+        let (stiff, _, _, _) = run(60.0, 3.0, 0.0, ride);
+        let d = max_delta(&soft, &stiff, 120..180);
+        assert!(d[0] < 0.05 && d[1] < 0.05, "unexpected sway while still: {d:?}");
+        assert!(boot < 0.002, "boot miss: {boot}");
+        assert!(grip < 0.002, "pole grip miss: {grip}");
+    }
+
+    #[test]
+    fn hard_stop_gives_waist_and_neck_then_settles_with_grips_pinned() {
+        // Ski at 6 m/s then brake to rest over 0.3 s with a leaning stop, holding still afterwards.
+        let path = |t: f32| {
+            if t < 1.0 {
+                (Vec3::new(0.0, 0.80, 6.0 * t), Vec3::new(0.0, 0.0, 6.0))
+            } else if t < 1.3 {
+                let s = t - 1.0;
+                let v = 6.0 * (1.0 - s / 0.3);
+                (Vec3::new(0.0, 0.80, 6.0 + 6.0 * s - 10.0 * s * s), Vec3::new(0.0, 0.0, v))
+            } else {
+                (Vec3::new(0.0, 0.80, 6.9), Vec3::ZERO)
+            }
+        };
+        let ride = |t: f32| {
+            let (at, v) = path(t);
+            let mut r = flat_ride(at, v, 0.0);
+            if (1.0..1.3).contains(&t) {
+                r.stops = 1.0;
+                r.up = Vec3::new(0.35, 1.0, 0.0).normalize();
+                r.edge = 0.35;
+            }
+            r
+        };
+        let (soft, boot, grip, _) = run(60.0, 3.0, 1.0, ride);
+        let (stiff, _, _, _) = run(60.0, 3.0, 0.0, ride);
+        let peak = max_delta(&soft, &stiff, 60..110);
+        let settled = max_delta(&soft, &stiff, 160..180);
+        assert!(peak[0] > 0.5 && peak[1] > 0.5, "expected clear give on hard stop: {peak:?}");
+        assert!(settled[0] < 0.25 && settled[1] < 0.25, "expected give to settle: {settled:?}");
+        assert!(boot < 0.002, "boot miss: {boot}");
+        assert!(grip < 0.002, "pole grip miss: {grip}");
+    }
+
+    #[test]
+    fn carve_is_rate_consistent_and_teleport_safe() {
+        let carve = |t: f32| {
+            let x = 0.6 * (2.5 * t).sin();
+            let vx = 1.5 * (2.5 * t).cos();
+            let mut r = flat_ride(Vec3::new(x, 0.80, 5.0 * t), Vec3::new(vx, 0.0, 5.0), (2.5 * t).cos().signum());
+            r.edge = 0.4 * (2.5 * t).sin();
+            r
+        };
+        let (soft60, boot60, grip60, plant60) = run(60.0, 2.5, 1.0, carve);
+        let (stiff60, _, _, stiff_plant60) = run(60.0, 2.5, 0.0, carve);
+        let (soft120, boot120, grip120, plant120) = run(120.0, 2.5, 1.0, carve);
+        let (stiff120, _, _, stiff_plant120) = run(120.0, 2.5, 0.0, carve);
+        let d60 = max_delta(&soft60, &stiff60, 60..150);
+        let d120 = max_delta(&soft120, &stiff120, 120..300);
+        assert!(d60[0] > 0.1 && d60[1] > 0.1, "expected give during carve: {d60:?}");
+        for k in 0..2 {
+            assert!((d60[k] - d120[k]).abs() < 0.35 * d60[k].max(0.5), "rate drift [{k}]: {d60:?} vs {d120:?}");
+        }
+        assert!(boot60 < 0.002 && boot120 < 0.002, "boot miss: {boot60} {boot120}");
+        assert!(grip60 < 0.002 && grip120 < 0.002, "grip miss: {grip60} {grip120}");
+        assert!(plant60 <= stiff_plant60 + 0.015 && plant120 <= stiff_plant120 + 0.015, "give worsened planted pole tip drift: soft=({plant60},{plant120}) stiff=({stiff_plant60},{stiff_plant120})");
+
+        // Teleport 50 m instantaneously: rotations stay finite and bounded.
+        let jump = |t: f32| flat_ride(if t < 0.5 { Vec3::new(0.0, 0.80, 0.0) } else { Vec3::new(50.0, 0.80, 0.0) }, Vec3::ZERO, 0.0);
+        let (jsoft, jboot, jgrip, _) = run(60.0, 1.0, 1.0, jump);
+        let (jstiff, _, _, _) = run(60.0, 1.0, 0.0, jump);
+        let jd = max_delta(&jsoft, &jstiff, 25..60);
+        assert!(jd[0].is_finite() && jd[1].is_finite() && jd[0] < 7.0 && jd[1] < 14.0, "teleport spike: {jd:?}");
+        assert!(jboot < 0.002 && jgrip < 0.002, "teleport miss: {jboot} {jgrip}");
     }
 }

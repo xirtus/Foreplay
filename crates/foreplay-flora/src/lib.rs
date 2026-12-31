@@ -38,15 +38,22 @@ pub use dynamics::{
     GPU_INSTANCE_CUTOUT_OMM, GPU_INSTANCE_LEANS, GPU_INSTANCE_MOVING_CASTER, KoopmanWind64,
 };
 pub use omm::{
-    LeafCardOmmGrid, LeafQuadOmmGpu, OmmMicroState, SoftwareOmm4State, SoftwareOmm64,
-    bake_all_species_card_omm, bake_all_species_omm, bake_alpha_card_omm, bake_leaf_shape_omm,
-    bake_software_omm_4state, bake_software_omm_64,
+    LeafCardOmmGrid, LeafQuadOmm256Gpu, LeafQuadOmmGpu, OmmMicroState, SOFTWARE_OMM_256_MICROTRIS,
+    SoftwareOmm4State, SoftwareOmm64, SoftwareOmm256, WGSL_SOFTWARE_OMM_256,
+    bake_all_species_card_omm, bake_all_species_omm, bake_all_species_omm_256,
+    bake_alpha_card_omm, bake_alpha_card_omm_256, bake_leaf_shape_omm, bake_leaf_shape_omm_256,
+    bake_software_omm_4state, bake_software_omm_64, bake_software_omm_256,
+    bary_to_microtri_256_cpu, eval_software_omm_256, microtri_256_index_to_bary_center,
+    microtri_256_subsamples,
 };
 pub use splat::{
-    FarCanopyAggregate64, FarCanopyHierarchy, FoliageTier, LightFieldKan2KiB,
-    RelightableFloraSplat48, bake_all_species_light_field_kan, bake_tree_canopy_splats,
-    blue_noise_lod_transition, blue_noise_rank_keep, blue_noise_splat_blend,
-    intersect_relightable_splat, relight_flora_splat, select_foliage_tier,
+    FarCanopyAggregate64, FarCanopyHierarchy, FoliageTier, IMPOSTOR_OUTLINE_NEAR,
+    IMPOSTOR_OUTLINE_REACH, IMPOSTOR_OUTLINE_ROWS, IMPOSTOR_OUTLINE_STRIPS, IMPOSTOR_OUTLINE_TURNS,
+    ImpostorOutlineLut, ImpostorParallaxHit, ImpostorSilhouetteStrip, LightFieldKan2KiB,
+    RelightableFloraSplat48, WGSL_IMPOSTOR_SILHOUETTE_STRIP, bake_all_species_light_field_kan,
+    bake_tree_canopy_splats, blue_noise_lod_transition, blue_noise_rank_keep,
+    blue_noise_splat_blend, intersect_relightable_splat, reconstruct_impostor_parallax_cpu,
+    relight_flora_splat, select_foliage_tier,
 };
 
 use grow::TreeModel;

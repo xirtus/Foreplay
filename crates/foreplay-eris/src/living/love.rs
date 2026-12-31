@@ -171,44 +171,59 @@ impl World {
     }
 
     /// Two people have just met, by chance or not. Something may begin.
-    pub(crate) fn court(&mut self, a: Id, b: Id, here: PlaceId) {
+    pub(crate) fn court(&mut self, a: Id, b: Id, here: PlaceId) -> bool {
         if self.partner(a) == Some(b) || !self.may_love(a, b) {
-            return;
+            return false;
         }
-        for (x, y) in [(a, b), (b, a)] {
+        let now = self.now;
+        let mut changed = false;
+        let mut sparks = [0.0f32; 2];
+        for (slot, (x, y)) in [(a, b), (b, a)].into_iter().enumerate() {
             // What the player feels is nobody else's to say.
             if self.is_player(x) {
                 continue;
             }
             let p = self.who(x);
-            let true_to = if p.heart.partner.is_some() {
-                p.heart.bond * (0.6 + 0.4 * p.nature.honest)
-            } else {
-                0.0
-            };
-            let like = p.likes(y);
-            let taken = self.who(y).heart.partner.is_some();
-            // A heart that is full has little room for another.
-            let full = p
-                .ties
-                .iter()
-                .filter(|t| t.who != y)
-                .fold(0.0, |m: f32, t| m.max(t.spark));
-            let pull = (self.chemistry(x, y) * (0.45 + 0.55 * p.heart.yearns) + like * 0.35)
-                * (1.0 - true_to)
-                * (1.0 - 0.45 * full)
-                * if taken { 0.75 } else { 1.0 };
-            // Not quite over the last one yet.
-            let pull = if p.heart.partner.is_none() && self.now < p.heart.since + 8 * DAY {
-                pull - 0.15 * f32::from(u8::from(p.heart.since > 0))
-            } else {
-                pull
-            };
-            let now = self.now;
-            let t = self.who_mut(x).tie_mut(y);
-            if t.still > now {
+            let ti = p.tie_idx(y);
+            if let Some(i) = ti
+                && p.ties[i].still > now
+            {
+                sparks[slot] = p.ties[i].spark;
                 continue;
             }
+            let like = ti.map_or(0.0, |i| p.ties[i].like);
+            let pull = if like < -0.1 {
+                0.0
+            } else {
+                let true_to = if p.heart.partner.is_some() {
+                    p.heart.bond * (0.6 + 0.4 * p.nature.honest)
+                } else {
+                    0.0
+                };
+                let taken = self.who(y).heart.partner.is_some();
+                // A heart that is full has little room for another.
+                let full = if p.has_spark {
+                    p.ties
+                        .iter()
+                        .filter(|t| t.who != y)
+                        .fold(0.0, |m: f32, t| m.max(t.spark))
+                } else {
+                    0.0
+                };
+                let pull = (self.chemistry(x, y) * (0.45 + 0.55 * p.heart.yearns) + like * 0.35)
+                    * (1.0 - true_to)
+                    * (1.0 - 0.45 * full)
+                    * if taken { 0.75 } else { 1.0 };
+                // Not quite over the last one yet.
+                if p.heart.partner.is_none() && now < p.heart.since + 8 * DAY {
+                    pull - 0.15 * f32::from(u8::from(p.heart.since > 0))
+                } else {
+                    pull
+                }
+            };
+            let idx = ti.unwrap_or_else(|| self.who_mut(x).tie_mut_idx(y));
+            let pm = self.who_mut(x);
+            let t = &mut pm.ties[idx];
             t.still = now + 10 * HOUR;
             let was = t.spark;
             t.spark = if like < -0.1 || pull < 0.5 {
@@ -216,42 +231,50 @@ impl World {
             } else {
                 was + (pull.min(1.0) - was) * 0.22
             };
-            if was < 0.45 && t.spark >= 0.45 {
-                let why = t.because;
-                let e = self.note(What::FellInLove, x, Some(y), Some(here), why, 0);
+            let (spark, because) = (t.spark, t.because);
+            if spark > 0.0 {
+                pm.has_spark = true;
+            }
+            sparks[slot] = spark;
+            if was < 0.45 && spark >= 0.45 {
+                let e = self.note(What::FellInLove, x, Some(y), Some(here), because, 0);
                 self.beings[x as usize].threads.love = e;
                 self.who_mut(x).tie_mut(y).because = e;
+                changed = true;
             }
             // Not everybody keeps it to themselves, whoever is at home.
             let p = self.who(x);
-            let holds = p.heart.bond * p.nature.honest;
-            let drawn = self
-                .chemistry(x, y)
-                .max(p.tie(y).map_or(0.0, |t| t.spark) * 2.0)
-                - 0.45;
-            if p.heart.partner.is_some()
-                && like > -0.1
-                && self
+            if p.heart.partner.is_some() && like > -0.1 {
+                let holds = p.heart.bond * p.nature.honest;
+                let drawn = self.chemistry(x, y).max(spark * 2.0) - 0.45;
+                if self
                     .rng
                     .chance(0.12 * drawn * (1.0 - holds) * (0.4 + 0.6 * self.who(x).nature.bold))
-            {
-                let why = self.who(x).tie(y).map_or(0, |t| t.because);
-                self.note(What::Flirted, x, Some(y), Some(here), why, 0);
+                {
+                    let why = self.who(x).tie(y).map_or(0, |t| t.because);
+                    self.note(What::Flirted, x, Some(y), Some(here), why, 0);
+                    changed = true;
+                }
             }
         }
         // Whoever dares speaks up.
-        for (x, y) in [(a, b), (b, a)] {
+        for (slot, (x, y)) in [(a, b), (b, a)].into_iter().enumerate() {
             let p = self.who(x);
-            let spark = p.tie(y).map_or(0.0, |t| t.spark);
+            let spark = if changed {
+                p.tie(y).map_or(0.0, |t| t.spark)
+            } else {
+                sparks[slot]
+            };
             let dares = 0.1 + 0.55 * p.nature.bold;
             if spark < 0.45 || p.heart.partner.is_some() && p.heart.bond > 0.35 {
                 continue;
             }
             if self.rng.chance(dares) {
                 self.ask_out(x, y, here);
-                return;
+                return true;
             }
         }
+        changed
     }
 
     /// `x` asks `y`, who says yes or no.
@@ -492,6 +515,7 @@ impl World {
             t.known = (t.known + 0.08).min(1.0);
             t.like = (t.like + 0.05).min(1.0);
             t.spark = (t.spark + 0.05).min(1.0);
+            p.has_spark = true;
         }
         let cross = self.who(a).heart.cross;
         if self
@@ -1077,9 +1101,13 @@ impl World {
                 }
                 let (bond, married) = (r.range(0.45, 0.9), r.chance(0.65));
                 for (x, y) in [(a, b), (b, a)] {
-                    let t = self.who_mut(x).tie_mut(y);
+                    let pm = self.who_mut(x);
+                    let t = pm.tie_mut(y);
                     (t.like, t.known, t.spark, t.friends) = (0.4 + bond * 0.5, 1.0, bond, true);
                     t.trust = 0.4 + 0.5 * bond;
+                    if bond > 0.0 {
+                        pm.has_spark = true;
+                    }
                     let h = &mut self.who_mut(x).heart;
                     (h.partner, h.bond, h.married, h.kissed) = (Some(y), bond, married, true);
                     h.guest = x == b;

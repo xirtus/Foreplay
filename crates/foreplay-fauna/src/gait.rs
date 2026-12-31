@@ -23,6 +23,7 @@ mod hunt;
 pub use hunt::{Part, Pull, Trunk};
 pub(crate) use hunt::WIDE;
 mod sits;
+mod solid;
 mod stretches;
 
 pub use eyes::{Blinker, Glance, Sleep};
@@ -112,6 +113,9 @@ struct Foot {
     seen: (Vec3, Vec3),
     /// What is left of a leap or a walk in what comes after it.
     late: Late,
+    /// How far it keeps out of what lies there, and how fast that changes: see
+    /// [`Walker::beside`].
+    aside: [Vec3; 2],
 }
 
 /// How much of its first stance a standing animal leaves out as it sets off.
@@ -151,7 +155,7 @@ struct Late {
 impl Foot {
     /// Where the tip of the hoof is seen.
     fn shown(&self) -> Vec3 {
-        self.toe + self.late.off[0]
+        self.toe + self.late.off[0] + self.aside[0]
     }
 }
 
@@ -230,10 +234,22 @@ pub struct Walker {
     hush: f32,
     /// Bones of a heavy tail, and how low the middle of each may come.
     tail: Vec<(usize, f32)>,
+    /// How high the ground is behind it, from under its middle on, every 0.6 leg lengths.
+    behind: [f32; 5],
+    /// The ground all round one that lies: from where, and how high at every half leg length.
+    round: Option<(Vec2, [f32; 64])>,
+    /// How much that rises, in radians, where its back lies.
+    lay: f32,
+    /// And how much it rises there to its left.
+    across: f32,
     /// What it holds, how it was hit, and where others can hold it.
     grip: Option<hunt::Grip>,
     fall: Option<hunt::Fall>,
     spots: hunt::Spots,
+    /// Its body in balls, and another one's that it keeps out of, with the time since it
+    /// was told so.
+    bulk: Vec<(usize, solid::Ball)>,
+    near: Option<(hunt::Trunk, f32)>,
     /// How far its head is tipped to one side, to cut with the teeth of a cheek.
     cocked: f32,
     /// How much its tail swings to keep its balance.
@@ -376,6 +392,7 @@ impl Walker {
                 loose: 0.0,
                 seen: (toe, Vec3::ZERO),
                 late: Late::default(),
+                aside: [Vec3::ZERO; 2],
             }
         });
         let keel = plan
@@ -384,10 +401,12 @@ impl Walker {
             .filter(|f| f.bone == bone::CHEST)
             .map(|f| (f.a.y - f.ra).min(f.b.y - f.rb))
             .fold(0.7 * plan.hip, f32::min);
-        let tail = crate::croc_body::drags(plan);
+        let mut tail = crate::croc_body::drags(plan);
+        tail.extend(crate::herp::drags(plan));
         let lies = crate::ways::lies(plan.name);
         let grazes = crate::ways::grazes(plan.name);
         let spots = hunt::spots(plan);
+        let bulk = solid::bulk(plan);
         let seat = sits::seat(plan);
         let whole = plan;
         let mut plan = plan.clone();
@@ -442,6 +461,12 @@ impl Walker {
             grip: None,
             fall: None,
             spots,
+            bulk,
+            near: None,
+            behind: [0.0; 5],
+            round: None,
+            lay: 0.0,
+            across: 0.0,
             cocked: 0.0,
             steers: 0.0,
             lags: 0.0,
@@ -609,6 +634,17 @@ impl Walker {
             self.reins(dt / parts);
         }
         self.glances(dt, want);
+        for (i, up) in self.behind.iter_mut().enumerate() {
+            let p = flat(self.yaw, 0.0, -0.6 * i as f32 * self.plan.hip) + vec2(self.at.x, self.at.z);
+            *up = toward(*up, ground(p) - self.at.y, 14.0, dt);
+        }
+        if self.fall.is_some_and(|f| f.falls) {
+            self.lies_on(&ground);
+        } else {
+            (self.round, self.lay) = (None, 0.0);
+        }
+        let [left, right] = [0.5, -0.5].map(|x| ground(flat(self.yaw, x * self.plan.hip, -1.2 * self.plan.hip) + vec2(self.at.x, self.at.z)));
+        self.across = toward(self.across, (left - right) / self.plan.hip, 14.0, dt);
         if self.face.as_mut().is_some_and(|face| !face.step(dt)) {
             self.face = None;
         }
@@ -701,6 +737,10 @@ impl Walker {
         }
         self.time += dt;
         self.howls(dt, want.head == Head::Howl);
+        if let Some((_, told)) = &mut self.near {
+            *told += dt;
+            if *told > 0.1 { self.near = None }
+        }
         self.gapes(dt);
         self.steers = toward(self.steers, if self.holds() { 1.0 } else { 0.0 }, 5.0, dt);
         let h = self.plan.hip;
@@ -776,6 +816,7 @@ impl Walker {
         self.yaw += want.turn * dt;
         let way = flat(self.yaw, 0.0, 1.0);
         self.at += vec3(way.x, 0.0, way.y) * self.speed * dt;
+        self.goes_beside(dt);
         self.alarm = toward(self.alarm, want.alarm, 6.0, dt);
 
         let froude = self.speed * self.speed / (9.81 * h);
@@ -801,6 +842,7 @@ impl Walker {
             self.even += (even - self.even).clamp(-1.6 * rate * dt, 1.6 * rate * dt);
         }
         self.walk(dt, rate, moving, turns, want.turn, ground);
+        self.feet_beside(dt, 0, ground);
         self.finds(dt, turns, ground);
 
         // The body follows the ground under the feet.
@@ -867,6 +909,7 @@ impl Walker {
     fn finds(&mut self, dt: f32, turns: bool, ground: &impl Fn(Vec2) -> f32) {
         let w = 16.0 * (0.85 / self.plan.hip).max(1.0).sqrt();
         let fold = self.folds();
+        let most = 3.0 * self.speed.abs() + 4.0 * (9.81 * self.plan.hip).sqrt();
         for f in &mut self.feet {
             let up = f.air.map_or(0.0, &fold);
             if turns && f.late.was.is_none() {
@@ -882,7 +925,8 @@ impl Walker {
                 Some((toe, speed, Some(before))) => {
                     // Now it shows how fast the stride itself takes the foot along.
                     let own = (f.toe - toe) / before.max(1e-6);
-                    late.off[1] = speed - own;
+                    // A foothold that moved in between is not a speed: no foot is so fast.
+                    late.off[1] = (speed - own).clamp_length_max(most);
                     late.off[0] += late.off[1] * dt;
                     late.was = None;
                 }
@@ -1003,7 +1047,7 @@ impl Walker {
                 // Halfway through its next stance the foot is under the body.
                 let left = f.air.map_or(0.0, |s| (1.0 - s) * (1.0 - duty) / rate);
                 let soon = left + 0.5 * duty / rate;
-                land = under(self.speed * soon, soon);
+                land = self.foot_beside(under(self.speed * soon, soon), ground);
                 if f.air.is_none() {
                     let gone = vec2(self.at.x - f.toe.x, self.at.z - f.toe.z).dot(way) + home.z;
                     lags = lags.max(gone - (part - 0.5 * duty) / rate * self.speed);
@@ -1379,7 +1423,7 @@ impl Walker {
             let goal = lean * (goal - mid) + Vec3::Y * mid.y + end * vec3(0.0, 0.0, mid.z);
             let (rel, vel) = &mut leap.free[i];
             if t - dt < 0.0 {
-                (f.toe, f.late) = (f.shown(), Late::default());
+                (f.toe, f.late, f.aside) = (f.shown(), Late::default(), [Vec3::ZERO; 2]);
                 // What it was doing goes on.
                 let before = leap.last.map_or(f.toe, |l| l[i]);
                 *rel = f.toe - was;
@@ -1564,6 +1608,13 @@ impl Walker {
                 id,
                 self.face.as_ref().map_or(own, |face| face.ear(id - bone::EAR_L, own, [turned, back, hangs])),
             );
+            // One it lies on folds under its head.
+            if self.fallen() > 0.0 {
+                let bone = self.plan.bones[id].tail - self.plan.bones[id].head;
+                let (turn, at) = pose[id];
+                let least = self.ground_at(at + turn * bone) + 0.02 * self.plan.hip;
+                pose[id].0 = hunt::lifted(turn, bone, least - at.y, self.yaw, 0.0);
+            }
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.
         let beat = self.time * 0.31 + self.plan.seed as f32 * 0.61;
@@ -1635,7 +1686,10 @@ impl Walker {
             let bone = rest.tail - rest.head;
             let (turn, at) = pose[id];
             let end = at + turn * bone;
-            let floor = self.at.y - self.pitch.tan() * (end - self.at).dot(ahead) + 0.045 * self.plan.hip;
+            let back = ((self.at - end).dot(ahead) / (0.6 * self.plan.hip)).clamp(0.0, 3.999);
+            let [a, b] = [0, 1].map(|k| self.behind[back as usize + k]);
+            let aside = (end - self.at).dot(Vec3::Y.cross(ahead)) * self.across;
+            let floor = self.at.y + a + (b - a) * back.fract() + aside + 0.045 * self.plan.hip;
             pose[id].0 = hunt::lifted(turn, bone, floor - at.y, self.yaw, self.steers);
             if self.ring.0 > 0.0 {
                 self.wraps(&mut pose, id, i + 1, count as usize);

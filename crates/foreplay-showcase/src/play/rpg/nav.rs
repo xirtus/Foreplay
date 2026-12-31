@@ -28,6 +28,8 @@ pub struct NavGraph {
     pub nodes: Vec<Vec2>,
     pub adj: Vec<Vec<(u32, f32)>>,
     decks: Vec<Deck>,
+    /// The fountain in the middle of the square, and how far from there people stay.
+    fountain: (Vec2, f32),
     /// Uniform bucket grid over node positions for nearest-node queries.
     grid_min: Vec2,
     grid_cell: f32,
@@ -46,6 +48,8 @@ impl NavGraph {
     /// (and are not on a deck) are dropped, which splits roads at fords.
     pub fn build(lay: &Layout) -> Self {
         let mut g = NavGraph::default();
+        // Its rim lies 3.7 m from the middle (`town::plaza_grind_lines`).
+        g.fountain = (Vec2::new(lay.town.plaza.x, lay.town.plaza.z), 4.2);
         for w in lay.harbor.boardwalk.windows(2) {
             g.decks.push(Deck { a: w[0], b: w[1], half_w: 2.2 });
         }
@@ -88,7 +92,14 @@ impl NavGraph {
     }
 
     fn walkable(&self, lay: &Layout, p: Vec2) -> bool {
-        lay.h(p.x, p.y) > 0.25 || self.deck_height(p).is_some()
+        p.distance(self.fountain.0) > self.fountain.1 && (lay.h(p.x, p.y) > 0.25 || self.deck_height(p).is_some())
+    }
+
+    /// `p`, or beside the fountain if that is in it.
+    pub fn off_fountain(&self, p: Vec2) -> Vec2 {
+        let (middle, r) = self.fountain;
+        let d = p - middle;
+        if d.length() < r { middle + d.normalize_or(Vec2::X) * r } else { p }
     }
 
     fn add_line(&mut self, lay: &Layout, pts: &[Vec3], closed: bool) {

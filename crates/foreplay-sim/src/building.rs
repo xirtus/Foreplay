@@ -1,6 +1,6 @@
 //! Headless pure-math building snap & placement solver atop `foreplay_rpg::building_survival::BuildGridGraph`.
 
-use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource};
 use bevy_math::Vec3;
 pub use foreplay_rpg::building_survival::{
     BuildGridGraph, BuildMaterial, BuildPieceKind, BuildPiecePlacement, BuildingSurvivalError,
@@ -9,6 +9,7 @@ pub use foreplay_rpg::building_survival::{
 use serde::{Deserialize, Serialize};
 
 use crate::SimError;
+use crate::crafting::CraftingQueue;
 use crate::events::{BuildCmd, SimEventQueue, SimOutcome};
 use crate::ids::{BlueprintId, StableEntityIndex, StableIdAllocator, StableSimId, StringInterner};
 use crate::inventory::{DirtyInventory, SimInventory, SimItemCatalog};
@@ -151,7 +152,7 @@ pub fn piece_half_extents(kind: BuildPieceKind, cell_size: f32, story_height: f3
 fn find_inv_entity(
     stable: StableSimId,
     index: &StableEntityIndex,
-    inventories: &Query<(Entity, &StableSimId, &mut SimInventory)>,
+    inventories: &Query<(Entity, &StableSimId, &mut SimInventory, Has<DirtyInventory>)>,
 ) -> Option<Entity> {
     if let Some(e) = index.get(stable)
         && inventories.contains(e)
@@ -160,8 +161,8 @@ fn find_inv_entity(
     }
     inventories
         .iter()
-        .find(|(_, id, _)| **id == stable)
-        .map(|(e, _, _)| e)
+        .find(|(_, id, _, _)| **id == stable)
+        .map(|(e, _, _, _)| e)
 }
 
 /// `SimPhase::Building` system: validates slope/overlap/stability and applies [`BuildCmd`]s.
@@ -176,8 +177,13 @@ pub fn process_building_commands(
     snap_config: Res<BuildingSnapConfig>,
     interner: Res<StringInterner>,
     item_catalog: Res<SimItemCatalog>,
-    mut structures: Query<(Entity, &StableSimId, &mut PlacedStructure)>,
-    mut inventories: Query<(Entity, &StableSimId, &mut SimInventory)>,
+    mut structures: Query<(
+        Entity,
+        &StableSimId,
+        &mut PlacedStructure,
+        Option<&CraftingQueue>,
+    )>,
+    mut inventories: Query<(Entity, &StableSimId, &mut SimInventory, Has<DirtyInventory>)>,
 ) {
     if cmd_queue.is_empty() {
         return;
@@ -266,7 +272,7 @@ pub fn process_building_commands(
                     });
                     continue;
                 }
-                for (_, _, mut placed) in &mut structures {
+                for (_, _, mut placed, _) in &mut structures {
                     if placed.piece_id == piece_id {
                         placed.facing = new_facing;
                         break;
@@ -277,45 +283,97 @@ pub fn process_building_commands(
                     facing: new_facing,
                 });
             }
-            BuildCmd::Dismantle { actor, piece_id } => match graph.destroy_piece(piece_id) {
-                Ok(report) => {
-                    let collapsed_count = report.collapsed_pieces.len();
-                    // Despawn all collapsed structure entities.
-                    for collapsed in &report.collapsed_pieces {
-                        for (entity, &stable_id, placed) in &structures {
-                            if placed.piece_id == collapsed.id {
-                                index.unregister(stable_id);
-                                commands.entity(entity).despawn();
-                                break;
-                            }
-                        }
-                    }
-                    // Refund salvage items to actor's inventory if mapped in interner & catalog.
-                    if let Some(actor_entity) = find_inv_entity(actor, &index, &inventories)
-                        && let Ok((_, _, mut inv)) = inventories.get_mut(actor_entity)
-                    {
-                        for stack in &report.total_salvage {
-                            if let Some(raw_id) = interner.get(&stack.item_id) {
-                                let _ = inv.add(
-                                    crate::ids::ItemId(raw_id),
-                                    stack.quantity,
-                                    &item_catalog,
+            BuildCmd::Dismantle { actor, piece_id } => {
+                let mut preview_graph = graph.clone();
+                match preview_graph.destroy_piece(piece_id) {
+                    Ok(report) => {
+                        // Refuse dismantle if the target or any cascade-collapsed piece is a live
+                        // crafting station or non-empty container.
+                        let mut live_blocked = None;
+                        for collapsed in &report.collapsed_pieces {
+                            if let Some((struct_entity, _, _, queue_opt)) =
+                                structures.iter().find(|(_, _, p, _)| p.piece_id == collapsed.id)
+                            {
+                                let has_active_queue = queue_opt.is_some_and(|q| !q.is_empty());
+                                let has_stored_items = inventories.get(struct_entity).is_ok_and(
+                                    |(_, _, inv, _)| {
+                                        !inv.slots.is_empty() || !inv.equipped.is_empty()
+                                    },
                                 );
+                                if has_active_queue || has_stored_items {
+                                    live_blocked = Some(collapsed.id);
+                                    break;
+                                }
                             }
                         }
-                        commands.entity(actor_entity).insert(DirtyInventory);
+                        if let Some(blocked_id) = live_blocked {
+                            outcomes.push(SimOutcome::CommandRejected {
+                                error: SimError::Building(format!(
+                                    "cannot dismantle piece {piece_id}: live station or container {blocked_id} has active jobs or stored items"
+                                )),
+                            });
+                            continue;
+                        }
+
+                        // Atomically verify all salvage fits in actor inventory before mutating graph.
+                        let actor_entity_opt = find_inv_entity(actor, &index, &inventories);
+                        let mut staged_inv = None;
+                        if let Some(actor_entity) = actor_entity_opt
+                            && let Ok((_, _, inv, _)) = inventories.get(actor_entity)
+                        {
+                            let mut staged = inv.clone();
+                            let mut salvage_err = None;
+                            for stack in &report.total_salvage {
+                                if let Some(raw_id) = interner.get(&stack.item_id)
+                                    && let Err(error) = staged.add(
+                                        crate::ids::ItemId(raw_id),
+                                        stack.quantity,
+                                        &item_catalog,
+                                    )
+                                {
+                                    salvage_err = Some(error);
+                                    break;
+                                }
+                            }
+                            if let Some(error) = salvage_err {
+                                outcomes.push(SimOutcome::CommandRejected { error });
+                                continue;
+                            }
+                            staged_inv = Some(staged);
+                        }
+
+                        *graph = preview_graph;
+                        let collapsed_count = report.collapsed_pieces.len();
+                        for collapsed in &report.collapsed_pieces {
+                            for (entity, &stable_id, placed, _) in &structures {
+                                if placed.piece_id == collapsed.id {
+                                    index.unregister(stable_id);
+                                    commands.entity(entity).despawn();
+                                    break;
+                                }
+                            }
+                        }
+                        if let (Some(actor_entity), Some(staged)) = (actor_entity_opt, staged_inv)
+                            && let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(actor_entity)
+                            && *inv != staged
+                        {
+                            *inv = staged;
+                            if !is_dirty {
+                                commands.entity(actor_entity).insert(DirtyInventory);
+                            }
+                        }
+                        outcomes.push(SimOutcome::StructureDismantled {
+                            piece_id,
+                            collapsed_count,
+                        });
                     }
-                    outcomes.push(SimOutcome::StructureDismantled {
-                        piece_id,
-                        collapsed_count,
-                    });
+                    Err(err) => {
+                        outcomes.push(SimOutcome::CommandRejected {
+                            error: SimError::Building(err.to_string()),
+                        });
+                    }
                 }
-                Err(err) => {
-                    outcomes.push(SimOutcome::CommandRejected {
-                        error: SimError::Building(err.to_string()),
-                    });
-                }
-            },
+            }
         }
     }
 }
@@ -450,5 +508,88 @@ mod tests {
                 .count(wood),
             3
         );
+    }
+
+    #[test]
+    fn dismantle_skips_dirty_reinsert_and_preserves_digest() {
+        use bevy_ecs::prelude::Changed;
+
+        fn run_scenario(pre_dirty: bool) -> (u64, u32, usize) {
+            let mut world = SimWorld::new(SimConfig::default());
+            let (wood, bp) = {
+                let mut interner = world.world_mut().resource_mut::<StringInterner>();
+                (
+                    interner.intern_item("wood_plank"),
+                    interner.intern_blueprint("wood_foundation"),
+                )
+            };
+            world
+                .world_mut()
+                .resource_mut::<SimItemCatalog>()
+                .register(SimItemDef {
+                    id: wood,
+                    max_stack: 100,
+                    weight: 0.5,
+                    equip_slot: None,
+                });
+            let player = world.spawn_sim_entity(SimInventory::new(16, 200.0));
+            let player_ent = world.entity_of(player).unwrap();
+
+            world.push_build_cmd(BuildCmd::Place {
+                actor: player,
+                blueprint: bp,
+                kind: BuildPieceKind::Foundation,
+                material: BuildMaterial::Wood,
+                slot: SnapSlot::floor(0, 0, 0),
+                facing: CardinalDir::North,
+                is_grounded: true,
+                world_pos: Vec3::ZERO,
+            });
+            world.step_tick();
+            let piece_id = match world.outcomes().first() {
+                Some(SimOutcome::StructurePlaced { piece_id, .. }) => *piece_id,
+                other => panic!("expected StructurePlaced, got {other:?}"),
+            };
+
+            if pre_dirty {
+                world
+                    .world_mut()
+                    .entity_mut(player_ent)
+                    .insert(DirtyInventory);
+            }
+            world.world_mut().clear_trackers();
+
+            world.push_build_cmd(BuildCmd::Dismantle {
+                actor: player,
+                piece_id,
+            });
+            world.step_tick();
+            assert!(
+                world
+                    .world()
+                    .entity(player_ent)
+                    .contains::<DirtyInventory>()
+            );
+
+            let mut changed_q = world
+                .world_mut()
+                .query_filtered::<Entity, Changed<DirtyInventory>>();
+            let changed_count = changed_q.iter(world.world()).count();
+            let wood_count = world
+                .world()
+                .get::<SimInventory>(player_ent)
+                .unwrap()
+                .count(wood);
+            (world.digest(), wood_count, changed_count)
+        }
+
+        let (digest_clean, wood_clean, changed_clean) = run_scenario(false);
+        let (digest_dirty, wood_dirty, changed_dirty) = run_scenario(true);
+
+        assert_eq!(digest_clean, digest_dirty);
+        assert_eq!(wood_clean, 3);
+        assert_eq!(wood_dirty, 3);
+        assert_eq!(changed_clean, 1);
+        assert_eq!(changed_dirty, 0);
     }
 }

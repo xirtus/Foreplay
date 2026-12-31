@@ -35,6 +35,8 @@ const REACH: f32 = 80.0;
 const BEFORE: Time = 14 * DAY;
 /// Nobody makes the way back in time; the clock went round.
 const BACK: f32 = 23.0;
+/// So many hours in one step are no time to walk through.
+const JUMP: f32 = 0.1;
 /// Two who talk stand this far apart, metres.
 const APART: f32 = 1.15;
 /// Where bodies keep their spots at things, away from the numbers of the cast.
@@ -189,13 +191,20 @@ impl Lives {
         let mut of_lot = vec![Vec::new(); doors.len()];
         for (tables, lot) in seats.cafes.iter().zip(&firsts) {
             for (at, chairs) in tables {
-                let chairs = chairs.iter().map(|(p, yaw)| Place { at: *p - *at, yaw: *yaw }).collect();
-                of_lot[*lot].push(stands.there_is(knacks::cafe_table(chairs), *at, 0.0, 0.9));
+                let stand = stands.find_near("cafe table", *at, 0.5).unwrap_or_else(|| {
+                    let chairs = chairs.iter().map(|(p, yaw)| Place { at: *p - *at, yaw: *yaw }).collect();
+                    stands.there_is(knacks::cafe_table(chairs), *at, 0.0, 0.9)
+                });
+                of_lot[*lot].push(stand);
             }
         }
         of_lot[firsts[2]].extend(bar);
         for (at, yaw) in &seats.benches {
-            of_lot[firsts[4]].push(stands.there_is(knacks::bench(0.50, 2), *at, *yaw, 0.9));
+            let stand = stands
+                .find_near("bench", *at, 0.5)
+                .or_else(|| stands.register_placed("bench", *at, *yaw, Some(Vec3::new(1.5, 0.50, 0.45)), 0.9, None))
+                .unwrap_or_else(|| stands.there_is(knacks::bench(0.50, 2), *at, *yaw, 0.9));
+            of_lot[firsts[4]].push(stand);
         }
         let chats = Self::room_to_talk(plaza, world, stands);
         let rings = Self::room_to_fight(plaza, world, stands);
@@ -459,12 +468,23 @@ impl Lives {
         }
     }
 
-    /// The clock of the island shows `hour`, `dt` seconds after the last time.
-    pub fn step(&mut self, dt: f32, hour: f32) {
+    /// The clock of the island shows `hour`, `dt` seconds after the last time. True after a jump
+    /// ahead: all have lived through that time, and their bodies are to be where they are now.
+    pub fn step(&mut self, dt: f32, hour: f32) -> bool {
         let on = (hour - self.hour).rem_euclid(24.0);
         self.hour = hour;
         if on > BACK {
-            return;
+            return false;
+        }
+        if on > JUMP {
+            for id in &self.who {
+                self.world.disembody(*id);
+            }
+            self.world.advance((on * HOUR as f32) as Time);
+            for id in &self.who {
+                self.world.embody(*id);
+            }
+            return true;
         }
         self.rest += on * HOUR as f32;
         if on > 0.0 && on < 0.1 && dt > 0.0 {
@@ -476,6 +496,7 @@ impl Lives {
             self.world.advance(whole);
             self.rest -= whole as f32;
         }
+        false
     }
 
     /// What walker `i` does, or is on the way to do, and where.

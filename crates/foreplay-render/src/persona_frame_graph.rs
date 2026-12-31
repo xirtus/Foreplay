@@ -27,7 +27,7 @@ use bevy_math::{Mat4, Vec3};
 use foreplay_core::persona_anim_rig::{FourierHermiteGait448, PgaMotor3D};
 use foreplay_persona::{
     HairCurveXpbdAttrs, HairStrand, HairVolumeVoxelGrid, PersonaLodTier, PhysiologicalSkinState,
-    SkinOpticsVertex,
+    SkinOpticsVertex, SkinWgslUniforms,
 };
 use serde::{Deserialize, Serialize};
 
@@ -177,6 +177,9 @@ pub struct PersonaFrameGraphPipeline {
     hair_cwbvh8: HairCurveCwbvh8Upload,
     hair_particles_seeded: bool,
     hair_assets_uploaded: bool,
+    physiological_skin: Option<PhysiologicalSkinState>,
+    oxygen_saturation: f32,
+    last_skin_uniforms: SkinWgslUniforms,
     buffer_pool: GpuBufferPool,
     frame_index: u64,
 }
@@ -372,6 +375,9 @@ impl PersonaFrameGraphPipeline {
             hair_cwbvh8,
             hair_particles_seeded: false,
             hair_assets_uploaded: device.device().is_some(),
+            physiological_skin: None,
+            oxygen_saturation: PhysiologicalSkinState::DEFAULT_OXYGEN_SATURATION,
+            last_skin_uniforms: bytemuck::Zeroable::zeroed(),
             buffer_pool,
             frame_index: 0,
         })
@@ -427,6 +433,51 @@ impl PersonaFrameGraphPipeline {
         self.buffer_pool.metrics()
     }
 
+    /// Sets live [`PhysiologicalSkinState`] and arterial `oxygen_saturation` (`0..=1`,
+    /// e.g. `0.98` normoxic or `0.80` hypoxic) propagated into Step 2's skin-micro
+    /// uniforms and 8-band spectral `.w` lanes on subsequent frames.
+    pub fn set_physiological_skin(&mut self, state: PhysiologicalSkinState, oxygen_saturation: f32) {
+        self.physiological_skin = Some(state.clamped());
+        self.oxygen_saturation = if oxygen_saturation.is_finite() {
+            oxygen_saturation.clamp(0.0, 1.0)
+        } else {
+            PhysiologicalSkinState::DEFAULT_OXYGEN_SATURATION
+        };
+    }
+
+    /// Clears any explicit [`PhysiologicalSkinState`] override, returning to
+    /// complexion-derived physiology with normoxic `SpO2 = 0.98`.
+    pub fn clear_physiological_skin(&mut self) {
+        self.physiological_skin = None;
+        self.oxygen_saturation = PhysiologicalSkinState::DEFAULT_OXYGEN_SATURATION;
+    }
+
+    /// Returns the most recently synchronized 128-byte [`SkinWgslUniforms`] (including
+    /// its packed 8-band spectral `.w` lanes).
+    #[must_use]
+    pub const fn last_skin_uniforms(&self) -> &SkinWgslUniforms {
+        &self.last_skin_uniforms
+    }
+
+    /// Convenience wrapper setting live physiology + `oxygen_saturation` before running
+    /// [`Self::execute_unified_frame`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_unified_frame_with_physiology(
+        &mut self,
+        device: &WgpuRenderDevice,
+        dispatch: &PersonaGpuFrameDispatch,
+        crowd_npcs: &[CrowdNpcStateGpu],
+        gait: &FourierHermiteGait448,
+        eye_uniforms: &PersonaEyeUniforms,
+        physiology: &PhysiologicalSkinState,
+        oxygen_saturation: f32,
+        dt: f32,
+        time_s: f32,
+    ) -> Result<(Vec<u8>, PersonaFrameGraphTelemetry), String> {
+        self.set_physiological_skin(*physiology, oxygen_saturation);
+        self.execute_unified_frame(device, dispatch, crowd_npcs, gait, eye_uniforms, dt, time_s)
+    }
+
     /// Executes one unified Persona frame across all four GPU stages inside a single
     /// command encoder (Steps 1–3 with zero mid-frame CPU readback) followed by the
     /// offscreen RGBA8 composite (Step 4).
@@ -456,6 +507,39 @@ impl PersonaFrameGraphPipeline {
         let kan_footprint_bytes = self.kan_model.footprint_bytes();
         let skin_bytes_per_vertex = std::mem::size_of::<SkinOpticsVertex>();
         let joint_inputs = build_kan_joint_inputs(crowd_npcs, safe_time_s);
+
+        // Propagate real physiological skin state + 8-band spectral optics into the
+        // 128-byte SkinWgslUniforms block rather than hardcoded eye-only defaults.
+        let mut phys = if let Some(explicit) = self.physiological_skin {
+            explicit.clamped()
+        } else {
+            let flush = dispatch.uniforms.pigment_scatter[1].clamp(0.0, 1.0);
+            let sweat = dispatch.uniforms.surface_optics[1].clamp(0.0, 1.0);
+            PhysiologicalSkinState {
+                heart_rate_bpm: 68.0 + 75.0 * sweat + 25.0 * flush,
+                adrenaline: (0.25 * sweat + 0.20 * flush).clamp(0.0, 1.0),
+                exertion_sweat: sweat,
+                blush_intensity: flush,
+                eye_blink_left: eye_uniforms.blink_left,
+                eye_blink_right: eye_uniforms.blink_right,
+                pupil_dilation: eye_uniforms.pupil_dilation,
+                ..Default::default()
+            }
+            .clamped()
+        };
+        if self.physiological_skin.is_none() {
+            phys.eye_blink_left = eye_uniforms.blink_left.clamp(0.0, 1.0);
+            phys.eye_blink_right = eye_uniforms.blink_right.clamp(0.0, 1.0);
+            phys.pupil_dilation = eye_uniforms.pupil_dilation.clamp(0.0, 1.0);
+        }
+
+        let mut skin_uniforms = dispatch.uniforms;
+        if !skin_uniforms.has_spectral_optics() {
+            let spectral =
+                phys.evaluate_spectral(skin_uniforms.pigment_scatter[0], self.oxygen_saturation);
+            skin_uniforms.pack_spectral_evaluation(&spectral);
+        }
+        self.last_skin_uniforms = skin_uniforms;
 
         let mut hair_strands_simulated = 0_u32;
         let mut passes_executed = 0_u32;
@@ -689,12 +773,6 @@ impl PersonaFrameGraphPipeline {
                     light_color_sss_scale: [1.0, 0.98, 0.95, sss_strength],
                     inv_viewport_blur_dir: [1.0 / width as f32, 1.0 / height as f32, 1.0, 0.0],
                 };
-                let phys = PhysiologicalSkinState {
-                    eye_blink_left: eye_uniforms.blink_left,
-                    eye_blink_right: eye_uniforms.blink_right,
-                    pupil_dilation: eye_uniforms.pupil_dilation,
-                    ..Default::default()
-                };
                 let micro_uniforms =
                     PersonaSkinMicroUniforms::from_physiological(&phys, safe_time_s);
                 let default_word = [0x8080_8080_u32];
@@ -716,7 +794,7 @@ impl PersonaFrameGraphPipeline {
                     wgpu_device,
                     wgpu_queue,
                     KEY_SKIN_UNIFORMS,
-                    &dispatch.uniforms,
+                    &skin_uniforms,
                     wgpu::BufferUsages::UNIFORM,
                 );
                 self.buffer_pool.write_pod(
@@ -1041,7 +1119,9 @@ impl PersonaFrameGraphPipeline {
         // --------------------------------------------------------------------
         // Step 4: Final Offscreen RGBA8 Composite
         // --------------------------------------------------------------------
-        let rgba = device.render_persona_offscreen_rgba(dispatch, width, height)?;
+        let mut effective_dispatch = dispatch.clone();
+        effective_dispatch.uniforms = skin_uniforms;
+        let rgba = device.render_persona_offscreen_rgba(&effective_dispatch, width, height)?;
         passes_executed += 1;
 
         self.frame_index = self.frame_index.saturating_add(1);
@@ -1488,5 +1568,116 @@ mod tests {
         if render_device.device().is_some() {
             assert!(tel_imp.passes_executed >= 4);
         }
+    }
+
+    #[test]
+    fn unified_persona_frame_graph_propagates_and_preserves_live_spectral_skin_lanes() {
+        let render_device = WgpuRenderDevice::new_or_fallback();
+        let mut graph = PersonaFrameGraphPipeline::new(
+            &render_device,
+            PersonaFrameGraphConfig {
+                width: 48,
+                height: 48,
+                lod: PersonaLodTier::HeroLod0,
+                enable_kan_fascia: true,
+                enable_hair_xpbd: false,
+                enable_eye_refraction: true,
+            },
+        )
+        .expect("PersonaFrameGraphPipeline init must succeed");
+
+        let crowd = sample_crowd(4);
+        let gait = FourierHermiteGait448::default_humanoid();
+        let eye_uniforms = PersonaEyeUniforms::default();
+        let base_dispatch = sample_dispatch(PersonaLodTier::HeroLod0);
+
+        // 1. Default normoxic execution auto-populates non-zero spectral lanes from complexion/physiology.
+        let (rgba_norm, _) = graph
+            .execute_unified_frame(
+                &render_device,
+                &base_dispatch,
+                &crowd,
+                &gait,
+                &eye_uniforms,
+                1.0 / 60.0,
+                0.25,
+            )
+            .expect("normoxic frame must succeed");
+        assert_eq!(rgba_norm.len(), 48 * 48 * 4);
+        let norm_u = *graph.last_skin_uniforms();
+        assert!(norm_u.has_spectral_optics());
+        let norm_mfp = norm_u.spectral_burley_mfp_mm();
+        assert!(norm_mfp[0] > norm_mfp[1] && norm_mfp[1] >= norm_mfp[2] && norm_mfp[2] > 0.0);
+        assert!(norm_u.spectral_roughness() > 0.0);
+
+        // 2. Explicit hypoxic + exerted physiology shifts cyanosis up and roughness down.
+        let hypoxic_exerted = PhysiologicalSkinState {
+            heart_rate_bpm: 162.0,
+            adrenaline: 0.65,
+            exertion_sweat: 0.85,
+            blush_intensity: 0.60,
+            oral_jaw_open: 0.35,
+            eye_blink_left: 0.1,
+            eye_blink_right: 0.1,
+            pupil_dilation: 0.7,
+        };
+        let (rgba_hypox, _) = graph
+            .execute_unified_frame_with_physiology(
+                &render_device,
+                &base_dispatch,
+                &crowd,
+                &gait,
+                &eye_uniforms,
+                &hypoxic_exerted,
+                0.80,
+                1.0 / 60.0,
+                0.50,
+            )
+            .expect("hypoxic frame must succeed");
+        assert_eq!(rgba_hypox.len(), 48 * 48 * 4);
+        let hypox_u = *graph.last_skin_uniforms();
+        assert!(hypox_u.has_spectral_optics());
+        assert!(
+            hypox_u.spectral_cyanosis() > norm_u.spectral_cyanosis() + 0.25,
+            "hypoxic cyanosis ({}) must exceed normoxic ({})",
+            hypox_u.spectral_cyanosis(),
+            norm_u.spectral_cyanosis()
+        );
+        assert!(
+            hypox_u.spectral_roughness() < norm_u.spectral_roughness() - 0.15,
+            "exerted sweat must lower spectral roughness ({} < {})",
+            hypox_u.spectral_roughness(),
+            norm_u.spectral_roughness()
+        );
+
+        // 3. Pre-packed spectral lanes on dispatch.uniforms are preserved verbatim.
+        let custom_spectral = hypoxic_exerted.evaluate_spectral(0.45, 0.78);
+        let prepacked_dispatch = base_dispatch.with_spectral_evaluation(&custom_spectral);
+        graph.clear_physiological_skin();
+        let _ = graph
+            .execute_unified_frame(
+                &render_device,
+                &prepacked_dispatch,
+                &crowd,
+                &gait,
+                &eye_uniforms,
+                1.0 / 60.0,
+                0.75,
+            )
+            .expect("prepacked spectral frame must succeed");
+        let preserved = *graph.last_skin_uniforms();
+        assert_eq!(
+            preserved.spectral_burley_mfp_mm(),
+            custom_spectral.subsurface_radii_mm
+        );
+        assert!(
+            (preserved.spectral_cyanosis() - custom_spectral.cyanosis_index).abs() < 1e-6
+        );
+        assert!(
+            (preserved.spectral_erythema() - custom_spectral.erythema_index).abs() < 1e-6
+        );
+        assert!(
+            (preserved.spectral_roughness() - custom_spectral.specular_roughness).abs() < 1e-6
+        );
     }
 }

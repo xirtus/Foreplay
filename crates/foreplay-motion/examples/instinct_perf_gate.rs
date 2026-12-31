@@ -8,12 +8,14 @@
 //! `cargo run -p foreplay-motion --release --example instinct_perf_gate`
 
 use bevy_math::{Quat, Vec3};
-use foreplay_motion::crowd_instinct::{CrowdInstinctBank, CrowdLod, QuantizedMlp8};
+use foreplay_motion::crowd_instinct::{CrowdInstinctBank, CrowdLod, CrowdVitalsSoA, QuantizedMlp8};
 use foreplay_motion::face_instinct::{
     FACE_CONTEXT_DIM, FACE_HIDDEN_DIM, FACE_MUSCLE_CHANNELS, FaceContext, FaceInstinct,
 };
 use foreplay_motion::instinct::{IN, Instinct, JOINTS, OUT, SkeletonJointMap, TIPS, turn};
-use foreplay_motion::rig_instinct::{InstinctBus, RigChannel, RigClass, RigInstinct, RigSchema};
+use foreplay_motion::rig_instinct::{
+    InstinctBus, RigChannel, RigClass, RigError, RigInstinct, RigSchema,
+};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -195,6 +197,7 @@ fn main() {
     let rig_anat = make_rig_instinct(RigClass::BipedAnatomy, 64, 8, 505);
     let rig_quad = make_rig_instinct(RigClass::Quadruped, 64, 16, 606);
     let rig_arach = make_rig_instinct(RigClass::Arachnid, 64, 24, 707);
+    let rig_avian = make_rig_instinct(RigClass::Avian, 64, 14, 808);
     let face = FaceInstinct::train_default_starter();
 
     let expected_hash = rig64.schema_hash();
@@ -214,6 +217,33 @@ fn main() {
     let mut rot = vec![Quat::IDENTITY; sk.len()];
 
     println!("=== foreplay-motion Instinct Perf & Zero-Alloc Gate ===");
+
+    // Short P-core warmup loop so Apple Silicon promotes the benchmark thread
+    // before timing sub-microsecond hot paths.
+    let face_ctx = FaceContext {
+        valence: 0.75,
+        arousal: 0.65,
+        social_smile: 0.85,
+        effort: 0.45,
+        heart_norm: 0.60,
+        breath_phase: 0.35,
+        gaze_x: 0.25,
+        gaze_y: -0.15,
+        speech_energy: 0.50,
+        speech_open: 0.40,
+        ..FaceContext::default()
+    };
+    let warmup_start = Instant::now();
+    while warmup_start.elapsed() < Duration::from_millis(25) {
+        let _ = black_box(bus.route_checked(
+            black_box("/rig/biped/core"),
+            black_box(&RigClass::BipedCore),
+            black_box(Some(expected_hash)),
+        ));
+        let _ = black_box(net64.answer_into(black_box(&x), black_box(&mut out_core)));
+        let _ = black_box(rig64.predict_into(black_box(hips), black_box(&tips), black_box(&mut out_rig)));
+        let _ = black_box(face.predict(black_box(&face_ctx)));
+    }
 
     // 1. InstinctBus::route_checked
     let s_route = measure_samples(500, 1000, 100, || {
@@ -296,6 +326,13 @@ fn main() {
     print_row("RigInstinct::predict_into h=128", s_pred128);
     print_row("Bus::route_and_predict_into h=64", s_route_pred);
 
+    // 4b. FaceInstinct::predict (SIMD matvec_f32_rows4 16->48->65, 0 allocs)
+    let s_face_pred = measure_samples(400, 1000, 100, || {
+        let st = face.predict(black_box(&face_ctx));
+        let _ = black_box(st);
+    });
+    print_row("FaceInstinct::predict (16->48->65)", s_face_pred);
+
     // 5. Quantized i8 vs f32 accuracy check (Instinct h=64, h=128, FaceInstinct)
     let (rmse64, deg64) = eval_body_accuracy(&net64);
     let (rmse128, deg128) = eval_body_accuracy(&net128);
@@ -365,6 +402,99 @@ fn main() {
     });
     print_row("CrowdBank 1024 (ALL HeroLod0)", s_crowd_all);
 
+    // 8. CrowdVitalsSoA (1,024 agents continuous physiological loop)
+    let mut vitals = CrowdVitalsSoA::with_agents(1024);
+    for i in 0..1024usize {
+        let eff = ((i as f32) * 0.017).sin().abs();
+        let fear = ((i as f32) * 0.031).cos().abs() * 0.5;
+        let aro = 0.2 + 0.6 * ((i as f32) * 0.023).sin().abs();
+        vitals.set_drive(i, eff, fear, aro);
+    }
+    let s_vitals = measure_samples(64, 400, 10, || {
+        vitals.step_all(1.0 / 120.0);
+        black_box(vitals.heart_bpm[0]);
+    });
+    print_row("CrowdVitalsSoA 1024 step_all", s_vitals);
+
+    // 9. Multi-species Living Crowd (512 Bipeds + 256 Quadrupeds + 128 Avians + 128 Arachnids)
+    let mut living = CrowdInstinctBank::new(&face);
+    let sp_l_biped =
+        living.register_species(RigClass::BipedCore, QuantizedMlp8::from_instinct(&net64));
+    let sp_l_quad =
+        living.register_rig_species(&rig_quad);
+    let sp_l_avian =
+        living.register_rig_species(&rig_avian);
+    let sp_l_arach =
+        living.register_rig_species(&rig_arach);
+    living.reserve_agents(1024);
+
+    let h_l_biped = living.species_schema_hash(sp_l_biped).unwrap();
+    let h_l_quad = living.species_schema_hash(sp_l_quad).unwrap();
+    let h_l_avian = living.species_schema_hash(sp_l_avian).unwrap();
+    let h_l_arach = living.species_schema_hash(sp_l_arach).unwrap();
+
+    for i in 0..1024usize {
+        let lod = if i < 64 {
+            CrowdLod::HeroLod0
+        } else if i < 320 {
+            CrowdLod::MidLod1
+        } else {
+            CrowdLod::CrowdLod2
+        };
+        let (sp, cls) = if i < 512 {
+            (sp_l_biped, RigClass::BipedCore)
+        } else if i < 768 {
+            (sp_l_quad, RigClass::Quadruped)
+        } else if i < 896 {
+            (sp_l_avian, RigClass::Avian)
+        } else {
+            (sp_l_arach, RigClass::Arachnid)
+        };
+        let ctx = FaceContext {
+            valence: ((i as f32) * 0.13).sin(),
+            arousal: 0.3 + 0.5 * ((i as f32) * 0.07).cos().abs(),
+            effort: ((i as f32) * 0.05).sin().abs(),
+            fear: ((i as f32) * 0.03).cos().abs() * 0.4,
+            breath_phase: (i as f32 * 0.03) % 1.0,
+            gaze_x: ((i as f32) * 0.11).sin() * 0.5,
+            gaze_y: ((i as f32) * 0.17).cos() * 0.3,
+            ..FaceContext::default()
+        };
+        living
+            .add_agent_checked(sp, &cls, lod, &x, ctx, i as u64 + 1)
+            .expect("add living agent");
+    }
+
+    // Confirm cross-species rejection returns ClassMismatch before timing.
+    assert_eq!(
+        living.route_agent_checked(512, "/rig/biped/anatomy", &RigClass::Quadruped, None),
+        Err(RigError::ClassMismatch {
+            expected: RigClass::Quadruped,
+            got: RigClass::BipedAnatomy,
+        })
+    );
+    assert_eq!(
+        living.route_agent_checked(896, "/rig/biped/core", &RigClass::Arachnid, None),
+        Err(RigError::ClassMismatch {
+            expected: RigClass::Arachnid,
+            got: RigClass::BipedCore,
+        })
+    );
+
+    let living_routes = [
+        (sp_l_biped, "/rig/biped/core", &RigClass::BipedCore, Some(h_l_biped)),
+        (sp_l_quad, "/rig/quadruped", &RigClass::Quadruped, Some(h_l_quad)),
+        (sp_l_avian, "/rig/avian", &RigClass::Avian, Some(h_l_avian)),
+        (sp_l_arach, "/rig/arachnid", &RigClass::Arachnid, Some(h_l_arach)),
+    ];
+    let s_living = measure_samples(24, 160, 1, || {
+        let st = living
+            .step_multi_species_checked(1.0 / 120.0, &living_routes)
+            .expect("checked multi-species step");
+        let _ = black_box(st);
+    });
+    print_row("LivingCrowd 1024 (4-sp+face+vit)", s_living);
+
     // Enforce all zero-alloc and latency gates.
     let mut failures = Vec::new();
     let check = |failures: &mut Vec<String>, label: &str, s: Stats, max_ns: f64| {
@@ -383,8 +513,11 @@ fn main() {
     check(&mut failures, "predict_into h=64", s_pred64, 1_800.0);
     check(&mut failures, "predict_into h=128", s_pred128, 5_500.0);
     check(&mut failures, "route_and_predict_into h=64", s_route_pred, 2_000.0);
+    check(&mut failures, "FaceInstinct::predict", s_face_pred, 2_500.0);
     check(&mut failures, "crowd 1024 LOD", s_crowd_lod, 4_000_000.0);
     check(&mut failures, "crowd 1024 ALL HeroLod0", s_crowd_all, 8_000_000.0);
+    check(&mut failures, "vitals 1024 step_all", s_vitals, 100_000.0);
+    check(&mut failures, "living crowd 1024 4-sp+face+vit", s_living, 1_500_000.0);
 
     if rmse64 > 0.005 || deg64 > 0.15 {
         failures.push(format!("i8 body64 accuracy out of budget: rmse={rmse64:.6}, deg={deg64:.4}"));

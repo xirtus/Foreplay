@@ -3,7 +3,7 @@
 //! come by themselves. For stills of people with things, in a minute or two.
 use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 pub use foreplay_showcase::play::things::{Stuff, noise};
 
@@ -46,6 +46,8 @@ pub struct Haze {
     /// The thickest cell of all, and of each block of [`BLOCK`] cells; [`Scene::ready`] finds them.
     pub most: f32,
     pub blocks: Vec<f32>,
+    /// A smaller cloud with finer cells in this one: what is put where both are goes there.
+    pub inner: Option<Box<Haze>>,
 }
 
 /// Cells along the edge of a block of a cloud: rays cross an empty one, or a thin one, in one step.
@@ -58,12 +60,19 @@ const FORWARD: f32 = 0.55;
 impl Haze {
     #[allow(dead_code)] // only some pictures have a cloud
     pub fn new(from: Vec3, cell: f32, n: [usize; 3]) -> Self {
-        Self { from, cell, n, thick: vec![0.0; n[0] * n[1] * n[2]], most: 0.0, blocks: vec![] }
+        Self { from, cell, n, thick: vec![0.0; n[0] * n[1] * n[2]], most: 0.0, blocks: vec![], inner: None }
     }
 
     /// Puts something with a shadow of so many m2 there.
     #[allow(dead_code)]
     pub fn put(&mut self, p: Vec3, shadow: f32) {
+        if let Some(inner) = &mut self.inner {
+            // Not at its rim, where a part of it would be lost.
+            let q = (p - inner.from) / inner.cell;
+            if q.min_element() > 3.0 && (0..3).all(|a| q[a] < inner.n[a] as f32 - 3.0) {
+                return inner.put(p, shadow);
+            }
+        }
         let q = (p - self.from) / self.cell - 0.5;
         let (f, w) = (q.floor(), q - q.floor());
         for k in 0..8usize {
@@ -100,6 +109,9 @@ impl Haze {
     }
 
     fn ready(&mut self) {
+        if let Some(inner) = &mut self.inner {
+            inner.ready();
+        }
         let m = self.n.map(|n| n.div_ceil(BLOCK));
         self.blocks = vec![0.0; m[0] * m[1] * m[2]];
         for (i, &thick) in self.thick.iter().enumerate().filter(|(_, t)| **t > 0.0) {
@@ -154,18 +166,41 @@ impl Haze {
                 }
             }
         });
-        found
+        // Two clouds in one place: the first bit of either.
+        self.inner.as_ref().and_then(|i| i.meet(o, d, found.unwrap_or(far), thin, dice)).or(found)
+    }
+
+    /// Every cell gives half of what it has to its neighbours.
+    #[allow(dead_code)]
+    pub fn soften(&mut self) {
+        if let Some(inner) = &mut self.inner {
+            inner.soften();
+        }
+        let [nx, ny, nz] = self.n;
+        for (step, n) in [(1, nx), (nx, ny), (nx * ny, nz)] {
+            let was = self.thick.clone();
+            for (i, t) in self.thick.iter_mut().enumerate() {
+                let k = i / step % n;
+                let at = |j: usize, there: bool| if there { was[j] } else { 0.0 };
+                *t = 0.5 * was[i] + 0.25 * (at(i.wrapping_sub(step), k > 0) + at(i + step, k + 1 < n));
+            }
+        }
     }
 
     /// Light that gets through.
     fn open(&self, o: Vec3, d: Vec3, far: f32, thin: f32) -> f32 {
-        let mut sum = 0.0;
+        (-self.bits(o, d, far, thin, 12.0)).exp()
+    }
+
+    /// How many bits light meets on that way; it stops to count at `most`.
+    fn bits(&self, o: Vec3, d: Vec3, far: f32, thin: f32, most: f32) -> f32 {
+        let mut sum = self.inner.as_ref().map_or(0.0, |i| i.bits(o, d, far, thin, most) / thin);
         self.pieces(o, d, far, |from, to, _| {
             let n = ((to - from) / self.cell).ceil();
             sum += (0..n as usize).map(|i| self.at(o + d * (from + (i as f32 + 0.5) * (to - from) / n))).sum::<f32>() * (to - from) / n;
-            sum * thin > 12.0
+            sum * thin > most
         });
-        (-sum * thin).exp()
+        sum * thin
     }
 }
 
@@ -179,6 +214,9 @@ pub type Height = std::sync::Arc<dyn Fn(f32, f32) -> Option<f32> + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct Scene {
+    /// A file for the light itself beside the picture, three 32 bit numbers a dot. A denoiser wants it in the dark, where
+    /// few rays find any light: in the picture each of them is a dot cut off at white.
+    pub raw: Option<String>,
     pub haze: Option<Haze>,
     tris: Vec<Tri>,
     /// Only their corners, close together: a ray looks at many of them.
@@ -192,6 +230,8 @@ pub struct Scene {
     /// How much of the light from far things the air takes in a metre, in falling snow or mist; it gives
     /// the light of the horizon instead.
     pub air: f32,
+    /// Which way is up for the camera, if not the sky's: on a helmet it goes round with the head.
+    pub up: Option<Vec3>,
     /// What stands still from picture to picture of a film, ready already.
     pub still: Option<std::sync::Arc<Scene>>,
     /// Things that stand in many places, each made once.
@@ -224,8 +264,51 @@ impl Stand {
     }
 }
 
+/// Per-frame ray counters accumulated thread-locally and flushed once per worker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RayStats {
+    pub primary: u64,
+    pub snow_walk: u64,
+    pub snow_walk_skip_height: u64,
+    pub bvh_hits: u64,
+    pub shadow: u64,
+    pub guides: u64,
+}
+
+impl RayStats {
+    fn merge_into_global(&self) {
+        STAT_PRIMARY.fetch_add(self.primary, Ordering::Relaxed);
+        STAT_SNOW_WALK.fetch_add(self.snow_walk, Ordering::Relaxed);
+        STAT_SNOW_WALK_SKIP.fetch_add(self.snow_walk_skip_height, Ordering::Relaxed);
+        STAT_BVH_HITS.fetch_add(self.bvh_hits, Ordering::Relaxed);
+        STAT_SHADOW.fetch_add(self.shadow, Ordering::Relaxed);
+        STAT_GUIDES.fetch_add(self.guides, Ordering::Relaxed);
+    }
+}
+
+static STAT_PRIMARY: AtomicU64 = AtomicU64::new(0);
+static STAT_SNOW_WALK: AtomicU64 = AtomicU64::new(0);
+static STAT_SNOW_WALK_SKIP: AtomicU64 = AtomicU64::new(0);
+static STAT_BVH_HITS: AtomicU64 = AtomicU64::new(0);
+static STAT_SHADOW: AtomicU64 = AtomicU64::new(0);
+static STAT_GUIDES: AtomicU64 = AtomicU64::new(0);
+
+/// Returns and zeroes all accumulated ray counters.
+pub fn take_stats() -> RayStats {
+    RayStats {
+        primary: STAT_PRIMARY.swap(0, Ordering::Relaxed),
+        snow_walk: STAT_SNOW_WALK.swap(0, Ordering::Relaxed),
+        snow_walk_skip_height: STAT_SNOW_WALK_SKIP.swap(0, Ordering::Relaxed),
+        bvh_hits: STAT_BVH_HITS.swap(0, Ordering::Relaxed),
+        shadow: STAT_SHADOW.swap(0, Ordering::Relaxed),
+        guides: STAT_GUIDES.swap(0, Ordering::Relaxed),
+    }
+}
+
 /// Of no [`Stand`].
 const OWN: u32 = u32::MAX;
+/// Tag bit marking a [`Stand`] index that lives in [`Scene::still`].
+const STILL_STAND: u32 = 1 << 31;
 
 #[derive(Clone, Copy)]
 struct Node {
@@ -327,6 +410,15 @@ impl Scene {
         self.tris.len()
     }
 
+    /// Takes away everything from triangle `first` on that reaches into a ball: the head that a camera sits on.
+    pub fn leave_out(&mut self, first: usize, at: Vec3, wide: f32) {
+        let mut k = 0;
+        self.tris.retain(|t| {
+            k += 1;
+            k <= first || t.at.iter().all(|p| p.distance_squared(at) > wide * wide)
+        });
+    }
+
     /// Turns and moves everything from triangle `first` on.
     pub fn place(&mut self, first: usize, at: Vec3, turn: Quat) {
         for t in &mut self.tris[first..] {
@@ -378,7 +470,11 @@ impl Scene {
     /// Triangles of what stands still are counted on from the others.
     fn tri(&self, h: &Hit) -> Tri {
         if h.stand != OWN {
-            let s = &self.stands[h.stand as usize];
+            let s = if h.stand & STILL_STAND != 0 {
+                &self.still.as_ref().expect("still scene").stands[(h.stand & !STILL_STAND) as usize]
+            } else {
+                &self.stands[h.stand as usize]
+            };
             let mut t = s.of.tris[h.tri as usize];
             t.at = t.at.map(|p| s.at + s.turn * p * s.size);
             t.n = t.n.map(|n| s.turn * n);
@@ -397,6 +493,15 @@ impl Scene {
             let far = near.as_ref().map_or(most, |h| h.t);
             let own = self.tris.len() as u32;
             near = still.first(o, d, far).map(|h| Hit { tri: h.tri + own, ..h }).or(near);
+            let mut far = near.as_ref().map_or(most, |h| h.t);
+            still.yard(o, d, far, |k, s| {
+                let (o, d) = s.past(o, d);
+                if let Some(h) = s.of.first(o, d, far / s.size) {
+                    far = h.t * s.size;
+                    near = Some(Hit { t: far, stand: k | STILL_STAND, ..h });
+                }
+                far
+            });
         }
         let mut far = near.as_ref().map_or(most, |h| h.t);
         self.yard(o, d, far, |k, s| {
@@ -453,6 +558,9 @@ impl Scene {
     }
 
     fn first(&self, o: Vec3, d: Vec3, most: f32) -> Option<Hit> {
+        if self.tris.is_empty() {
+            return None;
+        }
         let inv = d.recip();
         let mut best: Option<Hit> = None;
         let mut far = most;
@@ -519,7 +627,7 @@ impl Scene {
     fn blocks(&self, o: Vec3, d: Vec3, most: f32) -> bool {
         let inv = d.recip();
         let mut stack = [0u32; 64];
-        let mut top = 1;
+        let mut top = usize::from(!self.tris.is_empty());
         while top > 0 {
             top -= 1;
             let at = stack[top] as usize;
@@ -598,12 +706,13 @@ impl Scene {
     }
 
     /// Light straight from lamps and sun.
-    fn direct(&self, p: Vec3, n: Vec3, dice: &mut Dice, shade: &impl Fn(Vec3) -> Vec3) -> Vec3 {
+    fn direct(&self, p: Vec3, n: Vec3, dice: &mut Dice, st: &mut RayStats, shade: &impl Fn(Vec3) -> Vec3) -> Vec3 {
         let mut sum = Vec3::ZERO;
         let mut from = |to: Vec3, far: f32, light: Vec3| {
             if n.dot(to) > 0.0 && light.max_element() > 1e-5 {
                 let s = shade(to);
                 if s.max_element() > 1e-5 {
+                    st.shadow += 1;
                     sum += light * s * self.open(p + n * 2e-4, to, far - 1e-3);
                 }
             }
@@ -628,7 +737,8 @@ impl Scene {
         sum
     }
 
-    fn light(&self, mut o: Vec3, mut d: Vec3, dice: &mut Dice) -> Vec3 {
+    fn light(&self, mut o: Vec3, mut d: Vec3, dice: &mut Dice, st: &mut RayStats) -> Vec3 {
+        st.primary += 1;
         let mut sum = Vec3::ZERO;
         let mut left = Vec3::ONE;
         // Lamps are seen straight and in mirrors; else they are sampled.
@@ -636,7 +746,12 @@ impl Scene {
         let mut round = false;
         let mut bits = 0;
         for bounce in 0..9 {
-            let mut hit = if self.haze.is_some() && bounce > 0 { None } else { self.hit(o, d, 1e6) };
+            let mut hit = if self.haze.is_some() && bounce > 0 {
+                None
+            } else {
+                st.bvh_hits += 1;
+                self.hit(o, d, 1e6)
+            };
             if let Some(haze) = &self.haze {
                 let mut known = bounce == 0;
                 loop {
@@ -646,18 +761,33 @@ impl Scene {
                     let (g, thin) = if far_in { (0.001, 1.0 - FORWARD) } else { (FORWARD, 1.0) };
                     let Some(t) = haze.meet(o, d, hit.as_ref().map_or(1e6, |h| h.t), thin, dice) else {
                         if !known {
+                            st.bvh_hits += 1;
                             hit = self.hit(o, d, 1e6);
                         }
                         break;
                     };
                     // Something solid may come first; that is quick to see so near.
-                    if !known && let Some(h) = self.hit(o, d, t) {
-                        hit = Some(h);
-                        break;
+                    if !known {
+                        st.bvh_hits += 1;
+                        if let Some(h) = self.hit(o, d, t) {
+                            hit = Some(h);
+                            break;
+                        }
                     }
                     bits += 1;
-                    if bits > 60 {
-                        return sum;
+                    if bits > 26 {
+                        // It wanders on until it finds the way out. Ice takes so little of it that a cloud glows a long
+                        // way in: light spread out in a deep layer fades by this much for each bit it would have met.
+                        const FADES: f32 = 0.18;
+                        let (up, turn) = (dice.roll().sqrt(), dice.roll() * TAU);
+                        let flat = (1.0 - up * up).sqrt();
+                        let out = Vec3::new(flat * turn.cos(), up, flat * turn.sin());
+                        if self.blocks(o, out, 1e6) {
+                            return sum;
+                        }
+                        let met = haze.bits(o, out, 1e6, 1.0 - FORWARD, 60.0);
+                        let sun = self.sun.map_or(Vec3::ZERO, |(to, light, _)| light * (to.y.max(0.0) / std::f32::consts::PI));
+                        return sum + left * (self.sky(out) + sun) * (-FADES * met).exp();
                     }
                     o += d * t;
                     left *= WHITE;
@@ -813,11 +943,20 @@ impl Scene {
                             }
                             let (mut way, mut out) = (0.0, None);
                             for _ in 0..90 {
+                                st.snow_walk += 1;
                                 let step = -(1.0 - dice.roll()).max(1e-9).ln() / turns;
                                 // Still under the snow after this step: nothing to look for.
                                 let next = q + to * step;
-                                let under = self.height.as_ref().and_then(|h| h(next.x, next.z)).is_some_and(|y| next.y < y - 1.5e-3);
-                                if let Some(h) = if under { None } else { self.hit(q, to, step) } {
+                                let under = step < 0.20
+                                    && self.height.as_ref().and_then(|h| h(next.x, next.z)).is_some_and(|y| next.y < y - 1.5e-3);
+                                let hit_opt = if under {
+                                    st.snow_walk_skip_height += 1;
+                                    None
+                                } else {
+                                    st.bvh_hits += 1;
+                                    self.hit(q, to, step)
+                                };
+                                if let Some(h) = hit_opt {
                                     way += h.t;
                                     let t = self.tri(&h);
                                     if matches!(t.stuff, Stuff::Snow { .. }) {
@@ -825,7 +964,8 @@ impl Scene {
                                         // up under it is not a way out; without this their seam is a dark line.
                                         let at = q + to * h.t;
                                         let skin = (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).normalize();
-                                        let covered = || {
+                                        let mut covered = || {
+                                            st.bvh_hits += 1;
                                             self.hit(at + Vec3::Y * 1e-4, Vec3::Y, 0.10).is_some_and(|h| {
                                                 let t = self.tri(&h);
                                                 matches!(t.stuff, Stuff::Snow { .. }) && (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).y > 0.0
@@ -854,7 +994,7 @@ impl Scene {
                                 (at, fine, if face.dot(n) < 0.0 { -face } else { face })
                             });
                             let white = |to: Vec3| Vec3::splat(up.dot(to).max(0.0) / PI);
-                            sum += (left * self.direct(at, up, dice, &white)).min(Vec3::splat(40.0));
+                            sum += (left * self.direct(at, up, dice, st, &white)).min(Vec3::splat(40.0));
                             let (tx, ty) = frame(up);
                             let (r1, r2) = (dice.roll(), dice.roll() * TAU);
                             let r = r1.sqrt();
@@ -893,7 +1033,7 @@ impl Scene {
                 };
                 body * nl + edge * c + gloss.min(Vec3::splat(60.0)) * nl
             };
-            sum += (left * self.direct(p, n, dice, &shade)).min(Vec3::splat(if bounce == 0 {
+            sum += (left * self.direct(p, n, dice, st, &shade)).min(Vec3::splat(if bounce == 0 {
                 40.0
             } else if round && self.calm {
                 1.0
@@ -943,12 +1083,12 @@ impl Scene {
     /// The third is 255 where a dot sees many small things, as in twigs and needles: it needs more rays than others.
     pub fn guides(&self, cam: &Camera, w: usize, h: usize) -> [Vec<u8>; 3] {
         let ahead = (cam.target - cam.eye).normalize();
-        let right = ahead.cross(Vec3::Y).normalize();
+        let right = ahead.cross(self.up.unwrap_or(Vec3::Y)).normalize();
         let up = right.cross(ahead);
         let k = (cam.fov * 0.5).tan();
-        let dot = |i: usize| {
+        let dot = |i: usize, st: &mut RayStats| {
             // Four looks; where they differ much, as in twigs and needles, 32 in all.
-            let looks = |from: usize, to: usize| {
+            let looks = |from: usize, to: usize, st: &mut RayStats| {
                 let (mut c, mut n, mut apart, mut first) = (Vec3::ZERO, Vec3::ZERO, 0.0f32, None);
                 for j in from..to {
                     // Even over the dot, however many there are.
@@ -956,6 +1096,8 @@ impl Scene {
                     let q = Vec2::new(((i % w) as f32 + a) / w as f32 * 2.0 - 1.0, 1.0 - ((i / w) as f32 + b) / h as f32 * 2.0);
                     let d = (ahead + right * (q.x * k * w as f32 / h as f32) + up * (q.y * k)).normalize();
                     let (mut dye, mut way) = (Vec3::ZERO, Vec3::ZERO);
+                    st.guides += 1;
+                    st.bvh_hits += 1;
                     if let Some(h) = self.hit(cam.eye, d, 1e6) {
                         let t = self.tri(&h);
                         let m = |x: &[Vec3; 3]| x[0] * (1.0 - h.u - h.v) + x[1] * h.u + x[2] * h.v;
@@ -975,9 +1117,9 @@ impl Scene {
                 }
                 (c, n, apart)
             };
-            let (mut c, mut n, apart) = looks(0, 4);
+            let (mut c, mut n, apart) = looks(0, 4, st);
             if apart > 0.5 {
-                let more = looks(4, 32);
+                let more = looks(4, 32, st);
                 (c, n) = ((c + more.0) / 32.0, (n + more.1) / 32.0);
             } else {
                 (c, n) = (c * 0.25, n * 0.25);
@@ -987,7 +1129,18 @@ impl Scene {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         let part = (w * h).div_ceil(threads);
         let all: Vec<(Vec3, Vec3, bool)> = std::thread::scope(|s| {
-            let work: Vec<_> = (0..threads).map(|t| s.spawn(move || (t * part..((t + 1) * part).min(w * h)).map(dot).collect::<Vec<_>>())).collect();
+            let work: Vec<_> = (0..threads)
+                .map(|t| {
+                    s.spawn(move || {
+                        let mut st = RayStats::default();
+                        let res = (t * part..((t + 1) * part).min(w * h))
+                            .map(|i| dot(i, &mut st))
+                            .collect::<Vec<_>>();
+                        st.merge_into_global();
+                        res
+                    })
+                })
+                .collect();
             work.into_iter().flat_map(|t| t.join().unwrap()).collect()
         });
         let bytes = |f: fn(&(Vec3, Vec3, bool)) -> Vec3| all.iter().flat_map(|a| (f(a) * 255.0 + 0.5).to_array().map(|x| x as u8)).collect();
@@ -995,6 +1148,20 @@ impl Scene {
     }
 
     /// `w` by `h` dots with `rays` rays each, as sRGB bytes.
+    #[allow(dead_code)]
+    pub fn meters(&self, cam: &Camera, grey: f32) -> f32 {
+        let (w, h) = (48, 36);
+        let (mut lo, mut hi) = (1e-3f32, 1e3f32);
+        // As a camera's own meter does it: brighter or darker until the middle of the picture is right.
+        for _ in 0..7 {
+            let e = (lo * hi).sqrt();
+            let shot = self.photograph(cam, w, h, 6, e);
+            let mean = shot.iter().map(|b| f32::from(*b)).sum::<f32>() / (255 * shot.len()) as f32;
+            if mean < grey { lo = e } else { hi = e }
+        }
+        (lo * hi).sqrt()
+    }
+
     pub fn photograph(
         &self,
         cam: &Camera,
@@ -1016,7 +1183,7 @@ impl Scene {
     /// The same with so many rays for each dot; one with none stays black.
     pub fn photograph_with(&self, cam: &Camera, w: usize, h: usize, rays: impl Fn(usize, usize) -> u32 + Sync, exposure: f32) -> Vec<u8> {
         let ahead = (cam.target - cam.eye).normalize();
-        let right = ahead.cross(Vec3::Y).normalize();
+        let right = ahead.cross(self.up.unwrap_or(Vec3::Y)).normalize();
         let up = right.cross(ahead);
         let sharp_at = cam.eye.distance(cam.target);
         let k = (cam.fov * 0.5).tan();
@@ -1024,9 +1191,11 @@ impl Scene {
         let rows: Vec<(usize, Vec<Vec3>)> = std::thread::scope(|s| {
             let work = || {
                 let mut mine = Vec::new();
+                let mut st = RayStats::default();
                 loop {
                     let y = next.fetch_add(1, Ordering::Relaxed);
                     if y >= h {
+                        st.merge_into_global();
                         return mine;
                     }
                     let row = (0..w)
@@ -1054,6 +1223,7 @@ impl Scene {
                                     cam.eye + off,
                                     (to * sharp_at - off).normalize(),
                                     &mut dice,
+                                    &mut st,
                                 );
                                 if l.is_finite() {
                                     // One bright ray does not make a white dot.
@@ -1072,14 +1242,21 @@ impl Scene {
             all.into_iter().flat_map(|t| t.join().unwrap()).collect()
         });
         let mut out = vec![0u8; w * h * 3];
+        let mut raw = vec![Vec3::ZERO; if self.raw.is_some() { w * h } else { 0 }];
         for (y, row) in rows {
             for (x, c) in row.into_iter().enumerate() {
                 let c = c * exposure;
+                if let Some(raw) = raw.get_mut(y * w + x) {
+                    *raw = c;
+                }
                 // A film's shoulder.
                 let c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
                 let c = c.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 255.0 + 0.5;
                 out[(y * w + x) * 3..][..3].copy_from_slice(&c.to_array().map(|v| v as u8));
             }
+        }
+        if let Some(to) = &self.raw {
+            std::fs::write(to, raw.iter().flat_map(|c| c.to_array()).flat_map(f32::to_le_bytes).collect::<Vec<u8>>()).expect("the light itself");
         }
         out
     }

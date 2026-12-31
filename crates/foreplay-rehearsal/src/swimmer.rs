@@ -128,14 +128,22 @@ pub fn swim(t: &Take) -> Option<Swim> {
 }
 
 /// Reads every move under a folder and says how the swimmers go.
-pub fn study(folder: &Path) {
+/// Labels each line with its effective [`crate::rights::Right`] (`study` = measure only).
+pub fn study(folder: &Path, rights: &crate::rights::Rights) {
     for f in find(folder) {
+        let rel = f.strip_prefix(folder).unwrap_or(&f).to_string_lossy();
         for t in read(&f).unwrap_or_default() {
             let Some(s) = swim(&t) else { continue };
+            let right = rights.of(&rel, &t.joints);
+            let tag = match right {
+                crate::rights::Right::Open => "open",
+                crate::rights::Right::Private => "private",
+                crate::rights::Right::Study => "study",
+            };
             let file = f.file_stem().unwrap_or_default().to_string_lossy();
             let way = if s.rises { "up and down" } else { "side to side" };
             println!(
-                "{file} {}: {:.2} s, {} beats = {:.2} Hz {way}, {:.0}% plain, bent {:.0} deg, {:.2} long",
+                "[{tag}] {file} {}: {:.2} s, {} beats = {:.2} Hz {way}, {:.0}% plain, bent {:.0} deg, {:.2} long",
                 t.name,
                 s.seconds,
                 s.beats,

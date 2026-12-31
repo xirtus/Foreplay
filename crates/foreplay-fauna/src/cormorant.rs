@@ -414,6 +414,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         fat: 0.27,
         corners: [0.0, 0.0],
         shade: 0.035,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 4.0],

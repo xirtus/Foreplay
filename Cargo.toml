@@ -97,17 +97,18 @@ homepage = "https://sexos.dev"
 # One MapSynth for the whole engine. scripts/roll.py moves these to its newest version.
 # It was called Matsynth until 2026-12-26; in our code it keeps that name.
 # Clothes; was crates/foreplay-drape, and is still called so in code.
-foreplay-drape = { package = "savile", git = "https://github.com/xirtus/savile", rev = "f2979d37b3653a19ec0719680045b080fe0e65e4" }
-foreplay-matsynth = { package = "mapsynth", git = "https://github.com/xirtus/mapsynth", rev = "758c3d01eb189a45f954a0d6c4a293e6d80fcc4f" }
-matsynth = { package = "mapsynth", git = "https://github.com/xirtus/mapsynth", rev = "758c3d01eb189a45f954a0d6c4a293e6d80fcc4f" }
+foreplay-drape = { package = "savile", git = "https://github.com/xirtus/savile", rev = "6a5c66e29f01449dedcb73077939e4e66e77f319" }
+foreplay-matsynth = { package = "mapsynth", git = "https://github.com/xirtus/mapsynth", rev = "8b407c5f54c63415d3c180255ff3d35b8b10f9b9" }
+matsynth = { package = "mapsynth", git = "https://github.com/xirtus/mapsynth", rev = "8b407c5f54c63415d3c180255ff3d35b8b10f9b9" }
 # Principle #1 (from 3JSE): Bevy is an upgradable modular substrate, NEVER a fork.
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
 bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_math = { version = "0.20.1", default-features = false, features = ["std", "alloc"] }
 
 # Our standalone engines (pin the same tag/rev everywhere; bump together, see issue #6)
-# neptune main 4f86433 = v0.4.2 (ray-traced ocean) + Monahan whitecaps (PR 2), spilling foam (PR 6), clear nappe (PR 7); move to a tag once one exists
-neptune = { git = "https://github.com/xirtus/neptune", rev = "4f86433e", default-features = false }
+# neptune main 4f86433 (whitecaps, spilling foam, clear nappe) + h0 energy fix and wave_height_scale
+# (neptune PR 5, branch claude/wave-height-scale); move to a tag once PR 5 is merged and tagged
+neptune = { git = "https://github.com/xirtus/neptune", rev = "3fa867bb", default-features = false }
 oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 
 # Serialization & Errors

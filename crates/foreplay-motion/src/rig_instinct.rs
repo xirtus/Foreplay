@@ -11,9 +11,10 @@
 //! - `/rig/biped/anatomy` ([`RigClass::BipedAnatomy`]): pelvic, chest, soft-tissue,
 //!   and anatomical extra bones on a biped.
 //! - `/rig/biped/face` ([`RigClass::BipedFace`]): 65-channel scalar FACS facial
-//!   muscle controller (`FPFACE01`, strictly excluded from `BipedAnatomy`).
-//! - `/rig/biped/aux` ([`RigClass::BipedAux`]): fingers, jaw, eyes, ears, hair,
-//!   cloth, and non-anatomy extra bones on a biped.
+//!   muscle controller (`FPFACE01`, including jaw, eyes, lips, brows; strictly
+//!   excluded from `BipedAnatomy`).
+//! - `/rig/biped/aux` ([`RigClass::BipedAux`]): fingers, ears, hair, cloth, and
+//!   non-anatomy, non-face extra bones on a biped.
 //! - `/rig/quadruped` ([`RigClass::Quadruped`]): horses, dogs, wolves, deer, etc.
 //! - `/rig/arachnid` ([`RigClass::Arachnid`]): 8-legged spiders and similar rigs.
 //! - `/rig/avian` ([`RigClass::Avian`]): birds and winged creatures.

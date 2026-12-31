@@ -319,3 +319,48 @@ fn salsa_moves_like_the_real_couple() {
         assert!((n - knee).abs() < 8.0, "{k}: knees bend {n}, really {knee}");
     }
 }
+
+#[test]
+fn waist_and_neck_give_during_dance_with_hands_joined() {
+    let mut soft = dance(Style::Waltz, PAIRS[0], 3);
+    let mut stiff = dance(Style::Waltz, PAIRS[0], 3);
+    for g in stiff.give.iter_mut().flatten() {
+        g.much = 0.0;
+    }
+    let (mut a, mut b) = (Together::default(), Together::default());
+    let mut peak = [0.0f32; 2];
+    let mut held = 0usize;
+    for n in 0..900 {
+        let t = n as f32 / FPS;
+        soft.at(t, &mut a);
+        stiff.at(t, &mut b);
+        if a.touching[0][0] && a.touching[1][1] {
+            held += 1;
+            let [w0, w1] = [soft.ones[0].joints.arms[0][3], soft.ones[1].joints.arms[1][3]];
+            let [p0, p1] = [a.bodies[0].pos[w0] + a.bodies[0].rot[w0] * soft.ones[0].build.palms[0].at, a.bodies[1].pos[w1] + a.bodies[1].rot[w1] * soft.ones[1].build.palms[1].at];
+            assert!(p0.distance(p1) <= 0.085, "hands drifted apart at {t}: {}", p0.distance(p1));
+            for k in 0..2 {
+                let chest = soft.ones[k].joints.trunk[3];
+                let head = soft.ones[k].joints.neck[2];
+                peak[0] = peak[0].max(a.bodies[k].rot[chest].angle_between(b.bodies[k].rot[chest]).to_degrees());
+                peak[1] = peak[1].max(a.bodies[k].rot[head].angle_between(b.bodies[k].rot[head]).to_degrees());
+            }
+        }
+    }
+    assert!(held > 200, "expected sustained hold: {held}");
+    assert!(peak[0] > 0.25 && peak[1] > 0.25, "expected waist/neck give in waltz: {peak:?}");
+}
+
+#[test]
+fn asking_twice_mid_dance_keeps_live_give() {
+    let mut d = dance(Style::Waltz, PAIRS[0], 3);
+    let (mut first, mut second) = (Together::default(), Together::default());
+    for n in 0..300 {
+        d.at(n as f32 / FPS, &mut first);
+    }
+    d.at(299.0 / FPS, &mut second);
+    for k in 0..2 {
+        assert_eq!(first.bodies[k].pos, second.bodies[k].pos, "partner {k} snapped on repeat at(t)");
+        assert_eq!(first.bodies[k].rot, second.bodies[k].rot, "partner {k} rotated on repeat at(t)");
+    }
+}

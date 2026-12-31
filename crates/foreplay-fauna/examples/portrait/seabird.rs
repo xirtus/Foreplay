@@ -48,6 +48,10 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("eagle", &eagle::GOLDEN),
         ("hawk", &hawk::RED_TAILED),
         ("crane", &crane::SANDHILL),
+        ("duck", &foreplay_fauna::duck::MALLARD),
+        ("goose", &foreplay_fauna::goose::GREYLAG),
+        ("turkey", &foreplay_fauna::turkey::GOBBLER),
+        ("roadrunner", &foreplay_fauna::roadrunner::ROADRUNNER),
         ("vulture", &vulture::TURKEY),
         ("griffon", &griffon::WHITE_BACKED),
         ("frigatebird", &frigatebird::MAGNIFICENT),
@@ -317,7 +321,7 @@ impl Bird {
                         let (p, bare) = kind.hide_at(&body, flying, a, r);
                         let near = if a < face {
                             let d = Kind::off(eye, p);
-                            d.length() / kind.lid.rim(d.y.atan2(d.x)).max(1.0)
+                            d.length() / kind.lid.clear(d.y.atan2(d.x))
                         } else {
                             99.0
                         };
@@ -595,9 +599,8 @@ impl Bird {
     /// Comb, wattles and ear lobes.
     fn adorn(&mut self) {
         let kind = self.kind;
-        let Some(fowl) = kind.fowl else { return };
         let bow = Quat::from_rotation_x(kind.shape(self.flying).bow);
-        for flap in fowl.flaps {
+        for flap in kind.flaps() {
             let skin = flap.grow(0.32);
             for side in [1.0f32, -1.0].into_iter().take(1 + usize::from(flap.pair)) {
                 let flip = vec3(side, 1.0, 1.0);
@@ -936,9 +939,11 @@ impl Bird {
                 COVERT | MANTLE | UPPER_COVERT => (0.58, 0.024),
                 _ => (0.72 - 0.27 * k.face.sheen, 0.012 + 0.026 * k.face.sheen),
             };
-            let film = k.fowl.map_or(Vec2::ZERO, |fowl| {
-                (fowl.sheen)(k.spot(f, self.flying, b.u, b.v, below)) * vec2(1.0, b.shade)
+            let film = k.fowl.map(|fowl| fowl.sheen).or(k.face.film).map_or(Vec2::ZERO, |film| {
+                film(k.spot(f, self.flying, b.u, b.v, below)) * vec2(1.0, b.shade)
             });
+            // What shines in colours is smooth, and dark where the light misses.
+            let rough = if f.kind == MANTLE && film.y > 0.03 { 0.40 } else { rough };
             return make(colour, colour * 0.42, rough, gloss, n).map(|m| Matter { film, ..m });
         }
         match kind {
@@ -1391,7 +1396,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             crate::yard::behind(d)
         } else if kind.flipper.is_some() {
             crate::penguin::behind(kind.who, d)
-        } else if ["golden eagle", "red-tailed hawk", "sandhill crane", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
+        } else if ["golden eagle", "red-tailed hawk", "sandhill crane", "greater roadrunner", "mallard drake", "greylag goose", "wild turkey", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
             hills(d)
         } else {
             sea(d)
@@ -1426,7 +1431,9 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     bird.from = eye;
     let tris = std::mem::take(&mut bird.tris);
     let matter = |k: u16, c: &Corner, front: bool, fine: f32| bird.matter(k, c, front, fine);
-    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let mut scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let from = (eye - to).normalize();
+    scene.cloud = Some(((from + Vec3::Y * 1.0).normalize(), 14.0));
     let lens = Lens {
         eye,
         to,

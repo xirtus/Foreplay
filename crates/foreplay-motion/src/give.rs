@@ -18,6 +18,7 @@
 //! and how damped the two springs are is set so that ours comes out there, not measured by itself.
 //! That who bends over gives less, because the muscles that hold them up are tight, is a guess.
 
+use crate::limbs::One;
 use crate::skeleton::{Globals, Skeleton};
 use bevy_math::{Quat, Vec3};
 
@@ -148,6 +149,12 @@ impl Give {
                 p.step(sk, dt, much * ((1.0 - strain) / 0.4).clamp(0.0, 1.0), g);
             }
         }
+    }
+
+    /// [`Self::step`] with how near back and neck of `one` are to the end of their range.
+    pub(crate) fn rides(&mut self, dt: f32, one: &One, g: &mut Globals) {
+        let strain = [&one.joints.trunk[1..], &one.joints.neck].map(|p| p.iter().map(|j| one.rules.pain(g, *j)).fold(0.0, f32::max));
+        self.step(&one.build.sk, dt, strain, g);
     }
 }
 

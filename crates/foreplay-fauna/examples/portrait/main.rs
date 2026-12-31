@@ -14,6 +14,7 @@ mod bee;
 mod bee_inside;
 mod bony;
 mod bony_inside;
+mod bug;
 mod butterfly_inside;
 mod camel;
 mod condor;
@@ -72,6 +73,7 @@ mod toucan;
 mod toucan_inside;
 mod trace;
 mod turtle;
+mod herp;
 mod turtle_inside;
 mod whale;
 mod whale_inside;
@@ -415,6 +417,9 @@ fn main() {
     if let Some(plan) = snake::called(&what) {
         return snake::picture(&out, &what, plan, (w, h), rays);
     }
+    if let Some(plan) = bug::called(&what) {
+        return bug::picture(&out, &what, plan, (w, h), rays);
+    }
     if let Some(plan) = spider::called(&what) {
         return spider::picture(&out, &what, plan, (w, h), rays);
     }
@@ -447,6 +452,9 @@ fn main() {
     }
     if what.starts_with("bee") {
         return garden_bee(&out, &what, (w, h), rays);
+    }
+    if herp::kind(&what).is_some() {
+        return save(&out, &herp::picture(&what, (w, h), rays), w, 0.62);
     }
     if what.starts_with("crocodile") || what.starts_with("alligator") {
         return bank(&out, &what, (w, h), rays);
@@ -1595,6 +1603,8 @@ fn beast_of(what: &str) -> Option<Plan> {
         "buffalo" => Plan::buffalo(5),
         "wildebeest" => Plan::wildebeest(5),
         "gazelle" => Plan::gazelle(5),
+        "bighorn" => Plan::bighorn(5),
+        "llama" => Plan::llama(5),
         "giraffe" => Plan::giraffe(5),
         "pig" => Plan::pig_of(5, foreplay_fauna::Sty::ALL[nth % 5]),
         "calf" => Plan::calf(5, breed),
@@ -1628,6 +1638,7 @@ fn beast_of(what: &str) -> Option<Plan> {
         "house" => Plan::house_cat(&(&foreplay_fauna::house::SILVER_TABBY).into(), 3),
         what if let Some(b) = foreplay_fauna::house::ALL.iter().find(|b| b.name.replace(' ', "_") == what) => Plan::house_cat(&b.into(), 3),
         "mouse" => Plan::mouse(3),
+        "rat" => Plan::rat(3),
         "horse" => Plan::horse(3),
         "zebra" => Plan::zebra(3),
         // It stands in the snow; `deersummer` on the forest floor.
@@ -1638,6 +1649,7 @@ fn beast_of(what: &str) -> Option<Plan> {
         "hare" => Plan::hare(3, 0.0),
         "squirrel" => Plan::squirrel(3),
         "elk" => Plan::elk(3),
+        "stag" => Plan::stag(3),
         "elkcow" => Plan::elk_cow(3),
         "snowhare" => Plan::hare(3, 1.0),
         "moulthare" => Plan::hare(3, 0.5),
@@ -1762,7 +1774,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         -9.0
     };
     // The brown hare has the forest floor under it, not snow.
-    let summer = ["tiger", "whitetiger", "hare", "squirrel", "elk", "mouse", "deersummer", "deerfall"]
+    let summer = ["tiger", "whitetiger", "hare", "squirrel", "elk", "stag", "mouse", "rat", "deersummer", "deerfall"]
         .iter()
         .any(|n| what.starts_with(n)) || plan.name == "house cat";
     // `WALK=3.4`: from the side it walks, and is drawn after so many seconds.
@@ -1788,11 +1800,13 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "snowshoe hare" => 0.235,
         "red squirrel" => 0.138,
         "house mouse" => 0.064,
+        "brown rat" => 0.142,
         "coyote" => 0.74,
         "house cat" => 0.40 * plan.skin.size / 0.36,
         "red fox" | "cartoon fox" => 0.52,
         "raccoon" => 0.42,
         "bull elk" => 2.45,
+        "red stag" => 1.90,
         "cow elk" => 1.75,
         "dog" => (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.58).max(0.52),
         // Any other big one from further off.
@@ -1876,7 +1890,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.020,
         ),
         // Room for the antlers.
-        _ if plan.name == "bull elk" => (
+        _ if matches!(plan.name, "bull elk" | "red stag") => (
             at + vec3(2.9, -0.08, 1.75) * far,
             at + vec3(0.0, 0.06, 0.15) * far,
             0.41,

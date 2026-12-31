@@ -304,7 +304,9 @@ pub fn spawn_lootable_corpse(
 
     let corpse_inv = if let Some(mut victim_inv) = world.get_mut::<SimInventory>(victim_entity) {
         let transferred = transfer_inventory_to_corpse(&mut victim_inv);
-        world.entity_mut(victim_entity).insert(DirtyInventory);
+        if !world.entity(victim_entity).contains::<DirtyInventory>() {
+            world.entity_mut(victim_entity).insert(DirtyInventory);
+        }
         transferred
     } else {
         SimInventory::new(1, CORPSE_MAX_WEIGHT)
@@ -470,8 +472,12 @@ pub fn loot_from_corpse_in_world(
     if let Some(mut inv) = world.get_mut::<SimInventory>(looter_entity) {
         *inv = looter_inv;
     }
-    world.entity_mut(corpse_entity).insert(DirtyInventory);
-    world.entity_mut(looter_entity).insert(DirtyInventory);
+    if !world.entity(corpse_entity).contains::<DirtyInventory>() {
+        world.entity_mut(corpse_entity).insert(DirtyInventory);
+    }
+    if !world.entity(looter_entity).contains::<DirtyInventory>() {
+        world.entity_mut(looter_entity).insert(DirtyInventory);
+    }
 
     if let Some(mut events) = world.get_resource_mut::<SimEventQueue<CorpseEvent>>() {
         if transferred > 0 {
@@ -2583,5 +2589,78 @@ mod tests {
         assert_eq!(m_rt, mount);
         assert_eq!(mv_rt, mover);
         assert_eq!(rf_rt, follower);
+    }
+
+    #[test]
+    fn corpse_spawn_and_loot_skip_dirty_reinsert_and_preserve_digest() {
+        use bevy_ecs::prelude::Changed;
+
+        fn run_scenario(pre_dirty: bool) -> (u64, u32, usize) {
+            let (mut world, wood_log, _, _, faction) = setup_world_with_items();
+            let catalog = world.resource::<SimItemCatalog>().clone();
+            let mut v_inv = SimInventory::new(8, 100.0);
+            v_inv.add(wood_log, 10, &catalog).unwrap();
+            let victim = spawn_test_entity(&mut world, v_inv);
+            let looter = spawn_test_entity(&mut world, SimInventory::new(8, 100.0));
+            let victim_ent = world.resource::<StableEntityIndex>().get(victim).unwrap();
+            let looter_ent = world.resource::<StableEntityIndex>().get(looter).unwrap();
+
+            if pre_dirty {
+                world.entity_mut(victim_ent).insert(DirtyInventory);
+                world.entity_mut(looter_ent).insert(DirtyInventory);
+            }
+            world.clear_trackers();
+
+            let corpse =
+                spawn_lootable_corpse(&mut world, victim, Some(looter), Some(faction), 240, 0)
+                    .unwrap();
+            let corpse_ent = world.resource::<StableEntityIndex>().get(corpse).unwrap();
+            if pre_dirty {
+                world.entity_mut(corpse_ent).insert(DirtyInventory);
+            }
+            world.clear_trackers();
+
+            let looted =
+                loot_from_corpse_in_world(&mut world, corpse, looter, wood_log, 4).unwrap();
+            assert_eq!(looted, 4);
+            assert!(world.entity(victim_ent).contains::<DirtyInventory>());
+            assert!(world.entity(corpse_ent).contains::<DirtyInventory>());
+            assert!(world.entity(looter_ent).contains::<DirtyInventory>());
+
+            let mut changed_q = world.query_filtered::<Entity, Changed<DirtyInventory>>();
+            let changed_count = changed_q.iter(&world).count();
+            let looter_wood = world
+                .get::<SimInventory>(looter_ent)
+                .unwrap()
+                .count(wood_log);
+            (
+                compute_world_interaction_digest(&mut world),
+                looter_wood,
+                changed_count,
+            )
+        }
+
+        let (digest_clean, wood_clean, changed_clean) = run_scenario(false);
+        let (digest_dirty, wood_dirty, changed_dirty) = run_scenario(true);
+
+        assert_eq!(digest_clean, digest_dirty);
+        assert_eq!(wood_clean, 4);
+        assert_eq!(wood_dirty, 4);
+        assert_eq!(changed_clean, 2);
+        assert_eq!(changed_dirty, 0);
+
+        // Also verify spawn_lootable_corpse skips re-inserting DirtyInventory on victim.
+        let (mut world, wood_log, _, _, faction) = setup_world_with_items();
+        let catalog = world.resource::<SimItemCatalog>().clone();
+        let mut v_inv = SimInventory::new(8, 100.0);
+        v_inv.add(wood_log, 2, &catalog).unwrap();
+        let victim = spawn_test_entity(&mut world, v_inv);
+        let victim_ent = world.resource::<StableEntityIndex>().get(victim).unwrap();
+        world.entity_mut(victim_ent).insert(DirtyInventory);
+        world.clear_trackers();
+        let _corpse =
+            spawn_lootable_corpse(&mut world, victim, None, Some(faction), 240, 0).unwrap();
+        let mut changed_q = world.query_filtered::<Entity, Changed<DirtyInventory>>();
+        assert_eq!(changed_q.iter(&world).count(), 0);
     }
 }

@@ -13,6 +13,7 @@
 //! [`crate::hockey`] plays on it. On wheels ([`Runners`]) the stride is the
 //! same, but nothing scrapes: one foot drags behind the other to stop.
 
+use crate::give::Give;
 use crate::duo::{Build, Fingers};
 use crate::limbs::{One, Trunk};
 use crate::own::{Style, Upper, smooth};
@@ -226,6 +227,8 @@ pub(crate) struct Skates {
     spun: f32,
     /// How fast they turn at most.
     pub(crate) nimble: f32,
+    /// Waist, back and neck of whoever stands on them; `None` until they are first shown.
+    give: Option<Give>,
 }
 
 impl Skates {
@@ -262,6 +265,7 @@ impl Skates {
             sink: 0.0,
             eyes: q * Vec3::Z * 4.0 + Vec3::Y,
             clock: 0.0,
+            give: None,
             was: Vec3::ZERO,
             turned: 0.0,
             spun: 0.0,
@@ -554,8 +558,12 @@ impl Skates {
         let mut top = want;
         for (k, s) in soles.iter().enumerate() {
             let share = (self.phase + 0.5 * k as f32).rem_euclid(1.0);
-            // A foot counts more and more before it comes down.
-            let gone = e * smooth((share - OFF + 0.05) / 0.10) * (1.0 - smooth((share - 0.82) / 0.16));
+            // A foot counts more and more before it comes down; never relax while its blade is still on the ice.
+            let gone = if self.edges[k].on {
+                0.0
+            } else {
+                e * smooth((share - OFF + 0.05) / 0.10) * (1.0 - smooth((share - 0.82) / 0.16))
+            };
             top = top.min(one.hips_over(k, hips, turn, s.ankle) + 0.5 * gone * size);
         }
         let goal = (top - self.at.y).max(0.55 * size);
@@ -583,6 +591,12 @@ impl Skates {
         let c = Carriage { hips, turn, upper: Upper::standing(&self.style, breath), w, bend, soles, knees: [0.12; 2], arms };
         one.carry(&c, g);
         one.look(yaw, &Trunk { look: Vec3::ONE, ..Trunk::default() }, self.at + self.eyes, g);
+        if self.give.is_none() {
+            self.give = Give::new(&one.build.sk);
+        }
+        if let Some(give) = &mut self.give {
+            give.rides(dt, one, g);
+        }
     }
 }
 

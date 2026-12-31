@@ -174,15 +174,19 @@ impl Hearsay {
         if self.list.len() >= Self::MOST {
             // What is old and small is no longer worth telling.
             let least = |w: &Word| f64::from(w.worth.abs()) - (word.when - w.when) / (30.0 * DAY);
-            let Some(i) = (0..self.list.len())
-                .min_by(|&a, &b| least(&self.list[a]).total_cmp(&least(&self.list[b])))
-            else {
-                return false;
-            };
-            if least(&self.list[i]) >= least(&word) {
+            let mut best_i = 0usize;
+            let mut best_v = least(&self.list[0]);
+            for i in 1..self.list.len() {
+                let v = least(&self.list[i]);
+                if v.total_cmp(&best_v).is_lt() {
+                    best_v = v;
+                    best_i = i;
+                }
+            }
+            if best_v >= least(&word) {
                 return false;
             }
-            self.list.swap_remove(i);
+            self.list.swap_remove(best_i);
         }
         self.list.push(word);
         true
@@ -191,18 +195,111 @@ impl Hearsay {
     /// The best story to tell this listener: striking, fresh, and about
     /// neither of the two.
     pub fn worth_telling(&self, me: u32, to: u32, now: f64, known: &Self) -> Option<Word> {
-        let fresh = |w: &Word| f64::from(w.worth.abs()) * (-(now - w.when) / (10.0 * DAY)).exp();
-        self.list
-            .iter()
-            .filter(|w| {
-                w.about != to
-                    && w.about != me
-                    && w.source != Source::Told(to)
-                    && known.knows(w.event).is_none()
-                    && fresh(w) > 0.08
-            })
-            .max_by(|a, b| fresh(a).total_cmp(&fresh(b)).then(b.event.cmp(&a.event)))
-            .copied()
+        let len = self.list.len();
+        if len == 0 {
+            return None;
+        }
+        // Build a 64-bit Bloom signature of `known` once instead of scanning
+        // `known.list` up to 9 times.
+        let mut k_mask = 0u64;
+        let k_nonempty = !known.list.is_empty();
+        if k_nonempty {
+            for kw in &known.list {
+                k_mask |= 1u64 << (kw.event.wrapping_mul(0x9e37_79b1) >> 26);
+            }
+        }
+        let tau = 10.0 * DAY;
+        let inv_tau = 1.0 / tau;
+        if len <= Self::MOST {
+            // Pass 1 (zero `exp()` calls): filter eligible words and pick the
+            // most promising seed via the upper bound `1 / (1 + x + x^2/2)`.
+            let mut elig = [0u8; Self::MOST];
+            let mut elig_n = 0usize;
+            let mut seed_slot = 0usize;
+            let mut seed_hi = 0.0f64;
+            for (i, w) in self.list.iter().enumerate() {
+                if w.about == to || w.about == me || w.source == Source::Told(to) {
+                    continue;
+                }
+                let aw = f64::from(w.worth.abs());
+                if now >= w.when && aw <= 0.08 {
+                    continue;
+                }
+                if k_nonempty
+                    && (k_mask & (1u64 << (w.event.wrapping_mul(0x9e37_79b1) >> 26))) != 0
+                    && known.knows(w.event).is_some()
+                {
+                    continue;
+                }
+                elig[elig_n] = i as u8;
+                let x = (now - w.when) * inv_tau;
+                let hi = if x >= 0.0 {
+                    aw / (1.0 + x + 0.5 * x * x)
+                } else {
+                    f64::INFINITY
+                };
+                if hi > seed_hi {
+                    seed_hi = hi;
+                    seed_slot = elig_n;
+                }
+                elig_n += 1;
+            }
+            if elig_n == 0 {
+                return None;
+            }
+            // Pass 2: evaluate the best seed with exact `exp()` first, then
+            // skip every other word whose provable Taylor bound cannot beat it.
+            let mut best: Option<(f64, Word)> = None;
+            let eval = |w: &Word, best: &mut Option<(f64, Word)>| {
+                let f = f64::from(w.worth.abs()) * (-(now - w.when) / tau).exp();
+                if f <= 0.08 {
+                    return;
+                }
+                if best.is_none_or(|(bf, bw)| f.total_cmp(&bf).then(bw.event.cmp(&w.event)).is_ge())
+                {
+                    *best = Some((f, *w));
+                }
+            };
+            eval(&self.list[elig[seed_slot] as usize], &mut best);
+            for (slot, &idx) in elig[..elig_n].iter().enumerate() {
+                if slot == seed_slot {
+                    continue;
+                }
+                let w = &self.list[idx as usize];
+                let x = (now - w.when) * inv_tau;
+                if x >= 0.0 {
+                    let thresh = best.map_or(0.08, |(bf, _)| bf);
+                    let aw = f64::from(w.worth.abs());
+                    let ex_lo = 1.0 + x + 0.5 * x * x + x * x * x * (1.0 / 6.0);
+                    if aw < thresh * ex_lo * 0.999_999 {
+                        continue;
+                    }
+                }
+                eval(w, &mut best);
+            }
+            return best.map(|(_, w)| w);
+        }
+        let mut best: Option<(f64, Word)> = None;
+        for w in &self.list {
+            if w.about == to
+                || w.about == me
+                || w.source == Source::Told(to)
+                || (now >= w.when && f64::from(w.worth.abs()) <= 0.08)
+                || (k_nonempty
+                    && (k_mask & (1u64 << (w.event.wrapping_mul(0x9e37_79b1) >> 26))) != 0
+                    && known.knows(w.event).is_some())
+            {
+                continue;
+            }
+            let f = f64::from(w.worth.abs()) * (-(now - w.when) / tau).exp();
+            if f <= 0.08 {
+                continue;
+            }
+            if best.is_none_or(|(bf, bw)| f.total_cmp(&bf).then(bw.event.cmp(&w.event)).is_ge()) {
+                best = Some((f, *w));
+            }
+        }
+        best.map(|(_, w)| w)
     }
 }
 
@@ -329,9 +426,17 @@ impl Habits {
 
     /// The one it would recommend to a friend.
     pub fn best(&self) -> Option<&Habit> {
-        self.list.iter().filter(|h| h.times >= 3).max_by(|a, b| {
-            (a.worth * f32::from(a.times).sqrt()).total_cmp(&(b.worth * f32::from(b.times).sqrt()))
-        })
+        let mut best: Option<(f32, &Habit)> = None;
+        for h in &self.list {
+            if h.times < 3 {
+                continue;
+            }
+            let s = h.worth * f32::from(h.times).sqrt();
+            if best.is_none_or(|(bs, _)| s.total_cmp(&bs).is_ge()) {
+                best = Some((s, h));
+            }
+        }
+        best.map(|(_, h)| h)
     }
 
     /// Hears of a friend's habit, and may try it. Says whether it was new.

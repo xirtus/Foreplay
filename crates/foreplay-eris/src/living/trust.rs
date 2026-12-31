@@ -161,7 +161,10 @@ impl World {
     }
 
     /// Two who like each other may promise to meet again.
-    pub(crate) fn promise_to_meet(&mut self, a: Id, b: Id, here: PlaceId) {
+    pub(crate) fn promise_to_meet(&mut self, a: Id, b: Id, here: PlaceId) -> bool {
+        if self.partner(a) == Some(b) {
+            return false;
+        }
         let keen = |x: Id, y: Id| {
             let p = self.who(x);
             p.vows.len() < 3
@@ -170,12 +173,15 @@ impl World {
                 && p.tie(y)
                     .is_some_and(|t| t.like > 0.3 && t.known > 0.35 && t.trust > 0.2)
         };
+        if !keen(a, b) || !keen(b, a) {
+            return false;
+        }
         let ask = 0.04 + 0.14 * self.who(a).nature.social.max(self.who(b).nature.social);
-        if self.partner(a) == Some(b) || !keen(a, b) || !keen(b, a) || !self.rng.chance(ask) {
-            return;
+        if !self.rng.chance(ask) {
+            return false;
         }
         let Some((at, h)) = self.both_free(a, b) else {
-            return;
+            return false;
         };
         let kind = if h >= 18 {
             PlaceKind::Bar
@@ -184,7 +190,7 @@ impl World {
         };
         let b_ = &self.beings[a as usize];
         let Some(place) = self.nearest(b_.at, b_.town, kind) else {
-            return;
+            return false;
         };
         let why = self.who(a).tie(b).map_or(0, |t| t.because);
         let said = self.note(What::Promised, a, Some(b), Some(here), why, place.into());
@@ -197,6 +203,7 @@ impl World {
                 said,
             });
         }
+        true
     }
 
     /// The meeting `id` promised and should set out for about now.
@@ -402,15 +409,17 @@ impl World {
             .is_some_and(|t| t.sore != 0 && (t.trust < STRANGER || t.irked > 0.3 || t.foes))
     }
 
-    pub(crate) fn may_say_sorry(&mut self, x: Id, y: Id, here: PlaceId) {
+    pub(crate) fn may_say_sorry(&mut self, x: Id, y: Id, here: PlaceId) -> bool {
         if self.is_player(x) || !self.owes_sorry(x, y) {
-            return;
+            return false;
         }
         let p = self.who(x);
         let means_it = (p.nature.kind + p.nature.honest) * 0.4 + p.likes(y) * 0.4;
         if self.rng.chance(means_it - 0.25) {
             self.say_sorry(x, y, here);
+            return true;
         }
+        false
     }
 
     pub(crate) fn say_sorry(&mut self, x: Id, y: Id, here: PlaceId) {
@@ -440,22 +449,28 @@ impl World {
     // ---- strain ----
 
     /// A friend notices, and sits down with them.
-    pub(crate) fn may_comfort(&mut self, x: Id, y: Id, here: PlaceId) {
+    pub(crate) fn may_comfort(&mut self, x: Id, y: Id, here: PlaceId) -> bool {
+        if self.is_player(x) {
+            return false;
+        }
         let now = self.now;
         let (p, q) = (self.who(x), self.who(y));
-        let low = q.strain.0 > 0.5 || q.memories.mood(now as f64) < -0.35;
-        if self.is_player(x)
-            || !low
-            || q.eased + 3 * DAY > now && q.eased > 0
+        if (q.eased + 3 * DAY > now && q.eased > 0)
             || p.likes(y) < 0.3
-            || self.trust(y, x) < 0.25
+            || q.tie(x).map_or(STRANGER, |t| t.trust) < 0.25
         {
-            return;
+            return false;
+        }
+        let low = q.strain.0 > 0.5 || q.memories.mood(now as f64) < -0.35;
+        if !low {
+            return false;
         }
         if self.rng.chance(p.nature.kind) {
             let why = self.strained_by(y);
             self.comfort(x, y, here, why);
+            return true;
         }
+        false
     }
 
     pub(crate) fn comfort(&mut self, x: Id, y: Id, here: PlaceId, why: EventId) {
@@ -671,16 +686,21 @@ impl World {
     }
 
     pub(crate) fn inner_hour(&mut self) {
-        for id in 0..self.beings.len() as Id {
-            if !self.is_person(id) || !self.beings[id as usize].alive {
+        let ids = self.people.clone();
+        for id in ids {
+            if !self.beings[id as usize].alive {
                 continue;
             }
-            self.vows_due(id);
+            if !self.who(id).vows.is_empty() {
+                self.vows_due(id);
+            }
             let b = &self.beings[id as usize];
             if self.is_player(id) || b.trip.is_some() || matches!(b.act, Act::Sleep | Act::Heal) {
                 continue;
             }
-            self.it_comes_back(id);
+            if !self.who(id).memories.marks.is_empty() {
+                self.it_comes_back(id);
+            }
             let p = self.who(id);
             let ready = p.broke == 0 || p.broke + 20 * DAY < self.now;
             if p.strain.0 > 0.75 && ready && self.rng.chance((p.strain.0 - 0.7) * 0.15) {

@@ -1,0 +1,110 @@
+{
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "clump_count": 1850,
+  "color_format": "Rgba8UnormSrgb",
+  "depth_format": "Depth32Float",
+  "device_type": "IntegratedGpu",
+  "grain_count": 91440,
+  "grist_config": {
+    "cover": 3.1,
+    "grain": 0.0029,
+    "most": 512,
+    "pixels": 0.9
+  },
+  "image_path": "docs/design/grist-crystal-live/grist_crystal_live.png",
+  "mapsynth_rev": "2c8be180657b053fc8b63aac1c7341d3ec8683d2",
+  "piles": [
+    {
+      "chunks": 2857,
+      "clumps": 929,
+      "grains": 45712,
+      "name": "obsidian"
+    },
+    {
+      "chunks": 2858,
+      "clumps": 921,
+      "grains": 45728,
+      "name": "teal_mineral"
+    }
+  ],
+  "resolution": [
+    1280,
+    720
+  ],
+  "timed_frames": 10,
+  "timer_type": "wgpu::TIMESTAMP_QUERY (pass GPU pack/draw + wall total/residual grind)",
+  "timestamp_period_ns": 1.0,
+  "timings_ms": {
+    "draw_ms": {
+      "min": 0.0,
+      "p50": 0.0,
+      "p99": 0.0,
+      "samples": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "grind_ms": {
+      "min": 4.558999,
+      "p50": 9.018291999999999,
+      "p99": 19.581791,
+      "samples": [
+        13.572375000000001,
+        13.250374,
+        19.581791,
+        9.096999,
+        4.574249999999999,
+        8.812583,
+        5.833374999999999,
+        4.704375,
+        4.558999,
+        9.018291999999999
+      ]
+    },
+    "pack_ms": {
+      "min": 0.033375,
+      "p50": 0.033999999999999996,
+      "p99": 0.035417,
+      "samples": [
+        0.033916999999999996,
+        0.034541999999999996,
+        0.033916999999999996,
+        0.033958999999999996,
+        0.033375,
+        0.035417,
+        0.033749999999999995,
+        0.034459,
+        0.034709,
+        0.033999999999999996
+      ]
+    },
+    "total_ms": {
+      "min": 4.593708,
+      "p50": 9.052292,
+      "p99": 19.615707999999998,
+      "samples": [
+        13.606292000000002,
+        13.284916,
+        19.615707999999998,
+        9.130958,
+        4.607625,
+        8.848,
+        5.867125,
+        4.738834,
+        4.593708,
+        9.052292
+      ]
+    }
+  },
+  "warmup_frames": 2,
+  "zero_readback_verified": true
+}

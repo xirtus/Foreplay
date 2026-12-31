@@ -864,7 +864,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
             return format!(
                 "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
                 foreplay_quarry::ROCK_LOOK_WGSL.to_owned() + foreplay_reef::REEF_LOOK_WGSL,
-                foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL + foreplay_causeway::ROAD_LIVE_WGSL + foreplay_soil::SOIL_LOOK_WGSL,
+                foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL + foreplay_causeway::ROAD_LIVE_WGSL + foreplay_soil::SOIL_LOOK_WGSL + matsynth::solid::TOOLS_WGSL + &crate::play::cloth::wgsl(),
                 src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))) + foreplay_persona::aging::CREASES_WGSL + foreplay_persona::finished::HAIR_WGSL + foreplay_fauna::fur::FUR_WGSL,
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
                 src("visbuf.wgsl", include_str!("shaders/visbuf.wgsl"))
@@ -884,6 +884,50 @@ const STREAM_VERTICES: usize = 1 << 20;
 
 /// Writes `parts` one after the other. There are tens of megabytes of people in a frame, so the
 /// shared threads copy them side by side.
+const MAX_CONE_COS: f32 = -0.999_135_15; // 3.1_f32.cos()
+
+/// Exact algebraic equivalent of
+/// `dot_over_dist > (cos_half.acos() + (rad / dist).min(1.0).asin() + pad).min(3.1).cos()`
+/// using precomputed `(cos_half, sin_half)` to avoid per-instance `acos`/`asin`/`cos`.
+#[inline]
+fn sphere_cone_cos_threshold(cos_half: f32, sin_half: f32, s: f32) -> f32 {
+    let s = s.clamp(0.0, 1.0);
+    let c = (1.0 - s * s).max(0.0).sqrt();
+    let cos_sum = cos_half * c - sin_half * s;
+    let sin_sum = sin_half * c + cos_half * s;
+    if (sin_sum <= 0.0 && cos_sum < 0.0) || cos_sum <= MAX_CONE_COS {
+        MAX_CONE_COS
+    } else {
+        cos_sum
+    }
+}
+
+#[inline]
+fn sphere_in_cone(dot: f32, dist: f32, rad: f32, cos_half: f32, sin_half: f32) -> bool {
+    dist < rad * 2.0 + 2.0 || dot / dist > sphere_cone_cos_threshold(cos_half, sin_half, rad / dist)
+}
+
+struct FrameEnv {
+    hoods_on: bool,
+    falls_on: bool,
+    falls_rebuild: bool,
+    tryst_log: bool,
+    count_log: bool,
+}
+
+#[inline]
+fn frame_env() -> &'static FrameEnv {
+    static ENV: std::sync::OnceLock<FrameEnv> = std::sync::OnceLock::new();
+    ENV.get_or_init(|| FrameEnv {
+        hoods_on: !std::env::var("FP_HOODS").is_ok_and(|v| v == "0"),
+        falls_on: std::env::var("FP_FALLS").map_or(true, |v| v != "0")
+            && std::env::var_os("FALLS_DRY").is_none(),
+        falls_rebuild: std::env::var_os("FP_FALLS_REBUILD").is_some(),
+        tryst_log: std::env::var_os("FP_TRYST_LOG").is_some(),
+        count_log: std::env::var_os("FP_COUNT").is_some(),
+    })
+}
+
 fn copy_all(out: wgpu::WriteOnly<'_, [u8]>, parts: &[&[u8]]) {
     const PIECE: usize = 1 << 20;
     /// A part of the buffer that one thread writes.
@@ -2772,7 +2816,13 @@ impl Renderer {
         this.queue.write_buffer(&this.globals_near, 0, bytemuck::bytes_of(&g_near));
 
         // ---- per-view instance culling
+        let fenv = frame_env();
         let cos_half = ((view.fov_deg.to_radians() * 0.5).tan() * (1.0 + aspect * aspect).sqrt()).atan().cos();
+        let sin_half = (1.0 - cos_half * cos_half).max(0.0).sqrt();
+        // Pre-padded cone for neighborhood culling (+0.001 rad margin).
+        let (sin_pad, cos_pad) = 0.001_f32.sin_cos();
+        let cos_half_hood = cos_half * cos_pad - sin_half * sin_pad;
+        let sin_half_hood = sin_half * cos_pad + cos_half * sin_pad;
         // by set: where the seen, the shadows and the near shadows begin in the buffer, and how many
         let mut inst_bufs: Vec<(usize, u32, u32, u32, u32)> = Vec::new();
         let mut near_bufs: Vec<(usize, u32, u32)> = Vec::new();
@@ -2789,7 +2839,7 @@ impl Renderer {
         let (sets, sea) = (&this.sets, &this.sea);
         // a long lens sees the finer steps from farther away
         // `FP_HOODS=0` looks at every single thing
-        let whole = std::env::var("FP_HOODS").is_ok_and(|v| v == "0");
+        let whole = !fenv.hoods_on;
         let zoom = (view.fov_deg.to_radians() * 0.5).tan() / 30.0_f32.to_radians().tan();
         steps::at(Step::Choose);
         // whether anything in the neighbourhood could be drawn at all
@@ -2805,7 +2855,7 @@ impl Renderer {
             if first * zoom * 0.859 >= s.step[1] || last * zoom * 3.0 * 1.141 < s.step[0] {
                 return false;
             }
-            let ahead = || dist < h.radius * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (h.radius / dist).min(1.0).asin() + 0.001).min(3.1).cos();
+            let ahead = || sphere_in_cone(d.dot(fwd), dist, h.radius, cos_half_hood, sin_half_hood);
             let seen = match &s.foliage {
                 Some(_) => {
                     let u = &foliage_uniforms;
@@ -2842,6 +2892,8 @@ impl Renderer {
             let _part = steps::part();
             let s = &sets[k];
             let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
+            let mut local_hidden = [0usize; 4];
+            let mesh_tris = s.mesh.count as usize / 3;
             for ii in a..b {
                 let swum;
                 let inst = match s.swim.get(ii) {
@@ -2869,7 +2921,7 @@ impl Renderer {
                 }
                 let in_view = seen_step && match &s.foliage {
                     Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[ii], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
-                    None => dist < s.max_dist + rad && (dist < rad * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (rad / dist).min(1.0).asin()).min(3.1).cos()),
+                    None => dist < s.max_dist + rad && sphere_in_cone(d.dot(fwd), dist, rad, cos_half, sin_half),
                 };
                 let in_shadow = shade_step && !reuse_shadow && s.casts_shadow && Vec2::new(inst.pos.x - shadow_c.x, inst.pos.z - shadow_c.z).length() < r + rad && dist < s.max_dist.min(r * 2.5);
                 let in_near = shade_step && near_on && s.casts_shadow && dist < s.max_dist + rad && {
@@ -2886,12 +2938,11 @@ impl Renderer {
                     _ => InstanceRaw::from(inst),
                 };
                 if in_view {
-                    let count = |k: usize, n: usize| hidden[k].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
-                    count(0, 1);
-                    count(1, s.mesh.count as usize / 3);
+                    local_hidden[0] += 1;
+                    local_hidden[1] += mesh_tris;
                     if skyline.hides(inst.pos, rad) {
-                        count(2, 1);
-                        count(3, s.mesh.count as usize / 3);
+                        local_hidden[2] += 1;
+                        local_hidden[3] += mesh_tris;
                     } else {
                         vis.push(raw);
                     }
@@ -2903,6 +2954,11 @@ impl Renderer {
                     near.push(raw);
                 }
             }
+            for (slot, delta) in hidden.iter().zip(local_hidden) {
+                if delta > 0 {
+                    slot.fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
             [vis, shadow, near]
         };
         let culled: Vec<[Vec<InstanceRaw>; 3]> = match crate::workers::pool() {
@@ -2911,19 +2967,23 @@ impl Renderer {
         };
         steps::at(Step::Instances);
         let hidden = hidden.map(std::sync::atomic::AtomicUsize::into_inner);
-        let mut at = 0;
-        let mut parts: Vec<&[InstanceRaw]> = Vec::new();
-        let mut rest = culled.iter().zip(&items).peekable();
+        let mut at = 0u32;
+        let mut parts: Vec<&[u8]> = Vec::new();
+        let mut cursor = 0usize;
         for k in 0..sets.len() {
-            let from = parts.len();
-            let mut own = Vec::new();
-            while let Some((c, _)) = rest.next_if(|(_, it)| it.0 == k) {
-                own.push(c);
+            let start = cursor;
+            while cursor < items.len() && items[cursor].0 == k {
+                cursor += 1;
             }
+            let own = &culled[start..cursor];
+            if own.is_empty() {
+                continue;
+            }
+            let from = parts.len();
             let lists = [0, 1, 2].map(|which| {
                 let first = at;
                 for c in own.iter().filter(|c| !c[which].is_empty()) {
-                    parts.push(&c[which]);
+                    parts.push(bytemuck::cast_slice(&c[which]));
                     at += c[which].len() as u32;
                 }
                 (first, at - first)
@@ -2944,7 +3004,16 @@ impl Renderer {
             _ => this.device.create_buffer(&wgpu::BufferDescriptor { label: Some("instances"), size: bytes.next_power_of_two().max(65536), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
         };
         if let Some(mut out) = wgpu::BufferSize::new(bytes).and_then(|n| this.queue.write_buffer_with(&inst_buf, 0, n)) {
-            copy_all(out.slice(..), &parts.iter().map(|p| bytemuck::cast_slice(p)).collect::<Vec<_>>());
+            if bytes < (1 << 20) {
+                let mut offset = 0usize;
+                for &p in &parts {
+                    let end = offset + p.len();
+                    out.slice(offset..end).copy_from_slice(p);
+                    offset = end;
+                }
+            } else {
+                copy_all(out.slice(..), &parts);
+            }
         }
         // `n` of the list, from `first` on
         let draw_set = |rp: &mut wgpu::RenderPass, k: usize, first: u32, n: u32| {
@@ -2955,13 +3024,13 @@ impl Renderer {
             rp.draw_indexed(0..m.count, 0, 0..n);
         };
 
-        if this.skyline && std::env::var("FP_TRYST_LOG").is_ok() {
+        if this.skyline && fenv.tryst_log {
             eprintln!("[skyline] {}: {} of {} things hidden, {} of {} triangles, skyline {sky_t:?}", view.name, hidden[2], hidden[0], hidden[3], hidden[1]);
         }
         let t_cull = tp.elapsed();
         let tris = {
             let set_tris = |k: usize| this.sets[k].mesh.count as u64 / 3;
-            if std::env::var_os("FP_COUNT").is_some() {
+            if fenv.count_log {
                 for b in &inst_bufs { if b.2 + b.4 > 0 { eprintln!("[count] {} {} step {} seen {} shadow {} tris {}", view.name, this.sets[b.0].name, this.sets[b.0].step[0], b.2, b.4, set_tris(b.0)); } }
                 for b in &near_bufs { eprintln!("[count] {} {} step {} near {} tris {}", view.name, this.sets[b.0].name, this.sets[b.0].step[0], b.2, set_tris(b.0)); }
             }
@@ -2974,11 +3043,11 @@ impl Renderer {
         };
         // live play skips the (per-view warmed) FluidFlux falls when they are far away
         // `FP_FALLS=0` turns them off; FALLS_DRY leaves the water out, to look at the rock behind it
-        let falls_on = std::env::var("FP_FALLS").map_or(true, |v| v != "0") && std::env::var_os("FALLS_DRY").is_none();
+        let falls_on = fenv.falls_on;
         let falls_near = falls_on && (!live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS);
         steps::at(Step::Falls);
         let falls_key = Arc::as_ptr(&t) as usize;
-        let falls_rebuild = std::env::var_os("FP_FALLS_REBUILD").is_some();
+        let falls_rebuild = fenv.falls_rebuild;
         let new_falls = this.tryst_spray.as_ref().filter(|_| falls_near && !this.graphics.falls.neptune());
         let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near && new_falls.is_none()).map(|fx| {
             let t0 = std::time::Instant::now();
@@ -3701,7 +3770,7 @@ impl StaticClusters {
             let radius = run.iter().map(|q| q.center.distance(c) + q.radius).fold(0.0f32, f32::max);
             let tris: usize = run.iter().map(|q| q.triangles.len()).sum();
             // merged normal cone; two-sided materials (cards, cloth, glass) never cone-cull
-            let two_sided = run.iter().any(|q| q.vertices.iter().any(|&v| matches!(m.vertices[v as usize].mat, crate::mesh::mat::FOLIAGE | crate::mesh::mat::FABRIC | crate::mesh::mat::GLASS_DARK | crate::mesh::mat::GLASS_CLEAR)));
+            let two_sided = run.iter().any(|q| q.vertices.iter().any(|&v| matches!(m.vertices[v as usize].mat, crate::mesh::mat::FOLIAGE | crate::mesh::mat::FABRIC | crate::mesh::mat::CLOTH | crate::mesh::mat::GLASS_DARK | crate::mesh::mat::GLASS_CLEAR)));
             let axis = run.iter().fold(Vec3::ZERO, |a, q| a + q.axis * q.triangles.len() as f32).normalize_or_zero();
             let mut cutoff = 0.0;
             if cones && !two_sided && axis != Vec3::ZERO && run.iter().all(|q| q.cutoff > 0.0) {
@@ -3952,5 +4021,28 @@ mod tests {
         assert!(!e.stays(12), "nothing of its own to keep");
         drop(mesh);
         assert!(!e.stays(11));
+    }
+
+    #[test]
+    fn sphere_cone_threshold_matches_trig_reference() {
+        let (sin_pad, cos_pad) = 0.001_f32.sin_cos();
+        for &fov_deg in &[10.0_f32, 30.0, 60.0, 90.0, 120.0, 150.0] {
+            let cos_half = ((fov_deg.to_radians() * 0.5).tan() * (1.0 + 16.0_f32 / 9.0 * 16.0 / 9.0).sqrt()).atan().cos();
+            let sin_half = (1.0 - cos_half * cos_half).max(0.0).sqrt();
+            let cos_half_p = cos_half * cos_pad - sin_half * sin_pad;
+            let sin_half_p = sin_half * cos_pad + cos_half * sin_pad;
+            for &(ch, sh, pad) in &[(cos_half, sin_half, 0.0_f32), (cos_half_p, sin_half_p, 0.001)] {
+                for i in 0..=64 {
+                    let s = i as f32 / 64.0;
+                    let fast = sphere_cone_cos_threshold(ch, sh, s);
+                    let ref_val = (cos_half.acos() + s.asin() + pad).min(3.1).cos();
+                    let err = (fast - ref_val).abs();
+                    assert!(
+                        err <= 1e-5,
+                        "fov={fov_deg} pad={pad} s={s}: fast={fast} ref={ref_val} err={err}"
+                    );
+                }
+            }
+        }
     }
 }

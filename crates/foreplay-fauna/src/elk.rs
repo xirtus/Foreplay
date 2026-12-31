@@ -109,24 +109,46 @@ pub(crate) fn curve(p: &[([f32; 3], f32)], n: usize) -> Vec<(Vec3, f32)> {
     line
 }
 
-/// The antlers of a grown bull: brow and bez tine over the face, trez halfway,
-/// the long royal, and a fork at the end.
-fn antlers(seed: u64) -> Vec<Vec<(Vec3, f32)>> {
-    #[rustfmt::skip]
-    const BEAM: &[([f32; 3], f32)] = &[
-        ([-0.010, -0.034, 0.006], 0.026), ([-0.004, -0.010, 0.004], 0.027), ([-0.001, -0.003, 0.004], 0.041), ([0.003, 0.004, 0.003], 0.032), ([0.026, 0.050, -0.006], 0.029), ([0.105, 0.165, -0.085], 0.027),
-        ([0.250, 0.300, -0.215], 0.025), ([0.420, 0.440, -0.335], 0.023), ([0.485, 0.665, -0.400], 0.020),
-        ([0.480, 0.880, -0.440], 0.013), ([0.430, 1.050, -0.500], 0.004),
-    ];
-    // Where on the beam each begins, then where it goes from there.
-    #[rustfmt::skip]
-    const TINES: &[(f32, [[f32; 3]; 3], f32)] = &[
-        (4.00, [[0.085, 0.020, 0.125], [0.160, 0.070, 0.250], [0.180, 0.200, 0.330]], 0.018),
-        (4.55, [[0.095, 0.010, 0.120], [0.165, 0.060, 0.235], [0.185, 0.190, 0.300]], 0.017),
-        (6.10, [[0.055, 0.050, 0.110], [0.070, 0.150, 0.185], [0.045, 0.280, 0.200]], 0.015),
-        (7.60, [[0.060, 0.090, 0.095], [0.075, 0.240, 0.150], [0.030, 0.430, 0.140]], 0.017),
-        (8.70, [[0.035, 0.080, 0.070], [0.030, 0.180, 0.100], [0.000, 0.290, 0.090]], 0.013),
-    ];
+/// Points out, up and ahead of the root, with the radius of the beam there.
+type Beam = [([f32; 3], f32)];
+/// Where on the beam a tine begins, where it goes from there, its radius.
+type Tine = (f32, [[f32; 3]; 3], f32);
+
+/// A grown bull elk's: brow and bez tine over the face, trez halfway, the long
+/// royal, and a fork at the end.
+#[rustfmt::skip]
+const BEAM: &Beam = &[
+    ([-0.010, -0.034, 0.006], 0.026), ([-0.004, -0.010, 0.004], 0.027), ([-0.001, -0.003, 0.004], 0.041), ([0.003, 0.004, 0.003], 0.032), ([0.026, 0.050, -0.006], 0.029), ([0.105, 0.165, -0.085], 0.027),
+    ([0.250, 0.300, -0.215], 0.025), ([0.420, 0.440, -0.335], 0.023), ([0.485, 0.665, -0.400], 0.020),
+    ([0.480, 0.880, -0.440], 0.013), ([0.430, 1.050, -0.500], 0.004),
+];
+#[rustfmt::skip]
+const TINES: &[Tine] = &[
+    (4.00, [[0.085, 0.020, 0.125], [0.160, 0.070, 0.250], [0.180, 0.200, 0.330]], 0.018),
+    (4.55, [[0.095, 0.010, 0.120], [0.165, 0.060, 0.235], [0.185, 0.190, 0.300]], 0.017),
+    (6.10, [[0.055, 0.050, 0.110], [0.070, 0.150, 0.185], [0.045, 0.280, 0.200]], 0.015),
+    (7.60, [[0.060, 0.090, 0.095], [0.075, 0.240, 0.150], [0.030, 0.430, 0.140]], 0.017),
+    (8.70, [[0.035, 0.080, 0.070], [0.030, 0.180, 0.100], [0.000, 0.290, 0.090]], 0.013),
+];
+
+/// A red stag's, at an elk's size: steeper, bent like a lyre, and with a crown
+/// of three points where an elk has a fork. Read by eye off photographs.
+#[rustfmt::skip]
+const STAG_BEAM: &Beam = &[
+    ([-0.010, -0.034, 0.006], 0.026), ([-0.004, -0.010, 0.004], 0.027), ([-0.001, -0.003, 0.004], 0.041), ([0.003, 0.004, 0.003], 0.032), ([0.030, 0.055, -0.014], 0.028), ([0.120, 0.180, -0.100], 0.026),
+    ([0.265, 0.350, -0.190], 0.024), ([0.370, 0.560, -0.235], 0.022), ([0.395, 0.760, -0.215], 0.021),
+    ([0.370, 0.880, -0.185], 0.013), ([0.330, 1.010, -0.160], 0.004),
+];
+#[rustfmt::skip]
+const STAG_TINES: &[Tine] = &[
+    (4.00, [[0.060, 0.000, 0.115], [0.105, 0.040, 0.235], [0.110, 0.165, 0.310]], 0.017),
+    (4.65, [[0.060, 0.010, 0.080], [0.105, 0.055, 0.150], [0.115, 0.145, 0.185]], 0.013),
+    (6.20, [[0.045, 0.030, 0.105], [0.060, 0.105, 0.185], [0.040, 0.235, 0.215]], 0.015),
+    (7.95, [[0.045, 0.080, 0.075], [0.075, 0.180, 0.115], [0.070, 0.290, 0.110]], 0.015),
+    (8.15, [[0.010, 0.075, -0.070], [0.010, 0.165, -0.125], [-0.015, 0.265, -0.135]], 0.014),
+];
+
+fn antlers(seed: u64, beam: &Beam, tines: &[Tine]) -> Vec<Vec<(Vec3, f32)>> {
     let root = Vec3::from_array(SKULL.at([81.0, -366.0, 212.0]));
     let mut all = Vec::new();
     for side in 0..2 {
@@ -136,9 +158,9 @@ fn antlers(seed: u64) -> Vec<Vec<(Vec3, f32)>> {
             let p = root + p * (1.0 + 0.08 * own(0)) + vec3(own(1), own(2), own(3)) * 0.10 * p.y;
             if side == 0 { p } else { mirror(p) }
         };
-        let beam = curve(BEAM, 8);
+        let beam = curve(beam, 8);
         all.push(beam.iter().map(|&(p, r)| (turn(p), 1.12 * r)).collect());
-        for (k, &(from, to, r)) in TINES.iter().enumerate() {
+        for (k, &(from, to, r)) in tines.iter().enumerate() {
             let i = (from * 8.0) as usize;
             let a = beam[i].0;
             let long = 1.0 + 0.24 * own(10 + k as u64);
@@ -174,6 +196,22 @@ impl Plan {
     /// The cow: smaller, slim in the neck, without antlers.
     pub fn elk_cow(seed: u64) -> Self {
         Self::wapiti(seed, false)
+    }
+
+    /// The European red stag, close kin of the elk and drawn on him: 1.17 m at
+    /// the shoulder, with a crown on his antlers, longer hair under the throat
+    /// and a plain red brown coat.
+    pub fn stag(seed: u64) -> Self {
+        let mut plan = Self::wapiti(seed, true);
+        plan.name = "red stag";
+        plan.antlers = antlers(seed, STAG_BEAM, STAG_TINES);
+        plan.skin.wild = Some(Wild::Stag);
+        let big = 0.95 + 0.10 * dice(seed, 3);
+        for (p, r) in plan.antlers.iter_mut().flatten() {
+            (*p, *r) = (*p * big, *r * big);
+        }
+        plan.scale(0.78);
+        plan
     }
 
     fn wapiti(seed: u64, bull: bool) -> Self {
@@ -279,7 +317,7 @@ impl Plan {
             surface(&skull, v(SKULL.at([85.0, -262.0, 113.0])), out) - out * 0.52 * plan.eye_radius;
         plan.eyes = [eye, mirror(eye)];
         plan.sockets();
-        plan.antlers = if bull { antlers(seed) } else { Vec::new() };
+        plan.antlers = if bull { antlers(seed, BEAM, TINES) } else { Vec::new() };
         plan.mouth = v(SKULL.at([0.0, -30.0, -28.0]));
         // A cow of 240 kg: she is drawn at the bull's size, and scaled below.
         plan.mass = 330.0;
@@ -439,6 +477,28 @@ impl Skin {
             hair,
             rough: 0.68,
         }
+    }
+
+    /// The elk's pattern in a stag's colours: red brown on the trunk, darker
+    /// legs and mane, a small rump of dull orange, a grey brown face.
+    pub(crate) fn stag_at(&self, p: &Place, n: Vec3) -> Spot {
+        let mut s = self.elk_at(p, n, true);
+        if s.hair <= 0.0 {
+            return s;
+        }
+        let light = s.colour.dot(vec3(0.3, 0.6, 0.1));
+        let red = vec3(0.180, 0.105, 0.062).lerp(vec3(0.155, 0.098, 0.066), self.tint);
+        // Rutting, his mane is thicker than an elk's and hangs from the whole neck.
+        s.hair += 0.55 * (s.hair - 0.030).max(0.0);
+        let dark = vec3(0.080, 0.049, 0.034);
+        if p.on == bone::HEAD {
+            let plain = vec3(0.170, 0.112, 0.076) * (0.55 + 1.9 * light);
+            blend(&mut s.colour, plain, 0.62);
+            return s;
+        }
+        let c = dark.lerp(red, smooth(0.035, 0.230, light)) * (0.75 + light);
+        s.colour = c.lerp(vec3(0.400, 0.250, 0.130), 0.8 * smooth(0.36, 0.44, light));
+        s
     }
 
     /// Inside the wet leather of the nose: two horns over the nostrils, a waist

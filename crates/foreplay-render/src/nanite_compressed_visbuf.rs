@@ -2065,12 +2065,22 @@ fn eval_material_surface(
         surf.metallic = 0.0;
     } else if (mat_id == MAT_BOTANICAL_BARK) {
         let furrow = 0.5 + 0.5 * sin(uv.x * 48.0 + sin(uv.y * 12.0) * 1.5);
-        surf.albedo = mix(vec3<f32>(0.11, 0.07, 0.045), vec3<f32>(0.24, 0.16, 0.10), furrow);
+        let base_bark = select(
+            vec3<f32>(0.18, 0.12, 0.075),
+            inst.albedo_roughness.xyz,
+            dot(inst.albedo_roughness.xyz, vec3<f32>(1.0)) > 0.02,
+        );
+        surf.albedo = base_bark * mix(0.68, 1.32, furrow);
         surf.roughness = 0.88;
         surf.metallic = 0.0;
     } else if (mat_id == MAT_BOTANICAL_FOLIAGE) {
         let vein = 0.5 + 0.5 * sin(uv.x * 22.0 + uv.y * 18.0);
-        surf.albedo = mix(vec3<f32>(0.09, 0.24, 0.07), vec3<f32>(0.19, 0.42, 0.11), vein);
+        let base_leaf = select(
+            vec3<f32>(0.14, 0.34, 0.09),
+            inst.albedo_roughness.xyz,
+            dot(inst.albedo_roughness.xyz, vec3<f32>(1.0)) > 0.02,
+        );
+        surf.albedo = base_leaf * mix(0.72, 1.32, vein);
         surf.roughness = 0.52;
         surf.metallic = 0.0;
         surf.sss_strength = 0.65;

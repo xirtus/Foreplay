@@ -231,9 +231,12 @@ impl World {
     }
 
     /// Friends grow alike.
-    pub(crate) fn rub_off(&mut self, a: Id, b: Id) {
-        for (x, y) in [(a, b), (b, a)] {
-            let by = 0.012 * self.trust(x, y) * self.who(x).likes(y).max(0.0);
+    pub(crate) fn rub_off(&mut self, a: Id, b: Id, like_ab: f32, trust_ab: f32, like_ba: f32, trust_ba: f32) {
+        for (x, y, like, trust) in [(a, b, like_ab, trust_ab), (b, a, like_ba, trust_ba)] {
+            let by = 0.012 * trust * like.max(0.0);
+            if by <= 0.0 {
+                continue;
+            }
             let theirs = self.who(y).values.0;
             for (v, t) in self.who_mut(x).values.0.iter_mut().zip(theirs) {
                 *v += (t - *v) * by;
@@ -399,13 +402,13 @@ impl World {
     }
 
     /// `x` tells `y` about what they belong to.
-    pub(crate) fn may_bring(&mut self, x: Id, y: Id, here: PlaceId) {
+    pub(crate) fn may_bring(&mut self, x: Id, y: Id, here: PlaceId) -> bool {
         if self.is_player(x)
             || self.is_player(y)
             || self.who(y).circles.len() >= 3
             || self.who(y).likes(x) < 0.12
         {
-            return;
+            return false;
         }
         let town = self.beings[y as usize].town;
         let new = self
@@ -421,7 +424,9 @@ impl World {
             && self.rng.chance(0.12)
         {
             self.join_circle(y, i, Some(x), here);
+            return true;
         }
+        false
     }
 
     pub(crate) fn after_gathering(&mut self, id: Id, i: u32) {
@@ -793,9 +798,9 @@ impl World {
     }
 
     /// Somebody who carries something around tells the one they trust.
-    pub(crate) fn may_confide(&mut self, x: Id, y: Id, here: PlaceId) {
+    pub(crate) fn may_confide(&mut self, x: Id, y: Id, here: PlaceId) -> bool {
         if self.is_player(x) || self.is_player(y) || self.trust(x, y) < 0.55 {
-            return;
+            return false;
         }
         let p = self.who(x);
         let Some(s) = p
@@ -804,22 +809,23 @@ impl World {
             .copied()
             .find(|s| s.of == x && !self.who(y).secrets.iter().any(|o| o.event == s.event))
         else {
-            return;
+            return false;
         };
         if !self.rng.chance(0.06 + 0.3 * p.strain.0) {
-            return;
+            return false;
         }
         let e = self.note(What::Confided, x, Some(y), Some(here), s.event, 0);
         let p = self.who_mut(x);
         p.strain.0 = (p.strain.0 - 0.08).max(0.0);
         self.keeps_secret(y, s.event, x);
         self.warm(y, x, 0.04, e);
+        true
     }
 
     /// `x` knows something of somebody, and meets `y`.
-    pub(crate) fn may_tell_on(&mut self, x: Id, y: Id, here: PlaceId) {
+    pub(crate) fn may_tell_on(&mut self, x: Id, y: Id, here: PlaceId) -> bool {
         if self.is_player(x) || self.who(x).secrets.is_empty() {
-            return;
+            return false;
         }
         // Their own silence is for sale.
         let known = |s: &&Secret| s.of == y && s.of != x;
@@ -840,16 +846,17 @@ impl World {
                 if self.book.events[e as usize].what == What::WouldNotPay {
                     self.comes_out(x, s, e);
                 }
+                return true;
             }
-            return;
+            return false;
         }
         let p = self.who(x);
         let Some(s) = p.secrets.iter().copied().find(|s| s.of != x) else {
-            return;
+            return false;
         };
         let loose = 0.004 * (1.0 - p.nature.honest) + 0.05 * (-p.likes(s.of) - 0.1).max(0.0);
         if !self.beings[s.of as usize].alive || !self.rng.chance(loose) {
-            return;
+            return false;
         }
         let e = self.note(What::Betrayed, x, Some(s.of), Some(here), s.event, y.into());
         self.who_mut(x).secrets.retain(|o| o.event != s.event);
@@ -869,6 +876,7 @@ impl World {
         if self.rng.chance(minds) {
             self.comes_out(y, s, e);
         }
+        true
     }
 
     /// The police, or the town, hear of it.

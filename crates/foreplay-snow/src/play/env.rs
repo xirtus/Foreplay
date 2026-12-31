@@ -556,7 +556,7 @@ impl Env {
         for (x, z, a) in [
             (6.5f32, 3.4f32, -2.2f32),
             (7.8, 7.2, -2.6),
-            (2.2, 10.8, 2.9),
+            (3.6, 12.4, 2.9),
         ] {
             let y = s.f.ground_h(x, z);
             let n = Quat::from_rotation_y(a) * Vec3::Z;

@@ -120,6 +120,41 @@ const SQUARE: f32 = 24.0;
 /// How much of what lies around a thing counts for the thing.
 const AROUND: f32 = 0.25;
 
+/// Game-chosen need axis indices for [`Thing::preset`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NeedAxes {
+    pub thirst: u8,
+    pub rest: u8,
+    pub company: u8,
+    pub play: u8,
+}
+
+fn normalize_kind(kind: &str) -> String {
+    let mut out = String::with_capacity(kind.len());
+    let mut last_space = true;
+    for ch in kind.chars() {
+        let ch = match ch {
+            '_' | '-' => ' ',
+            'é' | 'É' => 'e',
+            c if c.is_whitespace() => ' ',
+            c => c.to_ascii_lowercase(),
+        };
+        if ch == ' ' {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+        } else {
+            out.push(ch);
+            last_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
 /// Something that can be used, in plain numbers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thing {
@@ -198,6 +233,67 @@ impl Thing {
     pub fn at_hour(mut self, best: f32, wide: f32) -> Self {
         self.hour = Some([best, wide]);
         self
+    }
+
+    /// Builds a [`Thing`] from a placed-object preset (`"bench"`, `"chair"`,
+    /// `"bar"`, `"fountain"`, `"ashtray"`, `"cafe table"`, `"bed"`, and common
+    /// aliases) using the game's [`NeedAxes`].
+    #[must_use]
+    pub fn preset(kind: &str, at: Vec3, spots: Vec<Vec3>, axes: NeedAxes) -> Option<Thing> {
+        let norm = normalize_kind(kind);
+        let multi = spots.len() > 1;
+        match norm.as_str() {
+            "bench" | "plaza bench" | "park bench" | "stone bench" => {
+                let t = Thing::new("bench", at).spots(spots).gives(axes.rest, 0.72);
+                let t = if multi { t.gives(axes.company, 0.25) } else { t };
+                Some(t.at_hour(15.0, 7.0).reach(35.0))
+            }
+            "chair" | "stool" | "seat" => {
+                let t = Thing::new("chair", at).spots(spots).gives(axes.rest, 0.72);
+                let t = if multi { t.gives(axes.company, 0.25) } else { t };
+                Some(t.at_hour(15.0, 7.0).reach(35.0))
+            }
+            "bar" | "counter" => Some(
+                Thing::new("bar", at)
+                    .spots(spots)
+                    .gives(axes.company, 0.9)
+                    .gives(axes.thirst, 0.3)
+                    .costs(0.4)
+                    .from_age(21.0)
+                    .at_hour(21.0, 6.0)
+                    .reach(45.0),
+            ),
+            "fountain" | "drinking fountain" => Some(
+                Thing::new("drinking fountain", at)
+                    .spots(spots)
+                    .gives(axes.thirst, 0.9)
+                    .reach(45.0),
+            ),
+            "ashtray" | "smoke break" | "ash stand" => Some(
+                Thing::new("smoke break", at)
+                    .spots(spots)
+                    .gives(axes.rest, 0.9)
+                    .from_age(21.0)
+                    .reach(35.0),
+            ),
+            "cafe table" | "table" => Some(
+                Thing::new("cafe table", at)
+                    .spots(spots)
+                    .gives(axes.rest, 0.5)
+                    .gives(axes.thirst, 0.4)
+                    .gives(axes.company, 0.6)
+                    .at_hour(13.0, 5.5)
+                    .reach(40.0),
+            ),
+            "bed" => Some(
+                Thing::new("bed", at)
+                    .spots(spots)
+                    .gives(axes.rest, 1.0)
+                    .at_hour(23.0, 6.0)
+                    .reach(30.0),
+            ),
+            _ => None,
+        }
     }
 
     /// The bells it lays: one for each need, strongest for who needs it most,
@@ -358,6 +454,12 @@ impl Field {
         self.things.is_empty()
     }
 
+    /// Who currently holds each spot of a thing. Empty if `id` is out of range.
+    #[must_use]
+    pub fn occupants(&self, id: ThingId) -> &[Option<u32>] {
+        self.taken.get(id.0 as usize).map_or(&[], Vec::as_slice)
+    }
+
     /// The nearest free spot, and where it is.
     #[must_use]
     pub fn free(&self, id: ThingId, who: u32, from: Vec3) -> Option<(usize, Vec3)> {
@@ -414,7 +516,8 @@ impl Field {
             let (Some(thing), s) = &self.splats[i as usize] else {
                 continue;
             };
-            if self.gone[thing.0 as usize] || self.things[thing.0 as usize].from_age > age {
+            let min_age = self.things[thing.0 as usize].from_age;
+            if self.gone[thing.0 as usize] || (min_age > 0.0 && !(age >= min_age)) {
                 continue;
             }
             let v = s.height(at, hour, state);
@@ -612,5 +715,77 @@ mod tests {
         let each = start.elapsed().as_secs_f64() / 1e4 * 1e6;
         println!("{each:.1} µs each, {:.1} things", seen as f64 / 1e4);
         assert!(seen > 0 && seen < 10_000 * 40);
+    }
+
+    #[test]
+    fn presets_enforce_adult_age_and_emit_expected_pulls() {
+        let axes = NeedAxes {
+            thirst: THIRST,
+            rest: REST,
+            company: COMPANY,
+            play: 3,
+        };
+        let mut f = Field::default();
+        let bar = f.add(
+            Thing::preset("bar", Vec3::new(0.0, 0.0, 6.0), vec![Vec3::new(0.0, 0.0, 5.4)], axes)
+                .unwrap(),
+        );
+        let ashtray = f.add(
+            Thing::preset("ashtray", Vec3::new(6.0, 0.0, 0.0), vec![Vec3::new(5.5, 0.0, 0.0)], axes)
+                .unwrap(),
+        );
+        let bench = f.add(
+            Thing::preset(
+                "plaza bench",
+                Vec3::new(-8.0, 0.0, 0.0),
+                vec![Vec3::new(-8.4, 0.0, 0.5), Vec3::new(-7.6, 0.0, 0.5)],
+                axes,
+            )
+            .unwrap(),
+        );
+        let chair = f.add(
+            Thing::preset("chair", Vec3::new(-12.0, 0.0, 0.0), vec![Vec3::new(-12.0, 0.0, 0.4)], axes)
+                .unwrap(),
+        );
+        assert!(Thing::preset("unknown gizmo", Vec3::ZERO, vec![], axes).is_none());
+        assert_eq!(f.thing(bar).from_age, 21.0);
+        assert_eq!(f.thing(ashtray).from_age, 21.0);
+        assert!(f.thing(bench).gives.contains(&(COMPANY, 0.25)));
+        assert!(!f.thing(chair).gives.contains(&(COMPANY, 0.25)));
+
+        // Minor is blocked from bar and ashtray even at peak hour and high need.
+        let mut out = vec![];
+        f.pulls(Vec3::ZERO, 21.0, 17.0, &[0.5, 1.0, 1.0, 0.0], &Taste::default(), &mut out);
+        assert!(out.iter().all(|d| d.thing != bar && d.thing != ashtray), "{out:?}");
+        assert!(out.iter().any(|d| d.thing == bench), "{out:?}");
+        assert!(out.iter().any(|d| d.thing == chair), "{out:?}");
+
+        // Adult sees bar and ashtray pulls.
+        f.pulls(Vec3::ZERO, 21.0, 25.0, &[0.5, 1.0, 1.0, 0.0], &Taste::default(), &mut out);
+        assert!(out.iter().any(|d| d.thing == bar), "{out:?}");
+        assert!(out.iter().any(|d| d.thing == ashtray), "{out:?}");
+    }
+
+    #[test]
+    fn occupants_tracks_seated_spots_and_handles_out_of_range() {
+        let axes = NeedAxes {
+            thirst: THIRST,
+            rest: REST,
+            company: COMPANY,
+            play: 3,
+        };
+        let mut f = Field::default();
+        let bench = f.add(
+            Thing::preset("bench", Vec3::ZERO, vec![Vec3::X * -0.5, Vec3::X * 0.5], axes).unwrap(),
+        );
+        assert_eq!(f.occupants(bench), &[None, None]);
+        assert_eq!(f.occupants(ThingId(99)), &[]);
+
+        f.take(bench, 7, Vec3::X * -1.0);
+        assert_eq!(f.occupants(bench), &[Some(7), None]);
+        f.take(bench, 12, Vec3::X * 1.0);
+        assert_eq!(f.occupants(bench), &[Some(7), Some(12)]);
+        f.leave(bench, 7);
+        assert_eq!(f.occupants(bench), &[None, Some(12)]);
     }
 }

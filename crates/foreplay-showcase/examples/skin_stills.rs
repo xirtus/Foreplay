@@ -75,6 +75,7 @@ fn still(r: &mut Renderer, out: &std::path::Path, name: &str, keys: &[(&str, &st
         marks::seen(&i, (days * DAY as f32) as Time)
     });
     who.marked(&hurt.collect::<Vec<_>>());
+    who.waits_for_wounds();
     let mut skin = GameSkin::new(&who.person);
     skin.in_step = true;
     let c = &mut skin.controls;

@@ -426,6 +426,7 @@ pub static RED_TAILED: Kind = Kind {
         fat: 0.10,
         corners: [0.26, 0.12],
         shade: 0.14,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 4.5],
@@ -568,6 +569,7 @@ pub static RED_TAILED: Kind = Kind {
         ],
         hackle: 1.0,
         ruff: 0.0,
+        crown: 0.0,
         sheen: 0.25,
         // The orbit, the hollow before it, and the bone of the brow, which
         // spreads the crown over both.
@@ -582,6 +584,7 @@ pub static RED_TAILED: Kind = Kind {
         ],
         hair: Some(hair),
         through: |_| -1.0,
+        ..Face::PLAIN
     },
     flipper: None,
     fowl: None,
