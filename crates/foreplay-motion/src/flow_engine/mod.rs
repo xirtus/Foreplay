@@ -15,6 +15,7 @@ pub mod distill_int8;
 pub mod engine;
 pub mod features;
 pub mod flat_mlp;
+pub mod fpinst_gru;
 pub mod index;
 pub mod kdtree;
 pub mod layer;
@@ -51,6 +52,10 @@ pub use flat_mlp::{
     FPINST07_MAGIC, FPINST7H_MAGIC, FPINST08_IN, FPINST08_MAGIC, FPINST8H_MAGIC, FlatLayer,
     FlatMlp, FlatMlpError, Fpinst04Model, FpinstModel, FpinstSchema, LANE, MlpBatch8Scratch,
     MlpScratch, PhaseContactAux, SCRATCH_CAP, f16_to_f32, fast_silu, pad_lane,
+};
+pub use fpinst_gru::{
+    FLAG_IS_GRU, FPINST09_IN, FPINST09_MAGIC, FPINST09_VERSION, FPINST9H_MAGIC, FpinstGruModel,
+    FpinstGruSchema, FpinstGruState, MAX_GRU_HIDDEN, MAX_GRU_IN_DIM, MAX_GRU_LAYERS,
 };
 pub use index::{FeatureIndex, SearchHit, SearchQuery};
 pub use kdtree::{BLOCK, F32Block, Q16Block, QuantizedSoaIndex};

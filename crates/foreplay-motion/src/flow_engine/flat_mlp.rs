@@ -90,17 +90,17 @@ pub const FPINST04_FUSED_OUT: usize = FPINST04_POSE_OUT + FPINST04_AUX_OUT;
 /// Required Metal 4 tensor tile row alignment for `FPINST04::tile_pad_out`.
 pub const FPINST04_TILE_ALIGN: usize = 16;
 
-const FLAG_HAS_ADAPTERS: u32 = 1 << 0;
-const FLAG_PHASE_CONTACT_AUX: u32 = 1 << 1;
+pub(crate) const FLAG_HAS_ADAPTERS: u32 = 1 << 0;
+pub(crate) const FLAG_PHASE_CONTACT_AUX: u32 = 1 << 1;
 const FLAG_HAS_ROW_I8_STATS: u32 = 1 << 2;
 /// On `FPINST*H` (`f16`) magics, bit `1 << 2` denotes IEEE-754 binary16 payload
 /// (weights, biases, adapter floats) and **NOT** `row_i8_stats`.
-const FLAG_F16_PAYLOAD: u32 = 1 << 2;
+pub(crate) const FLAG_F16_PAYLOAD: u32 = 1 << 2;
 const FPINST04_KNOWN_FLAGS: u32 =
     FLAG_HAS_ADAPTERS | FLAG_PHASE_CONTACT_AUX | FLAG_HAS_ROW_I8_STATS;
 const MAX_LAYERS: usize = 16;
-const MAX_SOURCES_BYTES: usize = 1_048_576;
-const MAX_METADATA_BYTES: usize = 1_048_576;
+pub(crate) const MAX_SOURCES_BYTES: usize = 1_048_576;
+pub(crate) const MAX_METADATA_BYTES: usize = 1_048_576;
 
 /// Round `n` up to the next multiple of [`LANE`].
 #[inline]
@@ -1437,21 +1437,21 @@ fn parse_fpinst_with_schema(
     Ok(FpinstModel { schema, mlp, metadata_json, tile_pad_out, row_i8_scales, row_i8_clips })
 }
 
-struct ByteCursor<'a>(&'a [u8]);
+pub(crate) struct ByteCursor<'a>(pub(crate) &'a [u8]);
 
 impl<'a> ByteCursor<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], FlatMlpError> {
+    pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], FlatMlpError> {
         let (head, tail) = self.0.split_at_checked(n).ok_or(FlatMlpError::Truncated)?;
         self.0 = tail;
         Ok(head)
     }
 
-    fn take_u32(&mut self) -> Result<u32, FlatMlpError> {
+    pub(crate) fn take_u32(&mut self) -> Result<u32, FlatMlpError> {
         let b = self.take(4)?;
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
 
-    fn take_f32_vec(&mut self, count: usize) -> Result<Vec<f32>, FlatMlpError> {
+    pub(crate) fn take_f32_vec(&mut self, count: usize) -> Result<Vec<f32>, FlatMlpError> {
         let byte_len = count.checked_mul(4).ok_or(FlatMlpError::Truncated)?;
         let raw = self.take(byte_len)?;
         let mut v = Vec::with_capacity(count);
@@ -1465,7 +1465,7 @@ impl<'a> ByteCursor<'a> {
         Ok(v)
     }
 
-    fn take_f16_vec(&mut self, count: usize) -> Result<Vec<f32>, FlatMlpError> {
+    pub(crate) fn take_f16_vec(&mut self, count: usize) -> Result<Vec<f32>, FlatMlpError> {
         let byte_len = count.checked_mul(2).ok_or(FlatMlpError::Truncated)?;
         let raw = self.take(byte_len)?;
         let mut v = Vec::with_capacity(count);
@@ -1479,7 +1479,11 @@ impl<'a> ByteCursor<'a> {
         Ok(v)
     }
 
-    fn take_payload_vec(&mut self, count: usize, is_f16: bool) -> Result<Vec<f32>, FlatMlpError> {
+    pub(crate) fn take_payload_vec(
+        &mut self,
+        count: usize,
+        is_f16: bool,
+    ) -> Result<Vec<f32>, FlatMlpError> {
         if is_f16 {
             self.take_f16_vec(count)
         } else {
@@ -1495,7 +1499,7 @@ impl<'a> ByteCursor<'a> {
         Ok(vals)
     }
 
-    fn remaining(&self) -> usize {
+    pub(crate) fn remaining(&self) -> usize {
         self.0.len()
     }
 }
@@ -1638,7 +1642,7 @@ fn parse_mlp_body_with_precision(
 }
 
 #[inline]
-fn normalize_phase_pair(sin_raw: f32, cos_raw: f32) -> (f32, f32) {
+pub(crate) fn normalize_phase_pair(sin_raw: f32, cos_raw: f32) -> (f32, f32) {
     if !sin_raw.is_finite() || !cos_raw.is_finite() {
         return (0.0, 1.0);
     }
@@ -1651,7 +1655,7 @@ fn normalize_phase_pair(sin_raw: f32, cos_raw: f32) -> (f32, f32) {
 }
 
 #[inline]
-fn stable_sigmoid(x: f32) -> f32 {
+pub(crate) fn stable_sigmoid(x: f32) -> f32 {
     if x.is_nan() {
         return 0.5;
     }
@@ -1941,7 +1945,7 @@ impl<'a> JsonValidator<'a> {
 /// Strictly validates RFC 8259 JSON with bounded recursion depth and returns
 /// `true` iff the top-level object's final `"phase_contact_aux"` value
 /// (last-value-wins, including JSON-escaped keys) is boolean `true`.
-fn metadata_has_phase_contact_aux_true(meta: &str) -> bool {
+pub(crate) fn metadata_has_phase_contact_aux_true(meta: &str) -> bool {
     JsonValidator::new(meta).parse_root_phase_contact_aux().unwrap_or(false)
 }
 
@@ -1950,7 +1954,7 @@ fn metadata_has_phase_contact_aux_true(meta: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 #[inline]
-fn style_to_bits(style: &StyleVector) -> [u32; StyleVector::DIM] {
+pub(crate) fn style_to_bits(style: &StyleVector) -> [u32; StyleVector::DIM] {
     let a = style.as_array();
     core::array::from_fn(|i| {
         let v = a[i];
@@ -1982,7 +1986,7 @@ fn fnv1a_f32(h: u64, value: f32) -> u64 {
 ///
 /// Computed once on [`FlatMlp`] construction or adapter mutation so hot-path
 /// [`StyleCache`] validation is a single `u64 == u64` compare.
-fn adapter_signature(adapters: &[StyleAdapter]) -> u64 {
+pub(crate) fn adapter_signature(adapters: &[StyleAdapter]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     h = fnv1a_u32(h, adapters.len() as u32);
     for ad in adapters {
@@ -2010,7 +2014,7 @@ fn adapter_signature(adapters: &[StyleAdapter]) -> u64 {
 /// accumulator banks (8 NEON registers) across `k, k+1, k+2, k+3` to saturate
 /// FMA issue width with zero shuffles and zero bounds checks.
 #[inline]
-fn matvec_tiled8(
+pub(crate) fn matvec_tiled8(
     weights: &[f32],
     biases: &[f32],
     x: &[f32],
