@@ -125,7 +125,9 @@ impl View {
     #[must_use]
     pub fn linear_depth(&self, d: f32) -> f32 {
         let [a, b] = self.depth_linear();
-        b / (d + a)
+        let denom = d + a;
+        let safe = if b >= 0.0 { denom.max(1e-6) } else { denom.min(-1e-6) };
+        b / safe
     }
 
     /// `[a, b]` with distance = `b / (d + a)` for a depth value `d` (normal or reversed, finite
