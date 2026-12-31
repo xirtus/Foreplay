@@ -1145,7 +1145,8 @@ fn main() {
             let (camera, up) = view.as_ref().map_or((camera, Vec3::Y), |f| (Camera { ..f[made].0 }, f[made].1));
             let bytes = picture(&run, &mut crew, (&camera, up), (w, h, rays), frames == 1 || rays > 6, &forest_views, &mut still_cache, &mut snow_look_cache, &mut snow_bvh_cache, &mut haze_reuse);
             if let (Ok(to), true) = (std::env::var("GUIDES"), frames > 1) {
-                for name in ["c", "n"] {
+                // The light itself too, or the next picture writes over it.
+                for name in ["c", "n", "f"].into_iter().filter(|n| *n != "f" || std::env::var("RAW").is_ok()) {
                     std::fs::rename(format!("{to}.{name}"), format!("{to}_{made:03}.{name}")).expect("guides");
                 }
             }
