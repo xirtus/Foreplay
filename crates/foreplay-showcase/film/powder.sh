@@ -27,8 +27,8 @@ case $shot in
     hole) set -- fall 0.0 96 AS=1 LIGHT=0.55 FILM=25,2.2,0.40,8.5 ;;
     falla) set -- chasm 0.6 50 $chasm VIEW=out ;;
     fallb) set -- chasm 0.6 100 $chasm VIEW=out FROM=50 ;;
-    eyesa) set -- chasm 0.5 50 $chasm $eyes; rays=${RAYS:-6} ;;
-    eyesb) set -- chasm 0.5 104 $chasm $eyes FROM=38; rays=${RAYS:-6} drop=12 ;;
+    eyesa) set -- chasm 0.5 50 $chasm $eyes; rays=${RAYS:-10} ;;
+    eyesb) set -- chasm 0.5 104 $chasm $eyes FROM=38; rays=${RAYS:-10} drop=12 ;;
     # The snow breaks off round them and goes down with them: the camera sees all of the face.
     slab) set -- steep 0.2 96 LONG=220 STEEP=0.8 SLAB=0.46,0.55,140 SLAB_AT=0.5 AS=0 LIGHT=0.40 SUN=-100 HIGH=0.42 FILM=20,45,0.14,14 ;;
     # Down a narrow bike trail between firs and under dead trunks, the camera ahead of them, in two halves.
