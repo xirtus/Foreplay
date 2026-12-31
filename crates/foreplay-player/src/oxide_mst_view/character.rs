@@ -60,7 +60,7 @@ fn andreas_path() -> Option<PathBuf> {
 
 // Only accept the known single-primitive, embedded, parent-first donor format.
 fn decode(bytes: &[u8]) -> Option<(ParsedFpaMesh, image::RgbaImage)> {
-    let glb = gltf::Gltf::from_slice(bytes).ok()?;
+    let glb = foreplay_assets::parse_gltf_from_slice_checked(bytes).ok()?;
     let blob = glb.blob.as_deref()?;
     let buffer = |b: gltf::Buffer<'_>| (b.index() == 0).then_some(blob);
     let node = glb.nodes().find(|n| n.skin().is_some())?;
@@ -1017,6 +1017,12 @@ fn settle_fallen_body(sk: &FpaSkeleton, transforms: &mut [Mat4; JOINT_COUNT], fa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_rejects_underflowing_glb_header_without_panicking() {
+        let bad = *b"glTF\x02\x00\x00\x00\x08\x00\x00\x00";
+        assert!(decode(&bad).is_none());
+    }
 
     #[test]
     #[ignore = "requires local SupraSurfer GLB and Hyper motion mounts"]

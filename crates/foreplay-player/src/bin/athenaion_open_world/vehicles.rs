@@ -611,7 +611,7 @@ fn load_glb_mesh(
     fallback_mat: u32,
 ) -> Option<DynamicMeshData> {
     let bytes = std::fs::read(path).ok()?;
-    let gltf = gltf::Gltf::from_slice(&bytes).ok()?;
+    let gltf = foreplay_assets::parse_gltf_from_slice_checked(&bytes).ok()?;
     let blob = gltf.blob.as_deref();
 
     // Decode embedded base-color textures once per GLB so characters, yachts & trees get real colors.
