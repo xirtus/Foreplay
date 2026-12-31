@@ -2072,6 +2072,16 @@ impl Frame {
 // Casting the entire thorax together with its legs welds the ribs to the
 // sliding shoulder and elbow. Keep every triangle on one rigid transform.
 pub(crate) fn skeleton(plan: &Plan, cell: f32) -> Body {
+    // Its bones are in metres of a grown hippo, so one of another size is cast at
+    // that size first.
+    let size = plan.hip / Plan::hippo(plan.seed).hip;
+    if (size - 1.0).abs() > 1e-3 {
+        let mut grown = plan.clone();
+        grown.scale(1.0 / size);
+        let mut body = skeleton(&grown, cell / size);
+        body.scale(size);
+        return body;
+    }
     let mut bones = postcranial(plan);
     for (a, b, [ra, rb], wide) in skull() {
         bones.push(Flesh {
@@ -2103,6 +2113,19 @@ pub(crate) fn skeleton(plan: &Plan, cell: f32) -> Body {
             .extend(mesh.indices.into_iter().map(|i| i + base));
     }
     body
+}
+
+#[test]
+fn a_small_hippo_has_the_same_bones() {
+    let mut plan = Plan::hippo(3);
+    let grown = plan.skeleton(0.03);
+    plan.scale(0.3);
+    let small = plan.skeleton(0.009);
+    let size = |b: &Body| {
+        let (low, high) = b.vertices.iter().fold((Vec3::MAX, Vec3::MIN), |a, v| (a.0.min(v.pos), a.1.max(v.pos)));
+        high - low
+    };
+    assert!((size(&small) / 0.3).distance(size(&grown)) < 0.02);
 }
 
 #[test]
