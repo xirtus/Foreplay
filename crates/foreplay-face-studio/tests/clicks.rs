@@ -343,3 +343,40 @@ fn hair_is_cut_and_dyed_with_the_mouse() {
     h.press("hand all back");
     assert!(h.panel.draft().face.looks.touches.is_empty());
 }
+
+#[test]
+fn an_edge_on_the_cutting_table_is_dragged() {
+    let mut h = Hand::new([1440.0, 900.0]);
+    open(&mut h, Page::Pieces);
+    h.press("rack Tops");
+    h.press("piece fitted t-shirt");
+    open(&mut h, Page::Pattern);
+    let laid = |h: &mut Hand, id: &str| {
+        let t = std::time::Instant::now();
+        while h.find(id).is_none() {
+            assert!(t.elapsed().as_secs() < 300, "no {id}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            h.frame(Vec::new());
+        }
+    };
+    laid(&mut h, "table 0 shape");
+    let was = h.panel.draft().clone();
+    let at = h.find("table 0 shape").unwrap().center();
+    h.drag(at, at + egui::vec2(12.0, 0.0));
+    let waist = |h: &Hand| {
+        let all = h.panel.draft().wear.pieces();
+        all.iter().find(|p| p.name() == "fitted t-shirt").unwrap().get("shape")
+    };
+    assert_ne!(waist(&h), 0.0);
+    // One drag is one step back.
+    h.press("Undo");
+    assert_eq!(*h.panel.draft(), was);
+    h.press("table Sew");
+    assert!(h.find("seam 1").is_some());
+    h.press("table Cut");
+    // Another pattern takes its place, in the same cloth.
+    h.press("pattern dress shirt");
+    let all = h.panel.draft().wear.pieces();
+    assert!(all.iter().any(|p| p.name() == "dress shirt"));
+    assert!(all.iter().all(|p| p.name() != "fitted t-shirt"));
+}
