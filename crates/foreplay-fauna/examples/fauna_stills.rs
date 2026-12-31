@@ -833,6 +833,7 @@ fn named(who: &str, seed: u64) -> Plan {
         "greyhound" => Plan::greyhound(seed),
         "bulldog" => Plan::bulldog(seed),
         "polar_bear" => Plan::polar_bear(seed),
+        "bullfrog" => Plan::bullfrog(seed),
         "lynx" => Plan::lynx(seed),
         "cow" => Plan::cow(seed),
         "pig" => Plan::pig(seed),
@@ -1126,6 +1127,9 @@ fn main() {
         "graze" => (0.0, Head::Graze),
         "creep" => (0.7, Head::Look(vec3(0.0, 0.5, 40.0))),
         "wait" | "pounce" => (0.0, Head::Look(vec3(0.0, 0.5, 8.0))),
+        "hop" => (0.0, Head::Easy),
+        // Told to go on, one picture each thirtieth of a second, with a camera that goes along evenly.
+        "hops" => (0.0, Head::Easy),
         "leap" => (7.0, Head::Easy),
         "howl" => (0.0, Head::Howl),
         "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
@@ -1173,11 +1177,22 @@ fn main() {
     } else if what == "stop" {
         want.speed = 0.0;
     }
-    let leaps = matches!(what.as_str(), "leap" | "pounce");
+    let leaps = matches!(what.as_str(), "leap" | "pounce" | "hop");
     if leaps {
         let far = 0.9 * walker.spring();
         assert!(walker.leap(walker.at + Vec3::Z * far), "it leaps {far} m");
         println!("{who} leaps {far:.1} m");
+    }
+    // `SLOW=6`: six times as slow.
+    let slow: f32 = std::env::var("SLOW").map_or(1.0, |s| s.parse().expect("SLOW is a number"));
+    // `SKIP=40`: without the first forty, so that several can draw one film.
+    let skip: usize = std::env::var("SKIP").map_or(0, |s| s.parse().expect("SKIP is a number"));
+    if what == "hops" {
+        want.speed = 0.3;
+        walker = Walker::new(&plan, Vec3::ZERO, 0.0);
+        for _ in 0..8 * skip {
+            walker.step(1.0 / 240.0 / slow, &want, ground);
+        }
     }
     let lies = what == "lie";
     walker.rest(lies || what == "rise");
@@ -1239,6 +1254,7 @@ fn main() {
         println!("in {takes:.2} s");
     }
     let (w, h) = if frames > 1 && matches!(view.as_str(), "eye" | "face" | "head") { (600, 450) } else if frames > 1 { (430, 400) } else { (1200, 900) };
+    let (w, h) = if what == "hops" { (960, 540) } else { (w, h) };
     let columns = frames.min(4);
     let rows = frames.div_ceil(columns);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
@@ -1352,9 +1368,13 @@ fn main() {
             _ => Camera::new(
                 c + turned * vec3(4.2, 0.25, 0.6) * k,
                 c,
-                if leaps { 1.35 } else if speed > 5.0 { 1.75 } else { 2.1 },
+                if leaps && who == "bullfrog" { 0.85 } else if leaps { 1.35 } else if speed > 5.0 { 1.75 } else { 2.1 },
             ),
         };
+        if what == "hops" {
+            let mid = vec3(0.0, 0.09, 0.16 + 0.3 * (skip + f) as f32 / 30.0 / slow);
+            camera = Camera::new(mid + vec3(2.2, 0.30, 0.3), mid, 4.8);
+        }
         camera.fine = (plan.hip / 0.6).min(1.0);
         if view.starts_with("flat") {
             let zoom = camera.zoom * h as f32 / camera.eye.distance(c);
@@ -1396,7 +1416,11 @@ fn main() {
             )
         };
         develop(&pic, &mut sheet, (f % columns * w, f / columns * h), (w, h));
-        if what == "start" || what == "stop" || what == "spin" {
+        if what == "hops" {
+            for _ in 0..8 {
+                walker.step(1.0 / 240.0 / slow, &want, ground);
+            }
+        } else if what == "start" || what == "stop" || what == "spin" {
             for _ in 0..30 {
                 walker.step(0.004 * pace, &want, ground);
             }

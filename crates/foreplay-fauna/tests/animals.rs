@@ -1002,6 +1002,53 @@ fn a_cat_creeps_low_and_even() {
     }
 }
 
+/// Told to go on, a frog hops at the speed it was told, with its hind legs thrown
+/// straight behind it, sits between, and crawls when it goes slowly.
+#[test]
+fn a_bullfrog_hops_along() {
+    let plan = Plan::bullfrog(3);
+    let dt = 1.0 / 240.0;
+    for speed in [0.08f32, 0.3, 1.0] {
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+        let (mut hops, mut from, mut straight, mut sat) = (0, 0.0, 0.0f32, 0);
+        let mut last = w.pose();
+        for i in 0..1920 {
+            let was = w.leaping().is_some();
+            w.step(dt, &Intent::go(speed), |_| 0.0);
+            let on = w.leaping().is_some();
+            if on && !was {
+                (hops, from) = (hops + 1, w.at.z);
+            } else if was && !on {
+                let far = w.at.z - from;
+                assert!((0.35..1.1).contains(&far), "a hop of {far} m at {speed}");
+            }
+            sat += usize::from(!on);
+            let pose = w.pose();
+            for leg in &plan.legs[2..] {
+                let chain = [leg.upper, leg.lower, leg.cannon, leg.foot];
+                let whole: f32 = chain.iter().map(|&k| plan.bones[k].head.distance(plan.bones[k].tail)).sum();
+                let foot = &plan.bones[leg.foot];
+                let toe = pose.joints[leg.foot].1 + pose.joints[leg.foot].0 * (foot.tail - foot.head);
+                straight = straight.max(toe.distance(pose.joints[leg.upper].1) / whole);
+                assert!(toe.y > -0.012, "a toe {} m under the ground at {speed}, step {i}", -toe.y);
+                for k in chain {
+                    let turned = pose.joints[k].0.angle_between(last.joints[k].0).to_degrees();
+                    assert!(turned < 18.0, "bone {k} turns {turned} degrees in 1/240 s at {speed}, step {i}");
+                }
+            }
+            last = pose;
+        }
+        let went = w.at.z / (1920.0 * dt);
+        assert!((went / speed - 1.0).abs() < 0.25, "told {speed}, went {went} m/s");
+        if speed < 0.1 {
+            assert_eq!(hops, 0, "it crawls");
+        } else {
+            assert!(hops > 3 && sat > 100, "{hops} hops at {speed}, sat {sat}");
+            assert!(straight > 0.93, "its legs reach {straight} of their length");
+        }
+    }
+}
+
 /// It leaves the ground, lands with its forefeet where it was told, without a
 /// jolt anywhere, and goes on.
 #[test]

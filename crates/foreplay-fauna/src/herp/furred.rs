@@ -70,6 +70,7 @@ pub static PLATYPUS: Kind = Kind {
     shape: platypus_shape,
     dye: platypus_dye,
     grain: platypus_grain,
+    apart: None,
 };
 
 /// 1 on the bare bill with its shield.
@@ -183,6 +184,7 @@ pub static PANGOLIN: Kind = Kind {
     shape: pangolin_shape,
     dye: pangolin_dye,
     grain: pangolin_grain,
+    apart: None,
 };
 
 /// How many scales lie along it up to each place.
@@ -355,6 +357,7 @@ pub static BAT: Kind = Kind {
     shape: bat_shape,
     dye: bat_dye,
     grain: bat_grain,
+    apart: None,
 };
 
 /// How high the wing lies at a place along the bat and out from it.

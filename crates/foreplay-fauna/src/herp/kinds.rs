@@ -2,7 +2,7 @@
 //! photograph from the side each; how wide a body is comes from photographs
 //! from ahead and above, by eye.
 
-use super::{At, Dye, Kind, Toes, along, line, loft};
+use super::{Apart, At, Dye, Kind, Toes, along, line, loft};
 use crate::coat::smooth;
 use crate::croc::cells;
 use crate::shape::{cut, flow, join, limb, noise};
@@ -120,6 +120,7 @@ pub static KOMODO: Kind = Kind {
     shape: komodo_shape,
     dye: komodo_dye,
     grain: komodo_grain,
+    apart: None,
 };
 
 /// The skin hangs in long folds: one from the arm to the leg, some on the
@@ -251,6 +252,7 @@ pub static AXOLOTL: Kind = Kind {
     shape: axolotl_shape,
     dye: axolotl_dye,
     grain: axolotl_grain,
+    apart: None,
 };
 
 /// The edges of its fin, above and below: where, its rim, and what it grows on.
@@ -467,19 +469,30 @@ pub static BULLFROG: Kind = Kind {
     shape: frog_shape,
     dye: frog_dye,
     grain: frog_grain,
+    apart: Some(Apart { trunk: frog_trunk, swell }),
 };
 
 /// The calf and the thigh swell between the joints.
 fn haunch(k: &Kind, m: Vec3) -> f32 {
+    join(swell(k, 0, m), swell(k, 1, m), 6.0)
+}
+
+/// The thigh (0) or the calf (1).
+fn swell(k: &Kind, part: usize, m: Vec3) -> f32 {
     let j = k.joints[1].map(Vec3::from_array);
     let r = k.thick[1];
-    let at = |a: Vec3, b: Vec3, t: f32| a.lerp(b, t);
-    let thigh = limb(m, at(j[0], j[1], 0.18), at(j[0], j[1], 0.62), r[0] * 1.03, r[1] * 1.20);
-    let calf = limb(m, at(j[1], j[2], 0.22), at(j[1], j[2], 0.58), r[1] * 0.98, r[1] * 0.76);
-    join(thigh, calf, 6.0)
+    if part == 0 {
+        limb(m, j[0].lerp(j[1], 0.18), j[0].lerp(j[1], 0.62), r[0] * 1.03, r[1] * 1.20)
+    } else {
+        limb(m, j[1].lerp(j[2], 0.22), j[1].lerp(j[2], 0.58), r[1] * 0.98, r[1] * 0.76)
+    }
 }
 
 fn frog_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
+    join(frog_trunk(k, m, d), haunch(k, m), 9.0)
+}
+
+fn frog_trunk(_: &Kind, m: Vec3, d: f32) -> f32 {
     let mut d = d;
     if d < 90.0 {
         // The snout has an edge from the eye to the nose.
@@ -497,7 +510,7 @@ fn frog_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
         let (off, t) = line(&fold, vec2(m.x, m.y));
         d -= 5.0 * (-(off / 6.0).powi(2)).exp() * smooth(0.0, 0.4, t) * smooth(4.0, 3.2, t) * smooth(60.0, 90.0, m.z);
     }
-    join(d, haunch(k, m), 9.0)
+    d
 }
 
 fn frog_dye(_: &Kind, at: &At) -> Dye {
@@ -594,6 +607,7 @@ pub static TOAD: Kind = Kind {
     shape: toad_shape,
     dye: toad_dye,
     grain: toad_grain,
+    apart: None,
 };
 
 fn toad_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
@@ -704,6 +718,7 @@ pub static TORTOISE: Kind = Kind {
     shape: tortoise_shape,
     dye: tortoise_dye,
     grain: tortoise_grain,
+    apart: None,
 };
 
 /// The shell: its ridge, its rim, and half its width there.
