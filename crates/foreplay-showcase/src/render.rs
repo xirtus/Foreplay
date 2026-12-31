@@ -476,9 +476,11 @@ struct Targets {
     bg_ao: wgpu::BindGroup,
     bg_med: wgpu::BindGroup,
     bg_br: wgpu::BindGroup,
+    bg_br_hdr2: wgpu::BindGroup,
     bg_h: wgpu::BindGroup,
     bg_v: wgpu::BindGroup,
     bg_f: wgpu::BindGroup,
+    bg_f_hdr2: wgpu::BindGroup,
 }
 
 impl Targets {
@@ -500,12 +502,14 @@ impl Targets {
             bg_shadowpass: r.main_bg(&r.dummy_depth_array, &v_scene_c, &v_scene_d),
             bg_shadow_near: r.main_bg_with(&r.globals_near, &r.dummy_depth_array, &v_scene_c, &v_scene_d),
             bg_main: r.main_bg(&r.shadow_view, &v_scene_c, &v_scene_d),
-            bg_ao: r.post_bg(&v_hdr, &v_depth, &v_b2, &v_opaque_d),
+            bg_ao: r.post_bg(&v_hdr, &v_depth, &v_b2, &v_scene_d),
             bg_med: r.post_bg(&v_hdr2, &v_depth, &v_b2, dd),
             bg_br: r.post_bg(&v_hdr, dd, &v_b2, dd),
+            bg_br_hdr2: r.post_bg(&v_hdr2, dd, &v_b2, dd),
             bg_h: r.post_bg(&v_b1, dd, &v_hdr2, dd),
             bg_v: r.post_bg(&v_b2, dd, &v_hdr2, dd),
             bg_f: r.post_bg(&v_hdr, &v_depth, &v_b1, dd),
+            bg_f_hdr2: r.post_bg(&v_hdr2, &v_depth, &v_b1, dd),
             iw,
             ih,
             hdr,
@@ -735,6 +739,7 @@ pub struct Renderer {
     /// Nanite-style visibility-buffer path for `statics[0]` (`FP_VISBUF=1` / `--visbuf`).
     visbuf: Option<visbuf::VisbufStatic>,
     glass: GpuMesh,
+    glass_bounds: GlassBounds,
     inland_water: GpuMesh,
     sets: Vec<GpuSet>,
     /// Heights of the drawn ground, for the skyline; `FP_SKYLINE=1` skips what hills hide.
@@ -1949,6 +1954,7 @@ impl Renderer {
             leaves: false,
         };
         drop((tv, ti));
+        let glass_bounds = GlassBounds::from_mesh(&scene.glass);
         let glass = upload_with_usage(&device, &scene.glass, "glass", upload);
         drop(scene.glass);
         let inland_water = upload_with_usage(&device, &scene.inland_water, "inland water", upload);
@@ -2208,6 +2214,7 @@ impl Renderer {
             geographic_roads,
             visbuf,
             glass,
+            glass_bounds,
             inland_water,
             sets,
             ground,
@@ -3723,6 +3730,21 @@ impl Renderer {
         // where they still show. `FP_SHADE_HIDDEN=1` keeps the old way, to compare: ground and
         // sky first, and every shader with its `discard`.
         let shade_hidden = fenv.shade_hidden();
+        let has_tex_blend = has_tex && textured.iter().any(|d| d.blend);
+        let beach = this.sea.set.params.beach;
+        let curl = view.eye.distance(Vec3::new(beach.x, 0.0, beach.y)) < 900.0;
+        let has_water = sea_gpu.count > 0 || this.inland_water.count > 0 || curl;
+        let plan = TbdrPlan::build(
+            shade_hidden,
+            view.eye.y,
+            wave_over,
+            this.glass.count > 0 && this.glass_bounds.under.is_some_and(|b| aabb_in_rev_z_frustum(&vp, b)),
+            this.glass.count > 0 && this.glass_bounds.over.is_some_and(|b| aabb_in_rev_z_frustum(&vp, b)),
+            this.glass.count > 0 && this.glass_bounds.all.is_some_and(|b| aabb_in_rev_z_frustum(&vp, b)),
+            has_tex_blend,
+            has_water,
+            falls_frame.is_some(),
+        );
         // leaves and grass: depth first, then shade only what is seen of them (RTX 3070: 19 ms -> 2 ms);
         // `FP_CUTOUT_Z=0` shades every layer, to compare
         let cutout_z = fenv.cutout_z();
@@ -3746,22 +3768,22 @@ impl Renderer {
             rp.set_pipeline(&this.p_terrain_depth);
             terrain(&mut rp);
         }
-        let ground_and_sky = |enc: &mut wgpu::CommandEncoder| {
-            let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, shade_hidden, "ground and sky");
+        let draw_ground_and_sky = |rp: &mut wgpu::RenderPass, hidden: bool| {
             rp.set_bind_group(0, &t.bg_main, &[]);
-            if shade_hidden {
+            if hidden {
                 rp.set_pipeline(&this.p_sky);
                 rp.draw(0..3, 0..1);
             }
             rp.set_pipeline(&this.p_terrain);
-            terrain(&mut rp);
-            if !shade_hidden {
+            terrain(rp);
+            if !hidden {
                 rp.set_pipeline(&this.p_sky_last);
                 rp.draw(0..3, 0..1);
             }
         };
-        if shade_hidden {
-            ground_and_sky(enc);
+        if !plan.merge_ground_and_sky {
+            let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, true, "ground and sky");
+            draw_ground_and_sky(&mut rp, true);
         }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "ground_z");
@@ -3868,19 +3890,31 @@ impl Renderer {
                 rp.set_pipeline(&this.p_tex);
                 this.draw_tex(&mut rp, textured, Some(false), in_view);
             }
+            // Merge ground + sky into the tail of the opaque render pass so TBDR GPUs
+            // keep full-res HDR + Depth resident in on-chip tile memory (saves 1 Store/Load).
+            if plan.merge_ground_and_sky {
+                timed!("opaque");
+                draw_ground_and_sky(&mut rp, false);
+            }
         }
-        if let Some(gt) = &this.gpu_timer {
+        if !plan.merge_ground_and_sky
+            && let Some(gt) = &this.gpu_timer
+        {
             gt.mark(enc, "opaque");
-        }
-        if !shade_hidden {
-            ground_and_sky(enc);
         }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "ground");
         }
-        copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
+        // `scene_d` stays immutable after this single opaque-depth snapshot: water, glass,
+        // and `fs_ao` (`bg_ao` binding 3) all read it read-only. `opaque_d` is only needed
+        // as a separate depth-stencil attachment for underwater `clear_glass` (`p_glass`).
         copy_tex(enc, &t.depth, &t.scene_d, iw, ih);
-        copy_tex(enc, &t.depth, &t.opaque_d, iw, ih);
+        if plan.copy_opaque_d {
+            copy_tex(enc, &t.depth, &t.opaque_d, iw, ih);
+        }
+        if plan.copy_scene_c_before_transparent {
+            copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
+        }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "copies");
         }
@@ -3888,8 +3922,7 @@ impl Renderer {
         // Under water the glass waits until the sea's haze is drawn: haze goes by the depth of what
         // lies behind the glass, so it would cover the reflections and leave the outlines of near
         // things standing where the pane has moved them away.
-        let under = view.eye.y <= 0.2;
-        {
+        if plan.run_transparent {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("transparent"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -3906,11 +3939,11 @@ impl Renderer {
                 ..Default::default()
             });
             rp.set_bind_group(0, &t.bg_main, &[]);
-            if !under {
+            if plan.copy_scene_c_before_transparent {
                 rp.set_pipeline(&this.p_glass_under);
                 draw1(&mut rp, &this.glass);
             }
-            if has_tex && textured.iter().any(|d| d.blend) {
+            if has_tex_blend {
                 rp.set_pipeline(&this.p_tex_blend);
                 this.draw_tex(&mut rp, textured, Some(true), |_| true);
             }
@@ -3918,8 +3951,10 @@ impl Renderer {
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "transparent");
         }
-        copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
-        {
+        if plan.run_water {
+            if plan.copy_scene_c_before_water {
+                copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
+            }
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -3940,19 +3975,21 @@ impl Renderer {
             if let Some(rt) = &this.water_rt {
                 rp.set_bind_group(2, &rt.bg, &[]);
             }
-            rp.set_pipeline(if shade_hidden { &this.p_water } else { &this.p_sea });
-            draw1(&mut rp, sea_gpu);
+            if sea_gpu.count > 0 {
+                rp.set_pipeline(if shade_hidden { &this.p_water } else { &this.p_sea });
+                draw1(&mut rp, sea_gpu);
+            }
             // `curl_drawn` in breaker.wgsl asks the same
-            let beach = this.sea.set.params.beach;
-            let curl = view.eye.distance(Vec3::new(beach.x, 0.0, beach.y)) < 900.0;
             if curl {
                 rp.set_pipeline(&this.p_curl);
                 rp.set_vertex_buffer(0, this.curl.0.slice(..));
                 rp.set_index_buffer(this.curl.1.slice(..), wgpu::IndexFormat::Uint32);
                 rp.draw_indexed(0..this.curl.2, 0, 0..ocean::breaker::CRESTS);
             }
-            rp.set_pipeline(&this.p_water);
-            draw1(&mut rp, &this.inland_water);
+            if this.inland_water.count > 0 {
+                rp.set_pipeline(&this.p_water);
+                draw1(&mut rp, &this.inland_water);
+            }
             if curl {
                 rp.set_pipeline(&this.p_curl_spray);
                 rp.draw(0..6, 0..ocean::breaker::DROPS);
@@ -3961,16 +3998,19 @@ impl Renderer {
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "water");
         }
-        if !under {
+        if plan.run_glass_over {
             // the tops of the domes stand before the sea: drawn earlier, the sea would cover them
-            copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
+            if plan.copy_scene_c_before_glass_over {
+                copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
+            }
             clear_glass(enc, &t, &t.v_depth, &this.p_glass_over, &this.glass);
         }
         // ---- FluidFlux falls: glassy nappe, droplet streaks, spray volume (after the
         // water so the pool surface occludes what is under it and splashes sit on top)
         if let Some((fx, ff)) = &falls_frame {
-            copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
-            copy_tex(enc, &t.depth, &t.scene_d, iw, ih);
+            if plan.copy_scene_c_before_falls {
+                copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
+            }
             fx.encode_nappe(ff, &this.device, &this.queue, enc, &t.v_scene_c, &t.v_hdr);
             fx.encode_spray(ff, &this.device, &this.queue, enc, &t.v_hdr);
         }
@@ -3997,29 +4037,32 @@ impl Renderer {
         if let Some(d) = clear_drops {
             d.borrow().draw(&mut crate::tryst::falls_pass(enc, &t.v_hdr2, &t.v_depth));
         }
-        // ---- underwater medium: hdr2 -> hdr
-        fullscreen(enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
+        // ---- underwater medium: hdr2 -> hdr (skipped when above water with no breaking wave;
+        // bloom and final then sample `hdr2` directly via `bg_br_hdr2` / `bg_f_hdr2`)
+        if !plan.skip_medium {
+            fullscreen(enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
+        }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "medium");
         }
-        if under {
+        if plan.run_glass_underwater {
             copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
             // against what stood there before the sea's surface: a dome comes up through it
-            copy_tex(enc, &t.opaque_d, &t.scene_d, iw, ih);
             clear_glass(enc, &t, &t.v_opaque_d, &this.p_glass, &this.glass);
         }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "glass");
         }
         // ---- bloom
-        fullscreen(enc, &t.v_b1, &this.p_bright, &t.bg_main, &t.bg_br);
+        let (bg_br, bg_f) = if plan.skip_medium { (&t.bg_br_hdr2, &t.bg_f_hdr2) } else { (&t.bg_br, &t.bg_f) };
+        fullscreen(enc, &t.v_b1, &this.p_bright, &t.bg_main, bg_br);
         fullscreen(enc, &t.v_b2, &this.p_blur_h, &t.bg_main, &t.bg_h);
         fullscreen(enc, &t.v_b1, &this.p_blur_v, &t.bg_main, &t.bg_v);
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "bloom");
         }
         // ---- Fernbank grade (AgX, CAS, aerial perspective, god rays, lens)
-        fullscreen(enc, out_view, final_pipe, &t.bg_main, &t.bg_f);
+        fullscreen(enc, out_view, final_pipe, &t.bg_main, bg_f);
         if let Some(gt) = &this.gpu_timer {
             gt.mark(enc, "grade");
         }
@@ -4886,6 +4929,183 @@ fn draw1(rp: &mut wgpu::RenderPass, m: &GpuMesh) {
     rp.set_vertex_buffer(0, m.vb.slice(..));
     rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
     rp.draw_indexed(0..m.count, 0, 0..1);
+}
+
+/// Conservative world-space AABBs for `fs_glass` parts (`GLASS_PART`: 1 under, 2 over, 0 all).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct GlassBounds {
+    under: Option<(Vec3, Vec3)>,
+    over: Option<(Vec3, Vec3)>,
+    all: Option<(Vec3, Vec3)>,
+}
+
+impl GlassBounds {
+    fn from_mesh(m: &Mesh) -> Self {
+        let mut out = Self::default();
+        let extend = |slot: &mut Option<(Vec3, Vec3)>, p: Vec3| {
+            *slot = Some(match *slot {
+                Some((lo, hi)) => (lo.min(p), hi.max(p)),
+                None => (p, p),
+            });
+        };
+        for tri in m.indices.chunks_exact(3) {
+            let vs = [m.vertices[tri[0] as usize], m.vertices[tri[1] as usize], m.vertices[tri[2] as usize]];
+            // Matches `water.wgsl::fs_glass`:
+            // GLASS_PART == 1.0 discards `(p.y > 0.0 && aux < 1.5)` -> survives if any vertex has `y <= 0.0 || aux >= 1.5`.
+            // GLASS_PART == 2.0 discards `(p.y <= 0.0 || aux > 1.5)` -> survives if any vertex has `y > 0.0` AND any vertex has `aux <= 1.5`.
+            let has_under = vs.iter().any(|v| v.pos[1] <= 0.0 || v.aux >= 1.5);
+            let has_over = vs.iter().any(|v| v.pos[1] > 0.0) && vs.iter().any(|v| v.aux <= 1.5);
+            for v in vs {
+                let p = Vec3::from_array(v.pos);
+                extend(&mut out.all, p);
+                if has_under {
+                    extend(&mut out.under, p);
+                }
+                if has_over {
+                    extend(&mut out.over, p);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Conservative AABB visibility test against an infinite reverse-Z perspective `vp` matrix.
+/// Returns `false` only when all 8 corners lie strictly outside one of the 5 clip half-spaces.
+fn aabb_in_rev_z_frustum(vp: &Mat4, (lo, hi): (Vec3, Vec3)) -> bool {
+    if !lo.is_finite() || !hi.is_finite() {
+        return true;
+    }
+    let r0 = vp.row(0);
+    let r1 = vp.row(1);
+    let r2 = vp.row(2);
+    let r3 = vp.row(3);
+    // Clip constraints for infinite reverse-Z (wgpu NDC x,y in [-1,1], z in [0,1] with near at z=1):
+    // left: w + x >= 0, right: w - x >= 0, bottom: w + y >= 0, top: w - y >= 0, near: w - z >= 0.
+    let planes = [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 - r2];
+    for pl in planes {
+        let px = if pl.x >= 0.0 { hi.x } else { lo.x };
+        let py = if pl.y >= 0.0 { hi.y } else { lo.y };
+        let pz = if pl.z >= 0.0 { hi.z } else { lo.z };
+        if pl.x * px + pl.y * py + pl.z * pz + pl.w < 0.0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Per-frame TBDR pass-merge and copy-trim schedule (Day 4, #1055).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TbdrPlan {
+    merge_ground_and_sky: bool,
+    copy_opaque_d: bool,
+    run_transparent: bool,
+    copy_scene_c_before_transparent: bool,
+    run_water: bool,
+    copy_scene_c_before_water: bool,
+    run_glass_over: bool,
+    copy_scene_c_before_glass_over: bool,
+    copy_scene_c_before_falls: bool,
+    skip_medium: bool,
+    run_glass_underwater: bool,
+}
+
+impl TbdrPlan {
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        shade_hidden: bool,
+        eye_y: f32,
+        wave_over: f32,
+        glass_under_visible: bool,
+        glass_over_visible: bool,
+        glass_all_visible: bool,
+        has_tex_blend: bool,
+        has_water: bool,
+        has_falls: bool,
+    ) -> Self {
+        let under = eye_y <= 0.2;
+        let glass_under = !under && glass_under_visible;
+        let glass_over = !under && glass_over_visible;
+        let glass_underwater = under && glass_all_visible;
+        let run_transparent = glass_under || has_tex_blend;
+
+        let mut scene_c_dirty = true;
+        let copy_scene_c_before_transparent = glass_under && scene_c_dirty;
+        if copy_scene_c_before_transparent {
+            scene_c_dirty = false;
+        }
+        if run_transparent {
+            scene_c_dirty = true;
+        }
+        let copy_scene_c_before_water = has_water && scene_c_dirty;
+        if copy_scene_c_before_water {
+            scene_c_dirty = false;
+        }
+        if has_water {
+            scene_c_dirty = true;
+        }
+        let copy_scene_c_before_glass_over = glass_over && scene_c_dirty;
+        if copy_scene_c_before_glass_over {
+            scene_c_dirty = false;
+        }
+        if glass_over {
+            scene_c_dirty = true;
+        }
+        let copy_scene_c_before_falls = has_falls && scene_c_dirty;
+
+        // Exact pass-through predicate from `shaders/post.wgsl::fs_medium`:
+        // `if (g.dome1.w > 0.0) { ... }` then `if (ro.y > 0.2) { return vec4f(col, 1.0); }`.
+        let skip_medium = eye_y > 0.2 && wave_over.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater);
+
+        Self {
+            merge_ground_and_sky: !shade_hidden,
+            copy_opaque_d: glass_underwater,
+            run_transparent,
+            copy_scene_c_before_transparent,
+            run_water: has_water,
+            copy_scene_c_before_water,
+            run_glass_over: glass_over,
+            copy_scene_c_before_glass_over,
+            copy_scene_c_before_falls,
+            skip_medium,
+            run_glass_underwater: glass_underwater,
+        }
+    }
+
+    #[cfg(test)]
+    fn render_passes(&self) -> u32 {
+        // terrain_depth + opaque + (ground_and_sky if unmerged) + transparent + water
+        // + glass_over + ao + medium + glass_underwater + bright + blur_h + blur_v + final
+        7 + u32::from(!self.merge_ground_and_sky)
+            + u32::from(self.run_transparent)
+            + u32::from(self.run_water)
+            + u32::from(self.run_glass_over)
+            + u32::from(!self.skip_medium)
+            + u32::from(self.run_glass_underwater)
+    }
+
+    #[cfg(test)]
+    fn baseline_render_passes() -> u32 {
+        // terrain_depth + ground_and_sky + opaque + transparent + water + (glass_over|glass_underwater)
+        // + ao + medium + bright + blur_h + blur_v + final = 12
+        12
+    }
+
+    #[cfg(test)]
+    fn copy_count(&self) -> u32 {
+        1 + u32::from(self.copy_opaque_d)
+            + u32::from(self.copy_scene_c_before_transparent)
+            + u32::from(self.copy_scene_c_before_water)
+            + u32::from(self.copy_scene_c_before_glass_over)
+            + u32::from(self.copy_scene_c_before_falls)
+            + u32::from(self.run_glass_underwater)
+    }
+
+    #[cfg(test)]
+    fn baseline_copy_count(eye_y: f32, has_falls: bool) -> u32 {
+        let under = eye_y <= 0.2;
+        4 + u32::from(!under) + if has_falls { 2 } else { 0 } + if under { 2 } else { 0 }
+    }
 }
 
 /// Clear glass over the picture so far, which `scene_c` holds a copy of.
@@ -6422,5 +6642,782 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
             let raw = InstanceRaw::from(inst);
             assert_eq!(bytemuck::bytes_of(&shared.static_raw[idx]), bytemuck::bytes_of(&raw));
         }
+    }
+
+    #[test]
+    fn tbdr_plan_and_glass_frustum_branches() {
+        let mut gm = Mesh::new();
+        let mkv = |pos: [f32; 3], aux: f32| Vertex {
+            pos,
+            normal: [0.0, 1.0, 0.0],
+            uv: [0.0; 2],
+            color: [1.0; 4],
+            mat: 0,
+            aux,
+            wind: 0.0,
+            ao: 1.0,
+        };
+        // Underwater tunnel tri (y < 0, aux = 1.0)
+        gm.vertices.push(mkv([-2.0, -4.0, -10.0], 1.0));
+        gm.vertices.push(mkv([2.0, -4.0, -10.0], 1.0));
+        gm.vertices.push(mkv([0.0, -1.0, -10.0], 1.0));
+        gm.indices.extend_from_slice(&[0, 1, 2]);
+        // Above-water dome cap tri (y > 0, aux = 1.0)
+        gm.vertices.push(mkv([10.0, 1.0, -10.0], 1.0));
+        gm.vertices.push(mkv([14.0, 1.0, -10.0], 1.0));
+        gm.vertices.push(mkv([12.0, 4.0, -10.0], 1.0));
+        gm.indices.extend_from_slice(&[3, 4, 5]);
+        // Fountain tri above water (y > 0, aux = 2.0 -> belongs to GLASS_PART==1 under, not over)
+        gm.vertices.push(mkv([-12.0, 2.0, -10.0], 2.0));
+        gm.vertices.push(mkv([-10.0, 2.0, -10.0], 2.0));
+        gm.vertices.push(mkv([-11.0, 3.0, -10.0], 2.0));
+        gm.indices.extend_from_slice(&[6, 7, 8]);
+
+        let gb = GlassBounds::from_mesh(&gm);
+        let under_b = gb.under.expect("under bounds");
+        let over_b = gb.over.expect("over bounds");
+        let all_b = gb.all.expect("all bounds");
+        assert_eq!(under_b.0, Vec3::new(-12.0, -4.0, -10.0));
+        assert_eq!(under_b.1, Vec3::new(2.0, 3.0, -10.0));
+        assert_eq!(over_b.0, Vec3::new(10.0, 1.0, -10.0));
+        assert_eq!(over_b.1, Vec3::new(14.0, 4.0, -10.0));
+        assert_eq!(all_b.0, Vec3::new(-12.0, -4.0, -10.0));
+        assert_eq!(all_b.1, Vec3::new(14.0, 4.0, -10.0));
+        assert_eq!(GlassBounds::from_mesh(&Mesh::new()), GlassBounds::default());
+
+        // Infinite reverse-Z frustum test.
+        let eye = Vec3::new(0.0, 5.0, 10.0);
+        let vp = Mat4::perspective_infinite_reverse_rh(60.0_f32.to_radians(), 16.0 / 9.0, NEAR)
+            * Mat4::look_at_rh(eye, Vec3::new(0.0, 0.0, -10.0), Vec3::Y);
+        assert!(aabb_in_rev_z_frustum(&vp, (Vec3::new(-1.0, -1.0, -12.0), Vec3::new(1.0, 1.0, -8.0))));
+        assert!(aabb_in_rev_z_frustum(&vp, (eye - Vec3::splat(2.0), eye + Vec3::splat(2.0))));
+        assert!(!aabb_in_rev_z_frustum(&vp, (Vec3::new(-1.0, -1.0, 30.0), Vec3::new(1.0, 1.0, 40.0))), "behind camera");
+        assert!(!aabb_in_rev_z_frustum(&vp, (Vec3::new(80.0, 0.0, -10.0), Vec3::new(90.0, 2.0, -8.0))), "far right");
+        assert!(!aabb_in_rev_z_frustum(&vp, (Vec3::new(-90.0, 0.0, -10.0), Vec3::new(-80.0, 2.0, -8.0))), "far left");
+
+        // Above-water, non-falls, no glass: saves 4 passes (12->8) and 3 copies (5->2).
+        let p_open = TbdrPlan::build(false, 15.0, 0.0, false, false, false, false, true, false);
+        assert!(p_open.merge_ground_and_sky && p_open.skip_medium && !p_open.copy_opaque_d);
+        assert!(!p_open.run_transparent && !p_open.run_glass_over && !p_open.run_glass_underwater);
+        assert_eq!(TbdrPlan::baseline_render_passes() - p_open.render_passes(), 4);
+        assert_eq!(TbdrPlan::baseline_copy_count(15.0, false) - p_open.copy_count(), 3);
+
+        // Above-water with blended textured draws only (no glass): transparent runs without hdr->scene_c copy before it.
+        let p_blend = TbdrPlan::build(false, 15.0, 0.0, false, false, false, true, true, false);
+        assert!(p_blend.run_transparent && !p_blend.copy_scene_c_before_transparent && p_blend.copy_scene_c_before_water);
+        assert_eq!(TbdrPlan::baseline_render_passes() - p_blend.render_passes(), 3);
+        assert_eq!(TbdrPlan::baseline_copy_count(15.0, false) - p_blend.copy_count(), 3);
+
+        // Above-water with visible glass: saves 2 passes (ground+sky merge + medium skip) and 1 depth copy.
+        let p_glass = TbdrPlan::build(false, 15.0, 0.0, true, true, true, false, true, false);
+        assert!(p_glass.merge_ground_and_sky && p_glass.skip_medium && !p_glass.copy_opaque_d);
+        assert!(p_glass.run_transparent && p_glass.run_glass_over);
+        assert_eq!(TbdrPlan::baseline_render_passes() - p_glass.render_passes(), 2);
+        assert_eq!(TbdrPlan::baseline_copy_count(15.0, false) - p_glass.copy_count(), 1);
+
+        // Breaking wave above water: must NOT skip medium.
+        let p_wave = TbdrPlan::build(false, 0.5, 0.25, false, false, false, false, true, false);
+        assert!(!p_wave.skip_medium);
+
+        // Underwater with dome/glass: must NOT skip medium, MUST copy opaque_d, skips dead opaque_d->scene_d.
+        let p_under = TbdrPlan::build(false, -3.0, 0.0, false, false, true, false, true, false);
+        assert!(!p_under.skip_medium && p_under.copy_opaque_d && p_under.run_glass_underwater);
+        assert!(!p_under.run_transparent && !p_under.run_glass_over);
+        assert_eq!(TbdrPlan::baseline_copy_count(-3.0, false) - p_under.copy_count(), 2);
+
+        // FP_SHADE_HIDDEN=1: must NOT merge ground_and_sky.
+        let p_hidden = TbdrPlan::build(true, 15.0, 0.0, false, false, false, false, true, false);
+        assert!(!p_hidden.merge_ground_and_sky && p_hidden.skip_medium);
+    }
+
+    #[test]
+    fn tbdr_day4_merged_pass_parity() {
+        let (device, queue) = headless_test_device();
+
+        #[repr(C)]
+        #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+        struct Params {
+            cam_pos: [f32; 4], // y = eye_y
+            dome1: [f32; 4],   // w = wave_over
+        }
+
+        let wgsl = r#"
+struct Params {
+    cam_pos: vec4<f32>,
+    dome1: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> g: Params;
+@group(0) @binding(1) var t_scene: texture_2d<f32>;
+@group(0) @binding(2) var t_scene_depth: texture_depth_2d;
+@group(0) @binding(3) var s_clamp: sampler;
+
+@group(1) @binding(0) var t_a: texture_2d<f32>;
+@group(1) @binding(1) var t_d: texture_depth_2d;
+@group(1) @binding(2) var t_b: texture_2d<f32>;
+@group(1) @binding(3) var t_d2: texture_depth_2d;
+
+struct FOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_full(@builtin(vertex_index) vi: u32) -> FOut {
+    let x = f32((vi << 1u) & 2u);
+    let y = f32(vi & 2u);
+    return FOut(vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0), vec2<f32>(x, y));
+}
+
+@vertex
+fn vs_terrain(@builtin(vertex_index) vi: u32) -> FOut {
+    var pts = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 0.1),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 0.1), vec2<f32>(-1.0, 0.1),
+    );
+    let p = pts[vi];
+    let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    return FOut(vec4<f32>(p, 0.25, 1.0), uv);
+}
+
+@vertex
+fn vs_opaque(@builtin(vertex_index) vi: u32) -> FOut {
+    var pts = array<vec2<f32>, 6>(
+        vec2<f32>(-0.35, -0.45), vec2<f32>(0.35, -0.45), vec2<f32>(0.35, 0.55),
+        vec2<f32>(-0.35, -0.45), vec2<f32>(0.35, 0.55), vec2<f32>(-0.35, 0.55),
+    );
+    let p = pts[vi];
+    let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    return FOut(vec4<f32>(p, 0.65, 1.0), uv);
+}
+
+@vertex
+fn vs_water(@builtin(vertex_index) vi: u32) -> FOut {
+    var pts = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(0.6, -1.0), vec2<f32>(0.6, -0.05),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(0.6, -0.05), vec2<f32>(-1.0, -0.05),
+    );
+    let p = pts[vi];
+    let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    return FOut(vec4<f32>(p, 0.45, 1.0), uv);
+}
+
+@vertex
+fn vs_glass(@builtin(vertex_index) vi: u32) -> FOut {
+    var pts = array<vec2<f32>, 6>(
+        vec2<f32>(-0.6, -0.35), vec2<f32>(0.2, -0.35), vec2<f32>(0.2, 0.4),
+        vec2<f32>(-0.6, -0.35), vec2<f32>(0.2, 0.4), vec2<f32>(-0.6, 0.4),
+    );
+    let p = pts[vi];
+    let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    return FOut(vec4<f32>(p, 0.55, 1.0), uv);
+}
+
+@fragment
+fn fs_terrain(i: FOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.35 + 0.4 * i.uv.x, 0.55 + 0.2 * i.uv.y, 0.22, 1.0);
+}
+
+@fragment
+fn fs_opaque(i: FOut) -> @location(0) vec4<f32> {
+    let hi = select(0.0, 2.8, i.uv.y < 0.35);
+    return vec4<f32>(1.2 + hi, 0.65 + 0.5 * i.uv.x, 0.30 + 0.4 * i.uv.y, 1.0);
+}
+
+@fragment
+fn fs_sky(i: FOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.45, 0.95 + 2.2 * (1.0 - i.uv.y), 2.4, 1.0);
+}
+
+@fragment
+fn fs_water(i: FOut) -> @location(0) vec4<f32> {
+    let sd = textureSampleLevel(t_scene_depth, s_clamp, i.uv, 0);
+    let behind = textureSampleLevel(t_scene, s_clamp, i.uv, 0.0).rgb;
+    let shallow = clamp((i.pos.z - sd) * 3.0, 0.0, 1.0);
+    return vec4<f32>(mix(behind, vec3<f32>(0.08, 0.52, 0.72), 0.35 + 0.45 * shallow), 1.0);
+}
+
+@fragment
+fn fs_glass(i: FOut) -> @location(0) vec4<f32> {
+    let sd = textureSampleLevel(t_scene_depth, s_clamp, i.uv, 0);
+    let behind = textureSampleLevel(t_scene, s_clamp, clamp(i.uv + vec2<f32>(0.01, -0.01), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+    let tint = select(vec3<f32>(0.25, 0.85, 0.95), vec3<f32>(0.9, 0.95, 1.0), sd <= 0.0);
+    return vec4<f32>(mix(behind, tint, 0.35) * 0.45, 0.45);
+}
+
+@fragment
+fn fs_falls(i: FOut) -> @location(0) vec4<f32> {
+    let behind = textureSampleLevel(t_scene, s_clamp, i.uv, 0.0).rgb;
+    return vec4<f32>(mix(behind, vec3<f32>(1.8, 2.0, 2.2), 0.25), 1.0);
+}
+
+@fragment
+fn fs_ao(i: FOut) -> @location(0) vec4<f32> {
+    let xy = vec2<i32>(i.pos.xy);
+    let col = textureLoad(t_a, xy, 0).rgb;
+    let d = textureLoad(t_d2, xy, 0);
+    let dfin = textureLoad(t_d, xy, 0);
+    if (d <= 0.0 || abs(dfin - d) > d * 1e-4) {
+        return vec4<f32>(col, 1.0);
+    }
+    let ao = 0.72 + 0.20 * clamp(d, 0.0, 1.0);
+    return vec4<f32>(col * ao, 1.0);
+}
+
+@fragment
+fn fs_medium(i: FOut) -> @location(0) vec4<f32> {
+    let dims = vec2<f32>(textureDimensions(t_a));
+    let px = vec2<i32>(i.uv * dims);
+    let col = textureLoad(t_a, px, 0).rgb;
+    let d = textureLoad(t_d, px, 0);
+    if (g.dome1.w > 0.0) {
+        let k = clamp(g.dome1.w * 2.0, 0.0, 1.0);
+        return vec4<f32>(mix(col, vec3<f32>(0.25, 0.70, 0.85), k), 1.0);
+    }
+    if (g.cam_pos.y > 0.2) {
+        return vec4<f32>(col, 1.0);
+    }
+    let t = select(0.55, 0.82, d > 0.0);
+    return vec4<f32>(col * t + vec3<f32>(0.04, 0.22, 0.30) * (1.0 - t), 1.0);
+}
+
+@fragment
+fn fs_bright(i: FOut) -> @location(0) vec4<f32> {
+    let dims = vec2<f32>(textureDimensions(t_a));
+    var c = vec3<f32>(0.0);
+    for (var y = 0; y < 2; y = y + 1) {
+        for (var x = 0; x < 2; x = x + 1) {
+            let o = (vec2<f32>(f32(x), f32(y)) - 0.5) * 2.0 / dims;
+            c = c + textureSampleLevel(t_a, s_clamp, i.uv + o, 0.0).rgb;
+        }
+    }
+    c = c * 0.25;
+    let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let k = smoothstep(1.2, 3.0, l);
+    return vec4<f32>(c * k, 1.0);
+}
+
+@fragment
+fn fs_blur_h(i: FOut) -> @location(0) vec4<f32> {
+    let dx = 1.0 / f32(textureDimensions(t_a).x);
+    let c = (textureSampleLevel(t_a, s_clamp, i.uv - vec2<f32>(dx, 0.0), 0.0).rgb
+        + 2.0 * textureSampleLevel(t_a, s_clamp, i.uv, 0.0).rgb
+        + textureSampleLevel(t_a, s_clamp, i.uv + vec2<f32>(dx, 0.0), 0.0).rgb) * 0.25;
+    return vec4<f32>(c, 1.0);
+}
+
+@fragment
+fn fs_blur_v(i: FOut) -> @location(0) vec4<f32> {
+    let dy = 1.0 / f32(textureDimensions(t_a).y);
+    let c = (textureSampleLevel(t_a, s_clamp, i.uv - vec2<f32>(0.0, dy), 0.0).rgb
+        + 2.0 * textureSampleLevel(t_a, s_clamp, i.uv, 0.0).rgb
+        + textureSampleLevel(t_a, s_clamp, i.uv + vec2<f32>(0.0, dy), 0.0).rgb) * 0.25;
+    return vec4<f32>(c, 1.0);
+}
+
+@fragment
+fn fs_final(i: FOut) -> @location(0) vec4<f32> {
+    let hdr = textureSampleLevel(t_a, s_clamp, i.uv, 0.0).rgb;
+    let bloom = textureSampleLevel(t_b, s_clamp, i.uv, 0.0).rgb;
+    let dims = vec2<i32>(textureDimensions(t_a));
+    let dc = textureLoad(t_d, clamp(vec2<i32>(i.uv * vec2<f32>(dims)), vec2<i32>(0), dims - 1), 0);
+    let sky_tint = select(vec3<f32>(1.0), vec3<f32>(0.96, 0.99, 1.04), dc <= 0.0);
+    let c = (hdr + bloom * 0.08) * sky_tint;
+    let mapped = c / (vec3<f32>(1.0) + c);
+    return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+"#;
+
+        let smod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("tbdr parity"),
+            source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+        });
+        let tex_e = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let dtex_e = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let bgl0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tbdr bgl0"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                tex_e(1),
+                dtex_e(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let bgl1 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tbdr bgl1"),
+            entries: &[tex_e(0), dtex_e(1), tex_e(2), dtex_e(3)],
+        });
+        let pl_main = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("tbdr pl main"),
+            bind_group_layouts: &[Some(&bgl0)],
+            immediate_size: 0,
+        });
+        let pl_post = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("tbdr pl post"),
+            bind_group_layouts: &[Some(&bgl0), Some(&bgl1)],
+            immediate_size: 0,
+        });
+        let depth_rev = |write: bool, cmp: wgpu::CompareFunction| wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(cmp),
+            stencil: Default::default(),
+            bias: Default::default(),
+        };
+        let blend_alpha = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+        let mk = |label: &str, pl: &wgpu::PipelineLayout, vs: &str, fs: Option<&str>, fmt: Option<wgpu::TextureFormat>, blend: Option<wgpu::BlendState>, depth: Option<wgpu::DepthStencilState>| {
+            let targets = [fmt.map(|format| wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(pl),
+                vertex: wgpu::VertexState { module: &smod, entry_point: Some(vs), buffers: &[], compilation_options: Default::default() },
+                fragment: fs.map(|ep| wgpu::FragmentState {
+                    module: &smod,
+                    entry_point: Some(ep),
+                    targets: if fmt.is_some() { &targets } else { &[] },
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: depth,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+
+        let p_terrain_depth = mk("terrain depth", &pl_main, "vs_terrain", None, None, None, Some(depth_rev(true, wgpu::CompareFunction::GreaterEqual)));
+        let p_terrain = mk("terrain", &pl_main, "vs_terrain", Some("fs_terrain"), Some(HDR), None, Some(depth_rev(true, wgpu::CompareFunction::GreaterEqual)));
+        let p_opaque = mk("opaque", &pl_main, "vs_opaque", Some("fs_opaque"), Some(HDR), None, Some(depth_rev(true, wgpu::CompareFunction::GreaterEqual)));
+        let p_sky_last = mk("sky last", &pl_main, "vs_full", Some("fs_sky"), Some(HDR), None, Some(depth_rev(false, wgpu::CompareFunction::Equal)));
+        let p_water = mk("water", &pl_main, "vs_water", Some("fs_water"), Some(HDR), None, Some(depth_rev(true, wgpu::CompareFunction::GreaterEqual)));
+        let p_glass = mk("glass", &pl_main, "vs_glass", Some("fs_glass"), Some(HDR), Some(blend_alpha), Some(depth_rev(false, wgpu::CompareFunction::GreaterEqual)));
+        let p_falls = mk("falls", &pl_main, "vs_glass", Some("fs_falls"), Some(HDR), None, Some(depth_rev(false, wgpu::CompareFunction::GreaterEqual)));
+        let p_ao = mk("ao", &pl_post, "vs_full", Some("fs_ao"), Some(HDR), None, None);
+        let p_medium = mk("medium", &pl_post, "vs_full", Some("fs_medium"), Some(HDR), None, None);
+        let p_bright = mk("bright", &pl_post, "vs_full", Some("fs_bright"), Some(HDR), None, None);
+        let p_blur_h = mk("blur h", &pl_post, "vs_full", Some("fs_blur_h"), Some(HDR), None, None);
+        let p_blur_v = mk("blur v", &pl_post, "vs_full", Some("fs_blur_v"), Some(HDR), None, None);
+        let p_final = mk("final", &pl_post, "vs_full", Some("fs_final"), Some(OUT), None, None);
+
+        let ubo = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tbdr ubo"),
+            size: std::mem::size_of::<Params>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("tbdr clamp"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let dummy_d = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dummy d"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let dd = dummy_d.create_view(&Default::default());
+
+        struct HarnessTargets {
+            w: u32,
+            h: u32,
+            hdr: wgpu::Texture,
+            depth: wgpu::Texture,
+            scene_c: wgpu::Texture,
+            scene_d: wgpu::Texture,
+            opaque_d: wgpu::Texture,
+            out: wgpu::Texture,
+            v_hdr: wgpu::TextureView,
+            v_hdr2: wgpu::TextureView,
+            v_depth: wgpu::TextureView,
+            v_opaque_d: wgpu::TextureView,
+            v_b1: wgpu::TextureView,
+            v_b2: wgpu::TextureView,
+            v_out: wgpu::TextureView,
+            bg_main: wgpu::BindGroup,
+            bg_ao_legacy: wgpu::BindGroup,
+            bg_ao_scene_d: wgpu::BindGroup,
+            bg_med: wgpu::BindGroup,
+            bg_br: wgpu::BindGroup,
+            bg_br_hdr2: wgpu::BindGroup,
+            bg_h: wgpu::BindGroup,
+            bg_v: wgpu::BindGroup,
+            bg_f: wgpu::BindGroup,
+            bg_f_hdr2: wgpu::BindGroup,
+        }
+        let mk_targets = |w: u32, h: u32| -> HarnessTargets {
+            let mk_t = |label: &str, tw: u32, th: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+            };
+            let rt = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
+            let hdr = mk_t("hdr", w, h, HDR, rt);
+            let hdr2 = mk_t("hdr2", w, h, HDR, rt);
+            let depth = mk_t("depth", w, h, DEPTH, rt);
+            let scene_c = mk_t("scene_c", w, h, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+            let scene_d = mk_t("scene_d", w, h, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
+            let opaque_d = mk_t("opaque_d", w, h, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
+            let (bw, bh) = ((w / 4).max(1), (h / 4).max(1));
+            let b1 = mk_t("b1", bw, bh, HDR, rt);
+            let b2 = mk_t("b2", bw, bh, HDR, rt);
+            let out = mk_t("out", w, h, OUT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+            let v = |t: &wgpu::Texture| t.create_view(&Default::default());
+            let (v_hdr, v_hdr2, v_depth, v_scene_c, v_scene_d, v_opaque_d, v_b1, v_b2, v_out) =
+                (v(&hdr), v(&hdr2), v(&depth), v(&scene_c), v(&scene_d), v(&opaque_d), v(&b1), v(&b2), v(&out));
+            let bg_main = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bg_main"),
+                layout: &bgl0,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: ubo.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&v_scene_c) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&v_scene_d) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sampler) },
+                ],
+            });
+            let post_bg = |a: &wgpu::TextureView, d: &wgpu::TextureView, b: &wgpu::TextureView, d2: &wgpu::TextureView| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("post_bg"),
+                    layout: &bgl1,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(a) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(d) },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(b) },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(d2) },
+                    ],
+                })
+            };
+            let bg_ao_legacy = post_bg(&v_hdr, &v_depth, &v_b2, &v_opaque_d);
+            let bg_ao_scene_d = post_bg(&v_hdr, &v_depth, &v_b2, &v_scene_d);
+            let bg_med = post_bg(&v_hdr2, &v_depth, &v_b2, &dd);
+            let bg_br = post_bg(&v_hdr, &dd, &v_b2, &dd);
+            let bg_br_hdr2 = post_bg(&v_hdr2, &dd, &v_b2, &dd);
+            let bg_h = post_bg(&v_b1, &dd, &v_hdr2, &dd);
+            let bg_v = post_bg(&v_b2, &dd, &v_hdr2, &dd);
+            let bg_f = post_bg(&v_hdr, &v_depth, &v_b1, &dd);
+            let bg_f_hdr2 = post_bg(&v_hdr2, &v_depth, &v_b1, &dd);
+            HarnessTargets {
+                w,
+                h,
+                hdr,
+                depth,
+                scene_c,
+                scene_d,
+                opaque_d,
+                out,
+                v_hdr,
+                v_hdr2,
+                v_depth,
+                v_opaque_d,
+                v_b1,
+                v_b2,
+                v_out,
+                bg_main,
+                bg_ao_legacy,
+                bg_ao_scene_d,
+                bg_med,
+                bg_br,
+                bg_br_hdr2,
+                bg_h,
+                bg_v,
+                bg_f,
+                bg_f_hdr2,
+            }
+        };
+
+        #[derive(Clone, Copy)]
+        struct Case {
+            name: &'static str,
+            eye_y: f32,
+            wave_over: f32,
+            has_glass: bool,
+            has_falls: bool,
+            expect_passes_saved: u32,
+            expect_copies_saved: u32,
+        }
+
+        let encode_case = |enc: &mut wgpu::CommandEncoder, t: &HarnessTargets, c: Case, merged: bool| -> (u32, u32) {
+            let mut passes = 0u32;
+            let mut copies = 0u32;
+            let under = c.eye_y <= 0.2;
+            let plan = TbdrPlan::build(false, c.eye_y, c.wave_over, c.has_glass, c.has_glass, c.has_glass, false, true, c.has_falls);
+
+            {
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("terrain depth"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &t.v_depth,
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                rp.set_pipeline(&p_terrain_depth);
+                rp.draw(0..6, 0..1);
+                passes += 1;
+            }
+            {
+                let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, true, "opaque");
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                rp.set_pipeline(&p_opaque);
+                rp.draw(0..6, 0..1);
+                if merged && plan.merge_ground_and_sky {
+                    rp.set_bind_group(0, &t.bg_main, &[]);
+                    rp.set_pipeline(&p_terrain);
+                    rp.draw(0..6, 0..1);
+                    rp.set_pipeline(&p_sky_last);
+                    rp.draw(0..3, 0..1);
+                }
+                passes += 1;
+            }
+            if !merged {
+                let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, false, "ground and sky");
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                rp.set_pipeline(&p_terrain);
+                rp.draw(0..6, 0..1);
+                rp.set_pipeline(&p_sky_last);
+                rp.draw(0..3, 0..1);
+                passes += 1;
+            }
+            copy_tex(enc, &t.depth, &t.scene_d, t.w, t.h);
+            copies += 1;
+            if !merged || plan.copy_opaque_d {
+                copy_tex(enc, &t.depth, &t.opaque_d, t.w, t.h);
+                copies += 1;
+            }
+            if !merged || plan.copy_scene_c_before_transparent {
+                copy_tex(enc, &t.hdr, &t.scene_c, t.w, t.h);
+                copies += 1;
+            }
+            if !merged || plan.run_transparent {
+                let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, false, "transparent");
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                if !under && c.has_glass {
+                    rp.set_pipeline(&p_glass);
+                    rp.draw(0..6, 0..1);
+                }
+                passes += 1;
+            }
+            if !merged || plan.copy_scene_c_before_water {
+                copy_tex(enc, &t.hdr, &t.scene_c, t.w, t.h);
+                copies += 1;
+            }
+            {
+                let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, false, "water");
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                rp.set_pipeline(&p_water);
+                rp.draw(0..6, 0..1);
+                passes += 1;
+            }
+            if (!merged && !under) || (merged && plan.run_glass_over) {
+                if !merged || plan.copy_scene_c_before_glass_over {
+                    copy_tex(enc, &t.hdr, &t.scene_c, t.w, t.h);
+                    copies += 1;
+                }
+                let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, false, "clear glass");
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                if c.has_glass {
+                    rp.set_pipeline(&p_glass);
+                    rp.draw(0..6, 0..1);
+                }
+                passes += 1;
+            }
+            if c.has_falls {
+                if !merged || plan.copy_scene_c_before_falls {
+                    copy_tex(enc, &t.hdr, &t.scene_c, t.w, t.h);
+                    copies += 1;
+                }
+                if !merged {
+                    copy_tex(enc, &t.depth, &t.scene_d, t.w, t.h);
+                    copies += 1;
+                }
+                let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, false, "falls");
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                rp.set_pipeline(&p_falls);
+                rp.draw(0..6, 0..1);
+                passes += 1;
+            }
+            let ao_bg = if merged { &t.bg_ao_scene_d } else { &t.bg_ao_legacy };
+            fullscreen(enc, &t.v_hdr2, &p_ao, &t.bg_main, ao_bg);
+            passes += 1;
+            if !merged || !plan.skip_medium {
+                fullscreen(enc, &t.v_hdr, &p_medium, &t.bg_main, &t.bg_med);
+                passes += 1;
+            }
+            if (!merged && under) || (merged && plan.run_glass_underwater) {
+                copy_tex(enc, &t.hdr, &t.scene_c, t.w, t.h);
+                copies += 1;
+                if !merged {
+                    copy_tex(enc, &t.opaque_d, &t.scene_d, t.w, t.h);
+                    copies += 1;
+                }
+                let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_opaque_d, false, "clear glass under");
+                rp.set_bind_group(0, &t.bg_main, &[]);
+                if c.has_glass {
+                    rp.set_pipeline(&p_glass);
+                    rp.draw(0..6, 0..1);
+                }
+                passes += 1;
+            }
+            let (bg_br, bg_f) = if merged && plan.skip_medium { (&t.bg_br_hdr2, &t.bg_f_hdr2) } else { (&t.bg_br, &t.bg_f) };
+            fullscreen(enc, &t.v_b1, &p_bright, &t.bg_main, bg_br);
+            fullscreen(enc, &t.v_b2, &p_blur_h, &t.bg_main, &t.bg_h);
+            fullscreen(enc, &t.v_b1, &p_blur_v, &t.bg_main, &t.bg_v);
+            fullscreen(enc, &t.v_out, &p_final, &t.bg_main, bg_f);
+            passes += 4;
+            (passes, copies)
+        };
+
+        const PW: u32 = 256;
+        const PH: u32 = 256;
+        let bpr = (PW * 4).div_ceil(256) * 256;
+        let pt = mk_targets(PW, PH);
+        let rbuf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tbdr parity read"),
+            size: u64::from(bpr * PH),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let run_read = |c: Case, merged: bool| -> (Vec<u8>, u32, u32) {
+            let p = Params { cam_pos: [0.0, c.eye_y, 0.0, 1.0], dome1: [0.0, 0.0, 0.0, c.wave_over] };
+            queue.write_buffer(&ubo, 0, bytemuck::bytes_of(&p));
+            let mut enc = device.create_command_encoder(&Default::default());
+            let (passes, copies) = encode_case(&mut enc, &pt, c, merged);
+            PlayCopy { tex: pt.out.clone(), buf: rbuf.clone(), w: PW, h: PH, bpr }.encode(&mut enc);
+            let sub = queue.submit([enc.finish()]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            rbuf.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(sub), timeout: None });
+            rx.recv().expect("recv").expect("map");
+            let data = rbuf.slice(..).get_mapped_range().expect("range");
+            let mut px = Vec::with_capacity((PW * PH * 4) as usize);
+            for y in 0..PH {
+                px.extend_from_slice(&data[(y * bpr) as usize..(y * bpr + PW * 4) as usize]);
+            }
+            drop(data);
+            rbuf.unmap();
+            (px, passes, copies)
+        };
+
+        let cases = [
+            Case { name: "above_no_glass", eye_y: 12.0, wave_over: 0.0, has_glass: false, has_falls: false, expect_passes_saved: 4, expect_copies_saved: 3 },
+            Case { name: "above_with_glass", eye_y: 12.0, wave_over: 0.0, has_glass: true, has_falls: false, expect_passes_saved: 2, expect_copies_saved: 1 },
+            Case { name: "above_wave_over", eye_y: 0.5, wave_over: 0.25, has_glass: false, has_falls: false, expect_passes_saved: 3, expect_copies_saved: 3 },
+            Case { name: "underwater_dome", eye_y: -3.0, wave_over: 0.0, has_glass: true, has_falls: false, expect_passes_saved: 2, expect_copies_saved: 2 },
+            Case { name: "above_with_falls", eye_y: 12.0, wave_over: 0.0, has_glass: false, has_falls: true, expect_passes_saved: 4, expect_copies_saved: 4 },
+        ];
+        let mut baseline_open = Vec::new();
+        for c in cases {
+            let (px_old, p_old, c_old) = run_read(c, false);
+            let (px_new, p_new, c_new) = run_read(c, true);
+            assert!(px_new.iter().any(|&b| b > 0), "{}: output must be non-black", c.name);
+            let diff_px = px_old.chunks_exact(4).zip(px_new.chunks_exact(4)).filter(|(a, b)| a != b).count();
+            assert_eq!(diff_px, 0, "{}: Metal pixel diff = {diff_px} (expected 0)", c.name);
+            assert_eq!(p_old - p_new, c.expect_passes_saved, "{}: passes {p_old}->{p_new}", c.name);
+            assert_eq!(c_old - c_new, c.expect_copies_saved, "{}: copies {c_old}->{c_new}", c.name);
+            if c.name == "above_no_glass" {
+                assert!(p_old - p_new >= 2 && c_old - c_new >= 2);
+                baseline_open = px_new;
+            } else {
+                assert_ne!(px_new, baseline_open, "{}: branch must produce distinct pixels vs above_no_glass", c.name);
+            }
+        }
+
+        let bt = mk_targets(1280, 720);
+        let bench_case = cases[0];
+        let p = Params { cam_pos: [0.0, bench_case.eye_y, 0.0, 1.0], dome1: [0.0, 0.0, 0.0, bench_case.wave_over] };
+        queue.write_buffer(&ubo, 0, bytemuck::bytes_of(&p));
+        let run_timed = |merged: bool| -> (f64, f64, u32, u32) {
+            let t0 = std::time::Instant::now();
+            let mut enc = device.create_command_encoder(&Default::default());
+            let (passes, copies) = encode_case(&mut enc, &bt, bench_case, merged);
+            let cmd = enc.finish();
+            let cpu_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let sub = queue.submit([cmd]);
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(sub), timeout: None });
+            let gpu_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            (cpu_ms, gpu_ms, passes, copies)
+        };
+        for _ in 0..4 {
+            let _ = run_timed(false);
+            let _ = run_timed(true);
+        }
+        const RUNS: usize = 25;
+        let (mut old_cpu, mut new_cpu, mut old_gpu, mut new_gpu) = (Vec::with_capacity(RUNS), Vec::with_capacity(RUNS), Vec::with_capacity(RUNS), Vec::with_capacity(RUNS));
+        let (mut p_old, mut c_old, mut p_new, mut c_new) = (0, 0, 0, 0);
+        for _ in 0..RUNS {
+            let (oc, og, po, co) = run_timed(false);
+            old_cpu.push(oc);
+            old_gpu.push(og);
+            p_old = po;
+            c_old = co;
+            let (nc, ng, pn, cn) = run_timed(true);
+            new_cpu.push(nc);
+            new_gpu.push(ng);
+            p_new = pn;
+            c_new = cn;
+        }
+        for v in [&mut old_cpu, &mut new_cpu, &mut old_gpu, &mut new_gpu] {
+            v.sort_by(f64::total_cmp);
+        }
+        let mid = RUNS / 2;
+        println!(
+            "[#1055 Day-4 TBDR 1280x720] passes={p_old}->{p_new} (-{}), copies={c_old}->{c_new} (-{}) | cpu_p50={:.3}->{:.3} ms | gpu_p50={:.3}->{:.3} ms ({:.2}x) | 5/5 branches pixel_diffs=0",
+            p_old - p_new,
+            c_old - c_new,
+            old_cpu[mid],
+            new_cpu[mid],
+            old_gpu[mid],
+            new_gpu[mid],
+            old_gpu[mid] / new_gpu[mid].max(0.001)
+        );
     }
 }
