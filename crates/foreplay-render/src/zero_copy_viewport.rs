@@ -343,12 +343,15 @@ pub fn decode_hdr10_pq_to_linear_rec709(pq_bt2020: [f32; 3], sdr_white_nits: f32
     linear_bt2020_to_rec709([nits[0] / scale, nits[1] / scale, nits[2] / scale])
 }
 
-/// Fullscreen WGSL shader converting an SDR `Rgba8Unorm` viewport texture into the active
-/// [`DisplayOutputMode`] (`MacOsEdr16`, `Hdr10Pq10`, `WindowsScRgb16`, or `Sdr8` pass-through).
+/// Fullscreen WGSL shader converting either an SDR `Rgba8Unorm` viewport texture or a pre-tonemap
+/// linear Rec.709 `Rgba16Float` HDR scene target into the active [`DisplayOutputMode`]
+/// (`MacOsEdr16`, `Hdr10Pq10` ST.2084 PQ + BT.2020, `WindowsScRgb16`, or `Sdr8`).
 const HDR_DISPLAY_RESOLVE_WGSL: &str = r#"
 struct ResolveUniforms {
     // x: mode (0=Sdr8, 1=MacOsEdr16, 2=Hdr10Pq10, 3=WindowsScRgb16)
     // y: sdr_white_nits (e.g. 203.0)
+    // z: src_is_linear_hdr (0.0=sRGB SDR Rgba8Unorm, 1.0=linear Rec.709 HDR Rgba16Float)
+    // w: exposure multiplier (applied when src_is_linear_hdr > 0.5)
     params: vec4<f32>,
 };
 
@@ -387,6 +390,19 @@ fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
     );
 }
 
+fn linear_to_srgb_ch(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.0031308) {
+        return x * 12.92;
+    }
+    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+fn sanitize_hdr_ch(v: f32) -> f32 {
+    // Branchless: NaN and negatives become 0.0; +Inf clamps to 1000.0 (safe for f16 and ST.2084).
+    return select(0.0, min(v, 1000.0), v > 0.0);
+}
+
 fn rec709_to_bt2020(rgb: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(
         0.6274039 * rgb.r + 0.3292830 * rgb.g + 0.0433131 * rgb.b,
@@ -411,13 +427,35 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let s = textureSample(src_tex, src_sampler, in.uv);
     let mode = u32(u_resolve.params.x + 0.5);
     let sdr_white_nits = max(u_resolve.params.y, 1.0);
-    if (mode == 0u) {
-        return s;
+    let src_is_linear_hdr = u_resolve.params.z > 0.5;
+    let alpha = clamp(s.a, 0.0, 1.0);
+
+    var lin709: vec3<f32>;
+    if (src_is_linear_hdr) {
+        let exp_scale = select(1.0, u_resolve.params.w, u_resolve.params.w > 0.0);
+        lin709 = vec3<f32>(
+            sanitize_hdr_ch(s.r * exp_scale),
+            sanitize_hdr_ch(s.g * exp_scale),
+            sanitize_hdr_ch(s.b * exp_scale),
+        );
+    } else {
+        if (mode == 0u) {
+            return vec4<f32>(s.rgb, alpha);
+        }
+        lin709 = srgb_to_linear(s.rgb);
     }
-    let lin709 = srgb_to_linear(s.rgb);
+
+    if (mode == 0u) {
+        let srgb = vec3<f32>(
+            linear_to_srgb_ch(lin709.r),
+            linear_to_srgb_ch(lin709.g),
+            linear_to_srgb_ch(lin709.b),
+        );
+        return vec4<f32>(srgb, alpha);
+    }
     if (mode == 1u) {
-        // macOS EDR linear extended sRGB (1.0 = reference SDR white)
-        return vec4<f32>(lin709, s.a);
+        // macOS EDR linear extended sRGB (1.0 = reference SDR white, >1.0 preserves HDR headroom)
+        return vec4<f32>(lin709, alpha);
     }
     if (mode == 2u) {
         // HDR10: BT.2020 + SMPTE ST 2084 PQ
@@ -427,11 +465,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             st2084_pq_encode_ch(bt2020_nits.g),
             st2084_pq_encode_ch(bt2020_nits.b),
         );
-        return vec4<f32>(pq, s.a);
+        return vec4<f32>(pq, alpha);
     }
-    // Windows scRGB linear extended sRGB (1.0 = 80 nits)
+    // Windows scRGB linear extended sRGB (1.0 = 80 nits, >1.0 preserves HDR headroom)
     let scrgb = lin709 * (sdr_white_nits / 80.0);
-    return vec4<f32>(scrgb, s.a);
+    return vec4<f32>(scrgb, alpha);
 }
 "#;
 
@@ -707,6 +745,38 @@ impl ZeroCopyViewportBridge {
         Ok(())
     }
 
+    /// Resolve a pre-tonemap linear Rec.709 HDR (`Rgba16Float`) scene texture view directly into
+    /// this bridge's GPU target using the active [`DisplayOutputMode`] (`MacOsEdr16`,
+    /// `Hdr10Pq10` ST.2084 PQ + BT.2020, `WindowsScRgb16`, or `Sdr8`), preserving super-white
+    /// highlights (`> 1.0`) with zero SDR clamping, zero staging allocation, and zero CPU readbacks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_linear_hdr_view_to_target(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        src_hdr_view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        sdr_white_nits: f32,
+        exposure: f32,
+    ) -> Result<(), RenderHardwareError> {
+        let safe_exposure = if exposure.is_finite() && exposure > 0.0 {
+            exposure
+        } else {
+            1.0
+        };
+        self.resolve_view_to_target(
+            device,
+            queue,
+            src_hdr_view,
+            width,
+            height,
+            sdr_white_nits,
+            true,
+            safe_exposure,
+        )
+    }
+
     /// Resolve an SDR (`Rgba8Unorm`) source texture view directly into this bridge's GPU target
     /// using the active [`DisplayOutputMode`] (`MacOsEdr16`, `Hdr10Pq10` ST.2084 PQ + BT.2020,
     /// `WindowsScRgb16`, or `Sdr8`) with zero CPU readbacks and zero format-mismatch copies.
@@ -718,6 +788,30 @@ impl ZeroCopyViewportBridge {
         width: u32,
         height: u32,
         sdr_white_nits: f32,
+    ) -> Result<(), RenderHardwareError> {
+        self.resolve_view_to_target(
+            device,
+            queue,
+            src_sdr_view,
+            width,
+            height,
+            sdr_white_nits,
+            false,
+            1.0,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_view_to_target(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        src_view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        sdr_white_nits: f32,
+        src_is_linear_hdr: bool,
+        exposure: f32,
     ) -> Result<(), RenderHardwareError> {
         self.ensure_target(device, width, height);
         let format = self.output_mode.texture_format();
@@ -824,8 +918,9 @@ impl ZeroCopyViewportBridge {
         } else {
             203.0
         };
+        let src_flag = if src_is_linear_hdr { 1.0_f32 } else { 0.0_f32 };
         let resolve = self.hdr_resolve.as_ref().expect("hdr resolve pipeline");
-        let params: [f32; 4] = [mode_id, white_nits, 0.0, 0.0];
+        let params: [f32; 4] = [mode_id, white_nits, src_flag, exposure];
         queue.write_buffer(&resolve.uniform_buf, 0, bytemuck::bytes_of(&params));
 
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -834,7 +929,7 @@ impl ZeroCopyViewportBridge {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(src_sdr_view),
+                    resource: wgpu::BindingResource::TextureView(src_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -1487,5 +1582,152 @@ mod tests {
                 wgpu::TextureFormat::Rgba16Float
             );
         }
+    }
+
+    #[test]
+    fn test_resolve_linear_hdr_preserves_super_white_and_pq_encoding() {
+        use crate::gaussian_causal_splats::{f16_to_f32, f32_to_f16};
+
+        let wrapper = WgpuRenderDevice::new_or_fallback();
+        if !wrapper.is_hardware_accelerated() {
+            return;
+        }
+        let (Some(device), Some(queue)) = (wrapper.device(), wrapper.queue()) else {
+            return;
+        };
+
+        // 4x4 super-white linear Rec.709 HDR source (4.0, 2.0, 1.0, 1.0) -> 812, 406, 203 nits.
+        let src_rgb = [4.0_f32, 2.0, 1.0];
+        let src_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test_super_white_hdr_src"),
+            size: wgpu::Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let px_f16: [u16; 4] = [
+            f32_to_f16(src_rgb[0]),
+            f32_to_f16(src_rgb[1]),
+            f32_to_f16(src_rgb[2]),
+            f32_to_f16(1.0),
+        ];
+        let mut src_bytes = Vec::with_capacity(4 * 4 * 8);
+        for _ in 0..16 {
+            src_bytes.extend_from_slice(bytemuck::bytes_of(&px_f16));
+        }
+        queue.write_texture(
+            src_tex.as_image_copy(),
+            &src_bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * 8),
+                rows_per_image: Some(4),
+            },
+            wgpu::Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+        );
+        let src_view = src_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let read_first_texel = |tex: &wgpu::Texture, bytes_per_pixel: u32| -> Vec<u8> {
+            let row_pitch = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("test_hdr_resolve_rb"),
+                size: u64::from(row_pitch) * 4,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("test_hdr_resolve_rb_enc"),
+            });
+            enc.copy_texture_to_buffer(
+                tex.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buf,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(row_pitch),
+                        rows_per_image: Some(4),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 4,
+                    height: 4,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            crate::gpu_scratch::map_and_wait_read_buffers(device, &[&buf])
+                .expect("readback HDR resolve output");
+            let slice = buf.slice(..);
+            let mapped = slice.get_mapped_range().expect("map HDR readback");
+            let result = mapped[..bytes_per_pixel as usize].to_vec();
+            drop(mapped);
+            buf.unmap();
+            result
+        };
+
+        let sdr_white_nits = 203.0_f32;
+        let expected_pq = encode_linear_rec709_to_hdr10_pq(src_rgb, sdr_white_nits);
+
+        // 1. macOS EDR: preserves super-white > 1.0 linearly.
+        let mut edr = ZeroCopyViewportBridge::with_output_mode(DisplayOutputMode::MacOsEdr16);
+        let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        edr.resolve_linear_hdr_view_to_target(device, queue, &src_view, 4, 4, sdr_white_nits, 1.0)
+            .expect("EDR resolve");
+        assert!(pollster::block_on(guard.pop()).is_none());
+        let edr_bytes = read_first_texel(edr.target_texture().expect("edr target"), 8);
+        let edr_px: [u16; 4] = *bytemuck::from_bytes(&edr_bytes);
+        assert!(
+            (f16_to_f32(edr_px[0]) - 4.0).abs() < 0.02,
+            "EDR must preserve super-white R=4.0, got {}",
+            f16_to_f32(edr_px[0])
+        );
+        assert!((f16_to_f32(edr_px[1]) - 2.0).abs() < 0.02);
+
+        // 2. Windows scRGB: 1.0 = 80 nits, so linear 4.0 at 203 nits white = 10.15.
+        let mut scrgb = ZeroCopyViewportBridge::with_output_mode(DisplayOutputMode::WindowsScRgb16);
+        let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        scrgb
+            .resolve_linear_hdr_view_to_target(device, queue, &src_view, 4, 4, sdr_white_nits, 1.0)
+            .expect("scRGB resolve");
+        assert!(pollster::block_on(guard.pop()).is_none());
+        let scrgb_bytes = read_first_texel(scrgb.target_texture().expect("scrgb target"), 8);
+        let scrgb_px: [u16; 4] = *bytemuck::from_bytes(&scrgb_bytes);
+        let expected_scrgb_r = 4.0 * (sdr_white_nits / 80.0);
+        assert!(
+            (f16_to_f32(scrgb_px[0]) - expected_scrgb_r).abs() < 0.05,
+            "scRGB must scale super-white to {expected_scrgb_r}, got {}",
+            f16_to_f32(scrgb_px[0])
+        );
+
+        // 3. HDR10 PQ: BT.2020 + ST.2084 PQ encodes super-white above SDR white (~0.581).
+        let mut hdr10 = ZeroCopyViewportBridge::with_output_mode(DisplayOutputMode::Hdr10Pq10);
+        let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        hdr10
+            .resolve_linear_hdr_view_to_target(device, queue, &src_view, 4, 4, sdr_white_nits, 1.0)
+            .expect("HDR10 PQ resolve");
+        assert!(pollster::block_on(guard.pop()).is_none());
+        let pq_bytes = read_first_texel(hdr10.target_texture().expect("hdr10 target"), 4);
+        let packed = u32::from_le_bytes(pq_bytes.try_into().expect("4 bytes"));
+        let r_pq = (packed & 0x3ff) as f32 / 1023.0;
+        let g_pq = ((packed >> 10) & 0x3ff) as f32 / 1023.0;
+        let b_pq = ((packed >> 20) & 0x3ff) as f32 / 1023.0;
+        assert!(
+            r_pq > 0.65 && (r_pq - expected_pq[0]).abs() < 0.01,
+            "HDR10 R PQ mismatch: expected {}, got {r_pq}",
+            expected_pq[0]
+        );
+        assert!((g_pq - expected_pq[1]).abs() < 0.01);
+        assert!((b_pq - expected_pq[2]).abs() < 0.01);
     }
 }

@@ -4197,8 +4197,9 @@ impl WgpuRenderDevice {
     /// directly into [`crate::ZeroCopyViewportBridge`] on GPU with zero CPU readback stalls.
     ///
     /// When `viewport_bridge` is configured with an opt-in HDR [`crate::zero_copy_viewport::DisplayOutputMode`]
-    /// (`MacOsEdr16`, `Hdr10Pq10`, or `WindowsScRgb16`), renders into an `Rgba8Unorm` staging target
-    /// and resolves via the GPU HDR/ST.2084 PQ pass into the HDR bridge target with zero validation errors.
+    /// (`MacOsEdr16`, `Hdr10Pq10`, or `WindowsScRgb16`), resolves directly from the pre-tonemap
+    /// linear `Rgba16Float` HDR scene target (`u_final_hdr`) via the GPU HDR/ST.2084 PQ pass—
+    /// preserving super-white highlights with zero SDR staging allocation and zero validation errors.
     pub fn render_scene_unified_zero_copy(
         &mut self,
         input: &crate::unified_pipeline::UnifiedRenderFrameInput,
@@ -4210,22 +4211,24 @@ impl WgpuRenderDevice {
             )))
         });
         let result = if viewport_bridge.output_mode().is_hdr() {
-            let mut sdr_staging = crate::zero_copy_viewport::ZeroCopyViewportBridge::new();
             let (w, h) = (input.width.max(1), input.height.max(1));
-            if let Some(device) = self.device.as_ref() {
-                sdr_staging.ensure_target(device, w, h);
-            }
-            let frame_res =
-                renderer.render_frame_zero_copy(Some(self), input, Some(&mut sdr_staging));
+            let frame_res = renderer.render_frame_zero_copy(Some(self), input, None);
             match frame_res {
                 Ok(out) => {
-                    if let (Some(device), Some(queue), Some(sdr_view)) = (
+                    if let (Some(device), Some(queue), Some(handles)) = (
                         self.device.as_ref(),
                         self.queue.as_ref(),
-                        sdr_staging.texture_view(),
+                        renderer.resident_handles(),
                     ) {
-                        viewport_bridge
-                            .resolve_sdr_view_to_target(device, queue, sdr_view, w, h, 203.0)?;
+                        viewport_bridge.resolve_linear_hdr_view_to_target(
+                            device,
+                            queue,
+                            &handles.final_hdr_tex.view,
+                            w,
+                            h,
+                            203.0,
+                            input.config.scene.hdr.effective_exposure(),
+                        )?;
                     }
                     Ok(out)
                 }
