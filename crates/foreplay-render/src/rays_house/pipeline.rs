@@ -3376,6 +3376,10 @@ pub struct RayShaderChoice {
     /// records and combine the whole pre-rays HDR frame, instead of only the pixels the
     /// trace resolution reads (default: only those).
     pub full_surface_pack: bool,
+    /// Run the unified renderer's own direct, probe and lightmap lighting even when Rays House
+    /// relights every surface (ReSTIR DI or RT shadows on). Rays House then reads that lighting
+    /// only at sky pixels, where it is the clear colour (default: skip it).
+    pub raster_lighting: bool,
 }
 
 /// Trace resolution for a `w` x `h` frame: ForeplaySR scales it by `trace_resolution_scale`.
@@ -7077,6 +7081,16 @@ impl RayPipeline {
         let snap = st.runner.sync_to_cpu_for_test(queue);
         self.sun_nrc_last_loss = Some(snap.last_loss);
         Some(snap)
+    }
+
+    /// Whether the unified renderer must run its own lighting passes: Rays House leaves some
+    /// surface pixels to them (neither ReSTIR DI nor RT shadows), a full-frame reader is active,
+    /// or the `raster_lighting` switch is on.
+    #[must_use]
+    pub fn needs_raster_lighting(&self, cfg: &crate::unified_pipeline::UnifiedRayConfig) -> bool {
+        self.shader_choice.raster_lighting
+            || self.needs_full_rays_surface()
+            || !(cfg.enable_restir_di || cfg.enable_rt_shadows)
     }
 
     /// Whether the unified renderer must pack every full-resolution pixel: the full-pack switch
