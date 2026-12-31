@@ -231,12 +231,14 @@ class MergeGateTests(unittest.TestCase):
         p_unk1 = make_pr_payload(404, mergeable="UNKNOWN", merge_state_status="UNKNOWN")
         p_unk2 = make_pr_payload(404, mergeable="MERGEABLE", merge_state_status="UNKNOWN")
         p_clean = make_pr_payload(404, mergeable="MERGEABLE", merge_state_status="CLEAN")
+        p_merged = make_pr_payload(404, state="MERGED", mergeable="UNKNOWN", merge_state_status="UNKNOWN")
         runner = FakeRunner(
             [
                 ok_json({"repository": {"pullRequest": p_unk1}}),
                 ok_json({"repository": {"pullRequest": p_unk2}}),
                 ok_json({"repository": {"pullRequest": p_clean}}),
                 subprocess.CompletedProcess(args=["gh"], returncode=0, stdout="", stderr=""),
+                ok_json({"repository": {"pullRequest": p_merged}}),
             ]
         )
         code, out, _err, sleeps = self._run(
@@ -275,7 +277,89 @@ class MergeGateTests(unittest.TestCase):
         payload = json.loads(out)
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["results"][0]["action"], "MERGED")
+        self.assertTrue(payload["results"][0]["merged"])
+        self.assertFalse(payload["results"][0]["queued"])
         self.assertEqual(payload["results"][0]["retries"], 2)
+
+    def test_merge_default_and_explicit_strategy_flags(self) -> None:
+        cases = (
+            (["merge", "601", "--json"], "--squash"),
+            (["merge", "601", "--squash", "--json"], "--squash"),
+            (["merge", "601", "--merge", "--json"], "--merge"),
+            (["merge", "601", "--rebase", "--json"], "--rebase"),
+        )
+        for argv, expected_flag in cases:
+            with self.subTest(argv=argv):
+                p_clean = make_pr_payload(601)
+                p_merged = make_pr_payload(601, state="MERGED")
+                runner = FakeRunner(
+                    [
+                        ok_json({"repository": {"pullRequest": p_clean}}),
+                        subprocess.CompletedProcess(args=["gh"], returncode=0, stdout="", stderr=""),
+                        ok_json({"repository": {"pullRequest": p_merged}}),
+                    ]
+                )
+                code, out, _err, _sleeps = self._run(argv, runner)
+                self.assertEqual(code, mg.EXIT_OK)
+                merge_cmds = runner.merge_commands()
+                self.assertEqual(len(merge_cmds), 1)
+                self.assertIn(expected_flag, merge_cmds[0])
+                for other in ("--squash", "--merge", "--rebase"):
+                    if other != expected_flag:
+                        self.assertNotIn(other, merge_cmds[0])
+                self.assertEqual(json.loads(out)["results"][0]["action"], "MERGED")
+
+        # Mutually exclusive flags must fail with usage exit code 2.
+        code_conflict, _out, _err, _ = self._run(
+            ["merge", "601", "--squash", "--rebase"]
+        )
+        self.assertEqual(code_conflict, mg.EXIT_ERROR)
+
+    def test_post_merge_queued_reported_separately_from_merged(self) -> None:
+        p_clean = make_pr_payload(2158)
+        p_queued = make_pr_payload(
+            2158,
+            state="OPEN",
+            mq_entry={"position": 57, "state": "QUEUED", "estimatedTimeToMerge": 900},
+        )
+        runner = FakeRunner(
+            [
+                ok_json({"repository": {"pullRequest": p_clean}}),
+                subprocess.CompletedProcess(args=["gh"], returncode=0, stdout="", stderr=""),
+                ok_json({"repository": {"pullRequest": p_queued}}),
+            ]
+        )
+        code, out, _err, _sleeps = self._run(
+            ["-R", "Xaebia/sexos", "merge", "2158", "--json"], runner
+        )
+        self.assertEqual(code, mg.EXIT_OK)
+        payload = json.loads(out)
+        self.assertTrue(payload["ok"])
+        result = payload["results"][0]
+        self.assertEqual(result["action"], "QUEUED")
+        self.assertFalse(result["merged"])
+        self.assertTrue(result["queued"])
+        self.assertEqual(result["snapshot"]["mergeQueueEntry"]["position"], 57)
+
+    def test_post_merge_unconfirmed_fails_cleanly(self) -> None:
+        p_clean = make_pr_payload(707)
+        p_still_open = make_pr_payload(707, state="OPEN", mq_entry=None)
+        runner = FakeRunner(
+            [
+                ok_json({"repository": {"pullRequest": p_clean}}),
+                subprocess.CompletedProcess(args=["gh"], returncode=0, stdout="", stderr=""),
+                ok_json({"repository": {"pullRequest": p_still_open}}),
+            ]
+        )
+        code, out, _err, _sleeps = self._run(["merge", "707", "--json"], runner)
+        self.assertEqual(code, mg.EXIT_BLOCKED)
+        payload = json.loads(out)
+        self.assertFalse(payload["ok"])
+        result = payload["results"][0]
+        self.assertEqual(result["action"], "MERGE_UNCONFIRMED")
+        self.assertFalse(result["merged"])
+        self.assertFalse(result["queued"])
+        self.assertIn("unexpected post-merge state=OPEN", result["error"])
 
     def test_unknown_exhausted_retries_refuses(self) -> None:
         p_unk = make_pr_payload(405, mergeable="UNKNOWN", merge_state_status="UNKNOWN")

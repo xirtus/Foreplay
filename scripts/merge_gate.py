@@ -655,16 +655,23 @@ def evaluate_pr_with_retries(
         attempts += 1
 
 
+MERGE_STRATEGIES = ("squash", "merge", "rebase")
+DEFAULT_MERGE_STRATEGY = "squash"
+
+
 def build_merge_command(
     repo: str,
     snap: PrSnapshot,
     *,
-    squash: bool,
+    strategy: str = DEFAULT_MERGE_STRATEGY,
     delete_branch: bool,
 ) -> list[str]:
-    cmd = ["gh", "pr", "merge", str(snap.number), "-R", repo]
-    if squash:
-        cmd.append("--squash")
+    if strategy not in MERGE_STRATEGIES:
+        raise UsageError(
+            f"invalid merge strategy {strategy!r}; "
+            f"expected one of {', '.join(MERGE_STRATEGIES)}"
+        )
+    cmd = ["gh", "pr", "merge", str(snap.number), "-R", repo, f"--{strategy}"]
     if delete_branch:
         cmd.append("--delete-branch")
     if snap.head_ref_oid:
@@ -890,6 +897,7 @@ def _handle_merge(
                     "number": num,
                     "action": "REFUSED",
                     "merged": False,
+                    "queued": False,
                     "dryRun": bool(args.dry_run),
                     "retries": retries_used,
                     "snapshot": _snapshot_to_dict(snap, verdict),
@@ -901,7 +909,7 @@ def _handle_merge(
         cmd = build_merge_command(
             repo,
             snap,
-            squash=bool(args.squash),
+            strategy=args.strategy,
             delete_branch=bool(args.delete_branch),
         )
         if args.dry_run:
@@ -910,6 +918,7 @@ def _handle_merge(
                     "number": num,
                     "action": "DRY_RUN_WOULD_MERGE",
                     "merged": False,
+                    "queued": False,
                     "dryRun": True,
                     "retries": retries_used,
                     "command": cmd,
@@ -928,6 +937,7 @@ def _handle_merge(
                     "number": num,
                     "action": "MERGE_FAILED",
                     "merged": False,
+                    "queued": False,
                     "dryRun": False,
                     "retries": retries_used,
                     "command": cmd,
@@ -935,17 +945,54 @@ def _handle_merge(
                     "error": detail,
                 }
             )
-        else:
+            continue
+
+        post_snap = fetch_pr_snapshot(owner, name, num, runner)
+        post_verdict = evaluate_gate(post_snap)
+        if post_snap.state == "MERGED":
             results.append(
                 {
                     "number": num,
                     "action": "MERGED",
                     "merged": True,
+                    "queued": False,
                     "dryRun": False,
                     "retries": retries_used,
                     "command": cmd,
-                    "snapshot": _snapshot_to_dict(snap, verdict),
+                    "snapshot": _snapshot_to_dict(post_snap, post_verdict),
                     "error": None,
+                }
+            )
+        elif post_snap.in_merge_queue:
+            results.append(
+                {
+                    "number": num,
+                    "action": "QUEUED",
+                    "merged": False,
+                    "queued": True,
+                    "dryRun": False,
+                    "retries": retries_used,
+                    "command": cmd,
+                    "snapshot": _snapshot_to_dict(post_snap, post_verdict),
+                    "error": None,
+                }
+            )
+        else:
+            any_blocked = True
+            results.append(
+                {
+                    "number": num,
+                    "action": "MERGE_UNCONFIRMED",
+                    "merged": False,
+                    "queued": False,
+                    "dryRun": False,
+                    "retries": retries_used,
+                    "command": cmd,
+                    "snapshot": _snapshot_to_dict(post_snap, post_verdict),
+                    "error": (
+                        f"unexpected post-merge state={post_snap.state} "
+                        "(no mergeQueueEntry)"
+                    ),
                 }
             )
 
@@ -978,6 +1025,16 @@ def _handle_merge(
                 )
             elif action == "MERGE_FAILED":
                 out.write(f"#{num} MERGE FAILED{retries_note}: {item['error']}\n")
+            elif action == "MERGE_UNCONFIRMED":
+                out.write(f"#{num} MERGE UNCONFIRMED{retries_note}: {item['error']}\n")
+            elif action == "QUEUED":
+                mq = item["snapshot"].get("mergeQueueEntry") or {}
+                pos = "?" if mq.get("position") is None else str(mq["position"])
+                mq_state = mq.get("state") or "UNKNOWN"
+                out.write(
+                    f"#{num} QUEUED{retries_note} (pos={pos}, state={mq_state}): "
+                    f"{' '.join(item['command'])}\n"
+                )
             else:
                 out.write(f"#{num} MERGED{retries_note}: {' '.join(item['command'])}\n")
 
@@ -1072,7 +1129,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_merge = sub.add_parser("merge", help="Gate and merge one or more PRs")
     _add_common_flags(p_merge, with_repo=True, suppress=True)
     p_merge.add_argument("prs", nargs="+", help="PR numbers to gate and merge")
-    p_merge.add_argument("--squash", action="store_true", help="Pass --squash to gh pr merge")
+    strategy_group = p_merge.add_mutually_exclusive_group()
+    strategy_group.add_argument(
+        "--squash",
+        dest="strategy",
+        action="store_const",
+        const="squash",
+        help="Pass --squash to gh pr merge (default)",
+    )
+    strategy_group.add_argument(
+        "--merge",
+        dest="strategy",
+        action="store_const",
+        const="merge",
+        help="Pass --merge to gh pr merge",
+    )
+    strategy_group.add_argument(
+        "--rebase",
+        dest="strategy",
+        action="store_const",
+        const="rebase",
+        help="Pass --rebase to gh pr merge",
+    )
+    p_merge.set_defaults(strategy=DEFAULT_MERGE_STRATEGY)
     p_merge.add_argument(
         "--delete-branch",
         action="store_true",
