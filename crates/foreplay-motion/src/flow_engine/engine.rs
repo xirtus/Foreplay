@@ -9,7 +9,10 @@
 use crate::choice::{Move, Senses};
 use crate::flow_engine::aux_bridge::{ContactHysteresis, apply_aux_to_pose_frame};
 use crate::flow_engine::bus::{EventSink, FlowBus, StyleVector};
-use crate::flow_engine::flat_mlp::{FPINST04_IN, Fpinst04Model, MlpScratch, PhaseContactAux};
+use crate::flow_engine::flat_mlp::{
+    FPINST04_IN, FlatMlp, Fpinst04Model, FpinstModel, MlpScratch, PhaseContactAux,
+    eval_pose_and_aux_common,
+};
 use crate::flow_engine::layer::blend_pose_masked;
 use crate::flow_engine::pose::{
     ContactFlags, LayerMask, MAX_JOINTS, PhaseState, PoseFrame, quat_log, vec_exp,
@@ -429,7 +432,57 @@ impl FlowEngine {
         hysteresis: &mut ContactHysteresis,
         out: &mut PoseFrame,
     ) -> (PhaseContactAux, [bool; 2]) {
-        let (pose, aux) = model.eval_pose_and_aux(input, style, scratch);
+        Self::eval_fpinst_mlp_into(
+            model.mlp(),
+            input,
+            style,
+            freq_hz,
+            joint_map,
+            scratch,
+            hysteresis,
+            out,
+        )
+    }
+
+    /// Zero-allocation live `FPINST04..08` / `FPINST5H..8H` evaluation taking a
+    /// slice `input` of length `>= model.input_dim()`.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn eval_fpinst_into(
+        model: &FpinstModel,
+        input: &[f32],
+        style: &StyleVector,
+        freq_hz: f32,
+        joint_map: &SkeletonJointMap,
+        scratch: &mut MlpScratch,
+        hysteresis: &mut ContactHysteresis,
+        out: &mut PoseFrame,
+    ) -> (PhaseContactAux, [bool; 2]) {
+        Self::eval_fpinst_mlp_into(
+            model.mlp(),
+            input,
+            style,
+            freq_hz,
+            joint_map,
+            scratch,
+            hysteresis,
+            out,
+        )
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn eval_fpinst_mlp_into(
+        mlp: &FlatMlp,
+        input: &[f32],
+        style: &StyleVector,
+        freq_hz: f32,
+        joint_map: &SkeletonJointMap,
+        scratch: &mut MlpScratch,
+        hysteresis: &mut ContactHysteresis,
+        out: &mut PoseFrame,
+    ) -> (PhaseContactAux, [bool; 2]) {
+        let (pose, aux) = eval_pose_and_aux_common(mlp, input, style, scratch);
         let limit = out.count();
         for (k, slot) in joint_map.joints.iter().enumerate() {
             if let Some(j) = *slot
@@ -471,13 +524,76 @@ impl FlowEngine {
         out: &mut PoseFrame,
         events: &mut EventSink,
     ) -> (PhaseContactAux, [bool; 2]) {
+        self.step_fpinst_mlp_aux(
+            model.mlp(),
+            input,
+            style,
+            freq_hz,
+            dt,
+            joint_map,
+            scratch,
+            hysteresis,
+            bus,
+            out,
+            events,
+        )
+    }
+
+    /// Zero-allocation live `FPINST04..08` / `FPINST5H..8H` step on [`FlowEngine`]
+    /// taking a slice `input` of length `>= model.input_dim()`, leaving
+    /// [`Self::step_fpinst04_aux`] unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_fpinst_aux(
+        &mut self,
+        model: &FpinstModel,
+        input: &[f32],
+        style: &StyleVector,
+        freq_hz: f32,
+        dt: f32,
+        joint_map: &SkeletonJointMap,
+        scratch: &mut MlpScratch,
+        hysteresis: &mut ContactHysteresis,
+        bus: &FlowBus,
+        out: &mut PoseFrame,
+        events: &mut EventSink,
+    ) -> (PhaseContactAux, [bool; 2]) {
+        self.step_fpinst_mlp_aux(
+            model.mlp(),
+            input,
+            style,
+            freq_hz,
+            dt,
+            joint_map,
+            scratch,
+            hysteresis,
+            bus,
+            out,
+            events,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_fpinst_mlp_aux(
+        &mut self,
+        mlp: &FlatMlp,
+        input: &[f32],
+        style: &StyleVector,
+        freq_hz: f32,
+        dt: f32,
+        joint_map: &SkeletonJointMap,
+        scratch: &mut MlpScratch,
+        hysteresis: &mut ContactHysteresis,
+        bus: &FlowBus,
+        out: &mut PoseFrame,
+        events: &mut EventSink,
+    ) -> (PhaseContactAux, [bool; 2]) {
         events.clear();
         let safe_dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         let prev_base = self.last_base_pose;
         self.scratch_base = *out;
 
-        let (aux, _) = Self::eval_fpinst04_into(
-            model,
+        let (aux, _) = Self::eval_fpinst_mlp_into(
+            mlp,
             input,
             style,
             freq_hz,
@@ -1515,5 +1631,87 @@ mod tests {
             inherited.length() > 1e-4,
             "subsequent transition did not inherit resumed velocity: {inherited:?}"
         );
+    }
+
+    #[test]
+    fn step_fpinst_aux_accepts_fpinst08_slice_input() {
+        use crate::flow_engine::flat_mlp::{
+            FPINST04_AUX_OUT, FPINST04_FUSED_OUT, FPINST04_POSE_OUT, FPINST04_VERSION,
+            FPINST08_IN, FPINST08_MAGIC,
+        };
+        let sk = own::skeleton();
+        let joint_map = SkeletonJointMap::build(&sk);
+        let sizes = [FPINST08_IN, 32, 32, 32, 32, 32, FPINST04_FUSED_OUT];
+        let mut buf = Vec::new();
+        buf.extend_from_slice(FPINST08_MAGIC);
+        buf.extend_from_slice(&FPINST04_VERSION.to_le_bytes());
+        buf.extend_from_slice(&0b10u32.to_le_bytes()); // FLAG_PHASE_CONTACT_AUX
+        buf.extend_from_slice(&(sizes.len() as u32).to_le_bytes());
+        for d in sizes {
+            buf.extend_from_slice(&(d as u32).to_le_bytes());
+        }
+        buf.extend_from_slice(&(FPINST04_POSE_OUT as u32).to_le_bytes());
+        buf.extend_from_slice(&(FPINST04_AUX_OUT as u32).to_le_bytes());
+        buf.extend_from_slice(&144u32.to_le_bytes());
+        let src = b"engine-fpinst08-test";
+        buf.extend_from_slice(&(src.len() as u32).to_le_bytes());
+        buf.extend_from_slice(src);
+        let meta = br#"{"phase_contact_aux":true}"#;
+        buf.extend_from_slice(&(meta.len() as u32).to_le_bytes());
+        buf.extend_from_slice(meta);
+        for _ in 0..FPINST08_IN {
+            buf.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        for _ in 0..FPINST08_IN {
+            buf.extend_from_slice(&1.0f32.to_le_bytes());
+        }
+        for pair in sizes.windows(2) {
+            for _ in 0..(pair[0] * pair[1]) {
+                buf.extend_from_slice(&0.0f32.to_le_bytes());
+            }
+            if pair[1] == FPINST04_FUSED_OUT {
+                for _ in 0..22 {
+                    for v in [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0] {
+                        buf.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+                for v in [0.6f32, 0.8, 3.0, -3.0] {
+                    buf.extend_from_slice(&v.to_le_bytes());
+                }
+            } else {
+                for _ in 0..pair[1] {
+                    buf.extend_from_slice(&0.0f32.to_le_bytes());
+                }
+            }
+        }
+
+        let model = FpinstModel::from_bytes(&buf).expect("valid FPINST08");
+        let mut engine = FlowEngine::new(sk.len());
+        let mut scratch = MlpScratch::new();
+        let mut hyst = ContactHysteresis::default();
+        let bus = FlowBus::default();
+        let mut pose = PoseFrame::new(sk.len());
+        let mut events = EventSink::new();
+        let inp = [0.2f32; FPINST08_IN];
+
+        let (aux, locks) = engine.step_fpinst_aux(
+            &model,
+            &inp,
+            &StyleVector::default(),
+            1.2,
+            1.0 / 60.0,
+            &joint_map,
+            &mut scratch,
+            &mut hyst,
+            &bus,
+            &mut pose,
+            &mut events,
+        );
+        assert!((aux.sin_phase - 0.6).abs() < 1e-5);
+        assert!((aux.cos_phase - 0.8).abs() < 1e-5);
+        assert_eq!(locks, [true, false]);
+        assert!(pose.contact.contains(ContactFlags::LEFT_FOOT));
+        assert!(!pose.contact.contains(ContactFlags::RIGHT_FOOT));
+        assert!(pose.rot[..sk.len()].iter().all(|q| q.is_finite() && (q.length() - 1.0).abs() < 1e-5));
     }
 }
