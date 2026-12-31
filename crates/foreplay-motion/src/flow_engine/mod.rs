@@ -13,6 +13,7 @@ pub mod aux_bridge;
 pub mod bus;
 pub mod distill_int8;
 pub mod engine;
+pub mod features;
 pub mod flat_mlp;
 pub mod index;
 pub mod kdtree;
@@ -38,6 +39,10 @@ pub use distill_int8::{
 pub use engine::{
     BorrowedLayer, FlowEngine, MAX_LAYERS, TransitionEnvelope, apply_choice_senses,
     from_choice_senses, transition_for_move,
+};
+pub use features::{
+    CausalFeatureState, DEFAULT_INIT_LAG4, DEFAULT_LEG_LEN, KIN_BASE_DIM, KIN72_DIM, LAG4_DIM,
+    MIN_LEG_LEN, ROOT4_DIM, ROOT16_DIM, ROOT20_DIM, RootVariant, eval_fpinst_causal, pack_kin18,
 };
 pub use flat_mlp::{
     FPINST03_MAGIC, FPINST03_VERSION, FPINST04_AUX_OUT, FPINST04_FUSED_OUT, FPINST04_IN,
