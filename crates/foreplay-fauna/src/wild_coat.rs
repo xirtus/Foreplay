@@ -10,6 +10,7 @@ use bevy_math::{Vec3, vec2, vec3};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wild {
     Bear,
+    PolarBear,
     Raccoon,
     Mouse,
     Rat,
@@ -107,6 +108,7 @@ impl Skin {
         };
         let mut spot = match who {
             Wild::Bear => self.bear_at(&place),
+            Wild::PolarBear => crate::polar_bear::coat(&place, self.tint, self.bear_at(&place)),
             Wild::Raccoon => self.raccoon_at(&place, bones),
             Wild::Mouse => self.mouse_at(&place, bones),
             Wild::Rat => self.rat_at(&place, bones),
@@ -820,7 +822,10 @@ impl Skin {
                     let shingle = (p.q.y * 26.0 + 0.9 * torn + 0.5 * tuft).rem_euclid(1.0);
                     // The ruff beside the cheeks stays long.
                     let ruff = smooth(0.36, 0.44, z) * smooth(0.70, 0.76, p.q.y);
-                    let long = 0.017 + 0.015 * shingle + 0.006 * tuft + 0.008 * ruff;
+                    // A fuller dorsal ruff tapers into the short crown and cheek coat.
+                    // The added 12 mm is an estimate for the guard hairs.
+                    let nape = smooth(-0.35, -0.75, p.under) * smooth(0.28, 0.45, z);
+                    let long = 0.017 + 0.015 * shingle + 0.006 * tuft + 0.008 * ruff + 0.012 * nape;
                     hair += (long - hair) * mane * (1.0 - jaw);
                     blend(&mut c, cream.lerp(black, 0.26).lerp(tan, 0.12), mane * 0.74);
                     blend(&mut c, cream, mane * smooth(-0.1, -0.6, layer) * 0.40);
@@ -875,7 +880,7 @@ impl Skin {
             hair *= least + (1.0 - least) * smooth(0.018, 0.038, eye);
             // It is short along the lips, so that they show.
             // His hang lower in front than hers.
-            let low = if male { Self::MALE_LIP + 1.5 } else { 0.0 };
+            let low = if male { Self::male_lip_drop(m.z) } else { 0.0 };
             let (edge, wide) = Self::wolf_lip(vec3(m.x.abs(), m.y + low, m.z));
             // Only below: from above it hangs over them and half hides them.
             let (least, bare_by) = if m.y + low > Self::lip_line(m.z) {
@@ -895,7 +900,9 @@ impl Skin {
             }
             hair *= 1.0 - 0.85 * Self::wolf_corner(vec3(m.x.abs(), m.y, m.z), male);
             if male {
-                hair += 0.016 * smooth(-160.0, -200.0, m.z) * smooth(66.0, 30.0, m.y);
+                // Keep the coat close behind the eye until the back of the cheek.
+                hair += 0.016 * smooth(-184.0, -218.0, m.z) * smooth(66.0, 30.0, m.y);
+                hair += (0.007 - hair) * Self::temple(m);
                 // Long under the jaw, where it hangs over the throat.
                 hair += 0.017 * smooth(-112.0, -142.0, m.z) * smooth(-14.0, -34.0, m.y);
                 hair += 0.012 * smooth(-46.0, -80.0, m.z) * smooth(-26.0, -36.0, m.y);
@@ -914,8 +921,12 @@ impl Skin {
         }
     }
 
-    /// How much lower the male's lip hangs under the nose, in millimetres.
-    pub(crate) const MALE_LIP: f32 = 3.4;
+    /// The male's upper lip dips over the chin and turns up at the cheek.
+    /// The jaw split, short hair and bare rim follow the same curve.
+    pub(crate) fn male_lip_drop(z: f32) -> f32 {
+        let dip = smooth(-16.0, -50.0, z) * smooth(-92.0, -50.0, z);
+        4.9 + 3.5 * dip - 1.2 * smooth(-65.0, -92.0, z)
+    }
 
     /// How far a place on the skull is from the bare edge of the lips, and how
     /// broad that edge is there: a line in front, a loose fold at the corner.
@@ -931,7 +942,7 @@ impl Skin {
     /// The loose black fold of the lip at the corner of the mouth.
     fn wolf_corner(m: Vec3, male: bool) -> f32 {
         let ([z, y], [long, high]) = if male {
-            ([-85.0, -24.5], [8.0, 2.2])
+            ([-85.0, Self::lip_line(m.z) - Self::male_lip_drop(m.z)], [10.0, 3.8])
         } else {
             ([-77.0, -13.0], [18.0, 7.5])
         };
@@ -1160,6 +1171,13 @@ impl Skin {
         0.013 + 0.003 * smooth(-165.0, -235.0, m.z)
     }
 
+    /// Short, swept-back hair between the outer corner and the ruff.
+    fn temple(m: Vec3) -> f32 {
+        smooth(-149.0, -164.0, m.z) * smooth(-219.0, -193.0, m.z)
+            * smooth(38.0, 54.0, m.x.abs())
+            * smooth(-2.0, 24.0, m.y) * smooth(104.0, 81.0, m.y)
+    }
+
     /// The hair of his head parts over the brow: out over the temples, and down
     /// over the cheeks into the ruff.
     pub(crate) fn wolf_hair(&self, pos: Vec3, way: Vec3) -> Vec3 {
@@ -1178,7 +1196,10 @@ impl Skin {
         let lift = noise(pos * vec3(31.0, 22.0, 31.0), self.seed + 29) * 0.5;
         let fan = pos.x.signum() * 0.55 * smooth(4.0, 60.0, at.x);
         let way = way + vec3(swing + fan, 0.0, lift) * loose * long;
-        way * (1.0 - 0.6 * under) + vec3(pos.x.signum() * (1.25 * out + 0.55 * cheek), -down, 0.0) * long
+        let way = way * (1.0 - 0.6 * under)
+            + vec3(pos.x.signum() * (1.25 * out + 0.55 * cheek), -down, 0.0) * long;
+        let back = vec3(pos.x.signum() * 0.28, -0.23, -1.0);
+        way.lerp(back * long, 0.88 * Self::temple(m))
     }
 
     /// Out from the middle and up from the eyes, as it is seen from the front.
@@ -1232,7 +1253,8 @@ impl Skin {
             stroke(&[[51.0, 4.0], [60.0, -1.0], [72.0, -11.0], [96.0, -19.0]], 5.0, 7.0) * 0.95,
         );
         // Pale over the inner half of the eye and under it.
-        blend(&mut c, pale, stroke(&[[21.0, 12.0], [27.0, 18.0]], 3.0, 6.5) * 0.70);
+        // A soft arch of cream hairs above the fold, fading before the temple.
+        blend(&mut c, pale, stroke(&[[20.0, 11.0], [27.0, 17.0], [35.0, 18.5], [42.0, 16.5]], 4.0, 7.0) * 0.82);
         blend(&mut c, pale, stroke(&[[40.0, -11.0], [52.0, -8.0]], 6.0, 6.0) * 0.90);
         blend(&mut c, pale, stroke(&[[30.0, -20.0], [40.0, -18.0]], 4.0, 6.0) * 0.88);
         // The bridge, greyer between the eyes and towards the nose.
@@ -1288,10 +1310,11 @@ impl Skin {
             blend(&mut c, black, smooth(1.8, 0.5, dot.length()) * dark);
         }
         // The bare lip shows from the front back to the corner of the mouth.
-        let low = Self::MALE_LIP + 1.5;
+        let low = Self::male_lip_drop(m.z);
         let (edge, wide) = Self::wolf_lip(m + Vec3::Y * low);
-        // A thin line to its end, not a wedge.
-        let wide = wide * (1.0 - 0.62 * smooth(-48.0, -80.0, m.z));
+        // A soft fold at the corner, tapering behind it.
+        let wide = wide * (1.0 - 0.43 * smooth(-48.0, -80.0, m.z))
+            * smooth(-103.0, -87.0, m.z);
         blend(
             &mut c,
             black,
@@ -1323,11 +1346,17 @@ impl Skin {
             smooth(0.70, 0.95, across.abs()).max(smooth(0.80, 0.98, up))
         };
         let (c, edge, hair) = match who {
-            Wild::Bear => {
+            Wild::Bear | Wild::PolarBear => {
                 let base = vec3(0.066, 0.039, 0.025).lerp(vec3(0.140, 0.086, 0.049), self.tint);
                 let deep = smooth(0.70, 0.15, across.abs()) * smooth(0.85, 0.30, up);
                 let c = if inside { 1.3 - 0.70 * deep } else { 1.5 };
-                (base.lerp(vec3(0.30, 0.205, 0.115), 0.22) * c, vec3(0.30, 0.205, 0.115), if inside { 0.046 - 0.026 * up } else { 0.032 - 0.010 * up })
+                let hair = if inside { 0.046 - 0.026 * up } else { 0.032 - 0.010 * up };
+                if who == Wild::PolarBear {
+                    let white = vec3(0.76, 0.724, 0.61);
+                    (white * if inside { 1.0 - 0.86 * deep } else { 1.0 }, white, hair)
+                } else {
+                    (base.lerp(vec3(0.30, 0.205, 0.115), 0.22) * c, vec3(0.30, 0.205, 0.115), hair)
+                }
             }
             Wild::Raccoon => {
                 // Grey with a white edge all round, black behind the root.
@@ -1377,12 +1406,20 @@ impl Skin {
                     // His is filled with pale hair, dark only at the bottom.
                     let c = if who == (Wild::Wolf { male: true }) {
                         let low = smooth(0.55, 0.20, up) * smooth(0.55, 0.15, across.abs());
-                        vec3(0.70, 0.655, 0.60).lerp(vec3(0.050, 0.038, 0.034), 0.70 * low.max(0.35 * deep))
+                        let pale = vec3(0.82, 0.765, 0.685);
+                        pale.lerp(vec3(0.050, 0.038, 0.034), 0.72 * low.max(0.16 * deep))
                     } else {
                         c
                     };
-                    let bare = if who == (Wild::Wolf { male: true }) { 0.25 } else { 0.6 };
-                    (c, (0.030 - 0.014 * up) * (1.0 - bare * deep))
+                    let hair = 0.030 - 0.014 * up;
+                    // Pale tufts grow in from both sides of his cup.
+                    let hair = if who == (Wild::Wolf { male: true }) {
+                        let tuft = smooth(0.20, 0.60, across.abs()) * smooth(0.78, 0.42, up);
+                        hair * (1.0 - 0.25 * deep) + 0.008 * tuft
+                    } else {
+                        hair * (1.0 - 0.6 * deep)
+                    };
+                    (c, hair)
                 } else if who == (Wild::Wolf { male: true }) {
                     (vec3(0.215, 0.158, 0.110), 0.012)
                 } else {
@@ -1449,7 +1486,7 @@ impl Skin {
 
     pub(crate) fn claw(&self) -> Vec3 {
         match self.wild {
-            Some(Wild::Bear) => vec3(0.075, 0.055, 0.038) * (0.7 + 0.8 * dice(self.seed, 9)),
+            Some(Wild::Bear | Wild::PolarBear) => vec3(0.075, 0.055, 0.038) * (0.7 + 0.8 * dice(self.seed, 9)),
             _ => vec3(0.05, 0.042, 0.036),
         }
     }
@@ -1457,7 +1494,7 @@ impl Skin {
     pub(crate) fn whisker(&self) -> Vec3 {
         if matches!(self.wild, Some(Wild::Wolf { .. } | Wild::Coyote | Wild::Fox | Wild::FoxCartoon | Wild::Dog | Wild::Squirrel | Wild::Hyena)) {
             Vec3::splat(0.018)
-        } else if matches!(self.wild, Some(Wild::Bear)) {
+        } else if matches!(self.wild, Some(Wild::Bear | Wild::PolarBear)) {
             Vec3::splat(0.03)
         } else if self.wild.is_some() {
             Vec3::splat(0.62)

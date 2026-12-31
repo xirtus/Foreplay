@@ -13,7 +13,7 @@ use crate::seabird::{
     COVERT, Face, Hair, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH,
     Tail,
 };
-use crate::fowl::Fan;
+use crate::fowl::{Cut, Fan};
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -63,6 +63,44 @@ static ARM: Arm = Arm {
     size: 0.42,
 };
 
+/// Raised but still swept back, between the two photographed poses.
+const CREST: [f32; 3] = [0.14, 0.21, 15.0];
+
+/// The pale tips in iNaturalist 200370965, frame 353506088, sit on
+/// overlapping vanes. Tight rows on the cheeks widen into longer striped
+/// neck feathers. Length, lift and comb are estimates in the bill frame.
+fn contour(q: f32, r: f32) -> Option<Cut> {
+    if q >= 1.0 {
+        return None;
+    }
+    let side = r.abs();
+    // Lengthen the streaks below the eye sooner than the short
+    // speckled feathers on the crown.
+    let throat = smooth(1.05, 1.65, side);
+    let neck = smooth(0.08, 0.75, q + 0.12 * throat);
+    let [at, width, _] = CREST;
+    let crest = smooth(1.24, 0.74, side) * smooth(width, 0.30 * width, (q - at).abs());
+    // The closed vane sets its own rise. Match the long crest on the
+    // crown without lifting the short feathers above the eye.
+    let long = 5.2 + 15.6 * neck;
+    // Downy edges show between the closed streaks on the side of the
+    // throat. Keep the same roots and silhouette. Only scattered vanes
+    // open into separate barbs, tapering away at the eye and shoulder.
+    let bib = throat * smooth(0.15, 0.36, q) * smooth(1.0, 0.82, q);
+    let tuft = stubs(vec2(98.0 * q, 20.0 * side), 3.0);
+    Some(Cut {
+        long,
+        half: 1.38 + 2.60 * neck + 1.05 * crest,
+        point: 0.25 + 0.23 * neck + 0.16 * crest,
+        loose: 0.36 + 0.16 * neck + bib * (0.12 + 0.36 * tuft),
+        fall: -0.12 * neck * smooth(0.6, 1.3, side) * smooth(3.1, 2.5, side),
+        lift: 0.60 + 3.35 * neck + 26.0 * crest,
+        base: 0.2,
+        comb: 1.50 + 0.30 * neck,
+        lock: (0.14 + 0.30 * throat) * smooth(0.1, 0.38, q),
+    })
+}
+
 fn paint(s: Spot) -> Vec3 {
     let tone = 0.86 + 0.28 * s.own;
     let odd = s.own - 0.5;
@@ -104,12 +142,23 @@ fn paint(s: Spot) -> Vec3 {
             let back = smooth(0.7, 1.1, s.q) * smooth(1.6, 1.2, r);
             let hems = WHITE.lerp(BUFF, (0.70 * smooth(0.12, 0.45, s.q) * smooth(1.35, 1.0, s.q) + 0.5 * odd).clamp(0.0, 1.0));
             let core = INK.lerp(BRONZE, (0.25 + 0.75 * back).min(1.0));
-            let wide = smooth(0.36, 0.48, s.v.abs() + 0.10 * smooth(0.90, 1.0, s.u) + 0.14 * odd);
-            let c = core.lerp(hems, wide * (1.0 - 0.45 * back));
+            // On a cheek vane the dark shaft fills the middle. The white
+            // edges meet at the end of a few of the shorter feathers.
+            let cheek = smooth(0.94, 0.52, s.q);
+            let width = 0.40 + 0.08 * cheek + 0.24 * odd;
+            let tip = smooth(0.84, 0.98, s.u);
+            let vane = smooth(width, width + 0.14, s.v.abs() + 0.10 * tip);
+            let hem = smooth(0.36, 0.48, s.v.abs() + 0.10 * smooth(0.90, 1.0, s.u) + 0.14 * odd);
+            let wide = hem + (vane - hem) * smooth(1.0, 0.76, s.q);
+            // The pale margins on the throat disappear into the soft barbs.
+            // Keep the streak down the middle and the pale tip visible.
+            let bib = smooth(1.12, 1.70, r) * smooth(0.12, 0.38, s.q) * smooth(1.0, 0.78, s.q);
+            let haze = bib * (0.38 - 0.15 * tip + 0.12 * odd);
+            let c = core.lerp(hems, wide * (1.0 - 0.45 * back) * (1.0 - haze));
             // The crown is blue black with a fine spot at the end of each.
-            let crown = smooth(0.52, 0.42, s.q) * smooth(1.25, 0.95, r + 0.2 * odd);
-            let spot = smooth(0.55, 0.25, s.v.abs()) * smooth(0.78, 0.84, s.u);
-            let front = smooth(0.42, 0.14, s.q + 0.08 * odd);
+            let crown = smooth(0.52, 0.42, s.q) * smooth(1.44, 1.05, r + 0.2 * odd);
+            let spot = smooth(0.68, 0.30, s.v.abs()) * smooth(0.78, 0.84, s.u);
+            let front = smooth(0.44, 0.16, s.q + 0.08 * odd);
             let crest = vec3(0.012, 0.013, 0.024).lerp(BUFF.lerp(WHITE, 0.4), spot * front * smooth(1.05, 0.75, s.own + 0.5 * smooth(0.10, 0.30, s.q)));
             let c = c.lerp(crest, crown);
             // Chin and throat are whitish.
@@ -187,6 +236,33 @@ fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
     }
 }
 
+/// The pale skin follows the inner and lower lid only. Estimated from
+/// frame 353506088, with the arc based on the outer edge of Lid::at in
+/// the standing bill frame. It ends before the mouth and blue stripe.
+fn eyepatch(q: Vec3) -> f32 {
+    let arc = &[[2.3, 11.4], [3.7, 8.0], [2.4, 4.5], [-0.2, 2.3], [-4.8, 1.7]];
+    let width = 0.58 + 0.87 * smooth(-3.8, 2.0, q.z);
+    width * smooth(12.0, 9.0, q.y) - crate::beak::near(arc, vec2(q.z, q.y))
+}
+
+/// Follow the outer lid in the bill frame. Its edge is about 6 mm
+/// from the eye center and extends another 0.7–1 mm at the corners.
+/// The lighter folds in frame 353506088 taper into the darker brow.
+/// Their spacing and relief are estimates. Keep the feather roots fixed.
+fn orbital(q: Vec2) -> (f32, f32) {
+    let p = q - vec2(-3.3, 7.9);
+    let dir = p.normalize_or_zero();
+    let radius = 6.0 + 0.85 * dir.x.powi(8);
+    let out = p.length() - radius;
+    let front = smooth(-0.85, 0.62, dir.x - 0.48 * dir.y);
+    let lower = smooth(0.40, -0.70, dir.y);
+    let light = (0.30 + 0.70 * front) * (0.58 + 0.42 * lower);
+    let arc = out + 0.13 * dir.x * dir.y + 0.06 * dir.y;
+    let fade = smooth(1.0 + 1.0 * front, 0.20, out) * smooth(-1.25, -0.28, out);
+    let folds = (7.0 * arc + 0.7 * dir.x).cos();
+    (fade * light, folds)
+}
+
 fn skin(q: Vec3) -> (Vec3, f32) {
     let side = vec2(q.z, q.y);
     let grain = stubs(side + 0.3 * q.x, 0.55);
@@ -194,7 +270,39 @@ fn skin(q: Vec3) -> (Vec3, f32) {
     let blue = vec3(0.260, 0.420, 0.560).lerp(vec3(0.620, 0.660, 0.660), smooth(0.35, 0.0, back));
     let c = blue.lerp(vec3(0.520, 0.120, 0.018), smooth(1.55, 1.95, back));
     let c = vec3(0.075, 0.085, 0.105).lerp(c, smooth(-1.2, 0.2, on));
-    (c * (0.86 + 0.24 * grain), 0.12 * grain)
+    let (light, folds) = orbital(side);
+    let silver = vec3(0.61, 0.56, 0.46) * (0.90 + 0.10 * folds);
+    let colour = (c * (0.86 + 0.24 * grain)).lerp(silver, light);
+    let relief = 0.12 * grain * (1.0 - light) + (0.18 + 0.04 * folds) * light;
+    (colour, relief)
+}
+
+/// In iNaturalist 200370965, frame 353506088, the pale ring peaks
+/// about 35 px from the center at 938 px to the bill tip. Its apparent
+/// width at half brightness is ~3 px toward the bill, ~6 px behind.
+/// Allow for refraction. Keep the dark iris visible outside that ring.
+pub(crate) fn collarette(iris: Vec3, p: Vec2, pupil: f32) -> Vec3 {
+    let r = p.length();
+    let dir = p.normalize_or_zero();
+    // The pale band tapers on the bill side. Its edge follows the
+    // iris fibers, without carrying bright flecks across the dark zone.
+    let rear = 0.5 - 0.5 * dir.x;
+    let width = 0.021 + 0.020 * rear;
+    let offset = 0.056 + 0.006 * dir.y + 0.003 * clouds(dir * 2.0);
+    let band = smooth(1.45, 0.45, (r - pupil - offset).abs() / width);
+    let cream = vec3(0.30, 0.24, 0.16) * (0.52 + 0.48 * rear - 0.14 * dir.y);
+    // The warm brown is concentrated near the limbus. A broad change
+    // in pigment winds slightly as the fibers spread toward the rim.
+    let outer = smooth(0.58, 0.69, r) * smooth(0.93, 0.80, r);
+    let flow = Vec2::from_angle(1.6 * r).rotate(dir);
+    let bronze = vec3(0.044, 0.022, 0.010) * (0.83 + 0.17 * flow.x);
+    let dark = vec3(0.004, 0.002, 0.001) + 0.18 * iris.min(bronze);
+    // The reference turns from near-black to warm gray at roughly
+    // 1.6 times the cream ring radius. Keep the inner crescent dark
+    // and taper again at the limbus. This is an albedo estimate.
+    let edge = smooth(0.635, 0.83, r) * smooth(1.0, 0.91, r);
+    let ash = vec3(0.148, 0.136, 0.115) * (0.92 + 0.08 * flow.y);
+    (dark + outer * bronze + edge * ash).lerp(cream, band)
 }
 
 pub static ROADRUNNER: Kind = Kind {
@@ -270,26 +378,27 @@ pub static ROADRUNNER: Kind = Kind {
     },
     ball: 8.2,
     open: 5.1,
-    iris: vec3(0.070, 0.040, 0.020),
-    pupil: 0.44,
-    fleck: (vec3(0.150, 0.090, 0.040), 0.30),
+    iris: vec3(0.023, 0.012, 0.006),
+    // A daylight pupil inside the pale ring. Globe size remains an estimate.
+    pupil: 0.405,
+    fleck: (vec3(0.088, 0.054, 0.024), 0.22),
     lid: Lid {
-        ring: vec3(0.105, 0.115, 0.135),
-        bead: vec3(0.420, 0.420, 0.400),
+        ring: vec3(0.160, 0.150, 0.132),
+        bead: vec3(0.220, 0.205, 0.179),
         beads: 56.0,
-        bold: 0.15,
-        fat: 0.12,
-        corners: [0.22, 0.12],
-        shade: 0.14,
-        almond: [0.0, 1.0],
+        bold: 0.035,
+        fat: 0.075,
+        corners: [0.14, 0.21],
+        shade: 0.055,
+        almond: [0.08, 0.965],
     },
     plumes: &[[0.0, 3.0], [0.15, 5.0], [0.4, 9.0], [0.8, 14.0], [1.2, 21.0], [2.0, 27.0], [3.0, 32.0], [4.0, 34.0]],
     slim: 0.36,
-    bare: |_, q| stripe(q).0,
+    bare: |_, q| stripe(q).0.max(eyepatch(q)),
     brow: 0.35,
     throat: 0.0,
     sleek: 0.60,
-    crest: [0.24, 0.26, 17.0],
+    crest: CREST,
     shut: Shut {
         bend: 108.0,
         long: 192.0,
@@ -362,10 +471,10 @@ Toe { turn: 2.75, long: 0.82, fat: 0.92, bones: &[0.32, 0.22, 0.20, 0.26], web: 
     hunt: Hunt::Snatch,
     draft: 0.0,
     face: Face {
-        deep: 0.78,
+        deep: 0.73,
         hair: Some(hair),
         through: |q| slit(q, HOLE[0], HOLE[1], [0.8, 1.2]) - 2.0,
-        crown: 0.9,
+        closed: Some(contour),
         train: TRAIN,
         ..Face::PLAIN
     },
