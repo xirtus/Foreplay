@@ -8,7 +8,7 @@ use crate::beak::{Bill, Lid, clouds, seam, sheets, slit};
 use crate::coat::smooth;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
-    COVERT, Face, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
+    COVERT, Face, Hunt, Kind, Legs, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
 };
 use crate::fowl::{CURL, Fan};
 use crate::webfoot::{Foot, Toe};
@@ -46,10 +46,14 @@ fn paint(s: Spot) -> Vec3 {
         CURL => vec3(0.006, 0.012, 0.011) * tone,
         THIGH => grey * tone,
         _ => {
-            let green = vec3(0.005, 0.012, 0.008).lerp(vec3(0.008, 0.010, 0.022), 0.30 * smooth(1.6, 0.4, s.r));
-            let ring = smooth(0.60, 0.63, s.q + 0.02 * odd);
-            let breast = smooth(0.72, 0.76, s.q + 0.03 * odd);
-            let c = green.lerp(WHITE, ring).lerp(CHESTNUT * (0.85 + 0.4 * smooth(0.7, 1.0, s.u)), breast);
+            // Melanin stays dark. The colour that moves with the light comes from film.
+            let hood = vec3(0.0035, 0.0055, 0.0048);
+            // A narrow collar curves with the throat. Adjacent feather
+            // tips break its edges without broadening the entire band.
+            let collar = s.q + 0.010 * odd - 0.055 * smooth(1.7, 3.0, s.r);
+            let ring = smooth(0.603, 0.613, collar);
+            let breast = smooth(0.637, 0.647, collar);
+            let c = hood.lerp(WHITE, ring).lerp(CHESTNUT * (0.85 + 0.4 * smooth(0.7, 1.0, s.u)), breast);
             // Behind the breast grey flanks and a brown back, then black.
             let flank = smooth(1.10, 1.20, s.q + 0.08 * odd + 0.10 * (1.6 - s.r));
             let body = grey.lerp(BROWN * (0.7 + 0.3 * waves), 0.8 * smooth(1.05, 0.55, s.r + 0.2 * odd));
@@ -67,7 +71,7 @@ fn film(s: Spot) -> Vec2 {
         CURL => vec2(520.0, 0.020 * on),
         ARM_QUILL => vec2(470.0, 0.050 * on * smooth(0.40, 0.46, s.u) * smooth(0.89, 0.86, s.u)),
         COVERT | UPPER_COVERT | TERTIAL | HAND_QUILL | QUILL | LINING | TAIL | THIGH => Vec2::ZERO,
-        _ => vec2(546.0 - 26.0 * smooth(1.6, 0.4, s.r), 0.085 * on * smooth(0.62, 0.59, s.q)),
+        _ => vec2(546.0 - 26.0 * smooth(1.6, 0.4, s.r), 0.048 * on * smooth(0.61, 0.58, s.q)),
     }
 }
 
@@ -86,8 +90,14 @@ const CURLS: &[Fan] = &[Fan {
 
 const HOLE: [[f32; 2]; 2] = [[7.9, 15.3], [4.3, 15.3]];
 
-fn naked(_: Vec3) -> f32 {
-    -1.0
+const EYE: Vec2 = vec2(21.1, -31.0);
+const IRIS: Vec3 = vec3(0.046, 0.020, 0.009);
+
+// Bare roots are farther from the front corner because the vanes sweep back
+// across it. Estimated on the side view, in the same bill frame as the eye.
+fn naked(q: Vec3) -> f32 {
+    let d = vec2(q.y, q.z) - EYE;
+    1.0 - vec2(d.x / 3.6, (d.y - 1.0) / 5.6).length_squared()
 }
 
 /// Pale yellow with a green tinge, orange along its edge, and a dark saddle
@@ -115,7 +125,8 @@ fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
 }
 
 fn skin(q: Vec3) -> (Vec3, f32) {
-    (dye(q), 0.10 * clouds(vec2(q.z, q.y) * 0.6))
+    let colour = if naked(q) > 0.0 { BLACK } else { dye(q) };
+    (colour, 0.10 * clouds(vec2(q.z, q.y) * 0.6))
 }
 
 static ARM: Arm = Arm {
@@ -129,31 +140,55 @@ static ARM: Arm = Arm {
     size: 0.47,
 };
 
+/// Estimated cervical centres, in mm from the bill. The standing loft
+/// already curves into the shoulder. Follow that curve from the skull to
+/// the nape, moving gradually towards the back as the chest deepens.
+/// Each pair gives distance along the loft and fraction towards the back.
+#[must_use]
+pub fn neck(body: &crate::Loft) -> [Vec3; 7] {
+    [
+        (48.0, 0.14),
+        (56.0, 0.15),
+        (64.0, 0.17),
+        (72.0, 0.19),
+        (80.0, 0.22),
+        (88.0, 0.29),
+        (96.0, 0.41),
+    ]
+    .map(|(a, share)| body.slice(a).at.lerp(body.at(a, 0.0), share))
+}
+
 pub static MALLARD: Kind = Kind {
     name: "mallard drake",
     who: foreplay_eyes::AnimalEye::Mallard,
+    // Side profile checked against Frankyboy5, Mallard close-up.jpg
+    // (Wikimedia Commons, public domain). Sweep the throat and nape back
+    // together. Width and the turn into the chest are estimated. Keep
+    // that turn gradual so the inside of the bend never pinches shut.
     stand: Shape {
         line: &[
             [6.4, -2.7, 27.1, 4.3, 11.8],
-            [8.2, -6.6, 33.1, 6.2, 13.8],
-            [9.7, -10.8, 40.2, 8.6, 16.0],
-            [10.5, -15.2, 48.7, 12.6, 17.8],
-            [10.2, -19.0, 54.3, 14.9, 18.8],
-            [9.1, -23.6, 54.6, 17.9, 19.0],
-            [6.8, -27.8, 49.8, 17.3, 18.8],
-            [3.1, -31.3, 42.7, 17.3, 18.5],
-            [-1.8, -33.8, 36.1, 17.7, 18.5],
-            [-7.7, -35.2, 31.2, 18.1, 18.6],
-            [-14.0, -35.8, 28.8, 20.2, 19.2],
-            [-20.0, -36.2, 27.9, 26.6, 20.0],
-            [-26.1, -37.7, 26.1, 33.4, 21.2],
-            [-40.0, -41.0, 26.0, 40.0, 27.0],
-            [-49.7, -44.5, 31.8, 71.7, 39.1],
-            [-61.7, -55.4, 34.1, 90.0, 57.1],
-            [-75.0, -72.9, 40.6, 76.1, 63.7],
-            [-83.6, -91.5, 44.6, 60.2, 65.8],
-            [-88.0, -112.3, 46.4, 47.4, 63.7],
-            [-88.3, -134.3, 45.2, 37.2, 58.7],
+            [8.2, -6.6, 33.1, 5.8, 13.8],
+            [9.7, -10.8, 37.8, 7.0, 16.0],
+            [10.5, -15.2, 45.0, 7.8, 17.8],
+            [10.7, -20.5, 47.8, 8.5, 19.0],
+            [10.5, -26.2, 48.5, 9.4, 20.0],
+            [9.5, -31.8, 46.1, 10.5, 20.7],
+            [7.4, -36.6, 42.8, 11.6, 21.2],
+            [4.1, -40.5, 38.5, 12.1, 21.5],
+            [-0.2, -43.3, 33.5, 12.4, 21.4],
+            [-5.3, -44.9, 30.6, 12.6, 21.1],
+            [-11.0, -45.8, 30.0, 13.3, 20.7],
+            [-19.0, -46.5, 30.0, 15.0, 20.8],
+            [-28.0, -47.9, 30.0, 21.5, 22.8],
+            [-38.0, -50.4, 30.0, 35.0, 27.8],
+            [-48.0, -54.3, 30.0, 55.0, 38.0],
+            [-58.0, -60.2, 32.0, 76.0, 51.0],
+            [-67.0, -68.7, 35.0, 90.0, 60.0],
+            [-75.0, -80.5, 38.0, 88.0, 64.1],
+            [-81.0, -95.2, 41.0, 74.0, 65.5],
+            [-85.0, -112.3, 44.0, 61.0, 63.7],
+            [-87.0, -134.3, 45.2, 47.4, 58.7],
             [-85.9, -155.5, 37.4, 28.7, 49.6],
             [-86.0, -166.4, 26.6, 26.6, 34.0],
             [-86.0, -174.7, 21.3, 21.3, 34.9],
@@ -161,28 +196,32 @@ pub static MALLARD: Kind = Kind {
             [-86.0, -203.2, 5.3, 5.3, 38.1],
             [-86.0, -223.5, 4.0, 4.0, 40.3],
         ],
-        marks: [90.6, 178.7, 229.8],
+        marks: [97.9, 178.7, 229.8],
         bow: 0.43,
     },
+    // From first_pass/fly.py (start 0.12), with the sweep and depth
+    // refitted through the shoulder in the extended flight pose.
     fly: Shape {
         line: &[
             [6.4, -2.7, 27.1, 4.3, 11.8],
-            [8.2, -6.6, 33.1, 6.2, 13.8],
-            [9.7, -10.8, 40.2, 8.6, 16.0],
-            [10.5, -15.2, 48.7, 12.6, 17.8],
-            [10.2, -19.0, 54.3, 14.9, 18.8],
-            [9.1, -23.6, 54.6, 17.9, 19.0],
-            [7.0, -27.9, 49.8, 17.3, 18.8],
-            [3.8, -31.9, 42.7, 17.3, 18.5],
-            [-0.1, -35.7, 36.1, 17.7, 18.5],
-            [-4.6, -39.8, 31.2, 18.1, 18.6],
-            [-8.7, -44.6, 28.8, 20.2, 19.2],
-            [-11.8, -49.7, 27.9, 26.6, 20.0],
-            [-13.8, -55.7, 26.1, 34.5, 21.2],
-            [-15.5, -69.9, 26.0, 47.5, 27.0],
-            [-16.1, -80.2, 31.8, 64.0, 39.1],
-            [-16.9, -96.4, 34.1, 83.0, 56.0],
-            [-18.0, -118.3, 40.6, 76.1, 63.7],
+            [8.2, -6.6, 33.1, 5.8, 13.8],
+            [9.7, -10.8, 37.8, 7.0, 16.0],
+            [10.5, -15.2, 45.0, 7.8, 17.8],
+            [10.7, -20.5, 47.8, 8.5, 19.0],
+            [10.5, -26.2, 48.5, 9.4, 20.0],
+            [9.3, -31.8, 46.1, 10.5, 20.7],
+            [7.2, -36.8, 42.8, 11.6, 21.2],
+            [4.4, -41.6, 38.6, 12.2, 21.5],
+            [1.0, -46.4, 33.7, 13.1, 21.4],
+            [-2.7, -51.4, 29.5, 14.7, 21.1],
+            [-6.5, -57.0, 26.0, 17.1, 20.7],
+            [-10.0, -63.4, 23.6, 21.0, 21.5],
+            [-13.0, -70.7, 22.5, 29.0, 25.7],
+            [-15.1, -79.0, 23.6, 44.0, 35.1],
+            [-16.3, -88.0, 26.4, 62.0, 46.5],
+            [-17.0, -98.0, 30.4, 76.0, 56.8],
+            [-17.6, -109.0, 35.0, 80.0, 61.7],
+            [-18.1, -120.6, 40.6, 75.0, 64.3],
             [-19.0, -138.8, 44.6, 60.2, 65.8],
             [-20.1, -160.0, 46.4, 47.4, 63.7],
             [-21.2, -182.0, 45.2, 37.2, 58.7],
@@ -193,7 +232,7 @@ pub static MALLARD: Kind = Kind {
             [-24.6, -250.9, 5.3, 5.3, 53.3],
             [-25.6, -271.2, 4.0, 4.0, 56.4],
         ],
-        marks: [90.6, 178.7, 229.8],
+        marks: [89.0, 177.1, 228.2],
         bow: 0.43,
     },
     bill: Bill {
@@ -205,7 +244,7 @@ pub static MALLARD: Kind = Kind {
         bare: &[[4.3, 22.8], [-1.7, 22.4], [-7.4, 23.3], [-5.7, 18.7], [-4.4, 14.2], [-4.2, 10.2], [-5.3, 6.5], [-5.8, 4.8], [-3.0, 2.1]],
         root: &[[-20.0, -5.8], [60.0, -5.8]],
         wide: &[[-9.8, 12.0], [-0.7, 10.4], [9.5, 9.4], [19.7, 9.8], [32.4, 11.2], [39.1, 10.6], [42.6, 8.0], [45.2, 3.0]],
-        eye: vec2(21.1, -31.0),
+        eye: EYE,
         jaw: 11.0,
         horn,
         cut,
@@ -215,18 +254,20 @@ pub static MALLARD: Kind = Kind {
     },
     ball: 6.6,
     open: 3.6,
-    iris: vec3(0.0060, 0.0035, 0.0022),
+    iris: IRIS,
     pupil: 0.45,
-    fleck: (vec3(0.0060, 0.0035, 0.0022), 0.0),
+    fleck: (IRIS, 0.0),
+    // tools/first_pass/head.py: 41 by 29 points at about 0.18 mm per
+    // point, front corner 22 degrees low. Lid width and pigments estimated.
     lid: Lid {
-        ring: vec3(0.200, 0.160, 0.150),
-        bead: vec3(0.200, 0.160, 0.150),
+        ring: vec3(0.019, 0.014, 0.012),
+        bead: vec3(0.035, 0.025, 0.019),
         beads: 50.0,
         bold: 0.12,
-        fat: 0.20,
-        corners: [0.22, 0.12],
-        shade: 0.02,
-        almond: [0.42, 0.66],
+        fat: 0.10,
+        corners: [0.18, 0.16],
+        shade: 0.06,
+        almond: [0.38, 0.805],
     },
     plumes: &[[0.0, 3.0], [0.1, 4.5], [0.4, 6.0], [0.8, 9.0], [1.2, 18.0], [2.0, 26.0], [3.0, 32.0], [4.0, 36.0]],
     slim: 0.45,
@@ -307,3 +348,56 @@ pub static MALLARD: Kind = Kind {
     flipper: None,
     fowl: None,
 };
+
+#[test]
+fn mallard_lids_follow_the_measured_opening_and_clear_the_cornea() {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+    let bird = &MALLARD;
+    let edge = |a| bird.lid.at(a, 0.0, bird.ball, bird.open);
+    let diameter = |a| edge(a).0 + edge(a + PI).0;
+    let front = -22.0_f32.to_radians();
+    // Within one point of the side photograph in tools/first_pass/head.py.
+    assert!((diameter(front) - 41.0 * 0.18).abs() < 0.18);
+    assert!((diameter(front + FRAC_PI_2) - 29.0 * 0.18).abs() < 0.18);
+
+    let eye = bird.sight(7).anatomy;
+    for i in 0..360 {
+        let (radius, height, _) = edge(i as f32 * TAU / 360.0);
+        let lid = vec3(radius, 0.0, height);
+        let (surface, _) = eye.outer_point(lid);
+        let cornea = surface.length() * bird.ball / eye.globe_radius;
+        assert!(lid.length() >= cornea, "buried wet edge at {i} degrees");
+    }
+}
+
+#[test]
+fn mallard_neck_turns_gradually_into_the_chest() {
+    use std::f32::consts::PI;
+    for flying in [false, true] {
+        let body = MALLARD.trunk(flying);
+        let n = MALLARD.shape(flying).marks[0];
+        let path = neck(&body);
+        if flying {
+            assert_eq!(MALLARD.bones()[1], path[0]);
+        } else {
+            let joints = MALLARD.joints();
+            assert_eq!(joints[1], path[0]);
+            assert_eq!(joints[3], path[6]);
+            for pair in path.windows(2) {
+                assert!(pair[1].y < pair[0].y && pair[1].z < pair[0].z);
+            }
+        }
+
+        // A fold can start below the collar, beyond the end of the neck.
+        // Check the turn between successive 3 mm chords on both surfaces.
+        for j in 0..=8 {
+            let p = |a| body.at(a, PI * j as f32 / 8.0);
+            for i in (0.53 * n) as i32..(1.35 * n) as i32 {
+                let a = i as f32;
+                let turn = (p(a) - p(a - 3.0)).angle_between(p(a + 3.0) - p(a));
+                assert!(turn.to_degrees() < 20.0, "flight={flying}, station {a}, meridian {j}");
+            }
+        }
+    }
+}

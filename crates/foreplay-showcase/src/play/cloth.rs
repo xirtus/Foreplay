@@ -52,7 +52,7 @@ pub const STUFFS: [Stuff; 24] = [
     of("recycled silk", "recycled silk", 1.0, 0.18, 0.25),
     of("velvet", "velvet", 1.0, 0.95, 0.0),
     of("velour", "velour", 1.0, 0.80, 0.0),
-    of("lycra", "jersey", 2.4, 0.06, 0.38),
+    of("lycra", "jersey", 2.4, 0.14, 0.15),
     of("assuit", "canvas", 1.4, 0.10, 0.3),
     of("assuit club", "canvas", 1.4, 0.10, 0.3),
     of("fishnet", "canvas", 1.4, 0.10, 0.0),

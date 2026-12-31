@@ -94,6 +94,34 @@ pub(crate) const PAINT: Skull = Skull {
 impl Plan {
     /// A brown bear, dark or honey coloured, with a grizzled hump.
     pub fn bear(seed: u64) -> Self {
+        let mut plan = Self::bear_base(seed);
+        // Fill over the leading edge of the scapula, keeping the grizzly
+        // crest and leg pivots. Carry the loin back into the haunch instead
+        // of falling continuously from the crest to the rump. The slopes are
+        // visual estimates from iNaturalist 304474737 and 243001968.
+        let k = plan.skin.size;
+        for f in &mut plan.flesh {
+            if f.bone == CHEST && f.a.y > 0.84 * k {
+                f.a.z += 0.014 * k;
+                f.b.y += 0.009 * k;
+                f.rb += 0.004 * k;
+            } else if f.bone == LOIN && f.a.y > 0.8 * k {
+                f.a.y += 0.010 * k;
+                f.b.y += 0.045 * k;
+            } else if f.bone == PELVIS && f.a.y > 0.72 * k {
+                f.a.y += 0.061 * k;
+                f.b.y += 0.016 * k;
+            } else if plan.legs[..2].iter().any(|leg| leg.blade == Some(f.bone)) && f.a.y > 0.84 * k {
+                f.a.y += 0.027 * k;
+                f.a.z += 0.046 * k;
+                f.wide *= 1.32;
+            }
+        }
+        plan
+    }
+
+    /// The original grizzly frame, before species-specific adjustments.
+    pub(crate) fn bear_base(seed: u64) -> Self {
         let paw = |claw: f32, wide: f32| Paw {
             toes: 5,
             wide,
@@ -226,5 +254,25 @@ impl Plan {
             // Its trunk against its height, from a photograph of one that walks.
             .shorter(0.86),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_upper_blade_sits_under_the_bare_shoulder() {
+        let plan = Plan::bear(1);
+        let skeleton = plan.skeleton(0.008);
+        let mut count = 0;
+        for v in &skeleton.vertices {
+            let p = v.pos / plan.skin.size;
+            if p.y > 0.885 && (0.1..0.4).contains(&p.z) {
+                assert!(plan.outside(v.pos) < 0.0, "exposed shoulder at {p:?}");
+                count += 1;
+            }
+        }
+        assert!(count > 0);
     }
 }

@@ -32,7 +32,7 @@ use crate::wash::{Wash, rubbed};
 /// Another number whenever clothes made by older code should be made again.
 // 18 uses the hanger's adaptive settling. A full 30-frame settle can
 // leave different folds even with the same pattern, body and edge length.
-const MADE: u32 = 18;
+const MADE: u32 = 20;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.

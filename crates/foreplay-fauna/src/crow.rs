@@ -46,9 +46,9 @@ pub fn trunk(flying: bool) -> Loft {
     let mut line = vec![
         slice(3.0, 3.0, 9.0, 10.0, 8.0),
         slice(4.0, -4.0, 14.3, 15.0, 12.5),
-        slice(4.5, -15.0, 20.8, 22.0, 17.0),
-        slice(3.0, -30.0, 27.0, 28.0, 20.0),
-        slice(-4.0, -46.0, 32.5, 35.0, 23.0),
+        slice(4.5, -15.0, 20.2, 22.0, 17.0),
+        slice(3.0, -30.0, 24.0, 29.0, 20.0),
+        slice(-4.0, -46.0, 29.0, 36.0, 23.0),
         slice(-18.0, -62.0, 37.0, 42.0, 28.5),
         slice(-38.0, -80.0, 41.0, 47.0, 36.0),
         slice(-62.0, -102.0, 42.0, 50.0, 43.0),
@@ -61,6 +61,12 @@ pub fn trunk(flying: bool) -> Loft {
         slice(-196.0, -350.0, 4.0, 4.0, 29.0),
         slice(-228.0, -432.0, 2.5, 2.0, 37.0),
     ];
+    if !flying {
+        // A settled bird puffs the breast below the folded wing.
+        for (s, fullness) in line[5..12].iter_mut().zip([0., 4., 10., 13., 11., 6., 2.]) {
+            s.down += fullness;
+        }
+    }
     if flying {
         // Stretched out from the neck back, each part as long as it was.
         let was: Vec<Vec3> = line.iter().map(|s| s.at).collect();
@@ -75,40 +81,43 @@ pub fn trunk(flying: bool) -> Loft {
     Loft::new(&line, Vec3::Y)
 }
 
-/// The ridge, the line of the mouth and the underside of the bill: ahead of
-/// its root, and up.
+/// Large American crow. AVONET supplementary dataset 1 (10.6084/m9.figshare.16586228),
+/// AMNH 756373: 53.7 mm skull to tip and 15.4 mm wide at the front of the
+/// nostrils. The BirdLife species row gives 35.4 mm from there to the tip
+/// and 17.7 mm deep. The hidden attachment behind z=0 is not exposed bill.
+/// Intervening profiles estimated from adult iNaturalist 332736593, 72146982.
 pub const RIDGE: [[f32; 2]; 9] = [
-    [-6.0, 12.9],
-    [2.0, 12.1],
-    [9.0, 11.0],
-    [16.0, 9.4],
-    [24.0, 7.0],
-    [32.0, 3.9],
-    [39.0, 0.2],
-    [44.5, -4.3],
-    [48.0, -10.2],
+    [-6.0, 14.0],
+    [0.0, 13.7],
+    [9.0, 11.6],
+    [18.0, 9.3],
+    [27.0, 8.7],
+    [35.0, 7.3],
+    [42.0, 4.1],
+    [47.5, -0.7],
+    [50.0, -6.0],
 ];
 pub const MOUTH: [[f32; 2]; 9] = [
-    [-6.0, -1.2],
-    [2.0, 0.0],
-    [9.0, 0.6],
-    [16.0, 0.5],
-    [24.0, -0.6],
-    [32.0, -2.6],
-    [39.0, -5.2],
-    [44.0, -7.6],
-    [47.9, -10.0],
+    [-6.0, -1.4],
+    [0.0, -0.6],
+    [9.0, 0.1],
+    [18.0, 0.2],
+    [27.0, -0.1],
+    [35.0, -0.55],
+    [42.0, -1.75],
+    [47.0, -3.5],
+    [49.9, -5.9],
 ];
 pub const UNDER: [[f32; 2]; 9] = [
-    [-6.0, -6.9],
-    [2.0, -7.2],
-    [9.0, -7.8],
-    [16.0, -8.4],
-    [24.0, -9.0],
-    [31.0, -9.5],
-    [37.0, -9.7],
-    [42.0, -9.4],
-    [45.5, -9.1],
+    [-6.0, -7.1],
+    [0.0, -7.8],
+    [9.0, -8.4],
+    [18.0, -8.4],
+    [27.0, -7.7],
+    [35.0, -6.9],
+    [41.0, -6.1],
+    [45.0, -5.1],
+    [47.7, -4.0],
 ];
 
 /// The skin of one half of the bill: `v` from root to tip, `u` from the mouth
@@ -122,15 +131,18 @@ pub fn beak(upper: bool, u: f32, v: f32) -> Vec3 {
     let (s, c) = (h * PI * 0.5).sin_cos();
     let (up, out) = (s.max(0.0).powf(0.9), c.max(0.0).powf(0.80));
     let q = trail(&MOUTH, v).lerp(trail(edge, v), up);
-    let far = ((q.x + 6.0) / 54.0).clamp(0.0, 1.0);
-    let mut half = 9.6 * (1.0 - far.powf(1.7)).max(0.0).powf(0.85) + 0.25;
+    let far = ((q.x + 6.0) / 56.0).clamp(0.0, 1.0);
+    let mut half = 10.0 * (1.0 - far.powf(1.56)).max(0.0).powf(0.95) + 0.20;
     if upper {
         // A sharp ridge, and a cutting edge that overlaps the lower half.
         half *= 1.0 - 0.10 * smooth(0.55, 0.95, up);
     } else {
         half *= 0.93;
     }
-    vec3(side * half * out, q.y, q.x)
+    // A little lateral wear over the last third. Both cutting edges
+    // follow the same centreline, including the hook at full closure.
+    let drift = 0.52 * smooth(30.0, 50.0, q.x) - 0.17 * smooth(10.0, 30.0, q.x);
+    vec3(drift + side * half * out, q.y, q.x)
 }
 
 /// What the bristles over the nostrils lie on: from the brow forward, close
@@ -142,9 +154,9 @@ pub fn hood() -> Loft {
             slice(3.0, -12.0, 13.5, 6.0, 11.0),
             slice(2.5, -4.0, 12.6, 5.0, 10.8),
             slice(2.0, 4.0, 11.6, 4.0, 10.0),
-            slice(1.5, 12.0, 10.2, 3.0, 8.8),
-            slice(1.0, 20.0, 8.6, 2.0, 7.4),
-            slice(0.0, 28.0, 6.6, 1.0, 5.8),
+            slice(1.5, 12.0, 10.6, 3.0, 8.6),
+            slice(1.0, 20.0, 9.6, 2.0, 7.3),
+            slice(0.0, 28.0, 8.0, 1.0, 5.6),
             slice(-1.5, 36.0, 4.2, 1.0, 3.6),
         ],
         Vec3::Y,
@@ -157,8 +169,8 @@ pub fn bristles(l: &Loft) -> Vec<Feather3> {
         if r.abs() > 1.42 {
             return None;
         }
-        let long = 17.0 - 0.18 * a;
-        let mut f = vane(long, 1.7, 1.0);
+        let long = 15.6 - 0.11 * a - 2.4 * r.abs() + 3.4 * luck(a, r);
+        let mut f = vane(long, 0.92, 1.0);
         f.down = 0.0;
         let mut one = plume(vec2(a, r), BRISTLE, f, [0.4, 0.7], 1);
         // They close over the nostril from above.
@@ -217,9 +229,13 @@ pub fn covered(a: f32, r: f32) -> bool {
     x > 18.0 && x < 225.0 && r.abs() > top + 0.32 && r.abs() < low - 0.22
 }
 
-/// Distance from the middle of the eye, seen from the side.
+/// Millimetres ahead and above the centre of the eye in profile.
+fn orbit(p: Vec3) -> Vec2 {
+    vec2(p.z + 15.6, p.y - 9.6)
+}
+
 fn eyed(p: Vec3) -> f32 {
-    vec2(p.y - 9.6, p.z + 15.6).length()
+    orbit(p).length()
 }
 
 /// Middle of the left ball, by the skin there.
@@ -286,9 +302,33 @@ pub fn dress(body: &Loft, flying: bool) -> Vec<Feather3> {
         one.rise[1] *= smooth(4.0, 12.0, from);
         // Away round the eye.
         let up = if r.abs() < 1.3 { -1.0 } else { 1.0 };
-        one.aim = r.signum() * up * 0.18 * smooth(12.0, 7.0, from);
+        one.aim = r.signum() * up * 0.31 * smooth(15.0, 7.0, from);
+        // The superciliary feathers run up and back from the bill.
+        // Raise the existing crown rows over the sloping lid, tapering
+        // out into both the temple and the nasal bristles.
+        let eye = orbit(p);
+        let band = eye.y - (6.2 - 0.36 * eye.x);
+        let brow =
+            smooth(-9.0, -2.5, eye.x) * smooth(13.0, 7.0, eye.x) * smooth(3.7, 0.6, band.abs());
+        one.rise[0] += 0.85 * brow;
+        one.rise[1] += 0.96 * brow;
+        one.aim -= r.signum() * 0.24 * brow;
         Some(one)
     });
+    // Trim the lores to the orbital fold after planting the rows. The
+    // shortest vane controls row spacing all the way around the head.
+    for f in &mut all {
+        if f.root.x > 34.0 {
+            continue;
+        }
+        let p = body.at(f.root.x, f.root.y);
+        if p.z > -15.6 {
+            let under_brow = smooth(1.0, 4.6, orbit(p).y);
+            let trim = ((eyed(p) - 5.6 + 1.2 * under_brow).max(0.85) / f.vane.long).min(1.0);
+            f.vane.long *= trim;
+            f.vane.half = f.vane.half.map(|h| h * trim.sqrt());
+        }
+    }
     for side in [1.0f32, -1.0] {
         for i in 0..6 {
             let k = i as f32;
@@ -430,7 +470,7 @@ pub fn tint(f: &Feather3, u: f32, v: f32) -> Vec3 {
     let mixed = (f.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 44) as f32 * 1e-3;
     let own = luck(mixed, 5.0);
     let black = vec3(0.0085, 0.0082, 0.0092);
-    let blue = vec3(0.0074, 0.0090, 0.0132);
+    let blue = vec3(0.0060, 0.0105, 0.0195);
     let violet = vec3(0.0088, 0.0084, 0.0136);
     let rim = smooth(0.70, 0.92, v.abs().max(u));
     (0.82 + 0.36 * own)
@@ -447,7 +487,9 @@ pub fn tint(f: &Feather3, u: f32, v: f32) -> Vec3 {
             THIGH => black,
             _ => {
                 let head = smooth(70.0, 30.0, f.root.x);
-                1.25 * black.lerp(blue.lerp(violet, 0.5), 0.60 + 0.2 * head)
+                let hackle = smooth(24.0, 52.0, f.root.x) * smooth(116.0, 88.0, f.root.x);
+                let gloss = smooth(0.22, 0.78, u) * (1.0 - rim);
+                black.lerp(blue, 0.50 + 0.25 * head) + blue * (1.7 * hackle * gloss * own)
             }
         }
 }
@@ -456,8 +498,8 @@ pub fn tint(f: &Feather3, u: f32, v: f32) -> Vec3 {
 #[must_use]
 pub fn horn(p: Vec3, h: f32) -> Vec3 {
     let streak = spots(vec2(p.z * 0.12, p.y * 1.6)) + 0.5 * spots(vec2(p.z * 0.5, p.y * 3.0));
-    let base = vec3(0.021, 0.021, 0.024) * (1.0 + 0.28 * streak);
-    base.lerp(vec3(0.060, 0.056, 0.052), 0.55 * smooth(0.16, 0.0, h))
+    let base = vec3(0.021, 0.024, 0.032) * (1.0 + 0.28 * streak);
+    base.lerp(vec3(0.006, 0.005, 0.006), 0.8 * smooth(0.11, 0.0, h))
         .lerp(vec3(0.050, 0.047, 0.046), 0.6 * smooth(40.0, 47.0, p.z))
 }
 
@@ -691,6 +733,32 @@ fn dyed(f: &Feather3, v: f32, _: Vec3, _: f32) -> Vec3 {
     tint(f, v, 0.45) * 1.25
 }
 
+/// Narrow folds around the globe, from the wet edge into the feather bed.
+#[must_use]
+pub fn eyelid(at: Vec3, n: Vec3, a: f32, t: f32) -> (Vec3, Vec3) {
+    let lid = crate::beak::Lid {
+        ring: vec3(0.010, 0.009, 0.011),
+        bead: vec3(0.032, 0.030, 0.033),
+        beads: 43.0,
+        bold: 0.33,
+        fat: 0.125,
+        corners: [0.025, 0.065],
+        shade: 0.244,
+        almond: [0.262, 0.925],
+    };
+    let [x, y] = crate::seabird::gazing(n);
+    let (r, h, colour) = lid.at(a, t, BALL, OPEN);
+    // Catch a little light along the lower, wet inner fold. The outer
+    // margin sinks into the crown where the brow overhangs the eye.
+    let edge = smooth(0.05, 0.20, t) * smooth(0.42, 0.21, t);
+    let fold = colour * (1.0 + edge * (0.9 - 0.65 * a.sin()));
+    let brow = smooth(0.1, 0.8, a.sin()) * smooth(0.45, 0.88, t);
+    (
+        at + n * h + (x * a.cos() + y * a.sin()) * r,
+        fold * (1.0 - 0.4 * brow),
+    )
+}
+
 /// Bill, bristles and eyes.
 fn face(c: &mut Clay, body: &Loft) {
     for upper in [true, false] {
@@ -711,7 +779,12 @@ fn face(c: &mut Clay, body: &Loft) {
         };
         let start = c.count();
         c.sheet(16, 18, &grid, out, [0.34, 0.0], |_| only(SKULL));
+        let inside = c.count();
         c.palate(16, 18, &grid, upper, 0.16);
+        // The mouth lining of an adult is dark even at full gape.
+        for v in &mut c.body.vertices[inside..] {
+            v.colour *= vec3(0.032, 0.095, 0.16);
+        }
         if !upper {
             c.bill(start, grid[0].0.with_x(0.0));
         }
@@ -722,7 +795,7 @@ fn face(c: &mut Clay, body: &Loft) {
         .filter_map(|mut f| {
             let mixed = (f.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 44) as f32 * 1e-3;
             f.vane.half = f.vane.half.map(|h| h * 1.5);
-            (luck(mixed, 9.0) < 0.35).then_some(f)
+            (luck(mixed, 9.0) < 0.50).then_some(f)
         })
         .collect();
     let dark = |_: Vec3, _: f32, _: f32| Some(Vec3::splat(0.010));
@@ -733,6 +806,10 @@ fn face(c: &mut Clay, body: &Loft) {
         let flip = vec3(side, 1.0, 1.0);
         let (at, n) = (at * flip, n * flip);
         c.eye(AnimalEye::Crow, SKULL, at, [n * BALL, Vec3::Z], OPEN / BALL);
+        let folds: Vec<_> = (0..37 * 9)
+            .map(|k| eyelid(at, n, (k % 37) as f32 * TAU / 36.0, (k / 37) as f32 / 8.0))
+            .collect();
+        c.sheet(36, 8, &folds, |_| n, [0.42, 0.0], |_| only(SKULL));
     }
 }
 
@@ -1078,21 +1155,25 @@ impl Walk {
         let go = smooth(0.03, 0.25, self.speed);
         let beat = self.phase * TAU;
         // Low on its legs when it walks, and rolling from foot to foot.
-        let sink = -9.0 * go - 1.2 * go * (2.0 * beat).cos() - 14.0 * down;
+        let alert = (1.0 - go) * smooth(0.70, 0.0, down);
+        let sink = 4.8 * alert - 9.0 * go - 1.2 * go * (2.0 * beat).cos() - 14.0 * down;
         let hip = rest[0] + vec3(-3.0 * go * beat.sin(), sink, 0.0);
         let breath = 0.008 * (self.time * 3.4).sin();
-        let trunk = Quat::from_rotation_x(0.95 * down + 0.05 * go + breath)
+        // Lift the chest over the same planted feet, draw the nape back
+        // and counter-rotate the tail. Release before a stride or stab.
+        let trunk = Quat::from_rotation_x(-0.045 * alert + 0.95 * down + 0.05 * go + breath)
             * Quat::from_rotation_z(0.07 * go * beat.sin());
         let nod = 0.17 * go * (2.0 * beat + 0.8).sin();
         let nape = trunk
             * Quat::from_rotation_y(0.3 * self.look.x * (1.0 - down))
-            * Quat::from_rotation_x(0.45 * down + nod);
+            * Quat::from_rotation_x(0.45 * down + nod - 0.43 * alert);
         let free = 1.0 - down;
         let level = Quat::from_rotation_y(self.look.x * free)
-            * Quat::from_rotation_x(self.look.y * free + 1.05 * down);
+            * Quat::from_rotation_x(self.look.y * free + 1.05 * down - 0.038 * alert);
         let nape_at = hip + trunk * (rest[3] - rest[0]);
         let skull_at = nape_at + nape * (rest[1] - rest[3]);
-        let tail = trunk * Quat::from_rotation_x(0.10 * go * (2.0 * beat).sin() - 0.25 * down);
+        let tail = trunk
+            * Quat::from_rotation_x(0.09 * alert + 0.10 * go * (2.0 * beat).sin() - 0.25 * down);
         [
             (trunk, hip),
             (level, skull_at),
@@ -1150,7 +1231,8 @@ impl Walk {
             let sole_at = sole + vec3(-side * 6.0 * go, up * go, ahead * go);
             // The knee under the feathers takes part of every step.
             let mut hip_at = spine[0].1 + spine[0].0 * (hip - rest[0]);
-            hip_at.z += 0.55 * ahead * go;
+            // Bring the hidden knee over the planted foot at rest.
+            hip_at.z += 0.55 * ahead * go + 17.0 * (1.0 - go) * (1.0 - self.peck);
             let (a, b) = (hip.distance(hock), hock.distance(sole));
             let to = sole_at - hip_at;
             let far = to.length();
@@ -1183,7 +1265,7 @@ impl Walk {
 }
 
 fn tip(spine: &[(Quat, Vec3); 4], rest: &[Vec3; 10]) -> Vec3 {
-    let end = vec3(0.0, -10.2, 48.0);
+    let end = beak(true, 0.5, 1.0);
     spine[1].1 + spine[1].0 * (end - rest[1])
 }
 
@@ -1205,6 +1287,54 @@ mod tests {
     fn size(body: &Body, axis: usize) -> f32 {
         let on = body.vertices.iter().map(|v| v.pos[axis]);
         on.clone().fold(f32::MIN, f32::max) - on.fold(f32::MAX, f32::min)
+    }
+
+    #[test]
+    fn adult_bill_landmarks_and_cutting_edges() {
+        let tip = beak(true, 0.5, 1.0);
+        let at = |u| beak(true, u, 3.0 / 8.0);
+        assert!((tip.distance(beak(true, 0.5, 0.125)) - 53.7).abs() < 0.2);
+        assert!((tip.distance(at(0.5)) - 35.4).abs() < 0.2);
+        assert!((at(0.5).y - beak(false, 0.5, 0.375).y - 17.7).abs() < 0.1);
+        assert!((at(0.0).distance(at(1.0)) - 15.4).abs() < 0.2);
+        for i in 0..=80 {
+            let t = i as f32 / 80.0;
+            let upper = beak(true, 0.0, t);
+            let lower = beak(false, 0.0, t);
+            assert!(upper.x >= lower.x && (upper.y - lower.y).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn brow_shades_the_bill_side_and_leaves_the_pupil_clear() {
+        for flying in [false, true] {
+            let (at, n) = eye(&trunk(flying));
+            let opening = |a| (eyelid(at, n, a, 0.0).0 - at).reject_from(n).length();
+            assert!(opening(PI * 0.25) + 0.7 < opening(PI * 0.75));
+            for i in 0..64 {
+                let a = TAU * i as f32 / 64.0;
+                assert!(opening(a) > OPEN * 0.56);
+                assert!(eyelid(at, n, a, 1.0).0.is_finite());
+            }
+        }
+    }
+
+    #[test]
+    fn alert_to_foraging_keeps_feet_and_leg_lengths() {
+        let mut bird = Walk::new(Vec3::ZERO, 0.0, 0.0);
+        let start = bird.pose().joints;
+        assert!(start[1].1.y > 0.255);
+        for i in 0..=40 {
+            bird.peck = i as f32 / 40.0;
+            let pose = bird.pose().joints;
+            for k in [4, 7] {
+                assert!(pose[k + 2].1.distance(start[k + 2].1) < 1e-6);
+                for j in [k, k + 1] {
+                    let old = start[j].1.distance(start[j + 1].1);
+                    assert!((pose[j].1.distance(pose[j + 1].1) - old).abs() < 1e-5);
+                }
+            }
+        }
     }
 
     #[test]

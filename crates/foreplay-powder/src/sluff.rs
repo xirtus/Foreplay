@@ -112,7 +112,11 @@ impl Sluff {
             let r = [self.roll(), self.roll()];
             let at = s.feet() + ahead * ((r[0] - 0.6) * s.skis.length) + way * (0.4 + 0.8 * r[1]);
             let spot = Plank { x: at.x, z: at.z, along: (way.x, way.z), half: 0.5 * WIDE, wide: 0.5 * WIDE };
-            let kg = cover.scrape(land, &spot, 0.10, 1.0, 1.0);
+            // It lies on the ground there, which is not as high as their feet. Snow that is packed holds together.
+            let there = cover.column(land, at.x, at.z);
+            let gives = ((300.0 - there.rho) / 120.0).clamp(0.0, 1.0);
+            let at = at.with_y(there.top());
+            let kg = if gives > 0.0 { cover.scrape(land, &spot, 0.10 * gives, 1.0, 1.0) } else { 0.0 };
             self.took += kg;
             if kg > 0.0 {
                 self.parcels.push(Parcel { at, velocity: s.velocity * 0.35, kg, down, looked: (self.dice >> 8) as u8 % LOOKS, falls: false });
@@ -185,7 +189,7 @@ impl Sluff {
                 p.at.y = there.top();
             }
             // What it has gone over once gives little more.
-            if p.looked == 0 && down.length() > 0.55 && there.depth > 0.25 && p.kg < HEAVY {
+            if p.looked == 0 && down.length() > 0.55 && there.depth > 0.25 && there.rho < 300.0 && p.kg < HEAVY {
                 let way = v.with_y(0.0).normalize_or(Vec3::Z);
                 let spot = Plank { x: p.at.x, z: p.at.z, along: (way.x, way.z), half: 0.5 * WIDE, wide: 0.5 * WIDE };
                 let deep = TAKES * fast * dt * f32::from(LOOKS) / there.rho * (1.0 - there.loose / 0.3).max(0.3);
