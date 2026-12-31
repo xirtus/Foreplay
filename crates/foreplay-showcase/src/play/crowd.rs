@@ -2695,9 +2695,10 @@ impl PersonBody {
         }
         let mut pending_hand = None;
         if can_aside_thing {
-            if let (Some(Errand { spot, at_it: Some((since, _)) }), Some(hands), Some(l)) = (w.errand, &mut self.hands, &*lod) {
-                if w.bed.is_some() && !hands.is_at(&spot) {
-                    hands.start(stands, &spot, 7200.0);
+            if let (Some(Errand { spot, at_it: Some((since, long)) }), Some(hands), Some(l)) = (w.errand, &mut self.hands, &*lod) {
+                // (abed, or there before their body was)
+                if !hands.is_at(&spot) {
+                    hands.start(stands, &spot, if w.bed.is_some() { 7200.0 } else { long });
                 }
                 if let Some(plan) = hands.prepare(stands, &spot, since, close) {
                     if plan.share >= 1.0 {
@@ -2754,9 +2755,10 @@ impl PersonBody {
             m.draws(k, partner, &mut self.body, stands.clock, t, &laid.moved(here), close)
         } else if let Some(plan) = pending_hand {
             plan.finish(&mut self.body, t, Some(&laid.moved(here))).map(|(d, _)| d).unwrap_or_default()
-        } else if let (Some(Errand { spot, at_it: Some((since, _)) }), Some(hands)) = (w.errand, &mut self.hands) {
-            if w.bed.is_some() && !hands.is_at(&spot) {
-                hands.start(stands, &spot, 7200.0);
+        } else if let (Some(Errand { spot, at_it: Some((since, long)) }), Some(hands)) = (w.errand, &mut self.hands) {
+            // (abed, or there before their body was)
+            if !hands.is_at(&spot) {
+                hands.start(stands, &spot, if w.bed.is_some() { 7200.0 } else { long });
             }
             hands.draws(&mut self.body, stands, &spot, since, t, &laid.moved(here), close)
         } else {
@@ -3408,6 +3410,16 @@ mod tests {
         for d in &d1 {
             assert!(d.mesh.vertices.iter().all(|v| v.pos.iter().all(|x| x.is_finite())));
         }
+        // Somebody who sat down before their body was there is seen all the same.
+        let spot = (0..c.stands.stands.len()).find_map(|k| c.spot_for_player(c.stands.stands[k].at, 4.0)).expect("a free place");
+        for w in &mut c.walkers[1..] {
+            w.pos.x += 1000.0;
+        }
+        let w = &mut c.walkers[0];
+        (w.pos, w.yaw, w.inside, w.game) = (spot.at, spot.yaw, None, None);
+        w.errand = Some(Errand { spot, at_it: Some((20.0, 60.0)) });
+        let (d2, _) = c.draws(spot.at + Vec3::new(0.0, 1.6, 4.0), &world, 5.0);
+        assert!(!d2.is_empty(), "nobody sits there");
     }
 
     #[test]
