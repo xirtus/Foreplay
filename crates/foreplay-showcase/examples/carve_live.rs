@@ -3622,8 +3622,9 @@ fn main() {
     let mut rv_runner = cinema_mode.then(|| {
         let mut r = RealVideoCameraGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
         r.set_config(&queue, &rv_cfg);
-        // #1375 zero-readback resident external HDR seam: bind scene/plume Rgba16Float directly.
-        r.bind_external_inputs(&device, active_hdr_view, None, None, None);
+        // Retain internal `hdr_in_tex` populated by `rv.upload_frame(...)`: the scene/plume
+        // shaders write alpha = 1.0, whereas `cs_real_video_camera` reads linear depth and
+        // locked-UI sentinels from `hdr_in.a`.
         r
     });
     let rv_out_view = rv_runner
@@ -3911,7 +3912,7 @@ fn main() {
                 let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("carve_grand_cinema_warmup"),
                 });
-                rv.encode_resident(&mut warm_enc);
+                rv.encode_pass(&mut warm_enc);
                 if let Some(taa) = taa_runner.as_mut() {
                     taa.set_frame_index(&queue, k);
                     taa.encode_pass(&mut warm_enc);
