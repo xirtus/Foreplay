@@ -515,11 +515,11 @@ fn bat_dye(k: &Kind, at: &At) -> Dye {
     let m = vec3(at.q.x, at.q.y, at.q.z.abs());
     let (trunk, _) = loft(k.rings, m);
     let hide = smooth(1.5, 5.0, trunk);
-    let dark = vec3(0.052, 0.034, 0.030);
-    let bone = vec3(0.110, 0.048, 0.036);
+    let dark = vec3(0.021, 0.015, 0.014);
+    let bone = vec3(0.046, 0.025, 0.021);
     let near = smooth(3.0, 0.5, finger(m).0);
     let bare = mix(dark * (1.0 + 0.25 * noise(at.p * 260.0)), bone, near);
-    let brown = mix(vec3(0.210, 0.098, 0.042), vec3(0.290, 0.170, 0.088), smooth(0.3, -0.5, at.v));
+    let brown = mix(vec3(0.112, 0.060, 0.030), vec3(0.200, 0.135, 0.082), smooth(0.3, -0.5, at.v));
     let brown = brown * (1.0 + 0.22 * noise(at.p * 160.0));
     let face = smooth(192.0, 176.0, m.x);
     let ear = smooth(72.0, 62.0, m.y) * f32::from(m.x < 225.0);
@@ -528,7 +528,7 @@ fn bat_dye(k: &Kind, at: &At) -> Dye {
         colour: mix(brown, bare, skin),
         wet: 0.25 + 0.15 * skin,
         thin: 0.28 * hide * (1.0 - near),
-        fur: 0.0080 * (1.0 - skin),
+        fur: 0.0095 * (1.0 - skin),
     }
 }
 
