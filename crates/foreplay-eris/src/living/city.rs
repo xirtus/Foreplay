@@ -503,6 +503,33 @@ fn queued_arrives_pop(arrives: &[Household]) -> u64 {
     arrives.iter().map(|h| h.movers.len() as u64).sum()
 }
 
+/// Joins every scoped worker handle and returns the first panic payload if any panicked,
+/// ensuring all sibling threads complete before unwinding.
+fn join_all_scoped<T>(
+    handles: Vec<std::thread::ScopedJoinHandle<'_, T>>,
+) -> Result<Vec<T>, Box<dyn std::any::Any + Send>> {
+    let mut out = Vec::with_capacity(handles.len());
+    let mut first_panic = None;
+    for h in handles {
+        match h.join() {
+            Ok(val) => {
+                if first_panic.is_none() {
+                    out.push(val);
+                }
+            }
+            Err(payload) => {
+                if first_panic.is_none() {
+                    first_panic = Some(payload);
+                }
+            }
+        }
+    }
+    match first_panic {
+        Some(payload) => Err(payload),
+        None => Ok(out),
+    }
+}
+
 fn step_cohort_slice(
     base: usize,
     slice: &mut [Quarter],
@@ -2310,7 +2337,9 @@ impl City {
                 .is_some_and(|tt| tt.cohort_day < target_day)
             {
                 let next_d = self.two_tier.as_ref().expect("checked two_tier").cohort_day + 1;
-                self.step_cohorts_day(next_d);
+                if let Err(payload) = self.step_cohorts_day(next_d) {
+                    std::panic::resume_unwind(payload);
+                }
                 stepped_cohorts = true;
             }
 
@@ -2526,7 +2555,7 @@ impl City {
         }
     }
 
-    fn step_cohorts_day(&mut self, target_day: u32) {
+    fn step_cohorts_day(&mut self, target_day: u32) -> Result<(), Box<dyn std::any::Any + Send>> {
         let homes = match &self.ground {
             Ground::Grown { homes, .. } => *homes,
             Ground::Given(_) => 150,
@@ -2561,7 +2590,7 @@ impl City {
             if let Some(tt) = self.two_tier.as_mut() {
                 tt.cohort_day = target_day;
             }
-            return;
+            return Ok(());
         }
         let workers = resolve_cores(self.cores).min(total_quarters);
 
@@ -2586,9 +2615,14 @@ impl City {
             // `std::thread::scope`: zero summary copies, zero `Vec<Vec<_>>` chunk buffers,
             // and deterministic ascending quarter merge order (1-core == N-core bit-exact).
             let chunk_size = total_quarters.div_ceil(workers);
-            let chunk_results: Vec<(Vec<PendingDelta>, u64, u64)> = std::thread::scope(|scope| {
+            let chunk_results: Result<
+                Vec<(Vec<PendingDelta>, u64, u64)>,
+                Box<dyn std::any::Any + Send>,
+            > = std::thread::scope(|scope| {
                 let mut chunks = self.quarters.chunks_mut(chunk_size);
-                let first_slice = chunks.next().expect("non-empty quarters");
+                let Some(first_slice) = chunks.next() else {
+                    return Ok(Vec::new());
+                };
                 let mut handles = Vec::with_capacity(workers.saturating_sub(1));
                 for (i, slice) in chunks.enumerate() {
                     let base = (i + 1) * chunk_size;
@@ -2598,19 +2632,18 @@ impl City {
                         }),
                     );
                 }
-                let mut out = Vec::with_capacity(handles.len() + 1);
-                out.push(step_cohort_slice(
-                    0,
-                    first_slice,
-                    target_day,
-                    target_time,
-                    homes,
-                ));
-                for h in handles {
-                    out.push(h.join().expect("cohort day worker panicked"));
-                }
-                out
+                let first_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    step_cohort_slice(0, first_slice, target_day, target_time, homes)
+                }));
+                let rest = join_all_scoped(handles);
+                let first = first_res?;
+                let rest = rest?;
+                let mut out = Vec::with_capacity(1 + rest.len());
+                out.push(first);
+                out.extend(rest);
+                Ok(out)
             });
+            let chunk_results = chunk_results?;
 
             let pending_total: usize = chunk_results.iter().map(|(d, _, _)| d.len()).sum();
             let tt = self.two_tier.as_mut().expect("checked two_tier");
@@ -2642,6 +2675,7 @@ impl City {
             .saturating_add(total_births)
             .saturating_sub(total_deaths);
         tt.cohort_day = target_day;
+        Ok(())
     }
 
     /// Brings some quarters to a time, all at once, then lets people through.
@@ -4477,5 +4511,38 @@ mod wave6_tests {
         assert_eq!(c1.total_births, c4.total_births);
         assert_eq!(c1.total_deaths, c4.total_deaths);
         assert_eq!(c1.total_living, c4.total_living);
+    }
+
+    #[test]
+    fn join_all_scoped_preserves_order_and_returns_worker_panic_after_joining_all() {
+        let ok = std::thread::scope(|scope| {
+            let handles = (0..4usize).map(|i| scope.spawn(move || i * 10 + 1)).collect();
+            join_all_scoped(handles)
+        })
+        .expect("all workers succeed");
+        assert_eq!(ok, vec![1, 11, 21, 31]);
+
+        let finished = std::sync::atomic::AtomicBool::new(false);
+        let err = std::thread::scope(|scope| {
+            let f_ref = &finished;
+            let handles = vec![
+                scope.spawn(move || -> usize { panic!("cohort boom 42") }),
+                scope.spawn(move || {
+                    f_ref.store(true, Ordering::Release);
+                    99usize
+                }),
+            ];
+            join_all_scoped(handles)
+        })
+        .expect_err("panicking worker must return Err");
+        assert!(
+            finished.load(Ordering::Acquire),
+            "sibling worker must be joined before returning Err"
+        );
+        let msg = err
+            .downcast_ref::<&str>()
+            .copied()
+            .expect("original panic payload preserved");
+        assert_eq!(msg, "cohort boom 42");
     }
 }
