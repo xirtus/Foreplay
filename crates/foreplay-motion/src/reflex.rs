@@ -17,7 +17,7 @@
 //! the same curb.
 
 use crate::body::{heel_turn, heel_up};
-use crate::crutches::{Crutch, Crutches};
+use crate::crutches::{Arms, Crutch, Crutches};
 use crate::fall::{self, Fall, Stumbled};
 use crate::feeling::Feels;
 use crate::ik::{SOLE, two_bone};
@@ -529,12 +529,13 @@ impl Reflex {
 
     /// Gives them two crutches that fit, to spare the left (0) or the right (1) leg, or takes them
     /// away. For somebody who stands. They hold them where [`Self::holds`] says. On crutches
-    /// nobody trips yet, and [`crate::crutches::PACE`] is the pace they would choose.
-    pub fn on_crutches(&mut self, sk: &Skeleton, spares: Option<usize>) {
+    /// nobody trips yet, and [`crate::crutches::PACE`] is the pace they would choose. `arms` are
+    /// theirs, where those are not the skeleton's.
+    pub fn on_crutches(&mut self, sk: &Skeleton, spares: Option<usize>, arms: Option<Arms>) {
         if self.crutches.as_ref().map(|c| c.spares) == spares {
             return;
         }
-        self.crutches = spares.map(|k| Crutches::new(sk, k));
+        self.crutches = spares.map(|k| Crutches::with(sk, k, arms.unwrap_or_else(|| Crutches::arms(sk))));
         self.stance = None;
         if !self.shown.pos.is_empty() {
             self.was = Some((self.shown.clone(), self.flat.pos, self.flat.yaw, 0.0));
