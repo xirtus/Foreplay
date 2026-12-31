@@ -289,6 +289,36 @@ impl BallisticSolver {
             .events
     }
 
+    /// Predicts `(next_velocity, next_position)` for `proj` over `dt` seconds using the exact
+    /// same semi-implicit kinematics integrator as [`Self::step_projectile`] (sanitizing `dt`
+    /// and checking liveness/lifetime identically), without mutating `proj` or testing collisions.
+    #[inline]
+    pub fn predict_step(&self, proj: &Projectile, dt: f32) -> (Vec3, Vec3) {
+        let dt = safe_dt(dt, 10.0);
+        if !proj.alive || dt <= 0.0 {
+            return (
+                sanitize_vec3(proj.velocity, Vec3::ZERO),
+                sanitize_vec3(proj.position, Vec3::ZERO),
+            );
+        }
+        let age = sanitize_f32(proj.age, 0.0).max(0.0);
+        let max_lifetime = sanitize_f32(proj.max_lifetime, 0.0).max(0.0);
+        if age + dt > max_lifetime {
+            return (
+                sanitize_vec3(proj.velocity, Vec3::ZERO),
+                sanitize_vec3(proj.position, Vec3::ZERO),
+            );
+        }
+        integrate_projectile_kinematics(
+            proj.position,
+            proj.velocity,
+            self.gravity,
+            proj.gravity_scale,
+            proj.drag_k,
+            dt,
+        )
+    }
+
     /// Internal step supporting optional barrier preemption distance `barrier_limit_t`
     /// and returning exact `(target_index, pre_hit_health)` without cloning `targets`.
     pub(crate) fn step_projectile_internal(
@@ -994,6 +1024,35 @@ mod tests {
         );
         // Expected: 800 / (1 + 0.05 * 800 * 10) = 800 / 401 ≈ 1.9950125
         assert!((stiff.velocity.z - 800.0 / 401.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn predict_step_matches_step_projectile_free_flight_and_guards() {
+        let solver = BallisticSolver::default();
+        let mut proj = Projectile::new(7, 0, Vec3::new(1.0, 10.0, -2.0), Vec3::new(0.2, -0.4, 0.9), 620.0, 35.0, 500.0);
+        proj.drag_k = 0.015;
+        proj.gravity_scale = 1.25;
+        proj.max_lifetime = 2.0;
+
+        let dt = 1.0 / 120.0;
+        let (pred_vel, pred_pos) = solver.predict_step(&proj, dt);
+        let _ = solver.step_projectile(1, &mut proj, dt, &[], &mut []);
+        assert_eq!(proj.velocity, pred_vel);
+        assert_eq!(proj.position, pred_pos);
+
+        // Expiring step returns sanitized current state without advancing.
+        proj.age = 1.999;
+        let (exp_vel, exp_pos) = solver.predict_step(&proj, dt);
+        assert_eq!(exp_vel, proj.velocity);
+        assert_eq!(exp_pos, proj.position);
+
+        // Invalid dt values do not poison predicted kinematics.
+        for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 0.0] {
+            let (v, p) = solver.predict_step(&proj, bad_dt);
+            assert!(v.is_finite() && p.is_finite());
+            assert_eq!(v, proj.velocity);
+            assert_eq!(p, proj.position);
+        }
     }
 
     #[test]

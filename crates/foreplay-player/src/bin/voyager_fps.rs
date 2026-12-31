@@ -3999,6 +3999,7 @@ impl VoyagerSandbox {
             );
 
             // Check triangle world wall hit if projectile didn't already detonate on a target
+            let meta = VoyagerBallisticSolver::projectile_meta_of(proj);
             let seg = proj.position - prev;
             let seg_len = seg.length();
             if proj.alive && seg_len > 1e-4 {
@@ -4006,7 +4007,6 @@ impl VoyagerSandbox {
                     let hit_pt = prev + (seg / seg_len) * hit_d;
                     proj.position = hit_pt;
                     proj.alive = false;
-                    let meta = self.solver.projectile_meta(proj.id);
                     if let Some(m) = meta
                         && m.splash_radius_m > 0.0
                     {
@@ -4042,7 +4042,6 @@ impl VoyagerSandbox {
                 }
             }
 
-            let meta = self.solver.projectile_meta(proj.id);
             let is_flame = meta.is_some_and(|m| m.damage_kind == VoyagerDamageKind::Flame);
             let is_plasma = meta.is_some_and(|m| m.damage_kind == VoyagerDamageKind::Plasma);
             let is_rocket = meta.is_some_and(|m| m.splash_radius_m > 0.0);
@@ -11562,5 +11561,70 @@ mod tests {
             "LevelCity",
         ];
         assert_eq!(audit_fernbank_surface_strings(&strings), Ok(()));
+    }
+
+    #[test]
+    fn rocket_wall_impact_keeps_splash_damage_after_meta_ring_eviction() {
+        let mut sb = VoyagerSandbox::new();
+        sb.collider = WorldCollider::new();
+        sb.collider.push_floor_slab(Vec3::ZERO, 10.0);
+        sb.obstacles.clear();
+        sb.targets.clear();
+        sb.targets.push(VoyagerSandbox::make_armored_target(
+            42,
+            "Splash Target",
+            Vec3::new(1.5, 0.0, 0.0),
+            0.0,
+            None,
+        ));
+        let hp_before = sb.targets[0].hp;
+
+        let launcher = VoyagerWeaponArchetype::Launcher.spec();
+        let mut rocket = sb
+            .solver
+            .spawn_shot_projectiles(
+                &launcher,
+                VoyagerShotOrigin {
+                    shooter_id: 1,
+                    muzzle_position: Vec3::new(0.0, 0.15, 0.0),
+                    aim_direction: Vec3::NEG_Y,
+                    tick: 0,
+                },
+                0,
+                0.0,
+            )
+            .pop()
+            .expect("launcher rocket");
+        let rocket_id = rocket.id;
+
+        // Spawn 2,048+ additional rounds to guarantee the rocket is evicted from recent_meta.
+        let carbine = VoyagerWeaponArchetype::Carbine.spec();
+        for i in 1..=2_100u32 {
+            let _ = sb.solver.spawn_shot_projectiles(
+                &carbine,
+                VoyagerShotOrigin {
+                    shooter_id: 1,
+                    muzzle_position: Vec3::new(0.0, 5.0, 0.0),
+                    aim_direction: Vec3::Z,
+                    tick: u64::from(i),
+                },
+                i,
+                0.0,
+            );
+        }
+        assert_eq!(sb.solver.projectile_meta(rocket_id), None);
+        assert!(rocket.voyager_meta.is_some_and(|m| m.splash_radius_m > 0.0));
+
+        // Ensure rocket hits the floor slab cleanly on the next 120 Hz step.
+        rocket.position = Vec3::new(0.0, 0.1, 0.0);
+        rocket.velocity = Vec3::new(0.0, -50.0, 0.0);
+        sb.projectiles = vec![rocket];
+        sb.step_ballistics(VOYAGER_DT);
+
+        assert!(
+            sb.targets[0].hp < hp_before || !sb.targets[0].alive,
+            "evicted rocket hitting world geometry must still queue splash damage (hp {hp_before} -> {})",
+            sb.targets[0].hp
+        );
     }
 }
