@@ -177,6 +177,9 @@ pub(crate) const MALE: Skull = Skull {
     (Mid(HEAD), [0.0, -120.0, 78.0], [0.0, -90.0, 57.0], 21.0, 15.0, 1.10, 16.0),
     // The bridge of the muzzle: flat on top, from the stop to the nose.
     (Mid(HEAD), [0.0, -122.0, 54.5], [0.0, -20.0, 25.5], 18.0, 13.2, 1.70, 14.0),
+    // Over the middle of the nasal bones the projected 037_C_WOLF
+    // profile rises above that straight line. Blend into it at both ends.
+    (Mid(HEAD), [0.0, -48.0, 39.0], [0.0, -71.0, 46.0], 14.5, 14.5, 1.26, 8.0),
     // The upper jaw, deep and blunt, that widens under the eyes.
     (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 28.0, 25.0, 1.30, 12.0),
     // Lips that hang a little, full where the whiskers grow.
@@ -185,13 +188,14 @@ pub(crate) const MALE: Skull = Skull {
     // The loose fold of the upper lip before the corner of the mouth.
     (Side(HEAD), [32.0, -62.0, -9.5], [34.0, -90.0, -13.5], 13.0, 13.4, 1.0, 8.0),
     // Lower jaw: the chin, the body and its angle.
-    // It slopes: the lower lip lies behind the upper one and the chin
-    // farther back still, along the front of the jaw bone.
+    // The chin slopes back under the incisors of 037_C_WOLF. Keep its
+    // front behind the upper lip and carry the underside back in one arc.
+    // These are skin rows before drawn(), not measurements of the bone.
     (Mid(HEAD), [0.0, -12.5, -12.5], [0.0, -32.0, -22.5], 7.0, 18.0, 1.50, 4.0),
-    (Mid(HEAD), [0.0, -32.0, -22.5], [0.0, -50.0, -32.0], 18.0, 19.5, 1.36, 4.0),
+    (Mid(HEAD), [0.0, -34.0, -24.0], [0.0, -58.0, -34.5], 25.5, 19.5, 1.04, 9.0),
     // The upper lip hangs over it in front.
     (Mid(HEAD), [0.0, -11.0, -3.0], [0.0, -28.0, -4.0], 9.0, 12.0, 1.80, 5.0),
-    (Mid(HEAD), [0.0, -50.0, -32.0], [0.0, -94.0, -36.0], 18.0, 23.0, 1.22, 5.0),
+    (Mid(HEAD), [0.0, -58.0, -34.5], [0.0, -94.0, -36.0], 19.0, 23.0, 1.22, 2.0),
     (Side(HEAD), [19.0, -84.0, -27.0], [36.0, -166.0, -25.0], 14.0, 22.0, 1.0, 12.0),
     // The muscle that shuts the jaw: a round cushion behind the mouth, from the
     // cheekbone down to the angle of the jaw.
@@ -256,7 +260,7 @@ pub(crate) fn undrawn(q: bevy_math::Vec3) -> bevy_math::Vec3 {
 /// Where the coat paints the line between the lips, so far along the muzzle.
 pub(crate) fn lip(z: f32, male: bool) -> bevy_math::Vec3 {
     use crate::coat::Skin;
-    let p = [0.0, z, Skin::lip_line(z) - if male { Skin::MALE_LIP + 1.5 } else { 0.0 }];
+    let p = [0.0, z, Skin::lip_line(z) - if male { Skin::male_lip_drop(z) } else { 0.0 }];
     if male { MALE.at(drawn(p)) } else { SKULL.at(p) }.into()
 }
 
@@ -382,9 +386,10 @@ pub(crate) fn sheet(male: bool) -> Sheet {
         rump: [0.0, 0.680, -0.450],
         ear: [
             skull.at([60.0, -212.0, 112.0]),
-            skull.at([86.0, -217.0, 189.0]),
+            // Keep the male's pinna upright as the tip curls back.
+            skull.at(if male { [73.0, -192.0, 189.85] } else { [86.0, -217.0, 189.0] }),
         ],
-        ear_cup: [0.40, 2.35],
+        ear_cup: if male { [0.43, 2.16] } else { [0.40, 2.35] },
         tail: [[0.0, 0.680, -0.450], [0.0, 0.250, -0.570]],
         fore: [
             [0.040, 0.770, 0.140],

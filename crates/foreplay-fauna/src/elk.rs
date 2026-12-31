@@ -131,20 +131,25 @@ const TINES: &[Tine] = &[
     (8.70, [[0.035, 0.080, 0.070], [0.030, 0.180, 0.100], [0.000, 0.290, 0.090]], 0.013),
 ];
 
-/// A red stag's, at an elk's size: steeper, bent like a lyre, and with a crown
-/// of three points where an elk has a fork. Read by eye off photographs.
+/// A red stag's, at an elk's size: 876 mm along the beam and 131 mm round it
+/// above the bez tine are the means of 99 red deer (zenodo.org/records/18848660).
+/// Seen from the front it leaves the head sideways and turns up like a lyre,
+/// about one and a half times as wide as high, as on three stags photographed
+/// from ahead (iNaturalist 64532082, 242951625 and 321792336, CC BY). How far
+/// it leans back is read by eye. A crown of three points ends it, where an elk
+/// has a fork.
 #[rustfmt::skip]
 const STAG_BEAM: &Beam = &[
-    ([-0.010, -0.034, 0.006], 0.026), ([-0.004, -0.010, 0.004], 0.027), ([-0.001, -0.003, 0.004], 0.041), ([0.003, 0.004, 0.003], 0.032), ([0.030, 0.055, -0.014], 0.028), ([0.120, 0.180, -0.100], 0.026),
-    ([0.265, 0.350, -0.190], 0.024), ([0.370, 0.560, -0.235], 0.022), ([0.395, 0.760, -0.215], 0.021),
-    ([0.370, 0.880, -0.185], 0.013), ([0.330, 1.010, -0.160], 0.004),
+    ([-0.010, -0.034, 0.006], 0.026), ([-0.004, -0.010, 0.004], 0.027), ([-0.001, -0.003, 0.004], 0.041), ([0.003, 0.004, 0.003], 0.032), ([0.045, 0.038, -0.010], 0.028), ([0.200, 0.100, -0.085], 0.026),
+    ([0.365, 0.215, -0.165], 0.024), ([0.470, 0.400, -0.200], 0.022), ([0.490, 0.590, -0.185], 0.021),
+    ([0.455, 0.725, -0.155], 0.013), ([0.390, 0.835, -0.130], 0.004),
 ];
 #[rustfmt::skip]
 const STAG_TINES: &[Tine] = &[
     (4.00, [[0.060, 0.000, 0.115], [0.105, 0.040, 0.235], [0.110, 0.165, 0.310]], 0.017),
     (4.65, [[0.060, 0.010, 0.080], [0.105, 0.055, 0.150], [0.115, 0.145, 0.185]], 0.013),
-    (6.20, [[0.045, 0.030, 0.105], [0.060, 0.105, 0.185], [0.040, 0.235, 0.215]], 0.015),
-    (7.95, [[0.045, 0.080, 0.075], [0.075, 0.180, 0.115], [0.070, 0.290, 0.110]], 0.015),
+    (6.20, [[0.015, 0.045, 0.105], [0.015, 0.120, 0.180], [-0.010, 0.245, 0.205]], 0.015),
+    (7.95, [[-0.015, 0.080, 0.075], [-0.035, 0.170, 0.120], [-0.075, 0.270, 0.120]], 0.015),
     (8.15, [[0.010, 0.075, -0.070], [0.010, 0.165, -0.125], [-0.015, 0.265, -0.135]], 0.014),
 ];
 
@@ -487,10 +492,12 @@ impl Skin {
             return s;
         }
         let light = s.colour.dot(vec3(0.3, 0.6, 0.1));
-        let red = vec3(0.180, 0.105, 0.062).lerp(vec3(0.155, 0.098, 0.066), self.tint);
+        let red = vec3(0.215, 0.122, 0.070).lerp(vec3(0.180, 0.112, 0.073), self.tint);
         // Rutting, his mane is thicker than an elk's and hangs from the whole neck.
         s.hair += 0.55 * (s.hair - 0.030).max(0.0);
-        let dark = vec3(0.080, 0.049, 0.034);
+        // The mane is hardly darker than the back; belly and legs are.
+        let mane = smooth(0.62, 0.92, p.q.y) * smooth(0.10, 0.30, p.q.z);
+        let dark = vec3(0.080, 0.049, 0.034).lerp(vec3(0.165, 0.104, 0.068), mane);
         if p.on == bone::HEAD {
             let plain = vec3(0.170, 0.112, 0.076) * (0.55 + 1.9 * light);
             blend(&mut s.colour, plain, 0.62);
@@ -664,5 +671,34 @@ impl Skin {
             hair: hair * self.size,
             rough: 0.68,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Means of 99 red deer (zenodo.org/records/18848660): 876 mm long, 131 mm
+    /// round above the bez tine. The spread is that of three photographed ones.
+    #[test]
+    fn a_stag_carries_antlers_of_real_length_and_spread() {
+        let n = 16;
+        let mut mean = [0.0; 3];
+        for seed in 0..n {
+            let plan = Plan::stag(seed);
+            // From the burr on: before it, it is still in the skin.
+            let beam = &plan.antlers[0][16..];
+            let long: f32 = beam.windows(2).map(|w| w[0].0.distance(w[1].0)).sum();
+            let round = beam[28].1 * std::f32::consts::TAU;
+            let out = beam.iter().map(|p| p.0.x.abs()).fold(0.0, f32::max) * 2.0;
+            let high = beam.last().unwrap().0.y - beam[0].0.y;
+            for (sum, x) in mean.iter_mut().zip([long, round, out / high]) {
+                *sum += x / n as f32;
+            }
+        }
+        println!("{mean:?}");
+        assert!((mean[0] - 0.876).abs() < 0.05, "{} m long", mean[0]);
+        assert!((mean[1] - 0.131).abs() < 0.010, "{} m round", mean[1]);
+        assert!((1.2..1.7).contains(&mean[2]), "{} times as wide as high", mean[2]);
     }
 }

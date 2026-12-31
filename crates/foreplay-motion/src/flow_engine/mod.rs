@@ -13,8 +13,11 @@ pub mod aux_bridge;
 pub mod bus;
 pub mod distill_int8;
 pub mod engine;
+pub mod ensemble;
 pub mod features;
 pub mod flat_mlp;
+pub mod fpinst_dual;
+pub mod fpinst_gru;
 pub mod index;
 pub mod kdtree;
 pub mod layer;
@@ -40,6 +43,10 @@ pub use engine::{
     BorrowedLayer, FlowEngine, MAX_LAYERS, TransitionEnvelope, apply_choice_senses,
     from_choice_senses, transition_for_move,
 };
+pub use ensemble::{
+    EnsembleCombineMode, EnsembleError, FpinstEnsemble, FpinstEnsembleState,
+    MAX_ENSEMBLE_MEMBERS, eval_fpinst_ensemble_causal,
+};
 pub use features::{
     CausalFeatureState, DEFAULT_INIT_LAG4, DEFAULT_LEG_LEN, KIN_BASE_DIM, KIN72_DIM, LAG4_DIM,
     MIN_LEG_LEN, ROOT4_DIM, ROOT16_DIM, ROOT20_DIM, RootVariant, eval_fpinst_causal, pack_kin18,
@@ -51,6 +58,15 @@ pub use flat_mlp::{
     FPINST07_MAGIC, FPINST7H_MAGIC, FPINST08_IN, FPINST08_MAGIC, FPINST8H_MAGIC, FlatLayer,
     FlatMlp, FlatMlpError, Fpinst04Model, FpinstModel, FpinstSchema, LANE, MlpBatch8Scratch,
     MlpScratch, PhaseContactAux, SCRATCH_CAP, f16_to_f32, fast_silu, pad_lane,
+};
+pub use fpinst_dual::{
+    FLAG_IS_DUAL, FPINST10_IN, FPINST10_MAGIC, FPINST10_VERSION, FPINSTAH_MAGIC, FpinstDualModel,
+    FpinstDualSchema, FpinstDualState, MAX_DUAL_GRU_HIDDEN, MAX_DUAL_GRU_LAYERS, MAX_DUAL_IN_DIM,
+    MAX_DUAL_MLP_HIDDEN, MAX_DUAL_MLP_SIZES,
+};
+pub use fpinst_gru::{
+    FLAG_IS_GRU, FPINST09_IN, FPINST09_MAGIC, FPINST09_VERSION, FPINST9H_MAGIC, FpinstGruModel,
+    FpinstGruSchema, FpinstGruState, MAX_GRU_HIDDEN, MAX_GRU_IN_DIM, MAX_GRU_LAYERS,
 };
 pub use index::{FeatureIndex, SearchHit, SearchQuery};
 pub use kdtree::{BLOCK, F32Block, Q16Block, QuantizedSoaIndex};

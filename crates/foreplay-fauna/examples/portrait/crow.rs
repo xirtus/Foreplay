@@ -152,26 +152,15 @@ impl Crow {
                 [BALL, OPEN],
                 |p| p,
             );
-            let x = n.cross(Vec3::Y).normalize();
-            let y = x.cross(n);
-            // The rim of the lids, set with small pale beads.
-            for (big, fat, beads) in [(OPEN - 0.5, 0.32, 0.0f32), (OPEN, 0.34, 0.16)] {
-                let way: Vec<Vec3> = (0..=48)
-                    .map(|j| {
-                        let a = j as f32 / 48.0 * TAU;
-                        at + (x * a.cos() * 1.02 + y * a.sin() * 0.95) * big
-                            + n * ((BALL * BALL - big * big).max(0.0).sqrt() + 0.12)
-                    })
-                    .collect();
-                tube(
-                    &mut tris,
-                    LID,
-                    &way,
-                    |t| fat * (1.0 + beads * (t * TAU * 44.0).sin()),
-                    12,
-                    560,
-                );
-            }
+            sheet(&mut tris, LID, 144, 20, |u, v| {
+                let a = u * TAU;
+                let (p, colour) = eyelid(at, n, a, v);
+                let du = eyelid(at, n, a + 0.004, v).0 - eyelid(at, n, a - 0.004, v).0;
+                let dv = eyelid(at, n, a, (v + 0.01).min(1.0)).0
+                    - eyelid(at, n, a, (v - 0.01).max(0.0)).0;
+                let out = du.cross(dv).normalize_or(n);
+                corner(p, if out.dot(n) < 0.0 { -out } else { out }, colour)
+            });
         }
         if !whole {
             tris.retain(|t| t.kind != LID);
@@ -282,10 +271,7 @@ impl Crow {
             BARB => make(c.colour, c.colour * 0.5, 0.42, 0.030, c.n),
             MOSS => make(c.colour, c.colour * 0.6, 0.6, 0.02, c.n),
             SKIN => plain(Vec3::splat(0.007), 0.8, 0.008, c.n),
-            LID => {
-                let bead = (c.uv.y * 9.0).sin();
-                plain(Vec3::splat(0.017 + 0.007 * bead), 0.4, 0.03, c.n)
-            }
+            LID => plain(c.colour, 0.4, 0.03, c.n),
             UPPER | LOWER => {
                 let p = c.colour;
                 let h = c.uv.x;

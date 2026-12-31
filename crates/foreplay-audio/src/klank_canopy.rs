@@ -230,86 +230,320 @@ impl CanopyCwbvh8 {
         out_hits: &mut Vec<(f32, usize, Vec3)>,
     ) {
         out_hits.clear();
-        if self.nodes.is_empty() || max_dist <= 0.0 {
+        if self.nodes.is_empty() || max_dist.is_nan() || max_dist <= 0.0 || !origin.is_finite() || !dir.is_finite() {
             return;
         }
-        let inv_dir = Vec3::new(
-            if dir.x.abs() > 1e-8 {
-                1.0 / dir.x
-            } else {
-                1e8_f32.copysign(dir.x)
-            },
-            if dir.y.abs() > 1e-8 {
-                1.0 / dir.y
-            } else {
-                1e8_f32.copysign(dir.y)
-            },
-            if dir.z.abs() > 1e-8 {
-                1.0 / dir.z
-            } else {
-                1e8_f32.copysign(dir.z)
-            },
-        );
+        let inv_dir = Vec3::new(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
+        let use_factored = inv_dir.is_finite() && inv_dir.abs().max_element() <= 1e4;
+        let t_max = max_dist.min(f32::MAX);
+        let neg_x = inv_dir.x.is_sign_negative();
+        let neg_y = inv_dir.y.is_sign_negative();
+        let neg_z = inv_dir.z.is_sign_negative();
 
+        if !ray_aabb_intersects(
+            origin,
+            inv_dir,
+            neg_x,
+            neg_y,
+            neg_z,
+            self.root_min,
+            self.root_max,
+            t_max,
+        ) {
+            return;
+        }
+
+        let nodes = &self.nodes;
+        let proxies = &self.proxies;
         let mut stack = [0usize; 64];
         let mut sp = 1usize;
         stack[0] = 0;
 
         while sp > 0 {
             sp -= 1;
-            let node = &self.nodes[stack[sp]];
-            let p = Vec3::from_array(node.p);
-            let step = Vec3::new(
-                f32::from_bits(u32::from(node.e[0]) << 23),
-                f32::from_bits(u32::from(node.e[1]) << 23),
-                f32::from_bits(u32::from(node.e[2]) << 23),
+            let node = &nodes[stack[sp]];
+            let mut t_enter = [0.0_f32; 8];
+            let hit_mask = cwbvh8_node_slab_mask(
+                node,
+                origin,
+                inv_dir,
+                use_factored,
+                neg_x,
+                neg_y,
+                neg_z,
+                t_max,
+                &mut t_enter,
             );
+            if hit_mask == 0 {
+                continue;
+            }
 
-            for slot in 0..8 {
+            let mut inner = hit_mask & node.imask;
+            while inner != 0 {
+                let slot = inner.trailing_zeros() as usize;
+                inner &= inner - 1;
+                let child_idx = node.child_base_idx as usize + usize::from(node.meta[slot] & 0x1F);
+                if sp < stack.len() {
+                    stack[sp] = child_idx;
+                    sp += 1;
+                }
+            }
+
+            let mut leaves = hit_mask & !node.imask;
+            while leaves != 0 {
+                let slot = leaves.trailing_zeros() as usize;
+                leaves &= leaves - 1;
                 let m = node.meta[slot];
-                if m == 0 {
-                    continue;
-                }
-                let child_min = Vec3::new(
-                    p.x + f32::from(node.qlo_x[slot]) * step.x,
-                    p.y + f32::from(node.qlo_y[slot]) * step.y,
-                    p.z + f32::from(node.qlo_z[slot]) * step.z,
-                );
-                let child_max = Vec3::new(
-                    p.x + f32::from(node.qhi_x[slot]) * step.x,
-                    p.y + f32::from(node.qhi_y[slot]) * step.y,
-                    p.z + f32::from(node.qhi_z[slot]) * step.z,
-                );
-
-                if ray_aabb_hit(origin, inv_dir, child_min, child_max, max_dist).is_none() {
-                    continue;
-                }
-
-                let is_inner = (node.imask & (1u8 << slot)) != 0;
-                if is_inner {
-                    let child_idx = node.child_base_idx as usize + usize::from(m & 0x1F);
-                    if sp < stack.len() {
-                        stack[sp] = child_idx;
-                        sp += 1;
-                    }
-                } else {
-                    let tri_count = usize::from(m >> 5);
-                    let tri_off = usize::from(m & 0x1F);
-                    let start = node.prim_base_idx as usize + tri_off;
-                    let end = (start + tri_count).min(self.proxies.len());
-                    for prim_idx in start..end {
-                        let proxy = self.proxies[prim_idx];
-                        if let Some((t_hit, normal)) =
-                            ray_aabb_hit(origin, inv_dir, proxy.min, proxy.max, max_dist)
-                        {
-                            out_hits.push((t_hit, prim_idx, normal));
-                        }
+                let tri_count = usize::from(m >> 5);
+                let tri_off = usize::from(m & 0x1F);
+                let start = node.prim_base_idx as usize + tri_off;
+                let end = (start + tri_count).min(proxies.len());
+                for (offset, proxy) in proxies[start..end].iter().enumerate() {
+                    if let Some((t_hit, normal)) = ray_aabb_hit_octant(
+                        origin, inv_dir, neg_x, neg_y, neg_z, proxy.min, proxy.max, t_max,
+                    ) {
+                        out_hits.push((t_hit, start + offset, normal));
                     }
                 }
             }
         }
 
-        out_hits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        if out_hits.len() > 1 {
+            if out_hits.len() <= 16 {
+                for i in 1..out_hits.len() {
+                    let key = out_hits[i];
+                    let mut j = i;
+                    while j > 0 && out_hits[j - 1].0 > key.0 {
+                        out_hits[j] = out_hits[j - 1];
+                        j -= 1;
+                    }
+                    out_hits[j] = key;
+                }
+            } else {
+                out_hits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            }
+        }
+    }
+
+    /// Trace an acoustic ray against the `Cwbvh8` tree and return the closest intersected
+    /// proxy `(t_hit, proxy_idx, face_normal)` within `[0, max_dist]`, using leaves-first
+    /// tightening and front-to-back child ordering when more than one child is hit.
+    #[must_use]
+    pub fn trace_ray_closest(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max_dist: f32,
+    ) -> Option<(f32, usize, Vec3)> {
+        if self.nodes.is_empty() || max_dist.is_nan() || max_dist <= 0.0 || !origin.is_finite() || !dir.is_finite() {
+            return None;
+        }
+        let inv_dir = Vec3::new(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
+        let use_factored = inv_dir.is_finite() && inv_dir.abs().max_element() <= 1e4;
+        let mut t_best = max_dist.min(f32::MAX);
+        let neg_x = inv_dir.x.is_sign_negative();
+        let neg_y = inv_dir.y.is_sign_negative();
+        let neg_z = inv_dir.z.is_sign_negative();
+
+        if !ray_aabb_intersects(
+            origin,
+            inv_dir,
+            neg_x,
+            neg_y,
+            neg_z,
+            self.root_min,
+            self.root_max,
+            t_best,
+        ) {
+            return None;
+        }
+
+        let nodes = &self.nodes;
+        let proxies = &self.proxies;
+        let mut best: Option<(f32, usize, Vec3)> = None;
+        let mut stack = [(0usize, 0.0_f32); 64];
+        let mut sp = 1usize;
+        stack[0] = (0, 0.0);
+
+        while sp > 0 {
+            sp -= 1;
+            let (node_idx, node_t) = stack[sp];
+            if node_t > t_best {
+                continue;
+            }
+            let node = &nodes[node_idx];
+            let mut t_enter = [0.0_f32; 8];
+            let hit_mask = cwbvh8_node_slab_mask(
+                node,
+                origin,
+                inv_dir,
+                use_factored,
+                neg_x,
+                neg_y,
+                neg_z,
+                t_best,
+                &mut t_enter,
+            );
+            if hit_mask == 0 {
+                continue;
+            }
+
+            // Intersect hit leaf proxies first to shrink `t_best` before pushing inner children.
+            let mut leaves = hit_mask & !node.imask;
+            while leaves != 0 {
+                let slot = leaves.trailing_zeros() as usize;
+                leaves &= leaves - 1;
+                if t_enter[slot] > t_best {
+                    continue;
+                }
+                let m = node.meta[slot];
+                let tri_count = usize::from(m >> 5);
+                let tri_off = usize::from(m & 0x1F);
+                let start = node.prim_base_idx as usize + tri_off;
+                let end = (start + tri_count).min(proxies.len());
+                for (offset, proxy) in proxies[start..end].iter().enumerate() {
+                    let prim_idx = start + offset;
+                    if let Some((t_hit, normal)) = ray_aabb_hit_octant(
+                        origin, inv_dir, neg_x, neg_y, neg_z, proxy.min, proxy.max, t_best,
+                    ) && best.is_none_or(|(bt, bp, _)| {
+                        t_hit < bt || (t_hit == bt && prim_idx < bp)
+                    }) {
+                        t_best = t_hit;
+                        best = Some((t_hit, prim_idx, normal));
+                    }
+                }
+            }
+
+            // Push inner children far-to-near so top-of-stack is nearest (sort only when > 1 hit).
+            let mut inner = hit_mask & node.imask;
+            let count = inner.count_ones();
+            if count == 1 {
+                let slot = inner.trailing_zeros() as usize;
+                let te = t_enter[slot];
+                if te <= t_best && sp < stack.len() {
+                    let child_idx =
+                        node.child_base_idx as usize + usize::from(node.meta[slot] & 0x1F);
+                    stack[sp] = (child_idx, te);
+                    sp += 1;
+                }
+            } else if count > 1 {
+                let mut tmp = [(0usize, 0.0_f32); 8];
+                let mut n = 0usize;
+                while inner != 0 {
+                    let slot = inner.trailing_zeros() as usize;
+                    inner &= inner - 1;
+                    let te = t_enter[slot];
+                    if te <= t_best {
+                        let child_idx =
+                            node.child_base_idx as usize + usize::from(node.meta[slot] & 0x1F);
+                        tmp[n] = (child_idx, te);
+                        n += 1;
+                    }
+                }
+                for i in 1..n {
+                    let key = tmp[i];
+                    let mut j = i;
+                    while j > 0 && tmp[j - 1].1 < key.1 {
+                        tmp[j] = tmp[j - 1];
+                        j -= 1;
+                    }
+                    tmp[j] = key;
+                }
+                for &item in &tmp[..n] {
+                    if sp < stack.len() {
+                        stack[sp] = item;
+                        sp += 1;
+                    }
+                }
+            }
+        }
+
+        best
+    }
+
+    /// Return `true` if any proxy in the `Cwbvh8` tree intersects `(origin + t * dir)`
+    /// within `[0, max_dist]`, exiting immediately on the first hit.
+    #[must_use]
+    pub fn is_occluded(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> bool {
+        if self.nodes.is_empty() || max_dist.is_nan() || max_dist <= 0.0 || !origin.is_finite() || !dir.is_finite() {
+            return false;
+        }
+        let inv_dir = Vec3::new(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
+        let use_factored = inv_dir.is_finite() && inv_dir.abs().max_element() <= 1e4;
+        let t_max = max_dist.min(f32::MAX);
+        let neg_x = inv_dir.x.is_sign_negative();
+        let neg_y = inv_dir.y.is_sign_negative();
+        let neg_z = inv_dir.z.is_sign_negative();
+
+        if !ray_aabb_intersects(
+            origin,
+            inv_dir,
+            neg_x,
+            neg_y,
+            neg_z,
+            self.root_min,
+            self.root_max,
+            t_max,
+        ) {
+            return false;
+        }
+
+        let nodes = &self.nodes;
+        let proxies = &self.proxies;
+        let mut stack = [0usize; 64];
+        let mut sp = 1usize;
+        stack[0] = 0;
+
+        while sp > 0 {
+            sp -= 1;
+            let node = &nodes[stack[sp]];
+            let mut t_enter = [0.0_f32; 8];
+            let hit_mask = cwbvh8_node_slab_mask(
+                node,
+                origin,
+                inv_dir,
+                use_factored,
+                neg_x,
+                neg_y,
+                neg_z,
+                t_max,
+                &mut t_enter,
+            );
+            if hit_mask == 0 {
+                continue;
+            }
+
+            let mut leaves = hit_mask & !node.imask;
+            while leaves != 0 {
+                let slot = leaves.trailing_zeros() as usize;
+                leaves &= leaves - 1;
+                let m = node.meta[slot];
+                let tri_count = usize::from(m >> 5);
+                let tri_off = usize::from(m & 0x1F);
+                let start = node.prim_base_idx as usize + tri_off;
+                let end = (start + tri_count).min(proxies.len());
+                for proxy in &proxies[start..end] {
+                    if ray_aabb_intersects(
+                        origin, inv_dir, neg_x, neg_y, neg_z, proxy.min, proxy.max, t_max,
+                    ) {
+                        return true;
+                    }
+                }
+            }
+
+            let mut inner = hit_mask & node.imask;
+            while inner != 0 {
+                let slot = inner.trailing_zeros() as usize;
+                inner &= inner - 1;
+                let child_idx = node.child_base_idx as usize + usize::from(node.meta[slot] & 0x1F);
+                if sp < stack.len() {
+                    stack[sp] = child_idx;
+                    sp += 1;
+                }
+            }
+        }
+
+        false
     }
 }
 
@@ -521,7 +755,161 @@ fn quantize_child_bounds(
     node.qhi_z[slot] = qhi.z as u8;
 }
 
-fn ray_aabb_hit(
+/// Evaluate all 8 child slabs of a `CanopyCwbvh8Node` in an 8-wide auto-vectorized pass,
+/// factoring `origin_scaled = (p - origin) * inv_dir` and `step_scaled = exp2(e) * inv_dir`
+/// once per node and pre-selecting ray-octant `(lo, hi)` arrays so each child slab reduces
+/// to 6 FMAs with zero `min(t0, t1)`/`max(t0, t1)` swaps.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn cwbvh8_node_slab_mask(
+    node: &CanopyCwbvh8Node,
+    origin: Vec3,
+    inv_dir: Vec3,
+    use_factored: bool,
+    neg_x: bool,
+    neg_y: bool,
+    neg_z: bool,
+    t_max: f32,
+    out_t_enter: &mut [f32; 8],
+) -> u8 {
+    let (lo_x, hi_x) = if neg_x {
+        (&node.qhi_x, &node.qlo_x)
+    } else {
+        (&node.qlo_x, &node.qhi_x)
+    };
+    let (lo_y, hi_y) = if neg_y {
+        (&node.qhi_y, &node.qlo_y)
+    } else {
+        (&node.qlo_y, &node.qhi_y)
+    };
+    let (lo_z, hi_z) = if neg_z {
+        (&node.qhi_z, &node.qlo_z)
+    } else {
+        (&node.qlo_z, &node.qhi_z)
+    };
+
+    let ex = f32::from_bits(u32::from(node.e[0]) << 23);
+    let ey = f32::from_bits(u32::from(node.e[1]) << 23);
+    let ez = f32::from_bits(u32::from(node.e[2]) << 23);
+
+    let mut t_exit = [0.0_f32; 8];
+    let sx = ex * inv_dir.x;
+    let sy = ey * inv_dir.y;
+    let sz = ez * inv_dir.z;
+    let ox = (node.p[0] - origin.x) * inv_dir.x;
+    let oy = (node.p[1] - origin.y) * inv_dir.y;
+    let oz = (node.p[2] - origin.z) * inv_dir.z;
+    let factored_ok = use_factored
+        && sx.is_finite()
+        && sy.is_finite()
+        && sz.is_finite()
+        && ox.is_finite()
+        && oy.is_finite()
+        && oz.is_finite();
+
+    if factored_ok {
+        // Conservative per-node rounding bound covering factored FMA cancellation so internal
+        // CWBVH8 slabs never falsely miss or overestimate `t_enter` in `trace_ray_closest`.
+        let err = (ox.abs() + 255.0 * sx.abs())
+            .max(oy.abs() + 255.0 * sy.abs())
+            .max(oz.abs() + 255.0 * sz.abs())
+            * (4.0 * f32::EPSILON);
+
+        for i in 0..8 {
+            let tmin_x = f32::from(lo_x[i]).mul_add(sx, ox);
+            let tmax_x = f32::from(hi_x[i]).mul_add(sx, ox);
+            let tmin_y = f32::from(lo_y[i]).mul_add(sy, oy);
+            let tmax_y = f32::from(hi_y[i]).mul_add(sy, oy);
+            let tmin_z = f32::from(lo_z[i]).mul_add(sz, oz);
+            let tmax_z = f32::from(hi_z[i]).mul_add(sz, oz);
+            let te = 0.0_f32.max(tmin_x).max(tmin_y).max(tmin_z);
+            let tx = t_max.min(tmax_x).min(tmax_y).min(tmax_z);
+            out_t_enter[i] = 0.0_f32.max(te - err);
+            t_exit[i] = tx + err;
+        }
+    } else {
+        // Exact dequantized path for axis-aligned (`inv_dir = ±Inf`) and near-axis-aligned
+        // (`|inv_dir| > 1e4`) rays: avoids cancellation and `(+Inf) + (-Inf) = NaN`.
+        let p = node.p;
+        for i in 0..8 {
+            let tmin_x = (p[0] + f32::from(lo_x[i]) * ex - origin.x) * inv_dir.x;
+            let tmax_x = (p[0] + f32::from(hi_x[i]) * ex - origin.x) * inv_dir.x;
+            let tmin_y = (p[1] + f32::from(lo_y[i]) * ey - origin.y) * inv_dir.y;
+            let tmax_y = (p[1] + f32::from(hi_y[i]) * ey - origin.y) * inv_dir.y;
+            let tmin_z = (p[2] + f32::from(lo_z[i]) * ez - origin.z) * inv_dir.z;
+            let tmax_z = (p[2] + f32::from(hi_z[i]) * ez - origin.z) * inv_dir.z;
+            out_t_enter[i] = 0.0_f32.max(tmin_x).max(tmin_y).max(tmin_z);
+            t_exit[i] = t_max.min(tmax_x).min(tmax_y).min(tmax_z);
+        }
+    }
+
+    let mut hit_mask = 0u8;
+    for i in 0..8 {
+        hit_mask |= u8::from(out_t_enter[i] <= t_exit[i] && node.meta[i] != 0) << i;
+    }
+    hit_mask
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn ray_aabb_intersects(
+    origin: Vec3,
+    inv_dir: Vec3,
+    neg_x: bool,
+    neg_y: bool,
+    neg_z: bool,
+    bmin: Vec3,
+    bmax: Vec3,
+    t_max: f32,
+) -> bool {
+    let t0 = (bmin - origin) * inv_dir;
+    let t1 = (bmax - origin) * inv_dir;
+    let (tmin_x, tmax_x) = if neg_x { (t1.x, t0.x) } else { (t0.x, t1.x) };
+    let (tmin_y, tmax_y) = if neg_y { (t1.y, t0.y) } else { (t0.y, t1.y) };
+    let (tmin_z, tmax_z) = if neg_z { (t1.z, t0.z) } else { (t0.z, t1.z) };
+    let t_enter = 0.0_f32.max(tmin_x).max(tmin_y).max(tmin_z);
+    let t_exit = t_max.min(tmax_x).min(tmax_y).min(tmax_z);
+    t_enter <= t_exit
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn ray_aabb_hit_octant(
+    origin: Vec3,
+    inv_dir: Vec3,
+    neg_x: bool,
+    neg_y: bool,
+    neg_z: bool,
+    bmin: Vec3,
+    bmax: Vec3,
+    t_max: f32,
+) -> Option<(f32, Vec3)> {
+    let t0 = (bmin - origin) * inv_dir;
+    let t1 = (bmax - origin) * inv_dir;
+    let (tmin_x, tmax_x) = if neg_x { (t1.x, t0.x) } else { (t0.x, t1.x) };
+    let (tmin_y, tmax_y) = if neg_y { (t1.y, t0.y) } else { (t0.y, t1.y) };
+    let (tmin_z, tmax_z) = if neg_z { (t1.z, t0.z) } else { (t0.z, t1.z) };
+    let t_enter = 0.0_f32.max(tmin_x).max(tmin_y).max(tmin_z);
+    let t_exit = t_max.min(tmax_x).min(tmax_y).min(tmax_z);
+    if t_enter > t_exit {
+        return None;
+    }
+    // Demote NaN grazing lanes (0.0 * ±Inf) to -Inf so the true entry axis wins normal selection.
+    let tx = f32::NEG_INFINITY.max(tmin_x);
+    let ty = f32::NEG_INFINITY.max(tmin_y);
+    let tz = f32::NEG_INFINITY.max(tmin_z);
+    let normal = if tx >= ty && tx >= tz {
+        Vec3::new(if neg_x { 1.0 } else { -1.0 }, 0.0, 0.0)
+    } else if ty >= tz {
+        Vec3::new(0.0, if neg_y { 1.0 } else { -1.0 }, 0.0)
+    } else {
+        Vec3::new(0.0, 0.0, if neg_z { 1.0 } else { -1.0 })
+    };
+    Some((t_enter, normal))
+}
+
+#[cfg(test)]
+fn ray_aabb_hit_scalar_ref(
     origin: Vec3,
     inv_dir: Vec3,
     bmin: Vec3,
@@ -2103,6 +2491,465 @@ mod tests {
             "[klank_canopy] parity rms_diff={rms_diff:.3e} max_abs={max_abs_diff:.3e} max_ulp={max_ulp} | bench {bench_frames} frames: unhoisted={ref_ms:.3} ms ({:.2} ns/f), hoisted={opt_ms:.3} ms ({:.2} ns/f), speedup={speedup:.2}x",
             best_ref_ns / bench_frames as f64,
             best_opt_ns / bench_frames as f64,
+        );
+    }
+
+    /// Verbatim pre-optimization scalar CWBVH8 reference used for exact hit parity & benchmarking.
+    fn trace_ray_hits_scalar_ref(
+        bvh: &CanopyCwbvh8,
+        origin: Vec3,
+        dir: Vec3,
+        max_dist: f32,
+        out_hits: &mut Vec<(f32, usize, Vec3)>,
+    ) {
+        out_hits.clear();
+        if bvh.nodes.is_empty() || max_dist <= 0.0 {
+            return;
+        }
+        let inv_dir = Vec3::new(
+            if dir.x.abs() > 1e-8 {
+                1.0 / dir.x
+            } else {
+                1e8_f32.copysign(dir.x)
+            },
+            if dir.y.abs() > 1e-8 {
+                1.0 / dir.y
+            } else {
+                1e8_f32.copysign(dir.y)
+            },
+            if dir.z.abs() > 1e-8 {
+                1.0 / dir.z
+            } else {
+                1e8_f32.copysign(dir.z)
+            },
+        );
+
+        let mut stack = [0usize; 64];
+        let mut sp = 1usize;
+        stack[0] = 0;
+
+        while sp > 0 {
+            sp -= 1;
+            let node = &bvh.nodes[stack[sp]];
+            let p = Vec3::from_array(node.p);
+            let step = Vec3::new(
+                f32::from_bits(u32::from(node.e[0]) << 23),
+                f32::from_bits(u32::from(node.e[1]) << 23),
+                f32::from_bits(u32::from(node.e[2]) << 23),
+            );
+
+            for slot in 0..8 {
+                let m = node.meta[slot];
+                if m == 0 {
+                    continue;
+                }
+                let child_min = Vec3::new(
+                    p.x + f32::from(node.qlo_x[slot]) * step.x,
+                    p.y + f32::from(node.qlo_y[slot]) * step.y,
+                    p.z + f32::from(node.qlo_z[slot]) * step.z,
+                );
+                let child_max = Vec3::new(
+                    p.x + f32::from(node.qhi_x[slot]) * step.x,
+                    p.y + f32::from(node.qhi_y[slot]) * step.y,
+                    p.z + f32::from(node.qhi_z[slot]) * step.z,
+                );
+
+                if ray_aabb_hit_scalar_ref(origin, inv_dir, child_min, child_max, max_dist)
+                    .is_none()
+                {
+                    continue;
+                }
+
+                let is_inner = (node.imask & (1u8 << slot)) != 0;
+                if is_inner {
+                    let child_idx = node.child_base_idx as usize + usize::from(m & 0x1F);
+                    if sp < stack.len() {
+                        stack[sp] = child_idx;
+                        sp += 1;
+                    }
+                } else {
+                    let tri_count = usize::from(m >> 5);
+                    let tri_off = usize::from(m & 0x1F);
+                    let start = node.prim_base_idx as usize + tri_off;
+                    let end = (start + tri_count).min(bvh.proxies.len());
+                    for prim_idx in start..end {
+                        let proxy = bvh.proxies[prim_idx];
+                        if let Some((t_hit, normal)) =
+                            ray_aabb_hit_scalar_ref(origin, inv_dir, proxy.min, proxy.max, max_dist)
+                        {
+                            out_hits.push((t_hit, prim_idx, normal));
+                        }
+                    }
+                }
+            }
+        }
+
+        out_hits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    }
+
+    #[test]
+    fn cwbvh8_soa8_slab_exact_parity_edge_cases_and_bench() {
+        use std::time::Instant;
+
+        // 1. Edge-case deterministic scene for axis-aligned, inside-box, grazing, and NaN rays.
+        let edge_proxies = vec![
+            AcousticCanopyProxy::leaf_canopy(
+                10,
+                Vec3::new(0.0, 2.0, 0.0),
+                Vec3::new(2.0, 2.0, 2.0), // [-2..2, 0..4, -2..2]
+                0.3,
+                0.4,
+            ),
+            AcousticCanopyProxy::wet_cliff(
+                11,
+                Vec3::new(5.0, 0.0, -3.0),
+                Vec3::new(8.0, 6.0, 3.0),
+                0.8,
+                0.9,
+            ),
+            AcousticCanopyProxy::bark_segment(
+                12,
+                Vec3::new(-6.0, 0.0, 0.0),
+                Vec3::new(-6.0, 8.0, 0.0),
+                0.5,
+            ),
+        ];
+        let edge_bvh = CanopyCwbvh8::build(&edge_proxies);
+        let mut h_opt = Vec::new();
+
+        // Axis-aligned rays (exact inv_dir = ±Inf, incl. -0.0 components):
+        let axis_cases = [
+            // Direct hits along ±X, ±Y, ±Z
+            (Vec3::new(-10.0, 2.0, 0.0), Vec3::new(1.0, 0.0, 0.0), 30.0, true, 3),
+            (Vec3::new(10.0, 2.0, 0.0), Vec3::new(-1.0, -0.0, -0.0), 30.0, true, 3),
+            (Vec3::new(0.0, 10.0, 0.0), Vec3::new(0.0, -1.0, 0.0), 20.0, true, 1),
+            (Vec3::new(0.0, -5.0, 0.0), Vec3::new(-0.0, 1.0, 0.0), 20.0, true, 1),
+            (Vec3::new(6.5, 3.0, -10.0), Vec3::new(0.0, 0.0, 1.0), 25.0, true, 1),
+            // Narrow miss outside Y=4.0 by 1e-4 with dir.y = 0 (must NOT hit box 10!)
+            (Vec3::new(-10.0, 4.0001, 0.0), Vec3::new(1.0, 0.0, 0.0), 30.0, false, 2),
+            // Exact face grazing along Y=4.0 with dir.y = 0 (0.0 * Inf = NaN slab boundary)
+            (Vec3::new(-10.0, 4.0, 0.0), Vec3::new(1.0, 0.0, 0.0), 30.0, true, 3),
+            // Exact edge grazing along (Y=4.0, Z=2.0) with dir = (+1, 0, -0)
+            (Vec3::new(-10.0, 4.0, 2.0), Vec3::new(1.0, 0.0, -0.0), 30.0, true, 2),
+            // Unbounded max_dist = INFINITY on axis-aligned ray missing everything
+            (Vec3::new(-10.0, 50.0, 0.0), Vec3::new(1.0, 0.0, 0.0), f32::INFINITY, false, 0),
+            // Unbounded max_dist = INFINITY hitting cliff
+            (Vec3::new(6.5, 3.0, -10.0), Vec3::new(0.0, 0.0, 1.0), f32::INFINITY, true, 1),
+        ];
+        for (o, d, md, expect_any, expect_count) in axis_cases {
+            edge_bvh.trace_ray_hits(o, d, md, &mut h_opt);
+            assert_eq!(
+                h_opt.len(),
+                expect_count,
+                "axis-aligned ray ({o:?}, {d:?}, {md}) hit count mismatch: {h_opt:?}"
+            );
+            assert_eq!(edge_bvh.is_occluded(o, d, md), expect_count > 0);
+            let closest = edge_bvh.trace_ray_closest(o, d, md);
+            assert_eq!(closest.is_some(), expect_count > 0);
+            if let Some(c) = closest {
+                assert_eq!(c.0, h_opt[0].0);
+            }
+            if expect_any {
+                assert!(!h_opt.is_empty());
+            }
+        }
+
+        // Origin strictly inside box [-2..2, 0..4, -2..2] => t = 0.0, occluded = true
+        for dir in [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(-0.5, 0.7, 0.5).normalize(),
+            Vec3::new(0.0, -1.0, 0.0),
+        ] {
+            edge_bvh.trace_ray_hits(Vec3::new(0.2, 2.0, -0.3), dir, 20.0, &mut h_opt);
+            assert!(!h_opt.is_empty());
+            assert_eq!(h_opt[0].0, 0.0, "origin-inside-box must return t=0.0");
+            assert!(edge_bvh.is_occluded(Vec3::new(0.2, 2.0, -0.3), dir, 20.0));
+            let c = edge_bvh.trace_ray_closest(Vec3::new(0.2, 2.0, -0.3), dir, 20.0);
+            assert_eq!(c.unwrap().0, 0.0);
+        }
+
+        // Diagonal grazing ray touching corner (2.0, 4.0, 0.0) of box 10
+        edge_bvh.trace_ray_hits(
+            Vec3::new(1.0, 5.0, 0.0),
+            Vec3::new(1.0, -1.0, 0.0).normalize(),
+            10.0,
+            &mut h_opt,
+        );
+        assert!(!h_opt.is_empty(), "diagonal corner grazing ray must hit");
+
+        // Regression P1-1: Axis-aligned grazing on min faces (y = 0.0, z = -2.0) produces
+        // `0.0 * +Inf = NaN` on the grazing axis; face normal must still be the true entry axis!
+        edge_bvh.trace_ray_hits(
+            Vec3::new(-10.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            30.0,
+            &mut h_opt,
+        );
+        assert_eq!(h_opt.len(), 3);
+        for &(_, _, n) in &h_opt {
+            assert_eq!(
+                n,
+                Vec3::new(-1.0, 0.0, 0.0),
+                "y=0.0 axis-aligned grazing must preserve -X entry normal, got {n:?}"
+            );
+        }
+        edge_bvh.trace_ray_hits(
+            Vec3::new(-10.0, 2.0, -2.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            30.0,
+            &mut h_opt,
+        );
+        assert_eq!(h_opt.len(), 2);
+        for &(_, _, n) in &h_opt {
+            assert_eq!(
+                n,
+                Vec3::new(-1.0, 0.0, 0.0),
+                "z=-2.0 axis-aligned grazing must preserve -X entry normal, got {n:?}"
+            );
+        }
+        edge_bvh.trace_ray_hits(
+            Vec3::new(0.0, 2.0, -10.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            30.0,
+            &mut h_opt,
+        );
+        assert_eq!(h_opt[0].2, Vec3::new(0.0, 0.0, -1.0));
+
+        // Regression P1-2: Near-axis-aligned tiny non-zero components (1e-6, 1e-12, 1e-38)
+        // against non-zero-origin multi-level CWBVH8 nodes (no cancellation/overflow false misses
+        // or closest-hit false prunes).
+        let mut offset_proxies = Vec::new();
+        for ix in 0..4u32 {
+            for iz in 0..4u32 {
+                let c = Vec3::new(100.0 + (ix as f32) * 8.0, 50.0, 200.0 + (iz as f32) * 8.0);
+                offset_proxies.push(AcousticCanopyProxy::leaf_canopy(
+                    100 + ix * 4 + iz,
+                    c,
+                    Vec3::new(2.0, 2.0, 2.0),
+                    0.3,
+                    0.2,
+                ));
+            }
+        }
+        let offset_bvh = CanopyCwbvh8::build(&offset_proxies);
+        for &eps in &[1e-6_f32, -1e-6, 1e-12, -1e-12, 1e-38, -1e-38] {
+            for &y_off in &[48.0_f32, 50.0, 52.0] {
+                let origin = Vec3::new(90.0, y_off, 200.0);
+                let dir = Vec3::new(1.0, eps, 0.0);
+                let max_d = 60.0;
+                // Compute brute-force ground truth directly over proxies with exact IEEE inv_dir.
+                let inv_d = Vec3::new(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
+                let mut expected = Vec::new();
+                for (pidx, p) in offset_bvh.proxies.iter().enumerate() {
+                    if let Some((t_hit, n)) = ray_aabb_hit_octant(
+                        origin,
+                        inv_d,
+                        inv_d.x.is_sign_negative(),
+                        inv_d.y.is_sign_negative(),
+                        inv_d.z.is_sign_negative(),
+                        p.min,
+                        p.max,
+                        max_d,
+                    ) {
+                        expected.push((t_hit, pidx, n));
+                    }
+                }
+                expected.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
+                offset_bvh.trace_ray_hits(origin, dir, max_d, &mut h_opt);
+                assert_eq!(
+                    h_opt.len(),
+                    expected.len(),
+                    "near-axis-aligned ray eps={eps:e} y={y_off} hit count mismatch: got={h_opt:?} expected={expected:?}"
+                );
+                for (a, b) in h_opt.iter().zip(expected.iter()) {
+                    assert_eq!(a.1, b.1);
+                    assert_eq!(a.0, b.0);
+                    assert_eq!(a.2, b.2);
+                }
+                assert_eq!(
+                    offset_bvh.is_occluded(origin, dir, max_d),
+                    !expected.is_empty(),
+                    "near-axis-aligned occlusion mismatch eps={eps:e} y={y_off}"
+                );
+                let closest = offset_bvh.trace_ray_closest(origin, dir, max_d);
+                assert_eq!(closest.is_some(), !expected.is_empty());
+                if let Some(c) = closest {
+                    assert_eq!(c.0, expected[0].0);
+                    assert_eq!(c.2, expected[0].2);
+                }
+            }
+        }
+
+        // NaN / Inf / non-positive max_dist rays must return 0 hits, None, false without panicking
+        let bad_rays = [
+            (Vec3::NAN, Vec3::X, 20.0),
+            (Vec3::ZERO, Vec3::NAN, 20.0),
+            (Vec3::new(f32::INFINITY, 1.0, 0.0), Vec3::X, 20.0),
+            (Vec3::ZERO, Vec3::new(0.0, f32::NEG_INFINITY, 0.0), 20.0),
+            (Vec3::ZERO, Vec3::X, f32::NAN),
+            (Vec3::ZERO, Vec3::X, 0.0),
+            (Vec3::ZERO, Vec3::X, -10.0),
+        ];
+        for (o, d, md) in bad_rays {
+            edge_bvh.trace_ray_hits(o, d, md, &mut h_opt);
+            assert!(h_opt.is_empty(), "bad ray ({o:?}, {d:?}, {md}) must miss");
+            assert!(edge_bvh.trace_ray_closest(o, d, md).is_none());
+            assert!(!edge_bvh.is_occluded(o, d, md));
+        }
+
+        // 2. Realistic 256-proxy forest grove + 16,384 canopy rays: exact parity + benchmark.
+        let mut rng = XorShift64::new(0xC0B0_8888_1234_5678);
+        let mut proxies = Vec::with_capacity(256);
+        for i in 0..180u32 {
+            let x = rng.next_bipolar() * 48.0;
+            let z = rng.next_bipolar() * 48.0;
+            let y = 4.0 + rng.next_unit() * 14.0;
+            let rx = 1.8 + rng.next_unit() * 3.5;
+            let ry = 1.2 + rng.next_unit() * 2.4;
+            let rz = 1.8 + rng.next_unit() * 3.5;
+            proxies.push(AcousticCanopyProxy::leaf_canopy(
+                i,
+                Vec3::new(x, y, z),
+                Vec3::new(rx, ry, rz),
+                0.2 + 0.6 * rng.next_unit(),
+                0.1 + 0.7 * rng.next_unit(),
+            ));
+        }
+        for i in 180..236u32 {
+            let x = rng.next_bipolar() * 46.0;
+            let z = rng.next_bipolar() * 46.0;
+            let h = 5.0 + rng.next_unit() * 12.0;
+            proxies.push(AcousticCanopyProxy::bark_segment(
+                i,
+                Vec3::new(x, 0.0, z),
+                Vec3::new(
+                    x + rng.next_bipolar() * 0.4,
+                    h,
+                    z + rng.next_bipolar() * 0.4,
+                ),
+                0.2 + rng.next_unit() * 0.4,
+            ));
+        }
+        for i in 236..256u32 {
+            let angle = (i as f32) * 0.31415;
+            let dist = 28.0 + rng.next_unit() * 18.0;
+            let c = Vec3::new(angle.cos() * dist, 6.0, angle.sin() * dist);
+            let he = Vec3::new(
+                2.5 + rng.next_unit() * 3.0,
+                6.0,
+                2.5 + rng.next_unit() * 3.0,
+            );
+            proxies.push(AcousticCanopyProxy::wet_cliff(i, c - he, c + he, 0.7, 0.85));
+        }
+        let bvh = CanopyCwbvh8::build(&proxies);
+
+        const GOLDEN_ANGLE: f32 = 2.399_963_2;
+        let mut rays = Vec::with_capacity(16_384);
+        for lp in 0..128 {
+            let ox = rng.next_bipolar() * 32.0;
+            let oz = rng.next_bipolar() * 32.0;
+            let oy = 1.5 + rng.next_unit() * 6.0;
+            let origin = Vec3::new(ox, oy, oz);
+            for r in 0..128 {
+                let t = (r as f32 + 0.5) / 128.0;
+                let y = (1.0 - 1.15 * t).clamp(-0.25, 0.99);
+                let r_xz = (1.0 - y * y).max(0.0).sqrt();
+                let theta = ((r + lp * 7) as f32) * GOLDEN_ANGLE;
+                let dir = Vec3::new(r_xz * theta.cos(), y, r_xz * theta.sin()).normalize();
+                rays.push((origin, dir, 45.0_f32));
+            }
+        }
+
+        let mut h_ref = Vec::with_capacity(32);
+        let mut max_t_diff = 0.0_f32;
+        let mut total_hits = 0usize;
+        for &(o, d, md) in &rays {
+            trace_ray_hits_scalar_ref(&bvh, o, d, md, &mut h_ref);
+            bvh.trace_ray_hits(o, d, md, &mut h_opt);
+            assert_eq!(h_ref.len(), h_opt.len(), "hit count mismatch on ({o:?}, {d:?})");
+            total_hits += h_opt.len();
+            for (a, b) in h_ref.iter().zip(h_opt.iter()) {
+                assert_eq!(a.1, b.1, "proxy index mismatch");
+                assert_eq!(a.2, b.2, "normal mismatch");
+                max_t_diff = max_t_diff.max((a.0 - b.0).abs());
+            }
+            let closest = bvh.trace_ray_closest(o, d, md);
+            assert_eq!(closest.is_some(), !h_ref.is_empty());
+            if let Some(c) = closest {
+                assert_eq!(c.0, h_ref[0].0);
+            }
+            assert_eq!(bvh.is_occluded(o, d, md), !h_ref.is_empty());
+        }
+        assert_eq!(max_t_diff, 0.0, "expected bit-exact t parity");
+        assert!(total_hits > 10_000);
+
+        let rounds = if cfg!(debug_assertions) { 1 } else { 5 };
+        let mut best_ref = f64::MAX;
+        let mut best_hits = f64::MAX;
+        let mut best_closest = f64::MAX;
+        let mut best_occ = f64::MAX;
+        for _ in 0..rounds {
+            let mut acc = 0usize;
+            let t0 = Instant::now();
+            for &(o, d, md) in &rays {
+                trace_ray_hits_scalar_ref(
+                    &bvh,
+                    std::hint::black_box(o),
+                    std::hint::black_box(d),
+                    md,
+                    &mut h_ref,
+                );
+                acc += h_ref.len();
+            }
+            std::hint::black_box(acc);
+            best_ref = best_ref.min(t0.elapsed().as_secs_f64() * 1e6);
+
+            let mut acc = 0usize;
+            let t1 = Instant::now();
+            for &(o, d, md) in &rays {
+                bvh.trace_ray_hits(
+                    std::hint::black_box(o),
+                    std::hint::black_box(d),
+                    md,
+                    &mut h_opt,
+                );
+                acc += h_opt.len();
+            }
+            std::hint::black_box(acc);
+            best_hits = best_hits.min(t1.elapsed().as_secs_f64() * 1e6);
+
+            let mut acc = 0usize;
+            let t2 = Instant::now();
+            for &(o, d, md) in &rays {
+                if bvh
+                    .trace_ray_closest(std::hint::black_box(o), std::hint::black_box(d), md)
+                    .is_some()
+                {
+                    acc += 1;
+                }
+            }
+            std::hint::black_box(acc);
+            best_closest = best_closest.min(t2.elapsed().as_secs_f64() * 1e6);
+
+            let mut acc = 0usize;
+            let t3 = Instant::now();
+            for &(o, d, md) in &rays {
+                if bvh.is_occluded(std::hint::black_box(o), std::hint::black_box(d), md) {
+                    acc += 1;
+                }
+            }
+            std::hint::black_box(acc);
+            best_occ = best_occ.min(t3.elapsed().as_secs_f64() * 1e6);
+        }
+
+        println!(
+            "[cwbvh8_bench 16384 rays x 256 proxies] hits={total_hits} max_t_diff={max_t_diff:.3e} | \
+             B0_scalar={best_ref:.1} us | all_hits={best_hits:.1} us ({:.2}x) | \
+             closest={best_closest:.1} us ({:.2}x) | occluded={best_occ:.1} us ({:.2}x)",
+            best_ref / best_hits,
+            best_ref / best_closest,
+            best_ref / best_occ,
         );
     }
 }

@@ -34,6 +34,10 @@ pub fn looks(far: f32, fov: f32) -> f32 {
     far * half(fov) / half(LENS)
 }
 
+/// From so far off (m, see [`looks`]) a dent is smaller than a dot of a full HD screen, which is
+/// 16 cm there: a car that crashes keeps the shape it had until its metal rests.
+pub const DENTS: f32 = 150.0;
+
 /// Which step is right at this distance, 0 for the whole car. It keeps the one it has (`now`) for
 /// a little, so that nothing flickers between two.
 pub(super) fn step(now: usize, far: f32) -> usize {
@@ -126,6 +130,11 @@ pub(super) struct Kept {
 const STILL: u32 = 40;
 
 impl Kept {
+    /// What there was last, whatever has happened to the car since.
+    pub fn last(&self) -> Option<Arc<Afar>> {
+        self.of.as_ref().map(|o| o.1.clone())
+    }
+
     /// What there is for the car as it stands now (`revision`), `new` being the untouched one. `now`
     /// gives its points in its own frame, and which parts are there.
     pub fn get(&mut self, pat: &Arc<Pattern>, revision: u32, rides: bool, new: impl FnOnce() -> Option<Arc<Afar>>, now: impl FnOnce() -> (Vec<Vec3>, Vec<bool>)) -> Option<Arc<Afar>> {
@@ -209,6 +218,37 @@ mod tests {
                 assert!(lo.distance(whole.1.0) < 0.16 && hi.distance(whole.1.1) < 0.16, "{}: {lo} {hi} for {:?}", pat.name, whole.1);
             }
         }
+    }
+
+    /// Nobody sees a dent from so far off: the metal is not bent anew for every picture there.
+    #[test]
+    fn a_crash_far_away_is_drawn_light() {
+        let (lay, (pat, light)) = (crate::play::world::test_layout(), ready_afar(0));
+        let world = crate::play::world::IslandWorld::new(lay);
+        let mut g = crate::play::drive::Garage::new();
+        for z in [0.0, 20.0] {
+            g.push(Vehicle::from_parts(pat.clone(), Vec3::new(0.0, 50.0, z), 0.0, &world), [1.0; 4]);
+        }
+        g.clash_course(lay, &world, 100.0).expect("a straight road");
+        let mut shelf = Shelf::default();
+        shelf.put(&pat, light);
+        let mut skin = PartsSkin::default();
+        let mut weigh = |g: &crate::play::drive::Garage, far: f32| {
+            let mut out = vec![];
+            skin.draws(&g.cars[0], g.cars[0].shell().expect("parts"), false, far, &shelf, &mut out);
+            weight(&out)
+        };
+        let before = weigh(&g, 400.0);
+        for _ in 0..600 {
+            g.step_120hz(None, &world);
+            if g.cars[0].shell().is_some_and(|s| s.crashing() && s.revision() > 3) {
+                break;
+            }
+        }
+        assert!(g.cars[0].shell().is_some_and(|s| s.crashing()), "they never met");
+        let (far, near) = (weigh(&g, 400.0), weigh(&g, 10.0));
+        println!("{before} triangles before, {far} while it folds 400 m away, {near} at 10 m");
+        assert!(far < 2 * before && 6 * far < near, "{before} {far} {near}");
     }
 
     /// A car that has changed is drawn whole until its lighter ones have been made anew.

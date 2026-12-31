@@ -926,7 +926,7 @@ impl Plan {
             "red fox" | "cartoon fox" => (0.10, Some((0.54, 0.29))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
-            "brown bear" => (0.32, Some((0.38, 0.24))),
+            "brown bear" | "polar bear" => (0.32, Some((0.38, 0.24))),
             // A broad leaf on a short stalk, with a soft point.
             "pig" => (0.35, Some((0.64, 0.08))),
             // Broad flaps with a blunt end.
@@ -989,7 +989,7 @@ impl Plan {
         // Measured on photographs: a round, shallow bowl that faces the front.
         let hyena = self.name == "spotted hyena";
         let bowl = self.masked().is_some() || hyena;
-        let shell = matches!(self.name, "house mouse" | "brown rat" | "brown bear");
+        let shell = matches!(self.name, "house mouse" | "brown rat" | "brown bear" | "polar bear");
         let place = |v: f32, u: f32, thick: f32| {
             if let Some((f, first, open, turn, line, front)) = &hung {
                 let k = (u * 60.0).clamp(0.0, 59.999);
@@ -1518,9 +1518,11 @@ impl Plan {
             let along = at(u, (v + dv).min(0.998)).0 - at(u, (v - dv).max(0.0)).0;
             let n = across.cross(along).normalize_or(d);
             let n = if n.dot(d) < 0.0 { -n } else { n };
-            let bark = vec3(0.128, 0.098, 0.076) * (1.0 + 0.30 * bead - 0.74 * furrow);
+            // A red stag's are brown out to the points, and only these are rubbed pale.
+            let stag = self.name == "red stag";
+            let bark = if stag { vec3(0.150, 0.100, 0.068) } else { vec3(0.128, 0.098, 0.076) } * (1.0 + 0.30 * bead - 0.74 * furrow);
             // Rubbed on trees: ivory towards every point.
-            let old = old * (1.0 - 0.85 * smooth(0.45, 0.88, v));
+            let old = if stag { 0.53 * (1.0 - 0.95 * smooth(0.085, 0.015, pos.distance(path[last].0) / self.skin.size)) } else { old * (1.0 - 0.85 * smooth(0.45, 0.88, v)) };
             Vertex {
                 pos,
                 normal: n,

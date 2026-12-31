@@ -85,10 +85,20 @@ meal lie, and how deep each goes.
 
 Wolves, coyotes, foxes, bears and whoever comes to a carcass get a `Catch` too (`dines` in
 `wildlife.rs`): once the other one lies still they go round to its belly and tear it open there,
-one at a time. They have no hold and no drag. Only cats and wolves have jaws that open so far
-(`Plan::with_jaws`); the others tear with a shut mouth.
+one at a time. They have no hold and no drag. All of them open their jaws for it
+(`Plan::with_jaws`).
+
+To give another dog open jaws: lay a skull of its own kind (a scan, or a photograph from the side)
+into its head by eye and nose, set the chin round the jaw bone, and tell `lip_at` in `dog_jaws.rs`
+where its coat paints the lips. A chin that is too slim leaves the lower fangs in the air. Look at it
+with `GAPE=0.5 DRAFT=1 portrait OUT.png coyote_lean-face`, beside a photograph of one that yawns.
+
+An animal with teeth of its own kind has its own `Mouth`, as the bear in `bear_jaws.rs`: teeth, gums,
+tongue and hinge in the millimetres of its scanned skull. Its `tip` must be where the head's bone
+really ends (`SKULL.mm` of it), or the whole set of teeth comes out too small: a test measures that.
+The bear's upper front teeth are missing in the scan; their length is a guess.
 
 ## Not there yet
 
 Birds eat in Rainline without opening the skin. A pack's other wolves wait. An elk that lies down has
-its antlers in the ground.
+its antlers in the ground. Whoever goes home from a meal can walk through a boulder.

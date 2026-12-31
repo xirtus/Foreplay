@@ -8,7 +8,9 @@
 //! and gaits like any other walker's.
 
 pub mod furred;
+pub mod wing;
 pub mod kinds;
+pub mod swims;
 
 use crate::coat::{Skin, smooth};
 use crate::flesh::{Body, Vertex};
@@ -76,6 +78,18 @@ pub struct Kind {
     pub dye: fn(&Kind, &At) -> Dye,
     /// Height of its scales, warts and folds, in metres.
     pub grain: fn(&Kind, &At) -> f32,
+    /// One that folds its legs flat against itself and throws them straight: its
+    /// skin is grown in parts, so that none sticks to the part it lies on.
+    pub apart: Option<Apart>,
+}
+
+/// The parts of a skin that lie on each other at rest.
+#[derive(Clone, Copy, Debug)]
+pub struct Apart {
+    /// [`Kind::shape`] without legs.
+    pub trunk: fn(&Kind, Vec3, f32) -> f32,
+    /// What swells on hind thigh (0) and calf (1).
+    pub swell: fn(&Kind, usize, Vec3) -> f32,
 }
 
 /// A place on one of them.
@@ -287,6 +301,12 @@ impl Kind {
         (trunk, legs, at)
     }
 
+    /// How it swims, for those that do.
+    #[must_use]
+    pub fn water(&self) -> Option<&'static foreplay_motion::animal::water::Way> {
+        (self.who == AnimalEye::Axolotl).then_some(&foreplay_motion::animal::water::AXOLOTL)
+    }
+
     /// Where a place is on it.
     #[must_use]
     pub fn at(&self, p: Vec3) -> At {
@@ -299,11 +319,52 @@ impl Kind {
         let q = self.back(p);
         let m = vec3(q.x, q.y, q.z.abs());
         let (trunk, legs, _) = self.parts(q);
-        let mut d = (self.shape)(self, m, trunk);
+        let d = (self.shape)(self, m, trunk);
         if d.min(legs) > 90.0 {
             return d.min(legs) * self.scale;
         }
-        d = join(d, legs, self.soft);
+        self.face(m, join(d, legs, self.soft)) * self.scale
+    }
+
+    /// The same without its legs, for one whose skin is grown in parts.
+    fn far_trunk(&self, p: Vec3, apart: &Apart) -> f32 {
+        let q = self.back(p);
+        let m = vec3(q.x, q.y, q.z.abs());
+        let d = (apart.trunk)(self, m, loft(self.rings, m).0);
+        if d > 90.0 { d * self.scale } else { self.face(m, d) * self.scale }
+    }
+
+    /// And one piece of one leg on its left: from joint `k` to the next, where the
+    /// pieces share a ball; the last is the foot with its toes.
+    fn far_piece(&self, p: Vec3, apart: &Apart, hind: usize, k: usize) -> f32 {
+        let m = self.back(p);
+        let j = self.joints[hind].map(Vec3::from_array);
+        let r = self.thick[hind];
+        if k < 3 {
+            let d = limb(m, j[k], j[k + 1], r[k], r[k + 1]);
+            return if hind == 1 && k < 2 { join(d, (apart.swell)(self, k, m), 26.0) } else { d } * self.scale;
+        }
+        let mut d = m.distance(j[3]) - r[3];
+        let fingers = &self.fingers()[hind];
+        for f in fingers {
+            let one = join(
+                limb(m, f.bends[0], f.bends[1], f.thick * 1.05, f.thick),
+                limb(m, f.bends[1], f.bends[2], f.thick, f.thick * 0.72),
+                0.6 * f.thick,
+            );
+            d = join(d, one, 0.7 * f.thick);
+        }
+        let web = self.toes[hind].web;
+        for w in fingers.windows(2).filter(|_| web > 0.0) {
+            let end = |d: &Digit| d.bends[0].lerp(d.bends[2], web);
+            let flat = tri(m, [w[0].bends[0].lerp(w[1].bends[0], 0.5), end(&w[0]), end(&w[1])]);
+            d = join(d, flat - 0.10 * w[0].thick - 0.6, 0.3 * w[0].thick);
+        }
+        d * self.scale
+    }
+
+    /// Mouth, nostrils and lids cut into a skin at `d`; all in points.
+    fn face(&self, m: Vec3, mut d: f32) -> f32 {
         // The line of the mouth.
         if !self.mouth.is_empty() {
             let way: Vec<Vec2> = self.mouth.iter().map(|p| vec2(p[0], p[1])).collect();
@@ -317,7 +378,7 @@ impl Kind {
         if r > 0.0 {
             d = cut(d, (m - vec3(x, y, z)).length() - r, 0.5 * r);
         }
-        self.lids(m, d) * self.scale
+        self.lids(m, d)
     }
 
     /// The skin round the eye: a soft hood over the ball, open in front of it.
@@ -462,7 +523,8 @@ impl Kind {
         let (mut bones, mut legs) = Plan::frame(
             [spine(loin), spine(back), spine(neck), spine(nape), spine(poll), low_nose],
             spine(rump),
-            [ear, ear - Vec3::Z * 0.02 * (deep * self.scale)],
+            // Gills hang where others have ears.
+            if self.who == AnimalEye::Axolotl { kinds::gill().map(|m| self.put(m)) } else { [ear, ear - Vec3::Z * 0.02 * (deep * self.scale)] },
             [middle(tail[0]), middle(tail[1])],
             &Limb { blade: Some(blade), joints: front },
             &Limb { blade: None, joints: limb(1) },
@@ -477,6 +539,9 @@ impl Kind {
                 head: middle(tail[k]),
                 tail: middle(tail[k + 1]),
             });
+        }
+        if self == &furred::BAT {
+            wing::fingers(&mut bones, &legs);
         }
         let mut flesh = Vec::new();
         let mut put = |bone: usize, a: Vec3, b: Vec3, r: [f32; 2], wide: f32, soft: f32| {
@@ -622,7 +687,23 @@ pub(crate) fn grow(plan: &Plan, kind: &'static Kind, cell: f32) -> Body {
         rest: plan.bones.iter().map(|b| b.head).collect(),
         ..Default::default()
     };
-    let far = |p: Vec3| kind.far(p);
+    let bat = kind == &furred::BAT;
+    let bare = if bat { &furred::HANDLESS } else { kind };
+    let far = |p: Vec3| kind.apart.as_ref().map_or_else(|| bare.far(p), |a| kind.far_trunk(p, a));
+    // The trunk goes with no leg where the legs are skins of their own, and bends
+    // evenly from bone to bone.
+    let mids: Vec<(usize, f32)> = [bone::PELVIS, bone::LOIN, bone::CHEST, bone::NECK, bone::NAPE, bone::HEAD]
+        .map(|b| (b, 0.5 * (plan.bones[b].head.z + plan.bones[b].tail.z)))
+        .to_vec();
+    let bends = |v: Vertex| {
+        if kind.apart.is_none() {
+            return v;
+        }
+        let k = mids.partition_point(|m| m.1 < v.pos.z).clamp(1, mids.len() - 1);
+        let ((a, from), (b, to)) = (mids[k - 1], mids[k]);
+        let t = smooth(0.0, 1.0, (v.pos.z - from) / (to - from));
+        Vertex { bones: [a as u8, b as u8, 0, 0], weights: [1.0 - t, t, 0.0, 0.0], ..v }
+    };
     let [low, high] = kind.room();
     let long = high.z - low.z;
     let neck = kind.put(vec3(kind.spine[0], 0.0, 0.0)).z;
@@ -636,12 +717,33 @@ pub(crate) fn grow(plan: &Plan, kind: &'static Kind, cell: f32) -> Body {
         let dressed = crate::flesh::each(skin.p.len(), |i| {
             let (p, n) = (skin.p[i], skin.n[i]);
             let dye = kind.dye(p);
-            Vertex {
+            let gills = |v: Vertex| {
+                let q = kind.back(p);
+                let part = if kind.who == AnimalEye::Axolotl { kinds::on_gill(vec3(q.x, q.y, q.z.abs())) } else { 0.0 };
+                if part <= 0.0 || kind.at(p).leg > 0.5 {
+                    return v;
+                }
+                // A hand that lies near must not pull at them.
+                let mut v = v;
+                for (b, w) in v.bones.iter_mut().zip(v.weights) {
+                    if w > 0.0 && usize::from(*b) >= bone::LEGS {
+                        *b = bone::NAPE as u8;
+                    }
+                }
+                let least = (0..4).min_by(|&i, &j| v.weights[i].total_cmp(&v.weights[j])).unwrap_or(3);
+                let others = (1.0 - v.weights[least]).max(1e-6);
+                v.weights = v.weights.map(|w| w * (1.0 - part) / others);
+                v.weights[least] = part;
+                v.bones[least] = if p.x > 0.0 { bone::EAR_L } else { bone::EAR_R } as u8;
+                v
+            };
+            let webs = |v: Vertex| if bat { wing::hang(plan, v) } else { v };
+            webs(bends(gills(Vertex {
                 colour: dye.colour,
                 rough: 0.66 - 0.46 * dye.wet,
                 hair: dye.fur,
                 ..plan.dress(p, n)
-            }
+            })))
         });
         body.vertices.extend(dressed);
         for t in &skin.tris {
@@ -668,6 +770,14 @@ pub(crate) fn grow(plan: &Plan, kind: &'static Kind, cell: f32) -> Body {
         let at = eye * vec3(s, 1.0, 1.0);
         lay(at - round * 1.2, at + round * 1.2, (0.4 * fine).min(0.12 * plan.eye_radius), &near);
     }
+    if let Some(apart) = &kind.apart {
+        for i in 0..16 {
+            piece(plan, kind, &mut body, apart, (i / 4, i % 4), cell);
+        }
+    }
+    if bat {
+        wing::sheet(plan, &mut body, cell);
+    }
     crate::hippo::tidy(&mut body);
     body.muscles = plan.muscles();
     for ([a, b], r, leg) in kind.claws() {
@@ -677,6 +787,39 @@ pub(crate) fn grow(plan: &Plan, kind: &'static Kind, cell: f32) -> Body {
         crate::hippo::ball(&mut body, kind.who, at, plan.gaze * vec3(s, 1.0, 1.0), plan.eye_radius);
     }
     body
+}
+
+/// Piece `k` of leg `leg`, stiff on its own bone.
+fn piece(plan: &Plan, kind: &'static Kind, body: &mut Body, apart: &Apart, (leg, k): (usize, usize), cell: f32) {
+    let hind = leg / 2;
+    let side = vec3(if leg % 2 == 0 { 1.0 } else { -1.0 }, 1.0, 1.0);
+    let far = |p: Vec3| kind.far_piece(p * side, apart, hind, k);
+    let on = {
+        let l = &plan.legs[leg];
+        [l.upper, l.lower, l.cannon, l.foot][k]
+    };
+    let j = kind.joints[hind].map(Vec3::from_array);
+    let wide = 1.6 * kind.thick[hind][k] + 6.0;
+    let mut ends = vec![j[k]];
+    if k < 3 { ends.push(j[k + 1]) } else { ends.extend(kind.fingers()[hind].iter().flat_map(|f| f.bends)) }
+    let ends: Vec<Vec3> = ends.into_iter().map(|q| kind.put(q) * side).collect();
+    let low = ends.iter().fold(Vec3::MAX, |a, &b| a.min(b)) - wide * kind.scale;
+    let high = ends.iter().fold(Vec3::MIN, |a, &b| a.max(b)) + wide * kind.scale;
+    let skin = nets(low, high, if k == 3 { 0.7 * cell } else { cell }, &far);
+    let first = body.vertices.len() as u32;
+    body.vertices.extend(crate::flesh::each(skin.p.len(), |i| {
+        let (p, n) = (skin.p[i], skin.n[i]);
+        let dye = kind.dye(p);
+        Vertex {
+            colour: dye.colour,
+            rough: 0.66 - 0.46 * dye.wet,
+            hair: dye.fur,
+            bones: [on as u8, 0, 0, 0],
+            weights: [1.0, 0.0, 0.0, 0.0],
+            ..plan.dress(p, n)
+        }
+    }));
+    body.indices.extend(skin.tris.iter().flatten().map(|&i| first + i as u32));
 }
 
 /// The part of a box that has skin in it.

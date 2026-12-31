@@ -22,7 +22,7 @@
 
 use std::collections::BTreeMap;
 
-use foreplay_drape::{Arms, Fabric, Lower, Top};
+use foreplay_drape::{Arms, Block, Fabric, Lower, Top, Trousers};
 
 use crate::choices::{Piece, Slot, Wearing, clash, piece};
 use crate::closet::{Close, Footwear, Garment, OUTFITS, Print, footwear};
@@ -117,18 +117,23 @@ const fn cut(name: &'static str, title: &'static str, ends: [&'static str; 2]) -
 }
 
 /// Every number a cut can have.
-pub const CUT_DIALS: [CutDial; 14] = [
+pub const CUT_DIALS: [CutDial; 19] = [
     cut("room", "Room", ["tight", "loose"]),
+    cut("chest", "Chest", ["tight", "loose"]),
     cut("shape", "Waist", ["straight", "shaped"]),
+    cut("hips", "Hips", ["tight", "loose"]),
+    cut("seat", "Seat", ["tight", "loose"]),
     cut("length", "Length", ["short", "long"]),
     cut("sleeves", "Sleeves", ["short", "long"]),
     cut("sleeve_room", "Sleeve width", ["slim", "wide"]),
+    cut("wrist", "Sleeve end", ["slim", "wide"]),
     cut("neck", "Neckline", ["high", "low"]),
     cut("neck_width", "Neck width", ["narrow", "wide"]),
     cut("back", "Back", ["high", "low"]),
     cut("straps", "Straps", ["thin", "broad"]),
     cut("rise", "Waistband", ["low", "high"]),
     cut("legs", "Legs", ["slim", "wide"]),
+    cut("knee", "Knee", ["slim", "wide"]),
     cut("swing", "Swing", ["straight", "full"]),
     cut("open", "Front", ["closed", "open"]),
     cut("sole", "Sole", ["thin", "chunky"]),
@@ -148,6 +153,54 @@ fn turn(now: &mut f32, low: f32, high: f32, by: f32) {
         high.max(*now)
     };
     *now += (to - *now) * by.abs().min(1.0);
+}
+
+/// Turns a measure of a top cut from real pieces; false if it has no such one. Cloth that `gives`
+/// may be cut a good deal smaller than the body, other cloth hardly.
+fn top_dial(b: &mut Block, name: &str, v: f32, gives: bool) -> bool {
+    let low = if gives { -0.13 } else { -0.005 };
+    match name {
+        "room" => {
+            turn(&mut b.chest, low, 0.16, v);
+            turn(&mut b.waist, low, 0.20, v);
+            turn(&mut b.hips, low, 0.16, v);
+        }
+        "chest" => turn(&mut b.chest, low, 0.16, v),
+        "shape" => turn(&mut b.waist, low, 0.22, -v),
+        "hips" => turn(&mut b.hips, low, 0.18, v),
+        "sleeve_room" => turn(&mut b.arm, if gives { -0.10 } else { 0.03 }, 0.35, v),
+        "wrist" => turn(&mut b.wrist, if gives { -0.10 } else { 0.03 }, 0.45, v),
+        _ => return false,
+    }
+    true
+}
+
+/// As [`top_dial`], for trousers.
+fn trouser_dial(t: &mut Trousers, name: &str, v: f32, gives: bool) -> bool {
+    let low = if gives { -0.10 } else { -0.015 };
+    match name {
+        "room" => {
+            turn(&mut t.seat, low, 0.12, v);
+            turn(&mut t.thigh, low, 0.22, v);
+        }
+        "shape" => turn(&mut t.waist, low.max(-0.06), 0.08, -v),
+        "seat" => turn(&mut t.seat, low, 0.14, v),
+        "legs" => {
+            turn(&mut t.thigh, low, 0.28, v);
+            turn(&mut t.knee, low, 0.42, v);
+            turn(&mut t.calf, low, 0.42, v);
+        }
+        "knee" => turn(&mut t.knee, low, 0.40, v),
+        "swing" if v < 0.0 && t.flare <= Trousers::FOLLOWS => turn(&mut t.calf, low, 0.0, v),
+        "swing" => {
+            // what followed the leg now hangs straight from the knee
+            t.flare = t.flare.max(-0.09);
+            if t.flare <= -0.089 { t.flare = 0.0; }
+            turn(&mut t.flare, -0.09, 0.30, v);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// One piece as somebody has it.
@@ -253,12 +306,15 @@ impl Own {
                 let neck = matches!(g.top, Top::Neck { .. });
                 match d.name {
                     "room" | "shape" | "length" => true,
+                    // cut from real pieces, which have a measure for each place
+                    "chest" | "hips" | "wrist" => g.block.is_some(),
+                    "seat" | "knee" => g.trousers.is_some(),
                     "sleeves" | "sleeve_room" => matches!(g.arms, Arms::Sleeve { .. }),
                     "neck" | "neck_width" | "back" => neck,
                     "straps" => neck && matches!(g.arms, Arms::Strap(_)),
                     "rise" => matches!(g.top, Top::Waist { .. }),
                     "legs" => matches!(g.lower, Lower::Legs { .. }),
-                    "swing" => true,
+                    "swing" => g.block.is_none(),
                     "open" => g.open > 0.0,
                     _ => false,
                 }
@@ -342,8 +398,12 @@ impl Own {
         let loosest = d.ease + 0.22;
         let whole = from.slot() == Slot::Whole;
         let stretch = d.ease.min(0.0) - if g.fabric.pull[0] < 200.0 { 0.05 } else { 0.0 };
+        let gives = g.fabric.pull[0] < 200.0 || g.fabric == Fabric::STRETCH_DENIM;
         for (name, v) in &self.cut {
             let v = *v;
+            if d.block.as_mut().is_some_and(|b| top_dial(b, name, v, gives)) || d.trousers.as_mut().is_some_and(|t| trouser_dial(t, name, v, gives)) {
+                continue;
+            }
             match *name {
                 "room" => turn(&mut d.ease, stretch, loosest, v),
                 "shape" => turn(&mut d.fit, 0.0, 1.0, v),
@@ -646,7 +706,8 @@ impl Outfit {
                         own.print = Some(PRINTS.iter().find(|p| **p == v).ok_or_else(bad)?);
                     }
                     _ => {
-                        if !own.set(key, number(v).ok_or_else(bad)?) {
+                        // a dial the piece had in an older version is let go
+                        if !own.set(key, number(v).ok_or_else(bad)?) && cut_dial(key).is_none() {
                             return Err(bad());
                         }
                     }

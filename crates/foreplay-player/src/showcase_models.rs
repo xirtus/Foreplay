@@ -57,7 +57,7 @@ struct Source {
 fn maps(bytes: &[u8]) -> Result<[Option<image::RgbaImage>; 3], String> {
     // Geometry, skins and clips use the engine loader. glTF image views
     // retain their own material slots, regardless of image array order.
-    let glb = gltf::binary::Glb::from_slice(bytes).map_err(|e| e.to_string())?;
+    let glb = foreplay_assets::parse_glb_from_slice_checked(bytes).map_err(|e| e.to_string())?;
     let bin = glb.bin.ok_or("Expected an embedded binary buffer")?;
     let doc = gltf::Document::from_json(
         gltf::json::deserialize::from_slice(&glb.json).map_err(|e| e.to_string())?,

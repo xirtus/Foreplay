@@ -1166,7 +1166,11 @@ impl Kind {
         let hands = self.hand.len();
         for (i, &long) in self.hand.iter().enumerate() {
             let (me, t) = (i as u64, i as f32 / (hands - 1) as f32);
-            let half = (22.0 - 7.0 * t) * s * 0.88;
+            let half = if self.who == foreplay_eyes::AnimalEye::Goldfinch {
+                crate::goldfinch::primary_half(t)
+            } else {
+                (22.0 - 7.0 * t) * s * 0.88
+            };
             let x = arm.wrist - 3.0 * s + (arm.tips - arm.wrist) * 0.98 * t;
             all.push(Laid {
                 feather: lone(
@@ -1507,6 +1511,7 @@ impl Kind {
     pub fn held(&self, flying: bool) -> impl Fn(bool, f32) -> Held + use<> {
         let [neck, rump, end] = self.shape(flying).marks;
         let upright = self.flipper.is_some();
+        let mallard = self.who == AnimalEye::Mallard;
         move |tail, a| {
             if upright && a > rump {
                 // One that lies down lets its whole rump go straight.
@@ -1515,13 +1520,20 @@ impl Kind {
             } else if tail {
                 only(RUDDER)
             } else if flying {
-                let head = smooth(0.95 * neck, 0.30 * neck, a);
+                let head = if mallard {
+                    smooth(1.03 * neck, 0.42 * neck, a)
+                } else {
+                    smooth(0.95 * neck, 0.30 * neck, a)
+                };
                 ([SKULL, TRUNK, 0, 0], [head, 1.0 - head, 0.0, 0.0])
             } else {
-                let (head, chest) = (
-                    smooth(0.52 * neck, 0.26 * neck, a),
-                    smooth(0.66 * neck, 1.15 * neck, a),
-                );
+                // The drake turns under the skull and at the shoulder. Carry
+                // the intervening neck on the nape, fading over both joints.
+                let (head, chest) = if mallard {
+                    (smooth(0.65 * neck, 0.30 * neck, a), smooth(0.65 * neck, 1.24 * neck, a))
+                } else {
+                    (smooth(0.52 * neck, 0.26 * neck, a), smooth(0.66 * neck, 1.15 * neck, a))
+                };
                 (
                     [SKULL, TRUNK, NAPE, 0],
                     [head, chest, 1.0 - head - chest, 0.0],
@@ -1645,9 +1657,14 @@ impl Kind {
         };
         let grain = spots(p * 13.0) * 0.6 + spots(p * 29.0 + 5.0) * 0.4;
         let mark = 0.65 * thread(11.0) + 0.45 * grain + 0.4 * (r - 0.6);
-        ground.lerp(colour, many * smooth(-0.15, 0.55, mark))
+        let iris = ground.lerp(colour, many * smooth(-0.15, 0.55, mark))
             * (1.0 + 0.16 * thread(17.0))
-            * (1.0 - 0.62 * smooth(0.74, 1.0, r))
+            * (1.0 - 0.62 * smooth(0.74, 1.0, r));
+        if self.who == foreplay_eyes::AnimalEye::Roadrunner {
+            crate::roadrunner::collarette(iris, p, self.pupil)
+        } else {
+            iris
+        }
     }
 
     /// Colour of its naked skin, where it is naked, how high its folds stand
@@ -1799,7 +1816,7 @@ impl Kind {
     }
 
     fn cover(&self, c: &mut Clay, body: &Loft, flying: bool, off: [bool; 2], few: bool) {
-        let coat = if few {
+        let mut coat = if few {
             let all = self.clad(body, flying, off);
             all.into_iter()
                 .filter(|f| matches!(f.kind, TAIL | QUILL))
@@ -1828,8 +1845,11 @@ impl Kind {
         };
         let end = self.shape(flying).marks[2] + 12.0;
         // The face is finer than the rest.
-        let face = 0.42 * self.shape(flying).marks[0];
-        let (nu, nv) = if few { (16, 10) } else { (96, 64) };
+        // Keep the turkey's raised throat on the face grid until it meets
+        // feathers. The coarser body grid carries colour but no skin relief.
+        let turkey = self.who == foreplay_eyes::AnimalEye::Turkey;
+        let face = self.shape(flying).marks[0] * if turkey { crate::turkey::FACE_END } else { 0.42 };
+        let (nu, nv) = if few { (16, 10) } else if turkey { (96, 112) } else { (96, 64) };
         let eye = self.eye(body, flying);
         let place = |k: usize| {
             (
@@ -1892,6 +1912,15 @@ impl Kind {
                 let r = (k % (across + 1)) as f32 / across as f32 * TAU - PI;
                 v.hair = self.down(flying, a, r);
             }
+        }
+        if turkey && !few {
+            coat.retain(|f| {
+                if f.kind != MANTLE || self.shape(flying).part(f.root.x) >= crate::turkey::BIB_END {
+                    return true;
+                }
+                crate::turkey::mantle(self, c, body, flying, f, &held);
+                false
+            });
         }
         feathered(c, body, &coat, dye, &held);
         if few {
@@ -2063,7 +2092,11 @@ impl Kind {
             self.arm,
             [
                 mid(body, trunk),
-                mid(body, 0.62 * neck),
+                if self.who == AnimalEye::Mallard {
+                    crate::duck::neck(body)[0]
+                } else {
+                    mid(body, 0.62 * neck)
+                },
                 mid(body, tail - 0.06 * body.long()),
             ],
         )
@@ -2096,11 +2129,17 @@ impl Kind {
         } else {
             tail
         };
+        let (skull, nape) = if self.who == AnimalEye::Mallard {
+            let path = crate::duck::neck(body);
+            (path[0], path[6])
+        } else {
+            (mid(body, 0.36 * neck), mid(body, 0.92 * neck))
+        };
         let mut all = vec![
             hip.with_x(0.0),
-            mid(body, 0.36 * neck),
+            skull,
             mid(body, tail),
-            mid(body, 0.92 * neck),
+            nape,
             hip,
             hock,
             sole,
@@ -2503,6 +2542,7 @@ mod tests {
             &gull::WESTERN,
             &pelican::CALIFORNIAN,
             &cormorant::DOUBLE_CRESTED,
+            &crate::goldfinch::MALE,
             &tern::ELEGANT,
             &frigatebird::MAGNIFICENT,
             &eagle::GOLDEN,
@@ -2520,7 +2560,8 @@ mod tests {
         ] {
             for flying in [false, true] {
                 let body = kind.trunk(flying);
-                for i in 0..(kind.shape(flying).marks[0] + body.start) as usize {
+                // To the tail: rows that suddenly lie farther apart fold it too.
+                for i in 0..(kind.shape(flying).marks[2] + body.start) as usize {
                     let a = i as f32 - body.start + 2.0;
                     let run = mid(&body, a + 2.0) - mid(&body, a - 2.0);
                     for j in 0..=8 {
