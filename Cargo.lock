@@ -2608,6 +2608,7 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "foil-core",
+ "foreplay-assets",
  "foreplay-core",
  "foreplay-fauna",
  "foreplay-ir",
