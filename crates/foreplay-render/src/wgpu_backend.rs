@@ -4195,6 +4195,10 @@ impl WgpuRenderDevice {
 
     /// Zero-readback live viewport rendering: executes the unified GPU pipeline and blits
     /// directly into [`crate::ZeroCopyViewportBridge`] on GPU with zero CPU readback stalls.
+    ///
+    /// When `viewport_bridge` is configured with an opt-in HDR [`crate::zero_copy_viewport::DisplayOutputMode`]
+    /// (`MacOsEdr16`, `Hdr10Pq10`, or `WindowsScRgb16`), renders into an `Rgba8Unorm` staging target
+    /// and resolves via the GPU HDR/ST.2084 PQ pass into the HDR bridge target with zero validation errors.
     pub fn render_scene_unified_zero_copy(
         &mut self,
         input: &crate::unified_pipeline::UnifiedRenderFrameInput,
@@ -4205,7 +4209,31 @@ impl WgpuRenderDevice {
                 self,
             )))
         });
-        let result = renderer.render_frame_zero_copy(Some(self), input, Some(viewport_bridge));
+        let result = if viewport_bridge.output_mode().is_hdr() {
+            let mut sdr_staging = crate::zero_copy_viewport::ZeroCopyViewportBridge::new();
+            let (w, h) = (input.width.max(1), input.height.max(1));
+            if let Some(device) = self.device.as_ref() {
+                sdr_staging.ensure_target(device, w, h);
+            }
+            let frame_res =
+                renderer.render_frame_zero_copy(Some(self), input, Some(&mut sdr_staging));
+            match frame_res {
+                Ok(out) => {
+                    if let (Some(device), Some(queue), Some(sdr_view)) = (
+                        self.device.as_ref(),
+                        self.queue.as_ref(),
+                        sdr_staging.texture_view(),
+                    ) {
+                        viewport_bridge
+                            .resolve_sdr_view_to_target(device, queue, sdr_view, w, h, 203.0)?;
+                    }
+                    Ok(out)
+                }
+                Err(err) => Err(err),
+            }
+        } else {
+            renderer.render_frame_zero_copy(Some(self), input, Some(viewport_bridge))
+        };
         self.unified_renderer = Some(renderer);
         result
     }
@@ -5655,5 +5683,53 @@ mod tests {
         let headless = device.query_hdr_and_f16_support(None);
         assert_eq!(headless.shader_f16, device.supports_shader_f16());
         assert_eq!(headless.recommended_output_mode, DisplayOutputMode::Sdr8);
+    }
+
+    #[test]
+    fn render_scene_unified_zero_copy_supports_hdr10_edr_and_scrgb_with_zero_validation_errors() {
+        use crate::zero_copy_viewport::{DisplayOutputMode, ZeroCopyViewportBridge};
+
+        let mut render_device = WgpuRenderDevice::new_or_fallback();
+        if !render_device.is_hardware_accelerated() {
+            return;
+        }
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.5, 4.0), 60.0, 1.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let mut input = crate::unified_pipeline::UnifiedRenderFrameInput::new(64, 64, cam);
+        input.draw_items.push(HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::IDENTITY,
+            [0.8, 0.3, 0.2, 1.0],
+            0.4,
+            0.0,
+        ));
+
+        for mode in [
+            DisplayOutputMode::Hdr10Pq10,
+            DisplayOutputMode::MacOsEdr16,
+            DisplayOutputMode::WindowsScRgb16,
+        ] {
+            let mut bridge = ZeroCopyViewportBridge::with_output_mode(mode);
+            let error_guard = {
+                let device = render_device.device().expect("hardware device");
+                bridge.ensure_target(device, 64, 64);
+                device.push_error_scope(wgpu::ErrorFilter::Validation)
+            };
+            let out = render_device
+                .render_scene_unified_zero_copy(&input, &mut bridge)
+                .expect("HDR zero-copy unified render must succeed");
+            assert_eq!(out.width, 64);
+            assert_eq!(out.height, 64);
+            assert_eq!(
+                bridge.target_texture().expect("hdr target texture").format(),
+                mode.texture_format()
+            );
+            let validation_err = pollster::block_on(error_guard.pop());
+            assert!(
+                validation_err.is_none(),
+                "render_scene_unified_zero_copy({mode:?}) produced wgpu validation error: {validation_err:?}"
+            );
+        }
     }
 }

@@ -343,6 +343,107 @@ pub fn decode_hdr10_pq_to_linear_rec709(pq_bt2020: [f32; 3], sdr_white_nits: f32
     linear_bt2020_to_rec709([nits[0] / scale, nits[1] / scale, nits[2] / scale])
 }
 
+/// Fullscreen WGSL shader converting an SDR `Rgba8Unorm` viewport texture into the active
+/// [`DisplayOutputMode`] (`MacOsEdr16`, `Hdr10Pq10`, `WindowsScRgb16`, or `Sdr8` pass-through).
+const HDR_DISPLAY_RESOLVE_WGSL: &str = r#"
+struct ResolveUniforms {
+    // x: mode (0=Sdr8, 1=MacOsEdr16, 2=Hdr10Pq10, 3=WindowsScRgb16)
+    // y: sdr_white_nits (e.g. 203.0)
+    params: vec4<f32>,
+};
+
+@group(0) @binding(0) var src_tex: texture_2d<f32>;
+@group(0) @binding(1) var src_sampler: sampler;
+@group(0) @binding(2) var<uniform> u_resolve: ResolveUniforms;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
+    var out: VsOut;
+    let x = f32((idx << 1u) & 2u);
+    let y = f32(idx & 2u);
+    out.uv = vec2<f32>(x, 1.0 - y);
+    out.pos = vec4<f32>(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
+    return out;
+}
+
+fn srgb_to_linear_ch(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.04045) {
+        return x / 12.92;
+    }
+    return pow((x + 0.055) / 1.055, 2.4);
+}
+
+fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        srgb_to_linear_ch(rgb.r),
+        srgb_to_linear_ch(rgb.g),
+        srgb_to_linear_ch(rgb.b),
+    );
+}
+
+fn rec709_to_bt2020(rgb: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        0.6274039 * rgb.r + 0.3292830 * rgb.g + 0.0433131 * rgb.b,
+        0.0690973 * rgb.r + 0.9195404 * rgb.g + 0.0113623 * rgb.b,
+        0.0163914 * rgb.r + 0.0880133 * rgb.g + 0.8955953 * rgb.b,
+    );
+}
+
+fn st2084_pq_encode_ch(nits: f32) -> f32 {
+    let y = clamp(nits / 10000.0, 0.0, 1.0);
+    let m1 = 2610.0 / 16384.0;
+    let m2 = (2523.0 / 4096.0) * 128.0;
+    let c1 = 3424.0 / 4096.0;
+    let c2 = (2413.0 / 4096.0) * 32.0;
+    let c3 = (2392.0 / 4096.0) * 32.0;
+    let ym1 = pow(y, m1);
+    return clamp(pow((c1 + c2 * ym1) / (1.0 + c3 * ym1), m2), 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let s = textureSample(src_tex, src_sampler, in.uv);
+    let mode = u32(u_resolve.params.x + 0.5);
+    let sdr_white_nits = max(u_resolve.params.y, 1.0);
+    if (mode == 0u) {
+        return s;
+    }
+    let lin709 = srgb_to_linear(s.rgb);
+    if (mode == 1u) {
+        // macOS EDR linear extended sRGB (1.0 = reference SDR white)
+        return vec4<f32>(lin709, s.a);
+    }
+    if (mode == 2u) {
+        // HDR10: BT.2020 + SMPTE ST 2084 PQ
+        let bt2020_nits = max(rec709_to_bt2020(lin709) * sdr_white_nits, vec3<f32>(0.0));
+        let pq = vec3<f32>(
+            st2084_pq_encode_ch(bt2020_nits.r),
+            st2084_pq_encode_ch(bt2020_nits.g),
+            st2084_pq_encode_ch(bt2020_nits.b),
+        );
+        return vec4<f32>(pq, s.a);
+    }
+    // Windows scRGB linear extended sRGB (1.0 = 80 nits)
+    let scrgb = lin709 * (sdr_white_nits / 80.0);
+    return vec4<f32>(scrgb, s.a);
+}
+"#;
+
+#[derive(Debug)]
+struct HdrResolvePipeline {
+    format: wgpu::TextureFormat,
+    pipeline: wgpu::RenderPipeline,
+    bgl: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    uniform_buf: wgpu::Buffer,
+}
+
 /// Zero-copy GPU viewport bridge between hardware 3D rendering and `egui-wgpu`.
 ///
 /// Keeps the rendered frame completely resident on the GPU (defaulting to `Rgba8Unorm` via
@@ -359,6 +460,7 @@ pub struct ZeroCopyViewportBridge {
     allocated_format: Option<wgpu::TextureFormat>,
     egui_texture_id: Option<egui::TextureId>,
     egui_target_dirty: bool,
+    hdr_resolve: Option<HdrResolvePipeline>,
 }
 
 impl ZeroCopyViewportBridge {
@@ -389,6 +491,7 @@ impl ZeroCopyViewportBridge {
             allocated_format: None,
             egui_texture_id: None,
             egui_target_dirty: false,
+            hdr_resolve: None,
         }
     }
 
@@ -436,9 +539,23 @@ impl ZeroCopyViewportBridge {
         (self.width, self.height)
     }
 
-    /// Access GPU-resident texture reference if allocated.
+    /// Access GPU-resident SDR (`Rgba8Unorm`) texture reference for direct `copy_texture_to_texture`
+    /// blits. Returns `None` when the bridge is unallocated or configured for an opt-in HDR format
+    /// (preventing `Rgba8Unorm` -> `Rgba16Float`/`Rgb10a2Unorm` copy mismatches); use
+    /// [`Self::target_texture`] to inspect the allocated texture in any [`DisplayOutputMode`].
     #[must_use]
     pub fn texture(&self) -> Option<&wgpu::Texture> {
+        if self.allocated_format == Some(wgpu::TextureFormat::Rgba8Unorm) {
+            self.texture.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// Access the allocated GPU-resident texture reference in any [`DisplayOutputMode`]
+    /// (`Rgba8Unorm`, `Rgba16Float`, or `Rgb10a2Unorm`).
+    #[must_use]
+    pub fn target_texture(&self) -> Option<&wgpu::Texture> {
         self.texture.as_ref()
     }
 
@@ -586,6 +703,182 @@ impl ZeroCopyViewportBridge {
             draw_fn(&mut pass);
         }
 
+        queue.submit(Some(encoder.finish()));
+        Ok(())
+    }
+
+    /// Resolve an SDR (`Rgba8Unorm`) source texture view directly into this bridge's GPU target
+    /// using the active [`DisplayOutputMode`] (`MacOsEdr16`, `Hdr10Pq10` ST.2084 PQ + BT.2020,
+    /// `WindowsScRgb16`, or `Sdr8`) with zero CPU readbacks and zero format-mismatch copies.
+    pub fn resolve_sdr_view_to_target(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        src_sdr_view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        sdr_white_nits: f32,
+    ) -> Result<(), RenderHardwareError> {
+        self.ensure_target(device, width, height);
+        let format = self.output_mode.texture_format();
+
+        let needs_rebuild = self
+            .hdr_resolve
+            .as_ref()
+            .is_none_or(|p| p.format != format);
+        if needs_rebuild {
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("zero_copy_hdr_resolve_shader"),
+                source: wgpu::ShaderSource::Wgsl(HDR_DISPLAY_RESOLVE_WGSL.into()),
+            });
+            let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("zero_copy_hdr_resolve_bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("zero_copy_hdr_resolve_layout"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("zero_copy_hdr_resolve_pipeline"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("zero_copy_hdr_resolve_sampler"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            });
+            let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("zero_copy_hdr_resolve_uniform"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.hdr_resolve = Some(HdrResolvePipeline {
+                format,
+                pipeline,
+                bgl,
+                sampler,
+                uniform_buf,
+            });
+        }
+
+        let mode_id = match self.output_mode {
+            DisplayOutputMode::Sdr8 => 0.0_f32,
+            DisplayOutputMode::MacOsEdr16 => 1.0_f32,
+            DisplayOutputMode::Hdr10Pq10 => 2.0_f32,
+            DisplayOutputMode::WindowsScRgb16 => 3.0_f32,
+        };
+        let white_nits = if sdr_white_nits.is_finite() && sdr_white_nits > 0.0 {
+            sdr_white_nits
+        } else {
+            203.0
+        };
+        let resolve = self.hdr_resolve.as_ref().expect("hdr resolve pipeline");
+        let params: [f32; 4] = [mode_id, white_nits, 0.0, 0.0];
+        queue.write_buffer(&resolve.uniform_buf, 0, bytemuck::bytes_of(&params));
+
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("zero_copy_hdr_resolve_bg"),
+            layout: &resolve.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(src_sdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&resolve.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: resolve.uniform_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let view = self
+            .view
+            .as_ref()
+            .ok_or(RenderHardwareError::InvalidDimensions(
+                self.width,
+                self.height,
+            ))?;
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("zero_copy_hdr_resolve_encoder"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("zero_copy_hdr_resolve_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&resolve.pipeline);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
         queue.submit(Some(encoder.finish()));
         Ok(())
     }
@@ -1176,16 +1469,21 @@ mod tests {
         let device_wrapper = WgpuRenderDevice::new_or_fallback();
         if let (Some(device), Some(queue)) = (device_wrapper.device(), device_wrapper.queue()) {
             bridge.ensure_target(device, 64, 64);
+            assert!(
+                bridge.texture().is_none(),
+                "HDR bridge must not expose Rgba8Unorm copy target via texture()"
+            );
             assert_eq!(
-                bridge.texture().expect("hdr10 texture").format(),
+                bridge.target_texture().expect("hdr10 texture").format(),
                 wgpu::TextureFormat::Rgb10a2Unorm
             );
             assert!(bridge.readback_rgba8(device, queue).is_err());
 
             bridge.set_output_mode(DisplayOutputMode::MacOsEdr16);
             bridge.ensure_target(device, 64, 64);
+            assert!(bridge.texture().is_none());
             assert_eq!(
-                bridge.texture().expect("edr16 texture").format(),
+                bridge.target_texture().expect("edr16 texture").format(),
                 wgpu::TextureFormat::Rgba16Float
             );
         }
