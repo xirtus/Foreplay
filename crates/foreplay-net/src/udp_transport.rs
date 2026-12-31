@@ -2103,6 +2103,15 @@ fn deliver_reliable_payload(
 }
 
 #[inline]
+fn is_unroutable_loopback_mismatch(local: SocketAddr, dest: SocketAddr) -> bool {
+    local.is_ipv4() == dest.is_ipv4()
+        && !local.ip().is_unspecified()
+        && !dest.ip().is_unspecified()
+        && local.ip().is_loopback() != dest.ip().is_loopback()
+        && dest.port() != 0
+}
+
+#[inline]
 fn send_socket_datagram(
     socket: &UdpSocket,
     addr: SocketAddr,
@@ -2121,6 +2130,19 @@ fn send_socket_datagram(
                     | ErrorKind::NetworkUnreachable
                     | ErrorKind::HostUnreachable
             ) =>
+        {
+            Ok(false)
+        }
+        // Linux returns EINVAL (InvalidInput) rather than macOS's EADDRNOTAVAIL
+        // when sending between a loopback-bound socket and a non-loopback peer
+        // address of the same IP family. Drop only that per-destination routing
+        // failure without masking real EINVAL bugs (family mismatch, port 0,
+        // unspecified address, invalid fd, etc.).
+        Err(e)
+            if e.kind() == ErrorKind::InvalidInput
+                && socket
+                    .local_addr()
+                    .is_ok_and(|local| is_unroutable_loopback_mismatch(local, addr)) =>
         {
             Ok(false)
         }
@@ -3461,5 +3483,32 @@ mod tests {
             server.poll_at(t).unwrap();
         }
         assert!(server.peers[&pid_a].pending_pings.len() <= MAX_PENDING_PINGS_PER_PEER);
+    }
+
+    #[test]
+    fn unroutable_loopback_mismatch_classifies_only_same_family_nonzero_pairs() {
+        let v4_lo = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
+        let v4_ext = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 10)), 40_001);
+        let v4_unspec = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 40_002);
+        let v4_ext_p0 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 10)), 0);
+        let v6_lo = SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), 40_000);
+        let v6_ext = SocketAddr::new(
+            IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1)),
+            40_001,
+        );
+
+        assert!(is_unroutable_loopback_mismatch(v4_lo, v4_ext));
+        assert!(is_unroutable_loopback_mismatch(v4_ext, v4_lo));
+        assert!(is_unroutable_loopback_mismatch(v6_lo, v6_ext));
+        assert!(!is_unroutable_loopback_mismatch(v4_lo, v4_lo));
+        assert!(!is_unroutable_loopback_mismatch(v4_ext, v4_ext));
+        assert!(!is_unroutable_loopback_mismatch(v4_lo, v6_ext));
+        assert!(!is_unroutable_loopback_mismatch(v4_lo, v6_lo));
+        assert!(!is_unroutable_loopback_mismatch(v4_lo, v4_ext_p0));
+        assert!(!is_unroutable_loopback_mismatch(v4_lo, v4_unspec));
+        assert!(!is_unroutable_loopback_mismatch(v4_unspec, v4_ext));
+
+        let sock = UdpSocket::bind(loopback_ephemeral()).unwrap();
+        assert!(!send_socket_datagram(&sock, v4_ext, b"x").unwrap());
     }
 }
