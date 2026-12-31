@@ -1853,7 +1853,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         // From ahead, a little to one side: how broad it is.
         "ahead" => {
             let to = at + (beast.head - at) * 0.30 - Vec3::Y * 0.16 * g;
-            (to + (level + left * 0.42 + Vec3::Y * 0.10).normalize() * 5.5 * far, to, 0.19, 0.0)
+            // Room for antlers.
+            let (to, wide) = if plan.antlers.is_empty() { (to, 0.19) } else { (to + Vec3::Y * 0.22 * g, 0.24) };
+            (to + (level + left * 0.42 + Vec3::Y * 0.10).normalize() * 5.5 * far, to, wide, 0.0)
         }
         "like" | "whole" => {
             let (eye, to, view) = like(&plan, &beast);
