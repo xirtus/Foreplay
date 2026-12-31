@@ -1085,18 +1085,36 @@ impl SceneFaultRingBridge {
             && incoming_priority > victim_prio
         {
             self.queue.queued.remove(&victim_id);
+            let active_in_flight = self
+                .queue
+                .regions
+                .get(&victim_id)
+                .filter(|s| s.in_flight)
+                .and_then(|s| s.active_handle);
+            let in_flight = active_in_flight.is_some();
+            let inflight_key = active_in_flight
+                .and_then(|h| self.in_flight_meta.get(&h))
+                .map(|im| im.key);
             let remove_victim_slot = if let Some(m) = self.slots.get_mut(&victim_id) {
-                let in_flight = matches!(m.status, SlotResidencyStatus::InFlight { .. });
-                if let Some(rk) = m.resident_key {
-                    if !in_flight {
+                if in_flight {
+                    if let Some(rk) = m.resident_key {
                         m.desired_key = rk;
                         m.status = SlotResidencyStatus::Resident {
                             bytes_loaded: m.resident_bytes,
                         };
+                    } else if let (Some(h), Some(ik)) = (active_in_flight, inflight_key) {
+                        m.desired_key = ik;
+                        m.status = SlotResidencyStatus::InFlight { handle: h };
                     }
                     false
+                } else if let Some(rk) = m.resident_key {
+                    m.desired_key = rk;
+                    m.status = SlotResidencyStatus::Resident {
+                        bytes_loaded: m.resident_bytes,
+                    };
+                    false
                 } else {
-                    !in_flight
+                    true
                 }
             } else {
                 false
@@ -1197,14 +1215,29 @@ impl SceneFaultRingBridge {
         }
 
         // Enforce bounded ring backpressure before mutating an existing slot for a brand-new
-        // queued entry (strictly newer version not already in `self.queue.queued`).
-        let needs_new_queue_slot_for_supersede = self
-            .slots
+        // queued entry (either strictly newer version OR equal-version re-queue when not
+        // queued/resident/in-flight/exhausted).
+        let already_queued = self.queue.queued.contains_key(&request.region_id);
+        let region_in_flight = self
+            .queue
+            .regions
             .get(&request.region_id)
-            .is_some_and(|meta| new_ver > meta.desired_key.version_pair())
-            && !self.queue.queued.contains_key(&request.region_id);
-        if needs_new_queue_slot_for_supersede
-            && !self.reserve_queue_slot_for_new_entry(request.priority)
+            .is_some_and(|s| s.in_flight);
+        let existing_needs_new_queue_slot = !already_queued
+            && self.slots.get(&request.region_id).is_some_and(|meta| {
+                let desired_ver = meta.desired_key.version_pair();
+                if new_ver > desired_ver {
+                    true
+                } else if new_ver == desired_ver {
+                    !meta.resident_key.is_some_and(|rk| rk.version_pair() >= new_ver)
+                        && !matches!(meta.status, SlotResidencyStatus::InFlight { .. })
+                        && !region_in_flight
+                        && !meta.exhausted
+                } else {
+                    false
+                }
+            });
+        if existing_needs_new_queue_slot && !self.reserve_queue_slot_for_new_entry(request.priority)
         {
             return false;
         }
@@ -1235,6 +1268,7 @@ impl SceneFaultRingBridge {
 
             // Equal `(epoch, residency_version)`: dedup against resident, in-flight, queued,
             // or permanently failed (prevents infinite busy-spinning on exhausted failures).
+            // Otherwise re-queue cleanly in place without exceeding `max_queued_faults`.
             if new_ver == desired_ver {
                 if self.queue.queued.contains_key(&request.region_id) {
                     let pushed = self.queue.push_fault(request);
@@ -1245,11 +1279,18 @@ impl SceneFaultRingBridge {
                 }
                 if meta.resident_key.is_some_and(|rk| rk.version_pair() >= new_ver)
                     || matches!(meta.status, SlotResidencyStatus::InFlight { .. })
+                    || region_in_flight
                     || meta.exhausted
                 {
                     self.queue.pending_dups = self.queue.pending_dups.saturating_add(1);
                     return false;
                 }
+                meta.last_request = request;
+                meta.status = SlotResidencyStatus::Pending {
+                    retry_count: meta.retry_count,
+                    next_retry_frame: meta.next_retry_frame,
+                };
+                return self.queue.push_fault(request);
             }
 
             // Strictly newer `(epoch, residency_version)`: supersede desired metadata and
@@ -3216,5 +3257,81 @@ mod tests {
             )),
             Ok(1)
         );
+    }
+
+    #[test]
+    fn fault_ring_backpressure_preserves_in_flight_slot_and_caps_same_version_requeue() {
+        let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 1024,
+            max_in_flight: 4,
+            max_retries: 2,
+            base_backoff_frames: 2,
+            max_backoff_frames: 8,
+        })
+        .with_max_queued_faults(1);
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(4);
+
+        // Case 1: Region 10 is actively in-flight at epoch 1, then superseded by queued epoch 2
+        // (status becomes Pending while queue.regions[&10].in_flight stays true). Displacing
+        // that queued epoch 2 with higher-priority region 20 must NOT remove region 10's slot
+        // or orphan its in-flight handle.
+        assert!(bridge.push_slot_fault(MeshId(10), 0, sized_req(10, 1, 20, 128)));
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        assert!(bridge.push_slot_fault(MeshId(10), 0, sized_req(10, 2, 10, 128)));
+        assert_eq!(bridge.stats().queue_depth, 1);
+
+        // Higher-priority region 20 displaces region 10's queued epoch 2.
+        assert!(bridge.push_slot_fault(MeshId(20), 0, sized_req(20, 1, 90, 128)));
+        assert_eq!(bridge.stats().queue_depth, 1);
+        assert_eq!(bridge.stats().queue_drops, 1);
+        // Region 10's slot must still exist with InFlight status for epoch 1!
+        assert!(matches!(
+            bridge.slot_status(10),
+            Some(SlotSnapshot {
+                key,
+                status: SlotResidencyStatus::InFlight { .. },
+            }) if key == StreamingSlotKey::new(10, MeshId(10), 1, 0)
+        ));
+        // Completing the stale epoch 1 handle drains cleanly without panics or leaks.
+        loader.complete_all(None);
+        let r_stale = bridge.pump(&mut loader);
+        assert_eq!(r_stale.stale_dropped, 1);
+        assert_eq!(r_stale.pump.submitted, 1); // region 20 submits cleanly
+        loader.complete_all(None);
+        assert_eq!(bridge.pump(&mut loader).pump.completed, 1);
+        assert!(bridge.is_resident(20));
+
+        // Case 2: Equal-version re-queue on an existing non-queued, non-resident, non-in-flight,
+        // non-exhausted slot must respect `max_queued_faults == 1` (never exceed cap!).
+        let k_ep1 = StreamingSlotKey::new(30, MeshId(30), 1, 0);
+        let k_ep2 = StreamingSlotKey::new(30, MeshId(30), 2, 0);
+        assert!(bridge.push_slot_fault(MeshId(30), 0, sized_req(30, 1, 50, 128)));
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        loader.complete_all(None);
+        assert_eq!(bridge.pump(&mut loader).pump.completed, 1);
+        assert_eq!(bridge.resident_key(30), Some(k_ep1));
+
+        // Create defensive non-queued, non-exhausted Pending slot at epoch 2 (same pattern as
+        // eviction on a defensive pending-newer slot) while queue is already full with region 40.
+        let slot30 = bridge.slots.get_mut(&30).expect("slot 30 exists");
+        slot30.desired_key = k_ep2;
+        slot30.resident_key = None;
+        slot30.exhausted = false;
+        slot30.status = SlotResidencyStatus::Pending {
+            retry_count: 1,
+            next_retry_frame: 100,
+        };
+        assert!(bridge.push_slot_fault(MeshId(40), 0, sized_req(40, 1, 80, 128)));
+        assert_eq!(bridge.stats().queue_depth, 1);
+
+        // Lower-priority equal-version re-queue for region 30 must be dropped by cap (queue stays 1).
+        assert!(!bridge.push_slot_fault(MeshId(30), 0, sized_req(30, 2, 20, 128)));
+        assert_eq!(bridge.stats().queue_depth, 1);
+        assert_eq!(bridge.stats().queue_drops, 2);
+
+        // Higher-priority equal-version re-queue for region 30 displaces region 40 (queue stays 1).
+        assert!(bridge.push_slot_fault(MeshId(30), 0, sized_req(30, 2, 95, 128)));
+        assert_eq!(bridge.stats().queue_depth, 1);
+        assert_eq!(bridge.stats().queue_drops, 3);
     }
 }
