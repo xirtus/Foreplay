@@ -17285,19 +17285,31 @@ fn cs_f16_parity_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
                 out[idx]
             );
         }
-        // Overflow falsification: 70_000.0 exceeds f16 max (65_504.0), proving f32 accumulation
-        // must be kept before pre-tonemap clamping.
-        assert!(
-            !out[3][3].is_finite() || out[3][3] <= 65_504.0,
-            "expected f16 saturation/overflow at 70_000.0, got {}",
-            out[3][3]
-        );
+        // Overflow falsification: 70_000.0 exceeds IEEE-754 binary16 max (65_504.0), proving f32
+        // accumulation must be kept before pre-tonemap clamping on native hardware f16 GPUs.
+        // Software CPU adapters (e.g. Linux lavapipe) may promote f16 arithmetic to f32 registers
+        // and preserve 70_000.0 even when advertising SHADER_F16, so accept exact 70_000.0 only on
+        // DeviceType::Cpu while keeping strict overflow/saturation enforcement on native GPUs.
+        let hdr70k = out[3][3];
+        let is_cpu_adapter = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+        if is_cpu_adapter {
+            assert!(
+                !hdr70k.is_finite() || hdr70k <= 65_504.0 || (hdr70k - 70_000.0).abs() <= 1.0,
+                "expected f16 saturation/overflow or f32-promoted 70_000.0 on CPU adapter, got {hdr70k}"
+            );
+        } else {
+            assert!(
+                !hdr70k.is_finite() || hdr70k <= 65_504.0,
+                "expected f16 saturation/overflow at 70_000.0 on native GPU, got {hdr70k}"
+            );
+        }
         eprintln!(
-            "SHADER_F16 live GPU probe: shadow_err={:.6} midtone_err={:.6} spec16_err={:.6} hdr70k_as_f16={}",
+            "SHADER_F16 live GPU probe ({:?}): shadow_err={:.6} midtone_err={:.6} spec16_err={:.6} hdr70k_as_f16={}",
+            adapter.get_info().device_type,
             out[0][0].max(out[0][1]).max(out[0][2]),
             out[1][0].max(out[1][1]).max(out[1][2]),
             out[2][0].max(out[2][1]).max(out[2][2]),
-            out[3][3]
+            hdr70k
         );
         drop(data);
         rb_buf.unmap();
