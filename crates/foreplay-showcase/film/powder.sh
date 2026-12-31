@@ -14,7 +14,7 @@ forest="SEED=11 SIZE=1400 OPEN=6.5"
 # longer than a runner works. The second half of eyes starts 12 frames early, until its meter has found the light of the
 # first, and drops them again.
 chasm="SLOW=99 FAST=1 FROM_Z=-3.5 SUN=-75 LIGHT=0.36"
-eyes="VIEW=eyes RAW=1 MOST=24 GREY=0.32"
+eyes="VIEW=eyes RAW=1 MOST=14 GREY=0.32"
 drop=0
 trail="SEED=5 BEAT=1.7 FAST=7.5 CREW=3 AS=0 MORE=4 LIGHT=0.65 SUN=-20 HIGH=0.9 FILM=20,12,0.3,1.2 ALONG=9,-0.25,0.75,62"
 case $shot in

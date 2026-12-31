@@ -420,14 +420,15 @@ pub fn film(view: &str, scout: &mut Run, me: &mut Athlete, head: Vec3, t: f32, f
         let (at, turn) = me.skull();
         eyes.push(at + turn * (head + Vec3::new(0.0, 0.07, 0.15)));
         heads.push(turn);
-        rests = if rests > 0.0 || scout.rider.tumble.as_ref().is_some_and(|t| t.still > 0.35) { (rests + DT / 1.1).min(1.0) } else { rests };
+        // Out of the powder and in the crack there is one light, and the eye goes to it.
+        rests = if rests > 0.0 || at.y < -5.0 { (rests + DT / 0.9).min(1.0) } else { rests };
         let part = smooth(0.0, 1.0, rests);
         looks.push(part);
         hips.push(scout.rider.skier.at);
     }
-    // Once they lie still they look up to the daylight, as far as eyes, neck, chest and hips turn together.
-    // It comes in at the open end of the crack: measured with `SKY=1` where they lie, no more than 18 degrees wide.
-    let way = Vec3::new(0.04, 0.56, 0.83).normalize();
+    // From there on they look for the daylight. It comes in at the open end of the crack, a slit between the two walls:
+    // measured with `SKY=1` where they lie, 17 degrees wide.
+    let way = Vec3::new(0.0, 0.1, 1.0).normalize();
     let turns: Vec<Quat> = heads.iter().zip(&looks).map(|(turn, part)| {
         let up = Vec3::Y.reject_from_normalized(way).normalize();
         let light = Quat::from_mat3(&bevy_math::Mat3::from_cols(up.cross(way), up, way));
@@ -448,6 +449,8 @@ pub fn film(view: &str, scout: &mut Run, me: &mut Athlete, head: Vec3, t: f32, f
                 calm(&turns, k, 0.09, |q: Quat, w| sum += bevy_math::Vec4::from(if q.dot(own) < 0.0 { -q } else { q }) * w);
                 let turn = Quat::from_vec4(sum.normalize());
                 let eye = mean(&eyes, 0.04);
+                // The camera sits on the back of the helmet: their own arm and pole are in the picture.
+                let eye = eye + looks[k] * Vec3::new(0.0, 0.25, -0.35);
                 // It looks a little down, at the tips of the skis, until it looks for the light.
                 let way = turn * Vec3::new(0.0, -num("PITCH", 0.62) * (1.0 - looks[k]), 1.0).normalize();
                 (Camera { eye, target: eye + way * 2.5, fov: num("WIDE", 92.0).to_radians(), lens: 0.0005 }, turn * Vec3::Y)
