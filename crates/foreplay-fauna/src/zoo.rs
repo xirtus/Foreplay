@@ -645,6 +645,13 @@ fn bat_(locks: usize) -> Animal {
     if locks > 0 {
         body = body.furred(locks);
     }
+    // It shuts its wings, rests, and spreads them again.
+    let (mut time, rests) = (0.0f32, plan.clone());
+    let fold = Clip::film("fold", 6.0, move |dt| {
+        let much = (time - 0.5).clamp(0.0, 1.0) - (time - 4.5).clamp(0.0, 1.0);
+        time = (time + dt) % 6.0;
+        crate::herp::wing::folded(&rests, much * much * (3.0 - 2.0 * much))
+    });
     // About eleven strokes a second.
     let mut beat = 0.0;
     let fly = Clip::film("fly", 12.0 / 11.0, move |dt| {
@@ -652,7 +659,7 @@ fn bat_(locks: usize) -> Animal {
         beat = (beat + 11.0 * dt).fract();
         now
     });
-    Animal::new(body, vec![fly])
+    Animal::new(body, vec![fly, fold])
 }
 
 fn crawls(name: &str) -> Animal {

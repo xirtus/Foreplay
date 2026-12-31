@@ -835,6 +835,7 @@ fn named(who: &str, seed: u64) -> Plan {
         "polar_bear" => Plan::polar_bear(seed),
         "bullfrog" => Plan::bullfrog(seed),
         "toad" => Plan::toad(seed),
+        "bat" => Plan::bat(seed),
         "axolotl" => Plan::axolotl(seed),
         "lynx" => Plan::lynx(seed),
         "cow" => Plan::cow(seed),
@@ -1129,7 +1130,7 @@ fn main() {
         "graze" => (0.0, Head::Graze),
         "creep" => (0.7, Head::Look(vec3(0.0, 0.5, 40.0))),
         "wait" | "pounce" => (0.0, Head::Look(vec3(0.0, 0.5, 8.0))),
-        "hop" => (0.0, Head::Easy),
+        "hop" | "fold" => (0.0, Head::Easy),
         // Told to go on, one picture each thirtieth of a second, with a camera that goes along evenly.
         "hops" => (0.0, Head::Easy),
         "leap" => (7.0, Head::Easy),
@@ -1397,6 +1398,10 @@ fn main() {
         }
         // `drawn`: as its body was drawn, before any walker bends it.
         let mut pose = eft.as_ref().map_or_else(|| walker.pose(), |e| e.pose());
+        // `bat fold`: from spread to shut.
+        if what == "fold" {
+            pose = foreplay_fauna::herp::wing::folded(&plan, if frames > 1 { f as f32 / (frames - 1) as f32 } else { 1.0 });
+        }
         if what == "drawn" {
             pose.effort = Effort::default();
             for (j, (id, b)) in pose.joints.iter_mut().zip(plan.bones.iter().enumerate()) {

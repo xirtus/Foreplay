@@ -8,6 +8,7 @@
 //! and gaits like any other walker's.
 
 pub mod furred;
+pub mod wing;
 pub mod kinds;
 pub mod swims;
 
@@ -539,6 +540,9 @@ impl Kind {
                 tail: middle(tail[k + 1]),
             });
         }
+        if self == &furred::BAT {
+            wing::fingers(&mut bones, &legs);
+        }
         let mut flesh = Vec::new();
         let mut put = |bone: usize, a: Vec3, b: Vec3, r: [f32; 2], wide: f32, soft: f32| {
             flesh.push(Flesh {
@@ -683,7 +687,9 @@ pub(crate) fn grow(plan: &Plan, kind: &'static Kind, cell: f32) -> Body {
         rest: plan.bones.iter().map(|b| b.head).collect(),
         ..Default::default()
     };
-    let far = |p: Vec3| kind.apart.as_ref().map_or_else(|| kind.far(p), |a| kind.far_trunk(p, a));
+    let bat = kind == &furred::BAT;
+    let bare = if bat { &furred::HANDLESS } else { kind };
+    let far = |p: Vec3| kind.apart.as_ref().map_or_else(|| bare.far(p), |a| kind.far_trunk(p, a));
     // The trunk goes with no leg where the legs are skins of their own, and bends
     // evenly from bone to bone.
     let mids: Vec<(usize, f32)> = [bone::PELVIS, bone::LOIN, bone::CHEST, bone::NECK, bone::NAPE, bone::HEAD]
@@ -731,12 +737,13 @@ pub(crate) fn grow(plan: &Plan, kind: &'static Kind, cell: f32) -> Body {
                 v.bones[least] = if p.x > 0.0 { bone::EAR_L } else { bone::EAR_R } as u8;
                 v
             };
-            bends(gills(Vertex {
+            let webs = |v: Vertex| if bat { wing::hang(plan, v) } else { v };
+            webs(bends(gills(Vertex {
                 colour: dye.colour,
                 rough: 0.66 - 0.46 * dye.wet,
                 hair: dye.fur,
                 ..plan.dress(p, n)
-            }))
+            })))
         });
         body.vertices.extend(dressed);
         for t in &skin.tris {
@@ -767,6 +774,9 @@ pub(crate) fn grow(plan: &Plan, kind: &'static Kind, cell: f32) -> Body {
         for i in 0..16 {
             piece(plan, kind, &mut body, apart, (i / 4, i % 4), cell);
         }
+    }
+    if bat {
+        wing::sheet(plan, &mut body, cell);
     }
     crate::hippo::tidy(&mut body);
     body.muscles = plan.muscles();
