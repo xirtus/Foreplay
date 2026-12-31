@@ -26,8 +26,11 @@ In the harbour with PR 926: steps 10, scene 22 (nearly all of it the player), en
 - Do one long run of a new version first. It makes what is missing in the cache folder (animals, clothes, clusters), and stutters while it does.
 - Look at the memory held on the card first (`[fpkit.vram] held=`). Above about 6 GB the driver quietly takes ordinary memory, and everything made last gets slow.
 - Repeat a surprising result before believing it. One 14 % loss was noise.
-- Nothing inside a frame may use rayon's shared pool: a frame that asks it waits for whatever loading runs there. Use `workers::pool()`. `foreplay-crumple/src/live.rs` still does it for moving cars.
+- Nothing inside a frame may use rayon's shared pool: a frame that asks it waits for whatever loading runs there. Use `workers::pool()`.
 - `Away<T>` (workers.rs) is for work that may come a picture late: the last pose goes along meanwhile. What is in the hand belongs to the same pose, or it floats.
+- Whatever looks at an `Away<T>` directly waits until the work on it is done: a harmless `p.body.keeps_on` or `p.body.seen_from(d)` in every picture cost the harbour 28 ms (Linux, story people). Ask `here()` and go on without it.
+- Never sleep until a helper thread is free. The animals need 1 ms, yet cost 9 to 18 ms a picture: they were handed over whole, and the game slept while the helpers posed people. `workers::each`, `each_mut`, `both` and `fill` begin on the caller's own thread now, helpers join when they are free, and nobody waits for one that has not begun.
+- Look for work on what nobody sees: traffic that crashed half a kilometre away took 60 to 100 ms a picture, its metal bent in full detail. Print who takes more than 5 ms, and how far away it is.
 - Fewer triangles from afar: leaves and hair must stay whole, or trees and heads get thin.
 - A crate that Fernbank uses keeps winit, gilrs and cpal out of `target_os = "hermit"`, or the SexOS build stops.
 - A test that draws the whole island needs 13 to 15 GB: 330x180, `FP_SEWN=0`, few frames, nothing beside it.
