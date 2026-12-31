@@ -2618,7 +2618,7 @@ fn hash_lane_id(id: u32) -> usize {
     (id.wrapping_mul(0x9E37_79B1)) as usize
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct AStarDenseQueueEntry {
     f_score: f32,
     g_score: f32,
@@ -2890,7 +2890,7 @@ impl std::fmt::Debug for AStarScratchCell {
 /// Multi-lane ZoneGraph topology supporting passing-lane queries and admissible A\* lane routing.
 #[derive(Resource, Clone, Debug, Serialize, Deserialize)]
 pub struct ZoneGraphTopology {
-    pub lanes: BTreeMap<LaneId, ZoneLane>,
+    lanes: BTreeMap<LaneId, ZoneLane>,
     /// Extra cost penalty applied when executing an adjacent lane change during [`Self::route_lanes`].
     pub lane_change_penalty: f32,
     #[serde(skip)]
@@ -2925,19 +2925,31 @@ impl ZoneGraphTopology {
         id
     }
 
+    /// Read-only view of all lanes indexed by [`LaneId`].
+    ///
+    /// Mutations must go through [`Self::add_lane`], [`Self::lane_mut`],
+    /// [`Self::set_lane_closed`], or [`Self::connect_lanes`] so the internal
+    /// dense A\* routing cache is always invalidated.
+    pub fn lanes(&self) -> &BTreeMap<LaneId, ZoneLane> {
+        &self.lanes
+    }
+
     pub fn lane(&self, id: LaneId) -> Option<&ZoneLane> {
         self.lanes.get(&id)
     }
 
     pub fn lane_mut(&mut self, id: LaneId) -> Option<&mut ZoneLane> {
+        let lane = self.lanes.get_mut(&id)?;
         self.astar_scratch.mark_dirty();
-        self.lanes.get_mut(&id)
+        Some(lane)
     }
 
     pub fn set_lane_closed(&mut self, id: LaneId, closed: bool) -> bool {
         if let Some(lane) = self.lanes.get_mut(&id) {
-            lane.closed = closed;
-            self.astar_scratch.mark_dirty();
+            if lane.closed != closed {
+                lane.closed = closed;
+                self.astar_scratch.mark_dirty();
+            }
             true
         } else {
             false
@@ -3111,7 +3123,7 @@ impl ZoneGraphTopology {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let scratch = &mut *guard;
-        if scratch.dirty || scratch.nodes.len() != self.lanes.len() {
+        if scratch.dirty {
             scratch.rebuild_dense(&self.lanes);
         }
 
@@ -4792,5 +4804,109 @@ mod wave6_tests {
         let cloned = graph.clone();
         assert_eq!(graph, cloned);
         assert_eq!(graph.state_digest(), cloned.state_digest());
+    }
+
+    #[test]
+    fn zonegraph_lane_mut_invalidates_dense_routing_cache() {
+        let mut graph = ZoneGraphTopology::new();
+        let l1 = LaneId(1);
+        let l2 = LaneId(2);
+        let l3 = LaneId(3);
+        let l4 = LaneId(4);
+        graph.add_lane(
+            ZoneLane::new(
+                l1,
+                0,
+                vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0)],
+                3.5,
+                15.0,
+            )
+            .with_tag("car"),
+        );
+        graph.add_lane(
+            ZoneLane::new(
+                l2,
+                0,
+                vec![Vec3::new(10.0, 0.0, 0.0), Vec3::new(20.0, 0.0, 0.0)],
+                3.5,
+                15.0,
+            )
+            .with_tag("car"),
+        );
+        graph.add_lane(
+            ZoneLane::new(
+                l3,
+                0,
+                vec![Vec3::new(20.0, 0.0, 0.0), Vec3::new(30.0, 0.0, 0.0)],
+                3.5,
+                15.0,
+            )
+            .with_tag("car"),
+        );
+        graph.add_lane(
+            ZoneLane::new(
+                l4,
+                1,
+                vec![Vec3::new(10.0, 0.0, 4.0), Vec3::new(20.0, 0.0, 4.0)],
+                3.5,
+                15.0,
+            )
+            .with_tag("car"),
+        );
+        graph.connect_lanes(l1, l2, LaneLinkKind::Outgoing, false);
+        graph.connect_lanes(l2, l3, LaneLinkKind::Outgoing, false);
+        graph.connect_lanes(l1, l4, LaneLinkKind::Outgoing, false);
+        graph.connect_lanes(l4, l3, LaneLinkKind::Outgoing, false);
+
+        // Read-only accessor reflects all lanes.
+        assert_eq!(graph.lanes().len(), 4);
+
+        // Warm dense cache.
+        let initial = graph.route_lanes(l1, l3, &["car"], true);
+        assert_eq!(initial, oracle_route_lanes(&graph, l1, l3, &["car"], true));
+        assert_eq!(initial.as_ref().unwrap().lanes, vec![l1, l2, l3]);
+        assert!(!graph.astar_scratch.0.lock().unwrap().dirty);
+
+        // No-op lookups / unchanged closed state must not spuriously dirty the cache.
+        assert!(graph.lane_mut(LaneId(999)).is_none());
+        assert!(!graph.astar_scratch.0.lock().unwrap().dirty);
+        assert!(graph.set_lane_closed(l2, false));
+        assert!(!graph.astar_scratch.0.lock().unwrap().dirty);
+
+        // Same-length mutation via lane_mut (closing a lane) must invalidate cache.
+        graph.lane_mut(l2).unwrap().closed = true;
+        assert!(graph.astar_scratch.0.lock().unwrap().dirty);
+        let rerouted = graph.route_lanes(l1, l3, &["car"], true);
+        assert_eq!(rerouted, oracle_route_lanes(&graph, l1, l3, &["car"], true));
+        assert_eq!(rerouted.as_ref().unwrap().lanes, vec![l1, l4, l3]);
+
+        // Tag removal via lane_mut must invalidate cache.
+        graph.lane_mut(l4).unwrap().tags.remove("car");
+        assert!(graph.route_lanes(l1, l3, &["car"], true).is_none());
+        assert_eq!(
+            graph.route_lanes(l1, l3, &["car"], true),
+            oracle_route_lanes(&graph, l1, l3, &["car"], true)
+        );
+
+        // Re-opening l2 and removing its outgoing link via lane_mut must invalidate cache.
+        {
+            let lane = graph.lane_mut(l2).unwrap();
+            lane.closed = false;
+            lane.links.clear();
+        }
+        assert!(graph.route_lanes(l1, l3, &["car"], true).is_none());
+        assert_eq!(
+            graph.route_lanes(l1, l3, &["car"], true),
+            oracle_route_lanes(&graph, l1, l3, &["car"], true)
+        );
+
+        // Geometry mutation via lane_mut must invalidate cache.
+        graph.lane_mut(l4).unwrap().tags.insert("car".into());
+        graph.lane_mut(l4).unwrap().points =
+            vec![Vec3::new(10.0, 0.0, 50.0), Vec3::new(20.0, 0.0, 50.0)];
+        assert_eq!(
+            graph.route_lanes(l1, l3, &["car"], true),
+            oracle_route_lanes(&graph, l1, l3, &["car"], true)
+        );
     }
 }

@@ -183,6 +183,99 @@ class TestMissionExactFileRadar(unittest.TestCase):
                 mission_mod._gh_get_pr_files("xirtus/Foreplay", 99, head_sha="ccc333", cache=cache, now_ts=200.0)
             )
 
+    def test_gh_get_pr_files_301_files_fetches_all_pages_and_detects_final_file_collision(self):
+        all_files = [f"crates/foreplay-ai/src/f{i}.rs" for i in range(300)]
+        final_file = "crates/foreplay-audio/src/final_hit.rs"
+        all_files.append(final_file)
+        cache: dict = {}
+        calls: list[str] = []
+
+        def _fake_get(endpoint: str):
+            calls.append(endpoint)
+            page = int(endpoint.rsplit("page=", 1)[1])
+            start = (page - 1) * 100
+            return [{"filename": fp} for fp in all_files[start : start + 100]]
+
+        with patch.object(mission_mod, "_gh_get", side_effect=_fake_get):
+            fetched = mission_mod._gh_get_pr_files("xirtus/Foreplay", 301, head_sha="sha301", cache=cache, now_ts=100.0)
+            self.assertIsNotNone(fetched)
+            self.assertEqual(len(fetched), 301)
+            self.assertIn(final_file, fetched)
+            self.assertEqual(len(calls), 4)
+
+        pr_a = {
+            "key": "xirtus/Foreplay#301",
+            "repo": "xirtus/Foreplay",
+            "number": 301,
+            "title": "Large wave",
+            "body": "",
+            "files": fetched,
+        }
+        pr_b = {
+            "key": "xirtus/Foreplay#302",
+            "repo": "xirtus/Foreplay",
+            "number": 302,
+            "title": "Audio tweak",
+            "body": "",
+            "files": [final_file],
+        }
+        snap = mission_mod.compute_mission_control([], open_prs=[pr_a, pr_b])
+        self.assertEqual(snap["totals"]["pr_file_collisions"], 1)
+        self.assertEqual(snap["pr_collisions"][0]["shared_files"], [final_file])
+
+    def test_gh_get_pr_files_truncated_page_limit_returns_none_and_preserves_fallback(self):
+        cache: dict = {}
+        calls: list[str] = []
+
+        def _fake_get(endpoint: str):
+            calls.append(endpoint)
+            page = int(endpoint.rsplit("page=", 1)[1])
+            if page <= 3:
+                return [{"filename": f"crates/foreplay-ai/src/f{(page - 1) * 100 + i}.rs"} for i in range(100)]
+            return [{"filename": "crates/foreplay-audio/src/final_hit.rs"}]
+
+        with patch.object(mission_mod, "_gh_get", side_effect=_fake_get):
+            res = mission_mod._gh_get_pr_files(
+                "xirtus/Foreplay", 500, head_sha="sha500", cache=cache, max_pages=3, now_ts=100.0
+            )
+            self.assertIsNone(res)
+            self.assertEqual(len(calls), 3)
+
+            # Cached incomplete result stays None inside TTL without re-fetching.
+            res2 = mission_mod._gh_get_pr_files(
+                "xirtus/Foreplay", 500, head_sha="sha500", cache=cache, max_pages=3, now_ts=150.0
+            )
+            self.assertIsNone(res2)
+            self.assertEqual(len(calls), 3)
+
+            # New SHA re-queries cleanly.
+            res3 = mission_mod._gh_get_pr_files(
+                "xirtus/Foreplay", 500, head_sha="sha501", cache=cache, max_pages=4, now_ts=160.0
+            )
+            self.assertIsNotNone(res3)
+            self.assertEqual(len(res3), 301)
+            self.assertEqual(len(calls), 7)
+
+        # Non-list API payload returns None and is NOT cached as an empty complete list.
+        with patch.object(mission_mod, "_gh_get", return_value={"message": "API rate limit"}):
+            self.assertIsNone(
+                mission_mod._gh_get_pr_files("xirtus/Foreplay", 600, head_sha="sha600", cache=cache, now_ts=200.0)
+            )
+        self.assertNotIn(("xirtus/foreplay", 600, "sha600"), cache)
+
+        # Omitting `files` preserves conservative title/body regex fallback.
+        pr = {
+            "key": "xirtus/Foreplay#500",
+            "repo": "xirtus/Foreplay",
+            "number": 500,
+            "title": "Large wave touching foreplay-audio",
+            "body": "",
+        }
+        ho = _make_handover(501, "Tune foreplay-audio", next_step="Edit foreplay-audio")
+        snap = mission_mod.compute_mission_control([ho], open_prs=[pr])
+        self.assertFalse(snap["dispatch_queue"][0]["conflict_free"])
+        self.assertEqual(snap["dispatch_queue"][0]["overlaps"][0]["shared_places"], ["foreplay-audio"])
+
 
 if __name__ == "__main__":
     unittest.main()

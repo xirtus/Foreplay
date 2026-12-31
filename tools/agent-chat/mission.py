@@ -71,7 +71,9 @@ _FILE_PATH_PATTERN = re.compile(
 )
 
 _PR_FILES_CACHE_TTL_S = 300.0
-_PR_FILES_CACHE: dict[tuple[str, int, str], tuple[float, list[str]]] = {}
+# GitHub REST API `pulls/{n}/files` hard-caps responses at 3,000 files (30 * 100).
+_PR_FILES_MAX_PAGES = 30
+_PR_FILES_CACHE: dict[tuple[str, int, str], tuple[float, list[str] | None]] = {}
 
 _PLACE_STOPWORDS = {
     "src", "tests", "lib", "main", "mod", "bin", "docs", "examples", "assets",
@@ -668,30 +670,35 @@ def _gh_get_pr_files(
     pr_number: int,
     head_sha: str = "",
     *,
-    cache: dict[tuple[str, int, str], tuple[float, list[str]]] | None = None,
+    cache: dict[tuple[str, int, str], tuple[float, list[str] | None]] | None = None,
     ttl_s: float = _PR_FILES_CACHE_TTL_S,
-    max_pages: int = 3,
+    max_pages: int = _PR_FILES_MAX_PAGES,
     now_ts: float | None = None,
 ) -> list[str] | None:
     """Fetch and cache exact file paths touched by a PR via `pulls/{n}/files`.
 
-    Returns `None` on offline/rate-limit/API errors so callers fall back cleanly
-    to PR title/body regex matching.
+    Returns `None` on offline/rate-limit/API errors or when the page limit is
+    reached before pagination completes, so callers never treat a truncated
+    file list as complete and instead fall back to PR title/body matching.
     """
     store = _PR_FILES_CACHE if cache is None else cache
     now = time.time() if now_ts is None else now_ts
     cache_key = (repo.strip().lower(), int(pr_number), head_sha or "")
     cached = store.get(cache_key)
     if cached is not None and (now - cached[0]) < ttl_s:
-        return list(cached[1])
+        return None if cached[1] is None else list(cached[1])
 
     per_page = 100
     collected: list[str] = []
     seen: set[str] = set()
+    exhausted = False
     try:
         for page in range(1, max_pages + 1):
             chunk = _gh_get(f"repos/{repo}/pulls/{pr_number}/files?per_page={per_page}&page={page}")
-            if not isinstance(chunk, list) or not chunk:
+            if not isinstance(chunk, list):
+                return None
+            if not chunk:
+                exhausted = True
                 break
             for entry in chunk:
                 if not isinstance(entry, dict):
@@ -702,8 +709,15 @@ def _gh_get_pr_files(
                         seen.add(val)
                         collected.append(val)
             if len(chunk) < per_page:
+                exhausted = True
                 break
     except (subprocess.TimeoutExpired, OSError, json.JSONDecodeError, RuntimeError, TypeError, ValueError):
+        return None
+
+    if not exhausted:
+        # Truncated before end of pagination (e.g., max_pages cap or GitHub's 3,000-file limit).
+        # Cache `None` for the TTL so we neither miss later files nor hammer the API on every refresh.
+        store[cache_key] = (now, None)
         return None
 
     store[cache_key] = (now, list(collected))
