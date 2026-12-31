@@ -238,6 +238,8 @@ impl std::fmt::Debug for Guests {
         write!(f, "Guests({})", self.who.is_some())
     }
 }
+/// This far from the middle of an igloo a tall person stands upright, with the roof on (measured in the film).
+const MIDDLE: f32 = 0.45;
 impl Play {
     /// These people play the rivals, and the walker where they are seen from outside, moved by [`foreplay_motion::snowball`].
     pub fn invite(&mut self, cast: Box<dyn folk::Cast>) {
@@ -1079,6 +1081,14 @@ impl Play {
         self.mason = Default::default();
         if let Some(you) = &mut self.cast.you {
             you.me.unload();
+        }
+        // The ice leans in over the wall: whoever stood at the wall would have their head in it by now.
+        let (mid, room) = (Vec2::new(g.c.x, g.c.z), g.size.inner);
+        let from = self.body.pos - mid;
+        if self.cast.you.is_some() && (MIDDLE..room).contains(&from.length()) {
+            self.leave_yourself();
+            self.body.pos = mid + from.normalize() * MIDDLE;
+            self.meet_yourself();
         }
     }
     fn toggle_igloo(&mut self, free: bool) {

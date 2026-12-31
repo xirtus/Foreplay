@@ -683,6 +683,31 @@ fn a_ball_flies_on_when_the_shovel_is_taken_up() {
     assert!(p.shovel.out && p.cast.kg == 0.0, "{} kg still in the hands", p.cast.kg);
 }
 
+/// The show skips the dull middle of an igloo: whoever stood at the wall does not get the roof through their head.
+#[test]
+fn no_roof_grows_through_a_head() {
+    let mut p = Play::new(Detail::BROWSER, -8.0);
+    p.invite(Box::new(Plain));
+    p.watch = Some((3.0, 0.5));
+    p.warp(Vec2::new(3.4, 5.4), 0.0);
+    wait(&mut p, 30, Input::default());
+    wait(&mut p, 1, Input { igloo: true, ..Default::default() });
+    let g = p.igloo.as_ref().unwrap();
+    let (c, inner) = (g.c, g.size.inner);
+    // up to the wall, as somebody who has just set a block
+    p.body.pos = Vec2::new(c.x + 1.25, c.z);
+    p.cast.you = None;
+    wait(&mut p, 2, Input::default());
+    p.igloo_up_to(12);
+    for t in 0..60 {
+        wait(&mut p, 1, Input::default());
+        let head = p.body.joints[2];
+        let d = Vec2::new(head.x - c.x, head.z - c.z).length();
+        let room = c.y + 1.10 * (inner * inner - d * d).max(0.0).sqrt() - 0.06 - head.y;
+        assert!(room > 0.10, "after {t} steps: {room} over the head, {d} from the middle");
+    }
+}
+
 /// The walker as others see them does everything of the showcase with a body of their own: wading and
 /// rolling a snowman.
 #[test]
