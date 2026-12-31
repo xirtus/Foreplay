@@ -386,7 +386,8 @@ impl CausalFeatureState {
             self.evy = 0.0;
             self.eay = 0.0;
             self.last_r20 = [0.0; ROOT20_DIM];
-            self.lag4 = DEFAULT_INIT_LAG4;
+            // Preserve `self.lag4`: `new()`/`reset()` seed `DEFAULT_INIT_LAG4`,
+            // while callers may override it via `set_lag4()` before frame 0.
             return;
         }
 
@@ -704,6 +705,40 @@ mod tests {
             s1.push_frame(variant, &kin[0], hips[0], 0.85, 0.0, &mut fresh).unwrap();
             assert!(fresh[..variant.input_dim()].iter().all(|v| v.is_finite()));
         }
+    }
+
+    #[test]
+    fn set_lag4_survives_first_frame_and_defaults_still_hold() {
+        let seed = [0.0f32, 1.0, 0.5, 0.5];
+        let kin = [0.1f32; KIN_BASE_DIM];
+        let hips = [0.0f32, 0.9, 0.0];
+
+        // Fresh default state still emits DEFAULT_INIT_LAG4 on frame 0.
+        let mut st_def = CausalFeatureState::new();
+        let mut buf = [0.0f32; FPINST08_IN];
+        let n = st_def.push_frame(RootVariant::U20, &kin, hips, 0.85, 1.0 / 30.0, &mut buf).unwrap();
+        assert_eq!(n, FPINST08_IN);
+        assert_eq!(&buf[92..96], &DEFAULT_INIT_LAG4);
+        assert_eq!(st_def.lag4(), DEFAULT_INIT_LAG4);
+
+        // Fresh state with explicit `set_lag4` preserves the seed on frame 0.
+        let mut st = CausalFeatureState::new();
+        st.set_lag4(seed);
+        st.push_frame(RootVariant::U20, &kin, hips, 0.85, 1.0 / 30.0, &mut buf).unwrap();
+        assert_eq!(&buf[92..96], &seed);
+        assert_eq!(st.lag4(), seed);
+
+        // Reset restores DEFAULT_INIT_LAG4; a subsequent `set_lag4` survives frame 0.
+        st.reset();
+        assert_eq!(st.lag4(), DEFAULT_INIT_LAG4);
+        st.push_frame(RootVariant::R4, &kin, hips, 0.85, 1.0 / 30.0, &mut buf).unwrap();
+        assert_eq!(&buf[76..80], &DEFAULT_INIT_LAG4);
+
+        st.reset();
+        st.set_lag4(seed);
+        st.push_frame(RootVariant::V2, &kin, hips, 0.85, 1.0 / 30.0, &mut buf).unwrap();
+        assert_eq!(&buf[88..92], &seed);
+        assert_eq!(st.lag4(), seed);
     }
 
     #[test]
