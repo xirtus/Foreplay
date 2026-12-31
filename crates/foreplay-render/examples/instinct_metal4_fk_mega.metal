@@ -1567,6 +1567,162 @@ kernel void m4_l1_f_film(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Kintsugi Gold: Branch-Free Threadgroup-Cached Broadcast FiLM Kernels
+// Caches broadcast gamma/beta (128 floats each = 1.0 KiB, NO z_tg, NO branch)
+// once per column instead of recomputing z 64x and reading global basis 8x
+// per output element. `m4_l0_f_film`/`m4_l1_f_film` stay untouched for
+// per-agent FiLM (zero regression on per-agent mode).
+// ---------------------------------------------------------------------------
+
+static inline void load_broadcast_film_tg(
+    device const float* styles,
+    device const float* gamma_basis,
+    device const float* beta_basis,
+    constant FilmLayerParams& film,
+    uint h,
+    uint n_base,
+    uint tid,
+    uint lane,
+    threadgroup float* g_tg,
+    threadgroup float* bt_tg)
+{
+    float4 z_bc = float4(0.0f);
+    if (lane == 0u) {
+        z_bc = eval_film_latent(styles, 0u, film);
+    }
+    z_bc = float4(
+        simd_shuffle(z_bc.x, 0),
+        simd_shuffle(z_bc.y, 0),
+        simd_shuffle(z_bc.z, 0),
+        simd_shuffle(z_bc.w, 0)
+    );
+    uint col = n_base + tid;
+    if (tid < 128u && col < h) {
+        g_tg[tid] = 1.0f + z_bc.x * gamma_basis[col]
+                         + z_bc.y * gamma_basis[h + col]
+                         + z_bc.z * gamma_basis[2u * h + col]
+                         + z_bc.w * gamma_basis[3u * h + col];
+        bt_tg[tid] =       z_bc.x * beta_basis[col]
+                         + z_bc.y * beta_basis[h + col]
+                         + z_bc.z * beta_basis[2u * h + col]
+                         + z_bc.w * beta_basis[3u * h + col];
+    }
+}
+
+kernel void m4_l0_f_film_bc(
+    device const float* raw_in [[buffer(0)]],
+    device const float* norm_ms [[buffer(1)]],
+    device half* W_ptr [[buffer(2)]],
+    device const half* B [[buffer(3)]],
+    device half* out_ptr [[buffer(4)]],
+    constant MlpParams& p [[buffer(5)]],
+    device const float* styles [[buffer(6)]],
+    device const float* gamma_basis [[buffer(7)]],
+    device const float* beta_basis [[buffer(8)]],
+    constant FilmLayerParams& film [[buffer(9)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]])
+{
+    if (p.agent_count == 0u) return;
+    constexpr int M = 64;
+    constexpr int NT = 128;
+    constexpr int K0 = 32;
+    uint m_base = tgid.y * M;
+    uint n_base = tgid.x * NT;
+
+    threadgroup half x_tg[M * K0];
+    threadgroup float g_tg[NT];
+    threadgroup float bt_tg[NT];
+    for (uint i = tid; i < M * K0; i += 128) {
+        uint r = i >> 5;
+        uint c = i & 31;
+        uint a = m_base + r;
+        x_tg[i] = (a < p.agent_count && c < 18)
+            ? half((raw_in[a * 18 + c] - norm_ms[c]) * norm_ms[18 + c])
+            : 0.0h;
+    }
+    load_broadcast_film_tg(styles, gamma_basis, beta_basis, film, p.H, n_base, tid, lane, g_tg, bt_tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    auto tX = tensor<threadgroup half, extents<int32_t, K0, M>, tensor_inline>(
+        x_tg, extents<int32_t, K0, M>());
+    auto W = tensor<device half, dextents<int32_t, 2>, tensor_inline>(
+        W_ptr, dextents<int32_t, 2>((int32_t)p.H, K0));
+    auto tW = W.slice<NT, K0>(n_base, 0);
+    constexpr auto desc = matmul2d_descriptor(M, NT, K0, false, false, false);
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto c = op.get_destination_cooperative_tensor<decltype(tX), decltype(tW), float>();
+    op.run(tX, tW, c);
+
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < c.get_capacity(); ++i) {
+        if (c.is_valid_element(i)) {
+            auto idx = c.get_multidimensional_index(i);
+            uint row = m_base + idx[1];
+            uint col = n_base + idx[0];
+            if (row < p.N_pad && col < p.H) {
+                float xf = (c[i] + float(B[col])) * g_tg[idx[0]] + bt_tg[idx[0]];
+                float y = xf / (1.0f + fast::exp(-clamp(xf, -80.0f, 80.0f)));
+                out_ptr[row * p.H + col] = half(y);
+            }
+        }
+    }
+}
+
+kernel void m4_l1_f_film_bc(
+    device half* A_ptr [[buffer(0)]],
+    device half* W_ptr [[buffer(1)]],
+    device const half* B [[buffer(2)]],
+    device half* out_ptr [[buffer(3)]],
+    constant MlpParams& p [[buffer(4)]],
+    device const float* styles [[buffer(5)]],
+    device const float* gamma_basis [[buffer(6)]],
+    device const float* beta_basis [[buffer(7)]],
+    constant FilmLayerParams& film [[buffer(8)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]])
+{
+    if (p.agent_count == 0u) return;
+    constexpr int M = 64;
+    constexpr int NT = 128;
+    uint m_base = tgid.y * M;
+    uint n_base = tgid.x * NT;
+
+    threadgroup float g_tg[NT];
+    threadgroup float bt_tg[NT];
+    load_broadcast_film_tg(styles, gamma_basis, beta_basis, film, p.H, n_base, tid, lane, g_tg, bt_tg);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    auto A = tensor<device half, dextents<int32_t, 2>, tensor_inline>(
+        A_ptr, dextents<int32_t, 2>((int32_t)p.H, (int32_t)p.N_pad));
+    auto W = tensor<device half, dextents<int32_t, 2>, tensor_inline>(
+        W_ptr, dextents<int32_t, 2>((int32_t)p.H, (int32_t)p.H));
+    auto tA = A.slice<dynamic_extent, M>(0, m_base);
+    auto tW = W.slice<NT, dynamic_extent>(n_base, 0);
+    constexpr auto desc = matmul2d_descriptor(
+        M, NT, static_cast<int>(dynamic_extent), false, false, false);
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto c = op.get_destination_cooperative_tensor<decltype(tA), decltype(tW), float>();
+    op.run(tA, tW, c);
+
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < c.get_capacity(); ++i) {
+        if (c.is_valid_element(i)) {
+            auto idx = c.get_multidimensional_index(i);
+            uint row = m_base + idx[1];
+            uint col = n_base + idx[0];
+            if (row < p.N_pad && col < p.H) {
+                float xf = (c[i] + float(B[col])) * g_tg[idx[0]] + bt_tg[idx[0]];
+                float y = xf / (1.0f + fast::exp(-clamp(xf, -80.0f, 80.0f)));
+                out_ptr[row * p.H + col] = half(y);
+            }
+        }
+    }
+}
+
 kernel void test_normalize_phase_contact(
     device const float4* raw_in [[buffer(0)]],
     device float4* out_norm [[buffer(1)]],

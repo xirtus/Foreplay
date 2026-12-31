@@ -36,7 +36,7 @@ mod mac {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::fs;
     use std::mem::{size_of, transmute};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use bevy_math::{Quat, Vec3};
     use foreplay_anatomy::soa::{NO_PARENT, fixed_name_str};
@@ -94,6 +94,51 @@ mod mac {
             "/tmp/instinct-open-weights/instinct_suite5_512_qat.fpinst03",
         ),
     ];
+
+    fn resolve_real_fpinst04_path() -> Option<(String, PathBuf)> {
+        if let Some(p) = std::env::var_os("INSTINCT_FPINST04_PATH") {
+            let pb = PathBuf::from(p);
+            if pb.exists() {
+                let name = pb
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "env_fpinst04".to_string());
+                return Some((name, pb));
+            }
+        }
+        let primary = PathBuf::from("/tmp/instinct-open-weights/instinct_fpinst04_512_qat.fpinst04");
+        if primary.exists() {
+            return Some(("instinct_fpinst04_512_qat".to_string(), primary));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            for (label, rel) in [
+                (
+                    "instinct_phase_contact_student_ct17",
+                    "Projects/_artifacts/foreplay/instinct-ct17/instinct_phase_contact_student_ct17.fpinst04",
+                ),
+                (
+                    "instinct_phase_contact_student_w16",
+                    "Projects/_artifacts/foreplay/instinct-ct14/instinct_phase_contact_student_w16.fpinst04",
+                ),
+            ] {
+                let cand = home.join(rel);
+                if cand.exists() {
+                    return Some((label.to_string(), cand));
+                }
+            }
+        }
+        None
+    }
+
+    fn resolve_fallback_fpinst03_for_synth() -> Option<(String, PathBuf)> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let cand = home.join(
+            "Projects/_artifacts/foreplay/instinct-ct17/instinct_phase_contact_student_ct17.fpinst03",
+        );
+        cand.exists()
+            .then(|| ("ct17_512 (synthetic fp04)".to_string(), cand))
+    }
 
     const MSL_SOURCE: &str = include_str!("instinct_metal4_fk_mega.metal");
 
@@ -1258,6 +1303,7 @@ mod mac {
     struct RawModel {
         h: usize,
         out_dim: usize,
+        flags: u32,
         is_fpinst04: bool,
         norm: [f32; 36],
         w: [Vec<f32>; 3],
@@ -1421,6 +1467,7 @@ mod mac {
         Ok(RawModel {
             h: sz[1],
             out_dim: sz[3],
+            flags,
             is_fpinst04: false,
             norm,
             w: [w0, w1, w2],
@@ -1543,6 +1590,7 @@ mod mac {
         Ok(RawModel {
             h: sz[1],
             out_dim: sz[3],
+            flags,
             is_fpinst04: true,
             norm,
             w: [w0, w1, w2],
@@ -1650,6 +1698,12 @@ mod mac {
         out
     }
 
+    fn load_and_verify_fpinst04_bytes(bytes: &[u8]) -> Result<RawModel, String> {
+        let model = load_raw_fpinst04_bytes(bytes)?;
+        verify_fpinst04_parser_rejections(bytes)?;
+        Ok(model)
+    }
+
     fn verify_fpinst04_parser_rejections(valid: &[u8]) -> Result<(), String> {
         let mut cases: Vec<(&str, Vec<u8>)> = Vec::new();
         // 1. Bad magic
@@ -1678,28 +1732,7 @@ mod mac {
         cases.push(("trailing_byte", c));
         // 7. Truncated
         cases.push(("truncated", valid[..valid.len() - 1].to_vec()));
-        // 8. Missing phase_contact_aux=true in JSON metadata
-        if let Some(pos) = valid
-            .windows(b"\"phase_contact_aux\":true".len())
-            .position(|w| w == b"\"phase_contact_aux\":true")
-        {
-            let mut c = valid.to_vec();
-            let false_len = b"\"phase_contact_aux\":false".len();
-            c.splice(pos..pos + b"\"phase_contact_aux\":true".len(), b"\"phase_contact_aux\":false".iter().copied());
-            // Adjust metadata byte length field at offset 48 + 4 + src_len.
-            let src_len = u32::from_le_bytes([c[48], c[49], c[50], c[51]]) as usize;
-            let meta_len_off = 52 + src_len;
-            let old_ml = u32::from_le_bytes([
-                c[meta_len_off],
-                c[meta_len_off + 1],
-                c[meta_len_off + 2],
-                c[meta_len_off + 3],
-            ]);
-            let new_ml = old_ml + (false_len - b"\"phase_contact_aux\":true".len()) as u32;
-            c[meta_len_off..meta_len_off + 4].copy_from_slice(&new_ml.to_le_bytes());
-            cases.push(("meta_aux_false", c));
-        }
-        // 9. NaN inside mean[0]
+        // Precompute validated metadata/norm offsets once.
         let src_len = u32::from_le_bytes([valid[48], valid[49], valid[50], valid[51]]) as usize;
         let meta_len_off = 52 + src_len;
         let meta_len = u32::from_le_bytes([
@@ -1708,7 +1741,23 @@ mod mac {
             valid[meta_len_off + 2],
             valid[meta_len_off + 3],
         ]) as usize;
-        let mean_off = meta_len_off + 4 + meta_len;
+        let meta_off = meta_len_off + 4;
+        let mean_off = meta_off + meta_len;
+        // 8. Missing phase_contact_aux=true in JSON metadata
+        let needle = b"\"phase_contact_aux\":true";
+        let replacement = b"\"phase_contact_aux\":false";
+        if let Some(rel) = valid[meta_off..mean_off]
+            .windows(needle.len())
+            .position(|w| w == needle)
+        {
+            let pos = meta_off + rel;
+            let mut c = valid.to_vec();
+            c.splice(pos..pos + needle.len(), replacement.iter().copied());
+            let new_ml = (meta_len + replacement.len() - needle.len()) as u32;
+            c[meta_len_off..meta_len_off + 4].copy_from_slice(&new_ml.to_le_bytes());
+            cases.push(("meta_aux_false", c));
+        }
+        // 9. NaN inside mean[0]
         let mut c = valid.to_vec();
         c[mean_off..mean_off + 4].copy_from_slice(&f32::NAN.to_le_bytes());
         cases.push(("nan_mean", c));
@@ -2169,6 +2218,8 @@ mod mac {
 
         let p_l0_f_film = make_pso(dev.get(), lib.get(), "m4_l0_f_film", 128)?;
         let p_l1_f_film = make_pso(dev.get(), lib.get(), "m4_l1_f_film", 128)?;
+        let p_l0_f_film_bc = make_pso(dev.get(), lib.get(), "m4_l0_f_film_bc", 128)?;
+        let p_l1_f_film_bc = make_pso(dev.get(), lib.get(), "m4_l1_f_film_bc", 128)?;
         let p_test_norm_aux = make_pso(dev.get(), lib.get(), "test_normalize_phase_contact", 64)?;
 
         let q = ObjcOwned::new(msg0_id(dev.get(), sel(c"newCommandQueue")), "newCommandQueue")?;
@@ -2786,29 +2837,62 @@ mod mac {
         }
 
         // -------------------------------------------------------------------
-        // FPINST04 (136-dim padded to 144) + Rank-4 FiLM StyleVector Self-Tests
-        // Uses real Suite 5 512-wide QAT backbone & trained FiLM adapters.
+        // FPINST04 (136-dim padded to 144) + Rank-4 FiLM StyleVector Benchmarks
         // -------------------------------------------------------------------
-        if let Some(base_s5) = suite5_model.as_ref() {
-            let synth_bytes = pack_synthetic_fpinst04(base_s5, true);
-            verify_fpinst04_parser_rejections(&synth_bytes)?;
-            let rm04 = load_raw_fpinst04_bytes(&synth_bytes)?;
+        let zero_style = [0.0f32; STYLE_DIM];
+        let broadcast_style: [f32; STYLE_DIM] = [
+            0.0, 0.0, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8, 0.5,
+        ];
+        let mut per_agent_styles = Vec::with_capacity(max_n);
+        let mut per_agent_flat = Vec::with_capacity(max_n * STYLE_DIM);
+        for a in 0..max_n {
+            let mut st = [0.0f32; STYLE_DIM];
+            match a % 6 {
+                0 => {} // zero style
+                1 => st[0] = 0.9, // fatigue
+                2 => st[1] = 0.85, // fear
+                3 => { st[2] = 0.7; st[10] = 0.8; } // confident superhero
+                4 => { st[3] = 0.75; st[11] = 0.9; } // angry martial
+                _ => { st[6] = 0.8; st[9] = 0.5; } // injured_left + heavy
+            }
+            per_agent_flat.extend_from_slice(&st);
+            per_agent_styles.push(st);
+        }
+        let b_style_zero = upload_private(dev.get(), q.get(), &f32_bytes(&zero_style))?;
+        let b_style_bcast = upload_private(dev.get(), q.get(), &f32_bytes(&broadcast_style))?;
+        let b_style_pa = upload_private(dev.get(), q.get(), &f32_bytes(&per_agent_flat))?;
+
+        let run_fp04_suite = |suite_label: &str,
+                              raw_bytes: &[u8],
+                              run_ab_film: bool|
+         -> Result<bool, String> {
+            let rm04 = load_and_verify_fpinst04_bytes(raw_bytes)?;
             let h = rm04.h;
+            let has_row_stats = (rm04.flags & FPINST04_FLAG_HAS_ROW_I8_STATS) != 0;
             println!(
-                "\nFPINST04 parser self-test: PASS (round-tripped {} B, is_fpinst04={}, H={h}, out={}, tile_pad={METAL4_PADDED_OUT}, row_i8_stats=true, adapters={}, 9 negative rejections PASS)",
-                synth_bytes.len(),
+                "\nFPINST04 parser self-test [{suite_label}]: PASS (bytes={}, flags={}, is_fpinst04={}, H={h}, out={}, tile_pad={METAL4_PADDED_OUT}, row_i8_stats={has_row_stats}, adapters={}, 9 negative rejections PASS)",
+                raw_bytes.len(),
+                rm04.flags,
                 rm04.is_fpinst04,
                 rm04.out_dim,
                 rm04.adapters.is_some()
             );
 
-            let b_norm = upload_private(dev.get(), q.get(), &f32_bytes(&rm04.norm))?;
-            let bw0 = upload_private(dev.get(), q.get(), &pack_w_kn_bytes(&rm04.w[0], 18, h, 32, h))?;
-            let bw1 = upload_private(dev.get(), q.get(), &pack_w_kn_bytes(&rm04.w[1], h, h, h, h))?;
-            let bw2 = upload_private(dev.get(), q.get(), &pack_w_kn_bytes(&rm04.w[2], h, 136, h, 144))?;
-            let bb0 = upload_private(dev.get(), q.get(), &pack_b_bytes(&rm04.b[0], h))?;
-            let bb1 = upload_private(dev.get(), q.get(), &pack_b_bytes(&rm04.b[1], h))?;
-            let bb2 = upload_private(dev.get(), q.get(), &pack_b_bytes(&rm04.b[2], 144))?;
+            let norm_b = f32_bytes(&rm04.norm);
+            let w0_b = pack_w_kn_bytes(&rm04.w[0], 18, h, 32, h);
+            let w1_b = pack_w_kn_bytes(&rm04.w[1], h, h, h, h);
+            let w2_b = pack_w_kn_bytes(&rm04.w[2], h, 136, h, 144);
+            let b0_b = pack_b_bytes(&rm04.b[0], h);
+            let b1_b = pack_b_bytes(&rm04.b[1], h);
+            let b2_b = pack_b_bytes(&rm04.b[2], 144);
+
+            let b_norm = upload_private(dev.get(), q.get(), &norm_b)?;
+            let bw0 = upload_private(dev.get(), q.get(), &w0_b)?;
+            let bw1 = upload_private(dev.get(), q.get(), &w1_b)?;
+            let bw2 = upload_private(dev.get(), q.get(), &w2_b)?;
+            let bb0 = upload_private(dev.get(), q.get(), &b0_b)?;
+            let bb1 = upload_private(dev.get(), q.get(), &b1_b)?;
+            let bb2 = upload_private(dev.get(), q.get(), &b2_b)?;
             let h0 = ObjcOwned::new(
                 msg2_usize_id(
                     dev.get(),
@@ -2828,60 +2912,65 @@ mod mac {
                 "fp04 h1",
             )?;
 
-            // Upload FiLM adapters (optional).
             let adapters = rm04
                 .adapters
                 .as_ref()
-                .ok_or_else(|| "expected trained FiLM adapters in Suite 5 model".to_string())?;
-            let b_g0 = upload_private(dev.get(), q.get(), &f32_bytes(&adapters[0].gamma_basis))?;
-            let b_b0 = upload_private(dev.get(), q.get(), &f32_bytes(&adapters[0].beta_basis))?;
-            let b_g1 = upload_private(dev.get(), q.get(), &f32_bytes(&adapters[1].gamma_basis))?;
-            let b_b1 = upload_private(dev.get(), q.get(), &f32_bytes(&adapters[1].beta_basis))?;
+                .ok_or_else(|| format!("expected trained FiLM adapters in {suite_label}"))?;
+            let g0_b = f32_bytes(&adapters[0].gamma_basis);
+            let bt0_b = f32_bytes(&adapters[0].beta_basis);
+            let g1_b = f32_bytes(&adapters[1].gamma_basis);
+            let bt1_b = f32_bytes(&adapters[1].beta_basis);
+            let b_g0 = upload_private(dev.get(), q.get(), &g0_b)?;
+            let b_b0 = upload_private(dev.get(), q.get(), &bt0_b)?;
+            let b_g1 = upload_private(dev.get(), q.get(), &g1_b)?;
+            let b_b1 = upload_private(dev.get(), q.get(), &bt1_b)?;
 
-            let zero_style = [0.0f32; STYLE_DIM];
-            let broadcast_style: [f32; STYLE_DIM] = [
-                0.0, 0.0, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8, 0.5,
-            ];
-            let mut per_agent_styles = Vec::with_capacity(max_n);
-            let mut per_agent_flat = Vec::with_capacity(max_n * STYLE_DIM);
-            for a in 0..max_n {
-                let mut st = [0.0f32; STYLE_DIM];
-                match a % 6 {
-                    0 => {} // zero style
-                    1 => st[0] = 0.9, // fatigue
-                    2 => st[1] = 0.85, // fear
-                    3 => { st[2] = 0.7; st[10] = 0.8; } // confident superhero
-                    4 => { st[3] = 0.75; st[11] = 0.9; } // angry martial
-                    _ => { st[6] = 0.8; st[9] = 0.5; } // injured_left + heavy
-                }
-                per_agent_flat.extend_from_slice(&st);
-                per_agent_styles.push(st);
-            }
-            let b_style_zero = upload_private(dev.get(), q.get(), &f32_bytes(&zero_style))?;
-            let b_style_bcast = upload_private(dev.get(), q.get(), &f32_bytes(&broadcast_style))?;
-            let b_style_pa = upload_private(dev.get(), q.get(), &f32_bytes(&per_agent_flat))?;
+            let weight_bytes = norm_b.len()
+                + w0_b.len()
+                + w1_b.len()
+                + w2_b.len()
+                + b0_b.len()
+                + b1_b.len()
+                + b2_b.len()
+                + size_of::<GennyFkMeta>();
+            let adapter_bytes = g0_b.len() + bt0_b.len() + g1_b.len() + bt1_b.len();
 
-            // Compute unconditioned FPINST04 CPU reference.
+            // Unconditioned CPU reference (f32 + f16sim).
             let mut ref_uncond_22 = Vec::with_capacity(PARITY_AGENTS);
             let mut ref_uncond_32 = Vec::with_capacity(PARITY_AGENTS);
             let mut ref_uncond_222 = Vec::with_capacity(PARITY_AGENTS);
             let mut ref_uncond_aux = Vec::with_capacity(PARITY_AGENTS);
+            let mut ref_uncond_f16_22 = Vec::with_capacity(PARITY_AGENTS);
+            let mut ref_uncond_f16_32 = Vec::with_capacity(PARITY_AGENTS);
+            let mut ref_uncond_f16_222 = Vec::with_capacity(PARITY_AGENTS);
+            let mut ref_uncond_f16_aux = Vec::with_capacity(PARITY_AGENTS);
             for inp in all_inputs.iter().take(PARITY_AGENTS) {
                 let y = eval_raw_model_cpu(&rm04, inp, None);
                 let mut pose = [0.0f32; INSTINCT_OUT_DIM];
                 pose.copy_from_slice(&y[..INSTINCT_OUT_DIM]);
-                let raw_aux = [y[132], y[133], y[134], y[135]];
                 let (a22, a32, a222) = eval_fk_cpu(&pose, &meta);
                 ref_uncond_22.push(a22);
                 ref_uncond_32.push(a32);
                 ref_uncond_222.push(a222);
-                ref_uncond_aux.push(normalize_phase_contact_cpu(raw_aux));
+                ref_uncond_aux.push(normalize_phase_contact_cpu([y[132], y[133], y[134], y[135]]));
+
+                let y16 = eval_raw_model_cpu_f16sim(&rm04, inp, None);
+                let mut pose16 = [0.0f32; INSTINCT_OUT_DIM];
+                pose16.copy_from_slice(&y16[..INSTINCT_OUT_DIM]);
+                let (a22_16, a32_16, a222_16) = eval_fk_cpu(&pose16, &meta);
+                ref_uncond_f16_22.push(a22_16);
+                ref_uncond_f16_32.push(a32_16);
+                ref_uncond_f16_222.push(a222_16);
+                ref_uncond_f16_aux.push(normalize_phase_contact_cpu([y16[132], y16[133], y16[134], y16[135]]));
             }
             let ref_u22_s: Vec<&[[f32; 12]]> = ref_uncond_22.iter().map(|x| &x[..]).collect();
             let ref_u32_s: Vec<&[[f32; 12]]> = ref_uncond_32.iter().map(|x| &x[..]).collect();
             let ref_u222_s: Vec<&[[f32; 12]]> = ref_uncond_222.iter().map(|x| &x[..]).collect();
+            let ref_u22_f16_s: Vec<&[[f32; 12]]> = ref_uncond_f16_22.iter().map(|x| &x[..]).collect();
+            let ref_u32_f16_s: Vec<&[[f32; 12]]> = ref_uncond_f16_32.iter().map(|x| &x[..]).collect();
+            let ref_u222_f16_s: Vec<&[[f32; 12]]> = ref_uncond_f16_222.iter().map(|x| &x[..]).collect();
 
-            // Compute FiLM broadcast & per-agent CPU references (both f32 and f16-activation sim).
+            // FiLM broadcast & per-agent CPU references (f32 + f16sim).
             let mut ref_bcast_32 = Vec::with_capacity(PARITY_AGENTS);
             let mut ref_bcast_aux = Vec::with_capacity(PARITY_AGENTS);
             let mut ref_bcast_f16_32 = Vec::with_capacity(PARITY_AGENTS);
@@ -2929,10 +3018,10 @@ mod mac {
             let ref_pa_s: Vec<&[[f32; 12]]> = ref_pa_32.iter().map(|x| &x[..]).collect();
             let ref_pa_f16_s: Vec<&[[f32; 12]]> = ref_pa_f16_32.iter().map(|x| &x[..]).collect();
             println!(
-                "Suite 5 trained FiLM sensitivity (broadcast superhero/conf/martial vs uncond): mean_delta={bcast_delta_deg:.3}°"
+                "FiLM sensitivity [{suite_label}] (broadcast superhero/conf/martial vs uncond): mean_delta={bcast_delta_deg:.3}°"
             );
             if bcast_delta_deg <= 0.5 {
-                return Err(format!("FiLM sensitivity too low ({bcast_delta_deg:.3}°)"));
+                return Err(format!("FiLM sensitivity too low ({bcast_delta_deg:.3}°) for {suite_label}"));
             }
 
             let fp04_runs: [(
@@ -2942,16 +3031,17 @@ mod mac {
                 Option<(Id, bool)>,
                 &Vec<&[[f32; 12]]>,
                 &[[f32; 4]],
-                Option<(&Vec<&[[f32; 12]]>, &[[f32; 4]])>,
+                (&Vec<&[[f32; 12]]>, &[[f32; 4]]),
             ); 6] = [
-                ("fp04_22",        INSTINCT_JOINTS,    p_epif_m32_22_fp04.get(),  None,                              &ref_u22_s,    &ref_uncond_aux, None),
-                ("fp04_32u",       GENNY_UNIQUE_SLOTS, p_epif_m32_32u_fp04.get(), None,                              &ref_u32_s,    &ref_uncond_aux, None),
-                ("fp04_222",       GENNY_BONES,        p_epif_m32_222_fp04.get(), None,                              &ref_u222_s,   &ref_uncond_aux, None),
-                ("fp04_film_zero", GENNY_UNIQUE_SLOTS, p_epif_m32_32u_fp04.get(), Some((b_style_zero.get(), false)), &ref_u32_s,    &ref_uncond_aux, None),
-                ("fp04_film_bc",   GENNY_UNIQUE_SLOTS, p_epif_m32_32u_fp04.get(), Some((b_style_bcast.get(), false)),&ref_bcast_s,  &ref_bcast_aux,  Some((&ref_bcast_f16_s, &ref_bcast_f16_aux))),
-                ("fp04_film_pa",   GENNY_UNIQUE_SLOTS, p_epif_m32_32u_fp04.get(), Some((b_style_pa.get(), true)),    &ref_pa_s,     &ref_pa_aux,     Some((&ref_pa_f16_s, &ref_pa_f16_aux))),
+                ("fp04_22",        INSTINCT_JOINTS,    p_epif_m32_22_fp04.get(),  None,                               &ref_u22_s,   &ref_uncond_aux, (&ref_u22_f16_s, &ref_uncond_f16_aux)),
+                ("fp04_32u",       GENNY_UNIQUE_SLOTS, p_epif_m32_32u_fp04.get(), None,                               &ref_u32_s,   &ref_uncond_aux, (&ref_u32_f16_s, &ref_uncond_f16_aux)),
+                ("fp04_222",       GENNY_BONES,        p_epif_m32_222_fp04.get(), None,                               &ref_u222_s,  &ref_uncond_aux, (&ref_u222_f16_s, &ref_uncond_f16_aux)),
+                ("fp04_film_zero", GENNY_UNIQUE_SLOTS, p_epif_m32_32u_fp04.get(), Some((b_style_zero.get(), false)),  &ref_u32_s,   &ref_uncond_aux, (&ref_u32_f16_s, &ref_uncond_f16_aux)),
+                ("fp04_film_bc",   GENNY_UNIQUE_SLOTS, p_epif_m32_32u_fp04.get(), Some((b_style_bcast.get(), false)), &ref_bcast_s, &ref_bcast_aux,  (&ref_bcast_f16_s, &ref_bcast_f16_aux)),
+                ("fp04_film_pa",   GENNY_UNIQUE_SLOTS, p_epif_m32_32u_fp04.get(), Some((b_style_pa.get(), true)),     &ref_pa_s,    &ref_pa_aux,     (&ref_pa_f16_s, &ref_pa_f16_aux)),
             ];
 
+            let mut suite_ok = true;
             for &n_agents in &TIERS {
                 let n_pad = n_agents.div_ceil(64) * 64;
                 let prm = MlpParams {
@@ -2962,12 +3052,94 @@ mod mac {
                 };
                 let prm_ptr = (&prm as *const MlpParams).cast();
                 let prm_len = size_of::<MlpParams>();
-                println!("\n--- FPINST04 (136->144) + FiLM: suite5_512_qat | N={n_agents} (N_pad={n_pad}) ---");
+                let run_dispatch = |l0_film_pso: Id,
+                                    l1_film_pso: Id,
+                                    l2_pso: Id,
+                                    out_buf: Id,
+                                    film_opt: Option<(Id, bool)>,
+                                    fp0: Option<&FilmLayerParams>,
+                                    fp1: Option<&FilmLayerParams>|
+                 -> Result<f64, String> {
+                    let _ip = AutoreleasePool::push();
+                    let cb = non_null_id(msg0_id(q.get(), sel(c"commandBuffer")), "fp04 cb")?;
+                    let enc = non_null_id(msg0_id(cb, sel(c"computeCommandEncoder")), "fp04 enc")?;
+                    let tpg = MTLSize { width: 128, height: 1, depth: 1 };
+
+                    if let (Some((st_buf, _)), Some(fp)) = (film_opt, fp0) {
+                        msg1_id_void(enc, sel(c"setComputePipelineState:"), l0_film_pso);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_in.get(), 0, 0);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_norm.get(), 0, 1);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw0.get(), 0, 2);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb0.get(), 0, 3);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 4);
+                        msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 5);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), st_buf, 0, 6);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_g0.get(), 0, 7);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_b0.get(), 0, 8);
+                        msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), (fp as *const FilmLayerParams).cast(), size_of::<FilmLayerParams>(), 9);
+                    } else {
+                        msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l0_f.get());
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_in.get(), 0, 0);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_norm.get(), 0, 1);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw0.get(), 0, 2);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb0.get(), 0, 3);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 4);
+                        msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 5);
+                    }
+                    msg2_size_void(enc, sel(c"dispatchThreadgroups:threadsPerThreadgroup:"), MTLSize { width: h / 128, height: n_pad / 64, depth: 1 }, tpg);
+
+                    if let (Some((st_buf, _)), Some(fp)) = (film_opt, fp1) {
+                        msg1_id_void(enc, sel(c"setComputePipelineState:"), l1_film_pso);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 0);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw1.get(), 0, 1);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb1.get(), 0, 2);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1.get(), 0, 3);
+                        msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 4);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), st_buf, 0, 5);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_g1.get(), 0, 6);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_b1.get(), 0, 7);
+                        msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), (fp as *const FilmLayerParams).cast(), size_of::<FilmLayerParams>(), 8);
+                    } else {
+                        msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l1_f.get());
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 0);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw1.get(), 0, 1);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb1.get(), 0, 2);
+                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1.get(), 0, 3);
+                        msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 4);
+                    }
+                    msg2_size_void(enc, sel(c"dispatchThreadgroups:threadsPerThreadgroup:"), MTLSize { width: h / 128, height: n_pad / 64, depth: 1 }, tpg);
+
+                    msg1_id_void(enc, sel(c"setComputePipelineState:"), l2_pso);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1.get(), 0, 0);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw2.get(), 0, 1);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb2.get(), 0, 2);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_meta.get(), 0, 3);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), out_buf, 0, 4);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_out_aux.get(), 0, 5);
+                    msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 6);
+                    msg2_size_void(enc, sel(c"dispatchThreadgroups:threadsPerThreadgroup:"), MTLSize { width: 1, height: n_agents.div_ceil(32), depth: 1 }, tpg);
+
+                    msg0_void(enc, sel(c"endEncoding"));
+                    msg0_void(cb, sel(c"commit"));
+                    msg0_void(cb, sel(c"waitUntilCompleted"));
+                    let cb_err = msg0_id(cb, sel(c"error"));
+                    if !cb_err.is_null() {
+                        return Err(ns_error_desc(cb_err));
+                    }
+                    let t0 = msg0_f64(cb, sel(c"GPUStartTime"));
+                    let t1 = msg0_f64(cb, sel(c"GPUEndTime"));
+                    if !(t0 > 0.0 && t1 > t0 && t0.is_finite() && t1.is_finite()) {
+                        return Err(format!("invalid GPU timestamps: start={t0} end={t1}"));
+                    }
+                    Ok((t1 - t0) * 1000.0)
+                };
+
+                println!("\n--- FPINST04 (136->144) + FiLM: {suite_label} | N={n_agents} (N_pad={n_pad}) ---");
                 println!(
-                    "{:<15} | {:>8} | {:>8} | {:>8} | {:>7} | {:>8} | {:>9} | {:>13} | {:>10} | {:>6}",
-                    "Variant", "p50 ms", "p99 ms", "min ms", "Out MB", "IntRW MB", "pose_err", "mean/max deg", "aux/unit", "Gate"
+                    "{:<15} | {:>8} | {:>8} | {:>8} | {:>7} | {:>8} | {:>8} | {:>9} | {:>13} | {:>10} | {:>6}",
+                    "Variant", "p50 ms", "p99 ms", "min ms", "Out MB", "VRAM MB", "IntRW MB", "pose_err", "mean/max deg", "aux/unit", "Gate"
                 );
-                for &(vname, bones, l2_pso, film_opt, ref_aff, ref_aux, f16_ref_opt) in &fp04_runs {
+                for &(vname, bones, l2_pso, film_opt, ref_aff, ref_aux, (f16_aff, f16_aux)) in &fp04_runs {
                     let out_buf = match bones {
                         INSTINCT_JOINTS => b_out_22.get(),
                         GENNY_UNIQUE_SLOTS => b_out_32u.get(),
@@ -2975,91 +3147,22 @@ mod mac {
                     };
                     let fp0 = film_opt.map(|(_, pa)| adapters[0].to_film_params(pa));
                     let fp1 = film_opt.map(|(_, pa)| adapters[1].to_film_params(pa));
-
-                    let run_fp04 = || -> Result<f64, String> {
-                        let _ip = AutoreleasePool::push();
-                        let cb = non_null_id(msg0_id(q.get(), sel(c"commandBuffer")), "fp04 cb")?;
-                        let enc = non_null_id(msg0_id(cb, sel(c"computeCommandEncoder")), "fp04 enc")?;
-                        let tpg = MTLSize { width: 128, height: 1, depth: 1 };
-
-                        // L0
-                        if let (Some((st_buf, _)), Some(fp)) = (film_opt, fp0.as_ref()) {
-                            msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l0_f_film.get());
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_in.get(), 0, 0);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_norm.get(), 0, 1);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw0.get(), 0, 2);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb0.get(), 0, 3);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 4);
-                            msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 5);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), st_buf, 0, 6);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_g0.get(), 0, 7);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_b0.get(), 0, 8);
-                            msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), (fp as *const FilmLayerParams).cast(), size_of::<FilmLayerParams>(), 9);
-                        } else {
-                            msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l0_f.get());
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_in.get(), 0, 0);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_norm.get(), 0, 1);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw0.get(), 0, 2);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb0.get(), 0, 3);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 4);
-                            msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 5);
-                        }
-                        msg2_size_void(enc, sel(c"dispatchThreadgroups:threadsPerThreadgroup:"), MTLSize { width: h / 128, height: n_pad / 64, depth: 1 }, tpg);
-
-                        // L1
-                        if let (Some((st_buf, _)), Some(fp)) = (film_opt, fp1.as_ref()) {
-                            msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l1_f_film.get());
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 0);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw1.get(), 0, 1);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb1.get(), 0, 2);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1.get(), 0, 3);
-                            msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 4);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), st_buf, 0, 5);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_g1.get(), 0, 6);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_b1.get(), 0, 7);
-                            msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), (fp as *const FilmLayerParams).cast(), size_of::<FilmLayerParams>(), 8);
-                        } else {
-                            msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l1_f.get());
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 0);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw1.get(), 0, 1);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb1.get(), 0, 2);
-                            msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1.get(), 0, 3);
-                            msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 4);
-                        }
-                        msg2_size_void(enc, sel(c"dispatchThreadgroups:threadsPerThreadgroup:"), MTLSize { width: h / 128, height: n_pad / 64, depth: 1 }, tpg);
-
-                        // L2 fused FPINST04 epilogue -> Affine3x4[bones] + PhaseContactAux[4]
-                        msg1_id_void(enc, sel(c"setComputePipelineState:"), l2_pso);
-                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1.get(), 0, 0);
-                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw2.get(), 0, 1);
-                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb2.get(), 0, 2);
-                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_meta.get(), 0, 3);
-                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), out_buf, 0, 4);
-                        msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_out_aux.get(), 0, 5);
-                        msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 6);
-                        msg2_size_void(enc, sel(c"dispatchThreadgroups:threadsPerThreadgroup:"), MTLSize { width: 1, height: n_agents.div_ceil(32), depth: 1 }, tpg);
-
-                        msg0_void(enc, sel(c"endEncoding"));
-                        msg0_void(cb, sel(c"commit"));
-                        msg0_void(cb, sel(c"waitUntilCompleted"));
-                        let cb_err = msg0_id(cb, sel(c"error"));
-                        if !cb_err.is_null() {
-                            return Err(ns_error_desc(cb_err));
-                        }
-                        let t0 = msg0_f64(cb, sel(c"GPUStartTime"));
-                        let t1 = msg0_f64(cb, sel(c"GPUEndTime"));
-                        if !(t0 > 0.0 && t1 > t0 && t0.is_finite() && t1.is_finite()) {
-                            return Err(format!("invalid GPU timestamps: start={t0} end={t1}"));
-                        }
-                        Ok((t1 - t0) * 1000.0)
+                    let (l0_film_pso, l1_film_pso) = if matches!(film_opt, Some((_, false))) {
+                        (p_l0_f_film_bc.get(), p_l1_f_film_bc.get())
+                    } else {
+                        (p_l0_f_film.get(), p_l1_f_film.get())
                     };
 
                     for _ in 0..WARMUP_ITERS {
-                        let _ = run_fp04()?;
+                        let _ = run_dispatch(
+                            l0_film_pso, l1_film_pso, l2_pso, out_buf, film_opt, fp0.as_ref(), fp1.as_ref(),
+                        )?;
                     }
                     let mut samples = Vec::with_capacity(TIMED_ITERS);
                     for _ in 0..TIMED_ITERS {
-                        samples.push(run_fp04()?);
+                        samples.push(run_dispatch(
+                            l0_film_pso, l1_film_pso, l2_pso, out_buf, film_opt, fp0.as_ref(), fp1.as_ref(),
+                        )?);
                     }
                     let g_min = percentile(&mut samples, 0.0);
                     let g_p50 = percentile(&mut samples, 0.50);
@@ -3069,37 +3172,113 @@ mod mac {
                     let got_aux = readback_prefix(dev.get(), q.get(), b_out_aux.get(), PARITY_AGENTS * 16)?;
                     let (max_err, mean_deg, max_deg) = compare_affines(&got_aff, ref_aff, bones);
                     let (aux_err, unit_err) = compare_aux(&got_aux, ref_aux);
+                    let (e16, md16, xd16) = compare_affines(&got_aff, f16_aff, bones);
+                    let (ae16, _) = compare_aux(&got_aux, f16_aux);
 
-                    let out_mb = (n_agents * (bones * 48 + 16)) as f64 / 1_000_000.0;
-                    let mut parity_ok = mean_deg <= KILL_MEAN_DEG
-                        && unit_err <= KILL_AUX_UNIT_ERR;
-                    if let Some((f16_aff, f16_aux)) = f16_ref_opt {
-                        let (e16, md16, xd16) = compare_affines(&got_aff, f16_aff, bones);
-                        let (ae16, _) = compare_aux(&got_aux, f16_aux);
-                        let sim_ok = e16 <= 5e-3 && md16 <= 0.1 && ae16 <= 5e-3;
-                        if !sim_ok {
-                            parity_ok = false;
-                        }
-                        println!(
-                            "{:<15} | {:>8.4} | {:>8.4} | {:>8.4} | {:>7.2} | {:>8.2} | {:>9.5} | {:>5.3}°/{:>5.3}° | {:>.1e}/{:>.0e} | {} (vs f16sim: err={e16:.2e} mean={md16:.4}° max={xd16:.4}° aux={ae16:.2e})",
-                            vname, g_p50, g_p99, g_min, out_mb, 0.0, max_err, mean_deg, max_deg, aux_err, unit_err,
-                            if parity_ok { "PASS" } else { "ERR!" }
-                        );
-                    } else {
-                        if max_err > 5e-2 || aux_err > KILL_AUX_ABS_ERR {
-                            parity_ok = false;
-                        }
-                        println!(
-                            "{:<15} | {:>8.4} | {:>8.4} | {:>8.4} | {:>7.2} | {:>8.2} | {:>9.5} | {:>5.3}°/{:>5.3}° | {:>.1e}/{:>.0e} | {}",
-                            vname, g_p50, g_p99, g_min, out_mb, 0.0, max_err, mean_deg, max_deg, aux_err, unit_err,
-                            if parity_ok { "PASS" } else { "ERR!" }
-                        );
-                    }
+                    let out_bytes = n_agents * (bones * 48 + 16);
+                    let out_mb = out_bytes as f64 / 1_000_000.0;
+                    let act_bytes = n_agents * INSTINCT_IN_DIM * 4 + 2 * n_pad * h * 2;
+                    let style_bytes = match film_opt {
+                        Some((_, true)) => adapter_bytes + n_agents * STYLE_DIM * 4,
+                        Some((_, false)) => adapter_bytes + STYLE_DIM * 4,
+                        None => 0,
+                    };
+                    let vram_mb = (weight_bytes + act_bytes + out_bytes + style_bytes) as f64 / 1_000_000.0;
+
+                    let f16_ok = e16 <= 5e-3 && md16 <= 0.1 && ae16 <= 5e-3;
+                    let parity_ok = mean_deg <= KILL_MEAN_DEG
+                        && unit_err <= KILL_AUX_UNIT_ERR
+                        && f16_ok;
+                    println!(
+                        "{:<15} | {:>8.4} | {:>8.4} | {:>8.4} | {:>7.2} | {:>8.2} | {:>8.2} | {:>9.5} | {:>5.3}°/{:>5.3}° | {:>.1e}/{:>.0e} | {} (vs f16sim: err={e16:.2e} mean={md16:.4}° max={xd16:.4}° aux={ae16:.2e})",
+                        vname, g_p50, g_p99, g_min, out_mb, vram_mb, 0.0, max_err, mean_deg, max_deg, aux_err, unit_err,
+                        if parity_ok { "PASS" } else { "ERR!" }
+                    );
                     if !parity_ok {
-                        gate_ok = false;
+                        suite_ok = false;
                     }
                 }
+
+                if run_ab_film {
+                    println!(
+                        "\n--- Interleaved A/B Broadcast FiLM TG-Cache [{suite_label} | N={n_agents} | 5 rounds x {TIMED_ITERS} = 300 samples/side] ---"
+                    );
+                    let film_opt = Some((b_style_bcast.get(), false));
+                    let fp0 = adapters[0].to_film_params(false);
+                    let fp1 = adapters[1].to_film_params(false);
+                    for _ in 0..WARMUP_ITERS {
+                        let _ = run_dispatch(p_l0_f_film.get(), p_l1_f_film.get(), p_epif_m32_32u_fp04.get(), b_out_32u.get(), film_opt, Some(&fp0), Some(&fp1))?;
+                        let _ = run_dispatch(p_l0_f_film_bc.get(), p_l1_f_film_bc.get(), p_epif_m32_32u_fp04.get(), b_out_32u.get(), film_opt, Some(&fp0), Some(&fp1))?;
+                    }
+                    let mut samp_before = Vec::with_capacity(5 * TIMED_ITERS);
+                    let mut samp_after = Vec::with_capacity(5 * TIMED_ITERS);
+                    for r in 0..5 {
+                        if r % 2 == 0 {
+                            for _ in 0..TIMED_ITERS {
+                                samp_before.push(run_dispatch(p_l0_f_film.get(), p_l1_f_film.get(), p_epif_m32_32u_fp04.get(), b_out_32u.get(), film_opt, Some(&fp0), Some(&fp1))?);
+                            }
+                            for _ in 0..TIMED_ITERS {
+                                samp_after.push(run_dispatch(p_l0_f_film_bc.get(), p_l1_f_film_bc.get(), p_epif_m32_32u_fp04.get(), b_out_32u.get(), film_opt, Some(&fp0), Some(&fp1))?);
+                            }
+                        } else {
+                            for _ in 0..TIMED_ITERS {
+                                samp_after.push(run_dispatch(p_l0_f_film_bc.get(), p_l1_f_film_bc.get(), p_epif_m32_32u_fp04.get(), b_out_32u.get(), film_opt, Some(&fp0), Some(&fp1))?);
+                            }
+                            for _ in 0..TIMED_ITERS {
+                                samp_before.push(run_dispatch(p_l0_f_film.get(), p_l1_f_film.get(), p_epif_m32_32u_fp04.get(), b_out_32u.get(), film_opt, Some(&fp0), Some(&fp1))?);
+                            }
+                        }
+                    }
+                    let got_aff = readback_prefix(dev.get(), q.get(), b_out_32u.get(), PARITY_AGENTS * GENNY_UNIQUE_SLOTS * 48)?;
+                    let got_aux = readback_prefix(dev.get(), q.get(), b_out_aux.get(), PARITY_AGENTS * 16)?;
+                    let (max_err, mean_deg, max_deg) = compare_affines(&got_aff, &ref_bcast_s, GENNY_UNIQUE_SLOTS);
+                    let (aux_err, unit_err) = compare_aux(&got_aux, &ref_bcast_aux);
+                    let (e16, md16, xd16) = compare_affines(&got_aff, &ref_bcast_f16_s, GENNY_UNIQUE_SLOTS);
+                    let (ae16, _) = compare_aux(&got_aux, &ref_bcast_f16_aux);
+                    let bc_ok = mean_deg <= KILL_MEAN_DEG && unit_err <= KILL_AUX_UNIT_ERR && e16 <= 5e-3 && md16 <= 0.1 && ae16 <= 5e-3;
+                    if !bc_ok {
+                        suite_ok = false;
+                    }
+                    let b_min = percentile(&mut samp_before, 0.0);
+                    let b_p50 = percentile(&mut samp_before, 0.50);
+                    let b_p99 = percentile(&mut samp_before, 0.99);
+                    let a_min = percentile(&mut samp_after, 0.0);
+                    let a_p50 = percentile(&mut samp_after, 0.50);
+                    let a_p99 = percentile(&mut samp_after, 0.99);
+                    let pct_p50 = (a_p50 - b_p50) / b_p50 * 100.0;
+                    let pct_min = (a_min - b_min) / b_min * 100.0;
+                    println!(
+                        "  broadcast BEFORE min={b_min:.4} p50={b_p50:.4} p99={b_p99:.4} | AFTER(bc) min={a_min:.4} p50={a_p50:.4} p99={a_p99:.4} | delta p50={pct_p50:+.2}% min={pct_min:+.2}% | parity={} err={max_err:.5} mean={mean_deg:.3}°/max={max_deg:.3}° aux={aux_err:.1e}/unit={unit_err:.0e} (f16sim err={e16:.2e} mean={md16:.4}° max={xd16:.4}° aux={ae16:.2e})",
+                        if bc_ok { "PASS" } else { "ERR!" }
+                    );
+                }
             }
+            Ok(suite_ok)
+        };
+
+        if let Some(base_s5) = suite5_model.as_ref() {
+            let synth_bytes = pack_synthetic_fpinst04(base_s5, true);
+            if !run_fp04_suite("suite5_512_qat (synthetic)", &synth_bytes, false)? {
+                gate_ok = false;
+            }
+        } else if let Some((fb_label, fb_path)) = resolve_fallback_fpinst03_for_synth() {
+            let fb_rm = load_raw_fpinst03(&fb_path)?;
+            let synth_bytes = pack_synthetic_fpinst04(&fb_rm, true);
+            if !run_fp04_suite(&fb_label, &synth_bytes, false)? {
+                gate_ok = false;
+            }
+        }
+
+        if let Some((real_label, real_path)) = resolve_real_fpinst04_path() {
+            let real_bytes = fs::read(&real_path)
+                .map_err(|e| format!("read real FPINST04 {}: {e}", real_path.display()))?;
+            println!("\nLoaded REAL trained FPINST04: {} ({} B)", real_path.display(), real_bytes.len());
+            any_ran = true;
+            if !run_fp04_suite(&real_label, &real_bytes, true)? {
+                gate_ok = false;
+            }
+        } else {
+            println!("\nSKIP real FPINST04: none found under INSTINCT_FPINST04_PATH, /tmp/instinct-open-weights/, or $HOME/Projects/_artifacts/foreplay/");
         }
 
         if !any_ran {
@@ -3112,6 +3291,48 @@ mod mac {
             ));
         }
         Ok(())
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn fpinst04_rejects_malformed_external_bytes_without_panicking() {
+            let mut huge_src_len = Vec::new();
+            huge_src_len.extend_from_slice(FPINST04_MAGIC);
+            huge_src_len.extend_from_slice(&FPINST04_VERSION.to_le_bytes());
+            huge_src_len.resize(48, 0);
+            huge_src_len.extend_from_slice(&u32::MAX.to_le_bytes());
+
+            for bad in [&[][..], b"FPINST04", b"FPINST04\x01\x00\x00\x00", &huge_src_len] {
+                assert!(
+                    load_and_verify_fpinst04_bytes(bad).is_err(),
+                    "expected Err for malformed buffer of length {}",
+                    bad.len()
+                );
+            }
+
+            let base = RawModel {
+                h: 128,
+                out_dim: 132,
+                flags: 0,
+                is_fpinst04: false,
+                norm: [0.0; 36],
+                w: [
+                    vec![0.0; 18 * 128],
+                    vec![0.0; 128 * 128],
+                    vec![0.0; 128 * 132],
+                ],
+                b: [vec![0.0; 128], vec![0.0; 128], vec![0.0; 132]],
+                adapters: None,
+            };
+            let valid = pack_synthetic_fpinst04(&base, true);
+            let parsed = load_and_verify_fpinst04_bytes(&valid).expect("valid synthetic FPINST04");
+            assert!(parsed.is_fpinst04);
+            assert_eq!(parsed.h, 128);
+            assert_eq!(parsed.out_dim, 136);
+            assert!(load_and_verify_fpinst04_bytes(&valid[..valid.len() - 1]).is_err());
+        }
     }
 }
 
