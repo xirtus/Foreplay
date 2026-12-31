@@ -486,6 +486,11 @@ impl ResidentGpuBuffer {
         BindingResourceKey::new(self.resource_id, self.generation, self.capacity_bytes)
     }
 
+    #[inline]
+    const fn binding_key_with_size(&self, bound_bytes: u64) -> BindingResourceKey {
+        BindingResourceKey::new(self.resource_id, self.generation, bound_bytes)
+    }
+
     /// Upload bytes into the resident GPU buffer. Returns `(reallocated, bytes_written)`.
     fn upload(
         &mut self,
@@ -2148,6 +2153,34 @@ impl Cwbvh8ComputeBackend {
         Ok(uploaded)
     }
 
+    /// Update only the `tet_rest_transforms` subrange inside `aux_slab_buf` on transform-only
+    /// scene edits, preserving the rest of the packed slab (e.g. static splats/OMM/prisms).
+    /// Skips upload entirely when there are no tet transforms.
+    fn upload_aux_slab_tets_only(
+        &mut self,
+        snap: &GpuSceneSnapshot,
+    ) -> Result<u64, RayBackendError> {
+        let new_tet_count = snap.tet_rest_transforms.len() as u32;
+        if new_tet_count == 0 {
+            if self.aux_offsets1[1] != 0 {
+                self.aux_offsets1[1] = 0;
+            }
+            return Ok(0);
+        }
+        if new_tet_count != self.aux_offsets1[1] {
+            return self.upload_aux_slab(snap);
+        }
+        let tet_bytes: &[u8] = bytemuck::cast_slice(&snap.tet_rest_transforms);
+        let byte_offset = u64::from(self.aux_offsets0[1]) * 4;
+        if let (Some(queue), Some(buf)) = (self.queue.as_ref(), self.aux_slab_buf.as_ref()) {
+            if byte_offset + tet_bytes.len() as u64 <= buf.capacity_bytes {
+                queue.write_buffer(&buf.buffer, byte_offset, tet_bytes);
+                return Ok(tet_bytes.len() as u64);
+            }
+        }
+        self.upload_aux_slab(snap)
+    }
+
     /// Upload combined `[mesh_cwbvh_nodes..., relight_splat_bvh_nodes...]` into `node_buf`.
     fn upload_combined_cwbvh_nodes(
         &mut self,
@@ -2284,6 +2317,7 @@ impl Cwbvh8ComputeBackend {
         &mut self,
         config: &DirectLightingConfig,
         tile: ImageTileRect,
+        bound_hdr_bytes: u64,
     ) -> Result<[u32; 2], RayBackendError> {
         let (Some(device), Some(queue), Some(pipe)) = (
             self.device.as_ref(),
@@ -2306,7 +2340,10 @@ impl Cwbvh8ComputeBackend {
             self.node_buf.as_ref().unwrap().binding_key(),
             self.tri_buf.as_ref().unwrap().binding_key(),
             self.aux_slab_buf.as_ref().unwrap().binding_key(),
-            self.hdr_buf.as_ref().unwrap().binding_key(),
+            self.hdr_buf
+                .as_ref()
+                .unwrap()
+                .binding_key_with_size(bound_hdr_bytes),
         ];
         let uniform_buf = &self.uniform_buf.as_ref().unwrap().buffer;
         let instance_buf = &self.instance_buf.as_ref().unwrap().buffer;
@@ -2351,7 +2388,11 @@ impl Cwbvh8ComputeBackend {
                     },
                     wgpu::BindGroupEntry {
                         binding: 7,
-                        resource: hdr_buf.as_entire_binding(),
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: hdr_buf,
+                            offset: 0,
+                            size: std::num::NonZeroU64::new(bound_hdr_bytes),
+                        }),
                     },
                 ],
             })
@@ -2401,13 +2442,14 @@ impl Cwbvh8ComputeBackend {
             return Ok(RayBackendTelemetry::default());
         }
 
+        let bound_hdr_bytes = plan.max_tile_bytes.max(16);
         if let Some(hdr_buf) = self.hdr_buf.as_mut() {
-            hdr_buf.ensure_capacity(device, plan.max_tile_bytes)?;
+            hdr_buf.ensure_capacity(device, bound_hdr_bytes)?;
         }
 
         let mut last_wg = [0u32; 2];
         for &tile in &plan.tiles {
-            last_wg = self.dispatch_lit_tile_internal(config, tile)?;
+            last_wg = self.dispatch_lit_tile_internal(config, tile, bound_hdr_bytes)?;
         }
 
         Ok(RayBackendTelemetry {
@@ -2453,14 +2495,15 @@ impl Cwbvh8ComputeBackend {
             });
         }
 
+        let bound_hdr_bytes = plan.max_tile_bytes.max(16);
         if let (Some(device), Some(hdr_buf)) = (self.device.as_ref(), self.hdr_buf.as_mut()) {
-            hdr_buf.ensure_capacity(device, plan.max_tile_bytes)?;
+            hdr_buf.ensure_capacity(device, bound_hdr_bytes)?;
         }
 
         let mut last_wg = [0u32; 2];
         let linear_hdr_rgba32f = if plan.tiles.len() == 1 {
             let tile = plan.tiles[0];
-            last_wg = self.dispatch_lit_tile_internal(config, tile)?;
+            last_wg = self.dispatch_lit_tile_internal(config, tile, bound_hdr_bytes)?;
             let pixel_count = (tile.width as usize) * (tile.height as usize);
             Self::readback_buffer_vec::<[f32; 4]>(
                 self.device.as_ref().unwrap(),
@@ -2474,7 +2517,7 @@ impl Cwbvh8ComputeBackend {
             let full_h = config.height as usize;
             let mut full_pixels = vec![[0.0f32; 4]; full_w * full_h];
             for &tile in &plan.tiles {
-                last_wg = self.dispatch_lit_tile_internal(config, tile)?;
+                last_wg = self.dispatch_lit_tile_internal(config, tile, bound_hdr_bytes)?;
                 let tile_pixels = Self::readback_buffer_vec::<[f32; 4]>(
                     self.device.as_ref().unwrap(),
                     self.queue.as_ref().unwrap(),
@@ -2636,9 +2679,9 @@ impl RayBackend for Cwbvh8ComputeBackend {
         }
         if struct_changed {
             bytes_uploaded += self.upload_combined_cwbvh_nodes(&snap.cwbvh_nodes)?;
-        }
-        if struct_changed || xf_changed {
             bytes_uploaded += self.upload_aux_slab(&snap)?;
+        } else if xf_changed {
+            bytes_uploaded += self.upload_aux_slab_tets_only(&snap)?;
         }
 
         let stats = BackendSyncStats {
@@ -3437,8 +3480,9 @@ impl WgpuRayQueryBackend {
         let pipe = self.direct_lit_pipeline.as_ref().unwrap();
         let tlas = self.tlas.as_ref().unwrap();
 
+        let bound_hdr_bytes = plan.max_tile_bytes.max(16);
         if let Some(hb) = self.hdr_buf.as_mut() {
-            hb.ensure_capacity(device, plan.max_tile_bytes)?;
+            hb.ensure_capacity(device, bound_hdr_bytes)?;
         }
 
         let tlas_key = BindingResourceKey::new(
@@ -3455,7 +3499,10 @@ impl WgpuRayQueryBackend {
             self.raw_tri_buf.as_ref().unwrap().binding_key(),
             self.raw_omm_buf.as_ref().unwrap().binding_key(),
             self.instance_buf.as_ref().unwrap().binding_key(),
-            self.hdr_buf.as_ref().unwrap().binding_key(),
+            self.hdr_buf
+                .as_ref()
+                .unwrap()
+                .binding_key_with_size(bound_hdr_bytes),
         ];
         let uniform_buf = &self.uniform_buf.as_ref().unwrap().buffer;
         let inst_meta_buf = &self.inst_meta_buf.as_ref().unwrap().buffer;
@@ -3504,7 +3551,11 @@ impl WgpuRayQueryBackend {
                     },
                     wgpu::BindGroupEntry {
                         binding: 8,
-                        resource: hdr_buf.as_entire_binding(),
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: hdr_buf,
+                            offset: 0,
+                            size: std::num::NonZeroU64::new(bound_hdr_bytes),
+                        }),
                     },
                 ],
             })
@@ -5802,5 +5853,135 @@ mod tests {
             }])
             .unwrap();
         assert!(hits[0].is_hit());
+    }
+
+    #[test]
+    fn transform_only_sync_skips_full_aux_slab_reupload_and_bounds_hdr_binding() {
+        use crate::arbor_nanite_gpu::{TetCageDeformed, TetCageRestBind};
+        use crate::gaussian_causal_splats::CausalMaterialKind;
+        use bevy_math::Quat;
+
+        let rd = WgpuRenderDevice::new_or_fallback();
+        if !rd.is_hardware_accelerated() {
+            return;
+        }
+        let mut backend = Cwbvh8ComputeBackend::new(&rd);
+
+        // Attach 64 static relightable splats (3,072 B in aux_slab).
+        let static_splats: Vec<RelightableCausalSplat48> = (0..64)
+            .map(|i| {
+                RelightableCausalSplat48::new(
+                    Vec3::new(10.0 + i as f32 * 0.1, 2.0, 0.0),
+                    Quat::IDENTITY,
+                    Vec3::splat(0.1),
+                    0.8,
+                    [0.5, 0.5, 0.5],
+                    Vec3::Y,
+                    0.5,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0,
+                    [0.0; 3],
+                    0,
+                    0,
+                    CausalMaterialKind::Foliage,
+                )
+            })
+            .collect();
+        backend
+            .sync_relightable_causal_splats(&static_splats)
+            .unwrap();
+
+        // 1. Rigid-body transform-only update (0 tets): must upload ONLY instances (0 B to aux_slab).
+        let mut rigid_scene = GpuSceneContract::new();
+        let mesh = rigid_scene.alloc_mesh_id();
+        let mat = rigid_scene.alloc_material_id();
+        let inst = rigid_scene.alloc_instance_id();
+        rigid_scene.upsert_material(mat, GpuMaterialDesc::pbr([0.8, 0.8, 0.8], 0.6, 0.0));
+        rigid_scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            mesh,
+            make_quad_tris(2.0, 0.0, [0.0, 1.0, 0.0]),
+            None,
+        ));
+        rigid_scene.upsert_instance(inst, mesh, mat, Mat4::IDENTITY, 0);
+        backend.sync_scene(&mut rigid_scene).unwrap();
+
+        assert!(rigid_scene.set_instance_transform(inst, Mat4::from_translation(Vec3::Y)));
+        let xf_stats = backend.sync_scene(&mut rigid_scene).unwrap();
+        assert!(!xf_stats.blas_rebuilt && xf_stats.tlas_updated);
+        assert_eq!(
+            xf_stats.bytes_uploaded,
+            std::mem::size_of::<GpuInstanceRecord>() as u64,
+            "transform-only rigid update must NOT re-upload aux_slab (splats)"
+        );
+
+        // 2. Tet-cage transform-only update: must upload ONLY instances + 64 B tet subrange.
+        let mut tet_scene = GpuSceneContract::new();
+        let tmesh = tet_scene.alloc_mesh_id();
+        let tmat = tet_scene.alloc_material_id();
+        let tinst = tet_scene.alloc_instance_id();
+        let rest_cage = TetCageRestBind {
+            v: [
+                [0.0, 0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0],
+            ],
+        };
+        tet_scene.upsert_material(tmat, GpuMaterialDesc::pbr([0.5, 0.8, 0.5], 0.5, 0.0));
+        tet_scene.upsert_mesh(ContractMeshAsset::from_tet_rest_pose(
+            tmesh,
+            make_quad_tris(2.0, 0.0, [0.0, 1.0, 0.0]),
+            rest_cage,
+            None,
+        ));
+        tet_scene.upsert_instance(tinst, tmesh, tmat, Mat4::IDENTITY, 0);
+        backend.sync_scene(&mut tet_scene).unwrap();
+
+        let deformed = TetCageDeformed {
+            v: [
+                [0.0, 2.5, 0.0, 1.0],
+                [1.0, 2.5, 0.0, 1.0],
+                [0.0, 3.5, 0.0, 1.0],
+                [0.0, 2.5, 1.0, 1.0],
+            ],
+        };
+        assert!(tet_scene.set_instance_tet_deformed(tinst, deformed));
+        let tet_stats = backend.sync_scene(&mut tet_scene).unwrap();
+        assert!(!tet_stats.blas_rebuilt && tet_stats.tlas_updated);
+        assert_eq!(
+            tet_stats.bytes_uploaded,
+            std::mem::size_of::<GpuInstanceRecord>() as u64 + 64,
+            "tet-only transform update must write only the 64 B tet subrange, not the 3 KB splat slab"
+        );
+        let hit = backend
+            .trace_rays(&[RayQueryDesc {
+                origin_tmin: [0.0, 5.0, 0.0, 1e-4],
+                dir_tmax: [0.0, -1.0, 0.0, 100.0],
+                flags_mask_tag: [0, 0xFF, 0, 0],
+            }])
+            .unwrap();
+        assert!(hit[0].is_hit() && (hit[0].pos_t[1] - 2.5).abs() < 1e-3);
+
+        // 3. Tightening tile binding limit must invalidate cached lit_bg to rebind bounded BufferBinding::size.
+        let cfg = DirectLightingConfig {
+            width: 32,
+            height: 32,
+            ..Default::default()
+        };
+        let _ = backend
+            .render_direct_lit_hdr_with_binding_limit(&cfg, MAX_SAFE_STORAGE_BINDING_BYTES)
+            .unwrap();
+        let before_tight = backend.binding_stats().bind_group_rebuilds;
+        let _ = backend
+            .render_direct_lit_hdr_with_binding_limit(&cfg, 4096)
+            .unwrap();
+        let after_tight = backend.binding_stats().bind_group_rebuilds;
+        assert_eq!(
+            after_tight,
+            before_tight + 1,
+            "tightening bound_hdr_bytes must invalidate lit_bg cache and rebind bounded HDR range"
+        );
     }
 }
