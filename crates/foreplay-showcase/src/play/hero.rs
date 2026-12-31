@@ -412,13 +412,14 @@ impl Hero {
                 self.anim.fight = fight::Fight::new(&self.ch.sk);
             }
         }
-        if let Some(p) = &mut self.person
-            && !p.body.keeps_on
-            && let Some((rx, _)) = &self.clothes_rx
+        // asked in this order: whoever takes a pose beside the game is not waited for
+        if let Some((rx, _)) = &self.clothes_rx
+            && let Some(b) = self.person.as_mut().and_then(|p| p.body.here())
+            && !b.keeps_on
         {
             let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
             if let Some(c) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
-                p.body.change_into(c);
+                b.change_into(c);
             }
         }
     }
