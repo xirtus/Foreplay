@@ -20,7 +20,7 @@ jobs:
           SHOTS: ${{ inputs.shots }}
         run: |
           named=${SHOTS:-$(sed -n 's/.*\[powder film: *\([a-z ]*\)\].*/\1/p' <<< "$MESSAGE" | head -n1)}
-          all="backflip storm elk carve moguls drop pipe rollers falla fallb eyesa eyesb tumble spin stop gate race friends face steep slab traila trailb"
+          all="backflip storm elk carve moguls drop pipe rollers falla fallb eyes tumble spin stop gate race friends face steep slab traila trailb"
           jq -Rrc '"shots=" + (split(" ") | map(select(. != "")) | tojson)' <<< "${named:-$all}" >> "$GITHUB_OUTPUT"
   shot:
     needs: pick
@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       # Others need machines too.
-      max-parallel: 5
+      max-parallel: 2
       matrix:
         shot: ${{ fromJSON(needs.pick.outputs.shots) }}
     steps:
@@ -50,9 +50,9 @@ jobs:
             film/*.mp4
             film/${{ matrix.shot }}/*.png
           retention-days: 14
-      # Hours of drawing are not lost when something after it goes wrong.
+      # Hours of drawing are not lost when it is stopped or something after it goes wrong. `FROM` goes on from there.
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: raw-${{ matrix.shot }}
           path: film/${{ matrix.shot }}

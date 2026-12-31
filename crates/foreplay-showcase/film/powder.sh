@@ -10,12 +10,11 @@ command -v ffmpeg > /dev/null
 shot=$1 out=$2 here=$(cd "$(dirname "$0")" && pwd)
 size=${SIZE:-1280x720} rays=${RAYS:-3} bin=${SKI_STILLS:-target/release/examples/ski_stills}
 forest="SEED=11 SIZE=1400 OPEN=6.5"
-# Into a hidden crack between rock towers, from the air and from the helmet. Each is drawn in two halves, or it takes
-# longer than a runner works. The second half of eyes starts 12 frames early, until its meter has found the light of the
-# first, and drops them again.
+# Into a hidden crack between rock towers, from the air and from the helmet. What takes longer than a runner works is
+# drawn in two halves, by one build of the program: another compiler lets them land elsewhere. Both name the length of
+# the whole, or the camera slows down at the end of the first.
 chasm="SLOW=99 FAST=1 FROM_Z=-3.5 SUN=-75 LIGHT=0.36"
 eyes="VIEW=eyes RAW=1 MOST=14 GREY=0.32"
-drop=0
 trail="SEED=5 BEAT=1.7 FAST=7.5 CREW=3 AS=0 MORE=4 LIGHT=0.65 SUN=-20 HIGH=0.9 FILM=20,12,0.3,1.2 ALONG=9,-0.25,0.75,62"
 case $shot in
     backflip) set -- forest 8.9 116 $forest JUMPS=1 AS=1 LIGHT=0.6 SUN=-50 HIGH=1.3 FILM=-90,10,0.45,0.6 ;;
@@ -25,14 +24,13 @@ case $shot in
     moguls) set -- moguls 2.0 96 CREW=3 LIGHT=0.5 FILM=20,13,0.36,0.8 ;;
     rollers) set -- rollers 1.9 84 CREW=4 AS=0 LIGHT=0.55 FILM=60,12,0.34,1.2 ;;
     hole) set -- fall 0.0 96 AS=1 LIGHT=0.55 FILM=25,2.2,0.40,8.5 ;;
-    falla) set -- chasm 0.6 50 $chasm VIEW=out ;;
+    falla) set -- chasm 0.6 100 $chasm VIEW=out UNTIL=50 ;;
     fallb) set -- chasm 0.6 100 $chasm VIEW=out FROM=50 ;;
-    eyesa) set -- chasm 0.5 50 $chasm $eyes; rays=${RAYS:-10} ;;
-    eyesb) set -- chasm 0.5 104 $chasm $eyes FROM=38; rays=${RAYS:-10} drop=12 ;;
+    eyes) set -- chasm 0.5 104 $chasm $eyes; rays=${RAYS:-10} ;;
     # The snow breaks off round them and goes down with them: the camera sees all of the face.
     slab) set -- steep 0.2 96 LONG=220 STEEP=0.8 SLAB=0.46,0.55,140 SLAB_AT=0.5 AS=0 LIGHT=0.40 SUN=-100 HIGH=0.42 FILM=20,45,0.14,14 ;;
     # Down a narrow bike trail between firs and under dead trunks, the camera ahead of them, in two halves.
-    traila) set -- trail 1.3 60 $trail ;;
+    traila) set -- trail 1.3 120 $trail UNTIL=60 ;;
     trailb) set -- trail 1.3 120 $trail FROM=60 ;;
     tumble) set -- tumble 0.3 108 TRIP=0.84 CATCH=0 SLIP=2 RHO=95 AS=1 LIGHT=0.55 FILM=20,9,0.36,1.3 ;;
     spin) set -- jump 0.4 150 TRICK=spin FAST=11.5 AS=1 LIGHT=0.55 FILM=105,10,0.45,4.5 ;;
@@ -46,14 +44,19 @@ case $shot in
     pipe) set -- pipe 4.4 96 AS=0 LIGHT=0.5 FILM=15,14,0.36,0.8 ;;
     *) echo "no shot called $shot" >&2; exit 1 ;;
 esac
-scene=$1 from=$2 frames=$3 drop=$((drop / ${EVERY:-1}))
+scene=$1 from=$2 frames=$3
 shift 3
 mkdir -p "$out/$shot"
-env "$@" GAP=0.0416667 EVERY="${EVERY:-1}" GUIDES="$out/$shot/g" "$bin" "$out/$shot/f.ppm" "$scene" "$from" "${size%x*}" "${size#*x}" "$rays" 0 0 0 0 0 0.02 "$frames"
+# See same.c.
+same=
+if [ "$(uname)" = Linux ] && command -v gcc > /dev/null; then
+    same=$(realpath "$out")/same.so
+    gcc -O2 -fno-builtin -shared -fPIC "$here/same.c" -o "$same" -lm
+fi
+env "$@" LD_PRELOAD="$same" GAP=0.0416667 EVERY="${EVERY:-1}" GUIDES="$out/$shot/g" "$bin" "$out/$shot/f.ppm" "$scene" "$from" "${size%x*}" "${size#*x}" "$rays" 0 0 0 0 0 0.02 "$frames"
 k=0
 for f in "$out/$shot"/f_*.ppm; do
     n=$(basename "$f" .ppm)
-    [ "$drop" -gt 0 ] && { drop=$((drop - 1)); continue; }
     python3 "$here/denoise.py" "$f" "$out/$shot/g_${n#f_}" "$(printf '%s/%s/%04d.png' "$out" "$shot" $k)"
     k=$((k + 1))
 done

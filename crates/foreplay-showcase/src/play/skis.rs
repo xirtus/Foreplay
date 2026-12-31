@@ -270,16 +270,21 @@ pub fn boot(s: &mut impl Build, size: f32, knee: Vec3, shell: Vec3, trim: Vec3) 
     }
 }
 
-/// A pole `long` metres from the top of its grip to its tip.
+/// How far the grip's wide top stands out above the point the physics calls the top of a pole: a fist in a glove
+/// closes over that one.
+pub const KNOB: f32 = 0.024;
+
+/// A pole `long` metres from its top to its tip, and its [`KNOB`] above.
 pub fn pole(s: &mut impl Build, long: f32, c: Vec3) {
-    // The grip, with a rest for each finger and a wide top.
-    tube(s, 60, 28, solid(0.75, 0.3), |u, a| {
-        let y = -0.135 * u;
+    // The grip, with a rest for each finger and a wide top, that stands out of the fist round it.
+    tube(s, 70, 28, solid(0.75, 0.3), |u, a| {
+        let y = mix(KNOB, -0.135, u);
         let fingers = 0.0016 * (u * TAU * 4.0 + 0.6).cos() * a.sin().max(0.0);
         let top = 0.0065 * soft(0.20, 0.0, u);
         let shut = (1.0 - (1.0 - (u / 0.05).min(1.0)).powi(2)).sqrt().max(0.2);
         let r = (mix(0.0165, 0.0125, u) + top + fingers) * shut;
-        (v(r * a.cos(), y, r * 1.12 * a.sin()), v(0.022, 0.022, 0.025) * (0.8 + 0.4 * noise(v(a * 9.0, y * 600.0, 0.0))))
+        let paint = v(0.022, 0.022, 0.025).lerp(c, soft(0.13, 0.11, u));
+        (v(r * a.cos(), y, r * 1.12 * a.sin()), paint * (0.8 + 0.4 * noise(v(a * 9.0, y * 600.0, 0.0))))
     });
     tube(s, 90, 18, solid(0.18, 1.0), |u, a| {
         let y = mix(-0.130, 0.055 - long, u);
@@ -488,7 +493,7 @@ mod tests {
         let (lo, hi) = size(|m| ski(m, &k, [0.0; 2]));
         assert!((hi.z - lo.z - 1.86).abs() < 0.01 && lo.y > -0.001 && hi.x < 0.10, "{lo} {hi}");
         let (lo, hi) = size(|m| pole(m, 1.2, Vec3::ONE));
-        assert!((lo.y + 1.2).abs() < 0.002 && hi.y.abs() < 0.002, "{lo} {hi}");
+        assert!((lo.y + 1.2).abs() < 0.002 && (hi.y - KNOB).abs() < 0.002, "{lo} {hi}");
         let (lo, hi) = size(|m| boot(m, 1.0, v(0.0, 0.52, 0.10), Vec3::ONE, Vec3::ONE));
         assert!(lo.y > 0.02 && hi.y < 0.42 && hi.z < 0.25 && lo.z > -0.2, "{lo} {hi}");
         let h = Head { side: 0.078, top: 0.125, front: 0.10, back: 0.10, eyes: [0.0, 0.09] };

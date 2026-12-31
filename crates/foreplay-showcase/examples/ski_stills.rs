@@ -680,7 +680,7 @@ struct Kit {
     hand_padded: Vec<f32>,
     hand_adj1_local: Vec<[u32; 3]>,
     hand_tris_local: Vec<[u32; 3]>,
-    /// Points of the drawn skin that clothes cover.
+    /// Points of the drawn skin that clothes and gloves cover.
     under: Vec<bool>,
     /// Pre-filtered skin indices excluding triangles completely under clothes.
     visible_skin_indices: Vec<u32>,
@@ -762,7 +762,7 @@ impl Kit {
         let joint = (0..a.bones().len()).find(|i| a.bone_name(*i) == Some("skull")).map_or(Vec3::ZERO, |i| Vec3::from_slice(&a.bones()[i].head));
         let collar = joint.y + middle.y - 0.222;
         let rest_draw0 = &one.draws(&body.rest_positions, joint, Quat::IDENTITY, Mat4::IDENTITY)[0].mesh;
-        let under: Vec<bool> = rest_draw0.vertices.iter().map(|q| q.pos[1] < collar - 0.05 && q.pos[0].abs() < wrist - 0.05).collect();
+        let under: Vec<bool> = rest_draw0.vertices.iter().map(|q| q.pos[1] < collar - 0.05 || q.pos[0].abs() > wrist - 0.10).collect();
         let full_skin_indices_len = rest_draw0.indices.len();
         let visible_skin_indices: Vec<u32> = rest_draw0
             .indices
@@ -1025,7 +1025,9 @@ fn main() {
     });
     // `FROM=48`: the frames before were drawn already, or are drawn elsewhere.
     let skip = num_env("FROM", 0.0) as usize;
-    let last = t + (frames - 1) as f32 * gap;
+    // `UNTIL=60`: the rest is drawn elsewhere. FRAMES stays the length of the whole, or the camera slows down here.
+    let until = (num_env("UNTIL", frames as f32) as usize).clamp(1, frames);
+    let last = t + (until - 1) as f32 * gap;
     let mut made = 0;
     let mut path = vec![];
     let mut still_cache: Option<StillCache> = None;
@@ -1106,7 +1108,7 @@ fn main() {
                 on.spawn(move || who.follow(&rider.now, plain, cloth));
             }
         });
-        if made < frames && i as f32 >= ((t + made as f32 * gap) / DT).round() {
+        if made < until && i as f32 >= ((t + made as f32 * gap) / DT).round() {
             let n = path.len().min(30);
             let mean = path[path.len() - n..].iter().sum::<Vec3>() / n as f32;
             let heart = if let (Some(herd), true) = (&run.herd, std::env::var("AT_HERD").is_ok()) { herd.elk[0].walker.at + Vec3::Y * 1.0 } else { Vec3::new(0.5 * (mean.x + path[path.len() - 1].x), path[path.len() - 1].y, path[path.len() - 1].z) };
@@ -1143,7 +1145,8 @@ fn main() {
             let (camera, up) = view.as_ref().map_or((camera, Vec3::Y), |f| (Camera { ..f[made].0 }, f[made].1));
             let bytes = picture(&run, &mut crew, (&camera, up), (w, h, rays), frames == 1 || rays > 6, &forest_views, &mut still_cache, &mut snow_look_cache, &mut snow_bvh_cache, &mut haze_reuse);
             if let (Ok(to), true) = (std::env::var("GUIDES"), frames > 1) {
-                for name in ["c", "n"] {
+                // The light itself too, or the next picture writes over it.
+                for name in ["c", "n", "f"].into_iter().filter(|n| *n != "f" || std::env::var("RAW").is_ok()) {
                     std::fs::rename(format!("{to}.{name}"), format!("{to}_{made:03}.{name}")).expect("guides");
                 }
             }
@@ -3699,8 +3702,48 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3, haze_reuse: &mut HazeRe
     }
 }
 
+fn smooth_step(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Where both hands are, those at x above 0 at rest first, and how far each has to give way so that it passes before
+/// a camera in the helmet, given as its place and the way it looks: a fall flings an arm across the face, as near as
+/// 10 cm, and the camera would look out of the glove.
+fn off_the_lens(who: &Who, skin: &[[f32; 3]], now: &Skiing, lens: Option<(Vec3, Vec3)>) -> [(Vec3, Vec3); 2] {
+    let rest = &who.one.person.body.rest_positions;
+    [1.0f32, -1.0].map(|side| {
+        let own = who.kit.hand_v2.iter().map(|i| *i as usize).filter(|i| rest[*i][0] * side > 0.0);
+        let near = own.map(|i| Vec3::from(skin[i])).fold((Vec3::ZERO, 0.0), |(p, n), q| (p + q, n + 1.0));
+        let glove = near.0 / near.1;
+        // The fist, not the middle of glove and cuff.
+        let hand = now.poles.iter().map(|p| p.top + (p.tip - p.top).normalize_or(Vec3::NEG_Y) * 0.06).min_by(|a, b| a.distance(glove).total_cmp(&b.distance(glove))).unwrap_or(glove);
+        let by = lens.map_or(Vec3::ZERO, |(eye, look)| {
+            let off = hand - eye;
+            // One behind it is out of the picture anyway.
+            let much = smooth_step((0.25 - off.length()) / 0.07) * smooth_step((off.dot(look) + 0.02) / 0.06);
+            ((off + look * 0.10).normalize_or(look) * 0.22 - off) * much
+        });
+        (hand, by)
+    })
+}
+
+/// Puts a point of a sleeve under the cuff of a glove, given as its points and the ways out of it: all the way where
+/// the cuff lies over it, and less and less in the 3.5 cm above.
+fn tuck_in(p: &mut Vec3, cuffs: &[(Vec3, Vec3)]) {
+    let Some((at, out)) = cuffs.iter().min_by(|a, b| a.0.distance_squared(*p).total_cmp(&b.0.distance_squared(*p))) else { return };
+    let off = *p - *at;
+    let high = off.dot(*out);
+    let beside = (off - *out * high).length();
+    // What is further away is the jacket's body, that the arm lies along.
+    let much = smooth_step((0.035 - beside) / 0.02) * smooth_step((0.060 - high) / 0.015);
+    if high > -0.003 {
+        *p -= *out * ((high + 0.003) * much);
+    }
+}
+
 /// Somebody on their skis, with all they wear.
-fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
+fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool, lens: Option<(Vec3, Vec3)>) {
     use rayon::prelude::*;
     let prof = std::env::var("FP_GPU_PROFILE").ok().as_deref() == Some("1");
     let t_p0 = std::time::Instant::now();
@@ -3710,15 +3753,18 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
     let feet = boots(now, &who.me, size);
     let mut skin = who.last_skin.clone().unwrap_or_else(|| who.one.person.pose(&who.pose).unwrap());
     // Gloves: exact hand-only 2-ring normals and padding (bit-identical to full-body pass).
-    {
+    let clear = off_the_lens(who, &skin, now, lens);
+    let cuffs: Vec<(Vec3, Vec3)> = {
         let kit = &who.kit;
-        let at2: Vec<Vec3> = kit.hand_v2.iter().map(|&i| Vec3::from(skin[i as usize])).collect();
+        let rest = &who.one.person.body.rest_positions;
+        let at2: Vec<Vec3> = kit.hand_v2.iter().map(|&i| Vec3::from(skin[i as usize]) + clear[usize::from(rest[i as usize][0] < 0.0)].1).collect();
         let out2 = foreplay_drape::trim::normals(&at2, &kit.hand_adj2_local);
         let glove: Vec<Vec3> = kit.hand_v1_in_v2.iter().zip(&kit.hand_padded).map(|(&j, &by)| at2[j] + out2[j] * by).collect();
         let glove_n = foreplay_drape::trim::normals(&glove, &kit.hand_adj1_local);
         let dye: Vec<Vec3> = glove.iter().map(|p| v(0.030, 0.031, 0.036) * (0.8 + 0.4 * noise(*p * 260.0))).collect();
         s.scene.add(&glove, &glove_n, &dye, kit.hand_tris_local.iter().copied(), |_| Stuff::Solid { rough: 0.6, coat: 0.6 });
-    }
+        glove.iter().zip(&glove_n).zip(&kit.hand_padded).filter(|(_, by)| **by > 0.0075).map(|((p, n), _)| (*p, *n)).collect()
+    };
     let t_gloves = t_p0.elapsed().as_secs_f64() * 1e3;
     let tri_gloves = s.scene_len() - tri_start;
 
@@ -3733,6 +3779,17 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
         let mut near = put.inside(&skin);
         worn = clothes.draw(&who.one.person, &who.pose, &mut near);
         worn.iter_mut().flat_map(|c| &mut c.at).for_each(|p| *p = put.outside(*p));
+        // A sleeve goes into the cuff of the glove, however it bunches above it.
+        let [jacket, trousers, ..] = who.kit.look.wear.map(Vec3::from);
+        for c in worn.iter_mut().filter(|c| c.colour.distance(jacket) <= c.colour.distance(trousers)) {
+            c.at.par_iter_mut().for_each(|p| {
+                let from = *p;
+                for (hand, by) in &clear {
+                    *p += *by * smooth_step((0.30 - from.distance(*hand)) / 0.18);
+                }
+                tuck_in(p, &cuffs);
+            });
+        }
         skin = near.iter().map(|p| put.outside(Vec3::from(*p)).to_array()).collect();
     }
     let t_cloth_draw = t_cl0.elapsed().as_secs_f64() * 1e3;
@@ -4009,7 +4066,9 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
         if eyes_view {
             let first = s.scene_len();
             skis::pole(s, long, who.kit.look.paint[1].into());
-            s.scene.place(first, p.top, turn);
+            let grip = p.top - up * 0.06;
+            let by = clear.iter().min_by(|a, b| a.0.distance(grip).total_cmp(&b.0.distance(grip))).map_or(Vec3::ZERO, |c| c.1);
+            s.scene.place(first, p.top + by, turn);
         } else {
             let of = who.kit.pole_scene(long);
             s.scene.stands.push(Stand { of, at: p.top, turn, size: 1.0 });
@@ -4021,6 +4080,16 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
         skis::helmet(s, &who.kit.head, helmet, who.kit.look.paint[1].into());
         skis::goggles(s, &who.kit.head, who.kit.look.lens.map(Vec3::from), v(0.022, 0.022, 0.026));
         s.scene.place(first, mid, turn);
+        // The camera sits on this head, so it is left out, and the collar round it. Hands and sleeves stay whole, also
+        // where a fall throws them before the face.
+        let from = mid - turn * v(0.0, 0.04, -0.02);
+        let close = |p: Vec3| p.distance_squared(from) < 0.20 * 0.20;
+        s.scene.leave_out(first..usize::MAX, close);
+        s.scene.leave_out(tri_w_start..tri_g_start, |p| {
+            let off = turn.inverse() * (p - from);
+            close(p) && off.y < -0.02 && off.with_y(0.0).length() < 0.13
+        });
+        s.scene.leave_out(tri_start + tri_gloves..tri_w_start, close);
     } else {
         let of = who.kit.head_gear_scene();
         s.scene.stands.push(Stand { of, at: mid, turn, size: 1.0 });
@@ -4109,13 +4178,9 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let mut s = Set { scene: Scene::default() };
     s.scene.up = Some(up);
     let t_actors = std::time::Instant::now();
+    let lens = std::env::var("VIEW").is_ok_and(|v| v == "eyes").then(|| (camera.eye, (camera.target - camera.eye).normalize_or(Vec3::Z)));
     for (who, rider) in crew.iter_mut().zip(run.riders()) {
-        let first = s.scene.len();
-        person(&mut s, run, rider, who, fine);
-        if std::env::var("VIEW").is_ok_and(|v| v == "eyes") {
-            let (mid, turn) = who.kit.crown(&who.me);
-            s.scene.leave_out(first, mid - turn * v(0.0, 0.04, -0.02), 0.20);
-        }
+        person(&mut s, run, rider, who, fine, lens);
     }
     let person_ms = t_actors.elapsed().as_secs_f64() * 1e3;
     let t_elk = std::time::Instant::now();
@@ -4344,11 +4409,13 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
 }
 
 /// A camera's meter does not leap: with every picture of a film it goes a
-/// quarter of the way to the light it now finds.
+/// quarter of the way to the light it now finds. `METER=0.82` goes on from there, for a film that was stopped (each
+/// picture's log says its light).
 fn settle(found: f32) -> f32 {
     static LAST: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
     let mut last = LAST.lock().expect("one picture at a time");
-    let light = last.map_or(found, |was: f32| was * (found / was).powf(0.25));
+    let before = last.or_else(|| std::env::var("METER").ok().and_then(|m| m.parse().ok()));
+    let light = before.map_or(found, |was: f32| was * (found / was).powf(0.25));
     *last = Some(light);
     light
 }
