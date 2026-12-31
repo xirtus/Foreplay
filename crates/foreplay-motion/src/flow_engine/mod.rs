@@ -16,6 +16,7 @@ pub mod engine;
 pub mod ensemble;
 pub mod features;
 pub mod flat_mlp;
+pub mod fpinst_dual;
 pub mod fpinst_gru;
 pub mod index;
 pub mod kdtree;
@@ -57,6 +58,11 @@ pub use flat_mlp::{
     FPINST07_MAGIC, FPINST7H_MAGIC, FPINST08_IN, FPINST08_MAGIC, FPINST8H_MAGIC, FlatLayer,
     FlatMlp, FlatMlpError, Fpinst04Model, FpinstModel, FpinstSchema, LANE, MlpBatch8Scratch,
     MlpScratch, PhaseContactAux, SCRATCH_CAP, f16_to_f32, fast_silu, pad_lane,
+};
+pub use fpinst_dual::{
+    FLAG_IS_DUAL, FPINST10_IN, FPINST10_MAGIC, FPINST10_VERSION, FPINSTAH_MAGIC, FpinstDualModel,
+    FpinstDualSchema, FpinstDualState, MAX_DUAL_GRU_HIDDEN, MAX_DUAL_GRU_LAYERS, MAX_DUAL_IN_DIM,
+    MAX_DUAL_MLP_HIDDEN, MAX_DUAL_MLP_SIZES,
 };
 pub use fpinst_gru::{
     FLAG_IS_GRU, FPINST09_IN, FPINST09_MAGIC, FPINST09_VERSION, FPINST9H_MAGIC, FpinstGruModel,
