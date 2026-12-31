@@ -54,7 +54,7 @@ pub const ATLAS_LAYER_PX: u32 = OCT_GRID * CELL_PX;
 pub const ATLAS_PHASES: u32 = 4;
 
 /// Default alpha cutoff threshold for impostor silhouette discard (`0.517`,
-/// calibrated for unbiased area parity on `4×4` supersampled `64×64` octahedral tiles).
+/// to which [`keep_coverage`] fits the alpha of every baked tile, so that each view keeps its area).
 pub const DEFAULT_IMPOSTOR_ALPHA_CUTOFF: f32 = 0.517;
 
 /// Supersampling factor used during the offscreen bake pass (`4×4` -> `2048×2048` scratch).
@@ -516,6 +516,7 @@ impl CrowdImpostorAtlas {
         };
         let array_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::COPY_SRC;
 
         let albedo_alpha_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -1141,6 +1142,10 @@ impl CrowdImpostorAtlas {
             timeout: None,
         });
 
+        // (A web page cannot wait for the GPU to hand memory back.)
+        #[cfg(not(target_arch = "wasm32"))]
+        keep_coverage(device, queue, &albedo_alpha_tex, layer_count);
+
         let meta_bytes = (gpu_meta.len() * size_of::<CrowdImpostorArchetypeGpu>()) as u64;
         let archetype_meta_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("crowd_impostor_archetype_meta_buf"),
@@ -1174,6 +1179,97 @@ impl CrowdImpostorAtlas {
     #[must_use]
     pub fn archetype_count(&self) -> u32 {
         self.archetypes.len() as u32
+    }
+}
+
+/// Share of a tile that is drawn when its alpha, read between texels as the sampler does, is cut
+/// at `cut`.
+#[cfg(not(target_arch = "wasm32"))]
+fn drawn_share(alpha: &[f32], cut: f32) -> f32 {
+    const FINE: usize = 4;
+    let n = CELL_PX as usize;
+    let mut many = 0usize;
+    for y in 0..n - 1 {
+        for x in 0..n - 1 {
+            let [a, b, c, d] = [alpha[y * n + x], alpha[y * n + x + 1], alpha[(y + 1) * n + x], alpha[(y + 1) * n + x + 1]];
+            if a.max(b).max(c).max(d) < cut {
+                continue;
+            }
+            if a.min(b).min(c).min(d) >= cut {
+                many += FINE * FINE;
+                continue;
+            }
+            for k in 0..FINE * FINE {
+                let (u, v) = (((k % FINE) as f32 + 0.5) / FINE as f32, ((k / FINE) as f32 + 0.5) / FINE as f32);
+                many += usize::from((a + (b - a) * u) * (1.0 - v) + (c + (d - c) * u) * v >= cut);
+            }
+        }
+    }
+    many as f32 / (FINE * FINE * n * n) as f32
+}
+
+/// A table for the alpha of one tile, after which the cut leaves as much of the body standing as
+/// the tile really covers. Small tiles fill the gaps between arms and trunk from some sides and
+/// thin the limbs from others, so one cut for all draws some views too wide and some too narrow.
+#[cfg(not(target_arch = "wasm32"))]
+fn coverage_table(alpha: &[f32]) -> Option<[u8; 256]> {
+    let covers = alpha.iter().sum::<f32>() / alpha.len() as f32;
+    if covers < 1e-3 {
+        return None;
+    }
+    let (mut low, mut high) = (0.25f32, 0.75f32);
+    for _ in 0..10 {
+        let mid = 0.5 * (low + high);
+        if drawn_share(alpha, mid) > covers { low = mid } else { high = mid }
+    }
+    let (cut, to) = (0.5 * (low + high), DEFAULT_IMPOSTOR_ALPHA_CUTOFF);
+    Some(std::array::from_fn(|i| {
+        let a = i as f32 / 255.0;
+        let a = if a < cut { a / cut * to } else { to + (a - cut) / (1.0 - cut) * (1.0 - to) };
+        (a * 255.0 + 0.5) as u8
+    }))
+}
+
+/// Sets the alpha of every tile so that its outline keeps its area: see [`coverage_table`].
+#[cfg(not(target_arch = "wasm32"))]
+fn keep_coverage(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture, layers: u32) {
+    // (Rows of 512 texels are 2048 bytes, a multiple of what copies ask for.)
+    let row = ATLAS_LAYER_PX * 4;
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("crowd_impostor_coverage_readback"),
+        size: u64::from(row * ATLAS_LAYER_PX),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let extent = wgpu::Extent3d { width: ATLAS_LAYER_PX, height: ATLAS_LAYER_PX, depth_or_array_layers: 1 };
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(ATLAS_LAYER_PX) };
+    let (cell, grid) = (CELL_PX as usize, OCT_GRID as usize);
+    for z in 0..layers {
+        let place = wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: 0, z }, aspect: wgpu::TextureAspect::All };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("crowd_impostor_coverage_enc") });
+        encoder.copy_texture_to_buffer(place, wgpu::TexelCopyBufferInfo { buffer: &staging, layout }, extent);
+        queue.submit(Some(encoder.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        staging.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        if !matches!(rx.try_recv(), Ok(Ok(()))) {
+            return;
+        }
+        let Ok(mut texels) = staging.slice(..).get_mapped_range().map(|r| r.to_vec()) else { return };
+        staging.unmap();
+        let at = |tile: usize, i: usize| ((tile / grid * cell + i / cell) * ATLAS_LAYER_PX as usize + tile % grid * cell + i % cell) * 4 + 3;
+        for tile in 0..grid * grid {
+            let alpha: Vec<f32> = (0..cell * cell).map(|i| f32::from(texels[at(tile, i)]) / 255.0).collect();
+            if let Some(table) = coverage_table(&alpha) {
+                for i in 0..cell * cell {
+                    let a = &mut texels[at(tile, i)];
+                    *a = table[usize::from(*a)];
+                }
+            }
+        }
+        queue.write_texture(place, &texels, layout, extent);
     }
 }
 
@@ -2656,6 +2752,29 @@ fn fs_ref3d(in: RefVertexOut) -> @location(0) vec4<f32> {
             meta.center_y,
             meta.bounding_radius,
         );
+    }
+
+    /// A thin bar and a narrow gap, which a plain cut at the usual place gets wrong.
+    #[test]
+    fn every_tile_keeps_the_area_that_it_covers() {
+        let n = CELL_PX as usize;
+        let shape = |inside: &dyn Fn(f32, f32) -> bool| -> Vec<f32> {
+            (0..n * n)
+                .map(|i| (0..16).filter(|k| inside((i % n) as f32 + (k % 4) as f32 / 4.0, (i / n) as f32 + (k / 4) as f32 / 4.0)).count() as f32 / 16.0)
+                .collect()
+        };
+        let bar = shape(&|x, y| (x - 30.0 - 0.2 * y).abs() < 0.8 && (8.0..56.0).contains(&y));
+        let gap = shape(&|x, y| (12.0..52.0).contains(&x) && (8.0..56.0).contains(&y) && (x - 26.0 - 0.2 * y).abs() > 0.8);
+        for (name, alpha) in [("bar", bar), ("gap", gap)] {
+            let covers = alpha.iter().sum::<f32>() / alpha.len() as f32;
+            let table = coverage_table(&alpha).expect("something is there");
+            let after: Vec<f32> = alpha.iter().map(|a| f32::from(table[(a * 255.0) as usize]) / 255.0).collect();
+            let [was, is] = [&alpha, &after].map(|a| (drawn_share(a, DEFAULT_IMPOSTOR_ALPHA_CUTOFF) / covers - 1.0).abs());
+            println!("{name}: {:.2} % off before, {:.2} % after", was * 100.0, is * 100.0);
+            assert!(is < 0.02 && is <= was, "{name}: {was} {is}");
+            assert!(table[0] == 0 && table[255] == 255 && table.is_sorted());
+        }
+        assert!(coverage_table(&vec![0.0; n * n]).is_none());
     }
 
     #[test]

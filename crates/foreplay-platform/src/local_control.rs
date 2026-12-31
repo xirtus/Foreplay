@@ -2,22 +2,38 @@
 
 use std::{
     collections::VecDeque,
-    io::{self, BufRead, BufReader, Read, Write},
+    io,
+    sync::mpsc::SyncSender,
+    time::Duration,
+};
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
+use std::{
+    io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::{self, Receiver},
     },
     thread::{self, JoinHandle},
-    time::Duration,
 };
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 const MAX_LINE: u64 = 65_536;
 const TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 const DATAGRAM_CAPACITY: usize = 256;
 pub const MAX_LOCAL_DATAGRAM_BYTES: usize = 4096;
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 type DatagramQueue = Arc<Mutex<VecDeque<Vec<u8>>>>;
+
+#[cfg(any(test, target_arch = "wasm32", target_os = "hermit"))]
+fn unsupported_local_control_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "local_control loopback sockets are unsupported on wasm32 and hermit targets",
+    )
+}
 
 #[derive(Debug)]
 pub struct LocalRequest {
@@ -25,6 +41,7 @@ pub struct LocalRequest {
     pub reply: SyncSender<Vec<u8>>,
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 #[derive(Debug)]
 pub struct LocalControl {
     datagrams: DatagramQueue,
@@ -35,6 +52,13 @@ pub struct LocalControl {
     command_port: u16,
 }
 
+#[cfg(any(target_arch = "wasm32", target_os = "hermit"))]
+#[derive(Debug)]
+pub struct LocalControl {
+    _private: (),
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 impl LocalControl {
     pub fn bind(udp_port: u16, command_port: u16) -> io::Result<Self> {
         Self::bind_waking(udp_port, command_port, || {})
@@ -130,6 +154,7 @@ impl LocalControl {
     }
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 impl Drop for LocalControl {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
@@ -139,6 +164,47 @@ impl Drop for LocalControl {
     }
 }
 
+#[cfg(any(target_arch = "wasm32", target_os = "hermit"))]
+impl LocalControl {
+    pub fn bind(_udp_port: u16, _command_port: u16) -> io::Result<Self> {
+        Err(unsupported_local_control_error())
+    }
+
+    pub fn bind_waking(
+        _udp_port: u16,
+        _command_port: u16,
+        _wake: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Err(unsupported_local_control_error())
+    }
+
+    pub fn bind_waking_with_reply_timeout(
+        _udp_port: u16,
+        _command_port: u16,
+        _reply_timeout: Duration,
+        _wake: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Err(unsupported_local_control_error())
+    }
+
+    pub fn datagram(&self, _buffer: &mut [u8]) -> Option<usize> {
+        None
+    }
+
+    pub fn take_datagrams(&self) -> VecDeque<Vec<u8>> {
+        VecDeque::new()
+    }
+
+    pub fn command(&self) -> Option<LocalRequest> {
+        None
+    }
+
+    pub fn ports(&self) -> io::Result<(u16, u16)> {
+        Err(unsupported_local_control_error())
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 fn receive_datagrams(
     udp: UdpSocket,
     datagrams: DatagramQueue,
@@ -175,6 +241,7 @@ fn receive_datagrams(
     }
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 fn read_line(stream: &TcpStream) -> io::Result<Vec<u8>> {
     let mut line = Vec::new();
     BufReader::new(stream)
@@ -189,6 +256,7 @@ fn read_line(stream: &TcpStream) -> io::Result<Vec<u8>> {
     Ok(line)
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 fn send_line(stream: &mut TcpStream, line: &[u8]) -> io::Result<()> {
     if line.len() as u64 >= MAX_LINE || line.contains(&b'\n') {
         return Err(io::Error::new(
@@ -200,6 +268,7 @@ fn send_line(stream: &mut TcpStream, line: &[u8]) -> io::Result<()> {
     stream.write_all(b"\n")
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 fn configure(stream: &TcpStream) -> io::Result<()> {
     // BSD sockets can inherit the listener's nonblocking mode on accept.
     stream.set_nonblocking(false)?;
@@ -207,6 +276,7 @@ fn configure(stream: &TcpStream) -> io::Result<()> {
     stream.set_write_timeout(Some(TIMEOUT))
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 fn serve(
     mut stream: TcpStream,
     sender: &SyncSender<LocalRequest>,
@@ -230,6 +300,7 @@ pub fn request_local_control(port: u16, line: &[u8]) -> io::Result<Vec<u8>> {
     request_local_control_with_reply_timeout(port, line, TIMEOUT)
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 pub fn request_local_control_with_reply_timeout(
     port: u16,
     line: &[u8],
@@ -243,10 +314,26 @@ pub fn request_local_control_with_reply_timeout(
     read_line(&stream)
 }
 
+#[cfg(any(target_arch = "wasm32", target_os = "hermit"))]
+pub fn request_local_control_with_reply_timeout(
+    _port: u16,
+    _line: &[u8],
+    _reply_timeout: Duration,
+) -> io::Result<Vec<u8>> {
+    Err(unsupported_local_control_error())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn unsupported_error_reports_unsupported_kind() {
+        let err = unsupported_local_control_error();
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
     #[test]
     fn datagrams_wake_and_survive_a_waiting_tcp_command() {
         let (woke, wake_signal) = mpsc::sync_channel(8);
@@ -292,6 +379,7 @@ mod tests {
         assert!(UdpSocket::bind((Ipv4Addr::LOCALHOST, udp_port)).is_ok());
     }
 
+    #[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
     #[test]
     fn local_control_waits_for_the_request_after_accept() {
         let (woke, wake_signal) = mpsc::sync_channel(1);

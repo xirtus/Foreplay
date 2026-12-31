@@ -12,7 +12,7 @@ use egui::epaint::{Mesh, Vertex};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use foreplay_drape::{Edge, Pattern};
 use foreplay_people::Dressed;
-use foreplay_people::flat::{Flat, Handle};
+use foreplay_people::flat::{Flat, Handle, Small};
 use foreplay_people::tailored::{Finished, Outfit, Own, cut_dial};
 use foreplay_persona::person_draft::PersonDraft;
 
@@ -41,6 +41,7 @@ const REACH: f32 = 13.0;
 pub(crate) struct Table {
     cutter: Option<Cutter>,
     asked: Option<(PersonDraft, Own)>,
+    body: u32,
     flat: Option<(Own, Flat)>,
     /// Patterns to start from, as they are for this person.
     presets: HashMap<&'static str, Pattern>,
@@ -66,14 +67,16 @@ struct Drag {
 }
 
 struct Ask {
+    /// Counts the bodies: an answer for another one is of no use.
+    body: u32,
     draft: Box<PersonDraft>,
     own: Own,
     presets: Vec<&'static str>,
 }
 
 enum Answer {
-    Flat(Own, Box<Flat>),
-    Preset(&'static str, Pattern),
+    Flat(u32, Own, Box<Flat>),
+    Preset(u32, &'static str, Pattern),
     Failed(String),
 }
 
@@ -109,7 +112,7 @@ impl Cutter {
                 }
                 let Some((_, d)) = &on else { return };
                 if let Some(f) = Flat::of(&a.own, d) {
-                    if tell.send(Answer::Flat(a.own, Box::new(f))).is_err() {
+                    if tell.send(Answer::Flat(a.body, a.own, Box::new(f))).is_err() {
                         return;
                     }
                     wake();
@@ -125,7 +128,7 @@ impl Cutter {
                     }
                     if let Some(Finished::Sewn(g)) = Own::new(name).map(|o| o.finished()) {
                         let p = d.as_worn(&g.design).pieces(d.measures());
-                        let _ = tell.send(Answer::Preset(name, p));
+                        let _ = tell.send(Answer::Preset(a.body, name, p));
                         wake();
                     }
                 }
@@ -179,10 +182,15 @@ fn joined(left: Vec<Spot>, right: &[Spot]) -> Vec<Spot> {
     tidy(left.into_iter().chain(other).collect())
 }
 
+/// The table is as wide as its widest piece.
+fn widest(wide: f32, small: &[Small]) -> f32 {
+    small.iter().map(|x| { let (lo, hi) = bounds(&x.outline); hi.x - lo.x }).fold(wide, f32::max)
+}
+
 impl Lay {
     /// Lays them out in rows, so that they are as large as they can be on a table this `shape`
     /// (width over height).
-    fn of(p: &Pattern, shape: f32) -> Self {
+    fn of(p: &Pattern, small: &[Small], shape: f32) -> Self {
         let mut all = Vec::new();
         for (n, x) in p.pieces.iter().enumerate() {
             let one = |name: &str, halves, outline, fold| Laid { name: name.to_owned(), halves, outline, fold, off: Spot::ZERO };
@@ -191,6 +199,9 @@ impl Lay {
             } else if x.name == "sleeve front" {
                 let back = p.pieces.iter().position(|x| x.name == "sleeve back").unwrap_or(n);
                 all.push(one("sleeve, cut 2", vec![(n, 1.0), (back, -1.0)], joined(half(p, n), &half(p, back)), false));
+            } else if x.name == "front" && half(p, n).iter().all(|q| q.x > 1e-3) {
+                // it stands open: a left and a right one
+                all.push(one("front, cut 2", vec![(n, 1.0)], tidy(half(p, n)), false));
             } else if x.name != "sleeve back" {
                 let h = half(p, n);
                 all.push(one(x.name, vec![(n, 1.0), (n, -1.0)], joined(h.clone(), &h), true));
@@ -202,11 +213,25 @@ impl Lay {
             let row = |r: &[Spot]| Spot::new(r.iter().map(|s| s.x + gap).sum::<f32>() - gap, r.iter().map(|s| s.y).fold(0.0, f32::max));
             let all: Vec<Spot> = sizes.chunks(across).map(row).collect();
             let size = Spot::new(all.iter().map(|r| r.x).fold(0.0, f32::max), all.iter().map(|r| r.y + gap).sum::<f32>() - gap);
-            (all, size)
+            // what is sewn on comes underneath, row by row
+            let wide = widest(size.x, small);
+            let (mut at, mut low, mut deep) = (0.0f32, size.y + gap, 0.0f32);
+            let spots: Vec<Spot> = small.iter().map(|x| {
+                let (lo, hi) = bounds(&x.outline);
+                if at > 0.0 && at + hi.x - lo.x > wide {
+                    (at, low, deep) = (0.0, low + deep + 0.045, 0.0);
+                }
+                let spot = Spot::new(at, low);
+                at += hi.x - lo.x + 0.05;
+                deep = deep.max(hi.y - lo.y);
+                spot
+            }).collect();
+            let size = if small.is_empty() { size } else { Spot::new(wide, low + deep) };
+            (all, size, spots)
         };
         let big = |s: Spot| (shape / s.x.max(0.01)).min(1.0 / s.y.max(0.01));
         let across = (1..=all.len().max(1)).max_by(|a, b| big(rows(*a).1).total_cmp(&big(rows(*b).1))).unwrap_or(1);
-        let (lines, size) = rows(across);
+        let (lines, size, spots) = rows(across);
         let mut top = size.y;
         for (row, line) in all.chunks_mut(across).zip(&lines) {
             let mut x = (size.x - line.x) / 2.0;
@@ -216,6 +241,11 @@ impl Lay {
                 x += hi.x - lo.x + gap;
             }
             top -= line.y + gap;
+        }
+        for (s, spot) in small.iter().zip(spots) {
+            let (lo, hi) = bounds(&s.outline);
+            let name = if s.count > 1 { format!("{}, cut {}", s.name, s.count) } else { s.name.to_owned() };
+            all.push(Laid { name, halves: vec![], outline: s.outline.clone(), fold: false, off: Spot::new(spot.x - lo.x, size.y - spot.y - hi.y) });
         }
         Self { pieces: all, size }
     }
@@ -310,7 +340,7 @@ fn sewn(own: &Own) -> bool {
 
 /// A pattern drawn small.
 fn small(p: &egui::Painter, at: Rect, pattern: &Pattern, colour: Color32) {
-    let lay = Lay::of(pattern, at.width() / at.height());
+    let lay = Lay::of(pattern, &[], at.width() / at.height());
     let k = (at.width() / lay.size.x).min(at.height() / lay.size.y);
     let from = at.center() - vec2(lay.size.x, -lay.size.y) * k * 0.5;
     for l in &lay.pieces {
@@ -346,28 +376,32 @@ impl FaceStudioPanel {
             let wake = ctx.clone();
             Cutter::start(move || wake.request_repaint())
         });
+        let slot = |a: &Own| a.slot();
+        let same_body = t.asked.as_ref().is_some_and(|a| a.0 == bare);
+        if !same_body {
+            t.body += 1;
+            (t.flat, t.seam) = (None, None);
+            t.presets.clear();
+        }
         while let Ok(a) = cutter.answers.try_recv() {
             match a {
-                Answer::Flat(own, f) => t.flat = Some((own, *f)),
-                Answer::Preset(name, p) => {
+                // an older cut of the same garment shows while a hand drags; another garment or body does not
+                Answer::Flat(body, o, f) if body == t.body && o.name() == own.name() => t.flat = Some((o, *f)),
+                Answer::Preset(body, name, p) if body == t.body => {
                     t.presets.insert(name, p);
                 }
                 Answer::Failed(e) => self.message = e,
+                _ => {}
             }
         }
-        let slot = |a: &Own| a.slot();
-        let same_body = t.asked.as_ref().is_some_and(|a| a.0 == bare);
         if same_body && t.asked.as_ref().is_some_and(|a| a.1 == *own) {
             return;
-        }
-        if !same_body {
-            t.presets.clear();
         }
         if t.flat.as_ref().is_some_and(|f| f.0.name() != own.name()) {
             (t.flat, t.seam) = (None, None);
         }
         let presets = every_piece().filter(|p| slot(p) == slot(own) && sewn(p) && !t.presets.contains_key(p.name())).map(|p| p.name()).collect();
-        let _ = cutter.ask.send(Ask { draft: Box::new(bare.clone()), own: own.clone(), presets });
+        let _ = cutter.ask.send(Ask { body: t.body, draft: Box::new(bare.clone()), own: own.clone(), presets });
         t.asked = Some((bare, own.clone()));
     }
 
@@ -393,9 +427,9 @@ impl FaceStudioPanel {
             p.text(area.center(), Align2::CENTER_CENTER, "Laying out the pieces", FontId::proportional(18.0), DIM);
             return;
         };
-        let lay = self.table.drag.as_ref().map_or_else(|| Lay::of(&flat.pattern, room.width() / room.height()), |d| {
+        let lay = self.table.drag.as_ref().map_or_else(|| Lay::of(&flat.pattern, &flat.small, room.width() / room.height()), |d| {
             // as it lay when the hand came, with the new outlines
-            let mut now = Lay::of(&flat.pattern, room.width() / room.height());
+            let mut now = Lay::of(&flat.pattern, &flat.small, room.width() / room.height());
             for (n, old) in now.pieces.iter_mut().zip(&d.lay.pieces) {
                 n.off = old.off;
             }
@@ -437,6 +471,13 @@ impl FaceStudioPanel {
             }
             for d in l.halves.iter().flat_map(|(n, sign)| flat.pattern.pieces[*n].darts.iter().map(move |d| d.map(|q| Spot::new(q.x * sign, q.y)))) {
                 p.add(Shape::closed_line(place(&d), Stroke::new(1.2, ink.gamma_multiply(0.8))));
+            }
+            if l.halves.is_empty() {
+                // a narrow piece has its name underneath
+                p.add(Shape::closed_line(place(&l.outline), Stroke::new(1.2, Color32::from_white_alpha(120))));
+                let under = at(Spot::new(lo.x, lo.y - ALLOWANCE), l.off) + vec2(0.0, 3.0);
+                p.text(under, Align2::LEFT_TOP, words(&l.name), FontId::proportional(11.5), DIM);
+                continue;
             }
             // the way the threads run: beside the fold, or under the words
             let (gx, gy) = if l.fold { (x + 0.27 * (hi.x - lo.x), y) } else { (x, y - 0.12) };
@@ -622,13 +663,14 @@ impl FaceStudioPanel {
             {
                 self.change(own.name(), |p| *p = plain);
             }
-            let r = ui.small_button("Save the pattern").on_hover_text("As a drawing (SVG), one unit to the centimetre, to print or open elsewhere.");
+            let ready = self.table.flat.as_ref().is_some_and(|f| f.0 == own);
+            let r = ui.add_enabled(ready, egui::Button::new("Save the pattern").small()).on_hover_text("As a drawing (SVG), one unit to the centimetre, to print or open elsewhere.");
             self.name("pattern save", r.rect);
             if r.clicked()
-                && let Some((_, f)) = &self.table.flat
+                && let Some((_, f)) = self.table.flat.as_ref().filter(|f| f.0 == own)
             {
                 let path = PathBuf::from(&self.path).with_extension("svg");
-                self.message = match std::fs::write(&path, f.pattern.svg()) {
+                self.message = match std::fs::write(&path, f.svg()) {
                     Ok(()) => format!("Saved {}", path.display()),
                     Err(e) => format!("Could not save {}: {e}", path.display()),
                 };

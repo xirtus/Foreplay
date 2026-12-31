@@ -758,7 +758,8 @@ impl Garage {
         let mut tex = Vec::new();
         let mut parts = self.parts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // of the cars that fold in this moment the one furthest behind is bent anew, the others wait
-        let behind = |parts: &HashMap<usize, parts::PartsSkin>, i: usize| parts.get(&i)?.behind(self.cars[i].shell()?);
+        let far = |i: usize| eye.map_or(0.0, |(at, fov)| parts::looks(at.distance(self.cars[i].pos), fov));
+        let behind = |parts: &HashMap<usize, parts::PartsSkin>, i: usize| parts.get(&i)?.behind(self.cars[i].shell()?).filter(|_| far(i) <= parts::DENTS);
         let turn = (0..self.cars.len()).filter_map(|i| behind(&parts, i).map(|n| (n, i))).max_by_key(|x| x.0).map(|x| x.1);
         for (i, (car, livery)) in self.cars.iter().zip(&self.liveries).enumerate() {
             if let Some(Some(skin)) = skins.get_mut(i) {
@@ -767,7 +768,7 @@ impl Garage {
             }
             if let Some(shell) = car.shell() {
                 let waits = turn != Some(i) && behind(&parts, i).is_some();
-                parts.entry(i).or_default().draws(car, shell, waits, eye.map_or(0.0, |(at, fov)| parts::looks(at.distance(car.pos), fov)), &self.afar, &mut tex);
+                parts.entry(i).or_default().draws(car, shell, waits, far(i), &self.afar, &mut tex);
                 continue;
             }
             for part in car.render_parts() {
