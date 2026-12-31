@@ -176,7 +176,8 @@ pub(crate) fn coat(p: &Place, tint: f32, mut tuft: Spot) -> Spot {
         bone::HEAD => 0.80,
         bone::TAIL => 0.35,
         bone::NAPE | bone::NECK => 0.42,
-        _ => 0.62,
+        // It hangs under the belly and behind the arms and thighs.
+        _ => 0.62 + 0.55 * smooth(0.62, 0.44, p.q.y) * smooth(0.14, 0.34, p.q.y),
     };
     tuft.colour = c;
     tuft
