@@ -680,7 +680,7 @@ struct Kit {
     hand_padded: Vec<f32>,
     hand_adj1_local: Vec<[u32; 3]>,
     hand_tris_local: Vec<[u32; 3]>,
-    /// Points of the drawn skin that clothes cover.
+    /// Points of the drawn skin that clothes and gloves cover.
     under: Vec<bool>,
     /// Pre-filtered skin indices excluding triangles completely under clothes.
     visible_skin_indices: Vec<u32>,
@@ -762,7 +762,7 @@ impl Kit {
         let joint = (0..a.bones().len()).find(|i| a.bone_name(*i) == Some("skull")).map_or(Vec3::ZERO, |i| Vec3::from_slice(&a.bones()[i].head));
         let collar = joint.y + middle.y - 0.222;
         let rest_draw0 = &one.draws(&body.rest_positions, joint, Quat::IDENTITY, Mat4::IDENTITY)[0].mesh;
-        let under: Vec<bool> = rest_draw0.vertices.iter().map(|q| q.pos[1] < collar - 0.05 && q.pos[0].abs() < wrist - 0.05).collect();
+        let under: Vec<bool> = rest_draw0.vertices.iter().map(|q| q.pos[1] < collar - 0.05 || q.pos[0].abs() > wrist - 0.10).collect();
         let full_skin_indices_len = rest_draw0.indices.len();
         let visible_skin_indices: Vec<u32> = rest_draw0
             .indices
@@ -3701,6 +3701,32 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3, haze_reuse: &mut HazeRe
     }
 }
 
+fn smooth_step(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Where both hands are, those at x above 0 at rest first, and how far each has to give way so that it passes before
+/// a camera in the helmet, given as its place and the way it looks: a fall flings an arm across the face, as near as
+/// 10 cm, and the camera would look out of the glove.
+fn off_the_lens(who: &Who, skin: &[[f32; 3]], now: &Skiing, lens: Option<(Vec3, Vec3)>) -> [(Vec3, Vec3); 2] {
+    let rest = &who.one.person.body.rest_positions;
+    [1.0f32, -1.0].map(|side| {
+        let own = who.kit.hand_v2.iter().map(|i| *i as usize).filter(|i| rest[*i][0] * side > 0.0);
+        let near = own.map(|i| Vec3::from(skin[i])).fold((Vec3::ZERO, 0.0), |(p, n), q| (p + q, n + 1.0));
+        let glove = near.0 / near.1;
+        // The fist, not the middle of glove and cuff.
+        let hand = now.poles.iter().map(|p| p.top + (p.tip - p.top).normalize_or(Vec3::NEG_Y) * 0.06).min_by(|a, b| a.distance(glove).total_cmp(&b.distance(glove))).unwrap_or(glove);
+        let by = lens.map_or(Vec3::ZERO, |(eye, look)| {
+            let off = hand - eye;
+            // One behind it is out of the picture anyway.
+            let much = smooth_step((0.25 - off.length()) / 0.07) * smooth_step((off.dot(look) + 0.02) / 0.06);
+            ((off + look * 0.10).normalize_or(look) * 0.22 - off) * much
+        });
+        (hand, by)
+    })
+}
+
 /// Puts a point of a sleeve under the cuff of a glove, given as its points and the ways out of it: all the way where
 /// the cuff lies over it, and less and less in the 3.5 cm above.
 fn tuck_in(p: &mut Vec3, cuffs: &[(Vec3, Vec3)]) {
@@ -3708,16 +3734,15 @@ fn tuck_in(p: &mut Vec3, cuffs: &[(Vec3, Vec3)]) {
     let off = *p - *at;
     let high = off.dot(*out);
     let beside = (off - *out * high).length();
-    let ease = |x: f32| x.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * x.clamp(0.0, 1.0));
     // What is further away is the jacket's body, that the arm lies along.
-    let much = ease((0.035 - beside) / 0.02) * ease((0.060 - high) / 0.015);
+    let much = smooth_step((0.035 - beside) / 0.02) * smooth_step((0.060 - high) / 0.015);
     if high > -0.003 {
         *p -= *out * ((high + 0.003) * much);
     }
 }
 
 /// Somebody on their skis, with all they wear.
-fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
+fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool, lens: Option<(Vec3, Vec3)>) {
     use rayon::prelude::*;
     let prof = std::env::var("FP_GPU_PROFILE").ok().as_deref() == Some("1");
     let t_p0 = std::time::Instant::now();
@@ -3727,9 +3752,11 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
     let feet = boots(now, &who.me, size);
     let mut skin = who.last_skin.clone().unwrap_or_else(|| who.one.person.pose(&who.pose).unwrap());
     // Gloves: exact hand-only 2-ring normals and padding (bit-identical to full-body pass).
+    let clear = off_the_lens(who, &skin, now, lens);
     let cuffs: Vec<(Vec3, Vec3)> = {
         let kit = &who.kit;
-        let at2: Vec<Vec3> = kit.hand_v2.iter().map(|&i| Vec3::from(skin[i as usize])).collect();
+        let rest = &who.one.person.body.rest_positions;
+        let at2: Vec<Vec3> = kit.hand_v2.iter().map(|&i| Vec3::from(skin[i as usize]) + clear[usize::from(rest[i as usize][0] < 0.0)].1).collect();
         let out2 = foreplay_drape::trim::normals(&at2, &kit.hand_adj2_local);
         let glove: Vec<Vec3> = kit.hand_v1_in_v2.iter().zip(&kit.hand_padded).map(|(&j, &by)| at2[j] + out2[j] * by).collect();
         let glove_n = foreplay_drape::trim::normals(&glove, &kit.hand_adj1_local);
@@ -3754,7 +3781,13 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
         // A sleeve goes into the cuff of the glove, however it bunches above it.
         let [jacket, trousers, ..] = who.kit.look.wear.map(Vec3::from);
         for c in worn.iter_mut().filter(|c| c.colour.distance(jacket) <= c.colour.distance(trousers)) {
-            c.at.par_iter_mut().for_each(|p| tuck_in(p, &cuffs));
+            c.at.par_iter_mut().for_each(|p| {
+                let from = *p;
+                for (hand, by) in &clear {
+                    *p += *by * smooth_step((0.30 - from.distance(*hand)) / 0.18);
+                }
+                tuck_in(p, &cuffs);
+            });
         }
         skin = near.iter().map(|p| put.outside(Vec3::from(*p)).to_array()).collect();
     }
@@ -4032,7 +4065,9 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
         if eyes_view {
             let first = s.scene_len();
             skis::pole(s, long, who.kit.look.paint[1].into());
-            s.scene.place(first, p.top, turn);
+            let grip = p.top - up * 0.06;
+            let by = clear.iter().min_by(|a, b| a.0.distance(grip).total_cmp(&b.0.distance(grip))).map_or(Vec3::ZERO, |c| c.1);
+            s.scene.place(first, p.top + by, turn);
         } else {
             let of = who.kit.pole_scene(long);
             s.scene.stands.push(Stand { of, at: p.top, turn, size: 1.0 });
@@ -4139,8 +4174,9 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let mut s = Set { scene: Scene::default() };
     s.scene.up = Some(up);
     let t_actors = std::time::Instant::now();
+    let lens = std::env::var("VIEW").is_ok_and(|v| v == "eyes").then(|| (camera.eye, (camera.target - camera.eye).normalize_or(Vec3::Z)));
     for (who, rider) in crew.iter_mut().zip(run.riders()) {
-        person(&mut s, run, rider, who, fine);
+        person(&mut s, run, rider, who, fine, lens);
     }
     let person_ms = t_actors.elapsed().as_secs_f64() * 1e3;
     let t_elk = std::time::Instant::now();
