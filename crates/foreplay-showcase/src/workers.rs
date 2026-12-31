@@ -4,8 +4,10 @@
 
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// The shared threads; `None` where the frame's own thread works alone.
 pub fn pool() -> Option<&'static ThreadPool> {
@@ -148,28 +150,32 @@ pub fn run<R: Send>(f: impl FnOnce() -> R + Send) -> R {
 
 /// Both results, side by side where there are threads for it.
 pub fn both<A: Send, B: Send>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B + Send) -> (A, B) {
-    match pool() {
-        Some(p) => p.install(|| rayon::join(a, b)),
-        None => (a(), b()),
-    }
+    let (a, b) = (Slot::new((Some(a), None)), Slot::new((Some(b), None)));
+    share(2, &|k| {
+        if k == 0 {
+            once(&a);
+        } else {
+            once(&b);
+        }
+    });
+    (made(a), made(b))
 }
 
 /// `f` of every item, in order; each item is worth handing over.
 pub fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    use rayon::prelude::*;
-    match pool() {
-        Some(p) if items.len() > 1 => p.install(|| items.par_iter().with_max_len(1).map(&f).collect()),
-        _ => items.iter().map(f).collect(),
-    }
+    let out: Vec<Slot<Option<R>>> = items.iter().map(|_| Slot::new(None)).collect();
+    share(items.len(), &|k| *open(&out[k]) = Some(f(&items[k])));
+    out.into_iter().map(|r| shut(r).expect("everybody had a turn")).collect()
 }
 
 /// `f` of every item, which it may change, with its place, in order; each item is worth handing over.
 pub fn each_mut<T: Send, R: Send>(items: &mut [T], f: impl Fn(usize, &mut T) -> R + Sync) -> Vec<R> {
-    use rayon::prelude::*;
-    match pool() {
-        Some(p) if items.len() > 1 => p.install(|| items.par_iter_mut().with_max_len(1).enumerate().map(|(i, x)| f(i, x)).collect()),
-        _ => items.iter_mut().enumerate().map(|(i, x)| f(i, x)).collect(),
-    }
+    let all: Vec<Slot<(&mut T, Option<R>)>> = items.iter_mut().map(|x| Slot::new((x, None))).collect();
+    share(all.len(), &|k| {
+        let (x, r) = &mut *open(&all[k]);
+        *r = Some(f(k, x));
+    });
+    all.into_iter().map(|s| shut(s).1.expect("everybody had a turn")).collect()
 }
 
 /// So many of a long list are worth handing over.
@@ -177,14 +183,108 @@ const PART: usize = 1024;
 
 /// Writes `make(i)` to each place `i` of `out`, on the shared threads where there are any.
 pub fn fill<T: Send>(out: &mut [T], make: impl Fn(usize, &mut T) + Sync) {
-    match pool() {
-        Some(p) if out.len() > PART => p.scope(|s| {
-            for (k, part) in out.chunks_mut(PART).enumerate() {
-                let make = &make;
-                s.spawn(move |_| part.iter_mut().enumerate().for_each(|(i, x)| make(k * PART + i, x)));
+    let parts: Vec<Slot<&mut [T]>> = out.chunks_mut(PART).map(Slot::new).collect();
+    share(parts.len(), &|k| open(&parts[k]).iter_mut().enumerate().for_each(|(i, x)| make(k * PART + i, x)));
+}
+
+/// What one thread at a time has in hand: only ever locked by whoever got its number, so nobody waits for it.
+type Slot<T> = Mutex<T>;
+
+fn open<T>(s: &Slot<T>) -> MutexGuard<'_, T> {
+    s.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn shut<T>(s: Slot<T>) -> T {
+    s.into_inner().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn once<R, F: FnOnce() -> R>(s: &Slot<(Option<F>, Option<R>)>) {
+    let (f, r) = &mut *open(s);
+    *r = f.take().map(|f| f());
+}
+
+fn made<R, F>(s: Slot<(Option<F>, Option<R>)>) -> R {
+    shut(s).1.expect("both had a turn")
+}
+
+/// Who helps with one [`share`].
+#[derive(Default)]
+struct Help {
+    next: AtomicUsize,
+    door: Mutex<Door>,
+    left: Condvar,
+}
+
+#[derive(Default)]
+struct Door {
+    inside: usize,
+    shut: bool,
+    broke: Option<Box<dyn std::any::Any + Send>>,
+}
+
+/// Shuts the door to a [`share`] and waits for the helpers inside, also when its own part broke.
+struct Shutter<'a>(&'a Help);
+
+impl Drop for Shutter<'_> {
+    fn drop(&mut self) {
+        let mut door = open(&self.0.door);
+        door.shut = true;
+        while door.inside > 0 {
+            door = self.0.left.wait(door).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// `work(0)` to `work(n - 1)`, each once. The caller begins at once and does what nobody else has taken; threads of
+/// [`pool`] join in as they come free. It waits only for those that have begun: with all of them busy elsewhere this
+/// takes as long as doing it alone, never longer.
+fn share(n: usize, work: &(dyn Fn(usize) + Sync)) {
+    let crew = if n > 1 { pool() } else { None };
+    let Some(crew) = crew else { return (0..n).for_each(work) };
+    let help = Arc::new(Help::default());
+    // What a helper is told outlives this call, `work` does not: it looks at it inside the door only.
+    struct Told(*const (dyn Fn(usize) + Sync));
+    // SAFETY: what it points to is `Sync`.
+    unsafe impl Send for Told {}
+    // SAFETY: only the lifetime changes.
+    let far = unsafe { std::mem::transmute::<*const (dyn Fn(usize) + Sync + '_), *const (dyn Fn(usize) + Sync + 'static)>(work) };
+    let shutter = Shutter(&help);
+    for _ in 0..(n - 1).min(crew.current_num_threads()) {
+        let (help, told) = (help.clone(), Told(far));
+        crew.spawn(move || {
+            let told = told;
+            {
+                let mut door = open(&help.door);
+                if door.shut || help.next.load(Relaxed) >= n {
+                    return;
+                }
+                door.inside += 1;
             }
-        }),
-        _ => out.iter_mut().enumerate().for_each(|(i, x)| make(i, x)),
+            // SAFETY: it is inside, and `share` does not return before everybody has left.
+            let work = unsafe { &*told.0 };
+            let broke = catch_unwind(AssertUnwindSafe(|| turns(&help.next, n, work))).err();
+            let mut door = open(&help.door);
+            door.inside -= 1;
+            door.broke = door.broke.take().or(broke);
+            help.left.notify_one();
+        });
+    }
+    turns(&help.next, n, work);
+    drop(shutter);
+    let broke = open(&help.door).broke.take();
+    if let Some(broke) = broke {
+        resume_unwind(broke);
+    }
+}
+
+/// Takes one number after the other until none is left.
+fn turns(next: &AtomicUsize, n: usize, work: &(dyn Fn(usize) + Sync)) {
+    loop {
+        let k = next.fetch_add(1, Relaxed);
+        if k >= n {
+            return;
+        }
+        work(k);
     }
 }
 
@@ -214,6 +314,49 @@ mod tests {
         let mut all = [1, 2, 3, 4, 5];
         assert_eq!(each_mut(&mut all, |i, x| { *x *= 2; i as i32 + *x }), [2, 5, 8, 11, 14]);
         assert_eq!(all, [2, 4, 6, 8, 10]);
+    }
+
+    /// All shared threads are busy with something long: whoever shares out work does it alone meanwhile.
+    #[test]
+    fn nobody_waits_for_a_helper_that_has_not_begun() {
+        let Some(p) = pool() else { return };
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let (busy, all_busy) = channel();
+        for _ in 0..p.current_num_threads() {
+            let (gate, busy) = (gate.clone(), busy.clone());
+            p.spawn(move || {
+                let _ = busy.send(());
+                let _open = gate.1.wait_while(open(&gate.0), |on| !*on);
+            });
+        }
+        // Other tests may use the threads too, so they are free sooner or later.
+        (0..p.current_num_threads()).for_each(|_| all_busy.recv().expect("they begin"));
+        assert_eq!(each(&[1, 2, 3], |x| x * 2), [2, 4, 6]);
+        assert_eq!(both(|| 1, || 2), (1, 2));
+        let mut long = vec![0; 5000];
+        fill(&mut long, |i, x| *x = i);
+        assert!(long.iter().enumerate().all(|(i, x)| i == *x));
+        *open(&gate.0) = true;
+        gate.1.notify_all();
+    }
+
+    #[test]
+    fn shared_work_inside_shared_work() {
+        for _ in 0..200 {
+            let all: Vec<usize> = (0..20).collect();
+            let sums = each(&all, |i| each(&all, |k| i * k).into_iter().sum::<usize>());
+            assert_eq!(sums, all.iter().map(|i| i * 190).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn what_breaks_in_shared_work_breaks_the_caller() {
+        for bad in 0..12 {
+            let all: Vec<usize> = (0..12).collect();
+            let broke = catch_unwind(AssertUnwindSafe(|| each(&all, |i| assert_ne!(*i, bad))));
+            assert!(broke.is_err());
+        }
+        assert_eq!(each(&[1, 2], |x| x + 1), [2, 3]);
     }
 
     #[test]
