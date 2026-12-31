@@ -22,7 +22,7 @@ case $shot in
     elk) set -- forest 1.2 125 $forest SEED=4 OPEN=10 CREW=3 HERD=30,7,0,3 LIGHT=0.85 FILM=-20,13,0.23,1.2 ;;
     carve) set -- carve 4.4 105 AS=1 LIGHT=0.55 FILM=20,14,0.42,0.6 ;;
     moguls) set -- moguls 2.0 120 CREW=3 LIGHT=0.5 FILM=20,13,0.36,0.8 ;;
-    rollers) set -- rollers 1.9 105 CREW=4 AS=0 LIGHT=0.55 FILM=60,12,0.34,1.2 ;;
+    rollers) set -- rollers 1.9 105 CREW=4 AS=0 LIGHT=0.50 SUN=-70 HIGH=0.27 FILM=60,12,0.34,1.2 ;;
     hole) set -- fall 0.0 120 AS=1 LIGHT=0.55 FILM=25,2.2,0.40,8.5 ;;
     falla) set -- chasm 0.6 125 $chasm VIEW=out UNTIL=63 ;;
     fallb) set -- chasm 0.6 125 $chasm VIEW=out FROM=63 ;;
