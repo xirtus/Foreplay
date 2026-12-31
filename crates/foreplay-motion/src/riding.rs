@@ -13,7 +13,7 @@
 //! [`crate::balance`]'s work and comes in as [`Perch::sway`].
 
 use crate::balance::Sway;
-use crate::give::Give;
+use crate::give::GiveGuard;
 use crate::ik::limb;
 use crate::joints::{Ankle, Joint, limit, soft_limit};
 use crate::skeleton::{Globals, Skeleton};
@@ -104,8 +104,7 @@ pub struct Astride {
     joints: Joints,
     scale: f32,
     fist: Vec3,
-    give: Option<Give>,
-    give_root: Option<Vec3>,
+    give: Option<GiveGuard>,
 }
 
 /// The trunk before arms and legs reach.
@@ -134,8 +133,8 @@ impl Astride {
             leg: limbs(["Leg", "Shin", "Foot"]),
             toe: sides.map(|s| at(&format!("{s}ToeBase"))),
         };
-        let give = Give::new(&skeleton);
-        Self { skeleton, joints, scale, fist: FIST * scale, give, give_root: None }
+        let give = GiveGuard::new(&skeleton);
+        Self { skeleton, joints, scale, fist: FIST * scale, give }
     }
 
     /// With this body's own hands: from the wrist to the middle of what a
@@ -255,28 +254,13 @@ impl Astride {
     pub fn step(&mut self, dt: f32, p: &Perch) -> Globals {
         let mut g = self.trunk_and_neck(p);
         if let Some(give) = &mut self.give {
-            if dt.is_finite() && dt > 0.0 {
-                let root = g.pos[0];
-                if !root.is_finite() {
-                    give.reset();
-                    self.give_root = None;
-                } else if dt > 0.25 {
-                    give.reset();
-                    self.give_root = Some(root);
-                } else {
-                    if self.give_root.is_some_and(|prev| prev.distance_squared(root) > (12.0 * dt).max(1.0).powi(2)) {
-                        give.reset();
-                    }
-                    self.give_root = Some(root);
-                    let back_bend = g.rot[0].angle_between(g.rot[self.joints.spine[2]]);
-                    let neck_bend = g.rot[self.joints.spine[2]].angle_between(g.rot[self.joints.head]);
-                    let strain = [
-                        ((back_bend - 0.65) / 0.55).clamp(0.0, 1.0),
-                        ((neck_bend - 0.55) / 0.45).clamp(0.0, 1.0),
-                    ];
-                    give.step(&self.skeleton, dt, strain, &mut g);
-                }
-            }
+            let back_bend = g.rot[0].angle_between(g.rot[self.joints.spine[2]]);
+            let neck_bend = g.rot[self.joints.spine[2]].angle_between(g.rot[self.joints.head]);
+            let strain = [
+                ((back_bend - 0.65) / 0.55).clamp(0.0, 1.0),
+                ((neck_bend - 0.55) / 0.45).clamp(0.0, 1.0),
+            ];
+            give.step(&self.skeleton, dt, g.pos[0], strain, &mut g);
         }
         self.limbs(p, &mut g);
         g
@@ -483,7 +467,7 @@ mod tests {
     fn run_ride(rate: f32, seconds: f32, much: f32, perch_at: impl Fn(f32) -> Perch) -> (Vec<[Quat; 2]>, f32, f32) {
         let mut body = Astride::new(1.0);
         if let Some(g) = &mut body.give {
-            g.much = much;
+            g.give_mut().much = much;
         }
         let chest = body.joints.spine[2];
         let head = body.joints.head;

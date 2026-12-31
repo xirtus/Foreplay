@@ -27,6 +27,7 @@
 //! Units: metres, seconds, radians. The middle between the two is the
 //! origin; the floor is y = 0.
 
+use crate::give::Give;
 use crate::limbs::{Aim, One, SIGNS, STAND, Sign, Tread, Trunk, ease};
 use crate::own;
 use crate::skeleton::{Globals, Skeleton};
@@ -309,6 +310,9 @@ pub struct Duo {
     habits: [[[f32; SIGNS]; 2]; 2],
     /// The same for the hand that holds the other's hand.
     held: [f32; 2],
+    /// Waist, back and neck give of each partner, plus previous step for idempotent `at(t)`.
+    give: [Option<Give>; 2],
+    prev: Option<(f32, [Option<Give>; 2], f32)>,
 }
 
 impl Duo {
@@ -325,10 +329,15 @@ impl Duo {
             Kind::Talk => (1.15 * size, 0.6, 9.0, 0.6),
             Kind::Argue => (1.05 * size, 0.7, 9.0, 0.7),
         };
+        let give = builds.each_ref().map(|b| {
+            let mut g = Give::new(&b.sk)?;
+            g.much = if kind == Kind::Hug { 0.45 } else { 0.65 };
+            Some(g)
+        });
         let mut duo = Self {
             kind, ones: builds.map(One::new), seed, touch, stay, part, from,
             close: from, side: 0.0, round: [[2.8, -2.75]; 2], level: [[0.52, 0.36]; 2], slant: [[-0.7, 0.2]; 2], cup: [[0.0; 2]; 2], lay: [[0.1; 2]; 2], swing: [[0.0; 2]; 2],
-            habits: [[[0.0; SIGNS]; 2]; 2], held: [0.0; 2],
+            habits: [[[0.0; SIGNS]; 2]; 2], held: [0.0; 2], give, prev: None,
         };
         duo.fit_elbows();
         if kind == Kind::Hug {
@@ -386,8 +395,9 @@ impl Duo {
     }
 
     /// The two at `t` seconds since the start.
-    pub fn at(&self, t: f32, out: &mut Together) {
-        let t = t.clamp(0.0, self.seconds());
+    pub fn at(&mut self, t: f32, out: &mut Together) {
+        let valid_t = t.is_finite();
+        let t = if valid_t { t.clamp(0.0, self.seconds()) } else { 0.0 };
         out.touching = [[false; 2]; 2];
         out.speaks = None;
         let trunks = [0, 1].map(|k| self.trunk(k, t));
@@ -398,6 +408,45 @@ impl Duo {
         let eyes = [0, 1].map(|k| self.ones[k].eyes(&out.bodies[k]));
         for k in 0..2 {
             self.ones[k].look(self.place(k).1, &trunks[k], eyes[1 - k], &mut out.bodies[k]);
+        }
+        let dt = if !valid_t {
+            for g in self.give.iter_mut().flatten() {
+                g.reset();
+            }
+            self.prev = None;
+            0.0
+        } else {
+            match &self.prev {
+                Some((was, snapshot, prev_dt)) if t == *was => {
+                    self.give = snapshot.clone();
+                    *prev_dt
+                }
+                Some((was, _, _)) if t > *was && t - *was <= 0.25 => {
+                    let d = t - *was;
+                    self.prev = Some((t, self.give.clone(), d));
+                    d
+                }
+                _ => {
+                    for g in self.give.iter_mut().flatten() {
+                        g.reset();
+                    }
+                    self.prev = Some((t, self.give.clone(), 0.0));
+                    0.0
+                }
+            }
+        };
+        let hug_scale = if self.kind == Kind::Hug {
+            1.0 - 0.85 * self.share(t, 0.35, 0.90)
+        } else {
+            1.0
+        };
+        for k in 0..2 {
+            if let Some(give) = &mut self.give[k] {
+                let base = give.much;
+                give.much = base * hug_scale;
+                give.rides(dt, &self.ones[k], &mut out.bodies[k]);
+                give.much = base;
+            }
         }
         let still = out.bodies.clone();
         for k in 0..2 {
@@ -915,7 +964,7 @@ mod tests {
         let mut now = Together::default();
         for kind in Kind::ALL {
             for (i, pair) in PAIRS.into_iter().enumerate() {
-                let duo = Duo::new(kind, pair.map(Build::plain), i as u32);
+                let mut duo = Duo::new(kind, pair.map(Build::plain), i as u32);
                 for n in 0..=(duo.seconds() * 30.0) as usize {
                     let t = n as f32 / 30.0;
                     duo.at(t, &mut now);
@@ -1010,7 +1059,7 @@ mod tests {
     #[test]
     fn bodies_touch_in_a_hug_but_do_not_mix() {
         for pair in PAIRS {
-            let duo = Duo::new(Kind::Hug, pair.map(Build::plain), 0);
+            let mut duo = Duo::new(Kind::Hug, pair.map(Build::plain), 0);
             let mut now = Together::default();
             let mut least = f32::INFINITY;
             for n in 0..(duo.seconds() * 20.0) as usize {
@@ -1052,7 +1101,7 @@ mod tests {
 
     #[test]
     fn walkers_can_hold_hands() {
-        let duo = Duo::new(Kind::HoldHands, PAIRS[1].map(Build::plain), 0);
+        let mut duo = Duo::new(Kind::HoldHands, PAIRS[1].map(Build::plain), 0);
         let mut now = Together::default();
         duo.at(0.0, &mut now);
         let mut g = now.bodies.clone();
@@ -1063,5 +1112,45 @@ mod tests {
             g[k].pos[w] + g[k].rot[w] * duo.ones[k].build.palms[k].at
         };
         assert!(palm(0).distance(palm(1)) < 0.015);
+    }
+
+    #[test]
+    fn duo_gives_softly_and_is_idempotent_at_same_t() {
+        let mut live = Duo::new(Kind::Hug, PAIRS[0].map(Build::plain), 7);
+        let mut stiff = Duo::new(Kind::Hug, PAIRS[0].map(Build::plain), 7);
+        for g in stiff.give.iter_mut().flatten() {
+            g.much = 0.0;
+        }
+        let chest = live.ones[0].joints.trunk[3];
+        let head = live.ones[0].joints.neck[2];
+        let (mut gl, mut gs) = (Together::default(), Together::default());
+        let mut peak = [0.0f32; 2];
+        let dt = 1.0 / 60.0;
+        for i in 0..150 {
+            let t = i as f32 * dt;
+            live.at(t, &mut gl);
+            stiff.at(t, &mut gs);
+            peak[0] = peak[0].max(gl.bodies[0].rot[chest].angle_between(gs.bodies[0].rot[chest]).to_degrees());
+            peak[1] = peak[1].max(gl.bodies[0].rot[head].angle_between(gs.bodies[0].rot[head]).to_degrees());
+        }
+        assert!(peak[0] > 0.02 && peak[1] > 0.02, "expected soft waist/neck give in Duo::Hug: {peak:?}");
+        assert!(peak[0] < 4.0 && peak[1] < 5.0, "give too large in Duo::Hug: {peak:?}");
+
+        // Calling at(t) twice at the exact same timestamp is bit-identical.
+        let t_same = 150.0 * dt;
+        let (mut a, mut b) = (Together::default(), Together::default());
+        live.at(t_same, &mut a);
+        live.at(t_same, &mut b);
+        for k in 0..2 {
+            assert_eq!(a.bodies[k].pos, b.bodies[k].pos);
+            assert_eq!(a.bodies[k].rot, b.bodies[k].rot);
+        }
+
+        // Seeking backward or passing NaN resets cleanly without non-finite output.
+        live.at(f32::NAN, &mut a);
+        assert!(live.prev.is_none());
+        assert!(a.bodies[0].pos.iter().all(|v| v.is_finite()));
+        live.at(0.5, &mut a);
+        assert!(a.bodies[0].rot.iter().all(|q| q.is_finite()));
     }
 }

@@ -10,7 +10,7 @@
 //! kick ([`Act`]) takes over between two steps and gives back to the next.
 //! [`crate::soccer`] and [`crate::footbag`] play with it.
 
-use crate::give::Give;
+use crate::give::GiveGuard;
 use crate::body::{heel_turn, heel_up};
 use crate::limbs::{One, Trunk};
 use crate::own::{Steps, Style, Upper, smooth, upper};
@@ -325,8 +325,7 @@ pub(crate) struct Legs {
     height: f32,
     clock: f32,
     /// Waist, back and neck of whoever stands on them; `None` until they are first shown.
-    give: Option<Give>,
-    give_root: Option<Vec3>,
+    give: Option<GiveGuard>,
 }
 
 impl Legs {
@@ -358,7 +357,6 @@ impl Legs {
             height: 0.95 * size,
             clock: 0.0,
             give: None,
-            give_root: None,
         }
     }
 
@@ -367,7 +365,6 @@ impl Legs {
         if let Some(give) = &mut self.give {
             give.reset();
         }
-        self.give_root = None;
     }
 
     /// Whether a foot is on the ground.
@@ -744,26 +741,10 @@ impl Legs {
             }
         }
         if self.give.is_none() {
-            self.give = Give::new(&one.build.sk);
+            self.give = GiveGuard::new(&one.build.sk);
         }
         if let Some(give) = &mut self.give {
-            let root = g.pos[one.joints.trunk[0]];
-            if !root.is_finite() || !dt.is_finite() {
-                give.reset();
-                self.give_root = None;
-            } else if dt > 0.0 {
-                let max_step = (12.0 * dt).max(1.0);
-                let jumped = self
-                    .give_root
-                    .is_some_and(|was| was.distance_squared(root) > max_step * max_step);
-                if dt > 0.25 || jumped {
-                    give.reset();
-                    self.give_root = Some(root);
-                } else {
-                    self.give_root = Some(root);
-                    give.rides(dt, one, g);
-                }
-            }
+            give.rides(dt, one, g);
         }
     }
 }
@@ -792,10 +773,10 @@ mod tests {
             live.step(DT);
             stiff.step(DT);
             live.pose(DT, &one, &mut gl);
-            stiff.give.get_or_insert_with(|| Give::new(&one.build.sk).unwrap()).much = 0.0;
+            stiff.give.get_or_insert_with(|| GiveGuard::new(&one.build.sk).unwrap()).give_mut().much = 0.0;
             stiff.pose(DT, &one, &mut gs);
         }
-        assert!(live.give_root.is_some());
+        assert!(live.give.as_ref().and_then(GiveGuard::root).is_some());
 
         // Teleport > (12*dt).max(1.0) without calling reset_give() resets cleanly.
         let jump = Vec3::new(10.0, 0.0, 0.0);
@@ -816,17 +797,17 @@ mod tests {
         assert!(gl.pos.iter().all(|v| v.is_finite()));
         assert!(gl.rot.iter().all(|q| q.is_finite()));
 
-        // NaN dt resets Give and clears give_root safely.
+        // NaN dt resets Give and clears tracked root safely.
         live.pose(f32::NAN, &one, &mut gl);
-        assert!(live.give_root.is_none());
+        assert!(live.give.as_ref().and_then(GiveGuard::root).is_none());
 
-        // reset_give clears give_root explicitly.
+        // reset_give clears tracked root explicitly.
         let mut reset_case = Legs::new(Vec3::ZERO, 0.0, one.build.size);
         let mut gr = Globals::default();
         reset_case.pose(DT, &one, &mut gr);
-        assert!(reset_case.give_root.is_some());
+        assert!(reset_case.give.as_ref().and_then(GiveGuard::root).is_some());
         reset_case.reset_give();
-        assert!(reset_case.give_root.is_none());
+        assert!(reset_case.give.as_ref().and_then(GiveGuard::root).is_none());
     }
 }
 

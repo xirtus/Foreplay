@@ -158,6 +158,90 @@ impl Give {
     }
 }
 
+/// Guards a [`Give`] spring against non-finite inputs, long pauses (`dt > 0.25 s`),
+/// and root teleports (`> max(12 * dt, 1.0)` metres in one step).
+#[derive(Clone, Debug)]
+pub struct GiveGuard {
+    give: Give,
+    root: Option<Vec3>,
+}
+
+impl GiveGuard {
+    /// `None` for a skeleton with other names than [`crate::own::skeleton`].
+    #[must_use]
+    pub fn new(sk: &Skeleton) -> Option<Self> {
+        Some(Self { give: Give::new(sk)?, root: None })
+    }
+
+    /// Wrap an existing [`Give`] instance with fresh teleport tracking.
+    #[must_use]
+    pub const fn from_give(give: Give) -> Self {
+        Self { give, root: None }
+    }
+
+    /// Shared access to the underlying [`Give`] spring.
+    #[inline]
+    #[must_use]
+    pub const fn give(&self) -> &Give {
+        &self.give
+    }
+
+    /// Mutable access to the underlying [`Give`] spring (e.g. to tune [`Give::much`]).
+    #[inline]
+    #[must_use]
+    pub fn give_mut(&mut self) -> &mut Give {
+        &mut self.give
+    }
+
+    /// Last finite root position observed by the teleport guard, if any.
+    #[inline]
+    #[must_use]
+    pub const fn root(&self) -> Option<Vec3> {
+        self.root
+    }
+
+    /// Clears both the spring state and the tracked root position.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.give.reset();
+        self.root = None;
+    }
+
+    fn check(&mut self, dt: f32, root: Vec3) -> bool {
+        if !root.is_finite() || !dt.is_finite() {
+            self.reset();
+            return false;
+        }
+        if dt <= 0.0 {
+            return false;
+        }
+        let max_step = (12.0 * dt).max(1.0);
+        let jumped = self.root.is_some_and(|was| was.distance_squared(root) > max_step * max_step);
+        self.root = Some(root);
+        if dt > 0.25 || jumped {
+            self.give.reset();
+            return false;
+        }
+        true
+    }
+
+    /// Guarded [`Give::step`]: resets cleanly on non-finite `dt`/`root`, `dt > 0.25`,
+    /// or a root teleport exceeding `max(12 * dt, 1.0)` metres.
+    pub fn step(&mut self, sk: &Skeleton, dt: f32, root: Vec3, strain: [f32; 2], g: &mut Globals) {
+        if self.check(dt, root) {
+            self.give.step(sk, dt, strain, g);
+        }
+    }
+
+    /// Guarded [`Give::rides`] using `one.joints.trunk[0]` as the tracked root.
+    pub(crate) fn rides(&mut self, dt: f32, one: &One, g: &mut Globals) {
+        let root = g.pos.get(one.joints.trunk[0]).copied().unwrap_or(Vec3::NAN);
+        if self.check(dt, root) {
+            self.give.rides(dt, one, g);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +302,64 @@ mod tests {
     fn somebody_put_elsewhere_does_not_break() {
         let jumps = most(&goes(60.0, 1.0, 0.6, |t| if t < 0.5 { Vec3::Y } else { Vec3::new(50.0, 3.0, 0.0) }));
         assert!(jumps[0] < 7.0 && jumps[1] < 14.0, "{jumps:?}");
+    }
+
+    #[test]
+    fn give_guard_resets_on_nan_pause_and_teleport() {
+        let sk = skeleton();
+        let mut guard = GiveGuard::new(&sk).unwrap();
+        let still = vec![Quat::IDENTITY; sk.len()];
+        let chest = sk.find(&["Chest"]).unwrap();
+        let head = sk.find(&["Head"]).unwrap();
+        let dt = 1.0 / 60.0;
+
+        // Prime spring with a brisk acceleration.
+        let mut g = Globals::default();
+        for n in 0..30 {
+            let t = n as f32 * dt;
+            let root = Vec3::new(0.0, 1.0, 2.5 * t * t);
+            sk.fk(root, &still, &mut g);
+            guard.step(&sk, dt, root, [0.0; 2], &mut g);
+        }
+        assert!(guard.root().is_some());
+        assert!(g.rot[chest].to_scaled_axis().length().to_degrees() > 0.2);
+
+        // Teleport > max(12 * dt, 1.0) resets cleanly with zero bend on the jump frame.
+        let jumped = Vec3::new(25.0, 1.0, 0.0);
+        sk.fk(jumped, &still, &mut g);
+        guard.step(&sk, dt, jumped, [0.0; 2], &mut g);
+        assert_eq!(guard.root(), Some(jumped));
+        assert!(g.rot[chest].to_scaled_axis().length() < 1e-6);
+        assert!(g.rot[head].to_scaled_axis().length() < 1e-6);
+
+        // Long pause dt > 0.25 resets cleanly without NaN or spike.
+        sk.fk(jumped + Vec3::Z * 0.1, &still, &mut g);
+        guard.step(&sk, 0.5, jumped + Vec3::Z * 0.1, [0.0; 2], &mut g);
+        assert!(g.pos.iter().all(|v| v.is_finite()));
+        assert!(g.rot.iter().all(|q| q.is_finite()));
+        assert!(g.rot[chest].to_scaled_axis().length() < 1e-6);
+
+        // Non-finite dt clears root and resets spring safely.
+        for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            sk.fk(jumped, &still, &mut g);
+            guard.step(&sk, dt, jumped, [0.0; 2], &mut g);
+            assert!(guard.root().is_some());
+            guard.step(&sk, bad_dt, jumped, [0.0; 2], &mut g);
+            assert!(guard.root().is_none(), "bad_dt {bad_dt} must clear root");
+        }
+
+        // Non-finite root clears root and resets spring safely.
+        sk.fk(jumped, &still, &mut g);
+        guard.step(&sk, dt, jumped, [0.0; 2], &mut g);
+        assert!(guard.root().is_some());
+        guard.step(&sk, dt, Vec3::new(f32::NAN, 1.0, 0.0), [0.0; 2], &mut g);
+        assert!(guard.root().is_none());
+
+        // Non-positive finite dt is a no-op preserving tracked root.
+        sk.fk(jumped, &still, &mut g);
+        guard.step(&sk, dt, jumped, [0.0; 2], &mut g);
+        guard.step(&sk, 0.0, jumped, [0.0; 2], &mut g);
+        guard.step(&sk, -0.01, jumped, [0.0; 2], &mut g);
+        assert_eq!(guard.root(), Some(jumped));
     }
 }

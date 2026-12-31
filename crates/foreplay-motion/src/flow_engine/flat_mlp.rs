@@ -30,9 +30,14 @@ pub const LANE: usize = 8;
 /// Maximum supported width (input, hidden, or output) for stack-only evaluation.
 pub const SCRATCH_CAP: usize = 512;
 
-/// Total cached hidden-neuron capacity (padded to [`LANE`]) for zero-alloc FiLM
-/// `(gamma, beta)` caching inside [`MlpScratch`].
+/// Total cached hidden-neuron capacity (padded to [`LANE`]) for `FPINST04`
+/// loader validation (`G3`).
 pub const STYLE_CACHE_CAP: usize = 1024;
+
+/// Internal [`StyleCache`] hidden-neuron capacity inside [`MlpScratch`],
+/// covering `FPINST05`–`FPINST08` deep backbones (up to `6 × 512 = 3072`)
+/// without altering the [`STYLE_CACHE_CAP`] `FPINST04` schema gate.
+const INTERNAL_STYLE_CACHE_CAP: usize = 3072;
 
 /// Binary format header magic for flat + FiLM Instinct models.
 pub const FPINST03_MAGIC: &[u8; 8] = b"FPINST03";
@@ -111,28 +116,21 @@ pub const fn pad_lane(n: usize) -> usize {
 
 /// Convert an IEEE-754 binary16 (`f16`) bit pattern to `f32` without `unsafe`.
 ///
-/// Correctly handles `+0.0`, `-0.0`, subnormals, normals, `±inf`, and NaNs.
+/// Correctly handles `+0.0`, `-0.0`, subnormals, normals, `±inf`, and NaNs
+/// using branchless subnormal normalization (zero loop iterations).
 #[inline]
 #[must_use]
 pub fn f16_to_f32(bits: u16) -> f32 {
     let sign = ((bits & 0x8000) as u32) << 16;
-    let exp = (bits >> 10) & 0x1F;
-    let mant = (bits & 0x03FF) as u32;
-    let out_bits = match exp {
-        0 if mant == 0 => sign,
-        0 => {
-            let mut m = mant;
-            let mut e: u32 = 113; // 127 - 15 + 1
-            while (m & 0x0400) == 0 {
-                m <<= 1;
-                e -= 1;
-            }
-            sign | (e << 23) | ((m & 0x03FF) << 13)
-        }
-        0x1F => sign | 0x7F80_0000 | (mant << 13),
-        _ => sign | (((exp as u32) + 112) << 23) | (mant << 13),
-    };
-    f32::from_bits(out_bits)
+    let abs_h = (bits & 0x7FFF) as u32;
+    if abs_h >= 0x7C00 {
+        return f32::from_bits(sign | 0x7F80_0000 | ((abs_h & 0x03FF) << 13));
+    }
+    if abs_h >= 0x0400 {
+        return f32::from_bits(sign | ((abs_h + (112 << 10)) << 13));
+    }
+    let sub = f32::from_bits(0x3F00_0000 | abs_h) - 0.5;
+    f32::from_bits(sign | sub.to_bits())
 }
 
 /// Fast, branchless, auto-vectorizable SiLU (`x * sigmoid(x)`) approximation.
@@ -175,8 +173,8 @@ pub struct StyleCache {
     adapter_sig: u64,
     layer_offsets: [usize; MAX_LAYERS],
     layer_is_identity: [bool; MAX_LAYERS],
-    gamma: [f32; STYLE_CACHE_CAP],
-    beta: [f32; STYLE_CACHE_CAP],
+    gamma: [f32; INTERNAL_STYLE_CACHE_CAP],
+    beta: [f32; INTERNAL_STYLE_CACHE_CAP],
     hits: u64,
     misses: u64,
 }
@@ -200,8 +198,8 @@ impl StyleCache {
             adapter_sig: 0,
             layer_offsets: [0; MAX_LAYERS],
             layer_is_identity: [true; MAX_LAYERS],
-            gamma: [1.0; STYLE_CACHE_CAP],
-            beta: [0.0; STYLE_CACHE_CAP],
+            gamma: [1.0; INTERNAL_STYLE_CACHE_CAP],
+            beta: [0.0; INTERNAL_STYLE_CACHE_CAP],
             hits: 0,
             misses: 0,
         }
@@ -255,7 +253,7 @@ impl StyleCache {
         let mut offset = 0usize;
         for l in 0..hidden_count {
             let padded = layers[l].padded_out;
-            if offset + padded > STYLE_CACHE_CAP {
+            if offset + padded > INTERNAL_STYLE_CACHE_CAP {
                 self.valid = false;
                 return false;
             }
@@ -353,6 +351,41 @@ impl MlpBatch8Scratch {
     #[must_use]
     pub const fn new() -> Self {
         Self { a: [[0.0; 8]; SCRATCH_CAP], b: [[0.0; 8]; SCRATCH_CAP] }
+    }
+}
+
+/// Caller-owned ping-pong scratch buffer for 16-wide crowd inference
+/// (`2 × [[f32; 16]; 512]`, 64 KiB, fits inside Apple Silicon L1d).
+///
+/// Transposed `(feature, lane)` layout lets [`FlatMlp::eval_batch16_into`] and
+/// [`FpinstModel::eval_pose_and_aux_crowd`] amortize every weight load across
+/// 16 actors with a 4×16 register-blocked FMA microkernel (16 NEON accumulators).
+#[repr(align(32))]
+#[derive(Clone, Debug)]
+pub struct MlpBatch16Scratch {
+    pub a: [[f32; 16]; SCRATCH_CAP],
+    pub b: [[f32; 16]; SCRATCH_CAP],
+    pub film_gamma: [f32; SCRATCH_CAP],
+    pub film_beta: [f32; SCRATCH_CAP],
+}
+
+impl Default for MlpBatch16Scratch {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MlpBatch16Scratch {
+    #[inline]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            a: [[0.0; 16]; SCRATCH_CAP],
+            b: [[0.0; 16]; SCRATCH_CAP],
+            film_gamma: [1.0; SCRATCH_CAP],
+            film_beta: [0.0; SCRATCH_CAP],
+        }
     }
 }
 
@@ -826,6 +859,208 @@ impl FlatMlp {
         self.eval_batch8_internal::<true>(inputs, Some(styles), scratch, outputs);
     }
 
+    /// Zero-allocation batched-16 forward pass.
+    ///
+    /// Evaluates 16 independent input vectors simultaneously using a 4×16
+    /// register-blocked FMA microkernel (16 NEON accumulators per 4-row sub-tile),
+    /// cutting weight memory bandwidth 16× vs single-actor evaluation.
+    pub fn eval_batch16_into(
+        &self,
+        inputs: &[&[f32]; 16],
+        scratch: &mut MlpBatch16Scratch,
+        outputs: &mut [&mut [f32]; 16],
+    ) {
+        self.eval_batch16_internal::<false>(inputs, None, scratch, outputs);
+    }
+
+    /// Zero-allocation batched-16 forward pass with per-actor [`StyleVector`]
+    /// FiLM conditioning.
+    pub fn eval_batch16_conditioned_into(
+        &self,
+        inputs: &[&[f32]; 16],
+        styles: &[StyleVector; 16],
+        scratch: &mut MlpBatch16Scratch,
+        outputs: &mut [&mut [f32]; 16],
+    ) {
+        self.eval_batch16_internal::<true>(inputs, Some(styles), scratch, outputs);
+    }
+
+    fn eval_batch16_internal<const CONDITIONED: bool>(
+        &self,
+        inputs: &[&[f32]; 16],
+        styles: Option<&[StyleVector; 16]>,
+        scratch: &mut MlpBatch16Scratch,
+        outputs: &mut [&mut [f32]; 16],
+    ) {
+        let in_dim = self.input_dim();
+        let out_dim = self.output_dim();
+        for lane in 0..16 {
+            assert!(inputs[lane].len() >= in_dim, "FlatMlp batch16 input too short");
+            assert!(outputs[lane].len() >= out_dim, "FlatMlp batch16 output too short");
+        }
+
+        let mean = &self.mean[..in_dim];
+        let scale = &self.scale[..in_dim];
+        let dst0 = &mut scratch.a[..in_dim];
+        for i in 0..in_dim {
+            let m = mean[i];
+            let s = scale[i];
+            dst0[i] = core::array::from_fn(|lane| (inputs[lane][i] - m) * s);
+        }
+
+        let shared_style = if CONDITIONED {
+            styles.and_then(|sts| {
+                let first_bits = style_to_bits(&sts[0]);
+                sts[1..].iter().all(|s| style_to_bits(s) == first_bits).then_some(&sts[0])
+            })
+        } else {
+            None
+        };
+
+        let last = self.layers.len() - 1;
+        let mut src_is_a = true;
+
+        for (l, layer) in self.layers.iter().enumerate() {
+            let w_slice = &self.weights
+                [layer.weight_offset..layer.weight_offset + layer.padded_out * layer.in_dim];
+            let b_slice = &self.biases[layer.bias_offset..layer.bias_offset + layer.padded_out];
+
+            let (src, dst): (&[[f32; 16]], &mut [[f32; 16]]) = if src_is_a {
+                (&scratch.a[..layer.in_dim], &mut scratch.b[..layer.padded_out])
+            } else {
+                (&scratch.b[..layer.in_dim], &mut scratch.a[..layer.padded_out])
+            };
+
+            if l != last {
+                if CONDITIONED {
+                    if let Some((sts, ad)) = styles
+                        .zip(self.adapters.as_deref())
+                        .and_then(|(sts, list)| list.get(l).map(|a| (sts, a)))
+                    {
+                        if let Some(st0) = shared_style {
+                            let z = ad.latent(st0);
+                            if z[0] == 0.0 && z[1] == 0.0 && z[2] == 0.0 && z[3] == 0.0 {
+                                matvec_batch16_tiled4_silu(
+                                    w_slice,
+                                    b_slice,
+                                    src,
+                                    layer.in_dim,
+                                    layer.padded_out,
+                                    dst,
+                                );
+                            } else {
+                                let g_dst = &mut scratch.film_gamma[..layer.padded_out];
+                                let b_dst = &mut scratch.film_beta[..layer.padded_out];
+                                ad.compute_film(
+                                    st0,
+                                    &mut g_dst[..layer.out_dim],
+                                    &mut b_dst[..layer.out_dim],
+                                );
+                                g_dst[layer.out_dim..layer.padded_out].fill(1.0);
+                                b_dst[layer.out_dim..layer.padded_out].fill(0.0);
+                                matvec_batch16_tiled4_film_silu(
+                                    w_slice,
+                                    b_slice,
+                                    src,
+                                    layer.in_dim,
+                                    layer.padded_out,
+                                    g_dst,
+                                    b_dst,
+                                    dst,
+                                );
+                            }
+                        } else {
+                            matvec_batch16_tiled4(
+                                w_slice,
+                                b_slice,
+                                src,
+                                layer.in_dim,
+                                layer.padded_out,
+                                dst,
+                            );
+                            let mut z0 = [0.0f32; 16];
+                            let mut z1 = [0.0f32; 16];
+                            let mut z2 = [0.0f32; 16];
+                            let mut z3 = [0.0f32; 16];
+                            for lane in 0..16 {
+                                let z = ad.latent(&sts[lane]);
+                                z0[lane] = z[0];
+                                z1[lane] = z[1];
+                                z2[lane] = z[2];
+                                z3[lane] = z[3];
+                            }
+                            let stride = ad.out_dim;
+                            let n = layer.out_dim.min(stride);
+                            let g0 = &ad.gamma_basis[..n];
+                            let g1 = &ad.gamma_basis[stride..stride + n];
+                            let g2 = &ad.gamma_basis[2 * stride..2 * stride + n];
+                            let g3 = &ad.gamma_basis[3 * stride..3 * stride + n];
+                            let b0 = &ad.beta_basis[..n];
+                            let b1 = &ad.beta_basis[stride..stride + n];
+                            let b2 = &ad.beta_basis[2 * stride..2 * stride + n];
+                            let b3 = &ad.beta_basis[3 * stride..3 * stride + n];
+                            for j in 0..n {
+                                let row = &mut dst[j];
+                                let (gv0, gv1, gv2, gv3) = (g0[j], g1[j], g2[j], g3[j]);
+                                let (bv0, bv1, bv2, bv3) = (b0[j], b1[j], b2[j], b3[j]);
+                                for lane in 0..16 {
+                                    let gamma = z3[lane].mul_add(
+                                        gv3,
+                                        z2[lane].mul_add(
+                                            gv2,
+                                            z1[lane].mul_add(gv1, z0[lane].mul_add(gv0, 1.0)),
+                                        ),
+                                    );
+                                    let beta = z3[lane].mul_add(
+                                        bv3,
+                                        z2[lane].mul_add(
+                                            bv2,
+                                            z1[lane].mul_add(bv1, z0[lane] * bv0),
+                                        ),
+                                    );
+                                    row[lane] = fast_silu(row[lane].mul_add(gamma, beta));
+                                }
+                            }
+                        }
+                    } else {
+                        matvec_batch16_tiled4_silu(
+                            w_slice,
+                            b_slice,
+                            src,
+                            layer.in_dim,
+                            layer.padded_out,
+                            dst,
+                        );
+                    }
+                } else {
+                    matvec_batch16_tiled4_silu(
+                        w_slice,
+                        b_slice,
+                        src,
+                        layer.in_dim,
+                        layer.padded_out,
+                        dst,
+                    );
+                }
+                src_is_a = !src_is_a;
+            } else {
+                matvec_batch16_tiled4(
+                    w_slice,
+                    b_slice,
+                    src,
+                    layer.in_dim,
+                    layer.padded_out,
+                    dst,
+                );
+                for (r, row) in dst[..layer.out_dim].iter().enumerate() {
+                    for lane in 0..16 {
+                        outputs[lane][r] = row[lane];
+                    }
+                }
+            }
+        }
+    }
+
     fn eval_batch8_internal<const CONDITIONED: bool>(
         &self,
         inputs: &[&[f32]; 8],
@@ -1239,6 +1474,71 @@ impl FpinstModel {
     ) -> ([f32; FPINST04_POSE_OUT], PhaseContactAux) {
         eval_pose_and_aux_common(&self.mlp, input, style, scratch)
     }
+
+    /// Zero-allocation batched-8 pose + auxiliary evaluation.
+    ///
+    /// Amortizes weight loads 8× across 8 actors with exact numerical parity
+    /// against [`Self::eval_pose_and_aux_slice`].
+    #[inline]
+    pub fn eval_pose_and_aux_batch8(
+        &self,
+        inputs: &[&[f32]; 8],
+        styles: &[StyleVector; 8],
+        scratch: &mut MlpBatch8Scratch,
+    ) -> [([f32; FPINST04_POSE_OUT], PhaseContactAux); 8] {
+        let mut fused = [[0.0f32; FPINST04_FUSED_OUT]; 8];
+        {
+            let [f0, f1, f2, f3, f4, f5, f6, f7] = &mut fused;
+            let mut refs: [&mut [f32]; 8] = [f0, f1, f2, f3, f4, f5, f6, f7];
+            self.mlp.eval_batch8_conditioned_into(inputs, styles, scratch, &mut refs);
+        }
+        core::array::from_fn(|i| decode_fused_pose_and_aux(&fused[i]))
+    }
+
+    /// Zero-allocation crowd pose + auxiliary evaluation for an arbitrary actor
+    /// slice (`inputs.len() == styles.len() == out_poses.len() == out_aux.len()`).
+    ///
+    /// Dispatches 16 actors per weight sweep via [`FlatMlp::eval_batch16_conditioned_into`]
+    /// (up to 16× lower weight-memory traffic than single-actor loops), safely
+    /// padding any trailing `< 16` remainder lane without extra allocations.
+    pub fn eval_pose_and_aux_crowd(
+        &self,
+        inputs: &[&[f32]],
+        styles: &[StyleVector],
+        scratch: &mut MlpBatch16Scratch,
+        out_poses: &mut [[f32; FPINST04_POSE_OUT]],
+        out_aux: &mut [PhaseContactAux],
+    ) {
+        let n = inputs.len();
+        assert_eq!(styles.len(), n, "crowd styles len mismatch");
+        assert_eq!(out_poses.len(), n, "crowd out_poses len mismatch");
+        assert_eq!(out_aux.len(), n, "crowd out_aux len mismatch");
+        if n == 0 {
+            return;
+        }
+        let mut fused = [[0.0f32; FPINST04_FUSED_OUT]; 16];
+        let mut base = 0usize;
+        while base < n {
+            let take = (n - base).min(16);
+            let in_refs: [&[f32]; 16] =
+                core::array::from_fn(|lane| inputs[base + lane.min(take - 1)]);
+            let st_arr: [StyleVector; 16] =
+                core::array::from_fn(|lane| styles[base + lane.min(take - 1)]);
+            {
+                let [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15] =
+                    &mut fused;
+                let mut orefs: [&mut [f32]; 16] =
+                    [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15];
+                self.mlp.eval_batch16_conditioned_into(&in_refs, &st_arr, scratch, &mut orefs);
+            }
+            for lane in 0..take {
+                let (pose, aux) = decode_fused_pose_and_aux(&fused[lane]);
+                out_poses[base + lane] = pose;
+                out_aux[base + lane] = aux;
+            }
+            base += take;
+        }
+    }
 }
 
 /// Single-pass fused pose + phase + foot-contact Instinct model (`FPINST04`).
@@ -1296,15 +1596,9 @@ impl Fpinst04Model {
 }
 
 #[inline]
-pub(crate) fn eval_pose_and_aux_common(
-    mlp: &FlatMlp,
-    input: &[f32],
-    style: &StyleVector,
-    scratch: &mut MlpScratch,
+fn decode_fused_pose_and_aux(
+    fused: &[f32; FPINST04_FUSED_OUT],
 ) -> ([f32; FPINST04_POSE_OUT], PhaseContactAux) {
-    let mut fused = [0.0f32; FPINST04_FUSED_OUT];
-    mlp.eval_conditioned_into(input, style, scratch, &mut fused);
-
     let mut pose = [0.0f32; FPINST04_POSE_OUT];
     pose.copy_from_slice(&fused[..FPINST04_POSE_OUT]);
 
@@ -1317,6 +1611,18 @@ pub(crate) fn eval_pose_and_aux_common(
         pose,
         PhaseContactAux { sin_phase, cos_phase, left_foot_contact, right_foot_contact },
     )
+}
+
+#[inline]
+pub(crate) fn eval_pose_and_aux_common(
+    mlp: &FlatMlp,
+    input: &[f32],
+    style: &StyleVector,
+    scratch: &mut MlpScratch,
+) -> ([f32; FPINST04_POSE_OUT], PhaseContactAux) {
+    let mut fused = [0.0f32; FPINST04_FUSED_OUT];
+    mlp.eval_conditioned_into(input, style, scratch, &mut fused);
+    decode_fused_pose_and_aux(&fused)
 }
 
 fn parse_fpinst_with_schema(
@@ -2002,13 +2308,131 @@ fn adapter_signature(adapters: &[StyleAdapter]) -> u64 {
     h
 }
 
-/// Sequential 8-row-tile × 4-k-accumulator safe SIMD FMA matrix-vector kernel
-/// `dst = W * x + b`.
+/// 2-tile (16-row) × 4-k-accumulator safe SIMD FMA matrix-vector core.
 ///
-/// Sweeps one contiguous 8-row tile `[tile][k][0..8]` at a time (eliminating
-/// 4 KiB multi-stream L1D bank aliasing) while maintaining 4 independent 8-wide
-/// accumulator banks (8 NEON registers) across `k, k+1, k+2, k+3` to saturate
-/// FMA issue width with zero shuffles and zero bounds checks.
+/// Pairs adjacent 8-row weight tiles `(t, t+1)` per pass over `x` (16 output
+/// rows × 4 k-accumulators = 16 NEON `v`-registers), halving `x` loads and
+/// saturating 4-wide FMA pipes while keeping bit-exact parity with 1-tile
+/// 4-way accumulation (including on odd trailing tiles).
+#[inline(always)]
+fn matvec_tiled8_with_epilogue<F>(
+    weights: &[f32],
+    biases: &[f32],
+    x: &[f32],
+    in_dim: usize,
+    padded_out: usize,
+    dst: &mut [f32],
+    mut epilogue: F,
+) where
+    F: FnMut(usize, [f32; 8]) -> [f32; 8],
+{
+    let n_tiles = padded_out / LANE;
+    let tile_stride = in_dim * LANE;
+    let (x4, x_rem) = x[..in_dim].as_chunks::<4>();
+    let n4 = x4.len();
+    let rem_base = n4 * 4;
+    let (b_tiles, _) = biases[..padded_out].as_chunks::<8>();
+    let (d_tiles, _) = dst[..padded_out].as_chunks_mut::<8>();
+    let tiles = n_tiles.min(b_tiles.len()).min(d_tiles.len());
+
+    let mut t = 0usize;
+    while t + 1 < tiles {
+        let mut a0 = b_tiles[t];
+        let mut a1 = [0.0f32; 8];
+        let mut a2 = [0.0f32; 8];
+        let mut a3 = [0.0f32; 8];
+        let mut c0 = b_tiles[t + 1];
+        let mut c1 = [0.0f32; 8];
+        let mut c2 = [0.0f32; 8];
+        let mut c3 = [0.0f32; 8];
+
+        let (tw0, _) = weights[t * tile_stride..(t + 1) * tile_stride].as_chunks::<8>();
+        let (tw1, _) = weights[(t + 1) * tile_stride..(t + 2) * tile_stride].as_chunks::<8>();
+        let (tw0_4, _) = tw0.as_chunks::<4>();
+        let (tw1_4, _) = tw1.as_chunks::<4>();
+        let n = n4.min(tw0_4.len()).min(tw1_4.len());
+
+        for i in 0..n {
+            let [x0, x1, x2, x3] = x4[i];
+            let [u0, u1, u2, u3] = tw0_4[i];
+            let [v0, v1, v2, v3] = tw1_4[i];
+            for j in 0..8 {
+                a0[j] = u0[j].mul_add(x0, a0[j]);
+                a1[j] = u1[j].mul_add(x1, a1[j]);
+                a2[j] = u2[j].mul_add(x2, a2[j]);
+                a3[j] = u3[j].mul_add(x3, a3[j]);
+                c0[j] = v0[j].mul_add(x0, c0[j]);
+                c1[j] = v1[j].mul_add(x1, c1[j]);
+                c2[j] = v2[j].mul_add(x2, c2[j]);
+                c3[j] = v3[j].mul_add(x3, c3[j]);
+            }
+        }
+
+        let rem_n = x_rem
+            .len()
+            .min(tw0.len().saturating_sub(rem_base))
+            .min(tw1.len().saturating_sub(rem_base));
+        for s in 0..rem_n {
+            let xk = x_rem[s];
+            let u = tw0[rem_base + s];
+            let v = tw1[rem_base + s];
+            for j in 0..8 {
+                a0[j] = u[j].mul_add(xk, a0[j]);
+                c0[j] = v[j].mul_add(xk, c0[j]);
+            }
+        }
+
+        let mut pre0 = [0.0f32; 8];
+        let mut pre1 = [0.0f32; 8];
+        for j in 0..8 {
+            pre0[j] = (a0[j] + a1[j]) + (a2[j] + a3[j]);
+            pre1[j] = (c0[j] + c1[j]) + (c2[j] + c3[j]);
+        }
+        d_tiles[t] = epilogue(t, pre0);
+        d_tiles[t + 1] = epilogue(t + 1, pre1);
+        t += 2;
+    }
+
+    if t < tiles {
+        let mut a0 = b_tiles[t];
+        let mut a1 = [0.0f32; 8];
+        let mut a2 = [0.0f32; 8];
+        let mut a3 = [0.0f32; 8];
+
+        let (tw, _) = weights[t * tile_stride..(t + 1) * tile_stride].as_chunks::<8>();
+        let (tw4, _) = tw.as_chunks::<4>();
+        let n = n4.min(tw4.len());
+
+        for i in 0..n {
+            let [x0, x1, x2, x3] = x4[i];
+            let [w0, w1, w2, w3] = tw4[i];
+            for j in 0..8 {
+                a0[j] = w0[j].mul_add(x0, a0[j]);
+                a1[j] = w1[j].mul_add(x1, a1[j]);
+                a2[j] = w2[j].mul_add(x2, a2[j]);
+                a3[j] = w3[j].mul_add(x3, a3[j]);
+            }
+        }
+
+        let rem_n = x_rem.len().min(tw.len().saturating_sub(rem_base));
+        for s in 0..rem_n {
+            let xk = x_rem[s];
+            let wk = tw[rem_base + s];
+            for j in 0..8 {
+                a0[j] = wk[j].mul_add(xk, a0[j]);
+            }
+        }
+
+        let mut pre = [0.0f32; 8];
+        for j in 0..8 {
+            pre[j] = (a0[j] + a1[j]) + (a2[j] + a3[j]);
+        }
+        d_tiles[t] = epilogue(t, pre);
+    }
+}
+
+/// 2-tile (16-row) × 4-k-accumulator safe SIMD FMA matrix-vector kernel
+/// `dst = W * x + b`.
 #[inline]
 fn matvec_tiled8(
     weights: &[f32],
@@ -2018,62 +2442,10 @@ fn matvec_tiled8(
     padded_out: usize,
     dst: &mut [f32],
 ) {
-    let n_tiles = padded_out / LANE;
-    let tile_stride = in_dim * LANE;
-    let (x4, x_rem) = x[..in_dim].as_chunks::<4>();
-    let n4 = x4.len();
-    let rem_base = n4 * 4;
-    let (b_tiles, _) = biases[..padded_out].as_chunks::<8>();
-    let (d_tiles, _) = dst[..padded_out].as_chunks_mut::<8>();
-    let tiles = n_tiles.min(b_tiles.len()).min(d_tiles.len());
-
-    for t in 0..tiles {
-        let mut a0 = b_tiles[t];
-        let mut a1 = [0.0f32; 8];
-        let mut a2 = [0.0f32; 8];
-        let mut a3 = [0.0f32; 8];
-
-        let (tw, _) = weights[t * tile_stride..(t + 1) * tile_stride].as_chunks::<8>();
-        let (tw4, _) = tw.as_chunks::<4>();
-        let n = n4.min(tw4.len());
-
-        for i in 0..n {
-            let xv = x4[i];
-            let wv = tw4[i];
-            let (x0, x1, x2, x3) = (xv[0], xv[1], xv[2], xv[3]);
-            let (w0, w1, w2, w3) = (wv[0], wv[1], wv[2], wv[3]);
-            for j in 0..8 {
-                a0[j] = w0[j].mul_add(x0, a0[j]);
-            }
-            for j in 0..8 {
-                a1[j] = w1[j].mul_add(x1, a1[j]);
-            }
-            for j in 0..8 {
-                a2[j] = w2[j].mul_add(x2, a2[j]);
-            }
-            for j in 0..8 {
-                a3[j] = w3[j].mul_add(x3, a3[j]);
-            }
-        }
-
-        let rem_n = x_rem.len().min(tw.len().saturating_sub(rem_base));
-        for s in 0..rem_n {
-            let xk = x_rem[s];
-            let wk = tw[rem_base + s];
-            for j in 0..8 {
-                a0[j] = wk[j].mul_add(xk, a0[j]);
-            }
-        }
-
-        let mut out = [0.0f32; 8];
-        for j in 0..8 {
-            out[j] = (a0[j] + a1[j]) + (a2[j] + a3[j]);
-        }
-        d_tiles[t] = out;
-    }
+    matvec_tiled8_with_epilogue(weights, biases, x, in_dim, padded_out, dst, |_, pre| pre);
 }
 
-/// Fused 8-row-tile matvec + `fast_silu` in registers (zero intermediate store/reload).
+/// Fused 2-tile (16-row) matvec + `fast_silu` in registers (zero intermediate store/reload).
 #[inline]
 fn matvec_tiled8_silu(
     weights: &[f32],
@@ -2083,62 +2455,12 @@ fn matvec_tiled8_silu(
     padded_out: usize,
     dst: &mut [f32],
 ) {
-    let n_tiles = padded_out / LANE;
-    let tile_stride = in_dim * LANE;
-    let (x4, x_rem) = x[..in_dim].as_chunks::<4>();
-    let n4 = x4.len();
-    let rem_base = n4 * 4;
-    let (b_tiles, _) = biases[..padded_out].as_chunks::<8>();
-    let (d_tiles, _) = dst[..padded_out].as_chunks_mut::<8>();
-    let tiles = n_tiles.min(b_tiles.len()).min(d_tiles.len());
-
-    for t in 0..tiles {
-        let mut a0 = b_tiles[t];
-        let mut a1 = [0.0f32; 8];
-        let mut a2 = [0.0f32; 8];
-        let mut a3 = [0.0f32; 8];
-
-        let (tw, _) = weights[t * tile_stride..(t + 1) * tile_stride].as_chunks::<8>();
-        let (tw4, _) = tw.as_chunks::<4>();
-        let n = n4.min(tw4.len());
-
-        for i in 0..n {
-            let xv = x4[i];
-            let wv = tw4[i];
-            let (x0, x1, x2, x3) = (xv[0], xv[1], xv[2], xv[3]);
-            let (w0, w1, w2, w3) = (wv[0], wv[1], wv[2], wv[3]);
-            for j in 0..8 {
-                a0[j] = w0[j].mul_add(x0, a0[j]);
-            }
-            for j in 0..8 {
-                a1[j] = w1[j].mul_add(x1, a1[j]);
-            }
-            for j in 0..8 {
-                a2[j] = w2[j].mul_add(x2, a2[j]);
-            }
-            for j in 0..8 {
-                a3[j] = w3[j].mul_add(x3, a3[j]);
-            }
-        }
-
-        let rem_n = x_rem.len().min(tw.len().saturating_sub(rem_base));
-        for s in 0..rem_n {
-            let xk = x_rem[s];
-            let wk = tw[rem_base + s];
-            for j in 0..8 {
-                a0[j] = wk[j].mul_add(xk, a0[j]);
-            }
-        }
-
-        let mut out = [0.0f32; 8];
-        for j in 0..8 {
-            out[j] = fast_silu((a0[j] + a1[j]) + (a2[j] + a3[j]));
-        }
-        d_tiles[t] = out;
-    }
+    matvec_tiled8_with_epilogue(weights, biases, x, in_dim, padded_out, dst, |_, pre| {
+        core::array::from_fn(|j| fast_silu(pre[j]))
+    });
 }
 
-/// Fused 8-row-tile matvec + cached FiLM `(gamma, beta)` + `fast_silu` in registers.
+/// Fused 2-tile (16-row) matvec + cached FiLM `(gamma, beta)` + `fast_silu` in registers.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn matvec_tiled8_film_silu(
@@ -2151,68 +2473,154 @@ fn matvec_tiled8_film_silu(
     beta: &[f32],
     dst: &mut [f32],
 ) {
-    let n_tiles = padded_out / LANE;
-    let tile_stride = in_dim * LANE;
-    let (x4, x_rem) = x[..in_dim].as_chunks::<4>();
-    let n4 = x4.len();
-    let rem_base = n4 * 4;
-    let (b_tiles, _) = biases[..padded_out].as_chunks::<8>();
     let (g_tiles, _) = gamma[..padded_out].as_chunks::<8>();
     let (bt_tiles, _) = beta[..padded_out].as_chunks::<8>();
+    let safe_out = (g_tiles.len().min(bt_tiles.len())) * LANE;
+    matvec_tiled8_with_epilogue(
+        weights,
+        biases,
+        x,
+        in_dim,
+        padded_out.min(safe_out),
+        dst,
+        |t, pre| {
+            let gt = g_tiles[t];
+            let bt = bt_tiles[t];
+            core::array::from_fn(|j| fast_silu(pre[j].mul_add(gt[j], bt[j])))
+        },
+    );
+}
+
+/// 4×16 register-blocked safe FMA matrix-matrix core for 16-wide crowd evaluation.
+///
+/// Splits each 8-row weight tile `[tile][k][0..8]` into two 4-row sub-tiles
+/// (`0..4` then `4..8`), holding 4 × 16 = 64 floats (16 NEON accumulators) live
+/// in registers with zero spills while reading each weight tile once from L2.
+#[inline(always)]
+fn matvec_batch16_tiled4_with_epilogue<F>(
+    weights: &[f32],
+    biases: &[f32],
+    src: &[[f32; 16]],
+    in_dim: usize,
+    padded_out: usize,
+    dst: &mut [[f32; 16]],
+    mut epilogue: F,
+) where
+    F: FnMut(usize, [f32; 16]) -> [f32; 16],
+{
+    let n_tiles = padded_out / LANE;
+    let tile_stride = in_dim * LANE;
+    let (b_tiles, _) = biases[..padded_out].as_chunks::<8>();
     let (d_tiles, _) = dst[..padded_out].as_chunks_mut::<8>();
-    let tiles = n_tiles
-        .min(b_tiles.len())
-        .min(g_tiles.len())
-        .min(bt_tiles.len())
-        .min(d_tiles.len());
+    let tiles = n_tiles.min(b_tiles.len()).min(d_tiles.len());
 
     for t in 0..tiles {
-        let mut a0 = b_tiles[t];
-        let mut a1 = [0.0f32; 8];
-        let mut a2 = [0.0f32; 8];
-        let mut a3 = [0.0f32; 8];
-
+        let bt = b_tiles[t];
         let (tw, _) = weights[t * tile_stride..(t + 1) * tile_stride].as_chunks::<8>();
-        let (tw4, _) = tw.as_chunks::<4>();
-        let n = n4.min(tw4.len());
+        let n = in_dim.min(src.len()).min(tw.len());
+        let row_base = t * LANE;
 
-        for i in 0..n {
-            let xv = x4[i];
-            let wv = tw4[i];
-            let (x0, x1, x2, x3) = (xv[0], xv[1], xv[2], xv[3]);
-            let (w0, w1, w2, w3) = (wv[0], wv[1], wv[2], wv[3]);
-            for j in 0..8 {
-                a0[j] = w0[j].mul_add(x0, a0[j]);
-            }
-            for j in 0..8 {
-                a1[j] = w1[j].mul_add(x1, a1[j]);
-            }
-            for j in 0..8 {
-                a2[j] = w2[j].mul_add(x2, a2[j]);
-            }
-            for j in 0..8 {
-                a3[j] = w3[j].mul_add(x3, a3[j]);
+        // Lower 4 rows of the 8-row weight tile (16 NEON accumulators).
+        let mut a0 = [bt[0]; 16];
+        let mut a1 = [bt[1]; 16];
+        let mut a2 = [bt[2]; 16];
+        let mut a3 = [bt[3]; 16];
+        for k in 0..n {
+            let xk = src[k];
+            let w = tw[k];
+            let (w0, w1, w2, w3) = (w[0], w[1], w[2], w[3]);
+            for lane in 0..16 {
+                let x = xk[lane];
+                a0[lane] = w0.mul_add(x, a0[lane]);
+                a1[lane] = w1.mul_add(x, a1[lane]);
+                a2[lane] = w2.mul_add(x, a2[lane]);
+                a3[lane] = w3.mul_add(x, a3[lane]);
             }
         }
 
-        let rem_n = x_rem.len().min(tw.len().saturating_sub(rem_base));
-        for s in 0..rem_n {
-            let xk = x_rem[s];
-            let wk = tw[rem_base + s];
-            for j in 0..8 {
-                a0[j] = wk[j].mul_add(xk, a0[j]);
+        // Upper 4 rows (hits `tw` directly in L1d).
+        let mut a4 = [bt[4]; 16];
+        let mut a5 = [bt[5]; 16];
+        let mut a6 = [bt[6]; 16];
+        let mut a7 = [bt[7]; 16];
+        for k in 0..n {
+            let xk = src[k];
+            let w = tw[k];
+            let (w4, w5, w6, w7) = (w[4], w[5], w[6], w[7]);
+            for lane in 0..16 {
+                let x = xk[lane];
+                a4[lane] = w4.mul_add(x, a4[lane]);
+                a5[lane] = w5.mul_add(x, a5[lane]);
+                a6[lane] = w6.mul_add(x, a6[lane]);
+                a7[lane] = w7.mul_add(x, a7[lane]);
             }
         }
 
-        let gt = g_tiles[t];
-        let bt = bt_tiles[t];
-        let mut out = [0.0f32; 8];
-        for j in 0..8 {
-            let pre = (a0[j] + a1[j]) + (a2[j] + a3[j]);
-            out[j] = fast_silu(pre.mul_add(gt[j], bt[j]));
-        }
-        d_tiles[t] = out;
+        d_tiles[t] = [
+            epilogue(row_base, a0),
+            epilogue(row_base + 1, a1),
+            epilogue(row_base + 2, a2),
+            epilogue(row_base + 3, a3),
+            epilogue(row_base + 4, a4),
+            epilogue(row_base + 5, a5),
+            epilogue(row_base + 6, a6),
+            epilogue(row_base + 7, a7),
+        ];
     }
+}
+
+#[inline]
+fn matvec_batch16_tiled4(
+    weights: &[f32],
+    biases: &[f32],
+    src: &[[f32; 16]],
+    in_dim: usize,
+    padded_out: usize,
+    dst: &mut [[f32; 16]],
+) {
+    matvec_batch16_tiled4_with_epilogue(weights, biases, src, in_dim, padded_out, dst, |_, row| row);
+}
+
+#[inline]
+fn matvec_batch16_tiled4_silu(
+    weights: &[f32],
+    biases: &[f32],
+    src: &[[f32; 16]],
+    in_dim: usize,
+    padded_out: usize,
+    dst: &mut [[f32; 16]],
+) {
+    matvec_batch16_tiled4_with_epilogue(weights, biases, src, in_dim, padded_out, dst, |_, row| {
+        core::array::from_fn(|l| fast_silu(row[l]))
+    });
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn matvec_batch16_tiled4_film_silu(
+    weights: &[f32],
+    biases: &[f32],
+    src: &[[f32; 16]],
+    in_dim: usize,
+    padded_out: usize,
+    gamma: &[f32],
+    beta: &[f32],
+    dst: &mut [[f32; 16]],
+) {
+    let safe_out = padded_out.min(gamma.len()).min(beta.len()) & !(LANE - 1);
+    matvec_batch16_tiled4_with_epilogue(
+        weights,
+        biases,
+        src,
+        in_dim,
+        safe_out,
+        dst,
+        |row_idx, row| {
+            let g = gamma[row_idx];
+            let b = beta[row_idx];
+            core::array::from_fn(|l| fast_silu(row[l].mul_add(g, b)))
+        },
+    );
 }
 
 /// 8×8 register-blocked safe FMA matrix-matrix microkernel for batched-8
@@ -3797,5 +4205,270 @@ print(json.dumps({
         if verified == 0 {
             eprintln!("skipping fpinst_real_artifacts_verify_and_f16_parity (artifacts absent)");
         }
+    }
+
+    #[test]
+    fn fpinst08_style_cache_and_2tile_gemv_match_reference_within_1e_6() {
+        let sizes = [FPINST08_IN, 512, 512, 512, 512, 512, FPINST04_FUSED_OUT];
+        let bytes = build_synthetic_fpinst(
+            FpinstSchema::V08F16,
+            &sizes,
+            FLAG_HAS_ADAPTERS | FLAG_PHASE_CONTACT_AUX | FLAG_F16_PAYLOAD,
+            r#"{"phase_contact_aux":true}"#,
+            None,
+        );
+        let model = FpinstModel::from_bytes(&bytes).expect("parse 5x512 FPINST8H");
+        let inp: Vec<f32> = (0..FPINST08_IN).map(|i| (i as f32 * 0.23).sin() * 0.7).collect();
+        let style = style_cond::superhero();
+
+        let mut scratch = MlpScratch::new();
+        let (p1, a1) = model.eval_pose_and_aux_slice(&inp, &style, &mut scratch);
+        assert_eq!(scratch.style_cache.misses(), 1, "5x512 FPINST08 must populate StyleCache");
+        assert_eq!(scratch.style_cache.hits(), 0);
+
+        let (p2, a2) = model.eval_pose_and_aux_slice(&inp, &style, &mut scratch);
+        assert_eq!(scratch.style_cache.misses(), 1);
+        assert_eq!(scratch.style_cache.hits(), 1, "second FPINST08 eval must hit StyleCache");
+        assert_eq!(p1, p2);
+        assert_eq!(a1, a2);
+
+        // Compare against uncached 1-tile reference dot product (exact < 1e-6).
+        let mlp = model.mlp();
+        let mut cur: Vec<f32> =
+            (0..FPINST08_IN).map(|i| (inp[i] - mlp.mean[i]) * mlp.scale[i]).collect();
+        let adapters = mlp.adapters().expect("adapters");
+        let last = mlp.layers.len() - 1;
+        for (l, layer) in mlp.layers.iter().enumerate() {
+            let mut next = vec![0.0f32; layer.out_dim];
+            for r in 0..layer.out_dim {
+                let tile = r / LANE;
+                let lane = r % LANE;
+                let base = layer.weight_offset + tile * layer.in_dim * LANE;
+                let mut acc = mlp.biases[layer.bias_offset + r];
+                for (k, &xk) in cur.iter().enumerate() {
+                    acc = mlp.weights[base + k * LANE + lane].mul_add(xk, acc);
+                }
+                next[r] = acc;
+            }
+            if l != last {
+                adapters[l].modulate_and_activate(&style, &mut next, fast_silu);
+            }
+            cur = next;
+        }
+        let mut max_err = 0.0f32;
+        for (a, b) in p1.iter().zip(&cur[..FPINST04_POSE_OUT]) {
+            max_err = max_err.max((a - b).abs());
+        }
+        assert!(max_err < 1e-6, "2-tile FPINST08 pose max_err={max_err:.3e} >= 1e-6");
+    }
+
+    #[test]
+    fn fpinst08_batch8_and_crowd_batch16_match_single_eval() {
+        let sizes = [FPINST08_IN, 64, 64, FPINST04_FUSED_OUT];
+        let bytes = build_synthetic_fpinst(
+            FpinstSchema::V08F16,
+            &sizes,
+            FLAG_HAS_ADAPTERS | FLAG_PHASE_CONTACT_AUX | FLAG_F16_PAYLOAD,
+            r#"{"phase_contact_aux":true}"#,
+            None,
+        );
+        let model = FpinstModel::from_bytes(&bytes).expect("parse FPINST8H");
+        let palette = [
+            style_cond::neutral(),
+            style_cond::fatigued(),
+            style_cond::terrified(),
+            style_cond::confident(),
+            style_cond::enraged(),
+            style_cond::injured_left(),
+            style_cond::injured_right(),
+            style_cond::superhero(),
+        ];
+
+        let mut single_scratch = MlpScratch::new();
+        let mut batch8_scratch = MlpBatch8Scratch::new();
+        let mut batch16_scratch = MlpBatch16Scratch::new();
+
+        // Batch-8 parity check.
+        let owned8: Vec<Vec<f32>> = (0..8)
+            .map(|a| (0..FPINST08_IN).map(|k| ((a * 17 + k * 7) as f32 * 0.19).sin()).collect())
+            .collect();
+        let refs8: [&[f32]; 8] = core::array::from_fn(|i| owned8[i].as_slice());
+        let out8 = model.eval_pose_and_aux_batch8(&refs8, &palette, &mut batch8_scratch);
+        let mut max_err_b8 = 0.0f32;
+        for i in 0..8 {
+            let (sp, sa) = model.eval_pose_and_aux_slice(&owned8[i], &palette[i], &mut single_scratch);
+            for (a, b) in sp.iter().zip(&out8[i].0) {
+                max_err_b8 = max_err_b8.max((a - b).abs());
+            }
+            max_err_b8 = max_err_b8
+                .max((sa.sin_phase - out8[i].1.sin_phase).abs())
+                .max((sa.cos_phase - out8[i].1.cos_phase).abs())
+                .max((sa.left_foot_contact - out8[i].1.left_foot_contact).abs())
+                .max((sa.right_foot_contact - out8[i].1.right_foot_contact).abs());
+        }
+        assert!(max_err_b8 < 1e-6, "eval_pose_and_aux_batch8 max_err={max_err_b8:.3e}");
+
+        // Crowd batch-16 across empty, tail, exact-16, and 35-actor sizes (shared & mixed styles).
+        for (n, shared) in [(0, true), (1, true), (7, false), (16, true), (17, false), (35, true)] {
+            let owned: Vec<Vec<f32>> = (0..n)
+                .map(|a| (0..FPINST08_IN).map(|k| ((a * 13 + k * 11) as f32 * 0.17).cos()).collect())
+                .collect();
+            let refs: Vec<&[f32]> = owned.iter().map(Vec::as_slice).collect();
+            let styles: Vec<StyleVector> = (0..n)
+                .map(|a| if shared { style_cond::superhero() } else { palette[a % palette.len()] })
+                .collect();
+            let mut poses = vec![[0.0f32; FPINST04_POSE_OUT]; n];
+            let mut aux = vec![
+                PhaseContactAux {
+                    sin_phase: 0.0,
+                    cos_phase: 1.0,
+                    left_foot_contact: 0.0,
+                    right_foot_contact: 0.0,
+                };
+                n
+            ];
+            model.eval_pose_and_aux_crowd(&refs, &styles, &mut batch16_scratch, &mut poses, &mut aux);
+
+            let mut max_err = 0.0f32;
+            for i in 0..n {
+                let (sp, sa) = model.eval_pose_and_aux_slice(&owned[i], &styles[i], &mut single_scratch);
+                for (a, b) in sp.iter().zip(&poses[i]) {
+                    max_err = max_err.max((a - b).abs());
+                }
+                max_err = max_err
+                    .max((sa.sin_phase - aux[i].sin_phase).abs())
+                    .max((sa.cos_phase - aux[i].cos_phase).abs())
+                    .max((sa.left_foot_contact - aux[i].left_foot_contact).abs())
+                    .max((sa.right_foot_contact - aux[i].right_foot_contact).abs());
+            }
+            assert!(max_err < 1e-6, "crowd n={n} shared={shared} max_err={max_err:.3e}");
+        }
+    }
+
+    #[test]
+    #[ignore = "manual release benchmark for Wave 10 FPINST08 AFTER measurement"]
+    fn bench_fpinst08_gemv_after() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let real_path = std::path::Path::new(
+            "/Users/xmacbookm5/Projects/_artifacts/foreplay/instinct-ct37/instinct_ct37.fpinst08_f16",
+        );
+        let (label, bytes) = if real_path.exists() {
+            ("real_ct37_fpinst08_f16", std::fs::read(real_path).expect("read ct37"))
+        } else {
+            let sizes = [FPINST08_IN, 512, 512, 512, 512, 512, FPINST04_FUSED_OUT];
+            (
+                "synth_5x512_fpinst08_f16",
+                build_synthetic_fpinst(
+                    FpinstSchema::V08F16,
+                    &sizes,
+                    FLAG_HAS_ADAPTERS | FLAG_PHASE_CONTACT_AUX | FLAG_F16_PAYLOAD,
+                    r#"{"phase_contact_aux":true}"#,
+                    None,
+                ),
+            )
+        };
+        let model = FpinstModel::from_bytes(&bytes).expect("parse FPINST8H");
+        let in_dim = model.input_dim();
+        let style = style_cond::superhero();
+        let palette = [
+            style_cond::neutral(),
+            style_cond::fatigued(),
+            style_cond::terrified(),
+            style_cond::confident(),
+            style_cond::enraged(),
+            style_cond::injured_left(),
+            style_cond::injured_right(),
+            style_cond::superhero(),
+        ];
+        let inputs: Vec<Vec<f32>> = (0..100)
+            .map(|a| (0..in_dim).map(|k| ((a * 17 + k * 11) as f32 * 0.13).sin()).collect())
+            .collect();
+        let input_refs: Vec<&[f32]> = inputs.iter().map(Vec::as_slice).collect();
+        let styles_shared = vec![style; 100];
+        let styles_mixed: Vec<StyleVector> = (0..100).map(|i| palette[i % palette.len()]).collect();
+
+        let mut scratch = MlpScratch::new();
+        let mut b8 = MlpBatch8Scratch::new();
+        let mut b16 = MlpBatch16Scratch::new();
+        let mut poses = vec![[0.0f32; FPINST04_POSE_OUT]; 100];
+        let mut aux = vec![
+            PhaseContactAux {
+                sin_phase: 0.0,
+                cos_phase: 1.0,
+                left_foot_contact: 0.0,
+                right_foot_contact: 0.0,
+            };
+            100
+        ];
+
+        // Verify parity between single-actor and 16-wide crowd on real CT37 weights.
+        model.eval_pose_and_aux_crowd(&input_refs, &styles_shared, &mut b16, &mut poses, &mut aux);
+        let mut max_crowd_err = 0.0f32;
+        for i in 0..100 {
+            let (sp, sa) = model.eval_pose_and_aux_slice(&inputs[i], &styles_shared[i], &mut scratch);
+            for (a, b) in sp.iter().zip(&poses[i]) {
+                max_crowd_err = max_crowd_err.max((a - b).abs());
+            }
+            max_crowd_err = max_crowd_err
+                .max((sa.sin_phase - aux[i].sin_phase).abs())
+                .max((sa.cos_phase - aux[i].cos_phase).abs())
+                .max((sa.left_foot_contact - aux[i].left_foot_contact).abs())
+                .max((sa.right_foot_contact - aux[i].right_foot_contact).abs());
+        }
+        eprintln!("AFTER_PARITY {label} crowd16_vs_single max_err={max_crowd_err:.3e}");
+
+        fn measure(name: &str, iters: usize, mut f: impl FnMut() -> f32) {
+            for _ in 0..10 {
+                black_box(f());
+            }
+            let mut samples = Vec::with_capacity(iters);
+            for _ in 0..iters {
+                let t0 = Instant::now();
+                black_box(f());
+                samples.push(t0.elapsed().as_nanos() as f64 / 1000.0);
+            }
+            samples.sort_by(f64::total_cmp);
+            let min = samples[0];
+            let p50 = samples[iters / 2];
+            let p99 = samples[(iters * 99) / 100];
+            eprintln!("BENCH_AFTER {name:<36} min={min:8.2} us  p50={p50:8.2} us  p99={p99:8.2} us");
+        }
+
+        measure("1-actor AFTER (2tile_k4+StyleCache)", 200, || {
+            let (p, a) = model.eval_pose_and_aux_slice(black_box(&inputs[0]), black_box(&style), &mut scratch);
+            p[0] + a.sin_phase
+        });
+        measure("100-actor AFTER (batch8)", 30, || {
+            let mut acc = 0.0f32;
+            let st8 = [style; 8];
+            for chunk in (0..100).step_by(8) {
+                let refs: [&[f32]; 8] = core::array::from_fn(|l| inputs[(chunk + l).min(99)].as_slice());
+                let res = model.eval_pose_and_aux_batch8(black_box(&refs), black_box(&st8), &mut b8);
+                acc += res[0].0[0] + res[0].1.sin_phase;
+            }
+            acc
+        });
+        measure("100-actor AFTER (crowd16 shared)", 30, || {
+            model.eval_pose_and_aux_crowd(
+                black_box(&input_refs),
+                black_box(&styles_shared),
+                &mut b16,
+                &mut poses,
+                &mut aux,
+            );
+            poses[99][0] + aux[99].sin_phase
+        });
+        measure("100-actor AFTER (crowd16 mixed)", 30, || {
+            model.eval_pose_and_aux_crowd(
+                black_box(&input_refs),
+                black_box(&styles_mixed),
+                &mut b16,
+                &mut poses,
+                &mut aux,
+            );
+            poses[99][0] + aux[99].sin_phase
+        });
     }
 }
