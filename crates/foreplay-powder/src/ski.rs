@@ -802,8 +802,10 @@ impl Skier {
         let feet = self.feet();
         let there = cover.column(land, feet.x, feet.z);
         let brim = land.column(feet.x, feet.z).top();
-        if falls > 1.2 && feet.y < there.top() + 0.02 && there.depth > 0.05 {
-            let flies = 0.9 * (-(brim - feet.y).max(0.0) / 1.2).exp() * ((falls - 1.2) / 4.0).min(1.0) * (1.0 - there.rho / 450.0).max(0.0);
+        // Only what they press harder than it is strong gives way: a ridden trail bears them, and stays whole.
+        let yields = (1.5 - strength(there.rho) / (push / area * 1e-3).max(1e-3)).clamp(0.0, 1.0);
+        if falls > 1.2 && feet.y < there.top() + 0.02 && there.depth > 0.05 && yields > 0.0 {
+            let flies = 0.9 * yields * (-(brim - feet.y).max(0.0) / 1.2).exp() * ((falls - 1.2) / 4.0).min(1.0) * (1.0 - there.rho / 450.0).max(0.0);
             let cut = (flies * falls * dt).min(0.05);
             // Piece by piece along the skis, no two alike, so that the hole is ragged.
             let mut kg = 0.0;
@@ -945,6 +947,26 @@ mod tests {
             println!("{rho}: {pulls:.1} m/s2, {:.0} degrees round, {:.1} m/s", was.to_degrees(), s.speed());
             assert!((5.0..13.0).contains(&pulls) && was > 0.7 && s.speed() < 11.5, "{pulls} {was}");
         }
+    }
+
+    /// Coming down hard bursts fresh snow open, and leaves a ridden trail whole.
+    #[test]
+    fn a_landing_breaks_only_what_is_soft() {
+        let [soft, hard] = [(1.5, 80.0), (0.4, 330.0)].map(|(depth, rho)| {
+            let slope = Slope::new(27.0, depth, rho);
+            let mut cover = Cover::new(0.05);
+            let mut s = Skier::new(&slope, &cover, 0.0, 0.0, 0.0).with(Build::default(), Skis::POWDER);
+            s.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 7.5;
+            s.at.y += 0.9;
+            let mut kg = 0.0;
+            for _ in 0..60 {
+                s.step(1.0 / 60.0, &rest(), &slope, &mut cover);
+                kg += s.burst.0;
+            }
+            kg
+        });
+        println!("{soft:.1} kg fly out of fresh snow, {hard:.2} kg off a ridden trail");
+        assert!(soft > 3.0 && hard < 0.05);
     }
 
     /// Standing still in fresh snow they sink to about the knee; at speed they come up.

@@ -210,6 +210,18 @@ mod tests {
         assert!(m.traps().len() > 5);
     }
 
+    /// No crack is left under a trail that many have ridden across it, and beside the trail it still is.
+    #[test]
+    fn a_ridden_trail_has_no_roofs() {
+        let (mut m, c) = (hill(), Chasm::default());
+        let line = [-6.0, 6.0].map(|x| Vec3::new(x, 0.0, 3.0));
+        m.tread(&line, 0.6, 420.0);
+        let on = m.column(c.middle(3.0), 3.0);
+        assert!(m.hollow(c.middle(3.0), 3.0).is_none() && on.rho > 400.0 && on.depth < 2.0, "{on:?}");
+        assert!((on.top() - m.column(3.0, 3.0).top()).abs() < 0.5, "the trail has a hole");
+        assert!(m.hollow(c.middle(5.0), 5.0).is_some());
+    }
+
     /// Measured on a reference clip: who comes down on it at 6 to 7 m/s is gone within a quarter of a second, tumbles
     /// through the powder at much the same speed, and lies still about ten metres down within five seconds.
     #[test]

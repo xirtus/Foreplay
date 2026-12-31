@@ -1719,3 +1719,414 @@ pub(crate) fn rays(front: bool, side: f32) -> Vec<(bool, Vec3, Vec3, [f32; 2])> 
     }
     all
 }
+
+/// The Cambridge Anatomical Museum catalogue, p. 61 (skeleton 707),
+/// gives C7 T15 L4 S5 Ca16. Anatomical regions cross animation joints:
+/// four thoracics lie on the forward end of the loin. Every rib follows
+/// its own centrum. All distances are in metres on the existing bull.
+fn postcranial(plan: &Plan) -> Vec<Flesh> {
+    use bone::*;
+    let mut frame = Frame(Vec::new());
+    // From the sacrum towards the ears, indexed from the first rib.
+    const RIBS: usize = 15;
+    let on_chest = RIBS - 4;
+    for (id, count) in [
+        (LOIN, 8),
+        (CHEST, on_chest),
+        (NECK, 4),
+        (NAPE, 3),
+        (PELVIS, 5),
+    ] {
+        let axis = plan.bones[id];
+        let step = (axis.tail - axis.head) / count as f32;
+        for i in 0..count {
+            let at = axis.head + step * (i as f32 + 0.5);
+            let rib = match id {
+                LOIN if i >= 4 => Some(on_chest + 7 - i),
+                CHEST => Some(on_chest - 1 - i),
+                _ => None,
+            };
+            if let Some(n) = rib {
+                let t = n as f32 / (RIBS - 1) as f32;
+                frame.rib(id, at, t);
+            }
+            // Width, height and backward rake estimated from the mounted
+            // skeleton at the Museum of Veterinary Anatomy, FMVZ-USP.
+            let (wing, height, rake) = match id {
+                NAPE if i == 2 => (0.139, 0.060, 0.0),    // atlas
+                NAPE if i == 1 => (0.077, 0.126, -0.033), // axis
+                NECK | NAPE => (0.093, 0.083 + 0.051 * (1.25 - at.z), -0.009),
+                PELVIS => (0.119 - 0.015 * i as f32, 0.097 - 0.013 * i as f32, -0.018),
+                _ => match rib {
+                    Some(n) => {
+                        let t = n as f32 / (RIBS - 1) as f32;
+                        (0.075, 0.188 - 0.107 * t.sqrt(), 0.088 * t - 0.061)
+                    }
+                    None => (0.157, 0.096, 0.034),
+                },
+            };
+            frame.vertebra(id, at, step, wing, height, rake);
+        }
+    }
+    // Follow the two arcs of its paddle-shaped tail to the narrow tip.
+    let tail = plan.on(TAIL);
+    for i in 0..16 {
+        let at = |s: f32| {
+            let t = i as f32 + s;
+            if t <= 3.0 {
+                plan.bones[PELVIS].tail.lerp(tail[0].a, t / 3.0)
+            } else if t <= 9.0 {
+                tail[0].a.lerp(tail[0].b, (t - 3.0) / 6.0)
+            } else {
+                tail[1].a.lerp(tail[1].b, (t - 9.0) / 7.0)
+            }
+        };
+        let r = 0.016 - 0.00062 * i as f32;
+        frame.add(
+            if i < 3 { PELVIS } else { TAIL },
+            at(0.23),
+            at(0.77),
+            [r, r * 0.90],
+            1.0,
+        );
+    }
+    for leg in plan.legs {
+        frame.limb(plan, leg);
+    }
+    frame.0
+}
+
+struct Frame(Vec<Flesh>);
+
+impl Frame {
+    fn add(&mut self, bone: usize, a: Vec3, b: Vec3, [ra, rb]: [f32; 2], wide: f32) {
+        self.0.push(Flesh {
+            bone,
+            a,
+            b,
+            ra,
+            rb,
+            wide,
+            soft: 0.004,
+            flush: false,
+        });
+    }
+
+    fn vertebra(&mut self, id: usize, at: Vec3, step: Vec3, wing: f32, height: f32, rake: f32) {
+        let fused = id == bone::PELVIS;
+        let r = if fused { 0.046 } else { 0.39 * step.length() };
+        let end = step * if fused { 0.23 } else { 0.09 };
+        self.add(id, at - end, at + end, [r, r], 1.42);
+        // Laminae flank the canal and meet above it at the neural spine.
+        let arch = at + Vec3::Y * (r + 0.032);
+        for s in [-1.0, 1.0] {
+            let root = at + vec3(0.033 * s, 0.006, 0.0);
+            let facet = root + vec3(-0.005 * s, 0.033, 0.0);
+            self.add(id, root, facet, [0.020, 0.018], 0.86);
+            self.add(id, facet, arch, [0.018, 0.014], 1.0);
+            // Adjacent facets project over the disc space on each side.
+            let reach = if id == bone::NECK || id == bone::NAPE {
+                0.36
+            } else {
+                0.26
+            };
+            self.add(
+                id,
+                facet - step * reach,
+                facet + step * reach,
+                [0.015, 0.017],
+                1.07,
+            );
+            let side = at + vec3(s * wing, 0.016, 0.010);
+            self.add(id, root, side, [0.019, 0.014], 1.0);
+            if wing > 0.12 {
+                self.add(id, side, side - step * 0.29, [0.015, 0.014], 1.0);
+            }
+        }
+        let tip = at + vec3(0.0, height, rake);
+        self.add(id, arch, tip, [0.023, 0.016], 0.55);
+        self.add(id, tip, tip + step * 0.10, [0.016, 0.014], 0.75);
+    }
+
+    // The first pairs tuck under the mobile shoulder. The angle of the
+    // costal arch, the ventral limit and the sternum are mount estimates.
+    fn rib(&mut self, id: usize, at: Vec3, t: f32) {
+        let sweep = 0.048 + 0.317 * t;
+        let depth = at.y - (0.475 + 0.135 * (1.0 - t).powi(3));
+        let reach = 0.170 + 0.222 * smooth(0.04, 0.66, t);
+        let angle = 2.94 - 1.30 * smooth(0.48, 1.12, t);
+        let base = at - vec3(0.0, depth, sweep);
+        for s in [-1.0, 1.0] {
+            let mut prev = at + vec3(s * 0.035, 0.002, 0.0);
+            let first = self.0.len();
+            let mut radius = 0.018;
+            const STEPS: usize = 24;
+            for j in 1..=STEPS {
+                let u = j as f32 / STEPS as f32;
+                let a = angle * u;
+                let p = at
+                    + vec3(
+                        s * (0.045 * (1.0 - u) + reach * a.sin()),
+                        0.019 * a.sin() - 0.5 * depth * (1.0 - a.cos()),
+                        -sweep * (u + 0.18 * (PI * u).sin()),
+                    );
+                let r = 0.018 + 0.004 * a.sin() - 0.005 * u;
+                self.add(id, prev, p, [radius, r], 0.71);
+                radius = r;
+                prev = p;
+            }
+            // Each rib is a continuous arc. Join the tapered sections
+            // flush so the shaft does not swell at each sample.
+            for arc in &mut self.0[first..] {
+                arc.flush = true;
+                arc.soft = -arc.soft;
+            }
+            if t <= 0.5 {
+                self.add(id, prev, base, [0.013, 0.012], 1.0);
+            }
+        }
+        if t <= 0.5 {
+            let along = vec3(0., 0.013 * (1.0 - t).powi(2), 0.025);
+            self.add(id, base - along, base + along, [0.023, 0.024], 1.68);
+            if t == 0.0 {
+                self.add(
+                    id,
+                    base,
+                    base + vec3(0., 0.063, 0.141),
+                    [0.025, 0.018],
+                    1.17,
+                );
+            }
+        }
+    }
+
+    // J. Anat. doi:10.1111/joa.70135, Table 1, extant H. amphibius
+    // row only. Apply minimum shaft diameter / maximum length to
+    // estimated dry lengths, keeping the walker's articular centres.
+    // These intervals are not the maxima of isolated bones. See
+    // figs 5–7, 10–11 (including right humerus MNHN-1917-249).
+    fn limb(&mut self, plan: &Plan, leg: crate::Leg) {
+        let upper = plan.bones[leg.upper];
+        let lower = plan.bones[leg.lower];
+        let side = upper.head.x.signum();
+        let out = Vec3::X * side;
+        let along = (upper.tail - upper.head).normalize();
+        let front = vec3(0., along.z, -along.y).normalize();
+        let (r, d) = if leg.front {
+            let radius = 0.294;
+            (0.5 * 0.15 * 1.29 * radius, 0.5 * 0.18 * radius)
+        } else {
+            let tibia = 0.358;
+            (0.5 * 0.13 * 1.38 * tibia, 0.5 * 0.17 * tibia)
+        };
+        let a = upper.head;
+        let b = upper.tail;
+        let c = lower.tail;
+        let neck = a + along * 0.05 + out * if leg.front { 0.011 } else { 0.048 };
+        let waist = a.lerp(b, 0.56) + out * 0.023 + front * 0.026;
+        let end = b - along * 0.066;
+        self.add(leg.upper, a, neck, [0.052, 0.043], 1.);
+        self.add(leg.upper, neck, waist, [0.050, r], 1.);
+        self.add(leg.upper, waist, end, [r, 0.045], 1.);
+        for s in [-1.0, 1.0] {
+            let knuckle = b + out * s * 0.036 - along * 0.021;
+            self.add(leg.upper, end, knuckle, [0.037, 0.041], 0.89);
+        }
+        let down = (c - b).normalize();
+        let crest = vec3(0., down.z, -down.y).normalize();
+        let thin = b.lerp(c, 0.60) + crest * 0.012;
+        let breadth = if leg.front { 1.26 } else { 1.60 };
+        let ankle = c - down * if leg.front { 0.042 } else { 0.058 };
+        self.add(leg.lower, b + 0.052 * down, thin, [0.041, d], breadth);
+        self.add(leg.lower, thin, ankle, [d, 0.041], 1.0);
+        if let Some(blade) = leg.blade {
+            // Broad, bowed scapula with a strong ridge descending to
+            // the glenoid (MNHN-1944-199). The whole plate slides.
+            let top = plan.bones[blade].head;
+            // Seat the glenoid on the humeral head without running the
+            // blade through its centre. Cup depths are estimated.
+            let socket = a + (top - a).normalize() * 0.080;
+            for s in [-1., 1.] {
+                let lip = socket + out * s * 0.034 + vec3(0., -0.016, s * 0.015);
+                self.add(blade, socket, lip, [0.029, 0.021], 1.);
+            }
+            for i in -5..=5 {
+                let t = i as f32 / 5.;
+                let fossa = top + vec3(side * 0.043, -0.043 * t * t + 0.020 * t, 0.157 * t);
+                let bow = fossa.lerp(a, 0.47) + out * 0.050;
+                self.add(blade, fossa, bow, [0.026, 0.019], 0.48);
+                self.add(blade, bow, socket, [0.019, 0.031], 0.62);
+            }
+            let ridge = top.lerp(a, 0.42) + out * 0.114;
+            self.add(blade, top + out * 0.055, ridge, [0.020, 0.023], 1.6);
+            self.add(blade, ridge, socket, [0.024, 0.028], 1.29);
+            // Humeral greater tubercle, deltoid crest, fused radius
+            // and ulna, with the olecranon reaching behind the elbow.
+            let tubercle = a + front * 0.062 + out * 0.032;
+            self.add(leg.upper, neck, tubercle, [0.045, 0.040], 0.84);
+            self.add(leg.upper, tubercle, waist, [0.031, 0.018], 0.69);
+            let elbow = b - down * 0.083 - crest * 0.082;
+            let ulna = b - crest * 0.057;
+            self.add(leg.lower, elbow, ulna, [0.030, 0.023], 0.87);
+            self.add(leg.lower, ulna, b + down * 0.044, [0.022, 0.026], 1.);
+            self.add(leg.lower, ulna, thin - crest * 0.036, [0.025, 0.015], 1.);
+            self.add(leg.lower, thin - crest * 0.036, ankle, [0.015, 0.027], 1.);
+        } else {
+            self.hip(a, side);
+            let trochanter = neck + out * 0.032 - along * 0.064;
+            self.add(leg.upper, trochanter, neck, [0.034, 0.042], 1.);
+            self.add(leg.upper, end, b + front * 0.036, [0.037, 0.034], 1.23);
+            let knee = b + front * 0.078;
+            self.add(leg.lower, knee, knee - along * 0.046, [0.023, 0.031], 1.2);
+            // Tibial tuberosity, long crest, lateral fibula and calcaneus.
+            let tubercle = b + crest * 0.052 + down * 0.057;
+            self.add(leg.lower, b + down * 0.045, tubercle, [0.038, 0.025], 1.0);
+            self.add(leg.lower, tubercle, b.lerp(c, 0.75), [0.026, 0.012], 0.69);
+            let fibula = thin + out * 0.052 - crest * 0.024;
+            self.add(
+                leg.lower,
+                b + out * 0.062 + down * 0.042,
+                fibula,
+                [0.018, 0.010],
+                1.0,
+            );
+            self.add(leg.lower, fibula, ankle + out * 0.037, [0.010, 0.016], 1.);
+            self.add(
+                leg.cannon,
+                c - Vec3::Y * 0.026,
+                c + vec3(0., 0.078, -0.043),
+                [0.029, 0.025],
+                0.87,
+            );
+        }
+        // Above the four distal rays, the wrist has a proximal row.
+        // The hock instead has the broad grooved trochlea of the talus
+        // next to the heel (ibid., figs 12–13). Placement is estimated
+        // about the rolling joint, with both lips on the distal side.
+        if leg.front {
+            for i in -1..=1 {
+                let at = c + out * (0.031 * i as f32) - Vec3::Y * 0.008;
+                self.add(
+                    leg.cannon,
+                    at - Vec3::Z * 0.012,
+                    at + Vec3::Z * 0.009,
+                    [0.018, 0.016],
+                    0.94,
+                );
+            }
+        } else {
+            for s in [-1., 1.] {
+                let lip = c + out * (0.019 * s - 0.012) + Vec3::Z * 0.014;
+                self.add(leg.cannon, lip, lip - Vec3::Y * 0.033, [0.023, 0.022], 0.78);
+            }
+        }
+        for (toe, start, end, span) in rays(leg.front, side) {
+            self.add(
+                if toe { leg.foot } else { leg.cannon },
+                start,
+                end,
+                span,
+                1.,
+            );
+        }
+    }
+
+    fn hip(&mut self, socket: Vec3, side: f32) {
+        use bone::PELVIS;
+        let point = |x, y, z| socket + vec3(x * side, y, z);
+        // Fan the ilium up to the sacrum, leaving the obturator
+        // foramen between the ischial and pubic rami.
+        let root = point(-0.087, 0.167, 0.040);
+        for i in 0..=8 {
+            let t = i as f32 / 8.;
+            let edge = point(0.061 - 0.248 * t, 0.210 + 0.068 * t, 0.199 - 0.213 * t);
+            self.add(PELVIS, root, edge, [0.041, 0.026], 1.);
+        }
+        // The acetabular rim wraps the ball, open on its lateral face.
+        let floor = point(-0.072, 0., 0.);
+        let lip = |angle: f32| point(-0.037, 0.062 * angle.cos(), 0.062 * angle.sin());
+        for i in 0..12 {
+            let a = TAU * i as f32 / 12.;
+            self.add(PELVIS, floor, lip(a), [0.016, 0.023], 0.91);
+        }
+        self.add(PELVIS, root, lip(0.), [0.056, 0.033], 0.82);
+        let seat = point(-0.066, 0.044, -0.286);
+        let front = point(-0.24, -0.086, 0.020);
+        let back = front + vec3(0.0, 0.030, -0.196);
+        let ischium = point(-0.030, 0.052, -0.131);
+        self.add(PELVIS, lip(-1.2), ischium, [0.030, 0.027], 0.90);
+        self.add(PELVIS, ischium, seat, [0.027, 0.036], 0.90);
+        self.add(
+            PELVIS,
+            seat,
+            seat + vec3(0.023 * side, 0.051, -0.016),
+            [0.035, 0.030],
+            1.,
+        );
+        self.add(PELVIS, lip(2.6), front, [0.024, 0.019], 1.);
+        self.add(PELVIS, front, back, [0.019, 0.023], 1.);
+        self.add(PELVIS, back, seat, [0.022, 0.033], 1.);
+    }
+}
+
+// Casting the entire thorax together with its legs welds the ribs to the
+// sliding shoulder and elbow. Keep every triangle on one rigid transform.
+pub(crate) fn skeleton(plan: &Plan, cell: f32) -> Body {
+    let mut bones = postcranial(plan);
+    for (a, b, [ra, rb], wide) in skull() {
+        bones.push(Flesh {
+            bone: bone::HEAD,
+            a,
+            b,
+            ra,
+            rb,
+            wide,
+            soft: 0.006 * plan.hip,
+            flush: false,
+        });
+    }
+    let mut body = Body::default();
+    body.rest = plan.bones.iter().map(|b| b.head).collect();
+    for id in 0..body.rest.len() {
+        let part: Vec<_> = bones
+            .iter()
+            .copied()
+            .filter(|piece| piece.bone == id)
+            .collect();
+        if part.is_empty() {
+            continue;
+        }
+        let mesh = crate::skeleton::cast(&part, cell, plan.hip, plan.seed, Vec::new());
+        let base = body.vertices.len() as u32;
+        body.vertices.extend(mesh.vertices);
+        body.indices
+            .extend(mesh.indices.into_iter().map(|i| i + base));
+    }
+    body
+}
+
+#[test]
+fn hippo_skeleton_keeps_ribs_and_moving_limbs_separate() {
+    let plan = Plan::hippo(3);
+    let bones = plan.skeleton(0.014);
+    let mut seen = vec![false; plan.bones.len()];
+    for face in bones.indices.chunks_exact(3) {
+        let id = bones.vertices[face[0] as usize].bones[0];
+        seen[id as usize] = true;
+        for &i in face {
+            let v = &bones.vertices[i as usize];
+            assert!(v.pos.is_finite() && v.normal.is_finite());
+            assert_eq!(
+                v.bones[0], id,
+                "a cast spans two independently moving joints"
+            );
+            assert_eq!(v.weights[0], 1.0);
+        }
+    }
+    for (id, b) in plan.bones.iter().enumerate() {
+        assert_eq!(bones.rest[id], b.head);
+        if !matches!(id, bone::EAR_L | bone::EAR_R) {
+            assert!(seen[id], "missing skeleton at joint {id}");
+        }
+    }
+}
