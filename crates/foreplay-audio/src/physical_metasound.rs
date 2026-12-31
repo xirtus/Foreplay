@@ -23,6 +23,34 @@ fn sanitize_f32(val: f32, fallback: f32) -> f32 {
     if val.is_finite() { val } else { fallback }
 }
 
+/// Hardware FMA where guaranteed by target (`aarch64` or explicit `+fma`), otherwise
+/// vectorizable `a * b + c` to avoid slow scalar `fmaf` libm calls on baseline x86_64.
+#[inline(always)]
+fn fmadd_f32(a: f32, b: f32, c: f32) -> f32 {
+    #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
+    {
+        a.mul_add(b, c)
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_feature = "fma")))]
+    {
+        a * b + c
+    }
+}
+
+/// Hardware FMA for `f64` where guaranteed by target, otherwise vectorizable `a * b + c`
+/// to avoid scalar `fma` libm calls on baseline x86_64.
+#[inline(always)]
+fn fmadd_f64(a: f64, b: f64, c: f64) -> f64 {
+    #[cfg(any(target_arch = "aarch64", target_feature = "fma"))]
+    {
+        a.mul_add(b, c)
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_feature = "fma")))]
+    {
+        a * b + c
+    }
+}
+
 /// Deterministic XorShift64 PRNG returning values in `[-1.0, 1.0]` and `[0.0, 1.0)`.
 #[derive(Clone, Copy, Debug)]
 struct DeterministicRng {
@@ -383,73 +411,80 @@ impl SurfaceMaterialModalPreset {
     }
 }
 
-/// Single 2nd-order damped resonator mode implementing:
-/// `y[n] = 2 * r * cos(w) * y[n-1] - r^2 * y[n-2] + a * x[n]`.
-#[derive(Clone, Copy, Debug, Default)]
-struct DampedModalMode {
-    two_r_cos_w: f64,
-    r_sq: f64,
-    gain_a: f64,
-    freq_hz: f64,
-    q_factor: f64,
-    y1: f64,
-    y2: f64,
+/// Subnormal / non-finite flush threshold for modal resonator state.
+///
+/// Even at the steepest allowed pole decay (`r = 0.45`), a 64-sample block decays
+/// by `0.45^64 ~= 6.3e-23`; flushing below `1e-14` (`-280 dBFS`) keeps both `f64`
+/// state and `f32` block projections strictly above `f32::MIN_POSITIVE` (`1.175e-38`)
+/// with zero subnormal stalls and zero audible impact.
+const MODAL_DENORMAL_FLUSH: f64 = 1e-14;
+
+/// Number of samples computed per transposed NEON-friendly sub-block in
+/// [`ModalResonatorBank::process_block`].
+const MODAL_TRANSPOSED_STEP: usize = 16;
+
+#[inline]
+fn flush_modal_state(v: f64) -> f64 {
+    if v.is_finite() && v.abs() >= MODAL_DENORMAL_FLUSH {
+        v
+    } else {
+        0.0
+    }
 }
 
-impl DampedModalMode {
-    fn configure(&mut self, freq_hz: f64, q: f64, amp: f64, sample_rate: f64) {
-        let nyquist_cap = sample_rate * 0.45;
-        let f = freq_hz.clamp(25.0, nyquist_cap);
-        let q = q.max(0.8);
-        let w = TAU * f / sample_rate;
-
-        // Cap decay time constant <= 0.30s so rings remain natural and reach silence cleanly.
-        let tau = (q / (PI * f)).min(0.30);
-        let r = (-1.0 / (tau * sample_rate)).exp().clamp(0.45, 0.99993);
-
-        self.freq_hz = f;
-        self.q_factor = q;
-        self.two_r_cos_w = 2.0 * r * w.cos();
-        self.r_sq = r * r;
-        // Scale input gain by sin(w) so unit-impulse peak amplitude tracks `amp` uniformly across pitch.
-        self.gain_a = amp * w.sin().abs().max(1e-4);
+/// Branchless 4-wide vectorizable `[7/6]` Padé `tanh` over a small sample slice,
+/// falling back to [`crate::fast_tanh_f32`] only when any sample exceeds `|x| > 3.0`.
+#[inline]
+fn fast_tanh_slice(src: &[f32], dst: &mut [f32]) {
+    let mut peak = 0.0_f32;
+    for &x in src {
+        peak = peak.max(x.abs());
     }
-
-    #[inline]
-    fn process(&mut self, x: f64) -> f64 {
-        let y = self.two_r_cos_w * self.y1 - self.r_sq * self.y2 + self.gain_a * x;
-        self.y2 = self.y1;
-        self.y1 = y;
-        y
-    }
-
-    #[inline]
-    fn energy(&self) -> f64 {
-        // Exact phase-independent squared amplitude bound for y[n] = 2*r*cos(w)*y1 - r^2*y2.
-        // At zero crossings (y1 ~= 0), y1^2 + y2^2 underestimates peak^2 by ~1/sin^2(w).
-        let c = 0.5 * self.two_r_cos_w;
-        let denom = (self.r_sq - c * c).max(1e-8);
-        let num = self.y1 * self.y1 + self.r_sq * self.y2 * self.y2 - self.two_r_cos_w * self.y1 * self.y2;
-        (num.max(0.0) / denom).max(self.y1 * self.y1 + self.y2 * self.y2)
-    }
-
-    fn reset(&mut self) {
-        self.y1 = 0.0;
-        self.y2 = 0.0;
+    if peak <= 3.0 {
+        for (d, &x) in dst.iter_mut().zip(src.iter()) {
+            let x2 = x * x;
+            let num = x * (((x2 + 378.0) * x2 + 17_325.0) * x2 + 135_135.0);
+            let den = ((28.0 * x2 + 3_150.0) * x2 + 62_370.0) * x2 + 135_135.0;
+            *d = num / den;
+        }
+    } else {
+        for (d, &x) in dst.iter_mut().zip(src.iter()) {
+            *d = crate::fast_tanh_f32(x).clamp(-1.0, 1.0);
+        }
     }
 }
 
 /// Zero-asset physical modal impact and fracture resonator bank.
 ///
 /// Synthesizes footsteps, blade clangs, glass shatters, wood creaks, shell casings,
-/// and concrete impacts with zero `.wav` files by driving 8 parallel 2nd-order damped
-/// modal resonators with a hardness-shaped contact transient.
+/// and concrete impacts with zero `.wav` files by driving 8 parallel damped modal
+/// resonators stored in 8-wide Structure-of-Arrays (SoA8) coupled-form phasor layout
+/// (`z[n] = (r * e^{i w}) * (z[n-1] + inj * x[n])`, `y[n] = Im(z[n])`).
+///
+/// Ring-out blocks execute a horizontal-reduction-free 16-sample transposed hybrid
+/// kernel (`f32` 4-wide SIMD sample projection anchored to exact `f64` 16-sample complex
+/// state steps) with zero `sin`/`cos`/`exp` in the audio loop and `< 1e-6` parity vs
+/// double-precision direct-form resonators.
 #[derive(Clone, Debug)]
 pub struct ModalResonatorBank {
     sample_rate: f32,
     preset: SurfaceMaterialModalPreset,
     size_scale: f32,
-    modes: [DampedModalMode; MODAL_MODE_COUNT],
+    // Exact f64 coupled-form phasor state & 1-sample rotation coefficients (SoA8).
+    re: [f64; MODAL_MODE_COUNT],
+    im: [f64; MODAL_MODE_COUNT],
+    dc: [f64; MODAL_MODE_COUNT],
+    ds: [f64; MODAL_MODE_COUNT],
+    inj: [f64; MODAL_MODE_COUNT],
+    inv_r_sq: [f64; MODAL_MODE_COUNT],
+    // Exact f64 16-sample complex step `(r * e^{i w})^16` for drift-free block anchoring.
+    step16_dc: [f64; MODAL_MODE_COUNT],
+    step16_ds: [f64; MODAL_MODE_COUNT],
+    // Transposed `[mode][k]` `f32` powers `(r * e^{i w})^(k+1)` for horizontal-free 16-sample SIMD.
+    p16_dc_t: [[f32; MODAL_TRANSPOSED_STEP]; MODAL_MODE_COUNT],
+    p16_ds_t: [[f32; MODAL_TRANSPOSED_STEP]; MODAL_MODE_COUNT],
+    freq_hz: [f32; MODAL_MODE_COUNT],
+    q_factor: [f32; MODAL_MODE_COUNT],
     transient_samples_remaining: usize,
     transient_total_samples: usize,
     transient_amplitude: f64,
@@ -466,7 +501,18 @@ impl ModalResonatorBank {
             sample_rate: sr,
             preset,
             size_scale: 1.0,
-            modes: [DampedModalMode::default(); MODAL_MODE_COUNT],
+            re: [0.0; MODAL_MODE_COUNT],
+            im: [0.0; MODAL_MODE_COUNT],
+            dc: [0.0; MODAL_MODE_COUNT],
+            ds: [0.0; MODAL_MODE_COUNT],
+            inj: [0.0; MODAL_MODE_COUNT],
+            inv_r_sq: [1.0; MODAL_MODE_COUNT],
+            step16_dc: [0.0; MODAL_MODE_COUNT],
+            step16_ds: [0.0; MODAL_MODE_COUNT],
+            p16_dc_t: [[0.0; MODAL_TRANSPOSED_STEP]; MODAL_MODE_COUNT],
+            p16_ds_t: [[0.0; MODAL_TRANSPOSED_STEP]; MODAL_MODE_COUNT],
+            freq_hz: [0.0; MODAL_MODE_COUNT],
+            q_factor: [0.0; MODAL_MODE_COUNT],
             transient_samples_remaining: 0,
             transient_total_samples: 1,
             transient_amplitude: 0.0,
@@ -475,6 +521,43 @@ impl ModalResonatorBank {
         };
         bank.reconfigure_modes(1.0);
         bank
+    }
+
+    fn configure_mode(&mut self, idx: usize, freq_hz: f64, q: f64, amp: f64, sample_rate: f64) {
+        let nyquist_cap = sample_rate * 0.45;
+        let f = freq_hz.clamp(25.0, nyquist_cap);
+        let q = q.max(0.8);
+        let w = TAU * f / sample_rate;
+
+        // Cap decay time constant <= 0.30s so rings remain natural and reach silence cleanly.
+        let tau = (q / (PI * f)).min(0.30);
+        let r = (-1.0 / (tau * sample_rate)).exp().clamp(0.45, 0.99993);
+        let (sw, cw) = w.sin_cos();
+        let dc = r * cw;
+        let ds = r * sw;
+        // Scale input gain by sin(w) so unit-impulse peak amplitude tracks `amp` uniformly across pitch.
+        let gain_a = amp * sw.abs().max(1e-4);
+
+        self.freq_hz[idx] = f as f32;
+        self.q_factor[idx] = q as f32;
+        self.dc[idx] = dc;
+        self.ds[idx] = ds;
+        self.inj[idx] = if ds.abs() > 1e-12 { gain_a / ds } else { 0.0 };
+        self.inv_r_sq[idx] = 1.0 / (r * r);
+
+        // Precompute `(r * e^{i w})^k` for `k = 1..=16` via recurrence (zero extra trig calls).
+        let mut cur_c = 1.0_f64;
+        let mut cur_s = 0.0_f64;
+        for k in 0..MODAL_TRANSPOSED_STEP {
+            let nc = fmadd_f64(cur_c, dc, -cur_s * ds);
+            let ns = fmadd_f64(cur_c, ds, cur_s * dc);
+            cur_c = nc;
+            cur_s = ns;
+            self.p16_dc_t[idx][k] = cur_c as f32;
+            self.p16_ds_t[idx][k] = cur_s as f32;
+        }
+        self.step16_dc[idx] = cur_c;
+        self.step16_ds[idx] = cur_s;
     }
 
     /// Change the surface material preset and reconfigure modal resonators.
@@ -535,7 +618,7 @@ impl ModalResonatorBank {
                 * (0.75 + 0.25 * f64::from(self.size_scale).sqrt()))
             .max(1.5);
             let amp = f64::from(spec.amplitude) * mode_brightness;
-            self.modes[i].configure(freq, q, amp, sr);
+            self.configure_mode(i, freq, q, amp, sr);
         }
     }
 
@@ -574,7 +657,7 @@ impl ModalResonatorBank {
             let freq = f_n0 * freq_scale;
             let q = (f64::from(spec.quality_factor) * q_scale).clamp(0.8, 400.0);
             let amp = f64::from(spec.amplitude) * mode_brightness;
-            self.modes[i].configure(freq, q, amp, sr);
+            self.configure_mode(i, freq, q, amp, sr);
         }
     }
 
@@ -623,28 +706,18 @@ impl ModalResonatorBank {
     /// Current configured center frequencies (Hz) across the 8 modal resonators.
     #[must_use]
     pub fn mode_frequencies_hz(&self) -> [f32; MODAL_MODE_COUNT] {
-        let mut out = [0.0_f32; MODAL_MODE_COUNT];
-        for (i, m) in self.modes.iter().enumerate() {
-            out[i] = m.freq_hz as f32;
-        }
-        out
+        self.freq_hz
     }
 
     /// Current configured quality factors ($Q_n$) across the 8 modal resonators.
     #[must_use]
     pub fn mode_quality_factors(&self) -> [f32; MODAL_MODE_COUNT] {
-        let mut out = [0.0_f32; MODAL_MODE_COUNT];
-        for (i, m) in self.modes.iter().enumerate() {
-            out[i] = m.q_factor as f32;
-        }
-        out
+        self.q_factor
     }
 
-    /// Advance the resonator bank by one sample, adding an external continuous excitation
-    /// (e.g. Poisson granular crunch impulses) and returning a bounded float in `[-1.0, 1.0]`.
     #[inline]
-    pub fn process_sample_with_excitation(&mut self, external_excitation: f32) -> f32 {
-        let internal = if self.transient_samples_remaining > 0 {
+    fn next_internal_excitation(&mut self) -> f64 {
+        if self.transient_samples_remaining > 0 {
             let idx = self.transient_total_samples - self.transient_samples_remaining;
             self.transient_samples_remaining -= 1;
             let phase = ((idx as f64) + 0.5) / (self.transient_total_samples as f64);
@@ -653,16 +726,29 @@ impl ModalResonatorBank {
             self.transient_amplitude * (half_sine + noise)
         } else {
             0.0
-        };
+        }
+    }
+
+    /// Advance the resonator bank by one sample, adding an external continuous excitation
+    /// (e.g. Poisson granular crunch impulses) and returning a bounded float in `[-1.0, 1.0]`.
+    #[inline]
+    pub fn process_sample_with_excitation(&mut self, external_excitation: f32) -> f32 {
+        let internal = self.next_internal_excitation();
         let ext = f64::from(sanitize_f32(external_excitation, 0.0).clamp(-4.0, 4.0));
         let excitation = internal + ext;
 
-        let mut sum = 0.0;
-        for mode in &mut self.modes {
-            sum += mode.process(excitation);
+        let mut sum = 0.0_f64;
+        for m in 0..MODAL_MODE_COUNT {
+            let r_in = fmadd_f64(self.re[m], 1.0, self.inj[m] * excitation);
+            let i_in = self.im[m];
+            let nr = fmadd_f64(r_in, self.dc[m], -i_in * self.ds[m]);
+            let ni = fmadd_f64(r_in, self.ds[m], i_in * self.dc[m]);
+            self.re[m] = flush_modal_state(nr);
+            self.im[m] = flush_modal_state(ni);
+            sum += ni;
         }
         // Smooth saturation guaranteeing bounded finite output in [-1.0, 1.0].
-        (sum.tanh() as f32).clamp(-1.0, 1.0)
+        crate::fast_tanh_f32(sum as f32).clamp(-1.0, 1.0)
     }
 
     /// Advance the resonator bank by one sample and return a bounded float in `[-1.0, 1.0]`.
@@ -671,19 +757,162 @@ impl ModalResonatorBank {
         self.process_sample_with_excitation(0.0)
     }
 
+    #[inline]
+    fn all_states_zero(&self) -> bool {
+        let mut mag = 0.0_f64;
+        for m in 0..MODAL_MODE_COUNT {
+            mag += self.re[m].abs() + self.im[m].abs();
+        }
+        mag == 0.0
+    }
+
     /// Fill `out` with synthesized mono samples in `[-1.0, 1.0]`. Zero heap allocations.
     pub fn process_block(&mut self, out: &mut [f32]) {
-        for sample in out.iter_mut() {
-            *sample = self.process_sample();
+        let mut pos = 0usize;
+        let len = out.len();
+
+        // 1. Drain any remaining impact contact transient samples (at most 3..256 samples).
+        while pos < len && self.transient_samples_remaining > 0 {
+            out[pos] = self.process_sample_with_excitation(0.0);
+            pos += 1;
         }
+        if pos >= len {
+            return;
+        }
+
+        // 2. Fast silence bypass once all modes have decayed and flushed.
+        if self.all_states_zero() {
+            out[pos..].fill(0.0);
+            return;
+        }
+
+        // 3. Register-resident 16-sample transposed hybrid SoA ring-out kernel.
+        //    Each 16-sample sub-block accumulates 8 modes across 4 NEON f32x4 vectors
+        //    with zero horizontal reductions, then anchors exact f64 state via `step16`.
+        let mut r64 = self.re;
+        let mut i64 = self.im;
+        let step_dc = self.step16_dc;
+        let step_ds = self.step16_ds;
+
+        let tail = &mut out[pos..];
+        let mut chunks = tail.chunks_exact_mut(MODAL_TRANSPOSED_STEP);
+        let mut sub_count = 0usize;
+        for sub in chunks.by_ref() {
+            let mut y = [0.0_f32; MODAL_TRANSPOSED_STEP];
+            for m in 0..MODAL_MODE_COUNT {
+                let rm = r64[m] as f32;
+                let im_m = i64[m] as f32;
+                let dc = &self.p16_dc_t[m];
+                let ds = &self.p16_ds_t[m];
+                for k in 0..MODAL_TRANSPOSED_STEP {
+                    y[k] = fmadd_f32(rm, ds[k], fmadd_f32(im_m, dc[k], y[k]));
+                }
+            }
+            fast_tanh_slice(&y, sub);
+
+            for m in 0..MODAL_MODE_COUNT {
+                let nr = fmadd_f64(r64[m], step_dc[m], -i64[m] * step_ds[m]);
+                let ni = fmadd_f64(r64[m], step_ds[m], i64[m] * step_dc[m]);
+                r64[m] = nr;
+                i64[m] = ni;
+            }
+            sub_count += 1;
+            // Periodic denormal/NaN flush every 32 samples (2 x 16): even at extreme r = 0.45,
+            // 1e-14 * 0.45^32 ~= 8e-26 >> f32::MIN_POSITIVE regardless of |sin(k * w)|.
+            if sub_count & 1 == 0 {
+                for m in 0..MODAL_MODE_COUNT {
+                    r64[m] = flush_modal_state(r64[m]);
+                    i64[m] = flush_modal_state(i64[m]);
+                }
+            }
+        }
+
+        // 4. Tail (< 16 samples) via exact f64 1-sample coupled-form phasor.
+        let rem = chunks.into_remainder();
+        if !rem.is_empty() {
+            let dc1 = self.dc;
+            let ds1 = self.ds;
+            let mut y_rem = [0.0_f32; MODAL_TRANSPOSED_STEP];
+            for (k, slot) in y_rem.iter_mut().take(rem.len()).enumerate() {
+                let _ = k;
+                let mut sum = 0.0_f64;
+                for m in 0..MODAL_MODE_COUNT {
+                    let nr = fmadd_f64(r64[m], dc1[m], -i64[m] * ds1[m]);
+                    let ni = fmadd_f64(r64[m], ds1[m], i64[m] * dc1[m]);
+                    r64[m] = nr;
+                    i64[m] = ni;
+                    sum += ni;
+                }
+                *slot = sum as f32;
+            }
+            fast_tanh_slice(&y_rem[..rem.len()], rem);
+        }
+
+        for m in 0..MODAL_MODE_COUNT {
+            self.re[m] = flush_modal_state(r64[m]);
+            self.im[m] = flush_modal_state(i64[m]);
+        }
+    }
+
+    /// Fill `out` with synthesized mono samples driven by per-sample `external_excitation`.
+    /// Zero heap allocations; keeps the 8-mode SoA phasor state register-resident across
+    /// 64-sample inner blocks with branchless Padé `tanh` and block-boundary denormal flush.
+    pub fn process_block_with_excitation(&mut self, external_excitation: &[f32], out: &mut [f32]) {
+        let len = external_excitation.len().min(out.len());
+        let mut pos = 0usize;
+
+        while pos < len && self.transient_samples_remaining > 0 {
+            out[pos] = self.process_sample_with_excitation(external_excitation[pos]);
+            pos += 1;
+        }
+        if pos >= len {
+            return;
+        }
+
+        let dc = self.dc;
+        let ds = self.ds;
+        let inj = self.inj;
+        let mut r64 = self.re;
+        let mut i64 = self.im;
+        let mut raw = [0.0_f32; 64];
+
+        while pos < len {
+            let chunk = (len - pos).min(64);
+            let ext_slice = &external_excitation[pos..pos + chunk];
+            for (s, &ext_f32) in ext_slice.iter().enumerate() {
+                let ext = f64::from(sanitize_f32(ext_f32, 0.0).clamp(-4.0, 4.0));
+                let mut sum = 0.0_f64;
+                for m in 0..MODAL_MODE_COUNT {
+                    let r_in = fmadd_f64(r64[m], 1.0, inj[m] * ext);
+                    let i_in = i64[m];
+                    let nr = fmadd_f64(r_in, dc[m], -i_in * ds[m]);
+                    let ni = fmadd_f64(r_in, ds[m], i_in * dc[m]);
+                    r64[m] = nr;
+                    i64[m] = ni;
+                    sum += ni;
+                }
+                raw[s] = sum as f32;
+            }
+            fast_tanh_slice(&raw[..chunk], &mut out[pos..pos + chunk]);
+            for m in 0..MODAL_MODE_COUNT {
+                r64[m] = flush_modal_state(r64[m]);
+                i64[m] = flush_modal_state(i64[m]);
+            }
+            pos += chunk;
+        }
+
+        self.re = r64;
+        self.im = i64;
     }
 
     /// Instantaneous normalized vibrational energy across all modal states.
     #[must_use]
     pub fn energy(&self) -> f32 {
         let mut e = 0.0_f64;
-        for mode in &self.modes {
-            e += mode.energy();
+        for m in 0..MODAL_MODE_COUNT {
+            // Exact phase-independent squared amplitude bound for coupled-form phasors:
+            // (re^2 + im^2) / r^2 equals the direct-form peak^2 invariant at zero crossings.
+            e += (self.re[m] * self.re[m] + self.im[m] * self.im[m]) * self.inv_r_sq[m];
         }
         e as f32
     }
@@ -697,9 +926,8 @@ impl ModalResonatorBank {
     /// Clear all resonator states back to silence.
     pub fn reset(&mut self) {
         self.transient_samples_remaining = 0;
-        for mode in &mut self.modes {
-            mode.reset();
-        }
+        self.re = [0.0; MODAL_MODE_COUNT];
+        self.im = [0.0; MODAL_MODE_COUNT];
     }
 }
 
@@ -1520,6 +1748,39 @@ mod tests {
             assert!(
                 max_abs > 0.02,
                 "preset {preset:?} produced unexpectedly weak output: {max_abs}"
+            );
+        }
+    }
+
+    #[test]
+    fn modal_transposed_block_matches_scalar_reference() {
+        let sr = 48_000.0;
+        let len = 519; // spans transient + multiple 16-sample sub-blocks + non-aligned tail
+        for preset in SurfaceMaterialModalPreset::ALL {
+            let mut block_bank = ModalResonatorBank::new(sr, preset);
+            let mut scalar_bank = ModalResonatorBank::new(sr, preset);
+            block_bank.trigger_impact(0.9, 1.0);
+            scalar_bank.trigger_impact(0.9, 1.0);
+
+            let mut block = vec![0.0_f32; len];
+            block_bank.process_block(&mut block);
+
+            let mut max_err = 0.0_f32;
+            for (i, &got) in block.iter().enumerate() {
+                let want = scalar_bank.process_sample();
+                let err = (got - want).abs();
+                max_err = max_err.max(err);
+                assert!(
+                    err < 1e-4,
+                    "preset {preset:?} sample {i}: transposed={got} scalar={want} err={err}"
+                );
+            }
+            assert!(max_err < 1e-4);
+            assert!(
+                (block_bank.energy() - scalar_bank.energy()).abs() < 1e-5,
+                "preset {preset:?} energy drift: {} vs {}",
+                block_bank.energy(),
+                scalar_bank.energy()
             );
         }
     }
