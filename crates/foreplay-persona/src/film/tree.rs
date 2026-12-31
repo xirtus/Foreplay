@@ -123,37 +123,40 @@ const BINS: usize = 12;
 
 type Item = (Vec3A, Vec3A, u32);
 
-fn build(items: &mut [Item], first: usize, threads: usize) -> Vec<Node> {
-    let (mut lo, mut hi) = (Vec3A::INFINITY, Vec3A::NEG_INFINITY);
-    let (mut clo, mut chi) = (lo, hi);
-    for (a, b, _) in items.iter() {
-        lo = lo.min(*a);
-        hi = hi.max(*b);
-        let c = *a + *b;
-        clo = clo.min(c);
-        chi = chi.max(c);
+#[inline]
+fn bin_index(val: f32, clo: f32, scale: f32) -> usize {
+    let t = (val - clo) * scale;
+    if t.is_nan() || t <= 0.0 {
+        0
+    } else if t >= (BINS - 1) as f32 {
+        BINS - 1
+    } else {
+        (t as usize).min(BINS - 1)
     }
-    let leaf = |n: usize| vec![Node { lo, hi, at: first as u32, n: n as u32 }];
-    let size = chi - clo;
-    if items.len() <= LEAF || size.max_element() <= 0.0 {
-        return leaf(items.len());
-    }
+}
+
+fn partition_items(items: &mut [Item], clo: Vec3A, size: Vec3A) -> usize {
     let area = |a: Vec3A, b: Vec3A| {
         let d = (b - a).max(Vec3A::ZERO);
         d.x * d.y + d.y * d.z + d.z * d.x
     };
-    let mut best = (f32::MAX, 0, 0);
+    let mut best = (f32::MAX, 0usize, 0usize);
     for ax in 0..3 {
-        if size[ax] <= 0.0 {
+        if !size[ax].is_finite() || size[ax] <= 0.0 {
             continue;
         }
         let scale = BINS as f32 * 0.9999 / size[ax];
+        if !scale.is_finite() {
+            continue;
+        }
         let mut bins = [(Vec3A::INFINITY, Vec3A::NEG_INFINITY, 0usize); BINS];
         for (a, b, _) in items.iter() {
-            let bin = &mut bins[((a[ax] + b[ax] - clo[ax]) * scale) as usize];
+            let bin = &mut bins[bin_index(a[ax] + b[ax], clo[ax], scale)];
             *bin = (bin.0.min(*a), bin.1.max(*b), bin.2 + 1);
         }
-        let join = |x: (Vec3A, Vec3A, usize), y: &(Vec3A, Vec3A, usize)| (x.0.min(y.0), x.1.max(y.1), x.2 + y.2);
+        let join = |x: (Vec3A, Vec3A, usize), y: &(Vec3A, Vec3A, usize)| {
+            (x.0.min(y.0), x.1.max(y.1), x.2 + y.2)
+        };
         let none = (Vec3A::INFINITY, Vec3A::NEG_INFINITY, 0);
         let mut right = [none; BINS];
         for k in (0..BINS - 1).rev() {
@@ -165,46 +168,116 @@ fn build(items: &mut [Item], first: usize, threads: usize) -> Vec<Node> {
             if left.2 == 0 || right[k].2 == 0 {
                 continue;
             }
-            let cost = area(left.0, left.1) * left.2 as f32 + area(right[k].0, right[k].1) * right[k].2 as f32;
+            let cost = area(left.0, left.1) * left.2 as f32
+                + area(right[k].0, right[k].1) * right[k].2 as f32;
             if cost < best.0 {
                 best = (cost, ax, k);
             }
         }
     }
+    if best.0 == f32::MAX || !best.0.is_finite() {
+        return items.len() / 2;
+    }
     let (_, ax, k) = best;
     let scale = BINS as f32 * 0.9999 / size[ax];
+    if !scale.is_finite() {
+        return items.len() / 2;
+    }
     let mut mid = 0;
     for i in 0..items.len() {
-        if ((items[i].0[ax] + items[i].1[ax] - clo[ax]) * scale) as usize <= k {
+        if bin_index(items[i].0[ax] + items[i].1[ax], clo[ax], scale) <= k {
             items.swap(i, mid);
             mid += 1;
         }
     }
     if mid == 0 || mid == items.len() {
-        mid = items.len() / 2;
-    }
-    let (l, r) = items.split_at_mut(mid);
-    let (l, r) = if threads > 1 {
-        std::thread::scope(|s| {
-            let l = s.spawn(|| build(l, first, threads / 2));
-            let r = build(r, first + mid, threads / 2);
-            (l.join().expect("building a tree"), r)
-        })
+        items.len() / 2
     } else {
-        (build(l, first, 1), build(r, first + mid, 1))
-    };
+        mid
+    }
+}
+
+fn bounds_of(items: &[Item]) -> (Vec3A, Vec3A, Vec3A, Vec3A) {
+    let (mut lo, mut hi) = (Vec3A::INFINITY, Vec3A::NEG_INFINITY);
+    let (mut clo, mut chi) = (lo, hi);
+    for (a, b, _) in items.iter() {
+        lo = lo.min(*a);
+        hi = hi.max(*b);
+        let c = *a + *b;
+        clo = clo.min(c);
+        chi = chi.max(c);
+    }
+    (lo, hi, clo, chi)
+}
+
+fn build_into(items: &mut [Item], first: usize, nodes: &mut Vec<Node>) {
+    let (lo, hi, clo, chi) = bounds_of(items);
+    let size = chi - clo;
+    let max_ext = size.max_element();
+    if items.len() <= LEAF || !max_ext.is_finite() || max_ext <= 0.0 {
+        nodes.push(Node {
+            lo,
+            hi,
+            at: first as u32,
+            n: items.len() as u32,
+        });
+        return;
+    }
+    let mid = partition_items(items, clo, size);
+    let idx = nodes.len();
+    nodes.push(Node { lo, hi, at: 0, n: 0 });
+    let (l, r) = items.split_at_mut(mid);
+    build_into(l, first, nodes);
+    let right = nodes.len() as u32;
+    nodes[idx].at = right;
+    build_into(r, first + mid, nodes);
+}
+
+fn build(items: &mut [Item], first: usize, threads: usize) -> Vec<Node> {
+    if threads <= 1 || items.len() < 1024 {
+        let mut nodes = Vec::with_capacity(items.len().saturating_mul(2).max(1));
+        build_into(items, first, &mut nodes);
+        return nodes;
+    }
+    let (lo, hi, clo, chi) = bounds_of(items);
+    let size = chi - clo;
+    let max_ext = size.max_element();
+    if items.len() <= LEAF || !max_ext.is_finite() || max_ext <= 0.0 {
+        return vec![Node {
+            lo,
+            hi,
+            at: first as u32,
+            n: items.len() as u32,
+        }];
+    }
+    let mid = partition_items(items, clo, size);
+    let (l, r) = items.split_at_mut(mid);
+    let (l, r) = std::thread::scope(|s| {
+        let l = s.spawn(|| build(l, first, threads / 2));
+        let r = build(r, first + mid, threads / 2);
+        (l.join().expect("building a tree"), r)
+    });
     // Children count from their own start; move them to where they land.
     let mut out = Vec::with_capacity(1 + l.len() + r.len());
-    out.push(Node { lo, hi, at: 1 + l.len() as u32, n: 0 });
-    for (part, by) in [(l, 1), (r, 0)] {
-        let by = if by == 1 { 1 } else { out.len() as u32 };
-        out.extend(part.into_iter().map(|mut n| {
-            if n.n == 0 {
-                n.at += by;
-            }
-            n
-        }));
-    }
+    out.push(Node {
+        lo,
+        hi,
+        at: 1 + l.len() as u32,
+        n: 0,
+    });
+    out.extend(l.into_iter().map(|mut n| {
+        if n.n == 0 {
+            n.at += 1;
+        }
+        n
+    }));
+    let right_off = out.len() as u32;
+    out.extend(r.into_iter().map(|mut n| {
+        if n.n == 0 {
+            n.at += right_off;
+        }
+        n
+    }));
     out
 }
 
@@ -239,10 +312,15 @@ impl<S: Shape> Bvh<S> {
         };
         let mut best = None;
         let mut stack = [(0u32, 0.0f32); 96];
-        let mut top = 1;
-        while top > 0 {
-            top -= 1;
-            let (i, t) = stack[top];
+        let mut overflow = Vec::new();
+        let mut top = 1usize;
+        while top > 0 || !overflow.is_empty() {
+            let (i, t) = if let Some(entry) = overflow.pop() {
+                entry
+            } else {
+                top -= 1;
+                stack[top]
+            };
             if t >= far {
                 continue;
             }
@@ -264,8 +342,12 @@ impl<S: Shape> Bvh<S> {
             let (near, late) = if ta <= tb { ((a, ta), (b, tb)) } else { ((b, tb), (a, ta)) };
             for c in [late, near] {
                 if c.1.is_finite() {
-                    stack[top] = c;
-                    top += 1;
+                    if overflow.is_empty() && top < stack.len() {
+                        stack[top] = c;
+                        top += 1;
+                    } else {
+                        overflow.push(c);
+                    }
                 }
             }
         }
@@ -315,5 +397,74 @@ mod tests {
             met += usize::from(a.is_some()) + usize::from(b.is_some());
         }
         assert!(met > 300, "{met}");
+    }
+
+    #[test]
+    fn bvh_handles_extreme_coords_subnormal_extents_and_all_bin_fallback() {
+        // Case 1: tiny/subnormal extent where BINS / size overflows to Inf (previously OOB bin panic).
+        let tiny_tris: Vec<Tri> = (0..16)
+            .map(|i| {
+                let d = i as f32 * 1.0e-40_f32;
+                Tri([
+                    Vec3::new(0.0, d, 0.0),
+                    Vec3::new(0.0, d + 1.0e-40, 0.0),
+                    Vec3::new(0.0, d, 1.0e-40),
+                ])
+            })
+            .collect();
+        let tiny_bvh = Bvh::new(&tiny_tris);
+        let ray = Ray {
+            o: Vec3::new(0.0, 0.0, -1.0),
+            d: Vec3::Z,
+        };
+        let _ = tiny_bvh.hit(&ray, f32::MAX, false);
+
+        // Case 2: huge coordinates where surface area overflows to Inf so best.0 stays f32::MAX
+        // (and size[0] == 0.0 on the YZ plane) -> must fall back cleanly to midpoint split.
+        let huge_tris: Vec<Tri> = (0..24)
+            .map(|i| {
+                let y = i as f32 * 1.0e20_f32;
+                Tri([
+                    Vec3::new(0.0, y, 0.0),
+                    Vec3::new(0.0, y + 1.0e20, 0.0),
+                    Vec3::new(0.0, y, 1.0e20),
+                ])
+            })
+            .collect();
+        let huge_bvh = Bvh::new(&huge_tris);
+        assert!(!huge_bvh.nodes.is_empty());
+
+        // Case 3: direct bin_index clamping on negative, >= BINS, Inf, and NaN.
+        assert_eq!(bin_index(-10.0, 0.0, 1.0), 0);
+        assert_eq!(bin_index(100.0, 0.0, 1.0), BINS - 1);
+        assert_eq!(bin_index(f32::INFINITY, 0.0, 1.0), BINS - 1);
+        assert_eq!(bin_index(f32::NEG_INFINITY, 0.0, 1.0), 0);
+        assert_eq!(bin_index(f32::NAN, 0.0, 1.0), 0);
+
+        // Case 4: >1024 shapes exercises parallel top-level build + in-place subtrees.
+        let mut r = crate::film::Dice::new(9);
+        let mut at = || Vec3::new(4.0 * r.f() - 2.0, 4.0 * r.f() - 2.0, 4.0 * r.f() - 2.0);
+        let many: Vec<Tri> = (0..1500)
+            .map(|_| {
+                let c = at();
+                Tri([c, c + 0.1 * at(), c + 0.1 * at()])
+            })
+            .collect();
+        let big = Bvh::new(&many);
+        for _ in 0..200 {
+            let o = 3.0 * at();
+            let d = (at() - o).normalize_or(Vec3::Z);
+            let r = Ray { o, d };
+            let got = big.hit(&r, f32::MAX, false).map(|h| h.id);
+            let mut far = f32::MAX;
+            let mut want = None;
+            for (i, tri) in many.iter().enumerate() {
+                if let Some((t, ..)) = tri.hit(&r, far) {
+                    far = t;
+                    want = Some(i as u32);
+                }
+            }
+            assert_eq!(got, want);
+        }
     }
 }

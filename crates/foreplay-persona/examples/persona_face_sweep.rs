@@ -72,7 +72,7 @@ impl Other {
     fn open(path: &str) -> Self {
         let document = DnaV28Document::parse(&std::fs::read(path).expect("read dna")).expect("dna");
         let rig = DnaV28Character::from_document(document);
-        let doc = &rig.document;
+        let doc = rig.document();
         let still = rig.skin_neutral(0).expect("the neutral head");
         let geometry = doc.geometry.as_ref().expect("geometry");
         let shown = |name: &str| {
@@ -104,7 +104,7 @@ impl Other {
 
     /// Curves of the rig's sliders as values of its shapes.
     fn shapes(&self, sliders: &Curves) -> Curves {
-        let doc = &self.rig.document;
+        let doc = self.rig.document();
         let t = &doc.behavior.as_ref().expect("behaviour").controls.conditionals;
         let mut out = Curves::new();
         for r in 0..t.input_indices.len() {
@@ -120,7 +120,7 @@ impl Other {
     }
 
     fn clay(&self, curves: &Curves, w: usize, h: usize) -> Vec<u8> {
-        let doc = &self.rig.document;
+        let doc = self.rig.document();
         let raw: Vec<f32> = doc
             .definition
             .raw_control_names

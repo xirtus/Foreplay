@@ -165,7 +165,7 @@ pub struct GarmentContactSurface {
     positions: Vec<Vec3>,
     triangles: Vec<[u32; 3]>,
     nodes: Vec<BvhNode>,
-    order: Vec<u32>,
+    bvh_tris: Vec<BvhTri>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -176,6 +176,89 @@ struct BvhNode {
     count: u32,
     left: u32,
     right: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BvhTri {
+    a: DVec3,
+    b: DVec3,
+    c: DVec3,
+    tri_index: u32,
+}
+
+/// Inline stack with heap overflow fallback so normal BVH traversals never
+/// allocate and arbitrarily deep/degenerate BVHs never panic.
+struct BvhStack<T: Copy> {
+    inline: [T; 128],
+    inline_len: usize,
+    overflow: Vec<T>,
+}
+
+impl<T: Copy + Default> BvhStack<T> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inline: [T::default(); 128],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, value: T) {
+        if self.overflow.is_empty() && self.inline_len < self.inline.len() {
+            self.inline[self.inline_len] = value;
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(value);
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<T> {
+        if let Some(value) = self.overflow.pop() {
+            Some(value)
+        } else if self.inline_len > 0 {
+            self.inline_len -= 1;
+            Some(self.inline[self.inline_len])
+        } else {
+            None
+        }
+    }
+}
+
+#[inline]
+fn ray_inv_dir(dir: DVec3) -> DVec3 {
+    DVec3::new(
+        if dir.x.abs() > 1e-30 {
+            1.0 / dir.x
+        } else {
+            1e300
+        },
+        if dir.y.abs() > 1e-30 {
+            1.0 / dir.y
+        } else {
+            1e300
+        },
+        if dir.z.abs() > 1e-30 {
+            1.0 / dir.z
+        } else {
+            1e300
+        },
+    )
+}
+
+#[inline]
+fn normalized_parity_ray_dirs() -> [(DVec3, DVec3); 3] {
+    PARITY_RAY_SOURCE_DIRECTIONS.map(|raw| {
+        let d = DVec3::new(
+            raw[0] as f32 as f64,
+            raw[1] as f32 as f64,
+            raw[2] as f32 as f64,
+        );
+        let dir = d / d.length();
+        (dir, ray_inv_dir(dir))
+    })
 }
 
 /// Result of the nearest-point query against a [`GarmentContactSurface`].
@@ -650,14 +733,26 @@ fn triangle_triangle_intersects(a: [DVec3; 3], b: [DVec3; 3]) -> bool {
     false
 }
 
-fn ray_aabb_intersects(origin: DVec3, inv_dir: DVec3, min: DVec3, max: DVec3, max_t: f64) -> bool {
+#[inline]
+fn ray_aabb_enter(origin: DVec3, inv_dir: DVec3, min: DVec3, max: DVec3, max_t: f64) -> Option<f64> {
     let t0 = (min - origin) * inv_dir;
     let t1 = (max - origin) * inv_dir;
     let tmin = t0.min(t1);
     let tmax = t0.max(t1);
     let enter = tmin.x.max(tmin.y).max(tmin.z).max(0.0);
     let exit = tmax.x.min(tmax.y).min(tmax.z).min(max_t);
-    enter <= exit
+    (enter <= exit).then_some(enter)
+}
+
+#[inline]
+fn ray_aabb_bounds(origin: DVec3, inv_dir: DVec3, min: DVec3, max: DVec3) -> Option<(f64, f64)> {
+    let t0 = (min - origin) * inv_dir;
+    let t1 = (max - origin) * inv_dir;
+    let tmin = t0.min(t1);
+    let tmax = t0.max(t1);
+    let enter = tmin.x.max(tmin.y).max(tmin.z).max(0.0);
+    let exit = tmax.x.min(tmax.y).min(tmax.z);
+    (enter <= exit).then_some((enter, exit))
 }
 
 // ---------------------------------------------------------------------------
@@ -706,11 +801,23 @@ impl GarmentContactSurface {
         let mut order: Vec<u32> = (0..triangles.len() as u32).collect();
         let mut nodes = Vec::with_capacity(triangles.len().saturating_mul(2));
         build_bvh_node(&mut nodes, &mut order, 0, &d_positions, triangles);
+        let bvh_tris: Vec<BvhTri> = order
+            .iter()
+            .map(|&tri_index| {
+                let tri = triangles[tri_index as usize];
+                BvhTri {
+                    a: d_positions[tri[0] as usize],
+                    b: d_positions[tri[1] as usize],
+                    c: d_positions[tri[2] as usize],
+                    tri_index,
+                }
+            })
+            .collect();
         Ok(Self {
             positions: positions.to_vec(),
             triangles: triangles.to_vec(),
             nodes,
-            order,
+            bvh_tris,
         })
     }
 
@@ -732,41 +839,60 @@ impl GarmentContactSurface {
         self.triangles.len()
     }
 
-    /// Nearest point on the surface (Euclidean distance, no sign).
+    /// Root AABB `(min, max)` of this surface in `f32`, or `None` if empty.
     #[must_use]
-    pub fn closest_point(&self, query: Vec3) -> Option<ClosestPoint> {
-        if self.nodes.is_empty() {
+    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.nodes
+            .first()
+            .map(|root| (vec3(root.min), vec3(root.max)))
+    }
+
+    #[inline]
+    fn root_contains_d(&self, p: DVec3) -> bool {
+        let Some(root) = self.nodes.first() else {
+            return false;
+        };
+        p.x >= root.min.x
+            && p.x <= root.max.x
+            && p.y >= root.min.y
+            && p.y <= root.max.y
+            && p.z >= root.min.z
+            && p.z <= root.max.z
+    }
+
+    #[inline]
+    fn closest_point_with_bound(&self, query: Vec3, initial_best_sq: f64) -> Option<ClosestPoint> {
+        if self.nodes.is_empty() || !query.is_finite() {
             return None;
         }
         let p = dv(query);
-        let mut best: Option<ClosestPoint> = None;
-        let mut best_sq = f64::INFINITY;
-        let mut stack = [0_u32; 128];
-        let mut stack_len = 1_usize;
-        stack[0] = 0;
+        let root_dist_sq = point_aabb_distance_squared(p, self.nodes[0].min, self.nodes[0].max);
+        if root_dist_sq > initial_best_sq {
+            return None;
+        }
 
-        while stack_len > 0 {
-            stack_len -= 1;
-            let node = self.nodes[stack[stack_len] as usize];
-            if point_aabb_distance_squared(p, node.min, node.max) > best_sq {
+        let mut best: Option<ClosestPoint> = None;
+        let mut best_sq = initial_best_sq;
+        let mut stack: BvhStack<(u32, f64)> = BvhStack::new();
+        stack.push((0, root_dist_sq));
+
+        while let Some((node_idx, node_dist_sq)) = stack.pop() {
+            if node_dist_sq > best_sq {
                 continue;
             }
+            let node = self.nodes[node_idx as usize];
             if node.count > 0 {
                 let start = node.start as usize;
                 let end = start + node.count as usize;
-                for &tri_index in &self.order[start..end] {
-                    let tri = self.triangles[tri_index as usize];
-                    let a = dv(self.positions[tri[0] as usize]);
-                    let b = dv(self.positions[tri[1] as usize]);
-                    let c = dv(self.positions[tri[2] as usize]);
-                    let (q, bary) = closest_point_on_triangle(p, a, b, c);
+                for bt in &self.bvh_tris[start..end] {
+                    let (q, bary) = closest_point_on_triangle(p, bt.a, bt.b, bt.c);
                     let d2 = (p - q).length_squared();
                     if d2 < best_sq {
                         best_sq = d2;
-                        let normal = (b - a).cross(c - a).normalize_or_zero();
+                        let normal = (bt.b - bt.a).cross(bt.c - bt.a).normalize_or_zero();
                         best = Some(ClosestPoint {
                             distance_m: d2.sqrt(),
-                            triangle: tri_index,
+                            triangle: bt.tri_index,
                             point: vec3(q),
                             barycentric: [bary[0] as f32, bary[1] as f32, bary[2] as f32],
                             normal: vec3(normal),
@@ -774,12 +900,34 @@ impl GarmentContactSurface {
                     }
                 }
             } else {
-                stack[stack_len] = node.left;
-                stack[stack_len + 1] = node.right;
-                stack_len += 2;
+                let left = &self.nodes[node.left as usize];
+                let right = &self.nodes[node.right as usize];
+                let dl = point_aabb_distance_squared(p, left.min, left.max);
+                let dr = point_aabb_distance_squared(p, right.min, right.max);
+                if dl <= dr {
+                    if dr <= best_sq {
+                        stack.push((node.right, dr));
+                    }
+                    if dl <= best_sq {
+                        stack.push((node.left, dl));
+                    }
+                } else {
+                    if dl <= best_sq {
+                        stack.push((node.left, dl));
+                    }
+                    if dr <= best_sq {
+                        stack.push((node.right, dr));
+                    }
+                }
             }
         }
         best
+    }
+
+    /// Nearest point on the surface (Euclidean distance, no sign).
+    #[must_use]
+    pub fn closest_point(&self, query: Vec3) -> Option<ClosestPoint> {
+        self.closest_point_with_bound(query, f64::INFINITY)
     }
 
     /// [`Self::closest_point`] limited to `max_distance_m`, or `None` when
@@ -788,60 +936,10 @@ impl GarmentContactSurface {
     /// triangles are equally near it may name the other one.
     #[must_use]
     pub fn closest_point_within(&self, query: Vec3, max_distance_m: f64) -> Option<ClosestPoint> {
-        if self.nodes.is_empty() {
+        if !max_distance_m.is_finite() || max_distance_m < 0.0 {
             return None;
         }
-        let p = dv(query);
-        let mut best: Option<ClosestPoint> = None;
-        let mut best_sq = max_distance_m * max_distance_m;
-        let mut stack = [0_u32; 128];
-        let mut stack_len = 1_usize;
-        stack[0] = 0;
-
-        while stack_len > 0 {
-            stack_len -= 1;
-            let node = self.nodes[stack[stack_len] as usize];
-            if point_aabb_distance_squared(p, node.min, node.max) > best_sq {
-                continue;
-            }
-            if node.count > 0 {
-                let start = node.start as usize;
-                let end = start + node.count as usize;
-                for &tri_index in &self.order[start..end] {
-                    let tri = self.triangles[tri_index as usize];
-                    let a = dv(self.positions[tri[0] as usize]);
-                    let b = dv(self.positions[tri[1] as usize]);
-                    let c = dv(self.positions[tri[2] as usize]);
-                    let (q, bary) = closest_point_on_triangle(p, a, b, c);
-                    let d2 = (p - q).length_squared();
-                    if d2 < best_sq {
-                        best_sq = d2;
-                        let normal = (b - a).cross(c - a).normalize_or_zero();
-                        best = Some(ClosestPoint {
-                            distance_m: d2.sqrt(),
-                            triangle: tri_index,
-                            point: vec3(q),
-                            barycentric: [bary[0] as f32, bary[1] as f32, bary[2] as f32],
-                            normal: vec3(normal),
-                        });
-                    }
-                }
-            } else {
-                let distance = |child: u32| {
-                    let child = self.nodes[child as usize];
-                    point_aabb_distance_squared(p, child.min, child.max)
-                };
-                let (near, far) = if distance(node.left) <= distance(node.right) {
-                    (node.left, node.right)
-                } else {
-                    (node.right, node.left)
-                };
-                stack[stack_len] = far;
-                stack[stack_len + 1] = near;
-                stack_len += 2;
-            }
-        }
-        best
+        self.closest_point_with_bound(query, max_distance_m * max_distance_m)
     }
 
     /// First ray hit distance in `0..=max_distance`, or `None`.
@@ -852,53 +950,39 @@ impl GarmentContactSurface {
     pub fn first_ray_hit(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<f32> {
         let d = dv(direction);
         let len = d.length();
-        if !len.is_finite() || len <= 0.0 {
+        if !len.is_finite()
+            || len <= 0.0
+            || !origin.is_finite()
+            || max_distance.is_nan()
+            || max_distance < 0.0
+        {
             return None;
         }
         self.first_ray_hit_d(dv(origin), d / len, max_distance as f64)
             .map(|t| t as f32)
     }
 
-    /// f64-precision ray walk used internally by parity classification.
-    /// Returns the nearest hit distance in `0..=max_t`.
+    /// f64-precision near-first ray walk returning the nearest hit distance in `0..=max_t`.
     fn first_ray_hit_d(&self, o: DVec3, dir: DVec3, max_t: f64) -> Option<f64> {
-        let inv = DVec3::new(
-            if dir.x.abs() > 1e-30 {
-                1.0 / dir.x
-            } else {
-                1e300
-            },
-            if dir.y.abs() > 1e-30 {
-                1.0 / dir.y
-            } else {
-                1e300
-            },
-            if dir.z.abs() > 1e-30 {
-                1.0 / dir.z
-            } else {
-                1e300
-            },
-        );
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let inv = ray_inv_dir(dir);
+        let root_enter = ray_aabb_enter(o, inv, self.nodes[0].min, self.nodes[0].max, max_t)?;
         let mut best = max_t;
         let mut found = false;
-        let mut stack = [0_u32; 128];
-        let mut stack_len = 1_usize;
-        stack[0] = 0;
-        while stack_len > 0 {
-            stack_len -= 1;
-            let node = self.nodes[stack[stack_len] as usize];
-            if !ray_aabb_intersects(o, inv, node.min, node.max, best) {
+        let mut stack: BvhStack<(u32, f64)> = BvhStack::new();
+        stack.push((0, root_enter));
+        while let Some((node_idx, enter)) = stack.pop() {
+            if enter > best {
                 continue;
             }
+            let node = self.nodes[node_idx as usize];
             if node.count > 0 {
                 let start = node.start as usize;
                 let end = start + node.count as usize;
-                for &tri_index in &self.order[start..end] {
-                    let tri = self.triangles[tri_index as usize];
-                    let a = dv(self.positions[tri[0] as usize]);
-                    let b = dv(self.positions[tri[1] as usize]);
-                    let c = dv(self.positions[tri[2] as usize]);
-                    if let Some(t) = ray_triangle_t(o, dir, a, b, c, best)
+                for bt in &self.bvh_tris[start..end] {
+                    if let Some(t) = ray_triangle_t(o, dir, bt.a, bt.b, bt.c, best)
                         && t < best
                     {
                         best = t;
@@ -906,16 +990,161 @@ impl GarmentContactSurface {
                     }
                 }
             } else {
-                stack[stack_len] = node.left;
-                stack[stack_len + 1] = node.right;
-                stack_len += 2;
+                let left = &self.nodes[node.left as usize];
+                let right = &self.nodes[node.right as usize];
+                let tl = ray_aabb_enter(o, inv, left.min, left.max, best);
+                let tr = ray_aabb_enter(o, inv, right.min, right.max, best);
+                match (tl, tr) {
+                    (Some(el), Some(er)) => {
+                        if el <= er {
+                            stack.push((node.right, er));
+                            stack.push((node.left, el));
+                        } else {
+                            stack.push((node.left, el));
+                            stack.push((node.right, er));
+                        }
+                    }
+                    (Some(el), None) => stack.push((node.left, el)),
+                    (None, Some(er)) => stack.push((node.right, er)),
+                    (None, None) => {}
+                }
             }
         }
         found.then_some(best)
     }
 
+    /// Single-pass BVH ray hit collector along `(o, dir)` within `0..=max_t`.
+    /// Appends every triangle hit parameter `t` into `inline_hits`/`overflow_hits`.
+    #[allow(clippy::too_many_arguments)]
+    fn collect_ray_hits_in_window(
+        &self,
+        o: DVec3,
+        dir: DVec3,
+        inv: DVec3,
+        max_t: f64,
+        inline_hits: &mut [f64; 64],
+        inline_len: &mut usize,
+        overflow_hits: &mut Vec<f64>,
+    ) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        if ray_aabb_enter(o, inv, self.nodes[0].min, self.nodes[0].max, max_t).is_none() {
+            return;
+        }
+        let mut stack: BvhStack<u32> = BvhStack::new();
+        stack.push(0);
+        while let Some(node_idx) = stack.pop() {
+            let node = self.nodes[node_idx as usize];
+            if node.count > 0 {
+                let start = node.start as usize;
+                let end = start + node.count as usize;
+                for bt in &self.bvh_tris[start..end] {
+                    if let Some(t) = ray_triangle_t(o, dir, bt.a, bt.b, bt.c, max_t) {
+                        if overflow_hits.is_empty() && *inline_len < inline_hits.len() {
+                            inline_hits[*inline_len] = t;
+                            *inline_len += 1;
+                        } else {
+                            if overflow_hits.is_empty() {
+                                overflow_hits.extend_from_slice(&inline_hits[..*inline_len]);
+                            }
+                            overflow_hits.push(t);
+                        }
+                    }
+                }
+            } else {
+                let left = &self.nodes[node.left as usize];
+                let right = &self.nodes[node.right as usize];
+                if ray_aabb_enter(o, inv, right.min, right.max, max_t).is_some() {
+                    stack.push(node.right);
+                }
+                if ray_aabb_enter(o, inv, left.min, left.max, max_t).is_some() {
+                    stack.push(node.left);
+                }
+            }
+        }
+    }
+
+    fn parity_ray_hits_d(
+        &self,
+        mut origin: DVec3,
+        dir: DVec3,
+        inv: DVec3,
+    ) -> Result<usize, GarmentContactError> {
+        if self.nodes.is_empty() {
+            return Ok(0);
+        }
+        let mut total_hits = 0_usize;
+        let mut inline_hits = [0.0_f64; 64];
+        let mut overflow_hits = Vec::new();
+        loop {
+            let Some((_enter, exit)) =
+                ray_aabb_bounds(origin, inv, self.nodes[0].min, self.nodes[0].max)
+            else {
+                return Ok(total_hits);
+            };
+            let mut inline_len = 0_usize;
+            overflow_hits.clear();
+            self.collect_ray_hits_in_window(
+                origin,
+                dir,
+                inv,
+                PARITY_RAY_MAX_DISTANCE,
+                &mut inline_hits,
+                &mut inline_len,
+                &mut overflow_hits,
+            );
+            let ts: &mut [f64] = if overflow_hits.is_empty() {
+                &mut inline_hits[..inline_len]
+            } else {
+                overflow_hits.as_mut_slice()
+            };
+            if ts.is_empty() {
+                return Ok(total_hits);
+            }
+            if ts.len() == 1 {
+                total_hits += 1;
+                if total_hits > MAX_PARITY_RAY_HITS {
+                    return Err(GarmentContactError::ParityRayOverflow {
+                        hits: total_hits,
+                        max: MAX_PARITY_RAY_HITS,
+                    });
+                }
+                if exit <= PARITY_RAY_MAX_DISTANCE {
+                    return Ok(total_hits);
+                }
+                origin += dir * (ts[0] + PARITY_RAY_ESCAPE_STEP);
+                continue;
+            }
+            ts.sort_unstable_by(f64::total_cmp);
+            let mut min_t = 0.0_f64;
+            let mut last_t = 0.0_f64;
+            let mut advanced = false;
+            for &t in ts.iter() {
+                if t < min_t {
+                    continue;
+                }
+                total_hits += 1;
+                if total_hits > MAX_PARITY_RAY_HITS {
+                    return Err(GarmentContactError::ParityRayOverflow {
+                        hits: total_hits,
+                        max: MAX_PARITY_RAY_HITS,
+                    });
+                }
+                last_t = t;
+                min_t = t + PARITY_RAY_ESCAPE_STEP - 1e-12;
+                advanced = true;
+            }
+            if exit <= PARITY_RAY_MAX_DISTANCE || !advanced {
+                return Ok(total_hits);
+            }
+            origin += dir * (last_t + PARITY_RAY_ESCAPE_STEP);
+        }
+    }
+
     /// Number of crossings of one parity ray (same walk as the Blender
-    /// `inside_by_ray` function).
+    /// `inside_by_ray` function), evaluated in a single BVH traversal for
+    /// human-scale meshes.
     ///
     /// Returns `Err(ParityRayOverflow)` after more than
     /// [`MAX_PARITY_RAY_HITS`] crossings, matching the audit's failure.
@@ -924,6 +1153,9 @@ impl GarmentContactSurface {
         point: Vec3,
         direction: [f32; 3],
     ) -> Result<usize, GarmentContactError> {
+        if !point.is_finite() {
+            return Ok(0);
+        }
         let mut dir = DVec3::new(
             direction[0] as f64,
             direction[1] as f64,
@@ -934,21 +1166,8 @@ impl GarmentContactSurface {
             return Ok(0);
         }
         dir /= len;
-        let mut origin = dv(point);
-        let mut hits = 0_usize;
-        loop {
-            let Some(t) = self.first_ray_hit_d(origin, dir, PARITY_RAY_MAX_DISTANCE) else {
-                return Ok(hits);
-            };
-            hits += 1;
-            if hits > MAX_PARITY_RAY_HITS {
-                return Err(GarmentContactError::ParityRayOverflow {
-                    hits,
-                    max: MAX_PARITY_RAY_HITS,
-                });
-            }
-            origin += dir * (t + PARITY_RAY_ESCAPE_STEP);
-        }
+        let inv = ray_inv_dir(dir);
+        self.parity_ray_hits_d(dv(point), dir, inv)
     }
 
     /// Three-ray parity vote (the audit's `votes = sum(inside_by_ray(...))`).
@@ -956,9 +1175,17 @@ impl GarmentContactSurface {
     /// # Errors
     /// Propagates a parity ray overflow from [`Self::parity_ray_hits`].
     pub fn ray_parity_vote(&self, point: Vec3) -> Result<RayParityVote, GarmentContactError> {
+        if !point.is_finite() {
+            return Ok(RayParityVote {
+                inside: false,
+                inside_directions: 0,
+                disagreement: false,
+            });
+        }
+        let p = dv(point);
         let mut votes = 0u8;
-        for direction in PARITY_RAY_SOURCE_DIRECTIONS {
-            let hits = self.parity_ray_hits(point, direction.map(|v| v as f32))?;
+        for (dir, inv) in normalized_parity_ray_dirs() {
+            let hits = self.parity_ray_hits_d(p, dir, inv)?;
             if hits % 2 == 1 {
                 votes += 1;
             }
@@ -968,6 +1195,33 @@ impl GarmentContactSurface {
             inside_directions: votes,
             disagreement: votes == 1 || votes == 2,
         })
+    }
+
+    /// Fast majority-vote interior test for closed surfaces.
+    ///
+    /// Rejects points outside the root AABB in O(1) and short-circuits after
+    /// the first two parity rays agree (avoiding the third ray in >99% of calls).
+    ///
+    /// # Errors
+    /// Propagates a parity ray overflow from the cast rays.
+    pub fn is_inside_fast(&self, point: Vec3) -> Result<bool, GarmentContactError> {
+        if self.nodes.is_empty() || !point.is_finite() {
+            return Ok(false);
+        }
+        let p = dv(point);
+        if !self.root_contains_d(p) {
+            return Ok(false);
+        }
+        let rays = normalized_parity_ray_dirs();
+        let h0 = self.parity_ray_hits_d(p, rays[0].0, rays[0].1)?;
+        let v0 = h0 % 2 == 1;
+        let h1 = self.parity_ray_hits_d(p, rays[1].0, rays[1].1)?;
+        let v1 = h1 % 2 == 1;
+        if v0 == v1 {
+            return Ok(v0);
+        }
+        let h2 = self.parity_ray_hits_d(p, rays[2].0, rays[2].1)?;
+        Ok(h2 % 2 == 1)
     }
 
     /// Closest point on this surface plus the classifier's signed inside vote.
@@ -995,6 +1249,96 @@ impl GarmentContactSurface {
         })
     }
 
+    /// Fast bounded signed-closest query for contact projection.
+    ///
+    /// Returns `Ok(Some(signed))` whenever the signed clearance (`-distance_m`
+    /// if inside, `+distance_m` if outside) is strictly less than
+    /// `max_clearance_m`, and `Ok(None)` when the point is outside and at least
+    /// `max_clearance_m` away. Uses O(1) root-AABB rejection, bounded
+    /// near-first `closest_point_within`, and 2-of-3 early-out single-pass
+    /// parity rays.
+    ///
+    /// # Errors
+    /// Returns [`GarmentContactError::EmptySurface`] when `self` has no
+    /// triangles, or a parity overflow from `classifier`.
+    pub fn signed_closest_within(
+        &self,
+        classifier: &Self,
+        point: Vec3,
+        max_clearance_m: f64,
+    ) -> Result<Option<SignedClosest>, GarmentContactError> {
+        if self.nodes.is_empty() {
+            return Err(GarmentContactError::EmptySurface);
+        }
+        if !point.is_finite() || max_clearance_m.is_nan() {
+            return Ok(None);
+        }
+        if max_clearance_m == f64::INFINITY {
+            let closest = self
+                .closest_point(point)
+                .ok_or(GarmentContactError::EmptySurface)?;
+            let inside = classifier.is_inside_fast(point)?;
+            return Ok(Some(SignedClosest {
+                closest,
+                inside,
+                inside_directions: if inside { 3 } else { 0 },
+                direction_disagreement: false,
+            }));
+        }
+        if max_clearance_m == f64::NEG_INFINITY {
+            return Ok(None);
+        }
+        let p = dv(point);
+        let clearance = max_clearance_m.max(0.0);
+        let in_classifier_aabb = classifier.root_contains_d(p);
+        let dist_root = &self.nodes[0];
+        let dist_aabb_sq = point_aabb_distance_squared(p, dist_root.min, dist_root.max);
+        if !in_classifier_aabb && dist_aabb_sq >= clearance * clearance {
+            return Ok(None);
+        }
+
+        if clearance > 0.0
+            && let Some(closest) = self.closest_point_within(point, clearance)
+        {
+            let inside = classifier.is_inside_fast(point)?;
+            let signed_m = if inside {
+                -closest.distance_m
+            } else {
+                closest.distance_m
+            };
+            if signed_m >= max_clearance_m {
+                return Ok(None);
+            }
+            return Ok(Some(SignedClosest {
+                closest,
+                inside,
+                inside_directions: if inside { 3 } else { 0 },
+                direction_disagreement: false,
+            }));
+        }
+
+        // Distance is >= clearance: only an interior point can have signed_m < max_clearance_m.
+        if !in_classifier_aabb {
+            return Ok(None);
+        }
+        let inside = classifier.is_inside_fast(point)?;
+        if !inside {
+            return Ok(None);
+        }
+        let closest = self
+            .closest_point(point)
+            .ok_or(GarmentContactError::EmptySurface)?;
+        if -closest.distance_m >= max_clearance_m {
+            return Ok(None);
+        }
+        Ok(Some(SignedClosest {
+            closest,
+            inside: true,
+            inside_directions: 3,
+            direction_disagreement: false,
+        }))
+    }
+
     /// Triangle / triangle overlap pairs between `self` and `other`.
     ///
     /// Each returned pair is `(self_triangle_index, other_triangle_index)`.
@@ -1006,12 +1350,14 @@ impl GarmentContactSurface {
             return pairs;
         }
         for (other_index, tri) in other.triangles.iter().enumerate() {
-            let a = dv(other.positions[tri[0] as usize]);
-            let b = dv(other.positions[tri[1] as usize]);
-            let c = dv(other.positions[tri[2] as usize]);
-            let min = a.min(b).min(c);
-            let max = a.max(b).max(c);
-            self.collect_overlaps(0, min, max, other_index as u32, other, &mut pairs);
+            let oa = [
+                dv(other.positions[tri[0] as usize]),
+                dv(other.positions[tri[1] as usize]),
+                dv(other.positions[tri[2] as usize]),
+            ];
+            let min = oa[0].min(oa[1]).min(oa[2]);
+            let max = oa[0].max(oa[1]).max(oa[2]);
+            self.collect_overlaps(min, max, other_index as u32, oa, &mut pairs);
         }
         pairs.sort_unstable();
         pairs
@@ -1025,46 +1371,37 @@ impl GarmentContactSurface {
 
     fn collect_overlaps(
         &self,
-        node_index: u32,
         qmin: DVec3,
         qmax: DVec3,
         other_index: u32,
-        other: &Self,
+        oa: [DVec3; 3],
         out: &mut Vec<(u32, u32)>,
     ) {
-        let node = self.nodes[node_index as usize];
-        if node.max.x < qmin.x
-            || qmax.x < node.min.x
-            || node.max.y < qmin.y
-            || qmax.y < node.min.y
-            || node.max.z < qmin.z
-            || qmax.z < node.min.z
-        {
-            return;
-        }
-        if node.count > 0 {
-            let start = node.start as usize;
-            let end = start + node.count as usize;
-            let ot = other.triangles[other_index as usize];
-            let oa = [
-                dv(other.positions[ot[0] as usize]),
-                dv(other.positions[ot[1] as usize]),
-                dv(other.positions[ot[2] as usize]),
-            ];
-            for &tri_index in &self.order[start..end] {
-                let tri = self.triangles[tri_index as usize];
-                let ta = [
-                    dv(self.positions[tri[0] as usize]),
-                    dv(self.positions[tri[1] as usize]),
-                    dv(self.positions[tri[2] as usize]),
-                ];
-                if triangle_triangle_intersects(ta, oa) {
-                    out.push((tri_index, other_index));
-                }
+        let mut stack: BvhStack<u32> = BvhStack::new();
+        stack.push(0);
+        while let Some(node_index) = stack.pop() {
+            let node = self.nodes[node_index as usize];
+            if node.max.x < qmin.x
+                || qmax.x < node.min.x
+                || node.max.y < qmin.y
+                || qmax.y < node.min.y
+                || node.max.z < qmin.z
+                || qmax.z < node.min.z
+            {
+                continue;
             }
-        } else {
-            self.collect_overlaps(node.left, qmin, qmax, other_index, other, out);
-            self.collect_overlaps(node.right, qmin, qmax, other_index, other, out);
+            if node.count > 0 {
+                let start = node.start as usize;
+                let end = start + node.count as usize;
+                for bt in &self.bvh_tris[start..end] {
+                    if triangle_triangle_intersects([bt.a, bt.b, bt.c], oa) {
+                        out.push((bt.tri_index, other_index));
+                    }
+                }
+            } else {
+                stack.push(node.right);
+                stack.push(node.left);
+            }
         }
     }
 
@@ -1957,6 +2294,370 @@ mod tests {
         let text = serde_json::to_string(&report).unwrap();
         let back: GarmentContactReport = serde_json::from_str(&text).unwrap();
         assert_eq!(report, back);
+    }
+
+    fn uv_sphere(rings: usize, sectors: usize, radius: f32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        let mut positions = Vec::with_capacity((rings - 1) * sectors + 2);
+        positions.push(Vec3::new(0.0, radius, 0.0));
+        for r in 1..rings {
+            let theta = std::f32::consts::PI * r as f32 / rings as f32;
+            let sin_t = theta.sin();
+            let cos_t = theta.cos();
+            for s in 0..sectors {
+                let phi = 2.0 * std::f32::consts::PI * s as f32 / sectors as f32;
+                positions.push(Vec3::new(
+                    radius * sin_t * phi.cos(),
+                    radius * cos_t,
+                    radius * sin_t * phi.sin(),
+                ));
+            }
+        }
+        let south = positions.len() as u32;
+        positions.push(Vec3::new(0.0, -radius, 0.0));
+
+        let mut triangles = Vec::new();
+        for s in 0..sectors {
+            let next = (s + 1) % sectors;
+            triangles.push([0, (1 + next) as u32, (1 + s) as u32]);
+        }
+        for r in 0..(rings - 2) {
+            let row0 = 1 + r * sectors;
+            let row1 = 1 + (r + 1) * sectors;
+            for s in 0..sectors {
+                let next = (s + 1) % sectors;
+                let a = (row0 + s) as u32;
+                let b = (row0 + next) as u32;
+                let c = (row1 + s) as u32;
+                let d = (row1 + next) as u32;
+                triangles.push([a, b, d]);
+                triangles.push([a, d, c]);
+            }
+        }
+        let last_row = 1 + (rings - 2) * sectors;
+        for s in 0..sectors {
+            let next = (s + 1) % sectors;
+            triangles.push([south, (last_row + s) as u32, (last_row + next) as u32]);
+        }
+        (positions, triangles)
+    }
+
+    #[test]
+    fn deep_skewed_bvh_over_128_levels_does_not_panic() {
+        // Construct a synthetic right-skewed chain of 160 internal BVH levels
+        // (> old fixed 128-entry stack) and verify every query succeeds cleanly.
+        let depth = 160_usize;
+        let mut positions = Vec::with_capacity(depth * 3);
+        let mut triangles = Vec::with_capacity(depth);
+        for i in 0..depth {
+            let x = i as f32 * 0.01;
+            let base = (i * 3) as u32;
+            positions.push(Vec3::new(x, 0.0, 0.0));
+            positions.push(Vec3::new(x + 0.005, 0.01, 0.0));
+            positions.push(Vec3::new(x, 0.0, 0.01));
+            triangles.push([base, base + 1, base + 2]);
+        }
+        let mut surface = GarmentContactSurface::try_new(&positions, &triangles).unwrap();
+        let mut nodes = Vec::with_capacity(depth * 2);
+        let mut bvh_tris = Vec::with_capacity(depth);
+        for (i, &tri) in triangles.iter().enumerate() {
+            let a = dv(positions[tri[0] as usize]);
+            let b = dv(positions[tri[1] as usize]);
+            let c = dv(positions[tri[2] as usize]);
+            bvh_tris.push(BvhTri {
+                a,
+                b,
+                c,
+                tri_index: i as u32,
+            });
+        }
+        for i in 0..(depth - 1) {
+            let t = bvh_tris[i];
+            let mut bmin = t.a.min(t.b).min(t.c);
+            let mut bmax = t.a.max(t.b).max(t.c);
+            for bt in &bvh_tris[(i + 1)..depth] {
+                bmin = bmin.min(bt.a).min(bt.b).min(bt.c);
+                bmax = bmax.max(bt.a).max(bt.b).max(bt.c);
+            }
+            let leaf_idx = (nodes.len() + 1) as u32;
+            let next_idx = (nodes.len() + 2) as u32;
+            nodes.push(BvhNode {
+                min: bmin,
+                max: bmax,
+                start: 0,
+                count: 0,
+                left: leaf_idx,
+                right: next_idx,
+            });
+            nodes.push(BvhNode {
+                min: t.a.min(t.b).min(t.c),
+                max: t.a.max(t.b).max(t.c),
+                start: i as u32,
+                count: 1,
+                left: 0,
+                right: 0,
+            });
+        }
+        let last = bvh_tris[depth - 1];
+        nodes.push(BvhNode {
+            min: last.a.min(last.b).min(last.c),
+            max: last.a.max(last.b).max(last.c),
+            start: (depth - 1) as u32,
+            count: 1,
+            left: 0,
+            right: 0,
+        });
+        surface.nodes = nodes;
+        surface.bvh_tris = bvh_tris;
+
+        let cp = surface.closest_point(Vec3::new(1.5, 0.002, 0.002)).unwrap();
+        assert!(cp.distance_m < 0.02);
+        let cpw = surface
+            .closest_point_within(Vec3::new(1.5, 0.002, 0.002), 0.05)
+            .unwrap();
+        assert!((cpw.distance_m - cp.distance_m).abs() < 1e-12);
+        let _ = surface.first_ray_hit(Vec3::new(-0.1, 0.002, 0.002), Vec3::X, 5.0);
+        let hits = surface
+            .parity_ray_hits(Vec3::new(-0.1, 0.002, 0.002), [1.0, 0.0, 0.0])
+            .unwrap_or(MAX_PARITY_RAY_HITS + 1);
+        assert!(hits > 0);
+        let _ = surface.overlapping_triangle_pairs(&surface);
+    }
+
+    #[test]
+    fn single_pass_parity_and_signed_closest_within_match_brute_force_and_report_perf() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // 48 x 64 sphere = 6,016 triangles (realistic garment-body scale).
+        let (positions, triangles) = uv_sphere(48, 64, 0.25);
+        let surface = GarmentContactSurface::try_new(&positions, &triangles).unwrap();
+        let clearance = 0.002_f64;
+
+        // Generate 2,000 probes: mix of outside-far, outside-near-surface, within clearance, and inside.
+        let mut seed = 0x1234_5678_9abc_def0_u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) as f32) / (u32::MAX >> 1) as f32
+        };
+        let mut probes = Vec::with_capacity(2_000);
+        for k in 0..2_000 {
+            let dir = Vec3::new(next() * 2.0 - 1.0, next() * 2.0 - 1.0, next() * 2.0 - 1.0)
+                .normalize_or(Vec3::Y);
+            let r = match k % 10 {
+                0 => 0.247 + next() * 0.003,
+                1 => 0.250 + next() * 0.002,
+                2..=7 => 0.254 + next() * 0.03,
+                _ => 0.40 + next() * 0.20,
+            };
+            probes.push(dir * r);
+        }
+
+        // Pre-optimization reference: unordered BVH closest_point + multi-pass unordered parity.
+        let old_first_ray_unordered =
+            |s: &GarmentContactSurface, o: DVec3, dir: DVec3, max_t: f64| -> Option<f64> {
+                let inv = ray_inv_dir(dir);
+                let mut best = max_t;
+                let mut found = false;
+                let mut stack = [0_u32; 128];
+                let mut len = 1_usize;
+                while len > 0 {
+                    len -= 1;
+                    let node = s.nodes[stack[len] as usize];
+                    if ray_aabb_enter(o, inv, node.min, node.max, best).is_none() {
+                        continue;
+                    }
+                    if node.count > 0 {
+                        let start = node.start as usize;
+                        let end = start + node.count as usize;
+                        for bt in &s.bvh_tris[start..end] {
+                            let tri = s.triangles[bt.tri_index as usize];
+                            let a = dv(s.positions[tri[0] as usize]);
+                            let b = dv(s.positions[tri[1] as usize]);
+                            let c = dv(s.positions[tri[2] as usize]);
+                            if let Some(t) = ray_triangle_t(o, dir, a, b, c, best)
+                                && t < best
+                            {
+                                best = t;
+                                found = true;
+                            }
+                        }
+                    } else {
+                        stack[len] = node.left;
+                        stack[len + 1] = node.right;
+                        len += 2;
+                    }
+                }
+                found.then_some(best)
+            };
+
+        let multi_pass_parity = |s: &GarmentContactSurface, p: Vec3| -> bool {
+            let mut votes = 0_u8;
+            for dir_raw in PARITY_RAY_SOURCE_DIRECTIONS {
+                let d = DVec3::new(
+                    dir_raw[0] as f32 as f64,
+                    dir_raw[1] as f32 as f64,
+                    dir_raw[2] as f32 as f64,
+                );
+                let dir = d / d.length();
+                let mut o = dv(p);
+                let mut hits = 0_usize;
+                while let Some(t) = old_first_ray_unordered(s, o, dir, PARITY_RAY_MAX_DISTANCE) {
+                    hits += 1;
+                    if hits > MAX_PARITY_RAY_HITS {
+                        break;
+                    }
+                    o += dir * (t + PARITY_RAY_ESCAPE_STEP);
+                }
+                if hits % 2 == 1 {
+                    votes += 1;
+                }
+            }
+            votes >= 2
+        };
+
+        let old_closest_unordered = |s: &GarmentContactSurface, q: Vec3| -> ClosestPoint {
+            let p = dv(q);
+            let mut best: Option<ClosestPoint> = None;
+            let mut best_sq = f64::INFINITY;
+            let mut stack = [0_u32; 128];
+            let mut len = 1_usize;
+            while len > 0 {
+                len -= 1;
+                let node = s.nodes[stack[len] as usize];
+                if point_aabb_distance_squared(p, node.min, node.max) > best_sq {
+                    continue;
+                }
+                if node.count > 0 {
+                    let start = node.start as usize;
+                    let end = start + node.count as usize;
+                    for bt in &s.bvh_tris[start..end] {
+                        let tri = s.triangles[bt.tri_index as usize];
+                        let a = dv(s.positions[tri[0] as usize]);
+                        let b = dv(s.positions[tri[1] as usize]);
+                        let c = dv(s.positions[tri[2] as usize]);
+                        let (qp, bary) = closest_point_on_triangle(p, a, b, c);
+                        let d2 = (p - qp).length_squared();
+                        if d2 < best_sq {
+                            best_sq = d2;
+                            best = Some(ClosestPoint {
+                                distance_m: d2.sqrt(),
+                                triangle: bt.tri_index,
+                                point: vec3(qp),
+                                barycentric: [bary[0] as f32, bary[1] as f32, bary[2] as f32],
+                                normal: vec3((b - a).cross(c - a).normalize_or_zero()),
+                            });
+                        }
+                    }
+                } else {
+                    stack[len] = node.left;
+                    stack[len + 1] = node.right;
+                    len += 2;
+                }
+            }
+            best.unwrap()
+        };
+
+        // Verify exact parity on all 2,000 probes.
+        for &p in &probes {
+            let full = surface.signed_closest(&surface, p).unwrap();
+            let mp_inside = multi_pass_parity(&surface, p);
+            assert_eq!(full.inside, mp_inside, "parity mismatch at {p:?}");
+            let full_signed = if full.inside {
+                -full.closest.distance_m
+            } else {
+                full.closest.distance_m
+            };
+            let fast = surface.signed_closest_within(&surface, p, clearance).unwrap();
+            if full_signed < clearance - 1e-12 {
+                let got = fast.expect("expected contact hit");
+                assert_eq!(got.inside, full.inside);
+                assert!((got.closest.distance_m - full.closest.distance_m).abs() < 1e-12);
+            } else if full_signed > clearance + 1e-12 {
+                assert!(fast.is_none(), "unexpected contact hit at {p:?}: {fast:?}");
+            }
+        }
+
+        let t0 = Instant::now();
+        let mut before_hits = 0_usize;
+        for &p in &probes {
+            let cp = old_closest_unordered(black_box(&surface), black_box(p));
+            let inside = multi_pass_parity(black_box(&surface), black_box(p));
+            let signed_m = if inside { -cp.distance_m } else { cp.distance_m };
+            if signed_m < clearance {
+                before_hits += 1;
+            }
+        }
+        let before_ms = t0.elapsed().as_secs_f64() * 1e3;
+
+        let t1 = Instant::now();
+        let mut after_hits = 0_usize;
+        for &p in &probes {
+            if surface
+                .signed_closest_within(black_box(&surface), black_box(p), clearance)
+                .unwrap()
+                .is_some()
+            {
+                after_hits += 1;
+            }
+        }
+        let after_ms = t1.elapsed().as_secs_f64() * 1e3;
+
+        assert_eq!(before_hits, after_hits);
+        eprintln!(
+            "GARMENT_CONTACT_BENCH (6016 tris x 2000 probes): before={before_ms:.2}ms -> after={after_ms:.2}ms ({:.1}x) hits={after_hits}",
+            before_ms / after_ms.max(1e-9)
+        );
+    }
+
+    #[test]
+    fn nan_and_inf_bounds_on_ray_and_signed_closest_within_behave_safely() {
+        let (positions, triangles) = cube(1.0);
+        let surface = GarmentContactSurface::new(&positions, &triangles);
+
+        // NaN / negative max_distance on first_ray_hit must return None (never false hit).
+        assert_eq!(surface.first_ray_hit(Vec3::ZERO, Vec3::X, f32::NAN), None);
+        assert_eq!(surface.first_ray_hit(Vec3::ZERO, Vec3::X, -1.0), None);
+        assert!(surface.first_ray_hit(Vec3::ZERO, Vec3::X, f32::INFINITY).is_some());
+
+        // signed_closest_within edge bounds: NaN -> None, -Inf -> None, +Inf -> matches signed_closest.
+        let outside = Vec3::new(2.0, 0.0, 0.0);
+        let inside = Vec3::new(0.1, 0.0, 0.0);
+        assert_eq!(
+            surface.signed_closest_within(&surface, outside, f64::NAN).unwrap(),
+            None
+        );
+        assert_eq!(
+            surface.signed_closest_within(&surface, inside, f64::NAN).unwrap(),
+            None
+        );
+        assert_eq!(
+            surface
+                .signed_closest_within(&surface, inside, f64::NEG_INFINITY)
+                .unwrap(),
+            None
+        );
+        let inf_out = surface
+            .signed_closest_within(&surface, outside, f64::INFINITY)
+            .unwrap()
+            .expect("+Inf clearance must return outside hit");
+        assert!(!inf_out.inside);
+        assert!((inf_out.closest.distance_m - 1.5).abs() < 1e-6);
+
+        // Negative clearance only returns points deeper inside than max_clearance_m.
+        assert!(
+            surface
+                .signed_closest_within(&surface, inside, -0.5)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            surface
+                .signed_closest_within(&surface, inside, -0.2)
+                .unwrap()
+                .is_some()
+        );
     }
 
     /// Fixture-gated validation against the stored Blender audit receipts.

@@ -1529,7 +1529,7 @@ mod tests {
         slot.attach_dna_v28(&dna).unwrap();
         assert!(slot.dna_v28.is_some());
         let character = DnaV28Character::from_bytes(&dna).unwrap();
-        let raw_count = character.document.definition.raw_control_names.len();
+        let raw_count = character.document().definition.raw_control_names.len();
         assert_eq!(raw_count, RAW_EXPRESSION_COUNT);
         let direct0 = character
             .evaluate_persona_output(&slot.expr_state.raw_expressions[..raw_count], 0)
@@ -1597,9 +1597,9 @@ mod tests {
         };
         let dna = std::fs::read(&path).unwrap();
         let character = DnaV28Character::from_bytes(&dna).unwrap();
-        let raw_count = character.document.definition.raw_control_names.len();
+        let raw_count = character.document().definition.raw_control_names.len();
         assert!(raw_count < RAW_EXPRESSION_COUNT);
-        assert!(character.document.descriptor.lod_count > 1);
+        assert!(character.document().descriptor.lod_count > 1);
 
         let mut slot = PersonaResidentSlot::from_pack(
             "actor_female",
@@ -1632,7 +1632,7 @@ mod tests {
         );
         assert_eq!(
             body.rig_output.joint_deltas.len(),
-            character.document.definition.joint_names.len()
+            character.document().definition.joint_names.len()
         );
     }
 
@@ -1652,7 +1652,7 @@ mod tests {
 
         // Restrict the attached document to one LOD so NearLod1 evaluation fails.
         let mut character = DnaV28Character::from_bytes(&dna).unwrap();
-        character.document.descriptor.lod_count = 1;
+        character.document_mut().descriptor.lod_count = 1;
         slot.dna_v28 = Some(DnaV28Rig::new(character));
         slot.dirty.expression_dirty = true;
         let mut manager = PersonaPlayerManager {
@@ -1692,7 +1692,7 @@ mod tests {
             "from_pack must auto-attach embedded DNA 2.8"
         );
         let character = DnaV28Character::from_bytes(&dna).unwrap();
-        let raw_count = character.document.definition.raw_control_names.len();
+        let raw_count = character.document().definition.raw_control_names.len();
         assert_eq!(
             slot.rig_output,
             character

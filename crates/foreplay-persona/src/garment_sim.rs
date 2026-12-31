@@ -628,6 +628,28 @@ pub struct ClothSimStepReport {
     pub max_speed_mps: f32,
 }
 
+/// Cached contact plane hoisted across inner constraint iterations.
+#[derive(Debug, Clone, Copy)]
+struct HoistedContactPlane {
+    origin: Vec3,
+    normal: Vec3,
+}
+
+/// Reusable scratch buffers for [`ClothSimulator`] to avoid per-substep and
+/// per-iteration heap allocations.
+#[derive(Debug, Clone, Default)]
+struct ClothSimScratch {
+    prev_positions: Vec<Vec3>,
+    rest_areas: Vec<f32>,
+    area_delta: Vec<Vec3>,
+    contact_planes: Vec<Option<HoistedContactPlane>>,
+    contact_probe_positions: Vec<Vec3>,
+    render_buf: Vec<Vec3>,
+    render_delta: Vec<Vec3>,
+    sim_delta: Vec<Vec3>,
+    sim_count: Vec<u32>,
+}
+
 /// Deterministic offline XPBD simulator state.
 #[derive(Debug, Clone)]
 pub struct ClothSimulator {
@@ -641,6 +663,7 @@ pub struct ClothSimulator {
     pub velocities: Vec<Vec3>,
     /// Number of frames simulated.
     pub frame_index: u64,
+    scratch: ClothSimScratch,
 }
 
 impl ClothSimulator {
@@ -677,23 +700,54 @@ impl ClothSimulator {
             ));
         }
         let n = topology.sim_rest_positions.len();
+        let rest_areas = topology
+            .triangles
+            .iter()
+            .map(|&[a, b, c]| {
+                let pa = topology.sim_rest_positions[a as usize];
+                let pb = topology.sim_rest_positions[b as usize];
+                let pc = topology.sim_rest_positions[c as usize];
+                0.5 * (pb - pa).cross(pc - pa).length()
+            })
+            .collect();
+        let scratch = ClothSimScratch {
+            prev_positions: Vec::with_capacity(n),
+            rest_areas,
+            area_delta: Vec::with_capacity(n),
+            contact_planes: Vec::with_capacity(n),
+            contact_probe_positions: Vec::with_capacity(n),
+            render_buf: Vec::with_capacity(topology.render_to_sim.len()),
+            render_delta: Vec::with_capacity(topology.render_to_sim.len()),
+            sim_delta: Vec::with_capacity(n),
+            sim_count: Vec::with_capacity(n),
+        };
         Ok(Self {
             positions: topology.sim_rest_positions.clone(),
             velocities: vec![Vec3::ZERO; n],
             topology,
             config,
             frame_index: 0,
+            scratch,
         })
+    }
+
+    fn fill_render_positions_into(topology: &ClothSimTopology, positions: &[Vec3], out: &mut Vec<Vec3>) {
+        out.clear();
+        out.reserve(topology.render_to_sim.len());
+        for (i, &s) in topology.render_to_sim.iter().enumerate() {
+            out.push(positions[s as usize] + topology.seam_residuals[i]);
+        }
     }
 
     /// Run one frame of substeps against one collider state.
     ///
     /// `distance` is the unwelded head+body distance surface and `classifier`
     /// the welded head+body sign surface — the same pair the audit's
-    /// `measure_garment_contact` is given. Contact projection uses
-    /// [`GarmentContactSurface::signed_closest`] for every sim vertex, then
-    /// removes a `friction` fraction of each contact's tangential displacement
-    /// since the start of that substep.
+    /// `measure_garment_contact` is given. Contact projection uses bounded
+    /// near-first queries ([`GarmentContactSurface::signed_closest_within`])
+    /// with O(1) body-AABB rejection and hoisted contact planes across inner
+    /// iterations, then removes a `friction` fraction of each contact's
+    /// tangential displacement since the start of that substep.
     ///
     /// # Errors
     /// Propagates contact-kernel errors and rejects a non-finite query state.
@@ -716,30 +770,80 @@ impl ClothSimulator {
         let strain_limit_min = self.config.strain_limit_min_ratio;
         let strain_limit_max = self.config.strain_limit_max_ratio;
         let strain_limit_iterations = self.config.strain_limit_iterations as usize;
+        let iterations_per_substep = self.config.iterations_per_substep as usize;
         let mut report = ClothSimStepReport::default();
-        let rest_areas: Vec<f32> = if area_stiffness > 0.0 {
-            self.topology
-                .triangles
-                .iter()
-                .map(|&[a, b, c]| {
+
+        if area_stiffness > 0.0 && self.scratch.rest_areas.len() != self.topology.triangles.len() {
+            self.scratch.rest_areas.clear();
+            self.scratch
+                .rest_areas
+                .extend(self.topology.triangles.iter().map(|&[a, b, c]| {
                     let pa = self.topology.sim_rest_positions[a as usize];
                     let pb = self.topology.sim_rest_positions[b as usize];
                     let pc = self.topology.sim_rest_positions[c as usize];
                     0.5 * (pb - pa).cross(pc - pa).length()
-                })
-                .collect()
+                }));
+        }
+
+        // Expand detection margin when hoisting contact planes across multiple inner iterations.
+        let hoist_margin = if iterations_per_substep > 1 {
+            (self.config.max_speed_mps * dh).clamp(0.001, 0.01) as f64
         } else {
-            Vec::new()
+            0.0
         };
+        let hoist_detect_radius = clearance + hoist_margin;
+        let hoist_safe_disp_sq = (hoist_margin as f32) * (hoist_margin as f32);
 
         for _ in 0..substeps {
-            let prev = self.positions.clone();
+            self.scratch.prev_positions.clear();
+            self.scratch
+                .prev_positions
+                .extend_from_slice(&self.positions);
             for i in 0..n {
                 self.velocities[i] += gravity * dh;
                 self.positions[i] += self.velocities[i] * dh;
             }
 
-            for _iteration in 0..self.config.iterations_per_substep {
+            if iterations_per_substep > 1 {
+                self.scratch.contact_planes.clear();
+                self.scratch.contact_planes.resize(n, None);
+                self.scratch.contact_probe_positions.clear();
+                self.scratch
+                    .contact_probe_positions
+                    .extend_from_slice(&self.positions);
+                for (i, &point) in self.positions.iter().enumerate() {
+                    if !point.is_finite() {
+                        return Err(ClothSimError::Topology(format!(
+                            "non-finite position at sim vertex {i}"
+                        )));
+                    }
+                    if let Some(signed) =
+                        distance.signed_closest_within(classifier, point, hoist_detect_radius)?
+                    {
+                        let mut dir = point - signed.closest.point;
+                        if signed.inside {
+                            dir = -dir;
+                        }
+                        let mut len = dir.length();
+                        if len <= 1e-12 {
+                            dir = signed.closest.normal;
+                            if signed.inside {
+                                dir = -dir;
+                            }
+                            len = dir.length();
+                        }
+                        if len > 1e-12 && len.is_finite() {
+                            self.scratch.contact_planes[i] = Some(HoistedContactPlane {
+                                origin: signed.closest.point,
+                                normal: dir / len,
+                            });
+                        }
+                    }
+                }
+            }
+
+            for iteration in 0..iterations_per_substep {
+                let is_final_iter = iteration + 1 == iterations_per_substep;
                 // Structural distance constraints, in deterministic edge order.
                 for (ci, [a, b]) in self.topology.edges.iter().enumerate() {
                     let (a, b) = (*a as usize, *b as usize);
@@ -776,7 +880,12 @@ impl ClothSimulator {
                 }
                 if area_stiffness > 0.0 {
                     for _ in 0..area_iterations {
-                        let mut delta = vec![Vec3::ZERO; n];
+                        if self.scratch.area_delta.len() != n {
+                            self.scratch.area_delta.clear();
+                            self.scratch.area_delta.resize(n, Vec3::ZERO);
+                        } else {
+                            self.scratch.area_delta.fill(Vec3::ZERO);
+                        }
                         for (ti, &[ia, ib, ic]) in self.topology.triangles.iter().enumerate() {
                             let (a, b, c) = (ia as usize, ib as usize, ic as usize);
                             let pa = self.positions[a];
@@ -784,7 +893,7 @@ impl ClothSimulator {
                             let pc = self.positions[c];
                             let n = (pb - pa).cross(pc - pa);
                             let area = 0.5 * n.length();
-                            let rest = rest_areas[ti];
+                            let rest = self.scratch.rest_areas[ti];
                             if area <= 1e-12 || rest <= 1e-12 {
                                 continue;
                             }
@@ -811,12 +920,12 @@ impl ClothSimulator {
                             let dc = -gc * scale;
                             // Accumulate rather than apply in triangle order so the
                             // Jacobi area step does not depend on triangle order.
-                            delta[a] += da;
-                            delta[b] += db;
-                            delta[c] += dc;
+                            self.scratch.area_delta[a] += da;
+                            self.scratch.area_delta[b] += db;
+                            self.scratch.area_delta[c] += dc;
                         }
                         // Apply after the loop so every triangle sees the same state.
-                        for (p, d) in self.positions.iter_mut().zip(delta) {
+                        for (p, &d) in self.positions.iter_mut().zip(&self.scratch.area_delta) {
                             *p += d;
                         }
                     }
@@ -831,32 +940,98 @@ impl ClothSimulator {
                             "non-finite position at sim vertex {i}"
                         )));
                     }
-                    let signed = distance.signed_closest(classifier, point)?;
-                    let distance_m = signed.closest.distance_m;
-                    let signed_m = if signed.inside {
-                        -distance_m
+                    let (nrm, signed_m) = if iterations_per_substep > 1 {
+                        let moved_too_far = (point - self.scratch.contact_probe_positions[i])
+                            .length_squared()
+                            > hoist_safe_disp_sq;
+                        if let Some(plane) = self.scratch.contact_planes[i]
+                            && !moved_too_far
+                            && !is_final_iter
+                        {
+                            let sm = (point - plane.origin).dot(plane.normal) as f64;
+                            if sm >= clearance {
+                                continue;
+                            }
+                            (plane.normal, sm)
+                        } else if self.scratch.contact_planes[i].is_none() && !moved_too_far {
+                            continue;
+                        } else {
+                            let query_radius = if is_final_iter {
+                                clearance
+                            } else {
+                                hoist_detect_radius
+                            };
+                            let Some(signed) =
+                                distance.signed_closest_within(classifier, point, query_radius)?
+                            else {
+                                if !is_final_iter {
+                                    self.scratch.contact_planes[i] = None;
+                                    self.scratch.contact_probe_positions[i] = point;
+                                }
+                                continue;
+                            };
+                            let sm = if signed.inside {
+                                -signed.closest.distance_m
+                            } else {
+                                signed.closest.distance_m
+                            };
+                            let mut dir = point - signed.closest.point;
+                            if signed.inside {
+                                dir = -dir;
+                            }
+                            let mut len = dir.length();
+                            if len <= 1e-12 {
+                                dir = signed.closest.normal;
+                                if signed.inside {
+                                    dir = -dir;
+                                }
+                                len = dir.length();
+                            }
+                            if len <= 1e-12 || !len.is_finite() {
+                                continue;
+                            }
+                            let nrm = dir / len;
+                            self.scratch.contact_planes[i] = Some(HoistedContactPlane {
+                                origin: signed.closest.point,
+                                normal: nrm,
+                            });
+                            self.scratch.contact_probe_positions[i] = point;
+                            if sm >= clearance {
+                                continue;
+                            }
+                            (nrm, sm)
+                        }
                     } else {
-                        distance_m
-                    };
-                    if signed_m >= clearance {
-                        continue;
-                    }
-                    let mut dir = point - signed.closest.point;
-                    if signed.inside {
-                        dir = -dir;
-                    }
-                    let mut len = dir.length();
-                    if len <= 1e-12 {
-                        dir = signed.closest.normal;
+                        let Some(signed) =
+                            distance.signed_closest_within(classifier, point, clearance)?
+                        else {
+                            continue;
+                        };
+                        let sm = if signed.inside {
+                            -signed.closest.distance_m
+                        } else {
+                            signed.closest.distance_m
+                        };
+                        if sm >= clearance {
+                            continue;
+                        }
+                        let mut dir = point - signed.closest.point;
                         if signed.inside {
                             dir = -dir;
                         }
-                        len = dir.length();
-                    }
-                    if len <= 1e-12 || !len.is_finite() {
-                        continue;
-                    }
-                    let nrm = dir / len;
+                        let mut len = dir.length();
+                        if len <= 1e-12 {
+                            dir = signed.closest.normal;
+                            if signed.inside {
+                                dir = -dir;
+                            }
+                            len = dir.length();
+                        }
+                        if len <= 1e-12 || !len.is_finite() {
+                            continue;
+                        }
+                        (dir / len, sm)
+                    };
                     let correction = (clearance - signed_m) as f32;
                     if signed_m < 0.0 {
                         report.max_penetration_mm =
@@ -866,7 +1041,7 @@ impl ClothSimulator {
                     report.contact_responses += 1;
 
                     if friction > 0.0 {
-                        let delta = self.positions[i] - prev[i];
+                        let delta = self.positions[i] - self.scratch.prev_positions[i];
                         let tangential = delta - nrm * delta.dot(nrm);
                         if tangential.length_squared() > 1e-18 {
                             self.positions[i] -= tangential * friction;
@@ -912,7 +1087,7 @@ impl ClothSimulator {
             }
 
             // Recover velocity from the constrained displacement.
-            for (i, &previous) in prev.iter().enumerate() {
+            for (i, &previous) in self.scratch.prev_positions.iter().enumerate() {
                 let mut v = (self.positions[i] - previous) / dh;
                 let speed = v.length();
                 if speed > self.config.max_speed_mps {
@@ -958,15 +1133,29 @@ impl ClothSimulator {
         let n = self.positions.len();
         let mut total = 0_usize;
         for _ in 0..iterations {
-            let render = self.render_positions();
-            let mut delta = vec![Vec3::ZERO; render.len()];
+            Self::fill_render_positions_into(
+                &self.topology,
+                &self.positions,
+                &mut self.scratch.render_buf,
+            );
+            let rlen = self.scratch.render_buf.len();
+            if self.scratch.render_delta.len() != rlen {
+                self.scratch.render_delta.clear();
+                self.scratch.render_delta.resize(rlen, Vec3::ZERO);
+            } else {
+                self.scratch.render_delta.fill(Vec3::ZERO);
+            }
             let mut hits = 0_usize;
             let mut consider = |point: Vec3,
                                 indices: &[usize],
                                 weights: &[f32],
                                 delta: &mut [Vec3]|
              -> Result<(), ClothSimError> {
-                let signed = distance.signed_closest(classifier, point)?;
+                let Some(signed) =
+                    distance.signed_closest_within(classifier, point, clearance)?
+                else {
+                    return Ok(());
+                };
                 let signed_m = if signed.inside {
                     -signed.closest.distance_m
                 } else {
@@ -1000,31 +1189,44 @@ impl ClothSimulator {
                 hits += 1;
                 Ok(())
             };
+            let render = &self.scratch.render_buf;
+            let delta = &mut self.scratch.render_delta;
             for tri in render_triangles {
                 let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
                 let pa = render[a];
                 let pb = render[b];
                 let pc = render[c];
                 let weights3 = [1.0_f32 / 3.0; 3];
-                consider((pa + pb + pc) / 3.0, &[a, b, c], &weights3, &mut delta)?;
+                consider((pa + pb + pc) / 3.0, &[a, b, c], &weights3, delta)?;
                 let weights2 = [0.5_f32; 2];
-                consider((pa + pb) * 0.5, &[a, b], &weights2, &mut delta)?;
-                consider((pb + pc) * 0.5, &[b, c], &weights2, &mut delta)?;
-                consider((pc + pa) * 0.5, &[c, a], &weights2, &mut delta)?;
+                consider((pa + pb) * 0.5, &[a, b], &weights2, delta)?;
+                consider((pb + pc) * 0.5, &[b, c], &weights2, delta)?;
+                consider((pc + pa) * 0.5, &[c, a], &weights2, delta)?;
             }
             if hits == 0 {
                 break;
             }
-            let mut sim_delta = vec![Vec3::ZERO; n];
-            let mut sim_count = vec![0_u32; n];
-            for (i, d) in delta.iter().enumerate() {
+            if self.scratch.sim_delta.len() != n {
+                self.scratch.sim_delta.clear();
+                self.scratch.sim_delta.resize(n, Vec3::ZERO);
+            } else {
+                self.scratch.sim_delta.fill(Vec3::ZERO);
+            }
+            if self.scratch.sim_count.len() != n {
+                self.scratch.sim_count.clear();
+                self.scratch.sim_count.resize(n, 0);
+            } else {
+                self.scratch.sim_count.fill(0);
+            }
+            for (i, d) in self.scratch.render_delta.iter().enumerate() {
                 let s = self.topology.render_to_sim[i] as usize;
-                sim_delta[s] += *d;
-                sim_count[s] += 1;
+                self.scratch.sim_delta[s] += *d;
+                self.scratch.sim_count[s] += 1;
             }
             for s in 0..n {
-                if sim_count[s] > 0 {
-                    self.positions[s] += sim_delta[s] / sim_count[s] as f32;
+                if self.scratch.sim_count[s] > 0 {
+                    self.positions[s] +=
+                        self.scratch.sim_delta[s] / self.scratch.sim_count[s] as f32;
                 }
             }
             total += hits;
@@ -1060,11 +1262,22 @@ impl ClothSimulator {
         let n = self.positions.len();
         let mut total = 0_usize;
         for _ in 0..iterations {
-            let render = self.render_positions();
-            let mut sim_delta = vec![Vec3::ZERO; n];
+            Self::fill_render_positions_into(
+                &self.topology,
+                &self.positions,
+                &mut self.scratch.render_buf,
+            );
+            if self.scratch.sim_delta.len() != n {
+                self.scratch.sim_delta.clear();
+                self.scratch.sim_delta.resize(n, Vec3::ZERO);
+            } else {
+                self.scratch.sim_delta.fill(Vec3::ZERO);
+            }
             let mut hits = 0_usize;
-            for (i, &point) in render.iter().enumerate() {
-                let signed = distance.signed_closest(classifier, point)?;
+            for (i, &point) in self.scratch.render_buf.iter().enumerate() {
+                let Some(signed) = distance.signed_closest_within(classifier, point, target)? else {
+                    continue;
+                };
                 let signed_m = if signed.inside {
                     -signed.closest.distance_m
                 } else {
@@ -1090,15 +1303,15 @@ impl ClothSimulator {
                 }
                 let push = dir / len * ((target - signed_m) as f32);
                 let s = self.topology.render_to_sim[i] as usize;
-                if push.length_squared() > sim_delta[s].length_squared() {
-                    sim_delta[s] = push;
+                if push.length_squared() > self.scratch.sim_delta[s].length_squared() {
+                    self.scratch.sim_delta[s] = push;
                 }
                 hits += 1;
             }
             if hits == 0 {
                 break;
             }
-            for (s, delta) in sim_delta.iter().enumerate() {
+            for (s, delta) in self.scratch.sim_delta.iter().enumerate() {
                 if delta.length_squared() > 0.0 {
                     self.positions[s] += *delta;
                 }
@@ -1356,6 +1569,306 @@ mod tests {
         // The zero seam residual makes render == sim exactly.
         assert_eq!(before, topo.sim_rest_positions);
         assert_eq!(after.len(), 4);
+    }
+
+    #[test]
+    fn cloth_sim_step_parity_reuses_scratch_and_reports_perf() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // Closed 32x48 torso-scale sphere (2,976 tris) + 32x32 draping cloth sheet (1,024 verts).
+        let (rings, sectors, radius) = (32_usize, 48_usize, 0.20_f32);
+        let mut body_pos = Vec::with_capacity((rings - 1) * sectors + 2);
+        body_pos.push(Vec3::new(0.0, radius, 0.0));
+        for r in 1..rings {
+            let theta = std::f32::consts::PI * r as f32 / rings as f32;
+            for s in 0..sectors {
+                let phi = 2.0 * std::f32::consts::PI * s as f32 / sectors as f32;
+                body_pos.push(Vec3::new(
+                    radius * theta.sin() * phi.cos(),
+                    radius * theta.cos(),
+                    radius * theta.sin() * phi.sin(),
+                ));
+            }
+        }
+        let south = body_pos.len() as u32;
+        body_pos.push(Vec3::new(0.0, -radius, 0.0));
+        let mut body_tris = Vec::new();
+        for s in 0..sectors {
+            let next = (s + 1) % sectors;
+            body_tris.push([0, (1 + next) as u32, (1 + s) as u32]);
+        }
+        for r in 0..(rings - 2) {
+            let r0 = 1 + r * sectors;
+            let r1 = 1 + (r + 1) * sectors;
+            for s in 0..sectors {
+                let next = (s + 1) % sectors;
+                body_tris.push([(r0 + s) as u32, (r0 + next) as u32, (r1 + next) as u32]);
+                body_tris.push([(r0 + s) as u32, (r1 + next) as u32, (r1 + s) as u32]);
+            }
+        }
+        let last_row = 1 + (rings - 2) * sectors;
+        for s in 0..sectors {
+            let next = (s + 1) % sectors;
+            body_tris.push([south, (last_row + s) as u32, (last_row + next) as u32]);
+        }
+        let surface = GarmentContactSurface::new(&body_pos, &body_tris);
+
+        // 32 x 32 cloth sheet hovering just above the sphere with center dipping into contact.
+        let grid = 32_usize;
+        let mut cloth_pos = Vec::with_capacity(grid * grid);
+        let mut cloth_tris = Vec::with_capacity((grid - 1) * (grid - 1) * 2);
+        for iy in 0..grid {
+            for ix in 0..grid {
+                let x = (ix as f32 / (grid - 1) as f32 - 0.5) * 0.45;
+                let z = (iy as f32 / (grid - 1) as f32 - 0.5) * 0.45;
+                cloth_pos.push(Vec3::new(x, radius - 0.002, z));
+            }
+        }
+        for iy in 0..(grid - 1) {
+            for ix in 0..(grid - 1) {
+                let v = (iy * grid + ix) as u32;
+                cloth_tris.push([v, v + 1, v + grid as u32]);
+                cloth_tris.push([v + 1, v + grid as u32 + 1, v + grid as u32]);
+            }
+        }
+        let topo = ClothSimTopology::from_parts(
+            cloth_pos,
+            cloth_tris,
+            (0..(grid * grid) as u32).collect(),
+            vec![Vec3::ZERO; grid * grid],
+        )
+        .unwrap();
+
+        let cfg = ClothSimConfig {
+            substeps: 4,
+            iterations_per_substep: 1,
+            clearance_m: 0.001,
+            ..ClothSimConfig::default()
+        };
+        let mut sim = ClothSimulator::new(topo.clone(), cfg.clone()).unwrap();
+        let report = sim.step(&surface, &surface).unwrap();
+        assert!(report.contact_responses > 0);
+        // Verify zero scratch reallocation on second step.
+        let prev_ptr = sim.scratch.prev_positions.as_ptr();
+        sim.step(&surface, &surface).unwrap();
+        assert_eq!(sim.scratch.prev_positions.as_ptr(), prev_ptr);
+
+        // Verify parity of 1-iteration step vs brute-force signed_closest contact loop.
+        let mut sim_opt = ClothSimulator::new(topo.clone(), cfg.clone()).unwrap();
+        let mut sim_ref = ClothSimulator::new(topo.clone(), cfg.clone()).unwrap();
+        let t_opt = Instant::now();
+        sim_opt
+            .step(black_box(&surface), black_box(&surface))
+            .unwrap();
+        let opt_step_ms = t_opt.elapsed().as_secs_f64() * 1e3;
+        // Run exact brute-force signed_closest contact on sim_ref for 1 frame.
+        let t_ref = Instant::now();
+        {
+            let dh = cfg.dt_s / cfg.substeps as f32;
+            let gravity = Vec3::from_array(cfg.gravity_mps2);
+            let alpha_bend = cfg.bend_compliance_m_per_n / (dh * dh);
+            let clearance = cfg.clearance_m as f64;
+            for _ in 0..cfg.substeps {
+                let prev = sim_ref.positions.clone();
+                for (pos, vel) in sim_ref.positions.iter_mut().zip(&mut sim_ref.velocities) {
+                    *vel += gravity * dh;
+                    *pos += *vel * dh;
+                }
+                for (ci, [a, b]) in sim_ref.topology.edges.iter().enumerate() {
+                    let (a, b) = (*a as usize, *b as usize);
+                    let delta = sim_ref.positions[a] - sim_ref.positions[b];
+                    let len = delta.length();
+                    if len > 1e-12 {
+                        let corr = len - sim_ref.topology.edge_rest_lengths[ci];
+                        let nrm = delta / len;
+                        sim_ref.positions[a] -= nrm * (0.5 * corr);
+                        sim_ref.positions[b] += nrm * (0.5 * corr);
+                    }
+                }
+                for (ci, [a, b]) in sim_ref.topology.bend_pairs.iter().enumerate() {
+                    let (a, b) = (*a as usize, *b as usize);
+                    let delta = sim_ref.positions[a] - sim_ref.positions[b];
+                    let len = delta.length();
+                    if len > 1e-12 {
+                        let c = (len - sim_ref.topology.bend_rest_lengths[ci]) as f64;
+                        let corr = c / (2.0 + alpha_bend as f64);
+                        let nrm = delta / len;
+                        sim_ref.positions[a] -= nrm * (corr as f32);
+                        sim_ref.positions[b] += nrm * (corr as f32);
+                    }
+                }
+                for (pos, &prev_pos) in sim_ref.positions.iter_mut().zip(&prev) {
+                    let point = *pos;
+                    let signed = surface.signed_closest(&surface, point).unwrap();
+                    let signed_m = if signed.inside {
+                        -signed.closest.distance_m
+                    } else {
+                        signed.closest.distance_m
+                    };
+                    if signed_m >= clearance {
+                        continue;
+                    }
+                    let mut dir = point - signed.closest.point;
+                    if signed.inside {
+                        dir = -dir;
+                    }
+                    let mut len = dir.length();
+                    if len <= 1e-12 {
+                        dir = signed.closest.normal;
+                        if signed.inside {
+                            dir = -dir;
+                        }
+                        len = dir.length();
+                    }
+                    if len > 1e-12 && len.is_finite() {
+                        let nrm = dir / len;
+                        *pos += nrm * ((clearance - signed_m) as f32);
+                        if cfg.friction > 0.0 {
+                            let delta = *pos - prev_pos;
+                            let tangential = delta - nrm * delta.dot(nrm);
+                            if tangential.length_squared() > 1e-18 {
+                                *pos -= tangential * cfg.friction;
+                            }
+                        }
+                    }
+                }
+                for (i, &previous) in prev.iter().enumerate() {
+                    let mut v = (sim_ref.positions[i] - previous) / dh;
+                    let speed = v.length();
+                    if speed > cfg.max_speed_mps {
+                        v *= cfg.max_speed_mps / speed;
+                    }
+                    sim_ref.velocities[i] = v;
+                }
+            }
+        }
+        let ref_step_ms = t_ref.elapsed().as_secs_f64() * 1e3;
+        let max_pos_diff = sim_opt
+            .positions
+            .iter()
+            .zip(&sim_ref.positions)
+            .fold(0.0_f32, |m, (a, b)| m.max((*a - *b).length()));
+        assert!(max_pos_diff < 1e-6, "cloth sim parity diff {max_pos_diff}");
+
+        // Also test multi-iteration hoisted contact planes + report timing.
+        let cfg_multi = ClothSimConfig {
+            substeps: 4,
+            iterations_per_substep: 4,
+            clearance_m: 0.001,
+            ..ClothSimConfig::default()
+        };
+        let mut sim_multi = ClothSimulator::new(topo, cfg_multi).unwrap();
+        let t0 = Instant::now();
+        let multi_report = sim_multi
+            .step(black_box(&surface), black_box(&surface))
+            .unwrap();
+        let multi_ms = t0.elapsed().as_secs_f64() * 1e3;
+        assert!(multi_report.contact_responses > 0);
+        for p in &sim_multi.positions {
+            let s = surface.signed_closest(&surface, *p).unwrap();
+            let sm = if s.inside {
+                -s.closest.distance_m
+            } else {
+                s.closest.distance_m
+            };
+            assert!(sm >= 0.0005, "multi-iter vertex penetrated: {sm}");
+        }
+        eprintln!(
+            "CLOTH_SIM_BENCH (1024v / 2976t): 4x1 ref_signed_closest={ref_step_ms:.2}ms -> opt={opt_step_ms:.2}ms ({:.1}x) | 4x4 hoisted={multi_ms:.2}ms max_pos_diff={max_pos_diff:.2e}",
+            ref_step_ms / opt_step_ms.max(1e-9)
+        );
+    }
+
+    #[test]
+    fn hoisted_contact_planes_prevent_penetration_in_concave_l_corner() {
+        // Build a closed L-shaped solid (concave 90-degree crease at x = 0, y = 0):
+        // Cross-section in XY is union of [-0.5, 0.5] x [-0.5, 0.0] (floor face A at y = 0)
+        // and [-0.5, 0.0] x [0.0, 0.5] (vertical wall face B at x = 0), extruded along Z in [-0.5, 0.5].
+        let poly: [[f32; 2]; 6] = [
+            [-0.5, -0.5],
+            [0.5, -0.5],
+            [0.5, 0.0],
+            [0.0, 0.0],
+            [0.0, 0.5],
+            [-0.5, 0.5],
+        ];
+        let mut positions = Vec::with_capacity(12);
+        for &[x, y] in &poly {
+            positions.push(Vec3::new(x, y, -0.5));
+        }
+        for &[x, y] in &poly {
+            positions.push(Vec3::new(x, y, 0.5));
+        }
+        // Closed triangulated prism (back cap, front cap, and 6 rectangular side walls).
+        let mut triangles: Vec<[u32; 3]> = vec![
+            // Back cap (z = -0.5)
+            [0, 2, 1],
+            [0, 3, 2],
+            [0, 4, 3],
+            [0, 5, 4],
+            // Front cap (z = +0.5)
+            [6, 7, 8],
+            [6, 8, 9],
+            [6, 9, 10],
+            [6, 10, 11],
+        ];
+        for i in 0..6_u32 {
+            let next = (i + 1) % 6;
+            triangles.push([i, next, 6 + next]);
+            triangles.push([i, 6 + next, 6 + i]);
+        }
+        let surface = GarmentContactSurface::new(&positions, &triangles);
+        // Sanity-check the concave interior region (x > 0, y > 0) is outside, and both legs are inside.
+        assert!(!surface.ray_parity_vote(Vec3::new(0.05, 0.05, 0.0)).unwrap().inside);
+        assert!(surface.ray_parity_vote(Vec3::new(0.2, -0.2, 0.0)).unwrap().inside);
+        assert!(surface.ray_parity_vote(Vec3::new(-0.2, 0.2, 0.0)).unwrap().inside);
+
+        // Place a cloth triangle whose corner vertex 0 starts right above floor face A
+        // (y = 0.0005, x = 0.004 -> caches face A's +Y plane), while vertices 1 and 2 pull it
+        // laterally in -X (distance < hoist_margin) into vertical wall face B (x < 0) during
+        // inner stretch iterations.
+        let rest = vec![
+            Vec3::new(0.004, 0.0005, 0.0),
+            Vec3::new(-0.002, 0.002, 0.0),
+            Vec3::new(0.004, 0.004, 0.01),
+        ];
+        let mut topo = ClothSimTopology::from_parts(
+            rest,
+            vec![[0, 1, 2]],
+            vec![0, 1, 2],
+            vec![Vec3::ZERO; 3],
+        )
+        .unwrap();
+        // Tighten edge (0, 1) rest length so inner stretch iterations pull vertex 0 across x = 0 into wall B.
+        topo.edge_rest_lengths[0] = 0.001;
+
+        let cfg = ClothSimConfig {
+            substeps: 4,
+            iterations_per_substep: 4,
+            gravity_mps2: [0.0, 0.0, 0.0],
+            clearance_m: 0.001,
+            friction: 0.0,
+            damping: 0.0,
+            ..ClothSimConfig::default()
+        };
+        let mut sim = ClothSimulator::new(topo, cfg).unwrap();
+        for _ in 0..3 {
+            sim.step(&surface, &surface).unwrap();
+            for &p in &sim.positions {
+                let s = surface.signed_closest(&surface, p).unwrap();
+                let signed_m = if s.inside {
+                    -s.closest.distance_m
+                } else {
+                    s.closest.distance_m
+                };
+                assert!(
+                    !s.inside && signed_m >= 0.0009,
+                    "concave L-corner vertex penetrated or violated clearance: p={p:?} inside={} signed_m={signed_m}",
+                    s.inside
+                );
+            }
+        }
     }
 
     // ---------------------------------------------------------------------
