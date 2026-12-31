@@ -1546,7 +1546,7 @@ impl Crowd {
                 return true;
             }
             let stay = if leisure { 14.0 + 30.0 * w.rand() } else { STAYS };
-            let long = hands.map_or(stay, |h| h.start(&self.stands, &spot, stay));
+            let long = hands.map_or(stay, |h| h.start(&self.stands, &spot, sling, stay));
             w.errand = Some(Errand { spot, at_it: Some((0.0, long)) });
             w.body.step(&Senses { wish: Move::Use, ..Senses::default() }, true, 0.0);
         }
@@ -2697,8 +2697,8 @@ impl PersonBody {
         if can_aside_thing {
             if let (Some(Errand { spot, at_it: Some((since, long)) }), Some(hands), Some(l)) = (w.errand, &mut self.hands, &*lod) {
                 // (abed, or there before their body was)
-                if !hands.is_at(&spot) {
-                    hands.start(stands, &spot, if w.bed.is_some() { 7200.0 } else { long });
+                if !hands.is_at(&spot, w.sling) {
+                    hands.start(stands, &spot, w.sling, if w.bed.is_some() { 7200.0 } else { long });
                 }
                 if let Some(plan) = hands.prepare(stands, &spot, since, close) {
                     if plan.share >= 1.0 {
@@ -2757,8 +2757,8 @@ impl PersonBody {
             plan.finish(&mut self.body, t, Some(&laid.moved(here))).map(|(d, _)| d).unwrap_or_default()
         } else if let (Some(Errand { spot, at_it: Some((since, long)) }), Some(hands)) = (w.errand, &mut self.hands) {
             // (abed, or there before their body was)
-            if !hands.is_at(&spot) {
-                hands.start(stands, &spot, if w.bed.is_some() { 7200.0 } else { long });
+            if !hands.is_at(&spot, w.sling) {
+                hands.start(stands, &spot, w.sling, if w.bed.is_some() { 7200.0 } else { long });
             }
             hands.draws(&mut self.body, stands, &spot, since, t, &laid.moved(here), close)
         } else {
