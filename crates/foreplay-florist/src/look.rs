@@ -264,7 +264,7 @@ impl Heap {
         let mut whose: Vec<((PatchId, SlotKey), Range<u32>)> = Vec::new();
         for p in all {
             let models: Vec<Vec<Option<u32>>> = p
-                .models
+                .models()
                 .iter()
                 .map(|m| {
                     let shape = Arc::as_ptr(&m.grown) as usize;
@@ -292,11 +292,11 @@ impl Heap {
                         .collect()
                 })
                 .collect();
-            for s in &p.stands {
+            for s in p.stands() {
                 if s.place.size <= 0.0 {
                     continue;
                 }
-                let m = &p.models[s.model as usize];
+                let m = &p.models()[s.model as usize];
                 let base = matrix(&s.place);
                 let own = (s.place.key ^ (s.place.key >> 32)) as u32;
                 let from = instances.len() as u32;
@@ -743,7 +743,7 @@ impl Painter {
     fn lay_turf(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, world: &World, at: Vec2) -> Result<(), ScatterError> {
         let map = &world.map;
         let mut planted = Planted::default();
-        planted.models = self
+        *planted.models_mut() = self
             .turf_kinds
             .iter()
             .map(|g| crate::world::Model { grown: g.clone(), dyes: vec![None], shape: Arc::as_ptr(g) as u64 })
@@ -779,7 +779,7 @@ impl Painter {
                     let up = foreplay_bouquet::Ground::normal(&**map, p.x, p.y);
                     let turn = bevy_math::Quat::from_rotation_arc(Vec3::Y, Vec3::Y.lerp(up, 0.6).normalize())
                         * bevy_math::Quat::from_rotation_y(c(4) * std::f32::consts::TAU);
-                    planted.stands.push(crate::world::Stand {
+                    planted.stands_mut().push(crate::world::Stand {
                         model: (c(5) * self.turf_kinds.len() as f32) as u32,
                         place: foreplay_bouquet::Place {
                             key: 0,

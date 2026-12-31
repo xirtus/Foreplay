@@ -43,8 +43,6 @@ pub struct Stand {
 /// 2D XZ CSR cell grid for fast [`World::pick`] queries.
 #[derive(Clone, Debug, Default)]
 struct PickGrid {
-    stands_len: usize,
-    models_len: usize,
     origin_x: f32,
     origin_z: f32,
     cell: f32,
@@ -58,6 +56,12 @@ struct PickGrid {
 #[derive(Debug, Default)]
 struct PickCache(OnceLock<PickGrid>);
 
+impl PickCache {
+    fn clear(&mut self) {
+        self.0.take();
+    }
+}
+
 impl Clone for PickCache {
     fn clone(&self) -> Self {
         Self(OnceLock::new())
@@ -68,8 +72,8 @@ impl Clone for PickCache {
 #[derive(Clone, Debug, Default)]
 pub struct Planted {
     pub id: PatchId,
-    pub models: Vec<Model>,
-    pub stands: Vec<Stand>,
+    models: Vec<Model>,
+    stands: Vec<Stand>,
     /// What could not be grown and why, in words.
     pub trouble: Vec<String>,
     /// Places whose thing is still growing.
@@ -83,6 +87,30 @@ pub struct Planted {
 }
 
 impl Planted {
+    /// Models referenced by [`Self::stands`].
+    #[must_use]
+    pub fn models(&self) -> &[Model] {
+        &self.models
+    }
+
+    /// Mutable access to [`Self::models`]; invalidates the cached pick grid.
+    pub fn models_mut(&mut self) -> &mut Vec<Model> {
+        self.pick_grid.clear();
+        &mut self.models
+    }
+
+    /// Everything placed by this patch.
+    #[must_use]
+    pub fn stands(&self) -> &[Stand] {
+        &self.stands
+    }
+
+    /// Mutable access to [`Self::stands`]; invalidates the cached pick grid.
+    pub fn stands_mut(&mut self) -> &mut Vec<Stand> {
+        self.pick_grid.clear();
+        &mut self.stands
+    }
+
     /// Whether it is the very same as the other one.
     fn same(&self, o: &Self) -> bool {
         let model = |a: &Model, b: &Model| Arc::ptr_eq(&a.grown, &b.grown) && a.dyes == b.dyes && a.shape == b.shape;
@@ -140,13 +168,7 @@ impl World {
                 continue;
             }
             let grid = p.pick_grid.0.get_or_init(|| PickGrid::build(p));
-            if grid.stands_len != p.stands.len() || grid.models_len != p.models.len() {
-                for stand_idx in 0..p.stands.len() {
-                    test_stand(p, patch_idx, stand_idx, from, way, &mut best);
-                }
-            } else {
-                grid.query(p, patch_idx, from, way, &mut best);
-            }
+            grid.query(p, patch_idx, from, way, &mut best);
         }
         best.map(|(id, place, t, _, _)| (id, place, t))
     }
@@ -251,14 +273,12 @@ impl PickGrid {
     }
 
     fn build(p: &Planted) -> Self {
-        let stands_len = p.stands.len();
-        let models_len = p.models.len();
         let mut large = Vec::new();
         let mut normal: Vec<(u32, [f32; 4])> = Vec::new();
         let (mut g_min_x, mut g_max_x) = (f32::INFINITY, f32::NEG_INFINITY);
         let (mut g_min_z, mut g_max_z) = (f32::INFINITY, f32::NEG_INFINITY);
 
-        for idx in 0..stands_len {
+        for idx in 0..p.stands.len() {
             match Self::stand_xz_bounds(p, idx) {
                 None => {}
                 Some(None) => large.push(idx as u32),
@@ -274,14 +294,14 @@ impl PickGrid {
 
         if normal.len() <= 32 {
             large.extend(normal.into_iter().map(|(i, _)| i));
-            return Self { stands_len, models_len, large, ..Self::default() };
+            return Self { large, ..Self::default() };
         }
 
         let span_x = (g_max_x - g_min_x).max(1.0);
         let span_z = (g_max_z - g_min_z).max(1.0);
         if !span_x.is_finite() || !span_z.is_finite() {
             large.extend(normal.into_iter().map(|(i, _)| i));
-            return Self { stands_len, models_len, large, ..Self::default() };
+            return Self { large, ..Self::default() };
         }
         let target_cell = ((span_x * span_z) / (normal.len() as f32 * 0.25).max(1.0)).sqrt().max(1.0);
         let nx = ((span_x / target_cell).ceil() as usize).clamp(1, 512);
@@ -289,7 +309,7 @@ impl PickGrid {
         let cell = (span_x / nx as f32).max(span_z / nz as f32).max(1e-3);
         if !cell.is_finite() || cell <= 0.0 {
             large.extend(normal.into_iter().map(|(i, _)| i));
-            return Self { stands_len, models_len, large, ..Self::default() };
+            return Self { large, ..Self::default() };
         }
         let nx = ((span_x / cell).ceil() as usize).clamp(1, 512);
         let nz = ((span_z / cell).ceil() as usize).clamp(1, 512);
@@ -339,7 +359,7 @@ impl PickGrid {
             }
         }
 
-        Self { stands_len, models_len, origin_x, origin_z, cell, nx, nz, offsets, entries, large }
+        Self { origin_x, origin_z, cell, nx, nz, offsets, entries, large }
     }
 
     fn query(
@@ -1452,5 +1472,74 @@ mod tests {
             assert!((d - (-1.0)).abs() < 1e-5, "expected circle fallback -1.0, got {d}");
             assert!(clear.at(Vec2::NAN).is_infinite());
         }
+    }
+
+    #[test]
+    fn pick_grid_invalidates_on_stand_and_model_mutation() {
+        let map = Arc::new(Map::level(200.0, 17));
+        let model = Model { grown: dummy_grown(0.5, 4.0, 2.5, None), dyes: Vec::new(), shape: 1 };
+        let empty = Model { grown: Arc::new(Grown::default()), dyes: Vec::new(), shape: 2 };
+        // 40 (> 32) spatially distributed stands so PickGrid uses the CSR grid.
+        let stands: Vec<Stand> = (0..40)
+            .map(|i| {
+                let x = -80.0 + (i % 8) as f32 * 20.0;
+                let z = -80.0 + (i / 8) as f32 * 20.0;
+                Stand {
+                    place: Place {
+                        key: i as u64 + 1,
+                        pick: 0,
+                        variant: 0,
+                        at: Vec3::new(x, 0.0, z),
+                        turn: Quat::IDENTITY,
+                        size: 1.0,
+                        late: 0.0,
+                        depth: 0.0,
+                    },
+                    model: 0,
+                }
+            })
+            .collect();
+        let mut world = World {
+            map,
+            planted: vec![Arc::new(Planted {
+                id: 7,
+                models: vec![model, empty],
+                stands,
+                ..Planted::default()
+            })],
+            areas: Arc::default(),
+        };
+
+        let old_pos = Vec3::new(-80.0, 2.0, -80.0);
+        let new_pos = Vec3::new(90.0, 2.0, 90.0);
+        let ray_to = |target: Vec3| (target + Vec3::new(0.0, 0.0, 10.0), Vec3::NEG_Z);
+
+        // Warm up the pick grid.
+        assert_eq!(world.pick(ray_to(old_pos).0, ray_to(old_pos).1).map(|h| h.1.key), Some(1));
+        assert!(world.pick(ray_to(new_pos).0, ray_to(new_pos).1).is_none());
+
+        // 1. Move stand 0 into a new cell without changing stands.len().
+        let p = Arc::get_mut(&mut world.planted[0]).unwrap();
+        p.stands_mut()[0].place.at = Vec3::new(new_pos.x, 0.0, new_pos.z);
+        assert!(world.pick(ray_to(old_pos).0, ray_to(old_pos).1).is_none(), "stale hit at old position");
+        assert_eq!(world.pick(ray_to(new_pos).0, ray_to(new_pos).1).map(|h| h.1.key), Some(1), "missed moved stand");
+
+        // 2. Swap two stands (same length, different cell membership per index).
+        let p = Arc::get_mut(&mut world.planted[0]).unwrap();
+        p.stands_mut().swap(0, 1);
+        assert_eq!(world.pick(ray_to(new_pos).0, ray_to(new_pos).1).map(|h| h.1.key), Some(1));
+
+        // 3. Reassign model index on stand 1 (now holding key 1) to empty model.
+        let p = Arc::get_mut(&mut world.planted[0]).unwrap();
+        p.stands_mut()[1].model = 1;
+        assert!(world.pick(ray_to(new_pos).0, ray_to(new_pos).1).is_none(), "stale hit after model reassigned");
+        let p = Arc::get_mut(&mut world.planted[0]).unwrap();
+        p.stands_mut()[1].model = 0;
+        assert_eq!(world.pick(ray_to(new_pos).0, ray_to(new_pos).1).map(|h| h.1.key), Some(1));
+
+        // 4. Replace model geometry without changing models.len().
+        let p = Arc::get_mut(&mut world.planted[0]).unwrap();
+        p.models_mut()[0].grown = Arc::new(Grown::default());
+        assert!(world.pick(ray_to(new_pos).0, ray_to(new_pos).1).is_none(), "stale hit after model cleared");
     }
 }

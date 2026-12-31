@@ -192,7 +192,7 @@ impl Tool {
                     self.remember();
                 }
                 self.pull = Some(Pull::Move(id, one, at, true));
-                let foot = one.and_then(|k| self.world.get(id)?.stands.iter().find(|s| s.place.key == k).map(|s| flat(s.place.at)));
+                let foot = one.and_then(|k| self.world.get(id)?.stands().iter().find(|s| s.place.key == k).map(|s| flat(s.place.at)));
                 let Some(p) = self.plan.get_mut(id) else { return };
                 match (one, foot) {
                     (Some(k), Some(foot)) => {
