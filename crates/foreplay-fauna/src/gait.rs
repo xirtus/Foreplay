@@ -245,6 +245,8 @@ pub struct Walker {
     /// How far the trunk is bent into its turn, and how fast it speeds up.
     /// Both have weight: the last number is where each is on its way to.
     curl: [f32; 2],
+    /// 0 to 1: how quickly it sets off and stops. It dies down slowly, so that a stop ends as it began.
+    haste: f32,
     push: [f32; 2],
     /// How far the shoulders are let down to reach the ground.
     bow: f32,
@@ -492,6 +494,7 @@ impl Walker {
             drop: 0.0,
             lean: 0.0,
             curl: [0.0; 2],
+            haste: 0.0,
             push: [0.0; 2],
             bow: 0.0,
             lips: f32::NAN,
@@ -962,10 +965,18 @@ impl Walker {
             5.0 * quick,
             dt,
         );
-        // Eased twice like curl, so that no start kinks the head, and each time twice as fast:
-        // a hare must lean into its start before it is over.
-        self.push[1] = toward(self.push[1], gain, 14.0 * quick, dt);
-        self.push[0] = toward(self.push[0], self.push[1], 14.0 * quick, dt);
+        // Eased twice like curl, so that no start kinks the head. It is twice as fast in alarm, in
+        // a leap, with prey in its hold, and when it goes or wants to go at a brisk walk or faster
+        // (0.55 of the root of g times the hip's height; an amble is below 0.4): a hare must lean
+        // into its start before it is over, but a cat that ambles off must not shake its throat.
+        // The two bounds are chosen so that both hold, not measured on animals.
+        let wild = self.fall.is_some() || self.grip.is_some() || self.leap.is_some() || self.load.is_some();
+        let brisk = (want.speed.max(self.speed) / (9.81 * h).sqrt() - 0.4) / 0.15;
+        let haste = if wild { 1.0 } else { want.alarm.max(brisk).clamp(0.0, 1.0) };
+        self.haste = haste.max(toward(self.haste, haste, 1.0 * quick, dt));
+        let eases = 7.0 * (1.0 + self.haste) * quick;
+        self.push[1] = toward(self.push[1], gain, eases, dt);
+        self.push[0] = toward(self.push[0], self.push[1], eases, dt);
         self.curl[1] = toward(self.curl[1], self.bent(want.turn), 4.0 * quick, dt);
         self.curl[0] = toward(self.curl[0], self.curl[1], 4.0 * quick, dt);
         // Down as soon as a leg needs it. At a walk it stays about as low as its
