@@ -354,6 +354,18 @@ impl KeyMap {
     }
 }
 
+#[inline]
+fn line_steps(len: f32, spacing: f32) -> Option<usize> {
+    if !len.is_finite() || len < 0.0 || !spacing.is_finite() || spacing <= 0.0 {
+        return None;
+    }
+    let steps = (len / spacing).ceil();
+    if !steps.is_finite() || steps > MAX_LINE_STEPS as f32 {
+        return None;
+    }
+    Some(steps.max(1.0) as usize)
+}
+
 struct Eye<'a> {
     world: &'a dyn WorldQuery,
     t: f32,
@@ -402,11 +414,7 @@ impl Eye<'_> {
             return None;
         }
         let d = b - xz(a);
-        let len = d.length();
-        if !len.is_finite() {
-            return None;
-        }
-        let n = (len / 0.4).ceil().clamp(1.0, MAX_LINE_STEPS as f32) as usize;
+        let n = line_steps(d.length(), 0.4)?;
         let mut y = a.y;
         let inv_n = 1.0 / n as f32;
         for k in 1..=n {
@@ -424,11 +432,9 @@ impl Eye<'_> {
             return false;
         }
         let d = b - xz(a);
-        let len = d.length();
-        if !len.is_finite() {
+        let Some(n) = line_steps(d.length(), 0.5) else {
             return false;
-        }
-        let n = (len / 0.5).ceil().clamp(1.0, MAX_LINE_STEPS as f32) as usize;
+        };
         let inv_n = 1.0 / n as f32;
         for k in 1..=n {
             if !matches!(self.spot(xz(a) + d * (k as f32 * inv_n), a.y), Spot::Water(_)) {
@@ -1276,6 +1282,76 @@ mod tests {
         assert!(
             !out.iter().any(|&(q, _, by, _, _)| by == Move::Run && (q.z - 2.0).abs() < 0.1),
             "0.80 m rise from -0.40 m trench to +0.40 m curb must not be accepted as Move::Run: {out:?}"
+        );
+    }
+
+    #[test]
+    fn over_budget_walk_and_swim_probes_reject_instead_of_widening_spacing() {
+        let mut walled = TestWorld::flat();
+        walled.boxes.push(SolidBox {
+            min: Vec3::new(-50.0, -1.0, 6.0),
+            max: Vec3::new(50.0, 12.0, 6.2),
+        });
+        let flat = TestWorld::flat();
+        let mut eye_walled = Eye { world: &walled, t: 0.0, cache: None };
+        assert_eq!(
+            eye_walled.walk(Vec3::ZERO, Vec2::new(0.0, 10_000.0)),
+            None,
+            "10 km walk probe must reject over-budget segment instead of skipping thin wall at z=6..6.2"
+        );
+
+        let mut eye_flat = Eye { world: &flat, t: 0.0, cache: None };
+        assert_eq!(
+            eye_flat.walk(Vec3::ZERO, Vec2::new(0.0, 10_000.0)),
+            None,
+            "over-budget walk probe must be rejected even on flat terrain"
+        );
+        assert_eq!(
+            eye_flat.walk(Vec3::ZERO, Vec2::new(0.0, 1_638.0)),
+            Some(0.0),
+            "within-budget walk probe must still succeed"
+        );
+        assert_eq!(
+            eye_flat.walk(Vec3::ZERO, Vec2::new(0.0, 1_639.0)),
+            None,
+            "walk probe exceeding MAX_LINE_STEPS * 0.4 m must be rejected"
+        );
+
+        struct DeepWaterWorld;
+        impl WorldQuery for DeepWaterWorld {
+            fn height(&self, _x: f32, _z: f32) -> f32 {
+                -5.0
+            }
+            fn normal(&self, _x: f32, _z: f32) -> Vec3 {
+                Vec3::Y
+            }
+            fn blocked(&self, _p: Vec3, _r: f32) -> bool {
+                false
+            }
+            fn push_out(&self, _p: Vec3, _r: f32) -> Vec2 {
+                Vec2::ZERO
+            }
+            fn surface(&self, _x: f32, _z: f32) -> Surface {
+                Surface::Asphalt
+            }
+            fn water(&self, _x: f32, _z: f32, _t: f32) -> Option<WaterSample> {
+                Some(WaterSample { height: 0.0, normal: Vec3::Y, flow: Vec2::ZERO, breaking: 0.0 })
+            }
+            fn ground_below(&self, _p: Vec3) -> f32 {
+                -5.0
+            }
+        }
+        let mut eye_water = Eye { world: &DeepWaterWorld, t: 0.0, cache: None };
+        assert!(eye_water.swims(Vec3::new(0.0, -FLOAT, 0.0), Vec2::new(0.0, 2_047.5)));
+        assert!(
+            !eye_water.swims(Vec3::new(0.0, -FLOAT, 0.0), Vec2::new(0.0, 2_049.0)),
+            "swim probe exceeding MAX_LINE_STEPS * 0.5 m must be rejected"
+        );
+
+        let r = Route::find(&walled, Vec3::ZERO, Vec3::new(0.0, 0.0, 10_000.0), 1.0, &[], 0.0);
+        assert!(
+            !r.whole,
+            "10 km route with thin wall at z=6..6.2 must not succeed as a straight-line walk"
         );
     }
 
