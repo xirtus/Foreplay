@@ -2710,9 +2710,12 @@ impl PersonBody {
             }
         }
         if let Some(c) = &mut self.crutches {
-            // Beside where they sit, on the side away from the thing.
-            let beside = w.errand.filter(|e| e.at_it.is_some()).map_or(1.0, |e| if (Quat::from_rotation_y(-a.yaw) * (e.spot.enter - e.spot.at)).x < -0.1 { -1.0 } else { 1.0 });
-            let place = (a.pos + Quat::from_rotation_y(a.yaw) * Vec3::new(0.40 * beside, 0.0, 0.0), a.yaw);
+            // Beside where they sit: where they stood up from if that is at the side, or else next to their feet.
+            let side = w.errand.filter(|e| e.at_it.is_some()).map_or(0.42, |e| {
+                let x = (Quat::from_rotation_y(-a.yaw) * (e.spot.enter - e.spot.at)).x;
+                if x.abs() > 0.3 { 0.10 * x.signum() } else { 0.42 }
+            });
+            let place = (a.pos + Quat::from_rotation_y(a.yaw) * Vec3::new(side, 0.0, 0.0), a.yaw);
             c.step(self.mover.crutches(), place, dt);
         }
         // From here on over a floor at the walker's own height.
