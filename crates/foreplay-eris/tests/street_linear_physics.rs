@@ -186,7 +186,8 @@ fn small_town_watched_240_steps_is_bit_exact_and_finite() {
 }
 
 fn run_multi_town_heavy_traffic_30s(seed: u64) -> StreetSnapshot {
-    let mut w = World::county(seed, 3, 90);
+    // Three towns of 90 homes never have more than 4 cars on the road at once in these hours.
+    let mut w = World::county(seed, 3, 300);
     w.rules.mishaps = 8.0;
     w.advance(6 * HOUR + 45 * MINUTE);
     w.watch(Some((Vec2::ZERO, 1.0e5)));

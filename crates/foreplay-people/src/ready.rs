@@ -1487,6 +1487,13 @@ impl Rider {
         }
     }
 
+    /// The bone that point `i` goes with most.
+    #[must_use]
+    pub fn mostly_on(&self, i: usize) -> Option<usize> {
+        let shares = self.shares.get(i)?;
+        (0..4).max_by(|a, b| shares[*a].total_cmp(&shares[*b])).map(|k| self.bones[i][k] as usize)
+    }
+
     #[must_use]
     pub fn points(&self) -> usize {
         self.bones.len()

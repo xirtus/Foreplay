@@ -67,6 +67,11 @@ pub(crate) const SKULL: Skull = Skull {
     ],
 };
 
+/// Where the coat paints the line between the lips, so far along the muzzle.
+pub(crate) fn lip(z: f32) -> Vec3 {
+    SKULL.at([0.0, z, Skin::lip_line(z)]).into()
+}
+
 /// Of the length of a wolf's for its height (photograph G in the marks).
 const TRUNK: f32 = 0.85;
 

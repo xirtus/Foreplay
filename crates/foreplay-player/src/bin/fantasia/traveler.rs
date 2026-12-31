@@ -422,7 +422,7 @@ impl Traveler {
         {
             return Err("Fantasia preview expects a single player skin with a bounded rig".into());
         }
-        let glb = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
+        let glb = foreplay_assets::parse_gltf_from_slice_checked(bytes).map_err(|e| e.to_string())?;
         let blob = glb
             .blob
             .as_deref()

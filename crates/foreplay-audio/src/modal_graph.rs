@@ -807,12 +807,25 @@ impl ModalImpactVoiceState {
     }
 
     fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
-        for i in 0..out_l.len() {
-            let a = self.bank_a.process_sample();
-            let b = self.bank_b.process_sample();
-            let mono = (0.65 * a + 0.35 * b).clamp(-1.0, 1.0);
-            out_l[i] = sanitize_f32(in_l[i], 0.0) + mono;
-            out_r[i] = sanitize_f32(in_r[i], 0.0) + mono;
+        const CHUNK: usize = 128;
+        let mut buf_a = [0.0_f32; CHUNK];
+        let mut buf_b = [0.0_f32; CHUNK];
+        let total = out_l.len();
+        let mut offset = 0usize;
+        while offset < total {
+            let n = (total - offset).min(CHUNK);
+            self.bank_a.process_block(&mut buf_a[..n]);
+            self.bank_b.process_block(&mut buf_b[..n]);
+            let il = &in_l[offset..offset + n];
+            let ir = &in_r[offset..offset + n];
+            let ol = &mut out_l[offset..offset + n];
+            let or = &mut out_r[offset..offset + n];
+            for i in 0..n {
+                let mono = (0.65 * buf_a[i] + 0.35 * buf_b[i]).clamp(-1.0, 1.0);
+                ol[i] = sanitize_f32(il[i], 0.0) + mono;
+                or[i] = sanitize_f32(ir[i], 0.0) + mono;
+            }
+            offset += n;
         }
     }
 
@@ -1012,64 +1025,98 @@ impl ContinuousScrapeState {
     }
 
     fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
-        let roughness = if let Some(ref p) = self.causal_params.filter(|_| self.causal_mode) {
-            p.roughness
-        } else {
-            self.surface_a.combined_roughness(self.surface_b)
-        };
         let slew = 0.012_f32;
         let dt = 1.0 / self.sample_rate;
 
+        if let Some(params) = self.causal_params.filter(|_| self.causal_mode) {
+            const CHUNK: usize = 128;
+            let frost = ((-params.temperature_c) / 15.0).clamp(0.0, 1.0);
+            let grain_amp = (0.45 + 0.55 * (1.0 - params.liquid_fraction))
+                * (0.45 + 0.55 * params.compaction + 0.25 * frost)
+                * 1.85;
+            let grit_scale = 0.08 + 0.32 * params.roughness + 0.14 * params.liquid_fraction;
+            let sheen_scale = 0.15 + 0.35 * params.liquid_fraction;
+
+            let mut exc_buf = [0.0_f32; CHUNK];
+            let mut modal_buf = [0.0_f32; CHUNK];
+            let mut sheen_buf = [0.0_f32; CHUNK];
+            let mut active = [false; CHUNK];
+
+            let total = out_l.len();
+            let mut offset = 0usize;
+            while offset < total {
+                let n = (total - offset).min(CHUNK);
+                for s in 0..n {
+                    self.smoothed_speed += slew * (self.target_speed_mps - self.smoothed_speed);
+                    if self.smoothed_speed > 0.005 {
+                        let vel_norm = 1.0 - (-self.smoothed_speed / 8.0).exp();
+                        let lambda_hz = Self::compute_poisson_crunch_rate_hz(
+                            self.smoothed_speed,
+                            params.looseness,
+                            params.crunch_grain_rate,
+                        );
+                        let p_impulse = (1.0 - (-lambda_hz * dt).exp()).clamp(0.0, 0.999);
+                        let poisson_imp = if self.rng.next_unit_f32() < p_impulse {
+                            self.rng.next_bipolar_f32() * grain_amp
+                        } else {
+                            0.0
+                        };
+                        let micro_grit = self.rng.next_bipolar_f32() * grit_scale;
+                        let exc = (poisson_imp + micro_grit) * vel_norm;
+                        exc_buf[s] = exc;
+                        let formant_lo = self.mode_lo.process(exc);
+                        let formant_hi = self.mode_hi.process(exc);
+                        sheen_buf[s] = (0.55 * formant_lo + 0.45 * formant_hi) * sheen_scale;
+                        active[s] = true;
+                    } else {
+                        exc_buf[s] = 0.0;
+                        active[s] = false;
+                    }
+                }
+                self.causal_bank
+                    .process_block_with_excitation(&exc_buf[..n], &mut modal_buf[..n]);
+                let il = &in_l[offset..offset + n];
+                let ir = &in_r[offset..offset + n];
+                let ol = &mut out_l[offset..offset + n];
+                let or = &mut out_r[offset..offset + n];
+                for s in 0..n {
+                    let sample = if active[s] {
+                        crate::fast_tanh_f32(0.82 * modal_buf[s] + 0.30 * sheen_buf[s])
+                            .clamp(-1.0, 1.0)
+                    } else if modal_buf[s].abs() < 1e-6 {
+                        0.0
+                    } else {
+                        modal_buf[s]
+                    };
+                    ol[s] = sanitize_f32(il[s], 0.0) + sample;
+                    or[s] = sanitize_f32(ir[s], 0.0) + sample;
+                }
+                offset += n;
+            }
+            return;
+        }
+
+        let roughness = self.surface_a.combined_roughness(self.surface_b);
         for i in 0..out_l.len() {
             self.smoothed_speed += slew * (self.target_speed_mps - self.smoothed_speed);
             let sample = if self.smoothed_speed > 0.005 {
                 let vel_norm = 1.0 - (-self.smoothed_speed / 8.0).exp();
-                if let Some(params) = self.causal_params.filter(|_| self.causal_mode) {
-                    // Poisson-modulated impulse stream:
-                    // lambda = slip_speed * looseness * crunch_grain_rate
-                    let lambda_hz = Self::compute_poisson_crunch_rate_hz(
-                        self.smoothed_speed,
-                        params.looseness,
-                        params.crunch_grain_rate,
-                    );
-                    let p_impulse = (1.0 - (-lambda_hz * dt).exp()).clamp(0.0, 0.999);
-                    let frost = ((-params.temperature_c) / 15.0).clamp(0.0, 1.0);
-                    let grain_amp = (0.45 + 0.55 * (1.0 - params.liquid_fraction))
-                        * (0.45 + 0.55 * params.compaction + 0.25 * frost);
-                    let poisson_imp = if self.rng.next_unit_f32() < p_impulse {
-                        self.rng.next_bipolar_f32() * grain_amp * 1.85
-                    } else {
-                        0.0
-                    };
-                    let micro_grit = self.rng.next_bipolar_f32()
-                        * (0.08 + 0.32 * params.roughness + 0.14 * params.liquid_fraction);
-                    let exc = (poisson_imp + micro_grit) * vel_norm;
-
-                    let modal_8 = self.causal_bank.process_sample_with_excitation(exc);
-                    let formant_lo = self.mode_lo.process(exc);
-                    let formant_hi = self.mode_hi.process(exc);
-                    let slush_sheen = (0.55 * formant_lo + 0.45 * formant_hi)
-                        * (0.15 + 0.35 * params.liquid_fraction);
-                    crate::fast_tanh_f32(0.82 * modal_8 + 0.30 * slush_sheen)
-                        .clamp(-1.0, 1.0)
+                // Monotonic saturating velocity drive in (0.0, 1.0)
+                let grain_rate_hz = 25.0 + self.smoothed_speed * (35.0 + 90.0 * roughness);
+                self.grain_phase += grain_rate_hz * dt;
+                let grain_impulse = if self.grain_phase >= 1.0 {
+                    self.grain_phase -= self.grain_phase.floor();
+                    self.rng.next_bipolar_f32() * (0.45 + 0.55 * roughness)
                 } else {
-                    // Monotonic saturating velocity drive in (0.0, 1.0)
-                    let grain_rate_hz = 25.0 + self.smoothed_speed * (35.0 + 90.0 * roughness);
-                    self.grain_phase += grain_rate_hz * dt;
-                    let grain_impulse = if self.grain_phase >= 1.0 {
-                        self.grain_phase -= self.grain_phase.floor();
-                        self.rng.next_bipolar_f32() * (0.45 + 0.55 * roughness)
-                    } else {
-                        0.0
-                    };
-                    let grit = self.rng.next_bipolar_f32() * (0.18 + 0.82 * roughness);
-                    let exc = (grit + grain_impulse) * vel_norm;
+                    0.0
+                };
+                let grit = self.rng.next_bipolar_f32() * (0.18 + 0.82 * roughness);
+                let exc = (grit + grain_impulse) * vel_norm;
 
-                    let r_lo = self.mode_lo.process(exc);
-                    let r_hi = self.mode_hi.process(exc);
-                    let raw = (0.58 * r_lo + 0.42 * r_hi) * (0.28 + 0.72 * roughness) * vel_norm;
-                    crate::fast_tanh_f32(raw).clamp(-1.0, 1.0)
-                }
+                let r_lo = self.mode_lo.process(exc);
+                let r_hi = self.mode_hi.process(exc);
+                let raw = (0.58 * r_lo + 0.42 * r_hi) * (0.28 + 0.72 * roughness) * vel_norm;
+                crate::fast_tanh_f32(raw).clamp(-1.0, 1.0)
             } else if self.causal_mode {
                 let tail = self.causal_bank.process_sample_with_excitation(0.0);
                 if tail.abs() < 1e-6 { 0.0 } else { tail }
@@ -2904,5 +2951,335 @@ mod tests {
         }
         assert!(energy_l + energy_r > 1e-6, "expected audible wake block");
         assert!(energy_r > energy_l * 4.0, "expected strong right pan on first wake block: L={energy_l} R={energy_r}");
+    }
+
+    #[test]
+    fn modal_soa8_transposed_parity_denormal_and_bench() {
+        use std::f64::consts::{PI as PI64, TAU as TAU64};
+        use std::time::Instant;
+
+        // Verbatim pre-optimization scalar AoS f64 direct-form bank for exact parity & B0 baseline.
+        #[derive(Clone, Copy, Default)]
+        struct RefMode {
+            two_r_cos_w: f64,
+            r_sq: f64,
+            gain_a: f64,
+            y1: f64,
+            y2: f64,
+        }
+        #[derive(Clone)]
+        struct RefBank {
+            sr: f64,
+            preset: SurfaceMaterialModalPreset,
+            modes: [RefMode; MODAL_MODE_COUNT],
+            rem: usize,
+            total: usize,
+            amp: f64,
+            grit: f64,
+            rng: u64,
+        }
+        impl RefBank {
+            fn new(sr: f32, preset: SurfaceMaterialModalPreset) -> Self {
+                Self {
+                    sr: f64::from(sr),
+                    preset,
+                    modes: [RefMode::default(); MODAL_MODE_COUNT],
+                    rem: 0,
+                    total: 1,
+                    amp: 0.0,
+                    grit: 0.0,
+                    rng: 0x4D4F_4441_4C5F_5253,
+                }
+            }
+            fn trigger(&mut self, vel: f32, scale: f32) {
+                let base_hz = f64::from(self.preset.base_frequency_hz()) / f64::from(scale);
+                let specs = self.preset.modes();
+                for (i, spec) in specs.iter().enumerate() {
+                    let mb = (0.18 + 0.82 * f64::from(vel)).powf(0.32 * (i as f64));
+                    let f = (base_hz * f64::from(spec.freq_ratio)).clamp(25.0, self.sr * 0.45);
+                    let q = (f64::from(spec.quality_factor)
+                        * (0.75 + 0.25 * f64::from(scale).sqrt()))
+                    .max(1.5);
+                    let a = f64::from(spec.amplitude) * mb;
+                    let w = TAU64 * f / self.sr;
+                    let tau = (q / (PI64 * f)).min(0.30);
+                    let r = (-1.0 / (tau * self.sr)).exp().clamp(0.45, 0.99993);
+                    self.modes[i].two_r_cos_w = 2.0 * r * w.cos();
+                    self.modes[i].r_sq = r * r;
+                    self.modes[i].gain_a = a * w.sin().abs().max(1e-4);
+                }
+                let eff_h = (self.preset.hardness() * (0.35 + 0.65 * vel)).clamp(0.08, 1.0);
+                let pulse = (((3.2 - 3.08 * eff_h) * 0.001 * (self.sr as f32)).round() as usize)
+                    .clamp(3, 256);
+                self.total = pulse;
+                self.rem = pulse;
+                self.amp = f64::from(vel) * (std::f64::consts::FRAC_PI_2 / (pulse as f64));
+                self.grit = 0.18 * f64::from(eff_h * eff_h * vel);
+            }
+            fn next_bipolar(&mut self) -> f64 {
+                let mut x = self.rng;
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                self.rng = x;
+                (((x >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))) * 2.0 - 1.0
+            }
+            fn process_block(&mut self, out: &mut [f32]) {
+                for s in out.iter_mut() {
+                    let exc = if self.rem > 0 {
+                        let idx = self.total - self.rem;
+                        self.rem -= 1;
+                        let phase = ((idx as f64) + 0.5) / (self.total as f64);
+                        self.amp * ((PI64 * phase).sin() + self.next_bipolar() * self.grit)
+                    } else {
+                        0.0
+                    };
+                    let mut sum = 0.0_f64;
+                    for m in &mut self.modes {
+                        let y = m.two_r_cos_w * m.y1 - m.r_sq * m.y2 + m.gain_a * exc;
+                        m.y2 = m.y1;
+                        m.y1 = y;
+                        sum += y;
+                    }
+                    *s = (sum.tanh() as f32).clamp(-1.0, 1.0);
+                }
+            }
+        }
+
+        let presets = [
+            (SurfaceMaterialModalPreset::TemperedSteel, 0.90_f32, 1.0_f32),
+            (SurfaceMaterialModalPreset::HollowWood, 0.85, 1.15),
+            (SurfaceMaterialModalPreset::ShatteredGlass, 0.95, 0.85),
+            (SurfaceMaterialModalPreset::WetConcrete, 0.75, 1.30),
+            (SurfaceMaterialModalPreset::CeramicTile, 0.80, 0.90),
+            (SurfaceMaterialModalPreset::CarbonFiberBoard, 0.88, 1.05),
+            (SurfaceMaterialModalPreset::TemperedSteel, 0.70, 1.60),
+            (SurfaceMaterialModalPreset::HollowWood, 0.92, 0.70),
+        ];
+
+        // 1. Exact < 1e-5 parity across all 8 voices (64 modes) over 48,000 samples
+        //    (including irregular block sizes 17, 63, 128, 512 to exercise tail path).
+        const TOTAL_SAMPLES: usize = 48_000;
+        let block_pattern = [17usize, 63, 128, 512, 128, 64, 31];
+        let mut max_abs_diff = 0.0_f32;
+        for &(preset, vel, scale) in &presets {
+            let mut ref_bank = RefBank::new(DEFAULT_SAMPLE_RATE_HZ, preset);
+            let mut opt_bank = ModalResonatorBank::new(DEFAULT_SAMPLE_RATE_HZ, preset);
+            let mut sample_bank = ModalResonatorBank::new(DEFAULT_SAMPLE_RATE_HZ, preset);
+            ref_bank.trigger(vel, scale);
+            opt_bank.trigger_impact(vel, scale);
+            sample_bank.trigger_impact(vel, scale);
+
+            let mut ref_buf = vec![0.0_f32; 512];
+            let mut opt_buf = vec![0.0_f32; 512];
+            let mut done = 0usize;
+            let mut pat = 0usize;
+            while done < TOTAL_SAMPLES {
+                let n = block_pattern[pat % block_pattern.len()].min(TOTAL_SAMPLES - done);
+                pat += 1;
+                ref_bank.process_block(&mut ref_buf[..n]);
+                opt_bank.process_block(&mut opt_buf[..n]);
+                for i in 0..n {
+                    let s_one = sample_bank.process_sample();
+                    assert!(opt_buf[i].is_finite() && (-1.0..=1.0).contains(&opt_buf[i]));
+                    let d_ref = (opt_buf[i] - ref_buf[i]).abs();
+                    let d_one = (opt_buf[i] - s_one).abs();
+                    max_abs_diff = max_abs_diff.max(d_ref).max(d_one);
+                }
+                done += n;
+            }
+        }
+        assert!(
+            max_abs_diff < 1e-5,
+            "modal SoA8 transposed parity exceeded 1e-5 over 48000 samples: {max_abs_diff:.3e}"
+        );
+
+        // 2. Zero NaN/Inf/subnormal stall check over 144,000 samples (3.0 s) across all presets
+        //    plus extreme fast-decay causal modes (Q = 0.8 => r = 0.45).
+        let mut decay_buf = vec![0.0_f32; 512];
+        for &(preset, vel, scale) in &presets {
+            let mut bank = ModalResonatorBank::new(DEFAULT_SAMPLE_RATE_HZ, preset);
+            bank.trigger_impact(vel, scale);
+            for _ in 0..(144_000 / 512) {
+                bank.process_block(&mut decay_buf);
+                for &s in &decay_buf {
+                    assert!(
+                        s.is_finite() && (-1.0..=1.0).contains(&s),
+                        "non-finite/OOB sample {s}"
+                    );
+                    assert!(
+                        s == 0.0 || s.is_normal(),
+                        "subnormal sample leaked from modal bank: {s:e}"
+                    );
+                }
+            }
+            assert!(
+                bank.is_silent(1e-5),
+                "bank {preset:?} did not decay cleanly after 3s: energy={}",
+                bank.energy()
+            );
+        }
+        {
+            let mut extreme = ModalResonatorBank::new(
+                DEFAULT_SAMPLE_RATE_HZ,
+                SurfaceMaterialModalPreset::WetConcrete,
+            );
+            let specs = AudioMaterialSurface::Foliage.modal_modes();
+            extreme.trigger_causal_impact(2000.0, &specs, 0.1, 20.0, 1.0, 1.0, 10.0, 0.5, 1.0);
+            for _ in 0..(48_000 / 128) {
+                extreme.process_block(&mut decay_buf[..128]);
+                for &s in &decay_buf[..128] {
+                    assert!(s.is_finite() && (s == 0.0 || s.is_normal()));
+                }
+            }
+            assert!(extreme.is_silent(1e-7));
+        }
+
+        // 3. Interleaved BEFORE vs AFTER throughput benchmark (32 modes, 64 modes, and 4-voice 64-mode DAG).
+        const BLOCK: usize = 128;
+        let rounds = if cfg!(debug_assertions) { 1 } else { 5 };
+        let mut best_ref_64 = f64::MAX;
+        let mut best_opt_64 = f64::MAX;
+        let mut best_ref_32 = f64::MAX;
+        let mut best_opt_32 = f64::MAX;
+        let mut best_graph_64 = f64::MAX;
+
+        let mut blk = [0.0_f32; BLOCK];
+        let mut mix = [0.0_f32; BLOCK];
+        for _ in 0..rounds {
+            // 64 modes (8 voices x 8) BEFORE
+            let mut refs: Vec<RefBank> = presets
+                .iter()
+                .map(|&(p, v, s)| {
+                    let mut b = RefBank::new(DEFAULT_SAMPLE_RATE_HZ, p);
+                    b.trigger(v, s);
+                    b
+                })
+                .collect();
+            let t0 = Instant::now();
+            for _ in 0..(TOTAL_SAMPLES / BLOCK) {
+                mix.fill(0.0);
+                for b in &mut refs {
+                    b.process_block(std::hint::black_box(&mut blk));
+                    for i in 0..BLOCK {
+                        mix[i] += blk[i];
+                    }
+                }
+                std::hint::black_box(&mix);
+            }
+            best_ref_64 = best_ref_64.min(t0.elapsed().as_secs_f64() * 1e6);
+
+            // 64 modes (8 voices x 8) AFTER
+            let mut opts: Vec<ModalResonatorBank> = presets
+                .iter()
+                .map(|&(p, v, s)| {
+                    let mut b = ModalResonatorBank::new(DEFAULT_SAMPLE_RATE_HZ, p);
+                    b.trigger_impact(v, s);
+                    b
+                })
+                .collect();
+            let t1 = Instant::now();
+            for _ in 0..(TOTAL_SAMPLES / BLOCK) {
+                mix.fill(0.0);
+                for b in &mut opts {
+                    b.process_block(std::hint::black_box(&mut blk));
+                    for i in 0..BLOCK {
+                        mix[i] += blk[i];
+                    }
+                }
+                std::hint::black_box(&mix);
+            }
+            best_opt_64 = best_opt_64.min(t1.elapsed().as_secs_f64() * 1e6);
+
+            // 32 modes (4 voices x 8) BEFORE
+            let mut refs4: Vec<RefBank> = presets[..4]
+                .iter()
+                .map(|&(p, v, s)| {
+                    let mut b = RefBank::new(DEFAULT_SAMPLE_RATE_HZ, p);
+                    b.trigger(v, s);
+                    b
+                })
+                .collect();
+            let t2 = Instant::now();
+            for _ in 0..(TOTAL_SAMPLES / BLOCK) {
+                mix.fill(0.0);
+                for b in &mut refs4 {
+                    b.process_block(std::hint::black_box(&mut blk));
+                    for i in 0..BLOCK {
+                        mix[i] += blk[i];
+                    }
+                }
+                std::hint::black_box(&mix);
+            }
+            best_ref_32 = best_ref_32.min(t2.elapsed().as_secs_f64() * 1e6);
+
+            // 32 modes (4 voices x 8) AFTER
+            let mut opts4: Vec<ModalResonatorBank> = presets[..4]
+                .iter()
+                .map(|&(p, v, s)| {
+                    let mut b = ModalResonatorBank::new(DEFAULT_SAMPLE_RATE_HZ, p);
+                    b.trigger_impact(v, s);
+                    b
+                })
+                .collect();
+            let t3 = Instant::now();
+            for _ in 0..(TOTAL_SAMPLES / BLOCK) {
+                mix.fill(0.0);
+                for b in &mut opts4 {
+                    b.process_block(std::hint::black_box(&mut blk));
+                    for i in 0..BLOCK {
+                        mix[i] += blk[i];
+                    }
+                }
+                std::hint::black_box(&mix);
+            }
+            best_opt_32 = best_opt_32.min(t3.elapsed().as_secs_f64() * 1e6);
+
+            // Full 4-voice (64-mode) ModalAudioGraph stereo 48 kHz render
+            let mut graph = ModalAudioGraph::new(DEFAULT_SAMPLE_RATE_HZ, BLOCK);
+            let v0 = graph.add_node(AudioNodeKind::ModalImpactVoice);
+            let v1 = graph.add_node(AudioNodeKind::ModalImpactVoice);
+            let v2 = graph.add_node(AudioNodeKind::ModalImpactVoice);
+            let v3 = graph.add_node(AudioNodeKind::ModalImpactVoice);
+            let occ = graph.add_node(AudioNodeKind::LowPassOcclusionFilter);
+            let pan = graph.add_node(AudioNodeKind::StereoPannerDoppler);
+            let lim = graph.add_node(AudioNodeKind::MasterLimiter);
+            for v in [v0, v1, v2, v3] {
+                graph.connect(v, occ).unwrap();
+            }
+            graph.connect(occ, pan).unwrap();
+            graph.connect(pan, lim).unwrap();
+            graph.set_output_node(lim).unwrap();
+            graph.compile().unwrap();
+            graph.dispatch_collision(&CollisionAudioEvent {
+                surface_a: AudioMaterialSurface::Steel,
+                surface_b: AudioMaterialSurface::Glass,
+                impulse_ns: 28.0,
+                slide_speed_mps: 0.0,
+                world_pos: [2.0, 0.0, -1.5],
+                occlusion_factor: 0.25,
+            });
+            let mut out_l = [0.0_f32; BLOCK];
+            let mut out_r = [0.0_f32; BLOCK];
+            let t4 = Instant::now();
+            for _ in 0..(TOTAL_SAMPLES / BLOCK) {
+                graph
+                    .process_block(
+                        std::hint::black_box(&mut out_l),
+                        std::hint::black_box(&mut out_r),
+                    )
+                    .unwrap();
+            }
+            best_graph_64 = best_graph_64.min(t4.elapsed().as_secs_f64() * 1e6);
+        }
+
+        println!(
+            "[modal_bench 48000 samples @ 48 kHz] max_abs_diff={max_abs_diff:.3e} (<1e-5 PASS)\n  \
+             32-mode (4v x 8m): B0={best_ref_32:.1} us -> AFTER={best_opt_32:.1} us ({:.2}x)\n  \
+             64-mode (8v x 8m): B0={best_ref_64:.1} us -> AFTER={best_opt_64:.1} us ({:.2}x)\n  \
+             4-voice 64-mode ModalAudioGraph stereo DAG: AFTER={best_graph_64:.1} us",
+            best_ref_32 / best_opt_32,
+            best_ref_64 / best_opt_64,
+        );
     }
 }
