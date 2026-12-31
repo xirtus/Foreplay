@@ -11,7 +11,7 @@
 
 use crate::flamingo_inside::{ARTERY, NERVE, VEIN};
 use crate::hummingbird_inside::{BONE, Clay, DEEP, IVORY, RED, SOFT};
-use crate::macaw_inside::{Frame, below};
+use crate::macaw_inside::{Frame, below_with_neck};
 use crate::smooth;
 use crate::trace::Tri;
 use bevy_math::{Vec3, vec3};
@@ -246,6 +246,8 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
     let wings = crate::penguin::arm(kind, body).map(|[_, elbow, wrist, tip]| {
         [1.0f32, -1.0].map(|side| [elbow, wrist, tip].map(|p| p * vec3(side, 1.0, 1.0)))
     });
+    let turkey = kind.who == foreplay_eyes::AnimalEye::Turkey;
+    let mallard = kind.who == foreplay_eyes::AnimalEye::Mallard;
     let frame = Frame {
         shanks: false,
         body,
@@ -258,6 +260,12 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
             n if n.contains("cormorant") => 20,
             n if n.contains("pelican") => 17,
             n if n.contains("frigate") => 15,
+            // Proxy from Pekin x mallard F2, not an individual wild count
+            // (doi:10.3389/fcell.2022.1041088).
+            _ if mallard => 15,
+            // Meleagris gallopavo, Kambic et al. (2017), Methods,
+            // doi:10.1186/s12983-017-0223-z. Only C3–C11 were tracked.
+            _ if turkey => 14,
             _ => 13,
         },
     };
@@ -266,7 +274,11 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
         let sole = kind.legs.foot + Vec3::Y * kind.legs.thick * 1.1;
         [kind.legs.hock * flip, sole * flip]
     });
-    below(tris, &frame, legs, deep, [false, true]);
+    let cervical = mallard.then(|| foreplay_fauna::duck::neck(body));
+    let gizzard = below_with_neck(tris, &frame, legs, deep, [false, true], cervical);
+    if turkey && deep {
+        turkey_gizzard(&mut tris[gizzard], &frame);
+    }
     if kind.fowl.is_some() {
         // A fowl is bred for its breast: thick slips fill it to the skin, over
         // the thin fan that a sea bird has there.
@@ -309,6 +321,29 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
     for side in [1.0f32, -1.0] {
         let joint = frame.at(102.0, 0.20, 0.60 * side) * frame.k;
         crate::penguin::flipper(tris, kind, body, side, joint);
+    }
+}
+
+/// Wild bronze turkey, Yovchev (2022), doi:10.15547/tjs.2022.02.003.
+/// Juvenile histology informs layer order only. Serosa covers the muscle.
+/// The keratinized cuticle faces into the lumen and is hidden on this
+/// intact stomach. Keep the inherited
+/// dimensions. Fibre spacing and colour under the membrane are estimates.
+fn turkey_gizzard(surface: &mut [Tri], frame: &Frame) {
+    let centre = frame.at(207.0, -0.12, 0.40);
+    let [_, up, along] = frame.axes(207.0, 1.0, 1.0, 1.0);
+    for v in surface.iter_mut().flat_map(|tri| &mut tri.c) {
+        let p = v.p / frame.k - centre;
+        let side = bevy_math::vec2(p.dot(along), p.dot(up));
+        let distance = side.length();
+        let angle = side.y.atan2(side.x);
+        let haze = foreplay_fauna::beak::clouds(side * 0.22);
+        let fibres = (angle * 19.0 + 0.24 * distance + 1.3 * haze).sin();
+        // Pale strands radiate out from the tendinous disc on the left.
+        let fan = smooth(15.0, 6.5, distance) * smooth(2.0, 8.0, p.x);
+        let white = vec3(0.68, 0.56, 0.47);
+        let flesh = v.colour.lerp(white, fan * (0.36 + 0.16 * fibres));
+        v.colour = flesh * (0.94 + 0.10 * haze + 0.055 * fibres);
     }
 }
 

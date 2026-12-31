@@ -16,7 +16,7 @@ pub(crate) fn of(name: &str) -> Option<Way> {
         "lynx" | "bobcat" | "house cat" | "mountain lion" | "leopard" | "tiger" | "lion" | "lioness" => land::CAT,
         "riding horse" | "zebra" => land::HORSE,
         "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "red stag" | "gazelle" | "bighorn ram" => land::DEER,
-        "brown bear" => land::BEAR,
+        "brown bear" | "polar bear" => land::BEAR,
         "raccoon" => land::RACCOON,
         "house mouse" | "brown rat" => land::MOUSE,
         "snowshoe hare" => land::HARE,
