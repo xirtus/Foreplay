@@ -1126,6 +1126,7 @@ mod tests {
             sea("gull", &gull::WESTERN),
             sea("pelican", &pelican::CALIFORNIAN),
             sea("cormorant", &cormorant::DOUBLE_CRESTED),
+            sea("goldfinch", &crate::goldfinch::MALE),
             sea("tern", &tern::ELEGANT),
             sea("eagle", &eagle::GOLDEN),
             sea("hawk", &hawk::RED_TAILED),
