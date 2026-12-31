@@ -354,6 +354,16 @@ impl Matcher {
         self.advance(&Wish { velocity, facing }, out, demand);
     }
 
+    /// Somebody who was carried by something else, such as crutches, is here now and stands or
+    /// walks on from here: no steps are made up for the way.
+    pub fn set_down(&mut self, pos: Vec3, yaw: f32) {
+        (self.pos, self.yaw) = (pos, yaw);
+        (self.sim.pos, self.sim.yaw, self.sim.yaw_vel) = (pos, yaw, 0.0);
+        self.locks = FootLocks::default();
+        self.support_drop = 0.0;
+        self.sideways = 0;
+    }
+
     /// Writes the interpolated pose at `self.cur + self.part` into `self.scratch`.
     fn between_into(&mut self) {
         let db = &*self.db;

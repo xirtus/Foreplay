@@ -65,6 +65,11 @@ pub(crate) const SKULL: Skull = Skull {
     (Side(HEAD), [20.6, -15.6, 16.0], [30.9, -75.4, 10.4], 20.6, 23.1, 1.0, 18.9),
     (Side(HEAD), [25.0, -22.0, 2.0], [32.0, -44.0, 8.0], 18.0, 20.0, 1.0, 14.0),
     (Side(HEAD), [30.9, -75.4, 10.4], [42.9, -148.4, 12.7], 23.1, 25.7, 1.0, 17.1),
+    // The upper lip: it hangs down beside the fang and hides it.
+    (Mid(HEAD), [0.0, -13.0, 0.0], [0.0, -36.0, 1.0], 13.0, 16.0, 1.60, 8.0),
+    (Side(HEAD), [29.0, -23.0, -5.0], [35.0, -62.0, -7.0], 12.5, 14.0, 1.0, 10.0),
+    // The lower lip, right before the front teeth.
+    (Mid(HEAD), [0.0, -14.0, -21.0], [0.0, -40.0, -27.0], 15.5, 19.0, 1.50, 8.0),
     // Lower jaw, down to the bone and a finger under it.
     (Mid(HEAD), [0.0, -27.0, -29.0], [0.0, -115.0, -36.0], 24.0, 33.0, 1.35, 9.0),
     (Side(HEAD), [24.0, -100.0, -34.0], [50.0, -215.0, -30.0], 27.0, 36.0, 1.0, 28.0),
@@ -81,6 +86,23 @@ pub(crate) const SKULL: Skull = Skull {
     (Mid(HEAD), [0.0, -14.6, 34.9], [0.0, -0.8, 33.8], 18.9, 16.3, 1.40, 10.3),
     ],
 };
+
+/// The line between its lips from the front to the corner, ahead and up: on one bear in true
+/// profile, once with its lips just parted (iNaturalist, V. Kovaleva), this skull laid in by eye
+/// and nose.
+const LIPS: [[f32; 2]; 3] = [[-9.4, -13.0], [-30.0, -18.5], [-91.0, -21.0]];
+
+/// Its height so far along the muzzle.
+pub(crate) fn lip_up(ahead: f32) -> f32 {
+    let [a, b, c] = LIPS;
+    let (a, b) = if ahead > b[0] { (a, b) } else { (b, c) };
+    a[1] + (b[1] - a[1]) * (ahead - a[0]) / (b[0] - a[0])
+}
+
+/// That place in the middle, where the head is carried.
+pub(crate) fn lip(z: f32) -> bevy_math::Vec3 {
+    SKULL.at([0.0, z, lip_up(z)]).into()
+}
 
 /// The same head in the measure its colours were laid out in.
 pub(crate) const PAINT: Skull = Skull {
@@ -235,10 +257,10 @@ impl Plan {
                 head: SKULL.head(),
                 mask: None,
                 cuts: Vec::new(),
-                mouth: SKULL.at([0.0, -9.4, -11.2]),
+                mouth: SKULL.at([0.0, LIPS[0][0], LIPS[0][1]]),
                 nostril: (SKULL.at([15.4, 16.8, 44.7]), 0.0110),
                 lips: (
-                    [SKULL.at([0.0, -23.3, -5.7]), SKULL.at([0.0, -75.9, -21.4])],
+                    [SKULL.at([0.0, LIPS[1][0], LIPS[1][1]]), SKULL.at([0.0, LIPS[2][0], LIPS[2][1]])],
                     0.0019,
                 ),
                 eye: SKULL.at([51.4, -146.8, 85.7]),

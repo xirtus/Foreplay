@@ -30,7 +30,7 @@ pub enum Kind {
     Blood,
     /// Gauze taped over it.
     Dressing,
-    /// Plaster round the forearm and wrist.
+    /// Plaster round the forearm and wrist, or from below the knee to the toes.
     Plaster,
     /// Gauze wound round the forearm.
     Bandage,
@@ -85,6 +85,8 @@ pub fn seen(injury: &Injury, now: Time) -> Vec<Mark> {
         TornArm if days < 6.0 => vec![on(Kind::Open(gash::Kind::Bite), 1.0, 6.0)],
         TornArm => vec![on(Kind::Cut, 1.0, f.days)],
         BrokenWrist | BrokenHand if looked_after && days < f.days => vec![on(Kind::Plaster, 1.0, f.days)],
+        // GUESS: a shin is in plaster for as long as they are on crutches, whether it was nailed or not.
+        BrokenAnkle | BrokenShin if looked_after && days < 42.0 => vec![Mark { site: Site::Foot, ..on(Kind::Plaster, 1.0, 42.0) }],
         FingerOut | CrushedFinger | LostFingertip | LostFinger if looked_after && days < 12.0 => vec![on(Kind::Dressing, 1.0, 12.0)],
         // Nothing shows outside.
         StrainedBack | PulledThigh | TornSpleen => vec![],
@@ -176,6 +178,7 @@ pub struct Places {
     hip: Vec3,
     knee: Vec3,
     ankle: Vec3,
+    ball: Vec3,
 }
 
 impl Places {
@@ -189,7 +192,7 @@ impl Places {
         let eye = joint("eye");
         let nose = b.base.iter().map(|p| Vec3::from(*p)).filter(|p| p.x.abs() < 0.02 && (0.0..0.07).contains(&(eye.y - p.y))).max_by(|a, b| a.z.total_cmp(&b.z)).unwrap_or(eye);
         let (shoulder, hip) = (joint("uparm"), joint("upleg"));
-        Self { side: eye.x.signum(), eye, nose, neck: Vec3::new(0.0, shoulder.y + 0.05, shoulder.z), shoulder, elbow: joint("lowarm"), wrist: joint("wrist"), knuckles: joint("middle1"), thumb: joint("thumb3"), index: joint("index1"), hip, knee: joint("lowleg"), ankle: joint("foot") }
+        Self { side: eye.x.signum(), eye, nose, neck: Vec3::new(0.0, shoulder.y + 0.05, shoulder.z), shoulder, elbow: joint("lowarm"), wrist: joint("wrist"), knuckles: joint("middle1"), thumb: joint("thumb3"), index: joint("index1"), hip, knee: joint("lowleg"), ankle: joint("foot"), ball: joint("ball") }
     }
 
     /// The middle of the limb that an open wound is on, the way out of it there, along it to the
@@ -272,6 +275,21 @@ impl Mark {
             return out;
         }
         if matches!(self.kind, Kind::Open(_)) {
+            return out;
+        }
+        if self.kind == Kind::Plaster && self.site == Site::Foot {
+            // One piece from below the knee, round the heel, to where the toes begin.
+            let (knee, ankle, ball) = (places.knee, places.ankle, places.ball);
+            let shin = ankle - knee;
+            let down = (p - knee).dot(shin) / shin.length_squared();
+            let foot = ball - ankle;
+            let ahead = (p - ankle).dot(foot) / foot.length_squared();
+            let near = (p - knee - shin * down.clamp(0.0, 1.0)).length().min((p - ankle - foot * ahead.clamp(0.0, 1.0)).length());
+            if near < 0.13 {
+                let end = if down > 0.8 { 1.0 - step(0.86, 0.99, ahead) } else { 1.0 };
+                out.cover = step(0.12, 0.23, down) * end;
+                out.out = 0.0065 * out.cover;
+            }
             return out;
         }
         if matches!(self.kind, Kind::Plaster | Kind::Bandage) {
@@ -440,6 +458,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_broken_ankle_is_in_plaster_from_the_knee_to_the_toes() {
+        let mut i = Injury::new(Wound::BrokenAnkle, true, 0, 0);
+        assert!(seen(&i, DAY).iter().all(|m| m.kind != Kind::Plaster), "nobody has seen to it");
+        i.care = Care::Treated;
+        let m = *seen(&i, 7 * DAY).iter().find(|m| m.kind == Kind::Plaster).expect("plaster");
+        assert!(seen(&i, 43 * DAY).iter().all(|m| m.kind != Kind::Plaster));
+        let places = Places::new(true);
+        let cover = |p: Vec3| m.at(&places, p).cover;
+        let back = Vec3::Z * -0.04;
+        assert!(cover(places.knee) < 0.01 && cover(places.knee.lerp(places.ankle, 0.5) + back) > 0.99);
+        assert!(cover(places.ankle + back) > 0.99, "the heel");
+        assert!(cover(places.ankle.lerp(places.ball, 0.6)) > 0.99, "the instep");
+        assert!(cover(places.ankle.lerp(places.ball, 1.25)) < 0.01, "the toes");
+        let other = Places::new(false);
+        assert!(cover(other.ankle) < 0.01, "not the other foot");
     }
 
     #[test]

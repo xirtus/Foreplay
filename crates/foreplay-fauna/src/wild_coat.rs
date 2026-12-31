@@ -381,6 +381,13 @@ impl Skin {
             let eye = vec3(m.x.abs(), m.y, m.z).distance(vec3(62.0, 104.0, -160.0));
             blend(&mut c, BARE, smooth(34.0, 15.0, eye + p.w * 4.0) * 0.70);
             hair *= 0.16 + 0.84 * smooth(15.0, 38.0, eye);
+            // The lower lip is a broad bare band, the upper one has a dark edge.
+            let own = crate::bear::SKULL.mm(p.q);
+            let over = own.y - crate::bear::lip_up(own.z);
+            let along = smooth(-96.0, -80.0, own.z);
+            let lip = smooth(-15.0, -11.0, over + p.w * 1.5) * smooth(5.0, 2.0, over + p.w) * along;
+            blend(&mut c, vec3(0.026, 0.023, 0.024), 0.95 * lip);
+            hair *= 1.0 - lip;
             blend(
                 &mut c,
                 BARE * 1.5,
