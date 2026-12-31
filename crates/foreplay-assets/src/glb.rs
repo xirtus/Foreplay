@@ -676,6 +676,13 @@ fn validate_gltf_document_links(doc: &gltf::Document) -> Result<(), GlbLoadError
     Ok(())
 }
 
+/// Validates binary `.glb` container framing and parses the container without exposing
+/// `gltf-1.4.1/src/binary.rs` to underflow or OOB chunk slicing.
+pub fn parse_glb_from_slice_checked(bytes: &[u8]) -> Result<gltf::binary::Glb<'_>, GlbLoadError> {
+    let total_len = validate_glb_framing(bytes)?;
+    Ok(gltf::binary::Glb::from_slice(&bytes[..total_len])?)
+}
+
 /// Parses a binary `.glb` or JSON `.gltf` slice after enforcing GLB container framing invariants.
 ///
 /// Use this instead of raw `gltf::Gltf::from_slice` so malformed `b"glTF"` headers cannot
@@ -1547,6 +1554,10 @@ mod tests {
             matches!(err_104, GlbLoadError::InvalidGlbFraming(_)),
             "{err_104:?}"
         );
+        assert!(matches!(
+            parse_glb_from_slice_checked(&mutated_104),
+            Err(GlbLoadError::InvalidGlbFraming(_))
+        ));
         assert!(matches!(
             parse_gltf_from_slice_checked(&mutated_104),
             Err(GlbLoadError::InvalidGlbFraming(_))
