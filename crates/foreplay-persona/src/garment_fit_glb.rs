@@ -209,7 +209,7 @@ pub fn read_glb_linear_skinning(
     clip_name: &str,
     times_s: &[f32],
 ) -> Result<GlbLinearSkinning, GarmentFitError> {
-    let gltf = gltf::Gltf::from_slice(glb)
+    let gltf = crate::gltf_checked::parse_gltf_from_slice_checked(glb)
         .map_err(|error| GarmentFitError::Glb(format!("parse GLB: {error}")))?;
     let document = gltf.document;
     let blob = gltf
