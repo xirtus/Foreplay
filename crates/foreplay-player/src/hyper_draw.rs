@@ -256,6 +256,12 @@ fn extra_prop_tri_budget(kind: CookedPropKind) -> usize {
     }
 }
 
+fn srgb_byte_to_linear(v: u8) -> f32 {
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    let lut = LUT.get_or_init(|| std::array::from_fn(|i| (i as f32 / 255.0).powf(2.2)));
+    lut[usize::from(v)]
+}
+
 fn sample_srgb_image_linear(img: &image::RgbaImage, uv: [f32; 2]) -> [f32; 3] {
     let w = img.width().max(1);
     let h = img.height().max(1);
@@ -265,18 +271,28 @@ fn sample_srgb_image_linear(img: &image::RgbaImage, uv: [f32; 2]) -> [f32; 3] {
     let py = ((v * (h as f32)) as u32).min(h - 1);
     let p = img.get_pixel(px, py).0;
     [
-        (f32::from(p[0]) / 255.0).powf(2.2),
-        (f32::from(p[1]) / 255.0).powf(2.2),
-        (f32::from(p[2]) / 255.0).powf(2.2),
+        srgb_byte_to_linear(p[0]),
+        srgb_byte_to_linear(p[1]),
+        srgb_byte_to_linear(p[2]),
     ]
 }
 
-fn decimate_and_normalize_extra_prop(
+struct PendingPngSample {
+    prop_idx: usize,
+    vert_idx: u32,
+    uv: [f32; 2],
+    tint: [f32; 3],
+}
+
+/// Decimates and normalizes one extra prop before any PNG decode, preserving original-AABB
+/// normalization and last-submesh-wins vertex attributes, and queues only surviving vertices
+/// whose owning submesh references an `albedo_png`.
+fn stage_decimated_extra_prop(
     kind: CookedPropKind,
-    mut mesh: CookedPropMesh,
-    props_dir: &Path,
+    mesh: CookedPropMesh,
     materials: &std::collections::HashMap<u32, ExtraPropMaterialEntry>,
-    tex_cache: &mut std::collections::HashMap<String, Option<image::RgbaImage>>,
+    prop_idx: usize,
+    png_jobs: &mut std::collections::HashMap<String, Vec<PendingPngSample>>,
 ) -> CookedPropMesh {
     let default_kind = match kind {
         CookedPropKind::CityFutureMotorbike => material_kind::CAR_PAINT,
@@ -287,46 +303,7 @@ fn decimate_and_normalize_extra_prop(
         _ => material_kind::GENERIC_PBR,
     };
 
-    for sub in &mesh.submeshes {
-        let entry = materials.get(&sub.material_id);
-        let tint = entry.map_or([0.76, 0.78, 0.82], |m| m.tint);
-        let metallic = entry.map_or(0.15, |m| m.metallic.clamp(0.0, 1.0));
-        let roughness = entry.map_or(0.55, |m| m.roughness.clamp(0.04, 1.0));
-        let tex_img = entry
-            .and_then(|m| m.albedo_png.as_deref())
-            .filter(|name| !name.is_empty() && !name.contains("..") && !name.contains('/'))
-            .and_then(|name| {
-                tex_cache
-                    .entry(name.to_owned())
-                    .or_insert_with(|| {
-                        std::fs::read(props_dir.join(name))
-                            .ok()
-                            .and_then(|b| image::load_from_memory(&b).ok())
-                            .map(|im| im.to_rgba8())
-                    })
-                    .as_ref()
-            });
-
-        for &idx in &mesh.indices[sub.index_range.clone()] {
-            let vi = idx as usize;
-            if vi >= mesh.positions.len() {
-                continue;
-            }
-            let base_rgb = tex_img.map_or([1.0, 1.0, 1.0], |im| {
-                sample_srgb_image_linear(im, mesh.uvs[vi])
-            });
-            mesh.colors[vi] = [
-                (base_rgb[0] * tint[0]).clamp(0.0, 2.0),
-                (base_rgb[1] * tint[1]).clamp(0.0, 2.0),
-                (base_rgb[2] * tint[2]).clamp(0.0, 2.0),
-            ];
-            mesh.roughness[vi] = roughness;
-            mesh.metallic[vi] = metallic;
-            mesh.emissive[vi] = 0.0;
-            mesh.material_kinds[vi] = default_kind;
-        }
-    }
-
+    // Preserve exact pre-decimation AABB normalization semantics.
     let mn = Vec3::from_array(mesh.aabb_min);
     let mx = Vec3::from_array(mesh.aabb_max);
     let span = (mx - mn).max(Vec3::splat(1e-3));
@@ -381,16 +358,18 @@ fn decimate_and_normalize_extra_prop(
         1
     };
 
-    let mut remap = vec![u32::MAX; mesh.positions.len()];
-    let mut out_pos = Vec::new();
-    let mut out_norm = Vec::new();
-    let mut out_uv = Vec::new();
-    let mut out_col = Vec::new();
-    let mut out_rough = Vec::new();
-    let mut out_metal = Vec::new();
-    let mut out_emis = Vec::new();
-    let mut out_kind = Vec::new();
-    let mut out_ix = Vec::new();
+    let nv = mesh.positions.len();
+    let mut remap = vec![u32::MAX; nv];
+    let est_verts = budget.saturating_mul(3).min(nv);
+    let mut out_pos = Vec::with_capacity(est_verts);
+    let mut out_norm = Vec::with_capacity(est_verts);
+    let mut out_uv = Vec::with_capacity(est_verts);
+    let mut out_col = Vec::with_capacity(est_verts);
+    let mut out_rough = Vec::with_capacity(est_verts);
+    let mut out_metal = Vec::with_capacity(est_verts);
+    let mut out_emis = Vec::with_capacity(est_verts);
+    let mut out_kind = Vec::with_capacity(est_verts);
+    let mut out_ix = Vec::with_capacity(budget.saturating_mul(3).min(mesh.indices.len()));
     let mut out_mn = Vec3::splat(f32::INFINITY);
     let mut out_mx = Vec3::splat(f32::NEG_INFINITY);
 
@@ -400,7 +379,7 @@ fn decimate_and_normalize_extra_prop(
         }
         for &raw_i in tri {
             let old = raw_i as usize;
-            if old >= mesh.positions.len() {
+            if old >= nv {
                 continue;
             }
             let mapped = if remap[old] == u32::MAX {
@@ -425,6 +404,55 @@ fn decimate_and_normalize_extra_prop(
                 remap[old]
             };
             out_ix.push(mapped);
+        }
+    }
+
+    // Track exact last-submesh ownership across all submeshes (including vertices shared
+    // with dropped triangles of a later submesh) without decoding any textures.
+    let mut owner_sub = vec![u32::MAX; out_pos.len()];
+    for (si, sub) in mesh.submeshes.iter().enumerate() {
+        for &idx in &mesh.indices[sub.index_range.clone()] {
+            let old = idx as usize;
+            if old < nv {
+                let mapped = remap[old];
+                if mapped != u32::MAX {
+                    owner_sub[mapped as usize] = si as u32;
+                }
+            }
+        }
+    }
+
+    for (new_vi, &sub_idx) in owner_sub.iter().enumerate() {
+        if sub_idx == u32::MAX {
+            continue;
+        }
+        let sub = &mesh.submeshes[sub_idx as usize];
+        let entry = materials.get(&sub.material_id);
+        let tint = entry.map_or([0.76, 0.78, 0.82], |m| m.tint);
+        let metallic = entry.map_or(0.15, |m| m.metallic.clamp(0.0, 1.0));
+        let roughness = entry.map_or(0.55, |m| m.roughness.clamp(0.04, 1.0));
+        out_col[new_vi] = [
+            tint[0].clamp(0.0, 2.0),
+            tint[1].clamp(0.0, 2.0),
+            tint[2].clamp(0.0, 2.0),
+        ];
+        out_rough[new_vi] = roughness;
+        out_metal[new_vi] = metallic;
+        out_emis[new_vi] = 0.0;
+        out_kind[new_vi] = default_kind;
+        if let Some(name) = entry
+            .and_then(|m| m.albedo_png.as_deref())
+            .filter(|name| !name.is_empty() && !name.contains("..") && !name.contains('/'))
+        {
+            png_jobs
+                .entry(name.to_owned())
+                .or_default()
+                .push(PendingPngSample {
+                    prop_idx,
+                    vert_idx: new_vi as u32,
+                    uv: out_uv[new_vi],
+                    tint,
+                });
         }
     }
 
@@ -455,17 +483,7 @@ fn decimate_and_normalize_extra_prop(
     }
 }
 
-fn load_or_get_extra_cooked_meshes(props_dir: &Path) -> std::sync::Arc<ExtraCookedMeshMap> {
-    let key = props_dir
-        .canonicalize()
-        .unwrap_or_else(|_| props_dir.to_path_buf());
-    let cache = EXTRA_COOKED_MESH_CACHE.get_or_init(|| std::sync::Mutex::new(Default::default()));
-    if let Ok(guard) = cache.lock()
-        && let Some(existing) = guard.get(&key)
-    {
-        return std::sync::Arc::clone(existing);
-    }
-
+fn load_extra_cooked_meshes_uncached(props_dir: &Path) -> ExtraCookedMeshMap {
     let materials: std::collections::HashMap<u32, ExtraPropMaterialEntry> =
         std::fs::read(props_dir.join("materials.json"))
             .ok()
@@ -482,8 +500,11 @@ fn load_or_get_extra_cooked_meshes(props_dir: &Path) -> std::sync::Arc<ExtraCook
             })
             .unwrap_or_default();
 
-    let mut tex_cache = std::collections::HashMap::new();
-    let mut map = std::collections::HashMap::new();
+    // Phase 1: decimate and normalize all extra props first (drops raw .fpa buffers immediately;
+    // queues only surviving vertices whose owning submesh references an albedo PNG).
+    let mut staged: Vec<(CookedPropKind, CookedPropMesh)> = Vec::new();
+    let mut png_jobs: std::collections::HashMap<String, Vec<PendingPngSample>> =
+        std::collections::HashMap::new();
     for &kind in &CookedPropKind::ALL {
         if cooked_mesh_id_for_prop(kind).is_some() {
             continue;
@@ -495,14 +516,107 @@ fn load_or_get_extra_cooked_meshes(props_dir: &Path) -> std::sync::Arc<ExtraCook
         let Some(parsed) = parse_fpskin01_static(&bytes) else {
             continue;
         };
+        let prop_idx = staged.len();
         let processed =
-            decimate_and_normalize_extra_prop(kind, parsed, props_dir, &materials, &mut tex_cache);
+            stage_decimated_extra_prop(kind, parsed, &materials, prop_idx, &mut png_jobs);
+        staged.push((kind, processed));
+    }
+
+    // Phase 2: stream-decode each referenced PNG at most once, sample only surviving vertices,
+    // and drop each RgbaImage immediately. Cap concurrent large (>2 MiB) PNG decodes at 2 so
+    // 4096x4096 (64 MiB raw) character textures never spike RSS past ~128-144 MiB.
+    if !png_jobs.is_empty() {
+        let mut small_jobs: Vec<(String, Vec<PendingPngSample>)> = Vec::new();
+        let mut large_jobs: Vec<(String, Vec<PendingPngSample>)> = Vec::new();
+        for (name, samples) in png_jobs {
+            let file_len = std::fs::metadata(props_dir.join(&name)).map_or(0, |m| m.len());
+            if file_len >= 2 * 1024 * 1024 {
+                large_jobs.push((name, samples));
+            } else {
+                small_jobs.push((name, samples));
+            }
+        }
+        let sample_batch =
+            |jobs: &[(String, Vec<PendingPngSample>)], max_threads: usize| -> Vec<(usize, u32, [f32; 3])> {
+                if jobs.is_empty() {
+                    return Vec::new();
+                }
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let threads = std::thread::available_parallelism()
+                    .map_or(2, |n| n.get().clamp(1, max_threads))
+                    .min(jobs.len());
+                let mut out_slots: Vec<Vec<(usize, u32, [f32; 3])>> = vec![Vec::new(); threads];
+                std::thread::scope(|scope| {
+                    for slot in &mut out_slots {
+                        let next_ref = &next;
+                        scope.spawn(move || {
+                            loop {
+                                let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let Some((name, samples)) = jobs.get(idx) else {
+                                    break;
+                                };
+                                let Ok(bytes) = std::fs::read(props_dir.join(name)) else {
+                                    continue;
+                                };
+                                let Ok(im) = image::load_from_memory(&bytes) else {
+                                    continue;
+                                };
+                                drop(bytes);
+                                let rgba = im.into_rgba8();
+                                for s in samples {
+                                    let base = sample_srgb_image_linear(&rgba, s.uv);
+                                    slot.push((
+                                        s.prop_idx,
+                                        s.vert_idx,
+                                        [
+                                            (base[0] * s.tint[0]).clamp(0.0, 2.0),
+                                            (base[1] * s.tint[1]).clamp(0.0, 2.0),
+                                            (base[2] * s.tint[2]).clamp(0.0, 2.0),
+                                        ],
+                                    ));
+                                }
+                                drop(rgba);
+                            }
+                        });
+                    }
+                });
+                let total = out_slots.iter().map(Vec::len).sum();
+                let mut merged = Vec::with_capacity(total);
+                for mut part in out_slots {
+                    merged.append(&mut part);
+                }
+                merged
+            };
+
+        for (prop_idx, vert_idx, color) in sample_batch(&small_jobs, 4) {
+            staged[prop_idx].1.colors[vert_idx as usize] = color;
+        }
+        for (prop_idx, vert_idx, color) in sample_batch(&large_jobs, 2) {
+            staged[prop_idx].1.colors[vert_idx as usize] = color;
+        }
+    }
+
+    let mut map = std::collections::HashMap::with_capacity(staged.len());
+    for (kind, processed) in staged {
         if !processed.positions.is_empty() && processed.indices.len() >= 3 {
             map.insert(kind, processed);
         }
     }
+    map
+}
 
-    let arc = std::sync::Arc::new(map);
+fn load_or_get_extra_cooked_meshes(props_dir: &Path) -> std::sync::Arc<ExtraCookedMeshMap> {
+    let key = props_dir
+        .canonicalize()
+        .unwrap_or_else(|_| props_dir.to_path_buf());
+    let cache = EXTRA_COOKED_MESH_CACHE.get_or_init(|| std::sync::Mutex::new(Default::default()));
+    if let Ok(guard) = cache.lock()
+        && let Some(existing) = guard.get(&key)
+    {
+        return std::sync::Arc::clone(existing);
+    }
+
+    let arc = std::sync::Arc::new(load_extra_cooked_meshes_uncached(props_dir));
     if let Ok(mut guard) = cache.lock() {
         guard.insert(key, std::sync::Arc::clone(&arc));
     }
@@ -2755,6 +2869,24 @@ impl Renderer {
         game: &Campaign,
         overrides: &AssetResolver,
     ) -> Result<Self, String> {
+        let profile = overrides.profile();
+        // Overlap pure CPU/disk Fernbank extra-prop decode with GPU startup (disjoint files).
+        let fernbank_props_dir = if profile == AssetProfile::Fernbank {
+            discover_fernbank_props_dir(overrides)
+        } else {
+            None
+        };
+        struct JoinOnDrop<T>(Option<std::thread::JoinHandle<T>>);
+        impl<T> Drop for JoinOnDrop<T> {
+            fn drop(&mut self) {
+                if let Some(h) = self.0.take() {
+                    let _ = h.join();
+                }
+            }
+        }
+        let mut extra_meshes_job = JoinOnDrop(fernbank_props_dir.clone().map(|dir| {
+            std::thread::spawn(move || load_or_get_extra_cooked_meshes(&dir))
+        }));
         let sky = climate::Atmosphere::open(archive)?;
         let meshes = archive.join("scene/meshes");
         let mut draws: Vec<_> = game.placements.iter().map(|p| p.draw()).collect();
@@ -2773,7 +2905,6 @@ impl Renderer {
         let rail = game
             .zipline()
             .map(|ends| cable::Rail::mount(ends, &mut dynamic));
-        let profile = overrides.profile();
         let scene_format = if profile == AssetProfile::Fernbank {
             TextureFormat::Rgba16Float
         } else {
@@ -2785,7 +2916,10 @@ impl Renderer {
         if let Some((index, _, _)) = game.water {
             surface.hide(index);
         }
-        let actor = HyperActor::new(d, q, scene_format, SAMPLES, archive, root)?;
+        let mut actor = HyperActor::new(d, q, scene_format, SAMPLES, archive, root)?;
+        if profile == AssetProfile::Fernbank {
+            actor.prepare_fernbank_curves();
+        }
         let fernbank_enemy_actor = if profile == AssetProfile::Fernbank {
             Some(HyperActor::body_with_overrides(
                 d,
@@ -2818,9 +2952,9 @@ impl Renderer {
                 scene_format,
                 TextureFormat::Depth32Float,
             )?);
-            let extra_meshes = if let Some(props_dir) = discover_fernbank_props_dir(overrides) {
+            let extra_meshes = if let Some(props_dir) = fernbank_props_dir {
                 props_pass.load_cooked_props_from_dir(d, &props_dir);
-                Some(load_or_get_extra_cooked_meshes(&props_dir))
+                extra_meshes_job.0.take().and_then(|h| h.join().ok())
             } else {
                 None
             };
@@ -4041,6 +4175,9 @@ impl Renderer {
             use foreplay_physics::expedition::Mode;
             use foreplay_player::hyper::session::{CROUCH, INTERACT};
             self.actor.outfit(d, q, game.play.hero().equipped())?;
+            if self.profile == AssetProfile::Fernbank {
+                self.actor.prepare_fernbank_curves();
+            }
             self.link.look(self.actor.look());
             self.actor.equip_jetpack(game.jet);
             self.actor.mode(match game.player.mode {
@@ -6310,5 +6447,105 @@ mod tests {
             burst_runs.push((s, e))
         });
         assert_eq!(burst_runs, vec![(10, 266)]);
+    }
+
+    #[test]
+    fn extra_prop_srgb_lut_and_last_submesh_staging_match_reference() {
+        for v in 0..=255u8 {
+            let expected = (f32::from(v) / 255.0).powf(2.2);
+            assert_eq!(super::srgb_byte_to_linear(v).to_bits(), expected.to_bits());
+        }
+
+        // Surviving triangle uses vertex 0 (submesh 0); dropped triangle shares vertex 0
+        // (submesh 1). Last-submesh-wins must attribute vertex 0 to submesh 1, while submesh 2
+        // (zero surviving vertices) must never be queued for texture decode.
+        // Budget for CoastalFern is 60; build 61 triangles so stride=2 drops odd triangles:
+        // - tri 0 (even, kept) uses vertex 0 (submesh 0 -> "sub1.png")
+        // - tri 1 (odd, dropped) shares vertex 0 (submesh 1 -> "sub2.png"): last-submesh-wins!
+        // - tri 3 (odd, dropped) alone uses vertex 4..=6 (submesh 2 -> "unused.png"): never queued!
+        let mut positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]];
+        positions.extend([[1.0, 1.0, 0.0], [2.0, 1.0, 0.0], [1.0, 2.0, 0.0]]);
+        let mut indices = vec![0u32, 1, 2, 0, 2, 3];
+        // Pad with 58 even-kept/odd-dropped filler tris on [1, 2, 3], putting odd tri 3 on [4, 5, 6].
+        indices.extend_from_slice(&[1, 2, 3, 4, 5, 6]);
+        for _ in 4..61 {
+            indices.extend_from_slice(&[1, 2, 3]);
+        }
+        let mesh = crate::fernbank_world_props::CookedPropMesh {
+            positions,
+            normals: vec![[0.0, 1.0, 0.0]; 7],
+            uvs: vec![[0.25, 0.5]; 7],
+            indices,
+            submeshes: vec![
+                crate::fernbank_world_props::CookedPropSubmesh { material_id: 1, index_range: 0..3 },
+                crate::fernbank_world_props::CookedPropSubmesh { material_id: 2, index_range: 3..6 },
+                crate::fernbank_world_props::CookedPropSubmesh { material_id: 3, index_range: 9..12 },
+            ],
+            colors: vec![[1.0; 3]; 7],
+            roughness: vec![0.5; 7],
+            metallic: vec![0.0; 7],
+            emissive: vec![1.0; 7],
+            material_kinds: vec![0.0; 7],
+            aabb_min: [0.0, 0.0, 0.0],
+            aabb_max: [2.0, 2.0, 3.0],
+        };
+        let mut mats = std::collections::HashMap::new();
+        mats.insert(1, super::ExtraPropMaterialEntry { tint: [0.1, 0.2, 0.3], metallic: 0.1, roughness: 0.2, albedo_png: Some("sub1.png".into()) });
+        mats.insert(2, super::ExtraPropMaterialEntry { tint: [0.4, 0.5, 0.6], metallic: 0.7, roughness: 0.8, albedo_png: Some("sub2.png".into()) });
+        mats.insert(3, super::ExtraPropMaterialEntry { tint: [0.9, 0.9, 0.9], metallic: 0.3, roughness: 0.4, albedo_png: Some("unused.png".into()) });
+        let mut jobs = std::collections::HashMap::new();
+        let out = super::stage_decimated_extra_prop(
+            super::CookedPropKind::CoastalFern,
+            mesh,
+            &mats,
+            0,
+            &mut jobs,
+        );
+        assert_eq!(out.indices.len() / 3, 31);
+        assert_eq!(out.roughness[0], 0.8);
+        assert_eq!(out.metallic[0], 0.7);
+        assert_eq!(out.colors[0], [0.4, 0.5, 0.6]);
+        assert_eq!(out.emissive[0], 0.0);
+        // Vertex 1 stays owned by submesh 0 ("sub1.png"), while vertex 0 & 2 move to submesh 1
+        // ("sub2.png") even though tri 1 was dropped; submesh 2 ("unused.png") has 0 survivors.
+        assert_eq!(
+            jobs.get("sub1.png").map(|v| v.iter().map(|s| s.vert_idx).collect::<Vec<_>>()),
+            Some(vec![1])
+        );
+        let mut sub2_verts: Vec<u32> = jobs["sub2.png"].iter().map(|s| s.vert_idx).collect();
+        sub2_verts.sort_unstable();
+        assert_eq!(sub2_verts, vec![0, 2, 3]);
+        assert!(!jobs.contains_key("unused.png"));
+    }
+
+    #[test]
+    fn extra_cooked_props_skip_unused_submeshes_and_load_real_archive() {
+        let props_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/fernbank/props");
+        let real_dir = if props_dir.is_dir() {
+            props_dir
+        } else {
+            let alt = std::path::PathBuf::from(
+                "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/port_mounts/fernbank/props",
+            );
+            if !alt.is_dir() {
+                return;
+            }
+            alt
+        };
+        let t0 = std::time::Instant::now();
+        let loaded = super::load_extra_cooked_meshes_uncached(&real_dir);
+        let dt_ms = t0.elapsed().as_secs_f64() * 1e3;
+        assert_eq!(loaded.len(), 26, "expected all 26 extra props loaded");
+        for (&kind, mesh) in &loaded {
+            assert!(
+                mesh.indices.len() / 3 <= super::extra_prop_tri_budget(kind) + 1,
+                "{kind:?} exceeded budget"
+            );
+            assert!(mesh.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+            assert!(mesh.normals.iter().all(|n| n.iter().all(|v| v.is_finite())));
+            assert!(mesh.colors.iter().all(|c| c.iter().all(|v| v.is_finite() && (0.0..=2.0).contains(v))));
+        }
+        eprintln!("[extra_props] loaded {} props in {dt_ms:.1} ms", loaded.len());
     }
 }

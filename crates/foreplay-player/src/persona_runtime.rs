@@ -101,6 +101,9 @@ pub struct PersonaResidentSlot {
     /// Reusable per-resident scratch buffer for 2-byte [`SkinOpticsVertex`] packing
     /// (zero steady-state heap allocations per `update_resident` frame).
     skin_optics_scratch: Vec<SkinOpticsVertex>,
+    /// Cache key `(scatter_radius_mm.to_bits(), identity_hash, vertex_count)` so
+    /// steady-state frames skip per-vertex `sin`/`cos` packing when unchanged.
+    skin_optics_key: Option<(u32, u64, usize)>,
 }
 
 impl PersonaResidentSlot {
@@ -150,6 +153,7 @@ impl PersonaResidentSlot {
             dna_v28: None,
             live_spectral_skin: None,
             skin_optics_scratch: Vec::new(),
+            skin_optics_key: None,
         };
         if let Some(bytes) = dna_bytes {
             slot.attach_dna_v28(&bytes)?;
@@ -412,12 +416,20 @@ fn build_frame_dispatch(slot: &mut PersonaResidentSlot) -> PersonaGpuFrameDispat
         PersonaLodTier::ImpostorLod3 => 0,
     };
 
-    fill_skin_optics_samples_into(
-        &slot.pack.skin_complexion,
+    let next_key = (
+        slot.pack.skin_complexion.scatter_radius_mm.to_bits(),
         slot.pack.identity_hash,
         active_vert_count,
-        &mut slot.skin_optics_scratch,
     );
+    if slot.skin_optics_key != Some(next_key) {
+        fill_skin_optics_samples_into(
+            &slot.pack.skin_complexion,
+            slot.pack.identity_hash,
+            active_vert_count,
+            &mut slot.skin_optics_scratch,
+        );
+        slot.skin_optics_key = Some(next_key);
+    }
 
     let hair_quads: &[HairCardQuad] = if budget.use_hair_cards {
         let limit = match slot.lod {
@@ -1517,7 +1529,7 @@ mod tests {
         slot.attach_dna_v28(&dna).unwrap();
         assert!(slot.dna_v28.is_some());
         let character = DnaV28Character::from_bytes(&dna).unwrap();
-        let raw_count = character.document.definition.raw_control_names.len();
+        let raw_count = character.document().definition.raw_control_names.len();
         assert_eq!(raw_count, RAW_EXPRESSION_COUNT);
         let direct0 = character
             .evaluate_persona_output(&slot.expr_state.raw_expressions[..raw_count], 0)
@@ -1585,9 +1597,9 @@ mod tests {
         };
         let dna = std::fs::read(&path).unwrap();
         let character = DnaV28Character::from_bytes(&dna).unwrap();
-        let raw_count = character.document.definition.raw_control_names.len();
+        let raw_count = character.document().definition.raw_control_names.len();
         assert!(raw_count < RAW_EXPRESSION_COUNT);
-        assert!(character.document.descriptor.lod_count > 1);
+        assert!(character.document().descriptor.lod_count > 1);
 
         let mut slot = PersonaResidentSlot::from_pack(
             "actor_female",
@@ -1620,7 +1632,7 @@ mod tests {
         );
         assert_eq!(
             body.rig_output.joint_deltas.len(),
-            character.document.definition.joint_names.len()
+            character.document().definition.joint_names.len()
         );
     }
 
@@ -1640,7 +1652,7 @@ mod tests {
 
         // Restrict the attached document to one LOD so NearLod1 evaluation fails.
         let mut character = DnaV28Character::from_bytes(&dna).unwrap();
-        character.document.descriptor.lod_count = 1;
+        character.document_mut().descriptor.lod_count = 1;
         slot.dna_v28 = Some(DnaV28Rig::new(character));
         slot.dirty.expression_dirty = true;
         let mut manager = PersonaPlayerManager {
@@ -1680,7 +1692,7 @@ mod tests {
             "from_pack must auto-attach embedded DNA 2.8"
         );
         let character = DnaV28Character::from_bytes(&dna).unwrap();
-        let raw_count = character.document.definition.raw_control_names.len();
+        let raw_count = character.document().definition.raw_control_names.len();
         assert_eq!(
             slot.rig_output,
             character

@@ -788,10 +788,59 @@ fn add_meter_pulse(pulses: &mut Vec<(MeterId, f64)>, meter: MeterId, delta: f64)
     }
 }
 
+/// Reusable per-system scratch buffers eliminating per-entity, per-tick heap allocations
+/// inside [`step_survival_vitals`].
+#[derive(Debug, Default)]
+pub struct VitalsScratch {
+    meter_pulses: Vec<(MeterId, f64)>,
+    expired: Vec<EffectId>,
+    crossings: Vec<(EffectId, bool)>,
+    activated: Vec<EffectId>,
+}
+
+impl VitalsScratch {
+    #[inline]
+    fn clear(&mut self) {
+        self.meter_pulses.clear();
+        self.expired.clear();
+        self.crossings.clear();
+        self.activated.clear();
+    }
+}
+
 /// Unified single-source-of-truth vitals stepper shared by both `step_vitals_authoritative_in_world`
 /// and scheduled `step_survival_vitals`.
 #[allow(clippy::too_many_arguments)]
 fn step_entity_vitals_core(
+    stable_id: StableSimId,
+    hz: u32,
+    schema: &SurvivalSchema,
+    meters: &mut SurvivalMeters,
+    effects: Option<&mut ActiveStateEffects>,
+    ages: Option<&mut EffectTickAges>,
+    recovery: Option<&mut RecoveryRngState>,
+    input: &VitalsTickInput<'_>,
+    outcomes: &mut SimEventQueue<SimOutcome>,
+) -> Vec<EffectId> {
+    let mut scratch = VitalsScratch::default();
+    step_entity_vitals_into(
+        stable_id,
+        hz,
+        schema,
+        meters,
+        effects,
+        ages,
+        recovery,
+        input,
+        outcomes,
+        &mut scratch,
+    );
+    scratch.activated
+}
+
+/// Zero-allocation inner stepper writing into caller-owned `scratch` buffers.
+#[allow(clippy::too_many_arguments)]
+fn step_entity_vitals_into(
     stable_id: StableSimId,
     hz: u32,
     schema: &SurvivalSchema,
@@ -801,18 +850,20 @@ fn step_entity_vitals_core(
     mut recovery: Option<&mut RecoveryRngState>,
     input: &VitalsTickInput<'_>,
     outcomes: &mut SimEventQueue<SimOutcome>,
-) -> Vec<EffectId> {
+    scratch: &mut VitalsScratch,
+) {
+    scratch.clear();
     let hz_f64 = f64::from(hz.max(1));
 
     // 1. Advance active effect clocks, accumulate per-meter pulses (BEFORE expiry), and collect expired effects.
-    let mut meter_pulses: Vec<(MeterId, f64)> = Vec::new();
+    let meter_pulses = &mut scratch.meter_pulses;
     if let Some(pm) = input.pulse_meter
         && input.external_pulse_delta != 0.0
     {
-        add_meter_pulse(&mut meter_pulses, pm, input.external_pulse_delta);
+        add_meter_pulse(meter_pulses, pm, input.external_pulse_delta);
     }
 
-    let mut expired: Vec<EffectId> = Vec::new();
+    let expired = &mut scratch.expired;
     if let Some(ages_comp) = ages.as_deref_mut() {
         // Ensure any effect present in ActiveStateEffects is tracked in EffectTickAges.
         if let Some(effs) = effects.as_deref() {
@@ -834,7 +885,7 @@ fn step_entity_vitals_core(
                     if cur_age.is_multiple_of(period)
                         && let Some(pm) = target_meter
                     {
-                        add_meter_pulse(&mut meter_pulses, pm, amount);
+                        add_meter_pulse(meter_pulses, pm, amount);
                     }
                 }
             } else if let Some(def) = schema.effect(*effect_id)
@@ -844,7 +895,7 @@ fn step_entity_vitals_core(
                 if cur_age.is_multiple_of(period)
                     && let Some(pm) = target_meter
                 {
-                    add_meter_pulse(&mut meter_pulses, pm, def.pulse_delta);
+                    add_meter_pulse(meter_pulses, pm, def.pulse_delta);
                 }
             }
             let duration_expired = schema.effect(*effect_id).is_some_and(|def| {
@@ -922,7 +973,7 @@ fn step_entity_vitals_core(
                     if cur_age.is_multiple_of(period)
                         && let Some(pm) = target_meter
                     {
-                        add_meter_pulse(&mut meter_pulses, pm, amount);
+                        add_meter_pulse(meter_pulses, pm, amount);
                     }
                 }
                 if let Some(ref mut pulse_rem) = active.ticks_until_pulse {
@@ -942,7 +993,7 @@ fn step_entity_vitals_core(
                     if let Some(def) = schema.effect(effect_id)
                         && let Some(pm) = target_meter
                     {
-                        add_meter_pulse(&mut meter_pulses, pm, def.pulse_delta);
+                        add_meter_pulse(meter_pulses, pm, def.pulse_delta);
                     }
                     if let Some(interval) = schema
                         .effect(effect_id)
@@ -966,7 +1017,7 @@ fn step_entity_vitals_core(
         }
     }
 
-    for (_, pulse) in &mut meter_pulses {
+    for (_, pulse) in meter_pulses.iter_mut() {
         if *pulse < 0.0 {
             *pulse *= input.negative_pulse_scale;
         }
@@ -974,7 +1025,7 @@ fn step_entity_vitals_core(
 
     // 2. Step each enabled survival meter with active-effect rate modifiers and accumulated pulses.
     let disabled_mask = meters.disabled_mask;
-    let mut crossings = Vec::new();
+    let crossings = &mut scratch.crossings;
     for state in &mut meters.meters {
         let bit = if state.id.0 < 64 {
             1u64 << state.id.0
@@ -1034,13 +1085,13 @@ fn step_entity_vitals_core(
         state.value = (old + rate / hz_f64 + pulse_delta).clamp(def.min, def.max);
         let updated = state.value;
         check_threshold_edges(stable_id, state, def, outcomes);
-        collect_meter_threshold_crossings(def, rules, old, updated, &mut crossings);
+        collect_meter_threshold_crossings(def, rules, old, updated, crossings);
     }
 
     // 3. Remove expired effects and activate their successors.
-    let mut activated = Vec::new();
+    let activated = &mut scratch.activated;
     if let Some(effs) = effects.as_deref_mut() {
-        for effect_id in expired {
+        for &effect_id in expired.iter() {
             remove_effect_components(
                 effect_id,
                 schema,
@@ -1094,11 +1145,9 @@ fn step_entity_vitals_core(
                 recovery: recovery.as_deref_mut(),
                 outcomes,
             };
-            apply_crossings_components(&mut target, &crossings, &mut activated);
+            apply_crossings_components(&mut target, crossings, activated);
         }
     }
-
-    activated
 }
 
 /// Authoritatively activates `effect_id` on `entity` inside `world`, cancelling conflicting effects
@@ -1524,7 +1573,7 @@ pub fn step_survival_vitals(
     mut rng: ResMut<SimRng>,
     mut cmd_queue: ResMut<SimEventQueue<VitalsCmd>>,
     mut outcomes: ResMut<SimEventQueue<SimOutcome>>,
-    _unused_local: Local<()>,
+    mut scratch: Local<VitalsScratch>,
     mut query: Query<(
         Entity,
         &StableSimId,
@@ -1725,7 +1774,7 @@ pub fn step_survival_vitals(
     };
 
     for (_, &stable_id, mut meters, mut effects_opt, mut ages_opt, mut recovery_opt) in &mut query {
-        step_entity_vitals_core(
+        step_entity_vitals_into(
             stable_id,
             hz,
             &schema,
@@ -1735,6 +1784,7 @@ pub fn step_survival_vitals(
             recovery_opt.as_deref_mut(),
             &default_input,
             &mut outcomes,
+            &mut scratch,
         );
     }
 }
@@ -1852,8 +1902,14 @@ pub fn step_causal_vitals_exposure_system(
     let env_val = causal_env
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
-    let default_pal = ResponsePaletteResource::default();
-    let pal = palette.as_deref().unwrap_or(&default_pal);
+    let default_pal;
+    let pal = match palette.as_deref() {
+        Some(p) => p,
+        None => {
+            default_pal = ResponsePaletteResource::default();
+            &default_pal
+        }
+    };
 
     for (&stable_id, mut meters, mut effects_opt, xform_opt, region_opt, mut exposure_opt) in
         &mut query

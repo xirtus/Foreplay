@@ -147,7 +147,10 @@ impl Cat {
             for sd in [-1.0f32, 1.0] {
                 for a in [-0.8, 0.0, 0.8] {
                     let q = self.p + f * a + r * (sd * W);
-                    s.f.press(q.x, q.z, 0.26, 60.0, 0.5);
+                    s.f.apply_contact(&foreplay_ground::GroundContact {
+                        flat: 0.5,
+                        ..foreplay_ground::GroundContact::paw([q.x, q.z], 0.0, 0.26, 60.0)
+                    });
                 }
             }
             if self.v > 0.1 && self.lift < 0.6 {

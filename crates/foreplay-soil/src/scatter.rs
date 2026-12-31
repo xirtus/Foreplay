@@ -9,7 +9,7 @@
 //!
 //! Nothing here knows about a graphics card. A renderer draws [`Shapes::all`] with [`Piece`]s.
 use crate::shapes::{Mesh, Shapes, Vertex};
-use crate::{LAYERS, Soil};
+use crate::Soil;
 use foreplay_lattice::util::{Rng, V3, clamp, fbm2, fbm3, lerp, smooth, v3, vn2, vn3};
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
@@ -66,6 +66,7 @@ struct Builder<'a> {
     moss: Vec<f32>,
     litter: Vec<f32>,
     heap: Vec<f32>,
+    has_heap: bool,
     /// Top of everything placed so far.
     top: Vec<f32>,
     /// Where that top is a field stone's.
@@ -90,9 +91,13 @@ pub fn scatter(soil: &Soil, shapes: &Shapes, w: Window, seed: u32) -> Floor {
         Vec::with_capacity(n2),
         Vec::with_capacity(n2),
     );
+    let mut has_heap = false;
     for k in 0..n2 {
         let td = soil.turned_depth(k);
         let buried = td > 0.004;
+        if td > 0.0 {
+            has_heap = true;
+        }
         let t = soil.t[k];
         let ip = soil.in_place_top(k);
         base.push(if buried {
@@ -113,6 +118,7 @@ pub fn scatter(soil: &Soil, shapes: &Shapes, w: Window, seed: u32) -> Floor {
         moss,
         litter,
         heap,
+        has_heap,
         top: vec![0.0; tn * tn],
         rock: vec![false; tn * tn],
         tn,
@@ -169,6 +175,7 @@ impl Builder<'_> {
         (x - self.w.x).abs() < self.w.half && (z - self.w.z).abs() < self.w.half
     }
     /// A per-column value, smoothed by a cubic B-spline so columns do not show.
+    #[inline]
     fn spline(&self, f: &[f32], x: f32, z: f32) -> f32 {
         let n = self.s.n as i32;
         let fx = (x - self.s.origin.0) / self.s.cell - 0.5;
@@ -176,32 +183,44 @@ impl Builder<'_> {
         let (i, j) = (fx.floor(), fz.floor());
         let wt = |t: f32| {
             let u = 1.0 - t;
+            let t2 = t * t;
+            let u2 = u * u;
             [
-                u * u * u / 6.0,
-                (3.0 * t * t * t - 6.0 * t * t + 4.0) / 6.0,
-                (3.0 * u * u * u - 6.0 * u * u + 4.0) / 6.0,
-                t * t * t / 6.0,
+                u2 * u / 6.0,
+                (3.0 * t2 * t - 6.0 * t2 + 4.0) / 6.0,
+                (3.0 * u2 * u - 6.0 * u2 + 4.0) / 6.0,
+                t2 * t / 6.0,
             ]
         };
         let (wx, wz) = (wt(fx - i), wt(fz - j));
+        let (i0, j0) = (i as i32, j as i32);
+        let ii = [
+            (i0 - 1).clamp(0, n - 1) as usize,
+            i0.clamp(0, n - 1) as usize,
+            (i0 + 1).clamp(0, n - 1) as usize,
+            (i0 + 2).clamp(0, n - 1) as usize,
+        ];
         let mut s = 0.0;
-        for (b, wb) in wz.iter().enumerate() {
-            let jj = (j as i32 + b as i32 - 1).clamp(0, n - 1);
-            for (a, wa) in wx.iter().enumerate() {
-                let ii = (i as i32 + a as i32 - 1).clamp(0, n - 1);
-                s += wa * wb * f[(jj * n + ii) as usize];
-            }
+        for (b, &wb) in wz.iter().enumerate() {
+            let row = ((j0 + b as i32 - 1).clamp(0, n - 1) as usize) * self.s.n;
+            s += wb
+                * (wx[0] * f[row + ii[0]]
+                    + wx[1] * f[row + ii[1]]
+                    + wx[2] * f[row + ii[2]]
+                    + wx[3] * f[row + ii[3]]);
         }
         s
     }
     /// Bare soil height, with the lumps a field column is too coarse for.
     fn ground(&self, x: f32, z: f32) -> f32 {
         let h = self.spline(&self.base, x, z);
-        let hp = smooth(0.005, 0.05, self.spline(&self.heap, x, z));
         let mut y = h + 0.0035 * fbm2(x * 38.0, z * 38.0, 3) + 0.004 * vn2(x * 14.0, z * 14.0);
-        if hp > 0.0 {
-            // spadefuls: a heap is lumpy at a hand's scale, never a smooth dome
-            y += hp * (0.040 * fbm2(x * 6.5 + 3.0, z * 6.5, 3) - 0.010);
+        if self.has_heap {
+            let hp = smooth(0.005, 0.05, self.spline(&self.heap, x, z));
+            if hp > 0.0 {
+                // spadefuls: a heap is lumpy at a hand's scale, never a smooth dome
+                y += hp * (0.040 * fbm2(x * 6.5 + 3.0, z * 6.5, 3) - 0.010);
+            }
         }
         y
     }
@@ -230,9 +249,13 @@ impl Builder<'_> {
     fn heap_layer(&mut self, x: f32, z: f32) -> f32 {
         let k = self.column(x, z);
         let kg = self.s.turned[k].kg;
-        let v: Vec<f32> = (0..LAYERS)
-            .map(|q| kg[q] / crate::ALL[q].stuff().rho)
-            .collect();
+        let v = [
+            kg[0] / crate::ALL[0].stuff().rho,
+            kg[1] / crate::ALL[1].stuff().rho,
+            kg[2] / crate::ALL[2].stuff().rho,
+            kg[3] / crate::ALL[3].stuff().rho,
+            kg[4] / crate::ALL[4].stuff().rho,
+        ];
         let sum: f32 = v[2] + v[3] + v[4];
         if sum <= 0.0 {
             return 3.0;
@@ -426,6 +449,7 @@ impl Builder<'_> {
             let lo = a.min(b).min(c).min(d);
             hi - lo
         };
+        let mut idx = [0u32; 169];
         for j in 0..n {
             for i in 0..n {
                 let drop = steep(i, j);
@@ -434,7 +458,6 @@ impl Builder<'_> {
                 } else {
                     ((drop / 0.0035).ceil() as usize).min(12)
                 };
-                let mut idx = vec![0u32; (cut + 1) * (cut + 1)];
                 for b in 0..=cut {
                     for a in 0..=cut {
                         let corner = cut == 1;

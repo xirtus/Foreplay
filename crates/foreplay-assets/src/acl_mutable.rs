@@ -567,8 +567,21 @@ impl AclCompressedClip {
         let mut constant_scales = Vec::new();
         let mut animated_subtracks = Vec::new();
 
-        // Prepared float Vec3 streams (one Vec<Vec3> per animated sub-track).
-        let mut anim_vec3_streams: Vec<Vec<Vec3>> = Vec::new();
+        // Prepared float Vec3 streams (one per animated sub-track; borrows translations/scales directly).
+        enum Vec3Stream<'a> {
+            Owned(Vec<Vec3>),
+            Borrowed(&'a [Vec3]),
+        }
+        impl<'a> Vec3Stream<'a> {
+            #[inline]
+            fn as_slice(&self) -> &[Vec3] {
+                match self {
+                    Self::Owned(v) => v.as_slice(),
+                    Self::Borrowed(s) => s,
+                }
+            }
+        }
+        let mut anim_vec3_streams: Vec<Vec3Stream<'_>> = Vec::new();
         // Raw hemisphere-aligned quaternions for animated rotation error measurement and SmallestThree fallback.
         let mut anim_raw_quats: Vec<Option<Vec<Quat>>> = Vec::new();
 
@@ -624,7 +637,7 @@ impl AclCompressedClip {
                     clip_min,
                     clip_extent,
                 });
-                anim_vec3_streams.push(vec_samples);
+                anim_vec3_streams.push(Vec3Stream::Owned(vec_samples));
                 anim_raw_quats.push(Some(aligned_rots));
                 AclSubTrackRef::Animated(anim_idx)
             };
@@ -662,7 +675,7 @@ impl AclCompressedClip {
                     clip_min,
                     clip_extent,
                 });
-                anim_vec3_streams.push(bone.translations.clone());
+                anim_vec3_streams.push(Vec3Stream::Borrowed(&bone.translations));
                 anim_raw_quats.push(None);
                 AclSubTrackRef::Animated(anim_idx)
             };
@@ -697,7 +710,7 @@ impl AclCompressedClip {
                         clip_min,
                         clip_extent,
                     });
-                    anim_vec3_streams.push(bone.scales.clone());
+                    anim_vec3_streams.push(Vec3Stream::Borrowed(&bone.scales));
                     anim_raw_quats.push(None);
                     AclSubTrackRef::Animated(anim_idx)
                 };
@@ -736,14 +749,14 @@ impl AclCompressedClip {
             let mut subtrack_bit_offsets_in_pose = Vec::with_capacity(num_anim);
             let mut pose_bit_stride = 0usize;
 
-            for anim_idx in 0..num_anim {
-                let meta = animated_subtracks[anim_idx];
+            for (anim_idx, &meta) in animated_subtracks.iter().enumerate() {
+                let vec_slice = anim_vec3_streams[anim_idx].as_slice();
                 let (seg_min_u8, seg_ext_u8) = match (meta.kind, meta.rot_encoding) {
                     (AclSubTrackKind::Rotation, AclRotationEncoding::SmallestThree) => {
                         ([0u8; 3], [0u8; 3])
                     }
                     _ => compute_quantized_segment_range(
-                        &anim_vec3_streams[anim_idx][start_frame..end_frame],
+                        &vec_slice[start_frame..end_frame],
                         meta.clip_min,
                         meta.clip_extent,
                     ),
@@ -754,7 +767,7 @@ impl AclCompressedClip {
                     meta,
                     seg_min_u8,
                     seg_ext_u8,
-                    anim_vec3_streams[anim_idx].get(start_frame..end_frame),
+                    vec_slice.get(start_frame..end_frame),
                     anim_raw_quats[anim_idx]
                         .as_deref()
                         .map(|qs| &qs[start_frame..end_frame]),
@@ -775,32 +788,68 @@ impl AclCompressedClip {
             }
 
             let total_bytes = (pose_bit_stride * seg_frames).div_ceil(8);
-            let mut packed_bits = Vec::with_capacity(total_bytes);
+            let mut packed_bits = vec![0u8; total_bytes];
             let mut bit_cursor = 0usize;
+
+            // Precompute per-subtrack packing reciprocals once per segment (not once per frame).
+            let mut pack_params = Vec::with_capacity(num_anim);
+            for (anim_idx, &meta) in animated_subtracks.iter().enumerate() {
+                let c_min = meta.clip_min.to_array();
+                let c_ext = meta.clip_extent.to_array();
+                let min_u8 = range_mins_u8[anim_idx];
+                let ext_u8 = range_extents_u8[anim_idx];
+                let bw = bit_widths[anim_idx];
+                let inv_c_ext = [
+                    if c_ext[0] > 1e-12 { 1.0 / c_ext[0] } else { 0.0 },
+                    if c_ext[1] > 1e-12 { 1.0 / c_ext[1] } else { 0.0 },
+                    if c_ext[2] > 1e-12 { 1.0 / c_ext[2] } else { 0.0 },
+                ];
+                let p_min = [
+                    f32::from(min_u8[0]) * INV_255,
+                    f32::from(min_u8[1]) * INV_255,
+                    f32::from(min_u8[2]) * INV_255,
+                ];
+                let p_ext = [
+                    f32::from(ext_u8[0]) * INV_255,
+                    f32::from(ext_u8[1]) * INV_255,
+                    f32::from(ext_u8[2]) * INV_255,
+                ];
+                let inv_p_ext = [
+                    if p_ext[0] > 1e-12 { 1.0 / p_ext[0] } else { 0.0 },
+                    if p_ext[1] > 1e-12 { 1.0 / p_ext[1] } else { 0.0 },
+                    if p_ext[2] > 1e-12 { 1.0 / p_ext[2] } else { 0.0 },
+                ];
+                let b = bw.bits_per_component();
+                let max_q = ((1u64 << b) - 1) as f32;
+                pack_params.push((c_min, inv_c_ext, p_min, inv_p_ext, b, max_q, bw));
+            }
 
             for local_f in 0..seg_frames {
                 let frame = start_frame + local_f;
-                for anim_idx in 0..num_anim {
-                    let meta = animated_subtracks[anim_idx];
-                    let bw = bit_widths[anim_idx];
-                    let min_u8 = range_mins_u8[anim_idx];
-                    let ext_u8 = range_extents_u8[anim_idx];
-
+                for (anim_idx, &meta) in animated_subtracks.iter().enumerate() {
+                    let &(c_min, inv_c_ext, p_min, inv_p_ext, b, max_q, bw) = &pack_params[anim_idx];
                     match (meta.kind, meta.rot_encoding) {
                         (AclSubTrackKind::Rotation, AclRotationEncoding::SmallestThree) => {
                             let q = anim_raw_quats[anim_idx].as_ref().expect("quat stream")[frame];
-                            pack_smallest_three_sample(&mut packed_bits, &mut bit_cursor, q, bw);
+                            pack_smallest_three_sample_unit(
+                                &mut packed_bits,
+                                &mut bit_cursor,
+                                q,
+                                bw,
+                            );
                         }
                         _ => {
-                            let sample = anim_vec3_streams[anim_idx][frame];
-                            pack_ranged_vec3_sample(
+                            let sample = anim_vec3_streams[anim_idx].as_slice()[frame];
+                            pack_ranged_vec3_fast(
                                 &mut packed_bits,
                                 &mut bit_cursor,
                                 sample,
-                                meta.clip_min,
-                                meta.clip_extent,
-                                min_u8,
-                                ext_u8,
+                                c_min,
+                                inv_c_ext,
+                                p_min,
+                                inv_p_ext,
+                                b,
+                                max_q,
                                 bw,
                             );
                         }
@@ -914,48 +963,96 @@ impl AclCompressedClip {
             let frame0_base_bit = local_0 * segment0.pose_bit_stride;
             let frame1_base_bit = local_1 * segment1.pose_bit_stride;
             let same_frame = frame_0 == frame_1 || blend_alpha <= 1e-6;
+            let same_seg = seg_0 == seg_1;
 
-            for (anim_idx, meta) in self.animated_subtracks.iter().enumerate() {
-                let bone = &mut bones[meta.bone_index];
-                let bit_off_0 =
-                    frame0_base_bit + segment0.subtrack_bit_offsets_in_pose[anim_idx] as usize;
-                match meta.kind {
-                    AclSubTrackKind::Rotation => {
-                        let q0 = decode_rotation_sample(segment0, anim_idx, meta, bit_off_0);
-                        bone.rotation = if same_frame {
-                            q0
-                        } else {
-                            let bit_off_1 = frame1_base_bit
-                                + segment1.subtrack_bit_offsets_in_pose[anim_idx] as usize;
-                            let mut q1 =
-                                decode_rotation_sample(segment1, anim_idx, meta, bit_off_1);
-                            if q0.dot(q1) < 0.0 {
+            if same_frame {
+                for (anim_idx, meta) in self.animated_subtracks.iter().enumerate() {
+                    let bone = &mut bones[meta.bone_index];
+                    let bit_off_0 =
+                        frame0_base_bit + segment0.subtrack_bit_offsets_in_pose[anim_idx] as usize;
+                    match meta.kind {
+                        AclSubTrackKind::Rotation => {
+                            bone.rotation =
+                                decode_rotation_sample(segment0, anim_idx, meta, bit_off_0);
+                        }
+                        AclSubTrackKind::Translation => {
+                            bone.translation =
+                                decode_vec3_sample(segment0, anim_idx, meta, bit_off_0);
+                        }
+                        AclSubTrackKind::Scale => {
+                            bone.scale = decode_vec3_sample(segment0, anim_idx, meta, bit_off_0);
+                        }
+                    }
+                }
+            } else if same_seg {
+                for (anim_idx, meta) in self.animated_subtracks.iter().enumerate() {
+                    let bone = &mut bones[meta.bone_index];
+                    let sub_off = segment0.subtrack_bit_offsets_in_pose[anim_idx] as usize;
+                    let off0 = frame0_base_bit + sub_off;
+                    let off1 = frame1_base_bit + sub_off;
+                    match meta.kind {
+                        AclSubTrackKind::Rotation => {
+                            bone.rotation = decode_rotation_pair_same_seg(
+                                segment0,
+                                anim_idx,
+                                meta,
+                                off0,
+                                off1,
+                                blend_alpha,
+                            );
+                        }
+                        AclSubTrackKind::Translation => {
+                            bone.translation = decode_vec3_pair_same_seg(
+                                segment0,
+                                anim_idx,
+                                meta,
+                                off0,
+                                off1,
+                                blend_alpha,
+                            );
+                        }
+                        AclSubTrackKind::Scale => {
+                            bone.scale = decode_vec3_pair_same_seg(
+                                segment0,
+                                anim_idx,
+                                meta,
+                                off0,
+                                off1,
+                                blend_alpha,
+                            );
+                        }
+                    }
+                }
+            } else {
+                for (anim_idx, meta) in self.animated_subtracks.iter().enumerate() {
+                    let bone = &mut bones[meta.bone_index];
+                    let off0 =
+                        frame0_base_bit + segment0.subtrack_bit_offsets_in_pose[anim_idx] as usize;
+                    let off1 =
+                        frame1_base_bit + segment1.subtrack_bit_offsets_in_pose[anim_idx] as usize;
+                    match meta.kind {
+                        AclSubTrackKind::Rotation => {
+                            let q0 = decode_rotation_sample(segment0, anim_idx, meta, off0);
+                            let mut q1 = decode_rotation_sample(segment1, anim_idx, meta, off1);
+                            let dot = q0.dot(q1);
+                            let abs_dot = if dot < 0.0 {
                                 q1 = -q1;
-                            }
-                            q0.slerp(q1, blend_alpha).normalize()
-                        };
-                    }
-                    AclSubTrackKind::Translation => {
-                        let v0 = decode_vec3_sample(segment0, anim_idx, meta, bit_off_0);
-                        bone.translation = if same_frame {
-                            v0
-                        } else {
-                            let bit_off_1 = frame1_base_bit
-                                + segment1.subtrack_bit_offsets_in_pose[anim_idx] as usize;
-                            let v1 = decode_vec3_sample(segment1, anim_idx, meta, bit_off_1);
-                            v0.lerp(v1, blend_alpha)
-                        };
-                    }
-                    AclSubTrackKind::Scale => {
-                        let v0 = decode_vec3_sample(segment0, anim_idx, meta, bit_off_0);
-                        bone.scale = if same_frame {
-                            v0
-                        } else {
-                            let bit_off_1 = frame1_base_bit
-                                + segment1.subtrack_bit_offsets_in_pose[anim_idx] as usize;
-                            let v1 = decode_vec3_sample(segment1, anim_idx, meta, bit_off_1);
-                            v0.lerp(v1, blend_alpha)
-                        };
+                                -dot
+                            } else {
+                                dot
+                            };
+                            bone.rotation = blend_unit_quats(q0, q1, abs_dot, blend_alpha);
+                        }
+                        AclSubTrackKind::Translation => {
+                            let v0 = decode_vec3_sample(segment0, anim_idx, meta, off0);
+                            let v1 = decode_vec3_sample(segment1, anim_idx, meta, off1);
+                            bone.translation = v0.lerp(v1, blend_alpha);
+                        }
+                        AclSubTrackKind::Scale => {
+                            let v0 = decode_vec3_sample(segment0, anim_idx, meta, off0);
+                            let v1 = decode_vec3_sample(segment1, anim_idx, meta, off1);
+                            bone.scale = v0.lerp(v1, blend_alpha);
+                        }
                     }
                 }
             }
@@ -1008,10 +1105,14 @@ impl AclCompressedClip {
                     let off1 = local_1 * s1.pose_bit_stride
                         + s1.subtrack_bit_offsets_in_pose[anim_idx] as usize;
                     let mut q1 = decode_rotation_sample(s1, anim_idx, meta, off1);
-                    if q0.dot(q1) < 0.0 {
+                    let dot = q0.dot(q1);
+                    let abs_dot = if dot < 0.0 {
                         q1 = -q1;
-                    }
-                    q0.slerp(q1, blend_alpha).normalize()
+                        -dot
+                    } else {
+                        dot
+                    };
+                    blend_unit_quats(q0, q1, abs_dot, blend_alpha)
                 }
             }
         };
@@ -1494,23 +1595,81 @@ fn align_quat_hemisphere(quats: &[Quat]) -> Vec<Quat> {
     out
 }
 
-#[inline]
-fn quat_angle_error(a: Quat, b: Quat) -> f32 {
-    let qa = a.normalize();
-    let mut qb = b.normalize();
-    if qa.dot(qb) < 0.0 {
-        qb = -qb;
+const INV_255: f32 = 1.0 / 255.0;
+
+const INV_MAX_UNORM_TABLE: [f32; 33] = {
+    let mut table = [0.0f32; 33];
+    let mut b = 1usize;
+    while b <= 32 {
+        table[b] = 1.0 / ((1u64 << b) - 1) as f32;
+        b += 1;
     }
+    table
+};
+
+#[inline]
+fn inv_max_unorm(num_bits: usize) -> f32 {
+    INV_MAX_UNORM_TABLE[num_bits]
+}
+
+#[inline]
+fn normalize_unit_near(x: f32, y: f32, z: f32, w: f32) -> Quat {
+    let len2 = x * x + y * y + z * z + w * w;
+    // One Newton-Raphson step on 1/sqrt(len2) keeps unit norm to < 1e-7 when |len2 - 1| < 1e-3.
+    let inv = 0.5 * (3.0 - len2);
+    Quat::from_xyzw(x * inv, y * inv, z * inv, w * inv)
+}
+
+#[inline]
+fn blend_unit_quats(q0: Quat, q1: Quat, abs_dot: f32, alpha: f32) -> Quat {
+    if abs_dot > 0.995 {
+        // Max deviation from slerp for angle <= 0.20 rad is < 5e-5 rad (20x inside ACL 1e-3 rad).
+        let one_m = 1.0 - alpha;
+        normalize_unit_near(
+            q0.x * one_m + q1.x * alpha,
+            q0.y * one_m + q1.y * alpha,
+            q0.z * one_m + q1.z * alpha,
+            q0.w * one_m + q1.w * alpha,
+        )
+    } else {
+        q0.slerp(q1, alpha)
+    }
+}
+
+#[inline]
+fn quat_angle_error_unit(qa: Quat, qb_raw: Quat) -> f32 {
+    let qb = if qa.dot(qb_raw) < 0.0 {
+        -qb_raw
+    } else {
+        qb_raw
+    };
     let diff = (qa - qb).length();
     let sum = (qa + qb).length();
     2.0 * diff.atan2(sum)
 }
 
+#[inline]
+fn quat_angle_within_unit(qa: Quat, qb_raw: Quat, tan_half_sq: f32) -> bool {
+    let (diff_sq, sum_sq) = if qa.dot(qb_raw) < 0.0 {
+        ((qa + qb_raw).length_squared(), (qa - qb_raw).length_squared())
+    } else {
+        ((qa - qb_raw).length_squared(), (qa + qb_raw).length_squared())
+    };
+    diff_sq <= tan_half_sq * sum_sq
+}
+
+#[inline]
+fn quat_angle_error(a: Quat, b: Quat) -> f32 {
+    quat_angle_error_unit(a.normalize(), b.normalize())
+}
+
 fn all_quats_near(quats: &[Quat], target: Quat, threshold_rad: f32) -> bool {
     let t = target.normalize();
+    let tan_half = (threshold_rad * 0.5).tan();
+    let tan_half_sq = tan_half * tan_half;
     quats
         .iter()
-        .all(|&q| quat_angle_error(q, t) <= threshold_rad)
+        .all(|&q| quat_angle_within_unit(q, t, tan_half_sq))
 }
 
 fn all_vec3_near(vecs: &[Vec3], target: Vec3, threshold: f32) -> bool {
@@ -1540,13 +1699,33 @@ fn quat_log(q: Quat) -> Vec3 {
 
 #[inline]
 fn quat_exp(v: Vec3) -> Quat {
-    let half_angle = v.length();
-    if half_angle < 1e-5 {
-        let h2 = half_angle * half_angle;
-        let sin_c = 1.0 - h2 / 6.0;
-        let cos_h = 1.0 - h2 * 0.5;
-        Quat::from_xyzw(v.x * sin_c, v.y * sin_c, v.z * sin_c, cos_h).normalize()
+    let h2 = v.length_squared();
+    if h2 <= 0.8 {
+        // Degree-8 even polynomials in h^2 (exact to < 1e-7 across [0, 0.894 rad]).
+        let sinc = 1.0
+            + h2 * (-1.0 / 6.0
+                + h2 * (1.0 / 120.0 + h2 * (-1.0 / 5_040.0 + h2 * (1.0 / 362_880.0))));
+        let cos_h = 1.0
+            + h2 * (-0.5
+                + h2 * (1.0 / 24.0 + h2 * (-1.0 / 720.0 + h2 * (1.0 / 40_320.0))));
+        normalize_unit_near(v.x * sinc, v.y * sinc, v.z * sinc, cos_h)
+    } else if h2 <= 2.47 {
+        // Degree-12 even polynomials in h^2 (exact to < 1e-7 across [0, pi/2]).
+        let sinc = 1.0
+            + h2 * (-1.0 / 6.0
+                + h2 * (1.0 / 120.0
+                    + h2 * (-1.0 / 5_040.0
+                        + h2 * (1.0 / 362_880.0
+                            + h2 * (-1.0 / 39_916_800.0 + h2 * (1.0 / 6_227_020_800.0))))));
+        let cos_h = 1.0
+            + h2 * (-0.5
+                + h2 * (1.0 / 24.0
+                    + h2 * (-1.0 / 720.0
+                        + h2 * (1.0 / 40_320.0
+                            + h2 * (-1.0 / 3_628_800.0 + h2 * (1.0 / 479_001_600.0))))));
+        normalize_unit_near(v.x * sinc, v.y * sinc, v.z * sinc, cos_h)
     } else {
+        let half_angle = h2.sqrt();
         let (s, c) = half_angle.sin_cos();
         let scale = s / half_angle;
         Quat::from_xyzw(v.x * scale, v.y * scale, v.z * scale, c).normalize()
@@ -1645,64 +1824,81 @@ fn quantize_unorm(u: f32, num_bits: usize) -> u32 {
 }
 
 #[inline]
-fn dequantize_unorm(q: u32, num_bits: usize) -> f32 {
-    let max_q = ((1u64 << num_bits) - 1) as f32;
-    (q as f32) / max_q
-}
-
-#[allow(clippy::too_many_arguments)]
-fn encode_decode_vec3(
-    sample: Vec3,
-    clip_min: Vec3,
-    clip_extent: Vec3,
-    seg_min_u8: [u8; 3],
-    seg_ext_u8: [u8; 3],
-    bw: AclBitWidth,
-) -> Vec3 {
-    if matches!(bw, AclBitWidth::Raw96) {
-        return sample;
-    }
-    let b = bw.bits_per_component();
-    let mut out = [0.0f32; 3];
-    let s_arr = sample.to_array();
-    let c_min = clip_min.to_array();
-    let c_ext = clip_extent.to_array();
-
-    for c in 0..3 {
-        let u_clip = if c_ext[c] > 1e-12 {
-            ((s_arr[c] - c_min[c]) / c_ext[c]).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let p_min = f32::from(seg_min_u8[c]) / 255.0;
-        let p_ext = f32::from(seg_ext_u8[c]) / 255.0;
-        let u_seg = if p_ext > 1e-12 {
-            ((u_clip - p_min) / p_ext).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let q = quantize_unorm(u_seg, b);
-        let u_seg_dec = dequantize_unorm(q, b);
-        let u_clip_dec = p_min + u_seg_dec * p_ext;
-        out[c] = c_min[c] + u_clip_dec * c_ext[c];
-    }
-    Vec3::from_array(out)
-}
-
-fn encode_decode_smallest_three(q: Quat, bw: AclBitWidth) -> Quat {
-    let qn = q.normalize();
+fn encode_decode_smallest_three_unit(qn: Quat, bw: AclBitWidth) -> Quat {
     if matches!(bw, AclBitWidth::Raw96) {
         return qn;
     }
-    let (drop_idx, kept) = extract_smallest_three(qn);
+    let (drop_idx, kept) = extract_smallest_three_unit(qn);
     let b = bw.bits_per_component();
+    let max_q = ((1u64 << b) - 1) as f32;
+    let inv_max_q = inv_max_unorm(b);
     let mut rec = [0.0f32; 3];
     for c in 0..3 {
-        let u = (kept[c] / FRAC_1_SQRT_2 + 1.0) * 0.5;
-        let qi = quantize_unorm(u, b);
-        rec[c] = (dequantize_unorm(qi, b) * 2.0 - 1.0) * FRAC_1_SQRT_2;
+        let u = (kept[c] * std::f32::consts::SQRT_2 + 1.0) * 0.5;
+        let qi = (u.clamp(0.0, 1.0) * max_q).round() as u32;
+        rec[c] = (qi as f32 * inv_max_q * 2.0 - 1.0) * FRAC_1_SQRT_2;
     }
     reassemble_smallest_three(drop_idx, rec)
+}
+
+#[derive(Clone, Copy)]
+struct SegVec3QuantParams {
+    base: [f32; 3],
+    span: [f32; 3],
+}
+
+impl SegVec3QuantParams {
+    #[inline]
+    fn new(clip_min: Vec3, clip_extent: Vec3, seg_min_u8: [u8; 3], seg_ext_u8: [u8; 3]) -> Self {
+        let c_min = clip_min.to_array();
+        let c_ext = clip_extent.to_array();
+        let mut base = [0.0f32; 3];
+        let mut span = [0.0f32; 3];
+        for c in 0..3 {
+            let p_min = f32::from(seg_min_u8[c]) * INV_255;
+            let p_ext = f32::from(seg_ext_u8[c]) * INV_255;
+            base[c] = c_min[c] + p_min * c_ext[c];
+            span[c] = p_ext * c_ext[c];
+        }
+        Self { base, span }
+    }
+
+    #[inline]
+    fn encode_decode_from_u_seg(self, u_seg: [f32; 3], max_q: f32, inv_max_q: f32) -> Vec3 {
+        let q0 = (u_seg[0] * max_q).round();
+        let q1 = (u_seg[1] * max_q).round();
+        let q2 = (u_seg[2] * max_q).round();
+        Vec3::new(
+            self.base[0] + (q0 * inv_max_q) * self.span[0],
+            self.base[1] + (q1 * inv_max_q) * self.span[1],
+            self.base[2] + (q2 * inv_max_q) * self.span[2],
+        )
+    }
+}
+
+#[inline]
+fn precompute_u_seg(
+    sample: Vec3,
+    c_min: [f32; 3],
+    inv_c_ext: [f32; 3],
+    p_min: [f32; 3],
+    inv_p_ext: [f32; 3],
+) -> [f32; 3] {
+    let s = sample.to_array();
+    let mut out = [0.0f32; 3];
+    for c in 0..3 {
+        let u_clip = if inv_c_ext[c] > 0.0 {
+            ((s[c] - c_min[c]) * inv_c_ext[c]).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        out[c] = if inv_p_ext[c] > 0.0 {
+            ((u_clip - p_min[c]) * inv_p_ext[c]).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+    out
 }
 
 fn select_smallest_bit_width(
@@ -1714,57 +1910,92 @@ fn select_smallest_bit_width(
     seg_quats: Option<&[Quat]>,
     settings: AclCompressionSettings,
 ) -> AclBitWidth {
+    let is_smallest_three = matches!(
+        (meta.kind, meta.rot_encoding),
+        (AclSubTrackKind::Rotation, AclRotationEncoding::SmallestThree)
+    );
+    let q_params = SegVec3QuantParams::new(meta.clip_min, meta.clip_extent, seg_min_u8, seg_ext_u8);
+    let mut u_seg_stack = [[0.0f32; 3]; ACL_SEGMENT_NUM_FRAMES];
+    let mut u_seg_heap: Vec<[f32; 3]>;
+    let u_segs: &[[f32; 3]] = if is_smallest_three {
+        &[]
+    } else {
+        let samples = seg_vec3.expect("vec3 samples");
+        let c_min = meta.clip_min.to_array();
+        let c_ext = meta.clip_extent.to_array();
+        let inv_c_ext = [
+            if c_ext[0] > 1e-12 { 1.0 / c_ext[0] } else { 0.0 },
+            if c_ext[1] > 1e-12 { 1.0 / c_ext[1] } else { 0.0 },
+            if c_ext[2] > 1e-12 { 1.0 / c_ext[2] } else { 0.0 },
+        ];
+        let p_min = [
+            f32::from(seg_min_u8[0]) * INV_255,
+            f32::from(seg_min_u8[1]) * INV_255,
+            f32::from(seg_min_u8[2]) * INV_255,
+        ];
+        let p_ext = [
+            f32::from(seg_ext_u8[0]) * INV_255,
+            f32::from(seg_ext_u8[1]) * INV_255,
+            f32::from(seg_ext_u8[2]) * INV_255,
+        ];
+        let inv_p_ext = [
+            if p_ext[0] > 1e-12 { 1.0 / p_ext[0] } else { 0.0 },
+            if p_ext[1] > 1e-12 { 1.0 / p_ext[1] } else { 0.0 },
+            if p_ext[2] > 1e-12 { 1.0 / p_ext[2] } else { 0.0 },
+        ];
+        if samples.len() <= ACL_SEGMENT_NUM_FRAMES {
+            for (dst, &s) in u_seg_stack.iter_mut().zip(samples.iter()) {
+                *dst = precompute_u_seg(s, c_min, inv_c_ext, p_min, inv_p_ext);
+            }
+            &u_seg_stack[..samples.len()]
+        } else {
+            u_seg_heap = Vec::with_capacity(samples.len());
+            for &s in samples {
+                u_seg_heap.push(precompute_u_seg(s, c_min, inv_c_ext, p_min, inv_p_ext));
+            }
+            u_seg_heap.as_slice()
+        }
+    };
+
+    let rot_tan_half = (settings.max_rot_error_rad * 0.5).tan();
+    let rot_tan_half_sq = rot_tan_half * rot_tan_half;
+    let trans_err_sq = settings.max_trans_error_m * settings.max_trans_error_m;
+
     for &bw in candidates {
+        if matches!(bw, AclBitWidth::Raw96) {
+            return AclBitWidth::Raw96;
+        }
+        let b = bw.bits_per_component();
+        let max_q = ((1u64 << b) - 1) as f32;
+        let inv_max_q = inv_max_unorm(b);
         let ok = match meta.kind {
             AclSubTrackKind::Rotation => {
                 let raw_quats = seg_quats.expect("rotation segment quats");
                 match meta.rot_encoding {
                     AclRotationEncoding::LogQuat => {
-                        let log_samples = seg_vec3.expect("log quat samples");
-                        log_samples.iter().zip(raw_quats.iter()).all(|(&v, &rq)| {
-                            let dec_v = encode_decode_vec3(
-                                v,
-                                meta.clip_min,
-                                meta.clip_extent,
-                                seg_min_u8,
-                                seg_ext_u8,
-                                bw,
-                            );
+                        u_segs.iter().zip(raw_quats.iter()).all(|(&u, &rq)| {
+                            let dec_v = q_params.encode_decode_from_u_seg(u, max_q, inv_max_q);
                             let dec_q = quat_exp(dec_v);
-                            quat_angle_error(rq, dec_q) <= settings.max_rot_error_rad
+                            quat_angle_within_unit(rq, dec_q, rot_tan_half_sq)
                         })
                     }
                     AclRotationEncoding::SmallestThree => raw_quats.iter().all(|&rq| {
-                        let dec_q = encode_decode_smallest_three(rq, bw);
-                        quat_angle_error(rq, dec_q) <= settings.max_rot_error_rad
+                        let dec_q = encode_decode_smallest_three_unit(rq, bw);
+                        quat_angle_within_unit(rq, dec_q, rot_tan_half_sq)
                     }),
                 }
             }
             AclSubTrackKind::Translation => {
                 let raw_vecs = seg_vec3.expect("translation samples");
-                raw_vecs.iter().all(|&rv| {
-                    let dv = encode_decode_vec3(
-                        rv,
-                        meta.clip_min,
-                        meta.clip_extent,
-                        seg_min_u8,
-                        seg_ext_u8,
-                        bw,
-                    );
-                    (rv - dv).length() <= settings.max_trans_error_m
+                u_segs.iter().zip(raw_vecs.iter()).all(|(&u, &rv)| {
+                    let dv = q_params.encode_decode_from_u_seg(u, max_q, inv_max_q);
+                    (rv - dv).length_squared() <= trans_err_sq
                 })
             }
             AclSubTrackKind::Scale => {
                 let raw_vecs = seg_vec3.expect("scale samples");
-                raw_vecs.iter().all(|&rv| {
-                    let dv = encode_decode_vec3(
-                        rv,
-                        meta.clip_min,
-                        meta.clip_extent,
-                        seg_min_u8,
-                        seg_ext_u8,
-                        bw,
-                    );
+                u_segs.iter().zip(raw_vecs.iter()).all(|(&u, &rv)| {
+                    let dv = q_params.encode_decode_from_u_seg(u, max_q, inv_max_q);
                     (rv - dv).abs().max_element() <= settings.max_scale_error
                 })
             }
@@ -1776,8 +2007,9 @@ fn select_smallest_bit_width(
     AclBitWidth::Raw96
 }
 
-fn extract_smallest_three(q: Quat) -> (u8, [f32; 3]) {
-    let arr = q.normalize().to_array();
+#[inline]
+fn extract_smallest_three_unit(qn: Quat) -> (u8, [f32; 3]) {
+    let arr = qn.to_array();
     let mut best_idx = 0usize;
     let mut best_abs = arr[0].abs();
     for (idx, &val) in arr.iter().enumerate().skip(1) {
@@ -1798,6 +2030,7 @@ fn extract_smallest_three(q: Quat) -> (u8, [f32; 3]) {
     (best_idx as u8, kept)
 }
 
+#[inline]
 fn reassemble_smallest_three(drop_idx: u8, kept: [f32; 3]) -> Quat {
     let sq_sum = kept[0] * kept[0] + kept[1] * kept[1] + kept[2] * kept[2];
     let dropped = (1.0 - sq_sum).max(0.0).sqrt();
@@ -1811,18 +2044,21 @@ fn reassemble_smallest_three(drop_idx: u8, kept: [f32; 3]) -> Quat {
             read += 1;
         }
     }
-    Quat::from_array(arr).normalize()
+    normalize_unit_near(arr[0], arr[1], arr[2], arr[3])
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pack_ranged_vec3_sample(
+#[inline]
+fn pack_ranged_vec3_fast(
     buf: &mut Vec<u8>,
     bit_pos: &mut usize,
     sample: Vec3,
-    clip_min: Vec3,
-    clip_extent: Vec3,
-    seg_min_u8: [u8; 3],
-    seg_ext_u8: [u8; 3],
+    c_min: [f32; 3],
+    inv_c_ext: [f32; 3],
+    p_min: [f32; 3],
+    inv_p_ext: [f32; 3],
+    b: usize,
+    max_q: f32,
     bw: AclBitWidth,
 ) {
     let s_arr = sample.to_array();
@@ -1832,54 +2068,187 @@ fn pack_ranged_vec3_sample(
         }
         return;
     }
-    let b = bw.bits_per_component();
-    let c_min = clip_min.to_array();
-    let c_ext = clip_extent.to_array();
+    let mut word = 0u64;
     for c in 0..3 {
-        let u_clip = if c_ext[c] > 1e-12 {
-            ((s_arr[c] - c_min[c]) / c_ext[c]).clamp(0.0, 1.0)
+        let u_clip = if inv_c_ext[c] > 0.0 {
+            ((s_arr[c] - c_min[c]) * inv_c_ext[c]).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let p_min = f32::from(seg_min_u8[c]) / 255.0;
-        let p_ext = f32::from(seg_ext_u8[c]) / 255.0;
-        let u_seg = if p_ext > 1e-12 {
-            ((u_clip - p_min) / p_ext).clamp(0.0, 1.0)
+        let u_seg = if inv_p_ext[c] > 0.0 {
+            ((u_clip - p_min[c]) * inv_p_ext[c]).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let q = quantize_unorm(u_seg, b);
-        write_bits(buf, bit_pos, q, b);
+        let q = (u_seg * max_q).round() as u64;
+        word |= q << (c * b);
     }
+    write_bits_u64(buf, bit_pos, word, b * 3);
 }
 
-fn pack_smallest_three_sample(buf: &mut Vec<u8>, bit_pos: &mut usize, q: Quat, bw: AclBitWidth) {
-    let qn = q.normalize();
+#[inline]
+fn pack_smallest_three_sample_unit(
+    buf: &mut Vec<u8>,
+    bit_pos: &mut usize,
+    qn: Quat,
+    bw: AclBitWidth,
+) {
     if matches!(bw, AclBitWidth::Raw96) {
-        // Store drop_w=false full xyz; actually pack 3 floats after ensuring w >= 0 or store log? Wait:
-        // SmallestThree Raw96 stores 3 floats after drop_largest? Wait: 96 bits has no room for drop_idx,
-        // so store drop_idx=3 (w dropped) if w>=0, else encode drop_largest in 2 bits + 30/31 bits? Better:
-        // For SmallestThree Raw96, store log_quat? No, if w near -1, store stereographic or drop_idx in bit_pos?
-        // Notice bits_per_sample(Raw96) = 96, so encode 31 bits per component + 3 bits for drop_idx (96 bits total)!
-        let (drop_idx, kept) = extract_smallest_three(qn);
+        // For SmallestThree Raw96, encode 3 bits for drop_idx + 31 bits per component (96 bits total).
+        let (drop_idx, kept) = extract_smallest_three_unit(qn);
         write_bits(buf, bit_pos, u32::from(drop_idx), 3);
         for c in kept {
-            let u = (c / FRAC_1_SQRT_2 + 1.0) * 0.5;
+            let u = (c * std::f32::consts::SQRT_2 + 1.0) * 0.5;
             let qi = quantize_unorm(u, 31);
             write_bits(buf, bit_pos, qi, 31);
         }
         return;
     }
-    let (drop_idx, kept) = extract_smallest_three(qn);
-    write_bits(buf, bit_pos, u32::from(drop_idx), 2);
+    let (drop_idx, kept) = extract_smallest_three_unit(qn);
     let b = bw.bits_per_component();
+    let max_q = ((1u64 << b) - 1) as f32;
+    let mut word = u64::from(drop_idx);
+    let mut shift = 2usize;
     for c in kept {
-        let u = (c / FRAC_1_SQRT_2 + 1.0) * 0.5;
-        let qi = quantize_unorm(u, b);
-        write_bits(buf, bit_pos, qi, b);
+        let u = (c * std::f32::consts::SQRT_2 + 1.0) * 0.5;
+        let qi = (u.clamp(0.0, 1.0) * max_q).round() as u64;
+        word |= qi << shift;
+        shift += b;
     }
+    write_bits_u64(buf, bit_pos, word, shift);
 }
 
+#[inline]
+fn decode_vec3_pair_same_seg(
+    segment: &AclSegment,
+    anim_idx: usize,
+    meta: &AclAnimatedSubtrackMeta,
+    off0: usize,
+    off1: usize,
+    alpha: f32,
+) -> Vec3 {
+    let bw = segment.bit_widths[anim_idx];
+    if matches!(bw, AclBitWidth::Raw96) {
+        let v0 = Vec3::new(
+            f32::from_bits(read_bits(&segment.packed_bits, off0, 32)),
+            f32::from_bits(read_bits(&segment.packed_bits, off0 + 32, 32)),
+            f32::from_bits(read_bits(&segment.packed_bits, off0 + 64, 32)),
+        );
+        let v1 = Vec3::new(
+            f32::from_bits(read_bits(&segment.packed_bits, off1, 32)),
+            f32::from_bits(read_bits(&segment.packed_bits, off1 + 32, 32)),
+            f32::from_bits(read_bits(&segment.packed_bits, off1 + 64, 32)),
+        );
+        return v0.lerp(v1, alpha);
+    }
+    let b = bw.bits_per_component();
+    let mask = (1u64 << b) - 1;
+    let w0 = read_bits_u64(&segment.packed_bits, off0, b * 3);
+    let w1 = read_bits_u64(&segment.packed_bits, off1, b * 3);
+    let p_min = segment.range_mins_u8[anim_idx];
+    let p_ext = segment.range_extents_u8[anim_idx];
+    let c_min = meta.clip_min.to_array();
+    let c_ext = meta.clip_extent.to_array();
+    let scale_k = INV_255 * inv_max_unorm(b);
+    let one_m = 1.0 - alpha;
+    let qx = (w0 & mask) as f32 * one_m + (w1 & mask) as f32 * alpha;
+    let qy = ((w0 >> b) & mask) as f32 * one_m + ((w1 >> b) & mask) as f32 * alpha;
+    let qz = ((w0 >> (b * 2)) & mask) as f32 * one_m + ((w1 >> (b * 2)) & mask) as f32 * alpha;
+    Vec3::new(
+        c_min[0] + (f32::from(p_min[0]) * INV_255 + qx * (f32::from(p_ext[0]) * scale_k)) * c_ext[0],
+        c_min[1] + (f32::from(p_min[1]) * INV_255 + qy * (f32::from(p_ext[1]) * scale_k)) * c_ext[1],
+        c_min[2] + (f32::from(p_min[2]) * INV_255 + qz * (f32::from(p_ext[2]) * scale_k)) * c_ext[2],
+    )
+}
+
+#[inline]
+fn decode_rotation_pair_same_seg(
+    segment: &AclSegment,
+    anim_idx: usize,
+    meta: &AclAnimatedSubtrackMeta,
+    off0: usize,
+    off1: usize,
+    alpha: f32,
+) -> Quat {
+    let bw = segment.bit_widths[anim_idx];
+    let (q0, mut q1) = match meta.rot_encoding {
+        AclRotationEncoding::LogQuat => {
+            if matches!(bw, AclBitWidth::Raw96) {
+                let v0 = decode_vec3_sample(segment, anim_idx, meta, off0);
+                let v1 = decode_vec3_sample(segment, anim_idx, meta, off1);
+                (quat_exp(v0), quat_exp(v1))
+            } else {
+                let b = bw.bits_per_component();
+                let mask = (1u64 << b) - 1;
+                let w0 = read_bits_u64(&segment.packed_bits, off0, b * 3);
+                let w1 = read_bits_u64(&segment.packed_bits, off1, b * 3);
+                let p_min = segment.range_mins_u8[anim_idx];
+                let p_ext = segment.range_extents_u8[anim_idx];
+                let c_min = meta.clip_min.to_array();
+                let c_ext = meta.clip_extent.to_array();
+                let scale_k = INV_255 * inv_max_unorm(b);
+                let bx = c_min[0] + f32::from(p_min[0]) * INV_255 * c_ext[0];
+                let by = c_min[1] + f32::from(p_min[1]) * INV_255 * c_ext[1];
+                let bz = c_min[2] + f32::from(p_min[2]) * INV_255 * c_ext[2];
+                let sx = f32::from(p_ext[0]) * scale_k * c_ext[0];
+                let sy = f32::from(p_ext[1]) * scale_k * c_ext[1];
+                let sz = f32::from(p_ext[2]) * scale_k * c_ext[2];
+                let v0 = Vec3::new(
+                    bx + (w0 & mask) as f32 * sx,
+                    by + ((w0 >> b) & mask) as f32 * sy,
+                    bz + ((w0 >> (b * 2)) & mask) as f32 * sz,
+                );
+                let v1 = Vec3::new(
+                    bx + (w1 & mask) as f32 * sx,
+                    by + ((w1 >> b) & mask) as f32 * sy,
+                    bz + ((w1 >> (b * 2)) & mask) as f32 * sz,
+                );
+                (quat_exp(v0), quat_exp(v1))
+            }
+        }
+        AclRotationEncoding::SmallestThree => {
+            if matches!(bw, AclBitWidth::Raw96) {
+                (
+                    decode_rotation_sample(segment, anim_idx, meta, off0),
+                    decode_rotation_sample(segment, anim_idx, meta, off1),
+                )
+            } else {
+                let b = bw.bits_per_component();
+                let mask = (1u64 << b) - 1;
+                let total_bits = 2 + b * 3;
+                let w0 = read_bits_u64(&segment.packed_bits, off0, total_bits);
+                let w1 = read_bits_u64(&segment.packed_bits, off1, total_bits);
+                let scale = inv_max_unorm(b) * 2.0 * FRAC_1_SQRT_2;
+                let d0 = (w0 & 0b11) as u8;
+                let k0 = [
+                    ((w0 >> 2) & mask) as f32 * scale - FRAC_1_SQRT_2,
+                    ((w0 >> (2 + b)) & mask) as f32 * scale - FRAC_1_SQRT_2,
+                    ((w0 >> (2 + b * 2)) & mask) as f32 * scale - FRAC_1_SQRT_2,
+                ];
+                let d1 = (w1 & 0b11) as u8;
+                let k1 = [
+                    ((w1 >> 2) & mask) as f32 * scale - FRAC_1_SQRT_2,
+                    ((w1 >> (2 + b)) & mask) as f32 * scale - FRAC_1_SQRT_2,
+                    ((w1 >> (2 + b * 2)) & mask) as f32 * scale - FRAC_1_SQRT_2,
+                ];
+                (
+                    reassemble_smallest_three(d0, k0),
+                    reassemble_smallest_three(d1, k1),
+                )
+            }
+        }
+    };
+    let dot = q0.dot(q1);
+    let abs_dot = if dot < 0.0 {
+        q1 = -q1;
+        -dot
+    } else {
+        dot
+    };
+    blend_unit_quats(q0, q1, abs_dot, alpha)
+}
+
+#[inline]
 fn decode_vec3_sample(
     segment: &AclSegment,
     anim_idx: usize,
@@ -1894,20 +2263,31 @@ fn decode_vec3_sample(
         return Vec3::new(x, y, z);
     }
     let b = bw.bits_per_component();
+    let mask = (1u64 << b) - 1;
+    let packed = read_bits_u64(&segment.packed_bits, bit_offset, b * 3);
+    let q0 = (packed & mask) as u32;
+    let q1 = ((packed >> b) & mask) as u32;
+    let q2 = ((packed >> (b * 2)) & mask) as u32;
+    let inv_max_q = inv_max_unorm(b);
     let p_min = segment.range_mins_u8[anim_idx];
     let p_ext = segment.range_extents_u8[anim_idx];
     let c_min = meta.clip_min.to_array();
     let c_ext = meta.clip_extent.to_array();
-    let mut out = [0.0f32; 3];
-    for c in 0..3 {
-        let q = read_bits(&segment.packed_bits, bit_offset + c * b, b);
-        let u_seg = dequantize_unorm(q, b);
-        let u_clip = f32::from(p_min[c]) / 255.0 + u_seg * (f32::from(p_ext[c]) / 255.0);
-        out[c] = c_min[c] + u_clip * c_ext[c];
-    }
-    Vec3::from_array(out)
+    let scale_k = INV_255 * inv_max_q;
+    Vec3::new(
+        c_min[0]
+            + (f32::from(p_min[0]) * INV_255 + (q0 as f32) * (f32::from(p_ext[0]) * scale_k))
+                * c_ext[0],
+        c_min[1]
+            + (f32::from(p_min[1]) * INV_255 + (q1 as f32) * (f32::from(p_ext[1]) * scale_k))
+                * c_ext[1],
+        c_min[2]
+            + (f32::from(p_min[2]) * INV_255 + (q2 as f32) * (f32::from(p_ext[2]) * scale_k))
+                * c_ext[2],
+    )
 }
 
+#[inline]
 fn decode_rotation_sample(
     segment: &AclSegment,
     anim_idx: usize,
@@ -1923,27 +2303,32 @@ fn decode_rotation_sample(
             let bw = segment.bit_widths[anim_idx];
             if matches!(bw, AclBitWidth::Raw96) {
                 let drop_idx = read_bits(&segment.packed_bits, bit_offset, 3) as u8;
+                let inv_31 = inv_max_unorm(31);
                 let mut kept = [0.0f32; 3];
                 for (c, slot) in kept.iter_mut().enumerate() {
                     let q = read_bits(&segment.packed_bits, bit_offset + 3 + c * 31, 31);
-                    *slot = (dequantize_unorm(q, 31) * 2.0 - 1.0) * FRAC_1_SQRT_2;
+                    *slot = (q as f32 * inv_31 * 2.0 - 1.0) * FRAC_1_SQRT_2;
                 }
                 return reassemble_smallest_three(drop_idx, kept);
             }
-            let drop_idx = read_bits(&segment.packed_bits, bit_offset, 2) as u8;
             let b = bw.bits_per_component();
-            let mut kept = [0.0f32; 3];
-            for (c, slot) in kept.iter_mut().enumerate() {
-                let q = read_bits(&segment.packed_bits, bit_offset + 2 + c * b, b);
-                *slot = (dequantize_unorm(q, b) * 2.0 - 1.0) * FRAC_1_SQRT_2;
-            }
+            let mask = (1u64 << b) - 1;
+            let packed = read_bits_u64(&segment.packed_bits, bit_offset, 2 + b * 3);
+            let drop_idx = (packed & 0b11) as u8;
+            let inv_max_q = inv_max_unorm(b);
+            let scale = inv_max_q * 2.0 * FRAC_1_SQRT_2;
+            let kept = [
+                ((packed >> 2) & mask) as f32 * scale - FRAC_1_SQRT_2,
+                ((packed >> (2 + b)) & mask) as f32 * scale - FRAC_1_SQRT_2,
+                ((packed >> (2 + b * 2)) & mask) as f32 * scale - FRAC_1_SQRT_2,
+            ];
             reassemble_smallest_three(drop_idx, kept)
         }
     }
 }
 
 #[inline]
-fn write_bits(buf: &mut Vec<u8>, bit_pos: &mut usize, value: u32, num_bits: usize) {
+fn write_bits_u64(buf: &mut Vec<u8>, bit_pos: &mut usize, value: u64, num_bits: usize) {
     if num_bits == 0 {
         return;
     }
@@ -1954,12 +2339,12 @@ fn write_bits(buf: &mut Vec<u8>, bit_pos: &mut usize, value: u32, num_bits: usiz
     if buf.len() < byte_idx + bytes_needed {
         buf.resize(byte_idx + bytes_needed, 0);
     }
-    let mask = if num_bits >= 32 {
-        u64::from(u32::MAX)
+    let mask = if num_bits >= 64 {
+        u64::MAX
     } else {
         (1u64 << num_bits) - 1
     };
-    let shifted = (u64::from(value) & mask) << bit_shift;
+    let shifted = (value & mask) << bit_shift;
     for i in 0..bytes_needed {
         buf[byte_idx + i] |= ((shifted >> (i * 8)) & 0xFF) as u8;
     }
@@ -1967,12 +2352,28 @@ fn write_bits(buf: &mut Vec<u8>, bit_pos: &mut usize, value: u32, num_bits: usiz
 }
 
 #[inline]
-fn read_bits(buf: &[u8], bit_pos: usize, num_bits: usize) -> u32 {
+fn write_bits(buf: &mut Vec<u8>, bit_pos: &mut usize, value: u32, num_bits: usize) {
+    write_bits_u64(buf, bit_pos, u64::from(value), num_bits);
+}
+
+#[inline]
+fn read_bits_u64(buf: &[u8], bit_pos: usize, num_bits: usize) -> u64 {
     if num_bits == 0 {
         return 0;
     }
     let byte_idx = bit_pos >> 3;
     let bit_shift = bit_pos & 7;
+    let mask = if num_bits >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << num_bits) - 1
+    };
+    if let Some(chunk) = buf.get(byte_idx..byte_idx + 8) {
+        let word = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        return (word >> bit_shift) & mask;
+    }
     let bytes_needed = (bit_shift + num_bits).div_ceil(8);
     let mut acc = 0u64;
     for i in 0..bytes_needed {
@@ -1980,12 +2381,12 @@ fn read_bits(buf: &[u8], bit_pos: usize, num_bits: usize) -> u32 {
             acc |= u64::from(b) << (i * 8);
         }
     }
-    let mask = if num_bits >= 32 {
-        u64::from(u32::MAX)
-    } else {
-        (1u64 << num_bits) - 1
-    };
-    ((acc >> bit_shift) & mask) as u32
+    (acc >> bit_shift) & mask
+}
+
+#[inline]
+fn read_bits(buf: &[u8], bit_pos: usize, num_bits: usize) -> u32 {
+    read_bits_u64(buf, bit_pos, num_bits) as u32
 }
 
 fn write_str(out: &mut Vec<u8>, s: &str) {
@@ -4086,5 +4487,56 @@ mod tests {
         let width_x = assembled.vertices[1].position[0] - assembled.vertices[0].position[0];
         assert!((width_x - 0.10).abs() < 1e-6);
         assert!((assembled.vertices[0].position[1] - 1.25 * 1.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn acl_quat_exp_nlerp_and_bit_io_match_exact_reference() {
+        let axis = Vec3::new(0.3, -0.7, 0.648_074_07).normalize();
+        let mut max_exp_err = 0.0f32;
+        for i in 0..=300 {
+            let h = (i as f32 / 300.0) * PI;
+            let v = axis * h;
+            let fast_q = quat_exp(v);
+            assert!(
+                (fast_q.length() - 1.0).abs() < 1e-5,
+                "non-unit quat_exp at h={h}: len={}",
+                fast_q.length()
+            );
+            let (s, c) = h.sin_cos();
+            let exact_q = Quat::from_xyzw(axis.x * s, axis.y * s, axis.z * s, c).normalize();
+            let err = quat_angle_error(fast_q, exact_q);
+            max_exp_err = max_exp_err.max(err);
+        }
+        assert!(
+            max_exp_err < 5e-6,
+            "quat_exp max error {max_exp_err:.3e} rad exceeded 5e-6"
+        );
+
+        let q0 = Quat::IDENTITY;
+        let q1 = Quat::from_axis_angle(axis, 0.199);
+        let dot = q0.dot(q1).abs();
+        assert!(dot > 0.995);
+        for k in 0..=20 {
+            let alpha = k as f32 / 20.0;
+            let fast_b = blend_unit_quats(q0, q1, dot, alpha);
+            let exact_b = q0.slerp(q1, alpha);
+            assert!(
+                (fast_b.length() - 1.0).abs() < 1e-5,
+                "non-unit blend at alpha={alpha}"
+            );
+            assert!(
+                quat_angle_error(fast_b, exact_b) < 5e-5,
+                "nlerp drifted from slerp at alpha={alpha}"
+            );
+        }
+
+        // Tail-boundary read_bits_u64 matches byte-exact packing across all offsets 0..64.
+        let mut buf = vec![0u8; 10];
+        let mut pos = 0usize;
+        write_bits_u64(&mut buf, &mut pos, 0x1A2B_3C4D_5E, 38);
+        write_bits_u64(&mut buf, &mut pos, 0x2F_EDCB, 26);
+        assert_eq!(read_bits_u64(&buf, 0, 38), 0x1A2B_3C4D_5E);
+        assert_eq!(read_bits_u64(&buf, 38, 26), 0x2F_EDCB);
+        assert_eq!(read_bits_u64(&buf, 70, 12), 0);
     }
 }

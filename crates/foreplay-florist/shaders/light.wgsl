@@ -39,8 +39,11 @@ fn map_light(k: i32, p: vec3f, r: f32, count: i32, turn: f32) -> vec2f {
     return vec2f(lit / f32(count), smoothstep(0.98, 0.85, edge));
 }
 fn sun_light(p: vec3f, n: vec3f, turn: f32) -> f32 {
-    let far = map_light(1, p + n * 3.0 * sc.size.w / 2048.0, 0.12 / sc.size.w, 8, turn);
     let near = map_light(0, p + n * 3.0 * sc.size.z / 2048.0, 0.045 / sc.size.z, 10, turn);
+    if (near.y >= 1.0) {
+        return near.x;
+    }
+    let far = map_light(1, p + n * 3.0 * sc.size.w / 2048.0, 0.12 / sc.size.w, 8, turn);
     return mix(mix(1.0, far.x, far.y), near.x, near.y);
 }
 fn world_at(px: vec2f, d: f32) -> vec3f {
@@ -174,7 +177,6 @@ fn sea_haze(c: vec3f, dist: f32, depth: f32) -> vec3f {
         }
         return vec4f(c, d);
     }
-    if (d >= 1.0) { c = sky_colour(view); } else { c = lit(at, pos.xy).rgb; }
     if (to > 0.0 && to < dist) {
         let q = sc.eye.xyz + view * to;
         let px = to * sc.eye.w;
@@ -182,12 +184,26 @@ fn sea_haze(c: vec3f, dist: f32, depth: f32) -> vec3f {
         let r = reflect(view, n);
         let f = 0.02 + 0.98 * pow(1.0 - max(dot(n, -view), 0.0), 5.0);
         // look a little aside, as bent light does, unless something stands there
-        var bed = c; var long = min(dist - to, 60.0); var under = max(water - hit.y, 0.0);
+        var bed: vec3f;
+        var long = min(dist - to, 60.0);
+        var under = max(water - hit.y, 0.0);
+        var refracted = false;
         let side = pos.xy + n.xz * min(under, 1.0) * 0.16 / px * 0.35;
         if (all(side > vec2f(0.0)) && all(side < sc.size.xy)) {
-            let other = lit(vec2i(side), side);
-            let o = world_at(side, other.w);
-            if (o.y < water - 0.02 && other.w < 1.0) { bed = other.rgb; long = distance(o, q); under = water - o.y; }
+            let side_i = vec2i(side);
+            let od = textureLoad(g_depth, side_i, 0);
+            if (od < 1.0) {
+                let o = world_at(side, od);
+                if (o.y < water - 0.02) {
+                    bed = lit(side_i, side).rgb;
+                    long = distance(o, q);
+                    under = water - o.y;
+                    refracted = true;
+                }
+            }
+        }
+        if (!refracted) {
+            if (d >= 1.0) { bed = sky_colour(view); } else { bed = lit(at, pos.xy).rgb; }
         }
         let body = vec3f(0.008, 0.070, 0.082) * (0.35 + 0.16 * luma(sc.sun.rgb));
         bed = mix(body, bed, exp(-long * vec3f(0.36, 0.105, 0.095)));
@@ -200,6 +216,10 @@ fn sea_haze(c: vec3f, dist: f32, depth: f32) -> vec3f {
         let foam = smoothstep(wash, 0.0, under + (lace - 0.5) * 0.18) * smoothstep(0.30, 0.55, lace);
         c = mix(c, vec3f(0.75) * (sc.sun.rgb * 0.45 * max(sc.sun_dir.y, 0.0) + sc.sky.rgb * 0.6), foam * 0.85);
         dist = to;
+    } else if (d >= 1.0) {
+        c = sky_colour(view);
+    } else {
+        c = lit(at, pos.xy).rgb;
     }
     if (dist < 8000.0) {
         let h = 1.0 - exp(-dist * sc.sky.w);

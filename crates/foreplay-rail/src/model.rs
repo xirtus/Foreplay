@@ -581,22 +581,55 @@ pub fn facing(p: Vec3, ahead: Vec3, up: Vec3) -> Affine3A {
 #[must_use]
 pub fn corner_normals(m: &Mesh, crease: f32) -> Vec<[Vec3; 3]> {
     let limit = crease.to_radians().cos();
-    let face: Vec<Vec3> = m.tris.iter().map(|t| {
-        let p = t.map(|i| m.points[i as usize]);
-        (p[1] - p[0]).cross(p[2] - p[0])
-    }).collect();
-    let mut around: Vec<Vec<u32>> = vec![vec![]; m.points.len()];
+    let n_pts = m.points.len();
+    let mut face = Vec::with_capacity(m.tris.len());
+    let mut face_unit = Vec::with_capacity(m.tris.len());
+    let mut counts = vec![0u32; n_pts];
+    for t in &m.tris {
+        let p0 = m.points[t[0] as usize];
+        let f = (m.points[t[1] as usize] - p0).cross(m.points[t[2] as usize] - p0);
+        face.push(f);
+        face_unit.push(f.normalize_or_zero());
+        counts[t[0] as usize] += 1;
+        counts[t[1] as usize] += 1;
+        counts[t[2] as usize] += 1;
+    }
+    // Flat 2-pass CSR adjacency: 2 allocations total instead of one Vec per vertex.
+    let mut offsets = Vec::with_capacity(n_pts + 1);
+    let mut total = 0u32;
+    offsets.push(0);
+    for &c in &counts {
+        total += c;
+        offsets.push(total);
+    }
+    let mut cursor = offsets[..n_pts].to_vec();
+    let mut adj = vec![0u32; total as usize];
     for (k, t) in m.tris.iter().enumerate() {
+        let ku = k as u32;
         for &i in t {
-            around[i as usize].push(k as u32);
+            let slot = &mut cursor[i as usize];
+            adj[*slot as usize] = ku;
+            *slot += 1;
         }
     }
-    m.tris.iter().enumerate().map(|(k, t)| {
-        let own = face[k].normalize_or(Vec3::Y);
-        t.map(|i| {
-            around[i as usize].iter().map(|&j| face[j as usize]).filter(|f| f.normalize_or_zero().dot(own) >= limit).sum::<Vec3>().normalize_or(own)
+    m.tris
+        .iter()
+        .enumerate()
+        .map(|(k, t)| {
+            let own = face[k].normalize_or(Vec3::Y);
+            t.map(|i| {
+                let start = offsets[i as usize] as usize;
+                let end = offsets[i as usize + 1] as usize;
+                let mut sum = Vec3::ZERO;
+                for &j in &adj[start..end] {
+                    if face_unit[j as usize].dot(own) >= limit {
+                        sum += face[j as usize];
+                    }
+                }
+                sum.normalize_or(own)
+            })
         })
-    }).collect()
+        .collect()
 }
 
 #[cfg(test)]
@@ -631,5 +664,20 @@ mod tests {
         assert!(volume(&l) > 0.004 && volume(&l) < 0.008, "{}", volume(&l));
         assert!(volume(&rod(Vec3::ZERO, Vec3::Y, 0.1)) > 0.0);
         assert!(volume(&turned(Vec3::ZERO, Vec3::Y, &[[0.0, 0.0], [0.0, 0.5], [1.0, 0.5], [1.0, 0.0]], 40)) > 0.7);
+    }
+
+    #[test]
+    fn corner_normals_csr_handles_sharp_creases_and_isolated_points() {
+        let mut b = boxed(Vec3::ZERO, Vec3::ONE, 0.0);
+        b.points.push(v(9.0, 9.0, 9.0)); // isolated vertex
+        let ns = corner_normals(&b, 40.0);
+        assert_eq!(ns.len(), b.tris.len());
+        for (t, corners) in b.tris.iter().zip(&ns) {
+            let p = t.map(|i| b.points[i as usize]);
+            let f = (p[1] - p[0]).cross(p[2] - p[0]).normalize();
+            for n in corners {
+                assert!(n.distance(f) < 1e-4, "{n} vs {f}");
+            }
+        }
     }
 }

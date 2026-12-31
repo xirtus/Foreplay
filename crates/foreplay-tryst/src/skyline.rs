@@ -33,7 +33,7 @@ impl Skyline {
 
     /// The skyline seen from `eye` over ground of `height(x, z)`, out to `reach` metres.
     pub fn look(eye: Vec3, reach: f32, height: impl Fn(f32, f32) -> f32) -> Self {
-        if height(eye.x, eye.z) > eye.y {
+        if !eye.is_finite() || !reach.is_finite() || reach < NEAR || height(eye.x, eye.z) > eye.y {
             return Self::default();
         }
         let steps: Vec<f32> = std::iter::successors(Some(NEAR), |d| Some(d * GROW)).take_while(|d| *d <= reach).collect();
@@ -53,20 +53,26 @@ impl Skyline {
     /// True if the ground hides all of a ball at `at`.
     #[must_use]
     pub fn hides(&self, at: Vec3, radius: f32) -> bool {
+        let n = self.steps.len();
+        if n == 0 || !at.is_finite() || !radius.is_finite() || radius <= 0.0 {
+            return false;
+        }
         let d = at - self.eye;
         let far = d.x.hypot(d.z);
+        if !far.is_finite() || far <= radius {
+            return false;
+        }
         let front = far - radius;
-        let n = self.steps.len();
         // the last step that lies wholly in front of it
         let step = self.steps.partition_point(|s| *s < front);
-        if n == 0 || step == 0 {
+        if step == 0 {
             return false;
         }
         let rise = d.y + radius;
         // the steepest line of sight to any part of it
         let steepest = if rise > 0.0 { rise / front } else { rise / (far + radius) };
         let mid = d.z.atan2(d.x) / TAU * TURNS as f32;
-        let half = (radius / far).min(1.0).asin() / TAU * TURNS as f32;
+        let half = (radius / far).clamp(0.0, 1.0).asin() / TAU * TURNS as f32;
         let (lo, hi) = ((mid - half).floor() as i32, (mid + half).ceil() as i32);
         (lo..=hi).all(|k| self.slope[k.rem_euclid(TURNS as i32) as usize * n + step - 1] > steepest)
     }
@@ -116,5 +122,26 @@ mod tests {
     fn an_eye_under_the_ground_hides_nothing() {
         let sky = Skyline::look(Vec3::new(0.0, -50.0, 0.0), 800.0, hills);
         assert!(!sky.hides(Vec3::new(300.0, -200.0, 0.0), 1.0));
+    }
+
+    #[test]
+    fn degenerate_radius_and_close_or_non_finite_balls_are_never_false_culled() {
+        let eye = Vec3::new(0.0, hills(0.0, 0.0) + 2.0, 0.0);
+        let sky = Skyline::look(eye, 1200.0, hills);
+        // Negative, zero, and NaN radius must never false-cull.
+        assert!(!sky.hides(eye, -1.0));
+        assert!(!sky.hides(eye, -20.0));
+        assert!(!sky.hides(eye, 0.0));
+        assert!(!sky.hides(Vec3::new(200.0, -50.0, 0.0), -1.0));
+        assert!(!sky.hides(Vec3::new(200.0, -50.0, 0.0), 0.0));
+        assert!(!sky.hides(Vec3::new(200.0, -50.0, 0.0), f32::NAN));
+        // Ball overlapping the eye horizontally (far <= radius).
+        assert!(!sky.hides(eye + Vec3::new(5.0, -20.0, 0.0), 10.0));
+        assert!(!sky.hides(eye + Vec3::new(5.0, -20.0, 0.0), 5.0));
+        // Non-finite positions and infinite reach in Skyline::look.
+        assert!(!sky.hides(Vec3::NAN, 1.0));
+        assert!(!sky.hides(Vec3::INFINITY, 1.0));
+        let inf_sky = Skyline::look(eye, f32::INFINITY, hills);
+        assert!(!inf_sky.hides(Vec3::new(200.0, -50.0, 0.0), 1.0));
     }
 }

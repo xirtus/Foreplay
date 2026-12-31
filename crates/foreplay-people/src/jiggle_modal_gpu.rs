@@ -59,84 +59,85 @@ struct PersonCtrl {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-struct ModeStatic {
-    anchor: u32,
-    active: u32,
-    bones_u8: u32,
-    _pad: u32,
-    w01: u32,
-    w23: u32,
-    params_p: [u32; 2],
-    norm_tense_p: [u32; 2],
-    _pad1: [u32; 2],
+pub(crate) struct ModeStatic {
+    pub(crate) anchor: u32,
+    pub(crate) active: u32,
+    pub(crate) bones_u8: u32,
+    pub(crate) _pad: u32,
+    pub(crate) w01: u32,
+    pub(crate) w23: u32,
+    pub(crate) params_p: [u32; 2],
+    pub(crate) norm_tense_p: [u32; 2],
+    /// `[damp_scale, hang_scale]` packed into former padding (zero VRAM growth; `0.0 => 1.0` in WGSL).
+    pub(crate) damp_hang: [f32; 2],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-struct ModeState {
-    off: [f32; 4],
-    vel: [f32; 4],
-    pace: [f32; 4],
-    creep: [f32; 4],
-    last: [f32; 4],
-    speed: [f32; 4],
-    disp: [f32; 4],
-    out_n: [f32; 4],
+pub(crate) struct ModeState {
+    pub(crate) off: [f32; 4],
+    pub(crate) vel: [f32; 4],
+    pub(crate) pace: [f32; 4],
+    pub(crate) creep: [f32; 4],
+    pub(crate) last: [f32; 4],
+    pub(crate) speed: [f32; 4],
+    pub(crate) disp: [f32; 4],
+    pub(crate) out_n: [f32; 4],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-struct HangStatic {
-    share_start: u32,
-    share_len: u32,
-    depth: f32,
-    stiffness: f32,
+pub(crate) struct HangStatic {
+    pub(crate) share_start: u32,
+    pub(crate) share_len: u32,
+    pub(crate) depth: f32,
+    pub(crate) stiffness: f32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-struct HangState {
-    off: [f32; 4],
-    vel: [f32; 4],
-    trail: [f32; 4],
-    trail_vel: [f32; 4],
-    pace: [f32; 4],
-    last: [f32; 4],
-    speed: [f32; 4],
-    mean_out: [f32; 4],
-    mean_at: [f32; 4],
-    weight_sum: f32,
-    mean_support: f32,
-    prev_left: f32,
-    _p1: f32,
+pub(crate) struct HangState {
+    pub(crate) off: [f32; 4],
+    pub(crate) vel: [f32; 4],
+    pub(crate) trail: [f32; 4],
+    pub(crate) trail_vel: [f32; 4],
+    pub(crate) pace: [f32; 4],
+    pub(crate) last: [f32; 4],
+    pub(crate) speed: [f32; 4],
+    pub(crate) mean_out: [f32; 4],
+    pub(crate) mean_at: [f32; 4],
+    pub(crate) weight_sum: f32,
+    pub(crate) mean_support: f32,
+    pub(crate) prev_left: f32,
+    pub(crate) _p1: f32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-struct ShareEntry {
-    vert: u32,
-    weight: f32,
-    bones_u8: u32,
-    support_share_p: u32,
-    w01: u32,
-    w23: u32,
-    norm_breath_p: [u32; 2],
+pub(crate) struct ShareEntry {
+    pub(crate) vert: u32,
+    pub(crate) weight: f32,
+    pub(crate) bones_u8: u32,
+    pub(crate) support_share_p: u32,
+    pub(crate) w01: u32,
+    pub(crate) w23: u32,
+    pub(crate) norm_breath_p: [u32; 2],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-struct VertModal {
-    mode_pack: u32,
-    amp_breath: u32,
+pub(crate) struct VertModal {
+    pub(crate) mode_pack: u32,
+    pub(crate) amp_breath: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-struct VertBulge {
-    ids: u32,
-    t0123: u32,
-    norm_oct: u32,
-    bone_scale: u32,
+pub(crate) struct VertBulge {
+    pub(crate) ids: u32,
+    pub(crate) t0123: u32,
+    pub(crate) norm_oct: u32,
+    pub(crate) bone_scale: u32,
 }
 
 const _: () = assert!(size_of::<ModalUniforms>() == 32);
@@ -158,13 +159,13 @@ pub struct ModalFrame<'a> {
 }
 
 /// Precomputed sparse effort -> mode-tension projection for one person.
-struct PersonTensionMap {
+pub(crate) struct PersonTensionMap {
     /// For each of the `24` modes: `(strand_idx, coefficient)`.
-    modes: [Vec<(u16, f32)>; MODAL_COUNT],
+    pub(crate) modes: [Vec<(u16, f32)>; MODAL_COUNT],
 }
 
 impl PersonTensionMap {
-    fn from_flesh_and_modal(mj: &ModalJiggle, flesh: &Flesh) -> Self {
+    pub(crate) fn from_flesh_and_modal(mj: &ModalJiggle, flesh: &Flesh) -> Self {
         let cols = flesh.muscles.rig.skin_columns();
         let modes: [Vec<(u16, f32)>; MODAL_COUNT] = std::array::from_fn(|mi| {
             let md = &mj.modes[mi];
@@ -233,24 +234,45 @@ fn f32_to_f16(x: f32) -> u16 {
     sign | (h_exp << 10) | h_mant
 }
 
-fn pack_f16x2(a: f32, b: f32) -> u32 {
+pub(crate) fn pack_f16x2(a: f32, b: f32) -> u32 {
     u32::from(f32_to_f16(a)) | (u32::from(f32_to_f16(b)) << 16)
 }
 
-fn pack_unorm16x2(a: f32, b: f32) -> u32 {
+pub(crate) fn pack_unorm16x2(a: f32, b: f32) -> u32 {
     let qa = (a.clamp(0.0, 1.0) * 65535.0).round() as u32;
     let qb = (b.clamp(0.0, 1.0) * 65535.0).round() as u32;
     qa | (qb << 16)
 }
 
-fn pack_bones(b: [u16; 4]) -> u32 {
+/// Packs breast `share_len` (bits `0..16`), `hang_damp_scale` (bits `16..24`, `0.01` step),
+/// and `hang_sag_scale` (bits `24..32`, `0.01` step) into `HangStatic::share_len` (`16 B`, zero
+/// VRAM growth). `1.0` encodes exactly as `100`; `0` decodes as neutral `1.0`.
+#[inline]
+pub(crate) fn pack_hang_len_scales(share_len: u16, damp_scale: f32, sag_scale: f32) -> u32 {
+    let q_scale = |v: f32, lo: f32, hi: f32| -> u32 {
+        let s = if v.is_finite() { v.clamp(lo, hi) } else { 1.0 };
+        (s * 100.0).round().clamp(1.0, 255.0) as u32
+    };
+    let dq = q_scale(damp_scale, 0.35, 2.5);
+    let hq = q_scale(sag_scale, 0.25, 2.5);
+    u32::from(share_len) | (dq << 16) | (hq << 24)
+}
+
+#[inline]
+pub(crate) fn pack_mode_damp_hang(damp_scale: f32, hang_scale: f32) -> [f32; 2] {
+    let ds = if damp_scale.is_finite() { damp_scale.clamp(0.35, 2.5) } else { 1.0 };
+    let hs = if hang_scale.is_finite() { hang_scale.clamp(0.25, 2.5) } else { 1.0 };
+    [ds, hs]
+}
+
+pub(crate) fn pack_bones(b: [u16; 4]) -> u32 {
     u32::from(b[0] as u8)
         | (u32::from(b[1] as u8) << 8)
         | (u32::from(b[2] as u8) << 16)
         | (u32::from(b[3] as u8) << 24)
 }
 
-fn pack_mode_share_w0(m0: u8, m1: u8, share: f32, w0: f32) -> u32 {
+pub(crate) fn pack_mode_share_w0(m0: u8, m1: u8, share: f32, w0: f32) -> u32 {
     debug_assert!(m0 < 32 && m1 < 32);
     let sq = (share.clamp(0.0, 1.0) * 255.0).round() as u32;
     let wq = (w0.clamp(0.0, 1.0) * 16383.0).round() as u32;
@@ -271,7 +293,7 @@ fn encode_oct_snorm16x2(n: Vec3) -> u32 {
     u32::from(qx) | (u32::from(qy) << 16)
 }
 
-fn pack_vert_bulge(col: &[(u16, f32); 6], rest_n: Vec3, ride: &[(u16, f32); 4]) -> VertBulge {
+pub(crate) fn pack_vert_bulge(col: &[(u16, f32); 6], rest_n: Vec3, ride: &[(u16, f32); 4]) -> VertBulge {
     let s6: f32 = col.iter().map(|x| x.1).sum();
     let s4: f32 = col[..4].iter().map(|x| x.1).sum();
     // Preserve total muscle column depth across the dropped 5th/6th blurred strands.
@@ -299,7 +321,7 @@ fn pack_vert_bulge(col: &[(u16, f32); 6], rest_n: Vec3, ride: &[(u16, f32); 4]) 
     VertBulge { ids, t0123, norm_oct: encode_oct_snorm16x2(rest_n), bone_scale }
 }
 
-fn sbe(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn sbe(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
@@ -312,7 +334,7 @@ fn sbe(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn ube(binding: u32) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn ube(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
@@ -325,7 +347,7 @@ fn ube(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn make_pipe(
+pub(crate) fn make_pipe(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
     label: &str,
@@ -348,7 +370,7 @@ fn make_pipe(
     (bgl, pipe)
 }
 
-fn make_buf_init<T: Pod>(device: &wgpu::Device, label: &str, usage: wgpu::BufferUsages, data: &[T]) -> wgpu::Buffer {
+pub(crate) fn make_buf_init<T: Pod>(device: &wgpu::Device, label: &str, usage: wgpu::BufferUsages, data: &[T]) -> wgpu::Buffer {
     let raw = bytemuck::cast_slice(data);
     let size = (raw.len() as u64).max(16);
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -365,7 +387,7 @@ fn make_buf_init<T: Pod>(device: &wgpu::Device, label: &str, usage: wgpu::Buffer
     buf
 }
 
-fn make_buf(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+pub(crate) fn make_buf(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: size.max(16),
@@ -374,7 +396,7 @@ fn make_buf(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUs
     })
 }
 
-fn create_headless_device(label: &str) -> Result<(wgpu::Device, wgpu::Queue, String), String> {
+pub(crate) fn create_headless_device(label: &str) -> Result<(wgpu::Device, wgpu::Queue, String), String> {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
@@ -385,14 +407,16 @@ fn create_headless_device(label: &str) -> Result<(wgpu::Device, wgpu::Queue, Str
     .map_err(|e| format!("no GPU adapter: {e}"))?;
     let info = adapter.get_info();
     let adapter_name = format!("{} ({:?})", info.name, info.backend);
-    let want_ts = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+    let mut required_features = wgpu::Features::empty();
+    if adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+        required_features |= wgpu::Features::TIMESTAMP_QUERY;
+    }
+    if adapter.features().contains(wgpu::Features::SHADER_F16) {
+        required_features |= wgpu::Features::SHADER_F16;
+    }
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some(label),
-        required_features: if want_ts {
-            wgpu::Features::TIMESTAMP_QUERY
-        } else {
-            wgpu::Features::empty()
-        },
+        required_features,
         required_limits: wgpu::Limits::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
@@ -574,7 +598,7 @@ impl ModalJiggleBatchGpu {
                     w23: pack_unorm16x2(ws[2], ws[3]),
                     params_p: [pack_f16x2(md.fat, md.muscle), pack_f16x2(md.loose, md.support)],
                     norm_tense_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, 0.0)],
-                    _pad1: [0; 2],
+                    damp_hang: pack_mode_damp_hang(md.damp_scale, md.hang_scale),
                 });
                 mstate.push(ModeState {
                     off: [md.off.x, md.off.y, md.off.z, 0.0],

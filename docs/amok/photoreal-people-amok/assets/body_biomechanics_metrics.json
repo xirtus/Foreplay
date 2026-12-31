@@ -1,0 +1,20 @@
+{
+  "archetypes": [
+    {"name":"average_natural","mass_kg":70.33,"height_m":1.7434,"body_fat":0.22,"tone":1.00,"shoulder_cm":35.25,"chest_cm":13.72,"waist_cm":73.45,"hips_cm":97.87,"arm_stiffness_relaxed":1.000,"arm_stiffness_flexed":1.964,"belly_hang_relaxed":1.000,"upper_arm_firmness_relaxed":1.000,"upper_arm_firmness_flexed":1.737},
+    {"name":"athletic_sprinter","mass_kg":72.54,"height_m":1.7432,"body_fat":0.12,"tone":1.65,"shoulder_cm":37.56,"chest_cm":14.37,"waist_cm":67.00,"hips_cm":95.66,"arm_stiffness_relaxed":1.502,"arm_stiffness_flexed":2.949,"belly_hang_relaxed":0.631,"upper_arm_firmness_relaxed":1.425,"upper_arm_firmness_flexed":2.476},
+    {"name":"powerlifter","mass_kg":101.45,"height_m":1.7409,"body_fat":0.19,"tone":1.25,"shoulder_cm":40.82,"chest_cm":18.20,"waist_cm":94.01,"hips_cm":108.15,"arm_stiffness_relaxed":1.548,"arm_stiffness_flexed":3.041,"belly_hang_relaxed":0.816,"upper_arm_firmness_relaxed":1.425,"upper_arm_firmness_flexed":2.477},
+    {"name":"swimmer","mass_kg":73.70,"height_m":1.7433,"body_fat":0.13,"tone":1.45,"shoulder_cm":41.35,"chest_cm":14.65,"waist_cm":67.16,"hips_cm":92.11,"arm_stiffness_relaxed":1.415,"arm_stiffness_flexed":2.780,"belly_hang_relaxed":0.671,"upper_arm_firmness_relaxed":1.353,"upper_arm_firmness_flexed":2.351},
+    {"name":"dancer","mass_kg":60.33,"height_m":1.7433,"body_fat":0.15,"tone":1.55,"shoulder_cm":34.35,"chest_cm":13.33,"waist_cm":60.66,"hips_cm":90.50,"arm_stiffness_relaxed":1.186,"arm_stiffness_flexed":2.329,"belly_hang_relaxed":0.714,"upper_arm_firmness_relaxed":1.169,"upper_arm_firmness_flexed":2.032},
+    {"name":"plus_curvy","mass_kg":104.10,"height_m":1.7423,"body_fat":0.36,"tone":0.60,"shoulder_cm":35.48,"chest_cm":16.99,"waist_cm":100.51,"hips_cm":128.87,"arm_stiffness_relaxed":0.748,"arm_stiffness_flexed":1.470,"belly_hang_relaxed":1.484,"upper_arm_firmness_relaxed":0.746,"upper_arm_firmness_flexed":1.296},
+    {"name":"lean_endurance","mass_kg":57.97,"height_m":1.7446,"body_fat":0.10,"tone":1.50,"shoulder_cm":33.54,"chest_cm":13.13,"waist_cm":60.47,"hips_cm":87.85,"arm_stiffness_relaxed":1.189,"arm_stiffness_flexed":2.336,"belly_hang_relaxed":0.713,"upper_arm_firmness_relaxed":1.186,"upper_arm_firmness_flexed":2.061},
+    {"name":"broad_shouldered","mass_kg":84.30,"height_m":1.7427,"body_fat":0.17,"tone":1.25,"shoulder_cm":43.61,"chest_cm":15.91,"waist_cm":78.41,"hips_cm":97.00,"arm_stiffness_relaxed":1.456,"arm_stiffness_flexed":2.860,"belly_hang_relaxed":0.887,"upper_arm_firmness_relaxed":1.372,"upper_arm_firmness_flexed":2.384},
+    {"name":"pear_silhouette","mass_kg":77.82,"height_m":1.7430,"body_fat":0.29,"tone":0.85,"shoulder_cm":32.01,"chest_cm":13.47,"waist_cm":74.35,"hips_cm":117.56,"arm_stiffness_relaxed":0.905,"arm_stiffness_flexed":1.777,"belly_hang_relaxed":1.142,"upper_arm_firmness_relaxed":0.906,"upper_arm_firmness_flexed":1.574},
+    {"name":"senior_natural","mass_kg":80.90,"height_m":1.7436,"body_fat":0.29,"tone":0.45,"shoulder_cm":34.22,"chest_cm":14.89,"waist_cm":94.24,"hips_cm":103.45,"arm_stiffness_relaxed":0.701,"arm_stiffness_flexed":1.377,"belly_hang_relaxed":1.429,"upper_arm_firmness_relaxed":0.725,"upper_arm_firmness_flexed":1.259}
+  ],
+  "flex_deltas": [
+    {"case":"lean_double_biceps","pose":"double_biceps","body_fat":0.10,"bicep_peak_mm":12.89,"pec_peak_mm":1.19,"abs_peak_mm":1.05,"volume_ratio":1.0441},
+    {"case":"high_fat_double_biceps","pose":"double_biceps","body_fat":0.35,"bicep_peak_mm":4.24,"pec_peak_mm":0.61,"abs_peak_mm":0.36,"volume_ratio":1.0131},
+    {"case":"lean_most_muscular","pose":"most_muscular","body_fat":0.10,"bicep_peak_mm":12.51,"pec_peak_mm":5.10,"abs_peak_mm":4.19,"volume_ratio":1.0548},
+    {"case":"high_fat_most_muscular","pose":"most_muscular","body_fat":0.35,"bicep_peak_mm":4.13,"pec_peak_mm":1.42,"abs_peak_mm":1.42,"volume_ratio":1.0165}
+  ]
+}

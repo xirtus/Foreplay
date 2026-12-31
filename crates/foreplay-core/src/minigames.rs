@@ -10,6 +10,26 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[inline]
+fn clamp_finite_f32(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
+    let v = if value.is_finite() {
+        value.clamp(lo, hi)
+    } else {
+        fallback.clamp(lo, hi)
+    };
+    if v == 0.0 { 0.0 } else { v }
+}
+
+#[inline]
+fn finite_min_f32(value: f32, min_val: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.max(min_val)
+    } else {
+        fallback.max(min_val)
+    }
+}
+
 /// Difficulty preset for radial lockpicking sweet-spot width and durability drain.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum LockDifficulty {
@@ -49,7 +69,12 @@ impl LockpickConfig {
     /// Construct a balanced lock configuration for a standard difficulty preset.
     #[must_use]
     pub fn for_difficulty(difficulty: LockDifficulty, sweet_spot_deg: f32) -> Self {
-        let clamped_spot = sweet_spot_deg.clamp(-90.0, 90.0);
+        let clamped_spot = clamp_finite_f32(
+            sweet_spot_deg,
+            LockpickMinigame::MIN_ANGLE_DEG,
+            LockpickMinigame::MAX_ANGLE_DEG,
+            0.0,
+        );
         match difficulty {
             LockDifficulty::Novice => Self {
                 sweet_spot_deg: clamped_spot,
@@ -146,6 +171,30 @@ impl LockpickMinigame {
     /// Create a new radial lockpicking minigame with custom configuration.
     #[must_use]
     pub fn new(config: LockpickConfig, picks_remaining: u32) -> Self {
+        let config = LockpickConfig {
+            sweet_spot_deg: clamp_finite_f32(
+                config.sweet_spot_deg,
+                Self::MIN_ANGLE_DEG,
+                Self::MAX_ANGLE_DEG,
+                0.0,
+            ),
+            sweet_spot_half_width_deg: clamp_finite_f32(
+                config.sweet_spot_half_width_deg,
+                0.0,
+                90.0,
+                8.0,
+            ),
+            partial_turn_falloff_deg: clamp_finite_f32(
+                config.partial_turn_falloff_deg,
+                1e-4,
+                180.0,
+                22.0,
+            ),
+            max_pick_durability: finite_min_f32(config.max_pick_durability, 0.01, 1.0),
+            binding_damage_per_sec: finite_min_f32(config.binding_damage_per_sec, 0.0, 0.85),
+            turn_speed: finite_min_f32(config.turn_speed, 0.0, 1.2),
+            return_speed: finite_min_f32(config.return_speed, 0.0, 3.2),
+        };
         let status = if picks_remaining == 0 {
             LockpickStatus::OutOfPicks
         } else {
@@ -154,7 +203,7 @@ impl LockpickMinigame {
         let pick_durability = if picks_remaining == 0 {
             0.0
         } else {
-            config.max_pick_durability.max(0.01)
+            config.max_pick_durability
         };
         Self {
             config,
@@ -184,42 +233,73 @@ impl LockpickMinigame {
     /// Set the pick angle directly in degrees (clamped to `-90.0..=90.0`).
     /// While tension is actively being applied (`tension_torque > 0.0`), pick angle is held fixed.
     pub fn set_pick_angle(&mut self, angle_deg: f32) {
+        if !angle_deg.is_finite() {
+            return;
+        }
         if self.tension_torque <= 0.0
             && !matches!(
                 self.status,
                 LockpickStatus::Unlocked | LockpickStatus::OutOfPicks
             )
         {
-            self.pick_angle_deg = angle_deg.clamp(Self::MIN_ANGLE_DEG, Self::MAX_ANGLE_DEG);
+            self.pick_angle_deg =
+                clamp_finite_f32(angle_deg, Self::MIN_ANGLE_DEG, Self::MAX_ANGLE_DEG, 0.0);
         }
     }
 
     /// Rotate the pick by `delta_deg` degrees (clamped to `-90.0..=90.0`).
     pub fn rotate_pick(&mut self, delta_deg: f32) {
-        self.set_pick_angle(self.pick_angle_deg + delta_deg);
+        if !delta_deg.is_finite() {
+            return;
+        }
+        let base = clamp_finite_f32(
+            self.pick_angle_deg,
+            Self::MIN_ANGLE_DEG,
+            Self::MAX_ANGLE_DEG,
+            0.0,
+        );
+        self.set_pick_angle(base + delta_deg);
     }
 
     /// Returns true if the current pick angle lies inside the sweet-spot band.
     #[must_use]
     pub fn is_in_sweet_spot(&self) -> bool {
+        if !self.pick_angle_deg.is_finite()
+            || !self.config.sweet_spot_deg.is_finite()
+            || !self.config.sweet_spot_half_width_deg.is_finite()
+        {
+            return false;
+        }
         (self.pick_angle_deg - self.config.sweet_spot_deg).abs()
-            <= self.config.sweet_spot_half_width_deg
+            <= self.config.sweet_spot_half_width_deg.max(0.0)
     }
 
     /// Maximum cylinder turn progress (`0.0..=1.0`) permitted at the current pick angle.
     #[must_use]
     pub fn max_allowed_progress(&self) -> f32 {
-        let dist = (self.pick_angle_deg - self.config.sweet_spot_deg).abs();
-        let half_w = self.config.sweet_spot_half_width_deg.max(0.0);
+        let angle = clamp_finite_f32(
+            self.pick_angle_deg,
+            Self::MIN_ANGLE_DEG,
+            Self::MAX_ANGLE_DEG,
+            0.0,
+        );
+        let spot = clamp_finite_f32(
+            self.config.sweet_spot_deg,
+            Self::MIN_ANGLE_DEG,
+            Self::MAX_ANGLE_DEG,
+            0.0,
+        );
+        let dist = (angle - spot).abs();
+        let half_w = finite_min_f32(self.config.sweet_spot_half_width_deg, 0.0, 0.0);
         if dist <= half_w {
             return 1.0;
         }
-        let falloff = self.config.partial_turn_falloff_deg.max(1e-4);
+        let falloff = finite_min_f32(self.config.partial_turn_falloff_deg, 1e-4, 1e-4);
         let outside = dist - half_w;
         if outside >= falloff {
             0.05
         } else {
-            let t = 1.0 - (outside / falloff);
+            let t = clamp_finite_f32(1.0 - (outside / falloff), 0.0, 1.0, 0.0);
             0.05 + 0.90 * t
         }
     }
@@ -228,7 +308,7 @@ impl LockpickMinigame {
     pub fn insert_next_pick(&mut self) {
         if self.status == LockpickStatus::PickBroken && self.picks_remaining > 0 {
             self.status = LockpickStatus::Locked;
-            self.pick_durability = self.config.max_pick_durability.max(0.01);
+            self.pick_durability = finite_min_f32(self.config.max_pick_durability, 0.01, 1.0);
             self.cylinder_progress = 0.0;
             self.jitter_intensity = 0.0;
         }
@@ -245,11 +325,19 @@ impl LockpickMinigame {
             return self.status;
         }
 
-        if dt <= 0.0 || !dt.is_finite() {
+        if dt <= 0.0 || !dt.is_finite() || !tension_torque.is_finite() {
             return self.status;
         }
 
-        let torque = tension_torque.clamp(0.0, 1.0);
+        let max_dur = finite_min_f32(self.config.max_pick_durability, 0.01, 1.0);
+        if !self.cylinder_progress.is_finite() {
+            self.cylinder_progress = 0.0;
+        }
+        if !self.pick_durability.is_finite() {
+            self.pick_durability = max_dur;
+        }
+
+        let torque = clamp_finite_f32(tension_torque, 0.0, 1.0, 0.0);
         self.tension_torque = torque;
 
         // If a pick just broke, require tension release (or insert_next_pick) before resuming.
@@ -261,9 +349,15 @@ impl LockpickMinigame {
         }
 
         if torque > 0.0 {
-            let max_prog = self.max_allowed_progress();
-            let next_prog =
-                (self.cylinder_progress + self.config.turn_speed * torque * dt).min(max_prog);
+            let max_prog = clamp_finite_f32(self.max_allowed_progress(), 0.0, 1.0, 0.05);
+            let turn_speed = finite_min_f32(self.config.turn_speed, 0.0, 0.0);
+            let damage_rate = finite_min_f32(self.config.binding_damage_per_sec, 0.0, 0.0);
+            let next_prog = clamp_finite_f32(
+                self.cylinder_progress + turn_speed * torque * dt,
+                0.0,
+                max_prog,
+                self.cylinder_progress.clamp(0.0, max_prog),
+            );
             self.cylinder_progress = next_prog;
 
             if max_prog >= 1.0 - 1e-5 && self.cylinder_progress >= 1.0 - 1e-5 {
@@ -274,14 +368,15 @@ impl LockpickMinigame {
                 // Cylinder hit the pin stop and is binding.
                 self.status = LockpickStatus::Binding;
                 self.jitter_intensity = torque;
-                self.pick_durability -= self.config.binding_damage_per_sec * torque * dt;
+                let next_dur = self.pick_durability - damage_rate * torque * dt;
+                self.pick_durability = if next_dur.is_finite() { next_dur } else { 0.0 };
 
                 if self.pick_durability <= 0.0 {
                     self.picks_remaining = self.picks_remaining.saturating_sub(1);
                     self.cylinder_progress = 0.0;
                     self.jitter_intensity = 0.0;
                     if self.picks_remaining > 0 {
-                        self.pick_durability = self.config.max_pick_durability.max(0.01);
+                        self.pick_durability = max_dur;
                         self.status = LockpickStatus::PickBroken;
                     } else {
                         self.pick_durability = 0.0;
@@ -293,8 +388,13 @@ impl LockpickMinigame {
                 self.jitter_intensity = 0.0;
             }
         } else {
-            self.cylinder_progress =
-                (self.cylinder_progress - self.config.return_speed * dt).max(0.0);
+            let return_speed = finite_min_f32(self.config.return_speed, 0.0, 0.0);
+            self.cylinder_progress = clamp_finite_f32(
+                self.cylinder_progress - return_speed * dt,
+                0.0,
+                1.0,
+                0.0,
+            );
             self.jitter_intensity = 0.0;
             self.status = LockpickStatus::Locked;
         }

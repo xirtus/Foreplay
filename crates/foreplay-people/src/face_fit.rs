@@ -16,6 +16,7 @@ use crate::basis::{Basis, head_size_offset};
 use crate::body_fit::{BodyFit, BodyPreset, FitError, FitMesh};
 use crate::body_wrap::TriGrid;
 use crate::person::{Person, PersonError, PersonRecipe};
+use crate::scan_bake::{HeadAlignment, align_head_pose_for_fit};
 use crate::scan_face::{IDENTITY, ScanFaces};
 use bevy_math::{DMat3, DQuat, DVec3};
 
@@ -169,7 +170,183 @@ pub(crate) const NASION: usize = 2781;
 pub(crate) const CHIN: usize = 2834;
 pub(crate) const CHEEK: usize = 1037;
 
+/// Mean weighted head correspondence residual above which [`fit_face`] runs
+/// automatic pose pre-alignment via [`align_head_pose_for_fit`].
+const HEAD_PREALIGN_RESIDUAL_M: f64 = 0.008;
+/// Minimum weighted face coverage below which [`fit_face`] runs automatic pose
+/// pre-alignment via [`align_head_pose_for_fit`].
+const HEAD_PREALIGN_MIN_COVERAGE: f64 = 0.55;
+
+/// Converts a canonicalizing [`HeadAlignment`] (`source -> basis`) into the
+/// inverse [`Place`] (`basis -> source`), returning `None` if degenerate.
+fn place_from_head_alignment(xf: &HeadAlignment) -> Option<Place> {
+    if !xf.residual_m.is_finite() || !xf.scale.is_finite() || xf.scale <= 1e-6 {
+        return None;
+    }
+    let q = DQuat::from_xyzw(
+        f64::from(xf.rotation[0]),
+        f64::from(xf.rotation[1]),
+        f64::from(xf.rotation[2]),
+        f64::from(xf.rotation[3]),
+    );
+    if !q.is_finite() || q.length_squared() <= 1e-12 {
+        return None;
+    }
+    let t = d(xf.translation);
+    if !t.is_finite() {
+        return None;
+    }
+    let size = 1.0 / f64::from(xf.scale);
+    let turn = q.normalize().inverse().normalize();
+    let at = -(turn * t) * size;
+    if !size.is_finite() || !turn.is_finite() || !at.is_finite() {
+        return None;
+    }
+    Some(Place { size, turn, at })
+}
+
+/// Evaluates `(mean_residual_m, coverage_fraction)` of `head.mean` placed at
+/// `start` against `model`.
+fn initial_head_residual(model: &FitMesh, head: &Head, start: Place) -> (f64, f64) {
+    let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
+    for p in &head.mean {
+        let q = start.of(*p);
+        (lo, hi) = (lo.min(q), hi.max(q));
+    }
+    let (lo, hi) = (lo - 0.05, hi + 0.05);
+    let near: Vec<[u32; 3]> = model
+        .triangles
+        .iter()
+        .copied()
+        .filter(|t| {
+            t.iter().all(|&i| (i as usize) < model.positions.len())
+                && t.iter().any(|&i| {
+                    let q = d(model.positions[i as usize]);
+                    q.is_finite() && q.cmpge(lo).all() && q.cmple(hi).all()
+                })
+        })
+        .collect();
+    if near.is_empty() {
+        return (f64::INFINITY, 0.0);
+    }
+    let grid = TriGrid::new(&model.positions, &near, 0.006);
+    let normals = head.normals(&head.mean);
+    let total: f64 = head.weight.iter().sum();
+    if total <= 0.0 {
+        return (f64::INFINITY, 0.0);
+    }
+    let (mut found, mut gap) = (0.0f64, 0.0f64);
+    for i in 0..head.mean.len() {
+        let w = head.weight[i];
+        if w <= 0.0 {
+            continue;
+        }
+        let q = start.of(head.mean[i]);
+        let n = start.turn * normals[i];
+        if let Some((_, m, far)) = grid.closest(q.as_vec3().to_array(), 0.030)
+            && n.dot(d(m)) >= 0.55
+        {
+            found += w;
+            gap += w * f64::from(far);
+        }
+    }
+    if found <= 0.0 {
+        (f64::INFINITY, 0.0)
+    } else {
+        (gap / found, found / total)
+    }
+}
+
+/// Returns a compact head mesh for [`align_head_pose_for_fit`]. Standalone head
+/// scans (`max_extent <= 0.55 m`) are returned verbatim; full-body scans are
+/// cropped to a generous box around the fitted head above the shoulders.
+fn crop_head_mesh(model: &FitMesh, start: Place, head: &Head) -> FitMesh {
+    let (mut mlo, mut mhi) = (DVec3::MAX, DVec3::MIN);
+    for p in &model.positions {
+        let v = d(*p);
+        if v.is_finite() {
+            mlo = mlo.min(v);
+            mhi = mhi.max(v);
+        }
+    }
+    let extent = (mhi - mlo).max_element();
+    if extent.is_finite() && extent <= 0.55 {
+        return model.clone();
+    }
+    let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
+    for p in &head.mean {
+        let q = start.of(*p);
+        lo = lo.min(q);
+        hi = hi.max(q);
+    }
+    let crop_lo = DVec3::new(lo.x - 0.10, lo.y - 0.02, lo.z - 0.10);
+    let crop_hi = DVec3::new(hi.x + 0.10, hi.y + 0.10, hi.z + 0.10);
+    let in_box = |idx: u32| {
+        model.positions.get(idx as usize).is_some_and(|p| {
+            let q = d(*p);
+            q.is_finite() && q.cmpge(crop_lo).all() && q.cmple(crop_hi).all()
+        })
+    };
+    let mut tris: Vec<[u32; 3]> = model
+        .triangles
+        .iter()
+        .copied()
+        .filter(|t| t.iter().all(|&i| in_box(i)))
+        .collect();
+    if tris.len() < 12 {
+        tris = model
+            .triangles
+            .iter()
+            .copied()
+            .filter(|t| {
+                t.iter().all(|&i| (i as usize) < model.positions.len())
+                    && t.iter().any(|&i| in_box(i))
+            })
+            .collect();
+    }
+    let mut remap = vec![u32::MAX; model.positions.len()];
+    let mut positions = Vec::new();
+    let mut compact_tris = Vec::with_capacity(tris.len());
+    for t in tris {
+        if !t.iter().all(|&i| (i as usize) < model.positions.len()) {
+            continue;
+        }
+        let mut out = [0u32; 3];
+        for (slot, &vi) in out.iter_mut().zip(&t) {
+            let idx = vi as usize;
+            if remap[idx] == u32::MAX {
+                remap[idx] = positions.len() as u32;
+                positions.push(model.positions[idx]);
+            }
+            *slot = remap[idx];
+        }
+        compact_tris.push(out);
+    }
+    FitMesh {
+        positions,
+        triangles: compact_tris,
+    }
+}
+
+/// Accepts a pre-aligned head pose only when it maintains viable coverage
+/// without allowing a coverage collapse relative to the initial start.
+fn should_adopt_head_alignment(
+    init_res_m: f64,
+    init_cov: f64,
+    aligned_res_m: f64,
+    aligned_cov: f64,
+) -> bool {
+    aligned_cov >= 0.30
+        && aligned_res_m.is_finite()
+        && (aligned_cov > init_cov + 0.10
+            || (aligned_res_m < init_res_m && aligned_cov + 0.10 >= init_cov))
+}
+
 /// Reads the face of the body that [`crate::body_fit::fit`] was made for.
+///
+/// When the initial head correspondence residual is high or coverage is low
+/// (for example on a tilted Tripo or photogrammetry head), automatically runs
+/// [`align_head_pose_for_fit`] on the head region before solving.
 ///
 /// # Errors
 /// When no head of the model is where ours is.
@@ -177,7 +354,39 @@ pub fn fit_face(body: &BodyFit, opt: &FaceOptions) -> Result<FaceFit, FitError> 
     let index = &ScanFaces::builtin().identity.index;
     let ours: Vec<DVec3> = index.iter().map(|&i| d(body.fitted.positions[i as usize])).collect();
     let mean: Vec<DVec3> = index.iter().map(|&i| d(Basis::builtin().base[i as usize])).collect();
-    fit_at(&body.source, Place::between(&mean, &ours), body.preset.sex, opt)
+    let start = Place::between(&mean, &ours);
+    let head = Head::new();
+    let (init_res_m, init_cov) = initial_head_residual(&body.source, &head, start);
+    let mut chosen = start;
+    if init_cov < HEAD_PREALIGN_MIN_COVERAGE || init_res_m > HEAD_PREALIGN_RESIDUAL_M {
+        let head_mesh = crop_head_mesh(&body.source, start, &head);
+        let xf = align_head_pose_for_fit(&head_mesh.positions, &head_mesh.triangles);
+        if let Some(aligned) = place_from_head_alignment(&xf) {
+            let (aligned_res_m, aligned_cov) = initial_head_residual(&body.source, &head, aligned);
+            if should_adopt_head_alignment(init_res_m, init_cov, aligned_res_m, aligned_cov) {
+                chosen = aligned;
+            }
+        }
+    }
+    fit_at_with_ref(&body.source, chosen, start.size, body.preset.sex, opt)
+}
+
+/// Pre-aligns an arbitrarily rotated, scaled, or translated head mesh (such as
+/// a Tripo or photogrammetry output) onto [`Basis::builtin`]'s canonical head
+/// frame with [`align_head_pose_for_fit`] and fits the face with no marks.
+///
+/// # Errors
+/// When alignment fails to converge or no face skin is found.
+pub fn fit_face_aligned(
+    model: &FitMesh,
+    sex: f32,
+    opt: &FaceOptions,
+) -> Result<(FaceFit, HeadAlignment), FitError> {
+    let xf = align_head_pose_for_fit(&model.positions, &model.triangles);
+    let start = place_from_head_alignment(&xf)
+        .ok_or_else(|| FitError::BadMesh("could not align rotated head mesh".into()))?;
+    let fit = fit_at_with_ref(model, start, 1.0, sex, opt)?;
+    Ok((fit, xf))
 }
 
 /// Reads the face of a head that stands anywhere: `marks` are our vertices and
@@ -196,6 +405,10 @@ pub fn fit_marked_face(model: &FitMesh, marks: &[(usize, [f32; 3])], sex: f32, o
 }
 
 fn fit_at(model: &FitMesh, start: Place, sex: f32, opt: &FaceOptions) -> Result<FaceFit, FitError> {
+    fit_at_with_ref(model, start, start.size, sex, opt)
+}
+
+fn fit_at_with_ref(model: &FitMesh, start: Place, ref_size: f64, sex: f32, opt: &FaceOptions) -> Result<FaceFit, FitError> {
     let faces = ScanFaces::builtin();
     let head = Head::new();
     // only the skin near the head matters
@@ -336,7 +549,7 @@ fn fit_at(model: &FitMesh, start: Place, sex: f32, opt: &FaceOptions) -> Result<
         face: (0..IDENTITY).map(|k| faces.origin[k] + (z[k] as f32) * faces.spread[k]).collect(),
         before_mm: before.unwrap_or(0.0) as f32 * 1000.0,
         after_mm: (1000.0 * sum / all.max(1e-9)) as f32,
-        size: (place.size / start.size) as f32,
+        size: (place.size / ref_size.max(1e-9)) as f32,
         unusual: far.sqrt() as f32,
     })
 }
@@ -390,6 +603,8 @@ pub struct Likeness {
     pub face: Vec<f32>,
     /// 0 very fair .. 1 very deep; `None` for the seed's own.
     pub skin_tone: Option<f32>,
+    /// Optional dense rest-space residual offsets from a `.fpfacewarp` sidecar.
+    pub face_warp: Option<FaceWarp>,
 }
 
 impl Likeness {
@@ -404,7 +619,52 @@ impl Likeness {
             if head_scale(mid, body.sex) < want { lo = mid } else { hi = mid }
         }
         body.head_size = 0.5 * (lo + hi);
-        Self { body, face: face.face.clone(), skin_tone: None }
+        Self { body, face: face.face.clone(), skin_tone: None, face_warp: None }
+    }
+
+    /// Attaches a [`FaceWarp`] residual sidecar applied in [`Likeness::person`].
+    #[must_use]
+    pub fn with_face_warp(mut self, warp: FaceWarp) -> Self {
+        self.face_warp = Some(warp);
+        self
+    }
+
+    /// Loads optional `.fpwrap` and `.fpfacewarp` sidecars located alongside
+    /// `path` (matching its stem via `path.with_extension(...)`). Missing
+    /// sidecars (`ErrorKind::NotFound`) are ignored; I/O and decode errors fail.
+    ///
+    /// # Errors
+    /// If a sidecar cannot be read (other than not found) or cannot be decoded.
+    pub fn load_sidecars(&mut self, path: &std::path::Path) -> Result<(), FitError> {
+        let read_optional = |p: &std::path::Path| -> Result<Option<Vec<u8>>, FitError> {
+            match std::fs::read(p) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(FitError::BadMesh(format!("{}: {e}", p.display()))),
+            }
+        };
+        if self.body.wrap.is_none()
+            && let Some(bytes) = read_optional(&path.with_extension("fpwrap"))?
+        {
+            self.body.wrap = Some(std::sync::Arc::new(crate::body_wrap::read_wrap(&bytes)?));
+        }
+        if let Some(bytes) = read_optional(&path.with_extension("fpfacewarp"))? {
+            self.face_warp = Some(FaceWarp::from_bytes(&bytes)?);
+        }
+        Ok(())
+    }
+
+    /// Reads `NAME.fpperson` (or `NAME.fpbody`) and loads any `.fpwrap` and
+    /// `.fpfacewarp` sidecars next to it.
+    ///
+    /// # Errors
+    /// If the text file cannot be read or a sidecar is malformed.
+    pub fn load(path: &std::path::Path) -> Result<Self, FitError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| FitError::BadMesh(format!("{}: {e}", path.display())))?;
+        let mut likeness = Self::from_text(&text);
+        likeness.load_sidecars(path)?;
+        Ok(likeness)
     }
 
     /// The recipe; build with [`Likeness::person`], which knows the face too.
@@ -423,18 +683,23 @@ impl Likeness {
     /// Builds the person. `seed` picks only what the numbers do not say.
     ///
     /// # Errors
-    /// If the anatomy fit fails.
+    /// If the anatomy fit fails or an attached [`FaceWarp`] is invalid.
     pub fn person(&self, seed: u64) -> Result<Person, PersonError> {
-        if self.face.is_empty() {
-            return self.body.person(seed);
-        }
-        let r = self.recipe(seed);
-        let mut p = match self.body.scan {
-            Some(c) => Person::from_body_and_scan_face(&r, c, &self.face)?,
-            None => Person::with_scan_face(&r, &self.face)?,
+        let mut p = if self.face.is_empty() {
+            self.body.person(seed)?
+        } else {
+            let r = self.recipe(seed);
+            let mut p = match self.body.scan {
+                Some(c) => Person::from_body_and_scan_face(&r, c, &self.face)?,
+                None => Person::with_scan_face(&r, &self.face)?,
+            };
+            if let Some(w) = self.body.wrap.as_ref().filter(|w| w.len() == p.body.rest_positions.len()) {
+                p.add_rest_offsets(w);
+            }
+            p
         };
-        if let Some(w) = self.body.wrap.as_ref().filter(|w| w.len() == p.body.rest_positions.len()) {
-            p.add_rest_offsets(w);
+        if let Some(fw) = &self.face_warp {
+            fw.apply(&mut p).map_err(|e| PersonError::Pose(format!("face_warp: {e}")))?;
         }
         Ok(p)
     }
@@ -467,6 +732,7 @@ impl Likeness {
             body: BodyPreset::from_text(text),
             face,
             skin_tone: line("skin_tone").and_then(|v| v.parse().ok()),
+            face_warp: None,
         }
     }
 }
@@ -636,7 +902,12 @@ pub fn fit_face_warp(
         local_of[idx as usize] = li as u32;
     }
     let mut nb = vec![Vec::<usize>::new(); index.len()];
-    for t in tris {
+    let mut active_tris = Vec::new();
+    for &t in tris {
+        let touched = t.iter().any(|&i| local_of[i as usize] != u32::MAX);
+        if touched {
+            active_tris.push(t);
+        }
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             let (la, lb) = (local_of[a as usize], local_of[b as usize]);
             if la != u32::MAX && lb != u32::MAX {
@@ -650,25 +921,28 @@ pub fn fit_face_warp(
         }
     }
 
+    // Coarse-to-fine multi-round iterative correspondence with Taubin lambda/mu
+    // shrinkage-free smoothing between rounds so sharp ridges (nose, lips,
+    // nostrils, eyelids, brow) retain volume while suppressing single-vertex spikes.
+    let radii = [max_d, max_d * 0.65, max_d * 0.40];
+    let taubin_iters = [2usize, 2usize, 1usize];
+    let taubin_lambda = 0.45f32;
+    let taubin_mu = -0.47f32;
     let mut delta = vec![[0.0f32; 3]; index.len()];
+    let mut cur_posed = posed.clone();
+    let mut cur_vn = vn;
     let (mut before_sum, mut before_n) = (0.0f64, 0usize);
-    for (li, &idx) in index.iter().enumerate() {
-        let p = posed[idx as usize];
-        let n = vn[idx as usize];
-        if let Some((q, fnrm, dist)) = grid.closest(p, max_d) {
-            let dot = n[0] * fnrm[0] + n[1] * fnrm[1] + n[2] * fnrm[2];
-            if dot >= 0.35 {
-                delta[li] = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-                before_sum += f64::from(dist);
-                before_n += 1;
+
+    let taubin_step = |buf: &mut [[f32; 3]], nb: &[Vec<usize>], weight: f32| {
+        let prev = buf.to_vec();
+        for i in 0..buf.len() {
+            let deg = nb[i].len();
+            if deg == 0 {
+                continue;
             }
-        }
-    }
-    // Gentle smoothing to avoid single-vertex spikes around lips/nostrils.
-    for _ in 0..4 {
-        let prev = delta.clone();
-        for i in 0..delta.len() {
-            if nb[i].is_empty() {
+            // Use damped forward Laplacian on low-degree open boundary vertices
+            // so the inflate step cannot amplify edge ripples.
+            if weight < 0.0 && deg < 3 {
                 continue;
             }
             let mut m = [0.0f32; 3];
@@ -677,9 +951,103 @@ pub fn fit_face_warp(
                     m[k] += prev[j][k];
                 }
             }
-            let inv = 1.0 / nb[i].len() as f32;
+            let inv = 1.0 / deg as f32;
             for k in 0..3 {
-                delta[i][k] = 0.65 * prev[i][k] + 0.35 * m[k] * inv;
+                let lap = m[k] * inv - prev[i][k];
+                buf[i][k] = prev[i][k] + weight * lap;
+            }
+        }
+    };
+
+    for (round, (&radius, &iters)) in radii.iter().zip(&taubin_iters).enumerate() {
+        if round > 0 {
+            for (li, &idx) in index.iter().enumerate() {
+                let p = posed[idx as usize];
+                let d = delta[li];
+                cur_posed[idx as usize] = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+            }
+            for &idx in &index {
+                cur_vn[idx as usize] = [0.0; 3];
+            }
+            for &t in &active_tris {
+                let [a, b, c] = t.map(|i| cur_posed[i as usize]);
+                let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let f = [
+                    e1[1] * e2[2] - e1[2] * e2[1],
+                    e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0],
+                ];
+                for i in t {
+                    if local_of[i as usize] != u32::MAX {
+                        let s = &mut cur_vn[i as usize];
+                        s[0] += f[0];
+                        s[1] += f[1];
+                        s[2] += f[2];
+                    }
+                }
+            }
+            for &idx in &index {
+                let n = &mut cur_vn[idx as usize];
+                let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                *n = if l > 1e-12 {
+                    [n[0] / l, n[1] / l, n[2] / l]
+                } else {
+                    [0.0, 0.0, 1.0]
+                };
+            }
+        }
+        let mut step = vec![[0.0f32; 3]; index.len()];
+        for (li, &idx) in index.iter().enumerate() {
+            let p = cur_posed[idx as usize];
+            let n = cur_vn[idx as usize];
+            let closest = grid.closest_hit_facing(p, radius, n, 0.35);
+            if round == 0
+                && let Some(hit) = closest
+            {
+                before_sum += f64::from(hit.dist);
+                before_n += 1;
+            }
+            // On the coarse round, prefer a bidirectional normal-ray hit so sharp
+            // protruding ridges (nose tip, lips, brows) advance straight toward
+            // their apex rather than sliding sideways onto a flank.
+            let target = if round == 0 {
+                let neg_n = [-n[0], -n[1], -n[2]];
+                let fwd = grid.ray_hit_facing(p, n, radius, n, 0.55);
+                let bwd = grid.ray_hit_facing(p, neg_n, radius, n, 0.55);
+                let ray = match (fwd, bwd) {
+                    (Some(a), Some(b)) => Some(if a.2 <= b.2 { a } else { b }),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                };
+                match (ray, closest) {
+                    (Some(r), Some(c)) if r.2 <= 2.2 * c.dist + 0.001 => Some(r.0),
+                    (Some(r), None) => Some(r.0),
+                    (_, Some(c)) => Some(c.point),
+                    (None, None) => None,
+                }
+            } else {
+                closest.map(|c| c.point)
+            };
+            if let Some(q) = target {
+                step[li] = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+            }
+        }
+        for (d, s) in delta.iter_mut().zip(&step) {
+            for k in 0..3 {
+                d[k] += s[k];
+            }
+        }
+        for _ in 0..iters {
+            taubin_step(&mut delta, &nb, taubin_lambda);
+            taubin_step(&mut delta, &nb, taubin_mu);
+        }
+        for d in &mut delta {
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if len > max_d {
+                let s = max_d / len;
+                *d = [d[0] * s, d[1] * s, d[2] * s];
             }
         }
     }
@@ -695,8 +1063,8 @@ pub fn fit_face_warp(
         }
         let p = posed[idx as usize];
         let moved = [p[0] + dv[0], p[1] + dv[1], p[2] + dv[2]];
-        if let Some((_, _, dist)) = grid.closest(moved, max_d * 1.5) {
-            after_sum += f64::from(dist);
+        if let Some(hit) = grid.closest_hit_facing(moved, max_d * 1.5, cur_vn[idx as usize], 0.35) {
+            after_sum += f64::from(hit.dist);
             after_n += 1;
         }
         // Unpose through the blended linear skinning rotation.
@@ -751,5 +1119,449 @@ mod tests {
             }
         }
         assert!(FaceWarp::from_bytes(b"bad").is_err());
+    }
+
+    #[test]
+    fn likeness_with_face_warp_and_sidecars_apply_offsets() {
+        let r = PersonRecipe::default();
+        let base_p = Person::new(&r).unwrap();
+        let base_like = Likeness {
+            body: BodyPreset::from_text(&format!(
+                "name = test\nsex = {}\nheight_m = {}\nmass_kg = {}\nbody_fat = {}\n",
+                r.sex, r.height_m, base_p.mass_kg, r.body_fat
+            )),
+            face: Vec::new(),
+            skin_tone: None,
+            face_warp: None,
+        };
+        let idx = ScanFaces::builtin().identity.index[0];
+        let warp = FaceWarp {
+            index: vec![idx],
+            offsets: vec![[0.0025, -0.0015, 0.0040]],
+        };
+        let unwarped = base_like.person(r.seed).unwrap();
+        let warped = base_like.clone().with_face_warp(warp.clone()).person(r.seed).unwrap();
+        for k in 0..3 {
+            let diff = warped.body.rest_positions[idx as usize][k]
+                - unwarped.body.rest_positions[idx as usize][k];
+            assert!(
+                (diff - warp.offsets[0][k]).abs() < 1e-5,
+                "axis {k}: expected {}, got {diff}",
+                warp.offsets[0][k]
+            );
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("fp-facewarp-test-{stamp}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stem = dir.join("subject.fpperson");
+        std::fs::write(&stem, base_like.to_text()).unwrap();
+        std::fs::write(stem.with_extension("fpfacewarp"), warp.to_bytes()).unwrap();
+        let loaded = Likeness::load(&stem).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(loaded.face_warp.is_some());
+        let loaded_p = loaded.person(r.seed).unwrap();
+        for k in 0..3 {
+            let diff = loaded_p.body.rest_positions[idx as usize][k]
+                - unwarped.body.rest_positions[idx as usize][k];
+            assert!((diff - warp.offsets[0][k]).abs() < 1.1e-4);
+        }
+    }
+
+    #[test]
+    fn iterative_taubin_face_warp_beats_single_laplacian_and_preserves_peaks() {
+        use crate::body_fit::{Alignment, Profile};
+        let r = PersonRecipe::woman(7, 1.68, 62.0);
+        let person = Person::new(&r).unwrap();
+        let pose = foreplay_anatomy::pose::PoseSpec::default();
+        let mats = person.bone_matrices(&pose).unwrap();
+        let base_posed = person.skin(&mats);
+        let tris = person.triangles().to_vec();
+        let index = &ScanFaces::builtin().identity.index;
+
+        // Pick the foremost nose-tip vertex and a brow-ridge vertex on the face.
+        let nose_idx = *index
+            .iter()
+            .max_by(|&&a, &&b| base_posed[a as usize][2].total_cmp(&base_posed[b as usize][2]))
+            .unwrap();
+        let nose_pos = base_posed[nose_idx as usize];
+        let brow_idx = *index
+            .iter()
+            .filter(|&&i| {
+                let p = base_posed[i as usize];
+                p[1] > nose_pos[1] + 0.04 && p[1] < nose_pos[1] + 0.09
+            })
+            .max_by(|&&a, &&b| base_posed[a as usize][2].total_cmp(&base_posed[b as usize][2]))
+            .unwrap();
+        let brow_pos = base_posed[brow_idx as usize];
+
+        let mut target_pos = base_posed.clone();
+        let nose_bump = 0.008f32;
+        let brow_bump = 0.006f32;
+        let sigma_n = 0.014f32;
+        let sigma_b = 0.016f32;
+        for p in &mut target_pos {
+            let dn2 = (p[0] - nose_pos[0]).powi(2)
+                + (p[1] - nose_pos[1]).powi(2)
+                + (p[2] - nose_pos[2]).powi(2);
+            let db2 = (p[0] - brow_pos[0]).powi(2)
+                + (p[1] - brow_pos[1]).powi(2)
+                + (p[2] - brow_pos[2]).powi(2);
+            p[2] += nose_bump * (-dn2 / (2.0 * sigma_n * sigma_n)).exp()
+                + brow_bump * (-db2 / (2.0 * sigma_b * sigma_b)).exp();
+        }
+
+        let source = FitMesh {
+            positions: target_pos.clone(),
+            triangles: tris.clone(),
+        };
+        let body = BodyFit {
+            source: source.clone(),
+            fitted: FitMesh {
+                positions: base_posed.clone(),
+                triangles: tris.clone(),
+            },
+            preset: BodyPreset::from_text("name = synth\nsex = 0\nheight_m = 1.68\nmass_kg = 62\n"),
+            pose: pose.clone(),
+            shift: [0.0; 3],
+            alignment: Alignment {
+                up: "+Y".into(),
+                facing: "+Z".into(),
+                units_per_metre: 1.0,
+                facing_from_feet: true,
+            },
+            source_profile: Profile::measure(&source.positions, &source.triangles),
+            fitted_profile: Profile::measure(&base_posed, &tris),
+            rms_cm: 0.0,
+            start_rms_cm: 0.0,
+            gaps: Vec::new(),
+            at_limit: Vec::new(),
+            builds: 0,
+        };
+
+        let max_d = 0.015f32;
+        let (warp, before_mm, after_mm) = fit_face_warp(&body, &person, max_d).unwrap();
+        let mut warped_person = person.clone();
+        warp.apply(&mut warped_person).unwrap();
+        let warped_posed = warped_person.skin(&mats);
+
+        // Baseline: single nearest-point pass + 4 Laplacian blurs (previous behavior).
+        let grid = TriGrid::new(&target_pos, &tris, 0.006);
+        let mut vn = vec![[0.0f32; 3]; base_posed.len()];
+        for t in &tris {
+            let [a, b, c] = t.map(|i| base_posed[i as usize]);
+            let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let f = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            for &i in t {
+                for k in 0..3 {
+                    vn[i as usize][k] += f[k];
+                }
+            }
+        }
+        for n in &mut vn {
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+            *n = [n[0] / l, n[1] / l, n[2] / l];
+        }
+        let mut local_of = vec![u32::MAX; base_posed.len()];
+        for (li, &idx) in index.iter().enumerate() {
+            local_of[idx as usize] = li as u32;
+        }
+        let mut nb = vec![Vec::<usize>::new(); index.len()];
+        for t in &tris {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (la, lb) = (local_of[a as usize], local_of[b as usize]);
+                if la != u32::MAX && lb != u32::MAX {
+                    if !nb[la as usize].contains(&(lb as usize)) {
+                        nb[la as usize].push(lb as usize);
+                    }
+                    if !nb[lb as usize].contains(&(la as usize)) {
+                        nb[lb as usize].push(la as usize);
+                    }
+                }
+            }
+        }
+        let mut old_delta = vec![[0.0f32; 3]; index.len()];
+        for (li, &idx) in index.iter().enumerate() {
+            let p = base_posed[idx as usize];
+            let n = vn[idx as usize];
+            if let Some((q, fnrm, _)) = grid.closest(p, max_d) {
+                let dot = n[0] * fnrm[0] + n[1] * fnrm[1] + n[2] * fnrm[2];
+                if dot >= 0.35 {
+                    old_delta[li] = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+                }
+            }
+        }
+        for _ in 0..4 {
+            let prev = old_delta.clone();
+            for i in 0..old_delta.len() {
+                if nb[i].is_empty() {
+                    continue;
+                }
+                let mut m = [0.0f32; 3];
+                for &j in &nb[i] {
+                    for k in 0..3 {
+                        m[k] += prev[j][k];
+                    }
+                }
+                let inv = 1.0 / nb[i].len() as f32;
+                for k in 0..3 {
+                    old_delta[i][k] = 0.65 * prev[i][k] + 0.35 * m[k] * inv;
+                }
+            }
+        }
+
+        let (mut old_sum, mut new_sum, mut n_eval) = (0.0f64, 0.0f64, 0usize);
+        for (li, &idx) in index.iter().enumerate() {
+            let p = base_posed[idx as usize];
+            let op = [p[0] + old_delta[li][0], p[1] + old_delta[li][1], p[2] + old_delta[li][2]];
+            let np = warped_posed[idx as usize];
+            if let (Some((_, _, od)), Some((_, _, nd))) = (
+                grid.closest(op, max_d * 1.5),
+                grid.closest(np, max_d * 1.5),
+            ) {
+                old_sum += f64::from(od);
+                new_sum += f64::from(nd);
+                n_eval += 1;
+            }
+        }
+        let old_mm = 1000.0 * old_sum / n_eval as f64;
+        let new_mm = 1000.0 * new_sum / n_eval as f64;
+
+        let mut old_posed = base_posed.clone();
+        for (li, &idx) in index.iter().enumerate() {
+            let p = base_posed[idx as usize];
+            old_posed[idx as usize] = [
+                p[0] + old_delta[li][0],
+                p[1] + old_delta[li][1],
+                p[2] + old_delta[li][2],
+            ];
+        }
+        let old_grid = TriGrid::new(&old_posed, &tris, 0.006);
+        let new_grid = TriGrid::new(&warped_posed, &tris, 0.006);
+        let nose_rev_old = old_grid
+            .closest(target_pos[nose_idx as usize], max_d)
+            .map_or(f32::INFINITY, |h| h.2 * 1000.0);
+        let nose_rev_new = new_grid
+            .closest(target_pos[nose_idx as usize], max_d)
+            .map_or(f32::INFINITY, |h| h.2 * 1000.0);
+        let target_max_z = index
+            .iter()
+            .map(|&i| target_pos[i as usize][2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let old_max_z = index
+            .iter()
+            .map(|&i| old_posed[i as usize][2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let new_max_z = index
+            .iter()
+            .map(|&i| warped_posed[i as usize][2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let peak_z_err_old = (target_max_z - old_max_z).abs() * 1000.0;
+        let peak_z_err_new = (target_max_z - new_max_z).abs() * 1000.0;
+
+        let nose_err_old = (target_pos[nose_idx as usize][2]
+            - old_posed[nose_idx as usize][2])
+            .abs()
+            * 1000.0;
+        let nose_err_new =
+            (target_pos[nose_idx as usize][2] - warped_posed[nose_idx as usize][2]).abs() * 1000.0;
+        let brow_err_old = (target_pos[brow_idx as usize][2]
+            - old_posed[brow_idx as usize][2])
+            .abs()
+            * 1000.0;
+        let brow_err_new =
+            (target_pos[brow_idx as usize][2] - warped_posed[brow_idx as usize][2]).abs() * 1000.0;
+
+        eprintln!(
+            "face_warp synthetic: before={before_mm:.3}mm old_lap={old_mm:.3}mm new_taubin={new_mm:.3}mm report_after={after_mm:.3}mm nose_dz=({nose_err_old:.3}->{nose_err_new:.3}mm) nose_rev=({nose_rev_old:.3}->{nose_rev_new:.3}mm) peak_z_err=({peak_z_err_old:.3}->{peak_z_err_new:.3}mm) brow_dz=({brow_err_old:.3}->{brow_err_new:.3}mm)"
+        );
+        assert!(after_mm < before_mm, "expected {after_mm} < {before_mm}");
+        assert!(new_mm < old_mm, "expected Taubin {new_mm:.3} < single Laplacian {old_mm:.3}");
+        assert!(
+            nose_err_new < nose_err_old && nose_rev_new < nose_rev_old && nose_rev_new < 1.5,
+            "nose peak did not converge: dz {nose_err_old:.3}->{nose_err_new:.3}mm rev {nose_rev_old:.3}->{nose_rev_new:.3}mm"
+        );
+        assert!(
+            peak_z_err_new < peak_z_err_old && peak_z_err_new < 1.5,
+            "nose apex height shrank: peak_z_err {peak_z_err_old:.3}->{peak_z_err_new:.3}mm"
+        );
+        assert!(
+            brow_err_new < brow_err_old && brow_err_new < 2.0,
+            "brow peak error did not improve: {brow_err_old:.3} -> {brow_err_new:.3} mm"
+        );
+    }
+
+    #[test]
+    fn fit_face_auto_aligns_rotated_head_yaw_25_pitch_neg15() {
+        use crate::body_fit::{Alignment, Profile};
+
+        let r = PersonRecipe::woman(11, 1.68, 60.0);
+        let person = Person::new(&r).unwrap();
+        let pose = foreplay_anatomy::pose::PoseSpec::default();
+        let mats = person.bone_matrices(&pose).unwrap();
+        let base_posed = person.skin(&mats);
+        let tris = person.triangles().to_vec();
+        let index = &ScanFaces::builtin().identity.index;
+
+        // Build a standalone head mesh matching canonical Basis frame plus a
+        // rotated Tripo/photogrammetry-style copy (+25° yaw, -15° pitch).
+        let mut remap = vec![u32::MAX; base_posed.len()];
+        let mut upright_pos = Vec::with_capacity(index.len());
+        for (li, &vi) in index.iter().enumerate() {
+            remap[vi as usize] = li as u32;
+            upright_pos.push(base_posed[vi as usize]);
+        }
+        let head_tris: Vec<[u32; 3]> = tris
+            .iter()
+            .filter_map(|t| {
+                let a = remap[t[0] as usize];
+                let b = remap[t[1] as usize];
+                let c = remap[t[2] as usize];
+                if a != u32::MAX && b != u32::MAX && c != u32::MAX {
+                    Some([a, b, c])
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let center = upright_pos
+            .iter()
+            .fold(DVec3::ZERO, |acc, &p| acc + d(p))
+            / upright_pos.len().max(1) as f64;
+        let rot = DQuat::from_rotation_y(25.0f64.to_radians())
+            * DQuat::from_rotation_x((-15.0f64).to_radians());
+        let scale = 1.12f64;
+        let shift = DVec3::new(0.18, -0.14, 0.23);
+        let rotated_pos: Vec<[f32; 3]> = upright_pos
+            .iter()
+            .map(|&p| ((rot * (d(p) - center) * scale) + center + shift).as_vec3().to_array())
+            .collect();
+        let rotated_mesh = FitMesh {
+            positions: rotated_pos.clone(),
+            triangles: head_tris.clone(),
+        };
+
+        // Fail-before check: naive fit_at with the upright BodyFit start fails
+        // or produces a badly misaligned face.
+        let mean: Vec<DVec3> = index
+            .iter()
+            .map(|&i| d(Basis::builtin().base[i as usize]))
+            .collect();
+        let ours: Vec<DVec3> = index.iter().map(|&i| d(base_posed[i as usize])).collect();
+        let upright_start = Place::between(&mean, &ours);
+        let head = Head::new();
+        let (naive_res_m, naive_cov) = initial_head_residual(&rotated_mesh, &head, upright_start);
+        let naive_fit = fit_at(&rotated_mesh, upright_start, r.sex, &FaceOptions::default());
+        assert!(
+            naive_fit.is_err() || naive_fit.as_ref().is_ok_and(|f| f.after_mm > 5.0),
+            "expected naive upright start to fail on +25/-15 deg rotated head: res={naive_res_m:.4}m cov={naive_cov:.3} fit={naive_fit:?}"
+        );
+
+        // Pass-after 1: automatic pre-alignment inside fit_face.
+        let mut full_rotated_pos = base_posed.clone();
+        let full_center = ours.iter().copied().sum::<DVec3>() / ours.len().max(1) as f64;
+        for (i, p) in full_rotated_pos.iter_mut().enumerate() {
+            if remap[i] != u32::MAX {
+                *p = ((rot * (d(*p) - full_center)) + full_center)
+                    .as_vec3()
+                    .to_array();
+            }
+        }
+        let body_rotated = BodyFit {
+            source: FitMesh {
+                positions: full_rotated_pos,
+                triangles: tris.clone(),
+            },
+            fitted: FitMesh {
+                positions: base_posed.clone(),
+                triangles: tris.clone(),
+            },
+            preset: BodyPreset::from_text("name = synth\nsex = 0\nheight_m = 1.68\nmass_kg = 60\n"),
+            pose: pose.clone(),
+            shift: [0.0; 3],
+            alignment: Alignment {
+                up: "+Y".into(),
+                facing: "+Z".into(),
+                units_per_metre: 1.0,
+                facing_from_feet: true,
+            },
+            source_profile: Profile::measure(&base_posed, &tris),
+            fitted_profile: Profile::measure(&base_posed, &tris),
+            rms_cm: 0.0,
+            start_rms_cm: 0.0,
+            gaps: Vec::new(),
+            at_limit: Vec::new(),
+            builds: 0,
+        };
+        let aligned_body_fit = fit_face(&body_rotated, &FaceOptions::default()).unwrap();
+
+        // Pass-after 2: standalone fit_face_aligned on rotated + scaled + shifted head.
+        let (standalone_fit, xf) =
+            fit_face_aligned(&rotated_mesh, r.sex, &FaceOptions::default()).unwrap();
+        eprintln!(
+            "face_fit prealign (+25y/-15p): naive_res={:.2}mm naive_cov={naive_cov:.3} naive_ok={} body_auto_after={:.3}mm standalone_after={:.3}mm xf_res={:.2}mm size={:.3}",
+            naive_res_m * 1000.0,
+            naive_fit.is_ok(),
+            aligned_body_fit.after_mm,
+            standalone_fit.after_mm,
+            xf.residual_m * 1000.0,
+            standalone_fit.size,
+        );
+        assert!(
+            xf.residual_m < 0.015,
+            "head alignment residual too high: {:.4} m",
+            xf.residual_m
+        );
+        assert!(
+            aligned_body_fit.after_mm < 2.5,
+            "fit_face auto-alignment residual too high: {:.3} mm",
+            aligned_body_fit.after_mm
+        );
+        assert!(
+            standalone_fit.after_mm < 2.5,
+            "fit_face_aligned residual too high: {:.3} mm",
+            standalone_fit.after_mm
+        );
+        assert!(
+            (standalone_fit.size - scale as f32).abs() < 0.12,
+            "expected recovered scale near {scale:.3}, got {:.3}",
+            standalone_fit.size
+        );
+    }
+
+    #[test]
+    fn head_prealign_guards_coverage_collapse_and_oob_indices() {
+        // Coverage collapse guard: high initial coverage must not be replaced
+        // by a slightly lower residual pose with drastically collapsed coverage.
+        assert!(!should_adopt_head_alignment(0.009, 0.85, 0.0085, 0.31));
+        assert!(!should_adopt_head_alignment(0.009, 0.85, f64::INFINITY, 0.90));
+        assert!(!should_adopt_head_alignment(f64::INFINITY, 0.0, 0.005, 0.29));
+        // Valid recoveries are accepted.
+        assert!(should_adopt_head_alignment(f64::INFINITY, 0.0, 0.006, 0.80));
+        assert!(should_adopt_head_alignment(0.015, 0.70, 0.003, 0.65));
+
+        // Malformed out-of-bounds triangle indices must not panic.
+        let head = Head::new();
+        let start = Place {
+            size: 1.0,
+            turn: DQuat::IDENTITY,
+            at: DVec3::ZERO,
+        };
+        let p0 = head.mean[0].as_vec3().to_array();
+        let bad_full = FitMesh {
+            positions: vec![p0, [p0[0], p0[1] - 1.0, p0[2]], [p0[0] + 0.01, p0[1], p0[2]]],
+            triangles: vec![[0, 2, 999], [1, 998, 2]],
+        };
+        let (res, cov) = initial_head_residual(&bad_full, &head, start);
+        assert!(!res.is_finite() && cov == 0.0);
+        let cropped = crop_head_mesh(&bad_full, start, &head);
+        assert!(cropped.triangles.is_empty());
     }
 }

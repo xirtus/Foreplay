@@ -353,6 +353,18 @@ impl Snow {
     pub fn source(&mut self, kg: f32) {
         self.start_mass += kg as f64;
     }
+    /// Wind-aware, mass-conserving snowfall booked into the ledger so [`Self::ledger`] drift stays zero.
+    pub fn snowfall_wind(
+        &mut self,
+        kg_m2: f32,
+        rng: &mut Rng,
+        tiles: usize,
+        wind: [f32; 2],
+    ) -> f64 {
+        let added = self.f.snowfall_wind(kg_m2, rng, tiles, wind);
+        self.start_mass += added;
+        added
+    }
     pub fn props(&self) -> Props {
         props(self.f.temp)
     }

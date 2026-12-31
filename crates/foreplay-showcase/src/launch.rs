@@ -9,9 +9,12 @@
 //! - scripted run that saves PNG shots (`--play-script FILE --capture DIR`),
 //! - still captures of the level's camera views (`--capture DIR` without `--play`).
 
-use crate::play::app::{bench, run_script, PlayScript};
+mod startup;
+pub(crate) use startup::IslandStart;
+
+use crate::play::app::{bench, run_prepared_script, PlayScript};
 #[cfg(not(target_os = "hermit"))]
-use crate::play::app::{run_window, WindowConfig};
+use crate::play::app::{run_window_with, WindowConfig};
 use crate::play::game::IslandGame;
 use crate::play::{Game, OverlayPass, PlayFrame, PlayInput};
 use crate::{render::{Renderer, View}, scene::Scene, views};
@@ -53,15 +56,15 @@ pub struct LaunchOptions {
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
-            play: false,
+            play: true,
             verify_kotor: false,
             verify_kotor_bay: false,
             kotor_film: false,
             script: None,
             capture: None,
             views: Vec::new(),
-            level: LEVELS[0].into(),
-            spawn: "plaza".into(),
+            level: DEFAULT_LEVEL.into(),
+            spawn: DEFAULT_SPAWN.into(),
             width: None,
             height: None,
             supersample: 1.5,
@@ -101,6 +104,8 @@ impl LaunchOptions {
     #[must_use]
     pub fn with_args(mut self, args: &[String]) -> Self {
         let mut i = 0;
+        let mut mode = None;
+        let mut spawn = None;
         let val = |i: usize| -> String { args.get(i + 1).cloned().unwrap_or_else(|| panic!("{} needs a value", args[i])) };
         while i < args.len() {
             match args[i].as_str() {
@@ -112,11 +117,18 @@ impl LaunchOptions {
                 "--verify-kotor" => self.verify_kotor = true,
                 "--verify-kotor-bay" => self.verify_kotor_bay = true,
                 "--kotor-film" => self.kotor_film = true,
-                "--play" => self.play = true,
-                "--still" => self.play = false,
+                "--play" => mode = Some(true),
+                "--still" => mode = Some(false),
                 "--play-script" => { self.script = Some(PathBuf::from(val(i))); i += 1; }
-                "--level" => { self.level = val(i); i += 1; }
-                "--spawn" => { self.spawn = val(i); i += 1; }
+                "--level" => {
+                    let level = val(i);
+                    if level != self.level {
+                        self.spawn = default_spawn(&level).into();
+                        self.level = level;
+                    }
+                    i += 1;
+                }
+                "--spawn" => { spawn = Some(val(i)); i += 1; }
                 "--scale" => { self.render_scale = val(i).parse().expect("--scale"); i += 1; }
                 "--budget-ms" => { self.budget_ms = Some(val(i).parse().expect("--budget-ms")); i += 1; }
                 "--set" => { self.graphics_set = [self.graphics_set, val(i)].join(","); i += 1; }
@@ -132,6 +144,11 @@ impl LaunchOptions {
             }
             i += 1;
         }
+        if let Some(s) = spawn {
+            self.spawn = s;
+        }
+        // An explicit mode wins regardless of the order of the flags.
+        self.play = mode.unwrap_or(self.play && self.capture.is_none() && self.views.is_empty() && self.film_frames == 0);
         self
     }
 }
@@ -160,29 +177,37 @@ struct ProjectFile {
     plugins: Option<Vec<String>>,
 }
 
+/// The sandbox template and a project without a launch block start together.
+pub const DEFAULT_LEVEL: &str = "trail-island";
+pub const DEFAULT_SPAWN: &str = "trail";
+
+fn default_spawn(level: &str) -> &'static str {
+    match level {
+        DEFAULT_LEVEL => DEFAULT_SPAWN,
+        "kotor-vrmac" => "driver",
+        "kotor-bay" => "old-town",
+        _ => "plaza",
+    }
+}
+
 /// Levels this runtime can host today. New levels register here.
 /// `trail-island` is where new games start: TerrainForge land with dirt roads, bike trails and
 /// climbing ledges around the town and the harbour (`wild.rs`).
-pub const LEVELS: &[&str] = &["fernbank-island", "trail-island", "kotor-vrmac", "kotor-bay"];
+pub const LEVELS: &[&str] = &[DEFAULT_LEVEL, "fernbank-island", "kotor-vrmac", "kotor-bay"];
 
 /// The ground, roads and landmarks of a level. Unknown names give Fernbank Island.
 pub fn level_layout(level: &str) -> crate::layout::Layout {
-    if level == "trail-island" { crate::wild::layout(1) } else { crate::layout::Layout::new() }
+    level_layout_while(level, &|| true).expect("unconditional level layout")
+}
+
+pub(crate) fn level_layout_while(level: &str, wanted: &(dyn Fn() -> bool + Sync)) -> Option<crate::layout::Layout> {
+    if level == DEFAULT_LEVEL { crate::wild::layout_while(1, wanted) } else { crate::layout::Layout::new_while(wanted) }
 }
 
 /// Read `Game.fpproject`, apply command-line flags, and run. Plays in a window
 /// unless the flags ask for a scripted run or still captures.
 pub fn run_project(project: &Path, args: &[String]) -> Result<(), String> {
     let (name, level, o) = project_options(project, args)?;
-    match level.as_str() {
-        "kotor-vrmac" => return crate::kotor::run(&o),
-        "kotor-bay" => return crate::kotor_bay::run(&o),
-        _ if o.verify_kotor || o.kotor_film || o.verify_kotor_bay => return Err("Kotor replay and film flags require a Kotor project".into()),
-        _ => {}
-    }
-    if o.capture.is_some() && o.script.is_none() && !args.iter().any(|a| a == "--play") {
-        return run(&LaunchOptions { play: false, ..o });
-    }
     eprintln!("[launch] {} on {}", if name.is_empty() { "game" } else { &name }, level);
     run(&o)
 }
@@ -192,14 +217,21 @@ pub fn run_project(project: &Path, args: &[String]) -> Result<(), String> {
 pub fn project_options(project: &Path, args: &[String]) -> Result<(String, String, LaunchOptions), String> {
     let text = std::fs::read_to_string(project).map_err(|e| format!("{}: {e}", project.display()))?;
     let file: ProjectFile = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", project.display()))?;
+    resolve_project(file, args).map_err(|e| format!("{}: {e}", project.display()))
+}
+
+fn resolve_project(file: ProjectFile, args: &[String]) -> Result<(String, String, LaunchOptions), String> {
     let l = file.launch;
     if let Some(level) = &l.level {
         if !LEVELS.contains(&level.as_str()) {
-            return Err(format!("{}: level \"{level}\" is not one of {LEVELS:?}", project.display()));
+            return Err(format!("level \"{level}\" is not one of {LEVELS:?}"));
         }
     }
-    let mut o = LaunchOptions { play: true, ..Default::default() };
-    if let Some(level) = l.level { o.level = level; }
+    let mut o = LaunchOptions::default();
+    if let Some(level) = l.level {
+        o.spawn = default_spawn(&level).into();
+        o.level = level;
+    }
     if let Some(s) = l.spawn { o.spawn = s; }
     o.graphics = l.graphics;
     o.width = l.width;
@@ -207,16 +239,9 @@ pub fn project_options(project: &Path, args: &[String]) -> Result<(String, Strin
     if let Some(s) = l.render_scale { o.render_scale = s; }
     if let Some(b) = l.frame_budget_ms { o.budget_ms = Some(b); }
     if l.fixed_resolution == Some(true) { o.budget_ms = None; }
-    o.plugins = file.plugins.clone();
+    o.plugins = file.plugins;
     let o = o.with_args(args);
     Ok((file.name, o.level.clone(), o))
-}
-
-/// The island scene for playing: plants pulled out as interactive flora.
-pub(crate) fn play_scene(level: &str) -> Scene {
-    let mut scene = Scene::build_level(level);
-    crate::play::flora::extract(&mut scene);
-    scene
 }
 
 /// Run with explicit options.
@@ -224,14 +249,21 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     if !LEVELS.contains(&o.level.as_str()) {
         return Err(format!("level \"{}\" is not one of {LEVELS:?}", o.level));
     }
+    match o.level.as_str() {
+        "kotor-vrmac" => return crate::kotor::run(o),
+        "kotor-bay" => return crate::kotor_bay::run(o),
+        _ if o.verify_kotor || o.kotor_film || o.verify_kotor_bay => return Err("Kotor replay and film flags require a Kotor project".into()),
+        _ => {}
+    }
     if let Some(path) = &o.script {
         let script = PlayScript::load(path)?;
         let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
-        let mut scene = play_scene(&o.level);
+        crate::gpu_skin::enable_from_env();
+        let mut start = IslandStart::begin(o, o.fixed_graphics()?);
         // FP_NEAR=80: only what is within so many metres of the start, for little memory
         if let Some(r) = std::env::var("FP_NEAR").ok().and_then(|r| r.parse().ok()) {
-            let lay = &scene.layout;
+            let lay = &start.layout;
             let field = match o.spawn.as_str() {
                 "hockey" => lay.rink,
                 "roller" => lay.court,
@@ -242,14 +274,11 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
                 "bar" | "fountain" | "smoke" | "band" => lay.town.plaza,
                 _ => lay.harbor.plaza,
             });
-            scene = scene.within(at, r);
+            start.near = Some((at, r));
         }
-        let scene = Arc::new(scene);
-        let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
-        r.set_graphics(o.fixed_graphics()?);
-        let mut game = island_game(scene.clone(), o);
+        let (mut r, mut game) = start.finish(o, None)?;
         let t = std::time::Instant::now();
-        let shots = run_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
+        let shots = run_prepared_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
         let n = shots.len().max(1) as f32;
         eprintln!("[launch] {} shots in {:?}, mean frame {:.0} ms", shots.len(), t.elapsed(), shots.iter().map(|s| s.frame_ms).sum::<f32>() / n);
         if o.bench_frames > 0 {
@@ -274,12 +303,18 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     }
     #[cfg(not(target_os = "hermit"))]
     if o.play {
-        let scene = Arc::new(play_scene(&o.level));
         let panel = o.live_panel()?;
-        crate::play::wardrobe::choose(panel.settings.clothes);
-        let game = island_game(scene.clone(), o);
-        let cfg = WindowConfig { graphics: panel.settings, graphics_file: crate::settings::settings_file(), width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
-        return run_window(scene, game, cfg);
+        let settings = panel.settings;
+        let title = if o.level == DEFAULT_LEVEL { "Trail Island" } else { "Fernbank Island" };
+        let cfg = WindowConfig { title: title.into(), graphics: panel.settings, graphics_file: crate::settings::settings_file(), width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
+        let options = o.clone();
+        return run_window_with(cfg, move |device, progress| {
+            progress.stage("Preparing the landscape");
+            let start = IslandStart::begin_while(&options, settings, &|| !progress.cancelled())
+                .ok_or("window closed during startup")?;
+            let (device, queue, view) = device.recv().map_err(|_| "window closed during setup")?;
+            start.finish(&options, Some(startup::SurfaceStart { device, queue, view, progress }))
+        });
     }
 
     let (w, h) = (o.width.unwrap_or(1920), o.height.unwrap_or(1080));
@@ -287,8 +322,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let scene = Scene::build_level(&o.level);
     let t = std::time::Instant::now();
-    let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
-    r.set_graphics(o.fixed_graphics()?);
+    let mut r = Renderer::new_with_graphics(&scene, o.fixed_graphics()?)?;
     eprintln!("[launch] renderer ready {:?}", t.elapsed());
     // FP_LOOK="x,y,z,x,y,z,degrees" is one more view, from the first place to the second; a y with
     // a + in front is over the land there, and an eighth number is the time (s)
@@ -330,7 +364,13 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
 
 /// The island game with the project's plugin choices applied.
 pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGame> {
-    let mut g = IslandGame::new(scene, &o.spawn);
+    island_game_with_hero(scene, o, None)
+}
+
+fn island_game_with_hero(scene: Arc<Scene>, o: &LaunchOptions, hero: Option<crate::play::hero::Hero>) -> PluginGate<IslandGame> {
+    let trails = scene.layout.trails.len();
+    let player_prepared = hero.is_some();
+    let mut g = IslandGame::with_startup_hero(scene, &o.spawn, hero);
     let gate = PluginGate::new((), o.plugins.as_deref());
     g.combat_enabled = gate.enabled("combat");
     // Oxide survival vitals: on unless the project's plugin list leaves Oxide out
@@ -339,13 +379,31 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
     }
     // Persona people (foreplay-people): the player and the passers-by are real
     // scan-based people on Genny's skeleton. The skater's body needs one.
-    if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "persona-people")) {
-        g.use_persona_people();
+    if startup::wants_person(o) {
+        if player_prepared {
+            // Startup already delivered the requested player or the fallback.
+            // A second, blocking fitting here would ignore a window close.
+            g.use_persona_npcs();
+        } else {
+            g.use_persona_people();
+        }
     }
-    // Learned walking and running for the player.
-    if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "learned-motion")) {
+    // Direct callers and the fallback actor still need the motion worker.
+    if startup::wants_motion(o) && g.hero.anim.learned.is_none() {
         g.use_learned_motion();
     }
+    let person = g.hero.person.is_some();
+    let clothed = g.hero.person.as_ref().is_some_and(|p| p.body.is_clothed());
+    // Establish the same grounded idle and equipped hands for time-zero
+    // captures as the first simulation update of an interactive game.
+    if person && o.spawn == "trail" {
+        g.step_120hz(&PlayInput::default(), 0.0);
+    }
+    eprintln!("{}", serde_json::json!({
+        "schema": "foreplay.island.start/1",
+        "level": o.level, "spawn": o.spawn, "genny": person, "clothed": clothed,
+        "trails": trails,
+    }));
     PluginGate { inner: g, on: gate.on }
 }
 
@@ -427,6 +485,37 @@ impl<G: Game> Game for PluginGate<G> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_and_project_defaults_match_sandbox() {
+        let template: ProjectLaunch = serde_json::from_str(include_str!("../../../templates/sandbox/template.fptemplate")).unwrap();
+        let project = resolve_project(serde_json::from_str("{}").unwrap(), &[]).unwrap().2;
+        for o in [LaunchOptions::default().with_args(&[]), project] {
+            assert!(o.play);
+            assert_eq!(Some(o.level.as_str()), template.level.as_deref());
+            assert_eq!(Some(o.spawn.as_str()), template.spawn.as_deref());
+            assert_eq!(o.graphics, template.graphics);
+            assert_eq!(o.graphics.floor, crate::settings::Floor::Full);
+            assert_eq!(o.graphics.falls, crate::settings::Falls::Gemini);
+            assert!(o.graphics.corner_shade && o.graphics.bright_woods && o.graphics.fine_shadows);
+        }
+    }
+
+    #[test]
+    fn authored_choices_and_explicit_overrides_win() {
+        let file = serde_json::from_str(r#"{"launch":{"level":"fernbank-island","spawn":"harbor",
+            "graphics":{"floor":"simple","bright_woods":false,"fine_shadows":false}}}"#).unwrap();
+        let o = resolve_project(file, &["--level".into(), "fernbank-island".into()]).unwrap().2;
+        assert_eq!(o.spawn, "harbor");
+        assert_eq!(o.graphics.floor, crate::settings::Floor::Simple);
+        assert!(!o.graphics.bright_woods && !o.graphics.fine_shadows);
+        let options = |args: &[&str]| LaunchOptions::default().with_args(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(options(&["--level", "fernbank-island"]).spawn, "plaza");
+        assert_eq!(options(&["--level", "kotor-bay"]).spawn, "old-town");
+        assert_eq!(options(&["--spawn", "lake", "--level", "fernbank-island"]).spawn, "lake");
+        assert!(!options(&["--capture", "stills"]).play);
+        assert!(options(&["--play", "--capture", "live"]).play);
+    }
 
     struct Rec(Vec<PlayInput>);
     impl Game for Rec {

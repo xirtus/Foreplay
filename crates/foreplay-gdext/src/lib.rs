@@ -34,6 +34,10 @@ mod tests {
     use foreplay_ir::IrValue;
     use std::ffi::{CStr, c_char};
 
+    // The sample registers the same class in the process-wide ABI registry
+    // for both hosts. One test must not unload it during the other's call.
+    static SKATE_SAMPLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn test_supported_proc_names_exceeds_60_entries() {
         let procs = supported_proc_names();
@@ -131,7 +135,7 @@ mod tests {
         }
         // SAFETY: v1 is initialized with Nil AbiVariant.
         let v1_ref = unsafe { &*v1.as_ptr() };
-        assert_eq!(v1_ref.val, IrValue::Nil);
+        assert_eq!(v1_ref.to_ir_value(), IrValue::Nil);
 
         // SAFETY: Copying v1 into v2.
         unsafe {
@@ -142,7 +146,7 @@ mod tests {
         }
         // SAFETY: v2 is initialized via variant_new_copy.
         let v2_ref = unsafe { &*v2.as_ptr() };
-        assert_eq!(v2_ref.val, IrValue::Nil);
+        assert_eq!(v2_ref.to_ir_value(), IrValue::Nil);
 
         // SAFETY: Destroying variants.
         unsafe {
@@ -160,7 +164,7 @@ mod tests {
         }
         // SAFETY: v was initialized with Bool AbiVariant.
         let v_ref = unsafe { &*v.as_ptr() };
-        assert_eq!(v_ref.val, IrValue::Bool(true));
+        assert_eq!(v_ref.to_ir_value(), IrValue::Bool(true));
 
         let mut out_b: GDExtensionBool = 0;
         // SAFETY: Extracting bool from variant.
@@ -184,7 +188,7 @@ mod tests {
         }
         // SAFETY: v was initialized with I64 AbiVariant.
         let v_ref = unsafe { &*v.as_ptr() };
-        assert_eq!(v_ref.val, IrValue::I64(42069));
+        assert_eq!(v_ref.to_ir_value(), IrValue::I64(42069));
 
         let mut out_i: GDExtensionInt = 0;
         // SAFETY: Extracting int from variant.
@@ -208,7 +212,7 @@ mod tests {
         }
         // SAFETY: v was initialized with F64 AbiVariant.
         let v_ref = unsafe { &*v.as_ptr() };
-        assert_eq!(v_ref.val, IrValue::F64(42.125));
+        assert_eq!(v_ref.to_ir_value(), IrValue::F64(42.125));
 
         let mut out_f: f64 = 0.0;
         // SAFETY: Extracting float from variant.
@@ -245,7 +249,7 @@ mod tests {
         }
         // SAFETY: s was initialized with AbiString.
         let s_ref = unsafe { &*s.as_ptr() };
-        assert!(s_ref.text.contains("777"));
+        assert!(s_ref.as_str().contains("777"));
 
         // SAFETY: Destroying variant and string.
         unsafe {
@@ -267,7 +271,7 @@ mod tests {
         }
         // SAFETY: s was initialized with AbiString.
         let s_ref = unsafe { &*s.as_ptr() };
-        assert_eq!(s_ref.text, "Foreplay Game Engine");
+        assert_eq!(s_ref.as_str(), "Foreplay Game Engine");
 
         let mut buffer = [0u8; 64];
         // SAFETY: Querying utf8 bytes.
@@ -301,7 +305,7 @@ mod tests {
         }
         // SAFETY: sn was initialized with AbiStringName.
         let sn_ref = unsafe { &*sn.as_ptr() };
-        assert_eq!(sn_ref.name, "SkatePhysicsExtensionNode");
+        assert_eq!(sn_ref.as_str(), "SkatePhysicsExtensionNode");
 
         // SAFETY: Destroying StringName.
         unsafe {
@@ -311,8 +315,8 @@ mod tests {
 
     #[test]
     fn test_array_and_dictionary_c_abi() {
-        let mut arr = std::mem::MaybeUninit::<AbiVariant>::uninit();
-        // SAFETY: Initializing array variant.
+        let mut arr = std::mem::MaybeUninit::<AbiArray>::uninit();
+        // SAFETY: Initializing 8-byte AbiArray handle.
         unsafe {
             gdext_array_new(arr.as_mut_ptr() as GDExtensionTypePtr);
         }
@@ -320,8 +324,8 @@ mod tests {
         let size = unsafe { gdext_array_size(arr.as_ptr() as GDExtensionConstTypePtr) };
         assert_eq!(size, 0);
 
-        let mut dict = std::mem::MaybeUninit::<AbiVariant>::uninit();
-        // SAFETY: Initializing dictionary variant.
+        let mut dict = std::mem::MaybeUninit::<AbiDictionary>::uninit();
+        // SAFETY: Initializing 8-byte AbiDictionary handle.
         unsafe {
             gdext_dictionary_new(dict.as_mut_ptr() as GDExtensionTypePtr);
         }
@@ -329,7 +333,7 @@ mod tests {
         let dsize = unsafe { gdext_dictionary_size(dict.as_ptr() as GDExtensionConstTypePtr) };
         assert_eq!(dsize, 0);
 
-        // SAFETY: Destroying variants.
+        // SAFETY: Destroying container handles.
         unsafe {
             gdext_array_destroy(arr.as_mut_ptr() as GDExtensionTypePtr);
             gdext_dictionary_destroy(dict.as_mut_ptr() as GDExtensionTypePtr);
@@ -429,6 +433,7 @@ compatibility_minimum = "4.2"
 
     #[test]
     fn test_end_to_end_c_abi_sample_plugin_roundtrip() {
+        let _sample = SKATE_SAMPLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut host = GdExtensionHost::new();
 
         // Load sample extension via C-ABI entry function
@@ -663,7 +668,7 @@ compatibility_minimum = "4.2"
                 &mut err,
             );
             assert_eq!(err.error, GDExtensionCallErrorType::Ok);
-            assert_eq!(ret.val, IrValue::I64(31));
+            assert_eq!(ret.to_ir_value(), IrValue::I64(31));
 
             let raw_in = 11i64;
             let mut raw_out = 0i64;
@@ -751,7 +756,7 @@ compatibility_minimum = "4.2"
                 &mut err,
             );
             assert_eq!(err.error, GDExtensionCallErrorType::Ok);
-            assert_eq!(len_ret.val, IrValue::F64(3.0));
+            assert_eq!(len_ret.to_ir_value(), IrValue::F64(3.0));
 
             // Named component read/write (`va.y = 5.0`)
             let prop_y = AbiStringName::new("y");
@@ -763,7 +768,7 @@ compatibility_minimum = "4.2"
                 &mut valid,
             );
             assert_eq!(valid, 1);
-            assert_eq!(va.val, IrValue::Vec3([1.0, 5.0, 2.0]));
+            assert_eq!(va.to_ir_value(), IrValue::Vec3([1.0, 5.0, 2.0]));
 
             gdext_variant_destroy((&mut va as *mut AbiVariant) as *mut c_void);
             gdext_variant_destroy((&mut vb as *mut AbiVariant) as *mut c_void);
@@ -882,7 +887,7 @@ compatibility_minimum = "4.2"
                 &mut rs_err,
             );
             assert_eq!(rs_err.error, GDExtensionCallErrorType::Ok);
-            assert!(matches!(rs_ret.val, IrValue::I64(rid) if rid > 0));
+            assert!(matches!(rs_ret.to_ir_value(), IrValue::I64(rid) if rid > 0));
 
             let mut path_buf = [[0.0f32; 3]; 10];
             let wp_count = gdext_navigation_server_3d_map_get_path(
@@ -912,6 +917,7 @@ compatibility_minimum = "4.2"
 
     #[test]
     fn test_host_property_roundtrip_diagnostics_and_unload() {
+        let _sample = SKATE_SAMPLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut host = GdExtensionHost::new();
         host.load_plugin_from_entry_with_path(
             "skate_path_plugin",
@@ -950,5 +956,455 @@ compatibility_minimum = "4.2"
 
         host.free_instance(id).unwrap();
         host.unload_plugin("skate_path_plugin").unwrap();
+    }
+
+    #[repr(C, align(8))]
+    struct CanarySlot<const N: usize> {
+        head: [u8; 16],
+        slot: [u8; N],
+        tail: [u8; 16],
+    }
+
+    impl<const N: usize> CanarySlot<N> {
+        fn new_poisoned() -> Self {
+            Self {
+                head: [0xAA; 16],
+                slot: [0x55; N],
+                tail: [0xAA; 16],
+            }
+        }
+
+        fn as_mut_ptr(&mut self) -> *mut core::ffi::c_void {
+            self.slot.as_mut_ptr() as *mut core::ffi::c_void
+        }
+
+        fn as_ptr(&self) -> *const core::ffi::c_void {
+            self.slot.as_ptr() as *const core::ffi::c_void
+        }
+
+        fn assert_canaries_intact(&self, label: &str) {
+            assert_eq!(
+                self.head, [0xAA; 16],
+                "{label}: leading canary bytes corrupted (stack underflow)"
+            );
+            assert_eq!(
+                self.tail, [0xAA; 16],
+                "{label}: trailing canary bytes corrupted (stack overflow)"
+            );
+        }
+    }
+
+    #[test]
+    fn test_c_abi_exact_layout_sizes_and_alignments() {
+        const { assert!(std::mem::size_of::<AbiString>() == 8) };
+        const { assert!(std::mem::align_of::<AbiString>() == 8) };
+        const { assert!(std::mem::size_of::<AbiStringName>() == 8) };
+        const { assert!(std::mem::align_of::<AbiStringName>() == 8) };
+        const { assert!(std::mem::size_of::<AbiVariant>() == 24) };
+        const { assert!(std::mem::align_of::<AbiVariant>() == 8) };
+
+        assert_eq!(std::mem::size_of::<AbiString>(), 8);
+        assert_eq!(std::mem::size_of::<AbiStringName>(), 8);
+        assert_eq!(std::mem::size_of::<AbiVariant>(), 24);
+        assert_eq!(std::mem::size_of::<AbiNodePath>(), 8);
+        assert_eq!(std::mem::size_of::<AbiArray>(), 8);
+        assert_eq!(std::mem::size_of::<AbiDictionary>(), 8);
+        assert_eq!(std::mem::size_of::<AbiPackedByteArray>(), 16);
+        assert_eq!(std::mem::size_of::<AbiPackedStringArray>(), 16);
+        assert_eq!(std::mem::size_of::<AbiCallable>(), 16);
+    }
+
+    #[test]
+    fn test_stack_canary_8b_string_and_string_name_roundtrip() {
+        let mut s_slot = CanarySlot::<8>::new_poisoned();
+        let mut sn_slot = CanarySlot::<8>::new_poisoned();
+        let mut np_slot = CanarySlot::<8>::new_poisoned();
+        let mut arr_slot = CanarySlot::<8>::new_poisoned();
+        let mut dict_slot = CanarySlot::<8>::new_poisoned();
+        let mut pba_slot = CanarySlot::<16>::new_poisoned();
+        let mut psa_slot = CanarySlot::<16>::new_poisoned();
+        let mut call_slot = CanarySlot::<16>::new_poisoned();
+
+        // SAFETY: Each CanarySlot provides properly 8-byte-aligned caller-sized storage matching
+        // Godot 4.4 C ABI (`String`/`StringName`/`NodePath`/`Array`/`Dictionary` = 8B,
+        // `Packed*Array`/`Callable` = 16B).
+        unsafe {
+            gdext_string_new_with_utf8_chars(s_slot.as_mut_ptr(), c"kintsugi_8b_string".as_ptr());
+            s_slot.assert_canaries_intact("AbiString after utf8 ctor");
+
+            let mut out = [0u8; 64];
+            let len = gdext_string_to_utf8_chars(
+                s_slot.as_ptr(),
+                out.as_mut_ptr() as *mut c_char,
+                out.len() as GDExtensionInt,
+            );
+            assert_eq!(len, 18);
+            assert_eq!(&out[..18], b"kintsugi_8b_string");
+
+            // Double-destroy and null-destroy must be idempotent and safe.
+            gdext_string_destroy(s_slot.as_mut_ptr());
+            gdext_string_destroy(s_slot.as_mut_ptr());
+            gdext_string_destroy(core::ptr::null_mut());
+            s_slot.assert_canaries_intact("AbiString after double destroy");
+
+            gdext_string_name_new_with_utf8_chars(sn_slot.as_mut_ptr(), c"AudioFrame".as_ptr());
+            sn_slot.assert_canaries_intact("AbiStringName after utf8 ctor");
+            assert_eq!(gdext_get_native_struct_size(sn_slot.as_ptr()), 8);
+            gdext_string_name_destroy(sn_slot.as_mut_ptr());
+            gdext_string_name_destroy(sn_slot.as_mut_ptr());
+            gdext_string_name_destroy(core::ptr::null_mut());
+            sn_slot.assert_canaries_intact("AbiStringName after double destroy");
+
+            gdext_node_path_new_with_utf8_chars(np_slot.as_mut_ptr(), c"/root/Main".as_ptr());
+            np_slot.assert_canaries_intact("AbiNodePath after ctor");
+            gdext_node_path_destroy(np_slot.as_mut_ptr());
+            gdext_node_path_destroy(np_slot.as_mut_ptr());
+            np_slot.assert_canaries_intact("AbiNodePath after double destroy");
+
+            gdext_array_new(arr_slot.as_mut_ptr());
+            assert_eq!(gdext_array_size(arr_slot.as_ptr()), 0);
+            arr_slot.assert_canaries_intact("AbiArray after new");
+            gdext_array_destroy(arr_slot.as_mut_ptr());
+            gdext_array_destroy(arr_slot.as_mut_ptr());
+            arr_slot.assert_canaries_intact("AbiArray after double destroy");
+
+            gdext_dictionary_new(dict_slot.as_mut_ptr());
+            assert_eq!(gdext_dictionary_size(dict_slot.as_ptr()), 0);
+            dict_slot.assert_canaries_intact("AbiDictionary after new");
+            gdext_dictionary_destroy(dict_slot.as_mut_ptr());
+            gdext_dictionary_destroy(dict_slot.as_mut_ptr());
+            dict_slot.assert_canaries_intact("AbiDictionary after double destroy");
+
+            gdext_packed_byte_array_new(pba_slot.as_mut_ptr());
+            assert_eq!(gdext_packed_byte_array_size(pba_slot.as_ptr()), 0);
+            pba_slot.assert_canaries_intact("AbiPackedByteArray after new");
+            gdext_packed_byte_array_destroy(pba_slot.as_mut_ptr());
+            gdext_packed_byte_array_destroy(pba_slot.as_mut_ptr());
+            pba_slot.assert_canaries_intact("AbiPackedByteArray after double destroy");
+
+            gdext_packed_string_array_new(psa_slot.as_mut_ptr());
+            assert_eq!(gdext_packed_string_array_size(psa_slot.as_ptr()), 0);
+            psa_slot.assert_canaries_intact("AbiPackedStringArray after new");
+            gdext_packed_string_array_destroy(psa_slot.as_mut_ptr());
+            gdext_packed_string_array_destroy(psa_slot.as_mut_ptr());
+            psa_slot.assert_canaries_intact("AbiPackedStringArray after double destroy");
+
+            let info = GDExtensionCallableCustomInfo2 {
+                callable_userdata: 0x1234_usize as *mut core::ffi::c_void,
+                object_id: 99,
+                ..Default::default()
+            };
+            gdext_callable_custom_create2(call_slot.as_mut_ptr(), &info);
+            call_slot.assert_canaries_intact("AbiCallable after create2");
+            assert_eq!(
+                gdext_callable_custom_get_userdata(call_slot.as_ptr(), core::ptr::null_mut()),
+                0x1234_usize as *mut core::ffi::c_void
+            );
+        }
+    }
+
+    #[test]
+    fn test_stack_canary_24b_variant_inline_and_boxed_roundtrip() {
+        let mut v_inline = CanarySlot::<24>::new_poisoned();
+        let mut v_boxed = CanarySlot::<24>::new_poisoned();
+        let mut v_copy = CanarySlot::<24>::new_poisoned();
+        let mut s_in = CanarySlot::<8>::new_poisoned();
+        let mut s_out = CanarySlot::<8>::new_poisoned();
+        let mut s_type = CanarySlot::<8>::new_poisoned();
+
+        // SAFETY: All CanarySlots provide exact Godot 4.4 C-ABI 24B Variant and 8B String slots.
+        unsafe {
+            // 1. Inline variant lifecycle (Nil -> destroy -> Int -> Vector3)
+            gdext_variant_new_nil(v_inline.as_mut_ptr());
+            v_inline.assert_canaries_intact("AbiVariant Nil");
+            assert_eq!(
+                gdext_variant_get_type(v_inline.as_ptr()),
+                GDExtensionVariantType::Nil
+            );
+            gdext_variant_destroy(v_inline.as_mut_ptr());
+
+            gdext_variant_from_int(v_inline.as_mut_ptr(), -123_456);
+            v_inline.assert_canaries_intact("AbiVariant Int");
+            let mut out_i: GDExtensionInt = 0;
+            gdext_int_from_variant(&mut out_i, v_inline.as_ptr());
+            assert_eq!(out_i, -123_456);
+            gdext_variant_destroy(v_inline.as_mut_ptr());
+            gdext_variant_destroy(v_inline.as_mut_ptr());
+            v_inline.assert_canaries_intact("AbiVariant Int double destroy");
+
+            // 2. Boxed String variant lifecycle + independent deep copy + double-destroy safety
+            gdext_string_new_with_utf8_chars(
+                s_in.as_mut_ptr(),
+                c"boxed_variant_payload_must_not_smash_stack".as_ptr(),
+            );
+            gdext_variant_from_string(v_boxed.as_mut_ptr(), s_in.as_mut_ptr());
+            s_in.assert_canaries_intact("input AbiString");
+            v_boxed.assert_canaries_intact("boxed AbiVariant String");
+            assert_eq!(
+                gdext_variant_get_type(v_boxed.as_ptr()),
+                GDExtensionVariantType::String
+            );
+
+            gdext_variant_new_copy(v_copy.as_mut_ptr(), v_boxed.as_ptr());
+            v_copy.assert_canaries_intact("copied boxed AbiVariant");
+            // Self-copy must be a no-op and preserve the boxed payload.
+            gdext_variant_new_copy(v_copy.as_mut_ptr(), v_copy.as_ptr());
+            assert_eq!(gdext_variant_hash_compare(v_boxed.as_ptr(), v_copy.as_ptr()), 1);
+
+            // Destroy original twice + destroy input string; copy must remain intact.
+            gdext_variant_destroy(v_boxed.as_mut_ptr());
+            gdext_variant_destroy(v_boxed.as_mut_ptr());
+            gdext_variant_destroy(core::ptr::null_mut());
+            gdext_string_destroy(s_in.as_mut_ptr());
+            v_boxed.assert_canaries_intact("destroyed boxed AbiVariant");
+
+            gdext_string_from_variant(s_out.as_mut_ptr(), v_copy.as_mut_ptr());
+            s_out.assert_canaries_intact("extracted AbiString from copy");
+            let mut buf = [0u8; 64];
+            let n = gdext_string_to_utf8_chars(
+                s_out.as_ptr(),
+                buf.as_mut_ptr() as *mut c_char,
+                buf.len() as GDExtensionInt,
+            );
+            assert_eq!(
+                &buf[..n as usize],
+                b"boxed_variant_payload_must_not_smash_stack"
+            );
+
+            gdext_variant_get_type_name(GDExtensionVariantType::String, s_type.as_mut_ptr());
+            s_type.assert_canaries_intact("variant_get_type_name 8B slot");
+
+            gdext_string_destroy(s_type.as_mut_ptr());
+            gdext_string_destroy(s_out.as_mut_ptr());
+            gdext_variant_destroy(v_copy.as_mut_ptr());
+            gdext_variant_destroy(v_copy.as_mut_ptr());
+            v_copy.assert_canaries_intact("destroyed copied AbiVariant");
+        }
+    }
+
+    #[test]
+    fn test_mem_alloc_and_realloc_overflow_guards() {
+        // SAFETY: Testing overflow/invalid-size rejection and valid realloc fallback.
+        unsafe {
+            assert!(gdext_mem_alloc(0).is_null());
+            assert!(gdext_mem_alloc(usize::MAX).is_null());
+            assert!(gdext_mem_alloc(usize::MAX - 8).is_null());
+            assert!(gdext_mem_alloc(usize::MAX - 15).is_null());
+            assert!(gdext_mem_alloc(usize::MAX - 16).is_null());
+            assert!(gdext_mem_alloc(isize::MAX as usize).is_null());
+            assert!(gdext_mem_alloc2(usize::MAX - 8, 1).is_null());
+            assert!(gdext_mem_realloc(core::ptr::null_mut(), usize::MAX).is_null());
+            assert!(gdext_mem_realloc(core::ptr::null_mut(), usize::MAX - 8).is_null());
+
+            let ptr = gdext_mem_alloc(32);
+            assert!(!ptr.is_null());
+            std::slice::from_raw_parts_mut(ptr as *mut u8, 32).fill(0x5A);
+
+            // Failed overflowing realloc must return null and leave original allocation intact.
+            assert!(gdext_mem_realloc(ptr, usize::MAX - 8).is_null());
+            assert!(gdext_mem_realloc(ptr, usize::MAX).is_null());
+            assert!(
+                std::slice::from_raw_parts(ptr as *const u8, 32)
+                    .iter()
+                    .all(|&b| b == 0x5A)
+            );
+
+            gdext_mem_free(ptr);
+            gdext_mem_free(core::ptr::null_mut());
+        }
+    }
+
+    #[test]
+    fn test_extern_c_panic_and_aliasing_guards() {
+        // SAFETY: Exercising hostile edge cases across extern "C" entrypoints without unwinding.
+        unsafe {
+            // 1. i64::MIN / -1 and i64::MIN % -1 must not panic across FFI.
+            let min_var = AbiVariant::new(IrValue::I64(i64::MIN));
+            let neg_one = AbiVariant::new(IrValue::I64(-1));
+            let mut out = CanarySlot::<24>::new_poisoned();
+            let mut valid = 1u8;
+
+            gdext_variant_evaluate(
+                GDExtensionVariantOperator::Divide as u32,
+                (&min_var as *const AbiVariant) as GDExtensionConstVariantPtr,
+                (&neg_one as *const AbiVariant) as GDExtensionConstVariantPtr,
+                out.as_mut_ptr(),
+                &mut valid,
+            );
+            assert_eq!(valid, 0);
+            out.assert_canaries_intact("Divide overflow out");
+            gdext_variant_destroy(out.as_mut_ptr());
+
+            valid = 1;
+            gdext_variant_evaluate(
+                GDExtensionVariantOperator::Module as u32,
+                (&min_var as *const AbiVariant) as GDExtensionConstVariantPtr,
+                (&neg_one as *const AbiVariant) as GDExtensionConstVariantPtr,
+                out.as_mut_ptr(),
+                &mut valid,
+            );
+            assert_eq!(valid, 0);
+            out.assert_canaries_intact("Module overflow out");
+            gdext_variant_destroy(out.as_mut_ptr());
+
+            // 2. Indexed access with i64::MIN must report OOB without overflow/panic.
+            let mut arr_var = AbiVariant::new(IrValue::Array(vec![IrValue::I64(10)]));
+            let mut oob = 0u8;
+            valid = 1;
+            gdext_variant_get_indexed(
+                (&arr_var as *const AbiVariant) as GDExtensionConstVariantPtr,
+                i64::MIN,
+                out.as_mut_ptr(),
+                &mut valid,
+                &mut oob,
+            );
+            assert_eq!(valid, 0);
+            assert_eq!(oob, 1);
+            gdext_variant_destroy(out.as_mut_ptr());
+
+            oob = 0;
+            valid = 1;
+            gdext_variant_set_indexed(
+                (&mut arr_var as *mut AbiVariant) as GDExtensionVariantPtr,
+                i64::MIN,
+                (&neg_one as *const AbiVariant) as GDExtensionConstVariantPtr,
+                &mut valid,
+                &mut oob,
+            );
+            assert_eq!(valid, 0);
+            assert_eq!(oob, 1);
+
+            // 3. Negative / huge lengths to utf8_chars_and_len must not panic.
+            let mut s_slot = CanarySlot::<8>::new_poisoned();
+            gdext_string_new_with_utf8_chars_and_len(s_slot.as_mut_ptr(), c"abc".as_ptr(), -5);
+            assert_eq!(
+                gdext_string_to_utf8_chars(s_slot.as_ptr(), core::ptr::null_mut(), 0),
+                0
+            );
+            gdext_string_destroy(s_slot.as_mut_ptr());
+            s_slot.assert_canaries_intact("negative len string");
+
+            // 4. Shared-reference gdext_variant_get_named must read without mutable aliasing.
+            let v3 = AbiVariant::new(IrValue::Vec3([3.0, 4.0, 5.0]));
+            let key_z = AbiStringName::new("z");
+            let mut z_out = CanarySlot::<24>::new_poisoned();
+            valid = 0;
+            gdext_variant_get_named(
+                (&v3 as *const AbiVariant) as GDExtensionConstVariantPtr,
+                (&key_z as *const AbiStringName) as GDExtensionConstStringNamePtr,
+                z_out.as_mut_ptr(),
+                &mut valid,
+            );
+            assert_eq!(valid, 1);
+            let mut z_f = 0.0f64;
+            gdext_float_from_variant(&mut z_f, z_out.as_ptr());
+            assert!((z_f - 5.0).abs() < 1e-6);
+            z_out.assert_canaries_intact("get_named z out");
+            gdext_variant_destroy(z_out.as_mut_ptr());
+
+            // 5. Self-aliasing FFI mutations & calls (must not create simultaneous &mut + & UB):
+            // 5a. vec.dot(vec) where p_args[0] == p_self
+            let mut v_self = AbiVariant::new(IrValue::Vec3([3.0, 4.0, 0.0]));
+            let v_self_ptr = (&mut v_self as *mut AbiVariant) as GDExtensionVariantPtr;
+            let dot_args = [v_self_ptr as GDExtensionConstVariantPtr];
+            let m_dot = AbiStringName::new("dot");
+            let mut dot_out = CanarySlot::<24>::new_poisoned();
+            let mut call_err = GDExtensionCallError::default();
+            gdext_variant_call(
+                v_self_ptr,
+                (&m_dot as *const AbiStringName) as GDExtensionConstStringNamePtr,
+                dot_args.as_ptr(),
+                1,
+                dot_out.as_mut_ptr(),
+                &mut call_err,
+            );
+            assert_eq!(call_err.error, GDExtensionCallErrorType::Ok);
+            let mut dot_val = 0.0f64;
+            gdext_float_from_variant(&mut dot_val, dot_out.as_ptr());
+            assert!((dot_val - 25.0).abs() < 1e-6);
+            dot_out.assert_canaries_intact("self-alias vec.dot(vec)");
+            gdext_variant_destroy(dot_out.as_mut_ptr());
+
+            // 5b. arr.push_back(arr) where p_args[0] == p_self
+            let mut arr_self = AbiVariant::new(IrValue::Array(vec![IrValue::I64(1)]));
+            let arr_self_ptr = (&mut arr_self as *mut AbiVariant) as GDExtensionVariantPtr;
+            let push_args = [arr_self_ptr as GDExtensionConstVariantPtr];
+            let m_push = AbiStringName::new("push_back");
+            let mut push_out = CanarySlot::<24>::new_poisoned();
+            gdext_variant_call(
+                arr_self_ptr,
+                (&m_push as *const AbiStringName) as GDExtensionConstStringNamePtr,
+                push_args.as_ptr(),
+                1,
+                push_out.as_mut_ptr(),
+                &mut call_err,
+            );
+            assert_eq!(call_err.error, GDExtensionCallErrorType::Ok);
+            push_out.assert_canaries_intact("self-alias arr.push_back(arr)");
+            gdext_variant_destroy(push_out.as_mut_ptr());
+            assert_eq!(
+                arr_self.to_ir_value(),
+                IrValue::Array(vec![IrValue::I64(1), IrValue::Array(vec![IrValue::I64(1)])])
+            );
+
+            // 5c. arr[0] = arr where p_value == p_self
+            let mut arr_idx = AbiVariant::new(IrValue::Array(vec![IrValue::I64(7)]));
+            let arr_idx_ptr = (&mut arr_idx as *mut AbiVariant) as GDExtensionVariantPtr;
+            valid = 0;
+            oob = 1;
+            gdext_variant_set_indexed(
+                arr_idx_ptr,
+                0,
+                arr_idx_ptr as GDExtensionConstVariantPtr,
+                &mut valid,
+                &mut oob,
+            );
+            assert_eq!(valid, 1);
+            assert_eq!(oob, 0);
+            assert_eq!(
+                arr_idx.to_ir_value(),
+                IrValue::Array(vec![IrValue::Array(vec![IrValue::I64(7)])])
+            );
+
+            // 5d. dict["k"] = dict where p_value == p_self
+            let mut dict_k = AbiVariant::new(IrValue::Map(std::collections::BTreeMap::from([(
+                "seed".to_string(),
+                IrValue::I64(9),
+            )])));
+            let dict_k_ptr = (&mut dict_k as *mut AbiVariant) as GDExtensionVariantPtr;
+            let key_k_var = AbiVariant::new(IrValue::String("k".to_string()));
+            valid = 0;
+            gdext_variant_set_keyed(
+                dict_k_ptr,
+                (&key_k_var as *const AbiVariant) as GDExtensionConstVariantPtr,
+                dict_k_ptr as GDExtensionConstVariantPtr,
+                &mut valid,
+            );
+            assert_eq!(valid, 1);
+            assert!(matches!(
+                dict_k.to_ir_value(),
+                IrValue::Map(ref m) if matches!(m.get("k"), Some(IrValue::Map(inner)) if inner.get("seed") == Some(&IrValue::I64(9)))
+            ));
+
+            // 5e. dict.k = dict where p_value == p_self
+            let mut dict_named = AbiVariant::new(IrValue::Map(std::collections::BTreeMap::from([(
+                "seed".to_string(),
+                IrValue::I64(11),
+            )])));
+            let dict_named_ptr = (&mut dict_named as *mut AbiVariant) as GDExtensionVariantPtr;
+            let key_k_sn = AbiStringName::new("k");
+            valid = 0;
+            gdext_variant_set_named(
+                dict_named_ptr,
+                (&key_k_sn as *const AbiStringName) as GDExtensionConstStringNamePtr,
+                dict_named_ptr as GDExtensionConstVariantPtr,
+                &mut valid,
+            );
+            assert_eq!(valid, 1);
+            assert!(matches!(
+                dict_named.to_ir_value(),
+                IrValue::Map(ref m) if matches!(m.get("k"), Some(IrValue::Map(inner)) if inner.get("seed") == Some(&IrValue::I64(11)))
+            ));
+        }
     }
 }

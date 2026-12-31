@@ -272,11 +272,13 @@ impl World {
             concrete(park.steel_mesh(), Stuff::Steel, steel),
         ];
         for kind in [ObstacleKind::Ledge, ObstacleKind::ManualPad] {
-            drawn.push(concrete(
-                park.block_mesh(&park.obstacle(kind)),
-                Stuff::Block,
-                Vec3::ONE,
-            ));
+            if let Some(obstacle) = park.obstacle(kind) {
+                drawn.push(concrete(
+                    park.block_mesh(&obstacle),
+                    Stuff::Block,
+                    Vec3::ONE,
+                ));
+            }
         }
         // Land further out, with a hole where the fine ground lies.
         let mut far = park.ground_mesh(Vec2::new(90.0, 90.0), 0.75);

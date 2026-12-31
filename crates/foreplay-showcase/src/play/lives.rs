@@ -76,6 +76,9 @@ pub enum Aim {
 }
 
 pub struct Lives {
+    /// Per-person local terrain experiences, saved separately from packed lives.
+    pub footing: foreplay_eris::footing::Footing,
+    pub(super) steps: Vec<super::spatial::TownStep>,
     pub world: World,
     /// Every way through the town on foot.
     pub paths: Footpaths,
@@ -250,7 +253,8 @@ impl Lives {
         // Register the player in the living town so player-attributed hits and witness reports
         // resolve to a real person instead of `None` during normal gameplay.
         town.join(0, "You", 28);
-        Some(Self { world: town, paths, kept: vec![None; who.len()], who, scenes, chats, rings, spots: Vec::new(), plaza, hour, rest: 0.0 })
+        town.stages_player();
+        Some(Self { world: town, footing: Default::default(), steps: vec![Default::default(); who.len()], paths, kept: vec![None; who.len()], who, scenes, chats, rings, spots: Vec::new(), plaza, hour, rest: 0.0 })
     }
 
     /// Free spots on the plaza for two.
@@ -685,10 +689,10 @@ mod tests {
     /// where that is done; the workers work, some sit at the café, some talk, and nobody jumps.
     #[test]
     fn a_day_in_the_hill_town() {
-        // With the pots, lamps and trees of the real game in the way.
-        let scene = crate::scene::Scene::build();
+        // With the pots, lamps and trees of the real game in the way (Fernbank, matching test_layout).
+        let scene = crate::scene::Scene::build_level("fernbank-island");
         let lay = &scene.layout;
-        IslandWorld::register_props(&scene.content.instanced);
+        IslandWorld::register_props(lay, &scene.content.instanced);
         let world = IslandWorld::new(lay);
         let mut c = Crowd::new(lay, &world, false);
         c.hour = 6.0;

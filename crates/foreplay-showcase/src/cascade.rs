@@ -243,6 +243,31 @@ impl Cascade {
     /// Settle the rocks on the final terrain, build the boulder mesh, the
     /// shallow-water field and the fused lips.
     pub fn finish(&mut self, h: &dyn Fn(f32, f32) -> f32) {
+        assert!(self.finish_while(h, &|| true));
+    }
+
+    /// Publish rock positions, lip physics and the wet mesh together.
+    /// Cancellation leaves the previous design intact for a retry.
+    pub(crate) fn finish_while(&mut self, h: &dyn Fn(f32, f32) -> f32, wanted: &(dyn Fn() -> bool + Sync)) -> bool {
+        if !wanted() {
+            return false;
+        }
+        let mut next = Self {
+            chan_x: self.chan_x,
+            edge_z: self.edge_z,
+            x_lo: self.x_lo,
+            x_hi: self.x_hi,
+            rocks: self.rocks.clone(),
+            ..Self::default()
+        };
+        if !next.build(h, wanted) {
+            return false;
+        }
+        *self = next;
+        true
+    }
+
+    fn build(&mut self, h: &dyn Fn(f32, f32) -> f32, wanted: &(dyn Fn() -> bool + Sync)) -> bool {
         // settle: never float above the ground
         for r in &mut self.rocks {
             let mut g = h(r.pos.x, r.pos.z);
@@ -257,12 +282,15 @@ impl Cascade {
         }
         // boulder mesh
         let t0 = std::time::Instant::now();
-        let (cliff_mesh, protos) = wall::cut(self);
+        let Some((cliff_mesh, protos)) = wall::cut(self, wanted) else { return false };
         let cliff = cliff_mesh.vertices.len();
         let mut stones = Mesh::new();
         crate::load_log::note(&format!("[cascade] cliff of {} triangles in {:?}", cliff_mesh.triangle_count(), t0.elapsed()));
         for r in &self.rocks {
             stones.append(wall::proto(&protos, r), r.matrix());
+        }
+        if !wanted() {
+            return false;
         }
 
         // ---- 0.5 m water field (bed = terrain + rasterised boulders)
@@ -291,6 +319,10 @@ impl Cascade {
         }
         let mut mesh = cliff_mesh;
         mesh.append(&stones, Mat4::IDENTITY);
+        drop(stones);
+        if !wanted() {
+            return false;
+        }
 
         // column flows tier by tier: out of the crest everywhere in the channel,
         // then blocked by brink boulders, landing and spreading on the next ledge
@@ -406,7 +438,21 @@ impl Cascade {
         self.field = WaterField { x0, z0, w, h: hh, cells, tier: tiers, surf: surfs };
 
         // dryness: wet along every chute's fall path, at the foot and in the spray
-        let paths: Vec<(Vec3, Vec3, f32, f32)> = self.lips.iter().map(|s| (Vec3::new(s.pos_q[0], s.pos_q[1], s.pos_q[2]), Vec3::new(s.vel_tau[0], s.vel_tau[1], s.vel_tau[2]), s.vel_tau[3], s.outward_meta[2])).collect();
+        if !wanted() {
+            return false;
+        }
+        // The 0.1 s samples of a chute's parabola are shared by every vertex.
+        let paths: Vec<_> = self.lips.iter().map(|s| {
+            let p0 = Vec3::new(s.pos_q[0], s.pos_q[1], s.pos_q[2]);
+            let v0 = Vec3::new(s.vel_tau[0], s.vel_tau[1], s.vel_tau[2]);
+            let mut points = Vec::new();
+            let mut t = 0.0;
+            while t <= s.vel_tau[3] {
+                points.push(p0 + v0 * t + Vec3::new(0.0, -4.905 * t * t, 0.0));
+                t += 0.1;
+            }
+            (p0, s.outward_meta[2], points)
+        }).collect();
         let mut rock_of_vertex = vec![0.12; cliff];
         for r in &self.rocks {
             rock_of_vertex.extend(std::iter::repeat_n(r.wet * 0.25, wall::proto(&protos, r).vertices.len()));
@@ -414,23 +460,20 @@ impl Cascade {
         mesh.vertices.par_iter_mut().zip(rock_of_vertex).for_each(|(v, own)| {
             let p = Vec3::from(v.pos);
             let mut wet: f32 = own;
-            for (p0, v0, tau, wdt) in &paths {
+            for (p0, wdt, points) in &paths {
                 if (p.x - p0.x).abs() > wdt * 0.5 + 2.5 || p.y > p0.y + 1.0 || p.z < p0.z - 3.0 {
                     continue;
                 }
-                // sample the parabola every 0.1 s
-                let mut t = 0.0;
-                while t <= *tau {
-                    let q = *p0 + *v0 * t + Vec3::new(0.0, -4.905 * t * t, 0.0);
+                for q in points {
                     let d = Vec2::new(((p.x - q.x).abs() - wdt * 0.5).max(0.0), Vec2::new(p.y - q.y, p.z - q.z).length()).length();
                     wet = wet.max(1.0 - smoothstep(0.5, 2.6, d));
-                    t += 0.1;
                 }
             }
             wet = wet.max(1.0 - smoothstep(POOL_LEVEL + 0.4, POOL_LEVEL + 2.5, p.y));
             v.color = [1.0, 1.0, 1.0, 1.0 - wet.clamp(0.0, 1.0)];
         });
         self.mesh = mesh;
+        wanted()
     }
 
     /// Height to draw the ground at: it stays inside the rock, which has its own shape.
@@ -540,6 +583,23 @@ pub fn filter_waterfall_crest_lips(segs: &[GpuLipSegment], site: Vec3, water_y: 
 mod tests {
     use crate::layout::Layout;
     use bevy_math::Vec2;
+
+    #[test]
+    fn cascade_cancel_during_settling_keeps_the_design() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut c = super::Cascade::design(20.0, -5.0);
+        let before: Vec<_> = c.rocks.iter().map(|r| r.pos).collect();
+        c.raw_lips = 17;
+        let wanted = AtomicBool::new(true);
+        let terrain = |_: f32, _: f32| {
+            wanted.store(false, Ordering::Release);
+            -100.0
+        };
+        assert!(!c.finish_while(&terrain, &|| wanted.load(Ordering::Acquire)));
+        assert_eq!(before, c.rocks.iter().map(|r| r.pos).collect::<Vec<_>>());
+        assert_eq!(c.raw_lips, 17);
+        assert!(c.mesh.indices.is_empty());
+    }
 
     #[test]
     fn cascade_chutes_and_clearances() {

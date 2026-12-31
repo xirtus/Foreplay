@@ -13,11 +13,13 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher};
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use bevy_math::{Mat3, Quat, Vec2, Vec3};
 
-use crate::plan::{smooth_line, to_segment};
+use crate::plan::smooth_line;
 use crate::formula::Read;
 use crate::{
     Edit, Follow, FollowWhat, Formula, Ground, Habits, Matter, OnLine, Own, Patch, Shape, SlotKey,
@@ -254,6 +256,7 @@ struct Sort<'a> {
     tag: u64,
     share: f32,
     cell: f32,
+    cell_inv: f32,
     /// Half the room it needs at size 1, metres.
     foot: f32,
     size: [f32; 2],
@@ -262,6 +265,50 @@ struct Sort<'a> {
     class: (i32, i32),
     /// Scattered over the ground, and not set in a row or along the line.
     strewn: bool,
+    tries: f32,
+    widest: f32,
+    thick_max: f32,
+    first_in_class: usize,
+    peers: Vec<usize>,
+}
+
+/// Fast non-cryptographic hasher for internal cell-id lookup tables (zero external deps).
+#[derive(Clone, Copy, Default)]
+struct BuildFx;
+
+struct FxHasher(u64);
+
+impl BuildHasher for BuildFx {
+    type Hasher = FxHasher;
+    #[inline]
+    fn build_hasher(&self) -> FxHasher {
+        FxHasher(0)
+    }
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517C_C1B7_2722_0A95);
+        }
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        self.write_u32(i as u32);
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
 }
 
 /// One place of the endless pattern.
@@ -292,23 +339,362 @@ struct Cell {
     holds: RefCell<Vec<Option<bool>>>,
 }
 
+/// Per-pick cell cache: flat 2D dense table inside the patch window with an FxHashMap fallback.
+struct PickCache<T> {
+    x0: i32,
+    z0: i32,
+    w: usize,
+    h: usize,
+    grid: Vec<u32>,
+    overflow: HashMap<CellId, u32, BuildFx>,
+    pool: Vec<Rc<T>>,
+}
+
+impl<T> PickCache<T> {
+    const EMPTY: u32 = u32::MAX;
+    const MAX_DENSE_CELLS: usize = 262_144;
+
+    fn new(bounds: Option<(Vec2, Vec2)>, cell_inv: f32, pad_cells: i32) -> Self {
+        if let Some((lo, hi)) = bounds {
+            let x0 = (lo.x * cell_inv).floor() as i32 - pad_cells;
+            let z0 = (lo.y * cell_inv).floor() as i32 - pad_cells;
+            let x1 = (hi.x * cell_inv).floor() as i32 + pad_cells;
+            let z1 = (hi.y * cell_inv).floor() as i32 + pad_cells;
+            if x1 >= x0 && z1 >= z0 {
+                let w = (x1 as i64 - x0 as i64 + 1) as usize;
+                let h = (z1 as i64 - z0 as i64 + 1) as usize;
+                if let Some(len) = w.checked_mul(h)
+                    && len <= Self::MAX_DENSE_CELLS
+                {
+                    return Self {
+                        x0,
+                        z0,
+                        w,
+                        h,
+                        grid: vec![Self::EMPTY; len],
+                        overflow: HashMap::with_hasher(BuildFx),
+                        pool: Vec::new(),
+                    };
+                }
+            }
+        }
+        Self {
+            x0: 0,
+            z0: 0,
+            w: 0,
+            h: 0,
+            grid: Vec::new(),
+            overflow: HashMap::with_hasher(BuildFx),
+            pool: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn dense_idx(&self, id: CellId) -> Option<usize> {
+        let dx = id[0].wrapping_sub(self.x0) as usize;
+        let dz = id[1].wrapping_sub(self.z0) as usize;
+        if dx < self.w && dz < self.h {
+            Some(dz * self.w + dx)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn get(&self, id: CellId) -> Option<Rc<T>> {
+        let slot = if let Some(idx) = self.dense_idx(id) {
+            self.grid[idx]
+        } else {
+            *self.overflow.get(&id)?
+        };
+        if slot == Self::EMPTY {
+            None
+        } else {
+            Some(Rc::clone(&self.pool[slot as usize]))
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, id: CellId, val: Rc<T>) {
+        let slot = self.pool.len() as u32;
+        self.pool.push(val);
+        if let Some(idx) = self.dense_idx(id) {
+            self.grid[idx] = slot;
+        } else {
+            self.overflow.insert(id, slot);
+        }
+    }
+}
+
+/// Uniform CSR spatial index over line rows for O(1) collision queries.
+struct RowGrid {
+    inv_cell: f32,
+    max_foot: f32,
+    x0: i32,
+    z0: i32,
+    w: usize,
+    h: usize,
+    offsets: Vec<u32>,
+    items: Vec<u32>,
+    overflow: HashMap<CellId, Vec<u32>, BuildFx>,
+}
+
+impl RowGrid {
+    const MAX_CELLS: usize = 65_536;
+
+    fn build(rows: &[Stand]) -> Option<Self> {
+        if rows.len() < 8 {
+            return None;
+        }
+        let max_foot = rows.iter().map(|r| r.foot).fold(0.0_f32, f32::max);
+        let cell = (max_foot * 2.0).max(2.0);
+        let inv_cell = 1.0 / cell;
+        let lo = rows.iter().fold(Vec2::INFINITY, |m, r| m.min(r.spot));
+        let hi = rows.iter().fold(Vec2::NEG_INFINITY, |m, r| m.max(r.spot));
+        let x0 = (lo.x * inv_cell).floor() as i32;
+        let z0 = (lo.y * inv_cell).floor() as i32;
+        let x1 = (hi.x * inv_cell).floor() as i32;
+        let z1 = (hi.y * inv_cell).floor() as i32;
+        let w = (x1 as i64 - x0 as i64 + 1).max(1) as usize;
+        let h = (z1 as i64 - z0 as i64 + 1).max(1) as usize;
+        if w.checked_mul(h).is_some_and(|n| n <= Self::MAX_CELLS) {
+            let len = w * h;
+            let mut counts = vec![0u32; len];
+            for r in rows {
+                let cx = ((r.spot.x * inv_cell).floor() as i32 - x0) as usize;
+                let cz = ((r.spot.y * inv_cell).floor() as i32 - z0) as usize;
+                counts[cz * w + cx] += 1;
+            }
+            let mut offsets = vec![0u32; len + 1];
+            for i in 0..len {
+                offsets[i + 1] = offsets[i] + counts[i];
+            }
+            let mut cursor = offsets[..len].to_vec();
+            let mut items = vec![0u32; rows.len()];
+            for (idx, r) in rows.iter().enumerate() {
+                let cx = ((r.spot.x * inv_cell).floor() as i32 - x0) as usize;
+                let cz = ((r.spot.y * inv_cell).floor() as i32 - z0) as usize;
+                let bucket = cz * w + cx;
+                items[cursor[bucket] as usize] = idx as u32;
+                cursor[bucket] += 1;
+            }
+            Some(Self {
+                inv_cell,
+                max_foot,
+                x0,
+                z0,
+                w,
+                h,
+                offsets,
+                items,
+                overflow: HashMap::with_hasher(BuildFx),
+            })
+        } else {
+            let mut overflow: HashMap<CellId, Vec<u32>, BuildFx> = HashMap::with_hasher(BuildFx);
+            for (idx, r) in rows.iter().enumerate() {
+                let id = [
+                    (r.spot.x * inv_cell).floor() as i32,
+                    (r.spot.y * inv_cell).floor() as i32,
+                ];
+                overflow.entry(id).or_default().push(idx as u32);
+            }
+            Some(Self {
+                inv_cell,
+                max_foot,
+                x0: 0,
+                z0: 0,
+                w: 0,
+                h: 0,
+                offsets: Vec::new(),
+                items: Vec::new(),
+                overflow,
+            })
+        }
+    }
+
+    #[inline]
+    fn find_near(&self, rows: &[Stand], at: Vec2, foot: f32) -> Option<usize> {
+        let reach = foot + self.max_foot;
+        let ax = ((at.x - reach) * self.inv_cell).floor() as i32;
+        let az = ((at.y - reach) * self.inv_cell).floor() as i32;
+        let bx = ((at.x + reach) * self.inv_cell).floor() as i32;
+        let bz = ((at.y + reach) * self.inv_cell).floor() as i32;
+        let mut best_idx = usize::MAX;
+        if self.w > 0 {
+            let x_lo = (ax - self.x0).max(0) as usize;
+            let z_lo = (az - self.z0).max(0) as usize;
+            let x_hi = (bx - self.x0).min(self.w as i32 - 1);
+            let z_hi = (bz - self.z0).min(self.h as i32 - 1);
+            if x_hi < x_lo as i32 || z_hi < z_lo as i32 {
+                return None;
+            }
+            for cz in z_lo..=z_hi as usize {
+                let row = cz * self.w;
+                for cx in x_lo..=x_hi as usize {
+                    let b = row + cx;
+                    let s = self.offsets[b] as usize;
+                    let e = self.offsets[b + 1] as usize;
+                    for &ri in &self.items[s..e] {
+                        let i = ri as usize;
+                        if i < best_idx {
+                            let p = &rows[i];
+                            let rad = p.foot + foot;
+                            if p.spot.distance_squared(at) < rad * rad {
+                                best_idx = i;
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            for cz in az..=bz {
+                for cx in ax..=bx {
+                    if let Some(bucket) = self.overflow.get(&[cx, cz]) {
+                        for &ri in bucket {
+                            let i = ri as usize;
+                            if i < best_idx {
+                                let p = &rows[i];
+                                let rad = p.foot + foot;
+                                if p.spot.distance_squared(at) < rad * rad {
+                                    best_idx = i;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (best_idx != usize::MAX).then(|| rows[best_idx].pick)
+    }
+}
+
 /// A map from a pick and a cell to what was worked out there.
-type Kept<T> = RefCell<HashMap<(usize, CellId), Rc<T>>>;
+type Kept<T> = Vec<RefCell<PickCache<T>>>;
 
 /// The drawing, made ready to be asked often. Agrees with [`Shape::edge`].
 #[derive(Clone, Debug)]
 pub(crate) struct Drawn {
     outline: Vec<Vec2>,
     strokes: Vec<Pull>,
+    stroke_grid: Option<StrokeGrid>,
+    max_amount: f32,
     /// The line of a line.
     curve: Vec<Vec2>,
     spots: Vec<Vec2>,
     bounds: Option<(Vec2, Vec2)>,
 }
 
+/// Uniform grid indexing strokes overlapping each cell in original order (exact semantics when `d <= query_pad`).
+#[derive(Clone, Debug)]
+struct StrokeGrid {
+    lo: Vec2,
+    inv_cell: Vec2,
+    w: usize,
+    h: usize,
+    query_pad: f32,
+    offsets: Vec<u32>,
+    indices: Vec<u16>,
+}
+
+impl StrokeGrid {
+    const DIM: usize = 24;
+
+    fn build(strokes: &[Pull], bounds: Option<(Vec2, Vec2)>, query_pad: f32) -> Option<Self> {
+        if strokes.len() < 6 || strokes.len() > usize::from(u16::MAX) {
+            return None;
+        }
+        let (lo, hi) = bounds?;
+        let span = (hi - lo).max(Vec2::splat(1.0));
+        let (w, h) = (Self::DIM, Self::DIM);
+        let inv_cell = Vec2::new(w as f32 / span.x, h as f32 / span.y);
+        let max_add_r = strokes
+            .iter()
+            .filter(|s| !s.erase)
+            .map(|s| s.radius)
+            .fold(0.0_f32, f32::max);
+        let erase_pad = max_add_r + 1.0e-3;
+        let add_pad = query_pad + 1.0e-3;
+        let len = w * h;
+        let mut counts = vec![0u32; len];
+        let mut boxes = Vec::with_capacity(strokes.len());
+        for s in strokes {
+            let pad = s.radius + if s.erase { erase_pad } else { add_pad };
+            let slo = ((s.lo - Vec2::splat(pad) - lo) * inv_cell).floor();
+            let shi = ((s.hi + Vec2::splat(pad) - lo) * inv_cell).floor();
+            let x0 = (slo.x as i32).clamp(0, w as i32 - 1) as usize;
+            let z0 = (slo.y as i32).clamp(0, h as i32 - 1) as usize;
+            let x1 = (shi.x as i32).clamp(0, w as i32 - 1) as usize;
+            let z1 = (shi.y as i32).clamp(0, h as i32 - 1) as usize;
+            boxes.push((x0, z0, x1, z1));
+            for z in z0..=z1 {
+                let row = z * w;
+                for x in x0..=x1 {
+                    counts[row + x] += 1;
+                }
+            }
+        }
+        let mut offsets = vec![0u32; len + 1];
+        for i in 0..len {
+            offsets[i + 1] = offsets[i] + counts[i];
+        }
+        let mut cursor = offsets[..len].to_vec();
+        let mut indices = vec![0u16; offsets[len] as usize];
+        for (si, &(x0, z0, x1, z1)) in boxes.iter().enumerate() {
+            let idx = si as u16;
+            for z in z0..=z1 {
+                let row = z * w;
+                for x in x0..=x1 {
+                    let b = row + x;
+                    indices[cursor[b] as usize] = idx;
+                    cursor[b] += 1;
+                }
+            }
+        }
+        Some(Self {
+            lo,
+            inv_cell,
+            w,
+            h,
+            query_pad,
+            offsets,
+            indices,
+        })
+    }
+
+    #[inline]
+    fn bucket(&self, p: Vec2) -> Option<&[u16]> {
+        let q = (p - self.lo) * self.inv_cell;
+        let x = q.x.floor() as i32;
+        let z = q.y.floor() as i32;
+        if x >= 0 && z >= 0 && (x as usize) < self.w && (z as usize) < self.h {
+            let b = (z as usize) * self.w + (x as usize);
+            Some(&self.indices[self.offsets[b] as usize..self.offsets[b + 1] as usize])
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CurveSeg {
+    a: Vec2,
+    ab: Vec2,
+    inv_len_sq: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CurveChunk {
+    lo: Vec2,
+    hi: Vec2,
+    start: usize,
+    end: usize,
+}
+
 #[derive(Clone, Debug)]
 struct Pull {
     points: Vec<Vec2>,
+    segs: Vec<CurveSeg>,
+    chunks: Vec<CurveChunk>,
     lo: Vec2,
     hi: Vec2,
     radius: f32,
@@ -317,11 +703,45 @@ struct Pull {
 }
 
 impl Pull {
+    const CHUNK_SEGS: usize = 8;
+
     fn new(points: Vec<Vec2>, radius: f32, amount: f32, erase: bool) -> Self {
         let lo = points.iter().copied().fold(Vec2::INFINITY, Vec2::min);
         let hi = points.iter().copied().fold(Vec2::NEG_INFINITY, Vec2::max);
+        let mut segs = Vec::with_capacity(points.len().saturating_sub(1));
+        for w in points.windows(2) {
+            let ab = w[1] - w[0];
+            segs.push(CurveSeg {
+                a: w[0],
+                ab,
+                inv_len_sq: 1.0 / ab.length_squared().max(1.0e-12),
+            });
+        }
+        let mut chunks = Vec::new();
+        if segs.len() > Self::CHUNK_SEGS {
+            let mut start = 0;
+            while start < segs.len() {
+                let end = (start + Self::CHUNK_SEGS).min(segs.len());
+                let mut clo = Vec2::INFINITY;
+                let mut chi = Vec2::NEG_INFINITY;
+                for seg in &segs[start..end] {
+                    let b = seg.a + seg.ab;
+                    clo = clo.min(seg.a).min(b);
+                    chi = chi.max(seg.a).max(b);
+                }
+                chunks.push(CurveChunk {
+                    lo: clo,
+                    hi: chi,
+                    start,
+                    end,
+                });
+                start = end;
+            }
+        }
         Self {
             points,
+            segs,
+            chunks,
             lo,
             hi,
             radius,
@@ -330,19 +750,61 @@ impl Pull {
         }
     }
 
+    #[inline]
     fn edge(&self, p: Vec2) -> f32 {
-        to_curve(p, &self.points).0 - self.radius
+        self.dist(p) - self.radius
+    }
+
+    #[inline]
+    fn dist(&self, p: Vec2) -> f32 {
+        if self.segs.is_empty() {
+            return self.points.first().map_or(f32::INFINITY, |a| p.distance(*a));
+        }
+        let mut best_sq = f32::INFINITY;
+        if self.chunks.is_empty() {
+            for seg in &self.segs {
+                let t = ((p - seg.a).dot(seg.ab) * seg.inv_len_sq).clamp(0.0, 1.0);
+                let q = seg.a + seg.ab * t;
+                best_sq = best_sq.min(p.distance_squared(q));
+            }
+        } else {
+            for ch in &self.chunks {
+                let c = p.clamp(ch.lo, ch.hi);
+                if p.distance_squared(c) >= best_sq {
+                    continue;
+                }
+                for seg in &self.segs[ch.start..ch.end] {
+                    let t = ((p - seg.a).dot(seg.ab) * seg.inv_len_sq).clamp(0.0, 1.0);
+                    let q = seg.a + seg.ab * t;
+                    best_sq = best_sq.min(p.distance_squared(q));
+                }
+            }
+        }
+        best_sq.sqrt()
     }
 
     /// Never more than [`Self::edge`], and quickly found.
+    #[inline]
     fn at_least(&self, p: Vec2) -> f32 {
-        p.distance(p.clamp(self.lo, self.hi)) - self.radius
+        let clamped = p.clamp(self.lo, self.hi);
+        p.distance(clamped) - self.radius
+    }
+
+    #[inline]
+    fn could_beat(&self, p: Vec2, limit: f32) -> bool {
+        let thresh = limit + self.radius;
+        if thresh <= 0.0 {
+            return false;
+        }
+        let clamped = p.clamp(self.lo, self.hi);
+        p.distance_squared(clamped) < thresh * thresh
     }
 }
 
-/// Metres to a line, and its nearest place.
+/// Metres to a line, and its nearest place (uses distance_squared in the loop, 1 sqrt at end).
 fn to_curve(p: Vec2, l: &[Vec2]) -> (f32, Vec2) {
-    let mut best = (f32::INFINITY, p);
+    let mut best_sq = f32::INFINITY;
+    let mut best_q = p;
     if let [a] = l {
         return (p.distance(*a), *a);
     }
@@ -350,12 +812,13 @@ fn to_curve(p: Vec2, l: &[Vec2]) -> (f32, Vec2) {
         let ab = w[1] - w[0];
         let t = ((p - w[0]).dot(ab) / ab.length_squared().max(1.0e-12)).clamp(0.0, 1.0);
         let q = w[0] + ab * t;
-        let d = p.distance(q);
-        if d < best.0 {
-            best = (d, q);
+        let d_sq = p.distance_squared(q);
+        if d_sq < best_sq {
+            best_sq = d_sq;
+            best_q = q;
         }
     }
-    best
+    (best_sq.sqrt(), best_q)
 }
 
 /// How much is left at so many metres from the edge, negative inside.
@@ -398,9 +861,22 @@ impl Drawn {
             Shape::Spots(_) => None,
             s => s.bounds().map(|[a, b]| (a - more, b + more)),
         };
+        let max_amount = strokes
+            .iter()
+            .filter(|s| !s.erase)
+            .map(|s| s.amount.max(0.0))
+            .fold(1.0_f32, f32::max);
+        let stroke_grid = if outline.is_empty() && spots.is_empty() {
+            let query_pad = patch.rules.wider.max(0.0) + 2.0 * patch.rules.soft_edge.max(0.0);
+            StrokeGrid::build(&strokes, bounds, query_pad)
+        } else {
+            None
+        };
         Self {
             outline,
             strokes,
+            stroke_grid,
+            max_amount,
             curve,
             spots,
             bounds,
@@ -413,26 +889,54 @@ impl Drawn {
         let n = self.outline.len();
         if n > 2 {
             let mut inside = false;
+            let mut best_sq = d * d;
             for i in 0..n {
                 let (a, b) = (self.outline[i], self.outline[(i + 1) % n]);
-                d = d.min(to_segment(p, a, b));
+                let ab = b - a;
+                let t = ((p - a).dot(ab) / ab.length_squared().max(1.0e-12)).clamp(0.0, 1.0);
+                best_sq = best_sq.min(p.distance_squared(a + ab * t));
                 if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
                 {
                     inside = !inside;
                 }
             }
+            d = best_sq.sqrt();
             if inside {
                 d = -d;
             }
         }
         let mut amount = 1.0;
+        if let Some(grid) = &self.stroke_grid
+            && let Some(bucket) = grid.bucket(p)
+        {
+            for &si in bucket {
+                let s = &self.strokes[si as usize];
+                if s.erase {
+                    let least = s.at_least(p);
+                    if -least > d {
+                        d = d.max(-s.edge(p));
+                    }
+                } else if s.could_beat(p, d.max(0.0)) {
+                    let e = s.edge(p);
+                    if e <= 0.0 || e < d {
+                        amount = s.amount;
+                    }
+                    d = d.min(e);
+                }
+            }
+            if d <= grid.query_pad {
+                return (d, amount);
+            }
+            d = f32::INFINITY;
+            amount = 1.0;
+        }
         for s in &self.strokes {
-            let least = s.at_least(p);
             if s.erase {
+                let least = s.at_least(p);
                 if -least > d {
                     d = d.max(-s.edge(p));
                 }
-            } else if least < d.max(0.0) {
+            } else if s.could_beat(p, d.max(0.0)) {
                 let e = s.edge(p);
                 // the last one over a place says how thick
                 if e <= 0.0 || e < d {
@@ -458,8 +962,9 @@ struct Work<'a> {
     /// The strewn picks, the most important first.
     order: Vec<usize>,
     /// How thick a patch must be before so many of the tries are made, in even steps.
-    needs: Vec<f32>,
+    needs: &'static [f32; 513],
     rows: Vec<Stand>,
+    row_grid: Option<RowGrid>,
     cells: Kept<Cell>,
     stand: Kept<Vec<Stand>>,
 }
@@ -472,6 +977,14 @@ impl<'a> Work<'a> {
     ) -> Self {
         let r = &patch.rules;
         let own = [&r.own.thick, &r.own.size, &r.own.facing].map(|t| Formula::read(t).ok().flatten());
+        let most_follow = |f: &Follow| f.factor[0].max(f.factor[1]).max(0.0);
+        let size_follow_max: f32 = r.size_follows.iter().map(most_follow).product();
+        let own_size_max = own[1].as_ref().map_or(1.0, |f| f.reach()[1].clamp(0.0, Own::LARGEST));
+        let size_scale_max = size_follow_max * own_size_max;
+        let thick_follow_max: f32 = r.thick_follows.iter().map(most_follow).product();
+        let own_thick_max = own[0].as_ref().map_or(1.0, |f| f.reach()[1].clamp(0.0, 50.0));
+        let drawn = Drawn::new(patch);
+        let thick_base_max = r.thick.max(0.0) * drawn.max_amount * thick_follow_max * own_thick_max;
         let asked = r.own.patches().into_iter().filter_map(|n| {
             let p = others.iter().find(|p| p.name.eq_ignore_ascii_case(&n))?;
             Some((n, (Drawn::new(p), p.rules.wider)))
@@ -479,7 +992,7 @@ impl<'a> Work<'a> {
         let others = asked.collect();
         let whole: f32 = patch.mix.iter().map(|p| p.share.max(0.0)).sum();
         let line = matches!(patch.shape, Shape::Line { .. });
-        let sorts: Vec<Sort> = patch
+        let mut sorts: Vec<Sort> = patch
             .mix
             .iter()
             .zip(habits)
@@ -500,16 +1013,30 @@ impl<'a> Work<'a> {
                 let size = [least, (middle + half).max(least)].map(|s| s * r.size.max(0.01));
                 let spacing = h.spacing.max(0.02);
                 let cell = pick.cell.unwrap_or(spacing).max(0.02);
+                let foot = FOOT * spacing;
+                let mean = 0.65 * size[0] + 0.35 * size[1];
+                let foot_area = std::f32::consts::PI * (foot * mean).powi(2);
+                let tries = (FULL * cell * cell / foot_area).clamp(1.0, MOST_TRIES);
+                let widest = foot * size[1] * size_scale_max;
+                let clump = r.clump.unwrap_or(h.clump).clamp(0.0, 1.0);
+                // Exact upper bound on Work::thick (noise-smoothed `group` is in [0, 1]).
+                let thick_max = thick_base_max * (1.0 + clump * 1.3) * 1.0001;
                 Sort {
                     habits: h,
                     tag: tag & 0x3F_FFFF,
                     share: pick.share.max(0.0) / whole.max(1.0e-6),
                     cell,
+                    cell_inv: 1.0 / cell,
                     class: (h.rank, (cell.log2() / 1.6).round() as i32),
-                    foot: FOOT * spacing,
+                    foot,
                     size,
-                    clump: r.clump.unwrap_or(h.clump).clamp(0.0, 1.0),
+                    clump,
                     strewn: !line || h.on_line == OnLine::Strew,
+                    tries,
+                    widest,
+                    thick_max,
+                    first_in_class: 0,
+                    peers: Vec::new(),
                 }
             })
             .collect();
@@ -517,26 +1044,44 @@ impl<'a> Work<'a> {
             .filter(|&s| sorts[s].strewn && sorts[s].share > 0.0)
             .collect();
         order.sort_by_key(|&s| std::cmp::Reverse(sorts[s].class));
+        for s in 0..sorts.len() {
+            let class = sorts[s].class;
+            sorts[s].first_in_class = order.iter().position(|&o| sorts[o].class == class).unwrap_or(0);
+            sorts[s].peers = order.iter().copied().filter(|&o| sorts[o].class == class).collect();
+        }
+        let pad_m = r.soft_edge.max(0.0) + 12.0;
+        let padded_bounds = drawn.bounds.map(|(lo, hi)| (lo - pad_m, hi + pad_m));
+        let cells: Kept<Cell> = sorts
+            .iter()
+            .map(|s| RefCell::new(PickCache::new(padded_bounds, s.cell_inv, 2)))
+            .collect();
+        let stand: Kept<Vec<Stand>> = sorts
+            .iter()
+            .map(|s| RefCell::new(PickCache::new(padded_bounds, s.cell_inv, 2)))
+            .collect();
         let mut work = Self {
             patch,
             ground,
             clear,
-            drawn: Drawn::new(patch),
+            drawn,
             own,
             others,
             sorts,
             order,
             needs: needs(),
             rows: Vec::new(),
-            cells: RefCell::default(),
-            stand: RefCell::default(),
+            row_grid: None,
+            cells,
+            stand,
         };
         work.rows = work.set_rows();
+        work.row_grid = RowGrid::build(&work.rows);
         work
     }
 
+    #[inline]
     fn cell_of(&self, s: usize, p: Vec2) -> CellId {
-        let q = (p / self.sorts[s].cell).floor();
+        let q = (p * self.sorts[s].cell_inv).floor();
         [q.x as i32, q.y as i32]
     }
 
@@ -656,11 +1201,9 @@ impl<'a> Work<'a> {
         (a + (b - a) * (at - i as f32)) / self.sorts[s].share.max(1.0e-6)
     }
 
+    #[inline]
     fn tries(&self, s: usize) -> f32 {
-        let sort = &self.sorts[s];
-        let mean = 0.65 * sort.size[0] + 0.35 * sort.size[1];
-        let foot = std::f32::consts::PI * (sort.foot * mean).powi(2);
-        (FULL * sort.cell * sort.cell / foot).clamp(1.0, MOST_TRIES)
+        self.sorts[s].tries
     }
 
     fn make_seat(&self, s: usize, id: CellId, i: u32) -> Seat {
@@ -693,23 +1236,21 @@ impl<'a> Work<'a> {
     }
 
     fn cell(&self, s: usize, id: CellId) -> Rc<Cell> {
-        if let Some(c) = self.cells.borrow().get(&(s, id)) {
-            return Rc::clone(c);
+        if let Some(c) = self.cells[s].borrow().get(id) {
+            return c;
         }
         let tries = self.tries(s).ceil() as u32;
         let seats: Vec<Seat> = (0..tries).map(|i| self.make_seat(s, id, i)).collect();
         let holds = RefCell::new(vec![None; seats.len()]);
         let c = Rc::new(Cell { seats, holds });
-        self.cells.borrow_mut().insert((s, id), Rc::clone(&c));
+        self.cells[s].borrow_mut().insert(id, Rc::clone(&c));
         c
     }
 
     /// Largest room a thing of this pick may take.
+    #[inline]
     fn widest(&self, s: usize) -> f32 {
-        let most = |f: &Follow| f.factor[0].max(f.factor[1]).max(0.0);
-        let follows = &self.patch.rules.size_follows;
-        let own = self.own[1].as_ref().map_or(1.0, |f| f.reach()[1].clamp(0.0, Own::LARGEST));
-        self.sorts[s].foot * self.sorts[s].size[1] * follows.iter().map(most).product::<f32>() * own
+        self.sorts[s].widest
     }
 
     /// Whether a seat holds its own: the ground is good, and no earlier one of its class that holds
@@ -727,9 +1268,7 @@ impl<'a> Work<'a> {
     }
 
     fn gives_way(&self, s: usize, me: &Seat) -> bool {
-        let class = self.sorts[s].class;
-        let peers = self.order.iter().filter(|o| self.sorts[**o].class == class);
-        for &o in peers {
+        for &o in &self.sorts[s].peers {
             let reach = Vec2::splat(me.foot + self.widest(o));
             let (a, b) = (
                 self.cell_of(o, me.at - reach),
@@ -755,7 +1294,11 @@ impl<'a> Work<'a> {
     /// What of the rows and of the first `n` strewn picks stands within `foot` of a place.
     fn in_the_way(&self, n: usize, at: Vec2, foot: f32) -> Option<usize> {
         let near = |p: &Stand| p.spot.distance_squared(at) < (p.foot + foot).powi(2);
-        if let Some(p) = self.rows.iter().find(|p| near(p)) {
+        if let Some(grid) = &self.row_grid {
+            if let Some(pick) = grid.find_near(&self.rows, at, foot) {
+                return Some(pick);
+            }
+        } else if let Some(p) = self.rows.iter().find(|p| near(p)) {
             return Some(p.pick);
         }
         self.order[..n].iter().copied().find(|&o| {
@@ -807,8 +1350,8 @@ impl<'a> Work<'a> {
 
     /// Everything of a pick that stands in a cell.
     fn standing(&self, s: usize, id: CellId) -> Rc<Vec<Stand>> {
-        if let Some(c) = self.stand.borrow().get(&(s, id)) {
-            return Rc::clone(c);
+        if let Some(c) = self.stand[s].borrow().get(id) {
+            return c;
         }
         let cell = self.sorts[s].cell;
         let middle = Vec2::new(id[0] as f32 + 0.5, id[1] as f32 + 0.5) * cell;
@@ -816,11 +1359,11 @@ impl<'a> Work<'a> {
         let far = 0.71 * cell + 1.5 * r.soft_edge.max(0.0) + r.wider;
         let mut out = Vec::new();
         if self.drawn.edge(middle).0 < far {
-            let class = self.sorts[s].class;
-            let first = |o: &usize| self.sorts[*o].class == class;
-            let n = self.order.iter().position(first).unwrap_or(0);
+            let n = self.sorts[s].first_in_class;
+            let thick_max = self.sorts[s].thick_max;
             for (i, seat) in self.cell(s, id).seats.iter().enumerate() {
-                if seat.need < self.thick(s, seat.at)
+                if seat.need < thick_max
+                    && seat.need < self.thick(s, seat.at)
                     && self.holds(s, id, i)
                     && self.in_the_way(n, seat.at, seat.foot).is_none()
                 {
@@ -834,7 +1377,7 @@ impl<'a> Work<'a> {
             }
         }
         let out = Rc::new(out);
-        self.stand.borrow_mut().insert((s, id), Rc::clone(&out));
+        self.stand[s].borrow_mut().insert(id, Rc::clone(&out));
         out
     }
 
@@ -1088,21 +1631,22 @@ impl<'a> Work<'a> {
 }
 
 /// See [`Work::needs`].
-fn needs() -> Vec<f32> {
-    // tries needed until so many stand: the last ones find hardly any room
-    let tries = |thick: f32| {
-        let full = 1.0 - (-1.5 * thick).exp();
-        0.82 * thick * (1.0 + 2.0 * full.powi(4)) / FULL
-    };
-    let mut thick = 0.0;
-    (0..=512)
-        .map(|i| {
+fn needs() -> &'static [f32; 513] {
+    static NEEDS: OnceLock<[f32; 513]> = OnceLock::new();
+    NEEDS.get_or_init(|| {
+        // tries needed until so many stand: the last ones find hardly any room
+        let tries = |thick: f32| {
+            let full = 1.0 - (-1.5 * thick).exp();
+            0.82 * thick * (1.0 + 2.0 * full.powi(4)) / FULL
+        };
+        let mut thick = 0.0;
+        std::array::from_fn(|i| {
             while tries(thick) < i as f32 / 512.0 {
                 thick += 0.002;
             }
             thick
         })
-        .collect()
+    })
 }
 
 /// Where +z points after a turn of so many degrees about the upright.
@@ -1641,6 +2185,36 @@ mod tests {
         assert_eq!(areas.at(Vec2::new(10.0, 5.0)).next().map(|a| a.0.patch), Some(id));
         plan.patches[0].hidden = true;
         assert_eq!(Areas::of(&plan, &shelf).all.len(), 1);
+    }
+
+    #[test]
+    fn stroke_grid_with_erases_matches_shape_edge_exactly() {
+        let mut strokes = Vec::new();
+        for k in 0..16 {
+            let x = (k % 4) as f32 * 10.0;
+            let z = (k / 4) as f32 * 10.0;
+            strokes.push(Stroke {
+                points: vec![Vec2::new(x, z), Vec2::new(x + 8.0, z + 4.0)],
+                radius: if k % 4 == 3 { 3.5 } else { 6.0 },
+                amount: 1.0,
+                erase: k % 4 == 3,
+            });
+        }
+        let (mut p, _) = some();
+        p.shape = Shape::Painted(strokes);
+        p.rules.wider = 0.5;
+        p.rules.soft_edge = 1.5;
+        let drawn = Drawn::new(&p);
+        assert!(drawn.stroke_grid.is_some());
+        for i in 0..2000 {
+            let mut r = Rng(i ^ 0x5EED_1234);
+            let q = Vec2::new(r.f() * 60.0 - 10.0, r.f() * 60.0 - 10.0);
+            let (a, b) = (drawn.edge(q).0, p.shape.edge(q));
+            assert!(
+                (a > 0.0) == (b > 0.0) && (a - b).abs() < 1.0e-4,
+                "mismatch at {q}: drawn={a} shape={b}"
+            );
+        }
     }
 
     struct Relax;

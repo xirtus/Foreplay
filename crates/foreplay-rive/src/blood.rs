@@ -1,3 +1,4 @@
+use crate::fast::{Csr, FastU64Set};
 use crate::sheet::{Break, Sheet};
 use bevy_math::Vec3;
 
@@ -54,7 +55,7 @@ pub struct Blood {
     runs: Vec<Run>,
     luck: u32,
     /// The faces that are wet.
-    wet: std::collections::HashSet<(usize, u32)>,
+    wet: FastU64Set,
     /// All that came out, in cubic metres.
     pub lost: f32,
 }
@@ -100,7 +101,28 @@ impl Blood {
 
     /// Let time pass. `ground` is how high the ground is under a place.
     pub fn step(&mut self, time: f32, sheets: &[&Sheet], down: Vec3, ground: &dyn Fn(Vec3) -> f32) {
-        let rounds: Vec<Around> = sheets.iter().map(|s| Around::new(s)).collect();
+        if self.wells.is_empty()
+            && self.runs.is_empty()
+            && self.drops.iter().all(|d| d.fell)
+        {
+            return;
+        }
+        let mut need = vec![false; sheets.len()];
+        for w in &self.wells {
+            if let Some(f) = need.get_mut(w.sheet) {
+                *f = true;
+            }
+        }
+        for r in &self.runs {
+            if let Some(f) = need.get_mut(r.sheet) {
+                *f = true;
+            }
+        }
+        let rounds: Vec<Option<Around>> = sheets
+            .iter()
+            .zip(&need)
+            .map(|(s, &n)| n.then(|| Around::new(s)))
+            .collect();
         // It clots, and what is left in the small vessels runs out.
         let less = (-time / 25.0).exp();
         let mut wells = std::mem::take(&mut self.wells);
@@ -110,22 +132,26 @@ impl Blood {
             w.ready += much;
             self.lost += much;
             if w.ready > GATHERS && !sheets[w.sheet].fast[w.point as usize] {
-                let round = &rounds[w.sheet];
-                if let Some(&(face, on)) = round.at.get(w.point as usize).and_then(|f| f.first()) {
-                    self.runs.push(Run {
-                        sheet: w.sheet,
-                        face,
-                        on,
-                        much: w.ready,
-                        went: 1.0,
-                    });
-                    w.ready = 0.0;
+                if let Some(round) = &rounds[w.sheet] {
+                    if let Some((face, on)) = round.first(w.point as usize) {
+                        self.runs.push(Run {
+                            sheet: w.sheet,
+                            face,
+                            on,
+                            much: w.ready,
+                            went: 1.0,
+                        });
+                        w.ready = 0.0;
+                    }
                 }
             }
         }
         self.wells = wells;
         let mut runs = std::mem::take(&mut self.runs);
-        runs.retain_mut(|r| self.goes(r, time, sheets[r.sheet], &rounds[r.sheet], down));
+        runs.retain_mut(|r| {
+            let round = rounds[r.sheet].as_ref().expect("sheet marked needed");
+            self.goes(r, time, sheets[r.sheet], round, down)
+        });
         self.runs = runs;
         for d in self.drops.iter_mut().filter(|d| !d.fell) {
             d.speed += down * 9.81 * time;
@@ -185,7 +211,7 @@ impl Blood {
             left -= far / fast;
             r.went += far;
             // Where others ran before it leaves little.
-            let known = !self.wet.insert((r.sheet, r.face));
+            let known = !self.wet.insert(((r.sheet as u64) << 32) | u64::from(r.face));
             r.much -= far * 0.004 * LEAVES * if known { 0.12 } else { 1.0 };
             if r.went > 0.0018 {
                 r.went = 0.0;
@@ -262,26 +288,57 @@ impl Blood {
     }
 }
 
-/// The faces round every point, and where on them it is.
+/// The faces round every point, and where on them it is, packed in flat CSR.
 struct Around {
-    at: Vec<Vec<(u32, Vec3)>>,
+    csr: Csr,
+    on: Vec<Vec3>,
 }
 
 impl Around {
     fn new(s: &Sheet) -> Self {
-        let mut at = vec![Vec::new(); s.at.len()];
-        for (f, t) in s.faces.iter().enumerate() {
-            for (k, on) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
-                at[t[k] as usize].push((f as u32, on));
+        let n = s.at.len();
+        let mut deg = vec![0u32; n + 1];
+        for t in &s.faces {
+            for &i in t {
+                deg[i as usize + 1] += 1;
             }
         }
-        Self { at }
+        for i in 0..n {
+            deg[i + 1] += deg[i];
+        }
+        let total = deg[n] as usize;
+        let mut cur = deg[..n].to_vec();
+        let mut list = vec![0u32; total];
+        let mut on = vec![Vec3::ZERO; total];
+        for (f, t) in s.faces.iter().enumerate() {
+            for (k, basis) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
+                let p = cur[t[k] as usize] as usize;
+                cur[t[k] as usize] += 1;
+                list[p] = f as u32;
+                on[p] = basis;
+            }
+        }
+        Self {
+            csr: Csr { start: deg, list },
+            on,
+        }
     }
 
+    #[inline]
+    fn first(&self, v: usize) -> Option<(u32, Vec3)> {
+        let s = self.csr.start[v] as usize;
+        let e = self.csr.start[v + 1] as usize;
+        (s < e).then(|| (self.csr.list[s], self.on[s]))
+    }
+
+    #[inline]
     fn across(&self, f: u32, a: u32, b: u32, s: &Sheet) -> Option<u32> {
-        self.at[a as usize]
-            .iter()
-            .map(|g| g.0)
-            .find(|&g| g != f && s.faces[g as usize].contains(&b))
+        self.csr.row(a as usize).iter().copied().find(|&g| {
+            if g == f {
+                return false;
+            }
+            let t = s.faces[g as usize];
+            t[0] == b || t[1] == b || t[2] == b
+        })
     }
 }

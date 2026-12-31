@@ -2,6 +2,8 @@
 //! lockstep netcode, zero-panic binary serialization, jitter buffer interpolation,
 //! and zero-port-forwarding invite relay + spatial interest filtering.
 
+#![forbid(unsafe_code)]
+
 pub mod causal_delta_sync;
 pub mod godot_multiplayer;
 pub mod harbor_match;
@@ -441,6 +443,9 @@ impl ReplayInterpolationBuffer {
     /// Bridges packet drops and tick jitter smoothly.
     #[must_use]
     pub fn sample_at_tick(&self, entity: NodeId, render_tick: f64) -> Option<CompactReplayFrame> {
+        if !render_tick.is_finite() {
+            return None;
+        }
         let frames = self.history.get(&entity)?;
         if frames.is_empty() {
             return None;
@@ -1089,5 +1094,29 @@ mod tests {
             CompactReplayFrameV2::from_state(0, 1, [0.0; 3], [0.0; 3], [0.0; 4], 0),
             Err(ReplayNetError::InvalidRotationQuaternion)
         );
+    }
+
+    #[test]
+    fn replay_interpolation_buffer_rejects_non_finite_render_tick() {
+        let mut buf = ReplayInterpolationBuffer::new(8);
+        let entity = NodeId::new(1, 1).unwrap();
+        buf.push_frame(CompactReplayFrame {
+            tick: 1,
+            entity,
+            position: [0.0, 0.0, 0.0],
+            rotation_quat: [0.0, 0.0, 0.0, 1.0],
+            linear_velocity: [1.0, 0.0, 0.0],
+        });
+        buf.push_frame(CompactReplayFrame {
+            tick: 3,
+            entity,
+            position: [2.0, 0.0, 0.0],
+            rotation_quat: [0.0, 0.0, 0.0, 1.0],
+            linear_velocity: [1.0, 0.0, 0.0],
+        });
+        assert!(buf.sample_at_tick(entity, f64::NAN).is_none());
+        assert!(buf.sample_at_tick(entity, f64::INFINITY).is_none());
+        assert!(buf.sample_at_tick(entity, f64::NEG_INFINITY).is_none());
+        assert!(buf.sample_at_tick(entity, 2.0).is_some());
     }
 }

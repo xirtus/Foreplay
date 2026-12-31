@@ -51,6 +51,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -188,10 +189,85 @@ def _node_matrix(n):
             t[0], t[1], t[2], 1]
 
 
-def read_gltf(path):
-    """Positions and triangles of every mesh in a .gltf or .glb, placed by
-    the node tree (skinned meshes keep their bind pose)."""
-    data = Path(path).read_bytes()
+def _transform_normal(use, nx, ny, nz):
+    # Inverse-transpose of the upper 3x3 handles non-uniform scale cleanly.
+    a00, a01, a02 = use[0], use[4], use[8]
+    a10, a11, a12 = use[1], use[5], use[9]
+    a20, a21, a22 = use[2], use[6], use[10]
+    c00 = a11 * a22 - a12 * a21
+    c01 = -(a10 * a22 - a12 * a20)
+    c02 = a10 * a21 - a11 * a20
+    c10 = -(a01 * a22 - a02 * a21)
+    c11 = a00 * a22 - a02 * a20
+    c12 = -(a00 * a21 - a01 * a20)
+    c20 = a01 * a12 - a02 * a11
+    c21 = -(a00 * a12 - a02 * a10)
+    c22 = a00 * a11 - a01 * a10
+    det = a00 * c00 + a01 * c01 + a02 * c02
+    if abs(det) > 1e-18:
+        # Cofactor matrix is det * inv(A)^T; flip sign when det < 0 so mirrored
+        # nodes (e.g. scale=[-1, 1, 1]) preserve outward normal orientation.
+        sign = -1.0 if det < 0.0 else 1.0
+        tx = sign * (c00 * nx + c01 * ny + c02 * nz)
+        ty = sign * (c10 * nx + c11 * ny + c12 * nz)
+        tz = sign * (c20 * nx + c21 * ny + c22 * nz)
+    else:
+        tx = a00 * nx + a01 * ny + a02 * nz
+        ty = a10 * nx + a11 * ny + a12 * nz
+        tz = a20 * nx + a21 * ny + a22 * nz
+    length = math.sqrt(tx * tx + ty * ty + tz * tz)
+    if length > 1e-12:
+        return (tx / length, ty / length, tz / length)
+    return (0.0, 0.0, 1.0)
+
+
+def _safe_relative_path(base_dir, uri):
+    root = base_dir.resolve()
+    src = (root / urllib.parse.unquote(uri)).resolve()
+    if not src.is_relative_to(root):
+        raise ValueError(f"glTF external URI escapes asset directory: {uri!r}")
+    return src
+
+
+def _dequantize_component(val, component_type, normalized):
+    if not normalized:
+        return float(val)
+    if component_type == 5121:
+        return float(val) / 255.0
+    if component_type == 5123:
+        return float(val) / 65535.0
+    if component_type == 5120:
+        return max(float(val) / 127.0, -1.0)
+    if component_type == 5122:
+        return max(float(val) / 32767.0, -1.0)
+    return float(val)
+
+
+def _guess_image_ext(mime_type, raw):
+    mime_map = {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/webp": ".webp",
+        "image/ktx2": ".ktx2",
+    }
+    if mime_type and mime_type.lower() in mime_map:
+        return mime_map[mime_type.lower()]
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return ".webp"
+    if raw.startswith(b"\xabKTX 20\xbb\r\n\x1a\n"):
+        return ".ktx2"
+    return ".bin"
+
+
+def _parse_gltf(path, include_attributes=False):
+    """Parse a .gltf or .glb file into positioned mesh geometry and metadata."""
+    gltf_path = Path(path)
+    data = gltf_path.read_bytes()
     bin_chunk = None
     if data[:4] == b"glTF":
         o = 12
@@ -214,7 +290,7 @@ def read_gltf(path):
         elif uri.startswith("data:"):
             buffers.append(base64.b64decode(uri.split(",", 1)[1]))
         else:
-            buffers.append((Path(path).parent / uri).read_bytes())
+            buffers.append(_safe_relative_path(gltf_path.parent, uri).read_bytes())
 
     comp = {5120: "b", 5121: "B", 5122: "h", 5123: "H", 5125: "I", 5126: "f"}
     ncomp = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
@@ -230,20 +306,47 @@ def read_gltf(path):
         return [struct.unpack_from("<" + c * n, buf, base + k * stride) for k in range(a["count"])]
 
     pos, tris = [], []
+    normals, uvs = [], []
+    has_normals, has_uvs = False, False
+    material_indices = []
 
     def visit(ni, parent):
+        nonlocal has_normals, has_uvs
         node = doc["nodes"][ni]
         m = _mat_mul(parent, _node_matrix(node))
         if "mesh" in node:
             use = m if "skin" not in node else [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
             for prim in doc["meshes"][node["mesh"]]["primitives"]:
-                if prim.get("mode", 4) != 4 or "POSITION" not in prim["attributes"]:
+                attrs = prim.get("attributes", {})
+                if prim.get("mode", 4) != 4 or "POSITION" not in attrs:
                     continue
+                if "material" in prim and prim["material"] not in material_indices:
+                    material_indices.append(prim["material"])
                 base = len(pos)
-                for x, y, z in accessor(prim["attributes"]["POSITION"]):
+                raw_pos = accessor(attrs["POSITION"])
+                for x, y, z in raw_pos:
                     pos.append((use[0] * x + use[4] * y + use[8] * z + use[12],
                                 use[1] * x + use[5] * y + use[9] * z + use[13],
                                 use[2] * x + use[6] * y + use[10] * z + use[14]))
+                if include_attributes:
+                    if "NORMAL" in attrs:
+                        has_normals = True
+                        for nx, ny, nz in accessor(attrs["NORMAL"]):
+                            normals.append(_transform_normal(use, nx, ny, nz))
+                    else:
+                        normals.extend([(0.0, 0.0, 1.0)] * len(raw_pos))
+                    if "TEXCOORD_0" in attrs:
+                        has_uvs = True
+                        uv_acc = doc["accessors"][attrs["TEXCOORD_0"]]
+                        uv_ctype = uv_acc["componentType"]
+                        uv_norm = bool(uv_acc.get("normalized", False))
+                        for u, v in accessor(attrs["TEXCOORD_0"]):
+                            uvs.append((
+                                _dequantize_component(u, uv_ctype, uv_norm),
+                                _dequantize_component(v, uv_ctype, uv_norm),
+                            ))
+                    else:
+                        uvs.extend([(0.0, 0.0)] * len(raw_pos))
                 if "indices" in prim:
                     idx = [i[0] for i in accessor(prim["indices"])]
                 else:
@@ -260,7 +363,151 @@ def read_gltf(path):
         roots = [i for i in range(len(doc.get("nodes", []))) if i not in children]
     for r in roots:
         visit(r, ident)
-    return pos, tris
+    return {
+        "doc": doc,
+        "buffers": buffers,
+        "positions": pos,
+        "normals": normals,
+        "uvs": uvs,
+        "triangles": tris,
+        "has_normals": has_normals,
+        "has_uvs": has_uvs,
+        "material_indices": material_indices,
+    }
+
+
+def read_gltf(path):
+    """Positions and triangles of every mesh in a .gltf or .glb, placed by
+    the node tree (skinned meshes keep their bind pose)."""
+    parsed = _parse_gltf(path, include_attributes=False)
+    return parsed["positions"], parsed["triangles"]
+
+
+def extract_gltf_surface_assets(path, out_dir):
+    """Extract POSITION, NORMAL, TEXCOORD_0, triangles, and embedded or linked
+    PBR textures (`baseColorTexture`, `normalTexture`, `metallicRoughnessTexture`)
+    from a .gltf or .glb into `out_dir` without discarding image bytes."""
+    gltf_path = Path(path)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    parsed = _parse_gltf(gltf_path, include_attributes=True)
+    doc = parsed["doc"]
+    buffers = parsed["buffers"]
+    textures = doc.get("textures", [])
+    images = doc.get("images", [])
+    materials = doc.get("materials", [])
+    mat_ids = parsed["material_indices"] or list(range(len(materials)))
+
+    def load_image_bytes(img_idx):
+        img = images[img_idx]
+        mime = img.get("mimeType")
+        if "bufferView" in img:
+            bv = doc["bufferViews"][img["bufferView"]]
+            buf = buffers[bv.get("buffer", 0)]
+            off = bv.get("byteOffset", 0)
+            length = bv["byteLength"]
+            raw = bytes(buf[off : off + length])
+            return raw, mime
+        uri = img.get("uri")
+        if uri and uri.startswith("data:"):
+            header, payload = uri.split(",", 1)
+            if not mime and ";" in header:
+                mime = header[5:].split(";", 1)[0]
+            return base64.b64decode(payload), mime
+        if uri:
+            src = _safe_relative_path(gltf_path.parent, uri)
+            raw = src.read_bytes()
+            if not mime:
+                ext = src.suffix.lower()
+                mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                        ".webp": "image/webp", ".ktx2": "image/ktx2"}.get(ext)
+            return raw, mime
+        return None, mime
+
+    saved_textures = {}
+    manifest_textures = {}
+    texture_files = []
+    seen_slot_img = set()
+    slot_counts = {}
+    for mid in mat_ids:
+        if mid >= len(materials):
+            continue
+        mat = materials[mid]
+        pbr = mat.get("pbrMetallicRoughness", {})
+        slots = [
+            ("baseColorTexture", pbr.get("baseColorTexture")),
+            ("normalTexture", mat.get("normalTexture")),
+            ("metallicRoughnessTexture", pbr.get("metallicRoughnessTexture")),
+        ]
+        for slot, tex_info in slots:
+            if not tex_info or "index" not in tex_info:
+                continue
+            tex_idx = tex_info["index"]
+            if tex_idx >= len(textures):
+                continue
+            img_idx = textures[tex_idx].get("source")
+            if img_idx is None or img_idx >= len(images):
+                continue
+            key = (slot, img_idx)
+            if key in seen_slot_img:
+                continue
+            seen_slot_img.add(key)
+            raw, mime = load_image_bytes(img_idx)
+            if raw is None:
+                continue
+            ext = _guess_image_ext(mime, raw)
+            count = slot_counts.get(slot, 0)
+            slot_counts[slot] = count + 1
+            filename = f"{slot}{ext}" if count == 0 else f"{slot}_{count}{ext}"
+            dest = out / filename
+            dest.write_bytes(raw)
+            if slot not in saved_textures:
+                saved_textures[slot] = str(dest.resolve())
+                manifest_textures[slot] = filename
+            texture_files.append({
+                "slot": slot,
+                "image_index": img_idx,
+                "path": filename,
+                "mime_type": mime,
+                "bytes": len(raw),
+            })
+
+    mesh_path = out / "surface_mesh.fpsm"
+    write_fpsm(
+        mesh_path,
+        parsed["positions"],
+        parsed["triangles"],
+        normals=parsed["normals"] if parsed["has_normals"] else None,
+        uvs=parsed["uvs"] if parsed["has_uvs"] else None,
+    )
+
+    material_count = len(parsed["material_indices"])
+    manifest = {
+        "source": str(gltf_path),
+        "surface_mesh": str(mesh_path),
+        "vertices": len(parsed["positions"]),
+        "triangles": len(parsed["triangles"]),
+        "has_normals": parsed["has_normals"],
+        "has_uvs": parsed["has_uvs"],
+        "material_count": material_count,
+        "textures": manifest_textures,
+        "texture_files": texture_files,
+    }
+    manifest_path = out / "surface_assets.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    return {
+        "positions": parsed["positions"],
+        "normals": parsed["normals"],
+        "uvs": parsed["uvs"],
+        "triangles": parsed["triangles"],
+        "has_normals": parsed["has_normals"],
+        "has_uvs": parsed["has_uvs"],
+        "material_count": material_count,
+        "textures": saved_textures,
+        "texture_files": texture_files,
+        "surface_mesh_path": str(mesh_path),
+        "manifest_path": str(manifest_path),
+    }
 
 
 def find_blender():
@@ -324,6 +571,64 @@ def write_fpm(path, pos, tris):
         f.write(struct.pack(f"<{3 * len(tris)}I", *[i for t in tris for i in t]))
 
 
+def write_fpsm(path, pos, tris, normals=None, uvs=None):
+    """Write a compact binary surface-asset mesh (`FPSM0001`, little-endian):
+    positions (`f32x3`), optional normals (`f32x3`), optional UVs (`f32x2`),
+    and triangle indices (`u32x3`)."""
+    nv = len(pos)
+    nt = len(tris)
+    has_n = normals is not None and len(normals) == nv
+    has_uv = uvs is not None and len(uvs) == nv
+    flags = (1 if has_n else 0) | (2 if has_uv else 0)
+    with open(path, "wb") as f:
+        f.write(b"FPSM0001" + struct.pack("<III", nv, nt, flags))
+        if nv:
+            f.write(struct.pack(f"<{3 * nv}f", *[c for p in pos for c in p]))
+            if has_n:
+                f.write(struct.pack(f"<{3 * nv}f", *[c for n in normals for c in n]))
+            if has_uv:
+                f.write(struct.pack(f"<{2 * nv}f", *[c for uv in uvs for c in uv]))
+        if nt:
+            f.write(struct.pack(f"<{3 * nt}I", *[i for t in tris for i in t]))
+
+
+def build_fit_command(mesh, out, name, a, surface_assets_dir=None):
+    cmd = ["cargo", "run", "--release", "-q", "-p", "foreplay-people", "--example", "fit_body", "--",
+           str(mesh), str(out), "--name", name]
+    auto_layers = bool(getattr(a, "auto_layers", False))
+    if auto_layers:
+        cmd += ["--auto-layers"]
+    if a.fat is not None:
+        cmd += ["--fat", str(a.fat)]
+    elif not auto_layers:
+        cmd += ["--fat", "0.25"]
+    if a.sex:
+        cmd += ["--sex", a.sex]
+    if a.height:
+        cmd += ["--height", str(a.height)]
+    if a.wrap:
+        cmd += ["--wrap"]
+    if a.keep_head:
+        cmd += ["--keep-head"]
+    if a.keep_feet:
+        cmd += ["--keep-feet"]
+    if a.reach_m is not None:
+        cmd += ["--reach-m", str(a.reach_m)]
+    if a.rounds is not None:
+        cmd += ["--rounds", str(a.rounds)]
+    if a.min_cos is not None:
+        cmd += ["--min-cos", str(a.min_cos)]
+    if a.along_normal is not None:
+        cmd += ["--along-normal", str(a.along_normal)]
+    if a.face:
+        cmd += ["--face"]
+    if a.face_warp:
+        cmd += ["--face-warp"]
+    if a.bake_maps is not None and surface_assets_dir is not None:
+        cmd += ["--surface-assets", str(surface_assets_dir), "--bake-maps", str(a.bake_maps)]
+    return cmd
+
+
 # ---------------------------------------------------------------- front end
 
 
@@ -374,30 +679,21 @@ def fit_one(model, name, out, a):
         mesh = Path(tmp) / "model.fpm"
         write_fpm(mesh, pos, tris)
         del pos, tris
-        cmd = ["cargo", "run", "--release", "-q", "-p", "foreplay-people", "--example", "fit_body", "--",
-               str(mesh), str(out), "--name", name, "--fat", str(a.fat)]
-        if a.sex:
-            cmd += ["--sex", a.sex]
-        if a.height:
-            cmd += ["--height", str(a.height)]
-        if a.wrap:
-            cmd += ["--wrap"]
-        if a.keep_head:
-            cmd += ["--keep-head"]
-        if a.keep_feet:
-            cmd += ["--keep-feet"]
-        if a.reach_m is not None:
-            cmd += ["--reach-m", str(a.reach_m)]
-        if a.rounds is not None:
-            cmd += ["--rounds", str(a.rounds)]
-        if a.min_cos is not None:
-            cmd += ["--min-cos", str(a.min_cos)]
-        if a.along_normal is not None:
-            cmd += ["--along-normal", str(a.along_normal)]
-        if a.face:
-            cmd += ["--face"]
-        if a.face_warp:
-            cmd += ["--face-warp"]
+        surface_assets_dir = None
+        if a.extract_textures or a.bake_maps is not None:
+            if model.suffix.lower() in (".glb", ".gltf"):
+                tex_dir = out / f"{name}-textures"
+                assets = extract_gltf_surface_assets(str(model), tex_dir)
+                surface_assets_dir = tex_dir
+                print(
+                    f"  extracted surface assets -> {tex_dir} "
+                    f"(mesh={Path(assets['surface_mesh_path']).name}, normals={assets['has_normals']}, "
+                    f"uvs={assets['has_uvs']}, textures={list(assets['textures'].keys())})"
+                )
+            else:
+                flag = "--bake-maps" if a.bake_maps is not None else "--extract-textures"
+                print(f"  {flag} skipped for non-glTF input {model.name}")
+        cmd = build_fit_command(mesh, out, name, a, surface_assets_dir=surface_assets_dir)
         r = subprocess.run(cmd, cwd=REPO)
         # The temporary copy of the model is deleted here, with the folder.
     return r.returncode == 0
@@ -416,12 +712,22 @@ def summarise(names, out):
     measures = list(rows[0]["model"].keys())
     sliders = list(rows[0]["sliders"].keys())
     gaps = list(rows[0]["gaps"].keys())
+    has_body_fat = any("body_fat" in r for r in rows)
+    has_layers = any("body_layers" in r for r in rows)
     with open(out / "summary.csv", "w") as f:
-        head = ["name", "sex", "height_m", "mass_kg", "rms_cm"] + [f"model {m}" for m in measures] \
+        extra_head = (["body_fat"] if has_body_fat else []) + (
+            ["tone", "brawn", "flesh"] if has_layers else []
+        )
+        head = ["name", "sex", "height_m", "mass_kg", "rms_cm"] + extra_head \
+            + [f"model {m}" for m in measures] \
             + [f"ours {m}" for m in measures] + [f"gap {g}" for g in gaps] + sliders
         f.write(",".join(f'"{h}"' for h in head) + "\n")
         for r in rows:
-            vals = [r["name"], r["sex"], r["height_m"], r["mass_kg"], r["rms_cm"]] \
+            extra_vals = ([r.get("body_fat", "")] if has_body_fat else [])
+            if has_layers:
+                ly = r.get("body_layers") or {}
+                extra_vals += [ly.get("tone", ""), ly.get("brawn", ""), ly.get("flesh", "")]
+            vals = [r["name"], r["sex"], r["height_m"], r["mass_kg"], r["rms_cm"]] + extra_vals \
                 + [r["model"][m] for m in measures] + [r["ours"][m] for m in measures] \
                 + [r["gaps"][g] for g in gaps] + [r["sliders"][s] for s in sliders]
             f.write(",".join(f'"{v}"' if isinstance(v, str) else f"{v}" for v in vals) + "\n")
@@ -434,6 +740,18 @@ def summarise(names, out):
                      + f" | {', '.join(r['at_limit']) or '-'} |")
     lines.append("| **average** | " + " | ".join(
         f"{sum(r['gaps'][g] for r in rows) / len(rows):.2f}" for g in gaps) + " | |")
+    if has_layers:
+        lines += ["", "Estimated body layers (`--auto-layers`):", "",
+                  "| body | body_fat | tone | brawn | flesh |",
+                  "|---|---|---|---|---|"]
+        for r in rows:
+            ly = r.get("body_layers")
+            if ly:
+                bf = r.get("body_fat", 0.0)
+                lines.append(
+                    f"| {r['name']} | {bf:.3f} | {ly.get('tone', 0.0):.2f} | "
+                    f"{ly.get('brawn', 0.0):+.2f} | {ly.get('flesh', 0.0):+.2f} |"
+                )
     lines += ["", "Largest measure differences (model vs ours):", ""]
     diffs = []
     for r in rows:
@@ -454,7 +772,11 @@ def main():
     ap.add_argument("--name", help="preset name for a single model (default: the file name)")
     ap.add_argument("--sex", help="woman, man, or 0..1 (default: the fit decides)")
     ap.add_argument("--height", type=float, help="real height in metres, if the model's units are odd")
-    ap.add_argument("--fat", type=float, default=0.25, help="body fat fraction (sets mass, not shape)")
+    ap.add_argument("--fat", type=float, default=None,
+                    help="body fat fraction (sets mass, not shape; default 0.25 unless --auto-layers is set)")
+    ap.add_argument("--auto-layers", action="store_true",
+                    help="infer realistic body_fat and per-region BodyLayers from the source profile "
+                         "(an explicit --fat still overrides the estimated body_fat)")
     ap.add_argument("--out", help="folder for the presets (default: ~/Foreplay Bodies)")
     ap.add_argument("--wrap", action="store_true",
                     help="also copy the model's surface shape onto our body (NAME.fpwrap); "
@@ -478,9 +800,18 @@ def main():
                          "only your own face, or with permission")
     ap.add_argument("--face-warp", action="store_true",
                     help="with --face (implied), also write bounded dense face residual offsets (NAME.fpfacewarp)")
+    ap.add_argument("--extract-textures", action="store_true",
+                    help="for GLB/glTF inputs, also extract embedded/linked PBR textures and surface manifest into OUT/NAME-textures")
+    ap.add_argument("--bake-maps", nargs="?", const=512, type=int, default=None, metavar="SIZE",
+                    help="for GLB/glTF inputs, extract surface assets (including binary surface_mesh.fpsm) "
+                         "and bake albedo, OpenGL normal, SRMF, 16-bit displacement, and 2x2 contact sheet at SIZE×SIZE (default: 512)")
     ap.add_argument("--yes", action="store_true", help="skip the adults-only question")
     ap.add_argument("--no-open", action="store_true", help="don't open the picture")
     a = ap.parse_args()
+    if a.bake_maps is not None and not (16 <= a.bake_maps <= 4096):
+        ap.error("--bake-maps SIZE must be in 16..=4096")
+    if a.auto_layers and a.fat is not None:
+        print(f"Note: explicit --fat {a.fat:.3f} overrides the body_fat estimated by --auto-layers.")
     if a.face_warp:
         a.face = True
     if a.face and a.wrap:
@@ -530,6 +861,11 @@ def main():
             print(f"Face warp: {out / (names[0] + '.fpfacewarp')}")
         if a.wrap:
             print(f"Wrap: {out / (names[0] + '.fpwrap')}")
+        if a.bake_maps is not None:
+            print(f"Bake sheet: {out / (names[0] + '-bake-sheet.png')}")
+            print(f"Bake maps: {out / (names[0] + '-albedo.png')}, {out / (names[0] + '-normal.png')}, "
+                  f"{out / (names[0] + '-srmf.png')}, {out / (names[0] + '-disp16.png')}, "
+                  f"{out / (names[0] + '-disp16.raw')}")
         if not a.no_open:
             open_file(pic)
 

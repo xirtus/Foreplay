@@ -115,7 +115,8 @@ fn vs_grass(v: GVIn) -> GVOut {
     // wind gust waves + radial trample (mst_ground_system), scaled to the plant height
     let hf = clamp(v.pos.y, 0.0, 1.0);
     let flex = inst.bounds_wind.z;
-    let wv = u_frame.wind_vec_strength.xyz;
+    let air = local_wind(root.xz, 0.55 * masks_at(root.xz).a);
+    let wv = vec3f(air.x, 0.0, air.y);
     let tsec = u_frame.camera_pos_time.w;
     var disp = eval_wind_gust(root, hf, wv, tsec, inst.bounds_wind.w) * flex * clamp(H / 0.45, 0.2, 1.6);
     let tr = eval_trample(root, hf, flex);

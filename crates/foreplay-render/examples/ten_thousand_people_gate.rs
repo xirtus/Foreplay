@@ -149,6 +149,8 @@ struct GateMetricsReport {
     pose_atlas_bytes: u64,
     unified_3d_mesh_bytes: u64,
     instance_buffers_bytes: u64,
+    instances_3d_bytes: u64,
+    pending_3d_bytes: u64,
     archetypes: Vec<ArchetypeSummary>,
     scaling_sweep: Vec<ScalingRow>,
     overview_10k_gpu_ms: f64,
@@ -690,12 +692,14 @@ fn main() {
     .expect("CrowdRenderer creation must succeed on Metal");
 
     println!(
-        "Built {} archetypes in {:.1} ms | PoseAtlas={:.1} KiB | 3D Meshes={:.2} MiB | InstanceBufs={:.2} MiB | ImpostorAtlas={:.2} MiB (baked in {:.1} ms)",
+        "Built {} archetypes in {:.1} ms | PoseAtlas={:.1} KiB | 3D Meshes={:.2} MiB | InstanceBufs={:.2} MiB (3d={:.2} + pending={:.2} + imp) | ImpostorAtlas={:.2} MiB (baked in {:.1} ms)",
         bank.len(),
         archetype_build_ms,
         renderer.pose_atlas_bytes() as f64 / 1024.0,
         renderer.total_3d_mesh_bytes() as f64 / (1024.0 * 1024.0),
         renderer.instance_buffers_bytes() as f64 / (1024.0 * 1024.0),
+        renderer.instances_3d_bytes() as f64 / (1024.0 * 1024.0),
+        renderer.pending_3d_bytes() as f64 / (1024.0 * 1024.0),
         renderer.impostor_atlas().vram_bytes as f64 / (1024.0 * 1024.0),
         renderer.impostor_atlas().bake_ms,
     );
@@ -1072,6 +1076,27 @@ fn main() {
         isolate_view_passes(&renderer, device, queue, "closeup", &cam_closeup),
     ];
 
+    // Fill-vs-vertex tripwire: compare closeup @ 1280x720 vs 640x360 (4x fewer pixels).
+    renderer.resize(device, WALK_WIDTH, WALK_HEIGHT);
+    let cam_closeup_half = make_camera(
+        Vec3::new(0.24, 1.44, 2.02),
+        Vec3::new(0.0, 1.32, 0.0),
+        42.0,
+        WALK_WIDTH,
+        WALK_HEIGHT,
+    );
+    let closeup_half_ms = measure_renderer_median_ms(
+        &renderer,
+        device,
+        queue,
+        &cam_closeup_half,
+        RenderMode::FastMultiTier,
+    );
+    println!(
+        "  [Fill-vs-Vert tripwire] closeup 1280x720={closeup_10k_gpu_ms:.2}ms vs 640x360={closeup_half_ms:.2}ms (ratio={:.2}x)",
+        closeup_10k_gpu_ms / closeup_half_ms.max(1e-4),
+    );
+
     // 5. 24-Frame Walk-In Sequence (`100 m -> 1.6 m` through 10,000 people @ 640x360 + 1920x720 strip).
     renderer.resize(device, WALK_WIDTH, WALK_HEIGHT);
     let mut walk_frames_rgba: Vec<Vec<u8>> = Vec::with_capacity(24);
@@ -1192,6 +1217,8 @@ fn main() {
         pose_atlas_bytes: renderer.pose_atlas_bytes(),
         unified_3d_mesh_bytes: renderer.total_3d_mesh_bytes(),
         instance_buffers_bytes: renderer.instance_buffers_bytes(),
+        instances_3d_bytes: renderer.instances_3d_bytes(),
+        pending_3d_bytes: renderer.pending_3d_bytes(),
         archetypes: archetype_summaries,
         scaling_sweep: scaling_rows,
         overview_10k_gpu_ms,

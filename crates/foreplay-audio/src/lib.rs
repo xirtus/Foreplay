@@ -1,6 +1,7 @@
 pub mod acoustic_raytrace;
 pub mod causal_chirplet;
 pub mod codecs;
+pub mod crowd_murmur;
 pub mod effects;
 pub mod fernbank_soundscape;
 pub mod fluid_flux_audio;
@@ -17,7 +18,86 @@ pub mod procedural_synth;
 pub mod spatial3d;
 pub mod train_voice;
 pub mod timeline;
+pub mod voice_daemon;
 pub mod voice_stream;
+pub mod voice_wire;
+
+/// Fast rational `tanh(x)` (`[7/6]` Padé on `[-3, 3]`, max abs error `< 1.5e-6`, exact at `±Inf`/`NaN`).
+#[inline]
+pub(crate) fn fast_tanh_f32(x: f32) -> f32 {
+    if !x.is_finite() {
+        return if x.is_nan() { x } else { x.signum() };
+    }
+    let ax = x.abs();
+    if ax <= 3.0 {
+        let x2 = x * x;
+        let num = x * (((x2 + 378.0) * x2 + 17_325.0) * x2 + 135_135.0);
+        let den = ((28.0 * x2 + 3_150.0) * x2 + 62_370.0) * x2 + 135_135.0;
+        num / den
+    } else if ax >= 9.0 {
+        x.signum()
+    } else {
+        x.tanh()
+    }
+}
+
+/// Fast rational `tan(PI * u)` for normalized filter cutoff `u = fc / sr` in `(0, 0.45]`
+/// (`[5/4]` Padé with single half-angle reduction for `u > 0.25`, max abs error `< 2e-6`).
+#[inline]
+pub(crate) fn fast_tan_pi_f32(u: f32) -> f32 {
+    #[inline]
+    fn pade54(x: f32) -> f32 {
+        let x2 = x * x;
+        let x4 = x2 * x2;
+        x * (945.0 - 105.0 * x2 + x4) / (945.0 - 420.0 * x2 + 15.0 * x4)
+    }
+    let x = std::f32::consts::PI * u;
+    if u <= 0.25 {
+        pade54(x)
+    } else {
+        let t = pade54(0.5 * x);
+        (2.0 * t) / (1.0 - t * t)
+    }
+}
+
+/// Fast `(sin(p), cos(p))` for `p` in `[0, TAU)` (octant-reduced minimax, max error `< 1e-6`).
+#[inline]
+pub(crate) fn fast_sin_cos_tau(p: f32) -> (f32, f32) {
+    use std::f32::consts::{FRAC_2_PI, FRAC_PI_2};
+    let q = (p * FRAC_2_PI + 0.5).floor();
+    let r = p - q * FRAC_PI_2;
+    let r2 = r * r;
+    let s = r * (1.0 + r2 * (-0.166_666_57 + r2 * (0.008_332_16 - 0.000_195_15 * r2)));
+    let c = 1.0 + r2 * (-0.5 + r2 * (0.041_666_46 + r2 * (-0.001_388_73 + 0.000_024_43 * r2)));
+    match (q as i32) & 3 {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    }
+}
+
+/// Fast `atan2(y, x)` (rational minimax, max error `< 1e-4 rad`, safe at `(0, 0)`).
+#[inline]
+pub(crate) fn fast_atan2_f32(y: f32, x: f32) -> f32 {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let ax = x.abs();
+    let ay = y.abs();
+    if ax == 0.0 && ay == 0.0 {
+        return 0.0;
+    }
+    let swap = ay > ax;
+    let z = if swap { ax / ay } else { ay / ax };
+    let z2 = z * z;
+    let mut a = z * (0.999_866 + z2 * (-0.330_299_5 + z2 * (0.180_141 + z2 * (-0.085_133 + 0.020_835_1 * z2))));
+    if swap {
+        a = FRAC_PI_2 - a;
+    }
+    if x < 0.0 {
+        a = PI - a;
+    }
+    if y < 0.0 { -a } else { a }
+}
 
 pub use acoustic_raytrace::{
     AcousticEnvironmentSample, AcousticFilterParams, AcousticRaytraceMixer,
@@ -26,6 +106,7 @@ pub use codecs::{
     AudioCodecError, DecodedAudioAsset, ResampleQuality, decode_audio_bytes, decode_raw_pcm_i16,
     encode_pcm_wav_i16, resample_interleaved_stereo, resample_interleaved_stereo_with_quality,
 };
+pub use crowd_murmur::{CROWD_MURMUR_MAX_GAIN, CrowdMoodHistogram, CrowdMurmurBed};
 pub use effects::{
     AudioEffect, AudioEffectAmplify, AudioEffectBandPassFilter, AudioEffectCapture,
     AudioEffectChorus, AudioEffectCompressor, AudioEffectDelay, AudioEffectEq3Band,
@@ -54,8 +135,8 @@ pub use interactive::{
 pub use band_voice::BandStem;
 pub use train_voice::TrainTelemetry;
 pub use island_soundscape::{
-    EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape, MAX_ACTIVE_VOICES,
-    StepSurface, VoiceEffort,
+    AcousticPulse, EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape,
+    MAX_ACTIVE_VOICES, PULSE_SOURCE_RECORDED, PULSE_SOURCE_STREAMING, StepSurface, VoiceEffort,
 };
 pub use physical_metasound::*;
 pub use procedural_synth::{SkateFoleySynth, SpatialPanner3D, SpectrumAnalyzer32};
@@ -64,9 +145,24 @@ pub use spatial3d::{
     AttenuationModel, AudioListener3D, AudioStreamPlayer3D, ReverbBusSend, SpatialAudioFrame,
 };
 pub use timeline::{AudioClip, AudioTimeline, AudioTimelineTrack, SAMPLE_RATE};
+pub use voice_daemon::{
+    DAEMON_FRAME_HEADER_BYTES, DAEMON_PROTO_MAGIC, DEFAULT_MAX_PREWARM_JOBS, DaemonError,
+    DaemonFrameHeader, DaemonMessage, MAX_DAEMON_PAYLOAD_BYTES, MSG_AUDIO, MSG_CANCEL, MSG_DONE,
+    MSG_PING, MSG_PONG, MSG_SHUTDOWN, MSG_SYNTH, PrewarmJob, ResidentVoiceDaemon, SHM_CACHE_LINE,
+    SHM_DATA_OFFSET, SHM_FRAME_HEADER_BYTES, SHM_FRAME_STRIDE_BYTES, SHM_MAGIC, SHM_RING_FRAMES,
+    SHM_SLOT_COUNT, SHM_SLOT_TABLE_OFFSET, SHM_TOTAL_BYTES, SHM_USED_BYTES, SHM_VERSION,
+    ShmHeader, ShmPoolLayout, ShmSlotOffsets, VoiceDaemonClient, VoicePrewarmer, read_daemon_msg,
+    write_daemon_msg,
+};
 pub use voice_stream::{
     DEFAULT_RING_FRAMES, MAX_FRAME_VISEMES, PoppedVoiceFrame, StreamViseme, VOICE_FRAME_SAMPLES,
     VoiceStreamConsumer, VoiceStreamPool, VoiceStreamProducer, voice_stream_channel,
+};
+pub use voice_wire::{
+    LiveContourCursor, LiveContourStreamer, SidecarVoiceConfig, SidecarVoiceRequest,
+    SidecarVoiceTransport, VOICE_WIRE_CHECKSUM_BYTES, VOICE_WIRE_HEADER_BYTES, VOICE_WIRE_MAGIC,
+    VOICE_WIRE_VERSION, VOICE_WIRE_VISEME_BYTES, VoiceStreamCache, VoiceWireCodec, VoiceWireError,
+    decode_frame_from_reader, encode_frame, stream_wire_into_producer, voice_cache_key,
 };
 
 use std::collections::BTreeMap;
@@ -1074,5 +1170,50 @@ mod tests {
         }
         assert_eq!(zones.last_state().sends.as_ptr(), sends_ptr);
         assert_eq!(zones.last_state().sends.capacity(), sends_cap);
+    }
+
+    #[test]
+    fn fast_dsp_transcendentals_match_libm_within_tight_bounds() {
+        // fast_tanh_f32: exact at NaN/Inf, < 2e-6 on [-10, 10]
+        assert!(fast_tanh_f32(f32::NAN).is_nan());
+        assert_eq!(fast_tanh_f32(f32::INFINITY), 1.0);
+        assert_eq!(fast_tanh_f32(f32::NEG_INFINITY), -1.0);
+        let mut max_tanh_err = 0.0_f32;
+        for i in -1000..=1000 {
+            let x = (i as f32) * 0.01;
+            max_tanh_err = max_tanh_err.max((fast_tanh_f32(x) - x.tanh()).abs());
+        }
+        assert!(max_tanh_err < 2e-6, "max_tanh_err={max_tanh_err:.3e}");
+
+        // fast_tan_pi_f32: < 1e-6 relative error (near 6.31 at u=0.45) across u in (0, 0.45]
+        let mut max_tan_rel_err = 0.0_f32;
+        for i in 1..=450 {
+            let u = (i as f32) * 0.001;
+            let want = (std::f32::consts::PI * u).tan();
+            let rel = (fast_tan_pi_f32(u) - want).abs() / want.abs().max(1.0);
+            max_tan_rel_err = max_tan_rel_err.max(rel);
+        }
+        assert!(max_tan_rel_err < 1e-6, "max_tan_rel_err={max_tan_rel_err:.3e}");
+
+        // fast_sin_cos_tau: < 2e-6 across [0, TAU)
+        let mut max_sc_err = 0.0_f32;
+        for i in 0..1024 {
+            let p = std::f32::consts::TAU * (i as f32) / 1024.0;
+            let (s, c) = fast_sin_cos_tau(p);
+            let (ws, wc) = p.sin_cos();
+            max_sc_err = max_sc_err.max((s - ws).abs()).max((c - wc).abs());
+        }
+        assert!(max_sc_err < 2e-6, "max_sc_err={max_sc_err:.3e}");
+
+        // fast_atan2_f32: < 1e-4 rad across all quadrants + (0, 0)
+        assert_eq!(fast_atan2_f32(0.0, 0.0), 0.0);
+        let mut max_at_err = 0.0_f32;
+        for i in 0..1024 {
+            let a = std::f32::consts::TAU * (i as f32) / 1024.0;
+            let (y, x) = a.sin_cos();
+            let err = (fast_atan2_f32(y, x) - y.atan2(x)).abs();
+            max_at_err = max_at_err.max(err);
+        }
+        assert!(max_at_err < 1e-4, "max_at_err={max_at_err:.3e}");
     }
 }

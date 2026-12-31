@@ -48,7 +48,12 @@ use foreplay_persona::{
     PersonaLodTier, PersonaSkinAlbedoSwatch, PersonaSkinRegion, PersonaSkinSurfaceSpec,
     SkinComplexionParams,
 };
-use foreplay_render::{PersonaGpuFrameDispatch, PersonaMeshInput, WgpuRenderDevice};
+use foreplay_render::{
+    PersonaAuthoredSkinChannels, PersonaCameraOverride, PersonaGpuFrameDispatch, PersonaMeshInput,
+    PersonaStudioLightingOverride, WgpuRenderDevice,
+    persona_person_gpu::{PersonGpuRenderOptions, render_person_surface_maps_rgba},
+    persona_portrait::PortraitLookdevPreset,
+};
 
 /// The canonical MPL-2.0 body-base loader/evaluator also used by the Player
 /// (`foreplay-player/src/portable_persona/glb.rs`). The Studio preview
@@ -722,6 +727,10 @@ pub struct SkinPreviewTextures {
     pub normal_rgba: Vec<u8>,
     /// Linear RGBA8: R specular, G roughness, B microcavity, A flush.
     pub srmf_rgba: Vec<u8>,
+    /// Linear RGBA8: R vellus peach-fuzz sheen mask (`t_authored_fuzz`).
+    pub fuzz_rgba: Vec<u8>,
+    /// Linear RGBA8: RGB dermal scatter mean free path scale (`t_authored_mfp`).
+    pub mean_free_path_rgba: Vec<u8>,
     /// Digest of the underlying `PersonaSkinSurface` manifest (source of truth
     /// for the synthesized channels).
     pub surface_digest_sha256: String,
@@ -877,6 +886,8 @@ fn synthesize_skin_preview_textures(
         || surface.channels.roughness.len() != count
         || surface.channels.microcavity.len() != count
         || surface.channels.flush.len() != count
+        || surface.channels.vellus.len() != count
+        || surface.channels.microsulci.len() != count
     {
         return Err(
             "skin synthesis returned channel lengths that do not match its size".to_owned(),
@@ -916,12 +927,25 @@ fn synthesize_skin_preview_textures(
         ]);
     }
     let mut srmf_rgba = Vec::with_capacity(count * 4);
+    let mut fuzz_rgba = Vec::with_capacity(count * 4);
+    let mut mean_free_path_rgba = Vec::with_capacity(count * 4);
     for index in 0..count {
+        let cavity = surface.channels.microcavity[index].clamp(0.0, 1.0);
+        let flush = surface.channels.flush[index].clamp(0.0, 1.0);
+        let sulci = surface.channels.microsulci[index].clamp(0.0, 1.0);
         srmf_rgba.extend_from_slice(&[
             quantize_byte(surface.channels.specular[index]),
             quantize_byte(surface.channels.roughness[index]),
-            quantize_byte(surface.channels.microcavity[index]),
-            quantize_byte(surface.channels.flush[index]),
+            quantize_byte(cavity),
+            quantize_byte(flush),
+        ]);
+        fuzz_rgba.extend_from_slice(&[quantize_byte(surface.channels.vellus[index]), 0, 0, 255]);
+        let mfp_base = (0.94 - 0.16 * cavity - 0.08 * sulci + 0.06 * flush).clamp(0.55, 1.0);
+        mean_free_path_rgba.extend_from_slice(&[
+            quantize_byte((mfp_base * 1.04).clamp(0.55, 1.0)),
+            quantize_byte((mfp_base * 0.88).clamp(0.45, 1.0)),
+            quantize_byte((mfp_base * 0.72).clamp(0.35, 1.0)),
+            255,
         ]);
     }
     let manifest = surface.manifest();
@@ -930,6 +954,8 @@ fn synthesize_skin_preview_textures(
         albedo_rgba,
         normal_rgba,
         srmf_rgba,
+        fuzz_rgba,
+        mean_free_path_rgba,
         surface_digest_sha256: manifest.digest_sha256,
         pore_grid: surface.pore_grid,
         seed: spec.seed,
@@ -1082,6 +1108,11 @@ pub fn render_preview_rgba_look_from_runtime_look(
     )
 }
 
+fn preview_gpu_device() -> &'static WgpuRenderDevice {
+    static GPU: OnceLock<WgpuRenderDevice> = OnceLock::new();
+    GPU.get_or_init(WgpuRenderDevice::new_or_fallback)
+}
+
 /// Renders a macro-derived preview frame (Humanoit macro evaluation in Studio
 /// GLB vertex order) through the same clay/skin renderer.
 pub fn render_macro_preview_rgba_look(
@@ -1110,6 +1141,41 @@ pub fn render_macro_preview_rgba_look(
     )
 }
 
+/// Renders a macro-derived preview frame with explicit camera and studio
+/// lighting overrides.
+#[allow(clippy::too_many_arguments)]
+pub fn render_macro_preview_rgba_with_lookdev(
+    base: &MhrPreviewBase,
+    preview: &SuperPersonaMacroPreview,
+    width: u32,
+    height: u32,
+    look: PreviewLook,
+    skin_texture_size: u32,
+    camera: Option<&PersonaCameraOverride>,
+    lighting: Option<&PersonaStudioLightingOverride>,
+) -> Result<Vec<u8>, String> {
+    if preview.triangle_count != base.triangle_count() {
+        return Err(format!(
+            "macro preview has {} triangles but the base has {}",
+            preview.triangle_count,
+            base.triangle_count()
+        ));
+    }
+    render_preview_vertices_look_with_pelvis(
+        base,
+        &preview.vertices,
+        width,
+        height,
+        look,
+        skin_texture_size,
+        None,
+        None,
+        None,
+        camera,
+        lighting,
+    )
+}
+
 fn render_preview_vertices_look(
     base: &MhrPreviewBase,
     vertices: &[Vec3],
@@ -1127,6 +1193,8 @@ fn render_preview_vertices_look(
         look,
         skin_texture_size,
         look_params,
+        None,
+        None,
         None,
         None,
     )
@@ -1179,6 +1247,41 @@ pub fn render_preview_rgba_with_pelvis_and_complexion(
     )>,
     complexion_override: Option<&SkinComplexionParams>,
 ) -> Result<Vec<u8>, String> {
+    render_preview_rgba_with_lookdev(
+        base,
+        preview,
+        width,
+        height,
+        look,
+        skin_texture_size,
+        look_params,
+        pelvis,
+        complexion_override,
+        None,
+        None,
+    )
+}
+
+/// Renders a body preview with optional pelvic stitching, live complexion, and
+/// explicit GPU camera and studio lighting overrides.
+#[allow(clippy::too_many_arguments)]
+pub fn render_preview_rgba_with_lookdev(
+    base: &MhrPreviewBase,
+    preview: &SuperPersonaPreview,
+    width: u32,
+    height: u32,
+    look: PreviewLook,
+    skin_texture_size: u32,
+    look_params: Option<&RuntimeLookPreviewParams>,
+    pelvis: Option<(
+        &crate::super_persona_pelvis::StudioPelvicSurfaceConfig,
+        &foreplay_physiology::PelvicTissueDrive,
+        Option<&[(bevy_math::Quat, Option<Vec3>)]>,
+    )>,
+    complexion_override: Option<&SkinComplexionParams>,
+    camera: Option<&PersonaCameraOverride>,
+    lighting: Option<&PersonaStudioLightingOverride>,
+) -> Result<Vec<u8>, String> {
     if preview.triangle_count != base.triangle_count() {
         return Err(format!(
             "preview has {} triangles but the base has {}",
@@ -1196,7 +1299,45 @@ pub fn render_preview_rgba_with_pelvis_and_complexion(
         look_params,
         pelvis,
         complexion_override,
+        camera,
+        lighting,
     )
+}
+
+/// Renders a live [`foreplay_people::Person`] directly through the Persona GPU
+/// pipeline without requiring a local MHR starter GLB.
+pub fn render_biological_person_preview_rgba(
+    person: &foreplay_people::Person,
+    flex: Option<&foreplay_people::VoluntaryFlex>,
+    complexion: &SkinComplexionParams,
+    camera: &PersonaCameraOverride,
+    lighting: &PersonaStudioLightingOverride,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        return Err(format!(
+            "biological preview render size {width}x{height} is outside 1..=4096"
+        ));
+    }
+    let opts = PersonGpuRenderOptions {
+        width,
+        height,
+        camera: *camera,
+        lookdev: PortraitLookdevPreset::StudioNeutral,
+        lighting_override: Some(*lighting),
+        complexion: *complexion,
+        disp_scale: 1.0,
+    };
+    let rgba = render_person_surface_maps_rgba(preview_gpu_device(), person, flex, None, &opts)?;
+    let expected = width as usize * height as usize * 4;
+    if rgba.len() != expected {
+        return Err(format!(
+            "biological preview renderer returned {} RGBA bytes, expected {expected}",
+            rgba.len()
+        ));
+    }
+    Ok(rgba)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1214,6 +1355,8 @@ fn render_preview_vertices_look_with_pelvis(
         Option<&[(bevy_math::Quat, Option<Vec3>)]>,
     )>,
     complexion_override: Option<&SkinComplexionParams>,
+    camera: Option<&PersonaCameraOverride>,
+    lighting: Option<&PersonaStudioLightingOverride>,
 ) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
         return Err(format!(
@@ -1301,11 +1444,26 @@ fn render_preview_vertices_look_with_pelvis(
         srmf_rgba: textures
             .as_ref()
             .map(|textures| (textures.srmf_rgba.as_slice(), textures.size, textures.size)),
-        authored_skin: None,
+        authored_skin: textures
+            .as_ref()
+            .map(|textures| PersonaAuthoredSkinChannels {
+                metallic_rgba: None,
+                fuzz_rgba: Some((textures.fuzz_rgba.as_slice(), textures.size, textures.size)),
+                mean_free_path_rgba: Some((
+                    textures.mean_free_path_rgba.as_slice(),
+                    textures.size,
+                    textures.size,
+                )),
+            }),
     };
-    static GPU: OnceLock<WgpuRenderDevice> = OnceLock::new();
-    let device = GPU.get_or_init(WgpuRenderDevice::new_or_fallback);
-    let rgba = device.render_persona_mesh_offscreen_rgba(&dispatch, &mesh, width, height)?;
+    let rgba = preview_gpu_device().render_persona_mesh_with_camera_and_lighting_rgba(
+        &dispatch,
+        &mesh,
+        width,
+        height,
+        camera,
+        lighting,
+    )?;
     let expected = width as usize * height as usize * 4;
     if rgba.len() != expected {
         return Err(format!(
@@ -1667,6 +1825,26 @@ mod tests {
         assert_eq!(small.albedo_rgba.len(), count * 4);
         assert_eq!(small.normal_rgba.len(), count * 4);
         assert_eq!(small.srmf_rgba.len(), count * 4);
+        assert_eq!(small.fuzz_rgba.len(), count * 4);
+        assert_eq!(small.mean_free_path_rgba.len(), count * 4);
+        assert!(
+            small
+                .fuzz_rgba
+                .chunks_exact(4)
+                .any(|pixel| pixel[0] != small.fuzz_rgba[0])
+        );
+        assert!(
+            small
+                .mean_free_path_rgba
+                .chunks_exact(4)
+                .any(|pixel| pixel[0] != small.mean_free_path_rgba[0])
+        );
+        for pixel in small.fuzz_rgba.chunks_exact(4) {
+            assert_eq!(pixel[3], 255);
+        }
+        for pixel in small.mean_free_path_rgba.chunks_exact(4) {
+            assert_eq!(pixel[3], 255);
+        }
         assert!(
             small
                 .albedo_rgba
@@ -1699,6 +1877,8 @@ mod tests {
         assert_eq!(small.albedo_rgba, again.albedo_rgba);
         assert_eq!(small.normal_rgba, again.normal_rgba);
         assert_eq!(small.srmf_rgba, again.srmf_rgba);
+        assert_eq!(small.fuzz_rgba, again.fuzz_rgba);
+        assert_eq!(small.mean_free_path_rgba, again.mean_free_path_rgba);
 
         // Sizes outside 64..=1024 are rejected (sane memory/time bound).
         assert!(skin_preview_textures(32).is_err());
@@ -2381,5 +2561,227 @@ mod tests {
         let json = std::fs::read_to_string(&path).unwrap();
         let spec = foreplay_persona::mhpkg_look::MhpkgLookSpec::from_json_str(&json).unwrap();
         spec.to_runtime_look()
+    }
+
+    fn synthetic_cube_preview_base() -> MhrPreviewBase {
+        let (hx, hy, hz) = (0.32_f32, 0.45_f32, 0.36_f32);
+        let cy = 0.90_f32;
+        let positions = [
+            // Front (+Z)
+            [-hx, cy - hy, hz], [hx, cy - hy, hz], [hx, cy + hy, hz], [-hx, cy + hy, hz],
+            // Back (-Z)
+            [hx, cy - hy, -hz], [-hx, cy - hy, -hz], [-hx, cy + hy, -hz], [hx, cy + hy, -hz],
+            // Right (+X)
+            [hx, cy - hy, hz], [hx, cy - hy, -hz], [hx, cy + hy, -hz], [hx, cy + hy, hz],
+            // Left (-X)
+            [-hx, cy - hy, -hz], [-hx, cy - hy, hz], [-hx, cy + hy, hz], [-hx, cy + hy, -hz],
+            // Top (+Y)
+            [-hx, cy + hy, hz], [hx, cy + hy, hz], [hx, cy + hy, -hz], [-hx, cy + hy, -hz],
+            // Bottom (-Y)
+            [-hx, cy - hy, -hz], [hx, cy - hy, -hz], [hx, cy - hy, hz], [-hx, cy - hy, hz],
+        ];
+        let normals = [
+            [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0], [0.0, 0.0, -1.0], [0.0, 0.0, -1.0], [0.0, 0.0, -1.0],
+            [1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0], [0.0, -1.0, 0.0], [0.0, -1.0, 0.0], [0.0, -1.0, 0.0],
+        ];
+        let uvs = [
+            [0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0],
+            [0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0],
+            [0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0],
+            [0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0],
+            [0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0],
+            [0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0],
+        ];
+        let indices: [u16; 36] = [
+            0, 1, 2, 0, 2, 3,
+            4, 5, 6, 4, 6, 7,
+            8, 9, 10, 8, 10, 11,
+            12, 13, 14, 12, 14, 15,
+            16, 17, 18, 16, 18, 19,
+            20, 21, 22, 20, 22, 23,
+        ];
+        let glb = synthetic_glb_with_attributes(&positions, &indices, Some(&normals), Some(&uvs));
+        MhrPreviewBase::from_glb_bytes(&glb).expect("synthetic cube GLB parses")
+    }
+
+    #[test]
+    fn lookdev_camera_and_lighting_change_preview_gpu_pixels() {
+        use crate::super_persona_lookdev::{StudioLensPreset, StudioLightRigPreset, StudioLookdevRig};
+
+        let base = match local_mhr_starter_for_test() {
+            Some(path) => MhrPreviewBase::load(&path).expect("load MHR starter"),
+            None => synthetic_cube_preview_base(),
+        };
+        let preview = base
+            .evaluate_preview(&BodyControlState::default(), 1)
+            .expect("evaluate preview");
+
+        let mut rig = StudioLookdevRig::default();
+        rig.yaw_deg = 22.0;
+        rig.pitch_deg = 8.0;
+
+        rig.set_lens_preset(StudioLensPreset::Wide35mm);
+        let cam_35 = rig.to_camera_override();
+        let light_default = rig.to_lighting_override();
+        let rgba_35 = render_preview_rgba_with_lookdev(
+            &base,
+            &preview,
+            128,
+            128,
+            PreviewLook::Clay,
+            128,
+            None,
+            None,
+            None,
+            Some(&cam_35),
+            Some(&light_default),
+        )
+        .expect("render 35mm preview");
+
+        rig.set_lens_preset(StudioLensPreset::Telephoto135mm);
+        let cam_135 = rig.to_camera_override();
+        let rgba_135 = render_preview_rgba_with_lookdev(
+            &base,
+            &preview,
+            128,
+            128,
+            PreviewLook::Clay,
+            128,
+            None,
+            None,
+            None,
+            Some(&cam_135),
+            Some(&light_default),
+        )
+        .expect("render 135mm preview");
+
+        let lens_changed = rgba_35
+            .chunks_exact(4)
+            .zip(rgba_135.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            lens_changed > 20,
+            "35mm vs 135mm must change preview GPU pixels (changed {lens_changed} px)"
+        );
+
+        rig.set_light_preset(StudioLightRigPreset::RembrandtWarm);
+        let light_rembrandt = rig.to_lighting_override();
+        let rgba_rembrandt = render_preview_rgba_with_lookdev(
+            &base,
+            &preview,
+            128,
+            128,
+            PreviewLook::Clay,
+            128,
+            None,
+            None,
+            None,
+            Some(&cam_135),
+            Some(&light_rembrandt),
+        )
+        .expect("render RembrandtWarm preview");
+
+        rig.set_light_preset(StudioLightRigPreset::DaylightNeutral);
+        let light_daylight = rig.to_lighting_override();
+        let rgba_daylight = render_preview_rgba_with_lookdev(
+            &base,
+            &preview,
+            128,
+            128,
+            PreviewLook::Clay,
+            128,
+            None,
+            None,
+            None,
+            Some(&cam_135),
+            Some(&light_daylight),
+        )
+        .expect("render DaylightNeutral preview");
+
+        let light_changed = rgba_rembrandt
+            .chunks_exact(4)
+            .zip(rgba_daylight.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            light_changed > 100,
+            "RembrandtWarm vs DaylightNeutral must change preview GPU pixels (changed {light_changed} px)"
+        );
+    }
+
+    #[test]
+    fn biological_person_preview_renders_distinct_archetype_and_flex() {
+        use crate::super_persona_body_studio::BiologicalBodyStudioState;
+        use crate::super_persona_lookdev::StudioLookdevRig;
+        use foreplay_people::{BodyArchetype, VoluntaryFlex};
+
+        let rig = StudioLookdevRig::default();
+        let camera = rig.to_camera_override();
+        let lighting = rig.to_lighting_override();
+        let complexion = SkinComplexionParams::default();
+
+        let mut power_state = BiologicalBodyStudioState::default();
+        power_state.apply_archetype(BodyArchetype::Powerlifter);
+        power_state.apply_flex_preset(VoluntaryFlex::DOUBLE_BICEPS);
+        let power_person = power_state
+            .build_preview_person(1)
+            .expect("build Powerlifter preview person");
+        let power_flex = power_state.to_voluntary_flex();
+        let power_rgba = render_biological_person_preview_rgba(
+            &power_person,
+            Some(&power_flex),
+            &complexion,
+            &camera,
+            &lighting,
+            128,
+            128,
+        )
+        .expect("render Powerlifter biological preview");
+
+        let mut lean_state = BiologicalBodyStudioState::default();
+        lean_state.apply_archetype(BodyArchetype::LeanEndurance);
+        lean_state.apply_flex_preset(VoluntaryFlex::RELAXED);
+        let lean_person = lean_state
+            .build_preview_person(1)
+            .expect("build LeanEndurance preview person");
+        let lean_flex = lean_state.to_voluntary_flex();
+        let lean_rgba = render_biological_person_preview_rgba(
+            &lean_person,
+            Some(&lean_flex),
+            &complexion,
+            &camera,
+            &lighting,
+            128,
+            128,
+        )
+        .expect("render LeanEndurance biological preview");
+
+        assert_eq!(power_rgba.len(), 128 * 128 * 4);
+        assert_eq!(lean_rgba.len(), 128 * 128 * 4);
+        let distinct_power: std::collections::BTreeSet<[u8; 3]> = power_rgba
+            .chunks_exact(4)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect();
+        let distinct_lean: std::collections::BTreeSet<[u8; 3]> = lean_rgba
+            .chunks_exact(4)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect();
+        assert!(distinct_power.len() > 16, "Powerlifter render must be non-blank");
+        assert!(distinct_lean.len() > 16, "LeanEndurance render must be non-blank");
+
+        let changed = power_rgba
+            .chunks_exact(4)
+            .zip(lean_rgba.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            changed > 100,
+            "Powerlifter+DOUBLE_BICEPS vs LeanEndurance+RELAXED must produce distinct GPU pixels (changed {changed} px)"
+        );
     }
 }

@@ -333,11 +333,8 @@ impl HyperBatchOracleReport {
         h = fnv1a_u64(h, self.extra_actual as u64);
         h = fnv1a_u64(h, self.parse_errors as u64);
 
-        let candidates: BTreeSet<&str> = self
-            .parity_candidates
-            .iter()
-            .map(String::as_str)
-            .collect();
+        let candidates: BTreeSet<&str> =
+            self.parity_candidates.iter().map(String::as_str).collect();
         h = fnv1a_u64(h, candidates.len() as u64);
         for candidate in candidates {
             h = fnv1a_str(h, candidate);
@@ -941,7 +938,11 @@ fn collect_json_files_recursive(
     Ok(())
 }
 
-fn load_trace_directory(
+/// Recursively reads and parses all `.json` [`OracleTrace`] files under `dir` into a
+/// sorted map keyed by normalized forward-slash relative path.
+///
+/// Strictly read-only; symlinks resolving outside `dir` and non-`.json` files are ignored.
+pub fn load_trace_directory(
     dir: &Path,
 ) -> Result<BTreeMap<String, Result<OracleTrace, String>>, BatchOracleError> {
     let meta = fs::metadata(dir).map_err(|source| BatchOracleError::Io {
@@ -1041,6 +1042,7 @@ pub fn summarize_parity_coverage_readonly(
 
     let mut exact_candidates: BTreeSet<String> = BTreeSet::new();
     let mut normalized_to_candidates: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut registry_row_name_to_candidates: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for candidate in &report.parity_candidates {
         exact_candidates.insert(candidate.clone());
         let norm = normalize_sheet_key(candidate);
@@ -1048,6 +1050,14 @@ pub fn summarize_parity_coverage_readonly(
             .entry(norm)
             .or_default()
             .push(candidate.clone());
+        for row_id in crate::hyper_93_registry::resolve_sheet_to_row_ids(candidate) {
+            if let Some(spec) = crate::hyper_93_registry::lookup_row_spec(row_id) {
+                registry_row_name_to_candidates
+                    .entry(spec.name.to_ascii_lowercase())
+                    .or_default()
+                    .push(candidate.clone());
+            }
+        }
     }
 
     let mut matched_rows = Vec::new();
@@ -1062,17 +1072,22 @@ pub fn summarize_parity_coverage_readonly(
             matched = true;
             consumed_candidates.insert(sid.clone());
         }
-        if !matched && exact_candidates.contains(&row.name) {
+        if exact_candidates.contains(&row.name) {
             matched = true;
             consumed_candidates.insert(row.name.clone());
         }
-        if !matched {
-            let norm = normalize_sheet_key(&row.name);
-            if let Some(cands) = normalized_to_candidates.get(&norm) {
-                matched = true;
-                for c in cands {
-                    consumed_candidates.insert(c.clone());
-                }
+        let norm = normalize_sheet_key(&row.name);
+        if let Some(cands) = normalized_to_candidates.get(&norm) {
+            matched = true;
+            for c in cands {
+                consumed_candidates.insert(c.clone());
+            }
+        }
+        let lower_name = row.name.to_ascii_lowercase();
+        if let Some(cands) = registry_row_name_to_candidates.get(&lower_name) {
+            matched = true;
+            for c in cands {
+                consumed_candidates.insert(c.clone());
             }
         }
 
@@ -1160,12 +1175,12 @@ pub fn validate_report_output_path(
                 path: out_path.to_path_buf(),
             });
         }
-        if let Some(parity_path) = parity_json_path {
-            if resolved_target == best_effort_canonical_path(parity_path) {
-                return Err(BatchOracleError::ForbiddenOutputPath {
-                    path: out_path.to_path_buf(),
-                });
-            }
+        if let Some(parity_path) = parity_json_path
+            && resolved_target == best_effort_canonical_path(parity_path)
+        {
+            return Err(BatchOracleError::ForbiddenOutputPath {
+                path: out_path.to_path_buf(),
+            });
         }
     }
 

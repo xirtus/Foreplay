@@ -245,7 +245,12 @@ impl Swimmer {
     /// ahead, in metres.
     fn plays_on(&mut self, dt: f32) -> f32 {
         let Some(w) = &mut self.water else { return 0.0 };
-        let long = w.long * self.size;
+        let raw_long = w.long * self.size;
+        let long = if raw_long.is_finite() {
+            raw_long.max(1e-4)
+        } else {
+            1.0
+        };
         // A whale takes longer for all of it than a dolphin.
         let quick = (2.6 / long).sqrt().clamp(0.4, 1.6);
         let soft = |rate: f32| 1.0 - (-rate * quick * dt).exp();
@@ -312,10 +317,16 @@ impl Swimmer {
 
     /// On by `dt` seconds towards `place`, in a hurry or not.
     pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let place = if place.is_finite() { place } else { self.at };
         self.time += dt;
         let Stroke {
             fast, slow, turn, ..
         } = self.stroke;
+        let fast = if fast.is_finite() { fast.max(1e-4) } else { 1.0 };
+        let slow = if slow.is_finite() { slow.max(1e-4) } else { 0.5 };
         let on = self.plays_on(dt);
         let off = self.strays(place - self.at, hurry);
         let far = off.length();
@@ -496,7 +507,12 @@ impl Swimmer {
             ..
         } = w;
         let frame = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.tilt);
-        let speed = self.speed / self.size;
+        let safe_size = if self.size.is_finite() {
+            self.size.max(1e-4)
+        } else {
+            1.0
+        };
+        let speed = self.speed / safe_size;
         let mut joints = beat.spine(way, *long, speed, spine, &self.rest, frame, self.at);
         let (trunk, at) = joints[0];
         // Slow ones row a little with their breast fins.
@@ -555,9 +571,23 @@ pub(crate) fn try_out(mut fish: Swimmer, wide: f32) {
     ];
     for (i, place) in places.into_iter().cycle().take(6).enumerate() {
         let mut near = f32::MAX;
-        for _ in 0..60 * 90 {
+        // Scale the simulated leg budget for slow swimmers that drift by turns
+        // (Beat::drifts draws row/drift lengths from [0.4, 1.6] * spells via .fract()).
+        let hurry = i % 2 == 0;
+        let pace = if hurry { fish.stroke.fast } else { fish.stroke.slow }.max(1e-3);
+        let drift_factor = if hurry {
+            1.0
+        } else {
+            fish.water
+                .as_ref()
+                .and_then(|w| w.way.oars)
+                .and_then(|o| o.drifts)
+                .map_or(1.0, |d| 1.0 + 4.0 * d.spells[1] / d.spells[0].max(1e-3))
+        };
+        let secs = 90.0f32.max(fish.at.distance(place) / pace * drift_factor + if drift_factor > 1.0 { 20.0 } else { 0.0 });
+        for _ in 0..(60.0 * secs).ceil() as usize {
             let was = (fish.at, fish.yaw);
-            fish.step(1.0 / 60.0, place, i % 2 == 0);
+            fish.step(1.0 / 60.0, place, hurry);
             assert!(
                 fish.at.distance(was.0) <= 1.2 * fish.stroke.fast / 60.0,
                 "it jumped"
@@ -632,4 +662,140 @@ pub(crate) fn no_jerks(
     }
     println!("{name}: {worst:?}");
     assert!(worst.0 < most, "{name}: {worst:?}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_fish(rises: bool) -> Swimmer {
+        let stroke = Stroke {
+            fast: 3.0,
+            slow: 1.0,
+            rate: 2.0,
+            sweep: 1.4,
+            lag: 0.7,
+            row: 0.4,
+            turn: 2.0,
+            rises,
+        };
+        // 6 spine bones (0..=5) + 2 pectoral fins (6, 7).
+        let rest = vec![
+            vec3(0.0, 0.0, 0.4),
+            vec3(0.0, 0.0, 0.2),
+            vec3(0.0, 0.0, 0.0),
+            vec3(0.0, 0.0, -0.2),
+            vec3(0.0, 0.0, -0.4),
+            vec3(0.0, 0.0, -0.6),
+            vec3(0.15, -0.05, 0.2),
+            vec3(-0.15, -0.05, 0.2),
+        ];
+        Swimmer::new(stroke, rest, Vec3::ZERO, 0.0, 0.0)
+    }
+
+    #[test]
+    fn swimmer_phase_monotonic_and_tail_sweep_nonzero_across_cycle() {
+        for rises in [false, true] {
+            let mut fish = test_fish(rises);
+            let target = vec3(0.0, 0.0, 40.0);
+            let mut prev_phase = fish.phase;
+            let (mut min_x, mut max_x) = (f32::MAX, f32::MIN);
+            let (mut min_y, mut max_y) = (f32::MAX, f32::MIN);
+
+            // Warm up speed so tail sweep reaches full cruise amplitude.
+            for _ in 0..90 {
+                fish.step(1.0 / 60.0, target, true);
+                let delta = (fish.phase - prev_phase).rem_euclid(1.0);
+                assert!(
+                    (0.0..1.0).contains(&fish.phase) && delta > 0.0 && delta < 0.5,
+                    "phase must advance monotonically mod 1: prev={prev_phase} next={} delta={delta}",
+                    fish.phase
+                );
+                prev_phase = fish.phase;
+            }
+
+            // Sample 1 full beat cycle at 2.0 Hz (30 ticks at 60 Hz, take 45 ticks to guarantee full wave).
+            for _ in 0..45 {
+                fish.step(1.0 / 60.0, target, true);
+                let pose = fish.pose();
+                assert_eq!(pose.joints.len(), fish.rest.len());
+                for (q, p) in &pose.joints {
+                    assert!(q.is_finite() && p.is_finite());
+                    assert!((q.length() - 1.0).abs() < 1e-3, "non-unit joint quat: {q:?}");
+                }
+                let (trunk_q, trunk_p) = pose.joints[0];
+                let tail_local = trunk_q.inverse() * (pose.joints[5].1 - trunk_p);
+                min_x = min_x.min(tail_local.x);
+                max_x = max_x.max(tail_local.x);
+                min_y = min_y.min(tail_local.y);
+                max_y = max_y.max(tail_local.y);
+            }
+
+            if rises {
+                assert!(min_y < -0.02 && max_y > 0.02, "expected vertical fluke sweep: {min_y}..{max_y}");
+            } else {
+                assert!(min_x < -0.02 && max_x > 0.02, "expected lateral tail sweep: {min_x}..{max_x}");
+            }
+        }
+    }
+
+    #[test]
+    fn swimmer_survives_degenerate_dt_and_non_finite_targets() {
+        let plain = test_fish(false);
+        let way = &water::REEF_SHARK;
+        let spine = [0.0_f32, 0.2, 0.4, 0.6, 0.8, 0.95];
+        let more = if way.soft.is_some() { soft::ALL } else { 0 };
+        let mut rest: Vec<Vec3> = spine.iter().map(|&s| vec3(0.0, 0.0, 1.0 - 2.0 * s)).collect();
+        rest.push(vec3(0.25, -0.1, 0.4));
+        rest.push(vec3(-0.25, -0.1, 0.4));
+        for k in 0..more {
+            rest.push(vec3(0.0, -0.05, 0.3 - 0.05 * k as f32));
+        }
+        let shark = test_fish(false);
+        let shark = Swimmer::new(shark.stroke, rest, Vec3::ZERO, 0.0, 0.1).by(way, 2.0, &spine);
+
+        for mut fish in [plain, shark] {
+            fish.step(1.0 / 60.0, vec3(0.0, 0.0, 20.0), false);
+            let snap = (fish.at, fish.yaw, fish.tilt, fish.speed, fish.phase, fish.time);
+
+            for bad_dt in [0.0_f32, f32::NAN, f32::NEG_INFINITY, f32::INFINITY, -1.0] {
+                fish.step(bad_dt, vec3(10.0, 0.0, 10.0), true);
+                assert_eq!(
+                    (fish.at, fish.yaw, fish.tilt, fish.speed, fish.phase, fish.time),
+                    snap,
+                    "degenerate dt={bad_dt} must be a no-op"
+                );
+            }
+
+            fish.step(1.0 / 60.0, Vec3::splat(f32::NAN), true);
+            assert!(fish.at.is_finite() && fish.yaw.is_finite() && fish.tilt.is_finite() && fish.speed.is_finite());
+
+            fish.step(10.0, vec3(20.0, 1.0, 5.0), true);
+            assert!(fish.at.is_finite() && fish.yaw.is_finite() && fish.tilt.is_finite() && fish.speed.is_finite());
+            assert!((0.0..1.0).contains(&fish.phase));
+            for (q, p) in fish.pose().joints {
+                assert!(q.is_finite() && p.is_finite());
+                assert!((q.length() - 1.0).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn swimmer_spine_held_weights_sum_to_one_and_stay_in_bounds() {
+        let joints = [0.0_f32, 0.25, 0.5, 0.75, 1.0];
+        let mut prev_center = -1.0_f32;
+        for x in [-0.1_f32, 0.0, 0.15, 0.35, 0.5, 0.65, 0.85, 1.0, 1.2] {
+            let (bones, weights) = spine_held(&joints, x);
+            let sum: f32 = weights.iter().sum();
+            assert!((sum - 1.0).abs() < 1e-5, "x={x} weight sum={sum}");
+            let mut center = 0.0_f32;
+            for (&b, &w) in bones.iter().zip(weights.iter()) {
+                assert!((b as usize) < joints.len(), "x={x} bone oob: {b}");
+                assert!(w >= 0.0 && w.is_finite(), "x={x} invalid weight {w}");
+                center += joints[b as usize] * w;
+            }
+            assert!(center + 1e-5 >= prev_center, "x={x} center moved backwards: {center} < {prev_center}");
+            prev_center = center;
+        }
+    }
 }

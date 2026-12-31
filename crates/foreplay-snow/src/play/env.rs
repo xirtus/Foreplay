@@ -104,8 +104,8 @@ fn inst(p: Vec3, r: f32, q: Quat, s: [f32; 3], tone: f32) -> Inst {
 }
 
 impl Env {
-    pub fn new(s: &mut Snow) -> Env {
-        let mut e = Env {
+    fn empty() -> Self {
+        Self {
             trees: vec![],
             solids: vec![],
             lamp: Vec3::ZERO,
@@ -126,12 +126,43 @@ impl Env {
             roof: Default::default(),
             splats: Default::default(),
             shown: None,
-        };
+        }
+    }
+
+    /// A forest without the clearing's cabin or targets. Sites give local
+    /// (x, z, height) in metres. Only these near trees carry snow or collide.
+    pub fn grove(s: &Snow, sites: &[(f32, f32, f32)]) -> Env {
+        let mut e = Self::empty();
+        let mut r = Dice(4242);
+        for &(x, z, h) in sites {
+            if x.is_finite() && z.is_finite() && h.is_finite() && h > 0.0 {
+                e.near_tree(s, &mut r, x, z, h);
+            }
+        }
+        e.distant_forest(&mut r);
+        e
+    }
+
+    pub fn new(s: &mut Snow) -> Env {
+        let mut e = Self::empty();
         e.forest(s);
         e.cabin(s);
         e.targets(s);
         e
     }
+    /// Static clearing geometry for offline rendering in the same world frame.
+    /// The meshes are logs and trim, foundation, window glass, snow and icicles.
+    /// Each vertex contains position, normal and two material parameters.
+    pub fn cabin_meshes(&self) -> [&crate::volume::Mesh; 5] {
+        [
+            &self.wood.m,
+            &self.stone.m,
+            &self.panes.m,
+            &self.roof,
+            &self.ice.m,
+        ]
+    }
+
     fn counts(&self) -> [usize; 3] {
         [0, 1, 2].map(|k| self.stands[k].0.len())
     }
@@ -241,7 +272,6 @@ impl Env {
                 && (x + 5.0).abs() + (z + 5.0).abs() * 0.3 > 3.2
                 && !(x < -5.0 && z > -2.0 && (x * -0.88 + z * 0.47) > 8.0 && d < 19.0)
         };
-        let span = |a: [usize; 3], b: [usize; 3]| [a[0]..b[0], a[1]..b[1], a[2]..b[2]];
         for _ in 0..900 {
             if self.trees.len() == 21 {
                 break;
@@ -253,19 +283,29 @@ impl Env {
                 continue;
             }
             let h = lerp(4.2, 8.5, r.r());
-            let n = self.counts();
-            let t = self.tree(&mut r, x, z, h, true, s.f.ground_h(x, z));
-            self.near_spans.push(span(n, self.counts()));
-            self.solids.push(Solid::Post {
-                x,
-                z,
-                r: h * 0.02 + 0.04,
-                y0: -9.0,
-                y1: t.y + h,
-                tree: Some(self.trees.len()),
-            });
-            self.trees.push(t);
+            self.near_tree(s, &mut r, x, z, h);
         }
+        self.distant_forest(&mut r);
+    }
+
+    fn near_tree(&mut self, s: &Snow, r: &mut Dice, x: f32, z: f32, h: f32) {
+        let start = self.counts();
+        let t = self.tree(r, x, z, h, true, s.f.ground_h(x, z));
+        let end = self.counts();
+        self.near_spans
+            .push(std::array::from_fn(|i| start[i]..end[i]));
+        self.solids.push(Solid::Post {
+            x,
+            z,
+            r: h * 0.02 + 0.04,
+            y0: -9.0,
+            y1: t.y + h,
+            tree: Some(self.trees.len()),
+        });
+        self.trees.push(t);
+    }
+
+    fn distant_forest(&mut self, r: &mut Dice) {
         self.near_len = self.counts();
         self.pillows = self.stands[2].0.clone();
         self.home = self.pillows.clone();
@@ -278,8 +318,10 @@ impl Env {
             }
             let h = lerp(6.0, 14.0, r.r());
             let n = self.counts();
-            self.tree(&mut r, x, z, h, false, 0.0);
-            self.far_spans.push((a, span(n, self.counts())));
+            self.tree(r, x, z, h, false, 0.0);
+            let end = self.counts();
+            self.far_spans
+                .push((a, std::array::from_fn(|i| n[i]..end[i])));
         }
         self.far_spans.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
@@ -671,7 +713,7 @@ impl Env {
                 l.i.pr[1] -= l.slide * dt;
             }
         }
-        if rng.f() < dt * 9.0 && eye.distance(self.smoke) < 60.0 {
+        if !self.wood.m.i.is_empty() && rng.f() < dt * 9.0 && eye.distance(self.smoke) < 60.0 {
             s.grain(
                 crate::v3(
                     self.smoke.x + (rng.f() - 0.5) * 0.2,
@@ -686,7 +728,7 @@ impl Env {
             );
         }
         // now and then a loaded bough lets go by itself
-        if rng.f() < dt * 0.06 {
+        if !self.trees.is_empty() && rng.f() < dt * 0.06 {
             let t = (rng.f() * self.trees.len() as f32) as usize;
             let of = &self.trees[t].pillows;
             if let Some(&i) = of.get((rng.f() * of.len() as f32) as usize) {
@@ -867,6 +909,17 @@ impl Env {
             }
             pillows = r.stand(d);
         }
+        let splats = (0..5)
+            .map(|k| r.mesh(&s.splat_mesh(44, k as f32 * 4.1 + 2.0)))
+            .collect();
+        if self.wood.m.i.is_empty() {
+            // The grove registered only tree stands. No cabin buffers or hanging ice.
+            return Shown {
+                pillows,
+                draws: vec![],
+                splats,
+            };
+        }
         let mut add = |m: &crate::volume::Mesh, paint, mat, cast| crate::render::Draw {
             mesh: r.mesh(m),
             paint,
@@ -911,12 +964,6 @@ impl Env {
         ];
         let ice = r.mesh(&self.ice.m);
         r.hang_ice(ice);
-        let splats = (0..5)
-            .map(|k| s.splat_mesh(44, k as f32 * 4.1 + 2.0))
-            .collect::<Vec<_>>()
-            .iter()
-            .map(|m| r.mesh(m))
-            .collect();
         Shown {
             pillows,
             draws,
@@ -939,4 +986,25 @@ impl Env {
         }
         self.shown = Some(shown);
     }
+}
+
+#[test]
+fn grove_has_grounded_trunks_and_no_cabin_or_targets() {
+    let snow = Snow::new(crate::Detail::BROWSER);
+    let sites = [(1.5, -2.0, 5.0), (-4.0, -3.0, 7.0)];
+    let grove = Env::grove(&snow, &sites);
+    assert_eq!(grove.trees.len(), sites.len());
+    assert_eq!(grove.solids.len(), sites.len());
+    for (i, &(x, z, h)) in sites.iter().enumerate() {
+        let t = &grove.trees[i];
+        assert_eq!((t.x, t.y, t.z, t.h), (x, snow.f.ground_h(x, z), z, h));
+        assert!(!t.pillows.is_empty());
+        assert!(matches!(grove.solids[i], Solid::Post { tree: Some(j), .. } if j == i));
+    }
+    assert_eq!(grove.pillows.len(), grove.near_len[2]);
+    assert!(grove.cabin_meshes().iter().all(|m| m.i.is_empty()));
+    assert_eq!(grove.lamp, Vec3::ZERO);
+    let horizon = Env::grove(&snow, &[]);
+    assert!(!horizon.far_spans.is_empty());
+    assert!(horizon.solids.is_empty() && horizon.pillows.is_empty());
 }

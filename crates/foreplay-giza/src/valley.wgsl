@@ -38,11 +38,12 @@ fn silt(x: vec2f, arm: f32) -> f32 {
 }
 struct Lie { h: vec3f, silt: f32 } // surface with slopes; how far the silt lies above the rock and sand
 fn lie(x: vec2f, grain: f32) -> Lie {
-    let f = stature(x); let w = wide(x); var r = vec3f(0.);
-    if (f < 1.) { let e = 14.; let s0 = swell(x); let up = smoothstep(-32., -10., w.x); r = vec3f(w.x + s0 * up, w.yz + vec2f(swell(x + vec2f(e, 0.)) - s0, swell(x + vec2f(0., e)) - s0) / e * up) * (1. - f); }
+    let f = stature(x); var r = vec3f(0.); var arm = 0.;
+    if (f < 1.) { let w = wide(x); arm = w.w; let e = 14.; let s0 = swell(x); let up = smoothstep(-32., -10., w.x); r = vec3f(w.x + s0 * up, w.yz + vec2f(swell(x + vec2f(e, 0.)) - s0, swell(x + vec2f(0., e)) - s0) / e * up) * (1. - f); }
     if (f > 0.) { let level = max(log2(max(grain, 1e-4) / g.field.y), 0.); let l = i32(level); let top = i32(textureNumLevels(land_t)) - 3; var q = cubic_land(x, min(l, top)); if (level > 0. && l < top) { q = mix(q, cubic_land(x, l + 1), fract(level)); } r += q * f; }
     if (r.x > realm.river.x + 8.) { return Lie(r, -9.); }
-    let m = silt(x, w.w); let e = 5.; let k = 1.1; let d = m - r.x; let t = sat(d / (2. * k) + .5); let ms = vec2f(silt(x + vec2f(e, 0.), w.w) - m, silt(x + vec2f(0., e), w.w) - m) / e;
+    if (f >= 1.) { arm = wide(x).w; }
+    let m = silt(x, arm); let e = 5.; let k = 1.1; let d = m - r.x; let t = sat(d / (2. * k) + .5); let ms = vec2f(silt(x + vec2f(e, 0.), arm) - m, silt(x + vec2f(0., e), arm) - m) / e;
     return Lie(vec3f(mix(r.x, m, t) + k * t * (1. - t), mix(r.yz, ms, t)), d);
 }
 fn ground(x: vec2f, grain: f32) -> vec3f { var r = lie(x, grain).h; if (in_drift(x) && grain < 1.) { r += cubic_drift(x); } return r; }

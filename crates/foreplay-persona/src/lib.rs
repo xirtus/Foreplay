@@ -99,6 +99,7 @@ pub mod skin_optics;
 pub mod spectral_optics;
 pub mod skin_synthesis;
 pub mod skin_synthesis_matsynth;
+pub mod society_face_bridge;
 pub mod shape_layers;
 pub mod shape_space;
 pub mod hair_edit;
@@ -173,12 +174,16 @@ pub use dna_v28::{
 };
 pub use dna_v28_ecs::{DnaV28Rig, evaluate_dirty_dna_v28_personas_system};
 pub use dna_v28_eval::{
-    DnaV28Capabilities, DnaV28ControlLayout, DnaV28EvalError, DnaV28Evaluation, DnaV28Evaluator,
+    DnaV28Capabilities, DnaV28ControlLayout, DnaV28EvalError, DnaV28EvalPlan, DnaV28EvalScratch,
+    DnaV28Evaluation, DnaV28Evaluator,
 };
-pub use dna_v28_runtime::{DnaV28Character, DnaV28CharacterError, evaluation_to_persona_output};
+pub use dna_v28_runtime::{
+    DnaV28Character, DnaV28CharacterError, evaluation_scratch_to_persona_output_into,
+    evaluation_to_persona_output,
+};
 pub use dna_v28_skin::{
-    DnaV28SkinError, DnaV28SkinnedGeometry, DnaV28SkinnedMesh, neutral_world_matrices,
-    skin_dna_v28, to_preview_meters,
+    DnaV28SkinCache, DnaV28SkinError, DnaV28SkinnedGeometry, DnaV28SkinnedMesh,
+    neutral_world_matrices, skin_dna_v28, skin_dna_v28_with_cache, to_preview_meters,
 };
 pub use ecs_components::{
     PersonaArchetype, PersonaDirtyFlags, PersonaExpressionState, PersonaLodTier,
@@ -242,8 +247,9 @@ pub use mhr_static::{
     MhrStaticEvaluation, MhrStaticModel,
 };
 pub use npc_voice::{
-    Delivery, NpcVoice, SpokenLine, Utterance, VisemeSpan, VisemeWeights, When,
-    arpabet_to_viseme_id, compute_rms_envelope, parse_sound_csv_visemes, phone_to_viseme_id,
+    CrowdMoodSample, Delivery, NpcVoice, SpokenLine, StreamingNpcVoice, Utterance, VisemeSpan,
+    VisemeWeights, VoiceCue, When, arpabet_to_viseme_id, compute_rms_envelope,
+    cue_phrase_and_timeline, parse_sound_csv_visemes, phone_to_viseme_id, text_to_viseme_timeline,
 };
 pub use neptune_cloth_bridge::{
     NeptuneBodyRegion, NeptuneFluidSample, NeptuneWetnessField, PackedClothStrainWetness,

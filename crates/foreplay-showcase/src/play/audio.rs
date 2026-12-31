@@ -8,7 +8,7 @@
 //! foreplay-audio's [`CpalAudioDriver`] (falls back to a virtual device when
 //! none is present) and keeps ~60 ms queued.
 
-use foreplay_audio::{CpalAudioDriver, IslandSoundscape};
+use foreplay_audio::{CpalAudioDriver, CrowdMoodHistogram, IslandSoundscape};
 use std::path::PathBuf;
 
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -115,6 +115,13 @@ impl GameAudio {
     /// Sample rate of the mix (Hz).
     pub fn sample_rate(&self) -> u32 {
         self.mix.sample_rate() as u32
+    }
+
+    /// Forward a society-derived crowd mood histogram into the soundscape's
+    /// unified crowd murmur bed. Safe and allocation-free in headless or
+    /// silent runs (no output device required).
+    pub fn apply_society_acoustics(&mut self, histogram: CrowdMoodHistogram) {
+        self.mix.set_crowd_murmur(histogram);
     }
 
     /// Write the captured mix now (also done on drop).

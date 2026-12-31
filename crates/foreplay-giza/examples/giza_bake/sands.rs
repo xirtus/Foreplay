@@ -52,7 +52,7 @@ pub fn ages(land: &Land, tops: &[f32], quick: bool) -> Vec<Age> {
         turn += 1;
         // mostly from the north-west; the hot winds of spring come from the south-west
         let a = turn as f32 * 2.399;
-        let hot = turn % 7 == 0;
+        let hot = turn.is_multiple_of(7);
         Blow { toward: if hot { -0.75 } else { 0.98 } + 0.30 * a.sin(), speed: if hot { 0.50 } else { 0.42 + 0.06 * (a * 0.7).cos() } }
     };
     let go = |d: &mut Dunes, steps: usize, year: f32, wind: &mut dyn FnMut() -> Blow| {
@@ -89,13 +89,13 @@ pub fn ages(land: &Land, tops: &[f32], quick: bool) -> Vec<Age> {
             for s in 0..steps {
                 let now = near.iter().map(|&i| d.sand[i]).sum::<f32>() / near.len() as f32;
                 let add = (deep - now).max(0.0) / (steps - s) as f32;
-                for i in 0..all {
-                    d.sand[i] += add * necropolis[i] * (1.0 - plain(i, year));
+                for (i, &necro) in necropolis.iter().enumerate() {
+                    d.sand[i] += add * necro * (1.0 - plain(i, year));
                 }
                 // what wandered off over the cliff comes in again from the west
                 let lost = (0..all).map(|i| mean(i) - d.sand[i] * (1.0 - necropolis[i])).sum::<f32>() / all as f32;
-                for i in 0..all {
-                    d.sand[i] = (d.sand[i] + lost.max(0.0) * ease(-900.0, -1300.0, place[i][0]) * 2.0).max(0.0);
+                for (sand, &[x, _]) in d.sand.iter_mut().zip(&place) {
+                    *sand = (*sand + lost.max(0.0) * ease(-900.0, -1300.0, x) * 2.0).max(0.0);
                 }
                 go(&mut d, 1, year, &mut wind);
             }

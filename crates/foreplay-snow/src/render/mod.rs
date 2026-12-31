@@ -271,6 +271,7 @@ struct Pipes {
     down: wgpu::RenderPipeline,
     copy: wgpu::RenderPipeline,
     fin: wgpu::RenderPipeline,
+    light_glow: wgpu::ComputePipeline,
 }
 #[derive(Debug)]
 struct Targets {
@@ -294,6 +295,8 @@ pub struct Renderer {
     pub queue: wgpu::Queue,
     pub look: Look,
     pub light: Light,
+    /// Optional open water plane in metres. Dry scenes keep the default.
+    pub water_level: Option<f32>,
     pipes: Pipes,
     layouts: Layouts,
     globals: [wgpu::Buffer; 3],
@@ -301,6 +304,12 @@ pub struct Renderer {
     bones: wgpu::Buffer,
     height: wgpu::Texture,
     snow: wgpu::Texture,
+    light_glow: wgpu::Texture,
+    light_glow_u: wgpu::Buffer,
+    light_glow_g: wgpu::BindGroup,
+    lg_step: u32,
+    light_ready: bool,
+    last_sun: Vec3,
     lin: wgpu::Sampler,
     cmp: wgpu::Sampler,
     shadows: [wgpu::TextureView; 2],
@@ -342,6 +351,15 @@ struct Layouts {
 }
 const MATS: u64 = 1024;
 const POST_STEP: u64 = 256;
+const LIGHT_GLOW_REACH: f32 = 1.9;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct LgParams {
+    rect: [u32; 4], // x0, y0, width, height in texels
+    grid: [f32; 4], // gn, cell, half, reach
+    sun: [f32; 4],  // sun.x, sun.y, sun.z, 0
+}
 
 fn tex(
     dev: &wgpu::Device,
@@ -366,16 +384,6 @@ fn tex(
         view_formats: &[],
     })
 }
-fn half(x: f32) -> u16 {
-    // plain values from 0 up; what is below the smallest normal half rounds to zero
-    let b = x.max(0.0).to_bits();
-    let e = (b >> 23) as i32 - 112;
-    if e <= 0 {
-        0
-    } else {
-        ((e as u32) << 10 | (b >> 13) & 0x3ff).min(0x7bff) as u16 + ((b >> 12) & 1) as u16
-    }
-}
 /// Six planes of a view-projection matrix with depth 0 to 1.
 fn planes(m: &Mat4) -> [Vec4; 6] {
     let r = |i| m.row(i);
@@ -395,7 +403,7 @@ fn sees(pl: &[Vec4; 6], c: Vec3, r: f32) -> bool {
 
 /// `fine`: the card can blend between heights itself. Many cannot, Apple's among them, and then the
 /// shader does it.
-fn shaders(fine: bool) -> [(&'static str, String); 5] {
+fn shaders(fine: bool) -> [(&'static str, String); 6] {
     let common = include_str!("shaders/common.wgsl").replace(
         "//HEIGHT",
         if fine {
@@ -416,6 +424,7 @@ fn shaders(fine: bool) -> [(&'static str, String); 5] {
         ),
         ("snow finishing", include_str!("shaders/post.wgsl").into()),
         ("snow distance", include_str!("shaders/resolve.wgsl").into()),
+        ("snow light glow", include_str!("shaders/light_glow.wgsl").into()),
     ]
 }
 
@@ -429,7 +438,7 @@ impl Renderer {
         snow: &mut Snow,
     ) -> Renderer {
         let fine = dev.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
-        let [surface, powder, depth, post, resolve] = shaders(fine).map(|(name, s)| {
+        let [surface, powder, depth, post, resolve, light_glow_mod] = shaders(fine).map(|(name, s)| {
             dev.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(name),
                 source: wgpu::ShaderSource::Wgsl(s.into()),
@@ -473,6 +482,28 @@ impl Renderer {
                     ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: false,
                     min_binding_size: None,
+                },
+            ),
+            entry(5, both, texture(float)),
+        ]);
+        let light_glow_l = layout(&[
+            entry(
+                0,
+                St::COMPUTE,
+                B::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: std::num::NonZeroU64::new(size_of::<LgParams>() as u64),
+                },
+            ),
+            entry(1, St::COMPUTE, texture(T::Float { filterable: false })),
+            entry(
+                2,
+                St::COMPUTE,
+                B::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    view_dimension: wgpu::TextureViewDimension::D2,
                 },
             ),
         ]);
@@ -768,6 +799,14 @@ impl Renderer {
             down: full("fs_down", HDR),
             copy: full("fs_copy", HDR),
             fin: full("fs_final", out),
+            light_glow: dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("cs_light_glow"),
+                layout: Some(&pl(&[Some(&light_glow_l)])),
+                module: &light_glow_mod,
+                entry_point: Some("cs_light_glow"),
+                compilation_options: Default::default(),
+                cache: None,
+            }),
         };
 
         let buffer = |size, usage| {
@@ -801,7 +840,40 @@ impl Renderer {
             sampled,
         );
         let cover = tex(&dev, grid.gn as u32, grid.gn as u32, HDR, 1, sampled);
+        let light_glow = tex(
+            &dev,
+            grid.gn as u32,
+            grid.gn as u32,
+            wgpu::TextureFormat::Rgba8Unorm,
+            1,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        );
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
+        let height_v = view(&height);
+        let cover_v = view(&cover);
+        let light_glow_v = view(&light_glow);
+        let lg_step = (size_of::<LgParams>() as u32)
+            .next_multiple_of(dev.limits().min_uniform_buffer_offset_alignment);
+        let light_glow_u = buffer(
+            lg_step as u64 * crate::field::MAX_LG_RECTS as u64,
+            wgpu::BufferUsages::UNIFORM,
+        );
+        let light_glow_g = dev.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &light_glow_l,
+            entries: &[
+                bind(
+                    0,
+                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &light_glow_u,
+                        offset: 0,
+                        size: std::num::NonZeroU64::new(size_of::<LgParams>() as u64),
+                    }),
+                ),
+                bind(1, wgpu::BindingResource::TextureView(&height_v)),
+                bind(2, wgpu::BindingResource::TextureView(&light_glow_v)),
+            ],
+        });
         let bones = buffer(64 * 256, wgpu::BufferUsages::STORAGE);
         let globals =
             [0; 3].map(|_| buffer(size_of::<Globals>() as u64, wgpu::BufferUsages::UNIFORM));
@@ -811,10 +883,11 @@ impl Renderer {
                 layout: &layouts.global,
                 entries: &[
                     bind(0, globals[i].as_entire_binding()),
-                    bind(1, wgpu::BindingResource::TextureView(&view(&height))),
-                    bind(2, wgpu::BindingResource::TextureView(&view(&cover))),
+                    bind(1, wgpu::BindingResource::TextureView(&height_v)),
+                    bind(2, wgpu::BindingResource::TextureView(&cover_v)),
                     bind(3, wgpu::BindingResource::Sampler(&lin)),
                     bind(4, bones.as_entire_binding()),
+                    bind(5, wgpu::BindingResource::TextureView(&light_glow_v)),
                 ],
             })
         });
@@ -853,6 +926,7 @@ impl Renderer {
             flakes: pool(2600, 32),
             lump_pools: (0..7 * SHAPES).map(|_| pool(1200, 48)).collect(),
             light: Light::golden(),
+            water_level: None,
             pipes,
             layouts,
             globals,
@@ -860,6 +934,12 @@ impl Renderer {
             bones,
             height,
             snow: cover,
+            light_glow,
+            light_glow_u,
+            light_glow_g,
+            lg_step,
+            light_ready: false,
+            last_sun: Vec3::ZERO,
             lin,
             cmp,
             shadows,
@@ -1171,7 +1251,8 @@ impl Renderer {
 
     // ---- per frame ----
     /// Bring snow that moved to the graphics card, tile by tile: what moved first, then a share of the rest.
-    fn upload_ground(&mut self, s: &mut Snow) {
+    /// Returns horizontal tile runs `[x, y, w, h]` whose height changed (dirty level != 2).
+    fn upload_ground(&mut self, s: &mut Snow) -> Vec<[u32; 4]> {
         let nt = s.f.g.nt;
         let gn = s.f.g.gn;
         let all = s.f.dirty.iter().filter(|d| **d != 0).count();
@@ -1193,22 +1274,34 @@ impl Renderer {
             }
         }
         if todo.is_empty() {
-            return;
+            return vec![];
         }
         self.tile_at = todo.last().map_or(0, |t| t + 1) % (nt * nt);
-        for t in &todo {
-            s.f.used[*t] |= (s.f.dirty[*t] == 1) as u8;
-            s.f.dirty[*t] = 0;
+        let mut height_todo: Vec<usize> = vec![];
+        for &t in &todo {
+            if s.f.dirty[t] != 2 {
+                height_todo.push(t);
+            }
+            s.f.used[t] |= (s.f.dirty[t] == 1) as u8;
+            s.f.dirty[t] = 0;
         }
         // neighbouring tiles of a row travel together
-        todo.sort_unstable();
-        let mut runs: Vec<(usize, usize)> = vec![];
-        for t in todo {
-            match runs.last_mut() {
-                Some((a, n)) if *a + *n == t && t % nt != 0 => *n += 1,
-                _ => runs.push((t, 1)),
+        let merge_runs = |mut tiles: Vec<usize>| -> Vec<(usize, usize)> {
+            tiles.sort_unstable();
+            let mut runs: Vec<(usize, usize)> = vec![];
+            for t in tiles {
+                match runs.last_mut() {
+                    Some((a, n)) if *a + *n == t && t % nt != 0 => *n += 1,
+                    _ => runs.push((t, 1)),
+                }
             }
-        }
+            runs
+        };
+        let runs = merge_runs(todo);
+        let height_runs: Vec<[u32; 4]> = merge_runs(height_todo)
+            .into_iter()
+            .map(|(t, n)| [(t % nt * TILE) as u32, (t / nt * TILE) as u32, (n * TILE) as u32, TILE as u32])
+            .collect();
         for (t, n) in runs {
             let (x, z, w) = (t % nt * TILE, t / nt * TILE, n * TILE);
             let put = |tx: &wgpu::Texture, b: &[u8], size: usize| {
@@ -1249,20 +1342,16 @@ impl Renderer {
             for j in z..z + TILE {
                 for k in j * gn + x..j * gn + x + w {
                     // water above nothing, crust below
-                    let wet = if s.f.liq.is_empty() {
-                        0.0
-                    } else if s.f.liq[k] > 0.0 {
-                        s.f.liq[k]
-                    } else {
-                        -s.f.ice[k]
-                    };
+                    let wet = s.f.wet_channel(k);
                     for v in [s.f.h[k], s.f.rho[k] * (1.0 / 917.0), s.f.loose[k], wet] {
-                        self.scratch.extend_from_slice(&half(v).to_ne_bytes());
+                        self.scratch
+                            .extend_from_slice(&crate::field::half(v).to_ne_bytes());
                     }
                 }
             }
             put(&self.snow, &self.scratch, 8);
         }
+        height_runs
     }
     /// Deal the lumps out per camera: only those it can see, each as fine as its size on screen asks for.
     fn deal_lumps(&mut self, s: &Snow, f: &Frame, pl: &[Vec4; 6], pix: f32) {
@@ -1443,7 +1532,7 @@ impl Renderer {
     /// Draw one frame of `snow` into `out`, `w` by `h` pixels.
     pub fn render(&mut self, snow: &mut Snow, f: &Frame, out: &wgpu::TextureView, w: u32, h: u32) {
         self.targets(w, h);
-        self.upload_ground(snow);
+        let dirty_runs = self.upload_ground(snow);
         let (zn, zf) = (0.03, 700.0);
         let aspect = w as f32 / h as f32;
         let view = Mat4::from_rotation_translation(f.turn, f.eye).inverse();
@@ -1479,7 +1568,7 @@ impl Renderer {
             lamp_c: f.lamps.map(|l| v4(l.2, 0.0)),
             res: Vec4::new(w as f32, h as f32, zn, zf),
             ground: Vec4::new(g.gn as f32, g.cell, g.half, snow.detail.split as f32),
-            tex: Vec4::new(0.0, 0.0, pix, self.look.taps as f32),
+            tex: Vec4::new(self.water_level.unwrap_or_default(), self.water_level.is_some() as u8 as f32, pix, self.look.taps as f32),
             flake: Vec4::ZERO,
             flake_wind: v4(f.flake_wind, 0.75),
             wake: f.wake,
@@ -1557,6 +1646,49 @@ impl Renderer {
         self.queue.write_buffer(&self.post_u, 0, &posts);
 
         let mut enc = self.dev.create_command_encoder(&Default::default());
+        // ---- precomputed dirty-rect snow light + glow ----
+        let lg_rects = if !self.light_ready || (self.light.sun - self.last_sun).length_squared() > 1e-6 {
+            self.light_ready = true;
+            self.last_sun = self.light.sun;
+            vec![crate::field::DirtyRect {
+                x0: 0,
+                y0: 0,
+                x1: g.gn as u32,
+                y1: g.gn as u32,
+            }]
+        } else {
+            crate::field::expand_light_rects(
+                &dirty_runs,
+                g.gn,
+                g.cell,
+                [self.light.sun.x, self.light.sun.y, self.light.sun.z],
+                LIGHT_GLOW_REACH,
+            )
+        };
+        if !lg_rects.is_empty() {
+            self.scratch.clear();
+            self.scratch
+                .resize(lg_rects.len() * self.lg_step as usize, 0);
+            for (k, r) in lg_rects.iter().enumerate() {
+                let p = LgParams {
+                    rect: [r.x0, r.y0, r.width(), r.height()],
+                    grid: [g.gn as f32, g.cell, g.half, LIGHT_GLOW_REACH],
+                    sun: [self.light.sun.x, self.light.sun.y, self.light.sun.z, 0.0],
+                };
+                let o = k * self.lg_step as usize;
+                self.scratch[o..o + size_of::<LgParams>()].copy_from_slice(bytes_of(&p));
+            }
+            self.queue.write_buffer(&self.light_glow_u, 0, &self.scratch);
+            let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("light_glow"),
+                timestamp_writes: None,
+            });
+            cp.set_pipeline(&self.pipes.light_glow);
+            for (k, r) in lg_rects.iter().enumerate() {
+                cp.set_bind_group(0, &self.light_glow_g, &[k as u32 * self.lg_step]);
+                cp.dispatch_workgroups(r.width().div_ceil(8), r.height().div_ceil(8), 1);
+            }
+        }
         let mesh = |id: MeshId| self.meshes[id.0].as_ref().filter(|m| m.n > 0);
         let step = self.mat_step;
         // ---- shadows ----

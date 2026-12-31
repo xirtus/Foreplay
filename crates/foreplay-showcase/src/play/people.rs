@@ -12,7 +12,7 @@ use crate::workers;
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_anatomy::pose::{affine_mul, Affine};
 use foreplay_people::attire::{Attire, CLOTH, Draw, PRINTED, SHINY};
-use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec};
+use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, MotionLibrary, Outfit, Person, Piece, PoseSpec, Style};
 use foreplay_people::face::FACE_SHAPES;
 use foreplay_eris::inner::Feels;
 use foreplay_motion::feeling::{Heart, Manner};
@@ -23,7 +23,29 @@ use foreplay_persona::face_space::FaceParams;
 use foreplay_persona::finished::{Finished, HairFall, LiveFace, Shape};
 use foreplay_persona::people_bridge::people_params;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+/// Only the two recurring presets share immutable clips. Custom styles
+/// are never retained, and each actor still owns its matcher and driver.
+pub(super) fn shared_motion(style: &Style) -> MotionLibrary {
+    static WALK: OnceLock<MotionLibrary> = OnceLock::new();
+    static CONFIDENT: OnceLock<MotionLibrary> = OnceLock::new();
+    let key = style_bits(*style);
+    let slot = if key == style_bits(Style::default()) {
+        &WALK
+    } else if key == style_bits(Style::confident()) {
+        &CONFIDENT
+    } else {
+        return MotionLibrary::own(style);
+    };
+    slot.get_or_init(|| MotionLibrary::own(style)).clone()
+}
+
+// Include every field, even if the preset gains another parameter later.
+fn style_bits(style: Style) -> [u32; 11] {
+    let Style { walk_speed, stride_s, bounce, sway, hip_drop, hip_turn, arm_swing, elbow, lean, head_down, foot_out } = style;
+    [walk_speed, stride_s, bounce, sway, hip_drop, hip_turn, arm_swing, elbow, lean, head_down, foot_out].map(f32::to_bits)
+}
 
 /// Who the player is, by name in Persona's cast (newest set, `GENNY`).
 pub const PLAYER: &str = "Mateo";
@@ -121,6 +143,25 @@ pub struct Tresses {
     fall: HairFall,
 }
 
+fn shape_mesh(s: &Shape, eyes: usize) -> Mesh {
+    Mesh {
+        vertices: (0..s.positions.len())
+            .map(|i| match s.along.get(i) {
+                Some(a) => Vertex { uv: [a.x, a.y], aux: a.z, ..vertex(s.positions[i], s.normals[i], s.colours[i], mat::HAIR) },
+                None => vertex(s.positions[i], s.normals[i], s.colours[i], if i < eyes { mat::GLOSS_PAINT } else { mat::FABRIC }),
+            })
+            .collect(),
+        indices: s.triangles.clone(),
+    }
+}
+
+impl Tresses {
+    fn new(hair: &Shape, fall: HairFall) -> Self {
+        let mesh = shape_mesh(hair, 0);
+        Self { combed: mesh.vertices.iter().map(|v| v.pos.into()).collect(), fall, mesh: Arc::new(mesh) }
+    }
+}
+
 /// From this near few wide strands look like few wide strands, metres.
 const CLOSE_UP: f32 = 7.0;
 
@@ -169,17 +210,24 @@ pub struct Fitting {
     /// With bare skin.
     pub person: Person,
     looks: FaceParams,
+    eyes: Vec3,
 }
 
 impl Fitting {
+    /// The same cut and colour, at another strand count, without remaking the person.
+    pub(super) fn tresses(&self, strands: usize) -> Option<Tresses> {
+        let (hair, fall) = Finished::hair_only(&self.person, &self.looks, strands, self.eyes)?;
+        Some(Tresses::new(&hair, fall))
+    }
+
     /// The person in `attire`, for [`GamePerson::change_into`].
     pub fn put_on(&self, attire: Attire) -> Option<Clothed> {
         // Skin that is never seen would only poke through.
-        let mut under = vec![false; self.person.rest_skin().len()];
+        let mut under = vec![false; self.person.body.rest_positions.len()];
         attire.hidden().iter().for_each(|i| under[*i as usize] = true);
         // Bare toes and arms are other skin than the painted body's.
-        let bare = Finished::new(&self.person, &self.looks, 1)?;
-        let source = self.person.mesh(&self.person.pose(&PoseSpec::rest()).ok()?).source;
+        let bare = Finished::skin_only(&self.person, &self.looks)?;
+        let source = bare.source;
         let indices = bare.triangles.chunks_exact(3).filter(|t| !t.iter().all(|i| under[source[*i as usize] as usize])).flatten().copied().collect();
         Some(Clothed { attire, coat: SkinCoat::new(&self.person, &bare.colours, self.looks.melanin), indices, outfit: self.person.outfit })
     }
@@ -225,6 +273,24 @@ pub struct Clothed {
     coat: SkinCoat,
     indices: Vec<u32>,
     outfit: Outfit,
+}
+
+/// The eyes compensate for the final head movement. Persona turns the
+/// eyeballs through 33 and 24 degrees at full activation, respectively.
+pub fn snow_face(now: &foreplay_motion::wade::Wading) -> foreplay_people::FaceMuscles {
+    let effort = now.exertion;
+    let strain = (0.5 * now.brace + 0.5 * effort).clamp(0.0, 1.0);
+    foreplay_people::FaceMuscles {
+        blink: [now.flinch; 2],
+        jaw_open: effort * (0.13 + 0.07 * now.breath),
+        nostril_flare: [effort * (0.09 + 0.06 * now.breath); 2],
+        corrugator: [0.20 * strain; 2],
+        orbicularis_oculi: [0.12 * strain; 2],
+        lip_tighten: [0.12 * now.brace; 2],
+        look_side: [now.eye_turn[0].to_degrees() / 33.0; 2],
+        look_up: [now.eye_turn[1].to_degrees() / 24.0; 2],
+        ..Default::default()
+    }
 }
 
 impl GamePerson {
@@ -300,22 +366,14 @@ impl GamePerson {
         let skull = (0..person.anatomy.bones().len()).find(|i| person.anatomy.bone_name(*i) == Some("skull"))?;
         let h = person.anatomy.bones()[skull].head;
         let done = Finished::new(&person, looks, strands)?;
-        let shape = |s: &Shape, eyes: usize| Mesh {
-            vertices: (0..s.positions.len())
-                .map(|i| match s.along.get(i) {
-                    Some(a) => Vertex { uv: [a.x, a.y], aux: a.z, ..vertex(s.positions[i], s.normals[i], s.colours[i], mat::HAIR) },
-                    None => vertex(s.positions[i], s.normals[i], s.colours[i], if i < eyes { mat::GLOSS_PAINT } else { mat::FABRIC }),
-                })
-                .collect(),
-            indices: s.triangles.clone(),
-        };
-        let (front, hair) = (shape(&done.face, done.eye_points), shape(&done.hair, 0));
+        let front = shape_mesh(&done.face, done.eye_points);
         let coat = SkinCoat::new(&person, &done.colours, looks.melanin);
         let eyes = (done.globes[0].centre + done.globes[1].centre) * 0.5;
         let parts = done.live_face(&person, looks);
+        let hair = Tresses::new(&done.hair, done.fall);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, says: None, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), sling: None, hair: Tresses { combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, mesh: Arc::new(hair) }, fuller: None, full: false, near: true, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, says: None, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), sling: None, hair, fuller: None, full: false, near: true, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -336,12 +394,24 @@ impl GamePerson {
         let [down, left, lean] = [0, 1, 2].map(|k| (felt.head[k] + turned[k]).to_radians());
         self.nod = Quat::from_rotation_y(left) * Quat::from_rotation_x(down) * Quat::from_rotation_z(-lean);
         let m = self.person.live_face(&instinct_to_face_muscles(&felt.face), t);
+        self.sync_expression(&m);
+    }
+
+    /// Evaluate one explicit expression for a bind-pose capture. This
+    /// keeps the lids, brows and iris colours in sync without advancing
+    /// the independent blink, breathing and emotion clocks in [`Self::live`].
+    pub fn pose_expression(&mut self, m: &FaceMuscles) {
+        self.person.set_face(m);
+        self.sync_expression(m);
+    }
+
+    fn sync_expression(&mut self, m: &FaceMuscles) {
         self.smile = (m.zygomaticus_major[0] + m.zygomaticus_major[1]) * 0.5;
         if let Some(w) = &mut self.wrinkles {
-            w.face = CreaseTable::face(&m);
+            w.face = CreaseTable::face(m);
         }
         let now = self.person.rest_skin();
-        let point = self.parts.with(&now, &m);
+        let point = self.parts.with(&now, m);
         workers::fill(&mut Arc::make_mut(&mut self.face).vertices, |i, v| {
             let (at, c) = point(i);
             (v.pos, v.color) = (at.into(), [c.x, c.y, c.z, 1.0]);
@@ -392,7 +462,7 @@ impl GamePerson {
     pub fn fitting(&self) -> Fitting {
         let mut person = self.person.clone();
         person.set_outfit(person.outfit.base_body());
-        Fitting { person, looks: self.parts.looks.clone() }
+        Fitting { person, looks: self.parts.looks.clone(), eyes: self.eyes }
     }
 
     /// Real clothes instead of the ones painted on, or of others: those come back.
@@ -582,4 +652,49 @@ impl GamePerson {
 
 fn vertex(pos: Vec3, normal: Vec3, c: Vec3, mat: u32) -> Vertex {
     Vertex { pos: pos.into(), normal: normal.into(), uv: [0.0; 2], color: [c.x, c.y, c.z, 1.0], mat, aux: 0.0, wind: 0.0, ao: 1.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Clothes;
+
+    #[test]
+    fn motion_databases_are_shared_only_for_exact_presets() {
+        let walk = shared_motion(&Style::default()).database();
+        let confident = shared_motion(&Style::confident()).database();
+        assert!(Arc::ptr_eq(&walk, &shared_motion(&Style::default()).database()));
+        assert!(Arc::ptr_eq(&confident, &shared_motion(&Style::confident()).database()));
+        assert!(!Arc::ptr_eq(&walk, &confident));
+        let mut custom = Style::confident();
+        custom.foot_out = f32::from_bits(custom.foot_out.to_bits() + 1);
+        let changed = shared_motion(&custom).database();
+        assert!(!Arc::ptr_eq(&confident, &changed));
+        assert!(!Arc::ptr_eq(&walk, &changed));
+    }
+
+    #[test]
+    fn streamed_hair_and_bare_skin_match_full_builds() {
+        for (name, set) in [("Selene", Clothes::Colorful), ("Kenji", Clothes::Dark)] {
+            let make = |strands| GamePerson::named_in(name, strands, |o| {
+                crate::play::wardrobe::painted_in(set, name, o);
+                o.hair_color = [0.22, 0.08, 0.03];
+            }).unwrap();
+            let fit = make(FAR_HAIR).fitting();
+            let hair = fit.tresses(HAIR).unwrap();
+            let expected = make(HAIR).tresses();
+            assert!(!hair.combed.is_empty());
+            assert!(bytemuck::cast_slice::<Vertex, u8>(&hair.mesh.vertices) == bytemuck::cast_slice::<Vertex, u8>(&expected.mesh.vertices));
+            assert!(hair.mesh.indices == expected.mesh.indices);
+            assert!(hair.combed == expected.combed);
+            let turn = Quat::from_rotation_x(0.7);
+            assert!(hair.fall.hang(&hair.combed, turn) == expected.fall.hang(&expected.combed, turn));
+
+            let bare = Finished::skin_only(&fit.person, &fit.looks).unwrap();
+            let full = Finished::new(&fit.person, &fit.looks, 1).unwrap();
+            let source = fit.person.mesh(&fit.person.pose(&PoseSpec::rest()).unwrap()).source;
+            assert!(bare.source == source && bare.triangles == full.triangles);
+            assert!(bytemuck::cast_slice::<[f32; 3], u8>(&bare.colours) == bytemuck::cast_slice::<[f32; 3], u8>(&full.colours));
+        }
+    }
 }

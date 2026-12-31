@@ -22,8 +22,8 @@
 //! (2009); drainage-dependent capacity after the stream-power law.
 
 use std::ops::Range;
-use std::sync::Barrier;
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering::Relaxed};
+use std::sync::{Barrier, Mutex};
 
 use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
@@ -50,15 +50,12 @@ const ROCK0: usize = 4;
 const FLOW: usize = 5;
 const FLOW_CUR: usize = 6;
 const DENS: usize = 7; // and 8, by step parity
-const DIG: usize = 9;
-const D_SED: usize = 10;
-const D_DEB: usize = 11;
+// Slots 9..=11 (DIG, D_SED, D_DEB) and 16..=17 (D_ROCK, D_FLOW) are kept reserved inside
+// PLANES = 18 so serialized LayeredErosion checkpoints remain layout-compatible.
 const FLOW_X: usize = 12;
 const FLOW_Z: usize = 13;
 const EXPORT: usize = 14;
 const WLOSS: usize = 15;
-const D_ROCK: usize = 16;
-const D_FLOW: usize = 17;
 const PLANES: usize = 18;
 
 const M_ERODE: usize = 0;
@@ -436,88 +433,151 @@ fn spline(f: f32) -> ([f32; 3], [f32; 3]) {
     )
 }
 
-struct Solver<'a> {
+/// Quadratic B-spline weights for an offset in -0.5..0.5.
+#[inline]
+fn spline_w(f: f32) -> [f32; 3] {
+    let a = 0.5 - f;
+    let b = 0.5 + f;
+    [0.5 * a * a, 0.75 - f * f, 0.5 * b * b]
+}
+
+/// Compact per-particle-step emission routed to the owning row strip (zero atomic RMWs).
+#[derive(Clone, Copy)]
+struct StepEmit {
+    cx: u16,
+    cz: u16,
+    wx: [f32; 3],
+    wz: [f32; 3],
+    d_flow: i32,
+    dig: i32,
+    d_sed: i32,
+    fx: i32,
+    fz: i32,
+    export: i32,
+    wloss: i32,
+    water: i32,
+}
+
+/// Compact density stamp routed to the owning row strip (always `FLOW_UNIT` weight).
+#[derive(Clone, Copy)]
+struct DensEmit {
+    cx: u16,
+    cz: u16,
+    wx: [f32; 3],
+    wz: [f32; 3],
+}
+
+#[derive(Default)]
+struct Mailbox {
+    steps: Vec<StepEmit>,
+    dens: Vec<DensEmit>,
+}
+
+const SPLAT_ORDER: [(usize, usize); 8] = [
+    (0, 0),
+    (1, 0),
+    (2, 0),
+    (0, 1),
+    (2, 1),
+    (0, 2),
+    (1, 2),
+    (2, 2),
+];
+
+/// Sum the part of a gated 3x3 splat accepted by `gate_open` without writing to the grid.
+#[inline]
+fn splat_placed(
+    gate_open: &[u8],
+    w: usize,
+    base: usize,
+    wx: [f32; 3],
+    wz: [f32; 3],
+    amount: i32,
+) -> i32 {
+    if amount <= 0 {
+        return 0;
+    }
+    let amt = amount as f32;
+    let mut rest = amount;
+    let mut placed = 0;
+    for (i, j) in SPLAT_ORDER {
+        let v = (amt * (wx[i] * wz[j])) as i32;
+        rest -= v;
+        if gate_open[base + j * w + i] != 0 {
+            placed += v;
+        }
+    }
+    if gate_open[base + w + 1] != 0 {
+        placed += rest;
+    }
+    placed
+}
+
+/// Read-only view of the grid shared during particle stepping (zero atomic RMWs).
+struct StepReader<'a> {
     p: Params,
     n: usize,
     g: &'a [AtomicI32],
+    surf: &'a [AtomicI32],
     m: &'a [f32],
+    gate_open: &'a [u8],
+    row_owner: &'a [u16],
 }
 
-impl Solver<'_> {
+impl StepReader<'_> {
     #[inline]
     fn get(&self, plane: usize, i: usize) -> i32 {
         self.g[plane * self.n + i].load(Relaxed)
-    }
-    #[inline]
-    fn set(&self, plane: usize, i: usize, v: i32) {
-        self.g[plane * self.n + i].store(v, Relaxed);
-    }
-    #[inline]
-    fn add(&self, plane: usize, i: usize, v: i32) {
-        if v != 0 {
-            self.g[plane * self.n + i].fetch_add(v, Relaxed);
-        }
-    }
-    #[inline]
-    fn surface(&self, i: usize) -> i32 {
-        self.get(ROCK, i) + self.get(DEBRIS, i) + self.get(SED, i)
     }
     #[inline]
     fn cell_of(&self, pos: [f32; 2]) -> (i32, i32) {
         ((pos[0] + 0.5) as i32, (pos[1] + 0.5) as i32)
     }
 
-    /// Height in metres over `base`, and gradient in metres per cell.
-    fn height_at(&self, pos: [f32; 2], base: i32) -> (f32, f32, f32) {
+    /// Height in metres over `base`, gradient in metres per cell, and spline data at `pos`.
+    #[inline]
+    fn height_at(&self, pos: [f32; 2], base: i32) -> (f32, f32, f32, i32, i32, [f32; 3], [f32; 3]) {
         let (cx, cz) = self.cell_of(pos);
         let (wx, dx) = spline(pos[0] - cx as f32);
         let (wz, dz) = spline(pos[1] - cz as f32);
+        let w = self.p.w as usize;
+        let inv = 1.0 / UNITS_PER_M;
+        let mut row = ((cz - 1) * self.p.w as i32 + (cx - 1)) as usize;
         let (mut h, mut gx, mut gz) = (0.0_f32, 0.0_f32, 0.0_f32);
         for j in 0..3 {
+            let wzj = wz[j];
+            let dzj = dz[j];
             for i in 0..3 {
-                let c = (cz + j as i32 - 1) * self.p.w as i32 + cx + i as i32 - 1;
-                let s = (self.surface(c as usize) - base) as f32 * (1.0 / UNITS_PER_M);
-                h += wx[i] * wz[j] * s;
-                gx += dx[i] * wz[j] * s;
-                gz += wx[i] * dz[j] * s;
+                let s = (self.surf[row + i].load(Relaxed) - base) as f32 * inv;
+                h += wx[i] * wzj * s;
+                gx += dx[i] * wzj * s;
+                gz += wx[i] * dzj * s;
             }
+            row += w;
         }
-        (h, gx, gz)
+        (h, gx, gz, cx, cz, wx, wz)
     }
 
-    /// Spread `amount` over 3x3 cells; returns the part that ground accepted.
-    fn splat(&self, plane: usize, pos: [f32; 2], amount: i32, gated: bool) -> i32 {
-        if amount <= 0 {
-            return 0;
-        }
+    /// Height in metres over `base` without gradient derivatives, plus spline data at `pos`.
+    #[inline]
+    fn height_only_at(&self, pos: [f32; 2], base: i32) -> (f32, i32, i32, [f32; 3], [f32; 3]) {
         let (cx, cz) = self.cell_of(pos);
-        let (wx, _) = spline(pos[0] - cx as f32);
-        let (wz, _) = spline(pos[1] - cz as f32);
-        let mut rest = amount;
-        let mut placed = 0;
-        for k in 0..9 {
-            // centre last, so that it takes the rounding remainder
-            let c = if k == 8 {
-                4
-            } else if k >= 4 {
-                k + 1
-            } else {
-                k
-            };
-            let (i, j) = (c % 3, c / 3);
-            let v = if k == 8 {
-                rest
-            } else {
-                (amount as f32 * (wx[i] * wz[j])) as i32
-            };
-            rest -= v;
-            let idx = ((cz + j as i32 - 1) * self.p.w as i32 + cx + i as i32 - 1) as usize;
-            if !gated || self.m[M_GATE * self.n + idx] > 0.0 {
-                self.add(plane, idx, v);
-                placed += v;
-            }
+        let wx = spline_w(pos[0] - cx as f32);
+        let wz = spline_w(pos[1] - cz as f32);
+        let w = self.p.w as usize;
+        let inv = 1.0 / UNITS_PER_M;
+        let mut row = ((cz - 1) * self.p.w as i32 + (cx - 1)) as usize;
+        let mut h = 0.0_f32;
+        for wzj in wz {
+            let s0 = (self.surf[row].load(Relaxed) - base) as f32 * inv;
+            let s1 = (self.surf[row + 1].load(Relaxed) - base) as f32 * inv;
+            let s2 = (self.surf[row + 2].load(Relaxed) - base) as f32 * inv;
+            h += wx[0] * wzj * s0;
+            h += wx[1] * wzj * s1;
+            h += wx[2] * wzj * s2;
+            row += w;
         }
-        placed
+        (h, cx, cz, wx, wz)
     }
 
     /// How easily the rock at `rock` units erodes, 1 = soft.
@@ -531,7 +591,6 @@ impl Solver<'_> {
             + x * self.p.cell * self.p.strata_dip)
             * self.p.strata_inv;
         let t = z - z.floor();
-        // hard for the upper 45 % of each band, with short ramps
         let up = ((t - 0.5) * 12.0).clamp(0.0, 1.0);
         let down = ((1.0 - t) * 12.0).clamp(0.0, 1.0);
         1.0 - self.p.strata_hardness * up.min(down)
@@ -558,16 +617,48 @@ impl Solver<'_> {
         }
     }
 
-    fn step_particle(&self, q: &mut Particle, id: u32, step: u32) {
+    #[inline]
+    fn push_step(&self, out: &mut [Mailbox], e: StepEmit) {
+        let cz = e.cz as usize;
+        let o0 = self.row_owner[cz - 1] as usize;
+        let o1 = self.row_owner[cz] as usize;
+        let o2 = self.row_owner[cz + 1] as usize;
+        out[o0].steps.push(e);
+        if o1 != o0 {
+            out[o1].steps.push(e);
+        }
+        if o2 != o0 && o2 != o1 {
+            out[o2].steps.push(e);
+        }
+    }
+
+    #[inline]
+    fn push_dens(&self, out: &mut [Mailbox], e: DensEmit) {
+        let cz = e.cz as usize;
+        let o0 = self.row_owner[cz - 1] as usize;
+        let o1 = self.row_owner[cz] as usize;
+        let o2 = self.row_owner[cz + 1] as usize;
+        out[o0].dens.push(e);
+        if o1 != o0 {
+            out[o1].dens.push(e);
+        }
+        if o2 != o0 && o2 != o1 {
+            out[o2].dens.push(e);
+        }
+    }
+
+    fn step_particle(&self, q: &mut Particle, id: u32, step: u32, out: &mut [Mailbox]) {
         if q.alive == 0 {
             return;
         }
         let p = &self.p;
         let n = self.n;
+        let w_u = p.w as usize;
         let (cx, cz) = self.cell_of(q.pos);
         let c = (cz * p.w as i32 + cx) as usize;
-        let base = self.surface(c);
-        let (h0, gx, gz) = self.height_at(q.pos, base);
+        let base = self.surf[c].load(Relaxed);
+        let (h0, gx, gz, _pcx, _pcz, pos_wx, pos_wz) = self.height_at(q.pos, base);
+        let pos_base = ((cz - 1) * p.w as i32 + (cx - 1)) as usize;
         let gl = (gx * gx + gz * gz).sqrt();
         let mut d = [0.0_f32, 0.0];
         if gl > 1.0e-4 {
@@ -583,22 +674,37 @@ impl Solver<'_> {
         d = [d[0] / dl, d[1] / dl];
         let next = [q.pos[0] + d[0], q.pos[1] + d[1]];
         let w = q.water as f32 * (1.0 / WATER_UNIT);
-        self.splat(D_FLOW, q.pos, (w * FLOW_UNIT) as i32, false);
-        self.add(FLOW_X, c, (d[0] * w * FLOW_UNIT) as i32);
-        self.add(FLOW_Z, c, (d[1] * w * FLOW_UNIT) as i32);
+        let d_flow = (w * FLOW_UNIT) as i32;
+        let fx = (d[0] * w * FLOW_UNIT) as i32;
+        let fz = (d[1] * w * FLOW_UNIT) as i32;
         if !(next[0] >= 1.0
             && next[1] >= 1.0
             && next[0] <= (p.w - 2) as f32
             && next[1] <= (p.h - 2) as f32)
         {
-            self.add(EXPORT, c, q.load);
-            self.add(WLOSS, c, q.water);
+            self.push_step(
+                out,
+                StepEmit {
+                    cx: cx as u16,
+                    cz: cz as u16,
+                    wx: pos_wx,
+                    wz: pos_wz,
+                    d_flow,
+                    dig: 0,
+                    d_sed: 0,
+                    fx,
+                    fz,
+                    export: q.load,
+                    wloss: q.water,
+                    water: 0,
+                },
+            );
             q.load = 0;
             q.water = 0;
             q.alive = 0;
             return;
         }
-        let (h1, _, _) = self.height_at(next, base);
+        let (h1, ncx, ncz, next_wx, next_wz) = self.height_only_at(next, base);
         let drop = h0 - h1;
         let slope = drop / p.cell;
         let density = self.get(DENS + (step & 1) as usize, c) as f32 * (1.0 / FLOW_UNIT);
@@ -639,165 +745,251 @@ impl Solver<'_> {
                 dep = (load - cap) * p.deposition_rate * damp;
             }
         }
-        if dig > 0.0 {
-            q.load += self.splat(DIG, q.pos, (dig * UNITS_PER_M) as i32, true);
-        }
+        let dig_amt = if dig > 0.0 {
+            let amt = (dig * UNITS_PER_M) as i32;
+            q.load += splat_placed(self.gate_open, w_u, pos_base, pos_wx, pos_wz, amt);
+            amt
+        } else {
+            0
+        };
         dep *= self.m[M_DEPOSIT * n + c];
         if stop {
-            let placed = self.splat(D_SED, q.pos, q.load, true);
-            self.add(EXPORT, c, q.load - placed);
-            self.add(if pond { WATER } else { WLOSS }, c, q.water);
+            let sed_amt = q.load;
+            let placed = splat_placed(self.gate_open, w_u, pos_base, pos_wx, pos_wz, sed_amt);
+            self.push_step(
+                out,
+                StepEmit {
+                    cx: cx as u16,
+                    cz: cz as u16,
+                    wx: pos_wx,
+                    wz: pos_wz,
+                    d_flow,
+                    dig: dig_amt,
+                    d_sed: sed_amt,
+                    fx,
+                    fz,
+                    export: q.load - placed,
+                    wloss: if pond { 0 } else { q.water },
+                    water: if pond { q.water } else { 0 },
+                },
+            );
             q.load = 0;
             q.water = 0;
             q.alive = 0;
             return;
         }
-        if dep > 0.0 {
-            q.load -= self.splat(D_SED, q.pos, ((dep * UNITS_PER_M) as i32).min(q.load), true);
-        }
+        let sed_amt = if dep > 0.0 {
+            let amt = ((dep * UNITS_PER_M) as i32).min(q.load);
+            q.load -= splat_placed(self.gate_open, w_u, pos_base, pos_wx, pos_wz, amt);
+            amt
+        } else {
+            0
+        };
         let gone = (q.load as f32 * p.removal) as i32;
         q.load -= gone;
-        self.add(EXPORT, c, gone);
         let dry = (q.water as f32 * p.evaporation) as i32;
         q.water -= dry;
-        self.add(WLOSS, c, dry);
-        q.pos = next;
-        q.dir = d;
-        self.splat(
-            DENS + ((step + 1) & 1) as usize,
-            next,
-            FLOW_UNIT as i32,
-            false,
-        );
-    }
-
-    /// Fold the pending changes of a cell into its layers, loose material first.
-    fn apply(&self, i: usize, clear_density: Option<usize>) {
-        let mut rock = self.get(ROCK, i) + self.get(D_ROCK, i);
-        let mut deb = self.get(DEBRIS, i) + self.get(D_DEB, i);
-        let mut sed = self.get(SED, i);
-        let mut dig = self.get(DIG, i);
-        let ds = self.get(D_SED, i);
-        if ds < 0 {
-            sed += ds;
-        }
-        let a = dig.min(sed);
-        sed -= a;
-        dig -= a;
-        let b = dig.min(deb);
-        deb -= b;
-        dig -= b;
-        rock -= dig;
-        if ds > 0 {
-            sed += ds;
-        }
-        self.set(ROCK, i, rock);
-        self.set(DEBRIS, i, deb);
-        self.set(SED, i, sed);
-        self.set(DIG, i, 0);
-        self.set(D_ROCK, i, 0);
-        self.set(D_DEB, i, 0);
-        self.set(D_SED, i, 0);
-        self.add(FLOW_CUR, i, self.get(D_FLOW, i));
-        self.set(D_FLOW, i, 0);
-        if let Some(k) = clear_density {
-            self.set(DENS + k, i, 0);
-        }
-    }
-
-    /// Weather steep rock, collapse undercut banks and slide loose material.
-    fn relax(&self, x: i32, z: i32) {
-        let p = &self.p;
-        let n = self.n;
-        let i = (z * p.w as i32 + x) as usize;
-        if self.m[M_GATE * n + i] <= 0.0 {
-            return;
-        }
-        let rock = self.get(ROCK, i);
-        let deb = self.get(DEBRIS, i);
-        let sed = self.get(SED, i);
-        let s = rock + deb + sed;
-        if deb + sed == 0 && self.p.weathering == 0.0 && self.p.tan_bank > 1.0e5 {
-            return;
-        }
-        let mut ex_deb = [0.0_f32; 8];
-        let mut ex_sed = [0.0_f32; 8];
-        let (mut sum_d, mut max_d, mut sum_s, mut max_s) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
-        let (mut cut, mut bank) = (0.0_f32, 0.0_f32);
-        for (k, &(dx, dz, dist)) in NB8.iter().enumerate() {
-            let (nx, nz) = (x + dx, z + dz);
-            if nx < 0 || nz < 0 || nx >= p.w as i32 || nz >= p.h as i32 {
-                continue;
-            }
-            let j = (nz * p.w as i32 + nx) as usize;
-            let sj = self.surface(j);
-            let run = dist * p.cell;
-            let bare = (rock - sj) as f32 * (1.0 / UNITS_PER_M);
-            cut = cut.max(bare - p.tan_cut * run);
-            let scour = (self.get(ROCK0, j) - self.get(ROCK, j)) as f32 * (1.0 / UNITS_PER_M);
-            bank = bank.max((0.5 * (bare - p.tan_bank * run)).min(scour));
-            if self.m[M_GATE * n + j] <= 0.0 {
-                continue;
-            }
-            let fall = (s - sj) as f32 * (1.0 / UNITS_PER_M);
-            let ed = (fall - p.tan_debris * run).max(0.0);
-            let es = (fall - p.tan_sediment * run).max(0.0);
-            ex_deb[k] = ed;
-            ex_sed[k] = es;
-            sum_d += ed;
-            sum_s += es;
-            max_d = max_d.max(ed);
-            max_s = max_s.max(es);
-        }
-        // a cover of loose material protects the rock below it
-        let cover = (deb + sed) as f32 * (1.0 / UNITS_PER_M);
-        let shield = 1.0 / (1.0 + 4.0 * cover * cover);
-        let shed = (cut * 0.5 * p.weathering).max(bank * 0.15);
-        if shed > 0.0 {
-            let amount = shed * shield * self.softness(rock, x as f32) * self.m[M_ERODE * n + i];
-            let a = (amount * UNITS_PER_M) as i32;
-            self.add(D_ROCK, i, -a);
-            self.add(D_DEB, i, a);
-        }
-        let move_s = ((max_s * 0.35 * UNITS_PER_M) as i32).min(sed);
-        if move_s > 0 && sum_s > 0.0 {
-            self.share(D_SED, x, z, i, move_s, &ex_sed, sum_s);
-        }
-        let move_d = ((max_d * 0.35 * UNITS_PER_M) as i32 - move_s).min(deb);
-        if move_d > 0 && sum_d > 0.0 {
-            self.share(D_DEB, x, z, i, move_d, &ex_deb, sum_d);
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn share(&self, plane: usize, x: i32, z: i32, i: usize, amount: i32, e: &[f32; 8], sum: f32) {
-        let mut out = 0;
-        for (k, &(dx, dz, _)) in NB8.iter().enumerate() {
-            if e[k] > 0.0 {
-                let v = (amount as f32 * (e[k] / sum * 0.999)) as i32;
-                self.add(plane, ((z + dz) * self.p.w as i32 + x + dx) as usize, v);
-                out += v;
-            }
-        }
-        self.add(plane, i, -out);
-    }
-
-    /// Blend this iteration's flow into the running average.
-    fn end_iteration(&self, i: usize) {
-        let cur = self.get(FLOW_CUR, i);
-        let old = self.get(FLOW, i);
-        self.set(
-            FLOW,
-            i,
-            if self.p.iteration == 0 {
-                cur
-            } else {
-                (old + cur) / 2
+        self.push_step(
+            out,
+            StepEmit {
+                cx: cx as u16,
+                cz: cz as u16,
+                wx: pos_wx,
+                wz: pos_wz,
+                d_flow,
+                dig: dig_amt,
+                d_sed: sed_amt,
+                fx,
+                fz,
+                export: gone,
+                wloss: dry,
+                water: 0,
             },
         );
-        self.set(FLOW_CUR, i, 0);
-        self.set(DENS, i, 0);
-        self.set(DENS + 1, i, 0);
+        q.pos = next;
+        q.dir = d;
+        self.push_dens(
+            out,
+            DensEmit {
+                cx: ncx as u16,
+                cz: ncz as u16,
+                wx: next_wx,
+                wz: next_wz,
+            },
+        );
+    }
+}
+
+/// Expand a `StepEmit`'s 3x3 splat into a strip-local delta slab clipped to `[z0, z1)`.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn accum_strip_splat(
+    w: usize,
+    z0: usize,
+    z1: usize,
+    gate_open: &[u8],
+    cx: usize,
+    cz: usize,
+    wx: [f32; 3],
+    wz: [f32; 3],
+    d_flow: i32,
+    dig: i32,
+    d_sed: i32,
+    slab: &mut [[i32; 3]],
+    touched_gen: &mut [u32],
+    touched: &mut Vec<u32>,
+    epoch: u32,
+) {
+    let mut rest_f = d_flow;
+    let f_f = d_flow as f32;
+    if (dig | d_sed) == 0 {
+        if d_flow <= 0 {
+            return;
+        }
+        for (i, j) in SPLAT_ORDER {
+            let vf = (f_f * (wx[i] * wz[j])) as i32;
+            rest_f -= vf;
+            if vf == 0 {
+                continue;
+            }
+            let rz = cz + j - 1;
+            if rz < z0 || rz >= z1 {
+                continue;
+            }
+            let li = (rz - z0) * w + cx + i - 1;
+            slab[li][0] = slab[li][0].wrapping_add(vf);
+            if touched_gen[li] != epoch {
+                touched_gen[li] = epoch;
+                touched.push(li as u32);
+            }
+        }
+        if rest_f != 0 && cz >= z0 && cz < z1 {
+            let li = (cz - z0) * w + cx;
+            slab[li][0] = slab[li][0].wrapping_add(rest_f);
+            if touched_gen[li] != epoch {
+                touched_gen[li] = epoch;
+                touched.push(li as u32);
+            }
+        }
+        return;
+    }
+    let mut rest_g = dig;
+    let mut rest_s = d_sed;
+    let g_f = dig as f32;
+    let s_f = d_sed as f32;
+    for (i, j) in SPLAT_ORDER {
+        let wt = wx[i] * wz[j];
+        let vf = if d_flow > 0 { (f_f * wt) as i32 } else { 0 };
+        let vg = if dig > 0 { (g_f * wt) as i32 } else { 0 };
+        let vs = if d_sed > 0 { (s_f * wt) as i32 } else { 0 };
+        rest_f -= vf;
+        rest_g -= vg;
+        rest_s -= vs;
+        let rz = cz + j - 1;
+        if rz < z0 || rz >= z1 {
+            continue;
+        }
+        let lx = cx + i - 1;
+        let li = (rz - z0) * w + lx;
+        let open = gate_open[rz * w + lx] != 0;
+        let ag = if open { vg } else { 0 };
+        let as_ = if open { vs } else { 0 };
+        if (vf | ag | as_) != 0 {
+            let slot = &mut slab[li];
+            slot[0] = slot[0].wrapping_add(vf);
+            slot[1] = slot[1].wrapping_add(ag);
+            slot[2] = slot[2].wrapping_add(as_);
+            if touched_gen[li] != epoch {
+                touched_gen[li] = epoch;
+                touched.push(li as u32);
+            }
+        }
+    }
+    if cz >= z0 && cz < z1 {
+        let li = (cz - z0) * w + cx;
+        let open = gate_open[cz * w + cx] != 0;
+        let ag = if open && dig > 0 { rest_g } else { 0 };
+        let as_ = if open && d_sed > 0 { rest_s } else { 0 };
+        let af = if d_flow > 0 { rest_f } else { 0 };
+        if (af | ag | as_) != 0 {
+            let slot = &mut slab[li];
+            slot[0] = slot[0].wrapping_add(af);
+            slot[1] = slot[1].wrapping_add(ag);
+            slot[2] = slot[2].wrapping_add(as_);
+            if touched_gen[li] != epoch {
+                touched_gen[li] = epoch;
+                touched.push(li as u32);
+            }
+        }
+    }
+}
+
+/// Expand a `DensEmit`'s 3x3 stamp directly into `g[DENS+slot]` clipped to `[z0, z1)`.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn accum_strip_dens(
+    w: usize,
+    z0: usize,
+    z1: usize,
+    cx: usize,
+    cz: usize,
+    wx: [f32; 3],
+    wz: [f32; 3],
+    dens_plane: &[AtomicI32],
+    dirty: &mut Vec<u32>,
+    dirty_gen: &mut [u32],
+    epoch: u32,
+) {
+    let amt = FLOW_UNIT;
+    let mut rest = FLOW_UNIT as i32;
+    for (i, j) in SPLAT_ORDER {
+        let v = (amt * (wx[i] * wz[j])) as i32;
+        rest -= v;
+        if v == 0 {
+            continue;
+        }
+        let rz = cz + j - 1;
+        if rz < z0 || rz >= z1 {
+            continue;
+        }
+        let lx = cx + i - 1;
+        let li = (rz - z0) * w + lx;
+        let gi = rz * w + lx;
+        let cur = dens_plane[gi].load(Relaxed);
+        dens_plane[gi].store(cur.wrapping_add(v), Relaxed);
+        if dirty_gen[li] != epoch {
+            dirty_gen[li] = epoch;
+            dirty.push(li as u32);
+        }
+    }
+    if rest != 0 && cz >= z0 && cz < z1 {
+        let li = (cz - z0) * w + cx;
+        let gi = cz * w + cx;
+        let cur = dens_plane[gi].load(Relaxed);
+        dens_plane[gi].store(cur.wrapping_add(rest), Relaxed);
+        if dirty_gen[li] != epoch {
+            dirty_gen[li] = epoch;
+            dirty.push(li as u32);
+        }
+    }
+}
+
+#[inline]
+fn mark_active_3x3(active_r: &[AtomicU8], w: usize, h: usize, i: usize) {
+    let x = i % w;
+    let z = i / w;
+    let x0 = x.saturating_sub(1);
+    let x1 = (x + 1).min(w - 1);
+    let z0 = z.saturating_sub(1);
+    let z1 = (z + 1).min(h - 1);
+    for nz in z0..=z1 {
+        let row = nz * w;
+        for nx in x0..=x1 {
+            let idx = row + nx;
+            if active_r[idx].load(Relaxed) == 0 {
+                active_r[idx].store(1, Relaxed);
+            }
+        }
     }
 }
 
@@ -947,116 +1139,799 @@ impl LayeredErosion {
 
     /// Run more outer iterations on the CPU; `threads` 0 = all cores.
     pub fn advance(&mut self, iterations: u32, threads: usize) {
+        if iterations == 0 {
+            return;
+        }
+        let w = self.w as usize;
+        let h = self.h as usize;
+        let n = w * h;
         let auto = || std::thread::available_parallelism().map_or(1, |v| v.get());
-        let threads = if threads == 0 { auto() } else { threads }.clamp(1, 64);
-        let n = (self.w * self.h) as usize;
+        let threads = if threads == 0 { auto() } else { threads }
+            .clamp(1, 64)
+            .min(h);
+        let base_p = self.params();
+        let base_done = self.done;
         let grid: Vec<AtomicI32> = self.planes.iter().map(|&v| AtomicI32::new(v)).collect();
-        for _ in 0..iterations {
-            let p = self.params();
-            let s = Solver {
-                p,
-                n,
-                g: &grid,
-                m: &self.masks,
-            };
-            let gate = Barrier::new(threads);
-            std::thread::scope(|scope| {
-                for t in 0..threads {
-                    let (s, gate) = (&s, &gate);
-                    scope.spawn(move || {
-                        let cells = split(n, threads, t);
-                        let rows = split(p.h as usize, threads, t);
-                        let ids = split(p.particles as usize, threads, t);
-                        let relax = || {
-                            for z in rows.clone() {
-                                for x in 0..p.w as i32 {
-                                    s.relax(x, z as i32);
+        let surf: Vec<AtomicI32> = (0..n)
+            .map(|i| {
+                AtomicI32::new(
+                    self.planes[ROCK * n + i]
+                        + self.planes[DEBRIS * n + i]
+                        + self.planes[SED * n + i],
+                )
+            })
+            .collect();
+        let gate_open: Vec<u8> = self.masks[M_GATE * n..(M_GATE + 1) * n]
+            .iter()
+            .map(|&v| u8::from(v > 0.0))
+            .collect();
+        let mut row_owner = vec![0_u16; h];
+        for t in 0..threads {
+            for z in split(h, threads, t) {
+                row_owner[z] = t as u16;
+            }
+        }
+        let active_r: Vec<AtomicU8> = gate_open.iter().map(|&g| AtomicU8::new(g)).collect();
+        let seams_r: Vec<AtomicI32> = (0..2 * threads * w * 3)
+            .map(|_| AtomicI32::new(0))
+            .collect();
+        let mailboxes: Vec<Mutex<Mailbox>> = (0..threads * threads)
+            .map(|_| Mutex::new(Mailbox::default()))
+            .collect();
+        let changed = [AtomicBool::new(false), AtomicBool::new(false)];
+        let gate = Barrier::new(threads);
+        let masks = &self.masks;
+        let run_nb = NB8.map(|(dx, dz, dist)| (dx, dz, dist * base_p.cell));
+        let no_shed = base_p.weathering == 0.0 && base_p.tan_bank * base_p.cell > 12_000.0;
+        let inv = 1.0 / UNITS_PER_M;
+        let w_i = w as i32;
+        let h_i = h as i32;
+
+        std::thread::scope(|scope| {
+            for t in 0..threads {
+                let (grid, surf, gate_open, row_owner, active_r, seams_r, mailboxes, changed, gate) = (
+                    &grid,
+                    &surf,
+                    &gate_open,
+                    &row_owner,
+                    &active_r,
+                    &seams_r,
+                    &mailboxes,
+                    &changed,
+                    &gate,
+                );
+                scope.spawn(move || {
+                    let rows = split(h, threads, t);
+                    let z0 = rows.start;
+                    let z1 = rows.end;
+                    let strip_h = z1 - z0;
+                    let strip_n = strip_h * w;
+                    let ids = split(base_p.particles as usize, threads, t);
+                    let first = ids.start as u32;
+
+                    // Private non-atomic scratch for strip `[z0, z1)` (zero fetch_add!).
+                    let mut outbox: Vec<Mailbox> = (0..threads).map(|_| Mailbox::default()).collect();
+                    let mut inbox = Mailbox::default();
+                    let mut step_slab = vec![[0_i32; 3]; strip_n]; // [d_flow, dig, d_sed]
+                    let mut step_gen = vec![0_u32; strip_n];
+                    let mut step_dirty = Vec::with_capacity(strip_n / 4 + 16);
+                    let mut step_epoch = 0_u32;
+                    let mut dens_dirty: [Vec<u32>; 2] =
+                        [Vec::with_capacity(strip_n / 4 + 16), Vec::with_capacity(strip_n / 4 + 16)];
+                    let mut dens_gen = [vec![0_u32; strip_n], vec![0_u32; strip_n]];
+                    let mut dens_epoch = [0_u32; 2];
+
+                    // Local delta slab for relax: `[d_rock, d_deb, d_sed]` with 1-row top & bottom halo.
+                    let mut rel_slab = vec![[0_i32; 3]; (strip_h + 2) * w];
+                    let mut prev_wrote_top = false;
+                    let mut prev_wrote_bot = false;
+
+                    for it in 0..iterations {
+                        let p = Params {
+                            iteration: base_done + it,
+                            ..base_p
+                        };
+                        let reader = StepReader {
+                            p,
+                            n,
+                            g: grid,
+                            surf,
+                            m: masks,
+                            gate_open,
+                            row_owner,
+                        };
+                        let mut relax = |flag_slot: usize| -> bool {
+                            if t == 0 {
+                                changed[flag_slot].store(false, Relaxed);
+                            }
+                            let mut wrote_top = false;
+                            let mut wrote_bot = false;
+                            for lr in 0..strip_h {
+                                let z = z0 + lr;
+                                let row = z * w;
+                                let z_i = z as i32;
+                                let is_top = lr == 0 && t > 0;
+                                let is_bot = lr + 1 == strip_h && t + 1 < threads;
+                                let interior_z = z > 0 && z + 1 < h;
+                                for x in 0..w {
+                                    let i = row + x;
+                                    if active_r[i].load(Relaxed) == 0 {
+                                        continue;
+                                    }
+                                    active_r[i].store(0, Relaxed);
+                                    if gate_open[i] == 0 {
+                                        continue;
+                                    }
+                                    let deb = grid[DEBRIS * n + i].load(Relaxed);
+                                    let sed = grid[SED * n + i].load(Relaxed);
+                                    if deb + sed == 0 && no_shed {
+                                        continue;
+                                    }
+                                    let rock = grid[ROCK * n + i].load(Relaxed);
+                                    let s = surf[i].load(Relaxed);
+                                    let x_i = x as i32;
+                                    let interior = interior_z && x > 0 && x + 1 < w;
+                                    let mut ex_deb = [0.0_f32; 8];
+                                    let mut ex_sed = [0.0_f32; 8];
+                                    let (mut sum_d, mut max_d, mut sum_s, mut max_s) =
+                                        (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+                                    let (mut cut, mut bank) = (0.0_f32, 0.0_f32);
+                                    let mut nlocal = [0_usize; 8];
+                                    for (k, &(dx, dz, run)) in run_nb.iter().enumerate() {
+                                        let (nx, nz) = if interior {
+                                            (x_i + dx, z_i + dz)
+                                        } else {
+                                            let (nx, nz) = (x_i + dx, z_i + dz);
+                                            if nx < 0 || nz < 0 || nx >= w_i || nz >= h_i {
+                                                continue;
+                                            }
+                                            (nx, nz)
+                                        };
+                                        let j = (nz * w_i + nx) as usize;
+                                        let sj = surf[j].load(Relaxed);
+                                        if !no_shed {
+                                            let bare = (rock - sj) as f32 * inv;
+                                            cut = cut.max(bare - p.tan_cut * run);
+                                            let scour = (grid[ROCK0 * n + j].load(Relaxed)
+                                                - grid[ROCK * n + j].load(Relaxed))
+                                                as f32
+                                                * inv;
+                                            bank =
+                                                bank.max((0.5 * (bare - p.tan_bank * run)).min(scour));
+                                        }
+                                        if gate_open[j] == 0 {
+                                            continue;
+                                        }
+                                        nlocal[k] = ((nz - z0 as i32 + 1) * w_i + nx) as usize;
+                                        let fall = (s - sj) as f32 * inv;
+                                        let ed = (fall - p.tan_debris * run).max(0.0);
+                                        let es = (fall - p.tan_sediment * run).max(0.0);
+                                        ex_deb[k] = ed;
+                                        ex_sed[k] = es;
+                                        sum_d += ed;
+                                        sum_s += es;
+                                        max_d = max_d.max(ed);
+                                        max_s = max_s.max(es);
+                                    }
+                                    let l_self = (lr + 1) * w + x;
+                                    let mut emitted = false;
+                                    if !no_shed {
+                                        let cover = (deb + sed) as f32 * inv;
+                                        let shield = 1.0 / (1.0 + 4.0 * cover * cover);
+                                        let shed = (cut * 0.5 * p.weathering).max(bank * 0.15);
+                                        if shed > 0.0 {
+                                            let amount = shed
+                                                * shield
+                                                * reader.softness(rock, x as f32)
+                                                * masks[M_ERODE * n + i];
+                                            let a = (amount * UNITS_PER_M) as i32;
+                                            if a != 0 {
+                                                rel_slab[l_self][0] =
+                                                    rel_slab[l_self][0].wrapping_sub(a);
+                                                rel_slab[l_self][1] =
+                                                    rel_slab[l_self][1].wrapping_add(a);
+                                                emitted = true;
+                                            }
+                                        }
+                                    }
+                                    let move_s = ((max_s * 0.35 * UNITS_PER_M) as i32).min(sed);
+                                    if move_s > 0 && sum_s > 0.0 {
+                                        let mut out = 0_i32;
+                                        let amt = move_s as f32;
+                                        for k in 0..8 {
+                                            if ex_sed[k] > 0.0 {
+                                                let v = (amt * (ex_sed[k] / sum_s * 0.999)) as i32;
+                                                if v != 0 {
+                                                    let nl = nlocal[k];
+                                                    rel_slab[nl][2] =
+                                                        rel_slab[nl][2].wrapping_add(v);
+                                                    if is_top && nl < w {
+                                                        wrote_top = true;
+                                                    } else if is_bot && nl >= (strip_h + 1) * w {
+                                                        wrote_bot = true;
+                                                    }
+                                                    out = out.wrapping_add(v);
+                                                }
+                                            }
+                                        }
+                                        if out != 0 {
+                                            rel_slab[l_self][2] =
+                                                rel_slab[l_self][2].wrapping_sub(out);
+                                            emitted = true;
+                                        }
+                                    }
+                                    let move_d =
+                                        ((max_d * 0.35 * UNITS_PER_M) as i32 - move_s).min(deb);
+                                    if move_d > 0 && sum_d > 0.0 {
+                                        let mut out = 0_i32;
+                                        let amt = move_d as f32;
+                                        for k in 0..8 {
+                                            if ex_deb[k] > 0.0 {
+                                                let v = (amt * (ex_deb[k] / sum_d * 0.999)) as i32;
+                                                if v != 0 {
+                                                    let nl = nlocal[k];
+                                                    rel_slab[nl][1] =
+                                                        rel_slab[nl][1].wrapping_add(v);
+                                                    if is_top && nl < w {
+                                                        wrote_top = true;
+                                                    } else if is_bot && nl >= (strip_h + 1) * w {
+                                                        wrote_bot = true;
+                                                    }
+                                                    out = out.wrapping_add(v);
+                                                }
+                                            }
+                                        }
+                                        if out != 0 {
+                                            rel_slab[l_self][1] =
+                                                rel_slab[l_self][1].wrapping_sub(out);
+                                            emitted = true;
+                                        }
+                                    }
+                                    if emitted {
+                                        active_r[i].store(1, Relaxed);
+                                    }
                                 }
                             }
+                            if t > 0 && (wrote_top || prev_wrote_top) {
+                                let s0 = (2 * t) * w * 3;
+                                for x in 0..w {
+                                    let d = rel_slab[x];
+                                    seams_r[s0 + x * 3].store(d[0], Relaxed);
+                                    seams_r[s0 + x * 3 + 1].store(d[1], Relaxed);
+                                    seams_r[s0 + x * 3 + 2].store(d[2], Relaxed);
+                                    rel_slab[x] = [0; 3];
+                                }
+                            }
+                            prev_wrote_top = wrote_top;
+                            if t + 1 < threads && (wrote_bot || prev_wrote_bot) {
+                                let s0 = (2 * t + 1) * w * 3;
+                                let h0 = (strip_h + 1) * w;
+                                for x in 0..w {
+                                    let d = rel_slab[h0 + x];
+                                    seams_r[s0 + x * 3].store(d[0], Relaxed);
+                                    seams_r[s0 + x * 3 + 1].store(d[1], Relaxed);
+                                    seams_r[s0 + x * 3 + 2].store(d[2], Relaxed);
+                                    rel_slab[h0 + x] = [0; 3];
+                                }
+                            }
+                            prev_wrote_bot = wrote_bot;
                             gate.wait();
-                            for i in cells.clone() {
-                                s.apply(i, None);
+                            let mut any = false;
+                            let prev_seam = (2 * t.saturating_sub(1) + 1) * w * 3;
+                            let next_seam = (2 * (t + 1)) * w * 3;
+                            for lr in 0..strip_h {
+                                let z = z0 + lr;
+                                let row = z * w;
+                                let lrow = (lr + 1) * w;
+                                let from_prev = lr == 0 && t > 0;
+                                let from_next = lr + 1 == strip_h && t + 1 < threads;
+                                for x in 0..w {
+                                    let mut d = rel_slab[lrow + x];
+                                    if (d[0] | d[1] | d[2]) != 0 {
+                                        rel_slab[lrow + x] = [0; 3];
+                                    }
+                                    if from_prev {
+                                        let o = prev_seam + x * 3;
+                                        d[0] = d[0].wrapping_add(seams_r[o].load(Relaxed));
+                                        d[1] = d[1].wrapping_add(seams_r[o + 1].load(Relaxed));
+                                        d[2] = d[2].wrapping_add(seams_r[o + 2].load(Relaxed));
+                                    }
+                                    if from_next {
+                                        let o = next_seam + x * 3;
+                                        d[0] = d[0].wrapping_add(seams_r[o].load(Relaxed));
+                                        d[1] = d[1].wrapping_add(seams_r[o + 1].load(Relaxed));
+                                        d[2] = d[2].wrapping_add(seams_r[o + 2].load(Relaxed));
+                                    }
+                                    if (d[0] | d[1] | d[2]) == 0 {
+                                        continue;
+                                    }
+                                    let i = row + x;
+                                    let old_r = grid[ROCK * n + i].load(Relaxed);
+                                    let old_d = grid[DEBRIS * n + i].load(Relaxed);
+                                    let old_s = grid[SED * n + i].load(Relaxed);
+                                    let nr = old_r.wrapping_add(d[0]);
+                                    let nd = old_d.wrapping_add(d[1]);
+                                    let ns = old_s.wrapping_add(d[2]);
+                                    if nr != old_r || nd != old_d || ns != old_s {
+                                        if nr != old_r {
+                                            grid[ROCK * n + i].store(nr, Relaxed);
+                                        }
+                                        if nd != old_d {
+                                            grid[DEBRIS * n + i].store(nd, Relaxed);
+                                        }
+                                        if ns != old_s {
+                                            grid[SED * n + i].store(ns, Relaxed);
+                                        }
+                                        surf[i].store(
+                                            nr.wrapping_add(nd).wrapping_add(ns),
+                                            Relaxed,
+                                        );
+                                        mark_active_3x3(active_r, w, h, i);
+                                        any = true;
+                                    }
+                                }
+                            }
+                            if any {
+                                changed[flag_slot].store(true, Relaxed);
                             }
                             gate.wait();
+                            changed[flag_slot].load(Relaxed)
                         };
-                        let first = ids.start as u32;
-                        let mut swarm: Vec<Particle> = ids.map(|i| s.spawn(i as u32)).collect();
+
+                        let mut swarm: Vec<Particle> =
+                            ids.clone().map(|i| reader.spawn(i as u32)).collect();
                         for q in &swarm {
-                            s.splat(DENS, q.pos, FLOW_UNIT as i32, false);
+                            let (cx, cz) = reader.cell_of(q.pos);
+                            let wx = spline_w(q.pos[0] - cx as f32);
+                            let wz = spline_w(q.pos[1] - cz as f32);
+                            reader.push_dens(
+                                &mut outbox,
+                                DensEmit {
+                                    cx: cx as u16,
+                                    cz: cz as u16,
+                                    wx,
+                                    wz,
+                                },
+                            );
+                        }
+                        for dst in 0..threads {
+                            let mut mb = mailboxes[t * threads + dst].lock().unwrap();
+                            std::mem::swap(&mut outbox[dst].dens, &mut mb.dens);
                         }
                         gate.wait();
+                        dens_epoch[0] = dens_epoch[0].wrapping_add(1);
+                        if dens_epoch[0] == 0 {
+                            dens_gen[0].fill(0);
+                            dens_epoch[0] = 1;
+                        }
+                        {
+                            let ep = dens_epoch[0];
+                            let dplane = &grid[DENS * n..(DENS + 1) * n];
+                            for src in 0..threads {
+                                {
+                                    let mut mb = mailboxes[src * threads + t].lock().unwrap();
+                                    std::mem::swap(&mut inbox.dens, &mut mb.dens);
+                                }
+                                for e in inbox.dens.drain(..) {
+                                    accum_strip_dens(
+                                        w,
+                                        z0,
+                                        z1,
+                                        e.cx as usize,
+                                        e.cz as usize,
+                                        e.wx,
+                                        e.wz,
+                                        dplane,
+                                        &mut dens_dirty[0],
+                                        &mut dens_gen[0],
+                                        ep,
+                                    );
+                                }
+                                {
+                                    let mut mb = mailboxes[src * threads + t].lock().unwrap();
+                                    std::mem::swap(&mut inbox.dens, &mut mb.dens);
+                                }
+                            }
+                        }
+                        gate.wait();
+
                         if p.particles > 0 {
                             for step in 0..p.steps {
                                 for (k, q) in swarm.iter_mut().enumerate() {
-                                    s.step_particle(q, first + k as u32, step);
+                                    reader.step_particle(q, first + k as u32, step, &mut outbox);
+                                }
+                                for dst in 0..threads {
+                                    let mut mb = mailboxes[t * threads + dst].lock().unwrap();
+                                    std::mem::swap(&mut outbox[dst].steps, &mut mb.steps);
+                                    std::mem::swap(&mut outbox[dst].dens, &mut mb.dens);
                                 }
                                 gate.wait();
-                                for i in cells.clone() {
-                                    s.apply(i, Some((step & 1) as usize));
-                                }
-                                gate.wait();
-                                if step % RELAX_EVERY == RELAX_EVERY - 1 {
-                                    relax();
-                                }
-                            }
-                        }
-                        for _ in 0..Self::SETTLE {
-                            relax();
-                        }
-                        for i in cells.clone() {
-                            s.end_iteration(i);
-                        }
-                    });
-                }
-            });
-            self.done += 1;
-        }
-        self.planes = grid.into_iter().map(AtomicI32::into_inner).collect();
-    }
 
-    /// A copy in which loose material has come to rest; no rock is weathered.
-    fn settled(&self) -> Self {
-        let n = (self.w * self.h) as usize;
-        let grid: Vec<AtomicI32> = self.planes.iter().map(|&v| AtomicI32::new(v)).collect();
-        let p = Params {
-            weathering: 0.0,
-            tan_bank: 1.0e6,
-            ..self.params()
-        };
-        let s = Solver {
-            p,
-            n,
-            g: &grid,
-            m: &self.masks,
-        };
-        let threads = std::thread::available_parallelism()
-            .map_or(1, |v| v.get())
-            .min(64);
-        let gate = Barrier::new(threads);
-        std::thread::scope(|scope| {
-            for t in 0..threads {
-                let (s, gate) = (&s, &gate);
-                scope.spawn(move || {
-                    for _ in 0..Self::FINAL_SETTLE {
-                        for z in split(p.h as usize, threads, t) {
-                            for x in 0..p.w as i32 {
-                                s.relax(x, z as i32);
+                                // Drain both step and density emissions in one mailbox swap per sender.
+                                let clear = (step & 1) as usize;
+                                let next_slot = clear ^ 1;
+                                {
+                                    let cplane = &grid[(DENS + clear) * n..(DENS + clear + 1) * n];
+                                    for li_u32 in dens_dirty[clear].drain(..) {
+                                        let li = li_u32 as usize;
+                                        let gi = (z0 + li / w) * w + (li % w);
+                                        cplane[gi].store(0, Relaxed);
+                                    }
+                                }
+                                step_epoch = step_epoch.wrapping_add(1);
+                                if step_epoch == 0 {
+                                    step_gen.fill(0);
+                                    step_epoch = 1;
+                                }
+                                dens_epoch[next_slot] = dens_epoch[next_slot].wrapping_add(1);
+                                if dens_epoch[next_slot] == 0 {
+                                    dens_gen[next_slot].fill(0);
+                                    dens_epoch[next_slot] = 1;
+                                }
+                                let dep = dens_epoch[next_slot];
+                                let dplane = &grid[(DENS + next_slot) * n..(DENS + next_slot + 1) * n];
+                                step_dirty.clear();
+                                for src in 0..threads {
+                                    {
+                                        let mut mb = mailboxes[src * threads + t].lock().unwrap();
+                                        std::mem::swap(&mut inbox, &mut *mb);
+                                    }
+                                    for e in inbox.steps.drain(..) {
+                                        let cx = e.cx as usize;
+                                        let cz = e.cz as usize;
+                                        if cz >= z0 && cz < z1 {
+                                            let c = cz * w + cx;
+                                            if e.fx != 0 {
+                                                let o = grid[FLOW_X * n + c].load(Relaxed);
+                                                grid[FLOW_X * n + c].store(o.wrapping_add(e.fx), Relaxed);
+                                            }
+                                            if e.fz != 0 {
+                                                let o = grid[FLOW_Z * n + c].load(Relaxed);
+                                                grid[FLOW_Z * n + c].store(o.wrapping_add(e.fz), Relaxed);
+                                            }
+                                            if e.export != 0 {
+                                                let o = grid[EXPORT * n + c].load(Relaxed);
+                                                grid[EXPORT * n + c].store(o.wrapping_add(e.export), Relaxed);
+                                            }
+                                            if e.wloss != 0 {
+                                                let o = grid[WLOSS * n + c].load(Relaxed);
+                                                grid[WLOSS * n + c].store(o.wrapping_add(e.wloss), Relaxed);
+                                            }
+                                            if e.water != 0 {
+                                                let o = grid[WATER * n + c].load(Relaxed);
+                                                grid[WATER * n + c].store(o.wrapping_add(e.water), Relaxed);
+                                            }
+                                        }
+                                        accum_strip_splat(
+                                            w,
+                                            z0,
+                                            z1,
+                                            gate_open,
+                                            cx,
+                                            cz,
+                                            e.wx,
+                                            e.wz,
+                                            e.d_flow,
+                                            e.dig,
+                                            e.d_sed,
+                                            &mut step_slab,
+                                            &mut step_gen,
+                                            &mut step_dirty,
+                                            step_epoch,
+                                        );
+                                    }
+                                    for e in inbox.dens.drain(..) {
+                                        accum_strip_dens(
+                                            w,
+                                            z0,
+                                            z1,
+                                            e.cx as usize,
+                                            e.cz as usize,
+                                            e.wx,
+                                            e.wz,
+                                            dplane,
+                                            &mut dens_dirty[next_slot],
+                                            &mut dens_gen[next_slot],
+                                            dep,
+                                        );
+                                    }
+                                    {
+                                        let mut mb = mailboxes[src * threads + t].lock().unwrap();
+                                        std::mem::swap(&mut inbox, &mut *mb);
+                                    }
+                                }
+                                for &li_u32 in &step_dirty {
+                                    let li = li_u32 as usize;
+                                    let d = step_slab[li];
+                                    step_slab[li] = [0; 3];
+                                    let rz = z0 + li / w;
+                                    let lx = li % w;
+                                    let i = rz * w + lx;
+                                    if d[0] != 0 {
+                                        let o = grid[FLOW_CUR * n + i].load(Relaxed);
+                                        grid[FLOW_CUR * n + i].store(o.wrapping_add(d[0]), Relaxed);
+                                    }
+                                    let dig_in = d[1];
+                                    let ds = d[2];
+                                    if (dig_in | ds) != 0 {
+                                        let mut rock = grid[ROCK * n + i].load(Relaxed);
+                                        let mut deb = grid[DEBRIS * n + i].load(Relaxed);
+                                        let mut sed = grid[SED * n + i].load(Relaxed);
+                                        let mut dig = dig_in;
+                                        if ds < 0 {
+                                            sed += ds;
+                                        }
+                                        let a = dig.min(sed);
+                                        sed -= a;
+                                        dig -= a;
+                                        let b = dig.min(deb);
+                                        deb -= b;
+                                        dig -= b;
+                                        rock -= dig;
+                                        if ds > 0 {
+                                            sed += ds;
+                                        }
+                                        grid[ROCK * n + i].store(rock, Relaxed);
+                                        grid[DEBRIS * n + i].store(deb, Relaxed);
+                                        grid[SED * n + i].store(sed, Relaxed);
+                                        surf[i].store(rock + deb + sed, Relaxed);
+                                        mark_active_3x3(active_r, w, h, i);
+                                    }
+                                }
+                                gate.wait();
+
+                                if step % RELAX_EVERY == RELAX_EVERY - 1 {
+                                    let _ = relax(0);
+                                }
                             }
                         }
-                        gate.wait();
-                        for i in split(n, threads, t) {
-                            s.apply(i, None);
+                        for pass in 0..Self::SETTLE {
+                            if !relax((pass & 1) as usize) {
+                                break;
+                            }
+                        }
+                        for z in z0..z1 {
+                            let row = z * w;
+                            for x in 0..w {
+                                let i = row + x;
+                                let cur = grid[FLOW_CUR * n + i].load(Relaxed);
+                                let old = grid[FLOW * n + i].load(Relaxed);
+                                grid[FLOW * n + i].store(
+                                    if p.iteration == 0 {
+                                        cur
+                                    } else {
+                                        (old + cur) / 2
+                                    },
+                                    Relaxed,
+                                );
+                                grid[FLOW_CUR * n + i].store(0, Relaxed);
+                            }
+                        }
+                        for slot in 0..2 {
+                            let cplane = &grid[(DENS + slot) * n..(DENS + slot + 1) * n];
+                            for li_u32 in dens_dirty[slot].drain(..) {
+                                let li = li_u32 as usize;
+                                let gi = (z0 + li / w) * w + (li % w);
+                                cplane[gi].store(0, Relaxed);
+                            }
                         }
                         gate.wait();
                     }
                 });
             }
         });
-        Self {
-            planes: grid.into_iter().map(AtomicI32::into_inner).collect(),
-            masks: self.masks.clone(),
-            ..*self
+        self.done += iterations;
+        self.planes = grid.into_iter().map(AtomicI32::into_inner).collect();
+    }
+
+    /// Settle loose material to repose on a compact active-cell frontier; no rock is weathered.
+    fn settled_loose(&self) -> (Vec<i32>, Vec<i32>) {
+        self.settled_loose_sparse()
+    }
+
+    /// Settle loose material to repose on a compact active-cell frontier; no rock is weathered.
+    fn settled_loose_sparse(&self) -> (Vec<i32>, Vec<i32>) {
+        let p = self.params();
+        let w = self.w as usize;
+        let h = self.h as usize;
+        let n = w * h;
+        let rock = self.plane(ROCK);
+        let mut deb = self.plane(DEBRIS).to_vec();
+        let mut sed = self.plane(SED).to_vec();
+        let mut surf: Vec<i32> = (0..n).map(|i| rock[i] + deb[i] + sed[i]).collect();
+        let gate_open: Vec<u8> = self.masks[M_GATE * n..(M_GATE + 1) * n]
+            .iter()
+            .map(|&v| u8::from(v > 0.0))
+            .collect();
+        let mut d_deb = vec![0_i32; n];
+        let mut d_sed = vec![0_i32; n];
+        let mut touched_gen = vec![0_u32; n];
+        let mut active_gen = vec![0_u32; n];
+        let mut active = Vec::with_capacity(n / 4);
+        let mut next_active = Vec::with_capacity(n / 4);
+        let mut touched = Vec::with_capacity(n / 4);
+        let mut emitted_list = Vec::with_capacity(n / 4);
+
+        for i in 0..n {
+            if gate_open[i] != 0 && (deb[i] | sed[i]) != 0 {
+                active.push(i as u32);
+            }
         }
+        let inv = 1.0 / UNITS_PER_M;
+        let mut epoch = 0_u32;
+        let mut seen = 0_u32;
+        let w_i = w as i32;
+        let h_i = h as i32;
+        let run_nb = NB8.map(|(dx, dz, dist)| (dx, dz, dist * p.cell));
+
+        for _ in 0..Self::FINAL_SETTLE {
+            if active.is_empty() {
+                break;
+            }
+            epoch = epoch.wrapping_add(1);
+            if epoch == 0 {
+                touched_gen.fill(0);
+                epoch = 1;
+            }
+            touched.clear();
+            emitted_list.clear();
+            for &idx_u32 in &active {
+                let i = idx_u32 as usize;
+                let di = deb[i];
+                let si = sed[i];
+                if (di | si) == 0 {
+                    continue;
+                }
+                let x = (i % w) as i32;
+                let z = (i / w) as i32;
+                let s = surf[i];
+                let interior = x > 0 && z > 0 && x + 1 < w_i && z + 1 < h_i;
+                let mut ex_deb = [0.0_f32; 8];
+                let mut ex_sed = [0.0_f32; 8];
+                let (mut sum_d, mut max_d, mut sum_s, mut max_s) =
+                    (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+                let mut nidx = [0_usize; 8];
+                for (k, &(dx, dz, run)) in run_nb.iter().enumerate() {
+                    let j = if interior {
+                        ((z + dz) * w_i + (x + dx)) as usize
+                    } else {
+                        let (nx, nz) = (x + dx, z + dz);
+                        if nx < 0 || nz < 0 || nx >= w_i || nz >= h_i {
+                            continue;
+                        }
+                        (nz * w_i + nx) as usize
+                    };
+                    if gate_open[j] == 0 {
+                        continue;
+                    }
+                    nidx[k] = j;
+                    let fall = (s - surf[j]) as f32 * inv;
+                    let ed = (fall - p.tan_debris * run).max(0.0);
+                    let es = (fall - p.tan_sediment * run).max(0.0);
+                    ex_deb[k] = ed;
+                    ex_sed[k] = es;
+                    sum_d += ed;
+                    sum_s += es;
+                    max_d = max_d.max(ed);
+                    max_s = max_s.max(es);
+                }
+                let mut emitted = false;
+                let move_s = ((max_s * 0.35 * UNITS_PER_M) as i32).min(si);
+                if move_s > 0 && sum_s > 0.0 {
+                    let mut out = 0_i32;
+                    let amt = move_s as f32;
+                    for k in 0..8 {
+                        if ex_sed[k] > 0.0 {
+                            let v = (amt * (ex_sed[k] / sum_s * 0.999)) as i32;
+                            if v != 0 {
+                                let j = nidx[k];
+                                d_sed[j] = d_sed[j].wrapping_add(v);
+                                if touched_gen[j] != epoch {
+                                    touched_gen[j] = epoch;
+                                    touched.push(j as u32);
+                                }
+                                out = out.wrapping_add(v);
+                            }
+                        }
+                    }
+                    if out != 0 {
+                        emitted = true;
+                        d_sed[i] = d_sed[i].wrapping_sub(out);
+                        if touched_gen[i] != epoch {
+                            touched_gen[i] = epoch;
+                            touched.push(i as u32);
+                        }
+                    }
+                }
+                let move_d = ((max_d * 0.35 * UNITS_PER_M) as i32 - move_s).min(di);
+                if move_d > 0 && sum_d > 0.0 {
+                    let mut out = 0_i32;
+                    let amt = move_d as f32;
+                    for k in 0..8 {
+                        if ex_deb[k] > 0.0 {
+                            let v = (amt * (ex_deb[k] / sum_d * 0.999)) as i32;
+                            if v != 0 {
+                                let j = nidx[k];
+                                d_deb[j] = d_deb[j].wrapping_add(v);
+                                if touched_gen[j] != epoch {
+                                    touched_gen[j] = epoch;
+                                    touched.push(j as u32);
+                                }
+                                out = out.wrapping_add(v);
+                            }
+                        }
+                    }
+                    if out != 0 {
+                        emitted = true;
+                        d_deb[i] = d_deb[i].wrapping_sub(out);
+                        if touched_gen[i] != epoch {
+                            touched_gen[i] = epoch;
+                            touched.push(i as u32);
+                        }
+                    }
+                }
+                if emitted {
+                    emitted_list.push(i as u32);
+                }
+            }
+            if touched.is_empty() {
+                break;
+            }
+            seen = seen.wrapping_add(1);
+            if seen == 0 {
+                active_gen.fill(0);
+                seen = 1;
+            }
+            next_active.clear();
+            let mut any_changed = false;
+            for &idx_u32 in &touched {
+                let i = idx_u32 as usize;
+                let dd = d_deb[i];
+                let ds = d_sed[i];
+                d_deb[i] = 0;
+                d_sed[i] = 0;
+                if (dd | ds) == 0 {
+                    continue;
+                }
+                let nd = deb[i].wrapping_add(dd);
+                let ns = sed[i].wrapping_add(ds);
+                if nd == deb[i] && ns == sed[i] {
+                    continue;
+                }
+                any_changed = true;
+                deb[i] = nd;
+                sed[i] = ns;
+                surf[i] = rock[i].wrapping_add(nd).wrapping_add(ns);
+                let x = (i % w) as i32;
+                let z = (i / w) as i32;
+                let x0 = (x - 1).max(0);
+                let x1 = (x + 1).min(w_i - 1);
+                let z0 = (z - 1).max(0);
+                let z1 = (z + 1).min(h_i - 1);
+                for nz in z0..=z1 {
+                    let row = (nz * w_i) as usize;
+                    for nx in x0..=x1 {
+                        let j = row + nx as usize;
+                        if gate_open[j] != 0 && active_gen[j] != seen {
+                            active_gen[j] = seen;
+                            next_active.push(j as u32);
+                        }
+                    }
+                }
+            }
+            if !any_changed {
+                break;
+            }
+            for &i_u32 in &emitted_list {
+                let i = i_u32 as usize;
+                if active_gen[i] != seen {
+                    active_gen[i] = seen;
+                    next_active.push(i_u32);
+                }
+            }
+            std::mem::swap(&mut active, &mut next_active);
+        }
+        (deb, sed)
     }
 
     fn plane(&self, k: usize) -> &[i32] {
@@ -1079,11 +1954,14 @@ impl LayeredErosion {
                 height: height.height,
             });
         }
-        self.settled().read_out(height, masks)
+        let (deb, sed) = self.settled_loose();
+        self.read_out(&deb, &sed, height, masks)
     }
 
     fn read_out(
         &self,
+        deb_plane: &[i32],
+        sed_plane: &[i32],
         height: &HeightField,
         masks: &ErosionMasks<'_>,
     ) -> Result<LayeredErosionOutput> {
@@ -1093,8 +1971,8 @@ impl LayeredErosion {
         let dug: Vec<f32> = (0..n)
             .map(|i| (self.plane(ROCK0)[i] - self.plane(ROCK)[i]) as f32 * scale)
             .collect();
-        let metres = |k: usize, s: f32| -> Vec<f32> {
-            self.plane(k).iter().map(|&v| v as f32 * s).collect()
+        let metres = |src: &[i32], s: f32| -> Vec<f32> {
+            src.iter().map(|&v| v as f32 * s).collect()
         };
         let flow_scale = self.cell() / (FLOW_UNIT * self.cfg.rainfall_coverage.max(1.0e-6));
         // one particle stands for 0.02 m of rain on 1/coverage cells
@@ -1127,12 +2005,12 @@ impl LayeredErosion {
             v
         };
         let dug_t = gated(layer(&dug));
-        let mut deb_t = layer(&metres(DEBRIS, scale));
-        let mut sed_t = layer(&metres(SED, scale));
+        let mut deb_t = layer(&metres(deb_plane, scale));
+        let mut sed_t = layer(&metres(sed_plane, scale));
         // Deposits fill hollows finer than the working grid, not copy them.
         // The start surface gets the same lift as the layers on it, so a
         // filled hollow comes out as smooth ground.
-        let coarse = crisp(&metres(ROCK0, scale));
+        let coarse = crisp(&metres(self.plane(ROCK0), scale));
         for (i, sed) in sed_t.iter_mut().enumerate() {
             let bump = height.data[i] - self.datum - coarse[i];
             let loose = *sed + deb_t[i];
@@ -1147,12 +2025,12 @@ impl LayeredErosion {
 
         let cell_work = f64::from(self.cell_x) * f64::from(self.cell_z);
         let cell_out = f64::from(height.cell_size) * f64::from(height.cell_size);
-        let isum = |k: usize| self.plane(k).iter().map(|&v| i64::from(v)).sum::<i64>();
+        let isum = |src: &[i32]| src.iter().map(|&v| i64::from(v)).sum::<i64>();
         let vol = |v: i64| v as f64 * f64::from(scale) * cell_work;
         let fsum = |v: &[f32]| v.iter().map(|&a| f64::from(a)).sum::<f64>() * cell_out;
-        let dug_i = isum(ROCK0) - isum(ROCK);
-        let loose_i = isum(DEBRIS) + isum(SED);
-        let export_i = isum(EXPORT);
+        let dug_i = isum(self.plane(ROCK0)) - isum(self.plane(ROCK));
+        let loose_i = isum(deb_plane) + isum(sed_plane);
+        let export_i = isum(self.plane(EXPORT));
         let dug_v = fsum(&dug_t);
         let loose_v = fsum(&deb_t) + fsum(&sed_t);
         // The exported share is a ratio of the solve, so it carries over unchanged.
@@ -1190,14 +2068,17 @@ impl LayeredErosion {
             .sum::<f64>()
             * cell_out;
         let per_dug = |v: f64, d: f64| if d.abs() > 0.0 { v / d } else { 0.0 };
-        let (fx, fz) = (up(&metres(FLOW_X, 1.0)), up(&metres(FLOW_Z, 1.0)));
+        let (fx, fz) = (
+            up(&metres(self.plane(FLOW_X), 1.0)),
+            up(&metres(self.plane(FLOW_Z), 1.0)),
+        );
         let flow_dir = fx
             .iter()
             .zip(&fz)
             .map(|(&x, &z)| Vec2::new(x, z).try_normalize().unwrap_or(Vec2::ZERO))
             .collect();
-        let water_standing = isum(WATER);
-        let water_lost = isum(WLOSS);
+        let water_standing = isum(self.plane(WATER));
+        let water_lost = isum(self.plane(WLOSS));
         let ledger = MassLedger {
             rock_dug_m3: dug_v,
             debris_m3: fsum(&deb_t),
@@ -1215,8 +2096,8 @@ impl LayeredErosion {
             rock: field(rock)?,
             debris: field(deb_t)?,
             sediment: field(sed_t)?,
-            water: field(up(&metres(WATER, water_scale)))?,
-            flow: field(up(&metres(FLOW, flow_scale)))?,
+            water: field(up(&metres(self.plane(WATER), water_scale)))?,
+            flow: field(up(&metres(self.plane(FLOW), flow_scale)))?,
             flow_dir,
             ledger,
         })
@@ -1225,21 +2106,27 @@ impl LayeredErosion {
     /// Water put on the map so far, worked out from the seeds alone.
     fn rain_total(&self) -> i64 {
         let n = (self.w * self.h) as usize;
+        let rain_m = &self.masks[M_RAIN * n..(M_RAIN + 1) * n];
         let mut sum = 0_i64;
         for it in 0..self.done {
             let p = Params {
                 iteration: it,
                 ..self.params()
             };
-            let s = Solver {
-                p,
-                n,
-                g: &[],
-                m: &self.masks,
-            };
-            sum += (0..p.particles)
-                .map(|i| i64::from(s.spawn(i).water))
-                .sum::<i64>();
+            let iter_salt = p.iteration.wrapping_mul(0x9E37_79B9);
+            let w_span = (p.w - 3) as f32;
+            let h_span = (p.h - 3) as f32;
+            for id in 0..p.particles {
+                let base = hash(p.seed ^ hash(id ^ iter_salt));
+                let rx = hash(base ^ 0x51ED_270B);
+                let rz = hash(rx);
+                let px = 1.0 + unit(rx) * w_span;
+                let pz = 1.0 + unit(rz) * h_span;
+                let cx = (px + 0.5) as i32;
+                let cz = (pz + 0.5) as i32;
+                let c = (cz * p.w as i32 + cx) as usize;
+                sum += i64::from((rain_m[c] * WATER_UNIT) as i32);
+            }
         }
         sum
     }

@@ -18,6 +18,7 @@
 use crate::ball::{BOUNCE, Ball, GRAVITY, Hoop, RADIUS, Touch, shot};
 use crate::duo::{Build, Fingers};
 use crate::feeling::Feels;
+use crate::give::Give;
 use crate::limbs::{Aim, One, Sign, Trunk, ease};
 use crate::skeleton::{Globals, wrap_pi};
 use crate::using::UseMood;
@@ -123,8 +124,10 @@ pub struct Hooper {
     touching: [Touching; 2],
     /// The middle of the ball each hand reaches for, seen from the body.
     reach: [Vec3; 2],
-    /// How much of the body is ours, how low it is, how far it bows.
+    /// How much of the body is ours, how much the hips/trunk square to `m.yaw`
+    /// over locomotion legs, how low it is, how far it bows.
     own: f32,
+    turn: f32,
     low: f32,
     bow: f32,
     /// How fast what is held goes to its place.
@@ -155,6 +158,10 @@ pub struct Hooper {
     wry_for: f32,
     /// Smoothly blended affect channels.
     affect: Feels,
+    /// Waist, back and neck give a little to starts, stops, turns and jumps.
+    give: Option<Give>,
+    /// Previous root position for teleport detection.
+    give_root: Option<Vec3>,
 }
 
 fn low_enough(low: f32, want: f32) -> bool {
@@ -208,6 +215,7 @@ fn dribble(top: f32) -> (f32, f32, f32) {
 impl Hooper {
     #[must_use]
     pub fn new(build: Build, skill: f32, seed: u32) -> Self {
+        let give = Give::new(&build.sk);
         let mut one = One::new(build);
         one.calm = true;
         let rest = Touching { side: Vec3::Y, fingers: Vec3::Z, elbow: Vec3::NEG_Z };
@@ -222,6 +230,7 @@ impl Hooper {
             touching: [rest; 2],
             reach: [Vec3::new(0.0, 1.0, 0.35); 2],
             own: 0.0,
+            turn: 0.0,
             low: 0.0,
             bow: 0.0,
             pull: Vec3::ZERO,
@@ -239,6 +248,8 @@ impl Hooper {
             scored_for: 0.0,
             wry_for: 0.0,
             affect: [0.0; 7],
+            give,
+            give_root: None,
         }
     }
 
@@ -366,14 +377,12 @@ impl Hooper {
                 // From the floor nobody takes it that rushes past.
                 let slow = p.y > 0.6 * size || (m.velocity - ball.velocity).with_y(0.0).length() < 1.3;
                 let near = slow && p.with_y(0.0).length() < 0.70 * size && p.z > if p.y < 0.5 * size { 0.38 } else { 0.25 } * size && p.y < 2.1 * size;
-                if ours && want == Want::Get && matches!(self.phase, Phase::Free) {
-                    if near && self.with.iter().all(|w| *w > 0.97) && self.gap.iter().all(|g| *g < 0.07) {
-                        self.phase = Phase::Hold;
-                        // The hands give with it, but not into the chest.
-                        let mut give = yaw.inverse() * (ball.velocity - m.velocity) * 0.4;
-                        give.z = give.z.max(-0.3);
-                        self.pull = m.velocity + yaw * give;
-                    }
+                if ours && want == Want::Get && matches!(self.phase, Phase::Free) && near && self.with.iter().all(|w| *w > 0.97) && self.gap.iter().all(|g| *g < 0.07) {
+                    self.phase = Phase::Hold;
+                    // The hands give with it, but not into the chest.
+                    let mut give = yaw.inverse() * (ball.velocity - m.velocity) * 0.4;
+                    give.z = give.z.max(-0.3);
+                    self.pull = m.velocity + yaw * give;
                 }
                 free = true;
             }
@@ -416,11 +425,9 @@ impl Hooper {
                         // Off it goes, to where the hand will be: the other
                         // one, if it is to change.
                         let mut spot = spot;
-                        if let Want::Dribble(h) = want {
-                            if h != hand {
-                                self.hand = h.min(1);
-                                spot.x = -spot.x;
-                            }
+                        if let Want::Dribble(h) = want && h != hand {
+                            self.hand = h.min(1);
+                            spot.x = -spot.x;
                         }
                         let y = over(ball).max(0.02);
                         let down = -ball.velocity.y;
@@ -709,23 +716,35 @@ impl Hooper {
         let mut quick = 5.0;
         // A ball that is far ahead is leant after.
         let reach = (0.9 * (at.z / size - 0.48)).clamp(0.0, 0.4);
+        // Hands reach relative to `m.yaw`; when a moving locomotion body's
+        // heading lags behind while reaching for or holding the ball, square
+        // the hips/trunk up to `m.yaw` while keeping the locomotion feet planted.
+        let yaw_lag = m.body.map_or(0.0, |b| wrap_pi(m.yaw - crate::skeleton::yaw_of(b.rot[0])).abs());
         let mut own = f32::from(u8::from(m.body.is_none() || speed < 0.15));
+        let mut want_turn = 0.0;
         match self.phase {
-            Phase::Free if want == Want::Get && at.with_y(0.0).length() < if at.y < 0.6 * size { 0.80 } else { 1.15 } * size && at.y < 1.6 * size => {
-                // Whose arms are short goes down further.
-                let short = low_enough(self.low, self.stoop(at)) && self.gap.iter().any(|g| *g > 0.045);
-                self.stretch = (self.stretch + if short { 0.9 * dt } else { 0.0 }).min(0.35);
-                low = self.stoop(at) + 0.5 * self.stretch;
-                bow = 0.05 + 1.15 * self.stoop(at) + self.stretch;
+            Phase::Free if want == Want::Get && at.with_y(0.0).length() < if at.y < 0.6 * size { 0.80 } else { 1.15 } * size && at.y < 2.2 * size => {
+                if at.y < 1.6 * size {
+                    // Whose arms are short goes down further.
+                    let short = low_enough(self.low, self.stoop(at)) && self.gap.iter().any(|g| *g > 0.045);
+                    self.stretch = (self.stretch + if short { 0.9 * dt } else { 0.0 }).min(0.35);
+                    low = self.stoop(at) + 0.5 * self.stretch;
+                    bow = 0.05 + 1.15 * self.stoop(at) + self.stretch;
+                }
                 own = f32::from(u8::from(m.body.is_none() || speed < 0.8));
+                want_turn = f32::from(u8::from(m.body.is_some() && own < 1.0 && yaw_lag > 0.35));
             }
             Phase::Free => own = f32::from(u8::from(m.body.is_none())),
             Phase::Hold => {
                 // Comes up with the ball.
                 low = self.stoop(at).max(0.10);
                 bow = 0.05 + 1.15 * self.stoop(at).max(0.06) + reach;
+                want_turn = f32::from(u8::from(m.body.is_some() && own < 1.0 && yaw_lag > 0.35));
             }
-            Phase::Push | Phase::Air { .. } => (low, bow) = (0.20, 0.22 + reach),
+            Phase::Push | Phase::Air { .. } => {
+                (low, bow) = (0.20, 0.22 + reach);
+                want_turn = f32::from(u8::from(m.body.is_some() && own < 1.0 && yaw_lag > 0.35));
+            }
             Phase::Shot { t, .. } => {
                 own = 1.0;
                 quick = 30.0;
@@ -751,6 +770,7 @@ impl Hooper {
         self.low += (low - self.low) * near;
         self.bow += (bow - self.bow) * near;
         self.own = toward(self.own, own, dt / 0.22);
+        self.turn = toward(self.turn, want_turn, dt / 0.22);
         let watch = match (self.phase, hoop) {
             (Phase::Shot { .. } | Phase::After { .. }, Some(h)) => h.rim,
             (Phase::Free, _) if want == Want::Get => ball.at,
@@ -773,11 +793,30 @@ impl Hooper {
         self.one.stand((m.at + Vec3::Y * jump, yaw), &trunk, feet, g);
         if let Some(body) = m.body {
             self.join(body, ease(self.own), g);
+            if self.own < 1.0 && self.turn > 0.0 {
+                self.square_torso(yaw, ease(self.turn), g);
+            }
         }
         if self.own < 1.0 {
             self.sink(yaw, yaw * aside, 1.0 - ease(self.own), g);
         }
         self.one.look(yaw, &trunk, watch, g);
+        if let Some(give) = &mut self.give && dt.is_finite() && dt > 0.0 {
+            let root = g.pos[0];
+            if !root.is_finite() {
+                give.reset();
+                self.give_root = None;
+            } else if dt > 0.25 {
+                give.reset();
+                self.give_root = Some(root);
+            } else {
+                if self.give_root.is_some_and(|prev| prev.distance_squared(root) > (12.0 * dt).max(1.0).powi(2)) {
+                    give.reset();
+                }
+                self.give_root = Some(root);
+                give.rides(dt, &self.one, g);
+            }
+        }
         let pre_arms = g.clone();
         let base_body = (self.own < 1.0 && m.body.is_some()).then_some(&pre_arms);
         self.solve_arms(m, yaw, ball, base_body, out);
@@ -981,6 +1020,25 @@ impl Hooper {
         let rot: Vec<Quat> = (0..sk.names.len()).map(|j| local(body, j).slerp(local(ours, j), share)).collect();
         let root = body.pos[0].lerp(ours.pos[0], share);
         sk.fk(root, &rot, ours);
+    }
+
+    /// Squares the hips and trunk toward `yaw` while keeping the locomotion
+    /// feet planted where the supplied body placed them.
+    fn square_torso(&self, yaw: Quat, share: f32, g: &mut Globals) {
+        let delta = wrap_pi(crate::skeleton::yaw_of(yaw) - crate::skeleton::yaw_of(g.rot[0]));
+        if delta.abs() < 1e-4 {
+            return;
+        }
+        let one = &self.one;
+        let legs = one.joints.legs;
+        let feet = legs.map(|l| (g.pos[l[2]], g.rot[l[2]], g.pos[l[1]] - g.pos[l[0]].lerp(g.pos[l[2]], 0.5)));
+        let q = Quat::from_rotation_y(delta * share);
+        one.rules.spin(g, 0, q);
+        for (leg, (foot, turn, knee)) in legs.into_iter().zip(feet) {
+            let ahead = (knee + yaw * Vec3::Z * 0.05).normalize_or(yaw * Vec3::Z);
+            one.limb(leg, foot, ahead, Vec3::NEG_Y, Vec3::Z, g);
+            one.set(leg[2], turn, g);
+        }
     }
 
     /// Over a walk or a run: lower in the hips and the chest further down, the
@@ -1289,6 +1347,164 @@ mod tests {
             assert!(push.dot(yaw * Vec3::Z) > 0.04, "yaw {yaw_angle}: push {push:?}");
             let clear = ball + push;
             assert!(me.one.build.shape.gap(&g, clear) >= RADIUS + 0.01, "yaw {yaw_angle}");
+        }
+    }
+
+    fn run_hoops(rate: f32, seconds: f32, much: f32, move_at: impl Fn(f32) -> (Vec3, Vec3)) -> (Vec<[Quat; 2]>, f32, f32) {
+        let mut me = Hooper::new(Build::plain(1.80), 0.8, 5);
+        me.give();
+        if let Some(g) = &mut me.give {
+            g.much = much;
+        }
+        let hoop = Hoop::new(Vec3::new(0.0, 0.0, -4.0), 0.0);
+        let (p0, _) = move_at(0.0);
+        let mut prev_at = p0;
+        let mut ball = Ball::at(p0 + Vec3::new(0.0, 1.06, 0.35));
+        let mut now = Playing::default();
+        let chest = me.one.joints.trunk[3];
+        let head = me.one.joints.neck[2];
+        let legs = me.one.joints.legs;
+        let dt = 1.0 / rate;
+        let mut poses = Vec::new();
+        let mut max_palm_gap = 0.0f32;
+        let mut max_foot_drift = 0.0f32;
+        let steps = (seconds * rate) as usize;
+        for i in 0..steps {
+            let t = i as f32 * dt;
+            let (at, velocity) = move_at(t);
+            if at.distance_squared(prev_at) > 1.0 {
+                ball.at += at - prev_at;
+            }
+            prev_at = at;
+            let m = Moving { at, yaw: 0.0, velocity, body: None };
+            me.step(dt, m, Want::Hold, &mut ball, true, Some(&hoop), &mut now);
+            if i > (0.5 * rate) as usize {
+                for hand in 0..2 {
+                    if now.touches[hand] {
+                        max_palm_gap = max_palm_gap.max(me.gap[hand]);
+                    }
+                }
+                for l in legs {
+                    let ankle = now.body.pos[l[2]];
+                    let feet_base = at.y;
+                    if (ankle.y - feet_base).is_finite() {
+                        max_foot_drift = max_foot_drift.max((ankle.y - feet_base - 0.08).abs());
+                    }
+                }
+            }
+            poses.push([now.body.rot[chest], now.body.rot[head]]);
+        }
+        (poses, max_palm_gap, max_foot_drift)
+    }
+
+    fn quat_deg(a: Quat, b: Quat) -> f32 {
+        let d = a * b.inverse();
+        let sin = d.xyz().length();
+        2.0 * sin.atan2(d.w.abs()).to_degrees()
+    }
+
+    fn max_give_delta(a: &[[Quat; 2]], b: &[[Quat; 2]], range: std::ops::Range<usize>) -> [f32; 2] {
+        range.fold([0.0f32; 2], |m, i| {
+            [m[0].max(quat_deg(a[i][0], b[i][0])), m[1].max(quat_deg(a[i][1], b[i][1]))]
+        })
+    }
+
+    #[test]
+    fn standing_still() {
+        let path = |_| (Vec3::ZERO, Vec3::ZERO);
+        // Let initial Hold crouch/bow/ball settle over the first two seconds, then check steady state.
+        let (soft, palm, _) = run_hoops(60.0, 3.5, 1.0, path);
+        let (stiff, _, _) = run_hoops(60.0, 3.5, 0.0, path);
+        let d = max_give_delta(&soft, &stiff, 150..210);
+        assert!(d[0] < 0.05 && d[1] < 0.05, "unexpected sway while still: {d:?}");
+        assert!(palm < 0.05, "palm gap: {palm}");
+    }
+
+    #[test]
+    fn hard_stop_or_impulse_gives_and_settles() {
+        let path = |t: f32| {
+            if t < 1.0 {
+                (Vec3::new(0.0, 0.0, 3.0 * t), Vec3::new(0.0, 0.0, 3.0))
+            } else if t < 1.25 {
+                let s = t - 1.0;
+                let v = 3.0 * (1.0 - s / 0.25);
+                (Vec3::new(0.0, 0.0, 3.0 + 3.0 * s - 6.0 * s * s), Vec3::new(0.0, 0.0, v))
+            } else {
+                (Vec3::new(0.0, 0.0, 3.375), Vec3::ZERO)
+            }
+        };
+        let (soft, palm, _) = run_hoops(60.0, 3.0, 1.0, path);
+        let (stiff, _, _) = run_hoops(60.0, 3.0, 0.0, path);
+        let peak = max_give_delta(&soft, &stiff, 60..105);
+        let settled = max_give_delta(&soft, &stiff, 160..180);
+        assert!(peak[0] > 0.3 && peak[1] > 0.3, "expected clear give on hard stop: {peak:?}");
+        assert!(settled[0] < 0.2 && settled[1] < 0.2, "expected give to settle: {settled:?}");
+        assert!(palm < 0.05, "palm gap: {palm}");
+    }
+
+    #[test]
+    fn rate_consistent_and_teleport_safe() {
+        let sway = |t: f32| {
+            let x = 0.25 * (3.5 * t).sin();
+            let vx = 0.875 * (3.5 * t).cos();
+            (Vec3::new(x, 0.0, 1.6 * t), Vec3::new(vx, 0.0, 1.6))
+        };
+        let (soft60, palm60, _) = run_hoops(60.0, 2.5, 1.0, sway);
+        let (stiff60, _, _) = run_hoops(60.0, 2.5, 0.0, sway);
+        let (soft120, palm120, _) = run_hoops(120.0, 2.5, 1.0, sway);
+        let (stiff120, _, _) = run_hoops(120.0, 2.5, 0.0, sway);
+        let d60 = max_give_delta(&soft60, &stiff60, 60..150);
+        let d120 = max_give_delta(&soft120, &stiff120, 120..300);
+        assert!(d60[0] > 0.1 && d60[1] > 0.1, "expected give during sway: {d60:?}");
+        for k in 0..2 {
+            assert!((d60[k] - d120[k]).abs() < 0.35 * d60[k].max(0.5), "rate drift [{k}]: {d60:?} vs {d120:?}");
+        }
+        assert!(palm60 < 0.05 && palm120 < 0.05, "palm gap: {palm60} {palm120}");
+
+        // Teleport 50 m instantaneously (with the held ball): give resets cleanly so the only
+        // residual give is the small turn as gaze snaps toward the distant hoop (< 0.2 / 0.5 deg).
+        let jump = |t: f32| (if t < 0.5 { Vec3::ZERO } else { Vec3::new(50.0, 0.0, 0.0) }, Vec3::ZERO);
+        let (jsoft, _, _) = run_hoops(60.0, 1.0, 1.0, jump);
+        let (jstiff, _, _) = run_hoops(60.0, 1.0, 0.0, jump);
+        let jd = max_give_delta(&jsoft, &jstiff, 30..60);
+        assert!(jd[0].is_finite() && jd[1].is_finite() && jd[0] < 0.2 && jd[1] < 0.5, "teleport spike: {jd:?}");
+        // On the exact teleport frame (30), give.reset() keeps chest and head pinned
+        // (allowing < 0.02 deg for tiny pre-jump settle differences between soft and stiff runs).
+        let frame_of_jump = max_give_delta(&jsoft, &jstiff, 30..31);
+        assert!(frame_of_jump[0] < 0.02 && frame_of_jump[1] < 0.02, "jump frame spike: {frame_of_jump:?}");
+    }
+
+    /// When locomotion lags behind `m.yaw` during an overhead catch (between
+    /// `1.6 * size` and `2.2 * size`), `Hooper` squares up the hips/torso to
+    /// `m.yaw` while keeping the locomotion stride feet planted, without crouching.
+    #[test]
+    fn lagging_body_squares_up_for_overhead_catch() {
+        let build = Build::plain(1.60);
+        let size = build.size;
+        let mut me = Hooper::new(build.clone(), 0.8, 1);
+        let trunk = Trunk { shift: Vec3::ZERO, bend: Vec3::ZERO, look: Vec3::ONE, tilt: 0.0 };
+        let vel = Vec3::new(0.9, 0.0, 0.0);
+        let mut ball = Ball::at(Vec3::ZERO);
+        let mut now = Playing::default();
+        let mut lagging = Globals::default();
+        for step_i in 0..20 {
+            let at = vel * (step_i as f32 * DT);
+            // Moving locomotion body faces -Z while `m.yaw` faces +X (~105° mismatch), with distinct stride feet.
+            me.one.stand((at, Quat::from_rotation_y(-3.05)), &trunk, [[0.25, 0.08, 0.0], [-0.25, -0.08, 0.0]], &mut lagging);
+            let m = Moving { at, yaw: 1.40, velocity: vel, body: Some(&lagging) };
+            // Hold the ball inside the (1.6 * size, 2.2 * size) overhead window relative to the player.
+            ball.at = at + Quat::from_rotation_y(m.yaw) * Vec3::new(-0.15, 1.80 * size, 0.40 * size);
+            ball.velocity = vel;
+            me.step(DT, m, Want::Get, &mut ball, true, None, &mut now);
+        }
+        assert!(me.own == 0.0, "moving torso correction must keep full-body own at 0, got {}", me.own);
+        assert!(me.turn > 0.99, "expected Hooper to square hips/torso, got turn={}", me.turn);
+        assert!(me.stretch == 0.0, "overhead reach must not crouch/stretch, got {}", me.stretch);
+        let off = wrap_pi(1.40 - crate::skeleton::yaw_of(now.body.rot[0])).abs();
+        assert!(off < 0.05, "hips should square up to m.yaw, off={off:.3} rad");
+        for leg in me.one.joints.legs {
+            let drift = now.body.pos[leg[2]].distance(lagging.pos[leg[2]]);
+            assert!(drift < 0.02, "locomotion foot drifted by {drift:.4} m");
         }
     }
 }

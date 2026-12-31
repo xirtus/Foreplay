@@ -7,6 +7,8 @@
 //! up, the gun's right at -X. Long guns all have their fore-end round [`FORE`], so that one pose of
 //! the arms fits them. Blades lie along +Z with their edge up.
 
+#![allow(clippy::approx_constant)]
+
 mod blades;
 pub mod drone;
 pub mod finds;

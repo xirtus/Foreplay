@@ -281,6 +281,9 @@ pub fn raster_gbuf(
     tris: &[[u32; 3]],
     kind: u8,
 ) {
+    if w == 0 || h == 0 || g.len() < w.saturating_mul(h) {
+        return;
+    }
     let proj: Vec<Option<(f32, f32, f32)>> = pos.iter().map(|&p| cam.project(p, w, h)).collect();
     for (ti, t) in tris.iter().enumerate() {
         let (Some(a), Some(b), Some(c)) = (
@@ -335,10 +338,18 @@ pub fn draw_strands(
     lights: &[SkinLight],
     s: &Scene,
 ) {
-    let key = &lights[0];
+    if w == 0 || h == 0 || img.len() < w.saturating_mul(h) || g.len() < w.saturating_mul(h) {
+        return;
+    }
+    let Some(key) = lights.first() else {
+        return;
+    };
     let pxs = cam.focal * h as f32;
     for (strand, col) in &s.strands {
         let n = strand.points.len();
+        if n < 2 {
+            continue;
+        }
         for k in 0..n - 1 {
             let (pa, pb) = (strand.points[k], strand.points[k + 1]);
             let (Some(a), Some(b)) = (cam.project(pa, w, h), cam.project(pb, w, h)) else {
@@ -406,7 +417,12 @@ pub fn draw_hair(
     lights: &[SkinLight],
     s: &Scene,
 ) {
-    if s.hair.is_empty() {
+    if s.hair.is_empty()
+        || w == 0
+        || h == 0
+        || img.len() < w.saturating_mul(h)
+        || g.len() < w.saturating_mul(h)
+    {
         return;
     }
     let pxs = cam.focal * h as f32;
@@ -684,8 +700,12 @@ impl Scene {
                 .copied()
                 .filter(|p| p.y > top - 0.24)
                 .collect();
-            let c = sel.iter().copied().sum::<Vec3>() / sel.len() as f32;
-            Vec3::new(c.x, top - 0.115, c.z)
+            if sel.is_empty() {
+                Vec3::ZERO
+            } else {
+                let c = sel.iter().copied().sum::<Vec3>() / sel.len() as f32;
+                Vec3::new(c.x, top - 0.115, c.z)
+            }
         };
         // Yaw the body about the head centre (camera stays put).
         let rot = Mat3::from_rotation_y(shot.yaw.to_radians()) * Mat3::from_rotation_x(shot.pitch.to_radians());
@@ -925,14 +945,16 @@ impl Scene {
         if !self.hair.is_empty() && !self.hair_kept {
             // Opacity one hair adds to a texel (hair width / texel size).
             let dens = 0.00007 / (2.0 * half / 1024.0) * 1.5;
-            self.hair_key = Some(HairOpacityMap::build(
-                &self.hair,
-                lights[0].dir,
-                sc,
-                half,
-                1024,
-                dens,
-            ));
+            if let Some(key) = lights.first() {
+                self.hair_key = Some(HairOpacityMap::build(
+                    &self.hair,
+                    key.dir,
+                    sc,
+                    half,
+                    1024,
+                    dens,
+                ));
+            }
             self.hair_sky = Some(HairOpacityMap::build(
                 &self.hair,
                 Vec3::new(0.15, 1.0, 0.35).normalize(),
@@ -963,7 +985,10 @@ impl Scene {
         let teeth = self.params.teeth_now();
         let (enamel, gums) = (teeth.enamel(), teeth.gums());
         let (w, h, ss) = (shot.width, shot.height, shot.samples);
-        let (gw, gh) = (w * ss, h * ss);
+        let (gw, gh) = (w.saturating_mul(ss), h.saturating_mul(ss));
+        if gw == 0 || gh == 0 {
+            return (Vec::new(), Vec::new());
+        }
         let mut g = vec![
             Sample {
                 depth: f32::INFINITY,
@@ -1139,13 +1164,21 @@ impl Scene {
 #[must_use]
 pub fn develop(img: &[Vec3], shot: &Shot) -> Vec<u8> {
     let (w, h, ss) = (shot.width, shot.height, shot.samples);
+    if w == 0 || h == 0 || ss == 0 {
+        return Vec::new();
+    }
+    let gw = w.saturating_mul(ss);
+    let gh = h.saturating_mul(ss);
+    if img.len() < gw.saturating_mul(gh) {
+        return Vec::new();
+    }
     let mut bytes = Vec::with_capacity(w * h * 3);
     for y in 0..h {
         for x in 0..w {
             let mut acc = Vec3::ZERO;
             for sy in 0..ss {
                 for sx in 0..ss {
-                    acc += img[(y * ss + sy) * w * ss + x * ss + sx];
+                    acc += img[(y * ss + sy) * gw + x * ss + sx];
                 }
             }
             let c = acc / (ss * ss) as f32;
@@ -1161,4 +1194,84 @@ pub fn develop(img: &[Vec3], shot: &Shot) -> Vec<u8> {
         }
     }
     bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portrait_guards_empty_lights_empty_strands_and_zero_dims() {
+        let cam = Camera::look(Vec3::new(0.0, 0.0, 1.0), Vec3::ZERO, 1.5);
+        let mut scene = Scene::default();
+        scene.strands.push((
+            HairStrand {
+                points: Vec::new(),
+                root_width: 0.001,
+                tip_width: 0.0005,
+            },
+            Vec3::splat(0.2),
+        ));
+        scene.strands.push((
+            HairStrand {
+                points: vec![Vec3::ZERO],
+                root_width: 0.001,
+                tip_width: 0.0005,
+            },
+            Vec3::splat(0.2),
+        ));
+
+        // 0 dims in raster_gbuf, draw_strands, draw_hair, shade, develop must not panic.
+        let mut g_empty: Vec<Sample> = Vec::new();
+        let mut img_empty: Vec<Vec3> = Vec::new();
+        raster_gbuf(
+            &mut g_empty,
+            0,
+            0,
+            &cam,
+            &[Vec3::ZERO, Vec3::X, Vec3::Y],
+            &[[0, 1, 2]],
+            1,
+        );
+        draw_strands(&mut img_empty, &g_empty, 0, 0, &cam, &[], &scene);
+        draw_hair(&mut img_empty, &g_empty, 0, 0, &cam, &[], &scene);
+
+        let shot_zero_w = Shot {
+            width: 0,
+            height: 8,
+            samples: 1,
+            ..Shot::default()
+        };
+        let (img, g) = scene.shade(&cam, &[], &shot_zero_w);
+        assert!(img.is_empty() && g.is_empty());
+        assert!(develop(&img, &shot_zero_w).is_empty());
+
+        let shot_zero_h = Shot {
+            width: 8,
+            height: 0,
+            samples: 2,
+            ..Shot::default()
+        };
+        let (img, g) = scene.shade(&cam, &[], &shot_zero_h);
+        assert!(img.is_empty() && g.is_empty());
+        assert!(develop(&img, &shot_zero_h).is_empty());
+
+        let shot_zero_ss = Shot {
+            width: 8,
+            height: 8,
+            samples: 0,
+            ..Shot::default()
+        };
+        let (img, g) = scene.shade(&cam, &[], &shot_zero_ss);
+        assert!(img.is_empty() && g.is_empty());
+        assert!(develop(&img, &shot_zero_ss).is_empty());
+
+        // Non-zero dims with empty lights + empty/1-point strand.points must not panic.
+        let mut img = vec![Vec3::ZERO; 16];
+        let g = vec![Sample::default(); 16];
+        draw_strands(&mut img, &g, 4, 4, &cam, &[], &scene);
+        let lights = portrait_lights();
+        draw_strands(&mut img, &g, 4, 4, &cam, &lights, &scene);
+        draw_hair(&mut img, &g, 4, 4, &cam, &[], &scene);
+    }
 }

@@ -13,6 +13,7 @@ pub mod haar_nrc;
 pub mod light_tree;
 pub mod packed_surface;
 pub mod pipeline;
+pub mod pixsoma_full_c64;
 pub mod reference_pt;
 pub mod scene_contract;
 pub mod soma_hologram_rt;

@@ -392,6 +392,9 @@ impl Live {
 
     /// Lets time pass: it walks, and the containers answer. Starts anew at the end of the yard.
     pub fn step(&mut self, dt: f32) {
+        if !dt.is_finite() || dt < 0.0 {
+            return;
+        }
         self.time += dt;
         if self.time * self.walk.speed > LAPS {
             self.restart();
@@ -701,8 +704,8 @@ fn pose_at(u: &Undertow, w: &Walk, t: f32, mood: Mood) -> Pose {
 }
 
 fn look_at_mat4(eye: Vec3, to: Vec3, up: Vec3) -> Mat4 {
-    let back = (eye - to).normalize();
-    let right = up.cross(back).normalize();
+    let back = (eye - to).normalize_or(Vec3::Z);
+    let right = up.cross(back).normalize_or(Vec3::X);
     Mat4::from_cols(right.extend(0.0), back.cross(right).extend(0.0), back.extend(0.0), eye.extend(1.0)).inverse()
 }
 

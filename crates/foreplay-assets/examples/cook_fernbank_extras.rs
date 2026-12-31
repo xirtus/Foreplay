@@ -26,7 +26,10 @@ use foreplay_assets::fernbank_cook::{
     encode_joint_mat4, encode_joint_trs, encode_normal_ue, encode_position_ue_cm,
     mixamo_to_hyper_yaw, pack_skin_weights_65535, sha256_hex,
 };
-use foreplay_assets::glb::{GlbMaterial, GlbPrimitiveMode, LoadedGlbAsset, load_glb_or_gltf_bytes};
+use foreplay_assets::glb::{
+    GlbMaterial, GlbPrimitiveMode, LoadedGlbAsset, load_glb_or_gltf_bytes,
+    parse_gltf_from_slice_checked,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -560,14 +563,19 @@ fn decode_base64_str(input: &str) -> Result<Vec<u8>, String> {
 }
 
 fn extract_material_albedo_images(glb_bytes: &[u8]) -> Result<Vec<ExtractedImage>, String> {
-    let gltf = gltf::Gltf::from_slice(glb_bytes).map_err(|e| format!("glTF parse error: {e}"))?;
+    let gltf = parse_gltf_from_slice_checked(glb_bytes).map_err(|e| e.to_string())?;
     let blob = gltf.blob.as_deref();
     let textures: Vec<gltf::Texture<'_>> = gltf.textures().collect();
-    let doc_json: Option<serde_json::Value> = {
-        let chunk0_len =
-            u32::from_le_bytes([glb_bytes[12], glb_bytes[13], glb_bytes[14], glb_bytes[15]])
-                as usize;
-        serde_json::from_slice(&glb_bytes[20..20 + chunk0_len]).ok()
+    let doc_json: Option<serde_json::Value> = if glb_bytes.starts_with(b"glTF") {
+        glb_bytes.get(12..16).and_then(|len_bytes| {
+            let chunk0_len =
+                u32::from_le_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]])
+                    as usize;
+            let end = 20usize.checked_add(chunk0_len)?;
+            serde_json::from_slice(glb_bytes.get(20..end)?).ok()
+        })
+    } else {
+        serde_json::from_slice(glb_bytes).ok()
     };
 
     let extract_image_data = |img: gltf::Image<'_>| -> Option<(&'static str, Vec<u8>)> {

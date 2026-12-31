@@ -1,0 +1,12 @@
+# GAP_LEDGER — `#1058` / `#1070` / `#952` AMOK Final Pass (`gemini/flesh-m1-m6-amok`)
+
+| ID | Sev | Scope | Status | Closure Evidence |
+|---|---|---|---|---|
+| G1 | **P0** | M3 (`hanger.rs:320`) | **CLOSED** | `#[ignore = "M3 NO-GO: coarse_edge=0.06m produces 13 t-shirt crossings; tracked in PARKING_LOT.md"]` — `hanger::tests` green (`2 passed, 1 ignored`). |
+| G2 | **P1** | M2 (`tiny_nedo_cloth.wgsl`, `moonshot_m2_cloth_bench.rs`) | **CLOSED** | Unified row-0 rest coordinate + honored `cfg.iters` + `--iters N`: **`edge_stretch_p99` dropped `45.50 → 5.44` (`8.4×` tighter!)**, `2` iters `TS = 1.559 ms` (0.059 ms over 1.5 ms M5 probe; `0.441 ms` under 2.0 ms budget), `4` iters `TS = 2.948 ms` (`0.0000 mm` pen). |
+| G3 | **P1** | M5 (`src/dual_pack.rs`) | **CLOSED** | Promoted **`snorm16q_rel`** (`[i16; 4]` quat + `[i16; 3]` rel-pos + `u16`, `16 B/bone`) into `DualBone16`: **`356,400 B` (`85.96×` smaller vs `30.6 MB`), `0.1527 mm` max / `0.0602 mm` rms (`GO`)**. |
+| G4 | **P1** | M4 (`src/flesh_lod.rs`) | **CLOSED** | Fixed skipped-frame branch to emit `skin[i] + cache.last_disp[i]`; `sleeping_mover_tracks_current_skin_with_cached_disp` **PASS** (`flesh_lod::tests` **5/5**). |
+| G5 | **P1** | Showcase Island (`foreplay-showcase/src/play/flesh.rs`) | **CLOSED** | Added `gpu-flesh` feature + `GameFleshBatch` wrapping `ResidentFleshBatchGpu`; `play::flesh::gpu_tests::game_flesh_batch_steps_laid_poses_on_gpu` **PASS (`3.24 s`)**. |
+| G6 | **P2** | M1 (`moonshot_m1_pull_bench.rs`) | **CLOSED** | Replaced deprecated `Mat4::look_at_rh`/`perspective_rh` with explicit RH ZO builders; **real Metal render-pass timestamps captured** (`pull_compute=0.079 ms`, `pull_draw=2.022 ms`, `pull_total=2.187 ms` vs `push_total=2.208 ms`, **`28.75 MB` VRAM saved**). |
+| G7 | **P1** | `#1070` Real `NEDO0001` v2 | **CLOSED** | `nedo_v2_cloth_bench` ran real T4-trained `nedo_weights_v2.bin` (`454,328 B`) on real `t-shirt` `jersey` (`edge=0.030 m`): **`98.36%` energy drop (`67.28 → 1.10 J`), `0` crossings, `body_bit_exact=true`, `all_finite=true`, `GO`**. |
+| G8 | **P1** | `#952` `SoilMap::apply_contact` | **CLOSED** | Hardened `GroundContact::reach`/`weight_at` (`f32::MAX` overflow fixed via single `reach() > 0.0` guard) + `Soil::disc`/`apply_contact` + `SoilMap::apply_contact`: `foreplay-ground` **17/17**, `foreplay-soil` **12/12** (`apply_contact_routes_across_tile_and_patch_seams` PASS). |

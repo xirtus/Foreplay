@@ -65,19 +65,19 @@ pub fn reynolds(d: f32, u: f32) -> f32 {
 /// Ohnesorge number `mu / sqrt(rho sigma D)`.
 #[must_use]
 pub fn ohnesorge(d: f32) -> f32 {
-    MU_WATER / (RHO_WATER * SIGMA_WATER * d).sqrt()
+    MU_WATER / (RHO_WATER * SIGMA_WATER * d.max(1e-5)).sqrt()
 }
 
 /// Froude number `U^2 / (g D)`.
 #[must_use]
 pub fn froude(d: f32, u: f32) -> f32 {
-    u * u / (G * d)
+    u * u / (G * d.max(1e-5))
 }
 
 /// Splash parameter `K = We * Oh^-0.4`; a crown forms above roughly 2100.
 #[must_use]
 pub fn splash_k(d: f32, u: f32) -> f32 {
-    weber(d, u) * ohnesorge(d).powf(-0.4)
+    weber(d.max(1e-5), u) * ohnesorge(d).powf(-0.4)
 }
 
 /// Splash onset used for "does this impact make a crown".
@@ -87,7 +87,7 @@ pub const SPLASH_K_ONSET: f32 = 2100.0;
 /// of diameter `d` (Rayleigh 1879).
 #[must_use]
 pub fn rayleigh_frequency(d: f32) -> f32 {
-    let r = 0.5 * d;
+    let r = 0.5 * d.max(1e-5);
     // omega^2 = n(n-1)(n+2) sigma / (rho R^3), n = 2 -> 8
     (8.0 * SIGMA_WATER / (RHO_WATER * r * r * r)).sqrt() / std::f32::consts::TAU
 }
@@ -145,6 +145,7 @@ impl Impact {
     ///
     /// `film_depth` is only used for [`Target::Film`].
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         x: f32,
         z: f32,
@@ -156,6 +157,7 @@ impl Impact {
         target: Target,
         film_depth: f32,
     ) -> Self {
+        let d = d.max(1e-5);
         let u = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(0.05);
         let un = (-v[1]).max(0.05);
         let we = weber(d, un);
@@ -291,6 +293,7 @@ impl RainSpectrum {
     #[must_use]
     pub fn new(rain_mm_h: f32) -> Self {
         const BINS: usize = 512;
+        let rain_mm_h = if rain_mm_h.is_finite() { rain_mm_h.max(0.0) } else { 0.0 };
         let (lo, hi) = (0.5f32, 5.0f32);
         let lambda = 4.1 * rain_mm_h.max(0.1).powf(-0.21);
         let step = (hi - lo) / BINS as f32;
@@ -481,5 +484,22 @@ mod tests {
             .map(|k| wave_omega(k as f32 + 0.5) - wave_omega(k as f32 - 0.5))
             .fold(f32::MAX, f32::min);
         assert!((group - GROUP_MIN).abs() < 0.003, "{group}");
+    }
+
+    #[test]
+    fn zero_negative_and_nan_diameters_stay_finite() {
+        for d in [0.0f32, -0.01, f32::NAN] {
+            assert!(ohnesorge(d).is_finite());
+            assert!(froude(d, 5.0).is_finite());
+            assert!(splash_k(d, 5.0).is_finite());
+            assert!(rayleigh_frequency(d).is_finite());
+            let imp = Impact::new(0.0, 0.0, 0.0, d, [0.0, -5.0, 0.0], 1, 0.0, Target::DeepPool, 0.0);
+            assert!(imp.crater_depth.is_finite() && imp.crown_height.is_finite() && imp.jet_height.is_finite());
+        }
+        let s = RainSpectrum::new(f32::NAN);
+        assert_eq!(s.per_m2_s, 0.0);
+        assert_eq!(s.per_m3, 0.0);
+        assert!(s.air.iter().all(|x| x.is_finite()));
+        assert!(s.ground.iter().all(|x| x.is_finite()));
     }
 }

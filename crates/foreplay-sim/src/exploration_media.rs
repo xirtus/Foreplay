@@ -17,13 +17,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use bevy_ecs::prelude::{Component, Res, ResMut, Resource, World};
+use bevy_ecs::prelude::{Res, ResMut, Resource, World};
 use foreplay_core::minigames::DynamicBookState;
 use serde::{Deserialize, Serialize};
 
 use crate::clock::DEFAULT_SIM_HZ;
 use crate::digest::SimHasher;
 use crate::events::SimEventQueue;
+use crate::finite_math::clamp_finite_f32;
+use crate::ids::StableSimId;
 use crate::narrative_orchestrator::{DialogueId, FlagId, SpeakerId};
 use crate::social_economy::{AlertnessTier, DialogueNodeId, DialogueOptionId, QuestJournal};
 
@@ -155,7 +157,10 @@ pub enum InspectionEvent {
 }
 
 /// Stateful orbit/zoom inspection session with idempotent hotspot reward discovery.
-#[derive(Component, Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+///
+/// In Bevy `0.20`, deriving [`Resource`] also implements `Component`, so this type can be
+/// used either as a singleton `World` resource or attached to entities.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InspectionSession {
     /// Currently inspected object, if active.
     pub active_inspectable: Option<InspectableId>,
@@ -386,9 +391,9 @@ fn is_hotspot_aligned(yaw_rad: f32, pitch_rad: f32, hotspot: &InspectHotspot) ->
         yaw_rad,
         pitch_rad,
         wrap_yaw_tau(hotspot.yaw_rad),
-        hotspot.pitch_rad.clamp(-FRAC_PI_2, FRAC_PI_2),
+        clamp_finite_f32(hotspot.pitch_rad, -FRAC_PI_2, FRAC_PI_2, 0.0),
     );
-    dist <= hotspot.tolerance_rad
+    dist.is_finite() && dist <= hotspot.tolerance_rad
 }
 
 // ============================================================================
@@ -1001,7 +1006,13 @@ impl VnSceneState {
         h.write_u32(self.total_chars);
         h.write_u32(self.auto_advance_elapsed_ticks);
         h.write_bool(self.auto_mode);
+        h.write_u8(self.skip_unread_policy as u8);
         h.write_bool(self.skip_active);
+        h.write_u32(self.read_nodes.len() as u32);
+        for &(dialogue_id, node_id) in &self.read_nodes {
+            h.write_u32(dialogue_id.0);
+            h.write_u32(node_id.0);
+        }
         h.write_u32(self.portraits.len() as u32);
         for (slot, layer) in &self.portraits {
             h.write_u8(*slot as u8);
@@ -1337,7 +1348,7 @@ impl MusicDirectorState {
         };
 
         if input.in_dialogue {
-            let duck = self.config.dialogue_duck_scale.clamp(0.0, 1.0);
+            let duck = clamp_finite_f32(self.config.dialogue_duck_scale, 0.0, 1.0, 0.55);
             intensity *= duck;
             stems[2] *= 0.5;
             stems[3] *= 0.5;
@@ -1345,8 +1356,8 @@ impl MusicDirectorState {
 
         MusicCueDirective {
             cue_id: mood.default_cue_id(input.day_phase),
-            intensity: intensity.clamp(0.0, 1.0),
-            target_stem_weights: stems.map(|w| w.clamp(0.0, 1.0)),
+            intensity: clamp_finite_f32(intensity, 0.0, 1.0, 0.0),
+            target_stem_weights: stems.map(|w| clamp_finite_f32(w, 0.0, 1.0, 0.0)),
             transition_quantize_bar: quantize_bar,
         }
     }
@@ -1361,8 +1372,14 @@ pub fn register_exploration_media_resources(world: &mut World) {
     if !world.contains_resource::<InspectableCatalog>() {
         world.insert_resource(InspectableCatalog::new());
     }
+    if !world.contains_resource::<InspectionSession>() {
+        world.insert_resource(InspectionSession::new());
+    }
     if !world.contains_resource::<CodexCatalog>() {
         world.insert_resource(CodexCatalog::new());
+    }
+    if !world.contains_resource::<CodexJournal>() {
+        world.insert_resource(CodexJournal::new());
     }
     if !world.contains_resource::<VnSceneState>() {
         world.insert_resource(VnSceneState::new());
@@ -1391,7 +1408,8 @@ pub fn step_exploration_media_system(
     let _ = vn.step_tick();
 }
 
-/// Computes a deterministic 64-bit FNV-1a digest over [`VnSceneState`] and [`MusicDirectorState`].
+/// Computes a deterministic 64-bit FNV-1a digest over [`VnSceneState`], [`MusicDirectorState`],
+/// [`CodexJournal`], and [`InspectionSession`] (singleton resource and entity components sorted by [`StableSimId`]).
 #[must_use]
 pub fn compute_exploration_media_digest(world: &World) -> u64 {
     let mut h = SimHasher::new();
@@ -1403,6 +1421,29 @@ pub fn compute_exploration_media_digest(world: &World) -> u64 {
         h.write_u8(0x02);
         h.write_u64(music.state_digest());
     }
+    if let Some(codex) = world.get_resource::<CodexJournal>() {
+        h.write_u8(0x03);
+        h.write_u64(codex.state_digest());
+    }
+    if let Some(session) = world.get_resource::<InspectionSession>() {
+        h.write_u8(0x04);
+        h.write_u64(session.state_digest());
+    }
+    let mut entity_sessions: Vec<(StableSimId, u64)> = world
+        .iter_entities()
+        .filter_map(|e| {
+            let id = e.get::<StableSimId>()?;
+            let session = e.get::<InspectionSession>()?;
+            Some((*id, session.state_digest()))
+        })
+        .collect();
+    entity_sessions.sort_by_key(|(id, _)| *id);
+    h.write_u8(0x05);
+    h.write_u32(entity_sessions.len() as u32);
+    for (id, digest) in entity_sessions {
+        h.write_u64(id.0);
+        h.write_u64(digest);
+    }
     h.finish()
 }
 
@@ -1410,11 +1451,14 @@ fn slew_toward(current: f32, target: f32, max_delta: f32) -> f32 {
     if !current.is_finite() || !target.is_finite() {
         return 0.0;
     }
+    if !max_delta.is_finite() || max_delta <= 0.0 {
+        return clamp_finite_f32(current, 0.0, 1.0, 0.0);
+    }
     let diff = target - current;
     if diff.abs() <= max_delta {
-        target.clamp(0.0, 1.0)
+        clamp_finite_f32(target, 0.0, 1.0, 0.0)
     } else {
-        (current + diff.signum() * max_delta).clamp(0.0, 1.0)
+        clamp_finite_f32(current + diff.signum() * max_delta, 0.0, 1.0, 0.0)
     }
 }
 

@@ -44,8 +44,17 @@
 use bevy_math::{FloatExt as _, Vec3, vec3};
 use std::f32::consts::PI;
 
+#[inline]
+fn safe_finite(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    let span = b - a;
+    if !span.is_finite() || span.abs() < 1e-6 || !x.is_finite() {
+        return 0.0;
+    }
+    let t = ((x - a) / span).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -62,6 +71,13 @@ impl Ride {
     /// `usual` that on average; `high` is where the wings or flippers are,
     /// from 1 at the top to -1. `rate` is in beats a second.
     pub fn step(&mut self, dt: f32, push: f32, usual: f32, high: f32, rate: f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let push = safe_finite(push);
+        let usual = safe_finite(usual);
+        let high = safe_finite(high);
+        let rate = safe_finite(rate).max(0.0);
         let soft = |k: f32| 1.0 - (-k * dt).exp();
         self.ahead += (push - usual - self.ahead) * soft(2.0 + 3.0 * rate);
         self.first += (high - self.first) * soft(3.0 + 14.0 * rate);
@@ -140,6 +156,7 @@ impl Wing {
     /// Beats a second at `speed` body lengths a second.
     #[must_use]
     pub fn rate(&self, speed: f32) -> f32 {
+        let speed = safe_finite(speed).max(0.0);
         self.beats[0] + self.beats[1] * speed
     }
 
@@ -147,12 +164,13 @@ impl Wing {
     /// goes there, for each whole beat.
     #[must_use]
     pub fn high(&self, phase: f32) -> (f32, f32) {
-        let p = phase.rem_euclid(1.0);
-        let (a, k) = if p < self.down {
-            (p / self.down * PI, PI / self.down)
+        let p = safe_finite(phase).rem_euclid(1.0);
+        let down = self.down.clamp(1e-4, 1.0 - 1e-4);
+        let (a, k) = if p < down {
+            (p / down * PI, PI / down)
         } else {
-            let up = 1.0 - self.down;
-            (PI + (p - self.down) / up * PI, PI / up)
+            let up = 1.0 - down;
+            (PI + (p - down) / up * PI, PI / up)
         };
         (a.cos(), -a.sin() * k)
     }
@@ -161,7 +179,7 @@ impl Wing {
     #[must_use]
     pub fn push(&self, phase: f32) -> f32 {
         let (_, fast) = self.high(phase);
-        let most = PI / self.down;
+        let most = PI / self.down.clamp(1e-4, 1.0 - 1e-4);
         let hard = (fast / most).abs().min(1.0).powi(2);
         if fast < 0.0 { hard } else { hard * 1.25 }
     }
@@ -169,8 +187,9 @@ impl Wing {
     /// The same on average.
     #[must_use]
     pub fn usual(&self) -> f32 {
-        let up = 1.0 - self.down;
-        0.5 * self.down + 0.625 * self.down * self.down / up
+        let down = self.down.clamp(1e-4, 1.0 - 1e-4);
+        let up = 1.0 - down;
+        0.5 * down + 0.625 * down * down / up
     }
 
     /// How far each fold of a left wing is raised against the one before it,
@@ -178,14 +197,25 @@ impl Wing {
     /// of the folds, in spans from the middle, `full` is how much it beats.
     #[must_use]
     pub fn folds<const N: usize>(&self, folds: [f32; N], phase: f32, full: f32) -> [[f32; 2]; N] {
+        let phase = safe_finite(phase);
+        let full = safe_finite(full);
+        let long = if self.long.is_finite() {
+            self.long.max(1e-4)
+        } else {
+            0.5
+        };
         // Stiff inner shoulder and more compliant wingtip whip weighted by u^1.6.
         let span_left = (0.5 - folds[0]).max(1e-4);
         let weight = |s: f32| {
             let u = ((s - folds[0]) / span_left).clamp(0.0, 1.0);
             0.65 + 0.70 * u.powf(1.6)
         };
-        let rest_sum: f32 = folds.iter().map(|s| 0.5 - s).sum();
-        let flex_sum: f32 = folds.iter().map(|&s| (0.5 - s) * weight(s)).sum();
+        let rest_sum: f32 = folds.iter().map(|s| 0.5 - s).sum::<f32>().max(1e-4);
+        let flex_sum: f32 = folds
+            .iter()
+            .map(|&s| (0.5 - s) * weight(s))
+            .sum::<f32>()
+            .max(1e-4);
         // The outer ones come late, which takes from the height of the tip.
         let bend = 0.5 * self.tips[0] / flex_sum * (1.0 + 4.3 * self.late * self.late);
         let rest = self.tips[1] / rest_sum;
@@ -200,7 +230,7 @@ impl Wing {
             // The rear does what the front did a moment ago: that is how a
             // wave runs back, and it lies as steep as it runs slowly.
             let out: f32 = folds.iter().map(|f| (s + 0.06 - f).max(0.0)).sum();
-            let steep = -full * bend * weight(s) * out * fast * self.waves / self.long;
+            let steep = -full * bend * weight(s) * out * fast * self.waves / long;
             let twist = steep.atan();
             all[k] = [up, twist - was];
             was = twist;
@@ -235,6 +265,7 @@ impl Rim {
     /// Waves on the disc at `speed` disc lengths a second.
     #[must_use]
     pub fn waves(&self, speed: f32) -> f32 {
+        let speed = safe_finite(speed).max(0.0);
         let [most, less, least] = self.waves;
         // Without a corner where it reaches the fewest.
         let over = most - less * speed - least;
@@ -244,13 +275,18 @@ impl Rim {
     /// Waves a second at that speed.
     #[must_use]
     pub fn rate(&self, speed: f32) -> f32 {
-        self.idle.hypot(self.waves(speed) * speed / self.slip)
+        let speed = safe_finite(speed).max(0.0);
+        let slip = self.slip.max(1e-4);
+        self.idle.hypot(self.waves(speed) * speed / slip)
     }
 
     /// How far the rim is raised at `x`, 0 in front and 1 at the rear of the
     /// disc, in widths of the disc.
     #[must_use]
     pub fn high(&self, x: f32, phase: f32, speed: f32) -> f32 {
+        let x = safe_finite(x);
+        let phase = safe_finite(phase);
+        let speed = safe_finite(speed).max(0.0);
         let much = 0.12 + 0.88 * smooth(0.18, 0.55, x);
         let wave = ((phase - self.waves(speed) * (x - 0.5)) * 2.0 * PI).sin();
         0.5 * self.reach * much * wave
@@ -328,8 +364,11 @@ impl Oar {
     /// Strokes a second at `speed` body lengths a second.
     #[must_use]
     pub fn rate(&self, speed: f32) -> f32 {
+        if !speed.is_finite() {
+            return self.beats[0];
+        }
         let [slow, fast] = self.speeds;
-        let t = (speed - slow) / (fast - slow);
+        let t = (speed - slow) / (fast - slow).max(1e-4);
         self.beats[0].lerp(self.beats[1], t.clamp(-0.12, 1.0))
     }
 
@@ -337,16 +376,20 @@ impl Oar {
     #[must_use]
     pub fn glide(&self, speed: f32) -> f32 {
         let takes = self.takes.unwrap_or(f32::MAX);
-        (1.0 / self.rate(speed) - takes).max(0.0)
+        (1.0 / self.rate(speed).max(1e-4) - takes).max(0.0)
     }
 
     /// Where the flipper is at `phase`: through all its keys without a jerk.
     #[must_use]
     pub fn at(&self, phase: f32) -> Vec3 {
+        let phase = safe_finite(phase);
         let n = self.keys.len() as i32;
+        if n == 0 {
+            return Vec3::ZERO;
+        }
         // One that never rests goes round and round.
         let (round, phase) = if self.rests {
-            (n - 1, phase.clamp(0.0, 1.0))
+            ((n - 1).max(1), phase.clamp(0.0, 1.0))
         } else {
             (n, phase.rem_euclid(1.0))
         };
@@ -361,10 +404,13 @@ impl Oar {
                 return Vec3::ZERO;
             }
             let ((t0, v0), (t1, v1), (t2, v2)) = (key(k - 1), key(k), key(k + 1));
-            let (d0, d1) = ((v1 - v0) / (t1 - t0), (v2 - v1) / (t2 - t1));
-            (d0 * (t2 - t1) + d1 * (t1 - t0)) / (t2 - t0)
+            let dt0 = (t1 - t0).max(1e-5);
+            let dt1 = (t2 - t1).max(1e-5);
+            let dt2 = (t2 - t0).max(1e-5);
+            let (d0, d1) = ((v1 - v0) / dt0, (v2 - v1) / dt1);
+            (d0 * dt1 + d1 * dt0) / dt2
         };
-        let long = b - a;
+        let long = (b - a).max(1e-5);
         let t = (phase - a) / long;
         let (t2, t3) = (t * t, t * t * t);
         from * (2.0 * t3 - 3.0 * t2 + 1.0)
@@ -378,6 +424,7 @@ impl Oar {
     #[must_use]
     pub fn at_with_speed(&self, phase: f32, speed: f32) -> Vec3 {
         let base = self.at(phase);
+        let speed = safe_finite(speed);
         let [slow, fast] = self.speeds;
         let u = ((speed - slow) / (fast - slow).max(1e-3)).clamp(0.0, 1.0);
         let power = self.push(phase);
@@ -431,5 +478,32 @@ mod kintsugi_tests {
             SEA_LION.at_with_speed(0.0, SEA_LION.speeds[1]),
             SEA_LION.at_with_speed(1.0, SEA_LION.speeds[1])
         );
+    }
+
+    #[test]
+    fn guards_degenerate_dt_scale_and_phase_across_all_fin_presets() {
+        for dt in [0.0, -1.0, f32::NAN, f32::INFINITY, 0.25] {
+            for scale in [0.0, -1.0, f32::NAN, 1e-8, 1.0] {
+                for wing in [&MANTA, &BAT_RAY] {
+                    let rate = wing.rate(1.2 * scale);
+                    assert!(rate.is_finite() && rate > 0.0);
+                    let folds = wing.folds([0.1, 0.25, 0.42], dt, scale);
+                    assert!(folds.iter().flatten().all(|v| v.is_finite()));
+                    let mut ride = Ride::default();
+                    ride.step(dt, wing.push(dt), wing.usual(), 0.2 * scale, rate);
+                    assert!(ride.surge().is_finite() && ride.up().is_finite() && ride.nod().is_finite());
+                }
+                assert!(STINGRAY.waves(scale).is_finite());
+                assert!(STINGRAY.rate(scale).is_finite());
+                assert!(STINGRAY.high(dt, dt, scale).is_finite());
+                for oar in [&GREEN_TURTLE, &SEA_LION] {
+                    assert!(oar.rate(scale).is_finite());
+                    assert!(oar.glide(scale).is_finite());
+                    assert!(oar.at_with_speed(dt, scale).is_finite());
+                    assert!(oar.push(dt).is_finite());
+                    assert!(oar.usual(scale).is_finite());
+                }
+            }
+        }
     }
 }

@@ -19,11 +19,10 @@
 //!   → the production `ViewMode3D::TesseraVisBuf` draw path) and rasterizes the whole UI
 //!   offscreen with the same renderer.
 //!
-//! Frame 0 creates the persistent Tessera view + bridge texture and does the one CPU
-//! presentation copy (`render_frame`) while the bridge texture view is registered with the
-//! same-device `egui_wgpu::Renderer` (`register_native_texture`). Frames 1..N go through
-//! `render_tessera_visbuf_frame_gpu_only` and paint the registered `egui::TextureId` directly:
-//! `zero_copy_present_frames = N - 1`, `presentation_readbacks = 1`.
+//! Every frame (including frame 0 and view rebuilds) goes through
+//! `render_tessera_visbuf_frame_gpu_only`, registers the bridge texture view with the same-device
+//! `egui_wgpu::Renderer` (`register_native_texture`), and paints the registered `egui::TextureId`
+//! directly: `zero_copy_present_frames = N`, `presentation_readbacks = 0`.
 //!
 //! It does NOT open an actual eframe window/surface (`desktop_window_screenshot=false`); that
 //! on-device check remains documented in `docs/design/tessera-eframe-host-v1/README.md`.
@@ -475,16 +474,16 @@ fn run() -> Result<(), Box<dyn Error>> {
     if builds != 1 {
         return Err(format!("expected one persistent Tessera build, got {builds}").into());
     }
-    if presentation_readbacks != 1 {
+    if presentation_readbacks != 0 {
         return Err(format!(
-            "expected exactly one CPU presentation copy (frame 0), got {presentation_readbacks}"
+            "expected zero CPU presentation copies across all frames (including frame 0), got {presentation_readbacks}"
         )
         .into());
     }
-    if zero_copy_present_frames != u64::from(args.frames - 1) {
+    if zero_copy_present_frames != u64::from(args.frames) {
         return Err(format!(
             "expected {} zero-copy frames, got {zero_copy_present_frames}",
-            args.frames - 1
+            args.frames
         )
         .into());
     }
@@ -562,7 +561,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "zero_copy_present_frames": zero_copy_present_frames,
             "tessera_frames_rendered": frames_rendered,
             "tessera_renderer_builds": builds,
-            "basis": "frame 0: ViewMode3D::TesseraVisBuf -> draw_tessera_visbuf_viewport -> render_tessera_visbuf_frame (one read_texture_rgba8 presentation copy, creates the persistent view) -> ensure_native_present_registration -> register_native_texture(bridge texture view); frames 1..N: view_current && tessera_native_present_tex -> render_tessera_visbuf_frame_gpu_only (render_and_composite only: no read_texture_rgba8, no staging, no map_async, no device.poll, no ctx.load_texture) and painter.image(native_id)",
+            "basis": "frames 0..N (including view creation/rebuilds): ViewMode3D::TesseraVisBuf -> draw_tessera_visbuf_viewport -> render_tessera_visbuf_frame_gpu_only (render_and_composite only: no read_texture_rgba8, no staging, no map_async, no device.poll, no ctx.load_texture) -> ensure_native_present_registration -> register_native_texture(bridge texture view) once per build -> painter.image(native_id)",
             "stock_eframe_host_wiring_present": true,
             "actual_eframe_window_verified": false,
         },
@@ -609,7 +608,6 @@ fn run() -> Result<(), Box<dyn Error>> {
             "The editor's WgpuRenderDevice::new_or_fallback instance is wgpu::Instance::default() without a display handle. On platforms whose presentation requires a display-handle instance (eframe names Wayland with GLES), the WgpuSetup::Existing handoff may not yield a surface-compatible instance; not exercised on this macOS/Metal machine.",
             "Only the ViewMode3D::TesseraVisBuf view mode's present path is studied. The rest of the editor's UnifiedSceneRenderer viewport path still uses its CPU readback route.",
             "T-01 is still open: no DAG/hierarchical culling, no streaming, no 1M-triangle gate, no frame-time parity, one fixed 168-triangle sphere scene and the 2048-work-item compressed-visbuf cap.",
-            "The frame-0 CPU presentation copy is still made once per view creation/rebuild (by design: it creates the persistent renderer and bridge texture before native registration); the zero-copy path starts with the next frame.",
             "The same-device host test and this capture construct egui_wgpu::RenderState manually from its public fields (the same fields eframe fills). eframe's own RenderState construction is not exercised headlessly."
         ],
     });

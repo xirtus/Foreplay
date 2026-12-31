@@ -11,6 +11,7 @@
 //! contains no derived UE/reference content and is not a legal conclusion.
 
 use std::fs;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -154,6 +155,25 @@ impl ReferenceByteLedger {
         self.entries.is_empty()
     }
 
+    fn match_digest(
+        &self,
+        path: String,
+        sha256: String,
+        bytes: u64,
+    ) -> Option<ReferenceByteMatch> {
+        let index = self
+            .entries
+            .binary_search_by(|entry| entry.sha256.as_str().cmp(&sha256))
+            .ok()?;
+        let entry = &self.entries[index];
+        (entry.bytes == bytes).then(|| ReferenceByteMatch {
+            path,
+            sha256,
+            bytes: entry.bytes,
+            source_classes: entry.source_classes.clone(),
+        })
+    }
+
     /// Audits in-memory files by exact SHA-256 and byte size. `files` yields a
     /// package-relative path and the bytes to hash.
     pub fn audit_bytes<'a, I>(&self, files: I) -> ReferenceByteAudit
@@ -165,21 +185,11 @@ impl ReferenceByteLedger {
         let mut matches = Vec::new();
         for (path, bytes) in files {
             files_checked += 1;
-            bytes_checked += bytes.len() as u64;
+            let len = bytes.len() as u64;
+            bytes_checked += len;
             let sha256 = sha256_hex(bytes);
-            if let Ok(index) = self
-                .entries
-                .binary_search_by(|entry| entry.sha256.as_str().cmp(&sha256))
-            {
-                let entry = &self.entries[index];
-                if entry.bytes == bytes.len() as u64 {
-                    matches.push(ReferenceByteMatch {
-                        path,
-                        sha256,
-                        bytes: entry.bytes,
-                        source_classes: entry.source_classes.clone(),
-                    });
-                }
+            if let Some(found) = self.match_digest(path, sha256, len) {
+                matches.push(found);
             }
         }
         matches.sort_by(|left, right| left.path.cmp(&right.path));
@@ -192,13 +202,15 @@ impl ReferenceByteLedger {
         }
     }
 
-    /// Audits every regular file below `package_dir`. Symlinks are refused so
-    /// the caller cannot slip a reference path outside the package into the
+    /// Audits every regular file below `package_dir` by streaming each file
+    /// through a single reused 64 KiB buffer. Symlinks are refused so the
+    /// caller cannot slip a reference path outside the package into the
     /// comparison. Paths in the receipt are package-relative.
     pub fn audit_directory(
         &self,
         package_dir: &Path,
     ) -> Result<ReferenceByteAudit, SuperPersonaError> {
+        const STREAM_BUF_BYTES: usize = 64 * 1024;
         let root = package_dir.canonicalize()?;
         if !root.is_dir() {
             return Err(SuperPersonaError::Validation(
@@ -208,20 +220,40 @@ impl ReferenceByteLedger {
         let mut files = Vec::new();
         collect_regular_files(&root, &root, &mut files)?;
         files.sort();
-        let mut entries = Vec::with_capacity(files.len());
-        let mut bytes_total = 0u64;
+        let mut buf = vec![0u8; STREAM_BUF_BYTES];
+        let mut files_checked = 0usize;
+        let mut bytes_checked = 0u64;
+        let mut matches = Vec::new();
         for file in files {
-            let bytes = fs::read(&file)?;
-            bytes_total += bytes.len() as u64;
-            entries.push((package_relative(&root, &file), bytes));
+            let mut reader = fs::File::open(&file)?;
+            let mut hasher = Sha256::new();
+            let mut file_bytes = 0u64;
+            loop {
+                let read = match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                    Err(err) => return Err(err.into()),
+                };
+                hasher.update(&buf[..read]);
+                file_bytes += read as u64;
+            }
+            files_checked += 1;
+            bytes_checked += file_bytes;
+            let sha256 = format!("{:x}", hasher.finalize());
+            if let Some(found) = self.match_digest(package_relative(&root, &file), sha256, file_bytes)
+            {
+                matches.push(found);
+            }
         }
-        let mut audit = self.audit_bytes(
-            entries
-                .iter()
-                .map(|(path, bytes)| (path.clone(), bytes.as_slice())),
-        );
-        audit.bytes_checked = bytes_total;
-        Ok(audit)
+        matches.sort_by(|left, right| left.path.cmp(&right.path));
+        Ok(ReferenceByteAudit {
+            files_checked,
+            bytes_checked,
+            ledger_entries: self.entries.len(),
+            ledger_sha256: self.json_sha256.clone(),
+            matches,
+        })
     }
 }
 
@@ -394,6 +426,74 @@ mod tests {
         assert_eq!(audit.files_checked, 2);
         assert_eq!(audit.matches.len(), 1);
         assert_eq!(audit.matches[0].path, "project/Assets/Hero GLB.glb");
+    }
+
+    #[test]
+    fn streaming_directory_audit_matches_in_memory_audit_bytes() {
+        let small_ref = b"small matched fixture";
+        // Larger than the 64 KiB streaming buffer so multiple reads are exercised.
+        let large_ref: Vec<u8> = (0..(150 * 1024 + 37))
+            .map(|i| ((i * 31 + 17) & 0xff) as u8)
+            .collect();
+        let other_large: Vec<u8> = (0..(96 * 1024 + 13))
+            .map(|i| ((i * 19 + 5) & 0xff) as u8)
+            .collect();
+
+        let mut ledger_entries = [
+            (sha256_hex(small_ref), small_ref.len(), "small_src"),
+            (sha256_hex(&large_ref), large_ref.len(), "large_src"),
+        ];
+        ledger_entries.sort_by(|a, b| a.0.cmp(&b.0));
+        let json = format!(
+            r#"{{"schema":"{REFERENCE_BYTE_LEDGER_SCHEMA}","entries":[{{"sha256":"{}","bytes":{},"source_classes":["{}"]}},{{"sha256":"{}","bytes":{},"source_classes":["{}"]}}]}}"#,
+            ledger_entries[0].0,
+            ledger_entries[0].1,
+            ledger_entries[0].2,
+            ledger_entries[1].0,
+            ledger_entries[1].1,
+            ledger_entries[1].2
+        );
+        let ledger = ReferenceByteLedger::from_json_str(&json).expect("multi-entry ledger parses");
+
+        let dir = std::env::temp_dir().join(format!(
+            "super-persona-streaming-parity-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("z_dir")).unwrap();
+        fs::create_dir_all(dir.join("a_dir/nested")).unwrap();
+
+        let fixtures: Vec<(&str, &[u8])> = vec![
+            ("z_dir/large_match.bin", large_ref.as_slice()),
+            ("a_dir/nested/small_match.bin", small_ref.as_slice()),
+            ("a_dir/other_large.bin", other_large.as_slice()),
+            ("empty.bin", &[]),
+        ];
+        for (rel, data) in &fixtures {
+            fs::write(dir.join(rel), data).unwrap();
+        }
+
+        let dir_audit = ledger.audit_directory(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let mem_audit = ledger.audit_bytes(
+            fixtures
+                .iter()
+                .map(|(rel, data)| ((*rel).to_string(), *data)),
+        );
+        assert_eq!(dir_audit, mem_audit);
+        assert_eq!(dir_audit.files_checked, 4);
+        assert_eq!(
+            dir_audit.bytes_checked,
+            (small_ref.len() + large_ref.len() + other_large.len()) as u64
+        );
+        assert_eq!(
+            dir_audit
+                .matches
+                .iter()
+                .map(|m| m.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a_dir/nested/small_match.bin", "z_dir/large_match.bin"]
+        );
     }
 
     #[test]

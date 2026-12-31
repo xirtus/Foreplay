@@ -857,6 +857,21 @@ impl HarnessRpcServer {
         let clean_path = main_scene.trim_start_matches("res://");
         config = config.with_file(clean_path, fscn_data);
 
+        if let Some(runner_binary) = params
+            .get("runner_binary")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            config = config.with_runner_binary(runner_binary);
+        } else if params
+            .get("allow_test_stub")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            config = config.with_runner_source(foreplay_export::RunnerSource::AllowTestStub);
+        }
+
         let output = foreplay_export::ProjectExporter::export_project(&config, target)
             .map_err(|e| RpcError::internal(format!("export failed: {e}")))?;
 
@@ -2770,6 +2785,28 @@ mod tests {
         assert!(gd_val["result"]["steps_executed"].as_u64().unwrap() > 0);
 
         // 7. Export Project
+        let export_missing_runner_res = HarnessRpcServer::handle_json(
+            &mut session,
+            r#"{
+                "jsonrpc": "2.0",
+                "id": 2701,
+                "method": "foreplay/export_project",
+                "params": {
+                    "target": "LinuxSteamDeckX64",
+                    "game_title": "TestGame"
+                }
+            }"#,
+        );
+        let export_missing_runner_val: Value =
+            serde_json::from_str(&export_missing_runner_res).unwrap();
+        assert!(export_missing_runner_val["error"].is_object());
+        assert!(
+            export_missing_runner_val["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("missing native runner binary")
+        );
+
         let export_res = HarnessRpcServer::handle_json(
             &mut session,
             r#"{
@@ -2778,7 +2815,8 @@ mod tests {
                 "method": "foreplay/export_project",
                 "params": {
                     "target": "LinuxSteamDeckX64",
-                    "game_title": "TestGame"
+                    "game_title": "TestGame",
+                    "allow_test_stub": true
                 }
             }"#,
         );

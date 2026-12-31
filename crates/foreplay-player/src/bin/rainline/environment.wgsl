@@ -329,15 +329,19 @@ struct CoveragePixel {
     @location(0) uv: vec2<f32>,
     @location(1) @interpolate(flat) surface: u32,
     @location(2) rest: vec3<f32>,
+    @location(3) world: vec3<f32>,
 }
 @vertex fn shadow_vertex(v: Vertex) -> CoveragePixel {
-    return CoveragePixel(frame.sun_projection*vec4(seasonal_position(v),1.0),v.uv,v.surface,v.position);
+    let p = seasonal_position(v);
+    return CoveragePixel(frame.sun_projection*vec4(p,1.0),v.uv,v.surface,v.position,p);
 }
 @vertex fn snow_shadow_vertex(v: Vertex) -> CoveragePixel {
-    return CoveragePixel(frame.snow_shadow_projection*vec4(seasonal_position(v),1.0),v.uv,v.surface,v.position);
+    let p = seasonal_position(v);
+    return CoveragePixel(frame.snow_shadow_projection*vec4(p,1.0),v.uv,v.surface,v.position,p);
 }
 @vertex fn depth_vertex(v: Vertex) -> CoveragePixel {
-    return CoveragePixel(frame.view_projection*vec4(seasonal_position(v),1.0),v.uv,v.surface,v.position);
+    let p = seasonal_position(v);
+    return CoveragePixel(frame.view_projection*vec4(p,1.0),v.uv,v.surface,v.position,p);
 }
 fn masked(uv: vec2<f32>, surface: u32) -> bool {
     if surface == 29u {
@@ -355,15 +359,24 @@ fn masked(uv: vec2<f32>, surface: u32) -> bool {
     // threshold for silhouette, camera occlusion and foliage shadows.
     return alpha < select(0.54,0.37,surface==20u);
 }
+fn river_waterline(z: f32) -> f32 {
+    return 0.91-z*0.0125+(1.0-smoothstep(-22.8,-21.7,z))*3.48;
+}
+fn fur_wetness(world: vec3<f32>) -> f32 {
+    let waterline = river_waterline(world.z);
+    let height = 1.0-smoothstep(0.04,0.55,world.y-waterline);
+    let bank = 1.0-smoothstep(3.8,7.5,abs(world.x-sin(world.z*0.056)*3.5));
+    return clamp(height*bank*(1.0-0.84*frame.season_climate.w),0.0,1.0);
+}
 // A lock that stands off the skin: `uv` holds 10 + 2 times its number and how far
 // along it, and 2 and how far across. From near it is a bundle of single hairs.
-fn lock_seen(uv: vec2<f32>, wide: f32) -> FurLock {
+fn lock_seen(uv: vec2<f32>, wide: f32, wet: f32) -> FurLock {
     let k = floor((uv.x-10.0)*0.5+0.001);
-    return fur_lock(uv.y-2.0,clamp(uv.x-10.0-2.0*k,0.0,1.0),fract(k*0.618+0.05),0.0,wide);
+    return fur_lock(uv.y-2.0,clamp(uv.x-10.0-2.0*k,0.0,1.0),fract(k*0.618+0.05),wet,wide);
 }
 @fragment fn coverage_fragment(v: CoveragePixel) {
     let wide = abs(dpdx(v.uv.y))+abs(dpdy(v.uv.y));
-    if (v.surface == 77u || v.surface == 79u) && v.uv.x > 5.0 && lock_seen(v.uv,wide).open < 0.0 { discard; }
+    if (v.surface == 77u || v.surface == 79u) && v.uv.x > 5.0 && lock_seen(v.uv,wide,fur_wetness(v.world)).open < 0.0 { discard; }
     if masked(v.uv,v.surface) || winter_leaf_drop(v.rest,v.uv,v.surface) { discard; }
 }
 @fragment fn foliage_mask_fragment(v: CoveragePixel) -> @location(0) vec4<f32> {
@@ -1391,7 +1404,8 @@ fn combed(p: vec3<f32>, grain: vec3<f32>, per_m: f32, long: f32) -> f32 {
     }
     return clamp((sum*0.2-0.5)*2.0+0.5,0.0,1.0);
 }
-fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide: f32) -> Material {
+fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide: f32, fur_wet: f32) -> Material {
+    let wet_dark = mix(1.0,0.78,fur_wet);
     if v.uv.x > 5.0 {
         let lie = normalize(v.wood_axis-face*dot(v.wood_axis,face)+vec3(0.0,1.0e-4,0.0));
         let grain = normalize(v.wood_axis+vec3(0.0,1.0e-4,0.0));
@@ -1405,8 +1419,9 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
         if mid > 0.0 { strand = noise(vec2(v.uv.y*2.6+k*7.3,(v.uv.x-10.0-2.0*k)*1.3+k*3.1)); }
         let light = 1.0+(hair-0.5)*0.70*near+(strand-0.5)*0.62*mid;
         let side = cross(face,lie);
-        return Material(v.color*lock.shade*light*1.04,
-            normalize(face+side*(lock.side*0.55+(hair-0.5)*0.5*near+(strand-0.5)*0.4*mid)),0.62);
+        return Material(v.color*lock.shade*light*1.04*wet_dark,
+            normalize(face+side*(lock.side*0.55+(hair-0.5)*0.5*near+(strand-0.5)*0.4*mid)),
+            mix(0.62,0.24,fur_wet));
     }
     let own = select(v.uv.x,v.uv.x-3.0,v.uv.x > 2.5);
     let hair = smoothstep(0.0,0.006,v.uv.y);
@@ -1420,7 +1435,9 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
     let broad = grain_noise(v.rest*8.0);
     let light = 1.0+hair*((strand-0.5)*0.55*near+(tuft-0.5)*0.34*mid+(broad-0.5)*0.18);
     let tilt = vec3(tuft-0.5,strand-0.5,0.5-tuft)*vec3(0.30*mid,0.34*near,0.24*mid)*hair;
-    let rough = mix(own,max(own,0.62),hair);
+    let dry_rough = mix(own,max(own,0.62),hair);
+    let wet_hair = fur_wet*hair;
+    let rough = mix(dry_rough,min(dry_rough,0.24),wet_hair);
     let soaked = select(0.0,length(v.wood_axis)-1.0,v.surface == 79u);
     if soaked > 0.004 {
         // Blood runs along the hairs, thick between the tufts and thin on top of them, and
@@ -1432,9 +1449,9 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
         let red = v.color*light*through+vec3(0.036,0.0022,0.0020)*(1.0-through);
         let film = smoothstep(0.4e-5,5.0e-5,much);
         let bent = tilt*mix(1.0,1.7,smoothstep(0.0,0.5,film)*(1.0-0.6*film));
-        return Material(red,normalize(face+bent+vec3(clump-0.5,run-0.5,0.5-clump)*0.55*mid*film),mix(rough,0.17,film));
+        return Material(red*mix(1.0,0.78,wet_hair),normalize(face+bent+vec3(clump-0.5,run-0.5,0.5-clump)*0.55*mid*film),mix(rough,0.17,film));
     }
-    return Material(v.color*light,normalize(face+tilt),rough);
+    return Material(v.color*light*mix(1.0,0.78,wet_hair),normalize(face+tilt),rough);
 }
 // Raw meat: bundles of fibres, each of finer ones, with thin pale sheets between them.
 // Along the fibres that shows as lines, across them as a mosaic. `on` is metres across
@@ -1483,9 +1500,10 @@ fn raw_material(v: Pixel, face: vec3<f32>, footprint: f32, on_dx: vec3<f32>, on_
     let thin = v.surface == 77u && v.uv.y < 0.0;
     let face = select(-normal,normal,select(front || !foliage(v.surface),dot(normal,to_eye) > 0.0,thin));
     if masked(v.uv,v.surface) || winter_leaf_drop(v.rest,v.uv,v.surface) { discard; }
+    let fur_wet = select(0.0,fur_wetness(v.world),v.surface == 77u || v.surface == 79u);
     var lock = FurLock(1.0,0.0,1.0);
     if (v.surface == 77u || v.surface == 79u) && v.uv.x > 5.0 {
-        lock = lock_seen(v.uv,abs(coord_dx.y)+abs(coord_dy.y));
+        lock = lock_seen(v.uv,abs(coord_dx.y)+abs(coord_dy.y),fur_wet);
         if lock.open < 0.0 { discard; }
     }
     let sun_dot = max(0.0,dot(face,frame.sun.xyz));
@@ -1620,7 +1638,7 @@ fn raw_material(v: Pixel, face: vec3<f32>, footprint: f32, on_dx: vec3<f32>, on_
     } else if v.surface == 79u && v.uv.y < -0.5 {
         m = raw_material(v,face,max(length(world_dx),length(world_dy)),axis_dx,axis_dy,world_dx,world_dy);
     } else if v.surface == 77u || v.surface == 79u {
-        m = coat_material(v,face,max(length(world_dx),length(world_dy)),lock,abs(coord_dx.y)+abs(coord_dy.y));
+        m = coat_material(v,face,max(length(world_dx),length(world_dy)),lock,abs(coord_dx.y)+abs(coord_dy.y),fur_wet);
         if v.uv.x > 2.5 && v.uv.x < 5.0 {
             // Drawn wider than it is, a whisker takes some of what lies behind it.
             m.color *= clamp(0.00035/(0.00048*distance),0.22,1.0);
@@ -1686,7 +1704,7 @@ fn raw_material(v: Pixel, face: vec3<f32>, footprint: f32, on_dx: vec3<f32>, on_
     }
     let n = m.normal;
     let z = v.world.z;
-    let waterline = 0.91-z*0.0125+(1.0-smoothstep(-22.8,-21.7,z))*3.48;
+    let waterline = river_waterline(z);
     let wet = (1.0-smoothstep(0.02,1.65,v.world.y-waterline))*
         (1.0-smoothstep(3.8,7.5,abs(v.world.x-sin(z*0.056)*3.5)))*
         select(1.0,0.0,leaf || v.surface==3u || v.surface==5u || v.surface==28u || v.surface==30u)
@@ -1713,7 +1731,7 @@ fn raw_material(v: Pixel, face: vec3<f32>, footprint: f32, on_dx: vec3<f32>, on_
     let transmission_tint = mix(vec3(0.53,0.68,0.31),vec3(0.75,0.41,0.19),0.78*frame.season_climate.z);
     let leaf_transmission = select(vec3(0.0),transmission_tint*thinness*
         (0.13+0.52*max(-dot(n,frame.sun.xyz),0.0)),leaf);
-    let damp_roughness = mix(m.rough,0.32,wet*0.74);
+    let damp_roughness = min(m.rough,mix(m.rough,0.32,wet*0.74));
     let rough = mix(damp_roughness,min(damp_roughness,0.24),bank_film*0.78);
     let spec = min(mix(0.86,0.28,snow.powder*snow.coverage),ggx(n,to_eye,frame.sun.xyz,rough,0.028))*diffuse;
     let darken = mix(1.0,0.73,wet)*mix(vec3(1.0),vec3(0.57,0.63,0.67),bank_film);
@@ -1746,9 +1764,15 @@ fn raw_material(v: Pixel, face: vec3<f32>, footprint: f32, on_dx: vec3<f32>, on_
         result *= animal_contact(v.world,n);
     }
     if v.surface == 77u {
-        // Light catches in the tips along the outline.
+        // Light catches in the tips along the outline; soaked coats flatten that fuzz and glint the sky.
         let rim = pow(1.0-clamp(dot(face,to_eye),0.0,1.0),3.0)*select(smoothstep(0.0,0.006,v.uv.y),0.0,v.uv.x > 5.0);
-        result += (m.color*0.5+0.02)*rim*(sky_bounce*openness*0.9+sun_light*0.24*sunlight);
+        result += (m.color*0.5+0.02)*rim*mix(1.0,0.3,fur_wet)*(sky_bounce*openness*0.9+sun_light*0.24*sunlight);
+        if fur_wet > 0.001 {
+            let coat = select(smoothstep(0.0,0.006,v.uv.y),1.0,v.uv.x > 5.0);
+            let fresnel = 0.03+0.97*pow(1.0-clamp(dot(n,to_eye),0.0,1.0),5.0);
+            let back = reflect(-to_eye,n);
+            result += sky_color(back)*fresnel*contact*openness*(fur_wet*0.28)*coat*smoothstep(-0.1,0.7,back.y);
+        }
     } else if v.surface == 79u {
         // Wet flesh and blood mirror the sky, and catch the sun in small bright spots.
         let wet = 1.0-smoothstep(0.18,0.55,v.uv.x);

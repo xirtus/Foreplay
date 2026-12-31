@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Instinct Moonshots (M1–M5) — AMOK Falsification Review</title>
+<style>
+  :root{--bg:#0b0f14;--panel:#131922;--line:#232e3d;--fg:#e8eef7;--mut:#93a4bc;--pass:#2ecc71;--part:#f39c12;--kill:#e74c3c;--gold:#e6b84d;--cyan:#4cc3f7}
+  *{box-sizing:border-box}
+  body{margin:0;padding:28px 20px 64px;font:14px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg)}
+  main{max-width:1180px;margin:0 auto}
+  h1{margin:0 0 6px;font-size:28px;letter-spacing:-0.02em}
+  h2{margin:28px 0 12px;font-size:18px;border-bottom:1px solid var(--line);padding-bottom:6px;color:var(--gold)}
+  .sub{color:var(--mut);margin:0 0 22px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;margin:18px 0 24px}
+  .kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .kpi b{display:block;font-size:24px;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}
+  .kpi span{color:var(--mut);font-size:12px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+  .card h3{margin:0 0 8px;font-size:15px;display:flex;justify-content:space-between;align-items:center}
+  .badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;letter-spacing:.04em}
+  .pass{background:rgba(46,204,113,.16);color:var(--pass);border:1px solid rgba(46,204,113,.4)}
+  .part{background:rgba(243,156,18,.16);color:var(--part);border:1px solid rgba(243,156,18,.4)}
+  .kill{background:rgba(231,76,60,.16);color:var(--kill);border:1px solid rgba(231,76,60,.4)}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-variant-numeric:tabular-nums}
+  th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;font-size:13px}
+  th{color:var(--mut);font-weight:600;background:#10161e}
+  tr:last-child td{border-bottom:none}
+  code{background:#0e141c;padding:1px 5px;border-radius:4px;color:var(--cyan);font-size:12px}
+  svg{width:100%;height:auto;display:block}
+  .note{color:var(--mut);font-size:12px;margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Instinct Moonshots (<code>M1–M5</code>) — AMOK Falsification Review</h1>
+  <p class="sub">Branch <code>gemini/instinct-moonshots-amok</code> off Wave 12 (<code>f48f13212</code>) · Host: Apple M5 (<code>arm64</code>, <code>--release</code>, <code>black_box</code>, warmup) · Zero <code>unsafe</code> · Zero external CDNs · Zero committed binaries</p>
+
+  <section class="kpis">
+    <div class="kpi"><b style="color:var(--pass)">56 / 56</b><span><code>flow_engine::</code> release unit tests (0.17 s)</span></div>
+    <div class="kpi"><b style="color:var(--pass)">3 PASS</b><span><code>M2</code>, <code>M4</code>, <code>M5</code> cleared kill bars</span></div>
+    <div class="kpi"><b style="color:var(--part)">1 PARTIAL</b><span><code>M1</code>: 256-wide PASS (0.45°), 512 PTQ FAIL</span></div>
+    <div class="kpi"><b style="color:var(--kill)">1 KILLED</b><span><code>M3</code>: 25.2× p50 exact, p99 &gt; 20 µs</span></div>
+    <div class="kpi"><b style="color:var(--gold)">15.91×</b><span><code>M4</code> transition pop reduction</span></div>
+    <div class="kpi"><b style="color:var(--cyan)">5.46×</b><span><code>M5</code> 256-walker p99 jitter cut</span></div>
+  </section>
+
+  <h2>Amdahl Parallel Execution Pipeline</h2>
+  <div class="card">
+    <svg viewBox="0 0 920 150" role="img" aria-label="Amdahl parallel pipeline diagram">
+      <rect x="10" y="50" width="130" height="50" rx="8" fill="#182230" stroke="#e6b84d"/>
+      <text x="75" y="72" text-anchor="middle" fill="#e6b84d" font-size="12" font-weight="700">S0 Spine</text>
+      <text x="75" y="90" text-anchor="middle" fill="#93a4bc" font-size="11">wt off f48f13212</text>
+
+      <line x1="140" y1="75" x2="185" y2="20" stroke="#4cc3f7"/>
+      <line x1="140" y1="75" x2="185" y2="48" stroke="#4cc3f7"/>
+      <line x1="140" y1="75" x2="185" y2="75" stroke="#4cc3f7"/>
+      <line x1="140" y1="75" x2="185" y2="103" stroke="#4cc3f7"/>
+      <line x1="140" y1="75" x2="185" y2="130" stroke="#4cc3f7"/>
+
+      <g font-size="11" font-weight="600">
+        <rect x="185" y="6" width="240" height="24" rx="6" fill="#231c10" stroke="#f39c12"/><text x="305" y="22" text-anchor="middle" fill="#f39c12">M1: distill_int8.rs (PARTIAL)</text>
+        <rect x="185" y="35" width="240" height="24" rx="6" fill="#11261b" stroke="#2ecc71"/><text x="305" y="51" text-anchor="middle" fill="#2ecc71">M2: rig_chain.rs (PASS 1.27–4.17×)</text>
+        <rect x="185" y="63" width="240" height="24" rx="6" fill="#271414" stroke="#e74c3c"/><text x="305" y="79" text-anchor="middle" fill="#e74c3c">M3: slab_256.rs (25.2× / p99 FAIL)</text>
+        <rect x="185" y="91" width="240" height="24" rx="6" fill="#11261b" stroke="#2ecc71"/><text x="305" y="107" text-anchor="middle" fill="#2ecc71">M4: phase_flow.rs (PASS 15.91×)</text>
+        <rect x="185" y="119" width="240" height="24" rx="6" fill="#11261b" stroke="#2ecc71"/><text x="305" y="135" text-anchor="middle" fill="#2ecc71">M5: spec_match.rs (PASS 5.46×)</text>
+      </g>
+
+      <line x1="425" y1="20" x2="475" y2="75" stroke="#4cc3f7"/>
+      <line x1="425" y1="48" x2="475" y2="75" stroke="#4cc3f7"/>
+      <line x1="425" y1="75" x2="475" y2="75" stroke="#4cc3f7"/>
+      <line x1="425" y1="103" x2="475" y2="75" stroke="#4cc3f7"/>
+      <line x1="425" y1="130" x2="475" y2="75" stroke="#4cc3f7"/>
+
+      <rect x="475" y="50" width="180" height="50" rx="8" fill="#182230" stroke="#4cc3f7"/>
+      <text x="565" y="72" text-anchor="middle" fill="#4cc3f7" font-size="12" font-weight="700">1 Shared Cache</text>
+      <text x="565" y="90" text-anchor="middle" fill="#93a4bc" font-size="11">56/56 tests + 5 probes</text>
+
+      <line x1="655" y1="75" x2="700" y2="75" stroke="#e6b84d"/>
+      <rect x="700" y="50" width="205" height="50" rx="8" fill="#182230" stroke="#e6b84d"/>
+      <text x="802" y="72" text-anchor="middle" fill="#e6b84d" font-size="12" font-weight="700">Fresh GAP_AUDITOR</text>
+      <text x="802" y="90" text-anchor="middle" fill="#93a4bc" font-size="11">Honest Kill / Crystallize</text>
+    </svg>
+    <p class="note">5 disjoint authoring workers ran concurrently in ~3 min with 0 file collisions and 0 Cargo RAM contention; 1 shared <code>/tmp/amok-moonshots</code> build verified all 5 in <code>--release</code>.</p>
+  </div>
+
+  <h2>Verified Benchmark Deltas</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>M2: Rig-Compiled Speedup (4 Species) <span class="badge pass">PASS</span></h3>
+      <svg viewBox="0 0 360 175">
+        <g font-size="11" fill="#e8eef7">
+          <text x="6" y="28">human (28j)</text><rect x="105" y="15" width="76" height="18" rx="4" fill="#2ecc71"/><text x="187" y="28">1.44× (772 vs 1111 ns)</text>
+          <text x="6" y="64">quadruped (23j)</text><rect x="105" y="51" width="220" height="18" rx="4" fill="#2ecc71"/><text x="331" y="64">4.17×</text>
+          <text x="6" y="100">avian (18j)</text><rect x="105" y="87" width="67" height="18" rx="4" fill="#2ecc71"/><text x="178" y="100">1.27× (535 vs 680 ns)</text>
+          <text x="6" y="136">marine (14j)</text><rect x="105" y="123" width="67" height="18" rx="4" fill="#2ecc71"/><text x="178" y="136">1.27× (417 vs 531 ns)</text>
+          <line x1="105" y1="8" x2="105" y2="152" stroke="#232e3d"/>
+          <text x="105" y="166" fill="#93a4bc">compile: 1.17–4.90 µs/rig (kill &gt; 1000 µs) · vs zero-alloc sk.find</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="card">
+      <h3>M3: <code>Slab256Index</code> (N=50k × 256 clips) <span class="badge kill">p99 FAIL</span></h3>
+      <svg viewBox="0 0 360 175">
+        <g font-size="11" fill="#e8eef7">
+          <text x="6" y="28">BF f32 p50</text><rect x="105" y="15" width="210" height="18" rx="4" fill="#5b6b80"/><text x="320" y="28">254 µs</text>
+          <text x="6" y="64">Slab full p50</text><rect x="105" y="51" width="9" height="18" rx="4" fill="#2ecc71"/><text x="120" y="64">10.08 µs (25.2×)</text>
+          <text x="6" y="100">Slab full p99</text><rect x="105" y="87" width="32" height="18" rx="4" fill="#f39c12"/><text x="143" y="100">38.62 µs (vs 1219 µs)</text>
+          <text x="6" y="136">Slab sparse-8</text><rect x="105" y="123" width="54" height="18" rx="4" fill="#e74c3c"/><text x="165" y="136">p99 65.04 µs (0 FN)</text>
+          <text x="105" y="166" fill="#93a4bc">200/200 exact (0 false negatives); kill: p99 ≤ 20 µs</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="card">
+      <h3>M4: <code>PhaseFlowDriver</code> Transition Pop <span class="badge pass">PASS</span></h3>
+      <svg viewBox="0 0 360 175">
+        <g font-size="11" fill="#e8eef7">
+          <text x="6" y="34">Raw (no inert)</text><rect x="112" y="21" width="195" height="22" rx="4" fill="#e74c3c"/><text x="313" y="36">43.1 r/s</text>
+          <text x="6" y="76">Steady walk</text><rect x="112" y="63" width="19" height="22" rx="4" fill="#4cc3f7"/><text x="137" y="78">4.14 rad/s</text>
+          <text x="6" y="118">Inertialized</text><rect x="112" y="105" width="12" height="22" rx="4" fill="#2ecc71"/><text x="130" y="120">2.71 rad/s (0.65×)</text>
+          <text x="112" y="162" fill="#93a4bc">PAE encode: p50=78.62 µs | p99=129.75 µs (&lt; 200 µs)</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="card">
+      <h3>M5: 256-Walker Frame Latency (µs) <span class="badge pass">PASS</span></h3>
+      <svg viewBox="0 0 360 175">
+        <g font-size="11" fill="#e8eef7">
+          <text x="6" y="32">Sync p99</text><rect x="105" y="19" width="154" height="18" rx="4" fill="#e74c3c"/><text x="265" y="32">205.9 µs</text>
+          <text x="6" y="64">Sync max</text><rect x="105" y="51" width="240" height="18" rx="4" fill="#992b22"/><text x="304" y="64" fill="#fff">321.7</text>
+          <text x="6" y="102">Stagger p99</text><rect x="105" y="89" width="28" height="18" rx="4" fill="#2ecc71"/><text x="139" y="102">37.7 µs (5.46×)</text>
+          <text x="6" y="134">Stagger max</text><rect x="105" y="121" width="29" height="18" rx="4" fill="#2ecc71"/><text x="140" y="134">38.6 µs (8.33×)</text>
+          <text x="105" y="166" fill="#93a4bc">44,864 frames / 342 clips · drift_inv = 1.85%</text>
+        </g>
+      </svg>
+    </div>
+  </div>
+
+  <h2>M1 PTQ Distillation Detail (Honest CPU Host Numbers)</h2>
+  <table>
+    <thead><tr><th>Checkpoint</th><th>Width</th><th>Uncond (°)</th><th>Fatigue (°)</th><th>Superhero (°)</th><th>Martial (°)</th><th>i8 vs f32 Bytes</th><th>CPU 10k p50 (i8 / f32)</th><th>Gate (≤1.5°)</th></tr></thead>
+    <tbody>
+      <tr><td><code>instinct_open_100style_cmu</code></td><td>256</td><td>0.549°</td><td>0.514°</td><td>0.446°</td><td>0.474°</td><td>104 KB / 416 KB (<strong>4.00×</strong>)</td><td>76.2 ms / 33.1 ms</td><td><span class="badge pass">PASS</span></td></tr>
+      <tr><td><code>instinct_open_v4_master</code></td><td>512</td><td>1.827°</td><td>1.614°</td><td>1.355°</td><td>1.367°</td><td>339 KB / 1.36 MB (<strong>4.00×</strong>)</td><td>233.5 ms / 97.4 ms</td><td><span class="badge part">PARTIAL</span></td></tr>
+      <tr><td><code>instinct_open_v6_apex</code></td><td>512 EMA</td><td>3.862°</td><td>3.682°</td><td>3.610°*</td><td>3.257°</td><td>339 KB / 1.36 MB (<strong>4.00×</strong>)</td><td>208.8 ms / 86.6 ms</td><td><span class="badge kill">FAIL</span></td></tr>
+    </tbody>
+  </table>
+  <p class="note">*<code>v6_apex</code> superhero max outlier: <code>138.769°</code> (classic PTQ outlier-row dynamic-range collapse). All 8 lanes <code>black_box</code>'d; single-thread CPU <code>i8</code> is 2.30×–2.41× slower than <code>f32</code> without NEON <code>sdot</code> or GPU <code>var&lt;workgroup&gt;</code>. GPU <code>0.6 ms</code> target NOT measured on host.</p>
+
+  <h2>Honest Parking Lot</h2>
+  <ul>
+    <li><strong>M1 512-wide PTQ:</strong> Move to QAT (Quantization-Aware Training) on Colab T4 or <code>fp16</code> weights + port <code>WGSL_WORKGROUP_SPEC</code> onto PixSoma <code>var&lt;workgroup&gt;</code> GPU runner (<code>#1133</code>).</li>
+    <li><strong>M3 sparse-8 p99:</strong> Build per-style sub-trees (8–16 semantic trees) to eliminate empty-subtree DFS wander on sparse masks.</li>
+    <li><strong>G7 (<code>living_runtime.rs</code>):</strong> Outside <code>foreplay-motion</code>; wire <code>CrowdInstinctBank::agent_body_output</code> with living-runtime owner.</li>
+  </ul>
+</main>
+</body>
+</html>

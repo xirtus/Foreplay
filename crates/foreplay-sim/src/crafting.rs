@@ -589,6 +589,41 @@ fn deliver_batch_to_inventory(
 /// and advances active [`CraftingQueue`]s.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn step_crafting(
+    commands: Commands,
+    cmd_queue: ResMut<SimEventQueue<CraftCmd>>,
+    outcomes: ResMut<SimEventQueue<SimOutcome>>,
+    recipes: Res<RecipeCatalog>,
+    items: Res<SimItemCatalog>,
+    index: Res<StableEntityIndex>,
+    queues: Query<(
+        Entity,
+        &StableSimId,
+        &mut CraftingQueue,
+        Option<&mut FuelBurner>,
+        Option<&mut StationStorage>,
+    )>,
+    inventories: Query<(
+        Entity,
+        &StableSimId,
+        &mut SimInventory,
+        Has<DirtyInventory>,
+        Option<&mut RecipeKnowledge>,
+    )>,
+) {
+    let _ = step_crafting_tracked(
+        commands,
+        cmd_queue,
+        outcomes,
+        recipes,
+        items,
+        index,
+        queues,
+        inventories,
+    );
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn step_crafting_tracked(
     mut commands: Commands,
     mut cmd_queue: ResMut<SimEventQueue<CraftCmd>>,
     mut outcomes: ResMut<SimEventQueue<SimOutcome>>,
@@ -609,7 +644,8 @@ pub fn step_crafting(
         Has<DirtyInventory>,
         Option<&mut RecipeKnowledge>,
     )>,
-) {
+) -> bool {
+    let mut deferred_commands = false;
     if !cmd_queue.is_empty() {
         for cmd in cmd_queue.drain() {
             match cmd {
@@ -675,6 +711,7 @@ pub fn step_crafting(
                             Ok(job_id) => {
                                 if !prefer_station_storage && !deferred && !is_dirty {
                                     commands.entity(a_entity).insert(DirtyInventory);
+                                    deferred_commands = true;
                                 }
                                 outcomes.push(SimOutcome::CraftEnqueued {
                                     station,
@@ -721,6 +758,7 @@ pub fn step_crafting(
                             Ok(refunded_batches) => {
                                 if !use_station && !is_dirty {
                                     commands.entity(a_entity).insert(DirtyInventory);
+                                    deferred_commands = true;
                                 }
                                 outcomes.push(SimOutcome::CraftCancelled {
                                     station,
@@ -769,6 +807,7 @@ pub fn step_crafting(
                             Ok(()) => {
                                 if lesson_item.is_some() && !is_dirty {
                                     commands.entity(a_entity).insert(DirtyInventory);
+                                    deferred_commands = true;
                                 }
                             }
                             Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
@@ -841,6 +880,7 @@ pub fn step_crafting(
                     delivery_err = Some(err);
                 } else if !is_dirty {
                     commands.entity(owner_entity).insert(DirtyInventory);
+                    deferred_commands = true;
                 }
             }
             if let Some(error) = delivery_err {
@@ -876,6 +916,7 @@ pub fn step_crafting(
             queue.active = queue.waiting.pop_front();
         }
     }
+    deferred_commands
 }
 
 #[cfg(test)]

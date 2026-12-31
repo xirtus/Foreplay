@@ -1,5 +1,5 @@
+use crate::fast::{Csr, FastU64Map, FastU64Set, color_order, edge_key};
 use bevy_math::{Mat3, Vec2, Vec3};
-use std::collections::HashMap;
 
 /// What a layer is made of.
 #[derive(Clone, Copy, Debug)]
@@ -142,34 +142,52 @@ impl Sheet {
         let side = up.cross(along);
         let high = cell * 0.75f32.sqrt();
         let n = (radius / high) as i32 + 1;
-        let mut ids = HashMap::new();
-        let (mut rest, mut fast) = (Vec::<(Vec3, Vec3, Vec2)>::new(), Vec::new());
+        let i_lo = -n - n / 2 - 1;
+        let i_hi = n + n / 2 + 1;
+        let gw = (i_hi - i_lo + 1) as usize;
+        let gh = (2 * n + 1) as usize;
+        let mut grid = vec![u32::MAX; gw * gh];
+        let mut rest = Vec::<(Vec3, Vec3, Vec2)>::new();
+        let mut fast = Vec::new();
+        let mut coords = Vec::<(i32, i32, u32)>::new();
         for j in -n..=n {
-            for i in -n - n / 2 - 1..=n + n / 2 + 1 {
+            let row = (j + n) as usize * gw;
+            for i in i_lo..=i_hi {
                 let on = Vec2::new((i as f32 + 0.5 * j as f32) * cell, j as f32 * high);
                 if on.length() > radius {
                     continue;
                 }
-                if let Some((p, n)) = surface(middle + along * on.x + side * on.y) {
-                    ids.insert((i, j), rest.len() as u32);
-                    rest.push((p, n, on));
+                if let Some((p, normal)) = surface(middle + along * on.x + side * on.y) {
+                    let id = rest.len() as u32;
+                    grid[row + (i - i_lo) as usize] = id;
+                    coords.push((i, j, id));
+                    rest.push((p, normal, on));
                     fast.push(on.length() > radius - 1.6 * cell);
                 }
             }
         }
+        let get = |i: i32, j: i32| -> Option<u32> {
+            if i < i_lo || i > i_hi || j < -n || j > n {
+                return None;
+            }
+            let id = grid[(j + n) as usize * gw + (i - i_lo) as usize];
+            (id != u32::MAX).then_some(id)
+        };
+        let jump_sq = 9.0 * cell * cell;
         let mut faces = Vec::new();
-        for (&(i, j), &a) in &ids {
+        for &(i, j, a) in &coords {
             for [q, r] in [[(1, 0), (0, 1)], [(0, 1), (-1, 1)]] {
-                if let (Some(&b), Some(&c)) =
-                    (ids.get(&(i + q.0, j + q.1)), ids.get(&(i + r.0, j + r.1)))
-                {
+                if let (Some(b), Some(c)) = (get(i + q.0, j + q.1), get(i + r.0, j + r.1)) {
                     // Where one part of a body hides another the skin does not go on.
                     let jumps = [(a, b), (b, c), (c, a)].into_iter().any(|(a, b)| {
                         let (a, b) = (rest[a as usize], rest[b as usize]);
                         let far = b.0 - a.0;
-                        let way = far.normalize_or_zero();
-                        far.length() > 3.0 * cell
-                            || way.dot(a.1).abs().min(way.dot(b.1).abs()) > 0.6
+                        let d2 = far.length_squared();
+                        if d2 > jump_sq {
+                            return true;
+                        }
+                        let way = if d2 > 0.0 { far / d2.sqrt() } else { Vec3::ZERO };
+                        way.dot(a.1).abs().min(way.dot(b.1).abs()) > 0.6
                     });
                     if jumps {
                         continue;
@@ -180,24 +198,22 @@ impl Sheet {
                 }
             }
         }
-        // Only what hangs together with the middle.
+        // Only what hangs together with the middle (O(V + F) BFS over CSR adjacency).
         let mut mine = vec![false; rest.len()];
-        if let Some(i) =
-            (0..rest.len()).min_by(|&a, &b| rest[a].2.length().total_cmp(&rest[b].2.length()))
+        if let Some(start) =
+            (0..rest.len()).min_by(|&a, &b| rest[a].2.length_squared().total_cmp(&rest[b].2.length_squared()))
         {
-            mine[i] = true;
-        }
-        loop {
-            let mut more = false;
-            for t in &faces {
-                let any = t.iter().any(|&i| mine[i as usize]);
-                for &i in t {
-                    more |= any && !mine[i as usize];
-                    mine[i as usize] |= any;
+            let round = build_csr(rest.len(), &faces);
+            let mut stack = vec![start as u32];
+            mine[start] = true;
+            while let Some(v) = stack.pop() {
+                for &f in round.row(v as usize) {
+                    for &j in &faces[f as usize] {
+                        if !std::mem::replace(&mut mine[j as usize], true) {
+                            stack.push(j);
+                        }
+                    }
                 }
-            }
-            if !more {
-                break;
             }
         }
         let mut now = vec![0; rest.len()];
@@ -224,7 +240,6 @@ impl Sheet {
             .filter(|(i, _)| keep(*i))
             .map(|f| f.1)
             .collect();
-        // The order in a map is not the same twice.
         faces.sort_unstable();
         let mut new = Self::new(stuff, rest, faces, fast);
         // Its edge belongs to the rest of the skin, also where that turns away.
@@ -281,34 +296,38 @@ impl Sheet {
         new
     }
 
-    fn sides(&self) -> HashMap<(u32, u32), [u32; 2]> {
-        let mut sides = HashMap::with_capacity(self.faces.len() * 2);
+    fn sides(&self) -> FastU64Map<[u32; 2]> {
+        let mut sides: FastU64Map<[u32; 2]> = FastU64Map::with_capacity(self.faces.len() * 2);
         for (f, t) in self.faces.iter().enumerate() {
+            let f = f as u32;
             for k in 0..3 {
-                let (a, b) = (t[k], t[(k + 1) % 3]);
-                sides
-                    .entry((a.min(b), a.max(b)))
-                    .and_modify(|s: &mut [u32; 2]| s[1] = f as u32)
-                    .or_insert([f as u32, u32::MAX]);
+                let key = edge_key(t[k], t[(k + 1) % 3]);
+                match sides.get(key) {
+                    Some([f0, _]) => {
+                        sides.insert(key, [f0, f]);
+                    }
+                    None => {
+                        sides.insert(key, [f, u32::MAX]);
+                    }
+                }
             }
         }
         sides
     }
 
     fn folds(&mut self) {
+        let sides = self.sides();
         let mut rim = vec![false; self.at.len()];
-        self.open()
-            .iter()
-            .flatten()
-            .for_each(|&i| rim[i as usize] = true);
-        self.rim = rim;
-        let mut folds: Vec<_> = self
-            .sides()
-            .into_iter()
-            .filter(|s| {
-                s.1[1] != u32::MAX && !(self.fast[s.0.0 as usize] && self.fast[s.0.1 as usize])
-            })
-            .map(|((a, b), two)| {
+        let mut folds = Vec::new();
+        for (key, two) in sides.iter() {
+            let (a, b) = ((key >> 32) as u32, key as u32);
+            if self.fast[a as usize] && self.fast[b as usize] {
+                continue;
+            }
+            if two[1] == u32::MAX {
+                rim[a as usize] = true;
+                rim[b as usize] = true;
+            } else {
                 let far = two.map(|f| {
                     *self.faces[f as usize]
                         .iter()
@@ -316,9 +335,10 @@ impl Sheet {
                         .expect("a face has three corners")
                 });
                 let rest = far.map(|i| self.rest[self.root[i as usize] as usize].0);
-                (far, rest[0].distance(rest[1]) * (1.0 - self.stuff.drawn))
-            })
-            .collect();
+                folds.push((far, rest[0].distance(rest[1]) * (1.0 - self.stuff.drawn)));
+            }
+        }
+        self.rim = rim;
         folds.sort_unstable_by_key(|f| f.0);
         self.folds = folds;
     }
@@ -327,9 +347,10 @@ impl Sheet {
     pub fn open(&self) -> Vec<[u32; 2]> {
         let mut open: Vec<[u32; 2]> = self
             .sides()
-            .into_iter()
-            .filter(|s| s.1[1] == u32::MAX)
-            .map(|((a, b), two)| {
+            .iter()
+            .filter(|&(_, two)| two[1] == u32::MAX)
+            .map(|(key, two)| {
+                let (a, b) = ((key >> 32) as u32, key as u32);
                 let t = self.faces[two[0] as usize];
                 if (0..3).any(|k| t[k] == a && t[(k + 1) % 3] == b) {
                     [a, b]
@@ -371,7 +392,8 @@ impl Sheet {
     /// What teeth of this reach get hold of at a place: one lip of a cut, the one that
     /// lies towards `way` from it, and nothing of the other.
     pub fn grip(&self, p: Vec3, way: Vec3, reach: f32) -> Vec<u32> {
-        let near = |i: u32| self.at[i as usize].distance(p) < reach;
+        let reach_sq = reach * reach;
+        let near = |i: u32| self.at[i as usize].distance_squared(p) < reach_sq;
         let middle = |t: &[u32; 3]| t.map(|i| self.at[i as usize]).iter().sum::<Vec3>() / 3.0 - p;
         let Some(first) = self
             .faces
@@ -384,95 +406,85 @@ impl Sheet {
         else {
             return Vec::new();
         };
-        let mut own: Vec<u32> = first.iter().copied().filter(|&i| near(i)).collect();
-        loop {
-            let old = own.len();
-            for t in &self.faces {
-                if t.iter().any(|i| own.contains(i)) {
-                    for &i in t {
-                        if near(i) && !own.contains(&i) {
-                            own.push(i);
-                        }
+        let round = build_csr(self.at.len(), &self.faces);
+        let mut seen = vec![false; self.at.len()];
+        let mut own = Vec::new();
+        let mut stack = Vec::new();
+        for &i in first {
+            if near(i) && !std::mem::replace(&mut seen[i as usize], true) {
+                own.push(i);
+                stack.push(i);
+            }
+        }
+        while let Some(v) = stack.pop() {
+            for &f in round.row(v as usize) {
+                for &i in &self.faces[f as usize] {
+                    if near(i) && !std::mem::replace(&mut seen[i as usize], true) {
+                        own.push(i);
+                        stack.push(i);
                     }
                 }
             }
-            if own.len() == old {
-                own.sort_unstable();
-                return own;
-            }
         }
+        own.sort_unstable();
+        own
     }
 
     /// All that still hangs together with this point.
     pub fn whole(&self, point: u32) -> Vec<bool> {
         let mut own = vec![false; self.at.len()];
-        let round = self.around();
+        let round = build_csr(self.at.len(), &self.faces);
         let mut next = vec![point];
         own[point as usize] = true;
         while let Some(i) = next.pop() {
-            for &j in round[i as usize]
-                .iter()
-                .flat_map(|&f| &self.faces[f as usize])
-            {
-                if !std::mem::replace(&mut own[j as usize], true) {
-                    next.push(j);
+            for &f in round.row(i as usize) {
+                for &j in &self.faces[f as usize] {
+                    if !std::mem::replace(&mut own[j as usize], true) {
+                        next.push(j);
+                    }
                 }
             }
         }
         own
     }
 
-    /// Every side pulls once.
-    fn pulls(&mut self, live: &Live, held: &[bool], dt: f32) {
-        let s = self;
-        let Stuff {
-            thick,
-            soft,
-            stiff,
-            slack,
-            ..
-        } = s.stuff;
-        let inv = |i: usize| if held[i] { 0.0 } else { 1.0 / s.weigh[i] };
-        let at = &mut s.at;
-        // Each side belongs to two faces and carries half in each.
-        let k = 0.5 * 1.1547 * thick;
-        for &f in &live.faces {
-            let (t, long) = (&s.faces[f as usize], &s.long[f as usize]);
-            for c in 0..3 {
-                // Start at another corner each time, so that nothing drifts one way.
-                let c = (c + f as usize) % 3;
-                let (a, b) = (t[c] as usize, t[(c + 1) % 3] as usize);
-                let (wa, wb) = (inv(a), inv(b));
-                let w = wa + wb;
-                if w == 0.0 {
-                    continue;
-                }
-                let d = at[b] - at[a];
-                let l = d.length().max(1e-9);
-                let e = l / long[c] - 1.0;
-                // Slack first, then stiff; pressed together it only folds.
-                let (goal, hard) = if e > slack {
-                    (long[c] * (1.0 + slack * (1.0 - soft / stiff)), stiff)
-                } else {
-                    (long[c], if e > 0.0 { soft } else { 0.25 * soft })
-                };
-                let give = 1.0 / (k * hard * dt * dt);
-                let fix = d * ((l - goal) / l / (w + give));
-                at[a] += fix * wa;
-                at[b] -= fix * wb;
-            }
-        }
-        // It does not like to be folded.
-        let hard = 0.02 * k * soft;
-        for &([a, b], rest) in &s.folds {
-            let (a, b) = (a as usize, b as usize);
-            let (wa, wb) = (inv(a), inv(b));
+    /// Every unique side and fold pulls once with zero duplicates, precomputed compliance
+    /// coefficients, and greedy edge coloring to eliminate store-to-load stalls.
+    fn pulls(&mut self, live: &Live) {
+        let Stuff { soft, stiff, slack, .. } = self.stuff;
+        let slack_scale = 1.0 + slack * (1.0 - soft / stiff);
+        let slack_mul_sq = (1.0 + slack) * (1.0 + slack);
+        let at = &mut self.at;
+        for ed in &live.edges {
+            let a = ed.a as usize;
+            let b = ed.b as usize;
             let d = at[b] - at[a];
-            let l = d.length().max(1e-9);
-            if l < rest && wa + wb > 0.0 {
-                let fix = d * ((l - rest) / l / (wa + wb + 1.0 / (hard * dt * dt)));
-                at[a] += fix * wa;
-                at[b] -= fix * wb;
+            let d2 = d.length_squared();
+            let long_sq = ed.long * ed.long;
+            let (goal, coeff) = if d2 > long_sq * slack_mul_sq {
+                (ed.long * slack_scale, ed.c_stiff)
+            } else if d2 > long_sq {
+                (ed.long, ed.c_soft)
+            } else {
+                (ed.long, ed.c_comp)
+            };
+            let inv_l = 1.0 / d2.sqrt().max(1e-9);
+            let s = (1.0 - goal * inv_l) * coeff;
+            let fix = d * s;
+            at[a] += fix * ed.wa;
+            at[b] -= fix * ed.wb;
+        }
+        // It does not like to be folded; skip sqrt whenever already unfolded.
+        for fl in &live.folds {
+            let a = fl.a as usize;
+            let b = fl.b as usize;
+            let d = at[b] - at[a];
+            let d2 = d.length_squared();
+            if d2 < fl.rest * fl.rest {
+                let s = 1.0 - fl.rest / d2.sqrt().max(1e-9);
+                let fix = d * s;
+                at[a] += fix * fl.fa;
+                at[b] -= fix * fl.fb;
             }
         }
     }
@@ -554,8 +566,9 @@ impl Sheet {
             for k in 0..3 {
                 let d = self.at[t[(k + 1) % 3] as usize] - self.at[t[k] as usize];
                 let l = d.length().max(1e-9);
+                let inv_l = 1.0 / l;
                 let e = (l / long[k] - 1.0).max(0.0);
-                let u = d / l;
+                let u = d * inv_l;
                 m += Mat3::from_cols(u * u.x, u * u.y, u * u.z) * e;
             }
             for &i in t {
@@ -569,6 +582,28 @@ impl Sheet {
             .map(|(m, n)| m * (1.0 / (1.125 * n.max(1.0))))
             .collect()
     }
+}
+
+fn build_csr(n: usize, faces: &[[u32; 3]]) -> Csr {
+    let mut start = vec![0u32; n + 1];
+    for t in faces {
+        for &i in t {
+            start[i as usize + 1] += 1;
+        }
+    }
+    for i in 0..n {
+        start[i + 1] += start[i];
+    }
+    let mut cur = start[..n].to_vec();
+    let mut list = vec![0u32; start[n] as usize];
+    for (f, t) in faces.iter().enumerate() {
+        for &i in t {
+            let p = cur[i as usize] as usize;
+            cur[i as usize] += 1;
+            list[p] = f as u32;
+        }
+    }
+    Csr { start, list }
 }
 
 /// The strongest pull in such a matrix, and its way.
@@ -604,12 +639,63 @@ pub struct Rive {
     tick: f32,
 }
 
+/// Exactly 32 bytes (2 edges per 64-byte cache line).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct LiveEdge {
+    a: u32,
+    b: u32,
+    wa: f32,
+    wb: f32,
+    long: f32,
+    c_stiff: f32,
+    c_soft: f32,
+    c_comp: f32,
+}
+
+/// 20 bytes per fold constraint.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct LiveFold {
+    a: u32,
+    b: u32,
+    rest: f32,
+    fa: f32,
+    fb: f32,
+}
+
+/// Effective XPBD multiplier for `cnt` consecutive projections of the same edge
+/// constraint (matching `(g / (w + g))^cnt` residual error instead of parallel springs).
+#[inline]
+fn repeated_edge_coeff(w_sum: f32, inv_stiff: f32, cnt: u32) -> f32 {
+    let c1 = 1.0 / (w_sum + inv_stiff);
+    if cnt <= 1 {
+        return c1;
+    }
+    let retain = 1.0 - w_sum * c1;
+    let mut sum = 1.0f32;
+    let mut p = 1.0f32;
+    for _ in 1..cnt {
+        p *= retain;
+        sum += p;
+    }
+    c1 * sum
+}
+
 #[derive(Clone, Debug, Default)]
 struct Live {
     points: Vec<u32>,
-    faces: Vec<u32>,
+    edges: Vec<LiveEdge>,
+    folds: Vec<LiveFold>,
+    held: Vec<bool>,
+    inv_weigh: Vec<f32>,
+    web_give: Vec<f32>,
     /// How many points there were.
     known: usize,
+    /// Cached `dt` used for `web_give`.
+    cached_dt: f32,
+    /// Whether topology or weights changed since last cache build.
+    dirty: bool,
     /// Where the points were a step ago.
     was: Vec<Vec3>,
 }
@@ -619,15 +705,107 @@ impl Live {
         let points = (0..s.at.len() as u32)
             .filter(|&i| !s.fast[i as usize])
             .collect();
-        let faces = (0..s.faces.len() as u32)
-            .filter(|&f| s.faces[f as usize].iter().any(|&i| !s.fast[i as usize]))
-            .collect();
         Self {
             points,
-            faces,
+            edges: Vec::new(),
+            folds: Vec::new(),
+            held: s.fast.clone(),
+            inv_weigh: vec![0.0; s.at.len()],
+            web_give: vec![0.0; s.at.len()],
             known: s.at.len(),
+            cached_dt: 0.0,
+            dirty: true,
             was: Vec::new(),
         }
+    }
+
+    fn sync(&mut self, s: &Sheet, holds: &[Hold], sheet_idx: usize, dt: f32) {
+        let n = s.at.len();
+        self.held.resize(n, false);
+        self.held.copy_from_slice(&s.fast);
+        for h in holds {
+            if h.sheet == sheet_idx {
+                self.held[h.point as usize] = true;
+            }
+        }
+        self.inv_weigh.resize(n, 0.0);
+        for i in 0..n {
+            self.inv_weigh[i] = if self.held[i] { 0.0 } else { 1.0 / s.weigh[i] };
+        }
+        self.points.clear();
+        self.points
+            .extend((0..n as u32).filter(|&i| !s.fast[i as usize]));
+        self.known = n;
+        let Stuff { thick, soft, stiff, .. } = s.stuff;
+        let k_dt2 = (0.5 * 1.1547 * thick) * dt * dt;
+        // Deduplicate interior edges across adjacent faces (multiplicity 1 or 2).
+        let mut edge_map: FastU64Map<(f32, u32)> = FastU64Map::with_capacity(s.faces.len() * 2);
+        for (t, l) in s.faces.iter().zip(&s.long) {
+            for c in 0..3 {
+                let a = t[c];
+                let b = t[(c + 1) % 3];
+                if self.held[a as usize] && self.held[b as usize] {
+                    continue;
+                }
+                let key = edge_key(a, b);
+                match edge_map.get(key) {
+                    Some((len, cnt)) => {
+                        edge_map.insert(key, (len, cnt + 1));
+                    }
+                    None => {
+                        edge_map.insert(key, (l[c], 1));
+                    }
+                }
+            }
+        }
+        self.edges.clear();
+        for (key, (long, cnt)) in edge_map.iter() {
+            let a = (key >> 32) as u32;
+            let b = key as u32;
+            let wa = self.inv_weigh[a as usize];
+            let wb = self.inv_weigh[b as usize];
+            let w_sum = wa + wb;
+            self.edges.push(LiveEdge {
+                a,
+                b,
+                wa,
+                wb,
+                long,
+                c_stiff: repeated_edge_coeff(w_sum, 1.0 / (k_dt2 * stiff), cnt),
+                c_soft: repeated_edge_coeff(w_sum, 1.0 / (k_dt2 * soft), cnt),
+                c_comp: repeated_edge_coeff(w_sum, 1.0 / (k_dt2 * (0.25 * soft)), cnt),
+            });
+        }
+        self.edges.sort_unstable_by_key(|e| (e.a, e.b));
+        color_order(n, &mut self.edges, |e| (e.a, e.b));
+        let give_fold = 1.0 / (0.02 * k_dt2 * soft);
+        self.folds.clear();
+        for &([a, b], rest) in &s.folds {
+            let wa = self.inv_weigh[a as usize];
+            let wb = self.inv_weigh[b as usize];
+            let w_sum = wa + wb;
+            if w_sum > 0.0 {
+                let c = 1.0 / (w_sum + give_fold);
+                self.folds.push(LiveFold {
+                    a,
+                    b,
+                    rest,
+                    fa: wa * c,
+                    fb: wb * c,
+                });
+            }
+        }
+        color_order(n, &mut self.folds, |f| (f.a, f.b));
+        let web_factor =
+            2.0 * s.stuff.peel / (s.stuff.web * s.stuff.web * s.heft * s.stuff.thick * s.stuff.dense)
+                * dt
+                * dt;
+        self.web_give.resize(n, 0.0);
+        for i in 0..n {
+            self.web_give[i] = 1.0 / (s.weigh[i] * web_factor);
+        }
+        self.cached_dt = dt;
+        self.dirty = false;
     }
 }
 
@@ -747,6 +925,7 @@ impl Rive {
             }
         }
         s.folds();
+        self.live[sheet].dirty = true;
         apart
     }
 
@@ -762,7 +941,7 @@ impl Rive {
         for i in (0..own.len()).filter(|&i| own[i]) {
             (s.at[i], s.speed[i], s.fast[i], s.tied[i]) = (at, Vec3::ZERO, true, false);
         }
-        self.live[sheet] = Live::of(s);
+        self.live[sheet].dirty = true;
         s.folds();
         true
     }
@@ -770,33 +949,43 @@ impl Rive {
     /// Takes away shreds of fewer points than this that hang on to nothing.
     pub fn crumbs(&mut self, least: usize) {
         for k in 0..self.sheets.len() {
-            let s = &self.sheets[k];
+            let s = &mut self.sheets[k];
             let mut seen = s.fast.clone();
-            let round = s.around();
-            let mut small = Vec::new();
+            let round = build_csr(s.at.len(), &s.faces);
+            let mut own = Vec::new();
+            let mut ate_any = false;
             for first in 0..s.at.len() as u32 {
                 if std::mem::replace(&mut seen[first as usize], true) {
                     continue;
                 }
-                let (mut own, mut done, mut held) = (vec![first], 0, false);
+                own.clear();
+                own.push(first);
+                let mut done = 0;
+                let mut held = false;
                 while done < own.len() {
-                    for &j in round[own[done] as usize]
-                        .iter()
-                        .flat_map(|&f| &s.faces[f as usize])
-                    {
-                        held |= s.fast[j as usize];
-                        if !std::mem::replace(&mut seen[j as usize], true) {
-                            own.push(j);
+                    for &f in round.row(own[done] as usize) {
+                        for &j in &s.faces[f as usize] {
+                            held |= s.fast[j as usize];
+                            if !std::mem::replace(&mut seen[j as usize], true) {
+                                own.push(j);
+                            }
                         }
                     }
                     done += 1;
                 }
                 if !held && own.len() < least {
-                    small.push(first);
+                    let at = s.at[first as usize];
+                    for &i in &own {
+                        let i = i as usize;
+                        (s.at[i], s.speed[i], s.fast[i], s.tied[i]) =
+                            (at, Vec3::ZERO, true, false);
+                    }
+                    ate_any = true;
                 }
             }
-            for i in small {
-                self.eat(k, i);
+            if ate_any {
+                self.live[k].dirty = true;
+                s.folds();
             }
         }
     }
@@ -825,9 +1014,9 @@ impl Rive {
             let v = path[path.len() - 1];
             let far = at(s, v).distance(to);
             // On towards the end, close to the straight way, never back.
+            let line = (to - from).normalize_or_zero();
             let good = |i: u32| {
                 let p = at(s, i);
-                let line = (to - from).normalize_or_zero();
                 let off = (p - from) - line * (p - from).dot(line);
                 p.distance(to) + 0.9 * off.length()
             };
@@ -841,18 +1030,16 @@ impl Rive {
                 None => break,
             }
         }
-        let cuts: Vec<(u32, u32)> = path
-            .windows(2)
-            .map(|w| (w[0].min(w[1]), w[0].max(w[1])))
-            .collect();
+        let mut cuts = FastU64Set::with_capacity(path.len());
+        for w in path.windows(2) {
+            cuts.insert(edge_key(w[0], w[1]));
+        }
         let mut apart = 0;
         for &v in &path {
             if s.fast[v as usize] {
                 continue;
             }
-            let new = s.part(v, &mut round, |_, _, _, w| {
-                cuts.contains(&(v.min(w), v.max(w)))
-            });
+            let new = s.part(v, &mut round, |_, _, _, w| cuts.contains(edge_key(v, w)));
             // Where nothing came apart, nothing bleeds.
             if new.is_empty() {
                 continue;
@@ -871,6 +1058,7 @@ impl Rive {
             let _ = s.part(v, &mut round, |_, _, _, _| false);
         }
         s.folds();
+        self.live[sheet].dirty = true;
         apart
     }
 
@@ -880,98 +1068,102 @@ impl Rive {
         self.left += time;
         let n = (self.left / self.tick) as usize;
         self.left -= n as f32 * self.tick;
+        if n == 0 {
+            return;
+        }
+        let dt = self.tick;
+        for (k, (s, live)) in self.sheets.iter().zip(&mut self.live).enumerate() {
+            live.sync(s, holds, k, dt);
+        }
         // Held places go to where they are held evenly over the whole time.
         let from: Vec<Vec3> = holds
             .iter()
             .map(|h| self.sheets[h.sheet].at[h.point as usize])
             .collect();
+        let inv_n = 1.0 / n as f32;
         for k in 0..n {
-            let t = (k + 1) as f32 / n as f32;
+            let t = (k + 1) as f32 * inv_n;
             self.small(pull, holds, &from, t, free);
             self.ticks += 1;
             if self
                 .ticks
-                .is_multiple_of((0.004 / self.tick).round().max(1.0) as u32)
+                .is_multiple_of((0.004 / dt).round().max(1.0) as u32)
             {
                 self.breaks(holds);
+                for (si, (s, live)) in self.sheets.iter().zip(&mut self.live).enumerate() {
+                    if live.dirty || live.cached_dt != dt || s.at.len() != live.known {
+                        live.sync(s, holds, si, dt);
+                    }
+                }
             }
         }
     }
 
     fn small(&mut self, pull: Vec3, holds: &[Hold], from: &[Vec3], t: f32, free: Free) {
         let dt = self.tick;
+        let inv_dt = 1.0 / dt;
+        let damp = 1.0 - 9.0 * dt;
         for (s, live) in self.sheets.iter_mut().zip(&mut self.live) {
-            // What broke is new at the end.
-            let known = std::mem::replace(&mut live.known, s.at.len());
-            live.points
-                .extend((known as u32..s.at.len() as u32).filter(|&i| !s.fast[i as usize]));
+            let pull_dt = pull * (dt / s.heft);
             live.was.clear();
+            live.was.reserve(live.points.len());
             for &i in &live.points {
                 let i = i as usize;
                 live.was.push(s.at[i]);
-                s.speed[i] += pull * (dt / s.heft);
+                s.speed[i] += pull_dt;
                 s.at[i] += s.speed[i] * dt;
             }
         }
-        let mut held: Vec<Vec<bool>> = self.sheets.iter().map(|s| s.fast.clone()).collect();
         for (h, from) in holds.iter().zip(from) {
             self.sheets[h.sheet].at[h.point as usize] = from.lerp(h.to, t);
-            held[h.sheet][h.point as usize] = true;
         }
-        let mut layers: Vec<_> = self.sheets.iter_mut().zip(&held).zip(&self.live).collect();
-        let much = layers.iter().filter(|l| l.1.faces.len() > 1500).count() > 1;
-        std::thread::scope(|scope| {
-            let first = if layers.is_empty() {
-                None
-            } else {
-                Some(layers.remove(0))
-            };
-            for ((s, held), live) in layers {
-                if much {
-                    scope.spawn(move || s.pulls(live, held, dt));
-                } else {
-                    s.pulls(live, held, dt);
+        let many_large = self.live.iter().filter(|l| l.edges.len() > 16000).count() > 1;
+        if many_large {
+            std::thread::scope(|scope| {
+                let mut layers: Vec<_> = self.sheets.iter_mut().zip(&self.live).collect();
+                let first = layers.remove(0);
+                for (s, live) in layers {
+                    scope.spawn(move || s.pulls(live));
                 }
+                first.0.pulls(first.1);
+            });
+        } else {
+            for (s, live) in self.sheets.iter_mut().zip(&self.live) {
+                s.pulls(live);
             }
-            if let Some(((s, held), live)) = first {
-                s.pulls(live, held, dt);
-            }
-        });
+        }
         // The web between the layers, and one keeps out of the other.
         for k in 0..self.under.len() {
             let (up, low) = self.sheets.split_at_mut(k + 1);
             let (s, below) = (&mut up[k], &mut low[0]);
-            for i in self.live[k].points.iter().map(|&i| i as usize) {
+            let inv_a = &self.live[k].inv_weigh;
+            let inv_b = &self.live[k + 1].inv_weigh;
+            let web_give = &self.live[k].web_give;
+            let under = &self.under[k];
+            let gaps = &self.gap[k];
+            for &i in &self.live[k].points {
+                let i = i as usize;
                 let r = s.root[i] as usize;
-                let j = self.under[k][r] as usize;
-                let (q, n) = (below.at[j], below.rest[j].1);
-                let gap = self.gap[k][r];
-                // What is held does not give way, but it takes along what it hangs on to.
-                let (wa, wb) = (
-                    if held[k][i] { 0.0 } else { 1.0 / s.weigh[i] },
-                    if held[k + 1][j] {
-                        0.0
-                    } else {
-                        1.0 / below.weigh[j]
-                    },
-                );
-                if wa + wb == 0.0 {
+                let j = under[r] as usize;
+                let wa = inv_a[i];
+                let wb = inv_b[j];
+                let w = wa + wb;
+                if w == 0.0 {
                     continue;
                 }
+                let q = below.at[j];
                 let d = s.at[i] - q;
                 if s.tied[i] {
                     let own = s.rest[r].0 - below.rest[j].0;
-                    let miss = d - own;
-                    // A spring that has taken up the work of peeling when it gives way.
-                    let area = s.weigh[i] / (s.heft * s.stuff.thick * s.stuff.dense);
-                    let hard = 2.0 * s.stuff.peel * area / (s.stuff.web * s.stuff.web);
-                    let fix = miss / (wa + wb + 1.0 / (hard * dt * dt));
+                    let fix = (d - own) / (w + web_give[i]);
                     s.at[i] -= fix * wa;
                     below.at[j] += fix * wb;
                 }
-                let deep = d.dot(n) - 0.8 * gap;
-                if deep < 0.0 && (d - n * d.dot(n)).length() < 0.02 {
-                    let fix = n * (deep / (wa + wb));
+                let n = below.rest[j].1;
+                let dn = d.dot(n);
+                let deep = dn - 0.8 * gaps[r];
+                if deep < 0.0 && (d - n * dn).length_squared() < 0.0004 {
+                    let fix = n * (deep / w);
                     s.at[i] -= fix * wa;
                     below.at[j] += fix * wb;
                 }
@@ -979,21 +1171,22 @@ impl Rive {
         }
         let last = self.sheets.len() - 1;
         for (k, s) in self.sheets.iter_mut().enumerate() {
-            for (&i, &was) in self.live[k].points.iter().zip(&self.live[k].was) {
+            let live = &self.live[k];
+            let held = &live.held;
+            let inv_w = &live.inv_weigh;
+            let web_give = &live.web_give;
+            for (&i, &was) in live.points.iter().zip(&live.was) {
                 let i = i as usize;
-                if held[k][i] {
-                    s.speed[i] = (s.at[i] - was) / dt;
+                if held[i] {
+                    s.speed[i] = (s.at[i] - was) * inv_dt;
                     continue;
                 }
                 if k == last {
                     // What fills the body holds it from below, and it hangs on to that.
                     let r = s.rest[s.root[i] as usize];
                     if self.rooted && s.tied[i] {
-                        let area = s.weigh[i] / (s.heft * s.stuff.thick * s.stuff.dense);
-                        let hard = 2.0 * s.stuff.peel * area / (s.stuff.web * s.stuff.web);
-                        let give = 1.0 / (hard * dt * dt);
-                        let own = 1.0 / s.weigh[i];
-                        let fix = (s.at[i] - r.0) * (own / (own + give));
+                        let own = inv_w[i];
+                        let fix = (s.at[i] - r.0) * (own / (own + web_give[i]));
                         s.at[i] -= fix;
                     }
                     let deep = (s.at[i] - r.0).dot(r.1);
@@ -1008,9 +1201,9 @@ impl Rive {
                     let slid = s.at[i] - was;
                     s.at[i] -= (slid - out * slid.dot(out)) * 0.02;
                 }
-                let v = (s.at[i] - was) / dt;
+                let v = (s.at[i] - was) * inv_dt;
                 // Wet flesh takes the swing out of every move.
-                s.speed[i] = (v * (1.0 - 9.0 * dt)).clamp_length_max(8.0);
+                s.speed[i] = (v * damp).clamp_length_max(8.0);
             }
         }
     }
@@ -1020,23 +1213,27 @@ impl Rive {
             // The web first.
             if k + 1 == self.sheets.len() && self.rooted {
                 let s = &mut self.sheets[k];
+                let web = s.stuff.web;
                 for i in 0..s.at.len() {
-                    if s.tied[i]
-                        && !s.fast[i]
-                        && s.at[i].distance(s.rest[s.root[i] as usize].0) > s.stuff.web * s.even[i]
-                    {
-                        s.tied[i] = false;
-                        self.news.push(Break {
-                            sheet: k,
-                            point: i as u32,
-                            web: true,
-                        });
+                    if s.tied[i] && !s.fast[i] {
+                        let thresh = web * s.even[i];
+                        if s.at[i].distance_squared(s.rest[s.root[i] as usize].0)
+                            > thresh * thresh
+                        {
+                            s.tied[i] = false;
+                            self.news.push(Break {
+                                sheet: k,
+                                point: i as u32,
+                                web: true,
+                            });
+                        }
                     }
                 }
             }
             if k + 1 < self.sheets.len() {
                 let (up, low) = self.sheets.split_at_mut(k + 1);
                 let (s, below) = (&mut up[k], &low[0]);
+                let web = s.stuff.web;
                 for i in 0..s.at.len() {
                     if !s.tied[i] || s.fast[i] {
                         continue;
@@ -1044,7 +1241,8 @@ impl Rive {
                     let r = s.root[i] as usize;
                     let j = self.under[k][r] as usize;
                     let off = (s.at[i] - below.at[j]) - (s.rest[r].0 - below.rest[j].0);
-                    if off.length() > s.stuff.web * s.even[i] {
+                    let thresh = web * s.even[i];
+                    if off.length_squared() > thresh * thresh {
                         s.tied[i] = false;
                         self.news.push(Break {
                             sheet: k,
@@ -1073,13 +1271,9 @@ impl Rive {
                 t.iter().for_each(|&i| open[i as usize] = true);
             }
             // Teeth press where they hold: it breaks beside them, not in them.
-            let bitten: Vec<u32> = holds
-                .iter()
-                .filter(|h| h.sheet == k)
-                .map(|h| h.point)
-                .collect();
+            let held = &self.live[k].held;
             let mut over: Vec<(f32, u32, Vec3)> = (0..s.at.len())
-                .filter(|&i| !s.fast[i] && !bitten.contains(&(i as u32)))
+                .filter(|&i| !held[i])
                 .filter_map(|i| {
                     let (e, way) = strongest(&pulls[i]);
                     let much = e / (breaks * s.even[i] * if open[i] { notch } else { 1.0 });
@@ -1089,13 +1283,14 @@ impl Rive {
             if over.is_empty() {
                 continue;
             }
+            let _ = holds;
             over.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
             let mut round = s.around();
             let mut fresh: Vec<Vec3> = Vec::new();
             for &(_, v, way) in &over {
                 let p = s.at[v as usize];
                 // One break takes the pull off its neighbours.
-                if fresh.len() >= 12 || fresh.iter().any(|q| q.distance(p) < 0.02) {
+                if fresh.len() >= 12 || fresh.iter().any(|q| q.distance_squared(p) < 0.0004) {
                     continue;
                 }
                 let side = |s: &Sheet, f: u32| {
@@ -1131,7 +1326,34 @@ impl Rive {
             }
             if !fresh.is_empty() {
                 s.folds();
+                self.live[k].dirty = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repeated_edge_coeff;
+
+    #[test]
+    fn repeated_edge_coeff_matches_sequential_xpbd_solves() {
+        for (w, g) in [(2.0f32, 2.0f32), (1.5, 0.3), (0.8, 4.0)] {
+            for cnt in 1..=3u32 {
+                let mut err = 1.0f32;
+                let c1 = 1.0 / (w + g);
+                for _ in 0..cnt {
+                    err -= w * c1 * err;
+                }
+                let merged_err = 1.0 - w * repeated_edge_coeff(w, g, cnt);
+                assert!(
+                    (merged_err - err).abs() < 1e-6,
+                    "w={w} g={g} cnt={cnt}: merged={merged_err} seq={err}"
+                );
+            }
+        }
+        // Regression check for the exact g == w case (0.25 residual, not 0.333).
+        let residual_2 = 1.0 - 2.0 * repeated_edge_coeff(2.0, 2.0, 2);
+        assert!((residual_2 - 0.25).abs() < 1e-6, "residual_2={residual_2}");
     }
 }

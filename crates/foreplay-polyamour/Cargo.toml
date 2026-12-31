@@ -8,6 +8,7 @@ description = "Built-in Blender/Polyamour-class 3D modeling, HalfEdgeMesh, modif
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-assets = { path = "../foreplay-assets" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-fauna = { path = "../foreplay-fauna" }

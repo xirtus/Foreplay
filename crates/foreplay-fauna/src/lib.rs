@@ -209,7 +209,7 @@ pub use coat::Skin;
 pub use creature::{Act, Creature};
 pub use flesh::{Body, Vertex, on_cores};
 pub use foreplay_eyes::AnimalEye;
-pub use gait::{Blinker, Effort, Glance, Head, Intent, Part, Pose, Pull, Sleep, Trunk, Walker};
+pub use gait::{Blinker, Effort, Glance, Head, Intent, Part, Pose, Pull, Sleep, Trunk, Walker, WalkerTemplate};
 pub use hide::Hide;
 pub use horse_coat::Paint;
 pub use lids::Eyeball;

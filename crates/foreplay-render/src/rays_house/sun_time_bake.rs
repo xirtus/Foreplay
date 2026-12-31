@@ -674,17 +674,41 @@ impl StaticSunTier {
         );
     }
 
-    /// Encode the pre-pass (right before M1).
-    pub(crate) fn encode(&self, enc: &mut wgpu::CommandEncoder, pool: &crate::gpu_scratch::GpuBufferPool, tw: u32, th: u32) {
-        let (Some(_), Some((_, pipe))) = (&self.grid, &self.gpu) else { return };
+    /// Encode the pre-pass into an open compute pass (right before M1/M2).
+    pub(crate) fn encode_into_pass(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        pool: &crate::gpu_scratch::GpuBufferPool,
+        tw: u32,
+        th: u32,
+    ) -> bool {
+        let (Some(_), Some((_, pipe))) = (&self.grid, &self.gpu) else {
+            return false;
+        };
         let (wx, wy) = super::backend::compute_image_dispatch_dims(tw, th);
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, pool.bind_group("bg_rh_sun"), &[]);
+        pass.dispatch_workgroups(wx, wy, 1);
+        true
+    }
+
+    /// Encode the pre-pass (right before M1).
+    #[allow(dead_code)]
+    pub(crate) fn encode(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        pool: &crate::gpu_scratch::GpuBufferPool,
+        tw: u32,
+        th: u32,
+    ) {
+        if self.grid.is_none() || self.gpu.is_none() {
+            return;
+        }
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("rh_static_sun_prepass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(pipe);
-        pass.set_bind_group(0, pool.bind_group("bg_rh_sun"), &[]);
-        pass.dispatch_workgroups(wx, wy, 1);
+        let _ = self.encode_into_pass(&mut pass, pool, tw, th);
     }
 }
 

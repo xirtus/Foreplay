@@ -615,6 +615,11 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
         sk.nodes[id as usize].fixed = Some(trunk_r(p.y));
         trunk_ids.push(id);
     }
+    for &tid in &trunk_ids {
+        if sk.nodes[tid as usize].pos.y >= h - 1.8 {
+            sk.nodes[tid as usize].leafy = true;
+        }
+    }
     sk.nodes[id as usize].leafy = true;
     let crown_y = h * sp.crown_base;
     let r_max = sp.crown_radius * h;
@@ -622,7 +627,7 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
     let column = sp.crown == Crown::Column;
     let mut y = if pine { h * 0.25 } else { 0.8 };
     let mut az = rng.range(0.0, std::f32::consts::TAU);
-    while y < h - 0.25 {
+    while y < h - 0.08 {
         let t = ((y - crown_y) / (h - crown_y)).clamp(0.0, 1.0);
         let below = y < crown_y;
         let profile = if pine {
@@ -634,7 +639,7 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
             // a flame: full from the knee up, drawn to a point
             (1.0 - t).powf(0.62) * (0.62 + 0.38 * (t * 6.0).min(1.0)) * (1.0 + 0.10 * (t * 23.0).sin())
         } else {
-            (1.0 - t).powf(0.95) * (0.85 + 0.15 * (t * 9.0).sin())
+            (1.0 - t).powf(0.78) * (0.88 + 0.12 * (t * 9.0).sin())
         };
         let mut len = (r_max * profile + 0.35) * rng.range(0.8, 1.1);
         // limbs of a column climb this steeply, and none passes the top
@@ -644,11 +649,11 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
                 .min((h - y) * 1.04 + 0.1);
         }
         let n_br = if redwood && !below {
-            // an open crown: some tiers are missing, the rest hold a few uneven limbs
-            if rng.f() < 0.28 {
+            // an open crown: occasional tiers are missing, the rest hold uneven limbs
+            if rng.f() < 0.08 {
                 0
             } else {
-                2 + rng.below(3)
+                4 + rng.below(3)
             }
         } else if below || pine {
             3 + rng.below(3)
@@ -675,13 +680,15 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
         for _ in 0..n_br {
             az += 2.39996 + rng.range(-0.35, 0.35);
             if redwood {
-                len = (r_max * profile + 0.35) * rng.range(0.55, 1.25);
+                len = (r_max * profile + 0.35) * rng.range(0.75, 1.25);
             }
+            let radial = Vec3::new(az.cos(), 0.0, az.sin());
+            let collar = base + radial * (trunk_r(y) * 0.75);
             if below {
                 // dead stub
                 let d = Vec3::new(az.cos(), -0.1, az.sin());
-                let a = sk.add(base, parent as i32);
-                let b = sk.add(base + d * rng.range(0.2, 0.7), a as i32);
+                let a = sk.add(collar, parent as i32);
+                let b = sk.add(collar + d * rng.range(0.2, 0.7), a as i32);
                 for i in [a, b] {
                     sk.nodes[i as usize].fixed = Some(0.012);
                     sk.nodes[i as usize].dead = true;
@@ -700,9 +707,9 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
             };
             let out = Vec3::new(az.cos(), rise, az.sin()).normalize();
             let steps = ((len / 0.3).ceil() as usize).max(2);
-            let mut prev = sk.add(base, parent as i32);
+            let mut prev = sk.add(collar, parent as i32);
             sk.nodes[prev as usize].fixed = Some(br_r);
-            let mut q = base;
+            let mut q = collar;
             for s in 1..=steps {
                 let f = s as f32 / steps as f32;
                 let mut droop = sp.droop * (1.0 - t * 0.6) * f * f * len * 0.6;
@@ -728,13 +735,13 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
                         if column {
                             sl = sl.min(rng.range(0.28, 0.5));
                         }
-                        // a redwood's sprays hang from the limb in flat curtains
+                        // redwood sprays gently drape while holding layered crown fullness
                         let hang = if pine {
                             0.3
                         } else if column {
                             0.7
                         } else if redwood {
-                            -0.5
+                            -0.18
                         } else {
                             -0.15
                         };
@@ -755,8 +762,11 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
         }
         y += if pine {
             rng.range(0.45, 0.8)
+        } else if column {
+            rng.range(0.32, 0.50)
         } else {
-            rng.range(0.32, 0.5)
+            // Keep tier count inside the 330k showcase prototype budget with the fuller profile.
+            rng.range(0.36, 0.54)
         };
     }
     sk
@@ -898,11 +908,19 @@ fn leaf_frame(sp: &Species, along: Vec3, outward: Vec3, k: usize, rng: &mut Rng)
         .normalize();
     let rot = Quat::from_axis_angle(along, k as f32 * 2.39996 + rng.range(-0.3, 0.3));
     let side = rot * perp;
-    let mut axis =
-        (side * 0.8 + along * 0.55 - Vec3::Y * (0.25 + sp.droop) + rng.dir() * 0.2).normalize();
     if sp.form == Form::Conifer {
-        axis = (along + rng.dir() * 0.05).normalize();
+        // 3D splayed bottle-brush sprays with phyllotactic roll around the shoot
+        let splay = if (k & 1) == 0 { 0.42 } else { -0.42 };
+        let axis = (along * 0.85 + side * splay + rng.dir() * 0.15).normalize_or(along);
+        let want = (Vec3::Y * 0.5 + outward * 0.4 + side * 0.65).normalize_or(Vec3::Y);
+        let base_n = (want - axis * want.dot(axis))
+            .normalize_or(axis.any_orthonormal_vector());
+        let roll = Quat::from_axis_angle(axis, k as f32 * 2.39996 + rng.range(-0.4, 0.4));
+        let normal = (roll * base_n).normalize_or(base_n);
+        return (axis, normal);
     }
+    let axis =
+        (side * 0.8 + along * 0.55 - Vec3::Y * (0.25 + sp.droop) + rng.dir() * 0.2).normalize();
     // blades face the light: up and out of the crown
     let want = (Vec3::Y * 0.9 + outward * 0.55 + rng.dir() * 0.35).normalize();
     let mut normal = (want - axis * want.dot(axis)).normalize_or_zero();
@@ -928,17 +946,23 @@ fn place_leaves(
         }
     }
     let conifer = sp.form == Form::Conifer;
+    let column = sp.crown == Crown::Column;
     for n in &sk.nodes {
         if n.parent < 0 || n.dead || !n.leafy {
             continue;
         }
         let thin = if conifer {
-            n.radius <= 0.0065 || n.children.is_empty()
+            if column {
+                n.radius <= 0.0065 || n.children.is_empty()
+            } else {
+                n.radius <= 0.022 || n.children.is_empty() || n.pos.y >= h - 1.8
+            }
         } else {
             n.pipe_r < sp.twig * 3.5
         };
         if thin {
-            segs.push((sk.nodes[n.parent as usize].pos, n.pos, 0.7));
+            let weight = if conifer && !column { 1.05 } else { 0.7 };
+            segs.push((sk.nodes[n.parent as usize].pos, n.pos, weight));
         }
     }
     let pine = sp.leaf == crate::species::LeafShape::PineTuft;
@@ -952,12 +976,12 @@ fn place_leaves(
             count += 1;
         }
         if pine {
-            // needle tufts sit on the shoot ends only
-            count = if rng.f() < 0.8 { 3 + rng.below(3) } else { 0 };
+            // needle tufts sit along outer shoot segments so pine crowns read full
+            count = 3 + rng.below(3);
         }
         for i in 0..count {
             let t = if pine {
-                1.0
+                0.5 + 0.5 * (i as f32 + rng.f()) / count.max(1) as f32
             } else {
                 (i as f32 + rng.f()) / count.max(1) as f32
             };
@@ -1735,6 +1759,60 @@ mod tests {
             }
             assert!(!t.leaves.is_empty(), "{} has leaves", sp.name);
             assert!(t.height > 0.5 && t.radius > 0.3);
+        }
+    }
+
+    #[test]
+    fn conifers_have_full_3d_bottle_brush_crowns_and_clothed_spires() {
+        let decode_oct = |p: u32| -> Vec3 {
+            let x = f32::from(p as i16) / 32767.0;
+            let z = f32::from((p >> 16) as i16) / 32767.0;
+            let mut n = Vec3::new(x, 1.0 - x.abs() - z.abs(), z);
+            if n.y < 0.0 {
+                let ox = n.x;
+                n.x = (1.0 - n.z.abs()) * if ox >= 0.0 { 1.0 } else { -1.0 };
+                n.z = (1.0 - ox.abs()) * if n.z >= 0.0 { 1.0 } else { -1.0 };
+            }
+            n.normalize()
+        };
+        for sp in [
+            species::SPRUCE,
+            species::PINE,
+            species::FIR,
+            species::DOUGLAS,
+            species::REDWOOD,
+        ] {
+            let a = grow(&sp, 11);
+            let b = grow(&sp, 11);
+            assert_eq!(a.leaves.len(), b.leaves.len(), "{} deterministic", sp.name);
+            assert!(
+                a.leaves.len() > 4_000,
+                "{} expected dense conifer crown (>4000 sprays), got {}",
+                sp.name,
+                a.leaves.len()
+            );
+            let top_y = a
+                .leaves
+                .iter()
+                .map(|l| l.pos[1])
+                .fold(f32::NEG_INFINITY, f32::max);
+            assert!(
+                top_y >= a.height - 2.0,
+                "{} spire apex bare: top leaf at {top_y:.2} vs height {:.2}",
+                sp.name,
+                a.height
+            );
+            let side_facing = a
+                .leaves
+                .iter()
+                .filter(|l| decode_oct(l.normal).y.abs() < 0.75)
+                .count() as f32
+                / a.leaves.len() as f32;
+            assert!(
+                side_facing > 0.30,
+                "{} conifer sprays too flat/horizontal (side_facing={side_facing:.2})",
+                sp.name
+            );
         }
     }
 }

@@ -368,6 +368,9 @@ impl Rider {
 
     /// The rig moved on by `dt`.
     pub fn follow(&mut self, rig: &SkateRigV2, input: &SkateInput, dt: f32) {
+        if !dt.is_finite() || dt <= 1e-6 {
+            return;
+        }
         self.clock += dt;
         if rig.state == SkateState::Bailed {
             // The feet let go at once; the body keeps the speed it had.
@@ -1587,5 +1590,31 @@ mod tests {
         assert!(rig.board.position.z < 0.1, "the board stays behind");
         let up = rider.board().1 * Vec3::Y;
         assert!(up.y.abs() > 0.97, "the board lies flat, not {up}");
+    }
+
+    #[test]
+    fn pause_and_non_finite_dt_do_not_poison_rider() {
+        let env = SkateEnvironment::default();
+        let person = Person::new(&PersonRecipe::woman(3, 1.70, 62.0)).expect("a person");
+        let mut body = SkaterBody::new(&person).expect("a whole skeleton");
+        let mut rig = SkateRigV2::new(Vec3::Y * DECK_RIDE_HEIGHT, FootStance::Regular);
+        rig.rider_vel = Vec3::Z * 4.0;
+        let mut rider = Rider::new(&rig, body.scale, false);
+        let input = SkateInput::default();
+
+        // Simulate pause (dt = 0), tiny/negative dt, and non-finite dt.
+        for bad_dt in [0.0, 1e-7, -0.016, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            rider.follow(&rig, &input, bad_dt);
+        }
+        for _ in 0..30 {
+            let _ = rig.step_120hz(&input, &env);
+            rider.follow(&rig, &input, FIXED_DT_120HZ);
+        }
+        let pose = body.bones(&rider);
+        assert!(pose.pos.iter().all(|p| p.is_finite()));
+        assert!(pose.world.iter().all(|q| q.is_finite()));
+        for a in body.ankles() {
+            assert!(a.is_human(), "ankle poisoned after pause: {a:?}");
+        }
     }
 }

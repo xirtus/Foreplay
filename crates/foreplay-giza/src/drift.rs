@@ -7,6 +7,7 @@ use crate::valley::{TOMBS, ease, stands};
 use crate::{CORNER, FIELD};
 use foreplay_sand::dunes::render::Looks;
 use foreplay_sand::dunes::{Blow, Dunes};
+use std::sync::Mutex;
 
 /// The solver counts bare rock from here, so that all of it lies above 0.
 const DOWN: f32 = 100.0;
@@ -16,20 +17,39 @@ pub const WIND: Blow = Blow { toward: 1.05, speed: 0.4 };
 /// Ground without sand, with whatever stands on it in a year, as the solver of the dunes takes it:
 /// 100 m higher than it is. `tops` are the heights of what is built over `land`.
 pub fn rock(land: &[f32], tops: &[f32], year: f32) -> Vec<f32> {
+    let mut out = vec![0.0; land.len().min(tops.len())];
+    rock_into(land, tops, year, &mut out);
+    out
+}
+
+fn rock_into(land: &[f32], tops: &[f32], year: f32, out: &mut Vec<f32>) {
     let small = ease(-2575.0, -2520.0, year);
     let high = [0, 1, 2].map(|k| stands(k, year));
-    land.iter()
-        .zip(tops)
-        .enumerate()
-        .map(|(i, (h, &top))| {
-            if top <= 0.0 {
-                return h + DOWN;
-            }
-            let (x, z) = (CORNER[0] + ((i % FIELD.0) as f32 + 0.5) * FIELD.1, CORNER[1] + ((i / FIELD.0) as f32 + 0.5) * FIELD.1);
-            let big = (0..3).find(|&k| (x - TOMBS[k].0[0]).abs().max((z - TOMBS[k].0[2]).abs()) < TOMBS[k].1 + 1.0);
-            h + DOWN + big.map_or(top * small, |k| top.min(high[k]))
-        })
-        .collect()
+    out.resize(land.len().min(tops.len()), 0.0);
+    for (i, ((dst, &h), &top)) in out.iter_mut().zip(land).zip(tops).enumerate() {
+        if top <= 0.0 {
+            *dst = h + DOWN;
+            continue;
+        }
+        let (x, z) = (CORNER[0] + ((i % FIELD.0) as f32 + 0.5) * FIELD.1, CORNER[1] + ((i / FIELD.0) as f32 + 0.5) * FIELD.1);
+        let big = (0..3).find(|&k| (x - TOMBS[k].0[0]).abs().max((z - TOMBS[k].0[2]).abs()) < TOMBS[k].1 + 1.0);
+        *dst = h + DOWN + big.map_or(top * small, |k| top.min(high[k]));
+    }
+}
+
+#[derive(Debug)]
+struct ShowScratch {
+    thin: Dunes,
+    bare: Dunes,
+    open: Vec<bool>,
+    left: Vec<u32>,
+    done: Vec<(u32, f32)>,
+}
+
+impl ShowScratch {
+    fn new(side: usize, cell: f32) -> Self {
+        Self { thin: Dunes::new(side, cell), bare: Dunes::new(side, cell), open: Vec::new(), left: Vec::new(), done: Vec::new() }
+    }
 }
 
 /// The sand now.
@@ -42,12 +62,13 @@ pub struct Drift {
     year: f32,
     /// Steps of the storm so far.
     steps: u32,
+    scratch: Mutex<Option<ShowScratch>>,
 }
 
 impl Drift {
     pub fn new(ages: Ages) -> Self {
         let built = (0..ages.tops.len() as u32).filter(|&i| ages.tops[i as usize] > 0.05).collect();
-        let mut d = Self { ages, built, dunes: Dunes::new(FIELD.0, FIELD.1), year: f32::NAN, steps: 0 };
+        let mut d = Self { ages, built, dunes: Dunes::new(FIELD.0, FIELD.1), year: f32::NAN, steps: 0, scratch: Mutex::new(None) };
         d.go(history::LAST);
         d
     }
@@ -56,7 +77,7 @@ impl Drift {
     pub fn go(&mut self, year: f32) {
         self.year = year;
         self.steps = 0;
-        self.dunes.rock = rock(&self.ages.land, &self.ages.tops, year);
+        rock_into(&self.ages.land, &self.ages.tops, year, &mut self.dunes.rock);
         let a = &self.ages.sands;
         let k = a.iter().rposition(|a| a.year <= year).unwrap_or(0);
         let b = a.get(k + 1).unwrap_or(&a[k]);
@@ -93,18 +114,26 @@ impl Drift {
     /// The ground as it is drawn, and how the wind and the light go over it. `light` points to the
     /// sun or the moon.
     pub fn show(&self, light: [f32; 3]) -> (Vec<f32>, Looks) {
-        let mut surface = self.ages.land.clone();
-        ground_under(&self.dunes, &self.ages.land, &self.built, &mut surface);
+        let mut guard = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        let scratch = guard.get_or_insert_with(|| ShowScratch::new(FIELD.0, FIELD.1));
+        let mut surface: Vec<f32> = self.ages.land.iter().zip(&self.dunes.sand).map(|(l, s)| l + s).collect();
+        ground_under_with(&self.dunes, &self.ages.land, &self.built, &mut surface, &mut scratch.open, &mut scratch.left, &mut scratch.done);
         // bare rock counts as thinly covered: it is the shelf of the plateau, no crag
-        let mut thin = self.dunes.clone();
-        for s in &mut thin.sand {
-            *s = s.max(0.0505);
+        let thin = &mut scratch.thin;
+        thin.rock.copy_from_slice(&self.dunes.rock);
+        for (dst, &src) in thin.sand.iter_mut().zip(&self.dunes.sand) {
+            *dst = src.max(0.0505);
         }
+        thin.air.copy_from_slice(&self.dunes.air);
+        thin.pocket.copy_from_slice(&self.dunes.pocket);
+        thin.push.copy_from_slice(&self.dunes.push);
+        thin.slid.copy_from_slice(&self.dunes.slid);
         // what is built throws a shadow of its own
-        let mut bare = Dunes::new(FIELD.0, FIELD.1);
         let silt = history::river(self.year).plain;
-        bare.rock = surface.iter().map(|h| h.max(silt)).collect();
-        let looks = Looks::shaded(&thin, &bare, light, WIND);
+        for (dst, &h) in scratch.bare.rock.iter_mut().zip(&surface) {
+            *dst = h.max(silt);
+        }
+        let looks = Looks::shaded(&scratch.thin, &scratch.bare, light, WIND);
         (surface, looks)
     }
 
@@ -130,19 +159,27 @@ impl Drift {
 
 /// The ground as it is drawn: under buildings the sand from beside them goes on, until it is as high
 /// as they are.
+#[cfg(test)]
 fn ground_under(d: &Dunes, land: &[f32], built: &[u32], out: &mut [f32]) {
-    let n = d.side();
     for (i, o) in out.iter_mut().enumerate() {
         *o = land[i] + d.sand[i];
     }
+    let (mut open, mut left, mut done) = (Vec::new(), Vec::new(), Vec::new());
+    ground_under_with(d, land, built, out, &mut open, &mut left, &mut done);
+}
+
+fn ground_under_with(d: &Dunes, land: &[f32], built: &[u32], out: &mut [f32], open: &mut Vec<bool>, left: &mut Vec<u32>, done: &mut Vec<(u32, f32)>) {
+    let n = d.side();
     // from the edges inwards; what lies deeper than a few cells is never seen
-    let mut left: Vec<u32> = built.to_vec();
-    let mut open = vec![true; n * n];
+    left.clear();
+    left.extend_from_slice(built);
+    open.resize(n * n, true);
+    open.fill(true);
     for &i in built {
         open[i as usize] = false;
     }
     for _ in 0..8 {
-        let mut done: Vec<(u32, f32)> = Vec::new();
+        done.clear();
         left.retain(|&i| {
             let (x, z) = (i as usize % n, i as usize / n);
             let (mut sum, mut many) = (0.0, 0.0);
@@ -161,7 +198,7 @@ fn ground_under(d: &Dunes, land: &[f32], built: &[u32], out: &mut [f32]) {
             }
             many == 0.0
         });
-        for (i, h) in done {
+        for &(i, h) in done.as_slice() {
             let i = i as usize;
             let (roof, top) = (d.rock[i] - DOWN, d.rock[i] - DOWN + d.sand[i]);
             open[i] = true;
@@ -192,5 +229,27 @@ mod tests {
         }
         ground_under(&d, &land, &built, &mut o);
         assert!((o[8 * 16 + 8] - 5.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn drift_show_reuses_scratch_with_identical_output() {
+        let cells = FIELD.0 * FIELD.0;
+        let ages = Ages {
+            land: vec![12.0; cells],
+            tops: vec![0.0; cells],
+            sands: vec![crate::pack::Age { year: history::LAST, sand: vec![0.4; cells] }],
+        };
+        let drift = Drift::new(ages);
+        let light = [0.5, 0.7, 0.5];
+        let t0 = std::time::Instant::now();
+        let (s1, l1) = drift.show(light);
+        let d1 = t0.elapsed();
+        let t1 = std::time::Instant::now();
+        let (s2, l2) = drift.show(light);
+        let d2 = t1.elapsed();
+        println!("Drift::show: first {:.2} ms, reused {:.2} ms", d1.as_secs_f64() * 1e3, d2.as_secs_f64() * 1e3);
+        assert_eq!(s1, s2);
+        assert_eq!(l1.state, l2.state);
+        assert_eq!(l1.flow, l2.flow);
     }
 }

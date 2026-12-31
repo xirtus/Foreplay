@@ -20,6 +20,7 @@ const BUILD_LIMIT: usize = 256 * 12;
 const PROP_LIMIT: usize = 32;
 const EXTRA: usize = BUILD_LIMIT + PROP_LIMIT;
 use std::cell::{Cell, RefCell};
+use std::sync::{Condvar, Mutex};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
@@ -53,11 +54,255 @@ pub(crate) fn bytes(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
+/// Byte-budgeted parallel ordered loader: up to `workers` threads read & decode
+/// items ahead of `consume`, capping reserved in-flight bytes at `byte_budget`.
+/// Always admits `idx == consume` so a single asset larger than `byte_budget`
+/// streams solo without deadlocking.
+struct WindowState<T> {
+    next: usize,
+    consume: usize,
+    in_flight: usize,
+    active_workers: usize,
+    ready: BTreeMap<usize, Result<(usize, T), String>>,
+    aborted: bool,
+}
+
+struct BudgetWindow<T> {
+    budget: usize,
+    state: Mutex<WindowState<T>>,
+    cv: Condvar,
+}
+
+/// RAII reservation that returns `bytes` to the window on drop even on error or unwind.
+struct Reservation<'a, T> {
+    window: &'a BudgetWindow<T>,
+    bytes: usize,
+}
+
+impl<T> Reservation<'_, T> {
+    fn defuse(mut self) -> usize {
+        let b = self.bytes;
+        self.bytes = 0;
+        b
+    }
+}
+
+impl<T> Drop for Reservation<'_, T> {
+    fn drop(&mut self) {
+        if self.bytes > 0 {
+            let mut s = self.window.state.lock().unwrap_or_else(|e| e.into_inner());
+            s.in_flight = s.in_flight.saturating_sub(self.bytes);
+            self.window.cv.notify_all();
+        }
+    }
+}
+
+struct WorkerGuard<'a, T>(&'a BudgetWindow<T>);
+impl<T> Drop for WorkerGuard<'_, T> {
+    fn drop(&mut self) {
+        let mut s = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.active_workers = s.active_workers.saturating_sub(1);
+        self.0.cv.notify_all();
+    }
+}
+
+/// Ensures blocked workers wake and exit before `std::thread::scope` joins on
+/// early return or consumer panic.
+struct ScopeAbort<'a, T>(&'a BudgetWindow<T>);
+impl<T> Drop for ScopeAbort<'_, T> {
+    fn drop(&mut self) {
+        let mut s = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.aborted = true;
+        self.0.cv.notify_all();
+    }
+}
+
+impl<T> BudgetWindow<T> {
+    fn new(budget: usize, active_workers: usize) -> Self {
+        Self {
+            budget,
+            state: Mutex::new(WindowState {
+                next: 0,
+                consume: 0,
+                in_flight: 0,
+                active_workers,
+                ready: BTreeMap::new(),
+                aborted: false,
+            }),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn reserve(&self, idx: usize, bytes: usize) -> Option<Reservation<'_, T>> {
+        let mut s = self.state.lock().unwrap();
+        loop {
+            if s.aborted {
+                return None;
+            }
+            if idx == s.consume || s.in_flight.saturating_add(bytes) <= self.budget {
+                s.in_flight = s.in_flight.saturating_add(bytes);
+                return Some(Reservation {
+                    window: self,
+                    bytes,
+                });
+            }
+            s = self.cv.wait(s).unwrap();
+        }
+    }
+
+    fn release(&self, bytes: usize) {
+        if bytes > 0 {
+            let mut s = self.state.lock().unwrap();
+            s.in_flight = s.in_flight.saturating_sub(bytes);
+            self.cv.notify_all();
+        }
+    }
+}
+
+fn stream_bounded<T, F>(
+    count: usize,
+    byte_budget: usize,
+    produce: F,
+    mut consume_item: impl FnMut(usize, T) -> Result<(), String>,
+) -> Result<(), String>
+where
+    T: Send,
+    F: Fn(usize, &BudgetWindow<T>) -> Result<Option<(usize, T)>, String> + Sync,
+{
+    if count == 0 {
+        return Ok(());
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(1, 6)
+        .min(count);
+    let win = BudgetWindow::new(byte_budget, workers);
+    if workers == 1 {
+        for idx in 0..count {
+            if let Some((reserved, item)) = produce(idx, &win)? {
+                let _res = Reservation {
+                    window: &win,
+                    bytes: reserved,
+                };
+                consume_item(idx, item)?;
+            }
+            win.state.lock().unwrap().consume = idx + 1;
+        }
+        return Ok(());
+    }
+    std::thread::scope(|scope| {
+        let _abort = ScopeAbort(&win);
+        for _ in 0..workers {
+            let win = &win;
+            let produce = &produce;
+            scope.spawn(move || {
+                let _guard = WorkerGuard(win);
+                loop {
+                    let idx = {
+                        let mut s = win.state.lock().unwrap();
+                        if s.aborted || s.next >= count {
+                            return;
+                        }
+                        let i = s.next;
+                        s.next += 1;
+                        i
+                    };
+                    match produce(idx, win) {
+                        Ok(Some((reserved, item))) => {
+                            let mut s = win.state.lock().unwrap();
+                            s.ready.insert(idx, Ok((reserved, item)));
+                            win.cv.notify_all();
+                        }
+                        Ok(None) => return,
+                        Err(e) => {
+                            let mut s = win.state.lock().unwrap();
+                            s.ready.insert(idx, Err(e));
+                            s.aborted = true;
+                            win.cv.notify_all();
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+        let mut first_err: Option<String> = None;
+        for idx in 0..count {
+            let entry = {
+                let mut s = win.state.lock().unwrap();
+                loop {
+                    if let Some(r) = s.ready.remove(&idx) {
+                        break Some(r);
+                    }
+                    if s.active_workers == 0 {
+                        break None;
+                    }
+                    s = win.cv.wait(s).unwrap();
+                }
+            };
+            match entry {
+                Some(Ok((reserved, item))) => {
+                    let _res = Reservation {
+                        window: &win,
+                        bytes: reserved,
+                    };
+                    if first_err.is_none() {
+                        if let Err(e) = consume_item(idx, item) {
+                            first_err = Some(e);
+                            let mut s = win.state.lock().unwrap();
+                            s.aborted = true;
+                            win.cv.notify_all();
+                        }
+                    }
+                }
+                Some(Err(e)) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+                None => {}
+            }
+            let mut s = win.state.lock().unwrap();
+            s.consume = idx + 1;
+            win.cv.notify_all();
+        }
+        match first_err {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    })
+}
+
+enum ReadStatus {
+    Missing,
+    Aborted,
+    Data(usize, Vec<u8>),
+}
+
+/// Reads a mounted file with symlink safety and byte-budget reservation before allocation.
+fn read_reserved<T>(path: &Path, limit: u64, idx: usize, win: &BudgetWindow<T>) -> Result<ReadStatus, String> {
+    let meta = match path.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ReadStatus::Missing),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    if !meta.is_file() || meta.len() > limit {
+        return Err("invalid mounted file".into());
+    }
+    let Some(res) = win.reserve(idx, meta.len() as usize) else {
+        return Ok(ReadStatus::Aborted);
+    };
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    if data.len() as u64 != meta.len() {
+        return Err("mount changed during read".into());
+    }
+    Ok(ReadStatus::Data(res.defuse(), data))
+}
+
 fn word(data: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
 }
 
-pub(crate) fn picture(data: &[u8]) -> Result<image::RgbaImage, String> {
+fn picture_view(data: &[u8]) -> Result<(u32, u32, &[u8]), String> {
     if data.len() < 16 || &data[..8] != b"FPUETEX1" {
         return Err("texture magic".into());
     }
@@ -66,11 +311,154 @@ pub(crate) fn picture(data: &[u8]) -> Result<image::RgbaImage, String> {
     {
         return Err("texture dimensions".into());
     }
-    image::RgbaImage::from_raw(w, h, data[16..].to_vec()).ok_or_else(|| "texture extent".into())
+    Ok((w, h, &data[16..]))
 }
 
-fn upload(device: &Device, queue: &Queue, mut img: image::RgbaImage, normal: bool) -> TextureView {
+pub(crate) fn picture(data: &[u8]) -> Result<image::RgbaImage, String> {
+    let (w, h, pixels) = picture_view(data)?;
+    image::RgbaImage::from_raw(w, h, pixels.to_vec()).ok_or_else(|| "texture extent".into())
+}
+
+/// Bitwise-exact match for `image::imageops::thumbnail` on power-of-2 / even / 1xN / Nx1 steps.
+/// Writes directly into `dst[..nw*nh*4]` without allocating per mip level.
+/// Returns `false` when odd dimensions require falling back to `image::imageops::thumbnail`.
+fn downsample_thumbnail_exact(src: &[u8], w: u32, h: u32, dst: &mut [u8]) -> bool {
+    let nw = (w / 2).max(1);
+    let nh = (h / 2).max(1);
+    if w >= 2 && h >= 2 && w & 1 == 0 && h & 1 == 0 {
+        let src_stride = (w * 4) as usize;
+        let dst_stride = (nw * 4) as usize;
+        for y in 0..nh as usize {
+            let r0 = (y * 2) * src_stride;
+            let r1 = r0 + src_stride;
+            let drow = y * dst_stride;
+            for x in 0..nw as usize {
+                let s0 = r0 + x * 8;
+                let s1 = s0 + 4;
+                let s2 = r1 + x * 8;
+                let s3 = s2 + 4;
+                let d = drow + x * 4;
+                let p0 = [src[s0], src[s0 + 1], src[s0 + 2], src[s0 + 3]];
+                let p1 = [src[s1], src[s1 + 1], src[s1 + 2], src[s1 + 3]];
+                let p2 = [src[s2], src[s2 + 1], src[s2 + 2], src[s2 + 3]];
+                let p3 = [src[s3], src[s3 + 1], src[s3 + 2], src[s3 + 3]];
+                for c in 0..4 {
+                    dst[d + c] = ((u16::from(p0[c])
+                        + u16::from(p1[c])
+                        + u16::from(p2[c])
+                        + u16::from(p3[c])
+                        + 2)
+                        >> 2) as u8;
+                }
+            }
+        }
+        true
+    } else if w == 1 && h >= 2 && h & 1 == 0 {
+        for y in 0..nh as usize {
+            let s0 = y * 8;
+            let s1 = s0 + 4;
+            let d = y * 4;
+            let p0 = [src[s0], src[s0 + 1], src[s0 + 2], src[s0 + 3]];
+            let p1 = [src[s1], src[s1 + 1], src[s1 + 2], src[s1 + 3]];
+            for c in 0..4 {
+                dst[d + c] = ((u16::from(p0[c]) + u16::from(p1[c]) + 1) >> 1) as u8;
+            }
+        }
+        true
+    } else if h == 1 && w >= 2 && w & 1 == 0 {
+        for x in 0..nw as usize {
+            let s0 = x * 8;
+            let s1 = s0 + 4;
+            let d = x * 4;
+            let p0 = [src[s0], src[s0 + 1], src[s0 + 2], src[s0 + 3]];
+            let p1 = [src[s1], src[s1 + 1], src[s1 + 2], src[s1 + 3]];
+            for c in 0..4 {
+                dst[d + c] = ((u16::from(p0[c]) + u16::from(p1[c]) + 1) >> 1) as u8;
+            }
+        }
+        true
+    } else {
+        false
+    }
+}
+
+/// In-place version for mip >= 1 where `src` and `dst` share the single reused scratch buffer.
+/// Safe because destination offset `(y * nw + x) * 4` never overtakes source offset `(2*y * w + 2*x) * 4`.
+fn downsample_thumbnail_in_place(buf: &mut [u8], w: u32, h: u32) -> bool {
+    let nw = (w / 2).max(1);
+    let nh = (h / 2).max(1);
+    if w >= 2 && h >= 2 && w & 1 == 0 && h & 1 == 0 {
+        let src_stride = (w * 4) as usize;
+        let dst_stride = (nw * 4) as usize;
+        for y in 0..nh as usize {
+            let r0 = (y * 2) * src_stride;
+            let r1 = r0 + src_stride;
+            let drow = y * dst_stride;
+            for x in 0..nw as usize {
+                let s0 = r0 + x * 8;
+                let s1 = s0 + 4;
+                let s2 = r1 + x * 8;
+                let s3 = s2 + 4;
+                let d = drow + x * 4;
+                let p0 = [buf[s0], buf[s0 + 1], buf[s0 + 2], buf[s0 + 3]];
+                let p1 = [buf[s1], buf[s1 + 1], buf[s1 + 2], buf[s1 + 3]];
+                let p2 = [buf[s2], buf[s2 + 1], buf[s2 + 2], buf[s2 + 3]];
+                let p3 = [buf[s3], buf[s3 + 1], buf[s3 + 2], buf[s3 + 3]];
+                for c in 0..4 {
+                    buf[d + c] = ((u16::from(p0[c])
+                        + u16::from(p1[c])
+                        + u16::from(p2[c])
+                        + u16::from(p3[c])
+                        + 2)
+                        >> 2) as u8;
+                }
+            }
+        }
+        true
+    } else if w == 1 && h >= 2 && h & 1 == 0 {
+        for y in 0..nh as usize {
+            let s0 = y * 8;
+            let s1 = s0 + 4;
+            let d = y * 4;
+            let p0 = [buf[s0], buf[s0 + 1], buf[s0 + 2], buf[s0 + 3]];
+            let p1 = [buf[s1], buf[s1 + 1], buf[s1 + 2], buf[s1 + 3]];
+            for c in 0..4 {
+                buf[d + c] = ((u16::from(p0[c]) + u16::from(p1[c]) + 1) >> 1) as u8;
+            }
+        }
+        true
+    } else if h == 1 && w >= 2 && w & 1 == 0 {
+        for x in 0..nw as usize {
+            let s0 = x * 8;
+            let s1 = s0 + 4;
+            let d = x * 4;
+            let p0 = [buf[s0], buf[s0 + 1], buf[s0 + 2], buf[s0 + 3]];
+            let p1 = [buf[s1], buf[s1 + 1], buf[s1 + 2], buf[s1 + 3]];
+            for c in 0..4 {
+                buf[d + c] = ((u16::from(p0[c]) + u16::from(p1[c]) + 1) >> 1) as u8;
+            }
+        }
+        true
+    } else {
+        false
+    }
+}
+
+fn upload(device: &Device, queue: &Queue, img: image::RgbaImage, normal: bool) -> TextureView {
     let (w, h) = img.dimensions();
+    let mut scratch = Vec::new();
+    upload_with_scratch(device, queue, w, h, img.as_raw(), normal, &mut scratch)
+}
+
+fn upload_with_scratch(
+    device: &Device,
+    queue: &Queue,
+    w: u32,
+    h: u32,
+    level0: &[u8],
+    normal: bool,
+    scratch: &mut Vec<u8>,
+) -> TextureView {
     let levels = w.max(h).ilog2() + 1;
     let tex = device.create_texture(&TextureDescriptor {
         label: Some("Mounted albedo"),
@@ -90,14 +478,23 @@ fn upload(device: &Device, queue: &Queue, mut img: image::RgbaImage, normal: boo
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
         view_formats: &[],
     });
+    let mut width = w;
+    let mut height = h;
+    let mut fallback: Option<image::RgbaImage> = None;
     for mip_level in 0..levels {
-        let (width, height) = img.dimensions();
+        let data: &[u8] = if mip_level == 0 {
+            level0
+        } else if let Some(img) = fallback.as_ref() {
+            img.as_raw()
+        } else {
+            &scratch[..(width * height * 4) as usize]
+        };
         queue.write_texture(
             TexelCopyTextureInfo {
                 mip_level,
                 ..tex.as_image_copy()
             },
-            img.as_raw(),
+            data,
             TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(4 * width),
@@ -110,7 +507,32 @@ fn upload(device: &Device, queue: &Queue, mut img: image::RgbaImage, normal: boo
             },
         );
         if mip_level + 1 < levels {
-            img = image::imageops::thumbnail(&img, (width / 2).max(1), (height / 2).max(1));
+            let nw = (width / 2).max(1);
+            let nh = (height / 2).max(1);
+            let needed = (nw * nh * 4) as usize;
+            if mip_level == 0 {
+                if scratch.len() < needed {
+                    scratch.resize(needed, 0);
+                }
+                if !downsample_thumbnail_exact(level0, width, height, &mut scratch[..needed]) {
+                    let img = image::RgbaImage::from_raw(width, height, level0.to_vec())
+                        .expect("validated texture extent");
+                    fallback = Some(image::imageops::thumbnail(&img, nw, nh));
+                }
+            } else if let Some(img) = fallback.take() {
+                let next = image::imageops::thumbnail(&img, nw, nh);
+                fallback = Some(next);
+            } else if !downsample_thumbnail_in_place(scratch, width, height) {
+                let img = image::RgbaImage::from_raw(
+                    width,
+                    height,
+                    scratch[..(width * height * 4) as usize].to_vec(),
+                )
+                .expect("validated mip extent");
+                fallback = Some(image::imageops::thumbnail(&img, nw, nh));
+            }
+            width = nw;
+            height = nh;
         }
     }
     tex.create_view(&Default::default())
@@ -187,36 +609,82 @@ impl HyperSurface {
             mipmap_filter: MipmapFilterMode::Linear,
             ..Default::default()
         });
-        let mut views = BTreeMap::new();
-        let mut groups = BTreeMap::new();
         let fallback = Material::default();
-        for id in ids.chain([0]).collect::<BTreeSet<_>>() {
+        let unique_ids: Vec<u32> = ids.chain([0]).collect::<BTreeSet<_>>().into_iter().collect();
+        let mut tex_roles: BTreeMap<u32, (bool, bool)> = BTreeMap::new();
+        for &id in &unique_ids {
             let m = materials.get(&id).unwrap_or(&fallback);
             let t = m.texture.unwrap_or_default();
-            let mut sample = |key: u32, normal: bool| -> Result<TextureView, String> {
-                let view = match views.entry((key, normal)) {
-                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::btree_map::Entry::Vacant(e) => {
-                        let pixels = if key == 0 {
-                            image::RgbaImage::from_pixel(
-                                1,
-                                1,
-                                image::Rgba(if normal {
-                                    [128, 128, 255, 255]
-                                } else {
-                                    [255; 4]
-                                }),
-                            )
-                        } else {
-                            picture(&bytes(&meshes.join(format!("{key}.fpt")), (1 << 20) + 16)?)?
-                        };
-                        e.insert(upload(device, queue, pixels, normal))
+            if t != 0 {
+                tex_roles.entry(t).or_default().0 = true;
+            }
+            let n = m.normal.unwrap_or_default();
+            if n != 0 {
+                tex_roles.entry(n).or_default().1 = true;
+            }
+        }
+        let tex_jobs: Vec<(u32, bool, bool)> = tex_roles
+            .into_iter()
+            .map(|(key, (need_albedo, need_normal))| (key, need_albedo, need_normal))
+            .collect();
+
+        let mut views: BTreeMap<(u32, bool), TextureView> = BTreeMap::new();
+        let mut mip_scratch: Vec<u8> = Vec::new();
+        let white_view = upload_with_scratch(device, queue, 1, 1, &[255; 4], false, &mut mip_scratch);
+        let flat_normal_view =
+            upload_with_scratch(device, queue, 1, 1, &[128, 128, 255, 255], true, &mut mip_scratch);
+        views.insert((0, false), white_view);
+        views.insert((0, true), flat_normal_view);
+
+        const MAX_FPT_INFLIGHT_BYTES: usize = 24 << 20;
+        stream_bounded(
+            tex_jobs.len(),
+            MAX_FPT_INFLIGHT_BYTES,
+            |idx, win| {
+                let (key, need_albedo, need_normal) = tex_jobs[idx];
+                let path = meshes.join(format!("{key}.fpt"));
+                let (reserved, data) = match read_reserved(&path, (1 << 20) + 16, idx, win)? {
+                    ReadStatus::Data(reserved, data) => (reserved, data),
+                    ReadStatus::Missing => {
+                        return Err(format!("{}: not found", path.display()));
                     }
+                    ReadStatus::Aborted => return Ok(None),
                 };
-                Ok(view.clone())
-            };
-            let view = sample(t, false)?;
-            let normal = sample(m.normal.unwrap_or_default(), true)?;
+                if let Err(e) = picture_view(&data) {
+                    win.release(reserved);
+                    return Err(e);
+                }
+                Ok(Some((reserved, (key, need_albedo, need_normal, data))))
+            },
+            |_idx, (key, need_albedo, need_normal, data)| {
+                let (w, h, pixels) = picture_view(&data)?;
+                if need_albedo {
+                    views.insert(
+                        (key, false),
+                        upload_with_scratch(device, queue, w, h, pixels, false, &mut mip_scratch),
+                    );
+                }
+                if need_normal {
+                    views.insert(
+                        (key, true),
+                        upload_with_scratch(device, queue, w, h, pixels, true, &mut mip_scratch),
+                    );
+                }
+                Ok(())
+            },
+        )?;
+
+        let mut groups = BTreeMap::new();
+        for id in unique_ids {
+            let m = materials.get(&id).unwrap_or(&fallback);
+            let t = m.texture.unwrap_or_default();
+            let n = m.normal.unwrap_or_default();
+            let view = views
+                .get(&(t, false))
+                .ok_or_else(|| format!("missing mounted albedo {t}"))?;
+            let normal = views
+                .get(&(n, true))
+                .ok_or_else(|| format!("missing mounted normal {n}"))?;
             let [r, g, b] = m
                 .tint
                 .unwrap_or(if t == 0 { [0.53, 0.55, 0.58] } else { [1.; 3] });
@@ -260,7 +728,7 @@ impl HyperSurface {
                             },
                             BindGroupEntry {
                                 binding: 1,
-                                resource: BindingResource::TextureView(&view),
+                                resource: BindingResource::TextureView(view),
                             },
                             BindGroupEntry {
                                 binding: 2,
@@ -268,7 +736,7 @@ impl HyperSurface {
                             },
                             BindGroupEntry {
                                 binding: 3,
-                                resource: BindingResource::TextureView(&normal),
+                                resource: BindingResource::TextureView(normal),
                             },
                         ],
                     }),
@@ -369,13 +837,20 @@ impl HyperGeometry {
         for key in dynamic_assets {
             ordered.entry(key.clone()).or_default();
         }
-        let mut uploaded = Vec::new();
+        let dynamic_set: BTreeSet<&(u32, Vec<u32>)> = dynamic_assets.iter().collect();
+        let unique_mesh_ids: Vec<u32> = ordered
+            .keys()
+            .map(|(id, _)| *id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut mesh_slots: BTreeMap<u32, usize> = BTreeMap::new();
+        let mut uploaded = Vec::with_capacity(unique_mesh_ids.len());
         let mut batches = Vec::new();
         let mut loaded = 0;
         let mut triangles = 0;
         let mut transforms = Vec::new();
         let mut ids = BTreeSet::new();
-        let mut previous = None;
         let buffer = |contents: &[u8], usage| {
             device.create_buffer_init(&util::BufferInitDescriptor {
                 label: Some("Mounted geometry"),
@@ -383,38 +858,89 @@ impl HyperGeometry {
                 usage,
             })
         };
-        for ((id, overrides), models) in ordered {
-            if previous != Some(id) {
-                let path = meshes.join(format!("{id}.fpm"));
-                let data = if let Some(raw) = basic::shape(id).or_else(|| field::shape(id)) {
-                    raw
-                } else if path.try_exists().map_err(|e| e.to_string())? {
-                    bytes(&path, 512 << 20)?
+        let max_buffer_size = device.limits().max_buffer_size;
+        struct PreparedMesh {
+            id: u32,
+            data: Vec<u8>,
+            bounds: Bounds,
+            sections: Vec<Section>,
+            vertex_range: Range<usize>,
+            index_range: Range<usize>,
+        }
+        const MAX_FPM_INFLIGHT_BYTES: usize = 48 << 20;
+        stream_bounded(
+            unique_mesh_ids.len(),
+            MAX_FPM_INFLIGHT_BYTES,
+            |idx, win| {
+                let id = unique_mesh_ids[idx];
+                let (reserved, data) = if let Some(raw) = basic::shape(id).or_else(|| field::shape(id)) {
+                    let Some(res) = win.reserve(idx, raw.len()) else {
+                        return Ok(None);
+                    };
+                    (res.defuse(), raw)
                 } else {
-                    missing += models.len();
-                    continue;
+                    let path = meshes.join(format!("{id}.fpm"));
+                    let (reserved, data) = match read_reserved(&path, 512 << 20, idx, win)? {
+                        ReadStatus::Data(reserved, data) => (reserved, data),
+                        ReadStatus::Missing => return Ok(Some((0, None))),
+                        ReadStatus::Aborted => return Ok(None),
+                    };
+                    (reserved, data)
                 };
-                let source = decode(&data).map_err(|e| format!("mesh {id}: {e}"))?;
-                if source.vertices.len() as u64 > device.limits().max_buffer_size
-                    || source.indices.len() as u64 > device.limits().max_buffer_size
-                {
-                    return Err(format!("mesh {id} exceeds single GPU buffer limit"));
+                let parsed = match decode(&data) {
+                    Ok(source) => {
+                        if source.vertices.len() as u64 > max_buffer_size
+                            || source.indices.len() as u64 > max_buffer_size
+                        {
+                            win.release(reserved);
+                            return Err(format!("mesh {id} exceeds single GPU buffer limit"));
+                        }
+                        let v_start = source.vertices.as_ptr() as usize - data.as_ptr() as usize;
+                        let v_end = v_start + source.vertices.len();
+                        let i_start = source.indices.as_ptr() as usize - data.as_ptr() as usize;
+                        let i_end = i_start + source.indices.len();
+                        let bounds = Bounds::from_source(source.vertices);
+                        PreparedMesh {
+                            id,
+                            bounds,
+                            sections: source.sections,
+                            vertex_range: v_start..v_end,
+                            index_range: i_start..i_end,
+                            data,
+                        }
+                    }
+                    Err(e) => {
+                        win.release(reserved);
+                        return Err(format!("mesh {id}: {e}"));
+                    }
+                };
+                Ok(Some((reserved, Some(parsed))))
+            },
+            |_idx, maybe_mesh| {
+                if let Some(m) = maybe_mesh {
+                    mesh_slots.insert(m.id, uploaded.len());
+                    uploaded.push(Mesh {
+                        bounds: m.bounds,
+                        vertex: buffer(&m.data[m.vertex_range], BufferUsages::VERTEX),
+                        index: buffer(&m.data[m.index_range], BufferUsages::INDEX),
+                        sections: m.sections,
+                    });
                 }
-                uploaded.push(Mesh {
-                    bounds: Bounds::from_source(source.vertices),
-                    vertex: buffer(source.vertices, BufferUsages::VERTEX),
-                    index: buffer(source.indices, BufferUsages::INDEX),
-                    sections: source.sections,
-                });
-                previous = Some(id);
-            }
-            let mesh = uploaded.len() - 1;
+                Ok(())
+            },
+        )?;
+        for ((id, overrides), models) in ordered {
+            let Some(&mesh) = mesh_slots.get(&id) else {
+                missing += models.len();
+                continue;
+            };
             for section in &uploaded[mesh].sections {
                 ids.insert(section.resolve(&overrides));
                 triangles += (section.range.len() / 3) as u64 * models.len() as u64;
             }
-            if dynamic_assets.contains(&(id, overrides.clone())) {
-                catalog.insert((id, overrides.clone()), mesh);
+            let key = (id, overrides.clone());
+            if dynamic_set.contains(&key) {
+                catalog.insert(key, mesh);
             }
             if models.is_empty() {
                 continue;

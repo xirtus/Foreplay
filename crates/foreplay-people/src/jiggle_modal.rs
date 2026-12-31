@@ -16,6 +16,7 @@
 //!   + `breath_field` + breast `Hang::swing` (`48 B/v` total GPU DRAM — ~25× less than full-vertex!).
 
 use crate::basis::Basis;
+use crate::body_layers::SoftTissueProfile;
 use crate::jiggle::{
     CREEP, CREEP_TIME, DAMPING, FAT, FAT_REACH, GRAVITY, HANG_DAMPING, HARDEST, Hang, Jiggle,
     JiggleControls, JiggleDrive, MUSCLE, MUSCLE_REACH, PRESS, SKIN_STOP, SLACK_REACH, SLACK_SOFT,
@@ -23,6 +24,7 @@ use crate::jiggle::{
 };
 use crate::living::regions;
 use crate::person::Person;
+use crate::soft_tissue_gpu::vertex_soft_tissue_scales;
 use bevy_math::{Mat3A, Quat, Vec3A};
 use foreplay_anatomy::pose::Affine;
 use foreplay_skin::SkinRegion;
@@ -59,7 +61,7 @@ fn held(v: Vec3A, most: f32) -> Vec3A {
     v.clamp_length_max(most.max(1e-6))
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct SoftMode {
     /// Representative anchor vertex (thickest vertex inside the mode — e.g. navel for belly).
     pub(crate) anchor: u32,
@@ -69,6 +71,10 @@ pub(crate) struct SoftMode {
     pub(crate) loose: f32,
     pub(crate) support: f32,
     pub(crate) active: bool,
+    /// Soft-tissue regional multipliers projected onto this mode (`1.0` = neutral).
+    pub(crate) freq_scale: f32,
+    pub(crate) damp_scale: f32,
+    pub(crate) hang_scale: f32,
     /// Vertices belonging to this mode (for fast weighted `support`/`tension` reduction).
     pub(crate) members: Vec<(u32, f32)>,
     /// Persistent spring state.
@@ -80,25 +86,66 @@ pub(crate) struct SoftMode {
     pub(crate) speed: Vec3A,
 }
 
+impl Default for SoftMode {
+    fn default() -> Self {
+        Self {
+            anchor: 0,
+            fat: 0.0,
+            muscle: 0.0,
+            loose: 0.0,
+            support: 0.0,
+            active: false,
+            freq_scale: 1.0,
+            damp_scale: 1.0,
+            hang_scale: 1.0,
+            members: Vec::new(),
+            off: Vec3A::ZERO,
+            vel: Vec3A::ZERO,
+            pace: Vec3A::ZERO,
+            creep: Vec3A::ZERO,
+            last: Vec3A::ZERO,
+            speed: Vec3A::ZERO,
+        }
+    }
+}
+
 impl SoftMode {
     fn stiffness(&self, slack_ctrl: f32, firmness: f32, tension: f32, support: f32) -> f32 {
         let slack = slack_ctrl * self.loose;
         let give = self.fat * self.fat / FAT
             + self.muscle * self.muscle / (MUSCLE * (1.0 + TENSED * tension.clamp(0.0, 1.0)));
         let own = std::f32::consts::FRAC_PI_2.powi(2) / give.max(1e-6);
-        own * (1.0 + support) / (1.0 + SLACK_SOFT * slack) * firmness.max(0.05).powi(2)
+        let fs = if self.freq_scale.is_finite() {
+            self.freq_scale.clamp(0.45, 2.2)
+        } else {
+            1.0
+        };
+        own * (1.0 + support) / (1.0 + SLACK_SOFT * slack) * firmness.max(0.05).powi(2) * (fs * fs)
     }
 
     fn damping(&self, tension: f32) -> f32 {
         let f = self.fat * self.fat / FAT;
         let m = self.muscle * self.muscle / MUSCLE;
-        DAMPING + (TENSED_DAMPING - DAMPING) * (tension / TENSED_AT).clamp(0.0, 1.0) * m / (f + m).max(1e-9)
+        let base = DAMPING
+            + (TENSED_DAMPING - DAMPING) * (tension / TENSED_AT).clamp(0.0, 1.0) * m
+                / (f + m).max(1e-9);
+        let ds = if self.damp_scale.is_finite() {
+            self.damp_scale.clamp(0.35, 2.5)
+        } else {
+            1.0
+        };
+        (base * ds).clamp(0.05, 2.5)
     }
 
     fn reach(&self, slack_ctrl: f32, tension: f32) -> f32 {
         let slack = slack_ctrl * self.loose;
         let muscle = MUSCLE_REACH * self.muscle * (1.0 - 0.8 * tension.clamp(0.0, 1.0));
-        (FAT_REACH * self.fat + muscle) * (1.0 + SLACK_REACH * slack) + 1e-4
+        let hs = if self.hang_scale.is_finite() {
+            self.hang_scale.clamp(0.35, 2.5)
+        } else {
+            1.0
+        };
+        ((FAT_REACH * self.fat + muscle) * (1.0 + SLACK_REACH * slack) + 1e-4) * hs
     }
 }
 
@@ -120,6 +167,9 @@ pub struct ModalJiggle {
     pub controls: JiggleControls,
     pub(crate) modes: [SoftMode; MODAL_COUNT],
     pub(crate) hangs: [Hang; 2],
+    pub(crate) hang_freq_scale: [f32; 2],
+    pub(crate) hang_damp_scale: [f32; 2],
+    pub(crate) hang_sag_scale: [f32; 2],
     pub(crate) binds: Vec<VertBind>,
     pub(crate) normals: Vec<Vec3A>,
     pub(crate) breath: Vec<f32>,
@@ -269,6 +319,9 @@ impl ModalJiggle {
             controls: j.controls,
             modes,
             hangs: j.hangs.clone(),
+            hang_freq_scale: [1.0; 2],
+            hang_damp_scale: [1.0; 2],
+            hang_sag_scale: [1.0; 2],
             binds,
             normals: j.normals.clone(),
             breath: j.breath.clone(),
@@ -304,6 +357,100 @@ impl ModalJiggle {
         s.sqrt() / std::f32::consts::TAU
     }
 
+    /// Natural frequency (Hz) of all `MODAL_COUNT` modes at rest tension (`0.0` for inactive modes).
+    #[must_use]
+    pub fn modal_frequencies_hz(&self) -> Vec<f32> {
+        let slack_ctrl = self.controls.slack.clamp(0.0, 2.0);
+        let firm = self.controls.firmness;
+        self.modes
+            .iter()
+            .map(|m| {
+                if !m.active {
+                    0.0
+                } else {
+                    m.stiffness(slack_ctrl, firm, 0.0, m.support).sqrt() / std::f32::consts::TAU
+                }
+            })
+            .collect()
+    }
+
+    /// Damping ratio of all `MODAL_COUNT` modes at rest tension (`0.0` for inactive modes).
+    #[must_use]
+    pub fn modal_damping_ratios(&self) -> Vec<f32> {
+        self.modes
+            .iter()
+            .map(|m| if !m.active { 0.0 } else { m.damping(0.0) })
+            .collect()
+    }
+
+    /// Applies regional soft-tissue biomechanics to every active anatomical mode
+    /// and breast `Hang` spring via energy-weighted projections of
+    /// [`vertex_soft_tissue_scales`].
+    ///
+    /// Idempotent: calling again replaces the previous multipliers cleanly.
+    /// [`ModalJiggle::from_jiggle`] retains exact `1.0` defaults unless called.
+    pub fn apply_soft_tissue_profile(&mut self, profile: &SoftTissueProfile) {
+        let scales = vertex_soft_tissue_scales(profile);
+        for m in &mut self.modes {
+            if !m.active || m.members.is_empty() {
+                m.freq_scale = 1.0;
+                m.damp_scale = 1.0;
+                m.hang_scale = 1.0;
+                continue;
+            }
+            let (mut fsum, mut dsum, mut hsum, mut wsum) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for &(vi, wm) in &m.members {
+                let i = vi as usize;
+                if i >= scales.freq_scale.len() {
+                    continue;
+                }
+                let energy = wm * self.binds[i].amp.max(1e-4);
+                fsum += energy * scales.freq_scale[i];
+                dsum += energy * scales.damp_scale[i];
+                hsum += energy * scales.hang_scale[i];
+                wsum += energy;
+            }
+            if wsum > 1e-8 {
+                m.freq_scale = (fsum / wsum).clamp(0.45, 2.2);
+                m.damp_scale = (dsum / wsum).clamp(0.35, 2.5);
+                m.hang_scale = (hsum / wsum).clamp(0.25, 2.5);
+            } else {
+                m.freq_scale = 1.0;
+                m.damp_scale = 1.0;
+                m.hang_scale = 1.0;
+            }
+        }
+        for (hi, h) in self.hangs.iter().enumerate() {
+            if h.share.is_empty() {
+                self.hang_freq_scale[hi] = 1.0;
+                self.hang_damp_scale[hi] = 1.0;
+                self.hang_sag_scale[hi] = 1.0;
+                continue;
+            }
+            let (mut fsum, mut dsum, mut hsum, mut wsum) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for &(vi, w) in &h.share {
+                let i = vi as usize;
+                if i >= scales.freq_scale.len() {
+                    continue;
+                }
+                let energy = w.max(0.0);
+                fsum += energy * scales.freq_scale[i];
+                dsum += energy * scales.damp_scale[i];
+                hsum += energy * scales.hang_scale[i];
+                wsum += energy;
+            }
+            if wsum > 1e-8 {
+                self.hang_freq_scale[hi] = (fsum / wsum).clamp(0.45, 2.2);
+                self.hang_damp_scale[hi] = (dsum / wsum).clamp(0.35, 2.5);
+                self.hang_sag_scale[hi] = (hsum / wsum).clamp(0.25, 2.5);
+            } else {
+                self.hang_freq_scale[hi] = 1.0;
+                self.hang_damp_scale[hi] = 1.0;
+                self.hang_sag_scale[hi] = 1.0;
+            }
+        }
+    }
+
     /// Tight clothes support (equivalent to [`Jiggle::wear`]).
     pub fn wear(&mut self, cover: &[f32], hold: f32) {
         let h = hold.max(0.0);
@@ -326,6 +473,29 @@ impl ModalJiggle {
     /// Starts over settled (equivalent to [`Jiggle::reset`]).
     pub fn reset(&mut self) {
         self.started = false;
+    }
+
+    /// Synchronizes full-solver positional history from reduced-rate LOD frames
+    /// so returning to `Hero240Hz` never mistakes ordinary motion for a teleport
+    /// or computes stale breast velocity.
+    pub(crate) fn sync_lod_history(&mut self, last_skin: &[Vec3A]) {
+        if self.last_skin.len() != last_skin.len() {
+            self.last_skin.resize(last_skin.len(), Vec3A::ZERO);
+        }
+        self.last_skin.copy_from_slice(last_skin);
+        for (hi, h) in self.hangs.iter().enumerate() {
+            if h.share.is_empty() {
+                continue;
+            }
+            let (mut at, mut wt) = (Vec3A::ZERO, 0.0f32);
+            for &(vi, k) in &h.share {
+                at += last_skin[vi as usize] * k;
+                wt += k;
+            }
+            self.hang_last[hi] = at / wt.max(1e-6);
+            self.hang_speed[hi] = Vec3A::ZERO;
+            self.hang_pace[hi] = Vec3A::ZERO;
+        }
     }
 
     /// Steps the `24` soft modes + `2` `Hang` springs at exact `240 Hz` and reconstructs all vertices.
@@ -373,9 +543,14 @@ impl ModalJiggle {
             }
             let vi = m.anchor as usize;
             let (on, pl, _) = ride_out_pull(vi);
+            let hs = if m.hang_scale.is_finite() {
+                m.hang_scale.clamp(0.25, 2.5)
+            } else {
+                1.0
+            };
             mode_goal[mi] = Vec3A::from_array(skin[vi]) + on * (self.breath[vi] * air);
             mode_out[mi] = on;
-            mode_pull[mi] = pl;
+            mode_pull[mi] = pl * hs;
             if let Some(t) = drive.tension {
                 let (mut ts, mut wt) = (0.0f32, 0.0f32);
                 for &(idx, w) in &m.members {
@@ -425,7 +600,10 @@ impl ModalJiggle {
                 for (hi, h) in self.hangs.iter_mut().enumerate() {
                     if !h.share.is_empty() {
                         let (at, pl, _, _, _) = hang_kin[hi];
-                        h.off = held(pl / h.stiffness(), h.depth);
+                        let h_fs = self.hang_freq_scale[hi].clamp(0.45, 2.2);
+                        let h_hs = self.hang_sag_scale[hi].clamp(0.25, 2.5);
+                        let k = h.stiffness() * h_fs * h_fs;
+                        h.off = held(pl * h_hs / k, h.depth * h_hs.clamp(0.35, 2.5));
                         h.vel = Vec3A::ZERO;
                         (h.trail, h.trail_vel) = (Vec3A::ZERO, Vec3A::ZERO);
                         (self.hang_pace[hi], self.hang_speed[hi], self.hang_last[hi]) = (Vec3A::ZERO, Vec3A::ZERO, at);
@@ -456,25 +634,31 @@ impl ModalJiggle {
                     let h = &mut self.hangs[hi];
                     if !h.share.is_empty() {
                         let (_, pl, up, out, hf) = hang_kin[hi];
+                        let h_fs = self.hang_freq_scale[hi].clamp(0.45, 2.2);
+                        let h_ds = self.hang_damp_scale[hi].clamp(0.35, 2.5);
+                        let h_hs = self.hang_sag_scale[hi].clamp(0.25, 2.5);
+                        let scaled_pl = pl * h_hs;
                         let pace = self.hang_pace[hi]
                             + held((h_s0[hi].lerp(h_s1[hi], s) - self.hang_pace[hi]) * even, HARDEST * TICK);
                         let kick = self.hang_pace[hi] - pace;
                         self.hang_pace[hi] = pace;
-                        let k = h.stiffness() * hf;
-                        let reach = 1.4 * h.depth;
+                        let k = h.stiffness() * hf * h_fs * h_fs;
+                        let reach = 1.4 * h.depth * h_hs.clamp(0.35, 2.5);
                         let u = h.off;
                         let tight = k * (0.8 + 2.0 * (u.length() / reach).powi(2));
                         let low = u.dot(up).min(0.0) * (SKIN_STOP - 1.0) * tight;
                         let inward = u.dot(out).min(0.0) * (PRESS - 1.0) * tight;
-                        let c = 2.0 * HANG_DAMPING * k.sqrt();
-                        let force = pl - u * tight - up * low - out * inward;
+                        let hd = (HANG_DAMPING * h_ds).clamp(0.05, 2.5);
+                        let c = 2.0 * hd * k.sqrt();
+                        let force = scaled_pl - u * tight - up * low - out * inward;
                         let was = h.vel;
-                        h.vel = (h.vel + kick + force * TICK) / (1.0 + c * TICK);
+                        h.vel = (h.vel + kick + force * TICK) / (1.0 + c * TICK + PRESS * tight * TICK * TICK);
                         h.off = held(u + h.vel * TICK, reach);
                         let kt = k * TRAIL_STIFF;
-                        let ct = 2.0 * HANG_DAMPING * kt.sqrt();
-                        let ftr = pl - h.trail * kt;
-                        h.trail_vel = (h.trail_vel + kick - (h.vel - was) + ftr * TICK) / (1.0 + ct * TICK);
+                        let ct = 2.0 * hd * kt.sqrt();
+                        let ftr = scaled_pl - h.trail * kt;
+                        h.trail_vel = (h.trail_vel + kick - (h.vel - was) + ftr * TICK)
+                            / (1.0 + ct * TICK + kt * TICK * TICK);
                         h.trail = held(h.trail + h.trail_vel * TICK, 0.4 * reach);
                     }
                 }
@@ -588,5 +772,115 @@ impl ModalJiggle {
             .zip(&self.last_skin)
             .map(|(o, l)| (Vec3A::from_array(*o) - *l).to_array())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body_layers::{BodyArchetype, BodyLayers};
+    use crate::motion::Motion;
+    use crate::muscles::VoluntaryFlex;
+    use crate::person::PersonRecipe;
+
+    #[test]
+    fn soft_tissue_profile_scales_modal_hz_and_hang_monotonically() {
+        let person = Person::new(&PersonRecipe::woman(9, 1.68, 66.0)).expect("person");
+        let jiggle = Jiggle::new(&person).expect("jiggle");
+
+        let raw = ModalJiggle::from_jiggle(&person, &jiggle);
+        let relaxed_p =
+            SoftTissueProfile::compute(&BodyLayers::NONE, &VoluntaryFlex::RELAXED, 0.22);
+        let sprinter_p = SoftTissueProfile::compute(
+            &BodyArchetype::AthleticSprinter.layers(),
+            &VoluntaryFlex::DOUBLE_BICEPS,
+            0.12,
+        );
+        let curvy_p = SoftTissueProfile::compute(
+            &BodyArchetype::PlusCurvy.layers(),
+            &VoluntaryFlex::RELAXED,
+            0.36,
+        );
+
+        let mut m_rel = ModalJiggle::from_jiggle(&person, &jiggle);
+        let mut m_spr = ModalJiggle::from_jiggle(&person, &jiggle);
+        let mut m_curvy = ModalJiggle::from_jiggle(&person, &jiggle);
+        m_rel.apply_soft_tissue_profile(&relaxed_p);
+        m_spr.apply_soft_tissue_profile(&sprinter_p);
+        m_curvy.apply_soft_tissue_profile(&curvy_p);
+
+        let f_raw = raw.modal_frequencies_hz();
+        let f_rel = m_rel.modal_frequencies_hz();
+        let f_spr = m_spr.modal_frequencies_hz();
+        let f_curvy = m_curvy.modal_frequencies_hz();
+        let d_spr = m_spr.modal_damping_ratios();
+        let d_curvy = m_curvy.modal_damping_ratios();
+        assert_eq!(f_rel.len(), MODAL_COUNT);
+        assert_eq!(d_spr.len(), MODAL_COUNT);
+
+        for mi in 0..MODAL_COUNT {
+            if !raw.modes[mi].active {
+                assert_eq!(f_rel[mi], 0.0);
+                continue;
+            }
+            assert!(
+                (f_raw[mi] - f_rel[mi]).abs() < 1e-4,
+                "mode {mi} neutral profile drifted from from_jiggle: {} vs {}",
+                f_raw[mi],
+                f_rel[mi]
+            );
+            assert!(d_spr[mi].is_finite() && d_spr[mi] > 0.0);
+            assert!(d_curvy[mi].is_finite() && d_curvy[mi] > 0.0);
+            assert!(f_spr[mi] >= f_rel[mi], "mode {mi}: sprinter Hz < relaxed");
+            assert!(f_curvy[mi] <= f_spr[mi], "mode {mi}: curvy Hz > sprinter");
+        }
+
+        // Tilt by 90 degrees around X so gravity produces strong static hang offsets.
+        let pose = Motion::Idle.pose(&person.anatomy, 0.0);
+        let idle_mats = person.bone_matrices(&pose).expect("bone matrices");
+        let tilted_mats: Vec<Affine> = idle_mats
+            .iter()
+            .map(|m| [m[0], [-m[2][0], -m[2][1], -m[2][2], -m[2][3]], m[1]])
+            .collect();
+        let tilted_skin = person.skin(&tilted_mats);
+        m_rel.step(&tilted_mats, &tilted_skin, &JiggleDrive::default(), 0.0);
+        m_spr.step(&tilted_mats, &tilted_skin, &JiggleDrive::default(), 0.0);
+        m_curvy.step(&tilted_mats, &tilted_skin, &JiggleDrive::default(), 0.0);
+
+        // Chest, Belly, UpperArms, Hips, Thighs, Calves (L and R).
+        for mi in [6, 7, 8, 9, 14, 15, 18, 19, 20, 21, 22, 23] {
+            assert!(m_rel.modes[mi].active, "expected mode {mi} active");
+            assert!(
+                f_spr[mi] > f_rel[mi],
+                "mode {mi}: sprinter+DOUBLE_BICEPS Hz {} <= relaxed {}",
+                f_spr[mi],
+                f_rel[mi]
+            );
+            assert!(
+                f_curvy[mi] < f_spr[mi],
+                "mode {mi}: curvy Hz {} >= sprinter {}",
+                f_curvy[mi],
+                f_spr[mi]
+            );
+            assert!(
+                m_spr.modes[mi].hang_scale < m_rel.modes[mi].hang_scale,
+                "mode {mi}: sprinter hang_scale {} >= relaxed {}",
+                m_spr.modes[mi].hang_scale,
+                m_rel.modes[mi].hang_scale
+            );
+            assert!(
+                m_curvy.modes[mi].hang_scale > m_spr.modes[mi].hang_scale,
+                "mode {mi}: curvy hang_scale {} <= sprinter {}",
+                m_curvy.modes[mi].hang_scale,
+                m_spr.modes[mi].hang_scale
+            );
+            let off_spr = m_spr.modes[mi].off.length();
+            let off_rel = m_rel.modes[mi].off.length();
+            let off_curvy = m_curvy.modes[mi].off.length();
+            assert!(
+                off_spr < off_rel && off_curvy > off_spr,
+                "mode {mi}: hang offsets spr={off_spr:.5} rel={off_rel:.5} curvy={off_curvy:.5}"
+            );
+        }
     }
 }

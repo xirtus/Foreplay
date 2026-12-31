@@ -10,10 +10,14 @@
 //!
 //! 1. **Step 1 — Crowd / Hero `PgaMotor3D` Compute Pass:**
 //!    `cs_crowd_pga_eval_and_inertialize` via [`PersonaCrowdAnimGpuPipeline`].
-//! 2. **Step 2 — Degree-4 Chebyshev-KAN Fascia + Eye / Skin-Micro Sync:**
+//! 2. **Step 2 — Degree-4 Chebyshev-KAN Fascia + Eye / Skin-Micro MRT+SSS:**
 //!    `cs_kan_fascia_eval` and `cs_kan_fascia_deform` via [`ChebyshevKanFasciaModel`]
-//!    (`~38 KB` footprint) plus validation/uniform sync for [`PERSONA_EYE_WGSL`] and
-//!    [`PERSONA_SKIN_MICRO_WGSL`].
+//!    (`~38 KB` footprint), validation/uniform sync for [`PERSONA_EYE_WGSL`], and
+//!    [`PERSONA_SKIN_MICRO_WGSL`] 3-target MRT (`fs_persona_skin_micro_mrt`:
+//!    `diffuse_hdr` + `spec_hdr` + octahedral `depth_optics`) followed by 2-pass
+//!    bilateral octahedral separable SSS (`fs_persona_sss_separable` H→V) when
+//!    [`PersonaFrameGraphConfig::enable_bilateral_mrt_sss`] is enabled (retaining
+//!    single-target `fs_persona_skin_micro` fallback when disabled).
 //! 3. **Step 3 — Strand Hair FTL-XPBD + Marschner / `vkhr` LOD:**
 //!    `cs_persona_hair_ftl_xpbd` and `cs_persona_hair_marschner_trace` via
 //!    [`PersonaHairGpuPipeline`] (`HeroLod0` strands through `CrowdLod2` `vkhr` voxel LOD).
@@ -73,11 +77,22 @@ const KEY_EYE_UNIFORMS: &str = "pfg_eye_uniforms";
 const KEY_EYE_BG: &str = "pfg_eye_bg";
 
 const KEY_SKIN_FRAME_UNIFORMS: &str = "pfg_skin_frame_uniforms";
+const KEY_SKIN_FRAME_UNIFORMS_V: &str = "pfg_skin_frame_uniforms_v";
 const KEY_SKIN_UNIFORMS: &str = "pfg_skin_uniforms";
 const KEY_SKIN_MICRO_UNIFORMS: &str = "pfg_skin_micro_uniforms";
 const KEY_SKIN_OPTICS: &str = "pfg_skin_optics";
 const KEY_GARMENT_CONTACT: &str = "pfg_garment_contact";
 const KEY_SKIN_MICRO_BG: &str = "pfg_skin_micro_bg";
+const KEY_SKIN_MICRO_BG_V: &str = "pfg_skin_micro_bg_v";
+const KEY_SKIN_MRT_DIFFUSE: &str = "pfg_skin_mrt_diffuse";
+const KEY_SKIN_MRT_SPEC: &str = "pfg_skin_mrt_spec";
+const KEY_SKIN_MRT_DEPTH_OPTICS: &str = "pfg_skin_mrt_depth_optics";
+const KEY_SKIN_MRT_DEPTH: &str = "pfg_skin_mrt_depth";
+const KEY_SKIN_SSS_HORIZ: &str = "pfg_skin_sss_horiz";
+const KEY_SKIN_SSS_FINAL: &str = "pfg_skin_sss_final";
+const KEY_SKIN_SSS_BG_H: &str = "pfg_skin_sss_bg_h";
+const KEY_SKIN_SSS_BG_V: &str = "pfg_skin_sss_bg_v";
+const KEY_SKIN_MICRO_PROXY_VB: &str = "pfg_skin_micro_proxy_vb";
 
 const KEY_HAIR_XPBD_UNIFORMS: &str = "pfg_hair_xpbd_uniforms";
 const KEY_HAIR_PARTICLES: &str = "pfg_hair_particles";
@@ -108,6 +123,18 @@ const KAN_BINDINGS_LAYOUT: [ComputeBinding; 6] = [
     ComputeBinding::StorageRw,
 ];
 
+const SKIN_MICRO_PROXY_GRID: usize = 4;
+
+/// 48-byte vertex matching `SkinMicroVertexIn` in `PERSONA_SKIN_MICRO_WGSL`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct SkinMicroProxyVertex {
+    position: [f32; 3],
+    normal: [f32; 3],
+    uv: [f32; 2],
+    tangent: [f32; 4],
+}
+
 /// Configuration controlling resolution, LOD tier, and enabled stages for [`PersonaFrameGraphPipeline`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PersonaFrameGraphConfig {
@@ -123,18 +150,33 @@ pub struct PersonaFrameGraphConfig {
     pub enable_hair_xpbd: bool,
     /// Whether to validate and synchronize [`PERSONA_EYE_WGSL`] corneal refraction uniforms.
     pub enable_eye_refraction: bool,
+    /// Whether to run Step 2c's 3-target MRT skin-micro pass (`fs_persona_skin_micro_mrt`)
+    /// followed by 2-pass bilateral octahedral separable SSS (`fs_persona_sss_separable`).
+    /// Defaults to `true` for [`PersonaLodTier::HeroLod0`]; when `false`, retains the
+    /// single-target `fs_persona_skin_micro` fallback path.
+    pub enable_bilateral_mrt_sss: bool,
+}
+
+impl PersonaFrameGraphConfig {
+    /// Returns the default configuration for `lod`, enabling bilateral MRT+SSS on
+    /// [`PersonaLodTier::HeroLod0`].
+    #[must_use]
+    pub const fn for_lod(lod: PersonaLodTier) -> Self {
+        Self {
+            width: 256,
+            height: 256,
+            lod,
+            enable_kan_fascia: true,
+            enable_hair_xpbd: true,
+            enable_eye_refraction: true,
+            enable_bilateral_mrt_sss: matches!(lod, PersonaLodTier::HeroLod0),
+        }
+    }
 }
 
 impl Default for PersonaFrameGraphConfig {
     fn default() -> Self {
-        Self {
-            width: 256,
-            height: 256,
-            lod: PersonaLodTier::HeroLod0,
-            enable_kan_fascia: true,
-            enable_hair_xpbd: true,
-            enable_eye_refraction: true,
-        }
+        Self::for_lod(PersonaLodTier::HeroLod0)
     }
 }
 
@@ -170,6 +212,13 @@ pub struct PersonaFrameGraphPipeline {
     skin_micro_module: Option<wgpu::ShaderModule>,
     skin_micro_bgl: Option<wgpu::BindGroupLayout>,
     skin_micro_render_pipeline: Option<wgpu::RenderPipeline>,
+    skin_sss_g1_bgl: Option<wgpu::BindGroupLayout>,
+    skin_sss_sampler: Option<wgpu::Sampler>,
+    skin_micro_mrt_pipeline: Option<wgpu::RenderPipeline>,
+    skin_sss_horiz_pipeline: Option<wgpu::RenderPipeline>,
+    skin_sss_vert_pipeline: Option<wgpu::RenderPipeline>,
+    skin_micro_proxy_vertex_count: u32,
+    mrt_textures_ready: bool,
     hair_pipeline: Option<PersonaHairGpuPipeline>,
     fascia_vertices_seed: Vec<PersonaFasciaVertexInGpu>,
     hair_xpbd_seed: HairXpbdGpuUpload,
@@ -199,6 +248,8 @@ impl PersonaFrameGraphPipeline {
         let kan_model = ChebyshevKanFasciaModel::new_anatomical_default();
         let fascia_vertices_seed = build_default_fascia_vertices(DEFAULT_FASCIA_VERTEX_COUNT);
         let (hair_xpbd_seed, hair_voxel_grid, hair_cwbvh8) = build_hero_hair_assets(config.lod);
+        let skin_micro_proxy_verts = build_default_skin_micro_patch();
+        let skin_micro_proxy_vertex_count = skin_micro_proxy_verts.len() as u32;
         let mut buffer_pool = GpuBufferPool::new();
 
         let (
@@ -210,6 +261,11 @@ impl PersonaFrameGraphPipeline {
             skin_micro_module,
             skin_micro_bgl,
             skin_micro_render_pipeline,
+            skin_sss_g1_bgl,
+            skin_sss_sampler,
+            skin_micro_mrt_pipeline,
+            skin_sss_horiz_pipeline,
+            skin_sss_vert_pipeline,
             hair_pipeline,
         ) = if let (Some(wgpu_device), Some(wgpu_queue)) = (device.device(), device.queue()) {
             let crowd = PersonaCrowdAnimGpuPipeline::new(wgpu_device, wgpu_queue)?;
@@ -326,6 +382,136 @@ impl PersonaFrameGraphPipeline {
                     cache: None,
                 });
 
+            // Step 2c-MRT: 3-target skin-micro MRT (diffuse_hdr, spec_hdr, octahedral depth_optics)
+            // + @group(1) bindings 0..=3 matching PERSONA_SKIN_MICRO_WGSL / persona_gpu.rs.
+            let skin_sss_g1_bgl =
+                wgpu_device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("pfg_persona_skin_sss_g1_bgl"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 3,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                    ],
+                });
+            let skin_sss_sampler = wgpu_device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("pfg_persona_sss_clamp_sampler"),
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                address_mode_w: wgpu::AddressMode::ClampToEdge,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                ..Default::default()
+            });
+            let skin_micro_mrt_pipe =
+                wgpu_device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("pfg_persona_skin_micro_mrt_pipeline"),
+                    layout: Some(&skin_micro_layout),
+                    vertex: wgpu::VertexState {
+                        module: &skin_micro_module,
+                        entry_point: Some("vs_persona_skin_micro"),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: 48,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &vertex_attrs,
+                        })],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &skin_micro_module,
+                        entry_point: Some("fs_persona_skin_micro_mrt"),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        targets: &[
+                            Some(wgpu::TextureFormat::Rgba16Float.into()),
+                            Some(wgpu::TextureFormat::Rgba16Float.into()),
+                            Some(wgpu::TextureFormat::Rgba16Float.into()),
+                        ],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                });
+            let skin_sss_layout =
+                wgpu_device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("pfg_persona_skin_sss_layout"),
+                    bind_group_layouts: &[Some(&skin_micro_bgl), Some(&skin_sss_g1_bgl)],
+                    immediate_size: 0,
+                });
+            let make_sss_pass_pipe = |label: &str| {
+                wgpu_device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&skin_sss_layout),
+                    vertex: wgpu::VertexState {
+                        module: &skin_micro_module,
+                        entry_point: Some("vs_persona_sss_quad"),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        buffers: &[],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &skin_micro_module,
+                        entry_point: Some("fs_persona_sss_separable"),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+            let skin_sss_horiz_pipe = make_sss_pass_pipe("pfg_persona_sss_horiz_pipeline");
+            let skin_sss_vert_pipe = make_sss_pass_pipe("pfg_persona_sss_vert_pipeline");
+
             // Warm up static persistent GPU buffers so steady-state frames hit reuse immediately.
             warm_static_buffers(
                 wgpu_device,
@@ -333,6 +519,7 @@ impl PersonaFrameGraphPipeline {
                 &mut buffer_pool,
                 &kan_model,
                 &fascia_vertices_seed,
+                &skin_micro_proxy_verts,
                 &hair_xpbd_seed,
                 &hair_voxel_grid,
                 &hair_cwbvh8,
@@ -351,10 +538,17 @@ impl PersonaFrameGraphPipeline {
                 Some(skin_micro_module),
                 Some(skin_micro_bgl),
                 Some(skin_micro_pipe),
+                Some(skin_sss_g1_bgl),
+                Some(skin_sss_sampler),
+                Some(skin_micro_mrt_pipe),
+                Some(skin_sss_horiz_pipe),
+                Some(skin_sss_vert_pipe),
                 Some(hair),
             )
         } else {
-            (None, None, None, None, None, None, None, None, None)
+            (
+                None, None, None, None, None, None, None, None, None, None, None, None, None, None,
+            )
         };
 
         Ok(Self {
@@ -368,6 +562,13 @@ impl PersonaFrameGraphPipeline {
             skin_micro_module,
             skin_micro_bgl,
             skin_micro_render_pipeline,
+            skin_sss_g1_bgl,
+            skin_sss_sampler,
+            skin_micro_mrt_pipeline,
+            skin_sss_horiz_pipeline,
+            skin_sss_vert_pipeline,
+            skin_micro_proxy_vertex_count,
+            mrt_textures_ready: false,
             hair_pipeline,
             fascia_vertices_seed,
             hair_xpbd_seed,
@@ -397,6 +598,9 @@ impl PersonaFrameGraphPipeline {
                 config.width, config.height
             ));
         }
+        if config.width != self.config.width || config.height != self.config.height {
+            self.mrt_textures_ready = false;
+        }
         if config.lod != self.config.lod {
             let (seed, grid, cwbvh) = build_hero_hair_assets(config.lod);
             self.hair_xpbd_seed = seed;
@@ -421,10 +625,67 @@ impl PersonaFrameGraphPipeline {
         self.eye_pass.as_ref().map(PersonaEyeGpuPass::pipeline)
     }
 
-    /// Returns the validated [`PERSONA_SKIN_MICRO_WGSL`] render pipeline when hardware `wgpu` is active.
+    /// Returns the validated single-target [`PERSONA_SKIN_MICRO_WGSL`] fallback render pipeline.
     #[must_use]
     pub const fn skin_micro_render_pipeline(&self) -> Option<&wgpu::RenderPipeline> {
         self.skin_micro_render_pipeline.as_ref()
+    }
+
+    /// Returns the validated 3-target MRT `fs_persona_skin_micro_mrt` render pipeline.
+    #[must_use]
+    pub const fn skin_micro_mrt_pipeline(&self) -> Option<&wgpu::RenderPipeline> {
+        self.skin_micro_mrt_pipeline.as_ref()
+    }
+
+    /// Returns the validated horizontal bilateral octahedral `fs_persona_sss_separable` pipeline.
+    #[must_use]
+    pub const fn skin_sss_horiz_pipeline(&self) -> Option<&wgpu::RenderPipeline> {
+        self.skin_sss_horiz_pipeline.as_ref()
+    }
+
+    /// Returns the validated vertical bilateral octahedral `fs_persona_sss_separable` pipeline.
+    #[must_use]
+    pub const fn skin_sss_vert_pipeline(&self) -> Option<&wgpu::RenderPipeline> {
+        self.skin_sss_vert_pipeline.as_ref()
+    }
+
+    /// Returns the `@group(1)` bind group layout (`0..=3`) consumed by `fs_persona_sss_separable`.
+    #[must_use]
+    pub const fn skin_sss_bind_group_layout(&self) -> Option<&wgpu::BindGroupLayout> {
+        self.skin_sss_g1_bgl.as_ref()
+    }
+
+    /// Returns `true` when the 3-target MRT + H/V bilateral SSS pipelines and `@group(1)` layout
+    /// are compiled and validated on the active hardware device.
+    #[must_use]
+    pub const fn has_validated_bilateral_mrt_sss(&self) -> bool {
+        self.skin_micro_mrt_pipeline.is_some()
+            && self.skin_sss_horiz_pipeline.is_some()
+            && self.skin_sss_vert_pipeline.is_some()
+            && self.skin_sss_g1_bgl.is_some()
+            && self.skin_sss_sampler.is_some()
+    }
+
+    /// Returns the cached `(diffuse_hdr, spec_hdr, depth_optics, sss_final)` textures from the
+    /// most recent bilateral MRT+SSS dispatch at the current frame dimensions, if executed.
+    #[must_use]
+    pub fn skin_micro_mrt_target_textures(
+        &self,
+    ) -> Option<(
+        &wgpu::Texture,
+        &wgpu::Texture,
+        &wgpu::Texture,
+        &wgpu::Texture,
+    )> {
+        if !self.mrt_textures_ready {
+            return None;
+        }
+        Some((
+            &self.buffer_pool.texture(KEY_SKIN_MRT_DIFFUSE).texture,
+            &self.buffer_pool.texture(KEY_SKIN_MRT_SPEC).texture,
+            &self.buffer_pool.texture(KEY_SKIN_MRT_DEPTH_OPTICS).texture,
+            &self.buffer_pool.texture(KEY_SKIN_SSS_FINAL).texture,
+        ))
     }
 
     /// Returns cumulative allocation and reuse metrics from the persistent [`GpuBufferPool`].
@@ -830,6 +1091,276 @@ impl PersonaFrameGraphPipeline {
                         KEY_GARMENT_CONTACT,
                     ],
                 );
+
+                // Step 2c-MRT: 3-target skin-micro MRT -> 2-pass bilateral octahedral SSS (H -> V).
+                if self.config.enable_bilateral_mrt_sss
+                    && let (
+                        Some(mrt_pipe),
+                        Some(sss_h_pipe),
+                        Some(sss_v_pipe),
+                        Some(sss_g1_bgl),
+                        Some(sss_sampler),
+                    ) = (
+                        self.skin_micro_mrt_pipeline.as_ref(),
+                        self.skin_sss_horiz_pipeline.as_ref(),
+                        self.skin_sss_vert_pipeline.as_ref(),
+                        self.skin_sss_g1_bgl.as_ref(),
+                        self.skin_sss_sampler.as_ref(),
+                    )
+                {
+                    let mut frame_uniforms_v = frame_uniforms;
+                    frame_uniforms_v.inv_viewport_blur_dir =
+                        [1.0 / width as f32, 1.0 / height as f32, 0.0, 1.0];
+                    self.buffer_pool.write_pod(
+                        wgpu_device,
+                        wgpu_queue,
+                        KEY_SKIN_FRAME_UNIFORMS_V,
+                        &frame_uniforms_v,
+                        wgpu::BufferUsages::UNIFORM,
+                    );
+                    let _ = self.buffer_pool.ensure_buffer_bind_group(
+                        wgpu_device,
+                        KEY_SKIN_MICRO_BG_V,
+                        skin_micro_bgl,
+                        &[
+                            KEY_SKIN_FRAME_UNIFORMS_V,
+                            KEY_SKIN_UNIFORMS,
+                            KEY_SKIN_MICRO_UNIFORMS,
+                            KEY_SKIN_OPTICS,
+                            KEY_GARMENT_CONTACT,
+                        ],
+                    );
+
+                    let mrt_color_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC;
+                    for key in [
+                        KEY_SKIN_MRT_DIFFUSE,
+                        KEY_SKIN_MRT_SPEC,
+                        KEY_SKIN_MRT_DEPTH_OPTICS,
+                        KEY_SKIN_SSS_HORIZ,
+                        KEY_SKIN_SSS_FINAL,
+                    ] {
+                        let _ = self.buffer_pool.ensure_texture_2d(
+                            wgpu_device,
+                            key,
+                            width,
+                            height,
+                            wgpu::TextureFormat::Rgba16Float,
+                            mrt_color_usage,
+                        );
+                    }
+                    let _ = self.buffer_pool.ensure_texture_2d(
+                        wgpu_device,
+                        KEY_SKIN_MRT_DEPTH,
+                        width,
+                        height,
+                        wgpu::TextureFormat::Depth32Float,
+                        wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    );
+
+                    let bg_h_gen = self.buffer_pool.generation_hash(
+                        &[],
+                        &[
+                            KEY_SKIN_MRT_DIFFUSE,
+                            KEY_SKIN_MRT_DEPTH_OPTICS,
+                            KEY_SKIN_MRT_SPEC,
+                        ],
+                        &[],
+                    );
+                    let _ = self.buffer_pool.ensure_bind_group_with(
+                        KEY_SKIN_SSS_BG_H,
+                        bg_h_gen,
+                        |views| {
+                            wgpu_device.create_bind_group(&wgpu::BindGroupDescriptor {
+                                label: Some("pfg_skin_sss_bg_h"),
+                                layout: sss_g1_bgl,
+                                entries: &[
+                                    wgpu::BindGroupEntry {
+                                        binding: 0,
+                                        resource: wgpu::BindingResource::TextureView(
+                                            views.tex_view(KEY_SKIN_MRT_DIFFUSE),
+                                        ),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 1,
+                                        resource: wgpu::BindingResource::TextureView(
+                                            views.tex_view(KEY_SKIN_MRT_DEPTH_OPTICS),
+                                        ),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 2,
+                                        resource: wgpu::BindingResource::Sampler(sss_sampler),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 3,
+                                        resource: wgpu::BindingResource::TextureView(
+                                            views.tex_view(KEY_SKIN_MRT_SPEC),
+                                        ),
+                                    },
+                                ],
+                            })
+                        },
+                    );
+                    let bg_v_gen = self.buffer_pool.generation_hash(
+                        &[],
+                        &[
+                            KEY_SKIN_SSS_HORIZ,
+                            KEY_SKIN_MRT_DEPTH_OPTICS,
+                            KEY_SKIN_MRT_SPEC,
+                        ],
+                        &[],
+                    );
+                    let _ = self.buffer_pool.ensure_bind_group_with(
+                        KEY_SKIN_SSS_BG_V,
+                        bg_v_gen,
+                        |views| {
+                            wgpu_device.create_bind_group(&wgpu::BindGroupDescriptor {
+                                label: Some("pfg_skin_sss_bg_v"),
+                                layout: sss_g1_bgl,
+                                entries: &[
+                                    wgpu::BindGroupEntry {
+                                        binding: 0,
+                                        resource: wgpu::BindingResource::TextureView(
+                                            views.tex_view(KEY_SKIN_SSS_HORIZ),
+                                        ),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 1,
+                                        resource: wgpu::BindingResource::TextureView(
+                                            views.tex_view(KEY_SKIN_MRT_DEPTH_OPTICS),
+                                        ),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 2,
+                                        resource: wgpu::BindingResource::Sampler(sss_sampler),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 3,
+                                        resource: wgpu::BindingResource::TextureView(
+                                            views.tex_view(KEY_SKIN_MRT_SPEC),
+                                        ),
+                                    },
+                                ],
+                            })
+                        },
+                    );
+
+                    let skin_g0_h = self.buffer_pool.bind_group(KEY_SKIN_MICRO_BG);
+                    let skin_g0_v = self.buffer_pool.bind_group(KEY_SKIN_MICRO_BG_V);
+                    let sss_g1_h = self.buffer_pool.bind_group(KEY_SKIN_SSS_BG_H);
+                    let sss_g1_v = self.buffer_pool.bind_group(KEY_SKIN_SSS_BG_V);
+                    let proxy_vb = self.buffer_pool.buffer(KEY_SKIN_MICRO_PROXY_VB);
+                    let diffuse_view = &self.buffer_pool.texture(KEY_SKIN_MRT_DIFFUSE).view;
+                    let spec_view = &self.buffer_pool.texture(KEY_SKIN_MRT_SPEC).view;
+                    let depth_optics_view =
+                        &self.buffer_pool.texture(KEY_SKIN_MRT_DEPTH_OPTICS).view;
+                    let depth_view = &self.buffer_pool.texture(KEY_SKIN_MRT_DEPTH).view;
+                    let sss_horiz_view = &self.buffer_pool.texture(KEY_SKIN_SSS_HORIZ).view;
+                    let sss_final_view = &self.buffer_pool.texture(KEY_SKIN_SSS_FINAL).view;
+
+                    {
+                        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("pfg_step2c_skin_micro_mrt"),
+                            color_attachments: &[
+                                Some(wgpu::RenderPassColorAttachment {
+                                    view: diffuse_view,
+                                    depth_slice: None,
+                                    resolve_target: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                }),
+                                Some(wgpu::RenderPassColorAttachment {
+                                    view: spec_view,
+                                    depth_slice: None,
+                                    resolve_target: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                }),
+                                Some(wgpu::RenderPassColorAttachment {
+                                    view: depth_optics_view,
+                                    depth_slice: None,
+                                    resolve_target: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                }),
+                            ],
+                            depth_stencil_attachment: Some(
+                                wgpu::RenderPassDepthStencilAttachment {
+                                    view: depth_view,
+                                    depth_ops: Some(wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(1.0),
+                                        store: wgpu::StoreOp::Store,
+                                    }),
+                                    stencil_ops: None,
+                                },
+                            ),
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        rpass.set_pipeline(mrt_pipe);
+                        rpass.set_bind_group(0, skin_g0_h, &[]);
+                        rpass.set_vertex_buffer(0, proxy_vb.slice(..));
+                        rpass.draw(0..self.skin_micro_proxy_vertex_count, 0..1);
+                    }
+                    passes_executed += 1;
+
+                    {
+                        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("pfg_step2c_sss_horiz"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: sss_horiz_view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        rpass.set_pipeline(sss_h_pipe);
+                        rpass.set_bind_group(0, skin_g0_h, &[]);
+                        rpass.set_bind_group(1, sss_g1_h, &[]);
+                        rpass.draw(0..3, 0..1);
+                    }
+                    passes_executed += 1;
+
+                    {
+                        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("pfg_step2c_sss_vert"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: sss_final_view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        rpass.set_pipeline(sss_v_pipe);
+                        rpass.set_bind_group(0, skin_g0_v, &[]);
+                        rpass.set_bind_group(1, sss_g1_v, &[]);
+                        rpass.draw(0..3, 0..1);
+                    }
+                    passes_executed += 1;
+                    self.mrt_textures_ready = true;
+                }
             }
 
             // ----------------------------------------------------------------
@@ -1250,6 +1781,44 @@ fn build_kan_joint_inputs(
     out
 }
 
+fn build_default_skin_micro_patch() -> Vec<SkinMicroProxyVertex> {
+    let n = SKIN_MICRO_PROXY_GRID;
+    let half_span = 0.16_f32;
+    let center_y = 1.55_f32;
+    let dome_height = 0.045_f32;
+    let inv_r2 = 1.0 / (2.0 * half_span * half_span);
+
+    let vertex_at = |ix: usize, iy: usize| -> SkinMicroProxyVertex {
+        let u = ix as f32 / n as f32;
+        let v = iy as f32 / n as f32;
+        let x = (u - 0.5) * 2.0 * half_span;
+        let y_rel = (v - 0.5) * 2.0 * half_span;
+        let z = dome_height * (1.0 - (x * x + y_rel * y_rel) * inv_r2);
+        let dz_dx = -2.0 * dome_height * x * inv_r2;
+        let dz_dy = -2.0 * dome_height * y_rel * inv_r2;
+        let normal = Vec3::new(-dz_dx, -dz_dy, 1.0).normalize();
+        let tangent = Vec3::new(1.0, 0.0, dz_dx).normalize();
+        SkinMicroProxyVertex {
+            position: [x, center_y + y_rel, z],
+            normal: [normal.x, normal.y, normal.z],
+            uv: [u, v],
+            tangent: [tangent.x, tangent.y, tangent.z, 1.0],
+        }
+    };
+
+    let mut out = Vec::with_capacity(n * n * 6);
+    for iy in 0..n {
+        for ix in 0..n {
+            let v00 = vertex_at(ix, iy);
+            let v10 = vertex_at(ix + 1, iy);
+            let v11 = vertex_at(ix + 1, iy + 1);
+            let v01 = vertex_at(ix, iy + 1);
+            out.extend_from_slice(&[v00, v10, v11, v00, v11, v01]);
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn warm_static_buffers(
     device: &wgpu::Device,
@@ -1257,10 +1826,18 @@ fn warm_static_buffers(
     pool: &mut GpuBufferPool,
     kan_model: &ChebyshevKanFasciaModel,
     fascia_verts: &[PersonaFasciaVertexInGpu],
+    skin_micro_proxy_verts: &[SkinMicroProxyVertex],
     hair_seed: &HairXpbdGpuUpload,
     hair_grid: &HairVolumeVoxelGrid,
     hair_cwbvh: &HairCurveCwbvh8Upload,
 ) {
+    pool.write_slice(
+        device,
+        queue,
+        KEY_SKIN_MICRO_PROXY_VB,
+        skin_micro_proxy_verts,
+        wgpu::BufferUsages::VERTEX,
+    );
     pool.write_slice(
         device,
         queue,
@@ -1412,6 +1989,7 @@ mod tests {
             enable_kan_fascia: true,
             enable_hair_xpbd: true,
             enable_eye_refraction: true,
+            enable_bilateral_mrt_sss: true,
         };
         let mut graph = PersonaFrameGraphPipeline::new(&render_device, config)
             .expect("PersonaFrameGraphPipeline initialization must succeed");
@@ -1519,6 +2097,7 @@ mod tests {
                 enable_kan_fascia: true,
                 enable_hair_xpbd: true,
                 enable_eye_refraction: false,
+                enable_bilateral_mrt_sss: false,
             },
         )
         .expect("CrowdLod2 graph init must succeed");
@@ -1582,6 +2161,7 @@ mod tests {
                 enable_kan_fascia: true,
                 enable_hair_xpbd: false,
                 enable_eye_refraction: true,
+                enable_bilateral_mrt_sss: true,
             },
         )
         .expect("PersonaFrameGraphPipeline init must succeed");
@@ -1679,5 +2259,252 @@ mod tests {
         assert!(
             (preserved.spectral_roughness() - custom_spectral.specular_roughness).abs() < 1e-6
         );
+    }
+
+    #[test]
+    fn bilateral_mrt_sss_config_defaults_and_live_metal_dispatch_validate() {
+        assert!(PersonaFrameGraphConfig::default().enable_bilateral_mrt_sss);
+        assert!(PersonaFrameGraphConfig::for_lod(PersonaLodTier::HeroLod0).enable_bilateral_mrt_sss);
+        assert!(!PersonaFrameGraphConfig::for_lod(PersonaLodTier::NearLod1).enable_bilateral_mrt_sss);
+        assert!(!PersonaFrameGraphConfig::for_lod(PersonaLodTier::CrowdLod2).enable_bilateral_mrt_sss);
+        assert!(
+            !PersonaFrameGraphConfig::for_lod(PersonaLodTier::ImpostorLod3).enable_bilateral_mrt_sss
+        );
+
+        let render_device = WgpuRenderDevice::new_or_fallback();
+        if cfg!(target_os = "macos") {
+            assert!(
+                render_device.device().is_some(),
+                "macOS Metal hardware device must be available for bilateral MRT+SSS tests"
+            );
+        }
+
+        let cfg = PersonaFrameGraphConfig {
+            width: 64,
+            height: 64,
+            ..PersonaFrameGraphConfig::for_lod(PersonaLodTier::HeroLod0)
+        };
+        let mut graph = PersonaFrameGraphPipeline::new(&render_device, cfg)
+            .expect("bilateral MRT+SSS frame graph initialization must succeed");
+
+        let Some(wgpu_device) = render_device.device() else {
+            return;
+        };
+        let wgpu_queue = render_device
+            .queue()
+            .expect("queue must exist alongside device");
+
+        assert!(graph.has_validated_bilateral_mrt_sss());
+        assert!(graph.skin_micro_render_pipeline().is_some());
+        assert!(graph.skin_micro_mrt_pipeline().is_some());
+        assert!(graph.skin_sss_horiz_pipeline().is_some());
+        assert!(graph.skin_sss_vert_pipeline().is_some());
+        assert!(graph.skin_sss_bind_group_layout().is_some());
+
+        let crowd = sample_crowd(4);
+        let gait = FourierHermiteGait448::default_humanoid();
+        let eye_uniforms = PersonaEyeUniforms::default();
+        let dispatch = sample_dispatch(PersonaLodTier::HeroLod0);
+
+        let scope = wgpu_device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (rgba, tel_on) = graph
+            .execute_unified_frame(
+                &render_device,
+                &dispatch,
+                &crowd,
+                &gait,
+                &eye_uniforms,
+                1.0 / 60.0,
+                0.25,
+            )
+            .expect("bilateral MRT+SSS frame 1 must succeed");
+        assert_eq!(rgba.len(), 64 * 64 * 4);
+        assert!(
+            tel_on.passes_executed >= 9,
+            "expected >= 9 passes with MRT+SSS enabled (crowd + 2 KAN + MRT + SSS H/V + 2 hair + composite), got {}",
+            tel_on.passes_executed
+        );
+
+        let (diffuse_tex, spec_tex, depth_optics_tex, sss_final_tex) = graph
+            .skin_micro_mrt_target_textures()
+            .expect("MRT and SSS target textures must be populated");
+
+        let read_rgba16f = |tex: &wgpu::Texture, label: &str| -> Vec<[f32; 4]> {
+            let w = 64_u32;
+            let h = 64_u32;
+            let bpr = w * 8; // 512 B/row (256-aligned)
+            let size = u64::from(bpr * h);
+            let readback = wgpu_device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = wgpu_device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some(label),
+            });
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(bpr),
+                        rows_per_image: Some(h),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            wgpu_queue.submit(Some(enc.finish()));
+            let slice = readback.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+            let _ = wgpu_device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv()
+                .expect("map_async callback dropped")
+                .expect("map_async read failed");
+            let data = slice
+                .get_mapped_range()
+                .expect("mapped readback buffer range must succeed");
+            let pixels = data
+                .chunks_exact(8)
+                .map(|px| {
+                    [
+                        crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([px[0], px[1]])),
+                        crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([px[2], px[3]])),
+                        crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([px[4], px[5]])),
+                        crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([px[6], px[7]])),
+                    ]
+                })
+                .collect();
+            drop(data);
+            readback.unmap();
+            pixels
+        };
+
+        let diffuse_px = read_rgba16f(diffuse_tex, "pfg_test_read_diffuse");
+        let spec_px = read_rgba16f(spec_tex, "pfg_test_read_spec");
+        let optics_px = read_rgba16f(depth_optics_tex, "pfg_test_read_optics");
+        let sss_px = read_rgba16f(sss_final_tex, "pfg_test_read_sss_final");
+        let validation_err = pollster::block_on(scope.pop());
+        assert!(
+            validation_err.is_none(),
+            "bilateral MRT+SSS GPU dispatch produced wgpu validation error: {validation_err:?}"
+        );
+
+        let mut hit_count = 0usize;
+        let mut diffuse_sum = 0.0_f32;
+        let mut spec_max = 0.0_f32;
+        let mut sss_sum = 0.0_f32;
+        for i in 0..optics_px.len() {
+            let opt = optics_px[i];
+            let diff = diffuse_px[i];
+            let sp = spec_px[i];
+            let fin = sss_px[i];
+            for ch in [opt, diff, sp, fin].into_iter().flatten() {
+                assert!(ch.is_finite(), "non-finite MRT/SSS pixel channel: {ch}");
+            }
+            if opt[1] > 0.001 && opt[0] > 0.0001 {
+                hit_count += 1;
+                assert!(
+                    (0.55..=0.75).contains(&opt[0]),
+                    "depth_optics linear_view_dist_m out of patch range: {}",
+                    opt[0]
+                );
+                assert!(
+                    (-1.01..=1.01).contains(&opt[2]) && (-1.01..=1.01).contains(&opt[3]),
+                    "depth_optics signed octahedral normal out of [-1, 1]^2: [{}, {}]",
+                    opt[2],
+                    opt[3]
+                );
+                // PERSONA_SKIN_MICRO_WGSL packs signed [-1, 1]^2; gpu_scratch::octahedral_decode takes [0, 1]^2.
+                let decoded_n =
+                    crate::gpu_scratch::octahedral_decode([opt[2] * 0.5 + 0.5, opt[3] * 0.5 + 0.5]);
+                assert!(
+                    decoded_n.z > 0.80,
+                    "octahedral normal must face camera (+Z), got {decoded_n:?}"
+                );
+                diffuse_sum += diff[0] + diff[1] + diff[2];
+                spec_max = spec_max.max(sp[0].max(sp[1]).max(sp[2]));
+                sss_sum += fin[0] + fin[1] + fin[2];
+            }
+        }
+        assert!(
+            hit_count > 500,
+            "expected substantial skin patch coverage in 64x64 MRT, got {hit_count} pixels"
+        );
+        assert!(diffuse_sum > 0.1, "diffuse_hdr must be non-zero on skin patch");
+        assert!(spec_max > 1e-4, "spec_hdr must be non-zero on skin patch");
+        assert!(
+            sss_sum > diffuse_sum * 0.5,
+            "sss_final must preserve diffused+spec radiance ({sss_sum} vs diffuse {diffuse_sum})"
+        );
+
+        // Steady-state frame 2 must reuse every MRT/SSS texture, buffer, and bind group.
+        let before_f2 = graph.buffer_pool_metrics();
+        let (_, tel_f2) = graph
+            .execute_unified_frame(
+                &render_device,
+                &dispatch,
+                &crowd,
+                &gait,
+                &eye_uniforms,
+                1.0 / 60.0,
+                0.35,
+            )
+            .expect("bilateral MRT+SSS frame 2 must succeed");
+        assert_eq!(tel_f2.passes_executed, tel_on.passes_executed);
+        let delta_f2 = graph.buffer_pool_metrics().delta_since(before_f2);
+        assert_eq!(delta_f2.buffers_created, 0, "frame 2 must allocate 0 buffers");
+        assert_eq!(
+            delta_f2.textures_created, 0,
+            "frame 2 must allocate 0 MRT/SSS textures"
+        );
+        assert_eq!(
+            delta_f2.bind_groups_created, 0,
+            "frame 2 must reuse all cached bind groups"
+        );
+        assert!(
+            delta_f2.texture_reuses >= 6,
+            "expected >= 6 MRT/SSS texture reuses on frame 2, got {}",
+            delta_f2.texture_reuses
+        );
+
+        // Fallback toggle (`enable_bilateral_mrt_sss: false`) skips the 3 MRT+SSS passes cleanly.
+        graph
+            .set_config(PersonaFrameGraphConfig {
+                enable_bilateral_mrt_sss: false,
+                ..*graph.config()
+            })
+            .expect("disabling bilateral MRT+SSS must succeed");
+        let (rgba_fallback, tel_off) = graph
+            .execute_unified_frame(
+                &render_device,
+                &dispatch,
+                &crowd,
+                &gait,
+                &eye_uniforms,
+                1.0 / 60.0,
+                0.45,
+            )
+            .expect("fallback frame without bilateral MRT+SSS must succeed");
+        assert_eq!(rgba_fallback.len(), 64 * 64 * 4);
+        assert_eq!(
+            tel_on.passes_executed - tel_off.passes_executed,
+            3,
+            "disabling bilateral MRT+SSS must skip exactly 3 passes (MRT + SSS H + SSS V)"
+        );
+        assert!(graph.skin_micro_render_pipeline().is_some());
     }
 }

@@ -17,7 +17,20 @@ use foreplay_core::classdb::{ClassDb, ClassInfo};
 use foreplay_ir::IrValue;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use thiserror::Error;
+
+/// Process-global allocator for GDExtension library keys stored in the global registry.
+static NEXT_LIBRARY_KEY: AtomicUsize = AtomicUsize::new(0x1000);
+
+fn alloc_library_key() -> usize {
+    NEXT_LIBRARY_KEY
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+            let next = cur.wrapping_add(0x100);
+            Some(if next < 0x1000 { 0x1000 } else { next })
+        })
+        .unwrap_or_else(|x| x)
+}
 
 /// Errors produced during GDExtension host operations or method dispatches.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -74,7 +87,6 @@ pub struct GdExtensionHost {
     pub instances: HashMap<u64, GdExtensionInstance>,
     next_instance_id: u64,
     plugin_library_keys: HashMap<String, usize>,
-    next_library_key: usize,
 }
 
 impl Default for GdExtensionHost {
@@ -85,8 +97,23 @@ impl Default for GdExtensionHost {
             instances: HashMap::new(),
             next_instance_id: 1,
             plugin_library_keys: HashMap::new(),
-            next_library_key: 0x1000,
         }
+    }
+}
+
+impl Drop for GdExtensionHost {
+    fn drop(&mut self) {
+        if self.plugin_library_keys.is_empty() {
+            return;
+        }
+        let own_keys: Vec<usize> = self.plugin_library_keys.drain().map(|(_, k)| k).collect();
+        access_registry(|reg| {
+            for key in &own_keys {
+                reg.library_paths.remove(key);
+            }
+            reg.classes
+                .retain(|_, cls| !own_keys.contains(&cls.library_key));
+        });
     }
 }
 
@@ -115,8 +142,7 @@ impl GdExtensionHost {
         let name_str = name.into();
         let path_str = library_path.into();
         let mut init = GDExtensionInitialization::default();
-        let library_key = self.next_library_key;
-        self.next_library_key += 0x100;
+        let library_key = alloc_library_key();
         let library_ptr = library_key as GDExtensionClassLibraryPtr;
 
         access_registry(|reg| {
@@ -409,7 +435,7 @@ impl GdExtensionHost {
                 )
             };
             if handled != 0 {
-                return Ok(out.val);
+                return Ok(out.to_ir_value());
             }
         }
         Ok(inst
@@ -569,7 +595,7 @@ impl GdExtensionHost {
             return Err(GdExtError::CallError(format!("{:?}", call_error.error)));
         }
 
-        Ok(ret_variant.val)
+        Ok(ret_variant.to_ir_value())
     }
 }
 
@@ -643,6 +669,8 @@ type FnClassdbRegisterExtensionClassSignal = unsafe extern "C" fn(
 type FnStringNameNewWithUtf8Chars =
     unsafe extern "C" fn(r_dest: *mut c_void, p_contents: *const c_char);
 
+type FnStringNameDestroy = unsafe extern "C" fn(p_self: *mut c_void);
+
 unsafe extern "C" fn sample_initialize(
     userdata: *mut c_void,
     level: GDExtensionInitializationLevel,
@@ -695,6 +723,11 @@ unsafe extern "C" fn sample_initialize(
             p,
         )
     };
+    // SAFETY: Transmuting resolved interface function pointer to FnStringNameDestroy.
+    let fn_str_name_destroy = unsafe {
+        let p = get_proc(c"string_name_destroy".as_ptr());
+        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnStringNameDestroy>>(p)
+    };
 
     let Some(reg_class) = fn_reg_class else {
         return;
@@ -705,6 +738,9 @@ unsafe extern "C" fn sample_initialize(
     let Some(reg_prop) = fn_reg_prop else { return };
     let Some(reg_sig) = fn_reg_sig else { return };
     let Some(str_name_ctor) = fn_str_name else {
+        return;
+    };
+    let Some(str_name_dtor) = fn_str_name_destroy else {
         return;
     };
 
@@ -829,6 +865,18 @@ unsafe extern "C" fn sample_initialize(
             &method_info,
         );
     }
+
+    // SAFETY: Reclaiming all stack-allocated `AbiStringName` handles created above.
+    unsafe {
+        str_name_dtor(method_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(arg_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(sig_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(getter_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(setter_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(prop_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(parent_name.as_mut_ptr() as *mut c_void);
+        str_name_dtor(class_name.as_mut_ptr() as *mut c_void);
+    }
 }
 
 /// # Safety
@@ -908,5 +956,90 @@ pub unsafe extern "C" fn sample_deinitialize(
         unsafe {
             let _ = Box::from_raw(userdata as *mut SamplePluginState);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::c_abi::RegisteredExtensionClass;
+
+    #[test]
+    fn concurrent_hosts_allocate_disjoint_library_keys_and_isolate_cleanup() {
+        let mut host_a = GdExtensionHost::new();
+        let mut host_b = GdExtensionHost::new();
+
+        host_a
+            .load_plugin_from_entry_with_path(
+                "disjoint_plugin_a",
+                "res://addons/disjoint_a/liba.dylib",
+                sample_rust_gdextension_entry,
+            )
+            .expect("host_a plugin load must succeed");
+        host_b
+            .load_plugin_from_entry_with_path(
+                "disjoint_plugin_b",
+                "res://addons/disjoint_b/libb.dylib",
+                sample_rust_gdextension_entry,
+            )
+            .expect("host_b plugin load must succeed");
+
+        let key_a = *host_a
+            .plugin_library_keys
+            .get("disjoint_plugin_a")
+            .expect("host_a must record key");
+        let key_b = *host_b
+            .plugin_library_keys
+            .get("disjoint_plugin_b")
+            .expect("host_b must record key");
+
+        assert!(key_a >= 0x1000);
+        assert!(key_b >= 0x1000);
+        assert_ne!(key_a, key_b);
+
+        let class_a = "DisjointHostTestClassA";
+        let class_b = "DisjointHostTestClassB";
+        access_registry(|reg| {
+            reg.classes.insert(
+                class_a.to_string(),
+                RegisteredExtensionClass {
+                    name: class_a.to_string(),
+                    library_key: key_a,
+                    ..Default::default()
+                },
+            );
+            reg.classes.insert(
+                class_b.to_string(),
+                RegisteredExtensionClass {
+                    name: class_b.to_string(),
+                    library_key: key_b,
+                    ..Default::default()
+                },
+            );
+        });
+
+        // Deinitialize Scene state first so dropping host_a tests Drop registry cleanup cleanly
+        // without double-freeing SamplePluginState.
+        host_a.deinitialize_level(GDExtensionInitializationLevel::Scene);
+        drop(host_a);
+
+        access_registry(|reg| {
+            assert!(!reg.library_paths.contains_key(&key_a));
+            assert!(!reg.classes.contains_key(class_a));
+            assert_eq!(
+                reg.library_paths.get(&key_b).map(String::as_str),
+                Some("res://addons/disjoint_b/libb.dylib")
+            );
+            assert!(reg.classes.contains_key(class_b));
+        });
+
+        host_b
+            .unload_plugin("disjoint_plugin_b")
+            .expect("host_b unload must succeed");
+
+        access_registry(|reg| {
+            assert!(!reg.library_paths.contains_key(&key_b));
+            assert!(!reg.classes.contains_key(class_b));
+        });
     }
 }

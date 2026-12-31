@@ -40,9 +40,14 @@ impl Tie {
     /// Hold node `node`, at `p`, to triangle `tri` with corners `c`, at the place `bary`.
     #[must_use]
     pub fn between(node: u32, tri: u32, p: Vec3, c: [Vec3; 3], bary: Vec3, strength: f32) -> Self {
-        let (a, b, n, ..) = frame(c);
-        let o = p - (c[0] * bary.x + c[1] * bary.y + c[2] * bary.z);
-        Self { node, tri, bary, offset: Vec3::new(o.dot(a), o.dot(b), o.dot(n)), strength }
+        let (a, b, n, l, ..) = frame(c);
+        let offset = if l > 0.0 && p.is_finite() && bary.is_finite() {
+            let o = p - (c[0] * bary.x + c[1] * bary.y + c[2] * bary.z);
+            Vec3::new(o.dot(a), o.dot(b), o.dot(n))
+        } else {
+            Vec3::ZERO
+        };
+        Self { node, tri, bary, offset, strength }
     }
 }
 
@@ -133,12 +138,31 @@ struct Touch {
     full: f32,
 }
 
+#[derive(Clone, Copy, Debug)]
 struct Hit {
     node: u32,
     on: [u32; 3],
     bary: Vec3,
     normal: Vec3,
     deep: f32,
+}
+
+/// Reusable working buffers so steady-state steps and neighbour rebuilds avoid
+/// per-step and per-triangle heap allocations.
+#[derive(Debug, Default)]
+struct SolverScratch {
+    /// Counting-sort CSR grid entries `(node_idx, position)` for `look_around`.
+    cells: Vec<(u32, Vec3)>,
+    /// CSR bucket prefix offsets (`buckets + 1`) for `look_around`.
+    start: Vec<u32>,
+    /// Per-bucket write cursors during counting sort in `look_around`.
+    cursor: Vec<u32>,
+    /// Per-node grid bucket hash (`u32::MAX` when node is not `whole`).
+    node_hash: Vec<u32>,
+    /// Active sheet-to-sheet contact hits for `touch`.
+    hits: Vec<Hit>,
+    /// Per-lump wall contact counts for `lean`.
+    wall_many: Vec<f32>,
 }
 
 /// Where the energy is, in joules.
@@ -194,6 +218,7 @@ pub struct Crash {
     tick: u64,
     sf: Vec<[Vec3; 3]>,
     ff: Vec<[Vec3; 4]>,
+    scratch: SolverScratch,
 }
 
 const REACH: f32 = 0.012;
@@ -203,9 +228,15 @@ const CHECK: u64 = 8;
 fn frame(p: [Vec3; 3]) -> (Vec3, Vec3, Vec3, f32, f32, f32) {
     let (e, g) = (p[1] - p[0], p[2] - p[0]);
     let l = e.length();
+    if !l.is_finite() || l <= 1e-12 {
+        return (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, 0.0);
+    }
     let a = e / l;
     let n = e.cross(g);
     let twice = n.length();
+    if !twice.is_finite() || twice <= 1e-12 {
+        return (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, 0.0, 0.0, 0.0);
+    }
     let n = n / twice;
     let b = n.cross(a);
     // corners: (0,0), (l,0), (cx,cy)
@@ -233,9 +264,14 @@ impl Crash {
         for (t, &p) in s.tris.iter().zip(&s.part) {
             let a = tri_area(t);
             let k = &s.stuff[p as usize];
-            let kg = match k.solid {
-                Some(all) => all * a / area[p as usize],
-                None => a * (k.thickness * k.matter.density + k.extra / area[p as usize]),
+            let part_area = area[p as usize];
+            let kg = if part_area > 1e-12 {
+                match k.solid {
+                    Some(all) => all * a / part_area,
+                    None => a * (k.thickness * k.matter.density + k.extra / part_area),
+                }
+            } else {
+                0.0
             };
             for &i in t {
                 m[i as usize] += kg / 3.0;
@@ -290,6 +326,9 @@ impl Crash {
                 let q = [far(w[0]), far(w[1]), a, b];
                 let p = q.map(|i| s.points[i as usize]);
                 let len = p[2].distance(p[3]);
+                if len < 1e-7 {
+                    continue;
+                }
                 let wide = 2.0 * (sheets[w[0] as usize].area + sheets[w[1] as usize].area) / len / 3.0;
                 let d = k.matter.young * k.thickness.powi(3) / (12.0 * (1.0 - k.matter.poisson.powi(2)));
                 let Some((rest, u)) = bend(p) else { continue };
@@ -310,6 +349,9 @@ impl Crash {
                 continue;
             }
             let all: f64 = nodes.iter().map(|&i| f64::from(m[i as usize])).sum();
+            if all <= 0.0 {
+                continue;
+            }
             let at = nodes.iter().map(|&i| s.points[i as usize].as_dvec3() * f64::from(m[i as usize])).sum::<DVec3>() / all;
             let v = nodes.iter().map(|&i| s.velocity[i as usize].as_dvec3() * f64::from(m[i as usize])).sum::<DVec3>() / all;
             let mut inertia = bevy_math::DMat3::ZERO;
@@ -406,6 +448,7 @@ impl Crash {
             crushed: 0.0,
             rubbed: 0.0,
             tick: 0,
+            scratch: SolverScratch::default(),
         };
         c.look_around();
         c
@@ -457,7 +500,7 @@ impl Crash {
         for l in &self.lumps {
             p += l.v * l.mass;
         }
-        p / self.mass()
+        p / self.mass().max(1e-9)
     }
 
     /// Mean velocity of the sheet metal that was built behind `z`: what the people in it feel.
@@ -485,7 +528,10 @@ impl Crash {
         for l in &self.lumps {
             mid += l.at * l.mass;
         }
-        mid /= self.mass();
+        let mass = self.mass();
+        if mass > 0.0 {
+            mid /= mass;
+        }
         for (x, u) in self.x.iter().zip(&mut self.v) {
             *u = v + spin.cross((*x - mid).as_vec3());
         }
@@ -512,6 +558,13 @@ impl Crash {
         self.sheets.iter().map(|s| (s.alive || s.ep < 0.0, s.ep.max(0.0)))
     }
 
+    /// Whether triangle `tri` still holds (alive sheet or needle placeholder).
+    #[must_use]
+    pub(crate) fn tri_holds(&self, tri: u32) -> bool {
+        let s = &self.sheets[tri as usize];
+        s.alive || s.ep < 0.0
+    }
+
     #[must_use]
     pub fn broken_ties(&self) -> usize {
         self.ties.iter().filter(|t| !t.1).count()
@@ -524,15 +577,28 @@ impl Crash {
 
     /// Run for `seconds`.
     pub fn run(&mut self, seconds: f64) {
+        if !seconds.is_finite() || seconds <= 0.0 || !self.dt.is_finite() || self.dt <= 0.0 {
+            return;
+        }
         let end = self.time + seconds;
+        if !end.is_finite() {
+            return;
+        }
         while self.time < end - f64::from(self.dt) * 0.5 {
+            let before = self.time;
             self.step();
+            if self.time <= before {
+                break;
+            }
         }
     }
 
     /// One time step.
     pub fn step(&mut self) {
         let dt = self.dt;
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
         let (x, v) = (&self.x, &self.v);
         let (stuff, mass) = (&self.stuff, &self.m);
         let work: f64 = self
@@ -682,7 +748,13 @@ impl Crash {
             for k in 0..3 {
                 give += t.bary[k] * t.bary[k] / m[k];
             }
-            give += t.offset.length_squared() / (m[0].min(m[1]).min(m[2]) * 1.2 * s.area);
+            let off2 = t.offset.length_squared();
+            if off2 > 0.0 {
+                let denom = m[0].min(m[1]).min(m[2]) * 1.2 * s.area;
+                if denom > 1e-24 {
+                    give += off2 / denom;
+                }
+            }
             let mr = 1.0 / (give * self.tie_crowd[t.node as usize].max(self.tie_crowd[n[0]]).max(self.tie_crowd[n[1]]).max(self.tie_crowd[n[2]]));
             let f = gap * (0.10 * mr / (dt * dt)) + slow * (0.12 * mr / dt);
             *load += (f.length() - *load) * (dt / 1.5e-4).min(1.0);
@@ -719,160 +791,222 @@ impl Crash {
         let key = |p: Vec3| (p / CELL).floor().as_ivec3();
         let mix = |k: bevy_math::IVec3| (k.x.wrapping_mul(73_856_093) ^ k.y.wrapping_mul(19_349_663) ^ k.z.wrapping_mul(83_492_791)) as u32;
         let n = self.x.len();
-        let bits = (n.max(1024) * 2).next_power_of_two() as u32 - 1;
-        // nodes in a sorted grid
-        let mut cells: Vec<(u32, u32, Vec3)> = (0..n as u32)
-            .into_par_iter()
-            .filter(|&i| self.whole[i as usize])
-            .map(|i| {
-                let p = self.x[i as usize].as_vec3();
-                (mix(key(p)) & bits, i, p)
-            })
-            .collect();
-        cells.par_sort_unstable_by_key(|c| (c.0, c.1));
-        let mut start = vec![u32::MAX; bits as usize + 2];
-        for (k, (c, ..)) in cells.iter().enumerate().rev() {
-            start[*c as usize] = k as u32;
+        let buckets = (n.max(1024) * 2).next_power_of_two();
+        let bits = (buckets - 1) as u32;
+        // counting-sort CSR grid: entries within each bucket stay in ascending node order
+        let scratch = &mut self.scratch;
+        scratch.node_hash.clear();
+        scratch.node_hash.resize(n, u32::MAX);
+        scratch.start.clear();
+        scratch.start.resize(buckets + 1, 0);
+        for i in 0..n {
+            if self.whole[i] {
+                let p = self.x[i].as_vec3();
+                if p.is_finite() {
+                    let h = mix(key(p)) & bits;
+                    scratch.node_hash[i] = h;
+                    scratch.start[h as usize + 1] += 1;
+                }
+            }
         }
+        for h in 0..buckets {
+            scratch.start[h + 1] += scratch.start[h];
+        }
+        let total = scratch.start[buckets] as usize;
+        scratch.cursor.clear();
+        scratch.cursor.extend_from_slice(&scratch.start[..buckets]);
+        scratch.cells.resize(total, (0, Vec3::ZERO));
+        for i in 0..n {
+            let h = scratch.node_hash[i];
+            if h != u32::MAX {
+                let dst = scratch.cursor[h as usize] as usize;
+                scratch.cursor[h as usize] += 1;
+                scratch.cells[dst] = (i as u32, self.x[i].as_vec3());
+            }
+        }
+        let cells = scratch.cells.as_slice();
+        let start = scratch.start.as_slice();
         let (x, lump, stuff, rest) = (&self.x, &self.lump_of, &self.stuff, &self.rest);
         let (parts, near, wide) = (&self.node_part, &self.near, &self.node_wide);
-        let found: Vec<(u32, Touch)> = self
+        let chunks: Vec<Vec<(u32, Touch)>> = self
             .sheets
             .par_iter()
             .enumerate()
             .with_min_len(256)
-            .flat_map_iter(|(k, s)| {
-                let mut out: Vec<(u32, Touch)> = vec![];
-                if s.alive {
+            .fold(
+                || (Vec::<(u32, Touch)>::new(), Vec::<u32>::new()),
+                |mut acc, (k, s)| {
+                    if !s.alive {
+                        return acc;
+                    }
                     let p = s.n.map(|i| x[i as usize].as_vec3());
+                    if !(p[0].is_finite() && p[1].is_finite() && p[2].is_finite()) {
+                        return acc;
+                    }
                     let reach = Vec3::splat(REACH);
                     let (lo, hi) = (p[0].min(p[1]).min(p[2]) - reach, p[0].max(p[1]).max(p[2]) + reach);
                     let (a, b) = (key(lo), key(hi));
-                    if (b - a).max_element() < 12 {
-                        let (e0, e1) = (p[1] - p[0], p[2] - p[0]);
-                        let nrm = e0.cross(e1).normalize_or_zero();
-                        let mut seen: Vec<u32> = vec![];
-                        for cx in a.x..=b.x {
-                            for cy in a.y..=b.y {
-                                for cz in a.z..=b.z {
-                                    let h = mix(bevy_math::IVec3::new(cx, cy, cz)) & bits;
-                                    if seen.contains(&h) {
+                    if b.saturating_sub(a).max_element() >= 12 {
+                        return acc;
+                    }
+                    let (e0, e1) = (p[1] - p[0], p[2] - p[0]);
+                    let nrm = e0.cross(e1).normalize_or_zero();
+                    let (out, seen_overflow) = &mut acc;
+                    let mut seen_stack = [0u32; 32];
+                    let mut seen_len = 0usize;
+                    if !seen_overflow.is_empty() {
+                        seen_overflow.clear();
+                    }
+                    for cx in a.x..=b.x {
+                        for cy in a.y..=b.y {
+                            for cz in a.z..=b.z {
+                                let h = mix(bevy_math::IVec3::new(cx, cy, cz)) & bits;
+                                if seen_stack[..seen_len].contains(&h) {
+                                    continue;
+                                }
+                                if seen_len < seen_stack.len() {
+                                    seen_stack[seen_len] = h;
+                                    seen_len += 1;
+                                } else {
+                                    if seen_overflow.contains(&h) {
                                         continue;
                                     }
-                                    seen.push(h);
-                                    let mut j = start[h as usize] as usize;
-                                    while j < cells.len() && cells[j].0 == h {
-                                        let (_, i, q) = cells[j];
-                                        j += 1;
-                                        if q.cmplt(lo).any() || q.cmpgt(hi).any() || (q - p[0]).dot(nrm).abs() > REACH || s.n.contains(&i) {
-                                            continue;
-                                        }
-                                        // a solid does not touch itself
-                                        let l = lump[i as usize];
-                                        if l != u32::MAX && l == lump[s.n[0] as usize] {
-                                            continue;
-                                        }
-                                        // next to each other in the same sheet: the folds between keep them apart
-                                        if parts[i as usize] == s.part {
-                                            let r = s.n.map(|k| rest[k as usize]);
-                                            let long = r[0].distance_squared(r[1]).max(r[1].distance_squared(r[2])).max(r[2].distance_squared(r[0]));
-                                            if ((r[0] + r[1] + r[2]) / 3.0).distance_squared(rest[i as usize]) < 1.7 * long {
-                                                continue;
-                                            }
-                                        }
-                                        let d = (q - p[0]).dot(nrm);
-                                        let w = crate::coarse::nearest(q, p);
-                                        if (p[0] * w.x + p[1] * w.y + p[2] * w.z).distance_squared(q) > REACH * REACH {
-                                            continue;
-                                        }
-                                        let old = near[i as usize].iter().find(|t| t.tri == k as u32);
-                                        let t = old.copied().unwrap_or_else(|| {
-                                            let full = 0.5 * (wide[i as usize].max(0.0008) + stuff[s.part as usize].thickness.max(0.0008)) + 0.0006;
-                                            Touch { tri: k as u32, side: if d < 0.0 { -1.0 } else { 1.0 }, gap: -1.0, full }
-                                        });
-                                        out.push((i, t));
+                                    seen_overflow.push(h);
+                                }
+                                let lo_idx = start[h as usize] as usize;
+                                let hi_idx = start[h as usize + 1] as usize;
+                                for &(i, q) in &cells[lo_idx..hi_idx] {
+                                    if q.cmplt(lo).any() || q.cmpgt(hi).any() || (q - p[0]).dot(nrm).abs() > REACH || s.n.contains(&i) {
+                                        continue;
                                     }
+                                    // a solid does not touch itself
+                                    let l = lump[i as usize];
+                                    if l != u32::MAX && l == lump[s.n[0] as usize] {
+                                        continue;
+                                    }
+                                    // next to each other in the same sheet: the folds between keep them apart
+                                    if parts[i as usize] == s.part {
+                                        let r = s.n.map(|k| rest[k as usize]);
+                                        let long = r[0].distance_squared(r[1]).max(r[1].distance_squared(r[2])).max(r[2].distance_squared(r[0]));
+                                        if ((r[0] + r[1] + r[2]) / 3.0).distance_squared(rest[i as usize]) < 1.7 * long {
+                                            continue;
+                                        }
+                                    }
+                                    let d = (q - p[0]).dot(nrm);
+                                    let w = crate::coarse::nearest(q, p);
+                                    if (p[0] * w.x + p[1] * w.y + p[2] * w.z).distance_squared(q) > REACH * REACH {
+                                        continue;
+                                    }
+                                    let old = near[i as usize]
+                                        .binary_search_by_key(&(k as u32), |t| t.tri)
+                                        .ok()
+                                        .map(|idx| near[i as usize][idx]);
+                                    let t = old.unwrap_or_else(|| {
+                                        let full = 0.5 * (wide[i as usize].max(0.0008) + stuff[s.part as usize].thickness.max(0.0008)) + 0.0006;
+                                        Touch { tri: k as u32, side: if d < 0.0 { -1.0 } else { 1.0 }, gap: -1.0, full }
+                                    });
+                                    out.push((i, t));
                                 }
                             }
                         }
                     }
+                    acc
+                },
+            )
+            .map(|(out, _)| {
+                let mut v = Vec::with_capacity(usize::from(!out.is_empty()));
+                if !out.is_empty() {
+                    v.push(out);
                 }
-                out.into_iter()
+                v
             })
-            .collect();
+            .reduce(Vec::new, |mut a, mut b| {
+                a.append(&mut b);
+                a
+            });
         for l in &mut self.near {
             l.clear();
         }
-        for (i, t) in found {
-            self.near[i as usize].push(t);
+        for chunk in chunks {
+            for (i, t) in chunk {
+                self.near[i as usize].push(t);
+            }
         }
     }
 
     /// Sheets pushing on sheets.
     fn touch(&mut self) {
         let dt = self.dt;
-        let (x, v, m, sheets) = (&self.x, &self.v, &self.m, &self.sheets);
+        let (x, v, m, sheets, near, hits) = (&self.x, &self.v, &self.m, &self.sheets, &mut self.near, &mut self.scratch.hits);
         let fresh = self.tick == 0;
-        let hits: Vec<Hit> = self
-            .near
-            .par_iter_mut()
-            .enumerate()
-            .with_min_len(2048)
-            .flat_map_iter(|(i, l)| {
-                l.iter_mut().filter_map(move |t| {
-                    let s = &sheets[t.tri as usize];
-                    if !s.alive {
-                        return None;
-                    }
-                    let n = s.n.map(|k| k as usize);
-                    let o = x[n[0]];
-                    let (e0, e1, q) = ((x[n[1]] - o).as_vec3(), (x[n[2]] - o).as_vec3(), (x[i] - o).as_vec3());
-                    let c = e0.cross(e1);
-                    let nn = c.length_squared();
-                    let nl = nn.sqrt();
-                    let mut high = t.side * q.dot(c) / nl;
-                    if high > t.full {
-                        return None;
-                    }
-                    let b2 = e0.cross(q).dot(c) / nn;
-                    let b1 = q.cross(e1).dot(c) / nn;
-                    let b0 = 1.0 - b1 - b2;
-                    if b0 < -0.02 || b1 < -0.02 || b2 < -0.02 {
-                        t.gap = -1.0;
-                        return None;
-                    }
-                    // parts drawn closer than they are thick start at peace, and so does a node that
-                    // comes round an edge: no push out of nothing
-                    if t.gap < 0.0 {
-                        if high < 0.0 {
-                            t.side = -t.side;
-                            high = -high;
+        hits.clear();
+        hits.par_extend(
+            near.par_iter_mut()
+                .enumerate()
+                .with_min_len(2048)
+                .flat_map_iter(|(i, l)| {
+                    l.iter_mut().filter_map(move |t| {
+                        let s = &sheets[t.tri as usize];
+                        if !s.alive {
+                            return None;
                         }
-                        t.gap = high.min(t.full);
-                    }
-                    // what was built touching stays as built; the rest is eased apart to its thickness
-                    if !fresh {
-                        t.gap = (t.gap + 0.4 * dt).min(t.full);
-                    } else if t.full > t.gap {
-                        t.full = t.gap;
-                    }
-                    let deep = t.gap - high;
-                    if deep <= 0.0 || deep > REACH {
-                        return None;
-                    }
-                    Some(Hit { node: i as u32, on: s.n, bary: Vec3::new(b0, b1, b2), normal: c * (t.side / nl), deep })
-                })
-            })
-            .collect();
+                        let n = s.n.map(|k| k as usize);
+                        let o = x[n[0]];
+                        let (e0, e1, q) = ((x[n[1]] - o).as_vec3(), (x[n[2]] - o).as_vec3(), (x[i] - o).as_vec3());
+                        let c = e0.cross(e1);
+                        let nn = c.length_squared();
+                        if !nn.is_finite() || nn <= 1e-18 {
+                            t.gap = -1.0;
+                            return None;
+                        }
+                        let nl = nn.sqrt();
+                        if !nl.is_finite() || nl <= 1e-12 {
+                            t.gap = -1.0;
+                            return None;
+                        }
+                        let mut high = t.side * q.dot(c) / nl;
+                        if high > t.full {
+                            return None;
+                        }
+                        let b2 = e0.cross(q).dot(c) / nn;
+                        let b1 = q.cross(e1).dot(c) / nn;
+                        let b0 = 1.0 - b1 - b2;
+                        if b0 < -0.02 || b1 < -0.02 || b2 < -0.02 {
+                            t.gap = -1.0;
+                            return None;
+                        }
+                        // parts drawn closer than they are thick start at peace, and so does a node that
+                        // comes round an edge: no push out of nothing
+                        if t.gap < 0.0 {
+                            if high < 0.0 {
+                                t.side = -t.side;
+                                high = -high;
+                            }
+                            t.gap = high.min(t.full);
+                        }
+                        // what was built touching stays as built; the rest is eased apart to its thickness
+                        if !fresh {
+                            t.gap = (t.gap + 0.4 * dt).min(t.full);
+                        } else if t.full > t.gap {
+                            t.full = t.gap;
+                        }
+                        let deep = t.gap - high;
+                        if deep <= 0.0 || deep > REACH {
+                            return None;
+                        }
+                        Some(Hit { node: i as u32, on: s.n, bary: Vec3::new(b0, b1, b2), normal: c * (t.side / nl), deep })
+                    })
+                }),
+        );
         // a node pressed from many sides shares one budget of stiffness, or the step is too long for it
         self.crowd.fill(0.0);
-        for h in &hits {
+        for h in &self.scratch.hits {
             self.crowd[h.node as usize] += 1.0;
             for k in 0..3 {
                 self.crowd[h.on[k] as usize] += h.bary[k].max(0.0);
             }
         }
-        for h in hits {
+        for &h in &self.scratch.hits {
             let (i, n, b) = (h.node as usize, h.on.map(|k| k as usize), h.bary);
             let crowd = (self.crowd[i]).max(self.crowd[n[0]]).max(self.crowd[n[1]]).max(self.crowd[n[2]]).max(1.0);
             let slow = v[i] - (v[n[0]] * b.x + v[n[1]] * b.y + v[n[2]] * b.z);
@@ -896,19 +1030,21 @@ impl Crash {
     fn lean(&mut self) {
         let dt = self.dt;
         let ease = (dt / 5e-4).min(1.0);
-        for (k, w) in self.walls.iter().enumerate() {
+        for k in 0..self.walls.len() {
+            let w = self.walls[k];
             let at = w.at.as_dvec3();
             let nrm = w.normal;
             let across = nrm.cross(Vec3::Y).normalize_or_zero();
             // nodes of a lump that press together share the lump's mass between them
-            let mut many = vec![0.0f32; self.lumps.len()];
-            for (l, c) in self.lumps.iter().zip(&mut many) {
+            self.scratch.wall_many.clear();
+            self.scratch.wall_many.resize(self.lumps.len(), 0.0);
+            for (l, c) in self.lumps.iter().zip(&mut self.scratch.wall_many) {
                 for &i in &l.nodes {
                     let deep = -(self.x[i as usize] - at).as_vec3().dot(nrm);
                     *c += f32::from(u8::from(deep > 0.0 && deep < 0.25));
                 }
             }
-            let (x, v, m, used, solids, lump) = (&self.x, &self.v, &self.m, &self.used, &self.lumps, &self.lump_of);
+            let (x, v, m, used, solids, lump, many) = (&self.x, &self.v, &self.m, &self.used, &self.lumps, &self.lump_of, self.scratch.wall_many.as_slice());
             let total: (f64, f64) = self
                 .force
                 .par_iter_mut()
@@ -1233,5 +1369,299 @@ mod tests {
         eprintln!("mean {:.1} kN, theory {:.1} kN, crushed {:.0} mm, energy {balance:.3}", mean / 1e3, theory / 1e3, gone * 1e3);
         assert!((0.75..1.35).contains(&(mean / theory)));
         assert!((0.96..1.04).contains(&balance));
+    }
+
+    #[test]
+    fn degenerate_triangles_and_ties_never_produce_nan() {
+        // Direct frame() guards on collapsed edge, collinear points, tiny area, and non-finite coords.
+        let bad_tris = [
+            [Vec3::ZERO, Vec3::ZERO, Vec3::X],
+            [Vec3::ZERO, Vec3::X * 1e-13, Vec3::Y * 0.1],
+            [Vec3::ZERO, Vec3::X * 0.1, Vec3::X * 0.2],
+            [Vec3::ZERO, Vec3::X * 0.1, Vec3::new(0.05, 1e-13, 0.0)],
+            [Vec3::ZERO, Vec3::NAN, Vec3::Y],
+        ];
+        for tri in bad_tris {
+            let (a, b, n, l, cx, cy) = frame(tri);
+            assert!(a.is_finite() && b.is_finite() && n.is_finite());
+            assert!(l.is_finite() && cx.is_finite() && cy.is_finite());
+            assert_eq!((l, cy), (0.0, 0.0));
+            let tie = Tie::between(0, 0, Vec3::new(0.01, 0.02, 0.03), tri, Vec3::splat(1.0 / 3.0), 1e4);
+            assert!(tie.offset.is_finite());
+        }
+
+        // Degenerate-only mesh setup (part_area == 0.0) must not yield NaN mass or panic.
+        let deg_setup = Setup {
+            points: vec![Vec3::ZERO, Vec3::ZERO, Vec3::ZERO],
+            tris: vec![[0, 1, 2]],
+            part: vec![0],
+            stuff: vec![Stuff { matter: steel(3.0e8), thickness: 0.001, ..Stuff::default() }],
+            velocity: vec![Vec3::ZERO; 3],
+            dt: 1.5e-6,
+            ..Setup::default()
+        };
+        let mut deg_crash = Crash::new(deg_setup);
+        deg_crash.step();
+        assert!(deg_crash.x.iter().all(|p| p.is_finite()));
+        assert!(deg_crash.v.iter().all(|v| v.is_finite()));
+
+        // A solid lump triangle collapsed to collinearity at runtime while another sheet's node
+        // touches it AND a tie is attached to it must never produce NaN or panic in step().
+        let s = Setup {
+            points: vec![
+                // part 0: solid triangle (tri 0)
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.05, 0.0, 0.0),
+                Vec3::new(0.0, 0.05, 0.0),
+                // part 1: sheet triangle sitting within REACH above tri 0
+                Vec3::new(0.01, 0.01, 0.002),
+                Vec3::new(0.06, 0.01, 0.002),
+                Vec3::new(0.01, 0.06, 0.002),
+            ],
+            tris: vec![[0, 1, 2], [3, 4, 5]],
+            part: vec![0, 1],
+            stuff: vec![
+                Stuff { matter: steel(3.0e8), thickness: 0.002, solid: Some(10.0), extra: 0.0 },
+                Stuff { matter: steel(3.0e8), thickness: 0.001, solid: None, extra: 0.0 },
+            ],
+            ties: vec![Tie::between(
+                3,
+                0,
+                Vec3::new(0.01, 0.01, 0.002),
+                [Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.05, 0.0, 0.0), Vec3::new(0.0, 0.05, 0.0)],
+                Vec3::new(0.6, 0.2, 0.2),
+                1.0e5,
+            )],
+            velocity: vec![Vec3::ZERO; 6],
+            dt: 1.5e-6,
+            ..Setup::default()
+        };
+        let mut c = Crash::new(s);
+        assert!(!c.near[3].is_empty(), "node 3 should track tri 0 as a contact neighbour");
+        // Collapse tri 0 to a collinear line (nn == 0, twice == 0) while keeping it alive.
+        c.x[2] = c.x[1];
+        c.step();
+        assert!(c.x.iter().all(|p| p.is_finite()));
+        assert!(c.v.iter().all(|v| v.is_finite()));
+        assert!(c.force.iter().all(|f| f.is_finite()));
+        // Collapse tri 0 to a single point (l == 0, nn == 0) and step again.
+        c.x[1] = c.x[0];
+        c.x[2] = c.x[0];
+        c.step();
+        assert!(c.x.iter().all(|p| p.is_finite()));
+        assert!(c.v.iter().all(|v| v.is_finite()));
+        assert!(c.force.iter().all(|f| f.is_finite()));
+    }
+
+    #[test]
+    fn run_guards_non_finite_and_non_positive_seconds_or_dt() {
+        let m = Mesh::grid(2, 2, |a, b| Vec3::new(a * 0.04, 0.0, b * 0.04));
+        let mut c = Crash::new(setup(m, steel(3.0e8), 0.001, |_| Vec3::X));
+        let t0 = c.time;
+        let x0 = c.x.clone();
+        for bad in [0.0, -1.0, -1e-9, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            c.run(bad);
+            assert_eq!(c.time, t0);
+            assert_eq!(c.x, x0);
+        }
+        let saved_dt = c.dt;
+        for bad_dt in [0.0, -1e-6, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            c.dt = bad_dt;
+            c.run(0.01);
+            c.step();
+            assert_eq!(c.time, t0);
+            assert_eq!(c.x, x0);
+        }
+        c.dt = saved_dt;
+        c.run(f64::from(saved_dt) * 3.0);
+        assert!(c.time > t0);
+    }
+
+    /// Reference implementation of the original `look_around` algorithm (sorted cells,
+    /// per-triangle `Vec` dedup, linear `near[i].iter().find`) for bit-exact parity testing.
+    fn look_around_reference(c: &Crash, prev_near: &[Vec<Touch>]) -> Vec<Vec<Touch>> {
+        let mut whole = vec![false; c.x.len()];
+        for s in c.sheets.iter().filter(|s| s.alive) {
+            for i in s.n {
+                whole[i as usize] = true;
+            }
+        }
+        const CELL: f32 = 0.045;
+        let key = |p: Vec3| (p / CELL).floor().as_ivec3();
+        let mix = |k: bevy_math::IVec3| (k.x.wrapping_mul(73_856_093) ^ k.y.wrapping_mul(19_349_663) ^ k.z.wrapping_mul(83_492_791)) as u32;
+        let n = c.x.len();
+        let bits = (n.max(1024) * 2).next_power_of_two() as u32 - 1;
+        let mut cells: Vec<(u32, u32, Vec3)> = (0..n as u32)
+            .filter(|&i| whole[i as usize])
+            .map(|i| {
+                let p = c.x[i as usize].as_vec3();
+                (mix(key(p)) & bits, i, p)
+            })
+            .collect();
+        cells.sort_unstable_by_key(|c| (c.0, c.1));
+        let mut start = vec![u32::MAX; bits as usize + 2];
+        for (k, (cell, ..)) in cells.iter().enumerate().rev() {
+            start[*cell as usize] = k as u32;
+        }
+        let mut out_near = vec![Vec::new(); n];
+        for (k, s) in c.sheets.iter().enumerate() {
+            if !s.alive {
+                continue;
+            }
+            let p = s.n.map(|i| c.x[i as usize].as_vec3());
+            let reach = Vec3::splat(REACH);
+            let (lo, hi) = (p[0].min(p[1]).min(p[2]) - reach, p[0].max(p[1]).max(p[2]) + reach);
+            let (a, b) = (key(lo), key(hi));
+            if (b - a).max_element() >= 12 {
+                continue;
+            }
+            let (e0, e1) = (p[1] - p[0], p[2] - p[0]);
+            let nrm = e0.cross(e1).normalize_or_zero();
+            let mut seen: Vec<u32> = vec![];
+            for cx in a.x..=b.x {
+                for cy in a.y..=b.y {
+                    for cz in a.z..=b.z {
+                        let h = mix(bevy_math::IVec3::new(cx, cy, cz)) & bits;
+                        if seen.contains(&h) {
+                            continue;
+                        }
+                        seen.push(h);
+                        let mut j = start[h as usize] as usize;
+                        while j < cells.len() && cells[j].0 == h {
+                            let (_, i, q) = cells[j];
+                            j += 1;
+                            if q.cmplt(lo).any() || q.cmpgt(hi).any() || (q - p[0]).dot(nrm).abs() > REACH || s.n.contains(&i) {
+                                continue;
+                            }
+                            let l = c.lump_of[i as usize];
+                            if l != u32::MAX && l == c.lump_of[s.n[0] as usize] {
+                                continue;
+                            }
+                            if c.node_part[i as usize] == s.part {
+                                let r = s.n.map(|k| c.rest[k as usize]);
+                                let long = r[0].distance_squared(r[1]).max(r[1].distance_squared(r[2])).max(r[2].distance_squared(r[0]));
+                                if ((r[0] + r[1] + r[2]) / 3.0).distance_squared(c.rest[i as usize]) < 1.7 * long {
+                                    continue;
+                                }
+                            }
+                            let d = (q - p[0]).dot(nrm);
+                            let w = crate::coarse::nearest(q, p);
+                            if (p[0] * w.x + p[1] * w.y + p[2] * w.z).distance_squared(q) > REACH * REACH {
+                                continue;
+                            }
+                            let old = prev_near[i as usize].iter().find(|t| t.tri == k as u32);
+                            let t = old.copied().unwrap_or_else(|| {
+                                let full = 0.5 * (c.node_wide[i as usize].max(0.0008) + c.stuff[s.part as usize].thickness.max(0.0008)) + 0.0006;
+                                Touch { tri: k as u32, side: if d < 0.0 { -1.0 } else { 1.0 }, gap: -1.0, full }
+                            });
+                            out_near[i as usize].push(t);
+                        }
+                    }
+                }
+            }
+        }
+        out_near
+    }
+
+    fn assert_near_bit_exact(got: &[Vec<Touch>], want: &[Vec<Touch>]) {
+        assert_eq!(got.len(), want.len());
+        for (i, (g, w)) in got.iter().zip(want).enumerate() {
+            assert_eq!(g.len(), w.len(), "node {i} neighbour count mismatch");
+            assert!(g.windows(2).all(|p| p[0].tri < p[1].tri), "node {i} near not strictly sorted");
+            for (a, b) in g.iter().zip(w) {
+                assert_eq!(
+                    (a.tri, a.side.to_bits(), a.gap.to_bits(), a.full.to_bits()),
+                    (b.tri, b.side.to_bits(), b.gap.to_bits(), b.full.to_bits()),
+                    "node {i} touch mismatch"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn look_around_csr_matches_reference_bit_exact_and_reuses_scratch() {
+        // Combine: (0) fine sheet plate, (1) colliding sheet plate within REACH,
+        // (2) large triangle spanning >32 cells (6x6x1 = 36+ cells to exercise stack+overflow dedup),
+        // (3) solid lump pressing a wall to exercise wall_many scratch reuse.
+        let p0 = Mesh::grid(10, 10, |a, b| Vec3::new(a * 0.20, 0.0, b * 0.20));
+        let p1 = Mesh::grid(10, 10, |a, b| Vec3::new(a * 0.20, 0.004, b * 0.20));
+        let lump_mesh = Mesh::block(Vec3::new(0.06, 0.06, 0.06), 0.03);
+        let mut points = Vec::new();
+        let mut tris = Vec::new();
+        let mut part = Vec::new();
+        let mut add = |m: &Mesh, id: u32, shift: Vec3| {
+            let base = points.len() as u32;
+            points.extend(m.points.iter().map(|&p| p + shift));
+            tris.extend(m.tris.iter().map(|t| t.map(|i| i + base)));
+            part.extend(std::iter::repeat_n(id, m.tris.len()));
+        };
+        add(&p0, 0, Vec3::ZERO);
+        add(&p1, 1, Vec3::ZERO);
+        add(&lump_mesh, 3, Vec3::new(0.10, 0.025, 0.10));
+        // Large triangle spanning ~0.28 m x 0.28 m (~7x7 = 49 > 32 grid cells) near p0/p1.
+        let big_base = points.len() as u32;
+        points.extend([
+            Vec3::new(-0.02, 0.008, -0.02),
+            Vec3::new(0.26, 0.008, -0.02),
+            Vec3::new(-0.02, 0.008, 0.26),
+        ]);
+        tris.push([big_base, big_base + 1, big_base + 2]);
+        part.push(2);
+
+        let mut velocity = vec![Vec3::ZERO; points.len()];
+        for (i, v) in velocity.iter_mut().enumerate() {
+            if i >= p0.points.len() && i < p0.points.len() + p1.points.len() {
+                *v = Vec3::NEG_Y * 6.0;
+            }
+        }
+        let s = Setup {
+            points,
+            tris,
+            part,
+            stuff: vec![
+                Stuff { matter: steel(3.0e8), thickness: 0.001, ..Stuff::default() },
+                Stuff { matter: steel(3.0e8), thickness: 0.001, ..Stuff::default() },
+                Stuff { matter: steel(3.0e8), thickness: 0.0015, ..Stuff::default() },
+                Stuff { matter: steel(3.0e8), thickness: 0.002, solid: Some(5.0), extra: 0.0 },
+            ],
+            velocity,
+            walls: vec![Wall { at: Vec3::NEG_Y * 0.002, normal: Vec3::Y, half: None, velocity: Vec3::ZERO, mass: f32::INFINITY, friction: 0.4 }],
+            dt: 1.5e-6,
+            ..Setup::default()
+        };
+        let mut c = Crash::new(s);
+        let initial_total_near: usize = c.near.iter().map(Vec::len).sum();
+        assert!(initial_total_near > 100, "expected substantial contact pairs, got {initial_total_near}");
+        let expected0 = look_around_reference(&c, &vec![Vec::new(); c.x.len()]);
+        assert_near_bit_exact(&c.near, &expected0);
+
+        // Run steps so touch() populates hits and mutates Touch::gap/side/full, and lean() fills wall_many.
+        for _ in 0..40 {
+            c.step();
+        }
+        let prev_near = c.near.clone();
+        let cells_cap = c.scratch.cells.capacity();
+        let start_cap = c.scratch.start.capacity();
+        let cursor_cap = c.scratch.cursor.capacity();
+        let hash_cap = c.scratch.node_hash.capacity();
+        let wall_cap = c.scratch.wall_many.capacity();
+        let cells_ptr = c.scratch.cells.as_ptr();
+        let start_ptr = c.scratch.start.as_ptr();
+        let wall_ptr = c.scratch.wall_many.as_ptr();
+
+        let expected1 = look_around_reference(&c, &prev_near);
+        c.look_around();
+        assert_near_bit_exact(&c.near, &expected1);
+
+        // Verify steady-state scratch reuse (no reallocations on repeat rebuilds / steps).
+        assert_eq!(c.scratch.cells.capacity(), cells_cap);
+        assert_eq!(c.scratch.cells.as_ptr(), cells_ptr);
+        assert_eq!(c.scratch.start.capacity(), start_cap);
+        assert_eq!(c.scratch.start.as_ptr(), start_ptr);
+        assert_eq!(c.scratch.cursor.capacity(), cursor_cap);
+        assert_eq!(c.scratch.node_hash.capacity(), hash_cap);
+        assert_eq!(c.scratch.wall_many.capacity(), wall_cap);
+        assert_eq!(c.scratch.wall_many.as_ptr(), wall_ptr);
+        assert!(c.scratch.hits.capacity() > 0, "hits scratch should retain capacity after contact steps");
     }
 }

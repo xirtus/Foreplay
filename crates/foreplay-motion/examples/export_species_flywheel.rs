@@ -32,14 +32,16 @@
 //!
 //! Usage:
 //! ```bash
-//! cargo run --release -p foreplay-motion --example export_species_flywheel -- /tmp/species-flywheel-out
+//! cargo run --release -p foreplay-motion --example export_species_flywheel -- --help
+//! cargo run --release -p foreplay-motion --example export_species_flywheel -- --dry-run
 //! cargo run --release -p foreplay-motion --example export_species_flywheel -- --out /tmp/species-flywheel-out
+//! cargo run --release -p foreplay-motion --example export_species_flywheel -- --cephalopods --out /tmp/species-flywheel-out
 //! ```
 
 #![forbid(unsafe_code)]
 
-use bevy_math::{Quat, Vec3, vec3};
-use foreplay_motion::animal::{air, fins, graze, land, pounce, rest, sit, water, wind};
+use bevy_math::{Quat, Vec2, Vec3, vec3};
+use foreplay_motion::animal::{air, arms, fins, graze, jets, land, pounce, rest, sit, water, wind, Ask};
 use foreplay_motion::instinct::{axes, bend, turn};
 use foreplay_motion::rig_instinct::{
     InstinctBus, RIG_INSTINCT_MAGIC, RigChannel, RigClass, RigError, RigInstinct, RigSchema,
@@ -69,12 +71,32 @@ struct Sample {
     x: Vec<f32>,
     y: Vec<f32>,
     target_rots: Vec<Quat>,
+    species: &'static str,
+    regime: &'static str,
+}
+
+#[derive(Clone)]
+struct SpeciesStats {
+    name: &'static str,
+    regime: &'static str,
+    samples: usize,
+    max_joint_delta_deg: f32,
+    max_tip_abs: f32,
+    all_finite: bool,
+}
+
+struct CliArgs {
+    out_dir: PathBuf,
+    dry_run: bool,
+    cephalopods: bool,
+    help: bool,
 }
 
 struct BusMetrics {
     name: String,
     rig_class: RigClass,
     species: Vec<&'static str>,
+    species_stats: Vec<SpeciesStats>,
     regimes: Vec<&'static str>,
     total_samples: usize,
     train_samples: usize,
@@ -117,21 +139,58 @@ impl Rng {
     }
 }
 
-fn parse_out_dir() -> PathBuf {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
-        return PathBuf::from(DEFAULT_OUT);
-    }
-    if args[0] == "--out" {
-        if let Some(p) = args.get(1) {
-            return PathBuf::from(p);
+fn parse_cli_args() -> CliArgs {
+    let mut out_dir = PathBuf::from(DEFAULT_OUT);
+    let mut dry_run = false;
+    let mut cephalopods = false;
+    let mut help = false;
+    let mut iter = std::env::args().skip(1);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "-h" | "--help" => help = true,
+            "--dry-run" | "--verify" => dry_run = true,
+            "--cephalopods" => cephalopods = true,
+            "--all" => cephalopods = true,
+            "--out" => {
+                let p = iter.next().expect("--out requires a directory path");
+                out_dir = PathBuf::from(p);
+            }
+            s if s.starts_with("--out=") => {
+                out_dir = PathBuf::from(&s["--out=".len()..]);
+            }
+            s if s.starts_with('-') => panic!("unknown flag: {s} (use --help)"),
+            s => out_dir = PathBuf::from(s),
         }
-        panic!("--out requires a directory path");
     }
-    if let Some(rest) = args[0].strip_prefix("--out=") {
-        return PathBuf::from(rest);
+    CliArgs {
+        out_dir,
+        dry_run,
+        cephalopods,
+        help,
     }
-    PathBuf::from(&args[0])
+}
+
+fn print_help() {
+    println!(
+        "export_species_flywheel — Pure-Rust MPL-2.0 multi-species FPINST02 flywheel\n\
+         \n\
+         USAGE:\n\
+           export_species_flywheel [OPTIONS] [OUT_DIR]\n\
+         \n\
+         OPTIONS:\n\
+           --out <DIR>       Output directory for *.fpinst02 and flywheel_report.json (default: {DEFAULT_OUT})\n\
+           --dry-run         Validate all datasets (marine 21 + avian 7 + quadruped 5 + cephalopod 6 = 39 species)\n\
+           --verify          Alias for --dry-run (no training or file writes)\n\
+           --cephalopods     Also train & export isolated /rig/custom/cephalopod (cephalopod.fpinst02)\n\
+           --all             Alias for --cephalopods\n\
+           -h, --help        Show this help message and exit\n\
+         \n\
+         BUSES (strictly isolated RigClass, zero cross-regime weight sharing):\n\
+           1. /rig/custom/marine (21 spp): 16 animal::water + 5 animal::fins\n\
+           2. /rig/avian (7 spp): PELICAN, WESTERN_GULL, EAGLE, CROW, CONDOR, OWL, TERN\n\
+           3. /rig/quadruped (5 spp): DOG, HORSE, CAT, DEER, HIPPO\n\
+           4. /rig/custom/cephalopod (6 spp, via --cephalopods or --dry-run): 4 Squid mantle sizes + 2 Octopus sizes"
+    );
 }
 
 fn make_schema(
@@ -187,7 +246,102 @@ fn pack_sample(schema: &RigSchema, root: (Vec3, Quat), tips: &[Vec3], rots: &[Qu
         x,
         y,
         target_rots: rots.iter().map(|q| q.normalize()).collect(),
+        species: "unspecified",
+        regime: "unspecified",
     }
+}
+
+fn pack_tagged_sample(
+    schema: &RigSchema,
+    root: (Vec3, Quat),
+    tips: &[Vec3],
+    rots: &[Quat],
+    species: &'static str,
+    regime: &'static str,
+) -> Sample {
+    let mut s = pack_sample(schema, root, tips, rots);
+    s.species = species;
+    s.regime = regime;
+    s
+}
+
+fn tag_new_samples(samples: &mut [Sample], start: usize, species: &'static str, regime: &'static str) {
+    for s in &mut samples[start..] {
+        s.species = species;
+        s.regime = regime;
+    }
+}
+
+fn compute_and_verify_species_stats(
+    bus_name: &str,
+    schema: &RigSchema,
+    expected_species: &[&'static str],
+    samples: &[Sample],
+) -> Result<Vec<SpeciesStats>, String> {
+    if !schema.is_valid() {
+        return Err(format!("{bus_name}: invalid schema"));
+    }
+    let mut stats = Vec::with_capacity(expected_species.len());
+    for &sp in expected_species {
+        let mut count = 0usize;
+        let mut all_finite = true;
+        let mut max_tip_abs = 0.0f32;
+        let mut max_delta_deg = 0.0f32;
+        let mut regime: &'static str = "unknown";
+        let mut first_rots: Option<&[Quat]> = None;
+
+        for s in samples.iter().filter(|s| s.species == sp) {
+            if count == 0 {
+                regime = s.regime;
+                first_rots = Some(&s.target_rots);
+            }
+            count += 1;
+            if !s.x.iter().all(|v| v.is_finite())
+                || !s.y.iter().all(|v| v.is_finite())
+                || !s.target_rots.iter().all(|q| q.is_finite())
+            {
+                all_finite = false;
+            }
+            // Tip offsets live in x[7..] (root pos 3 + root quat 4 + 3*tip_count).
+            for &v in s.x.iter().skip(7) {
+                if v.is_finite() {
+                    max_tip_abs = max_tip_abs.max(v.abs());
+                } else {
+                    max_tip_abs = f32::INFINITY;
+                }
+            }
+            if let Some(ref0) = first_rots {
+                for (a, b) in ref0.iter().zip(&s.target_rots) {
+                    max_delta_deg = max_delta_deg.max(geodesic_deg(*a, *b));
+                }
+            }
+        }
+        if count == 0 {
+            return Err(format!("{bus_name}: species {sp} produced 0 samples"));
+        }
+        if !all_finite {
+            return Err(format!("{bus_name}: species {sp} contains non-finite values"));
+        }
+        if max_delta_deg < 1.0 {
+            return Err(format!(
+                "{bus_name}: species {sp} has flat/static pose delta {max_delta_deg:.3}° (< 1.0°)"
+            ));
+        }
+        if !max_tip_abs.is_finite() || max_tip_abs > 50.0 {
+            return Err(format!(
+                "{bus_name}: species {sp} tip bound exceeded ({max_tip_abs:.2})"
+            ));
+        }
+        stats.push(SpeciesStats {
+            name: sp,
+            regime,
+            samples: count,
+            max_joint_delta_deg: max_delta_deg,
+            max_tip_abs,
+            all_finite,
+        });
+    }
+    Ok(stats)
 }
 
 /// Pure-Rust deterministic Xavier + shuffled mini-batch Adam trainer with
@@ -513,17 +667,25 @@ fn build_marine_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<&'s
     let mut species_names = Vec::new();
     let mut samples = Vec::new();
 
-    // 8 real swimmers from `animal::water` covering dorsoventral flukes,
-    // carangiform/thunniform cruising, anguilliform undulation, and soft breathing.
-    let swimmers: [(&str, &water::Way, f32); 8] = [
-        ("bottlenose_dolphin", &water::BOTTLENOSE, 2.5),
-        ("orca", &water::ORCA, 6.2),
-        ("blue_whale", &water::BLUE_WHALE, 22.0),
-        ("white_shark", &water::WHITE_SHARK, 4.2),
-        ("tuna", &water::TUNA, 1.4),
-        ("trout", &water::TROUT, 0.45),
-        ("eel", &water::EEL, 0.9),
-        ("anglerfish", &water::ANGLERFISH, 0.35),
+    // 16 real swimmers from `animal::water` covering dorsoventral flukes,
+    // carangiform/thunniform/subcarangiform cruising, anguilliform undulation, and soft breathing.
+    let swimmers: [(&str, &water::Way, f32, &str); 16] = [
+        ("bottlenose_dolphin", &water::BOTTLENOSE, 2.5, "dorsoventral_fluke"),
+        ("orca", &water::ORCA, 6.2, "dorsoventral_fluke"),
+        ("blue_whale", &water::BLUE_WHALE, 22.0, "dorsoventral_fluke"),
+        ("humpback", &water::HUMPBACK, 14.0, "dorsoventral_fluke"),
+        ("sperm_whale", &water::SPERM_WHALE, 15.0, "dorsoventral_fluke"),
+        ("manatee", &water::MANATEE, 3.3, "dorsoventral_fluke"),
+        ("white_shark", &water::WHITE_SHARK, 4.2, "carangiform"),
+        ("whale_shark", &water::WHALE_SHARK, 9.5, "subcarangiform"),
+        ("reef_shark", &water::REEF_SHARK, 1.8, "carangiform"),
+        ("leopard_shark", &water::LEOPARD_SHARK, 1.4, "anguilliform"),
+        ("tuna", &water::TUNA, 1.4, "thunniform"),
+        ("marlin", &water::MARLIN, 3.2, "thunniform"),
+        ("trout", &water::TROUT, 0.45, "subcarangiform"),
+        ("salmon", &water::SALMON, 0.78, "subcarangiform"),
+        ("eel", &water::EEL, 0.9, "anguilliform"),
+        ("anglerfish", &water::ANGLERFISH, 0.35, "rest_breathe"),
     ];
 
     // (want_bl_s, yaw_rad_s, tilt_rad_s, hurry, steps, is_breach, is_rest)
@@ -543,8 +705,9 @@ fn build_marine_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<&'s
         (0.10, -0.08, -0.10, false, 24, false, false), // glide
     ];
 
-    for (name, way, long) in swimmers {
+    for (name, way, long, swim_regime) in swimmers {
         species_names.push(name);
+        let sp_start = samples.len();
         let rest_pts: Vec<Vec3> = MARINE_JOINTS
             .iter()
             .map(|&x| Vec3::Z * (MARINE_JOINTS[0] - x) * long)
@@ -617,20 +780,24 @@ fn build_marine_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<&'s
                     let tail = chain[4].1 * inv_norm;
                     let tip_l = (root.1 + (root.0 * fin_l) * Vec3::X * 0.26 * long) * inv_norm;
                     let tip_r = (root.1 + (root.0 * fin_r) * (-Vec3::X) * 0.26 * long) * inv_norm;
-                    samples.push(pack_sample(
+                    samples.push(pack_tagged_sample(
                         &schema,
                         (root.1 * inv_norm, root.0),
                         &[snout, mid, tail, tip_l, tip_r],
                         &rel_rots,
+                        name,
+                        swim_regime,
                     ));
                 }
             }
         }
+        tag_new_samples(&mut samples, sp_start, name, swim_regime);
     }
 
     // Mobuliform wing-swimmers from `animal::fins` (`MANTA`, `BAT_RAY`).
     for (name, way) in [("manta_ray", &fins::MANTA), ("bat_ray", &fins::BAT_RAY)] {
         species_names.push(name);
+        let sp_start = samples.len();
         let mut ride = fins::Ride::default();
         let fold_pos = [0.15, 0.27, 0.38];
         for c in 0..72 {
@@ -681,11 +848,13 @@ fn build_marine_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<&'s
                 &rel_rots,
             ));
         }
+        tag_new_samples(&mut samples, sp_start, name, "mobuliform");
     }
 
     // Rajiform rim-wave swimmer (`STINGRAY`).
     species_names.push("stingray");
     {
+        let sp_start = samples.len();
         let mut ride = fins::Ride::default();
         for c in 0..72 {
             let regime = c % 9;
@@ -732,11 +901,13 @@ fn build_marine_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<&'s
                 &rel_rots,
             ));
         }
+        tag_new_samples(&mut samples, sp_start, "stingray", "rajiform");
     }
 
     // Chelonid & otariid figure-8 oar swimmers (`GREEN_TURTLE`, `SEA_LION`).
     for (name, way) in [("green_turtle", &fins::GREEN_TURTLE), ("sea_lion", &fins::SEA_LION)] {
         species_names.push(name);
+        let sp_start = samples.len();
         let mut ride = fins::Ride::default();
         for c in 0..72 {
             let regime = c % 9;
@@ -787,6 +958,7 @@ fn build_marine_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<&'s
                 &rel_rots,
             ));
         }
+        tag_new_samples(&mut samples, sp_start, name, "oar_figure8");
     }
 
     (schema, samples, species_names, regimes)
@@ -853,6 +1025,7 @@ fn build_avian_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<&'st
 
     for (b_idx, (name, way, span)) in birds.iter().enumerate() {
         species_names.push(*name);
+        let sp_start = samples.len();
         let half = 0.5 * span;
         let wing = air::Wing {
             bones: [0.30 * half, 0.32 * half, 0.38 * half],
@@ -998,6 +1171,7 @@ fn build_avian_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<&'st
                 ));
             }
         }
+        tag_new_samples(&mut samples, sp_start, *name, "avian_flight");
     }
 
     (schema, samples, species_names, regimes)
@@ -1061,6 +1235,7 @@ fn build_quadruped_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<
         quadrupeds.iter().enumerate()
     {
         species_names.push(*name);
+        let sp_start = samples.len();
         let froude_scale = (9.81 * hip_h).sqrt();
         let inv_norm = 1.2 / hip_h;
         let springs = pounce::Springs::of(*hip_h);
@@ -1441,6 +1616,194 @@ fn build_quadruped_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<
                 ));
             }
         }
+        let q_regime = if *is_feline {
+            "feline_rotary"
+        } else if is_rotary {
+            "rotary_gait"
+        } else {
+            "diagonal_gait"
+        };
+        tag_new_samples(&mut samples, sp_start, *name, q_regime);
+    }
+
+    (schema, samples, species_names, regimes)
+}
+
+/// Bus 4 (strictly isolated): `/rig/custom/cephalopod` — `animal::jets::Squid` + `animal::arms::Octopus`.
+///
+/// Kept on its own `RigClass::Custom("cephalopod")` bus so pulsed jet propulsion,
+/// reversible arms-first / tail-first locomotion, mantle breathing, and soft
+/// 8-arm crawling never blur with `/rig/custom/marine`'s carangiform/fluke regimes.
+fn build_cephalopod_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<&'static str>) {
+    let schema = make_schema(
+        RigClass::Custom("cephalopod".into()),
+        "Root",
+        1.0,
+        &["TipMantle", "TipArmFront", "TipArmBack", "TipLeft", "TipRight"],
+        &[
+            ("Mantle", "Root"),
+            ("Siphon", "Root"),
+            ("Fin.L", "Mantle"),
+            ("Fin.R", "Mantle"),
+            ("ArmSet.L", "Root"),
+            ("ArmSet.R", "Root"),
+        ],
+    );
+    let regimes = vec![
+        "hover_breathe",
+        "fin_cruise_arms_first",
+        "jet_tail_first",
+        "jet_escape",
+        "turn_bank",
+        "climb_dive",
+        "tentacle_strike",
+        "octo_crawl",
+        "octo_swim",
+        "octo_jet_escape",
+        "octo_reach",
+    ];
+    let mut species_names = Vec::new();
+    let mut samples = Vec::new();
+
+    // 4 real squid mantle-length regimes from `animal::jets::Squid`.
+    let squids: [(&str, f32, f32); 4] = [
+        ("brief_squid", 0.08, 0.13),
+        ("market_squid", 0.12, 0.31),
+        ("veined_squid", 0.58, 0.57),
+        ("humboldt_squid", 0.80, 0.79),
+    ];
+
+    for (name, long, own) in squids {
+        species_names.push(name);
+        let sp_start = samples.len();
+        let mut sq = jets::Squid::new(long, Vec3::ZERO, 0.0, own);
+        let r = sq.rates();
+        let inv_norm = 1.0 / long;
+        let dt = 0.05;
+
+        // (vel_dir * speed_frac, face_offset, hurry, trigger_strike, steps)
+        let cases: [(Vec3, Option<Vec3>, bool, bool, usize); 7] = [
+            (vec3(0.0, 0.0, 0.08 * r.steady), None, false, false, 16),                 // hover_breathe
+            (vec3(0.0, 0.0, 0.45 * r.turns_round), Some(vec3(0.0, 0.0, 2.0)), false, false, 16), // fin_cruise_arms_first
+            (vec3(0.0, 0.0, -0.85 * r.steady), None, false, false, 16),                // jet_tail_first
+            (vec3(0.0, 0.05, -0.95 * r.dash), None, true, false, 16),                  // jet_escape
+            (vec3(0.6 * r.steady, 0.0, 0.4 * r.steady), Some(vec3(1.5, 0.0, 1.0)), false, false, 16), // turn_bank
+            (vec3(0.0, 0.7 * r.steady, -0.3 * r.steady), None, false, false, 16),      // climb_dive
+            (vec3(0.0, 0.0, 0.30 * r.turns_round), Some(vec3(0.0, 0.0, 1.2)), false, true, 16), // tentacle_strike
+        ];
+
+        for &(go, face_off, hurry, do_strike, steps) in &cases {
+            if do_strike {
+                let _ = sq.strike();
+            }
+            for step_i in 0..steps {
+                let face = face_off.map(|o| sq.at + o);
+                sq.go(dt, go, face, hurry);
+                if step_i >= 2 && step_i % 2 == 0 {
+                    let h = sq.held();
+                    let root_q = sq.turn.normalize();
+                    let mantle_q = (Quat::from_rotation_x(0.18 * (1.0 - h.wide))
+                        * Quat::from_rotation_z(0.12 * h.side))
+                    .normalize();
+                    let siphon_q = Quat::from_rotation_x(h.aim).normalize();
+                    let fin_l = (Quat::from_rotation_z(h.beat * (1.0 - 0.7 * h.wrap))
+                        * Quat::from_rotation_x(0.35 * (h.wave * TAU).sin()))
+                    .normalize();
+                    let fin_r = (Quat::from_rotation_z(-h.beat * (1.0 - 0.7 * h.wrap))
+                        * Quat::from_rotation_x(0.35 * (h.wave * TAU).sin()))
+                    .normalize();
+                    let arm_l = (Quat::from_rotation_x(h.sag + h.drift[0].y)
+                        * Quat::from_rotation_y(h.side + h.flare * 0.65 + h.drift[0].x))
+                    .normalize();
+                    let arm_r = (Quat::from_rotation_x(h.sag + h.drift[1].y)
+                        * Quat::from_rotation_y(h.side - h.flare * 0.65 + h.drift[1].x))
+                    .normalize();
+                    let tip_mantle = (root_q * mantle_q) * vec3(0.0, 0.55, 0.0);
+                    let arm_reach = 0.85 + 0.55 * h.strike;
+                    let tip_front = (root_q * arm_l) * vec3(0.08, -arm_reach, 0.12 * h.flare);
+                    let tip_back = (root_q * arm_r) * vec3(-0.08, -arm_reach, -0.12 * h.flare);
+                    let tip_l = (root_q * fin_l) * vec3(0.45 * h.wide, 0.35, 0.0);
+                    let tip_r = (root_q * fin_r) * vec3(-0.45 * h.wide, 0.35, 0.0);
+                    let root_pos = sq.at * inv_norm * 0.1;
+                    samples.push(pack_tagged_sample(
+                        &schema,
+                        (root_pos, root_q),
+                        &[tip_mantle, tip_front, tip_back, tip_l, tip_r],
+                        &[mantle_q, siphon_q, fin_l, fin_r, arm_l, arm_r],
+                        name,
+                        "jet_squid",
+                    ));
+                }
+            }
+        }
+        tag_new_samples(&mut samples, sp_start, name, "jet_squid");
+    }
+
+    // 2 real octopus body-size regimes from `animal::arms::Octopus`.
+    let octos: [(&str, f32, f32, f32); 2] = [
+        ("common_octopus", 0.45, 0.18, 0.23),
+        ("giant_pacific_octopus", 0.95, 0.35, 0.61),
+    ];
+
+    for (name, arm_long, body_len, own) in octos {
+        species_names.push(name);
+        let sp_start = samples.len();
+        let mut octo = arms::Octopus::new(arms::eight(arm_long, body_len), body_len, vec3(0.0, 0.12, 0.0), 0.0, own);
+        let ground = |_p: Vec2| 0.0f32;
+        octo.sits(ground);
+        let inv_norm = 1.0 / arm_long;
+        let dt = 0.05;
+
+        // (target_offset, hurry, reach_arm, steps)
+        let cases: [(Vec3, bool, Option<Vec3>, usize); 4] = [
+            (vec3(0.8 * body_len, 0.10 * body_len, 0.6 * body_len), false, None, 20),       // octo_crawl
+            (vec3(0.5 * body_len, 2.8 * body_len, 1.8 * body_len), false, None, 20),        // octo_swim
+            (vec3(-2.5 * body_len, 2.5 * body_len, -1.5 * body_len), true, None, 20),       // octo_jet_escape
+            (vec3(0.2 * body_len, 0.2 * body_len, 0.2 * body_len), false, Some(vec3(0.6 * arm_long, 0.2 * arm_long, 0.7 * arm_long)), 20), // octo_reach
+        ];
+
+        for &(off, hurry, reach_pt, steps) in &cases {
+            octo.reach(0, reach_pt);
+            for step_i in 0..steps {
+                let (_, trunk_at) = octo.trunk();
+                octo.step(
+                    dt,
+                    Ask {
+                        place: trunk_at + off,
+                        hurry,
+                    },
+                    ground,
+                );
+                if step_i >= 2 && step_i % 2 == 0 {
+                    let (trunk_q, pos) = octo.trunk();
+                    let arm0 = octo.arm(0);
+                    let arm1 = octo.arm(1);
+                    let arm2 = octo.arm(2);
+                    let arm3 = octo.arm(3);
+                    let mantle_q = Quat::from_rotation_x(0.25 * (1.0 - octo.full().clamp(-1.5, 1.0))).normalize();
+                    let siphon_q = octo.aim().normalize();
+                    let fin_l = Quat::from_rotation_z(0.28 * octo.closes()).normalize();
+                    let fin_r = Quat::from_rotation_z(-0.28 * octo.closes()).normalize();
+                    let arm_l = (trunk_q.inverse() * arm0[arm0.len() / 2].turn).normalize();
+                    let arm_r = (trunk_q.inverse() * arm1[arm1.len() / 2].turn).normalize();
+                    let tip_mantle = mantle_q * vec3(0.0, 0.35 * body_len * inv_norm, -0.25 * body_len * inv_norm);
+                    let tip_front = (arm0.last().map(|b| b.at).unwrap_or(pos) - pos) * inv_norm;
+                    let tip_back = (arm3.last().map(|b| b.at).unwrap_or(pos) - pos) * inv_norm;
+                    let tip_l = (arm2.last().map(|b| b.at).unwrap_or(pos) - pos) * inv_norm;
+                    let tip_r = (arm1.last().map(|b| b.at).unwrap_or(pos) - pos) * inv_norm;
+                    let root_pos = (pos - vec3(pos.x, 0.0, pos.z)) * inv_norm;
+                    samples.push(pack_tagged_sample(
+                        &schema,
+                        (root_pos, trunk_q.normalize()),
+                        &[tip_mantle, tip_front, tip_back, tip_l, tip_r],
+                        &[mantle_q, siphon_q, fin_l, fin_r, arm_l, arm_r],
+                        name,
+                        "soft_octopus",
+                    ));
+                }
+            }
+        }
+        tag_new_samples(&mut samples, sp_start, name, "soft_octopus");
     }
 
     (schema, samples, species_names, regimes)
@@ -1448,7 +1811,7 @@ fn build_quadruped_dataset() -> (RigSchema, Vec<Sample>, Vec<&'static str>, Vec<
 
 /// Verifies full 3x3 cross-class rejection (zero bone mutation on every mismatch)
 /// plus `predict_checked`, `InstinctBus` schema-hash check, and mute isolation.
-fn verify_class_isolation(nets: &[RigInstinct; 3]) -> (bool, usize, usize) {
+fn verify_class_isolation(nets: &[RigInstinct]) -> (bool, usize, usize) {
     // Adversarial skeleton deliberately shares ALL bone names so only RigClass stops bleed!
     let mut names = vec!["Root".to_string()];
     for net in nets {
@@ -1566,7 +1929,9 @@ fn verify_class_isolation(nets: &[RigInstinct; 3]) -> (bool, usize, usize) {
         Err(RigError::ClassMismatch { .. })
     ));
 
-    (rejects == 6 && allows == 3, rejects, allows)
+    let expected_allows = nets.len();
+    let expected_rejects = nets.len() * nets.len().saturating_sub(1);
+    (rejects == expected_rejects && allows == expected_allows, rejects, allows)
 }
 
 fn json_string_array(items: &[&str]) -> String {
@@ -1585,13 +1950,24 @@ fn write_report(
     let total_samples: usize = metrics.iter().map(|m| m.total_samples).sum();
     let mut buses_json = Vec::new();
     for m in metrics {
+        let details: Vec<String> = m
+            .species_stats
+            .iter()
+            .map(|st| {
+                format!(
+                    "{{\"name\":\"{}\",\"regime\":\"{}\",\"samples\":{},\"max_joint_delta_deg\":{:.2},\"max_tip_abs\":{:.3},\"all_finite\":{}}}",
+                    st.name, st.regime, st.samples, st.max_joint_delta_deg, st.max_tip_abs, st.all_finite
+                )
+            })
+            .collect();
         buses_json.push(format!(
-            "    {{\n      \"namespace\": \"{}\",\n      \"rig_class\": \"{}\",\n      \"file\": \"{}\",\n      \"species_count\": {},\n      \"species\": {},\n      \"regimes\": {},\n      \"samples_total\": {},\n      \"samples_train\": {},\n      \"samples_holdout\": {},\n      \"schema_hash\": \"{:016x}\",\n      \"fpinst02_bytes\": {},\n      \"roundtrip_ok\": {},\n      \"train_rms_6d\": {:.6},\n      \"holdout_rms_6d\": {:.6},\n      \"holdout_mean_deg\": {:.3},\n      \"holdout_p95_deg\": {:.3},\n      \"baseline_holdout_mean_deg\": {:.3},\n      \"train_ms\": {:.2}\n    }}",
+            "    {{\n      \"namespace\": \"{}\",\n      \"rig_class\": \"{}\",\n      \"file\": \"{}\",\n      \"species_count\": {},\n      \"species\": {},\n      \"species_details\": [{}],\n      \"regimes\": {},\n      \"samples_total\": {},\n      \"samples_train\": {},\n      \"samples_holdout\": {},\n      \"schema_hash\": \"{:016x}\",\n      \"fpinst02_bytes\": {},\n      \"roundtrip_ok\": {},\n      \"train_rms_6d\": {:.6},\n      \"holdout_rms_6d\": {:.6},\n      \"holdout_mean_deg\": {:.3},\n      \"holdout_p95_deg\": {:.3},\n      \"baseline_holdout_mean_deg\": {:.3},\n      \"train_ms\": {:.2}\n    }}",
             m.name,
             m.rig_class.as_label(),
             m.file_name,
             m.species.len(),
             json_string_array(&m.species),
+            details.join(", "),
             json_string_array(&m.regimes),
             m.total_samples,
             m.train_samples,
@@ -1609,7 +1985,7 @@ fn write_report(
     }
 
     let report = format!(
-        "{{\n  \"version\": 2,\n  \"format\": \"FPINST02\",\n  \"license\": \"MPL-2.0\",\n  \"third_party_data\": false,\n  \"cross_species_weight_sharing\": false,\n  \"hidden\": {},\n  \"epochs\": {},\n  \"batch_size\": {},\n  \"notes\": [\"animal::land has no WOLF constant; quadruped bus uses verified DOG, HORSE, CAT, DEER, HIPPO\"],\n  \"totals\": {{\n    \"buses\": {},\n    \"species\": {},\n    \"samples\": {}\n  }},\n  \"class_isolation\": {{\n    \"passed\": {},\n    \"diagonal_allows\": {},\n    \"off_diagonal_rejects\": {},\n    \"zero_mutation_on_reject\": true,\n    \"hash_mismatch_rejected\": true,\n    \"mute_rejected\": true\n  }},\n  \"buses\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"version\": 3,\n  \"format\": \"FPINST02\",\n  \"license\": \"MPL-2.0\",\n  \"third_party_data\": false,\n  \"cross_species_weight_sharing\": false,\n  \"hidden\": {},\n  \"epochs\": {},\n  \"batch_size\": {},\n  \"notes\": [\"animal::land has no WOLF constant; quadruped bus uses verified DOG, HORSE, CAT, DEER, HIPPO\", \"marine bus expanded to 16 animal::water + 5 animal::fins = 21 species\", \"cephalopods use isolated /rig/custom/cephalopod bus (--cephalopods) to avoid blurring jet/soft-arm regimes with fish/cetaceans\"],\n  \"totals\": {{\n    \"buses\": {},\n    \"species\": {},\n    \"samples\": {}\n  }},\n  \"class_isolation\": {{\n    \"passed\": {},\n    \"diagonal_allows\": {},\n    \"off_diagonal_rejects\": {},\n    \"zero_mutation_on_reject\": true,\n    \"hash_mismatch_rejected\": true,\n    \"mute_rejected\": true\n  }},\n  \"buses\": [\n{}\n  ]\n}}\n",
         HIDDEN,
         EPOCHS,
         BATCH_SIZE,
@@ -1628,23 +2004,26 @@ fn write_report(
 }
 
 fn main() {
-    let out_dir = parse_out_dir();
-    fs::create_dir_all(&out_dir).expect("create output directory");
+    let cli = parse_cli_args();
+    if cli.help {
+        print_help();
+        return;
+    }
 
     let (marine_schema, marine_samples, marine_species, marine_regimes) = build_marine_dataset();
     let (avian_schema, avian_samples, avian_species, avian_regimes) = build_avian_dataset();
     let (quad_schema, quad_samples, quad_species, quad_regimes) = build_quadruped_dataset();
 
-    let jobs = [
+    let mut jobs = vec![
         (
             "marine.fpinst02",
             marine_schema,
             marine_samples,
             marine_species,
             marine_regimes,
-            0xA11A_0002_u64,
+            0xA11A_0003_u64,
             BASELINE_MARINE_DEG,
-            "MPL-2.0 synthetic open flywheel v2: animal::water + animal::fins (zero third-party data)",
+            "MPL-2.0 synthetic open flywheel v3: 16 animal::water + 5 animal::fins (zero third-party data)",
         ),
         (
             "avian.fpinst02",
@@ -1654,7 +2033,7 @@ fn main() {
             avian_regimes,
             0xB22B_0002_u64,
             BASELINE_AVIAN_DEG,
-            "MPL-2.0 synthetic open flywheel v2: animal::air + animal::wind (zero third-party data)",
+            "MPL-2.0 synthetic open flywheel v3: animal::air + animal::wind (zero third-party data)",
         ),
         (
             "quadruped.fpinst02",
@@ -1664,14 +2043,67 @@ fn main() {
             quad_regimes,
             0xC33C_0002_u64,
             BASELINE_QUADRUPED_DEG,
-            "MPL-2.0 synthetic open flywheel v2: animal::land + pounce + rest + graze + sit (zero third-party data)",
+            "MPL-2.0 synthetic open flywheel v3: animal::land + pounce + rest + graze + sit (zero third-party data)",
         ),
     ];
 
-    let mut trained_nets = Vec::with_capacity(3);
-    let mut metrics = Vec::with_capacity(3);
+    if cli.cephalopods || cli.dry_run {
+        let (ceph_schema, ceph_samples, ceph_species, ceph_regimes) = build_cephalopod_dataset();
+        jobs.push((
+            "cephalopod.fpinst02",
+            ceph_schema,
+            ceph_samples,
+            ceph_species,
+            ceph_regimes,
+            0xD44D_0001_u64,
+            0.0,
+            "MPL-2.0 synthetic open flywheel v3: animal::jets::Squid + animal::arms::Octopus (isolated bus)",
+        ));
+    }
 
-    for (file_name, schema, samples, species, regimes, seed, baseline_deg, sources) in jobs {
+    // Per-species finite, non-flat joint delta, and tip-bound self-check across every bus.
+    let mut all_stats = Vec::with_capacity(jobs.len());
+    let mut total_species = 0usize;
+    let mut total_samples = 0usize;
+    for (_, schema, samples, species, _, _, _, _) in &jobs {
+        let st = compute_and_verify_species_stats(&schema.namespace, schema, species, samples)
+            .unwrap_or_else(|e| panic!("species self-check failed: {e}"));
+        total_species += st.len();
+        total_samples += samples.len();
+        all_stats.push(st);
+    }
+
+    if cli.dry_run {
+        for ((_, schema, samples, _, regimes, _, _, _), stats) in jobs.iter().zip(&all_stats) {
+            println!(
+                "[dry-run {}] species={} regimes={} samples={} all_finite=true",
+                schema.namespace,
+                stats.len(),
+                regimes.len(),
+                samples.len()
+            );
+            for s in stats {
+                println!(
+                    "  - {:<22} regime={:<18} samples={:>4} max_delta={:>6.1}° max_tip={:>5.2} finite={}",
+                    s.name, s.regime, s.samples, s.max_joint_delta_deg, s.max_tip_abs, s.all_finite
+                );
+            }
+        }
+        println!(
+            "DRY-RUN PASS: buses={} species={total_species} samples={total_samples} (no files written)",
+            jobs.len()
+        );
+        return;
+    }
+
+    fs::create_dir_all(&cli.out_dir).expect("create output directory");
+
+    let mut trained_nets = Vec::with_capacity(jobs.len());
+    let mut metrics = Vec::with_capacity(jobs.len());
+
+    for ((file_name, schema, samples, species, regimes, seed, baseline_deg, sources), species_stats) in
+        jobs.into_iter().zip(all_stats)
+    {
         let total_samples = samples.len();
         let (net, train_n, hold_n, train_rms, hold_rms, hold_deg, hold_p95, train_ms) =
             train_rig_instinct(schema, &samples, HIDDEN, EPOCHS, LR, seed, sources);
@@ -1682,7 +2114,7 @@ fn main() {
         assert_eq!(decoded, net, "FPINST02 round-trip mismatch");
         assert_eq!(decoded.schema_hash(), net.schema_hash());
 
-        let out_path = out_dir.join(file_name);
+        let out_path = cli.out_dir.join(file_name);
         fs::write(&out_path, &bytes).expect("write FPINST02 file");
 
         println!(
@@ -1707,6 +2139,7 @@ fn main() {
             name: net.namespace().to_string(),
             rig_class: net.rig_class().clone(),
             species,
+            species_stats,
             regimes,
             total_samples,
             train_samples: train_n,
@@ -1725,13 +2158,14 @@ fn main() {
         trained_nets.push(net);
     }
 
-    let net_arr: [RigInstinct; 3] = trained_nets.try_into().expect("3 isolated buses");
-    let (isolation_ok, rejects, allows) = verify_class_isolation(&net_arr);
+    let (isolation_ok, rejects, allows) = verify_class_isolation(&trained_nets);
     assert!(isolation_ok, "class isolation verification failed");
 
-    let report_path = write_report(&out_dir, &metrics, isolation_ok, rejects, allows);
+    let expected_allows = trained_nets.len();
+    let expected_rejects = trained_nets.len() * trained_nets.len().saturating_sub(1);
+    let report_path = write_report(&cli.out_dir, &metrics, isolation_ok, rejects, allows);
     println!(
-        "ISOLATION PASS: allows={allows}/3 rejects={rejects}/6 zero_mutation=true report={}",
+        "ISOLATION PASS: allows={allows}/{expected_allows} rejects={rejects}/{expected_rejects} zero_mutation=true report={}",
         report_path.display()
     );
 }

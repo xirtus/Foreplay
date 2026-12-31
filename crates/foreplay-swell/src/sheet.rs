@@ -63,6 +63,9 @@ fn smooth(a: f64, b: f64, x: f64) -> f64 {
 /// Places of the crest, the lip and the trough as indices into the surface.
 fn marks(s: &[Drop]) -> [usize; 3] {
     let n = s.len();
+    if n < 3 {
+        return [0, n.saturating_sub(1), n.saturating_sub(1)];
+    }
     let crest = (0..n).max_by(|&a, &b| s[a].y.total_cmp(&s[b].y)).unwrap_or(0);
     // the lip is where the surface points straight down: first place past the crest where x turns back,
     // or while nothing has turned over yet, the steepest place
@@ -74,7 +77,7 @@ fn marks(s: &[Drop]) -> [usize; 3] {
         }
     }
     let steep = |i: usize| (s[i + 1].y - s[i - 1].y) / (s[i + 1].x - s[i - 1].x).max(1e-9);
-    let lip = lip.unwrap_or_else(|| (crest + 1..n - 1).min_by(|&a, &b| steep(a).total_cmp(&steep(b))).unwrap_or(crest + 1));
+    let lip = lip.unwrap_or_else(|| (crest + 1..n - 1).min_by(|&a, &b| steep(a).total_cmp(&steep(b))).unwrap_or((crest + 1).min(n - 1)));
     // the lowest water in front of the wave, but no more than a few depths away
     let trough = (lip..n).filter(|&i| s[i].x < s[lip].x + 2.4).min_by(|&a, &b| s[a].y.total_cmp(&s[b].y)).unwrap_or(n - 1);
     [crest, lip, trough]
@@ -108,6 +111,9 @@ fn lay(s: &[Drop], shift: f64) -> Vec<Rung> {
     let [c, l, r] = marks(s);
     // the top and the bottom of a smooth curve lie between points
     let peak = |i: usize| {
+        if i == 0 || i + 1 >= s.len() {
+            return t[i];
+        }
         let (a, b, c) = (s[i - 1].y, s[i].y, s[i + 1].y);
         let q = a - 2.0 * b + c;
         let o = if q.abs() > 1e-12 { (0.5 * (a - c) / q).clamp(-0.5, 0.5) } else { 0.0 };
@@ -206,11 +212,53 @@ impl Sheet {
     /// The wave at an age and a rung, both between whole numbers too.
     #[must_use]
     pub fn at(&self, age: f32, rung: f32) -> Rung {
-        let a = ((age - self.from) / (self.to - self.from)).clamp(0.0, 1.0) * (AGES - 1) as f32;
-        let r = rung.clamp(0.0, (RUNGS - 1) as f32);
-        let (a0, r0) = ((a as usize).min(AGES - 2), (r as usize).min(RUNGS - 2));
-        let g = |i: usize, j: usize| &self.rungs[i * RUNGS + j];
-        mix(&mix(g(a0, r0), g(a0, r0 + 1), r - r0 as f32), &mix(g(a0 + 1, r0), g(a0 + 1, r0 + 1), r - r0 as f32), a - a0 as f32)
+        if self.rungs.len() < AGES * RUNGS {
+            return Rung::default();
+        }
+        let (row0, row1, fa) = self.age_rows(age);
+        Self::at_rows(row0, row1, fa, rung)
+    }
+
+    /// Pre-resolves the two age rows and interpolation weight for repeated rung queries at fixed `(x, t)`.
+    #[inline]
+    pub(crate) fn age_rows(&self, age: f32) -> (&[Rung], &[Rung], f32) {
+        let span = self.to - self.from;
+        let a = if age.is_finite() && span.is_finite() && span.abs() > 1e-12 {
+            ((age - self.from) / span).clamp(0.0, 1.0) * (AGES - 1) as f32
+        } else {
+            0.0
+        };
+        let a0 = (a as usize).min(AGES - 2);
+        let fa = a - a0 as f32;
+        let r0 = &self.rungs[a0 * RUNGS..(a0 + 1) * RUNGS];
+        let r1 = &self.rungs[(a0 + 1) * RUNGS..(a0 + 2) * RUNGS];
+        (r0, r1, fa)
+    }
+
+    /// Interpolates all [`Rung`] fields from pre-resolved age rows.
+    #[inline]
+    pub(crate) fn at_rows(row0: &[Rung], row1: &[Rung], fa: f32, rung: f32) -> Rung {
+        let r = if rung.is_finite() { rung.clamp(0.0, (RUNGS - 1) as f32) } else { 0.0 };
+        let r0 = (r as usize).min(RUNGS - 2);
+        let fr = r - r0 as f32;
+        mix(&mix(&row0[r0], &row0[r0 + 1], fr), &mix(&row1[r0], &row1[r0 + 1], fr), fa)
+    }
+
+    /// Interpolates `(x, y)` only from pre-resolved age rows.
+    #[inline]
+    pub(crate) fn xy_at_rows(row0: &[Rung], row1: &[Rung], fa: f32, rung: f32) -> (f32, f32) {
+        let r = if rung.is_finite() { rung.clamp(0.0, (RUNGS - 1) as f32) } else { 0.0 };
+        let r0 = (r as usize).min(RUNGS - 2);
+        let fr = r - r0 as f32;
+        let p0 = row0[r0];
+        let p1 = row0[r0 + 1];
+        let q0 = row1[r0];
+        let q1 = row1[r0 + 1];
+        let x0 = p0.x + (p1.x - p0.x) * fr;
+        let y0 = p0.y + (p1.y - p0.y) * fr;
+        let x1 = q0.x + (q1.x - q0.x) * fr;
+        let y1 = q0.y + (q1.y - q0.y) * fr;
+        (x0 + (x1 - x0) * fa, y0 + (y1 - y0) * fa)
     }
 
     #[must_use]
@@ -230,8 +278,12 @@ impl Sheet {
     #[must_use]
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
         let body = b.strip_prefix(b"SWELL01\0")?;
+        let count = 4 + AGES * RUNGS * 6;
+        if body.len() != count * 4 {
+            return None;
+        }
         let f: Vec<f32> = body.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-        if f.len() != 4 + AGES * RUNGS * 6 || f.iter().any(|v| !v.is_finite()) {
+        if f.iter().any(|v| !v.is_finite()) || !(f[1] > f[0]) {
             return None;
         }
         let rungs = f[4..].chunks_exact(6).map(|c| Rung { x: c[0], y: c[1], u: c[2], v: c[3], label: c[4], white: c[5] }).collect();

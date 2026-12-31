@@ -37,6 +37,10 @@ fn linear_depth_inverts_both_projections() {
             assert!((got - dist).abs() < dist * 1e-3, "{dist} -> {got}");
         }
     }
+    // Reversed-infinite sky (d = 0.0) must stay finite and large instead of +inf.
+    let rev = View::look_at(EYE, TARGET, 0.9, 1280, 720, 0.25);
+    let sky = rev.linear_depth(0.0);
+    assert!(sky.is_finite() && sky > 1e5, "reversed-inf sky depth: {sky}");
 }
 
 #[test]

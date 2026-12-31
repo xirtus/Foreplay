@@ -26,6 +26,8 @@ pub struct WetMap {
     pending: Vec<f32>,
     /// Cells with free water: index, free depth, and speed (then depth moved) to each side.
     moving: Vec<(u32, f32, [f32; 4])>,
+    /// Reusable per-step cache of `covered(x, z)` so each cell is queried at most once.
+    covered_mask: Vec<bool>,
     /// Total water that arrived on the map (m^3).
     pub booked_in: f64,
     /// Total water that left it over the edges or into covered cells (creeks, pools) (m^3).
@@ -63,6 +65,7 @@ impl WetMap {
             open: vec![1.0; n],
             pending: vec![0.0; n],
             moving: Vec::new(),
+            covered_mask: vec![false; n],
             booked_in: 0.0,
             booked_out: 0.0,
         }
@@ -95,7 +98,7 @@ impl WetMap {
     pub fn index_of(&self, x: f32, z: f32) -> Option<usize> {
         let fi = (x - self.origin[0]) / self.cell;
         let fj = (z - self.origin[1]) / self.cell;
-        if fi < 0.0 || fj < 0.0 || fi >= self.nx as f32 || fj >= self.nz as f32 {
+        if !(fi >= 0.0 && fj >= 0.0 && fi < self.nx as f32 && fj < self.nz as f32) {
             return None;
         }
         Some(fj as usize * self.nx + fi as usize)
@@ -135,28 +138,28 @@ impl WetMap {
     /// `covered(x, z)` marks cells under standing or flowing water (creeks, waves).
     pub fn step(&mut self, dt: f32, covered: impl Fn(f32, f32) -> bool) {
         let (nx, nz) = (self.nx, self.nz);
+        let total = nx * nz;
+        if self.covered_mask.len() != total {
+            self.covered_mask.resize(total, false);
+        }
         for j in 0..nz {
             for i in 0..nx {
                 let k = j * nx + i;
                 let (x, z) = self.centre(i, j);
+                let is_covered = covered(x, z);
+                self.covered_mask[k] = is_covered;
                 let m = self.materials[self.material[k] as usize];
                 let water = std::mem::take(&mut self.pending[k]);
-                self.wet[k].step(&m, water, covered(x, z), dt);
+                self.wet[k].step(&m, water, is_covered, dt);
             }
         }
         self.run_off(dt);
         // Streams take what falls on them and what runs into them: it must not pile up there
         // and flood the banks.
-        for j in 0..nz {
-            for i in 0..nx {
-                let k = j * nx + i;
-                if self.wet[k].film > 0.0 {
-                    let (x, z) = self.centre(i, j);
-                    if covered(x, z) {
-                        self.booked_out += (self.wet[k].film * self.cell * self.cell) as f64;
-                        self.wet[k].film = 0.0;
-                    }
-                }
+        for k in 0..total {
+            if self.wet[k].film > 0.0 && self.covered_mask[k] {
+                self.booked_out += (self.wet[k].film * self.cell * self.cell) as f64;
+                self.wet[k].film = 0.0;
             }
         }
     }
@@ -277,5 +280,57 @@ impl WetMap {
                 ]
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn step_calls_covered_once_per_cell_even_when_wet() {
+        let mut map = WetMap::new([0.0, 0.0], 1.0, 4, 4, Material::SAND, |x, _z| -0.1 * x);
+        for w in &mut map.wet {
+            w.film = 0.02;
+        }
+        let calls = Cell::new(0usize);
+        map.step(0.5, |x, _z| {
+            calls.set(calls.get() + 1);
+            x > 2.0
+        });
+        assert_eq!(calls.get(), map.nx * map.nz);
+        assert!(map.booked_out > 0.0);
+        for j in 0..map.nz {
+            for i in 0..map.nx {
+                let (x, _z) = map.centre(i, j);
+                if x > 2.0 {
+                    assert_eq!(map.wet[j * map.nx + i].film, 0.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn index_of_and_deposit_reject_nan_and_out_of_bounds() {
+        let mut map = WetMap::new([0.0, 0.0], 1.0, 4, 4, Material::SAND, |_, _| 0.0);
+        assert_eq!(map.index_of(0.5, 0.5), Some(0));
+
+        for (x, z) in [
+            (f32::NAN, f32::NAN),
+            (f32::NAN, 0.5),
+            (0.5, f32::NAN),
+            (f32::INFINITY, 0.5),
+            (0.5, f32::NEG_INFINITY),
+            (f32::MAX, f32::MAX),
+            (-1.0, 0.0),
+            (4.0, 0.0),
+            (0.0, 4.0),
+        ] {
+            assert_eq!(map.index_of(x, z), None, "index_of({x}, {z})");
+            map.deposit(x, z, 5.0);
+        }
+        assert_eq!(map.pending[0], 0.0, "cell 0 must remain unchanged");
+        assert_eq!(map.booked_in, 0.0, "rejected deposits must not book water");
     }
 }

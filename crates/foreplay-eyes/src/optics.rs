@@ -170,7 +170,7 @@ impl Eye {
     /// Build an eye from recipes (grid sizes suit close-ups up to 4K).
     #[must_use]
     pub fn new(anatomy: EyeAnatomy, iris: &IrisRecipe, sclera: &ScleraRecipe) -> Self {
-        let limbus_phi = (anatomy.limbus_radius / anatomy.globe_radius).asin();
+        let limbus_phi = (anatomy.limbus_radius / anatomy.globe_radius).clamp(-1.0, 1.0).asin();
         Self {
             anatomy,
             iris: IrisMaps::grow(iris, 2048, 384),
@@ -310,7 +310,7 @@ impl Eye {
         let rdir = (d - n * 2.0 * d.dot(n)).normalize();
         let mut spec = env.sky(rdir) * env.visibility(p, rdir) * f;
         for l in lights {
-            spec += l.colour * ggx(n, v, l.dir, rough, l.size) * fresnel(n.dot((v + l.dir).normalize()), sf.f0)
+            spec += l.colour * ggx(n, v, l.dir, rough, l.size) * fresnel(n.dot((v + l.dir).normalize_or_zero()), sf.f0)
                 * env.visibility(p, l.dir);
         }
         let rr = p.x.hypot(p.y);

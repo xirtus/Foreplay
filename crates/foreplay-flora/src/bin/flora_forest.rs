@@ -161,14 +161,54 @@ fn main() {
                 let view = View { pos: s.pos, forward: s.forward(), fov_y: 55f32.to_radians(), width: args.width, height: args.height, above_ground: above };
                 let tag = if args.tag.is_empty() { String::new() } else { format!("_{}", args.tag) };
                 let mut env = env.clone();
+                let mut first_gt = None;
+                let mut last_gt = None;
                 for f in 0..args.frames {
                     let t0 = std::time::Instant::now();
                     let img = r.render_image(&view, &env.light(), Show::default());
                     let number = if args.frames > 1 { format!("_{f:04}") } else { String::new() };
                     let file = dir.join(format!("{name}{tag}{number}.png"));
                     img.save(&file).expect("save");
-                    eprintln!("[flora] {} ({:.1?})", file.display(), t0.elapsed());
+                    if let Some(gt) = r.last_gpu_timings {
+                        if f == 0 {
+                            first_gt = Some(gt);
+                        }
+                        last_gt = Some(gt);
+                        eprintln!(
+                            "[flora] {} ({:.1?}) | gpu={:.2}ms [cull={:.2} sh0={:.2} sh1={:.2} main={:.2} shafts={:.2} post={:.2}]",
+                            file.display(),
+                            t0.elapsed(),
+                            gt.total_ms,
+                            gt.cull_ms,
+                            gt.shadow0_ms,
+                            gt.shadow1_ms,
+                            gt.main_ms,
+                            gt.shafts_ms,
+                            gt.post_ms,
+                        );
+                    } else {
+                        eprintln!("[flora] {} ({:.1?})", file.display(), t0.elapsed());
+                    }
                     env.step(1.0 / 15.0);
+                }
+                if args.frames > 1 {
+                    if let (Some(f0), Some(fl)) = (first_gt, last_gt) {
+                        eprintln!(
+                            "[flora] {name} ({} frames) | f0={:.2}ms [sh0={:.2} sh1={:.2}] -> f{}={:.2}ms [cull={:.2} sh0={:.2} sh1={:.2} main={:.2} shafts={:.2} post={:.2}]",
+                            args.frames,
+                            f0.total_ms,
+                            f0.shadow0_ms,
+                            f0.shadow1_ms,
+                            args.frames - 1,
+                            fl.total_ms,
+                            fl.cull_ms,
+                            fl.shadow0_ms,
+                            fl.shadow1_ms,
+                            fl.main_ms,
+                            fl.shafts_ms,
+                            fl.post_ms,
+                        );
+                    }
                 }
             }
         }

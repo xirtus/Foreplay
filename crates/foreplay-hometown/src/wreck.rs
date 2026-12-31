@@ -90,15 +90,21 @@ impl Near {
     fn new(cell: f32, things: Vec<u32>, place: impl Fn(u32) -> (Vec3, Vec3) + Sync) -> Self {
         let buckets = (things.len() * 2).next_power_of_two().max(16);
         let mask = buckets as u32 - 1;
+        // One pair buffer per Rayon worker instead of one heap allocation per part.
         let pairs: Vec<(u32, u32)> = things
             .par_iter()
-            .flat_map_iter(|&i| {
+            .fold(Vec::new, |mut local, &i| {
                 let (at, reach) = place(i);
-                let mut own = Vec::new();
-                Self::cells(cell, at, reach, |h| own.push((h & mask, i)));
-                own
+                Self::cells(cell, at, reach, |h| local.push((h & mask, i)));
+                local
             })
-            .collect();
+            .reduce(Vec::new, |mut a, mut b| {
+                if a.len() < b.len() {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                a.extend(b);
+                a
+            });
         let mut start = vec![0u32; buckets + 1];
         for p in &pairs {
             start[p.0 as usize + 1] += 1;
@@ -156,9 +162,19 @@ impl Heap {
             let p = &self.lumps[i as usize];
             (p.at, p.reach + Vec3::splat(0.05))
         });
-        let mut of: Vec<Vec<u32>> = vec![Vec::new(); self.rests.len()];
+        let mut of_start = vec![0u32; self.rests.len() + 1];
+        for p in self.lumps.iter().filter(|p| rests(p)) {
+            of_start[p.body as usize + 1] += 1;
+        }
+        for b in 0..self.rests.len() {
+            of_start[b + 1] += of_start[b];
+        }
+        let mut of_cursor = of_start.clone();
+        let mut of_items = vec![0u32; of_start[self.rests.len()] as usize];
         for (i, p) in all().filter(|(_, p)| rests(p)) {
-            of[p.body as usize].push(i);
+            let slot = &mut of_cursor[p.body as usize];
+            of_items[*slot as usize] = i;
+            *slot += 1;
         }
         // up from the ground and from what stands or still moves, which will be looked at later
         let mut open: Vec<u32> = all().filter(|(_, p)| !rests(p) || p.low).map(|(i, _)| i).collect();
@@ -171,7 +187,8 @@ impl Heap {
             let p = &self.lumps[i as usize];
             if rests(p) && !std::mem::replace(&mut held[p.body as usize], true) {
                 // all of a piece is held where one part of it is
-                open.extend(&of[p.body as usize]);
+                let b = p.body as usize;
+                open.extend_from_slice(&of_items[of_start[b] as usize..of_start[b + 1] as usize]);
             }
             let r = p.reach + Vec3::splat(0.05);
             near.around(p.at, r, |k| {
@@ -368,6 +385,11 @@ pub struct Wreck {
     /// so nothing is seen to move by this much.
     settled_by: Vec<Pair6>,
     gravity_load: Vec<Pair6>,
+    load_buf: Vec<Pair6>,
+    mark: Vec<u32>,
+    stamp: u32,
+    worst_stamp: Vec<u32>,
+    worst_val: Vec<f32>,
     contact: Vec<Vec3>,
     /// The same with pushes from below and above added up instead of cancelling out.
     pressed: Vec<Vec3>,
@@ -521,6 +543,11 @@ impl Wreck {
             gentle: Vec::new(),
             settled_by: Vec::new(),
             gravity_load: Vec::new(),
+            load_buf: Vec::new(),
+            mark: vec![0; n],
+            stamp: 0,
+            worst_stamp: Vec::new(),
+            worst_val: Vec::new(),
             contact: vec![Vec3::ZERO; n],
             pressed: vec![Vec3::ZERO; n],
             adrift: None,
@@ -956,14 +983,35 @@ impl Wreck {
         self.solver.nodes[node as usize].mass -= self.mass[p as usize];
     }
 
+    fn next_stamp(&mut self) -> u32 {
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.mark.fill(0);
+            self.stamp = 1;
+        }
+        self.stamp
+    }
+
     /// Breaks every joint between these parts and all others.
     fn cut_out(&mut self, all: &[u32]) {
-        let set: std::collections::HashSet<u32> = all.iter().copied().collect();
+        if all.is_empty() {
+            return;
+        }
+        let s = self.next_stamp();
         for &p in all {
-            let cut: Vec<u32> = self.links_of(p).filter(|&k| !set.contains(&self.other(k, p))).collect();
-            for k in cut {
-                self.kill_joint(k);
+            self.mark[p as usize] = s;
+        }
+        let mut cut = Vec::new();
+        for &p in all {
+            for k in self.links_of(p) {
+                let o = self.other(k, p);
+                if o == GROUND || self.mark[o as usize] != s {
+                    cut.push(k);
+                }
             }
+        }
+        for k in cut {
+            self.kill_joint(k);
         }
     }
 
@@ -1764,30 +1812,35 @@ impl Wreck {
 
     /// The standing building under its weight, the pushes and the shaking ground.
     fn structure(&mut self, pushes: &[(u32, Vec3, Vec3)], shake: Vec3) {
-        let mut moved = shake != Vec3::ZERO;
-        let mut load = self.gravity_load.clone();
-        for &(i, f, at) in pushes {
-            if self.body_of[i as usize] == 0 {
-                let l = &mut load[self.node[i as usize] as usize];
-                l.t += f;
-                l.r += (at - self.rest[i as usize].center).cross(f);
-                moved = true;
-            }
-        }
-        if shake != Vec3::ZERO {
-            for (l, n) in load.iter_mut().zip(&self.solver.nodes) {
-                l.t -= shake * n.mass;
-            }
-            self.shake_loose(shake);
-        }
+        let moved = shake != Vec3::ZERO
+            || pushes.iter().any(|&(i, _, _)| self.body_of[i as usize] == 0);
         if moved {
             self.quiet = 0;
         }
         self.quiet += 1;
-        // still swinging for a while after the last push
+        // Skip cloning gravity_load entirely when quiet and unshaken!
+        if (self.standing.0.is_empty() || self.quiet > 40) && shake == Vec3::ZERO {
+            return;
+        }
+        self.load_buf.clear();
+        self.load_buf.extend_from_slice(&self.gravity_load);
+        for &(i, f, at) in pushes {
+            if self.body_of[i as usize] == 0 {
+                let l = &mut self.load_buf[self.node[i as usize] as usize];
+                l.t += f;
+                l.r += (at - self.rest[i as usize].center).cross(f);
+            }
+        }
+        if shake != Vec3::ZERO {
+            for (l, n) in self.load_buf.iter_mut().zip(&self.solver.nodes) {
+                l.t -= shake * n.mass;
+            }
+            self.shake_loose(shake);
+        }
         if self.quiet > 40 || self.standing.0.is_empty() {
             return;
         }
+        let mut load = std::mem::take(&mut self.load_buf);
         self.solver.begin();
         for round in 0..3 {
             // later rounds find the new balance after a break, still in the same moment
@@ -1806,6 +1859,7 @@ impl Wreck {
                 }
             }
         }
+        self.load_buf = load;
     }
 
     /// How far a carrying part is from where it was built.
@@ -1907,19 +1961,37 @@ impl Wreck {
                 (r > 1.0).then_some((s, r))
             })
             .collect();
-        let mut worst: std::collections::HashMap<u32, f32> = std::collections::HashMap::new();
+        if over.is_empty() {
+            return false;
+        }
+        let n_nodes = self.node_part.len();
+        if self.worst_stamp.len() < n_nodes {
+            self.worst_stamp.resize(n_nodes, 0);
+            self.worst_val.resize(n_nodes, 0.0);
+        }
+        let ws = self.next_stamp();
         for &(s, r) in &over {
             let j = &self.solver.springs[s as usize];
             for n in [j.a, j.b] {
-                let w = worst.entry(n).or_insert(0.0);
-                *w = w.max(r);
+                if n == GROUND {
+                    continue;
+                }
+                let ni = n as usize;
+                if self.worst_stamp[ni] != ws {
+                    self.worst_stamp[ni] = ws;
+                    self.worst_val[ni] = r;
+                } else {
+                    self.worst_val[ni] = self.worst_val[ni].max(r);
+                }
             }
         }
         let most = over.iter().map(|o| o.1).fold(0.0, f32::max);
         let mut any = false;
         for (s, r) in over {
             let j = &self.solver.springs[s as usize];
-            let near = worst[&j.a].max(if j.b == GROUND { 0.0 } else { worst[&j.b] });
+            let wa = if self.worst_stamp[j.a as usize] == ws { self.worst_val[j.a as usize] } else { 0.0 };
+            let wb = if j.b == GROUND || self.worst_stamp[j.b as usize] != ws { 0.0 } else { self.worst_val[j.b as usize] };
+            let near = wa.max(wb);
             let top = if standing { near } else { most * 1.2 };
             if standing && !self.solver.bend(s, r) {
                 self.quiet = 0;
@@ -1945,26 +2017,30 @@ impl Wreck {
             let Some(b) = &self.bodies[body as usize] else { return };
             b.parts.iter().copied().filter(|&i| self.node[i as usize] != NONE).collect()
         };
-        let mut group: std::collections::HashMap<u32, u32> = std::collections::HashMap::with_capacity(nodes.len());
+        let visited = self.next_stamp();
         let mut groups: Vec<(Vec<u32>, bool)> = Vec::new();
+        let mut stack = Vec::new();
         for &i in &nodes {
-            if group.contains_key(&i) {
+            if self.mark[i as usize] == visited {
                 continue;
             }
-            let id = groups.len() as u32;
-            let (mut stack, mut set, mut ground) = (vec![i], Vec::new(), false);
-            group.insert(i, id);
+            let (mut set, mut ground) = (Vec::new(), false);
+            self.mark[i as usize] = visited;
+            stack.push(i);
             while let Some(p) = stack.pop() {
                 set.push(p);
-                for k in self.links_of(p) {
-                    if self.joint_spring[k as usize] == NONE {
+                let l0 = self.start[p as usize] as usize;
+                let l1 = self.start[p as usize + 1] as usize;
+                for &k in &self.links[l0..l1] {
+                    if self.joint_dead[k as usize] || self.joint_spring[k as usize] == NONE {
                         continue;
                     }
-                    let o = self.other(k, p);
+                    let j = &self.joints[k as usize];
+                    let o = if j.a == p { j.b } else { j.a };
                     if o == GROUND {
                         ground = true;
-                    } else if let std::collections::hash_map::Entry::Vacant(e) = group.entry(o) {
-                        e.insert(id);
+                    } else if self.mark[o as usize] != visited {
+                        self.mark[o as usize] = visited;
                         stack.push(o);
                     }
                 }
@@ -2027,12 +2103,23 @@ impl Wreck {
                 free.push(own);
             }
         }
-        let away: std::collections::HashSet<u32> = free.iter().flatten().copied().collect();
-        self.release(all.into_iter().filter(|i| !away.contains(i) && !self.gone[*i as usize]).collect(), from);
-        let mut done = std::collections::HashSet::new();
+        let away_s = self.next_stamp();
+        for own in &free {
+            for &i in own {
+                self.mark[i as usize] = away_s;
+            }
+        }
+        self.release(all.into_iter().filter(|&i| self.mark[i as usize] != away_s && !self.gone[i as usize]).collect(), from);
+        let done_s = self.next_stamp();
         for own in free {
-            let own: Vec<u32> = own.into_iter().filter(|&i| !self.gone[i as usize] && done.insert(i)).collect();
-            self.release(own, from);
+            let mut keep = Vec::with_capacity(own.len());
+            for i in own {
+                if !self.gone[i as usize] && self.mark[i as usize] != done_s {
+                    self.mark[i as usize] = done_s;
+                    keep.push(i);
+                }
+            }
+            self.release(keep, from);
         }
     }
 
@@ -2125,7 +2212,7 @@ impl Wreck {
     }
 
     /// Parts that more than one loose piece claims to carry.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "brickwork"))]
     pub(crate) fn shared_parts(&self) -> usize {
         let mut seen = std::collections::HashSet::new();
         self.bodies.iter().flatten().flat_map(|b| &b.parts).filter(|&&i| !seen.insert(i)).count()

@@ -15,6 +15,7 @@ use foreplay_render::{
     HardwareDrawItem3D, HardwareVertex3D, PerspectiveCamera3D,
     meshlet::{MeshletDag, build_meshlet_dag},
     rays_house::causal_matsynth::rock_material::{RockMaterial, RockMaterialMasks},
+    weather_surface::history::{VertexFinish, vertex_pitch},
 };
 use foreplay_terrain::rockforge::cook_rock_asset_preview;
 
@@ -24,6 +25,7 @@ use super::{extract_bool_prop, extract_vec3_prop};
 pub(super) struct RockScene {
     pub draws: BTreeMap<NodeId, HardwareDrawItem3D>,
     render_lods: BTreeMap<NodeId, MeshletDag>,
+    last_slide: Option<(NodeId, Vec3)>,
     pub diagnostics: Vec<String>,
 }
 
@@ -85,6 +87,76 @@ impl RockScene {
         rocks
     }
 
+    /// Integrate tangential travel only across consecutive hits on the same
+    /// static stone. Repeated telemetry on idle frames contributes no wear.
+    pub(super) fn record_slide(
+        &mut self,
+        scene: &mut IrScene,
+        contact: Option<(NodeId, Vec3, Vec3)>,
+        dt: f32,
+    ) {
+        let old = self.last_slide.take();
+        let Some((id, at, n)) = contact else { return };
+        if !at.is_finite() || !dt.is_finite() || dt <= 0.0 || dt > 0.25 {
+            return;
+        }
+        let Some(normal) = n.try_normalize() else {
+            return;
+        };
+        self.last_slide = Some((id, at));
+        let Some((previous, from)) = old else { return };
+        let delta = at - from;
+        if previous != id || delta.length() > (dt * 12.0).min(1.0) {
+            return;
+        }
+        let meters = (delta - normal * delta.dot(normal)).length();
+        if meters < 0.0001 {
+            return;
+        }
+        let Some(draw) = self.draws.get_mut(&id) else {
+            return;
+        };
+        let Some(node) = scene.nodes.get_mut(&id) else {
+            return;
+        };
+        let mut h = super::surface_history(node);
+        let [wet, _, _, old_polish] = h.channels();
+        // Tuned 50 m travel scale. Compose by remaining unpolished area.
+        h.record(wet, 0.0, 0.0, -(-meters / 50.0).exp_m1());
+        if super::write_surface_history(node, h) {
+            draw.roughness = (draw.roughness - 0.19 * (h.channels()[3] - old_polish)).max(0.035);
+        }
+    }
+
+    /// Both cooks commit world-space vertices. Bake on the visual copy only,
+    /// before any camera-dependent meshlet cuts.
+    pub(super) fn bake_contact(&self, receivers: &mut [HardwareDrawItem3D]) {
+        if receivers.is_empty() {
+            return;
+        }
+        let points = self
+            .draws
+            .values()
+            .filter(|draw| draw.cast_shadows)
+            .flat_map(|draw| draw.vertices.iter().map(|v| Vec3::from_array(v.position)));
+        let Some(casters) = foreplay_render::weather_surface::history::ContactCasters::bake(points)
+        else {
+            return;
+        };
+        for draw in receivers
+            .iter_mut()
+            .filter(|d| d.model_matrix == Mat4::IDENTITY)
+        {
+            for v in &mut draw.vertices {
+                let ao =
+                    casters.visibility(Vec3::from_array(v.position), Vec3::from_array(v.normal));
+                for c in &mut v.color[..3] {
+                    *c *= ao;
+                }
+            }
+        }
+    }
+
     /// Keep the finest committed support for Rapier and choose only a visual cut per camera.
     pub fn draws_for_view(
         &self,
@@ -141,18 +213,33 @@ fn cook_node(node: &IrNode, recipe: &RockRecipe) -> Result<HardwareDrawItem3D, S
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let mut roughness_sum = 0.0;
+    let history = super::surface_history(node);
     for piece in cook_rock_asset_preview(recipe)? {
         let start = vertices.len() as u32;
-        for vertex in &piece.mesh.vertices {
+        let pitch = vertex_pitch(piece.mesh.vertices.len(), &piece.mesh.indices, |i| {
+            piece.mesh.vertices[i].position
+        });
+        for (vertex, spacing) in piece.mesh.vertices.iter().zip(pitch) {
             let local = vertex.position + piece.world_offset;
-            let surface = material.sample(local, RockMaterialMasks::from(vertex));
-            roughness_sum += surface.roughness;
+            let surface = material.sample_filtered(local, RockMaterialMasks::from(vertex), spacing);
+            let finish = history.finish(
+                local,
+                spacing,
+                VertexFinish {
+                    color: surface.albedo,
+                    normal: vertex.normal,
+                    roughness: surface.roughness,
+                },
+                surface.ao,
+                surface.height_gradient,
+            );
+            roughness_sum += finish.roughness;
             vertices.push(HardwareVertex3D {
                 position: (position + rotation * (local * scale)).to_array(),
-                normal: (rotation * (vertex.normal / scale))
+                normal: (rotation * (finish.normal / scale))
                     .normalize_or(Vec3::Y)
                     .to_array(),
-                color: [surface.albedo[0], surface.albedo[1], surface.albedo[2], 1.0],
+                color: [finish.color[0], finish.color[1], finish.color[2], 1.0],
                 uv: [local.x, local.z],
                 ..Default::default()
             });
@@ -230,6 +317,56 @@ mod tests {
         EditorCommand,
         rock_recipe::{RockFormation, RockRecipe},
     };
+
+    #[test]
+    fn slide_polish_survives_reload_without_replaying_stationary_contacts() {
+        let id = NodeId::new(1, 1).unwrap();
+        let mut scene = IrScene::new("Wear");
+        RockRecipeBinding {
+            recipe: RockRecipe::default(),
+        }
+        .insert_command(id, "Stone".into())
+        .unwrap()
+        .apply(&mut scene)
+        .unwrap();
+        let mut rocks = RockScene::default();
+        rocks.draws.insert(
+            id,
+            HardwareDrawItem3D::new_cube(1.0, Mat4::IDENTITY, [1.0; 4], 0.5, 0.0),
+        );
+        let hit = |x| Some((id, Vec3::X * x, Vec3::Y));
+        rocks.record_slide(&mut scene, hit(0.0), 0.02);
+        rocks.record_slide(&mut scene, hit(0.1), 0.02);
+        let worn = rocks.draws[&id].roughness;
+        assert!(worn < 0.5);
+        rocks.record_slide(&mut scene, hit(0.1), 0.02);
+        rocks.record_slide(&mut scene, hit(4.0), 0.02);
+        assert_eq!(worn, rocks.draws[&id].roughness);
+        let saved = IrScene::from_fscn_str(&scene.to_fscn_string()).unwrap();
+        assert!(super::super::surface_history(&saved.nodes[&id]).channels()[3] > 0.0);
+    }
+
+    #[test]
+    fn contact_uses_only_shadow_casting_geometry() {
+        let mut rocks = RockScene::default();
+        let id = NodeId::new(1, 1).unwrap();
+        let mut caster = HardwareDrawItem3D::new_cube(1.0, Mat4::IDENTITY, [1.0; 4], 0.5, 0.0);
+        caster.vertices.truncate(1);
+        caster.vertices[0].position = [0.0, 0.08, 0.0];
+        caster.cast_shadows = false;
+        let mut receiver = caster.clone();
+        receiver.vertices[0].position = [0.0; 3];
+        receiver.vertices[0].normal = [0.0, 1.0, 0.0];
+        receiver.vertices[0].color = [1.0; 4];
+        rocks.draws.insert(id, caster);
+        rocks.bake_contact(std::slice::from_mut(&mut receiver));
+        assert_eq!(receiver.vertices[0].color, [1.0; 4]);
+        rocks.draws.get_mut(&id).unwrap().cast_shadows = true;
+        rocks.bake_contact(std::slice::from_mut(&mut receiver));
+        assert!(receiver.vertices[0].color[0] < 1.0);
+        assert_eq!(receiver.vertices[0].color[3], 1.0);
+        assert_eq!(receiver.vertices[0].position, [0.0; 3]);
+    }
 
     #[test]
     fn rockforge_dense_draw_selects_fewer_triangles_at_distance_without_changing_support() {

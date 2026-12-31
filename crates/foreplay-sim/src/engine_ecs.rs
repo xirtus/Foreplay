@@ -40,6 +40,7 @@ use crate::causal_ecs::{
 };
 use crate::clock::SimClock;
 use crate::digest::SimHasher;
+use crate::direct_pipeline::CachedSystemRunner;
 use crate::events::SimEventQueue;
 use crate::ids::{StableEntityIndex, StableIdAllocator, StableSimId};
 
@@ -755,11 +756,103 @@ fn hash_tween_value(h: &mut SimHasher, v: TweenValue) {
     }
 }
 
+#[allow(clippy::type_complexity)]
+type EngineTweenParams = (
+    Option<Res<'static, EngineEcsClock>>,
+    Option<Res<'static, SimClock>>,
+    Query<'static, 'static, (&'static mut SimTween, Option<&'static mut ForeplayTransform3D>)>,
+);
+
+#[allow(clippy::type_complexity)]
+type EngineCurveParams = (
+    Option<Res<'static, EngineEcsClock>>,
+    Option<Res<'static, SimClock>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static mut SimCurveFollower,
+            Option<&'static mut ForeplayTransform3D>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type EngineCrowdParams = (
+    Option<Res<'static, EngineEcsClock>>,
+    Option<Res<'static, SimClock>>,
+    ResMut<'static, SimCrowdResource>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static mut SimNavCrowdAgent,
+            Option<&'static mut ForeplayTransform3D>,
+        ),
+    >,
+);
+
+#[allow(clippy::type_complexity)]
+type EngineSkeletonParams = (
+    Option<Res<'static, EngineEcsClock>>,
+    Option<Res<'static, SimClock>>,
+    Query<
+        'static,
+        'static,
+        (
+            &'static mut SimSkeletonModifiers,
+            Option<&'static mut ForeplayTransform3D>,
+        ),
+    >,
+);
+
+struct EngineEcsRunners {
+    tweens: CachedSystemRunner<EngineTweenParams>,
+    curves: CachedSystemRunner<EngineCurveParams>,
+    crowd: CachedSystemRunner<EngineCrowdParams>,
+    skeleton: CachedSystemRunner<EngineSkeletonParams>,
+}
+
+impl EngineEcsRunners {
+    fn new(world: &mut World) -> Self {
+        Self {
+            tweens: CachedSystemRunner::new(world),
+            curves: CachedSystemRunner::new(world),
+            crowd: CachedSystemRunner::new(world),
+            skeleton: CachedSystemRunner::new(world),
+        }
+    }
+
+    #[inline]
+    fn step(&mut self, world: &mut World) {
+        self.tweens
+            .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
+                step_sim_tweens_system(engine_clock, sim_clock, query);
+            })
+            .expect("step_sim_tweens_system params valid");
+        self.curves
+            .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
+                step_curve_followers_system(engine_clock, sim_clock, query);
+            })
+            .expect("step_curve_followers_system params valid");
+        self.crowd
+            .run_deferred_manual(world, |(engine_clock, sim_clock, crowd, query)| {
+                step_nav_crowd_system(engine_clock, sim_clock, crowd, query);
+            })
+            .expect("step_nav_crowd_system params valid");
+        self.skeleton
+            .run_deferred_manual(world, |(engine_clock, sim_clock, query)| {
+                step_skeleton_modifiers_system(engine_clock, sim_clock, query);
+            })
+            .expect("step_skeleton_modifiers_system params valid");
+    }
+}
+
 /// Standalone headless Bevy `0.20.1` ECS world driving [`SimTween`], [`SimCurveFollower`],
 /// [`SimNavCrowdAgent`] / [`SimCrowdResource`], and [`SimSkeletonModifiers`].
 pub struct EngineEcsWorld {
     world: World,
-    schedule: Schedule,
+    runners: EngineEcsRunners,
 }
 
 impl fmt::Debug for EngineEcsWorld {
@@ -788,10 +881,9 @@ impl EngineEcsWorld {
         world.insert_resource(SimCrowdResource::default());
         register_causal_resources(&mut world);
 
-        let mut schedule = Schedule::default();
-        register_engine_ecs_systems(&mut schedule);
+        let runners = EngineEcsRunners::new(&mut world);
 
-        Self { world, schedule }
+        Self { world, runners }
     }
 
     /// Read-only access to the causal [`WorldField`] resource.
@@ -840,15 +932,26 @@ impl EngineEcsWorld {
         (stable_id, entity)
     }
 
-    /// Advance the headless ECS schedule by one fixed tick.
+    /// Advance the headless ECS world by one fixed tick.
     pub fn tick(&mut self) {
-        self.schedule.run(&mut self.world);
+        self.world.increment_change_tick();
+        let next_tick = {
+            let mut clock = self.world.resource_mut::<EngineEcsClock>();
+            clock.tick = clock.tick.saturating_add(1);
+            clock.elapsed_secs = (clock.tick as f64) * clock.dt;
+            clock.tick
+        };
+        if (next_tick & 0xFFFF) == 0 {
+            self.world.check_change_ticks();
+        }
+        self.runners.step(&mut self.world);
+        step_causal_physics_world_system(&mut self.world);
     }
 
-    /// Advance the headless ECS schedule by `count` fixed ticks.
+    /// Advance the headless ECS world by `count` fixed ticks.
     pub fn step_ticks(&mut self, count: u32) {
         for _ in 0..count {
-            self.schedule.run(&mut self.world);
+            self.tick();
         }
     }
 

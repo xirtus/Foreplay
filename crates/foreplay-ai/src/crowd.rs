@@ -327,21 +327,40 @@ fn linear_program_1(
     result: &mut Vec2,
 ) -> bool {
     let line = lines[line_no];
-    let dot_product = line.point.dot(line.direction);
-    let discriminant = dot_product * dot_product + radius * radius - line.point.length_squared();
+    // Re-center line anchor orthogonally to the origin in f64 so |point| <= radius when feasible,
+    // eliminating catastrophic cancellation from far-off near-parallel intersections in lp3.
+    let d_x = f64::from(line.direction.x);
+    let d_y = f64::from(line.direction.y);
+    let d_len = (d_x * d_x + d_y * d_y).sqrt();
+    if d_len <= f64::EPSILON {
+        return false;
+    }
+    let d_x = d_x / d_len;
+    let d_y = d_y / d_len;
+    let p_x = f64::from(line.point.x);
+    let p_y = f64::from(line.point.y);
+    let dp = p_x * d_x + p_y * d_y;
+    let perp_x = p_x - dp * d_x;
+    let perp_y = p_y - dp * d_y;
+    let r = f64::from(radius);
+    let discriminant = r * r - (perp_x * perp_x + perp_y * perp_y);
     if discriminant < 0.0 {
         return false;
     }
 
     let sqrt_discriminant = discriminant.sqrt();
-    let mut t_left = -dot_product - sqrt_discriminant;
-    let mut t_right = -dot_product + sqrt_discriminant;
+    let mut t_left = -sqrt_discriminant;
+    let mut t_right = sqrt_discriminant;
 
     for other in &lines[..line_no] {
-        let denominator = det(line.direction, other.direction);
-        let numerator = det(other.direction, line.point - other.point);
+        let od_x = f64::from(other.direction.x);
+        let od_y = f64::from(other.direction.y);
+        let op_x = f64::from(other.point.x);
+        let op_y = f64::from(other.point.y);
+        let denominator = d_x * od_y - d_y * od_x;
+        let numerator = od_x * (perp_y - op_y) - od_y * (perp_x - op_x);
 
-        if denominator.abs() <= ORCA_EPSILON {
+        if denominator.abs() <= f64::from(ORCA_EPSILON) {
             if numerator < 0.0 {
                 return false;
             }
@@ -360,22 +379,17 @@ fn linear_program_1(
         }
     }
 
-    if direction_opt {
-        if opt_velocity.dot(line.direction) > 0.0 {
-            *result = line.point + t_right * line.direction;
+    let t = if direction_opt {
+        if f64::from(opt_velocity.x) * d_x + f64::from(opt_velocity.y) * d_y > 0.0 {
+            t_right
         } else {
-            *result = line.point + t_left * line.direction;
+            t_left
         }
     } else {
-        let t = line.direction.dot(opt_velocity - line.point);
-        if t < t_left {
-            *result = line.point + t_left * line.direction;
-        } else if t > t_right {
-            *result = line.point + t_right * line.direction;
-        } else {
-            *result = line.point + t * line.direction;
-        }
-    }
+        ((f64::from(opt_velocity.x) - perp_x) * d_x + (f64::from(opt_velocity.y) - perp_y) * d_y)
+            .clamp(t_left, t_right)
+    };
+    *result = Vec2::new((perp_x + t * d_x) as f32, (perp_y + t * d_y) as f32);
 
     true
 }
@@ -416,20 +430,42 @@ fn linear_program_3(lines: &[OrcaLine], begin_line: usize, radius: f32, result: 
         if det(lines[i].direction, lines[i].point - *result) > distance {
             let mut proj_count = 0usize;
             for j in 0..i {
-                let determinant = det(lines[i].direction, lines[j].direction);
-                let point = if determinant.abs() <= ORCA_EPSILON {
-                    if lines[i].direction.dot(lines[j].direction) > 0.0 {
+                let di_x = f64::from(lines[i].direction.x);
+                let di_y = f64::from(lines[i].direction.y);
+                let dj_x = f64::from(lines[j].direction.x);
+                let dj_y = f64::from(lines[j].direction.y);
+                let pi_x = f64::from(lines[i].point.x);
+                let pi_y = f64::from(lines[i].point.y);
+                let pj_x = f64::from(lines[j].point.x);
+                let pj_y = f64::from(lines[j].point.y);
+                let determinant = di_x * dj_y - di_y * dj_x;
+                let (pt_x, pt_y) = if determinant.abs() <= f64::from(ORCA_EPSILON) {
+                    if di_x * dj_x + di_y * dj_y > 0.0 {
                         continue;
                     }
-                    0.5 * (lines[i].point + lines[j].point)
+                    (0.5 * (pi_x + pj_x), 0.5 * (pi_y + pj_y))
                 } else {
-                    lines[i].point
-                        + (det(lines[j].direction, lines[i].point - lines[j].point) / determinant)
-                            * lines[i].direction
+                    let s = (dj_x * (pi_y - pj_y) - dj_y * (pi_x - pj_x)) / determinant;
+                    (pi_x + s * di_x, pi_y + s * di_y)
                 };
-                let direction = (lines[j].direction - lines[i].direction).normalize_or_zero();
+                let raw_x = dj_x - di_x;
+                let raw_y = dj_y - di_y;
+                let raw_len = (raw_x * raw_x + raw_y * raw_y).sqrt();
+                if raw_len <= f64::EPSILON {
+                    continue;
+                }
+                let dir_x = raw_x / raw_len;
+                let dir_y = raw_y / raw_len;
+                // Store the point on the projected line closest to the origin so f32 conversion
+                // preserves full precision even when lines[i] and lines[j] are nearly parallel.
+                let dp = pt_x * dir_x + pt_y * dir_y;
+                let perp_x = pt_x - dp * dir_x;
+                let perp_y = pt_y - dp * dir_y;
                 if proj_count < MAX_ORCA_NEIGHBORS {
-                    proj_lines[proj_count] = OrcaLine { point, direction };
+                    proj_lines[proj_count] = OrcaLine {
+                        point: Vec2::new(perp_x as f32, perp_y as f32),
+                        direction: Vec2::new(dir_x as f32, dir_y as f32),
+                    };
                     proj_count += 1;
                 }
             }
@@ -442,6 +478,74 @@ fn linear_program_3(lines: &[OrcaLine], begin_line: usize, radius: f32, result: 
                 *result = temp_result;
             }
             distance = det(lines[i].direction, lines[i].point - *result);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orca_near_parallel_lp3_stays_within_max_speed() {
+        // Reproduces catastrophic cancellation where a near-parallel intersection
+        // lands at |point| > 2000 for radius ~ 7.14.
+        let radius = 7.135_445_f32;
+        let dir = Vec2::new(-0.492_069_36, 0.870_556);
+        let far_point = Vec2::new(-1052.7345, 1850.9791);
+        let lines = [OrcaLine {
+            point: far_point,
+            direction: dir,
+        }];
+        let mut res = Vec2::ZERO;
+        let ok = linear_program_1(&lines, 0, radius, Vec2::new(-dir.y, dir.x), true, &mut res);
+        assert!(ok, "line intersects disk and must be feasible");
+        assert!(
+            res.length() <= radius + 1e-4,
+            "far-anchor lp1 exceeded radius: {} > {}",
+            res.length(),
+            radius
+        );
+
+        // Full CrowdAvoidance fuzz across dense near-parallel configurations.
+        let crowd = CrowdAvoidance::new(CrowdConfig {
+            neighbor_dist: 8.0,
+            time_horizon: 1.5,
+            dt: 1.0 / 30.0,
+            safety_margin: 0.05,
+        });
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next_f32 = |lo: f32, hi: f32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            lo + ((state as u32) as f32 / (u32::MAX as f32)) * (hi - lo)
+        };
+        for _ in 0..4_000 {
+            let max_speed = next_f32(0.5, 10.0);
+            let mut agents: Vec<CrowdAgent> = (0..6)
+                .map(|i| CrowdAgent {
+                    id: EntityId(i as u64 + 1),
+                    position: Vec2::new(next_f32(-8.0, 8.0), next_f32(-8.0, 8.0)),
+                    velocity: Vec2::ZERO,
+                    preferred_velocity: Vec2::new(next_f32(-8.0, 8.0), next_f32(-8.0, 8.0)),
+                    radius: 0.5,
+                    max_speed,
+                })
+                .collect();
+            let mut scratch = vec![Vec2::ZERO; agents.len()];
+            for _ in 0..4 {
+                crowd.step_positions(&mut agents, &mut scratch);
+                for a in &agents {
+                    assert!(a.velocity.is_finite() && a.position.is_finite());
+                    assert!(
+                        a.velocity.length() <= a.max_speed + 1e-4,
+                        "velocity {} exceeded max_speed {}",
+                        a.velocity.length(),
+                        a.max_speed
+                    );
+                }
+            }
         }
     }
 }

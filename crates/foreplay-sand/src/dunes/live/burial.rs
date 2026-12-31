@@ -75,7 +75,20 @@ pub struct Burial {
     pub slabs: Vec<Slab>,
     seed: u32,
     heaped: f32,
+    /// Reusable plate-site cache ([-PLATE_CACHE_R..=PLATE_CACHE_R]^2) for fast Voronoi lookup.
+    plate_sites: Vec<Vec2>,
+    plate_owns: Vec<f32>,
+    /// Reusable vertex ring scratch buffers for slab polygon cutting and meshing.
+    ring_a: Vec<Vec2>,
+    ring_b: Vec<Vec2>,
+    show_rings: Vec<(u32, u32)>,
+    fresh_slabs: Vec<Slab>,
 }
+
+const PLATE_CACHE_R: i32 = 8;
+const PLATE_CACHE_W: usize = (2 * PLATE_CACHE_R + 1) as usize;
+const PLATE_BREAK_R: f32 = BREAKS + PLATE;
+const PLATE_BREAK_R2: f32 = PLATE_BREAK_R * PLATE_BREAK_R;
 
 fn chance(seed: u32, k: u32) -> f32 {
     let mut v = seed.wrapping_mul(0x9e37_79b9) ^ k.wrapping_mul(0x85eb_ca6b);
@@ -96,6 +109,7 @@ fn site(seed: u32, i: i32, j: i32) -> Vec2 {
 }
 
 /// Which plate a point is on, and how far the nearest crack is.
+#[cfg(test)]
 fn plate(seed: u32, p: Vec2) -> ([i32; 2], f32) {
     let j0 = (p.y / (PLATE * 0.87)).round() as i32;
     let i0 = (p.x / PLATE).round() as i32;
@@ -116,41 +130,286 @@ fn plate(seed: u32, p: Vec2) -> ([i32; 2], f32) {
     (best.1, ((next.1 + best.2) * 0.5 - p).dot(way.normalize_or(Vec2::X)).max(0.0))
 }
 
-/// The outline of a plate, cut out between its neighbours.
-fn outline(seed: u32, [i, j]: [i32; 2]) -> (Vec2, Vec<Vec2>) {
+/// The outline of a plate, cut out between its neighbours using reusable scratch buffers.
+fn outline_with(seed: u32, [i, j]: [i32; 2], cur: &mut Vec<Vec2>, nxt: &mut Vec<Vec2>) -> (Vec2, Vec<Vec2>) {
     let s = site(seed, i, j);
-    let mut ring: Vec<Vec2> = (0..8).map(|k| Vec2::from_angle(k as f32 / 8.0 * TAU) * PLATE).collect();
+    cur.clear();
+    cur.reserve(16);
+    for k in 0..8 {
+        cur.push(Vec2::from_angle(k as f32 / 8.0 * TAU) * PLATE);
+    }
     for b in j - 2..=j + 2 {
         for a in i - 2..=i + 2 {
             if [a, b] != [i, j] {
                 let to = site(seed, a, b) - s;
-                ring = cut(&ring, to.normalize_or(Vec2::X), to.length() * 0.5 - 0.004);
+                cut_into(cur, to.normalize_or(Vec2::X), to.length() * 0.5 - 0.004, nxt);
+                std::mem::swap(cur, nxt);
             }
         }
     }
-    (s, ring)
+    (s, cur.clone())
+}
+
+/// The outline of a plate, cut out between its neighbours.
+#[cfg(test)]
+fn outline(seed: u32, ij: [i32; 2]) -> (Vec2, Vec<Vec2>) {
+    let (mut a, mut b) = (Vec::with_capacity(16), Vec::with_capacity(16));
+    outline_with(seed, ij, &mut a, &mut b)
+}
+
+/// Writes the portion of `ring` on the near side of the half-plane into `out`.
+fn cut_into(ring: &[Vec2], way: Vec2, at: f32, out: &mut Vec<Vec2>) {
+    out.clear();
+    out.reserve(ring.len() + 1);
+    let len = ring.len();
+    for k in 0..len {
+        let (a, b) = (ring[k], ring[(k + 1) % len]);
+        let (u, v) = (a.dot(way) - at, b.dot(way) - at);
+        if !u.is_finite() || !v.is_finite() {
+            continue;
+        }
+        if u <= 0.0 {
+            out.push(a);
+        }
+        if (u <= 0.0) != (v <= 0.0) {
+            let denom = u - v;
+            if denom.abs() > 1e-12 {
+                out.push(a + (b - a) * (u / denom));
+            }
+        }
+    }
 }
 
 /// What is left of an outline on the near side of a line.
 fn cut(ring: &[Vec2], way: Vec2, at: f32) -> Vec<Vec2> {
     let mut out = Vec::with_capacity(ring.len() + 1);
-    for k in 0..ring.len() {
-        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
-        let (u, v) = (a.dot(way) - at, b.dot(way) - at);
-        if u <= 0.0 {
-            out.push(a);
-        }
-        if (u <= 0.0) != (v <= 0.0) {
-            out.push(a + (b - a) * (u / (u - v)));
+    cut_into(ring, way, at, &mut out);
+    out
+}
+
+#[inline(always)]
+fn norm_quat(q: Quat) -> Quat {
+    let n2 = q.length_squared();
+    if n2.is_finite() && n2 > 1e-12 {
+        q * (1.0 / n2.sqrt())
+    } else {
+        Quat::IDENTITY
+    }
+}
+
+/// Frame-constant parameters hoisted out of the per-cell `marks.shape` closure.
+struct HeapPrep<'a> {
+    thin_s: f32,
+    thin_c: f32,
+    k1: f32,
+    k2: f32,
+    k3: f32,
+    k4: f32,
+    grown: f32,
+    open: f32,
+    crest_t: f32,
+    ahead: Vec2,
+    rim: f32,
+    deep: f32,
+    step_t: f32,
+    edge_scale_open: f32,
+    break_r_open: f32,
+    stage: Stage,
+    up: f32,
+    shove: f32,
+    seed: u32,
+    sites: &'a [Vec2],
+    owns: &'a [f32],
+}
+
+impl HeapPrep<'_> {
+    #[inline(always)]
+    fn cached_site(&self, i: i32, j: i32) -> Vec2 {
+        if (-PLATE_CACHE_R..=PLATE_CACHE_R).contains(&i) && (-PLATE_CACHE_R..=PLATE_CACHE_R).contains(&j) {
+            self.sites[(j + PLATE_CACHE_R) as usize * PLATE_CACHE_W + (i + PLATE_CACHE_R) as usize]
+        } else {
+            site(self.seed, i, j)
         }
     }
-    out
+
+    #[inline(always)]
+    fn cached_own(&self, i: i32, j: i32) -> f32 {
+        if (-PLATE_CACHE_R..=PLATE_CACHE_R).contains(&i) && (-PLATE_CACHE_R..=PLATE_CACHE_R).contains(&j) {
+            self.owns[(j + PLATE_CACHE_R) as usize * PLATE_CACHE_W + (i + PLATE_CACHE_R) as usize]
+        } else {
+            chance(self.seed, (i.wrapping_mul(31).wrapping_add(j)) as u32)
+        }
+    }
+
+    #[inline(always)]
+    fn plate_fast(&self, p: Vec2) -> (Vec2, f32, f32) {
+        let j0 = (p.y / (PLATE * 0.87)).round() as i32;
+        let i0 = (p.x / PLATE).round() as i32;
+        let inside = (j0 - 2 >= -PLATE_CACHE_R)
+            && (j0 + 2 <= PLATE_CACHE_R)
+            && (i0 - 2 >= -PLATE_CACHE_R)
+            && (i0 + 2 <= PLATE_CACHE_R);
+        let (mut best_d, mut best_i, mut best_j, mut best_s) = (f32::MAX, 0i32, 0i32, Vec2::ZERO);
+        let (mut next_d, mut next_s) = (f32::MAX, Vec2::ZERO);
+        if inside {
+            for j in j0 - 2..=j0 + 2 {
+                let row = (j + PLATE_CACHE_R) as usize * PLATE_CACHE_W;
+                for i in i0 - 2..=i0 + 2 {
+                    let s = self.sites[row + (i + PLATE_CACHE_R) as usize];
+                    let d = s.distance_squared(p);
+                    if d < best_d {
+                        next_d = best_d;
+                        next_s = best_s;
+                        best_d = d;
+                        best_i = i;
+                        best_j = j;
+                        best_s = s;
+                    } else if d < next_d {
+                        next_d = d;
+                        next_s = s;
+                    }
+                }
+            }
+            let way = next_s - best_s;
+            let edge = ((next_s + best_s) * 0.5 - p).dot(way.normalize_or(Vec2::X)).max(0.0);
+            let own = self.owns[(best_j + PLATE_CACHE_R) as usize * PLATE_CACHE_W + (best_i + PLATE_CACHE_R) as usize];
+            (best_s, edge, own)
+        } else {
+            for j in j0 - 2..=j0 + 2 {
+                for i in i0 - 2..=i0 + 2 {
+                    let s = self.cached_site(i, j);
+                    let d = s.distance_squared(p);
+                    if d < best_d {
+                        next_d = best_d;
+                        next_s = best_s;
+                        best_d = d;
+                        best_i = i;
+                        best_j = j;
+                        best_s = s;
+                    } else if d < next_d {
+                        next_d = d;
+                        next_s = s;
+                    }
+                }
+            }
+            let way = next_s - best_s;
+            let edge = ((next_s + best_s) * 0.5 - p).dot(way.normalize_or(Vec2::X)).max(0.0);
+            let own = self.cached_own(best_i, best_j);
+            (best_s, edge, own)
+        }
+    }
+
+    #[inline(always)]
+    fn eval(&self, p: Vec2, r2: f32, r: f32) -> f32 {
+        let (tail, side) = (p.x * self.thin_c + p.y * self.thin_s, p.y * self.thin_c - p.x * self.thin_s);
+        let far = (tail / if tail > 0.0 { 3.0 } else { 2.1 })
+            .hypot(side / (2.3 + 0.2 * (tail * 1.7 + self.k3).sin()))
+            .min(1.0);
+        let dome = 0.5 + 0.5 * (PI * far).cos();
+        let lumps = 0.09 * (p.x * 2.3 + self.k1).sin() * (p.y * 1.9 + self.k2).cos()
+            + 0.035 * (p.x * 5.3 - p.y * 4.1 + self.k4).sin();
+        let whole = (HEAP - 0.10 * tail.clamp(-0.6, 0.6)) * dome + lumps * dome.sqrt() * (1.0 - far);
+        match self.stage {
+            Stage::Falling | Stage::Under | Stage::Lost => {
+                let grown = self.grown;
+                let mut h = whole * grown * (1.0 - (1.0 - grown) * 0.6 * soft(0.5 + tail));
+                h += (0.30 * self.up + 0.09 * self.shove) * (-(r2 / (0.62 * 0.62))).exp() * grown;
+                if self.open > 0.0 && r2 < PLATE_BREAK_R2 {
+                    let (mid, edge, own) = self.plate_fast(p);
+                    let near = soft((self.break_r_open - mid.length()) / 0.3);
+                    let tilt = (p - mid).dot(mid.normalize_or(Vec2::X)) * -0.50 * self.open
+                        + 0.11 * self.open * (own - 0.35);
+                    h += near * (tilt - (0.05 + 0.20 * self.open) * soft(1.0 - edge * self.edge_scale_open));
+                }
+                h
+            }
+            Stage::Climbing | Stage::Out => {
+                let t = self.crest_t;
+                let has_plate = r2 < PLATE_BREAK_R2;
+                let (mid, edge, own) = if has_plate { self.plate_fast(p) } else { (Vec2::ZERO, 1.0, 0.0) };
+                let torn = if has_plate {
+                    (1.0 - 0.6 * t) * (0.16 * (own - 0.5) - 0.12 * soft(1.0 - edge / 0.06))
+                } else {
+                    0.0
+                };
+                let level = whole.min(self.rim + 0.35 * (r - 0.45).max(0.0))
+                    + torn * soft((BREAKS + 0.1 - r) / 0.3);
+                let gone = if has_plate {
+                    soft((0.44 - mid.length()) / 0.05) * (1.0 - t) + soft((0.52 - r) / 0.34) * t
+                } else {
+                    0.0
+                };
+                let step = soft((p.dot(self.ahead) - 0.16) / 0.2) * soft(1.0 - (r - 0.42) / 0.5) * self.step_t;
+                let h = (level + (self.deep - level) * gone).max(0.0);
+                h + (RIM[0] - h) * step
+            }
+        }
+    }
 }
 
 impl Burial {
     /// `toward` is where the wind blows to, radians.
     pub fn new(at: [f32; 2], facing: f32, base: f32, toward: f32, seed: u32) -> Self {
-        Self { stage: Stage::Falling, t: 0.0, from: at, facing, base, thin: toward + 1.3 * (chance(seed, 3) - 0.5), up: 0.0, air: 1.0, shove: 0.0, since: 9.0, beat: 0.0, slabs: Vec::new(), seed, heaped: 0.0 }
+        let mut plate_sites = Vec::with_capacity(PLATE_CACHE_W * PLATE_CACHE_W);
+        let mut plate_owns = Vec::with_capacity(PLATE_CACHE_W * PLATE_CACHE_W);
+        for j in -PLATE_CACHE_R..=PLATE_CACHE_R {
+            for i in -PLATE_CACHE_R..=PLATE_CACHE_R {
+                plate_sites.push(site(seed, i, j));
+                plate_owns.push(chance(seed, (i.wrapping_mul(31).wrapping_add(j)) as u32));
+            }
+        }
+        Self {
+            stage: Stage::Falling,
+            t: 0.0,
+            from: at,
+            facing,
+            base,
+            thin: toward + 1.3 * (chance(seed, 3) - 0.5),
+            up: 0.0,
+            air: 1.0,
+            shove: 0.0,
+            since: 9.0,
+            beat: 0.0,
+            slabs: Vec::new(),
+            seed,
+            heaped: 0.0,
+            plate_sites,
+            plate_owns,
+            ring_a: Vec::with_capacity(16),
+            ring_b: Vec::with_capacity(16),
+            show_rings: Vec::with_capacity(16),
+            fresh_slabs: Vec::new(),
+        }
+    }
+
+    fn prep(&self) -> HeapPrep<'_> {
+        let (thin_s, thin_c) = self.thin.sin_cos();
+        let (fs, fc) = self.facing.sin_cos();
+        let open = soft((self.up - 0.10) / 0.75);
+        let crest_t = if self.stage == Stage::Out { 1.0 } else { soft(self.t / 1.8) };
+        HeapPrep {
+            thin_s,
+            thin_c,
+            k1: chance(self.seed, 1) * TAU,
+            k2: chance(self.seed, 2) * TAU,
+            k3: chance(self.seed, 3) * TAU,
+            k4: chance(self.seed, 4) * TAU,
+            grown: soft(self.heaped / HEAPS),
+            open,
+            crest_t,
+            ahead: Vec2::new(fc, fs),
+            rim: 0.70 + (RIM[0] + 0.06 - 0.70) * crest_t,
+            deep: 0.05 + (RIM[0] - 0.08) * soft((self.t - 1.1) / 1.2),
+            step_t: soft(self.t / 0.8),
+            edge_scale_open: 1.0 / (0.045 + 0.04 * open),
+            break_r_open: BREAKS * (0.35 + 0.65 * open),
+            stage: self.stage,
+            up: self.up,
+            shove: self.shove,
+            seed: self.seed,
+            sites: &self.plate_sites,
+            owns: &self.plate_owns,
+        }
     }
 
     /// They are down already: no need to fall first.
@@ -171,6 +430,7 @@ impl Burial {
         if self.stage != Stage::Under || self.since < 0.12 {
             return;
         }
+        let way = way.filter(|w| w.is_finite());
         let rested = soft(self.since / REST);
         let side = way.map_or(0.75, |w| 1.05 + 0.55 * (w - self.thin).cos());
         // the last of it is the heaviest: what trickled back lies loose on top
@@ -205,55 +465,16 @@ impl Burial {
     }
 
     /// How high the sand stands above `base` at a point beside the body.
+    #[cfg(test)]
     fn heap(&self, p: Vec2) -> f32 {
-        let r = p.length();
-        let k = |at: u32| chance(self.seed, at) * TAU;
-        // a drift with a long tail downwind, where it is thin, and no flank steeper than sand lies
-        let (s, c) = self.thin.sin_cos();
-        let (tail, side) = (p.x * c + p.y * s, p.y * c - p.x * s);
-        let far = (tail / if tail > 0.0 { 3.0 } else { 2.1 }).hypot(side / (2.3 + 0.2 * (tail * 1.7 + k(3)).sin())).min(1.0);
-        let dome = 0.5 + 0.5 * (PI * far).cos();
-        let lumps = 0.09 * (p.x * 2.3 + k(1)).sin() * (p.y * 1.9 + k(2)).cos() + 0.035 * (p.x * 5.3 - p.y * 4.1 + k(4)).sin();
-        let whole = (HEAP - 0.10 * tail.clamp(-0.6, 0.6)) * dome + lumps * dome.sqrt() * (1.0 - far);
-        let (id, edge) = if r < BREAKS + PLATE { plate(self.seed, p) } else { ([0; 2], 1.0) };
-        let mid = site(self.seed, id[0], id[1]);
-        let own = chance(self.seed, (id[0] * 31 + id[1]) as u32);
-        match self.stage {
-            Stage::Falling | Stage::Under | Stage::Lost => {
-                let grown = soft(self.heaped / HEAPS);
-                // it creeps up along the windward side first
-                let mut h = whole * grown * (1.0 - (1.0 - grown) * 0.6 * soft(0.5 + tail));
-                // the body under it lifts the crust, more with every shove
-                h += (0.30 * self.up + 0.09 * self.shove) * (-(r / 0.62).powi(2)).exp() * grown;
-                let open = soft((self.up - 0.10) / 0.75);
-                if open > 0.0 && r < BREAKS + PLATE {
-                    let near = soft((BREAKS * (0.35 + 0.65 * open) - mid.length()) / 0.3);
-                    // plates tilt outwards and stand apart; the cracks are dark and deep
-                    let tilt = (p - mid).dot(mid.normalize_or(Vec2::X)) * -0.50 * open + 0.11 * open * (own - 0.35);
-                    h += near * (tilt - (0.05 + 0.20 * open) * soft(1.0 - edge / (0.045 + 0.04 * open)));
-                }
-                h
-            }
-            Stage::Climbing | Stage::Out => {
-                // it has burst: a hollow with a rim of broken plates, which slumps to the height they
-                // step out on
-                let t = if self.stage == Stage::Out { 1.0 } else { soft(self.t / 1.8) };
-                let ahead = Vec2::new(self.facing.cos(), self.facing.sin());
-                let rim = 0.70 + (RIM[0] + 0.06 - 0.70) * t;
-                let torn = if r < BREAKS + PLATE { (1.0 - 0.6 * t) * (0.16 * (own - 0.5) - 0.12 * soft(1.0 - edge / 0.06)) } else { 0.0 };
-                let level = whole.min(rim + 0.35 * (r - 0.45).max(0.0)) + torn * soft((BREAKS + 0.1 - r) / 0.3);
-                // whole plates are gone from the middle at first, then sand runs in and rounds it
-                let gone = soft((0.44 - mid.length()) / 0.05) * (1.0 - t) + soft((0.52 - r) / 0.34) * t;
-                let deep = 0.05 + (RIM[0] - 0.08) * soft((self.t - 1.1) / 1.2);
-                let step = soft((p.dot(ahead) - 0.16) / 0.2) * soft(1.0 - (r - 0.42) / 0.5) * soft(self.t / 0.8);
-                let h = (level + (deep - level) * if r < BREAKS + PLATE { gone } else { 0.0 }).max(0.0);
-                h + (RIM[0] - h) * step
-            }
-        }
+        self.prep().eval(p, p.length_squared(), p.length())
     }
 
     /// Goes on for `dt` seconds. What flies up goes into `dust`.
     pub fn step(&mut self, land: &Land, marks: &mut Marks, dust: &mut Vec<Dust>, dt: f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
         self.t += dt;
         self.since += dt;
         self.shove *= (-dt * 4.0).exp();
@@ -284,14 +505,24 @@ impl Burial {
         if self.stage != Stage::Out && !(self.stage == Stage::Climbing && self.t > 2.3) {
             // the square follows the shape, faster when it breaks
             let fast = 1.0 - (-dt * if self.stage == Stage::Climbing { 9.0 } else { 14.0 }).exp();
-            let me = &*self;
-            marks.shape(self.from, 3.2, |p, now| {
-                let ground = land.height([me.from[0] + p.x, me.from[1] + p.y]);
-                let h = me.heap(p);
-                // over the body it stands on the height they kneel on, further out on the dune
-                let to = (h + (me.base - ground) * soft(1.0 - (p.length() - 0.5) / 1.5)).max(0.0);
-                let keep = soft((3.2 - p.length()) / 0.5);
-                now + (to.max(now * (1.0 - me.covered().max(0.0))) - now) * fast * keep
+            let one_minus_cov = 1.0 - self.covered().max(0.0);
+            let from = self.from;
+            let base = self.base;
+            let prep = self.prep();
+            marks.shape(from, 3.2, |p, now| {
+                let r2 = p.length_squared();
+                let r = r2.sqrt();
+                let h = prep.eval(p, r2, r);
+                // Skip the 4x4 B-spline height lookup outside r >= 2.0 where blend weight is 0.
+                let blend = if r < 2.0 { soft(1.0 - (r - 0.5) / 1.5) } else { 0.0 };
+                let to = if blend > 0.0 {
+                    let ground = land.height([from[0] + p.x, from[1] + p.y]);
+                    (h + (base - ground) * blend).max(0.0)
+                } else {
+                    h.max(0.0)
+                };
+                let keep = soft((3.2 - r) / 0.5);
+                now + (to.max(now * one_minus_cov) - now) * fast * keep
             });
         }
         self.tumble(land, marks, dust, dt);
@@ -302,7 +533,7 @@ impl Burial {
         let far = (BREAKS / PLATE).ceil() as i32 + 1;
         for j in -far..=far {
             for i in -far..=far {
-                let (s, ring) = outline(self.seed, [i, j]);
+                let (s, ring) = outline_with(self.seed, [i, j], &mut self.ring_a, &mut self.ring_b);
                 let r = s.length();
                 if r > BREAKS || ring.len() < 3 {
                     continue;
@@ -355,26 +586,38 @@ impl Burial {
 
     /// Slabs fly, hit the slope, break in two, slide and fall to sand.
     fn tumble(&mut self, land: &Land, marks: &Marks, dust: &mut Vec<Dust>, dt: f32) {
-        let mut fresh = Vec::new();
+        if self.slabs.is_empty() {
+            return;
+        }
+        let mut fresh = std::mem::take(&mut self.fresh_slabs);
+        fresh.clear();
+        let drag_k = (dt * 9.0).min(1.0);
+        let spin_k = (-dt * 9.0).exp();
+        let align_k = (dt * 6.0).min(1.0);
         for (n, s) in self.slabs.iter_mut().enumerate() {
+            if !s.at.is_finite() || !s.by.is_finite() || !s.spin.is_finite() || !s.turn.is_finite() || !s.whole.is_finite() {
+                s.whole = 0.0;
+                continue;
+            }
             if !s.lies {
                 s.by.y -= 9.81 * dt;
                 s.at += s.by * dt;
-                s.turn = (Quat::from_scaled_axis(s.spin * dt) * s.turn).normalize();
+                s.turn = norm_quat(Quat::from_scaled_axis(s.spin * dt) * s.turn);
             }
             let p = [s.at.x, s.at.z];
             let ground = land.height(p) + if marks.holds(p) { marks.height(p) } else { 0.0 };
             if s.at.y < ground + s.thick * 0.3 {
                 s.at.y = ground + s.thick * 0.3;
                 let g = land.grade(p);
-                let up = Vec3::new(-g[0], 1.0, -g[1]).normalize();
+                let up = Vec3::new(-g[0], 1.0, -g[1]).normalize_or(Vec3::Y);
                 let hit = -s.by.dot(up);
                 if hit > 1.7 && s.parts > 0 {
                     // it breaks where it is longest
                     let k = (n as u32).wrapping_mul(97) ^ (s.at.x * 991.0) as i32 as u32;
                     let way = Vec2::from_angle(chance(self.seed, k) * PI);
                     let other = cut(&s.ring, -way, 0.012);
-                    s.ring = cut(&s.ring, way, -0.012);
+                    cut_into(&s.ring, way, -0.012, &mut self.ring_a);
+                    std::mem::swap(&mut s.ring, &mut self.ring_a);
                     s.parts -= 1;
                     if other.len() >= 3 {
                         let side = s.turn * Vec3::new(way.x, 0.0, way.y);
@@ -386,13 +629,13 @@ impl Burial {
                 s.by += up * hit.max(0.0) * 1.12;
                 // sand brakes hard, and a steep flank lets them go on
                 let flat = s.by - up * s.by.dot(up);
-                s.by -= flat * (dt * 9.0).min(1.0);
-                s.spin *= (-dt * 9.0).exp();
+                s.by -= flat * drag_k;
+                s.spin *= spin_k;
                 s.by += Vec3::new(-g[0], 0.0, -g[1]) * dt * 3.0;
                 // it comes to lie flat on the slope
                 let top = s.turn * Vec3::Y;
                 let to = if top.dot(up) < 0.0 { -up } else { up };
-                s.turn = (Quat::IDENTITY.slerp(Quat::from_rotation_arc(top, to), (dt * 6.0).min(1.0)) * s.turn).normalize();
+                s.turn = norm_quat(Quat::IDENTITY.slerp(Quat::from_rotation_arc(top, to), align_k) * s.turn);
                 s.whole -= dt * 0.16;
                 s.lies = s.by.length() < 0.05;
             }
@@ -401,27 +644,41 @@ impl Burial {
             }
         }
         self.slabs.append(&mut fresh);
-        self.slabs.retain(|s| s.whole > 0.0 && s.ring.len() >= 3);
+        self.fresh_slabs = fresh;
+        self.slabs.retain(|s| s.whole > 0.0 && s.whole.is_finite() && s.ring.len() >= 3);
     }
 
-    pub fn show(&self, t: &mut Things) {
+    pub fn show(&mut self, t: &mut Things) {
+        if self.slabs.is_empty() {
+            return;
+        }
+        t.vertices.reserve(self.slabs.len() * 28);
+        t.indices.reserve(self.slabs.len() * 96);
+        let rings = &mut self.show_rings;
         for s in &self.slabs {
+            if !s.whole.is_finite() || s.whole <= 0.0 || s.ring.len() < 3 {
+                continue;
+            }
             let size = s.whole.min(1.0).powf(0.45);
-            let mid = s.ring.iter().sum::<Vec2>() / s.ring.len() as f32;
+            let n = s.ring.len();
+            let mid = s.ring.iter().sum::<Vec2>() / n as f32;
             let at = |p: Vec2, y: f32| s.at + s.turn * Vec3::new(p.x * size, y * size, p.y * size);
             let mut push = |p: Vec3, n: Vec3| {
                 t.vertices.push(ThingVertex { pos: p.to_array(), normal: n.to_array(), uv: [0.0; 2], color: [1.0, 1.0, 1.0, 0.0], kind: [kind::SAND, 0.0, 0.0, 0.0] });
                 t.vertices.len() as u32 - 1
             };
-            let n = s.ring.len();
             // the top is worn round at its rim, the underside is a lump
             for (y, inner) in [(0.5, 0.80), (-0.5, 0.62)] {
                 let up = s.turn * Vec3::Y * y * 2.0;
                 let c = push(at(mid, y * s.thick * if y < 0.0 { 1.5 } else { 1.12 }), up);
-                let rings: Vec<(u32, u32)> = s.ring.iter().map(|p| {
+                rings.clear();
+                for p in &s.ring {
                     let out = s.turn * Vec3::new((*p - mid).x, 0.0, (*p - mid).y).normalize_or(Vec3::X);
-                    (push(at(mid + (*p - mid) * inner, y * s.thick), (up + out * 0.35).normalize()), push(at(*p, y * s.thick * 0.35), (out + up * 0.35).normalize()))
-                }).collect();
+                    rings.push((
+                        push(at(mid + (*p - mid) * inner, y * s.thick), (up + out * 0.35).normalize()),
+                        push(at(*p, y * s.thick * 0.35), (out + up * 0.35).normalize()),
+                    ));
+                }
                 for k in 0..n {
                     let ((a, b), (c2, d)) = (rings[k], rings[(k + 1) % n]);
                     let flip = |x: u32, z: u32| if y > 0.0 { [z, x] } else { [x, z] };
@@ -510,5 +767,132 @@ mod tests {
         }
         let each = all / count as f32 / (PLATE * PLATE * 0.87);
         assert!((0.80..1.0).contains(&each), "{each}");
+    }
+
+    #[test]
+    fn parity_and_nonfinite_edge_cases() {
+        let heap_ref = |b: &Burial, p: Vec2| -> f32 {
+            let r = p.length();
+            let k = |at: u32| chance(b.seed, at) * TAU;
+            let (s, c) = b.thin.sin_cos();
+            let (tail, side) = (p.x * c + p.y * s, p.y * c - p.x * s);
+            let far = (tail / if tail > 0.0 { 3.0 } else { 2.1 })
+                .hypot(side / (2.3 + 0.2 * (tail * 1.7 + k(3)).sin()))
+                .min(1.0);
+            let dome = 0.5 + 0.5 * (PI * far).cos();
+            let lumps = 0.09 * (p.x * 2.3 + k(1)).sin() * (p.y * 1.9 + k(2)).cos()
+                + 0.035 * (p.x * 5.3 - p.y * 4.1 + k(4)).sin();
+            let whole = (HEAP - 0.10 * tail.clamp(-0.6, 0.6)) * dome + lumps * dome.sqrt() * (1.0 - far);
+            let (id, edge) = if r < BREAKS + PLATE { plate(b.seed, p) } else { ([0; 2], 1.0) };
+            let mid = site(b.seed, id[0], id[1]);
+            let own = chance(b.seed, (id[0] * 31 + id[1]) as u32);
+            match b.stage {
+                Stage::Falling | Stage::Under | Stage::Lost => {
+                    let grown = soft(b.heaped / HEAPS);
+                    let mut h = whole * grown * (1.0 - (1.0 - grown) * 0.6 * soft(0.5 + tail));
+                    h += (0.30 * b.up + 0.09 * b.shove) * (-(r / 0.62).powi(2)).exp() * grown;
+                    let open = soft((b.up - 0.10) / 0.75);
+                    if open > 0.0 && r < BREAKS + PLATE {
+                        let near = soft((BREAKS * (0.35 + 0.65 * open) - mid.length()) / 0.3);
+                        let tilt = (p - mid).dot(mid.normalize_or(Vec2::X)) * -0.50 * open + 0.11 * open * (own - 0.35);
+                        h += near * (tilt - (0.05 + 0.20 * open) * soft(1.0 - edge / (0.045 + 0.04 * open)));
+                    }
+                    h
+                }
+                Stage::Climbing | Stage::Out => {
+                    let t = if b.stage == Stage::Out { 1.0 } else { soft(b.t / 1.8) };
+                    let ahead = Vec2::new(b.facing.cos(), b.facing.sin());
+                    let rim = 0.70 + (RIM[0] + 0.06 - 0.70) * t;
+                    let torn = if r < BREAKS + PLATE { (1.0 - 0.6 * t) * (0.16 * (own - 0.5) - 0.12 * soft(1.0 - edge / 0.06)) } else { 0.0 };
+                    let level = whole.min(rim + 0.35 * (r - 0.45).max(0.0)) + torn * soft((BREAKS + 0.1 - r) / 0.3);
+                    let gone = soft((0.44 - mid.length()) / 0.05) * (1.0 - t) + soft((0.52 - r) / 0.34) * t;
+                    let deep = 0.05 + (RIM[0] - 0.08) * soft((b.t - 1.1) / 1.2);
+                    let step = soft((p.dot(ahead) - 0.16) / 0.2) * soft(1.0 - (r - 0.42) / 0.5) * soft(b.t / 0.8);
+                    let h = (level + (deep - level) * if r < BREAKS + PLATE { gone } else { 0.0 }).max(0.0);
+                    h + (RIM[0] - h) * step
+                }
+            }
+        };
+
+        let mut b = Burial::new([60.0, 60.0], 0.4, 20.0, 0.2, 13);
+        for (stage, up, heaped, t) in [
+            (Stage::Falling, 0.0, 1.2, 0.8),
+            (Stage::Under, 0.65, 2.5, 2.0),
+            (Stage::Climbing, 1.0, 3.4, 1.4),
+            (Stage::Out, 1.0, 3.4, 4.0),
+        ] {
+            b.stage = stage;
+            b.up = up;
+            b.heaped = heaped;
+            b.t = t;
+            b.shove = 0.5;
+            for j in -16..=16 {
+                for i in -16..=16 {
+                    let p = Vec2::new(i as f32 * 0.18, j as f32 * 0.18);
+                    let got = b.heap(p);
+                    let want = heap_ref(&b, p);
+                    assert!((got - want).abs() < 1e-5, "{stage:?} {p:?}: {got} vs {want}");
+                }
+            }
+        }
+
+        // Non-finite and zero-dt guards.
+        let (land, mut marks) = flat();
+        let mut dust = Vec::new();
+        b.stage = Stage::Under;
+        b.up = 0.4;
+        b.since = 1.0;
+        b.heave(Some(f32::NAN));
+        b.heave(Some(f32::INFINITY));
+        assert!(b.up.is_finite());
+        let saved_t = b.t;
+        b.step(&land, &mut marks, &mut dust, 0.0);
+        b.step(&land, &mut marks, &mut dust, -1.0);
+        b.step(&land, &mut marks, &mut dust, f32::NAN);
+        assert_eq!(b.t, saved_t);
+        b.slabs.push(Slab {
+            ring: vec![Vec2::ZERO, Vec2::X, Vec2::Y],
+            thick: 0.05,
+            at: Vec3::NAN,
+            by: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            spin: Vec3::ZERO,
+            whole: 1.0,
+            parts: 0,
+            lies: false,
+        });
+        b.tumble(&land, &mut marks, &mut dust, 1.0 / 60.0);
+        assert!(b.slabs.is_empty());
+    }
+
+    #[test]
+    fn bench_burial_step_and_show() {
+        let (land, mut marks) = flat();
+        let mut dust = Vec::new();
+        let mut b = Burial::new([60.0, 60.0], 0.4, 20.0, 0.0, 7);
+        b.stage = Stage::Under;
+        b.heaped = HEAPS * 0.8;
+        b.up = 0.6;
+        let t0 = std::time::Instant::now();
+        for _ in 0..60 {
+            b.up = 0.6;
+            b.step(&land, &mut marks, &mut dust, 1.0 / 60.0);
+        }
+        let under_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let mut things = Things::default();
+        b.burst(&land, &marks, &mut dust);
+        let t1 = std::time::Instant::now();
+        for _ in 0..60 {
+            things.vertices.clear();
+            things.indices.clear();
+            b.step(&land, &mut marks, &mut dust, 1.0 / 60.0);
+            b.show(&mut things);
+        }
+        let burst_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "BENCH burial_under_60: {under_ms:.3} ms, burial_burst_show_60: {burst_ms:.3} ms (verts={} slabs={})",
+            things.vertices.len(),
+            b.slabs.len()
+        );
     }
 }

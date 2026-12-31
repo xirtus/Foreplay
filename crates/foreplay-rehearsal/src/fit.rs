@@ -310,17 +310,23 @@ impl Habit {
 /// other axes.
 pub fn family(take: &Take, p: &Parts) -> String {
     let n = |j: usize| take.joints[j].rsplit(':').next().unwrap_or("").to_lowercase();
-    let f = &take.frames[0];
-    let along = |a: usize, b: usize| {
-        let d = f.rot[a].inverse() * (f.pos[b] - f.pos[a]);
-        let k = d.abs().max_position();
-        format!("{}{}", if d[k] < 0.0 { '-' } else { '+' }, ["x", "y", "z"][k])
-    };
     let s = &p.sides;
-    let ways = [along(s[0].arm, s[0].fore), along(s[1].arm, s[1].fore), along(s[0].leg, s[0].shin), along(s[1].leg, s[1].shin), along(p.hips, p.neck[0])];
+    let ways = if let Some(f) = take.frames.first() {
+        let along = |a: usize, b: usize| {
+            let (Some(&ra), Some(&pa), Some(&pb)) = (f.rot.get(a), f.pos.get(a), f.pos.get(b)) else {
+                return String::new();
+            };
+            let d = ra.inverse() * (pb - pa);
+            let k = d.abs().max_position();
+            format!("{}{}", if d[k] < 0.0 { '-' } else { '+' }, ["x", "y", "z"][k])
+        };
+        [along(s[0].arm, s[0].fore), along(s[1].arm, s[1].fore), along(s[0].leg, s[0].shin), along(s[1].leg, s[1].shin), along(p.hips, p.neck[0])].concat()
+    } else {
+        String::new()
+    };
     // Unreal's own files turn the other way round than what it exports.
     let from = if take.file.extension().is_some_and(|x| x.eq_ignore_ascii_case("uasset")) { "unreal " } else { "" };
-    format!("{from}{} {} {} {} {}", n(p.hips), n(s[0].arm), n(s[0].leg), n(s[0].shin), ways.concat())
+    format!("{from}{} {} {} {} {ways}", n(p.hips), n(s[0].arm), n(s[0].leg), n(s[0].shin))
 }
 
 /// One move on our skeleton.
@@ -336,15 +342,21 @@ pub struct Fitted {
 
 /// Put `take` on `sk` (made by `foreplay_motion::own::skeleton`).
 pub fn fit(take: &Take, p: &Parts, h: &Habit, sk: &Skeleton) -> Option<Fitted> {
+    if take.frames.is_empty() {
+        return None;
+    }
     let j = |n: &str| sk.names.iter().position(|x| x == n).unwrap();
     let ids: [[usize; 8]; 2] = ["Left", "Right"].map(|s| ["Shoulder", "Arm", "ForeArm", "Hand", "Leg", "Shin", "Foot", "ToeBase"].map(|n| j(&format!("{s}{n}"))));
     let (hips, s1, s2, chest, n1, n2, head) = (j("Hips"), j("Spine1"), j("Spine2"), j("Chest"), j("Neck1"), j("Neck2"), j("Head"));
     let leg = |f: &Globals| (0..2).map(|k| { let s = &p.sides[k]; f.pos[s.leg].distance(f.pos[s.shin]) + f.pos[s.shin].distance(f.pos[s.foot]) }).sum::<f32>() * 0.5;
     let theirs = take.frames.iter().map(leg).sum::<f32>() / take.frames.len() as f32;
-    if theirs < 1e-5 {
+    if !theirs.is_finite() || theirs < 1e-5 {
         return None;
     }
     let scale = (sk.offsets[ids[0][SHIN]].length() + sk.offsets[ids[0][FOOT]].length()) / theirs;
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
     let mut clip = Clip { fps: FPS, root: vec![], rot: vec![] };
     let mut g = Globals::default();
     let (mut off, mut count) = (0.0, 0);
@@ -412,8 +424,15 @@ pub fn fit(take: &Take, p: &Parts, h: &Habit, sk: &Skeleton) -> Option<Fitted> {
         clip.rot.push(rot);
     }
     let clip = settle(clip);
-    let ok = clip.rot.iter().all(|r| r.iter().all(|q| q.is_finite()));
-    ok.then_some(Fitted { clip, off: off / count as f32, scale })
+    if count == 0 {
+        return None;
+    }
+    let off = off / count as f32;
+    let ok = off.is_finite()
+        && scale.is_finite()
+        && clip.root.iter().all(|r| r.is_finite())
+        && clip.rot.iter().all(|r| r.iter().all(|q| q.is_finite()));
+    ok.then_some(Fitted { clip, off, scale })
 }
 
 /// Parent-relative local trajectory for one non-core (auxiliary) bone in a clip.
@@ -964,7 +983,9 @@ fn hinge(world: &mut [Option<Quat>], upper: usize, lower: usize, bone: Vec3, fol
 
 /// Starts over the origin with the floor at zero.
 fn settle(mut clip: Clip) -> Clip {
-    let s = clip.root[0];
+    let Some(&s) = clip.root.first() else {
+        return clip;
+    };
     for p in &mut clip.root {
         *p -= Vec3::new(s.x, 0.0, s.z);
     }
@@ -1143,5 +1164,56 @@ mod tests {
         assert!((twist - 30f32.to_radians()).abs() < 0.04, "twist={twist}");
         let fore_roll = 2.0 * fitted.clip.rot[0][fore_idx].x.atan2(fitted.clip.rot[0][fore_idx].w);
         assert!((fore_roll - 60f32.to_radians()).abs() < 0.04, "fore_roll={fore_roll}");
+    }
+
+    #[test]
+    fn empty_and_degenerate_takes_never_panic_or_produce_nan() {
+        let sk = own::skeleton();
+        let mut rest_g = Globals::default();
+        sk.fk(Vec3::ZERO, &vec![Quat::IDENTITY; sk.len()], &mut rest_g);
+        let rest: Vec<Option<(Vec3, Quat)>> = rest_g
+            .pos
+            .iter()
+            .zip(&rest_g.rot)
+            .map(|(&p, &r)| Some((p, r)))
+            .collect();
+
+        // Empty frames: family() must not OOB panic; fit() must return None (not Some(NaN)).
+        let empty_take = Take {
+            file: "empty.glb".into(),
+            name: "empty".into(),
+            joints: sk.names.clone(),
+            parents: sk.parents.clone(),
+            frames: vec![],
+            rest: Some(rest.clone()),
+            skin_joints: None,
+        };
+        let p = Parts::of(&empty_take.joints, &empty_take.parents).unwrap();
+        let h = Habit::of(&p, empty_take.rest.as_ref().unwrap()).unwrap();
+        let fam = family(&empty_take, &p);
+        assert!(fam.contains("hips"), "family={fam}");
+        assert!(fit(&empty_take, &p, &h, &sk).is_none());
+
+        // Degenerate NaN positions: fit() must return None, never Some(Fitted { off: NaN, scale: NaN }).
+        let mut nan_g = rest_g.clone();
+        nan_g.pos[p.sides[0].leg] = Vec3::splat(f32::NAN);
+        let nan_take = Take {
+            file: "nan.glb".into(),
+            name: "nan".into(),
+            joints: sk.names.clone(),
+            parents: sk.parents.clone(),
+            frames: vec![nan_g],
+            rest: Some(rest),
+            skin_joints: None,
+        };
+        assert!(fit(&nan_take, &p, &h, &sk).is_none());
+
+        // settle() on empty clip must not panic.
+        let empty_clip = settle(Clip {
+            fps: 30.0,
+            root: vec![],
+            rot: vec![],
+        });
+        assert!(empty_clip.is_empty());
     }
 }

@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" width="980" height="540" role="img" aria-label="Wave 3 Frame-Call X-Ray and Per-Frame GPU Overhead Collapse">
+  <defs>
+    <linearGradient id="bgA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#11141f"/>
+      <stop offset="100%" stop-color="#0b0d14"/>
+    </linearGradient>
+    <linearGradient id="cyanA" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2bb8c2"/>
+      <stop offset="100%" stop-color="#6ff2f6"/>
+    </linearGradient>
+    <linearGradient id="goldA" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d49d35"/>
+      <stop offset="100%" stop-color="#f3cf7a"/>
+    </linearGradient>
+    <linearGradient id="greenA" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#6ee7b7"/>
+    </linearGradient>
+  </defs>
+  <rect width="980" height="540" rx="16" fill="url(#bgA)" stroke="#262a3a" stroke-width="1.5"/>
+
+  <text x="34" y="42" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="21" font-weight="700">Wave 3 Per-Frame GPU Overhead Collapse (#948 Frame-Call X-Ray)</text>
+  <text x="34" y="64" fill="#98a0b8" font-family="ui-monospace,Menlo,monospace" font-size="12">Normalized % of Baseline Overhead Remaining (Lower = Better) &#8226; Verified Live on Apple M5 Metal UMA</text>
+
+  <!-- Legend -->
+  <g font-family="ui-monospace,Menlo,monospace" font-size="11.5" fill="#cfd5e6">
+    <rect x="34" y="80" width="14" height="10" rx="2" fill="#47516b"/>
+    <text x="54" y="89">Before (origin/master 45690060d)</text>
+    <rect x="310" y="80" width="14" height="10" rx="2" fill="url(#cyanA)"/>
+    <text x="330" y="89">After Wave 3 (Reduced)</text>
+    <rect x="520" y="80" width="14" height="10" rx="2" fill="url(#greenA)"/>
+    <text x="540" y="89">After Wave 3 (Eliminated = 0)</text>
+  </g>
+
+  <!-- Grid: 0% at x=300, 100% at x=780 (width 480) -->
+  <g stroke="#222738" stroke-width="1" stroke-dasharray="3,4">
+    <line x1="300" y1="108" x2="300" y2="486"/>
+    <line x1="420" y1="108" x2="420" y2="486"/>
+    <line x1="540" y1="108" x2="540" y2="486"/>
+    <line x1="660" y1="108" x2="660" y2="486"/>
+    <line x1="780" y1="108" x2="780" y2="486"/>
+  </g>
+  <g font-family="ui-monospace,Menlo,monospace" font-size="11" fill="#8b94ad" text-anchor="middle">
+    <text x="300" y="505">0%</text>
+    <text x="420" y="505">25%</text>
+    <text x="540" y="505">50%</text>
+    <text x="660" y="505">75%</text>
+    <text x="780" y="505">100%</text>
+  </g>
+
+  <!-- Row 1: RaysHouse Compute Passes (up to 31 -> 1 = 3.2%) -->
+  <g transform="translate(0, 122)">
+    <text x="34" y="15" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="13" font-weight="700">1. RaysHouse ComputePasses</text>
+    <text x="34" y="31" fill="#8b94ad" font-family="ui-monospace,Menlo,monospace" font-size="10.5">FusedPassHost (xray -24 sites)</text>
+    <rect x="300" y="0" width="480" height="14" rx="3" fill="#47516b"/>
+    <text x="788" y="11" fill="#cbd2e4" font-family="ui-monospace,Menlo,monospace" font-size="11">15&#8211;31 passes / frame</text>
+    <rect x="300" y="18" width="16" height="16" rx="3" fill="url(#cyanA)"/>
+    <text x="324" y="30" fill="#6ff2f6" font-family="ui-monospace,Menlo,monospace" font-size="11.5" font-weight="700">1 pass / frame (-94% to -97%)</text>
+  </g>
+
+  <!-- Row 2: RaysHouse queue.submit() (4-6 -> 1 = 16.7%) -->
+  <g transform="translate(0, 182)">
+    <text x="34" y="15" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="13" font-weight="700">2. RaysHouse queue.submit()</text>
+    <text x="34" y="31" fill="#8b94ad" font-family="ui-monospace,Menlo,monospace" font-size="10.5">Single CommandEncoder</text>
+    <rect x="300" y="0" width="480" height="14" rx="3" fill="#47516b"/>
+    <text x="788" y="11" fill="#cbd2e4" font-family="ui-monospace,Menlo,monospace" font-size="11">4&#8211;6 submits / frame</text>
+    <rect x="300" y="18" width="80" height="16" rx="3" fill="url(#cyanA)"/>
+    <text x="388" y="30" fill="#6ff2f6" font-family="ui-monospace,Menlo,monospace" font-size="11.5" font-weight="700">1 submit / frame (4x&#8211;6x cut)</text>
+  </g>
+
+  <!-- Row 3: UnifiedSceneRenderer Staging Writes (23 -> 1 = 4.3%) -->
+  <g transform="translate(0, 242)">
+    <text x="34" y="15" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="13" font-weight="700">3. Unified Staging Writes</text>
+    <text x="34" y="31" fill="#8b94ad" font-family="ui-monospace,Menlo,monospace" font-size="10.5">FrameUploadArena -&gt; GpuStagingRing</text>
+    <rect x="300" y="0" width="480" height="14" rx="3" fill="#47516b"/>
+    <text x="788" y="11" fill="#cbd2e4" font-family="ui-monospace,Menlo,monospace" font-size="11">23 write_buffer / frame</text>
+    <rect x="300" y="18" width="21" height="16" rx="3" fill="url(#cyanA)"/>
+    <text x="329" y="30" fill="#6ff2f6" font-family="ui-monospace,Menlo,monospace" font-size="11.5" font-weight="700">1 coalesced flush (-95.7%)</text>
+  </g>
+
+  <!-- Row 4: GroundDeformField Footprint Upload (512 -> <=32 KiB = 6.25%, Steady-State = 0) -->
+  <g transform="translate(0, 302)">
+    <text x="34" y="15" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="13" font-weight="700">4. GroundDeformField Upload</text>
+    <text x="34" y="31" fill="#8b94ad" font-family="ui-monospace,Menlo,monospace" font-size="10.5">O(1) steady + partial Z-row band</text>
+    <rect x="300" y="0" width="480" height="14" rx="3" fill="#47516b"/>
+    <text x="788" y="11" fill="#cbd2e4" font-family="ui-monospace,Menlo,monospace" font-size="11">512 KiB every frame</text>
+    <rect x="300" y="18" width="30" height="16" rx="3" fill="url(#goldA)"/>
+    <text x="338" y="30" fill="#f3cf7a" font-family="ui-monospace,Menlo,monospace" font-size="11.5" font-weight="700">&lt;= 32 KiB / step (16x) &#8226; 0 B steady-state</text>
+  </g>
+
+  <!-- Row 5: Editor GPU-Driven & VisBuf Readbacks (N -> 0) -->
+  <g transform="translate(0, 362)">
+    <text x="34" y="15" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="13" font-weight="700">5. Editor VisBuf Readbacks</text>
+    <text x="34" y="31" fill="#8b94ad" font-family="ui-monospace,Menlo,monospace" font-size="10.5">TesseraVisBufGpuDriven + Frame-0</text>
+    <rect x="300" y="0" width="480" height="14" rx="3" fill="#47516b"/>
+    <text x="788" y="11" fill="#cbd2e4" font-family="ui-monospace,Menlo,monospace" font-size="11">Blocking device.poll/frame</text>
+    <rect x="300" y="18" width="8" height="16" rx="3" fill="url(#greenA)"/>
+    <text x="316" y="30" fill="#6ee7b7" font-family="ui-monospace,Menlo,monospace" font-size="11.5" font-weight="700">0 readbacks (100% native TextureId)</text>
+  </g>
+
+  <!-- Row 6: RaysHouse 1x1x1 Dispatches + Release Error Scopes (2 & 3 -> 0) -->
+  <g transform="translate(0, 422)">
+    <text x="34" y="15" fill="#eef0f6" font-family="-apple-system,Inter,sans-serif" font-size="13" font-weight="700">6. 1x1x1 + Release Scopes</text>
+    <text x="34" y="31" fill="#8b94ad" font-family="ui-monospace,Menlo,monospace" font-size="10.5">Haar/Sun NRC + push_error_scope</text>
+    <rect x="300" y="0" width="480" height="14" rx="3" fill="#47516b"/>
+    <text x="788" y="11" fill="#cbd2e4" font-family="ui-monospace,Menlo,monospace" font-size="11">2 (1x1x1) + 3 release scopes</text>
+    <rect x="300" y="18" width="8" height="16" rx="3" fill="url(#greenA)"/>
+    <text x="316" y="30" fill="#6ee7b7" font-family="ui-monospace,Menlo,monospace" font-size="11.5" font-weight="700">0 (1x1x1) + 0 release scopes (100% gone)</text>
+  </g>
+
+  <text x="34" y="527" fill="#6f7894" font-family="ui-monospace,Menlo,monospace" font-size="10.5">Source: frame_call_xray_v2.py + rays_house_pass_fusion, staging_ring_and_ground, tessera_eframe_host (--release, 2026-12-29)</text>
+</svg>

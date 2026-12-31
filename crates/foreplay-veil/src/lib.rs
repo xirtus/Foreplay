@@ -17,7 +17,13 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::Mutex;
+
 use bevy_math::{Mat4, UVec3, Vec3};
+
+fn grid_dim(cells: UVec3, div: u32) -> UVec3 {
+    UVec3::new(cells.x.div_ceil(div).max(1), cells.y.div_ceil(div).max(1), cells.z.div_ceil(div).max(1))
+}
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const COMMON: &str = include_str!("../shaders/common.wgsl");
@@ -118,6 +124,19 @@ struct RawBox {
     sun: [f32; 4],
 }
 
+#[derive(Debug)]
+struct SmallTarget {
+    extent: [u32; 2],
+    view: wgpu::TextureView,
+    bind: wgpu::BindGroup,
+}
+
+#[derive(Debug, Default)]
+struct SmallCache {
+    target: Option<SmallTarget>,
+    allocs: u64,
+}
+
 /// The light in one box of gas, kept from picture to picture.
 #[derive(Debug)]
 pub struct Drawn {
@@ -132,6 +151,7 @@ pub struct Drawn {
     nothing: [wgpu::TextureView; 3],
     look: Option<wgpu::BindGroup>,
     surface: wgpu::BindGroup,
+    small: Mutex<SmallCache>,
     middle: Vec3,
     eye: Vec3,
 }
@@ -271,7 +291,7 @@ impl Veil {
         let edges = buffer("veil box", size_of::<RawBox>() as u64, wgpu::BufferUsages::UNIFORM);
         let lamps = buffer("veil lamps", MOST_LAMPS * 32, wgpu::BufferUsages::STORAGE);
         let lamp_count = buffer("veil lamp count", 4, wgpu::BufferUsages::STORAGE);
-        let (sun, fire) = (texture("veil sun", cells / 4), texture("veil fire", cells / 4));
+        let (sun, fire) = (texture("veil sun", grid_dim(cells, 4)), texture("veil fire", grid_dim(cells, 4)));
         let surface = bind(
             dev,
             &self.surface_layout,
@@ -283,12 +303,13 @@ impl Veil {
             lamps,
             lamp_count,
             cells,
-            full: texture("veil fullness", cells / 8),
+            full: texture("veil fullness", grid_dim(cells, 8)),
             sun,
             fire,
             nothing: [0; 3].map(|_| texture("veil nothing", UVec3::ONE)),
             look: None,
             surface,
+            small: Mutex::new(SmallCache::default()),
             middle: Vec3::ZERO,
             eye: Vec3::ZERO,
         }
@@ -298,25 +319,30 @@ impl Veil {
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(&self, dev: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, v: &Volume<'_>, look: &Look, shot: &Shot, to: &mut Drawn) {
         assert_eq!(v.cells, to.cells, "this Drawn was made for another box");
+        let cell = if v.cell.is_finite() { v.cell.max(1e-4) } else { 1e-4 };
+        let safe_cells = v.cells.max(UVec3::ONE);
+        let detail_cells = if look.detail_cells.is_finite() { look.detail_cells.max(1e-3) } else { 1.0 };
+        let detail = if look.detail.is_finite() { look.detail.max(0.0) } else { 0.0 };
+        let sun_dir = if shot.sun.is_finite() { shot.sun.normalize_or(Vec3::Y) } else { Vec3::Y };
         // hot gas in a box this high moves at about this speed
-        let pace = (3.0 * v.cells.y as f32 * v.cell).sqrt();
-        let layer = (2.0 * look.detail_cells * v.cell / pace).clamp(0.05, 3.0);
+        let pace = (3.0 * safe_cells.y as f32 * cell).sqrt().max(1e-4);
+        let layer = (2.0 * detail_cells * cell / pace).clamp(0.05, 3.0);
         let raw = RawShot {
             inv_view_proj: shot.view_proj.inverse().to_cols_array_2d(),
             eye: shot.eye.extend(v.time).to_array(),
-            origin: v.origin.extend(v.cell).to_array(),
-            n: v.cells.extend(shot.picture).to_array(),
-            sun: shot.sun.normalize().extend(if shot.reversed_depth { 1.0 } else { 0.0 }).to_array(),
+            origin: v.origin.extend(cell).to_array(),
+            n: safe_cells.extend(shot.picture).to_array(),
+            sun: sun_dir.extend(if shot.reversed_depth { 1.0 } else { 0.0 }).to_array(),
             sun_colour: shot.sun_colour.extend(look.steps).to_array(),
-            sky: shot.sky.extend(look.detail).to_array(),
-            ground: shot.ground.extend(look.detail_cells * v.cell).to_array(),
+            sky: shot.sky.extend(detail).to_array(),
+            ground: shot.ground.extend(detail_cells * cell).to_array(),
             soot: look.soot.extend(look.soot_stops).to_array(),
             dust: look.dust.extend(look.dust_stops).to_array(),
             fire: [look.fire, look.fire_contrast, layer, look.forward],
             wind: [v.wind.x, v.wind_height, v.wind.z, self.shrink.max(1) as f32],
         };
-        let size = v.cells.as_vec3() * v.cell;
-        let edges = RawBox { origin: v.origin.extend(0.0).to_array(), size: size.extend(0.0).to_array(), sun: shot.sun.normalize().extend(0.0).to_array() };
+        let size = safe_cells.as_vec3() * cell;
+        let edges = RawBox { origin: v.origin.extend(0.0).to_array(), size: size.extend(0.0).to_array(), sun: sun_dir.extend(0.0).to_array() };
         queue.write_buffer(&to.shot, 0, bytemuck::bytes_of(&raw));
         queue.write_buffer(&to.edges, 0, bytemuck::bytes_of(&edges));
         to.middle = v.origin + size * 0.5;
@@ -338,15 +364,15 @@ impl Veil {
         enc.clear_buffer(&to.lamp_count, 0, None);
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("veil light"), timestamp_writes: None });
-            let by = |n: UVec3| (n.x.div_ceil(4), n.y.div_ceil(4), n.z.div_ceil(4));
-            let (x, y, z) = by(v.cells / 8);
+            let by = |n: UVec3| (n.x.div_ceil(4).max(1), n.y.div_ceil(4).max(1), n.z.div_ceil(4).max(1));
+            let (x, y, z) = by(grid_dim(v.cells, 8));
             pass.set_pipeline(&self.fullness);
             pass.set_bind_group(0, &first, &[]);
             pass.dispatch_workgroups(x, y, z);
             pass.set_pipeline(&self.gather);
             pass.set_bind_group(0, &rest, &[]);
             pass.dispatch_workgroups(x, y, z);
-            let (x, y, z) = by(v.cells / 4);
+            let (x, y, z) = by(grid_dim(v.cells, 4));
             pass.set_pipeline(&self.lights);
             pass.dispatch_workgroups(x, y, z);
         }
@@ -374,27 +400,39 @@ impl Veil {
         order.sort_by(|a, b| b.middle.distance(b.eye).total_cmp(&a.middle.distance(a.eye)));
         let depth_group = bind(dev, &self.depth_layout, &[wgpu::BindingResource::TextureView(depth)]);
         let size = hdr.texture().size();
+        let shrink = self.shrink.max(1);
+        let small_extent = [size.width.div_ceil(shrink).max(1), size.height.div_ceil(shrink).max(1)];
         for b in order {
             // drawn aside even at full size: enlarging also evens out the grain of the rays
-            let t = dev
-                .create_texture(&wgpu::TextureDescriptor {
+            let mut cache = b.small.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.target.as_ref().is_none_or(|t| t.extent != small_extent) {
+                let view = dev
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("veil small"),
+                        size: wgpu::Extent3d { width: small_extent[0], height: small_extent[1], depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: HDR,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        view_formats: &[],
+                    })
+                    .create_view(&Default::default());
+                let bind = dev.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("veil small"),
-                    size: wgpu::Extent3d { width: size.width.div_ceil(self.shrink), height: size.height.div_ceil(self.shrink), depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: HDR,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default());
-            paint(enc, &t, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), &self.draw_small, b.look.as_ref(), &depth_group);
-            let small = dev.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("veil small"),
-                layout: &self.small_layout,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.shot.as_entire_binding() }, wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&t) }],
-            });
-            paint(enc, hdr, wgpu::LoadOp::Load, &self.enlarge, Some(&small), &depth_group);
+                    layout: &self.small_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: b.shot.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&view) },
+                    ],
+                });
+                cache.target = Some(SmallTarget { extent: small_extent, view, bind });
+                cache.allocs += 1;
+            }
+            if let Some(target) = cache.target.as_ref() {
+                paint(enc, &target.view, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), &self.draw_small, b.look.as_ref(), &depth_group);
+                paint(enc, hdr, wgpu::LoadOp::Load, &self.enlarge, Some(&target.bind), &depth_group);
+            }
         }
     }
 }
@@ -498,4 +536,382 @@ fn roughness() -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::Future;
+    use std::pin::pin;
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    fn block_on<F: Future>(fut: F) -> F::Output {
+        struct ThreadWake(std::thread::Thread);
+        impl Wake for ThreadWake {
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
+        let mut cx = Context::from_waker(&waker);
+        let mut fut = pin!(fut);
+        loop {
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(out) => return out,
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    }
+
+    fn device_queue() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
+        Some(block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device"))
+    }
+
+    fn f32_to_f16_bits(v: f32) -> u16 {
+        let bits = v.to_bits();
+        let sign = ((bits >> 16) & 0x8000) as u16;
+        let exp = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+        let frac = bits & 0x7f_ffff;
+        if exp <= 0 {
+            sign
+        } else if exp >= 31 {
+            sign | 0x7c00
+        } else {
+            sign | ((exp as u16) << 10) | ((frac >> 13) as u16)
+        }
+    }
+
+    fn f16_bits_to_f32(h: u16) -> f32 {
+        let sign = u32::from((h & 0x8000) != 0) << 31;
+        let exp = (h >> 10) & 0x1f;
+        let frac = u32::from(h & 0x03ff);
+        if exp == 0 {
+            if frac == 0 {
+                return f32::from_bits(sign);
+            }
+            let val = (frac as f32) * 2.0f32.powi(-24);
+            return if sign != 0 { -val } else { val };
+        }
+        if exp == 31 {
+            return if frac == 0 {
+                f32::from_bits(sign | 0x7f80_0000)
+            } else {
+                f32::NAN
+            };
+        }
+        let e = (u32::from(exp) + 127 - 15) << 23;
+        f32::from_bits(sign | e | (frac << 13))
+    }
+
+    fn make_volume_textures(dev: &wgpu::Device, queue: &wgpu::Queue, cells: UVec3, soot: f32, heat: f32) -> (wgpu::Texture, wgpu::Texture) {
+        let size = wgpu::Extent3d { width: cells.x, height: cells.y, depth_or_array_layers: cells.z };
+        let desc = |label| wgpu::TextureDescriptor {
+            label: Some(label),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: HDR,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        };
+        let gas = dev.create_texture(&desc("test gas"));
+        let vel = dev.create_texture(&desc("test vel"));
+        let count = (cells.x * cells.y * cells.z) as usize;
+        let texel = [f32_to_f16_bits(heat), f32_to_f16_bits(soot), f32_to_f16_bits(0.2), f32_to_f16_bits(0.0)];
+        let gas_data: Vec<u16> = std::iter::repeat_n(texel, count).flatten().collect();
+        let vel_data = vec![0u16; count * 4];
+        let layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(cells.x * 8),
+            rows_per_image: Some(cells.y),
+        };
+        queue.write_texture(gas.as_image_copy(), bytemuck::cast_slice(&gas_data), layout, size);
+        queue.write_texture(vel.as_image_copy(), bytemuck::cast_slice(&vel_data), layout, size);
+        (gas, vel)
+    }
+
+    fn make_targets(dev: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView, wgpu::TextureView) {
+        let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+        let hdr = dev.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test hdr"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let depth = dev.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test depth"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let hdr_view = hdr.create_view(&Default::default());
+        let depth_view = depth.create_view(&Default::default());
+        (hdr, hdr_view, depth_view)
+    }
+
+    fn test_shot(sun: Vec3) -> Shot {
+        let eye = Vec3::new(0.0, 2.0, 6.0);
+        let target = Vec3::new(0.0, 1.0, 0.0);
+        let f = (target - eye).normalize();
+        let s = f.cross(Vec3::Y).normalize();
+        let u = s.cross(f);
+        let view = Mat4::from_cols_array_2d(&[
+            [s.x, u.x, -f.x, 0.0],
+            [s.y, u.y, -f.y, 0.0],
+            [s.z, u.z, -f.z, 0.0],
+            [-s.dot(eye), -u.dot(eye), f.dot(eye), 1.0],
+        ]);
+        let near = 0.1f32;
+        let far = 100.0f32;
+        let focal = 1.0 / (0.5 * 50.0f32.to_radians()).tan();
+        let proj = Mat4::from_cols_array_2d(&[
+            [focal, 0.0, 0.0, 0.0],
+            [0.0, focal, 0.0, 0.0],
+            [0.0, 0.0, far / (near - far), -1.0],
+            [0.0, 0.0, (near * far) / (near - far), 0.0],
+        ]);
+        Shot {
+            view_proj: proj * view,
+            eye,
+            reversed_depth: false,
+            sun,
+            sun_colour: Vec3::splat(2.0),
+            sky: Vec3::splat(0.4),
+            ground: Vec3::splat(0.2),
+            picture: 0,
+        }
+    }
+
+    fn clear_targets(enc: &mut wgpu::CommandEncoder, hdr_view: &wgpu::TextureView, depth_view: &wgpu::TextureView) {
+        let _pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: hdr_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+    }
+
+    fn readback_hdr(dev: &wgpu::Device, queue: &wgpu::Queue, hdr: &wgpu::Texture) -> Vec<[f32; 4]> {
+        let size = hdr.size();
+        let bpr = (size.width * 8).next_multiple_of(256);
+        let rb = dev.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("veil readback"),
+            size: u64::from(bpr) * u64::from(size.height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = dev.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            hdr.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &rb,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(size.height) },
+            },
+            size,
+        );
+        queue.submit([enc.finish()]);
+        rb.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        dev.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let raw = rb.slice(..).get_mapped_range().expect("map");
+        let mut out = Vec::with_capacity((size.width * size.height) as usize);
+        for y in 0..size.height as usize {
+            let row = &raw[y * bpr as usize..y * bpr as usize + (size.width as usize) * 8];
+            let halves: &[u16] = bytemuck::cast_slice(row);
+            for px in halves.chunks_exact(4) {
+                for &h in px {
+                    assert_ne!(h & 0x7c00, 0x7c00, "HDR pixel contains NaN/Inf half-float bits: {px:?}");
+                }
+                out.push([f16_bits_to_f32(px[0]), f16_bits_to_f32(px[1]), f16_bits_to_f32(px[2]), f16_bits_to_f32(px[3])]);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn shrink_zero_does_not_panic() {
+        let Some((dev, queue)) = device_queue() else { return };
+        let mut veil = Veil::new(&dev, &queue, HDR);
+        veil.shrink = 0;
+        let cells = UVec3::splat(8);
+        let (gas, vel) = make_volume_textures(&dev, &queue, cells, 0.5, 0.2);
+        let mut drawn = veil.drawn(&dev, cells);
+        let (hdr, hdr_view, depth_view) = make_targets(&dev, 32, 32);
+        let vol = Volume { origin: Vec3::new(-1.0, 0.0, -1.0), cell: 0.25, cells, gas: &gas, velocity: &vel, wind: Vec3::ZERO, wind_height: 1.0, time: 0.0 };
+        let scope = dev.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut enc = dev.create_command_encoder(&Default::default());
+        clear_targets(&mut enc, &hdr_view, &depth_view);
+        veil.prepare(&dev, &queue, &mut enc, &vol, &Look::default(), &test_shot(Vec3::Y), &mut drawn);
+        veil.draw(&dev, &mut enc, &[&drawn], &depth_view, &hdr_view);
+        queue.submit([enc.finish()]);
+        let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+        assert!(block_on(scope.pop()).is_none(), "shrink = 0 must not trigger wgpu validation errors");
+        let _ = readback_hdr(&dev, &queue, &hdr);
+    }
+
+    #[test]
+    fn cells_below_eight_succeeds_without_validation_error() {
+        let Some((dev, queue)) = device_queue() else { return };
+        let veil = Veil::new(&dev, &queue, HDR);
+        let cells = UVec3::splat(4);
+        let (gas, vel) = make_volume_textures(&dev, &queue, cells, 1.5, 0.8);
+        let scope = dev.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut drawn = veil.drawn(&dev, cells);
+        let (hdr, hdr_view, depth_view) = make_targets(&dev, 32, 32);
+        let vol = Volume { origin: Vec3::new(-1.0, 0.0, -1.0), cell: 0.5, cells, gas: &gas, velocity: &vel, wind: Vec3::ZERO, wind_height: 1.0, time: 0.0 };
+        let mut enc = dev.create_command_encoder(&Default::default());
+        clear_targets(&mut enc, &hdr_view, &depth_view);
+        veil.prepare(&dev, &queue, &mut enc, &vol, &Look::default(), &test_shot(Vec3::new(0.4, 0.8, 0.3)), &mut drawn);
+        veil.draw(&dev, &mut enc, &[&drawn], &depth_view, &hdr_view);
+        queue.submit([enc.finish()]);
+        let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+        assert!(block_on(scope.pop()).is_none(), "cells = (4,4,4) must not trigger wgpu validation errors");
+        let pixels = readback_hdr(&dev, &queue, &hdr);
+        assert!(pixels.iter().any(|p| p[3] > 0.01), "expected smoke/fire to render for 4x4x4 box");
+    }
+
+    #[test]
+    fn degenerate_sun_and_cell_produce_finite_output() {
+        let Some((dev, queue)) = device_queue() else { return };
+        let veil = Veil::new(&dev, &queue, HDR);
+        let cells = UVec3::splat(8);
+        let (gas, vel) = make_volume_textures(&dev, &queue, cells, 0.8, 0.4);
+        let mut drawn = veil.drawn(&dev, cells);
+        let (hdr, hdr_view, depth_view) = make_targets(&dev, 32, 32);
+        for (sun, cell) in [(Vec3::ZERO, 0.0), (Vec3::NAN, f32::NAN), (Vec3::ZERO, -0.5)] {
+            let vol = Volume { origin: Vec3::new(-1.0, 0.0, -1.0), cell, cells, gas: &gas, velocity: &vel, wind: Vec3::ZERO, wind_height: 1.0, time: 0.0 };
+            let scope = dev.push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut enc = dev.create_command_encoder(&Default::default());
+            clear_targets(&mut enc, &hdr_view, &depth_view);
+            veil.prepare(&dev, &queue, &mut enc, &vol, &Look::default(), &test_shot(sun), &mut drawn);
+            veil.draw(&dev, &mut enc, &[&drawn], &depth_view, &hdr_view);
+            queue.submit([enc.finish()]);
+            let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+            assert!(block_on(scope.pop()).is_none(), "degenerate sun={sun:?} cell={cell:?} must not fail validation");
+            let _ = readback_hdr(&dev, &queue, &hdr);
+        }
+    }
+
+    #[test]
+    fn repeated_draw_reuses_cached_small_target_and_reallocates_on_resize() {
+        let Some((dev, queue)) = device_queue() else { return };
+        let mut veil = Veil::new(&dev, &queue, HDR);
+        veil.shrink = 2;
+        let cells = UVec3::splat(8);
+        let (gas, vel) = make_volume_textures(&dev, &queue, cells, 0.5, 0.2);
+        let mut drawn = veil.drawn(&dev, cells);
+        let (hdr64, hdr64_view, depth64_view) = make_targets(&dev, 64, 64);
+        let vol = Volume { origin: Vec3::new(-1.0, 0.0, -1.0), cell: 0.25, cells, gas: &gas, velocity: &vel, wind: Vec3::ZERO, wind_height: 1.0, time: 0.0 };
+
+        let mut enc = dev.create_command_encoder(&Default::default());
+        clear_targets(&mut enc, &hdr64_view, &depth64_view);
+        veil.prepare(&dev, &queue, &mut enc, &vol, &Look::default(), &test_shot(Vec3::Y), &mut drawn);
+        veil.draw(&dev, &mut enc, &[&drawn], &depth64_view, &hdr64_view);
+        queue.submit([enc.finish()]);
+
+        let first_ptr = {
+            let cache = drawn.small.lock().unwrap();
+            assert_eq!(cache.allocs, 1, "first draw allocates scratch once");
+            let t = cache.target.as_ref().expect("cached target");
+            assert_eq!(t.extent, [32, 32]);
+            std::ptr::from_ref(&t.view) as usize
+        };
+
+        for _ in 0..4 {
+            let mut enc = dev.create_command_encoder(&Default::default());
+            clear_targets(&mut enc, &hdr64_view, &depth64_view);
+            veil.draw(&dev, &mut enc, &[&drawn], &depth64_view, &hdr64_view);
+            queue.submit([enc.finish()]);
+            let cache = drawn.small.lock().unwrap();
+            assert_eq!(cache.allocs, 1, "repeated draws at same extent must not reallocate");
+            let t = cache.target.as_ref().expect("cached target");
+            assert_eq!(std::ptr::from_ref(&t.view) as usize, first_ptr, "cached TextureView identity must stay stable");
+        }
+        let _ = readback_hdr(&dev, &queue, &hdr64);
+
+        // Changing shrink changes extent (32x32 -> 64x64): reallocate once, then reuse.
+        veil.shrink = 1;
+        for _ in 0..2 {
+            let mut enc = dev.create_command_encoder(&Default::default());
+            clear_targets(&mut enc, &hdr64_view, &depth64_view);
+            veil.draw(&dev, &mut enc, &[&drawn], &depth64_view, &hdr64_view);
+            queue.submit([enc.finish()]);
+        }
+        {
+            let cache = drawn.small.lock().unwrap();
+            assert_eq!(cache.allocs, 2, "changing shrink reallocates exactly once");
+            assert_eq!(cache.target.as_ref().expect("cached").extent, [64, 64]);
+        }
+
+        // Resizing HDR target (64x64 -> 96x64): reallocate once, then reuse.
+        let (hdr96, hdr96_view, depth96_view) = make_targets(&dev, 96, 64);
+        for _ in 0..2 {
+            let mut enc = dev.create_command_encoder(&Default::default());
+            clear_targets(&mut enc, &hdr96_view, &depth96_view);
+            veil.draw(&dev, &mut enc, &[&drawn], &depth96_view, &hdr96_view);
+            queue.submit([enc.finish()]);
+        }
+        {
+            let cache = drawn.small.lock().unwrap();
+            assert_eq!(cache.allocs, 3, "resizing HDR target reallocates exactly once");
+            assert_eq!(cache.target.as_ref().expect("cached").extent, [96, 64]);
+        }
+        let _ = readback_hdr(&dev, &queue, &hdr96);
+    }
+
+    #[test]
+    fn detail_zero_skips_noise_with_numerical_parity() {
+        let Some((dev, queue)) = device_queue() else { return };
+        let veil = Veil::new(&dev, &queue, HDR);
+        let cells = UVec3::splat(16);
+        let (gas, vel) = make_volume_textures(&dev, &queue, cells, 0.8, 0.4);
+        let mut drawn = veil.drawn(&dev, cells);
+        let (hdr, hdr_view, depth_view) = make_targets(&dev, 32, 32);
+        let vol = Volume { origin: Vec3::new(-1.5, 0.0, -1.5), cell: 0.2, cells, gas: &gas, velocity: &vel, wind: Vec3::ZERO, wind_height: 1.0, time: 0.0 };
+        let shot = test_shot(Vec3::new(0.4, 0.8, 0.3));
+
+        let mut render = |detail: f32| {
+            let look = Look { detail, ..Look::default() };
+            let mut enc = dev.create_command_encoder(&Default::default());
+            clear_targets(&mut enc, &hdr_view, &depth_view);
+            veil.prepare(&dev, &queue, &mut enc, &vol, &look, &shot, &mut drawn);
+            veil.draw(&dev, &mut enc, &[&drawn], &depth_view, &hdr_view);
+            queue.submit([enc.finish()]);
+            readback_hdr(&dev, &queue, &hdr)
+        };
+
+        let p0 = render(0.0);
+        let p_tiny = render(1e-5);
+        let p_above = render(2e-4);
+        let p_full = render(0.7);
+
+        assert!(p0.iter().any(|p| p[3] > 0.05), "smoke box should be visible");
+        assert_eq!(p0, p_tiny, "detail <= 1e-4 must take the identical noise-skip fast path");
+        let max_diff = p0
+            .iter()
+            .zip(&p_above)
+            .flat_map(|(a, b)| (0..4).map(move |c| (a[c] - b[c]).abs()))
+            .fold(0.0f32, f32::max);
+        assert!(max_diff < 1e-2, "fast path must match full path continuously across detail=1e-4 (max_diff={max_diff})");
+        assert!(p_full.iter().any(|p| p[3] > 0.05), "full detail path must render cleanly");
+    }
 }

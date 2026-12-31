@@ -12,12 +12,12 @@ use crate::layout::Layout;
 use crate::mesh::{Mesh, Vertex, mat};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_fauna::seabird::Kind;
-use foreplay_fauna::seabird_life::{Doing, Life, News, Wish};
+use foreplay_fauna::seabird_life::{Doing, Life, LifeTemplate, News, Wish};
 use foreplay_fauna::{Body, Pose, cormorant, frigatebird, gull, pelican, tern};
 use foreplay_gameplay::WorldQuery;
 use foreplay_motion::animal::wind::{CALM, Wind};
 use std::f32::consts::TAU;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Seconds in a step.
 pub const STEP: f32 = 1.0 / 60.0;
@@ -39,6 +39,12 @@ const CORMORANT: usize = 4;
 
 fn kinds() -> [&'static Kind; 5] {
     [&pelican::CALIFORNIAN, &gull::WESTERN, &tern::ELEGANT, &frigatebird::MAGNIFICENT, &cormorant::DOUBLE_CRESTED]
+}
+
+/// The five immutable species recipes are the same in every island scene.
+fn template(kind: usize) -> &'static LifeTemplate {
+    static FLOCK: [OnceLock<LifeTemplate>; 5] = [const { OnceLock::new() }; 5];
+    FLOCK[kind].get_or_init(|| LifeTemplate::new(kinds()[kind]))
 }
 
 fn luck(a: f32, b: f32) -> f32 {
@@ -219,7 +225,7 @@ impl Birds {
             for place in 0..many {
                 let (p, q) = (self.along(gone - BEHIND * place as f32), self.along(gone - BEHIND * place as f32 + 3.0));
                 let way = q - p;
-                self.add(PELICAN, Part::Line { line, place }, Vec3::new(p.x, 1.2, p.y), way.x.atan2(way.y));
+                self.add(PELICAN, Part::Line { line, place }, Vec3::new(p.x, 1.2, p.y), way.x.atan2(way.y), false);
             }
         }
         // ---- places to sit: the piers, the sea wall, the wet sand, the sea stacks
@@ -287,12 +293,12 @@ impl Birds {
                 let f = k as f32 + home.x;
                 let p = home + xz(turned(TAU * luck(f, 2.0))) * 14.0 * luck(f, 4.0);
                 let centre = Vec3::new(p.x, 7.5 + 1.5 * luck(f, 6.0), p.y);
-                self.add(TERN, Part::Fisher { centre, round: 11.0 + 7.0 * luck(f, 8.0) }, centre + Vec3::X * 12.0, 0.0);
+                self.add(TERN, Part::Fisher { centre, round: 11.0 + 7.0 * luck(f, 8.0) }, centre + Vec3::X * 12.0, 0.0, false);
             }
         }
         for (k, home) in [if harbour { bay } else { lay.sea_stacks.first().map_or(beach, |s| s.0) }, light].into_iter().enumerate() {
             let centre = home.with_y(home.y.max(0.0) + 48.0 + 14.0 * k as f32);
-            self.add(FRIGATE, Part::Soar { centre, round: 34.0 }, centre + Vec3::X * 34.0, 0.0);
+            self.add(FRIGATE, Part::Soar { centre, round: 34.0 }, centre + Vec3::X * 34.0, 0.0, false);
         }
     }
 
@@ -305,20 +311,18 @@ impl Birds {
         let part = Part::Wheel { centre, round, spot };
         match spot {
             Some(p) if luck(n, 11.0) < 0.7 => {
-                self.add(kind, part, p, TAU * luck(n, 13.0));
-                if let Some(b) = self.all.last_mut() {
-                    b.life = Life::sitting(kinds()[kind], p, TAU * luck(n, 13.0), b.own);
-                }
+                self.add(kind, part, p, TAU * luck(n, 13.0), true);
             }
-            _ => self.add(kind, part, centre + turned(TAU * luck(n, 15.0)) * round, 0.0),
+            _ => self.add(kind, part, centre + turned(TAU * luck(n, 15.0)) * round, 0.0, false),
         }
     }
 
-    fn add(&mut self, kind: usize, part: Part, at: Vec3, yaw: f32) {
+    fn add(&mut self, kind: usize, part: Part, at: Vec3, yaw: f32, seated: bool) {
         let n = self.all.len() as f32;
         let own = luck(n + 1.0, kind as f32 + 1.0);
-        let mut life = Life::new(kinds()[kind], at, yaw, own);
-        if let Part::Wheel { centre, round, .. } | Part::Fisher { centre, round } | Part::Soar { centre, round } = part {
+        let rig = template(kind);
+        let mut life = if seated { rig.sitting(at, yaw, own) } else { rig.flying(at, yaw, own) };
+        if !seated && let Part::Wheel { centre, round, .. } | Part::Fisher { centre, round } | Part::Soar { centre, round } = part {
             life.wish = Wish::Circle { centre, round };
         }
         self.all.push(Bird { life, kind, part, own, next: 8.0 + 50.0 * luck(own, 21.0), seen: Default::default(), at: [at; 2], winged: true });
@@ -357,12 +361,13 @@ impl Birds {
                 _ => None,
             })
             .collect();
-        let blows = Wind { blows: Vec3::new(wind.x, 0.0, wind.y).clamp_length_max(9.0), time: t, ..CALM };
         // eight at a time are worth handing over
         let step = |b: &mut Bird, goal: Option<Vec2>| {
             let mut splashes = Vec::new();
             b.want(world, goal, dark, frights, t);
-            b.life.fly.wind = blows;
+            let p = b.life.at();
+            let air = super::weather::wind_at(wind, p, t, super::weather::canopy(world.lay, p));
+            b.life.fly.wind = Wind { blows: Vec3::new(air.x, 0.0, air.y).clamp_length_max(9.0), time: t, ..CALM };
             let near = b.life.at().distance(eye) < WAVES;
             let sits = b.life.doing == Doing::Sitting || matches!(b.life.wish, Wish::Sit { .. });
             // one that stands on a pier need not know the waves under it
@@ -576,6 +581,23 @@ fn coast(lay: &Layout) -> Vec<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn newly_seated_birds_keep_their_spot_and_fliers_keep_their_circle() {
+        let mut flock = Birds::default();
+        let (at, centre) = (Vec3::X, Vec3::Y * 12.0);
+        let part = Part::Wheel { centre, round: 16.0, spot: Some(at) };
+        flock.add(GULL, part, at, 0.2, true);
+        flock.add(GULL, part, centre, 0.7, false);
+        let (sit, fly) = (&flock.all[0], &flock.all[1]);
+        assert_eq!(sit.life.wish, Wish::Sit { at });
+        assert_eq!(sit.life.doing, Doing::Sitting);
+        assert_eq!(sit.life.way, Vec3::ZERO);
+        assert_eq!(sit.life.pose().joints, Life::sitting(kinds()[GULL], at, 0.2, sit.own).pose().joints);
+        assert_eq!(fly.life.wish, Wish::Circle { centre, round: 16.0 });
+        assert_eq!(fly.life.doing, Doing::Flying);
+        assert_eq!(fly.life.pose().joints, Life::new(kinds()[GULL], centre, 0.7, fly.own).pose().joints);
+    }
 
     fn island() -> &'static Layout {
         static LAY: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();

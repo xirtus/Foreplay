@@ -33,6 +33,10 @@ pub use weapons::HitSphere;
 
 /// First hit-sphere id of the cars (4 per car).
 pub const CAR_ID_BASE: u64 = 50_000;
+/// People of the town, eight ids each. Above every car.
+pub const TOWN_ID_BASE: u64 = 1_000_000;
+/// Whoever of the town shoots, to the ballistics.
+const TOWN_SHOOTER: usize = 900;
 pub mod weapons;
 
 use crate::layout::Layout;
@@ -80,6 +84,8 @@ pub struct CombatEvents {
     pub causal: Vec<(Vec3, f32, ImpulseKind)>,
     /// Player rounds that hit a car: (car index, point, direction, damage).
     pub car_hits: Vec<(usize, Vec3, Vec3, f32)>,
+    /// What the player did to people of the town.
+    pub town_hits: Vec<TownHit>,
     /// Fists, boots and blades swung at a car near enough to be hit.
     pub car_blows: Vec<CarBlow>,
     /// `(action_id, progress 0..1)` to put in `AnimState` (1 light, 2 heavy, 3 dodge, 4 fire, 5 reload).
@@ -101,6 +107,21 @@ pub struct CombatEvents {
     /// Hits on the player's body this tick: (point, direction, damage) for
     /// the physical reaction layer (`play::ragdoll`).
     pub player_hits: Vec<(Vec3, Vec3, f32)>,
+}
+
+/// Somebody of the town is hit by the player.
+#[derive(Clone, Copy, Debug)]
+pub struct TownHit {
+    pub who: usize,
+    pub point: Vec3,
+    pub dir: Vec3,
+    pub damage: f32,
+    pub zone: HitZone,
+    /// By a bullet, and not by hand.
+    pub shot: bool,
+    /// With a blade.
+    pub cut: bool,
+    pub heavy: bool,
 }
 
 /// Health / stamina shared with the rest of the game.
@@ -130,9 +151,15 @@ struct Buttons {
 }
 
 pub struct Combat {
+    /// Impacts look up the material on this map, including felled trees.
+    collision: Option<Arc<super::world::Collision>>,
     /// Hit spheres of the cars this tick (set by the game before stepping;
     /// ids from [`CAR_ID_BASE`], 4 per car).
     pub car_targets: Vec<HitSphere>,
+    /// The people of the town this tick, ids from [`TOWN_ID_BASE`], 8 per person, the chest second.
+    pub townsfolk: Vec<HitSphere>,
+    /// What those of them who fight the player did since the last tick.
+    pub town_acts: Vec<EnemyAct>,
     guns: Vec<Gun>,
     blade_mesh: Arc<Mesh>,
     pub weapon: WeaponKind,
@@ -240,7 +267,9 @@ impl Combat {
     pub fn new(lay: &Layout) -> Self {
         let world = crate::play::world::IslandWorld::new(lay);
         let range = range::Range::new(&world, lay.lookout);
-        Self::with_spawns(&spawn_points(lay), range)
+        let mut combat = Self::with_spawns(&spawn_points(lay), range);
+        combat.collision = Some(Arc::clone(&lay.collision));
+        combat
     }
 
     /// Combat with explicit spawns (tests, other levels).
@@ -260,8 +289,11 @@ impl Combat {
         let mut player = DuelState::new(100.0, AtbGauge::default(), PostureState::new(100.0, 18, 90));
         player.poise = foreplay_abilities::duel::PoiseAndHyperarmor::new(40.0, 150, 0.8);
         Self {
+            collision: None,
             holstered: false,
             car_targets: Vec::new(),
+            townsfolk: Vec::new(),
+            town_acts: Vec::new(),
             guns: [WeaponKind::Rifle, WeaponKind::Pistol, WeaponKind::Shotgun, WeaponKind::Sniper, WeaponKind::Coil].into_iter().map(gun).collect(),
             blade_mesh: guns::forged(foreplay_armory::Blade::Machete),
             weapon: WeaponKind::Rifle,
@@ -338,6 +370,11 @@ impl Combat {
 
     pub fn current_gun(&self) -> Option<&Gun> {
         self.guns.iter().find(|g| g.kind == self.weapon)
+    }
+
+    /// A shot of the player's left the barrel in the last step.
+    pub fn has_just_fired(&self) -> bool {
+        self.since_shot <= 0.0
     }
 
     /// Clear the current lock, or lock the next enemy if none.
@@ -512,6 +549,12 @@ impl Combat {
                     let e = &self.enemies[i];
                     (e.center(), if e.kind == EnemyKind::Drone { 0.35 } else { 0.18 })
                 });
+                // Or whoever of the town stands in front of them.
+                let near = |c: Vec3| (c - player.pos).with_y(0.0);
+                let to = to.or_else(|| {
+                    let all = self.townsfolk.iter().filter(|t| t.id % 8 == 1 && near(t.center).length() < 2.6 && near(t.center).normalize_or_zero().dot(melee_face) > 0.6);
+                    all.min_by(|a, b| near(a.center).length().total_cmp(&near(b.center).length())).map(|t| (t.center, 0.18))
+                });
                 self.fight.attack(arms, id, player.pos, face, to);
             }
             if let (true, melee::MeleeState::Dodge { dir, dist, .. }) = (mtick.dodged, &self.melee.state) {
@@ -628,7 +671,7 @@ impl Combat {
                     EnemyAct::Strike { from, facing, reach, damage } => {
                         let chest = player.pos + Vec3::Y * 1.2;
                         if alive && !mtick.invulnerable && melee::in_arc(from, facing, chest, reach, 70.0, 0.35) && raycast::line_of_sight(world, from + Vec3::Y * 1.2, chest, t) {
-                            self.enemy_strike(i, damage, from, &mut ev);
+                            self.enemy_strike(Some(i), damage, from, &mut ev);
                         }
                     }
                 }
@@ -649,6 +692,23 @@ impl Combat {
                 }
             }
         }
+        for a in std::mem::take(&mut self.town_acts) {
+            match a {
+                EnemyAct::Fire { proj, muzzle } => {
+                    let f = proj.velocity.normalize_or(Vec3::Z);
+                    self.fx.muzzle_flash(Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, f), muzzle), 0.8);
+                    ev.causal.push((muzzle, 0.2, ImpulseKind::GunSmoke));
+                    self.ballistics.spawn(proj, Shooter::Enemy(TOWN_SHOOTER), true, muzzle);
+                }
+                EnemyAct::Telegraph => self.telegraph = 0.6,
+                EnemyAct::Strike { from, facing, reach, damage } => {
+                    let chest = player.pos + Vec3::Y * 1.2;
+                    if alive && !mtick.invulnerable && melee::in_arc(from, facing, chest, reach, 70.0, 0.35) && raycast::line_of_sight(world, from + Vec3::Y * 1.2, chest, t) {
+                        self.enemy_strike(None, damage, from, &mut ev);
+                    }
+                }
+            }
+        }
         // respawn the long dead when the player is away
         for e in &mut self.enemies {
             if e.dead_time > 45.0 && e.home.distance(player.pos) > 80.0 {
@@ -662,7 +722,7 @@ impl Combat {
             e.hit_spheres(i, &mut world_targets);
         }
         self.range.hit_spheres(t, &mut world_targets);
-        world_targets.extend(self.car_targets.iter().copied());
+        world_targets.extend(self.car_targets.iter().chain(&self.townsfolk).copied());
         let player_targets = self.player_spheres(mtick.invulnerable || in_vehicle);
         for se in self.ballistics.step(world, &world_targets, &player_targets, t) {
             self.shot_event(se, &mut ev);
@@ -771,6 +831,11 @@ impl Combat {
 
     fn shot_event(&mut self, se: ShotEvent, ev: &mut CombatEvents) {
         match se {
+            ShotEvent::Hit { shooter: Shooter::Player, target, point, dir, damage, zone, .. } if target >= TOWN_ID_BASE => {
+                ev.town_hits.push(TownHit { who: ((target - TOWN_ID_BASE) / 8) as usize, point, dir, damage, zone, shot: true, cut: false, heavy: true });
+                self.fx.body_hit(point, dir, false);
+                self.mark(if zone == HitZone::Head { Marker::Crit } else { Marker::Hit });
+            }
             ShotEvent::Hit { shooter: Shooter::Player, target, point, dir, damage, .. } if target >= CAR_ID_BASE => {
                 ev.car_hits.push((((target - CAR_ID_BASE) / 4) as usize, point, dir, damage));
                 self.fx.body_hit(point, dir, true);
@@ -824,8 +889,8 @@ impl Combat {
                 }
             }
             ShotEvent::Impact { hit, dir, ricochet, speed, .. } => {
-                self.fx.impact(&hit, dir, if ricochet { 0.7 } else { 1.0 });
-                let style = fx::impact_style(&hit);
+                let style = fx::impact_on(&hit, self.collision.as_deref());
+                self.fx.impact_styled(&hit, dir, if ricochet { 0.7 } else { 1.0 }, style);
                 let kind = match style {
                     fx::ImpactStyle::Splash => ImpulseKind::Splash,
                     _ => ImpulseKind::ImpactDust,
@@ -840,9 +905,9 @@ impl Combat {
         }
     }
 
-    fn enemy_strike(&mut self, from: usize, damage: f32, at: Vec3, ev: &mut CombatEvents) {
+    fn enemy_strike(&mut self, from: Option<usize>, damage: f32, at: Vec3, ev: &mut CombatEvents) {
         let atk = IncomingAttack { hp_damage: damage as f64, posture_damage: 32.0, deflect_counter_posture: 55.0, block_posture_ratio: 0.6, block_chip_ratio: 0.12, block_atb_gain: 10.0 };
-        let outcome = self.player.resolve_incoming_attack(&atk, Some(&mut self.enemies[from].duel.posture));
+        let outcome = self.player.resolve_incoming_attack(&atk, from.map(|i| &mut self.enemies[i].duel.posture));
         let chest = self.body.pos + Vec3::Y * 1.3;
         let dir = (chest - at - Vec3::Y * 1.3).normalize_or(Vec3::Z);
         match outcome {
@@ -850,7 +915,9 @@ impl Combat {
                 self.mark(Marker::Parry);
                 self.fx.body_hit(chest + dir * -0.5, dir, true);
                 ev.hit_stop_s = ev.hit_stop_s.max(0.12);
-                self.enemies[from].stagger = 0.5;
+                if let Some(i) = from {
+                    self.enemies[i].stagger = 0.5;
+                }
                 ev.causal.push((chest, 0.3, ImpulseKind::ImpactDust));
             }
             DefendOutcome::LateBlock { hp_damage_taken, posture_broken, .. } => {
@@ -947,6 +1014,22 @@ impl Combat {
                 self.mark(if sw.id.is_heavy() || sw.id == MoveId::Riposte { Marker::Crit } else { Marker::Hit });
             }
         }
+        let folk = std::mem::take(&mut self.townsfolk);
+        for t in folk.iter().filter(|t| t.id % 8 == 1) {
+            let who = ((t.id - TOWN_ID_BASE) / 8) as usize;
+            if self.swing_hits.contains(&(sw.serial, 40_000 + who)) || !melee::in_arc(origin, facing, t.center, sw.reach, sw.arc_deg, 0.35) || !clear(t.center) {
+                continue;
+            }
+            self.swing_hits.push((sw.serial, 40_000 + who));
+            let heavy = sw.id.is_heavy() || sw.id == MoveId::Riposte;
+            let point = t.center - facing * 0.3 + Vec3::Y * 0.15;
+            ev.town_hits.push(TownHit { who, point, dir: facing, damage: data.spec.damage as f32, zone: HitZone::Torso, shot: false, cut: self.melee.arms != Arms::Fists, heavy });
+            self.melee.apply_hit_stop(data.spec.hitstop_frames as u32);
+            ev.hit_stop_s = ev.hit_stop_s.max(data.spec.hitstop_frames as f32 * DT);
+            ev.camera_shake = ev.camera_shake.max(if heavy { 0.35 } else { 0.15 });
+            self.mark(if heavy { Marker::Crit } else { Marker::Hit });
+        }
+        self.townsfolk = folk;
         for t in &self.car_targets {
             let car = ((t.id - CAR_ID_BASE) / 4) as usize;
             if self.swing_hits.contains(&(sw.serial, 20_000 + car)) || ev.car_blows.iter().any(|b| b.car == car) || !melee::in_arc(origin, facing, t.center, sw.reach, sw.arc_deg, t.radius) {

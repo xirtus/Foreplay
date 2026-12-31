@@ -121,17 +121,16 @@ impl EffectiveStats {
     /// Recomputes all effective stats from `stack` in canonical ascending `StatId` order.
     pub fn recompute_from(&mut self, stack: &StatModifierStack) {
         self.values.clear();
+        self.values
+            .reserve(stack.base_values.len() + stack.modifiers.len());
         for &(stat, _) in &stack.base_values {
-            if self.values.iter().all(|(id, _)| *id != stat) {
-                self.values.push((stat, 0.0));
-            }
+            self.values.push((stat, 0.0));
         }
         for m in &stack.modifiers {
-            if self.values.iter().all(|(id, _)| *id != m.stat) {
-                self.values.push((m.stat, 0.0));
-            }
+            self.values.push((m.stat, 0.0));
         }
-        self.values.sort_by_key(|(id, _)| *id);
+        self.values.sort_unstable_by_key(|(id, _)| *id);
+        self.values.dedup_by_key(|(id, _)| *id);
         for (stat, val) in &mut self.values {
             *val = stack.evaluate(*stat);
         }

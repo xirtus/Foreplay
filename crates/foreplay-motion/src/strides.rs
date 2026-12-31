@@ -326,6 +326,7 @@ pub(crate) struct Legs {
     clock: f32,
     /// Waist, back and neck of whoever stands on them; `None` until they are first shown.
     give: Option<Give>,
+    give_root: Option<Vec3>,
 }
 
 impl Legs {
@@ -357,7 +358,16 @@ impl Legs {
             height: 0.95 * size,
             clock: 0.0,
             give: None,
+            give_root: None,
         }
+    }
+
+    /// Clears spine/neck spring state after a teleport.
+    pub(crate) fn reset_give(&mut self) {
+        if let Some(give) = &mut self.give {
+            give.reset();
+        }
+        self.give_root = None;
     }
 
     /// Whether a foot is on the ground.
@@ -657,10 +667,11 @@ impl Legs {
 
     /// The body as it is now.
     pub(crate) fn pose(&mut self, dt: f32, one: &One, g: &mut Globals) {
+        let sim_dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
         let size = self.size;
         let speed = self.velocity.with_y(0.0).length() / size;
         let to = if self.act.is_some() { 0.0 } else { speed };
-        self.pace_of += (to - self.pace_of) * (1.0 - (-13.0 * dt).exp());
+        self.pace_of += (to - self.pace_of) * (1.0 - (-13.0 * sim_dt).exp());
         let p = Pace::at(self.pace_of);
         let speed = self.pace_of;
         let w = TAU * self.phase;
@@ -690,7 +701,7 @@ impl Legs {
         // The hips do not jump, and may only sink as fast as legs give.
         let want = (top - self.at.y).max((0.74 - low) * size);
         let quick = if want < self.height { 34.0 } else { 16.0 };
-        self.height += (want - self.height) * (1.0 - (-quick * dt).exp());
+        self.height += (want - self.height) * (1.0 - (-quick * sim_dt).exp());
         hips.y = self.at.y + self.height;
         let mut soles = self.feet.map(|f| f.sole);
         for (k, s) in soles.iter_mut().enumerate() {
@@ -701,7 +712,7 @@ impl Legs {
                 let ball = s.turn * Vec3::new(0.0, -ANKLE + 0.02, FORE) * size;
                 let up = heel_up(socket, s.ankle, ball, LEG * 0.99 * size);
                 let heel = &mut self.feet[k].heel;
-                *heel += (up - *heel).clamp(-5.0 * dt, 7.0 * dt);
+                *heel += (up - *heel).clamp(-5.0 * sim_dt, 7.0 * sim_dt);
                 let up = *heel;
                 let q = heel_turn(ball, up);
                 s.ankle += ball - q * ball;
@@ -736,8 +747,86 @@ impl Legs {
             self.give = Give::new(&one.build.sk);
         }
         if let Some(give) = &mut self.give {
-            give.rides(dt, one, g);
+            let root = g.pos[one.joints.trunk[0]];
+            if !root.is_finite() || !dt.is_finite() {
+                give.reset();
+                self.give_root = None;
+            } else if dt > 0.0 {
+                let max_step = (12.0 * dt).max(1.0);
+                let jumped = self
+                    .give_root
+                    .is_some_and(|was| was.distance_squared(root) > max_step * max_step);
+                if dt > 0.25 || jumped {
+                    give.reset();
+                    self.give_root = Some(root);
+                } else {
+                    self.give_root = Some(root);
+                    give.rides(dt, one, g);
+                }
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::duo::Build;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    #[test]
+    fn give_teleport_and_dt_guards() {
+        let one = One::new(Build::plain(1.75));
+        let mut live = Legs::new(Vec3::ZERO, 0.0, one.build.size);
+        let mut stiff = live.clone();
+        let mut gl = Globals::default();
+        let mut gs = Globals::default();
+        let chest = one.joints.trunk[3];
+        let head = one.joints.neck[2];
+
+        // Prime Give with a brisk acceleration.
+        for _ in 0..20 {
+            live.velocity += Vec3::Z * (5.0 * DT);
+            stiff.velocity += Vec3::Z * (5.0 * DT);
+            live.step(DT);
+            stiff.step(DT);
+            live.pose(DT, &one, &mut gl);
+            stiff.give.get_or_insert_with(|| Give::new(&one.build.sk).unwrap()).much = 0.0;
+            stiff.pose(DT, &one, &mut gs);
+        }
+        assert!(live.give_root.is_some());
+
+        // Teleport > (12*dt).max(1.0) without calling reset_give() resets cleanly.
+        let jump = Vec3::new(10.0, 0.0, 0.0);
+        live.at += jump;
+        stiff.at += jump;
+        live.pose(DT, &one, &mut gl);
+        stiff.pose(DT, &one, &mut gs);
+        let angle_deg = |a: Quat, b: Quat| {
+            let q = (a.conjugate() * b).normalize();
+            (2.0 * Vec3::new(q.x, q.y, q.z).length().atan2(q.w.abs())).to_degrees()
+        };
+        let d_chest = angle_deg(gl.rot[chest], gs.rot[chest]);
+        let d_head = angle_deg(gl.rot[head], gs.rot[head]);
+        assert!(d_chest < 1e-3 && d_head < 1e-3, "teleport spike {d_chest} {d_head}");
+
+        // dt > 0.25 resets cleanly without NaN or hang.
+        live.pose(0.5, &one, &mut gl);
+        assert!(gl.pos.iter().all(|v| v.is_finite()));
+        assert!(gl.rot.iter().all(|q| q.is_finite()));
+
+        // NaN dt resets Give and clears give_root safely.
+        live.pose(f32::NAN, &one, &mut gl);
+        assert!(live.give_root.is_none());
+
+        // reset_give clears give_root explicitly.
+        let mut reset_case = Legs::new(Vec3::ZERO, 0.0, one.build.size);
+        let mut gr = Globals::default();
+        reset_case.pose(DT, &one, &mut gr);
+        assert!(reset_case.give_root.is_some());
+        reset_case.reset_give();
+        assert!(reset_case.give_root.is_none());
     }
 }
 

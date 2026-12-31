@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use foreplay_ir::{IrScene, ProjectSettingsIr};
+use foreplay_kit::{
+    Catalog,
+    scaffold::{DEFAULT_TEMPLATE, new_game},
+};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
@@ -15,7 +19,7 @@ struct Starter {
 
 const STARTERS: &[Starter] = &[
     Starter {
-        id: "sandbox",
+        id: "coastal-sandbox",
         name: "Coastal Sandbox",
         description: "Editable coastal scene with a headless walk, waves, sky, and audio probes. Starts without local asset mounts.",
         source: "templates/coastal-temple-island/coastal_temple_island.fscn",
@@ -32,18 +36,80 @@ const STARTERS: &[Starter] = &[
 
 const USAGE: &str = "Usage\n  foreplay-harness template list\n  foreplay-harness template show ID\n  foreplay-harness template new NEW_DIR [ID]";
 
-pub(crate) fn run(args: &[String]) -> Result<String, String> {
+fn catalog() -> Result<Catalog, String> {
+    // Studio may start in a game directory, so prefer the checkout it was
+    // built from over an unrelated catalog in the launch directory.
+    let cwd = std::env::current_dir().ok();
+    let root = foreplay_kit::find_root(Path::new(env!("CARGO_MANIFEST_DIR")))
+        .or_else(|| cwd.as_deref().and_then(foreplay_kit::find_root))
+        .ok_or("Cannot find the Foreplay checkout with plugins and templates")?;
+    Catalog::load(&root)
+}
+
+/// The Studio and harness game creation operation. Leave existing directories,
+/// files and symlinks alone, including empty project directories.
+pub fn new_sandbox(path: &Path, name: &str) -> Result<(), String> {
+    let c = catalog()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    std::fs::create_dir(path).map_err(|e| {
+        format!(
+            "Could not create new project directory {}: {e}",
+            path.display()
+        )
+    })?;
+    if let Err(error) = new_game(&c, DEFAULT_TEMPLATE, name, path) {
+        // Only remove an empty directory reserved by this invocation.
+        let _ = std::fs::remove_dir(path);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn game(path: &Path) -> Result<String, String> {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("A game needs a directory name")?;
+    new_sandbox(path, name)?;
+    Ok(format!(
+        "Created {}. Open Game.fpproject in Studio or run cargo run --release inside the game directory.",
+        path.display()
+    ))
+}
+
+/// Handle the harness template command, without the executable name or subcommand.
+pub fn run(args: &[String]) -> Result<String, String> {
     match args
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>()
         .as_slice()
     {
-        [] | ["list"] => Ok(STARTERS
-            .iter()
-            .map(|starter| format!("{}  {}", starter.id, starter.name))
-            .collect::<Vec<_>>()
-            .join("\n")),
+        [] | ["list"] => {
+            let c = catalog()?;
+            let game = c
+                .template(DEFAULT_TEMPLATE)
+                .ok_or("Missing default game template")?;
+            let scenes = STARTERS.iter().map(|s| format!("{}  {}", s.id, s.name));
+            Ok(
+                std::iter::once(format!("{}  {} (default game)", game.id, game.name))
+                    .chain(scenes)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }
+        ["show", DEFAULT_TEMPLATE] => {
+            let c = catalog()?;
+            let game = c
+                .template(DEFAULT_TEMPLATE)
+                .ok_or("Missing default game template")?;
+            Ok(format!(
+                "{}\n{}\nLevel {} at {}\nStarter and runtime guide docs/FOREPLAY_GAME_STARTER.md",
+                game.name, game.summary, game.level, game.spawn
+            ))
+        }
         ["show", id] => {
             let starter = starter(id)?;
             Ok(format!(
@@ -51,7 +117,7 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
                 starter.name, starter.description, starter.source
             ))
         }
-        ["new", path] => scaffold(Path::new(path), starter("sandbox")?),
+        ["new", path] | ["new", path, DEFAULT_TEMPLATE] => game(Path::new(path)),
         ["new", path, id] => scaffold(Path::new(path), starter(id)?),
         ["--help"] | ["help"] => Ok(USAGE.to_owned()),
         _ => Err(USAGE.to_owned()),
@@ -147,4 +213,52 @@ fn scaffold(path: &Path, starter: &Starter) -> Result<String, String> {
         starter.name,
         path.display()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_and_named_sandbox_use_real_game_files() {
+        let tmp = std::env::temp_dir().join(format!(
+            "fp-game-paths-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for cmd in ["default", "explicit", "editor"] {
+            let path = tmp.join(cmd).join("My Game");
+            if cmd == "editor" {
+                new_sandbox(&path, "My Game").unwrap();
+            } else {
+                let mut args = vec!["new".to_owned(), path.to_str().unwrap().to_owned()];
+                if cmd == "explicit" {
+                    args.push(DEFAULT_TEMPLATE.to_owned());
+                }
+                run(&args).unwrap();
+            }
+            let manifest = path.join("Game.fpproject");
+            let bytes = std::fs::read(&manifest).unwrap();
+            let project: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(project["launch"]["level"], "trail-island");
+            assert_eq!(project["name"], "My Game");
+            assert!(path.join("src/main.rs").is_file());
+            assert!(new_sandbox(&path, "Other").is_err());
+            assert_eq!(std::fs::read(&manifest).unwrap(), bytes);
+        }
+        let empty = tmp.join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        assert!(new_sandbox(&empty, "Untouched").is_err());
+        assert_eq!(std::fs::read_dir(empty).unwrap().count(), 0);
+        for scene in STARTERS {
+            let path = tmp.join(scene.id);
+            scaffold(&path, scene).unwrap();
+            assert!(path.join("main.fscn").is_file());
+            assert!(path.join("project.foreplay").is_file());
+        }
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
 }

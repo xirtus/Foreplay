@@ -2,10 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Painted-on everyday clothes and hair so a crowd reads as dressed people
-//! at street distance. Regions come from the skin weights (which bone a
-//! vertex follows) and its height on the body; colours from the seed.
-//! Real garments are Persona's cloth layer; this is the zero-cost default.
+//! Legacy painted-on everyday clothes and scalp-hair mask for street-distance
+//! crowds (`Outfit::with_painted_clothes`). `Person::new` defaults to
+//! [`Outfit::base_body`] (even skin from neck to toes, barefoot, no painted
+//! clothes); real garments come from Savile (`foreplay-drape`). Regions come
+//! from the skin weights (which bone a vertex follows) and its height on the
+//! body; colours from the seed.
 
 use crate::basis::Basis;
 use crate::person::Rng;
@@ -121,9 +123,32 @@ impl Outfit {
         }
     }
 
+    /// Legacy opt-in for street-distance crowds: paints everyday clothes and
+    /// shoes directly onto skin vertices. Prefer Savile (`foreplay-drape`) for
+    /// real garments.
+    #[must_use]
+    pub fn with_painted_clothes(self) -> Self {
+        Self {
+            barefoot: false,
+            plain: false,
+            ..self
+        }
+    }
+
     /// Region of every vertex of `rest` (positions in the basis vertex order,
     /// rest pose, +Y up, facing +Z).
     pub fn regions(&self, rest: &[[f32; 3]]) -> Vec<Region> {
+        self.regions_with_flags(rest, self.plain, self.barefoot)
+    }
+
+    /// Anatomical garment regions (`Top`/`Bottom`/`Shoes`/`Hair`/`Skin`) for
+    /// `rest`, ignoring `plain` and `barefoot` so garment cutters such as
+    /// `LooseGarment::outfit` work on [`Self::base_body`] people.
+    pub fn garment_regions(&self, rest: &[[f32; 3]]) -> Vec<Region> {
+        self.regions_with_flags(rest, false, false)
+    }
+
+    fn regions_with_flags(&self, rest: &[[f32; 3]], plain: bool, barefoot: bool) -> Vec<Region> {
         let b = Basis::builtin();
         let dominant = |v: usize| {
             let w = &b.skin_weights[v];
@@ -177,7 +202,7 @@ impl Outfit {
                         Region::Skin
                     };
                 }
-                if self.plain {
+                if plain {
                     return Region::Skin;
                 }
                 if has("foot")
@@ -186,7 +211,7 @@ impl Outfit {
                     || has("subtalar")
                     || has("transversetarsal")
                 {
-                    return if self.barefoot {
+                    return if barefoot {
                         Region::Skin
                     } else {
                         Region::Shoes

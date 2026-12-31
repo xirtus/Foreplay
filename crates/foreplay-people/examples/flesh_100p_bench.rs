@@ -8,6 +8,8 @@
 //!   cargo run --release --offline -p foreplay-people --features gpu \
 //!     --example flesh_100p_bench -- --json [--dump-errors path.csv] [--dump-svg path.svg]
 
+#![forbid(unsafe_code)]
+
 #[cfg(not(feature = "gpu"))]
 fn main() {
     eprintln!("flesh_100p_bench requires --features gpu");
@@ -17,9 +19,13 @@ fn main() {
 #[cfg(feature = "gpu")]
 fn main() {
     use bevy_math::Affine3A;
+    use foreplay_people::dual_pack::DualBone16;
+    use foreplay_people::flesh_lod::{
+        FleshLodConfig, FleshLodInput, FleshLodState, LodTier, plan_crowd,
+    };
     use foreplay_people::{
-        Flesh, FleshDrive, JiggleDrive, Life, ModalFrame, ModalJiggle, ModalJiggleBatchGpu, Motion,
-        Person, PersonRecipe,
+        Flesh, FleshDrive, JiggleDrive, Life, MODAL_COUNT, ModalFrame, ModalJiggle,
+        ModalJiggleBatchGpu, Motion, Person, PersonRecipe, ResidentFleshBatchGpu, ResidentFrame,
     };
     use foreplay_skin::BodyMotion;
     use std::fmt::Write as _;
@@ -233,11 +239,133 @@ fn main() {
     }
     drop((dev_f, q_f, gpu_f));
 
+    // 2b. Benchmark Zero-CPU-Skinning GPU-Resident Flesh (100 people, DualBone16 16 B/bone, all 240 Hz)
+    let tpl_refs: Vec<&Person> = templates.iter().collect();
+    let tpl_ids: Vec<u32> = (0..N_PEOPLE).map(|k| (k % N_TEMPLATES) as u32).collect();
+    let r_frames_a: Vec<ResidentFrame<'_>> = (0..N_PEOPLE)
+        .map(|k| ResidentFrame { mats: &mats_a[k], states: Some(st_refs_a[k]), motion, controls: cpu_modals[k].controls })
+        .collect();
+    let r_frames_b: Vec<ResidentFrame<'_>> = (0..N_PEOPLE)
+        .map(|k| ResidentFrame { mats: &mats_b[k], states: Some(st_refs_b[k]), motion, controls: cpu_modals[k].controls })
+        .collect();
+    let (dev_r, q_r, mut gpu_r) =
+        ResidentFleshBatchGpu::new_headless(&tpl_refs, &tpl_ids, &modal_refs, Some(&flesh_refs)).expect("resident Flesh GPU");
+    let r_upload_bytes = gpu_r.upload_bytes_per_frame();
+    let r_upload_bytes_gpu_muscles =
+        r_upload_bytes.saturating_sub((N_PEOPLE * (n_strands + MODAL_COUNT) * 4) as u64);
+    let r_vrest_bytes = gpu_r.vrest_bytes();
+    gpu_r.step_mats(&dev_r, &q_r, &r_frames_a, dt);
+    gpu_r.step_mats(&dev_r, &q_r, &r_frames_b, dt);
+    gpu_r.wait_idle(&dev_r);
+    for _ in 0..10 {
+        let mut enc = dev_r.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_r.encode_step(&mut enc);
+        q_r.submit([enc.finish()]);
+        gpu_r.wait_idle(&dev_r);
+    }
+    let mut r_disp = Vec::with_capacity(60);
+    let mut r_ts = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let t0 = Instant::now();
+        let mut enc = dev_r.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_r.encode_step(&mut enc);
+        q_r.submit([enc.finish()]);
+        gpu_r.wait_idle(&dev_r);
+        r_disp.push(t0.elapsed().as_secs_f32() * 1000.0);
+        if let Some(ms) = gpu_r.read_last_gpu_ms(&dev_r, &q_r) {
+            r_ts.push(ms);
+        }
+    }
+    // Real game-loop cost: pack DualBone16 + upload + encode + submit (zero CPU skin, zero readback).
+    let mut r_submit = Vec::with_capacity(40);
+    for f in 0..40usize {
+        let fr = if f % 2 == 0 { &r_frames_a } else { &r_frames_b };
+        let t0 = Instant::now();
+        gpu_r.step_mats(&dev_r, &q_r, fr, dt);
+        r_submit.push(t0.elapsed().as_secs_f32() * 1000.0);
+    }
+    gpu_r.wait_idle(&dev_r);
+
+    // 2c. Realistic Crowd M4-LOD 100p (20 Hero + 30 Mid + 50 Far/Sleep) on the same DualBone16 GPU batch.
+    let lod_cfg = FleshLodConfig::default();
+    let crowd_inputs: Vec<FleshLodInput> = (0..N_PEOPLE)
+        .map(|k| {
+            if k < 20 {
+                FleshLodInput { distance_m: 4.0 + k as f32 * 0.5, speed_mps: 3.0 }
+            } else if k < 50 {
+                FleshLodInput { distance_m: 16.0 + (k - 20) as f32 * 0.28, speed_mps: 1.4 }
+            } else if k < 80 {
+                FleshLodInput { distance_m: 28.0 + (k - 50) as f32 * 0.3, speed_mps: 0.02 }
+            } else {
+                FleshLodInput { distance_m: 44.0 + (k - 80) as f32 * 0.8, speed_mps: 1.2 }
+            }
+        })
+        .collect();
+    let mut crowd_states: Vec<FleshLodState> = (0..N_PEOPLE)
+        .map(|k| {
+            let tier = if k < 20 {
+                LodTier::Hero240Hz
+            } else if k < 50 {
+                LodTier::Mid60HzNoHang
+            } else {
+                LodTier::SleepSkip
+            };
+            FleshLodState::new(tier)
+        })
+        .collect();
+    let plans_f0 = plan_crowd(0, &crowd_inputs, &mut crowd_states, &lod_cfg);
+    let plans_f1 = plan_crowd(1, &crowd_inputs, &mut crowd_states, &lod_cfg);
+    gpu_r.step_mats_lod(&dev_r, &q_r, &r_frames_a, &plans_f0, dt);
+    gpu_r.step_mats_lod(&dev_r, &q_r, &r_frames_b, &plans_f1, dt);
+    gpu_r.wait_idle(&dev_r);
+    for _ in 0..10 {
+        let mut enc = dev_r.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_r.encode_step(&mut enc);
+        q_r.submit([enc.finish()]);
+        gpu_r.wait_idle(&dev_r);
+    }
+    let mut r_lod_disp = Vec::with_capacity(60);
+    let mut r_lod_ts = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let t0 = Instant::now();
+        let mut enc = dev_r.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_r.encode_step(&mut enc);
+        q_r.submit([enc.finish()]);
+        gpu_r.wait_idle(&dev_r);
+        r_lod_disp.push(t0.elapsed().as_secs_f32() * 1000.0);
+        if let Some(ms) = gpu_r.read_last_gpu_ms(&dev_r, &q_r) {
+            r_lod_ts.push(ms);
+        }
+    }
+    let mut r_lod_submit = Vec::with_capacity(40);
+    for f in 0..40usize {
+        let fr = if f % 2 == 0 { &r_frames_a } else { &r_frames_b };
+        let plans = plan_crowd((f + 2) as u64, &crowd_inputs, &mut crowd_states, &lod_cfg);
+        let t0 = Instant::now();
+        gpu_r.step_mats_lod(&dev_r, &q_r, fr, &plans, dt);
+        r_lod_submit.push(t0.elapsed().as_secs_f32() * 1000.0);
+    }
+    gpu_r.wait_idle(&dev_r);
+    drop((dev_r, q_r, gpu_r));
+
     // 3. Representative 30-frame running parity vs CPU Flesh::step() (heavy woman + lean man)
+    //    Measures both legacy ModalJiggleBatchGpu and zero-CPU-skinning ResidentFleshBatchGpu (DualBone16).
+    let rep_tpls = [&templates[0], &templates[1]];
+    let rep_tpl_ids = [0u32, 1];
     let rep_modals = [&template_modals[0], &template_modals[1]];
     let rep_flesh_refs = [&template_fleshes[0], &template_fleshes[1]];
     let (dev_p, q_p, mut gpu_p) = ModalJiggleBatchGpu::new_headless_flesh(&rep_modals, &rep_flesh_refs).expect("parity GPU");
+    let mut gpu_res_p = ResidentFleshBatchGpu::new(
+        &dev_p,
+        &q_p,
+        &rep_tpls,
+        &rep_tpl_ids,
+        &rep_modals,
+        Some(&rep_flesh_refs),
+    )
+    .expect("resident parity GPU");
     let mut rep_gpu_out = vec![[0.0f32; 3]; 2 * n_verts];
+    let mut rep_res_out = vec![[0.0f32; 3]; 2 * n_verts];
     let mut last_skins = [Vec::new(), Vec::new()];
     let mut last_cpu_moved = [Vec::new(), Vec::new()];
     let mut cpu_flesh_1p_ms = Vec::with_capacity(30);
@@ -264,21 +392,33 @@ fn main() {
         let fr = [0, 1].map(|k| ModalFrame { mats: &mats[k], skin: &skins[k], motion: run_motion, controls: rep_modals[k].controls });
         let st_r = [st_vecs[0].as_slice(), st_vecs[1].as_slice()];
         gpu_p.step_flesh(&dev_p, &q_p, &fr, &st_r, dt);
+        let res_fr = [0, 1].map(|k| ResidentFrame {
+            mats: &mats[k],
+            states: Some(st_vecs[k].as_slice()),
+            motion: run_motion,
+            controls: rep_modals[k].controls,
+        });
+        gpu_res_p.step_mats(&dev_p, &q_p, &res_fr, dt);
         if f == 29 {
             gpu_p.read_positions(&dev_p, &q_p, &mut rep_gpu_out).expect("rep readback");
+            gpu_res_p.read_positions(&dev_p, &q_p, &mut rep_res_out).expect("resident rep readback");
             last_skins = skins;
         }
     }
     let mut rep_stats = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 2];
+    let mut res_rep_stats = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 2];
     let mut csv_buf = String::from("person,vert,x_m,y_m,z_m,cpu_flesh_mm,gpu_modal_flesh_mm,err_mm,rigid\n");
     let mut svg_pts: [Vec<(f32, f32, f32, f32, f32)>; 2] = [Vec::new(), Vec::new()];
     let labels = ["heavy_woman", "lean_man"];
     for k in 0..2 {
         let mut errs = Vec::with_capacity(n_verts);
         let mut rigid_max = 0.0f32;
+        let mut res_errs = Vec::with_capacity(n_verts);
+        let mut res_rigid_max = 0.0f32;
         for v in 0..n_verts {
             let s = last_skins[k][v];
             let g = rep_gpu_out[k * n_verts + v];
+            let rg = rep_res_out[k * n_verts + v];
             let cm = last_cpu_moved[k][v];
             let gd = [g[0] - s[0], g[1] - s[1], g[2] - s[2]];
             let cpu_mm = cm.length() * 1000.0;
@@ -286,8 +426,13 @@ fn main() {
             let err_m = ((gd[0] - cm.x).powi(2) + (gd[1] - cm.y).powi(2) + (gd[2] - cm.z).powi(2)).sqrt();
             let err_mm = err_m * 1000.0;
             errs.push(err_m);
+            let want = [s[0] + cm.x, s[1] + cm.y, s[2] + cm.z];
+            let res_err_m = ((rg[0] - want[0]).powi(2) + (rg[1] - want[1]).powi(2) + (rg[2] - want[2]).powi(2)).sqrt();
+            let res_err_mm = res_err_m * 1000.0;
+            res_errs.push(res_err_m);
             if cm.length() == 0.0 {
                 rigid_max = rigid_max.max(gpu_mm);
+                res_rigid_max = res_rigid_max.max(res_err_mm);
             }
             if dump_csv.is_some() {
                 let _ = writeln!(
@@ -309,6 +454,12 @@ fn main() {
         let p99_mm = pct(&mut errs, 0.99) * 1000.0;
         let max_mm = errs.last().copied().unwrap_or(0.0) * 1000.0;
         rep_stats[k] = (rms_mm, p99_mm, max_mm, rigid_max);
+
+        let res_sum_sq: f64 = res_errs.iter().map(|&e| f64::from(e) * f64::from(e)).sum();
+        let res_rms_mm = ((res_sum_sq / n_verts as f64).sqrt() * 1000.0) as f32;
+        let res_p99_mm = pct(&mut res_errs, 0.99) * 1000.0;
+        let res_max_mm = res_errs.last().copied().unwrap_or(0.0) * 1000.0;
+        res_rep_stats[k] = (res_rms_mm, res_p99_mm, res_max_mm, res_rigid_max);
     }
 
     if let Some(ref path) = dump_csv {
@@ -345,27 +496,74 @@ fn main() {
         eprintln!("wrote SVG heatmap: {path}");
     }
 
-    let j_ts_p50 = if j_ts.is_empty() { -1.0 } else { pct(&mut j_ts, 0.5) };
-    let j_ts_p99 = if j_ts.is_empty() { -1.0 } else { pct(&mut j_ts, 0.99) };
-    let f_ts_p50 = if f_ts.is_empty() { -1.0 } else { pct(&mut f_ts, 0.5) };
-    let f_ts_p99 = if f_ts.is_empty() { -1.0 } else { pct(&mut f_ts, 0.99) };
-    let j_disp_p50 = pct(&mut j_disp, 0.5);
-    let j_disp_p99 = pct(&mut j_disp, 0.99);
-    let f_disp_p50 = pct(&mut f_disp, 0.5);
-    let f_disp_p99 = pct(&mut f_disp, 0.99);
-    let j_rt_p50 = pct(&mut j_rt, 0.5);
-    let j_rt_p99 = pct(&mut j_rt, 0.99);
-    let f_rt_p50 = pct(&mut f_rt, 0.5);
-    let f_rt_p99 = pct(&mut f_rt, 0.99);
-    let j_cpu_p50 = pct(&mut j_cpu, 0.5);
-    let j_cpu_p99 = pct(&mut j_cpu, 0.99);
-    let f_cpu_est = pct(&mut cpu_flesh_1p_ms, 0.5) * N_PEOPLE as f32;
-    let esc_adapter = adapter.replace('\\', "\\\\").replace('"', "\\\"");
+    let fmt_opt_ms = |v: &mut Vec<f32>, q: f32| -> String {
+        if v.is_empty() {
+            "null".to_string()
+        } else {
+            let x = pct(v, q);
+            if x.is_finite() { format!("{x:.3}") } else { "null".to_string() }
+        }
+    };
+    let fmt_f32 = |x: f32, dp: usize| -> String {
+        if x.is_finite() { format!("{x:.dp$}") } else { "null".to_string() }
+    };
+    let j_ts_p50 = fmt_opt_ms(&mut j_ts, 0.5);
+    let j_ts_p99 = fmt_opt_ms(&mut j_ts, 0.99);
+    let f_ts_p50 = fmt_opt_ms(&mut f_ts, 0.5);
+    let f_ts_p99 = fmt_opt_ms(&mut f_ts, 0.99);
+    let r_ts_p50 = fmt_opt_ms(&mut r_ts, 0.5);
+    let r_ts_p99 = fmt_opt_ms(&mut r_ts, 0.99);
+    let r_lod_ts_p50 = fmt_opt_ms(&mut r_lod_ts, 0.5);
+    let r_lod_ts_p99 = fmt_opt_ms(&mut r_lod_ts, 0.99);
+    let j_disp_p50 = fmt_f32(pct(&mut j_disp, 0.5), 3);
+    let j_disp_p99 = fmt_f32(pct(&mut j_disp, 0.99), 3);
+    let f_disp_p50 = fmt_f32(pct(&mut f_disp, 0.5), 3);
+    let f_disp_p99 = fmt_f32(pct(&mut f_disp, 0.99), 3);
+    let r_disp_p50 = fmt_f32(pct(&mut r_disp, 0.5), 3);
+    let r_disp_p99 = fmt_f32(pct(&mut r_disp, 0.99), 3);
+    let r_sub_p50 = fmt_f32(pct(&mut r_submit, 0.5), 3);
+    let r_sub_p99 = fmt_f32(pct(&mut r_submit, 0.99), 3);
+    let r_lod_disp_p50 = fmt_f32(pct(&mut r_lod_disp, 0.5), 3);
+    let r_lod_disp_p99 = fmt_f32(pct(&mut r_lod_disp, 0.99), 3);
+    let r_lod_sub_p50 = fmt_f32(pct(&mut r_lod_submit, 0.5), 3);
+    let r_lod_sub_p99 = fmt_f32(pct(&mut r_lod_submit, 0.99), 3);
+    let j_rt_p50 = fmt_f32(pct(&mut j_rt, 0.5), 3);
+    let j_rt_p99 = fmt_f32(pct(&mut j_rt, 0.99), 3);
+    let f_rt_p50 = fmt_f32(pct(&mut f_rt, 0.5), 3);
+    let f_rt_p99 = fmt_f32(pct(&mut f_rt, 0.99), 3);
+    let j_cpu_p50 = fmt_f32(pct(&mut j_cpu, 0.5), 2);
+    let j_cpu_p99 = fmt_f32(pct(&mut j_cpu, 0.99), 2);
+    let f_cpu_est = fmt_f32(pct(&mut cpu_flesh_1p_ms, 0.5) * N_PEOPLE as f32, 1);
+    let esc_json = |s: &str| -> String {
+        let mut out = String::with_capacity(s.len());
+        for ch in s.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '"' => out.push_str("\\\""),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 => {
+                    let _ = write!(out, "\\u{:04x}", c as u32);
+                }
+                c => out.push(c),
+            }
+        }
+        out
+    };
+    let hardware_note = if adapter.contains("RTX") {
+        format!("{adapter} (live RTX measurement)")
+    } else {
+        format!("{adapter}; RTX 3070 unmeasured until x17 #958")
+    };
+    let esc_adapter = esc_json(&adapter);
+    let esc_hw = esc_json(&hardware_note);
 
     if emit_json {
         println!(
             "{{\n\
   \"adapter\": \"{esc_adapter}\",\n\
+  \"hardware_note\": \"{esc_hw}\",\n\
   \"n_people\": {N_PEOPLE},\n\
   \"n_templates\": {N_TEMPLATES},\n\
   \"n_verts_per_person\": {n_verts},\n\
@@ -374,32 +572,62 @@ fn main() {
   \"n_strands\": {n_strands},\n\
   \"template_build_s\": {build_s:.2},\n\
   \"jiggle_only\": {{\n\
-    \"timestamp_p50_ms\": {j_ts_p50:.3},\n\
-    \"timestamp_p99_ms\": {j_ts_p99:.3},\n\
-    \"dispatch_p50_ms\": {j_disp_p50:.3},\n\
-    \"dispatch_p99_ms\": {j_disp_p99:.3},\n\
-    \"roundtrip_p50_ms\": {j_rt_p50:.3},\n\
-    \"roundtrip_p99_ms\": {j_rt_p99:.3},\n\
-    \"cpu_1core_modal_p50_ms\": {j_cpu_p50:.2},\n\
-    \"cpu_1core_modal_p99_ms\": {j_cpu_p99:.2},\n\
+    \"timestamp_p50_ms\": {j_ts_p50},\n\
+    \"timestamp_p99_ms\": {j_ts_p99},\n\
+    \"dispatch_p50_ms\": {j_disp_p50},\n\
+    \"dispatch_p99_ms\": {j_disp_p99},\n\
+    \"roundtrip_p50_ms\": {j_rt_p50},\n\
+    \"roundtrip_p99_ms\": {j_rt_p99},\n\
+    \"cpu_1core_modal_p50_ms\": {j_cpu_p50},\n\
+    \"cpu_1core_modal_p99_ms\": {j_cpu_p99},\n\
     \"reconstruct_bytes_per_vert\": 40\n\
   }},\n\
   \"fused_flesh\": {{\n\
-    \"timestamp_p50_ms\": {f_ts_p50:.3},\n\
-    \"timestamp_p99_ms\": {f_ts_p99:.3},\n\
-    \"dispatch_p50_ms\": {f_disp_p50:.3},\n\
-    \"dispatch_p99_ms\": {f_disp_p99:.3},\n\
-    \"roundtrip_p50_ms\": {f_rt_p50:.3},\n\
-    \"roundtrip_p99_ms\": {f_rt_p99:.3},\n\
-    \"cpu_1core_flesh_est_p50_ms\": {f_cpu_est:.1},\n\
+    \"timestamp_p50_ms\": {f_ts_p50},\n\
+    \"timestamp_p99_ms\": {f_ts_p99},\n\
+    \"dispatch_p50_ms\": {f_disp_p50},\n\
+    \"dispatch_p99_ms\": {f_disp_p99},\n\
+    \"roundtrip_p50_ms\": {f_rt_p50},\n\
+    \"roundtrip_p99_ms\": {f_rt_p99},\n\
+    \"cpu_1core_flesh_est_p50_ms\": {f_cpu_est},\n\
     \"reconstruct_bytes_per_vert\": 56\n\
   }},\n\
+  \"resident_mats_only\": {{\n\
+    \"dual_bone_bytes\": {},\n\
+    \"timestamp_p50_ms\": {r_ts_p50},\n\
+    \"timestamp_p99_ms\": {r_ts_p99},\n\
+    \"dispatch_p50_ms\": {r_disp_p50},\n\
+    \"dispatch_p99_ms\": {r_disp_p99},\n\
+    \"upload_submit_p50_ms\": {r_sub_p50},\n\
+    \"upload_submit_p99_ms\": {r_sub_p99},\n\
+    \"upload_bytes_per_frame\": {r_upload_bytes},\n\
+    \"upload_bytes_per_frame_gpu_muscles\": {r_upload_bytes_gpu_muscles},\n\
+    \"vrest_template_bytes\": {r_vrest_bytes}\n\
+  }},\n\
+  \"resident_m4_lod_crowd\": {{\n\
+    \"hero_count\": 20,\n\
+    \"mid_count\": 30,\n\
+    \"far_sleep_count\": 50,\n\
+    \"timestamp_p50_ms\": {r_lod_ts_p50},\n\
+    \"timestamp_p99_ms\": {r_lod_ts_p99},\n\
+    \"dispatch_p50_ms\": {r_lod_disp_p50},\n\
+    \"dispatch_p99_ms\": {r_lod_disp_p99},\n\
+    \"upload_submit_p50_ms\": {r_lod_sub_p50},\n\
+    \"upload_submit_p99_ms\": {r_lod_sub_p99},\n\
+    \"upload_bytes_per_frame\": {r_upload_bytes},\n\
+    \"upload_bytes_per_frame_gpu_muscles\": {r_upload_bytes_gpu_muscles}\n\
+  }},\n\
   \"parity_vs_cpu_flesh_f29\": {{\n\
+    \"heavy_woman\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }},\n\
+    \"lean_man\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }}\n\
+  }},\n\
+  \"resident_dual16_parity_f29\": {{\n\
     \"heavy_woman\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }},\n\
     \"lean_man\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }}\n\
   }}\n\
 }}",
             N_PEOPLE * n_verts,
+            size_of::<DualBone16>(),
             rep_stats[0].0,
             rep_stats[0].1,
             rep_stats[0].2,
@@ -408,16 +636,29 @@ fn main() {
             rep_stats[1].1,
             rep_stats[1].2,
             rep_stats[1].3,
+            res_rep_stats[0].0,
+            res_rep_stats[0].1,
+            res_rep_stats[0].2,
+            res_rep_stats[0].3,
+            res_rep_stats[1].0,
+            res_rep_stats[1].1,
+            res_rep_stats[1].2,
+            res_rep_stats[1].3,
         );
     } else {
         println!(
-            "flesh_100p_bench | {} | {N_PEOPLE} ppl ({} verts) | bones={n_bones} strands={n_strands}\n\
-             jiggle-only (40 B/v): TS p50={j_ts_p50:.3} ms  p99={j_ts_p99:.3} ms | disp p50={j_disp_p50:.3} ms | rt p50={j_rt_p50:.2} ms\n\
-             fused Flesh (56 B/v): TS p50={f_ts_p50:.3} ms  p99={f_ts_p99:.3} ms | disp p50={f_disp_p50:.3} ms | rt p50={f_rt_p50:.2} ms\n\
+            "flesh_100p_bench | {adapter} | {hardware_note}\n\
+             crowd: {N_PEOPLE} ppl ({} verts) | bones={n_bones} strands={n_strands}\n\
+             jiggle-only (40 B/v): TS p50={j_ts_p50} ms  p99={j_ts_p99} ms | disp p50={j_disp_p50} ms | rt p50={j_rt_p50} ms\n\
+             fused Flesh (56 B/v): TS p50={f_ts_p50} ms  p99={f_ts_p99} ms | disp p50={f_disp_p50} ms | rt p50={f_rt_p50} ms\n\
+             resident 240Hz (16B): TS p50={r_ts_p50} ms  p99={r_ts_p99} ms | disp p50={r_disp_p50} ms | submit p50={r_sub_p50} ms | up={r_upload_bytes} B (gpu_m={r_upload_bytes_gpu_muscles} B) | vrest={:.2} MB\n\
+             resident M4-LOD 100p: TS p50={r_lod_ts_p50} ms  p99={r_lod_ts_p99} ms | disp p50={r_lod_disp_p50} ms | submit p50={r_lod_sub_p50} ms | 20H/30M/50S | up={r_upload_bytes} B\n\
              parity heavy_woman:   rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm\n\
-             parity lean_man:      rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm",
-            adapter,
+             parity lean_man:      rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm\n\
+             res16  heavy_woman:   rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm\n\
+             res16  lean_man:      rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm",
             N_PEOPLE * n_verts,
+            r_vrest_bytes as f64 / (1024.0 * 1024.0),
             rep_stats[0].0,
             rep_stats[0].1,
             rep_stats[0].2,
@@ -426,6 +667,14 @@ fn main() {
             rep_stats[1].1,
             rep_stats[1].2,
             rep_stats[1].3,
+            res_rep_stats[0].0,
+            res_rep_stats[0].1,
+            res_rep_stats[0].2,
+            res_rep_stats[0].3,
+            res_rep_stats[1].0,
+            res_rep_stats[1].1,
+            res_rep_stats[1].2,
+            res_rep_stats[1].3,
         );
     }
 }

@@ -48,18 +48,33 @@ mod kind {
     pub const COUNT: usize = 10;
 }
 
+/// Sets per-LOD projected-diameter thresholds (`min_px`) on a prototype while preserving its
+/// meshes and material metadata.
+fn with_min_px(mut proto: ScatterPrototype, thresholds: &[f32]) -> ScatterPrototype {
+    debug_assert_eq!(proto.lods.len(), thresholds.len());
+    for (lod, &min_px) in proto.lods.iter_mut().zip(thresholds) {
+        lod.min_px = min_px;
+    }
+    proto
+}
+
 fn prototypes() -> Vec<ScatterPrototype> {
+    // Tighten LOD transitions so micro-triangle meshes step down before blades shrink below ~2 px
+    // (eliminating 2x2 quad overshading at 4x MSAA), while keeping coarsest `min_px` high enough
+    // on flat ground clutter to drop completely under `SHADOW_LOD_BIAS` in the near sun cascade
+    // and low enough on ferns to keep tall fronds casting dappled LOD3 shadows.
+    const FERN_PX: &[f32] = &[880.0, 360.0, 130.0, 3.0];
     vec![
-        ug::moss_tuft(),
-        ug::leaf(),
-        ug::oak_leaf(),
-        ug::fern(1),
-        ug::fern(2),
-        ug::fern(3),
-        ug::sorrel(),
-        ug::grass(),
-        ug::mushrooms(),
-        ug::twig(),
+        with_min_px(ug::moss_tuft(), &[220.0, 90.0, 30.0, 9.5]),
+        with_min_px(ug::leaf(), &[180.0, 48.0, 5.5]),
+        with_min_px(ug::oak_leaf(), &[225.0, 62.0, 7.0]),
+        with_min_px(ug::fern(1), FERN_PX),
+        with_min_px(ug::fern(2), FERN_PX),
+        with_min_px(ug::fern(3), FERN_PX),
+        with_min_px(ug::sorrel(), &[175.0, 18.0]),
+        with_min_px(ug::grass(), &[250.0, 75.0, 12.0]),
+        with_min_px(ug::mushrooms(), &[260.0, 75.0, 12.0]),
+        with_min_px(ug::twig(), &[220.0, 75.0, 15.0]),
     ]
 }
 
@@ -354,7 +369,13 @@ fn reach(r: &mut Rng, near: f32, far: f32) -> f32 {
 }
 
 /// The small things of one tile: a carpet that is only there close by.
-const SMALL_REACH: f32 = 17.0;
+const SMALL_REACH: f32 = 13.0;
+/// Upper bound on moss perches sampled per boulder so large rocks never spawn thousands of tufts.
+const MAX_ROCK_MOSS_PERCHES: usize = 650;
+/// Shadow-cascade LOD bias (`2^-3.5 ≈ 0.0884`): forces ferns to LOD 3 (308 tris) while culling
+/// flat sub-texel ground clutter (moss, fallen leaves, sorrel, mushrooms, twigs) from the
+/// 4.4 cm/texel near sun map.
+const SHADOW_LOD_BIAS: f32 = 3.5;
 
 /// Moss on the shoulders of a rock: thick in the shade, none on steep sides or in the open.
 fn rock_moss(land: &Land, rock: &Rock, r: &mut Rng, out: &mut Vec<Thing>) {
@@ -362,10 +383,10 @@ fn rock_moss(land: &Land, rock: &Rock, r: &mut Rng, out: &mut Vec<Thing>) {
     let damp = smooth(0.10, 0.55, canopy);
     let m = stand(rock, 0.0);
     let Some(perches) = land.perches.get(usize::from(rock.arch)) else { return };
-    // about as many to the square metre as on the ground
-    let n = (rock.radius * rock.radius * 7.0 * 520.0 * damp) as usize;
+    // about as many to the square metre as on the ground, capped for large boulders
+    let n = (rock.radius * rock.radius * 7.0 * 240.0 * damp) as usize;
     let lift = relief_floor([rock.pos.x, rock.pos.z], rock.radius * 0.7, |_, _| 1.0);
-    for p in &perches[..n.min(perches.len())] {
+    for p in &perches[..n.min(MAX_ROCK_MOSS_PERCHES).min(perches.len())] {
         let turn = |v: [f32; 3]| [0, 1, 2].map(|k| m[k][0] * v[0] + m[k][1] * v[1] + m[k][2] * v[2]);
         let at = turn(p.at);
         // normals of a stretched shape go the other way
@@ -386,11 +407,11 @@ fn rock_moss(land: &Land, rock: &Rock, r: &mut Rng, out: &mut Vec<Thing>) {
             relief: lift,
             up: [q[0] * k, (q[1] + 0.3) * k, q[2] * k],
             yaw: r.range(0.0, TAU),
-            scale: r.range(1.6, 3.2) * (0.5 + 0.5 * want),
+            scale: r.range(1.6, 3.2) * 1.25 * (0.5 + 0.5 * want),
             tone: want,
             sat: 0.1,
             seed: r.next_u32(),
-            reach: reach(r, 7.0, SMALL_REACH),
+            reach: reach(r, 5.0, 12.0),
             rank: r.f(),
         });
     }
@@ -411,7 +432,7 @@ fn small(land: &Land, tile: (i32, i32)) -> Vec<Thing> {
     let mut out = Vec::new();
     let area = TILE * TILE;
     let spot = |r: &mut Rng| (g.corner[0] + TILE * r.f(), g.corner[1] + TILE * r.f());
-    for _ in 0..(area * 420.0) as usize {
+    for _ in 0..(area * 190.0) as usize {
         let (x, z) = spot(&mut r);
         let canopy = land.canopy(x, z);
         let clear = g.clear(x, z);
@@ -419,8 +440,8 @@ fn small(land: &Land, tile: (i32, i32)) -> Vec<Thing> {
         let want = moss(x, z, canopy).max(smooth(0.35, 0.0, clear) * smooth(0.05, 0.3, canopy) * 0.8);
         // a mat with an edge, not single tufts
         if want > 0.30 && r.f() < want + 0.2 && clear > -0.05 {
-            let s = r.range(2.2, 4.2) * (0.55 + 0.45 * want);
-            let far = reach(&mut r, 5.0, 14.0);
+            let s = r.range(2.2, 4.2) * 1.22 * (0.55 + 0.45 * want);
+            let far = reach(&mut r, 4.0, 11.0);
             let mut t = g.thing(&mut r, kind::MOSS, x, z, s, 1.0, far);
             t.tone = want;
             t.sat = 0.10;
@@ -430,14 +451,14 @@ fn small(land: &Land, tile: (i32, i32)) -> Vec<Thing> {
     for rock in land.rocks.get(&tile).map_or(&[][..], Vec::as_slice) {
         rock_moss(land, rock, &mut r, &mut out);
     }
-    for _ in 0..(area * 190.0) as usize {
+    for _ in 0..(area * 95.0) as usize {
         let (x, z) = spot(&mut r);
         let canopy = land.canopy(x, z);
         let want = smooth(0.10, 0.55, canopy) * (1.0 - 0.75 * moss(x, z, canopy));
         if r.f() < want && g.clear(x, z) > 0.03 {
             let kind = if r.f() < 0.35 { kind::OAK_LEAF } else { kind::LEAF };
-            let s = r.range(0.9, 1.7);
-            let far = reach(&mut r, 8.0, SMALL_REACH);
+            let s = r.range(0.9, 1.7) * 1.15;
+            let far = reach(&mut r, 6.0, SMALL_REACH);
             let mut t = g.thing(&mut r, kind, x, z, s, 1.0, far);
             let k = 0.45;
             let tilt = [t.up[0] + r.range(-k, k), t.up[1], t.up[2] + r.range(-k, k)];
@@ -453,7 +474,7 @@ fn small(land: &Land, tile: (i32, i32)) -> Vec<Thing> {
         let bed = smooth(0.52, 0.64, fbm2(x * 0.8 + 31.0, z * 0.8, 2) * 2.0) * smooth(0.12, 0.4, canopy);
         if r.f() < bed && g.clear(x, z) > 0.05 {
             let s = r.range(1.3, 2.3);
-            let far = reach(&mut r, 9.0, SMALL_REACH);
+            let far = reach(&mut r, 6.0, SMALL_REACH);
             out.push(g.thing(&mut r, kind::SORREL, x, z, s, 0.8, far));
         }
     }
@@ -819,7 +840,7 @@ impl Floor {
     ) {
         self.scatter.encode_cull(queue, enc, camera, &ScatterLight::default());
         let shade = ScatterCamera { view_proj: sun.to_cols_array_2d(), ..*camera };
-        self.scatter.encode_cull_view(queue, enc, 1, &shade, 1.0);
+        self.scatter.encode_cull_view(queue, enc, 1, &shade, SHADOW_LOD_BIAS);
     }
 
     /// Draws into the main pass. Every bind group must be set again after it.
@@ -922,6 +943,72 @@ mod tests {
         let mut white = summer;
         white.season[3] = 1.0;
         assert!(share(kind::MOSS, &white) < 0.2 && share(kind::SORREL, &white) == 0.0);
+    }
+
+    #[test]
+    fn prototypes_and_shadow_cull_drop_subtexel_clutter_while_keeping_ferns() {
+        let protos = prototypes();
+        foreplay_tessera_scatter::validate_prototypes(&protos).expect("strictly falling floor min_px");
+        // Wide orthographic box covering [-100, 100]^2 x [-50, 50] so only `min_px` selects LODs.
+        let wide_vp = [
+            [0.01, 0.0, 0.0, 0.0],
+            [0.0, 0.01, 0.0, 0.0],
+            [0.0, 0.0, 0.01, 0.0],
+            [0.0, 0.0, 0.5, 1.0],
+        ];
+        let at = |proto, scale, dist| ScatterInstance {
+            m: place([0.0, 1.0, 0.0], 0.0, scale, [0.0, 0.0, dist]),
+            proto,
+            seed: 1,
+            a: 0.5,
+            sat: 0.05,
+        };
+        let instances = [
+            at(kind::MOSS, 3.5, 4.0),
+            at(kind::LEAF, 1.5, 4.0),
+            at(kind::OAK_LEAF, 1.5, 4.0),
+            at(kind::FERN, 1.5, 4.0),
+            at(kind::FERN, 1.5, 15.0),
+            at(kind::SORREL, 1.8, 4.0),
+            at(kind::GRASS, 2.4, 4.0),
+            at(kind::MUSHROOMS, 1.8, 4.0),
+            at(kind::TWIG, 2.0, 4.0),
+        ];
+        let main_cam = ScatterCamera { view_proj: wide_vp, position: [0.0; 3], proj_scale: 750.0 };
+        let main_lods = foreplay_tessera_scatter::select_cpu(&protos, &instances, &main_cam);
+        for (idx, &lod) in main_lods.iter().enumerate() {
+            assert!(lod.is_some_and(|l| l > 0), "instance {idx} expected non-LOD0 main pick, got {lod:?}");
+        }
+        let shadow_cam = ScatterCamera {
+            proj_scale: main_cam.proj_scale * (-SHADOW_LOD_BIAS).exp2(),
+            ..main_cam
+        };
+        let sh_lods = foreplay_tessera_scatter::select_cpu(&protos, &instances, &shadow_cam);
+        // Flat sub-texel ground clutter drops completely in sh0; ferns cast coarsest LOD 3 shadows.
+        for idx in [0, 1, 2, 5, 6, 7, 8] {
+            assert_eq!(sh_lods[idx], None, "sub-texel clutter instance {idx} leaked into sh0");
+        }
+        assert_eq!(sh_lods[3], Some(3), "near fern must stay alive on LOD 3 in sh0");
+        assert_eq!(sh_lods[4], Some(3), "mid-range fern must stay alive on LOD 3 in sh0");
+    }
+
+    #[test]
+    fn rock_moss_is_capped_on_large_boulders() {
+        let mut land = land();
+        let perches: Vec<Perch> = (0..9000)
+            .map(|k| {
+                let a = k as f32 * 2.4;
+                let rad = 0.45 * (k as f32 / 9000.0).sqrt();
+                Perch { at: [a.cos() * rad, 0.5, a.sin() * rad], normal: [0.0, 1.0, 0.0] }
+            })
+            .collect();
+        land.perches = vec![perches].into();
+        let boulder = Rock { pos: Vec3::new(-20.0, 0.0, -6.0), yaw: 0.3, radius: 2.5, height: 2.0, arch: 0 };
+        let mut r = Rng::new(42);
+        let mut out = Vec::new();
+        rock_moss(&land, &boulder, &mut r, &mut out);
+        assert!(!out.is_empty(), "large shaded boulder must keep mossy cap");
+        assert!(out.len() <= MAX_ROCK_MOSS_PERCHES, "boulder spawned {} tufts (> {MAX_ROCK_MOSS_PERCHES})", out.len());
     }
 
     /// Relief and moss on the graphics card, by the shader's own code, against the twins here.

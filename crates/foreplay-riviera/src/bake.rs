@@ -6,7 +6,43 @@ use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::building_pieces::PieceVertex;
 use rayon::prelude::*;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::OnceLock;
+
+/// Non-cryptographic hash for internal vertex-deduplication maps (replaces SipHash overhead).
+#[derive(Default)]
+struct FastHasher(u64);
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        self.0 = (self.0 ^ u64::from(i as u32)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_i8(&mut self, i: i8) {
+        self.0 = (self.0 ^ u64::from(i as u8)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0 ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
+
+mod wide;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -42,35 +78,190 @@ pub struct Tree {
 impl Tree {
     #[must_use]
     pub fn new(mut tris: Vec<[Vec3; 3]>) -> Self {
-        let mut nodes = vec![(Vec3::ZERO, Vec3::ZERO, 0, tris.len() as u32)];
-        let mut todo = vec![0usize];
-        while let Some(n) = todo.pop() {
-            let (first, count) = (nodes[n].2 as usize, nodes[n].3 as usize);
-            let mine = &mut tris[first..first + count];
-            let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
-            let (mut clo, mut chi) = (Vec3::MAX, Vec3::MIN);
-            for t in mine.iter() {
-                for p in t {
-                    (lo, hi) = (lo.min(*p), hi.max(*p));
-                }
-                let c = (t[0] + t[1] + t[2]) / 3.0;
-                (clo, chi) = (clo.min(c), chi.max(c));
-            }
-            (nodes[n].0, nodes[n].1) = (lo, hi);
-            if count <= 6 {
-                continue;
-            }
-            let size = chi - clo;
-            let ax = if size.x > size.y && size.x > size.z { 0 } else if size.y > size.z { 1 } else { 2 };
-            let half = count / 2;
-            mine.select_nth_unstable_by(half, |a, b| (a[0][ax] + a[1][ax] + a[2][ax]).total_cmp(&(b[0][ax] + b[1][ax] + b[2][ax])));
-            let k = nodes.len();
-            nodes.push((lo, hi, first as u32, half as u32));
-            nodes.push((lo, hi, (first + half) as u32, (count - half) as u32));
-            (nodes[n].2, nodes[n].3) = (k as u32, 0);
-            todo.extend([k, k + 1]);
+        let mut nodes = Vec::with_capacity(tris.len() / 2 + 16);
+        if !tris.is_empty() {
+            Self::build_range(&mut tris, 0, &mut nodes);
+        } else {
+            nodes.push((Vec3::ZERO, Vec3::ZERO, 0, 0));
         }
         Self { tris, nodes }
+    }
+
+    fn split_sah(mine: &mut [[Vec3; 3]]) -> (Vec3, Vec3, usize) {
+        const BINS: usize = 16;
+        let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+        let (mut clo, mut chi) = (Vec3::MAX, Vec3::MIN);
+        for t in mine.iter() {
+            for p in t {
+                (lo, hi) = (lo.min(*p), hi.max(*p));
+            }
+            let c = (t[0] + t[1] + t[2]) * (1.0 / 3.0);
+            (clo, chi) = (clo.min(c), chi.max(c));
+        }
+        let count = mine.len();
+        // Keep leaves to a single 4-wide SIMD packet for tighter bounds and half the leaf fetch.
+        if count <= 4 {
+            return (lo, hi, 0);
+        }
+        let size = chi - clo;
+        let mut best_cost = f32::INFINITY;
+        let mut best_axis = 0usize;
+        let mut best_split = 0.0f32;
+        let mut found = false;
+        if count >= 12 {
+            for ax in 0..3 {
+                let ext = size[ax];
+                if ext <= 1e-6 {
+                    continue;
+                }
+                let inv_ext = (BINS as f32) / ext;
+                let origin = clo[ax];
+                let mut b_lo = [Vec3::MAX; BINS];
+                let mut b_hi = [Vec3::MIN; BINS];
+                let mut b_cnt = [0usize; BINS];
+                for t in mine.iter() {
+                    let c = (t[0][ax] + t[1][ax] + t[2][ax]) * (1.0 / 3.0);
+                    let bin = (((c - origin) * inv_ext) as usize).min(BINS - 1);
+                    b_cnt[bin] += 1;
+                    b_lo[bin] = b_lo[bin].min(t[0]).min(t[1]).min(t[2]);
+                    b_hi[bin] = b_hi[bin].max(t[0]).max(t[1]).max(t[2]);
+                }
+                let mut l_area = [0.0f32; BINS - 1];
+                let mut l_cnt = [0usize; BINS - 1];
+                let (mut acc_lo, mut acc_hi, mut acc_c) = (Vec3::MAX, Vec3::MIN, 0usize);
+                for i in 0..BINS - 1 {
+                    if b_cnt[i] > 0 {
+                        acc_lo = acc_lo.min(b_lo[i]);
+                        acc_hi = acc_hi.max(b_hi[i]);
+                        acc_c += b_cnt[i];
+                    }
+                    let d = acc_hi - acc_lo;
+                    l_area[i] = if acc_c > 0 { d.x * (d.y + d.z) + d.y * d.z } else { 0.0 };
+                    l_cnt[i] = acc_c;
+                }
+                let (mut acc_lo, mut acc_hi, mut acc_c) = (Vec3::MAX, Vec3::MIN, 0usize);
+                for i in (1..BINS).rev() {
+                    if b_cnt[i] > 0 {
+                        acc_lo = acc_lo.min(b_lo[i]);
+                        acc_hi = acc_hi.max(b_hi[i]);
+                        acc_c += b_cnt[i];
+                    }
+                    let lc = l_cnt[i - 1];
+                    if lc == 0 || acc_c == 0 {
+                        continue;
+                    }
+                    let d = acc_hi - acc_lo;
+                    let r_area = d.x * (d.y + d.z) + d.y * d.z;
+                    let cost = l_area[i - 1] * lc as f32 + r_area * acc_c as f32;
+                    if cost < best_cost {
+                        best_cost = cost;
+                        best_axis = ax;
+                        best_split = origin + (i as f32) * (ext / BINS as f32);
+                        found = true;
+                    }
+                }
+            }
+        }
+        let half = if found {
+            let mut left = 0usize;
+            let mut right = count;
+            while left < right {
+                let c = (mine[left][0][best_axis]
+                    + mine[left][1][best_axis]
+                    + mine[left][2][best_axis])
+                    * (1.0 / 3.0);
+                if c < best_split {
+                    left += 1;
+                } else {
+                    right -= 1;
+                    mine.swap(left, right);
+                }
+            }
+            if left == 0 || left == count {
+                let ax = if size.x > size.y && size.x > size.z { 0 } else if size.y > size.z { 1 } else { 2 };
+                let h = count / 2;
+                mine.select_nth_unstable_by(h, |a, b| (a[0][ax] + a[1][ax] + a[2][ax]).total_cmp(&(b[0][ax] + b[1][ax] + b[2][ax])));
+                h
+            } else {
+                left
+            }
+        } else {
+            let ax = if size.x > size.y && size.x > size.z { 0 } else if size.y > size.z { 1 } else { 2 };
+            let h = count / 2;
+            mine.select_nth_unstable_by(h, |a, b| (a[0][ax] + a[1][ax] + a[2][ax]).total_cmp(&(b[0][ax] + b[1][ax] + b[2][ax])));
+            h
+        };
+        (lo, hi, half)
+    }
+
+    /// Parallel top-down SAH BVH build; subtrees merge linearly with shifted child indices.
+    fn build_range(mine: &mut [[Vec3; 3]], base: usize, out: &mut Vec<(Vec3, Vec3, u32, u32)>) {
+        let count = mine.len();
+        let (lo, hi, half) = Self::split_sah(mine);
+        if half == 0 {
+            out.push((lo, hi, base as u32, count as u32));
+            return;
+        }
+        let my_idx = out.len();
+        out.push((lo, hi, 0, 0));
+        if count >= 4096 {
+            let (left_tris, right_tris) = mine.split_at_mut(half);
+            let mut left_nodes = Vec::with_capacity(half / 2 + 16);
+            let mut right_nodes = Vec::with_capacity((count - half) / 2 + 16);
+            rayon::join(
+                || Self::build_range(left_tris, base, &mut left_nodes),
+                || Self::build_range(right_tris, base + half, &mut right_nodes),
+            );
+            let l_base = out.len() as u32;
+            for node in &mut left_nodes {
+                if node.3 == 0 {
+                    node.2 += l_base;
+                }
+            }
+            out.append(&mut left_nodes);
+            let r_base = out.len() as u32;
+            for node in &mut right_nodes {
+                if node.3 == 0 {
+                    node.2 += r_base;
+                }
+            }
+            out.append(&mut right_nodes);
+            // Place direct child slot pairs contiguously? Tree::nodes stores (first, 0) where
+            // children are at `first` and `first + 1`, so hoist both child roots together.
+            let pair = out.len() as u32;
+            let l_root = out[l_base as usize];
+            let r_root = out[r_base as usize];
+            out.push(l_root);
+            out.push(r_root);
+            out[my_idx] = (lo, hi, pair, 0);
+        } else {
+            let k = out.len() as u32;
+            let (left_tris, right_tris) = mine.split_at_mut(half);
+            out.push((Vec3::ZERO, Vec3::ZERO, 0, 0));
+            out.push((Vec3::ZERO, Vec3::ZERO, 0, 0));
+            out[my_idx] = (lo, hi, k, 0);
+            Self::build_iter(left_tris, base, k as usize, out);
+            Self::build_iter(right_tris, base + half, (k + 1) as usize, out);
+        }
+    }
+
+    fn build_iter(mine: &mut [[Vec3; 3]], base: usize, root: usize, nodes: &mut Vec<(Vec3, Vec3, u32, u32)>) {
+        nodes[root] = (Vec3::ZERO, Vec3::ZERO, base as u32, mine.len() as u32);
+        let mut todo = vec![root];
+        while let Some(n) = todo.pop() {
+            let (first, count) = (nodes[n].2 as usize, nodes[n].3 as usize);
+            let slice = &mut mine[first - base..first - base + count];
+            let (lo, hi, half) = Self::split_sah(slice);
+            if half == 0 {
+                nodes[n] = (lo, hi, first as u32, count as u32);
+                continue;
+            }
+            let k = nodes.len();
+            nodes.push((Vec3::ZERO, Vec3::ZERO, first as u32, half as u32));
+            nodes.push((Vec3::ZERO, Vec3::ZERO, (first + half) as u32, (count - half) as u32));
+            nodes[n] = (lo, hi, k as u32, 0);
+            todo.extend([k, k + 1]);
+        }
     }
 
     #[must_use]
@@ -85,7 +276,7 @@ impl Tree {
             return None;
         }
         let inv = dir.recip();
-        let mut stack = [0u32; 48];
+        let mut stack = [0u32; 96];
         let (mut top, mut best) = (1, None);
         while top > 0 {
             top -= 1;
@@ -144,17 +335,29 @@ fn rays(n: usize) -> Vec<Vec3> {
 /// than about 25 degrees share theirs, sharper edges stay.
 fn rounded(v: &[PieceVertex]) -> Vec<Vec3> {
     let key = |p: [f32; 3]| p.map(|x| (x * 5000.0).round() as i32);
-    let mut at: HashMap<[i32; 3], Vec<u32>> = HashMap::with_capacity(v.len());
-    for (i, q) in v.iter().enumerate() {
-        at.entry(key(q.pos)).or_default().push(i as u32);
+    // Link coincident corners in input order. The previous bucket per distinct position
+    // allocated one small Vec each, then hashed all positions again to retrieve the neighbours.
+    // Inserting backwards keeps the exact order of every floating-point sum.
+    let mut at = FastMap::with_capacity_and_hasher(v.len(), Default::default());
+    let mut next = vec![u32::MAX; v.len()];
+    for (i, q) in v.iter().enumerate().rev() {
+        if let Some(old) = at.insert(key(q.pos), i as u32) {
+            next[i] = old;
+        }
     }
-    v.iter()
-        .map(|q| {
-            let n = Vec3::from(q.normal);
-            let near = at[&key(q.pos)].iter().map(|&j| Vec3::from(v[j as usize].normal));
-            near.filter(|m| m.dot(n) > 0.90).sum::<Vec3>().normalize_or(n)
-        })
-        .collect()
+    let linked = |first| std::iter::successors(Some(first), |&i| {
+        let j = next[i as usize];
+        (j != u32::MAX).then_some(j)
+    });
+    let mut smooth = vec![Vec3::ZERO; v.len()];
+    for first in at.into_values() {
+        for i in linked(first) {
+            let n = Vec3::from(v[i as usize].normal);
+            let near = linked(first).map(|j| Vec3::from(v[j as usize].normal));
+            smooth[i as usize] = near.filter(|m| m.dot(n) > 0.90).sum::<Vec3>().normalize_or(n);
+        }
+    }
+    smooth
 }
 
 /// How much care the light gets.
@@ -186,7 +389,7 @@ pub fn set_book(book: Box<dyn LightBook>) {
 #[must_use]
 pub fn code_id() -> u64 {
     let mut h = Name::new();
-    h.0 = include_bytes!("bake.rs").iter().fold(h.0, |a, b| (a ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    h.0 = include_bytes!("bake.rs").iter().chain(include_bytes!("bake/wide.rs")).fold(h.0, |a, b| (a ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
     h.0
 }
 
@@ -235,7 +438,15 @@ const WALL_LIFT: f32 = 0.2;
 #[must_use]
 pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
     let reach = care.reach;
-    let mut out = Baked::default();
+    let inv_reach = 1.0 / reach;
+    let (mut points, mut indices) = (0, 0);
+    for p in &model.pieces {
+        if let Some(lod) = model.shapes[p.shape as usize].lods.first() {
+            points += lod.mesh.vertices.len();
+            indices += lod.mesh.indices.len();
+        }
+    }
+    let mut out = Baked { points: Vec::with_capacity(points), indices: Vec::with_capacity(indices) };
     // first point of every piece, and whether it is so small that its sides are lit evenly
     let mut starts: Vec<(usize, bool, u32)> = Vec::new();
     let soft: Vec<Vec<Vec3>> = model.shapes.par_iter().map(|s| s.lods.first().map_or_else(Vec::new, |l| rounded(&l.mesh.vertices))).collect();
@@ -271,26 +482,39 @@ pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
             out.indices.extend(t.map(|i| i + base));
         }
     }
+    // The acceleration structure can be larger than the finished model. Release the
+    // per-shape corner normals before building it, including on a light-book hit.
+    drop(soft);
     let book = BOOK.get().map(|b| (b, name(&out, &starts, care)));
     if let Some(light) = book.as_ref().and_then(|(b, name)| b.find(*name)).filter(|l| l.len() == out.points.len()) {
         out.points.iter_mut().zip(light).for_each(|(p, open)| p.open = open);
         return out;
     }
     let tree = Tree::new(out.triangles());
-    let all = rays(care.rays);
-    let open_at = |p: &Point| {
+    let sky = wide::Sky::new(&tree);
+    let all: Vec<(Vec3, Vec3, [bool; 3])> = rays(care.rays)
+        .into_iter()
+        .map(|d| {
+            let inv = d.recip();
+            (d, inv, [inv.x < 0.0, inv.y < 0.0, inv.z < 0.0])
+        })
+        .collect();
+    let open_at = |p: &Point, scratch: &mut wide::Scratch| {
         let from = p.pos + p.normal * if p.stuff == Stuff::Stucco { WALL_LIFT } else { 0.004 };
         let (mut sum, mut lost) = (0.0f32, 0.0f32);
-        for d in &all {
+        for &(d, inv, flip) in &all {
             let w = d.dot(p.normal);
             if w <= 0.05 {
                 continue;
             }
             sum += w;
             let ground = if d.y < 0.0 { from.y.max(0.0) / -d.y } else { f32::MAX };
-            let near = tree.hit(from, *d, reach.min(ground), false).map_or(ground, |h| h.0);
+            let near = sky
+                .nearest_ray(from, d, inv, flip, reach.min(ground), scratch)
+                .unwrap_or(ground);
             if near < reach {
-                lost += w * (1.0 - (near / reach) * (near / reach));
+                let r = near * inv_reach;
+                lost += w * (1.0 - r * r);
             }
         }
         // light comes back from pale stone
@@ -316,7 +540,7 @@ pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
         }
         pieces.push((mine, small));
     }
-    pieces.into_par_iter().for_each(|(piece, small)| {
+    pieces.into_par_iter().for_each_init(wide::Scratch::new, |scratch, (piece, small)| {
         if small {
             // once for each side, at the point that looks that way most
             for side in 0..6 {
@@ -324,14 +548,14 @@ pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
                 let sign = if side % 2 == 0 { 1.0 } else { -1.0 };
                 let mine = |p: &Point| p.normal.abs().max_position() == ax && p.normal[ax] * sign > 0.0;
                 let Some(best) = piece.iter().filter(|p| mine(p)).max_by(|a, b| (a.normal[ax] * sign).total_cmp(&(b.normal[ax] * sign))) else { continue };
-                let open = open_at(best);
+                let open = open_at(best, scratch);
                 piece.iter_mut().filter(|p| mine(p)).for_each(|p| p.open = open);
             }
             return;
         }
         // corners at one place that look one way see the same
         let key = |p: &Point| (p.pos.to_array().map(|x| (x * 2000.0).round() as i32), p.normal.to_array().map(|x| (x * 8.0).round() as i8));
-        let mut at: HashMap<_, usize> = HashMap::with_capacity(piece.len());
+        let mut at: FastMap<_, usize> = FastMap::with_capacity_and_hasher(piece.len(), Default::default());
         let mut one: Vec<Point> = Vec::new();
         let which: Vec<usize> = piece
             .iter()
@@ -342,7 +566,11 @@ pub fn bake_with(model: &BuildingModel, care: Care) -> Baked {
                 })
             })
             .collect();
-        let open: Vec<f32> = one.par_iter().map(open_at).collect();
+        let open: Vec<f32> = if one.len() > 2048 {
+            one.par_iter().map_init(wide::Scratch::new, |s, p| open_at(p, s)).collect()
+        } else {
+            one.iter().map(|p| open_at(p, scratch)).collect()
+        };
         for (p, k) in piece.iter_mut().zip(which) {
             p.open = open[k];
         }
@@ -389,6 +617,26 @@ impl Baked {
 mod tests {
     use super::*;
     use bevy_math::DVec3;
+
+    #[test]
+    fn linked_corners_preserve_the_order_and_bits_of_normal_smoothing() {
+        let normals = [
+            [1.0, 0.0, 0.0], [0.99, 0.12, 0.05], [0.0, -1.0, 0.0],
+            [0.99, -0.03, 0.11], [0.95, 0.12, -0.04], [0.0, 0.0, 0.0],
+        ];
+        let v: Vec<_> = (0..511).map(|i| PieceVertex {
+            pos: [(i % 7) as f32, (i % 5) as f32 * 0.000012, 0.0],
+            normal: normals[i % normals.len()],
+            ..PieceVertex::default()
+        }).collect();
+        let key = |p: [f32; 3]| p.map(|x| (x * 5000.0).round() as i32);
+        for (q, new) in v.iter().zip(rounded(&v)) {
+            let n = Vec3::from(q.normal);
+            let old = v.iter().filter(|p| key(p.pos) == key(q.pos)).map(|p| Vec3::from(p.normal))
+                .filter(|m| m.dot(n) > 0.90).sum::<Vec3>().normalize_or(n);
+            assert_eq!(old.to_array().map(f32::to_bits), new.to_array().map(f32::to_bits));
+        }
+    }
 
     #[test]
     fn a_corner_is_darker_than_a_top() {

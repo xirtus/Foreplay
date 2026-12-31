@@ -125,17 +125,25 @@ Do not copy a pin from a guide, a sibling checkout or a branch without checking
 
 | System | Declared pin | Locked revision | Status in this checkout |
 | --- | --- | --- | --- |
-| Neptune | Workspace `rev = 4f86433e` (v0.4.2 + whitecaps + clear nappe) in [Cargo.toml](../../Cargo.toml), used by foreplay-render, foreplay-gameplay and foreplay-showcase; `neptune v0.3.0` + feature `vapor` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | see `Cargo.lock` (two entries) | Two pins until foreplay-player moves to the workspace one. A newer local Neptune checkout is **not** a dependency. |
+| Neptune | Workspace `rev = 3fa867bb` (v0.4.0) in [Cargo.toml](../../Cargo.toml), used by foreplay-render, foreplay-gameplay and foreplay-showcase; `neptune v0.3.0` + feature `vapor` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | see `Cargo.lock` (two entries) | Two pins until foreplay-player moves to the workspace one. A newer local Neptune checkout is **not** a dependency. |
 | Oxide MST | `oxide-mst v0.1.0` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | `d2a367d8fb910e78f68eb4c4631d47ad7859f365` | Used by `--oxide` / `--mst` and the `oxide_mst` adapter modules. |
 | Causeway | `rev = c80c625…` in [foreplay-terrain](../../crates/foreplay-terrain/Cargo.toml) | `c80c625058bd0dc9a9bfb993293d008b5255885e` | Used for road/trail support and runoff. |
-| Sisko | — | — | Not in this Cargo graph. `sisko-core v0.1.0` exists separately; do not import it from a GAME task until the pin and adapter are added in ENGINE R&D. |
+| Sisko | — | — | `foreplay-swell` enables `sisko-core v0.1.0` through its optional `surfer` feature. See [Sisko](COMBAT_SISKO.md) for adapter status. |
 | Kotor Drive | — | — | Not in this Cargo graph. Treat it as a transfer-case/replay boundary, not an installed physics engine. |
 
-`fpkit new` (above) makes a full playable game with every sandbox system.
-The `foreplay-harness template` generator makes small FSCN editor starters
-(a scene plus `project.foreplay`); use it for an editor-first level, and
-`fpkit` for a game. Codex's `codex/project-capabilities` branch adds the
-sisko-combat template and the tactical-weapons adapter; it is not merged yet.
+Full-game creation goes through
+[`foreplay_kit::scaffold::new_game`](../../crates/foreplay-kit/src/scaffold.rs).
+Studio, `fpkit new` and `foreplay-harness template new` use the same
+[`sandbox` manifest](../../templates/sandbox/template.fptemplate).
+Its graphics, level and spawn become `Game.fpproject` launch settings.
+Keep new defaults aligned with `foreplay_showcase::launch` and
+`GraphicsSettings`. The launcher applies available saved settings during live play.
+Use the explicit `coastal-sandbox` or `combat-arena` harness templates to create
+a standalone FSCN scene with `project.foreplay`. Verify new game templates with
+`cargo test --locked -p foreplay-kit` and the [native player](../FOREPLAY_GAME_STARTER.md).
+
+See [native island startup](ISLAND_STARTUP.md) for cache inputs, GPU uploads and
+fresh-process benchmarks.
 
 ## Known traps in the current tree
 

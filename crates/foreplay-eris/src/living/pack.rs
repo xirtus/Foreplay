@@ -21,12 +21,55 @@ use crate::living::stuff::{Smear, Stuff};
 use crate::living::trust::{Pledge, Vow};
 use crate::living::ways::{Against, Care, Injury, Wound};
 use crate::living::world::{FIRST, LAST, World};
-use foreplay_ai::brain::{Doing, Kept, TaskId};
+use foreplay_ai::brain::{Brain, Doing, Kept, TaskId};
 use std::collections::HashSet;
+use std::sync::Arc;
+
+const fn make_dec_table(low: f32, high: f32) -> [f32; 256] {
+    let mut t = [0.0; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = low + (high - low) * (i as f32) / 255.0;
+        i += 1;
+    }
+    t
+}
+
+const SHARE_DEC: [f32; 256] = make_dec_table(0.0, 1.0);
+const DRUNK_DEC: [f32; 256] = make_dec_table(0.0, 2.0);
+const NEED_DEC: [f32; 256] = make_dec_table(-0.5, 3.0);
+const BOTH_DEC: [f32; 256] = {
+    let mut t = make_dec_table(-1.0, 1.0 + 2.0 / 254.0);
+    let mut i = 0;
+    while i < 256 {
+        if t[i].abs() < 0.002 {
+            t[i] = 0.0;
+        }
+        i += 1;
+    }
+    t
+};
+const HALF_DEC: [f32; 16] = {
+    let mut t = [0.0; 16];
+    let mut i = 0;
+    while i < 16 {
+        t[i] = (i as f32) / 15.0;
+        i += 1;
+    }
+    t
+};
+
+const STAGE_CAP: usize = 1024;
+const STAGE_DIRECT: usize = usize::MAX;
 
 /// Writes, or reads the same things in the same order.
 struct Press<'a> {
     out: Vec<u8>,
+    /// Optional stack staging buffer used by `pack_all_into` so normal beings
+    /// avoid per-byte `Vec::push` capacity checks.
+    stage: Option<&'a mut [u8; STAGE_CAP]>,
+    /// Valid byte count in `stage`, or `STAGE_DIRECT` when writing directly to `out`.
+    stage_len: usize,
     /// What is read, and how far.
     from: Option<(&'a [u8], usize)>,
     now: Time,
@@ -34,54 +77,135 @@ struct Press<'a> {
     /// Who is packed. Most of those they know are neighbours with near numbers.
     me: Id,
     dice: u32,
+    /// Reusable scratch buffer for habit place deduplication.
+    places: Vec<u32>,
 }
 
 impl Press<'_> {
+    #[inline]
+    fn begin_stage(&mut self) {
+        self.stage_len = 0;
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn flush_stage(&mut self) {
+        if let Some(buf) = self.stage.as_deref()
+            && self.stage_len > 0
+            && self.stage_len <= STAGE_CAP
+        {
+            self.out.extend_from_slice(&buf[..self.stage_len]);
+        }
+        self.stage_len = STAGE_DIRECT;
+    }
+
+    #[inline]
+    fn finish_stage(&mut self) {
+        if self.stage_len != STAGE_DIRECT {
+            if let Some(buf) = self.stage.as_deref()
+                && self.stage_len > 0
+                && self.stage_len <= STAGE_CAP
+            {
+                self.out.extend_from_slice(&buf[..self.stage_len]);
+            }
+            self.stage_len = STAGE_DIRECT;
+        }
+    }
+
+    #[inline]
+    fn push_byte(&mut self, b: u8) {
+        if let Some(buf) = self.stage.as_deref_mut()
+            && self.stage_len < STAGE_CAP
+        {
+            buf[self.stage_len] = b;
+            self.stage_len += 1;
+            return;
+        }
+        if self.stage_len != STAGE_DIRECT {
+            self.flush_stage();
+        }
+        self.out.push(b);
+    }
+
+    #[inline]
+    fn push_slice(&mut self, bytes: &[u8]) {
+        let n = bytes.len();
+        if let Some(buf) = self.stage.as_deref_mut()
+            && let Some(end) = self.stage_len.checked_add(n)
+            && end <= STAGE_CAP
+        {
+            buf[self.stage_len..end].copy_from_slice(bytes);
+            self.stage_len = end;
+            return;
+        }
+        if self.stage_len != STAGE_DIRECT {
+            self.flush_stage();
+        }
+        self.out.extend_from_slice(bytes);
+    }
+
+    #[inline]
     fn reads(&self) -> bool {
         self.from.is_some()
     }
 
+    #[inline]
     fn byte(&mut self, x: &mut u8) {
         match &mut self.from {
             Some((all, at)) => {
                 *x = all[*at];
                 *at += 1;
             }
-            None => self.out.push(*x),
+            None => self.push_byte(*x),
         }
     }
 
     /// The lowest `n` bytes of a number.
+    #[inline]
     fn low(&mut self, x: &mut u32, n: usize) {
-        let mut b = x.to_le_bytes();
-        debug_assert!(
-            self.reads() || b[n..].iter().all(|&b| b == 0),
-            "{x} is too big"
-        );
-        for b in &mut b[..n] {
-            self.byte(b);
-        }
-        if self.reads() {
-            b[n..].fill(0);
+        if let Some((all, at)) = &mut self.from {
+            let mut b = [0u8; 4];
+            b[..n].copy_from_slice(&all[*at..*at + n]);
+            *at += n;
             *x = u32::from_le_bytes(b);
+            return;
         }
+        let b = x.to_le_bytes();
+        debug_assert!(b[n..].iter().all(|&b| b == 0), "{x} is too big");
+        self.push_slice(&b[..n]);
     }
 
     /// Small numbers take less room.
+    #[inline]
     fn long(&mut self, x: &mut u64) {
-        let (mut rest, mut got, mut shift) = (*x, 0, 0);
+        if let Some((all, at)) = &mut self.from {
+            let mut got = 0u64;
+            let mut shift = 0u32;
+            loop {
+                let b = all[*at];
+                *at += 1;
+                got |= u64::from(b & 127) << shift;
+                if b < 128 {
+                    break;
+                }
+                shift += 7;
+            }
+            *x = got;
+            return;
+        }
+        let mut rest = *x;
         loop {
-            let mut b = (rest & 127) as u8 | if rest > 127 { 128 } else { 0 };
-            self.byte(&mut b);
-            got |= u64::from(b & 127) << shift;
-            (rest, shift) = (rest >> 7, shift + 7);
-            if b < 128 {
+            if rest > 127 {
+                self.push_byte((rest & 127) as u8 | 128);
+                rest >>= 7;
+            } else {
+                self.push_byte(rest as u8);
                 break;
             }
         }
-        *x = got;
     }
 
+    #[inline]
     fn count(&mut self, x: &mut u32) {
         let mut l = u64::from(*x);
         self.long(&mut l);
@@ -89,6 +213,7 @@ impl Press<'_> {
     }
 
     /// Cents, or anything else that can be below zero.
+    #[inline]
     fn sum(&mut self, x: &mut i64) {
         let mut l = ((*x << 1) ^ (*x >> 63)) as u64;
         self.long(&mut l);
@@ -96,108 +221,183 @@ impl Press<'_> {
     }
 
     /// Compact varint id: direct unsigned when `me == 0`, zigzag delta otherwise.
+    #[inline]
     fn being(&mut self, x: &mut Id) {
         if self.me == 0 {
             self.count(x);
+        } else if self.reads() {
+            let mut off = 0i64;
+            self.sum(&mut off);
+            *x = (i64::from(self.me) + off) as Id;
         } else {
             let mut off = i64::from(*x) - i64::from(self.me);
             self.sum(&mut off);
-            if self.reads() {
-                *x = (i64::from(self.me) + off) as Id;
-            }
         }
     }
 
+    #[inline]
     fn place(&mut self, x: &mut u32) {
         self.count(x);
     }
 
     /// 0 stays 0; nonzero events encode distance from the chronicle tip.
+    #[inline]
     fn event(&mut self, x: &mut EventId) {
         let tip = self.book.events.len() as u32;
-        let mut ago = if *x == 0 {
-            0
-        } else {
-            debug_assert!(*x < tip, "event {} >= tip {}", *x, tip);
-            tip - *x
-        };
-        self.count(&mut ago);
         if self.reads() {
+            let mut ago = 0u32;
+            self.count(&mut ago);
             *x = if ago == 0 { 0 } else { tip - ago };
+        } else {
+            let mut ago = if *x == 0 {
+                0
+            } else {
+                debug_assert!(*x < tip, "event {} >= tip {}", *x, tip);
+                tip - *x
+            };
+            self.count(&mut ago);
         }
     }
 
     /// To the second. 0 stays 0.
+    #[inline]
     fn time(&mut self, t: &mut Time) {
         let now = i64::from(self.now);
-        let mut ago = if *t == 0 { 0 } else { now - i64::from(*t) };
-        ago += i64::from(*t != 0 && ago >= 0);
-        self.sum(&mut ago);
         if self.reads() {
+            let mut ago = 0i64;
+            self.sum(&mut ago);
             *t = match ago {
                 0 => 0,
                 1.. => (now - ago + 1) as Time,
                 _ => (now - ago) as Time,
             };
+        } else {
+            let mut ago = if *t == 0 { 0 } else { now - i64::from(*t) };
+            ago += i64::from(*t != 0 && ago >= 0);
+            self.sum(&mut ago);
         }
     }
 
     /// To about ten minutes, for things long past. 0 stays 0.
+    #[inline]
     fn past(&mut self, t: &mut Time) {
         self.steps(t, 10 * MINUTE);
     }
 
+    #[inline]
     fn steps(&mut self, t: &mut Time, step: Time) {
-        let mut ago = match *t {
-            0 => 0,
-            t => self.now.saturating_sub(t) / step + 1,
-        };
-        self.count(&mut ago);
         if self.reads() {
+            let mut ago = 0u32;
+            self.count(&mut ago);
             *t = match ago {
                 0 => 0,
                 _ => self.now.saturating_sub((ago - 1) * step).max(1),
             };
+        } else {
+            let mut ago = match *t {
+                0 => 0,
+                t => self.now.saturating_sub(t) / step + 1,
+            };
+            self.count(&mut ago);
         }
     }
 
+    #[inline]
     fn past64(&mut self, t: &mut f64) {
-        let mut s = t.max(0.0) as Time;
-        self.past(&mut s);
         if self.reads() {
+            let mut s = 0 as Time;
+            self.past(&mut s);
             *t = f64::from(s);
+        } else {
+            let mut s = t.max(0.0) as Time;
+            self.past(&mut s);
         }
     }
 
-    fn within(&mut self, x: &mut f32, low: f32, high: f32) {
-        let steps = ((x.clamp(low, high) - low) / (high - low)) * 255.0;
+    #[inline]
+    fn push_quant(&mut self, steps: f32) {
+        const INV_LGC: f32 = 1.0 / 16_777_216.0;
+        let frac = steps.fract();
         // By chance, so that a small step up is not lost each time.
         self.dice = self
             .dice
             .wrapping_mul(1_664_525)
             .wrapping_add(1_013_904_223);
-        let up = steps.fract() > 0.001 && (self.dice >> 8) as f32 / 16_777_216.0 < steps.fract();
-        let mut b = steps as u8 + u8::from(up);
-        self.byte(&mut b);
-        if self.reads() {
-            *x = low + (high - low) * f32::from(b) / 255.0;
-        }
+        let up = frac > 0.001 && (self.dice >> 8) as f32 * INV_LGC < frac;
+        self.push_byte(steps as u8 + u8::from(up));
     }
 
+    #[inline]
+    fn within(&mut self, x: &mut f32, low: f32, high: f32) {
+        if let Some((all, at)) = &mut self.from {
+            let b = all[*at];
+            *at += 1;
+            *x = low + (high - low) * f32::from(b) / 255.0;
+            return;
+        }
+        let steps = ((x.clamp(low, high) - low) / (high - low)) * 255.0;
+        self.push_quant(steps);
+    }
+
+    #[inline]
     fn share(&mut self, x: &mut f32) {
-        self.within(x, 0.0, 1.0);
+        if let Some((all, at)) = &mut self.from {
+            let b = all[*at];
+            *at += 1;
+            *x = SHARE_DEC[b as usize];
+            return;
+        }
+        self.push_quant(x.clamp(0.0, 1.0) * 255.0);
+    }
+
+    #[inline]
+    fn need(&mut self, x: &mut f32) {
+        if let Some((all, at)) = &mut self.from {
+            let b = all[*at];
+            *at += 1;
+            *x = NEED_DEC[b as usize];
+            return;
+        }
+        let steps = ((x.clamp(-0.5, 3.0) - (-0.5)) / 3.5) * 255.0;
+        self.push_quant(steps);
+    }
+
+    #[inline]
+    fn drunk(&mut self, x: &mut f32) {
+        if let Some((all, at)) = &mut self.from {
+            let b = all[*at];
+            *at += 1;
+            *x = DRUNK_DEC[b as usize];
+            return;
+        }
+        // Dividing by exact power-of-2 span 2.0 equals multiplying by 127.5.
+        self.push_quant(x.clamp(0.0, 2.0) * 127.5);
     }
 
     /// From -1 to 1, and exact at 0.
+    #[inline]
     fn both(&mut self, x: &mut f32) {
-        self.within(x, -1.0, 1.0 + 2.0 / 254.0);
-        if self.reads() && x.abs() < 0.002 {
-            *x = 0.0;
+        if let Some((all, at)) = &mut self.from {
+            let b = all[*at];
+            *at += 1;
+            *x = BOTH_DEC[b as usize];
+            return;
         }
+        const HIGH: f32 = 1.0 + 2.0 / 254.0;
+        let steps = ((x.clamp(-1.0, HIGH) - (-1.0)) / (HIGH - (-1.0))) * 255.0;
+        self.push_quant(steps);
     }
 
     /// Two shares in one byte.
+    #[inline]
     fn halves(&mut self, a: &mut f32, b: &mut f32) {
+        if let Some((all, at)) = &mut self.from {
+            let both = all[*at];
+            *at += 1;
+            *a = HALF_DEC[(both >> 4) as usize];
+            *b = HALF_DEC[(both & 15) as usize];
+            return;
+        }
         let mut four = |x: f32| {
             self.dice = self
                 .dice
@@ -206,32 +406,55 @@ impl Press<'_> {
             let chance = (self.dice >> 8) as f32 / 16_777_300.0;
             (x.clamp(0.0, 1.0) * 15.0 + chance).min(15.0) as u8
         };
-        let mut both = four(*a) << 4 | four(*b);
-        self.byte(&mut both);
-        if self.reads() {
-            *a = f32::from(both >> 4) / 15.0;
-            *b = f32::from(both & 15) / 15.0;
+        let both = (four(*a) << 4) | four(*b);
+        self.push_byte(both);
+    }
+
+    #[inline]
+    fn real(&mut self, x: &mut f32) {
+        if let Some((all, at)) = &mut self.from {
+            let b = [all[*at], all[*at + 1], all[*at + 2], all[*at + 3]];
+            *at += 4;
+            *x = f32::from_le_bytes(b);
+        } else {
+            self.push_slice(&x.to_le_bytes());
         }
     }
 
-    fn real(&mut self, x: &mut f32) {
-        let mut b = x.to_bits();
-        self.low(&mut b, 4);
-        *x = f32::from_bits(b);
-    }
-
     /// Eight yeses and noes. Gives back what holds.
+    #[inline]
     fn flags(&mut self, f: [bool; 8]) -> [bool; 8] {
-        let mut b = (0..8).fold(0, |b, i| b | u8::from(f[i]) << i);
-        self.byte(&mut b);
-        std::array::from_fn(|i| b >> i & 1 == 1)
+        if let Some((all, at)) = &mut self.from {
+            let b = all[*at];
+            *at += 1;
+            return std::array::from_fn(|i| b >> i & 1 == 1);
+        }
+        let b = u8::from(f[0])
+            | (u8::from(f[1]) << 1)
+            | (u8::from(f[2]) << 2)
+            | (u8::from(f[3]) << 3)
+            | (u8::from(f[4]) << 4)
+            | (u8::from(f[5]) << 5)
+            | (u8::from(f[6]) << 6)
+            | (u8::from(f[7]) << 7);
+        self.push_byte(b);
+        f
     }
 
+    #[inline]
     fn list<T: Clone>(&mut self, all: &mut Vec<T>, blank: T, each: impl Fn(&mut Self, &mut T)) {
-        let mut n = all.len() as u32;
-        self.count(&mut n);
         if self.reads() {
-            *all = vec![blank; n as usize];
+            let mut n = 0u32;
+            self.count(&mut n);
+            if n == 0 {
+                all.clear();
+                return;
+            }
+            all.clear();
+            all.resize(n as usize, blank);
+        } else {
+            let mut n = all.len() as u32;
+            self.count(&mut n);
         }
         for x in all {
             each(self, x);
@@ -239,6 +462,7 @@ impl Press<'_> {
     }
 
     /// Something that is there, once its flag has said so.
+    #[inline]
     fn some<T>(&mut self, there: bool, x: &mut Option<T>, blank: T, f: impl Fn(&mut Self, &mut T)) {
         if self.reads() {
             *x = there.then_some(blank);
@@ -248,14 +472,14 @@ impl Press<'_> {
         }
     }
 
+    #[inline]
     fn act(&mut self, a: &mut Act) {
-        let kind = |a: &Act| std::mem::discriminant(a);
-        let b = ACTS.iter().position(|x| kind(x) == kind(a));
-        debug_assert!(b.is_some(), "{a:?} is not in ACTS");
-        let mut b = b.unwrap_or(0) as u8;
-        self.byte(&mut b);
-        if self.reads() {
+        if let Some((all, at)) = &mut self.from {
+            let b = all[*at];
+            *at += 1;
             *a = ACTS[b as usize];
+        } else {
+            self.push_byte(act_tag(a));
         }
         use Act::*;
         if let Ask(x) | Visit(x) | Circle(x) | Party(x) | Along(x) | Meet(x) | Date(x) | Mourn(x)
@@ -271,6 +495,61 @@ impl Press<'_> {
             s.byte(&mut b);
             *w = Why::ALL[b as usize];
         });
+    }
+}
+
+#[inline]
+const fn act_tag(a: &Act) -> u8 {
+    use Act::*;
+    match a {
+        Idle => 0,
+        Sleep => 1,
+        Eat => 2,
+        EatOut => 3,
+        Shop => 4,
+        Work => 5,
+        SeekWork => 6,
+        Ask(_) => 7,
+        Soup => 8,
+        Bar => 9,
+        Visit(_) => 10,
+        Wash => 11,
+        Toilet => 12,
+        Cards => 13,
+        Circle(_) => 14,
+        Picket => 15,
+        Party(_) => 16,
+        Along(_) => 17,
+        Meet(_) => 18,
+        Date(_) => 19,
+        Mourn(_) => 20,
+        Study => 21,
+        Make => 22,
+        Park => 23,
+        Fish => 24,
+        Steal => 25,
+        Mug => 26,
+        Burgle => 27,
+        SellCar => 28,
+        BuyCar => 29,
+        FindHome => 30,
+        Heal => 31,
+        Jail => 32,
+        Answer(_) => 33,
+        Patrol => 34,
+        Drink => 35,
+        Graze => 36,
+        Forage => 37,
+        Hunt => 38,
+        Mouse => 39,
+        Catch => 40,
+        Carcass(_) => 41,
+        Bins => 42,
+        Hens => 43,
+        Rest => 44,
+        Nose => 45,
+        Bowl => 46,
+        Roam => 47,
     }
 }
 
@@ -328,14 +607,125 @@ const ACTS: [Act; 48] = {
     ]
 };
 
-fn name(s: &mut Press, name: &mut String) {
-    let known = || {
-        let (first, last) = name.split_once(' ')?;
-        let f = FIRST.iter().position(|x| *x == first)?;
-        let l = LAST.iter().position(|x| *x == last)?;
-        Some((f * LAST.len() + l + 1) as u32)
+#[inline]
+fn first_idx(s: &str) -> Option<usize> {
+    let idx = match s {
+        "Rosa" => 0,
+        "Milo" => 1,
+        "Ines" => 2,
+        "Dov" => 3,
+        "June" => 4,
+        "Tariq" => 5,
+        "Bea" => 6,
+        "Otto" => 7,
+        "Lena" => 8,
+        "Cass" => 9,
+        "Hugo" => 10,
+        "Priya" => 11,
+        "Sol" => 12,
+        "Wanda" => 13,
+        "Emil" => 14,
+        "Noor" => 15,
+        "Gus" => 16,
+        "Thea" => 17,
+        "Ravi" => 18,
+        "Pearl" => 19,
+        "Ivo" => 20,
+        "Mara" => 21,
+        "Abel" => 22,
+        "Dina" => 23,
+        "Felix" => 24,
+        "Oona" => 25,
+        "Kofi" => 26,
+        "Greta" => 27,
+        "Leo" => 28,
+        "Suki" => 29,
+        "Amos" => 30,
+        "Vera" => 31,
+        "Nils" => 32,
+        "Zadie" => 33,
+        "Enzo" => 34,
+        "Faye" => 35,
+        "Omar" => 36,
+        "Hattie" => 37,
+        "Juno" => 38,
+        "Paolo" => 39,
+        "Edda" => 40,
+        "Rufus" => 41,
+        "Mina" => 42,
+        "Teo" => 43,
+        "Agnes" => 44,
+        "Luz" => 45,
+        "Boris" => 46,
+        "Celia" => 47,
+        _ => return None,
     };
-    let mut n = known().unwrap_or(0);
+    debug_assert_eq!(FIRST[idx], s);
+    Some(idx)
+}
+
+#[inline]
+fn last_idx(s: &str) -> Option<usize> {
+    let idx = match s {
+        "Quill" => 0,
+        "Marsh" => 1,
+        "Okoro" => 2,
+        "Vance" => 3,
+        "Pell" => 4,
+        "Ruiz" => 5,
+        "Hart" => 6,
+        "Lindqvist" => 7,
+        "Bell" => 8,
+        "Novak" => 9,
+        "Shah" => 10,
+        "Crane" => 11,
+        "Moss" => 12,
+        "Tanaka" => 13,
+        "Reyes" => 14,
+        "Frost" => 15,
+        "Adeyemi" => 16,
+        "Locke" => 17,
+        "Byrne" => 18,
+        "Silva" => 19,
+        "Kerr" => 20,
+        "Dunn" => 21,
+        "Haddad" => 22,
+        "Wolfe" => 23,
+        "Petrov" => 24,
+        "Lamb" => 25,
+        "Osei" => 26,
+        "Grady" => 27,
+        "Voss" => 28,
+        "Nakata" => 29,
+        "Fenn" => 30,
+        "Castillo" => 31,
+        "Boone" => 32,
+        "Yilmaz" => 33,
+        "Archer" => 34,
+        "Doyle" => 35,
+        "Sato" => 36,
+        "Finch" => 37,
+        "Mbeki" => 38,
+        "Rowe" => 39,
+        _ => return None,
+    };
+    debug_assert_eq!(LAST[idx], s);
+    Some(idx)
+}
+
+#[inline]
+fn name(s: &mut Press, name: &mut String) {
+    let mut n = if s.reads() {
+        0
+    } else {
+        let known = (|| {
+            let (first, last) = name.split_once(' ')?;
+            let f = first_idx(first)?;
+            let l = last_idx(last)?;
+            Some((f * LAST.len() + l + 1) as u32)
+        })();
+        known.unwrap_or(0)
+    };
     s.low(&mut n, 2);
     if n == 0 {
         let mut b = std::mem::take(name).into_bytes();
@@ -343,7 +733,13 @@ fn name(s: &mut Press, name: &mut String) {
         *name = String::from_utf8(b).unwrap_or_default();
     } else if s.reads() {
         let n = n as usize - 1;
-        *name = format!("{} {}", FIRST[n / LAST.len()], LAST[n % LAST.len()]);
+        let f = FIRST[n / LAST.len()];
+        let l = LAST[n % LAST.len()];
+        name.clear();
+        name.reserve(f.len() + 1 + l.len());
+        name.push_str(f);
+        name.push(' ');
+        name.push_str(l);
     }
 }
 
@@ -403,7 +799,7 @@ fn trip(s: &mut Press, t: &mut Trip) {
     s.time(&mut t.arrive);
 }
 
-fn being(s: &mut Press, b: &mut Being, id: Id) {
+fn being(s: &mut Press, b: &mut Being, id: Id, fresh_brain: bool) {
     let wild = matches!(b.soul, Soul::Animal(_));
     let f = s.flags([
         b.alive,
@@ -448,10 +844,10 @@ fn being(s: &mut Press, b: &mut Being, id: Id) {
     s.time(&mut b.until);
     s.time(&mut b.felt);
     s.whys(&mut b.why);
-    s.within(&mut b.hunger, -0.5, 3.0);
-    s.within(&mut b.tired, -0.5, 3.0);
+    s.need(&mut b.hunger);
+    s.need(&mut b.tired);
     if f[2] {
-        s.within(&mut b.thirst, -0.5, 3.0);
+        s.need(&mut b.thirst);
     }
     if f[3] {
         s.share(&mut b.health);
@@ -516,10 +912,10 @@ fn being(s: &mut Press, b: &mut Being, id: Id) {
     if set[7] {
         touched(s, b);
     }
-    brain(s, b, id);
+    brain(s, b, id, fresh_brain);
 }
 
-fn brain(s: &mut Press, b: &mut Being, id: Id) {
+fn brain(s: &mut Press, b: &mut Being, id: Id, fresh_brain: bool) {
     let now = f64::from(s.now);
     let mut k = if s.reads() {
         Kept::default()
@@ -591,7 +987,9 @@ fn brain(s: &mut Press, b: &mut Being, id: Id) {
         });
     }
     if s.reads() {
-        b.brain = foreplay_ai::brain::Brain::new(b.brain.mind().clone(), id);
+        if fresh_brain {
+            b.brain = Brain::new(b.brain.mind().clone(), id);
+        }
         b.brain.recall(&k);
     }
 }
@@ -720,9 +1118,13 @@ fn minded(s: &mut Press, p: &mut Person) {
         s.past64(&mut w.when);
     });
     // Most routines are about the same few places.
-    let mut places: Vec<u32> = p.habits.list.iter().map(|h| h.place).collect();
-    places.sort_unstable();
-    places.dedup();
+    let mut places = std::mem::take(&mut s.places);
+    places.clear();
+    if !s.reads() && !p.habits.list.is_empty() {
+        places.extend(p.habits.list.iter().map(|h| h.place));
+        places.sort_unstable();
+        places.dedup();
+    }
     s.list(&mut places, 0, Press::place);
     let blank = Habit {
         part: 0,
@@ -739,11 +1141,16 @@ fn minded(s: &mut Press, p: &mut Person) {
         let mut t = h.task as u8;
         s.byte(&mut t);
         h.task = u16::from(t);
-        let mut i = places.binary_search(&h.place).unwrap_or(0) as u8;
+        let mut i = if s.reads() {
+            0
+        } else {
+            places.binary_search(&h.place).unwrap_or(0) as u8
+        };
         s.byte(&mut i);
         h.place = places[i as usize];
         s.both(&mut h.worth);
     });
+    s.places = places;
 }
 
 fn person(s: &mut Press, p: &mut Person) {
@@ -808,7 +1215,7 @@ fn person(s: &mut Press, p: &mut Person) {
         s.count(&mut p.missed);
     }
     if f[2] {
-        s.within(&mut p.drunk, 0.0, 2.0);
+        s.drunk(&mut p.drunk);
     }
     if f[3] {
         s.count(&mut p.record);
@@ -1104,14 +1511,17 @@ impl World {
     pub fn pack(&self, id: Id) -> Box<[u8]> {
         let mut s = Press {
             out: Vec::with_capacity(600),
+            stage: None,
+            stage_len: STAGE_DIRECT,
             from: None,
             now: self.now,
             book: &self.book,
             me: id,
             dice: id.wrapping_mul(2_654_435_761) ^ self.now,
+            places: Vec::new(),
         };
         let mut b = self.beings[id as usize].clone();
-        being(&mut s, &mut b, id);
+        being(&mut s, &mut b, id, false);
         if self.is_person(id) {
             let mut p = self.who(id).clone();
             fade(&mut p, self.now);
@@ -1120,29 +1530,35 @@ impl World {
         s.out.into()
     }
 
-    /// Everybody, one after the other, without cloning beings or people.
+    /// Everybody, one after the other, directly into `out`, without cloning beings or people.
     /// Of the dead only the name is left. May fade memories/hearsay/habits in
     /// place, so call only when `self` is being consumed (e.g. `World::fold`).
-    pub(crate) fn pack_all_mut(&mut self) -> Vec<u8> {
+    pub(crate) fn pack_all_into(&mut self, out: &mut Vec<u8>) {
         let cap = self.people.len().saturating_mul(480).saturating_add(
             self.beings
                 .len()
                 .saturating_sub(self.people.len())
                 .saturating_mul(32),
         );
+        out.reserve(cap);
+        let mut stage = [0u8; STAGE_CAP];
         let mut s = Press {
-            out: Vec::with_capacity(cap),
+            out: std::mem::take(out),
+            stage: Some(&mut stage),
+            stage_len: STAGE_DIRECT,
             from: None,
             now: self.now,
             book: &self.book,
             me: 0,
             dice: 0,
+            places: Vec::new(),
         };
         for id in 0..self.beings.len() {
             let b = &mut self.beings[id];
             // The last days of somebody can still matter to those who mourn.
             let past = !b.alive && b.felt + 5 * DAY < s.now;
-            s.out.push(u8::from(past));
+            s.begin_stage();
+            s.push_byte(u8::from(past));
             if past {
                 s.me = 0;
                 s.dice = 0;
@@ -1153,63 +1569,114 @@ impl World {
                 let id = id as Id;
                 s.me = id;
                 s.dice = id.wrapping_mul(2_654_435_761) ^ s.now;
-                being(&mut s, b, id);
+                being(&mut s, b, id, false);
                 if let Soul::Person(fi) = b.soul {
                     let p = &mut self.folk[fi as usize];
                     fade(p, s.now);
                     person(&mut s, p);
                 }
             }
+            s.finish_stage();
         }
-        s.out
+        *out = s.out;
     }
 
-    /// Reads what [`World::pack_all_mut`] wrote into an empty world.
+    /// Reads what [`World::pack_all_into`] wrote into an empty world.
     pub(crate) fn unpack_all(&mut self, souls: &[u8], packed: &[u8]) {
-        let mut at = 0;
-        for (id, &soul) in souls.iter().enumerate() {
+        let town_mind = Arc::clone(&crate::living::minds::town().mind);
+        let wild_mind = Arc::clone(&crate::living::minds::wild().mind);
+        let n_people = souls.iter().filter(|&&s| s == 0).count();
+        self.beings.reserve(souls.len());
+        self.folk.reserve(n_people);
+        let mut s = Press {
+            out: Vec::new(),
+            stage: None,
+            stage_len: STAGE_DIRECT,
+            from: Some((packed, 0)),
+            now: self.now,
+            book: &self.book,
+            me: 0,
+            dice: 0,
+            places: Vec::new(),
+        };
+        for (id, &soul_byte) in souls.iter().enumerate() {
             let id = id as Id;
-            let soul = match soul {
+            let (soul, mind) = match soul_byte {
                 0 => {
                     self.folk.push(Person::blank());
-                    Soul::Person(self.folk.len() as u32 - 1)
+                    (Soul::Person(self.folk.len() as u32 - 1), &town_mind)
                 }
-                s => Soul::Animal(Species::ALL[s as usize - 1]),
+                k => (Soul::Animal(Species::ALL[k as usize - 1]), &wild_mind),
             };
-            self.being(String::new(), soul, 0, 0);
-            let past = packed[at] == 1;
-            at += 1;
-            if past {
-                let mut s = Press {
-                    out: Vec::new(),
-                    from: Some((packed, at)),
-                    now: self.now,
-                    book: &self.book,
-                    me: 0,
-                    dice: 0,
-                };
-                let b = &mut self.beings[id as usize];
+            let mut b = Being {
+                name: String::new(),
+                soul,
+                town: 0,
+                alive: true,
+                born: 0,
+                at: 0,
+                trip: None,
+                act: Act::Idle,
+                since: 0,
+                until: 0,
+                why: Vec::new(),
+                felt: 0,
+                hunger: 0.0,
+                thirst: 0.0,
+                tired: 0.0,
+                health: 1.0,
+                threads: Threads::default(),
+                stamp: 0,
+                fear: Vec::new(),
+                bad_hours: Vec::new(),
+                bred: 0,
+                known: Vec::new(),
+                owner: None,
+                on: Vec::new(),
+                dose: None,
+                brain: Brain::new(Arc::clone(mind), id),
+                pressed: 0.0,
+            };
+            let mut past = 0u8;
+            s.byte(&mut past);
+            if past == 1 {
+                s.me = 0;
                 match soul {
                     Soul::Animal(k) => b.name = k.nature().name.to_string(),
                     Soul::Person(_) => name(&mut s, &mut b.name),
                 }
-                at = s.from.map_or(at, |f| f.1);
                 (b.alive, b.health, b.felt) = (false, 0.0, 0);
             } else {
-                at += self.unpack_from(id, &packed[at..]);
+                s.me = id;
+                being(&mut s, &mut b, id, false);
+                if let Soul::Person(fi) = soul {
+                    person(&mut s, &mut self.folk[fi as usize]);
+                }
             }
+            self.beings.push(b);
         }
     }
 
     /// The whole book in few bytes. The numbers of the events stay the same.
     pub fn pack_book(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.pack_book_into(&mut out);
+        out
+    }
+
+    /// The whole book, appended directly into `out`.
+    pub(crate) fn pack_book_into(&self, out: &mut Vec<u8>) {
+        out.reserve(self.book.events.known().saturating_mul(12));
         let mut s = Press {
-            out: Vec::with_capacity(self.book.events.known().saturating_mul(12)),
+            out: std::mem::take(out),
+            stage: None,
+            stage_len: STAGE_DIRECT,
             from: None,
             now: 0,
             book: &self.book,
             me: 0,
             dice: 0,
+            places: Vec::new(),
         };
         let (mut last, mut when) = (0, 0);
         for (mut id, e) in self.book.events.numbered() {
@@ -1217,7 +1684,7 @@ impl World {
             line(&mut s, &mut id, &mut e, last, when);
             (last, when) = (id, e.when);
         }
-        s.out
+        *out = s.out;
     }
 
     /// Reads a book as [`World::pack_book`] wrote it.
@@ -1226,11 +1693,14 @@ impl World {
         let blank = events[0];
         let mut s = Press {
             out: Vec::new(),
+            stage: None,
+            stage_len: STAGE_DIRECT,
             from: Some((packed, 0)),
             now: 0,
             book: &self.book,
             me: 0,
             dice: 0,
+            places: Vec::new(),
         };
         let (mut last, mut when) = (0, 0);
         while s.from.is_some_and(|(all, at)| at < all.len()) {
@@ -1245,30 +1715,23 @@ impl World {
     /// Puts a being back as [`World::pack`] wrote it down, at the same time of the
     /// same world.
     pub fn unpack(&mut self, id: Id, packed: &[u8]) {
-        self.unpack_from(id, packed);
-    }
-
-    /// The same, from the start of something longer. Returns how much was read.
-    fn unpack_from(&mut self, id: Id, packed: &[u8]) -> usize {
-        let mut b = self.beings[id as usize].clone();
-        let mut p = Person::blank();
         let mut s = Press {
             out: Vec::new(),
+            stage: None,
+            stage_len: STAGE_DIRECT,
             from: Some((packed, 0)),
             now: self.now,
             book: &self.book,
             me: id,
             dice: 0,
+            places: Vec::new(),
         };
-        being(&mut s, &mut b, id);
-        if self.is_person(id) {
-            person(&mut s, &mut p);
+        let b = &mut self.beings[id as usize];
+        being(&mut s, b, id, true);
+        if let Soul::Person(fi) = b.soul {
+            let p = &mut self.folk[fi as usize];
+            *p = Person::blank();
+            person(&mut s, p);
         }
-        let read = s.from.map_or(0, |f| f.1);
-        if self.is_person(id) {
-            *self.who_mut(id) = p;
-        }
-        self.beings[id as usize] = b;
-        read
     }
 }

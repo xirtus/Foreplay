@@ -101,14 +101,11 @@ fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
 }
 
 #[inline]
-fn wrap_angle(mut a: f32) -> f32 {
-    while a > PI {
-        a -= TAU;
+fn wrap_angle(a: f32) -> f32 {
+    if !a.is_finite() {
+        return 0.0;
     }
-    while a < -PI {
-        a += TAU;
-    }
-    a
+    (a + PI).rem_euclid(TAU) - PI
 }
 
 /// Complete tuned surfing feel specification.
@@ -819,15 +816,35 @@ impl BalanceMeter {
         self.kick_sign = if kick_positive { 1.0 } else { -1.0 };
     }
 
+    /// Maximum 60 Hz internal substeps executed in a single `BalanceMeter::update` call.
+    /// Caps huge finite `dt` inputs so a single frame cannot stall or lose `carry_s` precision.
+    const MAX_UPDATE_SUBSTEPS: u32 = 300;
+    /// Maximum accumulated carry time accepted in one call (`MAX_UPDATE_SUBSTEPS * SURF_FIXED_DT`).
+    const MAX_CARRY_S: f32 = (Self::MAX_UPDATE_SUBSTEPS as f32) * SURF_FIXED_DT;
+
     /// Advance the balance meter using fixed 60 Hz internal ticks.
     /// Returns the updated balance value (`|balance| <= 1.0` is safe).
     pub fn update(&mut self, trim_direction: f32, stability: f32, dt: f32) -> f32 {
-        self.stability = stability.clamp(0.35, 1.6);
-        self.carry_s += dt.max(0.0);
-        let dir = trim_direction.clamp(-1.0, 1.0);
-        while self.carry_s >= SURF_FIXED_DT - 1e-6 {
+        if stability.is_finite() {
+            self.stability = stability.clamp(0.35, 1.6);
+        }
+        if !self.carry_s.is_finite() || self.carry_s < 0.0 {
+            self.carry_s = 0.0;
+        }
+        if !dt.is_finite() || dt <= 0.0 {
+            return self.balance;
+        }
+        let dir = if trim_direction.is_finite() {
+            trim_direction.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        self.carry_s = (self.carry_s + dt.min(Self::MAX_CARRY_S)).min(Self::MAX_CARRY_S);
+        let mut steps = 0_u32;
+        while self.carry_s >= SURF_FIXED_DT - 1e-6 && steps < Self::MAX_UPDATE_SUBSTEPS {
             self.carry_s = (self.carry_s - SURF_FIXED_DT).max(0.0);
             self.tick(dir);
+            steps += 1;
         }
         self.balance
     }
@@ -1827,5 +1844,62 @@ mod tests {
         assert_eq!(pos_a, pos_b);
         assert_eq!(vel_a, vel_b);
         assert_eq!(score_a, score_b);
+    }
+
+    #[test]
+    fn wrap_angle_is_o1_and_finite_guarded() {
+        assert_eq!(wrap_angle(0.0), 0.0);
+        for x in [PI, -PI, 1.5e8_f32, -1.5e8_f32] {
+            let w = wrap_angle(x);
+            assert!(w.is_finite() && (-PI..=PI).contains(&w), "x={x}, w={w}");
+        }
+        assert_eq!(wrap_angle(f32::INFINITY), 0.0);
+        assert_eq!(wrap_angle(f32::NEG_INFINITY), 0.0);
+        assert_eq!(wrap_angle(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn balance_meter_nonfinite_and_huge_dt_bounded_without_hang() {
+        let mut meter = BalanceMeter::default();
+        let initial = meter.balance;
+
+        // Non-finite / non-positive dt must return immediately without mutating balance or hanging.
+        for bad_dt in [
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            -1.0,
+            -1.0e12,
+            0.0,
+        ] {
+            let b = meter.update(0.5, 1.0, bad_dt);
+            assert_eq!(b, initial, "bad_dt={bad_dt} must not advance balance");
+            assert!(meter.balance.is_finite());
+            assert!(meter.acc.is_finite());
+            assert!(meter.carry_s.is_finite());
+        }
+
+        // NaN trim/stability must not poison meter state.
+        let b_nan_inputs = meter.update(f32::NAN, f32::NAN, SURF_FIXED_DT);
+        assert!(b_nan_inputs.is_finite());
+        assert!(meter.stability.is_finite());
+        assert!(meter.acc.is_finite());
+
+        // Huge finite dt where `carry_s - SURF_FIXED_DT == carry_s` in f32 must terminate boundedly.
+        for huge_dt in [1.0e6_f32, 1.0e20_f32, f32::MAX] {
+            let mut m = BalanceMeter::default();
+            let b = m.update(0.0, 1.0, huge_dt);
+            assert!(b.is_finite(), "huge_dt={huge_dt} produced non-finite balance");
+            assert!(m.carry_s.is_finite() && m.carry_s >= 0.0 && m.carry_s < SURF_FIXED_DT);
+        }
+
+        // Normal fixed-step accumulation remains exact.
+        let mut normal_one = BalanceMeter::default();
+        let mut normal_split = BalanceMeter::default();
+        let b1 = normal_one.update(0.25, 1.0, SURF_FIXED_DT * 3.0);
+        for _ in 0..3 {
+            normal_split.update(0.25, 1.0, SURF_FIXED_DT);
+        }
+        assert!((b1 - normal_split.balance).abs() < 1e-6);
     }
 }
