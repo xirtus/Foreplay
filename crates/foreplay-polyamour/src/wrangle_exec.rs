@@ -795,6 +795,14 @@ impl RegArena {
     }
 }
 
+#[inline(always)]
+fn fill_const_bounded(dst: &mut [f32], count: usize, valid: usize, val: f32, default: f32) {
+    dst[..valid].fill(val);
+    if valid < count {
+        dst[valid..count].fill(default);
+    }
+}
+
 #[inline]
 fn load_attr_page_tile(
     col: Option<&AttrColumn>,
@@ -812,25 +820,33 @@ fn load_attr_page_tile(
     let li = lane as usize;
     let base = page_idx * PAGE_SIZE + local_start;
     match col {
-        AttrColumn::F32(c) => match c.pages.get(page_idx) {
-            Some(AttrPage::Constant(v)) => dst[..count].fill(*v),
-            Some(AttrPage::Dense(arc)) if local_start + count <= arc.len() => {
-                dst[..count].copy_from_slice(&arc[local_start..local_start + count]);
-            }
-            _ => {
-                for (k, d) in dst[..count].iter_mut().enumerate() {
-                    *d = c.get_or_default(base + k);
+        AttrColumn::F32(c) => {
+            let valid = c.len.saturating_sub(base).min(count);
+            match c.pages.get(page_idx) {
+                Some(AttrPage::Constant(v)) => {
+                    fill_const_bounded(dst, count, valid, *v, c.default_value);
+                }
+                Some(AttrPage::Dense(arc)) if valid == count && local_start + count <= arc.len() => {
+                    dst[..count].copy_from_slice(&arc[local_start..local_start + count]);
+                }
+                _ => {
+                    for (k, d) in dst[..count].iter_mut().enumerate() {
+                        *d = c.get_or_default(base + k);
+                    }
                 }
             }
-        },
+        }
         AttrColumn::Vec3(c) => {
             if li >= 3 {
                 dst[..count].fill(0.0);
                 return;
             }
+            let valid = c.len.saturating_sub(base).min(count);
             match c.pages.get(page_idx) {
-                Some(AttrPage::Constant(v)) => dst[..count].fill(v[li]),
-                Some(AttrPage::Dense(arc)) if local_start + count <= arc.len() => {
+                Some(AttrPage::Constant(v)) => {
+                    fill_const_bounded(dst, count, valid, v[li], c.default_value[li]);
+                }
+                Some(AttrPage::Dense(arc)) if valid == count && local_start + count <= arc.len() => {
                     let src = &arc[local_start..local_start + count];
                     match li {
                         0 => {
@@ -862,9 +878,12 @@ fn load_attr_page_tile(
                 dst[..count].fill(0.0);
                 return;
             }
+            let valid = c.len.saturating_sub(base).min(count);
             match c.pages.get(page_idx) {
-                Some(AttrPage::Constant(v)) => dst[..count].fill(v[li]),
-                Some(AttrPage::Dense(arc)) if local_start + count <= arc.len() => {
+                Some(AttrPage::Constant(v)) => {
+                    fill_const_bounded(dst, count, valid, v[li], c.default_value[li]);
+                }
+                Some(AttrPage::Dense(arc)) if valid == count && local_start + count <= arc.len() => {
                     let src = &arc[local_start..local_start + count];
                     for (d, v) in dst[..count].iter_mut().zip(src) {
                         *d = v[li];
@@ -882,9 +901,12 @@ fn load_attr_page_tile(
                 dst[..count].fill(0.0);
                 return;
             }
+            let valid = c.len.saturating_sub(base).min(count);
             match c.pages.get(page_idx) {
-                Some(AttrPage::Constant(v)) => dst[..count].fill(v[li]),
-                Some(AttrPage::Dense(arc)) if local_start + count <= arc.len() => {
+                Some(AttrPage::Constant(v)) => {
+                    fill_const_bounded(dst, count, valid, v[li], c.default_value[li]);
+                }
+                Some(AttrPage::Dense(arc)) if valid == count && local_start + count <= arc.len() => {
                     let src = &arc[local_start..local_start + count];
                     for (d, v) in dst[..count].iter_mut().zip(src) {
                         *d = v[li];
@@ -897,46 +919,59 @@ fn load_attr_page_tile(
                 }
             }
         }
-        AttrColumn::I32(c) => match c.pages.get(page_idx) {
-            Some(AttrPage::Constant(v)) => dst[..count].fill(*v as f32),
-            Some(AttrPage::Dense(arc)) if local_start + count <= arc.len() => {
-                for (d, &v) in dst[..count]
-                    .iter_mut()
-                    .zip(&arc[local_start..local_start + count])
-                {
-                    *d = v as f32;
+        AttrColumn::I32(c) => {
+            let valid = c.len.saturating_sub(base).min(count);
+            match c.pages.get(page_idx) {
+                Some(AttrPage::Constant(v)) => {
+                    fill_const_bounded(dst, count, valid, *v as f32, c.default_value as f32);
+                }
+                Some(AttrPage::Dense(arc)) if valid == count && local_start + count <= arc.len() => {
+                    for (d, &v) in dst[..count]
+                        .iter_mut()
+                        .zip(&arc[local_start..local_start + count])
+                    {
+                        *d = v as f32;
+                    }
+                }
+                _ => {
+                    for (k, d) in dst[..count].iter_mut().enumerate() {
+                        *d = c.get_or_default(base + k) as f32;
+                    }
                 }
             }
-            _ => {
-                for (k, d) in dst[..count].iter_mut().enumerate() {
-                    *d = c.get_or_default(base + k) as f32;
+        }
+        AttrColumn::U32(c) | AttrColumn::InternedStr(c) => {
+            let valid = c.len.saturating_sub(base).min(count);
+            match c.pages.get(page_idx) {
+                Some(AttrPage::Constant(v)) => {
+                    fill_const_bounded(dst, count, valid, *v as f32, c.default_value as f32);
+                }
+                Some(AttrPage::Dense(arc)) if valid == count && local_start + count <= arc.len() => {
+                    for (d, &v) in dst[..count]
+                        .iter_mut()
+                        .zip(&arc[local_start..local_start + count])
+                    {
+                        *d = v as f32;
+                    }
+                }
+                _ => {
+                    for (k, d) in dst[..count].iter_mut().enumerate() {
+                        *d = c.get_or_default(base + k) as f32;
+                    }
                 }
             }
-        },
-        AttrColumn::U32(c) | AttrColumn::InternedStr(c) => match c.pages.get(page_idx) {
-            Some(AttrPage::Constant(v)) => dst[..count].fill(*v as f32),
-            Some(AttrPage::Dense(arc)) if local_start + count <= arc.len() => {
-                for (d, &v) in dst[..count]
-                    .iter_mut()
-                    .zip(&arc[local_start..local_start + count])
-                {
-                    *d = v as f32;
-                }
-            }
-            _ => {
-                for (k, d) in dst[..count].iter_mut().enumerate() {
-                    *d = c.get_or_default(base + k) as f32;
-                }
-            }
-        },
+        }
         AttrColumn::Mat4(c) => {
             if li >= 16 {
                 dst[..count].fill(0.0);
                 return;
             }
+            let valid = c.len.saturating_sub(base).min(count);
             match c.pages.get(page_idx) {
-                Some(AttrPage::Constant(v)) => dst[..count].fill(v[li]),
-                Some(AttrPage::Dense(arc)) if local_start + count <= arc.len() => {
+                Some(AttrPage::Constant(v)) => {
+                    fill_const_bounded(dst, count, valid, v[li], c.default_value[li]);
+                }
+                Some(AttrPage::Dense(arc)) if valid == count && local_start + count <= arc.len() => {
                     for (d, v) in dst[..count]
                         .iter_mut()
                         .zip(&arc[local_start..local_start + count])
@@ -1695,11 +1730,21 @@ fn copy_page_values<T: Clone + PartialEq + Send + Sync>(
     page_idx: usize,
     page_len: usize,
 ) -> Vec<T> {
+    let base = page_idx * PAGE_SIZE;
+    let valid = col.len.saturating_sub(base).min(page_len);
     match col.pages.get(page_idx) {
-        Some(AttrPage::Constant(x)) => vec![x.clone(); page_len],
-        Some(AttrPage::Dense(a)) if a.len() >= page_len => a[..page_len].to_vec(),
+        Some(AttrPage::Constant(x)) if valid == page_len => vec![x.clone(); page_len],
+        Some(AttrPage::Constant(x)) => {
+            let mut out = Vec::with_capacity(page_len);
+            out.resize(valid, x.clone());
+            out.resize(page_len, col.default_value.clone());
+            out
+        }
+        Some(AttrPage::Dense(a)) if valid == page_len && a.len() >= page_len => {
+            a[..page_len].to_vec()
+        }
         _ => (0..page_len)
-            .map(|k| col.get_or_default(page_idx * PAGE_SIZE + k))
+            .map(|k| col.get_or_default(base + k))
             .collect(),
     }
 }
@@ -2220,6 +2265,104 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn regression_short_constant_page_returns_default_past_col_len() {
+        let mut g = GeoDetail::new();
+        g.point_count = 2;
+        g.point_attrs.insert(
+            "a".into(),
+            AttrColumn::F32(PagedColumn {
+                pages: vec![AttrPage::Constant(7.0)],
+                len: 1,
+                default_value: 0.0,
+            }),
+        );
+        g.point_attrs.insert(
+            "iv".into(),
+            AttrColumn::I32(PagedColumn {
+                pages: vec![AttrPage::Constant(5)],
+                len: 1,
+                default_value: -3,
+            }),
+        );
+        g.point_attrs.insert(
+            "uv".into(),
+            AttrColumn::U32(PagedColumn {
+                pages: vec![AttrPage::Constant(9)],
+                len: 1,
+                default_value: 2,
+            }),
+        );
+        g.point_attrs.insert(
+            "uv0".into(),
+            AttrColumn::Vec2(PagedColumn {
+                pages: vec![AttrPage::Constant([3.0, 4.0])],
+                len: 1,
+                default_value: [10.0, 20.0],
+            }),
+        );
+        g.point_attrs.insert(
+            "P".into(),
+            AttrColumn::Vec3(PagedColumn {
+                pages: vec![AttrPage::Constant([7.0, 8.0, 9.0])],
+                len: 1,
+                default_value: [0.0, 1.0, 2.0],
+            }),
+        );
+        g.point_attrs.insert(
+            "orient".into(),
+            AttrColumn::Vec4(PagedColumn {
+                pages: vec![AttrPage::Constant([1.0, 2.0, 3.0, 4.0])],
+                len: 1,
+                default_value: [5.0, 6.0, 7.0, 8.0],
+            }),
+        );
+        g.point_attrs.insert(
+            "d_short".into(),
+            AttrColumn::F32(PagedColumn {
+                pages: vec![AttrPage::Dense(Arc::new(vec![11.0, 99.0]))],
+                len: 1,
+                default_value: -4.0,
+            }),
+        );
+
+        let src = "@out = @a;
+            @iout = i@iv;
+            @uout = @uv;
+            @v2out = @uv0.y;
+            @v3out = @P.z;
+            @v4out = @orient.w;
+            @dout = @d_short;
+            @P.y = 42.0;";
+        let prog = CompiledWrangle::compile(src, AttrDomain::Point).unwrap();
+        let ctx = WrangleEvalContext::default();
+        assert_matches_scalar_oracle(&prog, &g, &ctx);
+
+        let mut got = g.clone();
+        prog.execute(&mut got, &ctx).unwrap();
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "out", 0, 0), 7.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "out", 0, 1), 0.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "iout", 0, 0), 5.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "iout", 0, 1), -3.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "uout", 0, 0), 9.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "uout", 0, 1), 2.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "v2out", 0, 0), 4.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "v2out", 0, 1), 20.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "v3out", 0, 0), 9.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "v3out", 0, 1), 2.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "v4out", 0, 0), 4.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "v4out", 0, 1), 8.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "dout", 0, 0), 11.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "dout", 0, 1), -4.0);
+        // Partial-lane writeback on short Constant Vec3 page must preserve default on lane x/z for pt 1.
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "P", 0, 0), 7.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "P", 1, 0), 42.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "P", 2, 0), 9.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "P", 0, 1), 0.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "P", 1, 1), 42.0);
+        assert_eq!(read_attr_scalar(&got, AttrDomain::Point, "P", 2, 1), 2.0);
     }
 
     #[test]
