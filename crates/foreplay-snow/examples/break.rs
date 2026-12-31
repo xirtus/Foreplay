@@ -103,6 +103,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 mark: Vec4::ZERO,
                 flake_wind: Vec3::ZERO,
                 wake: Vec4::ZERO,
+                cab: Vec4::ZERO,
                 focus: (0.0, 0.0),
                 hurt: 0.0,
             };
