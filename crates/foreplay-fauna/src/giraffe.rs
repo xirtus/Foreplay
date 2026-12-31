@@ -244,21 +244,25 @@ fn goes() -> Vec<Gait> {
     ]
 }
 
+pub(crate) fn skull() -> Skull {
+    Skull {
+        rows: HEAD_ROWS,
+        // From the lips to the back of the skull 0.26 of the height at the
+        // withers, as on four photographs from the side. With `size` that
+        // makes a skull of 61 cm; a Masai cow's is 56 (FMNH 127880, figure
+        // 7 of https://doi.org/10.1371/journal.pone.0315043), a northern
+        // bull's 62 (MNHNL 132557).
+        big: 0.00119,
+        tip: [-20.0, -7.0],
+        nose: [3.454, 2.233],
+        lean: 0.21,
+    }
+}
+
 impl Plan {
     /// A cow of the Masai giraffe.
     pub fn giraffe(seed: u64) -> Self {
-        let skull = Skull {
-            rows: HEAD_ROWS,
-            // From the lips to the back of the skull 0.26 of the height at the
-            // withers, as on four photographs from the side. With `size` that
-            // makes a skull of 61 cm; a Masai cow's is 56 (FMNH 127880, figure
-            // 7 of https://doi.org/10.1371/journal.pone.0315043), a northern
-            // bull's 62 (MNHNL 132557).
-            big: 0.00119,
-            tip: [-20.0, -7.0],
-            nose: [3.454, 2.233],
-            lean: 0.21,
-        };
+        let skull = skull();
         let sheet = Sheet {
             name: "giraffe",
             sight: AnimalEye::Elk,

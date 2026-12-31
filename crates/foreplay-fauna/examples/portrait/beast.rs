@@ -58,7 +58,7 @@ pub fn grazes(name: &str) -> bool {
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    matches!(name, "brown bear" | "house mouse" | "brown rat" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk" | "red stag")
+    matches!(name, "brown bear" | "polar bear" | "house mouse" | "brown rat" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk" | "red stag")
 }
 
 /// The colour of one hair where the whole coat has this one.
@@ -394,6 +394,11 @@ impl Beast {
             let from = vec3(0.0, from.y, from.z);
             (smooth(0.25 * long, 0.13 * long, from.length()), smooth(0.20 * long, 0.05 * long, from.length()), pose.joints[bone::HEAD].0 * from.normalize_or(Vec3::Z))
         };
+        // Brows, lids and lips that move are on bones of their own.
+        let on_head = |i: usize| {
+            let on = usize::from(grown.vertices[i].bones[0]);
+            on == bone::HEAD || on >= bone::LEGS && plan.bones[on].parent == Some(bone::HEAD)
+        };
         let area = |t: &Tri| (t.c[1].p - t.c[0].p).cross(t.c[2].p - t.c[0].p).length() * 0.5;
         let skin: Vec<(usize, f32)> = grown
             .indices
@@ -487,7 +492,7 @@ impl Beast {
                     .normalize_or(n);
                 let lie = (lie - n * lie.dot(n)).normalize_or(lie);
                 // On the crown of a coyote and a fox it stands half up.
-                let lie = if small && usize::from(grown.vertices[ids[0]].bones[0]) == bone::HEAD {
+                let lie = if small && on_head(ids[0]) {
                     let long = grown.vertices[ids[0]].hair;
                     let up = smooth(0.30, 0.75, n.y) * smooth(0.006 * fine, 0.012 * fine, long);
                     (lie + n * 0.7 * up).normalize_or(lie)
@@ -499,7 +504,7 @@ impl Beast {
                     .map(|j| grown.vertices[ids[j]].hair * w[j])
                     .sum::<f32>();
                 // Every hair of a painted face has the colour of its own place.
-                let on_skin = usize::from(grown.vertices[ids[0]].bones[0]) == bone::HEAD && !balls.iter().any(|b| b.contains(&(3 * k)));
+                let on_skin = on_head(ids[0]) && !balls.iter().any(|b| b.contains(&(3 * k)));
                 let (colour, long) = match on_skin.then(|| plan.painted(mix(&|i| grown.vertices[i].pos), mix(&|i| grown.vertices[i].normal))) {
                     Some(Some((c, l, _))) => (c, l),
                     _ => (colour, long),
@@ -577,7 +582,7 @@ impl Beast {
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
                 let on = usize::from(grown.vertices[ids[0]].bones[0]);
-                let bear = plan.name == "brown bear";
+                let bear = matches!(plan.name, "brown bear" | "polar bear");
                 if layered(plan.name) && long > if bear { 0.005 } else if on == bone::HEAD && matches!(plan.name, "lynx" | "bobcat") { 0.002 } else if matches!(plan.name, "leopard" | "tiger") { 0.0105 } else { 0.013 * fine } {
                     let fall = if bear {
                         // A bear's is long enough to fall under its own weight.

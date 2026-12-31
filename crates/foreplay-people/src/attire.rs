@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 
 use bevy_math::{Vec2, Vec3};
-use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, bone_index};
+use foreplay_anatomy::pose::{Affine, PoseSpec, Side, affine_point, bone_index};
 use foreplay_drape::Lower;
 use foreplay_drape::trim::{Piece, Stuff, normals};
 
@@ -32,7 +32,7 @@ use crate::wash::{Wash, rubbed};
 /// Another number whenever clothes made by older code should be made again.
 // 18 uses the hanger's adaptive settling. A full 30-frame settle can
 // leave different folds even with the same pattern, body and edge length.
-const MADE: u32 = 18;
+const MADE: u32 = 20;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -119,6 +119,8 @@ pub struct Attire {
     /// The skin as the clothes have it now.
     skin: Vec<Vec3>,
     mats: Vec<Affine>,
+    /// Triangles of the shoes that they do not have on now.
+    off: Vec<Vec<bool>>,
 }
 
 fn points(p: &[[f32; 3]]) -> Vec<Vec3> {
@@ -372,7 +374,7 @@ impl Attire {
         }
         let close = Self::cut(person, &layers, &hidden, &gives)?;
         let (gives, edges) = Self::seen(person, &hidden, gives);
-        Ok(Some(Self { ready, sewn: dyed, shoes: shod, close, hidden, gives, edges, skin: Vec::new(), mats: Vec::new() }))
+        Ok(Some(Self { ready, sewn: dyed, shoes: shod, close, hidden, gives, edges, skin: Vec::new(), mats: Vec::new(), off: Vec::new() }))
     }
 
     /// Of the skin that gives way, what is still drawn, and the triangles around it.
@@ -452,7 +454,11 @@ impl Attire {
             if let Some((r, dyed)) = self.shoes.get(k - sewn) {
                 let at = r.on(&self.mats);
                 let n = normals(&at, &dyed.tris);
-                let gone = self.ready.pierced(&at, &dyed.tris);
+                let mut gone = self.ready.pierced(&at, &dyed.tris);
+                if let Some(off) = self.off.get(k - sewn) {
+                    gone.resize(dyed.tris.len(), false);
+                    gone.iter_mut().zip(off).for_each(|(g, o)| *g |= o);
+                }
                 let mut d = dyed.draw(at, n);
                 d.leave_out(&gone);
                 return d;
@@ -465,6 +471,17 @@ impl Attire {
             at.iter_mut().zip(&n).zip(&c.gives).for_each(|((p, n), by)| *p -= *n * *by);
             c.dyed.draw(at, n)
         })
+    }
+
+    /// Without the shoe of that foot, for whoever has it in plaster; or with both again.
+    pub fn shoe_off(&mut self, person: &Person, foot: Option<Side>) {
+        let Some(side) = foot else { return self.off.clear() };
+        let end = match side {
+            Side::Left => ".L",
+            Side::Right => ".R",
+        };
+        let there: Vec<bool> = (0..person.anatomy.bones().len()).map(|i| person.anatomy.bone_name(i).is_some_and(|n| n.ends_with(end))).collect();
+        self.off = self.shoes.iter().map(|(r, dyed)| dyed.tris.iter().map(|t| r.mostly_on(t[0] as usize).is_some_and(|b| there.get(b).copied().unwrap_or(false))).collect()).collect();
     }
 
     /// Skin points well under the clothes: triangles between only these need not be drawn, and
@@ -547,7 +564,7 @@ impl Attire {
         }
         let close = Self::cut(person, &outfit.layers(person.recipe.sex > 0.5), &hidden, &gives).ok()?;
         let (gives, edges) = Self::seen(person, &hidden, gives);
-        Some(Self { ready, sewn, shoes, close, hidden, gives, edges, skin: Vec::new(), mats: Vec::new() })
+        Some(Self { ready, sewn, shoes, close, hidden, gives, edges, skin: Vec::new(), mats: Vec::new(), off: Vec::new() })
     }
 
     /// How they stand when their clothes are hung.

@@ -7,6 +7,7 @@ license = "GPL-3.0-only"
 description = "BYO-ROM retail archive mount (port://), Godot .tscn/.tres, glTF 2.0 (.glb) rigged importer, threaded ResourceLoader, and Differential Oracle"
 
 [dependencies]
+foreplay-assets = { path = "../foreplay-assets" }
 foreplay-ir = { path = "../foreplay-ir" }
 gltf = { workspace = true }
 image = { workspace = true }

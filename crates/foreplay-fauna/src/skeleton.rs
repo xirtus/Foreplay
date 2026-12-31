@@ -10,6 +10,12 @@ use crate::wild_coat::Wild;
 use bevy_math::{IVec3, Vec3, vec3};
 use std::collections::HashMap;
 
+#[path = "bone_profile.rs"]
+mod bone_profile;
+
+#[path = "giraffe_bones.rs"]
+mod giraffe;
+
 struct Bones<'a> {
     plan: &'a Plan,
     /// The flesh of the head alone.
@@ -55,17 +61,12 @@ impl Bones<'_> {
     fn stout(&self) -> f32 {
         match self.croc() {
             Some(_) => 1.35,
-            _ if self.river_horse() => 1.62,
             _ => 1.0,
         }
     }
 
     fn croc(&self) -> Option<crate::croc::Croc> {
         crate::croc_body::who(self.plan)
-    }
-
-    fn river_horse(&self) -> bool {
-        self.plan.sight == foreplay_eyes::AnimalEye::Hippo
     }
 
     /// A long bone: a waisted shaft with a pair of knuckles at each end.
@@ -114,7 +115,9 @@ impl Bones<'_> {
         use bone::*;
         let h = self.plan.hip;
         let curls = self.plan.sight == foreplay_eyes::AnimalEye::Squirrel;
-        let tail = if curls {
+        let tail = if self.plan.name == "giraffe" {
+            18
+        } else if curls {
             20
         } else if self.plan.tail_bones().is_empty() {
             9
@@ -129,7 +132,7 @@ impl Bones<'_> {
             (NAPE, 3, 0.032),
             (TAIL, tail, 0.013),
         ] {
-            if id == TAIL && self.croc().is_some() {
+            if (id == TAIL && self.croc().is_some()) || (id != TAIL && self.plan.name == "giraffe") {
                 continue;
             }
             let Bone { head, tail, .. } = self.plan.bones[id];
@@ -283,6 +286,7 @@ impl Bones<'_> {
     fn legs(&mut self) {
         let h = self.plan.hip;
         self.paws();
+        let giraffe = self.plan.name == "giraffe";
         for (i, leg) in self.plan.legs.into_iter().enumerate() {
             let bones = &self.plan.bones;
             let (upper, lower, cannon, foot) = (
@@ -291,7 +295,7 @@ impl Bones<'_> {
                 bones[leg.cannon],
                 bones[leg.foot],
             );
-            if let Some(blade) = leg.blade {
+            if let Some(blade) = leg.blade.filter(|_| !giraffe) {
                 // A flat triangle with a ridge down the middle.
                 let Bone { head, tail, .. } = bones[blade];
                 let long = head.distance(tail);
@@ -313,17 +317,19 @@ impl Bones<'_> {
                     1.0,
                 );
             }
-            self.long(leg.upper, 0.085);
-            self.long(leg.lower, 0.062);
-            if !self.river_horse() && self.croc().is_none() {
-                self.long(leg.cannon, 0.050);
+            if !giraffe {
+                self.long(leg.upper, 0.085);
+                self.long(leg.lower, 0.062);
+                if self.croc().is_none() {
+                    self.long(leg.cannon, 0.050);
+                }
             }
-            if leg.front {
+            if leg.front && !giraffe {
                 // The point of the elbow.
                 let up = (upper.head - upper.tail).normalize();
                 let tip = lower.head + (up * 0.6 + Vec3::NEG_Z).normalize() * 0.085 * h;
                 self.put(leg.lower, lower.head, tip, 0.028 * h, 0.017 * h, 0.8);
-            } else {
+            } else if !leg.front {
                 // Kneecap, and the point of the hock.
                 let knee = lower.head + vec3(0.0, 0.015 * h, 0.050 * h);
                 self.put(leg.lower, knee, knee, 0.024 * h, 0.024 * h, 0.9);
@@ -333,14 +339,6 @@ impl Bones<'_> {
                         * 0.065
                         * h;
                 self.put(leg.cannon, cannon.head, tip, 0.024 * h, 0.017 * h, 0.8);
-            }
-            if self.river_horse() {
-                let side = foot.head.x.signum();
-                for (toe, a, b, r) in crate::hippo::rays(leg.front, side) {
-                    let id = if toe { leg.foot } else { leg.cannon };
-                    self.put(id, a, b, r[0], r[1], 1.0);
-                }
-                continue;
             }
             if let Some(who) = self.croc() {
                 for (toe, a, b, r) in crate::croc_body::rays(who, i) {
@@ -407,12 +405,6 @@ impl Bones<'_> {
         use bone::HEAD;
         if let Some(Wild::Cat(who)) = self.plan.skin.wild {
             self.all.extend(self.plan.cat_skull(who));
-            return;
-        }
-        if self.river_horse() {
-            for (a, b, [ra, rb], wide) in crate::hippo::skull() {
-                self.put(HEAD, a, b, ra, rb, wide);
-            }
             return;
         }
         if self.plan.name == "elephant" {
@@ -695,13 +687,19 @@ impl Bones<'_> {
 impl Plan {
     /// The skeleton as a skinned mesh, one bone to a vertex.
     pub fn skeleton(&self, cell: f32) -> Body {
+        if self.sight == foreplay_eyes::AnimalEye::Hippo {
+            return crate::hippo::skeleton(self, cell);
+        }
         let mut b = Bones {
             plan: self,
             head: self.on(bone::HEAD),
             all: Vec::new(),
         };
+        let axial = (self.name == "giraffe").then(|| giraffe::axial(&mut b));
         b.spine();
-        b.ribs();
+        if axial.is_none() {
+            b.ribs();
+        }
         b.hips();
         b.legs();
         let croc = b.croc();
@@ -712,10 +710,17 @@ impl Plan {
         } else {
             b.far_tail();
             b.skull();
+            if axial.is_some() {
+                giraffe::ossicones(&mut b);
+            }
         }
         let bones = b.all;
         let rest = self.bones.iter().map(|b| b.head).collect();
         let mut body = cast(&bones, cell, self.hip, self.seed, rest);
+        if let Some(parts) = axial {
+            parts.join(&mut body, self, cell);
+            giraffe::limbs(&mut body, self);
+        }
         if let Some(who) = croc {
             crate::croc_body::bare(who, &mut body, cell);
         }
@@ -744,18 +749,7 @@ pub(crate) fn cast(bones: &[Flesh], cell: f32, unit: f32, seed: u64, rest: Vec<V
                 .iter()
                 .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
                 .map_or(0, |f| f.bone);
-            let old = noise(p * 40.0 / unit, seed) * 0.5 + 0.5;
-            Vertex {
-                pos: p,
-                normal: n.normalize_or(Vec3::Y),
-                colour: vec3(0.68, 0.61, 0.47).lerp(vec3(0.52, 0.42, 0.28), old * 0.6),
-                rough: 0.55,
-                hair: 0.0,
-                grain: Vec3::Y,
-                loose: 0.0,
-                bones: [on as u8, 0, 0, 0],
-                weights: [1.0, 0.0, 0.0, 0.0],
-            }
+            bone_vertex(p, n, on, unit, seed)
         })
         .collect();
     Body {
@@ -763,5 +757,20 @@ pub(crate) fn cast(bones: &[Flesh], cell: f32, unit: f32, seed: u64, rest: Vec<V
         indices,
         rest,
         ..Default::default()
+    }
+}
+
+fn bone_vertex(p: Vec3, n: Vec3, on: usize, unit: f32, seed: u64) -> Vertex {
+    let old = noise(p * 40.0 / unit, seed) * 0.5 + 0.5;
+    Vertex {
+        pos: p,
+        normal: n.normalize_or(Vec3::Y),
+        colour: vec3(0.68, 0.61, 0.47).lerp(vec3(0.52, 0.42, 0.28), old * 0.6),
+        rough: 0.55,
+        hair: 0.0,
+        grain: Vec3::Y,
+        loose: 0.0,
+        bones: [on as u8, 0, 0, 0],
+        weights: [1.0, 0.0, 0.0, 0.0],
     }
 }

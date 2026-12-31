@@ -109,9 +109,13 @@ impl Cat {
             // From the tracks up to the roof, whatever is piled up before the blade: what that
             // leaves hanging the cab knocks off.
             let y = self.p.y;
-            for (ahead, i) in [1.95, 0.9].into_iter().flat_map(|a| (-3..=3).map(move |i| (a, i as f32 * 0.4))) {
+            // The blade feels every 0.4 m. The cab's front feels every 0.2 m, so that no thin rest
+            // between two places comes in to the driver.
+            let blade = (-3..=3).map(|i| (1.95, i as f32 * 0.4, 0.25, 0.45, 5));
+            let front = (-6..=6).map(|i| (1.05, i as f32 * 0.2, 0.25, 0.2, 10));
+            for (ahead, i, low, gap, count) in blade.chain(front) {
                 let (x, z) = (self.p.x + f.x * ahead + r.x * i, self.p.z + f.z * ahead + r.z * i);
-                for h in [0.25, 0.7, 1.15, 1.6, 2.05] {
+                for h in (0..count).map(|k| low + gap * k as f32) {
                     if s.w.sample(v3(x, y + h, z)) < 0.02 {
                         let seed = s.d.rng.f() * 90.0;
                         let kg = s.world_sub(

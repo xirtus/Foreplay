@@ -1,4 +1,4 @@
-//! Farm animals and their wild kin, all on cloven hooves: a sheet of
+//! Farm animals and their wild kin with paired toes: a sheet of
 //! measurements that becomes a [`Plan`]. The head is drawn on its skull, in the
 //! skull's own millimetres, measured on photographs (`tools/marks`).
 
@@ -11,7 +11,7 @@ use crate::stock_coat::Coat;
 use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
 
-/// Two hooves side by side under one leg, in metres.
+/// Two digits side by side under one leg, in metres.
 #[derive(Clone, Copy)]
 pub(crate) struct Hoof {
     /// Radius of one claw where it stands.
@@ -246,7 +246,12 @@ impl Plan {
                 });
             }
             let toe = if hind == 0 { e } else { v(s.hind[4]) };
-            for f in s.hooves[hind].flesh(toe) {
+            let digits = if s.coat.kind == crate::stock_coat::Kind::Llama {
+                crate::llama::digits(toe, s.hooves[hind])
+            } else {
+                s.hooves[hind].flesh(toe)
+            };
+            for f in digits {
                 flesh.push(Flesh {
                     bone: leg.foot,
                     a: side(f.a),

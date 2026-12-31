@@ -169,8 +169,8 @@ impl EditableGlb {
                 bytes
             };
             let bytes = if wardrobe.edited() {
-                let mut glb =
-                    gltf::binary::Glb::from_slice(&bytes).map_err(|error| error.to_string())?;
+                let mut glb = foreplay_assets::parse_glb_from_slice_checked(&bytes)
+                    .map_err(|error| error.to_string())?;
                 let mut json =
                     serde_json::from_slice(&glb.json).map_err(|error| error.to_string())?;
                 wardrobe.write(&mut json)?;
@@ -234,7 +234,8 @@ impl EditableGlb {
         let mut glb = if let Some((basis, values)) = &self.dimensions {
             basis.bake(*values, true)?
         } else {
-            gltf::binary::Glb::from_slice(&self.bytes).map_err(|e| e.to_string())?
+            foreplay_assets::parse_glb_from_slice_checked(&self.bytes)
+                .map_err(|e| e.to_string())?
         };
         Self::write_editable_state(&mut glb, &self.nodes, &self.groom, &self.wardrobe)?;
         let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
@@ -426,7 +427,8 @@ pub(super) fn inspect_with_hair(
         let nodes = if document.controls().is_empty() {
             None
         } else {
-            let gltf = gltf::Gltf::from_slice(&bytes).map_err(|error| error.to_string())?;
+            let gltf = foreplay_assets::parse_gltf_from_slice_checked(&bytes)
+                .map_err(|error| error.to_string())?;
             let mut nodes = morph_controls(&gltf.document);
             let mut applied = std::collections::BTreeSet::new();
             for control in nodes.iter_mut().flat_map(|node| &mut node.controls) {
@@ -1503,7 +1505,7 @@ fn inspect_glb_geometry(
     contact_correction: Option<&foreplay_persona::contact_correction::ContactCorrectionReceipt>,
 ) -> Result<Vec<MorphNode>, String> {
     let asset = load_glb_or_gltf_bytes(bytes).map_err(|e| e.to_string())?;
-    let glb = gltf::binary::Glb::from_slice(bytes).map_err(|e| e.to_string())?;
+    let glb = foreplay_assets::parse_glb_from_slice_checked(bytes).map_err(|e| e.to_string())?;
     let document = gltf::Document::from_json(
         gltf::json::deserialize::from_slice(&glb.json).map_err(|e| e.to_string())?,
     )
