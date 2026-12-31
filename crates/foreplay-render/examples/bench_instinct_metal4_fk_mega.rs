@@ -1698,6 +1698,12 @@ mod mac {
         out
     }
 
+    fn load_and_verify_fpinst04_bytes(bytes: &[u8]) -> Result<RawModel, String> {
+        let model = load_raw_fpinst04_bytes(bytes)?;
+        verify_fpinst04_parser_rejections(bytes)?;
+        Ok(model)
+    }
+
     fn verify_fpinst04_parser_rejections(valid: &[u8]) -> Result<(), String> {
         let mut cases: Vec<(&str, Vec<u8>)> = Vec::new();
         // 1. Bad magic
@@ -1726,28 +1732,7 @@ mod mac {
         cases.push(("trailing_byte", c));
         // 7. Truncated
         cases.push(("truncated", valid[..valid.len() - 1].to_vec()));
-        // 8. Missing phase_contact_aux=true in JSON metadata
-        if let Some(pos) = valid
-            .windows(b"\"phase_contact_aux\":true".len())
-            .position(|w| w == b"\"phase_contact_aux\":true")
-        {
-            let mut c = valid.to_vec();
-            let false_len = b"\"phase_contact_aux\":false".len();
-            c.splice(pos..pos + b"\"phase_contact_aux\":true".len(), b"\"phase_contact_aux\":false".iter().copied());
-            // Adjust metadata byte length field at offset 48 + 4 + src_len.
-            let src_len = u32::from_le_bytes([c[48], c[49], c[50], c[51]]) as usize;
-            let meta_len_off = 52 + src_len;
-            let old_ml = u32::from_le_bytes([
-                c[meta_len_off],
-                c[meta_len_off + 1],
-                c[meta_len_off + 2],
-                c[meta_len_off + 3],
-            ]);
-            let new_ml = old_ml + (false_len - b"\"phase_contact_aux\":true".len()) as u32;
-            c[meta_len_off..meta_len_off + 4].copy_from_slice(&new_ml.to_le_bytes());
-            cases.push(("meta_aux_false", c));
-        }
-        // 9. NaN inside mean[0]
+        // Precompute validated metadata/norm offsets once.
         let src_len = u32::from_le_bytes([valid[48], valid[49], valid[50], valid[51]]) as usize;
         let meta_len_off = 52 + src_len;
         let meta_len = u32::from_le_bytes([
@@ -1756,7 +1741,23 @@ mod mac {
             valid[meta_len_off + 2],
             valid[meta_len_off + 3],
         ]) as usize;
-        let mean_off = meta_len_off + 4 + meta_len;
+        let meta_off = meta_len_off + 4;
+        let mean_off = meta_off + meta_len;
+        // 8. Missing phase_contact_aux=true in JSON metadata
+        let needle = b"\"phase_contact_aux\":true";
+        let replacement = b"\"phase_contact_aux\":false";
+        if let Some(rel) = valid[meta_off..mean_off]
+            .windows(needle.len())
+            .position(|w| w == needle)
+        {
+            let pos = meta_off + rel;
+            let mut c = valid.to_vec();
+            c.splice(pos..pos + needle.len(), replacement.iter().copied());
+            let new_ml = (meta_len + replacement.len() - needle.len()) as u32;
+            c[meta_len_off..meta_len_off + 4].copy_from_slice(&new_ml.to_le_bytes());
+            cases.push(("meta_aux_false", c));
+        }
+        // 9. NaN inside mean[0]
         let mut c = valid.to_vec();
         c[mean_off..mean_off + 4].copy_from_slice(&f32::NAN.to_le_bytes());
         cases.push(("nan_mean", c));
@@ -2865,8 +2866,7 @@ mod mac {
                               raw_bytes: &[u8],
                               run_ab_film: bool|
          -> Result<bool, String> {
-            verify_fpinst04_parser_rejections(raw_bytes)?;
-            let rm04 = load_raw_fpinst04_bytes(raw_bytes)?;
+            let rm04 = load_and_verify_fpinst04_bytes(raw_bytes)?;
             let h = rm04.h;
             let has_row_stats = (rm04.flags & FPINST04_FLAG_HAS_ROW_I8_STATS) != 0;
             println!(
@@ -3291,6 +3291,48 @@ mod mac {
             ));
         }
         Ok(())
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn fpinst04_rejects_malformed_external_bytes_without_panicking() {
+            let mut huge_src_len = Vec::new();
+            huge_src_len.extend_from_slice(FPINST04_MAGIC);
+            huge_src_len.extend_from_slice(&FPINST04_VERSION.to_le_bytes());
+            huge_src_len.resize(48, 0);
+            huge_src_len.extend_from_slice(&u32::MAX.to_le_bytes());
+
+            for bad in [&[][..], b"FPINST04", b"FPINST04\x01\x00\x00\x00", &huge_src_len] {
+                assert!(
+                    load_and_verify_fpinst04_bytes(bad).is_err(),
+                    "expected Err for malformed buffer of length {}",
+                    bad.len()
+                );
+            }
+
+            let base = RawModel {
+                h: 128,
+                out_dim: 132,
+                flags: 0,
+                is_fpinst04: false,
+                norm: [0.0; 36],
+                w: [
+                    vec![0.0; 18 * 128],
+                    vec![0.0; 128 * 128],
+                    vec![0.0; 128 * 132],
+                ],
+                b: [vec![0.0; 128], vec![0.0; 128], vec![0.0; 132]],
+                adapters: None,
+            };
+            let valid = pack_synthetic_fpinst04(&base, true);
+            let parsed = load_and_verify_fpinst04_bytes(&valid).expect("valid synthetic FPINST04");
+            assert!(parsed.is_fpinst04);
+            assert_eq!(parsed.h, 128);
+            assert_eq!(parsed.out_dim, 136);
+            assert!(load_and_verify_fpinst04_bytes(&valid[..valid.len() - 1]).is_err());
+        }
     }
 }
 
