@@ -1155,6 +1155,27 @@ impl FpinstSchema {
         }
     }
 
+    /// Returns `true` when the trailing 4 inputs carry autoregressive `lag4`
+    /// (`[sin_phase, cos_phase, left_contact, right_contact]`).
+    ///
+    /// `FPINST04` (`18d`) inputs are purely kinematic (`5` tips × 3 + hip-local
+    /// `+Y`) and have no trailing `lag4`.
+    #[inline]
+    #[must_use]
+    pub const fn has_lag4(self) -> bool {
+        match self {
+            Self::V04 => false,
+            Self::V05
+            | Self::V05F16
+            | Self::V06
+            | Self::V06F16
+            | Self::V07
+            | Self::V07F16
+            | Self::V08
+            | Self::V08F16 => true,
+        }
+    }
+
     /// Returns `true` when weights, biases, and adapter floats use IEEE-754 binary16 LE.
     #[inline]
     #[must_use]
