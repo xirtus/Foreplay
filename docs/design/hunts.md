@@ -85,8 +85,13 @@ meal lie, and how deep each goes.
 
 Wolves, coyotes, foxes, bears and whoever comes to a carcass get a `Catch` too (`dines` in
 `wildlife.rs`): once the other one lies still they go round to its belly and tear it open there,
-one at a time. They have no hold and no drag. Only cats and wolves have jaws that open so far
-(`Plan::with_jaws`); the others tear with a shut mouth.
+one at a time. They have no hold and no drag. Cats, wolves, coyotes and foxes open their jaws for it
+(`Plan::with_jaws`); a bear still tears with a shut mouth.
+
+To give another dog open jaws: lay a skull of its own kind (a scan, or a photograph from the side)
+into its head by eye and nose, set the chin round the jaw bone, and tell `lip_at` in `dog_jaws.rs`
+where its coat paints the lips. A chin that is too slim leaves the lower fangs in the air. Look at it
+with `GAPE=0.5 DRAFT=1 portrait OUT.png coyote_lean-face`, beside a photograph of one that yawns.
 
 ## Not there yet
 

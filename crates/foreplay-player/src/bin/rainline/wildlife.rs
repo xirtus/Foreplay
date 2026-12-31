@@ -144,12 +144,18 @@ const SQUIRREL: Kind = kind(
 );
 const COYOTE: Kind = kind(
     Species::Coyote,
-    Plan::coyote,
+    |seed| Plan::coyote(seed).with_jaws(),
     0.005,
     [16.0, 1.2, 9.0],
     52_000,
 );
-const FOX: Kind = kind(Species::Fox, Plan::fox, 0.0042, [13.0, 0.95, 9.0], 46_000);
+const FOX: Kind = kind(
+    Species::Fox,
+    |seed| Plan::fox(seed).with_jaws(),
+    0.0042,
+    [13.0, 0.95, 9.0],
+    46_000,
+);
 const PUMA: Kind = kind(
     Species::Puma,
     |seed| Plan::puma(seed).with_jaws().with_toes(),

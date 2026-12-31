@@ -1,7 +1,7 @@
 //! Jaws that open. The skin of a face is grown with its mouth shut; here it is
 //! cut along the lips, and behind them lie gums, teeth, palate and tongue.
 //!
-//! Only for the cats whose heads were solved from photographs, because their
+//! For the cats whose heads were solved from photographs, wolves, coyotes and foxes: their
 //! lips and their skull are known to the millimetre: see [`Plan::with_jaws`].
 
 use crate::cat_coat::Cat;
@@ -256,7 +256,7 @@ fn between(a: &Vertex, b: &Vertex, t: f32) -> Vertex {
 
 impl Plan {
     /// The same animal with a lower jaw that opens, for one that bites: see
-    /// [`crate::Walker::gape`]. The cats and the wolves have one, and lids that
+    /// [`crate::Walker::gape`]. The cats, wolves, coyotes and foxes have one, and lids that
     /// shut with it; others stay as they are.
     #[must_use]
     pub fn with_jaws(&self) -> Self {
@@ -1021,7 +1021,7 @@ mod tests {
 
     #[test]
     fn no_tooth_stands_out_of_a_shut_mouth() {
-        for plan in [Plan::puma(1), Plan::lion(1), Plan::lioness(1), Plan::tiger(1), Plan::leopard(1), Plan::lynx(1), Plan::bobcat(1), Plan::wolf(1), Plan::wolf_male(1)] {
+        for plan in [Plan::puma(1), Plan::lion(1), Plan::lioness(1), Plan::tiger(1), Plan::leopard(1), Plan::lynx(1), Plan::bobcat(1), Plan::wolf(1), Plan::wolf_male(1), Plan::coyote(1), Plan::coyote_lean(1), Plan::fox(1), Plan::fox_lean(1)] {
             let plan = plan.with_jaws();
             let mm = Map::new(&plan).expect("its lips are known").mm;
             let body = plan.grow(0.012);

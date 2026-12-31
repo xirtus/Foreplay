@@ -130,7 +130,9 @@ impl Plan {
     fn lip_at(&self, z: f32) -> Option<Vec3> {
         let at = match self.skin.wild? {
             Wild::Wolf { male } => crate::wolf::lip(z, male),
-            // Under the painted lips of foxes, coyotes and the breeds there is hardly a chin yet:
+            Wild::Coyote => crate::coyote::lip(z),
+            Wild::Fox => crate::fox::lip(z),
+            // Under the painted lips of the breeds and the cartoon fox there is hardly a chin yet:
             // they stay shut.
             _ => return None,
         };
@@ -168,21 +170,34 @@ impl Plan {
                 *up = 0.25 * (old[k.saturating_sub(1)] + 2.0 * old[k] + old[(k + 1).min(old.len() - 1)]);
             }
         }
+        if matches!(self.skin.wild, Some(Wild::Fox)) {
+            // Its chin is so slim that its lower edge is the larger step.
+            ups.iter_mut().for_each(|up| *up = up.max(-2.0));
+        }
         ways.iter().zip(ups).map(|(way, up)| way(skin(&|r| way(r, up)), up)).collect()
     }
 
-    /// Between his jaws the male wolf's head is hollow. Shut, nobody sees it.
+    /// What an open mouth shows and a shut one hides: between his jaws the male wolf's head
+    /// is hollow, and a fox's lower jaw begins under its lips, where that of a scanned skull
+    /// (161_C_RFOX, CC0) goes on to right behind the upper front teeth.
     pub(crate) fn filled(&self) -> Vec<Flesh> {
-        if !matches!(self.skin.wild, Some(Wild::Wolf { male: true })) {
-            return Vec::new();
-        }
-        let one = crate::wolf::MALE.big * self.skin.size;
-        let fill = |a: [f32; 3], b: [f32; 3], [ra, rb]: [f32; 2], wide: f32| {
-            let [a, b] = [a, b].map(|p| crate::wolf::in_him(p) * self.skin.size);
+        let fill = |a: [f32; 3], b: [f32; 3], [ra, rb]: [f32; 2], wide: f32, at: &dyn Fn([f32; 3]) -> Vec3, big: f32| {
+            let [a, b] = [a, b].map(|p| at(p) * self.skin.size);
+            let one = big * self.skin.size;
             Flesh { bone: bone::HEAD, a, b, ra: ra * one, rb: rb * one, wide, soft: 2.0 * one, flush: false }
         };
-        let side = |s: f32| fill([14.0 * s, -30.0, -9.0], [25.0 * s, -124.0, -8.0], [8.0, 13.0], 1.0);
-        vec![fill([0.0, -34.0, -9.0], [0.0, -128.0, -6.0], [8.0, 13.0], 1.7), side(1.0), side(-1.0)]
+        match self.skin.wild {
+            Some(Wild::Wolf { male: true }) => {
+                let big = crate::wolf::MALE.big;
+                let side = |s: f32| fill([14.0 * s, -30.0, -9.0], [25.0 * s, -124.0, -8.0], [8.0, 13.0], 1.0, &crate::wolf::in_him, big);
+                vec![fill([0.0, -34.0, -9.0], [0.0, -128.0, -6.0], [8.0, 13.0], 1.7, &crate::wolf::in_him, big), side(1.0), side(-1.0)]
+            }
+            Some(Wild::Fox) => {
+                let skull = &crate::fox::SKULL;
+                vec![fill([0.0, -13.0, -8.5], [0.0, -32.0, -14.0], [6.5, 8.5], 1.6, &|p| skull.at(p).into(), skull.big)]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// How much narrower than that wolf's its jaws are for their length: the fangs stand
