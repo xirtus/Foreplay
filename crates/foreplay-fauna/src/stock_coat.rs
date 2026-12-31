@@ -1471,8 +1471,8 @@ impl Skin {
             return Spot { colour: c, hair: (0.006 + 0.026 * back * back) * (1.0 - nose), rough: 0.66 };
         }
         if p.on >= bone::LEGS {
-            if let Some(bare) = self.hoofed(p, 0.034) {
-                return bare;
+            if q.y < 0.070 {
+                return crate::llama::slipper(q, p.n, p.bones[p.on].tail / self.size, self.seed, short);
             }
             let wool = smooth(0.48, 0.66, q.y + 0.03 * p.w);
             return Spot { colour: short.lerp(c, wool), hair: 0.011 + 0.050 * wool, rough: 0.72 };

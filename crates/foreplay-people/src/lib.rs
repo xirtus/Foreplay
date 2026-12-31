@@ -96,6 +96,7 @@ pub mod loose;
 pub mod choices;
 pub mod closet;
 pub mod fitted;
+pub mod flat;
 pub mod hanger;
 pub mod tailored;
 pub mod wardrobe;

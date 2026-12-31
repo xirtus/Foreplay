@@ -46,9 +46,9 @@ pub enum HostTarget {
 }
 
 impl HostTarget {
-    /// Detect the target host environment based on compile-time target attributes.
+    /// Detect the compile-time baseline target host without probing runtime environment.
     #[must_use]
-    pub const fn detect_current() -> Self {
+    pub const fn detect_compile_time() -> Self {
         #[cfg(target_os = "macos")]
         {
             Self::MacOsAppleSilicon
@@ -78,6 +78,97 @@ impl HostTarget {
         )))]
         {
             Self::LinuxDesktop
+        }
+    }
+
+    /// Detect whether a Linux host environment is a Steam Deck / SteamOS handheld from
+    /// environment variables and `/etc/os-release` contents.
+    #[must_use]
+    pub fn is_steam_deck_env(
+        steam_deck: Option<&str>,
+        steam_deck_camel: Option<&str>,
+        gamescope_wayland_display: Option<&str>,
+        os_release: Option<&str>,
+    ) -> bool {
+        let is_truthy = |val: Option<&str>| -> bool {
+            matches!(
+                val.map(str::trim).map(str::to_ascii_lowercase).as_deref(),
+                Some("1" | "true" | "yes")
+            )
+        };
+        if is_truthy(steam_deck) || is_truthy(steam_deck_camel) {
+            return true;
+        }
+        if gamescope_wayland_display.is_some_and(|v| !v.trim().is_empty()) {
+            return true;
+        }
+        if let Some(release) = os_release {
+            for raw_line in release.lines() {
+                let line = raw_line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some((key, val)) = line.split_once('=') {
+                    let key = key.trim();
+                    let val = val.trim().trim_matches('"').trim_matches('\'');
+                    if (key.eq_ignore_ascii_case("ID") && val.eq_ignore_ascii_case("steamos"))
+                        || (key.eq_ignore_ascii_case("VARIANT_ID")
+                            && val.eq_ignore_ascii_case("steamdeck"))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Resolve a [`HostTarget`] from a compile-time baseline plus optional Linux Steam Deck
+    /// environment and `/etc/os-release` probes.
+    #[must_use]
+    pub fn detect_from_env(
+        base: Self,
+        steam_deck: Option<&str>,
+        steam_deck_camel: Option<&str>,
+        gamescope_wayland_display: Option<&str>,
+        os_release: Option<&str>,
+    ) -> Self {
+        if matches!(base, Self::LinuxDesktop)
+            && Self::is_steam_deck_env(
+                steam_deck,
+                steam_deck_camel,
+                gamescope_wayland_display,
+                os_release,
+            )
+        {
+            Self::SteamDeck
+        } else {
+            base
+        }
+    }
+
+    /// Detect the target host environment, upgrading Linux desktop to [`Self::SteamDeck`] when
+    /// running under SteamOS / Gamescope / `STEAM_DECK` / `SteamDeck`.
+    #[must_use]
+    pub fn detect_current() -> Self {
+        let base = Self::detect_compile_time();
+        #[cfg(all(target_os = "linux", not(feature = "sexos-userspace")))]
+        {
+            let steam_deck = std::env::var("STEAM_DECK").ok();
+            let steam_deck_camel = std::env::var("SteamDeck").ok();
+            let gamescope = std::env::var("GAMESCOPE_WAYLAND_DISPLAY").ok();
+            let os_release = std::fs::read_to_string("/etc/os-release").ok();
+            Self::detect_from_env(
+                base,
+                steam_deck.as_deref(),
+                steam_deck_camel.as_deref(),
+                gamescope.as_deref(),
+                os_release.as_deref(),
+            )
+        }
+        #[cfg(not(all(target_os = "linux", not(feature = "sexos-userspace"))))]
+        {
+            base
         }
     }
 
@@ -793,6 +884,61 @@ mod tests {
         );
         assert!((vec[0] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4);
         assert!((vec[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn host_target_steam_deck_detection_from_env_and_os_release() {
+        assert_eq!(
+            HostTarget::detect_from_env(HostTarget::LinuxDesktop, Some("1"), None, None, None),
+            HostTarget::SteamDeck
+        );
+        assert_eq!(
+            HostTarget::detect_from_env(HostTarget::LinuxDesktop, None, Some("1"), None, None),
+            HostTarget::SteamDeck
+        );
+        assert_eq!(
+            HostTarget::detect_from_env(
+                HostTarget::LinuxDesktop,
+                Some("0"),
+                Some("false"),
+                Some("gamescope-0"),
+                None
+            ),
+            HostTarget::SteamDeck
+        );
+        assert_eq!(
+            HostTarget::detect_from_env(
+                HostTarget::LinuxDesktop,
+                None,
+                None,
+                None,
+                Some("NAME=\"SteamOS\"\nID=steamos\nVARIANT_ID=\"steamdeck\"\n")
+            ),
+            HostTarget::SteamDeck
+        );
+        assert_eq!(
+            HostTarget::detect_from_env(
+                HostTarget::LinuxDesktop,
+                Some("0"),
+                None,
+                Some(""),
+                Some("NAME=\"Ubuntu\"\nID=ubuntu\n")
+            ),
+            HostTarget::LinuxDesktop
+        );
+        // Non-Linux hosts are never reclassified as SteamDeck even if env vars are set
+        assert_eq!(
+            HostTarget::detect_from_env(
+                HostTarget::MacOsAppleSilicon,
+                Some("1"),
+                Some("1"),
+                Some("gamescope-0"),
+                Some("ID=steamos")
+            ),
+            HostTarget::MacOsAppleSilicon
+        );
+        assert!(HostTarget::SteamDeck.is_handheld());
+        assert!(!HostTarget::LinuxDesktop.is_handheld());
     }
 
     #[test]
