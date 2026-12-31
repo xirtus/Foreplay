@@ -611,14 +611,21 @@ const DEFAULT_DEMO_WORLD_SEED: u64 = 0xF32B_A910_0005_0022;
 const DOCK_CRYSTAL_QUARTERS: usize = 8;
 const DOCK_CRYSTAL_POP_PER_QUARTER: u32 = 250;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct ScrubUndoFrame {
     checkpoint_idx: usize,
+    stepped_days: u32,
     sim_hour: u64,
     epoch_index: u32,
     shard_authority_epoch: u64,
     residents: Vec<ResidentExplainabilityView>,
     scrub_history: Vec<EpochScrubRecord>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LiveEpochCrystalWire {
+    world_seed: u64,
+    undo_frames: Vec<ScrubUndoFrame>,
 }
 
 #[derive(Clone, Debug)]
@@ -627,6 +634,37 @@ struct LiveEpochCrystal {
     timeline: TimeCrystalTimeline,
     schedule: EventSchedule,
     undo_frames: Vec<ScrubUndoFrame>,
+}
+
+impl Serialize for LiveEpochCrystal {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let wire = LiveEpochCrystalWire {
+            world_seed: self.world_seed,
+            undo_frames: self.undo_frames.clone(),
+        };
+        wire.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for LiveEpochCrystal {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = LiveEpochCrystalWire::deserialize(deserializer)?;
+        let mut crystal = Self::for_seed(wire.world_seed);
+        for (expected_idx, frame) in wire.undo_frames.iter().enumerate() {
+            if frame.checkpoint_idx != expected_idx {
+                return Err(serde::de::Error::custom(format!(
+                    "corrupt LiveEpochCrystal undo frame checkpoint_idx {} (expected {})",
+                    frame.checkpoint_idx, expected_idx
+                )));
+            }
+            crystal
+                .timeline
+                .step_days(frame.stepped_days, &crystal.schedule);
+            let _ = crystal.timeline.checkpoint();
+        }
+        crystal.undo_frames = wire.undo_frames;
+        Ok(crystal)
+    }
 }
 
 impl PartialEq for LiveEpochCrystal {
@@ -691,10 +729,6 @@ impl LiveEpochCrystal {
             undo_frames: Vec::new(),
         }
     }
-
-    fn default_for_dock() -> Self {
-        Self::for_seed(DEFAULT_DEMO_WORLD_SEED)
-    }
 }
 
 /// Editor dock state for **Living World M5** (Time Scrubber, Explainability Inspector,
@@ -709,7 +743,6 @@ pub struct LivingWorldDock {
     /// Strictly non-authoritative advisory dialogue state (excluded from simulation digest).
     pub advisory_dialogue: AdvisoryDialogueLayer,
     pub status_message: Option<String>,
-    #[serde(skip, default = "LiveEpochCrystal::default_for_dock")]
     society_crystal: LiveEpochCrystal,
 }
 
@@ -1028,6 +1061,7 @@ impl LivingWorldDock {
             .saturating_sub(1);
         self.society_crystal.undo_frames.push(ScrubUndoFrame {
             checkpoint_idx: prev_checkpoint_idx,
+            stepped_days: delta_days,
             sim_hour: self.timeline.sim_hour,
             epoch_index: self.timeline.epoch_index,
             shard_authority_epoch: self.shard.authority_epoch,
@@ -1963,5 +1997,73 @@ mod tests {
         assert_eq!(dock.timeline.sim_hour, initial_sim_hour);
         assert_eq!(dock.authoritative_digest(), initial_digest);
         assert_eq!(dock.society_timeline().checksum(), initial_crystal_checksum);
+    }
+
+    #[test]
+    fn serialization_round_trip_preserves_authoritative_crystal_and_undo() {
+        let custom_seed = 0x1234_5678_9ABC_DEF0;
+        let mut dock = LivingWorldDock::with_demo_world(custom_seed);
+        let initial_digest = dock.authoritative_digest();
+        let initial_sim_hour = dock.timeline.sim_hour;
+        let initial_crystal_checksum = dock.society_timeline().checksum();
+
+        // Scrub more times than MAX_SCRUB_HISTORY (8) to verify full undo/crystal recovery.
+        let jumps = [
+            EpochScrubJump::Plus1Day,
+            EpochScrubJump::Plus1Month,
+            EpochScrubJump::Plus1Day,
+            EpochScrubJump::Plus4Months,
+            EpochScrubJump::Plus1Day,
+            EpochScrubJump::Plus1Month,
+            EpochScrubJump::Plus1Day,
+            EpochScrubJump::Plus10Years,
+            EpochScrubJump::Plus1Day,
+        ];
+        for jump in jumps {
+            dock.scrub_jump(jump);
+        }
+
+        let before_digest = dock.authoritative_digest();
+        let before_crystal_checksum = dock.society_timeline().checksum();
+        let before_checkpoints = dock.society_checkpoint_count();
+        let before_day = dock.society_timeline().city().quarters[0].day;
+
+        let json = serde_json::to_string(&dock).expect("serialize LivingWorldDock");
+        let mut restored: LivingWorldDock =
+            serde_json::from_str(&json).expect("deserialize LivingWorldDock");
+
+        assert_eq!(restored.authoritative_digest(), before_digest);
+        assert_eq!(restored.persistence.last_save_digest, before_digest);
+        assert_eq!(restored.society_timeline().checksum(), before_crystal_checksum);
+        assert_eq!(restored.society_checkpoint_count(), before_checkpoints);
+        assert_eq!(restored.society_timeline().city().quarters[0].day, before_day);
+        assert_eq!(restored.society_cash_drift_cents(), 0);
+
+        // Subsequent scrubs must stay bit-exact with the live unserialized dock.
+        dock.scrub_jump(EpochScrubJump::Plus1Month);
+        restored.scrub_jump(EpochScrubJump::Plus1Month);
+        assert_eq!(restored.authoritative_digest(), dock.authoritative_digest());
+        assert_eq!(
+            restored.society_timeline().checksum(),
+            dock.society_timeline().checksum()
+        );
+
+        // Rewinding every scrub on the restored dock must recover the exact initial state.
+        for _ in 0..=jumps.len() {
+            assert!(restored.rewind_last_scrub());
+        }
+        assert!(!restored.rewind_last_scrub());
+        assert_eq!(restored.society_checkpoint_count(), 1);
+        assert_eq!(restored.timeline.sim_hour, initial_sim_hour);
+        assert_eq!(restored.authoritative_digest(), initial_digest);
+        assert_eq!(
+            restored.society_timeline().checksum(),
+            initial_crystal_checksum
+        );
+
+        // Tampered undo frame checkpoint_idx must be rejected rather than silently diverging.
+        let mut tampered: serde_json::Value = serde_json::from_str(&json).expect("parse json");
+        tampered["society_crystal"]["undo_frames"][0]["checkpoint_idx"] = serde_json::json!(99);
+        assert!(serde_json::from_value::<LivingWorldDock>(tampered).is_err());
     }
 }

@@ -155,6 +155,17 @@ fn truncate_utf8(mut text: String, max_bytes: usize) -> String {
     text
 }
 
+/// Parses a relayed wire headline (`"Wire Q<origin>: <body>"`) into `(origin_quarter, body)`.
+fn parse_wire_headline(headline: &str) -> Option<(usize, &str)> {
+    let rest = headline.strip_prefix("Wire Q")?;
+    let (digits, body) = rest.split_once(": ")?;
+    if digits.is_empty() || body.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let origin = digits.parse::<usize>().ok()?;
+    Some((origin, body))
+}
+
 fn write_json_f64(out: &mut String, v: f64) {
     if v.is_finite() {
         // Snap sub-half-ULP rounding values to +0.0 so formatted output can never emit "-0.0000".
@@ -1997,7 +2008,6 @@ impl WorldPulse {
                     m.freshness.is_finite()
                         && m.freshness >= 0.45
                         && (m.kind.is_interrupt() || m.sentiment.abs() >= 0.55)
-                        && !m.headline.starts_with("Wire Q")
                 })
                 .take(2)
                 .map(|m| (m.kind, m.freshness, m.headline.clone()))
@@ -2039,13 +2049,28 @@ impl WorldPulse {
                     if freshness * attenuation < 0.30 {
                         continue;
                     }
+                    let (origin, body) =
+                        parse_wire_headline(headline).unwrap_or((src, headline.as_str()));
+                    if origin == dst {
+                        continue;
+                    }
                     let outlet = if kind.is_interrupt() {
                         OutletKind::Radio
                     } else {
                         OutletKind::Eristagram
                     };
                     let relayed =
-                        truncate_utf8(format!("Wire Q{src}: {headline}"), MAX_HEADLINE_BYTES);
+                        truncate_utf8(format!("Wire Q{origin}: {body}"), MAX_HEADLINE_BYTES);
+                    let already_present = self.media.active_in(dst_town).iter().any(|m| {
+                        m.kind == *kind
+                            && (m.headline == relayed
+                                || parse_wire_headline(&m.headline)
+                                    .map_or(m.headline.as_str(), |(_, b)| b)
+                                    == body)
+                    });
+                    if already_present {
+                        continue;
+                    }
                     if self
                         .broadcast_meme_for_town(dst_town, *kind, outlet, c.road_edge, relayed)
                         .is_some()
@@ -3798,5 +3823,121 @@ mod tests {
         assert!(r2.is_conserved());
         assert_strict_json(&r1.to_json());
         assert_strict_json(&r2.to_json());
+    }
+
+    #[test]
+    fn relayed_story_propagates_one_hop_per_day_without_echo() {
+        // 1. Strictly directed open chain of calm neutral quarters: Q0 -> Q1 -> Q2
+        //    (no auto-generated shortage or cultural-boom alerts).
+        let city = TimeCrystalCity {
+            quarters: (0..3_u16)
+                .map(|t| TimeCrystalQuarter::new(t, 100, 100, 20, 900, 1_000, 10_000, 10_000))
+                .collect(),
+        };
+        let mut directed = WorldPulse::new(
+            city.clone(),
+            vec![
+                RegionCorridor::directed(0, 1, 200, 20),
+                RegionCorridor::directed(1, 2, 200, 20),
+            ],
+            77,
+        );
+        assert!(
+            directed
+                .broadcast_media(
+                    0,
+                    MemeKind::News,
+                    OutletKind::Tv,
+                    42,
+                    "Upper bridge washout closes lane"
+                )
+                .is_some()
+        );
+
+        // Day 1: moves Q0 -> Q1 only (strictly one hop per day).
+        let d1 = directed.step_day(&[0.0, 0.0]);
+        assert_eq!(d1.contagion.memes_propagated, 1);
+        assert!(
+            directed
+                .media()
+                .active_in(1)
+                .iter()
+                .any(|m| m.headline == "Wire Q0: Upper bridge washout closes lane")
+        );
+        assert!(
+            directed.media().active_in(2).is_empty(),
+            "story must not teleport from Q0 to Q2 on day 1"
+        );
+
+        // Day 2: moves Q1 -> Q2 preserving origin provenance without duplicating into Q1.
+        let d2 = directed.step_day(&[0.0, 0.0]);
+        assert_eq!(d2.contagion.memes_propagated, 1);
+        assert!(
+            directed
+                .media()
+                .active_in(2)
+                .iter()
+                .any(|m| m.headline == "Wire Q0: Upper bridge washout closes lane"),
+            "relayed story must reach Q2 on day 2"
+        );
+
+        // Day 3: all three quarters already hold the story -> zero redundant relays.
+        let d3 = directed.step_day(&[0.0, 0.0]);
+        assert_eq!(d3.contagion.memes_propagated, 0);
+
+        // 2. Bidirectional open chain: Q0 <-> Q1 <-> Q2
+        let mut bidir = WorldPulse::new(
+            city,
+            vec![
+                RegionCorridor::new(0, 1, 200, 20),
+                RegionCorridor::new(1, 2, 200, 20),
+            ],
+            77,
+        );
+        assert!(
+            bidir
+                .broadcast_media(
+                    0,
+                    MemeKind::News,
+                    OutletKind::Tv,
+                    42,
+                    "Upper bridge washout closes lane"
+                )
+                .is_some()
+        );
+        let b1 = bidir.step_day(&[0.0, 0.0]);
+        assert_eq!(b1.contagion.memes_propagated, 1);
+        assert!(bidir.media().active_in(2).is_empty());
+
+        let b2 = bidir.step_day(&[0.0, 0.0]);
+        assert_eq!(b2.contagion.memes_propagated, 1);
+        assert!(
+            bidir
+                .media()
+                .active_in(2)
+                .iter()
+                .any(|m| m.headline == "Wire Q0: Upper bridge washout closes lane")
+        );
+        assert!(
+            !bidir
+                .media()
+                .active_in(0)
+                .iter()
+                .any(|m| m.headline.starts_with("Wire Q")),
+            "relayed story must never echo back to its origin quarter"
+        );
+
+        let b3 = bidir.step_day(&[0.0, 0.0]);
+        assert_eq!(b3.contagion.memes_propagated, 0);
+        for town in 0..3_u16 {
+            assert!(
+                !bidir
+                    .media()
+                    .active_in(town)
+                    .iter()
+                    .any(|m| m.headline.contains("Wire Q1: Wire Q0")),
+                "relayed stories must never nest Wire prefixes"
+            );
+        }
     }
 }
