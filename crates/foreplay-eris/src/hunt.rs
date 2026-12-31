@@ -165,6 +165,52 @@ const LONGEST: usize = 9;
 /// Fewer areas than this is a day like any other.
 const AREAS: usize = 4;
 
+const AREA_STRIDE: usize = Area::Unsorted as usize + 1;
+const _: () = assert!(AREA_STRIDE <= u32::BITS as usize);
+const _: () = assert!(AREA_STRIDE == Area::ALL.len() + 1);
+
+const ALL_AREAS: [Area; AREA_STRIDE] = [
+    Area::Work,
+    Area::Trade,
+    Area::Home,
+    Area::Money,
+    Area::Friends,
+    Area::Love,
+    Area::Family,
+    Area::Crime,
+    Area::Law,
+    Area::Vice,
+    Area::Road,
+    Area::Body,
+    Area::Mind,
+    Area::Dreams,
+    Area::Circles,
+    Area::Animals,
+    Area::Unsorted,
+];
+
+#[cold]
+fn grow_what_tables(
+    old_n: usize,
+    new_n: usize,
+    pairs: &mut Vec<u32>,
+    leads: &mut Vec<u32>,
+    because_total: &mut Vec<u32>,
+    because_none: &mut Vec<u32>,
+    because_kind: &mut Vec<What>,
+) {
+    let mut new_pairs = vec![0u32; new_n * new_n];
+    for row in 0..old_n {
+        let src = &pairs[row * old_n..(row + 1) * old_n];
+        new_pairs[row * new_n..row * new_n + old_n].copy_from_slice(src);
+    }
+    *pairs = new_pairs;
+    leads.resize(new_n, 0);
+    because_total.resize(new_n, 0);
+    because_none.resize(new_n, 0);
+    because_kind.resize(new_n, What::Nothing);
+}
+
 /// Lives `days` in one small town for each seed, and gives the `most` strangest
 /// chains whose [`Find::mark`] is not in `seen`.
 pub fn hunt(seeds: &[u64], days: u32, most: usize, seen: &BTreeSet<String>) -> Report {
@@ -192,77 +238,180 @@ pub fn hunt(seeds: &[u64], days: u32, most: usize, seen: &BTreeSet<String>) -> R
     });
 
     let mut report = Report::default();
-    let mut pairs: BTreeMap<(What, What), u32> = BTreeMap::new();
-    let mut leads: BTreeMap<What, u32> = BTreeMap::new();
+    let mut what_n = What::ALL.len();
+    let mut pairs = vec![0u32; what_n * what_n];
+    let mut leads = vec![0u32; what_n];
+    let mut because_total = vec![0u32; what_n];
+    let mut because_none = vec![0u32; what_n];
+    let mut because_kind = vec![What::Nothing; what_n];
+    let mut links_dense = [0u32; AREA_STRIDE * AREA_STRIDE];
     for (_, w) in &towns {
         for e in &w.book.events[1..] {
             report.events += 1;
-            let kind = report.because.entry(e.what).or_default();
-            kind.0 += 1;
-            kind.1 += u32::from(e.cause == 0);
+            let cur_i = e.what as usize;
             if e.cause == 0 {
+                if cur_i >= what_n {
+                    let new_n = cur_i + 1;
+                    grow_what_tables(
+                        what_n,
+                        new_n,
+                        &mut pairs,
+                        &mut leads,
+                        &mut because_total,
+                        &mut because_none,
+                        &mut because_kind,
+                    );
+                    what_n = new_n;
+                }
+                because_total[cur_i] += 1;
+                because_none[cur_i] += 1;
+                because_kind[cur_i] = e.what;
                 report.uncaused += 1;
                 continue;
             }
             let before = w.book.events[e.cause as usize].what;
-            *pairs.entry((before, e.what)).or_default() += 1;
-            *leads.entry(before).or_default() += 1;
+            let before_i = before as usize;
+            if before_i >= what_n || cur_i >= what_n {
+                let new_n = before_i.max(cur_i) + 1;
+                grow_what_tables(
+                    what_n,
+                    new_n,
+                    &mut pairs,
+                    &mut leads,
+                    &mut because_total,
+                    &mut because_none,
+                    &mut because_kind,
+                );
+                what_n = new_n;
+            }
+            because_total[cur_i] += 1;
+            because_kind[cur_i] = e.what;
+            pairs[before_i * what_n + cur_i] += 1;
+            leads[before_i] += 1;
             let (a, b) = (Area::of(before), Area::of(e.what));
             if a != b {
-                *report.links.entry((a, b)).or_default() += 1;
+                links_dense[a as usize * AREA_STRIDE + b as usize] += 1;
+            }
+        }
+    }
+    for wi in 0..what_n {
+        let total = because_total[wi];
+        if total > 0 {
+            report
+                .because
+                .insert(because_kind[wi], (total, because_none[wi]));
+        }
+    }
+    for &a in &ALL_AREAS {
+        let row = a as usize * AREA_STRIDE;
+        for &b in &ALL_AREAS {
+            let count = links_dense[row + b as usize];
+            if count > 0 {
+                report.links.insert((a, b), count);
             }
         }
     }
 
-    let mut found: Vec<(f32, Vec<Area>, usize, Vec<EventId>)> = Vec::new();
+    struct Candidate {
+        score: f32,
+        town: usize,
+        chain: [EventId; LONGEST],
+        chain_len: u8,
+        path: [Area; LONGEST],
+        path_len: u8,
+    }
+
+    let mut found: Vec<Candidate> = Vec::new();
     for (town, (_, w)) in towns.iter().enumerate() {
         for id in 1..w.book.events.len() as EventId {
-            let mut chain = w.book.back(id);
-            chain.drain(..chain.len().saturating_sub(LONGEST));
-            let kinds: Vec<What> = chain
-                .iter()
-                .map(|&i| w.book.events[i as usize].what)
-                .collect();
-            let areas: BTreeSet<Area> = kinds.iter().map(|&k| Area::of(k)).collect();
-            if areas.len() < AREAS {
+            let mut chain = [0 as EventId; LONGEST];
+            let mut kinds = [What::Nothing; LONGEST];
+            let mut step_areas = [Area::Work; LONGEST];
+            let mut len = 0usize;
+            let mut at = id;
+            let mut area_mask = 0u32;
+            while at != 0 && len < LONGEST {
+                let ev = &w.book.events[at as usize];
+                let kind = ev.what;
+                let area = Area::of(kind);
+                chain[len] = at;
+                kinds[len] = kind;
+                step_areas[len] = area;
+                area_mask |= 1u32 << (area as u32);
+                len += 1;
+                at = ev.cause;
+            }
+            let area_count = area_mask.count_ones() as usize;
+            if area_count < AREAS {
                 continue;
             }
+            chain[..len].reverse();
+            kinds[..len].reverse();
+            step_areas[..len].reverse();
             // How surprising each step is, given the step before it. One extra
             // lead stands for what has not been seen yet.
-            let rare: f32 = kinds
+            let rare: f32 = kinds[..len]
                 .windows(2)
-                .map(|p| ((leads[&p[0]] + 1) as f32 / pairs[&(p[0], p[1])] as f32).ln())
+                .map(|p| {
+                    let p0 = p[0] as usize;
+                    let p1 = p[1] as usize;
+                    ((leads[p0] + 1) as f32 / pairs[p0 * what_n + p1] as f32).ln()
+                })
                 .sum();
-            let told: BTreeSet<What> = kinds.iter().copied().collect();
-            let fresh = told.len() as f32 / kinds.len() as f32;
-            let score = rare / (kinds.len() - 1) as f32 * areas.len() as f32 * fresh;
-            let mut path: Vec<Area> = kinds.iter().map(|&k| Area::of(k)).collect();
-            path.dedup();
-            found.push((score, path, town, chain));
+            let mut told = 0usize;
+            for k in 0..len {
+                if !kinds[..k].contains(&kinds[k]) {
+                    told += 1;
+                }
+            }
+            let fresh = told as f32 / len as f32;
+            let score = rare / (len - 1) as f32 * area_count as f32 * fresh;
+            let mut path = [Area::Work; LONGEST];
+            let mut path_len = 0usize;
+            for &a in &step_areas[..len] {
+                if path_len == 0 || path[path_len - 1] != a {
+                    path[path_len] = a;
+                    path_len += 1;
+                }
+            }
+            found.push(Candidate {
+                score,
+                town,
+                chain,
+                chain_len: len as u8,
+                path,
+                path_len: path_len as u8,
+            });
         }
     }
-    found.sort_by(|a, b| b.0.total_cmp(&a.0).then((a.2, &a.3).cmp(&(b.2, &b.3))));
+    found.sort_by(|a, b| {
+        b.score.total_cmp(&a.score).then(
+            (a.town, &a.chain[..a.chain_len as usize])
+                .cmp(&(b.town, &b.chain[..b.chain_len as usize])),
+        )
+    });
 
     let mut marks = seen.clone();
     let mut used: BTreeSet<(usize, EventId)> = BTreeSet::new();
-    for (score, path, town, events) in found {
+    for c in found {
         if report.finds.len() == most {
             break;
         }
-        if events.iter().any(|&e| used.contains(&(town, e))) {
+        let evs = &c.chain[..c.chain_len as usize];
+        if evs.iter().any(|&e| used.contains(&(c.town, e))) {
             continue;
         }
-        let (seed, w) = &towns[town];
-        let told = events.iter().map(|&e| w.say(e)).collect();
+        let (seed, w) = &towns[c.town];
+        let told = evs.iter().map(|&e| w.say(e)).collect();
         let find = Find {
             seed: *seed,
-            score,
-            path,
-            events,
+            score: c.score,
+            path: c.path[..c.path_len as usize].to_vec(),
+            events: evs.to_vec(),
             told,
         };
         if marks.insert(find.mark()) {
-            used.extend(find.events.iter().map(|&e| (town, e)));
+            used.extend(find.events.iter().map(|&e| (c.town, e)));
             report.finds.push(find);
         }
     }
@@ -305,5 +454,145 @@ mod tests {
             .filter(|&k| Area::of(k) == Area::Unsorted)
             .collect();
         assert!(lost.is_empty(), "give these an area in Area::of: {lost:?}");
+    }
+}
+
+#[cfg(test)]
+mod wave6_tests {
+    use super::*;
+
+    fn legacy_hunt(seeds: &[u64], days: u32, most: usize, seen: &BTreeSet<String>) -> Report {
+        let towns: Vec<(u64, World)> = seeds
+            .iter()
+            .map(|&seed| {
+                let mut w = World::small(seed);
+                w.rules.keeps = None;
+                w.advance(DAY * days);
+                (seed, w)
+            })
+            .collect();
+
+        let mut report = Report::default();
+        let mut pairs: BTreeMap<(What, What), u32> = BTreeMap::new();
+        let mut leads: BTreeMap<What, u32> = BTreeMap::new();
+        for (_, w) in &towns {
+            for e in &w.book.events[1..] {
+                report.events += 1;
+                let kind = report.because.entry(e.what).or_default();
+                kind.0 += 1;
+                kind.1 += u32::from(e.cause == 0);
+                if e.cause == 0 {
+                    report.uncaused += 1;
+                    continue;
+                }
+                let before = w.book.events[e.cause as usize].what;
+                *pairs.entry((before, e.what)).or_default() += 1;
+                *leads.entry(before).or_default() += 1;
+                let (a, b) = (Area::of(before), Area::of(e.what));
+                if a != b {
+                    *report.links.entry((a, b)).or_default() += 1;
+                }
+            }
+        }
+
+        let mut found: Vec<(f32, Vec<Area>, usize, Vec<EventId>)> = Vec::new();
+        for (town, (_, w)) in towns.iter().enumerate() {
+            for id in 1..w.book.events.len() as EventId {
+                let mut chain = w.book.back(id);
+                chain.drain(..chain.len().saturating_sub(LONGEST));
+                let kinds: Vec<What> = chain
+                    .iter()
+                    .map(|&i| w.book.events[i as usize].what)
+                    .collect();
+                let areas: BTreeSet<Area> = kinds.iter().map(|&k| Area::of(k)).collect();
+                if areas.len() < AREAS {
+                    continue;
+                }
+                let rare: f32 = kinds
+                    .windows(2)
+                    .map(|p| ((leads[&p[0]] + 1) as f32 / pairs[&(p[0], p[1])] as f32).ln())
+                    .sum();
+                let told: BTreeSet<What> = kinds.iter().copied().collect();
+                let fresh = told.len() as f32 / kinds.len() as f32;
+                let score = rare / (kinds.len() - 1) as f32 * areas.len() as f32 * fresh;
+                let mut path: Vec<Area> = kinds.iter().map(|&k| Area::of(k)).collect();
+                path.dedup();
+                found.push((score, path, town, chain));
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0).then((a.2, &a.3).cmp(&(b.2, &b.3))));
+
+        let mut marks = seen.clone();
+        let mut used: BTreeSet<(usize, EventId)> = BTreeSet::new();
+        for (score, path, town, events) in found {
+            if report.finds.len() == most {
+                break;
+            }
+            if events.iter().any(|&e| used.contains(&(town, e))) {
+                continue;
+            }
+            let (seed, w) = &towns[town];
+            let told = events.iter().map(|&e| w.say(e)).collect();
+            let find = Find {
+                seed: *seed,
+                score,
+                path,
+                events,
+                told,
+            };
+            if marks.insert(find.mark()) {
+                used.extend(find.events.iter().map(|&e| (town, e)));
+                report.finds.push(find);
+            }
+        }
+        report
+    }
+
+    fn assert_reports_bit_exact(actual: &Report, expected: &Report) {
+        assert_eq!(actual.events, expected.events);
+        assert_eq!(actual.uncaused, expected.uncaused);
+        assert_eq!(actual.because, expected.because);
+        assert_eq!(actual.links, expected.links);
+        assert_eq!(actual.finds.len(), expected.finds.len());
+        for (a, b) in actual.finds.iter().zip(&expected.finds) {
+            assert_eq!(a.seed, b.seed);
+            assert_eq!(a.score.to_bits(), b.score.to_bits());
+            assert_eq!(a.path, b.path);
+            assert_eq!(a.events, b.events);
+            assert_eq!(a.told, b.told);
+        }
+    }
+
+    #[test]
+    fn area_discriminants_match_table_order() {
+        for (i, &area) in ALL_AREAS.iter().enumerate() {
+            assert_eq!(area as usize, i);
+        }
+    }
+
+    #[test]
+    fn hunt_matches_legacy_oracle_bit_for_bit() {
+        let empty = BTreeSet::new();
+        let fast = hunt(&[1, 2], 40, 5, &empty);
+        let oracle = legacy_hunt(&[1, 2], 40, 5, &empty);
+        assert_eq!(fast.finds.len(), 5);
+        assert_reports_bit_exact(&fast, &oracle);
+
+        let seen: BTreeSet<String> = fast.finds.iter().map(Find::mark).collect();
+        let fast_next = hunt(&[1, 2], 40, 5, &seen);
+        let oracle_next = legacy_hunt(&[1, 2], 40, 5, &seen);
+        assert_reports_bit_exact(&fast_next, &oracle_next);
+
+        let fast_single = hunt(&[3], 30, 4, &empty);
+        let oracle_single = legacy_hunt(&[3], 30, 4, &empty);
+        assert_reports_bit_exact(&fast_single, &oracle_single);
+
+        let fast_empty = hunt(&[], 10, 5, &empty);
+        let oracle_empty = legacy_hunt(&[], 10, 5, &empty);
+        assert_reports_bit_exact(&fast_empty, &oracle_empty);
+
+        let fast_zero = hunt(&[5], 15, 0, &empty);
+        let oracle_zero = legacy_hunt(&[5], 15, 0, &empty);
+        assert_reports_bit_exact(&fast_zero, &oracle_zero);
     }
 }

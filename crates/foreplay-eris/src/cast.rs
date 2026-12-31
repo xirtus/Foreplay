@@ -461,8 +461,12 @@ pub struct Cast {
     sounds: Vec<Sound>,
     /// Who may attack whom now, by the one attacked.
     turns: BTreeMap<Who, CombatAttackTokenPool>,
-    /// Characters by square of ground, rebuilt every step.
+    /// Characters by square of ground, rebuilt only when `grid_dirty`.
     grid: Vec<((i32, i32), Who)>,
+    /// Set whenever characters are added/renewed, accessed mutably, or cross a square.
+    grid_dirty: bool,
+    /// Reusable scratch buffer of player positions for [`Cast::step`].
+    players_buf: Vec<Vec3>,
     /// Turns given by hand, for bosses and duels: melee, flank, guns.
     pub at_once: Option<(usize, usize, usize)>,
     /// What can be used here, and what draws people or keeps them away.
@@ -477,11 +481,26 @@ pub struct Cast {
 }
 
 const SQUARE: f32 = 16.0;
+/// Maximum horizontal query radius accepted by [`Cast::around`], in metres.
+/// Rejects `NaN`/`±inf`/extreme radii in O(1) to prevent range-loop DoS.
+const MAX_AROUND_RADIUS: f32 = 4096.0;
 /// Near enough to a spot to begin, metres.
 const AT_SPOT: f32 = 0.15;
 
+fn cell_coord_f64(v: f64) -> i32 {
+    if !v.is_finite() {
+        return 0;
+    }
+    (v / f64::from(SQUARE))
+        .floor()
+        .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
+}
+
 fn square(p: Vec3) -> (i32, i32) {
-    ((p.x / SQUARE).floor() as i32, (p.z / SQUARE).floor() as i32)
+    (
+        cell_coord_f64(f64::from(p.x)),
+        cell_coord_f64(f64::from(p.z)),
+    )
 }
 
 impl Cast {
@@ -498,6 +517,7 @@ impl Cast {
         // Not everybody thinks in the same frame.
         c.next = self.now + f64::from(who % 8) * 0.03;
         self.all.push(c);
+        self.grid_dirty = true;
         who
     }
 
@@ -508,6 +528,7 @@ impl Cast {
         self.let_go(who);
         self.add(c);
         self.all.swap_remove(who as usize);
+        self.grid_dirty = true;
         debug_assert_eq!(self.all.len(), last + 1);
     }
 
@@ -525,6 +546,7 @@ impl Cast {
     }
 
     pub fn get_mut(&mut self, who: Who) -> &mut Character {
+        self.grid_dirty = true;
         &mut self.all[who as usize]
     }
 
@@ -958,10 +980,7 @@ impl Cast {
         b.doing().map_or(Vec::new(), |d| b.explain(d.task, &[]))
     }
 
-    /// Lives through `dt` seconds. Characters near a player think four times a
-    /// second, the ones far off every two seconds.
-    pub fn step(&mut self, dt: f32, ground: &impl Ground) {
-        self.now += f64::from(dt);
+    fn rebuild_grid(&mut self) {
         self.grid.clear();
         self.grid.extend(
             self.all
@@ -971,12 +990,24 @@ impl Cast {
                 .map(|(i, c)| (square(c.at), i as Who)),
         );
         self.grid.sort_unstable();
-        let players: Vec<Vec3> = self
-            .all
-            .iter()
-            .filter(|c| c.role == Role::Player)
-            .map(|c| c.at)
-            .collect();
+        self.grid_dirty = false;
+    }
+
+    /// Lives through `dt` seconds. Characters near a player think four times a
+    /// second, the ones far off every two seconds.
+    pub fn step(&mut self, dt: f32, ground: &impl Ground) {
+        self.now += f64::from(dt);
+        if self.grid_dirty {
+            self.rebuild_grid();
+        }
+        let mut players = std::mem::take(&mut self.players_buf);
+        players.clear();
+        players.extend(
+            self.all
+                .iter()
+                .filter(|c| c.role == Role::Player)
+                .map(|c| c.at),
+        );
         for i in 0..self.all.len() {
             let c = &mut self.all[i];
             if c.role == Role::Player {
@@ -1000,9 +1031,13 @@ impl Cast {
             c.last_health = c.health;
             if let Some(m) = self.all[i].meeting {
                 let expired = m.expired(self.now);
-                let broken = self.threatened_or_hurt(&self.all[i])
-                    || self.threatened_or_hurt(&self.all[m.with as usize])
-                    || self.against(self.all[i].side, self.all[m.with as usize].side);
+                let partner_broken = match self.all.get(m.with as usize) {
+                    Some(other) => {
+                        self.threatened_or_hurt(other) || self.against(self.all[i].side, other.side)
+                    }
+                    None => true,
+                };
+                let broken = self.threatened_or_hurt(&self.all[i]) || partner_broken;
                 if expired || broken {
                     self.end_meeting(i as Who);
                 }
@@ -1030,6 +1065,7 @@ impl Cast {
             }
             self.steer(i as Who, ground, &players);
         }
+        self.players_buf = players;
         if self.now >= self.social_next && self.now >= 0.5 {
             self.social_next = self.now + 1.0;
             self.pair_opportunistic(ground);
@@ -1110,7 +1146,11 @@ impl Cast {
             .iter_mut()
             .filter(|c| c.health > 0.0 && c.role != Role::Player)
         {
+            let before = square(c.at);
             c.at += c.velocity * dt;
+            if square(c.at) != before {
+                self.grid_dirty = true;
+            }
             let to = c.order.face.map_or(c.velocity, |f| f - c.at).with_y(0.0);
             if to.length_squared() > 0.01 {
                 // Turns about as fast as a person does.
@@ -1136,15 +1176,36 @@ impl Cast {
 
     /// Calls `f` for everybody alive within `radius`.
     fn around(&self, at: Vec3, radius: f32, mut f: impl FnMut(Who, &Character)) {
-        let (lo, hi) = (
-            square(at - Vec3::splat(radius)),
-            square(at + Vec3::splat(radius)),
+        if self.grid.is_empty()
+            || !at.is_finite()
+            || !radius.is_finite()
+            || radius < 0.0
+            || radius > MAX_AROUND_RADIUS
+        {
+            return;
+        }
+        let r = f64::from(radius);
+        let lo = (
+            cell_coord_f64(f64::from(at.x) - r),
+            cell_coord_f64(f64::from(at.z) - r),
         );
-        for x in lo.0..=hi.0 {
+        let hi = (
+            cell_coord_f64(f64::from(at.x) + r),
+            cell_coord_f64(f64::from(at.z) + r),
+        );
+        let min_x = self.grid[0].0.0;
+        let max_x = self.grid[self.grid.len() - 1].0.0;
+        let x0 = lo.0.max(min_x);
+        let x1 = hi.0.min(max_x);
+        if x0 > x1 || lo.1 > hi.1 {
+            return;
+        }
+        let r_sq = radius * radius;
+        for x in x0..=x1 {
             let from = self.grid.partition_point(|g| g.0 < (x, lo.1));
             for &(_, who) in self.grid[from..].iter().take_while(|g| g.0 <= (x, hi.1)) {
                 let c = &self.all[who as usize];
-                if c.at.distance_squared(at) <= radius * radius {
+                if c.at.distance_squared(at) <= r_sq {
                     f(who, c);
                 }
             }
@@ -2228,5 +2289,138 @@ mod tests {
         }
         assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)));
         assert!(!matches!(cast.order(b).deed, Deed::Meet(_, _)));
+    }
+}
+
+#[cfg(test)]
+mod wave6_tests {
+    use super::*;
+
+    #[test]
+    fn around_guards_non_finite_and_extreme_radius() {
+        let mut cast = Cast::new();
+        let a = cast.add(Character::new(Role::Bystander, 1, Vec3::ZERO));
+        cast.step(1.0 / 60.0, &Open);
+
+        assert_eq!(square(Vec3::NAN), (0, 0));
+        assert_eq!(square(Vec3::INFINITY), (0, 0));
+        assert_eq!(square(Vec3::NEG_INFINITY), (0, 0));
+        assert_eq!(
+            square(Vec3::new(f32::MAX, 0.0, f32::MIN)),
+            (i32::MAX, i32::MIN)
+        );
+
+        let mut seen = Vec::new();
+        for (at, radius) in [
+            (Vec3::NAN, 5.0),
+            (Vec3::INFINITY, 5.0),
+            (Vec3::NEG_INFINITY, 5.0),
+            (Vec3::ZERO, f32::NAN),
+            (Vec3::ZERO, f32::INFINITY),
+            (Vec3::ZERO, f32::NEG_INFINITY),
+            (Vec3::ZERO, -1.0),
+            (Vec3::ZERO, f32::MAX),
+            (Vec3::ZERO, MAX_AROUND_RADIUS + 1.0),
+        ] {
+            cast.around(at, radius, |who, _| seen.push(who));
+        }
+        assert!(
+            seen.is_empty(),
+            "invalid queries must return empty: {seen:?}"
+        );
+
+        cast.around(Vec3::ZERO, 5.0, |who, _| seen.push(who));
+        assert_eq!(seen, vec![a]);
+    }
+
+    #[test]
+    fn corrupted_meeting_partner_does_not_panic() {
+        let mut cast = Cast::new();
+        let a = cast.add(Character::new(Role::Bystander, 1, Vec3::ZERO));
+        cast.all[a as usize].meeting = Some(Meeting {
+            with: 9999,
+            kind: Social::Talk,
+            duration: 5.0,
+            approach_until: 100.0,
+            until: None,
+            at: Vec3::ZERO,
+        });
+        cast.step(1.0 / 60.0, &Open);
+        assert!(cast.all[a as usize].meeting.is_none());
+        assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)));
+    }
+
+    #[test]
+    fn grid_dirty_skips_stationary_rebuild_and_matches_oracle() {
+        let mut cast = Cast::new();
+        let a = cast.add(Character::new(Role::Bystander, 1, Vec3::ZERO));
+        let b = cast.add(Character::new(
+            Role::Bystander,
+            1,
+            Vec3::new(15.5, 0.0, 0.0),
+        ));
+        let c = cast.add(Character::new(
+            Role::Bystander,
+            1,
+            Vec3::new(32.0, 0.0, 0.0),
+        ));
+        assert!(cast.grid_dirty);
+        cast.step(1.0 / 60.0, &Open);
+        assert!(!cast.grid_dirty);
+
+        let expected_initial = vec![
+            (square(cast.get(a).at), a),
+            (square(cast.get(b).at), b),
+            (square(cast.get(c).at), c),
+        ];
+        assert_eq!(cast.grid, expected_initial);
+
+        let grid_ptr = cast.grid.as_ptr();
+        cast.carry(1.0 / 60.0);
+        assert!(!cast.grid_dirty);
+        cast.step(1.0 / 60.0, &Open);
+        assert!(!cast.grid_dirty);
+        assert_eq!(cast.grid.as_ptr(), grid_ptr);
+        assert_eq!(cast.grid, expected_initial);
+
+        cast.all[b as usize].velocity = Vec3::new(1.0, 0.0, 0.0);
+        cast.carry(0.2);
+        assert_eq!(square(cast.get(b).at), (0, 0));
+        assert!(!cast.grid_dirty);
+
+        cast.carry(1.0);
+        assert_eq!(square(cast.get(b).at), (1, 0));
+        assert!(cast.grid_dirty);
+        cast.step(1.0 / 60.0, &Open);
+        assert!(!cast.grid_dirty);
+
+        let mut oracle: Vec<((i32, i32), Who)> = cast
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(_, ch)| ch.health > 0.0)
+            .map(|(i, ch)| (square(ch.at), i as Who))
+            .collect();
+        oracle.sort_unstable();
+        assert_eq!(cast.grid, oracle);
+    }
+
+    #[test]
+    fn players_buf_reuses_allocation_across_steps() {
+        let mut cast = Cast::new();
+        let p = cast.add(Character::new(Role::Player, 2, Vec3::new(1.0, 0.0, 2.0)));
+        let _npc = cast.add(Character::new(Role::Bystander, 1, Vec3::ZERO));
+        cast.step(1.0 / 60.0, &Open);
+        let first_ptr = cast.players_buf.as_ptr();
+        let first_cap = cast.players_buf.capacity();
+        assert!(first_cap >= 1);
+        for i in 0..10 {
+            cast.get_mut(p).at = Vec3::new(i as f32, 0.0, 2.0);
+            cast.step(1.0 / 60.0, &Open);
+            assert_eq!(cast.players_buf.as_ptr(), first_ptr);
+            assert_eq!(cast.players_buf.capacity(), first_cap);
+            assert_eq!(cast.players_buf.len(), 1);
+            assert_eq!(cast.players_buf[0], Vec3::new(i as f32, 0.0, 2.0));
+        }
     }
 }

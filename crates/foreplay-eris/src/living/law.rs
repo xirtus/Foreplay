@@ -99,12 +99,33 @@ impl World {
     ) {
         let lost = if won == a { b } else { a };
         let e = self.note(What::Fought, a, Some(b), Some(here), why, 0);
-        for (id, from, by) in [(lost, won, bad), (won, lost, small)] {
-            self.weakens(id, by, Some(from), e);
-            for (_, blow) in blows.iter().filter(|b| b.0 == id) {
-                if self.beings[id as usize].alive {
-                    self.wounds(id, *blow, Some(from), e);
+        // Single pass over `blows`: apply `lost` immediately and buffer `won`
+        // so `weakens`/`wounds` execute in exact `(lost, won)` RNG order.
+        let mut won_inline = [Blow::new(How::Fist, 0.0); 8];
+        let mut won_inline_len = 0usize;
+        let mut won_overflow = Vec::new();
+        self.weakens(lost, bad, Some(won), e);
+        for &(id, blow) in blows {
+            if id == lost {
+                if self.beings[lost as usize].alive {
+                    self.wounds(lost, blow, Some(won), e);
                 }
+            } else if id == won {
+                if won_inline_len < won_inline.len() {
+                    won_inline[won_inline_len] = blow;
+                    won_inline_len += 1;
+                } else {
+                    won_overflow.push(blow);
+                }
+            }
+        }
+        self.weakens(won, small, Some(lost), e);
+        for blow in won_inline[..won_inline_len]
+            .iter()
+            .chain(won_overflow.iter())
+        {
+            if self.beings[won as usize].alive {
+                self.wounds(won, *blow, Some(lost), e);
             }
         }
         for (x, y) in [(a, b), (b, a)] {
@@ -674,19 +695,21 @@ impl World {
     pub(crate) fn far_crash(&mut self, id: Id) {
         // Into another car on the same road, if there is one.
         let town = self.beings[id as usize].town as usize;
-        let mine: Vec<u32> = self.beings[id as usize]
+        let other = self.beings[id as usize]
             .trip
-            .iter()
-            .flat_map(|t| t.legs.iter().map(|l| l.road))
-            .collect();
-        let other = self.driving[town].iter().copied().find(|&o| {
-            o != id
-                && self.is_person(o)
-                && self.beings[o as usize]
-                    .trip
-                    .as_ref()
-                    .is_some_and(|t| t.legs.iter().any(|l| mine.contains(&l.road)))
-        });
+            .as_ref()
+            .filter(|t| !t.legs.is_empty())
+            .and_then(|my_trip| {
+                self.driving[town].iter().copied().find(|&o| {
+                    o != id
+                        && self.is_person(o)
+                        && self.beings[o as usize].trip.as_ref().is_some_and(|t| {
+                            t.legs
+                                .iter()
+                                .any(|l| my_trip.legs.iter().any(|ml| ml.road == l.road))
+                        })
+                })
+            });
         let staged = self.beings[id as usize]
             .trip
             .as_ref()
@@ -846,33 +869,96 @@ impl World {
         if self.driving[town as usize].is_empty() || s.flies() {
             return;
         }
+        let crossings = self.land.crossings(town, a, b);
+        if crossings.is_empty() {
+            return;
+        }
         let whole = a.distance(b).max(1.0);
-        for (road, along) in self.land.crossings(town, a, b) {
-            let when =
-                self.now as f32 + seconds * self.land.on_road(road, along).distance(a) / whole;
-            for i in 0..self.driving[town as usize].len() {
-                let d = self.driving[town as usize][i];
-                let Some(t) = self.beings[d as usize].trip.as_ref().filter(|t| !t.held) else {
-                    continue;
-                };
-                let total: f32 = t.legs.iter().map(|l| l.length()).sum();
-                let mut before = 0.0;
-                let mut passes = None;
-                for l in &t.legs {
+        let now_f = self.now as f32;
+        let window = 12.0 * self.rules.mishaps;
+        let mut cross_times = Vec::with_capacity(crossings.len());
+        let mut min_road = u32::MAX;
+        let mut max_road = 0_u32;
+        for (road, along) in crossings {
+            let when = now_f + seconds * self.land.on_road(road, along).distance(a) / whole;
+            min_road = min_road.min(road);
+            max_road = max_road.max(road);
+            cross_times.push((road, along, when));
+        }
+        let cross_by_road = if cross_times.len() > 8 {
+            let mut order: Vec<(u32, usize)> = cross_times
+                .iter()
+                .enumerate()
+                .map(|(ci, &(road, _, _))| (road, ci))
+                .collect();
+            order.sort_unstable();
+            order
+        } else {
+            Vec::new()
+        };
+        let mut last_pass: Vec<(usize, f32)> = Vec::new();
+        let mut hits: Vec<(usize, usize, Id)> = Vec::new();
+        let driving = &self.driving[town as usize];
+        for (di, &d) in driving.iter().enumerate() {
+            let Some(t) = self.beings[d as usize].trip.as_ref().filter(|t| !t.held) else {
+                continue;
+            };
+            last_pass.clear();
+            let mut before = 0.0_f32;
+            for l in &t.legs {
+                if l.road >= min_road && l.road <= max_road {
                     let (low, high) = (l.s0.min(l.s1), l.s0.max(l.s1));
-                    if l.road == road && (low..=high).contains(&along) {
-                        passes = Some(before + (along - l.s0).abs());
+                    let mut record = |ci: usize, along: f32| {
+                        if (low..=high).contains(&along) {
+                            let m = before + (along - l.s0).abs();
+                            if let Some(entry) = last_pass.iter_mut().find(|e| e.0 == ci) {
+                                entry.1 = m;
+                            } else {
+                                last_pass.push((ci, m));
+                            }
+                        }
+                    };
+                    if cross_by_road.is_empty() {
+                        for (ci, &(road, along, _)) in cross_times.iter().enumerate() {
+                            if road == l.road {
+                                record(ci, along);
+                            }
+                        }
+                    } else {
+                        let start = cross_by_road.partition_point(|&(r, _)| r < l.road);
+                        for &(_, ci) in &cross_by_road[start..] {
+                            let (road, along, _) = cross_times[ci];
+                            if road != l.road {
+                                break;
+                            }
+                            record(ci, along);
+                        }
                     }
-                    before += l.length();
                 }
-                let Some(m) = passes else { continue };
-                let car = t.left as f32 + (t.arrive - t.left) as f32 * m / total.max(1.0);
-                if (car - when).abs() < 12.0 * self.rules.mishaps
-                    && self.rng.chance(0.25 + 0.4 * dark(self.now))
-                {
-                    self.hit_animal(d, id);
-                    return;
+                before += l.length();
+            }
+            if last_pass.is_empty() {
+                continue;
+            }
+            let total = before.max(1.0);
+            let span = (t.arrive - t.left) as f32;
+            let left = t.left as f32;
+            for &(ci, m) in &last_pass {
+                let car = left + span * m / total;
+                if (car - cross_times[ci].2).abs() < window {
+                    hits.push((ci, di, d));
                 }
+            }
+        }
+        if hits.is_empty() {
+            return;
+        }
+        hits.sort_unstable_by_key(|&(ci, di, _)| (ci, di));
+        let chance = 0.25 + 0.4 * dark(self.now);
+        for (_, _, d) in hits {
+            if self.rng.chance(chance) {
+                self.hit_animal(d, id);
+                return;
             }
         }
     }
@@ -892,6 +978,212 @@ impl World {
             self.struck(driver, Blow::new(How::Car, hit), None, e);
             self.who_mut(driver).car_broken = true;
             self.mend_cars(driver, None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod wave6_tests {
+    use super::*;
+
+    fn first_two_people(w: &World, town: u16) -> (Id, Id, PlaceId) {
+        let mut people = (0..w.beings.len() as Id)
+            .filter(|&i| w.beings[i as usize].alive && w.beings[i as usize].town == town && w.is_person(i));
+        let a = people.next().unwrap();
+        let b = people.next().unwrap();
+        let here = w.beings[a as usize].at;
+        (a, b, here)
+    }
+
+    fn ref_after_fight(
+        w: &mut World,
+        [a, b]: [Id; 2],
+        won: Id,
+        [small, bad]: [f32; 2],
+        blows: &[(Id, Blow)],
+        here: PlaceId,
+        why: EventId,
+    ) {
+        let lost = if won == a { b } else { a };
+        let e = w.note(What::Fought, a, Some(b), Some(here), why, 0);
+        for (id, from, by) in [(lost, won, bad), (won, lost, small)] {
+            w.weakens(id, by, Some(from), e);
+            for (_, blow) in blows.iter().filter(|b| b.0 == id) {
+                if w.beings[id as usize].alive {
+                    w.wounds(id, *blow, Some(from), e);
+                }
+            }
+        }
+        for (x, y) in [(a, b), (b, a)] {
+            if w.beings[x as usize].alive {
+                w.warm(x, y, -0.2, e);
+                let now = w.now;
+                let t = w.who_mut(x).tie_mut(y);
+                t.foes = true;
+                t.fought = now;
+            }
+        }
+        w.spill(Spot::At(here), Stuff::Blood, 400.0 * bad, e, Some(won));
+        let seen = w.witnesses(here, a, b);
+        let dead = !w.beings[lost as usize].alive;
+        if dead || seen.iter().any(|_| w.rng.unit() < 0.16) {
+            w.report(
+                seen.first().copied().unwrap_or(b),
+                e,
+                here,
+                a,
+                true,
+                if dead { 40.0 } else { 1.0 },
+                12_000,
+            );
+        }
+        if w.beings[lost as usize].alive && w.beings[lost as usize].health < 0.45 {
+            w.somebody_helps(lost, &seen, here, e);
+        }
+    }
+
+    fn ref_cross_roads(w: &mut World, id: Id, a: Vec2, b: Vec2, seconds: f32) {
+        let town = w.beings[id as usize].town;
+        let Soul::Animal(s) = w.beings[id as usize].soul else {
+            return;
+        };
+        if w.driving[town as usize].is_empty() || s.flies() {
+            return;
+        }
+        let whole = a.distance(b).max(1.0);
+        for (road, along) in w.land.crossings(town, a, b) {
+            let when =
+                w.now as f32 + seconds * w.land.on_road(road, along).distance(a) / whole;
+            for i in 0..w.driving[town as usize].len() {
+                let d = w.driving[town as usize][i];
+                let Some(t) = w.beings[d as usize].trip.as_ref().filter(|t| !t.held) else {
+                    continue;
+                };
+                let total: f32 = t.legs.iter().map(|l| l.length()).sum();
+                let mut before = 0.0;
+                let mut passes = None;
+                for l in &t.legs {
+                    let (low, high) = (l.s0.min(l.s1), l.s0.max(l.s1));
+                    if l.road == road && (low..=high).contains(&along) {
+                        passes = Some(before + (along - l.s0).abs());
+                    }
+                    before += l.length();
+                }
+                let Some(m) = passes else { continue };
+                let car = t.left as f32 + (t.arrive - t.left) as f32 * m / total.max(1.0);
+                if (car - when).abs() < 12.0 * w.rules.mishaps
+                    && w.rng.chance(0.25 + 0.4 * dark(w.now))
+                {
+                    w.hit_animal(d, id);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn ref_far_crash(w: &mut World, id: Id) {
+        let town = w.beings[id as usize].town as usize;
+        let mine: Vec<u32> = w.beings[id as usize]
+            .trip
+            .iter()
+            .flat_map(|t| t.legs.iter().map(|l| l.road))
+            .collect();
+        let other = w.driving[town].iter().copied().find(|&o| {
+            o != id
+                && w.is_person(o)
+                && w.beings[o as usize]
+                    .trip
+                    .as_ref()
+                    .is_some_and(|t| t.legs.iter().any(|l| mine.contains(&l.road)))
+        });
+        let staged = w.beings[id as usize]
+            .trip
+            .as_ref()
+            .is_some_and(|t| t.staged);
+        match other {
+            Some(o) if staged => {
+                let speed = w.rng.range(3.0, 7.0);
+                w.crash(o, Some(id), speed, true, None);
+            }
+            None if staged => w.arrive(id),
+            _ => {
+                let speed = w.rng.range(4.0, 16.0);
+                w.crash(id, other, speed, false, None);
+            }
+        }
+    }
+
+    #[test]
+    fn after_fight_single_pass_matches_legacy_including_overflow() {
+        let mut w1 = World::small(11);
+        let (a, b, here) = first_two_people(&w1, 0);
+        // Interleaved blows including > 8 blows targeting `won` (a).
+        let mut blows = Vec::new();
+        for k in 0..10 {
+            blows.push((a, Blow::new(How::Fist, 0.02 + k as f32 * 0.005)));
+            if k % 2 == 0 {
+                blows.push((b, Blow::new(How::Fist, 0.05)));
+            }
+        }
+        let mut w2 = w1.clone();
+        w1.after_fight([a, b], a, [0.08, 0.24], &blows, here, 0);
+        ref_after_fight(&mut w2, [a, b], a, [0.08, 0.24], &blows, here, 0);
+        assert_eq!(w1.rng.bits(), w2.rng.bits());
+        assert_eq!(w1.book.events.len(), w2.book.events.len());
+        assert_eq!(
+            w1.beings[a as usize].health.to_bits(),
+            w2.beings[a as usize].health.to_bits()
+        );
+        assert_eq!(
+            w1.beings[b as usize].health.to_bits(),
+            w2.beings[b as usize].health.to_bits()
+        );
+        assert_eq!(w1.beings[a as usize].alive, w2.beings[a as usize].alive);
+        assert_eq!(w1.beings[b as usize].alive, w2.beings[b as usize].alive);
+    }
+
+    #[test]
+    fn cross_roads_and_far_crash_match_legacy_bit_exactly() {
+        let mut base = World::small(7);
+        base.advance(7 * HOUR + 30 * MINUTE);
+        let animal = (0..base.beings.len() as Id)
+            .find(|&i| {
+                base.beings[i as usize].alive
+                    && matches!(base.beings[i as usize].soul, Soul::Animal(s) if !s.flies())
+            })
+            .expect("expected ground animal");
+        let town = base.beings[animal as usize].town;
+        let p0 = base.land.towns[town as usize].places.start;
+        let p1 = base.land.towns[town as usize].places.end.saturating_sub(1);
+        let a = base.land.places[p0 as usize].pos;
+        let b = base.land.places[p1 as usize].pos;
+
+        let mut w1 = base.clone();
+        let mut w2 = base.clone();
+        w1.cross_roads(animal, a, b, 600.0);
+        ref_cross_roads(&mut w2, animal, a, b, 600.0);
+        assert_eq!(w1.rng.bits(), w2.rng.bits());
+        assert_eq!(w1.book.events.len(), w2.book.events.len());
+        assert_eq!(
+            w1.beings[animal as usize].alive,
+            w2.beings[animal as usize].alive
+        );
+
+        let driver = (0..base.driving.len())
+            .flat_map(|t| base.driving[t].iter().copied())
+            .next();
+        if let Some(d) = driver {
+            let mut c1 = base.clone();
+            let mut c2 = base;
+            c1.far_crash(d);
+            ref_far_crash(&mut c2, d);
+            assert_eq!(c1.rng.bits(), c2.rng.bits());
+            assert_eq!(c1.book.events.len(), c2.book.events.len());
+            assert_eq!(
+                c1.beings[d as usize].health.to_bits(),
+                c2.beings[d as usize].health.to_bits()
+            );
+            assert_eq!(c1.beings[d as usize].alive, c2.beings[d as usize].alive);
         }
     }
 }

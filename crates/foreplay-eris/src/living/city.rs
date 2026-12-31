@@ -503,6 +503,35 @@ fn queued_arrives_pop(arrives: &[Household]) -> u64 {
     arrives.iter().map(|h| h.movers.len() as u64).sum()
 }
 
+fn step_cohort_slice(
+    base: usize,
+    slice: &mut [Quarter],
+    target_day: u32,
+    target_time: Time,
+    homes: usize,
+) -> (Vec<PendingDelta>, u64, u64) {
+    let mut local_deltas = Vec::new();
+    let mut wb = 0u64;
+    let mut wd = 0u64;
+    for (offset, q) in slice.iter_mut().enumerate() {
+        let State::Cohort(s) = &mut q.state else {
+            continue;
+        };
+        // Never rewind quarters already at or ahead of `target_day`.
+        if s.day_stamp >= target_day {
+            continue;
+        }
+        let b0 = s.births_total;
+        let d0 = s.deaths_total;
+        step_bg_quarter(base + offset, s, target_day, &mut local_deltas);
+        wb = wb.saturating_add(s.births_total - b0);
+        wd = wd.saturating_add(s.deaths_total - d0);
+        q.now = q.now.max(target_time);
+        q.report = cohort_report(s, q.report.worth, homes, queued_arrives_pop(&q.arrives));
+    }
+    (local_deltas, wb, wd)
+}
+
 fn cohort_report(s: &CohortQuarterSummary, worth: f32, homes: usize, queued_pop: u64) -> Report {
     let people = s.living.saturating_add(queued_pop).min(u64::from(u32::MAX)) as u32;
     let work_cap = working_age(&s.age_buckets);
@@ -1842,6 +1871,7 @@ impl City {
 
         // 1. Demote departing Open -> Cohort losslessly (calling `w.watch(None)` first).
         let mut departing: Vec<(usize, bool, CohortQuarterSummary, Box<World>)> = Vec::new();
+        let mut all_leaving: Vec<Household> = Vec::new();
         for i in 0..self.quarters.len() {
             let is_open = matches!(self.quarters[i].state, State::Open(_));
             if is_open && !self.is_near(&self.quarters[i]) {
@@ -1853,10 +1883,12 @@ impl City {
                 };
                 w.watch(None);
                 let mut arrives = std::mem::take(&mut q.arrives);
-                let arrived_pop: u64 = arrives.iter().map(|h| h.movers.len() as u64).sum();
+                let arrived_pop = queued_arrives_pop(&arrives);
                 for h in arrives.drain(..) {
                     w.comes_in(h);
                 }
+                let mut leaving = std::mem::take(&mut w.leaving);
+                let moved_out_pop = queued_arrives_pop(&leaving);
                 let q_now = w.now;
                 let rep = w.quarter_report();
                 let dirty_land = q.dirty_land;
@@ -1873,7 +1905,7 @@ impl City {
                 );
                 let mut next = summarize_world(&w, prev.as_ref(), seed);
                 if let Some(p) = prev {
-                    let diff = i128::from(next.living)
+                    let diff = i128::from(next.living.saturating_add(moved_out_pop))
                         - i128::from(p.living.saturating_add(arrived_pop));
                     tt.record_pop_diff(&mut next, diff, newcomers);
                 }
@@ -1882,6 +1914,7 @@ impl City {
                 } else {
                     tt.partial_day_skip.remove(&i);
                 }
+                all_leaving.append(&mut leaving);
                 departing.push((i, dirty_land, next, w));
             }
         }
@@ -1960,58 +1993,72 @@ impl City {
             {
                 self.pool = Some(WorkerPool::new(wanted));
             }
-            let hydrated: Vec<(usize, CohortQuarterSummary, u64, u64, EventId, Report, Box<World>)> =
-                run_parallel(
-                    self.pool.as_mut(),
-                    entering,
-                    self.cores,
-                    move |mut job| {
-                        let land = ground.land(job.q_idx);
-                        let rt = ground.route_table(job.q_idx, &land);
-                        let mut w = hydrate_cohort_world(
-                            land,
-                            rules,
-                            &job.summary,
-                            job.snap.as_ref(),
-                            &job.deltas,
-                            city_now,
-                        );
-                        w.route_table = rt;
-                        let arrived_pop: u64 =
-                            job.arrives.iter().map(|h| h.movers.len() as u64).sum();
-                        for h in job.arrives.drain(..) {
-                            w.comes_in(h);
-                        }
-                        apply_world_accelerators(
-                            &mut w,
-                            turbo,
-                            env_phase_wheel,
-                            rumor_ring,
-                            routine_macros,
-                            far_wildlife_lod,
-                        );
-                        let pre_cursor = world_last_event_id(&w);
-                        if city_now > w.now {
-                            w.advance(city_now - w.now);
-                        }
-                        let newcomers = count_newcomers_since(&w, pre_cursor);
-                        let cur_cursor = world_last_event_id(&w);
-                        let rep = w.quarter_report();
-                        (
-                            job.q_idx,
-                            job.summary,
-                            arrived_pop,
-                            newcomers,
-                            cur_cursor,
-                            rep,
-                            Box::new(w),
-                        )
-                    },
-                );
+            let hydrated: Vec<(
+                usize,
+                CohortQuarterSummary,
+                u64,
+                u64,
+                u64,
+                EventId,
+                Report,
+                Box<World>,
+                Vec<Household>,
+            )> = run_parallel(
+                self.pool.as_mut(),
+                entering,
+                self.cores,
+                move |mut job| {
+                    let land = ground.land(job.q_idx);
+                    let rt = ground.route_table(job.q_idx, &land);
+                    let mut w = hydrate_cohort_world(
+                        land,
+                        rules,
+                        &job.summary,
+                        job.snap.as_ref(),
+                        &job.deltas,
+                        city_now,
+                    );
+                    w.route_table = rt;
+                    let arrived_pop = queued_arrives_pop(&job.arrives);
+                    for h in job.arrives.drain(..) {
+                        w.comes_in(h);
+                    }
+                    apply_world_accelerators(
+                        &mut w,
+                        turbo,
+                        env_phase_wheel,
+                        rumor_ring,
+                        routine_macros,
+                        far_wildlife_lod,
+                    );
+                    let pre_cursor = world_last_event_id(&w);
+                    if city_now > w.now {
+                        w.advance(city_now - w.now);
+                    }
+                    let leaving = std::mem::take(&mut w.leaving);
+                    let moved_out_pop = queued_arrives_pop(&leaving);
+                    let newcomers = count_newcomers_since(&w, pre_cursor);
+                    let cur_cursor = world_last_event_id(&w);
+                    let rep = w.quarter_report();
+                    (
+                        job.q_idx,
+                        job.summary,
+                        arrived_pop,
+                        moved_out_pop,
+                        newcomers,
+                        cur_cursor,
+                        rep,
+                        Box::new(w),
+                        leaving,
+                    )
+                },
+            );
             let tt = self.two_tier.as_mut().expect("checked two_tier");
-            for (i, prev, arrived_pop, newcomers, cur_cursor, rep, w) in hydrated {
+            for (i, prev, arrived_pop, moved_out_pop, newcomers, cur_cursor, rep, w, mut leaving) in
+                hydrated
+            {
                 let mut next = summarize_world(&w, Some(&prev), prev.seed);
-                let diff = i128::from(next.living)
+                let diff = i128::from(next.living.saturating_add(moved_out_pop))
                     - i128::from(prev.living.saturating_add(arrived_pop));
                 tt.record_pop_diff(&mut next, diff, newcomers);
                 tt.live_meta.insert(i, next);
@@ -2021,8 +2068,12 @@ impl City {
                 q.report = rep;
                 q.dirty_land = false;
                 q.state = State::Open(w);
+                all_leaving.append(&mut leaving);
             }
         }
+
+        // Route emigrants drained during demotion and hydration catch-up without loss.
+        self.route_leaving(all_leaving);
 
         // 3. Apply watch region to every currently Open quarter.
         for q in &mut self.quarters {
@@ -2363,8 +2414,21 @@ impl City {
             }
         }
 
+        self.route_leaving(all_leaving);
+    }
+
+    /// Routes drained emigrants (`w.leaving`) from Open, demoted, or just-hydrated
+    /// quarters to their destinations without dropping households or breaking conservation.
+    fn route_leaving(&mut self, all_leaving: Vec<Household>) {
+        if all_leaving.is_empty() {
+            return;
+        }
         self.moves += all_leaving.len() as u64;
         let cur_day = self.now / DAY;
+        let homes = match &self.ground {
+            Ground::Grown { homes, .. } => *homes,
+            Ground::Given(_) => 150,
+        };
         for h in all_leaving {
             let from = h.from as usize;
             let to = h.to as usize;
@@ -2386,8 +2450,9 @@ impl City {
                     meta.total_money_cents = money;
                 }
             } else if matches!(self.quarters[to].state, State::Cohort(_)) {
-                // Move funds out of `from`'s outside purse into the Cohort destination
-                // so global and per-quarter wealth remain strictly conserved.
+                // Move funds out of `from` into the Cohort destination so global
+                // and per-quarter wealth remain strictly conserved.
+                let pop_i32 = moved_pop.min(i32::MAX as u64) as i32;
                 if let State::Open(src_w) = &mut self.quarters[from].state {
                     let target_src = src_w.all_money().saturating_sub(moved_money);
                     set_world_total_money(src_w, target_src);
@@ -2396,8 +2461,11 @@ impl City {
                     {
                         meta.total_money_cents = src_w.all_money();
                     }
+                } else if let State::Cohort(src_s) = &mut self.quarters[from].state {
+                    // `from` was demoted in the same watch call: keep its Cohort
+                    // total conserved with the funds credited to `to`.
+                    src_s.total_money_cents = src_s.total_money_cents.saturating_sub(moved_money);
                 }
-                let pop_i32 = moved_pop.min(i32::MAX as u64) as i32;
                 let tt = self.two_tier.as_mut().expect("checked two_tier");
                 if let Some(prev_head) = tt.live_meta.get(&from).map(|m| m.delta_log_head) {
                     let head = tt.push_delta(
@@ -2406,6 +2474,22 @@ impl City {
                     );
                     if let Some(meta) = tt.live_meta.get_mut(&from) {
                         meta.delta_log_head = head;
+                    }
+                } else if let State::Cohort(src_s) = &mut self.quarters[from].state {
+                    let prev_head = src_s.delta_log_head;
+                    let head = tt.push_delta(
+                        prev_head,
+                        CausalDelta::new(cur_day, DeltaKind::MigrationOut, -pop_i32, -moved_money),
+                    );
+                    src_s.delta_log_head = head;
+                    // Snapshot folded in `watch_two_tier` step 1 already recorded
+                    // `What::MovedAway`; advance its cursor so revisit never replays
+                    // a duplicate chronicle event while `hydrate_unfolded_snapshot`
+                    // still reconciles `total_money_cents`.
+                    if let Some(snap) = tt.snapshots.get_mut(&from)
+                        && snap.delta_head == prev_head
+                    {
+                        snap.delta_head = head;
                     }
                 }
                 let h_from = h.from;
@@ -2427,10 +2511,6 @@ impl City {
                 );
                 dest_s.delta_log_head = head;
                 let dest_summary = *dest_s;
-                let homes = match &self.ground {
-                    Ground::Grown { homes, .. } => *homes,
-                    Ground::Given(_) => 150,
-                };
                 self.quarters[to].arrives.push(h);
                 let queued_pop = queued_arrives_pop(&self.quarters[to].arrives);
                 self.quarters[to].report =
@@ -2455,146 +2535,106 @@ impl City {
 
         // Apply partial-day skip alignments first (deterministic across 1-core and N-core):
         // quarters demoted mid-day advance `day_stamp` without double-stepping a full 24h day.
-        if let Some(tt) = self.two_tier.as_mut() {
-            let aligned: Vec<usize> = tt
-                .partial_day_skip
-                .iter()
-                .filter_map(|(&qi, &skip_day)| (skip_day == target_day).then_some(qi))
-                .collect();
-            for qi in aligned {
-                tt.partial_day_skip.remove(&qi);
-                let q = &mut self.quarters[qi];
+        if let Some(tt) = self.two_tier.as_mut()
+            && !tt.partial_day_skip.is_empty()
+        {
+            let quarters = &mut self.quarters;
+            tt.partial_day_skip.retain(|&qi, &mut skip_day| {
+                if skip_day != target_day {
+                    return true;
+                }
+                let q = &mut quarters[qi];
                 if let State::Cohort(s) = &mut q.state
                     && s.day_stamp < target_day
                 {
                     s.day_stamp = target_day;
                     q.now = q.now.max(target_time);
-                    q.report = cohort_report(s, q.report.worth, homes, queued_arrives_pop(&q.arrives));
+                    q.report =
+                        cohort_report(s, q.report.worth, homes, queued_arrives_pop(&q.arrives));
                 }
-            }
+                false
+            });
         }
 
-        let eligible_count = self
-            .quarters
-            .iter()
-            .filter(|q| matches!(q.state, State::Cohort(s) if s.day_stamp < target_day))
-            .count();
-        if eligible_count == 0 {
+        let total_quarters = self.quarters.len();
+        if total_quarters == 0 {
             if let Some(tt) = self.two_tier.as_mut() {
                 tt.cohort_day = target_day;
             }
             return;
         }
-        let workers = resolve_cores(self.cores).min(eligible_count);
+        let workers = resolve_cores(self.cores).min(total_quarters);
 
-        if workers < 2 || eligible_count < 64 {
-            let mut pending: Vec<PendingDelta> = Vec::new();
-            let mut total_births = 0u64;
-            let mut total_deaths = 0u64;
-            for (q_idx, q) in self.quarters.iter_mut().enumerate() {
-                let State::Cohort(s) = &mut q.state else {
-                    continue;
-                };
-                // Never rewind quarters already at or ahead of `target_day`.
-                if s.day_stamp >= target_day {
-                    continue;
-                }
-                let b0 = s.births_total;
-                let d0 = s.deaths_total;
-                step_bg_quarter(q_idx, s, target_day, &mut pending);
-                total_births = total_births.saturating_add(s.births_total - b0);
-                total_deaths = total_deaths.saturating_add(s.deaths_total - d0);
-                q.now = q.now.max(target_time);
-                q.report = cohort_report(s, q.report.worth, homes, queued_arrives_pop(&q.arrives));
-            }
+        let (total_births, total_deaths) = if workers < 2 || total_quarters < 64 {
+            let (deltas, wb, wd) =
+                step_cohort_slice(0, &mut self.quarters, target_day, target_time, homes);
             let tt = self.two_tier.as_mut().expect("checked two_tier");
-            tt.delta_log.reserve(pending.len());
-            tt.delta_prev.reserve(pending.len());
-            for p in pending {
-                let qi = p.quarter as usize;
-                if let State::Cohort(s) = &mut self.quarters[qi].state {
-                    let head = tt.push_delta(s.delta_log_head, p.delta);
-                    s.delta_log_head = head;
+            if !deltas.is_empty() {
+                tt.delta_log.reserve(deltas.len());
+                tt.delta_prev.reserve(deltas.len());
+                for p in deltas {
+                    let qi = p.quarter as usize;
+                    if let State::Cohort(s) = &mut self.quarters[qi].state {
+                        let head = tt.push_delta(s.delta_log_head, p.delta);
+                        s.delta_log_head = head;
+                    }
                 }
             }
-            tt.total_births = tt.total_births.saturating_add(total_births);
-            tt.total_deaths = tt.total_deaths.saturating_add(total_deaths);
-            tt.expected_pop = tt
-                .expected_pop
-                .saturating_add(total_births)
-                .saturating_sub(total_deaths);
-            tt.cohort_day = target_day;
-            return;
-        }
-
-        // Parallel Tier-1 Cohort stepping via persistent WorkerPool with deterministic
-        // ascending quarter chunking and merge order (1-core == N-core bit-exact).
-        let chunk_size = eligible_count.div_ceil(workers);
-        let mut chunks: Vec<Vec<(usize, CohortQuarterSummary)>> = Vec::with_capacity(workers);
-        let mut cur_chunk = Vec::with_capacity(chunk_size);
-        for (q_idx, q) in self.quarters.iter().enumerate() {
-            if let State::Cohort(s) = q.state
-                && s.day_stamp < target_day
-            {
-                cur_chunk.push((q_idx, s));
-                if cur_chunk.len() >= chunk_size {
-                    chunks.push(cur_chunk);
-                    cur_chunk = Vec::with_capacity(chunk_size);
+            (wb, wd)
+        } else {
+            // Parallel in-place Tier-1 Cohort stepping over disjoint quarter slices via
+            // `std::thread::scope`: zero summary copies, zero `Vec<Vec<_>>` chunk buffers,
+            // and deterministic ascending quarter merge order (1-core == N-core bit-exact).
+            let chunk_size = total_quarters.div_ceil(workers);
+            let chunk_results: Vec<(Vec<PendingDelta>, u64, u64)> = std::thread::scope(|scope| {
+                let mut chunks = self.quarters.chunks_mut(chunk_size);
+                let first_slice = chunks.next().expect("non-empty quarters");
+                let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+                for (i, slice) in chunks.enumerate() {
+                    let base = (i + 1) * chunk_size;
+                    handles.push(
+                        scope.spawn(move || {
+                            step_cohort_slice(base, slice, target_day, target_time, homes)
+                        }),
+                    );
                 }
-            }
-        }
-        if !cur_chunk.is_empty() {
-            chunks.push(cur_chunk);
-        }
-
-        let wanted = workers.min(chunks.len());
-        if wanted >= 2
-            && self
-                .pool
-                .as_ref()
-                .is_none_or(|p| p.max_workers < wanted)
-        {
-            self.pool = Some(WorkerPool::new(wanted));
-        }
-
-        let done: Vec<(Vec<(usize, CohortQuarterSummary)>, Vec<PendingDelta>, u64, u64)> =
-            run_parallel(self.pool.as_mut(), chunks, self.cores, move |mut chunk| {
-                let mut local_deltas = Vec::with_capacity(chunk.len());
-                let mut wb = 0u64;
-                let mut wd = 0u64;
-                for (q_idx, s) in &mut chunk {
-                    let b0 = s.births_total;
-                    let d0 = s.deaths_total;
-                    step_bg_quarter(*q_idx, s, target_day, &mut local_deltas);
-                    wb = wb.saturating_add(s.births_total - b0);
-                    wd = wd.saturating_add(s.deaths_total - d0);
+                let mut out = Vec::with_capacity(handles.len() + 1);
+                out.push(step_cohort_slice(
+                    0,
+                    first_slice,
+                    target_day,
+                    target_time,
+                    homes,
+                ));
+                for h in handles {
+                    out.push(h.join().expect("cohort day worker panicked"));
                 }
-                (chunk, local_deltas, wb, wd)
+                out
             });
 
-        let pending_total: usize = done.iter().map(|(_, d, _, _)| d.len()).sum();
-        let tt = self.two_tier.as_mut().expect("checked two_tier");
-        tt.delta_log.reserve(pending_total);
-        tt.delta_prev.reserve(pending_total);
-        let mut total_births = 0u64;
-        let mut total_deaths = 0u64;
-        for (chunk, deltas, wb, wd) in done {
-            total_births = total_births.saturating_add(wb);
-            total_deaths = total_deaths.saturating_add(wd);
-            for (q_idx, s) in chunk {
-                let q = &mut self.quarters[q_idx];
-                q.now = q.now.max(target_time);
-                q.report = cohort_report(&s, q.report.worth, homes, queued_arrives_pop(&q.arrives));
-                q.state = State::Cohort(s);
+            let pending_total: usize = chunk_results.iter().map(|(d, _, _)| d.len()).sum();
+            let tt = self.two_tier.as_mut().expect("checked two_tier");
+            if pending_total > 0 {
+                tt.delta_log.reserve(pending_total);
+                tt.delta_prev.reserve(pending_total);
             }
-            for p in deltas {
-                let qi = p.quarter as usize;
-                if let State::Cohort(s) = &mut self.quarters[qi].state {
-                    let head = tt.push_delta(s.delta_log_head, p.delta);
-                    s.delta_log_head = head;
+            let mut births = 0u64;
+            let mut deaths = 0u64;
+            for (deltas, wb, wd) in chunk_results {
+                births = births.saturating_add(wb);
+                deaths = deaths.saturating_add(wd);
+                for p in deltas {
+                    let qi = p.quarter as usize;
+                    if let State::Cohort(s) = &mut self.quarters[qi].state {
+                        let head = tt.push_delta(s.delta_log_head, p.delta);
+                        s.delta_log_head = head;
+                    }
                 }
             }
-        }
+            (births, deaths)
+        };
+
+        let tt = self.two_tier.as_mut().expect("checked two_tier");
         tt.total_births = tt.total_births.saturating_add(total_births);
         tt.total_deaths = tt.total_deaths.saturating_add(total_deaths);
         tt.expected_pop = tt
@@ -2629,7 +2669,6 @@ impl City {
             dirty_land: bool,
             state: State,
             arrives: Vec<Household>,
-            report: Report,
             outer: bool,
             weight: usize,
         }
@@ -2666,7 +2705,6 @@ impl City {
                 dirty_land: q.dirty_land || was_open,
                 state,
                 arrives,
-                report: q.report,
                 outer: ground.is_outer_quarter(i),
                 weight,
             });
@@ -2747,22 +2785,19 @@ impl City {
                 }
                 let leaving = std::mem::take(&mut w.leaving);
                 let q_now = w.now;
-                let (report, state, dirty_land) = if job.is_near {
-                    (job.report, State::Open(w), job.dirty_land)
-                } else if resident {
+                if !job.is_near && resident {
                     w.watch(None);
-                    let t_rep = profile.then(Instant::now);
-                    let rep = w.quarter_report();
-                    if let Some(t) = t_rep {
-                        prof.report_ns += t.elapsed().as_nanos() as u64;
-                    }
-                    (rep, State::Resident(w), job.dirty_land)
+                }
+                let t_rep = profile.then(Instant::now);
+                let report = w.quarter_report();
+                if let Some(t) = t_rep {
+                    prof.report_ns += t.elapsed().as_nanos() as u64;
+                }
+                let (state, dirty_land) = if job.is_near {
+                    (State::Open(w), job.dirty_land)
+                } else if resident {
+                    (State::Resident(w), job.dirty_land)
                 } else {
-                    let t_rep = profile.then(Instant::now);
-                    let rep = w.quarter_report();
-                    if let Some(t) = t_rep {
-                        prof.report_ns += t.elapsed().as_nanos() as u64;
-                    }
                     let (folded, land, ft) =
                         with_fold_scratch(|sc| w.fold_profiled_with(profile, sc));
                     if !job.dirty_land {
@@ -2773,7 +2808,7 @@ impl City {
                     prof.deflate_ns += ft.deflate_ns;
                     prof.plain_bytes += ft.plain_bytes;
                     prof.folded_bytes += ft.folded_bytes;
-                    (rep, State::Folded(folded), false)
+                    (State::Folded(folded), false)
                 };
                 prof.quarters += 1;
                 LiveOut {
@@ -2821,13 +2856,15 @@ impl City {
     /// Cents in the whole city and what it owes the rest of the country. It never
     /// changes, whoever moves where.
     pub fn all_money(&self) -> i64 {
-        (0..self.quarters.len())
-            .map(|i| match &self.quarters[i].state {
+        let mut total = 0i128;
+        for (i, q) in self.quarters.iter().enumerate() {
+            total += i128::from(match &q.state {
                 State::Open(w) | State::Resident(w) => w.all_money(),
                 State::Cohort(s) => s.total_money_cents,
                 State::Folded(_) => self.read(i).all_money(),
-            })
-            .sum()
+            });
+        }
+        total.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
     }
 }
 
@@ -4318,5 +4355,127 @@ mod tests {
             meta.age_buckets
         );
         assert!(city.conservation_invariants().is_exact());
+    }
+}
+
+#[cfg(test)]
+mod wave6_tests {
+    use super::*;
+
+    #[test]
+    fn demotion_and_hydration_catchup_preserve_emigrants_without_fake_deaths() {
+        let mut city = City::two_tier(101, 4_000, 150);
+        city.cores = 1;
+        let q0_centre = city.quarters[0].centre;
+        let q1_centre = city.quarters[1].centre;
+        city.watch(Some((q0_centre, 0.0)));
+        let pop_before = city.people();
+        let money_before = city.all_money();
+
+        let moved_count = {
+            let w0 = city.open(0).unwrap();
+            let (a, b) = w0.couples()[0];
+            w0.who_mut(b).home = w0.who(a).home;
+            let count = 1 + u64::from(w0.with(a).is_some());
+            w0.move_out(a, 1, Push::Up, 0);
+            count
+        };
+
+        // Demote immediately without calling `advance()` so `w.leaving` must be
+        // drained during demotion rather than dropped into the snapshot.
+        city.watch(None);
+        assert_eq!(city.moves, 1, "emigrant household dropped on demotion");
+        assert_eq!(city.people(), pop_before);
+        assert_eq!(city.all_money(), money_before);
+        assert_eq!(
+            queued_arrives_pop(&city.quarters[1].arrives),
+            moved_count,
+            "destination quarter missing queued movers after demotion"
+        );
+        let after_demote = city.conservation_invariants();
+        assert!(after_demote.is_exact(), "demotion drift: {after_demote:?}");
+        assert_eq!(after_demote.pop_err, 0);
+        assert_eq!(after_demote.total_deaths, 0);
+
+        // Advance the clock while q1 is Cohort, then hydrate q1 so catch-up runs
+        // `w.advance(city_now - w.now)` and drains any emitted `w.leaving`.
+        city.advance(HOUR);
+        city.watch(Some((q1_centre, 0.0)));
+        assert!(city.quarters[1].arrives.is_empty());
+        assert!(city.open(1).unwrap().leaving.is_empty());
+        let after_hydrate = city.conservation_invariants();
+        assert!(after_hydrate.is_exact(), "hydrate drift: {after_hydrate:?}");
+        assert_eq!(after_hydrate.pop_err, 0);
+        // Any delta in living count during the 1-hour catch-up advance must be
+        // accounted for by balanced birth/death/newcomer counters, never by a
+        // dropped emigrant.
+        assert!(after_hydrate.ledger_balanced);
+    }
+
+    #[test]
+    fn non_two_tier_live_updates_near_quarter_report() {
+        let mut city = City::new(17, 4, 30);
+        city.cores = 1;
+        let q0_centre = city.quarters[0].centre;
+        city.watch(Some((q0_centre, 0.0)));
+
+        let stale_people = city.quarters[0].report.people;
+        let live_report = {
+            let w0 = city.open(0).unwrap();
+            let (a, b) = w0.couples()[0];
+            w0.who_mut(b).home = w0.who(a).home;
+            w0.move_out(a, 1, Push::Up, 0);
+            w0.quarter_report()
+        };
+        assert_ne!(stale_people, live_report.people);
+
+        let now = city.now;
+        city.live(&[0], |_| now, false);
+        assert_eq!(city.quarters[0].report.people, live_report.people);
+        assert_eq!(city.quarters[0].report.posts, live_report.posts);
+        assert_eq!(city.view[0].people, live_report.people);
+        assert_eq!(city.view[0].posts, live_report.posts);
+    }
+
+    #[test]
+    fn all_money_avoids_intermediate_i64_overflow() {
+        let mut city = City::two_tier(9, 1_000, 150);
+        assert!(city.quarters.len() >= 3);
+        for (idx, q) in city.quarters.iter_mut().enumerate() {
+            let State::Cohort(s) = &mut q.state else {
+                unreachable!("fresh two_tier city must be Cohort");
+            };
+            s.total_money_cents = match idx {
+                0 => i64::MAX,
+                1 => 100,
+                2 => -100,
+                _ => 0,
+            };
+        }
+        assert_eq!(city.all_money(), i64::MAX);
+    }
+
+    #[test]
+    fn step_cohorts_day_single_vs_multi_core_parity() {
+        let run = |cores: usize| {
+            let mut city = City::two_tier(314, 25_000, 150);
+            assert!(
+                city.quarters.len() >= 64,
+                "expected >= 64 Cohort quarters to exercise parallel slice path"
+            );
+            city.cores = cores;
+            city.advance(5 * DAY);
+            let chk = city.conservation_invariants();
+            assert!(chk.is_exact(), "cores={cores} drift: {chk:?}");
+            (city.state_hash(), chk, city.all_money(), city.people())
+        };
+        let (h1, c1, m1, p1) = run(1);
+        let (h4, c4, m4, p4) = run(4);
+        assert_eq!(h1, h4, "1-core vs 4-core state_hash mismatch");
+        assert_eq!(m1, m4);
+        assert_eq!(p1, p4);
+        assert_eq!(c1.total_births, c4.total_births);
+        assert_eq!(c1.total_deaths, c4.total_deaths);
+        assert_eq!(c1.total_living, c4.total_living);
     }
 }

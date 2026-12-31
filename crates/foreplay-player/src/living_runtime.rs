@@ -21,6 +21,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevy_math::{EulerRot, Quat, Vec3};
+use foreplay_eris::society::{
+    AcousticBroadcast, CrowdAcousticProfile, DualCultureField, PersonaTraits,
+};
 use foreplay_motion::crowd_instinct::{CrowdAgentSnapshot, VitalStepSummary};
 use foreplay_motion::instinct::{IN as INSTINCT_IN_DIM, Instinct, ask as encode_biped_instinct_input};
 use foreplay_motion::openxr_face::{Fpxr68Clip, OpenXr68};
@@ -32,12 +35,31 @@ use foreplay_motion::{
 
 // Keep `living_runtime` locked to `InstinctCrowdGpuRunner`'s exact 18-dim contract.
 const _: () = assert!(INSTINCT_IN_DIM == foreplay_render::instinct_crowd_gpu::INSTINCT_IN_DIM);
+use foreplay_persona::society_face_bridge::{
+    SocietyAcousticPacket, SocietyCrowdProfile, SocietyDualCulture, SocietyPersonaCue,
+    SocietyTraitProfile, apply_society_cue_to_face, evaluate_society_persona_cue,
+};
 use foreplay_persona::{
     LivingFaceTickOutput, LivingPersonaFace, LivingVitalsInput, SpectralSkinEvaluation,
     SpectralSkinInput, evaluate_spectral_skin,
 };
 use foreplay_sim::SimLivingSnapshot;
 use foreplay_skin::{Drive, Physique, Surroundings, Vitals};
+
+// Compile-time ABI parity guards between `foreplay-eris::society` and
+// `foreplay-persona::society_face_bridge` zero-alloc POD mirrors.
+const _: () = assert!(
+    std::mem::size_of::<SocietyDualCulture>() == std::mem::size_of::<DualCultureField>()
+);
+const _: () = assert!(
+    std::mem::size_of::<SocietyCrowdProfile>() == std::mem::size_of::<CrowdAcousticProfile>()
+);
+const _: () = assert!(
+    std::mem::size_of::<SocietyTraitProfile>() == std::mem::size_of::<PersonaTraits>()
+);
+const _: () = assert!(
+    std::mem::size_of::<SocietyAcousticPacket>() == std::mem::size_of::<AcousticBroadcast>()
+);
 
 const CROWD_PENDING_STARTER_SOURCE: &str = "player-living-crowd-pending-starter";
 
@@ -111,6 +133,121 @@ pub struct LivingPlayerFrame {
     pub active_bus_count: usize,
     /// Number of scalar outputs written into the actor's pre-allocated bus buffer.
     pub bus_output_scalars: usize,
+}
+
+/// Combined zero-alloc output of stepping a [`LivingPersonaFace`] from live
+/// society climate inputs via `foreplay_persona::society_face_bridge`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SocietyFaceStepReceipt {
+    /// Derived society persona cue (viseme, delivery, voice cue, gait cycle & urgency).
+    pub cue: SocietyPersonaCue,
+    /// Resulting facial muscle activations, dermal physiology, and 8-band spectral skin output.
+    pub face_output: LivingFaceTickOutput,
+}
+
+/// Lossless zero-alloc conversion from [`DualCultureField`] into its POD mirror
+/// [`SocietyDualCulture`].
+#[inline]
+#[must_use]
+pub const fn society_dual_culture_from_eris(dual: &DualCultureField) -> SocietyDualCulture {
+    SocietyDualCulture {
+        channels: dual.channels,
+    }
+}
+
+/// Lossless zero-alloc conversion from [`CrowdAcousticProfile`] into its POD mirror
+/// [`SocietyCrowdProfile`].
+#[inline]
+#[must_use]
+pub const fn society_crowd_profile_from_eris(
+    profile: &CrowdAcousticProfile,
+) -> SocietyCrowdProfile {
+    SocietyCrowdProfile {
+        total_people: profile.total_people,
+        happy: profile.happy,
+        angry: profile.angry,
+        panic: profile.panic,
+        mourn: profile.mourn,
+        density: profile.density,
+        distance_m: profile.distance_m,
+        ambient_db_spl: profile.ambient_db_spl,
+    }
+}
+
+/// Lossless zero-alloc conversion from [`PersonaTraits`] into its POD mirror
+/// [`SocietyTraitProfile`].
+#[inline]
+#[must_use]
+pub const fn society_trait_profile_from_eris(traits: PersonaTraits) -> SocietyTraitProfile {
+    SocietyTraitProfile {
+        skepticism: traits.skepticism,
+        social: traits.social,
+        status: traits.status,
+        impulsive: traits.impulsive,
+        town: traits.town,
+        salt: traits.salt,
+    }
+}
+
+/// Lossless zero-alloc conversion from [`AcousticBroadcast`] into its POD mirror
+/// [`SocietyAcousticPacket`].
+#[inline]
+#[must_use]
+pub const fn society_acoustic_packet_from_eris(
+    packet: &AcousticBroadcast,
+) -> SocietyAcousticPacket {
+    SocietyAcousticPacket {
+        meme_id: packet.meme_id,
+        town: packet.town,
+        effort_code: packet.effort_code,
+        barge_in: packet.barge_in,
+        range_m: packet.range_m,
+        headline_bytes: packet.headline_bytes,
+        headline_len: packet.headline_len,
+        viseme_hints: packet.viseme_hints,
+    }
+}
+
+/// Zero-alloc bridge forwarding POD `society_face_bridge` climate inputs into a
+/// live [`LivingPersonaFace`], updating FACS muscles, viseme lip-lock, dermal
+/// flush/sweat/pallor, 8-band spectral skin, and returning the gait/voice cue.
+#[must_use]
+pub fn step_living_face_from_society(
+    dual: &SocietyDualCulture,
+    profile: &SocietyCrowdProfile,
+    traits: SocietyTraitProfile,
+    heard: Option<&SocietyAcousticPacket>,
+    face: &mut LivingPersonaFace,
+    dt_s: f32,
+) -> SocietyFaceStepReceipt {
+    let cue = evaluate_society_persona_cue(dual, profile, traits, heard);
+    let face_output = apply_society_cue_to_face(&cue, face, dt_s);
+    SocietyFaceStepReceipt { cue, face_output }
+}
+
+/// Zero-alloc convenience bridge converting live `foreplay_eris::society` values
+/// into POD `society_face_bridge` mirrors and stepping `face`.
+#[must_use]
+pub fn step_living_face_from_eris_society(
+    dual: &DualCultureField,
+    profile: &CrowdAcousticProfile,
+    traits: PersonaTraits,
+    heard: Option<&AcousticBroadcast>,
+    face: &mut LivingPersonaFace,
+    dt_s: f32,
+) -> SocietyFaceStepReceipt {
+    let pod_dual = society_dual_culture_from_eris(dual);
+    let pod_profile = society_crowd_profile_from_eris(profile);
+    let pod_traits = society_trait_profile_from_eris(traits);
+    let pod_heard = heard.map(society_acoustic_packet_from_eris);
+    step_living_face_from_society(
+        &pod_dual,
+        &pod_profile,
+        pod_traits,
+        pod_heard.as_ref(),
+        face,
+        dt_s,
+    )
 }
 
 /// Full `MPL-2.0` living character actor for `foreplay-player`.
@@ -420,6 +557,35 @@ impl LivingPlayerActor {
         let ar = self.sim_snapshot.arousal;
 
         self.finish_step(dt, eff, fr, ar, speech_visemes)
+    }
+
+    /// Steps this actor's [`LivingPersonaFace`] directly from POD
+    /// `society_face_bridge` climate inputs (FACS, viseme, gait, dermal
+    /// flush/sweat/pallor, and 8-band spectral skin) with zero allocations.
+    #[must_use]
+    pub fn step_face_from_society(
+        &mut self,
+        dual: &SocietyDualCulture,
+        profile: &SocietyCrowdProfile,
+        traits: SocietyTraitProfile,
+        heard: Option<&SocietyAcousticPacket>,
+        dt_s: f32,
+    ) -> SocietyFaceStepReceipt {
+        step_living_face_from_society(dual, profile, traits, heard, &mut self.face, dt_s)
+    }
+
+    /// Steps this actor's [`LivingPersonaFace`] directly from live
+    /// `foreplay_eris::society` values via zero-alloc POD mirror conversion.
+    #[must_use]
+    pub fn step_face_from_eris_society(
+        &mut self,
+        dual: &DualCultureField,
+        profile: &CrowdAcousticProfile,
+        traits: PersonaTraits,
+        heard: Option<&AcousticBroadcast>,
+        dt_s: f32,
+    ) -> SocietyFaceStepReceipt {
+        step_living_face_from_eris_society(dual, profile, traits, heard, &mut self.face, dt_s)
     }
 
     fn finish_step(
@@ -2100,6 +2266,205 @@ mod tests {
         assert_ne!(inputs[0], first_frame_vec0, "gait inputs must evolve across steps");
         assert!(runtime.latest_crowd_body_outputs().iter().all(|v| v.is_finite()));
         assert!(runtime.latest_crowd_body_outputs().iter().any(|&v| v != 0.0));
+    }
+
+    #[test]
+    fn society_face_bridge_modulates_calm_vs_barge_in_and_sanitizes_degenerate_inputs() {
+        use foreplay_eris::society::{
+            AcousticRing, HostIncident, MemeKind, OutletKind, SimpleRoadGraph, SocietyState,
+            SupplyLedger,
+        };
+        use foreplay_persona::crowd_lod::GAIT_BRISK_WALK;
+        use foreplay_persona::face_cast::default_cast_member;
+        use foreplay_persona::society_face_bridge::MAX_VISEME_ID;
+
+        let graph = SimpleRoadGraph::ring(8, 2);
+        let mut society =
+            SocietyState::new(&graph, SupplyLedger::new(100_000, 50_000, 50_000, 200));
+        let _ = society.media.broadcast(
+            0,
+            MemeKind::Cultural,
+            OutletKind::Radio,
+            u32::MAX,
+            "Harbor festival music at the plaza",
+        );
+        let _ = society.media.broadcast(
+            0,
+            MemeKind::ProductAd,
+            OutletKind::Ad,
+            u32::MAX,
+            "Fresh warm bread at the market",
+        );
+        let _ = society.report_incident(
+            &graph,
+            HostIncident::Crash {
+                edge: 1,
+                driver: 10,
+                severity_u8: 250,
+            },
+            None,
+        );
+        let _ = society.report_incident(
+            &graph,
+            HostIncident::Fire {
+                edge: 3,
+                severity_u8: 255,
+            },
+            None,
+        );
+        let _ = society.report_incident(
+            &graph,
+            HostIncident::RoadBlock {
+                edge: 5,
+                severity_u8: 240,
+            },
+            None,
+        );
+        for (edge, headline) in [(7, "Bridge is totally safe"), (1, "No delays at all")] {
+            let id = society
+                .media
+                .broadcast(1, MemeKind::Rumor, OutletKind::Eristagram, edge, headline)
+                .expect("rumor broadcast should fit");
+            assert!(society.media.repeat_broadcast(id, 10));
+            assert!(society.media.apply_reality_check(id, 1.0));
+        }
+
+        let calm_dual = society.town_dual_culture(0);
+        let calm_profile = society.town_acoustic_profile(&graph, 0, 200, 15.0);
+        let alert_dual = society.town_dual_culture(1);
+        let alert_profile = society.town_acoustic_profile(&graph, 1, 800, 6.0);
+        let mut ring = AcousticRing::new();
+        assert!(society.collect_acoustics(1, &mut ring) >= 3);
+        let shout = ring.as_slice()[0];
+        assert!(shout.barge_in);
+        let traits = PersonaTraits {
+            skepticism: 60,
+            social: 190,
+            status: 150,
+            impulsive: 160,
+            town: 0,
+            salt: 1,
+        };
+
+        let starter = FaceInstinct::train_default_starter();
+        let mut calm_face = LivingPersonaFace::new(default_cast_member(), starter.clone(), 42);
+        let mut alert_face = LivingPersonaFace::new(default_cast_member(), starter, 42);
+
+        let mut calm_receipt = None;
+        let mut alert_receipt = None;
+        for _ in 0..24 {
+            calm_receipt = Some(step_living_face_from_eris_society(
+                &calm_dual,
+                &calm_profile,
+                traits,
+                None,
+                &mut calm_face,
+                1.0 / 30.0,
+            ));
+            alert_receipt = Some(step_living_face_from_eris_society(
+                &alert_dual,
+                &alert_profile,
+                traits,
+                Some(&shout),
+                &mut alert_face,
+                1.0 / 30.0,
+            ));
+        }
+        let calm = calm_receipt.expect("calm society face receipt");
+        let alert = alert_receipt.expect("alert society face receipt");
+
+        assert!(!calm.cue.barge_in_alert);
+        assert!(alert.cue.barge_in_alert);
+        assert_eq!(calm.cue.viseme_id, 0);
+        assert!((1..=MAX_VISEME_ID).contains(&alert.cue.viseme_id));
+        assert_eq!(alert.cue.gait_cycle, GAIT_BRISK_WALK);
+        assert_ne!(calm.cue.gait_cycle, GAIT_BRISK_WALK);
+        assert!(alert.cue.gait_urgency > calm.cue.gait_urgency + 0.45);
+        assert!(alert.face_output.skin.blush_intensity > calm.face_output.skin.blush_intensity + 0.2);
+        assert!(
+            alert.face_output.spectral_skin.erythema_index
+                > calm.face_output.spectral_skin.erythema_index + 0.05
+        );
+        let tension = |out: &LivingFaceTickOutput| -> f32 {
+            let m = &out.muscles;
+            0.5 * (m.corrugator[0] + m.corrugator[1])
+                + 0.5 * (m.frontalis_inner[0] + m.frontalis_inner[1])
+                + 0.5 * (m.levator_palpebrae[0] + m.levator_palpebrae[1])
+                + 0.5 * (m.risorius[0] + m.risorius[1])
+                + 0.5 * (m.lip_tighten[0] + m.lip_tighten[1])
+        };
+        assert!(tension(&alert.face_output) > tension(&calm.face_output) + 0.4);
+
+        let bad_dual = SocietyDualCulture {
+            channels: [
+                f32::NAN,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                -0.0,
+                f32::NAN,
+                f32::INFINITY,
+                -5.0,
+                f32::NAN,
+            ],
+        };
+        let bad_profile = SocietyCrowdProfile {
+            total_people: u32::MAX,
+            happy: -0.0,
+            angry: f32::NAN,
+            panic: f32::INFINITY,
+            mourn: f32::NEG_INFINITY,
+            density: f32::NAN,
+            distance_m: f32::NEG_INFINITY,
+            ambient_db_spl: f32::NAN,
+        };
+        let bad_pkt = SocietyAcousticPacket {
+            meme_id: u32::MAX,
+            town: u16::MAX,
+            effort_code: u8::MAX,
+            barge_in: true,
+            range_m: f32::NAN,
+            headline_bytes: [0xFF; 96],
+            headline_len: u8::MAX,
+            viseme_hints: [u8::MAX, 200, 15, 0, 10, 0, 0, 0],
+        };
+        let mut actor = LivingPlayerActor::default();
+        for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.0, -1.0] {
+            let bad = actor.step_face_from_society(
+                &bad_dual,
+                &bad_profile,
+                society_trait_profile_from_eris(traits),
+                Some(&bad_pkt),
+                bad_dt,
+            );
+            for v in [
+                bad.cue.culture_affinity,
+                bad.cue.gait_urgency,
+                bad.cue.vitals.heart_bpm,
+                bad.cue.vitals.flush,
+                bad.cue.vitals.sweat,
+                bad.cue.skin.heart_rate_bpm,
+                bad.cue.skin.adrenaline,
+                bad.cue.skin.exertion_sweat,
+                bad.cue.skin.blush_intensity,
+            ] {
+                assert!(v.is_finite(), "non-finite cue field after dt={bad_dt}: {v}");
+                if v == 0.0 {
+                    assert!(!v.is_sign_negative(), "negative zero cue field after dt={bad_dt}");
+                }
+            }
+            assert!(bad.face_output.dermal_flush.is_finite());
+            assert!(bad.face_output.dermal_sweat.is_finite());
+            assert!(bad.face_output.pallor.is_finite());
+            assert!(bad.face_output.muscles.jaw_open.is_finite());
+            assert!(bad.face_output.context.to_array().iter().all(|v| v.is_finite()));
+            assert!(
+                bad.face_output
+                    .spectral_skin
+                    .albedo_rgb
+                    .iter()
+                    .all(|v| v.is_finite())
+            );
+        }
     }
 
     fn build_test_fpxr68_bytes(frames: &[[f32; 68]], fps: f32) -> Vec<u8> {

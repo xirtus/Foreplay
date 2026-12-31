@@ -17,6 +17,7 @@ use foreplay_eris::society::{
 use std::time::Instant;
 
 const DAYS_PER_QUARTER: u32 = 90;
+const NO_EDGE: u32 = u32::MAX;
 const MAX_DOLLAR_MAGNITUDE_CENTS: f64 = 1.0e15;
 const MAX_CLI_QUARTERS: u32 = 100_000;
 const MAX_CLI_FORECAST_QUARTERS: u32 = 100_000;
@@ -435,68 +436,72 @@ fn build_event_schedule(seed: u64, count: u32, forecast_days: u32) -> EventSched
     EventSchedule::from_vec(events)
 }
 
-fn build_town_media(schedule: &EventSchedule) -> TownMedia {
+/// Maps a schedule event index to a road-edge ID while reserving `NO_EDGE`
+/// (`u32::MAX`) as `TownMedia`'s town-wide sentinel so overflowing indices
+/// never alias the sentinel.
+fn event_edge_id(idx: usize) -> Option<u32> {
+    u32::try_from(idx).ok().filter(|&edge| edge != NO_EDGE)
+}
+
+fn build_town_media(schedule: &EventSchedule) -> (TownMedia, u32) {
     let mut media = TownMedia::new();
+    let mut dropped = 0u32;
     for (idx, ev) in schedule.as_slice().iter().enumerate() {
-        let edge = u32::try_from(idx).unwrap_or(u32::MAX);
-        match ev.kind {
+        let (kind, outlet, edge, headline) = match ev.kind {
             RareEventKind::MajorCrash => {
-                let _ = media.broadcast(
-                    0,
+                let Some(edge) = event_edge_id(idx) else {
+                    dropped = dropped.saturating_add(1);
+                    continue;
+                };
+                (
                     MemeKind::TrafficAlert,
                     OutletKind::Radio,
                     edge,
                     format!("Major crash on day {} - emergency units dispatched", ev.day),
-                );
+                )
             }
             RareEventKind::Shortage { units } => {
-                let _ = media.broadcast(
-                    0,
+                let Some(edge) = event_edge_id(idx) else {
+                    dropped = dropped.saturating_add(1);
+                    continue;
+                };
+                (
                     MemeKind::SupplyAlert,
                     OutletKind::Radio,
                     edge,
                     format!("Supply shortage of {units} units on day {}", ev.day),
-                );
+                )
             }
-            RareEventKind::Birth => {
-                let _ = media.broadcast(
-                    0,
-                    MemeKind::News,
-                    OutletKind::Newspaper,
-                    u32::MAX,
-                    format!("Birth recorded in town on day {}", ev.day),
-                );
-            }
-            RareEventKind::MigrationIn { people } => {
-                let _ = media.broadcast(
-                    0,
-                    MemeKind::News,
-                    OutletKind::Newspaper,
-                    u32::MAX,
-                    format!("{people} newcomers arrived on day {}", ev.day),
-                );
-            }
-            RareEventKind::Death => {
-                let _ = media.broadcast(
-                    0,
-                    MemeKind::Rumor,
-                    OutletKind::Eristagram,
-                    u32::MAX,
-                    format!("Community mourns loss on day {}", ev.day),
-                );
-            }
-            RareEventKind::MigrationOut { people } => {
-                let _ = media.broadcast(
-                    0,
-                    MemeKind::Rumor,
-                    OutletKind::Eristagram,
-                    u32::MAX,
-                    format!("{people} residents moved away on day {}", ev.day),
-                );
-            }
+            RareEventKind::Birth => (
+                MemeKind::News,
+                OutletKind::Newspaper,
+                NO_EDGE,
+                format!("Birth recorded in town on day {}", ev.day),
+            ),
+            RareEventKind::MigrationIn { people } => (
+                MemeKind::News,
+                OutletKind::Newspaper,
+                NO_EDGE,
+                format!("{people} newcomers arrived on day {}", ev.day),
+            ),
+            RareEventKind::Death => (
+                MemeKind::Rumor,
+                OutletKind::Eristagram,
+                NO_EDGE,
+                format!("Community mourns loss on day {}", ev.day),
+            ),
+            RareEventKind::MigrationOut { people } => (
+                MemeKind::Rumor,
+                OutletKind::Eristagram,
+                NO_EDGE,
+                format!("{people} residents moved away on day {}", ev.day),
+            ),
+        };
+        if media.broadcast(0, kind, outlet, edge, headline).is_none() {
+            dropped = dropped.saturating_add(1);
         }
     }
-    media
+    (media, dropped)
 }
 
 fn fmt_json_f64(v: f64, decimals: usize) -> String {
@@ -534,7 +539,7 @@ fn run_society(args: &[String]) -> Result<(), String> {
 
     let forecast_days = cfg.forecast.saturating_mul(DAYS_PER_QUARTER);
     let schedule = build_event_schedule(cfg.seed, cfg.events, forecast_days);
-    let media = build_town_media(&schedule);
+    let (media, media_dropped) = build_town_media(&schedule);
     let active_memes = media.total_active();
     let barge_in_count = u32::try_from(media.barge_in_count(0)).unwrap_or(u32::MAX);
     let people_u32 = u32::try_from(total_population).unwrap_or(u32::MAX);
@@ -637,7 +642,8 @@ fn run_society(args: &[String]) -> Result<(), String> {
                 "\"media\":{{",
                 "\"active_memes\":{},",
                 "\"barge_in_count\":{},",
-                "\"ambient_db_spl\":{}",
+                "\"ambient_db_spl\":{},",
+                "\"media_dropped\":{}",
                 "}}",
                 "}}"
             ),
@@ -685,6 +691,7 @@ fn run_society(args: &[String]) -> Result<(), String> {
             active_memes,
             barge_in_count,
             fmt_json_f64(f64::from(acoustics.ambient_db_spl), 2),
+            media_dropped,
         );
         println!("{out}");
     } else {
@@ -715,13 +722,68 @@ fn run_society(args: &[String]) -> Result<(), String> {
             diff.delta_incidents
         );
         println!(
-            "  media:  active_memes={} barge_in={} active_load={} ambient_db={}",
+            "  media:  active_memes={} barge_in={} dropped={} active_load={} ambient_db={}",
             active_memes,
             barge_in_count,
+            media_dropped,
             fmt_json_f64(f64::from(ambient.active_load()), 4),
             fmt_json_f64(f64::from(acoustics.ambient_db_spl), 2)
         );
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_eris::society::MAX_ACTIVE_MEMES;
+
+    #[test]
+    fn build_town_media_reports_dropped_mixed_events() {
+        // Fill all MAX_ACTIVE_MEMES (32) slots with breaking interrupts, then
+        // append 8 non-interrupt rumors that cannot evict active alerts.
+        let mut events = Vec::with_capacity(40);
+        for i in 0..32u32 {
+            let kind = match i % 4 {
+                0 => RareEventKind::MajorCrash,
+                1 => RareEventKind::Birth,
+                2 => RareEventKind::Shortage { units: 1 + (i % 5) },
+                _ => RareEventKind::MigrationIn {
+                    people: 1 + (i % 3),
+                },
+            };
+            events.push(RareEvent { day: i + 1, kind });
+        }
+        for i in 0..8u32 {
+            let kind = if i % 2 == 0 {
+                RareEventKind::Death
+            } else {
+                RareEventKind::MigrationOut {
+                    people: 1 + (i % 2),
+                }
+            };
+            events.push(RareEvent { day: 33 + i, kind });
+        }
+        let schedule = EventSchedule::from_vec(events);
+        let (media, dropped) = build_town_media(&schedule);
+        assert_eq!(media.total_active(), MAX_ACTIVE_MEMES);
+        assert_eq!(dropped, 8);
+        assert_eq!(media.barge_in_count(0), MAX_ACTIVE_MEMES);
+
+        // Also confirm a dense deterministic schedule drops overflow rumors.
+        let dense = build_event_schedule(42, 60, 360);
+        let (dense_media, dense_dropped) = build_town_media(&dense);
+        assert_eq!(dense_media.total_active(), MAX_ACTIVE_MEMES);
+        assert!(dense_dropped > 0);
+    }
+
+    #[test]
+    fn event_edge_id_never_aliases_no_edge_sentinel() {
+        assert_eq!(event_edge_id(0), Some(0));
+        assert_eq!(event_edge_id((NO_EDGE - 1) as usize), Some(NO_EDGE - 1));
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(event_edge_id(NO_EDGE as usize), None);
+        assert_eq!(event_edge_id(usize::MAX), None);
+    }
 }
