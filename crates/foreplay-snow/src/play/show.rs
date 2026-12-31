@@ -680,7 +680,8 @@ fn fight_setup(p: &mut Play, _: &mut [Vec3; 4]) {
     p.fight.demo = true;
     p.fight.goal = 99;
 }
-/// The shots follow what happens in this very fight, which is the same each time: Kenji scoops at 5.5 s,
+/// The shots follow what happened in this very fight in the film of 2026-12-31 (it is the same each time, until
+/// the snow or the rivals change; then look when they throw and move the shots): Kenji scoops at 5.5 s,
 /// Imani throws at 13.6 s and hits Kenji at 15.0 s, who throws back at 17.6 s; Signe takes new snow at 20.9 s.
 const FIGHT: &[Beat] = &[
     beat(
