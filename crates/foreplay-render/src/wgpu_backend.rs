@@ -628,6 +628,140 @@ impl HardwareCapabilities {
     }
 }
 
+/// Combined `SHADER_F16` and cross-OS HDR/VRR surface presentation capability summary.
+///
+/// Guards Metal-only EDR assumptions cleanly so Vulkan, DX12, OpenGL, and WebGPU backends select
+/// only formats and color spaces actually supported by their backend and surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HdrAndF16Support {
+    /// Active `wgpu::Backend` (`Metal`, `Vulkan`, `Dx12`, `Gl`, `BrowserWebGpu`, `Noop`).
+    pub backend: wgpu::Backend,
+    /// Whether `wgpu::Features::SHADER_F16` is enabled on the active device.
+    pub shader_f16: bool,
+    /// Whether the surface supports linear fp16 EDR/scRGB (`Rgba16Float` + `ExtendedSrgbLinear`).
+    pub supports_edr_or_scrgb_16f: bool,
+    /// Whether the surface supports HDR10 PQ (`Rgb10a2Unorm` + `Bt2100Pq`).
+    pub supports_hdr10_pq_10bit: bool,
+    /// Whether the surface supports uncapped/VRR `PresentMode::Immediate`.
+    pub supports_vrr_immediate: bool,
+    /// Whether the surface supports low-latency `PresentMode::Mailbox`.
+    pub supports_mailbox: bool,
+    /// Best recommended [`crate::zero_copy_viewport::DisplayOutputMode`] for this backend and surface.
+    pub recommended_output_mode: crate::zero_copy_viewport::DisplayOutputMode,
+    /// Best recommended [`crate::zero_copy_viewport::VrrPresentPreference`] for this surface.
+    pub recommended_vrr_preference: crate::zero_copy_viewport::VrrPresentPreference,
+}
+
+impl Default for HdrAndF16Support {
+    fn default() -> Self {
+        Self {
+            backend: wgpu::Backend::Noop,
+            shader_f16: false,
+            supports_edr_or_scrgb_16f: false,
+            supports_hdr10_pq_10bit: false,
+            supports_vrr_immediate: false,
+            supports_mailbox: false,
+            recommended_output_mode: crate::zero_copy_viewport::DisplayOutputMode::Sdr8,
+            recommended_vrr_preference: crate::zero_copy_viewport::VrrPresentPreference::Vsync,
+        }
+    }
+}
+
+impl HdrAndF16Support {
+    /// Compute cross-OS `SHADER_F16` + HDR/VRR capability support from device capabilities and
+    /// optional surface capabilities without assuming Metal-only behavior on Vulkan/DX12/WebGPU.
+    #[must_use]
+    pub fn from_capabilities(
+        hw: &HardwareCapabilities,
+        surface_caps: Option<&wgpu::SurfaceCapabilities>,
+    ) -> Self {
+        use crate::zero_copy_viewport::{DisplayOutputMode, VrrPresentPreference};
+
+        let shader_f16 =
+            hw.has_shader_f16 || hw.enabled_features.contains(wgpu::Features::SHADER_F16);
+        let native_hdr_backend = matches!(
+            hw.backend,
+            wgpu::Backend::Metal | wgpu::Backend::Vulkan | wgpu::Backend::Dx12
+        );
+
+        let (supports_edr_or_scrgb_16f, supports_hdr10_pq_10bit, supports_vrr_immediate, supports_mailbox) =
+            if let Some(caps) = surface_caps {
+                let edr_or_scrgb = native_hdr_backend
+                    && caps.format_capabilities.iter().any(|fc| {
+                        fc.format == wgpu::TextureFormat::Rgba16Float
+                            && fc
+                                .color_spaces
+                                .contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR)
+                    });
+                let hdr10_pq = native_hdr_backend
+                    && caps.format_capabilities.iter().any(|fc| {
+                        fc.format == wgpu::TextureFormat::Rgb10a2Unorm
+                            && fc
+                                .color_spaces
+                                .contains(wgpu::SurfaceColorSpaces::BT2100_PQ)
+                    });
+                let immediate = caps.present_modes.contains(&wgpu::PresentMode::Immediate);
+                let mailbox = caps.present_modes.contains(&wgpu::PresentMode::Mailbox);
+                (edr_or_scrgb, hdr10_pq, immediate, mailbox)
+            } else {
+                (false, false, false, false)
+            };
+
+        let recommended_output_mode = match hw.backend {
+            wgpu::Backend::Metal => {
+                if supports_edr_or_scrgb_16f {
+                    DisplayOutputMode::MacOsEdr16
+                } else if supports_hdr10_pq_10bit {
+                    DisplayOutputMode::Hdr10Pq10
+                } else {
+                    DisplayOutputMode::Sdr8
+                }
+            }
+            wgpu::Backend::Dx12 => {
+                if supports_edr_or_scrgb_16f {
+                    DisplayOutputMode::WindowsScRgb16
+                } else if supports_hdr10_pq_10bit {
+                    DisplayOutputMode::Hdr10Pq10
+                } else {
+                    DisplayOutputMode::Sdr8
+                }
+            }
+            wgpu::Backend::Vulkan => {
+                if supports_hdr10_pq_10bit {
+                    DisplayOutputMode::Hdr10Pq10
+                } else if supports_edr_or_scrgb_16f {
+                    DisplayOutputMode::WindowsScRgb16
+                } else {
+                    DisplayOutputMode::Sdr8
+                }
+            }
+            // Browser WebGPU, OpenGL, and Noop do not expose native Metal EDR or ST.2084 PQ.
+            wgpu::Backend::BrowserWebGpu | wgpu::Backend::Gl | wgpu::Backend::Noop => {
+                DisplayOutputMode::Sdr8
+            }
+        };
+
+        let recommended_vrr_preference = if supports_vrr_immediate {
+            VrrPresentPreference::VrrImmediate
+        } else if supports_mailbox {
+            VrrPresentPreference::LowLatencyMailbox
+        } else {
+            VrrPresentPreference::Vsync
+        };
+
+        Self {
+            backend: hw.backend,
+            shader_f16,
+            supports_edr_or_scrgb_16f,
+            supports_hdr10_pq_10bit,
+            supports_vrr_immediate,
+            supports_mailbox,
+            recommended_output_mode,
+            recommended_vrr_preference,
+        }
+    }
+}
+
 /// Offscreen rendering frame output with tightly-packed RGBA8 pixel data.
 #[derive(Clone, PartialEq, Debug)]
 pub struct HardwareFrameOutput {
@@ -1771,6 +1905,28 @@ impl WgpuRenderDevice {
     #[must_use]
     pub fn hardware_capabilities(&self) -> &HardwareCapabilities {
         &self.hardware_capabilities
+    }
+
+    /// Whether `wgpu::Features::SHADER_F16` is enabled on the active device.
+    #[must_use]
+    pub fn supports_shader_f16(&self) -> bool {
+        self.hardware_capabilities.has_shader_f16
+    }
+
+    /// Query combined `SHADER_F16` and cross-OS HDR/VRR surface presentation capabilities.
+    ///
+    /// Pass `Some(surface)` to probe live swapchain format/color-space and VRR capabilities;
+    /// pass `None` for headless/offscreen device capability inspection.
+    #[must_use]
+    pub fn query_hdr_and_f16_support(
+        &self,
+        surface: Option<&wgpu::Surface<'_>>,
+    ) -> HdrAndF16Support {
+        let surface_caps = match (surface, self.adapter.as_ref()) {
+            (Some(s), Some(adapter)) => Some(s.get_capabilities(adapter)),
+            _ => None,
+        };
+        HdrAndF16Support::from_capabilities(&self.hardware_capabilities, surface_caps.as_ref())
     }
 
     /// Access wgpu instance reference.
@@ -5416,5 +5572,88 @@ mod tests {
             ),
             HardwareTier::IntelXmxCoopVec
         );
+    }
+
+    #[test]
+    fn hdr_and_f16_support_guards_metal_vulkan_dx12_and_webgpu_backends() {
+        use crate::zero_copy_viewport::{DisplayOutputMode, VrrPresentPreference};
+
+        let hdr_caps = wgpu::SurfaceCapabilities {
+            formats: vec![
+                wgpu::TextureFormat::Bgra8UnormSrgb,
+                wgpu::TextureFormat::Rgba16Float,
+            ],
+            format_capabilities: vec![
+                wgpu::SurfaceFormatCapabilities {
+                    format: wgpu::TextureFormat::Bgra8UnormSrgb,
+                    color_spaces: wgpu::SurfaceColorSpaces::SRGB,
+                },
+                wgpu::SurfaceFormatCapabilities {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    color_spaces: wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR,
+                },
+                wgpu::SurfaceFormatCapabilities {
+                    format: wgpu::TextureFormat::Rgb10a2Unorm,
+                    color_spaces: wgpu::SurfaceColorSpaces::BT2100_PQ,
+                },
+            ],
+            present_modes: vec![
+                wgpu::PresentMode::Fifo,
+                wgpu::PresentMode::Mailbox,
+                wgpu::PresentMode::Immediate,
+            ],
+            alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+
+        let make_hw = |backend: wgpu::Backend, f16: bool| HardwareCapabilities {
+            backend,
+            has_shader_f16: f16,
+            enabled_features: if f16 {
+                wgpu::Features::SHADER_F16
+            } else {
+                wgpu::Features::empty()
+            },
+            ..HardwareCapabilities::default()
+        };
+
+        let metal = HdrAndF16Support::from_capabilities(
+            &make_hw(wgpu::Backend::Metal, true),
+            Some(&hdr_caps),
+        );
+        assert!(metal.shader_f16);
+        assert!(metal.supports_edr_or_scrgb_16f);
+        assert!(metal.supports_hdr10_pq_10bit);
+        assert_eq!(metal.recommended_output_mode, DisplayOutputMode::MacOsEdr16);
+        assert_eq!(
+            metal.recommended_vrr_preference,
+            VrrPresentPreference::VrrImmediate
+        );
+
+        let dx12 = HdrAndF16Support::from_capabilities(
+            &make_hw(wgpu::Backend::Dx12, true),
+            Some(&hdr_caps),
+        );
+        assert_eq!(dx12.recommended_output_mode, DisplayOutputMode::WindowsScRgb16);
+
+        let vulkan = HdrAndF16Support::from_capabilities(
+            &make_hw(wgpu::Backend::Vulkan, false),
+            Some(&hdr_caps),
+        );
+        assert!(!vulkan.shader_f16);
+        assert_eq!(vulkan.recommended_output_mode, DisplayOutputMode::Hdr10Pq10);
+
+        let webgpu = HdrAndF16Support::from_capabilities(
+            &make_hw(wgpu::Backend::BrowserWebGpu, false),
+            Some(&hdr_caps),
+        );
+        assert!(!webgpu.supports_edr_or_scrgb_16f);
+        assert!(!webgpu.supports_hdr10_pq_10bit);
+        assert_eq!(webgpu.recommended_output_mode, DisplayOutputMode::Sdr8);
+
+        let device = WgpuRenderDevice::new_or_fallback();
+        let headless = device.query_hdr_and_f16_support(None);
+        assert_eq!(headless.shader_f16, device.supports_shader_f16());
+        assert_eq!(headless.recommended_output_mode, DisplayOutputMode::Sdr8);
     }
 }

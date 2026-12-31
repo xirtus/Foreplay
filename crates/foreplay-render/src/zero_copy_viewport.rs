@@ -1,31 +1,380 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Zero-Copy `egui_wgpu` Native Texture Viewport Bridge & 120Hz `SurfaceSwapchainPresenter`.
 //!
 //! Provides `ZeroCopyViewportBridge` for binding GPU-resident textures directly into `egui_wgpu::Renderer`
 //! without CPU staging readbacks (enabling high-framerate 120Hz GUI rendering), and `SurfaceSwapchainPresenter`
-//! for standalone window swapchain lifecycle with low-latency Mailbox/Fifo selection and automatic
-//! `SurfaceError::Outdated`/`Lost` recovery.
+//! for standalone window swapchain lifecycle with opt-in cross-OS HDR10/PQ, macOS EDR, Windows scRGB,
+//! VRR (`Immediate`/`Mailbox`/`Fifo`) selection, and automatic `SurfaceError::Outdated`/`Lost` recovery.
 
 use crate::RenderHardwareError;
 
+/// Peak reference luminance in nits for SMPTE ST 2084 Perceptual Quantizer (PQ).
+pub const ST2084_PEAK_NITS: f32 = 10_000.0;
+
+/// SMPTE ST 2084 PQ constants (exact rational definitions).
+const ST2084_M1: f32 = 2610.0 / 16384.0;
+const ST2084_M2: f32 = (2523.0 / 4096.0) * 128.0;
+const ST2084_C1: f32 = 3424.0 / 4096.0;
+const ST2084_C2: f32 = (2413.0 / 4096.0) * 32.0;
+const ST2084_C3: f32 = (2392.0 / 4096.0) * 32.0;
+
+/// Opt-in display output encoding and pixel format for viewports and swapchains.
+///
+/// Defaults to [`Self::Sdr8`] for 100% backward compatibility with existing SDR paths.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum DisplayOutputMode {
+    /// Standard 8-bit SDR output (`Rgba8Unorm` viewport / sRGB swapchain).
+    #[default]
+    Sdr8,
+    /// macOS Extended Dynamic Range (`Rgba16Float`, linear `ExtendedSrgbLinear`, >1.0 headroom).
+    MacOsEdr16,
+    /// HDR10 10-bit Perceptual Quantizer (`Rgb10a2Unorm`, `Bt2100Pq`, SMPTE ST 2084 + BT.2020).
+    Hdr10Pq10,
+    /// Windows scRGB (`Rgba16Float`, linear `ExtendedSrgbLinear`, 1.0 = 80 nits SDR white).
+    WindowsScRgb16,
+}
+
+impl DisplayOutputMode {
+    /// Underlying `wgpu::TextureFormat` for this output mode.
+    #[inline]
+    #[must_use]
+    pub const fn texture_format(self) -> wgpu::TextureFormat {
+        match self {
+            Self::Sdr8 => wgpu::TextureFormat::Rgba8Unorm,
+            Self::MacOsEdr16 | Self::WindowsScRgb16 => wgpu::TextureFormat::Rgba16Float,
+            Self::Hdr10Pq10 => wgpu::TextureFormat::Rgb10a2Unorm,
+        }
+    }
+
+    /// Target `wgpu::SurfaceColorSpace` when configuring a swapchain in this mode.
+    #[inline]
+    #[must_use]
+    pub const fn surface_color_space(self) -> wgpu::SurfaceColorSpace {
+        match self {
+            Self::Sdr8 => wgpu::SurfaceColorSpace::Auto,
+            Self::MacOsEdr16 | Self::WindowsScRgb16 => {
+                wgpu::SurfaceColorSpace::ExtendedSrgbLinear
+            }
+            Self::Hdr10Pq10 => wgpu::SurfaceColorSpace::Bt2100Pq,
+        }
+    }
+
+    /// Surface color-space bitflag required to advertise support for this output mode.
+    #[inline]
+    #[must_use]
+    pub const fn required_surface_color_space_flag(self) -> wgpu::SurfaceColorSpaces {
+        match self {
+            Self::Sdr8 => wgpu::SurfaceColorSpaces::SRGB,
+            Self::MacOsEdr16 | Self::WindowsScRgb16 => {
+                wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR
+            }
+            Self::Hdr10Pq10 => wgpu::SurfaceColorSpaces::BT2100_PQ,
+        }
+    }
+
+    /// Optional alternate view formats compatible with this texture format.
+    #[inline]
+    #[must_use]
+    pub const fn view_formats(self) -> &'static [wgpu::TextureFormat] {
+        match self {
+            Self::Sdr8 => &[wgpu::TextureFormat::Rgba8UnormSrgb],
+            Self::MacOsEdr16 | Self::Hdr10Pq10 | Self::WindowsScRgb16 => &[],
+        }
+    }
+
+    /// Whether this mode targets high dynamic range (> 1.0 SDR white).
+    #[inline]
+    #[must_use]
+    pub const fn is_hdr(self) -> bool {
+        !matches!(self, Self::Sdr8)
+    }
+
+    /// Uncompressed texel byte stride for this output mode.
+    #[inline]
+    #[must_use]
+    pub const fn bytes_per_pixel(self) -> u32 {
+        match self {
+            Self::Sdr8 | Self::Hdr10Pq10 => 4,
+            Self::MacOsEdr16 | Self::WindowsScRgb16 => 8,
+        }
+    }
+}
+
+/// Opt-in variable refresh rate (VRR) / presentation latency policy.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum VrrPresentPreference {
+    /// Standard vsync (`AutoVsync` -> `Fifo`).
+    #[default]
+    Vsync,
+    /// Low-latency triple-buffered (`Mailbox` -> `AutoVsync` -> `Fifo`).
+    LowLatencyMailbox,
+    /// Uncapped / VRR tearing-capable (`Immediate` -> `Mailbox` -> `Fifo`).
+    VrrImmediate,
+}
+
+impl VrrPresentPreference {
+    /// Resolve the best supported `wgpu::PresentMode` with clean fallback to `Fifo`.
+    #[must_use]
+    pub fn resolve_present_mode(self, supported: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+        match self {
+            Self::VrrImmediate => {
+                if supported.contains(&wgpu::PresentMode::Immediate) {
+                    wgpu::PresentMode::Immediate
+                } else if supported.contains(&wgpu::PresentMode::Mailbox) {
+                    wgpu::PresentMode::Mailbox
+                } else {
+                    wgpu::PresentMode::Fifo
+                }
+            }
+            Self::LowLatencyMailbox => {
+                if supported.contains(&wgpu::PresentMode::Mailbox) {
+                    wgpu::PresentMode::Mailbox
+                } else if supported.contains(&wgpu::PresentMode::AutoVsync) {
+                    wgpu::PresentMode::AutoVsync
+                } else {
+                    wgpu::PresentMode::Fifo
+                }
+            }
+            Self::Vsync => {
+                if supported.contains(&wgpu::PresentMode::AutoVsync) {
+                    wgpu::PresentMode::AutoVsync
+                } else {
+                    wgpu::PresentMode::Fifo
+                }
+            }
+        }
+    }
+
+    /// Recommended maximum frame latency for this presentation preference.
+    #[inline]
+    #[must_use]
+    pub const fn desired_frame_latency(self) -> u32 {
+        match self {
+            Self::VrrImmediate | Self::LowLatencyMailbox => 1,
+            Self::Vsync => 2,
+        }
+    }
+}
+
+/// Resolved swapchain configuration derived from [`wgpu::SurfaceCapabilities`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedSurfaceOutput {
+    pub mode: DisplayOutputMode,
+    pub format: wgpu::TextureFormat,
+    pub color_space: wgpu::SurfaceColorSpace,
+    pub present_mode: wgpu::PresentMode,
+    pub desired_maximum_frame_latency: u32,
+    pub fell_back_to_sdr: bool,
+}
+
+/// Resolve an opt-in [`DisplayOutputMode`] and [`VrrPresentPreference`] against real
+/// [`wgpu::SurfaceCapabilities`], falling back cleanly to [`DisplayOutputMode::Sdr8`] whenever
+/// the surface lacks the requested HDR format or color space.
+#[must_use]
+pub fn resolve_surface_output(
+    caps: &wgpu::SurfaceCapabilities,
+    requested_mode: DisplayOutputMode,
+    vrr: VrrPresentPreference,
+) -> ResolvedSurfaceOutput {
+    let present_mode = vrr.resolve_present_mode(&caps.present_modes);
+    let desired_maximum_frame_latency = vrr.desired_frame_latency();
+
+    if requested_mode.is_hdr() {
+        let target_format = requested_mode.texture_format();
+        let required_cs = requested_mode.required_surface_color_space_flag();
+        let hdr_supported = caps
+            .format_capabilities
+            .iter()
+            .any(|fc| fc.format == target_format && fc.color_spaces.contains(required_cs));
+        if hdr_supported {
+            return ResolvedSurfaceOutput {
+                mode: requested_mode,
+                format: target_format,
+                color_space: requested_mode.surface_color_space(),
+                present_mode,
+                desired_maximum_frame_latency,
+                fell_back_to_sdr: false,
+            };
+        }
+    }
+
+    let sdr_format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(|f| f.is_srgb())
+        .or_else(|| caps.formats.first().copied())
+        .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
+
+    ResolvedSurfaceOutput {
+        mode: DisplayOutputMode::Sdr8,
+        format: sdr_format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
+        present_mode,
+        desired_maximum_frame_latency,
+        fell_back_to_sdr: requested_mode.is_hdr(),
+    }
+}
+
+/// SMPTE ST 2084 Perceptual Quantizer (PQ) OETF for a single linear luminance channel in nits
+/// (`0.0..=10_000.0` nits -> `0.0..=1.0`). Non-finite or negative values clamp cleanly to `0.0`.
+#[inline]
+#[must_use]
+pub fn st2084_pq_encode_channel(linear_nits: f32) -> f32 {
+    if !linear_nits.is_finite() || linear_nits <= 0.0 {
+        return 0.0;
+    }
+    let y = (linear_nits / ST2084_PEAK_NITS).clamp(0.0, 1.0);
+    let ym1 = y.powf(ST2084_M1);
+    let encoded = ((ST2084_C1 + ST2084_C2 * ym1) / (1.0 + ST2084_C3 * ym1)).powf(ST2084_M2);
+    if encoded.is_finite() {
+        encoded.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// SMPTE ST 2084 Perceptual Quantizer (PQ) inverse EOTF for a single PQ-encoded channel
+/// (`0.0..=1.0` -> `0.0..=10_000.0` linear nits). Non-finite or negative values clamp to `0.0`.
+#[inline]
+#[must_use]
+pub fn st2084_pq_decode_channel(pq: f32) -> f32 {
+    if !pq.is_finite() || pq <= 0.0 {
+        return 0.0;
+    }
+    let p = pq.clamp(0.0, 1.0);
+    let pm2 = p.powf(1.0 / ST2084_M2);
+    let num = (pm2 - ST2084_C1).max(0.0);
+    let den = (ST2084_C2 - ST2084_C3 * pm2).max(1e-12);
+    let decoded = (num / den).powf(1.0 / ST2084_M1) * ST2084_PEAK_NITS;
+    if decoded.is_finite() {
+        decoded.clamp(0.0, ST2084_PEAK_NITS)
+    } else {
+        0.0
+    }
+}
+
+/// SMPTE ST 2084 PQ OETF for RGB linear BT.2020 luminance in nits (`0.0..=10_000.0`).
+#[inline]
+#[must_use]
+pub fn st2084_pq_encode(linear_bt2020_nits: [f32; 3]) -> [f32; 3] {
+    [
+        st2084_pq_encode_channel(linear_bt2020_nits[0]),
+        st2084_pq_encode_channel(linear_bt2020_nits[1]),
+        st2084_pq_encode_channel(linear_bt2020_nits[2]),
+    ]
+}
+
+/// SMPTE ST 2084 PQ inverse EOTF for RGB PQ-encoded BT.2020 values (`0.0..=1.0` -> nits).
+#[inline]
+#[must_use]
+pub fn st2084_pq_decode(pq_bt2020: [f32; 3]) -> [f32; 3] {
+    [
+        st2084_pq_decode_channel(pq_bt2020[0]),
+        st2084_pq_decode_channel(pq_bt2020[1]),
+        st2084_pq_decode_channel(pq_bt2020[2]),
+    ]
+}
+
+/// Exact ITU-R BT.2087 linear Rec.709 / sRGB (D65) -> linear BT.2020 (D65) 3x3 gamut matrix.
+///
+/// Non-finite channels are sanitized to `0.0` so outputs are always finite.
+#[inline]
+#[must_use]
+pub fn linear_rec709_to_bt2020(rgb: [f32; 3]) -> [f32; 3] {
+    let r = if rgb[0].is_finite() { rgb[0] } else { 0.0 };
+    let g = if rgb[1].is_finite() { rgb[1] } else { 0.0 };
+    let b = if rgb[2].is_finite() { rgb[2] } else { 0.0 };
+    [
+        0.627_403_9 * r + 0.329_283_0 * g + 0.043_313_1 * b,
+        0.069_097_3 * r + 0.919_540_4 * g + 0.011_362_3 * b,
+        0.016_391_4 * r + 0.088_013_3 * g + 0.895_595_3 * b,
+    ]
+}
+
+/// Exact inverse ITU-R BT.2087 linear BT.2020 (D65) -> linear Rec.709 / sRGB (D65) 3x3 matrix.
+///
+/// Non-finite channels are sanitized to `0.0` so outputs are always finite.
+#[inline]
+#[must_use]
+pub fn linear_bt2020_to_rec709(rgb: [f32; 3]) -> [f32; 3] {
+    let r = if rgb[0].is_finite() { rgb[0] } else { 0.0 };
+    let g = if rgb[1].is_finite() { rgb[1] } else { 0.0 };
+    let b = if rgb[2].is_finite() { rgb[2] } else { 0.0 };
+    [
+        1.660_491_0 * r - 0.587_641_1 * g - 0.072_849_9 * b,
+        -0.124_550_5 * r + 1.132_899_9 * g - 0.008_349_4 * b,
+        -0.018_150_8 * r - 0.100_578_9 * g + 1.118_729_7 * b,
+    ]
+}
+
+/// Convert scene-linear Rec.709 RGB (where `1.0` equals `sdr_white_nits`, e.g., `80.0` or `203.0`)
+/// into BT.2020 SMPTE ST 2084 PQ (`0.0..=1.0`) suitable for `Rgb10a2Unorm` HDR10 output.
+#[inline]
+#[must_use]
+pub fn encode_linear_rec709_to_hdr10_pq(linear_rec709: [f32; 3], sdr_white_nits: f32) -> [f32; 3] {
+    let scale = if sdr_white_nits.is_finite() && sdr_white_nits > 0.0 {
+        sdr_white_nits
+    } else {
+        80.0
+    };
+    let bt2020 = linear_rec709_to_bt2020(linear_rec709);
+    st2084_pq_encode([bt2020[0] * scale, bt2020[1] * scale, bt2020[2] * scale])
+}
+
+/// Inverse of [`encode_linear_rec709_to_hdr10_pq`]: decode BT.2020 PQ (`0.0..=1.0`) back into
+/// scene-linear Rec.709 RGB normalized by `sdr_white_nits`.
+#[inline]
+#[must_use]
+pub fn decode_hdr10_pq_to_linear_rec709(pq_bt2020: [f32; 3], sdr_white_nits: f32) -> [f32; 3] {
+    let scale = if sdr_white_nits.is_finite() && sdr_white_nits > 0.0 {
+        sdr_white_nits
+    } else {
+        80.0
+    };
+    let nits = st2084_pq_decode(pq_bt2020);
+    linear_bt2020_to_rec709([nits[0] / scale, nits[1] / scale, nits[2] / scale])
+}
+
 /// Zero-copy GPU viewport bridge between hardware 3D rendering and `egui-wgpu`.
 ///
-/// Keeps the rendered frame completely resident on the GPU (`Rgba8Unorm`), registering and updating
-/// native textures inside `egui_wgpu::Renderer` to eliminate expensive staging buffer `MAP_READ` copies.
+/// Keeps the rendered frame completely resident on the GPU (defaulting to `Rgba8Unorm` via
+/// [`DisplayOutputMode::Sdr8`], with opt-in `Rgba16Float` EDR/scRGB and `Rgb10a2Unorm` HDR10/PQ),
+/// registering and updating native textures inside `egui_wgpu::Renderer` to eliminate expensive
+/// staging buffer `MAP_READ` copies.
 #[derive(Debug, Default)]
 pub struct ZeroCopyViewportBridge {
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
     width: u32,
     height: u32,
+    output_mode: DisplayOutputMode,
+    allocated_format: Option<wgpu::TextureFormat>,
     egui_texture_id: Option<egui::TextureId>,
     egui_target_dirty: bool,
 }
 
 impl ZeroCopyViewportBridge {
-    /// Create a new unallocated zero-copy viewport bridge.
+    /// Create a new unallocated zero-copy viewport bridge (defaulting to [`DisplayOutputMode::Sdr8`]).
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Create a new unallocated zero-copy viewport bridge with an explicit [`DisplayOutputMode`].
+    #[must_use]
+    pub fn with_output_mode(output_mode: DisplayOutputMode) -> Self {
+        Self {
+            output_mode,
+            ..Self::default()
+        }
     }
 
     /// Create a new zero-copy viewport bridge with initial dimensions.
@@ -36,8 +385,36 @@ impl ZeroCopyViewportBridge {
             view: None,
             width,
             height,
+            output_mode: DisplayOutputMode::Sdr8,
+            allocated_format: None,
             egui_texture_id: None,
             egui_target_dirty: false,
+        }
+    }
+
+    /// Configured display output mode (defaults to [`DisplayOutputMode::Sdr8`]).
+    #[must_use]
+    pub fn output_mode(&self) -> DisplayOutputMode {
+        self.output_mode
+    }
+
+    /// Target `wgpu::TextureFormat` for the configured [`DisplayOutputMode`].
+    #[must_use]
+    pub fn texture_format(&self) -> wgpu::TextureFormat {
+        self.output_mode.texture_format()
+    }
+
+    /// Switch the bridge's display output mode. If the format changes, the next
+    /// [`Self::ensure_target`] call reallocates the GPU target with the new format.
+    pub fn set_output_mode(&mut self, output_mode: DisplayOutputMode) {
+        if self.output_mode != output_mode {
+            self.output_mode = output_mode;
+            if self.allocated_format != Some(output_mode.texture_format()) {
+                self.texture = None;
+                self.view = None;
+                self.allocated_format = None;
+                self.egui_target_dirty = true;
+            }
         }
     }
 
@@ -81,8 +458,13 @@ impl ZeroCopyViewportBridge {
     pub fn ensure_target(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         let w = width.max(1);
         let h = height.max(1);
+        let format = self.output_mode.texture_format();
 
-        if self.texture.is_none() || self.width != w || self.height != h {
+        if self.texture.is_none()
+            || self.width != w
+            || self.height != h
+            || self.allocated_format != Some(format)
+        {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("zero_copy_viewport_texture"),
                 size: wgpu::Extent3d {
@@ -93,17 +475,17 @@ impl ZeroCopyViewportBridge {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
+                format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+                view_formats: self.output_mode.view_formats(),
             });
 
             let view = texture.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("zero_copy_viewport_view"),
-                format: Some(wgpu::TextureFormat::Rgba8Unorm),
+                format: Some(format),
                 dimension: Some(wgpu::TextureViewDimension::D2),
                 aspect: wgpu::TextureAspect::All,
                 base_mip_level: 0,
@@ -117,6 +499,7 @@ impl ZeroCopyViewportBridge {
             self.view = Some(view);
             self.width = w;
             self.height = h;
+            self.allocated_format = Some(format);
             self.egui_target_dirty = true;
         }
     }
@@ -218,6 +601,12 @@ impl ZeroCopyViewportBridge {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Result<Vec<u8>, RenderHardwareError> {
+        if self.output_mode != DisplayOutputMode::Sdr8 {
+            return Err(RenderHardwareError::Execution(format!(
+                "readback_rgba8 requires DisplayOutputMode::Sdr8, active mode is {:?}",
+                self.output_mode
+            )));
+        }
         let Some(texture) = self.texture.as_ref() else {
             return Err(RenderHardwareError::InvalidDimensions(
                 self.width,
@@ -277,13 +666,17 @@ impl ZeroCopyViewportBridge {
 
 /// Standalone 120Hz swapchain presenter managing `wgpu::Surface` configuration and frame acquisition.
 ///
-/// Handles low-latency Mailbox/Fifo selection, automatic swapchain resizing, and transparent
-/// recovery from `SurfaceError::Outdated` and `SurfaceError::Lost`.
+/// Handles opt-in HDR10/PQ, macOS EDR, Windows scRGB, VRR (`Immediate`/`Mailbox`/`Fifo`) selection,
+/// automatic swapchain resizing, and transparent recovery from `SurfaceError::Outdated` and
+/// `SurfaceError::Lost`.
 #[derive(Debug)]
 pub struct SurfaceSwapchainPresenter<'window> {
     surface: wgpu::Surface<'window>,
     config: wgpu::SurfaceConfiguration,
     target_present_mode: wgpu::PresentMode,
+    output_mode: DisplayOutputMode,
+    vrr_preference: VrrPresentPreference,
+    fell_back_to_sdr: bool,
     is_low_latency: bool,
 }
 
@@ -303,7 +696,7 @@ pub enum SurfaceError {
 }
 
 impl<'window> SurfaceSwapchainPresenter<'window> {
-    /// Create and configure a swapchain presenter for a window surface.
+    /// Create and configure a swapchain presenter for a window surface in default SDR mode.
     ///
     /// If `low_latency_120hz` is enabled, prioritizes uncapped triple-buffering `PresentMode::Mailbox`
     /// or low-latency `Fifo` with single frame latency (latency = 1).
@@ -316,28 +709,39 @@ impl<'window> SurfaceSwapchainPresenter<'window> {
         height: u32,
         low_latency_120hz: bool,
     ) -> Self {
-        let caps = surface.get_capabilities(adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .or_else(|| caps.formats.first().copied())
-            .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
-
-        let present_mode = if low_latency_120hz {
-            if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-                wgpu::PresentMode::Mailbox
-            } else if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
-                wgpu::PresentMode::AutoVsync
-            } else {
-                wgpu::PresentMode::Fifo
-            }
-        } else if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
-            wgpu::PresentMode::AutoVsync
+        let vrr = if low_latency_120hz {
+            VrrPresentPreference::LowLatencyMailbox
         } else {
-            wgpu::PresentMode::Fifo
+            VrrPresentPreference::Vsync
         };
+        Self::new_with_output(
+            surface,
+            adapter,
+            device,
+            width,
+            height,
+            DisplayOutputMode::Sdr8,
+            vrr,
+        )
+    }
+
+    /// Create and configure a swapchain presenter with an opt-in [`DisplayOutputMode`] (SDR,
+    /// macOS EDR, HDR10/PQ, or Windows scRGB) and [`VrrPresentPreference`].
+    ///
+    /// Automatically falls back to [`DisplayOutputMode::Sdr8`] if the surface capabilities do not
+    /// advertise the requested HDR format and color space.
+    #[must_use]
+    pub fn new_with_output(
+        surface: wgpu::Surface<'window>,
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        requested_mode: DisplayOutputMode,
+        vrr: VrrPresentPreference,
+    ) -> Self {
+        let caps = surface.get_capabilities(adapter);
+        let resolved = resolve_surface_output(&caps, requested_mode, vrr);
 
         let alpha_mode = caps
             .alpha_modes
@@ -347,14 +751,14 @@ impl<'window> SurfaceSwapchainPresenter<'window> {
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
+            format: resolved.format,
             width: width.max(1),
             height: height.max(1),
-            present_mode,
-            desired_maximum_frame_latency: if low_latency_120hz { 1 } else { 2 },
+            present_mode: resolved.present_mode,
+            desired_maximum_frame_latency: resolved.desired_maximum_frame_latency,
             alpha_mode,
             view_formats: vec![],
-            color_space: wgpu::SurfaceColorSpace::Auto,
+            color_space: resolved.color_space,
         };
 
         surface.configure(device, &config);
@@ -362,8 +766,11 @@ impl<'window> SurfaceSwapchainPresenter<'window> {
         Self {
             surface,
             config,
-            target_present_mode: present_mode,
-            is_low_latency: low_latency_120hz,
+            target_present_mode: resolved.present_mode,
+            output_mode: resolved.mode,
+            vrr_preference: vrr,
+            fell_back_to_sdr: resolved.fell_back_to_sdr,
+            is_low_latency: !matches!(vrr, VrrPresentPreference::Vsync),
         }
     }
 
@@ -466,6 +873,30 @@ impl<'window> SurfaceSwapchainPresenter<'window> {
     pub fn is_low_latency(&self) -> bool {
         self.is_low_latency
     }
+
+    /// Active resolved display output mode.
+    #[must_use]
+    pub fn output_mode(&self) -> DisplayOutputMode {
+        self.output_mode
+    }
+
+    /// Active surface color space.
+    #[must_use]
+    pub fn color_space(&self) -> wgpu::SurfaceColorSpace {
+        self.config.color_space
+    }
+
+    /// Requested VRR presentation preference.
+    #[must_use]
+    pub fn vrr_preference(&self) -> VrrPresentPreference {
+        self.vrr_preference
+    }
+
+    /// Whether an HDR request cleanly fell back to [`DisplayOutputMode::Sdr8`].
+    #[must_use]
+    pub fn fell_back_to_sdr(&self) -> bool {
+        self.fell_back_to_sdr
+    }
 }
 
 #[cfg(test)]
@@ -558,5 +989,205 @@ mod tests {
 
         let err_val = SurfaceError::Validation;
         assert_eq!(format!("{err_val}"), "Surface validation error");
+    }
+
+    #[test]
+    fn test_st2084_pq_and_bt2020_round_trip_1000_to_10000_nits_zero_non_finite() {
+        let sample_nits = [
+            0.0_f32, 0.5, 18.0, 80.0, 203.0, 500.0, 1_000.0, 4_000.0, 10_000.0,
+        ];
+        let mut non_finite = 0usize;
+
+        for &nits in &sample_nits {
+            let pq = st2084_pq_encode_channel(nits);
+            let rt = st2084_pq_decode_channel(pq);
+            if !pq.is_finite() || !rt.is_finite() {
+                non_finite += 1;
+            }
+            assert!((0.0..=1.0).contains(&pq), "PQ out of bounds for {nits}: {pq}");
+            let tol = (nits * 1e-4).max(1e-3);
+            assert!(
+                (rt - nits).abs() <= tol,
+                "PQ round-trip mismatch at {nits} nits: pq={pq}, rt={rt}"
+            );
+        }
+
+        // Verify 1,000-nit and 10,000-nit peak headroom in PQ code space
+        let pq_1000 = st2084_pq_encode_channel(1_000.0);
+        let pq_10000 = st2084_pq_encode_channel(10_000.0);
+        assert!(pq_1000 > 0.74 && pq_1000 < 0.76, "1000 nits PQ ~= 0.7518, got {pq_1000}");
+        assert!((pq_10000 - 1.0).abs() < 1e-5, "10000 nits PQ must be 1.0, got {pq_10000}");
+
+        // Full Rec.709 -> BT.2020 -> ST.2084 PQ -> BT.2020 -> Rec.709 round-trip at 1000 & 10000 nits
+        let sdr_white_nits = 203.0_f32;
+        let test_colors = [
+            [1.0, 1.0, 1.0],
+            [1_000.0 / sdr_white_nits, 800.0 / sdr_white_nits, 400.0 / sdr_white_nits],
+            [10_000.0 / sdr_white_nits, 10_000.0 / sdr_white_nits, 10_000.0 / sdr_white_nits],
+            [0.8, 0.2, 0.1],
+            [0.1, 0.9, 0.3],
+            [0.05, 0.15, 0.95],
+        ];
+        for rgb in test_colors {
+            let bt2020 = linear_rec709_to_bt2020(rgb);
+            let rec709 = linear_bt2020_to_rec709(bt2020);
+            let pq = encode_linear_rec709_to_hdr10_pq(rgb, sdr_white_nits);
+            let decoded = decode_hdr10_pq_to_linear_rec709(pq, sdr_white_nits);
+            for c in 0..3 {
+                if !bt2020[c].is_finite()
+                    || !rec709[c].is_finite()
+                    || !pq[c].is_finite()
+                    || !decoded[c].is_finite()
+                {
+                    non_finite += 1;
+                }
+                let mat_tol = (rgb[c].abs() * 1e-4).max(1e-4);
+                assert!(
+                    (rec709[c] - rgb[c]).abs() <= mat_tol,
+                    "BT.2020 matrix round-trip failed for {rgb:?}: got {rec709:?}"
+                );
+                let pq_tol = (rgb[c].abs() * 1e-3).max(1e-3);
+                assert!(
+                    (decoded[c] - rgb[c]).abs() <= pq_tol,
+                    "HDR10 PQ round-trip failed for {rgb:?}: got {decoded:?}"
+                );
+            }
+        }
+
+        // Edge-case sanitization: NaN / +/-Inf / negative values never produce non-finite output
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -42.0] {
+            let pq = st2084_pq_encode([bad, bad, bad]);
+            let dec = st2084_pq_decode([bad, bad, bad]);
+            let m = linear_rec709_to_bt2020([bad, 1.0, bad]);
+            for v in pq.into_iter().chain(dec).chain(m) {
+                if !v.is_finite() {
+                    non_finite += 1;
+                }
+            }
+        }
+
+        assert_eq!(non_finite, 0, "HDR10/PQ math must never emit non-finite values");
+    }
+
+    #[test]
+    fn test_surface_output_resolution_hdr_modes_vrr_and_sdr_fallback() {
+        let sdr_only_caps = wgpu::SurfaceCapabilities {
+            formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
+            format_capabilities: vec![wgpu::SurfaceFormatCapabilities {
+                format: wgpu::TextureFormat::Bgra8UnormSrgb,
+                color_spaces: wgpu::SurfaceColorSpaces::SRGB,
+            }],
+            present_modes: vec![wgpu::PresentMode::Fifo],
+            alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+
+        // Every HDR mode must fall back cleanly to Sdr8 when surface lacks HDR capabilities
+        for hdr_mode in [
+            DisplayOutputMode::MacOsEdr16,
+            DisplayOutputMode::Hdr10Pq10,
+            DisplayOutputMode::WindowsScRgb16,
+        ] {
+            let resolved = resolve_surface_output(
+                &sdr_only_caps,
+                hdr_mode,
+                VrrPresentPreference::VrrImmediate,
+            );
+            assert_eq!(resolved.mode, DisplayOutputMode::Sdr8);
+            assert_eq!(resolved.format, wgpu::TextureFormat::Bgra8UnormSrgb);
+            assert_eq!(resolved.color_space, wgpu::SurfaceColorSpace::Auto);
+            assert_eq!(resolved.present_mode, wgpu::PresentMode::Fifo);
+            assert!(resolved.fell_back_to_sdr);
+        }
+
+        let hdr_vrr_caps = wgpu::SurfaceCapabilities {
+            formats: vec![
+                wgpu::TextureFormat::Bgra8UnormSrgb,
+                wgpu::TextureFormat::Rgba16Float,
+            ],
+            format_capabilities: vec![
+                wgpu::SurfaceFormatCapabilities {
+                    format: wgpu::TextureFormat::Bgra8UnormSrgb,
+                    color_spaces: wgpu::SurfaceColorSpaces::SRGB,
+                },
+                wgpu::SurfaceFormatCapabilities {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    color_spaces: wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR,
+                },
+                wgpu::SurfaceFormatCapabilities {
+                    format: wgpu::TextureFormat::Rgb10a2Unorm,
+                    color_spaces: wgpu::SurfaceColorSpaces::BT2100_PQ,
+                },
+            ],
+            present_modes: vec![
+                wgpu::PresentMode::Fifo,
+                wgpu::PresentMode::Mailbox,
+                wgpu::PresentMode::Immediate,
+            ],
+            alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+
+        let edr = resolve_surface_output(
+            &hdr_vrr_caps,
+            DisplayOutputMode::MacOsEdr16,
+            VrrPresentPreference::VrrImmediate,
+        );
+        assert_eq!(edr.mode, DisplayOutputMode::MacOsEdr16);
+        assert_eq!(edr.format, wgpu::TextureFormat::Rgba16Float);
+        assert_eq!(edr.color_space, wgpu::SurfaceColorSpace::ExtendedSrgbLinear);
+        assert_eq!(edr.present_mode, wgpu::PresentMode::Immediate);
+        assert_eq!(edr.desired_maximum_frame_latency, 1);
+        assert!(!edr.fell_back_to_sdr);
+
+        let pq = resolve_surface_output(
+            &hdr_vrr_caps,
+            DisplayOutputMode::Hdr10Pq10,
+            VrrPresentPreference::LowLatencyMailbox,
+        );
+        assert_eq!(pq.mode, DisplayOutputMode::Hdr10Pq10);
+        assert_eq!(pq.format, wgpu::TextureFormat::Rgb10a2Unorm);
+        assert_eq!(pq.color_space, wgpu::SurfaceColorSpace::Bt2100Pq);
+        assert_eq!(pq.present_mode, wgpu::PresentMode::Mailbox);
+        assert!(!pq.fell_back_to_sdr);
+
+        let scrgb = resolve_surface_output(
+            &hdr_vrr_caps,
+            DisplayOutputMode::WindowsScRgb16,
+            VrrPresentPreference::Vsync,
+        );
+        assert_eq!(scrgb.mode, DisplayOutputMode::WindowsScRgb16);
+        assert_eq!(scrgb.format, wgpu::TextureFormat::Rgba16Float);
+        assert_eq!(scrgb.color_space, wgpu::SurfaceColorSpace::ExtendedSrgbLinear);
+        assert_eq!(scrgb.present_mode, wgpu::PresentMode::Fifo);
+        assert_eq!(scrgb.desired_maximum_frame_latency, 2);
+        assert!(!scrgb.fell_back_to_sdr);
+    }
+
+    #[test]
+    fn test_zero_copy_viewport_bridge_opt_in_hdr_modes() {
+        let mut bridge = ZeroCopyViewportBridge::with_output_mode(DisplayOutputMode::MacOsEdr16);
+        assert_eq!(bridge.output_mode(), DisplayOutputMode::MacOsEdr16);
+        assert_eq!(bridge.texture_format(), wgpu::TextureFormat::Rgba16Float);
+
+        bridge.set_output_mode(DisplayOutputMode::Hdr10Pq10);
+        assert_eq!(bridge.texture_format(), wgpu::TextureFormat::Rgb10a2Unorm);
+
+        let device_wrapper = WgpuRenderDevice::new_or_fallback();
+        if let (Some(device), Some(queue)) = (device_wrapper.device(), device_wrapper.queue()) {
+            bridge.ensure_target(device, 64, 64);
+            assert_eq!(
+                bridge.texture().expect("hdr10 texture").format(),
+                wgpu::TextureFormat::Rgb10a2Unorm
+            );
+            assert!(bridge.readback_rgba8(device, queue).is_err());
+
+            bridge.set_output_mode(DisplayOutputMode::MacOsEdr16);
+            bridge.ensure_target(device, 64, 64);
+            assert_eq!(
+                bridge.texture().expect("edr16 texture").format(),
+                wgpu::TextureFormat::Rgba16Float
+            );
+        }
     }
 }
