@@ -1,0 +1,100 @@
+name: Real-Video Scorecard CI
+
+on:
+  pull_request:
+    paths:
+      - "scripts/real_video_scorecard*"
+      - "scripts/test_real_video_scorecard*"
+      - "crates/foreplay-render/src/cine_postprocess.rs"
+      - "crates/foreplay-render/src/rays_house/**"
+      - "crates/foreplay-showcase/examples/carve_live.rs"
+      - ".github/workflows/real-video-scorecard.yml"
+  push:
+    branches: [master]
+    paths:
+      - "scripts/real_video_scorecard*"
+      - "scripts/test_real_video_scorecard*"
+      - "crates/foreplay-render/src/cine_postprocess.rs"
+      - "crates/foreplay-render/src/rays_house/**"
+      - "crates/foreplay-showcase/examples/carve_live.rs"
+      - ".github/workflows/real-video-scorecard.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  scorecard-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install scorecard Python dependencies
+        run: python3 -m pip install --disable-pip-version-check --no-cache-dir numpy pillow
+      - name: Run real-video scorecard unit tests
+        run: python3 -m unittest scripts/test_real_video_scorecard.py -v
+      - name: Run CLI --help and synthetic smoke gate
+        run: |
+          python3 scripts/real_video_scorecard.py --help > /dev/null
+          python3 - "${{ runner.temp }}/scorecard-smoke" <<'PY'
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+          import numpy as np
+          from PIL import Image
+
+          root = Path(sys.argv[1])
+          root.mkdir(parents=True, exist_ok=True)
+          frame = np.full((32, 32, 3), 120, dtype=np.uint8)
+          frame[2:8, 2:10] = [64, 191, 223]  # locked UI region
+          f0 = root / "f00.png"
+          f1 = root / "f01.png"
+          Image.fromarray(frame).save(f0)
+          Image.fromarray(frame).save(f1)
+
+          mask = np.zeros((32, 32), dtype=np.uint8)
+          mask[2:8, 2:10] = 255
+          mask_path = root / "ui_mask.png"
+          Image.fromarray(mask).save(mask_path)
+
+          timings_path = root / "timings.json"
+          timings_path.write_text(json.dumps({"gpu_ms": [8.4, 9.2]}), encoding="utf-8")
+
+          json_out = root / "report.json"
+          md_out = root / "report.md"
+          proc = subprocess.run(
+              [
+                  sys.executable,
+                  "scripts/real_video_scorecard.py",
+                  "--frames",
+                  str(f0),
+                  str(f1),
+                  "--ui-mask",
+                  str(mask_path),
+                  "--timings-json",
+                  str(timings_path),
+                  "--json-out",
+                  str(json_out),
+                  "--md-out",
+                  str(md_out),
+                  "--enforce-gates",
+              ],
+              check=True,
+              capture_output=True,
+              text=True,
+          )
+          report = json.loads(json_out.read_text(encoding="utf-8"))
+          assert report["passed"] is True, report
+          assert report["failed_gates"] == [], report["failed_gates"]
+          assert report["metrics"]["ui_drift"]["ui_drift_lsb"] == 0.0, report["metrics"]["ui_drift"]
+          assert md_out.read_text(encoding="utf-8").strip(), "markdown report was empty"
+          print(f"smoke gate PASS: passed={report['passed']} ui_drift_lsb={report['metrics']['ui_drift']['ui_drift_lsb']}")
+          PY
