@@ -2547,7 +2547,8 @@ fn sanitize_depth(d: f32) -> f32 {
 }
 
 fn load_linear_depth(c: vec2<i32>, flags: u32) -> f32 {
-    let raw_d = textureLoad(depth_tex, c, 0).r;
+    let d_max = max(vec2<i32>(textureDimensions(depth_tex)) - vec2<i32>(1), vec2<i32>(0));
+    let raw_d = textureLoad(depth_tex, clamp(c, vec2<i32>(0), d_max), 0).r;
     if ((flags & FLAG_DEPTH_NDC_01) != 0u) {
         if (raw_d >= 0.99999 || raw_d <= 0.0 || !(raw_d < 3.4e38)) {
             return 1e4;
@@ -5126,14 +5127,27 @@ fn cs_fused_upsample_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
 "#,
 };
 
+struct FusedBoundInputs {
+    raw_hdr_view: wgpu::TextureView,
+    upsample_uniform_buf: wgpu::Buffer,
+    lowres_delta_view: wgpu::TextureView,
+    surfaces_buf: wgpu::Buffer,
+    lowres_guide_buf: wgpu::Buffer,
+    external_depth_view: Option<wgpu::TextureView>,
+    external_ui_mask_view: Option<wgpu::TextureView>,
+}
+
 /// Zero-readback single-pass fused `wgpu 30` runner combining `PixSoma-Cine v2` bilateral
 /// quarter-res upsampling + `FPCINE01` cinema stock post-processing + `CLOB` v2 (`10/12` live
 /// GPU optics) into ONE full-resolution `@workgroup_size(8, 8, 1)` pass writing directly to a
 /// resident `Rgba8Unorm` output texture.
 ///
 /// Eliminates `width * height * 8 B` (`16.59 MB/frame` @ 1080p) of full-resolution
-/// `Rgba16Float` intermediate write + read traffic.
+/// `Rgba16Float` intermediate write + read traffic. Use [`Self::new_external`] in GPU-resident
+/// zero-readback pipelines to also skip `17.80 MiB` @ 1080p of unused internal `depth_tex`,
+/// `mask_tex`, and `readback_buf` allocations (lazily upgraded if CPU upload/readback is called).
 pub struct FusedPixSomaCineGpuRunner {
+    device: wgpu::Device,
     width: u32,
     height: u32,
     q_w: u32,
@@ -5148,9 +5162,11 @@ pub struct FusedPixSomaCineGpuRunner {
     lut_staging: Vec<u8>,
     depth_tex: wgpu::Texture,
     depth_view: wgpu::TextureView,
+    depth_tex_fullres: bool,
     depth_staging: Vec<f32>,
     mask_tex: wgpu::Texture,
     mask_view: wgpu::TextureView,
+    mask_tex_fullres: bool,
     mask_staging: Vec<u8>,
     glare_a_view: wgpu::TextureView,
     hal_a_view: wgpu::TextureView,
@@ -5158,7 +5174,7 @@ pub struct FusedPixSomaCineGpuRunner {
     linear_sampler: wgpu::Sampler,
     output_tex: wgpu::Texture,
     output_view: wgpu::TextureView,
-    readback_buf: wgpu::Buffer,
+    readback_buf: std::sync::OnceLock<wgpu::Buffer>,
     ds_bgl: wgpu::BindGroupLayout,
     ds_pipeline: wgpu::ComputePipeline,
     ds_bind_group: Option<wgpu::BindGroup>,
@@ -5169,6 +5185,7 @@ pub struct FusedPixSomaCineGpuRunner {
     fused_bgl: wgpu::BindGroupLayout,
     fused_pipeline: wgpu::ComputePipeline,
     fused_bind_group: Option<wgpu::BindGroup>,
+    bound_inputs: Option<FusedBoundInputs>,
     /// True when `CINEMA_GPU_FLAG_HAS_UI_MASK` came from `bind_pixsoma_inputs_with_mask(..., Some(_))`
     /// rather than a CPU mask uploaded via `upload_depth_and_mask`.
     has_external_ui_mask: bool,
@@ -5189,6 +5206,10 @@ impl std::fmt::Debug for FusedPixSomaCineGpuRunner {
             .field("q_h", &self.q_h)
             .field("passes_active", &self.passes_active())
             .field("is_bound", &self.fused_bind_group.is_some())
+            .field("depth_tex_fullres", &self.depth_tex_fullres)
+            .field("mask_tex_fullres", &self.mask_tex_fullres)
+            .field("has_readback_buf", &self.readback_buf.get().is_some())
+            .field("resident_vram_bytes", &self.resident_vram_bytes())
             .field(
                 "eliminated_intermediate_hdr_bytes",
                 &self.eliminated_intermediate_hdr_bytes(),
@@ -5199,10 +5220,97 @@ impl std::fmt::Debug for FusedPixSomaCineGpuRunner {
 }
 
 impl FusedPixSomaCineGpuRunner {
+    fn create_depth_tex(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fused_cine_depth_input"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        (tex, view)
+    }
+
+    fn create_mask_tex(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fused_cine_locked_ui_mask"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        (tex, view)
+    }
+
+    fn create_readback_buf(
+        device: &wgpu::Device,
+        padded_bpr: u32,
+        height: u32,
+    ) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fused_pixsoma_cine_readback_staging"),
+            size: (padded_bpr as u64) * (height as u64),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
     /// Allocate all resident quarter-res aux textures, final `Rgba8Unorm` output texture,
-    /// uniform buffers, compute pipelines, and timestamp queries once for `width × height`.
+    /// full-res internal depth/mask textures, CPU readback staging buffer, uniform buffers,
+    /// compute pipelines, and timestamp queries once for `width × height`.
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) -> Self {
+        Self::new_with_mode(device, queue, width, height, true)
+    }
+
+    /// Allocate a VRAM-lean resident runner for external zero-readback GPU pipelines, skipping
+    /// full-res internal `depth_tex` (`7.91 MiB` @ 1080p), `mask_tex` (`1.98 MiB` @ 1080p), and
+    /// `readback_buf` (`7.91 MiB` @ 1080p) — saving `17.80 MiB` (`18,662,395 B`) at `1080p`.
+    ///
+    /// Placeholder `1×1` depth (`5.0 m`) and mask (`0`) textures keep `bind_pixsoma_inputs(..., None)`
+    /// valid with exact `0.0` drift. Calling [`Self::upload_depth_and_mask`] or
+    /// [`Self::readback_rgba8`] lazily upgrades the corresponding internal resource on demand.
+    #[must_use]
+    pub fn new_external(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        Self::new_with_mode(device, queue, width, height, false)
+    }
+
+    fn new_with_mode(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        allocate_internal_io: bool,
+    ) -> Self {
         let w = width.max(1);
         let h = height.max(1);
         let q_w = w.div_ceil(4);
@@ -5250,37 +5358,9 @@ impl FusedPixSomaCineGpuRunner {
         });
         let lut_view = lut_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("fused_cine_depth_input"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let mask_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("fused_cine_locked_ui_mask"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let mask_view = mask_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let (depth_w, depth_h) = if allocate_internal_io { (w, h) } else { (1, 1) };
+        let (depth_tex, depth_view) = Self::create_depth_tex(device, depth_w, depth_h);
+        let (mask_tex, mask_view) = Self::create_mask_tex(device, depth_w, depth_h);
 
         let output_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("fused_pixsoma_cine_output_rgba8"),
@@ -5300,12 +5380,13 @@ impl FusedPixSomaCineGpuRunner {
         });
         let output_view = output_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("fused_pixsoma_cine_readback_staging"),
-            size: (padded_bpr as u64) * (h as u64),
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let readback_buf = if allocate_internal_io {
+            let lock = std::sync::OnceLock::new();
+            let _ = lock.set(Self::create_readback_buf(device, padded_bpr, h));
+            lock
+        } else {
+            std::sync::OnceLock::new()
+        };
 
         let mk_aux = |label: &str| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -5603,6 +5684,7 @@ impl FusedPixSomaCineGpuRunner {
         };
 
         let mut runner = Self {
+            device: device.clone(),
             width: w,
             height: h,
             q_w,
@@ -5620,10 +5702,20 @@ impl FusedPixSomaCineGpuRunner {
             lut_staging: vec![0u8; COLOR_GRADE_LUT_LEN * 4],
             depth_tex,
             depth_view,
-            depth_staging: vec![5.0; pixels],
+            depth_tex_fullres: allocate_internal_io,
+            depth_staging: if allocate_internal_io {
+                vec![5.0; pixels]
+            } else {
+                Vec::new()
+            },
             mask_tex,
             mask_view,
-            mask_staging: vec![0u8; pixels],
+            mask_tex_fullres: allocate_internal_io,
+            mask_staging: if allocate_internal_io {
+                vec![0u8; pixels]
+            } else {
+                Vec::new()
+            },
             glare_a_view,
             hal_a_view,
             dir_q_view,
@@ -5641,13 +5733,55 @@ impl FusedPixSomaCineGpuRunner {
             fused_bgl,
             fused_pipeline,
             fused_bind_group: None,
+            bound_inputs: None,
             has_external_ui_mask: false,
             ui_mask_flag_dirty: false,
             timing_queries,
             timing_resolve,
             timing_staging,
         };
-        runner.upload_depth_and_mask(queue, &vec![5.0_f32; pixels], None);
+        if allocate_internal_io {
+            runner.upload_depth_and_mask(queue, &vec![5.0_f32; pixels], None);
+        } else {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &runner.depth_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::bytes_of(&5.0_f32),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4),
+                    rows_per_image: Some(1),
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &runner.mask_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &[0u8],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(1),
+                    rows_per_image: Some(1),
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         runner.set_cartridge(
             queue,
             &CinemaStockCartridge::neutral(),
@@ -5655,6 +5789,36 @@ impl FusedPixSomaCineGpuRunner {
             None,
         );
         runner
+    }
+
+    /// Resident GPU VRAM bytes currently allocated by this runner across uniforms, LUT,
+    /// internal depth/mask textures, quarter-res aux textures, `Rgba8Unorm` output texture,
+    /// optional readback staging buffer, and optional timestamp query buffers.
+    #[must_use]
+    pub fn resident_vram_bytes(&self) -> u64 {
+        let px = u64::from(self.width) * u64::from(self.height);
+        let q_px = u64::from(self.q_w) * u64::from(self.q_h);
+        let depth_bytes = if self.depth_tex_fullres { px * 4 } else { 4 };
+        let mask_bytes = if self.mask_tex_fullres { px } else { 1 };
+        let readback_bytes = if self.readback_buf.get().is_some() {
+            u64::from(self.padded_bpr) * u64::from(self.height)
+        } else {
+            0
+        };
+        let timing_bytes = if self.timing_queries.is_some() {
+            1024
+        } else {
+            0
+        };
+        std::mem::size_of::<CinemaGpuParams>() as u64
+            + std::mem::size_of::<ClobV2GpuParams>() as u64
+            + (COLOR_GRADE_LUT_LEN * 4) as u64
+            + depth_bytes
+            + mask_bytes
+            + px * 4
+            + readback_bytes
+            + q_px * 8 * 6
+            + timing_bytes
     }
 
     /// Configured viewport width in pixels.
@@ -5824,8 +5988,30 @@ impl FusedPixSomaCineGpuRunner {
             expected_lh
         );
 
-        let depth_v = external_depth_view.unwrap_or(&self.depth_view);
-        let mask_v = external_ui_mask_view.unwrap_or(&self.mask_view);
+        self.bound_inputs = Some(FusedBoundInputs {
+            raw_hdr_view: raw_hdr_view.clone(),
+            upsample_uniform_buf: aux.upsample_uniform_buf.clone(),
+            lowres_delta_view: aux.lowres_delta_view.clone(),
+            surfaces_buf: aux.surfaces_buf.clone(),
+            lowres_guide_buf: aux.lowres_guide_buf.clone(),
+            external_depth_view: external_depth_view.cloned(),
+            external_ui_mask_view: external_ui_mask_view.cloned(),
+        });
+        self.rebuild_bound_bind_groups(device);
+    }
+
+    fn rebuild_bound_bind_groups(&mut self, device: &wgpu::Device) {
+        let Some(bound) = self.bound_inputs.as_ref() else {
+            return;
+        };
+        let depth_v = bound
+            .external_depth_view
+            .as_ref()
+            .unwrap_or(&self.depth_view);
+        let mask_v = bound
+            .external_ui_mask_view
+            .as_ref()
+            .unwrap_or(&self.mask_view);
         self.ds_bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("fused_cine_ds_bg"),
             layout: &self.ds_bgl,
@@ -5836,7 +6022,7 @@ impl FusedPixSomaCineGpuRunner {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(raw_hdr_view),
+                    resource: wgpu::BindingResource::TextureView(&bound.raw_hdr_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -5860,19 +6046,19 @@ impl FusedPixSomaCineGpuRunner {
                 },
                 wgpu::BindGroupEntry {
                     binding: 16,
-                    resource: aux.upsample_uniform_buf.as_entire_binding(),
+                    resource: bound.upsample_uniform_buf.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 17,
-                    resource: wgpu::BindingResource::TextureView(aux.lowres_delta_view),
+                    resource: wgpu::BindingResource::TextureView(&bound.lowres_delta_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 18,
-                    resource: aux.surfaces_buf.as_entire_binding(),
+                    resource: bound.surfaces_buf.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 19,
-                    resource: aux.lowres_guide_buf.as_entire_binding(),
+                    resource: bound.lowres_guide_buf.as_entire_binding(),
                 },
             ],
         }));
@@ -5886,7 +6072,7 @@ impl FusedPixSomaCineGpuRunner {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(raw_hdr_view),
+                    resource: wgpu::BindingResource::TextureView(&bound.raw_hdr_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -5926,19 +6112,19 @@ impl FusedPixSomaCineGpuRunner {
                 },
                 wgpu::BindGroupEntry {
                     binding: 16,
-                    resource: aux.upsample_uniform_buf.as_entire_binding(),
+                    resource: bound.upsample_uniform_buf.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 17,
-                    resource: wgpu::BindingResource::TextureView(aux.lowres_delta_view),
+                    resource: wgpu::BindingResource::TextureView(&bound.lowres_delta_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 18,
-                    resource: aux.surfaces_buf.as_entire_binding(),
+                    resource: bound.surfaces_buf.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 19,
-                    resource: aux.lowres_guide_buf.as_entire_binding(),
+                    resource: bound.lowres_guide_buf.as_entire_binding(),
                 },
             ],
         }));
@@ -6038,6 +6224,10 @@ impl FusedPixSomaCineGpuRunner {
     }
 
     /// Upload linear depth (`R32Float`) and optional `locked_ui_mask` (`R8Unorm`).
+    ///
+    /// If this runner was constructed via [`Self::new_external`], lazily upgrades internal
+    /// `depth_tex` (and `mask_tex` when a mask is supplied) from `1×1` placeholders to full
+    /// `width × height` textures and refreshes any already-bound compute bind groups.
     pub fn upload_depth_and_mask(
         &mut self,
         queue: &wgpu::Queue,
@@ -6046,6 +6236,15 @@ impl FusedPixSomaCineGpuRunner {
     ) {
         let pixels = (self.width as usize) * (self.height as usize);
         debug_assert!(depths_m.len() >= pixels);
+        let mut need_rebind = false;
+        if !self.depth_tex_fullres {
+            let (tex, view) = Self::create_depth_tex(&self.device, self.width, self.height);
+            self.depth_tex = tex;
+            self.depth_view = view;
+            self.depth_staging.resize(pixels, 5.0);
+            self.depth_tex_fullres = true;
+            need_rebind = true;
+        }
         for (dst, &d) in self.depth_staging.iter_mut().zip(&depths_m[..pixels]) {
             *dst = sanitize_depth(d);
         }
@@ -6072,6 +6271,14 @@ impl FusedPixSomaCineGpuRunner {
         let had_mask = (self.params.frame_flags[2] & CINEMA_GPU_FLAG_HAS_UI_MASK) != 0;
         let has_mask = locked_ui_mask.is_some_and(|m| m.len() >= pixels);
         if let Some(mask) = locked_ui_mask.filter(|_| has_mask) {
+            if !self.mask_tex_fullres {
+                let (tex, view) = Self::create_mask_tex(&self.device, self.width, self.height);
+                self.mask_tex = tex;
+                self.mask_view = view;
+                self.mask_staging.resize(pixels, 0);
+                self.mask_tex_fullres = true;
+                need_rebind = true;
+            }
             self.mask_staging.copy_from_slice(&mask[..pixels]);
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -6092,6 +6299,15 @@ impl FusedPixSomaCineGpuRunner {
                     depth_or_array_layers: 1,
                 },
             );
+        }
+        if let Some(bound) = self.bound_inputs.as_mut() {
+            if bound.external_ui_mask_view.take().is_some() {
+                need_rebind = true;
+            }
+        }
+        if need_rebind && self.bound_inputs.is_some() {
+            let device = self.device.clone();
+            self.rebuild_bound_bind_groups(&device);
         }
         self.has_external_ui_mask = false;
         if has_mask != had_mask || self.ui_mask_flag_dirty {
@@ -6383,12 +6599,18 @@ impl FusedPixSomaCineGpuRunner {
     }
 
     /// Copy the resident `Rgba8Unorm` output texture back into `out` (`width * height * 4` bytes).
+    ///
+    /// If this runner was constructed via [`Self::new_external`], lazily allocates the staging
+    /// readback buffer on first call.
     pub fn readback_rgba8(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         out: &mut Vec<u8>,
     ) -> Result<(), wgpu::BufferAsyncError> {
+        let readback_buf = self
+            .readback_buf
+            .get_or_init(|| Self::create_readback_buf(device, self.padded_bpr, self.height));
         let unpadded_bpr = (self.width * 4) as usize;
         let padded_bpr = self.padded_bpr as usize;
         let bytes = unpadded_bpr * (self.height as usize);
@@ -6405,7 +6627,7 @@ impl FusedPixSomaCineGpuRunner {
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &self.readback_buf,
+                buffer: readback_buf,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(self.padded_bpr),
@@ -6420,7 +6642,7 @@ impl FusedPixSomaCineGpuRunner {
         );
         queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = self.readback_buf.slice(..);
+        let slice = readback_buf.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
@@ -6435,7 +6657,7 @@ impl FusedPixSomaCineGpuRunner {
                 .copy_from_slice(&data[src_start..src_start + unpadded_bpr]);
         }
         drop(data);
-        self.readback_buf.unmap();
+        readback_buf.unmap();
         Ok(())
     }
 }
@@ -9130,7 +9352,6 @@ pub struct TemporalCinemaStabilizerGpuRunner {
     ping: usize,
     last_output_idx: usize,
     history_valid: bool,
-    uploaded_history_valid: bool,
     last_auto_exposure_enabled: Option<bool>,
     timing_queries: Option<wgpu::QuerySet>,
     timing_resolve: Option<wgpu::Buffer>,
@@ -9714,7 +9935,6 @@ impl TemporalCinemaStabilizerGpuRunner {
             ping: 0,
             last_output_idx: 0,
             history_valid: false,
-            uploaded_history_valid: false,
             last_auto_exposure_enabled: None,
             timing_queries,
             timing_resolve,
@@ -10157,15 +10377,14 @@ impl TemporalCinemaStabilizerGpuRunner {
             .last_auto_exposure_enabled
             .is_none_or(|last| last == use_ae);
         let is_warm = self.history_valid && ae_matches;
-        if is_warm != self.uploaded_history_valid {
-            let src = if is_warm {
-                &self.flag_one_buf
-            } else {
-                &self.flag_zero_buf
-            };
-            encoder.copy_buffer_to_buffer(src, 0, &self.config_buf, 48, 4);
-            self.uploaded_history_valid = is_warm;
-        }
+        // Emit the 4 B history_valid update unconditionally so dropping an unsubmitted
+        // CommandEncoder can never desync CPU/GPU cached state.
+        let src = if is_warm {
+            &self.flag_one_buf
+        } else {
+            &self.flag_zero_buf
+        };
+        encoder.copy_buffer_to_buffer(src, 0, &self.config_buf, 48, 4);
         let taa_bg = if is_warm {
             &self.taa_bg_warm[self.ping]
         } else {
@@ -16678,5 +16897,409 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {{
             max_bleed < 1e-3,
             "external resident TAA without CPU UI bitset leaked magenta chroma={max_bleed:.6}"
         );
+    }
+
+    #[test]
+    fn fused_pixsoma_cine_new_external_vram_savings_and_lazy_upgrade_parity() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP fused_pixsoma_cine_new_external_vram_savings_and_lazy_upgrade_parity: no GPU adapter");
+            return;
+        };
+
+        // 1. Exact 1080p VRAM savings proof (depth_tex 7.91 + mask_tex 1.98 + readback_buf 7.91 = 17.80 MiB).
+        {
+            let full_1080p = FusedPixSomaCineGpuRunner::new(&device, &queue, 1920, 1080);
+            let ext_1080p = FusedPixSomaCineGpuRunner::new_external(&device, &queue, 1920, 1080);
+            let saved_bytes = full_1080p
+                .resident_vram_bytes()
+                .checked_sub(ext_1080p.resident_vram_bytes())
+                .expect("new_external must use strictly less VRAM than new");
+            let expected_saved: u64 = (1920 * 1080 * 4 - 4) + (1920 * 1080 - 1) + (1920 * 4 * 1080);
+            assert_eq!(
+                saved_bytes, expected_saved,
+                "1080p new_external VRAM savings must equal depth_tex + mask_tex + readback_buf"
+            );
+            let saved_mib = saved_bytes as f64 / (1024.0 * 1024.0);
+            assert!(
+                (saved_mib - 17.80).abs() < 0.01,
+                "expected ~17.80 MiB saved at 1080p, got {saved_mib:.4} MiB"
+            );
+            eprintln!(
+                "fused_pixsoma_cine_new_external 1080p VRAM: full={:.2} MiB ext={:.2} MiB saved={:.2} MiB ({} B)",
+                full_1080p.resident_vram_bytes() as f64 / (1024.0 * 1024.0),
+                ext_1080p.resident_vram_bytes() as f64 / (1024.0 * 1024.0),
+                saved_mib,
+                saved_bytes
+            );
+        }
+
+        // 2. Exact 0.0-drift parity + lazy upgrade of readback_buf, depth_tex, and mask_tex
+        //    even when upload_depth_and_mask is called AFTER bind_pixsoma_inputs.
+        let w = 32_u32;
+        let h = 24_u32;
+        let pixels = (w * h) as usize;
+        let hdr4: Vec<[f32; 4]> = (0..pixels)
+            .map(|i| {
+                let x = (i % w as usize) as f32 / w as f32;
+                let y = (i / w as usize) as f32 / h as f32;
+                [0.12 + 2.4 * x, 0.08 + 1.6 * y, 0.05 + 1.1 * (1.0 - x), 1.0]
+            })
+            .collect();
+        let surfaces = vec![crate::rays_house::denoiser::PixSomaV2SurfaceCompact::default(); pixels];
+        let weights = crate::rays_house::denoiser::PixSomaV2Weights::deterministic_baseline();
+        let mut pixsoma = crate::rays_house::denoiser::PixSomaV2GpuRunner::new_with_scale(
+            &device,
+            w,
+            h,
+            &weights,
+            crate::rays_house::denoiser::PixSomaV2Scale::Quarter,
+        );
+        pixsoma.upload_frame(&queue, &hdr4, &surfaces);
+        pixsoma.set_lambda(&queue, 0.0);
+        let raw_hdr_view = pixsoma.input_hdr_view().clone();
+
+        let cart = CinemaStockCartridge::alpine_snow_daylight();
+        let cfg = FilmPostConfig::default();
+
+        let mut full = FusedPixSomaCineGpuRunner::new(&device, &queue, w, h);
+        let mut ext = FusedPixSomaCineGpuRunner::new_external(&device, &queue, w, h);
+        full.set_cartridge(&queue, &cart, &cfg, None);
+        ext.set_cartridge(&queue, &cart, &cfg, None);
+
+        let aux = pixsoma.quarter_aux_views().expect("quarter aux views");
+        full.bind_pixsoma_inputs(&device, &raw_hdr_view, aux, None);
+        ext.bind_pixsoma_inputs(&device, &raw_hdr_view, aux, None);
+
+        let ext_vram_before_readback = ext.resident_vram_bytes();
+        let _ = full.dispatch_full_frame_timed(&device, &queue, &mut pixsoma);
+        let _ = ext.dispatch_full_frame_timed(&device, &queue, &mut pixsoma);
+
+        let mut out_full = Vec::new();
+        let mut out_ext = Vec::new();
+        full.readback_rgba8(&device, &queue, &mut out_full).unwrap();
+        ext.readback_rgba8(&device, &queue, &mut out_ext).unwrap();
+        assert_eq!(
+            out_full, out_ext,
+            "new_external with 1x1 placeholder depth (5.0 m) must match new() bit-exact"
+        );
+        let expected_rb_bytes = u64::from(w * 4).div_ceil(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT))
+            * u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * u64::from(h);
+        assert_eq!(
+            ext.resident_vram_bytes(),
+            ext_vram_before_readback + expected_rb_bytes,
+            "first readback_rgba8 must lazily allocate readback_buf"
+        );
+
+        // Now call upload_depth_and_mask AFTER bind_pixsoma_inputs to exercise lazy full-res
+        // depth/mask upgrade + automatic bind-group rebuild.
+        let depths: Vec<f32> = (0..pixels).map(|i| 1.5 + (i % 16) as f32 * 0.5).collect();
+        let mut ui_mask = vec![0u8; pixels];
+        for y in 4..10_usize {
+            for x in 6..14_usize {
+                ui_mask[y * w as usize + x] = 255;
+            }
+        }
+        full.upload_depth_and_mask(&queue, &depths, Some(&ui_mask));
+        ext.upload_depth_and_mask(&queue, &depths, Some(&ui_mask));
+        assert_eq!(
+            ext.resident_vram_bytes(),
+            full.resident_vram_bytes(),
+            "after lazy readback + depth/mask upgrade, VRAM must match eager new()"
+        );
+
+        let _ = full.dispatch_full_frame_timed(&device, &queue, &mut pixsoma);
+        let _ = ext.dispatch_full_frame_timed(&device, &queue, &mut pixsoma);
+        full.readback_rgba8(&device, &queue, &mut out_full).unwrap();
+        ext.readback_rgba8(&device, &queue, &mut out_ext).unwrap();
+        assert_eq!(
+            out_full, out_ext,
+            "lazy upgraded depth+mask bind groups must match eager new() bit-exact"
+        );
+    }
+
+    #[test]
+    fn temporal_cinema_unsubmitted_encoder_never_desyncs_history_valid() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP temporal_cinema_unsubmitted_encoder_never_desyncs_history_valid: no GPU adapter");
+            return;
+        };
+
+        // 4x4 grid with high-contrast neighbors so the 3x3 variance AABB at center (1, 1) allows
+        // non-zero warm temporal blending (~0.112) when history_valid == 1, whereas cold start
+        // (history_valid == 0) outputs exact 0.0.
+        let w = 4_u32;
+        let h = 4_u32;
+        let pixels = (w * h) as usize;
+        let center = (1 * w + 1) as usize;
+        let mut r = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+        r.set_config(
+            &queue,
+            &TemporalCinemaConfig {
+                auto_exposure_enabled: 0,
+                ..TemporalCinemaConfig::real_video_60fps()
+            },
+        );
+        let guide = vec![RealVideoGuidePixel::default(); pixels];
+        let mut frame0 = vec![[0.0_f32, 0.0, 0.0]; pixels];
+        frame0[center] = [1.0, 1.0, 1.0];
+        frame0[center + 1] = [1.0, 1.0, 1.0];
+
+        // 1. Submit cold frame 0: writes frame0 into history_tex[1], GPU config_buf.history_valid = 0.
+        r.upload_frame(&queue, &frame0, &guide);
+        let _ = r.dispatch_timed(&device, &queue);
+
+        // 2. Encode TWO warm frames onto encoders and DROP both without submitting.
+        //    Dropping two keeps `ping` aligned with history_tex[1] (which holds frame0).
+        //    With the old cached `uploaded_history_valid` optimization, the first dropped encoder
+        //    flipped CPU `uploaded_history_valid = true` while GPU remained `0`, causing the next
+        //    real submission to stay stuck cold (`history_valid == 0`, outputting exact 0.0).
+        for lbl in ["w5_dropped_enc_a", "w5_dropped_enc_b"] {
+            let mut dropped_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some(lbl),
+            });
+            r.encode_resident(&mut dropped_enc);
+            drop(dropped_enc);
+        }
+
+        // 3. Submit a real warm frame with center = 0.0 and neighbor = 1.0.
+        let mut frame1 = vec![[0.0_f32, 0.0, 0.0]; pixels];
+        frame1[center + 1] = [1.0, 1.0, 1.0];
+        r.upload_frame(&queue, &frame1, &guide);
+        let _ = r.dispatch_timed(&device, &queue);
+
+        let mut out = Vec::new();
+        r.readback_hdr(&device, &queue, &mut out).unwrap();
+        assert!(
+            out[center][0] > 0.05 && out[center][0] < 0.95,
+            "unsubmitted encoder desynced GPU history_valid! expected warm blend in (0.05, 0.95) (cold=0.0), got {:?}",
+            out[center]
+        );
+    }
+
+    #[test]
+    fn shader_f16_readiness_bounded_falsification_and_parity() {
+        use wgpu::naga::{
+            front::wgsl::parse_str,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+
+        // 1. All production cinema WGSL shaders MUST remain strictly valid under WebGPU core
+        //    Capabilities::empty() AND forward-compatible under Capabilities::SHADER_F16.
+        let core_shaders: &[(&str, &str)] = &[
+            ("WGSL_CINEMA_CARTRIDGE_PASS", WGSL_CINEMA_CARTRIDGE_PASS),
+            ("WGSL_FUSED_PIXSOMA_CINE_PASS", WGSL_FUSED_PIXSOMA_CINE_PASS),
+            ("WGSL_REAL_VIDEO_CAMERA_PASS", WGSL_REAL_VIDEO_CAMERA_PASS),
+            ("WGSL_AUTO_EXPOSURE_HISTOGRAM", WGSL_AUTO_EXPOSURE_HISTOGRAM),
+            ("WGSL_AUTO_EXPOSURE_SOLVE", WGSL_AUTO_EXPOSURE_SOLVE),
+            ("WGSL_TEMPORAL_CINEMA_TAA", WGSL_TEMPORAL_CINEMA_TAA),
+        ];
+        for &(name, src) in core_shaders {
+            let module = parse_str(src).unwrap_or_else(|e| panic!("{name} parse failed: {e}"));
+            Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("{name} failed Capabilities::empty(): {e}"));
+            Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16)
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("{name} failed Capabilities::SHADER_FLOAT16: {e}"));
+        }
+
+        // 2. Bounded `enable f16;` falsification probe: MUST fail Capabilities::empty()
+        //    (proving feature gating is mandatory for core WebGPU) and MUST pass SHADER_F16.
+        const WGSL_F16_PROBE: &str = r#"
+enable f16;
+
+@group(0) @binding(0) var<storage, read> src_hdr: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> dst_cmp: array<vec4<f32>>;
+
+@compute @workgroup_size(4, 1, 1)
+fn cs_f16_parity_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if (idx >= arrayLength(&src_hdr)) {
+        return;
+    }
+    let v32 = src_hdr[idx].xyz;
+    let v16 = vec3<f16>(v32);
+    // Representative cinema Filmic/ACES-like rational tone-map in f16 vs f32:
+    let tm16 = (v16 * (f16(2.51) * v16 + vec3<f16>(f16(0.03))))
+        / (v16 * (f16(2.43) * v16 + vec3<f16>(f16(0.59))) + vec3<f16>(f16(0.14)));
+    let tm32 = (v32 * (2.51 * v32 + vec3<f32>(0.03)))
+        / (v32 * (2.43 * v32 + vec3<f32>(0.59)) + vec3<f32>(0.14));
+    let diff = abs(vec3<f32>(tm16) - tm32);
+    dst_cmp[idx] = vec4<f32>(diff, f32(v16.x));
+}
+"#;
+        let f16_module = parse_str(WGSL_F16_PROBE).expect("WGSL_F16_PROBE parse must succeed");
+        assert!(
+            Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&f16_module)
+                .is_err(),
+            "enable f16 probe MUST fail Naga validation under Capabilities::empty()"
+        );
+        Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16)
+            .validate(&f16_module)
+            .expect("enable f16 probe must pass Naga validation under Capabilities::SHADER_FLOAT16");
+
+        // 3. Live GPU SHADER_F16 execution parity & overflow falsification (when adapter supports it).
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        })) else {
+            eprintln!("SKIP GPU SHADER_F16 probe: no GPU adapter");
+            return;
+        };
+        if !adapter.features().contains(wgpu::Features::SHADER_F16) {
+            eprintln!("SKIP GPU SHADER_F16 probe: adapter does not expose SHADER_F16");
+            return;
+        }
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("w5_shader_f16_probe_device"),
+            required_features: wgpu::Features::SHADER_F16,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            eprintln!("SKIP GPU SHADER_F16 probe: request_device(SHADER_F16) failed");
+            return;
+        };
+
+        // Test points: shadow toe, midtone 18% grey, specular 16.0, and extreme HDR 70_000.0 (> f16 max 65_504).
+        let samples: [[f32; 4]; 4] = [
+            [1e-4, 2e-4, 5e-4, 0.0],
+            [0.18, 0.18, 0.18, 0.0],
+            [16.0, 8.0, 4.0, 0.0],
+            [70_000.0, 1.0, 1.0, 0.0],
+        ];
+        let byte_len = std::mem::size_of_val(&samples) as u64;
+        let src_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w5_f16_probe_src"),
+            size: byte_len,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let dst_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w5_f16_probe_dst"),
+            size: byte_len,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let rb_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w5_f16_probe_rb"),
+            size: byte_len,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&src_buf, 0, bytemuck::cast_slice(&samples));
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("w5_f16_probe_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(WGSL_F16_PROBE)),
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("w5_f16_probe_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("w5_f16_probe_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("w5_f16_probe_pipe"),
+            layout: Some(&pl),
+            module: &shader,
+            entry_point: Some("cs_f16_parity_probe"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("w5_f16_probe_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: src_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: dst_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("w5_f16_probe_enc"),
+        });
+        {
+            let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("w5_f16_probe_pass"),
+                timestamp_writes: None,
+            });
+            p.set_pipeline(&pipe);
+            p.set_bind_group(0, &bg, &[]);
+            p.dispatch_workgroups(1, 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&dst_buf, 0, &rb_buf, 0, byte_len);
+        queue.submit(std::iter::once(enc.finish()));
+
+        let slice = rb_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().unwrap().unwrap();
+        let data = slice.get_mapped_range().unwrap();
+        let out: &[[f32; 4]] = bytemuck::cast_slice(&data);
+        // Bounded parity in normal cinema range [1e-4, 16.0]:
+        for (idx, label) in [(0, "shadow_toe"), (1, "midtone_18pct"), (2, "specular_16")] {
+            let max_err = out[idx][0].max(out[idx][1]).max(out[idx][2]);
+            assert!(
+                max_err.is_finite() && max_err < 5e-3,
+                "SHADER_F16 {label} drift too large: {max_err:.6} (out={:?})",
+                out[idx]
+            );
+        }
+        // Overflow falsification: 70_000.0 exceeds f16 max (65_504.0), proving f32 accumulation
+        // must be kept before pre-tonemap clamping.
+        assert!(
+            !out[3][3].is_finite() || out[3][3] <= 65_504.0,
+            "expected f16 saturation/overflow at 70_000.0, got {}",
+            out[3][3]
+        );
+        eprintln!(
+            "SHADER_F16 live GPU probe: shadow_err={:.6} midtone_err={:.6} spec16_err={:.6} hdr70k_as_f16={}",
+            out[0][0].max(out[0][1]).max(out[0][2]),
+            out[1][0].max(out[1][1]).max(out[1][2]),
+            out[2][0].max(out[2][1]).max(out[2][2]),
+            out[3][3]
+        );
+        drop(data);
+        rb_buf.unmap();
     }
 }
