@@ -467,19 +467,19 @@ const SNOWMAN: &[Beat] = &[
     beat(
         0.8,
         "",
-        Cam::Walker([1.8, 1.2, 2.4], [0.0, 0.4, 0.0], 42.0),
+        Cam::Walker([2.2, 1.4, 3.0], [0.0, 0.85, 0.0], 42.0),
         back_off,
     ),
     beat(
         9.0,
         "",
-        Cam::Walker([1.8, 1.2, 2.4], [0.0, 0.4, 0.0], 42.0),
+        Cam::Walker([2.2, 1.4, 3.0], [0.0, 0.85, 0.0], 42.0),
         |c| go_round(c, Vec2::new(3.0, 1.8), Vec2::new(-2.6, 2.0)),
     ),
     beat(
         8.0,
         "The second ball, rolled smaller, then set on the first. The seam closes as one volume, not two touching spheres.",
-        Cam::Walker([-2.0, 1.3, 2.2], [0.0, 0.5, 0.0], 42.0),
+        Cam::Walker([-2.3, 1.5, 2.7], [0.0, 0.8, 0.0], 42.0),
         |c| roll_up(c, 0.7),
     ),
     beat(
