@@ -1,16 +1,17 @@
 //! The llama, a camel of the Andes: 1.1 m at the shoulder under its wool.
 //!
 //! The outline is read off a photograph from the side (iNaturalist 420498582,
-//! CC0) at that height, less the wool on it. Legs and skull are the gazelle's,
-//! drawn out to those sizes, so its two padded toes are still cloven hooves.
+//! CC0) at that height, less the wool on it. Legs above the feet and skull are
+//! scaled from the gazelle. Each foot bears two padded toes with short nails.
 //! How wide it is and how thick the wool lies are guesses.
 
+use crate::coat::{Spot, noise, smooth};
 use crate::paws::On::{Fore, Hind, Mid, Side};
 use crate::paws::{Row, Skull};
-use crate::plan::{Plan, bone::*, dice};
+use crate::plan::{Flesh, Plan, bone::*, dice};
 use crate::stock::{Hoof, Muzzle, Sheet, gaits};
 use crate::stock_coat::{Coat, Kind};
-use bevy_math::vec3;
+use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
 
 /// Millimetres: out, ahead of the front teeth, up from their line.
@@ -104,6 +105,80 @@ const HINDLEG: [[f32; 5]; 11] = [
     [0.105, 0.057, -0.309, 0.0252, 1.150],
 ];
 
+/// Galotta, Nuevo Freire & Galotta (1983), Las almohadillas digitales de la
+/// llama, figs. 1–5 and 7, reprinted in Excerta Anatomica Camelidae §6.2,
+/// pp. 48–50. Mean length and maximum width of ONE pad, fore then hind.
+/// Nail height, spacing, thickness and splay are estimates from the plates.
+/// The existing individual scale applies to the nominal measurements.
+#[rustfmt::skip]
+const PADS: [Hoof; 2] = [
+    Hoof { half: 0.0165, long: 0.090, high: 0.027, apart: 0.034, dew: [0.0; 3] },
+    Hoof { half: 0.0125, long: 0.085, high: 0.025, apart: 0.029, dew: [0.0; 3] },
+];
+
+/// The second and third phalanges lie over the pad, with the nail confined
+/// to the distal tip (doi:10.1002/9781119860792.ch46). The forefoot has a
+/// longer interdigital fold and a shallower groove than the hindfoot.
+pub(crate) fn digits(toe: Vec3, foot: Hoof) -> Vec<Flesh> {
+    let r = foot.half;
+    let long = foot.long;
+    let mut all = Vec::new();
+    let mut put = |a, b, ra, rb, wide, soft| {
+        all.push(Flesh { bone: 0, a, b, ra, rb, wide, soft, flush: false });
+    };
+    for side in [-1.0, 1.0] {
+        let p = |x: f32, y: f32, back: f32| toe + vec3(side * x, y, -back);
+        let x = foot.apart * 0.5;
+        // Rounded fibroelastic heel, then a tapering pad under each digit.
+        // The stock ground cut flattens the contact patch.
+        let heel = p(x - 0.001, r - 0.004, long - r);
+        let middle = p(x, r - 0.004, long * 0.52);
+        let ball = p(x + 0.002, 0.008, long * 0.245);
+        let apex = p(x + 0.003, 0.0035, 0.0045);
+        put(heel, middle, r, r, 1.0, 0.005);
+        put(middle, ball, r, 0.011, 1.0, -0.005);
+        put(ball, apex, 0.011, 0.005, 1.0, -0.003);
+        // The pastern splits into two digits under short hair. The nail
+        // rides over the acute pad apex instead of encasing the heel.
+        let knuckle = p(x * 0.82, 0.031, long * 0.57);
+        let crown = p(x + 0.001, foot.high - 0.010, long * 0.275);
+        put(p(0.009, 0.056, 0.042), knuckle, 0.018, 0.016, 0.91, 0.011);
+        put(knuckle, crown, 0.016, 0.011, 0.92, -0.006);
+        put(crown, p(x + 0.003, 0.008, 0.004), 0.011, 0.005, 0.93, 0.002);
+    }
+    let fold = if toe.z > 0.0 { 0.036 } else { 0.052 };
+    let heel = toe + vec3(0.0, 0.022, -0.069);
+    put(heel, toe + vec3(0.0, 0.021, -fold), 0.014, 0.010, 1.05, 0.007);
+    all
+}
+
+/// Hair, pad and nail meet on the same skin, in the same unscaled frame.
+/// Reference: Merck Veterinary Manual, Nail trimming, llama (Johnson).
+pub(crate) fn slipper(q: Vec3, n: Vec3, toe: Vec3, seed: u64, coat: Vec3) -> Spot {
+    let foot = PADS[usize::from(toe.z < 0.0)];
+    let d = q - toe;
+    let back = -d.z;
+    let along = back / foot.long;
+    let lateral = (d.x.abs() - 0.5 * foot.apart - 0.002).abs();
+    let worn = noise(q * vec3(450.0, 390.0, 320.0), seed + 91);
+    let ridge = noise(q * vec3(540.0, 120.0, 86.0), seed + 92);
+    // The rough hairless sole turns up around the heel. The dark nail
+    // wraps around a narrow pad tip and ends below the coronary band.
+    let heel = smooth(0.66, 0.90, along);
+    let pad = smooth(0.014, 0.009, d.y - 0.010 * heel - 0.002 * worn);
+    let border = along + 0.046 * ridge + 0.15 * (lateral / foot.half).powi(2);
+    let nail = smooth(0.34, 0.25, border)
+        * smooth(foot.high + 0.002, foot.high - 0.003, d.y)
+        * smooth(-0.85, -0.28, n.y);
+    let bare = pad.max(nail);
+    let sole = vec3(0.037, 0.029, 0.024) * (1.0 + 0.45 * worn);
+    let horn = vec3(0.021, 0.016, 0.014) * (1.0 + 0.43 * ridge + 0.25 * worn);
+    Spot {
+        colour: coat.lerp(sole.lerp(horn, nail), bare),
+        rough: 0.72 + 0.14 * pad - 0.37 * nail,
+        hair: (0.002 + 0.009 * smooth(0.018, 0.065, d.y)) * (1.0 - bare),
+    }
+}
 
 impl Plan {
     /// A grown llama in a coat of a year.
@@ -132,13 +207,7 @@ impl Plan {
             flesh: TRUNK.to_vec(),
             lines: [FORELEG.to_vec(), HINDLEG.to_vec()],
             joints: [[3.6, 8.0]; 2],
-            hooves: [Hoof {
-                half: 0.0215,
-                long: 0.090,
-                high: 0.034,
-                apart: 0.042,
-                dew: [0.07, 0.06, 0.002],
-            }; 2],
+            hooves: PADS,
             poll: [0.0, -288.8, 107.3],
             nose: [0.0, 0.0, 36.2],
             ear: [[44.0, -276.0, 112.0], [74.0, -312.0, 262.0]],
@@ -173,10 +242,85 @@ impl Plan {
                 let mut g = gaits(0.68, 0.92);
                 g[0].lands = [0.23, 0.73, 0.0, 0.5];
                 g[1].lands = [0.04, 0.54, 0.0, 0.5];
+                // Centre the load on each lateral pair instead of the old diagonal trot.
+                g[1].bob[2] = 0.0;
                 g
             },
             size: 0.91 + 0.08 * dice(seed, 5),
         };
         Self::cloven(seed, sheet)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Intent, Walker};
+
+    #[test]
+    fn each_foot_has_two_pads_with_a_short_nail() {
+        let plan = Plan::llama(5);
+        let size = plan.skin.size;
+        for (i, leg) in plan.legs.iter().enumerate() {
+            let toe = plan.bones[leg.foot].tail;
+            let inside = |x, y, back: f32| {
+                let p = toe + size * vec3(x, y, -back);
+                plan.outside(p) < 0.0
+            };
+            let (long, width) = if leg.front { (0.090, 0.033) } else { (0.085, 0.025) };
+            let middle = long * 0.52;
+            assert!(!inside(0.0, 0.002, middle), "bridged sole on foot {i}");
+            for side in [-1.0, 1.0] {
+                let x = side * 0.5 * PADS[i / 2].apart;
+                let high = 0.5 * width - 0.004;
+                assert!(inside(x, 0.002, middle));
+                assert!(inside(x, high, long - 0.003));
+                assert!(!inside(x, high, long + 0.003));
+                assert!(inside(x + side * (0.5 * width - 0.002), high, middle));
+                assert!(!inside(x + side * (0.5 * width + 0.002), high, middle));
+                assert!(inside(x + side * 0.003, 0.005, 0.004));
+                assert!(!inside(x + side * 0.003, 0.005, -0.003));
+                let sample = |y, back: f32, n| {
+                    let tip = toe / size;
+                    slipper(tip + vec3(x, y, -back), n, tip, 5, Vec3::ONE)
+                };
+                let nail = sample(0.015, 0.014, Vec3::Z);
+                let pad = sample(0.0, middle, Vec3::NEG_Y);
+                assert_eq!((nail.hair, pad.hair), (0.0, 0.0));
+                assert!(nail.rough < pad.rough);
+                assert!(sample(0.035, middle, Vec3::X).hair > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn planted_pads_bear_level_until_the_heel_lifts() {
+        let plan = Plan::llama(5);
+        for speed in [0.0, 0.9, 2.1, 3.2] {
+            let mut walker = Walker::new(&plan, Vec3::ZERO, 0.0);
+            let mut contacts = [0; 4];
+            let mut peels = false;
+            for frame in 0..540 {
+                walker.step(1.0 / 120.0, &Intent::go(speed), |_| 0.0);
+                if frame < 300 {
+                    continue; // Steady walk and pace, after accelerating from rest.
+                }
+                let pose = walker.pose();
+                for (i, leg) in plan.legs.iter().enumerate() {
+                    if walker.standing()[i] {
+                        contacts[i] += 1;
+                        let (q, at) = pose.joints[leg.foot];
+                        let b = &plan.bones[leg.foot];
+                        let toe = at + q * (b.tail - b.head);
+                        let heel = toe - q * Vec3::Z * PADS[i / 2].long * plan.skin.size;
+                        assert!(toe.distance(walker.hooves()[i]) < 0.002, "lost toe {i} at {speed}");
+                        assert!(heel.y > -0.0001, "buried heel {i} at {speed}");
+                        peels |= heel.y > 0.005;
+                    }
+                }
+            }
+            assert!(contacts.iter().all(|&count| count > 0));
+            assert_eq!(peels, speed > 0.0, "heel lift at {speed}");
+        }
     }
 }

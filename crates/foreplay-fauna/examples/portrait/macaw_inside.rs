@@ -239,25 +239,50 @@ pub fn below(
     frame: &Frame,
     legs: [[Vec3; 2]; 2],
     deep: bool,
-    [crop, gall]: [bool; 2],
+    organs: [bool; 2],
 ) {
+    below_with_neck(tris, frame, legs, deep, organs, None);
+}
+
+/// A fitted cervical path uses the same joints as the moving skin.
+/// The final attachment is on the first vertebra of this frame's back.
+/// Returns the triangles of the intact gizzard and its tendon for surface detail.
+pub fn below_with_neck(
+    tris: &mut Vec<Tri>,
+    frame: &Frame,
+    legs: [[Vec3; 2]; 2],
+    deep: bool,
+    [crop, gall]: [bool; 2],
+    cervical: Option<[Vec3; 7]>,
+) -> std::ops::Range<usize> {
     let b = |a: f32, back: f32, side: f32| frame.at(a, back, side);
     let axes = |a: f32, along: f32, back: f32, side: f32| frame.axes(a, along, back, side);
     let k = frame.k;
     let legs = legs.map(|l| l.map(|p| p / k));
     let mut c = Clay { tris, mm: k };
 
-    // The bones of the neck, in the shape of an S.
-    let neck = Bow::new(&[
-        b(48.0, -0.04, 0.0),
-        b(57.0, 0.22, 0.0),
-        b(68.0, 0.36, 0.0),
-        b(80.0, 0.24, 0.0),
-        b(91.0, 0.02, 0.0),
-        b(102.0, 0.06, 0.0),
-        b(113.0, 0.34, 0.0),
-        b(124.0, 0.58, 0.0),
-    ]);
+    let neck = if let Some(points) = cervical {
+        let mut path = [Vec3::ZERO; 8];
+        path[..7].copy_from_slice(&points.map(|p| p / k));
+        path[7] = b(124.0, 0.60, 0.0);
+        // Check both ends of the join against the last cervical span
+        // and the first thoracic bone, not just the outer skin.
+        let join = path[7] - path[6];
+        debug_assert!((path[6] - path[5]).angle_between(join).to_degrees() < 20.0);
+        debug_assert!(join.angle_between(b(130.3, 0.61, 0.0) - path[7]).to_degrees() < 20.0);
+        Bow::new(&path)
+    } else {
+        Bow::new(&[
+            b(48.0, -0.04, 0.0),
+            b(57.0, 0.22, 0.0),
+            b(68.0, 0.36, 0.0),
+            b(80.0, 0.24, 0.0),
+            b(91.0, 0.02, 0.0),
+            b(102.0, 0.06, 0.0),
+            b(113.0, 0.34, 0.0),
+            b(124.0, 0.58, 0.0),
+        ])
+    };
     let nape = |t: f32| {
         let run = neck.at(t + 0.01) - neck.at(t - 0.01);
         let n = Vec3::X.cross(run).normalize_or(Vec3::Y);
@@ -607,7 +632,7 @@ pub fn below(
     }
 
     if !deep {
-        return;
+        return 0..0;
     }
     // The muscle of the upstroke lies along the keel; its sinew runs over the
     // shoulder like a rope over a pulley.
@@ -729,6 +754,7 @@ pub fn below(
         ],
         |t| 3.4 + 4.6 * (t * PI).sin().max(0.0).powf(0.7),
     );
+    let first = c.tris.len();
     c.egg(
         SOFT,
         vec3(0.40, 0.070, 0.050),
@@ -744,6 +770,7 @@ pub fn below(
         axes(207.0, 8.0, 7.6, 2.8),
         0.03,
     );
+    let gizzard = first..c.tris.len();
     c.egg(
         SOFT,
         vec3(0.20, 0.018, 0.028),
@@ -906,6 +933,7 @@ pub fn below(
             |t| 1.1 - 0.35 * t,
         );
     }
+    gizzard
 }
 
 fn out(side: f32) -> Vec3 {

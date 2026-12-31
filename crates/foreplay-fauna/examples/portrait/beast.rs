@@ -58,7 +58,7 @@ pub fn grazes(name: &str) -> bool {
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    matches!(name, "brown bear" | "house mouse" | "brown rat" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk" | "red stag")
+    matches!(name, "brown bear" | "polar bear" | "house mouse" | "brown rat" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk" | "red stag")
 }
 
 /// The colour of one hair where the whole coat has this one.
@@ -577,7 +577,7 @@ impl Beast {
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
                     && long > 0.012;
                 let on = usize::from(grown.vertices[ids[0]].bones[0]);
-                let bear = plan.name == "brown bear";
+                let bear = matches!(plan.name, "brown bear" | "polar bear");
                 if layered(plan.name) && long > if bear { 0.005 } else if on == bone::HEAD && matches!(plan.name, "lynx" | "bobcat") { 0.002 } else if matches!(plan.name, "leopard" | "tiger") { 0.0105 } else { 0.013 * fine } {
                     let fall = if bear {
                         // A bear's is long enough to fall under its own weight.

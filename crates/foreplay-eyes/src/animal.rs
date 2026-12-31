@@ -271,6 +271,8 @@ pub enum AnimalEye {
     Fox,
     /// Dark amber under a heavy lid, as in the shade of its brow.
     FoxAmber,
+    /// American goldfinch. Dark brown with a large round pupil.
+    Goldfinch,
 }
 
 impl AnimalEye {
@@ -387,6 +389,7 @@ impl AnimalEye {
             Self::Goose => 9.0,
             Self::Turkey => 8.6,
             Self::Roadrunner => 8.2,
+            Self::Goldfinch => 2.8,
             Self::Elk => 19.0,
             Self::Vulture => 8.6,
             Self::Coyote => 9.8,
@@ -809,8 +812,8 @@ impl AnimalEye {
                 0.78,
                 0.24,
                 round,
-                [0.74, 0.66, 0.13],
-                [0.68, 0.64, 0.17],
+                [0.71, 0.59, 0.27],
+                [0.64, 0.55, 0.30],
                 RUFF,
             ),
             Self::Hummingbird => look(
@@ -855,8 +858,8 @@ impl AnimalEye {
                     0.80,
                     0.42,
                     round,
-                    [0.017, 0.0085, 0.005],
-                    [0.024, 0.0110, 0.006],
+                    [0.0100, 0.0080, 0.0067],
+                    [0.0140, 0.0110, 0.0093],
                     RUFF,
                 )
             },
@@ -1034,6 +1037,11 @@ impl AnimalEye {
             Self::Crane => Look {
                 white: DARK,
                 ..look(0.59, 0.42, round, [0.600, 0.140, 0.014], [0.450, 0.070, 0.010], RUFF)
+            },
+            Self::Goldfinch => Look {
+                white: DARK,
+                zone: 0.08,
+                ..look(0.68, 0.47, round, [0.043, 0.023, 0.013], [0.016, 0.009, 0.007], RUFF)
             },
             Self::Roadrunner => Look {
                 white: DARK,
