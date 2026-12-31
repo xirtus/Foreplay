@@ -962,9 +962,10 @@ impl Walker {
             5.0 * quick,
             dt,
         );
-        // Double-ease push like curl so acceleration onset never kinks the head.
-        self.push[1] = toward(self.push[1], gain, 7.0 * quick, dt);
-        self.push[0] = toward(self.push[0], self.push[1], 7.0 * quick, dt);
+        // Eased twice like curl, so that no start kinks the head, and each time twice as fast:
+        // a hare must lean into its start before it is over.
+        self.push[1] = toward(self.push[1], gain, 14.0 * quick, dt);
+        self.push[0] = toward(self.push[0], self.push[1], 14.0 * quick, dt);
         self.curl[1] = toward(self.curl[1], self.bent(want.turn), 4.0 * quick, dt);
         self.curl[0] = toward(self.curl[0], self.curl[1], 4.0 * quick, dt);
         // Down as soon as a leg needs it. At a walk it stays about as low as its
