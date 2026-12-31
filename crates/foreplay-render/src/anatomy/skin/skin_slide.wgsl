@@ -40,23 +40,40 @@ struct SkinSlideVertex {
     _pad: u32,
 };
 
+struct SkinSlideSubstrate {
+    pos: vec4<f32>,    // xyz = deformed substrate anchor position (m), w reserved
+    normal: vec4<f32>, // xyz = deformed substrate unit normal, w reserved
+};
+
 struct SkinLandmark {
     a_radius: vec4<f32>, // xyz = capsule endpoint A (m), w = radius at A (m)
     b_radius: vec4<f32>, // xyz = capsule endpoint B (m), w = radius at B (m)
 };
 
+// 1 uniform + 7 storage buffers <= 8 (WebGPU core max_storage_buffers_per_shader_stage).
+// `slide_static_slab` packs static per-asset `[SkinSlideVertex (8 u32/v) | lap_offsets (N+1 u32) | (neighbor, weight_bits) * E]`.
 @group(0) @binding(0) var<uniform> p: SkinSlideParams;
 @group(0) @binding(1) var<storage, read> skin_in: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> substrate_pos: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> substrate_normal: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read> slide_vertex: array<SkinSlideVertex>;
-@group(0) @binding(5) var<storage, read> landmarks: array<SkinLandmark>;
-@group(0) @binding(6) var<storage, read> state_in: array<vec4<f32>>;
-@group(0) @binding(7) var<storage, read_write> state_out: array<vec4<f32>>;
-@group(0) @binding(8) var<storage, read_write> skin_out: array<vec4<f32>>;
-@group(0) @binding(9) var<storage, read> lap_offsets: array<u32>;
-@group(0) @binding(10) var<storage, read> lap_neighbors: array<u32>;
-@group(0) @binding(11) var<storage, read> lap_weights: array<f32>;
+@group(0) @binding(2) var<storage, read> substrate: array<SkinSlideSubstrate>;
+@group(0) @binding(3) var<storage, read> slide_static_slab: array<u32>;
+@group(0) @binding(4) var<storage, read> landmarks: array<SkinLandmark>;
+@group(0) @binding(5) var<storage, read> state_in: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> state_out: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> skin_out: array<vec4<f32>>;
+
+fn load_slide_vertex(i: u32) -> SkinSlideVertex {
+    let b = i * 8u;
+    return SkinSlideVertex(
+        bitcast<f32>(slide_static_slab[b]),
+        bitcast<f32>(slide_static_slab[b + 1u]),
+        bitcast<f32>(slide_static_slab[b + 2u]),
+        bitcast<f32>(slide_static_slab[b + 3u]),
+        bitcast<f32>(slide_static_slab[b + 4u]),
+        bitcast<f32>(slide_static_slab[b + 5u]),
+        slide_static_slab[b + 6u],
+        slide_static_slab[b + 7u],
+    );
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -114,11 +131,12 @@ fn cs_skin_slide(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (i >= p.vertex_count) {
         return;
     }
-    let sv = slide_vertex[i];
-    let n_raw = substrate_normal[i].xyz;
+    let sv = load_slide_vertex(i);
+    let sub = substrate[i];
+    let n_raw = sub.normal.xyz;
     let n_len = length(n_raw);
     let n = select(vec3<f32>(0.0, 1.0, 0.0), n_raw / max(n_len, 1e-8), n_len > 1e-8);
-    let base = substrate_pos[i].xyz + n * sv.offset_m;
+    let base = sub.pos.xyz + n * sv.offset_m;
     let x_in = skin_in[i].xyz;
     let mask = clamp(sv.mask, 0.0, 1.0);
 
@@ -138,13 +156,16 @@ fn cs_skin_slide(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 3) Optional Jacobi smoothing of the slip field over the mesh CSR
     //    (reads the previous-frame state only -> deterministic, no race).
     if ((p.flags & 2u) != 0u && sv.smoothness > 1e-4) {
-        let a = lap_offsets[i];
-        let b = lap_offsets[i + 1u];
+        let lap_base = p.vertex_count * 8u;
+        let a = slide_static_slab[lap_base + i];
+        let b = slide_static_slab[lap_base + i + 1u];
+        let entry_base = lap_base + p.vertex_count + 1u;
         var acc = vec3<f32>(0.0);
         var wsum = 0.0;
         for (var k = a; k < b; k = k + 1u) {
-            let w = lap_weights[k];
-            acc = acc + w * tangent_project(state_in[lap_neighbors[k]].xyz, n);
+            let nb = slide_static_slab[entry_base + k * 2u];
+            let w = bitcast<f32>(slide_static_slab[entry_base + k * 2u + 1u]);
+            acc = acc + w * tangent_project(state_in[nb].xyz, n);
             wsum = wsum + w;
         }
         if (wsum > 1e-6) {

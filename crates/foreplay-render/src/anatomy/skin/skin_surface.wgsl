@@ -57,16 +57,16 @@ struct SkinStrainParams {
     _pad: f32,
 };
 
+// 1 uniform + 7 storage buffers <= 8 (WebGPU core max_storage_buffers_per_shader_stage).
+// `lap_csr` packs `[offsets (N+1 u32) | (neighbor: u32, weight_bits: u32) * E]`.
 @group(0) @binding(0) var<uniform> sp: SkinStrainParams;
 @group(0) @binding(1) var<storage, read> positions: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> rest_positions: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> dm_vertices: array<SkinDmVertex>;
 @group(0) @binding(4) var<storage, read> rotations: array<vec4<f32>>;
-@group(0) @binding(5) var<storage, read> lap_offsets: array<u32>;
-@group(0) @binding(6) var<storage, read> lap_neighbors: array<u32>;
-@group(0) @binding(7) var<storage, read> lap_weights: array<f32>;
-@group(0) @binding(8) var<storage, read> strain_rest: array<SkinStrainRest>;
-@group(0) @binding(9) var<storage, read_write> strain_out: array<SkinStrainTensor>;
+@group(0) @binding(5) var<storage, read> lap_csr: array<u32>;
+@group(0) @binding(6) var<storage, read> strain_rest: array<SkinStrainRest>;
+@group(0) @binding(7) var<storage, read_write> strain_out: array<SkinStrainTensor>;
 
 fn quat_conjugate(q: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(-q.xyz, q.w);
@@ -108,11 +108,12 @@ fn cs_skin_strain(@builtin(global_invocation_id) gid: vec3<u32>) {
     // B = Σ w * dx2 ⊗ dr2  (columns b0, b1).
     var b0 = vec2<f32>(0.0, 0.0);
     var b1 = vec2<f32>(0.0, 0.0);
-    let start = lap_offsets[i];
-    let end = lap_offsets[i + 1u];
+    let start = lap_csr[i];
+    let end = lap_csr[i + 1u];
+    let entry_base = sp.vertex_count + 1u;
     for (var k = start; k < end; k = k + 1u) {
-        let j = lap_neighbors[k];
-        let w = lap_weights[k];
+        let j = lap_csr[entry_base + k * 2u];
+        let w = bitcast<f32>(lap_csr[entry_base + k * 2u + 1u]);
         let dr_world = rest_positions[j].xyz - r_i;
         let dr2 = vec2<f32>(dot(dr_world, t), dot(dr_world, b));
         let dx_world = positions[j].xyz - p_i;

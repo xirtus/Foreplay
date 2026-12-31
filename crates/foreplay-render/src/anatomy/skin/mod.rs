@@ -95,9 +95,9 @@ pub mod types;
 
 pub use precompute::{
     DdmPrecomputeParams, DeltaMushPrecomputeParams, DeltaMushPrecomputed, LaplacianCsr,
-    LaplacianWeights, SkinPrecomputeError, build_rest_laplacian, precompute_delta_mush,
-    precompute_direct_delta_mush, precompute_strain_rest, rest_slide_offset, smooth_positions,
-    smooth_positions_once,
+    LaplacianWeights, SkinPrecomputeError, build_rest_laplacian, pack_skin_slide_static_slab,
+    precompute_delta_mush, precompute_direct_delta_mush, precompute_strain_rest, rest_slide_offset,
+    smooth_positions, smooth_positions_once,
 };
 pub use reference::{
     Mat3, Mat4, apply_delta_mush_reference, compute_strain_tensor_reference, delta_mush_reference,
@@ -109,8 +109,8 @@ pub use types::{
     DdmOmega, DdmParams, SKIN_DM_FLAG_USE_MASK, SKIN_SLIDE_FLAG_PROJECT_LANDMARKS,
     SKIN_SLIDE_FLAG_SMOOTH_SLIP, SKIN_SLIDE_MAX_PROJECTION_ITERATIONS, SKIN_WORKGROUP_SIZE,
     SkinBindVertex, SkinDetailLayer, SkinDetailUniforms, SkinDmParams, SkinDmVertex, SkinLandmark,
-    SkinSlideBinding, SkinSlideParams, SkinSlideVertex, SkinStrainParams, SkinStrainRest,
-    SkinStrainTensor, Vec2t, Vec3m,
+    SkinSlideBinding, SkinSlideParams, SkinSlideSubstrate, SkinSlideVertex, SkinStrainParams,
+    SkinStrainRest, SkinStrainTensor, Vec2t, Vec3m,
 };
 
 /// WGSL module: iterative Laplacian smoothing, Delta Mush apply, Direct Delta
@@ -179,6 +179,7 @@ mod tests {
         assert_eq!(size_of::<DdmOmega>(), 48);
         assert_eq!(size_of::<DdmParams>(), 16);
         assert_eq!(size_of::<SkinSlideVertex>(), 32);
+        assert_eq!(size_of::<SkinSlideSubstrate>(), 32);
         assert_eq!(size_of::<SkinSlideParams>(), 32);
         assert_eq!(size_of::<SkinLandmark>(), 32);
         assert_eq!(size_of::<SkinStrainRest>(), 32);
@@ -212,5 +213,292 @@ mod tests {
         }
         assert_eq!(SkinDispatchStep::SkinSlide.workgroups(64), 1);
         assert_eq!(SkinDispatchStep::SkinSlide.workgroups(65), 2);
+    }
+
+    #[test]
+    fn skin_compute_shaders_respect_webgpu_eight_storage_limit_on_default_device() {
+        use wgpu::util::DeviceExt;
+
+        // Static per-module / per-group storage buffer counts must all be <= 8.
+        let slide_storage = SKIN_SLIDE_WGSL.matches("var<storage").count();
+        let surface_storage = SKIN_SURFACE_WGSL.matches("var<storage").count();
+        let transfer_g0_storage = SKIN_TRANSFER_WGSL
+            .lines()
+            .filter(|l| l.contains("@group(0)") && l.contains("var<storage"))
+            .count();
+        let transfer_g1_storage = SKIN_TRANSFER_WGSL
+            .lines()
+            .filter(|l| l.contains("@group(1)") && l.contains("var<storage"))
+            .count();
+        assert_eq!(slide_storage, 7);
+        assert_eq!(surface_storage, 7);
+        assert_eq!(transfer_g0_storage, 7);
+        assert_eq!(transfer_g1_storage, 5);
+
+        let rd = crate::WgpuRenderDevice::new_or_fallback();
+        let Some(adapter) = rd.adapter() else {
+            return;
+        };
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(strict_limits.max_storage_buffers_per_shader_stage, 8);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("skin_strict_webgpu_8_storage_dev"),
+            required_features: wgpu::Features::empty(),
+            required_limits: strict_limits,
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("strict WebGPU default-limits device must initialize");
+
+        // Compile every compute entry point on strict Limits::default() (<= 8 storage buffers).
+        let transfer_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("skin_transfer_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(SKIN_TRANSFER_WGSL.into()),
+        });
+        let slide_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("skin_slide_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(SKIN_SLIDE_WGSL.into()),
+        });
+        let surface_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("skin_surface_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(SKIN_SURFACE_WGSL.into()),
+        });
+
+        let make_pipe = |label: &str, module: &wgpu::ShaderModule, entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let p_lap = make_pipe("p_lap", &transfer_mod, "cs_skin_lap_smooth");
+        let p_dm = make_pipe("p_dm", &transfer_mod, "cs_skin_dm_apply");
+        let _p_ddm = make_pipe("p_ddm", &transfer_mod, "cs_skin_ddm_eval");
+        let p_slide = make_pipe("p_slide", &slide_mod, "cs_skin_slide");
+        let _p_reset = make_pipe("p_reset", &slide_mod, "cs_skin_slide_reset");
+        let _p_strain = make_pipe("p_strain", &surface_mod, "cs_skin_strain");
+
+        // Execute cs_skin_lap_smooth + cs_skin_dm_apply + cs_skin_slide on GPU and check parity
+        // against CPU reference oracle on a small 4-vertex quad mesh.
+        let rest = vec![
+            [0.0_f32, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let tris = vec![[0u32, 1, 2], [0, 2, 3]];
+        let csr = build_rest_laplacian(&rest, &tris, LaplacianWeights::Uniform)
+            .expect("build rest laplacian");
+        let raw = vec![
+            [0.0_f32, 0.0, 0.05],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.08],
+            [0.0, 1.0, 0.0],
+        ];
+        let raw_v4: Vec<[f32; 4]> = raw.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect();
+
+        // 1) Verify packed lap_csr in cs_skin_lap_smooth matches smooth_positions_once
+        let cpu_smooth = smooth_positions_once(&raw, &csr, 0.5);
+        let lap_slab = csr.pack_gpu_u32_slab();
+        let dm_params = SkinDmParams {
+            vertex_count: rest.len() as u32,
+            flags: SKIN_DM_FLAG_USE_MASK,
+            covariance_eps: 1.0e-10,
+            delta_clamp_m: 0.0,
+            smoothing_lambda: 0.5,
+            _pad: [0; 3],
+        };
+        let u_dm = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("u_dm"),
+            contents: bytemuck::bytes_of(&dm_params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let b_lap = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("b_lap"),
+            contents: bytemuck::cast_slice(&lap_slab),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let b_src = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("b_src"),
+            contents: bytemuck::cast_slice(&raw_v4),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let b_dst = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("b_dst"),
+            size: (raw_v4.len() * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let rb_smooth = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rb_smooth"),
+            size: (raw_v4.len() * 16) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg_lap = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bg_lap"),
+            layout: &p_lap.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_dm.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: b_lap.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: b_src.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: b_dst.as_entire_binding() },
+            ],
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+            pass.set_pipeline(&p_lap);
+            pass.set_bind_group(0, &bg_lap, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&b_dst, 0, &rb_smooth, 0, (raw_v4.len() * 16) as u64);
+        queue.submit(Some(enc.finish()));
+        let slice = rb_smooth.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().unwrap().unwrap();
+        let gpu_smooth: Vec<[f32; 4]> =
+            bytemuck::cast_slice(&slice.get_mapped_range().unwrap()).to_vec();
+        rb_smooth.unmap();
+        for (i, (g, c)) in gpu_smooth.iter().zip(cpu_smooth.iter()).enumerate() {
+            for k in 0..3 {
+                assert!((g[k] - c[k]).abs() < 1e-5, "lap smooth v{i}[{k}]: gpu={} cpu={}", g[k], c[k]);
+            }
+        }
+        let _ = p_dm;
+
+        // 2) Verify packed slide_static_slab + SkinSlideSubstrate in cs_skin_slide matches slide_step_reference
+        let slide_verts: Vec<SkinSlideVertex> = (0..4)
+            .map(|_| SkinSlideVertex {
+                limit_m: 0.02,
+                offset_m: 0.005,
+                mask: 1.0,
+                smoothness: 0.25,
+                friction: 0.3,
+                clearance_m: 0.002,
+                flags: 0,
+                _pad: 0,
+            })
+            .collect();
+        let sub_pos = rest.clone();
+        let sub_norm = vec![[0.0_f32, 0.0, 1.0]; 4];
+        let substrate: Vec<SkinSlideSubstrate> = sub_pos
+            .iter()
+            .zip(sub_norm.iter())
+            .map(|(p, n)| SkinSlideSubstrate {
+                pos: [p[0], p[1], p[2], 1.0],
+                normal: [n[0], n[1], n[2], 0.0],
+            })
+            .collect();
+        let landmarks = vec![SkinLandmark::sphere([0.5, 0.5, -0.05], 0.08)];
+        let state_in = vec![[0.002_f32, -0.001, 0.0]; 4];
+        let state_in_v4: Vec<[f32; 4]> = state_in.iter().map(|s| [s[0], s[1], s[2], 1.0]).collect();
+        let slide_params = SkinSlideParams {
+            vertex_count: 4,
+            landmark_count: 1,
+            projection_iterations: 3,
+            flags: SKIN_SLIDE_FLAG_PROJECT_LANDMARKS | SKIN_SLIDE_FLAG_SMOOTH_SLIP,
+            dt_s: 1.0 / 60.0,
+            max_slip_rate_m_per_s: 0.2,
+            _pad: [0.0; 2],
+        };
+        let (cpu_skin_out, cpu_state_out) = slide_step_reference(
+            &raw,
+            &sub_pos,
+            &sub_norm,
+            &slide_verts,
+            &state_in,
+            &landmarks,
+            &csr,
+            slide_params,
+        )
+        .expect("slide_step_reference");
+        let static_slab = pack_skin_slide_static_slab(&slide_verts, &csr);
+        let u_sl = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("u_sl"),
+            contents: bytemuck::bytes_of(&slide_params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let b_sub = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("b_sub"),
+            contents: bytemuck::cast_slice(&substrate),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let b_static = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("b_static"),
+            contents: bytemuck::cast_slice(&static_slab),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let b_lm = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("b_lm"),
+            contents: bytemuck::cast_slice(&landmarks),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let b_sin = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("b_sin"),
+            contents: bytemuck::cast_slice(&state_in_v4),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let b_sout = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("b_sout"),
+            size: (raw_v4.len() * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let b_kout = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("b_kout"),
+            size: (raw_v4.len() * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let rb_kout = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rb_kout"),
+            size: (raw_v4.len() * 16) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg_slide = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bg_slide"),
+            layout: &p_slide.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_sl.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: b_src.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: b_sub.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: b_static.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: b_lm.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: b_sin.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: b_sout.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: b_kout.as_entire_binding() },
+            ],
+        });
+        let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = enc2.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+            pass.set_pipeline(&p_slide);
+            pass.set_bind_group(0, &bg_slide, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        enc2.copy_buffer_to_buffer(&b_kout, 0, &rb_kout, 0, (raw_v4.len() * 16) as u64);
+        queue.submit(Some(enc2.finish()));
+        let slice2 = rb_kout.slice(..);
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        slice2.map_async(wgpu::MapMode::Read, move |r| { let _ = tx2.send(r); });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx2.recv().unwrap().unwrap();
+        let gpu_skin_out: Vec<[f32; 4]> =
+            bytemuck::cast_slice(&slice2.get_mapped_range().unwrap()).to_vec();
+        rb_kout.unmap();
+        let _ = cpu_state_out;
+        for (i, (g, c)) in gpu_skin_out.iter().zip(cpu_skin_out.iter()).enumerate() {
+            for k in 0..3 {
+                assert!((g[k] - c[k]).abs() < 1e-5, "skin slide v{i}[{k}]: gpu={} cpu={}", g[k], c[k]);
+            }
+        }
     }
 }

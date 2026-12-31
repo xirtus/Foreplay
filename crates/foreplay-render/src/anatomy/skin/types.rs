@@ -277,6 +277,20 @@ impl Default for SkinSlideParams {
     }
 }
 
+/// Per-vertex deformed substrate anchor position + unit normal consumed by
+/// `cs_skin_slide` (32 bytes, packed into a single storage buffer to stay
+/// within the WebGPU core 8-storage-buffer-per-shader-stage limit).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct SkinSlideSubstrate {
+    /// `xyz` = deformed substrate anchor position (object space, metres); `w` reserved.
+    pub pos: [f32; 4],
+    /// `xyz` = deformed substrate unit normal; `w` reserved.
+    pub normal: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<SkinSlideSubstrate>() == 32);
+
 /// A tapered capsule proxy for a bony landmark (32 bytes).
 ///
 /// `a_radius.xyz` / `b_radius.xyz` are the deformed capsule endpoints in
