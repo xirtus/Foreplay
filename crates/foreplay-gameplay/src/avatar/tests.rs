@@ -1047,3 +1047,27 @@ fn hyper_catch_on_a_high_ledge_goes_into_the_shared_hang() {
     });
     assert!(a.pos.y < 0.05 && a.grounded, "dropped {:?}", a.pos);
 }
+
+#[test]
+fn wingsuit_vertical_dive_clamps_asin_and_keeps_pitch_and_lean_finite() {
+    let w = TestWorld::flat();
+    let mut a = Avatar::new(Vec3::new(0.0, 200.0, 0.0), 0.0);
+    a.grounded = false;
+    a.mode = AvatarMode::Air;
+    // Pure vertical dive where vel.y / vel.length() can round to -1.0000001 in f32.
+    a.vel = Vec3::new(0.0, -55.0, 0.0);
+    a.open_wingsuit();
+    assert!(a.wing.pitch.is_finite(), "open_wingsuit pitch must be finite: {}", a.wing.pitch);
+    assert!(a.lean.is_finite(), "open_wingsuit lean must be finite: {:?}", a.lean);
+
+    // Step with pure vertical dive velocity and a NaN roll injected to verify finite guards.
+    a.vel = Vec3::new(0.0, -60.0, 0.0);
+    a.wing.roll = f32::NAN;
+    let mut t = 0.0;
+    for _ in 0..30 {
+        a.step_120hz(&AvatarInput { mv: Vec2::new(0.0, 1.0), ..Default::default() }, &w, t);
+        t += SIM_DT;
+        assert!(a.wing.pitch.is_finite() && a.wing.roll.is_finite() && a.lean.is_finite());
+        assert!(a.pos.is_finite() && a.vel.is_finite());
+    }
+}
