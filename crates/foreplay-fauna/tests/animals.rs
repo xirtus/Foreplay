@@ -1550,7 +1550,7 @@ fn lids_meet_over_the_eyes_of_apes_and_monkeys() {
                 assert!(open > 20 && 6 * shut <= open, "{}: {open} spots of its eye show open, {shut} shut", kind.name);
                 // One eye alone leaves the other where it was.
                 let (_, winks) = see(Glance { shut: [0.0, 1.08], ..Glance::default() });
-                let left = body.rest[body.rest.len() - 10];
+                let left = body.rest[body.rest.len() - foreplay_fauna::primate::mouth::BONES - 10];
                 let near = |i: &usize| body.vertices[*i].pos.distance(left) < 1.3 * body.eyes[0].radius;
                 let most = (0..was.len()).filter(near).map(|i| was[i].0.distance(winks[i].0)).fold(0.0, f32::max);
                 assert!(most < 1e-5, "{}: the open eye moves {most} m", kind.name);

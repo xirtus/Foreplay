@@ -657,7 +657,7 @@ fn creature(it: &Creature, get: &dyn Fn(usize, &str) -> String) {
 }
 
 /// What the mouth of an ape does as it feels so, or gives such a call.
-fn ape_mouth(name: &str, (mood, much): &(String, f32)) -> (foreplay_fauna::primate::mouth::Mouth, Glance) {
+fn ape_mouth(name: &str, (mood, much): &(String, f32), eyes: Glance) -> (foreplay_fauna::primate::mouth::Mouth, Glance) {
     let feeling = Feeling::ALL.into_iter().find(|f| format!("{f:?}").to_lowercase() == *mood);
     // Those that nobody has counted make a macaque's faces here, to show that their mouths work.
     let face = foreplay_fauna::mien::apes::face(name).unwrap_or(&foreplay_fauna::mien::apes::MACAQUE);
@@ -666,7 +666,7 @@ fn ape_mouth(name: &str, (mood, much): &(String, f32)) -> (foreplay_fauna::prima
     assert!(feeling.is_some() || mien.utter(Some(&mood.replace('_', " "))), "{name} does not know {mood}");
     mien.loud = *much;
     (0..90).for_each(|_| mien.step(1.0 / 60.0, &feeling.map_or(Mood::default(), |f| Mood::of(f, *much))));
-    (foreplay_fauna::primate::mouth::Mouth::of(&mien), foreplay_fauna::primate::mouth::looks(&mien, Glance::default()))
+    (foreplay_fauna::primate::mouth::Mouth::of(&mien), foreplay_fauna::primate::mouth::looks(&mien, eyes))
 }
 
 /// The bodies that games get of the grown swimmers and birds: `game NAME`
@@ -678,8 +678,9 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
     let eyes = Some(eyes()).filter(|e| !e.is_empty()).unwrap_or(vec![Glance::default()]);
     let ape = f::primate::called(&name).map(|kind| (kind, f::primate::game::Rig::new(kind)));
     // `MOOD="calm;play;hoot"`: an ape's mouth in each picture.
-    let mouths: Vec<_> = if ape.is_some() { moods().iter().map(|m| ape_mouth(&name, m)).collect() } else { Vec::new() };
-    let eyes = if mouths.len() > eyes.len() { mouths.iter().map(|m| m.1).collect() } else { eyes };
+    let moods = if ape.is_some() { moods() } else { Vec::new() };
+    let mouths: Vec<_> = moods.iter().cycle().take(if moods.is_empty() { 0 } else { moods.len().max(eyes.len()) }).enumerate().map(|(i, m)| ape_mouth(&name, m, eyes[i % eyes.len()])).collect();
+    let eyes = if mouths.is_empty() { eyes } else { mouths.iter().map(|m| m.1).collect() };
     let grown = ape.as_ref().map(|(kind, _)| kind.grow(get(6, "1").parse().unwrap_or(1.0), get(5, "20000").parse().unwrap_or(20_000)));
     let seal = |kind| f::seal_life::Frame::new(kind);
     let seeing = match name.as_str() {
