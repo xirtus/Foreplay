@@ -2630,6 +2630,7 @@ name = "foreplay-porthost"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-assets",
  "foreplay-ir",
  "gltf",
  "image",
