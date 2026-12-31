@@ -8,7 +8,8 @@ Then, with the settings of scripts/town_pictures.sh:
 
   FP_CROWD=16 FP_HURT="0=ShoulderOut/9,4=BrokenArm/12,3=ShoulderOut/9,5=BlackEye/3" \\
     target/release/suprasurfer_island --play-script OUT.json --capture DIR --spawn fountain \\
-    --time 6.85 --weather clear --width 1280 --height 720 > DIR/log
+    --time 6.85 --weather clear --width 2560 --height 1440 > DIR/log
+  python3 scripts/town_film_cut.py DIR OUT.mp4
 
 FP_NEAR=45 leaves out what is far from the start (the harbour among it), so stay on the square.
 Lines with [play] in the log say who is in each picture and what they are about: the captions.
