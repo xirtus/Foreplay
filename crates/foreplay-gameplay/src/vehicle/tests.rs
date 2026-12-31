@@ -1622,3 +1622,174 @@ fn too_much_gas_in_a_bend_swings_the_tail_out() {
     let (gentle, floored) = (slide(0.1), slide(1.0));
     assert!(gentle < 8.0 && floored > gentle + 10.0, "{gentle} {floored}");
 }
+
+#[test]
+fn ramp_10deg_ground_below_query_count() {
+    use std::cell::Cell;
+
+    struct CountingWorld<'a> {
+        inner: &'a TestWorld,
+        ground_calls: Cell<usize>,
+    }
+    impl WorldQuery for CountingWorld<'_> {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            self.inner.height(x, z)
+        }
+        fn normal(&self, x: f32, z: f32) -> Vec3 {
+            self.inner.normal(x, z)
+        }
+        fn blocked(&self, p: Vec3, r: f32) -> bool {
+            self.inner.blocked(p, r)
+        }
+        fn push_out(&self, p: Vec3, r: f32) -> Vec2 {
+            self.inner.push_out(p, r)
+        }
+        fn surface(&self, x: f32, z: f32) -> Surface {
+            self.inner.surface(x, z)
+        }
+        fn water(&self, x: f32, z: f32, t: f32) -> Option<crate::WaterSample> {
+            self.inner.water(x, z, t)
+        }
+        fn ground_below(&self, p: Vec3) -> f32 {
+            self.ground_calls.set(self.ground_calls.get() + 1);
+            self.inner.ground_below(p)
+        }
+    }
+
+    let w = TestWorld::with_ground(|_, z| z * 10.0_f32.to_radians().tan());
+    for arch in [VehicleArchetype::Outlander4x4, VehicleArchetype::VanguardMuscle] {
+        let mut car = new_car(&w, arch);
+        drive(&mut car, &w, 0.5, |_| VehicleInput {
+            throttle: 0.35,
+            ..Default::default()
+        });
+        let spy = CountingWorld {
+            inner: &w,
+            ground_calls: Cell::new(0),
+        };
+        let ticks = 10;
+        for _ in 0..ticks {
+            car.step_120hz(
+                &VehicleInput {
+                    throttle: 0.35,
+                    ..Default::default()
+                },
+                &spy,
+            );
+        }
+        let per_tick = spy.ground_calls.get() as f64 / ticks as f64;
+        let hubs: [f32; 4] = std::array::from_fn(|i| car.wheels[i].hub.y);
+        eprintln!("[BENCH vehicle::ramp10] {arch:?}: ground_below/tick={per_tick:.1}, hubs={hubs:?}");
+        match arch {
+            VehicleArchetype::Outlander4x4 => {
+                // Baseline before linearity guard was 625.0 ground_below/tick (>= 5x drop).
+                assert!(per_tick <= 125.0, "expected >= 5x drop from 625.0, got {per_tick:.1}");
+                let expected = [0.7378379_f32, 0.7378379, 0.23051757, 0.23051757];
+                for (got, exp) in hubs.iter().zip(expected) {
+                    assert!((got - exp).abs() < 1e-4, "wheel height drifted: got {got}, expected {exp}");
+                }
+            }
+            VehicleArchetype::VanguardMuscle => {
+                // Baseline before linearity guard was 449.0 ground_below/tick.
+                assert!(per_tick <= 115.0, "expected >= 3.9x drop from 449.0, got {per_tick:.1}");
+                let expected = [0.64650357_f32, 0.64650357, 0.12524173, 0.12524173];
+                for (got, exp) in hubs.iter().zip(expected) {
+                    assert!((got - exp).abs() < 1e-4, "wheel height drifted: got {got}, expected {exp}");
+                }
+            }
+            VehicleArchetype::ApexGT => {}
+        }
+    }
+}
+
+#[test]
+fn nan_vehicle_input_keeps_pose_intact_and_nan_rot_recovers() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);
+    car.pos = Vec3::new(12.0, car.pos.y, 18.0);
+    drive(&mut car, &w, 0.5, |_| VehicleInput::default());
+    let pos0 = car.pos;
+    let rot0 = car.rot;
+
+    let bad = VehicleInput {
+        throttle: f32::NAN,
+        brake: f32::INFINITY,
+        steer: f32::NEG_INFINITY,
+        handbrake: false,
+        boost: true,
+    };
+    for _ in 0..30 {
+        car.step_120hz(&bad, &w);
+    }
+    assert!(car.pos.is_finite() && car.rot.is_finite() && car.vel.is_finite() && car.ang.is_finite());
+    assert!(
+        (car.pos - pos0).length() < 0.1,
+        "NaN input must not teleport or corrupt pose: {pos0:?} -> {:?}",
+        car.pos
+    );
+    assert!(car.rot.dot(rot0).abs() > 0.99, "orientation drifted: {:?}", car.rot);
+
+    // Direct NaN quaternion corruption must be caught by !self.rot.is_finite() recovery.
+    car.rot = Quat::from_xyzw(f32::NAN, 0.0, 0.0, 1.0);
+    car.step_120hz(&VehicleInput::default(), &w);
+    assert!(car.rot.is_finite() && car.pos.is_finite() && car.vel.is_finite() && car.ang.is_finite());
+}
+
+#[test]
+fn two_step_stair_inside_single_interval_still_bisects() {
+    use std::cell::Cell;
+
+    struct StairWorld {
+        z0: f32,
+        span: f32,
+        ground_calls: Cell<usize>,
+    }
+    impl WorldQuery for StairWorld {
+        fn height(&self, _x: f32, z: f32) -> f32 {
+            // Two equal 0.075 m steps inside [z0, z0 + span] so midpoint hits 0.075 == 0.5*(0 + 0.15).
+            if z < self.z0 + 0.25 * self.span {
+                0.0
+            } else if z < self.z0 + 0.75 * self.span {
+                0.075
+            } else {
+                0.15
+            }
+        }
+        fn blocked(&self, _p: Vec3, _r: f32) -> bool {
+            false
+        }
+        fn push_out(&self, _p: Vec3, _r: f32) -> Vec2 {
+            Vec2::ZERO
+        }
+        fn surface(&self, _x: f32, _z: f32) -> Surface {
+            Surface::Asphalt
+        }
+        fn water(&self, _x: f32, _z: f32, _t: f32) -> Option<crate::WaterSample> {
+            None
+        }
+        fn ground_below(&self, p: Vec3) -> f32 {
+            self.ground_calls.set(self.ground_calls.get() + 1);
+            self.height(p.x, p.z)
+        }
+    }
+
+    let flat = TestWorld::flat();
+    let mut car = new_car(&flat, VehicleArchetype::VanguardMuscle);
+    drive(&mut car, &flat, 0.25, |_| VehicleInput::default());
+    // Place the 2-step stair squarely across front wheels' [u = 0.0, u = 0.4] interval.
+    let r = car.spec.wheel_radius_m;
+    let z0 = car.wheels[0].hub.z;
+    let stair = StairWorld {
+        z0,
+        span: 0.4 * r,
+        ground_calls: Cell::new(0),
+    };
+    car.step_120hz(&VehicleInput::default(), &stair);
+    // Without bisection (base 84 wheel + 14 hull + 1 cam = 99, plus at most 2*3*1 midpoint = 105),
+    // the 2 front wheels x 3 rows must trigger 6-step bisection (>= 125 ground_below calls).
+    let calls = stair.ground_calls.get();
+    assert!(
+        calls >= 125,
+        "2-step stair inside a single [u0, u] interval must trigger bisection, got only {calls} ground_below calls"
+    );
+}
