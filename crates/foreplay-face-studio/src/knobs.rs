@@ -523,6 +523,7 @@ pub enum Page {
     Outfits,
     Pieces,
     Tailor,
+    Pattern,
     Age,
     AgeSigns,
     Habits,
@@ -532,7 +533,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 38] = [
+    pub const ALL: [Page; 39] = [
         Page::Pick,
         Page::Mix,
         Page::Surprise,
@@ -565,6 +566,7 @@ impl Page {
         Page::Outfits,
         Page::Pieces,
         Page::Tailor,
+        Page::Pattern,
         Page::Age,
         Page::AgeSigns,
         Page::Habits,
@@ -594,7 +596,7 @@ impl Page {
             | Page::BodyFat
             | Page::Bones
             | Page::Details => Area::Body,
-            Page::Outfits | Page::Pieces | Page::Tailor => Area::Clothes,
+            Page::Outfits | Page::Pieces | Page::Tailor | Page::Pattern => Area::Clothes,
             Page::Age | Page::AgeSigns | Page::Habits => Area::Age,
             Page::Expression | Page::FaceMuscles | Page::Alive => Area::Feelings,
         }
@@ -635,6 +637,7 @@ impl Page {
             Page::Outfits => "Outfits",
             Page::Pieces => "Pieces",
             Page::Tailor => "Colour and cut",
+            Page::Pattern => "Pattern",
             Page::Age => "Age and hormones",
             Page::AgeSigns => "Lines and sagging",
             Page::Habits => "Habits",
