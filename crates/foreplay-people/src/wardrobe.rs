@@ -37,6 +37,9 @@ pub struct Worn {
     strapped: bool,
     /// Only at the wrists.
     cuffs: bool,
+    /// A shirt cut to fit, and the height of the waistband it is tucked into.
+    fitted: bool,
+    tucked: Option<f32>,
 }
 
 /// A person's clothes.
@@ -209,6 +212,9 @@ impl Dressed {
             sewn.at.iter_mut().for_each(|p| p.y += 0.018 * ((p.y - chest) / 0.08).clamp(0.0, 1.0));
         }
         self.add(Cut::Made(design.top), sewn, fabric);
+        if let Some(w) = self.worn.last_mut() {
+            w.fitted = design.block.is_some();
+        }
         // a narrow gap is there to be closed
         if design.open > 0.0 && design.open < 0.05 && let Some(w) = self.worn.last_mut() {
             w.button = Some((design.open * 0.5, [self.measures.waist + 0.005, self.measures.waist - 0.055]));
@@ -255,7 +261,14 @@ impl Dressed {
         }
         if need {
             self.cloth.undo(&gathered);
+            if tuck && let Some(w) = self.worn.last() {
+                let band = self.cloth.at[w.point..w.point + w.sewn.at.len()].iter().map(|p| p.y).fold(f32::MIN, f32::max);
+                let last = self.worn.len() - 1;
+                self.worn[..last].iter_mut().filter(|w| w.fitted && w.tucked.is_none()).for_each(|w| w.tucked = Some(band));
+                self.tug();
+            }
             for _ in 0..10 {
+                self.close();
                 self.cloth.step(&self.body, 1.0 / 60.0);
                 if !see(self) {
                     return false;
@@ -263,6 +276,21 @@ impl Dressed {
             }
         }
         true
+    }
+
+    /// Whoever tucks in a shirt pulls it down afterwards, or it lies in folds over the belt: a
+    /// little of its length goes under there, more behind, where the back is hollow. Loose shirts
+    /// are left as they are.
+    fn tug(&mut self) {
+        let middle = self.measures.joints[2].z;
+        for w in &self.worn {
+            let Some(band) = w.tucked else { continue };
+            self.cloth.gather(w.triangle..w.triangle + w.sewn.tris.len(), |p| {
+                let near = (1.0 - (p.y - band - 0.04).abs() / 0.09).clamp(0.0, 1.0);
+                let behind = ((middle - p.z) / 0.05).clamp(0.0, 1.0);
+                Vec2::new(1.0, 1.0 - (0.03 + 0.20 * behind) * (near * 2.0).min(1.0))
+            });
+        }
     }
 
     #[must_use]
@@ -306,7 +334,7 @@ impl Dressed {
     fn add(&mut self, cut: Cut, sewn: Sewn, fabric: &Fabric) {
         let triangle = self.cloth.tris.len();
         let point = self.cloth.wear(&sewn, fabric);
-        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None, strapped: false, cuffs: false });
+        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None, strapped: false, cuffs: false, fitted: false, tucked: None });
     }
 
     /// Puts on one more garment over the others and lets it settle. Do this
@@ -337,6 +365,7 @@ impl Dressed {
                 held = true;
                 self.hold(self.worn.len() - 1);
             }
+            self.close();
             self.cloth.step(&self.body, 1.0 / 60.0);
             if !see(self) {
                 return false;
@@ -396,6 +425,21 @@ impl Dressed {
         self.strap(which);
     }
 
+    /// Whether this closes at the waist over a shirt that is tucked in.
+    fn over(&self, which: usize) -> bool {
+        let waist = |w: &Worn| matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. }));
+        waist(&self.worn[which]) && self.worn[..which].iter().any(|w| !waist(w) && self.cloth.at[w.point..w.point + w.sewn.at.len()].iter().any(|p| p.y < self.measures.waist - 0.03))
+    }
+
+    /// The waistband of what was put on last closes a little more over the shirt in it.
+    fn close(&mut self) {
+        let last = self.worn.len() - 1;
+        if self.over(last) {
+            let w = &self.worn[last];
+            self.cloth.tighten(w.point as u32..(w.point + w.sewn.at.len()) as u32, 0.0015, 0.004);
+        }
+    }
+
     /// Trousers hang on their waistband, dungarees on their straps.
     fn hold(&mut self, which: usize) {
         let w = &self.worn[which];
@@ -421,7 +465,11 @@ impl Dressed {
         if !band.is_empty() {
             band.sort_unstable();
             band.dedup();
-            self.cloth.hold(band.into_iter(), &self.body);
+            if self.over(which) {
+                self.cloth.strap(band.into_iter(), &self.body);
+            } else {
+                self.cloth.hold(band.into_iter(), &self.body);
+            }
         }
         if w.strapped {
             let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. } | Top::Bib { .. }));
@@ -459,6 +507,7 @@ impl Dressed {
             w.sewn = sewn;
         }
         self.cloth.creased_as(&old, &all);
+        self.tug();
         self.body.from.clone_from(&self.body.to);
         (0..self.worn.len()).for_each(|i| self.hold(i));
     }
@@ -579,6 +628,27 @@ mod tests {
         let after = bare(&d);
         println!("bare: {before:.4} standing, {after:.4} squatting, stretch {:?}, {} crossings", d.cloth.stretch(), d.cloth.crossings());
         assert!(before < 0.005 && after < 0.10, "{after} of the leg is out of the trousers");
+    }
+
+    #[test]
+    fn a_shirt_pulled_down_stays_tucked_in() {
+        let person = Person::new(&PersonRecipe { sex: 1.0, ..PersonRecipe::default() }).unwrap();
+        let mut d = Dressed::new(&person).unwrap();
+        for name in ["fitted dress shirt", "fitted dress pants"] {
+            let g = crate::closet::garment(name).unwrap();
+            d.wear(&Design { edge: 0.025, ..g.design }, &g.fabric);
+        }
+        let band = d.worn[0].tucked.unwrap();
+        let pose = Motion::Idle.pose(&person.anatomy, 0.0);
+        for k in 0..60 {
+            d.step(&person.pose(&Dressed::towards(&pose, ((k + 1) as f32 / 40.0).min(1.0))).unwrap(), 1.0 / 60.0);
+        }
+        // what is pulled down must not come out again: its hem stays under the belt all round
+        let low = d.worn[0].sewn.flat.iter().flatten().map(|q| q.y).fold(f32::MAX, f32::min);
+        let hem = d.worn[0].sewn.tris.iter().zip(&d.worn[0].sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| q[*k].y < low + 0.02).map(|k| t[k] as usize));
+        let out = hem.map(|i| d.cloth.at[i].y - band).fold(f32::MIN, f32::max);
+        assert!(out < -0.03, "the hem is {out} m from the waistband");
+        assert!(d.worn[1].tucked.is_none());
     }
 
     #[test]
