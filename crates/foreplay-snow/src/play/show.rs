@@ -32,8 +32,10 @@ enum Cam {
     Cat(f32, f32, f32, f32),
     /// beside the board, looking at its face
     Board,
-    /// over the shoulder of a rival, towards their target
-    Rival,
+    /// over the shoulder of a rival (0 Signe, 1 Kenji, 2 Imani), towards their target: 1 the right one, -1 the left
+    Rival(usize, f32),
+    /// a rival from the front, as their target sees them but close by, from one side or the other
+    Face(usize, f32),
 }
 
 /// What a beat's script gets each frame.
@@ -479,13 +481,13 @@ const SNOWMAN: &[Beat] = &[
     beat(
         8.0,
         "The second ball, rolled smaller, then set on the first. The seam closes as one volume, not two touching spheres.",
-        Cam::Walker([-2.3, 1.5, 2.7], [0.0, 0.8, 0.0], 42.0),
+        Cam::Walker([-2.5, 1.4, -2.3], [0.3, 0.75, -0.3], 42.0),
         |c| roll_up(c, 0.7),
     ),
     beat(
         20.0,
         "",
-        Cam::Walker([-2.0, 1.6, 2.2], [0.0, 0.7, 0.0], 42.0),
+        Cam::Walker([-2.4, 1.5, -2.2], [0.3, 0.8, -0.3], 42.0),
         |c| {
             if c.first {
                 c.mark[2].y = c.p.roller.r;
@@ -496,13 +498,13 @@ const SNOWMAN: &[Beat] = &[
     beat(
         0.8,
         "",
-        Cam::Walker([-2.0, 1.6, 2.2], [0.0, 0.7, 0.0], 42.0),
+        Cam::Walker([-2.4, 1.5, -2.2], [0.3, 0.8, -0.3], 42.0),
         back_off,
     ),
     beat(
         9.0,
         "",
-        Cam::Walker([-2.0, 1.6, 2.2], [0.0, 0.7, 0.0], 42.0),
+        Cam::Walker([-2.4, 1.5, -2.2], [0.3, 0.8, -0.3], 42.0),
         |c| go_round(c, Vec2::new(-2.6, 1.6), Vec2::new(-2.6, -1.4)),
     ),
     beat(
@@ -674,20 +676,25 @@ const IGLOO: &[Beat] = &[
 // ---- 8: the fight ----
 fn fight_setup(p: &mut Play, _: &mut [Vec3; 4]) {
     p.warp(Vec2::new(-15.5, -15.5), 0.0);
-    p.set_fight(Some(Level::Normal));
+    p.set_fight(Some(Level::Hard));
     p.fight.demo = true;
     p.fight.goal = 99;
 }
+/// The shots follow what happens in this very fight, which is the same each time: Kenji scoops at 5.5 s,
+/// Imani throws at 13.6 s and hits Kenji at 15.0 s, who throws back at 17.6 s; Signe takes new snow at 20.9 s.
 const FIGHT: &[Beat] = &[
     beat(
-        4.6,
+        3.6,
         "Three rivals. They dig, hide, lead their throws, and wear whatever hits them.",
-        Cam::Rival,
+        Cam::Rival(2, 1.0),
         idle,
     ),
-    beat(4.6, "", Cam::Rival, idle),
-    beat(4.6, "", Cam::Rival, idle),
-    beat(4.6, "", Cam::Rival, idle),
+    beat(4.9, "", Cam::Face(1, 1.0), idle),
+    beat(3.1, "", Cam::Face(0, 1.0), idle),
+    beat(2.7, "", Cam::Face(2, 1.0), idle),
+    beat(2.2, "", Cam::Face(1, -1.0), idle),
+    beat(2.9, "", Cam::Rival(1, 1.0), idle),
+    beat(3.6, "", Cam::Face(0, -1.0), idle),
 ];
 
 pub const ACTS: &[Act] = &[
@@ -760,9 +767,6 @@ pub struct Show {
     mark: [Vec3; 4],
     /// the camera, eased towards each beat's wish
     cam: Option<(Vec3, Vec3, f32)>,
-    /// which rival a Rival shot follows, and from which side
-    pick: (usize, f32),
-    n: u32,
 }
 impl Show {
     /// A name for a picture when this frame passes 60% of a beat with something to see.
@@ -811,11 +815,6 @@ impl Show {
             if !b.note.is_empty() {
                 self.note = b.note;
             }
-            self.n = self.n.wrapping_mul(1664525).wrapping_add(1013904223);
-            self.pick = (
-                (self.n >> 8) as usize % 3,
-                if self.n & 0x10000 == 0 { 1.0 } else { -1.0 },
-            );
         }
         let mut c = Ctx {
             p,
@@ -889,8 +888,8 @@ impl Show {
                     46.0,
                 )
             }
-            Cam::Rival => {
-                let fr = &p.fight.rivals[self.pick.0 % p.fight.rivals.len()];
+            Cam::Rival(who, side) | Cam::Face(who, side) => {
+                let fr = &p.fight.rivals[who];
                 let at = Vec3::new(fr.body.pos.x, 0.0, fr.body.pos.y);
                 let to = fr
                     .target_pos()
@@ -898,11 +897,19 @@ impl Show {
                 let d = (to - at).normalize_or(Vec3::Z);
                 let r = Vec3::new(-d.z, 0.0, d.x);
                 let y = surf(p, at.x, at.z);
+                if matches!(cam, Cam::Face(..)) {
+                    let c = at + d * 2.9 + r * side * 1.5;
+                    // over whatever wall they hide behind
+                    let up = surf(p, c.x, c.z).max(y) + 1.55;
+                    let want = (Vec3::new(c.x, up, c.z), at + Vec3::Y * (y + 0.95), 46.0);
+                    want
+                } else {
                 (
-                    at - d * 2.3 + r * self.pick.1 + Vec3::Y * (y + 1.75),
+                    at - d * 2.3 + r * side + Vec3::Y * (y + 1.75),
                     at + d * 1.6 + Vec3::Y * (y + 1.05),
                     50.0,
                 )
+                }
             }
         };
         let (pp, ll, fov) = match self.cam {
