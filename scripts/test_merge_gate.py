@@ -537,6 +537,297 @@ class MergeGateTests(unittest.TestCase):
                 self.assertEqual(code, mg.EXIT_OK)
                 self.assertEqual(json.loads(out)["repo"], "Xaebia/sexos")
 
+    def test_merge_queue_pagination_over_100_entries(self) -> None:
+        def mq_node(pos: int, state: str) -> dict[str, object]:
+            return {
+                "position": pos,
+                "state": state,
+                "pullRequest": {
+                    "number": 1000 + pos,
+                    "title": f"queued PR {pos}",
+                    "headRefOid": f"{pos:040x}",
+                },
+            }
+
+        page1_nodes = [mq_node(i, "AWAITING_CHECKS") for i in range(1, 101)]
+        page2_nodes = [mq_node(i, "QUEUED") for i in range(101, 121)]
+        open_prs = {
+            "repository": {
+                "defaultBranchRef": {"name": "master"},
+                "pullRequests": {
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    "nodes": [],
+                },
+            }
+        }
+        mq_page1 = {
+            "repository": {
+                "mergeQueue": {
+                    "nextEntryEstimatedTimeToMerge": 600,
+                    "entries": {
+                        "totalCount": 120,
+                        "pageInfo": {"hasNextPage": True, "endCursor": "mq-cur-1"},
+                        "nodes": page1_nodes,
+                    },
+                }
+            }
+        }
+        mq_page2 = {
+            "repository": {
+                "mergeQueue": {
+                    "nextEntryEstimatedTimeToMerge": 600,
+                    "entries": {
+                        "totalCount": 120,
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": page2_nodes,
+                    },
+                }
+            }
+        }
+        runner = FakeRunner([ok_json(open_prs), ok_json(mq_page1), ok_json(mq_page2)])
+        code, out, _err, _sleeps = self._run(
+            ["sweep", "-R", "Xaebia/sexos", "--json"], runner
+        )
+        self.assertEqual(code, mg.EXIT_OK)
+        payload = json.loads(out)
+        mq = payload["mergeQueue"]
+        self.assertEqual(mq["total_entries"], 120)
+        self.assertEqual(len(mq["entries"]), 120)
+        self.assertEqual(mq["state_counts"], {"AWAITING_CHECKS": 100, "QUEUED": 20})
+        self.assertEqual(mq["entries"][0]["number"], 1001)
+        self.assertEqual(mq["entries"][119]["number"], 1120)
+        self.assertIn("after=mq-cur-1", runner.commands[2])
+
+    def test_merge_queue_pagination_missing_and_stalled_cursor_raises(self) -> None:
+        cases = (
+            ("missing_none", [{"hasNextPage": True, "endCursor": None}]),
+            ("missing_empty", [{"hasNextPage": True, "endCursor": ""}]),
+            ("missing_whitespace", [{"hasNextPage": True, "endCursor": "   "}]),
+            (
+                "stalled_repeat",
+                [
+                    {"hasNextPage": True, "endCursor": "mq-same"},
+                    {"hasNextPage": True, "endCursor": "mq-same"},
+                ],
+            ),
+            ("malformed_pageinfo", ["not-a-dict"]),
+        )
+        for label, page_infos in cases:
+            with self.subTest(case=label):
+                responses = [
+                    ok_json(
+                        {
+                            "repository": {
+                                "mergeQueue": {
+                                    "nextEntryEstimatedTimeToMerge": 300,
+                                    "entries": {
+                                        "totalCount": 200,
+                                        "pageInfo": pi,
+                                        "nodes": [],
+                                    },
+                                }
+                            }
+                        }
+                    )
+                    for pi in page_infos
+                ]
+                runner = FakeRunner(responses)
+                with self.assertRaises(mg.ApiError):
+                    mg.fetch_merge_queue("Xaebia", "sexos", "master", runner)
+
+    def test_merge_queue_pagination_entry_cap_raises(self) -> None:
+        def mq_node(pos: int) -> dict[str, object]:
+            return {
+                "position": pos,
+                "state": "QUEUED",
+                "pullRequest": {"number": pos, "title": f"p{pos}", "headRefOid": "d" * 40},
+            }
+
+        page1 = ok_json(
+            {
+                "repository": {
+                    "mergeQueue": {
+                        "nextEntryEstimatedTimeToMerge": 100,
+                        "entries": {
+                            "totalCount": 4,
+                            "pageInfo": {"hasNextPage": True, "endCursor": "c1"},
+                            "nodes": [mq_node(1), mq_node(2)],
+                        },
+                    }
+                }
+            }
+        )
+        runner = FakeRunner([page1])
+        with self.assertRaises(mg.ApiError) as ctx:
+            mg.fetch_merge_queue("Xaebia", "sexos", "master", runner, max_entries=2)
+        self.assertIn("cap", str(ctx.exception).lower())
+
+        # Exact fit with hasNextPage=False succeeds.
+        exact = ok_json(
+            {
+                "repository": {
+                    "mergeQueue": {
+                        "nextEntryEstimatedTimeToMerge": 100,
+                        "entries": {
+                            "totalCount": 2,
+                            "pageInfo": {"hasNextPage": False, "endCursor": None},
+                            "nodes": [mq_node(1), mq_node(2)],
+                        },
+                    }
+                }
+            }
+        )
+        summary = mg.fetch_merge_queue(
+            "Xaebia", "sexos", "master", FakeRunner([exact]), max_entries=2
+        )
+        assert summary is not None
+        self.assertEqual(len(summary.entries), 2)
+
+    def test_merge_queue_pagination_malformed_second_page_raises(self) -> None:
+        page1 = ok_json(
+            {
+                "repository": {
+                    "mergeQueue": {
+                        "nextEntryEstimatedTimeToMerge": 100,
+                        "entries": {
+                            "totalCount": 150,
+                            "pageInfo": {"hasNextPage": True, "endCursor": "c1"},
+                            "nodes": [],
+                        },
+                    }
+                }
+            }
+        )
+        page2_bad = ok_json({"repository": {"mergeQueue": None}})
+        runner = FakeRunner([page1, page2_bad])
+        with self.assertRaises(mg.ApiError):
+            mg.fetch_merge_queue("Xaebia", "sexos", "master", runner)
+
+    def test_empty_or_whitespace_head_ref_oid_refuses_merge(self) -> None:
+        for bad_oid in ("", "   "):
+            with self.subTest(head_ref_oid=repr(bad_oid)):
+                pr = make_pr_payload(808, head_ref_oid=bad_oid)
+                runner = FakeRunner([ok_json({"repository": {"pullRequest": pr}})])
+                code, out, _err, sleeps = self._run(["merge", "808", "--json"], runner)
+                self.assertEqual(code, mg.EXIT_BLOCKED)
+                self.assertEqual(sleeps, [])
+                self.assertEqual(runner.merge_commands(), [])
+                payload = json.loads(out)
+                self.assertFalse(payload["ok"])
+                result = payload["results"][0]
+                self.assertEqual(result["action"], "REFUSED")
+                self.assertFalse(result["merged"])
+                self.assertIn("missing_head_ref_oid", result["snapshot"]["gate"]["reasons"])
+
+                snap = mg.PrSnapshot(
+                    number=808,
+                    title="t",
+                    url="u",
+                    state="OPEN",
+                    is_draft=False,
+                    head_ref_name="feat",
+                    head_ref_oid=bad_oid,
+                    base_ref_name="master",
+                    mergeable="MERGEABLE",
+                    merge_state_status="CLEAN",
+                    ci_state="SUCCESS",
+                    review_decision=None,
+                    unresolved_threads=0,
+                    outdated_unresolved_threads=0,
+                    total_threads=0,
+                )
+                with self.assertRaises(mg.ApiError):
+                    mg.build_merge_command("xirtus/Foreplay", snap, delete_branch=False)
+
+    def test_fetch_open_prs_missing_and_stalled_cursor_raises(self) -> None:
+        cases = (
+            ("missing_none", [{"hasNextPage": True, "endCursor": None}]),
+            ("missing_empty", [{"hasNextPage": True, "endCursor": ""}]),
+            ("missing_whitespace", [{"hasNextPage": True, "endCursor": "  "}]),
+            (
+                "stalled_repeat",
+                [
+                    {"hasNextPage": True, "endCursor": "pr-cur-1"},
+                    {"hasNextPage": True, "endCursor": "pr-cur-1"},
+                ],
+            ),
+            ("malformed_pageinfo", ["bad"]),
+        )
+        for label, page_infos in cases:
+            with self.subTest(case=label):
+                responses = [
+                    ok_json(
+                        {
+                            "repository": {
+                                "defaultBranchRef": {"name": "master"},
+                                "pullRequests": {
+                                    "pageInfo": pi,
+                                    "nodes": [make_pr_payload(100 + idx)],
+                                },
+                            }
+                        }
+                    )
+                    for idx, pi in enumerate(page_infos)
+                ]
+                runner = FakeRunner(responses)
+                code, out, _err, _sleeps = self._run(["sweep", "--json"], runner)
+                self.assertEqual(code, mg.EXIT_ERROR)
+                payload = json.loads(out)
+                self.assertFalse(payload["ok"])
+                self.assertTrue(payload["error"])
+
+    def test_review_threads_pagination_cursor_guards(self) -> None:
+        cases = (
+            ("missing_whitespace", [{"hasNextPage": True, "endCursor": "   "}]),
+            (
+                "stalled_repeat",
+                [
+                    {"hasNextPage": True, "endCursor": "t-cur-1"},
+                    {"hasNextPage": True, "endCursor": "t-cur-1"},
+                ],
+            ),
+            ("malformed_pageinfo", ["bad"]),
+        )
+        for label, page_infos in cases:
+            with self.subTest(case=label):
+                first_pr = make_pr_payload(1401, threads=[])
+                first_pr["reviewThreads"]["pageInfo"] = page_infos[0]  # type: ignore[index]
+                responses = [ok_json({"repository": {"pullRequest": first_pr}})]
+                for pi in page_infos[1:]:
+                    responses.append(
+                        ok_json(
+                            {
+                                "repository": {
+                                    "pullRequest": {
+                                        "reviewThreads": {
+                                            "totalCount": 2,
+                                            "pageInfo": pi,
+                                            "nodes": [],
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    )
+                runner = FakeRunner(responses)
+                code, out, _err, _sleeps = self._run(["merge", "1401", "--json"], runner)
+                self.assertEqual(code, mg.EXIT_ERROR)
+                self.assertEqual(runner.merge_commands(), [])
+                self.assertFalse(json.loads(out)["ok"])
+
+        # Non-dict repository on page 2 raises ApiError (not AttributeError).
+        first_pr = make_pr_payload(
+            1402, threads_has_next=True, threads_end_cursor="t-cur-2"
+        )
+        runner = FakeRunner(
+            [
+                ok_json({"repository": {"pullRequest": first_pr}}),
+                ok_json({"repository": None}),
+            ]
+        )
+        with self.assertRaises(mg.ApiError):
+            mg.fetch_pr_snapshot("xirtus", "Foreplay", 1402, runner)
+
 
 if __name__ == "__main__":
     unittest.main()
