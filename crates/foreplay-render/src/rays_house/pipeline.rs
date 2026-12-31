@@ -5121,8 +5121,11 @@ impl RealVideoPostPipeState {
         let has_pixsoma = config.pixsoma_weights.is_some();
         let need_standalone_cinema =
             !has_pixsoma && (config.cinema_cartridge.is_some() || config.clob_v2.is_some());
-        let need_cinema_mask_tex =
-            need_standalone_cinema && (has_portrait || has_camera || has_temporal || has_pixsoma_c64);
+        let has_spare_hdr_for_pixsoma_mask =
+            has_portrait || has_camera || (has_temporal && !has_pixsoma_c64);
+        let need_cinema_mask_tex = (has_pixsoma && !has_spare_hdr_for_pixsoma_mask)
+            || (need_standalone_cinema
+                && (has_portrait || has_camera || has_temporal || has_pixsoma_c64));
         let need_ui_mask = has_pixsoma || has_pixsoma_c64;
         let need_depth = has_camera || has_pixsoma || need_standalone_cinema || has_pixsoma_c64;
         let need_camera_out_tex = has_camera && !has_portrait;
@@ -5887,11 +5890,15 @@ impl RealVideoPostPipeState {
                 RenderHardwareError::Execution("missing TemporalCinemaStabilizerGpuRunner".into())
             })?;
             let desired_t_key = (self.alloc_gen, hdr_tag);
-            if self.last_temporal_hdr_key != Some(desired_t_key) {
+            let rebound = self.last_temporal_hdr_key != Some(desired_t_key);
+            if rebound {
                 temporal.bind_external_inputs(device, queue, src_hdr_view, mot_view, None);
                 self.last_temporal_hdr_key = Some(desired_t_key);
-            } else if reset_temporal_now && !freshly_created {
-                temporal.reset_history();
+            }
+            if reset_temporal_now && !freshly_created {
+                if !rebound {
+                    temporal.reset_history();
+                }
                 temporal.reset_exposure(queue);
             }
             if self.last_temporal_config != Some(t_cfg) {
@@ -6068,12 +6075,29 @@ impl RealVideoPostPipeState {
         // Clear deferred temporal reset once all active temporal stages have applied it.
         *pixsoma_temporal_reset_pending = false;
 
-        // 4. Suppress bright locked-UI pixels ONLY for standalone CinemaCartridgeGpuRunner when
-        //    another stage ran after bridge_pack_a (fused PixSoma+Cinema uses FLAG_HAS_UI_MASK
-        //    directly inside FusedPixSomaCineGpuRunner with zero pre-mask pass and zero bounce!).
-        if need_standalone_cinema && !mask_hdr_in_place {
+        // 4. Suppress bright locked-UI pixels for:
+        //    (a) standalone CinemaCartridgeGpuRunner when another stage ran after bridge_pack_a, and
+        //    (b) PixSomaV2GpuRunner's quarter-res tile_lum & stem neighborhood (reusing a dead
+        //        Rgba16Float target whenever portrait/camera/temporal ran -> 0 extra VRAM on
+        //        alpine_cinema & full_3_stage!) while FusedPixSomaCineGpuRunner still reads the
+        //        unmasked HDR + FLAG_HAS_UI_MASK directly (zero restore pass, zero fused_out_tex!).
+        let run_mask_for_pixsoma = has_pixsoma;
+        let run_mask_for_standalone = need_standalone_cinema && !mask_hdr_in_place;
+        let mut pixsoma_masked_dst_tag: u8 = hdr_tag;
+        if run_mask_for_pixsoma || run_mask_for_standalone {
+            let dst_tag: u8 = if run_mask_for_standalone {
+                3
+            } else if hdr_tag != 0 {
+                0 // core.bridge_hdr_view is dead after portrait/camera/temporal
+            } else if has_portrait {
+                1 // portrait_out_view is dead after camera ping-pong or c64
+            } else if has_camera {
+                2 // camera_out_view is dead after c64
+            } else {
+                3 // dedicated cinema_masked_hdr_view (only when no spare Rgba16Float exists)
+            };
             let mask_hdr_keys = [
-                BindingResourceKey::new(1, u64::from(hdr_tag), self.alloc_gen),
+                BindingResourceKey::new(1, (u64::from(hdr_tag) << 8) | u64::from(dst_tag), self.alloc_gen),
                 BindingResourceKey::new(2, surface_key_tag, full_surface_buf.size()),
                 BindingResourceKey::new(3, self.alloc_gen, (u64::from(w) << 32) | u64::from(h)),
             ];
@@ -6082,9 +6106,6 @@ impl RealVideoPostPipeState {
             {
                 let core = self.core_targets.as_ref().ok_or_else(|| {
                     RenderHardwareError::Execution("missing real-video core targets".into())
-                })?;
-                let cm_t = self.cinema_mask_targets.as_ref().ok_or_else(|| {
-                    RenderHardwareError::Execution("missing cinema mask target".into())
                 })?;
                 let src_hdr_view = match hdr_tag {
                     1 => &self
@@ -6116,6 +6137,34 @@ impl RealVideoPostPipeState {
                         })?,
                     _ => &core.bridge_hdr_view,
                 };
+                let dst_hdr_view = match dst_tag {
+                    0 => &core.bridge_hdr_view,
+                    1 => &self
+                        .portrait_targets
+                        .as_ref()
+                        .ok_or_else(|| {
+                            RenderHardwareError::Execution(
+                                "missing portrait target as PixSoma mask destination".into(),
+                            )
+                        })?
+                        .portrait_out_view,
+                    2 => self
+                        .camera_targets
+                        .as_ref()
+                        .and_then(|c| c.camera_out_view.as_ref())
+                        .ok_or_else(|| {
+                            RenderHardwareError::Execution(
+                                "missing camera target as PixSoma mask destination".into(),
+                            )
+                        })?,
+                    _ => &self
+                        .cinema_mask_targets
+                        .as_ref()
+                        .ok_or_else(|| {
+                            RenderHardwareError::Execution("missing cinema mask target".into())
+                        })?
+                        .cinema_masked_hdr_view,
+                };
                 self.cinema_mask_hdr_bg =
                     Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("rh_rv_mask_cinema_hdr_bg"),
@@ -6135,9 +6184,7 @@ impl RealVideoPostPipeState {
                             },
                             wgpu::BindGroupEntry {
                                 binding: 3,
-                                resource: wgpu::BindingResource::TextureView(
-                                    &cm_t.cinema_masked_hdr_view,
-                                ),
+                                resource: wgpu::BindingResource::TextureView(dst_hdr_view),
                             },
                         ],
                     }));
@@ -6154,12 +6201,18 @@ impl RealVideoPostPipeState {
                 pass.set_bind_group(0, bg, &[]);
                 pass.dispatch_workgroups(wg8_x, wg8_y, 1);
             }
-            hdr_tag = 3;
+            if run_mask_for_standalone {
+                hdr_tag = 3;
+            } else {
+                pixsoma_masked_dst_tag = dst_tag;
+            }
             passes_active += 1;
         }
 
-        // 5. Optional Stage 3: Fused PixSoma-Cine v2 + FPCINE01 + CLOB v2 (zero pre-mask, zero
-        //    post-restore bounce via FLAG_HAS_UI_MASK), or standalone FPCINE01 + CLOB v2.
+        // 5. Optional Stage 3: Fused PixSoma-Cine v2 + FPCINE01 + CLOB v2 (PixSomaV2 receives
+        //    locked-UI-masked HDR so bright HUD never bleeds into tile_lum/stem; FusedPixSomaCine
+        //    receives unmasked HDR + FLAG_HAS_UI_MASK -> zero restore pass, zero fused_out_tex!),
+        //    or standalone FPCINE01 + CLOB v2.
         if has_pixsoma {
             if self.fused_cine_runner.is_none() {
                 self.fused_cine_runner = Some(FusedPixSomaCineGpuRunner::new(device, queue, w, h));
@@ -6207,6 +6260,36 @@ impl RealVideoPostPipeState {
                     })?,
                 _ => &core.bridge_hdr_view,
             };
+            let pixsoma_hdr_view = match pixsoma_masked_dst_tag {
+                0 => &core.bridge_hdr_view,
+                1 => &self
+                    .portrait_targets
+                    .as_ref()
+                    .ok_or_else(|| {
+                        RenderHardwareError::Execution(
+                            "missing portrait target for PixSoma masked HDR".into(),
+                        )
+                    })?
+                    .portrait_out_view,
+                2 => self
+                    .camera_targets
+                    .as_ref()
+                    .and_then(|c| c.camera_out_view.as_ref())
+                    .ok_or_else(|| {
+                        RenderHardwareError::Execution(
+                            "missing camera target for PixSoma masked HDR".into(),
+                        )
+                    })?,
+                _ => &self
+                    .cinema_mask_targets
+                    .as_ref()
+                    .ok_or_else(|| {
+                        RenderHardwareError::Execution(
+                            "missing cinema masked HDR target for PixSoma".into(),
+                        )
+                    })?
+                    .cinema_masked_hdr_view,
+            };
             let pixsoma = self.pixsoma_runner.as_mut().ok_or_else(|| {
                 RenderHardwareError::Execution("missing PixSomaV2GpuRunner".into())
             })?;
@@ -6214,9 +6297,9 @@ impl RealVideoPostPipeState {
                 RenderHardwareError::Execution("missing FusedPixSomaCineGpuRunner".into())
             })?;
 
-            let desired_hdr_key = (self.alloc_gen, hdr_tag);
+            let desired_hdr_key = (self.alloc_gen, (hdr_tag << 4) | pixsoma_masked_dst_tag);
             if self.last_pixsoma_hdr_key != Some(desired_hdr_key) {
-                pixsoma.bind_external_hdr(device, cinema_hdr_view);
+                pixsoma.bind_external_hdr(device, pixsoma_hdr_view);
                 let aux = pixsoma.quarter_aux_views().ok_or_else(|| {
                     RenderHardwareError::Execution(
                         "quarter-scale PixSomaV2GpuRunner missing quarter_aux_views".into(),
@@ -15934,13 +16017,17 @@ mod tests {
             assert_eq!(bd.temporal_motion_bytes, 0, "{label} temporal default OFF");
             assert_eq!(bd.temporal_runner_bytes, 0, "{label} temporal runner default OFF");
             assert_eq!(bd.pixsoma_c64_runner_bytes, 0, "{label} c64 runner default OFF");
+            let has_spare_for_ps = cfg.portrait.is_some()
+                || cfg.camera.is_some()
+                || (cfg.temporal_stabilizer.is_some() && cfg.pixsoma_full_c64_weights.is_none());
             let need_standalone_cine = cfg.pixsoma_weights.is_none()
                 && (cfg.cinema_cartridge.is_some() || cfg.clob_v2.is_some());
-            let need_mask_tex = need_standalone_cine
-                && (cfg.portrait.is_some()
-                    || cfg.camera.is_some()
-                    || cfg.temporal_stabilizer.is_some()
-                    || cfg.pixsoma_full_c64_weights.is_some());
+            let need_mask_tex = (cfg.pixsoma_weights.is_some() && !has_spare_for_ps)
+                || (need_standalone_cine
+                    && (cfg.portrait.is_some()
+                        || cfg.camera.is_some()
+                        || cfg.temporal_stabilizer.is_some()
+                        || cfg.pixsoma_full_c64_weights.is_some()));
             assert_eq!(bd.cinema_mask_bytes > 0, need_mask_tex, "{label} cinema_mask gate");
             println!(
                 "[RV VRAM 1080p] {label:20} | bridge BEFORE={:6.2} MiB ({before_bridge} B) -> AFTER={:6.2} MiB ({after_bridge} B) | saved={:6.2} MiB ({:+.1}%) | core={:.2} port={:.2} cam={:.2} cmask={:.2} uimask={:.2}",
@@ -15989,7 +16076,7 @@ mod tests {
         let alpine_after_total =
             alpine_after_bridge + ps_ext.resident_vram_bytes() + fused_runner_bytes_after;
         println!(
-            "[RV VRAM 1080p] alpine_cinema TOTAL | BEFORE={:6.2} MiB ({prev_master_alpine_total} B) -> AFTER={:6.2} MiB ({alpine_after_total} B) | SAVED={:6.2} MiB ({} B) | passes 10 -> 8",
+            "[RV VRAM 1080p] alpine_cinema TOTAL | BEFORE={:6.2} MiB ({prev_master_alpine_total} B) -> AFTER={:6.2} MiB ({alpine_after_total} B) | SAVED={:6.2} MiB ({} B) | passes 10 -> 9",
             mib(prev_master_alpine_total),
             mib(alpine_after_total),
             mib(prev_master_alpine_total - alpine_after_total),
@@ -16298,16 +16385,16 @@ mod tests {
             );
         }
 
-        // Verify alpine_cinema passes collapsed: bridge(1) + camera(3) + fused(4) = 8
-        // (down from 10 after folding WGSL_RV_MASK_CINEMA_HDR + WGSL_RV_RESTORE_LOCKED_UI_RGBA8).
+        // Verify alpine_cinema passes collapsed: bridge(1) + camera(3) + mask_for_pixsoma(1, 0 B extra VRAM) + fused(4) = 9
+        // (down from 10 after deleting WGSL_RV_RESTORE_LOCKED_UI_RGBA8 & reusing dead bridge_hdr_tex for PixSoma masking).
         let alpine_passes = step_out.real_video_post_passes_active;
         println!(
             "[RV COLLAPSED BRIDGE PARITY] alpine_passes={alpine_passes} | encode_ms={:.3} | max_depth_err={max_depth_err:.6} | max_mot_err={max_mot_err:.6} | locked_ok={locked_flag_ok}",
             step_out.real_video_post_encode_ms
         );
         assert!(
-            alpine_passes <= 8,
-            "expected collapsed alpine_cinema passes <= 8 (got {alpine_passes})"
+            alpine_passes <= 9,
+            "expected collapsed alpine_cinema passes <= 9 (got {alpine_passes})"
         );
     }
 
@@ -16556,6 +16643,73 @@ mod tests {
             .filter(|(a, b)| a != b)
             .count();
         assert_eq!(t_diff_bytes, 0, "temporal camera-cut diff must be 0 B");
+
+        // 1b. Camera cut coinciding with a stage-allocation change (toggling portrait ON while
+        //     retaining temporal_stabilizer) must STILL reset auto-exposure independently of
+        //     external-input rebinding (0 B diff vs a fresh RayPipeline).
+        let temporal_plus_portrait_cfg = RealVideoPostConfig {
+            enabled: true,
+            camera: Some(RealVideoCameraConfig::alpine_action_60fps()),
+            portrait: Some(PortraitRealismConfig::cinema_portrait()),
+            temporal_stabilizer: Some(TemporalCinemaConfig::real_video_60fps()),
+            ..RealVideoPostConfig::default()
+        };
+        pipe_t.set_real_video_post_config(temporal_plus_portrait_cfg.clone());
+        pipe_t.reset_temporal_history();
+        input.config.scene.shadow.frame_index = 0;
+        pipe_t
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0xD100_0001,
+                0xD100_0002,
+            )
+            .expect("temporal rebind+cut frame");
+        let t_rebind_cut_bytes = read_tex_bytes(
+            pipe_t.real_video_output_texture().expect("temporal rebind+cut out"),
+            8,
+        );
+        let mut pipe_tp_fresh = RayPipeline::new();
+        pipe_tp_fresh.set_real_video_post_config(temporal_plus_portrait_cfg);
+        pipe_tp_fresh
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0xD100_0001,
+                0xD100_0002,
+            )
+            .expect("temporal+portrait fresh frame");
+        let t_tp_fresh_bytes = read_tex_bytes(
+            pipe_tp_fresh
+                .real_video_output_texture()
+                .expect("temporal+portrait fresh out"),
+            8,
+        );
+        let t_rebind_cut_diff = t_rebind_cut_bytes
+            .iter()
+            .zip(t_tp_fresh_bytes.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(
+            t_rebind_cut_diff, 0,
+            "temporal exposure reset must still apply when coinciding with stage rebind"
+        );
 
         // 2. Opt-in PixSomaFullC64GpuRunner (CT12-B strip-windowed f16).
         let c64_cfg = RealVideoPostConfig {
