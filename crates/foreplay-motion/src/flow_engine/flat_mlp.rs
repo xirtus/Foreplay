@@ -1638,7 +1638,7 @@ fn parse_mlp_body_with_precision(
 }
 
 #[inline]
-fn normalize_phase_pair(sin_raw: f32, cos_raw: f32) -> (f32, f32) {
+pub(crate) fn normalize_phase_pair(sin_raw: f32, cos_raw: f32) -> (f32, f32) {
     if !sin_raw.is_finite() || !cos_raw.is_finite() {
         return (0.0, 1.0);
     }
@@ -1651,7 +1651,7 @@ fn normalize_phase_pair(sin_raw: f32, cos_raw: f32) -> (f32, f32) {
 }
 
 #[inline]
-fn stable_sigmoid(x: f32) -> f32 {
+pub(crate) fn stable_sigmoid(x: f32) -> f32 {
     if x.is_nan() {
         return 0.5;
     }
