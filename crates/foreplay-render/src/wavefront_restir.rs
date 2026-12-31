@@ -1604,13 +1604,7 @@ pub fn wgsl_restir_di_spatial_resolve_source() -> String {
 @group(0) @binding(6) var<storage, read> tris: array<GpuPathTriangle>;
 @group(0) @binding(7) var<storage, read> cwbvh_nodes: array<Cwbvh8NodeGpu>;
 @group(0) @binding(8) var<storage, read> omm_masks: array<vec2<u32>>;
-@group(0) @binding(9) var<storage, read_write> out_rgba: array<u32>;
-
-fn agx_tonemap(x: vec3<f32>) -> vec3<f32> {{
-    let c = max(x, vec3<f32>(0.0));
-    let mapped = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
-    return pow(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
-}}
+@group(0) @binding(9) var<storage, read_write> out_hdr: array<vec4<f32>>;
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
@@ -1634,11 +1628,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     if (hit.pos_t.w < 0.0) {{
         let t = f32(gy) / f32(max(h, 1u));
         let sky = mix(vec3<f32>(0.05, 0.07, 0.12), vec3<f32>(0.02, 0.025, 0.045), t);
-        let srgb = agx_tonemap(sky);
-        let r = u32(clamp(srgb.x * 255.0, 0.0, 255.0));
-        let g = u32(clamp(srgb.y * 255.0, 0.0, 255.0));
-        let b = u32(clamp(srgb.z * 255.0, 0.0, 255.0));
-        out_rgba[full_px] = r | (g << 8u) | (b << 16u) | (255u << 24u);
+        out_hdr[full_px] = vec4<f32>(sky, 1.0);
         return;
     }}
 
@@ -1724,11 +1714,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         }}
     }}
 
-    let srgb = agx_tonemap(radiance);
-    let r = u32(clamp(srgb.x * 255.0, 0.0, 255.0));
-    let g = u32(clamp(srgb.y * 255.0, 0.0, 255.0));
-    let b = u32(clamp(srgb.z * 255.0, 0.0, 255.0));
-    out_rgba[full_px] = r | (g << 8u) | (b << 16u) | (255u << 24u);
+    out_hdr[full_px] = vec4<f32>(radiance, 1.0);
 }}
 "#,
         common = WGSL_COMMON_STRUCTS_AND_BVH,
@@ -1988,7 +1974,7 @@ struct BounceMortonKey {{
 @group(0) @binding(4) var<storage, read> lights: array<RestirLight>;
 @group(0) @binding(5) var<storage, read_write> path_res: array<PathReservoir>;
 @group(0) @binding(6) var<storage, read_write> pg_cells: array<RestirPgCell>;
-@group(0) @binding(7) var<storage, read_write> out_rgba: array<u32>;
+@group(0) @binding(7) var<storage, read_write> out_hdr: array<vec4<f32>>;
 @group(0) @binding(8) var<storage, read> morton_keys: array<BounceMortonKey>;
 
 fn hash_pg_cell(pos: vec3<f32>, cell_count: u32) -> u32 {{
@@ -2083,27 +2069,52 @@ fn main(
         }}
     }}
 
-    // Composite indirect ReSTIR PT radiance into linear/sRGB output
+    // Composite indirect ReSTIR PT radiance into pre-tonemap linear HDR output
     let tile_w = tu.tile_rect.z;
     let lx = orig_px % tile_w;
     let ly = orig_px / tile_w;
     let full_px = (tu.tile_rect.y + ly) * u.dims.x + (tu.tile_rect.x + lx);
-    if (full_px < arrayLength(&out_rgba) && pr.weight > 0.0) {{
-        let indirect = clamp((p_hit.albedo_roughness.xyz / 3.14159265) * pr.suffix_rad_pdf.xyz * pr.weight * 0.25, vec3<f32>(0.0), vec3<f32>(1.0));
-        let packed = out_rgba[full_px];
-        let r0 = f32(packed & 0xFFu) / 255.0;
-        let g0 = f32((packed >> 8u) & 0xFFu) / 255.0;
-        let b0 = f32((packed >> 16u) & 0xFFu) / 255.0;
-        let r = u32(clamp((r0 + pow(indirect.x, 1.0 / 2.2)) * 255.0, 0.0, 255.0));
-        let g = u32(clamp((g0 + pow(indirect.y, 1.0 / 2.2)) * 255.0, 0.0, 255.0));
-        let b = u32(clamp((b0 + pow(indirect.z, 1.0 / 2.2)) * 255.0, 0.0, 255.0));
-        out_rgba[full_px] = r | (g << 8u) | (b << 16u) | (255u << 24u);
+    if (full_px < arrayLength(&out_hdr) && pr.weight > 0.0) {{
+        let indirect = (p_hit.albedo_roughness.xyz / 3.14159265) * pr.suffix_rad_pdf.xyz * pr.weight * 0.25;
+        if (all(indirect >= vec3<f32>(0.0)) && all(indirect < vec3<f32>(1e30))) {{
+            let base = out_hdr[full_px];
+            out_hdr[full_px] = vec4<f32>(base.xyz + indirect, 1.0);
+        }}
     }}
 }}
 "#,
         common = WGSL_COMMON_STRUCTS_AND_BVH
     )
 }
+
+const WGSL_RESTIR_AGX_TONEMAP_COMPUTE: &str = r#"
+@group(0) @binding(0) var<storage, read> out_hdr: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> out_rgba: array<u32>;
+
+fn agx_tonemap(x: vec3<f32>) -> vec3<f32> {
+    let c = max(x, vec3<f32>(0.0));
+    let mapped = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+    return pow(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn main(
+    @builtin(workgroup_id) wg_id: vec3<u32>,
+    @builtin(num_workgroups) num_wg: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    let idx = (wg_id.y * num_wg.x + wg_id.x) * 64u + lid.x;
+    let count = min(arrayLength(&out_hdr), arrayLength(&out_rgba));
+    if (idx >= count) {
+        return;
+    }
+    let srgb = agx_tonemap(out_hdr[idx].xyz);
+    let r = u32(clamp(srgb.x * 255.0, 0.0, 255.0));
+    let g = u32(clamp(srgb.y * 255.0, 0.0, 255.0));
+    let b = u32(clamp(srgb.z * 255.0, 0.0, 255.0));
+    out_rgba[idx] = r | (g << 8u) | (b << 16u) | (255u << 24u);
+}
+"#;
 
 // ============================================================================
 // GPU-Resident Wavefront State (Zero Per-Frame Allocations / BVH Rebuilds)
@@ -2127,6 +2138,7 @@ pub struct ResidentWavefrontState {
     p_restir_resolve: wgpu::ComputePipeline,
     p_bounce_sort: wgpu::ComputePipeline,
     p_pt_resample: wgpu::ComputePipeline,
+    p_tonemap: wgpu::ComputePipeline,
     // Persistent Uniform Buffers
     uniform_buf: wgpu::Buffer,
     temporal_uniform_buf: wgpu::Buffer,
@@ -2150,6 +2162,7 @@ pub struct ResidentWavefrontState {
     res_pong_buf: wgpu::Buffer,
     surf_ping_buf: wgpu::Buffer,
     surf_pong_buf: wgpu::Buffer,
+    out_hdr_buf: wgpu::Buffer,
     out_rgba_buf: wgpu::Buffer,
     // Pre-built Bind Groups (ping vs pong)
     bg_raygen: wgpu::BindGroup,
@@ -2165,6 +2178,7 @@ pub struct ResidentWavefrontState {
     bg_resolve_pong: wgpu::BindGroup,
     bg_bounce_sort: wgpu::BindGroup,
     bg_pt_resample: wgpu::BindGroup,
+    bg_tonemap: wgpu::BindGroup,
     // Optional readback staging buffer (only allocated if readback_rgba == true)
     staging_rgba: Option<wgpu::Buffer>,
 }
@@ -2340,6 +2354,12 @@ impl ResidentWavefrontState {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let out_hdr_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("wf_res_out_hdr"),
+            size: (full_pixels * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
         let out_rgba_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("wf_res_out_rgba"),
             size: (full_pixels * 4) as u64,
@@ -2371,6 +2391,7 @@ impl ResidentWavefrontState {
         let p_bounce_sort =
             make_pipeline("wf_res_bounce_sort", WGSL_BOUNCE_RAY_MORTON_SORT_COMPUTE);
         let p_pt_resample = make_pipeline("wf_res_pt_resample", &wgsl_restir_pt_resample_source());
+        let p_tonemap = make_pipeline("wf_res_tonemap", WGSL_RESTIR_AGX_TONEMAP_COMPUTE);
 
         let bg_raygen = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("bg_wf_res_raygen"),
@@ -2600,7 +2621,7 @@ impl ResidentWavefrontState {
                     },
                     wgpu::BindGroupEntry {
                         binding: 9,
-                        resource: out_rgba_buf.as_entire_binding(),
+                        resource: out_hdr_buf.as_entire_binding(),
                     },
                 ],
             })
@@ -2673,11 +2694,26 @@ impl ResidentWavefrontState {
                 },
                 wgpu::BindGroupEntry {
                     binding: 7,
-                    resource: out_rgba_buf.as_entire_binding(),
+                    resource: out_hdr_buf.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 8,
                     resource: morton_key_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let bg_tonemap = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bg_wf_res_tonemap"),
+            layout: &p_tonemap.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: out_hdr_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: out_rgba_buf.as_entire_binding(),
                 },
             ],
         });
@@ -2697,6 +2733,7 @@ impl ResidentWavefrontState {
             p_restir_resolve,
             p_bounce_sort,
             p_pt_resample,
+            p_tonemap,
             uniform_buf,
             temporal_uniform_buf,
             tri_buf,
@@ -2716,6 +2753,7 @@ impl ResidentWavefrontState {
             res_pong_buf,
             surf_ping_buf,
             surf_pong_buf,
+            out_hdr_buf,
             out_rgba_buf,
             bg_raygen,
             bg_intersect_ping,
@@ -2730,6 +2768,7 @@ impl ResidentWavefrontState {
             bg_resolve_pong,
             bg_bounce_sort,
             bg_pt_resample,
+            bg_tonemap,
             staging_rgba: None,
         }
     }
@@ -2930,6 +2969,24 @@ impl ResidentWavefrontState {
             }
         }
 
+        // Tonemap pre-tonemap linear HDR buffer into packed RGBA8 for display/readback.
+        {
+            let (tx_wg, ty_wg, _) = dispatch_2d_for_64(self.width * self.height);
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("wf_resident_tonemap_encoder"),
+            });
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("wf_resident_tonemap_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.p_tonemap);
+                pass.set_bind_group(0, &self.bg_tonemap, &[]);
+                pass.dispatch_workgroups(tx_wg, ty_wg, 1);
+            }
+            queue.submit(Some(encoder.finish()));
+        }
+
         let mut rgba8 = None;
         let mut buffers_allocated = false;
         if readback_rgba {
@@ -3005,8 +3062,15 @@ impl ResidentWavefrontState {
             + self.res_pong_buf.size()
             + self.surf_ping_buf.size()
             + self.surf_pong_buf.size()
+            + self.out_hdr_buf.size()
             + self.out_rgba_buf.size()
             + staging
+    }
+
+    /// Direct handle to the GPU-resident pre-tonemap linear HDR radiance buffer (`array<vec4<f32>>`).
+    #[must_use]
+    pub fn out_hdr_buffer(&self) -> &wgpu::Buffer {
+        &self.out_hdr_buf
     }
 
     /// Direct handle to the GPU-resident RGBA8 resolved output buffer.
@@ -4142,6 +4206,7 @@ mod tests {
             let mut resident = engine.prepare_resident(device, &tris, &[], &[], &lights, 128, 128);
             let vram_before = resident.resident_vram_bytes();
             assert!(vram_before > 0);
+            assert_eq!(resident.out_hdr_buffer().size(), (128 * 128 * 16) as u64);
             assert_eq!(resident.out_rgba_buffer().size(), (128 * 128 * 4) as u64);
             let (rb, hb) = resident.ray_and_hit_buffers();
             let (brb, bhb, mkb) = resident.bounce_buffers();

@@ -37,6 +37,7 @@ impl Hand {
         self.time += 1.0 / 60.0;
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            max_texture_side: Some(4096),
             time: Some(self.time),
             events,
             focused: true,
@@ -151,5 +152,13 @@ impl Hand {
         }]);
         self.frame(vec![Event::Text(text.into())]);
         self.frame(Vec::new());
+    }
+}
+
+impl Drop for Hand {
+    fn drop(&mut self) {
+        for delta in &mut self.brought {
+            delta.clear();
+        }
     }
 }

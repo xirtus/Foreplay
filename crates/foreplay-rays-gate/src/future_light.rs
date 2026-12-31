@@ -189,7 +189,7 @@ impl Room {
         }
         let mover = items.len();
         let mover_at = Vec3::new(r.range(-1.0, 1.0), 0.45, r.range(-1.0, 1.0));
-        let a = r.range(0.0, 6.28);
+        let a = r.range(0.0, std::f32::consts::TAU);
         let mover_speed = Vec3::new(a.cos(), 0.0, a.sin()) * 1.2 / 60.0;
         items.push(HardwareDrawItem3D::new_cube(
             0.7,
@@ -315,18 +315,47 @@ fn draw(
         .collect()
 }
 
-/// Mean squared error relative to the reference, each pixel capped at 4.
+/// Mean squared error relative to the reference, each finite pixel capped at 4.
+///
+/// Non-finite channels (`NaN`/`±Inf`) are never masked by the cap: any `NaN` returns
+/// `f64::NAN`, any `±Inf` (without `NaN`) returns `f64::INFINITY`, and empty or
+/// mismatched slices return `f64::NAN`.
 #[must_use]
 pub fn relative_error(picture: &[[f32; 3]], reference: &[[f32; 3]]) -> f64 {
-    let sum: f64 = picture
-        .iter()
-        .zip(reference)
-        .map(|(p, r)| {
-            let d: f32 = (0..3).map(|i| (p[i] - r[i]).powi(2)).sum();
-            let n: f32 = (0..3).map(|i| r[i].powi(2)).sum();
-            f64::from(d / (n + 0.01)).min(4.0)
-        })
-        .sum();
+    if picture.is_empty() || picture.len() != reference.len() {
+        return f64::NAN;
+    }
+    let mut sum = 0.0f64;
+    let mut has_inf = false;
+    for (p, r) in picture.iter().zip(reference) {
+        for &v in p.iter().chain(r.iter()) {
+            if v.is_nan() {
+                return f64::NAN;
+            }
+            if !v.is_finite() {
+                has_inf = true;
+            }
+        }
+        if has_inf {
+            continue;
+        }
+        let d: f64 = (0..3)
+            .map(|i| (f64::from(p[i]) - f64::from(r[i])).powi(2))
+            .sum();
+        let n: f64 = (0..3).map(|i| f64::from(r[i]).powi(2)).sum();
+        let rel = d / (n + 0.01);
+        if rel.is_nan() {
+            return f64::NAN;
+        }
+        if !rel.is_finite() {
+            has_inf = true;
+            continue;
+        }
+        sum += rel.min(4.0);
+    }
+    if has_inf {
+        return f64::INFINITY;
+    }
     sum / picture.len() as f64
 }
 
@@ -487,18 +516,27 @@ pub struct FrameTimes {
 }
 
 /// Time a frame of `room` with each method.
+///
+/// Returns `f64::NAN` fields without panicking when `frames == 0`.
 pub fn frame_times(
     rd: &WgpuRenderDevice,
     room: &Room,
     test: FutureLightTest,
     frames: usize,
 ) -> FrameTimes {
+    if frames == 0 {
+        return FrameTimes {
+            today: f64::NAN,
+            per_pixel: f64::NAN,
+            with_future: f64::NAN,
+        };
+    }
     let time = |method: Method| {
         let mut live = UnifiedSceneRenderer::new(Some(rd));
         live.ray_pipeline_mut()
             .set_per_pixel_history(method != Method::Today);
         let mut future = FutureLight::new(Some(rd), 0.35);
-        let mut ms = Vec::new();
+        let mut ms = Vec::with_capacity(frames);
         for i in 0..frames + 20 {
             let mut input = room.input(&test, Moment::Cut, -1);
             input.config.readback_mode = UnifiedReadbackMode::ZeroCopyGpuOnly;
@@ -518,7 +556,7 @@ pub fn frame_times(
             }
         }
         ms.sort_by(f64::total_cmp);
-        ms[ms.len() / 2]
+        ms.get(ms.len() / 2).copied().unwrap_or(f64::NAN)
     };
     FrameTimes {
         today: time(Method::Today),
@@ -576,6 +614,53 @@ fn guess(mut input: UnifiedRenderFrameInput, miss: Miss) -> UnifiedRenderFrameIn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_error_does_not_mask_nan_or_inf_pixels() {
+        let ref_px = [[0.5_f32, 0.4, 0.3], [0.2, 0.6, 0.8]];
+        let nan_pic = [[f32::NAN, 0.4, 0.3], [0.2, 0.6, 0.8]];
+        let err_nan = relative_error(&nan_pic, &ref_px);
+        assert!(err_nan.is_nan(), "NaN pixel must not be capped: {err_nan}");
+
+        let nan_ref = [[0.5_f32, 0.4, 0.3], [0.2, f32::NAN, 0.8]];
+        assert!(relative_error(&ref_px, &nan_ref).is_nan());
+
+        let inf_pic = [[f32::INFINITY, 0.4, 0.3], [0.2, 0.6, 0.8]];
+        let err_inf = relative_error(&inf_pic, &ref_px);
+        assert!(
+            err_inf.is_infinite(),
+            "Inf pixel must not be capped: {err_inf}"
+        );
+
+        let mixed = [[f32::INFINITY, 0.0, 0.0], [f32::NAN, 0.0, 0.0]];
+        assert!(relative_error(&mixed, &ref_px).is_nan());
+
+        assert!(relative_error(&[], &[]).is_nan());
+        assert!(relative_error(&ref_px, &ref_px[..1]).is_nan());
+
+        // Finite large error is still capped at 4.0 per pixel.
+        let huge = [[100.0_f32, 100.0, 100.0]];
+        let small = [[0.1_f32, 0.1, 0.1]];
+        assert!((relative_error(&huge, &small) - 4.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn frame_times_zero_frames_returns_nan_without_panicking() {
+        let rd = WgpuRenderDevice::new_or_fallback();
+        let test = FutureLightTest {
+            width: 64,
+            height: 36,
+            warmup: 1,
+            reference_frames: 1,
+            upscale: false,
+            antialias: false,
+            light_cache: false,
+        };
+        let t = frame_times(&rd, &Room::random(1), test, 0);
+        assert!(t.today.is_nan());
+        assert!(t.per_pixel.is_nan());
+        assert!(t.with_future.is_nan());
+    }
 
     #[test]
     fn early_rays_pay_off_at_a_cut_with_the_same_ray_count() {
