@@ -3699,6 +3699,21 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3, haze_reuse: &mut HazeRe
     }
 }
 
+/// Puts a point of a sleeve under the cuff of a glove, given as its points and the ways out of it: all the way where
+/// the cuff lies over it, and less and less in the 3.5 cm above.
+fn tuck_in(p: &mut Vec3, cuffs: &[(Vec3, Vec3)]) {
+    let Some((at, out)) = cuffs.iter().min_by(|a, b| a.0.distance_squared(*p).total_cmp(&b.0.distance_squared(*p))) else { return };
+    let off = *p - *at;
+    let high = off.dot(*out);
+    let beside = (off - *out * high).length();
+    let ease = |x: f32| x.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * x.clamp(0.0, 1.0));
+    // What is further away is the jacket's body, that the arm lies along.
+    let much = ease((0.035 - beside) / 0.02) * ease((0.060 - high) / 0.015);
+    if high > -0.003 {
+        *p -= *out * ((high + 0.003) * much);
+    }
+}
+
 /// Somebody on their skis, with all they wear.
 fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
     use rayon::prelude::*;
@@ -3710,7 +3725,7 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
     let feet = boots(now, &who.me, size);
     let mut skin = who.last_skin.clone().unwrap_or_else(|| who.one.person.pose(&who.pose).unwrap());
     // Gloves: exact hand-only 2-ring normals and padding (bit-identical to full-body pass).
-    {
+    let cuffs: Vec<(Vec3, Vec3)> = {
         let kit = &who.kit;
         let at2: Vec<Vec3> = kit.hand_v2.iter().map(|&i| Vec3::from(skin[i as usize])).collect();
         let out2 = foreplay_drape::trim::normals(&at2, &kit.hand_adj2_local);
@@ -3718,7 +3733,8 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
         let glove_n = foreplay_drape::trim::normals(&glove, &kit.hand_adj1_local);
         let dye: Vec<Vec3> = glove.iter().map(|p| v(0.030, 0.031, 0.036) * (0.8 + 0.4 * noise(*p * 260.0))).collect();
         s.scene.add(&glove, &glove_n, &dye, kit.hand_tris_local.iter().copied(), |_| Stuff::Solid { rough: 0.6, coat: 0.6 });
-    }
+        glove.iter().zip(&glove_n).zip(&kit.hand_padded).filter(|(_, by)| **by > 0.0075).map(|((p, n), _)| (*p, *n)).collect()
+    };
     let t_gloves = t_p0.elapsed().as_secs_f64() * 1e3;
     let tri_gloves = s.scene_len() - tri_start;
 
@@ -3733,6 +3749,11 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
         let mut near = put.inside(&skin);
         worn = clothes.draw(&who.one.person, &who.pose, &mut near);
         worn.iter_mut().flat_map(|c| &mut c.at).for_each(|p| *p = put.outside(*p));
+        // A sleeve goes into the cuff of the glove, however it bunches above it.
+        let [jacket, trousers, ..] = who.kit.look.wear.map(Vec3::from);
+        for c in worn.iter_mut().filter(|c| c.colour.distance(jacket) <= c.colour.distance(trousers)) {
+            c.at.par_iter_mut().for_each(|p| tuck_in(p, &cuffs));
+        }
         skin = near.iter().map(|p| put.outside(Vec3::from(*p)).to_array()).collect();
     }
     let t_cloth_draw = t_cl0.elapsed().as_secs_f64() * 1e3;
