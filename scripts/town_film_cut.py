@@ -28,7 +28,7 @@ for s in segs:
     if x:
         h=float(x[0].split()[0]); t=f"{int(h):02d}:{int(h%1*60):02d}   {who}"
         rows=[x[2][:1].upper()+x[2][1:]]+([x[3].split(";")[0][:1].upper()+x[3].split(";")[0][1:]] if len(x)>3 else [])
-        for y in range(130): 0 or d.line([(0,y),(W,y)],fill=(0,0,0,int(170*y/130)))
+        for y in range(130): d.line([(0,y),(W,y)],fill=(0,0,0,int(215*min(1,y/60))))
         d.text((40,18),t,font=ImageFont.truetype(FB,30),fill="white")
         for k,r in enumerate(rows): d.text((40,58+k*30),r,font=ImageFont.truetype(FR,23),fill=(235,235,235))
         print(s,t,rows)
