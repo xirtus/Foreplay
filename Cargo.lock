@@ -5776,7 +5776,7 @@ dependencies = [
 [[package]]
 name = "savile"
 version = "0.3.0"
-source = "git+https://github.com/xirtus/savile?rev=10747a1ccadd6392a43d5d2007b850f58d031554#10747a1ccadd6392a43d5d2007b850f58d031554"
+source = "git+https://github.com/xirtus/savile?rev=352acda263d7771128f3f347983366cd7fac0169#352acda263d7771128f3f347983366cd7fac0169"
 dependencies = [
  "bevy_math",
 ]
