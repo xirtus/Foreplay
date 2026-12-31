@@ -714,11 +714,16 @@ pub(crate) fn grow(plan: &Plan, kind: &'static Kind, cell: f32) -> Body {
             let gills = |v: Vertex| {
                 let q = kind.back(p);
                 let part = if kind.who == AnimalEye::Axolotl { kinds::on_gill(vec3(q.x, q.y, q.z.abs())) } else { 0.0 };
-                if part <= 0.0 {
+                if part <= 0.0 || kind.at(p).leg > 0.5 {
                     return v;
                 }
-                // It is bound to one or two bones here, so there is room for a third.
+                // A hand that lies near must not pull at them.
                 let mut v = v;
+                for (b, w) in v.bones.iter_mut().zip(v.weights) {
+                    if w > 0.0 && usize::from(*b) >= bone::LEGS {
+                        *b = bone::NAPE as u8;
+                    }
+                }
                 let least = (0..4).min_by(|&i, &j| v.weights[i].total_cmp(&v.weights[j])).unwrap_or(3);
                 let others = (1.0 - v.weights[least]).max(1e-6);
                 v.weights = v.weights.map(|w| w * (1.0 - part) / others);

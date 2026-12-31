@@ -3,10 +3,11 @@
 //! hold them.
 
 use crate::coat::smooth;
-use crate::gait::{Effort, Pose};
+use crate::gait::{Effort, Intent, Pose, Walker};
 use crate::plan::{Bone, Leg, Plan, bone};
 use crate::swim::{Stroke, Swimmer};
-use bevy_math::{Quat, Vec3, vec3};
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
+use std::f32::consts::{PI, TAU};
 use foreplay_motion::animal::water::Way;
 
 /// One in the water. It moves the bones of its [`Plan`], so the skin that walks
@@ -144,10 +145,165 @@ impl Eft {
     }
 }
 
+/// One that walks on the bottom and swims above it, and goes from one to the other
+/// by itself.
+#[derive(Clone, Debug)]
+pub struct Newt {
+    plan: Plan,
+    way: &'static Way,
+    walker: Walker,
+    eft: Option<Eft>,
+    /// The pose it had in the water as it came down, and how much is left of that.
+    from: Option<(Pose, f32)>,
+}
+
+impl Newt {
+    /// `None` for a plan that does not swim.
+    #[must_use]
+    pub fn new(plan: &Plan, at: Vec3, yaw: f32) -> Option<Self> {
+        let way = super::called(plan.name)?.water()?;
+        Some(Self { plan: plan.clone(), way, walker: Walker::new(plan, at, yaw), eft: None, from: None })
+    }
+
+    /// Where its hips are, on the ground or above it.
+    #[must_use]
+    pub fn at(&self) -> Vec3 {
+        self.eft.as_ref().map_or(self.walker.at, Eft::hips)
+    }
+
+    #[must_use]
+    pub fn yaw(&self) -> f32 {
+        self.eft.as_ref().map_or(self.walker.yaw, |e| e.swimmer.yaw)
+    }
+
+    #[must_use]
+    pub fn swims(&self) -> bool {
+        self.eft.is_some()
+    }
+
+    /// On by `dt` seconds towards `place`, in a hurry or not. `sea` is how high the
+    /// water stands. It walks to a place near by on the bottom; it swims to one
+    /// above it, to one far off, and in haste, wherever the water covers it.
+    pub fn step(&mut self, dt: f32, place: Vec3, hurry: bool, ground: impl Fn(Vec2) -> f32, sea: impl Fn(Vec2) -> f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let place = if place.is_finite() { place } else { self.at() };
+        if let Some((_, left)) = &mut self.from {
+            *left -= dt / 0.5;
+            if *left <= 0.0 {
+                self.from = None;
+            }
+        }
+        let floor = |p: Vec3| ground(vec2(p.x, p.z));
+        let covers = |p: Vec3, much: f32| sea(vec2(p.x, p.z)) - floor(p) > much;
+        let tall = 1.6 * self.plan.hip;
+        let at = self.at();
+        let off = place - at;
+        let far = off.with_y(0.0).length();
+        if let Some(eft) = &mut self.eft {
+            let long = eft.long;
+            // Never through the bottom, nor out of the water.
+            let bottom = floor(at);
+            let top = (sea(vec2(at.x, at.z)) - tall).max(bottom);
+            let lands = place.y < floor(place) + 0.3 * long && far < 1.5 * long || !covers(at, 1.2 * tall);
+            let high = if lands { bottom } else { place.y.max(floor(place) + 0.35 * long).max(bottom + 0.25 * long) };
+            let to = vec3(place.x, high.min(top), place.z) + Vec3::Y * eft.swimmer.rest[0].y;
+            // It comes off the bottom level, and points its nose up once its tail is clear.
+            let clear = (at.y - bottom).max(0.0) / long;
+            let steep = far.max(0.3 * long) * (0.05 + 1.2 * clear);
+            let to = to.with_y(to.y.min(eft.swimmer.at.y + if clear < 0.6 { steep } else { f32::MAX }));
+            eft.step(dt, to, hurry && !lands);
+            if !lands {
+                let gone = eft.from.as_ref().map_or(1.0, |f| 1.0 - f.1);
+                eft.swimmer.at.y += 0.5 * long * gone * (1.0 - clear / 0.35).max(0.0) * dt;
+            }
+            // Its feet and its ends clear a slope as well as its middle does.
+            let now = eft.hips();
+            let ahead = Quat::from_rotation_y(eft.swimmer.yaw) * Vec3::Z * long;
+            let least = [-0.3f32, 0.0, 0.3].map(|k| floor(now + ahead * k)).into_iter().fold(f32::MIN, f32::max);
+            if now.y < least {
+                eft.swimmer.at.y += (least - now.y).min(0.2 * dt);
+            }
+            let least = floor(now);
+            if lands && now.y - least < 0.08 * long {
+                let speed = eft.swimmer.speed;
+                let pose = eft.pose();
+                self.walker = Walker::new(&self.plan, now.with_y(least), eft.swimmer.yaw);
+                self.walker.speed = speed.min(0.5 * self.plan.top());
+                self.eft = None;
+                self.from = Some((pose, 1.0));
+            }
+            return;
+        }
+        let long = self.plan.bones[bone::HEAD].tail.z - self.plan.tail_bones().last().map_or(0.0, |k| self.plan.bones[k].tail.z);
+        let above = place.y - floor(place) > 0.5 * long;
+        if covers(at, 1.5 * tall) && self.from.is_none() && (far > 4.0 * long || above || hurry && far > 1.5 * long) {
+            let pose = self.pose();
+            self.eft = Some(Eft::new(&self.plan, self.way, self.walker.at, self.walker.yaw).out_of(pose));
+            return;
+        }
+        let miss = (off.x.atan2(off.z) - self.walker.yaw + PI).rem_euclid(TAU) - PI;
+        let goes = smooth(0.15 * long, 0.5 * long, far);
+        let speed = goes * (0.4 + 0.6 * miss.cos().max(0.0)) * 0.30 * long;
+        let turn = (1.5 * miss).clamp(-0.35, 0.35) * goes;
+        self.walker.step(dt, &Intent { turn, ..Intent::go(speed) }, ground);
+    }
+
+    #[must_use]
+    pub fn pose(&self) -> Pose {
+        if let Some(eft) = &self.eft {
+            return eft.pose();
+        }
+        let mut pose = self.walker.pose();
+        if let Some((was, left)) = &self.from {
+            let part = smooth(0.0, 1.0, *left);
+            for (now, was) in pose.joints.iter_mut().zip(&was.joints) {
+                *now = (now.0.slerp(was.0, part), now.1.lerp(was.1, part));
+            }
+        }
+        pose
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use foreplay_motion::animal::water;
+
+    #[test]
+    fn it_walks_near_and_swims_far_without_a_jolt() {
+        let plan = Plan::axolotl(3);
+        assert!(Newt::new(&Plan::toad(3), Vec3::ZERO, 0.0).is_none());
+        // A bottom that is not flat, half a metre down.
+        let ground = |p: Vec2| -0.5 + 0.03 * (3.0 * p.x).sin() * (2.0 * p.y).cos();
+        let on = |x: f32, z: f32| vec3(x, ground(vec2(x, z)), z);
+        let mut one = Newt::new(&plan, on(0.0, 0.0), 0.0).expect("it swims");
+        // A walker finds its feet on a slope in its first step.
+        for _ in 0..200 {
+            one.step(0.004, on(0.0, 0.0), false, ground, |_| 0.0);
+        }
+        let mut last = one.pose();
+        // Near by, far off, above the bottom, and back down.
+        let trips = [(on(0.05, 0.25), false, false), (on(0.4, 2.5), false, true), (vec3(1.0, -0.2, 1.0), false, true), (on(0.0, 0.0), true, true)];
+        for (n, (place, hurry, wet)) in trips.into_iter().enumerate() {
+            let mut swam = false;
+            for i in 0..6000 {
+                one.step(0.004, place, hurry, ground, |_| 0.0);
+                swam |= one.swims();
+                let pose = one.pose();
+                for (k, (a, b)) in pose.joints.iter().zip(&last.joints).enumerate() {
+                    assert!(a.1.distance(b.1) < 0.012, "trip {n}: bone {k} jumps {} m at step {i}", a.1.distance(b.1));
+                    assert!(a.0.angle_between(b.0) < 0.35, "trip {n}: bone {k} turns {} at step {i}", a.0.angle_between(b.0));
+                    assert!(a.1.y < 0.0 && a.1.y > ground(vec2(a.1.x, a.1.z)) - 0.02, "trip {n}: bone {k} at {} in step {i}", a.1);
+                }
+                last = pose;
+            }
+            assert_eq!(swam, wet, "trip {n}");
+            assert_eq!(one.swims(), n == 2, "trip {n} ends at {}", one.at());
+            assert!(one.at().distance(place) < 0.35, "trip {n}: at {} and not {place}", one.at());
+        }
+    }
 
     /// The weights of the gills are one together, or they tear.
     #[test]

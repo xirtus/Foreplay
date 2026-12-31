@@ -2109,7 +2109,9 @@ impl Walker {
         let base = base.0;
         let to = base.inverse() * (ankle - start);
 
-        if self.hops() && !leg.front && self.fallen() == 0.0 && self.sit.part == 0.0 {
+        // Legs that sprawl have no upright plane to bend in.
+        let sprawls = matches!(self.plan.sight, AnimalEye::Axolotl | AnimalEye::Toad) || self.hops() && !leg.front;
+        if sprawls && self.fallen() == 0.0 && self.sit.part == 0.0 {
             self.spreads(pose, leg, base, start, to, heel, hoof);
             let sunk = self.rest.ends[usize::from(!leg.front)];
             if sunk > 0.0 {
@@ -2300,7 +2302,7 @@ impl Walker {
         // Which way the knee lies off the line from hip to heel.
         let own = (upper + lower).normalize();
         let sits = (upper - own * upper.dot(own)).normalize();
-        let part = ease((far / most).clamp(0.0, 1.0));
+        let part = if self.hops() && !leg.front { ease((far / most).clamp(0.0, 1.0)) } else { 0.0 };
         let out = Vec3::X * upper.x.signum();
         let way = sits + out * 0.8 * part;
         let way = (way - line * way.dot(line)).normalize_or(out);
