@@ -52,12 +52,23 @@ pub struct DebuggerState {
     pub is_connected_to_ipc: bool,
 }
 
+impl DebuggerState {
+    /// Records one measured UI frame duration (in milliseconds), bounded by `max_history`.
+    pub fn record_frame_ms(&mut self, frame_ms: f32) {
+        if !frame_ms.is_finite() || frame_ms < 0.0 {
+            return;
+        }
+        let cap = self.max_history.max(1);
+        if self.frame_history.len() >= cap {
+            let overflow = self.frame_history.len() + 1 - cap;
+            self.frame_history.drain(0..overflow);
+        }
+        self.frame_history.push(frame_ms);
+    }
+}
+
 impl Default for DebuggerState {
     fn default() -> Self {
-        let history = (0..60)
-            .map(|i| 14.0 + (i as f32 * 0.2).sin() * 2.5)
-            .collect();
-
         let mut feel_knobs = BTreeMap::new();
         feel_knobs.insert("skate_speed".to_string(), 18.0);
         feel_knobs.insert("ollie_pop_impulse".to_string(), 6.8);
@@ -66,7 +77,7 @@ impl Default for DebuggerState {
         feel_knobs.insert("friction".to_string(), 0.15);
 
         Self {
-            frame_history: history,
+            frame_history: Vec::new(),
             max_history: 120,
             active_subtab: DebuggerSubtab::Profiler,
             pie_mode: PieExecutionMode::InProcessRollback,
@@ -203,7 +214,7 @@ fn show_profiler(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     COLOR_SUCCESS_GREEN,
                 );
 
-                // Draw line chart points
+                // Draw line chart points or honest empty state
                 let history = &app.debugger_state.frame_history;
                 if history.len() >= 2 {
                     let dx = chart_rect.width() / (history.len() - 1) as f32;
@@ -216,6 +227,14 @@ fn show_profiler(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                         let p2 = Pos2::new(chart_rect.min.x + (i + 1) as f32 * dx, y2);
                         painter.line_segment([p1, p2], Stroke::new(1.5, COLOR_WARN_YELLOW));
                     }
+                } else {
+                    painter.text(
+                        chart_rect.center(),
+                        Align2::CENTER_CENTER,
+                        "No capture loaded",
+                        FontId::proportional(11.0),
+                        COLOR_TEXT_MUTED,
+                    );
                 }
             },
         );
@@ -229,6 +248,15 @@ fn show_profiler(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             |ui| {
                 ui.label(RichText::new("Telemetry & Live Monitor").strong());
 
+                let history = &app.debugger_state.frame_history;
+                let last_ms = history.last().copied();
+                let avg_ms = if history.is_empty() {
+                    None
+                } else {
+                    Some(history.iter().sum::<f32>() / history.len() as f32)
+                };
+                let peak_ms = history.iter().copied().reduce(f32::max);
+
                 egui::Grid::new("debugger_telemetry_grid")
                     .striped(true)
                     .min_col_width(120.0)
@@ -238,19 +266,42 @@ fn show_profiler(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                         ui.label("Status");
                         ui.end_row();
 
-                        ui.label("CPU Frame Time");
-                        ui.label("2.14 ms");
-                        ui.colored_label(COLOR_SUCCESS_GREEN, "OK");
+                        ui.label("Last Frame Time");
+                        if let Some(ms) = last_ms {
+                            ui.label(format!("{ms:.2} ms"));
+                            if ms <= 16.67 {
+                                ui.colored_label(COLOR_SUCCESS_GREEN, "OK");
+                            } else {
+                                ui.colored_label(COLOR_WARN_YELLOW, "Over 16.6ms");
+                            }
+                        } else {
+                            ui.colored_label(COLOR_TEXT_MUTED, "No capture loaded");
+                            ui.colored_label(COLOR_TEXT_MUTED, "Idle");
+                        }
                         ui.end_row();
 
-                        ui.label("Physics Process");
-                        ui.label("4.20 ms");
-                        ui.colored_label(COLOR_SUCCESS_GREEN, "OK");
+                        ui.label("Avg Frame Time");
+                        if let Some(ms) = avg_ms {
+                            ui.label(format!("{ms:.2} ms ({} samples)", history.len()));
+                            ui.colored_label(COLOR_ACCENT_BLUE, "Recorded");
+                        } else {
+                            ui.colored_label(COLOR_TEXT_MUTED, "—");
+                            ui.colored_label(COLOR_TEXT_MUTED, "No capture loaded");
+                        }
                         ui.end_row();
 
-                        ui.label("Render Server");
-                        ui.label("8.10 ms");
-                        ui.colored_label(COLOR_SUCCESS_GREEN, "OK");
+                        ui.label("Peak Frame Time");
+                        if let Some(ms) = peak_ms {
+                            ui.label(format!("{ms:.2} ms"));
+                            if ms <= 16.67 {
+                                ui.colored_label(COLOR_SUCCESS_GREEN, "Within 60Hz");
+                            } else {
+                                ui.colored_label(COLOR_WARN_YELLOW, "Spike");
+                            }
+                        } else {
+                            ui.colored_label(COLOR_TEXT_MUTED, "—");
+                            ui.colored_label(COLOR_TEXT_MUTED, "No capture loaded");
+                        }
                         ui.end_row();
 
                         ui.label("Live ECS Entities");

@@ -12,10 +12,99 @@ use crate::theme::{
 use crate::widgets::rotary_arc_knob_f64;
 use egui::{DragValue, RichText, ScrollArea, Ui};
 use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
+use std::collections::BTreeMap;
+
+/// Synthetic property key for the node's editable `name` field inside [`InspectorEditBuf`].
+pub const INSPECTOR_NAME_KEY: &str = "__node_name__";
+
+/// Persistent multi-frame text edit buffer for the Inspector dock.
+///
+/// Keyed by `(NodeId, prop_key)` so keystrokes in Name, `String`, `NodePath`, and
+/// `ResourcePath` fields persist across frames until explicitly committed (Enter /
+/// focus loss) or discarded (Escape / selection switch).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InspectorEditBuf {
+    pub buffers: BTreeMap<(NodeId, String), String>,
+}
+
+impl InspectorEditBuf {
+    /// Returns the mutable edit buffer for `(node_id, prop_key)`, seeding it from
+    /// `current_value` only when no in-progress edit exists for that key.
+    pub fn buffer_mut(
+        &mut self,
+        node_id: NodeId,
+        prop_key: &str,
+        current_value: &str,
+    ) -> &mut String {
+        self.buffers
+            .entry((node_id, prop_key.to_string()))
+            .or_insert_with(|| current_value.to_string())
+    }
+
+    /// Reads the current in-progress text for `(node_id, prop_key)`, if any.
+    #[must_use]
+    pub fn get(&self, node_id: NodeId, prop_key: &str) -> Option<&str> {
+        self.buffers
+            .get(&(node_id, prop_key.to_string()))
+            .map(String::as_str)
+    }
+
+    /// Removes and returns the in-progress text for `(node_id, prop_key)` on commit.
+    pub fn take(&mut self, node_id: NodeId, prop_key: &str) -> Option<String> {
+        self.buffers.remove(&(node_id, prop_key.to_string()))
+    }
+
+    /// Discards any in-progress edit for `(node_id, prop_key)`.
+    pub fn discard(&mut self, node_id: NodeId, prop_key: &str) {
+        self.buffers.remove(&(node_id, prop_key.to_string()));
+    }
+
+    /// Prunes edit buffers belonging to any node other than `selected_node`.
+    pub fn retain_node(&mut self, selected_node: Option<NodeId>) {
+        match selected_node {
+            Some(id) => self.buffers.retain(|(k, _), _| *k == id),
+            None => self.buffers.clear(),
+        }
+    }
+
+    /// Clears all buffered inspector edits (e.g. when switching scene tabs).
+    pub fn clear(&mut self) {
+        self.buffers.clear();
+    }
+}
+
+/// Commits an in-progress node rename from `app.inspector_edit_buf` using `EditorCommand::RenameNode`.
+///
+/// Returns `true` if a `RenameNode` command was executed.
+pub fn commit_buffered_node_rename(app: &mut ForeplayEditorApp, node_id: NodeId) -> bool {
+    let Some(new_name) = app.inspector_edit_buf.take(node_id, INSPECTOR_NAME_KEY) else {
+        return false;
+    };
+    let Some(old_name) = app
+        .session
+        .tree
+        .active_scene
+        .nodes
+        .get(&node_id)
+        .map(|n| n.name.clone())
+    else {
+        return false;
+    };
+    if new_name.is_empty() || new_name == old_name {
+        return false;
+    }
+    app.execute_command(EditorCommand::RenameNode {
+        node_id,
+        old_name,
+        new_name,
+    });
+    true
+}
 
 pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ScrollArea::vertical().show(ui, |ui| {
         let Some(selected_id) = app.selected_node else {
+            app.inspector_edit_buf.clear();
             ui.vertical_centered(|ui| {
                 ui.add_space(30.0);
                 ui.colored_label(COLOR_TEXT_MUTED, "No node selected.");
@@ -23,6 +112,8 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             });
             return;
         };
+
+        app.inspector_edit_buf.retain_node(Some(selected_id));
 
         let Some(node) = app
             .session
@@ -32,6 +123,7 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             .get(&selected_id)
             .cloned()
         else {
+            app.inspector_edit_buf.clear();
             ui.colored_label(COLOR_ERROR_RED, "Selected node not found in scene.");
             return;
         };
@@ -45,23 +137,31 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             ui.colored_label(COLOR_ACCENT_BLUE, format!("[{}]", node.class_name));
         });
 
-        // Editable Node Name
+        // Editable Node Name backed by persistent InspectorEditBuf + EditorCommand::RenameNode
+        let mut commit_rename = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Name:").strong());
-            let mut name_buf = node.name.clone();
-            if ui.text_edit_singleline(&mut name_buf).lost_focus()
-                && name_buf != node.name
-                && !name_buf.is_empty()
-            {
-                // To update node name in IrScene, we re-insert the node with updated name
-                let mut updated_node = node.clone();
-                updated_node.name = name_buf;
-                let remove_cmd = EditorCommand::RemoveNode { node: node.clone() };
-                let insert_cmd = EditorCommand::InsertNode { node: updated_node };
-                app.execute_command(remove_cmd);
-                app.execute_command(insert_cmd);
+            let name_buf =
+                app.inspector_edit_buf
+                    .buffer_mut(selected_id, INSPECTOR_NAME_KEY, &node.name);
+            let resp = ui.text_edit_singleline(name_buf);
+            let escape_pressed = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if resp.lost_focus() {
+                if escape_pressed {
+                    app.inspector_edit_buf
+                        .discard(selected_id, INSPECTOR_NAME_KEY);
+                } else {
+                    commit_rename = true;
+                }
+            } else if !resp.has_focus() && !resp.changed() {
+                // Keep unfocused field synchronized with external mutations (e.g. Undo/Redo).
+                app.inspector_edit_buf
+                    .discard(selected_id, INSPECTOR_NAME_KEY);
             }
         });
+        if commit_rename {
+            commit_buffered_node_rename(app, selected_id);
+        }
 
         if let Some(inst) = &node.instance_scene {
             ui.colored_label(COLOR_SUCCESS_GREEN, format!("Instance: {inst}"));
@@ -95,7 +195,8 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(key).color(COLOR_TEXT_NORMAL));
 
-                let (new_val, changed) = render_ir_value_drawer(ui, key, val);
+                let (new_val, changed) =
+                    render_ir_value_drawer(ui, selected_id, key, val, &mut app.inspector_edit_buf);
                 if changed {
                     commands_to_run.push(EditorCommand::SetProperty {
                         node_id: selected_id,
@@ -220,7 +321,40 @@ fn render_wave28_presets(
     }
 }
 
-fn render_ir_value_drawer(ui: &mut Ui, _key: &str, value: &IrValue) -> (IrValue, bool) {
+fn edit_persistent_text_field(
+    ui: &mut Ui,
+    node_id: NodeId,
+    key: &str,
+    current_value: &str,
+    edit_buf: &mut InspectorEditBuf,
+) -> Option<String> {
+    let buf = edit_buf.buffer_mut(node_id, key, current_value);
+    let resp = ui.text_edit_singleline(buf);
+    let escape_pressed = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if resp.lost_focus() {
+        if escape_pressed {
+            edit_buf.discard(node_id, key);
+            None
+        } else {
+            edit_buf
+                .take(node_id, key)
+                .filter(|committed| committed != current_value)
+        }
+    } else {
+        if !resp.has_focus() && !resp.changed() {
+            edit_buf.discard(node_id, key);
+        }
+        None
+    }
+}
+
+fn render_ir_value_drawer(
+    ui: &mut Ui,
+    node_id: NodeId,
+    key: &str,
+    value: &IrValue,
+    edit_buf: &mut InspectorEditBuf,
+) -> (IrValue, bool) {
     match value {
         IrValue::Nil => {
             ui.label("nil");
@@ -242,10 +376,11 @@ fn render_ir_value_drawer(ui: &mut Ui, _key: &str, value: &IrValue) -> (IrValue,
             (IrValue::F64(val), resp.changed())
         }
         IrValue::String(s) => {
-            let mut val = s.clone();
-            let resp = ui.text_edit_singleline(&mut val);
-            let changed = resp.lost_focus() && val != *s;
-            (IrValue::String(val), changed)
+            if let Some(committed) = edit_persistent_text_field(ui, node_id, key, s, edit_buf) {
+                (IrValue::String(committed), true)
+            } else {
+                (IrValue::String(s.clone()), false)
+            }
         }
         IrValue::Vec2(arr) => {
             let mut x = arr[0];
@@ -285,17 +420,19 @@ fn render_ir_value_drawer(ui: &mut Ui, _key: &str, value: &IrValue) -> (IrValue,
             (IrValue::Color(col), resp.changed())
         }
         IrValue::NodePath(p) => {
-            let mut val = p.clone();
-            let resp = ui.text_edit_singleline(&mut val);
-            let changed = resp.lost_focus() && val != *p;
-            (IrValue::NodePath(val), changed)
+            if let Some(committed) = edit_persistent_text_field(ui, node_id, key, p, edit_buf) {
+                (IrValue::NodePath(committed), true)
+            } else {
+                (IrValue::NodePath(p.clone()), false)
+            }
         }
         IrValue::ResourcePath(p) => {
-            let mut val = p.clone();
             ui.label("📁");
-            let resp = ui.text_edit_singleline(&mut val);
-            let changed = resp.lost_focus() && val != *p;
-            (IrValue::ResourcePath(val), changed)
+            if let Some(committed) = edit_persistent_text_field(ui, node_id, key, p, edit_buf) {
+                (IrValue::ResourcePath(committed), true)
+            } else {
+                (IrValue::ResourcePath(p.clone()), false)
+            }
         }
         IrValue::Array(items) => {
             ui.label(format!("[{} items]", items.len()));

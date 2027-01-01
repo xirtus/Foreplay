@@ -10,6 +10,9 @@ use crate::theme::{
 use crate::worldcraft::{icon, studio_tray::StudioTools};
 use egui::{RichText, ScrollArea, Ui};
 
+/// Hard ring-buffer cap on `ForeplayEditorApp::console_logs` to prevent unbounded memory growth.
+pub const MAX_CONSOLE_LOGS: usize = 4096;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConsoleLogEntry {
     pub timestamp_ms: u64,
@@ -72,20 +75,30 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         ui.separator();
     }
 
-    ScrollArea::vertical()
-        .min_scrolled_height(if tools.in_drawer { 16.0 } else { 64.0 })
-        .auto_shrink([false, false])
-        .stick_to_bottom(true)
-        .show(ui, |ui| {
-            if app.console_logs.is_empty() {
+    if app.console_logs.is_empty() {
+        ScrollArea::vertical()
+            .min_scrolled_height(if tools.in_drawer { 16.0 } else { 64.0 })
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
                 ui.colored_label(
                     COLOR_TEXT_MUTED,
                     "Console is idle. Actions will be logged here.",
                 );
-                return;
-            }
+            });
+        return;
+    }
 
-            for entry in &app.console_logs {
+    let row_height = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+    let total_rows = app.console_logs.len();
+    ScrollArea::vertical()
+        .min_scrolled_height(if tools.in_drawer { 16.0 } else { 64.0 })
+        .auto_shrink([false, false])
+        .stick_to_bottom(true)
+        .show_rows(ui, row_height, total_rows, |ui, row_range| {
+            for idx in row_range {
+                let Some(entry) = app.console_logs.get(idx) else {
+                    continue;
+                };
                 ui.horizontal(|ui| {
                     let secs = entry.timestamp_ms / 1000;
                     let ms = entry.timestamp_ms % 1000;
@@ -99,7 +112,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     };
                     ui.colored_label(color, tag);
                     if tools.in_drawer {
-                        ui.add(egui::Label::new(&entry.message).wrap())
+                        ui.add(egui::Label::new(&entry.message).truncate())
                             .on_hover_text(&entry.message);
                     } else {
                         ui.label(&entry.message);

@@ -13,7 +13,7 @@ use crate::theme::{
 };
 use egui::{Color32, RichText, ScrollArea, Ui};
 use foreplay_core::ClassDb;
-use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
+use foreplay_ir::{EditorCommand, IrNode, IrValue};
 
 #[derive(Clone, Debug)]
 pub struct CreateNodeDialogState {
@@ -119,7 +119,13 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         // Right Column: Node Details & Create Action
         ui.allocate_ui(egui::vec2(ui.available_width(), 360.0), |ui| {
             let selected_name = &app.create_node_dialog_state.selected_class;
-            let selected_info = db.get(selected_name).or_else(|| db.get("Node3D")).unwrap();
+            let Some(selected_info) = db.get(selected_name).or_else(|| db.get("Node3D")) else {
+                ui.colored_label(
+                    COLOR_WARN_YELLOW,
+                    "Selected class is unavailable in ClassDB.",
+                );
+                return;
+            };
 
             let (badge, badge_color) = get_class_badge(db, &selected_info.name);
 
@@ -233,17 +239,14 @@ fn get_class_badge(db: &ClassDb, name: &str) -> (&'static str, Color32) {
 }
 
 fn instantiate_node_from_classdb(app: &mut ForeplayEditorApp, db: &ClassDb, class_name: &str) {
-    let next_index = app
-        .session
-        .tree
-        .active_scene
-        .nodes
-        .keys()
-        .map(|k| k.index)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let node_id = NodeId::new(next_index, 1).expect("valid generation");
+    let Some(node_id) = crate::checked_next_node_id(&app.session.tree.active_scene.nodes) else {
+        app.log(
+            crate::tabs::console::LogLevel::Warn,
+            format!("Cannot create '{class_name}': NodeId index space exhausted"),
+        );
+        return;
+    };
+    let next_index = node_id.index;
 
     // Copy canonical default properties from ClassDB inheritance chain
     let mut props = db

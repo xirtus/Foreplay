@@ -375,7 +375,7 @@ impl Viewport3dResidentState {
         cfg
     }
 
-    fn compute_scene_signature(app: &ForeplayEditorApp) -> u64 {
+    pub fn compute_scene_signature(app: &ForeplayEditorApp) -> u64 {
         let mut h = DefaultHasher::new();
         app.session.tree.active_scene.name.hash(&mut h);
         app.command_history_count.hash(&mut h);
@@ -387,11 +387,41 @@ impl Viewport3dResidentState {
             .viewport_revision
             .hash(&mut h);
         app.active_scene_index.hash(&mut h);
-        app.session.tree.tick_count.hash(&mut h);
-        app.selected_node.hash(&mut h);
         app.persona_sandbox.live.revision.hash(&mut h);
         app.worldcraft.character_studio_lighting.hash(&mut h);
         (app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft).hash(&mut h);
+        // Keep selection out of the signature for ordinary scene nodes, while preserving
+        // invalidation for draw-item paths that still depend on selection.
+        selected_flora_tree(app).hash(&mut h);
+        let selected_polyamour_node = app.selected_node.filter(|id| {
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(id)
+                .is_some_and(node_uses_active_polyamour_override)
+        });
+        selected_polyamour_node.hash(&mut h);
+        if let Some(drag) = &app.gizmo_drag {
+            1u8.hash(&mut h);
+            drag.node_id.hash(&mut h);
+            drag.prop_key.hash(&mut h);
+            match &drag.current_value {
+                IrValue::Vec3(v) => {
+                    for ch in v {
+                        ch.to_bits().hash(&mut h);
+                    }
+                }
+                IrValue::Quat(q) => {
+                    for ch in q {
+                        ch.to_bits().hash(&mut h);
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            0u8.hash(&mut h);
+        }
         app.session.tree.active_scene.nodes.len().hash(&mut h);
         for (&id, node) in &app.session.tree.active_scene.nodes {
             id.hash(&mut h);
@@ -431,6 +461,21 @@ impl Viewport3dResidentState {
                 p.x.to_bits().hash(&mut h);
                 p.y.to_bits().hash(&mut h);
                 p.z.to_bits().hash(&mut h);
+            }
+            match node.properties.get("rotation") {
+                Some(IrValue::Vec3(r)) => {
+                    1u8.hash(&mut h);
+                    for ch in r {
+                        ch.to_bits().hash(&mut h);
+                    }
+                }
+                Some(IrValue::Quat(q)) => {
+                    2u8.hash(&mut h);
+                    for ch in q {
+                        ch.to_bits().hash(&mut h);
+                    }
+                }
+                _ => {}
             }
             if let Some(s) = get_vec3_prop(node, "scale") {
                 s.x.to_bits().hash(&mut h);
@@ -1677,8 +1722,8 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         if worldcraft && !visible_3d(node) {
             continue;
         }
-        let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
-        let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
+        let pos = effective_vec3_prop(app, node, "position", Vec3::ZERO);
+        let scale = effective_vec3_prop(app, node, "scale", Vec3::ONE);
         let selected = app.selected_node == Some(id);
         let name = (!worldcraft
             || (selected && app.worldcraft.quad_viewport)
@@ -2057,11 +2102,12 @@ fn handle_gizmo_interaction(
     node_id: NodeId,
     node: &foreplay_ir::IrNode,
 ) {
-    let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
-    let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
-    let rot = get_vec3_prop(node, "rotation").unwrap_or(Vec3::ZERO);
+    let pos = effective_vec3_prop(app, node, "position", Vec3::ZERO);
 
     let Some(origin_2d) = app.camera_3d.project(pos, rect) else {
+        if !response.dragged_by(PointerButton::Primary) {
+            finish_gizmo_drag(app);
+        }
         return;
     };
 
@@ -2073,6 +2119,12 @@ fn handle_gizmo_interaction(
     let is_translating = app.gizmo_mode == GizmoMode::Translate;
     let is_scaling = app.gizmo_mode == GizmoMode::Scale;
     let is_rotating = app.gizmo_mode == GizmoMode::Rotate;
+    let active_axis = app
+        .gizmo_drag
+        .as_ref()
+        .filter(|d| d.node_id == node_id)
+        .map(|d| d.axis)
+        .unwrap_or(GizmoAxis::None);
 
     if is_rotating {
         // Draw 3 orthogonal rotation rings
@@ -2083,7 +2135,11 @@ fn handle_gizmo_interaction(
             pos,
             axis_len,
             GizmoAxis::X,
-            COLOR_AXIS_X,
+            if active_axis == GizmoAxis::X {
+                COLOR_WARN_YELLOW
+            } else {
+                COLOR_AXIS_X
+            },
         );
         draw_rotation_ring(
             painter,
@@ -2092,7 +2148,11 @@ fn handle_gizmo_interaction(
             pos,
             axis_len,
             GizmoAxis::Y,
-            COLOR_AXIS_Y,
+            if active_axis == GizmoAxis::Y {
+                COLOR_WARN_YELLOW
+            } else {
+                COLOR_AXIS_Y
+            },
         );
         draw_rotation_ring(
             painter,
@@ -2101,136 +2161,282 @@ fn handle_gizmo_interaction(
             pos,
             axis_len,
             GizmoAxis::Z,
-            COLOR_AXIS_Z,
+            if active_axis == GizmoAxis::Z {
+                COLOR_WARN_YELLOW
+            } else {
+                COLOR_AXIS_Z
+            },
         );
     } else {
         // Draw translation/scale lines and handles
         if let Some(x_2d) = x_pt {
-            painter.line_segment([origin_2d, x_2d], Stroke::new(3.0, COLOR_AXIS_X));
+            let color = if active_axis == GizmoAxis::X {
+                COLOR_WARN_YELLOW
+            } else {
+                COLOR_AXIS_X
+            };
+            painter.line_segment([origin_2d, x_2d], Stroke::new(3.0, color));
             if is_translating {
-                painter.circle_filled(x_2d, 6.0, COLOR_AXIS_X);
+                painter.circle_filled(x_2d, 6.0, color);
             } else if is_scaling {
                 painter.rect_filled(
                     Rect::from_center_size(x_2d, Vec2::splat(10.0)),
                     1.0,
-                    COLOR_AXIS_X,
+                    color,
                 );
             }
         }
 
         if let Some(y_2d) = y_pt {
-            painter.line_segment([origin_2d, y_2d], Stroke::new(3.0, COLOR_AXIS_Y));
+            let color = if active_axis == GizmoAxis::Y {
+                COLOR_WARN_YELLOW
+            } else {
+                COLOR_AXIS_Y
+            };
+            painter.line_segment([origin_2d, y_2d], Stroke::new(3.0, color));
             if is_translating {
-                painter.circle_filled(y_2d, 6.0, COLOR_AXIS_Y);
+                painter.circle_filled(y_2d, 6.0, color);
             } else if is_scaling {
                 painter.rect_filled(
                     Rect::from_center_size(y_2d, Vec2::splat(10.0)),
                     1.0,
-                    COLOR_AXIS_Y,
+                    color,
                 );
             }
         }
 
         if let Some(z_2d) = z_pt {
-            painter.line_segment([origin_2d, z_2d], Stroke::new(3.0, COLOR_AXIS_Z));
+            let color = if active_axis == GizmoAxis::Z {
+                COLOR_WARN_YELLOW
+            } else {
+                COLOR_AXIS_Z
+            };
+            painter.line_segment([origin_2d, z_2d], Stroke::new(3.0, color));
             if is_translating {
-                painter.circle_filled(z_2d, 6.0, COLOR_AXIS_Z);
+                painter.circle_filled(z_2d, 6.0, color);
             } else if is_scaling {
                 painter.rect_filled(
                     Rect::from_center_size(z_2d, Vec2::splat(10.0)),
                     1.0,
-                    COLOR_AXIS_Z,
+                    color,
                 );
             }
         }
     }
 
-    // Check handle dragging with primary mouse button
-    if response.dragged_by(PointerButton::Primary) {
+    // Lock axis + drag_start_value on drag start, preview during drag, and emit ONE
+    // coalesced EditorCommand::SetProperty on drag release.
+    let dragging = response.dragged_by(PointerButton::Primary);
+    if dragging {
+        let should_begin = app
+            .gizmo_drag
+            .as_ref()
+            .is_none_or(|d| d.node_id != node_id || d.mode != app.gizmo_mode);
+        if should_begin {
+            let pointer_pos = response
+                .interact_pointer_pos()
+                .or_else(|| response.hover_pos())
+                .unwrap_or(origin_2d);
+            let chosen_axis = pick_nearest_gizmo_axis(pointer_pos, x_pt, y_pt, z_pt);
+            begin_gizmo_drag(app, node_id, node, chosen_axis, pointer_pos);
+        }
+
         let delta = response.drag_delta();
         if delta.length_sq() > 0.0 {
-            let pointer_pos = response.hover_pos().unwrap_or(origin_2d);
+            update_gizmo_drag(app, delta);
+        }
+    } else if response.drag_stopped_by(PointerButton::Primary) || app.gizmo_drag.is_some() {
+        finish_gizmo_drag(app);
+    }
+}
 
-            let dist_x = x_pt.map_or(f32::MAX, |p| p.distance(pointer_pos));
-            let dist_y = y_pt.map_or(f32::MAX, |p| p.distance(pointer_pos));
-            let dist_z = z_pt.map_or(f32::MAX, |p| p.distance(pointer_pos));
+pub(crate) fn pick_nearest_gizmo_axis(
+    pointer_pos: Pos2,
+    x_pt: Option<Pos2>,
+    y_pt: Option<Pos2>,
+    z_pt: Option<Pos2>,
+) -> GizmoAxis {
+    let dist_x = x_pt.map_or(f32::MAX, |p| p.distance(pointer_pos));
+    let dist_y = y_pt.map_or(f32::MAX, |p| p.distance(pointer_pos));
+    let dist_z = z_pt.map_or(f32::MAX, |p| p.distance(pointer_pos));
 
-            let chosen_axis = if dist_x <= dist_y && dist_x <= dist_z {
-                GizmoAxis::X
-            } else if dist_y <= dist_z {
-                GizmoAxis::Y
-            } else {
-                GizmoAxis::Z
-            };
+    if dist_x <= dist_y && dist_x <= dist_z {
+        GizmoAxis::X
+    } else if dist_y <= dist_z {
+        GizmoAxis::Y
+    } else {
+        GizmoAxis::Z
+    }
+}
 
-            let step = (delta.x - delta.y) * 0.035;
+pub(crate) fn begin_gizmo_drag(
+    app: &mut ForeplayEditorApp,
+    node_id: NodeId,
+    node: &foreplay_ir::IrNode,
+    axis: GizmoAxis,
+    start_mouse_pos: Pos2,
+) {
+    let (prop_key, default_vec) = match app.gizmo_mode {
+        GizmoMode::Translate => ("position", Vec3::ZERO),
+        GizmoMode::Rotate => ("rotation", Vec3::ZERO),
+        GizmoMode::Scale => ("scale", Vec3::ONE),
+        GizmoMode::Select => return,
+    };
+    let original_property = node.properties.get(prop_key).cloned();
+    let initial_value = match &original_property {
+        Some(IrValue::Vec3(v)) => IrValue::Vec3(*v),
+        Some(IrValue::Quat(q)) if app.gizmo_mode == GizmoMode::Rotate => IrValue::Quat(*q),
+        _ => IrValue::Vec3(default_vec.to_array()),
+    };
+    app.gizmo_drag = Some(crate::camera::GizmoDragState {
+        node_id,
+        axis,
+        mode: app.gizmo_mode,
+        prop_key,
+        start_mouse_pos,
+        initial_value: initial_value.clone(),
+        original_property,
+        current_value: initial_value,
+        accumulated_delta: Vec2::ZERO,
+    });
+}
 
-            if is_translating {
-                let mut new_pos = pos;
-                match chosen_axis {
-                    GizmoAxis::X => new_pos.x += delta.x * 0.04,
-                    GizmoAxis::Y => new_pos.y -= delta.y * 0.04,
-                    GizmoAxis::Z => new_pos.z += (delta.x + delta.y) * 0.04,
+pub(crate) fn update_gizmo_drag(app: &mut ForeplayEditorApp, delta: Vec2) {
+    let snap_enabled = app.snap_enabled;
+    let snap_translate = app.snap_step_translate;
+    let snap_rotate_deg = app.snap_step_rotate_deg;
+    let Some(drag) = app.gizmo_drag.as_mut() else {
+        return;
+    };
+    drag.accumulated_delta += delta;
+    let total = drag.accumulated_delta;
+
+    match drag.mode {
+        GizmoMode::Translate => {
+            if let IrValue::Vec3(start) = drag.initial_value {
+                let mut new_pos = Vec3::from_array(start);
+                match drag.axis {
+                    GizmoAxis::X => new_pos.x += total.x * 0.04,
+                    GizmoAxis::Y => new_pos.y -= total.y * 0.04,
+                    GizmoAxis::Z => new_pos.z += (total.x + total.y) * 0.04,
                     GizmoAxis::None => {}
                 }
-
-                if app.snap_enabled {
-                    let snap = app.snap_step_translate;
-                    new_pos.x = (new_pos.x / snap).round() * snap;
-                    new_pos.y = (new_pos.y / snap).round() * snap;
-                    new_pos.z = (new_pos.z / snap).round() * snap;
+                if snap_enabled && snap_translate > 0.0 {
+                    new_pos.x = (new_pos.x / snap_translate).round() * snap_translate;
+                    new_pos.y = (new_pos.y / snap_translate).round() * snap_translate;
+                    new_pos.z = (new_pos.z / snap_translate).round() * snap_translate;
                 }
-
-                let cmd = EditorCommand::SetProperty {
-                    node_id,
-                    key: "position".into(),
-                    old_value: Some(IrValue::Vec3([pos.x, pos.y, pos.z])),
-                    new_value: Some(IrValue::Vec3([new_pos.x, new_pos.y, new_pos.z])),
-                };
-                app.execute_command(cmd);
-            } else if is_rotating {
-                let mut new_rot = rot;
-                let angle_delta = (delta.x - delta.y) * 0.02;
-                match chosen_axis {
-                    GizmoAxis::X => new_rot.x += angle_delta,
-                    GizmoAxis::Y => new_rot.y += angle_delta,
-                    GizmoAxis::Z => new_rot.z += angle_delta,
-                    GizmoAxis::None => {}
+                drag.current_value = IrValue::Vec3(new_pos.to_array());
+            }
+        }
+        GizmoMode::Rotate => {
+            let angle_delta = (total.x - total.y) * 0.02;
+            match drag.initial_value {
+                IrValue::Vec3(start) => {
+                    let mut new_rot = Vec3::from_array(start);
+                    match drag.axis {
+                        GizmoAxis::X => new_rot.x += angle_delta,
+                        GizmoAxis::Y => new_rot.y += angle_delta,
+                        GizmoAxis::Z => new_rot.z += angle_delta,
+                        GizmoAxis::None => {}
+                    }
+                    if snap_enabled && snap_rotate_deg > 0.0 {
+                        let snap_rad = snap_rotate_deg.to_radians();
+                        new_rot.x = (new_rot.x / snap_rad).round() * snap_rad;
+                        new_rot.y = (new_rot.y / snap_rad).round() * snap_rad;
+                        new_rot.z = (new_rot.z / snap_rad).round() * snap_rad;
+                    }
+                    drag.current_value = IrValue::Vec3(new_rot.to_array());
                 }
-
-                if app.snap_enabled {
-                    let snap_rad = app.snap_step_rotate_deg.to_radians();
-                    new_rot.x = (new_rot.x / snap_rad).round() * snap_rad;
-                    new_rot.y = (new_rot.y / snap_rad).round() * snap_rad;
-                    new_rot.z = (new_rot.z / snap_rad).round() * snap_rad;
+                IrValue::Quat(start) => {
+                    let base = bevy_math::Quat::from_array(start).normalize();
+                    let snapped = if snap_enabled && snap_rotate_deg > 0.0 {
+                        let snap_rad = snap_rotate_deg.to_radians();
+                        (angle_delta / snap_rad).round() * snap_rad
+                    } else {
+                        angle_delta
+                    };
+                    let axis_vec = match drag.axis {
+                        GizmoAxis::X => Vec3::X,
+                        GizmoAxis::Y => Vec3::Y,
+                        GizmoAxis::Z => Vec3::Z,
+                        GizmoAxis::None => Vec3::Y,
+                    };
+                    let updated = (bevy_math::Quat::from_axis_angle(axis_vec, snapped) * base)
+                        .normalize();
+                    drag.current_value = IrValue::Quat(updated.to_array());
                 }
-
-                let cmd = EditorCommand::SetProperty {
-                    node_id,
-                    key: "rotation".into(),
-                    old_value: Some(IrValue::Vec3([rot.x, rot.y, rot.z])),
-                    new_value: Some(IrValue::Vec3([new_rot.x, new_rot.y, new_rot.z])),
-                };
-                app.execute_command(cmd);
-            } else if is_scaling {
-                let mut new_scale = scale;
-                match chosen_axis {
+                _ => {}
+            }
+        }
+        GizmoMode::Scale => {
+            if let IrValue::Vec3(start) = drag.initial_value {
+                let mut new_scale = Vec3::from_array(start);
+                let step = (total.x - total.y) * 0.035;
+                match drag.axis {
                     GizmoAxis::X => new_scale.x = (new_scale.x + step).max(0.1),
                     GizmoAxis::Y => new_scale.y = (new_scale.y + step).max(0.1),
                     GizmoAxis::Z => new_scale.z = (new_scale.z + step).max(0.1),
                     GizmoAxis::None => {}
                 }
-
-                let cmd = EditorCommand::SetProperty {
-                    node_id,
-                    key: "scale".into(),
-                    old_value: Some(IrValue::Vec3([scale.x, scale.y, scale.z])),
-                    new_value: Some(IrValue::Vec3([new_scale.x, new_scale.y, new_scale.z])),
-                };
-                app.execute_command(cmd);
+                drag.current_value = IrValue::Vec3(new_scale.to_array());
             }
         }
+        GizmoMode::Select => {}
     }
+}
+
+pub(crate) fn finish_gizmo_drag(app: &mut ForeplayEditorApp) -> bool {
+    let Some(drag) = app.gizmo_drag.take() else {
+        return false;
+    };
+    if drag.current_value == drag.initial_value {
+        return false;
+    }
+    app.execute_command(EditorCommand::SetProperty {
+        node_id: drag.node_id,
+        key: drag.prop_key.into(),
+        old_value: drag.original_property,
+        new_value: Some(drag.current_value),
+    });
+    true
+}
+
+fn effective_vec3_prop(
+    app: &ForeplayEditorApp,
+    node: &foreplay_ir::IrNode,
+    key: &str,
+    default: Vec3,
+) -> Vec3 {
+    if let Some(drag) = &app.gizmo_drag
+        && drag.node_id == node.id
+        && drag.prop_key == key
+        && let IrValue::Vec3(v) = drag.current_value
+    {
+        return Vec3::from_array(v);
+    }
+    get_vec3_prop(node, key).unwrap_or(default)
+}
+
+fn effective_node_rotation(app: &ForeplayEditorApp, node: &foreplay_ir::IrNode) -> bevy_math::Quat {
+    if let Some(drag) = &app.gizmo_drag
+        && drag.node_id == node.id
+        && drag.prop_key == "rotation"
+    {
+        match drag.current_value {
+            IrValue::Quat(value) => {
+                let rotation = bevy_math::Quat::from_array(value);
+                if rotation.is_finite() && rotation.length_squared() > 1e-8 {
+                    return rotation.normalize();
+                }
+            }
+            IrValue::Vec3([x, y, z]) if x.is_finite() && y.is_finite() && z.is_finite() => {
+                return bevy_math::Quat::from_euler(bevy_math::EulerRot::XYZ, x, y, z);
+            }
+            _ => {}
+        }
+    }
+    node_model_rotation(node)
 }
 
 fn draw_rotation_ring(
@@ -2571,14 +2777,7 @@ pub fn resolve_node_tri_mesh(
         }
     }
 
-    if app.selected_node == Some(node.id)
-        && (node.properties.contains_key("polyamour_sculpt_mesh_json")
-            || node.properties.contains_key("sop_dag_json")
-            || node.properties.contains_key("polyamour_geo_detail_json")
-            || node.properties.contains_key("polyamour_primitive")
-            || node.properties.contains_key("polyamour_ops")
-            || node.properties.contains_key("polyamour_polyops_v2"))
-    {
+    if app.selected_node == Some(node.id) && node_uses_active_polyamour_override(node) {
         return Some(
             crate::tabs::polyamour_model::evaluate_active_polyamour_mesh(app)
                 .mesh
@@ -2766,8 +2965,8 @@ pub fn resolve_node_hardware_draw_item(
     app: &ForeplayEditorApp,
     node: &foreplay_ir::IrNode,
 ) -> foreplay_render::HardwareDrawItem3D {
-    let pos = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO);
-    let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
+    let pos = effective_vec3_prop(app, node, "position", Vec3::ZERO);
+    let scale = effective_vec3_prop(app, node, "scale", Vec3::ONE);
     let rock = rock_material_profile(node);
     let (color, roughness) = if let Some(rock) = rock {
         let [r, g, b] = rock.base_color;
@@ -2777,8 +2976,11 @@ pub fn resolve_node_hardware_draw_item(
     } else {
         ([0.37, 0.51, 1.0, 1.0], 0.35)
     };
-    let model_matrix =
-        bevy_math::Mat4::from_scale_rotation_translation(scale, node_model_rotation(node), pos);
+    let model_matrix = bevy_math::Mat4::from_scale_rotation_translation(
+        scale,
+        effective_node_rotation(app, node),
+        pos,
+    );
     if let Some(recipe) = app.world_forge_state.hornbeam.preview_recipe(node)
         && let Some(draw_item) = super::hornbeam::draw_item(
             &recipe,
@@ -2880,23 +3082,18 @@ fn rock_material_profile(
     ))
 }
 
-pub(super) fn node_model_rotation(node: &foreplay_ir::IrNode) -> bevy_math::Quat {
-    if crate::worldcraft::persona_sandbox::is_person(node)
-        || super::rock_forge::is_rock(node)
-        || node.class_name == foreplay_ir::flora_recipe::FLORA_TREE_CLASS
-    {
-        match node.properties.get("rotation") {
-            Some(IrValue::Quat(value)) => {
-                let rotation = bevy_math::Quat::from_array(*value);
-                if rotation.is_finite() && rotation.length_squared() > 1e-8 {
-                    return rotation.normalize();
-                }
+pub(crate) fn node_model_rotation(node: &foreplay_ir::IrNode) -> bevy_math::Quat {
+    match node.properties.get("rotation") {
+        Some(IrValue::Quat(value)) => {
+            let rotation = bevy_math::Quat::from_array(*value);
+            if rotation.is_finite() && rotation.length_squared() > 1e-8 {
+                return rotation.normalize();
             }
-            Some(IrValue::Vec3([x, y, z])) => {
-                return bevy_math::Quat::from_euler(bevy_math::EulerRot::XYZ, *x, *y, *z);
-            }
-            _ => {}
         }
+        Some(IrValue::Vec3([x, y, z])) if x.is_finite() && y.is_finite() && z.is_finite() => {
+            return bevy_math::Quat::from_euler(bevy_math::EulerRot::XYZ, *x, *y, *z);
+        }
+        _ => {}
     }
     bevy_math::Quat::IDENTITY
 }
@@ -2906,6 +3103,15 @@ fn get_vec3_prop(node: &foreplay_ir::IrNode, key: &str) -> Option<Vec3> {
         Some(IrValue::Vec3(v)) => Some(Vec3::new(v[0], v[1], v[2])),
         _ => None,
     }
+}
+
+fn node_uses_active_polyamour_override(node: &foreplay_ir::IrNode) -> bool {
+    node.properties.contains_key("polyamour_sculpt_mesh_json")
+        || node.properties.contains_key("sop_dag_json")
+        || node.properties.contains_key("polyamour_geo_detail_json")
+        || node.properties.contains_key("polyamour_primitive")
+        || node.properties.contains_key("polyamour_ops")
+        || node.properties.contains_key("polyamour_polyops_v2")
 }
 
 fn selected_flora_tree(app: &ForeplayEditorApp) -> bool {
@@ -4148,8 +4354,8 @@ mod tests {
         }
         assert_eq!(ticks, vec![0, 1, 2]);
         assert!(
-            signatures.windows(2).all(|pair| pair[0] != pair[1]),
-            "every tick must change the scene signature and force the sync: {signatures:?}"
+            signatures.windows(2).all(|pair| pair[0] == pair[1]),
+            "idle ticks without scene edits must preserve the geometry signature: {signatures:?}"
         );
         let (counts, digest, error) =
             with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
@@ -4273,9 +4479,9 @@ mod tests {
             assert!(error.is_none(), "GPU-driven view error: {error:?}");
             assert_eq!(builds, 1, "tick-driven scene sync must not rebuild the 1M view");
             if tick_before_frame {
-                assert_ne!(
+                assert_eq!(
                     signature, last_signature,
-                    "the tick must invalidate the scene signature and force sync"
+                    "an idle tick without scene edits must not invalidate the cached geometry signature"
                 );
             }
             last_signature = signature;

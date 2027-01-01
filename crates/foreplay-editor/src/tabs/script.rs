@@ -12,7 +12,76 @@ use crate::theme::{
 };
 use crate::worldcraft::{icon, studio_tray::StudioTools};
 use egui::{Color32, FontId, RichText, ScrollArea, TextEdit, Ui, Vec2};
-use foreplay_gdscript::{GdCompletionItem, GdLspAnalyzer, GdSymbolKind};
+use foreplay_gdscript::{GdCompletionItem, GdDocumentAnalysis, GdLspAnalyzer, GdSymbolKind};
+
+/// Revision-gated cache for the Script & FSCN IR dock.
+///
+/// Avoids re-instantiating `GdLspAnalyzer`, re-parsing the script buffer, and re-serializing
+/// `IrScene::to_fscn_string()` on every idle UI frame.
+#[derive(Debug)]
+pub struct ScriptDockCache {
+    lsp: GdLspAnalyzer,
+    cached_script_source: Option<String>,
+    cached_analysis: Option<GdDocumentAnalysis>,
+    cached_completions: Vec<GdCompletionItem>,
+    cached_fscn_key: Option<(usize, u64, usize)>,
+    cached_fscn_text: String,
+    pub lsp_recompute_count: u64,
+    pub fscn_recompute_count: u64,
+}
+
+impl Default for ScriptDockCache {
+    fn default() -> Self {
+        Self {
+            lsp: GdLspAnalyzer::new(),
+            cached_script_source: None,
+            cached_analysis: None,
+            cached_completions: Vec::new(),
+            cached_fscn_key: None,
+            cached_fscn_text: String::new(),
+            lsp_recompute_count: 0,
+            fscn_recompute_count: 0,
+        }
+    }
+}
+
+impl ScriptDockCache {
+    /// Refreshes cached GDScript LSP analysis & completions only when `script_source` changed.
+    pub fn refresh_lsp(&mut self, uri: &str, script_source: &str) -> (&GdDocumentAnalysis, &[GdCompletionItem]) {
+        let needs_refresh = self.cached_analysis.is_none()
+            || self.cached_script_source.as_deref() != Some(script_source);
+        if needs_refresh {
+            let analysis = self.lsp.analyze_document(uri, script_source);
+            let completions = self.lsp.complete_at(script_source, 1, 1);
+            self.cached_script_source = Some(script_source.to_owned());
+            self.cached_analysis = Some(analysis);
+            self.cached_completions = completions;
+            self.lsp_recompute_count = self.lsp_recompute_count.wrapping_add(1);
+        }
+        (
+            self.cached_analysis
+                .as_ref()
+                .expect("cached_analysis populated above"),
+            &self.cached_completions,
+        )
+    }
+
+    /// Refreshes cached `.fscn` text only when `(active_scene_index, scene_revision, node_count)` changed.
+    pub fn refresh_fscn(
+        &mut self,
+        active_scene_index: usize,
+        scene_revision: u64,
+        scene: &foreplay_ir::IrScene,
+    ) -> &str {
+        let key = (active_scene_index, scene_revision, scene.nodes.len());
+        if self.cached_fscn_key != Some(key) {
+            self.cached_fscn_text = scene.to_fscn_string();
+            self.cached_fscn_key = Some(key);
+            self.fscn_recompute_count = self.fscn_recompute_count.wrapping_add(1);
+        }
+        &self.cached_fscn_text
+    }
+}
 
 // Keep long diagnostics and scene text inside their own column. Vertical
 // overflow is handled by the surrounding drawer or dock.
@@ -189,9 +258,11 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             source_editor(app, ui);
             ui.separator();
 
-            // GDScript 2.0 LSP Analyzer Panel
-            let lsp = GdLspAnalyzer::new();
-            let analysis = lsp.analyze_document("res://scripts/skater_controller.gd", &app.script_buffer);
+            // GDScript 2.0 LSP Analyzer Panel (revision-gated cache)
+            let script_snapshot = app.script_buffer.clone();
+            let (analysis, completions) = app
+                .script_dock_cache
+                .refresh_lsp("res://scripts/skater_controller.gd", &script_snapshot);
 
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("🔍 GDScript 2.0 LSP").strong().color(COLOR_ACCENT_BLUE));
@@ -249,7 +320,6 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 });
 
             // Context Hover & Completions Tray
-            let completions: Vec<GdCompletionItem> = lsp.complete_at(&app.script_buffer, 1, 1);
             if !completions.is_empty() {
                 ui.horizontal(|ui| {
                     ui.colored_label(COLOR_TEXT_MUTED, "LSP Completions:");
@@ -262,28 +332,40 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
         ui.separator();
 
-        // Right Column: Live FSCN IR Preview & TSCN Export
+        // Right Column: Live FSCN IR Preview & TSCN Export (revision-gated cache)
         source_pane(ui, pane, "scene_source", |ui| {
-            let fscn_text = app.session.tree.active_scene.to_fscn_string();
+            let active_idx = app.active_scene_index;
+            let scene_rev = app.scene_revision;
+            app.script_dock_cache
+                .refresh_fscn(active_idx, scene_rev, &app.session.tree.active_scene);
+            let mut copy_tscn = false;
+            let mut copy_fscn = false;
             ui.horizontal(|ui| {
                 let title = if tools.in_drawer { "scene.fscn" } else { "📄 scene.fscn (Live Intermediate Representation)" };
                 ui.label(RichText::new(title).color(COLOR_ACCENT_BLUE).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if tools.button(ui, icon("clipboard-copy"), "Copy .tscn", "📤 Copy/Log .tscn").on_hover_text("Export active scene to Godot 4 .tscn text format").clicked() {
-                        let tscn = app.export_active_scene_tscn();
-                        ui.ctx().copy_text(tscn.clone());
-                        app.log(LogLevel::Info, format!("Copied Godot 4 .tscn ({} bytes) to clipboard:\n{}", tscn.len(), tscn));
+                        copy_tscn = true;
                     }
                     if tools.button(ui, icon("copy"), "Copy .fscn", "📋 Copy FSCN").clicked() {
-                        ui.ctx().copy_text(fscn_text.clone());
+                        copy_fscn = true;
                     }
                 });
             });
+            if copy_tscn {
+                let tscn = app.export_active_scene_tscn();
+                ui.ctx().copy_text(tscn.clone());
+                app.log(LogLevel::Info, format!("Copied Godot 4 .tscn ({} bytes) to clipboard:\n{}", tscn.len(), tscn));
+            }
+            if copy_fscn {
+                ui.ctx().copy_text(app.script_dock_cache.cached_fscn_text.clone());
+            }
             ui.separator();
 
             ScrollArea::both().id_salt("fscn_preview_scroll").max_height(240.0).show(ui, |ui| {
+                let mut preview_str = app.script_dock_cache.cached_fscn_text.as_str();
                 ui.add(
-                    TextEdit::multiline(&mut fscn_text.as_str())
+                    TextEdit::multiline(&mut preview_str)
                         .font(FontId::monospace(11.5))
                         .desired_width(f32::INFINITY)
                         .desired_rows(18)

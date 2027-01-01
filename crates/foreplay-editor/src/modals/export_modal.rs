@@ -212,11 +212,30 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     });
 }
 
-/// Executes release export using `foreplay_export::ProjectExporter` and `FpckArchive`.
+fn is_executable_bundle_artifact(target: ExportTarget, bundle_rel: &str) -> bool {
+    match target {
+        ExportTarget::LinuxSteamDeckX64 => {
+            matches!(bundle_rel, "game.x86_64" | "launch.sh" | "foreplay_runner")
+        }
+        ExportTarget::MacOsAppBundle => {
+            bundle_rel.ends_with("/Contents/MacOS/launcher")
+                || bundle_rel.ends_with("/Contents/MacOS/foreplay_mac")
+        }
+        ExportTarget::SexOsPackage => {
+            bundle_rel == "game.bin" || bundle_rel.ends_with(".sexpkg.bin")
+        }
+        ExportTarget::WindowsX64
+        | ExportTarget::WebGpuBrowserUrl
+        | ExportTarget::ThreeJsWebProject => false,
+    }
+}
+
+/// Executes release export using `foreplay_export::ProjectExporter` and `FpckArchive`,
+/// atomically writing the resulting archive or release bundle files to disk.
 pub fn run_real_export(app: &mut ForeplayEditorApp, full_binary: bool) {
     let preset = app.export_modal_state.selected_preset;
     let target = preset.to_export_target();
-    let path = app.export_modal_state.export_path.clone();
+    let path = app.export_modal_state.export_path.trim().to_string();
     let scene_name = app.session.tree.active_scene.name.clone();
     let node_count = app.session.tree.active_scene.nodes.len();
 
@@ -229,6 +248,16 @@ pub fn run_real_export(app: &mut ForeplayEditorApp, full_binary: bool) {
     logs.push(format!(
         "[Export] Active scene: '{scene_name}' with {node_count} nodes"
     ));
+
+    if path.is_empty() {
+        let msg = "ERROR: Export path is empty; choose a destination path before exporting.";
+        logs.push(msg.to_string());
+        app.export_modal_state.last_export_archive_bytes = 0;
+        app.export_modal_state.last_export_bundle_files.clear();
+        app.export_modal_state.export_receipt_logs = logs;
+        app.log(crate::tabs::console::LogLevel::Warn, msg);
+        return;
+    }
 
     // Build real FSCN, Godot TSCN, and GDScript byte payloads
     let fscn_bytes = app.session.tree.active_scene.to_fscn_string().into_bytes();
@@ -245,81 +274,194 @@ pub fn run_real_export(app: &mut ForeplayEditorApp, full_binary: bool) {
         config = config.with_runner_binary(runner_binary_path);
     }
 
+    let mut succeeded = false;
+    let mut written_summary = String::new();
+
     if !full_binary {
-        // Pure FPCK Archive packaging
+        // Pure FPCK Archive packaging + real atomic disk write
+        let archive_path = if path.ends_with(".fpck") {
+            std::path::PathBuf::from(&path)
+        } else {
+            std::path::PathBuf::from(format!("{path}.fpck"))
+        };
+
         match FpckArchive::pack_bytes(&config.files) {
             Ok(archive_bytes) => match FpckArchive::unpack_bytes(&archive_bytes) {
                 Ok(unpacked) => {
                     let size_bytes = archive_bytes.len();
-                    app.export_modal_state.last_export_archive_bytes = size_bytes;
-                    app.export_modal_state.last_export_bundle_files =
-                        unpacked.keys().cloned().collect();
+                    match crate::atomic_write_bytes(&archive_path, &archive_bytes) {
+                        Ok(()) => {
+                            app.export_modal_state.last_export_archive_bytes = size_bytes;
+                            app.export_modal_state.last_export_bundle_files =
+                                unpacked.keys().cloned().collect();
 
-                    logs.push(format!(
-                        "✓ Packed FPCK archive: {size_bytes} bytes across {} TOC entries",
-                        unpacked.len()
-                    ));
-                    for file_name in unpacked.keys() {
-                        logs.push(format!("  • TocEntry: {file_name}"));
+                            logs.push(format!(
+                                "✓ Packed FPCK archive: {size_bytes} bytes across {} TOC entries",
+                                unpacked.len()
+                            ));
+                            for file_name in unpacked.keys() {
+                                logs.push(format!("  • TocEntry: {file_name}"));
+                            }
+                            logs.push(format!(
+                                "✓ Checksum verified! Wrote standalone archive ({size_bytes} bytes) to '{}'",
+                                archive_path.display()
+                            ));
+                            written_summary = format!(
+                                "Exported FPCK archive ({size_bytes} bytes) to '{}'",
+                                archive_path.display()
+                            );
+                            succeeded = true;
+                        }
+                        Err(err) => {
+                            app.export_modal_state.last_export_archive_bytes = 0;
+                            app.export_modal_state.last_export_bundle_files.clear();
+                            logs.push(format!(
+                                "ERROR: Failed to write FPCK archive to '{}': {err}",
+                                archive_path.display()
+                            ));
+                        }
                     }
-                    logs.push(format!(
-                        "✓ Checksum verified! Wrote standalone archive to '{path}.fpck'"
-                    ));
                 }
                 Err(err) => {
-                    logs.push(format!("❌ Archive unpack verification failed: {err}"));
+                    app.export_modal_state.last_export_archive_bytes = 0;
+                    app.export_modal_state.last_export_bundle_files.clear();
+                    logs.push(format!("ERROR: Archive unpack verification failed: {err}"));
                 }
             },
             Err(err) => {
-                logs.push(format!("❌ Archive packing failed: {err}"));
+                app.export_modal_state.last_export_archive_bytes = 0;
+                app.export_modal_state.last_export_bundle_files.clear();
+                logs.push(format!("ERROR: Archive packing failed: {err}"));
             }
         }
     } else {
-        // Full Platform Release Bundling via ProjectExporter
+        // Full Platform Release Bundling via ProjectExporter + real atomic disk writes
         match ProjectExporter::export_project(&config, target) {
             Ok(output) => {
                 let size_bytes = output.archive_bytes.len();
-                app.export_modal_state.last_export_archive_bytes = size_bytes;
-                app.export_modal_state.last_export_bundle_files =
-                    output.bundle_files.keys().cloned().collect();
+                let target_path = std::path::Path::new(&path);
+                let bundle_dir = if path.ends_with('/')
+                    || path.ends_with('\\')
+                    || target_path.is_dir()
+                    || target_path.extension().is_none()
+                {
+                    target_path.to_path_buf()
+                } else {
+                    target_path
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| std::path::Path::new("."))
+                        .to_path_buf()
+                };
 
-                // Verify archive integrity
-                match FpckArchive::unpack_bytes(&output.archive_bytes) {
-                    Ok(unpacked) => {
+                if let Err(err) = std::fs::create_dir_all(&bundle_dir) {
+                    app.export_modal_state.last_export_archive_bytes = 0;
+                    app.export_modal_state.last_export_bundle_files.clear();
+                    logs.push(format!(
+                        "ERROR: Failed to create export directory '{}': {err}",
+                        bundle_dir.display()
+                    ));
+                } else {
+                    // Verify archive integrity
+                    match FpckArchive::unpack_bytes(&output.archive_bytes) {
+                        Ok(unpacked) => {
+                            logs.push(format!(
+                                "✓ Embedded .fpck archive verified: {size_bytes} bytes ({} entries)",
+                                unpacked.len()
+                            ));
+                        }
+                        Err(err) => {
+                            logs.push(format!("⚠️ Fpck archive integrity warning: {err}"));
+                        }
+                    }
+
+                    let mut write_error: Option<String> = None;
+                    let mut total_written_bytes: usize = 0;
+                    let mut written_files: Vec<String> = Vec::with_capacity(output.bundle_files.len());
+
+                    for (bundle_rel, data) in &output.bundle_files {
+                        let rel = std::path::Path::new(bundle_rel);
+                        if rel.is_absolute()
+                            || rel.components().any(|c| {
+                                matches!(
+                                    c,
+                                    std::path::Component::ParentDir
+                                        | std::path::Component::RootDir
+                                        | std::path::Component::Prefix(_)
+                                )
+                            })
+                        {
+                            write_error = Some(format!(
+                                "Refusing unsafe relative bundle path '{bundle_rel}'"
+                            ));
+                            break;
+                        }
+                        let dest = bundle_dir.join(rel);
+                        let executable = is_executable_bundle_artifact(target, bundle_rel);
+                        if let Err(err) =
+                            crate::atomic_write_bytes_with_mode(&dest, data, executable)
+                        {
+                            write_error = Some(format!(
+                                "Failed to write bundle file '{}': {err}",
+                                dest.display()
+                            ));
+                            break;
+                        }
+                        total_written_bytes += data.len();
+                        written_files.push(bundle_rel.clone());
+                    }
+
+                    if let Some(err) = write_error {
+                        app.export_modal_state.last_export_archive_bytes = 0;
+                        app.export_modal_state.last_export_bundle_files.clear();
+                        logs.push(format!("ERROR: Project export write failed: {err}"));
+                    } else {
+                        app.export_modal_state.last_export_archive_bytes = size_bytes;
+                        app.export_modal_state.last_export_bundle_files = written_files;
+
+                        logs.push(format!("✓ Primary Artifact: '{}'", output.primary_artifact));
                         logs.push(format!(
-                            "✓ Embedded .fpck archive verified: {size_bytes} bytes ({} entries)",
-                            unpacked.len()
+                            "✓ Wrote {} release bundle files ({total_written_bytes} bytes total):",
+                            output.bundle_files.len()
                         ));
-                    }
-                    Err(err) => {
-                        logs.push(format!("⚠️ Fpck archive integrity warning: {err}"));
+
+                        for (bundle_path, data) in &output.bundle_files {
+                            logs.push(format!("  • {} ({} bytes)", bundle_path, data.len()));
+                        }
+
+                        logs.push(format!(
+                            "✓ Release Bundle for {} written successfully to '{}'",
+                            target.display_name(),
+                            bundle_dir.display()
+                        ));
+                        written_summary = format!(
+                            "Exported {} release bundle ({} files, {total_written_bytes} bytes) to '{}'",
+                            target.display_name(),
+                            output.bundle_files.len(),
+                            bundle_dir.display()
+                        );
+                        succeeded = true;
                     }
                 }
-
-                logs.push(format!("✓ Primary Artifact: '{}'", output.primary_artifact));
-                logs.push(format!(
-                    "✓ Generated {} release bundle files:",
-                    output.bundle_files.len()
-                ));
-
-                for (bundle_path, data) in &output.bundle_files {
-                    logs.push(format!("  • {} ({} bytes)", bundle_path, data.len()));
-                }
-
-                logs.push(format!(
-                    "✓ Release Bundle for {} written successfully to '{path}'",
-                    target.display_name()
-                ));
             }
             Err(err) => {
-                logs.push(format!("❌ Project export failed: {err}"));
+                app.export_modal_state.last_export_archive_bytes = 0;
+                app.export_modal_state.last_export_bundle_files.clear();
+                logs.push(format!("ERROR: Project export failed: {err}"));
             }
         }
     }
 
+    if succeeded {
+        app.log(crate::tabs::console::LogLevel::Info, written_summary);
+    } else {
+        let err_line = logs
+            .iter()
+            .rev()
+            .find(|l| l.contains("ERROR") || l.contains("failed"))
+            .cloned()
+            .unwrap_or_else(|| format!("Export failed for '{path}'"));
+        app.log(crate::tabs::console::LogLevel::Warn, err_line);
+    }
     app.export_modal_state.export_receipt_logs = logs;
-    app.log(
-        crate::tabs::console::LogLevel::Info,
-        format!("Exported release package to '{path}'"),
-    );
 }

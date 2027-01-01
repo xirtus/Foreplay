@@ -173,6 +173,10 @@ pub struct GizmoDragState {
     pub node_id: NodeId,
     pub axis: GizmoAxis,
     pub mode: GizmoMode,
+    pub prop_key: &'static str,
     pub start_mouse_pos: Pos2,
     pub initial_value: IrValue,
+    pub original_property: Option<IrValue>,
+    pub current_value: IrValue,
+    pub accumulated_delta: Vec2,
 }
