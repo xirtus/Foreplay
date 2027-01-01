@@ -104,6 +104,7 @@ pub mod bvh;
 pub mod combat;
 pub mod cab;
 pub mod choice;
+pub mod clip_audit;
 pub mod comfort;
 pub mod control;
 pub mod crowd_instinct;

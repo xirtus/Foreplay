@@ -68,6 +68,7 @@ pub mod face_fit;
 pub mod face_mix;
 pub mod flesh;
 pub mod grip;
+pub mod strap_tissue;
 pub mod inner_body;
 pub mod inner_rig;
 pub mod cheeks;
