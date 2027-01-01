@@ -120,6 +120,8 @@ struct Link {
     hold: Hold,
     /// The turn the muscles want, and the most they pull with, Nm.
     want: Quat,
+    /// The turn it had when it began.
+    was: Quat,
     pulls: f32,
     /// The torque a binding feels, Nm, in the foot's axes.
     feels: Vec3,
@@ -138,6 +140,11 @@ struct Spot {
     seen: Vec3,
     felt: f32,
 }
+
+/// When muscles begin to pull after a fall has begun, and when arms are where they are to be, s: 0.12 and 0.37 to
+/// 0.58 in young adults who were let fall forwards (PMC7054927).
+const WAKES: f32 = 0.12;
+const READY: f32 = 0.47;
 
 const HIPS: usize = 0;
 const CHEST: usize = 1;
@@ -277,7 +284,7 @@ impl Tumble {
             .map(|(a, b, p, pre, hold, pulls)| {
                 let (pa, pb) = (&self.parts[a], &self.parts[b]);
                 let is = (pa.turn * pre).inverse() * pb.turn;
-                Link { a, b, ra: pa.turn.inverse() * (p - pa.at), rb: pb.turn.inverse() * (p - pb.at), pre, hold, want: is, pulls, feels: Vec3::ZERO }
+                Link { a, b, ra: pa.turn.inverse() * (p - pa.at), rb: pb.turn.inverse() * (p - pb.at), pre, hold, want: is, was: is, pulls, feels: Vec3::ZERO }
             })
             .collect();
         // Chin down, back round, knees up, arms before the face.
@@ -470,6 +477,8 @@ impl Tumble {
             b.twist(eb);
             p
         };
+        let u = ((self.clock - WAKES) / (READY - WAKES)).clamp(0.0, 1.0);
+        let want = l.was.slerp(if l.was.dot(l.want) < 0.0 { -l.want } else { l.want }, u * u * (3.0 - 2.0 * u));
         let between = |from: Quat, to: Quat| {
             let q = to * from.inverse();
             (if q.w < 0.0 { -q } else { q }).to_scaled_axis()
@@ -478,7 +487,7 @@ impl Tumble {
             Hold::Rule(rule) => {
                 let from = a.turn * l.pre;
                 // As strong as a spring of 4 Nm to the degree, up to what they have.
-                let by = between(b.turn, from * l.want);
+                let by = between(b.turn, from * want);
                 turn(&mut a, &mut b, by, 1.0 / (230.0 * h * h), l.pulls * tone * h * h);
                 let from = a.turn * l.pre;
                 let is = (from.inverse() * b.turn).normalize();
@@ -530,6 +539,10 @@ impl Tumble {
                 pairs.push((limb, end(HIPS, 0.0), 0.19));
             }
             pairs.push((hand, (HEAD, Vec3::ZERO), 0.16));
+            if k == 0 {
+                // Two fists with a pole in each.
+                pairs.push((hand, (round(1) + 1, Vec3::X * -0.14), 0.15));
+            }
             pairs.push((end(round(k) + 2, -0.21), end(CHEST, 0.0), 0.20));
         }
         for ((i, p), (j, q), room) in pairs {
