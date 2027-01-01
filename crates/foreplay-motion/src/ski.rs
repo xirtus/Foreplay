@@ -28,6 +28,10 @@ use std::f32::consts::TAU;
 pub const STACK: f32 = 0.075;
 /// The radius of a pole where the hand holds it.
 pub const GRIP: f32 = 0.016;
+/// How fast a wrist swings a pole round at most, radians a second. A guess: a quick flick.
+const WHIPS: f32 = 16.0;
+/// And how fast the hand goes to where a pole wants it, metres a second beside the shoulder. A guess.
+const HASTE: f32 = 5.0;
 /// Seconds a pole takes to its spot, and back from it.
 const REACH: f32 = 0.15;
 const LEAVE: f32 = 0.24;
@@ -817,6 +821,9 @@ impl Downhill {
             let spot = *spot;
             let hand = shoulder + (held - shoulder).clamp_length_max(0.56 * size);
             top = top.lerp(hand, w * w);
+            // And it goes there as fast as a hand does, also when the snow has come up under the tip.
+            let was = shoulder + heading * *at * size;
+            top = was + (top - was).clamp_length_max(HASTE * dt * size);
             down = down.lerp((spot - top).normalize_or(down), w).normalize_or(down);
             set = w > 0.97 && (top + down * long).distance(spot) < 0.08;
             // From where it is now it goes on when the tip comes out.
@@ -831,7 +838,16 @@ impl Downhill {
             self.lifts[k] -= self.lifts[k] * near(9.0);
         }
         // A pole swings, it does not jump.
+        let was = self.down[k];
+        // No wrist whips it round at once; a tip that would need that has come loose.
+        let whips = |to: Vec3| {
+            let turns = was.angle_between(to);
+            if turns > WHIPS * dt { (was.slerp(to, WHIPS * dt / turns).normalize_or(to), true) } else { (to, false) }
+        };
         down = self.down[k].lerp(down, near(9.0 + 7.0 * self.soars.big + 67.0 * w * f32::from(u8::from(self.plant[k].is_some())))).normalize_or(down);
+        let (calm, late) = whips(down);
+        down = calm;
+        set &= !late;
         if !set {
             // Snow that comes up behind them lifts the hand too, or the wrist would have to bend for all of it.
             let tip = top + down * long;
@@ -857,8 +873,12 @@ impl Downhill {
                     down = (down * long + out * deep).normalize();
                 }
             }
-            // A pole that stands upright cannot swing out: the hand gives, as fast as a hand does.
-            let gives = (0.4 * under(top + down * long)).clamp(0.0, 0.07 * size) * ((fast - 3.0) / 3.0).clamp(0.0, 1.0);
+            // However deep the tip still is when the pole lets go of its spot.
+            let (calm, comes) = whips(down);
+            down = calm;
+            // A pole that stands upright cannot swing out: the hand gives, as fast as a hand does. While the tip is on
+            // its way out the hand can wait.
+            let gives = (0.4 * under(top + down * long)).clamp(0.0, 0.07 * size) * ((fast - 3.0) / 3.0).clamp(0.0, 1.0) * f32::from(u8::from(!comes));
             self.lifts[k] += gives;
             top.y += gives;
         }
