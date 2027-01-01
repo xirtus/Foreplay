@@ -3667,6 +3667,32 @@ mod tests {
     }
 
     #[test]
+    fn skipped_raster_lighting_matches_raster_lighting() {
+        use foreplay_render::rays_house::pipeline::RayShaderChoice;
+        let rd = WgpuRenderDevice::new_or_fallback();
+        if rd.device().is_none() {
+            return;
+        }
+        let skip = RayShaderChoice::default();
+        let raster = RayShaderChoice {
+            raster_lighting: true,
+            ..skip
+        };
+        let aa = frame_breakdown::shader_ab(&rd, 128, 128, 8, raster, raster, "deferred_lighting")
+            .expect("a/a ran");
+        let ab = frame_breakdown::shader_ab(&rd, 128, 128, 8, raster, skip, "deferred_lighting")
+            .expect("a/b ran");
+        println!("[rayshouse.breakdown] raster_lighting on/on {}", aa.line());
+        println!("[rayshouse.breakdown] raster_lighting on/skip {}", ab.line());
+        assert!(
+            ab.rmse <= (2.0 * aa.rmse).max(5e-3 * ab.mean.max(1e-3)),
+            "skipping the unified lighting changed the picture beyond noise: {} vs {}",
+            ab.line(),
+            aa.line()
+        );
+    }
+
+    #[test]
     fn sparse_surface_pack_matches_full_pack() {
         use foreplay_render::rays_house::pipeline::RayShaderChoice;
         let rd = WgpuRenderDevice::new_or_fallback();

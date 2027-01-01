@@ -3007,6 +3007,10 @@ struct RaysHouseSurface {
 struct SparsePackUniforms {
     /// `[full_w, full_h, trace_w, trace_h]`
     dims: vec4<u32>,
+    /// `x`: 1 when Rays House relights every surface and the unified lighting passes were
+    /// skipped; then sky pixels take `clear` and surface pixels are not read.
+    mode: vec4<u32>,
+    clear: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u_cam: CameraUniforms;
@@ -3033,14 +3037,21 @@ fn cs_pack_rays_house_sparse(@builtin(global_invocation_id) gid: vec3<u32>) {
     let fy = min((gid.y * h) / th, h - 1u);
     let idx = fy * w + fx;
 
-    s_linear_hdr[idx] = vec4<f32>(
-        max(s_direct[idx].xyz + s_ind_diff[idx].xyz + s_ind_spec[idx].xyz, vec3<f32>(0.0)),
-        1.0,
-    );
-
     let depth_ndc = s_depth_ndc[idx];
     let surf = s_surfaces[idx];
-    if (depth_ndc >= 0.99999 || surf.normal_and_valid.w <= 0.5) {
+    let sky = depth_ndc >= 0.99999 || surf.normal_and_valid.w <= 0.5;
+    if (u_sp.mode.x == 1u) {
+        // Same value the skipped direct pass writes for sky (indirect is zero there).
+        let bg = select(vec3<f32>(0.0), max(u_sp.clear.rgb, vec3<f32>(0.0)), sky);
+        s_linear_hdr[idx] = vec4<f32>(bg, 1.0);
+    } else {
+        s_linear_hdr[idx] = vec4<f32>(
+            max(s_direct[idx].xyz + s_ind_diff[idx].xyz + s_ind_spec[idx].xyz, vec3<f32>(0.0)),
+            1.0,
+        );
+    }
+
+    if (sky) {
         s_rays_surfaces[idx] = RaysHouseSurface(
             vec4<f32>(0.0, 0.0, 0.0, -1.0),
             vec4<f32>(0.0, 1.0, 0.0, 1.0),
@@ -5131,6 +5142,16 @@ impl UnifiedSceneRenderer {
                 .ray_pipeline
                 .as_ref()
                 .is_some_and(RayPipeline::needs_full_rays_surface);
+        // Rays House relights every surface pixel (ReSTIR DI or RT shadows) and reads the
+        // unified lighting only at sky pixels, which get the clear colour: skip those passes.
+        let skip_raster_lighting = input.config.rays.any_enabled()
+            && sparse_rays_pack
+            && self
+                .gpu
+                .ray_pipeline
+                .as_ref()
+                .is_none_or(|p| !p.needs_raster_lighting(&input.config.rays))
+            && (input.config.rays.enable_restir_di || input.config.rays.enable_rt_shadows);
         let (rays_trace_w, rays_trace_h) = if input.config.rays.any_enabled() {
             crate::rays_house::pipeline::trace_dims(&input.config.rays, w, h)
         } else {
@@ -5138,7 +5159,21 @@ impl UnifiedSceneRenderer {
         };
         if !blocking_cpu {
             if input.config.rays.any_enabled() && sparse_rays_pack {
-                let sparse_u: [u32; 4] = [w, h, rays_trace_w, rays_trace_h];
+                let c = input.config.scene.clear_color;
+                let sparse_u: [u32; 12] = [
+                    w,
+                    h,
+                    rays_trace_w,
+                    rays_trace_h,
+                    u32::from(skip_raster_lighting),
+                    0,
+                    0,
+                    0,
+                    c[0].to_bits(),
+                    c[1].to_bits(),
+                    c[2].to_bits(),
+                    c[3].to_bits(),
+                ];
                 write_pool_pod_dedup(
                     &mut self.staging_ring,
                     &mut self.staging_dedup_cache,
@@ -5661,34 +5696,36 @@ impl UnifiedSceneRenderer {
         let lighting_query = profile
             .as_deref_mut()
             .and_then(|t| t.begin(light_enc, "deferred_lighting"));
-        encode_compute_pass(
-            light_enc,
-            "unified_direct_pbr_pass",
-            &pipes.direct_pbr_pipeline,
-            &[
-                self.gpu.pool.bind_group("bg_direct_global"),
-                self.gpu.pool.bind_group("bg_direct_surf"),
-            ],
-            [wg_x, wg_y, 1],
-        );
-        encode_compute_pass(
-            light_enc,
-            "unified_probe_gi_pass",
-            &pipes.probe_gi_pipeline,
-            &[
-                self.gpu.pool.bind_group("bg_probe_gi"),
-                self.gpu.pool.bind_group("bg_probe_surf"),
-            ],
-            [wg_x, wg_y, 1],
-        );
-        if lightmap_gi_applied {
+        if !skip_raster_lighting {
             encode_compute_pass(
                 light_enc,
-                "unified_baked_lightmap_gi_pass",
-                &pipes.baked_lm_pipeline,
-                &[self.gpu.pool.bind_group("bg_baked_lm")],
+                "unified_direct_pbr_pass",
+                &pipes.direct_pbr_pipeline,
+                &[
+                    self.gpu.pool.bind_group("bg_direct_global"),
+                    self.gpu.pool.bind_group("bg_direct_surf"),
+                ],
                 [wg_x, wg_y, 1],
             );
+            encode_compute_pass(
+                light_enc,
+                "unified_probe_gi_pass",
+                &pipes.probe_gi_pipeline,
+                &[
+                    self.gpu.pool.bind_group("bg_probe_gi"),
+                    self.gpu.pool.bind_group("bg_probe_surf"),
+                ],
+                [wg_x, wg_y, 1],
+            );
+            if lightmap_gi_applied {
+                encode_compute_pass(
+                    light_enc,
+                    "unified_baked_lightmap_gi_pass",
+                    &pipes.baked_lm_pipeline,
+                    &[self.gpu.pool.bind_group("bg_baked_lm")],
+                    [wg_x, wg_y, 1],
+                );
+            }
         }
         if blocking_cpu {
             light_enc.copy_buffer_to_buffer(
