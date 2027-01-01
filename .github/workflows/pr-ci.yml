@@ -142,6 +142,31 @@ jobs:
               "foreplay-showcase",
           }
 
+          # Bounded 4-tier cache keys isolate the heaviest dependency graphs from fast
+          # base shards while keeping master steady-state cache usage well under 6 GiB
+          # (60% of GitHub's 10 GB repo limit). Priority: editor > render > heavy > base.
+          # Keeping editor and render exclusive avoids fast-shard collision; every crate
+          # in heavy has 47-55 transitive external deps (48-64 workspace deps) so small
+          # shards cannot poison it.
+          CACHE_TIERS = ("editor", "render", "heavy", "base")
+          HEAVY_CACHE_CRATES = {
+              "foreplay-player",
+              "foreplay-verifier",
+              "foreplay-export",
+              "foreplay-harness",
+              "foreplay-showcase",
+          }
+
+          def shard_cache_tier(bucket):
+              pkgs = {it["p"] for it in bucket}
+              if "foreplay-editor" in pkgs:
+                  return "editor"
+              if "foreplay-render" in pkgs:
+                  return "render"
+              if pkgs & HEAVY_CACHE_CRATES:
+                  return "heavy"
+              return "base"
+
           root = pathlib.Path(".")
           with (root / "Cargo.toml").open("rb") as f:
               ws = tomllib.load(f)
@@ -324,14 +349,20 @@ jobs:
                   buckets.extend(lpt_buckets)
                   loads.extend(lpt_loads)
               n_shards = len(buckets)
+              tier_counts = defaultdict(int)
               for idx, bucket in enumerate(buckets, start=1):
                   bucket.sort(key=lambda x: (x["p"], x["k"]))
+                  tier = shard_cache_tier(bucket)
+                  tier_counts[tier] += 1
                   shards.append({
                       "id": idx,
                       "label": f"{idx}/{n_shards}",
+                      "cache_tier": tier,
                       "items": bucket,
                   })
+              tier_summary = " ".join(f"{t}={tier_counts[t]}" for t in CACHE_TIERS if tier_counts[t])
               print(f"Shard loads (est. min, solo={len(solo_items)}, lpt={n_shards - len(solo_items)}): min={min(loads)} max={max(loads)} avg={sum(loads)/len(loads):.1f}")
+              print(f"Cache tiers ({len(tier_counts)}/{len(CACHE_TIERS)} max): {tier_summary}")
 
           out_path = pathlib.Path(os.environ["GITHUB_OUTPUT"])
           with out_path.open("a", encoding="utf-8") as out:
@@ -390,10 +421,18 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      # Only master pushes write caches (PRs and workflow_dispatch are strictly read-only)
+      # so concurrent PRs never duplicate ~1 GB tarballs against GitHub's 10 GB repo limit.
+      # Swatinem/rust-cache@v2 has no cross-key restore-keys input (its fallback prefix
+      # includes shared-key), so prefix-key v1-rust isolates the 4 tiered master caches
+      # from legacy un-tiered v0-rust caches; merging this workflow triggers full_workspace
+      # on master and populates all 4 tiers immediately.
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: pr-ci-1.96.0-opt2
+          prefix-key: v1-rust
+          shared-key: pr-ci-1.96.0-opt2-${{ matrix.shard.cache_tier }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
 
       - name: Clippy and unit-test shard crates
         env:

@@ -1,7 +1,7 @@
 //! The rock towers of `ski_stills`: a face of TerrainForge with [`Chasm`] standing in it, and winter on all of it. The
 //! snow round them is no sheet, as it lies in roofs, has holes and hangs over edges: it and the rock are one body, kept
 //! as distances in small cells, and drawn as its skin.
-use crate::photo::{Camera, Stuff};
+use crate::photo::{Camera, Scene, Stuff};
 use crate::set::Set;
 use crate::sheets::smooth;
 use crate::{DT, Run, num};
@@ -410,6 +410,41 @@ fn calm<T: Copy>(all: &[T], k: usize, wide: f32, mut add: impl FnMut(T, f32)) {
     }
 }
 
+/// Where daylight comes in at the bottom of the crack, near `head`: a place for the camera as near to it as an arm is
+/// long, the way from there to the light, and what share of the ways out before it is open.
+fn daylight(run: &Run, t: &Towers, head: Vec3) -> (Vec3, Vec3, f32) {
+    let way = Vec3::new(0.0, 0.1, 1.0).normalize();
+    // The snow and rock that will be in the picture, with air round the head.
+    let mut s = Set { scene: Scene::default() };
+    body(&mut s, run, t, &run.rider.limbs(), head);
+    s.scene.ready();
+    // Ways spread evenly over the cap of 42 degrees round the one out of the crack.
+    const MANY: usize = 400;
+    let ways: Vec<Vec3> = (0..MANY).map(|k| {
+        let (z, a) = (1.0 - (1.0 - 42f32.to_radians().cos()) * (k as f32 + 0.5) / MANY as f32, k as f32 * 2.399_963);
+        Quat::from_rotation_arc(Vec3::Z, way) * Vec3::new((1.0 - z * z).sqrt() * a.cos(), (1.0 - z * z).sqrt() * a.sin(), z)
+    }).collect();
+    let mut best = (head + Vec3::new(0.0, 0.25, -0.35), way, 0.0);
+    let mut most = f32::MIN;
+    for k in 0..7 * 7 * 7 {
+        let off = Vec3::new((k % 7) as f32 - 3.0, (k / 7 % 7) as f32 - 1.0, (k / 49) as f32 - 4.0) * 0.14;
+        let eye = head + off;
+        let far = off.length();
+        // It gets there through the air, and has some round it.
+        if far > 0.62 || far > 0.01 && s.scene.far(head, off / far) < far + 0.10 {
+            continue;
+        }
+        let open: Vec<Vec3> = ways.iter().filter(|w| s.scene.far(eye, **w) > 15.0).copied().collect();
+        let share = open.len() as f32 / MANY as f32;
+        let score = share - 0.04 * off.length();
+        if score > most {
+            most = score;
+            best = (eye, open.iter().sum::<Vec3>().normalize_or(way), share);
+        }
+    }
+    best
+}
+
 /// `VIEW=eyes`: as they see it themselves, from a camera on the helmet. `VIEW=out`: from the air in front of the towers.
 /// `VIEW=deep`: from the bottom of the crack, looking up. It is skied once beforehand with `scout`.
 pub fn film(view: &str, scout: &mut Run, me: &mut Athlete, head: Vec3, t: f32, frames: usize, gap: f32) -> Film {
@@ -426,9 +461,15 @@ pub fn film(view: &str, scout: &mut Run, me: &mut Athlete, head: Vec3, t: f32, f
         looks.push(part);
         hips.push(scout.rider.skier.at);
     }
-    // From there on they look for the daylight. It comes in at the open end of the crack, a slit between the two walls:
-    // measured with `SKY=1` where they lie, 17 degrees wide.
-    let way = Vec3::new(0.0, 0.1, 1.0).normalize();
+    // From there on they look for the daylight. It comes in at the open end of the crack, a slit between the two walls.
+    let last = eyes[eyes.len() - 1];
+    let (to, way) = if let (crate::Place::Towers(t), "eyes") = (&scout.slope, view) {
+        let (eye, way, share) = daylight(scout, t, last);
+        eprintln!("daylight at {eye:.2}, {:.2} from the head, towards {way:.2}, {:.0} percent open", eye.distance(last), share * 100.0);
+        (eye - last, way)
+    } else {
+        (Vec3::ZERO, Vec3::new(0.0, 0.1, 1.0).normalize())
+    };
     let turns: Vec<Quat> = heads.iter().zip(&looks).map(|(turn, part)| {
         let up = Vec3::Y.reject_from_normalized(way).normalize();
         let light = Quat::from_mat3(&bevy_math::Mat3::from_cols(up.cross(way), up, way));
@@ -450,7 +491,7 @@ pub fn film(view: &str, scout: &mut Run, me: &mut Athlete, head: Vec3, t: f32, f
                 let turn = Quat::from_vec4(sum.normalize());
                 let eye = mean(&eyes, 0.04);
                 // The camera sits on the back of the helmet: their own arm and pole are in the picture.
-                let eye = eye + looks[k] * Vec3::new(0.0, 0.25, -0.35);
+                let eye = eye + looks[k] * to;
                 // It looks a little down, at the tips of the skis, until it looks for the light.
                 let way = turn * Vec3::new(0.0, -num("PITCH", 0.62) * (1.0 - looks[k]), 1.0).normalize();
                 (Camera { eye, target: eye + way * 2.5, fov: num("WIDE", 92.0).to_radians(), lens: 0.0005 }, turn * Vec3::Y)
