@@ -457,16 +457,19 @@ impl SimplePakMount {
 
         let raw_entry_count = reader.read_u32()?;
         let entry_count = usize::try_from(raw_entry_count).map_err(|_| {
-            BinaryReadError::CorruptArchive(format!(
-                "entry count {raw_entry_count} overflows platform usize"
-            ))
+            BinaryReadError::UnexpectedEof {
+                requested: usize::MAX,
+                available: reader.remaining(),
+                position: reader.position(),
+            }
         })?;
         let max_possible_entries = reader.remaining() / SPAK_MIN_TOC_ENTRY_BYTES;
         if entry_count > max_possible_entries {
-            return Err(BinaryReadError::CorruptArchive(format!(
-                "entry count {entry_count} exceeds maximum possible entries ({max_possible_entries}) for remaining {} bytes",
-                reader.remaining()
-            )));
+            return Err(BinaryReadError::UnexpectedEof {
+                requested: entry_count.saturating_mul(SPAK_MIN_TOC_ENTRY_BYTES),
+                available: reader.remaining(),
+                position: reader.position(),
+            });
         }
 
         let mut slices: BTreeMap<String, Range<usize>> = BTreeMap::new();
@@ -592,7 +595,7 @@ impl DirectoryPortMount {
         dir: &Path,
         canonical_base: &Path,
         depth: usize,
-        visited_dirs: &mut BTreeSet<PathBuf>,
+        ancestry: &mut BTreeSet<PathBuf>,
         list: &mut Vec<String>,
     ) {
         if depth > MAX_DIR_DEPTH {
@@ -608,7 +611,9 @@ impl DirectoryPortMount {
             };
             let ft = meta.file_type();
             if ft.is_symlink() {
-                // Only follow symlinks that resolve strictly inside canonical_base and are acyclic
+                // Only follow symlinks that resolve strictly inside canonical_base and are not
+                // already on the current recursion ancestry (rejects true cycles while still
+                // enumerating valid non-cyclic symlink aliases under their virtual paths).
                 let Ok(canonical_target) = std::fs::canonicalize(&p) else {
                     continue;
                 };
@@ -616,14 +621,15 @@ impl DirectoryPortMount {
                     continue;
                 }
                 if canonical_target.is_dir() {
-                    if visited_dirs.insert(canonical_target) {
+                    if ancestry.insert(canonical_target.clone()) {
                         Self::collect_files_recursive(
                             &p,
                             canonical_base,
                             depth + 1,
-                            visited_dirs,
+                            ancestry,
                             list,
                         );
+                        ancestry.remove(&canonical_target);
                     }
                 } else if canonical_target.is_file()
                     && let Ok(rel) = p.strip_prefix(canonical_base)
@@ -633,15 +639,16 @@ impl DirectoryPortMount {
             } else if ft.is_dir() {
                 if let Ok(canonical_dir) = std::fs::canonicalize(&p)
                     && canonical_dir.starts_with(canonical_base)
-                    && visited_dirs.insert(canonical_dir)
+                    && ancestry.insert(canonical_dir.clone())
                 {
                     Self::collect_files_recursive(
                         &p,
                         canonical_base,
                         depth + 1,
-                        visited_dirs,
+                        ancestry,
                         list,
                     );
+                    ancestry.remove(&canonical_dir);
                 }
             } else if ft.is_file()
                 && let Ok(rel) = p.strip_prefix(canonical_base)
@@ -661,14 +668,14 @@ impl PortArchiveMount for DirectoryPortMount {
         let Ok(canonical_root) = std::fs::canonicalize(&self.base_dir) else {
             return Vec::new();
         };
-        let mut visited_dirs = BTreeSet::new();
-        visited_dirs.insert(canonical_root.clone());
+        let mut ancestry = BTreeSet::new();
+        ancestry.insert(canonical_root.clone());
         let mut list = Vec::new();
         Self::collect_files_recursive(
             &canonical_root,
             &canonical_root,
             0,
-            &mut visited_dirs,
+            &mut ancestry,
             &mut list,
         );
         list.sort();
@@ -791,12 +798,17 @@ mod tests {
     #[test]
     fn hostile_12_byte_u32_max_pak_rejected_without_oom() {
         // 12-byte SPAK with entry_count = u32::MAX (previously triggered ~160 GB Vec::with_capacity OOM)
+        // Must return UnexpectedEof (matching foreplay-verifier's archive_pak_binary_reader_fuzz contract).
         let bomb_le: [u8; 12] = [
             b'S', b'P', b'A', b'K', 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff,
         ];
         assert!(matches!(
             SimplePakMount::from_bytes(&bomb_le),
-            Err(BinaryReadError::CorruptArchive(_))
+            Err(BinaryReadError::UnexpectedEof {
+                available: 0,
+                position: 12,
+                ..
+            })
         ));
 
         let bomb_be: [u8; 12] = [
@@ -804,7 +816,26 @@ mod tests {
         ];
         assert!(matches!(
             SimplePakMount::from_bytes(&bomb_be),
-            Err(BinaryReadError::CorruptArchive(_))
+            Err(BinaryReadError::UnexpectedEof {
+                available: 0,
+                position: 12,
+                ..
+            })
+        ));
+
+        // 1M-entry short buffer (exact archive_pak_binary_reader_fuzz case)
+        let mut bomb_1m = Vec::new();
+        bomb_1m.extend_from_slice(SPAK_MAGIC);
+        bomb_1m.push(1);
+        bomb_1m.extend_from_slice(&[0, 0, 0]);
+        bomb_1m.extend_from_slice(&1_000_000u32.to_le_bytes());
+        assert!(matches!(
+            SimplePakMount::from_bytes(&bomb_1m),
+            Err(BinaryReadError::UnexpectedEof {
+                requested: 10_000_000,
+                available: 0,
+                position: 12,
+            })
         ));
     }
 
@@ -885,6 +916,50 @@ mod tests {
         assert!(
             !entries.contains(&"escape.txt".to_string()),
             "escaping symlink must not be enumerated"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_port_mount_enumerates_non_cyclic_symlink_aliases_and_rejects_cycles() {
+        use std::os::unix::fs::symlink;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "foreplay_dir_mount_alias_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let root = base.join("mount_root");
+        std::fs::create_dir_all(root.join("real")).expect("mkdir");
+        std::fs::write(root.join("real/file.txt"), b"payload").expect("write real file");
+
+        // Valid internal alias pointing to sibling directory
+        symlink(root.join("real"), root.join("alias")).expect("alias symlink");
+        // True cycle inside real/ back to itself and back to root
+        symlink(root.join("real"), root.join("real/self_loop")).expect("self loop");
+        symlink(&root, root.join("real/loop_to_root")).expect("root loop");
+
+        let mount = DirectoryPortMount::new(&root);
+        let entries = mount.list_entries();
+        assert!(
+            entries.contains(&"real/file.txt".to_string()),
+            "real/file.txt must be listed, got {entries:?}"
+        );
+        assert!(
+            entries.contains(&"alias/file.txt".to_string()),
+            "alias/file.txt must be listed alongside real/file.txt, got {entries:?}"
+        );
+        assert_eq!(mount.read_bytes("port://real/file.txt").unwrap(), b"payload");
+        assert_eq!(
+            mount.read_bytes("port://alias/file.txt").unwrap(),
+            b"payload"
         );
 
         let _ = std::fs::remove_dir_all(&base);

@@ -441,12 +441,12 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
     let root = scene.nodes.values().find(|n| n.parent.is_none());
     let root_id = root.map(|r| r.id);
 
-    // Emit preserved [sub_resource ...] sections stored on root node metadata
+    // Emit preserved [sub_resource ...] sections in topological dependency order
     if let Some(IrValue::Map(sub_map)) =
         root.and_then(|r| r.properties.get(SUB_RESOURCES_META_KEY))
     {
-        for (sub_id, entry) in sub_map {
-            if let IrValue::Map(fields) = entry {
+        for sub_id in ordered_sub_resource_ids(sub_map) {
+            if let Some(IrValue::Map(fields)) = sub_map.get(sub_id) {
                 let res_type = match fields.get("type") {
                     Some(IrValue::String(t)) => t.as_str(),
                     _ => "Resource",
@@ -605,6 +605,91 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
     }
 
     out
+}
+
+fn collect_sub_resource_deps<'a>(
+    value: &'a IrValue,
+    sub_map: &'a BTreeMap<String, IrValue>,
+    deps: &mut BTreeSet<&'a str>,
+) {
+    let mut stack = vec![value];
+    while let Some(current) = stack.pop() {
+        match current {
+            IrValue::ResourcePath(path) => {
+                if let Some(target_id) = path.strip_prefix("sub://")
+                    && let Some((canonical_key, _)) = sub_map.get_key_value(target_id)
+                {
+                    deps.insert(canonical_key.as_str());
+                }
+            }
+            IrValue::Array(items) => stack.extend(items),
+            IrValue::Map(map) => stack.extend(map.values()),
+            _ => {}
+        }
+    }
+}
+
+/// Returns sub-resource IDs in deterministic topological order so every referenced
+/// `SubResource("...")` dependency is emitted before any sub-resource that references it.
+/// Cycles terminate cleanly and emit remaining IDs in sorted order without dropping entries.
+fn ordered_sub_resource_ids<'a>(sub_map: &'a BTreeMap<String, IrValue>) -> Vec<&'a str> {
+    let mut dependents: BTreeMap<&'a str, Vec<&'a str>> = BTreeMap::new();
+    let mut in_degree: BTreeMap<&'a str, usize> = BTreeMap::new();
+
+    for id in sub_map.keys() {
+        in_degree.insert(id.as_str(), 0);
+    }
+
+    for (sub_id, entry) in sub_map {
+        let mut deps = BTreeSet::new();
+        if let IrValue::Map(fields) = entry
+            && let Some(props) = fields.get("properties")
+        {
+            collect_sub_resource_deps(props, sub_map, &mut deps);
+        }
+        deps.remove(sub_id.as_str());
+        for dep_id in deps {
+            dependents.entry(dep_id).or_default().push(sub_id.as_str());
+            if let Some(deg) = in_degree.get_mut(sub_id.as_str()) {
+                *deg += 1;
+            }
+        }
+    }
+
+    let mut ready: BTreeSet<&'a str> = in_degree
+        .iter()
+        .filter_map(|(&id, &deg)| (deg == 0).then_some(id))
+        .collect();
+
+    let mut ordered = Vec::with_capacity(sub_map.len());
+    let mut emitted: BTreeSet<&'a str> = BTreeSet::new();
+
+    while let Some(id) = ready.pop_first() {
+        if !emitted.insert(id) {
+            continue;
+        }
+        ordered.push(id);
+        if let Some(children) = dependents.get(id) {
+            for &child in children {
+                if let Some(deg) = in_degree.get_mut(child) {
+                    *deg = deg.saturating_sub(1);
+                    if *deg == 0 {
+                        ready.insert(child);
+                    }
+                }
+            }
+        }
+    }
+
+    if ordered.len() < sub_map.len() {
+        for id in sub_map.keys() {
+            if emitted.insert(id.as_str()) {
+                ordered.push(id.as_str());
+            }
+        }
+    }
+
+    ordered
 }
 
 fn format_godot_value(val: &IrValue) -> String {
@@ -1157,5 +1242,65 @@ shape = SubResource("Box_1")
             exported.contains(&format!("parent=\"{expected_leaf_parent}\"")),
             "120-deep leaf parent path must be intact"
         );
+    }
+
+    #[test]
+    fn export_ir_to_tscn_emits_sub_resources_in_dependency_order() {
+        let src = r#"[gd_scene format=3 uid="uid://sub_deps"]
+
+[sub_resource type="StandardMaterial3D" id="Z_material"]
+albedo_color = Color(1, 0, 0, 1)
+
+[sub_resource type="ArrayMesh" id="M_nested"]
+layers = {"mat": SubResource("Z_material")}
+
+[sub_resource type="BoxMesh" id="A_mesh"]
+material = SubResource("Z_material")
+fallback = [SubResource("M_nested")]
+
+[node name="Root" type="Node3D"]
+mesh = SubResource("A_mesh")
+"#;
+        let doc = parse_tscn_document(src).expect("parse dependency scene");
+        let exported = export_ir_to_tscn(&doc.scene);
+
+        let pos_z = exported
+            .find("[sub_resource type=\"StandardMaterial3D\" id=\"Z_material\"]")
+            .expect("Z_material emitted");
+        let pos_m = exported
+            .find("[sub_resource type=\"ArrayMesh\" id=\"M_nested\"]")
+            .expect("M_nested emitted");
+        let pos_a = exported
+            .find("[sub_resource type=\"BoxMesh\" id=\"A_mesh\"]")
+            .expect("A_mesh emitted");
+
+        assert!(
+            pos_z < pos_m && pos_m < pos_a,
+            "sub-resources must be emitted in dependency order (Z -> M -> A):\n{exported}"
+        );
+
+        let reparsed = parse_tscn_document(&exported).expect("reparse ordered scene");
+        assert_eq!(reparsed.sub_resources, doc.sub_resources);
+    }
+
+    #[test]
+    fn export_ir_to_tscn_sub_resource_cycle_terminates_and_preserves_all() {
+        let src = r#"[gd_scene format=3 uid="uid://sub_cycle"]
+
+[sub_resource type="Resource" id="B_cycle"]
+other = SubResource("A_cycle")
+
+[sub_resource type="Resource" id="A_cycle"]
+other = SubResource("B_cycle")
+self_ref = SubResource("A_cycle")
+
+[node name="Root" type="Node3D"]
+"#;
+        let doc = parse_tscn_document(src).expect("parse cyclic sub-resources");
+        let exported = export_ir_to_tscn(&doc.scene);
+        assert!(exported.contains("[sub_resource type=\"Resource\" id=\"A_cycle\"]"));
+        assert!(exported.contains("[sub_resource type=\"Resource\" id=\"B_cycle\"]"));
+        let reparsed = parse_tscn_document(&exported).expect("reparse cyclic scene");
+        assert_eq!(reparsed.sub_resources, doc.sub_resources);
     }
 }
