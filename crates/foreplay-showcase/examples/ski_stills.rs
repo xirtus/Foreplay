@@ -3963,9 +3963,22 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool, lens
         let from = mid - turn * v(0.0, 0.04, -0.02);
         let close = |p: Vec3| p.distance_squared(from) < 0.20 * 0.20;
         s.scene.leave_out(first..usize::MAX, close);
+        // An arm before the chest is as near as the collar: round it nothing goes, from the middle of the upper arm on.
+        let sk = &who.me.build().sk;
+        let arms = ["Left", "Right"].map(|side| {
+            let [a, b, c] = ["Arm", "ForeArm", "Hand"].map(|n| now.body.pos[sk.find(&[&format!("{side}{n}")]).expect("an arm")]);
+            [a.midpoint(b), b, c]
+        });
+        let on_arm = |p: Vec3| {
+            arms.iter().any(|a| a.windows(2).any(|w| {
+                let way = w[1] - w[0];
+                let u = ((p - w[0]).dot(way) / way.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                p.distance_squared(w[0] + way * u) < 0.11 * 0.11
+            }))
+        };
         s.scene.leave_out(tri_w_start..tri_g_start, |p| {
             let off = turn.inverse() * (p - from);
-            close(p) && off.y < -0.02 && off.with_y(0.0).length() < 0.13
+            close(p) && off.y < -0.02 && off.with_y(0.0).length() < 0.13 && !on_arm(p)
         });
         s.scene.leave_out(tri_start + tri_gloves..tri_w_start, close);
     } else {
