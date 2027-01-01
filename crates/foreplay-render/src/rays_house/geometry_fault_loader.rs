@@ -407,6 +407,24 @@ impl DemandFaultQueue {
             .map(|s| s.bytes_loaded)
     }
 
+    /// Compact stale heap entries when `heap.len()` exceeds `max(2 * bound, 16)`.
+    /// When `cap` is `None`, `bound` defaults to `self.queued.len()`.
+    fn compact_heap_if_needed(&mut self, cap: Option<usize>) {
+        let bound = cap.unwrap_or(self.queued.len());
+        if self.heap.len() > bound.saturating_mul(2).max(16) {
+            self.heap.retain(|item| {
+                self.queued
+                    .get(&item.region_id)
+                    .is_some_and(|&(req, seq)| seq == item.seq && req.priority == item.priority)
+            });
+        }
+    }
+
+    fn push_heap_bounded(&mut self, item: HeapItem, cap: Option<usize>) {
+        self.heap.push(item);
+        self.compact_heap_if_needed(cap);
+    }
+
     /// Enqueue a geometry fault, coalescing same-region duplicates before pump.
     /// Returns `true` if newly queued, `false` if coalesced into an existing entry.
     pub fn push_fault(&mut self, request: FaultLoadRequest) -> bool {
@@ -424,12 +442,16 @@ impl DemandFaultQueue {
             }
             if raised_priority {
                 existing.priority = request.priority;
+                let prio = existing.priority;
                 let s = *seq;
-                self.heap.push(HeapItem {
-                    priority: existing.priority,
-                    seq: s,
-                    region_id: request.region_id,
-                });
+                self.push_heap_bounded(
+                    HeapItem {
+                        priority: prio,
+                        seq: s,
+                        region_id: request.region_id,
+                    },
+                    None,
+                );
             }
             return false;
         }
@@ -1138,14 +1160,7 @@ impl SceneFaultRingBridge {
             if remove_victim_slot {
                 self.slots.remove(&victim_id);
             }
-            if self.queue.heap.len() > cap.saturating_mul(2).max(16) {
-                self.queue.heap.retain(|item| {
-                    self.queue
-                        .queued
-                        .get(&item.region_id)
-                        .is_some_and(|&(req, seq)| seq == item.seq && req.priority == item.priority)
-                });
-            }
+            self.queue.compact_heap_if_needed(Some(cap));
             self.queue_drops = self.queue_drops.saturating_add(1);
             return true;
         }
@@ -1276,13 +1291,17 @@ impl SceneFaultRingBridge {
                     self.queue.pending_dups = self.queue.pending_dups.saturating_add(1);
                     if request.priority > existing.priority {
                         existing.priority = request.priority;
-                        meta.last_request.priority = existing.priority;
+                        let prio = existing.priority;
+                        meta.last_request.priority = prio;
                         let s = *seq;
-                        self.queue.heap.push(HeapItem {
-                            priority: existing.priority,
-                            seq: s,
-                            region_id: request.region_id,
-                        });
+                        self.queue.push_heap_bounded(
+                            HeapItem {
+                                priority: prio,
+                                seq: s,
+                                region_id: request.region_id,
+                            },
+                            self.max_queued_faults,
+                        );
                     }
                 } else {
                     self.queue.pending_dups = self.queue.pending_dups.saturating_add(1);
@@ -1347,14 +1366,20 @@ impl SceneFaultRingBridge {
                     existing.byte_len = request.byte_len;
                     if raised_priority {
                         existing.priority = request.priority;
+                        let prio = existing.priority;
                         let s = *seq;
-                        self.queue.heap.push(HeapItem {
-                            priority: existing.priority,
-                            seq: s,
-                            region_id: request.region_id,
-                        });
+                        meta.last_request.priority = prio;
+                        self.queue.push_heap_bounded(
+                            HeapItem {
+                                priority: prio,
+                                seq: s,
+                                region_id: request.region_id,
+                            },
+                            self.max_queued_faults,
+                        );
+                    } else {
+                        meta.last_request.priority = existing.priority;
                     }
-                    meta.last_request.priority = existing.priority;
                     return false;
                 }
                 return self.queue.push_fault(request);
@@ -3425,5 +3450,54 @@ mod tests {
             "stale HeapItems must be compacted (got len={})",
             heap_bridge.queue.heap.len()
         );
+    }
+
+    #[test]
+    fn fault_ring_priority_bumps_compact_stale_heap_items() {
+        let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig::default())
+            .with_max_queued_faults(1);
+
+        // Seed region 7 at epoch 10, prio 1.
+        assert!(bridge.push_slot_fault(MeshId(7), 0, sized_req(7, 10, 1, 64)));
+
+        // 1. Older-version priority bumps (epoch 5 < desired epoch 10).
+        for p in 2..=100u32 {
+            assert!(!bridge.push_slot_fault(MeshId(7), 0, sized_req(7, 5, p, 64)));
+        }
+        assert_eq!(bridge.stats().queue_depth, 1);
+        assert!(
+            bridge.queue.heap.len() <= 16,
+            "older-version priority bumps must compact queue.heap (got len={})",
+            bridge.queue.heap.len()
+        );
+
+        // 2. Equal-version priority bumps (epoch 10 == desired epoch 10).
+        for p in 101..=200u32 {
+            assert!(!bridge.push_slot_fault(MeshId(7), 0, sized_req(7, 10, p, 64)));
+        }
+        assert_eq!(bridge.stats().queue_depth, 1);
+        assert!(
+            bridge.queue.heap.len() <= 16,
+            "equal-version priority bumps must compact queue.heap (got len={})",
+            bridge.queue.heap.len()
+        );
+
+        // 3. Strictly newer-version priority bumps (epoch 11..=210 > desired epoch).
+        for (idx, epoch) in (11..=210u32).enumerate() {
+            let p = 201 + idx as u32;
+            assert!(!bridge.push_slot_fault(MeshId(7), 0, sized_req(7, epoch, p, 64)));
+        }
+        assert_eq!(bridge.stats().queue_depth, 1);
+        assert!(
+            bridge.queue.heap.len() <= 16,
+            "newer-version priority bumps must compact queue.heap (got len={})",
+            bridge.queue.heap.len()
+        );
+
+        let (popped, _) = bridge.queue.pop_next().expect("queued item survives compaction");
+        assert_eq!(popped.region_id, 7);
+        assert_eq!(popped.epoch, 210);
+        assert_eq!(popped.priority, 400);
+        assert!(bridge.queue.pop_next().is_none());
     }
 }
