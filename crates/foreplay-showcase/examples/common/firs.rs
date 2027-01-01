@@ -198,11 +198,11 @@ pub fn tree(sp: &foreplay_flora::species::Species, m: &grow::TreeModel, near: us
     // Fuller trees have more and shorter shoots: as many needles for every metre of a shoot, not more for every tree.
     let full = (45_000.0 / m.leaves.len() as f32).sqrt().min(1.0);
     let needles = [(36.0 * full) as usize, (8.0 * full).ceil() as usize, 0][near];
-    let skip = [1, 1, 4][near];
+    let skip = [1, 1, 2][near];
     let grow = (skip as f32).sqrt();
     let mut shoots = Shoots::default();
     let (low, high) = m.leaves.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), q| (l.min(q.pos.into()), h.max(q.pos.into())));
-    let cell = [0.04, 0.075, 0.15][near];
+    let cell = [0.04, 0.075, 0.11][near];
     let mut pads = Pads::new(low, high, cell);
     // Snow comes from above: what lies high keeps it from what is below.
     let mut order: Vec<usize> = (0..m.leaves.len()).collect();
@@ -222,8 +222,9 @@ pub fn tree(sp: &foreplay_flora::species::Species, m: &grow::TreeModel, near: us
         *over *= 1.0 - 0.35 * load;
         if load > 0.3 {
             let thick = 0.02 + 0.10 * load;
-            let size = [0.46 * l.size, 0.20 * l.size, thick].map(|e| e.max(2.0 * cell));
-            pads.lay(at + along * (0.5 * l.size) + Vec3::Y * (0.5 * thick), along, size);
+            // From the twig outwards, so that the snow of one shoot reaches the next one's and covers the twig too.
+            let size = [0.62 * l.size, 0.34 * l.size, thick].map(|e| e.max(2.0 * cell));
+            pads.lay(at + along * (0.34 * l.size) + Vec3::Y * (0.5 * thick), along, size);
         }
         if i < m.leaves.len() / skip {
             let green = Vec3::from(sp.leaf_summer) * (0.55 + 0.9 * noise(at * 7.0 + i as f32 * 0.37));
