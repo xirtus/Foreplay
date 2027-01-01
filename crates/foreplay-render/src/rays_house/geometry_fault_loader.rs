@@ -57,6 +57,111 @@ pub struct FaultLoadPumpReport {
     pub backpressured: usize,
 }
 
+/// Sentinel error code recorded when a loader backend is not bound on the current host.
+pub const FAULT_ERR_BACKEND_UNSUPPORTED: u32 = 0xDEAD_0003;
+
+/// Storage transport class backing a [`GeometryFaultLoader`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FaultStorageBackendKind {
+    /// Host OS SSD / mmap / `io_uring` / DirectStorage / Metal IO transport.
+    NativeSsdMmap,
+    /// SexOS Syscall-90 host-direct-storage DMA ring transport.
+    SexOsSyscall90Direct,
+    /// Deterministic in-memory transport for tests and offline replay.
+    InMemoryDeterministic,
+}
+
+/// Static capability descriptor reported by a storage pager backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FaultStorageCapabilities {
+    pub backend: FaultStorageBackendKind,
+    pub max_queue_depth: usize,
+    pub max_transfer_bytes: u64,
+    pub alignment_bytes: u32,
+    pub supports_zero_copy_vram_dma: bool,
+}
+
+/// Typed validation and transport error for [`NativeSsdMmapPager`] and [`SexOsSyscall90Pager`].
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+pub enum FaultStorageContractError {
+    #[error("storage backend {backend:?} is unavailable: {reason}")]
+    UnsupportedBackend {
+        backend: FaultStorageBackendKind,
+        reason: &'static str,
+    },
+    #[error("fault request offset {offset} is not aligned to {alignment} bytes")]
+    UnalignedOffset { offset: u64, alignment: u32 },
+    #[error("fault request byte_len {byte_len} exceeds backend max {max_bytes}")]
+    TransferTooLarge { byte_len: u64, max_bytes: u64 },
+    #[error("fault request byte_len must be > 0")]
+    ZeroByteTransfer,
+    #[error(transparent)]
+    Submit(#[from] FaultLoadSubmitError),
+}
+
+/// Validate `request` against `caps` (non-zero length, transfer cap, and offset alignment).
+pub fn validate_fault_request_against_caps(
+    request: FaultLoadRequest,
+    caps: FaultStorageCapabilities,
+) -> Result<(), FaultStorageContractError> {
+    if request.byte_len == 0 {
+        return Err(FaultStorageContractError::ZeroByteTransfer);
+    }
+    if caps.max_transfer_bytes > 0 && request.byte_len > caps.max_transfer_bytes {
+        return Err(FaultStorageContractError::TransferTooLarge {
+            byte_len: request.byte_len,
+            max_bytes: caps.max_transfer_bytes,
+        });
+    }
+    let align = u64::from(caps.alignment_bytes);
+    if align > 1 && (request.storage_offset % align) != 0 {
+        return Err(FaultStorageContractError::UnalignedOffset {
+            offset: request.storage_offset,
+            alignment: caps.alignment_bytes,
+        });
+    }
+    Ok(())
+}
+
+/// ABI descriptor for a single SexOS Syscall-90 host-direct-storage DMA page transfer.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Syscall90PageDescriptor {
+    pub region_id: u64,
+    pub host_storage_offset: u64,
+    pub byte_len: u64,
+    pub vram_ring_offset: u64,
+    pub epoch: u32,
+    pub priority: u32,
+}
+
+impl Syscall90PageDescriptor {
+    #[inline]
+    #[must_use]
+    pub const fn from_request(request: FaultLoadRequest, vram_ring_offset: u64) -> Self {
+        Self {
+            region_id: request.region_id,
+            host_storage_offset: request.storage_offset,
+            byte_len: request.byte_len,
+            vram_ring_offset,
+            epoch: request.epoch,
+            priority: request.priority,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn as_fault_request(self) -> FaultLoadRequest {
+        FaultLoadRequest {
+            region_id: self.region_id,
+            storage_offset: self.host_storage_offset,
+            byte_len: self.byte_len,
+            epoch: self.epoch,
+            priority: self.priority,
+        }
+    }
+}
+
 /// Non-blocking contract connecting [`DemandFaultQueue`] to an async SSD-to-VRAM
 /// geometry loader (e.g., DirectStorage, `io_uring`, Metal IO, or custom ring DMA).
 pub trait GeometryFaultLoader {
@@ -65,6 +170,140 @@ pub trait GeometryFaultLoader {
 
     /// Drain already-finished async transfer completions into `out` without blocking.
     fn poll_completions(&mut self, out: &mut Vec<FaultLoadCompletion>);
+}
+
+/// Native host SSD / mmap paging contract (`io_uring`, DirectStorage, Metal IO, mmap).
+pub trait NativeSsdMmapPager: GeometryFaultLoader {
+    /// Report static capabilities for this native storage transport.
+    fn capabilities(&self) -> FaultStorageCapabilities;
+
+    /// Validate alignment/size against [`Self::capabilities`] and submit one non-blocking
+    /// native SSD/mmap region read.
+    fn submit_mmap_region(
+        &mut self,
+        request: FaultLoadRequest,
+    ) -> Result<u64, FaultStorageContractError> {
+        let caps = self.capabilities();
+        validate_fault_request_against_caps(request, caps)?;
+        Ok(self.submit(request)?)
+    }
+}
+
+/// SexOS Syscall-90 host-direct-storage DMA paging contract.
+pub trait SexOsSyscall90Pager: GeometryFaultLoader {
+    /// Canonical SexOS kernel syscall number for host-direct-storage page DMA.
+    const SYSCALL_NR: u32 = 90;
+
+    /// Report static capabilities for this SexOS Syscall-90 ring transport.
+    fn capabilities(&self) -> FaultStorageCapabilities;
+
+    /// Submit one validated [`Syscall90PageDescriptor`] (including its `vram_ring_offset`)
+    /// directly to the SexOS Syscall-90 DMA ring without blocking.
+    fn submit_syscall90_descriptor(
+        &mut self,
+        descriptor: Syscall90PageDescriptor,
+    ) -> Result<u64, FaultLoadSubmitError>;
+
+    /// Validate alignment/size against [`Self::capabilities`] and submit one non-blocking
+    /// Syscall-90 host-direct-storage DMA page descriptor, forwarding `vram_ring_offset` intact.
+    fn submit_syscall90_dma(
+        &mut self,
+        descriptor: Syscall90PageDescriptor,
+    ) -> Result<u64, FaultStorageContractError> {
+        let caps = self.capabilities();
+        let req = descriptor.as_fault_request();
+        validate_fault_request_against_caps(req, caps)?;
+        let align = u64::from(caps.alignment_bytes);
+        if align > 1 && (descriptor.vram_ring_offset % align) != 0 {
+            return Err(FaultStorageContractError::UnalignedOffset {
+                offset: descriptor.vram_ring_offset,
+                alignment: caps.alignment_bytes,
+            });
+        }
+        Ok(self.submit_syscall90_descriptor(descriptor)?)
+    }
+}
+
+/// Explicit unbound native SSD/mmap pager guard (never pretends to perform OS I/O).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnboundNativeSsdMmapPager;
+
+impl GeometryFaultLoader for UnboundNativeSsdMmapPager {
+    fn submit(&mut self, _request: FaultLoadRequest) -> Result<u64, FaultLoadSubmitError> {
+        Err(FaultLoadSubmitError::Rejected {
+            code: FAULT_ERR_BACKEND_UNSUPPORTED,
+        })
+    }
+
+    fn poll_completions(&mut self, _out: &mut Vec<FaultLoadCompletion>) {}
+}
+
+impl NativeSsdMmapPager for UnboundNativeSsdMmapPager {
+    fn capabilities(&self) -> FaultStorageCapabilities {
+        FaultStorageCapabilities {
+            backend: FaultStorageBackendKind::NativeSsdMmap,
+            max_queue_depth: 0,
+            max_transfer_bytes: 0,
+            alignment_bytes: 4096,
+            supports_zero_copy_vram_dma: false,
+        }
+    }
+
+    fn submit_mmap_region(
+        &mut self,
+        _request: FaultLoadRequest,
+    ) -> Result<u64, FaultStorageContractError> {
+        Err(FaultStorageContractError::UnsupportedBackend {
+            backend: FaultStorageBackendKind::NativeSsdMmap,
+            reason: "no native SSD/mmap storage transport is bound",
+        })
+    }
+}
+
+/// Explicit unbound SexOS Syscall-90 pager guard for non-SexOS hosts (never pretends to
+/// invoke Syscall-90 or perform fake host I/O).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnboundSexOsSyscall90Pager;
+
+impl GeometryFaultLoader for UnboundSexOsSyscall90Pager {
+    fn submit(&mut self, _request: FaultLoadRequest) -> Result<u64, FaultLoadSubmitError> {
+        Err(FaultLoadSubmitError::Rejected {
+            code: FAULT_ERR_BACKEND_UNSUPPORTED,
+        })
+    }
+
+    fn poll_completions(&mut self, _out: &mut Vec<FaultLoadCompletion>) {}
+}
+
+impl SexOsSyscall90Pager for UnboundSexOsSyscall90Pager {
+    fn capabilities(&self) -> FaultStorageCapabilities {
+        FaultStorageCapabilities {
+            backend: FaultStorageBackendKind::SexOsSyscall90Direct,
+            max_queue_depth: 0,
+            max_transfer_bytes: 0,
+            alignment_bytes: 4096,
+            supports_zero_copy_vram_dma: false,
+        }
+    }
+
+    fn submit_syscall90_descriptor(
+        &mut self,
+        _descriptor: Syscall90PageDescriptor,
+    ) -> Result<u64, FaultLoadSubmitError> {
+        Err(FaultLoadSubmitError::Rejected {
+            code: FAULT_ERR_BACKEND_UNSUPPORTED,
+        })
+    }
+
+    fn submit_syscall90_dma(
+        &mut self,
+        _descriptor: Syscall90PageDescriptor,
+    ) -> Result<u64, FaultStorageContractError> {
+        Err(FaultStorageContractError::UnsupportedBackend {
+            backend: FaultStorageBackendKind::SexOsSyscall90Direct,
+            reason: "SexOS Syscall-90 host-direct-storage requires a SexOS userspace kernel binding",
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +352,8 @@ pub struct DemandFaultQueue {
     regions: HashMap<u64, RegionState>,
     in_flight_handles: HashMap<u64, u64>,
     resident_bytes: u64,
+    completions_buf: Vec<FaultLoadCompletion>,
+    deferred_buf: Vec<(FaultLoadRequest, u64)>,
 }
 
 impl DemandFaultQueue {
@@ -246,9 +487,10 @@ impl DemandFaultQueue {
             ..FaultLoadPumpReport::default()
         };
 
-        let mut completions = Vec::new();
-        loader.poll_completions(&mut completions);
-        for completion in completions {
+        self.completions_buf.clear();
+        loader.poll_completions(&mut self.completions_buf);
+        for i in 0..self.completions_buf.len() {
+            let completion = self.completions_buf[i];
             let Some(region_id) = self.in_flight_handles.remove(&completion.handle) else {
                 continue;
             };
@@ -284,8 +526,9 @@ impl DemandFaultQueue {
                 }
             }
         }
+        self.completions_buf.clear();
 
-        let mut deferred = Vec::new();
+        self.deferred_buf.clear();
         while report.submitted < max_requests_per_frame {
             let Some((req, seq)) = self.pop_next() else {
                 break;
@@ -294,7 +537,7 @@ impl DemandFaultQueue {
             if let Some(s) = existing {
                 if s.in_flight {
                     if s.stale_in_flight || req.epoch > s.pending_epoch {
-                        deferred.push((req, seq));
+                        self.deferred_buf.push((req, seq));
                     } else {
                         report.deduplicated += 1;
                     }
@@ -333,7 +576,8 @@ impl DemandFaultQueue {
                 }
             }
         }
-        for (req, seq) in deferred {
+        for i in 0..self.deferred_buf.len() {
+            let (req, seq) = self.deferred_buf[i];
             self.queued.insert(req.region_id, (req, seq));
             self.heap.push(HeapItem {
                 priority: req.priority,
@@ -341,6 +585,7 @@ impl DemandFaultQueue {
                 region_id: req.region_id,
             });
         }
+        self.deferred_buf.clear();
 
         report.backpressured = self.queued.len();
         report
@@ -433,6 +678,50 @@ pub enum SlotResidencyStatus {
 pub struct SlotSnapshot {
     pub key: StreamingSlotKey,
     pub status: SlotResidencyStatus,
+}
+
+/// Explicit, zero-silent-swallow demand-paging tile ring statistics for [`SceneFaultRingBridge`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SceneFaultRingStats {
+    /// Residency hits (`touch_region` or `access_or_fault` on an already-resident region).
+    pub hits: u64,
+    /// Residency misses queued or coalesced for async paging.
+    pub misses: u64,
+    /// Total deterministic LRU evictions performed under the VRAM byte budget.
+    pub evictions: u64,
+    /// Current resident geometry bytes in VRAM.
+    pub bytes_resident: u64,
+    /// Cumulative geometry bytes evicted from VRAM.
+    pub bytes_evicted: u64,
+    /// Total drops (`stale_drops + queue_drops + invalid/oversized failures` — zero silent swallows).
+    pub drops: u64,
+    /// Stale or unknown completion events dropped on arrival.
+    pub stale_drops: u64,
+    /// Pending faults dropped or displaced due to bounded ring backpressure (`max_queued_faults`).
+    pub queue_drops: u64,
+    /// Current pending fault queue depth (backpressured entries awaiting submission).
+    pub backpressured: usize,
+    /// Current active in-flight loader transfers.
+    pub in_flight: usize,
+    /// Current number of resident regions.
+    pub resident_regions: usize,
+    /// Current queued fault count.
+    pub queue_depth: usize,
+}
+
+/// Explicit outcome returned by [`SceneFaultRingBridge::access_or_fault`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileAccessOutcome {
+    /// Region is already resident at `>= (epoch, residency_version)`; LRU timestamp updated.
+    Hit { bytes_loaded: u64 },
+    /// Region was not resident and a new demand fault was enqueued.
+    MissQueued,
+    /// Region was not resident and coalesced into an existing queued/in-flight fault.
+    MissCoalesced,
+    /// Bounded pending fault ring (`max_queued_faults`) was full and dropped this lower-priority fault.
+    DroppedBackpressure,
+    /// Request was malformed (e.g. `byte_len == 0`) or exhausted at the same version.
+    RejectedInvalid,
 }
 
 /// Cumulative and rolling telemetry exposed by [`SceneFaultRingBridge`].
@@ -542,6 +831,8 @@ struct InFlightMeta {
 #[derive(Clone, Debug)]
 pub struct SceneFaultRingBridge {
     config: FaultBridgeConfig,
+    max_resident_bytes: Option<u64>,
+    max_queued_faults: Option<usize>,
     queue: DemandFaultQueue,
     slots: HashMap<u64, SlotMeta>,
     in_flight_meta: HashMap<u64, InFlightMeta>,
@@ -551,12 +842,16 @@ pub struct SceneFaultRingBridge {
     bytes_loaded_total: u64,
     faults_serviced: u64,
     faults_failed: u64,
+    hits: u64,
+    misses: u64,
+    queue_drops: u64,
     stale_completions_dropped: u64,
     evictions_total: u64,
     bytes_evicted_total: u64,
     timing: PumpTimingRing,
     completions_buf: Vec<FaultLoadCompletion>,
     deferred_buf: Vec<(FaultLoadRequest, u64)>,
+    evict_candidates_buf: Vec<(u64, u64)>,
 }
 
 impl Default for SceneFaultRingBridge {
@@ -570,6 +865,8 @@ impl SceneFaultRingBridge {
     pub fn new(config: FaultBridgeConfig) -> Self {
         Self {
             config,
+            max_resident_bytes: None,
+            max_queued_faults: None,
             queue: DemandFaultQueue::new(),
             slots: HashMap::new(),
             in_flight_meta: HashMap::new(),
@@ -579,13 +876,45 @@ impl SceneFaultRingBridge {
             bytes_loaded_total: 0,
             faults_serviced: 0,
             faults_failed: 0,
+            hits: 0,
+            misses: 0,
+            queue_drops: 0,
             stale_completions_dropped: 0,
             evictions_total: 0,
             bytes_evicted_total: 0,
             timing: PumpTimingRing::default(),
             completions_buf: Vec::new(),
             deferred_buf: Vec::new(),
+            evict_candidates_buf: Vec::new(),
         }
+    }
+
+    /// Configure an explicit resident VRAM byte budget enforced deterministically by LRU eviction.
+    #[must_use]
+    pub const fn with_vram_budget(mut self, max_resident_bytes: u64) -> Self {
+        self.max_resident_bytes = Some(max_resident_bytes);
+        self
+    }
+
+    /// Configure a hard cap on pending queued faults in the tile ring. When saturated,
+    /// lower-priority faults are deterministically dropped/displaced and counted in
+    /// [`SceneFaultRingStats::queue_drops`] (zero silent swallows).
+    #[must_use]
+    pub const fn with_max_queued_faults(mut self, max_queued_faults: usize) -> Self {
+        self.max_queued_faults = Some(max_queued_faults);
+        self
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn max_resident_bytes(&self) -> Option<u64> {
+        self.max_resident_bytes
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn max_queued_faults(&self) -> Option<usize> {
+        self.max_queued_faults
     }
 
     #[inline]
@@ -671,7 +1000,157 @@ impl SceneFaultRingBridge {
             return false;
         }
         slot.last_used_frame = slot.last_used_frame.max(frame);
+        self.hits = self.hits.saturating_add(1);
         true
+    }
+
+    /// Snapshot explicit tile-ring counters (`hits`, `misses`, `evictions`, `bytes_resident`, `drops`).
+    #[must_use]
+    pub fn stats(&self) -> SceneFaultRingStats {
+        let queue_depth = self.queue.queued_count();
+        SceneFaultRingStats {
+            hits: self.hits,
+            misses: self.misses,
+            evictions: self.evictions_total,
+            bytes_resident: self.queue.resident_bytes(),
+            bytes_evicted: self.bytes_evicted_total,
+            drops: self
+                .stale_completions_dropped
+                .saturating_add(self.queue_drops)
+                .saturating_add(self.faults_failed),
+            stale_drops: self.stale_completions_dropped,
+            queue_drops: self.queue_drops,
+            backpressured: queue_depth,
+            in_flight: self.queue.in_flight_count(),
+            resident_regions: self.resident_regions,
+            queue_depth,
+        }
+    }
+
+    /// Check residency for `(request.region_id, mesh_id, request.epoch, residency_version)`:
+    /// on hit, updates LRU `last_used_frame` and increments `hits`; on miss, records `misses`
+    /// and queues the fault under bounded ring backpressure.
+    pub fn access_or_fault(
+        &mut self,
+        mesh_id: MeshId,
+        residency_version: u32,
+        request: FaultLoadRequest,
+        frame: u64,
+    ) -> TileAccessOutcome {
+        let target_ver = (request.epoch, residency_version);
+        if let Some(slot) = self.slots.get_mut(&request.region_id)
+            && slot
+                .resident_key
+                .is_some_and(|rk| rk.version_pair() >= target_ver)
+        {
+            slot.last_used_frame = slot.last_used_frame.max(frame);
+            self.hits = self.hits.saturating_add(1);
+            return TileAccessOutcome::Hit {
+                bytes_loaded: slot.resident_bytes,
+            };
+        }
+        if request.byte_len == 0 {
+            let _ = self.push_slot_fault(mesh_id, residency_version, request);
+            return TileAccessOutcome::RejectedInvalid;
+        }
+        let drops_before = self.queue_drops;
+        let failed_before = self.faults_failed;
+        self.misses = self.misses.saturating_add(1);
+        let newly_queued = self.push_slot_fault(mesh_id, residency_version, request);
+        if newly_queued {
+            TileAccessOutcome::MissQueued
+        } else if self.queue_drops > drops_before
+            && !self.queue.queued.contains_key(&request.region_id)
+        {
+            TileAccessOutcome::DroppedBackpressure
+        } else if self.faults_failed > failed_before
+            || self
+                .slots
+                .get(&request.region_id)
+                .is_some_and(|s| s.exhausted && s.desired_key.version_pair() == target_ver)
+        {
+            TileAccessOutcome::RejectedInvalid
+        } else {
+            TileAccessOutcome::MissCoalesced
+        }
+    }
+
+    /// Enforce `max_queued_faults` before inserting a brand-new queued region.
+    /// Returns `true` if space is available (possibly after deterministically displacing a
+    /// strictly lower-priority queued entry), or `false` if the incoming fault is dropped.
+    fn reserve_queue_slot_for_new_entry(&mut self, incoming_priority: u32) -> bool {
+        let Some(cap) = self.max_queued_faults else {
+            return true;
+        };
+        if cap == 0 {
+            self.queue_drops = self.queue_drops.saturating_add(1);
+            return false;
+        }
+        if self.queue.queued.len() < cap {
+            return true;
+        }
+        // Deterministically find the lowest-priority queued victim (tie-break: newest seq,
+        // then highest region_id) so high-priority faults displace low-priority ones cleanly.
+        let victim = self
+            .queue
+            .queued
+            .iter()
+            .map(|(&rid, &(req, seq))| (req.priority, std::cmp::Reverse(seq), std::cmp::Reverse(rid), rid))
+            .min();
+        if let Some((victim_prio, _, _, victim_id)) = victim
+            && incoming_priority > victim_prio
+        {
+            self.queue.queued.remove(&victim_id);
+            let active_in_flight = self
+                .queue
+                .regions
+                .get(&victim_id)
+                .filter(|s| s.in_flight)
+                .and_then(|s| s.active_handle);
+            let in_flight = active_in_flight.is_some();
+            let inflight_key = active_in_flight
+                .and_then(|h| self.in_flight_meta.get(&h))
+                .map(|im| im.key);
+            let remove_victim_slot = if let Some(m) = self.slots.get_mut(&victim_id) {
+                if in_flight {
+                    if let Some(rk) = m.resident_key {
+                        m.desired_key = rk;
+                        m.status = SlotResidencyStatus::Resident {
+                            bytes_loaded: m.resident_bytes,
+                        };
+                    } else if let (Some(h), Some(ik)) = (active_in_flight, inflight_key) {
+                        m.desired_key = ik;
+                        m.status = SlotResidencyStatus::InFlight { handle: h };
+                    }
+                    false
+                } else if let Some(rk) = m.resident_key {
+                    m.desired_key = rk;
+                    m.status = SlotResidencyStatus::Resident {
+                        bytes_loaded: m.resident_bytes,
+                    };
+                    false
+                } else {
+                    true
+                }
+            } else {
+                false
+            };
+            if remove_victim_slot {
+                self.slots.remove(&victim_id);
+            }
+            if self.queue.heap.len() > cap.saturating_mul(2).max(16) {
+                self.queue.heap.retain(|item| {
+                    self.queue
+                        .queued
+                        .get(&item.region_id)
+                        .is_some_and(|&(req, seq)| seq == item.seq && req.priority == item.priority)
+                });
+            }
+            self.queue_drops = self.queue_drops.saturating_add(1);
+            return true;
+        }
+        self.queue_drops = self.queue_drops.saturating_add(1);
+        false
     }
 
     #[must_use]
@@ -759,6 +1238,34 @@ impl SceneFaultRingBridge {
             return false;
         }
 
+        // Enforce bounded ring backpressure before mutating an existing slot for a brand-new
+        // queued entry (either strictly newer version OR equal-version re-queue when not
+        // queued/resident/in-flight/exhausted).
+        let already_queued = self.queue.queued.contains_key(&request.region_id);
+        let region_in_flight = self
+            .queue
+            .regions
+            .get(&request.region_id)
+            .is_some_and(|s| s.in_flight);
+        let existing_needs_new_queue_slot = !already_queued
+            && self.slots.get(&request.region_id).is_some_and(|meta| {
+                let desired_ver = meta.desired_key.version_pair();
+                if new_ver > desired_ver {
+                    true
+                } else if new_ver == desired_ver {
+                    !meta.resident_key.is_some_and(|rk| rk.version_pair() >= new_ver)
+                        && !matches!(meta.status, SlotResidencyStatus::InFlight { .. })
+                        && !region_in_flight
+                        && !meta.exhausted
+                } else {
+                    false
+                }
+            });
+        if existing_needs_new_queue_slot && !self.reserve_queue_slot_for_new_entry(request.priority)
+        {
+            return false;
+        }
+
         if let Some(meta) = self.slots.get_mut(&request.region_id) {
             let desired_ver = meta.desired_key.version_pair();
 
@@ -785,6 +1292,7 @@ impl SceneFaultRingBridge {
 
             // Equal `(epoch, residency_version)`: dedup against resident, in-flight, queued,
             // or permanently failed (prevents infinite busy-spinning on exhausted failures).
+            // Otherwise re-queue cleanly in place without exceeding `max_queued_faults`.
             if new_ver == desired_ver {
                 if self.queue.queued.contains_key(&request.region_id) {
                     let pushed = self.queue.push_fault(request);
@@ -795,11 +1303,18 @@ impl SceneFaultRingBridge {
                 }
                 if meta.resident_key.is_some_and(|rk| rk.version_pair() >= new_ver)
                     || matches!(meta.status, SlotResidencyStatus::InFlight { .. })
+                    || region_in_flight
                     || meta.exhausted
                 {
                     self.queue.pending_dups = self.queue.pending_dups.saturating_add(1);
                     return false;
                 }
+                meta.last_request = request;
+                meta.status = SlotResidencyStatus::Pending {
+                    retry_count: meta.retry_count,
+                    next_retry_frame: meta.next_retry_frame,
+                };
+                return self.queue.push_fault(request);
             }
 
             // Strictly newer `(epoch, residency_version)`: supersede desired metadata and
@@ -847,6 +1362,9 @@ impl SceneFaultRingBridge {
         }
 
         // Fresh region (or previously invalidated slot with no metadata).
+        if !self.reserve_queue_slot_for_new_entry(request.priority) {
+            return false;
+        }
         self.slots.insert(
             request.region_id,
             SlotMeta {
@@ -915,35 +1433,38 @@ impl SceneFaultRingBridge {
             return 0;
         }
 
-        let mut candidates: Vec<(u64, u64)> = self
-            .slots
-            .iter()
-            .filter_map(|(&region_id, meta)| {
-                let rk = meta.resident_key?;
-                if meta.last_used_frame >= min_keep_frame {
-                    return None;
-                }
-                let state = self.queue.regions.get(&region_id)?;
-                if !state.resident {
-                    return None;
-                }
-                let same_version_in_flight = state
-                    .in_flight
-                    .then_some(state.active_handle)
-                    .flatten()
-                    .and_then(|handle| self.in_flight_meta.get(&handle))
-                    .is_some_and(|m| m.key.version_pair() == rk.version_pair());
-                if same_version_in_flight {
-                    return None;
-                }
-                Some((meta.last_used_frame, region_id))
-            })
-            .collect();
+        self.evict_candidates_buf.clear();
+        for (&region_id, meta) in &self.slots {
+            let Some(rk) = meta.resident_key else {
+                continue;
+            };
+            if meta.last_used_frame >= min_keep_frame {
+                continue;
+            }
+            let Some(state) = self.queue.regions.get(&region_id) else {
+                continue;
+            };
+            if !state.resident {
+                continue;
+            }
+            let same_version_in_flight = state
+                .in_flight
+                .then_some(state.active_handle)
+                .flatten()
+                .and_then(|handle| self.in_flight_meta.get(&handle))
+                .is_some_and(|m| m.key.version_pair() == rk.version_pair());
+            if same_version_in_flight {
+                continue;
+            }
+            self.evict_candidates_buf
+                .push((meta.last_used_frame, region_id));
+        }
 
-        candidates.sort_unstable();
+        self.evict_candidates_buf.sort_unstable();
 
         let mut evicted_bytes = 0u64;
-        for (_, region_id) in candidates {
+        for i in 0..self.evict_candidates_buf.len() {
+            let (_, region_id) = self.evict_candidates_buf[i];
             if self.queue.resident_bytes() <= max_resident_bytes {
                 break;
             }
@@ -993,6 +1514,22 @@ impl SceneFaultRingBridge {
         }
 
         evicted_bytes
+    }
+
+    /// Pump completions/submissions and enforce any configured [`Self::with_vram_budget`]
+    /// via deterministic LRU eviction, appending evicted region IDs into `out_evicted`
+    /// with zero steady-state heap allocations.
+    pub fn pump_with_budget(
+        &mut self,
+        loader: &mut impl GeometryFaultLoader,
+        min_keep_frame: u64,
+        out_evicted: &mut Vec<u64>,
+    ) -> BridgePumpReport {
+        let report = self.pump(loader);
+        if let Some(budget) = self.max_resident_bytes {
+            let _ = self.evict_lru_under_budget(budget, min_keep_frame, out_evicted);
+        }
+        report
     }
 
     /// Poll completions, resolve stale drops and retry backoff, and submit ready faults
@@ -1259,11 +1796,15 @@ impl SceneFaultRingBridge {
         report: &mut BridgePumpReport,
     ) {
         self.faults_failed = self.faults_failed.saturating_add(1);
-        let Some(slot) = self.slots.get_mut(&region_id) else {
+        let Some((retry_count, retry_req)) = self
+            .slots
+            .get(&region_id)
+            .map(|slot| (slot.retry_count, slot.last_request))
+        else {
             return;
         };
-        if slot.retry_count < self.config.max_retries {
-            let next_retry = slot.retry_count.saturating_add(1);
+        if retry_count < self.config.max_retries {
+            let next_retry = retry_count.saturating_add(1);
             let shift = next_retry.saturating_sub(1).min(63);
             let delay = self
                 .config
@@ -1271,27 +1812,43 @@ impl SceneFaultRingBridge {
                 .saturating_mul(1u64 << shift)
                 .min(self.config.max_backoff_frames);
             let next_retry_frame = frame_index.saturating_add(delay);
-            slot.retry_count = next_retry;
-            slot.next_retry_frame = next_retry_frame;
-            slot.exhausted = false;
-            slot.status = SlotResidencyStatus::Pending {
-                retry_count: next_retry,
-                next_retry_frame,
-            };
-            let retry_req = slot.last_request;
-            // Re-queue if not already superseded by a queued entry.
-            if !self.queue.queued.contains_key(&region_id) {
-                let seq = self.queue.next_seq;
-                self.queue.next_seq = self.queue.next_seq.wrapping_add(1);
-                self.queue.queued.insert(region_id, (retry_req, seq));
-                self.queue.heap.push(HeapItem {
-                    priority: retry_req.priority,
-                    seq,
-                    region_id,
-                });
+
+            // Re-queue if not already superseded by a queued entry, strictly obeying
+            // `max_queued_faults` so retry scheduling can never silently overflow the ring.
+            let already_queued = self.queue.queued.contains_key(&region_id);
+            let can_enqueue = already_queued
+                || self.reserve_queue_slot_for_new_entry(retry_req.priority);
+
+            if let Some(slot) = self.slots.get_mut(&region_id) {
+                slot.retry_count = next_retry;
+                slot.next_retry_frame = next_retry_frame;
+                slot.exhausted = false;
+                if can_enqueue {
+                    slot.status = SlotResidencyStatus::Pending {
+                        retry_count: next_retry,
+                        next_retry_frame,
+                    };
+                } else {
+                    slot.status = SlotResidencyStatus::Failed {
+                        error_code,
+                        retries: next_retry,
+                    };
+                }
             }
-            report.retries_scheduled += 1;
-        } else {
+            if can_enqueue {
+                if !already_queued {
+                    let seq = self.queue.next_seq;
+                    self.queue.next_seq = self.queue.next_seq.wrapping_add(1);
+                    self.queue.queued.insert(region_id, (retry_req, seq));
+                    self.queue.heap.push(HeapItem {
+                        priority: retry_req.priority,
+                        seq,
+                        region_id,
+                    });
+                }
+                report.retries_scheduled += 1;
+            }
+        } else if let Some(slot) = self.slots.get_mut(&region_id) {
             slot.exhausted = true;
             slot.status = SlotResidencyStatus::Failed {
                 error_code,
@@ -2450,6 +3007,423 @@ mod tests {
                 .get(&19)
                 .map(|s| s.pending_residency_version),
             Some(0)
+        );
+    }
+
+    #[test]
+    fn fault_ring_stats_hits_misses_evictions_and_bounded_backpressure() {
+        let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 256,
+            max_in_flight: 4,
+            max_retries: 2,
+            base_backoff_frames: 1,
+            max_backoff_frames: 4,
+        })
+        .with_vram_budget(256)
+        .with_max_queued_faults(2);
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(4);
+
+        // Queue capacity = 2: regions 1 (prio 10) and 2 (prio 30) fill the ring.
+        assert_eq!(
+            bridge.access_or_fault(MeshId(1), 0, sized_req(1, 1, 10, 128), 0),
+            TileAccessOutcome::MissQueued
+        );
+        assert_eq!(
+            bridge.access_or_fault(MeshId(2), 0, sized_req(2, 1, 30, 128), 0),
+            TileAccessOutcome::MissQueued
+        );
+        // Lower-priority region 3 (prio 5) is explicitly dropped under backpressure (no silent swallow).
+        assert_eq!(
+            bridge.access_or_fault(MeshId(3), 0, sized_req(3, 1, 5, 128), 0),
+            TileAccessOutcome::DroppedBackpressure
+        );
+        // Higher-priority region 4 (prio 80) deterministically displaces lowest-priority region 1 (prio 10).
+        assert_eq!(
+            bridge.access_or_fault(MeshId(4), 0, sized_req(4, 1, 80, 128), 0),
+            TileAccessOutcome::MissQueued
+        );
+        let s0 = bridge.stats();
+        assert_eq!(s0.misses, 4);
+        assert_eq!(s0.queue_drops, 2);
+        assert_eq!(s0.drops, 2);
+        assert_eq!(s0.queue_depth, 2);
+
+        // Pump & complete regions 4 and 2 (256 B total = exact VRAM budget).
+        let mut evicted = Vec::new();
+        let r0 = bridge.pump_with_budget(&mut loader, 0, &mut evicted);
+        assert_eq!(r0.pump.submitted, 2);
+        loader.complete_all(None);
+        let r1 = bridge.pump_with_budget(&mut loader, 1, &mut evicted);
+        assert_eq!(r1.pump.completed, 2);
+        assert!(evicted.is_empty());
+
+        // Access hits on resident regions 2 (frame 2) and 4 (frame 5 -> newer LRU).
+        assert_eq!(
+            bridge.access_or_fault(MeshId(2), 0, sized_req(2, 1, 30, 128), 2),
+            TileAccessOutcome::Hit { bytes_loaded: 128 }
+        );
+        assert_eq!(
+            bridge.access_or_fault(MeshId(4), 0, sized_req(4, 1, 80, 128), 5),
+            TileAccessOutcome::Hit { bytes_loaded: 128 }
+        );
+
+        // Page in region 5 (128 B): total becomes 384 B > 256 B budget, so cold region 2
+        // (last_used=2 < min_keep_frame=5) is deterministically LRU-evicted.
+        assert_eq!(
+            bridge.access_or_fault(MeshId(5), 0, sized_req(5, 1, 60, 128), 5),
+            TileAccessOutcome::MissQueued
+        );
+        let _ = bridge.pump_with_budget(&mut loader, 5, &mut evicted);
+        loader.complete_all(None);
+        let _ = bridge.pump_with_budget(&mut loader, 5, &mut evicted);
+        assert_eq!(evicted, vec![2]);
+
+        let s_final = bridge.stats();
+        assert_eq!(s_final.hits, 2);
+        assert_eq!(s_final.misses, 5);
+        assert_eq!(s_final.evictions, 1);
+        assert_eq!(s_final.bytes_resident, 256);
+        assert_eq!(s_final.bytes_evicted, 128);
+        assert_eq!(s_final.queue_drops, 2);
+        assert_eq!(s_final.drops, 2);
+    }
+
+    #[test]
+    fn fault_ring_deterministic_replay_is_bit_exact_and_zero_alloc() {
+        #[derive(Clone, Copy)]
+        enum ReplayOp {
+            Access { rid: u64, epoch: u32, prio: u32, bytes: u64, frame: u64 },
+            Pump { min_keep_frame: u64 },
+            CompleteAll,
+            FailNext(u32),
+            Invalidate(u64),
+        }
+
+        let script = [
+            ReplayOp::Access { rid: 1, epoch: 1, prio: 40, bytes: 100, frame: 0 },
+            ReplayOp::Access { rid: 2, epoch: 1, prio: 90, bytes: 100, frame: 0 },
+            ReplayOp::Access { rid: 3, epoch: 1, prio: 20, bytes: 100, frame: 0 },
+            ReplayOp::Access { rid: 4, epoch: 1, prio: 70, bytes: 100, frame: 0 },
+            ReplayOp::Pump { min_keep_frame: 0 },
+            ReplayOp::FailNext(0xE99),
+            ReplayOp::CompleteAll,
+            ReplayOp::Pump { min_keep_frame: 1 },
+            ReplayOp::Access { rid: 2, epoch: 1, prio: 90, bytes: 100, frame: 2 },
+            ReplayOp::Access { rid: 5, epoch: 1, prio: 85, bytes: 100, frame: 2 },
+            ReplayOp::Pump { min_keep_frame: 2 },
+            ReplayOp::CompleteAll,
+            ReplayOp::Pump { min_keep_frame: 2 },
+            ReplayOp::Invalidate(4),
+            ReplayOp::Access { rid: 6, epoch: 1, prio: 60, bytes: 100, frame: 4 },
+            ReplayOp::Pump { min_keep_frame: 4 },
+            ReplayOp::CompleteAll,
+            ReplayOp::Pump { min_keep_frame: 4 },
+        ];
+
+        let run_replay = || {
+            let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+                max_bytes_per_frame: 200,
+                max_in_flight: 3,
+                max_retries: 1,
+                base_backoff_frames: 1,
+                max_backoff_frames: 4,
+            })
+            .with_vram_budget(200)
+            .with_max_queued_faults(3);
+            let mut loader = InMemoryAsyncFaultLoader::with_capacity(4);
+            let mut outcomes = Vec::new();
+            let mut evicted = Vec::new();
+            for &op in &script {
+                match op {
+                    ReplayOp::Access { rid, epoch, prio, bytes, frame } => {
+                        outcomes.push(bridge.access_or_fault(
+                            MeshId(rid),
+                            0,
+                            sized_req(rid, epoch, prio, bytes),
+                            frame,
+                        ));
+                    }
+                    ReplayOp::Pump { min_keep_frame } => {
+                        let _ = bridge.pump_with_budget(&mut loader, min_keep_frame, &mut evicted);
+                    }
+                    ReplayOp::CompleteAll => loader.complete_all(None),
+                    ReplayOp::FailNext(code) => loader.fail_next(code),
+                    ReplayOp::Invalidate(rid) => {
+                        let _ = bridge.invalidate_region(rid);
+                    }
+                }
+            }
+            // Verify steady-state zero-alloc capacity stability across pump_with_budget + DemandFaultQueue.
+            let comp_cap = bridge.completions_buf.capacity();
+            let def_cap = bridge.deferred_buf.capacity();
+            let ev_cap = bridge.evict_candidates_buf.capacity();
+            let mut scratch_evicted = Vec::with_capacity(8);
+            for _ in 0..64 {
+                scratch_evicted.clear();
+                let _ = bridge.pump_with_budget(&mut loader, 100, &mut scratch_evicted);
+                assert_eq!(bridge.completions_buf.capacity(), comp_cap);
+                assert_eq!(bridge.deferred_buf.capacity(), def_cap);
+                assert_eq!(bridge.evict_candidates_buf.capacity(), ev_cap);
+            }
+            let resident: Vec<u64> = (1..=6u64).filter(|&id| bridge.is_resident(id)).collect();
+            (outcomes, evicted, resident, bridge.stats())
+        };
+
+        let run_a = run_replay();
+        let run_b = run_replay();
+        assert_eq!(run_a, run_b, "deterministic replay must be bit-exact across runs");
+        assert!(run_a.3.bytes_resident <= 200);
+        assert!(run_a.3.evictions >= 1);
+    }
+
+    #[test]
+    fn fault_storage_pager_traits_separate_native_mmap_and_sexos_syscall90() {
+        // 1. Unbound native & SexOS pagers must explicitly report UnsupportedBackend (zero fake I/O).
+        let mut unbound_native = UnboundNativeSsdMmapPager;
+        assert_eq!(
+            unbound_native.capabilities().backend,
+            FaultStorageBackendKind::NativeSsdMmap
+        );
+        assert!(matches!(
+            unbound_native.submit_mmap_region(sized_req(1, 1, 10, 4096)),
+            Err(FaultStorageContractError::UnsupportedBackend {
+                backend: FaultStorageBackendKind::NativeSsdMmap,
+                ..
+            })
+        ));
+        assert_eq!(
+            unbound_native.submit(sized_req(1, 1, 10, 4096)),
+            Err(FaultLoadSubmitError::Rejected {
+                code: FAULT_ERR_BACKEND_UNSUPPORTED,
+            })
+        );
+
+        let mut unbound_s90 = UnboundSexOsSyscall90Pager;
+        assert_eq!(UnboundSexOsSyscall90Pager::SYSCALL_NR, 90);
+        assert_eq!(
+            unbound_s90.capabilities().backend,
+            FaultStorageBackendKind::SexOsSyscall90Direct
+        );
+        let desc = Syscall90PageDescriptor::from_request(sized_req(2, 1, 50, 4096), 8192);
+        assert!(matches!(
+            unbound_s90.submit_syscall90_dma(desc),
+            Err(FaultStorageContractError::UnsupportedBackend {
+                backend: FaultStorageBackendKind::SexOsSyscall90Direct,
+                ..
+            })
+        ));
+
+        // 2. Bound test implementations verify alignment, zero-byte, and max-transfer validation.
+        struct MockNativeMmap(InMemoryAsyncFaultLoader);
+        impl GeometryFaultLoader for MockNativeMmap {
+            fn submit(&mut self, request: FaultLoadRequest) -> Result<u64, FaultLoadSubmitError> {
+                self.0.submit(request)
+            }
+            fn poll_completions(&mut self, out: &mut Vec<FaultLoadCompletion>) {
+                self.0.poll_completions(out);
+            }
+        }
+        impl NativeSsdMmapPager for MockNativeMmap {
+            fn capabilities(&self) -> FaultStorageCapabilities {
+                FaultStorageCapabilities {
+                    backend: FaultStorageBackendKind::NativeSsdMmap,
+                    max_queue_depth: 4,
+                    max_transfer_bytes: 64 * 1024,
+                    alignment_bytes: 4096,
+                    supports_zero_copy_vram_dma: false,
+                }
+            }
+        }
+
+        struct MockSexOsS90 {
+            inner: InMemoryAsyncFaultLoader,
+            submitted_descriptors: Vec<Syscall90PageDescriptor>,
+        }
+        impl GeometryFaultLoader for MockSexOsS90 {
+            fn submit(&mut self, request: FaultLoadRequest) -> Result<u64, FaultLoadSubmitError> {
+                self.inner.submit(request)
+            }
+            fn poll_completions(&mut self, out: &mut Vec<FaultLoadCompletion>) {
+                self.inner.poll_completions(out);
+            }
+        }
+        impl SexOsSyscall90Pager for MockSexOsS90 {
+            fn capabilities(&self) -> FaultStorageCapabilities {
+                FaultStorageCapabilities {
+                    backend: FaultStorageBackendKind::SexOsSyscall90Direct,
+                    max_queue_depth: 4,
+                    max_transfer_bytes: 64 * 1024,
+                    alignment_bytes: 4096,
+                    supports_zero_copy_vram_dma: true,
+                }
+            }
+            fn submit_syscall90_descriptor(
+                &mut self,
+                descriptor: Syscall90PageDescriptor,
+            ) -> Result<u64, FaultLoadSubmitError> {
+                self.submitted_descriptors.push(descriptor);
+                self.inner.submit(descriptor.as_fault_request())
+            }
+        }
+
+        let mut native = MockNativeMmap(InMemoryAsyncFaultLoader::with_capacity(4));
+        assert_eq!(
+            native.submit_mmap_region(FaultLoadRequest {
+                region_id: 1,
+                storage_offset: 123,
+                byte_len: 4096,
+                epoch: 1,
+                priority: 10,
+            }),
+            Err(FaultStorageContractError::UnalignedOffset {
+                offset: 123,
+                alignment: 4096,
+            })
+        );
+        assert_eq!(
+            native.submit_mmap_region(sized_req(1, 1, 10, 0)),
+            Err(FaultStorageContractError::ZeroByteTransfer)
+        );
+        assert_eq!(
+            native.submit_mmap_region(sized_req(1, 1, 10, 128 * 1024)),
+            Err(FaultStorageContractError::TransferTooLarge {
+                byte_len: 128 * 1024,
+                max_bytes: 64 * 1024,
+            })
+        );
+        assert_eq!(native.submit_mmap_region(sized_req(1, 1, 10, 4096)), Ok(1));
+
+        let mut s90 = MockSexOsS90 {
+            inner: InMemoryAsyncFaultLoader::with_capacity(4),
+            submitted_descriptors: Vec::new(),
+        };
+        assert_eq!(
+            s90.submit_syscall90_dma(Syscall90PageDescriptor::from_request(
+                sized_req(2, 1, 50, 4096),
+                512,
+            )),
+            Err(FaultStorageContractError::UnalignedOffset {
+                offset: 512,
+                alignment: 4096,
+            })
+        );
+        let expected_desc = Syscall90PageDescriptor::from_request(sized_req(2, 1, 50, 4096), 16_384);
+        assert_eq!(s90.submit_syscall90_dma(expected_desc), Ok(1));
+        assert_eq!(s90.submitted_descriptors, vec![expected_desc]);
+        assert_eq!(s90.submitted_descriptors[0].vram_ring_offset, 16_384);
+    }
+
+    #[test]
+    fn fault_ring_backpressure_preserves_in_flight_slot_and_caps_same_version_requeue() {
+        let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 1024,
+            max_in_flight: 4,
+            max_retries: 2,
+            base_backoff_frames: 2,
+            max_backoff_frames: 8,
+        })
+        .with_max_queued_faults(1);
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(4);
+
+        // Case 1: Region 10 is actively in-flight at epoch 1, then superseded by queued epoch 2
+        // (status becomes Pending while queue.regions[&10].in_flight stays true). Displacing
+        // that queued epoch 2 with higher-priority region 20 must NOT remove region 10's slot
+        // or orphan its in-flight handle.
+        assert!(bridge.push_slot_fault(MeshId(10), 0, sized_req(10, 1, 20, 128)));
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        assert!(bridge.push_slot_fault(MeshId(10), 0, sized_req(10, 2, 10, 128)));
+        assert_eq!(bridge.stats().queue_depth, 1);
+
+        // Higher-priority region 20 displaces region 10's queued epoch 2.
+        assert!(bridge.push_slot_fault(MeshId(20), 0, sized_req(20, 1, 90, 128)));
+        assert_eq!(bridge.stats().queue_depth, 1);
+        assert_eq!(bridge.stats().queue_drops, 1);
+        // Region 10's slot must still exist with InFlight status for epoch 1!
+        assert!(matches!(
+            bridge.slot_status(10),
+            Some(SlotSnapshot {
+                key,
+                status: SlotResidencyStatus::InFlight { .. },
+            }) if key == StreamingSlotKey::new(10, MeshId(10), 1, 0)
+        ));
+        // Completing the stale epoch 1 handle drains cleanly without panics or leaks.
+        loader.complete_all(None);
+        let r_stale = bridge.pump(&mut loader);
+        assert_eq!(r_stale.stale_dropped, 1);
+        assert_eq!(r_stale.pump.submitted, 1); // region 20 submits cleanly
+        loader.complete_all(None);
+        assert_eq!(bridge.pump(&mut loader).pump.completed, 1);
+        assert!(bridge.is_resident(20));
+
+        // Case 2: Equal-version re-queue on an existing non-queued, non-resident, non-in-flight,
+        // non-exhausted slot must respect `max_queued_faults == 1` (never exceed cap!).
+        let k_ep1 = StreamingSlotKey::new(30, MeshId(30), 1, 0);
+        let k_ep2 = StreamingSlotKey::new(30, MeshId(30), 2, 0);
+        assert!(bridge.push_slot_fault(MeshId(30), 0, sized_req(30, 1, 50, 128)));
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        loader.complete_all(None);
+        assert_eq!(bridge.pump(&mut loader).pump.completed, 1);
+        assert_eq!(bridge.resident_key(30), Some(k_ep1));
+
+        // Create defensive non-queued, non-exhausted Pending slot at epoch 2 (same pattern as
+        // eviction on a defensive pending-newer slot) while queue is already full with region 40.
+        let slot30 = bridge.slots.get_mut(&30).expect("slot 30 exists");
+        slot30.desired_key = k_ep2;
+        slot30.resident_key = None;
+        slot30.exhausted = false;
+        slot30.status = SlotResidencyStatus::Pending {
+            retry_count: 1,
+            next_retry_frame: 100,
+        };
+        assert!(bridge.push_slot_fault(MeshId(40), 0, sized_req(40, 1, 80, 128)));
+        assert_eq!(bridge.stats().queue_depth, 1);
+
+        // Lower-priority equal-version re-queue for region 30 must be dropped by cap (queue stays 1).
+        assert!(!bridge.push_slot_fault(MeshId(30), 0, sized_req(30, 2, 20, 128)));
+        assert_eq!(bridge.stats().queue_depth, 1);
+        assert_eq!(bridge.stats().queue_drops, 2);
+
+        // Higher-priority equal-version re-queue for region 30 displaces region 40 (queue stays 1).
+        assert!(bridge.push_slot_fault(MeshId(30), 0, sized_req(30, 2, 95, 128)));
+        assert_eq!(bridge.stats().queue_depth, 1);
+        assert_eq!(bridge.stats().queue_drops, 3);
+
+        // Case 3: Retry re-enqueue in handle_transfer_failure must respect max_queued_faults == 1.
+        let mut retry_bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 1024,
+            max_in_flight: 1,
+            max_retries: 2,
+            base_backoff_frames: 1,
+            max_backoff_frames: 4,
+        })
+        .with_max_queued_faults(1);
+        let mut retry_loader = InMemoryAsyncFaultLoader::with_capacity(1);
+        // Submit low-priority region 50 (prio 10), then saturate queue with high-priority region 51 (prio 90).
+        assert!(retry_bridge.push_slot_fault(MeshId(50), 0, sized_req(50, 1, 10, 128)));
+        assert_eq!(retry_bridge.pump(&mut retry_loader).pump.submitted, 1);
+        assert!(retry_bridge.push_slot_fault(MeshId(51), 0, sized_req(51, 1, 90, 128)));
+        assert_eq!(retry_bridge.stats().queue_depth, 1);
+        // Region 50 fails while queue is full with higher-priority region 51: retry must be dropped
+        // under backpressure (queue_depth stays <= 1, queue_drops increments!).
+        retry_loader.fail_next(0xE50);
+        let r_fail = retry_bridge.pump(&mut retry_loader);
+        assert_eq!(r_fail.pump.failed, 1);
+        assert_eq!(r_fail.retries_scheduled, 0);
+        assert!(retry_bridge.stats().queue_depth <= 1);
+        assert_eq!(retry_bridge.stats().queue_drops, 1);
+
+        // Case 4: Repeated victim displacement under stalled loader compacts queue.heap (bounded growth).
+        let mut heap_bridge = SceneFaultRingBridge::new(FaultBridgeConfig::default())
+            .with_max_queued_faults(1);
+        for i in 1..=200u64 {
+            assert!(heap_bridge.push_slot_fault(MeshId(i), 0, sized_req(i, 1, i as u32, 64)));
+        }
+        assert_eq!(heap_bridge.stats().queue_depth, 1);
+        assert_eq!(heap_bridge.stats().queue_drops, 199);
+        assert!(
+            heap_bridge.queue.heap.len() <= 17,
+            "stale HeapItems must be compacted (got len={})",
+            heap_bridge.queue.heap.len()
         );
     }
 }

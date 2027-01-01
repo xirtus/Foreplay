@@ -135,26 +135,45 @@ fn sack() -> Mesh {
         env!("CARGO_MANIFEST_DIR"),
         "/../foreplay-player/src/bin/rainline/data/trashbag_1k.glb"
     );
-    let glb = gltf::Gltf::open(path).expect("Rainline sack");
-    let blob = glb.blob.as_deref().unwrap();
-    let part = glb.meshes().next().unwrap().primitives().next().unwrap();
+    let bytes = std::fs::read(path).expect("read Rainline sack");
+    sack_from_glb_bytes(&bytes).expect("Rainline sack")
+}
+
+fn sack_from_glb_bytes(bytes: &[u8]) -> Result<Mesh, String> {
+    let glb = foreplay_assets::parse_gltf_from_slice_checked(bytes).map_err(|e| e.to_string())?;
+    let blob = glb
+        .blob
+        .as_deref()
+        .ok_or("Rainline sack GLB has no binary chunk")?;
+    let part = glb
+        .meshes()
+        .next()
+        .and_then(|m| m.primitives().next())
+        .ok_or("Rainline sack GLB has no mesh primitive")?;
     let source = part
         .material()
         .pbr_metallic_roughness()
         .base_color_texture()
-        .unwrap()
+        .ok_or("Rainline sack GLB has no base color texture")?
         .texture()
         .source();
     let gltf::image::Source::View { view, .. } = source.source() else {
-        unreachable!()
+        return Err("Rainline sack base color texture must use a GLB buffer view".into());
     };
-    let map = image::load_from_memory(&blob[view.offset()..view.offset() + view.length()])
-        .unwrap()
+    let end = view
+        .offset()
+        .checked_add(view.length())
+        .ok_or("Rainline sack image buffer view overflows")?;
+    let slice = blob
+        .get(view.offset()..end)
+        .ok_or("Rainline sack image buffer view out of bounds")?;
+    let map = image::load_from_memory(slice)
+        .map_err(|e| format!("decode Rainline sack texture: {e}"))?
         .to_rgb8();
     let reader = part.reader(|_| Some(blob));
     let positions = reader
         .read_positions()
-        .unwrap()
+        .ok_or("Rainline sack primitive has no positions")?
         .map(Vec3::from)
         .collect::<Vec<_>>();
     let top = positions.iter().map(|p| p.y).fold(f32::MIN, f32::max);
@@ -168,10 +187,12 @@ fn sack() -> Mesh {
     knot /= n as f32;
     knot.y = top;
     let mut mesh = Mesh::default();
-    for (p, [u, v]) in positions
-        .into_iter()
-        .zip(reader.read_tex_coords(0).unwrap().into_f32())
-    {
+    for (p, [u, v]) in positions.into_iter().zip(
+        reader
+            .read_tex_coords(0)
+            .ok_or("Rainline sack primitive has no tex coords")?
+            .into_f32(),
+    ) {
         let x = (u.clamp(0.0, 1.0) * (map.width() - 1) as f32).round() as u32;
         let y = (v.clamp(0.0, 1.0) * (map.height() - 1) as f32).round() as u32;
         let c = map
@@ -180,8 +201,12 @@ fn sack() -> Mesh {
             .map(|v| (f32::from(v) / 255.0).powf(2.2));
         mesh.push((p - knot) * (0.45 / (top - bottom)), c.into());
     }
-    mesh.tri = reader.read_indices().unwrap().into_u32().collect();
-    mesh
+    mesh.tri = reader
+        .read_indices()
+        .ok_or("Rainline sack primitive has no indices")?
+        .into_u32()
+        .collect();
+    Ok(mesh)
 }
 
 /// Export once per replay. The client can instance each prototype many times.
@@ -194,4 +219,32 @@ pub fn scenery(map: &GameMap) -> Value {
         "bag":sack().export(),
         "branch":branch().export()
     })
+}
+
+#[cfg(test)]
+mod glb_guard_tests {
+    use super::sack_from_glb_bytes;
+
+    fn minimal_glb(json: &[u8]) -> Vec<u8> {
+        let padded_len = (json.len() + 3) & !3;
+        let total_len = 12 + 8 + padded_len;
+        let mut out = Vec::with_capacity(total_len);
+        out.extend_from_slice(b"glTF");
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&(total_len as u32).to_le_bytes());
+        out.extend_from_slice(&(padded_len as u32).to_le_bytes());
+        out.extend_from_slice(b"JSON");
+        out.extend_from_slice(json);
+        out.resize(total_len, b' ');
+        out
+    }
+
+    #[test]
+    fn sack_rejects_malformed_total_len_underflow_without_panic() {
+        let mut bad = minimal_glb(br#"{"asset":{"version":"2.0"}}"#);
+        bad[8..12].copy_from_slice(&8u32.to_le_bytes());
+        let err = sack_from_glb_bytes(&bad)
+            .expect_err("total_len=8 < 12 must return Err without panicking");
+        assert!(err.contains("total_len"), "{err}");
+    }
 }

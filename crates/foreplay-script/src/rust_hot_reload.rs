@@ -17,6 +17,29 @@ use thiserror::Error;
 /// Stable C-ABI version for Foreplay Rust script dynamic plugins.
 pub const FOREPLAY_RUST_SCRIPT_ABI_VERSION: u32 = 1;
 
+/// Maximum number of exported property schemas accepted from a single plugin descriptor.
+pub const MAX_PLUGIN_SCHEMAS: usize = 4096;
+
+/// RAII guard that removes a copied shadow `.dylib`/`.so`/`.dll` if loading or validation fails.
+#[cfg(any(unix, windows))]
+struct ShadowFileGuard(Option<PathBuf>);
+
+#[cfg(any(unix, windows))]
+impl ShadowFileGuard {
+    fn disarm(&mut self) -> Option<PathBuf> {
+        self.0.take()
+    }
+}
+
+#[cfg(any(unix, windows))]
+impl Drop for ShadowFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Entry symbol exported by plugin dynamic libraries.
 pub const FOREPLAY_PLUGIN_ENTRY_SYMBOL: &[u8] = b"foreplay_rust_plugin_entry\0";
 
@@ -496,6 +519,9 @@ impl RustHotReloadHost {
         );
         let shadow_path = self.temp_dir.join(shadow_name);
         std::fs::copy(source_dylib_path, &shadow_path)?;
+        // Declared before `lib` so that on any early error return, `lib` drops first
+        // (releasing the OS handle) and then `shadow_guard` removes the copied file.
+        let mut shadow_guard = ShadowFileGuard(Some(shadow_path.clone()));
 
         // 4. Load the library from the shadow path
         // SAFETY: Loading a verified dynamic library from the shadow directory.
@@ -615,7 +641,7 @@ impl RustHotReloadHost {
 
         self.library = Some(lib);
         self.vtable = Some(vtable);
-        self.active_shadow_path = Some(shadow_path);
+        self.active_shadow_path = shadow_guard.disarm();
 
         Ok(report)
     }
@@ -647,7 +673,10 @@ impl RustHotReloadHost {
                 )
             };
             if res >= 0 {
-                // SAFETY: Buffer contains null-terminated JSON written by plugin.
+                if let Some(last) = buf.last_mut() {
+                    *last = 0;
+                }
+                // SAFETY: `buf` is guaranteed NUL-terminated at or before its last byte.
                 let cstr = unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) };
                 if let Ok(json_str) = cstr.to_str() {
                     let expected_type = self
@@ -766,7 +795,10 @@ impl RustHotReloadHost {
                         )
                     };
                     if res >= 0 {
-                        // SAFETY: Buffer contains null-terminated JSON written by plugin.
+                        if let Some(last) = buf.last_mut() {
+                            *last = 0;
+                        }
+                        // SAFETY: `buf` is guaranteed NUL-terminated at or before its last byte.
                         let cstr = unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) };
                         if let Ok(json_str) = cstr.to_str() {
                             let expected_type = self
@@ -818,10 +850,16 @@ impl Drop for RustHotReloadHost {
 fn parse_descriptor_schemas(
     desc: &RustPluginDescriptor,
 ) -> Result<Vec<ParsedPropertySchema>, RustHotReloadError> {
-    let mut schemas = Vec::with_capacity(desc.schema_count);
-    if desc.schema_count == 0 || desc.schemas.is_null() {
-        return Ok(schemas);
+    if desc.schema_count > MAX_PLUGIN_SCHEMAS {
+        return Err(RustHotReloadError::InvalidDescriptor(format!(
+            "schema_count {} exceeds maximum allowed ({MAX_PLUGIN_SCHEMAS})",
+            desc.schema_count
+        )));
     }
+    if desc.schema_count == 0 || desc.schemas.is_null() {
+        return Ok(Vec::new());
+    }
+    let mut schemas = Vec::with_capacity(desc.schema_count);
 
     for i in 0..desc.schema_count {
         // SAFETY: Pointer offset within the range [0..schema_count] guaranteed by descriptor.
@@ -990,4 +1028,174 @@ pub fn compile_rust_plugin_source_to_cdylib(
     _crate_name: &str,
 ) -> Result<PathBuf, RustHotReloadError> {
     Err(RustHotReloadError::UnsupportedPlatform)
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_descriptor_schemas_caps_schema_count() {
+        let bogus_over_cap = RustPluginDescriptor {
+            abi_version: FOREPLAY_RUST_SCRIPT_ABI_VERSION,
+            name: std::ptr::null(),
+            schema_count: MAX_PLUGIN_SCHEMAS + 1,
+            schemas: std::ptr::null(),
+        };
+        let err = parse_descriptor_schemas(&bogus_over_cap).unwrap_err();
+        assert!(matches!(err, RustHotReloadError::InvalidDescriptor(_)));
+
+        let bogus_max = RustPluginDescriptor {
+            abi_version: FOREPLAY_RUST_SCRIPT_ABI_VERSION,
+            name: std::ptr::null(),
+            schema_count: usize::MAX,
+            schemas: std::ptr::null(),
+        };
+        let err_max = parse_descriptor_schemas(&bogus_max).unwrap_err();
+        assert!(matches!(err_max, RustHotReloadError::InvalidDescriptor(_)));
+    }
+
+    #[test]
+    fn load_from_path_cleans_up_shadow_file_on_load_or_abi_error() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "foreplay_hotreload_cleanup_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // 1. Corrupt non-dylib file fails `Library::new` and must leave zero shadow copies behind.
+        let bad_dylib = temp_dir.join("not_a_dylib.bin");
+        std::fs::write(&bad_dylib, b"not a valid shared library").unwrap();
+
+        let mut host = RustHotReloadHost::new("cleanup_test", Some(temp_dir.clone()));
+        assert!(host.load_from_path(&bad_dylib).is_err());
+        assert!(host.active_shadow_path().is_none());
+        let leaked: Vec<_> = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("foreplay_hotreload_cleanup_test_")
+            })
+            .collect();
+        assert!(leaked.is_empty(), "shadow file leaked after Library::new err: {leaked:?}");
+
+        // 2. Compiled cdylib with mismatched ABI version must fail with AbiMismatch and delete shadow file.
+        let abi_bad_src = r#"
+static NAME: &[u8] = b"BadAbi\0";
+unsafe extern "C" fn desc() -> RustPluginDescriptor {
+    RustPluginDescriptor {
+        abi_version: 99,
+        name: NAME.as_ptr() as *const ::std::ffi::c_char,
+        schema_count: 0,
+        schemas: ::std::ptr::null(),
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTable {
+    ForeplayRustPluginVTable {
+        abi_version: 99,
+        descriptor: desc,
+        on_init: None,
+        on_ready: None,
+        on_update: None,
+        on_physics_update: None,
+        on_unload: None,
+        get_property_json: None,
+        set_property_json: None,
+    }
+}
+"#;
+        let abi_dylib =
+            compile_rust_plugin_source_to_cdylib(abi_bad_src, &temp_dir, "bad_abi_plugin")
+                .expect("compile bad ABI plugin");
+        let err = host.load_from_path(&abi_dylib).unwrap_err();
+        assert!(matches!(
+            err,
+            RustHotReloadError::AbiMismatch {
+                expected: FOREPLAY_RUST_SCRIPT_ABI_VERSION,
+                actual: 99
+            }
+        ));
+        assert!(host.active_shadow_path().is_none());
+        let leaked_after_abi: Vec<_> = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("foreplay_hotreload_cleanup_test_")
+            })
+            .collect();
+        assert!(
+            leaked_after_abi.is_empty(),
+            "shadow file leaked after AbiMismatch: {leaked_after_abi:?}"
+        );
+
+        // 3. Compiled cdylib whose get_property_json fills all 4096 bytes without NUL terminator.
+        let non_nul_src = r#"
+static NAME: &[u8] = b"NoNul\0";
+static PROP: &[u8] = b"blob\0";
+static DEF: &[u8] = b"\"ok\"\0";
+static SCHEMAS: [RustPropertySchema; 1] = [
+    RustPropertySchema {
+        name: PROP.as_ptr() as *const ::std::ffi::c_char,
+        prop_type: 4, // String
+        default_json: DEF.as_ptr() as *const ::std::ffi::c_char,
+    },
+];
+unsafe extern "C" fn desc() -> RustPluginDescriptor {
+    RustPluginDescriptor {
+        abi_version: 1,
+        name: NAME.as_ptr() as *const ::std::ffi::c_char,
+        schema_count: 1,
+        schemas: SCHEMAS.as_ptr(),
+    }
+}
+unsafe extern "C" fn fill_no_nul(
+    _ctx: *const RustScriptContext,
+    _key: *const ::std::ffi::c_char,
+    out_buf: *mut ::std::ffi::c_char,
+    max_len: usize,
+) -> i32 {
+    if max_len >= 2 {
+        // Fill entire buffer with non-NUL bytes (`"aaaa..."`) without writing trailing '\0'.
+        unsafe {
+            *out_buf = b'"' as ::std::ffi::c_char;
+            ::std::ptr::write_bytes(out_buf.add(1) as *mut u8, b'a', max_len - 1);
+        }
+    }
+    max_len as i32
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTable {
+    ForeplayRustPluginVTable {
+        abi_version: 1,
+        descriptor: desc,
+        on_init: None,
+        on_ready: None,
+        on_update: None,
+        on_physics_update: None,
+        on_unload: None,
+        get_property_json: Some(fill_no_nul),
+        set_property_json: None,
+    }
+}
+"#;
+        let non_nul_dylib =
+            compile_rust_plugin_source_to_cdylib(non_nul_src, &temp_dir, "non_nul_plugin")
+                .expect("compile non-NUL plugin");
+        let report = host.load_from_path(&non_nul_dylib).expect("load non-NUL plugin");
+        assert_eq!(report.generation, 3);
+        let node_id = NodeId::new(7, 1).unwrap();
+        host.bind_node(node_id, None);
+        // Must clamp last byte to NUL and return cleanly without UB/OOB read.
+        let val = host.get_property(node_id, "blob");
+        assert!(val.is_some());
+
+        drop(host);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

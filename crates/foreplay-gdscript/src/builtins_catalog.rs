@@ -3429,7 +3429,7 @@ pub fn eval_global_builtin(
         "float" => Some(Ok(IrValue::F64(f(0)))),
         "bool" => Some(Ok(IrValue::Bool(to_bool_arg(args, 0)))),
         "len" => match args.first() {
-            Some(IrValue::String(s)) => Some(Ok(IrValue::I64(s.len() as i64))),
+            Some(IrValue::String(s)) => Some(Ok(IrValue::I64(s.chars().count() as i64))),
             Some(IrValue::Array(a)) => Some(Ok(IrValue::I64(a.len() as i64))),
             Some(IrValue::Map(m)) => Some(Ok(IrValue::I64(m.len() as i64))),
             _ => Some(Ok(IrValue::I64(0))),
@@ -3494,6 +3494,19 @@ pub fn eval_global_builtin(
 /// Maximum element count accepted by `Array.resize()` to prevent untrusted
 /// scripts from triggering OOM aborts (e.g. `arr.resize(1 << 40)`).
 pub const MAX_ARRAY_RESIZE_LEN: usize = 1_048_576;
+
+/// Maximum output byte length accepted by `String.repeat()` to prevent untrusted
+/// scripts from triggering OOM aborts (e.g. `"a".repeat(1_000_000_000)`).
+pub const MAX_STRING_REPEAT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Returns the UTF-8 byte offset of the `char_idx`-th Unicode scalar value in `s`,
+/// or `s.len()` when `char_idx` is at or past the end of `s`.
+#[inline]
+fn char_idx_to_byte(s: &str, char_idx: usize) -> usize {
+    s.char_indices()
+        .nth(char_idx)
+        .map_or(s.len(), |(byte_idx, _)| byte_idx)
+}
 
 #[inline]
 fn gd_variant_type_rank(val: &IrValue) -> u8 {
@@ -3777,7 +3790,7 @@ pub fn eval_method_ref(
 ) -> Option<Result<IrValue, String>> {
     match receiver {
         IrValue::String(s) => match method {
-            "length" => Some(Ok(IrValue::I64(s.len() as i64))),
+            "length" => Some(Ok(IrValue::I64(s.chars().count() as i64))),
             "is_empty" => Some(Ok(IrValue::Bool(s.is_empty()))),
             "to_upper" => Some(Ok(IrValue::String(s.to_uppercase()))),
             "to_lower" => Some(Ok(IrValue::String(s.to_lowercase()))),
@@ -3884,12 +3897,53 @@ pub fn eval_method_ref(
             }
             "find" => {
                 let pat = arg_cow_str(args, 0);
-                let idx = s.find(pat.as_ref()).map(|i| i as i64).unwrap_or(-1);
+                let from_raw = if args.len() > 1 {
+                    to_i64_arg(args, 1)
+                } else {
+                    0
+                };
+                if from_raw < 0 {
+                    return Some(Ok(IrValue::I64(-1)));
+                }
+                let from = usize::try_from(from_raw).unwrap_or(usize::MAX);
+                let Some(from_byte) = (if from == 0 {
+                    Some(0)
+                } else {
+                    s.char_indices()
+                        .nth(from)
+                        .map(|(b, _)| b)
+                        .or_else(|| (s.chars().count() == from).then_some(s.len()))
+                }) else {
+                    return Some(Ok(IrValue::I64(-1)));
+                };
+                let idx = s[from_byte..]
+                    .find(pat.as_ref())
+                    .map(|rel_byte| {
+                        let rel_chars = s[from_byte..from_byte + rel_byte].chars().count();
+                        (from + rel_chars) as i64
+                    })
+                    .unwrap_or(-1);
                 Some(Ok(IrValue::I64(idx)))
             }
             "rfind" => {
                 let pat = arg_cow_str(args, 0);
-                let idx = s.rfind(pat.as_ref()).map(|i| i as i64).unwrap_or(-1);
+                let from_raw = if args.len() > 1 {
+                    to_i64_arg(args, 1)
+                } else {
+                    -1
+                };
+                let haystack = if from_raw < 0 {
+                    s.as_str()
+                } else {
+                    let from = usize::try_from(from_raw).unwrap_or(usize::MAX);
+                    let pat_chars = pat.chars().count();
+                    let end_byte = char_idx_to_byte(s, from.saturating_add(pat_chars));
+                    &s[..end_byte]
+                };
+                let idx = haystack
+                    .rfind(pat.as_ref())
+                    .map(|byte_idx| haystack[..byte_idx].chars().count() as i64)
+                    .unwrap_or(-1);
                 Some(Ok(IrValue::I64(idx)))
             }
             "count" => {
@@ -3909,30 +3963,47 @@ pub fn eval_method_ref(
                 )))
             }
             "substr" => {
-                let from = to_i64_arg(args, 0).max(0) as usize;
+                let from = usize::try_from(to_i64_arg(args, 0).max(0)).unwrap_or(usize::MAX);
                 let len = if args.len() > 1 {
                     to_i64_arg(args, 1)
                 } else {
                     -1
                 };
-                if from >= s.len() {
+                let start_byte = char_idx_to_byte(s, from);
+                if start_byte >= s.len() || len == 0 {
                     Some(Ok(IrValue::String(String::new())))
                 } else if len < 0 {
-                    Some(Ok(IrValue::String(s[from..].to_string())))
+                    Some(Ok(IrValue::String(s[start_byte..].to_string())))
                 } else {
-                    let end = (from + len as usize).min(s.len());
-                    Some(Ok(IrValue::String(s[from..end].to_string())))
+                    let tail = &s[start_byte..];
+                    let take_chars = usize::try_from(len).unwrap_or(usize::MAX);
+                    let rel_end = char_idx_to_byte(tail, take_chars);
+                    Some(Ok(IrValue::String(tail[..rel_end].to_string())))
                 }
             }
             "left" => {
-                let len = to_i64_arg(args, 0).max(0) as usize;
-                let end = len.min(s.len());
-                Some(Ok(IrValue::String(s[..end].to_string())))
+                let raw = to_i64_arg(args, 0);
+                let keep = if raw >= 0 {
+                    usize::try_from(raw).unwrap_or(usize::MAX)
+                } else {
+                    let char_len = s.chars().count();
+                    let drop = usize::try_from(raw.unsigned_abs()).unwrap_or(usize::MAX);
+                    char_len.saturating_sub(drop)
+                };
+                let end_byte = char_idx_to_byte(s, keep);
+                Some(Ok(IrValue::String(s[..end_byte].to_string())))
             }
             "right" => {
-                let len = to_i64_arg(args, 0).max(0) as usize;
-                let start = s.len().saturating_sub(len);
-                Some(Ok(IrValue::String(s[start..].to_string())))
+                let raw = to_i64_arg(args, 0);
+                let char_len = s.chars().count();
+                let keep = if raw >= 0 {
+                    usize::try_from(raw).unwrap_or(usize::MAX).min(char_len)
+                } else {
+                    let drop = usize::try_from(raw.unsigned_abs()).unwrap_or(usize::MAX);
+                    char_len.saturating_sub(drop)
+                };
+                let start_byte = char_idx_to_byte(s, char_len - keep);
+                Some(Ok(IrValue::String(s[start_byte..].to_string())))
             }
             "split" => {
                 let delim = arg_cow_str(args, 0);
@@ -3953,8 +4024,25 @@ pub fn eval_method_ref(
                 Some(Ok(IrValue::String(parts)))
             }
             "repeat" => {
-                let count = to_i64_arg(args, 0).max(0) as usize;
-                Some(Ok(IrValue::String(s.repeat(count))))
+                if let Some(IrValue::F64(f)) = args.first()
+                    && !f.is_finite()
+                {
+                    return Some(Err(format!("String.repeat() count {f} must be finite")));
+                }
+                let raw_count = to_i64_arg(args, 0);
+                if raw_count <= 0 {
+                    return Some(Ok(IrValue::String(String::new())));
+                }
+                let count = usize::try_from(raw_count).unwrap_or(usize::MAX);
+                match s.len().checked_mul(count) {
+                    Some(total_bytes) if total_bytes <= MAX_STRING_REPEAT_BYTES => {
+                        Some(Ok(IrValue::String(s.repeat(count))))
+                    }
+                    _ => Some(Err(format!(
+                        "String.repeat() output size ({} * {count} bytes) exceeds maximum allowed {MAX_STRING_REPEAT_BYTES} bytes",
+                        s.len()
+                    ))),
+                }
             }
             "reverse" => Some(Ok(IrValue::String(s.chars().rev().collect()))),
             "is_valid_int" => Some(Ok(IrValue::Bool(s.trim().parse::<i64>().is_ok()))),
@@ -4737,7 +4825,7 @@ mod tests {
             IrValue::F64(f64::INFINITY),
             IrValue::F64(f64::NEG_INFINITY),
         ] {
-            let res = eval_method(&mut arr, "resize", &[bad.clone()]);
+            let res = eval_method(&mut arr, "resize", std::slice::from_ref(&bad));
             assert!(
                 matches!(res, Some(Err(_))),
                 "expected resize({bad:?}) to error, got {res:?}"
@@ -4838,6 +4926,202 @@ mod tests {
                 &mut logs
             ),
             Some(Ok(IrValue::I64(i64::MIN)))
+        );
+    }
+
+    #[test]
+    fn string_builtins_multibyte_utf8_char_indexing_and_edge_cases() {
+        let hello = IrValue::String("héllo".into());
+        let jp = IrValue::String("日本語".into());
+        let emoji = IrValue::String("🎮🚀".into());
+        let emoji3 = IrValue::String("🎮🚀🎮".into());
+        let mut logs = Vec::new();
+
+        // length() and global len() return Unicode scalar counts.
+        assert_eq!(eval_method_ref(&hello, "length", &[]), Some(Ok(IrValue::I64(5))));
+        assert_eq!(eval_method_ref(&jp, "length", &[]), Some(Ok(IrValue::I64(3))));
+        assert_eq!(eval_method_ref(&emoji, "length", &[]), Some(Ok(IrValue::I64(2))));
+        assert_eq!(
+            eval_global_builtin("len", std::slice::from_ref(&hello), &mut logs),
+            Some(Ok(IrValue::I64(5)))
+        );
+        assert_eq!(
+            eval_global_builtin("len", std::slice::from_ref(&emoji), &mut logs),
+            Some(Ok(IrValue::I64(2)))
+        );
+
+        // left(): positive, negative (Godot 4 drops last |n| chars), zero, OOB, i64::MIN/MAX.
+        assert_eq!(
+            eval_method_ref(&hello, "left", &[IrValue::I64(2)]),
+            Some(Ok(IrValue::String("hé".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&jp, "left", &[IrValue::I64(1)]),
+            Some(Ok(IrValue::String("日".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&emoji, "left", &[IrValue::I64(1)]),
+            Some(Ok(IrValue::String("🎮".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "left", &[IrValue::I64(-1)]),
+            Some(Ok(IrValue::String("héll".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "left", &[IrValue::I64(-100)]),
+            Some(Ok(IrValue::String(String::new())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "left", &[IrValue::I64(i64::MIN)]),
+            Some(Ok(IrValue::String(String::new())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "left", &[IrValue::I64(i64::MAX)]),
+            Some(Ok(IrValue::String("héllo".into())))
+        );
+
+        // right(): positive, negative (Godot 4 drops first |n| chars), zero, OOB, i64::MIN/MAX.
+        assert_eq!(
+            eval_method_ref(&emoji, "right", &[IrValue::I64(1)]),
+            Some(Ok(IrValue::String("🚀".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&jp, "right", &[IrValue::I64(2)]),
+            Some(Ok(IrValue::String("本語".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "right", &[IrValue::I64(-2)]),
+            Some(Ok(IrValue::String("llo".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "right", &[IrValue::I64(-100)]),
+            Some(Ok(IrValue::String(String::new())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "right", &[IrValue::I64(i64::MIN)]),
+            Some(Ok(IrValue::String(String::new())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "right", &[IrValue::I64(i64::MAX)]),
+            Some(Ok(IrValue::String("héllo".into())))
+        );
+
+        // substr(): Unicode scalar start & len, negative start/len, OOB, overflow-safe.
+        assert_eq!(
+            eval_method_ref(&jp, "substr", &[IrValue::I64(0), IrValue::I64(1)]),
+            Some(Ok(IrValue::String("日".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "substr", &[IrValue::I64(1), IrValue::I64(2)]),
+            Some(Ok(IrValue::String("él".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&emoji, "substr", &[IrValue::I64(1), IrValue::I64(1)]),
+            Some(Ok(IrValue::String("🚀".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "substr", &[IrValue::I64(1)]),
+            Some(Ok(IrValue::String("éllo".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "substr", &[IrValue::I64(-5), IrValue::I64(2)]),
+            Some(Ok(IrValue::String("hé".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "substr", &[IrValue::I64(100), IrValue::I64(5)]),
+            Some(Ok(IrValue::String(String::new())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "substr", &[IrValue::I64(1), IrValue::I64(i64::MAX)]),
+            Some(Ok(IrValue::String("éllo".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "substr", &[IrValue::I64(i64::MAX), IrValue::I64(i64::MAX)]),
+            Some(Ok(IrValue::String(String::new())))
+        );
+
+        // find() / rfind(): return char indices, not UTF-8 byte offsets.
+        assert_eq!(
+            eval_method_ref(&hello, "find", &[IrValue::String("l".into())]),
+            Some(Ok(IrValue::I64(2)))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "find", &[IrValue::String("l".into()), IrValue::I64(3)]),
+            Some(Ok(IrValue::I64(3)))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "find", &[IrValue::String("l".into()), IrValue::I64(-1)]),
+            Some(Ok(IrValue::I64(-1)))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "find", &[IrValue::String("l".into()), IrValue::I64(99)]),
+            Some(Ok(IrValue::I64(-1)))
+        );
+        assert_eq!(
+            eval_method_ref(&emoji, "find", &[IrValue::String("🚀".into())]),
+            Some(Ok(IrValue::I64(1)))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "rfind", &[IrValue::String("l".into())]),
+            Some(Ok(IrValue::I64(3)))
+        );
+        assert_eq!(
+            eval_method_ref(&hello, "rfind", &[IrValue::String("l".into()), IrValue::I64(2)]),
+            Some(Ok(IrValue::I64(2)))
+        );
+        assert_eq!(
+            eval_method_ref(&emoji3, "rfind", &[IrValue::String("🎮".into())]),
+            Some(Ok(IrValue::I64(2)))
+        );
+    }
+
+    #[test]
+    fn string_repeat_enforces_oom_byte_cap() {
+        let a = IrValue::String("a".into());
+        let emoji = IrValue::String("🚀".into());
+        let empty = IrValue::String(String::new());
+
+        // Huge, overflowing, and non-finite counts return clean Err without OOM.
+        for bad in [
+            IrValue::I64(1_000_000_000),
+            IrValue::I64((MAX_STRING_REPEAT_BYTES as i64) + 1),
+            IrValue::I64(i64::MAX),
+            IrValue::F64(f64::INFINITY),
+            IrValue::F64(f64::NEG_INFINITY),
+            IrValue::F64(f64::NAN),
+        ] {
+            assert!(
+                matches!(
+                    eval_method_ref(&a, "repeat", std::slice::from_ref(&bad)),
+                    Some(Err(_))
+                ),
+                "expected String.repeat({bad:?}) to error"
+            );
+        }
+
+        // Multi-byte string checks total output bytes (4 bytes/char).
+        let over_emoji = (MAX_STRING_REPEAT_BYTES / 4) as i64 + 1;
+        assert!(matches!(
+            eval_method_ref(&emoji, "repeat", &[IrValue::I64(over_emoji)]),
+            Some(Err(_))
+        ));
+
+        // Exact cap, small counts, zero, negative, and empty string succeed cleanly.
+        assert_eq!(
+            eval_method_ref(&a, "repeat", &[IrValue::I64(3)]),
+            Some(Ok(IrValue::String("aaa".into())))
+        );
+        assert_eq!(
+            eval_method_ref(&a, "repeat", &[IrValue::I64(0)]),
+            Some(Ok(IrValue::String(String::new())))
+        );
+        assert_eq!(
+            eval_method_ref(&a, "repeat", &[IrValue::I64(-10)]),
+            Some(Ok(IrValue::String(String::new())))
+        );
+        assert_eq!(
+            eval_method_ref(&empty, "repeat", &[IrValue::I64(1_000_000_000)]),
+            Some(Ok(IrValue::String(String::new())))
         );
     }
 }
