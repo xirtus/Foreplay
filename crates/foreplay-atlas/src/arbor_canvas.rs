@@ -638,43 +638,44 @@ impl ArborSectorLeaseCoordinator {
         cmd: &EditorCommand,
         staged: &mut IrScene,
     ) -> Result<(), ArborLeaseError> {
-        match cmd {
-            EditorCommand::Batch { commands, .. } => {
-                for inner in commands {
-                    self.validate_and_apply_staged(agent_id, inner, staged)?;
-                }
-                Ok(())
-            }
-            EditorCommand::InsertNode { node } => {
-                let Some(parent_id) = node.parent else {
-                    return Err(LeaseError::UnauthorizedMutation {
-                        agent_id: agent_id.to_string(),
-                        affected_node: node.id,
+        let mut stack = vec![cmd];
+        while let Some(cur) = stack.pop() {
+            match cur {
+                EditorCommand::Batch { commands, .. } => {
+                    for inner in commands.iter().rev() {
+                        stack.push(inner);
                     }
-                    .into());
-                };
-                // Verify parent belongs to agent_id's leased subtree using SubtreeLeaseManager.
-                let parent_probe = EditorCommand::SetProperty {
-                    node_id: parent_id,
-                    key: "__lease_probe".into(),
-                    old_value: None,
-                    new_value: None,
-                };
-                self.subtree_leases
-                    .check_command_allowed(agent_id, &parent_probe, staged)?;
-                cmd.apply(staged)
-                    .map_err(|e| CanvasError::IrFailed(e.to_string()))?;
-                Ok(())
-            }
-            other => {
-                self.subtree_leases
-                    .check_command_allowed(agent_id, other, staged)?;
-                other
-                    .apply(staged)
-                    .map_err(|e| CanvasError::IrFailed(e.to_string()))?;
-                Ok(())
+                }
+                EditorCommand::InsertNode { node } => {
+                    let Some(parent_id) = node.parent else {
+                        return Err(LeaseError::UnauthorizedMutation {
+                            agent_id: agent_id.to_string(),
+                            affected_node: node.id,
+                        }
+                        .into());
+                    };
+                    // Verify parent belongs to agent_id's leased subtree using SubtreeLeaseManager.
+                    let parent_probe = EditorCommand::SetProperty {
+                        node_id: parent_id,
+                        key: "__lease_probe".into(),
+                        old_value: None,
+                        new_value: None,
+                    };
+                    self.subtree_leases
+                        .check_command_allowed(agent_id, &parent_probe, staged)?;
+                    cur.apply(staged)
+                        .map_err(|e| CanvasError::IrFailed(e.to_string()))?;
+                }
+                other => {
+                    self.subtree_leases
+                        .check_command_allowed(agent_id, other, staged)?;
+                    other
+                        .apply(staged)
+                        .map_err(|e| CanvasError::IrFailed(e.to_string()))?;
+                }
             }
         }
+        Ok(())
     }
 }
 

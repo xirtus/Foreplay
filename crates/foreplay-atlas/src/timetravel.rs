@@ -68,9 +68,11 @@ impl Default for TimeTravelAtlasRecorder {
 impl TimeTravelAtlasRecorder {
     /// Creates a recorder with a maximum frame capacity (default 600 frames = 10s at 60Hz).
     pub fn new(max_capacity: usize) -> Self {
+        const MAX_INITIAL_PREALLOC: usize = 4096;
+        let max_capacity = max_capacity.max(10);
         Self {
-            frames: VecDeque::with_capacity(max_capacity),
-            max_capacity: max_capacity.max(10),
+            frames: VecDeque::with_capacity(max_capacity.min(MAX_INITIAL_PREALLOC)),
+            max_capacity,
             pulse_index: BTreeMap::new(),
         }
     }
@@ -348,38 +350,42 @@ impl SubtreeLeaseManager {
 
     /// Collects all nodes directly affected by an `EditorCommand`.
     fn collect_affected_nodes(cmd: &EditorCommand) -> Vec<NodeId> {
-        match cmd {
-            EditorCommand::InsertNode { node } => vec![node.id],
-            EditorCommand::RemoveNode { node } => vec![node.id],
-            EditorCommand::SetProperty { node_id, .. } => vec![*node_id],
-            EditorCommand::TuneFeelSpec { .. } => vec![],
-            EditorCommand::RenameNode { node_id, .. } => vec![*node_id],
-            EditorCommand::ReparentNode {
-                node_id,
-                new_parent,
-                ..
-            } => {
-                let mut v = vec![*node_id];
-                if let Some(p) = new_parent {
-                    v.push(*p);
+        let mut affected = Vec::new();
+        let mut stack = vec![cmd];
+        while let Some(cur) = stack.pop() {
+            match cur {
+                EditorCommand::InsertNode { node } | EditorCommand::RemoveNode { node } => {
+                    affected.push(node.id);
                 }
-                v
-            }
-            EditorCommand::ConnectSignal { connection } => {
-                vec![connection.from_node, connection.to_node]
-            }
-            EditorCommand::DisconnectSignal { connection } => {
-                vec![connection.from_node, connection.to_node]
-            }
-            EditorCommand::SetGroups { node_id, .. } => vec![*node_id],
-            EditorCommand::Batch { commands, .. } => {
-                let mut v = Vec::new();
-                for c in commands {
-                    v.extend(Self::collect_affected_nodes(c));
+                EditorCommand::SetProperty { node_id, .. }
+                | EditorCommand::RenameNode { node_id, .. }
+                | EditorCommand::SetGroups { node_id, .. } => {
+                    affected.push(*node_id);
                 }
-                v
+                EditorCommand::TuneFeelSpec { .. } => {}
+                EditorCommand::ReparentNode {
+                    node_id,
+                    new_parent,
+                    ..
+                } => {
+                    affected.push(*node_id);
+                    if let Some(p) = new_parent {
+                        affected.push(*p);
+                    }
+                }
+                EditorCommand::ConnectSignal { connection }
+                | EditorCommand::DisconnectSignal { connection } => {
+                    affected.push(connection.from_node);
+                    affected.push(connection.to_node);
+                }
+                EditorCommand::Batch { commands, .. } => {
+                    for c in commands.iter().rev() {
+                        stack.push(c);
+                    }
+                }
             }
         }
+        affected
     }
 
     /// Verifies whether `agent_id` is authorized to execute `cmd` against `scene`.
@@ -433,5 +439,17 @@ impl SubtreeLeaseManager {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn huge_max_capacity_does_not_oom_preallocate() {
+        let recorder = TimeTravelAtlasRecorder::new(usize::MAX);
+        assert_eq!(recorder.max_capacity(), usize::MAX);
+        assert!(recorder.is_empty());
     }
 }
