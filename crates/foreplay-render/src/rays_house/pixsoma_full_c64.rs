@@ -1782,9 +1782,11 @@ fn cs_stem(@builtin(global_invocation_id) gid: vec3<u32>) {
 /// Native `enable f16;` zero-spill `dw1 + pw1 + silu` and `dw2 + pw2 + FiLM + residual` compute
 /// shader pair (`cs_dw_pw1`, `cs_dw_pw2_film`) for `wgpu::Features::SHADER_F16` devices.
 ///
-/// Cuts register file pressure in half (`16 × vec4<f16>` accumulators) and replaces all software
-/// `c64_unpack2` / `c64_pack8` bit-twiddling with native hardware `vec4<f16>` loads, FMAs, and
-/// stores on the exact same `128 B/px` strip scratch buffers (`0 B` extra VRAM). Storage: `3/8`.
+/// Replaces all software `c64_unpack2` / `c64_pack8` bit-twiddling with native hardware
+/// `array<vec4<f16>>` loads and stores on the exact same `128 B/px` strip scratch buffers (`0 B`
+/// extra VRAM), while keeping depthwise and pointwise accumulation intermediates in `f32` so
+/// high-radiance features (`> 65,504` before pointwise reduction) never overflow to `Inf`/`NaN`.
+/// Storage buffers: `3/8`.
 pub const WGSL_PIXSOMA_FULL_C64_BLOCK_F16: &str = r#"
 enable f16;
 
@@ -1817,11 +1819,25 @@ fn w_scalar(idx: u32) -> f32 {
     return weights[idx >> 2u][idx & 3u];
 }
 
-fn c64_silu4_to_f16(v_h: vec4<f16>) -> vec4<f16> {
-    let v = vec4<f32>(v_h);
-    let vc = clamp(v, vec4<f32>(-15.0), vec4<f32>(15.0));
-    let y = v / (vec4<f32>(1.0) + exp(-vc));
-    return vec4<f16>(clamp(y, vec4<f32>(-F16_MAX), vec4<f32>(F16_MAX)));
+fn c64_sanitize4(v: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(
+        select(0.0, v.x, (bitcast<u32>(v.x) & 0x7f800000u) != 0x7f800000u),
+        select(0.0, v.y, (bitcast<u32>(v.y) & 0x7f800000u) != 0x7f800000u),
+        select(0.0, v.z, (bitcast<u32>(v.z) & 0x7f800000u) != 0x7f800000u),
+        select(0.0, v.w, (bitcast<u32>(v.w) & 0x7f800000u) != 0x7f800000u),
+    );
+}
+
+fn c64_clamp_f16(v: vec4<f32>) -> vec4<f16> {
+    let clean = c64_sanitize4(v);
+    return vec4<f16>(clamp(clean, vec4<f32>(-F16_MAX), vec4<f32>(F16_MAX)));
+}
+
+fn c64_silu4_to_f16(v: vec4<f32>) -> vec4<f16> {
+    let clean = c64_sanitize4(v);
+    let vc = clamp(clean, vec4<f32>(-15.0), vec4<f32>(15.0));
+    let y = clean / (vec4<f32>(1.0) + exp(-vc));
+    return c64_clamp_f16(y);
 }
 
 fn c64_tanh(x: f32) -> f32 {
@@ -1831,13 +1847,12 @@ fn c64_tanh(x: f32) -> f32 {
     return select(-t, t, xc >= 0.0);
 }
 
-fn dot8_row_f16(d0: vec4<f16>, d1: vec4<f16>, pw_vbase: u32, oc: u32, ig: u32) -> f16 {
+fn dot8_row(d0: vec4<f32>, d1: vec4<f32>, pw_vbase: u32, oc: u32, ig: u32) -> f32 {
     let row = pw_vbase + oc * 16u + ig * 2u;
-    return dot(d0, vec4<f16>(weights[row])) + dot(d1, vec4<f16>(weights[row + 1u]));
+    return dot(d0, weights[row]) + dot(d1, weights[row + 1u]);
 }
 
-fn film_silu4_f32(v_h: vec4<f16>, film_w: u32, film_b: u32, oc_base: u32, lam: f32) -> vec4<f32> {
-    let v = vec4<f32>(v_h);
+fn film_silu4_f32(v: vec4<f32>, film_w: u32, film_b: u32, oc_base: u32, lam: f32) -> vec4<f32> {
     let g = vec4<f32>(
         1.0 + 0.25 * c64_tanh(w_scalar(film_w + oc_base + 0u) * lam + w_scalar(film_b + oc_base + 0u)),
         1.0 + 0.25 * c64_tanh(w_scalar(film_w + oc_base + 1u) * lam + w_scalar(film_b + oc_base + 1u)),
@@ -1850,28 +1865,24 @@ fn film_silu4_f32(v_h: vec4<f16>, film_w: u32, film_b: u32, oc_base: u32, lam: f
         0.1 * c64_tanh(w_scalar(film_w + 64u + oc_base + 2u) * lam + w_scalar(film_b + 64u + oc_base + 2u)),
         0.1 * c64_tanh(w_scalar(film_w + 64u + oc_base + 3u) * lam + w_scalar(film_b + 64u + oc_base + 3u)),
     );
-    let x = g * v + b;
+    let x = c64_sanitize4(g * v + b);
     let xc = clamp(x, vec4<f32>(-15.0), vec4<f32>(15.0));
     return x / (vec4<f32>(1.0) + exp(-xc));
 }
 
-fn c64_clamp_f16(v: vec4<f32>) -> vec4<f16> {
-    return vec4<f16>(clamp(v, vec4<f32>(-F16_MAX), vec4<f32>(F16_MAX)));
-}
-
-fn dw3x3_global_f16(mx: i32, my: i32, wi: i32, hi: i32, w: u32, dw_w: u32, dw_b: u32, ig: u32) -> array<vec4<f16>, 2> {
+fn dw3x3_global_f16io(mx: i32, my: i32, wi: i32, hi: i32, w: u32, dw_w: u32, dw_b: u32, ig: u32) -> array<vec4<f32>, 2> {
     let c_base = ig * 8u;
-    var d0 = vec4<f16>(
-        f16(w_scalar(dw_b + c_base + 0u)),
-        f16(w_scalar(dw_b + c_base + 1u)),
-        f16(w_scalar(dw_b + c_base + 2u)),
-        f16(w_scalar(dw_b + c_base + 3u)),
+    var d0 = vec4<f32>(
+        w_scalar(dw_b + c_base + 0u),
+        w_scalar(dw_b + c_base + 1u),
+        w_scalar(dw_b + c_base + 2u),
+        w_scalar(dw_b + c_base + 3u),
     );
-    var d1 = vec4<f16>(
-        f16(w_scalar(dw_b + c_base + 4u)),
-        f16(w_scalar(dw_b + c_base + 5u)),
-        f16(w_scalar(dw_b + c_base + 6u)),
-        f16(w_scalar(dw_b + c_base + 7u)),
+    var d1 = vec4<f32>(
+        w_scalar(dw_b + c_base + 4u),
+        w_scalar(dw_b + c_base + 5u),
+        w_scalar(dw_b + c_base + 6u),
+        w_scalar(dw_b + c_base + 7u),
     );
     for (var ky: i32 = 0; ky < 3; ky = ky + 1) {
         let sy = my + ky - 1;
@@ -1885,26 +1896,26 @@ fn dw3x3_global_f16(mx: i32, my: i32, wi: i32, hi: i32, w: u32, dw_w: u32, dw_b:
                 continue;
             }
             let f_idx = (row_base + u32(sx)) * 16u + ig * 2u;
-            let t0 = feat_in[f_idx];
-            let t1 = feat_in[f_idx + 1u];
+            let t0 = vec4<f32>(feat_in[f_idx]);
+            let t1 = vec4<f32>(feat_in[f_idx + 1u]);
             let k = u32(ky * 3 + kx);
-            let w0 = vec4<f16>(
-                f16(w_scalar(dw_w + (c_base + 0u) * 9u + k)),
-                f16(w_scalar(dw_w + (c_base + 1u) * 9u + k)),
-                f16(w_scalar(dw_w + (c_base + 2u) * 9u + k)),
-                f16(w_scalar(dw_w + (c_base + 3u) * 9u + k)),
+            let w0 = vec4<f32>(
+                w_scalar(dw_w + (c_base + 0u) * 9u + k),
+                w_scalar(dw_w + (c_base + 1u) * 9u + k),
+                w_scalar(dw_w + (c_base + 2u) * 9u + k),
+                w_scalar(dw_w + (c_base + 3u) * 9u + k),
             );
-            let w1 = vec4<f16>(
-                f16(w_scalar(dw_w + (c_base + 4u) * 9u + k)),
-                f16(w_scalar(dw_w + (c_base + 5u) * 9u + k)),
-                f16(w_scalar(dw_w + (c_base + 6u) * 9u + k)),
-                f16(w_scalar(dw_w + (c_base + 7u) * 9u + k)),
+            let w1 = vec4<f32>(
+                w_scalar(dw_w + (c_base + 4u) * 9u + k),
+                w_scalar(dw_w + (c_base + 5u) * 9u + k),
+                w_scalar(dw_w + (c_base + 6u) * 9u + k),
+                w_scalar(dw_w + (c_base + 7u) * 9u + k),
             );
             d0 = fma(t0, w0, d0);
             d1 = fma(t1, w1, d1);
         }
     }
-    return array<vec4<f16>, 2>(d0, d1);
+    return array<vec4<f32>, 2>(d0, d1);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -1923,43 +1934,43 @@ fn cs_dw_pw1(@builtin(global_invocation_id) gid: vec3<u32>) {
     let wi = i32(w);
     let hi = i32(strip_h);
 
-    var a0 = vec4<f16>(weights[pw_b_v4 + 0u]);
-    var a1 = vec4<f16>(weights[pw_b_v4 + 1u]);
-    var a2 = vec4<f16>(weights[pw_b_v4 + 2u]);
-    var a3 = vec4<f16>(weights[pw_b_v4 + 3u]);
-    var a4 = vec4<f16>(weights[pw_b_v4 + 4u]);
-    var a5 = vec4<f16>(weights[pw_b_v4 + 5u]);
-    var a6 = vec4<f16>(weights[pw_b_v4 + 6u]);
-    var a7 = vec4<f16>(weights[pw_b_v4 + 7u]);
-    var a8 = vec4<f16>(weights[pw_b_v4 + 8u]);
-    var a9 = vec4<f16>(weights[pw_b_v4 + 9u]);
-    var a10 = vec4<f16>(weights[pw_b_v4 + 10u]);
-    var a11 = vec4<f16>(weights[pw_b_v4 + 11u]);
-    var a12 = vec4<f16>(weights[pw_b_v4 + 12u]);
-    var a13 = vec4<f16>(weights[pw_b_v4 + 13u]);
-    var a14 = vec4<f16>(weights[pw_b_v4 + 14u]);
-    var a15 = vec4<f16>(weights[pw_b_v4 + 15u]);
+    var a0 = weights[pw_b_v4 + 0u];
+    var a1 = weights[pw_b_v4 + 1u];
+    var a2 = weights[pw_b_v4 + 2u];
+    var a3 = weights[pw_b_v4 + 3u];
+    var a4 = weights[pw_b_v4 + 4u];
+    var a5 = weights[pw_b_v4 + 5u];
+    var a6 = weights[pw_b_v4 + 6u];
+    var a7 = weights[pw_b_v4 + 7u];
+    var a8 = weights[pw_b_v4 + 8u];
+    var a9 = weights[pw_b_v4 + 9u];
+    var a10 = weights[pw_b_v4 + 10u];
+    var a11 = weights[pw_b_v4 + 11u];
+    var a12 = weights[pw_b_v4 + 12u];
+    var a13 = weights[pw_b_v4 + 13u];
+    var a14 = weights[pw_b_v4 + 14u];
+    var a15 = weights[pw_b_v4 + 15u];
 
     for (var ig: u32 = 0u; ig < 8u; ig = ig + 1u) {
-        let d = dw3x3_global_f16(mx, my, wi, hi, w, dw_w, dw_b, ig);
+        let d = dw3x3_global_f16io(mx, my, wi, hi, w, dw_w, dw_b, ig);
         let d0 = d[0];
         let d1 = d[1];
-        a0 = a0 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 0u, ig), dot8_row_f16(d0, d1, pw_w_v4, 1u, ig), dot8_row_f16(d0, d1, pw_w_v4, 2u, ig), dot8_row_f16(d0, d1, pw_w_v4, 3u, ig));
-        a1 = a1 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 4u, ig), dot8_row_f16(d0, d1, pw_w_v4, 5u, ig), dot8_row_f16(d0, d1, pw_w_v4, 6u, ig), dot8_row_f16(d0, d1, pw_w_v4, 7u, ig));
-        a2 = a2 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 8u, ig), dot8_row_f16(d0, d1, pw_w_v4, 9u, ig), dot8_row_f16(d0, d1, pw_w_v4, 10u, ig), dot8_row_f16(d0, d1, pw_w_v4, 11u, ig));
-        a3 = a3 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 12u, ig), dot8_row_f16(d0, d1, pw_w_v4, 13u, ig), dot8_row_f16(d0, d1, pw_w_v4, 14u, ig), dot8_row_f16(d0, d1, pw_w_v4, 15u, ig));
-        a4 = a4 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 16u, ig), dot8_row_f16(d0, d1, pw_w_v4, 17u, ig), dot8_row_f16(d0, d1, pw_w_v4, 18u, ig), dot8_row_f16(d0, d1, pw_w_v4, 19u, ig));
-        a5 = a5 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 20u, ig), dot8_row_f16(d0, d1, pw_w_v4, 21u, ig), dot8_row_f16(d0, d1, pw_w_v4, 22u, ig), dot8_row_f16(d0, d1, pw_w_v4, 23u, ig));
-        a6 = a6 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 24u, ig), dot8_row_f16(d0, d1, pw_w_v4, 25u, ig), dot8_row_f16(d0, d1, pw_w_v4, 26u, ig), dot8_row_f16(d0, d1, pw_w_v4, 27u, ig));
-        a7 = a7 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 28u, ig), dot8_row_f16(d0, d1, pw_w_v4, 29u, ig), dot8_row_f16(d0, d1, pw_w_v4, 30u, ig), dot8_row_f16(d0, d1, pw_w_v4, 31u, ig));
-        a8 = a8 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 32u, ig), dot8_row_f16(d0, d1, pw_w_v4, 33u, ig), dot8_row_f16(d0, d1, pw_w_v4, 34u, ig), dot8_row_f16(d0, d1, pw_w_v4, 35u, ig));
-        a9 = a9 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 36u, ig), dot8_row_f16(d0, d1, pw_w_v4, 37u, ig), dot8_row_f16(d0, d1, pw_w_v4, 38u, ig), dot8_row_f16(d0, d1, pw_w_v4, 39u, ig));
-        a10 = a10 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 40u, ig), dot8_row_f16(d0, d1, pw_w_v4, 41u, ig), dot8_row_f16(d0, d1, pw_w_v4, 42u, ig), dot8_row_f16(d0, d1, pw_w_v4, 43u, ig));
-        a11 = a11 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 44u, ig), dot8_row_f16(d0, d1, pw_w_v4, 45u, ig), dot8_row_f16(d0, d1, pw_w_v4, 46u, ig), dot8_row_f16(d0, d1, pw_w_v4, 47u, ig));
-        a12 = a12 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 48u, ig), dot8_row_f16(d0, d1, pw_w_v4, 49u, ig), dot8_row_f16(d0, d1, pw_w_v4, 50u, ig), dot8_row_f16(d0, d1, pw_w_v4, 51u, ig));
-        a13 = a13 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 52u, ig), dot8_row_f16(d0, d1, pw_w_v4, 53u, ig), dot8_row_f16(d0, d1, pw_w_v4, 54u, ig), dot8_row_f16(d0, d1, pw_w_v4, 55u, ig));
-        a14 = a14 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 56u, ig), dot8_row_f16(d0, d1, pw_w_v4, 57u, ig), dot8_row_f16(d0, d1, pw_w_v4, 58u, ig), dot8_row_f16(d0, d1, pw_w_v4, 59u, ig));
-        a15 = a15 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 60u, ig), dot8_row_f16(d0, d1, pw_w_v4, 61u, ig), dot8_row_f16(d0, d1, pw_w_v4, 62u, ig), dot8_row_f16(d0, d1, pw_w_v4, 63u, ig));
+        a0 = a0 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 0u, ig), dot8_row(d0, d1, pw_w_v4, 1u, ig), dot8_row(d0, d1, pw_w_v4, 2u, ig), dot8_row(d0, d1, pw_w_v4, 3u, ig));
+        a1 = a1 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 4u, ig), dot8_row(d0, d1, pw_w_v4, 5u, ig), dot8_row(d0, d1, pw_w_v4, 6u, ig), dot8_row(d0, d1, pw_w_v4, 7u, ig));
+        a2 = a2 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 8u, ig), dot8_row(d0, d1, pw_w_v4, 9u, ig), dot8_row(d0, d1, pw_w_v4, 10u, ig), dot8_row(d0, d1, pw_w_v4, 11u, ig));
+        a3 = a3 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 12u, ig), dot8_row(d0, d1, pw_w_v4, 13u, ig), dot8_row(d0, d1, pw_w_v4, 14u, ig), dot8_row(d0, d1, pw_w_v4, 15u, ig));
+        a4 = a4 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 16u, ig), dot8_row(d0, d1, pw_w_v4, 17u, ig), dot8_row(d0, d1, pw_w_v4, 18u, ig), dot8_row(d0, d1, pw_w_v4, 19u, ig));
+        a5 = a5 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 20u, ig), dot8_row(d0, d1, pw_w_v4, 21u, ig), dot8_row(d0, d1, pw_w_v4, 22u, ig), dot8_row(d0, d1, pw_w_v4, 23u, ig));
+        a6 = a6 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 24u, ig), dot8_row(d0, d1, pw_w_v4, 25u, ig), dot8_row(d0, d1, pw_w_v4, 26u, ig), dot8_row(d0, d1, pw_w_v4, 27u, ig));
+        a7 = a7 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 28u, ig), dot8_row(d0, d1, pw_w_v4, 29u, ig), dot8_row(d0, d1, pw_w_v4, 30u, ig), dot8_row(d0, d1, pw_w_v4, 31u, ig));
+        a8 = a8 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 32u, ig), dot8_row(d0, d1, pw_w_v4, 33u, ig), dot8_row(d0, d1, pw_w_v4, 34u, ig), dot8_row(d0, d1, pw_w_v4, 35u, ig));
+        a9 = a9 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 36u, ig), dot8_row(d0, d1, pw_w_v4, 37u, ig), dot8_row(d0, d1, pw_w_v4, 38u, ig), dot8_row(d0, d1, pw_w_v4, 39u, ig));
+        a10 = a10 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 40u, ig), dot8_row(d0, d1, pw_w_v4, 41u, ig), dot8_row(d0, d1, pw_w_v4, 42u, ig), dot8_row(d0, d1, pw_w_v4, 43u, ig));
+        a11 = a11 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 44u, ig), dot8_row(d0, d1, pw_w_v4, 45u, ig), dot8_row(d0, d1, pw_w_v4, 46u, ig), dot8_row(d0, d1, pw_w_v4, 47u, ig));
+        a12 = a12 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 48u, ig), dot8_row(d0, d1, pw_w_v4, 49u, ig), dot8_row(d0, d1, pw_w_v4, 50u, ig), dot8_row(d0, d1, pw_w_v4, 51u, ig));
+        a13 = a13 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 52u, ig), dot8_row(d0, d1, pw_w_v4, 53u, ig), dot8_row(d0, d1, pw_w_v4, 54u, ig), dot8_row(d0, d1, pw_w_v4, 55u, ig));
+        a14 = a14 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 56u, ig), dot8_row(d0, d1, pw_w_v4, 57u, ig), dot8_row(d0, d1, pw_w_v4, 58u, ig), dot8_row(d0, d1, pw_w_v4, 59u, ig));
+        a15 = a15 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 60u, ig), dot8_row(d0, d1, pw_w_v4, 61u, ig), dot8_row(d0, d1, pw_w_v4, 62u, ig), dot8_row(d0, d1, pw_w_v4, 63u, ig));
     }
 
     let obase = (gid.y * w + gid.x) * 16u;
@@ -2000,43 +2011,43 @@ fn cs_dw_pw2_film(@builtin(global_invocation_id) gid: vec3<u32>) {
     let wi = i32(w);
     let hi = i32(strip_h);
 
-    var a0 = vec4<f16>(weights[pw_b_v4 + 0u]);
-    var a1 = vec4<f16>(weights[pw_b_v4 + 1u]);
-    var a2 = vec4<f16>(weights[pw_b_v4 + 2u]);
-    var a3 = vec4<f16>(weights[pw_b_v4 + 3u]);
-    var a4 = vec4<f16>(weights[pw_b_v4 + 4u]);
-    var a5 = vec4<f16>(weights[pw_b_v4 + 5u]);
-    var a6 = vec4<f16>(weights[pw_b_v4 + 6u]);
-    var a7 = vec4<f16>(weights[pw_b_v4 + 7u]);
-    var a8 = vec4<f16>(weights[pw_b_v4 + 8u]);
-    var a9 = vec4<f16>(weights[pw_b_v4 + 9u]);
-    var a10 = vec4<f16>(weights[pw_b_v4 + 10u]);
-    var a11 = vec4<f16>(weights[pw_b_v4 + 11u]);
-    var a12 = vec4<f16>(weights[pw_b_v4 + 12u]);
-    var a13 = vec4<f16>(weights[pw_b_v4 + 13u]);
-    var a14 = vec4<f16>(weights[pw_b_v4 + 14u]);
-    var a15 = vec4<f16>(weights[pw_b_v4 + 15u]);
+    var a0 = weights[pw_b_v4 + 0u];
+    var a1 = weights[pw_b_v4 + 1u];
+    var a2 = weights[pw_b_v4 + 2u];
+    var a3 = weights[pw_b_v4 + 3u];
+    var a4 = weights[pw_b_v4 + 4u];
+    var a5 = weights[pw_b_v4 + 5u];
+    var a6 = weights[pw_b_v4 + 6u];
+    var a7 = weights[pw_b_v4 + 7u];
+    var a8 = weights[pw_b_v4 + 8u];
+    var a9 = weights[pw_b_v4 + 9u];
+    var a10 = weights[pw_b_v4 + 10u];
+    var a11 = weights[pw_b_v4 + 11u];
+    var a12 = weights[pw_b_v4 + 12u];
+    var a13 = weights[pw_b_v4 + 13u];
+    var a14 = weights[pw_b_v4 + 14u];
+    var a15 = weights[pw_b_v4 + 15u];
 
     for (var ig: u32 = 0u; ig < 8u; ig = ig + 1u) {
-        let d = dw3x3_global_f16(mx, my, wi, hi, w, dw_w, dw_b, ig);
+        let d = dw3x3_global_f16io(mx, my, wi, hi, w, dw_w, dw_b, ig);
         let d0 = d[0];
         let d1 = d[1];
-        a0 = a0 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 0u, ig), dot8_row_f16(d0, d1, pw_w_v4, 1u, ig), dot8_row_f16(d0, d1, pw_w_v4, 2u, ig), dot8_row_f16(d0, d1, pw_w_v4, 3u, ig));
-        a1 = a1 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 4u, ig), dot8_row_f16(d0, d1, pw_w_v4, 5u, ig), dot8_row_f16(d0, d1, pw_w_v4, 6u, ig), dot8_row_f16(d0, d1, pw_w_v4, 7u, ig));
-        a2 = a2 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 8u, ig), dot8_row_f16(d0, d1, pw_w_v4, 9u, ig), dot8_row_f16(d0, d1, pw_w_v4, 10u, ig), dot8_row_f16(d0, d1, pw_w_v4, 11u, ig));
-        a3 = a3 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 12u, ig), dot8_row_f16(d0, d1, pw_w_v4, 13u, ig), dot8_row_f16(d0, d1, pw_w_v4, 14u, ig), dot8_row_f16(d0, d1, pw_w_v4, 15u, ig));
-        a4 = a4 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 16u, ig), dot8_row_f16(d0, d1, pw_w_v4, 17u, ig), dot8_row_f16(d0, d1, pw_w_v4, 18u, ig), dot8_row_f16(d0, d1, pw_w_v4, 19u, ig));
-        a5 = a5 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 20u, ig), dot8_row_f16(d0, d1, pw_w_v4, 21u, ig), dot8_row_f16(d0, d1, pw_w_v4, 22u, ig), dot8_row_f16(d0, d1, pw_w_v4, 23u, ig));
-        a6 = a6 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 24u, ig), dot8_row_f16(d0, d1, pw_w_v4, 25u, ig), dot8_row_f16(d0, d1, pw_w_v4, 26u, ig), dot8_row_f16(d0, d1, pw_w_v4, 27u, ig));
-        a7 = a7 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 28u, ig), dot8_row_f16(d0, d1, pw_w_v4, 29u, ig), dot8_row_f16(d0, d1, pw_w_v4, 30u, ig), dot8_row_f16(d0, d1, pw_w_v4, 31u, ig));
-        a8 = a8 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 32u, ig), dot8_row_f16(d0, d1, pw_w_v4, 33u, ig), dot8_row_f16(d0, d1, pw_w_v4, 34u, ig), dot8_row_f16(d0, d1, pw_w_v4, 35u, ig));
-        a9 = a9 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 36u, ig), dot8_row_f16(d0, d1, pw_w_v4, 37u, ig), dot8_row_f16(d0, d1, pw_w_v4, 38u, ig), dot8_row_f16(d0, d1, pw_w_v4, 39u, ig));
-        a10 = a10 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 40u, ig), dot8_row_f16(d0, d1, pw_w_v4, 41u, ig), dot8_row_f16(d0, d1, pw_w_v4, 42u, ig), dot8_row_f16(d0, d1, pw_w_v4, 43u, ig));
-        a11 = a11 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 44u, ig), dot8_row_f16(d0, d1, pw_w_v4, 45u, ig), dot8_row_f16(d0, d1, pw_w_v4, 46u, ig), dot8_row_f16(d0, d1, pw_w_v4, 47u, ig));
-        a12 = a12 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 48u, ig), dot8_row_f16(d0, d1, pw_w_v4, 49u, ig), dot8_row_f16(d0, d1, pw_w_v4, 50u, ig), dot8_row_f16(d0, d1, pw_w_v4, 51u, ig));
-        a13 = a13 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 52u, ig), dot8_row_f16(d0, d1, pw_w_v4, 53u, ig), dot8_row_f16(d0, d1, pw_w_v4, 54u, ig), dot8_row_f16(d0, d1, pw_w_v4, 55u, ig));
-        a14 = a14 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 56u, ig), dot8_row_f16(d0, d1, pw_w_v4, 57u, ig), dot8_row_f16(d0, d1, pw_w_v4, 58u, ig), dot8_row_f16(d0, d1, pw_w_v4, 59u, ig));
-        a15 = a15 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 60u, ig), dot8_row_f16(d0, d1, pw_w_v4, 61u, ig), dot8_row_f16(d0, d1, pw_w_v4, 62u, ig), dot8_row_f16(d0, d1, pw_w_v4, 63u, ig));
+        a0 = a0 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 0u, ig), dot8_row(d0, d1, pw_w_v4, 1u, ig), dot8_row(d0, d1, pw_w_v4, 2u, ig), dot8_row(d0, d1, pw_w_v4, 3u, ig));
+        a1 = a1 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 4u, ig), dot8_row(d0, d1, pw_w_v4, 5u, ig), dot8_row(d0, d1, pw_w_v4, 6u, ig), dot8_row(d0, d1, pw_w_v4, 7u, ig));
+        a2 = a2 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 8u, ig), dot8_row(d0, d1, pw_w_v4, 9u, ig), dot8_row(d0, d1, pw_w_v4, 10u, ig), dot8_row(d0, d1, pw_w_v4, 11u, ig));
+        a3 = a3 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 12u, ig), dot8_row(d0, d1, pw_w_v4, 13u, ig), dot8_row(d0, d1, pw_w_v4, 14u, ig), dot8_row(d0, d1, pw_w_v4, 15u, ig));
+        a4 = a4 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 16u, ig), dot8_row(d0, d1, pw_w_v4, 17u, ig), dot8_row(d0, d1, pw_w_v4, 18u, ig), dot8_row(d0, d1, pw_w_v4, 19u, ig));
+        a5 = a5 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 20u, ig), dot8_row(d0, d1, pw_w_v4, 21u, ig), dot8_row(d0, d1, pw_w_v4, 22u, ig), dot8_row(d0, d1, pw_w_v4, 23u, ig));
+        a6 = a6 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 24u, ig), dot8_row(d0, d1, pw_w_v4, 25u, ig), dot8_row(d0, d1, pw_w_v4, 26u, ig), dot8_row(d0, d1, pw_w_v4, 27u, ig));
+        a7 = a7 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 28u, ig), dot8_row(d0, d1, pw_w_v4, 29u, ig), dot8_row(d0, d1, pw_w_v4, 30u, ig), dot8_row(d0, d1, pw_w_v4, 31u, ig));
+        a8 = a8 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 32u, ig), dot8_row(d0, d1, pw_w_v4, 33u, ig), dot8_row(d0, d1, pw_w_v4, 34u, ig), dot8_row(d0, d1, pw_w_v4, 35u, ig));
+        a9 = a9 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 36u, ig), dot8_row(d0, d1, pw_w_v4, 37u, ig), dot8_row(d0, d1, pw_w_v4, 38u, ig), dot8_row(d0, d1, pw_w_v4, 39u, ig));
+        a10 = a10 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 40u, ig), dot8_row(d0, d1, pw_w_v4, 41u, ig), dot8_row(d0, d1, pw_w_v4, 42u, ig), dot8_row(d0, d1, pw_w_v4, 43u, ig));
+        a11 = a11 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 44u, ig), dot8_row(d0, d1, pw_w_v4, 45u, ig), dot8_row(d0, d1, pw_w_v4, 46u, ig), dot8_row(d0, d1, pw_w_v4, 47u, ig));
+        a12 = a12 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 48u, ig), dot8_row(d0, d1, pw_w_v4, 49u, ig), dot8_row(d0, d1, pw_w_v4, 50u, ig), dot8_row(d0, d1, pw_w_v4, 51u, ig));
+        a13 = a13 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 52u, ig), dot8_row(d0, d1, pw_w_v4, 53u, ig), dot8_row(d0, d1, pw_w_v4, 54u, ig), dot8_row(d0, d1, pw_w_v4, 55u, ig));
+        a14 = a14 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 56u, ig), dot8_row(d0, d1, pw_w_v4, 57u, ig), dot8_row(d0, d1, pw_w_v4, 58u, ig), dot8_row(d0, d1, pw_w_v4, 59u, ig));
+        a15 = a15 + vec4<f32>(dot8_row(d0, d1, pw_w_v4, 60u, ig), dot8_row(d0, d1, pw_w_v4, 61u, ig), dot8_row(d0, d1, pw_w_v4, 62u, ig), dot8_row(d0, d1, pw_w_v4, 63u, ig));
     }
 
     let obase = (gid.y * w + gid.x) * 16u;
@@ -4119,9 +4130,59 @@ mod tests {
         let p50_f16 = bench_p50(&mut bench_f16);
         let speedup = p50_u32 / p50_f16.max(1e-6);
         println!(
-            "[CT12-B-NATIVE-F16] adapter={:?} | 256x256 p50: u32/f32={p50_u32:.3} ms -> native_f16={p50_f16:.3} ms ({speedup:.2}x) | \
+            "[CT12-B-NATIVE-F16] adapter={:?} | 256x256 p50: u32/f32={p50_u32:.3} ms -> native_f16_io_f32_accum={p50_f16:.3} ms ({speedup:.2}x) | \
              64x64 parity: normal_max_abs={max_abs_err_normal:.6} extreme_rel={max_rel_err_extreme:.6} mean_abs={mean_abs_err:.6} non_finite=0 | vram_delta=0 B",
             info.name
+        );
+
+        // 3. High-radiance regression test (Codex P2 #1449):
+        // Stored feature = 40,000.0 -> dw1 center tap * 2.0 = 80,000.0 (> 65,504 f16 max!) ->
+        // pw1 * 0.25 = 20,000.0 -> dw2 * 1.0 -> pw2 ch1 = 20,000.0 -> head h0 = 20,000.0 * 0.0001 = 2.0.
+        // Must stay finite and match f32 accurately (zero intermediate f16 overflow to Inf/NaN).
+        let mut hi_params = vec![0.0_f32; PIXSOMA_C64_PARAM_COUNT];
+        hi_params[OFF_STEM_BIAS] = 40_000.0;
+        hi_params[OFF_PRE_DW1_WEIGHT + 4] = 2.0; // ch 0, center 3x3 tap (ky=1, kx=1)
+        hi_params[OFF_PRE_PW1_WEIGHT] = 0.25; // oc=0, ic=0
+        hi_params[OFF_PRE_DW2_WEIGHT + 4] = 1.0; // ch 0, center 3x3 tap
+        hi_params[OFF_PRE_PW2_WEIGHT + 64] = 1.0; // oc=1, ic=0
+        hi_params[OFF_HEAD_WEIGHT + 1] = 0.0001; // head ch 0, ic=1 => h0 = 20,000 * 0.0001 = 2.0
+        let hi_weights = PixSomaFullC64Weights { params: hi_params };
+
+        let (hw, hh) = (8u32, 8u32);
+        let hn = (hw * hh) as usize;
+        let hi_gbuf = vec![0.0_f32; hn * PIXSOMA_C64_GBUFFER_CH];
+        let hi_hdr = vec![[1.0_f32, 1.0, 1.0]; hn];
+        let mut hi_u32 = PixSomaFullC64GpuRunner::new_with_f16_mode(&device, &queue, hw, hh, &hi_weights, false);
+        let mut hi_f16 = PixSomaFullC64GpuRunner::new_with_f16_mode(&device, &queue, hw, hh, &hi_weights, true);
+        hi_u32.upload_inputs(&queue, &hi_gbuf, &hi_hdr, None, None);
+        hi_f16.upload_inputs(&queue, &hi_gbuf, &hi_hdr, None, None);
+        let mut e_hi1 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        hi_u32.encode_pass(&mut e_hi1);
+        queue.submit(Some(e_hi1.finish()));
+        let mut e_hi2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        hi_f16.encode_pass(&mut e_hi2);
+        queue.submit(Some(e_hi2.finish()));
+
+        let delta_u32 = read_hdr_buf(hi_u32.output_delta_buffer());
+        let delta_f16 = read_hdr_buf(hi_f16.output_delta_buffer());
+        let mut hi_max_err = 0.0_f32;
+        for p in 0..hn {
+            let d_ref = delta_u32[p * 4];
+            let d_got = delta_f16[p * 4];
+            assert!(d_ref.is_finite() && d_got.is_finite(), "high-radiance delta must be finite at px {p}");
+            assert!(
+                (d_got - 2.0).abs() < 0.02,
+                "40,000 * 2.0 * 0.25 -> 20,000 (* 1e-4 = 2.0) overflowed or drifted at px {p}: got={d_got} ref={d_ref}"
+            );
+            hi_max_err = hi_max_err.max((d_got - d_ref).abs());
+        }
+        assert!(
+            hi_max_err < 1e-4,
+            "high-radiance f16-io/f32-accum vs u32/f32 mismatch: hi_max_err={hi_max_err:.6}"
+        );
+        println!(
+            "[CT12-B-HIGH-RADIANCE-NO-OVERFLOW] 40000*2.0*0.25->20000 (h0=2.0): ref={:.5} got={:.5} max_err={hi_max_err:.6}",
+            delta_u32[0], delta_f16[0]
         );
     }
 }
