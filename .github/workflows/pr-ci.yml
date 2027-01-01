@@ -64,64 +64,75 @@ jobs:
           MAX_SHARDS = 20
 
           # Measured Linux CI (2-vCPU ubuntu-latest, CARGO_PROFILE_DEV_OPT_LEVEL=2)
-          # libtest runtimes in minutes from run 52415364736 (#1175) and 52414321663 (#1194).
+          # libtest runtimes in minutes from runs 53075908018 (master), 53071375071, and 53071853127.
           CRATE_WEIGHTS = {
-              "foreplay-showcase": 56,     # 4 slices ~13.2-14.4m each (~56m total, 411 tests)
-              "foreplay-polyamour": 12,    # 4 slices ~1.8-4.8m each (~12m total)
-              "foreplay-gameplay": 12,     # 4 slices ~1.1-4.0m each (~11m total)
-              "foreplay-fauna": 10,        # fauna[3/4] 124s (~8.4m total)
-              "foreplay-render": 8,        # ~1-4m per slice
-              "foreplay-persona": 6,       # 3 slices ~0.6-1.9m each (~4m total)
-              "foreplay-people": 4,
-              "foreplay-rail": 4,
-              "foreplay-homestead": 3,
-              "foreplay-verifier": 3,
-              "foreplay-editor": 2,
-              "foreplay-sand": 3,
-              "foreplay-soil": 2,
-              "foreplay-player": 2,
-              "foreplay-causeway": 2,
-              "foreplay-isla": 2,
-              "foreplay-export": 2,
-              "foreplay-rays-gate": 2,
-              "foreplay-riviera": 2,
-              "foreplay-snow": 2,
-              "foreplay-powder": 2,
-              "foreplay-terrain": 1,
-              "foreplay-face-studio": 1,
-              "foreplay-flora": 1,
+              "foreplay-showcase": 49,     # 6 slices summed: 48.7m / 48.7m / 45.8m (525 tests)
+              "foreplay-gameplay": 14,     # 2 slices summed: 12.6m / 13.6m (161 tests)
+              "foreplay-render": 10,       # 7.8m / 10.1m (1032 tests)
+              "foreplay-polyamour": 9,     # 2 slices summed: 9.2m / 6.8m (704 tests)
+              "foreplay-fauna": 9,         # 2 slices summed: 8.8m (228 tests)
+              "foreplay-rays-gate": 4,     # 3.8m / 2.8m (18 tests)
+              "foreplay-people": 4,        # 3.55m (110 tests)
+              "foreplay-motion": 3,        # 2.92m (506 tests)
+              "foreplay-persona": 3,       # 2.36m / 2.55m (520 tests)
+              "foreplay-editor": 3,        # 2.50m / 2.14m / 1.38m (325 tests)
+              "foreplay-player": 2,        # 1.40m / 1.76m / 1.28m (351 tests)
+              "foreplay-rail": 2,          # 1.32m / 0.84m (38 tests)
+              "foreplay-verifier": 1,      # 1.15m / 0.89m / 1.14m (151 tests)
+              "foreplay-snow": 1,          # 0.42m / 1.08m (44 tests)
+              "foreplay-homestead": 1,     # 1.01m / 0.89m (12 tests)
+              "foreplay-sand": 1,          # 0.70m / 0.77m (47 tests)
+              "foreplay-soil": 1,          # 0.51m / 0.34m (15 tests)
           }
 
-          # Measured opt-level=2 compile + clippy minutes so heavy crates stay spread out
-          # and never starve slow test slices of runner budget.
+          # Measured opt-level=2 clippy + test build minutes from runs 53075908018, 53071375071,
+          # and 53071853127 (crates without solo logs scaled by transitive workspace dep count).
           COMPILE_WEIGHTS = {
-              "foreplay-editor": 22,       # Shard 1: 26.7m w/ rehearsal (1.1m tests)
-              "foreplay-player": 20,       # Shard 19: 30.6m w/ polyamour[2/4] (2.3m tests)
-              "foreplay-showcase": 16,     # measured 15.6-16.2m solo compile
-              "foreplay-verifier": 14,     # Shard 2: 18.0m w/ sim (0.7m tests)
-              "foreplay-render": 12,
-              "foreplay-tableau": 10,      # Shard 12: 25.1m w/ export + persona[2/3]
-              "foreplay-persona": 8,
-              "foreplay-people": 7,
-              "foreplay-polyamour": 7,
-              "foreplay-gameplay": 18,     # measured 38m cold dep compile + tests w/ co-packed crates (Shard 13/20 #1388)
-              "foreplay-fauna": 6,
-              "foreplay-harness": 5,
-              "foreplay-physics": 4,
-              "foreplay-rehearsal": 4,
-              "foreplay-sim": 4,
+              "foreplay-editor": 32,       # solo: 31.8m / 32.5m / 22.6m (69 deps)
+              "foreplay-player": 25,       # solo: 25.6m / 25.0m / 20.3m (56 deps)
+              "foreplay-verifier": 22,     # solo: 22.4m (53071853127), 2nd pass 20.1m (64 deps)
+              "foreplay-export": 21,       # solo: 20.9m (53071853127, 59 deps; previously default 1)
+              "foreplay-harness": 19,      # solo: 19.4m (53071853127, 62 deps; previously 5)
+              "foreplay-showcase": 18,     # solo slices: 16.0-21.5m build (+2.2m clippy on slice 0)
+              "foreplay-florist": 12,      # 36 transitive deps (unmeasured solo)
+              "foreplay-metro": 10,        # 29 transitive deps (unmeasured solo)
+              "foreplay-gameplay": 10,     # solo slices: 7.5-9.7m build + 1.1-1.4m clippy (13 deps)
+              "foreplay-polyamour": 9,     # slice build after peers: 8.3-9.5m (15 deps)
+              "foreplay-sim": 9,           # solo: 8.8m (53071853127, 15 deps)
+              "foreplay-render": 8,        # solo: 7.8m (53071375071, 12 deps)
+              "foreplay-swell": 7,         # solo: 6.8m (53071853127, 24 deps)
+              "foreplay-homestead": 6,     # 23 transitive deps
+              "foreplay-causeway": 6,      # 23 transitive deps
+              "foreplay-threejs": 6,       # 22 transitive deps
+              "foreplay-hometown": 6,      # 22 transitive deps
+              "foreplay-rail": 5,          # 21 transitive deps
+              "foreplay-atlas": 5,         # 19 transitive deps
+              "foreplay-rays-gate": 5,     # 2nd-pass build 7.6m (53075908018, 13 deps)
+              "foreplay-fauna": 4,         # slice build after peers: 2.6m (53075908018)
+              "foreplay-persona": 4,
+              "foreplay-people": 4,
+              "foreplay-terrain": 4,       # 2nd-pass build 4.9m (53075908018, 13 deps)
+              "foreplay-physics": 3,
+              "foreplay-rehearsal": 3,
+              "foreplay-tableau": 3,       # previously 10; packed w/ 4 crates in 17.3m (53075908018)
+              "foreplay-giza": 3,          # 18 transitive deps
+              "foreplay-soil": 3,          # 19 transitive deps
+              "foreplay-sand": 3,          # 17 transitive deps
+              "foreplay-powder": 3,        # 17 transitive deps
+              "foreplay-snow": 3,          # 16 transitive deps
+              "foreplay-riviera": 3,       # 16 transitive deps
+              "foreplay-armory": 3,        # 16 transitive deps
+              "foreplay-isla": 2,          # 14 transitive deps
           }
 
           # Crates split deterministically via sorted `--list --format terse`
           # round-robin `tests[k::n]` with `--exact` (zero manual lists, 100% coverage).
-          # Under opt-level=2, showcase is the lone >15m suite while gameplay/polyamour/
-          # fauna/persona/render/people dropped 5-9x; reclaiming unnecessary duplicate-compile
-          # slices funds 6 dedicated showcase shards within MAX_SHARDS=20.
+          # Only foreplay-showcase (~49m tests, 525 tests) exceeds a single shard comfortably;
+          # unsplitting gameplay (13m tests, 9m build), polyamour (8m tests, 9m build), and
+          # fauna (9m tests, 3m build) removes duplicate dep-graph compiles and frees 3 shard
+          # slots for heavy unsplit crates (editor/player/verifier/export/harness).
           SPLIT_CRATES = {
-              "foreplay-showcase": 6,      # 411 tests -> ~69 tests (~10m) + ~16m solo compile
-              "foreplay-polyamour": 2,
-              "foreplay-gameplay": 2,
-              "foreplay-fauna": 2,
+              "foreplay-showcase": 6,      # 525 tests -> ~87 tests (~8.2m) + ~18m solo compile
           }
 
           # Heavy crates whose slices compile nearly the full workspace dep graph and
@@ -129,7 +140,6 @@ jobs:
           # Reserve dedicated shards (one slice per shard) when MAX_SHARDS allows.
           SOLO_SLICE_CRATES = {
               "foreplay-showcase",
-              "foreplay-gameplay",
           }
 
           root = pathlib.Path(".")
@@ -399,15 +409,13 @@ jobs:
           import json, os, shlex
           items = json.loads(os.environ["ITEMS_JSON"])
           clippy = [it["p"] for it in items if it["c"]]
-          norun = [it["p"] for it in items if not it["t"]]
-          full_tests = [it["p"] for it in items if it["t"] and it["n"] == 1]
-          slices = [it for it in items if it["t"] and it["n"] > 1]
+          build = list(dict.fromkeys(it["p"] for it in items))
+          run_specs = [f"{it['p']}|{it['d']}|{it['k']}|{it['n']}" for it in items if it["t"]]
           def arr(name, vals):
               print(f"{name}=(" + " ".join(shlex.quote(v) for v in vals) + ")")
           arr("CLIPPY_PKGS", clippy)
-          arr("NORUN_PKGS", norun)
-          arr("FULL_TEST_PKGS", full_tests)
-          print("SLICE_SPECS=(" + " ".join(shlex.quote(f"{it['p']}|{it['d']}|{it['k']}|{it['n']}") for it in slices) + ")")
+          arr("BUILD_PKGS", build)
+          arr("RUN_SPECS", run_specs)
           print("ITEM_LABELS=(" + " ".join(shlex.quote(f"{it['p']}[{it['k']}/{it['n']}]" if it["n"] > 1 else it["p"]) for it in items) + ")")
           PY
           source "$plan_sh"
@@ -436,14 +444,24 @@ jobs:
             echo "::endgroup::"
           fi
 
-          if [ "${#NORUN_PKGS[@]}" -gt 0 ]; then
-            norun_args=()
-            for p in "${NORUN_PKGS[@]}"; do
-              norun_args+=(-p "$p")
+          # Single unified test build across the entire shard avoids feature-unification
+          # recompiles between non-serial, serial, and sliced crates (e.g. 73 duplicate
+          # crate compiles in run 53075908018 Shard 12/20).
+          build_json="$(mktemp)"
+          if [ "${#BUILD_PKGS[@]}" -gt 0 ]; then
+            build_args=()
+            for p in "${BUILD_PKGS[@]}"; do
+              build_args+=(-p "$p")
             done
-            echo "::group::cargo test --lib --no-run (${#NORUN_PKGS[@]} crates)"
-            cargo test --locked --lib --no-run "${norun_args[@]}"
+            echo "::group::cargo test --lib --no-run (${#BUILD_PKGS[@]} crates)"
+            if ! cargo test --locked --lib --no-run "${build_args[@]}" --message-format=json-render-diagnostics > "$build_json"; then
+              rm -f "$build_json"
+              echo "::endgroup::"
+              exit 1
+            fi
             echo "::endgroup::"
+          else
+            : > "$build_json"
           fi
 
           is_serial_crate() {
@@ -457,53 +475,12 @@ jobs:
             esac
           }
 
-          failed=0
-
-          # Run unsplit crates via cargo test (--no-fail-fast preserves full reporting).
-          if [ "${#FULL_TEST_PKGS[@]}" -gt 0 ]; then
-            other_args=()
-            serial_args=()
-            for p in "${FULL_TEST_PKGS[@]}"; do
-              if is_serial_crate "$p"; then
-                serial_args+=(-p "$p")
-              else
-                other_args+=(-p "$p")
-              fi
-            done
-            echo "::group::cargo test --lib (${#FULL_TEST_PKGS[@]} unsplit crates)"
-            if [ "${#other_args[@]}" -gt 0 ]; then
-              cargo test --locked --lib --no-fail-fast "${other_args[@]}" || failed=1
-            fi
-            if [ "${#serial_args[@]}" -gt 0 ]; then
-              # Mesa lavapipe (libvulkan_lvp.so) segfaults under concurrent wgpu device
-              # create/destroy threads across foreplay-{render,rays-gate,editor,player,iguazu,
-              # harness,verifier,polyamour,terrain}; serialize libtest threads while
-              # LP_NUM_THREADS=2 still saturates the 2-vCPU runner per dispatch.
-              cargo test --locked --lib --no-fail-fast "${serial_args[@]}" -- --test-threads=1 || failed=1
-            fi
-            echo "::endgroup::"
-          fi
-
-          # Run intra-crate test slices via exact deterministic round-robin partition.
-          for spec in "${SLICE_SPECS[@]}"; do
-            IFS='|' read -r pkg rel_dir slice_idx slice_total <<< "$spec"
-            echo "::group::cargo test --lib slice ${pkg}[${slice_idx}/${slice_total}]"
-            abs_dir="${repo_root}/${rel_dir}"
-            manifest_path="${abs_dir}/Cargo.toml"
-            # Build once and locate the exact lib test executable via manifest_path
-            # (handles crates whose lib name differs from package name, e.g. iguazu).
-            build_json="$(mktemp)"
-            if ! cargo test --locked --lib --no-run -p "$pkg" --message-format=json > "$build_json"; then
-              rm -f "$build_json"
-              echo "::endgroup::"
-              failed=1
-              continue
-            fi
-            test_bin="$(python3 - "$manifest_path" "$build_json" <<'PY'
+          bins_map="$(mktemp)"
+          if [ "${#RUN_SPECS[@]}" -gt 0 ]; then
+            python3 - "$build_json" <<'PY' > "$bins_map"
           import json, os, sys
-          want = os.path.realpath(sys.argv[1])
-          exe = None
-          with open(sys.argv[2], encoding="utf-8") as f:
+          seen = {}
+          with open(sys.argv[1], encoding="utf-8") as f:
               for line in f:
                   line = line.strip()
                   if not line:
@@ -514,27 +491,58 @@ jobs:
                       and msg.get("profile", {}).get("test") is True
                       and "lib" in msg.get("target", {}).get("kind", [])
                       and msg.get("executable")
-                      and os.path.realpath(msg.get("manifest_path", "")) == want
                   ):
-                      exe = msg["executable"]
-          if not exe:
-              raise SystemExit(f"Could not find lib test executable for {want}")
-          print(exe)
+                      seen[os.path.realpath(msg.get("manifest_path", ""))] = msg["executable"]
+          for k, v in seen.items():
+              print(f"{k}\t{v}")
           PY
-            )"
-            rm -f "$build_json"
+          fi
+          rm -f "$build_json"
 
-            # Partition sorted `--list --format terse` tests with `tests[k::n]` so
-            # union across slices equals 100% of lib tests with zero overlap.
-            list_out="$(mktemp)"
-            if ! "$test_bin" --list --format terse > "$list_out"; then
-              rm -f "$list_out"
+          failed=0
+
+          # Execute built lib test binaries directly (zero second compile pass);
+          # continue across failures (--no-fail-fast behavior) and keep --test-threads=1
+          # for Mesa lavapipe serial crates.
+          for spec in "${RUN_SPECS[@]}"; do
+            IFS='|' read -r pkg rel_dir slice_idx slice_total <<< "$spec"
+            if [ "$slice_total" -gt 1 ]; then
+              label="${pkg}[${slice_idx}/${slice_total}]"
+            else
+              label="${pkg}"
+            fi
+            echo "::group::cargo test --lib ${label}"
+            abs_dir="${repo_root}/${rel_dir}"
+            manifest_path="$(realpath "${abs_dir}/Cargo.toml")"
+            test_bin="$(awk -F'\t' -v m="$manifest_path" '$1 == m { print $2; exit }' "$bins_map")"
+            if [ -z "$test_bin" ]; then
+              echo "Could not find lib test executable for ${manifest_path}" >&2
               echo "::endgroup::"
               failed=1
               continue
             fi
-            mapfile -t slice_tests < <(
-              python3 - "$list_out" "$slice_idx" "$slice_total" <<'PY'
+
+            tt_args=()
+            if is_serial_crate "$pkg"; then
+              # Mesa lavapipe (libvulkan_lvp.so) segfaults under concurrent wgpu device
+              # create/destroy threads across foreplay-{render,rays-gate,editor,player,iguazu,
+              # harness,verifier,polyamour,terrain}; serialize libtest threads while
+              # LP_NUM_THREADS=2 still saturates the 2-vCPU runner per dispatch.
+              tt_args+=(--test-threads=1)
+            fi
+
+            if [ "$slice_total" -gt 1 ]; then
+              # Partition sorted `--list --format terse` tests with `tests[k::n]` so
+              # union across slices equals 100% of lib tests with zero overlap.
+              list_out="$(mktemp)"
+              if ! "$test_bin" --list --format terse > "$list_out"; then
+                rm -f "$list_out"
+                echo "::endgroup::"
+                failed=1
+                continue
+              fi
+              mapfile -t slice_tests < <(
+                python3 - "$list_out" "$slice_idx" "$slice_total" <<'PY'
           import sys
           path, k, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
           with open(path, encoding="utf-8") as f:
@@ -546,26 +554,33 @@ jobs:
           for name in chosen:
               print(name)
           PY
-            )
-            rm -f "$list_out"
-            if [ "${#slice_tests[@]}" -eq 0 ]; then
-              echo "Empty slice ${pkg}[${slice_idx}/${slice_total}] — nothing to run."
-              echo "::endgroup::"
-              continue
+              )
+              rm -f "$list_out"
+              if [ "${#slice_tests[@]}" -eq 0 ]; then
+                echo "Empty slice ${label} — nothing to run."
+                echo "::endgroup::"
+                continue
+              fi
+              (
+                cd "$abs_dir"
+                CARGO_MANIFEST_DIR="$abs_dir" \
+                CARGO_MANIFEST_PATH="$manifest_path" \
+                CARGO_PKG_NAME="$pkg" \
+                  "$test_bin" "${tt_args[@]}" --exact "${slice_tests[@]}"
+              ) || failed=1
+            else
+              (
+                cd "$abs_dir"
+                CARGO_MANIFEST_DIR="$abs_dir" \
+                CARGO_MANIFEST_PATH="$manifest_path" \
+                CARGO_PKG_NAME="$pkg" \
+                  "$test_bin" "${tt_args[@]}"
+              ) || failed=1
             fi
-            tt_args=()
-            if is_serial_crate "$pkg"; then
-              tt_args+=(--test-threads=1)
-            fi
-            (
-              cd "$abs_dir"
-              CARGO_MANIFEST_DIR="$abs_dir" \
-              CARGO_PKG_NAME="$pkg" \
-                "$test_bin" "${tt_args[@]}" --exact "${slice_tests[@]}"
-            ) || failed=1
             echo "::endgroup::"
           done
 
+          rm -f "$bins_map"
           exit "$failed"
 
   summary:

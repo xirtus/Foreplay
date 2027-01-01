@@ -413,7 +413,6 @@ impl Run {
                 let way = line[i + 1] - line[i];
                 (way.x.atan2(way.z), way.normalize() * 7.0)
             };
-            let goes = |k: usize| if scene == "trail" { goes(k) } else { (yaw, way.normalize() * 7.0) };
             let shift = from(0);
             rider = if last > 0 { Rider::new(me.build().clone(), Skis::POWDER, &m, &cover, (shift.x, shift.z), goes(0).0) } else { rider };
             rider.skier.velocity = goes(0).1;
@@ -3301,7 +3300,7 @@ impl Shoots {
         // A pillow: a ring round a ridge.
         let (r, high) = (wide * (0.45 + 0.75 * load), long * (0.05 + 0.24 * load));
         let foot = at + along * (long * 0.48) + up * (0.05 * long);
-        let ring = if needles > 10 { 9 } else { 5 };
+        let ring = if needles > 20 { 9 } else { 5 };
         let first = self.at.len() as u32;
         for k in 0..ring {
             let a = k as f32 / ring as f32 * TAU;
@@ -3342,7 +3341,9 @@ fn tree(sp: &foreplay_flora::species::Species, m: &grow::TreeModel, near: usize)
         bark.lerp(v(0.80, 0.84, 0.90), ((n.y - 0.25) * 2.0).clamp(0.0, 1.0))
     }).collect();
     s.add(&p, &nn, &c, index.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |_| Stuff::Solid { rough: 0.9, coat: 0.2 });
-    let needles = [26, 8, 0][near];
+    // Fuller trees have more and shorter shoots: as many needles for every metre of a shoot, not more for every tree.
+    let full = (45_000.0 / m.leaves.len() as f32).sqrt().min(1.0);
+    let needles = [(26.0 * full) as usize, (8.0 * full).ceil() as usize, 0][near];
     let skip = [1, 1, 4][near];
     let grow = (skip as f32).sqrt();
     let mut shoots = Shoots::default();

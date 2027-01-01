@@ -11,10 +11,72 @@
 //!   reconciliation, deterministic replay of `(server_tick + 1)..=latest_predicted_tick` only on
 //!   misprediction, and exponential decay of `visual_smoothing_offset: [f32; 3]`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use bevy_math::{Quat, Vec3};
 use foreplay_core::causal_field::FieldChunkCoord;
+
+/// Deterministic, zero-`unsafe` FxHash-style integer hasher for spatial cells and actor/client IDs.
+#[derive(Default, Clone, Debug)]
+struct DeterministicHasher {
+    hash: u64,
+}
+
+impl DeterministicHasher {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+
+    #[inline]
+    fn mix_u64(&mut self, word: u64) {
+        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(Self::K);
+    }
+}
+
+impl Hasher for DeterministicHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.hash
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let mut arr = [0u8; 8];
+            arr.copy_from_slice(chunk);
+            self.mix_u64(u64::from_ne_bytes(arr));
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            let mut arr = [0u8; 8];
+            arr[..rem.len()].copy_from_slice(rem);
+            self.mix_u64(u64::from_ne_bytes(arr));
+        }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.mix_u64(u64::from(i));
+    }
+
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        self.mix_u64(u64::from(i as u32));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.mix_u64(i);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.mix_u64(i as u64);
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<DeterministicHasher>>;
+type FastSet<K> = HashSet<K, BuildHasherDefault<DeterministicHasher>>;
 
 #[inline]
 fn sanitize_f32(val: f32, fallback: f32) -> f32 {
@@ -82,40 +144,158 @@ pub struct RepGraphGatherStats {
     pub actors_returned: usize,
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
+#[inline]
+const fn macro_coords(cell: (i32, i32)) -> ((i32, i32), usize) {
+    let mx = cell.0.div_euclid(8);
+    let my = cell.1.div_euclid(8);
+    let lx = cell.0.rem_euclid(8) as usize;
+    let ly = cell.1.rem_euclid(8) as usize;
+    ((mx, my), lx * 8 + ly)
+}
+
+#[inline]
+fn macro_rect_mask(
+    mx: i32,
+    my: i32,
+    min_cx: i32,
+    max_cx: i32,
+    min_cy: i32,
+    max_cy: i32,
+) -> u64 {
+    let base_cx = mx * 8;
+    let base_cy = my * 8;
+    let lx0 = (min_cx - base_cx).clamp(0, 7) as u32;
+    let lx1 = (max_cx - base_cx).clamp(0, 7) as u32;
+    let ly0 = (min_cy - base_cy).clamp(0, 7) as u32;
+    let ly1 = (max_cy - base_cy).clamp(0, 7) as u32;
+    let y_byte = (((1u16 << (ly1 - ly0 + 1)) - 1) << ly0) as u64;
+    let all_cols = y_byte * 0x0101_0101_0101_0101u64;
+    let x_width = (lx1 - lx0 + 1) * 8;
+    let x_mask = if x_width == 64 {
+        u64::MAX
+    } else {
+        ((1u64 << x_width) - 1) << (lx0 * 8)
+    };
+    all_cols & x_mask
+}
+
+/// 8x8 spatial macro-tile holding a 64-bit occupancy bitset and direct cell-bucket slab indices.
+#[derive(Clone, Debug)]
+struct MacroTile {
+    occupied_mask: u64,
+    cell_slots: [u32; 64],
+}
+
+impl Default for MacroTile {
+    fn default() -> Self {
+        Self {
+            occupied_mask: 0,
+            cell_slots: [EMPTY_SLOT; 64],
+        }
+    }
+}
+
+/// Unified per-cell bucket with SoA dynamic positions/IDs for sequential L1 distance filtering.
+#[derive(Clone, Debug, Default)]
+struct CellBucket {
+    cell: (i32, i32),
+    alive: bool,
+    generation: u32,
+    dynamic_pos: Vec<[f32; 3]>,
+    dynamic_ids: Vec<u64>,
+    dynamic_slots: Vec<u32>,
+    dirty_dormant: Vec<u32>,
+    tear_off: Vec<u32>,
+    in_dirty_list: bool,
+}
+
+impl CellBucket {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.dynamic_ids.is_empty() && self.dirty_dormant.is_empty() && self.tear_off.is_empty()
+    }
+
+    #[inline]
+    fn reset_for_cell(&mut self, cell: (i32, i32)) {
+        self.cell = cell;
+        self.alive = true;
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.dynamic_pos.clear();
+        self.dynamic_ids.clear();
+        self.dynamic_slots.clear();
+        self.dirty_dormant.clear();
+        self.tear_off.clear();
+        self.in_dirty_list = false;
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct ClientDeliveryState {
+    dormancy_epochs: FastMap<u64, u64>,
+    tear_off_delivered: FastSet<u64>,
+}
+
+impl ClientDeliveryState {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.dormancy_epochs.is_empty() && self.tear_off_delivered.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GatherQuery {
+    client_id: u64,
+    vpos: [f32; 3],
+    radius_sq: f32,
+}
+
+struct GatherSink<'a> {
+    stats: &'a mut RepGraphGatherStats,
+    out: &'a mut Vec<u64>,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ActorRecord {
+    actor_id: u64,
     routing: RepActorRoutingClass,
     pos: [f32; 3],
     cell: (i32, i32),
+    cell_bucket_idx: u32,
     bucket_idx: usize,
     dormancy: RepDormancyState,
     dormancy_epoch: u64,
     in_dirty_dormant_queue: bool,
     tear_off_global: bool,
+    has_client_state: bool,
 }
 
 /// 2D spatial dormancy replication graph mirroring UE 5.9 `UReplicationGraphNode_GridSpatialization2D`.
 ///
-/// Separates `AlwaysRelevant`, `SpatialDynamic`, `SpatialDormant`, and `TearOff` routing classes
-/// so per-client interest gathering touches only overlapping grid cells, `AlwaysRelevant` actors,
-/// and explicitly flushed dirty-dormant actors in $O(k)$ rather than $O(N_{\text{clients}} \times N_{\text{actors}})$.
+/// Uses a 2-level `8x8` `u64` occupancy bitset macro-grid over unified SoA cell buckets and a
+/// dense actor slab so per-client interest gathering skips empty cells via `trailing_zeros()` in
+/// $O(\text{occupied\_cells})$ across all cull radii with 100% deterministic iteration order.
 #[derive(Clone, Debug)]
 pub struct ReplicationGraphGrid2D {
     cell_size_m: f32,
     plane: RepGridPlane2D,
-    actors: BTreeMap<u64, ActorRecord>,
+    actor_slab: Vec<Option<ActorRecord>>,
+    free_actor_slots: Vec<u32>,
+    actor_id_to_slot: FastMap<u64, u32>,
     always_relevant: Vec<u64>,
-    dynamic_cells: BTreeMap<(i32, i32), Vec<u64>>,
-    dirty_dormant_cells: BTreeMap<(i32, i32), Vec<u64>>,
-    tear_off_cells: BTreeMap<(i32, i32), Vec<u64>>,
-    global_tear_off: Vec<u64>,
+    always_relevant_slots: Vec<u32>,
+    cell_buckets: Vec<CellBucket>,
+    free_cell_buckets: Vec<u32>,
+    macro_tiles: Vec<MacroTile>,
+    free_macro_tiles: Vec<u32>,
+    macro_map: FastMap<(i32, i32), u32>,
+    macro_ordered: BTreeMap<(i32, i32), u32>,
+    dirty_dormant_buckets: Vec<(u32, u32)>,
+    global_tear_off: Vec<u32>,
     dormant_total_count: usize,
-    /// Tracks last replicated `dormancy_epoch` for `(client_id, actor_id)` so each flush delivers once per client.
-    client_dormancy_epochs: BTreeMap<(u64, u64), u64>,
-    /// Tracks `(client_id, actor_id)` pairs that have already received their single `TearOff` packet.
-    tear_off_delivered: BTreeSet<(u64, u64)>,
-    /// Reusable sorted scratch buffer for cell gather queries (zero-alloc in steady state).
-    scratch_cells_to_visit: Vec<(i32, i32)>,
+    /// Per-client delivery state for $O(1)$ client disconnect cleanup.
+    clients: FastMap<u64, ClientDeliveryState>,
     last_gather_stats: RepGraphGatherStats,
 }
 
@@ -133,16 +313,21 @@ impl ReplicationGraphGrid2D {
         Self {
             cell_size_m: size,
             plane,
-            actors: BTreeMap::new(),
+            actor_slab: Vec::new(),
+            free_actor_slots: Vec::new(),
+            actor_id_to_slot: FastMap::default(),
             always_relevant: Vec::new(),
-            dynamic_cells: BTreeMap::new(),
-            dirty_dormant_cells: BTreeMap::new(),
-            tear_off_cells: BTreeMap::new(),
+            always_relevant_slots: Vec::new(),
+            cell_buckets: Vec::new(),
+            free_cell_buckets: Vec::new(),
+            macro_tiles: Vec::new(),
+            free_macro_tiles: Vec::new(),
+            macro_map: FastMap::default(),
+            macro_ordered: BTreeMap::new(),
+            dirty_dormant_buckets: Vec::new(),
             global_tear_off: Vec::new(),
             dormant_total_count: 0,
-            client_dormancy_epochs: BTreeMap::new(),
-            tear_off_delivered: BTreeSet::new(),
-            scratch_cells_to_visit: Vec::new(),
+            clients: FastMap::default(),
             last_gather_stats: RepGraphGatherStats::default(),
         }
     }
@@ -154,7 +339,7 @@ impl ReplicationGraphGrid2D {
 
     #[must_use]
     pub fn actor_count(&self) -> usize {
-        self.actors.len()
+        self.actor_id_to_slot.len()
     }
 
     #[must_use]
@@ -187,208 +372,354 @@ impl ReplicationGraphGrid2D {
         (cx, cy)
     }
 
-    fn detach_from_current_bucket(&mut self, actor_id: u64, rec: ActorRecord) {
-        match rec.routing {
-            RepActorRoutingClass::AlwaysRelevant => {
-                Self::swap_remove_from_vec(
-                    &mut self.always_relevant,
-                    &mut self.actors,
-                    rec.bucket_idx,
-                    actor_id,
-                );
+    fn get_or_create_bucket(&mut self, cell: (i32, i32)) -> u32 {
+        let (mcoord, bit) = macro_coords(cell);
+        let tile_idx = if let Some(&idx) = self.macro_map.get(&mcoord) {
+            idx
+        } else {
+            let idx = if let Some(reused) = self.free_macro_tiles.pop() {
+                self.macro_tiles[reused as usize] = MacroTile::default();
+                reused
+            } else {
+                let idx = self.macro_tiles.len() as u32;
+                self.macro_tiles.push(MacroTile::default());
+                idx
+            };
+            self.macro_map.insert(mcoord, idx);
+            self.macro_ordered.insert(mcoord, idx);
+            idx
+        };
+
+        let existing = self.macro_tiles[tile_idx as usize].cell_slots[bit];
+        if existing != EMPTY_SLOT {
+            return existing;
+        }
+
+        let bucket_idx = if let Some(reused) = self.free_cell_buckets.pop() {
+            self.cell_buckets[reused as usize].reset_for_cell(cell);
+            reused
+        } else {
+            let idx = self.cell_buckets.len() as u32;
+            let mut bucket = CellBucket::default();
+            bucket.reset_for_cell(cell);
+            self.cell_buckets.push(bucket);
+            idx
+        };
+
+        let tile = &mut self.macro_tiles[tile_idx as usize];
+        tile.occupied_mask |= 1u64 << bit;
+        tile.cell_slots[bit] = bucket_idx;
+        bucket_idx
+    }
+
+    fn prune_bucket_if_empty(&mut self, bucket_idx: u32) {
+        if bucket_idx == EMPTY_SLOT {
+            return;
+        }
+        let cell = {
+            let Some(bucket) = self.cell_buckets.get_mut(bucket_idx as usize) else {
+                return;
+            };
+            if !bucket.alive || !bucket.is_empty() {
+                return;
             }
-            RepActorRoutingClass::SpatialDynamic => {
-                Self::swap_remove_from_cell_map(
-                    &mut self.dynamic_cells,
-                    &mut self.actors,
-                    rec.cell,
-                    rec.bucket_idx,
-                    actor_id,
-                );
-            }
-            RepActorRoutingClass::SpatialDormant => {
-                self.dormant_total_count = self.dormant_total_count.saturating_sub(1);
-                if rec.in_dirty_dormant_queue {
-                    Self::swap_remove_from_cell_map(
-                        &mut self.dirty_dormant_cells,
-                        &mut self.actors,
-                        rec.cell,
-                        rec.bucket_idx,
-                        actor_id,
-                    );
-                }
-            }
-            RepActorRoutingClass::TearOff => {
-                if rec.tear_off_global {
-                    Self::swap_remove_from_vec(
-                        &mut self.global_tear_off,
-                        &mut self.actors,
-                        rec.bucket_idx,
-                        actor_id,
-                    );
-                } else {
-                    Self::swap_remove_from_cell_map(
-                        &mut self.tear_off_cells,
-                        &mut self.actors,
-                        rec.cell,
-                        rec.bucket_idx,
-                        actor_id,
-                    );
-                }
+            bucket.alive = false;
+            bucket.in_dirty_list = false;
+            bucket.generation = bucket.generation.wrapping_add(1).max(1);
+            bucket.cell
+        };
+        self.free_cell_buckets.push(bucket_idx);
+
+        let (mcoord, bit) = macro_coords(cell);
+        if let Some(&tile_idx) = self.macro_map.get(&mcoord) {
+            let tile = &mut self.macro_tiles[tile_idx as usize];
+            tile.occupied_mask &= !(1u64 << bit);
+            tile.cell_slots[bit] = EMPTY_SLOT;
+            if tile.occupied_mask == 0 {
+                self.macro_map.remove(&mcoord);
+                self.macro_ordered.remove(&mcoord);
+                self.free_macro_tiles.push(tile_idx);
             }
         }
     }
 
-    fn swap_remove_from_vec(
-        vec: &mut Vec<u64>,
-        actors: &mut BTreeMap<u64, ActorRecord>,
+    fn swap_remove_slot_vec(
+        vec: &mut Vec<u32>,
+        slab: &mut [Option<ActorRecord>],
         idx: usize,
-        expected_id: u64,
+        expected_slot: u32,
     ) {
         if idx < vec.len() {
-            debug_assert_eq!(vec[idx], expected_id);
+            debug_assert_eq!(vec[idx], expected_slot);
             vec.swap_remove(idx);
-            if let Some(&moved_id) = vec.get(idx)
-                && let Some(moved) = actors.get_mut(&moved_id)
+            if let Some(&moved_slot) = vec.get(idx)
+                && let Some(Some(moved)) = slab.get_mut(moved_slot as usize)
             {
                 moved.bucket_idx = idx;
             }
         }
     }
 
-    fn swap_remove_from_cell_map(
-        map: &mut BTreeMap<(i32, i32), Vec<u64>>,
-        actors: &mut BTreeMap<u64, ActorRecord>,
-        cell: (i32, i32),
+    fn swap_remove_dynamic_soa(
+        bucket: &mut CellBucket,
+        slab: &mut [Option<ActorRecord>],
         idx: usize,
-        expected_id: u64,
+        expected_slot: u32,
     ) {
-        if let Some(vec) = map.get_mut(&cell) {
-            Self::swap_remove_from_vec(vec, actors, idx, expected_id);
-            if vec.is_empty() {
-                map.remove(&cell);
+        if idx < bucket.dynamic_slots.len() {
+            debug_assert_eq!(bucket.dynamic_slots[idx], expected_slot);
+            bucket.dynamic_pos.swap_remove(idx);
+            bucket.dynamic_ids.swap_remove(idx);
+            bucket.dynamic_slots.swap_remove(idx);
+            if let Some(&moved_slot) = bucket.dynamic_slots.get(idx)
+                && let Some(Some(moved)) = slab.get_mut(moved_slot as usize)
+            {
+                moved.bucket_idx = idx;
+            }
+        }
+    }
+
+    fn detach_from_current_bucket(&mut self, slot: u32, rec: ActorRecord) {
+        match rec.routing {
+            RepActorRoutingClass::AlwaysRelevant => {
+                let idx = rec.bucket_idx;
+                if idx < self.always_relevant.len() {
+                    debug_assert_eq!(self.always_relevant_slots[idx], slot);
+                    self.always_relevant.swap_remove(idx);
+                    self.always_relevant_slots.swap_remove(idx);
+                    if let Some(&moved_slot) = self.always_relevant_slots.get(idx)
+                        && let Some(Some(moved)) = self.actor_slab.get_mut(moved_slot as usize)
+                    {
+                        moved.bucket_idx = idx;
+                    }
+                }
+            }
+            RepActorRoutingClass::SpatialDynamic => {
+                if rec.cell_bucket_idx != EMPTY_SLOT {
+                    if let Some(bucket) = self.cell_buckets.get_mut(rec.cell_bucket_idx as usize) {
+                        Self::swap_remove_dynamic_soa(
+                            bucket,
+                            &mut self.actor_slab,
+                            rec.bucket_idx,
+                            slot,
+                        );
+                    }
+                    self.prune_bucket_if_empty(rec.cell_bucket_idx);
+                }
+            }
+            RepActorRoutingClass::SpatialDormant => {
+                self.dormant_total_count = self.dormant_total_count.saturating_sub(1);
+                if rec.in_dirty_dormant_queue && rec.cell_bucket_idx != EMPTY_SLOT {
+                    if let Some(bucket) = self.cell_buckets.get_mut(rec.cell_bucket_idx as usize) {
+                        Self::swap_remove_slot_vec(
+                            &mut bucket.dirty_dormant,
+                            &mut self.actor_slab,
+                            rec.bucket_idx,
+                            slot,
+                        );
+                    }
+                    self.prune_bucket_if_empty(rec.cell_bucket_idx);
+                }
+            }
+            RepActorRoutingClass::TearOff => {
+                if rec.tear_off_global {
+                    Self::swap_remove_slot_vec(
+                        &mut self.global_tear_off,
+                        &mut self.actor_slab,
+                        rec.bucket_idx,
+                        slot,
+                    );
+                } else if rec.cell_bucket_idx != EMPTY_SLOT {
+                    if let Some(bucket) = self.cell_buckets.get_mut(rec.cell_bucket_idx as usize) {
+                        Self::swap_remove_slot_vec(
+                            &mut bucket.tear_off,
+                            &mut self.actor_slab,
+                            rec.bucket_idx,
+                            slot,
+                        );
+                    }
+                    self.prune_bucket_if_empty(rec.cell_bucket_idx);
+                }
             }
         }
     }
 
     /// Add or re-register an actor into the replication graph under `routing`.
     pub fn add_actor(&mut self, actor_id: u64, pos: [f32; 3], routing: RepActorRoutingClass) {
-        if let Some(existing) = self.actors.remove(&actor_id) {
-            self.detach_from_current_bucket(actor_id, existing);
-        }
+        let mut preserved_client_state = false;
+        let slot = if let Some(existing_slot) = self.actor_id_to_slot.get(&actor_id).copied() {
+            if let Some(existing) = self.actor_slab[existing_slot as usize].take() {
+                preserved_client_state = existing.has_client_state;
+                self.detach_from_current_bucket(existing_slot, existing);
+            }
+            existing_slot
+        } else if let Some(reused) = self.free_actor_slots.pop() {
+            self.actor_id_to_slot.insert(actor_id, reused);
+            reused
+        } else {
+            let new_slot = self.actor_slab.len() as u32;
+            self.actor_slab.push(None);
+            self.actor_id_to_slot.insert(actor_id, new_slot);
+            new_slot
+        };
 
         let clean_pos = sanitize_pos(pos);
         let cell = self.cell_for_pos(clean_pos);
 
-        let (bucket_idx, dormancy, tear_off_global) = match routing {
+        let (cell_bucket_idx, bucket_idx, dormancy, tear_off_global) = match routing {
             RepActorRoutingClass::AlwaysRelevant => {
                 let idx = self.always_relevant.len();
                 self.always_relevant.push(actor_id);
-                (idx, RepDormancyState::Awake, false)
+                self.always_relevant_slots.push(slot);
+                (EMPTY_SLOT, idx, RepDormancyState::Awake, false)
             }
             RepActorRoutingClass::SpatialDynamic => {
-                let vec = self.dynamic_cells.entry(cell).or_default();
-                let idx = vec.len();
-                vec.push(actor_id);
-                (idx, RepDormancyState::Awake, false)
+                let bidx = self.get_or_create_bucket(cell);
+                let bucket = &mut self.cell_buckets[bidx as usize];
+                let idx = bucket.dynamic_ids.len();
+                bucket.dynamic_pos.push(clean_pos);
+                bucket.dynamic_ids.push(actor_id);
+                bucket.dynamic_slots.push(slot);
+                (bidx, idx, RepDormancyState::Awake, false)
             }
             RepActorRoutingClass::SpatialDormant => {
                 self.dormant_total_count += 1;
-                (0, RepDormancyState::DormantInitial, false)
+                (EMPTY_SLOT, 0, RepDormancyState::DormantInitial, false)
             }
             RepActorRoutingClass::TearOff => {
-                let vec = self.tear_off_cells.entry(cell).or_default();
-                let idx = vec.len();
-                vec.push(actor_id);
-                (idx, RepDormancyState::Awake, false)
+                let bidx = self.get_or_create_bucket(cell);
+                let bucket = &mut self.cell_buckets[bidx as usize];
+                let idx = bucket.tear_off.len();
+                bucket.tear_off.push(slot);
+                (bidx, idx, RepDormancyState::Awake, false)
             }
         };
 
-        self.actors.insert(
+        self.actor_slab[slot as usize] = Some(ActorRecord {
             actor_id,
-            ActorRecord {
-                routing,
-                pos: clean_pos,
-                cell,
-                bucket_idx,
-                dormancy,
-                dormancy_epoch: 0,
-                in_dirty_dormant_queue: false,
-                tear_off_global,
-            },
-        );
+            routing,
+            pos: clean_pos,
+            cell,
+            cell_bucket_idx,
+            bucket_idx,
+            dormancy,
+            dormancy_epoch: 0,
+            in_dirty_dormant_queue: false,
+            tear_off_global,
+            has_client_state: preserved_client_state,
+        });
     }
 
     /// Remove an actor completely from the graph and clear associated tracking metadata.
     pub fn remove_actor(&mut self, actor_id: u64) -> bool {
-        let Some(rec) = self.actors.remove(&actor_id) else {
+        let Some(slot) = self.actor_id_to_slot.remove(&actor_id) else {
             return false;
         };
-        self.detach_from_current_bucket(actor_id, rec);
-        self.client_dormancy_epochs
-            .retain(|&(_, aid), _| aid != actor_id);
-        self.tear_off_delivered.retain(|&(_, aid)| aid != actor_id);
+        let Some(rec) = self.actor_slab[slot as usize].take() else {
+            return false;
+        };
+        self.free_actor_slots.push(slot);
+        self.detach_from_current_bucket(slot, rec);
+        if rec.has_client_state {
+            self.clients.retain(|_, state| {
+                state.dormancy_epochs.remove(&actor_id);
+                state.tear_off_delivered.remove(&actor_id);
+                !state.is_empty()
+            });
+        }
         true
     }
 
     /// Update a tracked actor's world position, migrating grid cells in $O(1)$ if boundaries crossed.
     pub fn update_actor_position(&mut self, actor_id: u64, new_pos: [f32; 3]) -> bool {
-        let clean_pos = sanitize_pos(new_pos);
-        let new_cell = self.cell_for_pos(clean_pos);
-
-        let Some(mut rec) = self.actors.get(&actor_id).copied() else {
+        let Some(&slot) = self.actor_id_to_slot.get(&actor_id) else {
+            return false;
+        };
+        let Some(mut rec) = self.actor_slab[slot as usize] else {
             return false;
         };
 
+        let clean_pos = sanitize_pos(new_pos);
+        let new_cell = self.cell_for_pos(clean_pos);
+
         if rec.cell != new_cell {
+            let old_bidx = rec.cell_bucket_idx;
             match rec.routing {
                 RepActorRoutingClass::SpatialDynamic => {
-                    Self::swap_remove_from_cell_map(
-                        &mut self.dynamic_cells,
-                        &mut self.actors,
-                        rec.cell,
-                        rec.bucket_idx,
-                        actor_id,
-                    );
-                    let dst = self.dynamic_cells.entry(new_cell).or_default();
-                    rec.bucket_idx = dst.len();
-                    dst.push(actor_id);
+                    if old_bidx != EMPTY_SLOT {
+                        if let Some(bucket) = self.cell_buckets.get_mut(old_bidx as usize) {
+                            Self::swap_remove_dynamic_soa(
+                                bucket,
+                                &mut self.actor_slab,
+                                rec.bucket_idx,
+                                slot,
+                            );
+                        }
+                        self.prune_bucket_if_empty(old_bidx);
+                    }
+                    let new_bidx = self.get_or_create_bucket(new_cell);
+                    let dst = &mut self.cell_buckets[new_bidx as usize];
+                    rec.cell_bucket_idx = new_bidx;
+                    rec.bucket_idx = dst.dynamic_ids.len();
+                    dst.dynamic_pos.push(clean_pos);
+                    dst.dynamic_ids.push(actor_id);
+                    dst.dynamic_slots.push(slot);
                 }
                 RepActorRoutingClass::SpatialDormant => {
                     if rec.in_dirty_dormant_queue {
-                        Self::swap_remove_from_cell_map(
-                            &mut self.dirty_dormant_cells,
-                            &mut self.actors,
-                            rec.cell,
-                            rec.bucket_idx,
-                            actor_id,
-                        );
-                        let dst = self.dirty_dormant_cells.entry(new_cell).or_default();
-                        rec.bucket_idx = dst.len();
-                        dst.push(actor_id);
+                        if old_bidx != EMPTY_SLOT {
+                            if let Some(bucket) = self.cell_buckets.get_mut(old_bidx as usize) {
+                                Self::swap_remove_slot_vec(
+                                    &mut bucket.dirty_dormant,
+                                    &mut self.actor_slab,
+                                    rec.bucket_idx,
+                                    slot,
+                                );
+                            }
+                            self.prune_bucket_if_empty(old_bidx);
+                        }
+                        let new_bidx = self.get_or_create_bucket(new_cell);
+                        let dst = &mut self.cell_buckets[new_bidx as usize];
+                        rec.cell_bucket_idx = new_bidx;
+                        rec.bucket_idx = dst.dirty_dormant.len();
+                        dst.dirty_dormant.push(slot);
+                        if !dst.in_dirty_list {
+                            dst.in_dirty_list = true;
+                            self.dirty_dormant_buckets.push((new_bidx, dst.generation));
+                        }
                     }
                 }
                 RepActorRoutingClass::TearOff if !rec.tear_off_global => {
-                    Self::swap_remove_from_cell_map(
-                        &mut self.tear_off_cells,
-                        &mut self.actors,
-                        rec.cell,
-                        rec.bucket_idx,
-                        actor_id,
-                    );
-                    let dst = self.tear_off_cells.entry(new_cell).or_default();
-                    rec.bucket_idx = dst.len();
-                    dst.push(actor_id);
+                    if old_bidx != EMPTY_SLOT {
+                        if let Some(bucket) = self.cell_buckets.get_mut(old_bidx as usize) {
+                            Self::swap_remove_slot_vec(
+                                &mut bucket.tear_off,
+                                &mut self.actor_slab,
+                                rec.bucket_idx,
+                                slot,
+                            );
+                        }
+                        self.prune_bucket_if_empty(old_bidx);
+                    }
+                    let new_bidx = self.get_or_create_bucket(new_cell);
+                    let dst = &mut self.cell_buckets[new_bidx as usize];
+                    rec.cell_bucket_idx = new_bidx;
+                    rec.bucket_idx = dst.tear_off.len();
+                    dst.tear_off.push(slot);
                 }
                 RepActorRoutingClass::AlwaysRelevant | RepActorRoutingClass::TearOff => {}
             }
             rec.cell = new_cell;
+        } else if rec.routing == RepActorRoutingClass::SpatialDynamic
+            && rec.cell_bucket_idx != EMPTY_SLOT
+            && let Some(bucket) = self.cell_buckets.get_mut(rec.cell_bucket_idx as usize)
+            && let Some(pos_slot) = bucket.dynamic_pos.get_mut(rec.bucket_idx)
+        {
+            *pos_slot = clean_pos;
         }
 
         rec.pos = clean_pos;
-        if let Some(slot) = self.actors.get_mut(&actor_id) {
-            *slot = rec;
-        }
+        self.actor_slab[slot as usize] = Some(rec);
         true
     }
 
@@ -396,7 +727,10 @@ impl ReplicationGraphGrid2D {
     ///
     /// Returns `true` if the actor exists and is routed as `SpatialDormant`.
     pub fn flush_dormancy(&mut self, actor_id: u64) -> bool {
-        let Some(rec) = self.actors.get_mut(&actor_id) else {
+        let Some(&slot) = self.actor_id_to_slot.get(&actor_id) else {
+            return false;
+        };
+        let Some(mut rec) = self.actor_slab[slot as usize] else {
             return false;
         };
         if rec.routing != RepActorRoutingClass::SpatialDormant {
@@ -405,87 +739,114 @@ impl ReplicationGraphGrid2D {
         rec.dormancy_epoch = rec.dormancy_epoch.saturating_add(1);
         rec.dormancy = RepDormancyState::FlushedPending;
         if !rec.in_dirty_dormant_queue {
-            let vec = self.dirty_dormant_cells.entry(rec.cell).or_default();
-            rec.bucket_idx = vec.len();
-            vec.push(actor_id);
+            let bidx = self.get_or_create_bucket(rec.cell);
+            let bucket = &mut self.cell_buckets[bidx as usize];
+            rec.cell_bucket_idx = bidx;
+            rec.bucket_idx = bucket.dirty_dormant.len();
+            bucket.dirty_dormant.push(slot);
+            if !bucket.in_dirty_list {
+                bucket.in_dirty_list = true;
+                self.dirty_dormant_buckets.push((bidx, bucket.generation));
+            }
             rec.in_dirty_dormant_queue = true;
         }
+        self.actor_slab[slot as usize] = Some(rec);
         true
     }
 
     /// Return a flushed dormant actor back to sleeping `DormantAll`, removing it from the dirty queue.
     pub fn reset_dormancy_to_sleep(&mut self, actor_id: u64) -> bool {
-        let Some((routing, cell, bucket_idx, in_dirty)) = self
-            .actors
-            .get(&actor_id)
-            .map(|r| (r.routing, r.cell, r.bucket_idx, r.in_dirty_dormant_queue))
-        else {
+        let Some(&slot) = self.actor_id_to_slot.get(&actor_id) else {
             return false;
         };
-        if routing != RepActorRoutingClass::SpatialDormant {
+        let Some(mut rec) = self.actor_slab[slot as usize] else {
+            return false;
+        };
+        if rec.routing != RepActorRoutingClass::SpatialDormant {
             return false;
         }
-        if in_dirty {
-            Self::swap_remove_from_cell_map(
-                &mut self.dirty_dormant_cells,
-                &mut self.actors,
-                cell,
-                bucket_idx,
-                actor_id,
-            );
+        if rec.in_dirty_dormant_queue && rec.cell_bucket_idx != EMPTY_SLOT {
+            let old_bidx = rec.cell_bucket_idx;
+            if let Some(bucket) = self.cell_buckets.get_mut(old_bidx as usize) {
+                Self::swap_remove_slot_vec(
+                    &mut bucket.dirty_dormant,
+                    &mut self.actor_slab,
+                    rec.bucket_idx,
+                    slot,
+                );
+            }
+            self.prune_bucket_if_empty(old_bidx);
         }
-        if let Some(rec) = self.actors.get_mut(&actor_id) {
-            rec.dormancy = RepDormancyState::DormantAll;
-            rec.in_dirty_dormant_queue = false;
-            rec.bucket_idx = 0;
-        }
+        rec.dormancy = RepDormancyState::DormantAll;
+        rec.in_dirty_dormant_queue = false;
+        rec.cell_bucket_idx = EMPTY_SLOT;
+        rec.bucket_idx = 0;
+        self.actor_slab[slot as usize] = Some(rec);
         true
     }
 
     /// Clear the per-frame flushed dormant queue after all clients have gathered this server frame.
     pub fn end_replication_frame(&mut self) {
-        for list in self.dirty_dormant_cells.values() {
-            for &id in list {
-                if let Some(rec) = self.actors.get_mut(&id) {
-                    rec.in_dirty_dormant_queue = false;
-                    rec.bucket_idx = 0;
-                    if rec.routing == RepActorRoutingClass::SpatialDormant {
-                        rec.dormancy = RepDormancyState::DormantAll;
+        let dirty = std::mem::take(&mut self.dirty_dormant_buckets);
+        for (bidx, expected_gen) in dirty {
+            let mut should_prune = false;
+            if let Some(bucket) = self.cell_buckets.get_mut(bidx as usize)
+                && bucket.alive
+                && bucket.generation == expected_gen
+            {
+                bucket.in_dirty_list = false;
+                for &slot in &bucket.dirty_dormant {
+                    if let Some(Some(rec)) = self.actor_slab.get_mut(slot as usize) {
+                        rec.in_dirty_dormant_queue = false;
+                        rec.cell_bucket_idx = EMPTY_SLOT;
+                        rec.bucket_idx = 0;
+                        if rec.routing == RepActorRoutingClass::SpatialDormant {
+                            rec.dormancy = RepDormancyState::DormantAll;
+                        }
                     }
                 }
+                bucket.dirty_dormant.clear();
+                should_prune = bucket.is_empty();
+            }
+            if should_prune {
+                self.prune_bucket_if_empty(bidx);
             }
         }
-        self.dirty_dormant_cells.clear();
     }
 
     /// Transition an existing actor into `TearOff` mode (delivered one final time per client).
     pub fn tear_off_actor(&mut self, actor_id: u64) -> bool {
-        let Some(rec) = self.actors.get(&actor_id).copied() else {
+        let Some(&slot) = self.actor_id_to_slot.get(&actor_id) else {
+            return false;
+        };
+        let Some(rec) = self.actor_slab[slot as usize] else {
             return false;
         };
         if rec.routing == RepActorRoutingClass::TearOff {
             return true;
         }
-        self.detach_from_current_bucket(actor_id, rec);
+        self.detach_from_current_bucket(slot, rec);
 
         let tear_off_global = rec.routing == RepActorRoutingClass::AlwaysRelevant;
-        let new_bucket_idx = if tear_off_global {
+        let (new_cell_bidx, new_bucket_idx) = if tear_off_global {
             let idx = self.global_tear_off.len();
-            self.global_tear_off.push(actor_id);
-            idx
+            self.global_tear_off.push(slot);
+            (EMPTY_SLOT, idx)
         } else {
-            let vec = self.tear_off_cells.entry(rec.cell).or_default();
-            let idx = vec.len();
-            vec.push(actor_id);
-            idx
+            let bidx = self.get_or_create_bucket(rec.cell);
+            let bucket = &mut self.cell_buckets[bidx as usize];
+            let idx = bucket.tear_off.len();
+            bucket.tear_off.push(slot);
+            (bidx, idx)
         };
 
-        if let Some(slot) = self.actors.get_mut(&actor_id) {
-            slot.routing = RepActorRoutingClass::TearOff;
-            slot.bucket_idx = new_bucket_idx;
-            slot.dormancy = RepDormancyState::Awake;
-            slot.in_dirty_dormant_queue = false;
-            slot.tear_off_global = tear_off_global;
+        if let Some(Some(entry)) = self.actor_slab.get_mut(slot as usize) {
+            entry.routing = RepActorRoutingClass::TearOff;
+            entry.cell_bucket_idx = new_cell_bidx;
+            entry.bucket_idx = new_bucket_idx;
+            entry.dormancy = RepDormancyState::Awake;
+            entry.in_dirty_dormant_queue = false;
+            entry.tear_off_global = tear_off_global;
         }
         true
     }
@@ -493,29 +854,122 @@ impl ReplicationGraphGrid2D {
     /// Query the dormancy state of a tracked actor.
     #[must_use]
     pub fn dormancy_state(&self, actor_id: u64) -> Option<RepDormancyState> {
-        self.actors.get(&actor_id).map(|r| r.dormancy)
+        let &slot = self.actor_id_to_slot.get(&actor_id)?;
+        self.actor_slab
+            .get(slot as usize)
+            .and_then(|o| o.map(|r| r.dormancy))
     }
 
-    /// Forget per-client delivery tracking when a client disconnects.
+    /// Forget per-client delivery tracking when a client disconnects in $O(1)$.
     pub fn unregister_client(&mut self, client_id: u64) {
-        self.client_dormancy_epochs
-            .retain(|&(cid, _), _| cid != client_id);
-        self.tear_off_delivered.retain(|&(cid, _)| cid != client_id);
+        self.clients.remove(&client_id);
     }
 
-    /// Gather all relevant actor IDs for `client_id` within `cull_radius_m` around `view_pos`.
-    ///
-    /// Complexity: touches ONLY overlapping grid cells + `AlwaysRelevant` + dirty-dormant list ($O(k)$),
-    /// completely skipping sleeping `SpatialDormant` actors and already-delivered `TearOff` packets.
-    pub fn gather_relevant_actors_for_client(
+    #[inline]
+    fn visit_bucket(
+        bucket: &CellBucket,
+        actor_slab: &mut [Option<ActorRecord>],
+        clients: &mut FastMap<u64, ClientDeliveryState>,
+        query: GatherQuery,
+        stats: &mut RepGraphGatherStats,
+        out: &mut Vec<u64>,
+    ) {
+        let n_dyn = bucket.dynamic_pos.len();
+        if n_dyn != 0 {
+            stats.dynamic_actors_scanned += n_dyn;
+            for (&pos, &id) in bucket.dynamic_pos.iter().zip(&bucket.dynamic_ids) {
+                if dist_sq_3d(pos, query.vpos) <= query.radius_sq {
+                    out.push(id);
+                }
+            }
+        }
+
+        if !bucket.dirty_dormant.is_empty() {
+            stats.dirty_dormant_actors_scanned += bucket.dirty_dormant.len();
+            for &slot in &bucket.dirty_dormant {
+                if let Some(Some(rec)) = actor_slab.get_mut(slot as usize)
+                    && dist_sq_3d(rec.pos, query.vpos) <= query.radius_sq
+                {
+                    let client = clients.entry(query.client_id).or_default();
+                    let last_seen = client
+                        .dormancy_epochs
+                        .get(&rec.actor_id)
+                        .copied()
+                        .unwrap_or(0);
+                    if last_seen < rec.dormancy_epoch {
+                        client
+                            .dormancy_epochs
+                            .insert(rec.actor_id, rec.dormancy_epoch);
+                        rec.has_client_state = true;
+                        out.push(rec.actor_id);
+                    }
+                }
+            }
+        }
+
+        if !bucket.tear_off.is_empty() {
+            stats.tear_off_actors_scanned += bucket.tear_off.len();
+            for &slot in &bucket.tear_off {
+                if let Some(Some(rec)) = actor_slab.get_mut(slot as usize)
+                    && dist_sq_3d(rec.pos, query.vpos) <= query.radius_sq
+                {
+                    let client = clients.entry(query.client_id).or_default();
+                    if client.tear_off_delivered.insert(rec.actor_id) {
+                        rec.has_client_state = true;
+                        out.push(rec.actor_id);
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn visit_macro_tile(
+        tile: &MacroTile,
+        rect_mask: u64,
+        cell_buckets: &[CellBucket],
+        actor_slab: &mut [Option<ActorRecord>],
+        clients: &mut FastMap<u64, ClientDeliveryState>,
+        query: GatherQuery,
+        sink: &mut GatherSink<'_>,
+    ) {
+        let mut hits = tile.occupied_mask & rect_mask;
+        if hits == 0 {
+            return;
+        }
+        sink.stats.cells_visited += hits.count_ones() as usize;
+        while hits != 0 {
+            let bit = hits.trailing_zeros() as usize;
+            hits &= hits - 1;
+            let bidx = tile.cell_slots[bit] as usize;
+            Self::visit_bucket(
+                &cell_buckets[bidx],
+                actor_slab,
+                clients,
+                query,
+                sink.stats,
+                sink.out,
+            );
+        }
+    }
+
+    /// Gather all relevant actor IDs for `client_id` within `cull_radius_m` around `view_pos`
+    /// into caller-supplied scratch buffer `out` (cleared first; zero-alloc in steady state).
+    pub fn gather_relevant_actors_into(
         &mut self,
         client_id: u64,
         view_pos: [f32; 3],
         cull_radius_m: f32,
-    ) -> Vec<u64> {
+        out: &mut Vec<u64>,
+    ) {
+        out.clear();
         let vpos = sanitize_pos(view_pos);
         let radius = sanitize_f32(cull_radius_m, 0.0).max(0.0);
-        let radius_sq = radius * radius;
+        let query = GatherQuery {
+            client_id,
+            vpos,
+            radius_sq: radius * radius,
+        };
 
         let mut stats = RepGraphGatherStats {
             always_relevant_scanned: self.always_relevant.len(),
@@ -523,117 +977,105 @@ impl ReplicationGraphGrid2D {
             ..RepGraphGatherStats::default()
         };
 
-        let mut result = Vec::with_capacity(self.always_relevant.len() + 16);
-
         // 1. AlwaysRelevant actors
-        result.extend_from_slice(&self.always_relevant);
+        out.extend_from_slice(&self.always_relevant);
 
         // Global TearOff actors (were AlwaysRelevant when torn off)
-        for &aid in &self.global_tear_off {
+        for &slot in &self.global_tear_off {
             stats.tear_off_actors_scanned += 1;
-            if self.tear_off_delivered.insert((client_id, aid)) {
-                result.push(aid);
+            if let Some(Some(rec)) = self.actor_slab.get_mut(slot as usize) {
+                let client = self.clients.entry(client_id).or_default();
+                if client.tear_off_delivered.insert(rec.actor_id) {
+                    rec.has_client_state = true;
+                    out.push(rec.actor_id);
+                }
             }
         }
 
-        // 2. Determine overlapping 2D grid cells
-        let (vx, vy) = self.extract_2d(vpos);
-        let min_cx = ((vx - radius) / self.cell_size_m)
-            .floor()
-            .clamp(-1_000_000.0, 1_000_000.0) as i32;
-        let max_cx = ((vx + radius) / self.cell_size_m)
-            .floor()
-            .clamp(-1_000_000.0, 1_000_000.0) as i32;
-        let min_cy = ((vy - radius) / self.cell_size_m)
-            .floor()
-            .clamp(-1_000_000.0, 1_000_000.0) as i32;
-        let max_cy = ((vy + radius) / self.cell_size_m)
-            .floor()
-            .clamp(-1_000_000.0, 1_000_000.0) as i32;
+        // 2. Traverse overlapping 8x8 macro-tiles via 64-bit occupancy bitsets in deterministic
+        //    ascending (mx, my) order and trailing_zeros() local bit order.
+        if !self.macro_map.is_empty() {
+            let (vx, vy) = self.extract_2d(vpos);
+            let min_cx = ((vx - radius) / self.cell_size_m)
+                .floor()
+                .clamp(-1_000_000.0, 1_000_000.0) as i32;
+            let max_cx = ((vx + radius) / self.cell_size_m)
+                .floor()
+                .clamp(-1_000_000.0, 1_000_000.0) as i32;
+            let min_cy = ((vy - radius) / self.cell_size_m)
+                .floor()
+                .clamp(-1_000_000.0, 1_000_000.0) as i32;
+            let max_cy = ((vy + radius) / self.cell_size_m)
+                .floor()
+                .clamp(-1_000_000.0, 1_000_000.0) as i32;
 
-        let span_cells = (i64::from(max_cx) - i64::from(min_cx) + 1)
-            * (i64::from(max_cy) - i64::from(min_cy) + 1);
-        let mut cells_to_visit = std::mem::take(&mut self.scratch_cells_to_visit);
-        cells_to_visit.clear();
-        if span_cells <= 4096 {
-            cells_to_visit.reserve(span_cells as usize);
-            for cx in min_cx..=max_cx {
-                for cy in min_cy..=max_cy {
-                    cells_to_visit.push((cx, cy));
-                }
-            }
-        } else {
-            let range_start = (min_cx, min_cy);
-            let range_end = (max_cx, max_cy);
-            for (&cell, _) in self.dynamic_cells.range(range_start..=range_end) {
-                if cell.1 >= min_cy && cell.1 <= max_cy {
-                    cells_to_visit.push(cell);
-                }
-            }
-            for (&cell, _) in self.dirty_dormant_cells.range(range_start..=range_end) {
-                if cell.1 >= min_cy && cell.1 <= max_cy {
-                    cells_to_visit.push(cell);
-                }
-            }
-            for (&cell, _) in self.tear_off_cells.range(range_start..=range_end) {
-                if cell.1 >= min_cy && cell.1 <= max_cy {
-                    cells_to_visit.push(cell);
-                }
-            }
-            cells_to_visit.sort_unstable();
-            cells_to_visit.dedup();
-        }
+            let min_mx = min_cx.div_euclid(8);
+            let max_mx = max_cx.div_euclid(8);
+            let min_my = min_cy.div_euclid(8);
+            let max_my = max_cy.div_euclid(8);
 
-        stats.cells_visited = cells_to_visit.len();
+            let macro_span = (i64::from(max_mx) - i64::from(min_mx) + 1)
+                * (i64::from(max_my) - i64::from(min_my) + 1);
 
-        for &cell in &cells_to_visit {
-            if let Some(dyn_list) = self.dynamic_cells.get(&cell) {
-                stats.dynamic_actors_scanned += dyn_list.len();
-                for &aid in dyn_list {
-                    if let Some(rec) = self.actors.get(&aid)
-                        && dist_sq_3d(rec.pos, vpos) <= radius_sq
-                    {
-                        result.push(aid);
-                    }
-                }
-            }
+            let mut sink = GatherSink {
+                stats: &mut stats,
+                out,
+            };
 
-            if let Some(dirty_list) = self.dirty_dormant_cells.get(&cell) {
-                stats.dirty_dormant_actors_scanned += dirty_list.len();
-                for &aid in dirty_list {
-                    if let Some(rec) = self.actors.get(&aid)
-                        && dist_sq_3d(rec.pos, vpos) <= radius_sq
-                    {
-                        let last_seen = self
-                            .client_dormancy_epochs
-                            .get(&(client_id, aid))
-                            .copied()
-                            .unwrap_or(0);
-                        if last_seen < rec.dormancy_epoch {
-                            self.client_dormancy_epochs
-                                .insert((client_id, aid), rec.dormancy_epoch);
-                            result.push(aid);
+            if macro_span <= 4096 && macro_span <= (self.macro_map.len() as i64).saturating_mul(3) {
+                for mx in min_mx..=max_mx {
+                    for my in min_my..=max_my {
+                        if let Some(&tile_idx) = self.macro_map.get(&(mx, my)) {
+                            let rect_mask = macro_rect_mask(mx, my, min_cx, max_cx, min_cy, max_cy);
+                            Self::visit_macro_tile(
+                                &self.macro_tiles[tile_idx as usize],
+                                rect_mask,
+                                &self.cell_buckets,
+                                &mut self.actor_slab,
+                                &mut self.clients,
+                                query,
+                                &mut sink,
+                            );
                         }
                     }
                 }
-            }
-
-            if let Some(tear_list) = self.tear_off_cells.get(&cell) {
-                stats.tear_off_actors_scanned += tear_list.len();
-                for &aid in tear_list {
-                    if let Some(rec) = self.actors.get(&aid)
-                        && dist_sq_3d(rec.pos, vpos) <= radius_sq
-                        && self.tear_off_delivered.insert((client_id, aid))
-                    {
-                        result.push(aid);
+            } else {
+                let range_start = (min_mx, min_my);
+                let range_end = (max_mx, max_my);
+                for (&(mx, my), &tile_idx) in self.macro_ordered.range(range_start..=range_end) {
+                    if my >= min_my && my <= max_my {
+                        let rect_mask = macro_rect_mask(mx, my, min_cx, max_cx, min_cy, max_cy);
+                        Self::visit_macro_tile(
+                            &self.macro_tiles[tile_idx as usize],
+                            rect_mask,
+                            &self.cell_buckets,
+                            &mut self.actor_slab,
+                            &mut self.clients,
+                            query,
+                            &mut sink,
+                        );
                     }
                 }
             }
         }
 
-        self.scratch_cells_to_visit = cells_to_visit;
-        stats.actors_returned = result.len();
+        stats.actors_returned = out.len();
         self.last_gather_stats = stats;
+    }
+
+    /// Gather all relevant actor IDs for `client_id` within `cull_radius_m` around `view_pos`.
+    ///
+    /// Complexity: touches ONLY occupied overlapping cells via 2-level `8x8` bitset macro-tiles,
+    /// `AlwaysRelevant` actors, and the dirty-dormant list ($O(k)$), skipping sleeping
+    /// `SpatialDormant` actors and already-delivered `TearOff` packets.
+    pub fn gather_relevant_actors_for_client(
+        &mut self,
+        client_id: u64,
+        view_pos: [f32; 3],
+        cull_radius_m: f32,
+    ) -> Vec<u64> {
+        let mut result = Vec::with_capacity(self.always_relevant.len() + 16);
+        self.gather_relevant_actors_into(client_id, view_pos, cull_radius_m, &mut result);
         result
     }
 
@@ -1556,15 +1998,17 @@ mod tests {
         let mut g2 = build_graph();
 
         // 1000 m radius with 10 m cells spans ~40,000 cells (> 4096 wide-radius branch).
-        let first = g1.gather_relevant_actors_for_client(1, [0.0, 0.0, 0.0], 1000.0);
+        let mut scratch = Vec::new();
+        g1.gather_relevant_actors_into(1, [0.0, 0.0, 0.0], 1000.0, &mut scratch);
+        let first = scratch.clone();
         assert!(!first.is_empty());
-        let cap_after_first = g1.scratch_cells_to_visit.capacity();
-        let ptr_after_first = g1.scratch_cells_to_visit.as_ptr();
+        let cap_after_first = scratch.capacity();
+        let ptr_after_first = scratch.as_ptr();
 
-        let second = g1.gather_relevant_actors_for_client(2, [0.0, 0.0, 0.0], 1000.0);
-        assert_eq!(first, second);
-        assert_eq!(g1.scratch_cells_to_visit.capacity(), cap_after_first);
-        assert_eq!(g1.scratch_cells_to_visit.as_ptr(), ptr_after_first);
+        g1.gather_relevant_actors_into(2, [0.0, 0.0, 0.0], 1000.0, &mut scratch);
+        assert_eq!(first, scratch);
+        assert_eq!(scratch.capacity(), cap_after_first);
+        assert_eq!(scratch.as_ptr(), ptr_after_first);
 
         let cross_instance = g2.gather_relevant_actors_for_client(1, [0.0, 0.0, 0.0], 1000.0);
         assert_eq!(first, cross_instance);
@@ -1593,30 +2037,34 @@ mod tests {
         assert!(graph.remove_actor(10));
         assert!(graph.update_actor_position(11, [100.0, 0.0, 100.0]));
         assert!(graph.reset_dormancy_to_sleep(12));
-        assert_eq!(graph.dirty_dormant_cells.len(), 1);
-        assert!(!graph.dirty_dormant_cells.contains_key(&(0, 0)));
-        assert_eq!(graph.dirty_dormant_cells.get(&(5, 5)), Some(&vec![11]));
+        assert_eq!(
+            graph.gather_relevant_actors_for_client(99, [100.0, 0.0, 100.0], 10.0),
+            vec![20, 21, 22, 11]
+        );
+        graph.unregister_client(99);
         assert!(graph.remove_actor(11));
-        assert!(graph.dirty_dormant_cells.is_empty());
         assert!(graph.remove_actor(12));
         assert_eq!(graph.dormant_actor_count(), 0);
 
         // Remove global tear-off actors in swap-remove order.
         assert!(graph.remove_actor(20));
-        assert_eq!(graph.global_tear_off, vec![22, 21]);
         assert!(graph.remove_actor(22));
-        assert_eq!(graph.global_tear_off, vec![21]);
         assert!(graph.remove_actor(21));
         assert!(graph.global_tear_off.is_empty());
 
         // Migrate and remove spatial tear-off actors, leaving zero stale cell entries.
         assert!(graph.remove_actor(30));
         assert!(graph.update_actor_position(31, [60.0, 0.0, 60.0]));
-        assert_eq!(graph.tear_off_cells.get(&(0, 0)), Some(&vec![32]));
-        assert_eq!(graph.tear_off_cells.get(&(3, 3)), Some(&vec![31]));
+        assert_eq!(
+            graph.gather_relevant_actors_for_client(100, [2.0, 0.0, 2.0], 10.0),
+            vec![32]
+        );
+        assert_eq!(
+            graph.gather_relevant_actors_for_client(100, [60.0, 0.0, 60.0], 10.0),
+            vec![31]
+        );
         assert!(graph.remove_actor(31));
         assert!(graph.remove_actor(32));
-        assert!(graph.tear_off_cells.is_empty());
 
         // Verify gather returns nothing and client tracking maps contain no stale IDs.
         assert!(
@@ -1624,9 +2072,57 @@ mod tests {
                 .gather_relevant_actors_for_client(1, [0.0, 0.0, 0.0], 200.0)
                 .is_empty()
         );
-        assert!(graph.client_dormancy_epochs.is_empty());
-        assert!(graph.tear_off_delivered.is_empty());
+        assert!(graph.macro_map.is_empty());
+        assert!(graph.macro_ordered.is_empty());
+        assert!(graph.clients.is_empty());
         assert_eq!(graph.actor_count(), 0);
+    }
+
+    #[test]
+    fn repgraph_macro_grid_negative_coords_and_exact_brute_force_parity() {
+        let mut graph = ReplicationGraphGrid2D::new(17.5);
+        let mut expected_actors = Vec::new();
+        let mut seed = 0x1234_5678_9ABC_DEF0u64;
+        let mut next_f32 = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 40) as f32) / ((1u32 << 24) as f32)
+        };
+
+        for id in 1..=600u64 {
+            let x = (next_f32() - 0.5) * 1600.0;
+            let y = (next_f32() - 0.5) * 40.0;
+            let z = (next_f32() - 0.5) * 1600.0;
+            let pos = [x, y, z];
+            graph.add_actor(id, pos, RepActorRoutingClass::SpatialDynamic);
+            expected_actors.push((id, pos));
+        }
+        // Move half of them across macro-tile boundaries (including negative <-> positive).
+        for (id, pos) in expected_actors.iter_mut().step_by(2) {
+            pos[0] = -pos[0] + 13.0;
+            pos[2] = -pos[2] - 29.0;
+            assert!(graph.update_actor_position(*id, *pos));
+        }
+
+        let mut scratch = Vec::new();
+        for &(view, radius) in &[
+            ([0.0, 0.0, 0.0], 25.0_f32),
+            ([-210.0, 5.0, -340.0], 180.0),
+            ([350.0, -10.0, -150.0], 600.0),
+            ([-50.0, 0.0, 75.0], 2500.0),
+        ] {
+            graph.gather_relevant_actors_into(7, view, radius, &mut scratch);
+            let mut got = scratch.clone();
+            got.sort_unstable();
+            let mut want: Vec<u64> = expected_actors
+                .iter()
+                .filter(|(_, p)| dist_sq_3d(*p, view) <= radius * radius)
+                .map(|(id, _)| *id)
+                .collect();
+            want.sort_unstable();
+            assert_eq!(got, want, "parity mismatch at view={view:?}, radius={radius}");
+        }
     }
 
     #[test]
@@ -1653,5 +2149,251 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    #[ignore]
+    fn repgraph_moonshot_bench() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        fn lcg(state: &mut u64) -> f32 {
+            *state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((*state >> 40) as f32) / ((1u32 << 24) as f32)
+        }
+
+        fn build_world(
+            cell_size: f32,
+            extent: f32,
+            dyn_n: u64,
+            dorm_n: u64,
+            flush_n: u64,
+            tear_n: u64,
+        ) -> (ReplicationGraphGrid2D, Vec<[f32; 3]>) {
+            let mut g = ReplicationGraphGrid2D::new(cell_size);
+            g.add_actor(1, [0.0, 0.0, 0.0], RepActorRoutingClass::AlwaysRelevant);
+            let mut seed = 0xCAFE_BABE_1234_5678u64;
+            let mut id = 10u64;
+            for _ in 0..dyn_n {
+                let x = (lcg(&mut seed) - 0.5) * extent;
+                let z = (lcg(&mut seed) - 0.5) * extent;
+                g.add_actor(id, [x, 0.0, z], RepActorRoutingClass::SpatialDynamic);
+                id += 1;
+            }
+            let dorm_start = id;
+            for _ in 0..dorm_n {
+                let x = (lcg(&mut seed) - 0.5) * extent;
+                let z = (lcg(&mut seed) - 0.5) * extent;
+                g.add_actor(id, [x, 0.0, z], RepActorRoutingClass::SpatialDormant);
+                id += 1;
+            }
+            for k in 0..flush_n {
+                g.flush_dormancy(dorm_start + k);
+            }
+            for _ in 0..tear_n {
+                let x = (lcg(&mut seed) - 0.5) * extent;
+                let z = (lcg(&mut seed) - 0.5) * extent;
+                g.add_actor(id, [x, 0.0, z], RepActorRoutingClass::TearOff);
+                id += 1;
+            }
+            let mut clients = Vec::with_capacity(64);
+            for _ in 0..64 {
+                let x = (lcg(&mut seed) - 0.5) * extent;
+                let z = (lcg(&mut seed) - 0.5) * extent;
+                clients.push([x, 0.0, z]);
+            }
+            (g, clients)
+        }
+
+        // 1. Sparse <= 4096 span (41x41 = 1681 cells/client, 3000 actors, 64 clients)
+        {
+            let (mut g, clients) = build_world(20.0, 4000.0, 2000, 800, 40, 200);
+            let mut checksum = 0usize;
+            for (ci, &pos) in clients.iter().enumerate() {
+                checksum += g
+                    .gather_relevant_actors_for_client(ci as u64 + 1, pos, 400.0)
+                    .len();
+            }
+            let iters = 20u32;
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                for (ci, &pos) in clients.iter().enumerate() {
+                    let res = g.gather_relevant_actors_for_client(
+                        black_box(ci as u64 + 1),
+                        black_box(pos),
+                        black_box(400.0),
+                    );
+                    checksum = checksum.wrapping_add(black_box(res.len()));
+                }
+            }
+            let us_per_frame = t0.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+            let mut scratch = Vec::with_capacity(256);
+            let mut cs_into = 0usize;
+            let t1 = Instant::now();
+            for _ in 0..iters {
+                for (ci, &pos) in clients.iter().enumerate() {
+                    g.gather_relevant_actors_into(
+                        black_box(ci as u64 + 1),
+                        black_box(pos),
+                        black_box(400.0),
+                        &mut scratch,
+                    );
+                    cs_into = cs_into.wrapping_add(black_box(scratch.len()));
+                }
+            }
+            let us_into = t1.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+            println!(
+                "BENCH sparse_le4096 (3k actors x 64 clients, r=400m/c=20m): {us_per_frame:.2} us/frame | _into: {us_into:.2} us/frame (checksum={checksum}, into_cs={cs_into})"
+            );
+        }
+
+        // 2. Sparse > 4096 span (101x101 = 10201 cells/client, 3000 actors, 64 clients)
+        {
+            let (mut g, clients) = build_world(10.0, 4000.0, 2000, 800, 40, 200);
+            let mut checksum = 0usize;
+            for (ci, &pos) in clients.iter().enumerate() {
+                checksum += g
+                    .gather_relevant_actors_for_client(ci as u64 + 1, pos, 500.0)
+                    .len();
+            }
+            let iters = 20u32;
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                for (ci, &pos) in clients.iter().enumerate() {
+                    let res = g.gather_relevant_actors_for_client(
+                        black_box(ci as u64 + 1),
+                        black_box(pos),
+                        black_box(500.0),
+                    );
+                    checksum = checksum.wrapping_add(black_box(res.len()));
+                }
+            }
+            let us_per_frame = t0.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+            let mut scratch = Vec::with_capacity(256);
+            let mut cs_into = 0usize;
+            let t1 = Instant::now();
+            for _ in 0..iters {
+                for (ci, &pos) in clients.iter().enumerate() {
+                    g.gather_relevant_actors_into(
+                        black_box(ci as u64 + 1),
+                        black_box(pos),
+                        black_box(500.0),
+                        &mut scratch,
+                    );
+                    cs_into = cs_into.wrapping_add(black_box(scratch.len()));
+                }
+            }
+            let us_into = t1.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+            println!(
+                "BENCH sparse_gt4096 (3k actors x 64 clients, r=500m/c=10m): {us_per_frame:.2} us/frame | _into: {us_into:.2} us/frame (checksum={checksum}, into_cs={cs_into})"
+            );
+        }
+
+        // 3. Dense <= 4096 span (10x10 = 100 cells/client, 5000 actors, 64 clients)
+        {
+            let (mut g, clients) = build_world(25.0, 400.0, 4000, 800, 50, 200);
+            let mut checksum = 0usize;
+            for (ci, &pos) in clients.iter().enumerate() {
+                checksum += g
+                    .gather_relevant_actors_for_client(ci as u64 + 1, pos, 120.0)
+                    .len();
+            }
+            let iters = 20u32;
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                for (ci, &pos) in clients.iter().enumerate() {
+                    let res = g.gather_relevant_actors_for_client(
+                        black_box(ci as u64 + 1),
+                        black_box(pos),
+                        black_box(120.0),
+                    );
+                    checksum = checksum.wrapping_add(black_box(res.len()));
+                }
+            }
+            let us_per_frame = t0.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+            let mut scratch = Vec::with_capacity(2048);
+            let mut cs_into = 0usize;
+            let t1 = Instant::now();
+            for _ in 0..iters {
+                for (ci, &pos) in clients.iter().enumerate() {
+                    g.gather_relevant_actors_into(
+                        black_box(ci as u64 + 1),
+                        black_box(pos),
+                        black_box(120.0),
+                        &mut scratch,
+                    );
+                    cs_into = cs_into.wrapping_add(black_box(scratch.len()));
+                }
+            }
+            let us_into = t1.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+            println!(
+                "BENCH dense_le4096 (5k actors x 64 clients, r=120m/c=25m): {us_per_frame:.2} us/frame | _into: {us_into:.2} us/frame (checksum={checksum}, into_cs={cs_into})"
+            );
+        }
+
+        // 4. Dense > 4096 span (81x81 = 6561 cells/client, 5000 actors, 64 clients)
+        {
+            let (mut g, clients) = build_world(5.0, 400.0, 4000, 800, 50, 200);
+            let mut checksum = 0usize;
+            for (ci, &pos) in clients.iter().enumerate() {
+                checksum += g
+                    .gather_relevant_actors_for_client(ci as u64 + 1, pos, 200.0)
+                    .len();
+            }
+            let iters = 10u32;
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                for (ci, &pos) in clients.iter().enumerate() {
+                    let res = g.gather_relevant_actors_for_client(
+                        black_box(ci as u64 + 1),
+                        black_box(pos),
+                        black_box(200.0),
+                    );
+                    checksum = checksum.wrapping_add(black_box(res.len()));
+                }
+            }
+            let us_per_frame = t0.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+            let mut scratch = Vec::with_capacity(4096);
+            let mut cs_into = 0usize;
+            let t1 = Instant::now();
+            for _ in 0..iters {
+                for (ci, &pos) in clients.iter().enumerate() {
+                    g.gather_relevant_actors_into(
+                        black_box(ci as u64 + 1),
+                        black_box(pos),
+                        black_box(200.0),
+                        &mut scratch,
+                    );
+                    cs_into = cs_into.wrapping_add(black_box(scratch.len()));
+                }
+            }
+            let us_into = t1.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+            println!(
+                "BENCH dense_gt4096 (5k actors x 64 clients, r=200m/c=5m): {us_per_frame:.2} us/frame | _into: {us_into:.2} us/frame (checksum={checksum}, into_cs={cs_into})"
+            );
+        }
+
+        // 5. unregister_client (64 clients x 700 delivered dormant+tear_off actors = 44,800 entries)
+        {
+            let mut g = ReplicationGraphGrid2D::new(50.0);
+            for id in 1..=500u64 {
+                g.add_actor(id, [0.0, 0.0, 0.0], RepActorRoutingClass::SpatialDormant);
+                g.flush_dormancy(id);
+            }
+            for id in 501..=700u64 {
+                g.add_actor(id, [0.0, 0.0, 0.0], RepActorRoutingClass::TearOff);
+            }
+            for ci in 1..=64u64 {
+                let _ = black_box(g.gather_relevant_actors_for_client(ci, [0.0, 0.0, 0.0], 50.0));
+            }
+            let t0 = Instant::now();
+            for ci in 1..=64u64 {
+                g.unregister_client(black_box(ci));
+            }
+            let us_total = t0.elapsed().as_secs_f64() * 1e6;
+            println!("BENCH unregister_client (64 clients x 700 entries): {us_total:.2} us total");
+        }
     }
 }

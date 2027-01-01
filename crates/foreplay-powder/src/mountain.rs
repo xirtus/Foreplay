@@ -506,18 +506,21 @@ impl Mountain {
             if (line.len() as f32) < 0.95 * long / 2.0 {
                 continue;
             }
-            let off: f32 = line
-                .windows(2)
-                .map(|w| {
-                    let c = self.column(w[1].x, w[1].z);
-                    let fall = (w[0].y - w[1].y) / 2.0;
-                    let thin = (0.9 - c.depth).max(0.0);
-                    // A flat stretch or a step up spoils it more than a steeper pitch.
-                    let flat = (0.55 * steep - fall).max(0.0);
-                    (fall - steep).powi(2) + 12.0 * flat * flat + thin * thin
-                })
-                .sum::<f32>()
-                / line.len() as f32;
+            let falls: Vec<f32> = line.windows(2).map(|w| (w[0].y - w[1].y) / 2.0).collect();
+            let off = line[1..].iter().zip(&falls).map(|(p, fall)| {
+                let thin = (0.9 - self.column(p.x, p.z).depth).max(0.0);
+                // A flat stretch or a step up spoils it more than a steeper pitch.
+                let flat = (0.55 * steep - fall).max(0.0);
+                (fall - steep).powi(2) + 12.0 * flat * flat + thin * thin
+            }).sum::<f32>() / falls.len() as f32;
+            // One bad place spoils a run however good the rest is: a flat where the snow stops them, a small cliff that
+            // buries them, a sharp bend in the slope, or cracks. How much each counts is set by skiing eleven mountains.
+            let low = falls.windows(4).map(|w| w.iter().sum::<f32>() / 4.0).fold(f32::INFINITY, f32::min);
+            let high = falls.iter().copied().fold(0.0, f32::max);
+            let bend = falls.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+            let holes = line.iter().filter(|p| self.is(&self.cracked, p.x, p.z)).count() as f32;
+            let worst = 2.0 * (0.75 * steep - low).max(0.0) + (high - 1.6 * steep).max(0.0) + 0.5 * bend + 0.05 * holes;
+            let off = off + worst;
             if off < best.0 {
                 best = (off, line);
             }

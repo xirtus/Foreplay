@@ -1716,7 +1716,7 @@ impl DiegeticTakeRecorder {
         let mut keep = vec![false; samples.len()];
         keep[0] = true;
         keep[samples.len() - 1] = true;
-        rdp_mark_recursive(samples, 0, samples.len() - 1, eps, &mut keep);
+        rdp_mark_iterative(samples, 0, samples.len() - 1, eps, &mut keep);
 
         samples
             .iter()
@@ -1843,34 +1843,38 @@ impl DiegeticTakeRecorder {
     }
 }
 
-fn rdp_mark_recursive(
+fn rdp_mark_iterative(
     samples: &[LiveTakeSample],
     start: usize,
     end: usize,
     epsilon: f32,
     keep: &mut [bool],
 ) {
-    if end <= start + 1 {
-        return;
-    }
-
-    let a = samples[start].position;
-    let b = samples[end].position;
-    let mut max_dist = -1.0_f32;
-    let mut max_idx = start;
-
-    for (idx, sample) in samples.iter().enumerate().take(end).skip(start + 1) {
-        let d = point_to_segment_distance_3d(sample.position, a, b);
-        if d > max_dist {
-            max_dist = d;
-            max_idx = idx;
+    // Explicit stack prevents stack overflow on degenerate monotone trajectories.
+    let mut stack = vec![(start, end)];
+    while let Some((seg_start, seg_end)) = stack.pop() {
+        if seg_end <= seg_start + 1 {
+            continue;
         }
-    }
 
-    if max_dist > epsilon && max_idx > start && max_idx < end {
-        keep[max_idx] = true;
-        rdp_mark_recursive(samples, start, max_idx, epsilon, keep);
-        rdp_mark_recursive(samples, max_idx, end, epsilon, keep);
+        let a = samples[seg_start].position;
+        let b = samples[seg_end].position;
+        let mut max_dist = -1.0_f32;
+        let mut max_idx = seg_start;
+
+        for (idx, sample) in samples.iter().enumerate().take(seg_end).skip(seg_start + 1) {
+            let d = point_to_segment_distance_3d(sample.position, a, b);
+            if d > max_dist {
+                max_dist = d;
+                max_idx = idx;
+            }
+        }
+
+        if max_dist > epsilon && max_idx > seg_start && max_idx < seg_end {
+            keep[max_idx] = true;
+            stack.push((max_idx, seg_end));
+            stack.push((seg_start, max_idx));
+        }
     }
 }
 
@@ -5020,25 +5024,28 @@ fn allocate_next_node_id(scene: &IrScene, reserved: &BTreeSet<NodeId>) -> NodeId
 }
 
 fn collect_command_node_ids(cmd: &EditorCommand, out: &mut BTreeSet<NodeId>) {
-    match cmd {
-        EditorCommand::InsertNode { node } | EditorCommand::RemoveNode { node } => {
-            out.insert(node.id);
-        }
-        EditorCommand::SetProperty { node_id, .. }
-        | EditorCommand::RenameNode { node_id, .. }
-        | EditorCommand::ReparentNode { node_id, .. }
-        | EditorCommand::SetGroups { node_id, .. } => {
-            out.insert(*node_id);
-        }
-        EditorCommand::ConnectSignal { connection }
-        | EditorCommand::DisconnectSignal { connection } => {
-            out.insert(connection.from_node);
-            out.insert(connection.to_node);
-        }
-        EditorCommand::TuneFeelSpec { .. } => {}
-        EditorCommand::Batch { commands, .. } => {
-            for sub in commands {
-                collect_command_node_ids(sub, out);
+    let mut stack = vec![cmd];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            EditorCommand::InsertNode { node } | EditorCommand::RemoveNode { node } => {
+                out.insert(node.id);
+            }
+            EditorCommand::SetProperty { node_id, .. }
+            | EditorCommand::RenameNode { node_id, .. }
+            | EditorCommand::ReparentNode { node_id, .. }
+            | EditorCommand::SetGroups { node_id, .. } => {
+                out.insert(*node_id);
+            }
+            EditorCommand::ConnectSignal { connection }
+            | EditorCommand::DisconnectSignal { connection } => {
+                out.insert(connection.from_node);
+                out.insert(connection.to_node);
+            }
+            EditorCommand::TuneFeelSpec { .. } => {}
+            EditorCommand::Batch { commands, .. } => {
+                for sub in commands.iter().rev() {
+                    stack.push(sub);
+                }
             }
         }
     }
@@ -6333,5 +6340,28 @@ mod tests {
             VisualCritiqueLoopState::RolledBack { .. }
         ));
         assert_eq!(scene, before_fail);
+    }
+
+    #[test]
+    fn rdp_degenerate_monotone_trajectory_no_stack_overflow() {
+        // Exponentially curving points force max_idx near an endpoint at each split (O(N) depth if recursive).
+        let n = 2_000usize;
+        let samples: Vec<LiveTakeSample> = (0..n)
+            .map(|i| {
+                let t = i as f32 / (n as f32);
+                LiveTakeSample {
+                    time_secs: f64::from(t),
+                    position: [t * 100.0, t * t * 100.0, 0.0],
+                    rotation_quat: [0.0, 0.0, 0.0, 1.0],
+                }
+            })
+            .collect();
+        let compressed = DiegeticTakeRecorder::compress_rdp(&samples, 1e-6);
+        assert!(compressed.len() >= 2);
+        assert_eq!(compressed.first().unwrap().position, samples[0].position);
+        assert_eq!(
+            compressed.last().unwrap().position,
+            samples[n - 1].position
+        );
     }
 }

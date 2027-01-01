@@ -817,8 +817,16 @@ pub(super) fn vehicle() -> Result<(Mesh, std::path::PathBuf), String> {
                 .join("../..")
                 .join(VEHICLE_PATH)
         });
-    let document = gltf::Gltf::open(&path)
+    let bytes = std::fs::read(&path)
+        .map_err(|error| format!("read RainGame 601 {}: {error}", path.display()))?;
+    let mesh = read_vehicle_glb_bytes(&bytes)
         .map_err(|error| format!("open RainGame 601 {}: {error}", path.display()))?;
+    Ok((mesh, path))
+}
+
+fn read_vehicle_glb_bytes(bytes: &[u8]) -> Result<Mesh, String> {
+    let document = foreplay_assets::parse_gltf_from_slice_checked(bytes)
+        .map_err(|error| error.to_string())?;
     let blob = document
         .blob
         .as_ref()
@@ -840,7 +848,7 @@ pub(super) fn vehicle() -> Result<(Mesh, std::path::PathBuf), String> {
         .ok_or("RainGame 601 has no model vertices")?;
     let axles_center = Vec3::new(0.0, -min_y, 1.762);
     translate(&mut mesh, axles_center);
-    Ok((mesh, path))
+    Ok(mesh)
 }
 
 fn read_vehicle_node(
@@ -1072,4 +1080,32 @@ pub(super) fn capture(output: &Path, selection: &str) -> Result<(), Box<dyn Erro
         print!("{receipt}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod glb_guard_tests {
+    use super::read_vehicle_glb_bytes;
+
+    fn minimal_glb(json: &[u8]) -> Vec<u8> {
+        let padded_len = (json.len() + 3) & !3;
+        let total_len = 12 + 8 + padded_len;
+        let mut out = Vec::with_capacity(total_len);
+        out.extend_from_slice(b"glTF");
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&(total_len as u32).to_le_bytes());
+        out.extend_from_slice(&(padded_len as u32).to_le_bytes());
+        out.extend_from_slice(b"JSON");
+        out.extend_from_slice(json);
+        out.resize(total_len, b' ');
+        out
+    }
+
+    #[test]
+    fn vehicle_rejects_malformed_total_len_underflow_without_panic() {
+        let mut bad = minimal_glb(br#"{"asset":{"version":"2.0"}}"#);
+        bad[8..12].copy_from_slice(&8u32.to_le_bytes());
+        let err = read_vehicle_glb_bytes(&bad)
+            .expect_err("total_len=8 < 12 must return Err without panicking");
+        assert!(err.contains("total_len"), "{err}");
+    }
 }

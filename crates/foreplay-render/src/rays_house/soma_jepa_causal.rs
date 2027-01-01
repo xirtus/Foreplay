@@ -1086,17 +1086,162 @@ fn main(
 }
 "#;
 
+/// WebGPU core spec storage buffer ceiling per shader stage (`wgpu::Limits::default()`).
+pub const SOMA_JEPA_WEBGPU_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 8;
+/// Storage buffers bound by [`WGSL_SOMA_JEPA_CAUSAL_FIELD_STEP`] (`lobe_words`, `handbook`, `tiles`).
+pub const SOMA_JEPA_CAUSAL_STORAGE_BUFFERS: u32 = 3;
+/// Storage buffers bound by [`WGSL_MULTI_RES_HOLO_GRID_QUERY`] (`grid_words`, `queries`, `results`).
+pub const SOMA_JEPA_HOLO_QUERY_STORAGE_BUFFERS: u32 = 3;
+/// Storage buffers bound by [`wgsl_soma_jepa_packed_quarter_eval`] (`grid`, `handbook`, `surfaces`, `q_rad`, `q_geom`).
+pub const SOMA_JEPA_QUARTER_EVAL_STORAGE_BUFFERS: u32 = 5;
+/// Storage buffers bound by [`wgsl_soma_jepa_packed_bilateral_upsample_apply`] (`surfaces`, `q_rad`, `q_geom`, `hdr_io`).
+pub const SOMA_JEPA_UPSAMPLE_STORAGE_BUFFERS: u32 = 4;
+
+const _: () = {
+    assert!(SOMA_JEPA_CAUSAL_STORAGE_BUFFERS <= SOMA_JEPA_WEBGPU_MAX_STORAGE_BUFFERS_PER_STAGE);
+    assert!(SOMA_JEPA_HOLO_QUERY_STORAGE_BUFFERS <= SOMA_JEPA_WEBGPU_MAX_STORAGE_BUFFERS_PER_STAGE);
+    assert!(SOMA_JEPA_QUARTER_EVAL_STORAGE_BUFFERS <= SOMA_JEPA_WEBGPU_MAX_STORAGE_BUFFERS_PER_STAGE);
+    assert!(SOMA_JEPA_UPSAMPLE_STORAGE_BUFFERS <= SOMA_JEPA_WEBGPU_MAX_STORAGE_BUFFERS_PER_STAGE);
+};
+
+/// Typed GPU execution and readback errors for Soma-JEPA runners.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SomaJepaGpuError {
+    /// No active `wgpu::Device` on the supplied [`WgpuRenderDevice`].
+    DeviceUnavailable(&'static str),
+    /// No active `wgpu::Queue` on the supplied [`WgpuRenderDevice`].
+    QueueUnavailable(&'static str),
+    /// Invalid dispatch dimensions or slice length mismatch.
+    InvalidDimensions(&'static str),
+    /// `device.poll(Wait)` returned an error.
+    PollFailed(String),
+    /// `map_async` callback channel closed before delivering a result.
+    MapChannelClosed(String),
+    /// `wgpu::BufferSlice::map_async` failed (buffer remains `Idle`; `unmap()` is skipped).
+    MapAsyncFailed(String),
+    /// `get_mapped_range` failed after a successful `map_async`.
+    MappedRangeFailed(String),
+}
+
+impl std::fmt::Display for SomaJepaGpuError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DeviceUnavailable(who) => write!(f, "wgpu device unavailable for {who}"),
+            Self::QueueUnavailable(who) => write!(f, "wgpu queue unavailable for {who}"),
+            Self::InvalidDimensions(msg) => write!(f, "invalid Soma-JEPA dispatch dimensions: {msg}"),
+            Self::PollFailed(e) => write!(f, "wgpu device poll failed: {e}"),
+            Self::MapChannelClosed(e) => write!(f, "map_async channel closed before reply: {e}"),
+            Self::MapAsyncFailed(e) => write!(f, "map_async failed: {e}"),
+            Self::MappedRangeFailed(e) => write!(f, "failed to map readback range: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SomaJepaGpuError {}
+
+impl From<SomaJepaGpuError> for String {
+    fn from(err: SomaJepaGpuError) -> Self {
+        err.to_string()
+    }
+}
+
+/// Wgpu-30 Idle-safe readback helper that copies `byte_len` bytes into `out` reusing its capacity.
+///
+/// Only calls `readback_buf.unmap()` when `map_async` succeeded (`Ok(Ok(()))`), avoiding wgpu-30
+/// validation errors on buffers that remain `Idle` after a failed or cancelled map.
+fn map_readback_buffer_into<T: bytemuck::Pod>(
+    device: &wgpu::Device,
+    readback_buf: &wgpu::Buffer,
+    byte_len: u64,
+    out: &mut Vec<T>,
+) -> Result<(), SomaJepaGpuError> {
+    out.clear();
+    if byte_len == 0 {
+        return Ok(());
+    }
+    let slice = readback_buf.slice(..byte_len);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        })
+        .map_err(|e| SomaJepaGpuError::PollFailed(format!("{e:?}")))?;
+    let map_res = rx
+        .recv()
+        .map_err(|e| SomaJepaGpuError::MapChannelClosed(e.to_string()))?;
+    if let Err(e) = map_res {
+        // Buffer is already Idle on map_async failure; skip unmap() for wgpu-30 safety.
+        return Err(SomaJepaGpuError::MapAsyncFailed(format!("{e:?}")));
+    }
+    let mapped_res = slice.get_mapped_range();
+    match mapped_res {
+        Ok(mapped) => {
+            out.extend_from_slice(bytemuck::cast_slice(&mapped));
+            drop(mapped);
+            readback_buf.unmap();
+            Ok(())
+        }
+        Err(e) => {
+            readback_buf.unmap();
+            Err(SomaJepaGpuError::MappedRangeFailed(format!("{e:?}")))
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct CausalScratchBuffers {
+    uniform_buf: Option<wgpu::Buffer>,
+    lobe_buf: Option<wgpu::Buffer>,
+    handbook_buf: Option<wgpu::Buffer>,
+    handbook_cap_bytes: u64,
+    tiles_buf: Option<wgpu::Buffer>,
+    tiles_cap_bytes: u64,
+    readback_buf: Option<wgpu::Buffer>,
+    readback_cap_bytes: u64,
+}
+
+impl CausalScratchBuffers {
+    fn resident_bytes(&self) -> u64 {
+        let u = self.uniform_buf.as_ref().map_or(0, wgpu::Buffer::size);
+        let l = self.lobe_buf.as_ref().map_or(0, wgpu::Buffer::size);
+        let h = self.handbook_buf.as_ref().map_or(0, wgpu::Buffer::size);
+        let t = self.tiles_buf.as_ref().map_or(0, wgpu::Buffer::size);
+        let r = self.readback_buf.as_ref().map_or(0, wgpu::Buffer::size);
+        u + l + h + t + r
+    }
+}
+
 /// Live `wgpu 30` GPU runner for [`WGSL_SOMA_JEPA_CAUSAL_FIELD_STEP`].
 #[derive(Debug)]
 pub struct SomaJepaCausalGpuRunner {
     pipeline: wgpu::ComputePipeline,
     bgl: wgpu::BindGroupLayout,
+    external_mode: bool,
+    scratch: CausalScratchBuffers,
 }
 
 impl SomaJepaCausalGpuRunner {
     /// Compile the WGSL compute pipeline on the active `wgpu 30` device (Metal / Vulkan / DX12).
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
+        Self::new_inner(device, false)
+    }
+
+    /// Construct a zero-readback GPU-resident runner that allocates zero internal I/O or staging
+    /// buffers up front (`resident_vram_bytes() == 0`).
+    ///
+    /// Use [`Self::encode_steps_external`] to dispatch directly onto caller-owned GPU buffers, or
+    /// call [`Self::try_run_steps_into`] to lazily upgrade internal staging buffers on demand.
+    #[must_use]
+    pub fn new_external(device: &wgpu::Device) -> Self {
+        Self::new_inner(device, true)
+    }
+
+    fn new_inner(device: &wgpu::Device, external_mode: bool) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("soma_jepa_causal_field_step_wgsl"),
             source: wgpu::ShaderSource::Wgsl(WGSL_SOMA_JEPA_CAUSAL_FIELD_STEP.into()),
@@ -1159,7 +1304,218 @@ impl SomaJepaCausalGpuRunner {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
-        Self { pipeline, bgl }
+        Self {
+            pipeline,
+            bgl,
+            external_mode,
+            scratch: CausalScratchBuffers::default(),
+        }
+    }
+
+    /// Whether this runner was constructed via [`Self::new_external`].
+    #[must_use]
+    pub const fn is_external(&self) -> bool {
+        self.external_mode
+    }
+
+    /// Total GPU bytes currently allocated inside this runner's internal scratch buffers.
+    #[must_use]
+    pub fn resident_vram_bytes(&self) -> u64 {
+        self.scratch.resident_bytes()
+    }
+
+    /// Zero-readback GPU-resident dispatch onto caller-owned buffers (0 internal VRAM, 0 `Vec` allocs).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_steps_external(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        uniform_buf: &wgpu::Buffer,
+        lobe_buf: &wgpu::Buffer,
+        handbook_buf: &wgpu::Buffer,
+        tiles_buf: &wgpu::Buffer,
+        tile_count: u32,
+        steps: u32,
+    ) -> Result<(), SomaJepaGpuError> {
+        if tile_count == 0 || steps == 0 {
+            return Err(SomaJepaGpuError::InvalidDimensions(
+                "tile_count and steps must be > 0",
+            ));
+        }
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("soma_jepa_causal_ext_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: lobe_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: handbook_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: tiles_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let workgroups = tile_count.div_ceil(64).max(1);
+        for _ in 0..steps {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("soma_jepa_causal_ext_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(workgroups, 1, 1);
+        }
+        Ok(())
+    }
+
+    /// Reusable-buffer, zero-`Vec`-realloc GPU execution of `steps` closed-loop frames.
+    ///
+    /// Lazily allocates/grows internal GPU buffers (even when constructed via [`Self::new_external`])
+    /// and writes final tile states into `out` without reallocating `out` on steady-state calls.
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_run_steps_into(
+        &mut self,
+        gpu: &WgpuRenderDevice,
+        lobe: &HolographicEgmLobe16KPackedF16,
+        handbook: &ShadowHandbookTable,
+        initial_tiles: &[SomaCausalTileGpu64],
+        base_uniforms: SomaJepaCausalUniforms,
+        steps: u32,
+        out: &mut Vec<SomaCausalTileGpu64>,
+    ) -> Result<(), SomaJepaGpuError> {
+        out.clear();
+        if initial_tiles.is_empty() || steps == 0 {
+            return Ok(());
+        }
+        let device = gpu
+            .device()
+            .ok_or(SomaJepaGpuError::DeviceUnavailable("SomaJepaCausalGpuRunner"))?;
+        let queue = gpu
+            .queue()
+            .ok_or(SomaJepaGpuError::QueueUnavailable("SomaJepaCausalGpuRunner"))?;
+
+        let tile_count = initial_tiles.len();
+        let dummy_occ = [HandbookOccluder::default()];
+        let occ_slice = if handbook.occluders.is_empty() {
+            &dummy_occ[..]
+        } else {
+            &handbook.occluders[..]
+        };
+
+        let mut uniforms = base_uniforms;
+        uniforms.counts[0] = tile_count as u32;
+        uniforms.counts[1] = handbook.occluders.len() as u32;
+
+        let u_bytes = size_of::<SomaJepaCausalUniforms>() as u64;
+        let lobe_bytes = size_of::<HolographicEgmLobe16KPackedF16>() as u64;
+        let hb_bytes = std::mem::size_of_val(occ_slice) as u64;
+        let tiles_bytes = (tile_count * size_of::<SomaCausalTileGpu64>()) as u64;
+
+        let uniform_buf = self.scratch.uniform_buf.get_or_insert_with(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_jepa_causal_uniforms"),
+                size: u_bytes,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+
+        let lobe_buf = self.scratch.lobe_buf.get_or_insert_with(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_jepa_causal_lobe_16k"),
+                size: lobe_bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        queue.write_buffer(lobe_buf, 0, bytemuck::bytes_of(lobe));
+
+        if self.scratch.handbook_buf.is_none() || self.scratch.handbook_cap_bytes < hb_bytes {
+            self.scratch.handbook_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_jepa_causal_handbook"),
+                size: hb_bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.scratch.handbook_cap_bytes = hb_bytes;
+        }
+        let handbook_buf = self.scratch.handbook_buf.as_ref().expect("allocated above");
+        queue.write_buffer(handbook_buf, 0, bytemuck::cast_slice(occ_slice));
+
+        if self.scratch.tiles_buf.is_none() || self.scratch.tiles_cap_bytes < tiles_bytes {
+            self.scratch.tiles_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_jepa_causal_tiles"),
+                size: tiles_bytes,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.scratch.tiles_cap_bytes = tiles_bytes;
+        }
+        let tiles_buf = self.scratch.tiles_buf.as_ref().expect("allocated above");
+        queue.write_buffer(tiles_buf, 0, bytemuck::cast_slice(initial_tiles));
+
+        if self.scratch.readback_buf.is_none() || self.scratch.readback_cap_bytes < tiles_bytes {
+            self.scratch.readback_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_jepa_causal_readback"),
+                size: tiles_bytes,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.scratch.readback_cap_bytes = tiles_bytes;
+        }
+        let readback_buf = self.scratch.readback_buf.as_ref().expect("allocated above");
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("soma_jepa_causal_encoder"),
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("soma_jepa_causal_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: lobe_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: handbook_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: tiles_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let workgroups = (tile_count as u32).div_ceil(64).max(1);
+        for _ in 0..steps {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("soma_jepa_causal_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(workgroups, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(tiles_buf, 0, readback_buf, 0, tiles_bytes);
+        queue.submit(Some(encoder.finish()));
+
+        map_readback_buffer_into(device, readback_buf, tiles_bytes, out)
     }
 
     /// Fallible GPU execution of `steps` closed-loop frames with zero per-step buffer allocations,
@@ -1178,10 +1534,10 @@ impl SomaJepaCausalGpuRunner {
         }
         let device = gpu
             .device()
-            .ok_or_else(|| "wgpu device unavailable for SomaJepaCausalGpuRunner".to_string())?;
+            .ok_or(SomaJepaGpuError::DeviceUnavailable("SomaJepaCausalGpuRunner"))?;
         let queue = gpu
             .queue()
-            .ok_or_else(|| "wgpu queue unavailable for SomaJepaCausalGpuRunner".to_string())?;
+            .ok_or(SomaJepaGpuError::QueueUnavailable("SomaJepaCausalGpuRunner"))?;
 
         let tile_count = initial_tiles.len();
         let dummy_occ = [HandbookOccluder::default()];
@@ -1222,66 +1578,24 @@ impl SomaJepaCausalGpuRunner {
             mapped_at_creation: false,
         });
 
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("soma_jepa_causal_bg"),
-            layout: &self.bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: lobe_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: handbook_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: tiles_buf.as_entire_binding(),
-                },
-            ],
-        });
-
-        let workgroups = (initial_tiles.len() as u32).div_ceil(64).max(1);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("soma_jepa_causal_encoder"),
         });
-        for _ in 0..steps.max(1) {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("soma_jepa_causal_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &bg, &[]);
-            pass.dispatch_workgroups(workgroups, 1, 1);
-        }
+        self.encode_steps_external(
+            device,
+            &mut encoder,
+            &uniform_buf,
+            &lobe_buf,
+            &handbook_buf,
+            &tiles_buf,
+            tile_count as u32,
+            steps,
+        )?;
         encoder.copy_buffer_to_buffer(&tiles_buf, 0, &readback_buf, 0, tiles_bytes);
         queue.submit(Some(encoder.finish()));
 
-        let slice = readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
-            .map_err(|e| format!("wgpu device poll failed: {e:?}"))?;
-        let map_res = rx
-            .recv()
-            .map_err(|e| format!("map_async channel closed before reply: {e}"))?;
-        map_res.map_err(|e| format!("map_async failed: {e:?}"))?;
-        let mapped = slice
-            .get_mapped_range()
-            .map_err(|e| format!("failed to map readback range: {e:?}"))?;
-        let out: Vec<SomaCausalTileGpu64> = bytemuck::cast_slice(&mapped).to_vec();
-        drop(mapped);
-        readback_buf.unmap();
+        let mut out = Vec::with_capacity(tile_count);
+        map_readback_buffer_into(device, &readback_buf, tiles_bytes, &mut out)?;
         Ok(out)
     }
 
@@ -3234,27 +3548,8 @@ impl MultiResHoloGridGpuRunner {
         encoder.copy_buffer_to_buffer(&out_buf, 0, &readback_buf, 0, out_bytes);
         queue.submit(Some(encoder.finish()));
 
-        let slice = readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
-            .map_err(|e| format!("wgpu device poll failed: {e:?}"))?;
-        let map_res = rx
-            .recv()
-            .map_err(|e| format!("map_async channel closed before reply: {e}"))?;
-        map_res.map_err(|e| format!("map_async failed: {e:?}"))?;
-        let mapped = slice
-            .get_mapped_range()
-            .map_err(|e| format!("failed to map readback range: {e:?}"))?;
-        let out: Vec<MultiResHoloGridResultGpu16> = bytemuck::cast_slice(&mapped).to_vec();
-        drop(mapped);
-        readback_buf.unmap();
+        let mut out = Vec::with_capacity(queries.len());
+        map_readback_buffer_into(device, &readback_buf, out_bytes, &mut out)?;
         Ok(out)
     }
 }
@@ -4381,6 +4676,80 @@ pub fn cpu_reference_packed_bilateral_upsample_apply(
     }
 }
 
+#[derive(Debug, Default)]
+struct QuarterFieldScratchBuffers {
+    u_buf: Option<wgpu::Buffer>,
+    q_rad_buf: Option<wgpu::Buffer>,
+    q_geom_buf: Option<wgpu::Buffer>,
+    q_cap_bytes: u64,
+    // Internal full-res I/O & staging buffers (skipped in external mode until lazily upgraded).
+    grid_buf: Option<wgpu::Buffer>,
+    hb_buf: Option<wgpu::Buffer>,
+    hb_cap_bytes: u64,
+    surf_buf: Option<wgpu::Buffer>,
+    surf_cap_bytes: u64,
+    hdr_buf: Option<wgpu::Buffer>,
+    hdr_cap_bytes: u64,
+    readback_buf: Option<wgpu::Buffer>,
+    readback_cap_bytes: u64,
+}
+
+impl QuarterFieldScratchBuffers {
+    fn resident_bytes(&self) -> u64 {
+        let sum = |b: &Option<wgpu::Buffer>| b.as_ref().map_or(0, wgpu::Buffer::size);
+        sum(&self.u_buf)
+            + sum(&self.q_rad_buf)
+            + sum(&self.q_geom_buf)
+            + sum(&self.grid_buf)
+            + sum(&self.hb_buf)
+            + sum(&self.surf_buf)
+            + sum(&self.hdr_buf)
+            + sum(&self.readback_buf)
+    }
+
+    fn ensure_quarter_intermediate_targets(
+        &mut self,
+        device: &wgpu::Device,
+        q_bytes: u64,
+    ) {
+        if self.q_rad_buf.is_none() || self.q_cap_bytes < q_bytes {
+            self.q_rad_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_q_rad"),
+                size: q_bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }));
+            self.q_geom_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_q_geom"),
+                size: q_bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }));
+            self.q_cap_bytes = q_bytes;
+        }
+    }
+
+    fn ensure_quarter_targets(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        uniforms: &SomaQuarterFieldUniforms,
+        q_bytes: u64,
+    ) {
+        let u_bytes = size_of::<SomaQuarterFieldUniforms>() as u64;
+        let u_buf = self.u_buf.get_or_insert_with(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_q_uniforms"),
+                size: u_bytes,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        queue.write_buffer(u_buf, 0, bytemuck::bytes_of(uniforms));
+        self.ensure_quarter_intermediate_targets(device, q_bytes);
+    }
+}
+
 /// Live `wgpu 30` two-pass GPU runner for the `32 B/px` + `1/4`-res hoisted bilateral Soma path.
 #[derive(Debug)]
 pub struct SomaJepaQuarterFieldGpuRunner {
@@ -4388,6 +4757,8 @@ pub struct SomaJepaQuarterFieldGpuRunner {
     quarter_bgl: wgpu::BindGroupLayout,
     upsample_pipeline: wgpu::ComputePipeline,
     upsample_bgl: wgpu::BindGroupLayout,
+    external_mode: bool,
+    scratch: QuarterFieldScratchBuffers,
 }
 
 impl SomaJepaQuarterFieldGpuRunner {
@@ -4395,6 +4766,22 @@ impl SomaJepaQuarterFieldGpuRunner {
     /// pipelines composed with [`WGSL_PACKED_RAYS_HOUSE_SURFACE`].
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
+        Self::new_inner(device, false)
+    }
+
+    /// Construct a zero-readback GPU-resident runner that skips allocating full-res internal
+    /// `surfaces`, `hdr_io`, and `readback` buffers (`resident_vram_bytes() == 0` initially).
+    ///
+    /// Use [`Self::encode_packed_quarter_and_upsample_external`] to dispatch directly against
+    /// caller-owned GPU buffers (allocating only the compact `1/4`-res `q_rad`/`q_geom` targets),
+    /// or call [`Self::try_dispatch_packed_quarter_and_upsample_into`] to lazily upgrade internal
+    /// upload/readback buffers on demand.
+    #[must_use]
+    pub fn new_external(device: &wgpu::Device) -> Self {
+        Self::new_inner(device, true)
+    }
+
+    fn new_inner(device: &wgpu::Device, external_mode: bool) -> Self {
         let q_src = wgsl_soma_jepa_packed_quarter_eval();
         let q_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("soma_jepa_packed_quarter_eval_wgsl"),
@@ -4490,7 +4877,265 @@ impl SomaJepaQuarterFieldGpuRunner {
             quarter_bgl,
             upsample_pipeline,
             upsample_bgl,
+            external_mode,
+            scratch: QuarterFieldScratchBuffers::default(),
         }
+    }
+
+    /// Whether this runner was constructed via [`Self::new_external`].
+    #[must_use]
+    pub const fn is_external(&self) -> bool {
+        self.external_mode
+    }
+
+    /// Total GPU bytes currently allocated inside this runner's internal scratch buffers.
+    #[must_use]
+    pub fn resident_vram_bytes(&self) -> u64 {
+        self.scratch.resident_bytes()
+    }
+
+    /// Zero-readback GPU-resident two-pass encode onto caller-owned GPU buffers.
+    ///
+    /// Allocates/reuses ONLY the compact `1/4`-res `q_rad`/`q_geom` targets (skipping full-res
+    /// internal `surfaces`, `hdr_io`, and `readback` buffers completely) and binds an immutable
+    /// per-dispatch uniform buffer so multiple dispatches recorded into the same `CommandEncoder`
+    /// before `queue.submit` remain strictly isolated with zero CPU readbacks and zero `Vec` allocs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_packed_quarter_and_upsample_external(
+        &mut self,
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        grid_buf: &wgpu::Buffer,
+        handbook_buf: &wgpu::Buffer,
+        surfaces_buf: &wgpu::Buffer,
+        hdr_io_buf: &wgpu::Buffer,
+        uniforms: SomaQuarterFieldUniforms,
+    ) -> Result<(), SomaJepaGpuError> {
+        let w = uniforms.dims[0];
+        let h = uniforms.dims[1];
+        let qw = uniforms.dims[2];
+        let qh = uniforms.dims[3];
+        if w == 0 || h == 0 || qw == 0 || qh == 0 {
+            return Err(SomaJepaGpuError::InvalidDimensions(
+                "w, h, qw, qh must all be > 0",
+            ));
+        }
+        let q_bytes = (qw as u64) * (qh as u64) * (size_of::<[f32; 4]>() as u64);
+        self.scratch
+            .ensure_quarter_intermediate_targets(device, q_bytes);
+        // Per-dispatch immutable uniform buffer guarantees multiple encodes into one
+        // CommandEncoder before submit never clobber each other's uniforms.
+        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("soma_q_uniforms_dispatch"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let q_rad_buf = self.scratch.q_rad_buf.as_ref().expect("allocated above");
+        let q_geom_buf = self.scratch.q_geom_buf.as_ref().expect("allocated above");
+
+        let q_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("soma_q_eval_ext_bg"),
+            layout: &self.quarter_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: grid_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: handbook_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: surfaces_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: q_rad_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: q_geom_buf.as_entire_binding() },
+            ],
+        });
+        let u_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("soma_q_upsample_ext_bg"),
+            layout: &self.upsample_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: surfaces_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: q_rad_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: q_geom_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: hdr_io_buf.as_entire_binding() },
+            ],
+        });
+
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("soma_q_eval_ext_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.quarter_pipeline);
+            pass.set_bind_group(0, &q_bg, &[]);
+            pass.dispatch_workgroups(qw.div_ceil(8), qh.div_ceil(8), 1);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("soma_q_upsample_ext_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.upsample_pipeline);
+            pass.set_bind_group(0, &u_bg, &[]);
+            pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+        }
+        Ok(())
+    }
+
+    /// Reusable-buffer, zero-`Vec`-realloc two-pass dispatch + readback into `out`.
+    ///
+    /// Lazily upgrades internal upload/readback buffers when constructed via [`Self::new_external`]
+    /// and reuses GPU buffers and `out` capacity on steady-state calls.
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_dispatch_packed_quarter_and_upsample_into(
+        &mut self,
+        gpu: &WgpuRenderDevice,
+        grid: &MultiResHoloGrid16K,
+        handbook: &ShadowHandbookTable,
+        surfaces: &[PackedRaysHouseSurface],
+        hdr_in: &[[f32; 4]],
+        uniforms: SomaQuarterFieldUniforms,
+        out: &mut Vec<[f32; 4]>,
+    ) -> Result<(), SomaJepaGpuError> {
+        out.clear();
+        let w = uniforms.dims[0];
+        let h = uniforms.dims[1];
+        let qw = uniforms.dims[2];
+        let qh = uniforms.dims[3];
+        if w == 0 || h == 0 || qw == 0 || qh == 0 || surfaces.is_empty() || hdr_in.is_empty() {
+            return Ok(());
+        }
+        let device = gpu
+            .device()
+            .ok_or(SomaJepaGpuError::DeviceUnavailable("SomaJepaQuarterFieldGpuRunner"))?;
+        let queue = gpu
+            .queue()
+            .ok_or(SomaJepaGpuError::QueueUnavailable("SomaJepaQuarterFieldGpuRunner"))?;
+
+        let dummy_occ = [HandbookOccluder::default()];
+        let occ_slice = if handbook.occluders.is_empty() {
+            &dummy_occ[..]
+        } else {
+            &handbook.occluders[..]
+        };
+        let q_bytes = (qw as u64) * (qh as u64) * (size_of::<[f32; 4]>() as u64);
+        let grid_bytes = size_of::<MultiResHoloGrid16K>() as u64;
+        let hb_bytes = std::mem::size_of_val(occ_slice) as u64;
+        let surf_bytes = std::mem::size_of_val(surfaces) as u64;
+        let hdr_bytes = std::mem::size_of_val(hdr_in) as u64;
+
+        self.scratch
+            .ensure_quarter_targets(device, queue, &uniforms, q_bytes);
+
+        let grid_buf = self.scratch.grid_buf.get_or_insert_with(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_q_grid_16k"),
+                size: grid_bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        queue.write_buffer(grid_buf, 0, bytemuck::bytes_of(grid));
+
+        if self.scratch.hb_buf.is_none() || self.scratch.hb_cap_bytes < hb_bytes {
+            self.scratch.hb_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_q_handbook"),
+                size: hb_bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.scratch.hb_cap_bytes = hb_bytes;
+        }
+        let hb_buf = self.scratch.hb_buf.as_ref().expect("allocated above");
+        queue.write_buffer(hb_buf, 0, bytemuck::cast_slice(occ_slice));
+
+        if self.scratch.surf_buf.is_none() || self.scratch.surf_cap_bytes < surf_bytes {
+            self.scratch.surf_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_q_packed_surfaces"),
+                size: surf_bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.scratch.surf_cap_bytes = surf_bytes;
+        }
+        let surf_buf = self.scratch.surf_buf.as_ref().expect("allocated above");
+        queue.write_buffer(surf_buf, 0, bytemuck::cast_slice(surfaces));
+
+        if self.scratch.hdr_buf.is_none() || self.scratch.hdr_cap_bytes < hdr_bytes {
+            self.scratch.hdr_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_q_hdr_io"),
+                size: hdr_bytes,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.scratch.hdr_cap_bytes = hdr_bytes;
+        }
+        let hdr_buf = self.scratch.hdr_buf.as_ref().expect("allocated above");
+        queue.write_buffer(hdr_buf, 0, bytemuck::cast_slice(hdr_in));
+
+        if self.scratch.readback_buf.is_none() || self.scratch.readback_cap_bytes < hdr_bytes {
+            self.scratch.readback_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_q_hdr_readback"),
+                size: hdr_bytes,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.scratch.readback_cap_bytes = hdr_bytes;
+        }
+        let readback_buf = self.scratch.readback_buf.as_ref().expect("allocated above");
+
+        let u_buf = self.scratch.u_buf.as_ref().expect("allocated above");
+        let q_rad_buf = self.scratch.q_rad_buf.as_ref().expect("allocated above");
+        let q_geom_buf = self.scratch.q_geom_buf.as_ref().expect("allocated above");
+
+        let q_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("soma_q_eval_bg"),
+            layout: &self.quarter_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: grid_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: hb_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: surf_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: q_rad_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: q_geom_buf.as_entire_binding() },
+            ],
+        });
+        let u_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("soma_q_upsample_bg"),
+            layout: &self.upsample_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: surf_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: q_rad_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: q_geom_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: hdr_buf.as_entire_binding() },
+            ],
+        });
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("soma_q_encoder"),
+        });
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("soma_q_eval_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.quarter_pipeline);
+            pass.set_bind_group(0, &q_bg, &[]);
+            pass.dispatch_workgroups(qw.div_ceil(8), qh.div_ceil(8), 1);
+        }
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("soma_q_upsample_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.upsample_pipeline);
+            pass.set_bind_group(0, &u_bg, &[]);
+            pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+        }
+        enc.copy_buffer_to_buffer(hdr_buf, 0, readback_buf, 0, hdr_bytes);
+        queue.submit(Some(enc.finish()));
+
+        map_readback_buffer_into(device, readback_buf, hdr_bytes, out)
     }
 
     /// Execute Pass 1 (`1/4`-res hoist) and Pass 2 (bilateral upsample + HDR apply) inside a
@@ -4513,10 +5158,10 @@ impl SomaJepaQuarterFieldGpuRunner {
         }
         let device = gpu
             .device()
-            .ok_or_else(|| "wgpu device unavailable for SomaJepaQuarterFieldGpuRunner".to_string())?;
+            .ok_or(SomaJepaGpuError::DeviceUnavailable("SomaJepaQuarterFieldGpuRunner"))?;
         let queue = gpu
             .queue()
-            .ok_or_else(|| "wgpu queue unavailable for SomaJepaQuarterFieldGpuRunner".to_string())?;
+            .ok_or(SomaJepaGpuError::QueueUnavailable("SomaJepaQuarterFieldGpuRunner"))?;
 
         let dummy_occ = [HandbookOccluder::default()];
         let occ_slice = if handbook.occluders.is_empty() {
@@ -4619,27 +5264,8 @@ impl SomaJepaQuarterFieldGpuRunner {
         enc.copy_buffer_to_buffer(&hdr_buf, 0, &readback_buf, 0, hdr_bytes);
         queue.submit(Some(enc.finish()));
 
-        let slice = readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
-            .map_err(|e| format!("wgpu device poll failed: {e:?}"))?;
-        let map_res = rx
-            .recv()
-            .map_err(|e| format!("map_async channel closed before reply: {e}"))?;
-        map_res.map_err(|e| format!("map_async failed: {e:?}"))?;
-        let mapped = slice
-            .get_mapped_range()
-            .map_err(|e| format!("failed to map readback range: {e:?}"))?;
-        let out: Vec<[f32; 4]> = bytemuck::cast_slice(&mapped).to_vec();
-        drop(mapped);
-        readback_buf.unmap();
+        let mut out = Vec::with_capacity(hdr_in.len());
+        map_readback_buffer_into(device, &readback_buf, hdr_bytes, &mut out)?;
         Ok(out)
     }
 }
@@ -5684,10 +6310,12 @@ mod tests {
                 pass.dispatch_workgroups(workgroups, 1, 1);
             }
             queue.submit(Some(enc.finish()));
-            let _ = device.poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            });
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: None,
+                })
+                .expect("Metal warmup poll");
         }
         // Timed 25 iterations (each submits + waits for exact wall-clock Metal latency).
         const ITERS: usize = 25;
@@ -5964,6 +6592,344 @@ mod tests {
         println!(
             "[SOMA-JEPA-PACKED-QUARTER-PARITY] px={} max_err={max_err:.6}",
             gpu_hdr.len()
+        );
+    }
+
+    #[test]
+    fn soma_jepa_gpu_runners_strict_webgpu_limits_external_and_zero_alloc_parity() {
+        use crate::rays_house::RaysHouseSurface;
+
+        // Request a strict WebGPU core limits device (max_storage_buffers_per_shader_stage == 8).
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Some(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .ok() else {
+            eprintln!("SKIP: no GPU adapter available for strict WebGPU limits test");
+            return;
+        };
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(
+            strict_limits.max_storage_buffers_per_shader_stage,
+            SOMA_JEPA_WEBGPU_MAX_STORAGE_BUFFERS_PER_STAGE
+        );
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("soma_jepa_strict_webgpu_limits_device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: strict_limits,
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        })) else {
+            eprintln!("SKIP: failed to create strict wgpu::Limits::default() device");
+            return;
+        };
+
+        // 1. Causal runner: strict <=8 storage cap, new_external 0 B VRAM, zero-readback encode parity,
+        // skip-rate parity, non_finite == 0, and typed error on invalid dimensions.
+        let causal_ext = SomaJepaCausalGpuRunner::new_external(&device);
+        assert!(causal_ext.is_external());
+        assert_eq!(causal_ext.resident_vram_bytes(), 0);
+
+        let lobe = HolographicEgmLobe16KPackedF16::default();
+        let mut handbook = ShadowHandbookTable::default();
+        handbook.push(HandbookOccluder::aabb(
+            Vec3::new(1.0, 2.0, 0.0),
+            Vec3::new(1.5, 0.25, 4.0),
+            true,
+        ));
+        let mut tiles = Vec::with_capacity(16);
+        for i in 0..16u32 {
+            let x = if i < 8 { 1.0 } else { 5.0 };
+            tiles.push(SomaCausalTileGpu64 {
+                pos_height: [x, 0.0, 0.0, 1.0],
+                normal_albedo: [0.0, 1.0, 0.0, 0.45],
+                hydro_thermo: [0.35, 22.0, 0.2, 0.0],
+                out_causal: [0.0; 4],
+            });
+        }
+        let mut u_causal = SomaJepaCausalUniforms::default();
+        u_causal.counts[0] = tiles.len() as u32;
+        u_causal.counts[1] = handbook.occluders.len() as u32;
+        u_causal.sun_dir_cell = [0.4, 0.85, 0.3, 1.0];
+        u_causal.sim_params = [1.0 / 60.0, 0.05, 0.15, 0.02];
+
+        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_causal_u"),
+            contents: bytemuck::bytes_of(&u_causal),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let lobe_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_causal_lobe"),
+            contents: bytemuck::bytes_of(&lobe),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hb_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_causal_hb"),
+            contents: bytemuck::cast_slice(&handbook.occluders),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let tiles_bytes = std::mem::size_of_val(tiles.as_slice()) as u64;
+        let tiles_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_causal_tiles"),
+            contents: bytemuck::cast_slice(&tiles),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let rb_tiles = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ext_causal_rb"),
+            size: tiles_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ext_causal_enc"),
+        });
+        assert!(matches!(
+            causal_ext.encode_steps_external(&device, &mut enc, &u_buf, &lobe_buf, &hb_buf, &tiles_buf, 0, 1),
+            Err(SomaJepaGpuError::InvalidDimensions(_))
+        ));
+        causal_ext
+            .encode_steps_external(&device, &mut enc, &u_buf, &lobe_buf, &hb_buf, &tiles_buf, tiles.len() as u32, 4)
+            .expect("external causal encode on strict WebGPU limits");
+        assert_eq!(causal_ext.resident_vram_bytes(), 0);
+        enc.copy_buffer_to_buffer(&tiles_buf, 0, &rb_tiles, 0, tiles_bytes);
+        queue.submit(Some(enc.finish()));
+
+        let mut ext_tiles_out: Vec<SomaCausalTileGpu64> = Vec::with_capacity(tiles.len());
+        map_readback_buffer_into(&device, &rb_tiles, tiles_bytes, &mut ext_tiles_out)
+            .expect("strict device causal readback");
+        assert_eq!(ext_tiles_out.len(), tiles.len());
+        let non_finite_tiles = ext_tiles_out
+            .iter()
+            .filter(|t| {
+                t.hydro_thermo.iter().chain(t.out_causal.iter()).any(|v| !v.is_finite())
+            })
+            .count();
+        assert_eq!(non_finite_tiles, 0, "causal tiles must have non_finite == 0");
+
+        // 2. QuarterField runner: strict <=8 storage cap, new_external 0 B VRAM initially,
+        // encode_packed_quarter_and_upsample_external allocates ONLY 1/4-res targets + uniform
+        // (skipping full-res surfaces/hdr/readback), and bit-exact parity vs standard path.
+        let mut q_ext = SomaJepaQuarterFieldGpuRunner::new_external(&device);
+        assert!(q_ext.is_external());
+        assert_eq!(q_ext.resident_vram_bytes(), 0);
+
+        let w = 16u32;
+        let h = 8u32;
+        let qw = w.div_ceil(SOMA_QUARTER_TILE_PX);
+        let qh = h.div_ceil(SOMA_QUARTER_TILE_PX);
+        let sun_dir = Vec3::new(0.4, 0.85, 0.3).normalize();
+        let samples = [
+            MultiResHoloGridSample::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Y, 0, 1.0, [0.3, 0.25, 0.2]),
+            MultiResHoloGridSample::new(Vec3::new(5.0, 0.0, 0.0), Vec3::Y, 1, 1.0, [0.22, 0.28, 0.34]),
+        ];
+        let (grid, _) = MultiResHoloGrid16K::bake_from_samples(&samples, MULTI_RES_V2_CELL_SIZES_M, 4);
+        let mut surfaces = Vec::with_capacity((w * h) as usize);
+        for py in 0..h {
+            for px in 0..w {
+                let is_sky = px >= 12 && py >= 4;
+                let depth = if is_sky { -1.0 } else { 4.0 };
+                let wx = if px < 8 { 1.0 } else { 5.0 };
+                surfaces.push(PackedRaysHouseSurface::from_surface(&RaysHouseSurface {
+                    pos_depth: [wx, 0.0, 0.0, depth],
+                    normal_roughness: [0.0, 1.0, 0.0, 0.45],
+                    albedo_metallic: [0.7, 0.6, 0.5, 0.1],
+                    motion_flags_id: [0.0, 0.0, 0.0, 0.0],
+                }));
+            }
+        }
+        let u_q = SomaQuarterFieldUniforms::new(
+            w,
+            h,
+            handbook.occluders.len() as u32,
+            sun_dir,
+            [0.05, 0.05, 0.05],
+            [0.16, 0.15, 0.14],
+            true,
+            true,
+            SomaIndirectGainCalibration::default(),
+        );
+        let hdr_in = vec![[0.08_f32, 0.09, 0.10, 1.0]; (w * h) as usize];
+
+        let grid_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_q_grid"),
+            contents: bytemuck::bytes_of(&grid),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_q_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hdr_bytes = std::mem::size_of_val(hdr_in.as_slice()) as u64;
+        let hdr_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_q_hdr"),
+            contents: bytemuck::cast_slice(&hdr_in),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let rb_hdr = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ext_q_rb"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut enc_q = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ext_q_enc"),
+        });
+        q_ext
+            .encode_packed_quarter_and_upsample_external(
+                &device,
+                &queue,
+                &mut enc_q,
+                &grid_buf,
+                &hb_buf,
+                &surf_buf,
+                &hdr_buf,
+                u_q,
+            )
+            .expect("external quarter field encode on strict WebGPU limits");
+        let expected_ext_vram = 2 * (qw as u64) * (qh as u64) * (size_of::<[f32; 4]>() as u64);
+        assert_eq!(
+            q_ext.resident_vram_bytes(),
+            expected_ext_vram,
+            "external quarter runner must allocate ONLY 1/4-res q_rad/q_geom"
+        );
+        // Regression test (#85): encode a SECOND distinct dispatch into the SAME CommandEncoder
+        // before submit and verify both dispatches observe their own uniforms bit-for-bit.
+        let u_q_b = SomaQuarterFieldUniforms::new(
+            w,
+            h,
+            handbook.occluders.len() as u32,
+            sun_dir,
+            [0.25, 0.12, 0.04],
+            [0.42, 0.31, 0.19],
+            true,
+            true,
+            SomaIndirectGainCalibration {
+                indirect_gain: 2.25,
+                ..SomaIndirectGainCalibration::default()
+            },
+        );
+        let hdr_buf_b = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_q_hdr_b"),
+            contents: bytemuck::cast_slice(&hdr_in),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let rb_hdr_b = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ext_q_rb_b"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        q_ext
+            .encode_packed_quarter_and_upsample_external(
+                &device,
+                &queue,
+                &mut enc_q,
+                &grid_buf,
+                &hb_buf,
+                &surf_buf,
+                &hdr_buf_b,
+                u_q_b,
+            )
+            .expect("second external quarter field encode in same CommandEncoder");
+        assert_eq!(q_ext.resident_vram_bytes(), expected_ext_vram);
+        enc_q.copy_buffer_to_buffer(&hdr_buf, 0, &rb_hdr, 0, hdr_bytes);
+        enc_q.copy_buffer_to_buffer(&hdr_buf_b, 0, &rb_hdr_b, 0, hdr_bytes);
+        queue.submit(Some(enc_q.finish()));
+
+        let mut ext_hdr_out: Vec<[f32; 4]> = Vec::with_capacity(hdr_in.len());
+        map_readback_buffer_into(&device, &rb_hdr, hdr_bytes, &mut ext_hdr_out)
+            .expect("strict device quarter field readback A");
+        let mut ext_hdr_out_b: Vec<[f32; 4]> = Vec::with_capacity(hdr_in.len());
+        map_readback_buffer_into(&device, &rb_hdr_b, hdr_bytes, &mut ext_hdr_out_b)
+            .expect("strict device quarter field readback B");
+        assert_eq!(ext_hdr_out.len(), hdr_in.len());
+        assert_eq!(ext_hdr_out_b.len(), hdr_in.len());
+        assert_ne!(
+            bytemuck::cast_slice::<_, u8>(&ext_hdr_out),
+            bytemuck::cast_slice::<_, u8>(&ext_hdr_out_b),
+            "two distinct dispatches in one CommandEncoder must not overwrite each other's uniforms"
+        );
+        assert_eq!(
+            ext_hdr_out.iter().flat_map(|p| p.iter()).filter(|v| !v.is_finite()).count(),
+            0,
+            "quarter field output A must have non_finite == 0"
+        );
+        assert_eq!(
+            ext_hdr_out_b.iter().flat_map(|p| p.iter()).filter(|v| !v.is_finite()).count(),
+            0,
+            "quarter field output B must have non_finite == 0"
+        );
+
+        // 3. Verify lazy upgrade + zero per-frame Vec reallocation + bit-exact parity on WgpuRenderDevice.
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        if let Some(dev_std) = gpu.device() {
+            let causal_std = SomaJepaCausalGpuRunner::new(dev_std);
+            let mut causal_lazy = SomaJepaCausalGpuRunner::new_external(dev_std);
+            let ref_tiles = causal_std
+                .try_run_steps(&gpu, &lobe, &handbook, &tiles, u_causal, 4)
+                .expect("causal std");
+            let mut buf_tiles = Vec::with_capacity(tiles.len());
+            let ptr0 = buf_tiles.as_ptr();
+            let cap0 = buf_tiles.capacity();
+            causal_lazy
+                .try_run_steps_into(&gpu, &lobe, &handbook, &tiles, u_causal, 4, &mut buf_tiles)
+                .expect("causal lazy 1");
+            assert_eq!(buf_tiles.as_ptr(), ptr0, "try_run_steps_into must not reallocate out Vec");
+            assert_eq!(buf_tiles.capacity(), cap0);
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&buf_tiles), bytemuck::cast_slice::<_, u8>(&ref_tiles));
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&ext_tiles_out), bytemuck::cast_slice::<_, u8>(&ref_tiles));
+            // Verify skip-rate (out_causal[3] trigger) parity across all tiles.
+            let skip_std = ref_tiles.iter().filter(|t| t.out_causal[3] < 0.5).count();
+            let skip_ext = ext_tiles_out.iter().filter(|t| t.out_causal[3] < 0.5).count();
+            assert_eq!(skip_std, skip_ext, "skip-rate must match exactly between std and external");
+            // Second steady-state call must not reallocate Vec or grow VRAM.
+            let vram_after_1 = causal_lazy.resident_vram_bytes();
+            causal_lazy
+                .try_run_steps_into(&gpu, &lobe, &handbook, &tiles, u_causal, 4, &mut buf_tiles)
+                .expect("causal lazy 2");
+            assert_eq!(buf_tiles.as_ptr(), ptr0);
+            assert_eq!(causal_lazy.resident_vram_bytes(), vram_after_1);
+
+            let q_std = SomaJepaQuarterFieldGpuRunner::new(dev_std);
+            let mut q_lazy = SomaJepaQuarterFieldGpuRunner::new_external(dev_std);
+            let ref_hdr = q_std
+                .try_dispatch_packed_quarter_and_upsample(&gpu, &grid, &handbook, &surfaces, &hdr_in, u_q)
+                .expect("quarter std");
+            let ref_hdr_b = q_std
+                .try_dispatch_packed_quarter_and_upsample(&gpu, &grid, &handbook, &surfaces, &hdr_in, u_q_b)
+                .expect("quarter std B");
+            let mut buf_hdr = Vec::with_capacity(hdr_in.len());
+            let hptr0 = buf_hdr.as_ptr();
+            let hcap0 = buf_hdr.capacity();
+            q_lazy
+                .try_dispatch_packed_quarter_and_upsample_into(&gpu, &grid, &handbook, &surfaces, &hdr_in, u_q, &mut buf_hdr)
+                .expect("quarter lazy 1");
+            assert_eq!(buf_hdr.as_ptr(), hptr0, "try_dispatch_into must not reallocate out Vec");
+            assert_eq!(buf_hdr.capacity(), hcap0);
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&buf_hdr), bytemuck::cast_slice::<_, u8>(&ref_hdr));
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&ext_hdr_out), bytemuck::cast_slice::<_, u8>(&ref_hdr));
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&ext_hdr_out_b), bytemuck::cast_slice::<_, u8>(&ref_hdr_b));
+            let q_vram_1 = q_lazy.resident_vram_bytes();
+            assert!(
+                q_vram_1 > expected_ext_vram,
+                "lazy upgrade must allocate internal I/O buffers ({q_vram_1} B > {expected_ext_vram} B external-only)"
+            );
+            q_lazy
+                .try_dispatch_packed_quarter_and_upsample_into(&gpu, &grid, &handbook, &surfaces, &hdr_in, u_q, &mut buf_hdr)
+                .expect("quarter lazy 2");
+            assert_eq!(buf_hdr.as_ptr(), hptr0);
+            assert_eq!(q_lazy.resident_vram_bytes(), q_vram_1);
+        }
+        println!(
+            "[SOMA-JEPA-W6G-STRICT-WEBGPU] storage_cap=8 (causal=3, q_eval=5, upsample=4) | \
+             ext_quarter_vram={expected_ext_vram}B | bit_exact_parity=OK | zero_vec_realloc=OK | non_finite=0"
         );
     }
 }

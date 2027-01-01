@@ -669,12 +669,13 @@ impl RigCompiledChain {
         let spine_tip_v = step_span_impulse(&self.spine, rot, ang_vel, imp * 4.0, 12.0, dt);
         let child_carry = imp * 2.5 + spine_tip_v * 3.5;
 
-        let _ = step_span_impulse(&self.head_neck, rot, ang_vel, child_carry * 0.9, 14.0, dt);
-        let _ = step_span_impulse(&self.limb_a, rot, ang_vel, child_carry * 1.1, 10.0, dt);
-        let _ = step_span_impulse(&self.limb_b, rot, ang_vel, child_carry * 1.1, 10.0, dt);
-        let _ = step_span_impulse(&self.limb_c, rot, ang_vel, child_carry * 0.85, 11.0, dt);
-        let _ = step_span_impulse(&self.limb_d, rot, ang_vel, child_carry * 0.85, 11.0, dt);
-        let _ = step_span_impulse(&self.tail, rot, ang_vel, child_carry * 1.3, 8.5, dt);
+        // Terminal child spans have no downstream chain consuming distal tip velocity.
+        step_span_impulse(&self.head_neck, rot, ang_vel, child_carry * 0.9, 14.0, dt);
+        step_span_impulse(&self.limb_a, rot, ang_vel, child_carry * 1.1, 10.0, dt);
+        step_span_impulse(&self.limb_b, rot, ang_vel, child_carry * 1.1, 10.0, dt);
+        step_span_impulse(&self.limb_c, rot, ang_vel, child_carry * 0.85, 11.0, dt);
+        step_span_impulse(&self.limb_d, rot, ang_vel, child_carry * 0.85, 11.0, dt);
+        step_span_impulse(&self.tail, rot, ang_vel, child_carry * 1.3, 8.5, dt);
     }
 
     /// Unified, branchless bank and counter-angulation curve applicable to

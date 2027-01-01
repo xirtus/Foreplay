@@ -766,6 +766,28 @@ mod tests {
         assert!(high > 0.1 && long > 5 && quick < 7.0 && pain < 1.3);
     }
 
+    /// A pole that comes out of deep snow after a turn swings free, and no wrist whips it round.
+    #[test]
+    fn poles_swing_out_of_deep_snow() {
+        let slope = Slope::new(26.0, 2.4, 70.0);
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 4.0;
+        let way = |r: &Rider| r.now.poles.map(|p| (p.tip - p.top).normalize());
+        let (mut was, mut quick) = (None, 0.0f32);
+        for i in 0..(12.0 / DT) as usize {
+            let turn = (i as f32 * DT * std::f32::consts::TAU / 2.6).cos();
+            r.step(DT, &Wish { turn, ..Wish::default() }, &slope, &mut cover);
+            let now = way(&r);
+            if let Some(w) = was.replace(now) {
+                let w: [Vec3; 2] = w;
+                quick = (0..2).map(|k| now[k].angle_between(w[k]) / DT).fold(quick, f32::max);
+            }
+        }
+        println!("poles swing {quick:.1} radians a second at most");
+        assert!(quick < 17.0, "{quick}");
+    }
+
     /// However they lie, no joint leaps or hurts on the way back to skiing.
     #[test]
     fn many_falls_end_well() {

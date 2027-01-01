@@ -9,6 +9,6 @@ for shot in $order; do
     [ -f "$dir/$shot.mp4" ] || { echo "no $shot.mp4 in $dir" >&2; [ -n "${DRAFT:-}" ] && continue; exit 1; }
     echo "file '$(realpath "$dir/$shot.mp4")'" >> "$list"
 done
-ffmpeg -loglevel error -y -f concat -safe 0 -i "$list" -r 24 -c:v libx264 -crf 17 -preset slow -pix_fmt yuv420p -movflags +faststart "$out"
+ffmpeg -loglevel error -y -f concat -safe 0 -i "$list" -r 30 -c:v libx264 -crf 17 -preset slow -pix_fmt yuv420p -movflags +faststart "$out"
 rm "$list"
 ffprobe -v error -show_entries format=duration -of csv=p=0 "$out"

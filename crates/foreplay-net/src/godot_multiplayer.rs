@@ -53,7 +53,10 @@ const MAX_WIRE_STRING_BYTES: usize = 4096;
 const MAX_SNAPSHOT_ENTITIES: usize = 65_536;
 
 /// Maximum initial properties permitted per entity in a decoded late-joiner snapshot.
-const MAX_SNAPSHOT_INITIAL_PROPERTIES: usize = 256;
+const MAX_SPAWN_PROPS: usize = 256;
+
+/// Minimum wire bit size of one encoded [`IrValue`] (4-bit tag).
+const MIN_IR_VALUE_BITS: usize = 4;
 
 /// Minimum wire bit size of one encoded late-joiner entity record
 /// (64-bit object_id + 10-bit scene_path len + 10-bit spawn_path len + 32-bit authority
@@ -497,7 +500,13 @@ fn decode_ir_value(r: &mut BitPackReader<'_>, depth: usize) -> Result<IrValue, M
                     max: 256,
                 });
             }
-            let mut out = Vec::with_capacity(len.min(r.bits_remaining() / 4));
+            let max_by_bits = r.bits_remaining() / MIN_IR_VALUE_BITS;
+            if len > max_by_bits {
+                return Err(MultiplayerError::CodecError(
+                    IrisNetError::UnexpectedEndOfStream,
+                ));
+            }
+            let mut out = Vec::with_capacity(len.min(max_by_bits));
             for _ in 0..len {
                 out.push(decode_ir_value(r, depth + 1)?);
             }
@@ -510,6 +519,11 @@ fn decode_ir_value(r: &mut BitPackReader<'_>, depth: usize) -> Result<IrValue, M
                     size: len,
                     max: 256,
                 });
+            }
+            if len > r.bits_remaining() / MIN_SNAPSHOT_PROPERTY_BITS {
+                return Err(MultiplayerError::CodecError(
+                    IrisNetError::UnexpectedEndOfStream,
+                ));
             }
             let mut map = BTreeMap::new();
             for _ in 0..len {
@@ -720,7 +734,13 @@ impl RpcPacket {
                 max: MAX_RPC_ARGS,
             });
         }
-        let mut args = Vec::with_capacity(arg_count);
+        let max_args_by_bits = r.bits_remaining() / MIN_IR_VALUE_BITS;
+        if arg_count > max_args_by_bits {
+            return Err(MultiplayerError::CodecError(
+                IrisNetError::UnexpectedEndOfStream,
+            ));
+        }
+        let mut args = Vec::with_capacity(arg_count.min(max_args_by_bits));
         for _ in 0..arg_count {
             args.push(decode_ir_value(&mut r, 0)?);
         }
@@ -2307,7 +2327,13 @@ impl MultiplayerSpawner {
             "bad late-joiner snapshot magic",
             "unsupported snapshot version",
         )?;
-        let _snap_auth = r.read_signed_bits(32)?;
+        let snap_auth = r.read_signed_bits(32)?;
+        if snap_auth != self.authority_peer {
+            return Err(MultiplayerError::UnauthorizedSpawn {
+                sender_peer: snap_auth,
+                authority_peer: self.authority_peer,
+            });
+        }
         let next_id = read_u64_bits(&mut r)?;
         let count = r.read_compact_u32()? as usize;
         if count > MAX_SNAPSHOT_ENTITIES {
@@ -2316,13 +2342,15 @@ impl MultiplayerSpawner {
                 max: MAX_SNAPSHOT_ENTITIES,
             });
         }
-        if count > r.bits_remaining() / MIN_SNAPSHOT_ENTITY_BITS {
+        let max_entities_by_bits = r.bits_remaining() / MIN_SNAPSHOT_ENTITY_BITS;
+        if count > max_entities_by_bits {
             return Err(MultiplayerError::CodecError(
                 IrisNetError::UnexpectedEndOfStream,
             ));
         }
 
-        let mut spawned = Vec::with_capacity(count);
+        // Decode and validate the entire snapshot before mutating spawner state, hooks, or events.
+        let mut staged = Vec::with_capacity(count.min(max_entities_by_bits));
         for _ in 0..count {
             let object_id = NetObjectId(read_u64_bits(&mut r)?);
             let scene_path = read_string_bits(&mut r)?;
@@ -2334,41 +2362,58 @@ impl MultiplayerSpawner {
             let custom_spawn_arg = decode_ir_value(&mut r, 0)?;
 
             let prop_count = r.read_compact_u32()? as usize;
-            if prop_count > MAX_SNAPSHOT_INITIAL_PROPERTIES {
+            if prop_count > MAX_SPAWN_PROPS {
                 return Err(MultiplayerError::TooManyProperties {
-                    max: MAX_SNAPSHOT_INITIAL_PROPERTIES,
+                    max: MAX_SPAWN_PROPS,
                 });
             }
-            if prop_count > r.bits_remaining() / MIN_SNAPSHOT_PROPERTY_BITS {
+            let max_props_by_bits = r.bits_remaining() / MIN_SNAPSHOT_PROPERTY_BITS;
+            if prop_count > max_props_by_bits {
                 return Err(MultiplayerError::CodecError(
                     IrisNetError::UnexpectedEndOfStream,
                 ));
             }
-            let mut initial_properties = Vec::with_capacity(prop_count);
+            let mut initial_properties = Vec::with_capacity(prop_count.min(max_props_by_bits));
             for _ in 0..prop_count {
                 let name = read_string_bits(&mut r)?;
                 let val = decode_ir_value(&mut r, 0)?;
                 initial_properties.push((name, val));
             }
 
-            let entity = SpawnedNetEntity {
+            staged.push(SpawnedNetEntity {
                 object_id,
                 scene_path,
                 spawn_path,
                 authority_peer,
                 custom_spawn_arg,
                 initial_properties,
-            };
-            self.entities.insert(object_id, entity.clone());
+            });
+        }
+
+        // Exact EOF check: disallow extra trailing bytes or non-zero padding bits in final byte.
+        let trailing_bits = r.bits_remaining();
+        if trailing_bits >= 8 {
+            return Err(MultiplayerError::InvalidPacket(
+                "unexpected trailing bytes in late-joiner snapshot".into(),
+            ));
+        }
+        if trailing_bits > 0 && r.read_bits(trailing_bits as u8)? != 0 {
+            return Err(MultiplayerError::InvalidPacket(
+                "non-zero trailing padding bits in late-joiner snapshot".into(),
+            ));
+        }
+
+        // Atomic commit: every entity, allowlist check, property, and EOF check succeeded.
+        for entity in &staged {
+            self.entities.insert(entity.object_id, entity.clone());
             if let Some(hook) = &self.on_spawn {
-                hook.call(&entity);
+                hook.call(entity);
             }
             self.events.push_back(SpawnerEvent::Spawned(entity.clone()));
-            spawned.push(entity);
         }
 
         self.next_object_id = self.next_object_id.max(next_id);
-        Ok(spawned)
+        Ok(staged)
     }
 }
 
@@ -3188,6 +3233,141 @@ mod tests {
         assert!(matches!(
             spawner.apply_late_joiner_snapshot(SERVER_PEER_ID, &hostile_props),
             Err(MultiplayerError::TooManyProperties { .. })
+        ));
+    }
+
+    #[test]
+    fn late_joiner_snapshot_enforces_payload_authority_atomicity_and_exact_eof() {
+        let spawn_hooks = Arc::new(AtomicUsize::new(0));
+        let sh = Arc::clone(&spawn_hooks);
+
+        let mut spawner = MultiplayerSpawner::new("/root/World", SERVER_PEER_ID);
+        spawner.add_spawnable_scene("res://hero.fscn", None);
+        spawner.set_lifecycle_hooks(
+            Some(SpawnLifecycleHook::new(move |_| {
+                sh.fetch_add(1, Ordering::Relaxed);
+            })),
+            None,
+        );
+
+        // 1. Spoofed snap_auth inside payload rejected even if outer sender_peer matches authority.
+        let mut spoofed_auth = Vec::new();
+        {
+            let mut w = ScratchBitWriter::new(&mut spoofed_auth);
+            write_magic_version(
+                &mut w,
+                MultiplayerSpawner::SNAPSHOT_MAGIC,
+                MultiplayerSpawner::SNAPSHOT_VERSION,
+            )
+            .unwrap();
+            w.write_signed_bits(99, 32).unwrap(); // Forged authority peer
+            write_u64_bits(&mut w, 5).unwrap();
+            w.write_compact_u32(0).unwrap();
+        }
+        assert!(matches!(
+            spawner.apply_late_joiner_snapshot(SERVER_PEER_ID, &spoofed_auth),
+            Err(MultiplayerError::UnauthorizedSpawn {
+                sender_peer: 99,
+                authority_peer: SERVER_PEER_ID,
+            })
+        ));
+        assert_eq!(spawner.spawned_count(), 0);
+        assert_eq!(spawn_hooks.load(Ordering::Relaxed), 0);
+        assert!(spawner.drain_events().is_empty());
+
+        // 2. Mid-packet invalid entity (entity #1 valid, entity #2 not allowlisted):
+        //    must reject atomically leaving entities, next_object_id, hooks, and events untouched.
+        let mut mid_invalid = Vec::new();
+        {
+            let mut w = ScratchBitWriter::new(&mut mid_invalid);
+            write_magic_version(
+                &mut w,
+                MultiplayerSpawner::SNAPSHOT_MAGIC,
+                MultiplayerSpawner::SNAPSHOT_VERSION,
+            )
+            .unwrap();
+            w.write_signed_bits(SERVER_PEER_ID, 32).unwrap();
+            write_u64_bits(&mut w, 42).unwrap();
+            w.write_compact_u32(2).unwrap();
+
+            // Entity 1: completely valid
+            write_u64_bits(&mut w, 1).unwrap();
+            write_string_bits(&mut w, "res://hero.fscn").unwrap();
+            write_string_bits(&mut w, "/root/World").unwrap();
+            w.write_signed_bits(SERVER_PEER_ID, 32).unwrap();
+            encode_ir_value(&mut w, &IrValue::I64(7)).unwrap();
+            w.write_compact_u32(1).unwrap();
+            write_string_bits(&mut w, "hp").unwrap();
+            encode_ir_value(&mut w, &IrValue::I64(100)).unwrap();
+
+            // Entity 2: unlisted scene!
+            write_u64_bits(&mut w, 2).unwrap();
+            write_string_bits(&mut w, "res://evil.fscn").unwrap();
+            write_string_bits(&mut w, "/root/World").unwrap();
+            w.write_signed_bits(SERVER_PEER_ID, 32).unwrap();
+            encode_ir_value(&mut w, &IrValue::Nil).unwrap();
+            w.write_compact_u32(0).unwrap();
+        }
+        assert!(matches!(
+            spawner.apply_late_joiner_snapshot(SERVER_PEER_ID, &mid_invalid),
+            Err(MultiplayerError::SceneNotAllowlisted(ref s)) if s == "res://evil.fscn"
+        ));
+        assert_eq!(spawner.spawned_count(), 0);
+        assert_eq!(spawner.next_object_id, 1);
+        assert_eq!(spawn_hooks.load(Ordering::Relaxed), 0);
+        assert!(spawner.drain_events().is_empty());
+
+        // 3. Valid single-entity snapshot with trailing garbage byte must reject atomically.
+        let mut host = MultiplayerSpawner::new("/root/World", SERVER_PEER_ID);
+        host.add_spawnable_scene("res://hero.fscn", None);
+        host.spawn(
+            "res://hero.fscn",
+            SERVER_PEER_ID,
+            IrValue::Nil,
+            vec![("hp".into(), IrValue::I64(100))],
+        )
+        .unwrap();
+        let valid_snap = host
+            .encode_late_joiner_snapshot(2, &BTreeMap::new())
+            .unwrap();
+        let mut trailing_byte = valid_snap.clone();
+        trailing_byte.push(0x00);
+        assert!(matches!(
+            spawner.apply_late_joiner_snapshot(SERVER_PEER_ID, &trailing_byte),
+            Err(MultiplayerError::InvalidPacket(_))
+        ));
+        assert_eq!(spawner.spawned_count(), 0);
+        assert_eq!(spawn_hooks.load(Ordering::Relaxed), 0);
+        assert!(spawner.drain_events().is_empty());
+
+        // 4. Clean valid snapshot applies atomically and fires hook/event once.
+        let applied = spawner
+            .apply_late_joiner_snapshot(SERVER_PEER_ID, &valid_snap)
+            .unwrap();
+        assert_eq!(applied.len(), 1);
+        assert_eq!(spawner.spawned_count(), 1);
+        assert_eq!(spawn_hooks.load(Ordering::Relaxed), 1);
+        assert_eq!(spawner.drain_events().len(), 1);
+
+        // 5. Twin check: truncated RpcPacket declaring 16 args in tiny buffer fails fast with EOF.
+        let mut trunc_rpc = Vec::new();
+        {
+            let mut w = ScratchBitWriter::new(&mut trunc_rpc);
+            write_magic_version(&mut w, RpcPacket::MAGIC, RpcPacket::VERSION).unwrap();
+            write_u64_bits(&mut w, 1).unwrap();
+            write_string_bits(&mut w, "ping").unwrap();
+            w.write_signed_bits(1, 32).unwrap();
+            w.write_signed_bits(0, 32).unwrap();
+            w.write_bits(2, 2).unwrap();
+            w.write_bits(0, 8).unwrap();
+            w.write_compact_u32(1).unwrap();
+            w.write_bits(16, 5).unwrap(); // 16 args declared, 0 payload bits left
+        }
+        assert!(matches!(
+            RpcPacket::decode_bytes(&trunc_rpc),
+            Err(MultiplayerError::CodecError(
+                IrisNetError::UnexpectedEndOfStream
+            ))
         ));
     }
 }

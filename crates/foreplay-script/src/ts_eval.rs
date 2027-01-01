@@ -10,8 +10,11 @@ use crate::godot_ts_api::{GodotTsHost, TsRpcConfig, parse_handle_value, parse_rp
 use foreplay_ir::{IrNode, IrValue};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub const DEFAULT_STEP_BUDGET: usize = 10_000;
+pub const MAX_PARSE_DEPTH: usize = 128;
+pub const MAX_CALL_DEPTH: usize = 64;
 
 /// Errors produced during TypeScript/JavaScript evaluation.
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error, Serialize, Deserialize)]
@@ -28,6 +31,8 @@ pub enum JsEvalError {
     DivisionByZero,
     #[error("syntax parse error: {message}")]
     ParseError { message: String },
+    #[error("call stack depth exceeded: maximum {limit} frames allowed")]
+    CallDepthExceeded { limit: usize },
 }
 
 /// Execution outcome of a JS/TS function invocation.
@@ -156,7 +161,7 @@ pub struct QuickJsComponentRunner {
     pub script_source: String,
     pub step_budget: usize,
     pub instance_state: BTreeMap<String, IrValue>,
-    pub functions: BTreeMap<String, JsFunction>,
+    pub functions: BTreeMap<String, Arc<JsFunction>>,
     pub host: GodotTsHost,
     slot_cache: SlotBytecodeCache,
 }
@@ -351,6 +356,16 @@ impl QuickJsComponentRunner {
         node: &mut IrNode,
         args: &[IrValue],
     ) -> Result<JsExecutionResult, JsEvalError> {
+        // Fast path: when no callbacks are queued and `@rpc` decorators are already registered
+        // on `self.host`, run the SlotVM directly without `std::mem::take(&mut self.host)`
+        // (which would otherwise allocate and drop a throwaway `GodotTsHost::default()` per call).
+        if self.host.pending_local_callbacks.is_empty()
+            && self.slot_cache.rpc_fn_count == self.functions.len()
+            && self.slot_cache.rpc_funcs.is_empty()
+            && let Some(fast_res) = self.try_call_slot_method(method, node, args)
+        {
+            return fast_res;
+        }
         let mut host = std::mem::take(&mut self.host);
         let result = self.call_method_with_host(method, node, args, &mut host);
         self.host = host;
@@ -384,12 +399,6 @@ impl QuickJsComponentRunner {
             }
         }
 
-        if !self.functions.contains_key(method) {
-            return Err(JsEvalError::MethodNotFound {
-                name: method.to_string(),
-            });
-        }
-
         if host.pending_local_callbacks.is_empty()
             && let Some(fast_res) = self.try_call_slot_method(method, node, args)
         {
@@ -407,6 +416,7 @@ impl QuickJsComponentRunner {
         let mut exec = ExecutionContext {
             budget: self.step_budget,
             steps_taken: 0,
+            call_depth: 0,
             locals: BTreeMap::new(),
             instance_state: self.instance_state.clone(),
             node_properties: node.properties.clone(),
@@ -439,12 +449,12 @@ impl QuickJsComponentRunner {
 
     /// Evaluates a standalone TS/JS expression against a node.
     pub fn eval_expression(&self, expr_str: &str, node: &IrNode) -> Result<IrValue, JsEvalError> {
-        let cleaned = strip_ts_types(expr_str.trim().trim_end_matches(';'));
-        let expr = parse_expression(&cleaned)?;
+        let expr = parse_expression(expr_str.trim().trim_end_matches(';'))?;
         let mut temp_host = self.host.clone();
         let mut exec = ExecutionContext {
             budget: self.step_budget,
             steps_taken: 0,
+            call_depth: 0,
             locals: BTreeMap::new(),
             instance_state: self.instance_state.clone(),
             node_properties: node.properties.clone(),
@@ -456,42 +466,40 @@ impl QuickJsComponentRunner {
         exec.eval_expr(&expr)
     }
 
-    fn resolve_slot_func(&mut self, method: &str) -> Option<std::sync::Arc<CompiledSlotFunc>> {
-        let fn_count = self.functions.len();
-        if self.slot_cache.fn_count != fn_count {
-            self.slot_cache.compiled.clear();
-            self.slot_cache.fn_count = fn_count;
-        }
-        let func = self.functions.get(method)?;
-        if let Some((cached_func, entry)) = self.slot_cache.compiled.get(method)
-            && cached_func == func
-        {
-            return entry.clone();
-        }
-        let compiled = compile_slot_func(func).map(std::sync::Arc::new);
-        self.slot_cache
-            .compiled
-            .insert(method.to_owned(), (func.clone(), compiled.clone()));
-        compiled
-    }
-
     fn try_call_slot_method(
         &mut self,
         method: &str,
         node: &mut IrNode,
         args: &[IrValue],
     ) -> Option<Result<JsExecutionResult, JsEvalError>> {
-        let compiled = self.resolve_slot_func(method)?;
+        let fn_count = self.functions.len();
+        let cache = &mut self.slot_cache;
+        if cache.fn_count != fn_count {
+            cache.compiled.clear();
+            cache.fn_count = fn_count;
+        }
+        let func = self.functions.get(method)?;
+        let cache_valid = cache
+            .compiled
+            .get(method)
+            .is_some_and(|(cached_func, _)| Arc::ptr_eq(cached_func, func) || cached_func == func);
+        if !cache_valid {
+            let compiled = compile_slot_func(func).map(Arc::new);
+            cache
+                .compiled
+                .insert(method.to_owned(), (Arc::clone(func), compiled));
+        }
+        let compiled = cache.compiled.get(method)?.1.as_deref()?;
         if !node.properties.contains_key("position") {
             node.properties
                 .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
         }
 
         let scratch_len = compiled.total_slots;
-        if self.slot_cache.regs.len() < scratch_len {
-            self.slot_cache.regs.resize(scratch_len, SlotVal::Nil);
+        if cache.regs.len() < scratch_len {
+            cache.regs.resize(scratch_len, SlotVal::Nil);
         }
-        let regs = &mut self.slot_cache.regs[..scratch_len];
+        let regs = &mut cache.regs[..scratch_len];
 
         // Copy immutable literal pool once into tail registers.
         let lit_base = compiled.literal_base;
@@ -623,12 +631,13 @@ fn set_map_value(map: &mut BTreeMap<String, IrValue>, key: &str, val: IrValue) {
 struct ExecutionContext<'a> {
     budget: usize,
     steps_taken: usize,
+    call_depth: usize,
     locals: BTreeMap<String, IrValue>,
     instance_state: BTreeMap<String, IrValue>,
     node_properties: BTreeMap<String, IrValue>,
     node_name: String,
     logs: Vec<String>,
-    functions: &'a BTreeMap<String, JsFunction>,
+    functions: &'a BTreeMap<String, Arc<JsFunction>>,
     host: &'a mut GodotTsHost,
 }
 
@@ -654,6 +663,11 @@ impl ExecutionContext<'_> {
         args: &[IrValue],
     ) -> Result<IrValue, JsEvalError> {
         self.tick()?;
+        if self.call_depth >= MAX_CALL_DEPTH {
+            return Err(JsEvalError::CallDepthExceeded {
+                limit: MAX_CALL_DEPTH,
+            });
+        }
         let func =
             self.functions
                 .get(name)
@@ -661,10 +675,12 @@ impl ExecutionContext<'_> {
                 .ok_or_else(|| JsEvalError::MethodNotFound {
                     name: name.to_owned(),
                 })?;
+        self.call_depth += 1;
         let saved_locals = std::mem::take(&mut self.locals);
         self.bind_function_params(&func, args);
         let result = self.run_block(&func.body);
         self.locals = saved_locals;
+        self.call_depth -= 1;
         let ret = result?.unwrap_or(IrValue::Nil);
         self.drain_pending_callbacks()?;
         Ok(ret)
@@ -988,7 +1004,7 @@ impl ExecutionContext<'_> {
                 let inner = self.eval_expr(expr)?;
                 match op {
                     UnaryOp::Neg => match inner {
-                        IrValue::I64(i) => Ok(IrValue::I64(-i)),
+                        IrValue::I64(i) => Ok(IrValue::I64(i.wrapping_neg())),
                         IrValue::F64(f) => Ok(IrValue::F64(-f)),
                         _ => Err(JsEvalError::TypeError {
                             message: "unary minus requires numeric value".into(),
@@ -1035,10 +1051,11 @@ impl ExecutionContext<'_> {
                 let base_val = self.eval_expr(base)?;
                 let idx_val = self.eval_expr(index)?;
                 match (base_val, idx_val) {
-                    (IrValue::Array(arr), IrValue::I64(i)) => {
-                        let idx = i as usize;
-                        Ok(arr.get(idx).cloned().unwrap_or(IrValue::Nil))
-                    }
+                    (IrValue::Array(arr), IrValue::I64(i)) => Ok(usize::try_from(i)
+                        .ok()
+                        .and_then(|idx| arr.get(idx))
+                        .cloned()
+                        .unwrap_or(IrValue::Nil)),
                     (IrValue::Map(map), IrValue::String(k)) => {
                         Ok(map.get(&k).cloned().unwrap_or(IrValue::Nil))
                     }
@@ -1121,7 +1138,7 @@ impl ExecutionContext<'_> {
                         let precision = evaluated_args
                             .first()
                             .and_then(|v| match v {
-                                IrValue::I64(i) => Some(*i as usize),
+                                IrValue::I64(i) => usize::try_from(*i).ok().map(|p| p.min(100)),
                                 _ => None,
                             })
                             .unwrap_or(0);
@@ -1398,7 +1415,7 @@ fn ir_val_to_display_string(val: &IrValue) -> String {
 fn eval_bin_op(l: &IrValue, op: &BinOp, r: &IrValue) -> Result<IrValue, JsEvalError> {
     match op {
         BinOp::Add => match (l, r) {
-            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a + b)),
+            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a.wrapping_add(*b))),
             (IrValue::I64(a), IrValue::F64(b)) => Ok(IrValue::F64(*a as f64 + b)),
             (IrValue::F64(a), IrValue::I64(b)) => Ok(IrValue::F64(a + *b as f64)),
             (IrValue::F64(a), IrValue::F64(b)) => Ok(IrValue::F64(a + b)),
@@ -1416,7 +1433,7 @@ fn eval_bin_op(l: &IrValue, op: &BinOp, r: &IrValue) -> Result<IrValue, JsEvalEr
             }),
         },
         BinOp::Sub => match (l, r) {
-            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a - b)),
+            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a.wrapping_sub(*b))),
             (IrValue::I64(a), IrValue::F64(b)) => Ok(IrValue::F64(*a as f64 - b)),
             (IrValue::F64(a), IrValue::I64(b)) => Ok(IrValue::F64(a - *b as f64)),
             (IrValue::F64(a), IrValue::F64(b)) => Ok(IrValue::F64(a - b)),
@@ -1425,7 +1442,7 @@ fn eval_bin_op(l: &IrValue, op: &BinOp, r: &IrValue) -> Result<IrValue, JsEvalEr
             }),
         },
         BinOp::Mul => match (l, r) {
-            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a * b)),
+            (IrValue::I64(a), IrValue::I64(b)) => Ok(IrValue::I64(a.wrapping_mul(*b))),
             (IrValue::I64(a), IrValue::F64(b)) => Ok(IrValue::F64(*a as f64 * b)),
             (IrValue::F64(a), IrValue::I64(b)) => Ok(IrValue::F64(a * *b as f64)),
             (IrValue::F64(a), IrValue::F64(b)) => Ok(IrValue::F64(a * b)),
@@ -1438,7 +1455,7 @@ fn eval_bin_op(l: &IrValue, op: &BinOp, r: &IrValue) -> Result<IrValue, JsEvalEr
                 if *b == 0 {
                     Err(JsEvalError::DivisionByZero)
                 } else {
-                    Ok(IrValue::I64(a / b))
+                    Ok(IrValue::I64(a.wrapping_div(*b)))
                 }
             }
             (IrValue::I64(a), IrValue::F64(b)) => {
@@ -1471,7 +1488,7 @@ fn eval_bin_op(l: &IrValue, op: &BinOp, r: &IrValue) -> Result<IrValue, JsEvalEr
                 if *b == 0 {
                     Err(JsEvalError::DivisionByZero)
                 } else {
-                    Ok(IrValue::I64(a % b))
+                    Ok(IrValue::I64(a.wrapping_rem(*b)))
                 }
             }
             _ => Err(JsEvalError::TypeError {
@@ -1529,732 +1546,1310 @@ fn compare_vals(l: &IrValue, r: &IrValue) -> Result<i32, JsEvalError> {
 }
 
 // ---------------------------------------------------------------------------
-// TypeScript / JavaScript Parser
+// TypeScript / JavaScript Single-Pass Byte-Slice Lexer & O(N) Pratt Parser
 // ---------------------------------------------------------------------------
 
-fn strip_ts_types(line: &str) -> String {
-    // Basic type annotation cleaner: replaces `: Type` with empty when not in strings or object literals
-    // e.g. "let x: number = 5;" -> "let x = 5;"
-    // e.g. "speed: number = 10;" -> "speed = 10;"
-    // e.g. "onUpdate(node: IrNode, dt: number)" -> "onUpdate(node, dt)"
-    let mut out = String::with_capacity(line.len());
-    let mut in_str: Option<char> = None;
-    let mut prev_bs = false;
-    let mut brace_depth = 0i32;
-    let mut skip_until = 0usize;
+type ParsedModule = (BTreeMap<String, Arc<JsFunction>>, BTreeMap<String, IrValue>);
 
-    for (byte_idx, c) in line.char_indices() {
-        if byte_idx < skip_until {
-            continue;
-        }
-        if let Some(q) = in_str {
-            if c == q && !prev_bs {
-                in_str = None;
-            }
-            prev_bs = c == '\\' && !prev_bs;
-            out.push(c);
-            continue;
-        }
-
-        if c == '\'' || c == '"' || c == '`' {
-            in_str = Some(c);
-            prev_bs = false;
-            out.push(c);
-            continue;
-        }
-
-        if c == '{' {
-            brace_depth += 1;
-            out.push(c);
-            continue;
-        }
-        if c == '}' {
-            brace_depth = (brace_depth - 1).max(0);
-            out.push(c);
-            continue;
-        }
-
-        // Check for `: type` (never strip inside object literals `{ k: val }` or before function calls `Type(...)`)
-        if c == ':' && brace_depth == 0 {
-            let after_colon = &line[byte_idx + 1..];
-            let ws_len = after_colon.len() - after_colon.trim_start().len();
-            let rest = &after_colon[ws_len..];
-            let type_len = rest
-                .find(|ch: char| {
-                    !(ch.is_alphanumeric() || matches!(ch, '_' | '[' | ']' | '<' | '>'))
-                })
-                .unwrap_or(rest.len());
-            let type_token = &rest[..type_len];
-            let after_type = rest[type_len..].trim_start();
-            let followed_by_call_or_member =
-                after_type.starts_with('(') || after_type.starts_with('.');
-            // If recognized TS primitive or common type followed by '=', ',', ')', ';', '{', or EOF
-            let is_type = !followed_by_call_or_member
-                && (matches!(
-                    type_token,
-                    "number"
-                        | "string"
-                        | "boolean"
-                        | "any"
-                        | "void"
-                        | "IrNode"
-                        | "Record"
-                        | "number[]"
-                        | "string[]"
-                        | "Vector2"
-                        | "Vector3"
-                        | "Tween"
-                        | "Curve3D"
-                        | "FastNoiseLite"
-                        | "CharacterBody3D"
-                        | "PhysicsDirectSpaceState3D"
-                        | "NavigationAgent3D"
-                        | "MultiplayerSynchronizer"
-                        | "RayHit3D"
-                ) || type_token.ends_with("[]"));
-
-            if is_type {
-                skip_until = byte_idx + 1 + ws_len + type_len;
-                continue;
-            }
-        }
-
-        out.push(c);
-    }
-    out
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+enum TokTag {
+    Num,
+    Str,
+    Ident,
+    At,
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    LBrace,
+    RBrace,
+    Dot,
+    Comma,
+    Colon,
+    Semi,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Bang,
+    Eq,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    EqEq,
+    NeEq,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    AndAnd,
+    OrOr,
+    Pipe,
+    Question,
+    Eof,
 }
 
-type ParsedModule = (BTreeMap<String, JsFunction>, BTreeMap<String, IrValue>);
+const TOK_FLAG_FLOAT: u8 = 1 << 0;
+const TOK_FLAG_NEWLINE: u8 = 1 << 1;
 
-/// Splits an expression/block starting immediately after an opening `{` at its matching `}`,
-/// ignoring braces inside string literals. Returns `(body_slice, bytes_consumed_including_close)`.
-fn split_matching_brace_body(after_open: &str) -> (&str, usize) {
-    let mut depth = 1i32;
-    let found = scan_expr_chars(after_open, |byte_idx, c, _, _| {
-        if c == '{' {
-            depth += 1;
-        } else if c == '}' {
-            depth -= 1;
-            if depth == 0 {
-                return std::ops::ControlFlow::Break(byte_idx);
-            }
-        }
-        std::ops::ControlFlow::Continue(())
-    });
-    match found {
-        Some(close_idx) => (&after_open[..close_idx], close_idx + 1),
-        None => (after_open, after_open.len()),
+/// Compact 12-byte token (4x smaller than `&str`-carrying tokens for L1 residency).
+#[derive(Clone, Copy, Debug)]
+struct CompactTok {
+    start: u32,
+    end: u32,
+    kind: TokTag,
+    flags: u8,
+}
+
+impl CompactTok {
+    #[inline]
+    fn is_float(self) -> bool {
+        (self.flags & TOK_FLAG_FLOAT) != 0
+    }
+
+    #[inline]
+    fn newline_before(self) -> bool {
+        (self.flags & TOK_FLAG_NEWLINE) != 0
     }
 }
 
-/// Finds the first `(` and its matching `)` in `s`, respecting strings and nested parens.
-fn find_paren_span(s: &str) -> Option<(usize, usize)> {
-    let open = s.find('(')?;
-    let after_open = &s[open + 1..];
-    let mut depth = 1i32;
-    let rel_close = scan_expr_chars(after_open, |byte_idx, c, _, _| {
-        if c == '(' {
-            depth += 1;
-        } else if c == ')' {
-            depth -= 1;
-            if depth == 0 {
-                return std::ops::ControlFlow::Break(byte_idx);
-            }
-        }
-        std::ops::ControlFlow::Continue(())
-    })?;
-    Some((open, open + 1 + rel_close))
-}
-
-fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
-    let mut functions = BTreeMap::new();
-    let mut initial_state = BTreeMap::new();
-
-    // Remove comments
-    let lines: Vec<&str> = source.lines().collect();
-    let mut clean_lines = Vec::new();
-    let mut in_multiline_comment = false;
-
-    for line in lines {
-        let trimmed = line.trim();
-        if in_multiline_comment {
-            if let Some(pos) = trimmed.find("*/") {
-                in_multiline_comment = false;
-                clean_lines.push(&trimmed[pos + 2..]);
-            }
-            continue;
-        }
-        if trimmed.starts_with("/*") {
-            if !trimmed.contains("*/") {
-                in_multiline_comment = true;
-            }
-            continue;
-        }
-        if trimmed.starts_with("//") {
-            continue;
-        }
-        // Remove trailing // comment outside string literals (preserving `"res://..."` and `'uid://...'`).
-        let clean = strip_line_comment(trimmed).trim();
-        if !clean.is_empty() {
-            clean_lines.push(clean);
-        }
+/// Single-pass byte-slice lexer producing a compact flat `Vec<CompactTok>`.
+fn tokenize_ts(src: &str) -> Result<Vec<CompactTok>, JsEvalError> {
+    if src.len() > u32::MAX as usize {
+        return Err(JsEvalError::ParseError {
+            message: "script exceeds maximum supported byte length".into(),
+        });
     }
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let mut tokens = Vec::with_capacity((len / 3).max(16));
+    let mut pos = 0usize;
 
-    let code = clean_lines.join("\n");
-
-    // Scan for class body or top-level functions and variables using UTF-8 byte offsets.
-    let mut cursor = 0usize;
-    let mut pending_rpc: Option<TsRpcConfig> = None;
-
-    while cursor < code.len() {
-        let ws = code[cursor..].len() - code[cursor..].trim_start().len();
-        cursor += ws;
-        if cursor >= code.len() {
-            break;
-        }
-
-        let remaining = &code[cursor..];
-
-        // Check for `@rpc` or `@rpc(...)` decorator
-        if remaining.starts_with("@rpc") {
-            let (cfg, consumed) = parse_rpc_decorator_at(remaining);
-            pending_rpc = Some(cfg);
-            cursor += consumed;
-            continue;
-        }
-
-        // Check for export class Foo { ... } or class Foo { ... }
-        if remaining.starts_with("export default class")
-            || remaining.starts_with("export class")
-            || remaining.starts_with("class")
-        {
-            pending_rpc = None;
-            if let Some(brace_pos) = remaining.find('{') {
-                let (class_body, consumed) =
-                    split_matching_brace_body(&remaining[brace_pos + 1..]);
-                parse_class_body(class_body, &mut functions, &mut initial_state)?;
-                cursor += brace_pos + 1 + consumed;
-                continue;
+    loop {
+        let mut flags = 0u8;
+        // Skip whitespace and `//` / `/* ... */` comments in one linear scan.
+        loop {
+            while pos < len {
+                match bytes[pos] {
+                    b' ' | b'\t' | b'\r' | 0x0b | 0x0c => pos += 1,
+                    b'\n' => {
+                        flags |= TOK_FLAG_NEWLINE;
+                        pos += 1;
+                    }
+                    _ => break,
+                }
             }
-        }
-
-        // Check for top-level function e.g. function foo(args) { ... } or export function
-        if remaining.starts_with("function ")
-            || remaining.starts_with("export function ")
-            || remaining.starts_with("export const ")
-        {
-            let (func, consumed) = parse_single_function(remaining, pending_rpc.take())?;
-            if let Some(f) = func {
-                functions.insert(f.name.clone(), f);
+            if pos >= len {
+                tokens.push(CompactTok {
+                    start: pos as u32,
+                    end: pos as u32,
+                    kind: TokTag::Eof,
+                    flags,
+                });
+                return Ok(tokens);
             }
-            cursor += consumed;
-            continue;
-        }
-
-        // Top level property/variable: let/const/var x = ...;
-        if (remaining.starts_with("let ")
-            || remaining.starts_with("const ")
-            || remaining.starts_with("var "))
-            && let Some(semi) = find_top_level_char(remaining, ';')
-        {
-            let decl_str = &remaining[..semi];
-            let cleaned = strip_ts_types(decl_str);
-            if let Some((k, v)) = parse_var_declaration(&cleaned)? {
-                initial_state.insert(k, v);
-            }
-            cursor += semi + 1;
-            continue;
-        }
-
-        cursor += remaining.chars().next().map_or(1, char::len_utf8);
-    }
-
-    Ok((functions, initial_state))
-}
-
-fn parse_class_body(
-    body: &str,
-    functions: &mut BTreeMap<String, JsFunction>,
-    initial_state: &mut BTreeMap<String, IrValue>,
-) -> Result<(), JsEvalError> {
-    let mut cursor = 0usize;
-    let mut pending_rpc: Option<TsRpcConfig> = None;
-
-    while cursor < body.len() {
-        let ws = body[cursor..].len() - body[cursor..].trim_start().len();
-        cursor += ws;
-        if cursor >= body.len() {
-            break;
-        }
-
-        let remaining = &body[cursor..];
-
-        // Parse `@rpc` or `@rpc(...)` method decorator
-        if remaining.starts_with("@rpc") {
-            let (cfg, consumed) = parse_rpc_decorator_at(remaining);
-            pending_rpc = Some(cfg);
-            cursor += consumed;
-            continue;
-        }
-
-        // Check for class property declaration first if semicolon precedes opening parenthesis
-        let semi_pos = find_top_level_char(remaining, ';');
-        let paren_pos = find_top_level_char(remaining, '(');
-
-        if let Some(semi) = semi_pos
-            && paren_pos.is_none_or(|p| semi < p)
-        {
-            pending_rpc = None;
-            let decl_str = &remaining[..semi];
-            let cleaned = strip_ts_types(decl_str);
-            if let Some((k, v)) = parse_var_declaration(&cleaned)? {
-                initial_state.insert(k, v);
-            }
-            cursor += semi + 1;
-            continue;
-        }
-
-        // Check for class method e.g. "onReady(node) {" or "public onUpdate(node, dt) {"
-        if let Some((open_paren, close_paren)) = find_paren_span(remaining) {
-            let prefix = remaining[..open_paren].trim();
-            // Prefix should be method name or optional keyword + method name
-            let tokens: Vec<&str> = prefix.split_whitespace().collect();
-            let method_name = tokens.last().copied().unwrap_or("");
-            if is_valid_ident(method_name) && !tokens.contains(&"if") && !tokens.contains(&"while")
-            {
-                let params_str = &remaining[open_paren + 1..close_paren];
-                let params = parse_param_list(params_str);
-
-                // Find opening '{' of method
-                if let Some(open_brace) = remaining[close_paren + 1..].find('{') {
-                    let body_start = close_paren + 1 + open_brace + 1;
-                    let (method_body_str, consumed) =
-                        split_matching_brace_body(&remaining[body_start..]);
-                    let body_stmts = parse_statements(method_body_str)?;
-                    functions.insert(
-                        method_name.to_string(),
-                        JsFunction {
-                            name: method_name.to_string(),
-                            params,
-                            body: body_stmts,
-                            rpc_config: pending_rpc.take(),
-                        },
-                    );
-                    cursor += body_start + consumed;
+            let b = bytes[pos];
+            if b == b'/' && pos + 1 < len {
+                let b1 = bytes[pos + 1];
+                if b1 == b'/' {
+                    pos += 2;
+                    while pos < len && bytes[pos] != b'\n' {
+                        pos += 1;
+                    }
                     continue;
+                }
+                if b1 == b'*' {
+                    pos += 2;
+                    while pos + 1 < len && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/') {
+                        if bytes[pos] == b'\n' {
+                            flags |= TOK_FLAG_NEWLINE;
+                        }
+                        pos += 1;
+                    }
+                    pos = if pos + 1 < len { pos + 2 } else { len };
+                    continue;
+                }
+            }
+            if b >= 128
+                && let Some(ch) = src[pos..].chars().next()
+                && ch.is_whitespace()
+            {
+                pos += ch.len_utf8();
+                continue;
+            }
+            break;
+        }
+
+        let start = pos;
+        let b = bytes[pos];
+
+        // Numeric literal: `123`, `1.5`, `1.`, `1.e-5`, `2.5E+3`
+        if b.is_ascii_digit() {
+            pos += 1;
+            while pos < len && bytes[pos].is_ascii_digit() {
+                pos += 1;
+            }
+            if pos < len && bytes[pos] == b'.' {
+                flags |= TOK_FLAG_FLOAT;
+                pos += 1;
+                while pos < len && bytes[pos].is_ascii_digit() {
+                    pos += 1;
+                }
+            }
+            if pos < len && matches!(bytes[pos], b'e' | b'E') {
+                let mut exp_p = pos + 1;
+                if exp_p < len && matches!(bytes[exp_p], b'+' | b'-') {
+                    exp_p += 1;
+                }
+                if exp_p < len && bytes[exp_p].is_ascii_digit() {
+                    flags |= TOK_FLAG_FLOAT;
+                    pos = exp_p + 1;
+                    while pos < len && bytes[pos].is_ascii_digit() {
+                        pos += 1;
+                    }
+                }
+            }
+            tokens.push(CompactTok {
+                start: start as u32,
+                end: pos as u32,
+                kind: TokTag::Num,
+                flags,
+            });
+            continue;
+        }
+
+        // Leading-dot float `.5` / `.5e-2` vs `.`
+        if b == b'.' {
+            if pos + 1 < len && bytes[pos + 1].is_ascii_digit() {
+                pos += 2;
+                while pos < len && bytes[pos].is_ascii_digit() {
+                    pos += 1;
+                }
+                if pos < len && matches!(bytes[pos], b'e' | b'E') {
+                    let mut exp_p = pos + 1;
+                    if exp_p < len && matches!(bytes[exp_p], b'+' | b'-') {
+                        exp_p += 1;
+                    }
+                    if exp_p < len && bytes[exp_p].is_ascii_digit() {
+                        pos = exp_p + 1;
+                        while pos < len && bytes[pos].is_ascii_digit() {
+                            pos += 1;
+                        }
+                    }
+                }
+                tokens.push(CompactTok {
+                    start: start as u32,
+                    end: pos as u32,
+                    kind: TokTag::Num,
+                    flags: flags | TOK_FLAG_FLOAT,
+                });
+            } else {
+                pos += 1;
+                tokens.push(CompactTok {
+                    start: start as u32,
+                    end: pos as u32,
+                    kind: TokTag::Dot,
+                    flags,
+                });
+            }
+            continue;
+        }
+
+        // Quoted string literal (`"..."`, `'...'`, `` `...` ``) preserving raw inner slice verbatim.
+        if matches!(b, b'"' | b'\'' | b'`') {
+            let quote = b;
+            pos += 1;
+            let content_start = pos;
+            let mut prev_bs = false;
+            let mut closed = false;
+            while pos < len {
+                let c = bytes[pos];
+                if c == quote && !prev_bs {
+                    tokens.push(CompactTok {
+                        start: content_start as u32,
+                        end: pos as u32,
+                        kind: TokTag::Str,
+                        flags,
+                    });
+                    pos += 1;
+                    closed = true;
+                    break;
+                }
+                prev_bs = c == b'\\' && !prev_bs;
+                pos += 1;
+            }
+            if !closed {
+                return Err(JsEvalError::ParseError {
+                    message: "unterminated string literal".into(),
+                });
+            }
+            continue;
+        }
+
+        // Identifier / keyword (ASCII fast path with Unicode alphabetic fallback).
+        if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
+            pos += 1;
+            loop {
+                while pos < len {
+                    let c = bytes[pos];
+                    if c.is_ascii_alphanumeric() || c == b'_' || c == b'$' {
+                        pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if pos < len
+                    && bytes[pos] >= 128
+                    && let Some(ch) = src[pos..].chars().next()
+                    && ch.is_alphanumeric()
+                {
+                    pos += ch.len_utf8();
+                    continue;
+                }
+                break;
+            }
+            tokens.push(CompactTok {
+                start: start as u32,
+                end: pos as u32,
+                kind: TokTag::Ident,
+                flags,
+            });
+            continue;
+        }
+
+        if b >= 128
+            && let Some(ch) = src[pos..].chars().next()
+        {
+            if ch.is_alphabetic() {
+                pos += ch.len_utf8();
+                loop {
+                    while pos < len {
+                        let c = bytes[pos];
+                        if c.is_ascii_alphanumeric() || c == b'_' || c == b'$' {
+                            pos += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if pos < len
+                        && bytes[pos] >= 128
+                        && let Some(next_ch) = src[pos..].chars().next()
+                        && next_ch.is_alphanumeric()
+                    {
+                        pos += next_ch.len_utf8();
+                        continue;
+                    }
+                    break;
+                }
+                tokens.push(CompactTok {
+                    start: start as u32,
+                    end: pos as u32,
+                    kind: TokTag::Ident,
+                    flags,
+                });
+                continue;
+            }
+            return Err(JsEvalError::ParseError {
+                message: format!("unexpected character '{ch}'"),
+            });
+        }
+
+        // Operators and punctuation.
+        let next = bytes.get(pos + 1).copied();
+        let kind = match b {
+            b'@' => {
+                pos += 1;
+                TokTag::At
+            }
+            b'(' => {
+                pos += 1;
+                TokTag::LParen
+            }
+            b')' => {
+                pos += 1;
+                TokTag::RParen
+            }
+            b'[' => {
+                pos += 1;
+                TokTag::LBracket
+            }
+            b']' => {
+                pos += 1;
+                TokTag::RBracket
+            }
+            b'{' => {
+                pos += 1;
+                TokTag::LBrace
+            }
+            b'}' => {
+                pos += 1;
+                TokTag::RBrace
+            }
+            b',' => {
+                pos += 1;
+                TokTag::Comma
+            }
+            b':' => {
+                pos += 1;
+                TokTag::Colon
+            }
+            b';' => {
+                pos += 1;
+                TokTag::Semi
+            }
+            b'%' => {
+                pos += 1;
+                TokTag::Percent
+            }
+            b'?' => {
+                pos += 1;
+                TokTag::Question
+            }
+            b'+' => {
+                if next == Some(b'=') {
+                    pos += 2;
+                    TokTag::PlusEq
+                } else {
+                    pos += 1;
+                    TokTag::Plus
+                }
+            }
+            b'-' => {
+                if next == Some(b'=') {
+                    pos += 2;
+                    TokTag::MinusEq
+                } else {
+                    pos += 1;
+                    TokTag::Minus
+                }
+            }
+            b'*' => {
+                if next == Some(b'=') {
+                    pos += 2;
+                    TokTag::StarEq
+                } else {
+                    pos += 1;
+                    TokTag::Star
+                }
+            }
+            b'/' => {
+                if next == Some(b'=') {
+                    pos += 2;
+                    TokTag::SlashEq
+                } else {
+                    pos += 1;
+                    TokTag::Slash
+                }
+            }
+            b'=' => {
+                if next == Some(b'=') {
+                    if bytes.get(pos + 2) == Some(&b'=') {
+                        pos += 3;
+                    } else {
+                        pos += 2;
+                    }
+                    TokTag::EqEq
+                } else {
+                    pos += 1;
+                    TokTag::Eq
+                }
+            }
+            b'!' => {
+                if next == Some(b'=') {
+                    if bytes.get(pos + 2) == Some(&b'=') {
+                        pos += 3;
+                    } else {
+                        pos += 2;
+                    }
+                    TokTag::NeEq
+                } else {
+                    pos += 1;
+                    TokTag::Bang
+                }
+            }
+            b'<' => {
+                if next == Some(b'=') {
+                    pos += 2;
+                    TokTag::Le
+                } else {
+                    pos += 1;
+                    TokTag::Lt
+                }
+            }
+            b'>' => {
+                if next == Some(b'=') {
+                    pos += 2;
+                    TokTag::Ge
+                } else {
+                    pos += 1;
+                    TokTag::Gt
+                }
+            }
+            b'&' if next == Some(b'&') => {
+                pos += 2;
+                TokTag::AndAnd
+            }
+            b'|' => {
+                if next == Some(b'|') {
+                    pos += 2;
+                    TokTag::OrOr
+                } else {
+                    pos += 1;
+                    TokTag::Pipe
+                }
+            }
+            _ => {
+                return Err(JsEvalError::ParseError {
+                    message: format!("unexpected token '{}'", b as char),
+                });
+            }
+        };
+
+        tokens.push(CompactTok {
+            start: start as u32,
+            end: pos as u32,
+            kind,
+            flags,
+        });
+    }
+}
+
+#[inline]
+fn parse_num_literal(raw: &str, is_float: bool, negate: bool) -> Result<IrValue, JsEvalError> {
+    if is_float {
+        let f = raw.parse::<f64>().map_err(|_| JsEvalError::ParseError {
+            message: format!("invalid float literal '{raw}'"),
+        })?;
+        return Ok(IrValue::F64(if negate { -f } else { f }));
+    }
+    if raw.len() <= 18 {
+        let mut acc: i64 = 0;
+        for &b in raw.as_bytes() {
+            acc = acc * 10 + (b - b'0') as i64;
+        }
+        return Ok(IrValue::I64(if negate { -acc } else { acc }));
+    }
+    if negate {
+        if raw == "9223372036854775808" {
+            return Ok(IrValue::I64(i64::MIN));
+        }
+        if let Ok(i) = raw.parse::<i64>() {
+            return Ok(IrValue::I64(i.wrapping_neg()));
+        }
+        if let Ok(f) = raw.parse::<f64>() {
+            return Ok(IrValue::F64(-f));
+        }
+    } else {
+        if let Ok(i) = raw.parse::<i64>() {
+            return Ok(IrValue::I64(i));
+        }
+        if let Ok(f) = raw.parse::<f64>() {
+            return Ok(IrValue::F64(f));
+        }
+    }
+    Err(JsEvalError::ParseError {
+        message: format!("invalid numeric literal '{raw}'"),
+    })
+}
+
+#[inline]
+fn infix_binding_power(kind: TokTag) -> Option<(u8, u8, BinOp)> {
+    match kind {
+        TokTag::OrOr => Some((10, 11, BinOp::Or)),
+        TokTag::AndAnd => Some((20, 21, BinOp::And)),
+        TokTag::EqEq => Some((30, 31, BinOp::Eq)),
+        TokTag::NeEq => Some((30, 31, BinOp::Ne)),
+        TokTag::Lt => Some((40, 41, BinOp::Lt)),
+        TokTag::Le => Some((40, 41, BinOp::Le)),
+        TokTag::Gt => Some((40, 41, BinOp::Gt)),
+        TokTag::Ge => Some((40, 41, BinOp::Ge)),
+        TokTag::Plus => Some((50, 51, BinOp::Add)),
+        TokTag::Minus => Some((50, 51, BinOp::Sub)),
+        TokTag::Star => Some((60, 61, BinOp::Mul)),
+        TokTag::Slash => Some((60, 61, BinOp::Div)),
+        TokTag::Percent => Some((60, 61, BinOp::Mod)),
+        _ => None,
+    }
+}
+
+#[inline]
+fn assign_op_from_tok(kind: TokTag) -> Option<AssignOp> {
+    match kind {
+        TokTag::Eq => Some(AssignOp::Assign),
+        TokTag::PlusEq => Some(AssignOp::AddAssign),
+        TokTag::MinusEq => Some(AssignOp::SubAssign),
+        TokTag::StarEq => Some(AssignOp::MulAssign),
+        TokTag::SlashEq => Some(AssignOp::DivAssign),
+        _ => None,
+    }
+}
+
+fn eval_const_initializer(expr: Expr) -> IrValue {
+    if let Expr::Literal(val) = expr {
+        return val;
+    }
+    let empty_fns = BTreeMap::new();
+    let mut temp_host = GodotTsHost::new();
+    let mut exec = ExecutionContext {
+        budget: 100,
+        steps_taken: 0,
+        call_depth: 0,
+        locals: BTreeMap::new(),
+        instance_state: BTreeMap::new(),
+        node_properties: BTreeMap::new(),
+        node_name: String::new(),
+        logs: Vec::new(),
+        functions: &empty_fns,
+        host: &mut temp_host,
+    };
+    exec.eval_expr(&expr).unwrap_or(IrValue::Nil)
+}
+
+#[inline]
+fn check_parse_depth(depth: usize) -> Result<(), JsEvalError> {
+    if depth > MAX_PARSE_DEPTH {
+        Err(JsEvalError::ParseError {
+            message: format!("maximum parse depth ({MAX_PARSE_DEPTH}) exceeded"),
+        })
+    } else {
+        Ok(())
+    }
+}
+
+/// Depth-capped O(N) Pratt & statement parser over a compact 12-byte token buffer.
+struct TsPrattParser<'a> {
+    src: &'a str,
+    tokens: Vec<CompactTok>,
+    idx: usize,
+}
+
+impl<'a> TsPrattParser<'a> {
+    fn new(src: &'a str) -> Result<Self, JsEvalError> {
+        let tokens = tokenize_ts(src)?;
+        Ok(Self {
+            src,
+            tokens,
+            idx: 0,
+        })
+    }
+
+    #[inline]
+    fn cur(&self) -> CompactTok {
+        self.tokens[self.idx]
+    }
+
+    #[inline]
+    fn bump(&mut self) -> CompactTok {
+        let tok = self.tokens[self.idx];
+        if self.idx + 1 < self.tokens.len() {
+            self.idx += 1;
+        }
+        tok
+    }
+
+    #[inline]
+    fn slice(&self, tok: CompactTok) -> &'a str {
+        &self.src[tok.start as usize..tok.end as usize]
+    }
+
+    #[inline]
+    fn cur_ident(&self) -> Option<&'a str> {
+        let tok = self.cur();
+        (tok.kind == TokTag::Ident).then(|| self.slice(tok))
+    }
+
+    #[inline]
+    fn expect(&mut self, expected: TokTag) -> Result<CompactTok, JsEvalError> {
+        let tok = self.cur();
+        if tok.kind == expected {
+            Ok(self.bump())
+        } else {
+            Err(JsEvalError::ParseError {
+                message: format!("expected {expected:?}, found {:?}", tok.kind),
+            })
+        }
+    }
+
+    #[inline]
+    fn eat_semi(&mut self) {
+        if self.cur().kind == TokTag::Semi {
+            self.bump();
+        }
+    }
+
+    fn skip_balanced(&mut self, open: TokTag, close: TokTag) {
+        let mut depth = 0usize;
+        while self.cur().kind != TokTag::Eof {
+            let k = self.cur().kind;
+            if k == open {
+                depth += 1;
+            } else if k == close {
+                depth = depth.saturating_sub(1);
+                self.bump();
+                if depth == 0 {
+                    return;
+                }
+                continue;
+            }
+            self.bump();
+        }
+    }
+
+    fn skip_ts_type_annotation(&mut self) {
+        if self.cur().kind != TokTag::Colon {
+            return;
+        }
+        self.bump();
+        loop {
+            match self.cur().kind {
+                TokTag::Ident => {
+                    self.bump();
+                }
+                TokTag::LBrace => self.skip_balanced(TokTag::LBrace, TokTag::RBrace),
+                TokTag::LBracket => self.skip_balanced(TokTag::LBracket, TokTag::RBracket),
+                TokTag::LParen => self.skip_balanced(TokTag::LParen, TokTag::RParen),
+                _ => break,
+            }
+            if self.cur().kind == TokTag::Lt {
+                self.skip_balanced(TokTag::Lt, TokTag::Gt);
+            }
+            while self.cur().kind == TokTag::LBracket {
+                self.bump();
+                if self.cur().kind == TokTag::RBracket {
+                    self.bump();
+                }
+            }
+            if self.cur().kind == TokTag::Pipe {
+                self.bump();
+                continue;
+            }
+            break;
+        }
+    }
+
+    fn parse_rpc_decorator(&mut self) -> Result<Option<TsRpcConfig>, JsEvalError> {
+        self.expect(TokTag::At)?;
+        if self.cur_ident() != Some("rpc") {
+            if self.cur().kind == TokTag::Ident {
+                self.bump();
+            }
+            if self.cur().kind == TokTag::LParen {
+                self.skip_balanced(TokTag::LParen, TokTag::RParen);
+            }
+            return Ok(None);
+        }
+        self.bump();
+        if self.cur().kind == TokTag::LParen {
+            let open = self.bump();
+            let inner_start = open.end as usize;
+            let mut depth = 1usize;
+            let mut inner_end = inner_start;
+            while self.cur().kind != TokTag::Eof {
+                match self.cur().kind {
+                    TokTag::LParen => {
+                        depth += 1;
+                        self.bump();
+                    }
+                    TokTag::RParen => {
+                        depth -= 1;
+                        let tok = self.bump();
+                        if depth == 0 {
+                            inner_end = tok.start as usize;
+                            break;
+                        }
+                    }
+                    _ => {
+                        self.bump();
+                    }
+                }
+            }
+            Ok(Some(parse_rpc_decorator_args(
+                &self.src[inner_start..inner_end],
+            )))
+        } else {
+            Ok(Some(TsRpcConfig::default()))
+        }
+    }
+
+    fn parse_param_list(&mut self) -> Result<Vec<String>, JsEvalError> {
+        self.expect(TokTag::LParen)?;
+        let mut params = Vec::new();
+        while self.cur().kind != TokTag::RParen && self.cur().kind != TokTag::Eof {
+            if let Some(name) = self.cur_ident() {
+                params.push(name.to_owned());
+                self.bump();
+                if self.cur().kind == TokTag::Question {
+                    self.bump();
+                }
+                self.skip_ts_type_annotation();
+                if self.cur().kind == TokTag::Eq {
+                    self.bump();
+                    let _ = self.parse_expr(0, 1)?;
+                }
+            } else {
+                self.bump();
+            }
+            if self.cur().kind == TokTag::Comma {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        self.expect(TokTag::RParen)?;
+        Ok(params)
+    }
+
+    fn parse_module(&mut self) -> Result<ParsedModule, JsEvalError> {
+        let mut functions: BTreeMap<String, Arc<JsFunction>> = BTreeMap::new();
+        let mut initial_state: BTreeMap<String, IrValue> = BTreeMap::new();
+        let mut pending_rpc: Option<TsRpcConfig> = None;
+
+        while self.cur().kind != TokTag::Eof {
+            match self.cur().kind {
+                TokTag::Semi => {
+                    self.bump();
+                }
+                TokTag::At => {
+                    if let Some(cfg) = self.parse_rpc_decorator()? {
+                        pending_rpc = Some(cfg);
+                    }
+                }
+                TokTag::Ident => match self.slice(self.cur()) {
+                    "export" => {
+                        self.bump();
+                        if self.cur_ident() == Some("default") {
+                            self.bump();
+                        }
+                    }
+                    "class" => {
+                        pending_rpc = None;
+                        self.bump();
+                        while self.cur().kind != TokTag::LBrace && self.cur().kind != TokTag::Eof {
+                            self.bump();
+                        }
+                        if self.cur().kind == TokTag::LBrace {
+                            self.bump();
+                            self.parse_class_body(&mut functions, &mut initial_state)?;
+                            if self.cur().kind == TokTag::RBrace {
+                                self.bump();
+                            }
+                        }
+                    }
+                    "function" => {
+                        self.bump();
+                        let Some(id) = self.cur_ident() else {
+                            return Err(JsEvalError::ParseError {
+                                message: "expected function name".into(),
+                            });
+                        };
+                        let name = id.to_owned();
+                        self.bump();
+                        let params = self.parse_param_list()?;
+                        self.skip_ts_type_annotation();
+                        self.expect(TokTag::LBrace)?;
+                        let body = self.parse_block_stmts(0)?;
+                        self.expect(TokTag::RBrace)?;
+                        let rpc_config = pending_rpc.take();
+                        functions.insert(
+                            name.clone(),
+                            Arc::new(JsFunction {
+                                name,
+                                params,
+                                body,
+                                rpc_config,
+                            }),
+                        );
+                    }
+                    "let" | "const" | "var" => {
+                        pending_rpc = None;
+                        self.bump();
+                        if let Some(name) = self.cur_ident() {
+                            let key = name.to_owned();
+                            self.bump();
+                            self.skip_ts_type_annotation();
+                            if self.cur().kind == TokTag::Eq {
+                                self.bump();
+                                let val_expr = self.parse_expr(0, 0)?;
+                                initial_state.insert(key, eval_const_initializer(val_expr));
+                            }
+                            self.eat_semi();
+                        }
+                    }
+                    _ => {
+                        self.bump();
+                    }
+                },
+                _ => {
+                    self.bump();
                 }
             }
         }
 
-        cursor += remaining.chars().next().map_or(1, char::len_utf8);
+        Ok((functions, initial_state))
     }
 
-    Ok(())
-}
-
-fn parse_single_function(
-    remaining: &str,
-    rpc_config: Option<TsRpcConfig>,
-) -> Result<(Option<JsFunction>, usize), JsEvalError> {
-    let fn_keyword = if remaining.starts_with("export function ") {
-        "export function "
-    } else if remaining.starts_with("function ") {
-        "function "
-    } else {
-        let step = remaining.chars().next().map_or(1, char::len_utf8);
-        return Ok((None, step));
-    };
-
-    let after_kw_offset = fn_keyword.len();
-    let after_kw = &remaining[after_kw_offset..];
-    let (paren_pos, close_paren) =
-        find_paren_span(after_kw).ok_or_else(|| JsEvalError::ParseError {
-            message: "expected '(' and ')' in function declaration".into(),
-        })?;
-    let name = after_kw[..paren_pos].trim().to_string();
-    let params_str = &after_kw[paren_pos + 1..close_paren];
-    let params = parse_param_list(params_str);
-
-    let after_paren_offset = after_kw_offset + close_paren + 1;
-    let open_brace = remaining[after_paren_offset..]
-        .find('{')
-        .ok_or_else(|| JsEvalError::ParseError {
-            message: "expected '{' starting function body".into(),
-        })?;
-
-    let body_start = after_paren_offset + open_brace + 1;
-    let (body_str, consumed) = split_matching_brace_body(&remaining[body_start..]);
-    let body = parse_statements(body_str)?;
-
-    Ok((
-        Some(JsFunction {
-            name,
-            params,
-            body,
-            rpc_config,
-        }),
-        body_start + consumed,
-    ))
-}
-
-fn strip_line_comment(line: &str) -> &str {
-    let mut in_str: Option<char> = None;
-    let mut prev_backslash = false;
-    let bytes = line.as_bytes();
-    for (idx, ch) in line.char_indices() {
-        if let Some(quote) = in_str {
-            if ch == quote && !prev_backslash {
-                in_str = None;
+    fn parse_class_body(
+        &mut self,
+        functions: &mut BTreeMap<String, Arc<JsFunction>>,
+        initial_state: &mut BTreeMap<String, IrValue>,
+    ) -> Result<(), JsEvalError> {
+        let mut pending_rpc: Option<TsRpcConfig> = None;
+        while self.cur().kind != TokTag::RBrace && self.cur().kind != TokTag::Eof {
+            match self.cur().kind {
+                TokTag::Semi => {
+                    self.bump();
+                }
+                TokTag::At => {
+                    if let Some(cfg) = self.parse_rpc_decorator()? {
+                        pending_rpc = Some(cfg);
+                    }
+                }
+                TokTag::Ident => {
+                    let word = self.slice(self.cur());
+                    if matches!(
+                        word,
+                        "public" | "private" | "protected" | "readonly" | "static" | "async"
+                    ) {
+                        self.bump();
+                        continue;
+                    }
+                    let member = word.to_owned();
+                    self.bump();
+                    if self.cur().kind == TokTag::Question {
+                        self.bump();
+                    }
+                    if self.cur().kind == TokTag::LParen {
+                        let params = self.parse_param_list()?;
+                        self.skip_ts_type_annotation();
+                        if self.cur().kind == TokTag::LBrace {
+                            self.bump();
+                            let body = self.parse_block_stmts(0)?;
+                            self.expect(TokTag::RBrace)?;
+                            let rpc_config = pending_rpc.take();
+                            functions.insert(
+                                member.clone(),
+                                Arc::new(JsFunction {
+                                    name: member,
+                                    params,
+                                    body,
+                                    rpc_config,
+                                }),
+                            );
+                        } else {
+                            pending_rpc = None;
+                            self.eat_semi();
+                        }
+                    } else {
+                        pending_rpc = None;
+                        self.skip_ts_type_annotation();
+                        if self.cur().kind == TokTag::Eq {
+                            self.bump();
+                            let val_expr = self.parse_expr(0, 0)?;
+                            initial_state.insert(member, eval_const_initializer(val_expr));
+                        }
+                        self.eat_semi();
+                    }
+                }
+                _ => {
+                    self.bump();
+                }
             }
-            prev_backslash = ch == '\\' && !prev_backslash;
-            continue;
         }
-        if ch == '\'' || ch == '"' || ch == '`' {
-            in_str = Some(ch);
-            prev_backslash = false;
-            continue;
+        Ok(())
+    }
+
+    fn parse_block_stmts(&mut self, depth: usize) -> Result<Vec<Stmt>, JsEvalError> {
+        check_parse_depth(depth)?;
+        let mut stmts = Vec::new();
+        while self.cur().kind != TokTag::RBrace && self.cur().kind != TokTag::Eof {
+            while self.cur().kind == TokTag::Semi {
+                self.bump();
+            }
+            if self.cur().kind == TokTag::RBrace || self.cur().kind == TokTag::Eof {
+                break;
+            }
+            if self.cur().kind == TokTag::LBrace {
+                self.bump();
+                let nested = self.parse_block_stmts(depth + 1)?;
+                self.expect(TokTag::RBrace)?;
+                stmts.extend(nested);
+                continue;
+            }
+            stmts.push(self.parse_stmt(depth)?);
         }
-        if ch == '/' && idx + 1 < bytes.len() && bytes[idx + 1] == b'/' {
-            return &line[..idx];
+        Ok(stmts)
+    }
+
+    fn parse_block_or_stmt(&mut self, depth: usize) -> Result<Vec<Stmt>, JsEvalError> {
+        check_parse_depth(depth)?;
+        if self.cur().kind == TokTag::LBrace {
+            self.bump();
+            let stmts = self.parse_block_stmts(depth + 1)?;
+            self.expect(TokTag::RBrace)?;
+            Ok(stmts)
+        } else if self.cur().kind == TokTag::Eof || self.cur().kind == TokTag::RBrace {
+            Ok(Vec::new())
+        } else {
+            let stmt = self.parse_stmt(depth + 1)?;
+            Ok(vec![stmt])
         }
     }
-    line
-}
 
-fn parse_rpc_decorator_at(remaining: &str) -> (TsRpcConfig, usize) {
-    let after_tag = &remaining[4..]; // skip "@rpc"
-    let ws = after_tag.len() - after_tag.trim_start().len();
-    let rest = &after_tag[ws..];
-    if rest.starts_with('(')
-        && let Some((open, close)) = find_paren_span(rest)
-    {
-        let inner = &rest[open + 1..close];
-        return (parse_rpc_decorator_args(inner), 4 + ws + close + 1);
+    fn parse_stmt(&mut self, depth: usize) -> Result<Stmt, JsEvalError> {
+        check_parse_depth(depth)?;
+        if let Some(kw) = self.cur_ident() {
+            match kw {
+                "if" => return self.parse_if_stmt(depth),
+                "while" => return self.parse_while_stmt(depth),
+                "for" => return self.parse_for_stmt(depth),
+                "return" => {
+                    self.bump();
+                    if matches!(self.cur().kind, TokTag::Semi | TokTag::RBrace | TokTag::Eof)
+                        || self.cur().newline_before()
+                    {
+                        self.eat_semi();
+                        return Ok(Stmt::Return(None));
+                    }
+                    let expr = self.parse_expr(0, depth + 1)?;
+                    self.eat_semi();
+                    return Ok(Stmt::Return(Some(expr)));
+                }
+                "let" | "const" | "var" => {
+                    let stmt = self.parse_var_decl_stmt(depth)?;
+                    self.eat_semi();
+                    return Ok(stmt);
+                }
+                _ => {}
+            }
+        }
+        let stmt = self.parse_assign_or_expr_stmt(depth)?;
+        self.eat_semi();
+        Ok(stmt)
     }
-    (TsRpcConfig::default(), 4 + ws)
-}
 
-fn parse_param_list(params_str: &str) -> Vec<String> {
-    let cleaned = strip_ts_types(params_str);
-    cleaned
-        .split(',')
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .collect()
-}
-
-fn parse_var_declaration(decl: &str) -> Result<Option<(String, IrValue)>, JsEvalError> {
-    let trimmed = decl
-        .trim()
-        .trim_start_matches("export ")
-        .trim_start_matches("public ")
-        .trim_start_matches("let ")
-        .trim_start_matches("const ")
-        .trim_start_matches("var ")
-        .trim();
-
-    if let Some((left, right)) = trimmed.split_once('=') {
-        let name = left.trim();
-        let val_expr = parse_expression(right.trim())?;
-        let empty_fns = BTreeMap::new();
-        let mut temp_host = GodotTsHost::new();
-        let mut exec = ExecutionContext {
-            budget: 100,
-            steps_taken: 0,
-            locals: BTreeMap::new(),
-            instance_state: BTreeMap::new(),
-            node_properties: BTreeMap::new(),
-            node_name: String::new(),
-            logs: Vec::new(),
-            functions: &empty_fns,
-            host: &mut temp_host,
+    fn parse_var_decl_stmt(&mut self, depth: usize) -> Result<Stmt, JsEvalError> {
+        self.bump(); // let / const / var
+        let Some(id) = self.cur_ident() else {
+            return Err(JsEvalError::ParseError {
+                message: "expected variable name in declaration".into(),
+            });
         };
-        let evaluated = exec.eval_expr(&val_expr).unwrap_or(IrValue::Nil);
-        if is_valid_ident(name) {
-            return Ok(Some((name.to_string(), evaluated)));
-        }
+        let name = id.to_owned();
+        self.bump();
+        self.skip_ts_type_annotation();
+        let init = if self.cur().kind == TokTag::Eq {
+            self.bump();
+            Some(self.parse_expr(0, depth + 1)?)
+        } else {
+            None
+        };
+        Ok(Stmt::VarDecl { name, init })
     }
-    Ok(None)
-}
 
-fn parse_statements(body: &str) -> Result<Vec<Stmt>, JsEvalError> {
-    let mut stmts = Vec::new();
-    let mut cursor = 0usize;
-
-    while cursor < body.len() {
-        let rest = body[cursor..].trim_start_matches(|c: char| c.is_whitespace() || c == ';');
-        cursor = body.len() - rest.len();
-        if cursor >= body.len() {
-            break;
-        }
-
-        let remaining = &body[cursor..];
-
-        // If statement: if (...) { ... } else { ... }
-        if remaining.starts_with("if")
-            && remaining[2..].starts_with(|c: char| c.is_whitespace() || c == '(')
-        {
-            let (if_stmt, consumed) = parse_if_stmt(remaining)?;
-            stmts.push(if_stmt);
-            cursor += consumed;
-            continue;
-        }
-
-        // While loop: while (...) { ... }
-        if remaining.starts_with("while")
-            && remaining[5..].starts_with(|c: char| c.is_whitespace() || c == '(')
-        {
-            let (while_stmt, consumed) = parse_while_stmt(remaining)?;
-            stmts.push(while_stmt);
-            cursor += consumed;
-            continue;
-        }
-
-        // For loop: for (...) { ... }
-        if remaining.starts_with("for")
-            && remaining[3..].starts_with(|c: char| c.is_whitespace() || c == '(')
-        {
-            let (for_stmt, consumed) = parse_for_stmt(remaining)?;
-            stmts.push(for_stmt);
-            cursor += consumed;
-            continue;
-        }
-
-        // Single statement ending with ';' or unmatched '}'
-        let end = scan_expr_chars(remaining, |byte_idx, c, depth, _| {
-            if depth == 0 && (c == ';' || c == '}') {
-                std::ops::ControlFlow::Break(byte_idx)
-            } else {
-                std::ops::ControlFlow::Continue(())
-            }
-        })
-        .unwrap_or(remaining.len());
-
-        let trimmed = remaining[..end].trim();
-        if !trimmed.is_empty() {
-            let stmt = parse_single_stmt(trimmed)?;
-            stmts.push(stmt);
-        }
-
-        cursor += end;
-        if body.as_bytes().get(cursor) == Some(&b';') {
-            cursor += 1;
+    fn parse_assign_or_expr_stmt(&mut self, depth: usize) -> Result<Stmt, JsEvalError> {
+        let lhs = self.parse_expr(0, depth + 1)?;
+        if let Some(op) = assign_op_from_tok(self.cur().kind) {
+            self.bump();
+            let target = match lhs {
+                Expr::Identifier(id) => AssignTarget::Variable(id),
+                Expr::PropertyAccess { base, prop } => AssignTarget::Property { base, prop },
+                Expr::IndexAccess { base, index } => AssignTarget::Index { base, index },
+                other => {
+                    return Err(JsEvalError::ParseError {
+                        message: format!("invalid assignment target: {other:?}"),
+                    });
+                }
+            };
+            let value = self.parse_expr(0, depth + 1)?;
+            Ok(Stmt::Assign { target, op, value })
+        } else {
+            Ok(Stmt::Expr(lhs))
         }
     }
 
-    Ok(stmts)
-}
-
-fn parse_if_stmt(remaining: &str) -> Result<(Stmt, usize), JsEvalError> {
-    let (paren_open, paren_close) =
-        find_paren_span(remaining).ok_or_else(|| JsEvalError::ParseError {
-            message: "expected '(' and ')' in if condition".into(),
-        })?;
-    let cond_str = &remaining[paren_open + 1..paren_close];
-    let condition = parse_expression(cond_str.trim())?;
-
-    let after_paren = paren_close + 1;
-    let (then_branch, then_consumed) = parse_block_or_stmt(&remaining[after_paren..])?;
-    let after_then = after_paren + then_consumed;
-
-    // Check for 'else'
-    let tail = &remaining[after_then..];
-    let ws = tail.len() - tail.trim_start().len();
-    let mut else_branch = None;
-    let mut total_consumed = after_then;
-    if tail[ws..].starts_with("else")
-        && tail[ws + 4..].starts_with(|c: char| c.is_whitespace() || c == '{')
-    {
-        let after_else_kw = after_then + ws + 4;
-        let (else_b, else_consumed) = parse_block_or_stmt(&remaining[after_else_kw..])?;
-        else_branch = Some(else_b);
-        total_consumed = after_else_kw + else_consumed;
-    }
-
-    Ok((
-        Stmt::If {
+    fn parse_if_stmt(&mut self, depth: usize) -> Result<Stmt, JsEvalError> {
+        check_parse_depth(depth)?;
+        self.bump(); // if
+        self.expect(TokTag::LParen)?;
+        let condition = self.parse_expr(0, depth + 1)?;
+        self.expect(TokTag::RParen)?;
+        let then_branch = self.parse_block_or_stmt(depth + 1)?;
+        let else_branch = if self.cur_ident() == Some("else") {
+            self.bump();
+            Some(self.parse_block_or_stmt(depth + 1)?)
+        } else {
+            None
+        };
+        Ok(Stmt::If {
             condition,
             then_branch,
             else_branch,
-        },
-        total_consumed,
-    ))
-}
+        })
+    }
 
-fn parse_while_stmt(remaining: &str) -> Result<(Stmt, usize), JsEvalError> {
-    let (paren_open, paren_close) =
-        find_paren_span(remaining).ok_or_else(|| JsEvalError::ParseError {
-            message: "expected '(' and ')' in while condition".into(),
-        })?;
-    let cond_str = &remaining[paren_open + 1..paren_close];
-    let condition = parse_expression(cond_str.trim())?;
+    fn parse_while_stmt(&mut self, depth: usize) -> Result<Stmt, JsEvalError> {
+        check_parse_depth(depth)?;
+        self.bump(); // while
+        self.expect(TokTag::LParen)?;
+        let condition = self.parse_expr(0, depth + 1)?;
+        self.expect(TokTag::RParen)?;
+        let body = self.parse_block_or_stmt(depth + 1)?;
+        Ok(Stmt::While { condition, body })
+    }
 
-    let after_paren = paren_close + 1;
-    let (body, body_consumed) = parse_block_or_stmt(&remaining[after_paren..])?;
-
-    Ok((Stmt::While { condition, body }, after_paren + body_consumed))
-}
-
-fn parse_for_stmt(remaining: &str) -> Result<(Stmt, usize), JsEvalError> {
-    let (paren_open, paren_close) =
-        find_paren_span(remaining).ok_or_else(|| JsEvalError::ParseError {
-            message: "expected '(' and ')' in for loop".into(),
-        })?;
-    let header_str = &remaining[paren_open + 1..paren_close];
-    let parts: Vec<&str> = header_str.split(';').collect();
-
-    let init = if !parts.is_empty() && !parts[0].trim().is_empty() {
-        Some(Box::new(parse_single_stmt(parts[0].trim())?))
-    } else {
-        None
-    };
-
-    let condition = if parts.len() > 1 && !parts[1].trim().is_empty() {
-        Some(parse_expression(parts[1].trim())?)
-    } else {
-        None
-    };
-
-    let step = if parts.len() > 2 && !parts[2].trim().is_empty() {
-        Some(Box::new(parse_single_stmt(parts[2].trim())?))
-    } else {
-        None
-    };
-
-    let after_paren = paren_close + 1;
-    let (body, body_consumed) = parse_block_or_stmt(&remaining[after_paren..])?;
-
-    Ok((
-        Stmt::For {
+    fn parse_for_stmt(&mut self, depth: usize) -> Result<Stmt, JsEvalError> {
+        check_parse_depth(depth)?;
+        self.bump(); // for
+        self.expect(TokTag::LParen)?;
+        let init = if self.cur().kind == TokTag::Semi {
+            None
+        } else if matches!(self.cur_ident(), Some("let" | "const" | "var")) {
+            Some(Box::new(self.parse_var_decl_stmt(depth + 1)?))
+        } else {
+            Some(Box::new(self.parse_assign_or_expr_stmt(depth + 1)?))
+        };
+        self.expect(TokTag::Semi)?;
+        let condition = if self.cur().kind == TokTag::Semi {
+            None
+        } else {
+            Some(self.parse_expr(0, depth + 1)?)
+        };
+        self.expect(TokTag::Semi)?;
+        let step = if self.cur().kind == TokTag::RParen {
+            None
+        } else {
+            Some(Box::new(self.parse_assign_or_expr_stmt(depth + 1)?))
+        };
+        self.expect(TokTag::RParen)?;
+        let body = self.parse_block_or_stmt(depth + 1)?;
+        Ok(Stmt::For {
             init,
             condition,
             step,
             body,
-        },
-        after_paren + body_consumed,
-    ))
-}
-
-fn parse_block_or_stmt(s: &str) -> Result<(Vec<Stmt>, usize), JsEvalError> {
-    let ws = s.len() - s.trim_start().len();
-    let rest = &s[ws..];
-    if rest.is_empty() {
-        return Ok((Vec::new(), ws));
-    }
-
-    if let Some(after_brace) = rest.strip_prefix('{') {
-        let (block_str, consumed) = split_matching_brace_body(after_brace);
-        let stmts = parse_statements(block_str)?;
-        Ok((stmts, ws + 1 + consumed))
-    } else {
-        let end = scan_expr_chars(rest, |byte_idx, c, depth, _| {
-            if depth == 0 && (c == ';' || c == '}') {
-                std::ops::ControlFlow::Break(byte_idx)
-            } else {
-                std::ops::ControlFlow::Continue(())
-            }
         })
-        .unwrap_or(rest.len());
-        let stmt = parse_single_stmt(rest[..end].trim())?;
-        let semi = usize::from(rest.as_bytes().get(end) == Some(&b';'));
-        Ok((vec![stmt], ws + end + semi))
     }
-}
 
-fn parse_single_stmt(s: &str) -> Result<Stmt, JsEvalError> {
-    let cleaned = strip_ts_types(s.trim());
-
-    if cleaned.starts_with("return")
-        && (cleaned.len() == 6 || cleaned[6..].starts_with(char::is_whitespace))
-    {
-        let rest = cleaned[6..].trim();
-        if rest.is_empty() {
-            return Ok(Stmt::Return(None));
+    fn parse_call_args(&mut self, depth: usize) -> Result<Vec<Expr>, JsEvalError> {
+        check_parse_depth(depth)?;
+        self.expect(TokTag::LParen)?;
+        let mut args = Vec::new();
+        while self.cur().kind != TokTag::RParen && self.cur().kind != TokTag::Eof {
+            args.push(self.parse_expr(0, depth)?);
+            if self.cur().kind == TokTag::Comma {
+                self.bump();
+            } else {
+                break;
+            }
         }
-        return Ok(Stmt::Return(Some(parse_expression(rest)?)));
+        self.expect(TokTag::RParen)?;
+        Ok(args)
     }
 
-    if cleaned.starts_with("let ") || cleaned.starts_with("const ") || cleaned.starts_with("var ") {
-        let decl = cleaned
-            .trim_start_matches("let ")
-            .trim_start_matches("const ")
-            .trim_start_matches("var ")
-            .trim();
-        if let Some((left, right)) = decl.split_once('=') {
-            let name = left.trim().to_string();
-            let init = Some(parse_expression(right.trim())?);
-            return Ok(Stmt::VarDecl { name, init });
-        } else {
-            return Ok(Stmt::VarDecl {
-                name: decl.to_string(),
-                init: None,
-            });
-        }
-    }
+    fn parse_expr(&mut self, min_bp: u8, depth: usize) -> Result<Expr, JsEvalError> {
+        check_parse_depth(depth)?;
 
-    // Check for assignment: +=, -=, *=, /=, =
-    // (Be careful not to confuse with == or <= or >=)
-    let ops = [
-        ("+=", AssignOp::AddAssign),
-        ("-=", AssignOp::SubAssign),
-        ("*=", AssignOp::MulAssign),
-        ("/=", AssignOp::DivAssign),
-        ("=", AssignOp::Assign),
-    ];
-
-    for (op_str, op_enum) in ops {
-        if let Some(pos) = find_assign_op(&cleaned, op_str) {
-            let left = cleaned[..pos].trim();
-            let right = cleaned[pos + op_str.len()..].trim();
-            let target = parse_assign_target(left)?;
-            let value = parse_expression(right)?;
-            return Ok(Stmt::Assign {
-                target,
-                op: op_enum,
-                value,
-            });
-        }
-    }
-
-    // Otherwise it is an expression statement
-    let expr = parse_expression(&cleaned)?;
-    Ok(Stmt::Expr(expr))
-}
-
-fn find_assign_op(s: &str, op: &str) -> Option<usize> {
-    let bytes = s.as_bytes();
-    scan_expr_chars(s, |byte_idx, _, depth, _| {
-        if depth == 0 && s[byte_idx..].starts_with(op) {
-            if op == "=" {
-                let prev_b = byte_idx.checked_sub(1).map(|i| bytes[i]);
-                let next_b = bytes.get(byte_idx + 1).copied();
-                if matches!(prev_b, Some(b'=' | b'!' | b'<' | b'>'))
-                    || matches!(next_b, Some(b'=' | b'>'))
-                {
-                    return std::ops::ControlFlow::Continue(());
+        let tok = self.cur();
+        let mut lhs = match tok.kind {
+            TokTag::Num => {
+                self.bump();
+                Expr::Literal(parse_num_literal(self.slice(tok), tok.is_float(), false)?)
+            }
+            TokTag::Str => {
+                self.bump();
+                Expr::Literal(IrValue::String(self.slice(tok).to_owned()))
+            }
+            TokTag::Ident => {
+                self.bump();
+                match self.slice(tok) {
+                    "true" => Expr::Literal(IrValue::Bool(true)),
+                    "false" => Expr::Literal(IrValue::Bool(false)),
+                    "null" | "undefined" => Expr::Literal(IrValue::Nil),
+                    "new" => self.parse_expr(70, depth + 1)?,
+                    s => Expr::Identifier(s.to_owned()),
                 }
             }
-            return std::ops::ControlFlow::Break(byte_idx);
-        }
-        std::ops::ControlFlow::Continue(())
-    })
-}
+            TokTag::Minus => {
+                self.bump();
+                let next = self.cur();
+                if next.kind == TokTag::Num && next.start == tok.end {
+                    self.bump();
+                    Expr::Literal(parse_num_literal(self.slice(next), next.is_float(), true)?)
+                } else {
+                    let inner = self.parse_expr(70, depth + 1)?;
+                    Expr::Unary {
+                        op: UnaryOp::Neg,
+                        expr: Box::new(inner),
+                    }
+                }
+            }
+            TokTag::Plus => {
+                self.bump();
+                self.parse_expr(70, depth + 1)?
+            }
+            TokTag::Bang => {
+                self.bump();
+                let inner = self.parse_expr(70, depth + 1)?;
+                Expr::Unary {
+                    op: UnaryOp::Not,
+                    expr: Box::new(inner),
+                }
+            }
+            TokTag::LParen => {
+                self.bump();
+                let inner = self.parse_expr(0, depth + 1)?;
+                self.expect(TokTag::RParen)?;
+                inner
+            }
+            TokTag::LBracket => {
+                self.bump();
+                let mut items = Vec::new();
+                while self.cur().kind != TokTag::RBracket && self.cur().kind != TokTag::Eof {
+                    items.push(self.parse_expr(0, depth + 1)?);
+                    if self.cur().kind == TokTag::Comma {
+                        self.bump();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokTag::RBracket)?;
+                Expr::Array(items)
+            }
+            TokTag::LBrace => {
+                self.bump();
+                let mut entries = Vec::new();
+                while self.cur().kind != TokTag::RBrace && self.cur().kind != TokTag::Eof {
+                    let key_tok = self.cur();
+                    let is_ident = match key_tok.kind {
+                        TokTag::Ident => true,
+                        TokTag::Str | TokTag::Num => false,
+                        other => {
+                            return Err(JsEvalError::ParseError {
+                                message: format!("invalid object literal key: {other:?}"),
+                            });
+                        }
+                    };
+                    let key = self.slice(key_tok).to_owned();
+                    self.bump();
+                    if self.cur().kind == TokTag::Colon {
+                        self.bump();
+                        let val = self.parse_expr(0, depth + 1)?;
+                        entries.push((key, val));
+                    } else if is_ident {
+                        entries.push((key.clone(), Expr::Identifier(key)));
+                    } else {
+                        return Err(JsEvalError::ParseError {
+                            message: if key_tok.kind == TokTag::Num {
+                                "expected ':' after numeric key in object literal".into()
+                            } else {
+                                "expected ':' after string key in object literal".into()
+                            },
+                        });
+                    }
+                    if self.cur().kind == TokTag::Comma {
+                        self.bump();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokTag::RBrace)?;
+                Expr::Object(entries)
+            }
+            other => {
+                return Err(JsEvalError::ParseError {
+                    message: format!("unexpected token in expression: {other:?}"),
+                });
+            }
+        };
 
-fn parse_assign_target(s: &str) -> Result<AssignTarget, JsEvalError> {
-    let expr = parse_expression(s)?;
-    match expr {
-        Expr::Identifier(id) => Ok(AssignTarget::Variable(id)),
-        Expr::PropertyAccess { base, prop } => Ok(AssignTarget::Property { base, prop }),
-        Expr::IndexAccess { base, index } => Ok(AssignTarget::Index { base, index }),
-        _ => Err(JsEvalError::ParseError {
-            message: format!("invalid assignment target: {s}"),
-        }),
+        // Iterative postfix & left-associative infix Pratt loop (O(N) time, O(1) stack on flat chains).
+        loop {
+            let cur_kind = self.cur().kind;
+            if 80 >= min_bp {
+                match cur_kind {
+                    TokTag::Dot => {
+                        self.bump();
+                        let Some(prop) = self.cur_ident() else {
+                            return Err(JsEvalError::ParseError {
+                                message: format!(
+                                    "expected property name after '.', found {:?}",
+                                    self.cur().kind
+                                ),
+                            });
+                        };
+                        let prop = prop.to_owned();
+                        self.bump();
+                        if self.cur().kind == TokTag::LParen {
+                            let args = self.parse_call_args(depth + 1)?;
+                            lhs = Expr::MethodCall {
+                                base: Box::new(lhs),
+                                method: prop,
+                                args,
+                            };
+                        } else {
+                            lhs = Expr::PropertyAccess {
+                                base: Box::new(lhs),
+                                prop,
+                            };
+                        }
+                        continue;
+                    }
+                    TokTag::LParen => {
+                        let args = self.parse_call_args(depth + 1)?;
+                        lhs = match lhs {
+                            Expr::Identifier(callee) => Expr::Call { callee, args },
+                            Expr::PropertyAccess { base, prop } => Expr::MethodCall {
+                                base,
+                                method: prop,
+                                args,
+                            },
+                            _ => {
+                                return Err(JsEvalError::ParseError {
+                                    message: "invalid call target".into(),
+                                });
+                            }
+                        };
+                        continue;
+                    }
+                    TokTag::LBracket => {
+                        self.bump();
+                        let index = self.parse_expr(0, depth + 1)?;
+                        self.expect(TokTag::RBracket)?;
+                        lhs = Expr::IndexAccess {
+                            base: Box::new(lhs),
+                            index: Box::new(index),
+                        };
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+
+            let Some((lbp, rbp, op)) = infix_binding_power(cur_kind) else {
+                break;
+            };
+            if lbp < min_bp {
+                break;
+            }
+            self.bump();
+            let rhs = self.parse_expr(rbp, depth + 1)?;
+            lhs = Expr::Binary {
+                left: Box::new(lhs),
+                op,
+                right: Box::new(rhs),
+            };
+        }
+
+        Ok(lhs)
     }
 }
 
-// ---------------------------------------------------------------------------
-// Expression Parser
-// ---------------------------------------------------------------------------
+fn parse_ts_source(source: &str) -> Result<ParsedModule, JsEvalError> {
+    TsPrattParser::new(source)?.parse_module()
+}
 
 fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
     let trimmed = s.trim();
@@ -2263,531 +2858,14 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
             message: "empty expression".into(),
         });
     }
-
-    // Binary Logical OR
-    if let Some(pos) = find_binary_split(trimmed, "||") {
-        return Ok(Expr::Binary {
-            left: Box::new(parse_expression(&trimmed[..pos])?),
-            op: BinOp::Or,
-            right: Box::new(parse_expression(&trimmed[pos + 2..])?),
+    let mut parser = TsPrattParser::new(trimmed)?;
+    let expr = parser.parse_expr(0, 0)?;
+    if parser.cur().kind != TokTag::Eof {
+        return Err(JsEvalError::ParseError {
+            message: format!("unexpected trailing token {:?}", parser.cur().kind),
         });
     }
-
-    // Binary Logical AND
-    if let Some(pos) = find_binary_split(trimmed, "&&") {
-        return Ok(Expr::Binary {
-            left: Box::new(parse_expression(&trimmed[..pos])?),
-            op: BinOp::And,
-            right: Box::new(parse_expression(&trimmed[pos + 2..])?),
-        });
-    }
-
-    // Comparisons: ===, !==, ==, !=, <=, >=, <, >
-    for (op_str, op) in [
-        ("===", BinOp::Eq),
-        ("!==", BinOp::Ne),
-        ("==", BinOp::Eq),
-        ("!=", BinOp::Ne),
-        ("<=", BinOp::Le),
-        (">=", BinOp::Ge),
-        ("<", BinOp::Lt),
-        (">", BinOp::Gt),
-    ] {
-        if let Some(pos) = find_binary_split(trimmed, op_str) {
-            return Ok(Expr::Binary {
-                left: Box::new(parse_expression(&trimmed[..pos])?),
-                op,
-                right: Box::new(parse_expression(&trimmed[pos + op_str.len()..])?),
-            });
-        }
-    }
-
-    // Binary Add / Sub (UTF-8 byte-safe forward scan, rightmost top-level split for left-associativity)
-    if let Some((pos, split_op)) = find_add_sub_split(trimmed) {
-        return Ok(Expr::Binary {
-            left: Box::new(parse_expression(&trimmed[..pos])?),
-            op: split_op,
-            right: Box::new(parse_expression(&trimmed[pos + 1..])?),
-        });
-    }
-
-    // Binary Mul / Div / Mod
-    if let Some((pos, split_op)) = find_mul_div_mod_split(trimmed) {
-        return Ok(Expr::Binary {
-            left: Box::new(parse_expression(&trimmed[..pos])?),
-            op: split_op,
-            right: Box::new(parse_expression(&trimmed[pos + 1..])?),
-        });
-    }
-
-    // Unary prefix: -, !
-    if let Some(rest) = trimmed.strip_prefix('!') {
-        return Ok(Expr::Unary {
-            op: UnaryOp::Not,
-            expr: Box::new(parse_expression(rest)?),
-        });
-    }
-    if !is_numeric_literal(trimmed)
-        && let Some(rest) = trimmed.strip_prefix('-')
-    {
-        return Ok(Expr::Unary {
-            op: UnaryOp::Neg,
-            expr: Box::new(parse_expression(rest)?),
-        });
-    }
-
-    // Parentheses (expr)
-    if trimmed.starts_with('(') && trimmed.ends_with(')') {
-        let inner = &trimmed[1..trimmed.len() - 1];
-        if has_balanced_parens(inner) {
-            return parse_expression(inner);
-        }
-    }
-
-    // Object literal: { key: value, ... }
-    if trimmed.starts_with('{')
-        && trimmed.ends_with('}')
-        && has_balanced_braces(&trimmed[1..trimmed.len() - 1])
-    {
-        let inner = &trimmed[1..trimmed.len() - 1];
-        if inner.trim().is_empty() {
-            return Ok(Expr::Object(Vec::new()));
-        }
-        let items = split_by_comma(inner)?;
-        let mut entries = Vec::with_capacity(items.len());
-        for item in items {
-            let trimmed_item = item.trim();
-            if trimmed_item.is_empty() {
-                continue;
-            }
-            if let Some(colon) = find_top_level_char(trimmed_item, ':') {
-                let raw_key = trimmed_item[..colon].trim();
-                let key = raw_key
-                    .trim_matches(|c| c == '"' || c == '\'' || c == '`')
-                    .to_owned();
-                let val_str = trimmed_item[colon + 1..].trim();
-                entries.push((key, parse_expression(val_str)?));
-            } else if is_valid_ident(trimmed_item) {
-                // JS shorthand `{ x }` -> `{ x: x }`
-                entries.push((
-                    trimmed_item.to_owned(),
-                    Expr::Identifier(trimmed_item.to_owned()),
-                ));
-            } else {
-                return Err(JsEvalError::ParseError {
-                    message: format!("invalid object literal entry: `{trimmed_item}`"),
-                });
-            }
-        }
-        return Ok(Expr::Object(entries));
-    }
-
-    // `new ClassName(...)` constructor syntax
-    if let Some(rest) = trimmed.strip_prefix("new ") {
-        let after_new = rest.trim();
-        if !after_new.is_empty() {
-            return parse_expression(after_new);
-        }
-    }
-
-    // Array literal: [ ... ]
-    if trimmed.starts_with('[')
-        && trimmed.ends_with(']')
-        && has_balanced_delims(&trimmed[1..trimmed.len() - 1], '[', ']')
-    {
-        let inner = &trimmed[1..trimmed.len() - 1];
-        if inner.trim().is_empty() {
-            return Ok(Expr::Array(Vec::new()));
-        }
-        let items = split_by_comma(inner)?;
-        let exprs = items
-            .iter()
-            .map(|s| parse_expression(s))
-            .collect::<Result<_, _>>()?;
-        return Ok(Expr::Array(exprs));
-    }
-
-    // Parse numeric literal before dot / property check
-    if is_numeric_literal(trimmed) {
-        if trimmed.contains(['.', 'e', 'E']) {
-            if let Ok(f) = trimmed.parse::<f64>() {
-                return Ok(Expr::Literal(IrValue::F64(f)));
-            }
-        } else if let Ok(i) = trimmed.parse::<i64>() {
-            return Ok(Expr::Literal(IrValue::I64(i)));
-        } else if let Ok(f) = trimmed.parse::<f64>() {
-            return Ok(Expr::Literal(IrValue::F64(f)));
-        }
-    }
-
-    // String literal: '...' or "..." or `...`
-    if trimmed.len() >= 2
-        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
-            || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
-            || (trimmed.starts_with('`') && trimmed.ends_with('`')))
-    {
-        let content = &trimmed[1..trimmed.len() - 1];
-        return Ok(Expr::Literal(IrValue::String(content.to_string())));
-    }
-
-    // Boolean / Null literals
-    if trimmed == "true" {
-        return Ok(Expr::Literal(IrValue::Bool(true)));
-    }
-    if trimmed == "false" {
-        return Ok(Expr::Literal(IrValue::Bool(false)));
-    }
-    if trimmed == "null" || trimmed == "undefined" {
-        return Ok(Expr::Literal(IrValue::Nil));
-    }
-
-    // Postfix operations: index access a[b] or method call a.foo(b) or prop access a.b
-    if trimmed.ends_with(']')
-        && let Some(pos) = find_matching_open_delim(trimmed, '[', ']')
-        && pos > 0
-    {
-        let base = &trimmed[..pos];
-        let idx = &trimmed[pos + 1..trimmed.len() - 1];
-        return Ok(Expr::IndexAccess {
-            base: Box::new(parse_expression(base)?),
-            index: Box::new(parse_expression(idx)?),
-        });
-    }
-
-    if trimmed.ends_with(')')
-        && let Some(pos) = find_matching_open_delim(trimmed, '(', ')')
-    {
-        let callee_part = trimmed[..pos].trim();
-        let args_part = &trimmed[pos + 1..trimmed.len() - 1];
-        let raw_args = if args_part.trim().is_empty() {
-            Vec::new()
-        } else {
-            split_by_comma(args_part)?
-        };
-        let args = raw_args
-            .iter()
-            .map(|s| parse_expression(s))
-            .collect::<Result<Vec<_>, _>>()?;
-
-        if let Some(dot_idx) = rfind_top_level_dot(callee_part) {
-            let base_str = &callee_part[..dot_idx];
-            let method = &callee_part[dot_idx + 1..];
-            if is_valid_ident(method) {
-                return Ok(Expr::MethodCall {
-                    base: Box::new(parse_expression(base_str)?),
-                    method: method.to_string(),
-                    args,
-                });
-            }
-        } else if is_valid_ident(callee_part) {
-            return Ok(Expr::Call {
-                callee: callee_part.to_string(),
-                args,
-            });
-        }
-    }
-
-    // Property access: a.b (make sure 'b' is a valid identifier and 'a' is not a number)
-    if let Some(dot_idx) = rfind_top_level_dot(trimmed) {
-        let prop = &trimmed[dot_idx + 1..];
-        let base_str = &trimmed[..dot_idx];
-        if is_valid_ident(prop) && !base_str.chars().all(|c| c.is_ascii_digit()) {
-            return Ok(Expr::PropertyAccess {
-                base: Box::new(parse_expression(base_str)?),
-                prop: prop.to_string(),
-            });
-        }
-    }
-
-    // Plain Identifier
-    if is_valid_ident(trimmed) {
-        return Ok(Expr::Identifier(trimmed.to_string()));
-    }
-
-    Err(JsEvalError::ParseError {
-        message: format!("unrecognized expression: '{trimmed}'"),
-    })
-}
-
-/// Scans `s` forward by UTF-8 `char_indices()`, skipping quoted string contents with
-/// accurate backslash-escape tracking and reporting `(byte_idx, char, depth_before, prev_non_ws)`.
-fn scan_expr_chars<T>(
-    s: &str,
-    mut on_char: impl FnMut(usize, char, i32, Option<(usize, char)>) -> std::ops::ControlFlow<T>,
-) -> Option<T> {
-    let mut depth = 0i32;
-    let mut in_str: Option<char> = None;
-    let mut prev_bs = false;
-    let mut prev_non_ws: Option<(usize, char)> = None;
-
-    for (byte_idx, c) in s.char_indices() {
-        if let Some(q) = in_str {
-            if c == q && !prev_bs {
-                in_str = None;
-                prev_non_ws = Some((byte_idx, q));
-            }
-            prev_bs = c == '\\' && !prev_bs;
-            continue;
-        }
-        if c == '\'' || c == '"' || c == '`' {
-            in_str = Some(c);
-            prev_bs = false;
-            continue;
-        }
-        if let std::ops::ControlFlow::Break(val) = on_char(byte_idx, c, depth, prev_non_ws) {
-            return Some(val);
-        }
-        if c == '(' || c == '[' || c == '{' {
-            depth += 1;
-        } else if c == ')' || c == ']' || c == '}' {
-            depth -= 1;
-        }
-        if !c.is_whitespace() {
-            prev_non_ws = Some((byte_idx, c));
-        }
-    }
-    None
-}
-
-fn is_trailing_dot_number_at(s: &str, dot_idx: usize) -> bool {
-    let bytes = s.as_bytes();
-    if dot_idx == 0 || bytes[dot_idx] != b'.' {
-        return false;
-    }
-    let mut i = dot_idx;
-    while i > 0 && bytes[i - 1].is_ascii_digit() {
-        i -= 1;
-    }
-    if i == dot_idx {
-        return false;
-    }
-    if i > 0
-        && let Some(before) = s[..i].chars().next_back()
-        && (before.is_alphanumeric() || matches!(before, '_' | '$' | '.'))
-    {
-        return false;
-    }
-    true
-}
-
-#[inline]
-fn is_operand_end(s: &str, prev: Option<(usize, char)>) -> bool {
-    let Some((prev_idx, c)) = prev else {
-        return false;
-    };
-    if c.is_alphanumeric() || matches!(c, '_' | '$' | ')' | ']' | '}' | '"' | '\'' | '`') {
-        return true;
-    }
-    c == '.' && is_trailing_dot_number_at(s, prev_idx)
-}
-
-/// Returns true when `+`/`-` at `byte_idx` is the exponent sign of a numeric literal
-/// such as `1e-5`, `2.5E-3`, or `1e+5` (and false for identifiers like `angle-1` or `v1e-1`).
-fn is_scientific_exponent_sign(s: &str, byte_idx: usize) -> bool {
-    let bytes = s.as_bytes();
-    if byte_idx == 0 || !matches!(bytes[byte_idx - 1], b'e' | b'E') {
-        return false;
-    }
-    if !bytes.get(byte_idx + 1).is_some_and(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    let mut i = byte_idx - 1;
-    let mut has_digit = false;
-    let mut dot_seen = false;
-    while i > 0 {
-        let b = bytes[i - 1];
-        if b.is_ascii_digit() {
-            has_digit = true;
-            i -= 1;
-        } else if b == b'.' && !dot_seen {
-            dot_seen = true;
-            i -= 1;
-        } else {
-            break;
-        }
-    }
-    if !has_digit {
-        return false;
-    }
-    if i > 0
-        && let Some(before) = s[..i].chars().next_back()
-        && (before.is_alphanumeric() || before == '_' || before == '$')
-    {
-        return false;
-    }
-    true
-}
-
-fn find_add_sub_split(s: &str) -> Option<(usize, BinOp)> {
-    let mut split = None;
-    scan_expr_chars(s, |byte_idx, c, depth, prev_non_ws| {
-        if depth == 0
-            && (c == '+' || c == '-')
-            && is_operand_end(s, prev_non_ws)
-            && !is_scientific_exponent_sign(s, byte_idx)
-        {
-            let op = if c == '+' { BinOp::Add } else { BinOp::Sub };
-            split = Some((byte_idx, op));
-        }
-        std::ops::ControlFlow::<()>::Continue(())
-    });
-    split
-}
-
-fn find_mul_div_mod_split(s: &str) -> Option<(usize, BinOp)> {
-    let mut split = None;
-    scan_expr_chars(s, |byte_idx, c, depth, _| {
-        if depth == 0 && matches!(c, '*' | '/' | '%') {
-            let op = match c {
-                '*' => BinOp::Mul,
-                '/' => BinOp::Div,
-                _ => BinOp::Mod,
-            };
-            split = Some((byte_idx, op));
-        }
-        std::ops::ControlFlow::<()>::Continue(())
-    });
-    split
-}
-
-fn find_matching_open_delim(s: &str, open: char, close: char) -> Option<usize> {
-    let last_byte = s.len().checked_sub(close.len_utf8())?;
-    let mut candidate = None;
-    scan_expr_chars(s, |byte_idx, c, depth, _| {
-        if depth == 0 && c == open {
-            candidate = Some(byte_idx);
-        } else if depth == 1 && c == close {
-            if byte_idx == last_byte {
-                return std::ops::ControlFlow::Break(candidate);
-            }
-            candidate = None;
-        }
-        std::ops::ControlFlow::Continue(())
-    })
-    .flatten()
-}
-
-fn find_binary_split(s: &str, op: &str) -> Option<usize> {
-    scan_expr_chars(s, |byte_idx, _, depth, _| {
-        if depth == 0 && s[byte_idx..].starts_with(op) {
-            std::ops::ControlFlow::Break(byte_idx)
-        } else {
-            std::ops::ControlFlow::Continue(())
-        }
-    })
-}
-
-fn split_by_comma(s: &str) -> Result<Vec<&str>, JsEvalError> {
-    let mut result = Vec::new();
-    let mut start = 0usize;
-    scan_expr_chars(s, |byte_idx, c, depth, _| {
-        if depth == 0 && c == ',' {
-            result.push(s[start..byte_idx].trim());
-            start = byte_idx + 1;
-        }
-        std::ops::ControlFlow::<()>::Continue(())
-    });
-    if start < s.len() {
-        result.push(s[start..].trim());
-    }
-    Ok(result)
-}
-
-fn has_balanced_delims(s: &str, open: char, close: char) -> bool {
-    let mut depth = 0i32;
-    let underflow = scan_expr_chars(s, |_, c, _, _| {
-        if c == open {
-            depth += 1;
-        } else if c == close {
-            depth -= 1;
-            if depth < 0 {
-                return std::ops::ControlFlow::Break(());
-            }
-        }
-        std::ops::ControlFlow::Continue(())
-    });
-    underflow.is_none() && depth == 0
-}
-
-fn has_balanced_parens(s: &str) -> bool {
-    has_balanced_delims(s, '(', ')')
-}
-
-fn has_balanced_braces(s: &str) -> bool {
-    has_balanced_delims(s, '{', '}')
-}
-
-fn find_top_level_char(s: &str, target: char) -> Option<usize> {
-    scan_expr_chars(s, |idx, c, depth, _| {
-        if depth == 0 && c == target {
-            std::ops::ControlFlow::Break(idx)
-        } else {
-            std::ops::ControlFlow::Continue(())
-        }
-    })
-}
-
-fn rfind_top_level_dot(s: &str) -> Option<usize> {
-    let mut last_dot = None;
-    scan_expr_chars(s, |idx, c, depth, _| {
-        if depth == 0 && c == '.' {
-            last_dot = Some(idx);
-        }
-        std::ops::ControlFlow::<()>::Continue(())
-    });
-    last_dot
-}
-
-fn is_valid_ident(s: &str) -> bool {
-    if s.is_empty() {
-        return false;
-    }
-    let mut chars = s.chars();
-    let first = chars.next().unwrap();
-    if !first.is_alphabetic() && first != '_' && first != '$' {
-        return false;
-    }
-    chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
-}
-
-fn is_numeric_literal(s: &str) -> bool {
-    let trimmed = s.trim();
-    let body = trimmed
-        .strip_prefix('-')
-        .or_else(|| trimmed.strip_prefix('+'))
-        .unwrap_or(trimmed);
-    if body.is_empty() {
-        return false;
-    }
-    let (mantissa, exp_opt) = match body.find(['e', 'E']) {
-        Some(idx) => (&body[..idx], Some(&body[idx + 1..])),
-        None => (body, None),
-    };
-    let mut dot_seen = false;
-    let mut has_digit = false;
-    for c in mantissa.chars() {
-        if c == '.' {
-            if dot_seen {
-                return false;
-            }
-            dot_seen = true;
-        } else if c.is_ascii_digit() {
-            has_digit = true;
-        } else {
-            return false;
-        }
-    }
-    if !has_digit {
-        return false;
-    }
-    if let Some(exp) = exp_opt {
-        let exp_digits = exp
-            .strip_prefix('+')
-            .or_else(|| exp.strip_prefix('-'))
-            .unwrap_or(exp);
-        return !exp_digits.is_empty() && exp_digits.chars().all(|c| c.is_ascii_digit());
-    }
-    true
+    Ok(expr)
 }
 
 // =========================================================================
@@ -2798,7 +2876,7 @@ const NO_SLOT: u16 = u16::MAX;
 
 #[derive(Clone, Default, Debug)]
 struct SlotBytecodeCache {
-    compiled: BTreeMap<String, (JsFunction, Option<std::sync::Arc<CompiledSlotFunc>>)>,
+    compiled: BTreeMap<String, (Arc<JsFunction>, Option<Arc<CompiledSlotFunc>>)>,
     regs: Vec<SlotVal>,
     rpc_funcs: Vec<(String, TsRpcConfig)>,
     rpc_fn_count: usize,
@@ -2806,7 +2884,7 @@ struct SlotBytecodeCache {
 }
 
 impl SlotBytecodeCache {
-    fn from_functions(functions: &BTreeMap<String, JsFunction>) -> Self {
+    fn from_functions(functions: &BTreeMap<String, Arc<JsFunction>>) -> Self {
         let rpc_funcs = functions
             .values()
             .filter_map(|f| f.rpc_config.map(|cfg| (f.name.clone(), cfg)))
@@ -3887,7 +3965,7 @@ fn eval_slot_bin(lhs: SlotVal, rhs: SlotVal, op: FastBinOp) -> Result<SlotVal, J
                 if b == 0 {
                     Err(JsEvalError::DivisionByZero)
                 } else {
-                    Ok(SlotVal::I64(a / b))
+                    Ok(SlotVal::I64(a.wrapping_div(b)))
                 }
             }
             (SlotVal::I64(a), SlotVal::F64(b)) => {
@@ -3920,7 +3998,7 @@ fn eval_slot_bin(lhs: SlotVal, rhs: SlotVal, op: FastBinOp) -> Result<SlotVal, J
                 if b == 0 {
                     Err(JsEvalError::DivisionByZero)
                 } else {
-                    Ok(SlotVal::I64(a % b))
+                    Ok(SlotVal::I64(a.wrapping_rem(b)))
                 }
             }
             _ => Err(JsEvalError::TypeError {
@@ -3938,7 +4016,7 @@ fn eval_slot_bin(lhs: SlotVal, rhs: SlotVal, op: FastBinOp) -> Result<SlotVal, J
 fn eval_slot_arith(lhs: SlotVal, rhs: SlotVal, op: FastAssignOp) -> Result<SlotVal, JsEvalError> {
     match op {
         FastAssignOp::Add => match (lhs, rhs) {
-            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a + b)),
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a.wrapping_add(b))),
             (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a + b)),
             (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 + b)),
             (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a + b as f64)),
@@ -3947,7 +4025,7 @@ fn eval_slot_arith(lhs: SlotVal, rhs: SlotVal, op: FastAssignOp) -> Result<SlotV
             }),
         },
         FastAssignOp::Sub => match (lhs, rhs) {
-            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a - b)),
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a.wrapping_sub(b))),
             (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a - b)),
             (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 - b)),
             (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a - b as f64)),
@@ -3956,7 +4034,7 @@ fn eval_slot_arith(lhs: SlotVal, rhs: SlotVal, op: FastAssignOp) -> Result<SlotV
             }),
         },
         FastAssignOp::Mul => match (lhs, rhs) {
-            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a * b)),
+            (SlotVal::I64(a), SlotVal::I64(b)) => Ok(SlotVal::I64(a.wrapping_mul(b))),
             (SlotVal::F64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a * b)),
             (SlotVal::I64(a), SlotVal::F64(b)) => Ok(SlotVal::F64(a as f64 * b)),
             (SlotVal::F64(a), SlotVal::I64(b)) => Ok(SlotVal::F64(a * b as f64)),
@@ -4023,7 +4101,7 @@ fn exec_slot_ops(
             SlotOp::Move { dst, src } => regs[dst as usize] = regs[src as usize],
             SlotOp::Add { dst, a, b } => {
                 regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
-                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x + y),
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x.wrapping_add(y)),
                     (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x + y),
                     (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 + y),
                     (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x + y as f64),
@@ -4032,7 +4110,7 @@ fn exec_slot_ops(
             }
             SlotOp::Sub { dst, a, b } => {
                 regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
-                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x - y),
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x.wrapping_sub(y)),
                     (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x - y),
                     (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 - y),
                     (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x - y as f64),
@@ -4041,7 +4119,7 @@ fn exec_slot_ops(
             }
             SlotOp::Mul { dst, a, b } => {
                 regs[dst as usize] = match (regs[a as usize], regs[b as usize]) {
-                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x * y),
+                    (SlotVal::I64(x), SlotVal::I64(y)) => SlotVal::I64(x.wrapping_mul(y)),
                     (SlotVal::F64(x), SlotVal::F64(y)) => SlotVal::F64(x * y),
                     (SlotVal::I64(x), SlotVal::F64(y)) => SlotVal::F64(x as f64 * y),
                     (SlotVal::F64(x), SlotVal::I64(y)) => SlotVal::F64(x * y as f64),
@@ -4081,7 +4159,7 @@ fn exec_slot_ops(
             }
             SlotOp::Neg { dst, src } => {
                 regs[dst as usize] = match regs[src as usize] {
-                    SlotVal::I64(i) => SlotVal::I64(-i),
+                    SlotVal::I64(i) => SlotVal::I64(i.wrapping_neg()),
                     SlotVal::F64(f) => SlotVal::F64(-f),
                     _ => {
                         return Err(JsEvalError::TypeError {
@@ -4384,6 +4462,7 @@ function loopForever(node) {
             let mut exec = ExecutionContext {
                 budget: runner.step_budget,
                 steps_taken: 0,
+                call_depth: 0,
                 locals: BTreeMap::new(),
                 instance_state: runner.instance_state.clone(),
                 node_properties: node.properties.clone(),
@@ -4633,7 +4712,8 @@ export class MutFn {
             r_fn.call_method("val", &mut n_fn, &[]).unwrap().return_value,
             Some(IrValue::I64(1))
         );
-        r_fn.functions.get_mut("val").unwrap().body = vec![Stmt::Return(Some(Expr::Literal(IrValue::I64(2))))];
+        Arc::make_mut(r_fn.functions.get_mut("val").unwrap()).body =
+            vec![Stmt::Return(Some(Expr::Literal(IrValue::I64(2))))];
         assert_eq!(
             r_fn.call_method("val", &mut n_fn, &[]).unwrap().return_value,
             Some(IrValue::I64(2))
@@ -4802,4 +4882,407 @@ export class Utf8Comp {
             Some(IrValue::String("é7".into()))
         );
     }
+
+    fn gen_ts_script_with_ops(target_ops: usize) -> String {
+        // Each statement contributes ~10 ops/tokens (let/assign + binary ops + Math call).
+        let stmt_count = (target_ops / 10).max(1);
+        let mut s = String::with_capacity(stmt_count * 72 + 256);
+        s.push_str("export class BenchComp {\n");
+        s.push_str("    vel: number = 1.5;\n");
+        s.push_str("    acc: number = 0.0;\n");
+        s.push_str("    step(node: any, dt: number): number {\n");
+        s.push_str("        let sum: number = 0.0;\n");
+        for i in 0..stmt_count {
+            let k = (i % 7) + 1;
+            if i % 5 == 0 {
+                s.push_str(&format!(
+                    "        if (sum < {}.0 && dt > 0.0) {{ sum += (this.vel * dt + {}.5) * {}.0 - {}.25; }}\n",
+                    (i + 1) * 10,
+                    k,
+                    k + 1,
+                    k
+                ));
+            } else {
+                s.push_str(&format!(
+                    "        sum += (this.vel * dt + {}.0) * {}.5 - Math.abs(dt - {}.1);\n",
+                    k,
+                    k + 1,
+                    k
+                ));
+            }
+        }
+        s.push_str("        this.acc = sum;\n");
+        s.push_str("        node.position.x += sum * dt;\n");
+        s.push_str("        return sum;\n");
+        s.push_str("    }\n}\n");
+        s
+    }
+
+    fn gen_flat_expr(num_ops: usize) -> String {
+        let mut s = String::with_capacity(num_ops * 8 + 16);
+        s.push('1');
+        for i in 1..=num_ops {
+            let op = match i % 4 {
+                0 => " + ",
+                1 => " - ",
+                2 => " + ",
+                _ => " * ",
+            };
+            s.push_str(op);
+            s.push_str(&format!("{}", (i % 9) + 1));
+        }
+        s
+    }
+
+    fn bench_us(iters: usize, mut f: impl FnMut()) -> (f64, f64, f64) {
+        // Warmup
+        for _ in 0..2 {
+            f();
+        }
+        let mut samples = Vec::with_capacity(iters);
+        for _ in 0..iters {
+            let t0 = std::time::Instant::now();
+            f();
+            samples.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        samples.sort_by(f64::total_cmp);
+        let min = samples[0];
+        let p50 = samples[samples.len() / 2];
+        let p99 = samples[(samples.len() * 99) / 100];
+        (min, p50, p99)
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_ts_parser_and_runtime() {
+        use std::hint::black_box;
+
+        let s200 = gen_ts_script_with_ops(200);
+        let s1000 = gen_ts_script_with_ops(1_000);
+        let s5000 = gen_ts_script_with_ops(5_000);
+        let e200 = gen_flat_expr(200);
+        let e1000 = gen_flat_expr(1_000);
+        let e5000 = gen_flat_expr(5_000);
+
+        let (min, p50, p99) = bench_us(200, || {
+            let r = QuickJsComponentRunner::from_source("b200", black_box(&s200)).unwrap();
+            black_box(r.functions.len());
+        });
+        println!("parse_script_200   ({} B): min={min:.2} us  p50={p50:.2} us  p99={p99:.2} us", s200.len());
+
+        let (min, p50, p99) = bench_us(80, || {
+            let r = QuickJsComponentRunner::from_source("b1000", black_box(&s1000)).unwrap();
+            black_box(r.functions.len());
+        });
+        println!("parse_script_1000  ({} B): min={min:.2} us  p50={p50:.2} us  p99={p99:.2} us", s1000.len());
+
+        let (min, p50, p99) = bench_us(20, || {
+            let r = QuickJsComponentRunner::from_source("b5000", black_box(&s5000)).unwrap();
+            black_box(r.functions.len());
+        });
+        println!("parse_script_5000  ({} B): min={min:.2} us  p50={p50:.2} us  p99={p99:.2} us", s5000.len());
+
+        let (min, p50, p99) = bench_us(200, || {
+            let e = parse_expression(black_box(&e200)).unwrap();
+            black_box(e);
+        });
+        println!("parse_expr_200     ({} B): min={min:.2} us  p50={p50:.2} us  p99={p99:.2} us", e200.len());
+
+        let (min, p50, p99) = bench_us(50, || {
+            let e = parse_expression(black_box(&e1000)).unwrap();
+            black_box(e);
+        });
+        println!("parse_expr_1000    ({} B): min={min:.2} us  p50={p50:.2} us  p99={p99:.2} us", e1000.len());
+
+        let (min, p50, p99) = bench_us(30, || {
+            let e = parse_expression(black_box(&e5000)).unwrap();
+            black_box(e);
+        });
+        println!("parse_expr_5000    ({} B): min={min:.2} us  p50={p50:.2} us  p99={p99:.2} us", e5000.len());
+
+        // SlotVM hot call benchmark
+        let hot_ts = r#"
+export class HotComp {
+    vel: number = 1.5;
+    step(node: any, dt: number): number {
+        this.vel = clamp(this.vel + dt * 2.0, -10.0, 10.0);
+        node.position.x += this.vel * dt;
+        return this.vel;
+    }
+}
+"#;
+        let mut hot_runner = QuickJsComponentRunner::from_source("hot", hot_ts).unwrap();
+        let mut hot_node = make_test_node();
+        let (min, p50, p99) = bench_us(50, || {
+            for _ in 0..1000 {
+                let res = hot_runner
+                    .call_method("step", &mut hot_node, black_box(&[IrValue::F64(0.016)]))
+                    .unwrap();
+                black_box(res.steps_executed);
+            }
+        });
+        println!("slot_vm_1000_calls:         min={min:.2} us  p50={p50:.2} us  p99={p99:.2} us");
+
+        // Script-to-script helper call benchmark (exercises Arc<JsFunction> zero-clone)
+        let helper_ts = r#"
+export class CallComp {
+    helper(x: number): number {
+        let a = x + 1;
+        let b = a * 2;
+        let c = b - 3;
+        let d = c + 4;
+        return d;
+    }
+    driver(node: any, n: number): number {
+        let acc = 0;
+        for (let i = 0; i < n; i += 1) {
+            acc += this.helper(i);
+        }
+        return acc;
+    }
+}
+"#;
+        let mut call_runner = QuickJsComponentRunner::from_source("call", helper_ts).unwrap();
+        let mut call_node = make_test_node();
+        let (min, p50, p99) = bench_us(30, || {
+            let res = call_runner
+                .call_method("driver", &mut call_node, black_box(&[IrValue::I64(200)]))
+                .unwrap();
+            black_box(res.return_value);
+        });
+        println!("ast_200_helper_calls:       min={min:.2} us  p50={p50:.2} us  p99={p99:.2} us");
+    }
+
+    #[test]
+    fn ts_eval_wrapping_i64_no_sigfpe_in_ast_and_slot_vm() {
+        let ts_code = r#"
+export class WrapMath {
+    divOp(node: any, a: number, b: number): number {
+        return a / b;
+    }
+    modOp(node: any, a: number, b: number): number {
+        return a % b;
+    }
+    negOp(node: any, a: number): number {
+        return -a;
+    }
+    addOp(node: any, a: number, b: number): number {
+        return a + b;
+    }
+    subOp(node: any, a: number, b: number): number {
+        return a - b;
+    }
+    mulOp(node: any, a: number, b: number): number {
+        return a * b;
+    }
+    compoundOps(node: any, a: number, b: number): number {
+        let x = a;
+        x += b;
+        x -= b;
+        x *= 1;
+        x /= -1;
+        return x;
+    }
+}
+"#;
+        let mut slot = QuickJsComponentRunner::from_source("wrap_slot", ts_code).unwrap();
+        let mut ast = QuickJsComponentRunner::from_source("wrap_ast", ts_code).unwrap();
+        let mut ns = make_test_node();
+        let mut na = make_test_node();
+
+        let cases: &[(&str, &[IrValue], IrValue)] = &[
+            ("divOp", &[IrValue::I64(i64::MIN), IrValue::I64(-1)], IrValue::I64(i64::MIN)),
+            ("modOp", &[IrValue::I64(i64::MIN), IrValue::I64(-1)], IrValue::I64(0)),
+            ("negOp", &[IrValue::I64(i64::MIN)], IrValue::I64(i64::MIN)),
+            ("addOp", &[IrValue::I64(i64::MAX), IrValue::I64(1)], IrValue::I64(i64::MIN)),
+            ("subOp", &[IrValue::I64(i64::MIN), IrValue::I64(1)], IrValue::I64(i64::MAX)),
+            ("mulOp", &[IrValue::I64(i64::MAX), IrValue::I64(2)], IrValue::I64(-2)),
+            ("compoundOps", &[IrValue::I64(i64::MIN), IrValue::I64(0)], IrValue::I64(i64::MIN)),
+        ];
+
+        for (method, args, expected) in cases {
+            let sr = slot.call_method(method, &mut ns, args).unwrap();
+            let ar = call_ast_reference(&mut ast, method, &mut na, args).unwrap();
+            assert_eq!(sr, ar, "SlotVM vs AST mismatch on {method}");
+            assert_eq!(sr.return_value.as_ref(), Some(expected), "wrong wrapping result for {method}");
+        }
+
+        // Division/modulo by zero still errors cleanly in both paths.
+        for method in ["divOp", "modOp"] {
+            let sr = slot.call_method(method, &mut ns, &[IrValue::I64(i64::MIN), IrValue::I64(0)]);
+            let ar = call_ast_reference(&mut ast, method, &mut na, &[IrValue::I64(i64::MIN), IrValue::I64(0)]);
+            assert_eq!(sr, Err(JsEvalError::DivisionByZero));
+            assert_eq!(ar, Err(JsEvalError::DivisionByZero));
+        }
+
+        // Direct expression evaluator also wraps cleanly and parses i64::MIN literal verbatim.
+        assert_eq!(
+            slot.eval_expression("-9223372036854775808 / -1", &ns).unwrap(),
+            IrValue::I64(i64::MIN)
+        );
+        assert_eq!(
+            slot.eval_expression("-9223372036854775808 % -1", &ns).unwrap(),
+            IrValue::I64(0)
+        );
+        assert_eq!(
+            slot.eval_expression("-(-9223372036854775808)", &ns).unwrap(),
+            IrValue::I64(i64::MIN)
+        );
+        assert_eq!(
+            slot.eval_expression("9223372036854775807 + 1", &ns).unwrap(),
+            IrValue::I64(i64::MIN)
+        );
+    }
+
+    #[test]
+    fn ts_eval_parse_depth_cap_blocks_deep_nesting_without_stack_overflow() {
+        let deep_parens = format!("{}1{}", "(".repeat(1024), ")".repeat(1024));
+        assert!(matches!(
+            parse_expression(&deep_parens),
+            Err(JsEvalError::ParseError { .. })
+        ));
+
+        let deep_unary = format!("{}1", "-".repeat(1024));
+        assert!(matches!(
+            parse_expression(&deep_unary),
+            Err(JsEvalError::ParseError { .. })
+        ));
+
+        let deep_arrays = format!("{}1{}", "[".repeat(1024), "]".repeat(1024));
+        assert!(matches!(
+            parse_expression(&deep_arrays),
+            Err(JsEvalError::ParseError { .. })
+        ));
+
+        let deep_ifs = format!(
+            "function f() {{ {}return 1;{} }}",
+            "if (true) { ".repeat(1024),
+            " }".repeat(1024)
+        );
+        assert!(matches!(
+            QuickJsComponentRunner::from_source("deep_ifs", &deep_ifs),
+            Err(JsEvalError::ParseError { .. })
+        ));
+
+        let deep_braceless_ifs = format!(
+            "function f() {{ {}return 1; }}",
+            "if (true) ".repeat(1024)
+        );
+        assert!(matches!(
+            QuickJsComponentRunner::from_source("deep_braceless", &deep_braceless_ifs),
+            Err(JsEvalError::ParseError { .. })
+        ));
+
+        let deep_braces = format!(
+            "function f() {{ {}return 1;{} }}",
+            "{".repeat(1024),
+            "}".repeat(1024)
+        );
+        assert!(matches!(
+            QuickJsComponentRunner::from_source("deep_braces", &deep_braces),
+            Err(JsEvalError::ParseError { .. })
+        ));
+
+        // Flat 5,000-op left-associative expression must parse and drop cleanly with O(1) stack.
+        let flat_5000 = gen_flat_expr(5_000);
+        let parsed = parse_expression(&flat_5000).expect("flat 5,000-op expr must succeed");
+        drop(parsed);
+    }
+
+    #[test]
+    fn ts_eval_call_depth_cap_and_arc_zero_clone_functions() {
+        let inf_rec = r#"
+export class InfRec {
+    f(node: any): number {
+        return this.f();
+    }
+    fact(node: any, n: number): number {
+        if (n <= 1) {
+            return 1;
+        }
+        return n * this.fact(n - 1);
+    }
+}
+"#;
+        let mut runner = QuickJsComponentRunner::from_source("inf_rec", inf_rec)
+            .unwrap()
+            .with_step_budget(100_000);
+        let mut node = make_test_node();
+
+        // Infinite recursion must trip MAX_CALL_DEPTH (64), NOT overflow stack or exhaust 100k step budget.
+        let err = runner.call_method("f", &mut node, &[]).unwrap_err();
+        assert_eq!(err, JsEvalError::CallDepthExceeded { limit: MAX_CALL_DEPTH });
+
+        // Valid bounded recursion succeeds and restores call_depth cleanly across repeated calls.
+        let f_arc_before = Arc::clone(runner.functions.get("fact").unwrap());
+        let res = runner
+            .call_method("fact", &mut node, &[IrValue::I64(10)])
+            .unwrap();
+        assert_eq!(res.return_value, Some(IrValue::I64(3_628_800)));
+        assert!(Arc::ptr_eq(&f_arc_before, runner.functions.get("fact").unwrap()));
+        // 1 in runner.functions + 1 in slot_cache.compiled + 1 in f_arc_before (zero AST clones).
+        let refs_after_first = Arc::strong_count(&f_arc_before);
+        assert_eq!(refs_after_first, 3);
+        let res2 = runner
+            .call_method("fact", &mut node, &[IrValue::I64(10)])
+            .unwrap();
+        assert_eq!(res2.return_value, Some(IrValue::I64(3_628_800)));
+        assert_eq!(Arc::strong_count(&f_arc_before), refs_after_first);
+    }
+
+    #[test]
+    fn ts_eval_numeric_object_literal_keys() {
+        let src = r#"
+export class LookupTable {
+    lookup(node: any, k: string): any {
+        const table = { 1: 7, 0: "zero", 1.5: "half", foo: 3, };
+        return table[k];
+    }
+    inline_hit(node: any): any {
+        return ({ 1: 7 })["1"];
+    }
+}
+"#;
+        let mut runner = QuickJsComponentRunner::from_source("lookup_table", src).unwrap();
+        let mut node = make_test_node();
+        assert_eq!(
+            runner.call_method("inline_hit", &mut node, &[]).unwrap().return_value,
+            Some(IrValue::I64(7))
+        );
+        assert_eq!(
+            runner
+                .call_method("lookup", &mut node, &[IrValue::String("1".into())])
+                .unwrap()
+                .return_value,
+            Some(IrValue::I64(7))
+        );
+        assert_eq!(
+            runner
+                .call_method("lookup", &mut node, &[IrValue::String("0".into())])
+                .unwrap()
+                .return_value,
+            Some(IrValue::String("zero".into()))
+        );
+        assert_eq!(
+            runner
+                .call_method("lookup", &mut node, &[IrValue::String("1.5".into())])
+                .unwrap()
+                .return_value,
+            Some(IrValue::String("half".into()))
+        );
+        assert_eq!(
+            runner
+                .call_method("lookup", &mut node, &[IrValue::String("foo".into())])
+                .unwrap()
+                .return_value,
+            Some(IrValue::I64(3))
+        );
+
+        // Numeric keys cannot use shorthand syntax without ':'.
+        assert!(matches!(
+            parse_expression("({1})"),
+            Err(JsEvalError::ParseError { .. })
+        ));
+    }
+
 }

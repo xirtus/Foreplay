@@ -10,7 +10,9 @@ pub mod lsp;
 pub mod types;
 pub mod vm;
 
-pub use builtins_catalog::{GdBuiltinDoc, builtin_catalog};
+pub use builtins_catalog::{
+    GdBuiltinDoc, MAX_ARRAY_RESIZE_LEN, MAX_STRING_REPEAT_BYTES, builtin_catalog,
+};
 pub use callable::GdCallable;
 pub use coroutines::{
     AwaitTarget, CoroutineId, GdCoroutineFrame, GdCoroutineOutcome, GdStackFrame,
@@ -24,8 +26,8 @@ pub use lsp::{
 pub use types::{GdType, type_string, typeof_code};
 pub use vm::{
     AssignOp, AssignTarget, BinOp, Expr, FnResourceResolver, FunctionAst, GdPattern,
-    GdResourceResolver, GdSignalConnection, GdVm, MapResourceResolver, MatchArm, Stmt, UnaryOp,
-    VmError, VmExecutionResult,
+    GdResourceResolver, GdSignalConnection, GdVm, MAX_CALL_DEPTH, MAX_PARSE_DEPTH,
+    MapResourceResolver, MatchArm, Stmt, UnaryOp, VmError, VmExecutionResult,
 };
 
 use foreplay_ir::{FeelSpecKnob, IrValue};
@@ -834,6 +836,20 @@ fn build_feel_knob(export_var: &GdExportVar) -> Option<FeelSpecKnob> {
 }
 
 fn parse_simple_gd_value(val_str: &str, line_num: usize) -> Result<IrValue, GdParseError> {
+    parse_simple_gd_value_depth(val_str, line_num, 0)
+}
+
+fn parse_simple_gd_value_depth(
+    val_str: &str,
+    line_num: usize,
+    depth: usize,
+) -> Result<IrValue, GdParseError> {
+    if depth > MAX_PARSE_DEPTH {
+        return Err(GdParseError::SyntaxError {
+            line: line_num,
+            message: format!("maximum parse nesting depth ({MAX_PARSE_DEPTH}) exceeded"),
+        });
+    }
     let s = val_str.trim();
     if s == "true" {
         return Ok(IrValue::Bool(true));
@@ -918,7 +934,7 @@ fn parse_simple_gd_value(val_str: &str, line_num: usize) -> Result<IrValue, GdPa
         for p in split_simple_commas(inner) {
             let clean = p.trim();
             if !clean.is_empty() {
-                items.push(parse_simple_gd_value(clean, line_num)?);
+                items.push(parse_simple_gd_value_depth(clean, line_num, depth + 1)?);
             }
         }
         return Ok(IrValue::Array(items));
@@ -934,7 +950,7 @@ fn parse_simple_gd_value(val_str: &str, line_num: usize) -> Result<IrValue, GdPa
             let clean = p.trim();
             if let Some(col) = clean.find(':') {
                 let k = clean[..col].trim().trim_matches('"').trim_matches('\'');
-                let v = parse_simple_gd_value(clean[col + 1..].trim(), line_num)?;
+                let v = parse_simple_gd_value_depth(clean[col + 1..].trim(), line_num, depth + 1)?;
                 map.insert(k.to_string(), v);
             }
         }
@@ -2589,5 +2605,32 @@ func greet(tag: String) -> int:
             .expect("signature help after UTF-8 string arg");
         assert_eq!(sig.active_parameter, 2);
         assert!(sig.signatures[0].label.contains("clamp("));
+    }
+
+    #[test]
+    fn parse_simple_gd_value_rejects_excessive_nesting_depth() {
+        let deep_array = format!("{}{}{}", "[".repeat(1_024), "1", "]".repeat(1_024));
+        let src_arr = format!("extends Node\nconst DEEP = {deep_array}\n");
+        let err = parse_gdscript(&src_arr).unwrap_err();
+        assert!(
+            matches!(err, GdParseError::SyntaxError { ref message, .. } if message.contains("depth")),
+            "expected depth error for 1024-deep array const, got {err:?}"
+        );
+
+        let mut deep_dict = String::from("1");
+        for _ in 0..1_024 {
+            deep_dict = format!("{{\"k\":{deep_dict}}}");
+        }
+        let src_dict = format!("extends Node\n@export var d = {deep_dict}\n");
+        let err_dict = parse_gdscript(&src_dict).unwrap_err();
+        assert!(
+            matches!(err_dict, GdParseError::SyntaxError { ref message, .. } if message.contains("depth")),
+            "expected depth error for 1024-deep dict export, got {err_dict:?}"
+        );
+
+        // Shallow nesting within MAX_PARSE_DEPTH still succeeds.
+        let shallow = format!("{}{}{}", "[".repeat(16), "42", "]".repeat(16));
+        let ok_src = format!("extends Node\nconst OK = {shallow}\n");
+        assert!(parse_gdscript(&ok_src).is_ok());
     }
 }

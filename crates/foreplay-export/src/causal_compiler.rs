@@ -2507,8 +2507,15 @@ pub fn decode_fntc_v2_blob(bytes: &[u8]) -> Result<FntcV2Material, CausalCompile
     let tile_words_len = read_u32(&mut cur) as usize;
     let res_words_len = read_u32(&mut cur) as usize;
 
+    let total_words = 380usize
+        .checked_add(tile_words_len)
+        .and_then(|w| w.checked_add(res_words_len))
+        .ok_or_else(|| CausalCompilerError::InvalidFntcV2Blob("word count overflow".into()))?;
+    let payload_bytes = total_words
+        .checked_mul(4)
+        .ok_or_else(|| CausalCompilerError::InvalidFntcV2Blob("payload length overflow".into()))?;
     let needed = cur
-        .checked_add((380 + tile_words_len + res_words_len) * 4)
+        .checked_add(payload_bytes)
         .ok_or_else(|| CausalCompilerError::InvalidFntcV2Blob("length overflow".into()))?;
     if bytes.len() < needed {
         return Err(CausalCompilerError::InvalidFntcV2Blob(
@@ -3345,5 +3352,29 @@ mod tests {
             "rmse={}",
             res.reconstruction_rmse
         );
+    }
+
+    #[test]
+    fn decode_fntc_v2_blob_rejects_word_count_overflow() {
+        // Build a minimal 92 + 380*4 byte buffer with hostile tile_words_len / res_words_len
+        // values that would wrap `(380 + tile_words_len + res_words_len) * 4` on 32-bit/wasm32.
+        let mut blob = vec![0_u8; 92 + 380 * 4];
+        blob[0..4].copy_from_slice(&FNTC_V2_MAGIC);
+        blob[4..6].copy_from_slice(&FNTC_V2_VERSION.to_le_bytes());
+        blob[6..8].copy_from_slice(&2_u16.to_le_bytes()); // residual_bits = 2
+        // tile_words_len at offset 84, res_words_len at offset 88.
+        blob[84..88].copy_from_slice(&0x4000_0000_u32.to_le_bytes());
+        blob[88..92].copy_from_slice(&0x4000_0000_u32.to_le_bytes());
+        assert!(matches!(
+            decode_fntc_v2_blob(&blob),
+            Err(CausalCompilerError::InvalidFntcV2Blob(_))
+        ));
+
+        blob[84..88].copy_from_slice(&u32::MAX.to_le_bytes());
+        blob[88..92].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(
+            decode_fntc_v2_blob(&blob),
+            Err(CausalCompilerError::InvalidFntcV2Blob(_))
+        ));
     }
 }

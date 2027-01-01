@@ -27,6 +27,14 @@ const AIR: f32 = 1.1;
 /// Along the ski, and across it when it scrapes.
 const GLIDES: f32 = 0.05;
 const SCRAPES: f32 = 0.60;
+/// How quickly legs get skis to swing round, rad/s2: two skis with boots have about 2.4 kg m2 about their middle, and
+/// two hips turn them with about 120 Nm. Both are estimates.
+const PIVOTS: f32 = 50.0;
+/// How quickly a leg that bears little gets going as it stretches or folds, m/s2. A guess: a jump without weights
+/// reaches 2.5 to 3 m/s over 0.1 to 0.15 s at the end of the push.
+const STRIDES: f32 = 80.0;
+/// Legs that reach for the snow over a short hop are almost straight, as a share of their length; knees never lock.
+const REACHES: f32 = 0.98;
 /// And across the way on edges set steeply, as in a hard stop: a filmed skier leans back 45 to 50 degrees against it,
 /// so it holds about as much as they weigh.
 const STOPS: f32 = 1.05;
@@ -167,6 +175,9 @@ pub struct Skier {
     pub turned: f32,
     /// Seconds they have skied backwards on the snow.
     backs: f32,
+    /// How fast the legs swing the skis round, rad/s, and how fast they get longer, m/s.
+    swings: f32,
+    folds: f32,
     /// The hardest push of the last landing, as a share of their weight.
     pub blow: f32,
     /// How much they are at linked turns, 0 to 1.
@@ -235,6 +246,8 @@ impl Skier {
             leaves: 9.0,
             turned: 0.0,
             backs: 0.0,
+            swings: 0.0,
+            folds: 0.0,
             tall: 0.0,
             blow: 0.0,
             works: 0.0,
@@ -582,7 +595,10 @@ impl Skier {
             let ready = 1.0 - ((lands - 0.10) / 0.30).clamp(0.0, 1.0);
             let hangs = 0.80 + far * (0.60 + 0.34 * ready - 0.80);
             let hangs = hangs + (0.90 - hangs) * self.tall;
-            legs = self.legs + (hangs * size - self.legs) * (1.0 - (-(4.0 + 5.0 * far) * dt).exp());
+            // Over a short hop the legs reach down for the snow all the time, or they would snap straight at it.
+            let hop = if wish.trick.is_some() { 0.0 } else { (1.0 - far) * (1.0 - self.tall) * (1.0 - ((lands - 0.20) / 0.25).clamp(0.0, 1.0)) };
+            let hangs = hangs + (REACHES - hangs) * hop;
+            legs = self.legs + (hangs * size - self.legs) * (1.0 - (-(4.0 + 5.0 * far.max(hop)) * dt).exp());
             legs = legs.min(height(under(0.0))).clamp(short, long);
         }
         // Legs fold fast under a blow and slower when nothing presses.
@@ -591,8 +607,15 @@ impl Skier {
         // Skis in deep snow come up no faster than their tips climb out of it.
         let slow = (0.5 + 0.22 * flat + 3.0 * (push / weight - 1.4).max(0.0)) * dt;
         let most = if floats || self.sunk < 0.08 { most } else { most.min(slow) };
-        self.legs += (legs - self.legs).clamp(-most, most);
-        self.legs = self.legs.clamp(short, long);
+        // Legs have to get going and to slow down again before they are where they should be. A blow folds them quicker.
+        let off = legs - self.legs;
+        // On the wall of a halfpipe they are pressed on harder still.
+        let quick = STRIDES * if floats { 9.0 } else if off < 0.0 { 1.0 + 2.0 * blow + (push / weight).min(3.0) } else { 1.0 } * (1.0 + 4.0 * walls);
+        let to = off.signum() * (2.0 * quick * off.abs()).sqrt().min(off.abs() / dt).min(most / dt);
+        self.folds += (to - self.folds).clamp(-quick * dt, quick * dt);
+        let is = self.legs;
+        self.legs = (self.legs + self.folds * dt).clamp(short, long);
+        self.folds = (self.legs - is) / dt;
         self.load += (push / weight - self.load) * (1.0 - (-60.0 * dt).exp());
         self.blow = self.blow.max(push / weight);
         let kpa = bears(push / area * 1e-3);
@@ -667,7 +690,10 @@ impl Skier {
         } else if let Some(skid) = wish.skid {
             (12.0 * wrap(skid - across)).clamp(-7.0, 7.0)
         } else {
-            flat * curve + (6.0 * wrap(off - across)).clamp(-5.0, 5.0)
+            // On edge the ski itself turns, and the legs swing it round only for the rest.
+            let to = (6.0 * wrap(off - across)).clamp(-5.0, 5.0);
+            self.swings += (to - self.swings).clamp(-PIVOTS * dt, PIVOTS * dt);
+            flat * curve + self.swings
         };
         self.yaw = wrap(self.yaw + swing * dt);
 

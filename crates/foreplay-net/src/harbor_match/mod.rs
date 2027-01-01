@@ -458,16 +458,17 @@ impl Host {
             {
                 continue;
             }
-            let accepted = match Action::decode(packet.as_slice())? {
-                Action::Step(dx) if matches!(before, LobbyState::MatchInProgress { .. }) => {
+            let accepted = match Action::decode(packet.as_slice()) {
+                Ok(Action::Step(dx)) if matches!(before, LobbyState::MatchInProgress { .. }) => {
                     steps.insert(id, dx);
                     true
                 }
-                a => self.command(id, a)?,
+                Ok(a) => self.command(id, a)?,
+                Err(Error::Wire) => false,
+                Err(e) => return Err(e),
             };
-            if !accepted {
-                let p = &mut self.players.get_mut(&id).unwrap().player;
-                p.denied = p.denied.saturating_add(1);
+            if !accepted && let Some(seat) = self.players.get_mut(&id) {
+                seat.player.denied = seat.player.denied.saturating_add(1);
             }
         }
         if before != LobbyState::WaitingForPlayers {
@@ -722,5 +723,55 @@ mod tests {
         assert_eq!(Snapshot::decode(&data), Err(Error::Wire));
         assert_eq!(Action::decode(&[1, 3, 2]), Err(Error::Wire));
         assert_eq!(Action::decode(&[1, 4, 1, 255]), Err(Error::Wire));
+    }
+
+    #[test]
+    fn malformed_client_packet_is_denied_without_aborting_honest_clients() {
+        let mut h = Host::new(2, 9).unwrap();
+        let code = h.invite().to_owned();
+        let a = h.join(&code, "Malory").unwrap();
+        let b = h.join(&code, "Honest").unwrap();
+
+        // Waiting phase: Malory injects raw garbage wire bytes; Honest sends chat.
+        assert!(
+            a.link
+                .lock()
+                .unwrap()
+                .input
+                .push_rx_loopback(a.id(), &[0xFF, 0x00, 0xDE, 0xAD])
+        );
+        b.send(Action::Say("still advancing".into())).unwrap();
+
+        let s1 = h.tick().expect("malformed client packet must not abort host tick");
+        assert_eq!(s1.player(a.id()).unwrap().denied, 1);
+        assert_eq!(s1.player(b.id()).unwrap().denied, 0);
+        assert_eq!(s1.messages, [("Honest".into(), "still advancing".into())]);
+        assert_eq!(b.latest().unwrap(), Some(s1));
+
+        // Transition into Racing phase.
+        a.send(Action::Ready(true)).unwrap();
+        b.send(Action::Ready(true)).unwrap();
+        h.tick().unwrap();
+        a.send(Action::Start).unwrap();
+        for _ in 0..=3 * HZ {
+            h.tick().unwrap();
+        }
+        let _ = b.latest().unwrap();
+
+        // Racing phase: Malory sends invalid Step(2) wire bytes, Honest steps forward.
+        assert!(
+            a.link
+                .lock()
+                .unwrap()
+                .input
+                .push_rx_loopback(a.id(), &[1, 3, 2])
+        );
+        b.send(Action::Step(1)).unwrap();
+
+        let s2 = h.tick().expect("malformed racing packet must not DoS match");
+        assert_eq!(s2.player(a.id()).unwrap().denied, 2);
+        assert_eq!(s2.player(a.id()).unwrap().position, 0);
+        assert_eq!(s2.player(b.id()).unwrap().position, 1);
+        assert_eq!(b.latest().unwrap(), Some(s2));
     }
 }
