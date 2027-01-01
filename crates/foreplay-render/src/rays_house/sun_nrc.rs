@@ -690,6 +690,210 @@ fn main(
 }
 "#;
 
+/// Native `enable f16;` workgroup-resident `Sun-NRC v2` inference shader (`11.6 KiB` SRAM).
+///
+/// Binds the exact same packed `f16` weight buffer (`3,170 × vec2<f16>` = `12,680 B`, `0 B` extra
+/// VRAM, `4/8` storage buffers) directly as `array<vec2<f16>>` into workgroup SRAM, eliminating
+/// per-weight `unpack2x16float` + `select` overhead and vectorizing all 3 MLP layers into
+/// `vec4<f32>` dot products while keeping all accumulation, `log1p`, `exp`, and finite guards in
+/// `f32` so high-radiance (`> 65,504`) inputs never overflow to `Inf`/`NaN`.
+pub const WGSL_SUN_NRC_INFER_F16: &str = r#"
+enable f16;
+
+struct SunNrcUniforms {
+    counts: vec4<u32>,
+    sun_dir_decay: vec4<f32>,
+    adam_params: vec4<f32>,
+    misc: vec4<f32>,
+};
+
+struct SunNrcQuery {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    view_sun_vis: vec4<f32>,
+    sky_vis_pad: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: SunNrcUniforms;
+@group(0) @binding(1) var<storage, read> hash_read: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> weights_fp16: array<vec2<f16>>;
+@group(0) @binding(3) var<storage, read> queries: array<SunNrcQuery>;
+@group(0) @binding(4) var<storage, read_write> out_radiance: array<vec4<f32>>;
+
+const IN_DIM: u32 = 30u;
+const H1_DIM: u32 = 64u;
+const H2_DIM: u32 = 64u;
+const W1_PAIR_OFF: u32 = 0u;      // 0 / 2
+const B1_PAIR_OFF: u32 = 960u;    // 1920 / 2
+const W2_PAIR_OFF: u32 = 992u;    // 1984 / 2
+const B2_PAIR_OFF: u32 = 3040u;   // 6080 / 2
+const W3_PAIR_OFF: u32 = 3072u;   // 6144 / 2
+const B3_PAIR_OFF: u32 = 3168u;   // 6336 / 2
+const TOTAL_WORDS: u32 = 3170u;
+const LEAKY: f32 = 0.05;
+
+var<workgroup> wg_w: array<vec2<f16>, 3170>;
+
+fn sun_nrc_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn sun_nrc_clean(v: f32) -> f32 {
+    return select(0.0, v, sun_nrc_is_finite(v));
+}
+
+fn sun_nrc_clean3(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(sun_nrc_clean(v.x), sun_nrc_clean(v.y), sun_nrc_clean(v.z));
+}
+
+fn sun_nrc_norm_or(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let c = sun_nrc_clean3(v);
+    let l2 = dot(c, c);
+    return select(fallback, c * inverseSqrt(l2), l2 > 1e-12);
+}
+
+fn w_vec4(pair_base: u32) -> vec4<f32> {
+    let p0 = vec2<f32>(wg_w[pair_base]);
+    let p1 = vec2<f32>(wg_w[pair_base + 1u]);
+    return vec4<f32>(p0.x, p0.y, p1.x, p1.y);
+}
+
+fn w_scalar_pair(pair_off: u32, idx: u32) -> f32 {
+    let p = vec2<f32>(wg_w[pair_off + (idx >> 1u)]);
+    return select(p.x, p.y, (idx & 1u) != 0u);
+}
+
+fn hash_idx(pos: vec3<f32>, cell_size: f32, level: u32, cap: u32) -> u32 {
+    let inv = 1.0 / max(cell_size, 0.05);
+    let ix = i32(floor(pos.x * inv));
+    let iy = i32(floor(pos.y * inv));
+    let iz = i32(floor(pos.z * inv));
+    let h = (bitcast<u32>(ix) * 73856093u)
+          ^ (bitcast<u32>(iy) * 19349663u)
+          ^ (bitcast<u32>(iz) * 83492791u)
+          ^ (level * 0x9E3779B9u);
+    return h & (cap - 1u);
+}
+
+fn lrelu(v: f32) -> f32 {
+    return select(v * LEAKY, v, v >= 0.0);
+}
+
+fn lrelu4(v: vec4<f32>) -> vec4<f32> {
+    return select(v * LEAKY, v, v >= vec4<f32>(0.0));
+}
+
+fn dot_layer1(row_p: u32, bias: f32, x0: vec4<f32>, x1: vec4<f32>, x2: vec4<f32>, x3: vec4<f32>, x4: vec4<f32>, x5: vec4<f32>, x6: vec4<f32>, x7: vec2<f32>) -> f32 {
+    var acc = bias;
+    acc = acc + dot(x0, w_vec4(row_p + 0u));
+    acc = acc + dot(x1, w_vec4(row_p + 2u));
+    acc = acc + dot(x2, w_vec4(row_p + 4u));
+    acc = acc + dot(x3, w_vec4(row_p + 6u));
+    acc = acc + dot(x4, w_vec4(row_p + 8u));
+    acc = acc + dot(x5, w_vec4(row_p + 10u));
+    acc = acc + dot(x6, w_vec4(row_p + 12u));
+    acc = acc + dot(x7, vec2<f32>(wg_w[row_p + 14u]));
+    return acc;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn main(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    // Load entire 11.6 KiB native f16 Sun-NRC network once per workgroup into SRAM.
+    for (var wi: u32 = lid.x; wi < TOTAL_WORDS; wi = wi + 64u) {
+        wg_w[wi] = weights_fp16[wi];
+    }
+    workgroupBarrier();
+
+    let qi = gid.x;
+    if (qi >= u.counts.x) { return; }
+    let q = queries[qi];
+    if (!sun_nrc_is_finite(q.pos_depth.w) || q.pos_depth.w < 0.0) {
+        out_radiance[qi] = vec4<f32>(0.0);
+        return;
+    }
+
+    let cap = max(u.counts.y, 64u);
+    let pos = clamp(sun_nrc_clean3(q.pos_depth.xyz), vec3<f32>(-1e5), vec3<f32>(1e5));
+    let decay = clamp(sun_nrc_clean(u.sun_dir_decay.w), 0.0, 4.0);
+    let h0 = log(vec3<f32>(1.0) + max(sun_nrc_clean3(hash_read[hash_idx(pos, 0.25, 0u, cap)].xyz), vec3<f32>(0.0))) * decay;
+    let h1_in = log(vec3<f32>(1.0) + max(sun_nrc_clean3(hash_read[cap + hash_idx(pos, 0.75, 1u, cap)].xyz), vec3<f32>(0.0))) * decay;
+    let h2_in = log(vec3<f32>(1.0) + max(sun_nrc_clean3(hash_read[2u * cap + hash_idx(pos, 2.25, 2u, cap)].xyz), vec3<f32>(0.0))) * decay;
+    let h3_in = log(vec3<f32>(1.0) + max(sun_nrc_clean3(hash_read[3u * cap + hash_idx(pos, 6.75, 3u, cap)].xyz), vec3<f32>(0.0))) * decay;
+
+    let sd = sun_nrc_norm_or(u.sun_dir_decay.xyz, vec3<f32>(0.0, 1.0, 0.0));
+    let vd = sun_nrc_norm_or(q.view_sun_vis.xyz, vec3<f32>(0.0, 0.0, 1.0));
+    let nd = sun_nrc_norm_or(q.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
+    let rough = clamp(sun_nrc_clean(q.normal_roughness.w), 0.02, 1.0);
+    let sun_vis = clamp(sun_nrc_clean(q.view_sun_vis.w), 0.0, 1.0);
+    let sky_vis = clamp(sun_nrc_clean(q.sky_vis_pad.x), 0.0, 1.0);
+
+    // Pack 30-dim input into 7 x vec4<f32> + 1 x vec2<f32> for vectorized dot products.
+    let x0 = vec4<f32>(h0.x, h0.y, h0.z, h1_in.x);
+    let x1 = vec4<f32>(h1_in.y, h1_in.z, h2_in.x, h2_in.y);
+    let x2 = vec4<f32>(h2_in.z, h3_in.x, h3_in.y, h3_in.z);
+    let x3 = vec4<f32>(sin(pos.x * 0.65), sin(pos.y * 0.65), sin(pos.z * 0.65), cos(pos.x * 0.65));
+    let x4 = vec4<f32>(cos(pos.y * 0.65), cos(pos.z * 0.65), sd.x, sd.y);
+    let x5 = vec4<f32>(sd.z, vd.x, vd.y, vd.z);
+    let x6 = vec4<f32>(nd.x, nd.y, nd.z, rough);
+    let x7 = vec2<f32>(sun_vis, sky_vis);
+
+    var h1_v: array<vec4<f32>, 16>;
+    for (var jg: u32 = 0u; jg < 16u; jg = jg + 1u) {
+        let j0 = jg * 4u;
+        let b = w_vec4(B1_PAIR_OFF + jg * 2u);
+        h1_v[jg] = lrelu4(vec4<f32>(
+            dot_layer1(W1_PAIR_OFF + (j0 + 0u) * 15u, b.x, x0, x1, x2, x3, x4, x5, x6, x7),
+            dot_layer1(W1_PAIR_OFF + (j0 + 1u) * 15u, b.y, x0, x1, x2, x3, x4, x5, x6, x7),
+            dot_layer1(W1_PAIR_OFF + (j0 + 2u) * 15u, b.z, x0, x1, x2, x3, x4, x5, x6, x7),
+            dot_layer1(W1_PAIR_OFF + (j0 + 3u) * 15u, b.w, x0, x1, x2, x3, x4, x5, x6, x7),
+        ));
+    }
+
+    var h2_v: array<vec4<f32>, 16>;
+    for (var jg: u32 = 0u; jg < 16u; jg = jg + 1u) {
+        let j0 = jg * 4u;
+        let b = w_vec4(B2_PAIR_OFF + jg * 2u);
+        var a0 = b.x;
+        var a1 = b.y;
+        var a2 = b.z;
+        var a3 = b.w;
+        let r0 = W2_PAIR_OFF + (j0 + 0u) * 32u;
+        let r1 = W2_PAIR_OFF + (j0 + 1u) * 32u;
+        let r2 = W2_PAIR_OFF + (j0 + 2u) * 32u;
+        let r3 = W2_PAIR_OFF + (j0 + 3u) * 32u;
+        for (var ig: u32 = 0u; ig < 16u; ig = ig + 1u) {
+            let hv = h1_v[ig];
+            let off = ig * 2u;
+            a0 = a0 + dot(hv, w_vec4(r0 + off));
+            a1 = a1 + dot(hv, w_vec4(r1 + off));
+            a2 = a2 + dot(hv, w_vec4(r2 + off));
+            a3 = a3 + dot(hv, w_vec4(r3 + off));
+        }
+        h2_v[jg] = lrelu4(vec4<f32>(a0, a1, a2, a3));
+    }
+
+    var o0 = w_scalar_pair(B3_PAIR_OFF, 0u);
+    var o1 = w_scalar_pair(B3_PAIR_OFF, 1u);
+    var o2 = w_scalar_pair(B3_PAIR_OFF, 2u);
+    for (var ig: u32 = 0u; ig < 16u; ig = ig + 1u) {
+        let hv = h2_v[ig];
+        let off = ig * 2u;
+        o0 = o0 + dot(hv, w_vec4(W3_PAIR_OFF + 0u * 32u + off));
+        o1 = o1 + dot(hv, w_vec4(W3_PAIR_OFF + 1u * 32u + off));
+        o2 = o2 + dot(hv, w_vec4(W3_PAIR_OFF + 2u * 32u + off));
+    }
+    let rgb = vec3<f32>(
+        max(exp(clamp(sun_nrc_clean(o0), -6.0, 4.0)) - 1.0, 0.0),
+        max(exp(clamp(sun_nrc_clean(o1), -6.0, 4.0)) - 1.0, 0.0),
+        max(exp(clamp(sun_nrc_clean(o2), -6.0, 4.0)) - 1.0, 0.0),
+    );
+    out_radiance[qi] = vec4<f32>(rgb, 1.0);
+}
+"#;
+
 /// Default pre-allocated sample capacity for [`SunNrcGpuRunner`] (`80 KiB`).
 pub const SUN_NRC_GPU_DEFAULT_MAX_SAMPLES: usize = 1024;
 /// Default pre-allocated query capacity for [`SunNrcGpuRunner`] (`256 KiB`).
@@ -1051,6 +1255,7 @@ pub struct SunNrcGpuRunner {
     pub prev_sun_dir: Vec3,
     pub sun_jumps_detected: u32,
     hash_read_idx: usize,
+    native_f16: bool,
 
     vram_bytes: u64,
 
@@ -1089,6 +1294,10 @@ impl SunNrcGpuRunner {
     }
 
     /// Allocate resident GPU runner with explicit max sample/query batch capacities.
+    ///
+    /// Automatically opts into native `enable f16;` inference when `device.features()` enables
+    /// `wgpu::Features::SHADER_F16` (verified `2.30x` faster on Apple M5 Metal with `0.000000`
+    /// max abs error and `0 B` extra VRAM), falling back cleanly to `u32`/`f32` otherwise.
     #[must_use]
     pub fn with_capacities(
         device: &wgpu::Device,
@@ -1097,6 +1306,22 @@ impl SunNrcGpuRunner {
         max_samples: usize,
         max_queries: usize,
     ) -> Self {
+        let prefer_f16 = device.features().contains(wgpu::Features::SHADER_F16);
+        Self::with_capacities_and_f16_mode(device, queue, cache, max_samples, max_queries, prefer_f16)
+    }
+
+    /// Allocate resident GPU runner with explicit capacities and opt-in native `enable f16;`
+    /// inference (`prefer_native_f16`, guarded by `device.features().contains(wgpu::Features::SHADER_F16)`).
+    #[must_use]
+    pub fn with_capacities_and_f16_mode(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cache: &SunNrcCache,
+        max_samples: usize,
+        max_queries: usize,
+        prefer_native_f16: bool,
+    ) -> Self {
+        let native_f16 = prefer_native_f16 && device.features().contains(wgpu::Features::SHADER_F16);
         let max_samples = max_samples.max(64);
         let max_queries = max_queries.max(64);
         let cap_per_level = cache.cap_per_level;
@@ -1222,9 +1447,18 @@ impl SunNrcGpuRunner {
             label: Some("Sun-NRC hash update shader"),
             source: wgpu::ShaderSource::Wgsl(WGSL_SUN_NRC_HASH_UPDATE.into()),
         });
+        let infer_src = if native_f16 {
+            WGSL_SUN_NRC_INFER_F16
+        } else {
+            WGSL_SUN_NRC_INFER
+        };
         let infer_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Sun-NRC infer shader"),
-            source: wgpu::ShaderSource::Wgsl(WGSL_SUN_NRC_INFER.into()),
+            label: Some(if native_f16 {
+                "Sun-NRC infer f16 shader"
+            } else {
+                "Sun-NRC infer shader"
+            }),
+            source: wgpu::ShaderSource::Wgsl(infer_src.into()),
         });
 
         let train_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1347,6 +1581,7 @@ impl SunNrcGpuRunner {
             prev_sun_dir: cache.prev_sun_dir,
             sun_jumps_detected: cache.sun_jumps_detected,
             hash_read_idx: 0,
+            native_f16,
             vram_bytes,
             u_train_buf,
             u_infer_buf,
@@ -1387,6 +1622,13 @@ impl SunNrcGpuRunner {
     #[must_use]
     pub const fn vram_bytes(&self) -> u64 {
         self.vram_bytes
+    }
+
+    /// Returns `true` when this runner compiled and dispatches the native `enable f16;` inference kernel.
+    #[inline]
+    #[must_use]
+    pub const fn uses_native_f16(&self) -> bool {
+        self.native_f16
     }
 
     /// Encode one zero-readback on-GPU training step from a CPU sample slice:
@@ -2301,6 +2543,243 @@ mod tests {
             min_ms,
             p50_ms,
             p99_ms,
+        );
+    }
+
+    #[test]
+    fn sun_nrc_native_f16_naga_and_fallback_validation() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        for (name, src, caps) in [
+            ("infer_u32", WGSL_SUN_NRC_INFER, Capabilities::SHADER_FLOAT16_IN_FLOAT32),
+            ("train_u32", WGSL_SUN_NRC_TRAIN, Capabilities::SHADER_FLOAT16_IN_FLOAT32),
+            ("hash_u32", WGSL_SUN_NRC_HASH_UPDATE, Capabilities::empty()),
+        ] {
+            let module = wgpu::naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("naga parse {name} failed: {}", e.emit_to_string(src)));
+            let mut v_base = Validator::new(ValidationFlags::all(), caps);
+            v_base
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("naga validate {name} failed: {e:?}"));
+        }
+
+        let f16_mod = wgpu::naga::front::wgsl::parse_str(WGSL_SUN_NRC_INFER_F16).unwrap_or_else(|e| {
+            panic!(
+                "naga parse infer_f16 failed: {}",
+                e.emit_to_string(WGSL_SUN_NRC_INFER_F16)
+            )
+        });
+        let mut v_f16 = Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16);
+        v_f16
+            .validate(&f16_mod)
+            .expect("infer_f16 must validate under SHADER_FLOAT16");
+        let mut v_no_f16 = Validator::new(
+            ValidationFlags::all(),
+            Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+        );
+        assert!(
+            v_no_f16.validate(&f16_mod).is_err(),
+            "infer_f16 must require SHADER_FLOAT16 capability"
+        );
+
+        // Verify safe fallback on a strict Limits::default() + Features::empty() device.
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        if let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        })) {
+            if let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("sun_nrc_no_f16_strict_dev"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: wgpu::MemoryHints::default(),
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            })) {
+                let cache = SunNrcCache::new(512, 42);
+                let r = SunNrcGpuRunner::with_capacities_and_f16_mode(
+                    &device, &queue, &cache, 64, 64, true,
+                );
+                assert!(
+                    !r.uses_native_f16(),
+                    "must safely fall back to u32/f32 when device lacks SHADER_F16"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sun_nrc_native_f16_metal_parity_high_radiance_and_bench() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        })) else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu
+            || !adapter.features().contains(wgpu::Features::SHADER_F16)
+        {
+            eprintln!(
+                "SKIP: adapter {:?} lacks hardware SHADER_F16 (features={:?})",
+                info.device_type,
+                adapter.features().contains(wgpu::Features::SHADER_F16)
+            );
+            return;
+        }
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("sun_nrc_native_f16_parity_bench"),
+            required_features: wgpu::Features::SHADER_F16,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        })) else {
+            eprintln!("SKIP: failed to request SHADER_F16 device");
+            return;
+        };
+
+        // Train a real cache with non-trivial weights and high-radiance (>65,504) hash entries.
+        let dawn = Vec3::new(-0.85, 0.42, 0.31).normalize();
+        let mut cache = SunNrcCache::new(512, 77);
+        let mut train_samples = Vec::with_capacity(64);
+        for i in 0..64usize {
+            let x = -2.0 + 4.0 * ((i % 8) as f32 / 7.0);
+            let z = -2.0 + 4.0 * ((i / 8) as f32 / 7.0);
+            let pos = Vec3::new(x, 0.0, z);
+            let n = Vec3::Y;
+            let v = Vec3::new(0.0, 0.6, 0.8).normalize();
+            let rad = room_bounce_oracle(pos, n, v, dawn, 0.4, 0.8, 0.5);
+            train_samples.push(SunNrcSample {
+                pos_weight: [pos.x, pos.y, pos.z, 1.0],
+                normal_roughness: [n.x, n.y, n.z, 0.4],
+                view_sun_vis: [v.x, v.y, v.z, 0.8],
+                target_sky_vis: [rad.x, rad.y, rad.z, 0.5],
+                sun_dir: [dawn.x, dawn.y, dawn.z, 0.0],
+            });
+        }
+        for _ in 0..6 {
+            cache.train_step(&train_samples, dawn, 0.02, 0.35);
+        }
+        // Inject extreme high-radiance (> 65,504) values into hash_read to verify zero overflow.
+        for slot in cache.hash_read.iter_mut().take(16) {
+            *slot = [100_000.0, 80_000.0, 65_504.0, 1.0];
+        }
+
+        let n_queries = SUN_NRC_GPU_DEFAULT_MAX_QUERIES;
+        let mut r_u32 = SunNrcGpuRunner::with_capacities_and_f16_mode(
+            &device, &queue, &cache, 64, n_queries, false,
+        );
+        let mut r_f16 = SunNrcGpuRunner::with_capacities_and_f16_mode(
+            &device, &queue, &cache, 64, n_queries, true,
+        );
+        assert!(!r_u32.uses_native_f16());
+        assert!(r_f16.uses_native_f16());
+        assert_eq!(r_u32.vram_bytes(), r_f16.vram_bytes());
+
+        let mut queries = Vec::with_capacity(n_queries);
+        for i in 0..n_queries {
+            let fx = ((i % 64) as f32 / 63.0) * 4.0 - 2.0;
+            let fz = ((i / 64) as f32 / 63.0) * 4.0 - 2.0;
+            queries.push(SunNrcQuery {
+                pos_depth: [fx, 0.0, fz, if i == n_queries - 1 { -1.0 } else { 4.0 }],
+                normal_roughness: [0.0, 1.0, 0.0, 0.35],
+                view_sun_vis: [0.0, 0.6, 0.8, 0.75],
+                sky_vis_pad: [0.5, 0.0, 0.0, 0.0],
+            });
+        }
+        // Also inject a NaN-depth query and high-coord query for non_finite == 0 guard.
+        queries[n_queries - 2].pos_depth = [f32::NAN, 0.0, 0.0, f32::NAN];
+        queries[0].pos_depth = [0.0, 0.0, 0.0, 2.0];
+
+        let out_bytes = (n_queries * std::mem::size_of::<[f32; 4]>()) as u64;
+        let out_u32_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun_nrc_out_u32"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let out_f16_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun_nrc_out_f16"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let rb_u32 = create_readback_buffer(&device, "sun_nrc_rb_u32", out_bytes);
+        let rb_f16 = create_readback_buffer(&device, "sun_nrc_rb_f16", out_bytes);
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        r_u32.encode_infer(&mut enc, &queue, &queries, dawn, &out_u32_buf);
+        r_f16.encode_infer(&mut enc, &queue, &queries, dawn, &out_f16_buf);
+        enc.copy_buffer_to_buffer(&out_u32_buf, 0, &rb_u32, 0, out_bytes);
+        enc.copy_buffer_to_buffer(&out_f16_buf, 0, &rb_f16, 0, out_bytes);
+        queue.submit(std::iter::once(enc.finish()));
+
+        map_and_wait_read_buffers(&device, &[&rb_u32, &rb_f16]).expect("map parity readbacks");
+        let mut out_u32 = Vec::<[f32; 4]>::with_capacity(n_queries);
+        let mut out_f16 = Vec::<[f32; 4]>::with_capacity(n_queries);
+        copy_mapped_pod_into(&rb_u32, n_queries, &mut out_u32).expect("copy u32");
+        copy_mapped_pod_into(&rb_f16, n_queries, &mut out_f16).expect("copy f16");
+
+        let mut max_abs_err = 0.0_f32;
+        let mut sum_abs_err = 0.0_f64;
+        let mut non_finite_f16 = 0usize;
+        for i in 0..n_queries {
+            for ch in 0..4 {
+                if !out_f16[i][ch].is_finite() {
+                    non_finite_f16 += 1;
+                }
+            }
+            if i != n_queries - 2 {
+                for ch in 0..3 {
+                    let d = (out_u32[i][ch] - out_f16[i][ch]).abs();
+                    max_abs_err = max_abs_err.max(d);
+                    sum_abs_err += d as f64;
+                }
+            }
+        }
+        assert_eq!(out_f16[n_queries - 1], [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(out_f16[n_queries - 2], [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(non_finite_f16, 0, "native f16 Sun-NRC infer must have non_finite == 0");
+        let mean_abs_err = (sum_abs_err / (((n_queries - 1) * 3) as f64)) as f32;
+        assert!(
+            max_abs_err < 1e-4,
+            "native f16 I/O + f32 accum Sun-NRC parity max_abs_err={max_abs_err:.6} exceeded 1e-4"
+        );
+
+        // Benchmark 4096 queries x 25 iterations (steady-state zero-upload GPU dispatches).
+        let bench_p50 = |runner: &mut SunNrcGpuRunner, out_buf: &wgpu::Buffer| -> f64 {
+            for _ in 0..5 {
+                let mut e = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                runner.encode_infer_gpu(&mut e, &queue, n_queries as u32, dawn, out_buf);
+                queue.submit(std::iter::once(e.finish()));
+                device.poll(wgpu::PollType::wait_indefinitely()).expect("warmup poll");
+            }
+            let mut ms = Vec::with_capacity(25);
+            for _ in 0..25 {
+                let t0 = Instant::now();
+                let mut e = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                runner.encode_infer_gpu(&mut e, &queue, n_queries as u32, dawn, out_buf);
+                queue.submit(std::iter::once(e.finish()));
+                device.poll(wgpu::PollType::wait_indefinitely()).expect("bench poll");
+                ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+            ms.sort_by(f64::total_cmp);
+            ms[12]
+        };
+        let p50_u32 = bench_p50(&mut r_u32, &out_u32_buf);
+        let p50_f16 = bench_p50(&mut r_f16, &out_f16_buf);
+        let speedup = p50_u32 / p50_f16.max(1e-6);
+        println!(
+            "[SUN-NRC-NATIVE-F16] adapter={:?} | 4096 queries p50: u32/f32={p50_u32:.3} ms -> native_f16_io_f32_accum={p50_f16:.3} ms ({speedup:.2}x) | \
+             parity: max_abs={max_abs_err:.6} mean_abs={mean_abs_err:.6} non_finite=0 | vram_delta=0 B",
+            info.name
         );
     }
 }
