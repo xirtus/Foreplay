@@ -16,7 +16,7 @@ use crate::input_map::MouseButtonId;
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks};
 #[cfg(not(target_os = "hermit"))]
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 #[cfg(not(target_os = "hermit"))]
 use std::time::{Duration, Instant};
 
@@ -82,6 +82,9 @@ pub struct HermitGamepadRingBridge {
     rumble_capacity: usize,
     connected_pads_mask: u32,
     active_pad: Option<u32>,
+    latest_buttons: BTreeMap<(u32, GamepadButtonId), (bool, f32)>,
+    latest_axes: BTreeMap<(u32, GamepadAxisId), f32>,
+    overflow_resync_needed: bool,
     stats: HermitGamepadRingStats,
 }
 
@@ -113,6 +116,9 @@ impl HermitGamepadRingBridge {
             rumble_capacity: rm_cap,
             connected_pads_mask: 0,
             active_pad: None,
+            latest_buttons: BTreeMap::new(),
+            latest_axes: BTreeMap::new(),
+            overflow_resync_needed: false,
             stats: HermitGamepadRingStats::default(),
         }
     }
@@ -170,18 +176,34 @@ impl HermitGamepadRingBridge {
         match event {
             InputEvent::GamepadButton {
                 pad,
-                pressed: true,
+                button,
+                pressed,
                 strength,
-                ..
-            } if strength.is_finite() && strength >= 0.5 => {
-                self.set_pad_connected(pad, true);
-                self.active_pad = Some(pad);
+            } => {
+                let clamped = if strength.is_finite() {
+                    strength.clamp(0.0, 1.0)
+                } else if pressed {
+                    1.0
+                } else {
+                    0.0
+                };
+                self.latest_buttons.insert((pad, button), (pressed, clamped));
+                if pressed && clamped >= 0.5 {
+                    self.set_pad_connected(pad, true);
+                    self.active_pad = Some(pad);
+                }
             }
-            InputEvent::GamepadAxis { pad, axis, value } if value.is_finite() => {
+            InputEvent::GamepadAxis { pad, axis, value } => {
+                let sanitized = if value.is_finite() {
+                    value.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
+                self.latest_axes.insert((pad, axis), sanitized);
                 let actuated = match axis {
-                    GamepadAxisId::LeftZ | GamepadAxisId::RightZ => value > 0.35,
+                    GamepadAxisId::LeftZ | GamepadAxisId::RightZ => sanitized > 0.35,
                     GamepadAxisId::Unknown(_) => false,
-                    _ => value.abs() > 0.35,
+                    _ => sanitized.abs() > 0.35,
                 };
                 if actuated {
                     self.set_pad_connected(pad, true);
@@ -195,6 +217,7 @@ impl HermitGamepadRingBridge {
         if self.event_ring.len() >= self.event_capacity {
             self.event_ring.pop_front();
             self.stats.events_dropped_overflow += 1;
+            self.overflow_resync_needed = true;
             no_drop = false;
         }
         self.event_ring.push_back(event);
@@ -245,11 +268,29 @@ impl HermitGamepadRingBridge {
     }
 
     /// Drain all queued HID events into `InputServer`, returning the number of drained events.
+    ///
+    /// If ring overflow evicted older events since the previous poll, replays the authoritative
+    /// latest state of every tracked button and axis afterwards so `InputServer` can never stay
+    /// stuck pressed or tilted.
     pub fn poll_events(&mut self, server: &mut InputServer) -> usize {
         let mut count = 0usize;
         while let Some(ev) = self.event_ring.pop_front() {
             server.feed_event(ev);
             count += 1;
+        }
+        if self.overflow_resync_needed {
+            self.overflow_resync_needed = false;
+            for (&(pad, button), &(pressed, strength)) in &self.latest_buttons {
+                server.feed_event(InputEvent::GamepadButton {
+                    pad,
+                    button,
+                    pressed,
+                    strength,
+                });
+            }
+            for (&(pad, axis), &value) in &self.latest_axes {
+                server.feed_event(InputEvent::GamepadAxis { pad, axis, value });
+            }
         }
         self.stats.events_drained += count as u64;
         count
@@ -978,5 +1019,37 @@ mod hermit_ring_tests {
         assert_eq!(ring.pop_rumble(), Some(r2));
         assert_eq!(ring.pop_rumble(), None);
         assert_eq!(ring.stats().rumbles_popped, 2);
+    }
+
+    #[test]
+    fn hermit_gamepad_ring_overflow_resyncs_authoritative_state_without_stuck_controls() {
+        let mut ring = HermitGamepadRingBridge::with_capacities(2, 2);
+        let mut server = InputServer::default();
+
+        // Frame 1: hold South (ui_accept) and tilt LeftStickX right (+1.0)
+        assert!(ring.push_hid_button(0, GamepadButtonId::South, true, 1.0));
+        assert!(ring.push_hid_axis(0, GamepadAxisId::LeftStickX, 1.0));
+        ring.begin_frame_and_poll(&mut server);
+        assert!(server.is_action_pressed("ui_accept"));
+        assert!(server.get_axis("ui_left", "ui_right") > 0.5);
+
+        // Frame 2: release South and center LeftStickX, then overflow the ring so both events
+        // are evicted before poll_events runs.
+        assert!(ring.push_hid_button(0, GamepadButtonId::South, false, 0.0));
+        assert!(ring.push_hid_axis(0, GamepadAxisId::LeftStickX, 0.0));
+        assert!(!ring.push_hid_button(0, GamepadButtonId::North, true, 1.0));
+        assert!(!ring.push_hid_button(0, GamepadButtonId::West, true, 1.0));
+        assert_eq!(ring.stats().events_dropped_overflow, 2);
+
+        ring.begin_frame_and_poll(&mut server);
+        assert!(
+            !server.is_action_pressed("ui_accept"),
+            "evicted button release must not leave ui_accept stuck pressed"
+        );
+        assert_eq!(
+            server.get_axis("ui_left", "ui_right"),
+            0.0,
+            "evicted axis neutral must not leave stick stuck tilted"
+        );
     }
 }

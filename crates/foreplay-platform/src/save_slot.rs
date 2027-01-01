@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 pub const MAX_PAYLOAD: usize = 8 * 1024 * 1024;
 const MAGIC: &[u8; 8] = b"FPSLOT\0\0";
@@ -180,6 +181,63 @@ fn decode(path: &Path, side: u64) -> io::Result<Option<Generation>> {
     Ok(decode_bytes(&bytes, side))
 }
 
+fn scan_storage_generations<S: SaveSlotStorage + ?Sized>(
+    storage: &S,
+    key_a: &str,
+    key_b: &str,
+) -> io::Result<Vec<Generation>> {
+    let mut any = false;
+    let mut valid = Vec::with_capacity(2);
+    for (side, key) in [(0u64, key_b), (1u64, key_a)] {
+        if let Some(bytes) = storage.read_entry(key)? {
+            any = true;
+            if let Some(g) = decode_bytes(&bytes, side) {
+                valid.push(g);
+            }
+        }
+    }
+    if any && valid.is_empty() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "no intact save generation",
+        ));
+    }
+    valid.sort_unstable_by_key(|g| std::cmp::Reverse(g.revision));
+    Ok(valid)
+}
+
+/// Execute an atomic compare-and-publish across `key_a` (odd revisions) and `key_b` (even
+/// revisions) on a single-owner or already-locked [`SaveSlotStorage`].
+pub fn compare_and_publish_in_storage<S: SaveSlotStorage + ?Sized>(
+    storage: &mut S,
+    key_a: &str,
+    key_b: &str,
+    expected_revision: u64,
+    payload: &[u8],
+) -> io::Result<u64> {
+    if payload.len() > MAX_PAYLOAD {
+        return Err(invalid("save exceeds 8 MiB"));
+    }
+    let head = scan_storage_generations(storage, key_a, key_b)?
+        .first()
+        .map_or(0, |g| g.revision);
+    if head != expected_revision {
+        return Err(io::Error::new(
+            ErrorKind::AlreadyExists,
+            "stale save revision",
+        ));
+    }
+    let next = head
+        .checked_add(1)
+        .ok_or_else(|| invalid("save revision exhausted"))?;
+    let mut envelope = Vec::with_capacity(HEADER + payload.len());
+    envelope.extend_from_slice(&header(next, payload));
+    envelope.extend_from_slice(payload);
+    let key = if next.is_multiple_of(2) { key_b } else { key_a };
+    storage.write_entry(key, &envelope)?;
+    Ok(next)
+}
+
 /// Abstract storage backend for compare-and-publish save slots on non-desktop targets
 /// (`wasm32` / browser VFS, `sexos-userspace` VFS, or deterministic in-memory stores).
 pub trait SaveSlotStorage {
@@ -189,7 +247,77 @@ pub trait SaveSlotStorage {
     fn write_entry(&mut self, key: &str, bytes: &[u8]) -> io::Result<()>;
     /// Remove `key` if present.
     fn remove_entry(&mut self, key: &str) -> io::Result<()>;
+
+    /// Atomically scan `key_a` / `key_b`, verify the newest intact revision equals
+    /// `expected_revision`, and publish `payload` into the older generation slot.
+    ///
+    /// Shared/concurrent backends (e.g. [`SharedInMemorySaveStorage`], `Arc<Mutex<S>>`,
+    /// IndexedDB readwrite transactions, or SexOS VFS locks) MUST hold their transaction or lock
+    /// across both scan and write so two concurrent writers never both succeed for the same
+    /// `expected_revision`.
+    fn compare_and_publish(
+        &mut self,
+        key_a: &str,
+        key_b: &str,
+        expected_revision: u64,
+        payload: &[u8],
+    ) -> io::Result<u64> {
+        compare_and_publish_in_storage(self, key_a, key_b, expected_revision, payload)
+    }
+
+    /// Atomically read both generation slots under the backend's lock/transaction so concurrent
+    /// writers cannot observe torn A/B snapshots.
+    fn read_generations(&self, key_a: &str, key_b: &str) -> io::Result<Vec<Generation>> {
+        scan_storage_generations(self, key_a, key_b)
+    }
 }
+
+impl<S: SaveSlotStorage> SaveSlotStorage for Arc<Mutex<S>> {
+    fn read_entry(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        let guard = self
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.read_entry(key)
+    }
+
+    fn write_entry(&mut self, key: &str, bytes: &[u8]) -> io::Result<()> {
+        let mut guard = self
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.write_entry(key, bytes)
+    }
+
+    fn remove_entry(&mut self, key: &str) -> io::Result<()> {
+        let mut guard = self
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove_entry(key)
+    }
+
+    fn compare_and_publish(
+        &mut self,
+        key_a: &str,
+        key_b: &str,
+        expected_revision: u64,
+        payload: &[u8],
+    ) -> io::Result<u64> {
+        let mut guard = self
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.compare_and_publish(key_a, key_b, expected_revision, payload)
+    }
+
+    fn read_generations(&self, key_a: &str, key_b: &str) -> io::Result<Vec<Generation>> {
+        let guard = self
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.read_generations(key_a, key_b)
+    }
+}
+
+/// Thread-safe shared handle to an [`InMemorySaveStorage`] with atomic compare-and-publish across
+/// multiple [`VfsSaveSlot`] instances.
+pub type SharedInMemorySaveStorage = Arc<Mutex<InMemorySaveStorage>>;
 
 /// Deterministic in-memory [`SaveSlotStorage`] with optional byte quota enforcement.
 ///
@@ -315,49 +443,19 @@ impl<S: SaveSlotStorage> VfsSaveSlot<S> {
     /// Return valid generations newest-first. Returns `Ok(vec![])` when empty, or
     /// `Err(ErrorKind::InvalidData)` when entries exist but none pass CRC-32 verification.
     pub fn candidates(&self) -> io::Result<Vec<Generation>> {
-        let mut any = false;
-        let mut valid = Vec::with_capacity(2);
-        for side in 0..2 {
-            let key = self.generation_key(side);
-            if let Some(bytes) = self.storage.read_entry(&key)? {
-                any = true;
-                if let Some(g) = decode_bytes(&bytes, side) {
-                    valid.push(g);
-                }
-            }
-        }
-        if any && valid.is_empty() {
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                "no intact save generation",
-            ));
-        }
-        valid.sort_unstable_by_key(|g| std::cmp::Reverse(g.revision));
-        Ok(valid)
+        let key_a = self.generation_key(1);
+        let key_b = self.generation_key(0);
+        self.storage.read_generations(&key_a, &key_b)
     }
 
-    /// Compare against `expected_revision` (zero if empty) and publish `payload` into the older
-    /// A/B generation slot. Returns `Err(ErrorKind::AlreadyExists)` on stale revisions.
+    /// Compare against `expected_revision` (zero if empty) and atomically publish `payload` into
+    /// the older A/B generation slot via [`SaveSlotStorage::compare_and_publish`]. Returns
+    /// `Err(ErrorKind::AlreadyExists)` on stale revisions.
     pub fn publish(&mut self, expected_revision: u64, payload: &[u8]) -> io::Result<u64> {
-        if payload.len() > MAX_PAYLOAD {
-            return Err(invalid("save exceeds 8 MiB"));
-        }
-        let head = self.candidates()?.first().map_or(0, |g| g.revision);
-        if head != expected_revision {
-            return Err(io::Error::new(
-                ErrorKind::AlreadyExists,
-                "stale save revision",
-            ));
-        }
-        let next = head
-            .checked_add(1)
-            .ok_or_else(|| invalid("save revision exhausted"))?;
-        let mut envelope = Vec::with_capacity(HEADER + payload.len());
-        envelope.extend_from_slice(&header(next, payload));
-        envelope.extend_from_slice(payload);
-        let key = self.generation_key(next);
-        self.storage.write_entry(&key, &envelope)?;
-        Ok(next)
+        let key_a = self.generation_key(1);
+        let key_b = self.generation_key(0);
+        self.storage
+            .compare_and_publish(&key_a, &key_b, expected_revision, payload)
     }
 }
 
@@ -836,5 +934,46 @@ mod vfs_tests {
         let after = bounded.candidates().unwrap();
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].payload, b"small");
+    }
+
+    #[test]
+    fn vfs_save_slot_concurrent_shared_backend_allows_exactly_one_winner() {
+        let shared: SharedInMemorySaveStorage = Arc::new(Mutex::new(InMemorySaveStorage::new()));
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        let results: Vec<io::Result<u64>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4usize)
+                .map(|worker_id| {
+                    let backend = Arc::clone(&shared);
+                    let gate = Arc::clone(&barrier);
+                    scope.spawn(move || {
+                        let mut slot = VfsSaveSlot::new("fernbank", "shared", backend).unwrap();
+                        gate.wait();
+                        slot.publish(0, format!("writer-{worker_id}").as_bytes())
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+
+        let winners: Vec<u64> = results
+            .iter()
+            .filter_map(|res| res.as_ref().ok().copied())
+            .collect();
+        let stale_count = results
+            .iter()
+            .filter(|res| {
+                res.as_ref()
+                    .err()
+                    .is_some_and(|e| e.kind() == ErrorKind::AlreadyExists)
+            })
+            .count();
+
+        assert_eq!(winners, vec![1], "exactly one concurrent writer may win rev 1");
+        assert_eq!(stale_count, 3, "all losing concurrent writers must see AlreadyExists");
+
+        let observer = VfsSaveSlot::new("fernbank", "shared", shared).unwrap();
+        let heads = observer.candidates().unwrap();
+        assert_eq!(heads.len(), 1);
+        assert_eq!(heads[0].revision, 1);
     }
 }
