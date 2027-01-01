@@ -4707,6 +4707,28 @@ impl QuarterFieldScratchBuffers {
             + sum(&self.readback_buf)
     }
 
+    fn ensure_quarter_intermediate_targets(
+        &mut self,
+        device: &wgpu::Device,
+        q_bytes: u64,
+    ) {
+        if self.q_rad_buf.is_none() || self.q_cap_bytes < q_bytes {
+            self.q_rad_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_q_rad"),
+                size: q_bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }));
+            self.q_geom_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("soma_q_geom"),
+                size: q_bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }));
+            self.q_cap_bytes = q_bytes;
+        }
+    }
+
     fn ensure_quarter_targets(
         &mut self,
         device: &wgpu::Device,
@@ -4724,22 +4746,7 @@ impl QuarterFieldScratchBuffers {
             })
         });
         queue.write_buffer(u_buf, 0, bytemuck::bytes_of(uniforms));
-
-        if self.q_rad_buf.is_none() || self.q_cap_bytes < q_bytes {
-            self.q_rad_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("soma_q_rad"),
-                size: q_bytes,
-                usage: wgpu::BufferUsages::STORAGE,
-                mapped_at_creation: false,
-            }));
-            self.q_geom_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("soma_q_geom"),
-                size: q_bytes,
-                usage: wgpu::BufferUsages::STORAGE,
-                mapped_at_creation: false,
-            }));
-            self.q_cap_bytes = q_bytes;
-        }
+        self.ensure_quarter_intermediate_targets(device, q_bytes);
     }
 }
 
@@ -4889,14 +4896,15 @@ impl SomaJepaQuarterFieldGpuRunner {
 
     /// Zero-readback GPU-resident two-pass encode onto caller-owned GPU buffers.
     ///
-    /// Allocates/reuses ONLY the compact `1/4`-res `q_rad`/`q_geom` + uniform buffers (skipping
-    /// full-res internal `surfaces`, `hdr_io`, and `readback` buffers completely) with zero CPU
-    /// readbacks and zero `Vec` allocations.
+    /// Allocates/reuses ONLY the compact `1/4`-res `q_rad`/`q_geom` targets (skipping full-res
+    /// internal `surfaces`, `hdr_io`, and `readback` buffers completely) and binds an immutable
+    /// per-dispatch uniform buffer so multiple dispatches recorded into the same `CommandEncoder`
+    /// before `queue.submit` remain strictly isolated with zero CPU readbacks and zero `Vec` allocs.
     #[allow(clippy::too_many_arguments)]
     pub fn encode_packed_quarter_and_upsample_external(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        _queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         grid_buf: &wgpu::Buffer,
         handbook_buf: &wgpu::Buffer,
@@ -4915,8 +4923,14 @@ impl SomaJepaQuarterFieldGpuRunner {
         }
         let q_bytes = (qw as u64) * (qh as u64) * (size_of::<[f32; 4]>() as u64);
         self.scratch
-            .ensure_quarter_targets(device, queue, &uniforms, q_bytes);
-        let u_buf = self.scratch.u_buf.as_ref().expect("allocated above");
+            .ensure_quarter_intermediate_targets(device, q_bytes);
+        // Per-dispatch immutable uniform buffer guarantees multiple encodes into one
+        // CommandEncoder before submit never clobber each other's uniforms.
+        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("soma_q_uniforms_dispatch"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
         let q_rad_buf = self.scratch.q_rad_buf.as_ref().expect("allocated above");
         let q_geom_buf = self.scratch.q_geom_buf.as_ref().expect("allocated above");
 
@@ -6779,24 +6793,78 @@ mod tests {
                 u_q,
             )
             .expect("external quarter field encode on strict WebGPU limits");
-        let expected_ext_vram = (size_of::<SomaQuarterFieldUniforms>() as u64)
-            + 2 * (qw as u64) * (qh as u64) * (size_of::<[f32; 4]>() as u64);
+        let expected_ext_vram = 2 * (qw as u64) * (qh as u64) * (size_of::<[f32; 4]>() as u64);
         assert_eq!(
             q_ext.resident_vram_bytes(),
             expected_ext_vram,
-            "external quarter runner must allocate ONLY uniform + 1/4-res q_rad/q_geom"
+            "external quarter runner must allocate ONLY 1/4-res q_rad/q_geom"
         );
+        // Regression test (#85): encode a SECOND distinct dispatch into the SAME CommandEncoder
+        // before submit and verify both dispatches observe their own uniforms bit-for-bit.
+        let u_q_b = SomaQuarterFieldUniforms::new(
+            w,
+            h,
+            handbook.occluders.len() as u32,
+            sun_dir,
+            [0.25, 0.12, 0.04],
+            [0.42, 0.31, 0.19],
+            true,
+            true,
+            SomaIndirectGainCalibration {
+                indirect_gain: 2.25,
+                ..SomaIndirectGainCalibration::default()
+            },
+        );
+        let hdr_buf_b = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_q_hdr_b"),
+            contents: bytemuck::cast_slice(&hdr_in),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let rb_hdr_b = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ext_q_rb_b"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        q_ext
+            .encode_packed_quarter_and_upsample_external(
+                &device,
+                &queue,
+                &mut enc_q,
+                &grid_buf,
+                &hb_buf,
+                &surf_buf,
+                &hdr_buf_b,
+                u_q_b,
+            )
+            .expect("second external quarter field encode in same CommandEncoder");
+        assert_eq!(q_ext.resident_vram_bytes(), expected_ext_vram);
         enc_q.copy_buffer_to_buffer(&hdr_buf, 0, &rb_hdr, 0, hdr_bytes);
+        enc_q.copy_buffer_to_buffer(&hdr_buf_b, 0, &rb_hdr_b, 0, hdr_bytes);
         queue.submit(Some(enc_q.finish()));
 
         let mut ext_hdr_out: Vec<[f32; 4]> = Vec::with_capacity(hdr_in.len());
         map_readback_buffer_into(&device, &rb_hdr, hdr_bytes, &mut ext_hdr_out)
-            .expect("strict device quarter field readback");
+            .expect("strict device quarter field readback A");
+        let mut ext_hdr_out_b: Vec<[f32; 4]> = Vec::with_capacity(hdr_in.len());
+        map_readback_buffer_into(&device, &rb_hdr_b, hdr_bytes, &mut ext_hdr_out_b)
+            .expect("strict device quarter field readback B");
         assert_eq!(ext_hdr_out.len(), hdr_in.len());
+        assert_eq!(ext_hdr_out_b.len(), hdr_in.len());
+        assert_ne!(
+            bytemuck::cast_slice::<_, u8>(&ext_hdr_out),
+            bytemuck::cast_slice::<_, u8>(&ext_hdr_out_b),
+            "two distinct dispatches in one CommandEncoder must not overwrite each other's uniforms"
+        );
         assert_eq!(
             ext_hdr_out.iter().flat_map(|p| p.iter()).filter(|v| !v.is_finite()).count(),
             0,
-            "quarter field output must have non_finite == 0"
+            "quarter field output A must have non_finite == 0"
+        );
+        assert_eq!(
+            ext_hdr_out_b.iter().flat_map(|p| p.iter()).filter(|v| !v.is_finite()).count(),
+            0,
+            "quarter field output B must have non_finite == 0"
         );
 
         // 3. Verify lazy upgrade + zero per-frame Vec reallocation + bit-exact parity on WgpuRenderDevice.
@@ -6834,6 +6902,9 @@ mod tests {
             let ref_hdr = q_std
                 .try_dispatch_packed_quarter_and_upsample(&gpu, &grid, &handbook, &surfaces, &hdr_in, u_q)
                 .expect("quarter std");
+            let ref_hdr_b = q_std
+                .try_dispatch_packed_quarter_and_upsample(&gpu, &grid, &handbook, &surfaces, &hdr_in, u_q_b)
+                .expect("quarter std B");
             let mut buf_hdr = Vec::with_capacity(hdr_in.len());
             let hptr0 = buf_hdr.as_ptr();
             let hcap0 = buf_hdr.capacity();
@@ -6844,6 +6915,7 @@ mod tests {
             assert_eq!(buf_hdr.capacity(), hcap0);
             assert_eq!(bytemuck::cast_slice::<_, u8>(&buf_hdr), bytemuck::cast_slice::<_, u8>(&ref_hdr));
             assert_eq!(bytemuck::cast_slice::<_, u8>(&ext_hdr_out), bytemuck::cast_slice::<_, u8>(&ref_hdr));
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&ext_hdr_out_b), bytemuck::cast_slice::<_, u8>(&ref_hdr_b));
             let q_vram_1 = q_lazy.resident_vram_bytes();
             assert!(
                 q_vram_1 > expected_ext_vram,
