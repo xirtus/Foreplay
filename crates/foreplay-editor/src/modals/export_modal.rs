@@ -212,6 +212,24 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     });
 }
 
+fn is_executable_bundle_artifact(target: ExportTarget, bundle_rel: &str) -> bool {
+    match target {
+        ExportTarget::LinuxSteamDeckX64 => {
+            matches!(bundle_rel, "game.x86_64" | "launch.sh" | "foreplay_runner")
+        }
+        ExportTarget::MacOsAppBundle => {
+            bundle_rel.ends_with("/Contents/MacOS/launcher")
+                || bundle_rel.ends_with("/Contents/MacOS/foreplay_mac")
+        }
+        ExportTarget::SexOsPackage => {
+            bundle_rel == "game.bin" || bundle_rel.ends_with(".sexpkg.bin")
+        }
+        ExportTarget::WindowsX64
+        | ExportTarget::WebGpuBrowserUrl
+        | ExportTarget::ThreeJsWebProject => false,
+    }
+}
+
 /// Executes release export using `foreplay_export::ProjectExporter` and `FpckArchive`,
 /// atomically writing the resulting archive or release bundle files to disk.
 pub fn run_real_export(app: &mut ForeplayEditorApp, full_binary: bool) {
@@ -379,7 +397,10 @@ pub fn run_real_export(app: &mut ForeplayEditorApp, full_binary: bool) {
                             break;
                         }
                         let dest = bundle_dir.join(rel);
-                        if let Err(err) = crate::atomic_write_bytes(&dest, data) {
+                        let executable = is_executable_bundle_artifact(target, bundle_rel);
+                        if let Err(err) =
+                            crate::atomic_write_bytes_with_mode(&dest, data, executable)
+                        {
                             write_error = Some(format!(
                                 "Failed to write bundle file '{}': {err}",
                                 dest.display()

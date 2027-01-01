@@ -390,6 +390,18 @@ impl Viewport3dResidentState {
         app.persona_sandbox.live.revision.hash(&mut h);
         app.worldcraft.character_studio_lighting.hash(&mut h);
         (app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft).hash(&mut h);
+        // Keep selection out of the signature for ordinary scene nodes, while preserving
+        // invalidation for draw-item paths that still depend on selection.
+        selected_flora_tree(app).hash(&mut h);
+        let selected_polyamour_node = app.selected_node.filter(|id| {
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(id)
+                .is_some_and(node_uses_active_polyamour_override)
+        });
+        selected_polyamour_node.hash(&mut h);
         if let Some(drag) = &app.gizmo_drag {
             1u8.hash(&mut h);
             drag.node_id.hash(&mut h);
@@ -2765,14 +2777,7 @@ pub fn resolve_node_tri_mesh(
         }
     }
 
-    if app.selected_node == Some(node.id)
-        && (node.properties.contains_key("polyamour_sculpt_mesh_json")
-            || node.properties.contains_key("sop_dag_json")
-            || node.properties.contains_key("polyamour_geo_detail_json")
-            || node.properties.contains_key("polyamour_primitive")
-            || node.properties.contains_key("polyamour_ops")
-            || node.properties.contains_key("polyamour_polyops_v2"))
-    {
+    if app.selected_node == Some(node.id) && node_uses_active_polyamour_override(node) {
         return Some(
             crate::tabs::polyamour_model::evaluate_active_polyamour_mesh(app)
                 .mesh
@@ -3098,6 +3103,15 @@ fn get_vec3_prop(node: &foreplay_ir::IrNode, key: &str) -> Option<Vec3> {
         Some(IrValue::Vec3(v)) => Some(Vec3::new(v[0], v[1], v[2])),
         _ => None,
     }
+}
+
+fn node_uses_active_polyamour_override(node: &foreplay_ir::IrNode) -> bool {
+    node.properties.contains_key("polyamour_sculpt_mesh_json")
+        || node.properties.contains_key("sop_dag_json")
+        || node.properties.contains_key("polyamour_geo_detail_json")
+        || node.properties.contains_key("polyamour_primitive")
+        || node.properties.contains_key("polyamour_ops")
+        || node.properties.contains_key("polyamour_polyops_v2")
 }
 
 fn selected_flora_tree(app: &ForeplayEditorApp) -> bool {

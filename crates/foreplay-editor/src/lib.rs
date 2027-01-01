@@ -68,6 +68,17 @@ static ATOMIC_WRITE_NONCE: AtomicU64 = AtomicU64::new(0);
 
 /// Atomically writes `bytes` to `path` via a unique sibling temp file + `fs::rename`.
 pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    atomic_write_bytes_with_mode(path, bytes, false)
+}
+
+/// Atomically writes `bytes` to `path` via a unique sibling temp file + `fs::rename`.
+/// When `executable` is `true` on Unix, sets POSIX execute bits matching the file's read bits
+/// on the temporary file before renaming so destination artifacts are never exposed non-executable.
+pub(crate) fn atomic_write_bytes_with_mode(
+    path: &Path,
+    bytes: &[u8],
+    executable: bool,
+) -> Result<(), String> {
     if path.as_os_str().is_empty() {
         return Err("Destination path is empty".to_string());
     }
@@ -102,6 +113,17 @@ pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String
             .create_new(true)
             .open(&tmp_path)?;
         file.write_all(bytes)?;
+        #[cfg(unix)]
+        if executable {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = file.metadata()?.permissions();
+            let cur = perms.mode();
+            let exec_bits = (cur & 0o444) >> 2;
+            perms.set_mode(cur | exec_bits);
+            file.set_permissions(perms)?;
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
         file.sync_all()?;
         Ok(())
     })();
@@ -277,6 +299,43 @@ fn fnv1a_ir_value(hash: &mut u64, value: &IrValue) {
     }
 }
 
+fn fnv1a_ir_node(h: &mut u64, id: &NodeId, node: &IrNode) {
+    fnv1a_update(h, &id.index.to_le_bytes());
+    fnv1a_update(h, &id.generation.get().to_le_bytes());
+    fnv1a_str(h, &node.name);
+    fnv1a_str(h, &node.class_name);
+    match node.parent {
+        Some(p) => {
+            fnv1a_update(h, &[1]);
+            fnv1a_update(h, &p.index.to_le_bytes());
+            fnv1a_update(h, &p.generation.get().to_le_bytes());
+        }
+        None => fnv1a_update(h, &[0]),
+    }
+    match &node.instance_scene {
+        Some(inst) => {
+            fnv1a_update(h, &[1]);
+            fnv1a_str(h, inst);
+        }
+        None => fnv1a_update(h, &[0]),
+    }
+    fnv1a_update(h, &(node.groups.len() as u64).to_le_bytes());
+    for group in &node.groups {
+        fnv1a_str(h, group);
+    }
+    fnv1a_update(h, &(node.properties.len() as u64).to_le_bytes());
+    for (k, v) in &node.properties {
+        fnv1a_str(h, k);
+        fnv1a_ir_value(h, v);
+    }
+}
+
+fn ir_node_state_hash(id: &NodeId, node: &IrNode) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    fnv1a_ir_node(&mut h, id, node);
+    h
+}
+
 /// Computes a deterministic 64-bit FNV-1a digest over the full `IrScene` state
 /// (scene name, node IDs, names, classes, parents, groups, properties, connections, and feel overrides).
 #[must_use]
@@ -285,34 +344,7 @@ pub fn compute_scene_state_hash(scene: &IrScene) -> u64 {
     fnv1a_str(&mut h, &scene.name);
     fnv1a_update(&mut h, &(scene.nodes.len() as u64).to_le_bytes());
     for (id, node) in &scene.nodes {
-        fnv1a_update(&mut h, &id.index.to_le_bytes());
-        fnv1a_update(&mut h, &id.generation.get().to_le_bytes());
-        fnv1a_str(&mut h, &node.name);
-        fnv1a_str(&mut h, &node.class_name);
-        match node.parent {
-            Some(p) => {
-                fnv1a_update(&mut h, &[1]);
-                fnv1a_update(&mut h, &p.index.to_le_bytes());
-                fnv1a_update(&mut h, &p.generation.get().to_le_bytes());
-            }
-            None => fnv1a_update(&mut h, &[0]),
-        }
-        match &node.instance_scene {
-            Some(inst) => {
-                fnv1a_update(&mut h, &[1]);
-                fnv1a_str(&mut h, inst);
-            }
-            None => fnv1a_update(&mut h, &[0]),
-        }
-        fnv1a_update(&mut h, &(node.groups.len() as u64).to_le_bytes());
-        for group in &node.groups {
-            fnv1a_str(&mut h, group);
-        }
-        fnv1a_update(&mut h, &(node.properties.len() as u64).to_le_bytes());
-        for (k, v) in &node.properties {
-            fnv1a_str(&mut h, k);
-            fnv1a_ir_value(&mut h, v);
-        }
+        fnv1a_ir_node(&mut h, id, node);
     }
     fnv1a_update(&mut h, &(scene.connections.len() as u64).to_le_bytes());
     for conn in &scene.connections {
@@ -1425,6 +1457,7 @@ func _physics_process(delta: float) -> void:
 
     /// Advances 1 frame of live `GdVm` script simulation during PIE.
     pub fn step_pie_gdscript(&mut self) -> Result<(), String> {
+        let mut mutated = false;
         if self.active_vm.is_none()
             && let Ok(mut vm) = foreplay_gdscript::GdVm::from_source(&self.script_buffer)
         {
@@ -1434,7 +1467,11 @@ func _physics_process(delta: float) -> void:
             if let Some(target_id) = target_id
                 && let Some(node) = self.session.tree.active_scene.nodes.get_mut(&target_id)
             {
+                let before_hash = ir_node_state_hash(&target_id, node);
                 let _ = vm.ready(node);
+                if ir_node_state_hash(&target_id, node) != before_hash {
+                    mutated = true;
+                }
             }
             self.active_vm = Some(vm);
         }
@@ -1445,18 +1482,27 @@ func _physics_process(delta: float) -> void:
                 .or_else(|| self.session.tree.active_scene.nodes.keys().next().copied());
             if let Some(target_id) = target_id
                 && let Some(node) = self.session.tree.active_scene.nodes.get_mut(&target_id)
-                && let Ok(res) = vm.step_physics_process(1.0 / 60.0, node)
             {
-                for line in res.logs {
-                    self.log(LogLevel::Pie, format!("[PIE GdVm] {line}"));
+                let before_hash = ir_node_state_hash(&target_id, node);
+                let step_res = vm.step_physics_process(1.0 / 60.0, node);
+                if ir_node_state_hash(&target_id, node) != before_hash {
+                    mutated = true;
                 }
-                for (sig, args) in res.emitted_signals {
-                    self.log(
-                        LogLevel::Pie,
-                        format!("⚡ [PIE GdVm Signal] {sig}({args:?})"),
-                    );
+                if let Ok(res) = step_res {
+                    for line in res.logs {
+                        self.log(LogLevel::Pie, format!("[PIE GdVm] {line}"));
+                    }
+                    for (sig, args) in res.emitted_signals {
+                        self.log(
+                            LogLevel::Pie,
+                            format!("⚡ [PIE GdVm Signal] {sig}({args:?})"),
+                        );
+                    }
                 }
             }
+        }
+        if mutated {
+            self.scene_revision = self.scene_revision.wrapping_add(1);
         }
         Ok(())
     }
@@ -4103,5 +4149,250 @@ void fragment() {
         );
         assert_eq!(app.script_dock_cache.lsp_recompute_count, 1);
         assert_eq!(app.script_dock_cache.fscn_recompute_count, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn w20_k1_native_export_sets_executable_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut app = ForeplayEditorApp::new("NativeExportPermTest");
+        app.populate_starter_scene();
+        let dir = std::env::temp_dir().join(format!(
+            "foreplay_w20_k1_export_perm_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let elf_runner = dir.join("runner_elf64");
+        let mut elf = vec![0u8; 64];
+        elf[..5].copy_from_slice(b"\x7fELF\x02");
+        std::fs::write(&elf_runner, &elf).expect("write elf runner stub");
+
+        let macho_runner = dir.join("runner_macho64");
+        let mut macho = vec![0u8; 64];
+        macho[..4].copy_from_slice(b"\xcf\xfa\xed\xfe");
+        std::fs::write(&macho_runner, &macho).expect("write macho runner stub");
+
+        let assert_exec = |path: &Path, expected_exec: bool| {
+            let mode = std::fs::metadata(path)
+                .unwrap_or_else(|e| panic!("metadata failed for {}: {e}", path.display()))
+                .permissions()
+                .mode();
+            let is_exec = (mode & 0o100) != 0;
+            assert_eq!(
+                is_exec,
+                expected_exec,
+                "unexpected owner execute bit for {} (mode={mode:#o})",
+                path.display()
+            );
+            if !expected_exec {
+                assert_eq!(
+                    mode & 0o111,
+                    0,
+                    "data artifact {} must not have execute bits (mode={mode:#o})",
+                    path.display()
+                );
+            }
+        };
+
+        // 1. Linux / Steam Deck
+        let linux_dir = dir.join("linux");
+        app.export_modal_state.selected_preset =
+            crate::modals::export_modal::ExportPlatformPreset::LinuxSteamDeck;
+        app.export_modal_state.export_path = linux_dir.to_string_lossy().into_owned();
+        app.export_modal_state.runner_binary_path = elf_runner.to_string_lossy().into_owned();
+        crate::modals::export_modal::run_real_export(&mut app, true);
+        assert_exec(&linux_dir.join("game.x86_64"), true);
+        assert_exec(&linux_dir.join("launch.sh"), true);
+        assert_exec(&linux_dir.join("foreplay_runner"), true);
+        assert_exec(&linux_dir.join("game.fpck"), false);
+
+        // 2. macOS .app bundle
+        let mac_dir = dir.join("macos");
+        app.export_modal_state.selected_preset =
+            crate::modals::export_modal::ExportPlatformPreset::MacOsApp;
+        app.export_modal_state.export_path = mac_dir.to_string_lossy().into_owned();
+        app.export_modal_state.runner_binary_path = macho_runner.to_string_lossy().into_owned();
+        crate::modals::export_modal::run_real_export(&mut app, true);
+        assert!(
+            !app.export_modal_state.last_export_bundle_files.is_empty(),
+            "macOS export must report written files: {:?}",
+            app.export_modal_state.export_receipt_logs
+        );
+        for rel in app.export_modal_state.last_export_bundle_files.clone() {
+            let expected_exec = rel.ends_with("/Contents/MacOS/launcher")
+                || rel.ends_with("/Contents/MacOS/foreplay_mac");
+            assert_exec(&mac_dir.join(&rel), expected_exec);
+        }
+
+        // 3. SexOS package
+        let sexos_dir = dir.join("sexos");
+        app.export_modal_state.selected_preset =
+            crate::modals::export_modal::ExportPlatformPreset::SexOsPackage;
+        app.export_modal_state.export_path = sexos_dir.to_string_lossy().into_owned();
+        app.export_modal_state.runner_binary_path = elf_runner.to_string_lossy().into_owned();
+        crate::modals::export_modal::run_real_export(&mut app, true);
+        assert!(
+            !app.export_modal_state.last_export_bundle_files.is_empty(),
+            "SexOS export must report written files: {:?}",
+            app.export_modal_state.export_receipt_logs
+        );
+        for rel in app.export_modal_state.last_export_bundle_files.clone() {
+            let expected_exec = rel == "game.bin" || rel.ends_with(".sexpkg.bin");
+            assert_exec(&sexos_dir.join(&rel), expected_exec);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn w20_k1_viewport_signature_tracks_selection_dependent_geometry() {
+        let mut app = ForeplayEditorApp::new("SelectionDependentSigTest");
+        app.populate_starter_scene();
+        let plain_a = NodeId::new(1, 1).unwrap();
+        let plain_b = NodeId::new(2, 1).unwrap();
+
+        let flora_id = NodeId::new(200, 1).unwrap();
+        app.execute_command(EditorCommand::InsertNode {
+            node: IrNode {
+                id: flora_id,
+                name: "HeroTree".into(),
+                class_name: foreplay_ir::flora_recipe::FLORA_TREE_CLASS.into(),
+                parent: None,
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: Vec::new(),
+            },
+        });
+
+        let poly_id = NodeId::new(201, 1).unwrap();
+        let mut poly_props = BTreeMap::new();
+        poly_props.insert("polyamour_primitive".into(), IrValue::String("Sphere".into()));
+        app.execute_command(EditorCommand::InsertNode {
+            node: IrNode {
+                id: poly_id,
+                name: "SculptMesh".into(),
+                class_name: "MeshInstance3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: poly_props,
+                groups: Vec::new(),
+            },
+        });
+
+        // Ordinary node selection stays cache-invariant
+        app.selected_node = Some(plain_a);
+        let sig_plain_a =
+            crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        app.selected_node = Some(plain_b);
+        let sig_plain_b =
+            crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        assert_eq!(
+            sig_plain_a, sig_plain_b,
+            "selecting between ordinary nodes must keep signature invariant"
+        );
+
+        // Selecting/deselecting a FloraTree node invalidates signature (Camera3D visibility depends on it)
+        app.selected_node = Some(flora_id);
+        let sig_flora =
+            crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        assert_ne!(
+            sig_plain_a, sig_flora,
+            "selecting a FloraTree node must invalidate viewport signature"
+        );
+        app.selected_node = None;
+        let sig_none =
+            crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        assert_ne!(
+            sig_flora, sig_none,
+            "deselecting a FloraTree node must invalidate viewport signature"
+        );
+
+        // Selecting/deselecting a node with Polyamour override invalidates signature
+        app.selected_node = Some(poly_id);
+        let sig_poly =
+            crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        assert_ne!(
+            sig_none, sig_poly,
+            "selecting a Polyamour override node must invalidate viewport signature"
+        );
+        app.selected_node = Some(plain_a);
+        let sig_back_to_plain =
+            crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        assert_ne!(
+            sig_poly, sig_back_to_plain,
+            "deselecting a Polyamour override node must invalidate viewport signature"
+        );
+        assert_eq!(sig_back_to_plain, sig_plain_a);
+    }
+
+    #[test]
+    fn w20_k1_pie_script_mutation_invalidates_fscn_cache() {
+        let mut app = ForeplayEditorApp::new("PieFscnCacheTest");
+        app.populate_starter_scene();
+        let node_id = NodeId::new(1, 1).unwrap();
+        app.selected_node = Some(node_id);
+
+        let initial_fscn = app
+            .script_dock_cache
+            .refresh_fscn(
+                app.active_scene_index,
+                app.scene_revision,
+                &app.session.tree.active_scene,
+            )
+            .to_owned();
+        let initial_rev = app.scene_revision;
+        let initial_recomputes = app.script_dock_cache.fscn_recompute_count;
+        let initial_pos = app.session.tree.active_scene.nodes[&node_id]
+            .properties
+            .get("position")
+            .cloned();
+
+        app.pie_play();
+        app.step_pie_gdscript()
+            .expect("step_pie_gdscript must succeed");
+
+        let after_pos = app.session.tree.active_scene.nodes[&node_id]
+            .properties
+            .get("position")
+            .cloned();
+        assert_ne!(
+            initial_pos, after_pos,
+            "default PIE script must mutate target node position"
+        );
+        assert!(
+            app.scene_revision > initial_rev,
+            "PIE script mutation must advance scene_revision"
+        );
+
+        let expected_fscn = app.session.tree.active_scene.to_fscn_string();
+        let cached_fscn = app
+            .script_dock_cache
+            .refresh_fscn(
+                app.active_scene_index,
+                app.scene_revision,
+                &app.session.tree.active_scene,
+            )
+            .to_owned();
+        assert!(
+            app.script_dock_cache.fscn_recompute_count > initial_recomputes,
+            "ScriptDockCache must recompute FSCN after PIE mutation"
+        );
+        assert_eq!(cached_fscn, expected_fscn);
+        assert_ne!(cached_fscn, initial_fscn);
+
+        // Stopping PIE restores pre-play snapshot and invalidates cache back to initial FSCN
+        app.pie_stop();
+        let restored_fscn = app
+            .script_dock_cache
+            .refresh_fscn(
+                app.active_scene_index,
+                app.scene_revision,
+                &app.session.tree.active_scene,
+            )
+            .to_owned();
+        assert_eq!(restored_fscn, initial_fscn);
     }
 }
