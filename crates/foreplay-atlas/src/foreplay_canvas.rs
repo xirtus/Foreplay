@@ -2950,363 +2950,445 @@ mod json_codec {
         JVal::Obj(m)
     }
 
-    // --- Recursive-descent JSON parser ---
+    // --- Typed zero-DOM serde_json parser (RFC 8259 + depth cap + UTF-16 surrogates) ---
 
-    struct Parser<'a> {
-        bytes: &'a [u8],
-        pos: usize,
+    use serde::de::{self, Deserializer, Visitor};
+    use std::fmt;
+
+    fn parse_u64_num_str(v: &str) -> Result<u64, String> {
+        if let Ok(u) = v.parse::<u64>() {
+            return Ok(u);
+        }
+        let f: f64 = v.parse().map_err(|_| format!("invalid u64 number '{v}'"))?;
+        if f.is_finite() && f >= 0.0 && f.fract() == 0.0 && f < 18_446_744_073_709_551_616.0 {
+            Ok(f as u64)
+        } else {
+            Err(format!("expected non-negative u64, got '{v}'"))
+        }
     }
 
-    impl<'a> Parser<'a> {
-        fn new(input: &'a str) -> Self {
-            Self {
-                bytes: input.as_bytes(),
-                pos: 0,
-            }
-        }
+    #[derive(Copy, Clone)]
+    struct WireU64(u64);
 
-        fn skip_ws(&mut self) {
-            while self.pos < self.bytes.len() {
-                match self.bytes[self.pos] {
-                    b' ' | b'\t' | b'\r' | b'\n' => self.pos += 1,
-                    _ => break,
+    impl<'de> Deserialize<'de> for WireU64 {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct U64Visitor;
+            impl<'de> Visitor<'de> for U64Visitor {
+                type Value = WireU64;
+
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a u64 integer or decimal string")
+                }
+
+                fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                    Ok(WireU64(v))
+                }
+
+                fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                    u64::try_from(v).map(WireU64).map_err(E::custom)
+                }
+
+                fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                    if v.is_finite()
+                        && v >= 0.0
+                        && v.fract() == 0.0
+                        && v < 18_446_744_073_709_551_616.0
+                    {
+                        Ok(WireU64(v as u64))
+                    } else {
+                        Err(E::custom("expected non-negative u64"))
+                    }
+                }
+
+                fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                    v.parse::<u64>().map(WireU64).map_err(E::custom)
+                }
+
+                fn visit_map<A: de::MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> Result<Self::Value, A::Error> {
+                    // Handle serde_json arbitrary_precision internal number map representation.
+                    let Some((k, v)) = map.next_entry::<String, String>()? else {
+                        return Err(de::Error::custom("expected u64 string or number"));
+                    };
+                    if k == "$serde_json::private::Number" && map.next_key::<String>()?.is_none() {
+                        parse_u64_num_str(&v)
+                            .map(WireU64)
+                            .map_err(de::Error::custom)
+                    } else {
+                        Err(de::Error::custom("expected u64 string or number"))
+                    }
                 }
             }
+            deserializer.deserialize_any(U64Visitor)
         }
+    }
 
-        fn peek(&self) -> Option<u8> {
-            self.bytes.get(self.pos).copied()
+    #[derive(Deserialize)]
+    struct WireNodeId {
+        index: u32,
+        generation: u32,
+    }
+
+    impl WireNodeId {
+        fn into_node_id(self) -> Result<NodeId, CanvasError> {
+            NodeId::new(self.index, self.generation).ok_or_else(|| {
+                CanvasError::JsonParseError("NodeId generation must be non-zero".into())
+            })
         }
+    }
 
-        fn parse_value(&mut self) -> Result<JVal, CanvasError> {
-            self.skip_ws();
-            match self.peek() {
-                Some(b'{') => self.parse_object(),
-                Some(b'[') => self.parse_array(),
-                Some(b'"') => self.parse_string().map(JVal::Str),
-                Some(b't') => self.expect_literal("true").map(|()| JVal::Bool(true)),
-                Some(b'f') => self.expect_literal("false").map(|()| JVal::Bool(false)),
-                Some(b'n') => self.expect_literal("null").map(|()| JVal::Null),
-                Some(b'-' | b'0'..=b'9') => self.parse_number(),
+    #[derive(Deserialize)]
+    struct WireProvenance {
+        author: String,
+        tool_id: Option<String>,
+        source_cards: Vec<WireU64>,
+        revision: u32,
+    }
+
+    // Flat struct avoids serde internally-tagged `Content` buffering (which breaks under
+    // serde_json's `arbitrary_precision` feature and allocates an intermediate AST).
+    #[derive(Deserialize)]
+    struct WireCardKind {
+        #[serde(rename = "type")]
+        kind_type: String,
+        text: Option<String>,
+        negative_prompt: Option<String>,
+        model_hint: Option<String>,
+        asset_path: Option<String>,
+        width: Option<u32>,
+        height: Option<u32>,
+        source_linked: Option<bool>,
+        pin_id: Option<WireU64>,
+        pass: Option<String>,
+        resolution: Option<[u32; 2]>,
+        capture_uri: Option<String>,
+        linked_annotation_cards: Option<Vec<WireU64>>,
+        label: Option<String>,
+        prompt_override: Option<String>,
+        mask_radius_m: Option<f32>,
+        group: Option<String>,
+        asset_kind: Option<String>,
+        uri: Option<String>,
+        seed: Option<WireU64>,
+        placed_node_id: Option<WireNodeId>,
+        world_position: Option<[f32; 3]>,
+        rule_name: Option<String>,
+        seed_path: Option<String>,
+        density: Option<f32>,
+        parameters: Option<BTreeMap<String, String>>,
+        agent_role: Option<String>,
+        instruction: Option<String>,
+        status: Option<String>,
+        requires_approval: Option<bool>,
+        approved: Option<bool>,
+        species_id: Option<String>,
+        genome_uri: Option<String>,
+        crown_shyness: Option<f32>,
+        apical_dominance: Option<f32>,
+        phototropism: Option<f32>,
+        max_age_years: Option<f32>,
+        biome_id: Option<String>,
+        sector_bounds_min: Option<[f32; 3]>,
+        sector_bounds_max: Option<[f32; 3]>,
+        density_per_ha: Option<f32>,
+        canopy_layers: Option<u32>,
+        soil_moisture: Option<f32>,
+        slope_limit_deg: Option<f32>,
+        emitter_name: Option<String>,
+        module_stage: Option<String>,
+        wind_velocity: Option<[f32; 3]>,
+        turbulence_strength: Option<f32>,
+        grid_resolution: Option<[u32; 3]>,
+        bytecode_hash: Option<WireU64>,
+        epoch_label: Option<String>,
+        epoch_years: Option<f32>,
+        climate_moisture: Option<f32>,
+        fire_disturbance_rate: Option<f32>,
+        pinned: Option<bool>,
+        target_stand_node: Option<WireNodeId>,
+        source_image_card: Option<WireU64>,
+        sam_mask_model: Option<String>,
+        depth_model: Option<String>,
+        extracted_species: Option<String>,
+        confidence: Option<f32>,
+        recipe_uri: Option<String>,
+    }
+
+    impl WireCardKind {
+        fn into_kind(self) -> Result<CanvasCardKind, CanvasError> {
+            fn req_field<T>(v: Option<T>, k: &str) -> Result<T, CanvasError> {
+                v.ok_or_else(|| CanvasError::JsonParseError(format!("missing key '{k}'")))
+            }
+            match self.kind_type.as_str() {
+                "Prompt" => Ok(CanvasCardKind::Prompt {
+                    text: req_field(self.text, "text")?,
+                    negative_prompt: self.negative_prompt,
+                    model_hint: self.model_hint,
+                }),
+                "ReferenceImage" => Ok(CanvasCardKind::ReferenceImage {
+                    asset_path: req_field(self.asset_path, "asset_path")?,
+                    width: req_field(self.width, "width")?,
+                    height: req_field(self.height, "height")?,
+                    source_linked: req_field(self.source_linked, "source_linked")?,
+                }),
+                "ViewportCapture" => Ok(CanvasCardKind::ViewportCapture {
+                    pin_id: SpatialPinId(req_field(self.pin_id, "pin_id")?.0),
+                    pass: ViewportPassKind::from_str_name(&req_field(self.pass, "pass")?)?,
+                    resolution: req_field(self.resolution, "resolution")?,
+                    capture_uri: req_field(self.capture_uri, "capture_uri")?,
+                    linked_annotation_cards: req_field(
+                        self.linked_annotation_cards,
+                        "linked_annotation_cards",
+                    )?
+                    .into_iter()
+                    .map(|c| CanvasCardId(c.0))
+                    .collect(),
+                }),
+                "SpatialAnnotation" => Ok(CanvasCardKind::SpatialAnnotation {
+                    pin_id: SpatialPinId(req_field(self.pin_id, "pin_id")?.0),
+                    label: req_field(self.label, "label")?,
+                    prompt_override: self.prompt_override,
+                    mask_radius_m: req_field(self.mask_radius_m, "mask_radius_m")?,
+                    group: req_field(self.group, "group")?,
+                }),
+                "GeneratedAsset" => Ok(CanvasCardKind::GeneratedAsset {
+                    asset_kind: GeneratedAssetKind::from_str_name(&req_field(
+                        self.asset_kind,
+                        "asset_kind",
+                    )?)?,
+                    uri: req_field(self.uri, "uri")?,
+                    seed: req_field(self.seed, "seed")?.0,
+                    placed_node_id: self
+                        .placed_node_id
+                        .map(WireNodeId::into_node_id)
+                        .transpose()?,
+                    world_position: self.world_position,
+                }),
+                "PcgRule" => Ok(CanvasCardKind::PcgRule {
+                    rule_name: req_field(self.rule_name, "rule_name")?,
+                    seed_path: req_field(self.seed_path, "seed_path")?,
+                    density: req_field(self.density, "density")?,
+                    parameters: req_field(self.parameters, "parameters")?,
+                }),
+                "AgentTask" => Ok(CanvasCardKind::AgentTask {
+                    agent_role: req_field(self.agent_role, "agent_role")?,
+                    instruction: req_field(self.instruction, "instruction")?,
+                    status: AgentTaskStatus::from_str_name(&req_field(self.status, "status")?)?,
+                    requires_approval: req_field(self.requires_approval, "requires_approval")?,
+                    approved: req_field(self.approved, "approved")?,
+                }),
+                "ArborGenome" => Ok(CanvasCardKind::ArborGenome {
+                    species_id: req_field(self.species_id, "species_id")?,
+                    seed: req_field(self.seed, "seed")?.0,
+                    genome_uri: req_field(self.genome_uri, "genome_uri")?,
+                    crown_shyness: req_field(self.crown_shyness, "crown_shyness")?,
+                    apical_dominance: req_field(self.apical_dominance, "apical_dominance")?,
+                    phototropism: req_field(self.phototropism, "phototropism")?,
+                    max_age_years: req_field(self.max_age_years, "max_age_years")?,
+                    parameters: req_field(self.parameters, "parameters")?,
+                }),
+                "StandBiomeGraph" => Ok(CanvasCardKind::StandBiomeGraph {
+                    biome_id: req_field(self.biome_id, "biome_id")?,
+                    sector_bounds_min: req_field(self.sector_bounds_min, "sector_bounds_min")?,
+                    sector_bounds_max: req_field(self.sector_bounds_max, "sector_bounds_max")?,
+                    density_per_ha: req_field(self.density_per_ha, "density_per_ha")?,
+                    canopy_layers: req_field(self.canopy_layers, "canopy_layers")?,
+                    soil_moisture: req_field(self.soil_moisture, "soil_moisture")?,
+                    slope_limit_deg: req_field(self.slope_limit_deg, "slope_limit_deg")?,
+                }),
+                "NiagaraModuleGraph" => Ok(CanvasCardKind::NiagaraModuleGraph {
+                    emitter_name: req_field(self.emitter_name, "emitter_name")?,
+                    module_stage: req_field(self.module_stage, "module_stage")?,
+                    wind_velocity: req_field(self.wind_velocity, "wind_velocity")?,
+                    turbulence_strength: req_field(
+                        self.turbulence_strength,
+                        "turbulence_strength",
+                    )?,
+                    grid_resolution: req_field(self.grid_resolution, "grid_resolution")?,
+                    bytecode_hash: req_field(self.bytecode_hash, "bytecode_hash")?.0,
+                }),
+                "GenesisEpochTimeline" => Ok(CanvasCardKind::GenesisEpochTimeline {
+                    epoch_label: req_field(self.epoch_label, "epoch_label")?,
+                    epoch_years: req_field(self.epoch_years, "epoch_years")?,
+                    climate_moisture: req_field(self.climate_moisture, "climate_moisture")?,
+                    fire_disturbance_rate: req_field(
+                        self.fire_disturbance_rate,
+                        "fire_disturbance_rate",
+                    )?,
+                    pinned: req_field(self.pinned, "pinned")?,
+                    target_stand_node: self
+                        .target_stand_node
+                        .map(WireNodeId::into_node_id)
+                        .transpose()?,
+                }),
+                "PhotoToDnaExtract" => Ok(CanvasCardKind::PhotoToDnaExtract {
+                    source_image_card: self.source_image_card.map(|c| CanvasCardId(c.0)),
+                    sam_mask_model: req_field(self.sam_mask_model, "sam_mask_model")?,
+                    depth_model: req_field(self.depth_model, "depth_model")?,
+                    extracted_species: req_field(self.extracted_species, "extracted_species")?,
+                    confidence: req_field(self.confidence, "confidence")?,
+                    recipe_uri: req_field(self.recipe_uri, "recipe_uri")?,
+                }),
                 other => Err(CanvasError::JsonParseError(format!(
-                    "unexpected byte {:?} at offset {}",
-                    other, self.pos
+                    "unknown CanvasCardKind: {other}"
                 ))),
             }
         }
-
-        fn expect_literal(&mut self, lit: &str) -> Result<(), CanvasError> {
-            let end = self.pos + lit.len();
-            if end <= self.bytes.len() && &self.bytes[self.pos..end] == lit.as_bytes() {
-                self.pos = end;
-                Ok(())
-            } else {
-                Err(CanvasError::JsonParseError(format!(
-                    "expected '{lit}' at offset {}",
-                    self.pos
-                )))
-            }
-        }
-
-        fn parse_string(&mut self) -> Result<String, CanvasError> {
-            if self.peek() != Some(b'"') {
-                return Err(CanvasError::JsonParseError(format!(
-                    "expected '\"' at offset {}",
-                    self.pos
-                )));
-            }
-            self.pos += 1;
-            let mut out = String::new();
-            while self.pos < self.bytes.len() {
-                let b = self.bytes[self.pos];
-                self.pos += 1;
-                if b == b'"' {
-                    return Ok(out);
-                }
-                if b == b'\\' {
-                    if self.pos >= self.bytes.len() {
-                        return Err(CanvasError::JsonParseError("unterminated escape".into()));
-                    }
-                    let esc = self.bytes[self.pos];
-                    self.pos += 1;
-                    match esc {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => {
-                            if self.pos + 4 > self.bytes.len() {
-                                return Err(CanvasError::JsonParseError(
-                                    "short unicode escape".into(),
-                                ));
-                            }
-                            let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
-                                .map_err(|e| CanvasError::JsonParseError(e.to_string()))?;
-                            let code = u32::from_str_radix(hex, 16)
-                                .map_err(|e| CanvasError::JsonParseError(e.to_string()))?;
-                            let ch = char::from_u32(code).ok_or_else(|| {
-                                CanvasError::JsonParseError("invalid unicode scalar".into())
-                            })?;
-                            out.push(ch);
-                            self.pos += 4;
-                        }
-                        other => {
-                            return Err(CanvasError::JsonParseError(format!(
-                                "invalid escape byte {other}"
-                            )));
-                        }
-                    }
-                } else {
-                    // Decode UTF-8 char from remaining slice.
-                    let start = self.pos - 1;
-                    let rest = std::str::from_utf8(&self.bytes[start..])
-                        .map_err(|e| CanvasError::JsonParseError(e.to_string()))?;
-                    let ch = rest
-                        .chars()
-                        .next()
-                        .ok_or_else(|| CanvasError::JsonParseError("unexpected EOF".into()))?;
-                    out.push(ch);
-                    self.pos = start + ch.len_utf8();
-                }
-            }
-            Err(CanvasError::JsonParseError("unterminated string".into()))
-        }
-
-        fn parse_number(&mut self) -> Result<JVal, CanvasError> {
-            let start = self.pos;
-            while self.pos < self.bytes.len() {
-                match self.bytes[self.pos] {
-                    b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E' => self.pos += 1,
-                    _ => break,
-                }
-            }
-            let slice = std::str::from_utf8(&self.bytes[start..self.pos])
-                .map_err(|e| CanvasError::JsonParseError(e.to_string()))?;
-            let n: f64 = slice.parse().map_err(|e: std::num::ParseFloatError| {
-                CanvasError::JsonParseError(e.to_string())
-            })?;
-            Ok(JVal::Num(n))
-        }
-
-        fn parse_array(&mut self) -> Result<JVal, CanvasError> {
-            self.pos += 1; // '['
-            let mut items = Vec::new();
-            self.skip_ws();
-            if self.peek() == Some(b']') {
-                self.pos += 1;
-                return Ok(JVal::Arr(items));
-            }
-            loop {
-                items.push(self.parse_value()?);
-                self.skip_ws();
-                match self.peek() {
-                    Some(b',') => self.pos += 1,
-                    Some(b']') => {
-                        self.pos += 1;
-                        return Ok(JVal::Arr(items));
-                    }
-                    _ => {
-                        return Err(CanvasError::JsonParseError(format!(
-                            "expected ',' or ']' at offset {}",
-                            self.pos
-                        )));
-                    }
-                }
-            }
-        }
-
-        fn parse_object(&mut self) -> Result<JVal, CanvasError> {
-            self.pos += 1; // '{'
-            let mut map = BTreeMap::new();
-            self.skip_ws();
-            if self.peek() == Some(b'}') {
-                self.pos += 1;
-                return Ok(JVal::Obj(map));
-            }
-            loop {
-                self.skip_ws();
-                let key = self.parse_string()?;
-                self.skip_ws();
-                if self.peek() != Some(b':') {
-                    return Err(CanvasError::JsonParseError(format!(
-                        "expected ':' at offset {}",
-                        self.pos
-                    )));
-                }
-                self.pos += 1;
-                let val = self.parse_value()?;
-                map.insert(key, val);
-                self.skip_ws();
-                match self.peek() {
-                    Some(b',') => self.pos += 1,
-                    Some(b'}') => {
-                        self.pos += 1;
-                        return Ok(JVal::Obj(map));
-                    }
-                    _ => {
-                        return Err(CanvasError::JsonParseError(format!(
-                            "expected ',' or '}}' at offset {}",
-                            self.pos
-                        )));
-                    }
-                }
-            }
-        }
     }
 
-    fn as_obj(v: &JVal) -> Result<&BTreeMap<String, JVal>, CanvasError> {
-        match v {
-            JVal::Obj(m) => Ok(m),
-            _ => Err(CanvasError::JsonParseError("expected JSON object".into())),
-        }
+    #[derive(Deserialize)]
+    struct WireCard {
+        id: WireU64,
+        title: String,
+        position: [f32; 2],
+        size: [f32; 2],
+        tags: Vec<String>,
+        provenance: WireProvenance,
+        kind: WireCardKind,
     }
 
-    fn as_arr(v: &JVal) -> Result<&[JVal], CanvasError> {
-        match v {
-            JVal::Arr(a) => Ok(a),
-            _ => Err(CanvasError::JsonParseError("expected JSON array".into())),
-        }
+    #[derive(Deserialize)]
+    struct WireDeck {
+        id: WireU64,
+        name: String,
+        card_ids: Vec<WireU64>,
+        active_index: u32,
+        position: [f32; 2],
     }
 
-    fn req<'a>(m: &'a BTreeMap<String, JVal>, k: &str) -> Result<&'a JVal, CanvasError> {
-        m.get(k)
-            .ok_or_else(|| CanvasError::JsonParseError(format!("missing key '{k}'")))
+    #[derive(Deserialize)]
+    struct WireLink {
+        id: WireU64,
+        from_card: WireU64,
+        from_port: String,
+        to_card: WireU64,
+        to_port: String,
+        label: String,
     }
 
-    fn as_str(v: &JVal) -> Result<String, CanvasError> {
-        match v {
-            JVal::Str(s) => Ok(s.clone()),
-            _ => Err(CanvasError::JsonParseError("expected JSON string".into())),
-        }
+    #[derive(Deserialize)]
+    struct WirePin {
+        id: WireU64,
+        label: String,
+        world_position: [f32; 3],
+        world_normal: [f32; 3],
+        camera_pose: CameraPose3D,
+        pass_type: String,
+        target_node_id: Option<WireNodeId>,
     }
 
-    fn as_opt_str(v: &JVal) -> Result<Option<String>, CanvasError> {
-        match v {
-            JVal::Null => Ok(None),
-            JVal::Str(s) => Ok(Some(s.clone())),
-            _ => Err(CanvasError::JsonParseError(
-                "expected string or null".into(),
-            )),
-        }
+    #[derive(Deserialize)]
+    struct WireBoard {
+        id: WireU64,
+        name: String,
+        parent_board_id: Option<WireU64>,
+        spatial_pins: Vec<WirePin>,
+        cards: Vec<WireCard>,
+        decks: Vec<WireDeck>,
+        links: Vec<WireLink>,
     }
 
-    fn as_bool(v: &JVal) -> Result<bool, CanvasError> {
-        match v {
-            JVal::Bool(b) => Ok(*b),
-            _ => Err(CanvasError::JsonParseError("expected JSON boolean".into())),
-        }
+    #[derive(Deserialize)]
+    struct WireTool {
+        id: String,
+        name: String,
+        category: String,
+        description: String,
+        local_model_hook: Option<String>,
+        requires_approval: bool,
+        input_ports: Vec<String>,
+        output_ports: Vec<String>,
     }
 
-    fn as_f32(v: &JVal) -> Result<f32, CanvasError> {
-        match v {
-            JVal::Num(n) => Ok(*n as f32),
-            _ => Err(CanvasError::JsonParseError("expected JSON number".into())),
-        }
-    }
-
-    fn as_u32(v: &JVal) -> Result<u32, CanvasError> {
-        match v {
-            JVal::Num(n) if *n >= 0.0 => Ok(*n as u32),
-            _ => Err(CanvasError::JsonParseError(
-                "expected non-negative integer".into(),
-            )),
-        }
-    }
-
-    fn as_u64(v: &JVal) -> Result<u64, CanvasError> {
-        match v {
-            JVal::Str(s) => s
-                .parse::<u64>()
-                .map_err(|e| CanvasError::JsonParseError(e.to_string())),
-            JVal::Num(n) if *n >= 0.0 => Ok(*n as u64),
-            _ => Err(CanvasError::JsonParseError(
-                "expected u64 string or number".into(),
-            )),
-        }
-    }
-
-    fn as_opt_u64(v: &JVal) -> Result<Option<u64>, CanvasError> {
-        match v {
-            JVal::Null => Ok(None),
-            other => as_u64(other).map(Some),
-        }
-    }
-
-    fn as_f32_arr2(v: &JVal) -> Result<[f32; 2], CanvasError> {
-        let a = as_arr(v)?;
-        if a.len() != 2 {
-            return Err(CanvasError::JsonParseError("expected [f32; 2]".into()));
-        }
-        Ok([as_f32(&a[0])?, as_f32(&a[1])?])
-    }
-
-    fn as_f32_arr3(v: &JVal) -> Result<[f32; 3], CanvasError> {
-        let a = as_arr(v)?;
-        if a.len() != 3 {
-            return Err(CanvasError::JsonParseError("expected [f32; 3]".into()));
-        }
-        Ok([as_f32(&a[0])?, as_f32(&a[1])?, as_f32(&a[2])?])
-    }
-
-    fn as_opt_node_id(v: &JVal) -> Result<Option<NodeId>, CanvasError> {
-        match v {
-            JVal::Null => Ok(None),
-            JVal::Obj(m) => {
-                let index = as_u32(req(m, "index")?)?;
-                let generation = as_u32(req(m, "generation")?)?;
-                let nid = NodeId::new(index, generation).ok_or_else(|| {
-                    CanvasError::JsonParseError("NodeId generation must be non-zero".into())
-                })?;
-                Ok(Some(nid))
-            }
-            _ => Err(CanvasError::JsonParseError(
-                "expected NodeId object or null".into(),
-            )),
-        }
+    #[derive(Deserialize)]
+    struct WireWorkspace {
+        id: String,
+        name: String,
+        active_board_id: WireU64,
+        next_tx_id: WireU64,
+        boards: Vec<WireBoard>,
+        toolshelf: Vec<WireTool>,
     }
 
     pub(super) fn workspace_from_json(input: &str) -> Result<CanvasWorkspace, CanvasError> {
-        let mut parser = Parser::new(input);
-        let root_val = parser.parse_value()?;
-        parser.skip_ws();
-        if parser.pos != parser.bytes.len() {
-            return Err(CanvasError::JsonParseError(
-                "trailing characters after JSON document".into(),
-            ));
-        }
+        let wire: WireWorkspace = serde_json::from_str(input)
+            .map_err(|e| CanvasError::JsonParseError(e.to_string()))?;
 
-        let root = as_obj(&root_val)?;
-        let id = as_str(req(root, "id")?)?;
-        let name = as_str(req(root, "name")?)?;
-        let active_board_id = CanvasBoardId(as_u64(req(root, "active_board_id")?)?);
-        let next_tx_id = as_u64(req(root, "next_tx_id")?)?;
-
+        let active_board_id = CanvasBoardId(wire.active_board_id.0);
         let mut boards = BTreeMap::new();
-        for b_val in as_arr(req(root, "boards")?)? {
-            let bm = as_obj(b_val)?;
-            let board_id = CanvasBoardId(as_u64(req(bm, "id")?)?);
-            let board_name = as_str(req(bm, "name")?)?;
-            let parent_board_id = as_opt_u64(req(bm, "parent_board_id")?)?.map(CanvasBoardId);
+        for wb in wire.boards {
+            let board_id = CanvasBoardId(wb.id.0);
+            let mut board = CanvasBoard::new(
+                board_id,
+                wb.name,
+                wb.parent_board_id.map(|p| CanvasBoardId(p.0)),
+            );
 
-            let mut board = CanvasBoard::new(board_id, board_name, parent_board_id);
-
-            for p_val in as_arr(req(bm, "spatial_pins")?)? {
-                let pin = parse_pin(p_val)?;
+            for wp in wb.spatial_pins {
+                let pin = SpatialPin3D {
+                    id: SpatialPinId(wp.id.0),
+                    label: wp.label,
+                    world_position: wp.world_position,
+                    world_normal: wp.world_normal,
+                    camera_pose: wp.camera_pose,
+                    pass_type: ViewportPassKind::from_str_name(&wp.pass_type)?,
+                    target_node_id: wp
+                        .target_node_id
+                        .map(WireNodeId::into_node_id)
+                        .transpose()?,
+                };
                 board.spatial_pins.insert(pin.id, pin);
             }
-            for c_val in as_arr(req(bm, "cards")?)? {
-                let card = parse_card(c_val)?;
+
+            for wc in wb.cards {
+                let card = CanvasCard {
+                    id: CanvasCardId(wc.id.0),
+                    title: wc.title,
+                    position: wc.position,
+                    size: wc.size,
+                    kind: wc.kind.into_kind()?,
+                    tags: wc.tags,
+                    provenance: CardProvenance {
+                        author: wc.provenance.author,
+                        tool_id: wc.provenance.tool_id,
+                        source_cards: wc
+                            .provenance
+                            .source_cards
+                            .into_iter()
+                            .map(|c| CanvasCardId(c.0))
+                            .collect(),
+                        revision: wc.provenance.revision,
+                    },
+                };
                 board.cards.insert(card.id, card);
             }
-            for d_val in as_arr(req(bm, "decks")?)? {
-                let deck = parse_deck(d_val)?;
+
+            for wd in wb.decks {
+                let deck = CanvasDeck {
+                    id: CanvasDeckId(wd.id.0),
+                    name: wd.name,
+                    card_ids: wd
+                        .card_ids
+                        .into_iter()
+                        .map(|c| CanvasCardId(c.0))
+                        .collect(),
+                    active_index: wd.active_index as usize,
+                    position: wd.position,
+                };
                 board.decks.insert(deck.id, deck);
             }
-            for l_val in as_arr(req(bm, "links")?)? {
-                let link = parse_link(l_val)?;
-                board.add_link(link)?;
+
+            for wl in wb.links {
+                board.add_link(CanvasLink {
+                    id: CanvasLinkId(wl.id.0),
+                    from_card: CanvasCardId(wl.from_card.0),
+                    from_port: wl.from_port,
+                    to_card: CanvasCardId(wl.to_card.0),
+                    to_port: wl.to_port,
+                    label: wl.label,
+                })?;
             }
 
             boards.insert(board_id, board);
@@ -3317,246 +3399,29 @@ mod json_codec {
         }
 
         let mut tools = BTreeMap::new();
-        for t_val in as_arr(req(root, "toolshelf")?)? {
-            let tm = as_obj(t_val)?;
+        for wt in wire.toolshelf {
             let tool = CanvasToolSpec {
-                id: as_str(req(tm, "id")?)?,
-                name: as_str(req(tm, "name")?)?,
-                category: CanvasToolCategory::from_str_name(&as_str(req(tm, "category")?)?)?,
-                description: as_str(req(tm, "description")?)?,
-                local_model_hook: as_opt_str(req(tm, "local_model_hook")?)?,
-                requires_approval: as_bool(req(tm, "requires_approval")?)?,
-                input_ports: as_arr(req(tm, "input_ports")?)?
-                    .iter()
-                    .map(as_str)
-                    .collect::<Result<Vec<_>, _>>()?,
-                output_ports: as_arr(req(tm, "output_ports")?)?
-                    .iter()
-                    .map(as_str)
-                    .collect::<Result<Vec<_>, _>>()?,
+                id: wt.id,
+                name: wt.name,
+                category: CanvasToolCategory::from_str_name(&wt.category)?,
+                description: wt.description,
+                local_model_hook: wt.local_model_hook,
+                requires_approval: wt.requires_approval,
+                input_ports: wt.input_ports,
+                output_ports: wt.output_ports,
             };
             tools.insert(tool.id.clone(), tool);
         }
 
         Ok(CanvasWorkspace {
-            id,
-            name,
+            id: wire.id,
+            name: wire.name,
             active_board_id,
             boards,
             toolshelf: CanvasToolshelf { tools },
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
-            next_tx_id,
-        })
-    }
-
-    fn parse_card(v: &JVal) -> Result<CanvasCard, CanvasError> {
-        let m = as_obj(v)?;
-        let id = CanvasCardId(as_u64(req(m, "id")?)?);
-        let title = as_str(req(m, "title")?)?;
-        let position = as_f32_arr2(req(m, "position")?)?;
-        let size = as_f32_arr2(req(m, "size")?)?;
-        let tags = as_arr(req(m, "tags")?)?
-            .iter()
-            .map(as_str)
-            .collect::<Result<Vec<_>, _>>()?;
-
-        let pm = as_obj(req(m, "provenance")?)?;
-        let provenance = CardProvenance {
-            author: as_str(req(pm, "author")?)?,
-            tool_id: as_opt_str(req(pm, "tool_id")?)?,
-            source_cards: as_arr(req(pm, "source_cards")?)?
-                .iter()
-                .map(|x| as_u64(x).map(CanvasCardId))
-                .collect::<Result<Vec<_>, _>>()?,
-            revision: as_u32(req(pm, "revision")?)?,
-        };
-
-        let km = as_obj(req(m, "kind")?)?;
-        let kind_type = as_str(req(km, "type")?)?;
-        let kind = match kind_type.as_str() {
-            "Prompt" => CanvasCardKind::Prompt {
-                text: as_str(req(km, "text")?)?,
-                negative_prompt: as_opt_str(req(km, "negative_prompt")?)?,
-                model_hint: as_opt_str(req(km, "model_hint")?)?,
-            },
-            "ReferenceImage" => CanvasCardKind::ReferenceImage {
-                asset_path: as_str(req(km, "asset_path")?)?,
-                width: as_u32(req(km, "width")?)?,
-                height: as_u32(req(km, "height")?)?,
-                source_linked: as_bool(req(km, "source_linked")?)?,
-            },
-            "ViewportCapture" => {
-                let res = as_arr(req(km, "resolution")?)?;
-                if res.len() != 2 {
-                    return Err(CanvasError::JsonParseError(
-                        "expected [u32; 2] resolution".into(),
-                    ));
-                }
-                CanvasCardKind::ViewportCapture {
-                    pin_id: SpatialPinId(as_u64(req(km, "pin_id")?)?),
-                    pass: ViewportPassKind::from_str_name(&as_str(req(km, "pass")?)?)?,
-                    resolution: [as_u32(&res[0])?, as_u32(&res[1])?],
-                    capture_uri: as_str(req(km, "capture_uri")?)?,
-                    linked_annotation_cards: as_arr(req(km, "linked_annotation_cards")?)?
-                        .iter()
-                        .map(|x| as_u64(x).map(CanvasCardId))
-                        .collect::<Result<Vec<_>, _>>()?,
-                }
-            }
-            "SpatialAnnotation" => CanvasCardKind::SpatialAnnotation {
-                pin_id: SpatialPinId(as_u64(req(km, "pin_id")?)?),
-                label: as_str(req(km, "label")?)?,
-                prompt_override: as_opt_str(req(km, "prompt_override")?)?,
-                mask_radius_m: as_f32(req(km, "mask_radius_m")?)?,
-                group: as_str(req(km, "group")?)?,
-            },
-            "GeneratedAsset" => CanvasCardKind::GeneratedAsset {
-                asset_kind: GeneratedAssetKind::from_str_name(&as_str(req(km, "asset_kind")?)?)?,
-                uri: as_str(req(km, "uri")?)?,
-                seed: as_u64(req(km, "seed")?)?,
-                placed_node_id: as_opt_node_id(req(km, "placed_node_id")?)?,
-                world_position: match req(km, "world_position")? {
-                    JVal::Null => None,
-                    other => Some(as_f32_arr3(other)?),
-                },
-            },
-            "PcgRule" => {
-                let mut parameters = BTreeMap::new();
-                for (k, v) in as_obj(req(km, "parameters")?)? {
-                    parameters.insert(k.clone(), as_str(v)?);
-                }
-                CanvasCardKind::PcgRule {
-                    rule_name: as_str(req(km, "rule_name")?)?,
-                    seed_path: as_str(req(km, "seed_path")?)?,
-                    density: as_f32(req(km, "density")?)?,
-                    parameters,
-                }
-            }
-            "AgentTask" => CanvasCardKind::AgentTask {
-                agent_role: as_str(req(km, "agent_role")?)?,
-                instruction: as_str(req(km, "instruction")?)?,
-                status: AgentTaskStatus::from_str_name(&as_str(req(km, "status")?)?)?,
-                requires_approval: as_bool(req(km, "requires_approval")?)?,
-                approved: as_bool(req(km, "approved")?)?,
-            },
-            "ArborGenome" => {
-                let mut parameters = BTreeMap::new();
-                for (k, v) in as_obj(req(km, "parameters")?)? {
-                    parameters.insert(k.clone(), as_str(v)?);
-                }
-                CanvasCardKind::ArborGenome {
-                    species_id: as_str(req(km, "species_id")?)?,
-                    seed: as_u64(req(km, "seed")?)?,
-                    genome_uri: as_str(req(km, "genome_uri")?)?,
-                    crown_shyness: as_f32(req(km, "crown_shyness")?)?,
-                    apical_dominance: as_f32(req(km, "apical_dominance")?)?,
-                    phototropism: as_f32(req(km, "phototropism")?)?,
-                    max_age_years: as_f32(req(km, "max_age_years")?)?,
-                    parameters,
-                }
-            }
-            "StandBiomeGraph" => CanvasCardKind::StandBiomeGraph {
-                biome_id: as_str(req(km, "biome_id")?)?,
-                sector_bounds_min: as_f32_arr3(req(km, "sector_bounds_min")?)?,
-                sector_bounds_max: as_f32_arr3(req(km, "sector_bounds_max")?)?,
-                density_per_ha: as_f32(req(km, "density_per_ha")?)?,
-                canopy_layers: as_u32(req(km, "canopy_layers")?)?,
-                soil_moisture: as_f32(req(km, "soil_moisture")?)?,
-                slope_limit_deg: as_f32(req(km, "slope_limit_deg")?)?,
-            },
-            "NiagaraModuleGraph" => {
-                let res = as_arr(req(km, "grid_resolution")?)?;
-                if res.len() != 3 {
-                    return Err(CanvasError::JsonParseError(
-                        "expected [u32; 3] grid_resolution".into(),
-                    ));
-                }
-                CanvasCardKind::NiagaraModuleGraph {
-                    emitter_name: as_str(req(km, "emitter_name")?)?,
-                    module_stage: as_str(req(km, "module_stage")?)?,
-                    wind_velocity: as_f32_arr3(req(km, "wind_velocity")?)?,
-                    turbulence_strength: as_f32(req(km, "turbulence_strength")?)?,
-                    grid_resolution: [as_u32(&res[0])?, as_u32(&res[1])?, as_u32(&res[2])?],
-                    bytecode_hash: as_u64(req(km, "bytecode_hash")?)?,
-                }
-            }
-            "GenesisEpochTimeline" => CanvasCardKind::GenesisEpochTimeline {
-                epoch_label: as_str(req(km, "epoch_label")?)?,
-                epoch_years: as_f32(req(km, "epoch_years")?)?,
-                climate_moisture: as_f32(req(km, "climate_moisture")?)?,
-                fire_disturbance_rate: as_f32(req(km, "fire_disturbance_rate")?)?,
-                pinned: as_bool(req(km, "pinned")?)?,
-                target_stand_node: as_opt_node_id(req(km, "target_stand_node")?)?,
-            },
-            "PhotoToDnaExtract" => CanvasCardKind::PhotoToDnaExtract {
-                source_image_card: as_opt_u64(req(km, "source_image_card")?)?.map(CanvasCardId),
-                sam_mask_model: as_str(req(km, "sam_mask_model")?)?,
-                depth_model: as_str(req(km, "depth_model")?)?,
-                extracted_species: as_str(req(km, "extracted_species")?)?,
-                confidence: as_f32(req(km, "confidence")?)?,
-                recipe_uri: as_str(req(km, "recipe_uri")?)?,
-            },
-            other => {
-                return Err(CanvasError::JsonParseError(format!(
-                    "unknown CanvasCardKind: {other}"
-                )));
-            }
-        };
-
-        Ok(CanvasCard {
-            id,
-            title,
-            position,
-            size,
-            kind,
-            tags,
-            provenance,
-        })
-    }
-
-    fn parse_deck(v: &JVal) -> Result<CanvasDeck, CanvasError> {
-        let m = as_obj(v)?;
-        Ok(CanvasDeck {
-            id: CanvasDeckId(as_u64(req(m, "id")?)?),
-            name: as_str(req(m, "name")?)?,
-            card_ids: as_arr(req(m, "card_ids")?)?
-                .iter()
-                .map(|x| as_u64(x).map(CanvasCardId))
-                .collect::<Result<Vec<_>, _>>()?,
-            active_index: as_u32(req(m, "active_index")?)? as usize,
-            position: as_f32_arr2(req(m, "position")?)?,
-        })
-    }
-
-    fn parse_link(v: &JVal) -> Result<CanvasLink, CanvasError> {
-        let m = as_obj(v)?;
-        Ok(CanvasLink {
-            id: CanvasLinkId(as_u64(req(m, "id")?)?),
-            from_card: CanvasCardId(as_u64(req(m, "from_card")?)?),
-            from_port: as_str(req(m, "from_port")?)?,
-            to_card: CanvasCardId(as_u64(req(m, "to_card")?)?),
-            to_port: as_str(req(m, "to_port")?)?,
-            label: as_str(req(m, "label")?)?,
-        })
-    }
-
-    fn parse_pin(v: &JVal) -> Result<SpatialPin3D, CanvasError> {
-        let m = as_obj(v)?;
-        let cm = as_obj(req(m, "camera_pose")?)?;
-        Ok(SpatialPin3D {
-            id: SpatialPinId(as_u64(req(m, "id")?)?),
-            label: as_str(req(m, "label")?)?,
-            world_position: as_f32_arr3(req(m, "world_position")?)?,
-            world_normal: as_f32_arr3(req(m, "world_normal")?)?,
-            camera_pose: CameraPose3D {
-                position: as_f32_arr3(req(cm, "position")?)?,
-                forward: as_f32_arr3(req(cm, "forward")?)?,
-                up: as_f32_arr3(req(cm, "up")?)?,
-                fov_deg: as_f32(req(cm, "fov_deg")?)?,
-            },
-            pass_type: ViewportPassKind::from_str_name(&as_str(req(m, "pass_type")?)?)?,
-            target_node_id: as_opt_node_id(req(m, "target_node_id")?)?,
+            next_tx_id: wire.next_tx_id.0,
         })
     }
 }
@@ -4323,5 +4188,290 @@ mod tests {
         let reloaded = CanvasWorkspace::from_json(&json).unwrap();
         assert_eq!(reloaded.boards, ws.boards);
         assert_eq!(reloaded.digest(), ws.digest());
+    }
+
+    fn build_realistic_canvas_doc(target_bytes: usize) -> (CanvasWorkspace, String) {
+        let mut ws = CanvasWorkspace::new("ws_bench", "Fernbank Alley Biome & Lighting Study");
+        let root = ws.active_board_id;
+        let mut actions = vec![CanvasAgentAction::AddSpatialPin {
+            board_id: root,
+            pin: sample_pin(1, ViewportPassKind::Lit),
+        }];
+        let mut card_id = 1u64;
+        loop {
+            let mut params = BTreeMap::new();
+            params.insert("seed_biome".into(), format!("pine_ridge_{}", card_id % 16));
+            params.insert("moisture_band".into(), "coastal_temperate_0.64".into());
+            let card = match card_id % 4 {
+                0 => CanvasCard {
+                    id: CanvasCardId(card_id),
+                    title: format!("Prompt Card #{card_id}: Foggy Alley Lanterns & Wet Cobblestones"),
+                    position: [(card_id as f32) * 24.0, (card_id as f32) * 8.0],
+                    size: [320.0, 220.0],
+                    kind: CanvasCardKind::Prompt {
+                        text: format!(
+                            "Cinematic dusk lighting over wet slate cobblestones in alley sector {card_id}, warm amber sodium lanterns reflecting off shallow rain puddles, weathered brick facade with climbing ivy, atmospheric coastal mist."
+                        ),
+                        negative_prompt: Some(
+                            "plastic sheen, flat ambient light, harsh posterization, low-res geometry artifacts".into(),
+                        ),
+                        model_hint: Some("local-flux-dev-fp8".into()),
+                    },
+                    tags: vec![
+                        "lighting".into(),
+                        "alley".into(),
+                        format!("sector_{}", card_id % 8),
+                    ],
+                    provenance: CardProvenance {
+                        author: "env-director".into(),
+                        tool_id: Some("canvas.run_local_model".into()),
+                        source_cards: if card_id > 1 {
+                            vec![CanvasCardId(card_id - 1)]
+                        } else {
+                            vec![]
+                        },
+                        revision: (card_id % 7) as u32,
+                    },
+                },
+                1 => CanvasCard {
+                    id: CanvasCardId(card_id),
+                    title: format!("Arbor Genome #{card_id}: Coastal Pine Old Growth"),
+                    position: [(card_id as f32) * 24.0, 140.0],
+                    size: [300.0, 200.0],
+                    kind: CanvasCardKind::ArborGenome {
+                        species_id: format!("pinus_halepensis_{}", card_id % 5),
+                        seed: 10_000 + card_id,
+                        genome_uri: format!("arbor://genomes/coastal_pine_{card_id}.dna"),
+                        crown_shyness: 0.34,
+                        apical_dominance: 0.78,
+                        phototropism: 0.42,
+                        max_age_years: 210.0,
+                        parameters: params,
+                    },
+                    tags: vec!["arbor".into(), "foliage".into()],
+                    provenance: CardProvenance {
+                        author: "arbor-agent".into(),
+                        tool_id: Some("arbor.extract_dna".into()),
+                        source_cards: vec![],
+                        revision: 2,
+                    },
+                },
+                2 => CanvasCard {
+                    id: CanvasCardId(card_id),
+                    title: format!("Spatial Mask #{card_id}: Wet Roofline & Gutter Rim"),
+                    position: [(card_id as f32) * 24.0, 280.0],
+                    size: [280.0, 180.0],
+                    kind: CanvasCardKind::SpatialAnnotation {
+                        pin_id: SpatialPinId(1),
+                        label: format!("Roofline rim reflection zone {card_id}"),
+                        prompt_override: Some("subtle specular rim along wet slate tiles".into()),
+                        mask_radius_m: 3.5 + (card_id % 5) as f32,
+                        group: "roofs_north".into(),
+                    },
+                    tags: vec!["mask".into(), "sam2".into()],
+                    provenance: CardProvenance {
+                        author: "lookdev".into(),
+                        tool_id: Some("spatial.annotate_mask".into()),
+                        source_cards: vec![],
+                        revision: 1,
+                    },
+                },
+                _ => CanvasCard {
+                    id: CanvasCardId(card_id),
+                    title: format!("PCG Scatter #{card_id}: Puddle & Leaf Litter Rule"),
+                    position: [(card_id as f32) * 24.0, 420.0],
+                    size: [300.0, 190.0],
+                    kind: CanvasCardKind::PcgRule {
+                        rule_name: format!("puddle_litter_pass_{card_id}"),
+                        seed_path: format!("world/fernbank/alley/sector_{card_id}"),
+                        density: 0.62,
+                        parameters: params,
+                    },
+                    tags: vec!["pcg".into(), "ground".into()],
+                    provenance: CardProvenance {
+                        author: "pcg-planner".into(),
+                        tool_id: None,
+                        source_cards: vec![],
+                        revision: 3,
+                    },
+                },
+            };
+            actions.push(CanvasAgentAction::AddCard {
+                board_id: root,
+                card,
+            });
+            card_id += 1;
+            if 2_500 + (card_id as usize) * 515 >= target_bytes {
+                break;
+            }
+        }
+        let tx = ws
+            .plan_transaction("bench build", &actions, None)
+            .expect("plan bench");
+        ws.commit_transaction(tx, None).expect("commit bench");
+        let json = ws.to_json();
+        (ws, json)
+    }
+
+    #[test]
+    fn fcanvas_deep_nesting_rejects_without_stack_overflow() {
+        let deep_arr = format!("{}{}", "[".repeat(2048), "]".repeat(2048));
+        let deep_obj_open = "{\"a\":".repeat(2048);
+        let deep_obj_closed = format!("{deep_obj_open}0{}", "}".repeat(2048));
+
+        for payload in [&deep_arr, &deep_obj_open, &deep_obj_closed] {
+            let err = CanvasWorkspace::from_json(payload).expect_err("deep nesting must fail");
+            assert!(
+                matches!(err, CanvasError::JsonParseError(_)),
+                "expected JsonParseError, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fcanvas_utf16_surrogates_and_unicode_roundtrip() {
+        let mut ws = CanvasWorkspace::new("ws_unicode", "東京 Alley Canvas 🎨");
+        let root = ws.active_board_id;
+        let tx = ws
+            .plan_transaction(
+                "Add emoji and CJK card",
+                &[CanvasAgentAction::AddCard {
+                    board_id: root,
+                    card: CanvasCard::new(
+                        CanvasCardId(1),
+                        "夕暮れの路地 🌲",
+                        [0.0, 0.0],
+                        CanvasCardKind::Prompt {
+                            text: "Neon rain reflection 🚀 漢字テスト".into(),
+                            negative_prompt: Some("blurry".into()),
+                            model_hint: None,
+                        },
+                    ),
+                }],
+                None,
+            )
+            .expect("plan unicode card");
+        ws.commit_transaction(tx, None).expect("commit unicode card");
+
+        // Verify direct UTF-8 round-trip (emoji + CJK).
+        let direct_json = ws.to_json();
+        let reloaded = CanvasWorkspace::from_json(&direct_json).expect("direct unicode parse");
+        assert_eq!(reloaded.digest(), ws.digest());
+        assert_eq!(reloaded.name, "東京 Alley Canvas 🎨");
+        assert_eq!(
+            reloaded.board(root).unwrap().cards[&CanvasCardId(1)].title,
+            "夕暮れの路地 🌲"
+        );
+
+        // Verify RFC 8259 UTF-16 surrogate pair escape decoding (\uD83D\uDE80 -> 🚀).
+        let escaped_json = direct_json.replace('🚀', "\\uD83D\\uDE80");
+        assert!(escaped_json.contains("\\uD83D\\uDE80"));
+        let from_surrogate =
+            CanvasWorkspace::from_json(&escaped_json).expect("surrogate pair must decode");
+        assert_eq!(from_surrogate.digest(), ws.digest());
+        match &from_surrogate.board(root).unwrap().cards[&CanvasCardId(1)].kind {
+            CanvasCardKind::Prompt { text, .. } => {
+                assert_eq!(text, "Neon rain reflection 🚀 漢字テスト");
+            }
+            other => panic!("unexpected card kind: {other:?}"),
+        }
+
+        // Verify lone high/low surrogates and broken surrogate pairs return Err.
+        for bad_escape in ["\\uD83D", "\\uDE80", "\\uD83D\\u0041", "\\uDC00\\uD800"] {
+            let bad_json = direct_json.replace('🚀', bad_escape);
+            let res = CanvasWorkspace::from_json(&bad_json);
+            assert!(
+                matches!(res, Err(CanvasError::JsonParseError(_))),
+                "lone/invalid surrogate {bad_escape} must fail, got {res:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fcanvas_numeric_u64_fields_and_invalid_inputs() {
+        let ws = CanvasWorkspace::new("ws_num_u64", "Numeric ID Compat");
+        // Replace string-encoded u64 fields with raw JSON numbers to ensure backward compat.
+        let json = ws
+            .to_json()
+            .replace("\"active_board_id\":\"1\"", "\"active_board_id\":1")
+            .replace("\"next_tx_id\":\"1\"", "\"next_tx_id\":1")
+            .replace("\"id\":\"1\"", "\"id\":1");
+        let parsed = CanvasWorkspace::from_json(&json).expect("numeric u64 fields must parse");
+        assert_eq!(parsed.digest(), ws.digest());
+
+        // Trailing non-whitespace characters must fail.
+        let trailing = format!("{} trailing", ws.to_json());
+        assert!(matches!(
+            CanvasWorkspace::from_json(&trailing),
+            Err(CanvasError::JsonParseError(_))
+        ));
+
+        // Negative u64 must fail.
+        let neg = ws
+            .to_json()
+            .replace("\"next_tx_id\":\"1\"", "\"next_tx_id\":-5");
+        assert!(matches!(
+            CanvasWorkspace::from_json(&neg),
+            Err(CanvasError::JsonParseError(_))
+        ));
+    }
+
+    #[test]
+    fn fcanvas_large_200kb_linear_parse_time() {
+        let (ws, json) = build_realistic_canvas_doc(220_000);
+        assert!(
+            json.len() >= 200_000,
+            "expected >= 200 KB doc, got {} bytes",
+            json.len()
+        );
+        let t0 = std::time::Instant::now();
+        let loaded = CanvasWorkspace::from_json(&json).expect("200KB+ canvas must parse");
+        let elapsed = t0.elapsed();
+        assert_eq!(loaded.digest(), ws.digest());
+        // Old O(N^2) parser took hundreds of ms in release and seconds in debug; O(N) takes <5ms release / <50ms debug.
+        assert!(
+            elapsed.as_millis() < 500,
+            "200KB+ canvas parse took {elapsed:?}, expected linear O(N) milliseconds"
+        );
+    }
+
+    #[test]
+    fn bench_fcanvas_parse_scaling() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        println!("\n=== foreplay-atlas .fcanvas Parse Scaling ===");
+        for (label, target, iters) in [
+            ("10 KB", 10_240usize, 40usize),
+            ("100 KB", 102_400usize, 20usize),
+            ("500 KB", 512_000usize, 10usize),
+        ] {
+            let (ws, json) = build_realistic_canvas_doc(target);
+            let digest = ws.digest();
+            let warm = CanvasWorkspace::from_json(black_box(&json)).expect("warmup parse");
+            assert_eq!(warm.digest(), digest);
+
+            let mut times_us = Vec::with_capacity(iters);
+            for _ in 0..iters {
+                let t0 = Instant::now();
+                let res = CanvasWorkspace::from_json(black_box(&json)).expect("bench parse");
+                black_box(&res);
+                times_us.push(t0.elapsed().as_secs_f64() * 1e6);
+            }
+            times_us.sort_by(|a, b| a.total_cmp(b));
+            let min = times_us[0];
+            let p50 = times_us[times_us.len() / 2];
+            let p99 = times_us[(times_us.len() * 99) / 100];
+            let mb_s = (json.len() as f64) / p50;
+            println!(
+                "  {label:6} ({:6} B, {:3} cards): min={:8.1} us  p50={:8.1} us  p99={:8.1} us  ({:.1} MB/s)",
+                json.len(),
+                ws.board(ws.active_board_id).unwrap().cards.len(),
+                min,
+                p50,
+                p99,
+                mb_s
+            );
+        }
     }
 }

@@ -1403,6 +1403,23 @@ impl VisualGraph {
         pin_values: &mut BTreeMap<(u32, String), IrValue>,
         scene: &IrScene,
     ) -> Option<IrValue> {
+        let mut visiting = BTreeSet::new();
+        self.resolve_input_inner(node_id, pin, pin_values, scene, &mut visiting, 0)
+    }
+
+    fn resolve_input_inner(
+        &self,
+        node_id: u32,
+        pin: &str,
+        pin_values: &mut BTreeMap<(u32, String), IrValue>,
+        scene: &IrScene,
+        visiting: &mut BTreeSet<u32>,
+        depth: usize,
+    ) -> Option<IrValue> {
+        const MAX_RESOLVE_DEPTH: usize = 128;
+        if depth >= MAX_RESOLVE_DEPTH {
+            return None;
+        }
         let conn = self
             .connections
             .iter()
@@ -1412,9 +1429,17 @@ impl VisualGraph {
             return Some(val.clone());
         }
 
+        // Guard against cycles in data-producer subgraphs (e.g. MathOp cycles).
+        if !visiting.insert(conn.from_node) {
+            return None;
+        }
+
         // If the source node is a data producer that hasn't evaluated yet, evaluate it
-        let src_node = self.nodes.get(&conn.from_node)?;
-        match &src_node.kind {
+        let Some(src_node) = self.nodes.get(&conn.from_node) else {
+            visiting.remove(&conn.from_node);
+            return None;
+        };
+        let out = match &src_node.kind {
             VisualGraphNodeKind::GetProperty {
                 node_id: prop_node,
                 property,
@@ -1430,13 +1455,34 @@ impl VisualGraph {
             }
             VisualGraphNodeKind::MathOp { op } => {
                 let a = self
-                    .resolve_input(conn.from_node, "a", pin_values, scene)
+                    .resolve_input_inner(
+                        conn.from_node,
+                        "a",
+                        pin_values,
+                        scene,
+                        visiting,
+                        depth + 1,
+                    )
                     .or_else(|| src_node.properties.get("a").cloned());
                 let b = self
-                    .resolve_input(conn.from_node, "b", pin_values, scene)
+                    .resolve_input_inner(
+                        conn.from_node,
+                        "b",
+                        pin_values,
+                        scene,
+                        visiting,
+                        depth + 1,
+                    )
                     .or_else(|| src_node.properties.get("b").cloned());
                 let c = self
-                    .resolve_input(conn.from_node, "c", pin_values, scene)
+                    .resolve_input_inner(
+                        conn.from_node,
+                        "c",
+                        pin_values,
+                        scene,
+                        visiting,
+                        depth + 1,
+                    )
                     .or_else(|| src_node.properties.get("c").cloned());
 
                 let res = evaluate_math_op(*op, a.as_ref(), b.as_ref(), c.as_ref())?;
@@ -1444,7 +1490,9 @@ impl VisualGraph {
                 Some(res)
             }
             _ => None,
-        }
+        };
+        visiting.remove(&conn.from_node);
+        out
     }
 }
 
@@ -1784,25 +1832,33 @@ fn node_pins_for_kind(kind: &VisualGraphNodeKind) -> Vec<VisualPinDescriptor> {
 }
 
 fn detect_cycle_dfs(
-    node: u32,
+    start: u32,
     adj: &BTreeMap<u32, Vec<u32>>,
     color: &mut BTreeMap<u32, u8>,
 ) -> Option<(u32, u32)> {
-    color.insert(node, 1);
-    if let Some(nbrs) = adj.get(&node) {
-        for &next in nbrs {
+    // Iterative 3-color DFS avoids stack overflow on deep graphs.
+    color.insert(start, 1);
+    let mut stack: Vec<(u32, usize)> = vec![(start, 0)];
+    while let Some((node, next_idx)) = stack.last_mut() {
+        let cur_node = *node;
+        if let Some(nbrs) = adj.get(&cur_node)
+            && *next_idx < nbrs.len()
+        {
+            let next = nbrs[*next_idx];
+            *next_idx += 1;
             match color.get(&next).copied().unwrap_or(0) {
-                1 => return Some((node, next)),
+                1 => return Some((cur_node, next)),
                 0 => {
-                    if let Some(edge) = detect_cycle_dfs(next, adj, color) {
-                        return Some(edge);
-                    }
+                    color.insert(next, 1);
+                    stack.push((next, 0));
                 }
                 _ => {}
             }
+        } else {
+            color.insert(cur_node, 2);
+            stack.pop();
         }
     }
-    color.insert(node, 2);
     None
 }
 
@@ -2174,5 +2230,67 @@ mod tests {
             vg.validate_typed_connections(),
             Err(VisualGraphBridgeError::CycleDetected { .. })
         ));
+    }
+
+    #[test]
+    fn cyclic_math_op_and_deep_dag_do_not_stack_overflow() {
+        // 1. Cyclic MathOp nodes must terminate cleanly instead of infinite recursion.
+        let mut vg = VisualGraph::new("cyclic_math", "Cyclic MathOp");
+        let target = NodeId::new(1, 1).unwrap();
+        vg.add_node(VisualGraphNode::new(
+            1,
+            VisualGraphNodeKind::OnProcess,
+            [0.0, 0.0],
+        ));
+        vg.add_node(VisualGraphNode::new(
+            2,
+            VisualGraphNodeKind::MathOp {
+                op: MathOperator::Add,
+            },
+            [100.0, 0.0],
+        ));
+        vg.add_node(VisualGraphNode::new(
+            3,
+            VisualGraphNodeKind::MathOp {
+                op: MathOperator::Add,
+            },
+            [200.0, 0.0],
+        ));
+        vg.add_node(VisualGraphNode::new(
+            4,
+            VisualGraphNodeKind::SetProperty {
+                node_id: target,
+                property: "x".into(),
+            },
+            [300.0, 0.0],
+        ));
+        vg.connect(1, "exec", 4, "exec");
+        vg.connect(2, "result", 3, "a");
+        vg.connect(3, "result", 2, "a");
+        vg.connect(2, "result", 4, "value");
+
+        let mut scene = IrScene::new("CyclicMathScene");
+        let _report = vg.evaluate(&VisualGraphTrigger::OnProcess { delta: 0.016 }, &mut scene);
+
+        // 2. Deep 4,000-node DAG must validate iteratively without stack overflow.
+        let mut deep_vg = VisualGraph::new("deep_dag", "Deep DAG");
+        let count = 4_000u32;
+        for id in 1..=count {
+            deep_vg.add_node(VisualGraphNode::new(
+                id,
+                VisualGraphNodeKind::WrangleVmNode {
+                    scene_node: Some(target),
+                    domain: AttrDomain::Point,
+                    code: "@P.y = @P.y;".into(),
+                },
+                [id as f32, 0.0],
+            ));
+            if id > 1 {
+                deep_vg.connect(id - 1, "geo_out_0", id, "geo_in_0");
+            }
+        }
+        deep_vg
+            .validate_typed_connections()
+            .expect("deep acyclic DAG must validate without stack overflow");
     }
 }
