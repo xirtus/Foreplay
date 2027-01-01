@@ -87,7 +87,7 @@ CANONICAL_GPL_CRATES: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 LANE = 8
-SCRATCH_CAP = 512
+SCRATCH_CAP = 1024
 STYLE_CACHE_CAP = 1024
 STYLE_RANK = 4
 STYLE_DIM = 12
@@ -127,8 +127,8 @@ MAX_DUAL_MLP_SIZES = 16
 MAX_DUAL_MLP_HIDDEN = 4096
 
 # FPINST04..08 and FPINST5H..8H share `parse_fpinst_with_schema` in
-# `origin/master:crates/foreplay-motion/src/flow_engine/flat_mlp.rs:1683`,
-# which enforces `SCRATCH_CAP = 512` (line 31) for every layer dimension.
+# `origin/master:crates/foreplay-motion/src/flow_engine/flat_mlp.rs:1684`,
+# which enforces `SCRATCH_CAP = 1024` (line 31, raised in #1443) for every layer dimension.
 # `MAX_DUAL_MLP_HIDDEN = 4096` applies only to FPINST10/FPINSTAH.
 FPINST_05_08_MAX_WIDTH = SCRATCH_CAP
 
