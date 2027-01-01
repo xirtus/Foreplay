@@ -2763,6 +2763,10 @@ fn gaussian_band(x: f32, center: f32, sigma: f32) -> f32 {
 }
 
 /// Contiguous section slice inside an assembled single-VBO/IBO [`AssembledSkinnedCharacterMesh`].
+///
+/// `vertex_start..vertex_start + vertex_count` is the tight contiguous vertex range covering every
+/// vertex index referenced by `index_start..index_start + index_count`. When cross-part seam
+/// welding merges vertices shared across parts, adjacent sections' vertex ranges may overlap.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssembledMeshSection {
     pub part_id: String,
@@ -3440,8 +3444,9 @@ impl CustomizableCharacterBuilder {
                 }
             }
 
-            let section_vert_start = out_vertices.len();
             let section_idx_start = out_indices.len();
+            let mut section_min_vert = usize::MAX;
+            let mut section_max_vert = 0usize;
 
             remap.clear();
             remap.resize(part.vertices.len(), WELD_EMPTY);
@@ -3484,19 +3489,21 @@ impl CustomizableCharacterBuilder {
                         remap[orig_v] = assigned;
                         assigned
                     };
+                    let idx_usize = new_idx as usize;
+                    section_min_vert = section_min_vert.min(idx_usize);
+                    section_max_vert = section_max_vert.max(idx_usize);
                     out_indices.push(new_idx);
                 }
             }
 
-            let section_vert_count = out_vertices.len() - section_vert_start;
             let section_idx_count = out_indices.len() - section_idx_start;
             if section_idx_count > 0 {
                 sections.push(AssembledMeshSection {
                     part_id: part.part_id.clone(),
                     slot: part.slot,
                     material_slot_name: part.material_slot_name.clone(),
-                    vertex_start: section_vert_start,
-                    vertex_count: section_vert_count,
+                    vertex_start: section_min_vert,
+                    vertex_count: section_max_vert - section_min_vert + 1,
                     index_start: section_idx_start,
                     index_count: section_idx_count,
                 });
@@ -3906,27 +3913,33 @@ fn rasterize_projected_decal_triangle(
         return;
     }
 
-    // Exact conservative 3D projector-OBB slab culling on tangent_u.
-    // Accounts for the -1e-4 barycentric edge slack so zero contributing pixels can ever be culled.
-    let u0 = (pos0 - origin).dot(tu);
-    let u1 = (pos1 - origin).dot(tu);
-    let u2 = (pos2 - origin).dot(tu);
-    let u_min = u0.min(u1).min(u2);
-    let u_max = u0.max(u1).max(u2);
-    let u_pad = 5e-4 * (u_max - u_min) + 1e-4 * half_w + 1e-6;
-    if u_max + u_pad < -half_w || u_min - u_pad > half_w {
-        return;
-    }
+    // Exact conservative 3D projector-OBB slab culling on tangent_u / bitangent_v.
+    // Accounts for both -1e-4 barycentric edge slack and coordinate-magnitude-dependent f32
+    // rounding in `pos0 * w0 + pos1 * w1 + pos2 * w2 - origin` so zero contributing pixels can
+    // ever be culled even on translated meshes with small projectors.
+    let pos_abs = pos0.abs().max(pos1.abs()).max(pos2.abs());
+    let origin_l1 = origin.x.abs() + origin.y.abs() + origin.z.abs();
+    let round_pad = 32.0 * f32::EPSILON * (pos_abs.x + pos_abs.y + pos_abs.z + origin_l1);
+    if round_pad.is_finite() {
+        let u0 = (pos0 - origin).dot(tu);
+        let u1 = (pos1 - origin).dot(tu);
+        let u2 = (pos2 - origin).dot(tu);
+        let u_min = u0.min(u1).min(u2);
+        let u_max = u0.max(u1).max(u2);
+        let u_pad = 5e-4 * (u_max - u_min) + 1e-4 * half_w + round_pad + 1e-6;
+        if u_max + u_pad < -half_w || u_min - u_pad > half_w {
+            return;
+        }
 
-    // Exact conservative 3D projector-OBB slab culling on bitangent_v.
-    let vp0 = (pos0 - origin).dot(bv);
-    let vp1 = (pos1 - origin).dot(bv);
-    let vp2 = (pos2 - origin).dot(bv);
-    let v_min = vp0.min(vp1).min(vp2);
-    let v_max = vp0.max(vp1).max(vp2);
-    let v_pad = 5e-4 * (v_max - v_min) + 1e-4 * half_h + 1e-6;
-    if v_max + v_pad < -half_h || v_min - v_pad > half_h {
-        return;
+        let vp0 = (pos0 - origin).dot(bv);
+        let vp1 = (pos1 - origin).dot(bv);
+        let vp2 = (pos2 - origin).dot(bv);
+        let v_min = vp0.min(vp1).min(vp2);
+        let v_max = vp0.max(vp1).max(vp2);
+        let v_pad = 5e-4 * (v_max - v_min) + 1e-4 * half_h + round_pad + 1e-6;
+        if v_max + v_pad < -half_h || v_min - v_pad > half_h {
+            return;
+        }
     }
 
     let n0 = Vec3::from_array(v0.normal);
@@ -3937,15 +3950,20 @@ fn rasterize_projected_decal_triangle(
     }
 
     // Exact back-face culling when fade_end_cos >= 0.0: if interpolated normal dot nw <= 0
-    // everywhere on the triangle (including -1e-4 barycentric slack), normalized dot <= 0 <= fade_end_cos.
+    // everywhere on the triangle (including -1e-4 barycentric slack and f32 interpolation
+    // rounding), normalized dot <= 0 <= fade_end_cos.
     if fade_end_cos >= 0.0 {
-        let d0 = n0.dot(nw);
-        let d1 = n1.dot(nw);
-        let d2 = n2.dot(nw);
-        let d_min = d0.min(d1).min(d2);
-        let d_max = d0.max(d1).max(d2);
-        if d_max + 5e-4 * (d_max - d_min) + 1e-5 <= 0.0 {
-            return;
+        let n_abs = n0.abs().max(n1.abs()).max(n2.abs());
+        let n_round_pad = 16.0 * f32::EPSILON * (n_abs.x + n_abs.y + n_abs.z);
+        if n_round_pad.is_finite() {
+            let d0 = n0.dot(nw);
+            let d1 = n1.dot(nw);
+            let d2 = n2.dot(nw);
+            let d_min = d0.min(d1).min(d2);
+            let d_max = d0.max(d1).max(d2);
+            if d_max + 5e-4 * (d_max - d_min) + n_round_pad + 1e-5 <= 0.0 {
+                return;
+            }
         }
     }
 
@@ -4146,13 +4164,16 @@ fn project_3d_decal_outcode_culled(
         }
     }
     let max_span = (max_p - min_p).length();
-    if !max_span.is_finite() || max_span > 1e4 {
+    let max_coord = min_p.abs().max(max_p.abs());
+    let origin_l1 = origin.x.abs() + origin.y.abs() + origin.z.abs();
+    let round_pad = 32.0 * f32::EPSILON * (max_coord.x + max_coord.y + max_coord.z + origin_l1);
+    if !max_span.is_finite() || max_span > 1e4 || !round_pad.is_finite() {
         project_3d_decal_inline_culled(target, mesh, projector, decal, blend_mode, opacity);
         return;
     }
 
-    let u_lim = half_w + 5e-4 * max_span + 1e-4 * half_w + 1e-5;
-    let v_lim = half_h + 5e-4 * max_span + 1e-4 * half_h + 1e-5;
+    let u_lim = half_w + 5e-4 * max_span + 1e-4 * half_w + round_pad + 1e-5;
+    let v_lim = half_h + 5e-4 * max_span + 1e-4 * half_h + round_pad + 1e-5;
     let mut outcodes = Vec::with_capacity(verts.len());
     for v in verts {
         let p = Vec3::from_array(v.position);
@@ -5532,6 +5553,171 @@ mod tests {
         // Only extreme_a == extreme_b should weld; NaN/Inf vertices must never falsely weld onto valid!
         assert_eq!(assembled.welded_vertex_count, 1);
         assert_eq!(assembled.vertex_count(), 5);
+    }
+
+    #[test]
+    fn mutable_cross_part_welding_keeps_section_vertex_ranges_valid() {
+        let mk_vert = |position: [f32; 3], uv: [f32; 2]| MutableSkinnedVertex {
+            position,
+            normal: [0.0, 0.0, 1.0],
+            uv,
+            joint_indices: [0, 0, 0, 0],
+            joint_weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        let tri_verts = vec![
+            mk_vert([0.0, 0.0, 0.0], [0.0, 0.0]),
+            mk_vert([0.2, 0.0, 0.0], [1.0, 0.0]),
+            mk_vert([0.0, 0.2, 0.0], [0.0, 1.0]),
+        ];
+        // Two identical compatible triangle parts: every vertex of part_b welds into part_a.
+        let part_a = MutableMeshPart {
+            part_id: "part_a".to_owned(),
+            slot: MutablePartSlot::BaseBody,
+            material_slot_name: "skin".to_owned(),
+            layer_priority: 0,
+            is_rigid_accessory: false,
+            vertices: tri_verts.clone(),
+            indices: vec![0, 1, 2],
+            triangle_cull_tags: Vec::new(),
+            occludes_tags: MutableCullTag::NONE,
+        };
+        let part_b = MutableMeshPart {
+            part_id: "part_b".to_owned(),
+            layer_priority: 1,
+            vertices: tri_verts,
+            ..part_a.clone()
+        };
+        // A third part that shares only one vertex with part_a and appends two new vertices.
+        let part_c = MutableMeshPart {
+            part_id: "part_c".to_owned(),
+            layer_priority: 2,
+            vertices: vec![
+                mk_vert([0.0, 0.0, 0.0], [0.0, 0.0]),
+                mk_vert([0.0, 0.0, 0.3], [0.5, 0.5]),
+                mk_vert([0.3, 0.0, 0.3], [1.0, 1.0]),
+            ],
+            indices: vec![0, 1, 2],
+            ..part_a.clone()
+        };
+
+        let assembled = CustomizableCharacterBuilder::new()
+            .with_part(part_a)
+            .with_part(part_b)
+            .with_part(part_c)
+            .assemble_mesh()
+            .expect("assemble overlapping welded parts");
+        assert!(assembled.verify_all_indices_in_bounds());
+        assert_eq!(assembled.sections.len(), 3);
+        assert_eq!(assembled.welded_vertex_count, 4);
+        assert_eq!(assembled.vertex_count(), 5);
+
+        for sec in &assembled.sections {
+            assert!(sec.index_count > 0);
+            assert!(
+                sec.vertex_count > 0,
+                "section {} must not report an empty vertex range when indices reference welded verts",
+                sec.part_id
+            );
+            assert!(sec.vertex_start + sec.vertex_count <= assembled.vertices.len());
+            for &idx in &assembled.indices[sec.index_start..sec.index_start + sec.index_count] {
+                let idx = idx as usize;
+                assert!(
+                    (sec.vertex_start..sec.vertex_start + sec.vertex_count).contains(&idx),
+                    "section {} index {idx} fell outside {}..{}",
+                    sec.part_id,
+                    sec.vertex_start,
+                    sec.vertex_start + sec.vertex_count
+                );
+            }
+        }
+        assert_eq!(assembled.sections[1].vertex_start, 0);
+        assert_eq!(assembled.sections[1].vertex_count, 3);
+        assert_eq!(assembled.sections[2].vertex_start, 0);
+        assert_eq!(assembled.sections[2].vertex_count, 5);
+    }
+
+    #[test]
+    fn mutable_3d_decal_slab_culling_handles_translated_mesh_rounding() {
+        // Exact Codex repro: translated triangle at x = 1000.0006 with projector origin x = 1000.0
+        // and half-width 0.0005. f32 barycentric interpolation rounding produces world x = 1000.0005
+        // at pixel (30, 50) with du = 0.98828125, so slab culling must not reject this triangle.
+        let sheet_dim = 128u32;
+        let wf = sheet_dim as f32;
+        let mk_vert = |uv_px: [f32; 2]| MutableSkinnedVertex {
+            position: [1000.0006, 0.0, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            uv: [uv_px[0] / wf, uv_px[1] / wf],
+            joint_indices: [0, 0, 0, 0],
+            joint_weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        let mut vertices = vec![
+            mk_vert([13.2, 8.1]),
+            mk_vert([114.5, 40.3]),
+            mk_vert([27.7, 121.9]),
+        ];
+        let mut indices = vec![0u32, 1, 2];
+        // Pad to >= 96 triangles inside the same translated cluster so the outcode path also runs.
+        for _ in 1..100 {
+            let base_idx = vertices.len() as u32;
+            vertices.push(mk_vert([13.2, 8.1]));
+            vertices.push(mk_vert([114.5, 40.3]));
+            vertices.push(mk_vert([27.7, 121.9]));
+            indices.push(base_idx);
+            indices.push(base_idx + 1);
+            indices.push(base_idx + 2);
+        }
+        let mesh = AssembledSkinnedCharacterMesh {
+            vertices,
+            indices,
+            sections: Vec::new(),
+            active_occluder_mask: MutableCullTag::NONE,
+            raw_vertex_count: 300,
+            raw_triangle_count: 100,
+            culled_triangle_count: 0,
+            welded_vertex_count: 0,
+        };
+        let projector = MutableProjector3D {
+            origin: [1000.0, 0.0, 0.0],
+            tangent_u: [1.0, 0.0, 0.0],
+            bitangent_v: [0.0, 1.0, 0.0],
+            normal_w: [0.0, 0.0, 1.0],
+            half_size: [0.0005, 0.0005],
+            fade_start_cos: 1.0,
+            fade_end_cos: 0.0,
+        };
+        let base = MutableImageRgba8::new_solid(sheet_dim, sheet_dim, [10, 20, 30, 255]);
+        let decal = MutableImageRgba8::new_solid(4, 4, [240, 80, 60, 255]);
+
+        let mut ref_img = base.clone();
+        let mut d1_img = base.clone();
+        let mut d2_img = base.clone();
+        project_3d_decal_b0_reference(
+            &mut ref_img,
+            &mesh,
+            &projector,
+            &decal,
+            MutableBlendMode::Normal,
+            1.0,
+        );
+        project_3d_decal_inline_culled(
+            &mut d1_img,
+            &mesh,
+            &projector,
+            &decal,
+            MutableBlendMode::Normal,
+            1.0,
+        );
+        project_3d_decal_outcode_culled(
+            &mut d2_img,
+            &mesh,
+            &projector,
+            &decal,
+            MutableBlendMode::Normal,
+            1.0,
+        );
+        assert_ne!(ref_img.pixels, base.pixels, "reference must paint pixel (30, 50)");
+        assert_eq!(d1_img.pixels, ref_img.pixels);
+        assert_eq!(d2_img.pixels, ref_img.pixels);
     }
 
     #[test]
