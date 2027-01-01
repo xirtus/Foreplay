@@ -25,6 +25,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-macos-1.96.0
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - name: Build macOS Universal2 Release
         run: bash scripts/package-macos.sh
       - uses: actions/upload-artifact@v4
@@ -49,6 +50,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-linux-x86_64-1.96.0
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - name: Build Linux x86_64 Release
         env:
           FOREPLAY_LINUX_ARCHS: x86_64
@@ -75,6 +77,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-linux-arm64-1.96.0
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - name: Build Linux ARM64 Release
         env:
           FOREPLAY_LINUX_ARCHS: arm64

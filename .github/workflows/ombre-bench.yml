@@ -18,6 +18,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ombre
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - name: Build
         run: cargo build --release -p foreplay-ombre --features film --bin ombre
       - name: Tests
@@ -56,6 +57,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ombre
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - run: cargo build --release -p foreplay-ombre --features film --bin ombre
       - name: Film
         run: |

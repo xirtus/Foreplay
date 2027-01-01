@@ -112,6 +112,8 @@ jobs:
         uses: dtolnay/rust-toolchain@1.96.0
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - name: Run foreplay-ir unit and integration tests
         shell: bash
         run: |

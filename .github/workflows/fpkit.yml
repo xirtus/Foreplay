@@ -23,6 +23,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: fpkit-1.96.0
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - name: One version of each of our own repositories
         run: scripts/roll.py --check
       - name: Plugin catalog matches the code
