@@ -2748,6 +2748,7 @@ dependencies = [
  "foreplay-core",
  "foreplay-eyes",
  "foreplay-ir",
+ "foreplay-motion",
  "foreplay-people",
  "foreplay-persona",
  "foreplay-platform",

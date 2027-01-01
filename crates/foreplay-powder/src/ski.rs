@@ -295,6 +295,55 @@ impl Skier {
         (left.cross(self.ground), left)
     }
 
+    /// Stands at rest on `feet` facing `yaw` after a fall: clears all carried-over rates, flags, and snow state.
+    pub(crate) fn stand(&mut self, feet: Vec3, legs: f32, yaw: f32, ground: Vec3) {
+        *self = Self {
+            build: self.build,
+            skis: self.skis,
+            at: feet + Vec3::Y * legs,
+            velocity: Vec3::ZERO,
+            yaw,
+            edge: 0.0,
+            up: Vec3::Y,
+            legs,
+            load: 1.0,
+            sunk: 0.0,
+            ground,
+            skid: 0.0,
+            spray: (0.0, Vec3::ZERO),
+            burst: (0.0, 0.0),
+            snow: self.snow,
+            buried: 0.0,
+            air: 0.0,
+            lands: 0.0,
+            landing: 0.0,
+            tall: 0.0,
+            leaves: 9.0,
+            turned: 0.0,
+            backs: 0.0,
+            swings: 0.0,
+            folds: 0.0,
+            blow: 0.0,
+            works: 0.0,
+            braced: 0.0,
+            crouch: 0.0,
+            far: 0.0,
+            walls: 0.0,
+            shoves: 0.0,
+            eased: 0.0,
+        };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rates(&self) -> (f32, f32) {
+        (self.swings, self.folds)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn works(&self) -> f32 {
+        self.works
+    }
+
     pub fn step(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
         let n = (dt / STEP).ceil().max(1.0);
         let (mut kg, mut way) = (0.0, Vec3::ZERO);

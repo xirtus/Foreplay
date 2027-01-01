@@ -24,7 +24,549 @@ use foreplay_polyamour::sop_dag::{
 use foreplay_polyamour::wrangle_vm::{CompiledWrangle, WrangleEvalContext};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, BufRead, Write};
 use std::num::NonZeroU32;
+use std::path::{Component, Path};
+
+/// Maximum accepted JSON-RPC line length over stdio (16 MiB).
+pub const MAX_RPC_LINE_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum headless ticks permitted in a single `foreplay/step` call.
+pub const MAX_STEP_TICKS: u64 = 60_000;
+/// Maximum GDScript physics ticks permitted in a single `foreplay/run_gdscript_ticks` call.
+pub const MAX_GDSCRIPT_TICKS: u64 = 10_000;
+/// Maximum tessellation segments permitted for `Cylinder` / `Quarterpipe` in `foreplay_eval`.
+pub const MAX_POLY_SEGMENTS: u32 = 512;
+/// Maximum COP graph width/height dimension permitted in `foreplay/cop_graph_patch`.
+pub const MAX_COP_DIM: u32 = 4096;
+/// Maximum worker threads permitted in `foreplay/fhda_invert_from_target`.
+pub const MAX_WEDGE_WORKERS: usize = 16;
+/// Maximum recursive nesting depth for `convert_json_to_ir_value`.
+pub const MAX_JSON_DEPTH: usize = 64;
+
+/// Declarative DoS/OOM resource bounds enforced across all `foreplay-harness` RPC/MCP handlers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RpcBudget {
+    pub max_rpc_line_bytes: usize,
+    pub max_step_ticks: u64,
+    pub max_gdscript_ticks: u64,
+    pub max_poly_segments: u32,
+    pub max_cop_dim: u32,
+    pub max_wedge_workers: usize,
+    pub max_json_depth: usize,
+}
+
+impl RpcBudget {
+    pub const DEFAULT: Self = Self {
+        max_rpc_line_bytes: MAX_RPC_LINE_BYTES,
+        max_step_ticks: MAX_STEP_TICKS,
+        max_gdscript_ticks: MAX_GDSCRIPT_TICKS,
+        max_poly_segments: MAX_POLY_SEGMENTS,
+        max_cop_dim: MAX_COP_DIM,
+        max_wedge_workers: MAX_WEDGE_WORKERS,
+        max_json_depth: MAX_JSON_DEPTH,
+    };
+}
+
+impl Default for RpcBudget {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Outcome of reading one newline-delimited RPC frame with a strict byte ceiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BoundedLine {
+    Eof,
+    Line(String),
+    TooLong { bytes_read: usize },
+    InvalidUtf8,
+}
+
+/// Reads a single `\n`-delimited frame from `reader` without ever allocating more than `max_bytes`.
+/// If a line exceeds `max_bytes`, the buffered bytes are dropped immediately and the remainder
+/// of the oversized line is drained up to the next `\n` (or EOF) so subsequent frames stay aligned.
+pub fn read_bounded_rpc_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> io::Result<BoundedLine> {
+    let mut line_buf: Vec<u8> = Vec::new();
+    let mut exceeded = false;
+    let mut total_bytes: usize = 0;
+    let mut saw_any_byte = false;
+
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            break;
+        }
+        saw_any_byte = true;
+
+        let newline_pos = buf.iter().position(|&b| b == b'\n');
+        let payload_len = newline_pos.unwrap_or(buf.len());
+        let consume_len = newline_pos.map_or(buf.len(), |p| p + 1);
+
+        total_bytes = total_bytes.saturating_add(payload_len);
+        if !exceeded {
+            if line_buf.len().saturating_add(payload_len) > max_bytes {
+                exceeded = true;
+                line_buf.clear();
+                line_buf.shrink_to_fit();
+            } else {
+                line_buf.extend_from_slice(&buf[..payload_len]);
+            }
+        }
+
+        reader.consume(consume_len);
+        if newline_pos.is_some() {
+            break;
+        }
+    }
+
+    if !saw_any_byte {
+        return Ok(BoundedLine::Eof);
+    }
+    if exceeded {
+        return Ok(BoundedLine::TooLong {
+            bytes_read: total_bytes,
+        });
+    }
+    if line_buf.last() == Some(&b'\r') {
+        line_buf.pop();
+    }
+    match String::from_utf8(line_buf) {
+        Ok(s) => Ok(BoundedLine::Line(s)),
+        Err(_) => Ok(BoundedLine::InvalidUtf8),
+    }
+}
+
+/// Runs the bounded line-delimited JSON-RPC 2.0 stdio transport loop.
+/// Oversized lines return JSON-RPC `-32600` (`Invalid Request`) without OOMing.
+pub fn serve_mcp_stdio<R: BufRead, W: Write>(
+    mut reader: R,
+    mut writer: W,
+    mut session: Option<&mut HarnessSession>,
+    max_line_bytes: usize,
+) -> io::Result<()> {
+    loop {
+        let resp = match read_bounded_rpc_line(&mut reader, max_line_bytes)? {
+            BoundedLine::Eof => break,
+            BoundedLine::TooLong { bytes_read } => serde_json::to_string(&json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": {
+                    "code": -32600,
+                    "message": format!(
+                        "Invalid Request: RPC line ({bytes_read} bytes) exceeds maximum allowed size of {max_line_bytes} bytes"
+                    )
+                }
+            }))
+            .unwrap_or_else(|_| "{}".into()),
+            BoundedLine::InvalidUtf8 => serde_json::to_string(&json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": {
+                    "code": -32700,
+                    "message": "Parse error: RPC line is not valid UTF-8"
+                }
+            }))
+            .unwrap_or_else(|_| "{}".into()),
+            BoundedLine::Line(line) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                match session.as_deref_mut() {
+                    Some(sess) => HarnessRpcServer::handle_json(sess, trimmed),
+                    None => HarnessRpcServer::handle_hyper_json(trimmed),
+                }
+            }
+        };
+
+        if !resp.is_empty() {
+            writeln!(writer, "{resp}")?;
+            writer.flush()?;
+        }
+    }
+    Ok(())
+}
+
+type CoreToolHandler = fn(&mut HarnessSession, &Value) -> Result<Value, RpcError>;
+
+struct CoreToolDef {
+    name: &'static str,
+    description: &'static str,
+    input_schema: fn() -> Value,
+    handler: CoreToolHandler,
+}
+
+fn empty_object_schema() -> Value {
+    json!({ "type": "object", "properties": {} })
+}
+
+fn node_id_schema() -> Value {
+    json!({
+        "oneOf": [
+            {
+                "type": "object",
+                "required": ["index", "generation"],
+                "properties": {
+                    "index": { "type": "integer", "minimum": 0 },
+                    "generation": { "type": "integer", "minimum": 1 }
+                }
+            },
+            { "type": "integer", "minimum": 0 }
+        ]
+    })
+}
+
+const CORE_TOOL_DEFS: &[CoreToolDef] = &[
+    CoreToolDef {
+        name: "foreplay/observe",
+        description: "Observe the active IrScene graph, nodes, FeelSpec overrides, Atlas task context, and tick count.",
+        input_schema: empty_object_schema,
+        handler: |session, _params| HarnessRpcServer::handle_observe(session),
+    },
+    CoreToolDef {
+        name: "foreplay/insert_node",
+        description: "Insert a new IrNode into the active scene with bounded JSON property conversion and checked NodeId allocation.",
+        input_schema: || json!({
+            "type": "object",
+            "properties": {
+                "node": { "type": "object" },
+                "id": node_id_schema(),
+                "name": { "type": "string" },
+                "class_name": { "type": "string" },
+                "type": { "type": "string" },
+                "parent": node_id_schema(),
+                "instance_scene": { "type": ["string", "null"] },
+                "properties": { "type": "object" },
+                "groups": { "type": "array", "items": { "type": "string" } }
+            }
+        }),
+        handler: HarnessRpcServer::handle_insert_node,
+    },
+    CoreToolDef {
+        name: "foreplay/set_property",
+        description: "Set a typed IrValue property on an existing scene node as an undoable EditorCommand.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["node_id", "key", "value"],
+            "properties": {
+                "node_id": node_id_schema(),
+                "key": { "type": "string" },
+                "value": {}
+            }
+        }),
+        handler: HarnessRpcServer::handle_set_property,
+    },
+    CoreToolDef {
+        name: "foreplay/remove_node",
+        description: "Remove a node from the active scene as an undoable EditorCommand.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["node_id"],
+            "properties": { "node_id": node_id_schema() }
+        }),
+        handler: HarnessRpcServer::handle_remove_node,
+    },
+    CoreToolDef {
+        name: "foreplay/tune_feel",
+        description: "Set a numeric FeelSpec override knob on the active scene as an undoable EditorCommand.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["key", "value"],
+            "properties": {
+                "key": { "type": "string" },
+                "value": { "type": "number" }
+            }
+        }),
+        handler: HarnessRpcServer::handle_tune_feel,
+    },
+    CoreToolDef {
+        name: "foreplay/rename_node",
+        description: "Rename an existing scene node as an undoable EditorCommand.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["node_id", "new_name"],
+            "properties": {
+                "node_id": node_id_schema(),
+                "new_name": { "type": "string" }
+            }
+        }),
+        handler: HarnessRpcServer::handle_rename_node,
+    },
+    CoreToolDef {
+        name: "foreplay/reparent_node",
+        description: "Reparent an existing scene node to a new parent or scene root as an undoable EditorCommand.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["node_id"],
+            "properties": {
+                "node_id": node_id_schema(),
+                "new_parent": { "type": ["object", "integer", "null"] }
+            }
+        }),
+        handler: HarnessRpcServer::handle_reparent_node,
+    },
+    CoreToolDef {
+        name: "foreplay/connect_signal",
+        description: "Connect a typed signal edge between two scene nodes as an undoable EditorCommand.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["from_node", "signal_name", "to_node", "method_name"],
+            "properties": {
+                "from_node": node_id_schema(),
+                "signal_name": { "type": "string" },
+                "to_node": node_id_schema(),
+                "method_name": { "type": "string" }
+            }
+        }),
+        handler: HarnessRpcServer::handle_connect_signal,
+    },
+    CoreToolDef {
+        name: "foreplay/disconnect_signal",
+        description: "Disconnect a typed signal edge between two scene nodes as an undoable EditorCommand.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["from_node", "signal_name", "to_node", "method_name"],
+            "properties": {
+                "from_node": node_id_schema(),
+                "signal_name": { "type": "string" },
+                "to_node": node_id_schema(),
+                "method_name": { "type": "string" }
+            }
+        }),
+        handler: HarnessRpcServer::handle_disconnect_signal,
+    },
+    CoreToolDef {
+        name: "foreplay/set_groups",
+        description: "Replace the group tags on an existing scene node as an undoable EditorCommand.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["node_id", "groups"],
+            "properties": {
+                "node_id": node_id_schema(),
+                "groups": { "type": "array", "items": { "type": "string" } }
+            }
+        }),
+        handler: HarnessRpcServer::handle_set_groups,
+    },
+    CoreToolDef {
+        name: "foreplay/batch",
+        description: "Execute a labeled atomic batch of EditorCommands on the active scene.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["commands"],
+            "properties": {
+                "label": { "type": "string" },
+                "commands": { "type": "array" }
+            }
+        }),
+        handler: HarnessRpcServer::handle_batch,
+    },
+    CoreToolDef {
+        name: "foreplay/run_gdscript_ticks",
+        description: "Execute bounded GDScript _ready and _physics_process ticks on a node and commit property diffs via undoable EditorCommand::Batch.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["node_id"],
+            "properties": {
+                "node_id": node_id_schema(),
+                "source": { "type": "string" },
+                "ticks": { "type": "integer", "minimum": 0, "maximum": MAX_GDSCRIPT_TICKS },
+                "dt": { "type": "number", "minimum": 0 }
+            }
+        }),
+        handler: HarnessRpcServer::handle_run_gdscript_ticks,
+    },
+    CoreToolDef {
+        name: "foreplay/export_project",
+        description: "Export the active scene bundle for a target platform with path-traversal guards on runner_binary.",
+        input_schema: || json!({
+            "type": "object",
+            "properties": {
+                "target": { "type": "string" },
+                "game_title": { "type": "string" },
+                "package_name": { "type": "string" },
+                "runner_binary": { "type": "string" },
+                "allow_test_stub": { "type": "boolean" }
+            }
+        }),
+        handler: HarnessRpcServer::handle_export_project,
+    },
+    CoreToolDef {
+        name: "foreplay/undo",
+        description: "Undo the most recent EditorCommand or Glass-Box transaction on the active session.",
+        input_schema: empty_object_schema,
+        handler: |session, _params| HarnessRpcServer::handle_undo(session),
+    },
+    CoreToolDef {
+        name: "foreplay/redo",
+        description: "Redo the most recently undone EditorCommand or Glass-Box transaction on the active session.",
+        input_schema: empty_object_schema,
+        handler: |session, _params| HarnessRpcServer::handle_redo(session),
+    },
+    CoreToolDef {
+        name: "foreplay/step",
+        description: "Advance the headless SceneTree by a bounded number of ticks.",
+        input_schema: || json!({
+            "type": "object",
+            "properties": {
+                "ticks": { "type": "integer", "minimum": 0, "maximum": MAX_STEP_TICKS }
+            }
+        }),
+        handler: HarnessRpcServer::handle_step,
+    },
+    CoreToolDef {
+        name: "foreplay/import_tscn",
+        description: "Parse a Godot 4 .tscn text scene into IrScene, replacing the active scene and resetting stale undo history.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["source"],
+            "properties": { "source": { "type": "string" } }
+        }),
+        handler: HarnessRpcServer::handle_import_tscn,
+    },
+    CoreToolDef {
+        name: "foreplay/export_fscn",
+        description: "Serialize the active IrScene into canonical deterministic .fscn text.",
+        input_schema: empty_object_schema,
+        handler: |session, _params| HarnessRpcServer::handle_export_fscn(session),
+    },
+    CoreToolDef {
+        name: "foreplay/export_threejs",
+        description: "Compile the active IrScene and attached scripts into a Three.js / WebGPU project bundle and JSON.",
+        input_schema: || json!({
+            "type": "object",
+            "properties": {
+                "project_name": { "type": "string" },
+                "use_webgpu_renderer": { "type": "boolean" },
+                "include_feel_dev_hud": { "type": "boolean" },
+                "include_atlas_json": { "type": "boolean" },
+                "tone_mapping": { "type": "string", "enum": ["AgX", "ACESFilmic", "Neutral"] }
+            }
+        }),
+        handler: |session, params| HarnessRpcServer::handle_export_threejs(session, params),
+    },
+    CoreToolDef {
+        name: "foreplay/import_threejs",
+        description: "Import a Three.js JSON scene into IrScene, replacing the active scene and resetting stale undo history.",
+        input_schema: || json!({
+            "type": "object",
+            "properties": {
+                "source": { "type": "string" },
+                "json": { "type": "string" }
+            }
+        }),
+        handler: HarnessRpcServer::handle_import_threejs,
+    },
+    CoreToolDef {
+        name: "foreplay/lsp_complete",
+        description: "Run GDScript 2.0 LSP completions, hover info, and document diagnostics at a line/column.",
+        input_schema: || json!({
+            "type": "object",
+            "properties": {
+                "source": { "type": "string" },
+                "line": { "type": "integer", "minimum": 1 },
+                "col": { "type": "integer", "minimum": 0 }
+            }
+        }),
+        handler: |_session, params| HarnessRpcServer::handle_lsp_complete(params),
+    },
+    CoreToolDef {
+        name: "foreplay/import_glb",
+        description: "Import a GLB binary scene (from strict even-length hex or built-in sample when omitted), replacing the active scene and resetting stale undo history.",
+        input_schema: || json!({
+            "type": "object",
+            "properties": {
+                "scene_name": { "type": "string" },
+                "glb_hex": { "type": ["string", "null"] }
+            }
+        }),
+        handler: HarnessRpcServer::handle_import_glb,
+    },
+    CoreToolDef {
+        name: "foreplay/classdb_query",
+        description: "Query Godot 4.4 ClassDB metadata, default properties, signals, and subclass hierarchies.",
+        input_schema: || json!({
+            "type": "object",
+            "properties": {
+                "class_name": { "type": "string" },
+                "filter": { "type": "string" },
+                "limit": { "type": "integer", "minimum": 0 }
+            }
+        }),
+        handler: |_session, params| HarnessRpcServer::handle_classdb_query(params),
+    },
+    CoreToolDef {
+        name: "foreplay/verify_all_gates",
+        description: "Run the 10-gate headless verification suite and return detailed gate outcomes.",
+        input_schema: empty_object_schema,
+        handler: |_session, _params| HarnessRpcServer::handle_verify_all_gates(),
+    },
+    CoreToolDef {
+        name: "foreplay/verify_megawave_gates",
+        description: "Run the extended 11-gate Megawave verification suite including Mandala/Causal Glass-Box gates.",
+        input_schema: empty_object_schema,
+        handler: |_session, _params| HarnessRpcServer::handle_verify_megawave_gates(),
+    },
+    CoreToolDef {
+        name: "foreplay/polyamour_ops_v2",
+        description: "Parse and attach a PolyOps v2 parametric modeling script to a scene node and report baked geometry metrics.",
+        input_schema: || json!({
+            "type": "object",
+            "required": ["node_id", "script"],
+            "properties": {
+                "node_id": node_id_schema(),
+                "script": { "type": "string" }
+            }
+        }),
+        handler: HarnessRpcServer::handle_polyamour_ops_v2,
+    },
+    CoreToolDef {
+        name: "foreplay/rust_hot_reload_status",
+        description: "Inspect actual loaded Rust hot-reload plugin host state in the current HarnessSession.",
+        input_schema: || json!({
+            "type": "object",
+            "properties": { "plugin_name": { "type": "string" } }
+        }),
+        handler: |session, params| HarnessRpcServer::handle_rust_hot_reload_status(session, params),
+    },
+    CoreToolDef {
+        name: "foreplay/sexlife_sync",
+        description: "Report real SexLife IPC connection state for Moan, Splicy, and Polyamour plus local IR Polyamour scene nodes.",
+        input_schema: || json!({
+            "type": "object",
+            "properties": {
+                "app": { "type": "string", "enum": ["all", "moan", "splicy", "polyamour"] }
+            }
+        }),
+        handler: HarnessRpcServer::handle_sexlife_sync,
+    },
+    CoreToolDef {
+        name: "foreplay/godot_tools_list",
+        description: "Return JSON schemas for the 7 Godot 4 subsystem MCP tools.",
+        input_schema: empty_object_schema,
+        handler: |_session, _params| Ok(crate::godot_mcp_tools::godot_mcp_tool_schemas()),
+    },
+];
+
+fn lookup_core_tool(name: &str) -> Option<&'static CoreToolDef> {
+    CORE_TOOL_DEFS.iter().find(|def| def.name == name)
+}
+
+fn core_tool_schemas() -> Vec<Value> {
+    CORE_TOOL_DEFS
+        .iter()
+        .map(|def| {
+            json!({
+                "name": def.name,
+                "description": def.description,
+                "inputSchema": (def.input_schema)(),
+            })
+        })
+        .collect()
+}
 
 /// JSON-RPC 2.0 Server handling incoming requests over stdio, TCP, or WebSocket transports.
 #[derive(Clone, Copy, Debug, Default)]
@@ -121,13 +663,16 @@ impl HarnessRpcServer {
         method: &str,
         params: &Value,
     ) -> Result<Value, RpcError> {
+        if let Some(core_tool) = lookup_core_tool(method) {
+            return (core_tool.handler)(session, params);
+        }
+
         match method {
             "initialize" | "ping" => {
                 crate::hyper::mcp(method, params, Some(&session.tree.active_scene))
             }
             "tools/list" => Self::handle_mcp_tools_list(session, params),
             "tools/call" => Self::handle_mcp_tools_call(session, params),
-            "foreplay/observe" => Self::handle_observe(session),
             "foreplay/road_list"
             | "foreplay/road_create"
             | "foreplay/road_update"
@@ -146,33 +691,6 @@ impl HarnessRpcServer {
             "foreplay/rockforge_preview" | "foreplay/rockforge_commit" => {
                 crate::rockforge_tools::dispatch(session, method, params)
             }
-            "foreplay/insert_node" => Self::handle_insert_node(session, params),
-            "foreplay/set_property" => Self::handle_set_property(session, params),
-            "foreplay/remove_node" => Self::handle_remove_node(session, params),
-            "foreplay/tune_feel" => Self::handle_tune_feel(session, params),
-            "foreplay/rename_node" => Self::handle_rename_node(session, params),
-            "foreplay/reparent_node" => Self::handle_reparent_node(session, params),
-            "foreplay/connect_signal" => Self::handle_connect_signal(session, params),
-            "foreplay/disconnect_signal" => Self::handle_disconnect_signal(session, params),
-            "foreplay/set_groups" => Self::handle_set_groups(session, params),
-            "foreplay/batch" => Self::handle_batch(session, params),
-            "foreplay/run_gdscript_ticks" => Self::handle_run_gdscript_ticks(session, params),
-            "foreplay/export_project" => Self::handle_export_project(session, params),
-            "foreplay/undo" => Self::handle_undo(session),
-            "foreplay/redo" => Self::handle_redo(session),
-            "foreplay/step" => Self::handle_step(session, params),
-            "foreplay/import_tscn" => Self::handle_import_tscn(session, params),
-            "foreplay/export_fscn" => Self::handle_export_fscn(session),
-            "foreplay/export_threejs" => Self::handle_export_threejs(session, params),
-            "foreplay/import_threejs" => Self::handle_import_threejs(session, params),
-            "foreplay/lsp_complete" => Self::handle_lsp_complete(params),
-            "foreplay/import_glb" => Self::handle_import_glb(session, params),
-            "foreplay/classdb_query" => Self::handle_classdb_query(params),
-            "foreplay/verify_all_gates" => Self::handle_verify_all_gates(),
-            "foreplay/verify_megawave_gates" => Self::handle_verify_megawave_gates(),
-            "foreplay/polyamour_ops_v2" => Self::handle_polyamour_ops_v2(session, params),
-            "foreplay/rust_hot_reload_status" => Self::handle_rust_hot_reload_status(params),
-            "foreplay/sexlife_sync" => Self::handle_sexlife_sync(session, params),
             "persona_inspect" | "foreplay/persona_inspect" => Self::handle_persona_inspect(session),
             "persona_command" | "foreplay/persona_command" => {
                 Self::handle_persona_command(session, params)
@@ -198,7 +716,6 @@ impl HarnessRpcServer {
             "foreplay_eval" | "foreplay_inspect" | "foreplay_tx" | "foreplay_export" => {
                 crate::poly_mcp::dispatch_poly_mcp_rpc(&mut session.poly_mcp, method, params)
             }
-            "foreplay/godot_tools_list" => Ok(crate::godot_mcp_tools::godot_mcp_tool_schemas()),
             "foreplay/nav_bake_tile"
             | "foreplay/nav_find_path"
             | "foreplay/csg_boolean_op"
@@ -307,7 +824,7 @@ impl HarnessRpcServer {
         let mut properties = BTreeMap::new();
         if let Some(props_obj) = node_val.get("properties").and_then(|v| v.as_object()) {
             for (k, v) in props_obj {
-                properties.insert(k.clone(), convert_json_to_ir_value(v));
+                properties.insert(k.clone(), convert_json_to_ir_value(v)?);
             }
         }
 
@@ -315,19 +832,7 @@ impl HarnessRpcServer {
         let id = if let Some(id_val) = node_val.get("id") {
             parse_node_id_val(id_val).ok_or_else(|| RpcError::invalid_params("invalid 'id'"))?
         } else {
-            let next_index = session
-                .tree
-                .active_scene
-                .nodes
-                .keys()
-                .map(|k| k.index)
-                .max()
-                .unwrap_or(0)
-                + 1;
-            NodeId {
-                index: next_index,
-                generation: NonZeroU32::new(1).unwrap(),
-            }
+            allocate_next_node_id(&session.tree.active_scene)?
         };
 
         let ir_node = IrNode {
@@ -375,7 +880,7 @@ impl HarnessRpcServer {
             .or_else(|| params.get("new_value"))
             .ok_or_else(|| RpcError::invalid_params("missing 'value'"))?;
 
-        let new_ir_val = convert_json_to_ir_value(val_json);
+        let new_ir_val = convert_json_to_ir_value(val_json)?;
 
         let old_value = session
             .tree
@@ -475,7 +980,14 @@ impl HarnessRpcServer {
     }
 
     fn handle_step(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
-        let ticks = params.get("ticks").and_then(|v| v.as_u64()).unwrap_or(1);
+        let ticks = parse_bounded_u64_param(
+            params,
+            "ticks",
+            1,
+            0,
+            RpcBudget::DEFAULT.max_step_ticks,
+            "max_step_ticks",
+        )?;
         let current_ticks = session.verify_headless_ticks(ticks);
         Ok(json!({
             "tick_count": current_ticks,
@@ -496,8 +1008,7 @@ impl HarnessRpcServer {
         let conn_count = scene.connections.len();
         let scene_name = scene.name.clone();
 
-        session.tree.active_scene = scene;
-        session.tree.rebuild_world_from_ir();
+        session.replace_active_scene(scene);
 
         Ok(json!({
             "success": true,
@@ -731,11 +1242,23 @@ impl HarnessRpcServer {
             .ok_or_else(|| RpcError::invalid_params("missing 'node_id'"))?;
         let node_id = parse_node_id_val(node_id_val)
             .ok_or_else(|| RpcError::invalid_params("invalid 'node_id'"))?;
-        let ticks = params.get("ticks").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
-        let dt = params
-            .get("dt")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(1.0 / 60.0);
+        let ticks = parse_bounded_u64_param(
+            params,
+            "ticks",
+            1,
+            0,
+            RpcBudget::DEFAULT.max_gdscript_ticks,
+            "max_gdscript_ticks",
+        )? as usize;
+        let dt = match params.get("dt") {
+            None | Some(Value::Null) => 1.0 / 60.0,
+            Some(v) => v
+                .as_f64()
+                .filter(|f| f.is_finite() && *f >= 0.0)
+                .ok_or_else(|| {
+                    RpcError::invalid_params("'dt' must be a finite non-negative number")
+                })?,
+        };
 
         let mut node = session
             .tree
@@ -779,9 +1302,39 @@ impl HarnessRpcServer {
             all_signals.extend(res.emitted_signals);
         }
 
-        // Write updated node back to active scene
-        if let Some(target) = session.tree.active_scene.nodes.get_mut(&node_id) {
-            target.properties = node.properties.clone();
+        // Apply GDScript property diffs through EditorCommand::Batch so undo/redo stays consistent.
+        let mut diff_commands = Vec::new();
+        if let Some(existing) = session.tree.active_scene.nodes.get(&node_id) {
+            for (k, new_val) in &node.properties {
+                let old_val = existing.properties.get(k);
+                if old_val != Some(new_val) {
+                    diff_commands.push(EditorCommand::SetProperty {
+                        node_id,
+                        key: k.clone(),
+                        old_value: old_val.cloned(),
+                        new_value: Some(new_val.clone()),
+                    });
+                }
+            }
+            for (k, old_val) in &existing.properties {
+                if !node.properties.contains_key(k) {
+                    diff_commands.push(EditorCommand::SetProperty {
+                        node_id,
+                        key: k.clone(),
+                        old_value: Some(old_val.clone()),
+                        new_value: None,
+                    });
+                }
+            }
+        }
+        if !diff_commands.is_empty() {
+            session
+                .execute(EditorCommand::Batch {
+                    label: format!("GdScriptTicks({ticks})"),
+                    commands: diff_commands,
+                })
+                .map_err(|e| RpcError::internal(format!("failed committing gdscript diffs: {e}")))?;
+            session.tree.rebuild_world_from_ir();
         }
 
         Ok(json!({
@@ -857,19 +1410,32 @@ impl HarnessRpcServer {
         let clean_path = main_scene.trim_start_matches("res://");
         config = config.with_file(clean_path, fscn_data);
 
-        if let Some(runner_binary) = params
-            .get("runner_binary")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            config = config.with_runner_binary(runner_binary);
-        } else if params
-            .get("allow_test_stub")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-        {
-            config = config.with_runner_source(foreplay_export::RunnerSource::AllowTestStub);
+        match params.get("runner_binary") {
+            Some(Value::String(raw)) => {
+                let runner_binary = raw.trim();
+                if !runner_binary.is_empty() {
+                    validate_runner_binary_path(runner_binary)?;
+                    config = config.with_runner_binary(runner_binary);
+                } else if params
+                    .get("allow_test_stub")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    config = config.with_runner_source(foreplay_export::RunnerSource::AllowTestStub);
+                }
+            }
+            Some(Value::Null) | None => {
+                if params
+                    .get("allow_test_stub")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    config = config.with_runner_source(foreplay_export::RunnerSource::AllowTestStub);
+                }
+            }
+            Some(_) => {
+                return Err(RpcError::invalid_params("'runner_binary' must be a string"));
+            }
         }
 
         let output = foreplay_export::ProjectExporter::export_project(&config, target)
@@ -977,8 +1543,7 @@ impl HarnessRpcServer {
         let feel_knobs_count = scene.feel_overrides.len();
         let scene_name = scene.name.clone();
 
-        session.tree.active_scene = scene;
-        session.tree.rebuild_world_from_ir();
+        session.replace_active_scene(scene);
 
         Ok(json!({
             "success": true,
@@ -1024,17 +1589,14 @@ impl HarnessRpcServer {
     fn handle_import_glb(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
         let scene_name = params.get("scene_name").and_then(|v| v.as_str());
 
-        let glb_bytes = if let Some(hex_str) = params.get("glb_hex").and_then(|v| v.as_str()) {
-            let mut bytes = Vec::new();
-            let mut chars = hex_str.chars();
-            while let (Some(c1), Some(c2)) = (chars.next(), chars.next()) {
-                if let Ok(byte) = u8::from_str_radix(&format!("{c1}{c2}"), 16) {
-                    bytes.push(byte);
-                }
+        let glb_bytes = match params.get("glb_hex") {
+            None | Some(Value::Null) => foreplay_porthost::build_sample_rigged_character_glb(),
+            Some(Value::String(hex_str)) => decode_glb_hex(hex_str)?,
+            Some(_) => {
+                return Err(RpcError::invalid_params(
+                    "'glb_hex' must be a valid even-length hex string",
+                ));
             }
-            bytes
-        } else {
-            foreplay_porthost::build_sample_rigged_character_glb()
         };
 
         let bundle = foreplay_porthost::import_glb_bytes_to_ir(&glb_bytes, scene_name)
@@ -1045,8 +1607,7 @@ impl HarnessRpcServer {
         let anims_count = bundle.animations.len();
         let scene_name_res = bundle.scene.name.clone();
 
-        session.tree.active_scene = bundle.scene;
-        session.tree.rebuild_world_from_ir();
+        session.replace_active_scene(bundle.scene);
 
         Ok(json!({
             "success": true,
@@ -1202,15 +1763,40 @@ impl HarnessRpcServer {
         }))
     }
 
-    fn handle_rust_hot_reload_status(params: &Value) -> Result<Value, RpcError> {
+    fn handle_rust_hot_reload_status(
+        session: &HarnessSession,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
         let plugin_name = params
             .get("plugin_name")
             .and_then(|v| v.as_str())
             .unwrap_or("active_plugin");
 
+        let loaded_plugins: Vec<&str> = session
+            .hot_reload_hosts
+            .iter()
+            .filter(|(_, host)| host.active_shadow_path().is_some())
+            .map(|(name, _)| name.as_str())
+            .collect();
+
+        let host = session.hot_reload_hosts.get(plugin_name);
+        let is_loaded = host.is_some_and(|h| h.active_shadow_path().is_some());
+        let status = if is_loaded {
+            "loaded"
+        } else if host.is_some() {
+            "registered_unloaded"
+        } else {
+            "not_loaded"
+        };
+
         Ok(json!({
-            "status": "ready",
+            "status": status,
+            "loaded": is_loaded,
             "plugin_name": plugin_name,
+            "generation": host.map_or(0, |h| h.current_generation()),
+            "bound_node_count": host.map_or(0, |h| h.bound_nodes().len()),
+            "schema_count": host.map_or(0, |h| h.schemas().len()),
+            "loaded_plugins": loaded_plugins,
             "abi_version": foreplay_script::FOREPLAY_RUST_SCRIPT_ABI_VERSION,
             "supported_property_types": [
                 "Nil", "Bool", "I64", "F64", "String", "Vec2", "Vec3", "Quat", "Color", "NodePath", "ResourcePath", "Array", "Map"
@@ -1226,33 +1812,35 @@ impl HarnessRpcServer {
         params: &Value,
     ) -> Result<Value, RpcError> {
         let target_app = params.get("app").and_then(|v| v.as_str()).unwrap_or("all");
+        if !matches!(target_app, "all" | "moan" | "splicy" | "polyamour") {
+            return Err(RpcError::invalid_params(format!(
+                "unknown SexLife target app '{target_app}'; expected 'all', 'moan', 'splicy', or 'polyamour'"
+            )));
+        }
 
         let mut result = json!({
-            "success": true,
+            "connected": false,
+            "synced": false,
+            "status": "disconnected",
             "target_app": target_app,
+            "reason": "no live SexLife IPC peer attached to HarnessSession",
         });
 
         if target_app == "moan" || target_app == "all" {
-            let track = foreplay_script::MoanProjectStemLink::default_skate_soundtrack();
             result["moan"] = json!({
-                "project_name": track.name,
-                "bpm": track.bpm,
-                "stem_count": track.stems.len(),
-                "quantize_grid": format!("{:?}", track.quantize_grid),
-                "dsp_bus": track.dsp_bus
+                "connected": false,
+                "status": "disconnected",
+                "peer": Value::Null,
+                "reason": "no live Moan IPC peer attached"
             });
         }
 
         if target_app == "splicy" || target_app == "all" {
-            let edl = foreplay_script::SplicyCutsceneEdl::new(
-                format!("{}_Cutscene", session.tree.active_scene.name),
-                30.0,
-                60.0,
-            );
             result["splicy"] = json!({
-                "name": edl.name,
-                "duration_sec": edl.duration_sec,
-                "frame_rate": edl.frame_rate,
+                "connected": false,
+                "status": "disconnected",
+                "peer": Value::Null,
+                "reason": "no live Splicy IPC peer attached"
             });
         }
 
@@ -1275,10 +1863,13 @@ impl HarnessRpcServer {
                 .collect();
 
             result["polyamour"] = json!({
+                "connected": false,
+                "status": "local_scene_only",
                 "protocol": "PLNK",
                 "version": foreplay_polyamour::POLY_LINK_VERSION,
                 "polyamour_node_count": poly_nodes.len(),
-                "nodes": poly_nodes
+                "nodes": poly_nodes,
+                "reason": "no live Polyamour Live-Link IPC peer attached; reporting local IR scene nodes only"
             });
         }
 
@@ -1310,6 +1901,7 @@ impl HarnessRpcServer {
     fn handle_mcp_tools_list(session: &HarnessSession, params: &Value) -> Result<Value, RpcError> {
         let mut list = crate::hyper::mcp("tools/list", params, Some(&session.tree.active_scene))?;
         if let Some(arr) = list.get_mut("tools").and_then(Value::as_array_mut) {
+            arr.extend(core_tool_schemas());
             arr.extend(crate::poly_mcp::mandala_mcp_tool_schemas());
             arr.extend(crate::persona_mcp::schemas());
             arr.extend(crate::super_persona_mcp::schemas());
@@ -1707,8 +2299,22 @@ impl HarnessRpcServer {
             .and_then(Value::as_str)
             .unwrap_or("ActiveCopGraph")
             .to_string();
-        let width = params.get("width").and_then(Value::as_u64).unwrap_or(16) as u32;
-        let height = params.get("height").and_then(Value::as_u64).unwrap_or(16) as u32;
+        let width = parse_bounded_u64_param(
+            params,
+            "width",
+            16,
+            1,
+            u64::from(RpcBudget::DEFAULT.max_cop_dim),
+            "max_cop_dim",
+        )? as u32;
+        let height = parse_bounded_u64_param(
+            params,
+            "height",
+            16,
+            1,
+            u64::from(RpcBudget::DEFAULT.max_cop_dim),
+            "max_cop_dim",
+        )? as u32;
         let initial_graph: Option<PolyCopGraph> = params
             .get("initial_graph")
             .filter(|v| !v.is_null())
@@ -1717,6 +2323,19 @@ impl HarnessRpcServer {
                     .map_err(|e| RpcError::invalid_params(format!("invalid initial_graph: {e}")))
             })
             .transpose()?;
+        if let Some(ref g) = initial_graph
+            && (g.width == 0
+                || g.width > RpcBudget::DEFAULT.max_cop_dim
+                || g.height == 0
+                || g.height > RpcBudget::DEFAULT.max_cop_dim)
+        {
+            return Err(RpcError::invalid_params(format!(
+                "initial_graph dimensions ({}x{}) exceed RpcBudget max_cop_dim ({})",
+                g.width,
+                g.height,
+                RpcBudget::DEFAULT.max_cop_dim
+            )));
+        }
         let target_output_node: Option<CopPatchNodeRef> = params
             .get("target_output_node")
             .filter(|v| !v.is_null())
@@ -2165,10 +2784,14 @@ impl HarnessRpcServer {
             .ok_or_else(|| RpcError::invalid_params("missing 'target_spec' or scan input"))?;
         let target_spec: InverseTargetSpec = serde_json::from_value(target_spec_val.clone())
             .map_err(|e| RpcError::invalid_params(format!("invalid 'target_spec': {e}")))?;
-        let max_workers = params
-            .get("max_workers")
-            .and_then(Value::as_u64)
-            .unwrap_or(2) as usize;
+        let max_workers = parse_bounded_u64_param(
+            params,
+            "max_workers",
+            2,
+            1,
+            RpcBudget::DEFAULT.max_wedge_workers as u64,
+            "max_wedge_workers",
+        )? as usize;
 
         let intent = InsideOutBubbleIntent::FhdaInvertFromTarget {
             target_scene_node,
@@ -2389,9 +3012,7 @@ fn build_procedural_node_commands(
             existing
         }
         None => {
-            let next_index = scene.nodes.keys().map(|k| k.index).max().unwrap_or(0) + 1;
-            let new_id = NodeId::new(next_index, 1)
-                .ok_or_else(|| RpcError::internal("failed allocating NodeId"))?;
+            let new_id = allocate_next_node_id(scene)?;
             commands.push(EditorCommand::InsertNode {
                 node: IrNode {
                     id: new_id,
@@ -2421,45 +3042,239 @@ fn build_procedural_node_commands(
     Ok((node_id, commands))
 }
 
+fn parse_bounded_u64_param(
+    params: &Value,
+    key: &str,
+    default_val: u64,
+    min_val: u64,
+    max_val: u64,
+    budget_name: &str,
+) -> Result<u64, RpcError> {
+    let raw = match params.get(key) {
+        None | Some(Value::Null) => default_val,
+        Some(v) => v
+            .as_u64()
+            .ok_or_else(|| RpcError::invalid_params(format!("'{key}' must be a non-negative integer")))?,
+    };
+    if raw < min_val || raw > max_val {
+        return Err(RpcError::invalid_params(format!(
+            "'{key}' ({raw}) out of RpcBudget {budget_name} range [{min_val}..={max_val}]"
+        )));
+    }
+    Ok(raw)
+}
+
+fn allocate_next_node_id(scene: &foreplay_ir::IrScene) -> Result<NodeId, RpcError> {
+    let next_index = match scene.nodes.keys().map(|k| k.index).max() {
+        None => 1,
+        Some(max_idx) => max_idx.checked_add(1).ok_or_else(|| {
+            RpcError::invalid_params(
+                "NodeId index space exhausted: cannot auto-allocate past u32::MAX",
+            )
+        })?,
+    };
+    let candidate = NodeId {
+        index: next_index,
+        generation: NonZeroU32::new(1).expect("1 is non-zero"),
+    };
+    if scene.nodes.contains_key(&candidate) {
+        return Err(RpcError::internal(format!(
+            "allocated NodeId {candidate:?} collides with an existing node"
+        )));
+    }
+    Ok(candidate)
+}
+
+fn validate_runner_binary_path(raw: &str) -> Result<(), RpcError> {
+    if raw.contains('\0') {
+        return Err(RpcError::invalid_params(
+            "'runner_binary' must not contain NUL bytes",
+        ));
+    }
+    if raw.split(['/', '\\']).any(|seg| seg == "..")
+        || Path::new(raw)
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(RpcError::invalid_params(
+            "'runner_binary' path traversal ('..') is forbidden",
+        ));
+    }
+    Ok(())
+}
+
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_glb_hex(hex_str: &str) -> Result<Vec<u8>, RpcError> {
+    let raw = hex_str.as_bytes();
+    if raw.is_empty() {
+        return Err(RpcError::invalid_params("'glb_hex' must not be empty"));
+    }
+    if !raw.len().is_multiple_of(2) {
+        return Err(RpcError::invalid_params(format!(
+            "'glb_hex' must have even length (got {} bytes)",
+            raw.len()
+        )));
+    }
+    let mut bytes = Vec::with_capacity(raw.len() / 2);
+    for (pair_idx, pair) in raw.chunks_exact(2).enumerate() {
+        let hi = hex_nibble(pair[0]).ok_or_else(|| {
+            RpcError::invalid_params(format!(
+                "invalid hex byte at offset {} in 'glb_hex'",
+                pair_idx * 2
+            ))
+        })?;
+        let lo = hex_nibble(pair[1]).ok_or_else(|| {
+            RpcError::invalid_params(format!(
+                "invalid hex byte at offset {} in 'glb_hex'",
+                pair_idx * 2 + 1
+            ))
+        })?;
+        bytes.push((hi << 4) | lo);
+    }
+    Ok(bytes)
+}
+
 fn parse_node_id_val(v: &Value) -> Option<NodeId> {
     if let Some(obj) = v.as_object() {
-        let idx = obj.get("index").and_then(|v| v.as_u64())? as u32;
-        let generation = obj.get("generation").and_then(|v| v.as_u64())? as u32;
+        let idx = u32::try_from(obj.get("index").and_then(|v| v.as_u64())?).ok()?;
+        let generation = u32::try_from(obj.get("generation").and_then(|v| v.as_u64())?).ok()?;
         NodeId::new(idx, generation)
     } else if let Some(num) = v.as_u64() {
-        NodeId::new(num as u32, 1)
+        let idx = u32::try_from(num).ok()?;
+        NodeId::new(idx, 1)
     } else {
         None
     }
 }
 
-fn convert_json_to_ir_value(val: &Value) -> IrValue {
-    if let Ok(direct) = serde_json::from_value::<IrValue>(val.clone()) {
-        return direct;
+#[inline]
+fn parse_f32_array<const N: usize>(v: &Value) -> Option<[f32; N]> {
+    let arr = v.as_array()?;
+    if arr.len() != N {
+        return None;
+    }
+    let mut out = [0.0_f32; N];
+    for (dst, elem) in out.iter_mut().zip(arr.iter()) {
+        let f = elem.as_f64()?;
+        *dst = f as f32;
+    }
+    Some(out)
+}
+
+fn try_parse_strict_tagged_ir_value(val: &Value, depth: usize) -> Result<Option<IrValue>, RpcError> {
+    if depth > RpcBudget::DEFAULT.max_json_depth {
+        return Err(RpcError::invalid_params(format!(
+            "JSON value nesting depth exceeds RpcBudget max_json_depth ({})",
+            RpcBudget::DEFAULT.max_json_depth
+        )));
     }
     match val {
-        Value::Null => IrValue::Nil,
-        Value::Bool(b) => IrValue::Bool(*b),
+        Value::String(s) if s == "Nil" => Ok(Some(IrValue::Nil)),
+        Value::Object(obj) if obj.len() == 1 => {
+            let Some((k, v)) = obj.iter().next() else {
+                return Ok(None);
+            };
+            match k.as_str() {
+                "Bool" => Ok(v.as_bool().map(IrValue::Bool)),
+                "I64" => Ok(v.as_i64().map(IrValue::I64)),
+                "F64" => Ok(v.as_f64().map(IrValue::F64)),
+                "String" => Ok(v.as_str().map(|s| IrValue::String(s.to_string()))),
+                "Vec2" => Ok(parse_f32_array::<2>(v).map(IrValue::Vec2)),
+                "Vec3" => Ok(parse_f32_array::<3>(v).map(IrValue::Vec3)),
+                "Quat" => Ok(parse_f32_array::<4>(v).map(IrValue::Quat)),
+                "Color" => Ok(parse_f32_array::<4>(v).map(IrValue::Color)),
+                "NodePath" => Ok(v.as_str().map(|s| IrValue::NodePath(s.to_string()))),
+                "ResourcePath" => Ok(v.as_str().map(|s| IrValue::ResourcePath(s.to_string()))),
+                "Array" => {
+                    let Some(arr) = v.as_array() else {
+                        return Ok(None);
+                    };
+                    let mut out = Vec::with_capacity(arr.len());
+                    for elem in arr {
+                        let Some(parsed) = try_parse_strict_tagged_ir_value(elem, depth + 1)? else {
+                            return Ok(None);
+                        };
+                        out.push(parsed);
+                    }
+                    Ok(Some(IrValue::Array(out)))
+                }
+                "Map" => {
+                    let Some(inner) = v.as_object() else {
+                        return Ok(None);
+                    };
+                    let mut map = BTreeMap::new();
+                    for (mk, mv) in inner {
+                        let Some(parsed) = try_parse_strict_tagged_ir_value(mv, depth + 1)? else {
+                            return Ok(None);
+                        };
+                        map.insert(mk.clone(), parsed);
+                    }
+                    Ok(Some(IrValue::Map(map)))
+                }
+                _ => Ok(None),
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+fn convert_json_to_ir_value(val: &Value) -> Result<IrValue, RpcError> {
+    convert_json_to_ir_value_bounded(val, 0)
+}
+
+fn convert_json_to_ir_value_bounded(val: &Value, depth: usize) -> Result<IrValue, RpcError> {
+    if depth > RpcBudget::DEFAULT.max_json_depth {
+        return Err(RpcError::invalid_params(format!(
+            "JSON value nesting depth exceeds RpcBudget max_json_depth ({})",
+            RpcBudget::DEFAULT.max_json_depth
+        )));
+    }
+    match val {
+        Value::Null => Ok(IrValue::Nil),
+        Value::Bool(b) => Ok(IrValue::Bool(*b)),
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
-                IrValue::I64(i)
+                Ok(IrValue::I64(i))
             } else if let Some(f) = n.as_f64() {
-                IrValue::F64(f)
+                Ok(IrValue::F64(f))
             } else {
-                IrValue::Nil
+                Ok(IrValue::Nil)
             }
         }
-        Value::String(s) => IrValue::String(s.clone()),
+        Value::String(s) => {
+            if s == "Nil" {
+                Ok(IrValue::Nil)
+            } else {
+                Ok(IrValue::String(s.clone()))
+            }
+        }
         Value::Array(arr) => {
-            let elements = arr.iter().map(convert_json_to_ir_value).collect();
-            IrValue::Array(elements)
+            let mut elements = Vec::with_capacity(arr.len());
+            for item in arr {
+                elements.push(convert_json_to_ir_value_bounded(item, depth + 1)?);
+            }
+            Ok(IrValue::Array(elements))
         }
         Value::Object(obj) => {
+            if obj.len() == 1
+                && let Some(tagged) = try_parse_strict_tagged_ir_value(val, depth)?
+            {
+                return Ok(tagged);
+            }
             let mut map = BTreeMap::new();
             for (k, v) in obj {
-                map.insert(k.clone(), convert_json_to_ir_value(v));
+                map.insert(k.clone(), convert_json_to_ir_value_bounded(v, depth + 1)?);
             }
-            IrValue::Map(map)
+            Ok(IrValue::Map(map))
         }
     }
 }
@@ -2969,7 +3784,7 @@ mod tests {
         assert_eq!(polyops_val["result"]["success"], true);
         assert_eq!(polyops_val["result"]["steps_count"], 1);
 
-        // 16. Rust Hot Reload Status RPC
+        // 16. Rust Hot Reload Status RPC (honest lookup: unloaded plugin must report not_loaded)
         let hotreload_res = HarnessRpcServer::handle_json(
             &mut session,
             r#"{
@@ -2982,10 +3797,11 @@ mod tests {
             }"#,
         );
         let hotreload_val: Value = serde_json::from_str(&hotreload_res).unwrap();
-        assert_eq!(hotreload_val["result"]["status"], "ready");
+        assert_eq!(hotreload_val["result"]["status"], "not_loaded");
+        assert_eq!(hotreload_val["result"]["loaded"], false);
         assert_eq!(hotreload_val["result"]["plugin_name"], "SkaterPlugin");
 
-        // 17. SexLife Sync RPC
+        // 17. SexLife Sync RPC (honest disconnected state; never fabricates soundtrack/EDL)
         let sexlife_res = HarnessRpcServer::handle_json(
             &mut session,
             r#"{
@@ -2998,9 +3814,14 @@ mod tests {
             }"#,
         );
         let sexlife_val: Value = serde_json::from_str(&sexlife_res).unwrap();
-        assert_eq!(sexlife_val["result"]["success"], true);
-        assert!(sexlife_val["result"]["moan"].is_object());
-        assert!(sexlife_val["result"]["splicy"].is_object());
+        assert_eq!(sexlife_val["result"]["connected"], false);
+        assert_eq!(sexlife_val["result"]["synced"], false);
+        assert_eq!(sexlife_val["result"]["status"], "disconnected");
+        assert_eq!(sexlife_val["result"]["moan"]["connected"], false);
+        assert!(sexlife_val["result"]["moan"].get("bpm").is_none());
+        assert_eq!(sexlife_val["result"]["splicy"]["connected"], false);
+        assert!(sexlife_val["result"]["splicy"].get("duration_sec").is_none());
+        assert_eq!(sexlife_val["result"]["polyamour"]["connected"], false);
         assert!(sexlife_val["result"]["polyamour"].is_object());
     }
 
@@ -5889,5 +6710,690 @@ fn cs_custom_cop(@builtin(global_invocation_id) gid: vec3<u32>) {
         );
         assert_eq!(poly_sheet["result"]["success"], true);
         assert_eq!(poly_sheet["result"]["prim_count"], 6);
+    }
+
+    // ========================================================================
+    // Wave 13A Brutal Cynic P0/P1 Hostile Tests, 1:1 Parity & Release Bench
+    // ========================================================================
+
+    #[test]
+    fn hostile_bounded_stdio_rejects_oversized_line_without_oom_and_stays_aligned() {
+        // Construct a >16 MiB single line followed by a valid JSON-RPC request.
+        let oversized_len = MAX_RPC_LINE_BYTES + 4096;
+        let mut wire = Vec::with_capacity(oversized_len + 128);
+        wire.extend(std::iter::repeat_n(b'A', oversized_len));
+        wire.push(b'\n');
+        wire.extend_from_slice(
+            br#"{"jsonrpc":"2.0","id":77,"method":"foreplay/observe","params":{}}"#,
+        );
+        wire.push(b'\n');
+
+        let mut session = HarnessSession::new(IrScene::new("BoundedStdioTest"));
+        let mut output = Vec::new();
+        serve_mcp_stdio(
+            io::Cursor::new(wire),
+            &mut output,
+            Some(&mut session),
+            MAX_RPC_LINE_BYTES,
+        )
+        .expect("serve_mcp_stdio should not fail");
+
+        let out_str = String::from_utf8(output).expect("valid utf8 output");
+        let lines: Vec<&str> = out_str.lines().collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "expected error line + follow-up valid response"
+        );
+
+        let err_resp: Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(err_resp["error"]["code"], -32600);
+        assert!(
+            err_resp["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("exceeds maximum allowed size")
+        );
+
+        let ok_resp: Value = serde_json::from_str(lines[1]).unwrap();
+        assert_eq!(ok_resp["id"], 77);
+        assert_eq!(ok_resp["result"]["scene_name"], "BoundedStdioTest");
+    }
+
+    #[test]
+    fn hostile_rpc_budget_caps_reject_dos_params() {
+        let mut session = HarnessSession::new(IrScene::new("BudgetTestScene"));
+
+        // 1. handle_step: ticks = u64::MAX and ticks = MAX_STEP_TICKS + 1 -> -32602
+        for bad_ticks in [json!(u64::MAX), json!(MAX_STEP_TICKS + 1), json!(-1), json!("many")] {
+            let res = rpc_call(&mut session, 1, "foreplay/step", json!({ "ticks": bad_ticks }));
+            assert_eq!(
+                res["error"]["code"], -32602,
+                "expected -32602 for step ticks={bad_ticks}, got {res}"
+            );
+        }
+
+        // 2. handle_run_gdscript_ticks: ticks = u64::MAX / > 10_000 -> -32602
+        let ins = rpc_call(
+            &mut session,
+            2,
+            "foreplay/insert_node",
+            json!({ "name": "ScriptHost", "class_name": "Node3D" }),
+        );
+        let nid = ins["result"]["node_id"].clone();
+        for bad_ticks in [json!(u64::MAX), json!(MAX_GDSCRIPT_TICKS + 1)] {
+            let res = rpc_call(
+                &mut session,
+                3,
+                "foreplay/run_gdscript_ticks",
+                json!({
+                    "node_id": nid,
+                    "source": "extends Node3D\nfunc _physics_process(delta):\n    pass\n",
+                    "ticks": bad_ticks
+                }),
+            );
+            assert_eq!(
+                res["error"]["code"], -32602,
+                "expected -32602 for gdscript ticks={bad_ticks}, got {res}"
+            );
+        }
+
+        // 3. poly_mcp: segments = u32::MAX / > 512 on Cylinder & Quarterpipe -> -32602
+        for op in [
+            json!({ "op": "cylinder", "name": "huge_cyl", "radius": 1.0, "height": 2.0, "segments": u32::MAX }),
+            json!({ "op": "cylinder", "name": "huge_cyl2", "radius": 1.0, "height": 2.0, "segments": MAX_POLY_SEGMENTS + 1 }),
+            json!({ "op": "quarterpipe", "name": "huge_qp", "radius": 2.0, "width": 3.0, "segments": u32::MAX }),
+            json!({ "op": "quarterpipe", "name": "huge_qp2", "radius": 2.0, "width": 3.0, "segments": MAX_POLY_SEGMENTS + 1 }),
+        ] {
+            let res = rpc_call(&mut session, 4, "foreplay_eval", json!({ "ops": [op] }));
+            assert_eq!(
+                res["error"]["code"], -32602,
+                "expected -32602 for poly_mcp segments overflow, got {res}"
+            );
+        }
+
+        // 4. cop_graph_patch: width/height > 4096 or 0 -> -32602
+        for (w, h) in [(MAX_COP_DIM as u64 + 1, 16), (16, u64::MAX), (0, 16)] {
+            let res = rpc_call(
+                &mut session,
+                5,
+                "foreplay/cop_graph_patch",
+                json!({ "width": w, "height": h, "actions": [] }),
+            );
+            assert_eq!(
+                res["error"]["code"], -32602,
+                "expected -32602 for cop dims ({w}x{h}), got {res}"
+            );
+        }
+
+        // 5. fhda_invert_from_target: max_workers > 16 or 0 -> -32602
+        let mut dag = SopDag::new();
+        let n = dag.add_node(
+            "box",
+            SopOp::PrimitiveGen {
+                kind: SopPrimitiveKind::Cube,
+                size: [1.0, 1.0, 1.0],
+                segments: 1,
+                rings: 1,
+            },
+        );
+        let _ = dag.set_display_node(n);
+        let asset = FhdaAsset::new("TinyAsset", dag);
+        for workers in [0u64, MAX_WEDGE_WORKERS as u64 + 1, u64::MAX] {
+            let res = rpc_call(
+                &mut session,
+                6,
+                "foreplay/fhda_invert_from_target",
+                json!({
+                    "asset": asset,
+                    "target_spec": {
+                        "param_name": "scale",
+                        "min_value": 0.5,
+                        "max_value": 2.0,
+                        "wedge_steps": 3,
+                        "target_point_count": 8,
+                        "target_bounds_max_y": 1.0
+                    },
+                    "max_workers": workers
+                }),
+            );
+            assert_eq!(
+                res["error"]["code"], -32602,
+                "expected -32602 for max_workers={workers}, got {res}"
+            );
+        }
+    }
+
+    #[test]
+    fn hostile_node_id_u32_max_overflow_returns_clean_error() {
+        let mut session = HarnessSession::new(IrScene::new("NodeIdOverflowScene"));
+
+        let max_insert = rpc_call(
+            &mut session,
+            10,
+            "foreplay/insert_node",
+            json!({
+                "id": { "index": u32::MAX, "generation": 1 },
+                "name": "MaxIdNode",
+                "class_name": "Node3D"
+            }),
+        );
+        assert_eq!(max_insert["result"]["success"], true);
+
+        // Next auto-allocated insert MUST return a clean JSON-RPC error (no panic, no wrap to 0)
+        let overflow_insert = rpc_call(
+            &mut session,
+            11,
+            "foreplay/insert_node",
+            json!({
+                "name": "ShouldFailCleanly",
+                "class_name": "Node3D"
+            }),
+        );
+        assert_eq!(overflow_insert["error"]["code"], -32602);
+        assert!(
+            overflow_insert["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("exhausted")
+        );
+        assert_eq!(session.tree.active_scene.nodes.len(), 1);
+    }
+
+    #[test]
+    fn hostile_deep_json_value_rejected_at_depth_limit() {
+        let mut session = HarnessSession::new(IrScene::new("DeepJsonScene"));
+
+        // 1. Direct 128-deep JSON value into convert_json_to_ir_value (> MAX_JSON_DEPTH = 64)
+        let mut deep_128_obj = json!(42);
+        let mut deep_128_arr = json!(42);
+        for _ in 0..128 {
+            deep_128_obj = json!({ "nested": deep_128_obj });
+            deep_128_arr = json!([deep_128_arr]);
+        }
+        let err_obj = convert_json_to_ir_value(&deep_128_obj).unwrap_err();
+        assert_eq!(err_obj.code, -32602);
+        assert!(err_obj.message.contains("max_json_depth"));
+        let err_arr = convert_json_to_ir_value(&deep_128_arr).unwrap_err();
+        assert_eq!(err_arr.code, -32602);
+        assert!(err_arr.message.contains("max_json_depth"));
+
+        // 2. Wire JSON-RPC request with 80-deep JSON (passes serde_json's 128 cap, caught by MAX_JSON_DEPTH=64)
+        let mut deep_80 = json!(42);
+        for _ in 0..80 {
+            deep_80 = json!({ "nested": deep_80 });
+        }
+        let res = rpc_call(
+            &mut session,
+            20,
+            "foreplay/insert_node",
+            json!({
+                "name": "DeepNode",
+                "class_name": "Node3D",
+                "properties": { "payload": deep_80 }
+            }),
+        );
+        assert_eq!(res["error"]["code"], -32602);
+        assert!(
+            res["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("max_json_depth")
+        );
+
+        // 3. Wire JSON-RPC request with 128-deep object rejected cleanly at parse layer (-32700)
+        let res_128 = rpc_call(
+            &mut session,
+            2001,
+            "foreplay/insert_node",
+            json!({
+                "name": "TooDeepWireNode",
+                "class_name": "Node3D",
+                "properties": { "payload": deep_128_obj }
+            }),
+        );
+        assert_eq!(res_128["error"]["code"], -32700);
+
+        // 4. Also test 80-deep array in set_property -> -32602
+        let ins = rpc_call(
+            &mut session,
+            21,
+            "foreplay/insert_node",
+            json!({ "name": "Host", "class_name": "Node3D" }),
+        );
+        let nid = ins["result"]["node_id"].clone();
+        let mut deep_80_arr = json!(1);
+        for _ in 0..80 {
+            deep_80_arr = json!([deep_80_arr]);
+        }
+        let set_res = rpc_call(
+            &mut session,
+            22,
+            "foreplay/set_property",
+            json!({ "node_id": nid, "key": "deep", "value": deep_80_arr }),
+        );
+        assert_eq!(set_res["error"]["code"], -32602);
+
+        // Verify valid typed IrValue + plain JSON still convert accurately within budget
+        let ok_res = rpc_call(
+            &mut session,
+            23,
+            "foreplay/set_property",
+            json!({ "node_id": nid, "key": "pos", "value": { "Vec3": [1.0, 2.5, -3.0] } }),
+        );
+        assert_eq!(ok_res["result"]["success"], true);
+        let stored_id = parse_node_id_val(&nid).unwrap();
+        assert_eq!(
+            session.tree.active_scene.nodes[&stored_id]
+                .properties
+                .get("pos"),
+            Some(&IrValue::Vec3([1.0, 2.5, -3.0]))
+        );
+    }
+
+    #[test]
+    fn hostile_invalid_glb_hex_and_export_path_traversal_rejected() {
+        let mut session = HarnessSession::new(IrScene::new("GlbAndExportGuardScene"));
+
+        // Invalid hex payloads must NEVER silently drop bad chars or import the sample GLB
+        for bad_hex in [
+            json!(""),
+            json!("abc"),
+            json!("zzzz"),
+            json!("676c5446ZZ"),
+            json!(12345),
+        ] {
+            let res = rpc_call(
+                &mut session,
+                30,
+                "foreplay/import_glb",
+                json!({ "scene_name": "BadGlb", "glb_hex": bad_hex }),
+            );
+            assert_eq!(
+                res["error"]["code"], -32602,
+                "expected -32602 for bad glb_hex={bad_hex}, got {res}"
+            );
+        }
+        assert!(
+            session.tree.active_scene.nodes.is_empty(),
+            "failed import_glb must not mutate or replace active scene"
+        );
+
+        // Path traversal on runner_binary must be rejected with -32602
+        for bad_path in [
+            "../../../etc/passwd",
+            "runners/../../bin/sh",
+            "..\\..\\Windows\\System32\\cmd.exe",
+            "ok\0bad",
+        ] {
+            let res = rpc_call(
+                &mut session,
+                31,
+                "foreplay/export_project",
+                json!({ "target": "LinuxSteamDeckX64", "runner_binary": bad_path }),
+            );
+            assert_eq!(
+                res["error"]["code"], -32602,
+                "expected -32602 for runner_binary={bad_path:?}, got {res}"
+            );
+        }
+    }
+
+    #[test]
+    fn hostile_scene_replace_and_gdscript_undo_consistency() {
+        let mut session = HarnessSession::new(IrScene::new("SceneA"));
+
+        // 1. Mutate SceneA (records undo entry for NodeId(1,1))
+        let ins = rpc_call(
+            &mut session,
+            40,
+            "foreplay/insert_node",
+            json!({ "name": "OldNode", "class_name": "Node3D" }),
+        );
+        assert_eq!(ins["result"]["success"], true);
+        let nid = ins["result"]["node_id"].clone();
+
+        // 2. Run GDScript ticks mutating node property -> must be undoable cleanly
+        let gd = rpc_call(
+            &mut session,
+            41,
+            "foreplay/run_gdscript_ticks",
+            json!({
+                "node_id": nid,
+                "source": "extends Node3D\nvar score = 0\nfunc _physics_process(delta):\n    score += 10\n",
+                "ticks": 3,
+                "dt": 0.016
+            }),
+        );
+        assert_eq!(gd["result"]["success"], true);
+        let node_id = parse_node_id_val(&nid).unwrap();
+        assert!(session.tree.active_scene.nodes[&node_id].properties.contains_key("score"));
+
+        let undo_gd = rpc_call(&mut session, 42, "foreplay/undo", json!({}));
+        assert_eq!(undo_gd["result"]["undone"], true);
+        assert!(
+            !session.tree.active_scene.nodes[&node_id]
+                .properties
+                .contains_key("score"),
+            "undo must cleanly revert GDScript property mutations"
+        );
+
+        // 3. Replace scene via import_tscn -> undo stack MUST be cleared so undo cannot corrupt new scene
+        let tscn = "[gd_scene format=3]\n[node name=\"FreshRoot\" type=\"Node3D\"]\n";
+        let imp = rpc_call(
+            &mut session,
+            43,
+            "foreplay/import_tscn",
+            json!({ "source": tscn }),
+        );
+        assert_eq!(imp["result"]["success"], true);
+        let nodes_after_import = session.tree.active_scene.nodes.clone();
+        assert!(!nodes_after_import.is_empty());
+
+        let undo_after_replace = rpc_call(&mut session, 44, "foreplay/undo", json!({}));
+        assert_eq!(undo_after_replace["result"]["undone"], false);
+        assert_eq!(
+            session.tree.active_scene.nodes, nodes_after_import,
+            "undo after scene replacement must never corrupt the new scene"
+        );
+
+        // 4. Same check for import_glb
+        let ins2 = rpc_call(
+            &mut session,
+            45,
+            "foreplay/insert_node",
+            json!({ "name": "TempBeforeGlb", "class_name": "Node3D" }),
+        );
+        assert_eq!(ins2["result"]["success"], true);
+        let imp_glb = rpc_call(
+            &mut session,
+            46,
+            "foreplay/import_glb",
+            json!({ "scene_name": "FreshGlb" }),
+        );
+        assert_eq!(imp_glb["result"]["success"], true);
+        let glb_nodes = session.tree.active_scene.nodes.clone();
+        let undo_after_glb = rpc_call(&mut session, 47, "foreplay/undo", json!({}));
+        assert_eq!(undo_after_glb["result"]["undone"], false);
+        assert_eq!(session.tree.active_scene.nodes, glb_nodes);
+    }
+
+    #[test]
+    fn mcp_tools_list_and_dispatch_method_have_100_percent_1_to_1_parity() {
+        let mut session = HarnessSession::new(IrScene::new("ParityTestScene"));
+        let res = rpc_call(&mut session, 60, "tools/list", json!({}));
+        let tools = res["result"]["tools"]
+            .as_array()
+            .expect("tools/list must return an array");
+
+        let mut listed_names = Vec::with_capacity(tools.len());
+        let mut listed_set = BTreeSet::new();
+        for tool in tools {
+            let name = tool["name"]
+                .as_str()
+                .expect("every listed tool must have a string name");
+            assert!(
+                tool["description"].as_str().is_some_and(|d| !d.is_empty()),
+                "tool '{name}' missing non-empty description"
+            );
+            assert_eq!(
+                tool["inputSchema"]["type"], "object",
+                "tool '{name}' inputSchema must be object"
+            );
+            assert!(
+                listed_set.insert(name.to_string()),
+                "duplicate tool '{name}' in tools/list"
+            );
+            listed_names.push(name.to_string());
+        }
+
+        // Complete canonical set of every dispatchable tool across dispatch_method + hyper::mcp
+        let mut expected_dispatchable: BTreeSet<String> = BTreeSet::new();
+        for def in CORE_TOOL_DEFS {
+            expected_dispatchable.insert(def.name.to_string());
+        }
+        // Hyper/project read-only tools handled by hyper::mcp via tools/call
+        for name in [
+            "hyper.scorecard",
+            "hyper.inspect",
+            "hyper.smoke",
+            "project.capabilities",
+            "project.context",
+            "project.run_context",
+        ] {
+            expected_dispatchable.insert(name.to_string());
+        }
+        // Delegated tool modules
+        for t in crate::poly_mcp::mandala_mcp_tool_schemas() {
+            expected_dispatchable.insert(t["name"].as_str().unwrap().to_string());
+        }
+        for t in crate::persona_mcp::schemas() {
+            expected_dispatchable.insert(t["name"].as_str().unwrap().to_string());
+        }
+        for t in crate::super_persona_mcp::schemas() {
+            expected_dispatchable.insert(t["name"].as_str().unwrap().to_string());
+        }
+        for t in crate::road_tools::schemas() {
+            expected_dispatchable.insert(t["name"].as_str().unwrap().to_string());
+        }
+        expected_dispatchable.insert(
+            crate::interchange_tools::schema()["name"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+        expected_dispatchable.insert(
+            crate::contact_trail_tools::schema()["name"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+        for t in crate::terrain_recipe_tools::schemas() {
+            expected_dispatchable.insert(t["name"].as_str().unwrap().to_string());
+        }
+        for t in crate::rockforge_tools::schemas() {
+            expected_dispatchable.insert(t["name"].as_str().unwrap().to_string());
+        }
+        for t in crate::godot_mcp_tools::godot_mcp_tool_schemas()
+            .as_array()
+            .unwrap()
+        {
+            expected_dispatchable.insert(t["name"].as_str().unwrap().to_string());
+        }
+
+        let missing_from_list: Vec<_> = expected_dispatchable
+            .difference(&listed_set)
+            .cloned()
+            .collect();
+        let dead_in_list: Vec<_> = listed_set
+            .difference(&expected_dispatchable)
+            .cloned()
+            .collect();
+        assert!(
+            missing_from_list.is_empty() && dead_in_list.is_empty(),
+            "tools/list vs dispatch_method mismatch! missing_from_list={missing_from_list:?}, dead_in_list={dead_in_list:?}"
+        );
+
+        // Actively probe every listed tool (skipping heavy multi-gate suites whose CORE_TOOL_DEFS
+        // presence is already verified directly) to ensure ZERO listed tools return -32601!
+        for name in &listed_names {
+            if matches!(
+                name.as_str(),
+                "foreplay/verify_all_gates" | "foreplay/verify_megawave_gates"
+            ) {
+                assert!(lookup_core_tool(name).is_some());
+                continue;
+            }
+            let mut probe_session = HarnessSession::new(IrScene::new("Probe"));
+            let resp = rpc_call(
+                &mut probe_session,
+                61,
+                "tools/call",
+                json!({ "name": name, "arguments": {} }),
+            );
+            assert_ne!(
+                resp["error"]["code"], -32601,
+                "listed tool '{name}' returned -32601 Method not found via tools/call!"
+            );
+        }
+    }
+
+    #[test]
+    fn hostile_nonexistent_plugin_and_disconnected_sexlife_report_honestly() {
+        let mut session = HarnessSession::new(IrScene::new("HonestStatusScene"));
+
+        let plugin_res = rpc_call(
+            &mut session,
+            70,
+            "foreplay/rust_hot_reload_status",
+            json!({ "plugin_name": "CompletelyNonExistentPlugin" }),
+        );
+        assert_eq!(plugin_res["result"]["status"], "not_loaded");
+        assert_eq!(plugin_res["result"]["loaded"], false);
+        assert_eq!(plugin_res["result"]["generation"], 0);
+
+        let sync_res = rpc_call(
+            &mut session,
+            71,
+            "foreplay/sexlife_sync",
+            json!({ "app": "moan" }),
+        );
+        assert_eq!(sync_res["result"]["connected"], false);
+        assert_eq!(sync_res["result"]["synced"], false);
+        assert_eq!(sync_res["result"]["moan"]["connected"], false);
+        assert!(sync_res["result"]["moan"].get("project_name").is_none());
+
+        let bad_app = rpc_call(
+            &mut session,
+            72,
+            "foreplay/sexlife_sync",
+            json!({ "app": "bogus_app" }),
+        );
+        assert_eq!(bad_app["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn bench_w13a_harness_before_vs_after_release() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // Legacy BEFORE baseline copies (exact pre-W13A implementations)
+        fn legacy_convert_json_to_ir_value(val: &Value) -> IrValue {
+            if let Ok(direct) = serde_json::from_value::<IrValue>(val.clone()) {
+                return direct;
+            }
+            match val {
+                Value::Null => IrValue::Nil,
+                Value::Bool(b) => IrValue::Bool(*b),
+                Value::Number(n) => {
+                    if let Some(i) = n.as_i64() {
+                        IrValue::I64(i)
+                    } else if let Some(f) = n.as_f64() {
+                        IrValue::F64(f)
+                    } else {
+                        IrValue::Nil
+                    }
+                }
+                Value::String(s) => IrValue::String(s.clone()),
+                Value::Array(arr) => {
+                    IrValue::Array(arr.iter().map(legacy_convert_json_to_ir_value).collect())
+                }
+                Value::Object(obj) => {
+                    let mut map = BTreeMap::new();
+                    for (k, v) in obj {
+                        map.insert(k.clone(), legacy_convert_json_to_ir_value(v));
+                    }
+                    IrValue::Map(map)
+                }
+            }
+        }
+
+        fn legacy_decode_hex(hex_str: &str) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            let mut chars = hex_str.chars();
+            while let (Some(c1), Some(c2)) = (chars.next(), chars.next()) {
+                if let Ok(byte) = u8::from_str_radix(&format!("{c1}{c2}"), 16) {
+                    bytes.push(byte);
+                }
+            }
+            bytes
+        }
+
+        // Build nested JSON payload (depth=16, 4 branches per level at bottom, plain + typed values)
+        let leaf = json!({
+            "pos": { "Vec3": [1.0, 2.0, 3.0] },
+            "speed": 14.5,
+            "tags": ["player", "skater", "grounded", "active"],
+            "stats": { "hp": 100, "stamina": 85.5, "combo": 12, "label": "hero" }
+        });
+        let mut nested = leaf;
+        for level in 0..16 {
+            nested = json!({
+                format!("layer_{level}"): nested,
+                "meta": [level, level * 2, "tag"],
+                "flag": level % 2 == 0
+            });
+        }
+
+        // Verify semantic equivalence BEFORE == AFTER
+        let legacy_ir = legacy_convert_json_to_ir_value(&nested);
+        let new_ir = convert_json_to_ir_value(&nested).unwrap();
+        assert_eq!(legacy_ir, new_ir);
+
+        let iters_json = 500u32;
+        let t0 = Instant::now();
+        for _ in 0..iters_json {
+            black_box(legacy_convert_json_to_ir_value(black_box(&nested)));
+        }
+        let json_before_ns = t0.elapsed().as_nanos() as f64 / f64::from(iters_json);
+
+        let t1 = Instant::now();
+        for _ in 0..iters_json {
+            black_box(convert_json_to_ir_value(black_box(&nested)).unwrap());
+        }
+        let json_after_ns = t1.elapsed().as_nanos() as f64 / f64::from(iters_json);
+        let json_speedup = json_before_ns / json_after_ns.max(1.0);
+
+        // Build 64 KiB binary GLB hex payload (128 KiB hex string)
+        let sample_bin: Vec<u8> = (0..65_536u32).map(|i| (i.wrapping_mul(31) & 0xff) as u8).collect();
+        let mut hex_payload = String::with_capacity(sample_bin.len() * 2);
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        for &b in &sample_bin {
+            hex_payload.push(HEX[(b >> 4) as usize] as char);
+            hex_payload.push(HEX[(b & 0x0f) as usize] as char);
+        }
+        assert_eq!(legacy_decode_hex(&hex_payload), sample_bin);
+        assert_eq!(decode_glb_hex(&hex_payload).unwrap(), sample_bin);
+
+        let iters_hex = 50u32;
+        let t2 = Instant::now();
+        for _ in 0..iters_hex {
+            black_box(legacy_decode_hex(black_box(&hex_payload)));
+        }
+        let hex_before_ns = t2.elapsed().as_nanos() as f64 / f64::from(iters_hex);
+
+        let t3 = Instant::now();
+        for _ in 0..iters_hex {
+            black_box(decode_glb_hex(black_box(&hex_payload)).unwrap());
+        }
+        let hex_after_ns = t3.elapsed().as_nanos() as f64 / f64::from(iters_hex);
+        let hex_speedup = hex_before_ns / hex_after_ns.max(1.0);
+
+        // Tool discovery count BEFORE vs AFTER
+        let mut session = HarnessSession::new(IrScene::new("BenchScene"));
+        let listed = rpc_call(&mut session, 999, "tools/list", json!({}));
+        let tools_after = listed["result"]["tools"].as_array().unwrap().len();
+        let tools_before = tools_after - CORE_TOOL_DEFS.len();
+
+        println!(
+            "[W13A BENCH] convert_json_to_ir_value (depth=16): BEFORE={json_before_ns:.1} ns/op -> AFTER={json_after_ns:.1} ns/op ({json_speedup:.2}x speedup)"
+        );
+        println!(
+            "[W13A BENCH] decode_glb_hex (64 KiB bin / 128 KiB hex): BEFORE={hex_before_ns:.1} ns/op -> AFTER={hex_after_ns:.1} ns/op ({hex_speedup:.2}x speedup)"
+        );
+        println!(
+            "[W13A BENCH] tools/list discovery count: BEFORE={tools_before} -> AFTER={tools_after} (+{} core foreplay/* tools, 100% 1:1 parity)",
+            CORE_TOOL_DEFS.len()
+        );
     }
 }

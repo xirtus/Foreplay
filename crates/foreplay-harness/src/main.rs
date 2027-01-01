@@ -9,10 +9,10 @@
 //! - `hyper scorecard [ID] | inspect SCENE | smoke | mcp-stdio`: read-only Hyper trial tools.
 //! - `verify-all-gates`: comprehensive verification runner across Phases 1, 2, 5 & 6.
 
-use foreplay_harness::{HarnessRpcServer, HarnessSession};
+use foreplay_harness::{HarnessSession, MAX_RPC_LINE_BYTES, serve_mcp_stdio};
 use foreplay_ir::IrScene;
 use std::env;
-use std::io::{self, BufRead, Write};
+use std::io;
 
 use foreplay_harness::template;
 
@@ -86,26 +86,17 @@ fn main() {
             let mut session = HarnessSession::new(IrScene::new("McpWorkspace"));
             let stdin = io::stdin();
             let mut stdout = io::stdout();
-            for line_res in stdin.lock().lines() {
-                let line = match line_res {
-                    Ok(l) => l,
-                    Err(_) => break,
-                };
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                let resp = if matches!(subcommand, "project" | "hyper") {
-                    HarnessRpcServer::handle_hyper_json(trimmed)
-                } else {
-                    HarnessRpcServer::handle_json(&mut session, trimmed)
-                };
-                if !resp.is_empty()
-                    && (writeln!(stdout, "{resp}").is_err() || stdout.flush().is_err())
-                {
-                    break;
-                }
-            }
+            let active_session = if matches!(subcommand, "project" | "hyper") {
+                None
+            } else {
+                Some(&mut session)
+            };
+            let _ = serve_mcp_stdio(
+                stdin.lock(),
+                &mut stdout,
+                active_session,
+                MAX_RPC_LINE_BYTES,
+            );
         }
         "verify-all-gates" => {
             println!("============================================================");

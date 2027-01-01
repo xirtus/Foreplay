@@ -12,7 +12,7 @@
 //! Licensed under `GPL-3.0-only`.
 
 use crate::parse_attr_domain;
-use crate::rpc::RpcError;
+use crate::rpc::{MAX_POLY_SEGMENTS, RpcError};
 use bevy_math::Vec3;
 use foreplay_polyamour::geo_detail::{AttrDomain, GeoDetail, SpreadsheetSlice, SpreadsheetTable};
 use foreplay_polyamour::{
@@ -348,6 +348,11 @@ impl PolyMcpSession {
                             "cylinder height must be finite and > 0".into(),
                         ));
                     }
+                    if *segments > MAX_POLY_SEGMENTS {
+                        return Err(PolyMcpError::InvalidOp(format!(
+                            "cylinder segments ({segments}) exceeds RpcBudget maximum ({MAX_POLY_SEGMENTS})"
+                        )));
+                    }
                     validate_finite_vec3(*position, "cylinder position")?;
 
                     let mesh = primitive_cylinder(*radius, *height, (*segments).max(3));
@@ -376,6 +381,11 @@ impl PolyMcpSession {
                         return Err(PolyMcpError::InvalidOp(
                             "quarterpipe width must be finite and > 0".into(),
                         ));
+                    }
+                    if *segments > MAX_POLY_SEGMENTS {
+                        return Err(PolyMcpError::InvalidOp(format!(
+                            "quarterpipe segments ({segments}) exceeds RpcBudget maximum ({MAX_POLY_SEGMENTS})"
+                        )));
                     }
                     validate_finite_vec3(*position, "quarterpipe position")?;
 

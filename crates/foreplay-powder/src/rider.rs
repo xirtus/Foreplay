@@ -132,8 +132,7 @@ impl Rider {
             (s.at, s.velocity, s.yaw, s.edge) = (self.now.body.pos[0], Vec3::ZERO, r.yaw, 0.0);
             (s.load, s.buried, s.air) = (1.0, 0.0, 0.0);
             if r.done() {
-                (s.legs, s.up, s.ground) = (r.legs(), Vec3::Y, out);
-                s.at = r.feet + Vec3::Y * s.legs;
+                s.stand(r.feet, r.legs(), r.yaw, out);
                 self.body = Downhill::new(self.body.build().clone(), r.yaw);
                 self.rest = Some((1.0, Err(self.now.clone())));
                 self.rise = None;
@@ -867,5 +866,36 @@ mod tests {
         // On film the body stands square to the wall up there.
         assert!(stands > 0.8, "upright on a wall: {stands}");
         assert!(pain.0 < 1.5, "{pain:?}");
+    }
+
+    /// Getting up after a fall starts from rest: carried-over leg/ski rates and flags from before the fall must not leak back onto skis.
+    #[test]
+    fn rising_clears_pre_fall_skier_state() {
+        let slope = Slope::new(26.0, 2.4, 110.0);
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 4.0;
+        for i in 0..40 {
+            let turn = (i as f32 * DT * std::f32::consts::TAU / 2.6).cos();
+            r.step(DT, &Wish { turn, ..Wish::default() }, &slope, &mut cover);
+        }
+        let (swings, folds) = r.skier.rates();
+        assert!(swings.abs() > 0.01 || folds.abs() > 0.01, "expected non-zero pre-fall rates: ({swings}, {folds})");
+        r.skier.turned = 0.5;
+        r.skier.shoves = 0.3;
+        r.trip(DT, 0.0, 2.0);
+        for _ in 0..(16.0 / DT) as usize {
+            let was_rising = r.rise.is_some();
+            r.step(DT, &Wish::default(), &slope, &mut cover);
+            if was_rising && r.rise.is_none() {
+                break;
+            }
+        }
+        assert!(r.tumble.is_none() && r.rise.is_none(), "never finished getting up");
+        assert_eq!(r.skier.rates(), (0.0, 0.0), "carried-over rates leaked across rise");
+        assert_eq!(r.skier.turned, 0.0, "carried-over turned leaked across rise");
+        assert_eq!(r.skier.shoves, 0.0, "carried-over shoves leaked across rise");
+        assert_eq!(r.skier.sunk, 0.0, "carried-over sunk leaked across rise");
+        assert_eq!(r.skier.works(), 0.0, "carried-over works leaked across rise");
     }
 }

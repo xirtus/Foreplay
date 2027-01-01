@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       shots: { description: "Names of shots, or nothing for all", default: "" }
+      small: { description: "Small pictures of every eighth step without clothes, to look at the movement", type: boolean, default: false }
   push:
     paths: ["crates/foreplay-showcase/film/**", "crates/foreplay-showcase/examples/**", "crates/foreplay-powder/**", ".github/workflows/powder-film.yml"]
 jobs:
@@ -26,6 +27,9 @@ jobs:
     needs: pick
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    env:
+      # Built like this a tumble lands where it lands on the computers the shots were chosen on.
+      CARGO_PROFILE_RELEASE_INCREMENTAL: "true"
     strategy:
       fail-fast: false
       # Others need machines too.
@@ -41,7 +45,7 @@ jobs:
       - run: pip install oidn==0.2.1 numpy pillow scipy
       - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev libtbb12
       - run: cargo build --release -p foreplay-showcase --example ski_stills
-      - run: crates/foreplay-showcase/film/powder.sh ${{ matrix.shot }} film
+      - run: ${{ inputs.small && 'SIZE=320x180 EVERY=8 PLAIN=1' || '' }} crates/foreplay-showcase/film/powder.sh ${{ matrix.shot }} film
       - uses: actions/upload-artifact@v4
         if: always()
         with:

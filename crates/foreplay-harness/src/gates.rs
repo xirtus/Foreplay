@@ -35,7 +35,10 @@ use foreplay_export::{
 use foreplay_gdext::{GdExtensionHost, sample_rust_gdextension_entry, supported_proc_names};
 use foreplay_gdscript::{GdLspAnalyzer, GdVm, builtin_catalog};
 use foreplay_ir::{EditorCommand, IrNode, IrScene, IrValue, NodeId, SignalConnection};
-use foreplay_physics::{CharacterBody3DController, HotswapPhysicsBridge3D, RapierSpace3D};
+use foreplay_physics::{
+    CharacterBody3D, CharacterBody3DController, Collider3D, HotswapPhysicsBridge3D,
+    PhysicsWorldState, RapierSpace3D, StaticAabb,
+};
 use foreplay_player::{DebugCommand, DebugEvent, DebugIpcClient, PlayerRuntime, pack_node_id};
 use foreplay_polyamour::geo_detail::{AttrDomain, SpreadsheetSlice};
 use foreplay_polyamour::sop_dag::{
@@ -217,20 +220,151 @@ pub fn run_headless_agent_playtest_gate() -> GateResult {
         new_value: Some(12.0),
     });
 
-    // Step 150 frames
-    session.verify_headless_ticks(150);
+    session.tree.rebuild_world_from_ir();
 
-    // Live tune FeelSpec mid-gameplay
+    // Wire real signal observer callback to witness `body_entered` -> `on_ground_contact`
+    let signal_hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let signal_hits_cb = std::sync::Arc::clone(&signal_hits);
+    session
+        .tree
+        .connect_signal_callback(player_id, "on_ground_contact", move |_| {
+            signal_hits_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+
+    let pos_before = match session
+        .tree
+        .active_scene
+        .nodes
+        .get(&player_id)
+        .and_then(|n| n.properties.get("position"))
+    {
+        Some(IrValue::Vec3(p)) => Vec3::from_array(*p),
+        _ => Vec3::new(0.0, 1.0, 0.0),
+    };
+
+    // Real deterministic 3D character physics + ParkGround static collider
+    let mut phys_world = PhysicsWorldState::new();
+    phys_world.static_aabbs.push(StaticAabb {
+        min: Vec3::new(-500.0, -1.0, -500.0),
+        max: Vec3::new(500.0, 0.0, 500.0),
+        collision_layer: 1,
+    });
+    let mut skater = CharacterBody3D::new(player_id, pos_before, Collider3D::Sphere { radius: 0.5 });
+    let dt = 1.0_f32 / 60.0;
+    let gravity = Vec3::new(0.0, -9.81, 0.0);
+    let max_speed = 14.5_f32;
+    let mut was_on_floor = false;
+
+    // Step first 150 frames: fall onto ParkGround, fire `body_entered`, accelerate via FeelSpec
+    for _ in 0..150 {
+        let accel = session
+            .tree
+            .active_scene
+            .feel_overrides
+            .get("skate_acceleration")
+            .copied()
+            .unwrap_or(0.0) as f32;
+        skater.velocity.x = (skater.velocity.x + accel * dt).min(max_speed);
+        skater.velocity += gravity * dt;
+        let _ = skater.move_and_slide(dt, &phys_world);
+        let on_floor = skater.is_on_floor();
+        if !was_on_floor && on_floor {
+            session.tree.emit_signal(
+                ground_id,
+                "body_entered",
+                IrValue::Vec3(skater.position.to_array()),
+            );
+        }
+        was_on_floor = on_floor;
+        session.tree.step_frame();
+    }
+    let pos_mid = skater.position;
+
+    // Live tune FeelSpec mid-gameplay and apply witnessed ollie impulse
     let _ = session.execute(EditorCommand::TuneFeelSpec {
         key: "ollie_pop_force".into(),
         old_value: None,
         new_value: Some(8.5),
     });
+    let ollie_pop = session
+        .tree
+        .active_scene
+        .feel_overrides
+        .get("ollie_pop_force")
+        .copied()
+        .unwrap_or(0.0) as f32;
+    skater.velocity.y = ollie_pop;
+    was_on_floor = false;
 
-    // Step remaining 150 frames (total 300 frames)
-    let total_ticks = session.verify_headless_ticks(150);
+    let mut peak_y_after_ollie = skater.position.y;
+    for _ in 0..150 {
+        let accel = session
+            .tree
+            .active_scene
+            .feel_overrides
+            .get("skate_acceleration")
+            .copied()
+            .unwrap_or(0.0) as f32;
+        skater.velocity.x = (skater.velocity.x + accel * dt).min(max_speed);
+        skater.velocity += gravity * dt;
+        let _ = skater.move_and_slide(dt, &phys_world);
+        if skater.position.y > peak_y_after_ollie {
+            peak_y_after_ollie = skater.position.y;
+        }
+        let on_floor = skater.is_on_floor();
+        if !was_on_floor && on_floor {
+            session.tree.emit_signal(
+                ground_id,
+                "body_entered",
+                IrValue::Vec3(skater.position.to_array()),
+            );
+        }
+        was_on_floor = on_floor;
+        session.tree.step_frame();
+    }
+
+    // Write stepped physical transform back into IR scene node
+    let _ = session.execute(EditorCommand::SetProperty {
+        node_id: player_id,
+        key: "position".into(),
+        old_value: Some(IrValue::Vec3(pos_before.to_array())),
+        new_value: Some(IrValue::Vec3(skater.position.to_array())),
+    });
+
+    let pos_after = match session
+        .tree
+        .active_scene
+        .nodes
+        .get(&player_id)
+        .and_then(|n| n.properties.get("position"))
+    {
+        Some(IrValue::Vec3(p)) => Vec3::from_array(*p),
+        _ => pos_before,
+    };
+
+    let total_ticks = session.tree.tick_count;
+    let signals_dispatched = session
+        .tree
+        .dispatched_signals()
+        .iter()
+        .filter(|s| {
+            s.from_node == ground_id
+                && s.to_node == player_id
+                && s.signal_name == "body_entered"
+                && s.method_name == "on_ground_contact"
+        })
+        .count();
+    let callback_hits = signal_hits.load(std::sync::atomic::Ordering::SeqCst);
+    let displacement = pos_before.distance(pos_after);
+    let ollie_lift = peak_y_after_ollie - pos_mid.y;
+
     let atlas = session.observe_atlas();
     let invariant_ok = total_ticks == 300
+        && pos_before != pos_after
+        && displacement > 5.0
+        && ollie_lift > 0.5
+        && signals_dispatched >= 2
+        && callback_hits >= 2
         && atlas.affected_nodes.contains(&player_id)
         && session
             .tree
@@ -250,7 +384,19 @@ pub fn run_headless_agent_playtest_gate() -> GateResult {
         name: "Phase 2 300-Tick Headless Agent Playtest Gate".into(),
         description: "300 ticks, FeelSpec live tuning, signals, character controller".into(),
         passed: invariant_ok,
-        details: "300 ticks executed, FeelSpec tuned live, Atlas invariant holds".into(),
+        details: format!(
+            "300 ticks witnessed | pos ({:.2},{:.2},{:.2}) -> ({:.2},{:.2},{:.2}) (delta={:.2}m, ollie_lift={:.2}m) | body_entered signals={} callbacks={} | FeelSpec & Atlas verified",
+            pos_before.x,
+            pos_before.y,
+            pos_before.z,
+            pos_after.x,
+            pos_after.y,
+            pos_after.z,
+            displacement,
+            ollie_lift,
+            signals_dispatched,
+            callback_hits,
+        ),
         duration_ms: start.elapsed().as_millis() as u64,
     }
 }
@@ -279,13 +425,99 @@ pub fn run_differential_trace_gate() -> GateResult {
 #[must_use]
 pub fn run_export_bundle_gate() -> GateResult {
     let start = Instant::now();
-    let session = HarnessSession::new(IrScene::new("ExportTestPark"));
+    let mut session = HarnessSession::new(IrScene::new("ExportTestPark"));
+
+    // Populate a non-empty multi-node scene so export & round-trip verify real content (node_count > 0)
+    let root_id = NodeId::new(1, 1).unwrap();
+    let skater_id = NodeId::new(2, 1).unwrap();
+    let cam_id = NodeId::new(3, 1).unwrap();
+    let ground_id = NodeId::new(4, 1).unwrap();
+
+    let mut skater_props = BTreeMap::new();
+    skater_props.insert("position".into(), IrValue::Vec3([2.0, 1.0, -3.5]));
+    skater_props.insert("speed".into(), IrValue::F64(14.5));
+
+    let populate_cmds = [
+        EditorCommand::InsertNode {
+            node: IrNode {
+                id: root_id,
+                name: "ParkRoot".into(),
+                class_name: "Node3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: vec!["root".into()],
+            },
+        },
+        EditorCommand::InsertNode {
+            node: IrNode {
+                id: skater_id,
+                name: "Skater".into(),
+                class_name: "CharacterBody3D".into(),
+                parent: Some(root_id),
+                instance_scene: None,
+                properties: skater_props,
+                groups: vec!["player".into()],
+            },
+        },
+        EditorCommand::InsertNode {
+            node: IrNode {
+                id: cam_id,
+                name: "FollowCamera".into(),
+                class_name: "Camera3D".into(),
+                parent: Some(skater_id),
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: Vec::new(),
+            },
+        },
+        EditorCommand::InsertNode {
+            node: IrNode {
+                id: ground_id,
+                name: "ParkGround".into(),
+                class_name: "StaticBody3D".into(),
+                parent: Some(root_id),
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: vec!["environment".into()],
+            },
+        },
+        EditorCommand::ConnectSignal {
+            connection: SignalConnection {
+                from_node: ground_id,
+                signal_name: "body_entered".into(),
+                to_node: skater_id,
+                method_name: "on_ground_contact".into(),
+            },
+        },
+        EditorCommand::TuneFeelSpec {
+            key: "ollie_pop_force".into(),
+            old_value: None,
+            new_value: Some(8.5),
+        },
+    ];
+    for cmd in populate_cmds {
+        if let Err(e) = session.execute(cmd) {
+            return GateResult {
+                gate_number: 4,
+                name: "Phase 6 One-Click Export Bundle Gate".into(),
+                description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON"
+                    .into(),
+                passed: false,
+                details: format!("Failed populating Gate 4 export scene: {e}"),
+                duration_ms: start.elapsed().as_millis() as u64,
+            };
+        }
+    }
+    let expected_node_count = session.tree.active_scene.nodes.len();
+
     let mut export_cfg = ExportConfig::new(
         "ForeplaySkater",
         "com.foreplay.skater",
         "res://scenes/park.fscn",
     )
     .with_runner_source(RunnerSource::AllowTestStub);
+    let runner_stub_mode = matches!(export_cfg.runner_source, RunnerSource::AllowTestStub);
     export_cfg.version = "1.0.0".into();
     export_cfg.files.insert(
         "scenes/park.fscn".into(),
@@ -327,7 +559,7 @@ pub fn run_export_bundle_gate() -> GateResult {
             }
         };
 
-        if !unpacked.contains_key("scenes/park.fscn") {
+        let Some(fscn_bytes) = unpacked.get("scenes/park.fscn") else {
             return GateResult {
                 gate_number: 4,
                 name: "Phase 6 One-Click Export Bundle Gate".into(),
@@ -335,6 +567,37 @@ pub fn run_export_bundle_gate() -> GateResult {
                     .into(),
                 passed: false,
                 details: format!("Unpacked archive missing 'scenes/park.fscn' for {target:?}"),
+                duration_ms: start.elapsed().as_millis() as u64,
+            };
+        };
+        let unpacked_scene = match std::str::from_utf8(fscn_bytes)
+            .map_err(|e| e.to_string())
+            .and_then(|s| IrScene::from_fscn_str(s).map_err(|e| e.to_string()))
+        {
+            Ok(scene) => scene,
+            Err(e) => {
+                return GateResult {
+                    gate_number: 4,
+                    name: "Phase 6 One-Click Export Bundle Gate".into(),
+                    description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON"
+                        .into(),
+                    passed: false,
+                    details: format!("Unpacked scenes/park.fscn invalid for {target:?}: {e}"),
+                    duration_ms: start.elapsed().as_millis() as u64,
+                };
+            }
+        };
+        if unpacked_scene.nodes.len() != expected_node_count || expected_node_count == 0 {
+            return GateResult {
+                gate_number: 4,
+                name: "Phase 6 One-Click Export Bundle Gate".into(),
+                description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON"
+                    .into(),
+                passed: false,
+                details: format!(
+                    "Unpacked scenes/park.fscn node_count mismatch for {target:?}: got {}, expected {expected_node_count}",
+                    unpacked_scene.nodes.len()
+                ),
                 duration_ms: start.elapsed().as_millis() as u64,
             };
         }
@@ -367,7 +630,7 @@ pub fn run_export_bundle_gate() -> GateResult {
         }
     }
 
-    // Bidirectional Three.js JSON round-trip
+    // Bidirectional Three.js JSON round-trip on populated multi-node scene
     let threejs_json = foreplay_threejs::export_ir_to_threejs_json(&session.tree.active_scene);
     let reimported = match foreplay_threejs::import_threejs_json_to_ir(&threejs_json) {
         Ok(s) => s,
@@ -384,15 +647,16 @@ pub fn run_export_bundle_gate() -> GateResult {
         }
     };
 
-    let pass = reimported.nodes.len() == session.tree.active_scene.nodes.len();
+    let pass = expected_node_count > 0 && reimported.nodes.len() == expected_node_count;
     GateResult {
         gate_number: 4,
         name: "Phase 6 One-Click Export Bundle Gate".into(),
         description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON".into(),
         passed: pass,
-        details:
-            "Linux, Windows, macOS .app, WebGPU, SexOS, 3JSE Three.js & bidirectional JSON verified"
-                .into(),
+        details: format!(
+            "Linux, Windows, macOS .app, WebGPU, SexOS, 3JSE Three.js & bidirectional JSON verified | exported_nodes={expected_node_count} roundtrip_nodes={} | runner_stub_mode={runner_stub_mode}",
+            reimported.nodes.len(),
+        ),
         duration_ms: start.elapsed().as_millis() as u64,
     }
 }
