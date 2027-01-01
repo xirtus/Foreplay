@@ -365,16 +365,23 @@ class RealVideoScorecardTests(unittest.TestCase):
         gate10 = next(g for g in rep_100["gates"] if g["id"] == 10)
         self.assertEqual(gate10["status"], "PASS")
 
-        # Configurable --diffuse-white-nits=203 scales peak_nits cleanly (8.0 * 203 = 1624 nits).
+        # Configurable --diffuse-white-nits=203 scales peak_nits cleanly (8.0 * 203 = 1624 nits)
+        # and passes Gate 10 because peak_nits > diffuse_white_nits with positive PQ headroom.
         rep_203 = rvs.evaluate_scorecard(seq_paths=[pfm_path], diffuse_white_nits=203.0)
         self.assertAlmostEqual(rep_203["metrics"]["hdr_headroom"]["peak_nits"], 1624.0, places=2)
         self.assertAlmostEqual(rep_203["metrics"]["hdr_headroom"]["pq_headroom_stops"], 3.0, places=4)
+        self.assertEqual(next(g for g in rep_203["gates"] if g["id"] == 10)["status"], "PASS")
 
-        # Flat HDR frame with no super-white headroom (0.85 * 100 = 85 nits < 150 nits) fails Gate 10.
+        # Flat HDR frame with no super-white headroom fails Gate 10 both at 100 nits (85 nits < 150)
+        # AND at 203 nits (172.55 nits > 150 absolute floor, but <= 203 diffuse white & 0 EV headroom).
         flat_hdr = np.full((24, 24, 3), 0.85, dtype=np.float32)
         flat_pfm = _save_pfm(self.tmp / "hdr_flat.pfm", flat_hdr)
         rep_low = rvs.evaluate_scorecard(seq_paths=[flat_pfm], diffuse_white_nits=100.0)
         self.assertEqual(next(g for g in rep_low["gates"] if g["id"] == 10)["status"], "FAIL")
+        rep_flat_203 = rvs.evaluate_scorecard(seq_paths=[flat_pfm], diffuse_white_nits=203.0)
+        self.assertAlmostEqual(rep_flat_203["metrics"]["hdr_headroom"]["peak_nits"], 172.55, places=2)
+        self.assertEqual(rep_flat_203["metrics"]["hdr_headroom"]["pq_headroom_stops"], 0.0)
+        self.assertEqual(next(g for g in rep_flat_203["gates"] if g["id"] == 10)["status"], "FAIL")
 
         # Runaway HDR blowout > 10,000 nits (150.0 * 100 = 15,000 nits) fails Gate 10.
         blow_hdr = np.full((24, 24, 3), 0.5, dtype=np.float32)

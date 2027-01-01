@@ -1144,12 +1144,14 @@ def _evaluate_gates(metrics: dict[str, Any], thresholds: Mapping[str, Any]) -> l
     else:
         ok_hdr = (
             thresholds["min_hdr_peak_nits"] <= hdr["peak_nits"] <= thresholds["max_hdr_peak_nits"]
+            and hdr["peak_nits"] > hdr["diffuse_white_nits"]
+            and hdr["pq_headroom_stops"] > 0.0
         )
         _add(
             10,
             "hdr_pq_headroom",
             f"{hdr['peak_nits']:.1f}nits (PQ={hdr['pq_peak']:.3f}, +{hdr['pq_headroom_stops']:.2f}EV)",
-            f"[{thresholds['min_hdr_peak_nits']:.0f}, {thresholds['max_hdr_peak_nits']:.0f}]nits",
+            f"[{thresholds['min_hdr_peak_nits']:.0f}, {thresholds['max_hdr_peak_nits']:.0f}]nits & >dw",
             ok_hdr,
             f"sw={hdr['super_white_frac']:.4f} dw={hdr['diffuse_white_nits']:.0f}nit",
         )
