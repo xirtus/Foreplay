@@ -197,8 +197,15 @@ pub trait SexOsSyscall90Pager: GeometryFaultLoader {
     /// Report static capabilities for this SexOS Syscall-90 ring transport.
     fn capabilities(&self) -> FaultStorageCapabilities;
 
+    /// Submit one validated [`Syscall90PageDescriptor`] (including its `vram_ring_offset`)
+    /// directly to the SexOS Syscall-90 DMA ring without blocking.
+    fn submit_syscall90_descriptor(
+        &mut self,
+        descriptor: Syscall90PageDescriptor,
+    ) -> Result<u64, FaultLoadSubmitError>;
+
     /// Validate alignment/size against [`Self::capabilities`] and submit one non-blocking
-    /// Syscall-90 host-direct-storage DMA page descriptor.
+    /// Syscall-90 host-direct-storage DMA page descriptor, forwarding `vram_ring_offset` intact.
     fn submit_syscall90_dma(
         &mut self,
         descriptor: Syscall90PageDescriptor,
@@ -213,7 +220,7 @@ pub trait SexOsSyscall90Pager: GeometryFaultLoader {
                 alignment: caps.alignment_bytes,
             });
         }
-        Ok(self.submit(req)?)
+        Ok(self.submit_syscall90_descriptor(descriptor)?)
     }
 }
 
@@ -277,6 +284,15 @@ impl SexOsSyscall90Pager for UnboundSexOsSyscall90Pager {
             alignment_bytes: 4096,
             supports_zero_copy_vram_dma: false,
         }
+    }
+
+    fn submit_syscall90_descriptor(
+        &mut self,
+        _descriptor: Syscall90PageDescriptor,
+    ) -> Result<u64, FaultLoadSubmitError> {
+        Err(FaultLoadSubmitError::Rejected {
+            code: FAULT_ERR_BACKEND_UNSUPPORTED,
+        })
     }
 
     fn submit_syscall90_dma(
@@ -1122,6 +1138,14 @@ impl SceneFaultRingBridge {
             if remove_victim_slot {
                 self.slots.remove(&victim_id);
             }
+            if self.queue.heap.len() > cap.saturating_mul(2).max(16) {
+                self.queue.heap.retain(|item| {
+                    self.queue
+                        .queued
+                        .get(&item.region_id)
+                        .is_some_and(|&(req, seq)| seq == item.seq && req.priority == item.priority)
+                });
+            }
             self.queue_drops = self.queue_drops.saturating_add(1);
             return true;
         }
@@ -1772,11 +1796,15 @@ impl SceneFaultRingBridge {
         report: &mut BridgePumpReport,
     ) {
         self.faults_failed = self.faults_failed.saturating_add(1);
-        let Some(slot) = self.slots.get_mut(&region_id) else {
+        let Some((retry_count, retry_req)) = self
+            .slots
+            .get(&region_id)
+            .map(|slot| (slot.retry_count, slot.last_request))
+        else {
             return;
         };
-        if slot.retry_count < self.config.max_retries {
-            let next_retry = slot.retry_count.saturating_add(1);
+        if retry_count < self.config.max_retries {
+            let next_retry = retry_count.saturating_add(1);
             let shift = next_retry.saturating_sub(1).min(63);
             let delay = self
                 .config
@@ -1784,27 +1812,43 @@ impl SceneFaultRingBridge {
                 .saturating_mul(1u64 << shift)
                 .min(self.config.max_backoff_frames);
             let next_retry_frame = frame_index.saturating_add(delay);
-            slot.retry_count = next_retry;
-            slot.next_retry_frame = next_retry_frame;
-            slot.exhausted = false;
-            slot.status = SlotResidencyStatus::Pending {
-                retry_count: next_retry,
-                next_retry_frame,
-            };
-            let retry_req = slot.last_request;
-            // Re-queue if not already superseded by a queued entry.
-            if !self.queue.queued.contains_key(&region_id) {
-                let seq = self.queue.next_seq;
-                self.queue.next_seq = self.queue.next_seq.wrapping_add(1);
-                self.queue.queued.insert(region_id, (retry_req, seq));
-                self.queue.heap.push(HeapItem {
-                    priority: retry_req.priority,
-                    seq,
-                    region_id,
-                });
+
+            // Re-queue if not already superseded by a queued entry, strictly obeying
+            // `max_queued_faults` so retry scheduling can never silently overflow the ring.
+            let already_queued = self.queue.queued.contains_key(&region_id);
+            let can_enqueue = already_queued
+                || self.reserve_queue_slot_for_new_entry(retry_req.priority);
+
+            if let Some(slot) = self.slots.get_mut(&region_id) {
+                slot.retry_count = next_retry;
+                slot.next_retry_frame = next_retry_frame;
+                slot.exhausted = false;
+                if can_enqueue {
+                    slot.status = SlotResidencyStatus::Pending {
+                        retry_count: next_retry,
+                        next_retry_frame,
+                    };
+                } else {
+                    slot.status = SlotResidencyStatus::Failed {
+                        error_code,
+                        retries: next_retry,
+                    };
+                }
             }
-            report.retries_scheduled += 1;
-        } else {
+            if can_enqueue {
+                if !already_queued {
+                    let seq = self.queue.next_seq;
+                    self.queue.next_seq = self.queue.next_seq.wrapping_add(1);
+                    self.queue.queued.insert(region_id, (retry_req, seq));
+                    self.queue.heap.push(HeapItem {
+                        priority: retry_req.priority,
+                        seq,
+                        region_id,
+                    });
+                }
+                report.retries_scheduled += 1;
+            }
+        } else if let Some(slot) = self.slots.get_mut(&region_id) {
             slot.exhausted = true;
             slot.status = SlotResidencyStatus::Failed {
                 error_code,
@@ -3191,13 +3235,16 @@ mod tests {
             }
         }
 
-        struct MockSexOsS90(InMemoryAsyncFaultLoader);
+        struct MockSexOsS90 {
+            inner: InMemoryAsyncFaultLoader,
+            submitted_descriptors: Vec<Syscall90PageDescriptor>,
+        }
         impl GeometryFaultLoader for MockSexOsS90 {
             fn submit(&mut self, request: FaultLoadRequest) -> Result<u64, FaultLoadSubmitError> {
-                self.0.submit(request)
+                self.inner.submit(request)
             }
             fn poll_completions(&mut self, out: &mut Vec<FaultLoadCompletion>) {
-                self.0.poll_completions(out);
+                self.inner.poll_completions(out);
             }
         }
         impl SexOsSyscall90Pager for MockSexOsS90 {
@@ -3209,6 +3256,13 @@ mod tests {
                     alignment_bytes: 4096,
                     supports_zero_copy_vram_dma: true,
                 }
+            }
+            fn submit_syscall90_descriptor(
+                &mut self,
+                descriptor: Syscall90PageDescriptor,
+            ) -> Result<u64, FaultLoadSubmitError> {
+                self.submitted_descriptors.push(descriptor);
+                self.inner.submit(descriptor.as_fault_request())
             }
         }
 
@@ -3239,7 +3293,10 @@ mod tests {
         );
         assert_eq!(native.submit_mmap_region(sized_req(1, 1, 10, 4096)), Ok(1));
 
-        let mut s90 = MockSexOsS90(InMemoryAsyncFaultLoader::with_capacity(4));
+        let mut s90 = MockSexOsS90 {
+            inner: InMemoryAsyncFaultLoader::with_capacity(4),
+            submitted_descriptors: Vec::new(),
+        };
         assert_eq!(
             s90.submit_syscall90_dma(Syscall90PageDescriptor::from_request(
                 sized_req(2, 1, 50, 4096),
@@ -3250,13 +3307,10 @@ mod tests {
                 alignment: 4096,
             })
         );
-        assert_eq!(
-            s90.submit_syscall90_dma(Syscall90PageDescriptor::from_request(
-                sized_req(2, 1, 50, 4096),
-                4096,
-            )),
-            Ok(1)
-        );
+        let expected_desc = Syscall90PageDescriptor::from_request(sized_req(2, 1, 50, 4096), 16_384);
+        assert_eq!(s90.submit_syscall90_dma(expected_desc), Ok(1));
+        assert_eq!(s90.submitted_descriptors, vec![expected_desc]);
+        assert_eq!(s90.submitted_descriptors[0].vram_ring_offset, 16_384);
     }
 
     #[test]
@@ -3333,5 +3387,43 @@ mod tests {
         assert!(bridge.push_slot_fault(MeshId(30), 0, sized_req(30, 2, 95, 128)));
         assert_eq!(bridge.stats().queue_depth, 1);
         assert_eq!(bridge.stats().queue_drops, 3);
+
+        // Case 3: Retry re-enqueue in handle_transfer_failure must respect max_queued_faults == 1.
+        let mut retry_bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 1024,
+            max_in_flight: 1,
+            max_retries: 2,
+            base_backoff_frames: 1,
+            max_backoff_frames: 4,
+        })
+        .with_max_queued_faults(1);
+        let mut retry_loader = InMemoryAsyncFaultLoader::with_capacity(1);
+        // Submit low-priority region 50 (prio 10), then saturate queue with high-priority region 51 (prio 90).
+        assert!(retry_bridge.push_slot_fault(MeshId(50), 0, sized_req(50, 1, 10, 128)));
+        assert_eq!(retry_bridge.pump(&mut retry_loader).pump.submitted, 1);
+        assert!(retry_bridge.push_slot_fault(MeshId(51), 0, sized_req(51, 1, 90, 128)));
+        assert_eq!(retry_bridge.stats().queue_depth, 1);
+        // Region 50 fails while queue is full with higher-priority region 51: retry must be dropped
+        // under backpressure (queue_depth stays <= 1, queue_drops increments!).
+        retry_loader.fail_next(0xE50);
+        let r_fail = retry_bridge.pump(&mut retry_loader);
+        assert_eq!(r_fail.pump.failed, 1);
+        assert_eq!(r_fail.retries_scheduled, 0);
+        assert!(retry_bridge.stats().queue_depth <= 1);
+        assert_eq!(retry_bridge.stats().queue_drops, 1);
+
+        // Case 4: Repeated victim displacement under stalled loader compacts queue.heap (bounded growth).
+        let mut heap_bridge = SceneFaultRingBridge::new(FaultBridgeConfig::default())
+            .with_max_queued_faults(1);
+        for i in 1..=200u64 {
+            assert!(heap_bridge.push_slot_fault(MeshId(i), 0, sized_req(i, 1, i as u32, 64)));
+        }
+        assert_eq!(heap_bridge.stats().queue_depth, 1);
+        assert_eq!(heap_bridge.stats().queue_drops, 199);
+        assert!(
+            heap_bridge.queue.heap.len() <= 17,
+            "stale HeapItems must be compacted (got len={})",
+            heap_bridge.queue.heap.len()
+        );
     }
 }
