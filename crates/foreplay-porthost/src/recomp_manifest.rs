@@ -12,7 +12,8 @@
 
 use crate::oracle::OracleFrameSample;
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
@@ -20,6 +21,8 @@ use thiserror::Error;
 pub const DEFAULT_INPUT_HZ: u32 = 60;
 /// Default fixed physics simulation cadence (`120 Hz` = `2 × 60 Hz`).
 pub const DEFAULT_PHYSICS_HZ: u32 = 120;
+/// Fixed chunk size (`64 KiB`) used when streaming binary verification digests from disk.
+pub const STREAM_HASH_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Errors returned during `recomp.json` parsing, policy validation, binary verification,
 /// or [`OracleClock`] permit scheduling.
@@ -262,22 +265,124 @@ impl RecompManifest {
         })
     }
 
-    /// Verifies every declared binary on disk under the user's retail dump directory `user_rom_dir`.
+    /// Verifies a single declared binary `binary_id` on disk under `user_rom_dir` using
+    /// `canonicalize()` root-confinement and constant-memory 64 KiB streaming hashing.
+    pub fn verify_binary_in_dir(
+        &self,
+        binary_id: &str,
+        user_rom_dir: &Path,
+    ) -> Result<BinaryVerificationOutcome, RecompManifestError> {
+        self.validate_policy()?;
+        let canonical_root = fs::canonicalize(user_rom_dir).map_err(|e| RecompManifestError::Io {
+            path: user_rom_dir.display().to_string(),
+            message: e.to_string(),
+        })?;
+        let spec = self
+            .binaries
+            .iter()
+            .find(|b| b.id == binary_id)
+            .ok_or_else(|| RecompManifestError::BinaryNotFound(binary_id.to_string()))?;
+        Self::verify_spec_streaming_confined(spec, user_rom_dir, &canonical_root)
+    }
+
+    /// Verifies every declared binary on disk under the user's retail dump directory `user_rom_dir`
+    /// using `canonicalize()` root-confinement and constant-memory 64 KiB streaming hashing.
     pub fn verify_all_in_dir(
         &self,
         user_rom_dir: &Path,
     ) -> Result<Vec<BinaryVerificationOutcome>, RecompManifestError> {
         self.validate_policy()?;
+        let canonical_root = fs::canonicalize(user_rom_dir).map_err(|e| RecompManifestError::Io {
+            path: user_rom_dir.display().to_string(),
+            message: e.to_string(),
+        })?;
         let mut outcomes = Vec::with_capacity(self.binaries.len());
         for spec in &self.binaries {
-            let full_path = user_rom_dir.join(&spec.relative_path);
-            let bytes = fs::read(&full_path).map_err(|e| RecompManifestError::Io {
-                path: full_path.display().to_string(),
-                message: e.to_string(),
-            })?;
-            outcomes.push(self.verify_binary_bytes(&spec.id, &bytes)?);
+            outcomes.push(Self::verify_spec_streaming_confined(
+                spec,
+                user_rom_dir,
+                &canonical_root,
+            )?);
         }
         Ok(outcomes)
+    }
+
+    fn verify_spec_streaming_confined(
+        spec: &BinaryVerificationSpec,
+        user_rom_dir: &Path,
+        canonical_root: &Path,
+    ) -> Result<BinaryVerificationOutcome, RecompManifestError> {
+        let full_path = user_rom_dir.join(&spec.relative_path);
+        let canonical_target = fs::canonicalize(&full_path).map_err(|e| RecompManifestError::Io {
+            path: full_path.display().to_string(),
+            message: e.to_string(),
+        })?;
+        if !canonical_target.starts_with(canonical_root) {
+            return Err(RecompManifestError::InvalidRelativePath(format!(
+                "{} (symlink escapes ROM root)",
+                spec.relative_path
+            )));
+        }
+
+        let file = File::open(&canonical_target).map_err(|e| RecompManifestError::Io {
+            path: canonical_target.display().to_string(),
+            message: e.to_string(),
+        })?;
+        let mut reader = BufReader::with_capacity(STREAM_HASH_CHUNK_BYTES, file);
+        let mut chunk = vec![0u8; STREAM_HASH_CHUNK_BYTES];
+        let mut actual_size = 0u64;
+
+        let actual_hex = match spec.digest.algorithm {
+            DigestAlgorithm::Sha256 => {
+                let mut hasher = Sha256Hasher::new();
+                loop {
+                    let read_len = reader.read(&mut chunk).map_err(|e| RecompManifestError::Io {
+                        path: canonical_target.display().to_string(),
+                        message: e.to_string(),
+                    })?;
+                    if read_len == 0 {
+                        break;
+                    }
+                    actual_size = actual_size.saturating_add(read_len as u64);
+                    hasher.update(&chunk[..read_len]);
+                }
+                hasher.finalize_hex()
+            }
+            DigestAlgorithm::Fnv1a64 => {
+                let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+                loop {
+                    let read_len = reader.read(&mut chunk).map_err(|e| RecompManifestError::Io {
+                        path: canonical_target.display().to_string(),
+                        message: e.to_string(),
+                    })?;
+                    if read_len == 0 {
+                        break;
+                    }
+                    actual_size = actual_size.saturating_add(read_len as u64);
+                    for &b in &chunk[..read_len] {
+                        hash ^= u64::from(b);
+                        hash = hash.wrapping_mul(0x0100_0000_01b3);
+                    }
+                }
+                format!("{hash:016x}")
+            }
+        };
+
+        let size_matched = spec
+            .expected_size_bytes
+            .map(|expected| expected == actual_size)
+            .unwrap_or(true);
+        let digest_matched = actual_hex.eq_ignore_ascii_case(&spec.digest.hex);
+
+        Ok(BinaryVerificationOutcome {
+            binary_id: spec.id.clone(),
+            algorithm: spec.digest.algorithm,
+            expected_hex: spec.digest.hex.clone(),
+            actual_hex,
+            actual_size_bytes: actual_size,
+            size_matched,
+            digest_matched,
+        })
     }
 
     /// Resolves a `port://...` virtual path through the longest matching [`VirtualMountRule`],
@@ -347,9 +452,22 @@ pub fn fnv1a_64_hex(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
-/// Computes the FIPS 180-4 SHA-256 digest of `bytes` as 64 lowercase hexadecimal characters.
-#[must_use]
-pub fn sha256_hex(bytes: &[u8]) -> String {
+/// Constant-memory streaming FIPS 180-4 SHA-256 hasher operating on 64-byte blocks.
+#[derive(Clone, Debug)]
+pub struct Sha256Hasher {
+    state: [u32; 8],
+    block: [u8; 64],
+    block_len: usize,
+    total_bytes: u64,
+}
+
+impl Default for Sha256Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sha256Hasher {
     const K: [u32; 64] = [
         0x428a_2f98,
         0x7137_4491,
@@ -417,27 +535,95 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         0xc671_78f2,
     ];
 
-    let mut h: [u32; 8] = [
-        0x6a09_e667,
-        0xbb67_ae85,
-        0x3c6e_f372,
-        0xa54f_f53a,
-        0x510e_527f,
-        0x9b05_688c,
-        0x1f83_d9ab,
-        0x5be0_cd19,
-    ];
-
-    let bit_len = (bytes.len() as u64).wrapping_mul(8);
-    let mut padded = Vec::with_capacity(bytes.len() + 72);
-    padded.extend_from_slice(bytes);
-    padded.push(0x80);
-    while (padded.len() % 64) != 56 {
-        padded.push(0);
+    /// Creates a new streaming SHA-256 hasher initialized to the FIPS 180-4 IV.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            state: [
+                0x6a09_e667,
+                0xbb67_ae85,
+                0x3c6e_f372,
+                0xa54f_f53a,
+                0x510e_527f,
+                0x9b05_688c,
+                0x1f83_d9ab,
+                0x5be0_cd19,
+            ],
+            block: [0u8; 64],
+            block_len: 0,
+            total_bytes: 0,
+        }
     }
-    padded.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in padded.chunks_exact(64) {
+    /// Feeds an arbitrary chunk of bytes into the SHA-256 state with zero heap allocation.
+    pub fn update(&mut self, mut data: &[u8]) {
+        self.total_bytes = self.total_bytes.wrapping_add(data.len() as u64);
+
+        if self.block_len > 0 {
+            let take = (64 - self.block_len).min(data.len());
+            self.block[self.block_len..self.block_len + take].copy_from_slice(&data[..take]);
+            self.block_len += take;
+            data = &data[take..];
+            if self.block_len == 64 {
+                let block = self.block;
+                Self::compress_block(&mut self.state, &block);
+                self.block_len = 0;
+            }
+        }
+
+        let mut chunks = data.chunks_exact(64);
+        for chunk in &mut chunks {
+            let block: &[u8; 64] = chunk.try_into().expect("64-byte chunk");
+            Self::compress_block(&mut self.state, block);
+        }
+
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            self.block[..rem.len()].copy_from_slice(rem);
+            self.block_len = rem.len();
+        }
+    }
+
+    /// Finalizes padding and returns the raw 32-byte SHA-256 digest.
+    #[must_use]
+    pub fn finalize(mut self) -> [u8; 32] {
+        let bit_len = self.total_bytes.wrapping_mul(8);
+        self.block[self.block_len] = 0x80;
+        self.block_len += 1;
+
+        if self.block_len > 56 {
+            self.block[self.block_len..64].fill(0);
+            let block = self.block;
+            Self::compress_block(&mut self.state, &block);
+            self.block_len = 0;
+        }
+
+        self.block[self.block_len..56].fill(0);
+        self.block[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let block = self.block;
+        Self::compress_block(&mut self.state, &block);
+
+        let mut digest = [0u8; 32];
+        for (i, word) in self.state.iter().enumerate() {
+            digest[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
+        }
+        digest
+    }
+
+    /// Finalizes and encodes the digest as 64 lowercase hexadecimal characters.
+    #[must_use]
+    pub fn finalize_hex(self) -> String {
+        let digest = self.finalize();
+        let mut out = String::with_capacity(64);
+        for byte in digest {
+            use std::fmt::Write as _;
+            let _ = write!(&mut out, "{byte:02x}");
+        }
+        out
+    }
+
+    #[inline]
+    fn compress_block(h: &mut [u32; 8], chunk: &[u8; 64]) {
         let mut w = [0u32; 64];
         for (slot, word_bytes) in w.iter_mut().take(16).zip(chunk.chunks_exact(4)) {
             *slot =
@@ -452,15 +638,15 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
                 .wrapping_add(s1);
         }
 
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-        for i in 0..64 {
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
+        for (&k_i, &w_i) in Self::K.iter().zip(w.iter()) {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
             let temp1 = hh
                 .wrapping_add(s1)
                 .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
+                .wrapping_add(k_i)
+                .wrapping_add(w_i);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let temp2 = s0.wrapping_add(maj);
@@ -484,13 +670,15 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         h[6] = h[6].wrapping_add(g);
         h[7] = h[7].wrapping_add(hh);
     }
+}
 
-    let mut out = String::with_capacity(64);
-    for word in h {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{word:08x}");
-    }
-    out
+/// Computes the FIPS 180-4 SHA-256 digest of `bytes` as 64 lowercase hexadecimal characters
+/// using zero-copy streaming 64-byte compression blocks.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256Hasher::new();
+    hasher.update(bytes);
+    hasher.finalize_hex()
 }
 
 /// Single fixed-timestep physics permit issued by [`OracleClock`].
@@ -939,5 +1127,88 @@ mod tests {
         assert_eq!(div.frame_index, 2);
         assert!((div.position_delta_m - 0.025).abs() < 1e-4);
         assert!((report.max_position_drift_m - 0.090).abs() < 1e-4);
+    }
+
+    #[test]
+    fn streaming_sha256_matches_nist_and_rfc_vectors_across_arbitrary_chunk_sizes() {
+        // NIST FIPS 180-4 / RFC 6234 vectors
+        let cases: &[(&[u8], &str)] = &[
+            (
+                b"",
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
+            (
+                b"abc",
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ),
+            (
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+                "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            ),
+            (
+                b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+                "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
+            ),
+        ];
+
+        for &(input, expected) in cases {
+            assert_eq!(sha256_hex(input), expected);
+            for chunk_size in [1usize, 3, 7, 55, 56, 63, 64, 65] {
+                let mut h = Sha256Hasher::new();
+                for part in input.chunks(chunk_size) {
+                    h.update(part);
+                }
+                assert_eq!(h.finalize_hex(), expected);
+            }
+        }
+
+        // NIST 1,000,000 x 'a' vector (tests multi-chunk streaming across 64 KiB boundaries)
+        let mut h_million = Sha256Hasher::new();
+        let block = [b'a'; 1000];
+        for _ in 0..1000 {
+            h_million.update(&block);
+        }
+        assert_eq!(
+            h_million.finalize_hex(),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recomp_manifest_verify_in_dir_rejects_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let base = unique_temp_dir("symlink_escape");
+        let rom_dir = base.join("rom_root");
+        let secret_file = base.join("host_secret.bin");
+        fs::create_dir_all(&rom_dir).expect("mkdir rom_dir");
+        fs::write(&secret_file, b"HOST_SECRET_PAYLOAD").expect("write secret");
+        symlink(&secret_file, rom_dir.join("escape.bin")).expect("symlink");
+
+        let manifest = RecompManifest {
+            schema_version: 1,
+            title: "SymlinkEscapeTest".into(),
+            target_platform: "test".into(),
+            bundles_copyrighted_assets: false,
+            binaries: vec![BinaryVerificationSpec {
+                id: "escape".into(),
+                relative_path: "escape.bin".into(),
+                expected_size_bytes: None,
+                digest: BinaryDigest::from_bytes(DigestAlgorithm::Sha256, b"HOST_SECRET_PAYLOAD"),
+            }],
+            mounts: Vec::new(),
+        };
+
+        assert!(matches!(
+            manifest.verify_binary_in_dir("escape", &rom_dir),
+            Err(RecompManifestError::InvalidRelativePath(_))
+        ));
+        assert!(matches!(
+            manifest.verify_all_in_dir(&rom_dir),
+            Err(RecompManifestError::InvalidRelativePath(_))
+        ));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

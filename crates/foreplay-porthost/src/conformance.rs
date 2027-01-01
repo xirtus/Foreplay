@@ -61,13 +61,18 @@ position = Vector2(600.0, 150.0)
         corpus.push((name, tscn));
     }
 
-    // 2. 3D PBR Arenas (20 scenes)
+    // 2. 3D PBR Arenas (20 scenes) — includes nested dicts & multiline arrays
     for i in 0..20 {
         let name = format!("3d_pbr_arena_{i:02}");
         let tscn = format!(
             r#"[gd_scene format=3 uid="uid://3d_arena_{i}"]
 
 [node name="Arena_{i}" type="Node3D"]
+arena_meta = {{
+  "tier": {i},
+  "tags": ["pbr", "arena_{i}", "label: \"A, B\""],
+  "bounds": {{"min": Vector3(-10.0, 0.0, -10.0), "max": Vector3(10.0, 5.0, 10.0)}}
+}}
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 
@@ -95,7 +100,7 @@ position = Vector3(0.0, 0.0, 0.0)
         corpus.push((name, tscn));
     }
 
-    // 3. Control UI Hierarchies (20 scenes)
+    // 3. Control UI Hierarchies (20 scenes) — includes escaped quotes \" and commas
     for i in 0..20 {
         let name = format!("control_ui_{i:02}");
         let tscn = format!(
@@ -108,10 +113,10 @@ position = Vector3(0.0, 0.0, 0.0)
 [node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer"]
 
 [node name="TitleLabel" type="Label" parent="MarginContainer/VBoxContainer"]
-text = "Level {i} Menu"
+text = "Level {i} \"Pro\" Menu, Ready"
 
 [node name="StartButton" type="Button" parent="MarginContainer/VBoxContainer"]
-text = "Launch {i}"
+text = "Launch \"{i}\""
 
 [node name="ProgressBar" type="ProgressBar" parent="MarginContainer/VBoxContainer"]
 value = {progress:.1}
@@ -146,7 +151,7 @@ position = Vector3({x:.1}, 2.0, 5.0)
         corpus.push((name, tscn));
     }
 
-    // 5. SubResource Materials/Shapes (20 scenes)
+    // 5. SubResource Materials/Shapes (20 scenes) — exercises multi-section [sub_resource] + multiline
     for i in 0..20 {
         let name = format!("sub_resource_shapes_{i:02}");
         let tscn = format!(
@@ -154,6 +159,14 @@ position = Vector3({x:.1}, 2.0, 5.0)
 
 [sub_resource type="BoxShape3D" id="BoxShape_{i}"]
 size = Vector3(2.0, 1.0, 3.0)
+resource_name = "Collider \"Box_{i}\""
+
+[sub_resource type="StandardMaterial3D" id="Mat_{i}"]
+albedo_color = Color(0.8, 0.2, 0.1, 1.0)
+metadata = {{
+  "shader_hint": "pbr_{i}",
+  "layers": [1, 2, 4]
+}}
 
 [node name="PhysicsEntity_{i}" type="RigidBody3D"]
 mass = {mass:.1}
@@ -162,6 +175,7 @@ mass = {mass:.1}
 shape = SubResource("BoxShape_{i}")
 
 [node name="MeshInstance" type="MeshInstance3D" parent="."]
+material_override = SubResource("Mat_{i}")
 position = Vector3(0.0, 0.5, 0.0)
 "#,
             i = i,
@@ -320,10 +334,19 @@ pub fn run_200_tscn_conformance_gate() -> ConformanceReport {
             continue;
         };
 
-        // 5. Invariant check: node count & connection count must match
-        if ir.nodes.len() == reparsed_ir.nodes.len()
+        // 5. Invariant check: node count, connection count, and all node properties (including
+        //    escaped quotes, nested dicts/arrays, and [sub_resource] metadata) must round-trip losslessly.
+        let props_match = ir.nodes.len() == reparsed_ir.nodes.len()
             && ir.connections.len() == reparsed_ir.connections.len()
-        {
+            && ir.nodes.values().all(|orig| {
+                reparsed_ir
+                    .nodes
+                    .values()
+                    .find(|cand| cand.name == orig.name && cand.class_name == orig.class_name)
+                    .is_some_and(|cand| cand.properties == orig.properties)
+            });
+
+        if props_match {
             passed += 1;
             *category_results.entry(category).or_insert(0) += 1;
         }
@@ -356,5 +379,32 @@ mod tests {
         assert_eq!(report.categories_tested, 10);
         assert_eq!(report.pass_rate_percent, 100.0);
         assert!(report.is_100_percent());
+    }
+
+    #[test]
+    fn conformance_tres_multiline_subresource_escaped_quotes_roundtrip() {
+        use crate::tres::{emit_tres, parse_tres};
+
+        let tres_src = r#"[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://conf_tres_01"]
+
+[sub_resource type="Shader" id="Shader_conf"]
+code = "shader_type spatial;\n// \"quoted, comment\"\nvoid fragment() { ALBEDO = vec3(1.0); }"
+
+[resource]
+shader = SubResource("Shader_conf")
+shader_parameter/config = {
+  "label": "Hero \"Alpha, 1\"",
+  "weights": [
+    0.25,
+    0.75
+  ],
+  "nested": {"ok": true, "path": "C:\\Assets\\hero.glb"}
+}
+"#;
+        let parsed = parse_tres(tres_src).expect("real Godot 4 multiline .tres must parse");
+        assert_eq!(parsed.sub_resources.len(), 1);
+        let emitted = emit_tres(&parsed);
+        let reparsed = parse_tres(&emitted).expect("emitted .tres must reparse");
+        assert_eq!(reparsed, parsed);
     }
 }

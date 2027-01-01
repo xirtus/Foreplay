@@ -5,9 +5,17 @@
 //! deterministic `NodeId` allocation, hierarchy resolution, signal connections,
 //! and variant property decoding.
 
+use crate::godot_variant::{
+    DelimiterTracker, MAX_NESTING_DEPTH, escape_godot_string, parse_attributes,
+    split_comma_separated, split_dict_entry, split_first_word, split_key_value,
+    strip_quoted_literal, unescape_godot_string, unquote_godot_token,
+};
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId, SignalConnection};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
+
+/// Canonical root-node property key used to preserve `[sub_resource]` definitions in `IrScene`.
+pub const SUB_RESOURCES_META_KEY: &str = "__sub_resources";
 
 /// Errors that can occur when parsing a Godot `.tscn` or `.tres` file.
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
@@ -33,12 +41,35 @@ pub struct ExtResource {
     pub uid: Option<String>,
 }
 
+/// Embedded sub-resource declared via `[sub_resource type="..." id="..."]`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SubResource {
+    pub res_type: String,
+    pub id: String,
+    pub properties: BTreeMap<String, IrValue>,
+}
+
+/// Complete parsed Godot 4 `.tscn` document including external and embedded sub-resources.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ParsedTscnDocument {
+    pub scene: IrScene,
+    pub ext_resources: BTreeMap<String, ExtResource>,
+    pub sub_resources: BTreeMap<String, SubResource>,
+}
+
 /// Parses Godot 4 `.tscn` text content into a canonical `IrScene`.
 ///
 /// Mirrors Godot's `ResourceFormatLoaderText::load`.
 pub fn parse_tscn_to_ir(source: &str) -> Result<IrScene, TscnParseError> {
+    parse_tscn_document(source).map(|doc| doc.scene)
+}
+
+/// Parses Godot 4 `.tscn` text content into a full [`ParsedTscnDocument`] retaining
+/// `[ext_resource]` and `[sub_resource]` sections alongside the canonical `IrScene`.
+pub fn parse_tscn_document(source: &str) -> Result<ParsedTscnDocument, TscnParseError> {
     let mut header_scene_name = None;
     let mut ext_resources: BTreeMap<String, ExtResource> = BTreeMap::new();
+    let mut sub_resources: BTreeMap<String, SubResource> = BTreeMap::new();
     let mut parsed_nodes: Vec<RawNode> = Vec::new();
     let mut raw_connections: Vec<RawConnection> = Vec::new();
 
@@ -55,13 +86,12 @@ pub fn parse_tscn_to_ir(source: &str) -> Result<IrScene, TscnParseError> {
         if line.starts_with('[') && line.ends_with(']') {
             let section_content = &line[1..line.len() - 1].trim();
             let (tag, attrs_str) = split_first_word(section_content);
-            let attrs = parse_attributes(attrs_str, i + 1)?;
+            let attrs = parse_attributes(attrs_str);
 
             match tag {
                 "gd_scene" => {
-                    // Scene header
                     if let Some(uid) = attrs.get("uid") {
-                        let clean_uid = uid.trim_matches('"');
+                        let clean_uid = unquote_godot_token(uid);
                         header_scene_name = Some(format!("scene_{clean_uid}"));
                     }
                     i += 1;
@@ -69,23 +99,17 @@ pub fn parse_tscn_to_ir(source: &str) -> Result<IrScene, TscnParseError> {
                 "ext_resource" => {
                     let res_type = attrs
                         .get("type")
-                        .cloned()
-                        .unwrap_or_default()
-                        .trim_matches('"')
-                        .to_string();
+                        .map(|s| unquote_godot_token(s))
+                        .unwrap_or_default();
                     let path = attrs
                         .get("path")
-                        .cloned()
-                        .unwrap_or_default()
-                        .trim_matches('"')
-                        .to_string();
+                        .map(|s| unquote_godot_token(s))
+                        .unwrap_or_default();
                     let id = attrs
                         .get("id")
-                        .cloned()
-                        .unwrap_or_default()
-                        .trim_matches('"')
-                        .to_string();
-                    let uid = attrs.get("uid").map(|s| s.trim_matches('"').to_string());
+                        .map(|s| unquote_godot_token(s))
+                        .unwrap_or_default();
+                    let uid = attrs.get("uid").map(|s| unquote_godot_token(s));
 
                     ext_resources.insert(
                         id.clone(),
@@ -99,31 +123,43 @@ pub fn parse_tscn_to_ir(source: &str) -> Result<IrScene, TscnParseError> {
                     i += 1;
                 }
                 "sub_resource" => {
-                    // Consume any sub_resource key = value lines until next section
+                    let res_type = attrs
+                        .get("type")
+                        .map(|s| unquote_godot_token(s))
+                        .unwrap_or_default();
+                    let id = attrs
+                        .get("id")
+                        .map(|s| unquote_godot_token(s))
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| TscnParseError::SyntaxError {
+                            line: i + 1,
+                            message: "sub_resource tag missing 'id' attribute".into(),
+                        })?;
+
                     i += 1;
-                    while i < lines.len() {
-                        let sub_line = lines[i].trim();
-                        if sub_line.starts_with('[') {
-                            break;
-                        }
-                        i += 1;
-                    }
+                    let properties = read_section_properties(&lines, &mut i, &ext_resources)?;
+                    sub_resources.insert(
+                        id.clone(),
+                        SubResource {
+                            res_type,
+                            id,
+                            properties,
+                        },
+                    );
                 }
                 "node" => {
                     let name = attrs
                         .get("name")
-                        .cloned()
+                        .map(|s| unquote_godot_token(s))
                         .ok_or_else(|| TscnParseError::SyntaxError {
                             line: i + 1,
                             message: "node tag missing 'name' attribute".into(),
-                        })?
-                        .trim_matches('"')
-                        .to_string();
+                        })?;
 
-                    let parent = attrs.get("parent").map(|s| s.trim_matches('"').to_string());
+                    let parent = attrs.get("parent").map(|s| unquote_godot_token(s));
                     let class_name = attrs
                         .get("type")
-                        .map(|s| s.trim_matches('"').to_string())
+                        .map(|s| unquote_godot_token(s))
                         .unwrap_or_else(|| "Node3D".to_string());
 
                     let instance_attr = attrs.get("instance").cloned();
@@ -134,28 +170,7 @@ pub fn parse_tscn_to_ir(source: &str) -> Result<IrScene, TscnParseError> {
                     };
 
                     i += 1;
-                    let mut properties = BTreeMap::new();
-
-                    // Read properties for this node until next section
-                    while i < lines.len() {
-                        let prop_line = lines[i].trim();
-                        if prop_line.starts_with('[') {
-                            break;
-                        }
-                        if prop_line.is_empty()
-                            || prop_line.starts_with(';')
-                            || prop_line.starts_with('#')
-                        {
-                            i += 1;
-                            continue;
-                        }
-
-                        if let Some((k, v_str)) = split_key_value(prop_line) {
-                            let val = parse_godot_value(v_str, &ext_resources)?;
-                            properties.insert(k.to_string(), val);
-                        }
-                        i += 1;
-                    }
+                    let properties = read_section_properties(&lines, &mut i, &ext_resources)?;
 
                     parsed_nodes.push(RawNode {
                         name,
@@ -169,40 +184,32 @@ pub fn parse_tscn_to_ir(source: &str) -> Result<IrScene, TscnParseError> {
                 "connection" => {
                     let signal = attrs
                         .get("signal")
-                        .cloned()
+                        .map(|s| unquote_godot_token(s))
                         .ok_or_else(|| TscnParseError::SyntaxError {
                             line: i + 1,
                             message: "connection missing 'signal'".into(),
-                        })?
-                        .trim_matches('"')
-                        .to_string();
+                        })?;
                     let from = attrs
                         .get("from")
-                        .cloned()
+                        .map(|s| unquote_godot_token(s))
                         .ok_or_else(|| TscnParseError::SyntaxError {
                             line: i + 1,
                             message: "connection missing 'from'".into(),
-                        })?
-                        .trim_matches('"')
-                        .to_string();
+                        })?;
                     let to = attrs
                         .get("to")
-                        .cloned()
+                        .map(|s| unquote_godot_token(s))
                         .ok_or_else(|| TscnParseError::SyntaxError {
                             line: i + 1,
                             message: "connection missing 'to'".into(),
-                        })?
-                        .trim_matches('"')
-                        .to_string();
+                        })?;
                     let method = attrs
                         .get("method")
-                        .cloned()
+                        .map(|s| unquote_godot_token(s))
                         .ok_or_else(|| TscnParseError::SyntaxError {
                             line: i + 1,
                             message: "connection missing 'method'".into(),
-                        })?
-                        .trim_matches('"')
-                        .to_string();
+                        })?;
 
                     raw_connections.push(RawConnection {
                         signal,
@@ -277,11 +284,26 @@ pub fn parse_tscn_to_ir(source: &str) -> Result<IrScene, TscnParseError> {
     };
 
     // Pass 2: Build `IrNode`s with resolved parent handles
-    for (idx, raw) in parsed_nodes.into_iter().enumerate() {
+    for (idx, mut raw) in parsed_nodes.into_iter().enumerate() {
         let node_id = NodeId {
             index: (idx + 1) as u32,
             generation: NonZeroU32::new(1).unwrap(),
         };
+
+        if node_id == root_id && !sub_resources.is_empty() {
+            let mut sub_map = BTreeMap::new();
+            for (sub_id, sub) in &sub_resources {
+                let mut entry = BTreeMap::new();
+                entry.insert("type".to_string(), IrValue::String(sub.res_type.clone()));
+                entry.insert(
+                    "properties".to_string(),
+                    IrValue::Map(sub.properties.clone()),
+                );
+                sub_map.insert(sub_id.clone(), IrValue::Map(entry));
+            }
+            raw.properties
+                .insert(SUB_RESOURCES_META_KEY.to_string(), IrValue::Map(sub_map));
+        }
 
         let resolved_parent = match raw.parent.as_deref() {
             None => None,
@@ -293,7 +315,6 @@ pub fn parse_tscn_to_ir(source: &str) -> Result<IrScene, TscnParseError> {
                     .or_else(|| name_to_id.get(p_clean))
                     .copied()
                     .or_else(|| {
-                        // Basename fallback
                         let base = p_clean.split('/').next_back().unwrap_or(p_clean);
                         name_to_id.get(base).copied()
                     })
@@ -342,7 +363,49 @@ pub fn parse_tscn_to_ir(source: &str) -> Result<IrScene, TscnParseError> {
         });
     }
 
-    Ok(scene)
+    Ok(ParsedTscnDocument {
+        scene,
+        ext_resources,
+        sub_resources,
+    })
+}
+
+fn read_section_properties(
+    lines: &[&str],
+    i: &mut usize,
+    ext_resources: &BTreeMap<String, ExtResource>,
+) -> Result<BTreeMap<String, IrValue>, TscnParseError> {
+    let mut properties = BTreeMap::new();
+    while *i < lines.len() {
+        let prop_line = lines[*i].trim();
+        if prop_line.starts_with('[') {
+            break;
+        }
+        if prop_line.is_empty() || prop_line.starts_with(';') || prop_line.starts_with('#') {
+            *i += 1;
+            continue;
+        }
+
+        if let Some((k, v_initial)) = split_key_value(prop_line) {
+            let mut tracker = DelimiterTracker::default();
+            tracker.feed(v_initial);
+            let val = if tracker.is_balanced() {
+                parse_godot_value_with_depth(v_initial, ext_resources, 0)?
+            } else {
+                let mut accumulated = String::from(v_initial);
+                while !tracker.is_balanced() && *i + 1 < lines.len() {
+                    *i += 1;
+                    accumulated.push('\n');
+                    accumulated.push_str(lines[*i]);
+                    tracker.feed(lines[*i]);
+                }
+                parse_godot_value_with_depth(&accumulated, ext_resources, 0)?
+            };
+            properties.insert(k.to_string(), val);
+        }
+        *i += 1;
+    }
+    Ok(properties)
 }
 
 /// Exports a canonical `IrScene` to Godot 4 `.tscn` text format.
@@ -378,51 +441,87 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
     let root = scene.nodes.values().find(|n| n.parent.is_none());
     let root_id = root.map(|r| r.id);
 
-    // Build hierarchy paths for all nodes
-    let mut node_paths: BTreeMap<NodeId, String> = BTreeMap::new();
-    if let Some(r) = root {
-        node_paths.insert(r.id, ".".to_string());
+    // Emit preserved [sub_resource ...] sections in topological dependency order
+    if let Some(IrValue::Map(sub_map)) =
+        root.and_then(|r| r.properties.get(SUB_RESOURCES_META_KEY))
+    {
+        for sub_id in ordered_sub_resource_ids(sub_map) {
+            if let Some(IrValue::Map(fields)) = sub_map.get(sub_id) {
+                let res_type = match fields.get("type") {
+                    Some(IrValue::String(t)) => t.as_str(),
+                    _ => "Resource",
+                };
+                out.push_str(&format!(
+                    "\n[sub_resource type=\"{}\" id=\"{}\"]\n",
+                    escape_godot_string(res_type),
+                    escape_godot_string(sub_id)
+                ));
+                if let Some(IrValue::Map(props)) = fields.get("properties") {
+                    for (k, v) in props {
+                        out.push_str(&format!("{k} = {}\n", format_godot_value(v)));
+                    }
+                }
+            }
+        }
     }
 
-    let mut unresolved: Vec<&IrNode> = scene.nodes.values().collect();
-    unresolved.sort_by_key(|n| n.id.index);
+    // Build hierarchy paths for all nodes via exact O(N log N) iterative DFS (arbitrary depth, cycle-safe)
+    let mut children_by_parent: BTreeMap<NodeId, Vec<&IrNode>> = BTreeMap::new();
+    let mut roots: Vec<&IrNode> = Vec::new();
+    let mut all_nodes: Vec<&IrNode> = scene.nodes.values().collect();
+    all_nodes.sort_by_key(|n| n.id.index);
 
-    let mut iterations = 0;
-    while !unresolved.is_empty() && iterations < 50 {
-        iterations += 1;
-        let mut progress = false;
-        let mut next_unresolved = Vec::new();
+    for &node in &all_nodes {
+        match node.parent {
+            None => roots.push(node),
+            Some(parent_id) if scene.nodes.contains_key(&parent_id) => {
+                children_by_parent.entry(parent_id).or_default().push(node);
+            }
+            Some(_) => roots.push(node),
+        }
+    }
 
-        for node in unresolved {
-            if let Some(parent_id) = node.parent {
-                if let Some(parent_path) = node_paths.get(&parent_id) {
-                    let path = if parent_path == "." {
-                        node.name.clone()
+    let mut node_paths: BTreeMap<NodeId, String> = BTreeMap::new();
+    let mut visited: BTreeSet<NodeId> = BTreeSet::new();
+    let mut stack: Vec<(&IrNode, String)> = Vec::with_capacity(all_nodes.len());
+
+    for &root_node in roots.iter().rev() {
+        let initial_path = if root_node.parent.is_none() {
+            ".".to_string()
+        } else {
+            root_node.name.clone()
+        };
+        stack.push((root_node, initial_path));
+    }
+
+    while let Some((node, path)) = stack.pop() {
+        if !visited.insert(node.id) {
+            continue;
+        }
+        node_paths.insert(node.id, path.clone());
+        if let Some(children) = children_by_parent.get(&node.id) {
+            for &child in children.iter().rev() {
+                if !visited.contains(&child.id) {
+                    let child_path = if path == "." {
+                        child.name.clone()
                     } else {
-                        format!("{}/{}", parent_path, node.name)
+                        format!("{path}/{}", child.name)
                     };
-                    node_paths.insert(node.id, path);
-                    progress = true;
-                } else {
-                    next_unresolved.push(node);
+                    stack.push((child, child_path));
                 }
-            } else {
-                node_paths.insert(node.id, ".".to_string());
-                progress = true;
             }
         }
+    }
 
-        if !progress {
-            for node in next_unresolved {
-                node_paths.insert(node.id, node.name.clone());
-            }
-            break;
-        }
-        unresolved = next_unresolved;
+    // Fallback for any nodes trapped in an isolated parent cycle
+    for &node in &all_nodes {
+        node_paths
+            .entry(node.id)
+            .or_insert_with(|| node.name.clone());
     }
 
     // Emit nodes in deterministic order (root first, then sorted by path)
-    let mut sorted_nodes: Vec<&IrNode> = scene.nodes.values().collect();
+    let mut sorted_nodes = all_nodes;
     sorted_nodes.sort_by(|a, b| {
         let is_a_root = a.parent.is_none();
         let is_b_root = b.parent.is_none();
@@ -431,9 +530,9 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
         } else if !is_a_root && is_b_root {
             std::cmp::Ordering::Greater
         } else {
-            let path_a = node_paths.get(&a.id).cloned().unwrap_or_default();
-            let path_b = node_paths.get(&b.id).cloned().unwrap_or_default();
-            path_a.cmp(&path_b)
+            let path_a = node_paths.get(&a.id).map(String::as_str).unwrap_or("");
+            let path_b = node_paths.get(&b.id).map(String::as_str).unwrap_or("");
+            path_a.cmp(path_b)
         }
     });
 
@@ -441,14 +540,15 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
         out.push('\n');
         out.push_str(&format!(
             "[node name=\"{}\" type=\"{}\"",
-            node.name, node.class_name
+            escape_godot_string(&node.name),
+            escape_godot_string(&node.class_name)
         ));
 
         if let Some(parent_id) = node.parent {
             if Some(parent_id) == root_id {
                 out.push_str(" parent=\".\"");
             } else if let Some(parent_path) = node_paths.get(&parent_id) {
-                out.push_str(&format!(" parent=\"{}\"", parent_path));
+                out.push_str(&format!(" parent=\"{}\"", escape_godot_string(parent_path)));
             }
         }
 
@@ -462,7 +562,7 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
             let groups_str = node
                 .groups
                 .iter()
-                .map(|g| format!("\"{}\"", g))
+                .map(|g| format!("\"{}\"", escape_godot_string(g)))
                 .collect::<Vec<_>>()
                 .join(", ");
             out.push_str(&format!(" groups=[{}]", groups_str));
@@ -471,6 +571,9 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
         out.push_str("]\n");
 
         for (k, v) in &node.properties {
+            if k == SUB_RESOURCES_META_KEY && Some(node.id) == root_id {
+                continue;
+            }
             out.push_str(&format!("{} = {}\n", k, format_godot_value(v)));
         }
     }
@@ -502,6 +605,91 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
     }
 
     out
+}
+
+fn collect_sub_resource_deps<'a>(
+    value: &'a IrValue,
+    sub_map: &'a BTreeMap<String, IrValue>,
+    deps: &mut BTreeSet<&'a str>,
+) {
+    let mut stack = vec![value];
+    while let Some(current) = stack.pop() {
+        match current {
+            IrValue::ResourcePath(path) => {
+                if let Some(target_id) = path.strip_prefix("sub://")
+                    && let Some((canonical_key, _)) = sub_map.get_key_value(target_id)
+                {
+                    deps.insert(canonical_key.as_str());
+                }
+            }
+            IrValue::Array(items) => stack.extend(items),
+            IrValue::Map(map) => stack.extend(map.values()),
+            _ => {}
+        }
+    }
+}
+
+/// Returns sub-resource IDs in deterministic topological order so every referenced
+/// `SubResource("...")` dependency is emitted before any sub-resource that references it.
+/// Cycles terminate cleanly and emit remaining IDs in sorted order without dropping entries.
+fn ordered_sub_resource_ids<'a>(sub_map: &'a BTreeMap<String, IrValue>) -> Vec<&'a str> {
+    let mut dependents: BTreeMap<&'a str, Vec<&'a str>> = BTreeMap::new();
+    let mut in_degree: BTreeMap<&'a str, usize> = BTreeMap::new();
+
+    for id in sub_map.keys() {
+        in_degree.insert(id.as_str(), 0);
+    }
+
+    for (sub_id, entry) in sub_map {
+        let mut deps = BTreeSet::new();
+        if let IrValue::Map(fields) = entry
+            && let Some(props) = fields.get("properties")
+        {
+            collect_sub_resource_deps(props, sub_map, &mut deps);
+        }
+        deps.remove(sub_id.as_str());
+        for dep_id in deps {
+            dependents.entry(dep_id).or_default().push(sub_id.as_str());
+            if let Some(deg) = in_degree.get_mut(sub_id.as_str()) {
+                *deg += 1;
+            }
+        }
+    }
+
+    let mut ready: BTreeSet<&'a str> = in_degree
+        .iter()
+        .filter_map(|(&id, &deg)| (deg == 0).then_some(id))
+        .collect();
+
+    let mut ordered = Vec::with_capacity(sub_map.len());
+    let mut emitted: BTreeSet<&'a str> = BTreeSet::new();
+
+    while let Some(id) = ready.pop_first() {
+        if !emitted.insert(id) {
+            continue;
+        }
+        ordered.push(id);
+        if let Some(children) = dependents.get(id) {
+            for &child in children {
+                if let Some(deg) = in_degree.get_mut(child) {
+                    *deg = deg.saturating_sub(1);
+                    if *deg == 0 {
+                        ready.insert(child);
+                    }
+                }
+            }
+        }
+    }
+
+    if ordered.len() < sub_map.len() {
+        for id in sub_map.keys() {
+            if emitted.insert(id.as_str()) {
+                ordered.push(id.as_str());
+            }
+        }
+    }
+
+    ordered
 }
 
 fn format_godot_value(val: &IrValue) -> String {
@@ -554,21 +742,6 @@ fn format_godot_value(val: &IrValue) -> String {
     }
 }
 
-fn escape_godot_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
 #[derive(Debug)]
 struct RawNode {
     name: String,
@@ -611,122 +784,14 @@ fn resolve_ext_resource_path(
     attr_val: &str,
     ext_resources: &BTreeMap<String, ExtResource>,
 ) -> Option<String> {
-    // e.g. ExtResource("1_obs") or ExtResource("1")
     let s = attr_val.trim();
     if s.starts_with("ExtResource(") && s.ends_with(')') {
         let inner = &s["ExtResource(".len()..s.len() - 1].trim();
-        let id = inner.trim_matches('"');
-        if let Some(ext) = ext_resources.get(id) {
+        let id = unquote_godot_token(inner);
+        if let Some(ext) = ext_resources.get(&id) {
             return Some(ext.path.clone());
         }
-        return Some(id.to_string());
-    }
-    None
-}
-
-fn split_first_word(s: &str) -> (&str, &str) {
-    let s = s.trim();
-    if let Some(idx) = s.find(char::is_whitespace) {
-        (&s[..idx], s[idx..].trim())
-    } else {
-        (s, "")
-    }
-}
-
-fn parse_attributes(
-    attrs_str: &str,
-    _line_num: usize,
-) -> Result<BTreeMap<String, String>, TscnParseError> {
-    let mut map = BTreeMap::new();
-    let chars: Vec<char> = attrs_str.chars().collect();
-    let mut i = 0;
-
-    while i < chars.len() {
-        // Skip whitespace
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
-        }
-        if i >= chars.len() {
-            break;
-        }
-
-        // Read key
-        let key_start = i;
-        while i < chars.len() && chars[i] != '=' && !chars[i].is_whitespace() {
-            i += 1;
-        }
-        let key: String = chars[key_start..i].iter().collect();
-
-        // Skip to '='
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
-        }
-        if i < chars.len() && chars[i] == '=' {
-            i += 1;
-        } else {
-            // Flag attribute without '='
-            if !key.is_empty() {
-                map.insert(key, "true".to_string());
-            }
-            continue;
-        }
-
-        // Skip whitespace after '='
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
-        }
-        if i >= chars.len() {
-            map.insert(key, String::new());
-            break;
-        }
-
-        // Parse value
-        let val_start = i;
-        let mut depth_paren = 0;
-        let mut depth_bracket = 0;
-        let mut in_quote = false;
-
-        while i < chars.len() {
-            let c = chars[i];
-            if c == '"' && (i == 0 || chars[i - 1] != '\\') {
-                in_quote = !in_quote;
-            } else if !in_quote {
-                if c == '(' {
-                    depth_paren += 1;
-                } else if c == ')' {
-                    if depth_paren > 0 {
-                        depth_paren -= 1;
-                    }
-                } else if c == '[' {
-                    depth_bracket += 1;
-                } else if c == ']' {
-                    if depth_bracket > 0 {
-                        depth_bracket -= 1;
-                    }
-                } else if c.is_whitespace() && depth_paren == 0 && depth_bracket == 0 {
-                    break;
-                }
-            }
-            i += 1;
-        }
-
-        let val: String = chars[val_start..i].iter().collect();
-        map.insert(key, val);
-    }
-
-    Ok(map)
-}
-
-fn split_key_value(line: &str) -> Option<(&str, &str)> {
-    let mut in_quote = false;
-    for (idx, c) in line.char_indices() {
-        if c == '"' {
-            in_quote = !in_quote;
-        } else if c == '=' && !in_quote {
-            let k = line[..idx].trim();
-            let v = line[idx + 1..].trim();
-            return Some((k, v));
-        }
+        return Some(id);
     }
     None
 }
@@ -737,18 +802,32 @@ fn parse_string_array(s: &str) -> Vec<String> {
         return Vec::new();
     }
     let inner = &trimmed[1..trimmed.len() - 1];
-    inner
-        .split(',')
-        .map(|item| item.trim().trim_matches('"').to_string())
+    split_comma_separated(inner)
+        .into_iter()
+        .map(unquote_godot_token)
         .filter(|item| !item.is_empty())
         .collect()
 }
 
-/// Parses a Godot Variant textual expression into canonical `IrValue`.
+/// Parses a Godot Variant textual expression into canonical `IrValue` with a hard depth limit.
 pub fn parse_godot_value(
     expr: &str,
     ext_resources: &BTreeMap<String, ExtResource>,
 ) -> Result<IrValue, TscnParseError> {
+    parse_godot_value_with_depth(expr, ext_resources, 0)
+}
+
+fn parse_godot_value_with_depth(
+    expr: &str,
+    ext_resources: &BTreeMap<String, ExtResource>,
+    depth: usize,
+) -> Result<IrValue, TscnParseError> {
+    if depth > MAX_NESTING_DEPTH {
+        return Err(TscnParseError::InvalidValue(format!(
+            "maximum nesting depth ({MAX_NESTING_DEPTH}) exceeded"
+        )));
+    }
+
     let s = expr.trim();
     if s == "null" || s.is_empty() {
         return Ok(IrValue::Nil);
@@ -760,11 +839,16 @@ pub fn parse_godot_value(
         return Ok(IrValue::Bool(false));
     }
 
-    // String literal
-    if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
-        let inner = &s[1..s.len() - 1];
-        let unescaped = unescape_string(inner);
-        return Ok(IrValue::String(unescaped));
+    // String literal "..." (with proper \" / \\ escape awareness)
+    if let Some(inner) = strip_quoted_literal(s) {
+        return Ok(IrValue::String(unescape_godot_string(inner)));
+    }
+
+    // StringName &"..."
+    if let Some(rest) = s.strip_prefix('&')
+        && let Some(inner) = strip_quoted_literal(rest)
+    {
+        return Ok(IrValue::String(unescape_godot_string(inner)));
     }
 
     // Vector2(x, y)
@@ -821,38 +905,76 @@ pub fn parse_godot_value(
     // NodePath("...")
     if s.starts_with("NodePath(") && s.ends_with(')') {
         let inner = &s["NodePath(".len()..s.len() - 1].trim();
-        let path = inner.trim_matches('"');
-        return Ok(IrValue::NodePath(path.to_string()));
+        return Ok(IrValue::NodePath(unquote_godot_token(inner)));
     }
 
     // ExtResource("...")
     if s.starts_with("ExtResource(") && s.ends_with(')') {
         let inner = &s["ExtResource(".len()..s.len() - 1].trim();
-        let id = inner.trim_matches('"');
-        if let Some(ext) = ext_resources.get(id) {
+        let id = unquote_godot_token(inner);
+        if let Some(ext) = ext_resources.get(&id) {
             return Ok(IrValue::ResourcePath(ext.path.clone()));
         }
-        return Ok(IrValue::ResourcePath(id.to_string()));
+        return Ok(IrValue::ResourcePath(id));
     }
 
     // SubResource("...")
     if s.starts_with("SubResource(") && s.ends_with(')') {
         let inner = &s["SubResource(".len()..s.len() - 1].trim();
-        let id = inner.trim_matches('"');
+        let id = unquote_godot_token(inner);
         return Ok(IrValue::ResourcePath(format!("sub://{id}")));
     }
 
     // Array [...]
     if s.starts_with('[') && s.ends_with(']') {
+        let next_depth = depth + 1;
+        if next_depth > MAX_NESTING_DEPTH {
+            return Err(TscnParseError::InvalidValue(format!(
+                "maximum nesting depth ({MAX_NESTING_DEPTH}) exceeded"
+            )));
+        }
         let inner = &s[1..s.len() - 1];
         let elements = split_comma_separated(inner);
         let mut vals = Vec::with_capacity(elements.len());
         for elem in elements {
-            if !elem.trim().is_empty() {
-                vals.push(parse_godot_value(elem.trim(), ext_resources)?);
+            let trimmed = elem.trim();
+            if !trimmed.is_empty() {
+                vals.push(parse_godot_value_with_depth(
+                    trimmed,
+                    ext_resources,
+                    next_depth,
+                )?);
             }
         }
         return Ok(IrValue::Array(vals));
+    }
+
+    // Dictionary { ... }
+    if s.starts_with('{') && s.ends_with('}') {
+        let next_depth = depth + 1;
+        if next_depth > MAX_NESTING_DEPTH {
+            return Err(TscnParseError::InvalidValue(format!(
+                "maximum nesting depth ({MAX_NESTING_DEPTH}) exceeded"
+            )));
+        }
+        let inner = &s[1..s.len() - 1];
+        let pairs = split_comma_separated(inner);
+        let mut map = BTreeMap::new();
+        for pair in pairs {
+            let pt = pair.trim();
+            if pt.is_empty() {
+                continue;
+            }
+            let Some((k_expr, v_expr)) = split_dict_entry(pt) else {
+                return Err(TscnParseError::InvalidValue(format!(
+                    "malformed dictionary entry: '{pt}'"
+                )));
+            };
+            let key = unquote_godot_token(k_expr.trim().trim_start_matches('&'));
+            let val = parse_godot_value_with_depth(v_expr.trim(), ext_resources, next_depth)?;
+            map.insert(key, val);
+        }
+        return Ok(IrValue::Map(map));
     }
 
     // Integer
@@ -881,78 +1003,6 @@ fn parse_float_list(s: &str) -> Result<Vec<f32>, TscnParseError> {
         }
     }
     Ok(out)
-}
-
-fn split_comma_separated(s: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut depth_paren = 0;
-    let mut depth_bracket = 0;
-    let mut depth_brace = 0;
-    let mut in_quote = false;
-    let chars: Vec<(usize, char)> = s.char_indices().collect();
-
-    for &(idx, c) in &chars {
-        if c == '"' {
-            in_quote = !in_quote;
-        } else if !in_quote {
-            match c {
-                '(' => depth_paren += 1,
-                ')' => {
-                    if depth_paren > 0 {
-                        depth_paren -= 1;
-                    }
-                }
-                '[' => depth_bracket += 1,
-                ']' => {
-                    if depth_bracket > 0 {
-                        depth_bracket -= 1;
-                    }
-                }
-                '{' => depth_brace += 1,
-                '}' => {
-                    if depth_brace > 0 {
-                        depth_brace -= 1;
-                    }
-                }
-                ',' if depth_paren == 0 && depth_bracket == 0 && depth_brace == 0 => {
-                    parts.push(&s[start..idx]);
-                    start = idx + 1;
-                }
-                _ => {}
-            }
-        }
-    }
-
-    if start <= s.len() {
-        parts.push(&s[start..]);
-    }
-
-    parts
-}
-
-fn unescape_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some('r') => out.push('\r'),
-                Some('"') => out.push('"'),
-                Some('\\') => out.push('\\'),
-                Some(other) => {
-                    out.push('\\');
-                    out.push(other);
-                }
-                None => out.push('\\'),
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1080,5 +1130,177 @@ position = Vector3(5, 0, 0)
         assert_eq!(roundtrip_ir.name, ir.name);
         assert_eq!(roundtrip_ir.nodes.len(), ir.nodes.len());
         assert_eq!(roundtrip_ir.connections.len(), ir.connections.len());
+    }
+
+    #[test]
+    fn hostile_tscn_1024_deep_arrays_and_dicts_return_err_without_stack_overflow() {
+        let deep_arr = format!("{}{}", "[".repeat(1024), "]".repeat(1024));
+        let err_arr = parse_godot_value(&deep_arr, &BTreeMap::new())
+            .expect_err("1024-deep array must fail with depth limit");
+        assert!(matches!(err_arr, TscnParseError::InvalidValue(_)));
+
+        let mut deep_dict = String::new();
+        for _ in 0..1024 {
+            deep_dict.push_str("{\"a\":");
+        }
+        deep_dict.push('1');
+        for _ in 0..1024 {
+            deep_dict.push('}');
+        }
+        let err_dict = parse_godot_value(&deep_dict, &BTreeMap::new())
+            .expect_err("1024-deep dict must fail with depth limit");
+        assert!(matches!(err_dict, TscnParseError::InvalidValue(_)));
+
+        let raw_braces = format!("{}{}", "{".repeat(1024), "}".repeat(1024));
+        let err_raw = parse_godot_value(&raw_braces, &BTreeMap::new())
+            .expect_err("1024-deep raw braces must fail cleanly");
+        assert!(matches!(err_raw, TscnParseError::InvalidValue(_)));
+
+        let tscn_bomb = format!(
+            "[gd_scene format=3]\n[node name=\"Root\" type=\"Node3D\"]\nbomb = {deep_arr}\n"
+        );
+        assert!(parse_tscn_to_ir(&tscn_bomb).is_err());
+    }
+
+    #[test]
+    fn tscn_escaped_quotes_and_sub_resources_roundtrip_cleanly() {
+        let src = r#"[gd_scene format=3 uid="uid://esc_sub"]
+
+[sub_resource type="BoxShape3D" id="Box_1"]
+size = Vector3(2, 3, 4)
+label = "quoted \"box, 1\" \\end"
+
+[node name="Root" type="Node3D"]
+dialogue = ["Hello, \"world\"", "Second = \"quoted, item\"", "Trailing\\"]
+meta = {
+  "quote": "say \"hi, there: friend\"",
+  "nested": [1, 2, 3]
+}
+
+[node name="Collider" type="CollisionShape3D" parent="."]
+shape = SubResource("Box_1")
+"#;
+        let doc = parse_tscn_document(src).expect("sub_resource & escaped quotes parse");
+        assert_eq!(doc.sub_resources.len(), 1);
+        let box_sub = doc.sub_resources.get("Box_1").expect("Box_1 sub_resource");
+        assert_eq!(box_sub.res_type, "BoxShape3D");
+        assert_eq!(
+            box_sub.properties.get("size"),
+            Some(&IrValue::Vec3([2.0, 3.0, 4.0]))
+        );
+        assert_eq!(
+            box_sub.properties.get("label"),
+            Some(&IrValue::String("quoted \"box, 1\" \\end".to_string()))
+        );
+
+        let root = doc.scene.nodes.values().find(|n| n.name == "Root").unwrap();
+        assert_eq!(
+            root.properties.get("dialogue"),
+            Some(&IrValue::Array(vec![
+                IrValue::String("Hello, \"world\"".into()),
+                IrValue::String("Second = \"quoted, item\"".into()),
+                IrValue::String("Trailing\\".into()),
+            ]))
+        );
+
+        let exported = export_ir_to_tscn(&doc.scene);
+        assert!(exported.contains("[sub_resource type=\"BoxShape3D\" id=\"Box_1\"]"));
+        let reparsed = parse_tscn_document(&exported).expect("exported sub_resource reparses");
+        assert_eq!(reparsed.sub_resources, doc.sub_resources);
+        assert_eq!(reparsed.scene.nodes.len(), doc.scene.nodes.len());
+    }
+
+    #[test]
+    fn export_ir_to_tscn_handles_120_level_deep_tree_via_iterative_dfs() {
+        let mut scene = IrScene::new("DeepTree");
+        let mut prev_id = None;
+        for depth in 0..120u32 {
+            let id = NodeId::new(depth + 1, 1).unwrap();
+            let node = IrNode {
+                id,
+                name: format!("L{depth}"),
+                class_name: "Node3D".into(),
+                parent: prev_id,
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: Vec::new(),
+            };
+            scene.nodes.insert(id, node);
+            prev_id = Some(id);
+        }
+
+        let exported = export_ir_to_tscn(&scene);
+        let reparsed = parse_tscn_to_ir(&exported).expect("120-deep exported scene must reparse");
+        assert_eq!(reparsed.nodes.len(), 120);
+
+        // Verify the leaf node at depth 119 retained its full parent chain (not truncated at 50)
+        let expected_leaf_parent = (1..119)
+            .map(|d| format!("L{d}"))
+            .collect::<Vec<_>>()
+            .join("/");
+        assert!(
+            exported.contains(&format!("parent=\"{expected_leaf_parent}\"")),
+            "120-deep leaf parent path must be intact"
+        );
+    }
+
+    #[test]
+    fn export_ir_to_tscn_emits_sub_resources_in_dependency_order() {
+        let src = r#"[gd_scene format=3 uid="uid://sub_deps"]
+
+[sub_resource type="StandardMaterial3D" id="Z_material"]
+albedo_color = Color(1, 0, 0, 1)
+
+[sub_resource type="ArrayMesh" id="M_nested"]
+layers = {"mat": SubResource("Z_material")}
+
+[sub_resource type="BoxMesh" id="A_mesh"]
+material = SubResource("Z_material")
+fallback = [SubResource("M_nested")]
+
+[node name="Root" type="Node3D"]
+mesh = SubResource("A_mesh")
+"#;
+        let doc = parse_tscn_document(src).expect("parse dependency scene");
+        let exported = export_ir_to_tscn(&doc.scene);
+
+        let pos_z = exported
+            .find("[sub_resource type=\"StandardMaterial3D\" id=\"Z_material\"]")
+            .expect("Z_material emitted");
+        let pos_m = exported
+            .find("[sub_resource type=\"ArrayMesh\" id=\"M_nested\"]")
+            .expect("M_nested emitted");
+        let pos_a = exported
+            .find("[sub_resource type=\"BoxMesh\" id=\"A_mesh\"]")
+            .expect("A_mesh emitted");
+
+        assert!(
+            pos_z < pos_m && pos_m < pos_a,
+            "sub-resources must be emitted in dependency order (Z -> M -> A):\n{exported}"
+        );
+
+        let reparsed = parse_tscn_document(&exported).expect("reparse ordered scene");
+        assert_eq!(reparsed.sub_resources, doc.sub_resources);
+    }
+
+    #[test]
+    fn export_ir_to_tscn_sub_resource_cycle_terminates_and_preserves_all() {
+        let src = r#"[gd_scene format=3 uid="uid://sub_cycle"]
+
+[sub_resource type="Resource" id="B_cycle"]
+other = SubResource("A_cycle")
+
+[sub_resource type="Resource" id="A_cycle"]
+other = SubResource("B_cycle")
+self_ref = SubResource("A_cycle")
+
+[node name="Root" type="Node3D"]
+"#;
+        let doc = parse_tscn_document(src).expect("parse cyclic sub-resources");
+        let exported = export_ir_to_tscn(&doc.scene);
+        assert!(exported.contains("[sub_resource type=\"Resource\" id=\"A_cycle\"]"));
+        assert!(exported.contains("[sub_resource type=\"Resource\" id=\"B_cycle\"]"));
+        let reparsed = parse_tscn_document(&exported).expect("reparse cyclic scene");
+        assert_eq!(reparsed.sub_resources, doc.sub_resources);
     }
 }

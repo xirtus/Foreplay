@@ -5,6 +5,11 @@
 //! sections with complete Godot 4 typed Variant literals (`Vector2..4`, `Color`, `Transform3D`,
 //! `Basis`, `Quaternion`, `NodePath`, `ExtResource`, `SubResource`, packed arrays, and dictionaries).
 
+use crate::godot_variant::{
+    DelimiterTracker, MAX_NESTING_DEPTH, escape_godot_string as escape_godot_str, parse_attributes,
+    split_comma_separated, split_dict_entry, split_first_word, split_key_value,
+    strip_quoted_literal, unescape_godot_string as unescape_godot_str, unquote_godot_token,
+};
 use foreplay_ir::IrValue;
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -299,17 +304,22 @@ pub fn parse_tres(source: &str) -> Result<TresFile, TresParseError> {
             continue;
         }
 
-        // Must be a key = value property line (potentially multiline)
+        // Must be a key = value property line (potentially multiline, tracked in O(N) without rescanning)
         if let Some((key, val_initial)) = split_key_value(line) {
-            let mut accumulated_val = val_initial.to_string();
-            // Check if brackets, braces, parentheses, or quotes are unclosed
-            while !is_balanced(&accumulated_val) && i + 1 < lines.len() {
-                i += 1;
-                accumulated_val.push('\n');
-                accumulated_val.push_str(lines[i]);
-            }
-
-            let parsed_val = parse_tres_value(&accumulated_val)?;
+            let mut tracker = DelimiterTracker::default();
+            tracker.feed(val_initial);
+            let parsed_val = if tracker.is_balanced() {
+                parse_tres_value_with_depth(val_initial, 0)?
+            } else {
+                let mut accumulated_val = String::from(val_initial);
+                while !tracker.is_balanced() && i + 1 < lines.len() {
+                    i += 1;
+                    accumulated_val.push('\n');
+                    accumulated_val.push_str(lines[i]);
+                    tracker.feed(lines[i]);
+                }
+                parse_tres_value_with_depth(&accumulated_val, 0)?
+            };
             match current_section {
                 CurrentSection::SubResource(idx) => {
                     if let Some(sub) = sub_resources.get_mut(idx) {
@@ -400,8 +410,18 @@ pub fn emit_tres(file: &TresFile) -> String {
     out
 }
 
-/// Parses a Godot 4 Variant textual expression into `TresValue`.
+/// Parses a Godot 4 Variant textual expression into `TresValue` with a hard depth limit.
 pub fn parse_tres_value(expr: &str) -> Result<TresValue, TresParseError> {
+    parse_tres_value_with_depth(expr, 0)
+}
+
+fn parse_tres_value_with_depth(expr: &str, depth: usize) -> Result<TresValue, TresParseError> {
+    if depth > MAX_NESTING_DEPTH {
+        return Err(TresParseError::InvalidValue(format!(
+            "maximum nesting depth ({MAX_NESTING_DEPTH}) exceeded"
+        )));
+    }
+
     let s = expr.trim();
     if s == "null" || s.is_empty() {
         return Ok(TresValue::Nil);
@@ -414,25 +434,25 @@ pub fn parse_tres_value(expr: &str) -> Result<TresValue, TresParseError> {
     }
 
     // String literal "..."
-    if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
-        let inner = &s[1..s.len() - 1];
+    if let Some(inner) = strip_quoted_literal(s) {
         return Ok(TresValue::String(unescape_godot_str(inner)));
     }
 
     // StringName &"..."
-    if s.starts_with("&\"") && s.ends_with('"') && s.len() >= 3 {
-        let inner = &s[2..s.len() - 1];
+    if let Some(rest) = s.strip_prefix('&')
+        && let Some(inner) = strip_quoted_literal(rest)
+    {
         return Ok(TresValue::StringName(unescape_godot_str(inner)));
     }
 
     // NodePath("...") or ^"..."
     if s.starts_with("NodePath(") && s.ends_with(')') {
         let inner = &s["NodePath(".len()..s.len() - 1].trim();
-        let path = inner.trim_matches('"');
-        return Ok(TresValue::NodePath(unescape_godot_str(path)));
+        return Ok(TresValue::NodePath(unquote_godot_token(inner)));
     }
-    if s.starts_with("^\"") && s.ends_with('"') && s.len() >= 3 {
-        let inner = &s[2..s.len() - 1];
+    if let Some(rest) = s.strip_prefix('^')
+        && let Some(inner) = strip_quoted_literal(rest)
+    {
         return Ok(TresValue::NodePath(unescape_godot_str(inner)));
     }
 
@@ -669,13 +689,19 @@ pub fn parse_tres_value(expr: &str) -> Result<TresValue, TresParseError> {
 
     // Untyped Array [...]
     if s.starts_with('[') && s.ends_with(']') {
+        let next_depth = depth + 1;
+        if next_depth > MAX_NESTING_DEPTH {
+            return Err(TresParseError::InvalidValue(format!(
+                "maximum nesting depth ({MAX_NESTING_DEPTH}) exceeded"
+            )));
+        }
         let inner = &s[1..s.len() - 1];
         let parts = split_comma_separated(inner);
         let mut vals = Vec::with_capacity(parts.len());
         for p in parts {
             let pt = p.trim();
             if !pt.is_empty() {
-                vals.push(parse_tres_value(pt)?);
+                vals.push(parse_tres_value_with_depth(pt, next_depth)?);
             }
         }
         return Ok(TresValue::Array(vals));
@@ -683,6 +709,12 @@ pub fn parse_tres_value(expr: &str) -> Result<TresValue, TresParseError> {
 
     // Dictionary { ... }
     if s.starts_with('{') && s.ends_with('}') {
+        let next_depth = depth + 1;
+        if next_depth > MAX_NESTING_DEPTH {
+            return Err(TresParseError::InvalidValue(format!(
+                "maximum nesting depth ({MAX_NESTING_DEPTH}) exceeded"
+            )));
+        }
         let inner = &s[1..s.len() - 1];
         let pairs = split_comma_separated(inner);
         let mut map = BTreeMap::new();
@@ -691,11 +723,14 @@ pub fn parse_tres_value(expr: &str) -> Result<TresValue, TresParseError> {
             if pt.is_empty() {
                 continue;
             }
-            if let Some((k_expr, v_expr)) = split_dict_entry(pt) {
-                let clean_key = k_expr.trim().trim_start_matches('&').trim_matches('"');
-                let val = parse_tres_value(v_expr.trim())?;
-                map.insert(clean_key.to_string(), val);
-            }
+            let Some((k_expr, v_expr)) = split_dict_entry(pt) else {
+                return Err(TresParseError::InvalidValue(format!(
+                    "malformed dictionary entry: '{pt}'"
+                )));
+            };
+            let clean_key = unquote_godot_token(k_expr.trim().trim_start_matches('&'));
+            let val = parse_tres_value_with_depth(v_expr.trim(), next_depth)?;
+            map.insert(clean_key, val);
         }
         return Ok(TresValue::Dictionary(map));
     }
@@ -860,241 +895,6 @@ fn format_f64(f: f64) -> String {
     } else {
         format!("{f}")
     }
-}
-
-fn escape_godot_str(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-fn unescape_godot_str(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            if let Some(next) = chars.next() {
-                match next {
-                    'n' => out.push('\n'),
-                    't' => out.push('\t'),
-                    'r' => out.push('\r'),
-                    '\"' => out.push('\"'),
-                    '\\' => out.push('\\'),
-                    other => {
-                        out.push('\\');
-                        out.push(other);
-                    }
-                }
-            } else {
-                out.push('\\');
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-fn is_balanced(s: &str) -> bool {
-    let mut depth_paren = 0;
-    let mut depth_bracket = 0;
-    let mut depth_brace = 0;
-    let mut in_quote = false;
-    let chars: Vec<char> = s.chars().collect();
-
-    for i in 0..chars.len() {
-        let c = chars[i];
-        if c == '"' && (i == 0 || chars[i - 1] != '\\') {
-            in_quote = !in_quote;
-        } else if !in_quote {
-            match c {
-                '(' => depth_paren += 1,
-                ')' if depth_paren > 0 => depth_paren -= 1,
-                '[' => depth_bracket += 1,
-                ']' if depth_bracket > 0 => depth_bracket -= 1,
-                '{' => depth_brace += 1,
-                '}' if depth_brace > 0 => depth_brace -= 1,
-                _ => {}
-            }
-        }
-    }
-
-    !in_quote && depth_paren == 0 && depth_bracket == 0 && depth_brace == 0
-}
-
-fn split_first_word(s: &str) -> (&str, &str) {
-    let s = s.trim();
-    if let Some(idx) = s.find(char::is_whitespace) {
-        (&s[..idx], s[idx..].trim())
-    } else {
-        (s, "")
-    }
-}
-
-fn parse_attributes(attrs_str: &str) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    let chars: Vec<char> = attrs_str.chars().collect();
-    let mut i = 0;
-
-    while i < chars.len() {
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
-        }
-        if i >= chars.len() {
-            break;
-        }
-
-        let key_start = i;
-        while i < chars.len() && chars[i] != '=' && !chars[i].is_whitespace() {
-            i += 1;
-        }
-        let key: String = chars[key_start..i].iter().collect();
-
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
-        }
-        if i < chars.len() && chars[i] == '=' {
-            i += 1;
-        } else {
-            if !key.is_empty() {
-                map.insert(key, "true".to_string());
-            }
-            continue;
-        }
-
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
-        }
-        if i >= chars.len() {
-            map.insert(key, String::new());
-            break;
-        }
-
-        let val_start = i;
-        let mut depth_paren = 0;
-        let mut depth_bracket = 0;
-        let mut in_quote = false;
-
-        while i < chars.len() {
-            let c = chars[i];
-            if c == '"' && (i == 0 || chars[i - 1] != '\\') {
-                in_quote = !in_quote;
-            } else if !in_quote {
-                if c == '(' {
-                    depth_paren += 1;
-                } else if c == ')' {
-                    if depth_paren > 0 {
-                        depth_paren -= 1;
-                    }
-                } else if c == '[' {
-                    depth_bracket += 1;
-                } else if c == ']' {
-                    if depth_bracket > 0 {
-                        depth_bracket -= 1;
-                    }
-                } else if c.is_whitespace() && depth_paren == 0 && depth_bracket == 0 {
-                    break;
-                }
-            }
-            i += 1;
-        }
-
-        let val: String = chars[val_start..i].iter().collect();
-        map.insert(key, val);
-    }
-
-    map
-}
-
-fn split_key_value(line: &str) -> Option<(&str, &str)> {
-    let mut in_quote = false;
-    for (idx, c) in line.char_indices() {
-        if c == '"' {
-            in_quote = !in_quote;
-        } else if c == '=' && !in_quote {
-            let k = line[..idx].trim();
-            let v = line[idx + 1..].trim();
-            return Some((k, v));
-        }
-    }
-    None
-}
-
-fn split_dict_entry(s: &str) -> Option<(&str, &str)> {
-    let mut in_quote = false;
-    let mut depth_paren = 0;
-    let mut depth_bracket = 0;
-    let mut depth_brace = 0;
-
-    for (idx, c) in s.char_indices() {
-        if c == '"' {
-            in_quote = !in_quote;
-        } else if !in_quote {
-            match c {
-                '(' => depth_paren += 1,
-                ')' if depth_paren > 0 => depth_paren -= 1,
-                '[' => depth_bracket += 1,
-                ']' if depth_bracket > 0 => depth_bracket -= 1,
-                '{' => depth_brace += 1,
-                '}' if depth_brace > 0 => depth_brace -= 1,
-                ':' if depth_paren == 0 && depth_bracket == 0 && depth_brace == 0 => {
-                    let k = s[..idx].trim();
-                    let v = s[idx + 1..].trim();
-                    return Some((k, v));
-                }
-                _ => {}
-            }
-        }
-    }
-    None
-}
-
-fn split_comma_separated(s: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut depth_paren = 0;
-    let mut depth_bracket = 0;
-    let mut depth_brace = 0;
-    let mut in_quote = false;
-    let chars: Vec<(usize, char)> = s.char_indices().collect();
-
-    for &(idx, c) in &chars {
-        if c == '"' {
-            in_quote = !in_quote;
-        } else if !in_quote {
-            match c {
-                '(' => depth_paren += 1,
-                ')' if depth_paren > 0 => depth_paren -= 1,
-                '[' => depth_bracket += 1,
-                ']' if depth_bracket > 0 => depth_bracket -= 1,
-                '{' => depth_brace += 1,
-                '}' if depth_brace > 0 => depth_brace -= 1,
-                ',' if depth_paren == 0 && depth_bracket == 0 && depth_brace == 0 => {
-                    parts.push(s[start..idx].trim());
-                    start = idx + 1;
-                }
-                _ => {}
-            }
-        }
-    }
-
-    if start < s.len() {
-        let rest = s[start..].trim();
-        if !rest.is_empty() {
-            parts.push(rest);
-        }
-    }
-
-    parts
 }
 
 fn parse_f32_list(s: &str) -> Result<Vec<f32>, TresParseError> {
@@ -1474,5 +1274,75 @@ vec4_val = Vector4(1, 2, 3, 4)
         } else {
             panic!("expected IrValue::Map");
         }
+    }
+
+    #[test]
+    fn hostile_tres_1024_deep_arrays_and_dicts_return_err_without_stack_overflow() {
+        let deep_arr = format!("{}{}", "[".repeat(1024), "]".repeat(1024));
+        assert!(matches!(
+            parse_tres_value(&deep_arr),
+            Err(TresParseError::InvalidValue(_))
+        ));
+
+        let mut deep_dict = String::new();
+        for _ in 0..1024 {
+            deep_dict.push_str("{\"k\":");
+        }
+        deep_dict.push('0');
+        for _ in 0..1024 {
+            deep_dict.push('}');
+        }
+        assert!(matches!(
+            parse_tres_value(&deep_dict),
+            Err(TresParseError::InvalidValue(_))
+        ));
+
+        let raw_braces = format!("{}{}", "{".repeat(1024), "}".repeat(1024));
+        assert!(matches!(
+            parse_tres_value(&raw_braces),
+            Err(TresParseError::InvalidValue(_))
+        ));
+
+        let tres_bomb =
+            format!("[gd_resource type=\"Resource\" format=3]\n[resource]\nbomb = {deep_arr}\n");
+        assert!(parse_tres(&tres_bomb).is_err());
+    }
+
+    #[test]
+    fn tres_escaped_quotes_with_commas_colons_and_backslashes_roundtrip() {
+        let text = r#"[gd_resource type="Resource" format=3 uid="uid://esc_tres"]
+
+[resource]
+items = ["a, \"b, c\"", "trailing\\", "k: \"v, 1\""]
+mapping = {
+"key: \"one\"": "val, \"two\" = 3",
+"slash": "C:\\Games\\"
+}
+"#;
+        let parsed = parse_tres(text).expect("escaped quotes tres must parse");
+        assert_eq!(
+            parsed.resource.properties.get("items"),
+            Some(&TresValue::Array(vec![
+                TresValue::String("a, \"b, c\"".into()),
+                TresValue::String("trailing\\".into()),
+                TresValue::String("k: \"v, 1\"".into()),
+            ]))
+        );
+        if let Some(TresValue::Dictionary(map)) = parsed.resource.properties.get("mapping") {
+            assert_eq!(
+                map.get("key: \"one\""),
+                Some(&TresValue::String("val, \"two\" = 3".into()))
+            );
+            assert_eq!(
+                map.get("slash"),
+                Some(&TresValue::String("C:\\Games\\".into()))
+            );
+        } else {
+            panic!("expected dictionary");
+        }
+
+        let emitted = emit_tres(&parsed);
+        let reparsed = parse_tres(&emitted).expect("reparse escaped tres");
+        assert_eq!(reparsed, parsed);
     }
 }
