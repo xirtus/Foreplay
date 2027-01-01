@@ -1051,7 +1051,9 @@ fn cs_powder_plume(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    // 16 smooth zero-dither stratified midpoint steps across the tight occupied interval.
+    // 16 stratified midpoint steps across the tight occupied interval with tiny sub-0.25-step
+    // spatio-temporal jitter (±0.22 step_len) to erase concentric contour rings in the densest
+    // plume fold without introducing halftone IGN stippling.
     const STEPS: u32 = 16u;
     let span = t_hi - t_lo;
     let step_len = span / f32(STEPS);
@@ -1065,6 +1067,14 @@ fn cs_powder_plume(@builtin(global_invocation_id) gid: vec3<u32>) {
     let warm_sun = vec3<f32>(4.95, 4.62, 3.88);
     let cobalt_sky = vec3<f32>(0.13, 0.37, 1.18);
     let time_s = u.extra.w;
+    let frame_idx = floor(time_s * 24.0 + 0.5);
+    let plume_ign = fract(
+        52.9829189 * fract(dot(
+            vec2<f32>(coord) + vec2<f32>(frame_idx * 5.588238, frame_idx * 11.176476),
+            vec2<f32>(0.06711056, 0.00583715),
+        ))
+    );
+    let step_jitter = (plume_ign - 0.5) * 0.44; // in [-0.22, +0.22) (< 0.25 step_len)
 
     var trans = 1.0;
     var l_acc = vec3<f32>(0.0);
@@ -1074,7 +1084,7 @@ fn cs_powder_plume(@builtin(global_invocation_id) gid: vec3<u32>) {
     var w_acc = 0.0;
 
     for (var i = 0u; i < STEPS; i = i + 1u) {
-        let t_cur = t_lo + (f32(i) + 0.5) * step_len;
+        let t_cur = t_lo + (f32(i) + 0.5 + step_jitter) * step_len;
         let p = u.eye.xyz + ray_dir * t_cur;
         let du = plume_density_full(p, time_s);
         let dens = du.x;
@@ -2386,6 +2396,35 @@ fn measure_locked_ui_drift_lsb(
     (masked_px > 0).then_some(max_lsb as f64)
 }
 
+/// Encode a linear HDR RGB frame (`width * height` pixels in top-to-bottom row order) as a
+/// little-endian binary Portable FloatMap (`.pfm`, `PF` 3-channel RGB, bottom-to-top scanlines)
+/// directly readable by `scripts/real_video_scorecard.py` for pre-tonemap HDR10/PQ scoring.
+fn encode_linear_hdr_pfm(width: u32, height: u32, rgb: &[[f32; 3]]) -> Vec<u8> {
+    assert_eq!(rgb.len(), (width as usize) * (height as usize));
+    let header = format!("PF\n{width} {height}\n-1.0\n");
+    let mut out = Vec::with_capacity(header.len() + rgb.len() * 12);
+    out.extend_from_slice(header.as_bytes());
+    let w = width as usize;
+    for y in (0..height as usize).rev() {
+        let row = &rgb[y * w..(y + 1) * w];
+        for px in row {
+            out.extend_from_slice(&px[0].to_le_bytes());
+            out.extend_from_slice(&px[1].to_le_bytes());
+            out.extend_from_slice(&px[2].to_le_bytes());
+        }
+    }
+    out
+}
+
+fn write_linear_hdr_pfm(path: &str, width: u32, height: u32, rgb: &[[f32; 3]]) -> std::io::Result<()> {
+    if let Some(parent) = Path::new(path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    std::fs::write(path, encode_linear_hdr_pfm(width, height, rgb))
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 struct C64UnpackUniforms {
@@ -2881,6 +2920,7 @@ fn main() {
     let pixsoma_floor = parse_flag_f32("--pixsoma-floor", PIXSOMA_OPEN_HDR_SPARSE_FLOOR).clamp(0.0, 1.0);
     let pixsoma_c64_scale = parse_flag_u32("--pixsoma-c64-scale", PIXSOMA_C64_DEFAULT_SCALE).clamp(1, 8);
     let scorecard_json_path = parse_flag_str("--scorecard-json");
+    let hdr_out_path = parse_flag_str("--hdr-out");
     let ui_mask_enabled = cinema_mode && (ui_mask_flag || scorecard_json_path.is_some());
 
     let mut pos_args: Vec<&str> = Vec::new();
@@ -2894,6 +2934,7 @@ fn main() {
             || a == "--pixsoma-floor"
             || a == "--pixsoma-c64-scale"
             || a == "--scorecard-json"
+            || a == "--hdr-out"
         {
             skip_next = true;
             continue;
@@ -3785,7 +3826,8 @@ fn main() {
         None
     };
 
-    let needs_extract = need_hdr_surf_extract(cinema_mode, c64_runner_and_bridge.is_some());
+    let needs_extract =
+        need_hdr_surf_extract(cinema_mode, c64_runner_and_bridge.is_some()) || hdr_out_path.is_some();
     let hdr_stage_buf = needs_extract.then(|| {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("carve_hdr_stage"),
@@ -4403,6 +4445,25 @@ fn main() {
         if f == 0 {
             image::save_buffer(live_out, &rgba, LIVE_W, LIVE_H, image::ColorType::Rgba8).expect("save f0");
             frame0_rgba = rgba.clone();
+            if let Some(ref hdr_path) = hdr_out_path {
+                if cinema_mode {
+                    let hdr_src = if taa_enabled {
+                        &taa_hdr_rgba_cpu
+                    } else {
+                        &rv_hdr_rgba_cpu
+                    };
+                    let hdr_rgb: Vec<[f32; 3]> =
+                        hdr_src.iter().map(|px| [px[0], px[1], px[2]]).collect();
+                    write_linear_hdr_pfm(hdr_path, LIVE_W, LIVE_H, &hdr_rgb)
+                        .expect("save linear hdr pfm");
+                } else {
+                    extract_hdr_and_surf(&mut hdr_f16_cpu, &mut surf_cpu, None);
+                    pack_rv_inputs(&uf, &hdr_f16_cpu, &surf_cpu, &mut hdr_rgb_cpu, &mut rv_guide_cpu);
+                    write_linear_hdr_pfm(hdr_path, LIVE_W, LIVE_H, &hdr_rgb_cpu)
+                        .expect("save linear hdr pfm");
+                }
+                println!("saved linear hdr: f0={hdr_path}");
+            }
         } else if f == 12 {
             image::save_buffer(&live_out.replace(".png", "_f12.png"), &rgba, LIVE_W, LIVE_H, image::ColorType::Rgba8).expect("save f12");
         }
@@ -5326,9 +5387,29 @@ mod tests {
         assert_eq!(measure_locked_ui_drift_lsb(&hdr, &out, &mask), Some(3.0));
         assert_eq!(measure_locked_ui_drift_lsb(&hdr, &out, &vec![0u8; 64]), None);
 
-        // Verify #1368 P2: cs_powder_plume raises PROBES to 16u and caps probe_step.
+        // Verify #1368 P2 + W7-E: cs_powder_plume raises PROBES to 16u, caps probe_step, and uses
+        // sub-0.25-step spatio-temporal jitter to erase concentric contour rings.
         assert!(POWDER_PLUME_WGSL.contains("const PROBES: u32 = 16u;"));
         assert!(POWDER_PLUME_WGSL.contains("const MAX_PROBE_STEP: f32 = 0.35;"));
+        assert!(POWDER_PLUME_WGSL.contains("let step_jitter = (plume_ign - 0.5) * 0.44;"));
+
+        // Verify linear HDR `.pfm` exporter preserves super-white (>1.0) values and bottom-to-top scanlines.
+        let pfm_rgb = vec![
+            [0.25_f32, 0.50, 0.75],
+            [6.50, 6.20, 5.80],
+            [0.10, 0.20, 0.30],
+            [1.00, 1.00, 1.00],
+        ];
+        let pfm = encode_linear_hdr_pfm(2, 2, &pfm_rgb);
+        let header = b"PF\n2 2\n-1.0\n";
+        assert!(pfm.starts_with(header));
+        let payload = &pfm[header.len()..];
+        assert_eq!(payload.len(), 4 * 12);
+        // Bottom row (y=1) is written first in PFM, top row (y=0) second.
+        let r_bot0 = f32::from_le_bytes(payload[0..4].try_into().unwrap());
+        let r_top1 = f32::from_le_bytes(payload[36..40].try_into().unwrap());
+        assert!((r_bot0 - 0.10).abs() < 1e-6);
+        assert!((r_top1 - 6.50).abs() < 1e-6);
     }
 
     #[test]
