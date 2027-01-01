@@ -339,6 +339,11 @@ impl Skier {
         (self.swings, self.folds)
     }
 
+    #[cfg(test)]
+    pub(crate) fn works(&self) -> f32 {
+        self.works
+    }
+
     pub fn step(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
         let n = (dt / STEP).ceil().max(1.0);
         let (mut kg, mut way) = (0.0, Vec3::ZERO);

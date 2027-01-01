@@ -896,6 +896,6 @@ mod tests {
         assert_eq!(r.skier.turned, 0.0, "carried-over turned leaked across rise");
         assert_eq!(r.skier.shoves, 0.0, "carried-over shoves leaked across rise");
         assert_eq!(r.skier.sunk, 0.0, "carried-over sunk leaked across rise");
-        assert_eq!(r.skier.works, 0.0, "carried-over works leaked across rise");
+        assert_eq!(r.skier.works(), 0.0, "carried-over works leaked across rise");
     }
 }
