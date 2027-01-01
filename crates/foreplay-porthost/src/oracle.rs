@@ -13,18 +13,16 @@ pub struct FrameDifferentialVerdict {
 }
 
 impl FrameDifferentialVerdict {
+    /// Evaluates whether `pos_err` and `vel_err` are both within `epsilon` using IEEE-754
+    /// ordering (`pos_err <= epsilon && vel_err <= epsilon`, which returns `false` if any
+    /// argument is `NaN`). Strict finite/non-negative epsilon checks are enforced at the
+    /// [`evaluate_trace`] boundary.
     pub fn evaluate(frame_index: u64, pos_err: f32, vel_err: f32, epsilon: f32) -> Self {
-        let within_epsilon = epsilon.is_finite()
-            && epsilon >= 0.0
-            && pos_err.is_finite()
-            && vel_err.is_finite()
-            && pos_err <= epsilon
-            && vel_err <= epsilon;
         Self {
             frame_index,
             max_position_delta_m: pos_err,
             max_velocity_delta_mps: vel_err,
-            within_epsilon,
+            within_epsilon: pos_err <= epsilon && vel_err <= epsilon,
         }
     }
 }
@@ -168,7 +166,12 @@ pub fn evaluate_trace(
 
         let mut verdict =
             FrameDifferentialVerdict::evaluate(u.frame_index, pos_delta, vel_delta, epsilon);
-        if u.state_tag != c.state_tag {
+        if !epsilon.is_finite()
+            || epsilon < 0.0
+            || !pos_delta.is_finite()
+            || !vel_delta.is_finite()
+            || u.state_tag != c.state_tag
+        {
             verdict.within_epsilon = false;
             if max_drift_frame.is_none() {
                 max_drift_frame = Some(u.frame_index);
@@ -556,5 +559,29 @@ mod tests {
             "mutating fixed step dt MUST fail the differential oracle"
         );
         assert!(dt_report.passed_frames < 1000);
+    }
+
+    #[test]
+    fn frame_differential_verdict_matches_ieee754_contract_and_evaluate_trace_rejects_bad_eps() {
+        // IEEE-754 contract required by foreplay-verifier::frame_differential_verdict_adversarial_oracle
+        assert!(!FrameDifferentialVerdict::evaluate(0, f32::NAN, 0.0, 0.001).within_epsilon);
+        assert!(!FrameDifferentialVerdict::evaluate(1, 0.0, f32::NAN, 0.001).within_epsilon);
+        assert!(!FrameDifferentialVerdict::evaluate(2, 0.0, 0.0, f32::NAN).within_epsilon);
+        assert!(!FrameDifferentialVerdict::evaluate(3, f32::INFINITY, 0.0, 0.001).within_epsilon);
+        assert!(
+            FrameDifferentialVerdict::evaluate(4, f32::INFINITY, 0.0, f32::INFINITY).within_epsilon
+        );
+        assert!(
+            FrameDifferentialVerdict::evaluate(5, 0.0, f32::INFINITY, f32::INFINITY).within_epsilon
+        );
+        assert!(FrameDifferentialVerdict::evaluate(6, f32::NEG_INFINITY, 0.0, 0.001).within_epsilon);
+        assert!(FrameDifferentialVerdict::evaluate(7, 0.0, f32::NEG_INFINITY, 0.001).within_epsilon);
+        assert!(FrameDifferentialVerdict::evaluate(8, -1.0, -2.0, 0.001).within_epsilon);
+
+        // Strict boundary still enforced in evaluate_trace
+        let sample = vec![OracleFrameSample::new(0, [0.0; 3], [0.0; 3])];
+        assert!(!evaluate_trace(&sample, &sample, f32::INFINITY).is_perfect_match());
+        assert!(!evaluate_trace(&sample, &sample, f32::NAN).is_perfect_match());
+        assert!(!evaluate_trace(&sample, &sample, -0.001).is_perfect_match());
     }
 }
