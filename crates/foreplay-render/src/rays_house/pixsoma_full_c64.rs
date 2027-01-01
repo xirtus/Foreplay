@@ -1708,6 +1708,494 @@ fn cs_temporal_and_head(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+/// Native `enable f16;` stem stage (`cs_stem`) when `wgpu::Features::SHADER_F16` is available.
+///
+/// Uses the exact same packed `f16` storage buffers (`32 B/px` `gbuf`, `16 B/px` `prev_feat`,
+/// `128 B/px` strip `feat_a`) bound directly as `array<vec4<f16>>` to eliminate software
+/// bit-twiddling pack/unpack ALU overhead. Storage buffers: `4/8`.
+pub const WGSL_PIXSOMA_FULL_C64_STEM_F16: &str = r#"
+enable f16;
+
+struct FrameUniforms {
+    dims: vec4<u32>,
+    params: vec4<f32>,
+};
+
+struct StripUniforms {
+    rows: vec4<u32>,
+    offsets: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: FrameUniforms;
+@group(0) @binding(1) var<uniform> strip: StripUniforms;
+@group(0) @binding(2) var<storage, read> weights: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> gbuf_feat: array<vec4<f16>>;
+@group(0) @binding(4) var<storage, read> prev_feat: array<vec4<f16>>;
+@group(0) @binding(5) var<storage, read_write> feat_a: array<vec4<f16>>;
+
+const OFF_STEM_W_V4: u32 = 0u;
+const OFF_STEM_B_V4: u32 = 384u;
+const F16_MAX: f32 = 65504.0;
+
+fn c64_silu_f16(x: f32) -> f16 {
+    let clean = select(0.0, x, (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u);
+    let xc = clamp(clean, -15.0, 15.0);
+    let y = clean / (1.0 + exp(-xc));
+    return f16(clamp(y, -F16_MAX, F16_MAX));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_stem(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let strip_h = strip.rows.y;
+    if (gid.x >= w || gid.y >= strip_h) {
+        return;
+    }
+    let gy = strip.rows.x + gid.y;
+    let g_idx = gy * w + gid.x;
+    let s_idx = gid.y * w + gid.x;
+
+    let g0 = vec4<f32>(gbuf_feat[g_idx * 4u + 0u]);
+    let g1 = vec4<f32>(gbuf_feat[g_idx * 4u + 1u]);
+    let g2 = vec4<f32>(gbuf_feat[g_idx * 4u + 2u]);
+    let g3 = vec4<f32>(gbuf_feat[g_idx * 4u + 3u]);
+    let t0 = vec4<f32>(prev_feat[g_idx * 2u + 0u]);
+    let t1 = vec4<f32>(prev_feat[g_idx * 2u + 1u]);
+
+    let obase = s_idx * 16u;
+    for (var og: u32 = 0u; og < 16u; og = og + 1u) {
+        let b = weights[OFF_STEM_B_V4 + og];
+        let oc_base = og * 4u;
+        let r0 = OFF_STEM_W_V4 + (oc_base + 0u) * 6u;
+        let v0 = c64_silu_f16(b.x + dot(g0, weights[r0]) + dot(g1, weights[r0 + 1u]) + dot(g2, weights[r0 + 2u]) + dot(g3, weights[r0 + 3u]) + dot(t0, weights[r0 + 4u]) + dot(t1, weights[r0 + 5u]));
+        let r1 = OFF_STEM_W_V4 + (oc_base + 1u) * 6u;
+        let v1 = c64_silu_f16(b.y + dot(g0, weights[r1]) + dot(g1, weights[r1 + 1u]) + dot(g2, weights[r1 + 2u]) + dot(g3, weights[r1 + 3u]) + dot(t0, weights[r1 + 4u]) + dot(t1, weights[r1 + 5u]));
+        let r2 = OFF_STEM_W_V4 + (oc_base + 2u) * 6u;
+        let v2 = c64_silu_f16(b.z + dot(g0, weights[r2]) + dot(g1, weights[r2 + 1u]) + dot(g2, weights[r2 + 2u]) + dot(g3, weights[r2 + 3u]) + dot(t0, weights[r2 + 4u]) + dot(t1, weights[r2 + 5u]));
+        let r3 = OFF_STEM_W_V4 + (oc_base + 3u) * 6u;
+        let v3 = c64_silu_f16(b.w + dot(g0, weights[r3]) + dot(g1, weights[r3 + 1u]) + dot(g2, weights[r3 + 2u]) + dot(g3, weights[r3 + 3u]) + dot(t0, weights[r3 + 4u]) + dot(t1, weights[r3 + 5u]));
+        feat_a[obase + og] = vec4<f16>(v0, v1, v2, v3);
+    }
+}
+"#;
+
+/// Native `enable f16;` zero-spill `dw1 + pw1 + silu` and `dw2 + pw2 + FiLM + residual` compute
+/// shader pair (`cs_dw_pw1`, `cs_dw_pw2_film`) for `wgpu::Features::SHADER_F16` devices.
+///
+/// Cuts register file pressure in half (`16 × vec4<f16>` accumulators) and replaces all software
+/// `c64_unpack2` / `c64_pack8` bit-twiddling with native hardware `vec4<f16>` loads, FMAs, and
+/// stores on the exact same `128 B/px` strip scratch buffers (`0 B` extra VRAM). Storage: `3/8`.
+pub const WGSL_PIXSOMA_FULL_C64_BLOCK_F16: &str = r#"
+enable f16;
+
+struct FrameUniforms {
+    dims: vec4<u32>,
+    params: vec4<f32>,
+};
+
+struct BlockUniforms {
+    dw1_pw1: vec4<u32>,
+    dw2_pw2: vec4<u32>,
+    film: vec4<u32>,
+};
+
+struct StripUniforms {
+    rows: vec4<u32>,
+    offsets: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: FrameUniforms;
+@group(0) @binding(1) var<uniform> blk: BlockUniforms;
+@group(0) @binding(2) var<uniform> strip: StripUniforms;
+@group(0) @binding(3) var<storage, read> weights: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> feat_in: array<vec4<f16>>;
+@group(0) @binding(5) var<storage, read_write> feat_out: array<vec4<f16>>;
+
+const F16_MAX: f32 = 65504.0;
+
+fn w_scalar(idx: u32) -> f32 {
+    return weights[idx >> 2u][idx & 3u];
+}
+
+fn c64_silu4_to_f16(v_h: vec4<f16>) -> vec4<f16> {
+    let v = vec4<f32>(v_h);
+    let vc = clamp(v, vec4<f32>(-15.0), vec4<f32>(15.0));
+    let y = v / (vec4<f32>(1.0) + exp(-vc));
+    return vec4<f16>(clamp(y, vec4<f32>(-F16_MAX), vec4<f32>(F16_MAX)));
+}
+
+fn c64_tanh(x: f32) -> f32 {
+    let xc = clamp(x, -15.0, 15.0);
+    let e = exp(-2.0 * abs(xc));
+    let t = (1.0 - e) / (1.0 + e);
+    return select(-t, t, xc >= 0.0);
+}
+
+fn dot8_row_f16(d0: vec4<f16>, d1: vec4<f16>, pw_vbase: u32, oc: u32, ig: u32) -> f16 {
+    let row = pw_vbase + oc * 16u + ig * 2u;
+    return dot(d0, vec4<f16>(weights[row])) + dot(d1, vec4<f16>(weights[row + 1u]));
+}
+
+fn film_silu4_f32(v_h: vec4<f16>, film_w: u32, film_b: u32, oc_base: u32, lam: f32) -> vec4<f32> {
+    let v = vec4<f32>(v_h);
+    let g = vec4<f32>(
+        1.0 + 0.25 * c64_tanh(w_scalar(film_w + oc_base + 0u) * lam + w_scalar(film_b + oc_base + 0u)),
+        1.0 + 0.25 * c64_tanh(w_scalar(film_w + oc_base + 1u) * lam + w_scalar(film_b + oc_base + 1u)),
+        1.0 + 0.25 * c64_tanh(w_scalar(film_w + oc_base + 2u) * lam + w_scalar(film_b + oc_base + 2u)),
+        1.0 + 0.25 * c64_tanh(w_scalar(film_w + oc_base + 3u) * lam + w_scalar(film_b + oc_base + 3u)),
+    );
+    let b = vec4<f32>(
+        0.1 * c64_tanh(w_scalar(film_w + 64u + oc_base + 0u) * lam + w_scalar(film_b + 64u + oc_base + 0u)),
+        0.1 * c64_tanh(w_scalar(film_w + 64u + oc_base + 1u) * lam + w_scalar(film_b + 64u + oc_base + 1u)),
+        0.1 * c64_tanh(w_scalar(film_w + 64u + oc_base + 2u) * lam + w_scalar(film_b + 64u + oc_base + 2u)),
+        0.1 * c64_tanh(w_scalar(film_w + 64u + oc_base + 3u) * lam + w_scalar(film_b + 64u + oc_base + 3u)),
+    );
+    let x = g * v + b;
+    let xc = clamp(x, vec4<f32>(-15.0), vec4<f32>(15.0));
+    return x / (vec4<f32>(1.0) + exp(-xc));
+}
+
+fn c64_clamp_f16(v: vec4<f32>) -> vec4<f16> {
+    return vec4<f16>(clamp(v, vec4<f32>(-F16_MAX), vec4<f32>(F16_MAX)));
+}
+
+fn dw3x3_global_f16(mx: i32, my: i32, wi: i32, hi: i32, w: u32, dw_w: u32, dw_b: u32, ig: u32) -> array<vec4<f16>, 2> {
+    let c_base = ig * 8u;
+    var d0 = vec4<f16>(
+        f16(w_scalar(dw_b + c_base + 0u)),
+        f16(w_scalar(dw_b + c_base + 1u)),
+        f16(w_scalar(dw_b + c_base + 2u)),
+        f16(w_scalar(dw_b + c_base + 3u)),
+    );
+    var d1 = vec4<f16>(
+        f16(w_scalar(dw_b + c_base + 4u)),
+        f16(w_scalar(dw_b + c_base + 5u)),
+        f16(w_scalar(dw_b + c_base + 6u)),
+        f16(w_scalar(dw_b + c_base + 7u)),
+    );
+    for (var ky: i32 = 0; ky < 3; ky = ky + 1) {
+        let sy = my + ky - 1;
+        if (sy < 0 || sy >= hi) {
+            continue;
+        }
+        let row_base = u32(sy) * w;
+        for (var kx: i32 = 0; kx < 3; kx = kx + 1) {
+            let sx = mx + kx - 1;
+            if (sx < 0 || sx >= wi) {
+                continue;
+            }
+            let f_idx = (row_base + u32(sx)) * 16u + ig * 2u;
+            let t0 = feat_in[f_idx];
+            let t1 = feat_in[f_idx + 1u];
+            let k = u32(ky * 3 + kx);
+            let w0 = vec4<f16>(
+                f16(w_scalar(dw_w + (c_base + 0u) * 9u + k)),
+                f16(w_scalar(dw_w + (c_base + 1u) * 9u + k)),
+                f16(w_scalar(dw_w + (c_base + 2u) * 9u + k)),
+                f16(w_scalar(dw_w + (c_base + 3u) * 9u + k)),
+            );
+            let w1 = vec4<f16>(
+                f16(w_scalar(dw_w + (c_base + 4u) * 9u + k)),
+                f16(w_scalar(dw_w + (c_base + 5u) * 9u + k)),
+                f16(w_scalar(dw_w + (c_base + 6u) * 9u + k)),
+                f16(w_scalar(dw_w + (c_base + 7u) * 9u + k)),
+            );
+            d0 = fma(t0, w0, d0);
+            d1 = fma(t1, w1, d1);
+        }
+    }
+    return array<vec4<f16>, 2>(d0, d1);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_dw_pw1(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let strip_h = strip.rows.y;
+    if (gid.x >= w || gid.y >= strip_h) {
+        return;
+    }
+    let dw_w = blk.dw1_pw1.x;
+    let dw_b = blk.dw1_pw1.y;
+    let pw_w_v4 = blk.dw1_pw1.z;
+    let pw_b_v4 = blk.dw1_pw1.w;
+    let mx = i32(gid.x);
+    let my = i32(gid.y);
+    let wi = i32(w);
+    let hi = i32(strip_h);
+
+    var a0 = vec4<f16>(weights[pw_b_v4 + 0u]);
+    var a1 = vec4<f16>(weights[pw_b_v4 + 1u]);
+    var a2 = vec4<f16>(weights[pw_b_v4 + 2u]);
+    var a3 = vec4<f16>(weights[pw_b_v4 + 3u]);
+    var a4 = vec4<f16>(weights[pw_b_v4 + 4u]);
+    var a5 = vec4<f16>(weights[pw_b_v4 + 5u]);
+    var a6 = vec4<f16>(weights[pw_b_v4 + 6u]);
+    var a7 = vec4<f16>(weights[pw_b_v4 + 7u]);
+    var a8 = vec4<f16>(weights[pw_b_v4 + 8u]);
+    var a9 = vec4<f16>(weights[pw_b_v4 + 9u]);
+    var a10 = vec4<f16>(weights[pw_b_v4 + 10u]);
+    var a11 = vec4<f16>(weights[pw_b_v4 + 11u]);
+    var a12 = vec4<f16>(weights[pw_b_v4 + 12u]);
+    var a13 = vec4<f16>(weights[pw_b_v4 + 13u]);
+    var a14 = vec4<f16>(weights[pw_b_v4 + 14u]);
+    var a15 = vec4<f16>(weights[pw_b_v4 + 15u]);
+
+    for (var ig: u32 = 0u; ig < 8u; ig = ig + 1u) {
+        let d = dw3x3_global_f16(mx, my, wi, hi, w, dw_w, dw_b, ig);
+        let d0 = d[0];
+        let d1 = d[1];
+        a0 = a0 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 0u, ig), dot8_row_f16(d0, d1, pw_w_v4, 1u, ig), dot8_row_f16(d0, d1, pw_w_v4, 2u, ig), dot8_row_f16(d0, d1, pw_w_v4, 3u, ig));
+        a1 = a1 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 4u, ig), dot8_row_f16(d0, d1, pw_w_v4, 5u, ig), dot8_row_f16(d0, d1, pw_w_v4, 6u, ig), dot8_row_f16(d0, d1, pw_w_v4, 7u, ig));
+        a2 = a2 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 8u, ig), dot8_row_f16(d0, d1, pw_w_v4, 9u, ig), dot8_row_f16(d0, d1, pw_w_v4, 10u, ig), dot8_row_f16(d0, d1, pw_w_v4, 11u, ig));
+        a3 = a3 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 12u, ig), dot8_row_f16(d0, d1, pw_w_v4, 13u, ig), dot8_row_f16(d0, d1, pw_w_v4, 14u, ig), dot8_row_f16(d0, d1, pw_w_v4, 15u, ig));
+        a4 = a4 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 16u, ig), dot8_row_f16(d0, d1, pw_w_v4, 17u, ig), dot8_row_f16(d0, d1, pw_w_v4, 18u, ig), dot8_row_f16(d0, d1, pw_w_v4, 19u, ig));
+        a5 = a5 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 20u, ig), dot8_row_f16(d0, d1, pw_w_v4, 21u, ig), dot8_row_f16(d0, d1, pw_w_v4, 22u, ig), dot8_row_f16(d0, d1, pw_w_v4, 23u, ig));
+        a6 = a6 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 24u, ig), dot8_row_f16(d0, d1, pw_w_v4, 25u, ig), dot8_row_f16(d0, d1, pw_w_v4, 26u, ig), dot8_row_f16(d0, d1, pw_w_v4, 27u, ig));
+        a7 = a7 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 28u, ig), dot8_row_f16(d0, d1, pw_w_v4, 29u, ig), dot8_row_f16(d0, d1, pw_w_v4, 30u, ig), dot8_row_f16(d0, d1, pw_w_v4, 31u, ig));
+        a8 = a8 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 32u, ig), dot8_row_f16(d0, d1, pw_w_v4, 33u, ig), dot8_row_f16(d0, d1, pw_w_v4, 34u, ig), dot8_row_f16(d0, d1, pw_w_v4, 35u, ig));
+        a9 = a9 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 36u, ig), dot8_row_f16(d0, d1, pw_w_v4, 37u, ig), dot8_row_f16(d0, d1, pw_w_v4, 38u, ig), dot8_row_f16(d0, d1, pw_w_v4, 39u, ig));
+        a10 = a10 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 40u, ig), dot8_row_f16(d0, d1, pw_w_v4, 41u, ig), dot8_row_f16(d0, d1, pw_w_v4, 42u, ig), dot8_row_f16(d0, d1, pw_w_v4, 43u, ig));
+        a11 = a11 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 44u, ig), dot8_row_f16(d0, d1, pw_w_v4, 45u, ig), dot8_row_f16(d0, d1, pw_w_v4, 46u, ig), dot8_row_f16(d0, d1, pw_w_v4, 47u, ig));
+        a12 = a12 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 48u, ig), dot8_row_f16(d0, d1, pw_w_v4, 49u, ig), dot8_row_f16(d0, d1, pw_w_v4, 50u, ig), dot8_row_f16(d0, d1, pw_w_v4, 51u, ig));
+        a13 = a13 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 52u, ig), dot8_row_f16(d0, d1, pw_w_v4, 53u, ig), dot8_row_f16(d0, d1, pw_w_v4, 54u, ig), dot8_row_f16(d0, d1, pw_w_v4, 55u, ig));
+        a14 = a14 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 56u, ig), dot8_row_f16(d0, d1, pw_w_v4, 57u, ig), dot8_row_f16(d0, d1, pw_w_v4, 58u, ig), dot8_row_f16(d0, d1, pw_w_v4, 59u, ig));
+        a15 = a15 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 60u, ig), dot8_row_f16(d0, d1, pw_w_v4, 61u, ig), dot8_row_f16(d0, d1, pw_w_v4, 62u, ig), dot8_row_f16(d0, d1, pw_w_v4, 63u, ig));
+    }
+
+    let obase = (gid.y * w + gid.x) * 16u;
+    feat_out[obase + 0u] = c64_silu4_to_f16(a0);
+    feat_out[obase + 1u] = c64_silu4_to_f16(a1);
+    feat_out[obase + 2u] = c64_silu4_to_f16(a2);
+    feat_out[obase + 3u] = c64_silu4_to_f16(a3);
+    feat_out[obase + 4u] = c64_silu4_to_f16(a4);
+    feat_out[obase + 5u] = c64_silu4_to_f16(a5);
+    feat_out[obase + 6u] = c64_silu4_to_f16(a6);
+    feat_out[obase + 7u] = c64_silu4_to_f16(a7);
+    feat_out[obase + 8u] = c64_silu4_to_f16(a8);
+    feat_out[obase + 9u] = c64_silu4_to_f16(a9);
+    feat_out[obase + 10u] = c64_silu4_to_f16(a10);
+    feat_out[obase + 11u] = c64_silu4_to_f16(a11);
+    feat_out[obase + 12u] = c64_silu4_to_f16(a12);
+    feat_out[obase + 13u] = c64_silu4_to_f16(a13);
+    feat_out[obase + 14u] = c64_silu4_to_f16(a14);
+    feat_out[obase + 15u] = c64_silu4_to_f16(a15);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_dw_pw2_film(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let strip_h = strip.rows.y;
+    if (gid.x >= w || gid.y >= strip_h) {
+        return;
+    }
+    let dw_w = blk.dw2_pw2.x;
+    let dw_b = blk.dw2_pw2.y;
+    let pw_w_v4 = blk.dw2_pw2.z;
+    let pw_b_v4 = blk.dw2_pw2.w;
+    let film_w = blk.film.x;
+    let film_b = blk.film.y;
+    let lam = clamp(u.params.x, 0.0, 1.0);
+    let mx = i32(gid.x);
+    let my = i32(gid.y);
+    let wi = i32(w);
+    let hi = i32(strip_h);
+
+    var a0 = vec4<f16>(weights[pw_b_v4 + 0u]);
+    var a1 = vec4<f16>(weights[pw_b_v4 + 1u]);
+    var a2 = vec4<f16>(weights[pw_b_v4 + 2u]);
+    var a3 = vec4<f16>(weights[pw_b_v4 + 3u]);
+    var a4 = vec4<f16>(weights[pw_b_v4 + 4u]);
+    var a5 = vec4<f16>(weights[pw_b_v4 + 5u]);
+    var a6 = vec4<f16>(weights[pw_b_v4 + 6u]);
+    var a7 = vec4<f16>(weights[pw_b_v4 + 7u]);
+    var a8 = vec4<f16>(weights[pw_b_v4 + 8u]);
+    var a9 = vec4<f16>(weights[pw_b_v4 + 9u]);
+    var a10 = vec4<f16>(weights[pw_b_v4 + 10u]);
+    var a11 = vec4<f16>(weights[pw_b_v4 + 11u]);
+    var a12 = vec4<f16>(weights[pw_b_v4 + 12u]);
+    var a13 = vec4<f16>(weights[pw_b_v4 + 13u]);
+    var a14 = vec4<f16>(weights[pw_b_v4 + 14u]);
+    var a15 = vec4<f16>(weights[pw_b_v4 + 15u]);
+
+    for (var ig: u32 = 0u; ig < 8u; ig = ig + 1u) {
+        let d = dw3x3_global_f16(mx, my, wi, hi, w, dw_w, dw_b, ig);
+        let d0 = d[0];
+        let d1 = d[1];
+        a0 = a0 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 0u, ig), dot8_row_f16(d0, d1, pw_w_v4, 1u, ig), dot8_row_f16(d0, d1, pw_w_v4, 2u, ig), dot8_row_f16(d0, d1, pw_w_v4, 3u, ig));
+        a1 = a1 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 4u, ig), dot8_row_f16(d0, d1, pw_w_v4, 5u, ig), dot8_row_f16(d0, d1, pw_w_v4, 6u, ig), dot8_row_f16(d0, d1, pw_w_v4, 7u, ig));
+        a2 = a2 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 8u, ig), dot8_row_f16(d0, d1, pw_w_v4, 9u, ig), dot8_row_f16(d0, d1, pw_w_v4, 10u, ig), dot8_row_f16(d0, d1, pw_w_v4, 11u, ig));
+        a3 = a3 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 12u, ig), dot8_row_f16(d0, d1, pw_w_v4, 13u, ig), dot8_row_f16(d0, d1, pw_w_v4, 14u, ig), dot8_row_f16(d0, d1, pw_w_v4, 15u, ig));
+        a4 = a4 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 16u, ig), dot8_row_f16(d0, d1, pw_w_v4, 17u, ig), dot8_row_f16(d0, d1, pw_w_v4, 18u, ig), dot8_row_f16(d0, d1, pw_w_v4, 19u, ig));
+        a5 = a5 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 20u, ig), dot8_row_f16(d0, d1, pw_w_v4, 21u, ig), dot8_row_f16(d0, d1, pw_w_v4, 22u, ig), dot8_row_f16(d0, d1, pw_w_v4, 23u, ig));
+        a6 = a6 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 24u, ig), dot8_row_f16(d0, d1, pw_w_v4, 25u, ig), dot8_row_f16(d0, d1, pw_w_v4, 26u, ig), dot8_row_f16(d0, d1, pw_w_v4, 27u, ig));
+        a7 = a7 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 28u, ig), dot8_row_f16(d0, d1, pw_w_v4, 29u, ig), dot8_row_f16(d0, d1, pw_w_v4, 30u, ig), dot8_row_f16(d0, d1, pw_w_v4, 31u, ig));
+        a8 = a8 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 32u, ig), dot8_row_f16(d0, d1, pw_w_v4, 33u, ig), dot8_row_f16(d0, d1, pw_w_v4, 34u, ig), dot8_row_f16(d0, d1, pw_w_v4, 35u, ig));
+        a9 = a9 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 36u, ig), dot8_row_f16(d0, d1, pw_w_v4, 37u, ig), dot8_row_f16(d0, d1, pw_w_v4, 38u, ig), dot8_row_f16(d0, d1, pw_w_v4, 39u, ig));
+        a10 = a10 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 40u, ig), dot8_row_f16(d0, d1, pw_w_v4, 41u, ig), dot8_row_f16(d0, d1, pw_w_v4, 42u, ig), dot8_row_f16(d0, d1, pw_w_v4, 43u, ig));
+        a11 = a11 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 44u, ig), dot8_row_f16(d0, d1, pw_w_v4, 45u, ig), dot8_row_f16(d0, d1, pw_w_v4, 46u, ig), dot8_row_f16(d0, d1, pw_w_v4, 47u, ig));
+        a12 = a12 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 48u, ig), dot8_row_f16(d0, d1, pw_w_v4, 49u, ig), dot8_row_f16(d0, d1, pw_w_v4, 50u, ig), dot8_row_f16(d0, d1, pw_w_v4, 51u, ig));
+        a13 = a13 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 52u, ig), dot8_row_f16(d0, d1, pw_w_v4, 53u, ig), dot8_row_f16(d0, d1, pw_w_v4, 54u, ig), dot8_row_f16(d0, d1, pw_w_v4, 55u, ig));
+        a14 = a14 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 56u, ig), dot8_row_f16(d0, d1, pw_w_v4, 57u, ig), dot8_row_f16(d0, d1, pw_w_v4, 58u, ig), dot8_row_f16(d0, d1, pw_w_v4, 59u, ig));
+        a15 = a15 + vec4<f16>(dot8_row_f16(d0, d1, pw_w_v4, 60u, ig), dot8_row_f16(d0, d1, pw_w_v4, 61u, ig), dot8_row_f16(d0, d1, pw_w_v4, 62u, ig), dot8_row_f16(d0, d1, pw_w_v4, 63u, ig));
+    }
+
+    let obase = (gid.y * w + gid.x) * 16u;
+    feat_out[obase + 0u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 0u]) + film_silu4_f32(a0, film_w, film_b, 0u, lam));
+    feat_out[obase + 1u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 1u]) + film_silu4_f32(a1, film_w, film_b, 4u, lam));
+    feat_out[obase + 2u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 2u]) + film_silu4_f32(a2, film_w, film_b, 8u, lam));
+    feat_out[obase + 3u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 3u]) + film_silu4_f32(a3, film_w, film_b, 12u, lam));
+    feat_out[obase + 4u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 4u]) + film_silu4_f32(a4, film_w, film_b, 16u, lam));
+    feat_out[obase + 5u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 5u]) + film_silu4_f32(a5, film_w, film_b, 20u, lam));
+    feat_out[obase + 6u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 6u]) + film_silu4_f32(a6, film_w, film_b, 24u, lam));
+    feat_out[obase + 7u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 7u]) + film_silu4_f32(a7, film_w, film_b, 28u, lam));
+    feat_out[obase + 8u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 8u]) + film_silu4_f32(a8, film_w, film_b, 32u, lam));
+    feat_out[obase + 9u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 9u]) + film_silu4_f32(a9, film_w, film_b, 36u, lam));
+    feat_out[obase + 10u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 10u]) + film_silu4_f32(a10, film_w, film_b, 40u, lam));
+    feat_out[obase + 11u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 11u]) + film_silu4_f32(a11, film_w, film_b, 44u, lam));
+    feat_out[obase + 12u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 12u]) + film_silu4_f32(a12, film_w, film_b, 48u, lam));
+    feat_out[obase + 13u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 13u]) + film_silu4_f32(a13, film_w, film_b, 52u, lam));
+    feat_out[obase + 14u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 14u]) + film_silu4_f32(a14, film_w, film_b, 56u, lam));
+    feat_out[obase + 15u] = c64_clamp_f16(vec4<f32>(feat_out[obase + 15u]) + film_silu4_f32(a15, film_w, film_b, 60u, lam));
+}
+"#;
+
+/// Native `enable f16;` temporal GRU gate + 6-channel HDR head (`cs_temporal_and_head`) when
+/// `wgpu::Features::SHADER_F16` is available. Storage buffers: `8/8`.
+pub const WGSL_PIXSOMA_FULL_C64_TEMPORAL_HEAD_F16: &str = r#"
+enable f16;
+
+struct FrameUniforms {
+    dims: vec4<u32>,
+    params: vec4<f32>,
+};
+
+struct StripUniforms {
+    rows: vec4<u32>,
+    offsets: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: FrameUniforms;
+@group(0) @binding(1) var<uniform> strip: StripUniforms;
+@group(0) @binding(2) var<storage, read> weights: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> feat_a: array<vec4<f16>>;
+@group(0) @binding(4) var<storage, read> prev_feat: array<vec4<f16>>;
+@group(0) @binding(5) var<storage, read> raw_hdr: array<vec4<f16>>;
+@group(0) @binding(6) var<storage, read> masks: array<vec2<f16>>;
+@group(0) @binding(7) var<storage, read_write> next_feat: array<vec4<f16>>;
+@group(0) @binding(8) var<storage, read_write> out_hdr: array<vec4<f32>>;
+@group(0) @binding(9) var<storage, read_write> out_delta: array<vec4<f32>>;
+
+const OFF_TG_W_V4: u32 = 5328u;
+const OFF_TG_B_SCALAR: u32 = 22464u;
+const OFF_HEAD_W_V4: u32 = 5620u;
+const OFF_HEAD_B_SCALAR: u32 = 22864u;
+const LOG_RATIO_CLAMP: f32 = 0.69314718;
+const F16_MAX: f32 = 65504.0;
+
+fn w_scalar(idx: u32) -> f32 {
+    return weights[idx >> 2u][idx & 3u];
+}
+
+fn c64_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn c64_sigmoid(x: f32) -> f32 {
+    let xc = clamp(x, -15.0, 15.0);
+    return 1.0 / (1.0 + exp(-xc));
+}
+
+fn c64_tanh(x: f32) -> f32 {
+    let xc = clamp(x, -15.0, 15.0);
+    let e = exp(-2.0 * abs(xc));
+    let t = (1.0 - e) / (1.0 + e);
+    return select(-t, t, xc >= 0.0);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_temporal_and_head(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims.x;
+    let out_h = strip.rows.w;
+    if (gid.x >= w || gid.y >= out_h) {
+        return;
+    }
+    let gy = strip.rows.z + gid.y;
+    let f_base = ((strip.offsets.x + gid.y) * w + gid.x) * 16u;
+    let g_idx = gy * w + gid.x;
+
+    let p0 = vec4<f32>(prev_feat[g_idx * 2u + 0u]);
+    let p1 = vec4<f32>(prev_feat[g_idx * 2u + 1u]);
+
+    var n_lo = vec4<f32>(0.0);
+    var n_hi = vec4<f32>(0.0);
+    for (var tc: u32 = 0u; tc < 8u; tc = tc + 1u) {
+        let z_row = OFF_TG_W_V4 + tc * 18u;
+        let c_row = OFF_TG_W_V4 + (8u + tc) * 18u;
+        var z_acc = w_scalar(OFF_TG_B_SCALAR + tc) + dot(p0, weights[z_row + 16u]) + dot(p1, weights[z_row + 17u]);
+        var c_acc = w_scalar(OFF_TG_B_SCALAR + 8u + tc) + dot(p0, weights[c_row + 16u]) + dot(p1, weights[c_row + 17u]);
+        for (var ig: u32 = 0u; ig < 16u; ig = ig + 1u) {
+            let fv = vec4<f32>(feat_a[f_base + ig]);
+            z_acc = z_acc + dot(fv, weights[z_row + ig]);
+            c_acc = c_acc + dot(fv, weights[c_row + ig]);
+        }
+        let z = c64_sigmoid(z_acc);
+        var prev_v = 0.0;
+        if (tc < 4u) {
+            prev_v = p0[tc];
+        } else {
+            prev_v = p1[tc - 4u];
+        }
+        let nv = (1.0 - z) * prev_v + z * c64_tanh(c_acc);
+        if (tc < 4u) {
+            n_lo[tc] = nv;
+        } else {
+            n_hi[tc - 4u] = nv;
+        }
+    }
+    next_feat[g_idx * 2u + 0u] = vec4<f16>(clamp(n_lo, vec4<f32>(-F16_MAX), vec4<f32>(F16_MAX)));
+    next_feat[g_idx * 2u + 1u] = vec4<f16>(clamp(n_hi, vec4<f32>(-F16_MAX), vec4<f32>(F16_MAX)));
+
+    var h0 = w_scalar(OFF_HEAD_B_SCALAR + 0u);
+    var h1 = w_scalar(OFF_HEAD_B_SCALAR + 1u);
+    var h2 = w_scalar(OFF_HEAD_B_SCALAR + 2u);
+    var h3 = w_scalar(OFF_HEAD_B_SCALAR + 3u);
+    var h4 = w_scalar(OFF_HEAD_B_SCALAR + 4u);
+    var h5 = w_scalar(OFF_HEAD_B_SCALAR + 5u);
+    for (var ig: u32 = 0u; ig < 16u; ig = ig + 1u) {
+        let fv = vec4<f32>(feat_a[f_base + ig]);
+        h0 = h0 + dot(fv, weights[OFF_HEAD_W_V4 + 0u * 16u + ig]);
+        h1 = h1 + dot(fv, weights[OFF_HEAD_W_V4 + 1u * 16u + ig]);
+        h2 = h2 + dot(fv, weights[OFF_HEAD_W_V4 + 2u * 16u + ig]);
+        h3 = h3 + dot(fv, weights[OFF_HEAD_W_V4 + 3u * 16u + ig]);
+        h4 = h4 + dot(fv, weights[OFF_HEAD_W_V4 + 4u * 16u + ig]);
+        h5 = h5 + dot(fv, weights[OFF_HEAD_W_V4 + 5u * 16u + ig]);
+    }
+
+    let raw_lam = u.params.x;
+    let lam_c = select(1.0, clamp(raw_lam, 0.0, 1.0), c64_is_finite(raw_lam));
+    let m = vec2<f32>(masks[g_idx]);
+    let tm = select(0.0, clamp(m.x, 0.0, 1.0), c64_is_finite(m.x));
+    let lm = select(0.0, clamp(m.y, 0.0, 1.0), c64_is_finite(m.y));
+    let eff_lam = lam_c * (1.0 - tm) * (1.0 - 0.85 * lm);
+
+    let r_v = vec4<f32>(raw_hdr[g_idx]);
+    let rc0 = select(0.0, max(r_v.x, 0.0), c64_is_finite(r_v.x));
+    let rc1 = select(0.0, max(r_v.y, 0.0), c64_is_finite(r_v.y));
+    let rc2 = select(0.0, max(r_v.z, 0.0), c64_is_finite(r_v.z));
+
+    let lr0 = clamp(h3, -LOG_RATIO_CLAMP, LOG_RATIO_CLAMP);
+    let lr1 = clamp(h4, -LOG_RATIO_CLAMP, LOG_RATIO_CLAMP);
+    let lr2 = clamp(h5, -LOG_RATIO_CLAMP, LOG_RATIO_CLAMP);
+
+    let o0 = clamp(0.8 * (exp(clamp(log(1.0 + rc0) + eff_lam * h0, 0.0, 11.0)) - 1.0) + 0.2 * (rc0 * exp(eff_lam * lr0)), 0.0, F16_MAX);
+    let o1 = clamp(0.8 * (exp(clamp(log(1.0 + rc1) + eff_lam * h1, 0.0, 11.0)) - 1.0) + 0.2 * (rc1 * exp(eff_lam * lr1)), 0.0, F16_MAX);
+    let o2 = clamp(0.8 * (exp(clamp(log(1.0 + rc2) + eff_lam * h2, 0.0, 11.0)) - 1.0) + 0.2 * (rc2 * exp(eff_lam * lr2)), 0.0, F16_MAX);
+
+    out_hdr[g_idx] = vec4<f32>(o0, o1, o2, r_v.w);
+    out_delta[g_idx] = vec4<f32>(h0, h1, h2, 0.0);
+}
+"#;
+
 /// Unpack a slice of IEEE-754 binary16 scalars (e.g., from [`PixSomaFullC64GpuRunner::current_temporal_buffer`])
 /// into `f32`.
 pub fn unpack_f16_to_f32(packed: &[u16], out: &mut [f32]) {
@@ -1742,6 +2230,7 @@ pub struct PixSomaFullC64GpuRunner {
     strip_count: u32,
     lambda: f32,
     ping: bool,
+    native_f16: bool,
     frame_index: u64,
     frame_u_buf: wgpu::Buffer,
     block_u_buf: wgpu::Buffer,
@@ -1810,7 +2299,9 @@ impl PixSomaFullC64GpuRunner {
             + out_bytes * 2
     }
 
-    /// Allocate resident buffers and compile all 4 pure-WGSL `Capabilities::empty()` pipelines.
+    /// Allocate resident buffers and compile compute pipelines, automatically opting into native
+    /// `enable f16;` kernels when `device.features().contains(wgpu::Features::SHADER_F16)` and
+    /// falling back cleanly to pure-`u32` `Capabilities::empty()` kernels otherwise.
     #[must_use]
     pub fn new(
         device: &wgpu::Device,
@@ -1819,6 +2310,23 @@ impl PixSomaFullC64GpuRunner {
         height: u32,
         weights: &PixSomaFullC64Weights,
     ) -> Self {
+        let prefer_f16 = device.features().contains(wgpu::Features::SHADER_F16);
+        Self::new_with_f16_mode(device, queue, width, height, weights, prefer_f16)
+    }
+
+    /// Allocate resident buffers and explicitly select native `enable f16;` (`true`, guarded by
+    /// `device.features().contains(wgpu::Features::SHADER_F16)`) vs pure-`u32` `Capabilities::empty()`
+    /// (`false`) compute pipelines.
+    #[must_use]
+    pub fn new_with_f16_mode(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        weights: &PixSomaFullC64Weights,
+        prefer_native_f16: bool,
+    ) -> Self {
+        let native_f16 = prefer_native_f16 && device.features().contains(wgpu::Features::SHADER_F16);
         let w = width.max(1);
         let h = height.max(1);
         let pixels = (w as usize)
@@ -2112,22 +2620,37 @@ impl PixSomaFullC64GpuRunner {
             "cs_pack_external",
             &pack_bgl,
         );
-        let stem_pipe = mk_pipe("pixsoma_c64_stem", WGSL_PIXSOMA_FULL_C64_STEM, "cs_stem", &stem_bgl);
+        let stem_src = if native_f16 {
+            WGSL_PIXSOMA_FULL_C64_STEM_F16
+        } else {
+            WGSL_PIXSOMA_FULL_C64_STEM
+        };
+        let block_src = if native_f16 {
+            WGSL_PIXSOMA_FULL_C64_BLOCK_F16
+        } else {
+            WGSL_PIXSOMA_FULL_C64_BLOCK
+        };
+        let temp_head_src = if native_f16 {
+            WGSL_PIXSOMA_FULL_C64_TEMPORAL_HEAD_F16
+        } else {
+            WGSL_PIXSOMA_FULL_C64_TEMPORAL_HEAD
+        };
+        let stem_pipe = mk_pipe("pixsoma_c64_stem", stem_src, "cs_stem", &stem_bgl);
         let dw_pw1_pipe = mk_pipe(
             "pixsoma_c64_dw_pw1",
-            WGSL_PIXSOMA_FULL_C64_BLOCK,
+            block_src,
             "cs_dw_pw1",
             &block_bgl,
         );
         let dw_pw2_film_pipe = mk_pipe(
             "pixsoma_c64_dw_pw2_film",
-            WGSL_PIXSOMA_FULL_C64_BLOCK,
+            block_src,
             "cs_dw_pw2_film",
             &block_bgl,
         );
         let temp_head_pipe = mk_pipe(
             "pixsoma_c64_temp_head",
-            WGSL_PIXSOMA_FULL_C64_TEMPORAL_HEAD,
+            temp_head_src,
             "cs_temporal_and_head",
             &temp_head_bgl,
         );
@@ -2205,6 +2728,7 @@ impl PixSomaFullC64GpuRunner {
             strip_count,
             lambda: 1.0,
             ping: false,
+            native_f16,
             frame_index: 0,
             frame_u_buf,
             block_u_buf,
@@ -2254,6 +2778,13 @@ impl PixSomaFullC64GpuRunner {
     #[must_use]
     pub const fn frame_index(&self) -> u64 {
         self.frame_index
+    }
+
+    /// Returns `true` when this runner compiled and dispatches the native `enable f16;` kernels.
+    #[inline]
+    #[must_use]
+    pub const fn uses_native_f16(&self) -> bool {
+        self.native_f16
     }
 
     /// Returns `true` when external GPU-resident texture views are currently bound.
@@ -3335,5 +3866,262 @@ mod tests {
                 "CT12-B 256x256 p50 {p50:.3} ms exceeded budget {budget_ms:.3} ms"
             );
         }
+    }
+
+    #[test]
+    fn pixsoma_full_c64_native_f16_naga_and_fallback_validation() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        // Pure-u32 shaders must validate under strict Capabilities::empty().
+        for (name, src) in [
+            ("pack_ext", WGSL_PIXSOMA_FULL_C64_PACK_EXTERNAL),
+            ("stem_u32", WGSL_PIXSOMA_FULL_C64_STEM),
+            ("block_u32", WGSL_PIXSOMA_FULL_C64_BLOCK),
+            ("temp_head_u32", WGSL_PIXSOMA_FULL_C64_TEMPORAL_HEAD),
+        ] {
+            let module = wgpu::naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("naga parse {name} failed: {}", e.emit_to_string(src)));
+            let mut validator = Validator::new(ValidationFlags::all(), Capabilities::empty());
+            validator
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("naga validate {name} under empty caps failed: {e:?}"));
+        }
+
+        // Native enable f16 shaders must validate under Capabilities::SHADER_FLOAT16
+        // and be rejected under Capabilities::empty().
+        for (name, src) in [
+            ("stem_f16", WGSL_PIXSOMA_FULL_C64_STEM_F16),
+            ("block_f16", WGSL_PIXSOMA_FULL_C64_BLOCK_F16),
+            ("temp_head_f16", WGSL_PIXSOMA_FULL_C64_TEMPORAL_HEAD_F16),
+        ] {
+            let module = wgpu::naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("naga parse {name} failed: {}", e.emit_to_string(src)));
+            let mut v_f16 = Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16);
+            v_f16
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("naga validate {name} under SHADER_FLOAT16 failed: {e:?}"));
+
+            let mut v_empty = Validator::new(ValidationFlags::all(), Capabilities::empty());
+            assert!(
+                v_empty.validate(&module).is_err(),
+                "{name} must require SHADER_FLOAT16 capability"
+            );
+        }
+
+        // Verify safe fallback when SHADER_F16 is not enabled on the device.
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        if let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        })) {
+            if let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("c64_no_f16_fallback_dev"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: wgpu::MemoryHints::default(),
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            })) {
+                let weights = PixSomaFullC64Weights::deterministic_test_baseline();
+                let r = PixSomaFullC64GpuRunner::new_with_f16_mode(&device, &queue, 16, 16, &weights, true);
+                assert!(!r.uses_native_f16(), "must safely fall back to u32 path when device lacks SHADER_F16");
+            }
+        }
+    }
+
+    #[test]
+    fn pixsoma_full_c64_native_f16_metal_parity_and_bench() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        })) else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu
+            || !adapter.features().contains(wgpu::Features::SHADER_F16)
+        {
+            eprintln!(
+                "SKIP: adapter {:?} lacks hardware SHADER_F16 (features={:?})",
+                info.device_type,
+                adapter.features().contains(wgpu::Features::SHADER_F16)
+            );
+            return;
+        }
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("c64_native_f16_parity_bench"),
+            required_features: wgpu::Features::SHADER_F16,
+            required_limits: adapter.limits(),
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        })) else {
+            eprintln!("SKIP: failed to request SHADER_F16 device");
+            return;
+        };
+
+        let weights = PixSomaFullC64Weights::deterministic_test_baseline();
+
+        // 1. Exact parity + non_finite == 0 check across 64x64 with normal, extreme HDR, and locked masks.
+        let (pw, ph) = (64u32, 64u32);
+        let pn = (pw * ph) as usize;
+        let mut gbuf = vec![0.0_f32; pn * PIXSOMA_C64_GBUFFER_CH];
+        let mut hdr = vec![[0.0_f32; 3]; pn];
+        let mut text_mask = vec![0.0_f32; pn];
+        let mut lm_mask = vec![0.0_f32; pn];
+        for y in 0..ph as usize {
+            for x in 0..pw as usize {
+                let p = y * pw as usize + x;
+                let r = 0.05 + 1.8 * (x as f32 / pw as f32);
+                let g = 0.04 + 1.4 * (y as f32 / ph as f32);
+                let b = 0.03 + 0.9 * (((x ^ y) as f32) / pw as f32);
+                hdr[p] = if p == 0 {
+                    [2000.0, 65_504.0, 120_000.0]
+                } else {
+                    [r, g, b]
+                };
+                let gb = p * PIXSOMA_C64_GBUFFER_CH;
+                gbuf[gb] = (1.0 + r * 0.85).ln();
+                gbuf[gb + 1] = (1.0 + g * 0.85).ln();
+                gbuf[gb + 2] = (1.0 + b * 0.85).ln();
+                gbuf[gb + 3] = (1.0 + r * 0.15).ln();
+                gbuf[gb + 4] = (1.0 + g * 0.15).ln();
+                gbuf[gb + 5] = (1.0 + b * 0.15).ln();
+                gbuf[gb + 6] = 0.6;
+                gbuf[gb + 7] = 0.55;
+                gbuf[gb + 8] = 0.5;
+                gbuf[gb + 11] = 1.0;
+                gbuf[gb + 12] = 0.25;
+                gbuf[gb + 13] = 0.5;
+                if x >= 8 && x < 16 && y >= 8 && y < 16 {
+                    text_mask[p] = 1.0;
+                }
+                if x >= 24 && x < 32 && y >= 24 && y < 32 {
+                    lm_mask[p] = 1.0;
+                }
+            }
+        }
+
+        let mut r_u32 = PixSomaFullC64GpuRunner::new_with_f16_mode(&device, &queue, pw, ph, &weights, false);
+        let mut r_f16 = PixSomaFullC64GpuRunner::new_with_f16_mode(&device, &queue, pw, ph, &weights, true);
+        assert!(!r_u32.uses_native_f16());
+        assert!(r_f16.uses_native_f16());
+        assert_eq!(r_u32.resident_vram_bytes(), r_f16.resident_vram_bytes());
+
+        r_u32.upload_inputs(&queue, &gbuf, &hdr, Some(&text_mask), Some(&lm_mask));
+        r_f16.upload_inputs(&queue, &gbuf, &hdr, Some(&text_mask), Some(&lm_mask));
+        for _ in 0..2 {
+            let mut e1 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            r_u32.encode_pass(&mut e1);
+            queue.submit(Some(e1.finish()));
+            let mut e2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            r_f16.encode_pass(&mut e2);
+            queue.submit(Some(e2.finish()));
+        }
+        let read_hdr_buf = |src: &wgpu::Buffer| -> Vec<f32> {
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("c64_f16_test_rb"),
+                size: src.size(),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            enc.copy_buffer_to_buffer(src, 0, &rb, 0, src.size());
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: None,
+                })
+                .expect("readback poll");
+            rx.recv().expect("map channel").expect("map_async");
+            let mapped = slice.get_mapped_range().expect("mapped range");
+            let out: Vec<f32> = bytemuck::cast_slice(&mapped).to_vec();
+            drop(mapped);
+            rb.unmap();
+            out
+        };
+        let out_u32 = read_hdr_buf(r_u32.output_hdr_buffer());
+        let out_f16 = read_hdr_buf(r_f16.output_hdr_buffer());
+        assert_eq!(out_u32.len(), out_f16.len());
+
+        let mut max_abs_err_normal = 0.0_f32;
+        let mut max_rel_err_extreme = 0.0_f32;
+        let mut sum_abs_err = 0.0_f64;
+        let mut non_finite = 0usize;
+        for (i, (&a, &b)) in out_u32.iter().zip(out_f16.iter()).enumerate() {
+            if !a.is_finite() || !b.is_finite() {
+                non_finite += 1;
+            }
+            if i % 4 < 3 {
+                let px = i / 4;
+                let d = (a - b).abs();
+                sum_abs_err += d as f64;
+                if px == 0 {
+                    max_rel_err_extreme = max_rel_err_extreme.max(d / a.abs().max(1.0));
+                } else {
+                    max_abs_err_normal = max_abs_err_normal.max(d);
+                }
+            }
+        }
+        let mean_abs_err = (sum_abs_err / ((pn * 3) as f64)) as f32;
+        assert_eq!(non_finite, 0, "native f16 output must have non_finite == 0");
+        assert!(
+            max_abs_err_normal < 1e-3,
+            "native f16 vs u32/f32 normal HDR max_abs_err={max_abs_err_normal:.6} exceeded 1e-3 (mean={mean_abs_err:.6})"
+        );
+        assert!(
+            max_rel_err_extreme < 1e-3,
+            "native f16 vs u32/f32 extreme HDR (65504) max_rel_err={max_rel_err_extreme:.6} exceeded 1e-3"
+        );
+
+        // 2. Measure 256x256 p50 ms: f32/u32 vs native f16 on hardware GPU.
+        let (bw, bh) = (256u32, 256u32);
+        let bn = (bw * bh) as usize;
+        let b_gbuf = vec![0.1_f32; bn * PIXSOMA_C64_GBUFFER_CH];
+        let b_hdr = vec![[0.5_f32, 0.4, 0.3]; bn];
+        let mut bench_u32 = PixSomaFullC64GpuRunner::new_with_f16_mode(&device, &queue, bw, bh, &weights, false);
+        let mut bench_f16 = PixSomaFullC64GpuRunner::new_with_f16_mode(&device, &queue, bw, bh, &weights, true);
+        bench_u32.upload_inputs(&queue, &b_gbuf, &b_hdr, None, None);
+        bench_f16.upload_inputs(&queue, &b_gbuf, &b_hdr, None, None);
+
+        let bench_p50 = |runner: &mut PixSomaFullC64GpuRunner| -> f64 {
+            for _ in 0..3 {
+                let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                runner.encode_pass(&mut enc);
+                queue.submit(Some(enc.finish()));
+                device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("warmup poll");
+            }
+            let mut samples = Vec::with_capacity(11);
+            for _ in 0..11 {
+                let t0 = std::time::Instant::now();
+                let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                runner.encode_pass(&mut enc);
+                queue.submit(Some(enc.finish()));
+                device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("bench poll");
+                samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+            samples.sort_by(|a, b| a.total_cmp(b));
+            samples[5]
+        };
+        let p50_u32 = bench_p50(&mut bench_u32);
+        let p50_f16 = bench_p50(&mut bench_f16);
+        let speedup = p50_u32 / p50_f16.max(1e-6);
+        println!(
+            "[CT12-B-NATIVE-F16] adapter={:?} | 256x256 p50: u32/f32={p50_u32:.3} ms -> native_f16={p50_f16:.3} ms ({speedup:.2}x) | \
+             64x64 parity: normal_max_abs={max_abs_err_normal:.6} extreme_rel={max_rel_err_extreme:.6} mean_abs={mean_abs_err:.6} non_finite=0 | vram_delta=0 B",
+            info.name
+        );
     }
 }
