@@ -2115,6 +2115,7 @@ pub struct DeterministicXrHostModel {
     host: crate::HostTarget,
     session_running: bool,
     frame_index: u64,
+    display_time_ns: i64,
     display_period_ns: i64,
     head_pose: XRPose,
     eye_fovs: [XrFov; 2],
@@ -2131,6 +2132,7 @@ impl DeterministicXrHostModel {
             host,
             session_running: false,
             frame_index: 0,
+            display_time_ns: 0,
             display_period_ns: 11_111_111,
             head_pose: XRPose::from_transform(
                 "head",
@@ -2200,12 +2202,16 @@ impl XrRuntimeBackend for DeterministicXrHostModel {
                 "XR session is not running".to_string(),
             ));
         }
-        self.head_pose = self.head_pose.predict_pose(dt);
+        // Keep pose advancement and predicted display timestamp strictly on the same clock
+        // (matching `XRPose::predict_pose`'s 1.0 s integration clamp).
+        let effective_dt = dt.clamp(0.0, 1.0);
+        let dt_ns = (f64::from(effective_dt) * 1_000_000_000.0).round() as i64;
+        self.head_pose = self.head_pose.predict_pose(effective_dt);
         self.frame_index = self.frame_index.saturating_add(1);
-        let predicted_display_time_ns = (self.frame_index as i64).saturating_mul(self.display_period_ns);
+        self.display_time_ns = self.display_time_ns.saturating_add(dt_ns);
         Ok(XrFrameTiming {
             frame_index: self.frame_index,
-            predicted_display_time_ns,
+            predicted_display_time_ns: self.display_time_ns,
             predicted_display_period_ns: self.display_period_ns,
             should_render: true,
         })
@@ -3383,7 +3389,25 @@ mod tests {
 
         let timing = host.wait_and_begin_frame(0.011).expect("valid frame step");
         assert_eq!(timing.frame_index, 1);
+        assert_eq!(timing.predicted_display_time_ns, 11_000_000);
         assert!(timing.should_render);
+
+        // Pose advancement and display timestamp must stay on the same clock for arbitrary dt_sec
+        let mut moving_pose = XRPose::from_transform(
+            "moving",
+            XrTransform::new([0.0, 1.65, 0.0], [0.0, 0.0, 0.0, 1.0]),
+        );
+        moving_pose.linear_velocity = [1.0, 0.0, 0.0];
+        host.set_head_pose_checked(moving_pose).unwrap();
+        let t_before = timing.predicted_display_time_ns;
+        let timing_1s = host.wait_and_begin_frame(1.0).expect("1s frame step");
+        assert_eq!(timing_1s.frame_index, 2);
+        assert_eq!(
+            timing_1s.predicted_display_time_ns - t_before,
+            1_000_000_000,
+            "1.0 s step must advance predicted_display_time_ns by 1_000_000_000 ns"
+        );
+        assert_approx(host.head_pose().transform.position[0], 1.0, 1e-5, "1 m/s * 1 s");
 
         // Out-of-range view index and bad clip planes rejected cleanly
         assert_eq!(
