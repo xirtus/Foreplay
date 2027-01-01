@@ -4751,6 +4751,75 @@ pub fn pixsoma_v2_lowres_wgsl() -> String {
     s
 }
 
+/// Transform a [`WGSL_PIXSOMA_V2_FUSED_TINY`] variant (`fullres` or `lowres`) into a native
+/// `enable f16;` kernel using `vec4<f16>` workgroup hidden tiles (eliminating `pack2x16snorm` /
+/// `unpack2x16snorm` ALU overhead at identical `5,760 B` workgroup footprint) and native `f16`
+/// vector dot products accumulated in `f32` with finite sanitization before every `f16` store.
+/// Linear HDR radiance (`raw_rgb`, `pred_rgb`, `out_rgb`, `delta_rgb`, `luma_log_of`) remains
+/// strictly `f32` so `> 65,504` HDR highlights never overflow to `Inf`/`NaN`.
+fn pixsoma_v2_apply_f16_kernel(base: &str) -> String {
+    let mut s = format!("enable f16;\n{base}");
+    let pairs = [
+        (
+            "struct Hidden16 {\n    h0: vec4<f32>,\n    h1: vec4<f32>,\n    h2: vec4<f32>,\n    h3: vec4<f32>,\n};",
+            "struct Hidden16 {\n    h0: vec4<f16>,\n    h1: vec4<f16>,\n    h2: vec4<f16>,\n    h3: vec4<f16>,\n};",
+        ),
+        (
+            "var<workgroup> tile_h01: array<vec4<u32>, 180>; // 18 x 10, 8 ch packed as 4x snorm16x2 (16 B)\nvar<workgroup> tile_h23: array<vec4<u32>, 180>; // 18 x 10, 8 ch packed as 4x snorm16x2 (16 B)",
+            "var<workgroup> tile_h0: array<vec4<f16>, 180>; // 18 x 10, 4 ch native f16 (8 B)\nvar<workgroup> tile_h1: array<vec4<f16>, 180>; // 18 x 10, 4 ch native f16 (8 B)\nvar<workgroup> tile_h2: array<vec4<f16>, 180>; // 18 x 10, 4 ch native f16 (8 B)\nvar<workgroup> tile_h3: array<vec4<f16>, 180>; // 18 x 10, 4 ch native f16 (8 B)",
+        ),
+        (
+            "fn sanitize_rgb(c: vec3<f32>) -> vec3<f32> {\n    return vec3<f32>(sanitize_hdr(c.x), sanitize_hdr(c.y), sanitize_hdr(c.z));\n}",
+            "fn sanitize_rgb(c: vec3<f32>) -> vec3<f32> {\n    return vec3<f32>(sanitize_hdr(c.x), sanitize_hdr(c.y), sanitize_hdr(c.z));\n}\n\nfn sanitize_h4(v: vec4<f32>) -> vec4<f16> {\n    let c = clamp(v, vec4<f32>(-65000.0), vec4<f32>(65000.0));\n    return vec4<f16>(\n        f16(select(0.0, c.x, is_finite_f32(v.x))),\n        f16(select(0.0, c.y, is_finite_f32(v.y))),\n        f16(select(0.0, c.z, is_finite_f32(v.z))),\n        f16(select(0.0, c.w, is_finite_f32(v.w))),\n    );\n}",
+        ),
+        (
+            "fn dot6(row: u32, f0: vec4<f32>, f1: vec4<f32>, f2: vec4<f32>, f3: vec4<f32>, t0: vec4<f32>, t1: vec4<f32>) -> f32 {\n    return dot(wb.w[row + 0u], f0)\n        + dot(wb.w[row + 1u], f1)\n        + dot(wb.w[row + 2u], f2)\n        + dot(wb.w[row + 3u], f3)\n        + dot(wb.w[row + 4u], t0)\n        + dot(wb.w[row + 5u], t1);\n}\n\nfn dot4(row: u32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>) -> f32 {\n    return dot(wb.w[row + 0u], a)\n        + dot(wb.w[row + 1u], b)\n        + dot(wb.w[row + 2u], c)\n        + dot(wb.w[row + 3u], d);\n}",
+            "fn dot6(row: u32, f0: vec4<f16>, f1: vec4<f16>, f2: vec4<f16>, f3: vec4<f16>, t0: vec4<f16>, t1: vec4<f16>) -> f32 {\n    return dot(wb.w[row + 0u], vec4<f32>(f0))\n        + dot(wb.w[row + 1u], vec4<f32>(f1))\n        + dot(wb.w[row + 2u], vec4<f32>(f2))\n        + dot(wb.w[row + 3u], vec4<f32>(f3))\n        + dot(wb.w[row + 4u], vec4<f32>(t0))\n        + dot(wb.w[row + 5u], vec4<f32>(t1));\n}\n\nfn dot4(row: u32, a: vec4<f16>, b: vec4<f16>, c: vec4<f16>, d: vec4<f16>) -> f32 {\n    return dot(wb.w[row + 0u], vec4<f32>(a))\n        + dot(wb.w[row + 1u], vec4<f32>(b))\n        + dot(wb.w[row + 2u], vec4<f32>(c))\n        + dot(wb.w[row + 3u], vec4<f32>(d));\n}",
+        ),
+        (
+            "    let t0 = unpack4x8snorm(t_raw.x);\n    let t1 = unpack4x8snorm(t_raw.y);\n\n    let f0 = vec4<f32>(log(1.0 + raw_rgb.x), log(1.0 + raw_rgb.y), log(1.0 + raw_rgb.z), n.x);\n    let f1 = vec4<f32>(n.y, n.z, clamp(d_f16 * 0.01, 0.0, 1.0), rough);\n    let f2 = vec4<f32>(alb.x, alb.y, alb.z, clamp(mot_x * 0.0625, -1.0, 1.0));\n    let is_sky = select(0.0, 1.0, d_f16 < 0.0);\n    let mat_flag = select(0.0, 1.0, (flags & (SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_SSS_SNOW | SURFACE_FLAG_CLEARCOAT_SHEEN)) != 0u);\n    let f3 = vec4<f32>(clamp(mot_y * 0.0625, -1.0, 1.0), luma_l, is_sky, mat_flag);\n\n    let h0 = fast_tanh4(wb.w[V_STEM_B + 0u] + vec4<f32>(\n        dot6(V_STEM + 0u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 1u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 2u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 3u * 6u, f0, f1, f2, f3, t0, t1),\n    ));\n    let h1 = fast_tanh4(wb.w[V_STEM_B + 1u] + vec4<f32>(\n        dot6(V_STEM + 4u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 5u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 6u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 7u * 6u, f0, f1, f2, f3, t0, t1),\n    ));\n    let h2 = fast_tanh4(wb.w[V_STEM_B + 2u] + vec4<f32>(\n        dot6(V_STEM + 8u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 9u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 10u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 11u * 6u, f0, f1, f2, f3, t0, t1),\n    ));\n    let h3 = fast_tanh4(wb.w[V_STEM_B + 3u] + vec4<f32>(\n        dot6(V_STEM + 12u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 13u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 14u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 15u * 6u, f0, f1, f2, f3, t0, t1),\n    ));",
+            "    let t0 = sanitize_h4(unpack4x8snorm(t_raw.x));\n    let t1 = sanitize_h4(unpack4x8snorm(t_raw.y));\n\n    let f0 = sanitize_h4(vec4<f32>(log(1.0 + raw_rgb.x), log(1.0 + raw_rgb.y), log(1.0 + raw_rgb.z), n.x));\n    let f1 = sanitize_h4(vec4<f32>(n.y, n.z, clamp(d_f16 * 0.01, 0.0, 1.0), rough));\n    let f2 = sanitize_h4(vec4<f32>(alb.x, alb.y, alb.z, clamp(mot_x * 0.0625, -1.0, 1.0)));\n    let is_sky = select(0.0, 1.0, d_f16 < 0.0);\n    let mat_flag = select(0.0, 1.0, (flags & (SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_SSS_SNOW | SURFACE_FLAG_CLEARCOAT_SHEEN)) != 0u);\n    let f3 = sanitize_h4(vec4<f32>(clamp(mot_y * 0.0625, -1.0, 1.0), luma_l, is_sky, mat_flag));\n\n    let h0 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 0u] + vec4<f32>(\n        dot6(V_STEM + 0u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 1u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 2u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 3u * 6u, f0, f1, f2, f3, t0, t1),\n    )));\n    let h1 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 1u] + vec4<f32>(\n        dot6(V_STEM + 4u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 5u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 6u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 7u * 6u, f0, f1, f2, f3, t0, t1),\n    )));\n    let h2 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 2u] + vec4<f32>(\n        dot6(V_STEM + 8u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 9u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 10u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 11u * 6u, f0, f1, f2, f3, t0, t1),\n    )));\n    let h3 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 3u] + vec4<f32>(\n        dot6(V_STEM + 12u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 13u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 14u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 15u * 6u, f0, f1, f2, f3, t0, t1),\n    )));",
+        ),
+        (
+            "    tile_h01[t_center] = pack_h8(hc.h0, hc.h1);\n    tile_h23[t_center] = pack_h8(hc.h2, hc.h3);",
+            "    tile_h0[t_center] = hc.h0;\n    tile_h1[t_center] = hc.h1;\n    tile_h2[t_center] = hc.h2;\n    tile_h3[t_center] = hc.h3;",
+        ),
+        (
+            "        tile_h01[t_halo] = pack_h8(hh.h0, hh.h1);\n        tile_h23[t_halo] = pack_h8(hh.h2, hh.h3);",
+            "        tile_h0[t_halo] = hh.h0;\n        tile_h1[t_halo] = hh.h1;\n        tile_h2[t_halo] = hh.h2;\n        tile_h3[t_halo] = hh.h3;",
+        ),
+        (
+            "            let p01 = tile_h01[nidx];\n            let p23 = tile_h23[nidx];\n            let tb = V_DW + (dy * 3u + dx) * 4u;\n            d0 = fma(unpack_h4_lo(p01), wb.w[tb + 0u], d0);\n            d1 = fma(unpack_h4_hi(p01), wb.w[tb + 1u], d1);\n            d2 = fma(unpack_h4_lo(p23), wb.w[tb + 2u], d2);\n            d3 = fma(unpack_h4_hi(p23), wb.w[tb + 3u], d3);\n        }\n    }\n    var h0 = hc.h0 + fast_silu4(d0);\n    var h1 = hc.h1 + fast_silu4(d1);\n    var h2 = hc.h2 + fast_silu4(d2);\n    var h3 = hc.h3 + fast_silu4(d3);",
+            "            let tb = V_DW + (dy * 3u + dx) * 4u;\n            d0 = fma(vec4<f32>(tile_h0[nidx]), wb.w[tb + 0u], d0);\n            d1 = fma(vec4<f32>(tile_h1[nidx]), wb.w[tb + 1u], d1);\n            d2 = fma(vec4<f32>(tile_h2[nidx]), wb.w[tb + 2u], d2);\n            d3 = fma(vec4<f32>(tile_h3[nidx]), wb.w[tb + 3u], d3);\n        }\n    }\n    var h0 = sanitize_h4(vec4<f32>(hc.h0) + fast_silu4(d0));\n    var h1 = sanitize_h4(vec4<f32>(hc.h1) + fast_silu4(d1));\n    var h2 = sanitize_h4(vec4<f32>(hc.h2) + fast_silu4(d2));\n    var h3 = sanitize_h4(vec4<f32>(hc.h3) + fast_silu4(d3));",
+        ),
+        (
+            "        h0 = h0 + fast_silu4(fma(g0, p0, b0));\n        h1 = h1 + fast_silu4(fma(g1, p1, b1));\n        h2 = h2 + fast_silu4(fma(g2, p2, b2));\n        h3 = h3 + fast_silu4(fma(g3, p3, b3));",
+            "        h0 = sanitize_h4(vec4<f32>(h0) + fast_silu4(fma(g0, p0, b0)));\n        h1 = sanitize_h4(vec4<f32>(h1) + fast_silu4(fma(g1, p1, b1)));\n        h2 = sanitize_h4(vec4<f32>(h2) + fast_silu4(fma(g2, p2, b2)));\n        h3 = sanitize_h4(vec4<f32>(h3) + fast_silu4(fma(g3, p3, b3)));",
+        ),
+        (
+            "    let t_prev0 = unpack4x8snorm(prev_t_raw.x);\n    let t_prev1 = unpack4x8snorm(prev_t_raw.y);\n    let tg0 = wb.w[V_TGATE_B + 0u] + vec4<f32>(\n        dot6(V_TGATE + 0u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 1u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 2u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 3u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n    );\n    let tg1 = wb.w[V_TGATE_B + 1u] + vec4<f32>(\n        dot6(V_TGATE + 4u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 5u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 6u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 7u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n    );\n    let tc0 = wb.w[V_TGATE_B + 2u] + vec4<f32>(\n        dot6(V_TGATE + 8u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 9u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 10u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 11u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n    );\n    let tc1 = wb.w[V_TGATE_B + 3u] + vec4<f32>(\n        dot6(V_TGATE + 12u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 13u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 14u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n        dot6(V_TGATE + 15u * 6u, h0, h1, h2, h3, t_prev0, t_prev1),\n    );",
+            "    let t_prev0 = unpack4x8snorm(prev_t_raw.x);\n    let t_prev1 = unpack4x8snorm(prev_t_raw.y);\n    let tp0_h = sanitize_h4(t_prev0);\n    let tp1_h = sanitize_h4(t_prev1);\n    let tg0 = wb.w[V_TGATE_B + 0u] + vec4<f32>(\n        dot6(V_TGATE + 0u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 1u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 2u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 3u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n    );\n    let tg1 = wb.w[V_TGATE_B + 1u] + vec4<f32>(\n        dot6(V_TGATE + 4u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 5u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 6u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 7u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n    );\n    let tc0 = wb.w[V_TGATE_B + 2u] + vec4<f32>(\n        dot6(V_TGATE + 8u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 9u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 10u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 11u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n    );\n    let tc1 = wb.w[V_TGATE_B + 3u] + vec4<f32>(\n        dot6(V_TGATE + 12u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 13u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 14u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n        dot6(V_TGATE + 15u * 6u, h0, h1, h2, h3, tp0_h, tp1_h),\n    );",
+        ),
+    ];
+    for (needle, repl) in pairs {
+        assert!(s.contains(needle), "missing f16 shader marker: {needle}");
+        s = s.replace(needle, repl);
+    }
+    s
+}
+
+/// Build the native `enable f16;` full-res (`scale = 1`) shader (`f16` workgroup/MLP I/O + `f32` accum).
+#[must_use]
+pub fn pixsoma_v2_fullres_f16_wgsl() -> String {
+    pixsoma_v2_apply_f16_kernel(&pixsoma_v2_fullres_wgsl())
+}
+
+/// Build the native `enable f16;` low-res Pass 1 (`scale = 2 | 4`) shader (`f16` workgroup/MLP I/O + `f32` accum).
+#[must_use]
+pub fn pixsoma_v2_lowres_f16_wgsl() -> String {
+    pixsoma_v2_apply_f16_kernel(&pixsoma_v2_lowres_wgsl())
+}
+
 /// Pass 2 full-resolution depth/normal-aware bilateral residual upsample shader for
 /// [`PixSomaV2Scale::Half`] (`2`) and [`PixSomaV2Scale::Quarter`] (`4`).
 /// Preserves bit-exact `SURFACE_FLAG_LOCKED_TEXT_OR_UI` (`0.000000` drift) and `lambda == 0.0`
@@ -5218,6 +5287,8 @@ pub struct PixSomaV2GpuRunner {
     lowres: Option<PixSomaV2LowResResources>,
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
+    pipeline_f16: Option<wgpu::ComputePipeline>,
+    use_f16: bool,
     bind_group_a: wgpu::BindGroup,
     bind_group_b: wgpu::BindGroup,
     pack_ext_uniform_buf: wgpu::Buffer,
@@ -5489,6 +5560,32 @@ impl PixSomaV2GpuRunner {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
+        let pipeline_f16 = device
+            .features()
+            .contains(wgpu::Features::SHADER_F16)
+            .then(|| {
+                let f16_wgsl = if is_lowres {
+                    pixsoma_v2_lowres_f16_wgsl()
+                } else {
+                    pixsoma_v2_fullres_f16_wgsl()
+                };
+                let f16_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(if is_lowres {
+                        "pixsoma_v2_lowres_f16_wgsl"
+                    } else {
+                        "pixsoma_v2_fullres_f16_wgsl"
+                    }),
+                    source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(f16_wgsl)),
+                });
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("pixsoma_v2_fused_tiny_f16_pipeline"),
+                    layout: Some(&layout),
+                    module: &f16_shader,
+                    entry_point: Some("main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    cache: None,
+                })
+            });
 
         let lowres = is_lowres.then(|| {
             let upsample_uniform_buf =
@@ -5733,6 +5830,8 @@ impl PixSomaV2GpuRunner {
             lowres,
             bgl,
             pipeline,
+            pipeline_f16,
+            use_f16: false,
             bind_group_a,
             bind_group_b,
             pack_ext_uniform_buf,
@@ -5742,6 +5841,34 @@ impl PixSomaV2GpuRunner {
             timing_queries,
             timing_resolve,
             timing_staging,
+        }
+    }
+
+    /// True if this device supports `wgpu::Features::SHADER_F16` and the native `f16` kernel compiled.
+    #[must_use]
+    pub fn has_native_f16(&self) -> bool {
+        self.pipeline_f16.is_some()
+    }
+
+    /// True if dispatches currently execute the native `enable f16;` kernel (`0 B` extra VRAM).
+    #[must_use]
+    pub fn is_f16_enabled(&self) -> bool {
+        self.use_f16 && self.pipeline_f16.is_some()
+    }
+
+    /// O(1) toggle between the native `f16` I/O + `f32` accum kernel and the pure-`f32` fallback.
+    /// Returns the resulting active `f16` state (`false` when `SHADER_F16` is unavailable).
+    pub fn set_f16_enabled(&mut self, enabled: bool) -> bool {
+        self.use_f16 = enabled && self.pipeline_f16.is_some();
+        self.use_f16
+    }
+
+    #[inline]
+    fn active_pipeline(&self) -> &wgpu::ComputePipeline {
+        if self.use_f16 {
+            self.pipeline_f16.as_ref().unwrap_or(&self.pipeline)
+        } else {
+            &self.pipeline
         }
     }
 
@@ -6203,7 +6330,7 @@ impl PixSomaV2GpuRunner {
                 label: Some("pixsoma_v2_lowres_pass_only"),
                 timestamp_writes: ts,
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(self.active_pipeline());
             pass.set_bind_group(0, bg, &[]);
             pass.dispatch_workgroups(self.low_w.div_ceil(16), self.low_h.div_ceil(8), 1);
         }
@@ -6246,7 +6373,7 @@ impl PixSomaV2GpuRunner {
                 label: Some("pixsoma_v2_lowres_pass_only"),
                 timestamp_writes,
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(self.active_pipeline());
             pass.set_bind_group(0, bg, &[]);
             pass.dispatch_workgroups(self.low_w.div_ceil(16), self.low_h.div_ceil(8), 1);
         }
@@ -6485,7 +6612,7 @@ impl PixSomaV2GpuRunner {
                 }),
                 timestamp_writes: ts_main,
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(self.active_pipeline());
             pass.set_bind_group(0, bg, &[]);
             pass.dispatch_workgroups(self.low_w.div_ceil(16), self.low_h.div_ceil(8), 1);
         }
@@ -12596,5 +12723,286 @@ fn main() {
             .filter(|p| p.iter().any(|&h| (h & 0x7C00) == 0x7C00))
             .count();
         assert_eq!(non_finite, 0);
+    }
+
+    #[test]
+    fn pixsoma_v2_f16_wgsl_naga_validate() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        for (name, src) in [
+            ("fullres_f16", pixsoma_v2_fullres_f16_wgsl()),
+            ("lowres_f16", pixsoma_v2_lowres_f16_wgsl()),
+        ] {
+            let module = wgpu::naga::front::wgsl::parse_str(&src)
+                .unwrap_or_else(|e| panic!("pixsoma_v2 {name} WGSL must parse cleanly: {e}"));
+            assert!(
+                Validator::new(ValidationFlags::all(), Capabilities::empty())
+                    .validate(&module)
+                    .is_err(),
+                "pixsoma_v2 {name} WGSL must be rejected when SHADER_FLOAT16 capability is absent"
+            );
+            Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16)
+                .validate(&module)
+                .unwrap_or_else(|e| {
+                    panic!("pixsoma_v2 {name} WGSL must validate with SHADER_FLOAT16: {e}")
+                });
+        }
+    }
+
+    #[test]
+    fn pixsoma_v2_native_f16_parity_high_radiance_and_1080p_bench() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        })) else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu
+            || !adapter.features().contains(wgpu::Features::SHADER_F16)
+        {
+            eprintln!(
+                "SKIP: adapter {} ({:?}) lacks native SHADER_F16",
+                info.name, info.device_type
+            );
+            return;
+        }
+        let mut required_features = wgpu::Features::SHADER_F16;
+        if adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            required_features |= wgpu::Features::TIMESTAMP_QUERY;
+        }
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("pixsoma_v2_f16_test_device"),
+            required_features,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            eprintln!("SKIP: failed to create SHADER_F16 device");
+            return;
+        };
+
+        let weights = PixSomaV2Weights::open_hdr_t4_trained();
+
+        // 1. Parity, high-radiance (>65,504 / NaN / Inf), locked-UI 0-LSB, lambda==0 identity, and 0 B VRAM delta.
+        let (w, h) = (64_u32, 64_u32);
+        let n = (w * h) as usize;
+        let mut hdr = Vec::with_capacity(n);
+        let mut surfs = Vec::with_capacity(n);
+        let mut locked_mask = vec![false; n];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) as usize;
+                let edge = if ((x / 8) + (y / 8)) % 2 == 0 { 0.85 } else { 0.18 };
+                let mut px = [
+                    edge + (x as f32 / w as f32) * 0.4,
+                    edge * 0.92 + (y as f32 / h as f32) * 0.25,
+                    edge * 1.08,
+                    1.0,
+                ];
+                let mut flags = 0_u32;
+                if y >= 8 && y < 20 && x >= 8 && x < 36 {
+                    flags |= SURFACE_FLAG_LOCKED_TEXT_OR_UI;
+                    locked_mask[idx] = true;
+                } else if y == 30 && x == 30 {
+                    px = [80_000.0, 70_000.0, 65_504.0, 1.0];
+                } else if y == 31 && x == 31 {
+                    px = [f32::NAN, f32::INFINITY, -12.0, 1.0];
+                } else if y > 40 {
+                    flags |= SURFACE_FLAG_SSS_SNOW;
+                }
+                hdr.push(px);
+                surfs.push(PixSomaV2SurfaceCompact::from_surface(&RaysHouseSurface {
+                    pos_depth: [0.0, 0.0, 0.0, if y < 6 { -1.0 } else { 6.0 + (y as f32) * 0.1 }],
+                    normal_roughness: [0.0, 0.85, 0.52, 0.35],
+                    albedo_metallic: [0.75, 0.78, 0.82, 0.0],
+                    motion_flags_id: [0.0, 0.0, f32::from_bits(flags), 0.0],
+                }));
+            }
+        }
+
+        for scale in [PixSomaV2Scale::Full, PixSomaV2Scale::Quarter] {
+            let mut r_f32 = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, scale);
+            let mut r_f16 = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, scale);
+            assert!(r_f16.has_native_f16());
+            assert!(
+                !r_f16.is_f16_enabled(),
+                "f16 I/O + f32 accum defaults off when M5 speedup <= 1.05x"
+            );
+            assert_eq!(r_f32.resident_vram_bytes(), r_f16.resident_vram_bytes());
+            assert!(!r_f32.set_f16_enabled(false));
+            assert!(r_f16.set_f16_enabled(true));
+            assert!(r_f16.is_f16_enabled());
+
+            // lambda == 0.0 bit-exact identity on f16 path.
+            r_f16.set_lambda(&queue, 0.0);
+            r_f16.upload_frame(&queue, &hdr, &surfs);
+            let _ = r_f16.dispatch_timed(&device, &queue);
+            let id_out = r_f16
+                .try_readback_output_hdr_f16(&device, &queue)
+                .expect("f16 identity readback");
+            for (i, &is_locked) in locked_mask.iter().enumerate() {
+                if is_locked {
+                    assert_eq!(id_out[i][0], f32_to_f16(hdr[i][0]));
+                    assert_eq!(id_out[i][1], f32_to_f16(hdr[i][1]));
+                    assert_eq!(id_out[i][2], f32_to_f16(hdr[i][2]));
+                }
+            }
+
+            // Active inference parity (lambda = 0.55) across 2 frames (exercising temporal GRU).
+            r_f32.reset_temporal(&queue);
+            r_f16.reset_temporal(&queue);
+            r_f32.set_lambda(&queue, 0.55);
+            r_f16.set_lambda(&queue, 0.55);
+            r_f32.upload_frame(&queue, &hdr, &surfs);
+            r_f16.upload_frame(&queue, &hdr, &surfs);
+            for _ in 0..2 {
+                let _ = r_f32.dispatch_timed(&device, &queue);
+                let _ = r_f16.dispatch_timed(&device, &queue);
+            }
+            let out32 = r_f32
+                .try_readback_output_hdr_f16(&device, &queue)
+                .expect("f32 readback");
+            let out16 = r_f16
+                .try_readback_output_hdr_f16(&device, &queue)
+                .expect("f16 readback");
+            let mut max_abs_err = 0.0_f32;
+            let mut max_rel_err = 0.0_f32;
+            let mut non_finite = 0usize;
+            for i in 0..n {
+                if out16[i].iter().any(|&b| (b & 0x7C00) == 0x7C00) {
+                    non_finite += 1;
+                }
+                if locked_mask[i] {
+                    assert_eq!(out16[i], out32[i], "locked UI pixel {i} must be bit-exact");
+                    continue;
+                }
+                for ch in 0..3 {
+                    let a = f16_to_f32(out32[i][ch]);
+                    let b = f16_to_f32(out16[i][ch]);
+                    let diff = (a - b).abs();
+                    if a < 10.0 {
+                        max_abs_err = max_abs_err.max(diff);
+                    }
+                    let denom = a.abs().max(1.0);
+                    max_rel_err = max_rel_err.max(diff / denom);
+                }
+            }
+            assert_eq!(non_finite, 0, "native f16 kernel produced non-finite output on {scale:?}");
+            assert!(
+                max_rel_err < 0.02,
+                "native f16 vs f32 max_rel_err={max_rel_err:.6} (max_abs={max_abs_err:.6}) on {scale:?}"
+            );
+            eprintln!(
+                "pixsoma_v2 f16 parity ({scale:?}): max_abs_err={max_abs_err:.6} max_rel_err={max_rel_err:.6} non_finite={non_finite}"
+            );
+        }
+
+        // 1b. High-intermediate valid-weight (<= 65,504) regression: opposing 20,000 * log(1+1000) (~138,157 > 65,504)
+        // cancels cleanly in f32 without f16 Inf - Inf = NaN overflow.
+        {
+            let mut hi_w = PixSomaV2Weights::open_hdr_t4_trained();
+            // Stem row 0, f0 dot: 20_000 * log(1+1000) - 20_000 * log(1+1000) + 0.25 * log(1+1000)
+            hi_w.vec4_data[0] = [20_000.0, -20_000.0, 0.25, 0.0];
+            // Head row 0 (V_HEAD = 316), h0 dot: large opposing valid weights canceling cleanly in f32.
+            hi_w.vec4_data[316] = [40_000.0, -40_000.0, 0.1, 0.0];
+            let (hw, hh) = (16_u32, 16_u32);
+            let hn = (hw * hh) as usize;
+            let hi_hdr = vec![[1000.0_f32, 1000.0, 1000.0, 1.0]; hn];
+            let hi_surfs = vec![
+                PixSomaV2SurfaceCompact::from_surface(&RaysHouseSurface {
+                    pos_depth: [0.0, 0.0, 0.0, 5.0],
+                    normal_roughness: [0.0, 1.0, 0.0, 0.3],
+                    albedo_metallic: [0.5, 0.5, 0.5, 0.0],
+                    motion_flags_id: [0.0, 0.0, f32::from_bits(SURFACE_FLAG_SSS_SNOW), 0.0],
+                });
+                hn
+            ];
+            let mut r32 = PixSomaV2GpuRunner::new_with_scale(&device, hw, hh, &hi_w, PixSomaV2Scale::Full);
+            let mut r16 = PixSomaV2GpuRunner::new_with_scale(&device, hw, hh, &hi_w, PixSomaV2Scale::Full);
+            r32.set_f16_enabled(false);
+            r16.set_f16_enabled(true);
+            r32.set_lambda(&queue, 0.5);
+            r16.set_lambda(&queue, 0.5);
+            r32.set_surprise_ramp(&queue, 0.04, 0.25, 1.0);
+            r16.set_surprise_ramp(&queue, 0.04, 0.25, 1.0);
+            r32.upload_frame(&queue, &hi_hdr, &hi_surfs);
+            r16.upload_frame(&queue, &hi_hdr, &hi_surfs);
+            let _ = r32.dispatch_timed(&device, &queue);
+            let _ = r16.dispatch_timed(&device, &queue);
+            let o32 = r32.try_readback_output_hdr_f16(&device, &queue).expect("hi f32");
+            let o16 = r16.try_readback_output_hdr_f16(&device, &queue).expect("hi f16");
+            let nf = o16.iter().filter(|p| p.iter().any(|&b| (b & 0x7C00) == 0x7C00)).count();
+            assert_eq!(nf, 0, "high-intermediate valid weights must produce 0 non-finite outputs");
+            for i in 0..hn {
+                for ch in 0..3 {
+                    let a = f16_to_f32(o32[i][ch]);
+                    let b = f16_to_f32(o16[i][ch]);
+                    let rel = (a - b).abs() / a.abs().max(1.0);
+                    assert!(
+                        rel < 0.02,
+                        "high-intermediate parity mismatch at px {i} ch {ch}: f32={a} f16={b} rel={rel}"
+                    );
+                }
+            }
+        }
+
+        // 2. Honest Apple M5 Metal 1080p p50 timing (Full + Quarter).
+        let (bw, bh) = (1920_u32, 1080_u32);
+        let bn = (bw * bh) as usize;
+        let bench_hdr: Vec<[u16; 4]> = (0..bn)
+            .map(|i| {
+                let x = (i % bw as usize) as u32;
+                let y = (i / bw as usize) as u32;
+                let v = if ((x / 8) + (y / 8)) % 2 == 0 { 0.80 } else { 0.20 };
+                [f32_to_f16(v), f32_to_f16(v * 0.95), f32_to_f16(v * 1.05), f32_to_f16(1.0)]
+            })
+            .collect();
+        let bench_surfs = vec![
+            PixSomaV2SurfaceCompact::from_surface(&RaysHouseSurface {
+                pos_depth: [0.0, 0.0, 0.0, 8.0],
+                normal_roughness: [0.0, 1.0, 0.0, 0.4],
+                albedo_metallic: [0.7, 0.7, 0.7, 0.0],
+                motion_flags_id: [0.0, 0.0, f32::from_bits(SURFACE_FLAG_SSS_SNOW), 0.0],
+            });
+            bn
+        ];
+        for scale in [PixSomaV2Scale::Full, PixSomaV2Scale::Quarter] {
+            let mut runner = PixSomaV2GpuRunner::new_with_scale(&device, bw, bh, &weights, scale);
+            runner.set_lambda(&queue, 0.55);
+            runner.set_surprise_ramp(&queue, 0.04, 0.25, 1.0); // force 100% active tiles to measure real compute
+            runner.upload_frame_f16(&queue, &bench_hdr, &bench_surfs);
+
+            let mut measure = |f16_on: bool| -> Option<f64> {
+                runner.set_f16_enabled(f16_on);
+                runner.reset_temporal(&queue);
+                for _ in 0..3 {
+                    let _ = runner.dispatch_timed(&device, &queue);
+                }
+                let mut times = Vec::with_capacity(9);
+                for _ in 0..9 {
+                    if let Some(ms) = runner.dispatch_timed(&device, &queue) {
+                        times.push(ms);
+                    }
+                }
+                if times.is_empty() {
+                    return None;
+                }
+                times.sort_by(f64::total_cmp);
+                Some(times[times.len() / 2])
+            };
+
+            if let (Some(ms32), Some(ms16)) = (measure(false), measure(true)) {
+                let speedup = ms32 / ms16.max(1e-6);
+                eprintln!(
+                    "pixsoma_v2 1080p M5 bench ({scale:?}, {}): f32_p50={ms32:.3}ms f16_p50={ms16:.3}ms speedup={speedup:.2}x",
+                    info.name
+                );
+            }
+        }
     }
 }
