@@ -1,20 +1,29 @@
-//! Hardware gamepad polling, dual-motor force feedback, and a virtual command queue.
+//! Hardware gamepad polling, dual-motor force feedback, a virtual command queue, and a
+//! deterministic bounded HID ring bridge (`HermitGamepadRingBridge`) for SexOS (`hermit`) and
+//! headless/embedded targets.
 //!
-//! On SexOS (target_os "hermit") only `RumbleEffect` is built: the host program owns input there.
-//!
-//! Provides `GilrsGamepadBridge::try_new_or_virtual` which automatically connects to host
-//! gamepad APIs or transparently enters virtual fallback mode for headless CI/tests.
+//! Provides `GilrsGamepadBridge::try_new_or_virtual` on desktop targets (connecting to host
+//! `gilrs` gamepad APIs or transparently entering virtual fallback mode) and
+//! `HermitGamepadRingBridge` (aliased as `GilrsGamepadBridge` on `target_os = "hermit"`) for
+//! deterministic OS HID ring ingestion with explicit overflow accounting.
 
+use crate::input_map::{GamepadAxisId, GamepadButtonId, InputEvent, InputServer};
 #[cfg(not(target_os = "hermit"))]
 use crate::KeyCode;
 #[cfg(not(target_os = "hermit"))]
-use crate::input_map::{GamepadAxisId, GamepadButtonId, InputEvent, InputServer, MouseButtonId};
+use crate::input_map::MouseButtonId;
 #[cfg(not(target_os = "hermit"))]
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks};
 #[cfg(not(target_os = "hermit"))]
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
+use std::collections::{BTreeMap, VecDeque};
 #[cfg(not(target_os = "hermit"))]
 use std::time::{Duration, Instant};
+
+/// Default bounded HID event ring capacity for [`HermitGamepadRingBridge`].
+pub const HERMIT_GAMEPAD_EVENT_RING_CAPACITY: usize = 256;
+/// Default bounded force-feedback rumble ring capacity for [`HermitGamepadRingBridge`].
+pub const HERMIT_GAMEPAD_RUMBLE_RING_CAPACITY: usize = 64;
 
 // Gilrs schedules force feedback in 50 ms ticks.
 #[cfg(not(target_os = "hermit"))]
@@ -47,6 +56,314 @@ impl RumbleEffect {
         }
     }
 }
+
+/// Explicit telemetry counters for [`HermitGamepadRingBridge`] (zero silent drops).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HermitGamepadRingStats {
+    pub events_pushed: u64,
+    pub events_drained: u64,
+    pub events_dropped_overflow: u64,
+    pub rumbles_queued: u64,
+    pub rumbles_popped: u64,
+    pub rumbles_dropped_overflow: u64,
+}
+
+/// Deterministic bounded gamepad HID ring bridge for SexOS (`target_os = "hermit"`) and
+/// host-driven input pipelines.
+///
+/// Accepts OS HID button/axis packets into a preallocated bounded FIFO ring, tracks connected
+/// pads and active force-feedback target, and exposes explicit overflow counters rather than
+/// silently dropping events or panicking.
+#[derive(Clone, Debug)]
+pub struct HermitGamepadRingBridge {
+    event_ring: VecDeque<InputEvent>,
+    event_capacity: usize,
+    rumble_ring: VecDeque<RumbleEffect>,
+    rumble_capacity: usize,
+    connected_pads_mask: u32,
+    active_pad: Option<u32>,
+    latest_buttons: BTreeMap<(u32, GamepadButtonId), (bool, f32)>,
+    latest_axes: BTreeMap<(u32, GamepadAxisId), f32>,
+    overflow_resync_needed: bool,
+    stats: HermitGamepadRingStats,
+}
+
+impl Default for HermitGamepadRingBridge {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HermitGamepadRingBridge {
+    /// Create a bounded HID gamepad ring bridge with default capacities (256 events / 64 rumbles).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_capacities(
+            HERMIT_GAMEPAD_EVENT_RING_CAPACITY,
+            HERMIT_GAMEPAD_RUMBLE_RING_CAPACITY,
+        )
+    }
+
+    /// Create a bounded HID gamepad ring bridge with explicit event and rumble capacities.
+    #[must_use]
+    pub fn with_capacities(event_capacity: usize, rumble_capacity: usize) -> Self {
+        let ev_cap = event_capacity.max(1);
+        let rm_cap = rumble_capacity.max(1);
+        Self {
+            event_ring: VecDeque::with_capacity(ev_cap),
+            event_capacity: ev_cap,
+            rumble_ring: VecDeque::with_capacity(rm_cap),
+            rumble_capacity: rm_cap,
+            connected_pads_mask: 0,
+            active_pad: None,
+            latest_buttons: BTreeMap::new(),
+            latest_axes: BTreeMap::new(),
+            overflow_resync_needed: false,
+            stats: HermitGamepadRingStats::default(),
+        }
+    }
+
+    /// Compatibility constructor matching desktop `GilrsGamepadBridge::try_new_or_virtual`.
+    #[must_use]
+    pub fn try_new_or_virtual() -> Self {
+        Self::new()
+    }
+
+    /// Compatibility constructor matching desktop `GilrsGamepadBridge::new_virtual`.
+    #[must_use]
+    pub fn new_virtual() -> Self {
+        Self::new()
+    }
+
+    /// Whether any OS HID pad is currently marked connected.
+    #[must_use]
+    pub fn is_hardware(&self) -> bool {
+        self.connected_pads_mask != 0
+    }
+
+    /// Whether no OS HID pad is currently connected.
+    #[must_use]
+    pub fn is_virtual(&self) -> bool {
+        self.connected_pads_mask == 0
+    }
+
+    /// Mark a pad (`0..32`) connected or disconnected from the OS HID subsystem.
+    pub fn set_pad_connected(&mut self, pad: u32, connected: bool) {
+        if pad < 32 {
+            let bit = 1u32 << pad;
+            if connected {
+                self.connected_pads_mask |= bit;
+            } else {
+                self.connected_pads_mask &= !bit;
+                if self.active_pad == Some(pad) {
+                    self.active_pad = None;
+                }
+            }
+        }
+    }
+
+    /// Whether `pad` is currently connected.
+    #[must_use]
+    pub fn is_pad_connected(&self, pad: u32) -> bool {
+        pad < 32 && (self.connected_pads_mask & (1u32 << pad)) != 0
+    }
+
+    /// Push a raw [`InputEvent`] into the bounded HID ring.
+    ///
+    /// Returns `true` if enqueued without eviction, or `false` if the oldest unread event was
+    /// evicted to preserve bounded memory (incrementing `stats.events_dropped_overflow`).
+    pub fn push_hid_event(&mut self, event: InputEvent) -> bool {
+        match event {
+            InputEvent::GamepadButton {
+                pad,
+                button,
+                pressed,
+                strength,
+            } => {
+                let clamped = if strength.is_finite() {
+                    strength.clamp(0.0, 1.0)
+                } else if pressed {
+                    1.0
+                } else {
+                    0.0
+                };
+                self.latest_buttons.insert((pad, button), (pressed, clamped));
+                if pressed && clamped >= 0.5 {
+                    self.set_pad_connected(pad, true);
+                    self.active_pad = Some(pad);
+                }
+            }
+            InputEvent::GamepadAxis { pad, axis, value } => {
+                let sanitized = if value.is_finite() {
+                    value.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
+                self.latest_axes.insert((pad, axis), sanitized);
+                let actuated = match axis {
+                    GamepadAxisId::LeftZ | GamepadAxisId::RightZ => sanitized > 0.35,
+                    GamepadAxisId::Unknown(_) => false,
+                    _ => sanitized.abs() > 0.35,
+                };
+                if actuated {
+                    self.set_pad_connected(pad, true);
+                    self.active_pad = Some(pad);
+                }
+            }
+            _ => {}
+        }
+
+        let mut no_drop = true;
+        if self.event_ring.len() >= self.event_capacity {
+            self.event_ring.pop_front();
+            self.stats.events_dropped_overflow += 1;
+            self.overflow_resync_needed = true;
+            no_drop = false;
+        }
+        self.event_ring.push_back(event);
+        self.stats.events_pushed += 1;
+        no_drop
+    }
+
+    /// Push a sanitized OS HID gamepad button event into the bounded ring.
+    pub fn push_hid_button(
+        &mut self,
+        pad: u32,
+        button: GamepadButtonId,
+        pressed: bool,
+        strength: f32,
+    ) -> bool {
+        let clamped_strength = if strength.is_finite() {
+            strength.clamp(0.0, 1.0)
+        } else if pressed {
+            1.0
+        } else {
+            0.0
+        };
+        self.push_hid_event(InputEvent::GamepadButton {
+            pad,
+            button,
+            pressed,
+            strength: clamped_strength,
+        })
+    }
+
+    /// Push a sanitized OS HID gamepad axis sample (`-1.0..=1.0`, non-finite -> `0.0`).
+    pub fn push_hid_axis(&mut self, pad: u32, axis: GamepadAxisId, value: f32) -> bool {
+        let sanitized = if value.is_finite() {
+            value.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        self.push_hid_event(InputEvent::GamepadAxis {
+            pad,
+            axis,
+            value: sanitized,
+        })
+    }
+
+    /// Alias for [`Self::push_hid_event`] matching `GilrsGamepadBridge::inject_virtual_event`.
+    pub fn inject_virtual_event(&mut self, event: InputEvent) {
+        let _ = self.push_hid_event(event);
+    }
+
+    /// Drain all queued HID events into `InputServer`, returning the number of drained events.
+    ///
+    /// If ring overflow evicted older events since the previous poll, replays the authoritative
+    /// latest state of every tracked button and axis afterwards so `InputServer` can never stay
+    /// stuck pressed or tilted.
+    pub fn poll_events(&mut self, server: &mut InputServer) -> usize {
+        let mut count = 0usize;
+        while let Some(ev) = self.event_ring.pop_front() {
+            server.feed_event(ev);
+            count += 1;
+        }
+        if self.overflow_resync_needed {
+            self.overflow_resync_needed = false;
+            for (&(pad, button), &(pressed, strength)) in &self.latest_buttons {
+                server.feed_event(InputEvent::GamepadButton {
+                    pad,
+                    button,
+                    pressed,
+                    strength,
+                });
+            }
+            for (&(pad, axis), &value) in &self.latest_axes {
+                server.feed_event(InputEvent::GamepadAxis { pad, axis, value });
+            }
+        }
+        self.stats.events_drained += count as u64;
+        count
+    }
+
+    /// Advance `InputServer` frame and drain all queued HID events.
+    pub fn begin_frame_and_poll(&mut self, server: &mut InputServer) -> usize {
+        server.begin_frame();
+        self.poll_events(server)
+    }
+
+    /// Queue a bounded force-feedback rumble command for the OS HID writer.
+    ///
+    /// Returns `true` if queued without overflow, or `false` if the oldest unread rumble was
+    /// evicted (incrementing `stats.rumbles_dropped_overflow`).
+    pub fn queue_rumble(&mut self, effect: RumbleEffect) -> bool {
+        let mut no_drop = true;
+        if self.rumble_ring.len() >= self.rumble_capacity {
+            self.rumble_ring.pop_front();
+            self.stats.rumbles_dropped_overflow += 1;
+            no_drop = false;
+        }
+        self.rumble_ring.push_back(effect);
+        self.stats.rumbles_queued += 1;
+        no_drop
+    }
+
+    /// Pop the next pending force-feedback rumble command for OS HID dispatch.
+    pub fn pop_rumble(&mut self) -> Option<RumbleEffect> {
+        let popped = self.rumble_ring.pop_front();
+        if popped.is_some() {
+            self.stats.rumbles_popped += 1;
+        }
+        popped
+    }
+
+    /// Number of pending rumble commands in the ring.
+    #[must_use]
+    pub fn pending_rumble_count(&self) -> usize {
+        self.rumble_ring.len()
+    }
+
+    /// Number of pending unread HID events in the ring.
+    #[must_use]
+    pub fn pending_event_count(&self) -> usize {
+        self.event_ring.len()
+    }
+
+    /// Clear all pending rumble commands.
+    pub fn clear_rumble(&mut self) {
+        self.rumble_ring.clear();
+    }
+
+    /// Last actuated connected pad eligible for force feedback.
+    #[must_use]
+    pub fn active_force_feedback_pad(&self) -> Option<u32> {
+        self.active_pad.filter(|&pad| self.is_pad_connected(pad))
+    }
+
+    /// Clear the active pad (e.g., on focus loss).
+    pub fn release_active_gamepad(&mut self) {
+        self.active_pad = None;
+    }
+
+    /// Snapshot of explicit ring counters (pushed, drained, overflow drops).
+    #[must_use]
+    pub fn stats(&self) -> HermitGamepadRingStats {
+        self.stats
+    }
+}
+
+#[cfg(target_os = "hermit")]
+pub type GilrsGamepadBridge = HermitGamepadRingBridge;
 
 #[cfg(not(target_os = "hermit"))]
 /// Hardware gamepad polling hub with live `gilrs` support and headless virtual simulation.
@@ -645,6 +962,94 @@ mod tests {
         assert_eq!(
             map_gilrs_axis(Axis::RightStickX),
             GamepadAxisId::RightStickX
+        );
+    }
+}
+
+#[cfg(test)]
+mod hermit_ring_tests {
+    use super::*;
+
+    #[test]
+    fn hermit_gamepad_ring_ingests_hid_events_sanitizes_axes_and_tracks_active_pad() {
+        let mut ring = HermitGamepadRingBridge::new();
+        let mut server = InputServer::default();
+
+        assert!(ring.is_virtual());
+        assert_eq!(ring.active_force_feedback_pad(), None);
+
+        assert!(ring.push_hid_button(2, GamepadButtonId::South, true, 1.0));
+        assert!(ring.push_hid_axis(2, GamepadAxisId::LeftStickX, f32::NAN));
+        assert!(ring.push_hid_axis(2, GamepadAxisId::LeftStickY, 2.5));
+        assert!(ring.is_hardware());
+        assert!(ring.is_pad_connected(2));
+        assert_eq!(ring.active_force_feedback_pad(), Some(2));
+        assert_eq!(ring.pending_event_count(), 3);
+
+        let drained = ring.poll_events(&mut server);
+        assert_eq!(drained, 3);
+        assert!(server.is_action_pressed("ui_accept"));
+        assert_eq!(ring.stats().events_pushed, 3);
+        assert_eq!(ring.stats().events_drained, 3);
+        assert_eq!(ring.stats().events_dropped_overflow, 0);
+
+        ring.set_pad_connected(2, false);
+        assert_eq!(ring.active_force_feedback_pad(), None);
+        assert!(ring.is_virtual());
+    }
+
+    #[test]
+    fn hermit_gamepad_ring_overflow_accounting_never_silently_drops() {
+        let mut ring = HermitGamepadRingBridge::with_capacities(2, 2);
+        assert!(ring.push_hid_button(0, GamepadButtonId::South, true, 1.0));
+        assert!(ring.push_hid_button(0, GamepadButtonId::East, true, 1.0));
+        // Third push overflows capacity 2, evicting oldest and recording exact drop count
+        assert!(!ring.push_hid_button(0, GamepadButtonId::North, true, 1.0));
+        assert_eq!(ring.pending_event_count(), 2);
+        assert_eq!(ring.stats().events_dropped_overflow, 1);
+
+        let r0 = RumbleEffect::new(0, 0.2, 0.1, 50);
+        let r1 = RumbleEffect::new(0, 0.5, 0.4, 100);
+        let r2 = RumbleEffect::new(0, 0.9, 0.8, 150);
+        assert!(ring.queue_rumble(r0));
+        assert!(ring.queue_rumble(r1));
+        assert!(!ring.queue_rumble(r2));
+        assert_eq!(ring.stats().rumbles_dropped_overflow, 1);
+        assert_eq!(ring.pop_rumble(), Some(r1));
+        assert_eq!(ring.pop_rumble(), Some(r2));
+        assert_eq!(ring.pop_rumble(), None);
+        assert_eq!(ring.stats().rumbles_popped, 2);
+    }
+
+    #[test]
+    fn hermit_gamepad_ring_overflow_resyncs_authoritative_state_without_stuck_controls() {
+        let mut ring = HermitGamepadRingBridge::with_capacities(2, 2);
+        let mut server = InputServer::default();
+
+        // Frame 1: hold South (ui_accept) and tilt LeftStickX right (+1.0)
+        assert!(ring.push_hid_button(0, GamepadButtonId::South, true, 1.0));
+        assert!(ring.push_hid_axis(0, GamepadAxisId::LeftStickX, 1.0));
+        ring.begin_frame_and_poll(&mut server);
+        assert!(server.is_action_pressed("ui_accept"));
+        assert!(server.get_axis("ui_left", "ui_right") > 0.5);
+
+        // Frame 2: release South and center LeftStickX, then overflow the ring so both events
+        // are evicted before poll_events runs.
+        assert!(ring.push_hid_button(0, GamepadButtonId::South, false, 0.0));
+        assert!(ring.push_hid_axis(0, GamepadAxisId::LeftStickX, 0.0));
+        assert!(!ring.push_hid_button(0, GamepadButtonId::North, true, 1.0));
+        assert!(!ring.push_hid_button(0, GamepadButtonId::West, true, 1.0));
+        assert_eq!(ring.stats().events_dropped_overflow, 2);
+
+        ring.begin_frame_and_poll(&mut server);
+        assert!(
+            !server.is_action_pressed("ui_accept"),
+            "evicted button release must not leave ui_accept stuck pressed"
+        );
+        assert_eq!(
+            server.get_axis("ui_left", "ui_right"),
+            0.0,
+            "evicted axis neutral must not leave stick stuck tilted"
         );
     }
 }
