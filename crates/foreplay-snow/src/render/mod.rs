@@ -292,6 +292,134 @@ struct Targets {
     resolve: wgpu::BindGroup,
 }
 
+#[derive(Debug)]
+pub(crate) struct FrameScratch {
+    lump_buckets: Box<[Vec<Inst>; 7 * SHAPES]>,
+    grains: Vec<Pt>,
+    mist: Vec<Pt>,
+    flow: Vec<Pt>,
+    mats: Vec<Mat>,
+    splats: Vec<Inst>,
+    spans: Vec<(MeshId, Range<u32>)>,
+    tile_todo: Vec<usize>,
+    height_todo: Vec<usize>,
+    tile_runs: Vec<(usize, usize)>,
+    height_runs: Vec<[u32; 4]>,
+}
+impl FrameScratch {
+    pub(crate) fn new() -> Self {
+        Self {
+            lump_buckets: Box::new(std::array::from_fn(|_| Vec::new())),
+            grains: Vec::new(),
+            mist: Vec::new(),
+            flow: Vec::new(),
+            mats: Vec::new(),
+            splats: Vec::new(),
+            spans: Vec::new(),
+            tile_todo: Vec::new(),
+            height_todo: Vec::new(),
+            tile_runs: Vec::new(),
+            height_runs: Vec::new(),
+        }
+    }
+    /// Pack lumps into persistent per-(LOD, shape) buckets without per-frame heap allocations.
+    pub(crate) fn pack_lumps(
+        &mut self,
+        s: &Snow,
+        eye: Vec3,
+        near: (Vec3, f32),
+        sun: Vec3,
+        shadow: [u32; 2],
+        pl: &[Vec4; 6],
+        pix: f32,
+    ) {
+        for b in self.lump_buckets.iter_mut() {
+            b.clear();
+        }
+        let (near_t, far_t) = (
+            near.1 / shadow[0] as f32 * 1.6,
+            24.0 / shadow[1] as f32 * 1.4,
+        );
+        let near_ext = near.1 * 1.42;
+        for p in &s.d.l {
+            let k = p.shape as usize;
+            if k >= SHAPES {
+                continue;
+            }
+            let c = Vec3::new(p.x.x, p.x.y, p.x.z);
+            let i = Inst {
+                pr: [c.x, c.y, c.z, p.r],
+                q: p.q,
+                s: [1.0, p.plate, 1.0, p.tone],
+            };
+            let r = p.r * 1.5;
+            let dist = c.distance(eye) + 1e-3;
+            let r_pix = r * pix;
+            let l = if r_pix > 30.0 * dist {
+                0
+            } else if r_pix > 9.0 * dist {
+                1
+            } else {
+                2
+            };
+            if r_pix > 0.35 * dist && sees(pl, c, r) {
+                self.lump_buckets[l * SHAPES + k].push(i);
+            }
+            if r > near_t {
+                let d = c - near.0;
+                let t = d.dot(sun);
+                let lim = near_ext + r;
+                if d.length_squared() - t * t < lim * lim {
+                    self.lump_buckets[(3 + l) * SHAPES + k].push(i);
+                }
+            }
+            if r > far_t {
+                self.lump_buckets[6 * SHAPES + k].push(i);
+            }
+        }
+    }
+    /// Pack grains, mist puffs, and flowing MPM particles into persistent scratch buffers.
+    pub(crate) fn pack_powder(&mut self, s: &Snow) {
+        let mut grains = std::mem::take(&mut self.grains);
+        let mut mist = std::mem::take(&mut self.mist);
+        grains.clear();
+        mist.clear();
+        if grains.capacity() < s.d.g.len() {
+            grains.reserve(s.d.g.len());
+        }
+        for p in &s.d.g {
+            if p.mist {
+                let (r, o) = p.puff();
+                mist.push(Pt {
+                    a: [p.x.x, p.x.y, p.x.z, r],
+                    b: [p.v.x, p.v.y, p.v.z, o],
+                });
+            } else {
+                grains.push(Pt {
+                    a: [p.x.x, p.x.y, p.x.z, p.r],
+                    b: [p.v.x, p.v.y, p.v.z, 1.0],
+                });
+            }
+        }
+        self.grains = grains;
+        self.mist = mist;
+        let mut flow = std::mem::take(&mut self.flow);
+        flow.clear();
+        let total_flow = s.flowing();
+        if flow.capacity() < total_flow {
+            flow.reserve(total_flow);
+        }
+        for b in &s.b {
+            let r = b.dx * 0.5;
+            flow.extend(b.p.iter().map(|p| Pt {
+                a: [p.x.x, p.x.y, p.x.z, r],
+                b: [p.v.x, p.v.y, p.v.z, p.dens],
+            }));
+        }
+        self.flow = flow;
+    }
+}
+
 pub struct Renderer {
     pub dev: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -336,6 +464,7 @@ pub struct Renderer {
     far_vp: Mat4,
     frame: u64,
     scratch: Vec<u8>,
+    frame_scratch: FrameScratch,
 }
 impl std::fmt::Debug for Renderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -960,6 +1089,7 @@ impl Renderer {
             far_vp: Mat4::IDENTITY,
             frame: 0,
             scratch: vec![],
+            frame_scratch: FrameScratch::new(),
             dev,
             queue,
             look,
@@ -1253,13 +1383,14 @@ impl Renderer {
 
     // ---- per frame ----
     /// Bring snow that moved to the graphics card, tile by tile: what moved first, then a share of the rest.
-    /// Returns horizontal tile runs `[x, y, w, h]` whose height changed (dirty level != 2).
-    fn upload_ground(&mut self, s: &mut Snow) -> Vec<[u32; 4]> {
+    /// Populates `self.frame_scratch.height_runs` with horizontal tile runs `[x, y, w, h]` whose height changed (dirty level != 2).
+    fn upload_ground(&mut self, s: &mut Snow) {
         let nt = s.f.g.nt;
         let gn = s.f.g.gn;
         let all = s.f.dirty.iter().filter(|d| **d != 0).count();
         let whole = all * 2 > nt * nt;
-        let mut todo: Vec<usize> = vec![];
+        self.frame_scratch.tile_todo.clear();
+        self.frame_scratch.height_runs.clear();
         for lv in [1, 3, 2] {
             let max = if whole || lv != 2 {
                 usize::MAX
@@ -1270,41 +1401,53 @@ impl Renderer {
             for q in 0..nt * nt {
                 let t = (self.tile_at + q) % (nt * nt);
                 if n < max && s.f.dirty[t] == lv {
-                    todo.push(t);
+                    self.frame_scratch.tile_todo.push(t);
                     n += 1;
                 }
             }
         }
-        if todo.is_empty() {
-            return vec![];
+        if self.frame_scratch.tile_todo.is_empty() {
+            return;
         }
-        self.tile_at = todo.last().map_or(0, |t| t + 1) % (nt * nt);
-        let mut height_todo: Vec<usize> = vec![];
-        for &t in &todo {
+        self.tile_at = self.frame_scratch.tile_todo.last().map_or(0, |t| t + 1) % (nt * nt);
+        self.frame_scratch.height_todo.clear();
+        for &t in &self.frame_scratch.tile_todo {
             if s.f.dirty[t] != 2 {
-                height_todo.push(t);
+                self.frame_scratch.height_todo.push(t);
             }
             s.f.used[t] |= (s.f.dirty[t] == 1) as u8;
             s.f.dirty[t] = 0;
         }
         // neighbouring tiles of a row travel together
-        let merge_runs = |mut tiles: Vec<usize>| -> Vec<(usize, usize)> {
+        fn merge_runs(tiles: &mut [usize], nt: usize, runs: &mut Vec<(usize, usize)>) {
             tiles.sort_unstable();
-            let mut runs: Vec<(usize, usize)> = vec![];
-            for t in tiles {
+            runs.clear();
+            for &t in tiles.iter() {
                 match runs.last_mut() {
                     Some((a, n)) if *a + *n == t && t % nt != 0 => *n += 1,
                     _ => runs.push((t, 1)),
                 }
             }
-            runs
-        };
-        let runs = merge_runs(todo);
-        let height_runs: Vec<[u32; 4]> = merge_runs(height_todo)
-            .into_iter()
-            .map(|(t, n)| [(t % nt * TILE) as u32, (t / nt * TILE) as u32, (n * TILE) as u32, TILE as u32])
-            .collect();
-        for (t, n) in runs {
+        }
+        merge_runs(
+            &mut self.frame_scratch.height_todo,
+            nt,
+            &mut self.frame_scratch.tile_runs,
+        );
+        for &(t, n) in &self.frame_scratch.tile_runs {
+            self.frame_scratch.height_runs.push([
+                (t % nt * TILE) as u32,
+                (t / nt * TILE) as u32,
+                (n * TILE) as u32,
+                TILE as u32,
+            ]);
+        }
+        merge_runs(
+            &mut self.frame_scratch.tile_todo,
+            nt,
+            &mut self.frame_scratch.tile_runs,
+        );
+        for &(t, n) in &self.frame_scratch.tile_runs {
             let (x, z, w) = (t % nt * TILE, t / nt * TILE, n * TILE);
             let put = |tx: &wgpu::Texture, b: &[u8], size: usize| {
                 let origin = wgpu::Origin3d {
@@ -1353,74 +1496,31 @@ impl Renderer {
             }
             put(&self.snow, &self.scratch, 8);
         }
-        height_runs
     }
     /// Deal the lumps out per camera: only those it can see, each as fine as its size on screen asks for.
     fn deal_lumps(&mut self, s: &Snow, f: &Frame, pl: &[Vec4; 6], pix: f32) {
-        let mut out: Vec<Vec<Inst>> = vec![vec![]; 7 * SHAPES];
-        let (near_t, far_t) = (
-            f.near.1 / self.look.shadow[0] as f32 * 1.6,
-            24.0 / self.look.shadow[1] as f32 * 1.4,
+        self.frame_scratch.pack_lumps(
+            s,
+            f.eye,
+            f.near,
+            self.light.sun,
+            self.look.shadow,
+            pl,
+            pix,
         );
-        for p in &s.d.l {
-            let k = p.shape as usize;
-            let c = Vec3::new(p.x.x, p.x.y, p.x.z);
-            let i = Inst {
-                pr: [c.x, c.y, c.z, p.r],
-                q: p.q,
-                s: [1.0, p.plate, 1.0, p.tone],
-            };
-            let r = p.r * 1.5;
-            let size = r * pix / (c.distance(f.eye) + 1e-3);
-            let l = if size > 30.0 {
-                0
-            } else if size > 9.0 {
-                1
-            } else {
-                2
-            };
-            if size > 0.35 && sees(pl, c, r) {
-                out[l * SHAPES + k].push(i);
-            }
-            if r > near_t {
-                let d = c - f.near.0;
-                let t = d.dot(self.light.sun);
-                if d.length_squared() - t * t < (f.near.1 * 1.42 + r).powi(2) {
-                    out[(3 + l) * SHAPES + k].push(i);
-                }
-            }
-            if r > far_t {
-                out[6 * SHAPES + k].push(i);
-            }
-        }
-        for (p, a) in self.lump_pools.iter_mut().zip(&out) {
+        for (p, a) in self
+            .lump_pools
+            .iter_mut()
+            .zip(self.frame_scratch.lump_buckets.iter())
+        {
             p.put(&self.queue, a);
         }
     }
     fn deal_powder(&mut self, s: &Snow) {
-        let (mut grains, mut mist) = (Vec::with_capacity(s.d.g.len()), vec![]);
-        for p in &s.d.g {
-            let a = |r: f32, b: f32| Pt {
-                a: [p.x.x, p.x.y, p.x.z, r],
-                b: [p.v.x, p.v.y, p.v.z, b],
-            };
-            if p.mist {
-                let (r, o) = p.puff();
-                mist.push(a(r, o));
-            } else {
-                grains.push(a(p.r, 1.0));
-            }
-        }
-        self.grains.put(&self.queue, &grains);
-        self.mist.put(&self.queue, &mist);
-        let mut flow = Vec::with_capacity(s.flowing());
-        for b in &s.b {
-            flow.extend(b.p.iter().map(|p| Pt {
-                a: [p.x.x, p.x.y, p.x.z, b.dx * 0.5],
-                b: [p.v.x, p.v.y, p.v.z, p.dens],
-            }));
-        }
-        self.flow.put(&self.queue, &flow);
+        self.frame_scratch.pack_powder(s);
+        self.grains.put(&self.queue, &self.frame_scratch.grains);
+        self.mist.put(&self.queue, &self.frame_scratch.mist);
+        self.flow.put(&self.queue, &self.frame_scratch.flow);
     }
     /// View and projection of a sun camera, snapped to whole texels so shadow edges do not crawl.
     fn sun_cam(&self, c: Vec3, ext: f32, size: u32) -> Mat4 {
@@ -1535,7 +1635,7 @@ impl Renderer {
     /// Draw one frame of `snow` into `out`, `w` by `h` pixels.
     pub fn render(&mut self, snow: &mut Snow, f: &Frame, out: &wgpu::TextureView, w: u32, h: u32) {
         self.targets(w, h);
-        let dirty_runs = self.upload_ground(snow);
+        self.upload_ground(snow);
         let (zn, zf) = (0.03, 700.0);
         let aspect = w as f32 / h as f32;
         let view = Mat4::from_rotation_translation(f.turn, f.eye).inverse();
@@ -1588,46 +1688,54 @@ impl Renderer {
                 .write_buffer(&self.bones, 0, cast_slice(&f.bones));
         }
         // materials: rings, stands, lumps, splats, ice, then the draws
-        let mut mats: Vec<Mat> = vec![];
+        self.frame_scratch.mats.clear();
         for l in 0..self.rings.len() {
             let s = self.look.ground.0 * (1 << l) as f32;
             let c = |a: f32| (a / (2.0 * s)).round() * 2.0 * s;
-            mats.push(Mat {
+            self.frame_scratch.mats.push(Mat {
                 grid: Vec4::new(c(f.eye.x), c(f.eye.z), s, self.look.ground.1 as f32),
                 ..Zeroable::zeroed()
             });
         }
-        let stand0 = mats.len();
-        mats.extend(self.stands.iter().map(|s| s.mat));
-        let lump0 = mats.len();
-        mats.extend([
+        let stand0 = self.frame_scratch.mats.len();
+        self.frame_scratch
+            .mats
+            .extend(self.stands.iter().map(|s| s.mat));
+        let lump0 = self.frame_scratch.mats.len();
+        self.frame_scratch.mats.extend([
             Mat::snow(0.24, 0.30, 1.0, self.look.sink),
             Mat::snow(0.30, 0.22, 1.0, 0.0),
             Mat::snow(0.0, 0.0, 0.0, 0.0),
         ]);
-        let draw0 = mats.len();
-        mats.extend(f.draws.iter().take(MATS as usize - draw0).map(|d| d.mat));
+        let draw0 = self.frame_scratch.mats.len();
+        self.frame_scratch
+            .mats
+            .extend(f.draws.iter().take(MATS as usize - draw0).map(|d| d.mat));
         self.scratch.clear();
-        self.scratch.resize(mats.len() * self.mat_step as usize, 0);
-        for (c, m) in self.scratch.chunks_mut(self.mat_step as usize).zip(&mats) {
+        self.scratch
+            .resize(self.frame_scratch.mats.len() * self.mat_step as usize, 0);
+        for (c, m) in self
+            .scratch
+            .chunks_mut(self.mat_step as usize)
+            .zip(&self.frame_scratch.mats)
+        {
             c[..size_of::<Mat>()].copy_from_slice(bytes_of(m));
         }
         self.queue.write_buffer(&self.mats, 0, &self.scratch);
-        let mut splats: Vec<Inst> = vec![];
-        let spans: Vec<(MeshId, Range<u32>)> = f
-            .splats
-            .iter()
-            .map(|(m, a)| {
-                let o = splats.len() as u32;
-                splats.extend_from_slice(a);
-                (*m, o..splats.len() as u32)
-            })
-            .collect();
-        self.splat_pool.put(&self.queue, &splats);
+        self.frame_scratch.splats.clear();
+        self.frame_scratch.spans.clear();
+        for (m, a) in &f.splats {
+            let o = self.frame_scratch.splats.len() as u32;
+            self.frame_scratch.splats.extend_from_slice(a);
+            self.frame_scratch
+                .spans
+                .push((*m, o..self.frame_scratch.splats.len() as u32));
+        }
+        self.splat_pool.put(&self.queue, &self.frame_scratch.splats);
 
         let Some(tg) = &self.t else { return };
         let lens = Vec4::new(zn, zf, 1.0 / proj.x_axis.x, 1.0 / proj.y_axis.y);
-        let mut posts = vec![0u8; (POST_STEP * 9) as usize];
+        let mut posts = [0u8; (POST_STEP * 9) as usize];
         for i in 0..8usize {
             let src = if (4..7).contains(&i) {
                 (tg.bloom[i - 4].1, tg.bloom[i - 4].2)
@@ -1661,7 +1769,7 @@ impl Renderer {
             }]
         } else {
             crate::field::expand_light_rects(
-                &dirty_runs,
+                &self.frame_scratch.height_runs,
                 g.gn,
                 g.cell,
                 [self.light.sun.x, self.light.sun.y, self.light.sun.z],
@@ -1721,7 +1829,7 @@ impl Renderer {
             for l in sets {
                 self.pass_lumps(&mut p, *l);
             }
-            self.pass_splats(&mut p, &spans);
+            self.pass_splats(&mut p, &self.frame_scratch.spans);
             for paint in [Paint::Snow, Paint::Skin] {
                 p.set_pipeline(if paint == Paint::Skin {
                     &self.pipes.d_skin
@@ -1787,7 +1895,7 @@ impl Renderer {
                 self.pass_lumps(&mut p, l);
             }
             p.set_bind_group(2, &self.mat_g, &[(lump0 as u32 + 1) * step]);
-            self.pass_splats(&mut p, &spans);
+            self.pass_splats(&mut p, &self.frame_scratch.spans);
             for (pool, pipe, n) in [
                 (&self.grains, &self.pipes.grain, 6),
                 (&self.flow, &self.pipes.flow, 42),
@@ -1804,7 +1912,10 @@ impl Renderer {
                 p.set_bind_group(2, &self.mat_g, &[l as u32 * step]);
                 p.set_vertex_buffer(0, r.grid.slice(..));
                 p.set_index_buffer(r.index.slice(..), wgpu::IndexFormat::Uint32);
-                let (c, side) = (mats[l].grid, self.look.ground.1 as f32 * 0.5 * s);
+                let (c, side) = (
+                    self.frame_scratch.mats[l].grid,
+                    self.look.ground.1 as f32 * 0.5 * s,
+                );
                 let far = if s > 0.1 { 90.0 } else { 14.0 };
                 for (ix, q) in &r.blocks {
                     let mid =
@@ -2081,5 +2192,305 @@ mod tests {
                 assert!(r.is_ok(), "{name}, {}: {r:?}", e.name);
             }
         }
+    }
+
+    #[test]
+    fn render_frame_scratch_parity_and_reuse() {
+        use super::*;
+        use crate::{Detail, util::Rng, v3};
+
+        let deal_lumps_b0 =
+            |s: &Snow, eye: Vec3, near: (Vec3, f32), sun: Vec3, shadow: [u32; 2], pl: &[Vec4; 6], pix: f32|
+             -> Vec<Vec<Inst>> {
+                let mut out: Vec<Vec<Inst>> = vec![vec![]; 7 * SHAPES];
+                let (near_t, far_t) = (
+                    near.1 / shadow[0] as f32 * 1.6,
+                    24.0 / shadow[1] as f32 * 1.4,
+                );
+                for p in &s.d.l {
+                    let k = p.shape as usize;
+                    if k >= SHAPES {
+                        continue;
+                    }
+                    let c = Vec3::new(p.x.x, p.x.y, p.x.z);
+                    let i = Inst {
+                        pr: [c.x, c.y, c.z, p.r],
+                        q: p.q,
+                        s: [1.0, p.plate, 1.0, p.tone],
+                    };
+                    let r = p.r * 1.5;
+                    let size = r * pix / (c.distance(eye) + 1e-3);
+                    let l = if size > 30.0 {
+                        0
+                    } else if size > 9.0 {
+                        1
+                    } else {
+                        2
+                    };
+                    if size > 0.35 && sees(pl, c, r) {
+                        out[l * SHAPES + k].push(i);
+                    }
+                    if r > near_t {
+                        let d = c - near.0;
+                        let t = d.dot(sun);
+                        if d.length_squared() - t * t < (near.1 * 1.42 + r).powi(2) {
+                            out[(3 + l) * SHAPES + k].push(i);
+                        }
+                    }
+                    if r > far_t {
+                        out[6 * SHAPES + k].push(i);
+                    }
+                }
+                out
+            };
+
+        let mut s = Snow::new(Detail::FINE);
+        s.reset(-4.0);
+        let eye = Vec3::new(0.0, 1.6, 5.0);
+        let near = (Vec3::new(0.0, 0.5, 0.0), 4.0);
+        let view = Mat4::from_rotation_translation(Quat::IDENTITY, eye).inverse();
+        let proj = rh::proj::directx::perspective(1.0, 16.0 / 9.0, 0.03, 700.0);
+        let pl = planes(&(proj * view));
+        let pix = 1080.0 * 0.5 * proj.y_axis.y;
+        let sun = Light::golden().sun;
+        let shadow = Look::FINE.shadow;
+
+        let mut fs = FrameScratch::new();
+        // 1. Degenerate empty scene
+        fs.pack_lumps(&s, eye, near, sun, shadow, &pl, pix);
+        fs.pack_powder(&s);
+        assert!(fs.lump_buckets.iter().all(|b| b.is_empty()));
+        assert!(fs.grains.is_empty() && fs.mist.is_empty() && fs.flow.is_empty());
+
+        // 2. Dense scene parity
+        let mut rng = Rng(0x5555_aaaa);
+        for k in 0..800 {
+            let r = 0.006 + 0.07 * rng.f();
+            s.d.lump(
+                v3(rng.s() * 8.0, 0.2 + rng.f() * 3.0, rng.s() * 8.0 - 4.0),
+                v3(0.0, 0.0, 0.0),
+                r,
+                0.05,
+                0.8,
+                if k % 4 == 0 { 0.45 } else { 1.0 },
+            );
+        }
+        for k in 0..1200 {
+            s.d.grain(
+                v3(rng.s() * 5.0, 0.4 + rng.f(), rng.s() * 5.0),
+                v3(rng.s(), rng.s(), rng.s()),
+                0.004,
+                0.0001,
+                2.0,
+                k % 5 == 0,
+            );
+        }
+        s.b[0].dx = 0.04;
+        for _ in 0..256 {
+            s.b[0].p.push(crate::mpm::Particle {
+                x: v3(rng.s(), 0.5 + rng.f(), rng.s()),
+                v: v3(rng.s(), rng.s(), rng.s()),
+                c: [0.0; 9],
+                f: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                kg: 0.001,
+                vol: 3e-6,
+                m: 1.0,
+                weak: 0.8,
+                still: 0.0,
+                dens: 260.0,
+            });
+        }
+        fs.pack_lumps(&s, eye, near, sun, shadow, &pl, pix);
+        fs.pack_powder(&s);
+        let ref_lumps = deal_lumps_b0(&s, eye, near, sun, shadow, &pl, pix);
+        for (k, (a, b)) in ref_lumps.iter().zip(fs.lump_buckets.iter()).enumerate() {
+            assert_eq!(cast_slice::<Inst, u8>(a), cast_slice::<Inst, u8>(b), "bucket {k}");
+        }
+        assert_eq!(fs.grains.len() + fs.mist.len(), s.d.g.len());
+        assert_eq!(fs.flow.len(), 256);
+
+        // 3. Multi-frame reuse: dense -> empty -> dense must leave zero stale entries
+        s.d.l.clear();
+        s.d.g.clear();
+        s.b[0].p.clear();
+        fs.pack_lumps(&s, eye, near, sun, shadow, &pl, pix);
+        fs.pack_powder(&s);
+        assert!(fs.lump_buckets.iter().all(|b| b.is_empty()));
+        assert!(fs.grains.is_empty() && fs.mist.is_empty() && fs.flow.is_empty());
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_w12b_render_deal_b0() {
+        use super::*;
+        use crate::{Detail, util::Rng, v3};
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let mut s = Snow::new(Detail::FINE);
+        s.reset(-4.0);
+        let mut rng = Rng(0x7777_1111);
+        for k in 0..2400 {
+            let r = 0.008 + 0.08 * rng.f();
+            let x = v3(rng.s() * 8.0, 0.2 + rng.f() * 3.0, rng.s() * 8.0 - 4.0);
+            s.d.lump(x, v3(0.0, 0.0, 0.0), r, 0.05, 0.8, if k % 4 == 0 { 0.45 } else { 1.0 });
+        }
+        for k in 0..6000 {
+            let x = v3(rng.s() * 6.0, 0.3 + rng.f() * 2.5, rng.s() * 6.0 - 3.0);
+            s.d.grain(x, v3(rng.s(), rng.s(), rng.s()), 0.004, 0.0001, 2.0, k % 6 == 0);
+        }
+        // Also populate 2,000 MPM flow particles so deal_powder measures grains + mist + flow
+        s.b[0].dx = 0.04;
+        for _ in 0..2000 {
+            s.b[0].p.push(crate::mpm::Particle {
+                x: v3(rng.s() * 1.5, 0.5 + rng.f(), rng.s() * 1.5),
+                v: v3(rng.s(), rng.s(), rng.s()),
+                c: [0.0; 9],
+                f: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                kg: 0.001,
+                vol: 3e-6,
+                m: 1.0,
+                weak: 0.8,
+                still: 0.0,
+                dens: 260.0,
+            });
+        }
+        let mut f = Frame::default();
+        f.eye = Vec3::new(0.0, 1.6, 5.0);
+        f.turn = Quat::IDENTITY;
+        f.fov = 1.0;
+        f.near = (Vec3::new(0.0, 0.5, 0.0), 4.0);
+        let view = Mat4::from_rotation_translation(f.turn, f.eye).inverse();
+        let proj = rh::proj::directx::perspective(f.fov, 16.0 / 9.0, 0.03, 700.0);
+        let pl = planes(&(proj * view));
+        let pix = 1080.0 * 0.5 * proj.y_axis.y;
+        let sun = Light::golden().sun;
+        let shadow = Look::FINE.shadow;
+
+        let deal_lumps_b0 = |s: &Snow, f: &Frame, pl: &[Vec4; 6], pix: f32| -> Vec<Vec<Inst>> {
+            let mut out: Vec<Vec<Inst>> = vec![vec![]; 7 * SHAPES];
+            let (near_t, far_t) = (
+                f.near.1 / shadow[0] as f32 * 1.6,
+                24.0 / shadow[1] as f32 * 1.4,
+            );
+            for p in &s.d.l {
+                let k = p.shape as usize;
+                let c = Vec3::new(p.x.x, p.x.y, p.x.z);
+                let i = Inst {
+                    pr: [c.x, c.y, c.z, p.r],
+                    q: p.q,
+                    s: [1.0, p.plate, 1.0, p.tone],
+                };
+                let r = p.r * 1.5;
+                let size = r * pix / (c.distance(f.eye) + 1e-3);
+                let l = if size > 30.0 {
+                    0
+                } else if size > 9.0 {
+                    1
+                } else {
+                    2
+                };
+                if size > 0.35 && sees(pl, c, r) {
+                    out[l * SHAPES + k].push(i);
+                }
+                if r > near_t {
+                    let d = c - f.near.0;
+                    let t = d.dot(sun);
+                    if d.length_squared() - t * t < (f.near.1 * 1.42 + r).powi(2) {
+                        out[(3 + l) * SHAPES + k].push(i);
+                    }
+                }
+                if r > far_t {
+                    out[6 * SHAPES + k].push(i);
+                }
+            }
+            out
+        };
+        let deal_powder_b0 = |s: &Snow| -> (Vec<Pt>, Vec<Pt>, Vec<Pt>) {
+            let (mut grains, mut mist) = (Vec::with_capacity(s.d.g.len()), vec![]);
+            for p in &s.d.g {
+                let a = |r: f32, b: f32| Pt {
+                    a: [p.x.x, p.x.y, p.x.z, r],
+                    b: [p.v.x, p.v.y, p.v.z, b],
+                };
+                if p.mist {
+                    let (r, o) = p.puff();
+                    mist.push(a(r, o));
+                } else {
+                    grains.push(a(p.r, 1.0));
+                }
+            }
+            let mut flow = Vec::with_capacity(s.flowing());
+            for b in &s.b {
+                flow.extend(b.p.iter().map(|p| Pt {
+                    a: [p.x.x, p.x.y, p.x.z, b.dx * 0.5],
+                    b: [p.v.x, p.v.y, p.v.z, p.dens],
+                }));
+            }
+            (grains, mist, flow)
+        };
+
+        // Warmup
+        let mut fs = FrameScratch::new();
+        for _ in 0..20 {
+            black_box(deal_lumps_b0(black_box(&s), &f, &pl, pix));
+            black_box(deal_powder_b0(black_box(&s)));
+            fs.pack_lumps(black_box(&s), f.eye, f.near, sun, shadow, &pl, pix);
+            fs.pack_powder(black_box(&s));
+            black_box(&fs);
+        }
+
+        // Exact bit-for-bit parity check B0 vs FrameScratch
+        let ref_lumps = deal_lumps_b0(&s, &f, &pl, pix);
+        let (ref_g, ref_m, ref_fl) = deal_powder_b0(&s);
+        fs.pack_lumps(&s, f.eye, f.near, sun, shadow, &pl, pix);
+        fs.pack_powder(&s);
+        for (k, (a, b)) in ref_lumps.iter().zip(fs.lump_buckets.iter()).enumerate() {
+            assert_eq!(a.len(), b.len(), "lump bucket {k} len mismatch");
+            assert_eq!(cast_slice::<Inst, u8>(a), cast_slice::<Inst, u8>(b), "lump bucket {k} bytes mismatch");
+        }
+        assert_eq!(cast_slice::<Pt, u8>(&ref_g), cast_slice::<Pt, u8>(&fs.grains));
+        assert_eq!(cast_slice::<Pt, u8>(&ref_m), cast_slice::<Pt, u8>(&fs.mist));
+        assert_eq!(cast_slice::<Pt, u8>(&ref_fl), cast_slice::<Pt, u8>(&fs.flow));
+
+        let iters = 1000usize;
+        let t0 = Instant::now();
+        let mut cnt = 0usize;
+        for _ in 0..iters {
+            let out = deal_lumps_b0(black_box(&s), &f, &pl, pix);
+            cnt += out.iter().map(|v| v.len()).sum::<usize>();
+            black_box(out);
+        }
+        let us_lumps_b0 = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            fs.pack_lumps(black_box(&s), f.eye, f.near, sun, shadow, &pl, pix);
+            cnt += fs.lump_buckets.iter().map(|v| v.len()).sum::<usize>();
+            black_box(&fs.lump_buckets);
+        }
+        let us_lumps_sn1 = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            let (g, m, fl) = deal_powder_b0(black_box(&s));
+            cnt += g.len() + m.len() + fl.len();
+            black_box((g, m, fl));
+        }
+        let us_powder_b0 = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            fs.pack_powder(black_box(&s));
+            cnt += fs.grains.len() + fs.mist.len() + fs.flow.len();
+            black_box((&fs.grains, &fs.mist, &fs.flow));
+        }
+        let us_powder_sn1 = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+
+        println!(
+            "[RACE render] deal_lumps: B0={us_lumps_b0:.2} us -> SN1={us_lumps_sn1:.2} us ({:.2}x) | deal_powder: B0={us_powder_b0:.2} us -> SN1={us_powder_sn1:.2} us ({:.2}x) | cnt={cnt}",
+            us_lumps_b0 / us_lumps_sn1,
+            us_powder_b0 / us_powder_sn1
+        );
     }
 }
