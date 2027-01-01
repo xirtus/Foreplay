@@ -1725,31 +1725,33 @@ impl BuildGridGraph {
             quantity: piece.kind.default_cost_units(),
         }];
 
-        if self.is_stability_synced()
+        if self.is_topology_synced()
             && let Some(idx) = self.cache.id_to_idx.get(piece_id)
         {
             let idx_usize = idx as usize;
             self.cache.nodes[idx_usize].material = target_material;
-            if !self.cache.nodes[idx_usize].is_grounded {
-                let min_stability = self.config.min_stability;
-                let new_loss = target_material.stability_loss();
-                let mut best_stab = self.cache.nodes[idx_usize].stability;
-                let inc = self.cache.incoming[idx_usize];
-                for &sup_u32 in inc.as_slice() {
-                    let sup_stab = self.cache.nodes[sup_u32 as usize].stability;
-                    if sup_stab >= min_stability {
-                        best_stab = best_stab.max((sup_stab - new_loss).max(0.0));
+            if self.last_min_stability.0 == Some(self.config.min_stability) {
+                if !self.cache.nodes[idx_usize].is_grounded {
+                    let min_stability = self.config.min_stability;
+                    let new_loss = target_material.stability_loss();
+                    let mut best_stab = self.cache.nodes[idx_usize].stability;
+                    let inc = self.cache.incoming[idx_usize];
+                    for &sup_u32 in inc.as_slice() {
+                        let sup_stab = self.cache.nodes[sup_u32 as usize].stability;
+                        if sup_stab >= min_stability {
+                            best_stab = best_stab.max((sup_stab - new_loss).max(0.0));
+                        }
+                    }
+                    if best_stab > self.cache.nodes[idx_usize].stability {
+                        self.cache.nodes[idx_usize].stability = best_stab;
+                        if let Some(p) = self.pieces.get_mut(&piece_id) {
+                            p.stability = best_stab;
+                        }
+                        self.propagate_stability_from_dense(idx);
                     }
                 }
-                if best_stab > self.cache.nodes[idx_usize].stability {
-                    self.cache.nodes[idx_usize].stability = best_stab;
-                    if let Some(p) = self.pieces.get_mut(&piece_id) {
-                        p.stability = best_stab;
-                    }
-                    self.propagate_stability_from_dense(idx);
-                }
+                return Ok(target_material);
             }
-            return Ok(target_material);
         }
 
         let _ = self.recompute_stability();
@@ -4861,6 +4863,28 @@ mod tests {
         assert!((graph.piece(c2).unwrap().stability - 0.68).abs() < 1e-6);
         assert!((graph.piece(c3).unwrap().stability - 0.48).abs() < 1e-6);
         assert!((graph.piece(c1).unwrap().stability - 0.52).abs() < 1e-6);
+    }
+
+    #[test]
+    fn upgrade_piece_refreshes_cached_material_before_fallback_solve() {
+        let mut graph = BuildGridGraph::new();
+        let _f0 = graph
+            .place_foundation(GridCoord::new(0, 0, 0), BuildMaterial::Wood)
+            .unwrap();
+        let floor = graph
+            .place_floor(GridCoord::new(1, 0, 0), BuildMaterial::Wood)
+            .unwrap();
+        assert!((graph.piece(floor).unwrap().stability - 0.80).abs() < 1e-6);
+
+        // Changing min_stability desyncs stability cache while keeping topology synced.
+        graph.config.min_stability = 0.85;
+        graph.upgrade_piece(floor, BuildMaterial::Metal).unwrap();
+
+        let upgraded = graph
+            .piece(floor)
+            .expect("metal floor must survive at 0.92 >= 0.85 instead of collapsing at cached 0.80");
+        assert_eq!(upgraded.material, BuildMaterial::Metal);
+        assert!((upgraded.stability - 0.92).abs() < 1e-6);
     }
 
     #[test]
