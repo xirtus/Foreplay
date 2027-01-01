@@ -1026,12 +1026,16 @@ fn cs_powder_plume(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Tight analytical empty-space bracketing (zero 3D noise) shrinks the active ray segment so
     // deterministic midpoint quadrature is silky-smooth with ZERO halftone IGN stippling!
-    const PROBES: u32 = 10u;
+    // Cap `probe_step` so long grazing rays across the AABB never step over thin plume tips.
+    const PROBES: u32 = 16u;
+    const MAX_PROBE_STEP: f32 = 0.35;
+    const MAX_PROBES: u32 = 48u;
     let span_box = t_exit - t_enter;
-    let probe_step = span_box / f32(PROBES);
+    let probe_count = clamp(u32(ceil(span_box / MAX_PROBE_STEP)), PROBES, MAX_PROBES);
+    let probe_step = span_box / f32(probe_count);
     var t_lo = t_exit;
     var t_hi = t_enter;
-    for (var pi = 0u; pi < PROBES; pi = pi + 1u) {
+    for (var pi = 0u; pi < probe_count; pi = pi + 1u) {
         let tp = t_enter + (f32(pi) + 0.5) * probe_step;
         let pp = u.eye.xyz + ray_dir * tp;
         if plume_envelope_and_u(pp).x > 0.008 {
@@ -2327,6 +2331,61 @@ fn count_non_finite_rgba_hdr(buf: &[[f32; 4]]) -> usize {
         .count()
 }
 
+/// Top-left locked-UI verification region (`[x, y, w, h]` = `32×16` px in upper-left sky corner,
+/// outside the skier/snow/plume footprint) used when `--ui-mask` or `--scorecard-json` is active
+/// in cinema mode to verify bit-exact (`0` LSB) UI bypass through `FusedPixSomaCineGpuRunner`.
+const LOCKED_UI_RECT: [u32; 4] = [16, 16, 32, 16];
+
+/// Build an `R8Unorm` locked-UI mask (`255` inside `rect = [x, y, w, h]`, `0` outside).
+fn build_locked_ui_mask(width: u32, height: u32, rect: [u32; 4]) -> Vec<u8> {
+    let mut mask = vec![0u8; (width as usize) * (height as usize)];
+    let x0 = rect[0].min(width);
+    let y0 = rect[1].min(height);
+    let x1 = rect[0].saturating_add(rect[2]).min(width);
+    let y1 = rect[1].saturating_add(rect[3]).min(height);
+    for y in y0..y1 {
+        let row = (y as usize) * (width as usize);
+        for x in x0..x1 {
+            mask[row + (x as usize)] = 255;
+        }
+    }
+    mask
+}
+
+/// Measure maximum per-channel LSB drift across `ui_mask > 0` pixels between the pre-postprocess
+/// `Rgba16Float` input (`hdr_rgba`, clamped to `[0, 1]` matching `cs_fused_upsample_composite`'s
+/// `sanitize_unit` locked-UI bypass) and the final `Rgba8Unorm` output (`output_rgba8`).
+fn measure_locked_ui_drift_lsb(
+    hdr_rgba: &[[f32; 4]],
+    output_rgba8: &[u8],
+    ui_mask: &[u8],
+) -> Option<f64> {
+    let n = hdr_rgba.len().min(ui_mask.len()).min(output_rgba8.len() / 4);
+    let mut max_lsb = 0u32;
+    let mut masked_px = 0usize;
+    for i in 0..n {
+        if ui_mask[i] == 0 {
+            continue;
+        }
+        masked_px += 1;
+        let hdr = hdr_rgba[i];
+        let out = &output_rgba8[i * 4..i * 4 + 3];
+        for ch in 0..3 {
+            let v = if hdr[ch].is_finite() {
+                hdr[ch].clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let expected = (v * 255.0).round() as u8;
+            let diff = out[ch].abs_diff(expected) as u32;
+            if diff > max_lsb {
+                max_lsb = diff;
+            }
+        }
+    }
+    (masked_px > 0).then_some(max_lsb as f64)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 struct C64UnpackUniforms {
@@ -2801,6 +2860,7 @@ fn main() {
     let taa_enabled = cinema_mode && taa_flag && !no_taa_flag;
     let auto_exposure_enabled = taa_enabled && args.iter().any(|a| a == "--auto-exposure");
     let pixsoma_c64_enabled = args.iter().any(|a| a == "--pixsoma-c64");
+    let ui_mask_flag = args.iter().any(|a| a == "--ui-mask");
 
     let parse_flag_f32 = |flag: &str, default_v: f32| -> f32 {
         args.windows(2)
@@ -2821,6 +2881,7 @@ fn main() {
     let pixsoma_floor = parse_flag_f32("--pixsoma-floor", PIXSOMA_OPEN_HDR_SPARSE_FLOOR).clamp(0.0, 1.0);
     let pixsoma_c64_scale = parse_flag_u32("--pixsoma-c64-scale", PIXSOMA_C64_DEFAULT_SCALE).clamp(1, 8);
     let scorecard_json_path = parse_flag_str("--scorecard-json");
+    let ui_mask_enabled = cinema_mode && (ui_mask_flag || scorecard_json_path.is_some());
 
     let mut pos_args: Vec<&str> = Vec::new();
     let mut skip_next = false;
@@ -3647,6 +3708,8 @@ fn main() {
         r.set_lambda(&queue, pixsoma_lambda);
         r
     });
+    let locked_ui_mask = ui_mask_enabled
+        .then(|| build_locked_ui_mask(LIVE_W, LIVE_H, LOCKED_UI_RECT));
     let mut fused_cine_runner = cinema_mode.then(|| {
         let (cart, cfg, glare) = build_alpine_cinema_stock();
         let bytes = cart.to_bytes().expect("valid 12432B FPCINE01 cartridge");
@@ -3656,6 +3719,10 @@ fn main() {
         let ps = pixsoma_runner.as_ref().expect("pixsoma runner");
         let aux = ps.quarter_aux_views().expect("quarter aux views");
         c.bind_pixsoma_inputs(&device, rv_out_view.as_ref().expect("rv out view"), aux, None);
+        if let Some(ref mask) = locked_ui_mask {
+            let neutral_depths = vec![5.0_f32; (LIVE_W as usize) * (LIVE_H as usize)];
+            c.upload_depth_and_mask(&queue, &neutral_depths, Some(mask));
+        }
         c
     });
 
@@ -4073,7 +4140,7 @@ fn main() {
     let mut plume_moving_px = 0usize;
     let mut plume_max_motion_px = 0.0_f32;
     let mut total_non_finite_count = 0usize;
-    let max_ui_drift_lsb: Option<f64> = None; // No locked-UI mask applied in carve_live yet.
+    let mut max_ui_drift_lsb: Option<f64> = None;
     let mut final_snow_rgb = [0.0_f64; 3];
 
     for f in 0..MOTION_FRAMES {
@@ -4109,7 +4176,7 @@ fn main() {
         let mut frame_max_glint = 0.0_f32;
         let mut frame_plume_px = 0usize;
         let mut frame_non_finite = 0usize;
-        let frame_ui_drift_lsb: Option<f64> = None;
+        let mut frame_ui_drift_lsb: Option<f64> = None;
         let mut frame_exp_gain = 1.0_f32;
 
         let rgba = if cinema_mode {
@@ -4216,10 +4283,11 @@ fn main() {
                 ps.bind_external_hdr(&device, &taa_view);
                 let aux = ps.quarter_aux_views().expect("quarter aux views");
                 fc.bind_pixsoma_inputs(&device, &taa_view, aux, None);
-            } else if f == 0 {
-                // Audit RealVideoCamera output HDR for non-finite values without slowing steady frames.
+            } else if f == 0 || locked_ui_mask.is_some() {
+                // Audit RealVideoCamera output HDR for non-finite values (f == 0) and locked-UI
+                // bypass ground truth when `--ui-mask` or `--scorecard-json` is active.
                 rv.readback_hdr(&device, &queue, &mut rv_hdr_rgba_cpu)
-                    .expect("rv hdr readback for non-finite audit");
+                    .expect("rv hdr readback for audit");
                 frame_non_finite += count_non_finite_rgba_hdr(&rv_hdr_rgba_cpu);
             }
             total_non_finite_count += frame_non_finite;
@@ -4235,6 +4303,17 @@ fn main() {
             frame_cn_ms = cn_ms;
             fc.readback_rgba8(&device, &queue, &mut cinema_rgba_cpu)
                 .expect("fused cinema readback");
+            if let Some(ref mask) = locked_ui_mask {
+                let hdr_src = if taa_enabled {
+                    &taa_hdr_rgba_cpu
+                } else {
+                    &rv_hdr_rgba_cpu
+                };
+                frame_ui_drift_lsb = measure_locked_ui_drift_lsb(hdr_src, &cinema_rgba_cpu, mask);
+                if let Some(lsb) = frame_ui_drift_lsb {
+                    max_ui_drift_lsb = Some(max_ui_drift_lsb.map_or(lsb, |prev| prev.max(lsb)));
+                }
+            }
 
             if f == 0 {
                 // Measure final sRGB sunlit snow white balance (verify zero magenta/purple cast).
@@ -5191,7 +5270,7 @@ mod tests {
             plume_motion_px: 12_000,
             plume_max_motion_px: 14.5,
             non_finite_count: 0,
-            ui_drift_lsb: None,
+            ui_drift_lsb: Some(0.0),
             final_sunlit_snow_srgb: [220.0, 222.0, 220.0],
             per_frame: vec![ScorecardFrame {
                 frame: 0,
@@ -5214,7 +5293,7 @@ mod tests {
                 max_glint_hdr: 9.5,
                 plume_motion_px: 12_000,
                 non_finite_count: 0,
-                ui_drift_lsb: None,
+                ui_drift_lsb: Some(0.0),
                 exposure_gain: 1.0,
             }],
         };
@@ -5227,7 +5306,95 @@ mod tests {
         ] {
             assert!(v.get(key).is_some(), "missing scorecard key {key}");
         }
-        assert!(v["ui_drift_lsb"].is_null());
+        assert_eq!(v["ui_drift_lsb"].as_f64(), Some(0.0));
+        assert_eq!(v["per_frame"][0]["ui_drift_lsb"].as_f64(), Some(0.0));
         assert!(v["per_frame"][0].get("flicker_rms").is_some());
+
+        // Verify locked-UI mask builder & drift detector catch both exact 0-LSB and drifted pixels.
+        let mask = build_locked_ui_mask(8, 8, [2, 2, 4, 2]);
+        assert_eq!(mask.iter().filter(|&&m| m > 0).count(), 8);
+        let hdr = vec![[0.25_f32, 0.75, 0.875, 1.0]; 64];
+        let mut out = vec![0u8; 64 * 4];
+        for px in out.chunks_exact_mut(4) {
+            px[0] = 64;
+            px[1] = 191;
+            px[2] = 223;
+            px[3] = 255;
+        }
+        assert_eq!(measure_locked_ui_drift_lsb(&hdr, &out, &mask), Some(0.0));
+        out[(2 * 8 + 2) * 4] = 67; // +3 LSB drift inside locked-UI rect
+        assert_eq!(measure_locked_ui_drift_lsb(&hdr, &out, &mask), Some(3.0));
+        assert_eq!(measure_locked_ui_drift_lsb(&hdr, &out, &vec![0u8; 64]), None);
+
+        // Verify #1368 P2: cs_powder_plume raises PROBES to 16u and caps probe_step.
+        assert!(POWDER_PLUME_WGSL.contains("const PROBES: u32 = 16u;"));
+        assert!(POWDER_PLUME_WGSL.contains("const MAX_PROBE_STEP: f32 = 0.35;"));
+    }
+
+    #[test]
+    fn locked_ui_mask_bypass_achieves_zero_lsb_drift() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        })) else {
+            return;
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("carve_locked_ui_mask_test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            return;
+        };
+        let (w, h) = (64u32, 64u32);
+        let n = (w * h) as usize;
+        let hdr_in = vec![[0.25_f32, 0.75, 0.875]; n];
+        let mut rv = RealVideoCameraGpuRunner::new(&device, &queue, w, h);
+        let guide = vec![
+            RealVideoGuidePixel {
+                depth: 8.0,
+                normal: [0.0, 0.85, 0.52],
+                motion_px: [0.0, 0.0],
+                flags: 0,
+            };
+            n
+        ];
+        rv.set_config(&queue, &build_alpine_real_video_camera_config());
+        rv.upload_frame(&queue, &hdr_in, &guide);
+        let _ = rv.dispatch_timed_breakdown(&device, &queue);
+        let mut rv_hdr = Vec::new();
+        rv.readback_hdr(&device, &queue, &mut rv_hdr).expect("rv hdr readback");
+
+        let rv_view = rv
+            .output_texture()
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut ps = PixSomaV2GpuRunner::new_with_scale(
+            &device,
+            w,
+            h,
+            &PixSomaV2Weights::open_hdr_t4_trained(),
+            PixSomaV2Scale::Quarter,
+        );
+        ps.bind_external_hdr(&device, &rv_view);
+        ps.set_lambda(&queue, PIXSOMA_OPEN_HDR_LAMBDA);
+
+        let (cart, fcfg, glare) = build_alpine_cinema_stock();
+        let mut fc = FusedPixSomaCineGpuRunner::new(&device, &queue, w, h);
+        fc.set_cartridge(&queue, &cart, &fcfg, Some(&glare));
+        fc.bind_pixsoma_inputs(&device, &rv_view, ps.quarter_aux_views().expect("aux"), None);
+        let mask = build_locked_ui_mask(w, h, [8, 8, 16, 8]);
+        fc.upload_depth_and_mask(&queue, &vec![8.0_f32; n], Some(&mask));
+        assert!(fc.has_ui_mask());
+
+        let _ = fc.dispatch_full_frame_timed(&device, &queue, &mut ps);
+        let mut rgba = Vec::new();
+        fc.readback_rgba8(&device, &queue, &mut rgba).expect("fused rgba8");
+        assert_eq!(measure_locked_ui_drift_lsb(&rv_hdr, &rgba, &mask), Some(0.0));
     }
 }

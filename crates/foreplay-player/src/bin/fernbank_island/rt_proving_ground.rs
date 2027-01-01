@@ -341,7 +341,9 @@ fn readback_rgba8_texture(
     slice.map_async(wgpu::MapMode::Read, move |res| {
         let _ = tx.send(res);
     });
-    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| format!("real-video readback device poll failed: {e}"))?;
     rx.recv()
         .map_err(|e| format!("real-video readback channel closed: {e}"))?
         .map_err(|e| format!("real-video readback map failed: {e}"))?;

@@ -918,14 +918,10 @@ fn complete_mapped_read<T, M>(
     }
     match recv_res {
         Ok(Ok(())) => {}
-        Ok(Err(err)) => {
-            unmap();
-            return Err(GaussianCausticsGpuError::MapAsync(err));
-        }
-        Err(_) => {
-            unmap();
-            return Err(GaussianCausticsGpuError::ChannelClosed);
-        }
+        // MapAsync failure or dropped callback leaves the buffer already Idle in wgpu 30;
+        // skip `unmap()` to avoid emitting a spurious validation error on an unmapped buffer.
+        Ok(Err(err)) => return Err(GaussianCausticsGpuError::MapAsync(err)),
+        Err(_) => return Err(GaussianCausticsGpuError::ChannelClosed),
     }
     let result = match get_range() {
         Ok(data) => read_fn(&data),
@@ -3354,7 +3350,7 @@ mod tests {
             || unmapped = true,
         );
         assert!(matches!(closed_err, Err(GaussianCausticsGpuError::ChannelClosed)));
-        assert!(unmapped);
+        assert!(!unmapped);
 
         let mut unmapped = false;
         let map_err = complete_mapped_read(
@@ -3368,7 +3364,7 @@ mod tests {
             map_err,
             Err(GaussianCausticsGpuError::MapAsync(wgpu::BufferAsyncError))
         ));
-        assert!(unmapped);
+        assert!(!unmapped);
 
         let rd = crate::WgpuRenderDevice::new_or_fallback();
         if let Some(device) = rd.device() {
