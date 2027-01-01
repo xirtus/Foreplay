@@ -39,9 +39,41 @@ use std::time::Instant;
 
 use bevy_math::Vec3;
 use bytemuck::{Pod, Zeroable};
+use thiserror::Error;
 use wgpu::util::DeviceExt;
 
 use crate::WgpuRenderDevice;
+
+/// Strict WebGPU core limit on storage buffers per shader stage (`wgpu::Limits::default()`).
+pub const SOMA_HOLOGRAM_WEBGPU_MAX_STORAGE_BUFFERS: u32 = 8;
+/// Exact storage buffer count bound by `WGSL_SOMA_HOLOGRAM_RT_COMPUTE` (`lobe_in`, `handbook`,
+/// `queries`, `out_radiance`, `out_surprise`, `out_metrics`).
+pub const SOMA_HOLOGRAM_RT_STORAGE_BUFFERS: u32 = 6;
+/// Exact storage buffer count bound by `WGSL_SOMA_HOLOGRAM_F16X2_EVAL`.
+pub const SOMA_HOLOGRAM_F16X2_STORAGE_BUFFERS: u32 = 6;
+
+const _: () = assert!(SOMA_HOLOGRAM_RT_STORAGE_BUFFERS <= SOMA_HOLOGRAM_WEBGPU_MAX_STORAGE_BUFFERS);
+const _: () =
+    assert!(SOMA_HOLOGRAM_F16X2_STORAGE_BUFFERS <= SOMA_HOLOGRAM_WEBGPU_MAX_STORAGE_BUFFERS);
+
+/// Typed GPU execution and readback error for [`SomaHologramRtEngine`] and [`SomaHologramRtGpuRunner`].
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum SomaHologramGpuError {
+    #[error("soma hologram query slice is empty")]
+    EmptyQueries,
+    #[error("no wgpu device/queue available")]
+    DeviceUnavailable,
+    #[error("wgpu device poll failed: {0}")]
+    DevicePoll(String),
+    #[error("staging buffer map_async failed: {0}")]
+    MapAsync(String),
+    #[error("staging buffer map callback channel closed")]
+    MapChannelClosed,
+    #[error("staging buffer get_mapped_range failed: {0}")]
+    MappedRange(String),
+    #[error("readback byte length {bytes} is not aligned to {elem_size}-byte element size")]
+    UnalignedReadback { bytes: usize, elem_size: usize },
+}
 
 /// Exact element count of [`HolographicEgmLobe16K`] (`4096 × f32 = 16,384 B = 16 KiB`).
 pub const HOLO_LOBE_FLOATS: usize = 4096;
@@ -1731,27 +1763,45 @@ impl SomaHologramRtEngine {
         res
     }
 
-    /// Evaluate all 3 read-time tiers on CPU (reference path + exact parity target for WGSL).
-    #[must_use]
-    pub fn evaluate_cpu(
+    /// Evaluate all 3 read-time tiers on CPU into a reusable `out` buffer (zero steady-state
+    /// `Vec` heap allocations) with strict `non_finite == 0` sanitization.
+    pub fn evaluate_cpu_into(
         &self,
         queries: &[SomaPixelQuery],
         apply_ttt_residual: bool,
-    ) -> (Vec<SomaPixelOutput>, SomaDispatchStats) {
+        out: &mut Vec<SomaPixelOutput>,
+    ) -> SomaDispatchStats {
         let lobe = &self.epoch_store.active().lobe;
-        let mut out = Vec::with_capacity(queries.len());
+        out.clear();
+        if out.capacity() < queries.len() {
+            out.reserve(queries.len() - out.capacity());
+        }
         let mut fallback_rays = 0usize;
         let mut handbook_clamps = 0usize;
         let mut surprise_sum = 0.0_f32;
+        let sanitize_nonneg = |v: f32| if v.is_finite() { v.clamp(0.0, 65_000.0) } else { 0.0 };
+        let sanitize_unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
 
         for q in queries {
-            if q.pos_depth[3] < 0.0 {
+            if !q.pos_depth[3].is_finite() || q.pos_depth[3] < 0.0 {
                 out.push(SomaPixelOutput::default());
                 continue;
             }
-            let pos = Vec3::new(q.pos_depth[0], q.pos_depth[1], q.pos_depth[2]);
-            let normal = Vec3::new(q.normal_grad[0], q.normal_grad[1], q.normal_grad[2]);
-            let light_dir = Vec3::new(q.light_dir_id[0], q.light_dir_id[1], q.light_dir_id[2]);
+            let pos = Vec3::new(
+                if q.pos_depth[0].is_finite() { q.pos_depth[0] } else { 0.0 },
+                if q.pos_depth[1].is_finite() { q.pos_depth[1] } else { 0.0 },
+                if q.pos_depth[2].is_finite() { q.pos_depth[2] } else { 0.0 },
+            );
+            let normal = Vec3::new(
+                if q.normal_grad[0].is_finite() { q.normal_grad[0] } else { 0.0 },
+                if q.normal_grad[1].is_finite() { q.normal_grad[1] } else { 1.0 },
+                if q.normal_grad[2].is_finite() { q.normal_grad[2] } else { 0.0 },
+            );
+            let light_dir = Vec3::new(
+                if q.light_dir_id[0].is_finite() { q.light_dir_id[0] } else { 0.0 },
+                if q.light_dir_id[1].is_finite() { q.light_dir_id[1] } else { 1.0 },
+                if q.light_dir_id[2].is_finite() { q.light_dir_id[2] } else { 0.0 },
+            );
             let light_id = q.light_dir_id[3].to_bits();
 
             let mut holo = lobe.query_visibility_and_radiance(
@@ -1764,23 +1814,37 @@ impl SomaHologramRtEngine {
             if apply_ttt_residual && self.ttt_residual.update_count > 0 {
                 let feat = BoundedTttResidual::encode_feature(pos, normal, &holo);
                 let delta = self.ttt_residual.predict_delta(&feat);
-                holo.visibility = (holo.visibility + delta[0]).clamp(0.0, 1.0);
-                holo.indirect_rgb[0] = (holo.indirect_rgb[0] + delta[1]).max(0.0);
-                holo.indirect_rgb[1] = (holo.indirect_rgb[1] + delta[2]).max(0.0);
-                holo.indirect_rgb[2] = (holo.indirect_rgb[2] + delta[3]).max(0.0);
+                holo.visibility = sanitize_unit(holo.visibility + delta[0]);
+                holo.indirect_rgb[0] = sanitize_nonneg(holo.indirect_rgb[0] + delta[1]);
+                holo.indirect_rgb[1] = sanitize_nonneg(holo.indirect_rgb[1] + delta[2]);
+                holo.indirect_rgb[2] = sanitize_nonneg(holo.indirect_rgb[2] + delta[3]);
             }
 
-            let (clamped_vis, hit) =
+            let (raw_vis, hit) =
                 self.handbook
-                    .clamp_visibility(pos, normal, light_dir, 100.0, holo.visibility);
+                    .clamp_visibility(pos, normal, light_dir, 100.0, sanitize_unit(holo.visibility));
+            let clamped_vis = sanitize_unit(raw_vis);
             let clamped_rgb = if hit {
                 [0.0, 0.0, 0.0]
             } else {
-                holo.indirect_rgb
+                [
+                    sanitize_nonneg(holo.indirect_rgb[0]),
+                    sanitize_nonneg(holo.indirect_rgb[1]),
+                    sanitize_nonneg(holo.indirect_rgb[2]),
+                ]
             };
-            let (surprise, fire) =
+            let clean_grad = sanitize_nonneg(q.normal_grad[3]);
+            let clean_prev = [
+                if q.prev_rad_vis[0].is_finite() { q.prev_rad_vis[0] } else { 0.0 },
+                if q.prev_rad_vis[1].is_finite() { q.prev_rad_vis[1] } else { 0.0 },
+                if q.prev_rad_vis[2].is_finite() { q.prev_rad_vis[2] } else { 0.0 },
+                if q.prev_rad_vis[3].is_finite() { q.prev_rad_vis[3] } else { -1.0 },
+            ];
+            let (raw_surprise, fire) =
                 self.critic
-                    .evaluate(&holo, clamped_vis, hit, q.normal_grad[3], q.prev_rad_vis);
+                    .evaluate(&holo, clamped_vis, hit, clean_grad, clean_prev);
+            let surprise = sanitize_nonneg(raw_surprise);
+            let bank_variance = sanitize_nonneg(holo.bank_variance);
 
             if fire {
                 fallback_rays += 1;
@@ -1793,56 +1857,39 @@ impl SomaHologramRtEngine {
                 indirect_rgb: clamped_rgb,
                 visibility: clamped_vis,
                 surprise_score: surprise,
-                bank_variance: holo.bank_variance,
+                bank_variance,
                 handbook_hit: hit,
                 fire_fallback_ray: fire,
             });
         }
 
         let n = queries.len().max(1);
-        let stats = SomaDispatchStats {
+        SomaDispatchStats {
             total_pixels: queries.len(),
             fallback_rays_fired: fallback_rays,
             ray_savings_ratio: 1.0 - (fallback_rays as f32 / n as f32),
             handbook_clamps,
             mean_surprise: surprise_sum / n as f32,
-        };
+        }
+    }
+
+    /// Evaluate all 3 read-time tiers on CPU (reference path + exact parity target for WGSL).
+    #[must_use]
+    pub fn evaluate_cpu(
+        &self,
+        queries: &[SomaPixelQuery],
+        apply_ttt_residual: bool,
+    ) -> (Vec<SomaPixelOutput>, SomaDispatchStats) {
+        let mut out = Vec::with_capacity(queries.len());
+        let stats = self.evaluate_cpu_into(queries, apply_ttt_residual, &mut out);
         (out, stats)
     }
 
-    /// Execute the live `wgpu 30` WGSL compute kernel ([`WGSL_SOMA_HOLOGRAM_RT_COMPUTE`]) with
-    /// `HolographicEgmLobe16K` staged in `var<workgroup>`. Falls back to CPU if no GPU device exists.
+    /// Build [`SomaGpuUniforms`] for `query_count` queries using this engine's cell and critic config.
     #[must_use]
-    pub fn evaluate_gpu(
-        &self,
-        device_wrap: &WgpuRenderDevice,
-        queries: &[SomaPixelQuery],
-    ) -> (Vec<SomaPixelOutput>, SomaDispatchStats, bool) {
-        if queries.is_empty() {
-            return (Vec::new(), SomaDispatchStats::default(), false);
-        }
-        if let (Some(device), Some(queue)) = (device_wrap.device(), device_wrap.queue())
-            && let Some((outputs, stats)) = self.dispatch_wgpu_compute(device, queue, queries)
-        {
-            return (outputs, stats, true);
-        }
-        let (outputs, stats) = self.evaluate_cpu(queries, false);
-        (outputs, stats, false)
-    }
-
-    fn dispatch_wgpu_compute(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        queries: &[SomaPixelQuery],
-    ) -> Option<(Vec<SomaPixelOutput>, SomaDispatchStats)> {
-        let uniforms = SomaGpuUniforms {
-            counts: [
-                queries.len() as u32,
-                self.handbook.occluders.len() as u32,
-                0,
-                0,
-            ],
+    pub fn build_gpu_uniforms(&self, query_count: u32) -> SomaGpuUniforms {
+        SomaGpuUniforms {
+            counts: [query_count, self.handbook.occluders.len() as u32, 0, 0],
             cell_params: [
                 self.cell_size_m,
                 1.0 / self.cell_size_m.max(1e-3),
@@ -1856,40 +1903,374 @@ impl SomaHologramRtEngine {
                 self.critic.config.variance_deadzone,
                 self.critic.config.effective_theta_off(),
             ],
-        };
+        }
+    }
 
-        let dummy_occ = [HandbookOccluder::default()];
-        let occluders = if self.handbook.occluders.is_empty() {
-            &dummy_occ[..]
-        } else {
-            &self.handbook.occluders[..]
+    /// Execute the live `wgpu 30` WGSL compute kernel with typed error propagation and
+    /// wgpu-30 Idle-safe staging readback.
+    pub fn try_evaluate_gpu(
+        &self,
+        device_wrap: &WgpuRenderDevice,
+        queries: &[SomaPixelQuery],
+    ) -> Result<(Vec<SomaPixelOutput>, SomaDispatchStats), SomaHologramGpuError> {
+        if queries.is_empty() {
+            return Err(SomaHologramGpuError::EmptyQueries);
+        }
+        let (Some(device), Some(queue)) = (device_wrap.device(), device_wrap.queue()) else {
+            return Err(SomaHologramGpuError::DeviceUnavailable);
         };
+        let mut runner = SomaHologramRtGpuRunner::new(
+            device,
+            queries.len() as u32,
+            self.handbook.occluders.len().max(1) as u32,
+        );
+        let mut out = Vec::with_capacity(queries.len());
+        let stats = runner.try_evaluate_into(device, queue, self, queries, &mut out)?;
+        Ok((out, stats))
+    }
 
-        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    /// Execute the live `wgpu 30` WGSL compute kernel ([`WGSL_SOMA_HOLOGRAM_RT_COMPUTE`]) with
+    /// `HolographicEgmLobe16K` staged in `var<workgroup>`. Falls back to CPU if no GPU device exists.
+    #[must_use]
+    pub fn evaluate_gpu(
+        &self,
+        device_wrap: &WgpuRenderDevice,
+        queries: &[SomaPixelQuery],
+    ) -> (Vec<SomaPixelOutput>, SomaDispatchStats, bool) {
+        if queries.is_empty() {
+            return (Vec::new(), SomaDispatchStats::default(), false);
+        }
+        if let Ok((outputs, stats)) = self.try_evaluate_gpu(device_wrap, queries) {
+            return (outputs, stats, true);
+        }
+        let (outputs, stats) = self.evaluate_cpu(queries, false);
+        (outputs, stats, false)
+    }
+}
+
+/// External GPU-resident storage buffers bound by [`SomaHologramRtGpuRunner::encode_external`]
+/// (`6 <= 8` WebGPU storage buffers, zero readbacks, zero internal staging allocations).
+#[derive(Clone, Copy, Debug)]
+pub struct SomaHologramExternalBuffers<'a> {
+    pub lobe_buf: &'a wgpu::Buffer,
+    pub handbook_buf: &'a wgpu::Buffer,
+    pub queries_buf: &'a wgpu::Buffer,
+    pub out_radiance_buf: &'a wgpu::Buffer,
+    pub out_surprise_buf: &'a wgpu::Buffer,
+    pub out_metrics_buf: &'a wgpu::Buffer,
+}
+
+#[derive(Debug)]
+struct SomaHologramInternalBuffers {
+    max_queries: u32,
+    max_occluders: u32,
+    u_buf: wgpu::Buffer,
+    lobe_buf: wgpu::Buffer,
+    occ_buf: wgpu::Buffer,
+    q_buf: wgpu::Buffer,
+    out_rad_buf: wgpu::Buffer,
+    out_mask_buf: wgpu::Buffer,
+    out_met_buf: wgpu::Buffer,
+    stg_rad: wgpu::Buffer,
+    stg_mask: wgpu::Buffer,
+    stg_met: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+}
+
+impl SomaHologramInternalBuffers {
+    fn resident_vram_bytes(&self) -> u64 {
+        self.u_buf.size()
+            + self.lobe_buf.size()
+            + self.occ_buf.size()
+            + self.q_buf.size()
+            + self.out_rad_buf.size()
+            + self.out_mask_buf.size()
+            + self.out_met_buf.size()
+            + self.stg_rad.size()
+            + self.stg_mask.size()
+            + self.stg_met.size()
+    }
+}
+
+/// Resident `wgpu 30` runner for [`WGSL_SOMA_HOLOGRAM_RT_COMPUTE`] supporting both:
+/// - **Zero-readback external GPU-resident mode** ([`Self::new_external`] + [`Self::encode_external`]):
+///   starts at `0 B` internal I/O/staging VRAM, uses strictly `6 <= 8` storage buffers per stage,
+///   and binds immutable per-dispatch uniforms so multiple dispatches recorded into one
+///   `CommandEncoder` never clobber each other.
+/// - **Zero-steady-state-alloc cached readback mode** ([`Self::new`] / lazy upgrade via
+///   [`Self::try_evaluate_into`]): reuses GPU buffers, bind group, and CPU scratch `Vec`s across
+///   frames with typed [`SomaHologramGpuError`] and wgpu-30 Idle-safe unmap guards.
+#[derive(Debug)]
+pub struct SomaHologramRtGpuRunner {
+    bgl: wgpu::BindGroupLayout,
+    pipeline: wgpu::ComputePipeline,
+    internal: Option<SomaHologramInternalBuffers>,
+    external_mode: bool,
+    rad_scratch: Vec<[f32; 4]>,
+    mask_scratch: Vec<u32>,
+    met_scratch: Vec<[f32; 4]>,
+}
+
+fn map_three_staging_buffers_checked(
+    device: &wgpu::Device,
+    stg_rad: &wgpu::Buffer,
+    stg_mask: &wgpu::Buffer,
+    stg_met: &wgpu::Buffer,
+    rad_bytes: u64,
+    mask_bytes: u64,
+    met_bytes: u64,
+    rad_out: &mut Vec<[f32; 4]>,
+    mask_out: &mut Vec<u32>,
+    met_out: &mut Vec<[f32; 4]>,
+) -> Result<(), SomaHologramGpuError> {
+    let s_rad = stg_rad.slice(..rad_bytes);
+    let s_mask = stg_mask.slice(..mask_bytes);
+    let s_met = stg_met.slice(..met_bytes);
+
+    let (tx1, rx1) = std::sync::mpsc::channel();
+    let (tx2, rx2) = std::sync::mpsc::channel();
+    let (tx3, rx3) = std::sync::mpsc::channel();
+    s_rad.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx1.send(r);
+    });
+    s_mask.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx2.send(r);
+    });
+    s_met.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx3.send(r);
+    });
+
+    let poll_res = device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| SomaHologramGpuError::DevicePoll(format!("{e:?}")));
+
+    // Drain every callback before checking errors so we unmap ONLY buffers whose
+    // `map_async` actually returned `Ok(())` (wgpu-30 Idle-safe unmap guard).
+    let r1 = rx1.recv();
+    let r2 = rx2.recv();
+    let r3 = rx3.recv();
+    let m1_ok = matches!(r1, Ok(Ok(())));
+    let m2_ok = matches!(r2, Ok(Ok(())));
+    let m3_ok = matches!(r3, Ok(Ok(())));
+
+    let copy_pod = |slice: wgpu::BufferSlice<'_>,
+                    dst_bytes_len: usize,
+                    elem_size: usize,
+                    copy_fn: &mut dyn FnMut(&[u8])|
+     -> Result<(), SomaHologramGpuError> {
+        if dst_bytes_len % elem_size != 0 {
+            return Err(SomaHologramGpuError::UnalignedReadback {
+                bytes: dst_bytes_len,
+                elem_size,
+            });
+        }
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|e| SomaHologramGpuError::MappedRange(format!("{e:?}")))?;
+        copy_fn(&mapped[..dst_bytes_len]);
+        drop(mapped);
+        Ok(())
+    };
+
+    let result = (|| -> Result<(), SomaHologramGpuError> {
+        poll_res?;
+        match r1 {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(SomaHologramGpuError::MapAsync(format!("{e:?}"))),
+            Err(_) => return Err(SomaHologramGpuError::MapChannelClosed),
+        }
+        match r2 {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(SomaHologramGpuError::MapAsync(format!("{e:?}"))),
+            Err(_) => return Err(SomaHologramGpuError::MapChannelClosed),
+        }
+        match r3 {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(SomaHologramGpuError::MapAsync(format!("{e:?}"))),
+            Err(_) => return Err(SomaHologramGpuError::MapChannelClosed),
+        }
+        copy_pod(s_rad, rad_bytes as usize, size_of::<[f32; 4]>(), &mut |src| {
+            let n = src.len() / size_of::<[f32; 4]>();
+            rad_out.clear();
+            rad_out.resize(n, [0.0_f32; 4]);
+            bytemuck::cast_slice_mut::<[f32; 4], u8>(rad_out).copy_from_slice(src);
+        })?;
+        copy_pod(s_mask, mask_bytes as usize, size_of::<u32>(), &mut |src| {
+            let n = src.len() / size_of::<u32>();
+            mask_out.clear();
+            mask_out.resize(n, 0_u32);
+            bytemuck::cast_slice_mut::<u32, u8>(mask_out).copy_from_slice(src);
+        })?;
+        copy_pod(s_met, met_bytes as usize, size_of::<[f32; 4]>(), &mut |src| {
+            let n = src.len() / size_of::<[f32; 4]>();
+            met_out.clear();
+            met_out.resize(n, [0.0_f32; 4]);
+            bytemuck::cast_slice_mut::<[f32; 4], u8>(met_out).copy_from_slice(src);
+        })?;
+        Ok(())
+    })();
+
+    if m1_ok {
+        stg_rad.unmap();
+    }
+    if m2_ok {
+        stg_mask.unmap();
+    }
+    if m3_ok {
+        stg_met.unmap();
+    }
+    result
+}
+
+impl SomaHologramRtGpuRunner {
+    fn build_pipeline(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::ComputePipeline) {
+        let storage_entry = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("soma_hologram_rt_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                storage_entry(1, true),
+                storage_entry(2, true),
+                storage_entry(3, true),
+                storage_entry(4, false),
+                storage_entry(5, false),
+                storage_entry(6, false),
+            ],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("soma_hologram_rt_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("soma_hologram_rt_mod"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_SOMA_HOLOGRAM_RT_COMPUTE.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("soma_hologram_rt_pipe"),
+            layout: Some(&pl),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        (bgl, pipeline)
+    }
+
+    /// Construct a zero-readback GPU-resident runner starting with `0 B` of internal I/O and
+    /// staging buffers. Call [`Self::encode_external`] for zero-readback dispatches; calling
+    /// [`Self::try_evaluate_into`] lazily upgrades internal buffers on demand.
+    #[must_use]
+    pub fn new_external(device: &wgpu::Device) -> Self {
+        let (bgl, pipeline) = Self::build_pipeline(device);
+        Self {
+            bgl,
+            pipeline,
+            internal: None,
+            external_mode: true,
+            rad_scratch: Vec::new(),
+            mask_scratch: Vec::new(),
+            met_scratch: Vec::new(),
+        }
+    }
+
+    /// Construct a resident runner with pre-allocated internal query/output/staging buffers
+    /// sized for `max_queries` pixels and `max_occluders` handbook occluders.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, max_queries: u32, max_occluders: u32) -> Self {
+        let mut runner = Self::new_external(device);
+        runner.external_mode = false;
+        runner.ensure_internal_capacity(device, max_queries.max(1), max_occluders.max(1));
+        runner
+    }
+
+    /// Returns `true` when constructed via [`Self::new_external`] and internal buffers have not
+    /// been lazily upgraded.
+    #[inline]
+    #[must_use]
+    pub const fn is_external(&self) -> bool {
+        self.external_mode && self.internal.is_none()
+    }
+
+    /// Resident GPU VRAM bytes currently allocated by internal runner buffers (`0` in pure
+    /// external mode).
+    #[inline]
+    #[must_use]
+    pub fn resident_vram_bytes(&self) -> u64 {
+        self.internal
+            .as_ref()
+            .map_or(0, SomaHologramInternalBuffers::resident_vram_bytes)
+    }
+
+    fn ensure_internal_capacity(
+        &mut self,
+        device: &wgpu::Device,
+        need_queries: u32,
+        need_occluders: u32,
+    ) {
+        let nq = need_queries.max(1);
+        let no = need_occluders.max(1);
+        if self
+            .internal
+            .as_ref()
+            .is_some_and(|ib| ib.max_queries >= nq && ib.max_occluders >= no)
+        {
+            return;
+        }
+        let max_queries = self
+            .internal
+            .as_ref()
+            .map_or(nq, |ib| ib.max_queries.max(nq));
+        let max_occluders = self
+            .internal
+            .as_ref()
+            .map_or(no, |ib| ib.max_occluders.max(no));
+
+        let u_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("soma_holo_uniforms"),
-            contents: bytemuck::bytes_of(&uniforms),
-            usage: wgpu::BufferUsages::UNIFORM,
+            size: size_of::<SomaGpuUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
-        let lobe_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let lobe_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("soma_holo_lobe_16k"),
-            contents: bytemuck::bytes_of(self.epoch_store.active().lobe.as_ref()),
-            usage: wgpu::BufferUsages::STORAGE,
+            size: size_of::<HolographicEgmLobe16K>() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
-        let occ_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let occ_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("soma_holo_handbook"),
-            contents: bytemuck::cast_slice(occluders),
-            usage: wgpu::BufferUsages::STORAGE,
+            size: (max_occluders as u64) * (size_of::<HandbookOccluder>() as u64),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
-        let q_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let q_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("soma_holo_queries"),
-            contents: bytemuck::cast_slice(queries),
-            usage: wgpu::BufferUsages::STORAGE,
+            size: (max_queries as u64) * (size_of::<SomaPixelQuery>() as u64),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
-
-        let rad_bytes = (queries.len() * 16) as u64;
-        let mask_bytes = (queries.len() * 4) as u64;
-        let met_bytes = (queries.len() * 16) as u64;
-
+        let rad_bytes = (max_queries as u64) * 16;
+        let mask_bytes = (max_queries as u64) * 4;
+        let met_bytes = (max_queries as u64) * 16;
         let out_rad_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("soma_holo_out_rad"),
             size: rad_bytes,
@@ -1908,7 +2289,6 @@ impl SomaHologramRtEngine {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-
         let stg_rad = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("soma_stg_rad"),
             size: rad_bytes,
@@ -1927,53 +2307,119 @@ impl SomaHologramRtEngine {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("soma_hologram_rt_mod"),
-            source: wgpu::ShaderSource::Wgsl(WGSL_SOMA_HOLOGRAM_RT_COMPUTE.into()),
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("soma_hologram_rt_pipe"),
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("soma_hologram_rt_bg"),
-            layout: &pipeline.get_bind_group_layout(0),
+            layout: &self.bgl,
             entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: u_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: lobe_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: occ_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: q_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: out_rad_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: out_mask_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: out_met_buf.as_entire_binding(),
-                },
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: lobe_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: occ_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: q_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: out_rad_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: out_mask_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: out_met_buf.as_entire_binding() },
             ],
         });
+        self.internal = Some(SomaHologramInternalBuffers {
+            max_queries,
+            max_occluders,
+            u_buf,
+            lobe_buf,
+            occ_buf,
+            q_buf,
+            out_rad_buf,
+            out_mask_buf,
+            out_met_buf,
+            stg_rad,
+            stg_mask,
+            stg_met,
+            bind_group,
+        });
+    }
+
+    /// Encode a zero-readback GPU-resident compute dispatch against caller-owned buffers using
+    /// an immutable per-dispatch uniform buffer (multiple dispatches in one `CommandEncoder`
+    /// never overwrite each other's uniforms). Allocates `0 B` of internal I/O/staging buffers.
+    pub fn encode_external(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        uniforms: &SomaGpuUniforms,
+        ext: SomaHologramExternalBuffers<'_>,
+    ) {
+        let query_count = uniforms.counts[0];
+        if query_count == 0 {
+            return;
+        }
+        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("soma_holo_ext_u"),
+            contents: bytemuck::bytes_of(uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("soma_holo_ext_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: ext.lobe_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: ext.handbook_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: ext.queries_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: ext.out_radiance_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: ext.out_surprise_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: ext.out_metrics_buf.as_entire_binding() },
+            ],
+        });
+        let total_wg = query_count.div_ceil(64);
+        let gx = total_wg.min(256);
+        let gy = total_wg.div_ceil(256);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("soma_hologram_rt_ext_pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &bg, &[]);
+        pass.dispatch_workgroups(gx, gy, 1);
+    }
+
+    /// Upload engine state + queries, dispatch on GPU, and read back into caller-owned `out`
+    /// with zero steady-state GPU buffer or CPU `Vec` reallocations and wgpu-30 Idle-safe unmap.
+    /// Lazily upgrades internal buffers if this runner was created via [`Self::new_external`].
+    pub fn try_evaluate_into(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        engine: &SomaHologramRtEngine,
+        queries: &[SomaPixelQuery],
+        out: &mut Vec<SomaPixelOutput>,
+    ) -> Result<SomaDispatchStats, SomaHologramGpuError> {
+        if queries.is_empty() {
+            return Err(SomaHologramGpuError::EmptyQueries);
+        }
+        let dummy_occ = [HandbookOccluder::default()];
+        let occluders = if engine.handbook.occluders.is_empty() {
+            &dummy_occ[..]
+        } else {
+            &engine.handbook.occluders[..]
+        };
+        self.ensure_internal_capacity(device, queries.len() as u32, occluders.len() as u32);
+        let ib = self
+            .internal
+            .as_ref()
+            .expect("internal buffers ensured above");
+
+        let uniforms = engine.build_gpu_uniforms(queries.len() as u32);
+        queue.write_buffer(&ib.u_buf, 0, bytemuck::bytes_of(&uniforms));
+        queue.write_buffer(
+            &ib.lobe_buf,
+            0,
+            bytemuck::bytes_of(engine.epoch_store.active().lobe.as_ref()),
+        );
+        queue.write_buffer(&ib.occ_buf, 0, bytemuck::cast_slice(occluders));
+        queue.write_buffer(&ib.q_buf, 0, bytemuck::cast_slice(queries));
+
+        let rad_bytes = (queries.len() * 16) as u64;
+        let mask_bytes = (queries.len() * 4) as u64;
+        let met_bytes = (queries.len() * 16) as u64;
 
         let total_wg = (queries.len() as u32).div_ceil(64);
         let gx = total_wg.min(256);
@@ -1986,52 +2432,39 @@ impl SomaHologramRtEngine {
                 label: Some("soma_hologram_rt_pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &bg, &[]);
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &ib.bind_group, &[]);
             pass.dispatch_workgroups(gx, gy, 1);
         }
-        enc.copy_buffer_to_buffer(&out_rad_buf, 0, &stg_rad, 0, rad_bytes);
-        enc.copy_buffer_to_buffer(&out_mask_buf, 0, &stg_mask, 0, mask_bytes);
-        enc.copy_buffer_to_buffer(&out_met_buf, 0, &stg_met, 0, met_bytes);
+        enc.copy_buffer_to_buffer(&ib.out_rad_buf, 0, &ib.stg_rad, 0, rad_bytes);
+        enc.copy_buffer_to_buffer(&ib.out_mask_buf, 0, &ib.stg_mask, 0, mask_bytes);
+        enc.copy_buffer_to_buffer(&ib.out_met_buf, 0, &ib.stg_met, 0, met_bytes);
         queue.submit(Some(enc.finish()));
 
-        let s_rad = stg_rad.slice(..);
-        let s_mask = stg_mask.slice(..);
-        let s_met = stg_met.slice(..);
-        let (tx1, rx1) = std::sync::mpsc::channel();
-        let (tx2, rx2) = std::sync::mpsc::channel();
-        let (tx3, rx3) = std::sync::mpsc::channel();
-        s_rad.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx1.send(r);
-        });
-        s_mask.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx2.send(r);
-        });
-        s_met.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx3.send(r);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx1.recv().ok()?.ok()?;
-        rx2.recv().ok()?.ok()?;
-        rx3.recv().ok()?.ok()?;
+        map_three_staging_buffers_checked(
+            device,
+            &ib.stg_rad,
+            &ib.stg_mask,
+            &ib.stg_met,
+            rad_bytes,
+            mask_bytes,
+            met_bytes,
+            &mut self.rad_scratch,
+            &mut self.mask_scratch,
+            &mut self.met_scratch,
+        )?;
 
-        let rad_data: Vec<[f32; 4]> =
-            bytemuck::cast_slice(&s_rad.get_mapped_range().ok()?).to_vec();
-        let mask_data: Vec<u32> = bytemuck::cast_slice(&s_mask.get_mapped_range().ok()?).to_vec();
-        let met_data: Vec<[f32; 4]> =
-            bytemuck::cast_slice(&s_met.get_mapped_range().ok()?).to_vec();
-        stg_rad.unmap();
-        stg_mask.unmap();
-        stg_met.unmap();
-
-        let mut outputs = Vec::with_capacity(queries.len());
+        out.clear();
+        if out.capacity() < queries.len() {
+            out.reserve(queries.len() - out.capacity());
+        }
         let mut fallback_rays = 0usize;
         let mut handbook_clamps = 0usize;
         let mut surprise_sum = 0.0_f32;
         for i in 0..queries.len() {
-            let r = rad_data[i];
-            let m = mask_data[i];
-            let mt = met_data[i];
+            let r = self.rad_scratch[i];
+            let m = self.mask_scratch[i];
+            let mt = self.met_scratch[i];
             let hit = mt[2] > 0.5;
             let fire = m != 0;
             if fire {
@@ -2041,7 +2474,7 @@ impl SomaHologramRtEngine {
                 handbook_clamps += 1;
             }
             surprise_sum += mt[0];
-            outputs.push(SomaPixelOutput {
+            out.push(SomaPixelOutput {
                 indirect_rgb: [r[0], r[1], r[2]],
                 visibility: r[3],
                 surprise_score: mt[0],
@@ -2051,14 +2484,13 @@ impl SomaHologramRtEngine {
             });
         }
         let n = queries.len().max(1);
-        let stats = SomaDispatchStats {
+        Ok(SomaDispatchStats {
             total_pixels: queries.len(),
             fallback_rays_fired: fallback_rays,
             ray_savings_ratio: 1.0 - (fallback_rays as f32 / n as f32),
             handbook_clamps,
             mean_surprise: surprise_sum / n as f32,
-        };
-        Some((outputs, stats))
+        })
     }
 }
 
@@ -2118,6 +2550,18 @@ struct SomaPixelQuery {
 
 // Exact 16 KiB holographic lobe resident in workgroup SRAM (zero VRAM pointer chasing!).
 var<workgroup> wg_lobe: array<f32, 4096>;
+
+fn soma_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn soma_sanitize_nonneg(v: f32) -> f32 {
+    return select(0.0, clamp(v, 0.0, 65000.0), soma_is_finite(v));
+}
+
+fn soma_sanitize_unit(v: f32) -> f32 {
+    return select(0.0, clamp(v, 0.0, 1.0), soma_is_finite(v));
+}
 
 fn soma_mix_u32(val: u32) -> u32 {
     var x = val;
@@ -2310,11 +2754,11 @@ fn main(
         var_acc = var_acc + v_sum * 0.25;
     }
 
-    let holo_vis = clamp(ch_vals[0], 0.0, 1.0);
-    let diff_r = max(ch_vals[1], 0.0);
-    let diff_g = max(ch_vals[2], 0.0);
-    let diff_b = max(ch_vals[3], 0.0);
-    let bank_var = max(var_acc * 0.25, 0.0);
+    let holo_vis = soma_sanitize_unit(ch_vals[0]);
+    let diff_r = soma_sanitize_nonneg(ch_vals[1]);
+    let diff_g = soma_sanitize_nonneg(ch_vals[2]);
+    let diff_b = soma_sanitize_nonneg(ch_vals[3]);
+    let bank_var = soma_sanitize_nonneg(var_acc * 0.25);
 
     // Tier 2: ShadowHandbookTable exact hard occlusion clamp (E_hard = infinity).
     var handbook_hit = false;
@@ -2333,20 +2777,27 @@ fn main(
 
     // Tier 3: EMA-free LeJEPA SurpriseGateCritic.
     var temporal_delta = 1.0;
-    if (q.prev_rad_vis.w >= 0.0) {
-        let dr = abs(diff_r - q.prev_rad_vis.x);
-        let dg = abs(diff_g - q.prev_rad_vis.y);
-        let db = abs(diff_b - q.prev_rad_vis.z);
+    let prev_w_fin = soma_is_finite(q.prev_rad_vis.w);
+    if (prev_w_fin && q.prev_rad_vis.w >= 0.0) {
+        let px = select(0.0, q.prev_rad_vis.x, soma_is_finite(q.prev_rad_vis.x));
+        let py = select(0.0, q.prev_rad_vis.y, soma_is_finite(q.prev_rad_vis.y));
+        let pz = select(0.0, q.prev_rad_vis.z, soma_is_finite(q.prev_rad_vis.z));
+        let dr = abs(diff_r - px);
+        let dg = abs(diff_g - py);
+        let db = abs(diff_b - pz);
         let dv = abs(clamped_vis - q.prev_rad_vis.w);
         let raw = (dr + dg + db) * 0.33333334 + dv;
-        temporal_delta = max(raw - u.surprise_thresholds.y, 0.0);
+        temporal_delta = soma_sanitize_nonneg(raw - u.surprise_thresholds.y);
     }
     let handbook_conflict = select(0.0, abs(holo_vis - clamped_vis), handbook_hit);
-    let gated_var = max(bank_var - u.surprise_thresholds.z, 0.0);
-    let surprise = u.surprise_weights.x * max(q.normal_grad.w, 0.0)
-        + u.surprise_weights.y * temporal_delta
-        + u.surprise_weights.z * handbook_conflict
-        + u.surprise_weights.w * gated_var;
+    let gated_var = soma_sanitize_nonneg(bank_var - u.surprise_thresholds.z);
+    let clean_grad = soma_sanitize_nonneg(q.normal_grad.w);
+    let surprise = soma_sanitize_nonneg(
+        u.surprise_weights.x * clean_grad
+            + u.surprise_weights.y * temporal_delta
+            + u.surprise_weights.z * handbook_conflict
+            + u.surprise_weights.w * gated_var
+    );
     let fire = select(0u, 1u, surprise >= u.surprise_thresholds.x);
 
     out_radiance[idx] = vec4<f32>(clamped_r, clamped_g, clamped_b, clamped_vis);
@@ -2392,6 +2843,18 @@ struct SomaPixelQuery {
 
 // Exact 16 KiB packed f16x2 lobe (8,192 x f16 slots) resident in workgroup SRAM.
 var<workgroup> wg_lobe_u32: array<u32, 4096>;
+
+fn soma_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn soma_sanitize_nonneg(v: f32) -> f32 {
+    return select(0.0, clamp(v, 0.0, 65000.0), soma_is_finite(v));
+}
+
+fn soma_sanitize_unit(v: f32) -> f32 {
+    return select(0.0, clamp(v, 0.0, 1.0), soma_is_finite(v));
+}
 
 fn soma_mix_u32(val: u32) -> u32 {
     var x = val;
@@ -2598,11 +3061,11 @@ fn main(
         var_acc = var_acc + v_sum * 0.25;
     }
 
-    let holo_vis = clamp(ch_vals[0], 0.0, 1.0);
-    let diff_r = max(ch_vals[1], 0.0);
-    let diff_g = max(ch_vals[2], 0.0);
-    let diff_b = max(ch_vals[3], 0.0);
-    let bank_var = max(var_acc * 0.25, 0.0);
+    let holo_vis = soma_sanitize_unit(ch_vals[0]);
+    let diff_r = soma_sanitize_nonneg(ch_vals[1]);
+    let diff_g = soma_sanitize_nonneg(ch_vals[2]);
+    let diff_b = soma_sanitize_nonneg(ch_vals[3]);
+    let bank_var = soma_sanitize_nonneg(var_acc * 0.25);
 
     // Tier 2: ShadowHandbookTable exact hard occlusion clamp (E_hard = infinity).
     var handbook_hit = false;
@@ -2621,20 +3084,27 @@ fn main(
 
     // Tier 3: EMA-free LeJEPA SurpriseGateCritic.
     var temporal_delta = 1.0;
-    if (q.prev_rad_vis.w >= 0.0) {
-        let dr = abs(diff_r - q.prev_rad_vis.x);
-        let dg = abs(diff_g - q.prev_rad_vis.y);
-        let db = abs(diff_b - q.prev_rad_vis.z);
+    let prev_w_fin = soma_is_finite(q.prev_rad_vis.w);
+    if (prev_w_fin && q.prev_rad_vis.w >= 0.0) {
+        let px = select(0.0, q.prev_rad_vis.x, soma_is_finite(q.prev_rad_vis.x));
+        let py = select(0.0, q.prev_rad_vis.y, soma_is_finite(q.prev_rad_vis.y));
+        let pz = select(0.0, q.prev_rad_vis.z, soma_is_finite(q.prev_rad_vis.z));
+        let dr = abs(diff_r - px);
+        let dg = abs(diff_g - py);
+        let db = abs(diff_b - pz);
         let dv = abs(clamped_vis - q.prev_rad_vis.w);
         let raw = (dr + dg + db) * 0.33333334 + dv;
-        temporal_delta = max(raw - u.surprise_thresholds.y, 0.0);
+        temporal_delta = soma_sanitize_nonneg(raw - u.surprise_thresholds.y);
     }
     let handbook_conflict = select(0.0, abs(holo_vis - clamped_vis), handbook_hit);
-    let gated_var = max(bank_var - u.surprise_thresholds.z, 0.0);
-    let surprise = u.surprise_weights.x * max(q.normal_grad.w, 0.0)
-        + u.surprise_weights.y * temporal_delta
-        + u.surprise_weights.z * handbook_conflict
-        + u.surprise_weights.w * gated_var;
+    let gated_var = soma_sanitize_nonneg(bank_var - u.surprise_thresholds.z);
+    let clean_grad = soma_sanitize_nonneg(q.normal_grad.w);
+    let surprise = soma_sanitize_nonneg(
+        u.surprise_weights.x * clean_grad
+            + u.surprise_weights.y * temporal_delta
+            + u.surprise_weights.z * handbook_conflict
+            + u.surprise_weights.w * gated_var
+    );
     let fire = select(0u, 1u, surprise >= u.surprise_thresholds.x);
 
     out_radiance[idx] = vec4<f32>(clamped_r, clamped_g, clamped_b, clamped_vis);
@@ -3675,5 +4145,329 @@ mod tests {
             f16_rmse < f32_rmse,
             "packed f16x2 (8192 slots) must beat f32 (4096 slots) RMSE at N={NUM_KEYS}: packed={f16_rmse:.5} vs f32={f32_rmse:.5}"
         );
+    }
+
+    #[test]
+    fn soma_hologram_rt_strict_webgpu_limits_external_and_zero_alloc_parity() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .ok();
+        let Some(adapter) = adapter else {
+            eprintln!("soma_hologram_rt strict WebGPU limits test skipped: no adapter");
+            return;
+        };
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(
+            strict_limits.max_storage_buffers_per_shader_stage,
+            SOMA_HOLOGRAM_WEBGPU_MAX_STORAGE_BUFFERS
+        );
+        let (device, queue) = match pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("soma_holo_strict_webgpu_dev"),
+                required_features: wgpu::Features::empty(),
+                required_limits: strict_limits,
+                ..Default::default()
+            },
+        )) {
+            Ok(dq) => dq,
+            Err(err) => {
+                eprintln!("soma_hologram_rt strict WebGPU device skipped: {err}");
+                return;
+            }
+        };
+
+        // 1. Verify BOTH shaders compile under strict wgpu::Limits::default() (<= 8 storage buffers).
+        let f16_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("soma_holo_f16x2_strict_mod"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_SOMA_HOLOGRAM_F16X2_EVAL.into()),
+        });
+        let _f16_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("soma_holo_f16x2_strict_pipe"),
+            layout: None,
+            module: &f16_mod,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let sun = Vec3::new(0.4, 0.85, 0.34).normalize();
+        let samples: Vec<HoloBakeSample> = (0..16)
+            .map(|i| {
+                HoloBakeSample::new(
+                    Vec3::new((i % 4) as f32 * 0.5, 0.0, (i / 4) as f32 * 0.5),
+                    Vec3::Y,
+                    sun,
+                    1,
+                    0.85,
+                    [0.35, 0.42, 0.50],
+                )
+            })
+            .collect();
+        let mut handbook = ShadowHandbookTable::new();
+        handbook.push(HandbookOccluder::aabb(
+            Vec3::new(0.2, 0.5, 0.17),
+            Vec3::new(0.15, 0.25, 0.15),
+            true,
+        ));
+        let engine = SomaHologramRtEngine::bake_initial(&samples, handbook, 0.5, 12);
+
+        let queries: Vec<SomaPixelQuery> = (0..32)
+            .map(|i| SomaPixelQuery {
+                pos_depth: [(i % 8) as f32 * 0.25, 0.0, (i / 8) as f32 * 0.25, 1.0],
+                normal_grad: [0.0, 1.0, 0.0, 0.01],
+                prev_rad_vis: [0.35, 0.42, 0.50, 0.85],
+                light_dir_id: [sun.x, sun.y, sun.z, f32::from_bits(1)],
+            })
+            .collect();
+
+        // 2. Pure external mode starts at 0 B VRAM and encodes 2 distinct dispatches in 1 encoder
+        //    without clobbering uniforms.
+        let mut runner = SomaHologramRtGpuRunner::new_external(&device);
+        assert!(runner.is_external());
+        assert_eq!(runner.resident_vram_bytes(), 0);
+
+        let lobe_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_lobe"),
+            contents: bytemuck::bytes_of(engine.epoch_store.active().lobe.as_ref()),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let occ_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_occ"),
+            contents: bytemuck::cast_slice(&engine.handbook.occluders),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let q_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ext_q"),
+            contents: bytemuck::cast_slice(&queries),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let rad_bytes = (queries.len() * 16) as u64;
+        let mask_bytes = (queries.len() * 4) as u64;
+        let mk_out = |label: &str, size: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        };
+        let mk_stg = |label: &str, size: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let out_rad_a = mk_out("ext_rad_a", rad_bytes);
+        let out_mask_a = mk_out("ext_mask_a", mask_bytes);
+        let out_met_a = mk_out("ext_met_a", rad_bytes);
+        let out_rad_b = mk_out("ext_rad_b", rad_bytes);
+        let out_mask_b = mk_out("ext_mask_b", mask_bytes);
+        let out_met_b = mk_out("ext_met_b", rad_bytes);
+        let stg_rad_a = mk_stg("ext_stg_rad_a", rad_bytes);
+        let stg_mask_a = mk_stg("ext_stg_mask_a", mask_bytes);
+        let stg_met_a = mk_stg("ext_stg_met_a", rad_bytes);
+        let stg_rad_b = mk_stg("ext_stg_rad_b", rad_bytes);
+        let stg_mask_b = mk_stg("ext_stg_mask_b", mask_bytes);
+        let stg_met_b = mk_stg("ext_stg_met_b", rad_bytes);
+
+        let u_a = engine.build_gpu_uniforms(queries.len() as u32);
+        let mut u_b = u_a;
+        u_b.counts[1] = 0; // disable handbook occluders on second dispatch in the SAME encoder!
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ext_dual_enc"),
+        });
+        runner.encode_external(
+            &device,
+            &mut enc,
+            &u_a,
+            SomaHologramExternalBuffers {
+                lobe_buf: &lobe_buf,
+                handbook_buf: &occ_buf,
+                queries_buf: &q_buf,
+                out_radiance_buf: &out_rad_a,
+                out_surprise_buf: &out_mask_a,
+                out_metrics_buf: &out_met_a,
+            },
+        );
+        runner.encode_external(
+            &device,
+            &mut enc,
+            &u_b,
+            SomaHologramExternalBuffers {
+                lobe_buf: &lobe_buf,
+                handbook_buf: &occ_buf,
+                queries_buf: &q_buf,
+                out_radiance_buf: &out_rad_b,
+                out_surprise_buf: &out_mask_b,
+                out_metrics_buf: &out_met_b,
+            },
+        );
+        enc.copy_buffer_to_buffer(&out_rad_a, 0, &stg_rad_a, 0, rad_bytes);
+        enc.copy_buffer_to_buffer(&out_mask_a, 0, &stg_mask_a, 0, mask_bytes);
+        enc.copy_buffer_to_buffer(&out_met_a, 0, &stg_met_a, 0, rad_bytes);
+        enc.copy_buffer_to_buffer(&out_rad_b, 0, &stg_rad_b, 0, rad_bytes);
+        enc.copy_buffer_to_buffer(&out_mask_b, 0, &stg_mask_b, 0, mask_bytes);
+        enc.copy_buffer_to_buffer(&out_met_b, 0, &stg_met_b, 0, rad_bytes);
+        queue.submit(Some(enc.finish()));
+        // Still 0 B internal VRAM after external dispatches!
+        assert!(runner.is_external());
+        assert_eq!(runner.resident_vram_bytes(), 0);
+
+        let (mut rad_a, mut mask_a, mut met_a) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut rad_b, mut mask_b, mut met_b) = (Vec::new(), Vec::new(), Vec::new());
+        map_three_staging_buffers_checked(
+            &device,
+            &stg_rad_a,
+            &stg_mask_a,
+            &stg_met_a,
+            rad_bytes,
+            mask_bytes,
+            rad_bytes,
+            &mut rad_a,
+            &mut mask_a,
+            &mut met_a,
+        )
+        .expect("ext A readback");
+        map_three_staging_buffers_checked(
+            &device,
+            &stg_rad_b,
+            &stg_mask_b,
+            &stg_met_b,
+            rad_bytes,
+            mask_bytes,
+            rad_bytes,
+            &mut rad_b,
+            &mut mask_b,
+            &mut met_b,
+        )
+        .expect("ext B readback");
+        assert!(
+            met_a.iter().any(|m| m[2] > 0.5),
+            "dispatch A must observe handbook occlusion"
+        );
+        assert!(
+            met_b.iter().all(|m| m[2] <= 0.5),
+            "dispatch B in same encoder must observe its own counts[1]==0 uniform"
+        );
+
+        // 3. Lazy upgrade via try_evaluate_into matches dispatch A bit-for-bit AND performs
+        //    zero steady-state Vec or GPU buffer reallocations.
+        let mut out_gpu = Vec::with_capacity(queries.len());
+        let stats_1 = runner
+            .try_evaluate_into(&device, &queue, &engine, &queries, &mut out_gpu)
+            .expect("lazy upgrade eval 1");
+        assert!(!runner.is_external());
+        assert!(runner.resident_vram_bytes() > 0);
+        for i in 0..queries.len() {
+            assert_eq!(out_gpu[i].indirect_rgb[0].to_bits(), rad_a[i][0].to_bits());
+            assert_eq!(out_gpu[i].indirect_rgb[1].to_bits(), rad_a[i][1].to_bits());
+            assert_eq!(out_gpu[i].indirect_rgb[2].to_bits(), rad_a[i][2].to_bits());
+            assert_eq!(out_gpu[i].visibility.to_bits(), rad_a[i][3].to_bits());
+            assert_eq!(out_gpu[i].fire_fallback_ray, mask_a[i] != 0);
+        }
+        let vram_steady = runner.resident_vram_bytes();
+        let out_cap = out_gpu.capacity();
+        let rad_cap = runner.rad_scratch.capacity();
+        let mask_cap = runner.mask_scratch.capacity();
+        let met_cap = runner.met_scratch.capacity();
+        for _ in 0..4 {
+            let stats_n = runner
+                .try_evaluate_into(&device, &queue, &engine, &queries, &mut out_gpu)
+                .expect("steady eval");
+            assert_eq!(stats_n.total_pixels, stats_1.total_pixels);
+            assert_eq!(runner.resident_vram_bytes(), vram_steady);
+            assert_eq!(out_gpu.capacity(), out_cap);
+            assert_eq!(runner.rad_scratch.capacity(), rad_cap);
+            assert_eq!(runner.mask_scratch.capacity(), mask_cap);
+            assert_eq!(runner.met_scratch.capacity(), met_cap);
+        }
+    }
+
+    #[test]
+    fn soma_hologram_rt_non_finite_and_energy_conservation() {
+        let sun = Vec3::new(0.0, 1.0, 0.0);
+        let samples = vec![HoloBakeSample::new(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::Y,
+            sun,
+            1,
+            1.0,
+            [0.8, 0.6, 0.4],
+        )];
+        let mut handbook = ShadowHandbookTable::new();
+        handbook.push(HandbookOccluder::aabb(
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.5, 0.2, 0.5),
+            true,
+        ));
+        let engine = SomaHologramRtEngine::bake_initial(&samples, handbook, 0.5, 12);
+
+        let queries = vec![
+            // Occluded under handbook ceiling -> strictly 0.0 visibility & 0.0 radiance!
+            SomaPixelQuery {
+                pos_depth: [0.0, 0.0, 0.0, 1.0],
+                normal_grad: [0.0, 1.0, 0.0, 0.0],
+                prev_rad_vis: [0.5, 0.5, 0.5, 1.0],
+                light_dir_id: [0.0, 1.0, 0.0, f32::from_bits(1)],
+            },
+            // Pathological NaN / +Inf / -Inf inputs -> strictly finite sanitized outputs!
+            SomaPixelQuery {
+                pos_depth: [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0],
+                normal_grad: [f32::NAN, 1.0, 0.0, f32::INFINITY],
+                prev_rad_vis: [f32::NAN, f32::INFINITY, -f32::INFINITY, f32::NAN],
+                light_dir_id: [0.0, f32::INFINITY, 0.0, f32::from_bits(1)],
+            },
+            // Negative depth (sky) -> zeroed default output.
+            SomaPixelQuery {
+                pos_depth: [0.0, 0.0, 0.0, -1.0],
+                normal_grad: [0.0, 1.0, 0.0, f32::NAN],
+                prev_rad_vis: [f32::NAN; 4],
+                light_dir_id: [0.0, 1.0, 0.0, f32::from_bits(1)],
+            },
+        ];
+
+        let mut cpu_out = Vec::with_capacity(queries.len());
+        let cap_before = cpu_out.capacity();
+        let _ = engine.evaluate_cpu_into(&queries, false, &mut cpu_out);
+        assert_eq!(cpu_out.capacity(), cap_before);
+        for (i, o) in cpu_out.iter().enumerate() {
+            assert!(
+                o.visibility.is_finite()
+                    && (0.0..=1.0).contains(&o.visibility)
+                    && o.indirect_rgb.iter().all(|c| c.is_finite() && *c >= 0.0)
+                    && o.surprise_score.is_finite()
+                    && o.bank_variance.is_finite(),
+                "CPU pixel {i} produced non-finite or out-of-range output: {o:?}"
+            );
+        }
+        // Energy conservation on sealed handbook occluder: strictly zero leaked radiance!
+        assert!(cpu_out[0].handbook_hit);
+        assert_eq!(cpu_out[0].visibility, 0.0);
+        assert_eq!(cpu_out[0].indirect_rgb, [0.0, 0.0, 0.0]);
+
+        // Live GPU path must also guarantee non_finite == 0 and zero occluded energy leak.
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (gpu_out, _, ran_gpu) = engine.evaluate_gpu(&dev, &queries);
+        for (i, o) in gpu_out.iter().enumerate() {
+            assert!(
+                o.visibility.is_finite()
+                    && (0.0..=1.0).contains(&o.visibility)
+                    && o.indirect_rgb.iter().all(|c| c.is_finite() && *c >= 0.0)
+                    && o.surprise_score.is_finite()
+                    && o.bank_variance.is_finite(),
+                "GPU(ran={ran_gpu}) pixel {i} produced non-finite output: {o:?}"
+            );
+        }
+        assert!(gpu_out[0].handbook_hit);
+        assert_eq!(gpu_out[0].visibility, 0.0);
+        assert_eq!(gpu_out[0].indirect_rgb, [0.0, 0.0, 0.0]);
     }
 }
