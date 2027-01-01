@@ -15,7 +15,6 @@ use crate::arrangement::{Arrangement, ArrangementError, SolidInput};
 use crate::nav_baker::NavGeometryInput;
 use bevy_math::{DVec3, Mat4, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 const PLANE_EPS: f64 = 1e-6;
@@ -794,94 +793,218 @@ impl CsgBrush {
             return build_csg_mesh(points, raw, 0.0);
         }
 
-        let mut weld_positions: Vec<DVec3> = Vec::new();
-        let mut spatial: BTreeMap<(i64, i64, i64), Vec<u32>> = BTreeMap::new();
+        let mut weld_positions: Vec<DVec3> = Vec::with_capacity(self.polygons.len() * 2);
+        let mut spatial = PackedSpatialHash::with_capacity(self.polygons.len() * 2);
+        let mut poly_verts: Vec<u32> = Vec::with_capacity(self.polygons.len() * 4);
+        let mut poly_meta: Vec<(u32, u32, DVec3, u32)> = Vec::with_capacity(self.polygons.len());
 
-        let mut indexed_polys: Vec<(Vec<u32>, DVec3, u32)> = Vec::new();
         for poly in &self.polygons {
             if !poly.plane.normal.is_finite() || !poly.vertices.iter().all(|v| v.is_finite()) {
                 continue;
             }
-            let mut vids: Vec<u32> = Vec::with_capacity(poly.vertices.len());
+            let start = poly_verts.len();
             for &v in &poly.vertices {
                 let id = intern_welded_vertex(v, &mut weld_positions, &mut spatial);
-                if vids.last() != Some(&id) {
-                    vids.push(id);
+                if poly_verts.len() == start || poly_verts[poly_verts.len() - 1] != id {
+                    poly_verts.push(id);
                 }
             }
-            if vids.len() >= 2 && vids.first() == vids.last() {
-                vids.pop();
+            if poly_verts.len() - start >= 2
+                && poly_verts[start] == poly_verts[poly_verts.len() - 1]
+            {
+                poly_verts.pop();
             }
-            if vids.len() >= 3 {
-                indexed_polys.push((vids, poly.plane.normal, poly.material_id));
+            let len = poly_verts.len() - start;
+            if len >= 3 {
+                poly_meta.push((
+                    start as u32,
+                    len as u32,
+                    poly.plane.normal,
+                    poly.material_id,
+                ));
+            } else {
+                poly_verts.truncate(start);
             }
         }
 
         // Heal T-junctions: insert any welded vertex lying strictly on any polygon edge
+        // using an L1/L2-resident adaptive bitmask 3D grid (zero hashing, zero per-cell Vec).
         let tol_pad = WELD_EPS * 5.0;
         let tol_sq = (WELD_EPS * 4.0) * (WELD_EPS * 4.0);
-        let mut updated = Vec::with_capacity(16);
-        let mut splits: Vec<(f64, u32)> = Vec::new();
-        for (vids, _, _) in &mut indexed_polys {
-            updated.clear();
-            let m = vids.len();
-            for i in 0..m {
-                let u = vids[i];
-                let v = vids[(i + 1) % m];
-                updated.push(u);
-                let pu = weld_positions[u as usize];
-                let pv = weld_positions[v as usize];
-                let seg = pv - pu;
-                let len_sq = seg.length_squared();
-                if len_sq <= 1e-12 {
-                    continue;
-                }
-                let e_min = pu.min(pv) - DVec3::splat(tol_pad);
-                let e_max = pu.max(pv) + DVec3::splat(tol_pad);
-                splits.clear();
-                for (wid, &pw) in weld_positions.iter().enumerate() {
-                    if pw.x < e_min.x
-                        || pw.x > e_max.x
-                        || pw.y < e_min.y
-                        || pw.y > e_max.y
-                        || pw.z < e_min.z
-                        || pw.z > e_max.z
-                    {
-                        continue;
-                    }
-                    let wid_u32 = wid as u32;
-                    if vids.contains(&wid_u32) || updated.contains(&wid_u32) {
-                        continue;
-                    }
-                    let t = (pw - pu).dot(seg) / len_sq;
-                    if t <= 1e-4 || t >= 1.0 - 1e-4 {
-                        continue;
-                    }
-                    let proj = pu + seg * t;
-                    if proj.distance_squared(pw) <= tol_sq {
-                        splits.push((t, wid_u32));
-                    }
-                }
-                splits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-                for &(_, wid) in &splits {
-                    if !updated.contains(&wid) && !vids.contains(&wid) {
-                        updated.push(wid);
-                    }
+        let mut healed_verts: Vec<u32> = Vec::with_capacity(poly_verts.len() + poly_verts.len() / 8);
+        let mut healed_meta: Vec<(u32, u32, DVec3, u32)> = Vec::with_capacity(poly_meta.len());
+
+        let n_verts = weld_positions.len();
+        if n_verts > 0 && !poly_meta.is_empty() {
+            let mut bmin = DVec3::splat(f64::INFINITY);
+            let mut bmax = DVec3::splat(f64::NEG_INFINITY);
+            for &p in &weld_positions {
+                bmin = bmin.min(p);
+                bmax = bmax.max(p);
+            }
+            let ext = bmax - bmin;
+            let use_grid = ext.is_finite() && bmin.is_finite() && bmax.is_finite();
+
+            let (g_shift, g_dim): (usize, usize) = if n_verts < 128 {
+                (3, 8)
+            } else if n_verts < 1024 {
+                (4, 16)
+            } else {
+                (5, 32)
+            };
+            let g_max = (g_dim - 1) as f64;
+            let inv_x = if use_grid && ext.x > tol_pad && (g_max / ext.x).is_finite() {
+                g_max / ext.x
+            } else {
+                0.0
+            };
+            let inv_y = if use_grid && ext.y > tol_pad && (g_max / ext.y).is_finite() {
+                g_max / ext.y
+            } else {
+                0.0
+            };
+            let inv_z = if use_grid && ext.z > tol_pad && (g_max / ext.z).is_finite() {
+                g_max / ext.z
+            } else {
+                0.0
+            };
+
+            let mut occ = vec![0u32; g_dim * g_dim];
+            let mut heads = vec![u32::MAX; g_dim * g_dim * g_dim];
+            let mut next = vec![u32::MAX; n_verts];
+
+            if use_grid {
+                for (wid, &p) in weld_positions.iter().enumerate() {
+                    let cx = ((p.x - bmin.x) * inv_x).clamp(0.0, g_max) as usize;
+                    let cy = ((p.y - bmin.y) * inv_y).clamp(0.0, g_max) as usize;
+                    let cz = ((p.z - bmin.z) * inv_z).clamp(0.0, g_max) as usize;
+                    let row = (cz << g_shift) | cy;
+                    occ[row] |= 1u32 << cx;
+                    let cell = (row << g_shift) | cx;
+                    next[wid] = heads[cell];
+                    heads[cell] = wid as u32;
                 }
             }
-            vids.clear();
-            vids.extend_from_slice(&updated);
+
+            let mut splits: Vec<(f64, u32)> = Vec::new();
+            for &(start, len, normal, mat) in &poly_meta {
+                let vids = &poly_verts[start as usize..(start + len) as usize];
+                let h_start = healed_verts.len();
+                let m = vids.len();
+                for i in 0..m {
+                    let u = vids[i];
+                    let v = vids[(i + 1) % m];
+                    healed_verts.push(u);
+                    let pu = weld_positions[u as usize];
+                    let pv = weld_positions[v as usize];
+                    let seg = pv - pu;
+                    let len_sq = seg.length_squared();
+                    if !len_sq.is_finite() || len_sq <= 1e-12 {
+                        continue;
+                    }
+                    let inv_len_sq = 1.0 / len_sq;
+                    let e_min = pu.min(pv) - DVec3::splat(tol_pad);
+                    let e_max = pu.max(pv) + DVec3::splat(tol_pad);
+                    splits.clear();
+
+                    if use_grid {
+                        let x0 = ((e_min.x - bmin.x) * inv_x).floor().clamp(0.0, g_max) as usize;
+                        let x1 = ((e_max.x - bmin.x) * inv_x).floor().clamp(0.0, g_max) as usize;
+                        let y0 = ((e_min.y - bmin.y) * inv_y).floor().clamp(0.0, g_max) as usize;
+                        let y1 = ((e_max.y - bmin.y) * inv_y).floor().clamp(0.0, g_max) as usize;
+                        let z0 = ((e_min.z - bmin.z) * inv_z).floor().clamp(0.0, g_max) as usize;
+                        let z1 = ((e_max.z - bmin.z) * inv_z).floor().clamp(0.0, g_max) as usize;
+                        let width = x1 - x0 + 1;
+                        let x_mask: u32 = if width >= 32 {
+                            u32::MAX
+                        } else {
+                            ((1u32 << width) - 1) << x0
+                        };
+
+                        for cz in z0..=z1 {
+                            let z_base = cz << g_shift;
+                            for cy in y0..=y1 {
+                                let row = z_base | cy;
+                                let mut bits = occ[row] & x_mask;
+                                while bits != 0 {
+                                    let cx = bits.trailing_zeros() as usize;
+                                    bits &= bits - 1;
+                                    let mut cur = heads[(row << g_shift) | cx];
+                                    while cur != u32::MAX {
+                                        let pw = weld_positions[cur as usize];
+                                        if pw.x >= e_min.x
+                                            && pw.x <= e_max.x
+                                            && pw.y >= e_min.y
+                                            && pw.y <= e_max.y
+                                            && pw.z >= e_min.z
+                                            && pw.z <= e_max.z
+                                        {
+                                            let t = (pw - pu).dot(seg) * inv_len_sq;
+                                            if t > 1e-4 && t < 1.0 - 1e-4 {
+                                                let proj = pu + seg * t;
+                                                if proj.distance_squared(pw) <= tol_sq
+                                                    && !vids.contains(&cur)
+                                                    && !healed_verts[h_start..].contains(&cur)
+                                                {
+                                                    splits.push((t, cur));
+                                                }
+                                            }
+                                        }
+                                        cur = next[cur as usize];
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        for (wid, &pw) in weld_positions.iter().enumerate() {
+                            if pw.x < e_min.x
+                                || pw.x > e_max.x
+                                || pw.y < e_min.y
+                                || pw.y > e_max.y
+                                || pw.z < e_min.z
+                                || pw.z > e_max.z
+                            {
+                                continue;
+                            }
+                            let t = (pw - pu).dot(seg) * inv_len_sq;
+                            if t > 1e-4 && t < 1.0 - 1e-4 {
+                                let proj = pu + seg * t;
+                                let wid_u32 = wid as u32;
+                                if proj.distance_squared(pw) <= tol_sq
+                                    && !vids.contains(&wid_u32)
+                                    && !healed_verts[h_start..].contains(&wid_u32)
+                                {
+                                    splits.push((t, wid_u32));
+                                }
+                            }
+                        }
+                    }
+
+                    if !splits.is_empty() {
+                        splits.sort_unstable_by(|a, b| {
+                            a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+                        });
+                        for &(_, wid) in &splits {
+                            if !healed_verts[h_start..].contains(&wid) && !vids.contains(&wid) {
+                                healed_verts.push(wid);
+                            }
+                        }
+                    }
+                }
+                let h_len = healed_verts.len() - h_start;
+                healed_meta.push((h_start as u32, h_len as u32, normal, mat));
+            }
         }
 
         // Triangulate polygons; if a polygon has >= 4 edges (potential collinear split edges),
         // triangulate via interior centroid fan so every boundary sub-edge is preserved 1:1.
-        let mut raw_tris: Vec<([u32; 3], DVec3, u32)> = Vec::new();
-        for (vids, normal, mat) in indexed_polys {
+        let mut raw_tris: Vec<([u32; 3], DVec3, u32)> = Vec::with_capacity(healed_meta.len() * 2);
+        for (start, len, normal, mat) in healed_meta {
+            let vids = &healed_verts[start as usize..(start + len) as usize];
             if vids.len() == 3 {
                 raw_tris.push(([vids[0], vids[1], vids[2]], normal, mat));
             } else if vids.len() > 3 {
-                let has_collinear = has_collinear_edge(&vids, &weld_positions);
-                if has_collinear {
+                if has_collinear_edge(vids, &weld_positions) {
                     let centroid = vids
                         .iter()
                         .map(|&id| weld_positions[id as usize])
@@ -940,18 +1063,22 @@ fn build_csg_mesh(
             final_uvs.push([(p.x + p.z) as f32 * 0.5, p.y as f32 * 0.5]);
         }
 
-        let mut indices = Vec::new();
-        let mut triangle_materials = Vec::new();
-        for ([a, b, c], n, mat) in raw_tris {
+        let raw_iter = raw_tris.into_iter();
+        let (cap_hint, _) = raw_iter.size_hint();
+        let min_area2_sq = min_area2 * min_area2;
+        let mut indices = Vec::with_capacity(cap_hint * 3);
+        let mut triangle_materials = Vec::with_capacity(cap_hint);
+        for ([a, b, c], n, mat) in raw_iter {
             if a == b || b == c || c == a {
                 continue;
             }
-            let pa = weld_positions[a as usize];
-            let pb = weld_positions[b as usize];
-            let pc = weld_positions[c as usize];
-            let area2 = (pb - pa).cross(pc - pa).length();
-            if min_area2 > 0.0 && area2 <= min_area2 {
-                continue;
+            if min_area2 > 0.0 {
+                let pa = weld_positions[a as usize];
+                let pb = weld_positions[b as usize];
+                let pc = weld_positions[c as usize];
+                if (pb - pa).cross(pc - pa).length_squared() <= min_area2_sq {
+                    continue;
+                }
             }
             indices.extend_from_slice(&[a, b, c]);
             triangle_materials.push(mat);
@@ -983,6 +1110,114 @@ fn build_csg_mesh(
 }
 
 #[inline]
+fn hash_cell_3d(x: i64, y: i64, z: i64) -> usize {
+    let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h ^= (y as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= (z as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 27;
+    h as usize
+}
+
+#[derive(Clone, Copy)]
+struct PackedCellSlot {
+    key: (i64, i64, i64),
+    head: u32,
+}
+
+/// Flat open-addressed spatial hash storing intrusive singly-linked vertex chains
+/// (zero per-cell heap `Vec` allocations, single cache-line slot probes).
+struct PackedSpatialHash {
+    slots: Vec<PackedCellSlot>,
+    next: Vec<u32>,
+    len: usize,
+    mask: usize,
+}
+
+impl PackedSpatialHash {
+    fn with_capacity(expected_cells: usize) -> Self {
+        let cap = (expected_cells.max(16) * 2).next_power_of_two();
+        Self {
+            slots: vec![
+                PackedCellSlot {
+                    key: (0, 0, 0),
+                    head: u32::MAX,
+                };
+                cap
+            ],
+            next: Vec::with_capacity(expected_cells),
+            len: 0,
+            mask: cap - 1,
+        }
+    }
+
+    #[inline]
+    fn get_head(&self, cx: i64, cy: i64, cz: i64) -> u32 {
+        let mut slot = hash_cell_3d(cx, cy, cz) & self.mask;
+        loop {
+            let s = self.slots[slot];
+            if s.head == u32::MAX {
+                return u32::MAX;
+            }
+            if s.key == (cx, cy, cz) {
+                return s.head;
+            }
+            slot = (slot + 1) & self.mask;
+        }
+    }
+
+    fn grow(&mut self) {
+        let new_cap = self.slots.len() * 2;
+        let new_mask = new_cap - 1;
+        let mut new_slots = vec![
+            PackedCellSlot {
+                key: (0, 0, 0),
+                head: u32::MAX,
+            };
+            new_cap
+        ];
+        for s in &self.slots {
+            if s.head != u32::MAX {
+                let mut slot = hash_cell_3d(s.key.0, s.key.1, s.key.2) & new_mask;
+                while new_slots[slot].head != u32::MAX {
+                    slot = (slot + 1) & new_mask;
+                }
+                new_slots[slot] = *s;
+            }
+        }
+        self.slots = new_slots;
+        self.mask = new_mask;
+    }
+
+    #[inline]
+    fn insert(&mut self, cx: i64, cy: i64, cz: i64, vid: u32) {
+        if (self.len + 1) * 2 > self.slots.len() {
+            self.grow();
+        }
+        let mut slot = hash_cell_3d(cx, cy, cz) & self.mask;
+        loop {
+            let h = self.slots[slot].head;
+            if h == u32::MAX {
+                self.slots[slot] = PackedCellSlot {
+                    key: (cx, cy, cz),
+                    head: vid,
+                };
+                self.next.push(u32::MAX);
+                self.len += 1;
+                return;
+            }
+            if self.slots[slot].key == (cx, cy, cz) {
+                self.next.push(h);
+                self.slots[slot].head = vid;
+                return;
+            }
+            slot = (slot + 1) & self.mask;
+        }
+    }
+}
+
+#[inline]
 fn quantize_coord(v: f64, cell_inv: f64) -> i64 {
     if !v.is_finite() {
         return 0;
@@ -990,49 +1225,97 @@ fn quantize_coord(v: f64, cell_inv: f64) -> i64 {
     (v * cell_inv).round().clamp(-1.0e15, 1.0e15) as i64
 }
 
+#[inline]
+fn axis_cell_and_range_8x(v: f64, cell_inv: f64) -> (i64, i64, i64) {
+    if !v.is_finite() {
+        return (0, -1, 1);
+    }
+    let u = v * cell_inv;
+    if !u.is_finite() || u.abs() >= 1.0e14 {
+        return (quantize_coord(v, cell_inv), -1, 1);
+    }
+    let c = u.round() as i64;
+    let frac = u - (c as f64);
+    // Cell width is 8*WELD_EPS so any neighbor within WELD_EPS shifts u by at most 0.125.
+    let lo = if frac < -0.374 { -1 } else { 0 };
+    let hi = if frac > 0.374 { 1 } else { 0 };
+    (c, lo, hi)
+}
+
+#[inline]
 fn intern_welded_vertex(
     p: DVec3,
     weld_positions: &mut Vec<DVec3>,
-    spatial: &mut BTreeMap<(i64, i64, i64), Vec<u32>>,
+    spatial: &mut PackedSpatialHash,
 ) -> u32 {
     let p = if p.is_finite() { p } else { DVec3::ZERO };
-    let cell_inv = 1.0 / (WELD_EPS * 4.0);
-    let cx = quantize_coord(p.x, cell_inv);
-    let cy = quantize_coord(p.y, cell_inv);
-    let cz = quantize_coord(p.z, cell_inv);
-    for dz in -1_i64..=1 {
-        for dy in -1_i64..=1 {
-            for dx in -1_i64..=1 {
-                if let Some(bucket) = spatial.get(&(
-                    cx.saturating_add(dx),
-                    cy.saturating_add(dy),
-                    cz.saturating_add(dz),
-                )) {
-                    for &vid in bucket {
-                        if weld_positions[vid as usize].distance_squared(p) <= WELD_EPS * WELD_EPS {
-                            return vid;
+    let cell_inv = 1.0 / (WELD_EPS * 8.0);
+    let weld_eps_sq = WELD_EPS * WELD_EPS;
+    let (cx, dx_lo, dx_hi) = axis_cell_and_range_8x(p.x, cell_inv);
+    let (cy, dy_lo, dy_hi) = axis_cell_and_range_8x(p.y, cell_inv);
+    let (cz, dz_lo, dz_hi) = axis_cell_and_range_8x(p.z, cell_inv);
+
+    if (dx_lo | dx_hi | dy_lo | dy_hi | dz_lo | dz_hi) == 0 {
+        let mut cur = spatial.get_head(cx, cy, cz);
+        if cur != u32::MAX {
+            let mut best = u32::MAX;
+            while cur != u32::MAX {
+                if weld_positions[cur as usize].distance_squared(p) <= weld_eps_sq {
+                    best = cur;
+                }
+                cur = spatial.next[cur as usize];
+            }
+            if best != u32::MAX {
+                return best;
+            }
+        }
+    } else {
+        let mut best = u32::MAX;
+        for dz in dz_lo..=dz_hi {
+            let kz = cz.saturating_add(dz);
+            for dy in dy_lo..=dy_hi {
+                let ky = cy.saturating_add(dy);
+                for dx in dx_lo..=dx_hi {
+                    let kx = cx.saturating_add(dx);
+                    let mut cur = spatial.get_head(kx, ky, kz);
+                    while cur != u32::MAX {
+                        if cur < best
+                            && weld_positions[cur as usize].distance_squared(p) <= weld_eps_sq
+                        {
+                            best = cur;
                         }
+                        cur = spatial.next[cur as usize];
                     }
                 }
             }
         }
+        if best != u32::MAX {
+            return best;
+        }
     }
     let id = weld_positions.len() as u32;
     weld_positions.push(p);
-    spatial.entry((cx, cy, cz)).or_default().push(id);
+    spatial.insert(cx, cy, cz, id);
     id
 }
 
+#[inline]
 fn has_collinear_edge(vids: &[u32], pos: &[DVec3]) -> bool {
     let m = vids.len();
+    const COS_THR_SQ: f64 = 0.9999 * 0.9999;
     for i in 0..m {
         let a = pos[vids[(i + m - 1) % m] as usize];
         let b = pos[vids[i] as usize];
         let c = pos[vids[(i + 1) % m] as usize];
-        let ab = (b - a).normalize_or_zero();
-        let bc = (c - b).normalize_or_zero();
-        if ab.dot(bc) > 0.9999 {
-            return true;
+        let ab = b - a;
+        let bc = c - b;
+        let dot = ab.dot(bc);
+        if dot > 0.0 {
+            let l1 = ab.length_squared();
+            let l2 = bc.length_squared();
+            if l1 > 0.0 && l2 > 0.0 && dot * dot > COS_THR_SQ * l1 * l2 {
+                return true;
+            }
         }
     }
     false
@@ -1496,5 +1779,451 @@ mod tests {
                 .iter()
                 .all(|p| p.iter().all(|c| c.is_finite()))
         );
+    }
+
+    fn to_mesh_bruteforce_oracle(brush: &CsgBrush) -> CsgMesh {
+        use std::collections::BTreeMap;
+
+        if brush.polygons.is_empty() {
+            return CsgMesh::default();
+        }
+        fn intern_ref(
+            p: DVec3,
+            weld_positions: &mut Vec<DVec3>,
+            spatial: &mut BTreeMap<(i64, i64, i64), Vec<u32>>,
+        ) -> u32 {
+            let p = if p.is_finite() { p } else { DVec3::ZERO };
+            let cell_inv = 1.0 / (WELD_EPS * 4.0);
+            let cx = quantize_coord(p.x, cell_inv);
+            let cy = quantize_coord(p.y, cell_inv);
+            let cz = quantize_coord(p.z, cell_inv);
+            for dz in -1_i64..=1 {
+                for dy in -1_i64..=1 {
+                    for dx in -1_i64..=1 {
+                        if let Some(bucket) = spatial.get(&(
+                            cx.saturating_add(dx),
+                            cy.saturating_add(dy),
+                            cz.saturating_add(dz),
+                        )) {
+                            for &vid in bucket {
+                                if weld_positions[vid as usize].distance_squared(p)
+                                    <= WELD_EPS * WELD_EPS
+                                {
+                                    return vid;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let id = weld_positions.len() as u32;
+            weld_positions.push(p);
+            spatial.entry((cx, cy, cz)).or_default().push(id);
+            id
+        }
+
+        let mut weld_positions: Vec<DVec3> = Vec::new();
+        let mut spatial: BTreeMap<(i64, i64, i64), Vec<u32>> = BTreeMap::new();
+        let mut indexed_polys: Vec<(Vec<u32>, DVec3, u32)> = Vec::new();
+        for poly in &brush.polygons {
+            if !poly.plane.normal.is_finite() || !poly.vertices.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let mut vids: Vec<u32> = Vec::with_capacity(poly.vertices.len());
+            for &v in &poly.vertices {
+                let id = intern_ref(v, &mut weld_positions, &mut spatial);
+                if vids.last() != Some(&id) {
+                    vids.push(id);
+                }
+            }
+            if vids.len() >= 2 && vids.first() == vids.last() {
+                vids.pop();
+            }
+            if vids.len() >= 3 {
+                indexed_polys.push((vids, poly.plane.normal, poly.material_id));
+            }
+        }
+
+        let tol_pad = WELD_EPS * 5.0;
+        let tol_sq = (WELD_EPS * 4.0) * (WELD_EPS * 4.0);
+        let mut updated = Vec::with_capacity(16);
+        let mut splits: Vec<(f64, u32)> = Vec::new();
+        for (vids, _, _) in &mut indexed_polys {
+            updated.clear();
+            let m = vids.len();
+            for i in 0..m {
+                let u = vids[i];
+                let v = vids[(i + 1) % m];
+                updated.push(u);
+                let pu = weld_positions[u as usize];
+                let pv = weld_positions[v as usize];
+                let seg = pv - pu;
+                let len_sq = seg.length_squared();
+                if !len_sq.is_finite() || len_sq <= 1e-12 {
+                    continue;
+                }
+                let e_min = pu.min(pv) - DVec3::splat(tol_pad);
+                let e_max = pu.max(pv) + DVec3::splat(tol_pad);
+                splits.clear();
+                for (wid, &pw) in weld_positions.iter().enumerate() {
+                    if pw.x < e_min.x
+                        || pw.x > e_max.x
+                        || pw.y < e_min.y
+                        || pw.y > e_max.y
+                        || pw.z < e_min.z
+                        || pw.z > e_max.z
+                    {
+                        continue;
+                    }
+                    let wid_u32 = wid as u32;
+                    if vids.contains(&wid_u32) || updated.contains(&wid_u32) {
+                        continue;
+                    }
+                    let t = (pw - pu).dot(seg) / len_sq;
+                    if t <= 1e-4 || t >= 1.0 - 1e-4 {
+                        continue;
+                    }
+                    let proj = pu + seg * t;
+                    if proj.distance_squared(pw) <= tol_sq {
+                        splits.push((t, wid_u32));
+                    }
+                }
+                splits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                for &(_, wid) in &splits {
+                    if !updated.contains(&wid) && !vids.contains(&wid) {
+                        updated.push(wid);
+                    }
+                }
+            }
+            vids.clear();
+            vids.extend_from_slice(&updated);
+        }
+
+        let mut raw_tris: Vec<([u32; 3], DVec3, u32)> = Vec::new();
+        for (vids, normal, mat) in indexed_polys {
+            if vids.len() == 3 {
+                raw_tris.push(([vids[0], vids[1], vids[2]], normal, mat));
+            } else if vids.len() > 3 {
+                if has_collinear_edge(&vids, &weld_positions) {
+                    let centroid = vids
+                        .iter()
+                        .map(|&id| weld_positions[id as usize])
+                        .sum::<DVec3>()
+                        / (vids.len() as f64);
+                    let cid = intern_ref(centroid, &mut weld_positions, &mut spatial);
+                    for i in 0..vids.len() {
+                        let a = vids[i];
+                        let b = vids[(i + 1) % vids.len()];
+                        raw_tris.push(([cid, a, b], normal, mat));
+                    }
+                } else {
+                    for i in 1..(vids.len() - 1) {
+                        raw_tris.push(([vids[0], vids[i], vids[i + 1]], normal, mat));
+                    }
+                }
+            }
+        }
+        build_csg_mesh(&weld_positions, raw_tris, 1e-12)
+    }
+
+    fn build_csg_bench_solids() -> Vec<(&'static str, CsgBrush, usize)> {
+        let b1 = CsgBrush::from_primitive(
+            &CsgPrimitive::Sphere {
+                radius: 1.5,
+                radial_segments: 12,
+                rings: 8,
+            },
+            Mat4::IDENTITY,
+            0,
+        )
+        .boolean_bsp(
+            &CsgBrush::from_primitive(
+                &CsgPrimitive::Box {
+                    size: Vec3::new(1.8, 1.8, 1.8),
+                },
+                Mat4::from_translation(Vec3::new(0.6, 0.2, 0.0)),
+                1,
+            ),
+            CsgOperation::Subtraction,
+        );
+
+        let b2 = CsgBrush::from_primitive(
+            &CsgPrimitive::Sphere {
+                radius: 2.0,
+                radial_segments: 24,
+                rings: 14,
+            },
+            Mat4::IDENTITY,
+            0,
+        )
+        .boolean_bsp(
+            &CsgBrush::from_primitive(
+                &CsgPrimitive::Box {
+                    size: Vec3::new(2.4, 2.4, 2.4),
+                },
+                Mat4::from_translation(Vec3::new(0.8, 0.3, 0.2)),
+                1,
+            ),
+            CsgOperation::Subtraction,
+        )
+        .boolean_bsp(
+            &CsgBrush::from_primitive(
+                &CsgPrimitive::Cylinder {
+                    radius: 0.9,
+                    height: 3.5,
+                    sides: 20,
+                    cone: false,
+                },
+                Mat4::from_translation(Vec3::new(-0.7, 0.0, 0.0)),
+                2,
+            ),
+            CsgOperation::Union,
+        );
+
+        let b3 = CsgBrush::from_primitive(
+            &CsgPrimitive::Torus {
+                inner_radius: 1.0,
+                outer_radius: 2.4,
+                sides: 36,
+                ring_segments: 24,
+            },
+            Mat4::IDENTITY,
+            0,
+        )
+        .boolean_bsp(
+            &CsgBrush::from_primitive(
+                &CsgPrimitive::Sphere {
+                    radius: 2.2,
+                    radial_segments: 28,
+                    rings: 18,
+                },
+                Mat4::from_translation(Vec3::new(0.9, 0.25, 0.15)),
+                1,
+            ),
+            CsgOperation::Union,
+        )
+        .boolean_bsp(
+            &CsgBrush::from_primitive(
+                &CsgPrimitive::Box {
+                    size: Vec3::new(2.5, 4.0, 2.5),
+                },
+                Mat4::from_translation(Vec3::new(-0.5, 0.0, 0.5)),
+                2,
+            ),
+            CsgOperation::Subtraction,
+        );
+
+        let mut arch_polys = Vec::new();
+        for gz in 0..8 {
+            for gx in 0..8 {
+                let x = gx as f32 * 2.5;
+                let z = gz as f32 * 2.5;
+                let wall = CsgBrush::from_primitive(
+                    &CsgPrimitive::Box {
+                        size: Vec3::new(2.4, 3.0, 2.4),
+                    },
+                    Mat4::from_translation(Vec3::new(x, 1.5, z)),
+                    0,
+                );
+                let hole = CsgBrush::from_primitive(
+                    &CsgPrimitive::Box {
+                        size: Vec3::new(1.2, 2.0, 3.0),
+                    },
+                    Mat4::from_translation(Vec3::new(x, 1.0, z)),
+                    1,
+                );
+                let carved = wall.boolean_bsp(&hole, CsgOperation::Subtraction);
+                arch_polys.extend(carved.polygons);
+            }
+        }
+        let b4 = CsgBrush {
+            polygons: arch_polys,
+            solved: None,
+        };
+
+        vec![
+            ("csg_~150_curved", b1, 40),
+            ("csg_~600_curved", b2, 20),
+            ("csg_~2200_arch", b4, 8),
+            ("csg_~2500_curved", b3, 8),
+        ]
+    }
+
+    #[test]
+    fn csg_to_mesh_exact_parity_against_bruteforce_oracle() {
+        let box_a = CsgBrush::from_primitive(
+            &CsgPrimitive::Box {
+                size: Vec3::splat(2.0),
+            },
+            Mat4::IDENTITY,
+            0,
+        );
+        let box_b = CsgBrush::from_primitive(
+            &CsgPrimitive::Box {
+                size: Vec3::splat(2.0),
+            },
+            Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0)),
+            1,
+        );
+        for op in [
+            CsgOperation::Union,
+            CsgOperation::Subtraction,
+            CsgOperation::Intersection,
+        ] {
+            let brush = box_a.boolean_bsp(&box_b, op);
+            let got = brush.to_mesh();
+            let expected = to_mesh_bruteforce_oracle(&brush);
+            assert!(got.is_watertight(), "{op:?} must be watertight");
+            assert_eq!(got, expected, "{op:?} must match brute-force oracle");
+        }
+
+        // Curved + architectural multi-room parity (~120, ~550, ~1024 polys)
+        let solids = build_csg_bench_solids();
+        for (name, brush, _) in solids.iter().take(3) {
+            let got = brush.to_mesh();
+            let expected = to_mesh_bruteforce_oracle(brush);
+            assert_eq!(got, expected, "{name} must match brute-force oracle");
+        }
+    }
+
+    #[test]
+    fn csg_to_mesh_degenerate_extreme_coords_and_nan() {
+        // 1. Empty brush
+        assert_eq!(CsgBrush::empty().to_mesh(), CsgMesh::default());
+
+        // 2. Degenerate zero-length edges + T-junction on flat coplanar face (ext.y == 0)
+        let flat = CsgBrush {
+            polygons: vec![
+                CsgPoly {
+                    vertices: vec![
+                        DVec3::new(0.0, 0.0, 0.0),
+                        DVec3::new(0.0, 0.0, 0.0), // duplicate zero-length edge
+                        DVec3::new(2.0, 0.0, 0.0),
+                        DVec3::new(2.0, 0.0, 2.0),
+                        DVec3::new(0.0, 0.0, 2.0),
+                    ],
+                    plane: CsgPlane {
+                        normal: DVec3::Y,
+                        w: 0.0,
+                    },
+                    material_id: 0,
+                },
+                // Adjacent face introducing midpoint T-junction at (1.0, 0.0, 0.0)
+                CsgPoly {
+                    vertices: vec![
+                        DVec3::new(0.0, 0.0, 0.0),
+                        DVec3::new(1.0, 0.0, 0.0),
+                        DVec3::new(0.5, 0.0, -1.0),
+                    ],
+                    plane: CsgPlane {
+                        normal: DVec3::Y,
+                        w: 0.0,
+                    },
+                    material_id: 1,
+                },
+            ],
+            solved: None,
+        };
+        let flat_mesh = flat.to_mesh();
+        let flat_ref = to_mesh_bruteforce_oracle(&flat);
+        assert_eq!(
+            flat_mesh, flat_ref,
+            "flat coplanar + zero-length edge parity"
+        );
+        assert!(
+            flat_mesh.triangle_count() >= 5,
+            "T-junction midpoint must split quad"
+        );
+
+        // 3. Extreme coordinates without debug i64 overflow + NaN/Inf polygon filtering
+        let extreme = CsgBrush {
+            polygons: vec![
+                CsgPoly {
+                    vertices: vec![
+                        DVec3::new(1e35, 0.0, 0.0),
+                        DVec3::new(1e35 + 1e30, 0.0, 0.0),
+                        DVec3::new(1e35, 1e30, 0.0),
+                    ],
+                    plane: CsgPlane {
+                        normal: DVec3::Z,
+                        w: 0.0,
+                    },
+                    material_id: 0,
+                },
+                CsgPoly {
+                    vertices: vec![
+                        DVec3::new(-1e35, -1e35, -1e35),
+                        DVec3::new(-1e35 + 1e30, -1e35, -1e35),
+                        DVec3::new(-1e35, -1e35 + 1e30, -1e35),
+                    ],
+                    plane: CsgPlane {
+                        normal: DVec3::Z,
+                        w: 0.0,
+                    },
+                    material_id: 0,
+                },
+                CsgPoly {
+                    vertices: vec![
+                        DVec3::new(f64::NAN, 0.0, 0.0),
+                        DVec3::new(1.0, f64::INFINITY, 0.0),
+                        DVec3::new(0.0, 1.0, 0.0),
+                    ],
+                    plane: CsgPlane {
+                        normal: DVec3::Z,
+                        w: 0.0,
+                    },
+                    material_id: 0,
+                },
+            ],
+            solved: None,
+        };
+        let ext_mesh = extreme.to_mesh();
+        assert!(
+            ext_mesh
+                .positions
+                .iter()
+                .all(|p| p.iter().all(|c| c.is_finite()))
+        );
+        assert!(
+            ext_mesh
+                .normals
+                .iter()
+                .all(|n| n.iter().all(|c| c.is_finite()))
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_csg_to_mesh_w11b() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let cases = build_csg_bench_solids();
+        println!("\n=== Wave 11B Final: csg::CsgBrush::to_mesh ===");
+        for (name, brush, iters) in &cases {
+            let w = brush.to_mesh();
+            black_box(w.indices.len());
+            let mut times = Vec::with_capacity(*iters);
+            for _ in 0..*iters {
+                let t0 = Instant::now();
+                let m = black_box(brush).to_mesh();
+                times.push(t0.elapsed().as_secs_f64() * 1e6);
+                black_box(m.indices.len());
+            }
+            times.sort_by(f64::total_cmp);
+            let min = times[0];
+            let p50 = times[times.len() / 2];
+            let p99 = times[(times.len() * 99) / 100];
+            println!(
+                "{name:<18} polys={:<5} verts={:<5} tris={:<5} wt={:<5} | min={:8.1}us  p50={:8.1}us  p99={:8.1}us",
+                brush.polygons.len(),
+                w.positions.len(),
+                w.triangle_count(),
+                w.is_watertight(),
+                min,
+                p50,
+                p99,
+            );
+        }
     }
 }
