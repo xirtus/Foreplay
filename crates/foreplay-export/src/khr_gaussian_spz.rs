@@ -269,6 +269,38 @@ fn finish_single_voxel_splat(s: &GaussianSplatSource, cluster_id: u32) -> Gaussi
     }
 }
 
+#[inline]
+fn merge_voxel_run<K: Copy + Eq>(
+    splats: &[GaussianSplatSource],
+    cluster_id: u32,
+    run: &[(K, u32, f32)],
+) -> GaussianSplatSource {
+    if run.len() == 1 {
+        return finish_single_voxel_splat(&splats[run[0].1 as usize], cluster_id);
+    }
+    // Pick the highest-significance member (tie-break by ascending source index) as the
+    // quaternion hemisphere reference and shifted-origin anchor so voxel merging does not
+    // depend on key sort order or let a low-opacity outlier flip dominant orientations.
+    let mut best_pos = 0usize;
+    let mut best_idx = run[0].1;
+    let mut best_sig = run[0].2;
+    for (pos, &(_, idx, sig)) in run.iter().enumerate().skip(1) {
+        let ord = sig.total_cmp(&best_sig).then_with(|| best_idx.cmp(&idx));
+        if ord.is_gt() {
+            best_pos = pos;
+            best_idx = idx;
+            best_sig = sig;
+        }
+    }
+    let mut acc = StreamingVoxelAccum::init(cluster_id, &splats[best_idx as usize], best_sig);
+    for (pos, &(_, idx, sig)) in run.iter().enumerate() {
+        if pos != best_pos {
+            acc.push(&splats[idx as usize], sig);
+        }
+    }
+    acc.finish()
+}
+
 /// Order-preserving 64-bit voxel key packer:
 /// `cluster_id (10 bits) | biased_vx (18 bits) | biased_vy (18 bits) | biased_vz (18 bits)`.
 /// Covers `cluster_id < 1024` and signed voxel coordinates `[-131_072, 131_071]`.
@@ -374,20 +406,12 @@ pub fn prune_and_simplify_nanogs(
             let mut i = 0usize;
             while i < packed_runs.len() {
                 let k = packed_runs[i].0;
-                let cluster_id = (k >> 54) as u32;
-                let first = &splats[packed_runs[i].1 as usize];
-                let first_sig = packed_runs[i].2;
+                let start = i;
                 i += 1;
-                let merged = if i >= packed_runs.len() || packed_runs[i].0 != k {
-                    finish_single_voxel_splat(first, cluster_id)
-                } else {
-                    let mut acc = StreamingVoxelAccum::init(cluster_id, first, first_sig);
-                    while i < packed_runs.len() && packed_runs[i].0 == k {
-                        acc.push(&splats[packed_runs[i].1 as usize], packed_runs[i].2);
-                        i += 1;
-                    }
-                    acc.finish()
-                };
+                while i < packed_runs.len() && packed_runs[i].0 == k {
+                    i += 1;
+                }
+                let merged = merge_voxel_run(splats, (k >> 54) as u32, &packed_runs[start..i]);
                 kept_sig += f64::from(compute_splat_significance(&merged));
                 out.push(merged);
                 merged_proxy_count += 1;
@@ -412,19 +436,12 @@ pub fn prune_and_simplify_nanogs(
             let mut i = 0usize;
             while i < wide_runs.len() {
                 let k = wide_runs[i].0;
-                let first = &splats[wide_runs[i].1 as usize];
-                let first_sig = wide_runs[i].2;
+                let start = i;
                 i += 1;
-                let merged = if i >= wide_runs.len() || wide_runs[i].0 != k {
-                    finish_single_voxel_splat(first, k.0)
-                } else {
-                    let mut acc = StreamingVoxelAccum::init(k.0, first, first_sig);
-                    while i < wide_runs.len() && wide_runs[i].0 == k {
-                        acc.push(&splats[wide_runs[i].1 as usize], wide_runs[i].2);
-                        i += 1;
-                    }
-                    acc.finish()
-                };
+                while i < wide_runs.len() && wide_runs[i].0 == k {
+                    i += 1;
+                }
+                let merged = merge_voxel_run(splats, k.0, &wide_runs[start..i]);
                 kept_sig += f64::from(compute_splat_significance(&merged));
                 out.push(merged);
                 merged_proxy_count += 1;
@@ -1921,6 +1938,83 @@ mod tests {
             "real 1M surviving SPZ + sidecar = {} B exceeds 25 MB",
             real_1m_spz.len()
         );
+    }
+
+    #[test]
+    fn nanogs_voxel_merge_uses_dominant_quaternion_reference_in_both_paths() {
+        let axis = Vec3::new(1.0, 1.0, 0.0).normalize();
+        let angle = 170.0_f32.to_radians();
+        let q_pos = Quat::from_axis_angle(axis, angle);
+        let q_neg = Quat::from_axis_angle(axis, -angle);
+        let q_expected = Quat::from_axis_angle(axis, std::f32::consts::PI);
+
+        let cfg = NanoGsPruneConfig {
+            target_keep_ratio: 0.25,
+            min_opacity: 0.01,
+            lod_merge_cell_size_m: 0.5,
+            max_splats: None,
+        };
+
+        for (cluster_id, base_pos) in [(1_u32, [0.1, 0.1, 0.1]), (4096_u32, [1.0e6, -1.0e6, 2.0e5])]
+        {
+            let keeper = GaussianSplatSource {
+                position: [base_pos[0] + 10.0, base_pos[1], base_pos[2]],
+                scale: [0.5, 0.5, 0.5],
+                rotation_xyzw: Quat::IDENTITY.to_array(),
+                opacity: 1.0,
+                sh_dc_rgb: [1.0, 1.0, 1.0],
+                cluster_id,
+            };
+            let weak_identity = GaussianSplatSource {
+                position: base_pos,
+                scale: [0.05, 0.02, 0.02],
+                rotation_xyzw: Quat::IDENTITY.to_array(),
+                opacity: 0.05,
+                sh_dc_rgb: [0.5, 0.5, 0.5],
+                cluster_id,
+            };
+            let dom_pos = GaussianSplatSource {
+                position: [base_pos[0] + 0.01, base_pos[1], base_pos[2]],
+                scale: [0.20, 0.05, 0.05],
+                rotation_xyzw: q_pos.to_array(),
+                opacity: 0.95,
+                sh_dc_rgb: [0.5, 0.5, 0.5],
+                cluster_id,
+            };
+            let dom_neg = GaussianSplatSource {
+                position: [base_pos[0] + 0.02, base_pos[1], base_pos[2]],
+                scale: [0.20, 0.05, 0.05],
+                rotation_xyzw: q_neg.to_array(),
+                opacity: 0.95,
+                sh_dc_rgb: [0.5, 0.5, 0.5],
+                cluster_id,
+            };
+
+            // Low-opacity identity splat first vs dominant splats first must both merge near 180°.
+            let (out_weak_first, rec_a) =
+                prune_and_simplify_nanogs(&[weak_identity, dom_pos, dom_neg, keeper], &cfg);
+            let (out_dom_first, rec_b) =
+                prune_and_simplify_nanogs(&[dom_pos, dom_neg, weak_identity, keeper], &cfg);
+            assert_eq!(rec_a.merged_proxy_count, 1);
+            assert_eq!(rec_b.merged_proxy_count, 1);
+            assert_eq!(out_weak_first.len(), 2);
+            assert_eq!(out_dom_first.len(), 2);
+
+            let q_a = Quat::from_array(out_weak_first[1].rotation_xyzw).normalize();
+            let q_b = Quat::from_array(out_dom_first[1].rotation_xyzw).normalize();
+            assert!(
+                q_a.dot(q_expected).abs() > 0.99,
+                "cluster {cluster_id}: weak-first merged quat drifted toward identity: {q_a:?}"
+            );
+            assert!(
+                q_a.dot(Quat::IDENTITY).abs() < 0.2,
+                "cluster {cluster_id}: weak-first merged quat stayed near identity: {q_a:?}"
+            );
+            assert!(
+                q_a.dot(q_b).abs() > 0.9999,
+                "cluster {cluster_id}: merged orientation depended on input order: {q_a:?} vs {q_b:?}"
+            );
+        }
     }
 
     #[test]
