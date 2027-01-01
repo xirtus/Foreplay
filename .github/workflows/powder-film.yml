@@ -25,10 +25,11 @@ jobs:
           jq -Rrc '"shots=" + (split(" ") | map(select(. != "")) | tojson)' <<< "${named:-$all}" >> "$GITHUB_OUTPUT"
   shot:
     needs: pick
-    runs-on: ubuntu-latest
+    # Not the latest: with another libm a tumble lands elsewhere than on the computers the shots were chosen on.
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
-      # Built like this a tumble lands where it lands on the computers the shots were chosen on.
+      # Built as on those computers too.
       CARGO_PROFILE_RELEASE_INCREMENTAL: "true"
     strategy:
       fail-fast: false
