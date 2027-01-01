@@ -42,6 +42,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: powder-film
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - run: pip install oidn==0.2.1 numpy pillow scipy
       - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev libtbb12
       - run: cargo build --release -p foreplay-showcase --example ski_stills

@@ -20,5 +20,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: no-bald-spots-1.96.0
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - name: Everybody's scalp is covered from six sides
         run: cargo test -q --release -p foreplay-persona --test no_bald_spots

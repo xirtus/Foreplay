@@ -18,6 +18,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: swell
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - name: Build
         run: cargo build --release -p foreplay-swell --features app --bin swell
       - name: Timings (1920x1080)
