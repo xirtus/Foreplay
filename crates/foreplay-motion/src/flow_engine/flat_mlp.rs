@@ -28,16 +28,17 @@ use core::fmt;
 pub const LANE: usize = 8;
 
 /// Maximum supported width (input, hidden, or output) for stack-only evaluation.
-pub const SCRATCH_CAP: usize = 512;
+pub const SCRATCH_CAP: usize = 1024;
 
 /// Total cached hidden-neuron capacity (padded to [`LANE`]) for `FPINST04`
 /// loader validation (`G3`).
 pub const STYLE_CACHE_CAP: usize = 1024;
 
 /// Internal [`StyleCache`] hidden-neuron capacity inside [`MlpScratch`],
-/// covering `FPINST05`–`FPINST08` deep backbones (up to `6 × 512 = 3072`)
-/// without altering the [`STYLE_CACHE_CAP`] `FPINST04` schema gate.
-const INTERNAL_STYLE_CACHE_CAP: usize = 3072;
+/// covering `FPINST05`–`FPINST08` deep backbones (up to `4 × 1024 = 4096`
+/// or `6 × 512 = 3072`) without altering the [`STYLE_CACHE_CAP`] `FPINST04`
+/// schema gate.
+const INTERNAL_STYLE_CACHE_CAP: usize = 4096;
 
 /// Binary format header magic for flat + FiLM Instinct models.
 pub const FPINST03_MAGIC: &[u8; 8] = b"FPINST03";
@@ -288,7 +289,7 @@ impl StyleCache {
     }
 }
 
-/// Caller-owned stack-friendly ping-pong scratch buffer (`2 × [f32; 512]` +
+/// Caller-owned stack-friendly ping-pong scratch buffer (`2 × [f32; 1024]` +
 /// zero-alloc [`StyleCache`]).
 ///
 /// Reusing one `MlpScratch` across frames guarantees **zero heap allocations**
@@ -328,7 +329,7 @@ impl MlpScratch {
 }
 
 /// Caller-owned stack-friendly ping-pong scratch buffer for 8-wide batched
-/// inference (`2 × [[f32; 8]; 512]`, 32 KiB).
+/// inference (`2 × [[f32; 8]; 1024]`, 64 KiB).
 ///
 /// Transposed `(feature, lane)` layout lets [`FlatMlp::eval_batch8_into`] load
 /// every weight once per 8 samples with pure SIMD FMAs and zero horizontal adds.
@@ -355,7 +356,7 @@ impl MlpBatch8Scratch {
 }
 
 /// Caller-owned ping-pong scratch buffer for 16-wide crowd inference
-/// (`2 × [[f32; 16]; 512]`, 64 KiB, fits inside Apple Silicon L1d).
+/// (`2 × [[f32; 16]; 1024]`, 128 KiB + 8 KiB FiLM scratch).
 ///
 /// Transposed `(feature, lane)` layout lets [`FlatMlp::eval_batch16_into`] and
 /// [`FpinstModel::eval_pose_and_aux_crowd`] amortize every weight load across
@@ -4230,6 +4231,55 @@ print(json.dumps({
         if verified == 0 {
             eprintln!("skipping fpinst_real_artifacts_verify_and_f16_parity (artifacts absent)");
         }
+    }
+
+    #[test]
+    fn fpinst08_and_8h_4x1024_load_cache_and_reject_1025() {
+        let sizes = [FPINST08_IN, 1024, 1024, 1024, 1024, FPINST04_FUSED_OUT];
+        let inp: Vec<f32> = (0..FPINST08_IN).map(|i| (i as f32 * 0.19).sin() * 0.5).collect();
+        let style = style_cond::superhero();
+
+        for (schema, flags) in [
+            (FpinstSchema::V08, FLAG_HAS_ADAPTERS | FLAG_PHASE_CONTACT_AUX),
+            (FpinstSchema::V08F16, FLAG_HAS_ADAPTERS | FLAG_PHASE_CONTACT_AUX | FLAG_F16_PAYLOAD),
+        ] {
+            let bytes = build_synthetic_fpinst(
+                schema,
+                &sizes,
+                flags,
+                r#"{"phase_contact_aux":true}"#,
+                None,
+            );
+            let model = FpinstModel::from_bytes(&bytes).expect("parse 4x1024 FPINST08/8H");
+            assert_eq!(model.mlp().sizes, sizes);
+
+            let mut scratch = MlpScratch::new();
+            let (p1, a1) = model.eval_pose_and_aux_slice(&inp, &style, &mut scratch);
+            assert!(p1.iter().all(|v| v.is_finite()));
+            assert!(a1.sin_phase.is_finite() && a1.cos_phase.is_finite());
+            assert_eq!(scratch.style_cache.misses(), 1);
+            assert_eq!(scratch.style_cache.hits(), 0);
+
+            let (p2, a2) = model.eval_pose_and_aux_slice(&inp, &style, &mut scratch);
+            assert_eq!(scratch.style_cache.misses(), 1);
+            assert_eq!(scratch.style_cache.hits(), 1);
+            assert_eq!(p1, p2);
+            assert_eq!(a1, a2);
+        }
+
+        // Width 1025 exceeds SCRATCH_CAP and must be rejected cleanly.
+        let bad_sizes = [FPINST08_IN, 1025, FPINST04_FUSED_OUT];
+        let bad_bytes = build_synthetic_fpinst(
+            FpinstSchema::V08,
+            &bad_sizes,
+            FLAG_PHASE_CONTACT_AUX,
+            r#"{"phase_contact_aux":true}"#,
+            None,
+        );
+        assert_eq!(
+            FpinstModel::from_bytes(&bad_bytes),
+            Err(FlatMlpError::InvalidDimension(1025))
+        );
     }
 
     #[test]
