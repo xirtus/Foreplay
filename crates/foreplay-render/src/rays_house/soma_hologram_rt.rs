@@ -2713,7 +2713,7 @@ fn main(
     }
 
     let q = queries[idx];
-    if (q.pos_depth.w < 0.0) {
+    if (!soma_is_finite(q.pos_depth.w) || q.pos_depth.w < 0.0) {
         out_radiance[idx] = vec4<f32>(0.0);
         out_surprise[idx] = 0u;
         out_metrics[idx] = vec4<f32>(0.0);
@@ -3019,7 +3019,7 @@ fn main(
     }
 
     let q = queries[idx];
-    if (q.pos_depth.w < 0.0) {
+    if (!soma_is_finite(q.pos_depth.w) || q.pos_depth.w < 0.0) {
         out_radiance[idx] = vec4<f32>(0.0);
         out_surprise[idx] = 0u;
         out_metrics[idx] = vec4<f32>(0.0);
@@ -4440,6 +4440,19 @@ mod tests {
                 prev_rad_vis: [f32::NAN; 4],
                 light_dir_id: [0.0, 1.0, 0.0, f32::from_bits(1)],
             },
+            // Non-finite depth (+Inf / NaN) -> zeroed default output on BOTH CPU and GPU!
+            SomaPixelQuery {
+                pos_depth: [0.0, 0.0, 0.0, f32::INFINITY],
+                normal_grad: [0.0, 1.0, 0.0, 0.5],
+                prev_rad_vis: [0.5, 0.5, 0.5, 1.0],
+                light_dir_id: [0.0, 1.0, 0.0, f32::from_bits(1)],
+            },
+            SomaPixelQuery {
+                pos_depth: [0.0, 0.0, 0.0, f32::NAN],
+                normal_grad: [0.0, 1.0, 0.0, 0.5],
+                prev_rad_vis: [0.5, 0.5, 0.5, 1.0],
+                light_dir_id: [0.0, 1.0, 0.0, f32::from_bits(1)],
+            },
         ];
 
         let mut cpu_out = Vec::with_capacity(queries.len());
@@ -4477,5 +4490,14 @@ mod tests {
         assert!(gpu_out[0].handbook_hit);
         assert_eq!(gpu_out[0].visibility, 0.0);
         assert_eq!(gpu_out[0].indirect_rgb, [0.0, 0.0, 0.0]);
+        // Non-finite depths (indices 3 = +Inf, 4 = NaN) must zero output without firing fallback
+        // rays on BOTH CPU and GPU (exact CPU/GPU parity).
+        for idx in [3usize, 4usize] {
+            for (tag, o) in [("CPU", cpu_out[idx]), ("GPU", gpu_out[idx])] {
+                assert_eq!(o.indirect_rgb, [0.0, 0.0, 0.0], "{tag} non-finite depth {idx} rgb");
+                assert_eq!(o.visibility, 0.0, "{tag} non-finite depth {idx} vis");
+                assert!(!o.fire_fallback_ray, "{tag} non-finite depth {idx} fire");
+            }
+        }
     }
 }
