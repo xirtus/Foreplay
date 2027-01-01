@@ -10,10 +10,16 @@ use crate::gltf_import::{GlbImportedBundle, import_glb_bytes_to_ir};
 use crate::tres::{TresFile, parse_tres};
 use crate::tscn::parse_tscn_to_ir;
 use foreplay_ir::IrScene;
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use thiserror::Error;
+
+/// Hard upper bound on background worker threads spawned per [`ThreadedResourceLoader`].
+pub const MAX_LOADER_WORKERS: usize = 8;
 
 /// Generates a deterministic 64-bit FNV-1a UID string for a given `res://` path.
 pub fn generate_fnv1a_uid(res_path: &str) -> String {
@@ -226,13 +232,157 @@ struct LoaderState {
     cache: BTreeMap<String, Arc<LoadedResource>>,
     status: BTreeMap<String, ThreadLoadStatus>,
     errors: BTreeMap<String, String>,
+    in_flight_aliases: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Default)]
+struct WorkQueue {
+    jobs: VecDeque<String>,
+    shutdown: bool,
+}
+
+#[derive(Debug)]
+struct LoaderCore {
+    uid_registry: Mutex<UidRegistry>,
+    virtual_files: Mutex<BTreeMap<String, Vec<u8>>>,
+    project_root: Mutex<Option<PathBuf>>,
+    state: Mutex<LoaderState>,
+    state_cvar: Condvar,
+    queue: Mutex<WorkQueue>,
+    queue_cvar: Condvar,
+    dispatched_jobs: AtomicUsize,
+}
+
+#[derive(Debug)]
+struct WorkerPool {
+    core: Arc<LoaderCore>,
+    max_workers: usize,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl WorkerPool {
+    fn new(core: Arc<LoaderCore>, max_workers: usize) -> Self {
+        Self {
+            core,
+            max_workers: max_workers.clamp(1, MAX_LOADER_WORKERS),
+            workers: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn enqueue(&self, resolved_path: String) {
+        let pending_jobs = {
+            let mut queue = lock_unpoisoned(&self.core.queue);
+            if queue.shutdown {
+                return;
+            }
+            queue.jobs.push_back(resolved_path);
+            let len = queue.jobs.len();
+            self.core.queue_cvar.notify_one();
+            len
+        };
+
+        // Lazily grow the fixed pool up to `max_workers` (<= MAX_LOADER_WORKERS = 8).
+        let mut workers = lock_unpoisoned(&self.workers);
+        let desired = pending_jobs.min(self.max_workers);
+        while workers.len() < desired || workers.is_empty() {
+            if workers.len() >= self.max_workers {
+                break;
+            }
+            let worker_idx = workers.len();
+            let core = self.core.clone();
+            let handle = std::thread::Builder::new()
+                .name(format!("porthost-loader-{worker_idx}"))
+                .spawn(move || worker_loop(&core))
+                .expect("spawn bounded resource loader worker");
+            workers.push(handle);
+        }
+    }
+
+    fn active_worker_count(&self) -> usize {
+        lock_unpoisoned(&self.workers).len()
+    }
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        {
+            let mut queue = lock_unpoisoned(&self.core.queue);
+            queue.shutdown = true;
+            self.core.queue_cvar.notify_all();
+        }
+        let handles: Vec<JoinHandle<()>> = {
+            let mut workers = lock_unpoisoned(&self.workers);
+            std::mem::take(&mut *workers)
+        };
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn worker_loop(core: &Arc<LoaderCore>) {
+    loop {
+        let target_path = {
+            let mut queue = lock_unpoisoned(&core.queue);
+            loop {
+                if let Some(job) = queue.jobs.pop_front() {
+                    break job;
+                }
+                if queue.shutdown {
+                    return;
+                }
+                queue = core
+                    .queue_cvar
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+
+        let result = load_resource_bytes(core, &target_path);
+
+        let mut state = lock_unpoisoned(&core.state);
+        let aliases = state
+            .in_flight_aliases
+            .remove(&target_path)
+            .unwrap_or_default();
+        match result {
+            Ok(loaded) => {
+                let arc = Arc::new(loaded);
+                state.cache.insert(target_path.clone(), arc.clone());
+                state.errors.remove(&target_path);
+                state
+                    .status
+                    .insert(target_path.clone(), ThreadLoadStatus::ThreadLoadLoaded);
+                for alias in aliases {
+                    state.cache.insert(alias.clone(), arc.clone());
+                    state.errors.remove(&alias);
+                    state
+                        .status
+                        .insert(alias, ThreadLoadStatus::ThreadLoadLoaded);
+                }
+            }
+            Err(err) => {
+                let err_str = err.to_string();
+                state.errors.insert(target_path.clone(), err_str.clone());
+                state
+                    .status
+                    .insert(target_path.clone(), ThreadLoadStatus::ThreadLoadFailed);
+                for alias in aliases {
+                    state.errors.insert(alias.clone(), err_str.clone());
+                    state
+                        .status
+                        .insert(alias, ThreadLoadStatus::ThreadLoadFailed);
+                }
+            }
+        }
+        core.state_cvar.notify_all();
+    }
 }
 
 #[derive(Debug)]
 struct LoaderInner {
-    uid_registry: Mutex<UidRegistry>,
-    virtual_files: Mutex<BTreeMap<String, Vec<u8>>>,
-    state: Mutex<LoaderState>,
+    core: Arc<LoaderCore>,
+    pool: WorkerPool,
 }
 
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -240,6 +390,10 @@ fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Multi-threaded, deduplicating resource loader mirroring Godot 4's `ResourceLoader`.
+///
+/// Uses a bounded worker pool (`<= 8` threads), deduplicates concurrent alias loads by
+/// canonical `resolved_path`, signals completion via `Condvar`, and enforces strict root
+/// confinement against arbitrary host filesystem reads.
 #[derive(Clone, Debug)]
 pub struct ThreadedResourceLoader {
     inner: Arc<LoaderInner>,
@@ -257,32 +411,78 @@ impl ThreadedResourceLoader {
         Self::with_uid_registry(UidRegistry::new())
     }
 
-    /// Creates a loader with an initialized `UidRegistry`.
+    /// Creates a loader with an initialized `UidRegistry` and a bounded worker pool (`<= 8`).
     pub fn with_uid_registry(registry: UidRegistry) -> Self {
+        let max_workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(1, MAX_LOADER_WORKERS);
+        let core = Arc::new(LoaderCore {
+            uid_registry: Mutex::new(registry),
+            virtual_files: Mutex::new(BTreeMap::new()),
+            project_root: Mutex::new(None),
+            state: Mutex::new(LoaderState::default()),
+            state_cvar: Condvar::new(),
+            queue: Mutex::new(WorkQueue::default()),
+            queue_cvar: Condvar::new(),
+            dispatched_jobs: AtomicUsize::new(0),
+        });
+        let pool = WorkerPool::new(core.clone(), max_workers);
         Self {
-            inner: Arc::new(LoaderInner {
-                uid_registry: Mutex::new(registry),
-                virtual_files: Mutex::new(BTreeMap::new()),
-                state: Mutex::new(LoaderState::default()),
-            }),
+            inner: Arc::new(LoaderInner { core, pool }),
         }
+    }
+
+    /// Creates a loader confined to a canonicalized on-disk project root directory.
+    pub fn with_project_root(root: impl Into<PathBuf>) -> Result<Self, ResourceLoaderError> {
+        let loader = Self::new();
+        loader.set_project_root(root)?;
+        Ok(loader)
+    }
+
+    /// Configures a canonicalized on-disk project root directory for filesystem fallback reads.
+    ///
+    /// Without a project root, the loader serves only registered virtual files and refuses
+    /// arbitrary host filesystem reads.
+    pub fn set_project_root(&self, root: impl Into<PathBuf>) -> Result<(), ResourceLoaderError> {
+        let root_path = root.into();
+        let canonical = std::fs::canonicalize(&root_path).map_err(|e| {
+            ResourceLoaderError::NotFound(format!(
+                "invalid project root '{}': {e}",
+                root_path.display()
+            ))
+        })?;
+        *lock_unpoisoned(&self.inner.core.project_root) = Some(canonical);
+        Ok(())
     }
 
     /// Registers an in-memory virtual file (e.g. for testing, embedded templates, or `port://` ROM streams).
     pub fn register_virtual(&self, path: impl Into<String>, bytes: Vec<u8>) {
         let p = path.into();
-        lock_unpoisoned(&self.inner.virtual_files).insert(p, bytes);
+        lock_unpoisoned(&self.inner.core.virtual_files).insert(p, bytes);
     }
 
     /// Registers a UID mapping in the loader's registry.
     pub fn register_uid(&self, uid: impl Into<String>, res_path: impl Into<String>) {
-        lock_unpoisoned(&self.inner.uid_registry).register(uid, res_path);
+        lock_unpoisoned(&self.inner.core.uid_registry).register(uid, res_path);
+    }
+
+    /// Number of currently spawned pool worker threads (always `<= MAX_LOADER_WORKERS`).
+    #[must_use]
+    pub fn active_worker_count(&self) -> usize {
+        self.inner.pool.active_worker_count()
+    }
+
+    /// Total number of unique background load jobs dispatched by this loader.
+    #[must_use]
+    pub fn dispatched_job_count(&self) -> usize {
+        self.inner.core.dispatched_jobs.load(Ordering::Relaxed)
     }
 
     /// Resolves a path, translating `uid://...` to `res://...` if necessary.
     pub fn resolve_path(&self, path: &str) -> Result<String, ResourceLoaderError> {
         if path.starts_with("uid://") {
-            let reg = lock_unpoisoned(&self.inner.uid_registry);
+            let reg = lock_unpoisoned(&self.inner.core.uid_registry);
             let target = reg
                 .get_path(path)
                 .ok_or_else(|| ResourceLoaderError::UnresolvedUid(path.to_string()))?;
@@ -292,81 +492,82 @@ impl ThreadedResourceLoader {
         }
     }
 
-    /// Starts asynchronous background loading of the resource at `path` (deduplicated).
+    /// Starts asynchronous background loading of the resource at `path` (deduplicated by `resolved_path`).
     ///
     /// Mirrors Godot 4's `ResourceLoader::load_threaded_request`.
     pub fn load_threaded_request(&self, path: &str) -> Result<(), ResourceLoaderError> {
         let resolved_path = self.resolve_path(path)?;
 
-        let mut state = lock_unpoisoned(&self.inner.state);
-        if let Some(&current_status) = state.status.get(path)
-            && (current_status == ThreadLoadStatus::ThreadLoadLoaded
-                || current_status == ThreadLoadStatus::ThreadLoadInProgress)
-        {
-            return Ok(());
-        }
+        let should_dispatch = {
+            let mut state = lock_unpoisoned(&self.inner.core.state);
 
-        // Check if already in cache under resolved path using the single state lock.
-        if let Some(loaded) = state.cache.get(&resolved_path).cloned() {
-            state
-                .status
-                .insert(path.to_string(), ThreadLoadStatus::ThreadLoadLoaded);
-            state
-                .status
-                .insert(resolved_path.clone(), ThreadLoadStatus::ThreadLoadLoaded);
-            state.errors.remove(path);
-            state.errors.remove(&resolved_path);
-            if path != resolved_path {
-                state.cache.insert(path.to_string(), loaded);
-            }
-            return Ok(());
-        }
-
-        state
-            .status
-            .insert(path.to_string(), ThreadLoadStatus::ThreadLoadInProgress);
-        state.status.insert(
-            resolved_path.clone(),
-            ThreadLoadStatus::ThreadLoadInProgress,
-        );
-        state.errors.remove(path);
-        state.errors.remove(&resolved_path);
-        drop(state);
-
-        let inner = self.inner.clone();
-        let req_path = path.to_string();
-        let target_path = resolved_path;
-
-        std::thread::spawn(move || {
-            let result = load_resource_bytes(&inner, &target_path);
-            let mut state = lock_unpoisoned(&inner.state);
-            match result {
-                Ok(loaded) => {
-                    let arc = Arc::new(loaded);
-                    state.cache.insert(req_path.clone(), arc.clone());
-                    state.cache.insert(target_path.clone(), arc);
-                    state.errors.remove(&req_path);
-                    state.errors.remove(&target_path);
-                    state
-                        .status
-                        .insert(req_path, ThreadLoadStatus::ThreadLoadLoaded);
-                    state
-                        .status
-                        .insert(target_path, ThreadLoadStatus::ThreadLoadLoaded);
+            // Fast path: already cached under either alias or resolved_path
+            if let Some(loaded) = state
+                .cache
+                .get(path)
+                .or_else(|| state.cache.get(&resolved_path))
+                .cloned()
+            {
+                state
+                    .status
+                    .insert(path.to_string(), ThreadLoadStatus::ThreadLoadLoaded);
+                state
+                    .status
+                    .insert(resolved_path.clone(), ThreadLoadStatus::ThreadLoadLoaded);
+                state.errors.remove(path);
+                state.errors.remove(&resolved_path);
+                if path != resolved_path {
+                    state.cache.insert(path.to_string(), loaded);
                 }
-                Err(err) => {
-                    let err_str = err.to_string();
-                    state.errors.insert(req_path.clone(), err_str.clone());
-                    state.errors.insert(target_path.clone(), err_str);
-                    state
-                        .status
-                        .insert(req_path, ThreadLoadStatus::ThreadLoadFailed);
-                    state
-                        .status
-                        .insert(target_path, ThreadLoadStatus::ThreadLoadFailed);
-                }
+                return Ok(());
             }
-        });
+
+            // Deduplicate in-flight loads by canonical `resolved_path`!
+            if state.status.get(&resolved_path) == Some(&ThreadLoadStatus::ThreadLoadInProgress)
+                || state.status.get(path) == Some(&ThreadLoadStatus::ThreadLoadInProgress)
+            {
+                if path != resolved_path {
+                    state
+                        .status
+                        .insert(path.to_string(), ThreadLoadStatus::ThreadLoadInProgress);
+                    state.errors.remove(path);
+                    let aliases = state
+                        .in_flight_aliases
+                        .entry(resolved_path.clone())
+                        .or_default();
+                    if !aliases.iter().any(|existing| existing == path) {
+                        aliases.push(path.to_string());
+                    }
+                }
+                false
+            } else {
+                state
+                    .status
+                    .insert(path.to_string(), ThreadLoadStatus::ThreadLoadInProgress);
+                state.status.insert(
+                    resolved_path.clone(),
+                    ThreadLoadStatus::ThreadLoadInProgress,
+                );
+                state.errors.remove(path);
+                state.errors.remove(&resolved_path);
+                let aliases = state
+                    .in_flight_aliases
+                    .entry(resolved_path.clone())
+                    .or_default();
+                if path != resolved_path && !aliases.iter().any(|existing| existing == path) {
+                    aliases.push(path.to_string());
+                }
+                true
+            }
+        };
+
+        if should_dispatch {
+            self.inner
+                .core
+                .dispatched_jobs
+                .fetch_add(1, Ordering::Relaxed);
+            self.inner.pool.enqueue(resolved_path);
+        }
 
         Ok(())
     }
@@ -379,7 +580,7 @@ impl ThreadedResourceLoader {
         path: &str,
         progress: Option<&mut f32>,
     ) -> ThreadLoadStatus {
-        let state = lock_unpoisoned(&self.inner.state);
+        let state = lock_unpoisoned(&self.inner.core.state);
         let s = state
             .status
             .get(path)
@@ -411,7 +612,7 @@ impl ThreadedResourceLoader {
             None
         };
 
-        let state = lock_unpoisoned(&self.inner.state);
+        let state = lock_unpoisoned(&self.inner.core.state);
         let status = state
             .status
             .get(path)
@@ -445,31 +646,74 @@ impl ThreadedResourceLoader {
         }
     }
 
-    /// Synchronously waits until asynchronous loading finishes or times out.
+    /// Synchronously waits until asynchronous loading finishes or times out using `Condvar` signaling.
     pub fn load_threaded_wait(
         &self,
         path: &str,
         timeout: Option<Duration>,
     ) -> Result<Arc<LoadedResource>, ResourceLoaderError> {
+        let resolved_path = self.resolve_path(path)?;
         let current_status = self.load_threaded_get_status(path, None);
         if current_status == ThreadLoadStatus::InvalidResource {
             self.load_threaded_request(path)?;
         }
 
-        let start = Instant::now();
         let max_duration = timeout.unwrap_or(Duration::from_secs(5));
+        let deadline = Instant::now() + max_duration;
 
+        let mut state = lock_unpoisoned(&self.inner.core.state);
         loop {
-            let status = self.load_threaded_get_status(path, None);
+            let status = state
+                .status
+                .get(path)
+                .or_else(|| state.status.get(&resolved_path))
+                .copied()
+                .unwrap_or(ThreadLoadStatus::InvalidResource);
             match status {
-                ThreadLoadStatus::ThreadLoadLoaded | ThreadLoadStatus::ThreadLoadFailed => {
-                    return self.load_threaded_get(path);
+                ThreadLoadStatus::ThreadLoadLoaded => {
+                    return state
+                        .cache
+                        .get(path)
+                        .or_else(|| state.cache.get(&resolved_path))
+                        .cloned()
+                        .ok_or_else(|| ResourceLoaderError::NotFound(path.to_string()));
+                }
+                ThreadLoadStatus::ThreadLoadFailed => {
+                    let msg = state
+                        .errors
+                        .get(path)
+                        .or_else(|| state.errors.get(&resolved_path))
+                        .cloned()
+                        .unwrap_or_else(|| "unknown load error".to_string());
+                    return Err(ResourceLoaderError::LoadFailed {
+                        path: path.to_string(),
+                        error: msg,
+                    });
                 }
                 ThreadLoadStatus::ThreadLoadInProgress => {
-                    if start.elapsed() > max_duration {
+                    let now = Instant::now();
+                    if now >= deadline {
                         return Err(ResourceLoaderError::Timeout(path.to_string()));
                     }
-                    std::thread::sleep(Duration::from_millis(5));
+                    let remaining = deadline - now;
+                    let (guard, wait_res) = self
+                        .inner
+                        .core
+                        .state_cvar
+                        .wait_timeout(state, remaining)
+                        .unwrap_or_else(PoisonError::into_inner);
+                    state = guard;
+                    if wait_res.timed_out() {
+                        let post_status = state
+                            .status
+                            .get(path)
+                            .or_else(|| state.status.get(&resolved_path))
+                            .copied()
+                            .unwrap_or(ThreadLoadStatus::InvalidResource);
+                        if post_status == ThreadLoadStatus::ThreadLoadInProgress {
+                            return Err(ResourceLoaderError::Timeout(path.to_string()));
+                        }
+                    }
                 }
                 ThreadLoadStatus::InvalidResource => {
                     return Err(ResourceLoaderError::NotRequested(path.to_string()));
@@ -485,7 +729,7 @@ impl ThreadedResourceLoader {
         } else {
             None
         };
-        let state = lock_unpoisoned(&self.inner.state);
+        let state = lock_unpoisoned(&self.inner.core.state);
         state.cache.contains_key(path)
             || resolved
                 .as_deref()
@@ -494,27 +738,78 @@ impl ThreadedResourceLoader {
 
     /// Clears the in-memory cache and status table.
     pub fn clear_cache(&self) {
-        let mut state = lock_unpoisoned(&self.inner.state);
+        let mut state = lock_unpoisoned(&self.inner.core.state);
         state.cache.clear();
         state.status.clear();
         state.errors.clear();
+        state.in_flight_aliases.clear();
+        self.inner.core.state_cvar.notify_all();
     }
 }
 
+fn read_confined_project_file(
+    canonical_root: &Path,
+    resolved_path: &str,
+) -> Result<Vec<u8>, ResourceLoaderError> {
+    let stripped = resolved_path
+        .trim()
+        .strip_prefix("res://")
+        .or_else(|| resolved_path.trim().strip_prefix("port://"))
+        .unwrap_or_else(|| resolved_path.trim());
+
+    let rel_path = Path::new(stripped);
+    if stripped.is_empty() || rel_path.is_absolute() {
+        return Err(ResourceLoaderError::NotFound(format!(
+            "root confinement rejected path '{resolved_path}'"
+        )));
+    }
+    for comp in rel_path.components() {
+        match comp {
+            Component::Normal(_) | Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(ResourceLoaderError::NotFound(format!(
+                    "path traversal rejected for '{resolved_path}'"
+                )));
+            }
+        }
+    }
+
+    let candidate = canonical_root.join(rel_path);
+    let canonical_target = std::fs::canonicalize(&candidate)
+        .map_err(|e| ResourceLoaderError::NotFound(format!("{resolved_path}: {e}")))?;
+    if !canonical_target.starts_with(canonical_root) {
+        return Err(ResourceLoaderError::NotFound(format!(
+            "symlink escape rejected for '{resolved_path}'"
+        )));
+    }
+
+    std::fs::read(&canonical_target)
+        .map_err(|e| ResourceLoaderError::NotFound(format!("{resolved_path}: {e}")))
+}
+
 fn load_resource_bytes(
-    inner: &LoaderInner,
+    core: &LoaderCore,
     resolved_path: &str,
 ) -> Result<LoadedResource, ResourceLoaderError> {
-    // 1. Fetch raw bytes from virtual memory store or local disk
+    // 1. Fetch raw bytes from virtual memory store or root-confined project directory
     let bytes = {
-        let virt = lock_unpoisoned(&inner.virtual_files);
+        let virt = lock_unpoisoned(&core.virtual_files);
         virt.get(resolved_path).cloned()
     };
 
     let raw_bytes = match bytes {
         Some(b) => b,
-        None => std::fs::read(resolved_path)
-            .map_err(|e| ResourceLoaderError::NotFound(format!("{resolved_path}: {e}")))?,
+        None => {
+            let root = lock_unpoisoned(&core.project_root).clone();
+            match root {
+                Some(canonical_root) => read_confined_project_file(&canonical_root, resolved_path)?,
+                None => {
+                    return Err(ResourceLoaderError::NotFound(format!(
+                        "resource '{resolved_path}' not registered in virtual store (no project root configured)"
+                    )));
+                }
+            }
+        }
     };
 
     // 2. Determine decoder based on file extension or magic bytes
@@ -781,5 +1076,120 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(5))
             .expect("concurrent UID registration, lookup, and cache clear deadlocked");
         handle.join().expect("worker thread should exit cleanly");
+    }
+
+    #[test]
+    fn threaded_loader_enforces_root_confinement_and_blocks_host_reads() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "foreplay_loader_confine_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let project_root = base.join("project");
+        let outside_file = base.join("secret.txt");
+        std::fs::create_dir_all(&project_root).expect("mkdir");
+        std::fs::write(&outside_file, b"HOST_SECRET").expect("write outside");
+        std::fs::write(
+            project_root.join("level.tscn"),
+            "[gd_scene format=3]\n[node name=\"Confined\" type=\"Node3D\"]\n",
+        )
+        .expect("write inside");
+
+        // 1. Virtual-only loader refuses arbitrary host absolute path reads
+        let virtual_loader = ThreadedResourceLoader::new();
+        let abs_str = outside_file.to_string_lossy().to_string();
+        let res = virtual_loader.load_threaded_wait(&abs_str, Some(Duration::from_secs(2)));
+        assert!(
+            res.is_err(),
+            "virtual-only loader must block host file reads"
+        );
+
+        // 2. Root-confined loader allows inside files, blocks traversal and absolute paths
+        let confined = ThreadedResourceLoader::with_project_root(&project_root).expect("root");
+        let ok = confined
+            .load_threaded_wait("res://level.tscn", Some(Duration::from_secs(2)))
+            .expect("inside project root should load");
+        assert_eq!(ok.as_scene().unwrap().name, "Confined");
+
+        assert!(
+            confined
+                .load_threaded_wait("res://../secret.txt", Some(Duration::from_secs(2)))
+                .is_err(),
+            "parent traversal must fail"
+        );
+        assert!(
+            confined
+                .load_threaded_wait(&abs_str, Some(Duration::from_secs(2)))
+                .is_err(),
+            "absolute host path outside project root must fail"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&outside_file, project_root.join("escape_link.txt")).expect("symlink");
+            assert!(
+                confined
+                    .load_threaded_wait("res://escape_link.txt", Some(Duration::from_secs(2)))
+                    .is_err(),
+                "symlink escaping project root must fail"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn threaded_loader_bounds_worker_pool_and_deduplicates_in_flight_aliases() {
+        let loader = ThreadedResourceLoader::new();
+        let tscn = "[gd_scene format=3]\n[node name=\"Burst\" type=\"Node3D\"]\n";
+
+        // Burst 64 unique resources and verify pool never exceeds MAX_LOADER_WORKERS (<= 8)
+        for i in 0..64 {
+            let p = format!("res://burst/scene_{i}.tscn");
+            loader.register_virtual(&p, tscn.as_bytes().to_vec());
+            loader.load_threaded_request(&p).expect("request burst");
+        }
+        assert!(
+            loader.active_worker_count() <= MAX_LOADER_WORKERS,
+            "worker count {} exceeded MAX_LOADER_WORKERS ({MAX_LOADER_WORKERS})",
+            loader.active_worker_count()
+        );
+        for i in 0..64 {
+            let p = format!("res://burst/scene_{i}.tscn");
+            let loaded = loader
+                .load_threaded_wait(&p, Some(Duration::from_secs(5)))
+                .expect("burst wait");
+            assert_eq!(loaded.as_scene().unwrap().name, "Burst");
+        }
+        assert_eq!(loader.dispatched_job_count(), 64);
+
+        // Request via res:// and uid:// aliases -> deduplicated to 1 single dispatch
+        let res_path = "res://dedup/hero.tscn";
+        let uid = "uid://dedup_hero_01";
+        loader.register_virtual(res_path, tscn.as_bytes().to_vec());
+        loader.register_uid(uid, res_path);
+
+        let before = loader.dispatched_job_count();
+        loader.load_threaded_request(res_path).expect("req res");
+        loader.load_threaded_request(uid).expect("req uid alias");
+        let a = loader
+            .load_threaded_wait(res_path, Some(Duration::from_secs(2)))
+            .expect("wait res");
+        let b = loader
+            .load_threaded_wait(uid, Some(Duration::from_secs(2)))
+            .expect("wait uid");
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(
+            loader.dispatched_job_count(),
+            before + 1,
+            "alias requests for same resolved_path must dispatch only 1 job"
+        );
     }
 }

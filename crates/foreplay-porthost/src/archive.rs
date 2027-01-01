@@ -4,8 +4,16 @@
 //! and PC x86/x64 (`Endian::Little`) assets, plus `port://` VFS mounts.
 
 use foreplay_ir::PortArchiveMount;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+/// Minimum serialized TOC record size in `SPAK`: `name_len (u16) + offset (u32) + size (u32)`.
+const SPAK_MIN_TOC_ENTRY_BYTES: usize = 10;
+
+/// Maximum recursive directory depth for [`DirectoryPortMount::list_entries`].
+pub const MAX_DIR_DEPTH: usize = 64;
 
 /// Endianness for binary reading.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -256,9 +264,36 @@ impl<'a> BinaryReader<'a> {
 }
 
 /// In-memory or serialized `.pak` archive mount implementing `foreplay_ir::PortArchiveMount`.
-#[derive(Clone, PartialEq, Debug, Default)]
+///
+/// Backed by zero-copy `Arc<[u8]>` + validated byte ranges (`BTreeMap<String, Range<usize>>`)
+/// when deserialized via [`SimplePakMount::from_bytes`] / [`SimplePakMount::from_arc`],
+/// preventing overlapping-TOC RAM amplification bombs.
+#[derive(Clone, Debug)]
 pub struct SimplePakMount {
-    entries: BTreeMap<String, Vec<u8>>,
+    backing: Arc<[u8]>,
+    slices: BTreeMap<String, Range<usize>>,
+    owned: BTreeMap<String, Vec<u8>>,
+}
+
+impl Default for SimplePakMount {
+    fn default() -> Self {
+        Self {
+            backing: Arc::from([]),
+            slices: BTreeMap::new(),
+            owned: BTreeMap::new(),
+        }
+    }
+}
+
+impl PartialEq for SimplePakMount {
+    fn eq(&self, other: &Self) -> bool {
+        let keys_a = self.list_entries();
+        let keys_b = other.list_entries();
+        if keys_a != keys_b {
+            return false;
+        }
+        keys_a.iter().all(|k| self.get(k) == other.get(k))
+    }
 }
 
 const SPAK_MAGIC: &[u8; 4] = b"SPAK";
@@ -269,27 +304,42 @@ impl SimplePakMount {
     }
 
     pub fn from_entries(entries: impl IntoIterator<Item = (String, Vec<u8>)>) -> Self {
-        let mut map = BTreeMap::new();
+        let mut owned = BTreeMap::new();
         for (path, bytes) in entries {
             let normalized = Self::normalize_path(&path);
-            map.insert(normalized, bytes);
+            owned.insert(normalized, bytes);
         }
-        Self { entries: map }
+        Self {
+            backing: Arc::from([]),
+            slices: BTreeMap::new(),
+            owned,
+        }
     }
 
     pub fn insert(&mut self, path: impl Into<String>, bytes: Vec<u8>) {
         let norm = Self::normalize_path(&path.into());
-        self.entries.insert(norm, bytes);
+        self.slices.remove(&norm);
+        self.owned.insert(norm, bytes);
     }
 
     pub fn contains(&self, path: &str) -> bool {
-        self.entries.contains_key(&Self::normalize_path(path))
+        let norm = Self::normalize_path(path);
+        self.slices.contains_key(&norm) || self.owned.contains_key(&norm)
     }
 
     pub fn get(&self, path: &str) -> Option<&[u8]> {
-        self.entries
-            .get(&Self::normalize_path(path))
-            .map(|v| v.as_slice())
+        let norm = Self::normalize_path(path);
+        if let Some(range) = self.slices.get(&norm) {
+            self.backing.get(range.clone())
+        } else {
+            self.owned.get(&norm).map(Vec::as_slice)
+        }
+    }
+
+    /// Returns the total size in bytes of the shared zero-copy backing buffer.
+    #[must_use]
+    pub fn backing_len(&self) -> usize {
+        self.backing.len()
     }
 
     fn normalize_path(path: &str) -> String {
@@ -300,8 +350,22 @@ impl SimplePakMount {
         s.trim_start_matches('/').to_string()
     }
 
+    fn collect_sorted_entries(&self) -> Vec<(&str, &[u8])> {
+        let mut combined: BTreeMap<&str, &[u8]> = BTreeMap::new();
+        for (name, range) in &self.slices {
+            if let Some(slice) = self.backing.get(range.clone()) {
+                combined.insert(name.as_str(), slice);
+            }
+        }
+        for (name, data) in &self.owned {
+            combined.insert(name.as_str(), data.as_slice());
+        }
+        combined.into_iter().collect()
+    }
+
     /// Serializes entries into binary `.pak` format with header, table of contents, and payloads.
     pub fn build_pak(&self, endian: Endian) -> Vec<u8> {
+        let entries = self.collect_sorted_entries();
         let mut out = Vec::new();
         out.extend_from_slice(SPAK_MAGIC);
         match endian {
@@ -312,38 +376,32 @@ impl SimplePakMount {
         out.push(0); // reserved
         out.push(0); // reserved
 
-        let entry_count = self.entries.len() as u32;
+        let entry_count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
         let count_bytes = match endian {
             Endian::Little => entry_count.to_le_bytes(),
             Endian::Big => entry_count.to_be_bytes(),
         };
         out.extend_from_slice(&count_bytes);
 
-        // Pre-calculate header + TOC size to compute payload offsets
-        // Each entry in TOC:
-        // name_len: u16
-        // name: name_len bytes
-        // offset: u32
-        // size: u32
         let mut toc_size = 0usize;
-        for name in self.entries.keys() {
-            toc_size += 2 + name.len() + 4 + 4;
+        for (name, _) in &entries {
+            toc_size = toc_size.saturating_add(SPAK_MIN_TOC_ENTRY_BYTES + name.len());
         }
 
-        let payload_base = out.len() + toc_size;
-        let mut current_offset = payload_base as u32;
+        let payload_base = out.len().saturating_add(toc_size);
+        let mut current_offset = u32::try_from(payload_base).unwrap_or(u32::MAX);
 
         let mut payloads = Vec::new();
 
-        for (name, data) in &self.entries {
+        for (name, data) in entries {
             let name_bytes = name.as_bytes();
-            let name_len = name_bytes.len() as u16;
+            let name_len = u16::try_from(name_bytes.len()).unwrap_or(u16::MAX);
             let name_len_bytes = match endian {
                 Endian::Little => name_len.to_le_bytes(),
                 Endian::Big => name_len.to_be_bytes(),
             };
             out.extend_from_slice(&name_len_bytes);
-            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(&name_bytes[..usize::from(name_len)]);
 
             let offset_bytes = match endian {
                 Endian::Little => current_offset.to_le_bytes(),
@@ -351,7 +409,7 @@ impl SimplePakMount {
             };
             out.extend_from_slice(&offset_bytes);
 
-            let size = data.len() as u32;
+            let size = u32::try_from(data.len()).unwrap_or(u32::MAX);
             let size_bytes = match endian {
                 Endian::Little => size.to_le_bytes(),
                 Endian::Big => size.to_be_bytes(),
@@ -359,15 +417,21 @@ impl SimplePakMount {
             out.extend_from_slice(&size_bytes);
 
             payloads.extend_from_slice(data);
-            current_offset += size;
+            current_offset = current_offset.saturating_add(size);
         }
 
         out.extend_from_slice(&payloads);
         out
     }
 
-    /// Deserializes a `.pak` binary byte stream into `SimplePakMount`.
+    /// Deserializes a `.pak` binary byte stream into a zero-copy `SimplePakMount`.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, BinaryReadError> {
+        Self::from_arc(Arc::from(bytes))
+    }
+
+    /// Deserializes a `.pak` from an existing shared `Arc<[u8]>` with zero payload copies.
+    pub fn from_arc(backing: Arc<[u8]>) -> Result<Self, BinaryReadError> {
+        let bytes: &[u8] = &backing;
         let mut reader = BinaryReader::new(bytes, Endian::Little);
         let magic = reader.read_fourcc()?;
         if &magic != SPAK_MAGIC {
@@ -391,33 +455,57 @@ impl SimplePakMount {
         // Skip 3 reserved bytes
         reader.skip(3)?;
 
-        let entry_count = reader.read_u32()? as usize;
-        let mut toc = Vec::with_capacity(entry_count);
-
-        for _ in 0..entry_count {
-            let name_len = reader.read_u16()? as usize;
-            let name_bytes = reader.read_slice(name_len)?;
-            let name = std::str::from_utf8(name_bytes)
-                .map_err(|_| BinaryReadError::CorruptArchive("invalid utf-8 entry name".into()))?
-                .to_string();
-            let offset = reader.read_u32()? as usize;
-            let size = reader.read_u32()? as usize;
-            toc.push((name, offset, size));
+        let raw_entry_count = reader.read_u32()?;
+        let entry_count = usize::try_from(raw_entry_count).map_err(|_| {
+            BinaryReadError::CorruptArchive(format!(
+                "entry count {raw_entry_count} overflows platform usize"
+            ))
+        })?;
+        let max_possible_entries = reader.remaining() / SPAK_MIN_TOC_ENTRY_BYTES;
+        if entry_count > max_possible_entries {
+            return Err(BinaryReadError::CorruptArchive(format!(
+                "entry count {entry_count} exceeds maximum possible entries ({max_possible_entries}) for remaining {} bytes",
+                reader.remaining()
+            )));
         }
 
-        let mut mount = SimplePakMount::new();
-        for (name, offset, size) in toc {
-            if offset + size > bytes.len() {
+        let mut slices: BTreeMap<String, Range<usize>> = BTreeMap::new();
+        for _ in 0..entry_count {
+            let name_len = usize::from(reader.read_u16()?);
+            let name_bytes = reader.read_slice(name_len)?;
+            let name = std::str::from_utf8(name_bytes)
+                .map_err(|_| BinaryReadError::CorruptArchive("invalid utf-8 entry name".into()))?;
+            let offset_u32 = reader.read_u32()?;
+            let size_u32 = reader.read_u32()?;
+            let offset = usize::try_from(offset_u32).map_err(|_| {
+                BinaryReadError::CorruptArchive(format!(
+                    "entry '{name}' offset {offset_u32} overflows usize"
+                ))
+            })?;
+            let size = usize::try_from(size_u32).map_err(|_| {
+                BinaryReadError::CorruptArchive(format!(
+                    "entry '{name}' size {size_u32} overflows usize"
+                ))
+            })?;
+            let end = offset.checked_add(size).ok_or_else(|| {
+                BinaryReadError::CorruptArchive(format!(
+                    "entry '{name}' offset+size overflow ({offset}+{size})"
+                ))
+            })?;
+            if end > bytes.len() {
                 return Err(BinaryReadError::CorruptArchive(format!(
                     "entry '{name}' payload out of bounds ({offset}+{size} > {})",
                     bytes.len()
                 )));
             }
-            let data = bytes[offset..offset + size].to_vec();
-            mount.insert(name, data);
+            slices.insert(Self::normalize_path(name), offset..end);
         }
 
-        Ok(mount)
+        Ok(Self {
+            backing,
+            slices,
+            owned: BTreeMap::new(),
+        })
     }
 }
 
@@ -427,14 +515,21 @@ impl PortArchiveMount for SimplePakMount {
     }
 
     fn list_entries(&self) -> Vec<String> {
-        self.entries.keys().cloned().collect()
+        let mut keys: Vec<String> = self
+            .slices
+            .keys()
+            .chain(self.owned.keys())
+            .cloned()
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys
     }
 
     fn read_bytes(&self, virtual_path: &str) -> Result<Vec<u8>, String> {
         let norm = Self::normalize_path(virtual_path);
-        self.entries
-            .get(&norm)
-            .cloned()
+        self.get(&norm)
+            .map(<[u8]>::to_vec)
             .ok_or_else(|| format!("file not found in pak: '{norm}'"))
     }
 }
@@ -464,31 +559,94 @@ impl DirectoryPortMount {
         let stripped = s.trim_start_matches('/');
         let rel_path = Path::new(stripped);
 
-        // Security check: reject path traversal
+        // Lexical traversal check
         for component in rel_path.components() {
             match component {
-                Component::Normal(_) => {}
-                Component::CurDir => {}
+                Component::Normal(_) | Component::CurDir => {}
                 Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                     return Err(format!("path traversal rejected: '{virtual_path}'"));
                 }
             }
         }
 
-        Ok(self.base_dir.join(rel_path))
+        // Canonicalize both root and target to defeat symlink escapes
+        let canonical_root = std::fs::canonicalize(&self.base_dir).map_err(|err| {
+            format!(
+                "failed to canonicalize mount root {:?}: {err}",
+                self.base_dir
+            )
+        })?;
+        let candidate = self.base_dir.join(rel_path);
+        let canonical_target = std::fs::canonicalize(&candidate)
+            .map_err(|err| format!("failed resolving {candidate:?}: {err}"))?;
+        if !canonical_target.starts_with(&canonical_root) {
+            return Err(format!(
+                "symlink escape rejected for '{virtual_path}': target leaves mount root"
+            ));
+        }
+
+        Ok(canonical_target)
     }
 
-    fn collect_files_recursive(dir: &Path, base: &Path, list: &mut Vec<String>) {
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_dir() {
-                    Self::collect_files_recursive(&p, base, list);
-                } else if p.is_file()
-                    && let Ok(rel) = p.strip_prefix(base)
+    fn collect_files_recursive(
+        dir: &Path,
+        canonical_base: &Path,
+        depth: usize,
+        visited_dirs: &mut BTreeSet<PathBuf>,
+        list: &mut Vec<String>,
+    ) {
+        if depth > MAX_DIR_DEPTH {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            let ft = meta.file_type();
+            if ft.is_symlink() {
+                // Only follow symlinks that resolve strictly inside canonical_base and are acyclic
+                let Ok(canonical_target) = std::fs::canonicalize(&p) else {
+                    continue;
+                };
+                if !canonical_target.starts_with(canonical_base) {
+                    continue;
+                }
+                if canonical_target.is_dir() {
+                    if visited_dirs.insert(canonical_target) {
+                        Self::collect_files_recursive(
+                            &p,
+                            canonical_base,
+                            depth + 1,
+                            visited_dirs,
+                            list,
+                        );
+                    }
+                } else if canonical_target.is_file()
+                    && let Ok(rel) = p.strip_prefix(canonical_base)
                 {
                     list.push(rel.to_string_lossy().to_string());
                 }
+            } else if ft.is_dir() {
+                if let Ok(canonical_dir) = std::fs::canonicalize(&p)
+                    && canonical_dir.starts_with(canonical_base)
+                    && visited_dirs.insert(canonical_dir)
+                {
+                    Self::collect_files_recursive(
+                        &p,
+                        canonical_base,
+                        depth + 1,
+                        visited_dirs,
+                        list,
+                    );
+                }
+            } else if ft.is_file()
+                && let Ok(rel) = p.strip_prefix(canonical_base)
+            {
+                list.push(rel.to_string_lossy().to_string());
             }
         }
     }
@@ -500,8 +658,19 @@ impl PortArchiveMount for DirectoryPortMount {
     }
 
     fn list_entries(&self) -> Vec<String> {
+        let Ok(canonical_root) = std::fs::canonicalize(&self.base_dir) else {
+            return Vec::new();
+        };
+        let mut visited_dirs = BTreeSet::new();
+        visited_dirs.insert(canonical_root.clone());
         let mut list = Vec::new();
-        Self::collect_files_recursive(&self.base_dir, &self.base_dir, &mut list);
+        Self::collect_files_recursive(
+            &canonical_root,
+            &canonical_root,
+            0,
+            &mut visited_dirs,
+            &mut list,
+        );
         list.sort();
         list
     }
@@ -617,5 +786,107 @@ mod tests {
         // Tamper with data length to truncate
         pak_bytes.truncate(pak_bytes.len() - 3);
         assert!(SimplePakMount::from_bytes(&pak_bytes).is_err());
+    }
+
+    #[test]
+    fn hostile_12_byte_u32_max_pak_rejected_without_oom() {
+        // 12-byte SPAK with entry_count = u32::MAX (previously triggered ~160 GB Vec::with_capacity OOM)
+        let bomb_le: [u8; 12] = [
+            b'S', b'P', b'A', b'K', 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff,
+        ];
+        assert!(matches!(
+            SimplePakMount::from_bytes(&bomb_le),
+            Err(BinaryReadError::CorruptArchive(_))
+        ));
+
+        let bomb_be: [u8; 12] = [
+            b'S', b'P', b'A', b'K', 2, 0, 0, 0, 0xff, 0xff, 0xff, 0xff,
+        ];
+        assert!(matches!(
+            SimplePakMount::from_bytes(&bomb_be),
+            Err(BinaryReadError::CorruptArchive(_))
+        ));
+    }
+
+    #[test]
+    fn hostile_overlapping_toc_pak_zero_copy_no_ram_amplification() {
+        // Craft a ~1.1 MiB archive whose 4,096 TOC entries all alias the same 1 MiB payload.
+        // Old implementation copied 4,096 x 1 MiB = 4 GiB; zero-copy Arc<[u8]> keeps ~1.1 MiB total.
+        let payload_len: usize = 1024 * 1024;
+        let entry_count: usize = 4096;
+        let names: Vec<String> = (0..entry_count).map(|i| format!("e{i:04}.bin")).collect();
+        let toc_bytes: usize = names
+            .iter()
+            .map(|n| SPAK_MIN_TOC_ENTRY_BYTES + n.len())
+            .sum();
+        let payload_offset = 12 + toc_bytes;
+
+        let mut buf = Vec::with_capacity(payload_offset + payload_len);
+        buf.extend_from_slice(SPAK_MAGIC);
+        buf.push(1); // little-endian
+        buf.extend_from_slice(&[0, 0, 0]);
+        buf.extend_from_slice(&(entry_count as u32).to_le_bytes());
+
+        for name in &names {
+            buf.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            buf.extend_from_slice(name.as_bytes());
+            buf.extend_from_slice(&(payload_offset as u32).to_le_bytes());
+            buf.extend_from_slice(&(payload_len as u32).to_le_bytes());
+        }
+        buf.resize(payload_offset + payload_len, 0xAB);
+
+        let mount = SimplePakMount::from_bytes(&buf).expect("overlapping zero-copy pak loads");
+        assert_eq!(mount.backing_len(), buf.len());
+        let s0 = mount.get("e0000.bin").expect("entry 0 present");
+        let s_last = mount.get("e4095.bin").expect("last entry present");
+        assert_eq!(s0.len(), payload_len);
+        assert!(std::ptr::eq(s0.as_ptr(), s_last.as_ptr()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_port_mount_rejects_symlink_escape_and_symlink_cycles() {
+        use std::os::unix::fs::symlink;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "foreplay_dir_mount_sec_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let root = base.join("mount_root");
+        let outside = base.join("outside_secret.txt");
+        std::fs::create_dir_all(root.join("sub")).expect("mkdir");
+        std::fs::write(root.join("legit.txt"), b"ok").expect("write legit");
+        std::fs::write(&outside, b"TOP_SECRET").expect("write secret");
+
+        // Escape symlink pointing outside root
+        symlink(&outside, root.join("escape.txt")).expect("escape symlink");
+        // Directory cycle symlink pointing back to root
+        symlink(&root, root.join("sub/loop_to_root")).expect("cycle symlink");
+
+        let mount = DirectoryPortMount::new(&root);
+        assert_eq!(mount.read_bytes("port://legit.txt").unwrap(), b"ok");
+        assert!(
+            mount.read_bytes("port://escape.txt").is_err(),
+            "symlink escaping mount root must be rejected"
+        );
+        assert!(
+            mount.read_bytes("port://../outside_secret.txt").is_err(),
+            "parent traversal must be rejected"
+        );
+
+        let entries = mount.list_entries();
+        assert!(entries.contains(&"legit.txt".to_string()));
+        assert!(
+            !entries.contains(&"escape.txt".to_string()),
+            "escaping symlink must not be enumerated"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
