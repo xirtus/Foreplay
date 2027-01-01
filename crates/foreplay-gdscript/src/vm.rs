@@ -2213,6 +2213,40 @@ impl GdVm {
         }
     }
 
+    fn eval_resolved_function(
+        &mut self,
+        func_name: &str,
+        func: &Arc<FunctionAst>,
+        args: &[IrValue],
+        ctx: &mut ExecutionContext,
+    ) -> Result<IrValue, VmError> {
+        if ctx.call_depth >= MAX_CALL_DEPTH {
+            return Err(VmError::CallDepthExceeded {
+                max_depth: MAX_CALL_DEPTH,
+            });
+        }
+        let mut sub_locals = bind_function_args(func, args);
+        let mut sub_types = BTreeMap::new();
+        let prev_func = std::mem::replace(&mut ctx.current_func, func_name.to_string());
+        let prev_static = ctx.is_static;
+        ctx.is_static = func.is_static;
+        ctx.call_depth += 1;
+        let out_res = self.execute_block_suspendable(
+            &func.body,
+            0,
+            &mut sub_locals,
+            &mut sub_types,
+            ctx,
+        );
+        ctx.call_depth -= 1;
+        ctx.current_func = prev_func;
+        ctx.is_static = prev_static;
+        match out_res? {
+            BlockOutcome::Completed(v) => Ok(v.unwrap_or(IrValue::Nil)),
+            BlockOutcome::Suspended { .. } => Ok(IrValue::Nil),
+        }
+    }
+
     fn eval_call(
         &mut self,
         func_name: &str,
@@ -2247,31 +2281,7 @@ impl GdVm {
                     ),
                 });
             }
-            if ctx.call_depth >= MAX_CALL_DEPTH {
-                return Err(VmError::CallDepthExceeded {
-                    max_depth: MAX_CALL_DEPTH,
-                });
-            }
-            let mut sub_locals = bind_function_args(&func, args);
-            let mut sub_types = BTreeMap::new();
-            let prev_func = std::mem::replace(&mut ctx.current_func, func_name.to_string());
-            let prev_static = ctx.is_static;
-            ctx.is_static = func.is_static;
-            ctx.call_depth += 1;
-            let out_res = self.execute_block_suspendable(
-                &func.body,
-                0,
-                &mut sub_locals,
-                &mut sub_types,
-                ctx,
-            );
-            ctx.call_depth -= 1;
-            ctx.current_func = prev_func;
-            ctx.is_static = prev_static;
-            return match out_res? {
-                BlockOutcome::Completed(v) => Ok(v.unwrap_or(IrValue::Nil)),
-                BlockOutcome::Suspended { .. } => Ok(IrValue::Nil),
-            };
+            return self.eval_resolved_function(func_name, &func, args, ctx);
         }
 
         // Fallback variable Callable invocation
@@ -2370,7 +2380,7 @@ impl GdVm {
                                     message: format!("function '{method}' is not declared 'static'"),
                                 });
                             }
-                            return self.eval_call(method, args, &EMPTY_LOCALS, ctx);
+                            return self.eval_resolved_function(method, &func, args, ctx);
                         }
                         let res = self.call_static_with_depth(
                             cls_name,
@@ -4083,32 +4093,57 @@ impl<'a> PrattParser<'a> {
             b'0'..=b'9' => self.scan_number_tail(start, false),
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                 self.pos += 1;
-                while self.pos < len
-                    && (self.bytes[self.pos].is_ascii_alphanumeric()
-                        || self.bytes[self.pos] == b'_')
-                {
-                    self.pos += 1;
-                }
-                let kind = match &self.src[start..self.pos] {
-                    "true" => TokKind::True,
-                    "false" => TokKind::False,
-                    "null" => TokKind::Null,
-                    "and" => TokKind::And,
-                    "or" => TokKind::Or,
-                    "not" => TokKind::Not,
-                    "await" => TokKind::Await,
-                    "func" => TokKind::Func,
-                    _ => TokKind::Ident,
-                };
-                Ok(Token { kind, start, end: self.pos })
+                Ok(self.scan_ident_tail(start))
             }
             _ => {
                 let ch = self.src[start..].chars().next().unwrap_or('\0');
                 self.pos += ch.len_utf8();
-                Err(VmError::ParseError {
-                    message: format!("unexpected character '{ch}' in expression"),
-                })
+                if ch.is_alphabetic() {
+                    Ok(self.scan_ident_tail(start))
+                } else {
+                    Err(VmError::ParseError {
+                        message: format!("unexpected character '{ch}' in expression"),
+                    })
+                }
             }
+        }
+    }
+
+    #[inline]
+    fn scan_ident_tail(&mut self, start: usize) -> Token {
+        let len = self.bytes.len();
+        loop {
+            while self.pos < len
+                && (self.bytes[self.pos].is_ascii_alphanumeric()
+                    || self.bytes[self.pos] == b'_')
+            {
+                self.pos += 1;
+            }
+            if self.pos < len
+                && self.bytes[self.pos] >= 128
+                && let Some(ch) = self.src[self.pos..].chars().next()
+                && ch.is_alphanumeric()
+            {
+                self.pos += ch.len_utf8();
+                continue;
+            }
+            break;
+        }
+        let kind = match &self.src[start..self.pos] {
+            "true" => TokKind::True,
+            "false" => TokKind::False,
+            "null" => TokKind::Null,
+            "and" => TokKind::And,
+            "or" => TokKind::Or,
+            "not" => TokKind::Not,
+            "await" => TokKind::Await,
+            "func" => TokKind::Func,
+            _ => TokKind::Ident,
+        };
+        Token {
+            kind,
+            start,
+            end: self.pos,
         }
     }
 
@@ -4140,18 +4175,43 @@ impl<'a> PrattParser<'a> {
     }
 
     #[inline]
+    fn has_valid_exponent(&self, exp_pos: usize) -> bool {
+        let Some(&e) = self.bytes.get(exp_pos) else {
+            return false;
+        };
+        if e != b'e' && e != b'E' {
+            return false;
+        }
+        let mut p = exp_pos + 1;
+        if self.bytes.get(p).is_some_and(|&c| c == b'+' || c == b'-') {
+            p += 1;
+        }
+        self.bytes.get(p).is_some_and(u8::is_ascii_digit)
+    }
+
+    #[inline]
     fn scan_number_tail(&mut self, start: usize, seen_dot: bool) -> Result<Token, VmError> {
         let len = self.bytes.len();
         while self.pos < len && self.bytes[self.pos].is_ascii_digit() {
             self.pos += 1;
         }
-        if !seen_dot
-            && self.bytes.get(self.pos) == Some(&b'.')
-            && self.bytes.get(self.pos + 1).is_some_and(u8::is_ascii_digit)
-        {
-            self.pos += 1;
-            while self.pos < len && self.bytes[self.pos].is_ascii_digit() {
+        if !seen_dot && self.bytes.get(self.pos) == Some(&b'.') {
+            let next_pos = self.pos + 1;
+            let is_member_or_range = match self.bytes.get(next_pos).copied() {
+                Some(b'.') => true,
+                Some(b'e' | b'E') => !self.has_valid_exponent(next_pos),
+                Some(c) if c.is_ascii_alphabetic() || c == b'_' => true,
+                Some(c) if c >= 128 => self.src[next_pos..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphabetic),
+                _ => false,
+            };
+            if !is_member_or_range {
                 self.pos += 1;
+                while self.pos < len && self.bytes[self.pos].is_ascii_digit() {
+                    self.pos += 1;
+                }
             }
         }
         if self
@@ -7903,6 +7963,111 @@ func calc():
             Expr::SuperCall {
                 method: Some("ready".into()),
                 args: vec![Expr::Literal(IrValue::I64(1))],
+            }
+        );
+    }
+
+    #[test]
+    fn qualified_static_call_dispatches_to_user_function_over_builtin() {
+        let src = r#"
+class_name C
+extends Node
+static func len():
+    return 42
+static func rec(n):
+    if n <= 0:
+        return 0
+    return 1 + C.rec(n - 1)
+static func inf():
+    return C.inf()
+func test_call():
+    return [C.len(), C.rec(5)]
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(204, "StaticBuiltinShadow");
+        let res = vm.call_method("test_call", &[], &mut node).unwrap();
+        assert_eq!(
+            res.return_value,
+            Some(IrValue::Array(vec![IrValue::I64(42), IrValue::I64(5)]))
+        );
+        let err = vm.call_static_method("inf", &[]).unwrap_err();
+        assert!(matches!(err, VmError::CallDepthExceeded { .. }));
+    }
+
+    #[test]
+    fn pratt_parser_supports_unicode_identifiers() {
+        let src = r#"
+extends Node
+func 計算(値):
+    return 値 + 1
+func test_unicode():
+    var café = 1
+    var 体力 = 40
+    return café + 計算(体力)
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(205, "UnicodeIdent");
+        let res = vm.call_method("test_unicode", &[], &mut node).unwrap();
+        assert_eq!(res.return_value, Some(IrValue::I64(42)));
+        assert_eq!(
+            parse_expression("obj.café").unwrap(),
+            Expr::PropAccess {
+                base: Box::new(Expr::Var("obj".into())),
+                prop: "café".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn pratt_parser_accepts_trailing_dot_floats_and_preserves_member_access() {
+        let src = r#"
+extends Node
+const ONE = 1.
+func test_floats():
+    return [1., 0., 1.e3, 1.E-2, 1. + 2., ONE]
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(206, "TrailingDotFloat");
+        let res = vm.call_method("test_floats", &[], &mut node).unwrap();
+        assert_eq!(
+            res.return_value,
+            Some(IrValue::Array(vec![
+                IrValue::F64(1.0),
+                IrValue::F64(0.0),
+                IrValue::F64(1000.0),
+                IrValue::F64(0.01),
+                IrValue::F64(3.0),
+                IrValue::F64(1.0),
+            ]))
+        );
+        assert_eq!(
+            parse_expression("1.abs()").unwrap(),
+            Expr::MethodCall {
+                target: Box::new(Expr::Literal(IrValue::I64(1))),
+                method: "abs".into(),
+                args: vec![],
+            }
+        );
+        assert_eq!(
+            parse_expression("1.exp()").unwrap(),
+            Expr::MethodCall {
+                target: Box::new(Expr::Literal(IrValue::I64(1))),
+                method: "exp".into(),
+                args: vec![],
+            }
+        );
+        assert_eq!(
+            parse_expression("1.café").unwrap(),
+            Expr::PropAccess {
+                base: Box::new(Expr::Literal(IrValue::I64(1))),
+                prop: "café".into(),
+            }
+        );
+        assert_eq!(
+            parse_expression("1.体力").unwrap(),
+            Expr::PropAccess {
+                base: Box::new(Expr::Literal(IrValue::I64(1))),
+                prop: "体力".into(),
             }
         );
     }
