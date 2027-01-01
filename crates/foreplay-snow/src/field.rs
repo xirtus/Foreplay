@@ -1627,7 +1627,44 @@ pub(crate) fn expand_light_rects(
 /// Returns a `u32` bitmask of cells in a row (up to `TILE = 32`) that are steep enough against a
 /// neighbour to slide, or that stand alone. Zero means the entire row is at rest.
 #[inline(always)]
-fn stir_mask<const W: usize>(sf: &[f32], q: usize, n: usize, steep: f32, lone: f32) -> u32 {
+pub(crate) fn stir_mask<const W: usize>(sf: &[f32], q: usize, n: usize, steep: f32, lone: f32) -> u32 {
+    const BIT: [u32; 32] = [
+        1 << 0, 1 << 1, 1 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 6, 1 << 7,
+        1 << 8, 1 << 9, 1 << 10, 1 << 11, 1 << 12, 1 << 13, 1 << 14, 1 << 15,
+        1 << 16, 1 << 17, 1 << 18, 1 << 19, 1 << 20, 1 << 21, 1 << 22, 1 << 23,
+        1 << 24, 1 << 25, 1 << 26, 1 << 27, 1 << 28, 1 << 29, 1 << 30, 1 << 31,
+    ];
+    let diag = steep * 1.414;
+    if n == 32 {
+        let s: &[f32; 32] = sf[q..q + 32].try_into().unwrap();
+        let l: &[f32; 32] = sf[q - 1..q + 31].try_into().unwrap();
+        let r: &[f32; 32] = sf[q + 1..q + 33].try_into().unwrap();
+        let u: &[f32; 32] = sf[q - W..q - W + 32].try_into().unwrap();
+        let d: &[f32; 32] = sf[q + W..q + W + 32].try_into().unwrap();
+        let dr: &[f32; 32] = sf[q + W + 1..q + W + 33].try_into().unwrap();
+        let dl: &[f32; 32] = sf[q + W - 1..q + W + 31].try_into().unwrap();
+        let mut m = [0u32; 32];
+        for i in 0..32 {
+            let c = s[i];
+            let cr = c - r[i];
+            let cd = c - d[i];
+            let a = (cr.abs() >= steep)
+                | (cd.abs() >= steep)
+                | ((c - dr[i]).abs() >= diag)
+                | ((c - dl[i]).abs() >= diag);
+            let b = (c - l[i] > lone) & (cr > lone) & (c - u[i] > lone) & (cd > lone);
+            m[i] = 0u32.wrapping_sub((a | b) as u32) & BIT[i];
+        }
+        let mut acc = [0u32; 4];
+        for k in 0..8 {
+            let base = k * 4;
+            acc[0] |= m[base];
+            acc[1] |= m[base + 1];
+            acc[2] |= m[base + 2];
+            acc[3] |= m[base + 3];
+        }
+        return acc[0] | acc[1] | acc[2] | acc[3];
+    }
     let (s, l, r, u) = (
         &sf[q..q + n],
         &sf[q - 1..q - 1 + n],
@@ -1639,18 +1676,16 @@ fn stir_mask<const W: usize>(sf: &[f32], q: usize, n: usize, steep: f32, lone: f
         &sf[q + W + 1..q + W + 1 + n],
         &sf[q + W - 1..q + W - 1 + n],
     );
-    let diag = steep * 1.414;
     let mut mask = 0u32;
     for i in 0..n {
         let c = s[i];
-        let a = ((c - r[i]).abs() >= steep) as u32
-            | ((c - d[i]).abs() >= steep) as u32
-            | ((c - dr[i]).abs() >= diag) as u32
-            | ((c - dl[i]).abs() >= diag) as u32;
-        let b = (c - l[i] > lone) as u32
-            & (c - r[i] > lone) as u32
-            & (c - u[i] > lone) as u32
-            & (c - d[i] > lone) as u32;
+        let cr = c - r[i];
+        let cd = c - d[i];
+        let a = ((cr.abs() >= steep)
+            | (cd.abs() >= steep)
+            | ((c - dr[i]).abs() >= diag)
+            | ((c - dl[i]).abs() >= diag)) as u32;
+        let b = ((c - l[i] > lone) & (cr > lone) & (c - u[i] > lone) & (cd > lone)) as u32;
         mask |= (a | b) << i;
     }
     mask
@@ -2052,6 +2087,7 @@ mod perf_tests {
         f.h[5] = 0.0;
         f.rho[5] = 0.0;
         let c = Cells::of(&mut f);
+        // SAFETY: `f` is uniquely borrowed and indices 5 and 6 are in bounds of `f.h`.
         unsafe {
             c.add_cell(5, 6, 0.01, 0.0, 0.5);
         }
@@ -2115,6 +2151,7 @@ mod perf_tests {
         let cell_lone = cell * 0.22;
         let cell_diag = cell * 1.414;
         let diag_min_tan = cell_diag * min_tan;
+        // SAFETY: caller ensures exclusive access to tile `t` and its 1-cell border, and all indices stay in bounds.
         unsafe {
             let (ti, tj) = (t % nt, t / nt);
             let (i0, j0) = ((ti * TILE).max(1), (tj * TILE).max(1));
@@ -2218,6 +2255,7 @@ mod perf_tests {
         let (mut fa, fb) = (make(), make());
         for passes in [1, 3] {
             let (mut a, mut b) = (make(), make());
+            // SAFETY: `a` and `b` are uniquely owned single-tile test fields.
             unsafe {
                 slump::<false>(g, Cells::of(&mut a), 0, 0.65, passes, &rn);
                 slump_no_skip_ref(g, Cells::of(&mut b), 0, 0.65, passes, &rn);
@@ -2226,6 +2264,7 @@ mod perf_tests {
             assert_eq!(a.loose, b.loose, "passes={passes}: loose mismatch");
         }
         // Sanity check that the lone topple actually moved snow.
+        // SAFETY: `fa` is uniquely owned and tile 0 is in bounds of `g`.
         unsafe {
             slump::<false>(g, Cells::of(&mut fa), 0, 0.65, 3, &rn);
         }

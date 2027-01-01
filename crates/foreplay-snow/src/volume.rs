@@ -16,6 +16,292 @@ pub struct Brick {
     /// metres its faces have melted back, on the scale of [`World::melted`]
     pub melted: f32,
 }
+type DetachCell = ((i32, i32, i32), (V3, f32));
+
+#[derive(Debug, Default)]
+struct DetachScratch {
+    /// 1-bit per voxel (`1` = solid and not yet supported, `0` = air or supported).
+    /// Always all-zero on entry and exit.
+    unsup: Vec<u64>,
+    /// Solid voxels packed as `(z << 14) | (y << 7) | x` (`n <= 128`).
+    sol: Vec<u32>,
+    /// Flood-fill stack packed as `(z << 14) | (y << 7) | x`.
+    stack: Vec<u32>,
+    /// Ground-height column cache (`f32::NAN` = uncomputed). Always all-NaN on entry and exit.
+    gy: Vec<f32>,
+    gy_dirty: Vec<u32>,
+    cells: Keys<(V3, f32)>,
+    ks: Vec<DetachCell>,
+    kill: Vec<(i32, i32, i32)>,
+}
+
+const MELT_D: usize = B + 2;
+const VN3_KX: u32 = 374761393;
+const VN3_KY: u32 = 668265263;
+const VN3_DZ: u32 = 7919u32
+    .wrapping_mul(VN3_KX)
+    .wrapping_sub(6271u32.wrapping_mul(VN3_KY));
+
+#[inline(always)]
+fn vn3_four(b: u32) -> [f32; 4] {
+    let mut h = [
+        b,
+        b.wrapping_add(VN3_KX),
+        b.wrapping_add(VN3_KY),
+        b.wrapping_add(VN3_KX.wrapping_add(VN3_KY)),
+    ];
+    let mut o = [0.0f32; 4];
+    for i in 0..4 {
+        h[i] = (h[i] ^ (h[i] >> 13)).wrapping_mul(1274126177);
+        o[i] = ((h[i] ^ (h[i] >> 16)) >> 8) as i32 as f32;
+    }
+    o
+}
+
+#[inline(always)]
+fn vn3_slice_e(b: u32, w: f32) -> [f32; 4] {
+    let c = vn3_four(b);
+    let d = vn3_four(b.wrapping_add(VN3_DZ));
+    [
+        c[0] + (d[0] - c[0]) * w,
+        c[1] + (d[1] - c[1]) * w,
+        c[2] + (d[2] - c[2]) * w,
+        c[3] + (d[3] - c[3]) * w,
+    ]
+}
+
+#[inline(always)]
+fn vn3_eval_e(e: [f32; 4], u: f32, v: f32) -> f32 {
+    lerp(lerp(e[0], e[1], u), lerp(e[2], e[3], u), v) * (2.0 / 16777216.0) - 1.0
+}
+
+#[inline(always)]
+fn vn3_base_yz(iy: u32, iz: u32) -> u32 {
+    iz.wrapping_mul(7919)
+        .wrapping_mul(VN3_KX)
+        .wrapping_add(iy.wrapping_sub(iz.wrapping_mul(6271)).wrapping_mul(VN3_KY))
+}
+
+#[inline(always)]
+fn smoothstep(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline(always)]
+fn fill_melt_halo(bricks: &[Brick], map: &Keys<usize>, id: usize, a: &mut [f32; MELT_D * MELT_D * MELT_D]) -> [Option<usize>; 6] {
+    const D: usize = MELT_D;
+    let (bx, by, bz) = bricks[id].key;
+    let neighbors = [
+        map.get(&(bx - 1, by, bz)).copied(),
+        map.get(&(bx + 1, by, bz)).copied(),
+        map.get(&(bx, by - 1, bz)).copied(),
+        map.get(&(bx, by + 1, bz)).copied(),
+        map.get(&(bx, by, bz - 1)).copied(),
+        map.get(&(bx, by, bz + 1)).copied(),
+    ];
+    let src = &bricks[id].phi;
+    // Interior B×B×B
+    for k in 0..B {
+        let dst_z = (k + 1) * D * D;
+        let src_z = k * B * B;
+        for j in 0..B {
+            let dst_row = dst_z + (j + 1) * D + 1;
+            let src_row = src_z + j * B;
+            a[dst_row..dst_row + B].copy_from_slice(&src[src_row..src_row + B]);
+        }
+    }
+    // -Z face (z = 0, copy k = B - 1 of -Z neighbor)
+    match neighbors[4] {
+        Some(ni) => {
+            let nphi = &bricks[ni].phi;
+            let src_z = (B - 1) * B * B;
+            for j in 0..B {
+                let dst_row = (j + 1) * D + 1;
+                let src_row = src_z + j * B;
+                a[dst_row..dst_row + B].copy_from_slice(&nphi[src_row..src_row + B]);
+            }
+        }
+        None => {
+            for j in 0..B {
+                let dst_row = (j + 1) * D + 1;
+                a[dst_row..dst_row + B].fill(FAR);
+            }
+        }
+    }
+    // +Z face (z = B + 1, copy k = 0 of +Z neighbor)
+    match neighbors[5] {
+        Some(ni) => {
+            let nphi = &bricks[ni].phi;
+            let dst_z = (B + 1) * D * D;
+            for j in 0..B {
+                let dst_row = dst_z + (j + 1) * D + 1;
+                let src_row = j * B;
+                a[dst_row..dst_row + B].copy_from_slice(&nphi[src_row..src_row + B]);
+            }
+        }
+        None => {
+            let dst_z = (B + 1) * D * D;
+            for j in 0..B {
+                let dst_row = dst_z + (j + 1) * D + 1;
+                a[dst_row..dst_row + B].fill(FAR);
+            }
+        }
+    }
+    // -Y face (y = 0, copy j = B - 1 of -Y neighbor)
+    match neighbors[2] {
+        Some(ni) => {
+            let nphi = &bricks[ni].phi;
+            for k in 0..B {
+                let dst_row = (k + 1) * D * D + 1;
+                let src_row = (k * B + (B - 1)) * B;
+                a[dst_row..dst_row + B].copy_from_slice(&nphi[src_row..src_row + B]);
+            }
+        }
+        None => {
+            for k in 0..B {
+                let dst_row = (k + 1) * D * D + 1;
+                a[dst_row..dst_row + B].fill(FAR);
+            }
+        }
+    }
+    // +Y face (y = B + 1, copy j = 0 of +Y neighbor)
+    match neighbors[3] {
+        Some(ni) => {
+            let nphi = &bricks[ni].phi;
+            for k in 0..B {
+                let dst_row = (k + 1) * D * D + (B + 1) * D + 1;
+                let src_row = k * B * B;
+                a[dst_row..dst_row + B].copy_from_slice(&nphi[src_row..src_row + B]);
+            }
+        }
+        None => {
+            for k in 0..B {
+                let dst_row = (k + 1) * D * D + (B + 1) * D + 1;
+                a[dst_row..dst_row + B].fill(FAR);
+            }
+        }
+    }
+    // -X face (x = 0, copy i = B - 1 of -X neighbor)
+    match neighbors[0] {
+        Some(ni) => {
+            let nphi = &bricks[ni].phi;
+            for k in 0..B {
+                let dst_z = (k + 1) * D * D;
+                let src_z = k * B * B;
+                for j in 0..B {
+                    a[dst_z + (j + 1) * D] = nphi[src_z + j * B + (B - 1)];
+                }
+            }
+        }
+        None => {
+            for k in 0..B {
+                let dst_z = (k + 1) * D * D;
+                for j in 0..B {
+                    a[dst_z + (j + 1) * D] = FAR;
+                }
+            }
+        }
+    }
+    // +X face (x = B + 1, copy i = 0 of +X neighbor)
+    match neighbors[1] {
+        Some(ni) => {
+            let nphi = &bricks[ni].phi;
+            for k in 0..B {
+                let dst_z = (k + 1) * D * D;
+                let src_z = k * B * B;
+                for j in 0..B {
+                    a[dst_z + (j + 1) * D + (B + 1)] = nphi[src_z + j * B];
+                }
+            }
+        }
+        None => {
+            for k in 0..B {
+                let dst_z = (k + 1) * D * D;
+                for j in 0..B {
+                    a[dst_z + (j + 1) * D + (B + 1)] = FAR;
+                }
+            }
+        }
+    }
+    neighbors
+}
+
+#[inline(always)]
+fn melt_brick_stencil(
+    a: &[f32; MELT_D * MELT_D * MELT_D],
+    dst: &mut [f32],
+    bx: i32,
+    by: i32,
+    bz: i32,
+    due: f32,
+) -> f32 {
+    const D: usize = MELT_D;
+    let b = B as i32;
+    let mut dv = 0.0f32;
+    for k in 0..B {
+        let wz = (bz * b + k as i32) as f32 * VOX;
+        let pz = wz * 6.0;
+        let fz = pz.floor();
+        let iz = fz as i32 as u32;
+        let w_noise = smoothstep(pz - fz);
+        let z_off = (k + 1) * D * D;
+        for j in 0..B {
+            let base = z_off + (j + 1) * D + 1;
+            let row_o = &a[base..base + B];
+            let row_xm = &a[base - 1..base - 1 + B];
+            let row_xp = &a[base + 1..base + 1 + B];
+            let row_ym = &a[base - D..base - D + B];
+            let row_yp = &a[base + D..base + D + B];
+            let row_zm = &a[base - D * D..base - D * D + B];
+            let row_zp = &a[base + D * D..base + D * D + B];
+
+            let mut g2_row = [0.0f32; B];
+            let mut max_g2 = 0.0f32;
+            for i in 0..B {
+                let o = row_o[i];
+                let gx = (row_xm[i].max(row_xp[i]) - o).max(0.0);
+                let gy = (row_ym[i].max(row_yp[i]) - o).max(0.0);
+                let gz = (row_zm[i].max(row_zp[i]) - o).max(0.0);
+                let g2 = gx * gx + gy * gy + gz * gz;
+                g2_row[i] = g2;
+                max_g2 = max_g2.max(g2);
+            }
+            if max_g2 <= 0.0 {
+                continue;
+            }
+            let phi_row = &mut dst[(k * B + j) * B..(k * B + j) * B + B];
+            let wy = (by * b + j as i32) as f32 * VOX;
+            let py = wy * 6.0;
+            let fy = py.floor();
+            let iy = fy as i32 as u32;
+            let v_noise = smoothstep(py - fy);
+            let b_yz = vn3_base_yz(iy, iz);
+            let mut cached_ix: Option<u32> = None;
+            let mut cached_e = [0.0f32; 4];
+            for i in 0..B {
+                let g2 = g2_row[i];
+                if g2 <= 0.0 {
+                    continue;
+                }
+                let o = row_o[i];
+                let px = ((bx * b + i as i32) as f32 * VOX) * 6.0;
+                let fx = px.floor();
+                let ix = fx as i32 as u32;
+                if cached_ix != Some(ix) {
+                    cached_e = vn3_slice_e(ix.wrapping_mul(VN3_KX).wrapping_add(b_yz), w_noise);
+                    cached_ix = Some(ix);
+                }
+                let u_noise = smoothstep(px - fx);
+                let cup = 1.0 + 0.4 * vn3_eval_e(cached_e, u_noise, v_noise);
+                let v = (o + due * cup * g2.sqrt() / VOX).min(FAR);
+                dv += clamp(0.5 - o / VOX, 0.0, 1.0) - clamp(0.5 - v / VOX, 0.0, 1.0);
+                phi_row[i] = v;
+            }
+        }
+    }
+    dv
+}
+
 #[derive(Debug)]
 /// Forts, walls, snowmen: sparse 0.48 m bricks of 3 cm voxels.
 pub struct World {
@@ -29,6 +315,7 @@ pub struct World {
     /// metres every face should have melted back by now; bricks catch up a few at a time
     pub melted: f32,
     cursor: usize,
+    detach_scratch: DetachScratch,
 }
 impl Default for World {
     fn default() -> World {
@@ -47,6 +334,7 @@ impl World {
             rho: 320.0,
             melted: 0.0,
             cursor: 0,
+            detach_scratch: DetachScratch::default(),
         }
     }
     #[inline(always)]
@@ -359,126 +647,256 @@ impl World {
         r: f32,
         ground: G,
     ) -> Vec<(V3, f32, f32)> {
+        if self.bricks.is_empty() {
+            return vec![];
+        }
         let g = |a: f32| (a / VOX).floor() as i32;
         let l = [g(c.x - r), g(c.y - r), g(c.z - r)];
         let n = ((2.0 * r / VOX).ceil() as usize + 1).min(128);
-        let mut st = vec![0u8; n * n * n]; // 1 solid, 2 supported
-        let mut sol: Vec<u32> = vec![]; // the solid voxels: everything below walks this list, not the box
+        let n2 = n * n;
+        let words = (n2 * n).div_ceil(64);
+        let mut ds = std::mem::take(&mut self.detach_scratch);
+        if ds.unsup.len() < words {
+            ds.unsup.resize(words, 0);
+        }
+        ds.sol.clear();
         for br in &self.bricks {
             let o = [
                 br.key.0 * B as i32 - l[0],
                 br.key.1 * B as i32 - l[1],
                 br.key.2 * B as i32 - l[2],
             ];
-            if o.iter().any(|&q| q >= n as i32 || q + B as i32 <= 0) {
+            if o[0] >= n as i32
+                || o[0] + B as i32 <= 0
+                || o[1] >= n as i32
+                || o[1] + B as i32 <= 0
+                || o[2] >= n as i32
+                || o[2] + B as i32 <= 0
+            {
                 continue;
             }
-            for (a, p) in br.phi.iter().enumerate() {
-                if *p < 0.0 {
-                    let (x, y, z) = (
-                        o[0] + (a % B) as i32,
-                        o[1] + ((a / B) % B) as i32,
-                        o[2] + (a / B / B) as i32,
-                    );
-                    if x >= 0 && y >= 0 && z >= 0 && x < n as i32 && y < n as i32 && z < n as i32 {
-                        let q = (z as usize * n + y as usize) * n + x as usize;
-                        st[q] = 1;
-                        sol.push(q as u32);
+            let k0 = (-o[2]).max(0) as usize;
+            let k1 = (n as i32 - o[2]).min(B as i32) as usize;
+            let j0 = (-o[1]).max(0) as usize;
+            let j1 = (n as i32 - o[1]).min(B as i32) as usize;
+            let i0 = (-o[0]).max(0) as usize;
+            let i1 = (n as i32 - o[0]).min(B as i32) as usize;
+            let x0 = (o[0] + i0 as i32) as usize;
+            for k in k0..k1 {
+                let z = (o[2] + k as i32) as usize;
+                let z_q = z * n2;
+                let z_code = z << 14;
+                let phi_z = k * B * B;
+                for j in j0..j1 {
+                    let y = (o[1] + j as i32) as usize;
+                    let q_base = z_q + y * n + x0;
+                    let code_base = z_code | (y << 7) | x0;
+                    let phi_start = phi_z + j * B + i0;
+                    let phi_end = phi_z + j * B + i1;
+                    let row = &br.phi[phi_start..phi_end];
+                    // Fast SIMD-friendly min scan skips all-air rows without branch mispredicts.
+                    let mut row_min = 0.0f32;
+                    for &p in row {
+                        row_min = row_min.min(p);
+                    }
+                    if row_min >= 0.0 {
+                        continue;
+                    }
+                    for (off, &p) in row.iter().enumerate() {
+                        if p < 0.0 {
+                            let q = q_base + off;
+                            ds.unsup[q >> 6] |= 1u64 << (q & 63);
+                            ds.sol.push((code_base + off) as u32);
+                        }
                     }
                 }
             }
         }
-        if sol.is_empty() {
+        if ds.sol.is_empty() {
+            self.detach_scratch = ds;
             return vec![];
         }
-        let mut stack: Vec<u32> = vec![];
-        let mut gy = vec![f32::NAN; n * n];
-        for &a in &sol {
-            let a = a as usize;
-            let (x, y, z) = (a % n, (a / n) % n, a / n / n);
-            let q = &mut gy[z * n + x];
-            if q.is_nan() {
-                *q = ground(
+        ds.stack.clear();
+        if ds.gy.len() < n2 {
+            ds.gy.resize(n2, f32::NAN);
+        }
+        ds.gy_dirty.clear();
+        let n_m1 = n - 1;
+        for &code in &ds.sol {
+            let x = (code & 0x7f) as usize;
+            let y = ((code >> 7) & 0x7f) as usize;
+            let z = (code >> 14) as usize;
+            let col = z * n + x;
+            let qy = &mut ds.gy[col];
+            if qy.is_nan() {
+                *qy = ground(
                     (l[0] + x as i32) as f32 * VOX,
                     (l[2] + z as i32) as f32 * VOX,
                 );
+                ds.gy_dirty.push(col as u32);
             }
-            let edge = x == 0 || z == 0 || y == 0 || x == n - 1 || z == n - 1 || y == n - 1;
-            if edge || (l[1] + y as i32) as f32 * VOX < *q + VOX * 1.5 {
-                st[a] = 2;
-                stack.push(a as u32);
+            let edge = x == 0 || z == 0 || y == 0 || x == n_m1 || z == n_m1 || y == n_m1;
+            if edge || (l[1] + y as i32) as f32 * VOX < *qy + VOX * 1.5 {
+                let a = (z * n + y) * n + x;
+                ds.unsup[a >> 6] &= !(1u64 << (a & 63));
+                ds.stack.push(code);
             }
         }
-        let mut out = vec![];
-        while let Some(a) = stack.pop() {
-            let a = a as usize;
-            let (x, y, z) = (a % n, (a / n) % n, a / n / n);
-            let mut go = |q: usize| {
-                if st[q] == 1 {
-                    st[q] = 2;
-                    stack.push(q as u32);
+        for &col in &ds.gy_dirty {
+            ds.gy[col as usize] = f32::NAN;
+        }
+        ds.gy_dirty.clear();
+
+        while let Some(code) = ds.stack.pop() {
+            let x = (code & 0x7f) as usize;
+            let y = ((code >> 7) & 0x7f) as usize;
+            let z = (code >> 14) as usize;
+            let a = (z * n + y) * n + x;
+            let mut go = |nq: usize, ncode: u32| {
+                let word = &mut ds.unsup[nq >> 6];
+                let bit = 1u64 << (nq & 63);
+                if (*word & bit) != 0 {
+                    *word &= !bit;
+                    ds.stack.push(ncode);
                 }
             };
             if x > 0 {
-                go(a - 1)
+                go(a - 1, code - 1);
             }
-            if x < n - 1 {
-                go(a + 1)
+            if x < n_m1 {
+                go(a + 1, code + 1);
             }
             if y > 0 {
-                go(a - n)
+                go(a - n, code - 128);
             }
-            if y < n - 1 {
-                go(a + n)
+            if y < n_m1 {
+                go(a + n, code + 128);
             }
             if z > 0 {
-                go(a - n * n)
+                go(a - n2, code - 16384);
             }
-            if z < n - 1 {
-                go(a + n * n)
+            if z < n_m1 {
+                go(a + n2, code + 16384);
             }
         }
         // unsupported voxels: group in 3-voxel cells with jittered walls -> uneven chunks
-        let mut cells: Keys<(V3, f32)> = Keys::default();
-        let mut kill = vec![];
-        for &a in &sol {
-            let a = a as usize;
-            if st[a] != 1 {
+        ds.cells.clear();
+        ds.kill.clear();
+        // Bit-exact cached 3-channel vn3: consecutive voxels along X share integer cells & w.
+        let mut c0_key: Option<(u32, u32, u32, u32)> = None;
+        let mut c0_e = [0.0f32; 4];
+        let mut c1_key: Option<(u32, u32, u32, u32)> = None;
+        let mut c1_e = [0.0f32; 4];
+        let mut c2_key: Option<(u32, u32, u32, u32)> = None;
+        let mut c2_e = [0.0f32; 4];
+        for &code in &ds.sol {
+            let x = (code & 0x7f) as usize;
+            let y = ((code >> 7) & 0x7f) as usize;
+            let z = (code >> 14) as usize;
+            let a = (z * n + y) * n + x;
+            let word = &mut ds.unsup[a >> 6];
+            let bit = 1u64 << (a & 63);
+            if (*word & bit) == 0 {
                 continue;
             }
-            let (x, y, z) = (
-                l[0] + (a % n) as i32,
-                l[1] + ((a / n) % n) as i32,
-                l[2] + (a / n / n) as i32,
-            );
-            let p = v3(x as f32, y as f32, z as f32);
-            let w = p + v3(
-                vn3(p * 0.21),
-                vn3(p * 0.21 + v3(9.0, 0.0, 0.0)),
-                vn3(p * 0.21 + v3(0.0, 9.0, 0.0)),
-            ) * 2.6;
+            *word &= !bit;
+            let (wx, wy, wz) = (l[0] + x as i32, l[1] + y as i32, l[2] + z as i32);
+            let p = v3(wx as f32, wy as f32, wz as f32);
+            let q = p * 0.21;
+            let (fx0, fy0, fz0) = (q.x.floor(), q.y.floor(), q.z.floor());
+            let (ix0, iy0, iz0) = (fx0 as i32 as u32, fy0 as i32 as u32, fz0 as i32 as u32);
+            let u0 = smoothstep(q.x - fx0);
+            let v0 = smoothstep(q.y - fy0);
+            let w0 = smoothstep(q.z - fz0);
+            let wb = w0.to_bits();
+
+            let k0 = (ix0, iy0, iz0, wb);
+            if c0_key != Some(k0) {
+                c0_e = vn3_slice_e(ix0.wrapping_mul(VN3_KX).wrapping_add(vn3_base_yz(iy0, iz0)), w0);
+                c0_key = Some(k0);
+            }
+            let n0 = vn3_eval_e(c0_e, u0, v0);
+
+            let qx1 = q.x + 9.0;
+            let fx1 = qx1.floor();
+            let ix1 = fx1 as i32 as u32;
+            let u1 = smoothstep(qx1 - fx1);
+            let k1 = (ix1, iy0, iz0, wb);
+            if c1_key != Some(k1) {
+                c1_e = vn3_slice_e(ix1.wrapping_mul(VN3_KX).wrapping_add(vn3_base_yz(iy0, iz0)), w0);
+                c1_key = Some(k1);
+            }
+            let n1 = vn3_eval_e(c1_e, u1, v0);
+
+            let qy2 = q.y + 9.0;
+            let fy2 = qy2.floor();
+            let iy2 = fy2 as i32 as u32;
+            let v2 = smoothstep(qy2 - fy2);
+            let k2 = (ix0, iy2, iz0, wb);
+            if c2_key != Some(k2) {
+                c2_e = vn3_slice_e(ix0.wrapping_mul(VN3_KX).wrapping_add(vn3_base_yz(iy2, iz0)), w0);
+                c2_key = Some(k2);
+            }
+            let n2 = vn3_eval_e(c2_e, u0, v2);
+
+            let w = p + v3(n0, n1, n2) * 2.6;
             let key = (
                 (w.x / 5.5).floor() as i32,
                 (w.y / 5.0).floor() as i32,
                 (w.z / 5.5).floor() as i32,
             );
-            let e = cells.entry(key).or_insert((v3(0.0, 0.0, 0.0), 0.0));
+            let e = ds.cells.entry(key).or_insert((v3(0.0, 0.0, 0.0), 0.0));
             e.0 += p * VOX;
             e.1 += 1.0;
-            kill.push((x, y, z));
+            ds.kill.push((wx, wy, wz));
         }
-        if kill.is_empty() {
+        let mut out = vec![];
+        if ds.kill.is_empty() {
+            self.detach_scratch = ds;
             return out;
         }
         let v = VOX.powi(3);
-        let mut ks: Vec<_> = cells.into_iter().collect();
-        ks.sort_by_key(|a| a.0);
-        for (_, (s, w)) in ks {
+        ds.ks.clear();
+        ds.ks.extend(ds.cells.drain());
+        ds.ks.sort_by_key(|a| a.0);
+        out.reserve(ds.ks.len());
+        for &(_, (s, w)) in &ds.ks {
             out.push((s * (1.0 / w), (w * v * 0.2387).dcbrt(), w * v * self.rho));
         }
-        for (x, y, z) in kill {
+        let b = B as i32;
+        let mut last: Option<((i32, i32, i32), usize)> = None;
+        let mut brick_id = |map: &Keys<usize>, key: (i32, i32, i32)| -> Option<usize> {
+            if let Some((lk, li)) = last
+                && lk == key
+            {
+                return Some(li);
+            }
+            let id = map.get(&key).copied()?;
+            last = Some((key, id));
+            Some(id)
+        };
+        for &(x, y, z) in &ds.kill {
+            let key = (x.div_euclid(b), y.div_euclid(b), z.div_euclid(b));
+            let (rx, ry, rz) = (
+                x.rem_euclid(b) as usize,
+                y.rem_euclid(b) as usize,
+                z.rem_euclid(b) as usize,
+            );
+            if let Some(i) = brick_id(&self.map, key) {
+                let br = &mut self.bricks[i];
+                let a = (rz * B + ry) * B + rx;
+                br.phi[a] = FAR;
+                br.dirty = true;
+                if rx > 0 && rx < B - 1 && ry > 0 && ry < B - 1 && rz > 0 && rz < B - 1 {
+                    for nb in [a + 1, a - 1, a + B, a - B, a + B * B, a - B * B] {
+                        if br.phi[nb] > 0.0 {
+                            br.phi[nb] = FAR;
+                        }
+                    }
+                    continue;
+                }
+            }
             for (dx, dy, dz) in [
-                (0, 0, 0),
                 (1, 0, 0),
                 (-1, 0, 0),
                 (0, 1, 0),
@@ -486,32 +904,34 @@ impl World {
                 (0, 0, 1),
                 (0, 0, -1),
             ] {
-                self.set_far(x + dx, y + dy, z + dz, dx == 0 && dy == 0 && dz == 0);
+                let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+                let nkey = (nx.div_euclid(b), ny.div_euclid(b), nz.div_euclid(b));
+                if let Some(i) = brick_id(&self.map, nkey) {
+                    let a = (nz.rem_euclid(b) as usize * B + ny.rem_euclid(b) as usize) * B
+                        + nx.rem_euclid(b) as usize;
+                    let br = &mut self.bricks[i];
+                    if br.phi[a] > 0.0 {
+                        br.phi[a] = FAR;
+                        br.dirty = true;
+                    }
+                }
             }
         }
+        self.detach_scratch = ds;
         out
-    }
-    fn set_far(&mut self, x: i32, y: i32, z: i32, force: bool) {
-        let b = B as i32;
-        let key = (x.div_euclid(b), y.div_euclid(b), z.div_euclid(b));
-        if let Some(&i) = self.map.get(&key) {
-            let a = (z.rem_euclid(b) as usize * B + y.rem_euclid(b) as usize) * B
-                + x.rem_euclid(b) as usize;
-            let br = &mut self.bricks[i];
-            if force || br.phi[a] > 0.0 {
-                br.phi[a] = FAR;
-                br.dirty = true;
-            }
-        }
     }
     /// Melt up to `share` bricks back to [`World::melted`]. Returns the kilograms gone and where, one entry a brick.
     pub fn melt(&mut self, share: usize) -> Vec<(V3, f32)> {
         /// Bricks wait until this much is due: a hair's breadth is not worth a new mesh.
         const STEP: f32 = 0.0008;
-        const D: usize = B + 2;
         let mut out = vec![];
         let n = self.bricks.len();
-        let b = B as i32;
+        if n == 0 || share == 0 {
+            return out;
+        }
+        let mut a = [FAR; MELT_D * MELT_D * MELT_D];
+        let half = B as f32 * VOX * 0.5;
+        let vox3 = VOX.powi(3);
         for _ in 0..n {
             if out.len() >= share {
                 break;
@@ -528,63 +948,32 @@ impl World {
                 continue;
             }
             let (bx, by, bz) = self.bricks[id].key;
-            let mut a = vec![FAR; D * D * D];
-            for z in 0..D {
-                for y in 0..D {
-                    let inner = z > 0 && z <= B && y > 0 && y <= B;
-                    let row = (z * D + y) * D;
-                    if inner {
-                        let from = ((z - 1) * B + y - 1) * B;
-                        a[row + 1..=row + B].copy_from_slice(&self.bricks[id].phi[from..from + B]);
-                    }
-                    for x in 0..D {
-                        if inner && x > 0 && x <= B {
+            let neighbors = fill_melt_halo(&self.bricks, &self.map, id, &mut a);
+            let dv = melt_brick_stencil(&a, &mut self.bricks[id].phi, bx, by, bz, due);
+            self.bricks[id].dirty = true;
+            for ni in neighbors.into_iter().flatten() {
+                self.bricks[ni].dirty = true;
+            }
+            for dz in -1..=1 {
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        if (dx != 0) as u8 + (dy != 0) as u8 + (dz != 0) as u8 <= 1 {
                             continue;
                         }
-                        a[row + x] = self.get(
-                            bx * b + x as i32 - 1,
-                            by * b + y as i32 - 1,
-                            bz * b + z as i32 - 1,
-                        );
-                    }
-                }
-            }
-            // the distance field is carried inwards along its own slope, read from the air side
-            let mut dv = 0.0;
-            for k in 0..B {
-                for j in 0..B {
-                    for i in 0..B {
-                        let q = ((k + 1) * D + j + 1) * D + i + 1;
-                        let o = a[q];
-                        let g = |s: usize| (a[q - s].max(a[q + s]) - o).max(0.0);
-                        let (gx, gy, gz) = (g(1), g(D), g(D * D));
-                        let g2 = gx * gx + gy * gy + gz * gz;
-                        if g2 <= 0.0 {
-                            continue;
+                        if let Some(&q) = self.map.get(&(bx + dx, by + dy, bz + dz)) {
+                            self.bricks[q].dirty = true;
                         }
-                        let p = v3(
-                            (bx * b + i as i32) as f32,
-                            (by * b + j as i32) as f32,
-                            (bz * b + k as i32) as f32,
-                        ) * VOX;
-                        let cup = 1.0 + 0.4 * vn3(p * 6.0);
-                        let v = (o + due * cup * g2.sqrt() / VOX).min(FAR);
-                        dv += clamp(0.5 - o / VOX, 0.0, 1.0) - clamp(0.5 - v / VOX, 0.0, 1.0);
-                        self.bricks[id].phi[(k * B + j) * B + i] = v;
                     }
                 }
             }
-            for q in 0..27 {
-                let key = (bx + q % 3 - 1, by + (q / 3) % 3 - 1, bz + q / 9 - 1);
-                if let Some(&q) = self.map.get(&key) {
-                    self.bricks[q].dirty = true;
-                }
-            }
-            let half = B as f32 * VOX * 0.5;
             let mid = v3(bx as f32, by as f32, bz as f32) * (B as f32 * VOX);
-            out.push((mid + v3(half, half, half), dv * VOX.powi(3) * self.rho));
+            out.push((mid + v3(half, half, half), dv * vox3 * self.rho));
         }
         out
+    }
+    #[cfg(test)]
+    pub(crate) fn set_cursor(&mut self, c: usize) {
+        self.cursor = c;
     }
     pub fn volume(&self) -> f32 {
         self.bricks

@@ -1191,3 +1191,613 @@ fn snow_pack_and_cover_and_wind_parity() {
     assert_eq!(fa.rho, fb.rho);
     assert_eq!(fa.dirty, fb.dirty);
 }
+
+fn stir_mask_b0<const W: usize>(sf: &[f32], q: usize, n: usize, steep: f32, lone: f32) -> u32 {
+    let (s, l, r, u) = (
+        &sf[q..q + n],
+        &sf[q - 1..q - 1 + n],
+        &sf[q + 1..q + 1 + n],
+        &sf[q - W..q - W + n],
+    );
+    let (d, dr, dl) = (
+        &sf[q + W..q + W + n],
+        &sf[q + W + 1..q + W + 1 + n],
+        &sf[q + W - 1..q + W - 1 + n],
+    );
+    let diag = steep * 1.414;
+    let mut mask = 0u32;
+    for i in 0..n {
+        let c = s[i];
+        let a = ((c - r[i]).abs() >= steep) as u32
+            | ((c - d[i]).abs() >= steep) as u32
+            | ((c - dr[i]).abs() >= diag) as u32
+            | ((c - dl[i]).abs() >= diag) as u32;
+        let b = (c - l[i] > lone) as u32
+            & (c - r[i] > lone) as u32
+            & (c - u[i] > lone) as u32
+            & (c - d[i] > lone) as u32;
+        mask |= (a | b) << i;
+    }
+    mask
+}
+
+fn detach_b0<G: Fn(f32, f32) -> f32>(
+    w: &mut World,
+    c: V3,
+    r: f32,
+    ground: G,
+) -> Vec<(V3, f32, f32)> {
+    let g = |a: f32| (a / VOX).floor() as i32;
+    let l = [g(c.x - r), g(c.y - r), g(c.z - r)];
+    let n = ((2.0 * r / VOX).ceil() as usize + 1).min(128);
+    let mut st = vec![0u8; n * n * n];
+    let mut sol: Vec<u32> = vec![];
+    for br in &w.bricks {
+        let o = [
+            br.key.0 * B as i32 - l[0],
+            br.key.1 * B as i32 - l[1],
+            br.key.2 * B as i32 - l[2],
+        ];
+        if o.iter().any(|&q| q >= n as i32 || q + B as i32 <= 0) {
+            continue;
+        }
+        for (a, p) in br.phi.iter().enumerate() {
+            if *p < 0.0 {
+                let (x, y, z) = (
+                    o[0] + (a % B) as i32,
+                    o[1] + ((a / B) % B) as i32,
+                    o[2] + (a / B / B) as i32,
+                );
+                if x >= 0 && y >= 0 && z >= 0 && x < n as i32 && y < n as i32 && z < n as i32 {
+                    let q = (z as usize * n + y as usize) * n + x as usize;
+                    st[q] = 1;
+                    sol.push(q as u32);
+                }
+            }
+        }
+    }
+    if sol.is_empty() {
+        return vec![];
+    }
+    let mut stack: Vec<u32> = vec![];
+    let mut gy = vec![f32::NAN; n * n];
+    for &a in &sol {
+        let a = a as usize;
+        let (x, y, z) = (a % n, (a / n) % n, a / n / n);
+        let q = &mut gy[z * n + x];
+        if q.is_nan() {
+            *q = ground(
+                (l[0] + x as i32) as f32 * VOX,
+                (l[2] + z as i32) as f32 * VOX,
+            );
+        }
+        let edge = x == 0 || z == 0 || y == 0 || x == n - 1 || z == n - 1 || y == n - 1;
+        if edge || (l[1] + y as i32) as f32 * VOX < *q + VOX * 1.5 {
+            st[a] = 2;
+            stack.push(a as u32);
+        }
+    }
+    let mut out = vec![];
+    while let Some(a) = stack.pop() {
+        let a = a as usize;
+        let (x, y, z) = (a % n, (a / n) % n, a / n / n);
+        let mut go = |q: usize| {
+            if st[q] == 1 {
+                st[q] = 2;
+                stack.push(q as u32);
+            }
+        };
+        if x > 0 { go(a - 1) }
+        if x < n - 1 { go(a + 1) }
+        if y > 0 { go(a - n) }
+        if y < n - 1 { go(a + n) }
+        if z > 0 { go(a - n * n) }
+        if z < n - 1 { go(a + n * n) }
+    }
+    let mut cells: Keys<(V3, f32)> = Keys::default();
+    let mut kill = vec![];
+    for &a in &sol {
+        let a = a as usize;
+        if st[a] != 1 {
+            continue;
+        }
+        let (x, y, z) = (
+            l[0] + (a % n) as i32,
+            l[1] + ((a / n) % n) as i32,
+            l[2] + (a / n / n) as i32,
+        );
+        let p = v3(x as f32, y as f32, z as f32);
+        let ww = p + v3(
+            vn3(p * 0.21),
+            vn3(p * 0.21 + v3(9.0, 0.0, 0.0)),
+            vn3(p * 0.21 + v3(0.0, 9.0, 0.0)),
+        ) * 2.6;
+        let key = (
+            (ww.x / 5.5).floor() as i32,
+            (ww.y / 5.0).floor() as i32,
+            (ww.z / 5.5).floor() as i32,
+        );
+        let e = cells.entry(key).or_insert((v3(0.0, 0.0, 0.0), 0.0));
+        e.0 += p * VOX;
+        e.1 += 1.0;
+        kill.push((x, y, z));
+    }
+    if kill.is_empty() {
+        return out;
+    }
+    let v = VOX.powi(3);
+    let mut ks: Vec<_> = cells.into_iter().collect();
+    ks.sort_by_key(|a| a.0);
+    for (_, (s, ww)) in ks {
+        out.push((s * (1.0 / ww), (ww * v * 0.2387).dcbrt(), ww * v * w.rho));
+    }
+    let b = B as i32;
+    for (x, y, z) in kill {
+        for (dx, dy, dz) in [
+            (0, 0, 0),
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 1, 0),
+            (0, -1, 0),
+            (0, 0, 1),
+            (0, 0, -1),
+        ] {
+            let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+            let key = (nx.div_euclid(b), ny.div_euclid(b), nz.div_euclid(b));
+            if let Some(&i) = w.map.get(&key) {
+                let a = (nz.rem_euclid(b) as usize * B + ny.rem_euclid(b) as usize) * B
+                    + nx.rem_euclid(b) as usize;
+                let br = &mut w.bricks[i];
+                if (dx == 0 && dy == 0 && dz == 0) || br.phi[a] > 0.0 {
+                    br.phi[a] = FAR;
+                    br.dirty = true;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn melt_b0(w: &mut World, share: usize) -> Vec<(V3, f32)> {
+    const STEP: f32 = 0.0008;
+    const D: usize = B + 2;
+    let mut out = vec![];
+    let n = w.bricks.len();
+    if n == 0 {
+        return out;
+    }
+    let b = B as i32;
+    let mut cursor = 0usize;
+    for _ in 0..n {
+        if out.len() >= share {
+            break;
+        }
+        cursor = (cursor + 1) % n;
+        let id = cursor;
+        let due = w.melted - w.bricks[id].melted;
+        if due < STEP {
+            continue;
+        }
+        let due = due.min(VOX * 0.5);
+        w.bricks[id].melted += due;
+        if w.bricks[id].phi.iter().all(|&p| p >= FAR) {
+            continue;
+        }
+        let (bx, by, bz) = w.bricks[id].key;
+        let mut a = vec![FAR; D * D * D];
+        for z in 0..D {
+            for y in 0..D {
+                let inner = z > 0 && z <= B && y > 0 && y <= B;
+                let row = (z * D + y) * D;
+                if inner {
+                    let from = ((z - 1) * B + y - 1) * B;
+                    a[row + 1..=row + B].copy_from_slice(&w.bricks[id].phi[from..from + B]);
+                }
+                for x in 0..D {
+                    if inner && x > 0 && x <= B {
+                        continue;
+                    }
+                    a[row + x] = w.get(
+                        bx * b + x as i32 - 1,
+                        by * b + y as i32 - 1,
+                        bz * b + z as i32 - 1,
+                    );
+                }
+            }
+        }
+        let mut dv = 0.0;
+        for k in 0..B {
+            for j in 0..B {
+                for i in 0..B {
+                    let q = ((k + 1) * D + j + 1) * D + i + 1;
+                    let o = a[q];
+                    let g = |s: usize| (a[q - s].max(a[q + s]) - o).max(0.0);
+                    let (gx, gy, gz) = (g(1), g(D), g(D * D));
+                    let g2 = gx * gx + gy * gy + gz * gz;
+                    if g2 <= 0.0 {
+                        continue;
+                    }
+                    let p = v3(
+                        (bx * b + i as i32) as f32,
+                        (by * b + j as i32) as f32,
+                        (bz * b + k as i32) as f32,
+                    ) * VOX;
+                    let cup = 1.0 + 0.4 * vn3(p * 6.0);
+                    let v = (o + due * cup * g2.sqrt() / VOX).min(FAR);
+                    dv += clamp(0.5 - o / VOX, 0.0, 1.0) - clamp(0.5 - v / VOX, 0.0, 1.0);
+                    w.bricks[id].phi[(k * B + j) * B + i] = v;
+                }
+            }
+        }
+        for q in 0..27 {
+            let key = (bx + q % 3 - 1, by + (q / 3) % 3 - 1, bz + q / 9 - 1);
+            if let Some(&q) = w.map.get(&key) {
+                w.bricks[q].dirty = true;
+            }
+        }
+        let half = B as f32 * VOX * 0.5;
+        let mid = v3(bx as f32, by as f32, bz as f32) * (B as f32 * VOX);
+        out.push((mid + v3(half, half, half), dv * VOX.powi(3) * w.rho));
+    }
+    out
+}
+
+#[test]
+fn stir_mask_bit_exact_parity_and_edge_cases() {
+    const W: usize = TILE + 2;
+    let steep = 0.02 * 0.72 * 0.98;
+    let lone = 0.02 * 0.22;
+    let mut rng = Rng(0x2027_0101);
+    let mut sf = [0.0f32; W * W];
+    for case in 0..128 {
+        for v in &mut sf {
+            *v = match case % 4 {
+                0 => 0.4 + rng.s() * 0.002,              // flat
+                1 => 0.4 + rng.s() * 0.04,               // steep mixed
+                2 => if rng.u().is_multiple_of(17) { 0.8 } else { 0.3 }, // lone spikes
+                _ => if rng.u().is_multiple_of(31) { f32::NAN } else { -0.5 + rng.s() * 0.05 }, // NaN & negative
+            };
+        }
+        for n in [0usize, 1, 7, 15, 19, 31, 32] {
+            for row in 1..=TILE {
+                let q = row * W + 1;
+                let got = stir_mask::<W>(&sf, q, n, steep, lone);
+                let exp = stir_mask_b0::<W>(&sf, q, n, steep, lone);
+                assert_eq!(got, exp, "case={case} n={n} row={row}");
+            }
+        }
+    }
+}
+
+#[test]
+fn world_detach_bit_exact_parity_and_scratch_reuse() {
+    let ground = |x: f32, z: f32| 0.05 * (x * 1.3 + z * 0.7).sin();
+
+    // 1. Degenerate empty world & zero radius
+    let mut empty = World::new();
+    assert!(empty.detach(v3(0.0, 0.0, 0.0), 1.9, ground).is_empty());
+    assert!(empty.detach(v3(0.0, 0.0, 0.0), 0.0, ground).is_empty());
+
+    // 2. Multi-call scratch reuse across varying radii (n = 35 -> 128 -> 61 -> 128)
+    let build = || {
+        let mut w = World::new();
+        for j in 0..4 {
+            w.add(
+                &Blob {
+                    c: v3(-0.45, 0.1 + j as f32 * 0.18, 0.0),
+                    r: v3(0.18, 0.16, 0.18),
+                    q: [0.0, 0.0, 0.0, 1.0],
+                    rough: 0.25,
+                    facets: 0.0,
+                    seed: j as f32,
+                },
+                0.06,
+            );
+        }
+        for i in 0..3 {
+            w.add(
+                &Blob {
+                    c: v3(0.20 + i as f32 * 0.16, 1.15, 0.0),
+                    r: v3(0.15, 0.14, 0.15),
+                    q: [0.0, 0.0, 0.0, 1.0],
+                    rough: 0.25,
+                    facets: 0.0,
+                    seed: (i + 30) as f32,
+                },
+                0.05,
+            );
+        }
+        w
+    };
+    let mut w_opt = build();
+    let saved_phi: Vec<Vec<f32>> = w_opt.bricks.iter().map(|b| b.phi.clone()).collect();
+    let mut w_ref = build();
+
+    for (c, r) in [
+        (v3(-0.45, 0.2, 0.0), 0.5),  // all grounded (no detach), smaller box
+        (v3(0.0, 0.7, 0.0), 1.9),    // n = 128 full detach
+        (v3(0.35, 1.15, 0.0), 0.9),  // n = 61 detach after n = 128
+        (v3(0.0, 0.7, 0.0), 1.9),    // n = 128 repeat verifying zero stale bits/gy
+    ] {
+        for (b, s) in w_opt.bricks.iter_mut().zip(&saved_phi) {
+            b.phi.copy_from_slice(s);
+            b.dirty = false;
+        }
+        for (b, s) in w_ref.bricks.iter_mut().zip(&saved_phi) {
+            b.phi.copy_from_slice(s);
+            b.dirty = false;
+        }
+        let got = w_opt.detach(c, r, ground);
+        let exp = detach_b0(&mut w_ref, c, r, ground);
+        assert_eq!(got.len(), exp.len());
+        for (a, b) in got.iter().zip(&exp) {
+            assert_eq!(a.0.x.to_bits(), b.0.x.to_bits());
+            assert_eq!(a.0.y.to_bits(), b.0.y.to_bits());
+            assert_eq!(a.0.z.to_bits(), b.0.z.to_bits());
+            assert_eq!(a.1.to_bits(), b.1.to_bits());
+            assert_eq!(a.2.to_bits(), b.2.to_bits());
+        }
+        for (ba, bb) in w_opt.bricks.iter().zip(&w_ref.bricks) {
+            assert_eq!(ba.phi, bb.phi);
+            assert_eq!(ba.dirty, bb.dirty);
+        }
+    }
+}
+
+#[test]
+fn world_melt_bit_exact_parity_and_edge_cases() {
+    // 1. Degenerate empty world & share = 0
+    let mut empty = World::new();
+    empty.melted = 0.01;
+    assert!(empty.melt(4).is_empty());
+    assert!(empty.melt(0).is_empty());
+
+    // 2. Multi-brick wall bit-exact parity for share=4 and full wall
+    let build = || {
+        let mut w = World::new();
+        for i in 0..6 {
+            for j in 0..3 {
+                w.add(
+                    &Blob {
+                        c: v3(i as f32 * 0.24, 0.1 + j as f32 * 0.20, 0.0),
+                        r: v3(0.19, 0.16, 0.18),
+                        q: [0.0, 0.0, 0.0, 1.0],
+                        rough: 0.28,
+                        facets: 0.0,
+                        seed: (i * 7 + j) as f32,
+                    },
+                    0.08,
+                );
+            }
+        }
+        w
+    };
+    for share in [4usize, 100usize] {
+        let mut w_opt = build();
+        let mut w_ref = build();
+        w_opt.melted = 0.005;
+        w_ref.melted = 0.005;
+        let got = w_opt.melt(share);
+        let exp = melt_b0(&mut w_ref, share);
+        assert_eq!(got.len(), exp.len());
+        assert!(!got.is_empty());
+        for (a, b) in got.iter().zip(&exp) {
+            assert_eq!(a.0.x.to_bits(), b.0.x.to_bits());
+            assert_eq!(a.0.y.to_bits(), b.0.y.to_bits());
+            assert_eq!(a.0.z.to_bits(), b.0.z.to_bits());
+            assert_eq!(a.1.to_bits(), b.1.to_bits());
+        }
+        for (ba, bb) in w_opt.bricks.iter().zip(&w_ref.bricks) {
+            assert_eq!(ba.phi, bb.phi);
+            assert_eq!(ba.dirty, bb.dirty);
+            assert_eq!(ba.melted.to_bits(), bb.melted.to_bits());
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn bench_w12b_snow_core() {
+    use std::hint::black_box;
+
+    // --- 1. stir_mask: B0 vs ST5 (final champion) ---
+    {
+        const W: usize = TILE + 2;
+        #[inline(never)]
+        fn run_b0(sf: &[f32], q: usize, n: usize, steep: f32, lone: f32) -> u32 {
+            stir_mask_b0::<W>(sf, q, n, steep, lone)
+        }
+        #[inline(never)]
+        fn run_opt(sf: &[f32], q: usize, n: usize, steep: f32, lone: f32) -> u32 {
+            stir_mask::<W>(sf, q, n, steep, lone)
+        }
+
+        let mut sf_flat = [0.4f32; W * W];
+        for j in 0..W {
+            for i in 0..W {
+                sf_flat[j * W + i] = 0.4 + 0.0005 * (i as f32) + 0.0003 * (j as f32);
+            }
+        }
+        let mut sf_steep = sf_flat;
+        for j in 1..=TILE {
+            for i in 1..=TILE {
+                if ((i * 7 + j * 13) % 11) == 0 {
+                    sf_steep[j * W + i] += 0.06;
+                }
+            }
+        }
+        let steep = 0.02 * 0.72 * 0.98;
+        let lone = 0.02 * 0.22;
+
+        let iters = 20_000usize;
+        let bench_fn = |f: fn(&[f32], usize, usize, f32, f32) -> u32| -> (f64, f64, u64) {
+            let mut acc = 0u64;
+            for _ in 0..500 {
+                for r in 1..=TILE {
+                    acc ^= f(black_box(&sf_flat), r * W + 1, 32, steep, lone) as u64;
+                }
+            }
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                for r in 1..=TILE {
+                    acc = acc.wrapping_add(f(black_box(&sf_flat), r * W + 1, 32, steep, lone) as u64);
+                }
+            }
+            let dt_flat = t0.elapsed().as_nanos() as f64 / (iters * TILE) as f64;
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                for r in 1..=TILE {
+                    acc = acc.wrapping_add(f(black_box(&sf_steep), r * W + 1, 32, steep, lone) as u64);
+                }
+            }
+            let dt_steep = t0.elapsed().as_nanos() as f64 / (iters * TILE) as f64;
+            black_box(acc);
+            (dt_flat, dt_steep, acc)
+        };
+        let (f0, s0, a0) = bench_fn(run_b0);
+        let (f1, s1, a1) = bench_fn(run_opt);
+        assert_eq!(a0, a1);
+        println!(
+            "[FINAL stir_mask] flat: B0={f0:.2} ns -> ST5={f1:.2} ns ({:.2}x) | steep: B0={s0:.2} ns -> ST5={s1:.2} ns ({:.2}x)",
+            f0 / f1,
+            s0 / s1
+        );
+    }
+
+    // --- 2. World::detach: B0 vs SN2 (bit-packed + cached vn3 + cached set_far) ---
+    {
+        let mut w = World::new();
+        for j in 0..4 {
+            w.add(
+                &Blob {
+                    c: v3(-0.45, 0.1 + j as f32 * 0.18, 0.0),
+                    r: v3(0.18, 0.16, 0.18),
+                    q: [0.0, 0.0, 0.0, 1.0],
+                    rough: 0.25,
+                    facets: 0.0,
+                    seed: j as f32,
+                },
+                0.06,
+            );
+        }
+        for i in 0..3 {
+            w.add(
+                &Blob {
+                    c: v3(0.20 + i as f32 * 0.16, 1.15, 0.0),
+                    r: v3(0.15, 0.14, 0.15),
+                    q: [0.0, 0.0, 0.0, 1.0],
+                    rough: 0.25,
+                    facets: 0.0,
+                    seed: (i + 30) as f32,
+                },
+                0.05,
+            );
+        }
+        let saved_phi: Vec<Vec<f32>> = w.bricks.iter().map(|b| b.phi.clone()).collect();
+        let ground = |_: f32, _: f32| 0.0f32;
+        let restore = |w: &mut World| {
+            for (b, s) in w.bricks.iter_mut().zip(&saved_phi) {
+                b.phi.copy_from_slice(s);
+                b.dirty = false;
+            }
+        };
+
+        // Warmup
+        restore(&mut w);
+        let chunks = w.detach(v3(0.0, 0.7, 0.0), 1.9, ground).len();
+
+        let iters = 40usize;
+        let mut t_b0_128 = 0.0f64;
+        let mut t_sn_128 = 0.0f64;
+        for _ in 0..iters {
+            restore(&mut w);
+            let t0 = Instant::now();
+            black_box(detach_b0(&mut w, black_box(v3(0.0, 0.7, 0.0)), black_box(1.9), ground));
+            t_b0_128 += t0.elapsed().as_secs_f64() * 1e6;
+        }
+        for _ in 0..iters {
+            restore(&mut w);
+            let t0 = Instant::now();
+            black_box(w.detach(black_box(v3(0.0, 0.7, 0.0)), black_box(1.9), ground));
+            t_sn_128 += t0.elapsed().as_secs_f64() * 1e6;
+        }
+        let mut t_b0_61 = 0.0f64;
+        let mut t_sn_61 = 0.0f64;
+        for _ in 0..iters {
+            restore(&mut w);
+            let t0 = Instant::now();
+            black_box(detach_b0(&mut w, black_box(v3(0.35, 1.15, 0.0)), black_box(0.9), ground));
+            t_b0_61 += t0.elapsed().as_secs_f64() * 1e6;
+        }
+        for _ in 0..iters {
+            restore(&mut w);
+            let t0 = Instant::now();
+            black_box(w.detach(black_box(v3(0.35, 1.15, 0.0)), black_box(0.9), ground));
+            t_sn_61 += t0.elapsed().as_secs_f64() * 1e6;
+        }
+        println!(
+            "[FINAL World::detach] bricks={} chunks={chunks} | n128: B0={:.2} us -> SN2={:.2} us ({:.2}x) | n61: B0={:.2} us -> SN2={:.2} us ({:.2}x)",
+            w.bricks.len(),
+            t_b0_128 / iters as f64,
+            t_sn_128 / iters as f64,
+            t_b0_128 / t_sn_128,
+            t_b0_61 / iters as f64,
+            t_sn_61 / iters as f64,
+            t_b0_61 / t_sn_61,
+        );
+    }
+
+    // --- 3. World::melt: B0 vs SN1+ (6-neighbor halo + row-SIMD + cached vn3) ---
+    {
+        let mut w = World::new();
+        for i in 0..8 {
+            for j in 0..4 {
+                w.add(
+                    &Blob {
+                        c: v3(i as f32 * 0.24, 0.1 + j as f32 * 0.20, 0.0),
+                        r: v3(0.19, 0.16, 0.18),
+                        q: [0.0, 0.0, 0.0, 1.0],
+                        rough: 0.28,
+                        facets: 0.0,
+                        seed: (i * 7 + j) as f32,
+                    },
+                    0.08,
+                );
+            }
+        }
+        let n_bricks = w.bricks.len();
+        let saved_phi: Vec<Vec<f32>> = w.bricks.iter().map(|b| b.phi.clone()).collect();
+        let reset = |w: &mut World| {
+            for (b, s) in w.bricks.iter_mut().zip(&saved_phi) {
+                b.phi.copy_from_slice(s);
+                b.melted = 0.0;
+                b.dirty = false;
+            }
+            w.melted = 0.005;
+            w.set_cursor(0);
+        };
+        let iters = 60usize;
+        for &share in &[4usize, 16, n_bricks] {
+            let mut dt_b0 = 0.0f64;
+            for _ in 0..iters {
+                reset(&mut w);
+                let t0 = Instant::now();
+                black_box(melt_b0(&mut w, black_box(share)));
+                dt_b0 += t0.elapsed().as_secs_f64() * 1e6;
+            }
+            let mut dt_sn = 0.0f64;
+            for _ in 0..iters {
+                reset(&mut w);
+                let t0 = Instant::now();
+                black_box(w.melt(black_box(share)));
+                dt_sn += t0.elapsed().as_secs_f64() * 1e6;
+            }
+            println!(
+                "[FINAL World::melt share={share}] B0={:.2} us -> SN1+={:.2} us ({:.2}x)",
+                dt_b0 / iters as f64,
+                dt_sn / iters as f64,
+                dt_b0 / dt_sn,
+            );
+        }
+    }
+}
