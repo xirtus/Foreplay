@@ -531,6 +531,297 @@ impl DirectStorageLendTransport for HostDirectStorageLend {
 }
 
 // ============================================================================
+// 3b. Explicit SexOsRuntimeBackend & Syscall90Bridge Contract
+// ============================================================================
+
+/// Execution mode distinguishing a deterministic host-side model from a live SexOS kernel syscall
+/// implementation. Prevents host models from pretending to execute real OS syscalls.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SexOsExecutionMode {
+    /// Deterministic pure-Rust host model for portable desktop/handheld/CI execution.
+    DeterministicHostModel,
+    /// Live SexOS kernel syscall / MMIO userspace implementation.
+    LiveKernelSyscall,
+}
+
+/// Typed errors for [`SexOsRuntimeBackend`] and [`Syscall90Bridge`] operations.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Error)]
+pub enum SexOsSyscallError {
+    #[error("live SexOS syscall {syscall_nr} is unsupported on host target {host:?}")]
+    UnsupportedOnHost { syscall_nr: u32, host: HostTarget },
+    #[error("live SexOS kernel bridge is unbound; attach a kernel syscall implementation")]
+    UnboundKernelBridge,
+    #[error(transparent)]
+    DirectStorage(#[from] DirectStorageError),
+    #[error("PDX partner channel ring is full")]
+    PdxRingFull,
+    #[error("invalid core pinning target: {reason}")]
+    InvalidCorePin { reason: &'static str },
+}
+
+/// Explicit trait contract for SexOS Syscall 90 (`OP_LEND` / `OP_OFFER`) GPUDirect transfers.
+///
+/// Implementations MUST declare whether they are a [`SexOsExecutionMode::DeterministicHostModel`]
+/// or a [`SexOsExecutionMode::LiveKernelSyscall`], validate alignment and `UNCERTAIN` quarantine,
+/// and never fabricate fake live-kernel receipts when no kernel bridge is bound.
+pub trait Syscall90Bridge {
+    /// Execution mode of this bridge.
+    fn bridge_execution_mode(&self) -> SexOsExecutionMode;
+
+    /// Syscall number handled by this bridge (`SEXOS_SYSCALL_GPUDIRECT_LEND` = 90).
+    fn syscall_number(&self) -> u32 {
+        SEXOS_SYSCALL_GPUDIRECT_LEND
+    }
+
+    /// Validate `req` and submit via Syscall 90 (or deterministic host model).
+    fn validate_and_submit_syscall90(
+        &mut self,
+        req: DirectStorageTransferRequest,
+    ) -> Result<DirectStorageTransferReceipt, SexOsSyscallError>;
+
+    /// Permanently quarantine `bar1_va` as `UNCERTAIN`.
+    fn quarantine_bar1_va(&mut self, bar1_va: u64);
+
+    /// Whether `bar1_va` is permanently quarantined as `UNCERTAIN`.
+    fn is_bar1_va_quarantined(&self, bar1_va: u64) -> bool;
+}
+
+impl Syscall90Bridge for HostDirectStorageLend {
+    #[inline]
+    fn bridge_execution_mode(&self) -> SexOsExecutionMode {
+        SexOsExecutionMode::DeterministicHostModel
+    }
+
+    fn validate_and_submit_syscall90(
+        &mut self,
+        req: DirectStorageTransferRequest,
+    ) -> Result<DirectStorageTransferReceipt, SexOsSyscallError> {
+        self.submit_transfer(req).map_err(SexOsSyscallError::from)
+    }
+
+    fn quarantine_bar1_va(&mut self, bar1_va: u64) {
+        DirectStorageLendTransport::quarantine_uncertain_va(self, bar1_va);
+    }
+
+    fn is_bar1_va_quarantined(&self, bar1_va: u64) -> bool {
+        DirectStorageLendTransport::is_va_quarantined(self, bar1_va)
+    }
+}
+
+/// Unified runtime backend contract separating deterministic host models from live SexOS kernel
+/// syscall implementations.
+pub trait SexOsRuntimeBackend {
+    /// Execution mode of this runtime backend.
+    fn execution_mode(&self) -> SexOsExecutionMode;
+
+    /// Host target configured on this backend.
+    fn host_target(&self) -> HostTarget;
+
+    /// Apply a real-time worker core pinning assignment.
+    fn pin_core(&mut self, assignment: CoreAssignment) -> Result<(), SexOsSyscallError>;
+
+    /// Execute a `PDX_CALL_WAIT` partner handoff.
+    fn pdx_call_wait(&mut self, msg: PdxMessage) -> Result<PdxReceipt, SexOsSyscallError>;
+
+    /// Access the Syscall 90 GPUDirect bridge owned by this backend.
+    fn syscall90_bridge(&mut self) -> &mut dyn Syscall90Bridge;
+
+    /// Poll the latest user-mode HID sample without heap allocation.
+    fn poll_hid_latest(&mut self) -> Option<HidSample>;
+}
+
+/// Deterministic pure-Rust host model implementing [`SexOsRuntimeBackend`] without invoking any
+/// OS syscalls. Always reports [`SexOsExecutionMode::DeterministicHostModel`].
+#[derive(Clone, Debug)]
+pub struct DeterministicSexOsHostBackend {
+    host: HostTarget,
+    pdx: PdxPartnerChannel,
+    direct_storage: HostDirectStorageLend,
+    hid_ring: UsermodeHidRing,
+    pinned_cores: [Option<usize>; 4],
+}
+
+impl DeterministicSexOsHostBackend {
+    /// Construct a deterministic host runtime backend for `host`.
+    #[must_use]
+    pub fn new(host: HostTarget, pdx_capacity: usize, hid_capacity: usize) -> Self {
+        Self {
+            host,
+            pdx: PdxPartnerChannel::new(host, pdx_capacity),
+            direct_storage: HostDirectStorageLend::new(host),
+            hid_ring: UsermodeHidRing::new(host, hid_capacity),
+            pinned_cores: [None; 4],
+        }
+    }
+
+    /// Inspect the recorded core assignment for `role`.
+    #[must_use]
+    pub const fn pinned_core_for(&self, role: CoreRole) -> Option<usize> {
+        match role {
+            CoreRole::InputAndSim1000Hz => self.pinned_cores[0],
+            CoreRole::PhysicsAndSdfIsland => self.pinned_cores[1],
+            CoreRole::SatinAndBobbinGpu => self.pinned_cores[2],
+            CoreRole::NetRingAndAudioDsp => self.pinned_cores[3],
+        }
+    }
+
+    /// Push a simulated HID sample into the deterministic host ring.
+    pub fn push_hid_sample(&mut self, sample: HidSample) {
+        self.hid_ring.push_sample(sample);
+    }
+
+    /// Drain the next queued PDX message from the deterministic host channel.
+    pub fn recv_pdx(&mut self) -> Option<PdxMessage> {
+        self.pdx.recv()
+    }
+}
+
+impl SexOsRuntimeBackend for DeterministicSexOsHostBackend {
+    #[inline]
+    fn execution_mode(&self) -> SexOsExecutionMode {
+        SexOsExecutionMode::DeterministicHostModel
+    }
+
+    #[inline]
+    fn host_target(&self) -> HostTarget {
+        self.host
+    }
+
+    fn pin_core(&mut self, assignment: CoreAssignment) -> Result<(), SexOsSyscallError> {
+        let slot = match assignment.role {
+            CoreRole::InputAndSim1000Hz => &mut self.pinned_cores[0],
+            CoreRole::PhysicsAndSdfIsland => &mut self.pinned_cores[1],
+            CoreRole::SatinAndBobbinGpu => &mut self.pinned_cores[2],
+            CoreRole::NetRingAndAudioDsp => &mut self.pinned_cores[3],
+        };
+        *slot = Some(assignment.core_id);
+        Ok(())
+    }
+
+    fn pdx_call_wait(&mut self, msg: PdxMessage) -> Result<PdxReceipt, SexOsSyscallError> {
+        self.pdx
+            .call_wait(msg)
+            .map_err(|_| SexOsSyscallError::PdxRingFull)
+    }
+
+    fn syscall90_bridge(&mut self) -> &mut dyn Syscall90Bridge {
+        &mut self.direct_storage
+    }
+
+    fn poll_hid_latest(&mut self) -> Option<HidSample> {
+        self.hid_ring.poll_latest_zero_alloc()
+    }
+}
+
+/// Non-pretending guard for [`SexOsExecutionMode::LiveKernelSyscall`] when no live SexOS kernel
+/// syscall shim is bound in this build.
+///
+/// Validates request invariants (alignment, zero-length, `UNCERTAIN` quarantine) and explicitly
+/// returns [`SexOsSyscallError::UnsupportedOnHost`] or [`SexOsSyscallError::UnboundKernelBridge`]
+/// instead of fabricating fake kernel syscall receipts.
+#[derive(Clone, Debug)]
+pub struct UnboundLiveSexOsKernelBridge {
+    host: HostTarget,
+    quarantined_vas: Vec<u64>,
+}
+
+impl UnboundLiveSexOsKernelBridge {
+    /// Construct an unbound live-kernel guard for `host`.
+    #[must_use]
+    pub const fn new(host: HostTarget) -> Self {
+        Self {
+            host,
+            quarantined_vas: Vec::new(),
+        }
+    }
+
+    fn unavailable_error(&self, syscall_nr: u32) -> SexOsSyscallError {
+        if self.host.is_sexos() {
+            SexOsSyscallError::UnboundKernelBridge
+        } else {
+            SexOsSyscallError::UnsupportedOnHost {
+                syscall_nr,
+                host: self.host,
+            }
+        }
+    }
+}
+
+impl Syscall90Bridge for UnboundLiveSexOsKernelBridge {
+    #[inline]
+    fn bridge_execution_mode(&self) -> SexOsExecutionMode {
+        SexOsExecutionMode::LiveKernelSyscall
+    }
+
+    fn validate_and_submit_syscall90(
+        &mut self,
+        req: DirectStorageTransferRequest,
+    ) -> Result<DirectStorageTransferReceipt, SexOsSyscallError> {
+        if req.byte_len == 0 {
+            return Err(DirectStorageError::ZeroLengthTransfer.into());
+        }
+        let req_end = req.bar1_va.saturating_add(req.byte_len);
+        if let Some(q_va) = self.quarantined_vas.iter().copied().find(|&q_va| {
+            let q_end = q_va.saturating_add(GPUDIRECT_PAGE_BYTES);
+            q_va == req.bar1_va || (req.bar1_va < q_end && q_va < req_end)
+        }) {
+            return Err(DirectStorageError::QuarantinedVa { bar1_va: q_va }.into());
+        }
+        if !req.bar1_va.is_multiple_of(GPUDIRECT_PAGE_BYTES) {
+            return Err(DirectStorageError::UnalignedBar1Va {
+                bar1_va: req.bar1_va,
+            }
+            .into());
+        }
+        if !req.byte_len.is_multiple_of(GPUDIRECT_PAGE_BYTES) {
+            return Err(DirectStorageError::UnalignedByteLen {
+                byte_len: req.byte_len,
+            }
+            .into());
+        }
+        Err(self.unavailable_error(SEXOS_SYSCALL_GPUDIRECT_LEND))
+    }
+
+    fn quarantine_bar1_va(&mut self, bar1_va: u64) {
+        if !self.quarantined_vas.contains(&bar1_va) {
+            self.quarantined_vas.push(bar1_va);
+        }
+    }
+
+    fn is_bar1_va_quarantined(&self, bar1_va: u64) -> bool {
+        self.quarantined_vas.contains(&bar1_va)
+    }
+}
+
+impl SexOsRuntimeBackend for UnboundLiveSexOsKernelBridge {
+    #[inline]
+    fn execution_mode(&self) -> SexOsExecutionMode {
+        SexOsExecutionMode::LiveKernelSyscall
+    }
+
+    #[inline]
+    fn host_target(&self) -> HostTarget {
+        self.host
+    }
+
+    fn pin_core(&mut self, _assignment: CoreAssignment) -> Result<(), SexOsSyscallError> {
+        Err(self.unavailable_error(0))
+    }
+
+    fn pdx_call_wait(&mut self, _msg: PdxMessage) -> Result<PdxReceipt, SexOsSyscallError> {
+        Err(self.unavailable_error(0))
+    }
+
+    fn syscall90_bridge(&mut self) -> &mut dyn Syscall90Bridge {
+        self
+    }
+
+    fn poll_hid_latest(&mut self) -> Option<HidSample> {
+        None
+    }
+}
+
+// ============================================================================
 // 4. User-Mode HID Polling Ring (Late-Latch Camera Injection)
 // ============================================================================
 
@@ -877,5 +1168,91 @@ mod tests {
         });
         assert_eq!(desktop_ring.poll_latest_zero_alloc().unwrap().seq, 1);
         assert_eq!(desktop_ring.poll_syscalls(), 1);
+    }
+
+    #[test]
+    fn sexos_runtime_backend_separates_deterministic_host_model_from_unbound_live_kernel() {
+        let mut host_backend =
+            DeterministicSexOsHostBackend::new(HostTarget::SexOsSilkUserspace, 8, 8);
+        assert_eq!(
+            host_backend.execution_mode(),
+            SexOsExecutionMode::DeterministicHostModel
+        );
+        let plan = CorePinningPlan::for_host(HostTarget::SexOsSilkUserspace, 8);
+        host_backend
+            .pin_core(plan.assignment_for(CoreRole::SatinAndBobbinGpu))
+            .expect("host model records core pin");
+        assert_eq!(
+            host_backend.pinned_core_for(CoreRole::SatinAndBobbinGpu),
+            Some(2)
+        );
+        let receipt = host_backend
+            .syscall90_bridge()
+            .validate_and_submit_syscall90(DirectStorageTransferRequest {
+                op: DirectStorageOp::OpLend,
+                nvme_lba: 64,
+                bar1_va: 0x0010_0000,
+                byte_len: GPUDIRECT_PAGE_BYTES,
+            })
+            .expect("deterministic host model completes aligned transfer");
+        assert_eq!(receipt.syscall_number, Some(SEXOS_SYSCALL_GPUDIRECT_LEND));
+        assert_eq!(receipt.cpu_bounce_bytes, 0);
+
+        // Unbound live kernel bridge never pretends to execute OS syscalls.
+        let mut unbound_desktop = UnboundLiveSexOsKernelBridge::new(HostTarget::LinuxDesktop);
+        assert_eq!(
+            unbound_desktop.execution_mode(),
+            SexOsExecutionMode::LiveKernelSyscall
+        );
+        assert_eq!(
+            unbound_desktop.validate_and_submit_syscall90(DirectStorageTransferRequest {
+                op: DirectStorageOp::OpLend,
+                nvme_lba: 64,
+                bar1_va: 0x0010_0000,
+                byte_len: GPUDIRECT_PAGE_BYTES,
+            }),
+            Err(SexOsSyscallError::UnsupportedOnHost {
+                syscall_nr: SEXOS_SYSCALL_GPUDIRECT_LEND,
+                host: HostTarget::LinuxDesktop,
+            })
+        );
+        assert_eq!(
+            unbound_desktop.pin_core(plan.assignment_for(CoreRole::InputAndSim1000Hz)),
+            Err(SexOsSyscallError::UnsupportedOnHost {
+                syscall_nr: 0,
+                host: HostTarget::LinuxDesktop,
+            })
+        );
+
+        let mut unbound_sexos =
+            UnboundLiveSexOsKernelBridge::new(HostTarget::SexOsSilkUserspace);
+        assert_eq!(
+            unbound_sexos.bridge_execution_mode(),
+            SexOsExecutionMode::LiveKernelSyscall
+        );
+        unbound_sexos.quarantine_bar1_va(0x0020_0000);
+        assert!(unbound_sexos.is_bar1_va_quarantined(0x0020_0000));
+        assert_eq!(
+            unbound_sexos.validate_and_submit_syscall90(DirectStorageTransferRequest {
+                op: DirectStorageOp::OpOffer,
+                nvme_lba: 128,
+                bar1_va: 0x0020_0000,
+                byte_len: GPUDIRECT_PAGE_BYTES,
+            }),
+            Err(SexOsSyscallError::DirectStorage(
+                DirectStorageError::QuarantinedVa {
+                    bar1_va: 0x0020_0000
+                }
+            ))
+        );
+        assert_eq!(
+            unbound_sexos.validate_and_submit_syscall90(DirectStorageTransferRequest {
+                op: DirectStorageOp::OpOffer,
+                nvme_lba: 128,
+                bar1_va: 0x0030_0000,
+                byte_len: GPUDIRECT_PAGE_BYTES,
+            }),
+            Err(SexOsSyscallError::UnboundKernelBridge)
+        );
     }
 }
