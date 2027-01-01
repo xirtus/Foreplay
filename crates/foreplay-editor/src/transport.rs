@@ -50,12 +50,8 @@ pub fn render_top_bar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 app.active_modal = Some(ActiveModal::ProjectManager);
                 ui.close();
             }
-            if ui.button("💾 Save Scene").clicked() {
-                let name = app.session.tree.active_scene.name.clone();
-                app.log(
-                    LogLevel::Info,
-                    format!("Scene '{name}' saved successfully."),
-                );
+            if ui.button("💾 Save Scene (Ctrl+S)").clicked() {
+                let _ = app.save_active_scene();
                 ui.close();
             }
             ui.separator();

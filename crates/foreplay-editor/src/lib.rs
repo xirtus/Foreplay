@@ -58,8 +58,278 @@ use egui::{Key, Ui};
 use egui_dock::DockState;
 use foreplay_harness::HarnessSession;
 use foreplay_ir::{EditorCommand, IrNode, IrScene, IrValue, NodeId, SignalConnection};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+
+static ATOMIC_WRITE_NONCE: AtomicU64 = AtomicU64::new(0);
+
+/// Atomically writes `bytes` to `path` via a unique sibling temp file + `fs::rename`.
+pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("Destination path is empty".to_string());
+    }
+    if path.is_dir() {
+        return Err(format!(
+            "Destination '{}' is a directory, not a file",
+            path.display()
+        ));
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|err| {
+        format!(
+            "Failed to create parent directory '{}': {err}",
+            parent.display()
+        )
+    })?;
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("Invalid destination file name '{}'", path.display()))?;
+    let pid = std::process::id();
+    let nonce = ATOMIC_WRITE_NONCE.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{file_name}.{pid}.{nonce}.tmp"));
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!(
+            "Failed to write temporary file '{}': {err}",
+            tmp_path.display()
+        ));
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!(
+            "Failed to atomically rename '{}' -> '{}': {err}",
+            tmp_path.display(),
+            path.display()
+        ));
+    }
+
+    Ok(())
+}
+
+/// Safely allocates the next unused `NodeId` without integer overflow panics even if `u32::MAX` is occupied.
+pub(crate) fn checked_next_node_id(nodes: &BTreeMap<NodeId, IrNode>) -> Option<NodeId> {
+    let max_idx = nodes.keys().map(|k| k.index).max().unwrap_or(0);
+    if let Some(next_idx) = max_idx.checked_add(1) {
+        return NodeId::new(next_idx, 1);
+    }
+    let used: std::collections::HashSet<u32> = nodes.keys().map(|k| k.index).collect();
+    for candidate in 1..=u32::MAX {
+        if !used.contains(&candidate) {
+            return NodeId::new(candidate, 1);
+        }
+    }
+    None
+}
+
+/// Safely remaps incoming `NodeId`s into unused indices in `existing` without unchecked addition or `.unwrap()`.
+fn allocate_fresh_node_ids(
+    existing: &BTreeMap<NodeId, IrNode>,
+    incoming: &BTreeMap<NodeId, IrNode>,
+) -> Result<BTreeMap<NodeId, NodeId>, String> {
+    let mut used: std::collections::HashSet<u32> = existing.keys().map(|k| k.index).collect();
+    let max_existing = existing.keys().map(|k| k.index).max().unwrap_or(0);
+    let mut next_cursor: Option<u32> = max_existing.checked_add(1);
+    let mut fallback_cursor: u32 = 1;
+    let mut id_map = BTreeMap::new();
+
+    for node in incoming.values() {
+        let allocated_index = if let Some(idx) = next_cursor {
+            if !used.contains(&idx) {
+                next_cursor = idx.checked_add(1);
+                idx
+            } else {
+                next_cursor = None;
+                let mut found = None;
+                while fallback_cursor < u32::MAX {
+                    let cand = fallback_cursor;
+                    fallback_cursor += 1;
+                    if !used.contains(&cand) {
+                        found = Some(cand);
+                        break;
+                    }
+                }
+                found.ok_or_else(|| "Cannot allocate NodeId: u32 index space exhausted".to_string())?
+            }
+        } else {
+            let mut found = None;
+            loop {
+                let cand = fallback_cursor;
+                if !used.contains(&cand) {
+                    found = Some(cand);
+                    fallback_cursor = fallback_cursor.saturating_add(1);
+                    break;
+                }
+                if fallback_cursor == u32::MAX {
+                    break;
+                }
+                fallback_cursor += 1;
+            }
+            found.ok_or_else(|| "Cannot allocate NodeId: u32 index space exhausted".to_string())?
+        };
+
+        used.insert(allocated_index);
+        let new_id = NodeId::new(allocated_index, node.id.generation.get())
+            .ok_or_else(|| format!("Invalid NodeId generation for index {allocated_index}"))?;
+        id_map.insert(node.id, new_id);
+    }
+
+    Ok(id_map)
+}
+
+#[inline]
+fn fnv1a_update(hash: &mut u64, bytes: &[u8]) {
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    for &b in bytes {
+        *hash ^= u64::from(b);
+        *hash = hash.wrapping_mul(PRIME);
+    }
+}
+
+#[inline]
+fn fnv1a_str(hash: &mut u64, s: &str) {
+    fnv1a_update(hash, &(s.len() as u64).to_le_bytes());
+    fnv1a_update(hash, s.as_bytes());
+}
+
+fn fnv1a_ir_value(hash: &mut u64, value: &IrValue) {
+    match value {
+        IrValue::Nil => fnv1a_update(hash, &[0]),
+        IrValue::Bool(b) => fnv1a_update(hash, &[1, u8::from(*b)]),
+        IrValue::I64(n) => {
+            fnv1a_update(hash, &[2]);
+            fnv1a_update(hash, &n.to_le_bytes());
+        }
+        IrValue::F64(f) => {
+            fnv1a_update(hash, &[3]);
+            fnv1a_update(hash, &f.to_bits().to_le_bytes());
+        }
+        IrValue::String(s) => {
+            fnv1a_update(hash, &[4]);
+            fnv1a_str(hash, s);
+        }
+        IrValue::Vec2(v) => {
+            fnv1a_update(hash, &[5]);
+            for c in v {
+                fnv1a_update(hash, &c.to_bits().to_le_bytes());
+            }
+        }
+        IrValue::Vec3(v) => {
+            fnv1a_update(hash, &[6]);
+            for c in v {
+                fnv1a_update(hash, &c.to_bits().to_le_bytes());
+            }
+        }
+        IrValue::Quat(q) => {
+            fnv1a_update(hash, &[7]);
+            for c in q {
+                fnv1a_update(hash, &c.to_bits().to_le_bytes());
+            }
+        }
+        IrValue::Color(c) => {
+            fnv1a_update(hash, &[8]);
+            for ch in c {
+                fnv1a_update(hash, &ch.to_bits().to_le_bytes());
+            }
+        }
+        IrValue::NodePath(p) => {
+            fnv1a_update(hash, &[9]);
+            fnv1a_str(hash, p);
+        }
+        IrValue::ResourcePath(p) => {
+            fnv1a_update(hash, &[10]);
+            fnv1a_str(hash, p);
+        }
+        IrValue::Array(items) => {
+            fnv1a_update(hash, &[11]);
+            fnv1a_update(hash, &(items.len() as u64).to_le_bytes());
+            for item in items {
+                fnv1a_ir_value(hash, item);
+            }
+        }
+        IrValue::Map(map) => {
+            fnv1a_update(hash, &[12]);
+            fnv1a_update(hash, &(map.len() as u64).to_le_bytes());
+            for (k, v) in map {
+                fnv1a_str(hash, k);
+                fnv1a_ir_value(hash, v);
+            }
+        }
+    }
+}
+
+/// Computes a deterministic 64-bit FNV-1a digest over the full `IrScene` state
+/// (scene name, node IDs, names, classes, parents, groups, properties, connections, and feel overrides).
+#[must_use]
+pub fn compute_scene_state_hash(scene: &IrScene) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    fnv1a_str(&mut h, &scene.name);
+    fnv1a_update(&mut h, &(scene.nodes.len() as u64).to_le_bytes());
+    for (id, node) in &scene.nodes {
+        fnv1a_update(&mut h, &id.index.to_le_bytes());
+        fnv1a_update(&mut h, &id.generation.get().to_le_bytes());
+        fnv1a_str(&mut h, &node.name);
+        fnv1a_str(&mut h, &node.class_name);
+        match node.parent {
+            Some(p) => {
+                fnv1a_update(&mut h, &[1]);
+                fnv1a_update(&mut h, &p.index.to_le_bytes());
+                fnv1a_update(&mut h, &p.generation.get().to_le_bytes());
+            }
+            None => fnv1a_update(&mut h, &[0]),
+        }
+        match &node.instance_scene {
+            Some(inst) => {
+                fnv1a_update(&mut h, &[1]);
+                fnv1a_str(&mut h, inst);
+            }
+            None => fnv1a_update(&mut h, &[0]),
+        }
+        fnv1a_update(&mut h, &(node.groups.len() as u64).to_le_bytes());
+        for group in &node.groups {
+            fnv1a_str(&mut h, group);
+        }
+        fnv1a_update(&mut h, &(node.properties.len() as u64).to_le_bytes());
+        for (k, v) in &node.properties {
+            fnv1a_str(&mut h, k);
+            fnv1a_ir_value(&mut h, v);
+        }
+    }
+    fnv1a_update(&mut h, &(scene.connections.len() as u64).to_le_bytes());
+    for conn in &scene.connections {
+        fnv1a_update(&mut h, &conn.from_node.index.to_le_bytes());
+        fnv1a_update(&mut h, &conn.from_node.generation.get().to_le_bytes());
+        fnv1a_str(&mut h, &conn.signal_name);
+        fnv1a_update(&mut h, &conn.to_node.index.to_le_bytes());
+        fnv1a_update(&mut h, &conn.to_node.generation.get().to_le_bytes());
+        fnv1a_str(&mut h, &conn.method_name);
+    }
+    fnv1a_update(&mut h, &(scene.feel_overrides.len() as u64).to_le_bytes());
+    for (k, v) in &scene.feel_overrides {
+        fnv1a_str(&mut h, k);
+        fnv1a_update(&mut h, &v.to_bits().to_le_bytes());
+    }
+    h
+}
 
 /// Top-bar workspace tabs matching Godot 4 + 3JSE Atlas + RustPorts Differential Inspector + Polyamour + Three.js.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -123,8 +393,12 @@ pub struct ForeplayEditorApp {
     pub camera_3d: Camera3D,
     pub camera_2d: Camera2D,
     pub gizmo_mode: GizmoMode,
+    pub gizmo_drag: Option<crate::camera::GizmoDragState>,
     pub physics_backend: PhysicsBackendChoice,
-    pub console_logs: Vec<ConsoleLogEntry>,
+    pub console_logs: VecDeque<ConsoleLogEntry>,
+    pub inspector_edit_buf: crate::tabs::inspector::InspectorEditBuf,
+    pub script_dock_cache: crate::tabs::script::ScriptDockCache,
+    pub scene_revision: u64,
     pub command_history_count: usize,
     pub port_diff_epsilon: f32,
     pub script_buffer: String,
@@ -272,8 +546,12 @@ func _physics_process(delta: float) -> void:
             camera_3d: Camera3D::default(),
             camera_2d: Camera2D::default(),
             gizmo_mode: GizmoMode::Translate,
+            gizmo_drag: None,
             physics_backend: PhysicsBackendChoice::RapierStandard,
-            console_logs: Vec::new(),
+            console_logs: VecDeque::new(),
+            inspector_edit_buf: crate::tabs::inspector::InspectorEditBuf::default(),
+            script_dock_cache: crate::tabs::script::ScriptDockCache::default(),
+            scene_revision: 0,
             command_history_count: 0,
             port_diff_epsilon: 0.005,
             script_buffer: script_sample,
@@ -417,42 +695,83 @@ func _physics_process(delta: float) -> void:
             .get_or_insert_with(foreplay_render::WgpuRenderDevice::new_or_fallback)
     }
 
-    /// Records a console log entry.
+    /// Records a console log entry inside a bounded `MAX_CONSOLE_LOGS` ring buffer.
     pub fn log(&mut self, level: LogLevel, message: impl Into<String>) {
         let msg = message.into();
         let timestamp_ms = self.command_history_count as u64 * 16;
-        self.console_logs.push(ConsoleLogEntry {
+        while self.console_logs.len() >= crate::tabs::console::MAX_CONSOLE_LOGS {
+            self.console_logs.pop_front();
+        }
+        self.console_logs.push_back(ConsoleLogEntry {
             timestamp_ms,
             level,
             message: msg,
         });
     }
 
-    /// Dispatches an `EditorCommand` through `HarnessSession::execute` and logs the action.
+    /// Dispatches an `EditorCommand` through `HarnessSession::execute` and logs a compact action summary.
     ///
     /// CRITICAL GOLDEN RULE: All scene mutations MUST route through this method!
     pub fn execute_command(&mut self, cmd: EditorCommand) {
         let description = match &cmd {
-            EditorCommand::InsertNode { node }
-                if node.class_name == foreplay_ir::road::ROAD_CLASS =>
-            {
-                format!("Insert road {:?} ({})", node.id, node.name)
+            EditorCommand::InsertNode { node } => {
+                format!("Insert {} {:?} ({})", node.class_name, node.id, node.name)
             }
-            EditorCommand::RemoveNode { node }
-                if node.class_name == foreplay_ir::road::ROAD_CLASS =>
-            {
-                format!("Remove road {:?} ({})", node.id, node.name)
+            EditorCommand::RemoveNode { node } => {
+                format!("Remove {} {:?} ({})", node.class_name, node.id, node.name)
             }
-            EditorCommand::SetProperty { node_id, key, .. }
-                if key == foreplay_ir::road::ROAD_SPEC_PROPERTY
-                    || key == foreplay_ir::road::ROAD_TERRAIN_PROPERTY =>
-            {
-                format!("Update {key} on road {node_id:?}")
+            EditorCommand::RenameNode {
+                node_id,
+                old_name,
+                new_name,
+            } => format!("Rename {node_id:?} '{old_name}' -> '{new_name}'"),
+            EditorCommand::ReparentNode {
+                node_id,
+                new_parent,
+                ..
+            } => format!("Reparent {node_id:?} -> {new_parent:?}"),
+            EditorCommand::SetGroups {
+                node_id,
+                new_groups,
+                ..
+            } => format!("SetGroups {node_id:?} ({} groups)", new_groups.len()),
+            EditorCommand::SetProperty {
+                node_id,
+                key,
+                new_value,
+                ..
+            } => {
+                let summary = match new_value {
+                    None => "removed".to_string(),
+                    Some(IrValue::String(s)) if s.len() > 64 => {
+                        format!("String({} bytes)", s.len())
+                    }
+                    Some(IrValue::Array(items)) => format!("Array({} items)", items.len()),
+                    Some(IrValue::Map(map)) => format!("Map({} entries)", map.len()),
+                    Some(other) => format!("{other:?}"),
+                };
+                format!("Set {key} on {node_id:?} = {summary}")
             }
+            EditorCommand::TuneFeelSpec { key, new_value, .. } => {
+                format!("TuneFeelSpec {key} = {new_value:?}")
+            }
+            EditorCommand::ConnectSignal { connection } => format!(
+                "Connect {:?}.{} -> {:?}.{}",
+                connection.from_node,
+                connection.signal_name,
+                connection.to_node,
+                connection.method_name
+            ),
+            EditorCommand::DisconnectSignal { connection } => format!(
+                "Disconnect {:?}.{} -> {:?}.{}",
+                connection.from_node,
+                connection.signal_name,
+                connection.to_node,
+                connection.method_name
+            ),
             EditorCommand::Batch { label, commands } => {
                 format!("{label} ({} commands)", commands.len())
             }
-            _ => format!("{cmd:?}"),
         };
         self.log(LogLevel::Command, format!("Executed {description}"));
         let tick = self.command_history_count as u64;
@@ -476,18 +795,80 @@ func _physics_process(delta: float) -> void:
         } else {
             worldcraft::spatial_agent::expire_rollback(self);
             self.command_history_count += 1;
-            let state_hash = self.session.tree.active_scene.nodes.len() as u64;
+            self.scene_revision = self.scene_revision.wrapping_add(1);
+            if let Some(doc) = self.open_scenes.get_mut(self.active_scene_index) {
+                doc.is_dirty = true;
+            }
+            let state_hash = compute_scene_state_hash(&self.session.tree.active_scene);
             self.atlas_recorder
                 .record_frame(tick, state_hash, pulses, feel_changes);
         }
     }
 
+    /// Atomically saves the active scene as `.fscn` to its configured filesystem path.
+    ///
+    /// Clears `is_dirty` ONLY when bytes are durably written and renamed; logs a loud warning
+    /// and preserves `is_dirty` on any missing/virtual path or I/O error.
+    pub fn save_active_scene(&mut self) -> Result<PathBuf, String> {
+        let scene_name = self.session.tree.active_scene.name.clone();
+        let raw_path = self
+            .open_scenes
+            .get(self.active_scene_index)
+            .and_then(|doc| doc.file_path.as_deref())
+            .map(str::trim)
+            .unwrap_or("");
+
+        if raw_path.is_empty() {
+            let err = format!(
+                "Cannot save scene '{scene_name}': no filesystem path is assigned to this scene"
+            );
+            self.log(LogLevel::Warn, &err);
+            return Err(err);
+        }
+        if raw_path.starts_with("res://") {
+            let err = format!(
+                "Cannot save scene '{scene_name}' to virtual path '{raw_path}': set a filesystem path first"
+            );
+            self.log(LogLevel::Warn, &err);
+            return Err(err);
+        }
+
+        let target_path = PathBuf::from(raw_path);
+        let fscn = self.session.tree.active_scene.to_fscn_string();
+        if let Err(err) = atomic_write_bytes(&target_path, fscn.as_bytes()) {
+            let msg = format!(
+                "Failed to save scene '{scene_name}' to '{}': {err}",
+                target_path.display()
+            );
+            self.log(LogLevel::Warn, &msg);
+            return Err(msg);
+        }
+
+        if let Some(doc) = self.open_scenes.get_mut(self.active_scene_index) {
+            doc.is_dirty = false;
+        }
+        self.log(
+            LogLevel::Info,
+            format!(
+                "Saved scene '{scene_name}' ({} bytes) to '{}'",
+                fscn.len(),
+                target_path.display()
+            ),
+        );
+        Ok(target_path)
+    }
+
     /// Undoes the last command via `HarnessSession::undo`.
     pub fn undo(&mut self) {
+        self.gizmo_drag = None;
         let terrain = crate::tabs::terrain_brush::before_history_change(self);
         match self.session.undo() {
             Ok(true) => {
                 self.viewport_history_revision = self.viewport_history_revision.wrapping_add(1);
+                self.scene_revision = self.scene_revision.wrapping_add(1);
+                if let Some(doc) = self.open_scenes.get_mut(self.active_scene_index) {
+                    doc.is_dirty = true;
+                }
                 worldcraft::spatial_agent::expire_rollback(self);
                 self.log(
                     LogLevel::Command,
@@ -506,10 +887,15 @@ func _physics_process(delta: float) -> void:
 
     /// Redoes the next command via `HarnessSession::redo`.
     pub fn redo(&mut self) {
+        self.gizmo_drag = None;
         let terrain = crate::tabs::terrain_brush::before_history_change(self);
         match self.session.redo() {
             Ok(true) => {
                 self.viewport_history_revision = self.viewport_history_revision.wrapping_add(1);
+                self.scene_revision = self.scene_revision.wrapping_add(1);
+                if let Some(doc) = self.open_scenes.get_mut(self.active_scene_index) {
+                    doc.is_dirty = true;
+                }
                 worldcraft::spatial_agent::expire_rollback(self);
                 self.log(LogLevel::Command, "Redo successful");
                 crate::tabs::terrain_brush::publish_history_change(self, terrain);
@@ -571,6 +957,8 @@ func _physics_process(delta: float) -> void:
         if index != self.active_scene_index {
             worldcraft::spatial_agent::expire_rollback(self);
             self.persona_sandbox.close_character_editor();
+            self.inspector_edit_buf.clear();
+            self.gizmo_drag = None;
             // Node IDs are scoped to a document.
             self.worldcraft.receiver_source = None;
             self.node_dock_state.target_node_id = None;
@@ -593,6 +981,7 @@ func _physics_process(delta: float) -> void:
         self.selected_node = self.open_scenes[index].selected_node;
         let feel_hub = std::mem::take(&mut self.open_scenes[index].feel_hub);
         self.feel_hub_state.set_scene_state(feel_hub);
+        self.scene_revision = self.scene_revision.wrapping_add(1);
         self.log(
             LogLevel::Info,
             format!(
@@ -602,7 +991,7 @@ func _physics_process(delta: float) -> void:
         );
     }
 
-    /// Closes a scene document tab.
+    /// Closes a scene document tab, preserving surviving tab sessions even when closing tab 0.
     pub fn close_scene_doc(&mut self, index: usize) {
         if self.open_scenes.len() <= 1 || index >= self.open_scenes.len() {
             return;
@@ -610,14 +999,19 @@ func _physics_process(delta: float) -> void:
 
         let closed_title = self.open_scenes[index].title.clone();
         if index == self.active_scene_index {
-            let next_idx = if index > 0 { index - 1 } else { 0 };
+            // Swap to the surviving neighbor BEFORE removing `index` so tab 0 never overwrites tab 1.
+            let next_idx = if index > 0 { index - 1 } else { index + 1 };
             self.switch_to_scene_index(next_idx);
         }
 
         self.open_scenes.remove(index);
+        if index < self.active_scene_index {
+            self.active_scene_index -= 1;
+        }
         if self.active_scene_index >= self.open_scenes.len() {
             self.active_scene_index = self.open_scenes.len() - 1;
         }
+        self.scene_revision = self.scene_revision.wrapping_add(1);
 
         self.log(LogLevel::Info, format!("Closed scene '{closed_title}'"));
     }
@@ -719,17 +1113,14 @@ func _physics_process(delta: float) -> void:
 
     /// Dispatches node creation for a preset class name.
     pub fn create_preset_node(&mut self, class_name: &str, is_3d: bool) {
-        let next_index = self
-            .session
-            .tree
-            .active_scene
-            .nodes
-            .keys()
-            .map(|k| k.index)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let node_id = NodeId::new(next_index, 1).expect("valid generation");
+        let Some(node_id) = checked_next_node_id(&self.session.tree.active_scene.nodes) else {
+            self.log(
+                LogLevel::Warn,
+                format!("Cannot create preset node '{class_name}': NodeId index space exhausted"),
+            );
+            return;
+        };
+        let next_index = node_id.index;
 
         let mut props = BTreeMap::new();
         if is_3d {
@@ -763,41 +1154,37 @@ func _physics_process(delta: float) -> void:
     /// Bidirectionally imports a Godot 4 `.tscn` text scene via `foreplay_porthost::parse_tscn_to_ir`.
     ///
     /// Creates or switches to the document tab `name`, clearing existing nodes and replaying
-    /// all nodes, feel specs, and signal connections strictly through `EditorCommand` dispatches.
+    /// all nodes, feel specs, and signal connections as a single undoable `EditorCommand::Batch`.
     pub fn import_tscn_scene(&mut self, name: &str, tscn_source: &str) -> Result<(), String> {
         let parsed = foreplay_porthost::parse_tscn_to_ir(tscn_source)
             .map_err(|e| format!("Failed to parse .tscn: {e}"))?;
 
         self.open_or_switch_scene(name, Some(format!("res://scenes/{name}.tscn")));
 
-        // Clear existing nodes in scene so import replaces cleanly
-        let existing_nodes: Vec<IrNode> = self
-            .session
-            .tree
-            .active_scene
-            .nodes
-            .values()
-            .cloned()
-            .collect();
-        for node in existing_nodes {
-            self.execute_command(EditorCommand::RemoveNode { node });
+        let mut commands = Vec::new();
+        for node in self.session.tree.active_scene.nodes.values().cloned() {
+            commands.push(EditorCommand::RemoveNode { node });
         }
-
         for node in parsed.nodes.values() {
-            self.execute_command(EditorCommand::InsertNode { node: node.clone() });
+            commands.push(EditorCommand::InsertNode { node: node.clone() });
         }
-
         for (key, val) in &parsed.feel_overrides {
-            self.execute_command(EditorCommand::TuneFeelSpec {
+            commands.push(EditorCommand::TuneFeelSpec {
                 key: key.clone(),
                 old_value: None,
                 new_value: Some(*val),
             });
         }
-
         for conn in &parsed.connections {
-            self.execute_command(EditorCommand::ConnectSignal {
+            commands.push(EditorCommand::ConnectSignal {
                 connection: conn.clone(),
+            });
+        }
+
+        if !commands.is_empty() {
+            self.execute_command(EditorCommand::Batch {
+                label: format!("Import .tscn '{name}'"),
+                commands,
             });
         }
 
@@ -821,7 +1208,7 @@ func _physics_process(delta: float) -> void:
     ///
     /// Parses Three.js `THREE.Object3D.toJSON()` or `@3jse/atlas` `3jse.scene.json` formats
     /// via `foreplay_threejs::import_threejs_json_to_ir` and replays all nodes, feel specs,
-    /// and signal connections strictly through `EditorCommand` dispatches.
+    /// and signal connections as a single undoable `EditorCommand::Batch`.
     pub fn import_threejs_scene_json(
         &mut self,
         name: &str,
@@ -832,35 +1219,31 @@ func _physics_process(delta: float) -> void:
 
         self.open_or_switch_scene(name, Some(format!("res://scenes/{name}.fscn")));
 
-        // Clear existing nodes in scene so import replaces cleanly
-        let existing_nodes: Vec<IrNode> = self
-            .session
-            .tree
-            .active_scene
-            .nodes
-            .values()
-            .cloned()
-            .collect();
-        for node in existing_nodes {
-            self.execute_command(EditorCommand::RemoveNode { node });
-        }
-
         let node_count = parsed.nodes.len();
-        for node in parsed.nodes.values() {
-            self.execute_command(EditorCommand::InsertNode { node: node.clone() });
+        let mut commands = Vec::new();
+        for node in self.session.tree.active_scene.nodes.values().cloned() {
+            commands.push(EditorCommand::RemoveNode { node });
         }
-
+        for node in parsed.nodes.values() {
+            commands.push(EditorCommand::InsertNode { node: node.clone() });
+        }
         for (key, val) in &parsed.feel_overrides {
-            self.execute_command(EditorCommand::TuneFeelSpec {
+            commands.push(EditorCommand::TuneFeelSpec {
                 key: key.clone(),
                 old_value: None,
                 new_value: Some(*val),
             });
         }
-
         for conn in &parsed.connections {
-            self.execute_command(EditorCommand::ConnectSignal {
+            commands.push(EditorCommand::ConnectSignal {
                 connection: conn.clone(),
+            });
+        }
+
+        if !commands.is_empty() {
+            self.execute_command(EditorCommand::Batch {
+                label: format!("Import Three.js '{name}'"),
+                commands,
             });
         }
 
@@ -883,38 +1266,38 @@ func _physics_process(delta: float) -> void:
     /// Godot 4 `.tscn` text format importer.
     ///
     /// Parses Godot `.tscn` text content via `foreplay_porthost::parse_tscn_to_ir` and commits
-    /// each node, signal connection, and feel knob through `EditorCommand` dispatches.
+    /// all nodes, signal connections, and feel knobs as a single undoable `EditorCommand::Batch`
+    /// using overflow-safe `NodeId` allocation.
     pub fn import_tscn_buffer(&mut self, tscn_content: &str) -> usize {
         match foreplay_porthost::parse_tscn_to_ir(tscn_content) {
             Ok(parsed) => {
-                let max_existing_index = self
-                    .session
-                    .tree
-                    .active_scene
-                    .nodes
-                    .keys()
-                    .map(|k| k.index)
-                    .max()
-                    .unwrap_or(0);
+                let id_map =
+                    match allocate_fresh_node_ids(&self.session.tree.active_scene.nodes, &parsed.nodes)
+                    {
+                        Ok(map) => map,
+                        Err(err) => {
+                            self.log(
+                                LogLevel::Warn,
+                                format!("Failed to allocate NodeIds for .tscn buffer: {err}"),
+                            );
+                            return 0;
+                        }
+                    };
 
-                let id_offset = max_existing_index;
+                let mut commands = Vec::with_capacity(
+                    parsed.nodes.len() + parsed.connections.len() + parsed.feel_overrides.len(),
+                );
                 let mut count = 0;
 
-                // Build mapping from old NodeId to new NodeId
-                let mut id_map = BTreeMap::new();
                 for node in parsed.nodes.values() {
-                    let new_id =
-                        NodeId::new(node.id.index + id_offset, node.id.generation.get()).unwrap();
-                    id_map.insert(node.id, new_id);
-                }
-
-                for node in parsed.nodes.values() {
-                    let new_id = id_map.get(&node.id).copied().unwrap();
+                    let Some(&new_id) = id_map.get(&node.id) else {
+                        continue;
+                    };
                     let new_parent = node.parent.and_then(|p| id_map.get(&p).copied());
                     let mut imported_node = node.clone();
                     imported_node.id = new_id;
                     imported_node.parent = new_parent;
-                    self.execute_command(EditorCommand::InsertNode {
+                    commands.push(EditorCommand::InsertNode {
                         node: imported_node,
                     });
                     count += 1;
@@ -930,17 +1313,24 @@ func _physics_process(delta: float) -> void:
                             to_node: to,
                             method_name: conn.method_name.clone(),
                         };
-                        self.execute_command(EditorCommand::ConnectSignal {
+                        commands.push(EditorCommand::ConnectSignal {
                             connection: remapped,
                         });
                     }
                 }
 
                 for (key, val) in &parsed.feel_overrides {
-                    self.execute_command(EditorCommand::TuneFeelSpec {
+                    commands.push(EditorCommand::TuneFeelSpec {
                         key: key.clone(),
                         old_value: None,
                         new_value: Some(*val),
+                    });
+                }
+
+                if !commands.is_empty() {
+                    self.execute_command(EditorCommand::Batch {
+                        label: format!("Import .tscn buffer ({count} nodes)"),
+                        commands,
                     });
                 }
 
@@ -1088,6 +1478,7 @@ func _physics_process(delta: float) -> void:
         match crate::demo_scene::populate_starter_scene(&mut self.session) {
             Ok(()) => {
                 self.command_history_count += 13;
+                self.scene_revision = self.scene_revision.wrapping_add(1);
                 self.selected_node = NodeId::new(1, 1);
                 self.log(
                     LogLevel::Info,
@@ -1105,6 +1496,7 @@ func _physics_process(delta: float) -> void:
 
     /// PIE Play: Captures exact pre-play `IrScene` snapshot and starts simulation.
     pub fn pie_play(&mut self) {
+        self.gizmo_drag = None;
         if !self.play_in_editor_running {
             self.pie_snapshot = Some(self.session.tree.active_scene.clone());
             self.play_in_editor_running = true;
@@ -1148,8 +1540,10 @@ func _physics_process(delta: float) -> void:
     /// PIE Stop: Restores exact pre-play snapshot with zero rebuild.
     pub fn pie_stop(&mut self) {
         self.active_vm = None;
+        self.gizmo_drag = None;
         if let Some(snapshot) = self.pie_snapshot.take() {
             self.session.tree = foreplay_core::SceneTree::from_ir(snapshot);
+            self.scene_revision = self.scene_revision.wrapping_add(1);
             self.play_in_editor_running = false;
             self.play_in_editor_paused = false;
             self.log(
@@ -1183,36 +1577,39 @@ func _physics_process(delta: float) -> void:
             return;
         }
 
-        // Update frame timer / FPS calculation
+        // Update frame timer / FPS calculation & record real frame time in debugger profiler
         if let Some(prev) = self.last_frame_instant {
             let dt = prev.elapsed().as_secs_f32();
             if dt > 1e-4 {
                 self.fps = 0.9 * self.fps + 0.1 * (1.0 / dt);
+                self.debugger_state.record_frame_ms(dt * 1000.0);
             }
         }
         self.last_frame_instant = Some(Instant::now());
 
-        // Tick PIE if running
+        // Tick PIE if running and keep egui repainting so PIE never freezes when cursor is idle
         if self.play_in_editor_running && !self.play_in_editor_paused {
             self.session.verify_headless_ticks(1);
             let _ = self.step_pie_gdscript();
+            ui.ctx().request_repaint();
         }
 
-        // Handle global Undo/Redo, Tab Shell Switch, & Modal keyboard shortcuts
+        // Handle global Undo/Redo, Save (Ctrl/Cmd+S), Tab Shell Switch, & Modal keyboard shortcuts
         let shortcuts = !ui.ctx().egui_wants_keyboard_input() && self.active_modal.is_none();
-        let (cmd_or_ctrl, shift, alt, tab, p, a, z, y, f8, f9) = ui.input(|i| {
+        let (cmd_or_ctrl, shift, alt, tab, p, a, s, z, y, f8, f9) = ui.input(|i| {
             let cmd_or_ctrl = i.modifiers.command || i.modifiers.ctrl;
             let (shift, alt) = (i.modifiers.shift, i.modifiers.alt);
-            let (tab, p, a, z, y) = if shortcuts {
+            let (tab, p, a, s, z, y) = if shortcuts {
                 (
                     i.key_pressed(Key::Tab),
                     i.key_pressed(Key::P),
                     i.key_pressed(Key::A),
+                    i.key_pressed(Key::S),
                     i.key_pressed(Key::Z),
                     i.key_pressed(Key::Y),
                 )
             } else {
-                (false, false, false, false, false)
+                (false, false, false, false, false, false)
             };
             (
                 cmd_or_ctrl,
@@ -1221,6 +1618,7 @@ func _physics_process(delta: float) -> void:
                 tab,
                 p,
                 a,
+                s,
                 z,
                 y,
                 i.key_pressed(Key::F8),
@@ -1244,6 +1642,8 @@ func _physics_process(delta: float) -> void:
                 self.active_modal = Some(ActiveModal::ProjectSettings);
             } else if cmd_or_ctrl && a {
                 self.active_modal = Some(ActiveModal::CreateNodeDialog);
+            } else if cmd_or_ctrl && s {
+                let _ = self.save_active_scene();
             } else if cmd_or_ctrl && z {
                 if shift {
                     self.redo();
@@ -2020,8 +2420,14 @@ void fragment() {
         assert!(sexos_output.bundle_files.contains_key("game.fpck"));
         assert_eq!(sexos_output.primary_artifact, "ForeplayPark.sexpkg");
 
-        // 3. Editor export modal integration
+        // 3. Editor export modal integration (real atomic disk write into tempdir)
         let mut app = ForeplayEditorApp::new("BundlerAppTest");
+        let export_dir = std::env::temp_dir().join(format!(
+            "foreplay_editor_bundler_test_{}",
+            std::process::id()
+        ));
+        let export_base = export_dir.join("BundlerAppTest.x86_64");
+        app.export_modal_state.export_path = export_base.to_string_lossy().into_owned();
         crate::modals::export_modal::run_real_export(&mut app, false);
         assert!(
             app.export_modal_state
@@ -2031,6 +2437,9 @@ void fragment() {
         );
         assert!(app.export_modal_state.last_export_archive_bytes > 0);
         assert!(!app.export_modal_state.last_export_bundle_files.is_empty());
+        let expected_fpck = PathBuf::from(format!("{}.fpck", export_base.display()));
+        assert!(expected_fpck.exists(), "export must write real .fpck bytes to disk");
+        let _ = std::fs::remove_dir_all(&export_dir);
     }
 
     #[test]
@@ -3083,5 +3492,616 @@ void fragment() {
         let edl_snap = edl.evaluate_at(2.0);
         assert_eq!(edl_snap.timestamp_sec, 2.0);
         assert!(edl.duration_sec > 0.0);
+    }
+
+    #[test]
+    fn w13a_close_scene_doc_tab_0_preserves_tab_1_real_scene() {
+        let mut app = ForeplayEditorApp::new("MainScene");
+        app.populate_starter_scene();
+        assert_eq!(app.open_scenes.len(), 2);
+        assert_eq!(app.active_scene_index, 0);
+        assert_eq!(app.session.tree.active_scene.name, "MainScene");
+        assert_eq!(app.session.tree.active_scene.nodes.len(), 9);
+
+        // Close active tab 0 ("MainScene"): surviving tab 1 ("UI_HUD") must load intact!
+        app.close_scene_doc(0);
+        assert_eq!(app.open_scenes.len(), 1);
+        assert_eq!(app.active_scene_index, 0);
+        assert_eq!(app.open_scenes[0].title, "UI_HUD");
+        assert_eq!(
+            app.session.tree.active_scene.name, "UI_HUD",
+            "closing active tab 0 must swap tab 1 into self.session instead of overwriting it"
+        );
+        assert!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .values()
+                .any(|n| n.name == "HUDCanvasRoot"),
+            "surviving UI_HUD scene nodes must remain intact"
+        );
+
+        // Also verify closing an earlier inactive tab shifts active_scene_index properly.
+        app.open_or_switch_scene("SecondTab", None);
+        app.open_or_switch_scene("ThirdTab", None);
+        app.switch_to_scene_index(1);
+        assert_eq!(app.session.tree.active_scene.name, "SecondTab");
+        app.close_scene_doc(0);
+        assert_eq!(app.active_scene_index, 0);
+        assert_eq!(app.session.tree.active_scene.name, "SecondTab");
+        assert_eq!(app.open_scenes[0].title, "SecondTab");
+        assert_eq!(app.open_scenes[1].title, "ThirdTab");
+    }
+
+    #[test]
+    fn w13a_atomic_save_scene_writes_real_fscn_and_handles_errors() {
+        let mut app = ForeplayEditorApp::new("AtomicSaveTest");
+        app.populate_starter_scene();
+        let dir = std::env::temp_dir().join(format!(
+            "foreplay_w13a_atomic_save_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let scene_file = dir.join("nested/saved_scene.fscn");
+
+        // Mark dirty via a real EditorCommand
+        let skater_id = NodeId::new(1, 1).unwrap();
+        app.execute_command(EditorCommand::RenameNode {
+            node_id: skater_id,
+            old_name: "SkaterRoot".into(),
+            new_name: "AtomicSkater".into(),
+        });
+        assert!(app.open_scenes[app.active_scene_index].is_dirty);
+
+        // Virtual res:// path must fail loud and keep is_dirty = true
+        let err = app
+            .save_active_scene()
+            .expect_err("virtual res:// path must not pretend to save");
+        assert!(err.contains("res://"));
+        assert!(app.open_scenes[app.active_scene_index].is_dirty);
+
+        // Assign real filesystem path -> atomic write succeeds & clears is_dirty
+        app.open_scenes[app.active_scene_index].file_path =
+            Some(scene_file.to_string_lossy().into_owned());
+        let saved_path = app.save_active_scene().expect("atomic save must succeed");
+        assert_eq!(saved_path, scene_file);
+        assert!(!app.open_scenes[app.active_scene_index].is_dirty);
+
+        let disk_fscn = std::fs::read_to_string(&scene_file).expect("read saved fscn");
+        assert_eq!(disk_fscn, app.session.tree.active_scene.to_fscn_string());
+        let parsed = IrScene::from_fscn_str(&disk_fscn).expect("saved fscn must parse back");
+        assert!(parsed.nodes.values().any(|n| n.name == "AtomicSkater"));
+
+        // Pointing at a directory must fail loud and preserve dirty flag
+        app.open_scenes[app.active_scene_index].is_dirty = true;
+        app.open_scenes[app.active_scene_index].file_path =
+            Some(dir.to_string_lossy().into_owned());
+        assert!(app.save_active_scene().is_err());
+        assert!(app.open_scenes[app.active_scene_index].is_dirty);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn w13a_real_export_writes_bundle_bytes_and_fails_loud_on_io_error() {
+        let mut app = ForeplayEditorApp::new("RealExportTest");
+        app.populate_starter_scene();
+        let dir = std::env::temp_dir().join(format!(
+            "foreplay_w13a_real_export_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 1. Standalone FPCK archive writes real verifiable bytes to disk
+        let fpck_base = dir.join("release/GameDemo.x86_64");
+        app.export_modal_state.export_path = fpck_base.to_string_lossy().into_owned();
+        crate::modals::export_modal::run_real_export(&mut app, false);
+        let fpck_file = PathBuf::from(format!("{}.fpck", fpck_base.display()));
+        let bytes = std::fs::read(&fpck_file).expect("fpck file must exist on disk");
+        let unpacked =
+            foreplay_export::FpckArchive::unpack_bytes(&bytes).expect("written fpck must unpack");
+        assert!(unpacked.contains_key("scenes/main.fscn"));
+        assert!(unpacked.contains_key("scripts/main.gd"));
+
+        // 2. Full bundle export (ThreeJsWebProject needs no runner binary) writes real files
+        let web_dir = dir.join("threejs_bundle");
+        app.export_modal_state.selected_preset =
+            crate::modals::export_modal::ExportPlatformPreset::ThreeJsWebProject;
+        app.export_modal_state.export_path = web_dir.to_string_lossy().into_owned();
+        crate::modals::export_modal::run_real_export(&mut app, true);
+        assert!(
+            web_dir.join("game.fpck").exists(),
+            "full bundle export must write game.fpck to disk"
+        );
+        assert!(
+            web_dir.join("package.json").exists(),
+            "full bundle export must write package.json to disk"
+        );
+
+        // 3. Empty / invalid export path must fail loud with ERROR and never print fake success
+        app.export_modal_state.export_path = String::new();
+        crate::modals::export_modal::run_real_export(&mut app, true);
+        assert_eq!(app.export_modal_state.last_export_archive_bytes, 0);
+        assert!(
+            app.export_modal_state
+                .export_receipt_logs
+                .iter()
+                .any(|l| l.contains("ERROR"))
+        );
+        assert!(
+            !app.export_modal_state
+                .export_receipt_logs
+                .iter()
+                .any(|l| l.contains("written successfully"))
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn w13a_inspector_edit_buf_preserves_keystrokes_and_uses_rename_node() {
+        let mut app = ForeplayEditorApp::new("InspectorBufTest");
+        app.populate_starter_scene();
+        let node_id = NodeId::new(1, 1).unwrap();
+        app.selected_node = Some(node_id);
+
+        // Frame 1: user begins typing into Name buffer
+        {
+            let buf = app.inspector_edit_buf.buffer_mut(
+                node_id,
+                crate::tabs::inspector::INSPECTOR_NAME_KEY,
+                "SkaterRoot",
+            );
+            buf.push_str("_Pro");
+        }
+        // Frame 2: calling buffer_mut again with old scene value must NOT wipe typed text!
+        {
+            let buf = app.inspector_edit_buf.buffer_mut(
+                node_id,
+                crate::tabs::inspector::INSPECTOR_NAME_KEY,
+                "SkaterRoot",
+            );
+            assert_eq!(buf.as_str(), "SkaterRoot_Pro");
+            buf.push_str("99");
+        }
+        assert_eq!(
+            app.inspector_edit_buf
+                .get(node_id, crate::tabs::inspector::INSPECTOR_NAME_KEY),
+            Some("SkaterRoot_Pro99")
+        );
+
+        // Commit rename -> emits SINGLE EditorCommand::RenameNode (NOT RemoveNode+InsertNode)
+        let cmds_before = app.command_history_count;
+        assert!(crate::tabs::inspector::commit_buffered_node_rename(
+            &mut app, node_id
+        ));
+        assert_eq!(
+            app.command_history_count,
+            cmds_before + 1,
+            "rename must be a single EditorCommand::RenameNode"
+        );
+        assert_eq!(
+            app.session.tree.active_scene.nodes[&node_id].name,
+            "SkaterRoot_Pro99"
+        );
+        assert!(
+            app.console_logs
+                .back()
+                .is_some_and(|e| e.message.contains("Rename"))
+        );
+
+        // Single undo restores the original name cleanly
+        app.undo();
+        assert_eq!(
+            app.session.tree.active_scene.nodes[&node_id].name,
+            "SkaterRoot"
+        );
+
+        // Persistent String / NodePath / ResourcePath keys also preserve across frames
+        for key in ["label_text", "target_path", "mesh_res"] {
+            app.inspector_edit_buf
+                .buffer_mut(node_id, key, "initial")
+                .push_str("_edited");
+            assert_eq!(
+                app.inspector_edit_buf.buffer_mut(node_id, key, "initial"),
+                "initial_edited"
+            );
+        }
+    }
+
+    #[test]
+    fn w13a_node_model_rotation_and_coalesced_gizmo_drag() {
+        let mut app = ForeplayEditorApp::new("GizmoRotationTest");
+        let node_id = NodeId::new(1, 1).unwrap();
+        let mut props = BTreeMap::new();
+        props.insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        props.insert("rotation".into(), IrValue::Vec3([0.0, 1.0, 0.0]));
+        props.insert("scale".into(), IrValue::Vec3([1.0, 1.0, 1.0]));
+        let generic_node = IrNode {
+            id: node_id,
+            name: "GenericCube".into(),
+            class_name: "MeshInstance3D".into(),
+            parent: None,
+            instance_scene: None,
+            properties: props,
+            groups: Vec::new(),
+        };
+        app.execute_command(EditorCommand::InsertNode {
+            node: generic_node.clone(),
+        });
+
+        // 1. node_model_rotation must honor Vec3 and Quat rotation on generic nodes!
+        let rot_vec3 = crate::tabs::viewport_3d::node_model_rotation(&generic_node);
+        let expected_vec3 = bevy_math::Quat::from_euler(bevy_math::EulerRot::XYZ, 0.0, 1.0, 0.0);
+        assert!(
+            rot_vec3.abs_diff_eq(expected_vec3, 1e-5),
+            "generic MeshInstance3D Vec3 rotation must not be dropped to IDENTITY"
+        );
+
+        let mut quat_node = generic_node.clone();
+        let expected_quat = bevy_math::Quat::from_rotation_x(0.75);
+        quat_node
+            .properties
+            .insert("rotation".into(), IrValue::Quat(expected_quat.to_array()));
+        let rot_quat = crate::tabs::viewport_3d::node_model_rotation(&quat_node);
+        assert!(rot_quat.abs_diff_eq(expected_quat, 1e-5));
+
+        // 2. Gizmo drag locks axis and coalesces 60 frames into ONE EditorCommand on release
+        app.gizmo_mode = GizmoMode::Rotate;
+        let cmds_before = app.command_history_count;
+        crate::tabs::viewport_3d::begin_gizmo_drag(
+            &mut app,
+            node_id,
+            &generic_node,
+            crate::camera::GizmoAxis::Y,
+            egui::pos2(100.0, 100.0),
+        );
+        for _ in 0..60 {
+            crate::tabs::viewport_3d::update_gizmo_drag(&mut app, egui::vec2(2.0, 0.0));
+        }
+        assert_eq!(
+            app.command_history_count, cmds_before,
+            "dragging 60 frames must emit ZERO undo commands mid-drag"
+        );
+        assert_eq!(
+            app.gizmo_drag.as_ref().unwrap().axis,
+            crate::camera::GizmoAxis::Y,
+            "active gizmo axis must stay locked for the entire drag"
+        );
+        assert!(crate::tabs::viewport_3d::finish_gizmo_drag(&mut app));
+        assert_eq!(
+            app.command_history_count,
+            cmds_before + 1,
+            "drag release must emit exactly ONE coalesced EditorCommand"
+        );
+
+        // Single undo restores the exact pre-drag rotation
+        app.undo();
+        assert_eq!(
+            app.session.tree.active_scene.nodes[&node_id]
+                .properties
+                .get("rotation"),
+            Some(&IrValue::Vec3([0.0, 1.0, 0.0]))
+        );
+    }
+
+    #[test]
+    fn w13a_console_logs_ring_buffer_capped_at_4096() {
+        let mut app = ForeplayEditorApp::new("ConsoleCapTest");
+        for i in 0..5000usize {
+            app.log(LogLevel::Info, format!("entry-{i}"));
+        }
+        assert_eq!(
+            app.console_logs.len(),
+            crate::tabs::console::MAX_CONSOLE_LOGS
+        );
+        assert_eq!(
+            app.console_logs.back().map(|e| e.message.as_str()),
+            Some("entry-4999")
+        );
+        assert_eq!(
+            app.console_logs.front().map(|e| e.message.as_str()),
+            Some("entry-904")
+        );
+
+        // Giant SetProperty string must NOT dump full payload into console log
+        let node_id = NodeId::new(1, 1).unwrap();
+        app.execute_command(EditorCommand::InsertNode {
+            node: IrNode {
+                id: node_id,
+                name: "BigNode".into(),
+                class_name: "Node3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: Vec::new(),
+            },
+        });
+        let huge = "X".repeat(10_000);
+        app.execute_command(EditorCommand::SetProperty {
+            node_id,
+            key: "blob".into(),
+            old_value: None,
+            new_value: Some(IrValue::String(huge)),
+        });
+        let last_msg = &app.console_logs.back().unwrap().message;
+        assert!(
+            last_msg.len() < 256,
+            "console command summary must stay compact, got {} bytes",
+            last_msg.len()
+        );
+    }
+
+    #[test]
+    fn w13a_u32_max_tscn_import_no_panic_and_single_batch_undo() {
+        let mut app = ForeplayEditorApp::new("U32MaxImportTest");
+        let max_id = NodeId::new(u32::MAX, 1).unwrap();
+        app.execute_command(EditorCommand::InsertNode {
+            node: IrNode {
+                id: max_id,
+                name: "BoundaryNode".into(),
+                class_name: "Node3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: Vec::new(),
+            },
+        });
+
+        let tscn = r#"[gd_scene format=3]
+[node name="RootA" type="Node3D"]
+[node name="ChildB" type="MeshInstance3D" parent="RootA"]
+[node name="ChildC" type="Camera3D" parent="ChildB"]
+"#;
+        let cmds_before = app.command_history_count;
+        let imported = app.import_tscn_buffer(tscn);
+        assert_eq!(imported, 3);
+        assert_eq!(app.session.tree.active_scene.nodes.len(), 4);
+        assert_eq!(
+            app.command_history_count,
+            cmds_before + 1,
+            "tscn buffer import must emit ONE EditorCommand::Batch"
+        );
+
+        // Single undo removes ALL 3 imported nodes cleanly while keeping BoundaryNode!
+        app.undo();
+        assert_eq!(app.session.tree.active_scene.nodes.len(), 1);
+        assert!(app.session.tree.active_scene.nodes.contains_key(&max_id));
+    }
+
+    #[test]
+    fn w13a_viewport_signature_invariant_to_selection_and_idle_tick_and_real_state_hash() {
+        let mut app = ForeplayEditorApp::new("SigAndHashTest");
+        app.populate_starter_scene();
+        let id1 = NodeId::new(1, 1).unwrap();
+        let id2 = NodeId::new(2, 1).unwrap();
+
+        let sig_before = crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        app.selected_node = Some(id2);
+        let sig_after_select =
+            crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        assert_eq!(
+            sig_before, sig_after_select,
+            "changing selected_node must NOT invalidate viewport geometry signature"
+        );
+
+        app.session.verify_headless_ticks(5);
+        let sig_after_idle_tick =
+            crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        assert_eq!(
+            sig_before, sig_after_idle_tick,
+            "advancing idle tick_count must NOT invalidate viewport geometry signature"
+        );
+
+        // Real property edit DOES change both scene state_hash and viewport signature
+        let hash_before = compute_scene_state_hash(&app.session.tree.active_scene);
+        app.execute_command(EditorCommand::SetProperty {
+            node_id: id1,
+            key: "rotation".into(),
+            old_value: None,
+            new_value: Some(IrValue::Vec3([0.0, 1.25, 0.0])),
+        });
+        let hash_after = compute_scene_state_hash(&app.session.tree.active_scene);
+        let sig_after_edit =
+            crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        assert_ne!(
+            hash_before, hash_after,
+            "deterministic state_hash must change on property edit even when node count is unchanged"
+        );
+        assert_ne!(
+            sig_before, sig_after_edit,
+            "real rotation edit must invalidate viewport geometry signature"
+        );
+
+        // Debugger starts with honest empty history (no fabricated sine wave)
+        assert!(app.debugger_state.frame_history.is_empty());
+
+        // ScriptDockCache recomputes once across 50 idle calls
+        for _ in 0..50 {
+            let _ = app
+                .script_dock_cache
+                .refresh_lsp("res://scripts/skater_controller.gd", &app.script_buffer);
+            let _ = app.script_dock_cache.refresh_fscn(
+                app.active_scene_index,
+                app.scene_revision,
+                &app.session.tree.active_scene,
+            );
+        }
+        assert_eq!(app.script_dock_cache.lsp_recompute_count, 1);
+        assert_eq!(app.script_dock_cache.fscn_recompute_count, 1);
+    }
+
+    #[test]
+    fn w13a_pie_requests_repaint_when_running_and_not_paused() {
+        let mut app = ForeplayEditorApp::new("PieRepaintTest");
+        app.populate_starter_scene();
+        let ctx = egui::Context::default();
+        worldcraft::install_icons(&ctx);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let mut frame_step = 0u32;
+        let mut run_frame = |app: &mut ForeplayEditorApp| {
+            frame_step += 1;
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                time: Some(f64::from(frame_step) * 0.5),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| app.render_ui(ui));
+            out.textures_delta.clear();
+            let immediate = out
+                .viewport_output
+                .values()
+                .any(|v| v.repaint_delay.is_zero());
+            (immediate, ctx.repaint_causes())
+        };
+
+        // Settle initial egui layout passes while PIE is stopped
+        let mut idle_immediate = true;
+        let mut last_causes = Vec::new();
+        for _ in 0..8 {
+            let (imm, causes) = run_frame(&mut app);
+            idle_immediate = imm;
+            last_causes = causes;
+        }
+        assert!(
+            !idle_immediate,
+            "settled stopped editor should not force continuous repaint; causes={last_causes:?}"
+        );
+
+        // Running PIE must request immediate repaint every frame so PIE never freezes on idle cursor
+        app.pie_play();
+        let tick_before = app.session.tree.tick_count;
+        let (pie_immediate, pie_causes) = run_frame(&mut app);
+        assert!(
+            pie_immediate,
+            "running PIE must request immediate repaint every frame; causes={pie_causes:?}"
+        );
+        assert!(
+            app.session.tree.tick_count > tick_before,
+            "running PIE frame must advance simulation tick"
+        );
+
+        // Pausing PIE stops advancing ticks and stops forcing immediate repaint after settling
+        app.pie_pause();
+        let tick_paused = app.session.tree.tick_count;
+        let mut paused_immediate = true;
+        let mut paused_causes = Vec::new();
+        for _ in 0..5 {
+            let (imm, causes) = run_frame(&mut app);
+            paused_immediate = imm;
+            paused_causes = causes;
+        }
+        assert_eq!(app.session.tree.tick_count, tick_paused);
+        assert!(
+            !paused_immediate,
+            "paused PIE should not force continuous immediate repaint; causes={paused_causes:?}"
+        );
+    }
+
+    #[test]
+    fn bench_w13a_viewport_sig_and_script_dock_cache_before_vs_after() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let mut app = ForeplayEditorApp::new("W13ABench");
+        app.populate_starter_scene();
+        let node_ids: Vec<NodeId> = app
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .keys()
+            .copied()
+            .collect();
+
+        // 1. Selection-invariance viewport cache hit bench (BEFORE resync on selection vs AFTER cache hit)
+        let mut state =
+            crate::tabs::viewport_3d::Viewport3dResidentState::new(app.render_device.as_ref());
+        let iters_vp = 200u32;
+        let t0 = Instant::now();
+        for i in 0..iters_vp {
+            app.selected_node = Some(node_ids[i as usize % node_ids.len()]);
+            // BEFORE: selected_node was in compute_scene_signature, forcing full draw-item rebuild
+            state.last_scene_signature = 0;
+            let sig = crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+            state.last_scene_signature = sig;
+            let items: Vec<_> = app
+                .session
+                .tree
+                .active_scene
+                .nodes
+                .values()
+                .map(|n| crate::tabs::viewport_3d::resolve_node_hardware_draw_item(&app, n))
+                .collect();
+            black_box(items.len());
+        }
+        let vp_before_ns = t0.elapsed().as_nanos() as f64 / f64::from(iters_vp);
+
+        let initial_sig =
+            crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+        let t1 = Instant::now();
+        for i in 0..iters_vp {
+            app.selected_node = Some(node_ids[i as usize % node_ids.len()]);
+            let sig = crate::tabs::viewport_3d::Viewport3dResidentState::compute_scene_signature(&app);
+            debug_assert_eq!(sig, initial_sig);
+            black_box(sig);
+        }
+        let vp_after_ns = t1.elapsed().as_nanos() as f64 / f64::from(iters_vp);
+
+        // 2. Script dock idle frame bench: BEFORE (GdLspAnalyzer::new + analyze + complete + to_fscn_string) vs AFTER (ScriptDockCache)
+        let iters_script = 200u32;
+        let t2 = Instant::now();
+        for _ in 0..iters_script {
+            let lsp = foreplay_gdscript::GdLspAnalyzer::new();
+            let analysis = lsp.analyze_document(
+                "res://scripts/skater_controller.gd",
+                black_box(&app.script_buffer),
+            );
+            let comps = lsp.complete_at(black_box(&app.script_buffer), 1, 1);
+            let fscn = app.session.tree.active_scene.to_fscn_string();
+            black_box((analysis.symbols.len(), comps.len(), fscn.len()));
+        }
+        let script_before_ns = t2.elapsed().as_nanos() as f64 / f64::from(iters_script);
+
+        // Prime once
+        let _ = app
+            .script_dock_cache
+            .refresh_lsp("res://scripts/skater_controller.gd", &app.script_buffer);
+        let _ = app.script_dock_cache.refresh_fscn(
+            app.active_scene_index,
+            app.scene_revision,
+            &app.session.tree.active_scene,
+        );
+        let t3 = Instant::now();
+        for _ in 0..iters_script {
+            let (analysis, comps) = app.script_dock_cache.refresh_lsp(
+                "res://scripts/skater_controller.gd",
+                black_box(&app.script_buffer),
+            );
+            let sym_len = analysis.symbols.len();
+            let comp_len = comps.len();
+            let fscn_len = app
+                .script_dock_cache
+                .refresh_fscn(
+                    app.active_scene_index,
+                    app.scene_revision,
+                    &app.session.tree.active_scene,
+                )
+                .len();
+            black_box((sym_len, comp_len, fscn_len));
+        }
+        let script_after_ns = t3.elapsed().as_nanos() as f64 / f64::from(iters_script);
+
+        println!(
+            "W13A_BENCH viewport_select_resync: BEFORE={vp_before_ns:.1} ns/op AFTER={vp_after_ns:.1} ns/op speedup={:.2}x",
+            vp_before_ns / vp_after_ns.max(1.0)
+        );
+        println!(
+            "W13A_BENCH script_dock_idle_frame: BEFORE={script_before_ns:.1} ns/op AFTER={script_after_ns:.1} ns/op speedup={:.2}x",
+            script_before_ns / script_after_ns.max(1.0)
+        );
+        assert_eq!(app.script_dock_cache.lsp_recompute_count, 1);
+        assert_eq!(app.script_dock_cache.fscn_recompute_count, 1);
     }
 }

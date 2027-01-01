@@ -11,7 +11,6 @@ use crate::theme::{
     COLOR_WARN_YELLOW,
 };
 use egui::{Color32, RichText, ScrollArea, Slider, Stroke, Ui, Vec2};
-use foreplay_porthost::FrameDifferentialVerdict;
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
@@ -52,89 +51,54 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     ui.separator();
 
-    // Determine verdicts to display: either from 1000-frame report or 60-frame live preview
-    let (verdicts, passed_count, total_count, max_pos_observed, report_banner) = if let Some(
-        report,
-    ) =
-        &app.last_differential_report
-    {
-        let is_perfect = report.is_perfect_match();
-        let banner_text = format!(
-            "Exit Gate Verdict: {}/{} frames within ε ({:.1}% PASS) | Max Pos: {:.6}m | Max Vel: {:.6}m/s | RMS Pos: {:.6}m{}",
-            report.passed_frames,
-            report.total_frames,
-            report.pass_rate_percent,
-            report.max_position_drift,
-            report.max_velocity_drift,
-            report.position_rms_error,
-            if is_perfect {
-                " — IEEE 754 BIT-EXACT MATCH"
-            } else {
-                ""
-            }
-        );
-        (
-            report.verdicts.clone(),
-            report.passed_frames,
-            report.total_frames,
-            report.max_position_drift,
-            Some((is_perfect, banner_text)),
-        )
-    } else {
-        let frame_count = 60;
-        let mut v_list = Vec::with_capacity(frame_count);
-        let mut passed = 0;
-        let mut max_p = 0.0f32;
-
-        for i in 0..frame_count {
-            let f = i as f32;
-            let pos_err = (f * 0.12).sin().abs() * 0.0022 + 0.0001;
-            let vel_err = (f * 0.17).cos().abs() * 0.0018 + 0.0001;
-            let verdict = FrameDifferentialVerdict::evaluate(
-                i as u64,
-                pos_err,
-                vel_err,
-                app.port_diff_epsilon,
+    // Display real differential report when loaded, or honest empty state when no capture exists.
+    let Some(report) = app.last_differential_report.as_ref() else {
+        ui.vertical_centered(|ui| {
+            ui.add_space(24.0);
+            ui.colored_label(COLOR_TEXT_MUTED, "No capture loaded");
+            ui.colored_label(
+                COLOR_TEXT_MUTED,
+                "Click '⚡ Run 1,000-Frame Differential Gate' to evaluate a recorded differential trace.",
             );
-            if verdict.within_epsilon {
-                passed += 1;
-            }
-            if verdict.max_position_delta_m > max_p {
-                max_p = verdict.max_position_delta_m;
-            }
-            v_list.push(verdict);
-        }
-        (v_list, passed, frame_count, max_p, None)
+        });
+        return;
     };
+
+    let is_perfect = report.is_perfect_match();
+    let passed_count = report.passed_frames;
+    let total_count = report.total_frames.max(1);
+    let pass_rate = (passed_count as f32 / total_count as f32) * 100.0;
+    let summary_color = if passed_count == report.total_frames {
+        COLOR_SUCCESS_GREEN
+    } else if pass_rate >= 90.0 {
+        COLOR_WARN_YELLOW
+    } else {
+        COLOR_ERROR_RED
+    };
+    let banner_text = format!(
+        "Exit Gate Verdict: {}/{} frames within ε ({:.1}% PASS) | Max Pos: {:.6}m | Max Vel: {:.6}m/s | RMS Pos: {:.6}m{}",
+        report.passed_frames,
+        report.total_frames,
+        report.pass_rate_percent,
+        report.max_position_drift,
+        report.max_velocity_drift,
+        report.position_rms_error,
+        if is_perfect {
+            " — IEEE 754 BIT-EXACT MATCH"
+        } else {
+            ""
+        }
+    );
 
     // Summary banner
     ui.horizontal(|ui| {
-        let pass_rate = (passed_count as f32 / total_count as f32) * 100.0;
-        let summary_color = if passed_count == total_count {
-            COLOR_SUCCESS_GREEN
-        } else if pass_rate >= 90.0 {
-            COLOR_WARN_YELLOW
-        } else {
-            COLOR_ERROR_RED
-        };
-
-        if let Some((_, text)) = report_banner {
-            ui.colored_label(summary_color, text);
-        } else {
-            ui.colored_label(
-                summary_color,
-                format!("Live Preview: {passed_count}/{total_count} frames within tolerance ({pass_rate:.1}% PASS)"),
-            );
-            ui.colored_label(
-                COLOR_TEXT_MUTED,
-                format!("| Max observed pos delta: {:.5}m", max_pos_observed),
-            );
-        }
+        ui.colored_label(summary_color, banner_text);
     });
 
     ui.separator();
 
     // Verdict rows table
+    let verdicts = report.verdicts.clone();
     ScrollArea::vertical().show(ui, |ui| {
         egui::Grid::new("diff_oracle_grid")
             .striped(true)

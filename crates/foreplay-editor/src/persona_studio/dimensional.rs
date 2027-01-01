@@ -95,10 +95,11 @@ fn read<const WIDTH: usize>(
         .ok_or("Truncated dimensional basis")?
         .chunks_exact(stride)
         .map(|sample| {
-            std::array::from_fn(|index| {
-                let start = index * 4;
-                f32::from_le_bytes(sample[start..start + 4].try_into().unwrap())
-            })
+            let mut row = [0.0f32; WIDTH];
+            for (dst, bytes) in row.iter_mut().zip(sample.chunks_exact(4)) {
+                *dst = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            }
+            row
         })
         .collect::<Vec<_>>();
     if values.iter().flatten().all(|value| value.is_finite()) {
