@@ -148,7 +148,9 @@ impl Towers {
                 let p = self.far.from + Vec2::new((i as f32 + dice(1.0)) / 70.0, (j as f32 + dice(3.0)) / 70.0) * edge;
                 let steep = self.far.down(p.x, p.y).length();
                 let grows = crate::noise(Vec3::new(p.x / 16.0, 5.0, p.y / 16.0)) + 0.004 * p.y.max(0.0);
-                if p.length() < 24.0 || steep > 1.35 || grows + 0.3 * (dice(5.0) - 0.5) < 0.62 {
+                // None on what slides off the towers, and none before the camera that looks up at them from below.
+                let clear = p.length() < 24.0 || p.distance(Vec2::new(num("EYE_X", 9.0), num("EYE_Z", 26.0))) < 8.0;
+                if clear || steep > 1.35 || grows + 0.3 * (dice(5.0) - 0.5) < 0.62 {
                     continue;
                 }
                 all.push(Tree { at: Vec3::new(p.x, self.far.column(p.x, p.y).bed, p.y), size: 0.16 + 0.34 * dice(7.0) + 0.15 * smooth(20.0, 120.0, p.y), kind: (dice(9.0) * 997.0) as u32 });

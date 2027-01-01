@@ -118,11 +118,18 @@ impl Land for Place {
     }
 }
 
+/// By which code and which sines a kept mountain was grown: `film/same.c` rounds them the same everywhere, and a
+/// mountain from before it sends who falls somewhere else than on a computer that grows it afresh.
+fn grown_by() -> String {
+    let same = std::env::var("LD_PRELOAD").is_ok_and(|l| l.contains("same.so"));
+    format!("{:x}{}", foreplay_terrain::landform::cook_id(), if same { "_same" } else { "" })
+}
+
 /// An alpine kilometre of TerrainForge, kept in a file: growing it takes half a minute.
 fn mountain() -> Mountain {
     let (n, size) = (1024u32, num("SIZE", 700.0));
     let seed = num("SEED", 5.0) as u64;
-    let file = std::env::temp_dir().join(format!("ski_{seed}_{n}_{size}_{:x}.f32", foreplay_terrain::landform::cook_id()));
+    let file = std::env::temp_dir().join(format!("ski_{seed}_{n}_{size}_{}.f32", grown_by()));
     let rock: Vec<f32> = match std::fs::read(&file) {
         Ok(b) => b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect(),
         Err(_) => {
@@ -149,7 +156,7 @@ fn face() -> Mountain {
     use foreplay_terrain::HeightField;
     let (n, size) = (1024u32, num("SIZE", 340.0));
     let seed = num("SEED", 8.0);
-    let file = std::env::temp_dir().join(format!("face_{seed}_{n}_{size}_{:x}.f32", foreplay_terrain::landform::cook_id()));
+    let file = std::env::temp_dir().join(format!("face_{seed}_{n}_{size}_{}.f32", grown_by()));
     let cell = size / (n - 1) as f32;
     let rock: Vec<f32> = match std::fs::read(&file) {
         Ok(b) => b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect(),

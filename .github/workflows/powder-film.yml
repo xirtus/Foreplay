@@ -27,9 +27,6 @@ jobs:
     needs: pick
     runs-on: ubuntu-latest
     timeout-minutes: 350
-    env:
-      # Built like this a tumble lands where it lands on the computers the shots were chosen on.
-      CARGO_PROFILE_RELEASE_INCREMENTAL: "true"
     strategy:
       fail-fast: false
       # Others need machines too.

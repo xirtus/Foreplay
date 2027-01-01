@@ -11,15 +11,15 @@ shot=$1 out=$2 here=$(cd "$(dirname "$0")" && pwd)
 size=${SIZE:-1280x720} rays=${RAYS:-3} bin=${SKI_STILLS:-target/release/examples/ski_stills}
 forest="SEED=11 SIZE=1400 OPEN=6.5 LONG=130"
 # Into a hidden crack between rock towers, from the air and from the helmet. What takes longer than a runner works is
-# drawn in two halves, by one build of the program: another compiler (rust-toolchain.toml) lets them land elsewhere. Both name the length of
-# the whole, or the camera slows down at the end of the first.
-chasm="SLOW=99 FAST=1 FROM_Z=-3.5 SUN=-75 LIGHT=0.36"
+# drawn in two halves, by the same code. Both name the length of the whole, or the camera slows down at the end of the
+# first.
+chasm="SLOW=99 FAST=1 FROM_Z=-3.9 SUN=-75 LIGHT=0.36"
 eyes="VIEW=eyes RAW=1 MOST=14 GREY=0.32"
 trail="SEED=5 BEAT=1.7 FAST=7.5 CREW=3 AS=0 MORE=4 LIGHT=0.65 SUN=-20 HIGH=0.9 FILM=20,12,0.3,1.2 ALONG=9,-0.25,0.75,62"
 case $shot in
     backflip) set -- forest 8.1 115 $forest SEED=2 OPEN=12 JUMPS=1 AS=1 LIGHT=0.6 SUN=-50 HIGH=1.3 FILM=-90,10,0.45,0.6 ;;
     storm) set -- forest 1.3 120 $forest SEED=10 OPEN=8 CREW=3 FALLING=1.3 LIGHT=0.62 FILM=25,12,0.34,1.2 ;;
-    elk) set -- forest 1.2 125 $forest SEED=4 OPEN=10 CREW=3 HERD=30,7,0,3 LIGHT=0.85 FILM=-20,13,0.23,1.2 ;;
+    elk) set -- forest 1.5 125 $forest SEED=4 OPEN=10 CREW=3 HERD=30,7,0,3 LIGHT=0.85 FILM=-45,20,0.25,1.6 ;;
     carve) set -- carve 4.4 105 AS=1 LIGHT=0.55 FILM=20,14,0.42,0.6 ;;
     moguls) set -- moguls 2.0 120 CREW=3 LIGHT=0.5 FILM=20,13,0.36,0.8 ;;
     rollers) set -- rollers 1.9 105 CREW=4 AS=0 LIGHT=0.50 SUN=-70 HIGH=0.27 FILM=60,12,0.34,1.2 ;;
