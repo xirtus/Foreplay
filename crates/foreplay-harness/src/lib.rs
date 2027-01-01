@@ -39,7 +39,11 @@ pub use prover_10kx::{
     ACTION_LOOT_CLAIM, ACTION_MOVE_STEP, ACTION_TRADE_GOLD, AdversarialProver10kX, ProverEvent,
     ProverInvariantViolation, ProverSweepReport,
 };
-pub use rpc::HarnessRpcServer;
+pub use rpc::{
+    BoundedLine, HarnessRpcServer, MAX_COP_DIM, MAX_GDSCRIPT_TICKS, MAX_JSON_DEPTH,
+    MAX_POLY_SEGMENTS, MAX_RPC_LINE_BYTES, MAX_STEP_TICKS, MAX_WEDGE_WORKERS, RpcBudget,
+    read_bounded_rpc_line, serve_mcp_stdio,
+};
 pub use super_persona_mcp::SuperPersonaMcp;
 
 use foreplay_atlas::{
@@ -97,6 +101,7 @@ pub struct HarnessSession {
     pub cooked_geos: BTreeMap<String, GeoDetail>,
     pub last_cooked_geo_key: Option<String>,
     pub fhda_assets: BTreeMap<String, FhdaAsset>,
+    pub hot_reload_hosts: BTreeMap<String, foreplay_script::RustHotReloadHost>,
     undo_stack: Vec<EditorCommand>,
     redo_stack: Vec<EditorCommand>,
     undo_journal: Vec<SessionUndoKind>,
@@ -116,6 +121,7 @@ impl HarnessSession {
             cooked_geos: BTreeMap::new(),
             last_cooked_geo_key: None,
             fhda_assets: BTreeMap::new(),
+            hot_reload_hosts: BTreeMap::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             undo_journal: Vec::new(),
@@ -349,6 +355,18 @@ impl HarnessSession {
                 .unwrap_or_else(|_| label.as_bytes().to_vec()),
         );
         Ok((label, table, counts, digest))
+    }
+
+    /// Replaces the active scene wholesale and clears stale undo/redo journals so
+    /// subsequent `undo`/`redo` calls can never corrupt the newly loaded scene.
+    pub fn replace_active_scene(&mut self, scene: IrScene) {
+        self.tree.active_scene = scene;
+        self.tree.rebuild_world_from_ir();
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.undo_journal.clear();
+        self.redo_journal.clear();
+        self.glass_box_engine.history.clear();
     }
 
     /// Observe phase: export minimal semantic task context via `foreplay-atlas`.
