@@ -23,8 +23,11 @@
 //!
 //! Licensed under `MPL-2.0` as part of the Foreplay runtime substrate.
 
+#[cfg(test)]
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+#[cfg(test)]
+use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::{Component, Resource};
 use foreplay_abilities::{AbilitySystemComponent, GameplayTag};
@@ -535,15 +538,18 @@ pub struct DamageOutcome {
     pub collapse: Option<CollapseReport>,
 }
 
-/// Deterministic ordering key for max-stability Dijkstra priority queue.
+/// Deterministic ordering key for max-stability Dijkstra priority queue (reference oracle & bench).
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct StabilityNode {
     stability: f64,
     piece_id: u64,
 }
 
+#[cfg(test)]
 impl Eq for StabilityNode {}
 
+#[cfg(test)]
 impl Ord for StabilityNode {
     fn cmp(&self, other: &Self) -> Ordering {
         self.stability
@@ -552,6 +558,7 @@ impl Ord for StabilityNode {
     }
 }
 
+#[cfg(test)]
 impl PartialOrd for StabilityNode {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
@@ -569,6 +576,704 @@ impl PartialEq for CachedMinStability {
     }
 }
 
+const EMPTY_IDX: u32 = u32::MAX;
+const STABILITY_BUCKETS: usize = 26;
+
+/// Maps any valid stability in `0.0..=1.0` to its exact `0.04`-quantum Dial's bucket (`0..=25`).
+/// Because every material loss (`0.08`, `0.12`, `0.20`) is `>= 2` buckets wide, draining buckets
+/// from `25` down to `0` finalizes every node's bit-exact IEEE-754 max stability before it relaxes
+/// any outgoing neighbor.
+#[inline]
+fn stability_bucket(stab: f64) -> usize {
+    if stab <= 0.0 {
+        return 0;
+    }
+    let scaled = stab * 25.0 + 0.5;
+    if scaled >= 25.0 {
+        25
+    } else {
+        scaled as usize
+    }
+}
+
+#[inline]
+fn hash_snap_slot(slot: SnapSlot) -> usize {
+    let (tag, x, y, z): (u64, i32, i32, i32) = match slot {
+        SnapSlot::Floor(c) => (0, c.x, c.y, c.z),
+        SnapSlot::Wall { x, y, z, axis } => {
+            (if axis == EdgeAxis::AlongX { 1 } else { 2 }, x, y, z)
+        }
+        SnapSlot::CornerPillar { x, y, z } => (3, x, y, z),
+        SnapSlot::CenterPillar(c) => (4, c.x, c.y, c.z),
+        SnapSlot::Interior(c) => (5, c.x, c.y, c.z),
+        SnapSlot::Roof(c) => (6, c.x, c.y, c.z),
+    };
+    let mut h = (x as u32 as u64)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (y as u32 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ (z as u32 as u64).wrapping_mul(0x94D0_49BB_1331_11EB)
+        ^ tag.wrapping_mul(0x517C_C1B7_2722_0A95);
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 27;
+    h as usize
+}
+
+#[inline]
+fn hash_piece_id(id: u64) -> usize {
+    let mut h = id.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 27;
+    h as usize
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SlotTableEntry {
+    key: SnapSlot,
+    val: u32,
+}
+
+impl SlotTableEntry {
+    const EMPTY: Self = Self {
+        key: SnapSlot::Floor(GridCoord::new(0, 0, 0)),
+        val: EMPTY_IDX,
+    };
+}
+
+/// Zero-unsafe open-addressed hash table (`SnapSlot -> u32`) with backward-shift deletion.
+#[derive(Clone, Debug, Default)]
+struct SlotTable {
+    entries: Vec<SlotTableEntry>,
+    len: usize,
+}
+
+impl SlotTable {
+    fn clear(&mut self) {
+        for e in &mut self.entries {
+            e.val = EMPTY_IDX;
+        }
+        self.len = 0;
+    }
+
+    fn reserve_for(&mut self, needed: usize) {
+        let min_cap = (needed.saturating_mul(2).saturating_add(2))
+            .next_power_of_two()
+            .max(16);
+        if self.entries.len() < min_cap {
+            self.rehash(min_cap);
+        }
+    }
+
+    fn rehash(&mut self, new_cap: usize) {
+        let cap = new_cap.next_power_of_two().max(16);
+        let mask = cap - 1;
+        let mut next = vec![SlotTableEntry::EMPTY; cap];
+        for entry in &self.entries {
+            if entry.val == EMPTY_IDX {
+                continue;
+            }
+            let mut pos = hash_snap_slot(entry.key) & mask;
+            while next[pos].val != EMPTY_IDX {
+                pos = (pos + 1) & mask;
+            }
+            next[pos] = *entry;
+        }
+        self.entries = next;
+    }
+
+    #[inline]
+    fn get(&self, key: SnapSlot) -> Option<u32> {
+        let cap = self.entries.len();
+        if cap == 0 {
+            return None;
+        }
+        let mask = cap - 1;
+        let mut pos = hash_snap_slot(key) & mask;
+        loop {
+            let e = self.entries[pos];
+            if e.val == EMPTY_IDX {
+                return None;
+            }
+            if e.key == key {
+                return Some(e.val);
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, key: SnapSlot, val: u32) {
+        if (self.len + 1) * 2 >= self.entries.len() {
+            let new_cap = (self.entries.len() * 2).max(16);
+            self.rehash(new_cap);
+        }
+        let mask = self.entries.len() - 1;
+        let mut pos = hash_snap_slot(key) & mask;
+        loop {
+            let e = &mut self.entries[pos];
+            if e.val == EMPTY_IDX {
+                e.key = key;
+                e.val = val;
+                self.len += 1;
+                return;
+            }
+            if e.key == key {
+                e.val = val;
+                return;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn remove(&mut self, key: SnapSlot) -> Option<u32> {
+        let cap = self.entries.len();
+        if cap == 0 {
+            return None;
+        }
+        let mask = cap - 1;
+        let mut pos = hash_snap_slot(key) & mask;
+        loop {
+            let e = self.entries[pos];
+            if e.val == EMPTY_IDX {
+                return None;
+            }
+            if e.key == key {
+                break;
+            }
+            pos = (pos + 1) & mask;
+        }
+        let removed = self.entries[pos].val;
+        self.len -= 1;
+        let mut empty = pos;
+        let mut next = (pos + 1) & mask;
+        while self.entries[next].val != EMPTY_IDX {
+            let ideal = hash_snap_slot(self.entries[next].key) & mask;
+            if (empty.wrapping_sub(ideal) & mask) < (next.wrapping_sub(ideal) & mask) {
+                self.entries[empty] = self.entries[next];
+                empty = next;
+            }
+            next = (next + 1) & mask;
+        }
+        self.entries[empty].val = EMPTY_IDX;
+        Some(removed)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct IdTableEntry {
+    key: u64,
+    val: u32,
+}
+
+impl IdTableEntry {
+    const EMPTY: Self = Self {
+        key: 0,
+        val: EMPTY_IDX,
+    };
+}
+
+/// Zero-unsafe open-addressed hash table (`piece_id -> u32`) with backward-shift deletion.
+#[derive(Clone, Debug, Default)]
+struct IdTable {
+    entries: Vec<IdTableEntry>,
+    len: usize,
+}
+
+impl IdTable {
+    fn clear(&mut self) {
+        for e in &mut self.entries {
+            e.val = EMPTY_IDX;
+        }
+        self.len = 0;
+    }
+
+    fn reserve_for(&mut self, needed: usize) {
+        let min_cap = (needed.saturating_mul(2).saturating_add(2))
+            .next_power_of_two()
+            .max(16);
+        if self.entries.len() < min_cap {
+            self.rehash(min_cap);
+        }
+    }
+
+    fn rehash(&mut self, new_cap: usize) {
+        let cap = new_cap.next_power_of_two().max(16);
+        let mask = cap - 1;
+        let mut next = vec![IdTableEntry::EMPTY; cap];
+        for entry in &self.entries {
+            if entry.val == EMPTY_IDX {
+                continue;
+            }
+            let mut pos = hash_piece_id(entry.key) & mask;
+            while next[pos].val != EMPTY_IDX {
+                pos = (pos + 1) & mask;
+            }
+            next[pos] = *entry;
+        }
+        self.entries = next;
+    }
+
+    #[inline]
+    fn get(&self, key: u64) -> Option<u32> {
+        let cap = self.entries.len();
+        if cap == 0 {
+            return None;
+        }
+        let mask = cap - 1;
+        let mut pos = hash_piece_id(key) & mask;
+        loop {
+            let e = self.entries[pos];
+            if e.val == EMPTY_IDX {
+                return None;
+            }
+            if e.key == key {
+                return Some(e.val);
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, key: u64, val: u32) {
+        if (self.len + 1) * 2 >= self.entries.len() {
+            let new_cap = (self.entries.len() * 2).max(16);
+            self.rehash(new_cap);
+        }
+        let mask = self.entries.len() - 1;
+        let mut pos = hash_piece_id(key) & mask;
+        loop {
+            let e = &mut self.entries[pos];
+            if e.val == EMPTY_IDX {
+                e.key = key;
+                e.val = val;
+                self.len += 1;
+                return;
+            }
+            if e.key == key {
+                e.val = val;
+                return;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn remove(&mut self, key: u64) -> Option<u32> {
+        let cap = self.entries.len();
+        if cap == 0 {
+            return None;
+        }
+        let mask = cap - 1;
+        let mut pos = hash_piece_id(key) & mask;
+        loop {
+            let e = self.entries[pos];
+            if e.val == EMPTY_IDX {
+                return None;
+            }
+            if e.key == key {
+                break;
+            }
+            pos = (pos + 1) & mask;
+        }
+        let removed = self.entries[pos].val;
+        self.len -= 1;
+        let mut empty = pos;
+        let mut next = (pos + 1) & mask;
+        while self.entries[next].val != EMPTY_IDX {
+            let ideal = hash_piece_id(self.entries[next].key) & mask;
+            if (empty.wrapping_sub(ideal) & mask) < (next.wrapping_sub(ideal) & mask) {
+                self.entries[empty] = self.entries[next];
+                empty = next;
+            }
+            next = (next + 1) & mask;
+        }
+        self.entries[empty].val = EMPTY_IDX;
+        Some(removed)
+    }
+}
+
+/// Inline fixed-capacity neighbor list (exact lattice bounds: max out-degree 17, max in-degree 19).
+#[derive(Clone, Copy, Debug)]
+struct FixedAdj<const CAP: usize> {
+    len: u8,
+    items: [u32; CAP],
+}
+
+impl<const CAP: usize> Default for FixedAdj<CAP> {
+    fn default() -> Self {
+        Self {
+            len: 0,
+            items: [0; CAP],
+        }
+    }
+}
+
+impl<const CAP: usize> FixedAdj<CAP> {
+    #[inline]
+    fn as_slice(&self) -> &[u32] {
+        &self.items[..usize::from(self.len)]
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    fn push_unique(&mut self, v: u32) {
+        let len = usize::from(self.len);
+        for &existing in &self.items[..len] {
+            if existing == v {
+                return;
+            }
+        }
+        if len < CAP {
+            self.items[len] = v;
+            self.len += 1;
+        }
+    }
+
+    #[inline]
+    fn remove_val(&mut self, v: u32) {
+        let len = usize::from(self.len);
+        for i in 0..len {
+            if self.items[i] == v {
+                self.items[i] = self.items[len - 1];
+                self.len -= 1;
+                return;
+            }
+        }
+    }
+
+    #[inline]
+    fn replace_val(&mut self, old: u32, new_val: u32) {
+        let len = usize::from(self.len);
+        for slot in &mut self.items[..len] {
+            if *slot == old {
+                *slot = new_val;
+                return;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DensePieceNode {
+    piece_id: u64,
+    stability: f64,
+    slot: SnapSlot,
+    kind: BuildPieceKind,
+    material: BuildMaterial,
+    is_grounded: bool,
+}
+
+/// Non-serialized dense slab, inline adjacency, and reusable Dial's-bucket scratch for
+/// [`BuildGridGraph`]. Always compares equal so `PartialEq` ignores transient caches after serde.
+#[derive(Clone, Debug)]
+struct StabilityCache {
+    synced: bool,
+    nodes: Vec<DensePieceNode>,
+    outgoing: Vec<FixedAdj<18>>,
+    incoming: Vec<FixedAdj<20>>,
+    slot_to_idx: SlotTable,
+    id_to_idx: IdTable,
+    scratch_best: Vec<f64>,
+    seen_gen: Vec<u32>,
+    gen_counter: u32,
+    cone_buf: Vec<u32>,
+    buckets: [Vec<u32>; STABILITY_BUCKETS],
+}
+
+impl Default for StabilityCache {
+    fn default() -> Self {
+        Self {
+            synced: false,
+            nodes: Vec::new(),
+            outgoing: Vec::new(),
+            incoming: Vec::new(),
+            slot_to_idx: SlotTable::default(),
+            id_to_idx: IdTable::default(),
+            scratch_best: Vec::new(),
+            seen_gen: Vec::new(),
+            gen_counter: 0,
+            cone_buf: Vec::new(),
+            buckets: std::array::from_fn(|_| Vec::new()),
+        }
+    }
+}
+
+impl PartialEq for StabilityCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl StabilityCache {
+    fn new_empty_synced() -> Self {
+        Self {
+            synced: true,
+            ..Self::default()
+        }
+    }
+
+    fn clear_for_rebuild(&mut self, expected_len: usize) {
+        self.nodes.clear();
+        self.outgoing.clear();
+        self.incoming.clear();
+        self.nodes.reserve(expected_len);
+        self.outgoing.reserve(expected_len);
+        self.incoming.reserve(expected_len);
+        self.slot_to_idx.clear();
+        self.id_to_idx.clear();
+        self.slot_to_idx.reserve_for(expected_len);
+        self.id_to_idx.reserve_for(expected_len);
+    }
+
+    fn rebuild_from_pieces(&mut self, pieces: &BTreeMap<u64, BuildPiece>) {
+        self.clear_for_rebuild(pieces.len());
+        for (&id, piece) in pieces {
+            let idx = self.nodes.len() as u32;
+            self.nodes.push(DensePieceNode {
+                piece_id: id,
+                stability: piece.stability,
+                slot: piece.slot,
+                kind: piece.kind,
+                material: piece.material,
+                is_grounded: piece.is_grounded,
+            });
+            self.outgoing.push(FixedAdj::default());
+            self.incoming.push(FixedAdj::default());
+            self.slot_to_idx.insert(piece.slot, idx);
+            self.id_to_idx.insert(id, idx);
+        }
+
+        // Wire directed support edges in O(V) via O(1) slot hash probes.
+        let n = self.nodes.len();
+        for sup_idx in 0..n {
+            let sup_node = self.nodes[sup_idx];
+            let sup_u32 = sup_idx as u32;
+            BuildGridGraph::for_each_supported_slot(sup_node.slot, sup_node.kind, |dep_slot| {
+                let Some(dep_u32) = self.slot_to_idx.get(dep_slot) else {
+                    return;
+                };
+                if dep_u32 == sup_u32 {
+                    return;
+                }
+                let dep_node = self.nodes[dep_u32 as usize];
+                if !dep_node.is_grounded
+                    && BuildGridGraph::can_support_meta(
+                        sup_node.slot,
+                        sup_node.kind,
+                        dep_node.slot,
+                        dep_node.kind,
+                    )
+                {
+                    self.outgoing[sup_idx].push_unique(dep_u32);
+                    self.incoming[dep_u32 as usize].push_unique(sup_u32);
+                }
+            });
+        }
+        self.synced = true;
+    }
+
+    fn insert_node_with_supporters(
+        &mut self,
+        node: DensePieceNode,
+        supporters: &FixedAdj<20>,
+    ) -> u32 {
+        let idx = self.nodes.len() as u32;
+        let idx_usize = self.nodes.len();
+        self.nodes.push(node);
+        self.outgoing.push(FixedAdj::default());
+        self.incoming.push(*supporters);
+        self.slot_to_idx.insert(node.slot, idx);
+        self.id_to_idx.insert(node.piece_id, idx);
+
+        for &sup_u32 in supporters.as_slice() {
+            self.outgoing[sup_u32 as usize].push_unique(idx);
+        }
+
+        BuildGridGraph::for_each_supported_slot(node.slot, node.kind, |dep_slot| {
+            let Some(dep_u32) = self.slot_to_idx.get(dep_slot) else {
+                return;
+            };
+            if dep_u32 == idx {
+                return;
+            }
+            let dep_node = self.nodes[dep_u32 as usize];
+            if !dep_node.is_grounded
+                && BuildGridGraph::can_support_meta(
+                    node.slot,
+                    node.kind,
+                    dep_node.slot,
+                    dep_node.kind,
+                )
+            {
+                self.outgoing[idx_usize].push_unique(dep_u32);
+                self.incoming[dep_u32 as usize].push_unique(idx);
+            }
+        });
+        idx
+    }
+
+    fn remove_node(&mut self, idx: u32) {
+        let idx_usize = idx as usize;
+        let removed = self.nodes[idx_usize];
+        self.slot_to_idx.remove(removed.slot);
+        self.id_to_idx.remove(removed.piece_id);
+
+        let out_copy = self.outgoing[idx_usize];
+        for &dep in out_copy.as_slice() {
+            self.incoming[dep as usize].remove_val(idx);
+        }
+        let in_copy = self.incoming[idx_usize];
+        for &sup in in_copy.as_slice() {
+            self.outgoing[sup as usize].remove_val(idx);
+        }
+
+        let last = (self.nodes.len() - 1) as u32;
+        if idx == last {
+            self.nodes.pop();
+            self.outgoing.pop();
+            self.incoming.pop();
+            return;
+        }
+
+        self.nodes.swap_remove(idx_usize);
+        self.outgoing.swap_remove(idx_usize);
+        self.incoming.swap_remove(idx_usize);
+
+        let moved = self.nodes[idx_usize];
+        self.slot_to_idx.insert(moved.slot, idx);
+        self.id_to_idx.insert(moved.piece_id, idx);
+
+        let moved_out = self.outgoing[idx_usize];
+        for &dep in moved_out.as_slice() {
+            self.incoming[dep as usize].replace_val(last, idx);
+        }
+        let moved_in = self.incoming[idx_usize];
+        for &sup in moved_in.as_slice() {
+            self.outgoing[sup as usize].replace_val(last, idx);
+        }
+    }
+
+    #[inline]
+    fn reserve_two_gens(&mut self) -> (u32, u32) {
+        let n = self.nodes.len();
+        if self.seen_gen.len() < n {
+            self.seen_gen.resize(n, 0);
+        }
+        if self.gen_counter >= u32::MAX - 4 {
+            self.seen_gen.fill(0);
+            self.gen_counter = 0;
+        }
+        let g1 = self.gen_counter + 1;
+        let g2 = self.gen_counter + 2;
+        self.gen_counter += 2;
+        (g1, g2)
+    }
+
+    fn solve_full_dense(&mut self, min_stability: f64) {
+        let n = self.nodes.len();
+        self.scratch_best.clear();
+        self.scratch_best.resize(n, 0.0);
+        for bucket in &mut self.buckets {
+            bucket.clear();
+        }
+        let (done_gen, _) = self.reserve_two_gens();
+
+        for (i, node) in self.nodes.iter().enumerate() {
+            if node.is_grounded {
+                self.scratch_best[i] = 1.0;
+                self.buckets[25].push(i as u32);
+            }
+        }
+
+        for b in (0..STABILITY_BUCKETS).rev() {
+            while let Some(u_u32) = self.buckets[b].pop() {
+                let u = u_u32 as usize;
+                if self.seen_gen[u] == done_gen {
+                    continue;
+                }
+                self.seen_gen[u] = done_gen;
+                let stab = self.scratch_best[u];
+                if stab < min_stability {
+                    continue;
+                }
+                let out = self.outgoing[u];
+                for &dep_u32 in out.as_slice() {
+                    let dep = dep_u32 as usize;
+                    let dep_node = self.nodes[dep];
+                    if dep_node.is_grounded {
+                        continue;
+                    }
+                    let next = (stab - dep_node.material.stability_loss()).max(0.0);
+                    if next > self.scratch_best[dep] {
+                        self.scratch_best[dep] = next;
+                        if next >= min_stability {
+                            self.buckets[stability_bucket(next)].push(dep_u32);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn solve_full_readonly(&self, min_stability: f64) -> BTreeMap<u64, f64> {
+        let n = self.nodes.len();
+        let mut best = vec![0.0_f64; n];
+        let mut done = vec![false; n];
+        let mut buckets: [Vec<u32>; STABILITY_BUCKETS] = std::array::from_fn(|_| Vec::new());
+
+        for (i, node) in self.nodes.iter().enumerate() {
+            if node.is_grounded {
+                best[i] = 1.0;
+                buckets[25].push(i as u32);
+            }
+        }
+
+        for b in (0..STABILITY_BUCKETS).rev() {
+            while let Some(u_u32) = buckets[b].pop() {
+                let u = u_u32 as usize;
+                if done[u] {
+                    continue;
+                }
+                done[u] = true;
+                let stab = best[u];
+                if stab < min_stability {
+                    continue;
+                }
+                let out = self.outgoing[u];
+                for &dep_u32 in out.as_slice() {
+                    let dep = dep_u32 as usize;
+                    let dep_node = self.nodes[dep];
+                    if dep_node.is_grounded {
+                        continue;
+                    }
+                    let next = (stab - dep_node.material.stability_loss()).max(0.0);
+                    if next > best[dep] {
+                        best[dep] = next;
+                        if next >= min_stability {
+                            buckets[stability_bucket(next)].push(dep_u32);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut map = BTreeMap::new();
+        for (i, &stab) in best.iter().enumerate() {
+            if stab > 0.0 {
+                map.insert(self.nodes[i].piece_id, stab);
+            }
+        }
+        map
+    }
+}
+
 /// Valheim/Rust-style modular snap base-building graph with deterministic BFS/Dijkstra stability.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuildGridGraph {
@@ -578,6 +1283,8 @@ pub struct BuildGridGraph {
     slot_index: BTreeMap<SnapSlot, u64>,
     #[serde(skip)]
     last_min_stability: CachedMinStability,
+    #[serde(skip)]
+    cache: StabilityCache,
 }
 
 impl Default for BuildGridGraph {
@@ -603,7 +1310,25 @@ impl BuildGridGraph {
             pieces: BTreeMap::new(),
             slot_index: BTreeMap::new(),
             last_min_stability: CachedMinStability(Some(min_stab)),
+            cache: StabilityCache::new_empty_synced(),
         }
+    }
+
+    #[inline]
+    fn is_topology_synced(&self) -> bool {
+        self.cache.synced && self.cache.nodes.len() == self.pieces.len()
+    }
+
+    #[inline]
+    fn ensure_topology_synced(&mut self) {
+        if !self.is_topology_synced() {
+            self.cache.rebuild_from_pieces(&self.pieces);
+        }
+    }
+
+    #[inline]
+    fn is_stability_synced(&self) -> bool {
+        self.is_topology_synced() && self.last_min_stability.0 == Some(self.config.min_stability)
     }
 
     /// Returns the number of intact pieces currently in the graph.
@@ -701,14 +1426,53 @@ impl BuildGridGraph {
                 slot: req.slot,
             });
         }
-        if let Some(&occupant) = self.slot_index.get(&req.slot) {
-            return Err(BuildingSurvivalError::SlotOccupied(req.slot, occupant));
+        self.ensure_topology_synced();
+        if let Some(occ_idx) = self.cache.slot_to_idx.get(req.slot) {
+            return Err(BuildingSurvivalError::SlotOccupied(
+                req.slot,
+                self.cache.nodes[occ_idx as usize].piece_id,
+            ));
         }
         if req.kind == BuildPieceKind::Foundation
             && self.config.require_foundation_grounded
             && !req.is_grounded
         {
             return Err(BuildingSurvivalError::FoundationRequiresGround);
+        }
+
+        let min_req = self.config.min_stability;
+        let mut supporters = FixedAdj::<20>::default();
+        let (has_support, initial_stability) = if req.is_grounded {
+            (true, 1.0)
+        } else {
+            let mut supported = false;
+            let mut best_stab = 0.0_f64;
+            let loss = req.material.stability_loss();
+            Self::for_each_supporter_slot(req.slot, req.kind, |sup_slot| {
+                let Some(sup_u32) = self.cache.slot_to_idx.get(sup_slot) else {
+                    return;
+                };
+                let sup_node = self.cache.nodes[sup_u32 as usize];
+                if Self::can_support_meta(sup_node.slot, sup_node.kind, req.slot, req.kind) {
+                    supported = true;
+                    supporters.push_unique(sup_u32);
+                    if sup_node.stability >= min_req {
+                        best_stab = best_stab.max((sup_node.stability - loss).max(0.0));
+                    }
+                }
+            });
+            (supported, best_stab)
+        };
+        if !has_support {
+            return Err(BuildingSurvivalError::UnsupportedPlacement(req.slot));
+        }
+
+        let stability_synced = self.last_min_stability.0 == Some(min_req);
+        if stability_synced && initial_stability < min_req {
+            return Err(BuildingSurvivalError::InsufficientStability {
+                computed: initial_stability,
+                min_required: min_req,
+            });
         }
 
         let build_cost = req.build_cost.unwrap_or_else(|| {
@@ -726,62 +1490,43 @@ impl BuildGridGraph {
             slot: req.slot,
             facing: req.facing,
             is_grounded: req.is_grounded,
-            stability: 0.0,
+            stability: if stability_synced {
+                initial_stability
+            } else {
+                0.0
+            },
             hp: max_hp,
             max_hp,
             build_cost,
         };
-
-        let (has_support, initial_stability) = if candidate.is_grounded {
-            (true, 1.0)
-        } else {
-            let mut supported = false;
-            let mut best_stab = 0.0_f64;
-            let loss = candidate.material.stability_loss();
-            Self::for_each_supporter_slot(candidate.slot, candidate.kind, |sup_slot| {
-                if let Some(&sup_id) = self.slot_index.get(&sup_slot)
-                    && let Some(supporter) = self.pieces.get(&sup_id)
-                    && Self::can_support(supporter, &candidate)
-                {
-                    supported = true;
-                    if supporter.stability >= self.config.min_stability {
-                        best_stab = best_stab.max((supporter.stability - loss).max(0.0));
-                    }
-                }
-            });
-            (supported, best_stab)
+        let dense_node = DensePieceNode {
+            piece_id: id,
+            stability: candidate.stability,
+            slot: candidate.slot,
+            kind: candidate.kind,
+            material: candidate.material,
+            is_grounded: candidate.is_grounded,
         };
-        if !has_support {
-            return Err(BuildingSurvivalError::UnsupportedPlacement(req.slot));
-        }
-
-        let min_req = self.config.min_stability;
-        if self.last_min_stability.0 == Some(min_req) {
-            if initial_stability < min_req {
-                return Err(BuildingSurvivalError::InsufficientStability {
-                    computed: initial_stability,
-                    min_required: min_req,
-                });
-            }
-            let mut new_piece = candidate;
-            new_piece.stability = initial_stability;
-            self.next_piece_id += 1;
-            self.slot_index.insert(new_piece.slot, id);
-            self.pieces.insert(id, new_piece);
-            self.propagate_stability_from(id, initial_stability);
-            return Ok(id);
-        }
 
         self.next_piece_id += 1;
         self.slot_index.insert(candidate.slot, id);
         self.pieces.insert(id, candidate);
+        let new_idx = self
+            .cache
+            .insert_node_with_supporters(dense_node, &supporters);
 
-        let stability_map = self.solve_stability_map();
-        let computed = stability_map.get(&id).copied().unwrap_or(0.0);
+        if stability_synced {
+            self.propagate_stability_from_dense(new_idx);
+            return Ok(id);
+        }
+
+        self.cache.solve_full_dense(min_req);
+        let computed = self.cache.scratch_best[new_idx as usize];
         if computed < min_req {
             // Roll back placement atomically if the piece lacks structural integrity.
             self.pieces.remove(&id);
             self.slot_index.remove(&req.slot);
+            self.cache.remove_node(new_idx);
             self.next_piece_id -= 1;
             return Err(BuildingSurvivalError::InsufficientStability {
                 computed,
@@ -789,9 +1534,17 @@ impl BuildGridGraph {
             });
         }
 
-        for (pid, stab) in stability_map {
-            if let Some(piece) = self.pieces.get_mut(&pid) {
-                piece.stability = stab;
+        for (node, &stab) in self
+            .cache
+            .nodes
+            .iter_mut()
+            .zip(self.cache.scratch_best.iter())
+        {
+            if stab > 0.0 && stab.to_bits() != node.stability.to_bits() {
+                node.stability = stab;
+                if let Some(piece) = self.pieces.get_mut(&node.piece_id) {
+                    piece.stability = stab;
+                }
             }
         }
         self.last_min_stability = CachedMinStability(Some(min_req));
@@ -971,6 +1724,36 @@ impl BuildGridGraph {
             item_id: target_material.default_resource_id().to_string(),
             quantity: piece.kind.default_cost_units(),
         }];
+
+        if self.is_topology_synced()
+            && let Some(idx) = self.cache.id_to_idx.get(piece_id)
+        {
+            let idx_usize = idx as usize;
+            self.cache.nodes[idx_usize].material = target_material;
+            if self.last_min_stability.0 == Some(self.config.min_stability) {
+                if !self.cache.nodes[idx_usize].is_grounded {
+                    let min_stability = self.config.min_stability;
+                    let new_loss = target_material.stability_loss();
+                    let mut best_stab = self.cache.nodes[idx_usize].stability;
+                    let inc = self.cache.incoming[idx_usize];
+                    for &sup_u32 in inc.as_slice() {
+                        let sup_stab = self.cache.nodes[sup_u32 as usize].stability;
+                        if sup_stab >= min_stability {
+                            best_stab = best_stab.max((sup_stab - new_loss).max(0.0));
+                        }
+                    }
+                    if best_stab > self.cache.nodes[idx_usize].stability {
+                        self.cache.nodes[idx_usize].stability = best_stab;
+                        if let Some(p) = self.pieces.get_mut(&piece_id) {
+                            p.stability = best_stab;
+                        }
+                        self.propagate_stability_from_dense(idx);
+                    }
+                }
+                return Ok(target_material);
+            }
+        }
+
         let _ = self.recompute_stability();
         Ok(target_material)
     }
@@ -1012,6 +1795,7 @@ impl BuildGridGraph {
         &mut self,
         piece_id: u64,
     ) -> Result<CollapseReport, BuildingSurvivalError> {
+        let was_synced = self.is_stability_synced();
         let removed = self
             .pieces
             .remove(&piece_id)
@@ -1032,8 +1816,177 @@ impl BuildGridGraph {
             salvage,
         });
 
-        let cascade = self.recompute_stability();
-        report.collapsed_pieces.extend(cascade.collapsed_pieces);
+        if !was_synced {
+            self.cache.synced = false;
+            let cascade = self.recompute_stability();
+            report.collapsed_pieces.extend(cascade.collapsed_pieces);
+            report.total_salvage = Self::aggregate_salvage(&report.collapsed_pieces);
+            return Ok(report);
+        }
+
+        let Some(p_idx) = self.cache.id_to_idx.get(piece_id) else {
+            self.cache.synced = false;
+            let cascade = self.recompute_stability();
+            report.collapsed_pieces.extend(cascade.collapsed_pieces);
+            report.total_salvage = Self::aggregate_salvage(&report.collapsed_pieces);
+            return Ok(report);
+        };
+
+        let mut initial_deps = self.cache.outgoing[p_idx as usize];
+        let last_idx = (self.cache.nodes.len() - 1) as u32;
+        self.cache.remove_node(p_idx);
+        if p_idx != last_idx {
+            initial_deps.replace_val(last_idx, p_idx);
+        }
+
+        if initial_deps.is_empty() {
+            report.total_salvage = Self::aggregate_salvage(&report.collapsed_pieces);
+            return Ok(report);
+        }
+
+        // Collect only the non-grounded forward cone reachable from the removed piece.
+        let (cone_gen, done_gen) = self.cache.reserve_two_gens();
+        self.cache.cone_buf.clear();
+        for &dep_u32 in initial_deps.as_slice() {
+            let dep = dep_u32 as usize;
+            if !self.cache.nodes[dep].is_grounded && self.cache.seen_gen[dep] != cone_gen {
+                self.cache.seen_gen[dep] = cone_gen;
+                self.cache.cone_buf.push(dep_u32);
+            }
+        }
+
+        let half_n = self.cache.nodes.len() / 2;
+        let mut head = 0usize;
+        let mut use_full_solve = false;
+        while head < self.cache.cone_buf.len() {
+            if self.cache.cone_buf.len() > half_n && self.cache.cone_buf.len() > 64 {
+                use_full_solve = true;
+                break;
+            }
+            let u = self.cache.cone_buf[head] as usize;
+            head += 1;
+            let out = self.cache.outgoing[u];
+            for &dep_u32 in out.as_slice() {
+                let dep = dep_u32 as usize;
+                if !self.cache.nodes[dep].is_grounded && self.cache.seen_gen[dep] != cone_gen {
+                    self.cache.seen_gen[dep] = cone_gen;
+                    self.cache.cone_buf.push(dep_u32);
+                }
+            }
+        }
+
+        if use_full_solve {
+            let cascade = self.recompute_stability();
+            report.collapsed_pieces.extend(cascade.collapsed_pieces);
+            report.total_salvage = Self::aggregate_salvage(&report.collapsed_pieces);
+            return Ok(report);
+        }
+
+        if self.cache.cone_buf.is_empty() {
+            report.total_salvage = Self::aggregate_salvage(&report.collapsed_pieces);
+            return Ok(report);
+        }
+
+        let min_stability = self.config.min_stability;
+        let n = self.cache.nodes.len();
+        if self.cache.scratch_best.len() < n {
+            self.cache.scratch_best.resize(n, 0.0);
+        }
+        for bucket in &mut self.cache.buckets {
+            bucket.clear();
+        }
+
+        // Seed every cone node from unaffected boundary supporters outside the cone.
+        for &v_u32 in &self.cache.cone_buf {
+            let v = v_u32 as usize;
+            let loss = self.cache.nodes[v].material.stability_loss();
+            let mut seed = 0.0_f64;
+            let inc = self.cache.incoming[v];
+            for &sup_u32 in inc.as_slice() {
+                let sup = sup_u32 as usize;
+                if self.cache.seen_gen[sup] != cone_gen {
+                    let sup_stab = self.cache.nodes[sup].stability;
+                    if sup_stab >= min_stability {
+                        seed = seed.max((sup_stab - loss).max(0.0));
+                    }
+                }
+            }
+            self.cache.scratch_best[v] = seed;
+            if seed >= min_stability {
+                self.cache.buckets[stability_bucket(seed)].push(v_u32);
+            }
+        }
+
+        // Drain 26-bucket Dial's sweep strictly inside the affected cone.
+        for b in (0..STABILITY_BUCKETS).rev() {
+            while let Some(u_u32) = self.cache.buckets[b].pop() {
+                let u = u_u32 as usize;
+                if self.cache.seen_gen[u] == done_gen {
+                    continue;
+                }
+                self.cache.seen_gen[u] = done_gen;
+                let stab = self.cache.scratch_best[u];
+                if stab < min_stability {
+                    continue;
+                }
+                let out = self.cache.outgoing[u];
+                for &dep_u32 in out.as_slice() {
+                    let dep = dep_u32 as usize;
+                    if self.cache.seen_gen[dep] != cone_gen {
+                        continue;
+                    }
+                    let next = (stab - self.cache.nodes[dep].material.stability_loss()).max(0.0);
+                    if next > self.cache.scratch_best[dep] {
+                        self.cache.scratch_best[dep] = next;
+                        if next >= min_stability {
+                            self.cache.buckets[stability_bucket(next)].push(dep_u32);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut to_collapse: Vec<(u64, f64, i32)> = Vec::new();
+        for &u_u32 in &self.cache.cone_buf {
+            let u = u_u32 as usize;
+            let next = self.cache.scratch_best[u];
+            let node = &mut self.cache.nodes[u];
+            let prev = node.stability;
+            if next < min_stability {
+                to_collapse.push((node.piece_id, prev, Self::slot_level(node.slot)));
+            } else if next.to_bits() != prev.to_bits() {
+                node.stability = next;
+                if let Some(piece) = self.pieces.get_mut(&node.piece_id) {
+                    piece.stability = next;
+                }
+            }
+        }
+
+        if !to_collapse.is_empty() {
+            to_collapse.sort_by(|(id_a, stab_a, y_a), (id_b, stab_b, y_b)| {
+                y_b.cmp(y_a)
+                    .then_with(|| stab_a.total_cmp(stab_b))
+                    .then_with(|| id_a.cmp(id_b))
+            });
+            for (id, prev_stab, _) in to_collapse {
+                if let Some(piece) = self.pieces.remove(&id) {
+                    self.slot_index.remove(&piece.slot);
+                    if let Some(idx) = self.cache.id_to_idx.get(id) {
+                        self.cache.remove_node(idx);
+                    }
+                    let salvage = piece.salvage(self.config.salvage_ratio);
+                    report.collapsed_pieces.push(CollapsedPiece {
+                        id: piece.id,
+                        kind: piece.kind,
+                        material: piece.material,
+                        slot: piece.slot,
+                        previous_stability: prev_stab,
+                        salvage,
+                    });
+                }
+            }
+        }
+
         report.total_salvage = Self::aggregate_salvage(&report.collapsed_pieces);
         Ok(report)
     }
@@ -1064,19 +2017,28 @@ impl BuildGridGraph {
         (roof_score + wall_score).clamp(0.0, 1.0)
     }
 
-    /// Recomputes Valheim/Rust-style BFS/Dijkstra structural stability across all placed pieces
+    /// Recomputes Valheim/Rust-style structural stability across all placed pieces
     /// and deterministically collapses any piece whose stability drops below `min_stability`.
     pub fn recompute_stability(&mut self) -> CollapseReport {
-        let stability_map = self.solve_stability_map();
-        let mut to_collapse: Vec<(u64, f64, i32)> = Vec::new();
+        self.ensure_topology_synced();
+        let min_stability = self.config.min_stability;
+        self.cache.solve_full_dense(min_stability);
 
-        for (&id, piece) in &mut self.pieces {
-            let prev = piece.stability;
-            let next = stability_map.get(&id).copied().unwrap_or(0.0);
-            if next < self.config.min_stability {
-                to_collapse.push((id, prev, Self::slot_level(piece.slot)));
-            } else {
-                piece.stability = next;
+        let mut to_collapse: Vec<(u64, f64, i32)> = Vec::new();
+        for (node, &next) in self
+            .cache
+            .nodes
+            .iter_mut()
+            .zip(self.cache.scratch_best.iter())
+        {
+            let prev = node.stability;
+            if next < min_stability {
+                to_collapse.push((node.piece_id, prev, Self::slot_level(node.slot)));
+            } else if next.to_bits() != prev.to_bits() {
+                node.stability = next;
+                if let Some(piece) = self.pieces.get_mut(&node.piece_id) {
+                    piece.stability = next;
+                }
             }
         }
 
@@ -1091,6 +2053,9 @@ impl BuildGridGraph {
         for (id, prev_stab, _) in to_collapse {
             if let Some(piece) = self.pieces.remove(&id) {
                 self.slot_index.remove(&piece.slot);
+                if let Some(idx) = self.cache.id_to_idx.get(id) {
+                    self.cache.remove_node(idx);
+                }
                 let salvage = piece.salvage(self.config.salvage_ratio);
                 collapsed_pieces.push(CollapsedPiece {
                     id: piece.id,
@@ -1104,7 +2069,7 @@ impl BuildGridGraph {
         }
 
         let total_salvage = Self::aggregate_salvage(&collapsed_pieces);
-        self.last_min_stability = CachedMinStability(Some(self.config.min_stability));
+        self.last_min_stability = CachedMinStability(Some(min_stability));
         CollapseReport {
             directly_destroyed_id: None,
             collapsed_pieces,
@@ -1124,120 +2089,83 @@ impl BuildGridGraph {
         Ok(())
     }
 
-    /// Incrementally propagates stability improvements after inserting a single supported piece
-    /// (safe because stability is a monotone max-over-paths fixed point with strictly positive loss).
-    fn propagate_stability_from(&mut self, start_id: u64, start_stability: f64) {
+    /// Incrementally propagates stability improvements after inserting or upgrading a piece
+    /// via a 26-bucket Dial's sweep over maintained dense adjacency (O(affected), zero heap alloc).
+    fn propagate_stability_from_dense(&mut self, start_idx: u32) {
         let min_stability = self.config.min_stability;
-        let mut heap: BinaryHeap<StabilityNode> = BinaryHeap::new();
-        if start_stability >= min_stability {
-            heap.push(StabilityNode {
-                stability: start_stability,
-                piece_id: start_id,
-            });
+        let start_usize = start_idx as usize;
+        let start_stab = self.cache.nodes[start_usize].stability;
+        if start_stab < min_stability {
+            return;
         }
 
-        while let Some(StabilityNode {
-            stability,
-            piece_id,
-        }) = heap.pop()
-        {
-            let Some(supporter) = self.pieces.get(&piece_id) else {
-                continue;
-            };
-            if stability < supporter.stability || stability < min_stability {
-                continue;
+        // Fast-path for leaves and non-reinforcing placements (95%+ of place_piece calls).
+        let start_out = self.cache.outgoing[start_usize];
+        let mut any_improved = false;
+        for &dep_u32 in start_out.as_slice() {
+            let dep_node = self.cache.nodes[dep_u32 as usize];
+            if !dep_node.is_grounded {
+                let next = (start_stab - dep_node.material.stability_loss()).max(0.0);
+                if next > dep_node.stability {
+                    any_improved = true;
+                    break;
+                }
             }
-            let sup_slot = supporter.slot;
-            let sup_kind = supporter.kind;
-            Self::for_each_supported_slot(sup_slot, sup_kind, |dep_slot| {
-                let Some(&dep_id) = self.slot_index.get(&dep_slot) else {
-                    return;
-                };
-                if dep_id == piece_id {
-                    return;
+        }
+        if !any_improved {
+            return;
+        }
+
+        let start_bucket = stability_bucket(start_stab);
+        for b in 0..=start_bucket {
+            self.cache.buckets[b].clear();
+        }
+        let (done_gen, _) = self.cache.reserve_two_gens();
+        self.cache.buckets[start_bucket].push(start_idx);
+
+        for b in (0..=start_bucket).rev() {
+            while let Some(u_u32) = self.cache.buckets[b].pop() {
+                let u = u_u32 as usize;
+                if self.cache.seen_gen[u] == done_gen {
+                    continue;
                 }
-                let Some(dep_piece) = self.pieces.get_mut(&dep_id) else {
-                    return;
-                };
-                if dep_piece.is_grounded
-                    || (matches!(sup_slot, SnapSlot::Floor(_))
-                        && matches!(dep_slot, SnapSlot::Floor(_))
-                        && dep_piece.kind != BuildPieceKind::FloorCeiling)
-                {
-                    return;
+                self.cache.seen_gen[u] = done_gen;
+                let stab = self.cache.nodes[u].stability;
+                if stab < min_stability {
+                    continue;
                 }
-                let next_stab = (stability - dep_piece.material.stability_loss()).max(0.0);
-                if next_stab > dep_piece.stability {
-                    dep_piece.stability = next_stab;
-                    if next_stab >= min_stability {
-                        heap.push(StabilityNode {
-                            stability: next_stab,
-                            piece_id: dep_id,
-                        });
+                let out = self.cache.outgoing[u];
+                for &dep_u32 in out.as_slice() {
+                    let dep = dep_u32 as usize;
+                    let dep_node = &mut self.cache.nodes[dep];
+                    if dep_node.is_grounded {
+                        continue;
+                    }
+                    let next = (stab - dep_node.material.stability_loss()).max(0.0);
+                    if next > dep_node.stability {
+                        dep_node.stability = next;
+                        let pid = dep_node.piece_id;
+                        if let Some(piece) = self.pieces.get_mut(&pid) {
+                            piece.stability = next;
+                        }
+                        if next >= min_stability {
+                            self.cache.buckets[stability_bucket(next)].push(dep_u32);
+                        }
                     }
                 }
-            });
+            }
         }
     }
 
+    #[cfg(test)]
     fn solve_stability_map(&self) -> BTreeMap<u64, f64> {
-        let mut best: BTreeMap<u64, f64> = BTreeMap::new();
-        let mut heap: BinaryHeap<StabilityNode> = BinaryHeap::new();
-
-        for (&id, piece) in &self.pieces {
-            if piece.is_grounded {
-                best.insert(id, 1.0);
-                heap.push(StabilityNode {
-                    stability: 1.0,
-                    piece_id: id,
-                });
-            }
-        }
-
         let min_stability = self.config.min_stability;
-        while let Some(StabilityNode {
-            stability,
-            piece_id,
-        }) = heap.pop()
-        {
-            if stability < best.get(&piece_id).copied().unwrap_or(0.0) {
-                continue;
-            }
-            if stability < min_stability {
-                continue;
-            }
-            let Some(supporter) = self.pieces.get(&piece_id) else {
-                continue;
-            };
-
-            Self::for_each_supported_slot(supporter.slot, supporter.kind, |dep_slot| {
-                let Some(&dep_id) = self.slot_index.get(&dep_slot) else {
-                    return;
-                };
-                if dep_id == piece_id {
-                    return;
-                }
-                let Some(dep_piece) = self.pieces.get(&dep_id) else {
-                    return;
-                };
-                if dep_piece.is_grounded || !Self::can_support(supporter, dep_piece) {
-                    return;
-                }
-                let next_stab = (stability - dep_piece.material.stability_loss()).max(0.0);
-                let cur_best = best.get(&dep_id).copied().unwrap_or(0.0);
-                if next_stab > cur_best {
-                    best.insert(dep_id, next_stab);
-                    if next_stab >= min_stability {
-                        heap.push(StabilityNode {
-                            stability: next_stab,
-                            piece_id: dep_id,
-                        });
-                    }
-                }
-            });
+        if self.is_topology_synced() {
+            return self.cache.solve_full_readonly(min_stability);
         }
-
-        best
+        let mut temp = StabilityCache::default();
+        temp.rebuild_from_pieces(&self.pieces);
+        temp.solve_full_readonly(min_stability)
     }
 
     #[inline]
@@ -1525,13 +2453,20 @@ impl BuildGridGraph {
         if wy != cell.y {
             return false;
         }
+        let (wx, wz, cx, cz) = (
+            i64::from(wx),
+            i64::from(wz),
+            i64::from(cell.x),
+            i64::from(cell.z),
+        );
         match axis {
-            EdgeAxis::AlongX => wx == cell.x && (wz == cell.z || wz == cell.z + 1),
-            EdgeAxis::AlongZ => wz == cell.z && (wx == cell.x || wx == cell.x + 1),
+            EdgeAxis::AlongX => wx == cx && (wz == cz || wz == cz + 1),
+            EdgeAxis::AlongZ => wz == cz && (wx == cx || wx == cx + 1),
         }
     }
 
-    const fn wall_endpoints(wx: i32, wz: i32, axis: EdgeAxis) -> [(i32, i32); 2] {
+    const fn wall_endpoints(wx: i32, wz: i32, axis: EdgeAxis) -> [(i64, i64); 2] {
+        let (wx, wz) = (wx as i64, wz as i64);
         match axis {
             EdgeAxis::AlongX => [(wx, wz), (wx + 1, wz)],
             EdgeAxis::AlongZ => [(wx, wz), (wx, wz + 1)],
@@ -1539,18 +2474,36 @@ impl BuildGridGraph {
     }
 
     fn corner_touches_cell(px: i32, py: i32, pz: i32, cell: GridCoord) -> bool {
-        py == cell.y && (px == cell.x || px == cell.x + 1) && (pz == cell.z || pz == cell.z + 1)
+        let (px, pz, cx, cz) = (
+            i64::from(px),
+            i64::from(pz),
+            i64::from(cell.x),
+            i64::from(cell.z),
+        );
+        py == cell.y && (px == cx || px == cx + 1) && (pz == cz || pz == cz + 1)
     }
 
     /// Structural support predicate: support flows upward (`y -> y + 1`) and horizontally
     /// (`y -> y`) across snapped sockets, never downward onto an unsupported lower level.
+    #[cfg(test)]
     fn can_support(supporter: &BuildPiece, dependent: &BuildPiece) -> bool {
-        match supporter.slot {
-            SnapSlot::Floor(sc) => match dependent.slot {
+        Self::can_support_meta(supporter.slot, supporter.kind, dependent.slot, dependent.kind)
+    }
+
+    fn can_support_meta(
+        sup_slot: SnapSlot,
+        sup_kind: BuildPieceKind,
+        dep_slot: SnapSlot,
+        dep_kind: BuildPieceKind,
+    ) -> bool {
+        match sup_slot {
+            SnapSlot::Floor(sc) => match dep_slot {
                 SnapSlot::Floor(dc) => {
-                    dependent.kind == BuildPieceKind::FloorCeiling
+                    dep_kind == BuildPieceKind::FloorCeiling
                         && dc.y == sc.y
-                        && (sc.x - dc.x).abs() + (sc.z - dc.z).abs() == 1
+                        && (i64::from(sc.x) - i64::from(dc.x)).abs()
+                            + (i64::from(sc.z) - i64::from(dc.z)).abs()
+                            == 1
                 }
                 SnapSlot::Wall { x, y, z, axis } => Self::wall_touches_cell(x, y, z, axis, sc),
                 SnapSlot::CornerPillar { x, y, z } => Self::corner_touches_cell(x, y, z, sc),
@@ -1565,14 +2518,15 @@ impl BuildGridGraph {
                 axis: sa,
             } => {
                 let s_ends = Self::wall_endpoints(sx, sz, sa);
-                match dependent.slot {
+                let sy1 = sy.checked_add(1);
+                match dep_slot {
                     SnapSlot::Wall {
                         x: dx,
                         y: dy,
                         z: dz,
                         axis: da,
                     } => {
-                        if dy == sy + 1 && dx == sx && dz == sz && da == sa {
+                        if sy1 == Some(dy) && dx == sx && dz == sz && da == sa {
                             return true;
                         }
                         if dy == sy {
@@ -1582,10 +2536,11 @@ impl BuildGridGraph {
                         false
                     }
                     SnapSlot::Floor(dc) | SnapSlot::Roof(dc) => {
-                        Self::wall_touches_cell(sx, sy + 1, sz, sa, dc)
+                        sy1.is_some_and(|y1| Self::wall_touches_cell(sx, y1, sz, sa, dc))
                     }
                     SnapSlot::CornerPillar { x, y, z } => {
-                        (y == sy || y == sy + 1) && s_ends.contains(&(x, z))
+                        (y == sy || sy1 == Some(y))
+                            && s_ends.contains(&(i64::from(x), i64::from(z)))
                     }
                     SnapSlot::CenterPillar(_) | SnapSlot::Interior(_) => false,
                 }
@@ -1594,32 +2549,42 @@ impl BuildGridGraph {
                 x: px,
                 y: py,
                 z: pz,
-            } => match dependent.slot {
-                SnapSlot::CornerPillar { x, y, z } => x == px && z == pz && y == py + 1,
-                SnapSlot::Floor(dc) | SnapSlot::Roof(dc) => {
-                    Self::corner_touches_cell(px, py + 1, pz, dc)
+            } => {
+                let py1 = py.checked_add(1);
+                match dep_slot {
+                    SnapSlot::CornerPillar { x, y, z } => x == px && z == pz && py1 == Some(y),
+                    SnapSlot::Floor(dc) | SnapSlot::Roof(dc) => {
+                        py1.is_some_and(|y1| Self::corner_touches_cell(px, y1, pz, dc))
+                    }
+                    SnapSlot::Wall { x, y, z, axis } => {
+                        (y == py || py1 == Some(y))
+                            && Self::wall_endpoints(x, z, axis)
+                                .contains(&(i64::from(px), i64::from(pz)))
+                    }
+                    SnapSlot::CenterPillar(_) | SnapSlot::Interior(_) => false,
                 }
-                SnapSlot::Wall { x, y, z, axis } => {
-                    (y == py || y == py + 1) && Self::wall_endpoints(x, z, axis).contains(&(px, pz))
+            }
+            SnapSlot::CenterPillar(sc) | SnapSlot::Interior(sc) => {
+                let sy1 = sc.y.checked_add(1);
+                match dep_slot {
+                    SnapSlot::Floor(dc) | SnapSlot::Roof(dc) => {
+                        dc.x == sc.x && dc.z == sc.z && sy1 == Some(dc.y)
+                    }
+                    SnapSlot::CenterPillar(dc) if sup_kind == BuildPieceKind::Pillar => {
+                        dc.x == sc.x && dc.z == sc.z && sy1 == Some(dc.y)
+                    }
+                    SnapSlot::Interior(dc) if sup_kind == BuildPieceKind::Stairs => {
+                        dc.x == sc.x && dc.z == sc.z && sy1 == Some(dc.y)
+                    }
+                    _ => false,
                 }
-                SnapSlot::CenterPillar(_) | SnapSlot::Interior(_) => false,
-            },
-            SnapSlot::CenterPillar(sc) | SnapSlot::Interior(sc) => match dependent.slot {
-                SnapSlot::Floor(dc) | SnapSlot::Roof(dc) => {
-                    dc.x == sc.x && dc.z == sc.z && dc.y == sc.y + 1
-                }
-                SnapSlot::CenterPillar(dc) if supporter.kind == BuildPieceKind::Pillar => {
-                    dc.x == sc.x && dc.z == sc.z && dc.y == sc.y + 1
-                }
-                SnapSlot::Interior(dc) if supporter.kind == BuildPieceKind::Stairs => {
-                    dc.x == sc.x && dc.z == sc.z && dc.y == sc.y + 1
-                }
-                _ => false,
-            },
-            SnapSlot::Roof(sc) => match dependent.slot {
+            }
+            SnapSlot::Roof(sc) => match dep_slot {
                 SnapSlot::Roof(dc) => {
-                    (dc.y == sc.y || dc.y == sc.y + 1)
-                        && (sc.x - dc.x).abs() + (sc.z - dc.z).abs() == 1
+                    (dc.y == sc.y || sc.y.checked_add(1) == Some(dc.y))
+                        && (i64::from(sc.x) - i64::from(dc.x)).abs()
+                            + (i64::from(sc.z) - i64::from(dc.z)).abs()
+                            == 1
                 }
                 _ => false,
             },
@@ -3901,6 +4866,28 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_piece_refreshes_cached_material_before_fallback_solve() {
+        let mut graph = BuildGridGraph::new();
+        let _f0 = graph
+            .place_foundation(GridCoord::new(0, 0, 0), BuildMaterial::Wood)
+            .unwrap();
+        let floor = graph
+            .place_floor(GridCoord::new(1, 0, 0), BuildMaterial::Wood)
+            .unwrap();
+        assert!((graph.piece(floor).unwrap().stability - 0.80).abs() < 1e-6);
+
+        // Changing min_stability desyncs stability cache while keeping topology synced.
+        graph.config.min_stability = 0.85;
+        graph.upgrade_piece(floor, BuildMaterial::Metal).unwrap();
+
+        let upgraded = graph
+            .piece(floor)
+            .expect("metal floor must survive at 0.92 >= 0.85 instead of collapsing at cached 0.80");
+        assert_eq!(upgraded.material, BuildMaterial::Metal);
+        assert!((upgraded.stability - 0.92).abs() < 1e-6);
+    }
+
+    #[test]
     fn survival_campfire_rescues_freezing_wet_character_and_syncs_gas() {
         let mut vitals = SurvivalVitals::new([0.0, 0.0, 0.0]);
         vitals.wetness = 90.0;
@@ -4564,5 +5551,1189 @@ mod tests {
                 expected.to_bits()
             );
         }
+    }
+
+    /// Deterministic realistic multi-story base plan (foundations, pillars, walls, floors,
+    /// bridges, cantilevers, stairs, and roofs) of exact size `target_n`.
+    fn build_realistic_base_plan(target_n: usize) -> (Vec<BuildPiecePlacement>, Vec<SnapSlot>) {
+        let mut plan = Vec::with_capacity(target_n + 64);
+        let mut key_foundations = Vec::new();
+        let mut occupied = BTreeSet::new();
+
+        fn push_if_free(
+            plan: &mut Vec<BuildPiecePlacement>,
+            occupied: &mut BTreeSet<SnapSlot>,
+            p: BuildPiecePlacement,
+        ) {
+            if occupied.insert(p.slot) {
+                plan.push(p);
+            }
+        }
+
+        let mut mod_idx = 0i32;
+        while plan.len() < target_n {
+            let bx = mod_idx * 4;
+            let mat_primary = if mod_idx % 3 == 1 {
+                BuildMaterial::Stone
+            } else {
+                BuildMaterial::Metal
+            };
+            let mat_upper = if mod_idx % 3 == 1 {
+                BuildMaterial::Wood
+            } else {
+                BuildMaterial::Stone
+            };
+
+            // Ground foundations (y = 0) at x = bx..bx+3; x = bx+3 is a bridge span!
+            for dx in 0..3 {
+                for dz in 0..3 {
+                    if dx == 1 && dz == 1 && mod_idx % 2 == 1 {
+                        continue;
+                    }
+                    let slot = SnapSlot::floor(bx + dx, 0, dz);
+                    if dx == 0 && dz == 0 {
+                        key_foundations.push(slot);
+                    }
+                    push_if_free(
+                        &mut plan,
+                        &mut occupied,
+                        BuildPiecePlacement::new(
+                            BuildPieceKind::Foundation,
+                            mat_primary,
+                            slot,
+                            true,
+                        ),
+                    );
+                }
+            }
+
+            // Story 0 walls, corner pillars, center pillars, and stairs.
+            for dx in 0..3 {
+                for dz in 0..3 {
+                    let c = GridCoord::new(bx + dx, 0, dz);
+                    if dx == 0 {
+                        push_if_free(
+                            &mut plan,
+                            &mut occupied,
+                            BuildPiecePlacement::new(
+                                BuildPieceKind::Wall,
+                                mat_primary,
+                                SnapSlot::wall(c, CardinalDir::West),
+                                false,
+                            )
+                            .with_facing(CardinalDir::West),
+                        );
+                    }
+                    if dx == 2 {
+                        push_if_free(
+                            &mut plan,
+                            &mut occupied,
+                            BuildPiecePlacement::new(
+                                BuildPieceKind::Wall,
+                                mat_primary,
+                                SnapSlot::wall(c, CardinalDir::East),
+                                false,
+                            )
+                            .with_facing(CardinalDir::East),
+                        );
+                    }
+                    if dz == 0 {
+                        push_if_free(
+                            &mut plan,
+                            &mut occupied,
+                            BuildPiecePlacement::new(
+                                BuildPieceKind::Wall,
+                                mat_primary,
+                                SnapSlot::wall(c, CardinalDir::North),
+                                false,
+                            )
+                            .with_facing(CardinalDir::North),
+                        );
+                    }
+                    if dz == 2 {
+                        push_if_free(
+                            &mut plan,
+                            &mut occupied,
+                            BuildPiecePlacement::new(
+                                BuildPieceKind::Wall,
+                                mat_primary,
+                                SnapSlot::wall(c, CardinalDir::South),
+                                false,
+                            )
+                            .with_facing(CardinalDir::South),
+                        );
+                    }
+                    push_if_free(
+                        &mut plan,
+                        &mut occupied,
+                        BuildPiecePlacement::new(
+                            BuildPieceKind::Pillar,
+                            mat_primary,
+                            SnapSlot::corner_pillar(c, CornerDir::NorthWest),
+                            false,
+                        ),
+                    );
+                    if (dx + dz) % 2 == 0 && !(dx == 1 && dz == 1 && mod_idx % 2 == 1) {
+                        push_if_free(
+                            &mut plan,
+                            &mut occupied,
+                            BuildPiecePlacement::new(
+                                BuildPieceKind::Pillar,
+                                mat_primary,
+                                SnapSlot::CenterPillar(c),
+                                false,
+                            ),
+                        );
+                    } else if dx == 0 && dz == 1 {
+                        push_if_free(
+                            &mut plan,
+                            &mut occupied,
+                            BuildPiecePlacement::new(
+                                BuildPieceKind::Stairs,
+                                mat_primary,
+                                SnapSlot::Interior(c),
+                                false,
+                            )
+                            .with_facing(CardinalDir::East),
+                        );
+                    }
+                }
+            }
+
+            // Story 1 floors, cantilevers, and bridge span at x = bx + 3.
+            for dx in 0..3 {
+                for dz in 0..3 {
+                    push_if_free(
+                        &mut plan,
+                        &mut occupied,
+                        BuildPiecePlacement::new(
+                            BuildPieceKind::FloorCeiling,
+                            mat_primary,
+                            SnapSlot::floor(bx + dx, 1, dz),
+                            false,
+                        ),
+                    );
+                }
+            }
+            for dx in 0..2 {
+                push_if_free(
+                    &mut plan,
+                    &mut occupied,
+                    BuildPiecePlacement::new(
+                        BuildPieceKind::FloorCeiling,
+                        mat_upper,
+                        SnapSlot::floor(bx + dx, 1, 3),
+                        false,
+                    ),
+                );
+                push_if_free(
+                    &mut plan,
+                    &mut occupied,
+                    BuildPiecePlacement::new(
+                        BuildPieceKind::FloorCeiling,
+                        BuildMaterial::Wood,
+                        SnapSlot::floor(bx + dx, 1, 4),
+                        false,
+                    ),
+                );
+            }
+            for dz in 0..3 {
+                push_if_free(
+                    &mut plan,
+                    &mut occupied,
+                    BuildPiecePlacement::new(
+                        BuildPieceKind::FloorCeiling,
+                        BuildMaterial::Metal,
+                        SnapSlot::floor(bx + 3, 1, dz),
+                        false,
+                    ),
+                );
+            }
+
+            // Story 1 walls, pillars, stairs.
+            for dx in 0..3 {
+                for dz in 0..3 {
+                    let c = GridCoord::new(bx + dx, 1, dz);
+                    if dz == 0 {
+                        push_if_free(
+                            &mut plan,
+                            &mut occupied,
+                            BuildPiecePlacement::new(
+                                BuildPieceKind::Wall,
+                                mat_upper,
+                                SnapSlot::wall(c, CardinalDir::North),
+                                false,
+                            )
+                            .with_facing(CardinalDir::North),
+                        );
+                    }
+                    if dz == 2 {
+                        push_if_free(
+                            &mut plan,
+                            &mut occupied,
+                            BuildPiecePlacement::new(
+                                BuildPieceKind::Wall,
+                                mat_upper,
+                                SnapSlot::wall(c, CardinalDir::South),
+                                false,
+                            )
+                            .with_facing(CardinalDir::South),
+                        );
+                    }
+                    if dx == 0 && (dz == 0 || dz == 2) {
+                        push_if_free(
+                            &mut plan,
+                            &mut occupied,
+                            BuildPiecePlacement::new(
+                                BuildPieceKind::Pillar,
+                                mat_primary,
+                                SnapSlot::corner_pillar(c, CornerDir::NorthWest),
+                                false,
+                            ),
+                        );
+                    }
+                    if dx == 1 && dz == 1 {
+                        push_if_free(
+                            &mut plan,
+                            &mut occupied,
+                            BuildPiecePlacement::new(
+                                BuildPieceKind::Stairs,
+                                mat_upper,
+                                SnapSlot::Interior(c),
+                                false,
+                            )
+                            .with_facing(CardinalDir::North),
+                        );
+                    }
+                }
+            }
+
+            // Story 2 floors + roofs + roof cantilever eaves.
+            for dx in 0..3 {
+                for dz in 0..3 {
+                    push_if_free(
+                        &mut plan,
+                        &mut occupied,
+                        BuildPiecePlacement::new(
+                            BuildPieceKind::FloorCeiling,
+                            mat_upper,
+                            SnapSlot::floor(bx + dx, 2, dz),
+                            false,
+                        ),
+                    );
+                    push_if_free(
+                        &mut plan,
+                        &mut occupied,
+                        BuildPiecePlacement::new(
+                            BuildPieceKind::Roof,
+                            BuildMaterial::Wood,
+                            SnapSlot::roof(bx + dx, 2, dz),
+                            false,
+                        )
+                        .with_facing(CardinalDir::North),
+                    );
+                }
+                push_if_free(
+                    &mut plan,
+                    &mut occupied,
+                    BuildPiecePlacement::new(
+                        BuildPieceKind::Roof,
+                        BuildMaterial::Wood,
+                        SnapSlot::roof(bx + dx, 2, 3),
+                        false,
+                    )
+                    .with_facing(CardinalDir::South),
+                );
+            }
+
+            mod_idx += 1;
+        }
+
+        plan.truncate(target_n);
+        (plan, key_foundations)
+    }
+
+    /// Reference Bet R1 (`origin/master` #1323): BTreeMap lattice-neighbor lookup + BinaryHeap.
+    fn bet_r1_btree_solve(graph: &BuildGridGraph) -> BTreeMap<u64, f64> {
+        let mut best: BTreeMap<u64, f64> = BTreeMap::new();
+        let mut heap: BinaryHeap<StabilityNode> = BinaryHeap::new();
+        for (&id, piece) in &graph.pieces {
+            if piece.is_grounded {
+                best.insert(id, 1.0);
+                heap.push(StabilityNode {
+                    stability: 1.0,
+                    piece_id: id,
+                });
+            }
+        }
+        let min_stability = graph.config.min_stability;
+        while let Some(StabilityNode {
+            stability,
+            piece_id,
+        }) = heap.pop()
+        {
+            if stability < best.get(&piece_id).copied().unwrap_or(0.0) || stability < min_stability {
+                continue;
+            }
+            let Some(supporter) = graph.pieces.get(&piece_id) else {
+                continue;
+            };
+            BuildGridGraph::for_each_supported_slot(supporter.slot, supporter.kind, |dep_slot| {
+                let Some(&dep_id) = graph.slot_index.get(&dep_slot) else {
+                    return;
+                };
+                if dep_id == piece_id {
+                    return;
+                }
+                let Some(dep_piece) = graph.pieces.get(&dep_id) else {
+                    return;
+                };
+                if dep_piece.is_grounded || !BuildGridGraph::can_support(supporter, dep_piece) {
+                    return;
+                }
+                let next_stab = (stability - dep_piece.material.stability_loss()).max(0.0);
+                let cur_best = best.get(&dep_id).copied().unwrap_or(0.0);
+                if next_stab > cur_best {
+                    best.insert(dep_id, next_stab);
+                    if next_stab >= min_stability {
+                        heap.push(StabilityNode {
+                            stability: next_stab,
+                            piece_id: dep_id,
+                        });
+                    }
+                }
+            });
+        }
+        best
+    }
+
+    /// Reference Bet R2 (Dense slab + open-addressed FxHash `SlotTable` + dense `BinaryHeap`,
+    /// probing candidate lattice slots on the fly without maintained inline adjacency).
+    fn bet_r2_dense_heap_solve(graph: &BuildGridGraph) -> Vec<f64> {
+        #[derive(Clone, Copy, PartialEq)]
+        struct DenseHeapEntry {
+            stability: f64,
+            idx: u32,
+        }
+        impl Eq for DenseHeapEntry {}
+        impl Ord for DenseHeapEntry {
+            fn cmp(&self, other: &Self) -> Ordering {
+                self.stability
+                    .total_cmp(&other.stability)
+                    .then_with(|| other.idx.cmp(&self.idx))
+            }
+        }
+        impl PartialOrd for DenseHeapEntry {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+
+        let n = graph.cache.nodes.len();
+        let mut best = vec![0.0_f64; n];
+        let mut heap: BinaryHeap<DenseHeapEntry> = BinaryHeap::new();
+        for (i, node) in graph.cache.nodes.iter().enumerate() {
+            if node.is_grounded {
+                best[i] = 1.0;
+                heap.push(DenseHeapEntry {
+                    stability: 1.0,
+                    idx: i as u32,
+                });
+            }
+        }
+        let min_stability = graph.config.min_stability;
+        while let Some(DenseHeapEntry { stability, idx }) = heap.pop() {
+            let u = idx as usize;
+            if stability < best[u] || stability < min_stability {
+                continue;
+            }
+            let sup = graph.cache.nodes[u];
+            BuildGridGraph::for_each_supported_slot(sup.slot, sup.kind, |dep_slot| {
+                let Some(dep_u32) = graph.cache.slot_to_idx.get(dep_slot) else {
+                    return;
+                };
+                if dep_u32 == idx {
+                    return;
+                }
+                let dep = dep_u32 as usize;
+                let dep_node = graph.cache.nodes[dep];
+                if dep_node.is_grounded
+                    || !BuildGridGraph::can_support_meta(
+                        sup.slot,
+                        sup.kind,
+                        dep_node.slot,
+                        dep_node.kind,
+                    )
+                {
+                    return;
+                }
+                let next_stab = (stability - dep_node.material.stability_loss()).max(0.0);
+                if next_stab > best[dep] {
+                    best[dep] = next_stab;
+                    if next_stab >= min_stability {
+                        heap.push(DenseHeapEntry {
+                            stability: next_stab,
+                            idx: dep_u32,
+                        });
+                    }
+                }
+            });
+        }
+        best
+    }
+
+    /// Reference `B0` quadratic oracle recompute & collapse (mutating a cloned reference graph).
+    fn oracle_recompute_and_collapse(graph: &mut BuildGridGraph) -> CollapseReport {
+        let stability_map = quadratic_stability_oracle(graph);
+        let mut to_collapse: Vec<(u64, f64, i32)> = Vec::new();
+        for (&id, piece) in &mut graph.pieces {
+            let prev = piece.stability;
+            let next = stability_map.get(&id).copied().unwrap_or(0.0);
+            if next < graph.config.min_stability {
+                to_collapse.push((id, prev, BuildGridGraph::slot_level(piece.slot)));
+            } else {
+                piece.stability = next;
+            }
+        }
+        to_collapse.sort_by(|(id_a, stab_a, y_a), (id_b, stab_b, y_b)| {
+            y_b.cmp(y_a)
+                .then_with(|| stab_a.total_cmp(stab_b))
+                .then_with(|| id_a.cmp(id_b))
+        });
+        let mut collapsed_pieces = Vec::with_capacity(to_collapse.len());
+        for (id, prev_stab, _) in to_collapse {
+            if let Some(piece) = graph.pieces.remove(&id) {
+                graph.slot_index.remove(&piece.slot);
+                let salvage = piece.salvage(graph.config.salvage_ratio);
+                collapsed_pieces.push(CollapsedPiece {
+                    id: piece.id,
+                    kind: piece.kind,
+                    material: piece.material,
+                    slot: piece.slot,
+                    previous_stability: prev_stab,
+                    salvage,
+                });
+            }
+        }
+        let total_salvage = BuildGridGraph::aggregate_salvage(&collapsed_pieces);
+        CollapseReport {
+            directly_destroyed_id: None,
+            collapsed_pieces,
+            total_salvage,
+        }
+    }
+
+    fn oracle_destroy_piece(
+        graph: &mut BuildGridGraph,
+        piece_id: u64,
+    ) -> Result<CollapseReport, BuildingSurvivalError> {
+        let removed = graph
+            .pieces
+            .remove(&piece_id)
+            .ok_or(BuildingSurvivalError::UnknownBuildPiece(piece_id))?;
+        graph.slot_index.remove(&removed.slot);
+        let mut report = CollapseReport {
+            directly_destroyed_id: Some(piece_id),
+            ..CollapseReport::default()
+        };
+        let salvage = removed.salvage(graph.config.salvage_ratio);
+        report.collapsed_pieces.push(CollapsedPiece {
+            id: removed.id,
+            kind: removed.kind,
+            material: removed.material,
+            slot: removed.slot,
+            previous_stability: removed.stability,
+            salvage,
+        });
+        let cascade = oracle_recompute_and_collapse(graph);
+        report.collapsed_pieces.extend(cascade.collapsed_pieces);
+        report.total_salvage = BuildGridGraph::aggregate_salvage(&report.collapsed_pieces);
+        Ok(report)
+    }
+
+    #[test]
+    fn slot_table_and_id_table_backward_shift_stress_parity() {
+        let mut st = SlotTable::default();
+        let mut st_ref: BTreeMap<SnapSlot, u32> = BTreeMap::new();
+        let mut it = IdTable::default();
+        let mut it_ref: BTreeMap<u64, u32> = BTreeMap::new();
+
+        let mut rng = 0x5EED_CAFE_BABE_1234_u64;
+        let mut next_u64 = || -> u64 {
+            rng = rng
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            rng
+        };
+
+        for step in 0..4_000u32 {
+            let r = next_u64();
+            let x = ((r & 0x1F) as i32) - 16;
+            let y = (((r >> 5) & 0x07) as i32) - 2;
+            let z = (((r >> 8) & 0x1F) as i32) - 16;
+            let slot = match (r >> 13) % 6 {
+                0 => SnapSlot::floor(x, y, z),
+                1 => SnapSlot::Wall {
+                    x,
+                    y,
+                    z,
+                    axis: EdgeAxis::AlongX,
+                },
+                2 => SnapSlot::Wall {
+                    x,
+                    y,
+                    z,
+                    axis: EdgeAxis::AlongZ,
+                },
+                3 => SnapSlot::CornerPillar { x, y, z },
+                4 => SnapSlot::center_pillar(x, y, z),
+                _ => SnapSlot::roof(x, y, z),
+            };
+            let id = (r >> 20) & 0x3FF;
+            if (r >> 16) & 3 == 0 {
+                assert_eq!(st.remove(slot), st_ref.remove(&slot));
+                assert_eq!(it.remove(id), it_ref.remove(&id));
+            } else {
+                st.insert(slot, step);
+                st_ref.insert(slot, step);
+                it.insert(id, step);
+                it_ref.insert(id, step);
+            }
+            assert_eq!(st.len, st_ref.len());
+            assert_eq!(it.len, it_ref.len());
+            assert_eq!(st.get(slot), st_ref.get(&slot).copied());
+            assert_eq!(it.get(id), it_ref.get(&id).copied());
+        }
+
+        for (&k, &v) in &st_ref {
+            assert_eq!(st.get(k), Some(v));
+        }
+        for (&k, &v) in &it_ref {
+            assert_eq!(it.get(k), Some(v));
+        }
+    }
+
+    #[test]
+    fn randomized_multi_piece_operations_match_quadratic_oracle_bit_for_bit() {
+        let (plan, _) = build_realistic_base_plan(220);
+        let mut fast = BuildGridGraph::new();
+        let mut oracle = BuildGridGraph::new();
+
+        let assert_graphs_bit_exact = |a: &BuildGridGraph, b: &BuildGridGraph, ctx: &str| {
+            assert_eq!(a.piece_count(), b.piece_count(), "{ctx}: piece_count");
+            let oracle_map = quadratic_stability_oracle(b);
+            let fast_map = a.solve_stability_map();
+            assert_eq!(fast_map.len(), oracle_map.len(), "{ctx}: map len");
+            for (&id, p_b) in &b.pieces {
+                let p_a = a.piece(id).expect("piece missing in fast graph");
+                assert_eq!(
+                    p_a.stability.to_bits(),
+                    p_b.stability.to_bits(),
+                    "{ctx}: stability mismatch on piece {id}"
+                );
+                if let Some(&exp) = oracle_map.get(&id) {
+                    assert_eq!(
+                        p_a.stability.to_bits(),
+                        exp.to_bits(),
+                        "{ctx}: fast piece {id} vs oracle"
+                    );
+                    assert_eq!(
+                        fast_map[&id].to_bits(),
+                        exp.to_bits(),
+                        "{ctx}: solve_stability_map {id} vs oracle"
+                    );
+                }
+            }
+        };
+
+        // 1. Place all 220 pieces across towers, bridges, cantilevers, roofs, stairs.
+        for (idx, req) in plan.into_iter().enumerate() {
+            let id_fast = fast.place_piece(req.clone()).unwrap();
+            // Oracle placement using quadratic oracle.
+            let id_ora = oracle.next_piece_id;
+            oracle.next_piece_id += 1;
+            let max_hp = req.material.base_max_hp();
+            let piece = BuildPiece {
+                id: id_ora,
+                kind: req.kind,
+                material: req.material,
+                slot: req.slot,
+                facing: req.facing,
+                is_grounded: req.is_grounded,
+                stability: 0.0,
+                hp: max_hp,
+                max_hp,
+                build_cost: req.build_cost.unwrap_or_else(|| {
+                    vec![ItemStack {
+                        item_id: req.material.default_resource_id().to_string(),
+                        quantity: req.kind.default_cost_units(),
+                    }]
+                }),
+            };
+            oracle.slot_index.insert(piece.slot, id_ora);
+            oracle.pieces.insert(id_ora, piece);
+            let smap = quadratic_stability_oracle(&oracle);
+            for (pid, stab) in smap {
+                if let Some(p) = oracle.pieces.get_mut(&pid) {
+                    p.stability = stab;
+                }
+            }
+            assert_eq!(id_fast, id_ora);
+            if idx % 25 == 0 {
+                assert_graphs_bit_exact(&fast, &oracle, "incremental place");
+            }
+        }
+        assert_graphs_bit_exact(&fast, &oracle, "after full 220-piece build");
+
+        // 2. Deterministic pseudo-random mix of upgrades, leaf destroys, bridge destroys,
+        // foundation collapses, serde round-trips, and config.min_stability mutations.
+        let mut rng = 0x1234_5678_9ABC_DEF0_u64;
+        let mut next_u64 = || -> u64 {
+            rng = rng
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            rng
+        };
+
+        for step in 0..90 {
+            if fast.piece_count() == 0 {
+                break;
+            }
+            let ids: Vec<u64> = fast.pieces.keys().copied().collect();
+            let pick = ids[(next_u64() as usize) % ids.len()];
+            match step % 5 {
+                0 => {
+                    // Upgrade Wood -> Stone or Stone -> Metal.
+                    let cur = fast.piece(pick).unwrap().material;
+                    if let Some(next_mat) = cur.next_tier() {
+                        fast.upgrade_piece(pick, next_mat).unwrap();
+                        let p = oracle.pieces.get_mut(&pick).unwrap();
+                        let ratio = (p.hp / p.max_hp).clamp(0.0, 1.0);
+                        let new_max = next_mat.base_max_hp();
+                        p.material = next_mat;
+                        p.max_hp = new_max;
+                        p.hp = new_max * ratio;
+                        p.build_cost = vec![ItemStack {
+                            item_id: next_mat.default_resource_id().to_string(),
+                            quantity: p.kind.default_cost_units(),
+                        }];
+                        let _ = oracle_recompute_and_collapse(&mut oracle);
+                        assert_graphs_bit_exact(&fast, &oracle, "after upgrade_piece");
+                    }
+                }
+                1 | 2 => {
+                    // Destroy random piece (leaf, wall, floor, or load-bearing foundation!).
+                    let rep_fast = fast.destroy_piece(pick).unwrap();
+                    let rep_ora = oracle_destroy_piece(&mut oracle, pick).unwrap();
+                    assert_eq!(
+                        rep_fast, rep_ora,
+                        "step {step}: CollapseReport mismatch on destroy({pick})"
+                    );
+                    assert_graphs_bit_exact(&fast, &oracle, "after destroy_piece");
+                }
+                3 => {
+                    // Simulate deserialization resetting #[serde(skip)] caches to Default, then verify PartialEq + parity.
+                    let decoded = BuildGridGraph {
+                        config: fast.config,
+                        next_piece_id: fast.next_piece_id,
+                        pieces: fast.pieces.clone(),
+                        slot_index: fast.slot_index.clone(),
+                        last_min_stability: CachedMinStability::default(),
+                        cache: StabilityCache::default(),
+                    };
+                    assert_eq!(decoded, fast);
+                    fast = decoded;
+                    assert_graphs_bit_exact(&fast, &oracle, "after cache-reset decode");
+                }
+                _ => {
+                    // Mutate min_stability upward slightly, then recompute.
+                    if step == 44 {
+                        fast.config.min_stability = 0.25;
+                        oracle.config.min_stability = 0.25;
+                        let rep_fast = fast.recompute_stability();
+                        let rep_ora = oracle_recompute_and_collapse(&mut oracle);
+                        assert_eq!(rep_fast, rep_ora, "recompute after min_stability raise");
+                        assert_graphs_bit_exact(&fast, &oracle, "after min_stability raise");
+                    } else {
+                        // Destroy a foundation specifically to trigger cascade collapses.
+                        if let Some(&fid) = fast
+                            .pieces
+                            .iter()
+                            .find(|(_, p)| p.kind == BuildPieceKind::Foundation)
+                            .map(|(id, _)| id)
+                        {
+                            let rep_fast = fast.destroy_piece(fid).unwrap();
+                            let rep_ora = oracle_destroy_piece(&mut oracle, fid).unwrap();
+                            assert_eq!(
+                                rep_fast, rep_ora,
+                                "step {step}: foundation cascade CollapseReport mismatch"
+                            );
+                            assert_graphs_bit_exact(&fast, &oracle, "after foundation destroy");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn extreme_i32_slot_coordinates_never_overflow_in_place_upgrade_destroy() {
+        let mut g = BuildGridGraph::new();
+
+        // Cluster 1: Upper extreme (i32::MAX, i32::MAX, i32::MAX) and (i32::MAX - 1, ...).
+        let f_hi = g
+            .place_foundation(GridCoord::new(i32::MAX, i32::MAX, i32::MAX), BuildMaterial::Wood)
+            .unwrap();
+        let fl_hi = g
+            .place_floor(
+                GridCoord::new(i32::MAX - 1, i32::MAX, i32::MAX),
+                BuildMaterial::Wood,
+            )
+            .unwrap();
+        let w_hi = g
+            .place_piece(BuildPiecePlacement::new(
+                BuildPieceKind::Wall,
+                BuildMaterial::Wood,
+                SnapSlot::Wall {
+                    x: i32::MAX,
+                    y: i32::MAX,
+                    z: i32::MAX,
+                    axis: EdgeAxis::AlongX,
+                },
+                false,
+            ))
+            .unwrap();
+        let cp_hi = g
+            .place_piece(BuildPiecePlacement::new(
+                BuildPieceKind::Pillar,
+                BuildMaterial::Wood,
+                SnapSlot::CornerPillar {
+                    x: i32::MAX,
+                    y: i32::MAX,
+                    z: i32::MAX,
+                },
+                false,
+            ))
+            .unwrap();
+        let r_hi = g
+            .place_roof(
+                GridCoord::new(i32::MAX, i32::MAX, i32::MAX),
+                CardinalDir::North,
+                BuildMaterial::Wood,
+            )
+            .unwrap();
+
+        // Cluster 2: Lower extreme (i32::MIN, i32::MIN, i32::MIN) and y = i32::MIN + 1.
+        let f_lo = g
+            .place_foundation(GridCoord::new(i32::MIN, i32::MIN, i32::MIN), BuildMaterial::Stone)
+            .unwrap();
+        let w_lo = g
+            .place_wall(
+                GridCoord::new(i32::MIN, i32::MIN, i32::MIN),
+                CardinalDir::North,
+                BuildMaterial::Wood,
+                false,
+            )
+            .unwrap();
+        let fl_lo1 = g
+            .place_floor(
+                GridCoord::new(i32::MIN, i32::MIN + 1, i32::MIN),
+                BuildMaterial::Wood,
+            )
+            .unwrap();
+        let r_lo1 = g
+            .place_roof(
+                GridCoord::new(i32::MIN, i32::MIN + 1, i32::MIN),
+                CardinalDir::South,
+                BuildMaterial::Wood,
+            )
+            .unwrap();
+
+        // Upgrade, recompute, and verify bit-exact parity with quadratic oracle.
+        g.upgrade_piece(w_lo, BuildMaterial::Metal).unwrap();
+        g.upgrade_piece(fl_hi, BuildMaterial::Stone).unwrap();
+        let oracle = quadratic_stability_oracle(&g);
+        assert_eq!(oracle.len(), g.piece_count());
+        for (&id, &expected) in &oracle {
+            assert_eq!(g.piece(id).unwrap().stability.to_bits(), expected.to_bits());
+        }
+
+        // Destroy upper extreme foundation -> collapses all 5 upper-extreme pieces cleanly,
+        // leaving all 4 lower-extreme pieces untouched!
+        let rep = g.destroy_piece(f_hi).unwrap();
+        assert_eq!(rep.collapsed_pieces.len(), 5);
+        assert!(g.piece(fl_hi).is_none());
+        assert!(g.piece(w_hi).is_none());
+        assert!(g.piece(cp_hi).is_none());
+        assert!(g.piece(r_hi).is_none());
+        assert_eq!(g.piece_count(), 4);
+        assert!(g.piece(f_lo).is_some());
+        assert!(g.piece(fl_lo1).is_some());
+        assert!(g.piece(r_lo1).is_some());
+    }
+
+    #[test]
+    #[ignore = "manual --release microbenchmark for Wave 12A stability moonshot"]
+    fn bench_building_stability_moonshot() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let build_graph = |n: usize| -> (BuildGridGraph, Vec<SnapSlot>) {
+            let (plan, foundations) = build_realistic_base_plan(n);
+            let mut g = BuildGridGraph::new();
+            for req in plan {
+                g.place_piece(req).expect("plan placement must succeed");
+            }
+            assert_eq!(g.piece_count(), n);
+            (g, foundations)
+        };
+
+        let (mut g200, _) = build_graph(200);
+        let (mut g500, f500) = build_graph(500);
+        let (mut g1500, f1500) = build_graph(1500);
+
+        // Verify bit-exact parity of R1, R2, R3 against B0 quadratic oracle before timing!
+        for g in [&g200, &g500, &g1500] {
+            let b0 = quadratic_stability_oracle(g);
+            let r1 = bet_r1_btree_solve(g);
+            let r2 = bet_r2_dense_heap_solve(g);
+            let r3 = g.solve_stability_map();
+            assert_eq!(b0, r1);
+            assert_eq!(b0, r3);
+            for (i, node) in g.cache.nodes.iter().enumerate() {
+                let exp = b0.get(&node.piece_id).copied().unwrap_or(0.0);
+                assert_eq!(r2[i].to_bits(), exp.to_bits());
+                assert_eq!(node.stability.to_bits(), exp.to_bits());
+            }
+        }
+
+        // 1. Single solve head-to-head: B0_quad vs Bet R1 (BTreeMap) vs Bet R2 (Dense Heap) vs Bet R3 (Dial + Inline Adj)
+        for (label, g, quad_iters, r1_iters, r2_iters, r3_iters) in [
+            ("N=200", &mut g200, 15usize, 200usize, 500usize, 2000usize),
+            ("N=500", &mut g500, 6usize, 80usize, 200usize, 1000usize),
+            ("N=1500", &mut g1500, 2usize, 30usize, 80usize, 500usize),
+        ] {
+            let mut acc = 0.0_f64;
+
+            let t_q = Instant::now();
+            for _ in 0..quad_iters {
+                acc += black_box(quadratic_stability_oracle(g)).len() as f64;
+            }
+            let quad_us = t_q.elapsed().as_secs_f64() * 1e6 / quad_iters as f64;
+
+            let t_r1 = Instant::now();
+            for _ in 0..r1_iters {
+                acc += black_box(bet_r1_btree_solve(g)).len() as f64;
+            }
+            let r1_us = t_r1.elapsed().as_secs_f64() * 1e6 / r1_iters as f64;
+
+            let t_r2 = Instant::now();
+            for _ in 0..r2_iters {
+                acc += black_box(bet_r2_dense_heap_solve(g)).len() as f64;
+            }
+            let r2_us = t_r2.elapsed().as_secs_f64() * 1e6 / r2_iters as f64;
+
+            let t_r3_map = Instant::now();
+            for _ in 0..r3_iters {
+                acc += black_box(g.solve_stability_map()).len() as f64;
+            }
+            let r3_map_us = t_r3_map.elapsed().as_secs_f64() * 1e6 / r3_iters as f64;
+
+            let t_r3_rec = Instant::now();
+            for _ in 0..r3_iters {
+                acc += black_box(g.recompute_stability()).collapsed_pieces.len() as f64;
+            }
+            let r3_rec_us = t_r3_rec.elapsed().as_secs_f64() * 1e6 / r3_iters as f64;
+
+            black_box(acc);
+            println!(
+                "[RACE] single_solve {label}: B0_quad={quad_us:.2} us | R1_btree={r1_us:.2} us ({:.1}x) | R2_dense_heap={r2_us:.2} us ({:.1}x) | R3_solve_map={r3_map_us:.2} us ({:.1}x) | R3_recompute={r3_rec_us:.2} us ({:.1}x vs B0, {:.1}x vs R1)",
+                quad_us / r1_us,
+                quad_us / r2_us,
+                quad_us / r3_map_us,
+                quad_us / r3_rec_us,
+                r1_us / r3_rec_us,
+            );
+        }
+
+        // 2. Incremental base construction (place_piece loop building N=500 from scratch):
+        //    B0_quad O(N^3) vs R3 live BuildGridGraph!
+        let (plan500, _) = build_realistic_base_plan(500);
+
+        let t_b0_build = Instant::now();
+        {
+            let mut g = BuildGridGraph::new();
+            for req in &plan500 {
+                let id = g.next_piece_id;
+                g.next_piece_id += 1;
+                let max_hp = req.material.base_max_hp();
+                let cand = BuildPiece {
+                    id,
+                    kind: req.kind,
+                    material: req.material,
+                    slot: req.slot,
+                    facing: req.facing,
+                    is_grounded: req.is_grounded,
+                    stability: 0.0,
+                    hp: max_hp,
+                    max_hp,
+                    build_cost: vec![ItemStack {
+                        item_id: req.material.default_resource_id().to_string(),
+                        quantity: req.kind.default_cost_units(),
+                    }],
+                };
+                let _has_sup = cand.is_grounded
+                    || g.pieces
+                        .values()
+                        .any(|ex| BuildGridGraph::can_support(ex, &cand));
+                g.slot_index.insert(cand.slot, id);
+                g.pieces.insert(id, cand);
+                let smap = quadratic_stability_oracle(&g);
+                for (pid, stab) in smap {
+                    if let Some(p) = g.pieces.get_mut(&pid) {
+                        p.stability = stab;
+                    }
+                }
+            }
+            black_box(g.piece_count());
+        }
+        let b0_build_us = t_b0_build.elapsed().as_secs_f64() * 1e6;
+
+        let t_r1_build = Instant::now();
+        {
+            for _ in 0..10usize {
+                let mut g = BuildGridGraph::new();
+                for req in &plan500 {
+                    let id = g.next_piece_id;
+                    g.next_piece_id += 1;
+                    let max_hp = req.material.base_max_hp();
+                    let min_req = g.config.min_stability;
+                    let loss = req.material.stability_loss();
+                    let mut initial: f64 = if req.is_grounded { 1.0 } else { 0.0 };
+                    if !req.is_grounded {
+                        BuildGridGraph::for_each_supporter_slot(req.slot, req.kind, |sup_slot| {
+                            if let Some(&sup_id) = g.slot_index.get(&sup_slot)
+                                && let Some(sup) = g.pieces.get(&sup_id)
+                                && BuildGridGraph::can_support_meta(
+                                    sup.slot, sup.kind, req.slot, req.kind,
+                                )
+                                && sup.stability >= min_req
+                            {
+                                initial = initial.max((sup.stability - loss).max(0.0));
+                            }
+                        });
+                    }
+                    let piece = BuildPiece {
+                        id,
+                        kind: req.kind,
+                        material: req.material,
+                        slot: req.slot,
+                        facing: req.facing,
+                        is_grounded: req.is_grounded,
+                        stability: initial,
+                        hp: max_hp,
+                        max_hp,
+                        build_cost: vec![ItemStack {
+                            item_id: req.material.default_resource_id().to_string(),
+                            quantity: req.kind.default_cost_units(),
+                        }],
+                    };
+                    g.slot_index.insert(piece.slot, id);
+                    g.pieces.insert(id, piece);
+                    // R1 BTreeMap BinaryHeap forward propagation (exact origin/master #1323).
+                    let mut heap: BinaryHeap<StabilityNode> = BinaryHeap::new();
+                    if initial >= min_req {
+                        heap.push(StabilityNode {
+                            stability: initial,
+                            piece_id: id,
+                        });
+                    }
+                    while let Some(StabilityNode {
+                        stability,
+                        piece_id,
+                    }) = heap.pop()
+                    {
+                        let Some(sup) = g.pieces.get(&piece_id) else {
+                            continue;
+                        };
+                        if stability < sup.stability || stability < min_req {
+                            continue;
+                        }
+                        let (sup_slot, sup_kind) = (sup.slot, sup.kind);
+                        BuildGridGraph::for_each_supported_slot(sup_slot, sup_kind, |dep_slot| {
+                            let Some(&dep_id) = g.slot_index.get(&dep_slot) else {
+                                return;
+                            };
+                            if dep_id == piece_id {
+                                return;
+                            }
+                            let Some(dep) = g.pieces.get_mut(&dep_id) else {
+                                return;
+                            };
+                            if dep.is_grounded
+                                || (matches!(sup_slot, SnapSlot::Floor(_))
+                                    && matches!(dep_slot, SnapSlot::Floor(_))
+                                    && dep.kind != BuildPieceKind::FloorCeiling)
+                            {
+                                return;
+                            }
+                            let next = (stability - dep.material.stability_loss()).max(0.0);
+                            if next > dep.stability {
+                                dep.stability = next;
+                                if next >= min_req {
+                                    heap.push(StabilityNode {
+                                        stability: next,
+                                        piece_id: dep_id,
+                                    });
+                                }
+                            }
+                        });
+                    }
+                }
+                black_box(g.piece_count());
+            }
+        }
+        let r1_build_us = t_r1_build.elapsed().as_secs_f64() * 1e6 / 10.0;
+
+        let build_iters = 50usize;
+        let t_r3_build = Instant::now();
+        let mut built_count = 0usize;
+        for _ in 0..build_iters {
+            let mut g = BuildGridGraph::new();
+            for req in &plan500 {
+                g.place_piece(req.clone()).unwrap();
+            }
+            built_count += black_box(g.piece_count());
+        }
+        let r3_build_us = t_r3_build.elapsed().as_secs_f64() * 1e6 / build_iters as f64;
+        black_box(built_count);
+        println!(
+            "[RACE] build_base_n500: B0_quad={:.2} us ({:.2} ms) | R1_btree={:.2} us ({:.1}x) | R3_live={:.2} us ({:.3} us/piece) | speedup={:.1}x vs B0, {:.2}x vs R1",
+            b0_build_us,
+            b0_build_us / 1e3,
+            r1_build_us,
+            b0_build_us / r1_build_us,
+            r3_build_us,
+            r3_build_us / 500.0,
+            b0_build_us / r3_build_us,
+            r1_build_us / r3_build_us
+        );
+
+        // 3. Destroy load-bearing foundation (N=500 & N=1500) + sole-wing cascade collapse inside N=1500
+        for (label, base, fslots, iters) in [
+            ("N=500", &g500, &f500, 100usize),
+            ("N=1500", &g1500, &f1500, 60usize),
+        ] {
+            let target_id = base.piece_at_slot(fslots[0]).unwrap().id;
+            let mut r3_ns = 0u128;
+            let mut collapsed = 0usize;
+            for _ in 0..iters {
+                let mut g = base.clone();
+                let t0 = Instant::now();
+                let rep = black_box(g.destroy_piece(target_id).unwrap());
+                r3_ns += t0.elapsed().as_nanos();
+                collapsed = rep.collapsed_pieces.len();
+            }
+            let r3_us = (r3_ns as f64 / 1e3) / iters as f64;
+
+            let mut b0_ns = 0u128;
+            let b0_iters = 3usize;
+            for _ in 0..b0_iters {
+                let mut g = base.clone();
+                let t0 = Instant::now();
+                let rep = black_box(oracle_destroy_piece(&mut g, target_id).unwrap());
+                b0_ns += t0.elapsed().as_nanos();
+                assert_eq!(rep.collapsed_pieces.len(), collapsed);
+            }
+            let b0_us = (b0_ns as f64 / 1e3) / b0_iters as f64;
+
+            println!(
+                "[RACE] destroy_foundation {label}: B0_quad={b0_us:.2} us | R3_live={r3_us:.2} us ({:.1}x, collapsed={collapsed})",
+                b0_us / r3_us
+            );
+        }
+
+        // Attach a 12-piece sole-foundation cantilevered wing onto g1500 and knock out its foundation!
+        let mut g1500_wing = g1500.clone();
+        let wing_f = g1500_wing
+            .place_foundation(GridCoord::new(-10, 0, 0), BuildMaterial::Metal)
+            .unwrap();
+        let _ = g1500_wing
+            .place_wall(
+                GridCoord::new(-10, 0, 0),
+                CardinalDir::North,
+                BuildMaterial::Metal,
+                false,
+            )
+            .unwrap();
+        let _ = g1500_wing
+            .place_wall(
+                GridCoord::new(-10, 0, 0),
+                CardinalDir::South,
+                BuildMaterial::Metal,
+                false,
+            )
+            .unwrap();
+        for dx in 0..3 {
+            let _ = g1500_wing
+                .place_floor(GridCoord::new(-10 + dx, 1, 0), BuildMaterial::Metal)
+                .unwrap();
+            let _ = g1500_wing
+                .place_wall(
+                    GridCoord::new(-10 + dx, 1, 0),
+                    CardinalDir::North,
+                    BuildMaterial::Stone,
+                    false,
+                )
+                .unwrap();
+            let _ = g1500_wing
+                .place_roof(
+                    GridCoord::new(-10 + dx, 2, 0),
+                    CardinalDir::North,
+                    BuildMaterial::Wood,
+                )
+                .unwrap();
+        }
+        let wing_iters = 60usize;
+        let mut wing_r3_ns = 0u128;
+        let mut wing_collapsed = 0usize;
+        for _ in 0..wing_iters {
+            let mut g = g1500_wing.clone();
+            let t0 = Instant::now();
+            let rep = black_box(g.destroy_piece(wing_f).unwrap());
+            wing_r3_ns += t0.elapsed().as_nanos();
+            wing_collapsed = rep.collapsed_pieces.len();
+        }
+        let wing_r3_us = (wing_r3_ns as f64 / 1e3) / wing_iters as f64;
+        let mut wing_b0_ns = 0u128;
+        for _ in 0..2 {
+            let mut g = g1500_wing.clone();
+            let t0 = Instant::now();
+            let rep = black_box(oracle_destroy_piece(&mut g, wing_f).unwrap());
+            wing_b0_ns += t0.elapsed().as_nanos();
+            assert_eq!(rep.collapsed_pieces.len(), wing_collapsed);
+        }
+        let wing_b0_us = (wing_b0_ns as f64 / 1e3) / 2.0;
+        println!(
+            "[RACE] destroy_wing_collapse N=1512: B0_quad={wing_b0_us:.2} us | R3_live={wing_r3_us:.2} us ({:.1}x, collapsed={wing_collapsed})",
+            wing_b0_us / wing_r3_us
+        );
+
+        // 4. Upgrade piece inside N=1500 base
+        let wood_id = g1500
+            .pieces()
+            .find(|p| p.material == BuildMaterial::Wood)
+            .unwrap()
+            .id;
+        let upg_iters = 100usize;
+        let mut upg_ns = 0u128;
+        for _ in 0..upg_iters {
+            let mut g = g1500.clone();
+            let t0 = Instant::now();
+            black_box(g.upgrade_piece(wood_id, BuildMaterial::Metal).unwrap());
+            upg_ns += t0.elapsed().as_nanos();
+        }
+        let upg_us = (upg_ns as f64 / 1e3) / upg_iters as f64;
+        println!("[RACE] upgrade_piece N=1500: R3_live={upg_us:.2} us");
     }
 }
