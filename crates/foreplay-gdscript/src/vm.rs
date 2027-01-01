@@ -28,6 +28,14 @@ static EMPTY_TYPES: BTreeMap<String, GdType> = BTreeMap::new();
 
 const INLINE_ARG_CAP: usize = 4;
 
+/// Maximum nesting depth allowed when parsing GDScript expressions, values,
+/// patterns, and statement blocks (`(((...)))`, `[[[...]]]`, `not not ...`).
+pub const MAX_PARSE_DEPTH: usize = 128;
+
+/// Maximum nested user-function call stack depth allowed during VM execution
+/// (`func f(): return f()`).
+pub const MAX_CALL_DEPTH: usize = 64;
+
 /// Stack-backed argument buffer avoiding heap allocation for calls with `<= 4` arguments.
 enum InlineArgs {
     Inline {
@@ -140,6 +148,8 @@ fn restore_locals(
 pub enum VmError {
     #[error("execution budget exceeded: maximum {budget} steps allowed")]
     BudgetExceeded { budget: usize },
+    #[error("call stack depth exceeded: maximum {max_depth} frames allowed")]
+    CallDepthExceeded { max_depth: usize },
     #[error("variable '{name}' not found")]
     VariableNotFound { name: String },
     #[error("method '{name}' not found")]
@@ -981,6 +991,20 @@ impl GdVm {
         method_name: &str,
         args: &[IrValue],
     ) -> Result<VmExecutionResult, VmError> {
+        self.call_static_method_with_depth(method_name, args, 0)
+    }
+
+    fn call_static_method_with_depth(
+        &mut self,
+        method_name: &str,
+        args: &[IrValue],
+        call_depth: usize,
+    ) -> Result<VmExecutionResult, VmError> {
+        if call_depth >= MAX_CALL_DEPTH {
+            return Err(VmError::CallDepthExceeded {
+                max_depth: MAX_CALL_DEPTH,
+            });
+        }
         let func = self
             .resolve_function(method_name)
             .ok_or_else(|| VmError::MethodNotFound {
@@ -991,12 +1015,15 @@ impl GdVm {
                 message: format!("function '{method_name}' is not declared 'static'"),
             });
         }
-        if let Some(fast_res) = self.try_call_slot_method(method_name, &func, args, None) {
+        if call_depth == 0
+            && let Some(fast_res) = self.try_call_slot_method(method_name, &func, args, None)
+        {
             return fast_res;
         }
         let mut local_vars = bind_function_args(&func, args);
         let mut local_types = BTreeMap::new();
-        let mut ctx = ExecutionContext::new(self.max_step_budget, method_name, true);
+        let mut ctx =
+            ExecutionContext::with_depth(self.max_step_budget, method_name, true, call_depth);
         let outcome = self.execute_block_suspendable(
             &func.body,
             0,
@@ -1024,11 +1051,21 @@ impl GdVm {
         method_name: &str,
         args: &[IrValue],
     ) -> Result<VmExecutionResult, VmError> {
+        self.call_static_with_depth(class_name, method_name, args, 0)
+    }
+
+    fn call_static_with_depth(
+        &mut self,
+        class_name: &str,
+        method_name: &str,
+        args: &[IrValue],
+        call_depth: usize,
+    ) -> Result<VmExecutionResult, VmError> {
         if self.module.class_name.as_deref() == Some(class_name) {
-            return self.call_static_method(method_name, args);
+            return self.call_static_method_with_depth(method_name, args, call_depth);
         }
         if let Some(other_vm) = self.base_classes.get_mut(class_name) {
-            return other_vm.call_static_method(method_name, args);
+            return other_vm.call_static_method_with_depth(method_name, args, call_depth);
         }
         Err(VmError::MethodNotFound {
             name: format!("{class_name}.{method_name}"),
@@ -1352,6 +1389,284 @@ impl GdVm {
         }
     }
 
+    #[inline(never)]
+    fn exec_var_decl(
+        &mut self,
+        idx: usize,
+        stmt: &Stmt,
+        locals: &mut BTreeMap<String, IrValue>,
+        local_types: &mut BTreeMap<String, GdType>,
+        ctx: &mut ExecutionContext,
+    ) -> Result<Option<BlockOutcome>, VmError> {
+        let Stmt::VarDecl {
+            name,
+            type_hint,
+            inferred,
+            init,
+        } = stmt
+        else {
+            return Ok(None);
+        };
+        let inferred = *inferred;
+        // Support `var res = await emitter.signal_name` suspension!
+        if let Some(Expr::Await(inner)) = init {
+            if let Some(t) = type_hint {
+                local_types.insert(name.to_owned(), t.clone());
+            }
+            let target_val = self.eval_expr(inner, locals, ctx)?;
+            let target = determine_await_target(&target_val);
+            return Ok(Some(BlockOutcome::Suspended {
+                cursor: idx + 1,
+                target,
+                result_target: Some(name.to_owned()),
+                result_is_local: true,
+            }));
+        }
+
+        let val = match init {
+            Some(expr) => self.eval_expr(expr, locals, ctx)?,
+            None => IrValue::Nil,
+        };
+        if let Some(t) = type_hint {
+            local_types.insert(name.to_owned(), t.clone());
+        } else if inferred {
+            let inf = GdType::infer_from_value(&val);
+            if inf != GdType::Any {
+                local_types.insert(name.to_owned(), inf);
+            }
+        }
+        let enforced_ty = local_types.get(name).or_else(|| self.var_types.get(name));
+        let coerced = if let Some(t) = enforced_ty {
+            t.coerce_value(val)
+                .map_err(|e| VmError::TypeError { message: e })?
+        } else {
+            val
+        };
+        set_map_value(locals, name, coerced);
+        Ok(None)
+    }
+
+    #[inline(never)]
+    fn exec_assign(
+        &mut self,
+        idx: usize,
+        stmt: &Stmt,
+        locals: &mut BTreeMap<String, IrValue>,
+        local_types: &BTreeMap<String, GdType>,
+        ctx: &mut ExecutionContext,
+    ) -> Result<Option<BlockOutcome>, VmError> {
+        let Stmt::Assign { target, op, expr } = stmt else {
+            return Ok(None);
+        };
+        // Support `x = await emitter.signal_name` suspension!
+        if *op == AssignOp::Assign
+            && let AssignTarget::Variable(var_name) = target
+            && let Expr::Await(inner) = expr
+        {
+            if self.constants.contains_key(var_name) && !locals.contains_key(var_name) {
+                return Err(VmError::TypeError {
+                    message: format!("cannot assign to constant '{var_name}'"),
+                });
+            }
+            let target_val = self.eval_expr(inner, locals, ctx)?;
+            let await_target = determine_await_target(&target_val);
+            let is_local = locals.contains_key(var_name);
+            return Ok(Some(BlockOutcome::Suspended {
+                cursor: idx + 1,
+                target: await_target,
+                result_target: Some(var_name.clone()),
+                result_is_local: is_local,
+            }));
+        }
+
+        let rhs = self.eval_expr(expr, locals, ctx)?;
+        match target {
+            AssignTarget::Variable(var_name) => {
+                if let Some(slot) = locals.get_mut(var_name) {
+                    let new_val = if *op == AssignOp::Assign {
+                        rhs
+                    } else {
+                        apply_assign_op(slot, &rhs, op)?
+                    };
+                    let final_val = if let Some(t) = local_types.get(var_name) {
+                        t.coerce_value(new_val)
+                            .map_err(|e| VmError::TypeError { message: e })?
+                    } else {
+                        new_val
+                    };
+                    *slot = final_val;
+                } else {
+                    if self.constants.contains_key(var_name) {
+                        return Err(VmError::TypeError {
+                            message: format!("cannot assign to constant '{var_name}'"),
+                        });
+                    }
+                    let new_val = if *op == AssignOp::Assign {
+                        rhs
+                    } else {
+                        let old_ref = self.member_vars.get(var_name).unwrap_or(&IrValue::Nil);
+                        apply_assign_op(old_ref, &rhs, op)?
+                    };
+                    let final_val = if let Some(t) = self.var_types.get(var_name) {
+                        t.coerce_value(new_val)
+                            .map_err(|e| VmError::TypeError { message: e })?
+                    } else {
+                        new_val
+                    };
+                    set_map_value(&mut self.member_vars, var_name, final_val);
+                }
+            }
+            AssignTarget::Property { base, prop } => {
+                if let Some(slot) = locals.get_mut(base) {
+                    let new_prop = if *op == AssignOp::Assign {
+                        rhs
+                    } else {
+                        let old_prop = get_component_prop(slot, prop)?;
+                        apply_assign_op(&old_prop, &rhs, op)?
+                    };
+                    set_component_prop(slot, prop, new_prop)?;
+                } else {
+                    if self.constants.contains_key(base) {
+                        return Err(VmError::TypeError {
+                            message: format!("cannot mutate constant '{base}'"),
+                        });
+                    }
+                    if let Some(slot) = self.member_vars.get_mut(base) {
+                        let new_prop = if *op == AssignOp::Assign {
+                            rhs
+                        } else {
+                            let old_prop = get_component_prop(slot, prop)?;
+                            apply_assign_op(&old_prop, &rhs, op)?
+                        };
+                        set_component_prop(slot, prop, new_prop)?;
+                    } else {
+                        let mut base_val = IrValue::Nil;
+                        let old_prop = get_component_prop(&base_val, prop)?;
+                        let new_prop = apply_assign_op(&old_prop, &rhs, op)?;
+                        set_component_prop(&mut base_val, prop, new_prop)?;
+                        self.member_vars.insert(base.clone(), base_val);
+                    }
+                }
+            }
+            AssignTarget::Subscript { base, index } => {
+                let is_local = locals.contains_key(base);
+                if !is_local && self.constants.contains_key(base) {
+                    return Err(VmError::TypeError {
+                        message: format!("cannot mutate constant '{base}'"),
+                    });
+                }
+                let idx_val = self.eval_expr(index, locals, ctx)?;
+                let enforced_ty = if is_local {
+                    local_types.get(base)
+                } else {
+                    self.var_types.get(base)
+                };
+                let slot = if is_local {
+                    locals.get_mut(base)
+                } else {
+                    self.member_vars.get_mut(base)
+                };
+                match slot {
+                    Some(IrValue::Array(arr)) => {
+                        let i = to_i64(&idx_val)?;
+                        if i >= 0 && (i as usize) < arr.len() {
+                            let idx_u = i as usize;
+                            let next_val = if *op == AssignOp::Assign {
+                                rhs
+                            } else {
+                                apply_assign_op(&arr[idx_u], &rhs, op)?
+                            };
+                            let enforced = if let Some(ty) = enforced_ty {
+                                ty.coerce_array_element(next_val)
+                                    .map_err(|e| VmError::TypeError { message: e })?
+                            } else {
+                                next_val
+                            };
+                            arr[idx_u] = enforced;
+                        }
+                    }
+                    Some(IrValue::Map(m)) => {
+                        let next_val = if *op == AssignOp::Assign {
+                            rhs
+                        } else {
+                            let k = ir_as_cow_str(&idx_val);
+                            let old_ref = m.get(k.as_ref()).unwrap_or(&IrValue::Nil);
+                            apply_assign_op(old_ref, &rhs, op)?
+                        };
+                        if let Some(ty) = enforced_ty {
+                            let (final_key, final_val) = ty
+                                .coerce_dict_entry(idx_val, next_val)
+                                .map_err(|e| VmError::TypeError { message: e })?;
+                            set_map_value(m, &final_key, final_val);
+                        } else {
+                            let k = ir_as_cow_str(&idx_val);
+                            set_map_value(m, k.as_ref(), next_val);
+                        }
+                    }
+                    other => {
+                        let shown = other.map(|v| &*v).unwrap_or(&IrValue::Nil);
+                        return Err(VmError::TypeError {
+                            message: format!("cannot subscript assign {shown:?}"),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    #[inline(never)]
+    fn exec_match(
+        &mut self,
+        expr: &Expr,
+        arms: &[MatchArm],
+        locals: &mut BTreeMap<String, IrValue>,
+        local_types: &mut BTreeMap<String, GdType>,
+        ctx: &mut ExecutionContext,
+    ) -> Result<Option<IrValue>, VmError> {
+        let val = self.eval_expr(expr, locals, ctx)?;
+        let mut bindings: Vec<(String, IrValue)> = Vec::new();
+        let mut prev_bindings: Vec<(String, Option<IrValue>)> = Vec::new();
+        for arm in arms {
+            for pat in &arm.patterns {
+                bindings.clear();
+                if match_pattern(&val, pat, &self.constants, &mut bindings) {
+                    prev_bindings.clear();
+                    for (k, v) in bindings.drain(..) {
+                        let prev = locals.insert(k.clone(), v);
+                        prev_bindings.push((k, prev));
+                    }
+                    let guard_passed = match &arm.guard {
+                        Some(g) => match self.eval_expr(g, locals, ctx) {
+                            Ok(v) => is_truthy(&v),
+                            Err(e) => {
+                                restore_locals(locals, &mut prev_bindings);
+                                return Err(e);
+                            }
+                        },
+                        None => true,
+                    };
+                    if guard_passed {
+                        let out = self.execute_block_suspendable(
+                            &arm.body,
+                            0,
+                            locals,
+                            local_types,
+                            ctx,
+                        );
+                        restore_locals(locals, &mut prev_bindings);
+                        if let BlockOutcome::Completed(Some(r)) = out? {
+                            return Ok(Some(r));
+                        }
+                        return Ok(None);
+                    }
+                    restore_locals(locals, &mut prev_bindings);
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn execute_block_suspendable(
         &mut self,
         block: &[Stmt],
@@ -1368,204 +1683,19 @@ impl GdVm {
                 Stmt::Pass => {
                     idx += 1;
                 }
-                Stmt::VarDecl {
-                    name,
-                    type_hint,
-                    inferred,
-                    init,
-                } => {
-                    // Support `var res = await emitter.signal_name` suspension!
-                    if let Some(Expr::Await(inner)) = init {
-                        if let Some(t) = type_hint {
-                            local_types.insert(name.clone(), t.clone());
-                        }
-                        let target_val = self.eval_expr(inner, locals, ctx)?;
-                        let target = determine_await_target(&target_val);
-                        return Ok(BlockOutcome::Suspended {
-                            cursor: idx + 1,
-                            target,
-                            result_target: Some(name.clone()),
-                            result_is_local: true,
-                        });
+                Stmt::VarDecl { .. } => {
+                    if let Some(suspended) =
+                        self.exec_var_decl(idx, stmt, locals, local_types, ctx)?
+                    {
+                        return Ok(suspended);
                     }
-
-                    let val = match init {
-                        Some(expr) => self.eval_expr(expr, locals, ctx)?,
-                        None => IrValue::Nil,
-                    };
-                    if let Some(t) = type_hint {
-                        local_types.insert(name.clone(), t.clone());
-                    } else if *inferred {
-                        let inf = GdType::infer_from_value(&val);
-                        if inf != GdType::Any {
-                            local_types.insert(name.clone(), inf);
-                        }
-                    }
-                    let enforced_ty = local_types.get(name).or_else(|| self.var_types.get(name));
-                    let coerced = if let Some(t) = enforced_ty {
-                        t.coerce_value(val)
-                            .map_err(|e| VmError::TypeError { message: e })?
-                    } else {
-                        val
-                    };
-                    set_map_value(locals, name, coerced);
                     idx += 1;
                 }
-                Stmt::Assign { target, op, expr } => {
-                    // Support `x = await emitter.signal_name` suspension!
-                    if *op == AssignOp::Assign
-                        && let AssignTarget::Variable(var_name) = target
-                        && let Expr::Await(inner) = expr
+                Stmt::Assign { .. } => {
+                    if let Some(suspended) =
+                        self.exec_assign(idx, stmt, locals, local_types, ctx)?
                     {
-                        if self.constants.contains_key(var_name) && !locals.contains_key(var_name) {
-                            return Err(VmError::TypeError {
-                                message: format!("cannot assign to constant '{var_name}'"),
-                            });
-                        }
-                        let target_val = self.eval_expr(inner, locals, ctx)?;
-                        let await_target = determine_await_target(&target_val);
-                        let is_local = locals.contains_key(var_name);
-                        return Ok(BlockOutcome::Suspended {
-                            cursor: idx + 1,
-                            target: await_target,
-                            result_target: Some(var_name.clone()),
-                            result_is_local: is_local,
-                        });
-                    }
-
-                    let rhs = self.eval_expr(expr, locals, ctx)?;
-                    match target {
-                        AssignTarget::Variable(var_name) => {
-                            if let Some(slot) = locals.get_mut(var_name) {
-                                let new_val = if *op == AssignOp::Assign {
-                                    rhs
-                                } else {
-                                    apply_assign_op(slot, &rhs, op)?
-                                };
-                                let final_val = if let Some(t) = local_types.get(var_name) {
-                                    t.coerce_value(new_val)
-                                        .map_err(|e| VmError::TypeError { message: e })?
-                                } else {
-                                    new_val
-                                };
-                                *slot = final_val;
-                            } else {
-                                if self.constants.contains_key(var_name) {
-                                    return Err(VmError::TypeError {
-                                        message: format!("cannot assign to constant '{var_name}'"),
-                                    });
-                                }
-                                let new_val = if *op == AssignOp::Assign {
-                                    rhs
-                                } else {
-                                    let old_ref =
-                                        self.member_vars.get(var_name).unwrap_or(&IrValue::Nil);
-                                    apply_assign_op(old_ref, &rhs, op)?
-                                };
-                                let final_val = if let Some(t) = self.var_types.get(var_name) {
-                                    t.coerce_value(new_val)
-                                        .map_err(|e| VmError::TypeError { message: e })?
-                                } else {
-                                    new_val
-                                };
-                                set_map_value(&mut self.member_vars, var_name, final_val);
-                            }
-                        }
-                        AssignTarget::Property { base, prop } => {
-                            if let Some(slot) = locals.get_mut(base) {
-                                let new_prop = if *op == AssignOp::Assign {
-                                    rhs
-                                } else {
-                                    let old_prop = get_component_prop(slot, prop)?;
-                                    apply_assign_op(&old_prop, &rhs, op)?
-                                };
-                                set_component_prop(slot, prop, new_prop)?;
-                            } else {
-                                if self.constants.contains_key(base) {
-                                    return Err(VmError::TypeError {
-                                        message: format!("cannot mutate constant '{base}'"),
-                                    });
-                                }
-                                if let Some(slot) = self.member_vars.get_mut(base) {
-                                    let new_prop = if *op == AssignOp::Assign {
-                                        rhs
-                                    } else {
-                                        let old_prop = get_component_prop(slot, prop)?;
-                                        apply_assign_op(&old_prop, &rhs, op)?
-                                    };
-                                    set_component_prop(slot, prop, new_prop)?;
-                                } else {
-                                    let mut base_val = IrValue::Nil;
-                                    let old_prop = get_component_prop(&base_val, prop)?;
-                                    let new_prop = apply_assign_op(&old_prop, &rhs, op)?;
-                                    set_component_prop(&mut base_val, prop, new_prop)?;
-                                    self.member_vars.insert(base.clone(), base_val);
-                                }
-                            }
-                        }
-                        AssignTarget::Subscript { base, index } => {
-                            let is_local = locals.contains_key(base);
-                            if !is_local && self.constants.contains_key(base) {
-                                return Err(VmError::TypeError {
-                                    message: format!("cannot mutate constant '{base}'"),
-                                });
-                            }
-                            let idx_val = self.eval_expr(index, locals, ctx)?;
-                            let enforced_ty = if is_local {
-                                local_types.get(base)
-                            } else {
-                                self.var_types.get(base)
-                            };
-                            let slot = if is_local {
-                                locals.get_mut(base)
-                            } else {
-                                self.member_vars.get_mut(base)
-                            };
-                            match slot {
-                                Some(IrValue::Array(arr)) => {
-                                    let i = to_i64(&idx_val)?;
-                                    if i >= 0 && (i as usize) < arr.len() {
-                                        let idx_u = i as usize;
-                                        let next_val = if *op == AssignOp::Assign {
-                                            rhs
-                                        } else {
-                                            apply_assign_op(&arr[idx_u], &rhs, op)?
-                                        };
-                                        let enforced = if let Some(ty) = enforced_ty {
-                                            ty.coerce_array_element(next_val)
-                                                .map_err(|e| VmError::TypeError { message: e })?
-                                        } else {
-                                            next_val
-                                        };
-                                        arr[idx_u] = enforced;
-                                    }
-                                }
-                                Some(IrValue::Map(m)) => {
-                                    let next_val = if *op == AssignOp::Assign {
-                                        rhs
-                                    } else {
-                                        let k = ir_as_cow_str(&idx_val);
-                                        let old_ref = m.get(k.as_ref()).unwrap_or(&IrValue::Nil);
-                                        apply_assign_op(old_ref, &rhs, op)?
-                                    };
-                                    if let Some(ty) = enforced_ty {
-                                        let (final_key, final_val) = ty
-                                            .coerce_dict_entry(idx_val, next_val)
-                                            .map_err(|e| VmError::TypeError { message: e })?;
-                                        set_map_value(m, &final_key, final_val);
-                                    } else {
-                                        let k = ir_as_cow_str(&idx_val);
-                                        set_map_value(m, k.as_ref(), next_val);
-                                    }
-                                }
-                                other => {
-                                    let shown = other.map(|v| &*v).unwrap_or(&IrValue::Nil);
-                                    return Err(VmError::TypeError {
-                                        message: format!("cannot subscript assign {shown:?}"),
-                                    });
-                                }
-                            }
-                        }
+                        return Ok(suspended);
                     }
                     idx += 1;
                 }
@@ -1669,45 +1799,8 @@ impl GdVm {
                     idx += 1;
                 }
                 Stmt::Match { expr, arms } => {
-                    let val = self.eval_expr(expr, locals, ctx)?;
-                    let mut bindings: Vec<(String, IrValue)> = Vec::new();
-                    let mut prev_bindings: Vec<(String, Option<IrValue>)> = Vec::new();
-                    'match_arms: for arm in arms {
-                        for pat in &arm.patterns {
-                            bindings.clear();
-                            if match_pattern(&val, pat, &self.constants, &mut bindings) {
-                                prev_bindings.clear();
-                                for (k, v) in bindings.drain(..) {
-                                    let prev = locals.insert(k.clone(), v);
-                                    prev_bindings.push((k, prev));
-                                }
-                                let guard_passed = match &arm.guard {
-                                    Some(g) => match self.eval_expr(g, locals, ctx) {
-                                        Ok(v) => is_truthy(&v),
-                                        Err(e) => {
-                                            restore_locals(locals, &mut prev_bindings);
-                                            return Err(e);
-                                        }
-                                    },
-                                    None => true,
-                                };
-                                if guard_passed {
-                                    let out = self.execute_block_suspendable(
-                                        &arm.body,
-                                        0,
-                                        locals,
-                                        local_types,
-                                        ctx,
-                                    );
-                                    restore_locals(locals, &mut prev_bindings);
-                                    if let BlockOutcome::Completed(Some(r)) = out? {
-                                        return Ok(BlockOutcome::Completed(Some(r)));
-                                    }
-                                    break 'match_arms;
-                                }
-                                restore_locals(locals, &mut prev_bindings);
-                            }
-                        }
+                    if let Some(r) = self.exec_match(expr, arms, locals, local_types, ctx)? {
+                        return Ok(BlockOutcome::Completed(Some(r)));
                     }
                     idx += 1;
                 }
@@ -1776,6 +1869,175 @@ impl GdVm {
         self.eval_expr(expr, locals, ctx)
     }
 
+    #[inline(never)]
+    fn eval_var_expr(
+        &self,
+        name: &str,
+        locals: &BTreeMap<String, IrValue>,
+        ctx: &ExecutionContext,
+    ) -> Result<IrValue, VmError> {
+        if name == "self" {
+            if ctx.is_static {
+                return Err(VmError::TypeError {
+                    message: format!(
+                        "cannot access 'self' inside static function '{}'",
+                        ctx.current_func
+                    ),
+                });
+            }
+            let mut map = BTreeMap::new();
+            map.insert("__type__".to_string(), IrValue::String("Node".into()));
+            map.insert("name".to_string(), IrValue::String("self".into()));
+            return Ok(IrValue::Map(map));
+        }
+        if let Some(v) = locals.get(name) {
+            return Ok(v.clone());
+        }
+        if let Some(v) = self.constants.get(name) {
+            return Ok(v.clone());
+        }
+        if !ctx.is_static
+            && let Some(v) = self.member_vars.get(name)
+        {
+            return Ok(v.clone());
+        }
+        // Class reference for `ClassName.static_func()` calls
+        if self.module.class_name.as_deref() == Some(name) || self.base_classes.contains_key(name) {
+            let mut cls = BTreeMap::new();
+            cls.insert("__type__".into(), IrValue::String("ClassRef".into()));
+            cls.insert("class_name".into(), IrValue::String(name.to_owned()));
+            return Ok(IrValue::Map(cls));
+        }
+        if self.module.signals.iter().any(|s| s.name == name) {
+            let mut sig_map = BTreeMap::new();
+            sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
+            sig_map.insert("signal_name".into(), IrValue::String(name.to_owned()));
+            sig_map.insert("emitter".into(), IrValue::String("self".into()));
+            return Ok(IrValue::Map(sig_map));
+        }
+        Ok(IrValue::Nil)
+    }
+
+    #[inline(never)]
+    fn eval_prop_access_expr(
+        &mut self,
+        base: &Expr,
+        prop: &str,
+        locals: &BTreeMap<String, IrValue>,
+        ctx: &mut ExecutionContext,
+    ) -> Result<IrValue, VmError> {
+        // Fast zero-clone borrow for plain locals/constants/members (Vec/Color/Map fields)
+        if let Expr::Var(var_name) = base
+            && var_name != "self"
+            && let Some(slot) = locals
+                .get(var_name)
+                .or_else(|| self.constants.get(var_name))
+                .or_else(|| {
+                    (!ctx.is_static)
+                        .then(|| self.member_vars.get(var_name))
+                        .flatten()
+                })
+            && !matches!(slot, IrValue::NodePath(_))
+            && !matches!(slot, IrValue::Map(m) if map_type_tag(m).is_some())
+        {
+            return get_component_prop(slot, prop);
+        }
+        let base_val = self.eval_expr(base, locals, ctx)?;
+        if let IrValue::Map(ref m) = base_val {
+            match map_type_tag(m) {
+                Some("SceneTreeTimer") if prop == "timeout" => {
+                    let mut sig_map = BTreeMap::new();
+                    sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
+                    sig_map.insert("signal_name".into(), IrValue::String("timeout".into()));
+                    if let Some(rem) = m.get("remaining_sec") {
+                        sig_map.insert("remaining_sec".into(), rem.clone());
+                    }
+                    return Ok(IrValue::Map(sig_map));
+                }
+                Some("ClassRef") => {
+                    if let Some(IrValue::String(cls_name)) = m.get("class_name") {
+                        if self.module.class_name.as_deref() == Some(cls_name.as_str())
+                            && let Some(c) = self.constants.get(prop)
+                        {
+                            return Ok(c.clone());
+                        }
+                        if let Some(other_vm) = self.base_classes.get(cls_name)
+                            && let Some(c) = other_vm.constants.get(prop)
+                        {
+                            return Ok(c.clone());
+                        }
+                    }
+                }
+                Some("Node") => {
+                    let emitter_name = match m.get("name") {
+                        Some(IrValue::String(s)) => s.as_str(),
+                        _ => "self",
+                    };
+                    if emitter_name == "self"
+                        && let Some(val) = self.member_vars.get(prop)
+                    {
+                        return Ok(val.clone());
+                    }
+                    if prop != "__type__"
+                        && let Some(prop_val) = m.get(prop)
+                    {
+                        return Ok(prop_val.clone());
+                    }
+                    let mut sig_map = BTreeMap::new();
+                    sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
+                    sig_map.insert("signal_name".into(), IrValue::String(prop.to_owned()));
+                    sig_map.insert("emitter".into(), IrValue::String(emitter_name.to_owned()));
+                    return Ok(IrValue::Map(sig_map));
+                }
+                _ => {}
+            }
+        }
+        if let IrValue::NodePath(ref node_path) = base_val {
+            let emitter_name = node_path
+                .rsplit('/')
+                .next()
+                .unwrap_or(node_path)
+                .to_string();
+            let mut sig_map = BTreeMap::new();
+            sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
+            sig_map.insert("signal_name".into(), IrValue::String(prop.to_owned()));
+            sig_map.insert("emitter".into(), IrValue::String(emitter_name));
+            return Ok(IrValue::Map(sig_map));
+        }
+        get_component_prop(&base_val, prop)
+    }
+
+    #[inline(never)]
+    fn eval_lambda_expr(
+        &mut self,
+        parameters: &[(String, Option<IrValue>)],
+        body: &[Stmt],
+    ) -> Result<IrValue, VmError> {
+        let lambda_id = LAMBDA_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let func_name = format!("__lambda_{lambda_id}");
+        let mut param_names = Vec::with_capacity(parameters.len());
+        let mut default_args = BTreeMap::new();
+        for (n, def) in parameters {
+            param_names.push(n.clone());
+            if let Some(d) = def {
+                default_args.insert(n.clone(), d.clone());
+            }
+        }
+        let ast = FunctionAst {
+            name: func_name.clone(),
+            parameters: param_names,
+            default_args,
+            body: body.to_vec(),
+            is_static: false,
+        };
+        self.compiled_funcs
+            .asts
+            .insert(func_name.clone(), Arc::new(ast.clone()));
+        self.functions.insert(func_name.clone(), ast);
+        let callable = GdCallable::new(Some("self".into()), func_name);
+        Ok(callable.to_ir_value())
+    }
+
     fn eval_expr(
         &mut self,
         expr: &Expr,
@@ -1784,132 +2046,8 @@ impl GdVm {
     ) -> Result<IrValue, VmError> {
         match expr {
             Expr::Literal(val) => Ok(val.clone()),
-            Expr::Var(name) => {
-                if name == "self" {
-                    if ctx.is_static {
-                        return Err(VmError::TypeError {
-                            message: format!(
-                                "cannot access 'self' inside static function '{}'",
-                                ctx.current_func
-                            ),
-                        });
-                    }
-                    let mut map = BTreeMap::new();
-                    map.insert("__type__".to_string(), IrValue::String("Node".into()));
-                    map.insert("name".to_string(), IrValue::String("self".into()));
-                    return Ok(IrValue::Map(map));
-                }
-                if let Some(v) = locals.get(name) {
-                    return Ok(v.clone());
-                }
-                if let Some(v) = self.constants.get(name) {
-                    return Ok(v.clone());
-                }
-                if !ctx.is_static
-                    && let Some(v) = self.member_vars.get(name)
-                {
-                    return Ok(v.clone());
-                }
-                // Class reference for `ClassName.static_func()` calls
-                if self.module.class_name.as_deref() == Some(name.as_str())
-                    || self.base_classes.contains_key(name)
-                {
-                    let mut cls = BTreeMap::new();
-                    cls.insert("__type__".into(), IrValue::String("ClassRef".into()));
-                    cls.insert("class_name".into(), IrValue::String(name.clone()));
-                    return Ok(IrValue::Map(cls));
-                }
-                if self.module.signals.iter().any(|s| &s.name == name) {
-                    let mut sig_map = BTreeMap::new();
-                    sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
-                    sig_map.insert("signal_name".into(), IrValue::String(name.clone()));
-                    sig_map.insert("emitter".into(), IrValue::String("self".into()));
-                    return Ok(IrValue::Map(sig_map));
-                }
-                Ok(IrValue::Nil)
-            }
-            Expr::PropAccess { base, prop } => {
-                // Fast zero-clone borrow for plain locals/constants/members (Vec/Color/Map fields)
-                if let Expr::Var(var_name) = base.as_ref()
-                    && var_name != "self"
-                    && let Some(slot) = locals
-                        .get(var_name)
-                        .or_else(|| self.constants.get(var_name))
-                        .or_else(|| {
-                            (!ctx.is_static)
-                                .then(|| self.member_vars.get(var_name))
-                                .flatten()
-                        })
-                    && !matches!(slot, IrValue::NodePath(_))
-                    && !matches!(slot, IrValue::Map(m) if map_type_tag(m).is_some())
-                {
-                    return get_component_prop(slot, prop);
-                }
-                let base_val = self.eval_expr(base, locals, ctx)?;
-                if let IrValue::Map(ref m) = base_val {
-                    match map_type_tag(m) {
-                        Some("SceneTreeTimer") if prop == "timeout" => {
-                            let mut sig_map = BTreeMap::new();
-                            sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
-                            sig_map.insert("signal_name".into(), IrValue::String("timeout".into()));
-                            if let Some(rem) = m.get("remaining_sec") {
-                                sig_map.insert("remaining_sec".into(), rem.clone());
-                            }
-                            return Ok(IrValue::Map(sig_map));
-                        }
-                        Some("ClassRef") => {
-                            if let Some(IrValue::String(cls_name)) = m.get("class_name") {
-                                if self.module.class_name.as_deref() == Some(cls_name.as_str())
-                                    && let Some(c) = self.constants.get(prop)
-                                {
-                                    return Ok(c.clone());
-                                }
-                                if let Some(other_vm) = self.base_classes.get(cls_name)
-                                    && let Some(c) = other_vm.constants.get(prop)
-                                {
-                                    return Ok(c.clone());
-                                }
-                            }
-                        }
-                        Some("Node") => {
-                            let emitter_name = match m.get("name") {
-                                Some(IrValue::String(s)) => s.as_str(),
-                                _ => "self",
-                            };
-                            if emitter_name == "self"
-                                && let Some(val) = self.member_vars.get(prop)
-                            {
-                                return Ok(val.clone());
-                            }
-                            if prop != "__type__"
-                                && let Some(prop_val) = m.get(prop)
-                            {
-                                return Ok(prop_val.clone());
-                            }
-                            let mut sig_map = BTreeMap::new();
-                            sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
-                            sig_map.insert("signal_name".into(), IrValue::String(prop.clone()));
-                            sig_map
-                                .insert("emitter".into(), IrValue::String(emitter_name.to_owned()));
-                            return Ok(IrValue::Map(sig_map));
-                        }
-                        _ => {}
-                    }
-                }
-                if let IrValue::NodePath(ref node_path) = base_val {
-                    let emitter_name = node_path
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(node_path)
-                        .to_string();
-                    let mut sig_map = BTreeMap::new();
-                    sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
-                    sig_map.insert("signal_name".into(), IrValue::String(prop.clone()));
-                    sig_map.insert("emitter".into(), IrValue::String(emitter_name));
-                    return Ok(IrValue::Map(sig_map));
-                }
-                get_component_prop(&base_val, prop)
-            }
+            Expr::Var(name) => self.eval_var_expr(name, locals, ctx),
+            Expr::PropAccess { base, prop } => self.eval_prop_access_expr(base, prop, locals, ctx),
             Expr::Subscript { base, index } => {
                 let idx = self.eval_expr(index, locals, ctx)?;
                 // Fast zero-clone borrow when indexing directly into a local/const/member variable
@@ -1967,31 +2105,7 @@ impl GdVm {
                     ctx,
                 )
             }
-            Expr::Lambda { parameters, body } => {
-                let lambda_id = LAMBDA_COUNTER.fetch_add(1, Ordering::SeqCst);
-                let func_name = format!("__lambda_{lambda_id}");
-                let mut param_names = Vec::with_capacity(parameters.len());
-                let mut default_args = BTreeMap::new();
-                for (n, def) in parameters {
-                    param_names.push(n.clone());
-                    if let Some(d) = def {
-                        default_args.insert(n.clone(), d.clone());
-                    }
-                }
-                let ast = FunctionAst {
-                    name: func_name.clone(),
-                    parameters: param_names,
-                    default_args,
-                    body: body.clone(),
-                    is_static: false,
-                };
-                self.compiled_funcs
-                    .asts
-                    .insert(func_name.clone(), Arc::new(ast.clone()));
-                self.functions.insert(func_name.clone(), ast);
-                let callable = GdCallable::new(Some("self".into()), func_name);
-                Ok(callable.to_ir_value())
-            }
+            Expr::Lambda { parameters, body } => self.eval_lambda_expr(parameters, body),
             Expr::SuperCall { method, args } => {
                 let evaluated_args = self.eval_args(args, locals, ctx)?;
                 let target_method = method.clone().unwrap_or_else(|| ctx.current_func.clone());
@@ -2017,41 +2131,44 @@ impl GdVm {
         }
     }
 
-    fn eval_call(
+    #[inline(never)]
+    fn eval_special_call(
         &mut self,
         func_name: &str,
         args: &[IrValue],
-        locals: &BTreeMap<String, IrValue>,
         ctx: &mut ExecutionContext,
-    ) -> Result<IrValue, VmError> {
+    ) -> Option<Result<IrValue, VmError>> {
         match func_name {
             "print" => {
                 ctx.logs.push(join_ir_args(args, " "));
-                return Ok(IrValue::Nil);
+                Some(Ok(IrValue::Nil))
             }
             "preload" => {
                 let path = args.first().map(ir_as_cow_str).unwrap_or_default();
                 if let Some(cached) = self.preloaded_resources.get(path.as_ref()) {
-                    return Ok(cached.clone());
+                    return Some(Ok(cached.clone()));
                 }
                 if let Some(ref resolver) = self.resource_resolver.0 {
-                    let loaded = resolver
-                        .load_resource(path.as_ref())
-                        .map_err(|e| VmError::TypeError { message: e })?;
+                    let loaded = match resolver.load_resource(path.as_ref()) {
+                        Ok(v) => v,
+                        Err(e) => return Some(Err(VmError::TypeError { message: e })),
+                    };
                     self.preloaded_resources
                         .insert(path.into_owned(), loaded.clone());
-                    return Ok(loaded);
+                    return Some(Ok(loaded));
                 }
-                return Ok(IrValue::ResourcePath(path.into_owned()));
+                Some(Ok(IrValue::ResourcePath(path.into_owned())))
             }
             "load" => {
                 let path = args.first().map(ir_as_cow_str).unwrap_or_default();
                 if let Some(ref resolver) = self.resource_resolver.0 {
-                    return resolver
-                        .load_resource(path.as_ref())
-                        .map_err(|e| VmError::TypeError { message: e });
+                    return Some(
+                        resolver
+                            .load_resource(path.as_ref())
+                            .map_err(|e| VmError::TypeError { message: e }),
+                    );
                 }
-                return Ok(IrValue::ResourcePath(path.into_owned()));
+                Some(Ok(IrValue::ResourcePath(path.into_owned())))
             }
             "emit_signal" => {
                 let sig_name = args
@@ -2064,25 +2181,25 @@ impl GdVm {
                     Vec::new()
                 };
                 ctx.emitted_signals.push((sig_name, sig_args));
-                return Ok(IrValue::Nil);
+                Some(Ok(IrValue::Nil))
             }
             "Vector2" => {
                 let x = args.first().map_or(0.0, to_f32);
                 let y = args.get(1).map_or(0.0, to_f32);
-                return Ok(IrValue::Vec2([x, y]));
+                Some(Ok(IrValue::Vec2([x, y])))
             }
             "Vector3" => {
                 let x = args.first().map_or(0.0, to_f32);
                 let y = args.get(1).map_or(0.0, to_f32);
                 let z = args.get(2).map_or(0.0, to_f32);
-                return Ok(IrValue::Vec3([x, y, z]));
+                Some(Ok(IrValue::Vec3([x, y, z])))
             }
             "Color" => {
                 let r = args.first().map_or(0.0, to_f32);
                 let g = args.get(1).map_or(0.0, to_f32);
                 let b = args.get(2).map_or(0.0, to_f32);
                 let a = args.get(3).map_or(1.0, to_f32);
-                return Ok(IrValue::Color([r, g, b, a]));
+                Some(Ok(IrValue::Color([r, g, b, a])))
             }
             "Callable" => {
                 let target = args.first().map(|v| ir_as_cow_str(v).into_owned());
@@ -2090,9 +2207,55 @@ impl GdVm {
                     .get(1)
                     .map(|v| ir_as_cow_str(v).into_owned())
                     .unwrap_or_default();
-                return Ok(GdCallable::new(target, method).to_ir_value());
+                Some(Ok(GdCallable::new(target, method).to_ir_value()))
             }
-            _ => {}
+            _ => None,
+        }
+    }
+
+    fn eval_resolved_function(
+        &mut self,
+        func_name: &str,
+        func: &Arc<FunctionAst>,
+        args: &[IrValue],
+        ctx: &mut ExecutionContext,
+    ) -> Result<IrValue, VmError> {
+        if ctx.call_depth >= MAX_CALL_DEPTH {
+            return Err(VmError::CallDepthExceeded {
+                max_depth: MAX_CALL_DEPTH,
+            });
+        }
+        let mut sub_locals = bind_function_args(func, args);
+        let mut sub_types = BTreeMap::new();
+        let prev_func = std::mem::replace(&mut ctx.current_func, func_name.to_string());
+        let prev_static = ctx.is_static;
+        ctx.is_static = func.is_static;
+        ctx.call_depth += 1;
+        let out_res = self.execute_block_suspendable(
+            &func.body,
+            0,
+            &mut sub_locals,
+            &mut sub_types,
+            ctx,
+        );
+        ctx.call_depth -= 1;
+        ctx.current_func = prev_func;
+        ctx.is_static = prev_static;
+        match out_res? {
+            BlockOutcome::Completed(v) => Ok(v.unwrap_or(IrValue::Nil)),
+            BlockOutcome::Suspended { .. } => Ok(IrValue::Nil),
+        }
+    }
+
+    fn eval_call(
+        &mut self,
+        func_name: &str,
+        args: &[IrValue],
+        locals: &BTreeMap<String, IrValue>,
+        ctx: &mut ExecutionContext,
+    ) -> Result<IrValue, VmError> {
+        if let Some(res) = self.eval_special_call(func_name, args, ctx) {
+            return res;
         }
 
         // Global builtins catalog
@@ -2118,24 +2281,7 @@ impl GdVm {
                     ),
                 });
             }
-            let mut sub_locals = bind_function_args(&func, args);
-            let mut sub_types = BTreeMap::new();
-            let prev_func = std::mem::replace(&mut ctx.current_func, func_name.to_string());
-            let prev_static = ctx.is_static;
-            ctx.is_static = func.is_static;
-            let out = self.execute_block_suspendable(
-                &func.body,
-                0,
-                &mut sub_locals,
-                &mut sub_types,
-                ctx,
-            )?;
-            ctx.current_func = prev_func;
-            ctx.is_static = prev_static;
-            return match out {
-                BlockOutcome::Completed(v) => Ok(v.unwrap_or(IrValue::Nil)),
-                BlockOutcome::Suspended { .. } => Ok(IrValue::Nil),
-            };
+            return self.eval_resolved_function(func_name, &func, args, ctx);
         }
 
         // Fallback variable Callable invocation
@@ -2223,7 +2369,25 @@ impl GdVm {
             match map_type_tag(m) {
                 Some("ClassRef") => {
                     if let Some(IrValue::String(cls_name)) = m.get("class_name") {
-                        let res = self.call_static(cls_name, method, args)?;
+                        if self.module.class_name.as_deref() == Some(cls_name.as_str()) {
+                            let Some(func) = self.resolve_function(method) else {
+                                return Err(VmError::MethodNotFound {
+                                    name: method.to_string(),
+                                });
+                            };
+                            if !func.is_static {
+                                return Err(VmError::TypeError {
+                                    message: format!("function '{method}' is not declared 'static'"),
+                                });
+                            }
+                            return self.eval_resolved_function(method, &func, args, ctx);
+                        }
+                        let res = self.call_static_with_depth(
+                            cls_name,
+                            method,
+                            args,
+                            ctx.call_depth + 1,
+                        )?;
                         ctx.logs.extend(res.logs);
                         ctx.emitted_signals.extend(res.emitted_signals);
                         return Ok(res.return_value.unwrap_or(IrValue::Nil));
@@ -2560,10 +2724,20 @@ struct ExecutionContext {
     logs: Vec<String>,
     current_func: String,
     is_static: bool,
+    call_depth: usize,
 }
 
 impl ExecutionContext {
     fn new(max_budget: usize, current_func: &str, is_static: bool) -> Self {
+        Self::with_depth(max_budget, current_func, is_static, 0)
+    }
+
+    fn with_depth(
+        max_budget: usize,
+        current_func: &str,
+        is_static: bool,
+        call_depth: usize,
+    ) -> Self {
         Self {
             steps: 0,
             max_budget,
@@ -2571,6 +2745,7 @@ impl ExecutionContext {
             logs: Vec::new(),
             current_func: current_func.to_string(),
             is_static,
+            call_depth,
         }
     }
 
@@ -3163,7 +3338,7 @@ fn parse_func_signature(decl: &str) -> (String, Vec<String>, BTreeMap<String, Ir
         let params_str = clean[open + 1..close].trim();
         let mut params = Vec::new();
         let mut default_args = BTreeMap::new();
-        for (p_name, def) in parse_lambda_params(params_str) {
+        for (p_name, def) in parse_lambda_params_depth(params_str, 0) {
             params.push(p_name.clone());
             if let Some(val) = def {
                 default_args.insert(p_name, val);
@@ -3198,6 +3373,15 @@ fn collect_indented_block<'a>(
 }
 
 fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
+    parse_statements_depth(lines, 0)
+}
+
+fn parse_statements_depth(lines: &[&str], depth: usize) -> Result<Vec<Stmt>, VmError> {
+    if depth > MAX_PARSE_DEPTH {
+        return Err(VmError::ParseError {
+            message: format!("maximum parse nesting depth ({MAX_PARSE_DEPTH}) exceeded"),
+        });
+    }
     let mut stmts = Vec::new();
     let mut i = 0;
 
@@ -3220,12 +3404,12 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
         if let Some(rest) = line.strip_prefix("while ")
             && rest.ends_with(':')
         {
-            let cond = parse_expression(rest.trim_end_matches(':').trim())?;
+            let cond = parse_expression_depth(rest.trim_end_matches(':').trim(), depth)?;
             i += 1;
             let body_lines = collect_indented_block(lines, &mut i, cur_indent);
             stmts.push(Stmt::While {
                 condition: cond,
-                body: parse_statements(&body_lines)?,
+                body: parse_statements_depth(&body_lines, depth + 1)?,
             });
             continue;
         }
@@ -3233,10 +3417,10 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
         if let Some(rest) = line.strip_prefix("if ")
             && rest.ends_with(':')
         {
-            let cond = parse_expression(rest.trim_end_matches(':').trim())?;
+            let cond = parse_expression_depth(rest.trim_end_matches(':').trim(), depth)?;
             i += 1;
             let body_lines = collect_indented_block(lines, &mut i, cur_indent);
-            let body = parse_statements(&body_lines)?;
+            let body = parse_statements_depth(&body_lines, depth + 1)?;
 
             let mut elifs = Vec::new();
             let mut else_body = None;
@@ -3255,14 +3439,15 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
                 if let Some(elif_rest) = check_trimmed.strip_prefix("elif ")
                     && elif_rest.ends_with(':')
                 {
-                    let elif_cond = parse_expression(elif_rest.trim_end_matches(':').trim())?;
+                    let elif_cond =
+                        parse_expression_depth(elif_rest.trim_end_matches(':').trim(), depth)?;
                     i += 1;
                     let elif_lines = collect_indented_block(lines, &mut i, cur_indent);
-                    elifs.push((elif_cond, parse_statements(&elif_lines)?));
+                    elifs.push((elif_cond, parse_statements_depth(&elif_lines, depth + 1)?));
                 } else if check_trimmed == "else:" {
                     i += 1;
                     let else_lines = collect_indented_block(lines, &mut i, cur_indent);
-                    else_body = Some(parse_statements(&else_lines)?);
+                    else_body = Some(parse_statements_depth(&else_lines, depth + 1)?);
                     break;
                 } else {
                     break;
@@ -3287,7 +3472,7 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
                 let col_part = col_part.trim();
                 i += 1;
                 let body_lines = collect_indented_block(lines, &mut i, cur_indent);
-                let body = parse_statements(&body_lines)?;
+                let body = parse_statements_depth(&body_lines, depth + 1)?;
 
                 if let Some(inner) = col_part.strip_prefix("range(")
                     && inner.ends_with(')')
@@ -3296,12 +3481,12 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
                     let (start_expr, end_expr) = if r_args.len() == 1 {
                         (
                             Expr::Literal(IrValue::I64(0)),
-                            parse_expression(r_args[0].trim())?,
+                            parse_expression_depth(r_args[0].trim(), depth)?,
                         )
                     } else if r_args.len() >= 2 {
                         (
-                            parse_expression(r_args[0].trim())?,
-                            parse_expression(r_args[1].trim())?,
+                            parse_expression_depth(r_args[0].trim(), depth)?,
+                            parse_expression_depth(r_args[1].trim(), depth)?,
                         )
                     } else {
                         (
@@ -3318,7 +3503,7 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
                 } else {
                     stmts.push(Stmt::ForIn {
                         var_name,
-                        collection: parse_expression(col_part)?,
+                        collection: parse_expression_depth(col_part, depth)?,
                         body,
                     });
                 }
@@ -3330,10 +3515,10 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
         if let Some(rest) = line.strip_prefix("match ")
             && rest.ends_with(':')
         {
-            let match_expr = parse_expression(rest.trim_end_matches(':').trim())?;
+            let match_expr = parse_expression_depth(rest.trim_end_matches(':').trim(), depth)?;
             i += 1;
             let match_lines = collect_indented_block(lines, &mut i, cur_indent);
-            let arms = parse_match_arms(&match_lines)?;
+            let arms = parse_match_arms_depth(&match_lines, depth + 1)?;
             stmts.push(Stmt::Match {
                 expr: match_expr,
                 arms,
@@ -3342,7 +3527,7 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
         }
 
         if let Some(rest) = line.strip_prefix("await ") {
-            let expr = parse_expression(rest.trim())?;
+            let expr = parse_expression_depth(rest.trim(), depth)?;
             stmts.push(Stmt::Await(expr));
             i += 1;
             continue;
@@ -3353,7 +3538,7 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
             if expr_str.is_empty() {
                 stmts.push(Stmt::Return(None));
             } else {
-                let expr = parse_expression(expr_str)?;
+                let expr = parse_expression_depth(expr_str, depth)?;
                 stmts.push(Stmt::Return(Some(expr)));
             }
             i += 1;
@@ -3363,7 +3548,7 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
         if let Some(rest) = line.strip_prefix("var ") {
             let (name, explicit_type, inferred, expr_opt) = parse_var_header(rest);
             let init = match expr_opt {
-                Some(s) => Some(parse_expression(s)?),
+                Some(s) => Some(parse_expression_depth(s, depth)?),
                 None => None,
             };
             let type_hint = explicit_type.map(GdType::parse);
@@ -3378,7 +3563,7 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
         }
 
         if let Some((target, op, expr_str)) = split_assignment(line) {
-            let expr = parse_expression(expr_str)?;
+            let expr = parse_expression_depth(expr_str, depth)?;
             stmts.push(Stmt::Assign { target, op, expr });
             i += 1;
             continue;
@@ -3386,7 +3571,7 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
 
         // Call expression or await expression statement
         if line.contains('(') || line.starts_with("super") || line.contains('.') {
-            let expr = parse_expression(line)?;
+            let expr = parse_expression_depth(line, depth)?;
             stmts.push(Stmt::Call(expr));
             i += 1;
             continue;
@@ -3398,7 +3583,12 @@ fn parse_statements(lines: &[&str]) -> Result<Vec<Stmt>, VmError> {
     Ok(stmts)
 }
 
-fn parse_match_arms(lines: &[&str]) -> Result<Vec<MatchArm>, VmError> {
+fn parse_match_arms_depth(lines: &[&str], depth: usize) -> Result<Vec<MatchArm>, VmError> {
+    if depth > MAX_PARSE_DEPTH {
+        return Err(VmError::ParseError {
+            message: format!("maximum parse nesting depth ({MAX_PARSE_DEPTH}) exceeded"),
+        });
+    }
     let mut arms = Vec::new();
     let mut idx = 0;
 
@@ -3427,16 +3617,16 @@ fn parse_match_arms(lines: &[&str]) -> Result<Vec<MatchArm>, VmError> {
             if let Some(when_idx) = find_top_level_operator(header, " when ") {
                 let pat = header[..when_idx].trim();
                 let guard = header[when_idx + 6..].trim();
-                (pat, Some(parse_expression(guard)?))
+                (pat, Some(parse_expression_depth(guard, depth)?))
             } else {
                 (header.trim(), None)
             };
 
-        let patterns = parse_comma_patterns(pat_str)?;
+        let patterns = parse_comma_patterns_depth(pat_str, depth)?;
 
         idx += 1;
         let body_lines = collect_indented_block(lines, &mut idx, arm_indent);
-        let body = parse_statements(&body_lines)?;
+        let body = parse_statements_depth(&body_lines, depth + 1)?;
         arms.push(MatchArm {
             patterns,
             guard: guard_expr,
@@ -3447,19 +3637,24 @@ fn parse_match_arms(lines: &[&str]) -> Result<Vec<MatchArm>, VmError> {
     Ok(arms)
 }
 
-fn parse_comma_patterns(s: &str) -> Result<Vec<GdPattern>, VmError> {
+fn parse_comma_patterns_depth(s: &str, depth: usize) -> Result<Vec<GdPattern>, VmError> {
     let parts = split_comma_args(s);
     let mut patterns = Vec::new();
     for p in parts {
         let clean = p.trim();
         if !clean.is_empty() {
-            patterns.push(parse_single_pattern(clean)?);
+            patterns.push(parse_single_pattern_depth(clean, depth)?);
         }
     }
     Ok(patterns)
 }
 
-fn parse_single_pattern(s: &str) -> Result<GdPattern, VmError> {
+fn parse_single_pattern_depth(s: &str, depth: usize) -> Result<GdPattern, VmError> {
+    if depth > MAX_PARSE_DEPTH {
+        return Err(VmError::ParseError {
+            message: format!("maximum parse nesting depth ({MAX_PARSE_DEPTH}) exceeded"),
+        });
+    }
     if s == "_" {
         return Ok(GdPattern::Wildcard);
     }
@@ -3493,7 +3688,7 @@ fn parse_single_pattern(s: &str) -> Result<GdPattern, VmError> {
                     rest_bind = Some(bind_name.to_string());
                 }
             } else if !clean.is_empty() {
-                let pat = parse_single_pattern(clean)?;
+                let pat = parse_single_pattern_depth(clean, depth + 1)?;
                 if has_rest {
                     suffix.push(pat);
                 } else {
@@ -3525,7 +3720,7 @@ fn parse_single_pattern(s: &str) -> Result<GdPattern, VmError> {
             }
             if let Some(col) = find_top_level_colon(clean) {
                 let k_str = clean[..col].trim().trim_matches('"').trim_matches('\'');
-                let pat = parse_single_pattern(clean[col + 1..].trim())?;
+                let pat = parse_single_pattern_depth(clean[col + 1..].trim(), depth + 1)?;
                 pairs.push((k_str.to_string(), Some(pat)));
             } else {
                 // Key-existence pattern `{"key"}`
@@ -3632,234 +3827,845 @@ fn split_assignment(line: &str) -> Option<(AssignTarget, AssignOp, &str)> {
     None
 }
 
-/// Parses a GDScript expression string into AST.
-pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
-    let mut s = expr_str.trim();
-
-    // Strip outer parentheses if balanced
-    while s.starts_with('(') && s.ends_with(')') && is_bracket_balanced(&s[1..s.len() - 1]) {
-        s = s[1..s.len() - 1].trim();
-    }
-
-    if s == "true" {
-        return Ok(Expr::Literal(IrValue::Bool(true)));
-    }
-    if s == "false" {
-        return Ok(Expr::Literal(IrValue::Bool(false)));
-    }
-    if s == "null" {
-        return Ok(Expr::Literal(IrValue::Nil));
-    }
-
-    if s.len() >= 2
-        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
-    {
-        let inner = &s[1..s.len() - 1];
-        return Ok(Expr::Literal(IrValue::String(inner.to_string())));
-    }
-
-    // Number check before operators
-    if let Ok(i) = s.parse::<i64>() {
-        return Ok(Expr::Literal(IrValue::I64(i)));
-    }
-    if let Ok(f) = s.parse::<f64>() {
-        return Ok(Expr::Literal(IrValue::F64(f)));
-    }
-
-    // `await <expr>`
-    if let Some(rest) = s.strip_prefix("await ") {
-        let inner = parse_expression(rest.trim())?;
-        return Ok(Expr::Await(Box::new(inner)));
-    }
-
-    // Inline lambda: func(x, y = 1): return x + y
-    if let Some(rest) = s.strip_prefix("func(")
-        && let Some(close_paren) = rest.find(')')
-    {
-        let params_part = &rest[..close_paren];
-        let after = rest[close_paren + 1..].trim();
-        if let Some(body_part) = after.strip_prefix(':') {
-            let params = parse_lambda_params(params_part);
-            let body_stmts = parse_statements(&[body_part.trim()])?;
-            return Ok(Expr::Lambda {
-                parameters: params,
-                body: body_stmts,
-            });
-        }
-    }
-
-    // Array literal: [1, 2, 3]
-    if s.starts_with('[') && s.ends_with(']') && is_bracket_balanced(&s[1..s.len() - 1]) {
-        let inner = s[1..s.len() - 1].trim();
-        if inner.is_empty() {
-            return Ok(Expr::ArrayLit(Vec::new()));
-        }
-        let parts = split_comma_args(inner);
-        let mut elems = Vec::new();
-        for p in parts {
-            if !p.trim().is_empty() {
-                elems.push(parse_expression(p.trim())?);
-            }
-        }
-        return Ok(Expr::ArrayLit(elems));
-    }
-
-    // Dictionary literal: {"k": v, ...}
-    if s.starts_with('{') && s.ends_with('}') && is_bracket_balanced(&s[1..s.len() - 1]) {
-        let inner = s[1..s.len() - 1].trim();
-        if inner.is_empty() {
-            return Ok(Expr::DictLit(Vec::new()));
-        }
-        let parts = split_comma_args(inner);
-        let mut pairs = Vec::new();
-        for p in parts {
-            let clean = p.trim();
-            if let Some(col) = find_top_level_colon(clean) {
-                let k = parse_expression(clean[..col].trim())?;
-                let v = parse_expression(clean[col + 1..].trim())?;
-                pairs.push((k, v));
-            }
-        }
-        return Ok(Expr::DictLit(pairs));
-    }
-
-    // Binary operations (from lowest to highest precedence)
-    let bin_ops = [
-        (" or ", BinOp::Or),
-        (" and ", BinOp::And),
-        (" == ", BinOp::Eq),
-        (" != ", BinOp::Ne),
-        (" <= ", BinOp::Le),
-        (" >= ", BinOp::Ge),
-        (" < ", BinOp::Lt),
-        (" > ", BinOp::Gt),
-        (" + ", BinOp::Add),
-        (" - ", BinOp::Sub),
-        (" * ", BinOp::Mul),
-        (" / ", BinOp::Div),
-        (" % ", BinOp::Mod),
-    ];
-
-    for (op_str, op) in bin_ops {
-        if let Some(idx) = find_top_level_operator(s, op_str) {
-            let left = parse_expression(&s[..idx])?;
-            let right = parse_expression(&s[idx + op_str.len()..])?;
-            return Ok(Expr::Binary {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            });
-        }
-    }
-
-    // Unary `not <expr>`, `!<expr>`, `-<expr>`
-    if let Some(rest) = s.strip_prefix("not ") {
-        let inner = parse_expression(rest.trim())?;
-        return Ok(Expr::Unary {
-            op: UnaryOp::Not,
-            expr: Box::new(inner),
-        });
-    }
-    if let Some(rest) = s.strip_prefix('!') {
-        let inner = parse_expression(rest.trim())?;
-        return Ok(Expr::Unary {
-            op: UnaryOp::Not,
-            expr: Box::new(inner),
-        });
-    }
-    if let Some(rest) = s.strip_prefix('-')
-        && !rest.trim().is_empty()
-    {
-        let inner = parse_expression(rest.trim())?;
-        return Ok(Expr::Unary {
-            op: UnaryOp::Neg,
-            expr: Box::new(inner),
-        });
-    }
-
-    // Subscript: base[index]
-    if s.ends_with(']')
-        && let Some(open) = find_matching_open(s, b'[', b']')
-    {
-        let base_str = s[..open].trim();
-        let idx_str = s[open + 1..s.len() - 1].trim();
-        if !base_str.is_empty() && !idx_str.is_empty() {
-            let base_expr = parse_expression(base_str)?;
-            let idx_expr = parse_expression(idx_str)?;
-            return Ok(Expr::Subscript {
-                base: Box::new(base_expr),
-                index: Box::new(idx_expr),
-            });
-        }
-    }
-
-    // Function call or method call: ends with ')'
-    if s.ends_with(')')
-        && let Some(open) = find_matching_open(s, b'(', b')')
-    {
-        let caller = s[..open].trim();
-        let args_str = s[open + 1..s.len() - 1].trim();
-        let args_strs = split_comma_args(args_str);
-        let mut args = Vec::with_capacity(args_strs.len());
-        for a in args_strs {
-            if !a.trim().is_empty() {
-                args.push(parse_expression(a.trim())?);
-            }
-        }
-
-        if caller == "super" {
-            return Ok(Expr::SuperCall { method: None, args });
-        }
-
-        if let Some(rest) = caller.strip_prefix("super.") {
-            return Ok(Expr::SuperCall {
-                method: Some(rest.trim().to_string()),
-                args,
-            });
-        }
-
-        if let Some(dot) = find_top_level_dot(caller) {
-            let target = parse_expression(&caller[..dot])?;
-            let method = caller[dot + 1..].trim().to_string();
-            return Ok(Expr::MethodCall {
-                target: Box::new(target),
-                method,
-                args,
-            });
-        }
-
-        return Ok(Expr::Call {
-            func_name: caller.to_string(),
-            args,
-        });
-    }
-
-    // Property access: base.prop
-    if let Some(dot) = find_top_level_dot(s) {
-        let base_str = s[..dot].trim();
-        let prop = s[dot + 1..].trim();
-        if prop.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
-            let base_expr = parse_expression(base_str)?;
-            return Ok(Expr::PropAccess {
-                base: Box::new(base_expr),
-                prop: prop.to_string(),
-            });
-        }
-    }
-
-    // Godot `$NodePath` / `$"Node/Path"` shorthand -> `get_node("Node/Path")`
-    if let Some(rest) = s.strip_prefix('$') {
-        let path = rest.trim().trim_matches('"').trim_matches('\'');
-        return Ok(Expr::Call {
-            func_name: "get_node".into(),
-            args: vec![Expr::Literal(IrValue::String(path.to_string()))],
-        });
-    }
-
-    Ok(Expr::Var(s.to_string()))
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TokKind {
+    Ident,
+    Number,
+    Str,
+    NodePath,
+    True,
+    False,
+    Null,
+    And,
+    Or,
+    Not,
+    Await,
+    Func,
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    LBrace,
+    RBrace,
+    Comma,
+    Colon,
+    Dot,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    EqEq,
+    BangEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+    Bang,
+    Eof,
 }
 
-fn parse_lambda_params(p_str: &str) -> Vec<(String, Option<IrValue>)> {
+impl TokKind {
+    #[inline]
+    fn is_ident_like(self) -> bool {
+        matches!(
+            self,
+            Self::Ident
+                | Self::True
+                | Self::False
+                | Self::Null
+                | Self::And
+                | Self::Or
+                | Self::Not
+                | Self::Await
+                | Self::Func
+        )
+    }
+
+    #[inline]
+    fn infix_op(self) -> Option<(BinOp, u8, u8)> {
+        match self {
+            Self::Or => Some((BinOp::Or, 10, 11)),
+            Self::And => Some((BinOp::And, 20, 21)),
+            Self::EqEq => Some((BinOp::Eq, 30, 31)),
+            Self::BangEq => Some((BinOp::Ne, 30, 31)),
+            Self::Lt => Some((BinOp::Lt, 30, 31)),
+            Self::LtEq => Some((BinOp::Le, 30, 31)),
+            Self::Gt => Some((BinOp::Gt, 30, 31)),
+            Self::GtEq => Some((BinOp::Ge, 30, 31)),
+            Self::Plus => Some((BinOp::Add, 40, 41)),
+            Self::Minus => Some((BinOp::Sub, 40, 41)),
+            Self::Star => Some((BinOp::Mul, 50, 51)),
+            Self::Slash => Some((BinOp::Div, 50, 51)),
+            Self::Percent => Some((BinOp::Mod, 50, 51)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Token {
+    kind: TokKind,
+    start: usize,
+    end: usize,
+}
+
+const PREFIX_NOT_BP: u8 = 25;
+const PREFIX_UNARY_BP: u8 = 60;
+const POSTFIX_BP: u8 = 70;
+
+#[inline]
+fn parse_number_lexeme(raw: &str) -> Result<IrValue, VmError> {
+    if let Ok(i) = raw.parse::<i64>() {
+        return Ok(IrValue::I64(i));
+    }
+    if let Ok(f) = raw.parse::<f64>() {
+        return Ok(IrValue::F64(f));
+    }
+    Err(VmError::ParseError {
+        message: format!("invalid numeric literal '{raw}'"),
+    })
+}
+
+/// Zero-allocation single-pass streaming lexer + depth-capped `O(N)` Pratt expression parser.
+struct PrattParser<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+    peeked: Option<Token>,
+    peeked_next: Option<Token>,
+}
+
+impl<'a> PrattParser<'a> {
+    #[inline]
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            bytes: src.as_bytes(),
+            pos: 0,
+            peeked: None,
+            peeked_next: None,
+        }
+    }
+
+    #[inline]
+    fn lex_next(&mut self) -> Result<Token, VmError> {
+        let len = self.bytes.len();
+        while self.pos < len && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+        if self.pos >= len {
+            return Ok(Token {
+                kind: TokKind::Eof,
+                start: len,
+                end: len,
+            });
+        }
+        let start = self.pos;
+        let b = self.bytes[start];
+        match b {
+            b'(' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::LParen, start, end: self.pos })
+            }
+            b')' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::RParen, start, end: self.pos })
+            }
+            b'[' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::LBracket, start, end: self.pos })
+            }
+            b']' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::RBracket, start, end: self.pos })
+            }
+            b'{' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::LBrace, start, end: self.pos })
+            }
+            b'}' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::RBrace, start, end: self.pos })
+            }
+            b',' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::Comma, start, end: self.pos })
+            }
+            b':' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::Colon, start, end: self.pos })
+            }
+            b'+' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::Plus, start, end: self.pos })
+            }
+            b'-' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::Minus, start, end: self.pos })
+            }
+            b'*' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::Star, start, end: self.pos })
+            }
+            b'/' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::Slash, start, end: self.pos })
+            }
+            b'%' => {
+                self.pos += 1;
+                Ok(Token { kind: TokKind::Percent, start, end: self.pos })
+            }
+            b'=' => {
+                if self.bytes.get(start + 1) == Some(&b'=') {
+                    self.pos += 2;
+                    Ok(Token { kind: TokKind::EqEq, start, end: self.pos })
+                } else {
+                    Err(VmError::ParseError {
+                        message: "unexpected '=' in expression".into(),
+                    })
+                }
+            }
+            b'!' => {
+                if self.bytes.get(start + 1) == Some(&b'=') {
+                    self.pos += 2;
+                    Ok(Token { kind: TokKind::BangEq, start, end: self.pos })
+                } else {
+                    self.pos += 1;
+                    Ok(Token { kind: TokKind::Bang, start, end: self.pos })
+                }
+            }
+            b'<' => {
+                if self.bytes.get(start + 1) == Some(&b'=') {
+                    self.pos += 2;
+                    Ok(Token { kind: TokKind::LtEq, start, end: self.pos })
+                } else {
+                    self.pos += 1;
+                    Ok(Token { kind: TokKind::Lt, start, end: self.pos })
+                }
+            }
+            b'>' => {
+                if self.bytes.get(start + 1) == Some(&b'=') {
+                    self.pos += 2;
+                    Ok(Token { kind: TokKind::GtEq, start, end: self.pos })
+                } else {
+                    self.pos += 1;
+                    Ok(Token { kind: TokKind::Gt, start, end: self.pos })
+                }
+            }
+            b'.' => {
+                if self.bytes.get(start + 1).is_some_and(u8::is_ascii_digit) {
+                    self.pos += 1;
+                    self.scan_number_tail(start, true)
+                } else {
+                    self.pos += 1;
+                    Ok(Token { kind: TokKind::Dot, start, end: self.pos })
+                }
+            }
+            b'"' | b'\'' => self.scan_quoted(b, TokKind::Str),
+            b'$' => {
+                self.pos += 1;
+                while self.pos < len && self.bytes[self.pos].is_ascii_whitespace() {
+                    self.pos += 1;
+                }
+                if self.pos < len && matches!(self.bytes[self.pos], b'"' | b'\'') {
+                    let quote = self.bytes[self.pos];
+                    self.scan_quoted(quote, TokKind::NodePath)
+                } else {
+                    let path_start = self.pos;
+                    while self.pos < len {
+                        let c = self.bytes[self.pos];
+                        if c.is_ascii_alphanumeric() || matches!(c, b'_' | b'/' | b'%') {
+                            self.pos += 1;
+                        } else if c == b'.' && self.bytes.get(self.pos + 1) == Some(&b'.') {
+                            self.pos += 2;
+                        } else {
+                            break;
+                        }
+                    }
+                    Ok(Token {
+                        kind: TokKind::NodePath,
+                        start: path_start,
+                        end: self.pos,
+                    })
+                }
+            }
+            b'0'..=b'9' => self.scan_number_tail(start, false),
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+                self.pos += 1;
+                Ok(self.scan_ident_tail(start))
+            }
+            _ => {
+                let ch = self.src[start..].chars().next().unwrap_or('\0');
+                self.pos += ch.len_utf8();
+                if ch.is_alphabetic() {
+                    Ok(self.scan_ident_tail(start))
+                } else {
+                    Err(VmError::ParseError {
+                        message: format!("unexpected character '{ch}' in expression"),
+                    })
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn scan_ident_tail(&mut self, start: usize) -> Token {
+        let len = self.bytes.len();
+        loop {
+            while self.pos < len
+                && (self.bytes[self.pos].is_ascii_alphanumeric()
+                    || self.bytes[self.pos] == b'_')
+            {
+                self.pos += 1;
+            }
+            if self.pos < len
+                && self.bytes[self.pos] >= 128
+                && let Some(ch) = self.src[self.pos..].chars().next()
+                && ch.is_alphanumeric()
+            {
+                self.pos += ch.len_utf8();
+                continue;
+            }
+            break;
+        }
+        let kind = match &self.src[start..self.pos] {
+            "true" => TokKind::True,
+            "false" => TokKind::False,
+            "null" => TokKind::Null,
+            "and" => TokKind::And,
+            "or" => TokKind::Or,
+            "not" => TokKind::Not,
+            "await" => TokKind::Await,
+            "func" => TokKind::Func,
+            _ => TokKind::Ident,
+        };
+        Token {
+            kind,
+            start,
+            end: self.pos,
+        }
+    }
+
+    #[inline]
+    fn scan_quoted(&mut self, quote: u8, kind: TokKind) -> Result<Token, VmError> {
+        let len = self.bytes.len();
+        self.pos += 1;
+        let inner_start = self.pos;
+        while self.pos < len {
+            let b = self.bytes[self.pos];
+            if b == b'\\' && self.pos + 1 < len {
+                self.pos += 2;
+                continue;
+            }
+            if b == quote {
+                let inner_end = self.pos;
+                self.pos += 1;
+                return Ok(Token {
+                    kind,
+                    start: inner_start,
+                    end: inner_end,
+                });
+            }
+            self.pos += 1;
+        }
+        Err(VmError::ParseError {
+            message: "unterminated string literal".into(),
+        })
+    }
+
+    #[inline]
+    fn has_valid_exponent(&self, exp_pos: usize) -> bool {
+        let Some(&e) = self.bytes.get(exp_pos) else {
+            return false;
+        };
+        if e != b'e' && e != b'E' {
+            return false;
+        }
+        let mut p = exp_pos + 1;
+        if self.bytes.get(p).is_some_and(|&c| c == b'+' || c == b'-') {
+            p += 1;
+        }
+        self.bytes.get(p).is_some_and(u8::is_ascii_digit)
+    }
+
+    #[inline]
+    fn scan_number_tail(&mut self, start: usize, seen_dot: bool) -> Result<Token, VmError> {
+        let len = self.bytes.len();
+        while self.pos < len && self.bytes[self.pos].is_ascii_digit() {
+            self.pos += 1;
+        }
+        if !seen_dot && self.bytes.get(self.pos) == Some(&b'.') {
+            let next_pos = self.pos + 1;
+            let is_member_or_range = match self.bytes.get(next_pos).copied() {
+                Some(b'.') => true,
+                Some(b'e' | b'E') => !self.has_valid_exponent(next_pos),
+                Some(c) if c.is_ascii_alphabetic() || c == b'_' => true,
+                Some(c) if c >= 128 => self.src[next_pos..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphabetic),
+                _ => false,
+            };
+            if !is_member_or_range {
+                self.pos += 1;
+                while self.pos < len && self.bytes[self.pos].is_ascii_digit() {
+                    self.pos += 1;
+                }
+            }
+        }
+        if self
+            .bytes
+            .get(self.pos)
+            .is_some_and(|&c| c == b'e' || c == b'E')
+        {
+            let exp_pos = self.pos;
+            self.pos += 1;
+            if self
+                .bytes
+                .get(self.pos)
+                .is_some_and(|&c| c == b'+' || c == b'-')
+            {
+                self.pos += 1;
+            }
+            let dig_start = self.pos;
+            while self.pos < len && self.bytes[self.pos].is_ascii_digit() {
+                self.pos += 1;
+            }
+            if self.pos == dig_start {
+                self.pos = exp_pos;
+            }
+        }
+        Ok(Token {
+            kind: TokKind::Number,
+            start,
+            end: self.pos,
+        })
+    }
+
+    #[inline]
+    fn peek(&mut self) -> Result<Token, VmError> {
+        if let Some(t) = self.peeked {
+            Ok(t)
+        } else {
+            let t = self.lex_next()?;
+            self.peeked = Some(t);
+            Ok(t)
+        }
+    }
+
+    #[inline]
+    fn peek2(&mut self) -> Result<Token, VmError> {
+        let _ = self.peek()?;
+        if let Some(t) = self.peeked_next {
+            Ok(t)
+        } else {
+            let t = self.lex_next()?;
+            self.peeked_next = Some(t);
+            Ok(t)
+        }
+    }
+
+    #[inline]
+    fn advance(&mut self) -> Result<Token, VmError> {
+        if let Some(t) = self.peeked.take() {
+            self.peeked = self.peeked_next.take();
+            Ok(t)
+        } else {
+            self.lex_next()
+        }
+    }
+
+    #[inline]
+    fn expect(&mut self, expected: TokKind, label: &str) -> Result<Token, VmError> {
+        let tok = self.advance()?;
+        if tok.kind == expected {
+            Ok(tok)
+        } else {
+            Err(VmError::ParseError {
+                message: format!("expected '{label}' in expression"),
+            })
+        }
+    }
+
+    fn parse_bp(&mut self, min_bp: u8, depth: usize) -> Result<Expr, VmError> {
+        if depth > MAX_PARSE_DEPTH {
+            return Err(VmError::ParseError {
+                message: format!("maximum parse nesting depth ({MAX_PARSE_DEPTH}) exceeded"),
+            });
+        }
+
+        let tok = self.advance()?;
+        let mut lhs = match tok.kind {
+            TokKind::True => Expr::Literal(IrValue::Bool(true)),
+            TokKind::False => Expr::Literal(IrValue::Bool(false)),
+            TokKind::Null => Expr::Literal(IrValue::Nil),
+            TokKind::Str => Expr::Literal(IrValue::String(self.src[tok.start..tok.end].to_owned())),
+            TokKind::Number => Expr::Literal(parse_number_lexeme(&self.src[tok.start..tok.end])?),
+            TokKind::NodePath => Expr::Call {
+                func_name: "get_node".into(),
+                args: vec![Expr::Literal(IrValue::String(
+                    self.src[tok.start..tok.end].to_owned(),
+                ))],
+            },
+            TokKind::Ident => Expr::Var(self.src[tok.start..tok.end].to_owned()),
+            TokKind::Func => {
+                if self.peek()?.kind == TokKind::LParen {
+                    self.parse_inline_lambda(depth + 1)?
+                } else {
+                    Expr::Var(self.src[tok.start..tok.end].to_owned())
+                }
+            }
+            TokKind::LParen => {
+                let inner = self.parse_bp(0, depth + 1)?;
+                self.expect(TokKind::RParen, ")")?;
+                inner
+            }
+            TokKind::LBracket => {
+                if depth + 1 > MAX_PARSE_DEPTH {
+                    return Err(VmError::ParseError {
+                        message: format!(
+                            "maximum parse nesting depth ({MAX_PARSE_DEPTH}) exceeded"
+                        ),
+                    });
+                }
+                let mut elems = Vec::new();
+                while self.peek()?.kind != TokKind::RBracket {
+                    elems.push(self.parse_bp(0, depth + 1)?);
+                    if self.peek()?.kind == TokKind::Comma {
+                        let _ = self.advance()?;
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokKind::RBracket, "]")?;
+                Expr::ArrayLit(elems)
+            }
+            TokKind::LBrace => {
+                if depth + 1 > MAX_PARSE_DEPTH {
+                    return Err(VmError::ParseError {
+                        message: format!(
+                            "maximum parse nesting depth ({MAX_PARSE_DEPTH}) exceeded"
+                        ),
+                    });
+                }
+                let mut pairs = Vec::new();
+                while self.peek()?.kind != TokKind::RBrace {
+                    let k = self.parse_bp(0, depth + 1)?;
+                    self.expect(TokKind::Colon, ":")?;
+                    let v = self.parse_bp(0, depth + 1)?;
+                    pairs.push((k, v));
+                    if self.peek()?.kind == TokKind::Comma {
+                        let _ = self.advance()?;
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokKind::RBrace, "}")?;
+                Expr::DictLit(pairs)
+            }
+            TokKind::Await => {
+                let inner = self.parse_bp(PREFIX_UNARY_BP, depth + 1)?;
+                Expr::Await(Box::new(inner))
+            }
+            TokKind::Not => {
+                let inner = self.parse_bp(PREFIX_NOT_BP, depth + 1)?;
+                Expr::Unary {
+                    op: UnaryOp::Not,
+                    expr: Box::new(inner),
+                }
+            }
+            TokKind::Bang => {
+                let inner = self.parse_bp(PREFIX_UNARY_BP, depth + 1)?;
+                Expr::Unary {
+                    op: UnaryOp::Not,
+                    expr: Box::new(inner),
+                }
+            }
+            TokKind::Minus => {
+                let next = self.peek()?;
+                if next.kind == TokKind::Number
+                    && next.start == tok.end
+                    && !matches!(
+                        self.peek2()?.kind,
+                        TokKind::Dot | TokKind::LParen | TokKind::LBracket
+                    )
+                {
+                    let num_tok = self.advance()?;
+                    Expr::Literal(parse_number_lexeme(&self.src[tok.start..num_tok.end])?)
+                } else {
+                    let inner = self.parse_bp(PREFIX_UNARY_BP, depth + 1)?;
+                    Expr::Unary {
+                        op: UnaryOp::Neg,
+                        expr: Box::new(inner),
+                    }
+                }
+            }
+            TokKind::Plus => {
+                let next = self.peek()?;
+                if next.kind == TokKind::Number && next.start == tok.end {
+                    let num_tok = self.advance()?;
+                    Expr::Literal(parse_number_lexeme(&self.src[tok.start..num_tok.end])?)
+                } else {
+                    self.parse_bp(PREFIX_UNARY_BP, depth + 1)?
+                }
+            }
+            TokKind::Eof => {
+                return Err(VmError::ParseError {
+                    message: "unexpected end of expression".into(),
+                });
+            }
+            _ => {
+                return Err(VmError::ParseError {
+                    message: format!("unexpected token '{}'", &self.src[tok.start..tok.end]),
+                });
+            }
+        };
+
+        loop {
+            let next = self.peek()?;
+
+            // Postfix operators bind tightest (`POSTFIX_BP = 70`).
+            if POSTFIX_BP >= min_bp {
+                match next.kind {
+                    TokKind::Dot => {
+                        let _ = self.advance()?;
+                        let prop_tok = self.advance()?;
+                        if !prop_tok.kind.is_ident_like() {
+                            return Err(VmError::ParseError {
+                                message: format!(
+                                    "expected property name after '.', got '{}'",
+                                    &self.src[prop_tok.start..prop_tok.end]
+                                ),
+                            });
+                        }
+                        lhs = Expr::PropAccess {
+                            base: Box::new(lhs),
+                            prop: self.src[prop_tok.start..prop_tok.end].to_owned(),
+                        };
+                        continue;
+                    }
+                    TokKind::LParen => {
+                        if depth + 1 > MAX_PARSE_DEPTH {
+                            return Err(VmError::ParseError {
+                                message: format!(
+                                    "maximum parse nesting depth ({MAX_PARSE_DEPTH}) exceeded"
+                                ),
+                            });
+                        }
+                        let _ = self.advance()?;
+                        let mut args = Vec::new();
+                        while self.peek()?.kind != TokKind::RParen {
+                            args.push(self.parse_bp(0, depth + 1)?);
+                            if self.peek()?.kind == TokKind::Comma {
+                                let _ = self.advance()?;
+                            } else {
+                                break;
+                            }
+                        }
+                        self.expect(TokKind::RParen, ")")?;
+                        lhs = match lhs {
+                            Expr::Var(name) if name == "super" => {
+                                Expr::SuperCall { method: None, args }
+                            }
+                            Expr::Var(func_name) => Expr::Call { func_name, args },
+                            Expr::PropAccess { base, prop } => {
+                                if matches!(base.as_ref(), Expr::Var(s) if s == "super") {
+                                    Expr::SuperCall {
+                                        method: Some(prop),
+                                        args,
+                                    }
+                                } else {
+                                    Expr::MethodCall {
+                                        target: base,
+                                        method: prop,
+                                        args,
+                                    }
+                                }
+                            }
+                            _ => {
+                                return Err(VmError::ParseError {
+                                    message: "invalid call target in expression".into(),
+                                });
+                            }
+                        };
+                        continue;
+                    }
+                    TokKind::LBracket => {
+                        if depth + 1 > MAX_PARSE_DEPTH {
+                            return Err(VmError::ParseError {
+                                message: format!(
+                                    "maximum parse nesting depth ({MAX_PARSE_DEPTH}) exceeded"
+                                ),
+                            });
+                        }
+                        let _ = self.advance()?;
+                        let idx_expr = self.parse_bp(0, depth + 1)?;
+                        self.expect(TokKind::RBracket, "]")?;
+                        lhs = Expr::Subscript {
+                            base: Box::new(lhs),
+                            index: Box::new(idx_expr),
+                        };
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+
+            // Infix binary operators (iterative left-associative loop -> O(1) recursion depth!).
+            let Some((op, l_bp, r_bp)) = next.kind.infix_op() else {
+                break;
+            };
+            if l_bp < min_bp {
+                break;
+            }
+            let _ = self.advance()?;
+            let rhs = self.parse_bp(r_bp, depth)?;
+            lhs = Expr::Binary {
+                op,
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            };
+        }
+
+        Ok(lhs)
+    }
+
+    fn parse_inline_lambda(&mut self, depth: usize) -> Result<Expr, VmError> {
+        if depth > MAX_PARSE_DEPTH {
+            return Err(VmError::ParseError {
+                message: format!("maximum parse nesting depth ({MAX_PARSE_DEPTH}) exceeded"),
+            });
+        }
+        let lparen = self.advance()?;
+        debug_assert_eq!(lparen.kind, TokKind::LParen);
+        // Reset lookahead to exact byte position right after `(`.
+        self.peeked = None;
+        self.peeked_next = None;
+        self.pos = lparen.end;
+
+        let params_start = self.pos;
+        let len = self.bytes.len();
+        let mut paren_depth = 1usize;
+        let mut in_quote = false;
+        let mut quote_char = b'"';
+        while self.pos < len && paren_depth > 0 {
+            let b = self.bytes[self.pos];
+            if in_quote {
+                if b == b'\\' && self.pos + 1 < len {
+                    self.pos += 2;
+                    continue;
+                }
+                if b == quote_char {
+                    in_quote = false;
+                }
+            } else {
+                match b {
+                    b'"' | b'\'' => {
+                        in_quote = true;
+                        quote_char = b;
+                    }
+                    b'(' => paren_depth += 1,
+                    b')' => {
+                        paren_depth -= 1;
+                        if paren_depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            self.pos += 1;
+        }
+        if paren_depth != 0 {
+            return Err(VmError::ParseError {
+                message: "unclosed parameter list in inline lambda".into(),
+            });
+        }
+        let params_part = &self.src[params_start..self.pos];
+        self.pos += 1; // skip `)`
+
+        while self.pos < len && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+        if self.bytes.get(self.pos) != Some(&b':') {
+            return Err(VmError::ParseError {
+                message: "expected ':' after inline lambda parameters".into(),
+            });
+        }
+        self.pos += 1; // skip `:`
+
+        // Scan body up to enclosing `,`, `)`, `]`, or `}` at relative depth 0.
+        let body_start = self.pos;
+        let mut bdepth = 0usize;
+        in_quote = false;
+        while self.pos < len {
+            let b = self.bytes[self.pos];
+            if in_quote {
+                if b == b'\\' && self.pos + 1 < len {
+                    self.pos += 2;
+                    continue;
+                }
+                if b == quote_char {
+                    in_quote = false;
+                }
+            } else {
+                match b {
+                    b'"' | b'\'' => {
+                        in_quote = true;
+                        quote_char = b;
+                    }
+                    b'(' | b'[' | b'{' => bdepth += 1,
+                    b')' | b']' | b'}' => {
+                        if bdepth == 0 {
+                            break;
+                        }
+                        bdepth -= 1;
+                    }
+                    b',' if bdepth == 0 => break,
+                    _ => {}
+                }
+            }
+            self.pos += 1;
+        }
+        let body_part = self.src[body_start..self.pos].trim();
+        let params = parse_lambda_params_depth(params_part, depth);
+        let body_stmts = parse_statements_depth(&[body_part], depth)?;
+        Ok(Expr::Lambda {
+            parameters: params,
+            body: body_stmts,
+        })
+    }
+}
+
+/// Parses a GDScript expression string into AST using a single-pass `O(N)`
+/// depth-capped Pratt parser.
+pub fn parse_expression(expr_str: &str) -> Result<Expr, VmError> {
+    parse_expression_depth(expr_str, 0)
+}
+
+fn parse_expression_depth(expr_str: &str, depth: usize) -> Result<Expr, VmError> {
+    let trimmed = expr_str.trim();
+    if trimmed.is_empty() {
+        return Err(VmError::ParseError {
+            message: "empty expression".into(),
+        });
+    }
+    let mut parser = PrattParser::new(trimmed);
+    let expr = parser.parse_bp(0, depth)?;
+    let trailing = parser.peek()?;
+    if trailing.kind != TokKind::Eof {
+        return Err(VmError::ParseError {
+            message: format!(
+                "unexpected trailing token '{}'",
+                &trimmed[trailing.start..trailing.end]
+            ),
+        });
+    }
+    Ok(expr)
+}
+
+fn parse_lambda_params_depth(p_str: &str, depth: usize) -> Vec<(String, Option<IrValue>)> {
     let mut params = Vec::new();
     for p in split_comma_args(p_str) {
         let clean = p.trim();
@@ -3870,7 +4676,7 @@ fn parse_lambda_params(p_str: &str) -> Vec<(String, Option<IrValue>)> {
             let name_part = clean[..eq].trim();
             let def_part = clean[eq + 1..].trim();
             let clean_name = name_part.split(':').next().unwrap_or(name_part).trim();
-            let def_val = if let Ok(Expr::Literal(lit)) = parse_expression(def_part) {
+            let def_val = if let Ok(Expr::Literal(lit)) = parse_expression_depth(def_part, depth) {
                 Some(lit)
             } else {
                 None
@@ -3900,59 +4706,6 @@ fn find_top_level_operator(s: &str, op: &str) -> Option<usize> {
         }
     });
     found
-}
-
-fn find_top_level_dot(s: &str) -> Option<usize> {
-    let bytes = s.as_bytes();
-    let mut last_dot = None;
-    scan_unquoted_depth(s, |i, b, depth| {
-        if depth == 0
-            && b == b'.'
-            && bytes
-                .get(i + 1)
-                .is_some_and(|&c| c.is_ascii_alphabetic() || c == b'_')
-        {
-            last_dot = Some(i);
-        }
-        true
-    });
-    last_dot
-}
-
-fn find_matching_open(s: &str, open_b: u8, close_b: u8) -> Option<usize> {
-    let bytes = s.as_bytes();
-    if bytes.last() != Some(&close_b) {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut in_quote = false;
-    let mut quote_char = b'"';
-
-    for i in (0..bytes.len()).rev() {
-        let b = bytes[i];
-        if (b == b'"' || b == b'\'') && (i == 0 || bytes[i - 1] != b'\\') {
-            if !in_quote {
-                in_quote = true;
-                quote_char = b;
-            } else if b == quote_char {
-                in_quote = false;
-            }
-        } else if !in_quote {
-            if b == close_b {
-                depth += 1;
-            } else if b == open_b {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn is_bracket_balanced(s: &str) -> bool {
-    scan_unquoted_depth(s, |_, _, _| true)
 }
 
 fn split_comma_args(s: &str) -> Vec<&str> {
@@ -6871,7 +7624,7 @@ func try_resize(n):
         ] {
             assert!(
                 matches!(
-                    vm.call_method("try_resize", &[bad.clone()], &mut node),
+                    vm.call_method("try_resize", std::slice::from_ref(&bad), &mut node),
                     Err(VmError::TypeError { .. })
                 ),
                 "expected VmError::TypeError for resize({bad:?})"
@@ -6885,5 +7638,437 @@ func try_resize(n):
                 ]))
             );
         }
+    }
+
+    fn make_expr_tokens(target_tokens: usize) -> String {
+        assert!(target_tokens >= 8 && target_tokens.is_multiple_of(4));
+        let blocks = (target_tokens - 4) / 4;
+        let mut s = String::with_capacity(blocks * 10 + 16);
+        s.push('1');
+        for i in 0..blocks {
+            match i % 4 {
+                0 => s.push_str(" + a * 2"),
+                1 => s.push_str(" - b / 3"),
+                2 => s.push_str(" + obj.x"),
+                _ => s.push_str(" - c % 5"),
+            }
+        }
+        s.push_str(" + d == 0");
+        s
+    }
+
+    fn make_realistic_gdscript_module() -> String {
+        let mut src = String::from(
+            r#"class_name PlayerController
+extends CharacterBody3D
+
+const GRAVITY = 9.81
+const MAX_SPEED = 14.0
+@export var speed: float = 8.0
+@export var hp: int = 100
+@onready var cam = $CameraRig/Camera3D
+signal damaged(amount, source)
+
+"#,
+        );
+        for i in 0..16 {
+            src.push_str(&format!(
+                r#"func compute_step_{i}(delta, accel, friction, boost):
+    var vel = speed * delta + accel * delta * 0.5
+    if vel > MAX_SPEED and not (friction <= 0.0):
+        vel = clamp(vel - friction * delta, 0.0, MAX_SPEED)
+    elif boost > 0.0 or vel < -MAX_SPEED:
+        vel = vel + boost * 1.5 - GRAVITY * delta
+    var scores = [10, 20, 30, 40]
+    var total = scores[0] + scores[1] * 2 - scores[2] / 2 + scores[3] % 7
+    var info = {{"vel": vel, "total": total, "ok": vel != 0.0}}
+    var tag = "player_" + str(i)
+    return total + int(vel * 10.0) + tag.length()
+
+"#
+            ));
+        }
+        src
+    }
+
+    #[test]
+    fn bench_pratt_parser_release() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let e200 = make_expr_tokens(200);
+        let e1000 = make_expr_tokens(1_000);
+        let e4000 = make_expr_tokens(4_000);
+        let realistic = make_realistic_gdscript_module();
+
+        let (iters_small, iters_large) = if cfg!(debug_assertions) {
+            (2usize, 1usize)
+        } else {
+            (40usize, 15usize)
+        };
+
+        fn measure(label: &str, iters: usize, mut f: impl FnMut() -> usize) {
+            // Warmup
+            let mut acc = black_box(f());
+            let mut samples = Vec::with_capacity(iters);
+            for _ in 0..iters {
+                let t0 = Instant::now();
+                acc = acc.wrapping_add(black_box(f()));
+                samples.push(t0.elapsed().as_nanos() as f64 / 1_000.0);
+            }
+            samples.sort_by(|a, b| a.total_cmp(b));
+            let min = samples[0];
+            let p50 = samples[samples.len() / 2];
+            let p99 = samples[(samples.len() * 99) / 100];
+            eprintln!(
+                "[gdscript-parse-bench] {label}: min={min:.2} us, p50={p50:.2} us, p99={p99:.2} us (iters={iters}, acc={acc})"
+            );
+        }
+
+        measure("expr_200_tokens", iters_small, || {
+            let expr = parse_expression(black_box(&e200)).unwrap();
+            usize::from(matches!(expr, Expr::Binary { .. }))
+        });
+        measure("expr_1000_tokens", iters_small, || {
+            let expr = parse_expression(black_box(&e1000)).unwrap();
+            usize::from(matches!(expr, Expr::Binary { .. }))
+        });
+        measure("expr_4000_tokens", iters_large, || {
+            let expr = parse_expression(black_box(&e4000)).unwrap();
+            usize::from(matches!(expr, Expr::Binary { .. }))
+        });
+        measure("realistic_module_from_source", iters_small, || {
+            let vm = GdVm::from_source(black_box(&realistic)).unwrap();
+            vm.functions.len()
+        });
+    }
+
+    #[test]
+    fn vm_utf8_string_builtins_and_repeat_oom_guard() {
+        let src = r#"
+extends Node
+
+func run_utf8():
+    var a = "héllo".left(2)
+    var b = "日本語".substr(0, 1)
+    var c = "🎮🚀".right(1)
+    var d = "héllo".find("l")
+    var e = "héllo".rfind("l")
+    var f = "héllo".length()
+    var g = len("🎮🚀")
+    var h = "héllo".left(-1)
+    var i = "héllo".right(-2)
+    return [a, b, c, d, e, f, g, h, i]
+
+func repeat_oom():
+    return "a".repeat(1000000000)
+
+func repeat_ok():
+    return "hé".repeat(3)
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(201, "Utf8Strings");
+
+        let res = vm.call_method("run_utf8", &[], &mut node).unwrap();
+        assert_eq!(
+            res.return_value,
+            Some(IrValue::Array(vec![
+                IrValue::String("hé".into()),
+                IrValue::String("日".into()),
+                IrValue::String("🚀".into()),
+                IrValue::I64(2),
+                IrValue::I64(3),
+                IrValue::I64(5),
+                IrValue::I64(2),
+                IrValue::String("héll".into()),
+                IrValue::String("llo".into()),
+            ]))
+        );
+
+        let oom_err = vm.call_method("repeat_oom", &[], &mut node).unwrap_err();
+        assert!(
+            matches!(oom_err, VmError::TypeError { ref message } if message.contains("exceeds maximum")),
+            "expected String.repeat OOM guard TypeError, got {oom_err:?}"
+        );
+
+        let ok_rep = vm.call_method("repeat_ok", &[], &mut node).unwrap();
+        assert_eq!(ok_rep.return_value, Some(IrValue::String("héhéhé".into())));
+    }
+
+    #[test]
+    fn parser_rejects_deep_nesting_without_stack_overflow() {
+        let deep_brackets = format!("{}{}{}", "[".repeat(1_024), "1", "]".repeat(1_024));
+        let deep_parens = format!("{}{}{}", "(".repeat(1_024), "1", ")".repeat(1_024));
+        let deep_not = format!("{}true", "not ".repeat(1_024));
+        let deep_bang = format!("{}true", "!".repeat(1_024));
+        let deep_neg = format!("{}1", "-".repeat(1_024));
+        let deep_await = format!("{}1", "await ".repeat(1_024));
+        let mut deep_dict = String::from("1");
+        for _ in 0..1_024 {
+            deep_dict = format!("{{\"k\":{deep_dict}}}");
+        }
+
+        for (label, expr) in [
+            ("1024-deep brackets", &deep_brackets),
+            ("1024-deep parens", &deep_parens),
+            ("1024-deep not", &deep_not),
+            ("1024-deep bang", &deep_bang),
+            ("1024-deep unary neg", &deep_neg),
+            ("1024-deep await", &deep_await),
+            ("1024-deep dict", &deep_dict),
+        ] {
+            let err = parse_expression(expr).unwrap_err();
+            assert!(
+                matches!(err, VmError::ParseError { ref message } if message.contains("depth")),
+                "{label}: expected ParseError mentioning depth, got {err:?}"
+            );
+        }
+
+        // Full module compilation also rejects 1024-deep expression cleanly.
+        let src = format!("extends Node\nfunc f():\n    return {deep_parens}\n");
+        let vm_err = GdVm::from_source(&src).unwrap_err();
+        assert!(matches!(vm_err, VmError::ParseError { .. }));
+
+        // Reasonable nesting within MAX_PARSE_DEPTH succeeds.
+        let ok_parens = format!("{}{}{}", "(".repeat(32), "42", ")".repeat(32));
+        assert_eq!(
+            parse_expression(&ok_parens).unwrap(),
+            Expr::Literal(IrValue::I64(42))
+        );
+    }
+
+    #[test]
+    fn vm_call_depth_guard_stops_infinite_recursion_cleanly() {
+        let src = r#"
+class_name RecTest
+extends Node
+
+func inf():
+    return inf()
+
+func ping(n):
+    return pong(n + 1)
+
+func pong(n):
+    return ping(n + 1)
+
+func fact(n):
+    if n <= 1:
+        return 1
+    return n * fact(n - 1)
+
+static func static_inf():
+    return RecTest.static_inf()
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(202, "RecGuard");
+
+        // Direct infinite recursion returns CallDepthExceeded.
+        assert_eq!(
+            vm.call_method("inf", &[], &mut node),
+            Err(VmError::CallDepthExceeded {
+                max_depth: MAX_CALL_DEPTH,
+            })
+        );
+
+        // Mutual infinite recursion returns CallDepthExceeded.
+        assert_eq!(
+            vm.call_method("ping", &[IrValue::I64(0)], &mut node),
+            Err(VmError::CallDepthExceeded {
+                max_depth: MAX_CALL_DEPTH,
+            })
+        );
+
+        // Recursive static ClassRef call also respects MAX_CALL_DEPTH.
+        assert_eq!(
+            vm.call_static_method("static_inf", &[]),
+            Err(VmError::CallDepthExceeded {
+                max_depth: MAX_CALL_DEPTH,
+            })
+        );
+
+        // Valid bounded recursion below MAX_CALL_DEPTH succeeds.
+        let res = vm.call_method("fact", &[IrValue::I64(10)], &mut node).unwrap();
+        assert_eq!(res.return_value, Some(IrValue::I64(3_628_800)));
+    }
+
+    #[test]
+    fn pratt_parser_precedence_associativity_and_gdscript_constructs() {
+        // Left-associativity for subtraction and division.
+        let src = r#"
+extends Node
+func calc():
+    var a = 10 - 3 - 2
+    var b = 20 / 4 / 2
+    var c = 2 + 3 * 4 - 6 / 2
+    var d = not false and true
+    var e = not 1 == 2
+    var f = -5 + 8
+    var g = [1, 2, 3].map(func(x): return x * 10)
+    var h = [1, 2, 3, 4].reduce(func(acc, x): return acc + x, 0)
+    return [a, b, c, d, e, f, g, h]
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(203, "PrattParity");
+        let res = vm.call_method("calc", &[], &mut node).unwrap();
+        assert_eq!(
+            res.return_value,
+            Some(IrValue::Array(vec![
+                IrValue::I64(5),
+                IrValue::I64(2),
+                IrValue::I64(11),
+                IrValue::Bool(true),
+                IrValue::Bool(true),
+                IrValue::I64(3),
+                IrValue::Array(vec![
+                    IrValue::I64(10),
+                    IrValue::I64(20),
+                    IrValue::I64(30),
+                ]),
+                IrValue::I64(10),
+            ]))
+        );
+
+        // NodePath shorthand + postfix property/method chains + i64::MIN literal + sci notation.
+        assert_eq!(
+            parse_expression("$Player/Camera3D.position").unwrap(),
+            Expr::PropAccess {
+                base: Box::new(Expr::Call {
+                    func_name: "get_node".into(),
+                    args: vec![Expr::Literal(IrValue::String("Player/Camera3D".into()))],
+                }),
+                prop: "position".into(),
+            }
+        );
+        assert_eq!(
+            parse_expression("$\"UI/Health Bar\".value").unwrap(),
+            Expr::PropAccess {
+                base: Box::new(Expr::Call {
+                    func_name: "get_node".into(),
+                    args: vec![Expr::Literal(IrValue::String("UI/Health Bar".into()))],
+                }),
+                prop: "value".into(),
+            }
+        );
+        assert_eq!(
+            parse_expression("-9223372036854775808").unwrap(),
+            Expr::Literal(IrValue::I64(i64::MIN))
+        );
+        assert_eq!(
+            parse_expression("1.5e-3").unwrap(),
+            Expr::Literal(IrValue::F64(1.5e-3))
+        );
+        assert_eq!(
+            parse_expression("super.ready(1)").unwrap(),
+            Expr::SuperCall {
+                method: Some("ready".into()),
+                args: vec![Expr::Literal(IrValue::I64(1))],
+            }
+        );
+    }
+
+    #[test]
+    fn qualified_static_call_dispatches_to_user_function_over_builtin() {
+        let src = r#"
+class_name C
+extends Node
+static func len():
+    return 42
+static func rec(n):
+    if n <= 0:
+        return 0
+    return 1 + C.rec(n - 1)
+static func inf():
+    return C.inf()
+func test_call():
+    return [C.len(), C.rec(5)]
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(204, "StaticBuiltinShadow");
+        let res = vm.call_method("test_call", &[], &mut node).unwrap();
+        assert_eq!(
+            res.return_value,
+            Some(IrValue::Array(vec![IrValue::I64(42), IrValue::I64(5)]))
+        );
+        let err = vm.call_static_method("inf", &[]).unwrap_err();
+        assert!(matches!(err, VmError::CallDepthExceeded { .. }));
+    }
+
+    #[test]
+    fn pratt_parser_supports_unicode_identifiers() {
+        let src = r#"
+extends Node
+func 計算(値):
+    return 値 + 1
+func test_unicode():
+    var café = 1
+    var 体力 = 40
+    return café + 計算(体力)
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(205, "UnicodeIdent");
+        let res = vm.call_method("test_unicode", &[], &mut node).unwrap();
+        assert_eq!(res.return_value, Some(IrValue::I64(42)));
+        assert_eq!(
+            parse_expression("obj.café").unwrap(),
+            Expr::PropAccess {
+                base: Box::new(Expr::Var("obj".into())),
+                prop: "café".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn pratt_parser_accepts_trailing_dot_floats_and_preserves_member_access() {
+        let src = r#"
+extends Node
+const ONE = 1.
+func test_floats():
+    return [1., 0., 1.e3, 1.E-2, 1. + 2., ONE]
+"#;
+        let mut vm = GdVm::from_source(src).unwrap();
+        let mut node = make_node(206, "TrailingDotFloat");
+        let res = vm.call_method("test_floats", &[], &mut node).unwrap();
+        assert_eq!(
+            res.return_value,
+            Some(IrValue::Array(vec![
+                IrValue::F64(1.0),
+                IrValue::F64(0.0),
+                IrValue::F64(1000.0),
+                IrValue::F64(0.01),
+                IrValue::F64(3.0),
+                IrValue::F64(1.0),
+            ]))
+        );
+        assert_eq!(
+            parse_expression("1.abs()").unwrap(),
+            Expr::MethodCall {
+                target: Box::new(Expr::Literal(IrValue::I64(1))),
+                method: "abs".into(),
+                args: vec![],
+            }
+        );
+        assert_eq!(
+            parse_expression("1.exp()").unwrap(),
+            Expr::MethodCall {
+                target: Box::new(Expr::Literal(IrValue::I64(1))),
+                method: "exp".into(),
+                args: vec![],
+            }
+        );
+        assert_eq!(
+            parse_expression("1.café").unwrap(),
+            Expr::PropAccess {
+                base: Box::new(Expr::Literal(IrValue::I64(1))),
+                prop: "café".into(),
+            }
+        );
+        assert_eq!(
+            parse_expression("1.体力").unwrap(),
+            Expr::PropAccess {
+                base: Box::new(Expr::Literal(IrValue::I64(1))),
+                prop: "体力".into(),
+            }
+        );
     }
 }

@@ -32,6 +32,8 @@ use std::sync::Arc;
 
 #[path = "common/photo.rs"]
 mod photo;
+#[path = "common/firs.rs"]
+mod firs;
 #[path = "common/set.rs"]
 mod set;
 #[path = "common/wear.rs"]
@@ -1034,18 +1036,9 @@ fn main() {
     let mut snow_bvh_cache = SnowBvhCache::default();
     let mut haze_reuse = HazeReuse::default();
     let static_eye = film.is_some() && std::env::var("ALONG").is_err();
-    let every = num_env("EVERY", 1.0) as usize;
-    let forest_views: Vec<(Vec3, Vec3)> = film
-        .as_ref()
-        .filter(|_| static_eye && view.is_none())
-        .map(|f| {
-            f.iter()
-                .enumerate()
-                .filter(|(m, _)| *m >= skip && m.is_multiple_of(every))
-                .map(|(_, c)| (c.eye, (c.target - c.eye).normalize()))
-                .collect()
-        })
-        .unwrap_or_default();
+    // Every camera of the whole film, also of a part that is drawn elsewhere, so that no tree changes on the way.
+    let film_views: Vec<View> = film.as_ref().filter(|_| view.is_none()).map(|f| f.iter().map(seen_by).collect()).unwrap_or_default();
+    let forest_views: &[View] = if static_eye { &film_views } else { &[] };
     for i in 0..=(last / DT).round() as usize {
         let now = i as f32 * DT;
         run.step(now);
@@ -1142,7 +1135,7 @@ fn main() {
                 continue;
             }
             let (camera, up) = view.as_ref().map_or((camera, Vec3::Y), |f| (Camera { ..f[made].0 }, f[made].1));
-            let bytes = picture(&run, &mut crew, (&camera, up), (w, h, rays), frames == 1 || rays > 6, &forest_views, &mut still_cache, &mut snow_look_cache, &mut snow_bvh_cache, &mut haze_reuse);
+            let bytes = picture(&run, &mut crew, (&camera, up), (w, h, rays), frames == 1 || rays > 6, (forest_views, &film_views), &mut still_cache, &mut snow_look_cache, &mut snow_bvh_cache, &mut haze_reuse);
             if let (Ok(to), true) = (std::env::var("GUIDES"), frames > 1) {
                 // The light itself too, or the next picture writes over it.
                 for name in ["c", "n", "f"].into_iter().filter(|n| *n != "f" || std::env::var("RAW").is_ok()) {
@@ -1163,14 +1156,14 @@ fn main() {
 impl Run {
     /// How much room a sight from `a` to `b` has beside the crowns and over the snow, in metres.
     fn room(&self, a: Vec3, b: Vec3) -> f32 {
-        // A crown is a cone, about 0.17 of its height wide at the foot (`foreplay_flora::species`).
+        // A crown is a cone, about 0.21 of its height wide at the foot (`foreplay_flora::grow`), and snow hangs over it.
         const HIGH: f32 = 30.0;
         let n = (a.distance(b) / 0.4).ceil().max(1.0) as usize;
         let mut room = f32::MAX;
         for p in (0..=n).map(|k| a.lerp(b, k as f32 / n as f32)) {
             for t in self.trees.iter().filter(|t| t.at.distance_squared(p) < 1600.0) {
                 let up = p.y - t.at.y;
-                let wide = (0.19 * (HIGH * t.size - up)).max(0.0);
+                let wide = (0.22 * (HIGH * t.size - up)).max(0.0);
                 room = room.min((p - t.at).with_y(0.0).length() - wide);
             }
             room = room.min(2.0 * (p.y - self.cover.top(&self.slope, p.x, p.z)));
@@ -3237,135 +3230,17 @@ fn walls(s: &mut Set, run: &Run) {
     }
 }
 
-/// The green ends of boughs, with needles all round and the snow that lies on them.
-#[derive(Default)]
-struct Shoots {
-    at: Vec<Vec3>,
-    n: Vec<Vec3>,
-    c: Vec<Vec3>,
-    tris: Vec<[u32; 3]>,
-}
+/// Where a camera stands, which way it looks, and how many metres high the picture is at one metre away.
+type View = (Vec3, Vec3, f32);
 
-impl Shoots {
-    fn put(&mut self, p: Vec3, n: Vec3, c: Vec3) -> u32 {
-        self.at.push(p);
-        self.n.push(n);
-        self.c.push(c);
-        self.at.len() as u32 - 1
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn add(&mut self, at: Vec3, along: Vec3, up: Vec3, long: f32, broad: f32, green: Vec3, load: f32, needles: usize) {
-        let side = along.cross(up).normalize_or(Vec3::X);
-        let up = side.cross(along);
-        let wide = long * broad * 0.5;
-        let frost = v(0.80, 0.84, 0.90);
-        for k in 0..needles {
-            let e = k as f32 + 0.5;
-            let u = e / needles as f32;
-            // By the golden angle, few of them straight down, all leaning to the tip.
-            let round = e * 2.399_963;
-            let out = side * round.cos() + up * (0.62 * round.sin() + 0.18);
-            let way = (out * 0.86 + along * 0.62).normalize();
-            let size = (1.0 - 0.55 * u * u) * wide * 0.92;
-            let from = at + along * (long * u * 0.94);
-            let thick = (0.0012 + 0.030 * long / needles as f32) * (1.0 + 0.3 * (k % 3) as f32);
-            let flat = way.cross(up).normalize_or(side) * thick;
-            let n = up.lerp(out, 0.5).normalize_or(up);
-            let c = green.lerp(frost, 0.03 + 0.35 * load * f32::from(k % 4 == 0));
-            let b = self.put(from - flat, n, c);
-            self.put(from + flat, n, c);
-            self.put(from + way * size, n, c * 1.25);
-            self.tris.push([b, b + 1, b + 2]);
-        }
-        if needles == 0 {
-            let b = self.put(at, up, green);
-            self.put(at + along * long * 0.45 + side * wide * 0.7, up, green);
-            self.put(at + along * long, up, green);
-            self.put(at + along * long * 0.45 - side * wide * 0.7, up, green);
-            self.tris.extend([[b, b + 1, b + 2], [b, b + 2, b + 3]]);
-        } else {
-            // Its wood.
-            let wood = v(0.10, 0.062, 0.040);
-            for w in [side, up] {
-                let b = self.put(at - w * 0.0022, up, wood);
-                self.put(at + w * 0.0022, up, wood);
-                self.put(at + along * long, up, wood);
-                self.tris.push([b, b + 1, b + 2]);
-            }
-        }
-        if load < 0.12 {
-            return;
-        }
-        // A pillow: a ring round a ridge.
-        let (r, high) = (wide * (0.45 + 0.75 * load), long * (0.05 + 0.24 * load));
-        let foot = at + along * (long * 0.48) + up * (0.05 * long);
-        let ring = if needles > 20 { 9 } else { 5 };
-        let first = self.at.len() as u32;
-        for k in 0..ring {
-            let a = k as f32 / ring as f32 * TAU;
-            let bump = 0.82 + 0.36 * noise((at + along * a.cos() + side * a.sin()) * 23.0);
-            let out = along * (a.cos() * long * 0.56) + side * (a.sin() * r);
-            self.put(foot + out * bump, (out.normalize_or(up) + Vec3::Y * 0.35).normalize(), frost);
-        }
-        for k in 0..ring {
-            let a = k as f32 / ring as f32 * TAU;
-            let out = along * (a.cos() * long * 0.36) + side * (a.sin() * r * 0.62);
-            self.put(foot + out + Vec3::Y * (high * 0.78), (out.normalize_or(up) * 0.5 + Vec3::Y).normalize(), frost);
-        }
-        let top = self.put(foot + Vec3::Y * high, Vec3::Y, frost);
-        for k in 0..ring as u32 {
-            let l = (k + 1) % ring as u32;
-            let (a, b, c, d) = (first + k, first + l, first + ring as u32 + k, first + ring as u32 + l);
-            self.tris.extend([[a, b, d], [a, d, c], [c, d, top]]);
-        }
-    }
-}
-
-/// One tree of the forest crate with a winter's snow on it; near ones have every needle, far ones the
-/// outlines of their shoots.
-fn tree(sp: &foreplay_flora::species::Species, m: &grow::TreeModel, near: usize) -> Scene {
-    let normal = |o: u32| {
-        let f = |x: u32| f32::from(x as u16 as i16) / 32767.0;
-        let (x, z) = (f(o), f(o >> 16));
-        let y = 1.0 - x.abs() - z.abs();
-        let q = if y < 0.0 { v((1.0 - z.abs()) * x.signum(), y, (1.0 - x.abs()) * z.signum()) } else { v(x, y, z) };
-        q.normalize_or(Vec3::Y)
-    };
-    let mut s = Scene::default();
-    let index = &m.bark_index[..m.bark_counts[near] as usize];
-    let p: Vec<Vec3> = m.bark.iter().map(|b| b.pos.into()).collect();
-    let nn: Vec<Vec3> = m.bark.iter().map(|b| normal(b.normal)).collect();
-    let c: Vec<Vec3> = p.iter().zip(&nn).map(|(q, n)| {
-        let bark = Vec3::from(sp.bark) * (0.6 + 0.8 * noise(*q * v(18.0, 4.0, 18.0)));
-        bark.lerp(v(0.80, 0.84, 0.90), ((n.y - 0.25) * 2.0).clamp(0.0, 1.0))
-    }).collect();
-    s.add(&p, &nn, &c, index.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |_| Stuff::Solid { rough: 0.9, coat: 0.2 });
-    // Fuller trees have more and shorter shoots: as many needles for every metre of a shoot, not more for every tree.
-    let full = (45_000.0 / m.leaves.len() as f32).sqrt().min(1.0);
-    let needles = [(26.0 * full) as usize, (8.0 * full).ceil() as usize, 0][near];
-    let skip = [1, 1, 4][near];
-    let grow = (skip as f32).sqrt();
-    let mut shoots = Shoots::default();
-    for (i, l) in m.leaves.iter().enumerate().take(m.leaves.len() / skip) {
-        let n = normal(l.normal);
-        let n = if n.y < 0.0 { -n } else { n };
-        let at = Vec3::from(l.pos);
-        // A winter's load: thick where boughs are broad, gone where they hang.
-        let load = ((n.y - 0.34) * 1.7 + 1.5 * (noise(at * 1.3) - 0.52)).clamp(0.0, 1.0);
-        let green = Vec3::from(sp.leaf_summer) * (0.55 + 0.9 * noise(at * 7.0 + i as f32 * 0.37));
-        shoots.add(at, normal(l.axis), n, l.size * grow, sp.leaf_aspect, green, load, needles);
-    }
-    let Shoots { at, n, c, tris } = shoots;
-    s.add(&at, &n, &c, tris.into_iter(), |_| Stuff::Solid { rough: 0.8, coat: 0.25 });
-    s.ready();
-    s
+fn seen_by(c: &Camera) -> View {
+    (c.eye, (c.target - c.eye).normalize(), 2.0 * (c.fov * 0.5).tan())
 }
 
 /// The forest: spruces and firs, each kind made once.
 /// Keeps every tree visible (or within shadow range) from at least one view in `views`
-/// (or all trees when `views` is empty).
-fn forest(s: &mut Set, run: &Run, views: &[(Vec3, Vec3)]) {
+/// (or all trees when `views` is empty); how fine it is follows from the nearest view of the whole `film`.
+fn forest(s: &mut Set, run: &Run, views: &[View], film: &[View]) {
     type Made = std::collections::HashMap<(usize, usize), Arc<Scene>>;
     // Grown once for all pictures of a row.
     static KINDS: std::sync::OnceLock<(Vec<grow::TreeModel>, std::sync::Mutex<Made>)> = std::sync::OnceLock::new();
@@ -3373,23 +3248,18 @@ fn forest(s: &mut Set, run: &Run, views: &[(Vec3, Vec3)]) {
     let (grown, made) = KINDS.get_or_init(|| (kinds.iter().enumerate().map(|(i, sp)| grow::grow(sp, 31 + i as u64)).collect(), std::sync::Mutex::default()));
     let mut made = made.lock().expect("trees");
     for t in &run.trees {
-        let mut min_far = f32::MAX;
-        let mut keep = views.is_empty();
-        for &(eye, ahead) in views {
-            let off = t.at - eye;
-            let far = off.length();
-            min_far = min_far.min(far);
-            // What is behind the camera only throws a shadow if it is near.
-            if far <= 25.0 || off.normalize().dot(ahead) >= 0.55 {
-                keep = true;
-            }
-        }
-        if !keep {
+        // What is behind the camera only throws a shadow if it is near.
+        let in_view = |&(eye, ahead, _): &View| (t.at - eye).length() <= 25.0 || (t.at - eye).normalize().dot(ahead) >= 0.55;
+        if !views.is_empty() && !views.iter().any(in_view) {
             continue;
         }
+        let of_all = if film.is_empty() { views } else { film };
+        let least = |f: fn(f32, f32) -> f32| of_all.iter().filter(|c| in_view(c)).map(|c| f(t.at.distance(c.0), c.2)).fold(f32::MAX, f32::min);
+        let (min_far, shown) = (least(|far, _| far), least(|far, wide| far * wide));
         let kind = t.kind as usize % 4;
-        let near = if min_far < 13.0 { 0 } else if min_far < 45.0 { 1 } else { 2 };
-        let of = made.entry((kind, near)).or_insert_with(|| Arc::new(tree(&kinds[kind], &grown[kind], near))).clone();
+        // A long lens brings far trees close: what counts is how many metres of them fill the picture.
+        let near = if min_far < 13.0 || shown < 6.0 { 0 } else if min_far < 45.0 || shown < 32.0 { 1 } else { 2 };
+        let of = made.entry((kind, near)).or_insert_with(|| Arc::new(firs::tree(&kinds[kind], &grown[kind], near))).clone();
         s.scene.stands.push(Stand { of, at: t.at, turn: Quat::from_rotation_y(t.kind as f32 * 0.37), size: t.size });
     }
     eprintln!("{} trees, {:?} leaves, {:?} triangles", s.scene.stands.len(), grown.iter().map(|m| m.leaves.len()).collect::<Vec<_>>(), made.iter().map(|(k, m)| (*k, m.len())).collect::<Vec<_>>());
@@ -4086,9 +3956,22 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool, lens
         let from = mid - turn * v(0.0, 0.04, -0.02);
         let close = |p: Vec3| p.distance_squared(from) < 0.20 * 0.20;
         s.scene.leave_out(first..usize::MAX, close);
+        // An arm before the chest is as near as the collar: round it nothing goes, from the middle of the upper arm on.
+        let sk = &who.me.build().sk;
+        let arms = ["Left", "Right"].map(|side| {
+            let [a, b, c] = ["Arm", "ForeArm", "Hand"].map(|n| now.body.pos[sk.find(&[&format!("{side}{n}")]).expect("an arm")]);
+            [a.midpoint(b), b, c]
+        });
+        let on_arm = |p: Vec3| {
+            arms.iter().any(|a| a.windows(2).any(|w| {
+                let way = w[1] - w[0];
+                let u = ((p - w[0]).dot(way) / way.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                p.distance_squared(w[0] + way * u) < 0.11 * 0.11
+            }))
+        };
         s.scene.leave_out(tri_w_start..tri_g_start, |p| {
             let off = turn.inverse() * (p - from);
-            close(p) && off.y < -0.02 && off.with_y(0.0).length() < 0.13
+            close(p) && off.y < -0.02 && off.with_y(0.0).length() < 0.13 && !on_arm(p)
         });
         s.scene.leave_out(tri_start + tri_gloves..tri_w_start, close);
     } else {
@@ -4159,7 +4042,7 @@ fn snowfall(s: &mut Set, camera: &Camera, rate: f32, t: f32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, rays): (usize, usize, u32), fine: bool, forest_views: &[(Vec3, Vec3)], still_cache: &mut Option<StillCache>, snow_look_cache: &mut SnowLookCache, snow_bvh_cache: &mut SnowBvhCache, haze_reuse: &mut HazeReuse) -> Vec<u8> {
+fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, rays): (usize, usize, u32), fine: bool, (forest_views, film_views): (&[View], &[View]), still_cache: &mut Option<StillCache>, snow_look_cache: &mut SnowLookCache, snow_bvh_cache: &mut SnowBvhCache, haze_reuse: &mut HazeReuse) -> Vec<u8> {
     let use_snow_height = std::env::var("FP_SNOW_HEIGHT").map_or(true, |v| v != "0");
     let use_still_bvh = std::env::var("FP_STILL_BVH").map_or(true, |v| v != "0");
     let use_merge_guides = std::env::var("FP_MERGE_GUIDES").map_or(true, |v| v != "0");
@@ -4219,7 +4102,6 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     flying(&mut s, run, run.rider.skier.at, camera.eye, haze_reuse);
     let flying_ms = t_misc.elapsed().as_secs_f64() * 1e3;
     let t_still = std::time::Instant::now();
-    let ahead = (camera.target - camera.eye).normalize();
     let cache_forest = !forest_views.is_empty();
     let mut static_ms = 0.0;
     let mut trees_ms = 0.0;
@@ -4233,7 +4115,7 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
                 crag(&mut st, slope);
             }
             if cache_forest {
-                forest(&mut st, run, forest_views);
+                forest(&mut st, run, forest_views, film_views);
             }
             st.scene.ready();
             *still_cache = Some(StillCache {
@@ -4246,7 +4128,7 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         s.scene.still = Some(cache.scene.clone());
         if !cache.has_forest {
             let t_trees = std::time::Instant::now();
-            forest(&mut s, run, &[(camera.eye, ahead)]);
+            forest(&mut s, run, &[seen_by(camera)], film_views);
             trees_ms = t_trees.elapsed().as_secs_f64() * 1e3;
         }
     } else {
@@ -4258,7 +4140,7 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         }
         static_ms = t_still.elapsed().as_secs_f64() * 1e3;
         let t_trees = std::time::Instant::now();
-        forest(&mut s, run, &[(camera.eye, ahead)]);
+        forest(&mut s, run, &[seen_by(camera)], film_views);
         trees_ms = t_trees.elapsed().as_secs_f64() * 1e3;
     }
     eprintln!("and all that flies {:.1?}", clock.elapsed());

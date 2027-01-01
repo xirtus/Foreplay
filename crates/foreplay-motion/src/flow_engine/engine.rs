@@ -471,6 +471,14 @@ impl FlowEngine {
     }
 
     #[inline]
+    fn foot_locks_from_frame(frame: &PoseFrame) -> [bool; 2] {
+        [
+            frame.contact.contains(ContactFlags::LEFT_FOOT),
+            frame.contact.contains(ContactFlags::RIGHT_FOOT),
+        ]
+    }
+
+    #[inline]
     fn apply_pose_and_aux_into(
         pose: &[f32; FPINST04_POSE_OUT],
         aux: &PhaseContactAux,
@@ -478,7 +486,7 @@ impl FlowEngine {
         joint_map: &SkeletonJointMap,
         hysteresis: &mut ContactHysteresis,
         out: &mut PoseFrame,
-    ) -> [bool; 2] {
+    ) {
         let limit = out.count();
         for (k, slot) in joint_map.joints.iter().enumerate() {
             if let Some(j) = *slot
@@ -487,7 +495,7 @@ impl FlowEngine {
                 out.rot[j] = decode_ortho6d_safe(&pose[k * 6..k * 6 + 6]);
             }
         }
-        apply_aux_to_pose_frame(hysteresis, aux, freq_hz, out)
+        apply_aux_to_pose_frame(hysteresis, aux, freq_hz, out);
     }
 
     #[inline]
@@ -503,8 +511,8 @@ impl FlowEngine {
         out: &mut PoseFrame,
     ) -> (PhaseContactAux, [bool; 2]) {
         let (pose, aux) = eval_pose_and_aux_common(mlp, input, style, scratch);
-        let locks = Self::apply_pose_and_aux_into(&pose, &aux, freq_hz, joint_map, hysteresis, out);
-        (aux, locks)
+        Self::apply_pose_and_aux_into(&pose, &aux, freq_hz, joint_map, hysteresis, out);
+        (aux, Self::foot_locks_from_frame(out))
     }
 
     /// Zero-allocation live `FPINST04` step on [`FlowEngine`], keeping
@@ -626,7 +634,9 @@ impl FlowEngine {
         let prev_base = self.last_base_pose;
         self.scratch_base = *out;
 
-        let _ = Self::apply_pose_and_aux_into(
+        // Pre-compose foot flags are updated inside `self.scratch_base.contact`;
+        // final `foot_locks` are read after inertializer and higher-tier composition.
+        Self::apply_pose_and_aux_into(
             pose,
             &aux,
             freq_hz,
@@ -675,11 +685,7 @@ impl FlowEngine {
         self.last_pose = *final_pose;
         self.has_stepped = true;
 
-        let foot_locks = [
-            final_pose.contact.contains(ContactFlags::LEFT_FOOT),
-            final_pose.contact.contains(ContactFlags::RIGHT_FOOT),
-        ];
-        (aux, foot_locks)
+        (aux, Self::foot_locks_from_frame(final_pose))
     }
 
     fn compose_higher_tiers(&mut self, bus: &FlowBus, safe_dt: f32, events: &mut EventSink) -> bool {

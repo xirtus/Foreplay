@@ -223,19 +223,27 @@ mod tests {
     }
 
     /// Measured on a reference clip: who comes down on it at 6 to 7 m/s is gone within a quarter of a second, tumbles
-    /// through the powder at much the same speed, and lies still about ten metres down within five seconds.
+    /// through the powder at much the same speed, and lies still about ten metres down within five seconds. A millimetre
+    /// at the start sends a tumble another way, so nine falls are looked at: each must end well, and on average they
+    /// must keep their speed. One may pass through a gap and go faster, but snow always brakes it.
     #[test]
     fn who_lands_on_it_falls_through() {
         let m = hill();
+        let fastest: Vec<f32> = (0..9).map(|k| falls_in(&m, -1.8 + k as f32 * 0.001)).collect();
+        assert!(fastest.iter().sum::<f32>() / 9.0 < 9.5, "the snow does not hold them back: {fastest:?}");
+    }
+
+    /// One fall from `z` up the hill: how fast they get, m/s.
+    fn falls_in(m: &Mountain, z: f32) -> f32 {
         let mut cover = Cover::new(0.05);
         cover.pours = true;
-        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &m, &cover, (0.0, -1.8), 0.0);
+        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, m, &cover, (0.0, z), 0.0);
         r.skier.velocity = Vec3::new(0.0, -0.3, 1.0) * 2.6;
-        let snow = cover.top(&m, 0.0, 0.8);
+        let snow = cover.top(m, 0.0, 0.8);
         let (mut poured, mut broke, mut under, mut fast, mut still) = (0.0, None, None, 0.0f32, None);
         for i in 0..420 {
-            r.step(1.0 / 60.0, &Wish::default(), &m, &mut cover);
-            cover.settle(&m);
+            r.step(1.0 / 60.0, &Wish::default(), m, &mut cover);
+            cover.settle(m);
             poured += cover.falls.drain(..).map(|f| f.kg).sum::<f32>();
             let (t, s) = (i as f32 / 60.0, &r.skier);
             if r.tumble.is_some() {
@@ -250,7 +258,10 @@ mod tests {
         let (broke, under, still) = (broke.expect("it holds"), under.expect("they stay on top"), still.expect("they never lie still"));
         let deep = snow - r.skier.at.y;
         println!("under after {:.2} s, still after {:.2} s, {deep:.1} m down, {fast:.1} m/s at most, {poured:.0} kg after them", under - broke, still - broke);
-        assert!(under - broke < 0.7 && still - broke < 5.0 && (8.0..12.0).contains(&deep) && fast < 9.5 && poured > 500.0);
+        assert!(under - broke < 0.7 && still - broke < 5.0 && (8.0..12.0).contains(&deep) && poured > 500.0);
+        let free = (2.6f32.powi(2) + 2.0 * 9.81 * deep).sqrt();
+        assert!(fast < 0.85 * free, "{fast} m/s, as if through air ({free} m/s)");
         assert!(r.skier.at.x.abs() < 1.5, "inside the rock");
+        fast
     }
 }

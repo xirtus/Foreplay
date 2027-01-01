@@ -25,6 +25,7 @@ pub mod phase;
 pub mod phase_flow;
 pub mod pose;
 pub mod rig_chain;
+pub mod runtime;
 pub mod slab_256;
 pub mod spec_match;
 pub mod style_cond;
@@ -88,6 +89,9 @@ pub use pose::{
     ContactFlags, ContactPoint, LayerMask, MAX_JOINTS, PhaseState, PoseFrame, quat_log, vec_exp,
 };
 pub use rig_chain::{CarveProfile, CompiledSpan, MAX_SPAN, RigCompiledChain};
+pub use runtime::{
+    FpinstKind, FpinstMetadata, FpinstRuntime, FpinstRuntimeError, FpinstRuntimeState,
+};
 pub use slab_256::{Mask256, Slab256Index};
 pub use spec_match::{
     DEFAULT_DRIFT_THRESH_SQ, DEFAULT_PERIOD, ScheduleMode, SchedulerStats, SpeculativeScheduler,

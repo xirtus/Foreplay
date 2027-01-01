@@ -724,6 +724,34 @@ where
     });
 }
 
+const READBACK_PENDING: u8 = 0;
+const READBACK_READY_OK: u8 = 1;
+const READBACK_READY_ERR: u8 = 2;
+const READBACK_ABANDONED: u8 = 3;
+
+/// Callback-side transition: returns `true` iff the callback must unmap the buffer.
+#[inline]
+fn on_readback_callback_complete(state: &std::sync::atomic::AtomicU8, mapped_ok: bool) -> bool {
+    let next = if mapped_ok {
+        READBACK_READY_OK
+    } else {
+        READBACK_READY_ERR
+    };
+    let prev = state.compare_exchange(
+        READBACK_PENDING,
+        next,
+        std::sync::atomic::Ordering::AcqRel,
+        std::sync::atomic::Ordering::Acquire,
+    );
+    mapped_ok && prev == Err(READBACK_ABANDONED)
+}
+
+/// Drop-side transition for an unconsumed handle: returns `true` iff `Drop` must unmap.
+#[inline]
+fn on_readback_handle_drop(state: &std::sync::atomic::AtomicU8) -> bool {
+    state.swap(READBACK_ABANDONED, std::sync::atomic::Ordering::AcqRel) == READBACK_READY_OK
+}
+
 /// Non-blocking poll handle for an in-flight GPU readback (`map_async(Read)`), safe on both
 /// native and `wasm32` WebGPU without ever blocking on `device.poll(Wait)`.
 #[derive(Debug)]
@@ -731,12 +759,13 @@ pub struct AsyncReadbackHandle {
     buffer: wgpu::Buffer,
     byte_len: usize,
     rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+    state: std::sync::Arc<std::sync::atomic::AtomicU8>,
     completed: bool,
 }
 
 impl Drop for AsyncReadbackHandle {
     fn drop(&mut self) {
-        if !self.completed && matches!(self.rx.try_recv(), Ok(Ok(()))) {
+        if !self.completed && on_readback_handle_drop(&self.state) {
             self.buffer.unmap();
         }
     }
@@ -747,9 +776,13 @@ impl AsyncReadbackHandle {
     #[must_use]
     pub fn start(buffer: wgpu::Buffer, byte_len: usize) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
+        let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(READBACK_PENDING));
+        let state_for_cb = std::sync::Arc::clone(&state);
         let buf_for_cb = buffer.clone();
         buffer.slice(..).map_async(wgpu::MapMode::Read, move |res| {
-            if let Err(std::sync::mpsc::SendError(Ok(()))) = tx.send(res) {
+            let mapped_ok = res.is_ok();
+            let _ = tx.send(res);
+            if on_readback_callback_complete(&state_for_cb, mapped_ok) {
                 buf_for_cb.unmap();
             }
         });
@@ -757,6 +790,7 @@ impl AsyncReadbackHandle {
             buffer,
             byte_len,
             rx,
+            state,
             completed: false,
         }
     }
@@ -2333,5 +2367,47 @@ mod tests {
         let reused = read_mapped_pod::<Aligned16>(device, &staging_reuse, 1)
             .expect("reused staging buffer after dropped AsyncReadbackHandle");
         assert_eq!(reused, vec![Aligned16(expected)]);
+    }
+
+    #[test]
+    fn async_readback_state_machine_prevents_toctou_leak_and_double_unmap() {
+        use std::sync::atomic::AtomicU8;
+
+        // Interleaving A: Drop sees Empty (channel still alive), callback sends Ok(()) and
+        // completes ReadyOk before Drop destroys rx — Drop must unmap exactly once.
+        let (tx_a, rx_a) = std::sync::mpsc::channel::<Result<(), ()>>();
+        let state_a = AtomicU8::new(READBACK_PENDING);
+        assert!(matches!(
+            rx_a.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        assert!(tx_a.send(Ok(())).is_ok());
+        let cb_unmap_a = on_readback_callback_complete(&state_a, true);
+        let drop_unmap_a = on_readback_handle_drop(&state_a);
+        drop(rx_a);
+        assert_eq!((cb_unmap_a, drop_unmap_a), (false, true));
+
+        // Interleaving B: Drop abandons first while callback is paused after tx.send(Ok(())) —
+        // callback must unmap exactly once.
+        let (tx_b, rx_b) = std::sync::mpsc::channel::<Result<(), ()>>();
+        let state_b = AtomicU8::new(READBACK_PENDING);
+        assert!(tx_b.send(Ok(())).is_ok());
+        let drop_unmap_b = on_readback_handle_drop(&state_b);
+        drop(rx_b);
+        let cb_unmap_b = on_readback_callback_complete(&state_b, true);
+        assert_eq!((drop_unmap_b, cb_unmap_b), (false, true));
+
+        // Interleaving C: Failed map_async must never unmap in either ordering (wgpu-30 Idle-safe).
+        let state_c1 = AtomicU8::new(READBACK_PENDING);
+        assert!(!on_readback_callback_complete(&state_c1, false));
+        assert!(!on_readback_handle_drop(&state_c1));
+
+        let state_c2 = AtomicU8::new(READBACK_PENDING);
+        assert!(!on_readback_handle_drop(&state_c2));
+        assert!(!on_readback_callback_complete(&state_c2, false));
+
+        // Interleaving D: Consumed handle skips drop transition; late callback must not unmap.
+        let state_d = AtomicU8::new(READBACK_PENDING);
+        assert!(!on_readback_callback_complete(&state_d, true));
     }
 }

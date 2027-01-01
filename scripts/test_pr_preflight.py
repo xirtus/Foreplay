@@ -703,7 +703,7 @@ class TestWireParityValidator(unittest.TestCase):
                 ),
             ),
             ("FPINST08", build_fpinst_mlp(b"FPINST08")),
-            ("FPINST08_w512", build_fpinst_mlp(b"FPINST08", hidden=[512, 512])),
+            ("FPINST08_w1024", build_fpinst_mlp(b"FPINST08", hidden=[1024, 1024])),
             ("FPINST8H", build_fpinst_mlp(b"FPINST8H")),
             ("FPINST09", build_fpinst09(b"FPINST09")),
             ("FPINST9H", build_fpinst09(b"FPINST9H")),
@@ -747,12 +747,12 @@ class TestWireParityValidator(unittest.TestCase):
             )),
             ("fpinst8h_missing_f16_flag", build_fpinst_mlp(b"FPINST8H", flags=3)),
             ("fpinst8h_nan_f16", build_fpinst_mlp(b"FPINST8H", payload_val=float("nan"))),
-            ("fpinst05_over_scratch_cap", build_fpinst_mlp(b"FPINST05", hidden=[520])),
-            ("fpinst5h_over_scratch_cap", build_fpinst_mlp(b"FPINST5H", hidden=[513])),
-            ("fpinst06_over_scratch_cap", build_fpinst_mlp(b"FPINST06", hidden=[520])),
-            ("fpinst07_over_scratch_cap", build_fpinst_mlp(b"FPINST07", hidden=[520])),
-            ("fpinst08_w1024", build_fpinst_mlp(b"FPINST08", hidden=[1024, 1024])),
-            ("fpinst8h_over_scratch_cap", build_fpinst_mlp(b"FPINST8H", hidden=[520])),
+            ("fpinst05_over_scratch_cap", build_fpinst_mlp(b"FPINST05", hidden=[1025])),
+            ("fpinst5h_over_scratch_cap", build_fpinst_mlp(b"FPINST5H", hidden=[1032])),
+            ("fpinst06_over_scratch_cap", build_fpinst_mlp(b"FPINST06", hidden=[1025])),
+            ("fpinst07_over_scratch_cap", build_fpinst_mlp(b"FPINST07", hidden=[1025])),
+            ("fpinst08_over_scratch_cap", build_fpinst_mlp(b"FPINST08", hidden=[1025, 1025])),
+            ("fpinst8h_over_scratch_cap", build_fpinst_mlp(b"FPINST8H", hidden=[1032])),
             ("fpinst09_bad_flags", build_fpinst09(b"FPINST09", flags=3)),
             ("fpinst9h_inf_f16", build_fpinst09(b"FPINST9H", payload_val=float("inf"))),
             ("fpinst09_truncated", build_fpinst09(b"FPINST09")[:-4]),
@@ -780,6 +780,8 @@ class TestWireParityValidator(unittest.TestCase):
             artifact_root / "instinct-ct14" / "instinct_phase_contact_student_w16.fpinst04",
             artifact_root / "instinct-ct34" / "instinct_ct34.fpinst08",
             artifact_root / "instinct-ct34" / "instinct_ct34.fpinst08_f16",
+            artifact_root / "instinct-ct40" / "instinct_ct40_w1024_best.fpinst08",
+            artifact_root / "instinct-ct40" / "instinct_ct40_w1024_best.fpinst08_f16",
             artifact_root / "instinct-ct42" / "instinct_ct42_fpinst09_best.fpinst09",
             artifact_root / "instinct-ct42" / "instinct_ct42_fpinst09_best.fpinst09_f16",
             artifact_root / "instinct-ct44" / "instinct_ct44_fpinst10_best.fpinst10",
@@ -791,17 +793,6 @@ class TestWireParityValidator(unittest.TestCase):
         res = pf.check_wire_files(present)
         self.assertTrue(res.passed, msg=res.findings)
         self.assertEqual(len(res.details["validated"]), len(present))
-
-        # Artifacts exceeding flat_mlp.rs SCRATCH_CAP (512) must be rejected.
-        oversized_candidates = [
-            artifact_root / "instinct-ct40" / "instinct_ct40_w1024_best.fpinst08",
-            artifact_root / "instinct-ct40" / "instinct_ct40_w1024_best.fpinst08_f16",
-        ]
-        oversized_present = [p for p in oversized_candidates if p.is_file()]
-        if oversized_present:
-            res_over = pf.check_wire_files(oversized_present)
-            self.assertFalse(res_over.passed)
-            self.assertEqual(len(res_over.findings), len(oversized_present))
 
 
 class TestCliInterface(unittest.TestCase):

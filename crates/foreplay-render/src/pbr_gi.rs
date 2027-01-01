@@ -7,6 +7,138 @@
 use crate::PerspectiveCamera3D;
 use bevy_math::{Mat4, Vec2, Vec3, Vec4};
 
+/// Maximum finite IEEE-754 binary16 (`f16`) value (`0x7BFF` = `65,504.0`).
+pub const F16_MAX_FINITE: f32 = 65_504.0;
+
+/// Largest `f32` magnitude guaranteed never to carry into `f16` infinity under round-to-nearest.
+pub const F16_SAFE_ROUND_MAX: f32 = 65_488.0;
+
+/// Sanitize a single `f32` by replacing `NaN` / `±Inf` with `fallback`.
+#[inline]
+#[must_use]
+pub fn sanitize_finite_f32(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v } else { fallback }
+}
+
+/// Convert `f32` to IEEE-754 binary16 (`u16`) with strict carry-to-Inf and non-finite guards.
+///
+/// Guarantees that the returned bit pattern is **always finite** (`(bits & 0x7C00) != 0x7C00`):
+/// - `NaN` -> `0x0000` (`+0.0`)
+/// - `+Inf` / `> 65504.0` -> `0x7BFF` (`+65504.0`)
+/// - `-Inf` / `< -65504.0` -> `0xFBFF` (`-65504.0`)
+/// - Boundary values near `65504.0` whose mantissa rounding would carry `0x3FF -> 0x400` into
+///   exponent `31` (`Inf`) are explicitly clamped to `sign | 0x7BFF`.
+#[inline]
+#[must_use]
+pub fn pack_f32_to_f16_finite(v: f32) -> u16 {
+    if v.is_nan() {
+        return 0;
+    }
+    if !v.is_finite() {
+        return if v.is_sign_negative() { 0xFBFF } else { 0x7BFF };
+    }
+    let clamped = v.clamp(-F16_MAX_FINITE, F16_MAX_FINITE);
+    let bits = clamped.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xFF) as i32 - 127;
+    let mant = bits & 0x007F_FFFF;
+
+    if exp > 15 {
+        return sign | 0x7BFF;
+    }
+    if exp < -25 {
+        return sign;
+    }
+    if exp < -14 {
+        // Subnormal binary16 with round-to-nearest-even (including exp == -25 for (2^-25, 2^-24)).
+        let shift = (-14 - exp) as u32;
+        let full_mant = mant | 0x0080_0000;
+        let shifted = full_mant >> (shift + 13);
+        let rem_mask = (1u32 << (shift + 13)) - 1;
+        let rem = full_mant & rem_mask;
+        let half = 1u32 << (shift + 12);
+        let round_up = rem > half || (rem == half && (shifted & 1) != 0);
+        return sign | ((shifted + u32::from(round_up)) as u16);
+    }
+
+    // Normal binary16 with round-to-nearest-even + explicit mantissa-carry-to-Inf guard.
+    let mut h_exp = (exp + 15) as u32;
+    let trunc = mant >> 13;
+    let rem = mant & 0x1FFF;
+    let round_up = rem > 0x1000 || (rem == 0x1000 && (trunc & 1) != 0);
+    let mut h_mant = trunc + u32::from(round_up);
+    if h_mant >= 0x400 {
+        h_mant = 0;
+        h_exp += 1;
+        if h_exp >= 31 {
+            return sign | 0x7BFF;
+        }
+    }
+    sign | ((h_exp as u16) << 10) | (h_mant as u16)
+}
+
+/// Decode IEEE-754 binary16 (`u16`) to a strictly finite `f32` (`NaN -> 0.0`, `±Inf -> ±65504.0`).
+#[inline]
+#[must_use]
+pub fn unpack_f16_to_f32_finite(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exp = u32::from((bits >> 10) & 0x1F);
+    let mant = u32::from(bits & 0x03FF);
+    if exp == 31 {
+        if mant != 0 {
+            return 0.0;
+        }
+        return if sign != 0 {
+            -F16_MAX_FINITE
+        } else {
+            F16_MAX_FINITE
+        };
+    }
+    if exp == 0 {
+        if mant == 0 {
+            return f32::from_bits(sign);
+        }
+        let val = (mant as f32) * (1.0_f32 / (1u32 << 24) as f32);
+        return if sign != 0 { -val } else { val };
+    }
+    let f_exp = (exp + 112) << 23;
+    let f_mant = mant << 13;
+    f32::from_bits(sign | f_exp | f_mant)
+}
+
+/// Pack a non-negative linear HDR RGB color + alpha into finite `RGBA16F` (`[u16; 4]`).
+#[inline]
+#[must_use]
+pub fn pack_hdr_rgb_to_rgba16f(rgb: [f32; 3], alpha: f32) -> [u16; 4] {
+    let clean_c = |c: f32| {
+        if c.is_nan() || c <= 0.0 {
+            0.0
+        } else if !c.is_finite() {
+            F16_MAX_FINITE
+        } else {
+            c.min(F16_MAX_FINITE)
+        }
+    };
+    let a = sanitize_finite_f32(alpha, 1.0).clamp(0.0, 1.0);
+    [
+        pack_f32_to_f16_finite(clean_c(rgb[0])),
+        pack_f32_to_f16_finite(clean_c(rgb[1])),
+        pack_f32_to_f16_finite(clean_c(rgb[2])),
+        pack_f32_to_f16_finite(a),
+    ]
+}
+
+/// Pack a slice of `RGBA32F` pixels into little-endian finite `RGBA16F` bytes (zero `Inf`/`NaN`).
+pub fn pack_hdr_rgba32f_to_rgba16f_bytes(src: &[[f32; 4]], dst: &mut Vec<u8>) {
+    dst.clear();
+    dst.reserve(src.len() * 8);
+    for px in src {
+        for &c in px {
+            dst.extend_from_slice(&pack_f32_to_f16_finite(c).to_le_bytes());
+        }
+    }
+}
+
 /// Physical material descriptor for shaded PBR rendering.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PbrMaterialDesc {
@@ -36,9 +168,14 @@ impl PbrMaterialDesc {
     #[must_use]
     pub fn dielectric(albedo: [f32; 3], roughness: f32) -> Self {
         Self {
-            albedo: [albedo[0], albedo[1], albedo[2], 1.0],
+            albedo: [
+                sanitize_finite_f32(albedo[0], 0.0).clamp(0.0, 1.0),
+                sanitize_finite_f32(albedo[1], 0.0).clamp(0.0, 1.0),
+                sanitize_finite_f32(albedo[2], 0.0).clamp(0.0, 1.0),
+                1.0,
+            ],
             metallic: 0.0,
-            roughness: roughness.clamp(0.04, 1.0),
+            roughness: sanitize_finite_f32(roughness, 0.5).clamp(0.04, 1.0),
             emission: [0.0, 0.0, 0.0],
         }
     }
@@ -47,9 +184,14 @@ impl PbrMaterialDesc {
     #[must_use]
     pub fn metal(albedo: [f32; 3], roughness: f32) -> Self {
         Self {
-            albedo: [albedo[0], albedo[1], albedo[2], 1.0],
+            albedo: [
+                sanitize_finite_f32(albedo[0], 0.0).clamp(0.0, 1.0),
+                sanitize_finite_f32(albedo[1], 0.0).clamp(0.0, 1.0),
+                sanitize_finite_f32(albedo[2], 0.0).clamp(0.0, 1.0),
+                1.0,
+            ],
             metallic: 1.0,
-            roughness: roughness.clamp(0.04, 1.0),
+            roughness: sanitize_finite_f32(roughness, 0.5).clamp(0.04, 1.0),
             emission: [0.0, 0.0, 0.0],
         }
     }
@@ -57,15 +199,21 @@ impl PbrMaterialDesc {
     /// Emissive light-emitting material constructor.
     #[must_use]
     pub fn emissive(color: [f32; 3], intensity: f32) -> Self {
+        let clean = |c: f32| {
+            if c.is_nan() || c <= 0.0 || intensity.is_nan() || intensity <= 0.0 {
+                return 0.0;
+            }
+            if !c.is_finite() || !intensity.is_finite() {
+                return F16_MAX_FINITE;
+            }
+            let v = c * intensity;
+            sanitize_finite_f32(v, F16_MAX_FINITE).clamp(0.0, F16_MAX_FINITE)
+        };
         Self {
             albedo: [0.0, 0.0, 0.0, 1.0],
             metallic: 0.0,
             roughness: 1.0,
-            emission: [
-                color[0] * intensity,
-                color[1] * intensity,
-                color[2] * intensity,
-            ],
+            emission: [clean(color[0]), clean(color[1]), clean(color[2])],
         }
     }
 }
@@ -504,9 +652,19 @@ impl VoxelGiGrid {
 #[must_use]
 pub fn agx_tonemap_srgb(linear_srgb: [f32; 3]) -> [f32; 3] {
     // 1. AgX input color space matrix (BT.709 sRGB -> AgX working space)
-    let r = linear_srgb[0].max(0.0);
-    let g = linear_srgb[1].max(0.0);
-    let b = linear_srgb[2].max(0.0);
+    //    Sanitize NaN / ±Inf before matrix multiply so output is always finite in [0, 1].
+    let clean_hdr = |v: f32| {
+        if v.is_nan() || v <= 0.0 {
+            0.0
+        } else if !v.is_finite() {
+            F16_MAX_FINITE
+        } else {
+            v
+        }
+    };
+    let r = clean_hdr(linear_srgb[0]);
+    let g = clean_hdr(linear_srgb[1]);
+    let b = clean_hdr(linear_srgb[2]);
 
     let agx_r = 0.842479062253094 * r + 0.0784335996998241 * g + 0.0792237278000791 * b;
     let agx_g = 0.0976130540898553 * r + 0.878425136567232 * g + 0.0240166374026336 * b;
@@ -1042,5 +1200,98 @@ mod tests {
 
         let sample = voxel_gi.sample_irradiance(Vec3::new(0.0, 1.0, 0.0), Vec3::Y);
         assert!(sample[0] > 0.0);
+    }
+
+    #[test]
+    fn f16_packing_blocks_carry_to_inf_and_sanitizes_non_finite_inputs() {
+        // Carry-to-Inf boundary: values between 65488.0 and 70000.0 + ±Inf + NaN must NEVER emit f16 Inf/NaN.
+        let hostile = [
+            0.0_f32,
+            -0.0,
+            1e-7,
+            6.103_515_6e-5,
+            1.0,
+            -1.0,
+            65_488.0,
+            65_504.0,
+            65_519.996,
+            65_520.0,
+            70_000.0,
+            f32::MAX,
+            -65_488.0,
+            -65_504.0,
+            -65_520.0,
+            f32::MIN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ];
+        for v in hostile {
+            let bits = pack_f32_to_f16_finite(v);
+            assert_ne!(
+                bits & 0x7C00,
+                0x7C00,
+                "pack_f32_to_f16_finite({v}) emitted non-finite f16 bits 0x{bits:04X}"
+            );
+            let rt = unpack_f16_to_f32_finite(bits);
+            assert!(rt.is_finite(), "round-tripped f16 for {v} must be finite");
+        }
+
+        // Exact edge expectations
+        assert_eq!(pack_f32_to_f16_finite(f32::NAN), 0x0000);
+        assert_eq!(pack_f32_to_f16_finite(65_504.0), 0x7BFF);
+        assert_eq!(pack_f32_to_f16_finite(65_520.0), 0x7BFF);
+        assert_eq!(pack_f32_to_f16_finite(f32::INFINITY), 0x7BFF);
+        assert_eq!(pack_f32_to_f16_finite(-65_520.0), 0xFBFF);
+        assert_eq!(pack_f32_to_f16_finite(f32::NEG_INFINITY), 0xFBFF);
+        assert!((unpack_f16_to_f32_finite(pack_f32_to_f16_finite(65_488.0)) - 65_488.0).abs() <= 32.0);
+        assert_eq!(unpack_f16_to_f32_finite(0x7C00), F16_MAX_FINITE);
+        assert_eq!(unpack_f16_to_f32_finite(0xFC00), -F16_MAX_FINITE);
+        assert_eq!(unpack_f16_to_f32_finite(0x7E00), 0.0);
+
+        // Shared RGBA16F packing + AgX + PbrMaterialDesc non-finite guards.
+        let packed_hdr = pack_hdr_rgb_to_rgba16f([f32::NAN, f32::INFINITY, 65_520.0], f32::NAN);
+        assert_eq!(packed_hdr[0], 0x0000);
+        assert_eq!(packed_hdr[1], 0x7BFF);
+        assert_eq!(packed_hdr[2], 0x7BFF);
+        assert_eq!(packed_hdr[3], pack_f32_to_f16_finite(1.0));
+
+        let mut bytes = Vec::new();
+        pack_hdr_rgba32f_to_rgba16f_bytes(&[[65_520.0, -65_520.0, f32::NAN, f32::INFINITY]], &mut bytes);
+        assert_eq!(bytes.len(), 8);
+        for chunk in bytes.chunks_exact(2) {
+            let h = u16::from_le_bytes([chunk[0], chunk[1]]);
+            assert_ne!(h & 0x7C00, 0x7C00);
+        }
+
+        let agx_hostile = agx_tonemap_srgb([f32::NAN, f32::INFINITY, f32::NEG_INFINITY]);
+        assert!(agx_hostile.iter().all(|c| c.is_finite() && (0.0..=1.0).contains(c)));
+
+        let mat_hostile = PbrMaterialDesc::dielectric([f32::NAN, f32::INFINITY, -1.0], f32::NAN);
+        assert!(mat_hostile.roughness.is_finite() && (0.04..=1.0).contains(&mat_hostile.roughness));
+        assert!(mat_hostile.albedo.iter().all(|c| c.is_finite() && (0.0..=1.0).contains(c)));
+
+        // Subnormal half-minimum boundary (exp == -25, interval (2^-25, 2^-24)):
+        // exact 2^-25 ties to even (0x0000), while 4e-8 (> 2.98e-8) rounds up to 0x0001.
+        let half_min_subnormal = 2.0_f32.powi(-25);
+        assert_eq!(pack_f32_to_f16_finite(half_min_subnormal), 0x0000);
+        assert_eq!(pack_f32_to_f16_finite(-half_min_subnormal), 0x8000);
+        assert_eq!(pack_f32_to_f16_finite(4.0e-8), 0x0001);
+        assert_eq!(pack_f32_to_f16_finite(-4.0e-8), 0x8001);
+        assert_eq!(pack_f32_to_f16_finite(1.0e-8), 0x0000);
+        let packed_sub = pack_hdr_rgb_to_rgba16f([4.0e-8, half_min_subnormal, 0.0], 1.0);
+        assert_eq!(packed_sub[0], 0x0001);
+        assert_eq!(packed_sub[1], 0x0000);
+
+        // Emissive intensity must NOT be clamped to 65504 before multiplying color * intensity;
+        // saturation applies to the final channel product.
+        let em_scaled = PbrMaterialDesc::emissive([0.001, 0.001, 0.001], 100_000.0);
+        for c in em_scaled.emission {
+            assert!((c - 100.0).abs() < 1e-3, "expected ~100.0, got {c}");
+        }
+        let em_sat = PbrMaterialDesc::emissive([1.0, 0.0, f32::NAN], 100_000.0);
+        assert_eq!(em_sat.emission, [F16_MAX_FINITE, 0.0, 0.0]);
+        let em_inf = PbrMaterialDesc::emissive([0.0, 0.001, -1.0], f32::INFINITY);
+        assert_eq!(em_inf.emission, [0.0, F16_MAX_FINITE, 0.0]);
     }
 }

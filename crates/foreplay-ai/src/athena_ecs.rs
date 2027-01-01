@@ -140,7 +140,7 @@ impl InfluenceTickConfig {
 /// Dense multi-channel 2D spatial influence map backed by a single contiguous `Vec<f32>`.
 ///
 /// Layout: `data[channel.index() * (width * height) + gy * width + gx]`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InfluenceMap2D {
     width: usize,
     height: usize,
@@ -148,6 +148,18 @@ pub struct InfluenceMap2D {
     #[serde(with = "serde_math::vec2")]
     origin: Vec2,
     data: Vec<f32>,
+    #[serde(skip)]
+    scratch: Vec<f32>,
+}
+
+impl PartialEq for InfluenceMap2D {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width
+            && self.height == other.height
+            && self.cell_size == other.cell_size
+            && self.origin == other.origin
+            && self.data == other.data
+    }
 }
 
 impl InfluenceMap2D {
@@ -169,6 +181,7 @@ impl InfluenceMap2D {
             cell_size: cs,
             origin,
             data: vec![0.0; total],
+            scratch: Vec::new(),
         }
     }
 
@@ -339,47 +352,100 @@ impl InfluenceMap2D {
 
         let count = self.cell_count();
         let base = self.channel_offset(channel);
-        let mut next = vec![0.0_f32; count];
 
-        for gy in 0..self.height {
-            let row = gy * self.width;
-            for gx in 0..self.width {
-                let local_idx = row + gx;
-                let center = self.data[base + local_idx];
-                let diffused = if rate > 0.0 {
-                    let mut sum = 0.0_f32;
-                    let mut neighbors = 0_u32;
-                    if gx > 0 {
-                        sum += self.data[base + local_idx - 1];
-                        neighbors += 1;
-                    }
-                    if gx + 1 < self.width {
-                        sum += self.data[base + local_idx + 1];
-                        neighbors += 1;
-                    }
-                    if gy > 0 {
-                        sum += self.data[base + local_idx - self.width];
-                        neighbors += 1;
-                    }
-                    if gy + 1 < self.height {
-                        sum += self.data[base + local_idx + self.width];
-                        neighbors += 1;
-                    }
-                    if neighbors > 0 {
-                        let avg = sum / (neighbors as f32);
-                        center + rate * (avg - center)
-                    } else {
-                        center
-                    }
-                } else {
-                    center
-                };
-                let decayed = diffused * decay_factor;
-                next[local_idx] = if decayed > 1e-7 { decayed } else { 0.0 };
+        if rate == 0.0 {
+            for v in &mut self.data[base..(base + count)] {
+                let decayed = *v * decay_factor;
+                *v = if decayed > 1e-7 { decayed } else { 0.0 };
+            }
+            return;
+        }
+
+        if self.scratch.len() != count {
+            self.scratch.resize(count, 0.0);
+        }
+
+        let w = self.width;
+        let h = self.height;
+        let src = &self.data[base..(base + count)];
+        let dst = &mut self.scratch[..count];
+
+        let diffuse_border_cell = |gx: usize, gy: usize| -> f32 {
+            let local_idx = gy * w + gx;
+            let center = src[local_idx];
+            let mut sum = 0.0_f32;
+            let mut neighbors = 0_u32;
+            if gx > 0 {
+                sum += src[local_idx - 1];
+                neighbors += 1;
+            }
+            if gx + 1 < w {
+                sum += src[local_idx + 1];
+                neighbors += 1;
+            }
+            if gy > 0 {
+                sum += src[local_idx - w];
+                neighbors += 1;
+            }
+            if gy + 1 < h {
+                sum += src[local_idx + w];
+                neighbors += 1;
+            }
+            let diffused = if neighbors > 0 {
+                let avg = sum / (neighbors as f32);
+                center + rate * (avg - center)
+            } else {
+                center
+            };
+            let decayed = diffused * decay_factor;
+            if decayed > 1e-7 { decayed } else { 0.0 }
+        };
+
+        if w <= 2 || h <= 2 {
+            for gy in 0..h {
+                let row = gy * w;
+                for gx in 0..w {
+                    dst[row + gx] = diffuse_border_cell(gx, gy);
+                }
+            }
+        } else {
+            // Top border row (gy = 0).
+            for (gx, cell) in dst.iter_mut().enumerate().take(w) {
+                *cell = diffuse_border_cell(gx, 0);
+            }
+
+            // Interior rows (gy = 1..h-1): left border, branchless 4-neighbor interior, right border.
+            for gy in 1..(h - 1) {
+                let row = gy * w;
+                dst[row] = diffuse_border_cell(0, gy);
+
+                let prev_mid = &src[(row - w + 1)..(row - 1)];
+                let curr_left = &src[row..(row + w - 2)];
+                let curr_mid = &src[(row + 1)..(row + w - 1)];
+                let curr_right = &src[(row + 2)..(row + w)];
+                let next_mid = &src[(row + w + 1)..(row + 2 * w - 1)];
+                let out_mid = &mut dst[(row + 1)..(row + w - 1)];
+
+                for i in 0..out_mid.len() {
+                    let center = curr_mid[i];
+                    let sum = ((curr_left[i] + curr_right[i]) + prev_mid[i]) + next_mid[i];
+                    let avg = sum * 0.25;
+                    let diffused = center + rate * (avg - center);
+                    let decayed = diffused * decay_factor;
+                    out_mid[i] = if decayed > 1e-7 { decayed } else { 0.0 };
+                }
+
+                dst[row + w - 1] = diffuse_border_cell(w - 1, gy);
+            }
+
+            // Bottom border row (gy = h - 1).
+            let last_row = (h - 1) * w;
+            for gx in 0..w {
+                dst[last_row + gx] = diffuse_border_cell(gx, h - 1);
             }
         }
 
-        self.data[base..(base + count)].copy_from_slice(&next);
+        self.data[base..(base + count)].copy_from_slice(dst);
     }
 
     /// Steps diffusion and exponential decay across all channels using `config`.
@@ -1297,5 +1363,150 @@ mod tests {
             AthenaGoal::Investigate,
             "storm wind/rain should mask moderate sound stimulus"
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_influence_diffuse_baseline_b0() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let cfg = InfluenceTickConfig::default();
+        for &dim in &[64_usize, 128, 256] {
+            let mut map = InfluenceMap2D::new(dim, dim, 1.0, Vec2::ZERO);
+            for k in 0..8 {
+                let cx = ((k * 37 + 11) % dim) as f32 + 0.5;
+                let cy = ((k * 53 + 17) % dim) as f32 + 0.5;
+                map.stamp_gaussian(InfluenceChannel::Threat, Vec2::new(cx, cy), 8.0, 1.0);
+                map.stamp_gaussian(InfluenceChannel::FootTraffic, Vec2::new(cy, cx), 6.0, 0.8);
+                map.stamp_gaussian(InfluenceChannel::SoundStimulus, Vec2::new(cx, cx), 10.0, 0.9);
+            }
+            let init_map = map.clone();
+            let iters = match dim {
+                64 => 200,
+                128 => 80,
+                _ => 25,
+            };
+
+            let mut single_times = Vec::with_capacity(iters);
+            let mut all_times = Vec::with_capacity(iters);
+            let mut m = init_map.clone();
+            for _ in 0..iters {
+                let t0 = Instant::now();
+                m.diffuse_and_decay(
+                    black_box(InfluenceChannel::Threat),
+                    black_box(0.18),
+                    black_box(0.35),
+                    black_box(1.0 / 60.0),
+                );
+                single_times.push(t0.elapsed().as_secs_f64() * 1e6);
+            }
+            let digest_single = m.digest_fnv1a();
+
+            let mut m2 = init_map.clone();
+            for _ in 0..iters {
+                let t0 = Instant::now();
+                m2.step_all(black_box(&cfg), black_box(1.0 / 60.0));
+                all_times.push(t0.elapsed().as_secs_f64() * 1e6);
+            }
+            let digest_all = m2.digest_fnv1a();
+
+            single_times.sort_by(|a, b| a.total_cmp(b));
+            all_times.sort_by(|a, b| a.total_cmp(b));
+            println!(
+                "AFTER InfluenceMap {dim:3}x{dim:<3} | diffuse_1ch p50={:8.2} us (min={:8.2}) | step_all p50={:8.2} us (min={:8.2}) | dig={digest_single:#018x}/{digest_all:#018x}",
+                single_times[iters / 2],
+                single_times[0],
+                all_times[iters / 2],
+                all_times[0],
+            );
+        }
+    }
+
+    #[test]
+    fn influence_diffuse_exact_parity_across_dimensions_and_decay_only() {
+        let b0_diffuse =
+            |src: &[f32], w: usize, h: usize, rate: f32, decay_factor: f32| -> Vec<f32> {
+                let mut next = vec![0.0_f32; w * h];
+                for gy in 0..h {
+                    let row = gy * w;
+                    for gx in 0..w {
+                        let idx = row + gx;
+                        let center = src[idx];
+                        let diffused = if rate > 0.0 {
+                            let mut sum = 0.0_f32;
+                            let mut neighbors = 0_u32;
+                            if gx > 0 {
+                                sum += src[idx - 1];
+                                neighbors += 1;
+                            }
+                            if gx + 1 < w {
+                                sum += src[idx + 1];
+                                neighbors += 1;
+                            }
+                            if gy > 0 {
+                                sum += src[idx - w];
+                                neighbors += 1;
+                            }
+                            if gy + 1 < h {
+                                sum += src[idx + w];
+                                neighbors += 1;
+                            }
+                            if neighbors > 0 {
+                                let avg = sum / (neighbors as f32);
+                                center + rate * (avg - center)
+                            } else {
+                                center
+                            }
+                        } else {
+                            center
+                        };
+                        let decayed = diffused * decay_factor;
+                        next[idx] = if decayed > 1e-7 { decayed } else { 0.0 };
+                    }
+                }
+                next
+            };
+
+        for &(w, h) in &[(1, 1), (1, 5), (5, 1), (2, 2), (3, 3), (17, 23), (64, 64)] {
+            let mut map = InfluenceMap2D::new(w, h, 1.0, Vec2::ZERO);
+            for gy in 0..h {
+                for gx in 0..w {
+                    let v = (((gx * 13 + gy * 29 + 7) % 100) as f32) * 0.01;
+                    map.set_cell(InfluenceChannel::Threat, gx, gy, v);
+                    map.set_cell(InfluenceChannel::FootTraffic, gx, gy, v * 0.7);
+                }
+            }
+
+            // Diffuse + decay
+            let expected_threat = b0_diffuse(
+                map.channel_slice(InfluenceChannel::Threat),
+                w,
+                h,
+                0.24,
+                (-0.45_f32 * (1.0 / 30.0)).exp(),
+            );
+            map.diffuse_and_decay(InfluenceChannel::Threat, 0.24, 0.45, 1.0 / 30.0);
+            assert_eq!(
+                map.channel_slice(InfluenceChannel::Threat),
+                expected_threat.as_slice(),
+                "diffuse_and_decay parity mismatch on {w}x{h}"
+            );
+
+            // Decay-only (rate = 0.0)
+            let expected_foot = b0_diffuse(
+                map.channel_slice(InfluenceChannel::FootTraffic),
+                w,
+                h,
+                0.0,
+                (-0.80_f32 * 0.25).exp(),
+            );
+            map.diffuse_and_decay(InfluenceChannel::FootTraffic, 0.0, 0.80, 0.25);
+            assert_eq!(
+                map.channel_slice(InfluenceChannel::FootTraffic),
+                expected_foot.as_slice(),
+                "decay-only parity mismatch on {w}x{h}"
+            );
+        }
     }
 }

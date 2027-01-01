@@ -42,11 +42,32 @@ use crate::bobbin_jit::fnv1a_64;
 /// Binary magic header for Foreplay persistent pipeline cache files (`"FPPC"`).
 pub const PIPELINE_CACHE_MAGIC: [u8; 4] = *b"FPPC";
 
-/// Binary format version of [`PersistentPipelineCacheBlob`].
-pub const PIPELINE_CACHE_FORMAT_VERSION: u32 = 1;
+/// Binary format version of [`PersistentPipelineCacheBlob`] (`v2`: IEEE CRC-32 + FNV-1a dual-verified trailer).
+pub const PIPELINE_CACHE_FORMAT_VERSION: u32 = 2;
+
+/// Legacy v1 format version still accepted on read for backward compatibility.
+const PIPELINE_CACHE_LEGACY_V1_VERSION: u32 = 1;
 
 /// Engine ABI tag folded into [`DriverUuid`] so incompatible engine builds invalidate stale caches.
 pub const PIPELINE_CACHE_ENGINE_ABI_TAG: &str = "foreplay-render-wgpu30-v1";
+
+static NEXT_TMP_SAVE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Compute the standard IEEE 802.3 CRC-32 (`0xEDB8_8320`, reflected) over `bytes`.
+///
+/// Pure-Rust, zero-dependency, deterministic across all OSes/architectures (including `wasm32`).
+#[must_use]
+pub fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
 
 use crate::gpu_scratch::{FNV1A_64_OFFSET, FNV1A_64_PRIME};
 
@@ -287,6 +308,77 @@ impl CacheBackendKind {
             Self::BrowserWebGpu => "webgpu",
         }
     }
+
+    /// Resolve the cross-OS persistence strategy for this backend.
+    ///
+    /// Vulkan with `wgpu::Features::PIPELINE_CACHE` persists both native driver binary blobs and
+    /// the CRC-32-verified permutation manifest; Metal, DX12, GL, and WebGPU cleanly fall back to
+    /// manifest-only persistence (relying on OS/driver native shader caches without attempting
+    /// unsupported `create_pipeline_cache`).
+    #[must_use]
+    pub const fn default_strategy(
+        self,
+        has_pipeline_cache_feature: bool,
+    ) -> BackendCacheStrategy {
+        match self {
+            Self::Vulkan if has_pipeline_cache_feature => {
+                BackendCacheStrategy::NativeDriverBinaryAndManifest
+            }
+            Self::Vulkan
+            | Self::Metal
+            | Self::Dx12
+            | Self::Gl
+            | Self::BrowserWebGpu
+            | Self::Noop => BackendCacheStrategy::ManifestOnlyFallback,
+        }
+    }
+}
+
+/// Cross-OS backend caching strategy selected for a [`PipelineCacheRegistry`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BackendCacheStrategy {
+    /// Native `wgpu::PipelineCache` binary blob + CRC-32-verified permutation manifest (Vulkan).
+    NativeDriverBinaryAndManifest,
+    /// Manifest-only fallback (Metal, DX12, WebGPU, GL, or Vulkan without `PIPELINE_CACHE`).
+    ManifestOnlyFallback,
+}
+
+/// Explicit counters tracking why persisted disk cache files were rejected/invalidated on open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CacheInvalidationStats {
+    pub corrupt_checksum: u64,
+    pub truncated_or_malformed: u64,
+    pub invalid_magic_or_version: u64,
+    pub adapter_or_driver_mismatch: u64,
+    pub io_errors: u64,
+}
+
+impl CacheInvalidationStats {
+    /// Total rejected disk cache loads across all invalidation causes.
+    #[must_use]
+    pub const fn total(&self) -> u64 {
+        self.corrupt_checksum
+            + self.truncated_or_malformed
+            + self.invalid_magic_or_version
+            + self.adapter_or_driver_mismatch
+            + self.io_errors
+    }
+
+    fn record_error(&mut self, err: &PipelineCacheError) {
+        match err {
+            PipelineCacheError::ChecksumMismatch { .. } => self.corrupt_checksum += 1,
+            PipelineCacheError::TruncatedData { .. } | PipelineCacheError::MalformedData(_) => {
+                self.truncated_or_malformed += 1;
+            }
+            PipelineCacheError::InvalidMagic | PipelineCacheError::UnsupportedVersion { .. } => {
+                self.invalid_magic_or_version += 1;
+            }
+            PipelineCacheError::AdapterMismatch { .. } => self.adapter_or_driver_mismatch += 1,
+            PipelineCacheError::Io(_) | PipelineCacheError::GpuValidation(_) => {
+                self.io_errors += 1;
+            }
+        }
+    }
 }
 
 /// Adapter + driver cache identity guaranteeing that binary pipeline caches are only ever
@@ -469,9 +561,12 @@ pub struct PersistentPipelineCacheBlob {
 }
 
 impl PersistentPipelineCacheBlob {
-    /// Fixed binary header size in bytes (excluding trailing checksum).
+    /// Fixed binary header size in bytes (excluding trailing checksums).
     const HEADER_LEN: usize = 4 + 4 + 1 + 3 + 4 + 4 + 16 + 4 + 4; // 44 bytes
-    const TRAILER_CHECKSUM_LEN: usize = 8;
+    /// Legacy v1 trailer: 8-byte FNV-1a digest.
+    const TRAILER_V1_LEN: usize = 8;
+    /// Current v2 trailer: 4-byte IEEE CRC-32 + 8-byte FNV-1a digest.
+    const TRAILER_V2_LEN: usize = 4 + 8;
 
     /// Construct a new persistent cache blob bound to `identity`.
     #[must_use]
@@ -491,15 +586,19 @@ impl PersistentPipelineCacheBlob {
         }
     }
 
-    /// Serialize to a deterministic little-endian binary blob with a trailing 64-bit FNV-1a checksum.
+    /// Serialize to a deterministic little-endian v2 binary blob with a trailing
+    /// IEEE CRC-32 + 64-bit FNV-1a integrity trailer.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
-            Self::HEADER_LEN + self.native_driver_blob.len() + self.manifest.len() * 64 + 8,
+            Self::HEADER_LEN
+                + self.native_driver_blob.len()
+                + self.manifest.len() * 64
+                + Self::TRAILER_V2_LEN,
         );
 
         out.extend_from_slice(&PIPELINE_CACHE_MAGIC);
-        out.extend_from_slice(&self.format_version.to_le_bytes());
+        out.extend_from_slice(&PIPELINE_CACHE_FORMAT_VERSION.to_le_bytes());
         out.push(self.backend as u8);
         out.extend_from_slice(&[0u8; 3]); // reserved padding
         out.extend_from_slice(&self.vendor_id.to_le_bytes());
@@ -524,20 +623,23 @@ impl PersistentPipelineCacheBlob {
             out.extend_from_slice(&label_bytes[..clamped_len as usize]);
         }
 
+        let crc = crc32_ieee(&out);
         let checksum = fnv1a_64(&out);
+        out.extend_from_slice(&crc.to_le_bytes());
         out.extend_from_slice(&checksum.to_le_bytes());
         out
     }
 
-    /// Deserialize and strictly verify magic, version, integrity checksum, and optional adapter UUID.
+    /// Deserialize and strictly verify magic, version (`v2` CRC-32 + FNV-1a, or legacy `v1` FNV-1a),
+    /// integrity checksums, and optional adapter UUID. Never panics on corrupt/truncated input.
     pub fn from_bytes(
         bytes: &[u8],
         expected_identity: Option<&AdapterCacheIdentity>,
     ) -> Result<Self, PipelineCacheError> {
-        let min_len = Self::HEADER_LEN + Self::TRAILER_CHECKSUM_LEN;
-        if bytes.len() < min_len {
+        let min_v1_len = Self::HEADER_LEN + Self::TRAILER_V1_LEN;
+        if bytes.len() < min_v1_len {
             return Err(PipelineCacheError::TruncatedData {
-                expected: min_len,
+                expected: min_v1_len,
                 actual: bytes.len(),
             });
         }
@@ -546,30 +648,73 @@ impl PersistentPipelineCacheBlob {
             return Err(PipelineCacheError::InvalidMagic);
         }
 
-        // Verify trailing 64-bit FNV-1a checksum before trusting any length fields.
-        let payload_end = bytes.len() - Self::TRAILER_CHECKSUM_LEN;
-        let expected_checksum = u64::from_le_bytes(
-            bytes[payload_end..bytes.len()]
+        let format_version = u32::from_le_bytes(
+            bytes[4..8]
                 .try_into()
-                .map_err(|_| PipelineCacheError::MalformedData("checksum slice".into()))?,
+                .map_err(|_| PipelineCacheError::MalformedData("version slice".into()))?,
         );
-        let actual_checksum = fnv1a_64(&bytes[..payload_end]);
-        if actual_checksum != expected_checksum {
-            return Err(PipelineCacheError::ChecksumMismatch {
-                expected: expected_checksum,
-                actual: actual_checksum,
-            });
-        }
+        let payload_end = match format_version {
+            PIPELINE_CACHE_FORMAT_VERSION => {
+                let min_v2_len = Self::HEADER_LEN + Self::TRAILER_V2_LEN;
+                if bytes.len() < min_v2_len {
+                    return Err(PipelineCacheError::TruncatedData {
+                        expected: min_v2_len,
+                        actual: bytes.len(),
+                    });
+                }
+                let p_end = bytes.len() - Self::TRAILER_V2_LEN;
+                let expected_crc = u32::from_le_bytes(
+                    bytes[p_end..p_end + 4]
+                        .try_into()
+                        .map_err(|_| PipelineCacheError::MalformedData("crc32 slice".into()))?,
+                );
+                let actual_crc = crc32_ieee(&bytes[..p_end]);
+                if actual_crc != expected_crc {
+                    return Err(PipelineCacheError::ChecksumMismatch {
+                        expected: u64::from(expected_crc),
+                        actual: u64::from(actual_crc),
+                    });
+                }
+                let expected_checksum = u64::from_le_bytes(
+                    bytes[p_end + 4..bytes.len()]
+                        .try_into()
+                        .map_err(|_| PipelineCacheError::MalformedData("checksum slice".into()))?,
+                );
+                let actual_checksum = fnv1a_64(&bytes[..p_end]);
+                if actual_checksum != expected_checksum {
+                    return Err(PipelineCacheError::ChecksumMismatch {
+                        expected: expected_checksum,
+                        actual: actual_checksum,
+                    });
+                }
+                p_end
+            }
+            PIPELINE_CACHE_LEGACY_V1_VERSION => {
+                let p_end = bytes.len() - Self::TRAILER_V1_LEN;
+                let expected_checksum = u64::from_le_bytes(
+                    bytes[p_end..bytes.len()]
+                        .try_into()
+                        .map_err(|_| PipelineCacheError::MalformedData("checksum slice".into()))?,
+                );
+                let actual_checksum = fnv1a_64(&bytes[..p_end]);
+                if actual_checksum != expected_checksum {
+                    return Err(PipelineCacheError::ChecksumMismatch {
+                        expected: expected_checksum,
+                        actual: actual_checksum,
+                    });
+                }
+                p_end
+            }
+            other => {
+                return Err(PipelineCacheError::UnsupportedVersion {
+                    expected: PIPELINE_CACHE_FORMAT_VERSION,
+                    found: other,
+                });
+            }
+        };
 
         let mut cursor = BinaryCursor::new(&bytes[..payload_end]);
-        cursor.skip(4)?; // magic already verified
-        let format_version = cursor.read_u32()?;
-        if format_version != PIPELINE_CACHE_FORMAT_VERSION {
-            return Err(PipelineCacheError::UnsupportedVersion {
-                expected: PIPELINE_CACHE_FORMAT_VERSION,
-                found: format_version,
-            });
-        }
+        cursor.skip(8)?; // magic + version already verified
 
         let backend_raw = cursor.read_u8()?;
         let backend = CacheBackendKind::from_u8(backend_raw).ok_or_else(|| {
@@ -657,21 +802,41 @@ impl PersistentPipelineCacheBlob {
 
     /// Atomically persist this blob to `path` via a sibling temporary file + rename.
     pub fn save_to_path(&self, path: &Path) -> Result<usize, PipelineCacheError> {
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
+        #[cfg(target_arch = "wasm32")]
         {
-            fs::create_dir_all(parent)?;
+            let _ = path;
+            return Err(PipelineCacheError::Io(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "disk pipeline cache persistence is unsupported on wasm32",
+            )));
         }
-        let encoded = self.to_bytes();
-        let pid = std::process::id();
-        let file_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("pipeline_cache.fppc");
-        let tmp_path = path.with_file_name(format!(".{file_name}.{pid}.tmp"));
-        fs::write(&tmp_path, &encoded)?;
-        fs::rename(&tmp_path, path)?;
-        Ok(encoded.len())
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.native_driver_blob.len() > u32::MAX as usize {
+                return Err(PipelineCacheError::MalformedData(
+                    "native driver blob exceeds u32::MAX bytes".into(),
+                ));
+            }
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)?;
+            }
+            let encoded = self.to_bytes();
+            let pid = std::process::id();
+            let seq = NEXT_TMP_SAVE_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+            let file_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("pipeline_cache.fppc");
+            let tmp_path = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
+            fs::write(&tmp_path, &encoded)?;
+            if let Err(err) = fs::rename(&tmp_path, path) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(PipelineCacheError::Io(err));
+            }
+            Ok(encoded.len())
+        }
     }
 
     /// Load and validate a persistent cache blob from `path`.
@@ -679,8 +844,19 @@ impl PersistentPipelineCacheBlob {
         path: &Path,
         expected_identity: Option<&AdapterCacheIdentity>,
     ) -> Result<Self, PipelineCacheError> {
-        let bytes = fs::read(path)?;
-        Self::from_bytes(&bytes, expected_identity)
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (path, expected_identity);
+            return Err(PipelineCacheError::Io(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "disk pipeline cache loading is unsupported on wasm32",
+            )));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let bytes = fs::read(path)?;
+            Self::from_bytes(&bytes, expected_identity)
+        }
     }
 }
 
@@ -1537,7 +1713,9 @@ impl RegistryCounters {
 struct SharedRegistry {
     device: wgpu::Device,
     identity: AdapterCacheIdentity,
+    backend_strategy: BackendCacheStrategy,
     native_cache: Option<wgpu::PipelineCache>,
+    invalidation_stats: Mutex<CacheInvalidationStats>,
     shaders: RwLock<HashMap<u64, Arc<wgpu::ShaderModule>>>,
     render_pipelines: RwLock<HashMap<RenderPipelineKey, CachedRenderEntry>>,
     compute_pipelines: RwLock<HashMap<ComputePipelineKey, CachedComputeEntry>>,
@@ -1946,6 +2124,11 @@ impl PipelineCacheRegistry {
                 .map(|b| b.native_driver_blob.as_slice())
                 .filter(|data| !data.is_empty()),
         );
+        let backend_strategy = if native_cache.is_some() {
+            BackendCacheStrategy::NativeDriverBinaryAndManifest
+        } else {
+            BackendCacheStrategy::ManifestOnlyFallback
+        };
 
         let mut manifest_map = HashMap::new();
         let mut restored_hashes = HashSet::new();
@@ -1959,7 +2142,9 @@ impl PipelineCacheRegistry {
         let shared = Arc::new(SharedRegistry {
             device,
             identity,
+            backend_strategy,
             native_cache,
+            invalidation_stats: Mutex::new(CacheInvalidationStats::default()),
             shaders: RwLock::new(HashMap::new()),
             render_pipelines: RwLock::new(HashMap::new()),
             compute_pipelines: RwLock::new(HashMap::new()),
@@ -1976,8 +2161,13 @@ impl PipelineCacheRegistry {
             counters: RegistryCounters::new(),
         });
 
-        let mut workers = Vec::with_capacity(config.prewarm_worker_threads);
-        for idx in 0..config.prewarm_worker_threads {
+        let worker_count = if cfg!(target_arch = "wasm32") {
+            0
+        } else {
+            config.prewarm_worker_threads
+        };
+        let mut workers = Vec::with_capacity(worker_count);
+        for idx in 0..worker_count {
             let shared_clone = Arc::clone(&shared);
             let builder = thread::Builder::new().name(format!("foreplay-pso-prewarm-{idx}"));
             if let Ok(handle) = builder.spawn(move || SharedRegistry::worker_loop(shared_clone)) {
@@ -1990,8 +2180,9 @@ impl PipelineCacheRegistry {
 
     /// Create a registry by loading a persistent binary cache from `path` if present and valid.
     ///
-    /// Missing, corrupted, or adapter-mismatched cache files gracefully fall back to a cold cache
-    /// (returning the fallback reason in the second tuple element when an existing file was rejected).
+    /// Missing, corrupted, truncated, or adapter-mismatched cache files gracefully fall back to a
+    /// cold cache (recording explicit [`CacheInvalidationStats`] and returning the fallback reason
+    /// in the second tuple element when an existing file was rejected).
     #[must_use]
     pub fn open_or_create(
         device: wgpu::Device,
@@ -2008,8 +2199,31 @@ impl PipelineCacheRegistry {
             Err(PipelineCacheError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
                 (Self::with_initial_blob(device, config, None), None)
             }
-            Err(err) => (Self::with_initial_blob(device, config, None), Some(err)),
+            Err(err) => {
+                let registry = Self::with_initial_blob(device, config, None);
+                if let Ok(mut inv) = registry.shared.invalidation_stats.lock() {
+                    inv.record_error(&err);
+                }
+                (registry, Some(err))
+            }
         }
+    }
+
+    /// Explicit cross-OS persistence strategy active on this device.
+    #[inline]
+    #[must_use]
+    pub fn backend_strategy(&self) -> BackendCacheStrategy {
+        self.shared.backend_strategy
+    }
+
+    /// Snapshot of disk cache invalidation counters recorded when opening persisted caches.
+    #[must_use]
+    pub fn invalidation_stats(&self) -> CacheInvalidationStats {
+        self.shared
+            .invalidation_stats
+            .lock()
+            .map(|g| *g)
+            .unwrap_or_default()
     }
 
     /// Adapter & driver-UUID cache identity bound to this registry.
@@ -2906,5 +3120,149 @@ fn cs_scale(@builtin(global_invocation_id) gid: vec3<u32>) {
             .try_get_render(&bp_no_depth.key)
             .expect("color-only pipeline must be cached");
         assert!(!Arc::ptr_eq(&p_depth, &p_color));
+    }
+
+    #[test]
+    fn crc32_ieee_standard_vector_cross_os_strategies_and_invalidation_stats() {
+        // 1. Standard IEEE 802.3 CRC-32 check vector ("123456789" -> 0xCBF43926).
+        assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32_ieee(b""), 0x0000_0000);
+
+        // 2. Cross-OS backend strategy resolution (Metal / DX12 / Vulkan / WebGPU).
+        assert_eq!(
+            CacheBackendKind::Vulkan.default_strategy(true),
+            BackendCacheStrategy::NativeDriverBinaryAndManifest
+        );
+        assert_eq!(
+            CacheBackendKind::Vulkan.default_strategy(false),
+            BackendCacheStrategy::ManifestOnlyFallback
+        );
+        for backend in [
+            CacheBackendKind::Metal,
+            CacheBackendKind::Dx12,
+            CacheBackendKind::BrowserWebGpu,
+            CacheBackendKind::Gl,
+            CacheBackendKind::Noop,
+        ] {
+            assert_eq!(
+                backend.default_strategy(true),
+                BackendCacheStrategy::ManifestOnlyFallback
+            );
+        }
+
+        // 3. v2 CRC-32 corruption detection (even if only CRC-32 trailer is flipped).
+        let id = AdapterCacheIdentity::from_adapter_info(&sample_adapter_info(
+            wgpu::Backend::Metal,
+            0x106B,
+            0x0001,
+            "Apple Metal 3",
+        ));
+        let blob = PersistentPipelineCacheBlob::new(
+            &id,
+            Vec::new(),
+            vec![PipelineCacheEntryRecord {
+                kind: PipelineEntryKind::Compute,
+                key_hash: 0xDEAD_BEEF_1234_5678,
+                primary_shader_hash: 0x1111,
+                secondary_shader_hash: 0,
+                permutation_flags: 1,
+                compile_time_us: 88,
+                label: "metal_manifest_entry".into(),
+            }],
+        );
+        let bytes = blob.to_bytes();
+        let crc_offset = bytes.len() - PersistentPipelineCacheBlob::TRAILER_V2_LEN;
+        let mut flipped_crc = bytes.clone();
+        flipped_crc[crc_offset] ^= 0x80;
+        assert!(matches!(
+            PersistentPipelineCacheBlob::from_bytes(&flipped_crc, Some(&id)),
+            Err(PipelineCacheError::ChecksumMismatch { .. })
+        ));
+
+        // 4. Live open_or_create invalidation stats on corrupt, truncated, bad-magic, and mismatched files.
+        let hw = WgpuRenderDevice::new_or_fallback();
+        let Some(device) = hw.device() else {
+            return;
+        };
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "foreplay_pso_inv_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&tmp_dir);
+
+        // Corrupt checksum file
+        let p_corrupt = tmp_dir.join("corrupt.fppc");
+        fs::write(&p_corrupt, &flipped_crc).unwrap();
+        let (reg_c, err_c) = PipelineCacheRegistry::open_or_create(
+            device.clone(),
+            &p_corrupt,
+            PipelineCacheConfig {
+                prewarm_worker_threads: 0,
+                identity_override: Some(id.clone()),
+            },
+        );
+        assert!(matches!(err_c, Some(PipelineCacheError::ChecksumMismatch { .. })));
+        assert_eq!(reg_c.invalidation_stats().corrupt_checksum, 1);
+        assert_eq!(reg_c.invalidation_stats().total(), 1);
+        assert_eq!(
+            reg_c.backend_strategy(),
+            BackendCacheStrategy::ManifestOnlyFallback
+        );
+
+        // Truncated file
+        let p_trunc = tmp_dir.join("trunc.fppc");
+        fs::write(&p_trunc, &bytes[..10]).unwrap();
+        let (reg_t, err_t) = PipelineCacheRegistry::open_or_create(
+            device.clone(),
+            &p_trunc,
+            PipelineCacheConfig {
+                prewarm_worker_threads: 0,
+                identity_override: Some(id.clone()),
+            },
+        );
+        assert!(matches!(err_t, Some(PipelineCacheError::TruncatedData { .. })));
+        assert_eq!(reg_t.invalidation_stats().truncated_or_malformed, 1);
+
+        // Bad magic file
+        let p_magic = tmp_dir.join("bad_magic.fppc");
+        let mut bad_magic = bytes.clone();
+        bad_magic[0] = b'Z';
+        fs::write(&p_magic, &bad_magic).unwrap();
+        let (reg_m, err_m) = PipelineCacheRegistry::open_or_create(
+            device.clone(),
+            &p_magic,
+            PipelineCacheConfig {
+                prewarm_worker_threads: 0,
+                identity_override: Some(id.clone()),
+            },
+        );
+        assert!(matches!(err_m, Some(PipelineCacheError::InvalidMagic)));
+        assert_eq!(reg_m.invalidation_stats().invalid_magic_or_version, 1);
+
+        // Adapter mismatch file
+        let other_id = AdapterCacheIdentity::from_adapter_info(&sample_adapter_info(
+            wgpu::Backend::Dx12,
+            0x10DE,
+            0x2684,
+            "DX12 560.0",
+        ));
+        let p_mis = tmp_dir.join("mismatch.fppc");
+        fs::write(&p_mis, &bytes).unwrap();
+        let (reg_a, err_a) = PipelineCacheRegistry::open_or_create(
+            device.clone(),
+            &p_mis,
+            PipelineCacheConfig {
+                prewarm_worker_threads: 0,
+                identity_override: Some(other_id),
+            },
+        );
+        assert!(matches!(err_a, Some(PipelineCacheError::AdapterMismatch { .. })));
+        assert_eq!(reg_a.invalidation_stats().adapter_or_driver_mismatch, 1);
+
+        let _ = fs::remove_file(&p_corrupt);
+        let _ = fs::remove_file(&p_trunc);
+        let _ = fs::remove_file(&p_magic);
+        let _ = fs::remove_file(&p_mis);
+        let _ = fs::remove_dir(&tmp_dir);
     }
 }

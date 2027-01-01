@@ -34,6 +34,8 @@ serde_json = { workspace = true }
 # example reads `device.get_internal_counters()` around steady-state `render()` frames
 # to measure that no GPU resources are allocated per frame.
 wgpu = { workspace = true, features = ["counters"] }
+# Reuse authoritative `Fpinst04Model` parser in examples without adding a runtime dependency.
+foreplay-motion = { path = "../foreplay-motion" }
 
 [lints]
 workspace = true
