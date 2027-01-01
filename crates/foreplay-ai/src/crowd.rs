@@ -887,7 +887,6 @@ impl CrowdAvoidance {
         if count == 0 {
             return;
         }
-        let agents = &agents[..count];
         let out_velocities = &mut out_velocities[..count];
 
         let neighbor_dist = sanitize_non_neg_config(self.config.neighbor_dist);
@@ -967,6 +966,9 @@ impl CrowdAvoidance {
                             for k in cell_lo..cell_hi {
                                 let i_u32 = sorted_indices[k];
                                 let i = i_u32 as usize;
+                                if i >= count {
+                                    continue;
+                                }
                                 let ax = pos_x[k];
                                 let ay = pos_y[k];
                                 top.reset();
@@ -1067,6 +1069,9 @@ impl CrowdAvoidance {
                             for k in cell_lo..cell_hi {
                                 let i_u32 = sorted_indices[k];
                                 let i = i_u32 as usize;
+                                if i >= count {
+                                    continue;
+                                }
                                 let ax = pos_x[k];
                                 let ay = pos_y[k];
                                 top.reset();
@@ -1211,6 +1216,9 @@ impl CrowdAvoidance {
                 for k in 0..sorted_indices.len() {
                     let i_u32 = sorted_indices[k];
                     let i = i_u32 as usize;
+                    if i >= count {
+                        continue;
+                    }
                     let ax = pos_x[k];
                     let ay = pos_y[k];
                     let (ix, iy) = hash_xy[i];
@@ -1286,7 +1294,9 @@ impl CrowdAvoidance {
 
         for &ei in &scratch.extreme_agents {
             let i = ei as usize;
-            out_velocities[i] = self.compute_agent_velocity(i, agents);
+            if i < count {
+                out_velocities[i] = self.compute_agent_velocity(i, agents);
+            }
         }
     }
 
@@ -2992,6 +3002,95 @@ mod tests {
                 "Hashed fallback_from / tracked displacement diverged from B0 on tick {tick}"
             );
         }
+    }
+
+    #[test]
+    fn partial_out_velocities_retains_all_agents_as_neighbors() {
+        let config = CrowdConfig {
+            neighbor_dist: 4.0,
+            time_horizon: 2.0,
+            dt: 1.0 / 60.0,
+            safety_margin: 0.0,
+        };
+        let crowd = CrowdAvoidance::new(config);
+        let make_agent = |id: u64, pos: Vec2, pref: Vec2| CrowdAgent {
+            id: EntityId(id),
+            position: pos,
+            velocity: pref,
+            preferred_velocity: pref,
+            radius: 0.6,
+            max_speed: 3.0,
+        };
+
+        // Place 26 agents with index 25 directly overlapping agent 0.
+        // All other agents are spaced well outside neighbor_dist.
+        let mut agents: Vec<CrowdAgent> = (0..26)
+            .map(|i| make_agent(i as u64, Vec2::new(i as f32 * 20.0, 0.0), Vec2::X))
+            .collect();
+        agents[25] = make_agent(25, Vec2::new(0.4, 0.0), -Vec2::X);
+
+        let expected_0 = crowd.compute_agent_velocity(0, &agents);
+        let expected_only_prefix = crowd.compute_agent_velocity(0, &agents[..25]);
+        assert_ne!(expected_0, expected_only_prefix);
+
+        let mut out_24 = vec![Vec2::ZERO; 24];
+        crowd.step_velocities(&agents, &mut out_24);
+        assert_eq!(out_24[0], expected_0);
+
+        let mut out_25 = vec![Vec2::ZERO; 25];
+        crowd.step_velocities(&agents, &mut out_25);
+        for (i, &vel) in out_25.iter().enumerate() {
+            assert_eq!(
+                vel,
+                crowd.compute_agent_velocity(i, &agents),
+                "step_velocities(25 slots) diverged for agent {i}"
+            );
+        }
+
+        // Also cover direct scratch call, Hashed layout, and extreme_agents at index >= count.
+        let mut scratch = CrowdGridScratch::new();
+        let mut out_25_scratch = vec![Vec2::ZERO; 25];
+        crowd.step_velocities_with_scratch(&agents, &mut out_25_scratch, &mut scratch);
+        assert_eq!(out_25_scratch, out_25);
+
+        let mut hash_agents: Vec<CrowdAgent> = (0..26)
+            .map(|i| make_agent(i as u64, Vec2::new(i as f32 * 10_000.0, 0.0), Vec2::X))
+            .collect();
+        hash_agents[25] = make_agent(25, Vec2::new(0.4, 0.0), -Vec2::X);
+        let mut out_hash = vec![Vec2::ZERO; 25];
+        crowd.step_velocities_with_scratch(&hash_agents, &mut out_hash, &mut scratch);
+        assert_eq!(out_hash[0], crowd.compute_agent_velocity(0, &hash_agents));
+
+        // Cover Dense half-cell plaza path with an overlapping agent at index >= count.
+        let mut dense_agents: Vec<CrowdAgent> = (0..26)
+            .map(|i| {
+                make_agent(
+                    i as u64,
+                    Vec2::new((i % 5) as f32 * 0.2, (i / 5) as f32 * 0.2),
+                    Vec2::X,
+                )
+            })
+            .collect();
+        dense_agents[25] = make_agent(25, Vec2::new(0.05, 0.0), -Vec2::X);
+        let mut out_dense = vec![Vec2::ZERO; 25];
+        crowd.step_velocities_with_scratch(&dense_agents, &mut out_dense, &mut scratch);
+        for (i, &vel) in out_dense.iter().enumerate() {
+            assert_eq!(
+                vel,
+                crowd.compute_agent_velocity(i, &dense_agents),
+                "dense half-cell partial output diverged for agent {i}"
+            );
+        }
+
+        // Ensure extreme agent beyond output slice does not panic and still affects agent 0.
+        let mut extreme_agents = agents.clone();
+        extreme_agents.push(make_agent(26, Vec2::new(1e30, 0.0), Vec2::X));
+        let mut out_extreme = vec![Vec2::ZERO; 25];
+        crowd.step_velocities_with_scratch(&extreme_agents, &mut out_extreme, &mut scratch);
+        assert_eq!(
+            out_extreme[0],
+            crowd.compute_agent_velocity(0, &extreme_agents)
+        );
     }
 
     #[test]
