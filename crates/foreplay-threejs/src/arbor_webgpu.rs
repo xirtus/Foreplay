@@ -382,6 +382,8 @@ pub fn generate_seedthree_foliage_tsl_ts(
     kan_fallbacks: &[LightFieldKan2KiBSpec],
 ) -> String {
     let dome_wgsl = generate_seedthree_dome_normal_blend_wgsl();
+    let license_js = crate::js_string_literal(SEEDTHREE_RUNTIME_LICENSE);
+    let dome_wgsl_js = crate::js_string_literal(dome_wgsl);
     let mut ts = String::new();
     ts.push_str(&format!(
         "// SeedThree WebGPU Foliage Material & LightFieldKan2KiB Runtime\n\
@@ -392,8 +394,8 @@ pub fn generate_seedthree_foliage_tsl_ts(
             Fn, uniform, normalLocal, positionLocal, mix, normalize,\n\
             clamp, uv, color, float, vec3, sin, wgslFn\n\
         }} from 'three/tsl';\n\n\
-        export const SEEDTHREE_RUNTIME_LICENSE = {SEEDTHREE_RUNTIME_LICENSE:?};\n\n\
-        export const SEEDTHREE_DOME_NORMAL_BLEND_WGSL = {dome_wgsl:?};\n\n\
+        export const SEEDTHREE_RUNTIME_LICENSE = {license_js};\n\n\
+        export const SEEDTHREE_DOME_NORMAL_BLEND_WGSL = {dome_wgsl_js};\n\n\
         export const seedthreeDomeNormalBlendFn = wgslFn(`\n\
             fn seedthreeDomeNormalBlend(geomNormal: vec3<f32>, localPos: vec3<f32>, canopyCenter: vec3<f32>, blendWeight: f32) -> vec3<f32> {{\n\
                 let offset = localPos - canopyCenter;\n\
@@ -449,8 +451,8 @@ pub fn generate_seedthree_foliage_tsl_ts(
                 material.positionNode = evalWindSway();\n\
                 material.colorNode = evalLeafAlbedo();\n\
                 material.userData.seedThree = {{\n\
-                    license: {license:?},\n\
-                    speciesId: {species:?},\n\
+                    license: {license_js},\n\
+                    speciesId: {species_js},\n\
                     domeNormalBlend: {dome_blend},\n\
                     lengthScaled: {length_scaled},\n\
                     twigSpacingM: {twig_spacing},\n\
@@ -467,7 +469,8 @@ pub fn generate_seedthree_foliage_tsl_ts(
             id = id,
             name = spec.node_name,
             license = spec.license,
-            species = spec.species_id,
+            license_js = crate::js_string_literal(&spec.license),
+            species_js = crate::js_string_literal(&spec.species_id),
             dome_blend = spec.dome_normal_blend,
             wind_amp = spec.wind_sway_amplitude,
             wind_freq = spec.wind_frequency_hz,
@@ -488,9 +491,10 @@ pub fn generate_seedthree_foliage_tsl_ts(
 
     for (idx, kan) in kan_fallbacks.iter().enumerate() {
         let wgsl = generate_light_field_kan_2kib_wgsl(kan);
+        let wgsl_js = crate::js_string_literal(&wgsl);
         let words = kan.pack_u32_words();
         ts.push_str(&format!(
-            "export const LIGHT_FIELD_KAN_2KIB_WGSL_{idx} = {wgsl:?};\n\
+            "export const LIGHT_FIELD_KAN_2KIB_WGSL_{idx} = {wgsl_js};\n\
             export function createLightFieldKan2KiBFallbackBuffer_{idx}(): Uint32Array {{\n\
                 const padded = new Uint32Array(512);\n\
                 padded.set({words:?});\n\
@@ -673,9 +677,27 @@ pub fn export_ir_with_seedthree_gltf_json(scene: &IrScene) -> String {
         return base_json;
     }
 
-    let Ok(mut root) = serde_json::from_str::<Value>(&base_json) else {
-        return base_json;
-    };
+    enrich_gltf_json_with_seedthree(&base_json, &materials, &impostors).unwrap_or(base_json)
+}
+
+/// Enriches a glTF 2.0 JSON string with SeedThree foliage materials and `SEEDTHREE_impostor`
+/// extensions. Returns `Err(ThreeJsError::InvalidScene)` if the JSON root is not an object.
+pub fn enrich_gltf_json_with_seedthree(
+    base_json: &str,
+    materials: &[SeedThreeFoliageMaterialSpec],
+    impostors: &[(u32, SeedThreeImpostorExtension)],
+) -> Result<String, ThreeJsError> {
+    crate::validate_json_nesting_depth(base_json, crate::MAX_JSON_NESTING_DEPTH)?;
+    let mut root: Value = serde_json::from_str(base_json)
+        .map_err(|e| ThreeJsError::InvalidScene(format!("Invalid glTF JSON: {e}")))?;
+
+    let root_obj = root
+        .as_object_mut()
+        .ok_or_else(|| ThreeJsError::InvalidScene("glTF root must be a JSON object".into()))?;
+
+    if impostors.is_empty() {
+        return serde_json::to_string_pretty(&root).map_err(ThreeJsError::Json);
+    }
 
     let imp_by_node: BTreeMap<u32, &SeedThreeImpostorExtension> =
         impostors.iter().map(|(id, ext)| (*id, ext)).collect();
@@ -683,7 +705,7 @@ pub fn export_ir_with_seedthree_gltf_json(scene: &IrScene) -> String {
         materials.iter().map(|m| (m.node_id, m)).collect();
 
     // Register SEEDTHREE_impostor in extensionsUsed.
-    let mut used: BTreeSet<String> = root
+    let mut used: BTreeSet<String> = root_obj
         .get("extensionsUsed")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -694,15 +716,18 @@ pub fn export_ir_with_seedthree_gltf_json(scene: &IrScene) -> String {
         })
         .unwrap_or_default();
     used.insert(SEEDTHREE_IMPOSTOR_EXTENSION.to_string());
-    root["extensionsUsed"] = json!(used.into_iter().collect::<Vec<_>>());
+    root_obj.insert(
+        "extensionsUsed".into(),
+        json!(used.into_iter().collect::<Vec<_>>()),
+    );
 
     let mut appended_materials: Vec<Value> = Vec::new();
-    let existing_mat_count = root
+    let existing_mat_count = root_obj
         .get("materials")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
 
-    if let Some(nodes) = root.get_mut("nodes").and_then(Value::as_array_mut) {
+    if let Some(nodes) = root_obj.get_mut("nodes").and_then(Value::as_array_mut) {
         for gltf_node in nodes.iter_mut() {
             let node_idx = gltf_node
                 .get("extras")
@@ -710,7 +735,7 @@ pub fn export_ir_with_seedthree_gltf_json(scene: &IrScene) -> String {
                 .and_then(|f| f.get("id"))
                 .and_then(|id| id.get("index"))
                 .and_then(Value::as_u64)
-                .map(|v| v as u32);
+                .and_then(|v| u32::try_from(v).ok());
 
             let Some(nid) = node_idx else { continue };
             let Some(ext) = imp_by_node.get(&nid) else {
@@ -729,7 +754,7 @@ pub fn export_ir_with_seedthree_gltf_json(scene: &IrScene) -> String {
 
                 if let Some(mat_spec) = mat_by_node.get(&nid) {
                     let mat_idx = existing_mat_count + appended_materials.len();
-                    let mut mat_json = json!({
+                    let mat_json = json!({
                         "name": format!("{}_seedthree_mat", mat_spec.node_name),
                         "pbrMetallicRoughness": {
                             "baseColorFactor": mat_spec.base_color,
@@ -756,7 +781,6 @@ pub fn export_ir_with_seedthree_gltf_json(scene: &IrScene) -> String {
                     {
                         fp_map.insert("seedthree_material_index".into(), json!(mat_idx));
                     }
-                    let _ = &mut mat_json;
                     appended_materials.push(mat_json);
                 }
             }
@@ -764,9 +788,7 @@ pub fn export_ir_with_seedthree_gltf_json(scene: &IrScene) -> String {
     }
 
     if !appended_materials.is_empty() {
-        let mats = root
-            .as_object_mut()
-            .expect("glTF root must be JSON object")
+        let mats = root_obj
             .entry("materials")
             .or_insert_with(|| Value::Array(Vec::new()));
         if let Some(arr) = mats.as_array_mut() {
@@ -774,7 +796,7 @@ pub fn export_ir_with_seedthree_gltf_json(scene: &IrScene) -> String {
         }
     }
 
-    serde_json::to_string_pretty(&root).unwrap_or(base_json)
+    serde_json::to_string_pretty(&root).map_err(ThreeJsError::Json)
 }
 
 /// Imports a glTF 2.0 JSON document containing `SEEDTHREE_impostor` extensions back into an
@@ -782,9 +804,15 @@ pub fn export_ir_with_seedthree_gltf_json(scene: &IrScene) -> String {
 pub fn import_seedthree_gltf_to_ir(
     gltf_json: &str,
 ) -> Result<(IrScene, Vec<(NodeId, SeedThreeImpostorExtension)>), ThreeJsError> {
-    let mut scene = import_threejs_or_gltf_to_ir(gltf_json)?;
+    crate::validate_json_nesting_depth(gltf_json, crate::MAX_JSON_NESTING_DEPTH)?;
     let root: Value = serde_json::from_str(gltf_json)
         .map_err(|e| ThreeJsError::InvalidScene(format!("Invalid glTF JSON: {e}")))?;
+    if !root.is_object() {
+        return Err(ThreeJsError::InvalidScene(
+            "glTF root must be a JSON object".into(),
+        ));
+    }
+    let mut scene = import_threejs_or_gltf_to_ir(gltf_json)?;
 
     let gltf_materials = root.get("materials").and_then(Value::as_array);
     let Some(gltf_nodes) = root.get("nodes").and_then(Value::as_array) else {
@@ -842,10 +870,16 @@ fn resolve_gltf_node_id(scene: &IrScene, gnode: &Value, fallback_idx: usize) -> 
         .and_then(|e| e.get("foreplay"))
         .and_then(|f| f.get("id"))
         && let (Some(i), Some(g)) = (
-            id_obj.get("index").and_then(Value::as_u64),
-            id_obj.get("generation").and_then(Value::as_u64),
+            id_obj
+                .get("index")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok()),
+            id_obj
+                .get("generation")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok()),
         )
-        && let Some(nid) = NodeId::new(i as u32, g as u32)
+        && let Some(nid) = NodeId::new(i, g)
         && scene.nodes.contains_key(&nid)
     {
         return Some(nid);
@@ -857,7 +891,8 @@ fn resolve_gltf_node_id(scene: &IrScene, gnode: &Value, fallback_idx: usize) -> 
         return Some(nid);
     }
 
-    NodeId::new((fallback_idx + 1) as u32, 1).filter(|nid| scene.nodes.contains_key(nid))
+    let fallback_u32 = u32::try_from(fallback_idx).ok()?.checked_add(1)?;
+    NodeId::new(fallback_u32, 1).filter(|nid| scene.nodes.contains_key(nid))
 }
 
 fn hydrate_ir_node_seedthree_props(node: &mut IrNode, ext: &SeedThreeImpostorExtension) {
@@ -1133,5 +1168,44 @@ mod tests {
         assert_eq!(exts[0].1.octahedral_grid_size, 12);
         assert!(exts[0].1.twig_metadata.length_scaled);
         assert_eq!(scene.nodes[&exts[0].0].name, "OliveCanopyImpostor");
+    }
+
+    #[test]
+    fn non_object_gltf_root_returns_err_without_panic() {
+        let mut scene = IrScene::new("SeedThreeHostile");
+        let pine_id = NodeId::new(1, 1).unwrap();
+        let mut props = BTreeMap::new();
+        props.insert("shader_backend".into(), IrValue::String("seedthree".into()));
+        props.insert("species_id".into(), IrValue::String("pinus".into()));
+        scene.nodes.insert(
+            pine_id,
+            IrNode {
+                id: pine_id,
+                name: "Pine".into(),
+                class_name: "MeshInstance3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: props,
+                groups: vec![],
+            },
+        );
+        let (materials, impostors) = extract_seedthree_specs_from_scene(&scene);
+        assert!(!impostors.is_empty());
+
+        for non_obj in ["[]", "[1, 2, 3]", "42", "\"hello\"", "null", "true"] {
+            let err = enrich_gltf_json_with_seedthree(non_obj, &materials, &impostors)
+                .expect_err("non-object glTF root must return Err instead of panicking");
+            assert!(
+                matches!(err, ThreeJsError::InvalidScene(_)),
+                "expected InvalidScene for {non_obj}, got {err:?}"
+            );
+
+            let import_err = import_seedthree_gltf_to_ir(non_obj)
+                .expect_err("non-object glTF root import must return Err");
+            assert!(
+                matches!(import_err, ThreeJsError::InvalidScene(_)),
+                "expected InvalidScene on import for {non_obj}, got {import_err:?}"
+            );
+        }
     }
 }

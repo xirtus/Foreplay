@@ -64,27 +64,27 @@ pub fn generate_feel_ts(knobs: &[FeelSpecKnob], overrides: &BTreeMap<String, f64
     for k in knobs {
         let step = compute_sensible_step(k.min, k.max);
         let default_val = overrides.get(&k.key).copied().unwrap_or(k.default_value);
+        let key_js = crate::js_string_literal(&k.key);
+        let label_js = crate::js_string_literal(if k.intent.is_empty() {
+            &k.key
+        } else {
+            &k.intent
+        });
+        let unit_js = crate::js_string_literal(&k.unit);
         ts.push_str(&format!(
             "    {{\n\
-            \x20       key: {:?},\n\
-            \x20       label: {:?},\n\
+            \x20       key: {key_js},\n\
+            \x20       label: {label_js},\n\
             \x20       min: {},\n\
             \x20       max: {},\n\
             \x20       step: {},\n\
             \x20       defaultValue: {},\n\
-            \x20       unit: {:?},\n\
+            \x20       unit: {unit_js},\n\
             \x20   }},\n",
-            k.key,
-            if k.intent.is_empty() {
-                &k.key
-            } else {
-                &k.intent
-            },
             format_f64(k.min),
             format_f64(k.max),
             format_f64(step),
             format_f64(default_val),
-            k.unit
         ));
     }
     ts.push_str("];\n\n");
@@ -93,7 +93,8 @@ pub fn generate_feel_ts(knobs: &[FeelSpecKnob], overrides: &BTreeMap<String, f64
     ts.push_str("export const DEFAULT_FEEL: Record<string, number> = {\n");
     for k in knobs {
         let val = overrides.get(&k.key).copied().unwrap_or(k.default_value);
-        ts.push_str(&format!("    {:?}: {},\n", k.key, format_f64(val)));
+        let key_js = crate::js_string_literal(&k.key);
+        ts.push_str(&format!("    {key_js}: {},\n", format_f64(val)));
     }
     ts.push_str("};\n\n");
 

@@ -1379,6 +1379,7 @@ pub fn generate_godot_extensions_ts(
                 ));
             }
             FogExtensionMode::Volume => {
+                let fog_name_js = crate::js_string_literal(&fog.node_name);
                 ts.push_str(&format!(
                     "    // Volumetric FogVolume [{id}: {name}] ({shape:?})\n\
                      \x20   {{\n\
@@ -1398,7 +1399,7 @@ pub fn generate_godot_extensions_ts(
                      \x20       }});\n\
                      \x20       const fogMesh = new THREE.Mesh(fogGeom, fogMat);\n\
                      \x20       fogMesh.position.set({px}, {py}, {pz});\n\
-                     \x20       fogMesh.name = {name:?};\n\
+                     \x20       fogMesh.name = {fog_name_js};\n\
                      \x20       scene.add(fogMesh);\n\
                      \x20       nodes.set({id}, fogMesh);\n\
                      \x20   }}\n\n",
@@ -1422,6 +1423,7 @@ pub fn generate_godot_extensions_ts(
     for decal in &bundle.decals {
         let id = decal.node_id;
         let mod_hex = rgba_to_hex(decal.modulate);
+        let decal_name_js = crate::js_string_literal(&decal.node_name);
         ts.push_str(&format!(
             "    // Projected Decal [{id}: {name}] (DecalGeometry)\n\
              \x20   {{\n\
@@ -1441,7 +1443,7 @@ pub fn generate_godot_extensions_ts(
              \x20       scene.traverse((obj) => {{ if (!targetMesh && obj instanceof THREE.Mesh) targetMesh = obj; }});\n\
              \x20       const decalGeom = targetMesh ? new DecalGeometry(targetMesh, decalPos, decalOrient, decalSize) : new THREE.BoxGeometry({sx}, {sy}, {sz});\n\
              \x20       const decalMesh = new THREE.Mesh(decalGeom, decalMat);\n\
-             \x20       decalMesh.name = {name:?};\n\
+             \x20       decalMesh.name = {decal_name_js};\n\
              \x20       decalMesh.userData.cullMask = {cull_mask};\n\
              \x20       scene.add(decalMesh);\n\
              \x20       nodes.set({id}, decalMesh);\n\
@@ -1489,13 +1491,14 @@ pub fn generate_godot_extensions_ts(
             ),
         };
         let use_indirect = webgpu_enabled && mm.use_webgpu_indirect;
+        let mm_name_js = crate::js_string_literal(&mm.node_name);
         ts.push_str(&format!(
             "    // MultiMesh3D [{id}: {}] (InstancedMesh, count={count}, webgpuIndirect={use_indirect})\n\
              \x20   {{\n\
              \x20       const mmGeom = {geom_expr};\n\
              \x20       const mmMat = new THREE.MeshStandardMaterial({{ roughness: 0.45, metalness: 0.1 }});\n\
              \x20       const mmMesh = new THREE.InstancedMesh(mmGeom, mmMat, {count});\n\
-             \x20       mmMesh.name = {:?};\n\
+             \x20       mmMesh.name = {mm_name_js};\n\
              \x20       mmMesh.position.set({px}, {py}, {pz});\n\
              \x20       const rawInstances: Array<{{ transform_3x4: number[]; color: number[]; custom_data: number[] }}> = {instances_json};\n\
              \x20       const customDataAttr = new Float32Array({count} * 4);\n\
@@ -1556,7 +1559,6 @@ pub fn generate_godot_extensions_ts(
              \x20       multiMeshes.push(handle);\n\
              \x20   }}\n\n",
             mm.node_name,
-            mm.node_name,
             px = mm.position[0],
             py = mm.position[1],
             pz = mm.position[2],
@@ -1567,6 +1569,7 @@ pub fn generate_godot_extensions_ts(
     for p in &bundle.particles {
         let id = p.node_id;
         let c_start = rgba_to_hex(p.color_start);
+        let p_name_js = crate::js_string_literal(&p.node_name);
         ts.push_str(&format!(
             "    // GPUParticles3D [{id}: {name}] (amount={amount}, lifetime={lifetime}s)\n\
              \x20   {{\n\
@@ -1585,7 +1588,7 @@ pub fn generate_godot_extensions_ts(
              \x20       const pMat = new THREE.PointsMaterial({{ color: {c_start}, size: {scale_max}, transparent: true }});\n\
              \x20       const pPoints = new THREE.Points(pGeom, pMat);\n\
              \x20       pPoints.position.set({px}, {py}, {pz});\n\
-             \x20       pPoints.name = {name:?};\n\
+             \x20       pPoints.name = {p_name_js};\n\
              \x20       scene.add(pPoints);\n\
              \x20       nodes.set({id}, pPoints);\n\
              \x20       tickCallbacks.push((dt: number) => {{\n\
@@ -1646,24 +1649,25 @@ pub fn generate_godot_extensions_ts(
         } else {
             pts_ts.join(", ")
         };
+        let curve_type_js = crate::js_string_literal(&curve.curve_type);
         ts.push_str(&format!(
             "    // Curve3D / Path3D [{id}: {name}]\n\
-             \x20   curves.set({id}, new THREE.CatmullRomCurve3([{pts_list}], {closed}, {curve_type:?}));\n\n",
+             \x20   curves.set({id}, new THREE.CatmullRomCurve3([{pts_list}], {closed}, {curve_type_js}));\n\n",
             name = curve.node_name,
             closed = curve.closed,
-            curve_type = curve.curve_type
         ));
     }
 
     for pf in &bundle.path_followers {
         let id = pf.node_id;
         let path_id = pf.path_node_id.unwrap_or(0);
+        let pf_name_js = crate::js_string_literal(&pf.node_name);
         ts.push_str(&format!(
             "    // PathFollow3D [{id}: {}] -> Curve3D [{path_id}]\n\
              \x20   {{\n\
              \x20       const curve = curves.get({path_id});\n\
              \x20       const follower = (nodes.get({id}) as THREE.Object3D | undefined) ?? new THREE.Group();\n\
-             \x20       follower.name = {:?};\n\
+             \x20       follower.name = {pf_name_js};\n\
              \x20       if (!nodes.has({id})) {{ scene.add(follower); nodes.set({id}, follower); }}\n\
              \x20       let ratio = {ratio};\n\
              \x20       const lookTarget = new THREE.Vector3();\n\
@@ -1684,7 +1688,6 @@ pub fn generate_godot_extensions_ts(
              \x20           }});\n\
              \x20       }}\n\
              \x20   }}\n\n",
-            pf.node_name,
             pf.node_name,
             ratio = pf.progress_ratio,
             speed = pf.speed,
@@ -2244,6 +2247,7 @@ pub fn export_ir_to_gltf_json(scene: &IrScene) -> String {
 /// `EXT_mesh_gpu_instancing`, PBR materials, and `extras.foreplay`) AND Three.js `Object3D.toJSON()`
 /// / `3jse.scene.json` documents (with `FogExp2`/`Fog`, `InstancedMesh`, `Points`, CSM, etc.).
 pub fn import_threejs_or_gltf_to_ir(json_str: &str) -> Result<IrScene, ThreeJsError> {
+    crate::validate_json_nesting_depth(json_str, crate::MAX_JSON_NESTING_DEPTH)?;
     let root: Value = serde_json::from_str(json_str)
         .map_err(|e| ThreeJsError::InvalidScene(format!("Invalid JSON document: {e}")))?;
 
@@ -2265,50 +2269,44 @@ pub fn import_threejs_or_gltf_to_ir(json_str: &str) -> Result<IrScene, ThreeJsEr
             .values()
             .any(|n| n.class_name == "FogVolume" || n.class_name == "WorldEnvironment");
         if !already_has_fog {
-            let next_idx = scene
-                .nodes
-                .keys()
-                .map(|id| id.index)
-                .max()
-                .unwrap_or(0)
-                .saturating_add(1);
-            if let Some(fog_id) = NodeId::new(next_idx, 1) {
-                let mut props = BTreeMap::new();
-                props.insert("fog_enabled".into(), IrValue::Bool(true));
-                let fog_type = fog_val
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("FogExp2");
-                if fog_type == "FogExp2" {
-                    props.insert("fog_mode".into(), IrValue::String("exp2".into()));
-                    if let Some(d) = fog_val.get("density").and_then(Value::as_f64) {
-                        props.insert("density".into(), IrValue::F64(d));
-                    }
-                } else {
-                    props.insert("fog_mode".into(), IrValue::String("linear".into()));
-                    if let Some(near) = fog_val.get("near").and_then(Value::as_f64) {
-                        props.insert("fog_near".into(), IrValue::F64(near));
-                    }
-                    if let Some(far) = fog_val.get("far").and_then(Value::as_f64) {
-                        props.insert("fog_far".into(), IrValue::F64(far));
-                    }
+            let mut id_alloc =
+                crate::NodeIdAllocator::from_existing(scene.nodes.keys().copied());
+            let fog_id = id_alloc.alloc_fresh()?;
+            let mut props = BTreeMap::new();
+            props.insert("fog_enabled".into(), IrValue::Bool(true));
+            let fog_type = fog_val
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("FogExp2");
+            if fog_type == "FogExp2" {
+                props.insert("fog_mode".into(), IrValue::String("exp2".into()));
+                if let Some(d) = fog_val.get("density").and_then(Value::as_f64) {
+                    props.insert("density".into(), IrValue::F64(d));
                 }
-                if let Some(c_u32) = fog_val.get("color").and_then(Value::as_u64) {
-                    props.insert("albedo".into(), IrValue::Color(u32_to_rgba(c_u32 as u32)));
+            } else {
+                props.insert("fog_mode".into(), IrValue::String("linear".into()));
+                if let Some(near) = fog_val.get("near").and_then(Value::as_f64) {
+                    props.insert("fog_near".into(), IrValue::F64(near));
                 }
-                scene.nodes.insert(
-                    fog_id,
-                    IrNode {
-                        id: fog_id,
-                        name: "WorldEnvironment".into(),
-                        class_name: "WorldEnvironment".into(),
-                        parent: None,
-                        instance_scene: None,
-                        properties: props,
-                        groups: vec!["environment".into()],
-                    },
-                );
+                if let Some(far) = fog_val.get("far").and_then(Value::as_f64) {
+                    props.insert("fog_far".into(), IrValue::F64(far));
+                }
             }
+            if let Some(c_u32) = fog_val.get("color").and_then(Value::as_u64) {
+                props.insert("albedo".into(), IrValue::Color(u32_to_rgba(c_u32 as u32)));
+            }
+            scene.nodes.insert(
+                fog_id,
+                IrNode {
+                    id: fog_id,
+                    name: "WorldEnvironment".into(),
+                    class_name: "WorldEnvironment".into(),
+                    parent: None,
+                    instance_scene: None,
+                    properties: props,
+                    groups: vec!["environment".into()],
+                },
+            );
         }
     }
 
@@ -2363,7 +2361,7 @@ fn import_gltf_document(root: &Value) -> Result<IrScene, ThreeJsError> {
     // First pass: assign NodeIds and parent relationships from glTF `children` indices.
     let mut node_ids: Vec<NodeId> = Vec::with_capacity(gltf_nodes.len());
     let mut parent_by_gltf_idx: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut next_fresh_id: u32 = 1;
+    let mut id_alloc = crate::NodeIdAllocator::new();
 
     for (idx, n_val) in gltf_nodes.iter().enumerate() {
         let explicit_id = n_val
@@ -2371,25 +2369,32 @@ fn import_gltf_document(root: &Value) -> Result<IrScene, ThreeJsError> {
             .and_then(|e| e.get("foreplay"))
             .and_then(|f| f.get("id"))
             .and_then(|id_obj| {
-                let i = id_obj.get("index")?.as_u64()? as u32;
-                let g = id_obj
-                    .get("generation")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1) as u32;
+                let i = u32::try_from(id_obj.get("index")?.as_u64()?).ok()?;
+                let g = u32::try_from(
+                    id_obj
+                        .get("generation")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(1),
+                )
+                .ok()?;
                 NodeId::new(i, g)
             });
-        let nid = explicit_id.unwrap_or_else(|| {
-            let id = NodeId::new(next_fresh_id, 1).expect("non-zero generation");
-            next_fresh_id += 1;
-            id
-        });
-        next_fresh_id = next_fresh_id.max(nid.index.saturating_add(1));
+        let nid = if let Some(explicit) = explicit_id {
+            id_alloc.register_explicit(explicit);
+            explicit
+        } else {
+            id_alloc.alloc_fresh()?
+        };
         node_ids.push(nid);
 
         if let Some(children) = n_val.get("children").and_then(Value::as_array) {
             for child_v in children {
-                if let Some(c_idx) = child_v.as_u64() {
-                    parent_by_gltf_idx.insert(c_idx as usize, idx);
+                if let Some(c_idx) = child_v
+                    .as_u64()
+                    .and_then(|v| usize::try_from(v).ok())
+                    .filter(|&c| c < gltf_nodes.len())
+                {
+                    parent_by_gltf_idx.insert(c_idx, idx);
                 }
             }
         }
@@ -2588,34 +2593,7 @@ fn import_gltf_document(root: &Value) -> Result<IrScene, ThreeJsError> {
 // ============================================================================
 
 fn sort_nodes_parent_first(scene: &IrScene) -> Vec<&IrNode> {
-    let mut result = Vec::new();
-    let mut visited = BTreeSet::new();
-
-    fn visit<'a>(
-        node_id: NodeId,
-        scene: &'a IrScene,
-        visited: &mut BTreeSet<NodeId>,
-        result: &mut Vec<&'a IrNode>,
-    ) {
-        if visited.contains(&node_id) {
-            return;
-        }
-        if let Some(node) = scene.nodes.get(&node_id) {
-            if let Some(parent) = node.parent
-                && scene.nodes.contains_key(&parent)
-            {
-                visit(parent, scene, visited, result);
-            }
-            if visited.insert(node_id) {
-                result.push(node);
-            }
-        }
-    }
-
-    for &id in scene.nodes.keys() {
-        visit(id, scene, &mut visited, &mut result);
-    }
-    result
+    crate::sort_nodes_parent_first(scene)
 }
 
 fn get_f64(props: &BTreeMap<String, IrValue>, key: &str, default: f64) -> f64 {
@@ -3386,5 +3364,53 @@ mod tests {
             assert!(w[0] > 0.0 && w[0] < w[1]);
         }
         assert!((splits[3] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gltf_u32_max_node_id_followed_by_auto_node_returns_err_without_panic() {
+        let gltf_json = format!(
+            r#"{{
+                "asset": {{ "version": "2.0" }},
+                "scene": 0,
+                "scenes": [{{ "name": "HostileMaxId", "nodes": [0, 1] }}],
+                "nodes": [
+                    {{
+                        "name": "MaxIdNode",
+                        "extras": {{ "foreplay": {{ "id": {{ "index": {}, "generation": 1 }} }} }}
+                    }},
+                    {{
+                        "name": "NextAutoNode"
+                    }}
+                ]
+            }}"#,
+            u32::MAX
+        );
+        let err = import_threejs_or_gltf_to_ir(&gltf_json)
+            .expect_err("glTF node with u32::MAX followed by auto node must return Err");
+        assert!(matches!(err, ThreeJsError::InvalidScene(_)));
+
+        // Also test Three.js scene with u32::MAX node + fog auto-allocation returns Err cleanly
+        let three_fog_max = format!(
+            r#"{{
+                "metadata": {{ "version": 4.5, "type": "Object" }},
+                "object": {{
+                    "uuid": "root-scene",
+                    "type": "Scene",
+                    "name": "FogMaxId",
+                    "fog": {{ "type": "FogExp2", "color": 4485000, "density": 0.042 }},
+                    "children": [
+                        {{
+                            "type": "Group",
+                            "name": "MaxChild",
+                            "userData": {{ "foreplayId": {{ "index": {}, "generation": 1 }} }}
+                        }}
+                    ]
+                }}
+            }}"#,
+            u32::MAX
+        );
+        let fog_err = import_threejs_or_gltf_to_ir(&three_fog_max)
+            .expect_err("Three.js fog allocation after u32::MAX node must return Err");
+        assert!(matches!(fog_err, ThreeJsError::InvalidScene(_)));
     }
 }

@@ -259,8 +259,10 @@ impl ThreeJsParametricPolyamourAsset {
         let mut grind_rail_splines = Vec::new();
         let mut spline_closed_flags = Vec::new();
         for spline in game_bundle.grind_rail_splines {
-            if spline.len() >= 2 {
-                let is_closed = spline.first().unwrap().distance(*spline.last().unwrap()) < 1e-4;
+            if spline.len() >= 2
+                && let (Some(first), Some(last)) = (spline.first(), spline.last())
+            {
+                let is_closed = first.distance(*last) < 1e-4;
                 let pts: Vec<[f32; 3]> = spline.iter().map(|p| [p.x, p.y, p.z]).collect();
                 grind_rail_splines.push(pts);
                 spline_closed_flags.push(is_closed);
@@ -565,18 +567,18 @@ pub fn generate_polyamour_runtime_ts(assets: &[ThreeJsParametricPolyamourAsset])
                 .collect::<Vec<_>>(),
         )
         .unwrap_or_else(|_| "[]".into());
+        let name_js = crate::js_string_literal(&asset.node_name);
+        let prim_js = crate::js_string_literal(&asset.primitive);
         ts.push_str(&format!(
             "    {{\n\
             \x20       nodeId: {},\n\
-            \x20       name: {:?},\n\
-            \x20       primitive: {:?},\n\
+            \x20       name: {name_js},\n\
+            \x20       primitive: {prim_js},\n\
             \x20       shapeKeys: {},\n\
             \x20       grindRailCount: {},\n\
             \x20       hasUv2: {},\n\
             \x20   }},\n",
             asset.node_id.index,
-            asset.node_name,
-            asset.primitive,
             keys_json,
             asset.baked.grind_rail_splines.len(),
             !asset.baked.uv2.is_empty()
@@ -644,9 +646,8 @@ pub fn generate_node_scene_ts(asset: &ThreeJsParametricPolyamourAsset) -> String
         \x20   {node_var}.userData.polyamourAsset = true;\n"
     ));
     if let Some(rock) = &b.rock {
-        let material = serde_json::to_string(&rock.material).expect("serializable rock material");
-        let material_id =
-            serde_json::to_string(&rock.material_id).expect("serializable material ID");
+        let material = serde_json::to_string(&rock.material).unwrap_or_else(|_| "{}".into());
+        let material_id = crate::js_string_literal(&rock.material_id);
         ts.push_str(&format!(
             "    {node_var}.userData.rockForgeMaterial = {{ id: {material_id}, profile: {material} }};\n"
         ));
@@ -657,7 +658,7 @@ pub fn generate_node_scene_ts(asset: &ThreeJsParametricPolyamourAsset) -> String
         let mut dict_entries = Vec::new();
         let mut influences = Vec::new();
         for (idx, name) in b.morph_targets.keys().enumerate() {
-            dict_entries.push(format!("{:?}: {idx}", name));
+            dict_entries.push(format!("{}: {idx}", crate::js_string_literal(name)));
             influences.push("0.0".to_string());
         }
         ts.push_str(&format!(

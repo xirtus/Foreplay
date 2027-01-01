@@ -6,10 +6,14 @@ use crate::error::ThreeJsError;
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId, SignalConnection};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Maximum permitted scene tree nesting depth during Three.js JSON import.
+pub const MAX_SCENE_DEPTH: usize = 256;
 
 /// Imports a Three.js scene JSON string (`THREE.Object3D.toJSON()` or `3jse.scene.json`) into `IrScene`.
 pub fn import_threejs_json_to_ir(json_str: &str) -> Result<IrScene, ThreeJsError> {
+    crate::validate_json_nesting_depth(json_str, crate::MAX_JSON_NESTING_DEPTH)?;
     let root: Value = serde_json::from_str(json_str)
         .map_err(|e| ThreeJsError::InvalidScene(format!("Invalid JSON document: {e}")))?;
 
@@ -41,11 +45,11 @@ pub fn export_ir_to_threejs_json(scene: &IrScene) -> String {
         list.sort();
     }
 
-    // Convert root children
+    // Convert root children iteratively
     let mut root_children = Vec::new();
     if let Some(roots) = children_map.get(&None) {
         for &root_id in roots {
-            let child_obj = export_node_recursive(
+            let child_obj = export_subtree_iterative(
                 root_id,
                 scene,
                 &children_map,
@@ -85,10 +89,49 @@ pub fn export_ir_to_threejs_json(scene: &IrScene) -> String {
     serde_json::to_string_pretty(&json_doc).unwrap_or_else(|_| "{}".into())
 }
 
-fn export_node_recursive(
-    node_id: NodeId,
+fn export_subtree_iterative(
+    root_id: NodeId,
     scene: &IrScene,
     children_map: &BTreeMap<Option<NodeId>, Vec<NodeId>>,
+    geometries: &mut Vec<Value>,
+    materials: &mut Vec<Value>,
+) -> Value {
+    let mut visited = BTreeSet::new();
+    let mut built_children: BTreeMap<NodeId, Vec<Value>> = BTreeMap::new();
+    let mut stack: Vec<(NodeId, Option<NodeId>, bool)> = vec![(root_id, None, false)];
+    let mut root_val = Value::Null;
+
+    while let Some((node_id, parent_id, ready)) = stack.pop() {
+        if !ready {
+            if !visited.insert(node_id) {
+                continue;
+            }
+            stack.push((node_id, parent_id, true));
+            if let Some(children) = children_map.get(&Some(node_id)) {
+                for &child_id in children.iter().rev() {
+                    if !visited.contains(&child_id) {
+                        stack.push((child_id, Some(node_id), false));
+                    }
+                }
+            }
+        } else {
+            let children_objs = built_children.remove(&node_id).unwrap_or_default();
+            let val = build_exported_node_json(node_id, scene, children_objs, geometries, materials);
+            if let Some(pid) = parent_id {
+                built_children.entry(pid).or_default().push(val);
+            } else {
+                root_val = val;
+            }
+        }
+    }
+
+    root_val
+}
+
+fn build_exported_node_json(
+    node_id: NodeId,
+    scene: &IrScene,
+    children_objs: Vec<Value>,
     geometries: &mut Vec<Value>,
     materials: &mut Vec<Value>,
 ) -> Value {
@@ -134,16 +177,6 @@ fn export_node_recursive(
     };
 
     let matrix_cols = compute_matrix_from_properties(&node.properties);
-
-    // Recursively convert children
-    let mut children_objs = Vec::new();
-    if let Some(children) = children_map.get(&Some(node_id)) {
-        for &child_id in children {
-            let child_val =
-                export_node_recursive(child_id, scene, children_map, geometries, materials);
-            children_objs.push(child_val);
-        }
-    }
 
     let mut obj = json!({
         "uuid": node_uuid,
@@ -287,206 +320,207 @@ fn import_threejs_object_format(root: &Value) -> Result<IrScene, ThreeJsError> {
         }
     }
 
-    let mut next_id: u32 = 1;
+    let mut id_alloc = crate::NodeIdAllocator::new();
 
-    // Traverse children of root object
+    // Traverse children of root object iteratively with explicit stack and depth cap
     if let Some(children) = object_val.get("children").and_then(|v| v.as_array()) {
-        for child_val in children {
-            import_object_recursive(
-                child_val,
-                None,
-                &geom_map,
-                &mat_map,
-                &mut scene,
-                &mut next_id,
-            )?;
-        }
+        import_objects_iterative(children, &geom_map, &mat_map, &mut scene, &mut id_alloc)?;
     }
 
     Ok(scene)
 }
 
-fn import_object_recursive(
-    obj_val: &Value,
-    parent_id: Option<NodeId>,
+fn import_objects_iterative(
+    root_children: &[Value],
     geom_map: &BTreeMap<String, Value>,
     mat_map: &BTreeMap<String, Value>,
     scene: &mut IrScene,
-    next_id: &mut u32,
-) -> Result<NodeId, ThreeJsError> {
-    let node_id = if let Some(id_val) = obj_val
-        .get("userData")
-        .and_then(|u| u.get("foreplayId").or_else(|| u.get("id")))
-    {
-        parse_node_id_val(id_val).unwrap_or_else(|| {
-            let id = NodeId::new(*next_id, 1).unwrap();
-            *next_id += 1;
-            id
-        })
-    } else {
-        let id = NodeId::new(*next_id, 1).unwrap();
-        *next_id += 1;
-        id
-    };
-
-    let name = obj_val
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("Node")
-        .to_string();
-
-    let raw_type = obj_val
-        .get("type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("Group");
-
-    let class_name = if let Some(c) = obj_val
-        .get("userData")
-        .and_then(|u| u.get("class_name").or_else(|| u.get("foreplay_class")))
-        .and_then(|v| v.as_str())
-    {
-        c.to_string()
-    } else {
-        map_three_type_to_godot_class(raw_type)
-    };
-
-    let groups: Vec<String> = obj_val
-        .get("userData")
-        .and_then(|u| u.get("groups"))
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let mut properties = BTreeMap::new();
-
-    // Copy any custom properties from userData.properties
-    if let Some(props_obj) = obj_val
-        .get("userData")
-        .and_then(|u| u.get("properties"))
-        .and_then(|v| v.as_object())
-    {
-        for (k, v) in props_obj {
-            if let Ok(ir_v) = serde_json::from_value::<IrValue>(v.clone()) {
-                properties.insert(k.clone(), ir_v);
-            }
-        }
+    id_alloc: &mut crate::NodeIdAllocator,
+) -> Result<(), ThreeJsError> {
+    let mut stack: Vec<(&Value, Option<NodeId>, usize)> = Vec::with_capacity(root_children.len());
+    for child_val in root_children.iter().rev() {
+        stack.push((child_val, None, 1));
     }
 
-    // Extract transform: decompose 4x4 column-major matrix or read position/rotation/scale
-    if let Some(matrix_arr) = obj_val.get("matrix").and_then(|v| v.as_array()) {
-        if matrix_arr.len() == 16 {
-            let mut cols = [0.0f32; 16];
-            for (idx, elem) in matrix_arr.iter().enumerate() {
-                cols[idx] = elem.as_f64().unwrap_or(0.0) as f32;
-            }
-            let (pos, rot, scale) = decompose_cols_matrix(&cols)?;
-            properties.insert("position".into(), IrValue::Vec3([pos.x, pos.y, pos.z]));
-            properties.insert(
-                "quaternion".into(),
-                IrValue::Quat([rot.x, rot.y, rot.z, rot.w]),
-            );
-            properties.insert("scale".into(), IrValue::Vec3([scale.x, scale.y, scale.z]));
+    while let Some((obj_val, parent_id, depth)) = stack.pop() {
+        if depth > MAX_SCENE_DEPTH {
+            return Err(ThreeJsError::InvalidScene(format!(
+                "Three.js scene hierarchy exceeds maximum nesting depth of {MAX_SCENE_DEPTH}"
+            )));
         }
-    } else {
-        if let Some(pos_val) = obj_val.get("position")
-            && let Some(arr) = pos_val.as_array()
-            && arr.len() == 3
+
+        let explicit_id = obj_val
+            .get("userData")
+            .and_then(|u| u.get("foreplayId").or_else(|| u.get("id")))
+            .and_then(parse_node_id_val);
+
+        let node_id = if let Some(nid) = explicit_id {
+            id_alloc.register_explicit(nid);
+            nid
+        } else {
+            id_alloc.alloc_fresh()?
+        };
+
+        let name = obj_val
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Node")
+            .to_string();
+
+        let raw_type = obj_val
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Group");
+
+        let class_name = if let Some(c) = obj_val
+            .get("userData")
+            .and_then(|u| u.get("class_name").or_else(|| u.get("foreplay_class")))
+            .and_then(|v| v.as_str())
         {
-            properties.insert(
-                "position".into(),
-                IrValue::Vec3([
-                    arr[0].as_f64().unwrap_or(0.0) as f32,
-                    arr[1].as_f64().unwrap_or(0.0) as f32,
-                    arr[2].as_f64().unwrap_or(0.0) as f32,
-                ]),
-            );
-        }
-        if let Some(scale_val) = obj_val.get("scale")
-            && let Some(arr) = scale_val.as_array()
-            && arr.len() == 3
+            c.to_string()
+        } else {
+            map_three_type_to_godot_class(raw_type)
+        };
+
+        let groups: Vec<String> = obj_val
+            .get("userData")
+            .and_then(|u| u.get("groups"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut properties = BTreeMap::new();
+
+        // Copy any custom properties from userData.properties
+        if let Some(props_obj) = obj_val
+            .get("userData")
+            .and_then(|u| u.get("properties"))
+            .and_then(|v| v.as_object())
         {
-            properties.insert(
-                "scale".into(),
-                IrValue::Vec3([
-                    arr[0].as_f64().unwrap_or(1.0) as f32,
-                    arr[1].as_f64().unwrap_or(1.0) as f32,
-                    arr[2].as_f64().unwrap_or(1.0) as f32,
-                ]),
-            );
-        }
-    }
-
-    // Geometry lookup
-    if let Some(geom_uuid) = obj_val.get("geometry").and_then(|v| v.as_str())
-        && let Some(geom) = geom_map.get(geom_uuid)
-    {
-        let gtype = geom.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        match gtype {
-            "BoxGeometry" => {
-                let w = geom.get("width").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-                let h = geom.get("height").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-                let d = geom.get("depth").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-                properties.insert("size".into(), IrValue::Vec3([w, h, d]));
+            for (k, v) in props_obj {
+                if let Ok(ir_v) = serde_json::from_value::<IrValue>(v.clone()) {
+                    properties.insert(k.clone(), ir_v);
+                }
             }
-            "SphereGeometry" => {
-                let r = geom.get("radius").and_then(|v| v.as_f64()).unwrap_or(1.0);
-                properties.insert("radius".into(), IrValue::F64(r));
+        }
+
+        // Extract transform: decompose 4x4 column-major matrix or read position/rotation/scale
+        if let Some(matrix_arr) = obj_val.get("matrix").and_then(|v| v.as_array()) {
+            if matrix_arr.len() == 16 {
+                let mut cols = [0.0f32; 16];
+                for (idx, elem) in matrix_arr.iter().enumerate() {
+                    cols[idx] = elem.as_f64().unwrap_or(0.0) as f32;
+                }
+                let (pos, rot, scale) = decompose_cols_matrix(&cols)?;
+                properties.insert("position".into(), IrValue::Vec3([pos.x, pos.y, pos.z]));
+                properties.insert(
+                    "quaternion".into(),
+                    IrValue::Quat([rot.x, rot.y, rot.z, rot.w]),
+                );
+                properties.insert("scale".into(), IrValue::Vec3([scale.x, scale.y, scale.z]));
             }
-            "CylinderGeometry" => {
-                let h = geom.get("height").and_then(|v| v.as_f64()).unwrap_or(2.0);
-                let r = geom
-                    .get("radiusBottom")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(1.0);
-                properties.insert("height".into(), IrValue::F64(h));
-                properties.insert("radius".into(), IrValue::F64(r));
+        } else {
+            if let Some(pos_val) = obj_val.get("position")
+                && let Some(arr) = pos_val.as_array()
+                && arr.len() == 3
+            {
+                properties.insert(
+                    "position".into(),
+                    IrValue::Vec3([
+                        arr[0].as_f64().unwrap_or(0.0) as f32,
+                        arr[1].as_f64().unwrap_or(0.0) as f32,
+                        arr[2].as_f64().unwrap_or(0.0) as f32,
+                    ]),
+                );
             }
-            _ => {}
+            if let Some(scale_val) = obj_val.get("scale")
+                && let Some(arr) = scale_val.as_array()
+                && arr.len() == 3
+            {
+                properties.insert(
+                    "scale".into(),
+                    IrValue::Vec3([
+                        arr[0].as_f64().unwrap_or(1.0) as f32,
+                        arr[1].as_f64().unwrap_or(1.0) as f32,
+                        arr[2].as_f64().unwrap_or(1.0) as f32,
+                    ]),
+                );
+            }
+        }
+
+        // Geometry lookup
+        if let Some(geom_uuid) = obj_val.get("geometry").and_then(|v| v.as_str())
+            && let Some(geom) = geom_map.get(geom_uuid)
+        {
+            let gtype = geom.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            match gtype {
+                "BoxGeometry" => {
+                    let w = geom.get("width").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+                    let h = geom.get("height").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+                    let d = geom.get("depth").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+                    properties.insert("size".into(), IrValue::Vec3([w, h, d]));
+                }
+                "SphereGeometry" => {
+                    let r = geom.get("radius").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                    properties.insert("radius".into(), IrValue::F64(r));
+                }
+                "CylinderGeometry" => {
+                    let h = geom.get("height").and_then(|v| v.as_f64()).unwrap_or(2.0);
+                    let r = geom
+                        .get("radiusBottom")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(1.0);
+                    properties.insert("height".into(), IrValue::F64(h));
+                    properties.insert("radius".into(), IrValue::F64(r));
+                }
+                _ => {}
+            }
+        }
+
+        // Material lookup
+        if let Some(mat_uuid) = obj_val.get("material").and_then(|v| v.as_str())
+            && let Some(mat) = mat_map.get(mat_uuid)
+        {
+            if let Some(c_int) = mat.get("color").and_then(|v| v.as_u64()) {
+                let r = ((c_int >> 16) & 0xff) as f32 / 255.0;
+                let g = ((c_int >> 8) & 0xff) as f32 / 255.0;
+                let b = (c_int & 0xff) as f32 / 255.0;
+                properties.insert("color".into(), IrValue::Color([r, g, b, 1.0]));
+            }
+            if let Some(rough) = mat.get("roughness").and_then(|v| v.as_f64()) {
+                properties.insert("roughness".into(), IrValue::F64(rough));
+            }
+            if let Some(metal) = mat.get("metalness").and_then(|v| v.as_f64()) {
+                properties.insert("metalness".into(), IrValue::F64(metal));
+            }
+        }
+
+        let ir_node = IrNode {
+            id: node_id,
+            name,
+            class_name,
+            parent: parent_id,
+            instance_scene: None,
+            properties,
+            groups,
+        };
+
+        scene.nodes.insert(node_id, ir_node);
+
+        // Push children in reverse order so left-to-right traversal order is preserved
+        if let Some(children) = obj_val.get("children").and_then(|v| v.as_array()) {
+            let next_depth = depth + 1;
+            for child_val in children.iter().rev() {
+                stack.push((child_val, Some(node_id), next_depth));
+            }
         }
     }
 
-    // Material lookup
-    if let Some(mat_uuid) = obj_val.get("material").and_then(|v| v.as_str())
-        && let Some(mat) = mat_map.get(mat_uuid)
-    {
-        if let Some(c_int) = mat.get("color").and_then(|v| v.as_u64()) {
-            let r = ((c_int >> 16) & 0xff) as f32 / 255.0;
-            let g = ((c_int >> 8) & 0xff) as f32 / 255.0;
-            let b = (c_int & 0xff) as f32 / 255.0;
-            properties.insert("color".into(), IrValue::Color([r, g, b, 1.0]));
-        }
-        if let Some(rough) = mat.get("roughness").and_then(|v| v.as_f64()) {
-            properties.insert("roughness".into(), IrValue::F64(rough));
-        }
-        if let Some(metal) = mat.get("metalness").and_then(|v| v.as_f64()) {
-            properties.insert("metalness".into(), IrValue::F64(metal));
-        }
-    }
-
-    let ir_node = IrNode {
-        id: node_id,
-        name,
-        class_name,
-        parent: parent_id,
-        instance_scene: None,
-        properties,
-        groups,
-    };
-
-    scene.nodes.insert(node_id, ir_node);
-
-    // Recursively parse children
-    if let Some(children) = obj_val.get("children").and_then(|v| v.as_array()) {
-        for child_val in children {
-            import_object_recursive(child_val, Some(node_id), geom_map, mat_map, scene, next_id)?;
-        }
-    }
-
-    Ok(node_id)
+    Ok(())
 }
 
 fn parse_node_from_json(val: &Value) -> Result<IrNode, ThreeJsError> {
@@ -548,11 +582,13 @@ fn parse_node_from_json(val: &Value) -> Result<IrNode, ThreeJsError> {
 
 fn parse_node_id_val(v: &Value) -> Option<NodeId> {
     if let Some(obj) = v.as_object() {
-        let idx = obj.get("index").and_then(|v| v.as_u64())? as u32;
-        let generation = obj.get("generation").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+        let idx = u32::try_from(obj.get("index").and_then(|v| v.as_u64())?).ok()?;
+        let generation =
+            u32::try_from(obj.get("generation").and_then(|v| v.as_u64()).unwrap_or(1)).ok()?;
         NodeId::new(idx, generation)
     } else if let Some(num) = v.as_u64() {
-        NodeId::new(num as u32, 1)
+        let idx = u32::try_from(num).ok()?;
+        NodeId::new(idx, 1)
     } else {
         None
     }
@@ -782,5 +818,130 @@ mod tests {
         assert_eq!(reimported.nodes.len(), 8);
         assert_eq!(reimported.connections.len(), 3);
         assert_eq!(reimported.feel_overrides.len(), 5);
+    }
+
+    #[test]
+    fn rejects_deeply_nested_threejs_children_without_stack_overflow() {
+        // Build a 1,024-deep nested Three.js children JSON iteratively (exceeds MAX_SCENE_DEPTH=256).
+        // Note: serde_json's default recursion limit is 128, so we also test depth 300 via
+        // direct iterative Value construction to specifically exercise MAX_SCENE_DEPTH = 256,
+        // AND test a raw 1,024-deep JSON string through `import_threejs_json_to_ir`.
+        let mut deep_json = String::with_capacity(64 * 1024);
+        deep_json.push_str(r#"{"metadata":{"version":4.5},"object":{"type":"Scene","name":"Deep","children":["#);
+        let depth = 1024usize;
+        for i in 0..depth {
+            deep_json.push_str(&format!(r#"{{"type":"Group","name":"N{i}","children":["#));
+        }
+        for _ in 0..depth {
+            deep_json.push_str("]}");
+        }
+        deep_json.push_str("]}}");
+
+        let err = import_threejs_json_to_ir(&deep_json)
+            .expect_err("1,024-deep Three.js JSON must return Err without stack overflow");
+        assert!(matches!(err, ThreeJsError::InvalidScene(_)));
+
+        // Directly construct a 1,024-deep Value tree via `serde_json::Map`/`Value::Array`
+        // moves (avoiding `json!([node])`'s recursive `to_value` serialization) to prove
+        // `import_threejs_object_format` itself enforces MAX_SCENE_DEPTH = 256 iteratively.
+        let mut node = {
+            let mut m = serde_json::Map::new();
+            m.insert("type".into(), Value::String("Group".into()));
+            m.insert("name".into(), Value::String("Leaf".into()));
+            m.insert("children".into(), Value::Array(Vec::new()));
+            Value::Object(m)
+        };
+        for i in (0..depth).rev() {
+            let mut m = serde_json::Map::new();
+            m.insert("type".into(), Value::String("Group".into()));
+            m.insert("name".into(), Value::String(format!("Level_{i}")));
+            m.insert("children".into(), Value::Array(vec![node]));
+            node = Value::Object(m);
+        }
+        let root = {
+            let mut obj = serde_json::Map::new();
+            obj.insert("type".into(), Value::String("Scene".into()));
+            obj.insert("name".into(), Value::String("DeepTree".into()));
+            obj.insert("children".into(), Value::Array(vec![node]));
+            let mut root_map = serde_json::Map::new();
+            root_map.insert("object".into(), Value::Object(obj));
+            Value::Object(root_map)
+        };
+        let depth_err = import_threejs_object_format(&root)
+            .expect_err("1,024-deep Value tree must fail with MAX_SCENE_DEPTH error");
+        assert!(
+            depth_err
+                .to_string()
+                .contains(&MAX_SCENE_DEPTH.to_string()),
+            "expected MAX_SCENE_DEPTH error, got: {depth_err}"
+        );
+
+        // Dismantle the 1,024-deep serde_json::Value iteratively so unoptimized debug `Drop`
+        // (which is recursive inside serde_json) cannot overflow the 2 MiB test thread stack.
+        let mut drop_stack = vec![root];
+        while let Some(v) = drop_stack.pop() {
+            match v {
+                Value::Array(arr) => drop_stack.extend(arr),
+                Value::Object(map) => {
+                    for (_, child) in map {
+                        drop_stack.push(child);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn handles_u32_max_node_id_followed_by_auto_node_without_panic() {
+        let json_str = format!(
+            r#"{{
+                "metadata": {{ "version": 4.5 }},
+                "object": {{
+                    "type": "Scene",
+                    "name": "MaxIdScene",
+                    "children": [
+                        {{
+                            "type": "Group",
+                            "name": "MaxExplicit",
+                            "userData": {{ "foreplayId": {{ "index": {}, "generation": 1 }} }}
+                        }},
+                        {{
+                            "type": "Group",
+                            "name": "NextAuto"
+                        }}
+                    ]
+                }}
+            }}"#,
+            u32::MAX
+        );
+        let err = import_threejs_json_to_ir(&json_str)
+            .expect_err("u32::MAX explicit node followed by auto-allocated node must return Err");
+        assert!(matches!(err, ThreeJsError::InvalidScene(_)));
+
+        // Also verify explicit ID 1 followed by auto node allocates 2 without overwriting node 1
+        let collision_check = r#"{
+            "metadata": { "version": 4.5 },
+            "object": {
+                "type": "Scene",
+                "name": "NoCollisionScene",
+                "children": [
+                    {
+                        "type": "Group",
+                        "name": "ExplicitOne",
+                        "userData": { "foreplayId": { "index": 1, "generation": 1 } }
+                    },
+                    {
+                        "type": "Group",
+                        "name": "AutoTwo"
+                    }
+                ]
+            }
+        }"#;
+        let scene = import_threejs_json_to_ir(collision_check)
+            .expect("explicit ID followed by auto ID must succeed without collision");
+        assert_eq!(scene.nodes.len(), 2);
+        assert_eq!(scene.nodes[&NodeId::new(1, 1).unwrap()].name, "ExplicitOne");
+        assert_eq!(scene.nodes[&NodeId::new(2, 1).unwrap()].name, "AutoTwo");
     }
 }

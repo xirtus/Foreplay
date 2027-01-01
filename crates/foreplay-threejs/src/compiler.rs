@@ -9,7 +9,7 @@ use crate::error::ThreeJsError;
 use crate::feel::{collect_feel_knobs, generate_feel_ts};
 use crate::transpiler::generate_behaviors_ts;
 use foreplay_atlas::{AtlasGraph, AtlasTaskContext};
-use foreplay_ir::{FeelSpecKnob, IrNode, IrScene, IrValue, NodeId};
+use foreplay_ir::{FeelSpecKnob, IrScene, IrValue, NodeId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -491,19 +491,18 @@ fn generate_signals_ts(scene: &IrScene) -> String {
     for conn in &scene.connections {
         let from_id = conn.from_node.index;
         let to_id = conn.to_node.index;
-        let sig = &conn.signal_name;
-        let meth = &conn.method_name;
-        let clean_meth = meth.trim_start_matches('_');
+        let sig_js = crate::js_string_literal(&conn.signal_name);
+        let meth_js = crate::js_string_literal(&conn.method_name);
+        let clean_meth_js = crate::js_string_literal(conn.method_name.trim_start_matches('_'));
 
         ts.push_str(&format!(
-            "    bus.on({from_id}, {:?}, (...args: any[]) => {{\n\
+            "    bus.on({from_id}, {sig_js}, (...args: any[]) => {{\n\
             \x20       const target = behaviors.get({to_id});\n\
             \x20       if (target) {{\n\
-            \x20           if (typeof target[{:?}] === 'function') target[{:?}](...args);\n\
-            \x20           else if (typeof target[{:?}] === 'function') target[{:?}](...args);\n\
+            \x20           if (typeof target[{meth_js}] === 'function') target[{meth_js}](...args);\n\
+            \x20           else if (typeof target[{clean_meth_js}] === 'function') target[{clean_meth_js}](...args);\n\
             \x20       }}\n\
-            \x20   }});\n",
-            sig, meth, meth, clean_meth, clean_meth
+            \x20   }});\n"
         ));
     }
 
@@ -536,7 +535,7 @@ fn resolve_tsl_fabric_preset(
 /// Inspects an `IrScene` and extracts all nodes requiring `three/webgpu` + `three/tsl` node materials.
 pub fn extract_tsl_materials_from_scene(scene: &IrScene) -> Vec<TslMaterialSpec> {
     let mut specs = Vec::new();
-    for node in sort_nodes_parent_first(scene) {
+    for node in crate::sort_nodes_parent_first(scene) {
         let is_water_class = matches!(
             node.class_name.as_str(),
             "WaterSurface3D" | "OceanWater3D" | "PerfectWave3D"
@@ -807,7 +806,7 @@ pub fn generate_tsl_materials_ts(specs: &[TslMaterialSpec]) -> String {
                         material.sheenRoughnessNode = uSheenRoughness;\n\
                         material.roughnessNode = evalWetRoughness();\n\
                         material.userData.charlieFabric = {{\n\
-                            preset: {preset_str:?},\n\
+                            preset: {preset_js},\n\
                             zeroVram: true,\n\
                         }};\n\n\
                         activeHandles.push({{\n\
@@ -826,7 +825,7 @@ pub fn generate_tsl_materials_ts(specs: &[TslMaterialSpec]) -> String {
                     sheen = spec.deep_color_hex,
                     rough = spec.roughness,
                     metal = spec.metalness,
-                    preset_str = preset.as_str(),
+                    preset_js = crate::js_string_literal(preset.as_str()),
                 ));
             }
             TslMaterialKind::VellumFluid => {
@@ -958,27 +957,27 @@ fn generate_scene_ts(
             imports.join(", ")
         ));
     }
-    ts.push_str(
+    let scene_name_js = crate::js_string_literal(&scene.name);
+    ts.push_str(&format!(
         "\n\
-        export interface BuiltScene {\n\
+        export interface BuiltScene {{\n\
             scene: THREE.Scene;\n\
             camera: THREE.PerspectiveCamera;\n\
             nodes: Map<number, THREE.Object3D | HTMLElement>;\n\
             lights: THREE.Light[];\n\
-        }\n\n\
-        export function buildScene(signals: SignalBus, feel: FeelStore): BuiltScene {\n\
+        }}\n\n\
+        export function buildScene(signals: SignalBus, feel: FeelStore): BuiltScene {{\n\
             void feel;\n\
             const scene = new THREE.Scene();\n\
-            scene.name = {:?};\n\
+            scene.name = {scene_name_js};\n\
             const nodes = new Map<number, THREE.Object3D | HTMLElement>();\n\
             const lights: THREE.Light[] = [];\n\
             let primaryCamera: THREE.PerspectiveCamera | null = null;\n\
-            const uiOverlay = document.getElementById('ui-overlay');\n\n",
-    );
-    ts = ts.replace("{:?}", &format!("{:?}", scene.name));
+            const uiOverlay = document.getElementById('ui-overlay');\n\n"
+    ));
 
     // Sort nodes in topological parent-child order
-    let sorted_nodes = sort_nodes_parent_first(scene);
+    let sorted_nodes = crate::sort_nodes_parent_first(scene);
 
     for node in sorted_nodes {
         let id_idx = node.id.index;
@@ -1120,26 +1119,26 @@ fn generate_scene_ts(
                 }
                 "Button" => {
                     let text = extract_string_prop(&node.properties, "text", &node.name);
+                    let text_js = crate::js_string_literal(text);
                     ts.push_str(&format!(
                         "    const btn_{id_idx} = document.createElement('button');\n\
                         \x20   btn_{id_idx}.className = 'foreplay-button';\n\
-                        \x20   btn_{id_idx}.textContent = {:?};\n\
+                        \x20   btn_{id_idx}.textContent = {text_js};\n\
                         \x20   btn_{id_idx}.addEventListener('click', () => signals.emit({id_idx}, 'pressed'));\n\
                         \x20   if (uiOverlay) uiOverlay.appendChild(btn_{id_idx});\n\
-                        \x20   nodes.set({id_idx}, btn_{id_idx});\n\n",
-                        text
+                        \x20   nodes.set({id_idx}, btn_{id_idx});\n\n"
                     ));
                     continue;
                 }
                 "Label" => {
                     let text = extract_string_prop(&node.properties, "text", &node.name);
+                    let text_js = crate::js_string_literal(text);
                     ts.push_str(&format!(
                         "    const lbl_{id_idx} = document.createElement('div');\n\
                         \x20   lbl_{id_idx}.className = 'foreplay-label';\n\
-                        \x20   lbl_{id_idx}.textContent = {:?};\n\
+                        \x20   lbl_{id_idx}.textContent = {text_js};\n\
                         \x20   if (uiOverlay) uiOverlay.appendChild(lbl_{id_idx});\n\
-                        \x20   nodes.set({id_idx}, lbl_{id_idx});\n\n",
-                        text
+                        \x20   nodes.set({id_idx}, lbl_{id_idx});\n\n"
                     ));
                     continue;
                 }
@@ -1159,7 +1158,8 @@ fn generate_scene_ts(
         }
 
         // Apply metadata and transforms to 3D object
-        ts.push_str(&format!("    {node_var}.name = {:?};\n", node.name));
+        let node_name_js = crate::js_string_literal(&node.name);
+        ts.push_str(&format!("    {node_var}.name = {node_name_js};\n"));
         ts.push_str(&format!(
             "    {node_var}.userData.foreplayId = {{ index: {}, generation: {} }};\n",
             node.id.index,
@@ -1470,38 +1470,6 @@ fn generate_atlas_json(scene: &IrScene, knobs: &[FeelSpecKnob]) -> Result<String
     serde_json::to_string_pretty(&doc).map_err(ThreeJsError::Json)
 }
 
-fn sort_nodes_parent_first(scene: &IrScene) -> Vec<&IrNode> {
-    let mut result = Vec::new();
-    let mut visited = std::collections::BTreeSet::new();
-
-    fn visit<'a>(
-        node_id: NodeId,
-        scene: &'a IrScene,
-        visited: &mut std::collections::BTreeSet<NodeId>,
-        result: &mut Vec<&'a IrNode>,
-    ) {
-        if visited.contains(&node_id) {
-            return;
-        }
-        if let Some(node) = scene.nodes.get(&node_id) {
-            if let Some(parent) = node.parent
-                && scene.nodes.contains_key(&parent)
-            {
-                visit(parent, scene, visited, result);
-            }
-            if visited.insert(node_id) {
-                result.push(node);
-            }
-        }
-    }
-
-    for &id in scene.nodes.keys() {
-        visit(id, scene, &mut visited, &mut result);
-    }
-
-    result
-}
-
 fn extract_num_prop(props: &BTreeMap<String, IrValue>, key: &str, default: f64) -> f64 {
     match props.get(key) {
         Some(IrValue::F64(v)) => *v,
@@ -1555,6 +1523,7 @@ fn extract_color_hex(props: &BTreeMap<String, IrValue>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use foreplay_ir::IrNode;
 
     #[test]
     fn compiles_full_threejs_project_bundle() {
@@ -2226,5 +2195,150 @@ mod tests {
         let scene_ts = &bundle.files["src/scene.ts"];
         assert!(scene_ts.contains("createTslMaterial_201(feel)"));
         assert!(scene_ts.contains("createTslMaterial_210(feel)"));
+    }
+
+    #[test]
+    fn emits_valid_js_string_literals_for_unicode_emoji_control_and_quotes() {
+        let hostile_scene_name = "Scène 日本語 🚀 \"quoted\" \\ \x1b\u{200b}\u{2028}";
+        let hostile_btn_text = "Click \"🚀\" #ff00ff \\ \x00\u{feff}";
+        let hostile_lbl_text = "Label héllo 'single' \"double\" \u{2029} 日本語";
+        let hostile_node_name = "Node_🚀_\"esc\"_\x07";
+        let hostile_signal = "sig_🚀_\"ev\"_\x1b";
+
+        let mut scene = IrScene::new(hostile_scene_name);
+
+        let btn_id = NodeId::new(1, 1).unwrap();
+        let mut btn_props = BTreeMap::new();
+        btn_props.insert("text".into(), IrValue::String(hostile_btn_text.into()));
+        scene.nodes.insert(
+            btn_id,
+            IrNode {
+                id: btn_id,
+                name: "Btn".into(),
+                class_name: "Button".into(),
+                parent: None,
+                instance_scene: None,
+                properties: btn_props,
+                groups: vec![],
+            },
+        );
+
+        let lbl_id = NodeId::new(2, 1).unwrap();
+        let mut lbl_props = BTreeMap::new();
+        lbl_props.insert("text".into(), IrValue::String(hostile_lbl_text.into()));
+        scene.nodes.insert(
+            lbl_id,
+            IrNode {
+                id: lbl_id,
+                name: "Lbl".into(),
+                class_name: "Label".into(),
+                parent: None,
+                instance_scene: None,
+                properties: lbl_props,
+                groups: vec![],
+            },
+        );
+
+        let mesh_id = NodeId::new(3, 1).unwrap();
+        scene.nodes.insert(
+            mesh_id,
+            IrNode {
+                id: mesh_id,
+                name: hostile_node_name.into(),
+                class_name: "MeshInstance3D".into(),
+                parent: None,
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: vec![],
+            },
+        );
+
+        scene.connections.push(foreplay_ir::SignalConnection {
+            from_node: btn_id,
+            signal_name: hostile_signal.into(),
+            to_node: mesh_id,
+            method_name: "on_🚀_event".into(),
+        });
+
+        let opts = ThreeJsExportOptions::default();
+        let bundle = compile_ir_to_threejs_project(
+            &scene,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &opts,
+        )
+        .expect("compilation with hostile Unicode/control strings must succeed");
+
+        let scene_ts = &bundle.files["src/scene.ts"];
+        let signals_ts = &bundle.files["src/signals.ts"];
+
+        // Must never emit Rust Debug `\u{...}` escapes into generated JS/TS
+        assert!(
+            !scene_ts.contains("\\u{"),
+            "scene.ts contained invalid Rust escape: {scene_ts}"
+        );
+        assert!(
+            !signals_ts.contains("\\u{"),
+            "signals.ts contained invalid Rust escape: {signals_ts}"
+        );
+
+        // Must escape U+2028 / U+2029 so JS/TS parsers never see raw line separators
+        assert!(!scene_ts.contains('\u{2028}'));
+        assert!(!scene_ts.contains('\u{2029}'));
+
+        // Verify exact valid JSON/JS string literals are present and round-trip cleanly
+        for expected in [
+            hostile_scene_name,
+            hostile_btn_text,
+            hostile_lbl_text,
+            hostile_node_name,
+        ] {
+            let lit = crate::js_string_literal(expected);
+            assert!(scene_ts.contains(&lit), "missing valid JS literal {lit}");
+            let parsed: String =
+                serde_json::from_str(&lit).expect("emitted JS literal must be valid JSON");
+            assert_eq!(parsed, expected);
+        }
+
+        let sig_lit = crate::js_string_literal(hostile_signal);
+        assert!(signals_ts.contains(&sig_lit));
+        assert_eq!(
+            serde_json::from_str::<String>(&sig_lit).unwrap(),
+            hostile_signal
+        );
+    }
+
+    #[test]
+    fn sort_nodes_parent_first_handles_cycles_without_stack_overflow() {
+        let mut scene = IrScene::new("CycleScene");
+        let a = NodeId::new(1, 1).unwrap();
+        let b = NodeId::new(2, 1).unwrap();
+        scene.nodes.insert(
+            a,
+            IrNode {
+                id: a,
+                name: "A".into(),
+                class_name: "Node3D".into(),
+                parent: Some(b),
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: vec![],
+            },
+        );
+        scene.nodes.insert(
+            b,
+            IrNode {
+                id: b,
+                name: "B".into(),
+                class_name: "Node3D".into(),
+                parent: Some(a),
+                instance_scene: None,
+                properties: BTreeMap::new(),
+                groups: vec![],
+            },
+        );
+
+        let ordered = crate::sort_nodes_parent_first(&scene);
+        assert_eq!(ordered.len(), 2);
     }
 }
