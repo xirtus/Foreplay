@@ -29,7 +29,7 @@
 
 use std::collections::BTreeMap;
 
-use bevy_ecs::prelude::{Component, Query, Res, ResMut, Resource, World};
+use bevy_ecs::prelude::{Component, Local, Query, Res, ResMut, Resource, World};
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -843,20 +843,48 @@ impl EnhancedPerceptionAgent {
         observer_id: StableSimId,
         factions: &FactionMatrix,
     ) -> Vec<PerceptionEvent> {
+        let mut events = Vec::new();
+        let mut scratch = Step8HzScratch::default();
+        self.step_8hz_with_scratch(tick, observer_id, factions, &mut scratch, |ev| {
+            events.push(ev);
+        });
+        events
+    }
+
+    fn step_8hz_with_scratch(
+        &mut self,
+        tick: u64,
+        observer_id: StableSimId,
+        factions: &FactionMatrix,
+        scratch: &mut Step8HzScratch,
+        mut emit: impl FnMut(PerceptionEvent),
+    ) {
         if tick == 0 || !tick.is_multiple_of(PERCEPTION_CADENCE_TICKS) {
-            return Vec::new();
+            return;
         }
 
         self.memory.last_eval_tick = tick;
-        let stimuli: Vec<EnhancedPerceptionStimulus> =
-            self.pending_enhanced_stimuli.drain(..).collect();
-
         for entry in self.memory.targets.values_mut() {
             entry.visible_now = false;
         }
 
-        let mut sensed_this_step: Vec<StableSimId> = Vec::new();
-        for stim in stimuli {
+        if self.pending_enhanced_stimuli.is_empty() && self.suspicion_by_target.is_empty() {
+            let (previous, current) = self.refresh_alertness_summary_quiet();
+            if current != previous {
+                emit(PerceptionEvent::AlertnessChanged {
+                    observer: observer_id,
+                    previous,
+                    current,
+                    primary_target: self.memory.primary_target,
+                    tick,
+                });
+            }
+            return;
+        }
+
+        let mut stimuli = std::mem::take(&mut self.pending_enhanced_stimuli);
+        scratch.sensed_this_step.clear();
+        for stim in stimuli.drain(..) {
             let hostile = factions.is_hostile(self.memory.faction, stim.target_faction);
             if !hostile && !stim.force_suspicious && !stim.stealth.weapon_drawn {
                 continue;
@@ -866,8 +894,8 @@ impl EnhancedPerceptionAgent {
             if gain <= 0.0 {
                 continue;
             }
-            if !sensed_this_step.contains(&stim.target) {
-                sensed_this_step.push(stim.target);
+            if !scratch.sensed_this_step.contains(&stim.target) {
+                scratch.sensed_this_step.push(stim.target);
             }
             let meter = self.suspicion_by_target.entry(stim.target).or_default();
             meter.apply_delta(gain, tick, &self.config);
@@ -904,38 +932,35 @@ impl EnhancedPerceptionAgent {
             mem_entry.steps_since_sensed = 0;
             mem_entry.visible_now = visible;
         }
+        self.pending_enhanced_stimuli = stimuli;
 
-        let mut events = Vec::new();
-        let mut expired = Vec::new();
-        let all_ids: Vec<StableSimId> = self.suspicion_by_target.keys().copied().collect();
-        for target_id in all_ids {
-            if sensed_this_step.contains(&target_id) {
+        scratch.expired.clear();
+        for (&target_id, meter) in &mut self.suspicion_by_target {
+            if scratch.sensed_this_step.contains(&target_id) {
                 continue;
             }
-            if let Some(meter) = self.suspicion_by_target.get_mut(&target_id) {
-                meter.apply_delta(-self.config.decay_per_step, tick, &self.config);
-                let missed = self.unsensed_steps.entry(target_id).or_insert(0);
-                *missed = missed.saturating_add(1);
-                if let Some(mem) = self.memory.targets.get_mut(&target_id) {
-                    mem.threat = meter.level;
-                    mem.steps_since_sensed = *missed;
-                }
-                if meter.level <= 0.0 && *missed >= self.config.memory_expiry_steps {
-                    let pos = self
-                        .last_known_targets
-                        .get(&target_id)
-                        .map_or([0.0; 3], |lkt| lkt.position);
-                    expired.push((target_id, pos));
-                }
+            meter.apply_delta(-self.config.decay_per_step, tick, &self.config);
+            let missed = self.unsensed_steps.entry(target_id).or_insert(0);
+            *missed = missed.saturating_add(1);
+            if let Some(mem) = self.memory.targets.get_mut(&target_id) {
+                mem.threat = meter.level;
+                mem.steps_since_sensed = *missed;
+            }
+            if meter.level <= 0.0 && *missed >= self.config.memory_expiry_steps {
+                let pos = self
+                    .last_known_targets
+                    .get(&target_id)
+                    .map_or([0.0; 3], |lkt| lkt.position);
+                scratch.expired.push((target_id, pos));
             }
         }
 
-        for (target_id, last_known_pos) in expired {
+        for &(target_id, last_known_pos) in &scratch.expired {
             self.suspicion_by_target.remove(&target_id);
             self.last_known_targets.remove(&target_id);
             self.unsensed_steps.remove(&target_id);
             self.memory.targets.remove(&target_id);
-            events.push(PerceptionEvent::TargetLost {
+            emit(PerceptionEvent::TargetLost {
                 observer: observer_id,
                 target: target_id,
                 last_known_pos,
@@ -943,16 +968,20 @@ impl EnhancedPerceptionAgent {
             });
         }
 
-        self.refresh_alertness_summary(observer_id, tick, &mut events);
-        events
+        let (previous, current) = self.refresh_alertness_summary_quiet();
+        if current != previous {
+            emit(PerceptionEvent::AlertnessChanged {
+                observer: observer_id,
+                previous,
+                current,
+                primary_target: self.memory.primary_target,
+                tick,
+            });
+        }
     }
 
-    fn refresh_alertness_summary(
-        &mut self,
-        observer_id: StableSimId,
-        tick: u64,
-        events: &mut Vec<PerceptionEvent>,
-    ) {
+    #[inline]
+    fn refresh_alertness_summary_quiet(&mut self) -> (AlertnessTier, AlertnessTier) {
         let mut best_target: Option<StableSimId> = None;
         let mut peak = 0.0_f32;
         for (&tid, meter) in &self.suspicion_by_target {
@@ -965,16 +994,7 @@ impl EnhancedPerceptionAgent {
         let current = self.config.classify_alertness(peak);
         self.memory.primary_target = if peak > 0.0 { best_target } else { None };
         self.memory.alertness = current;
-
-        if current != previous {
-            events.push(PerceptionEvent::AlertnessChanged {
-                observer: observer_id,
-                previous,
-                current,
-                primary_target: self.memory.primary_target,
-                tick,
-            });
-        }
+        (previous, current)
     }
 
     /// Feeds canonical enhanced perception state into `hasher`.
@@ -1003,28 +1023,184 @@ impl EnhancedPerceptionAgent {
     }
 }
 
-/// Propagates [`LastKnownTarget`] intelligence from alerted NPCs to allied NPCs within
-/// `squad_earshot_range` in deterministic [`StableSimId`] order.
-pub fn share_squad_alert(
+/// Safe quantization ceiling (`1e12` cells) so neighbor offsets `cx ± r_cells` can never
+/// overflow `i64` even in debug builds for extreme finite coordinates (`±1e30`, `±f32::MAX`).
+const MAX_SPATIAL_GRID_CELL: f64 = 1_000_000_000_000.0;
+
+#[derive(Debug, Default)]
+struct Step8HzScratch {
+    sensed_this_step: Vec<StableSimId>,
+    expired: Vec<(StableSimId, [f32; 3])>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AlertSnapshot {
+    sender_idx: u32,
+    sender: StableSimId,
+    sender_pos: [f32; 3],
+    sender_faction: FactionId,
+    sender_squad: u32,
+    earshot_range: f32,
+    range_sq_f64: f64,
+    lkt: LastKnownTarget,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AgentBroadcastMeta {
+    pos: [f32; 3],
+    faction: FactionId,
+    squad_id: u32,
+    finite: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct SpatialCellSlot {
+    cx: i64,
+    cz: i64,
+    start: u32,
+    count: u32,
+    epoch: u32,
+}
+
+/// Reusable scratch buffers and flat open-addressed CSR spatial index for
+/// [`step_enhanced_perception_8hz_system`] and [`share_squad_alert`].
+#[derive(Debug, Default)]
+pub struct PerceptionBroadcastScratch {
+    step_scratch: Step8HzScratch,
+    broadcasts: Vec<AlertSnapshot>,
+    agent_meta: Vec<AgentBroadcastMeta>,
+    agent_slot: Vec<u32>,
+    overflow_agents: Vec<u32>,
+    slots: Vec<SpatialCellSlot>,
+    used_slots: Vec<u32>,
+    csr_agents: Vec<u32>,
+    candidates: Vec<u32>,
+    epoch: u32,
+}
+
+#[inline]
+fn hash_spatial_cell(cx: i64, cz: i64) -> usize {
+    let x = (cx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let z = (cz as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let h = x ^ z.rotate_left(31);
+    (h ^ (h >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd) as usize
+}
+
+#[inline]
+fn within_earshot_f64(a: [f32; 3], b: [f32; 3], range_sq_f64: f64) -> bool {
+    let dx = f64::from(a[0]) - f64::from(b[0]);
+    let dy = f64::from(a[1]) - f64::from(b[1]);
+    let dz = f64::from(a[2]) - f64::from(b[2]);
+    dx * dx + dy * dy + dz * dz <= range_sq_f64
+}
+
+#[inline]
+fn is_allied_recipient(
+    snap: &AlertSnapshot,
+    meta: &AgentBroadcastMeta,
+    factions: &FactionMatrix,
+) -> bool {
+    (snap.sender_squad != 0 && meta.squad_id == snap.sender_squad)
+        || meta.faction == snap.sender_faction
+        || factions.standing(meta.faction, snap.sender_faction) == AffiliationStanding::Allied
+}
+
+#[inline]
+fn apply_shared_alert(
+    tick: u64,
+    snap: &AlertSnapshot,
+    rec_id: StableSimId,
+    rec: &mut EnhancedPerceptionAgent,
+    emit: &mut impl FnMut(SquadAlertShared),
+) {
+    let target_id = snap.lkt.target;
+    let propagated_suspicion = (snap.lkt.suspicion * 0.85).max(rec.config.alerted_threshold);
+    let current_suspicion = rec
+        .suspicion_by_target
+        .get(&target_id)
+        .map_or(0.0, |m| m.level);
+
+    if propagated_suspicion > current_suspicion {
+        let rec_cfg = rec.config;
+        let (shared_level, shared_alertness) = {
+            let meter = rec.suspicion_by_target.entry(target_id).or_default();
+            meter.apply_delta(propagated_suspicion - current_suspicion, tick, &rec_cfg);
+            (meter.level, meter.alertness)
+        };
+        rec.unsensed_steps.insert(target_id, 0);
+
+        let shared_lkt = LastKnownTarget {
+            target: target_id,
+            position: snap.lkt.position,
+            suspicion: shared_level,
+            alertness: shared_alertness,
+            observed_tick: tick,
+            shared_from: Some(snap.sender),
+            weapon_drawn_observed: snap.lkt.weapon_drawn_observed,
+        };
+        rec.last_known_targets.insert(target_id, shared_lkt);
+        rec.memory.targets.insert(
+            target_id,
+            PerceivedTargetMemory {
+                target: target_id,
+                threat: shared_level,
+                last_known_pos: snap.lkt.position,
+                last_sensed_tick: tick,
+                steps_since_sensed: 0,
+                visible_now: false,
+            },
+        );
+        let _ = rec.refresh_alertness_summary_quiet();
+
+        emit(SquadAlertShared {
+            sender: snap.sender,
+            recipient: rec_id,
+            target: target_id,
+            last_known_pos: snap.lkt.position,
+            shared_suspicion: shared_level,
+            tick,
+        });
+    }
+}
+
+/// Core spatial-CSR squad alert propagation operating on an already-`StableSimId`-sorted slice.
+fn share_squad_alert_sorted_with_scratch<A>(
     tick: u64,
     factions: &FactionMatrix,
-    agents: &mut [(StableSimId, &mut EnhancedPerceptionAgent)],
-) -> Vec<SquadAlertShared> {
-    agents.sort_by_key(|(id, _)| *id);
-
-    #[derive(Clone, Copy)]
-    struct AlertSnapshot {
-        sender: StableSimId,
-        sender_pos: [f32; 3],
-        sender_faction: FactionId,
-        sender_squad: u32,
-        earshot_range: f32,
-        lkt: LastKnownTarget,
+    agents: &mut [(StableSimId, A)],
+    scratch: &mut PerceptionBroadcastScratch,
+    mut emit: impl FnMut(SquadAlertShared),
+) where
+    A: std::ops::DerefMut<Target = EnhancedPerceptionAgent>,
+{
+    let n = agents.len();
+    if n < 2 {
+        return;
     }
 
-    let mut broadcasts = Vec::new();
-    for (sender_id, agent) in agents.iter() {
-        if agent.memory.alertness < AlertnessTier::Alerted {
+    scratch.broadcasts.clear();
+    scratch.agent_meta.clear();
+    scratch.agent_meta.reserve(n.saturating_sub(scratch.agent_meta.capacity()));
+
+    let mut min_range = f32::INFINITY;
+    let mut max_range = 0.0_f32;
+
+    for (idx, (sender_id, agent_ref)) in agents.iter().enumerate() {
+        let agent: &EnhancedPerceptionAgent = agent_ref;
+        let pos = agent.memory.observer_pos;
+        let finite = is_finite_vec3_f32(pos);
+        scratch.agent_meta.push(AgentBroadcastMeta {
+            pos,
+            faction: agent.memory.faction,
+            squad_id: agent.squad_id,
+            finite,
+        });
+
+        if !finite || agent.memory.alertness < AlertnessTier::Alerted {
+            continue;
+        }
+        let earshot_range = agent.config.squad_earshot_range;
+        if !earshot_range.is_finite() || earshot_range < 0.0 {
             continue;
         }
         let Some(primary) = agent.memory.primary_target else {
@@ -1033,87 +1209,279 @@ pub fn share_squad_alert(
         let Some(&lkt) = agent.last_known_targets.get(&primary) else {
             continue;
         };
-        broadcasts.push(AlertSnapshot {
+        if earshot_range > 0.0 && earshot_range < min_range {
+            min_range = earshot_range;
+        }
+        if earshot_range > max_range {
+            max_range = earshot_range;
+        }
+        let range_f64 = f64::from(earshot_range);
+        scratch.broadcasts.push(AlertSnapshot {
+            sender_idx: idx as u32,
             sender: *sender_id,
-            sender_pos: agent.memory.observer_pos,
+            sender_pos: pos,
             sender_faction: agent.memory.faction,
             sender_squad: agent.squad_id,
-            earshot_range: agent.config.squad_earshot_range,
+            earshot_range,
+            range_sq_f64: range_f64 * range_f64,
             lkt,
         });
     }
 
-    let mut shared_events = Vec::new();
-    for snap in broadcasts {
-        for (rec_id, rec) in agents.iter_mut() {
-            if *rec_id == snap.sender {
-                continue;
+    if scratch.broadcasts.is_empty() {
+        return;
+    }
+
+    // Small-problem linear fast path avoids grid setup overhead when B <= 2 or N <= 32.
+    if scratch.broadcasts.len() <= 2 || n <= 32 {
+        let broadcast_count = scratch.broadcasts.len();
+        for b_idx in 0..broadcast_count {
+            let snap = scratch.broadcasts[b_idx];
+            for (rec_idx, (rec_id, rec_ref)) in agents.iter_mut().enumerate() {
+                if rec_idx as u32 == snap.sender_idx {
+                    continue;
+                }
+                let meta = &scratch.agent_meta[rec_idx];
+                if !meta.finite || !within_earshot_f64(meta.pos, snap.sender_pos, snap.range_sq_f64)
+                {
+                    continue;
+                }
+                if !is_allied_recipient(&snap, meta, factions) {
+                    continue;
+                }
+                apply_shared_alert(tick, &snap, *rec_id, rec_ref, &mut emit);
             }
-            let same_squad = rec.squad_id == snap.sender_squad && snap.sender_squad != 0;
-            let allied_faction = factions.standing(rec.memory.faction, snap.sender_faction)
-                == AffiliationStanding::Allied
-                || rec.memory.faction == snap.sender_faction;
-            if !same_squad && !allied_faction {
-                continue;
-            }
-            let dist = len3(sub3(rec.memory.observer_pos, snap.sender_pos));
-            if dist > snap.earshot_range {
-                continue;
-            }
+        }
+        return;
+    }
 
-            let target_id = snap.lkt.target;
-            let propagated_suspicion =
-                (snap.lkt.suspicion * 0.85).max(rec.config.alerted_threshold);
-            let current_suspicion = rec
-                .suspicion_by_target
-                .get(&target_id)
-                .map_or(0.0, |m| m.level);
+    // Choose spatial cell size with a 1e-6 margin above the typical earshot range so
+    // `|floor(a / cell) - floor(b / cell)| <= 1` holds strictly even at exact boundaries.
+    let base_range = if max_range <= 1e6 && (!min_range.is_finite() || max_range <= min_range * 4.0)
+    {
+        f64::from(max_range)
+    } else if min_range.is_finite() {
+        f64::from(min_range).clamp(1.0, 1e6)
+    } else {
+        1.0
+    };
+    let cell_size = (base_range * 1.000_001).max(1.0);
+    let inv_cell_size = 1.0 / cell_size;
 
-            if propagated_suspicion > current_suspicion {
-                let rec_cfg = rec.config;
-                let (shared_level, shared_alertness) = {
-                    let meter = rec.suspicion_by_target.entry(target_id).or_default();
-                    meter.apply_delta(propagated_suspicion - current_suspicion, tick, &rec_cfg);
-                    (meter.level, meter.alertness)
-                };
-                rec.unsensed_steps.insert(target_id, 0);
-
-                let shared_lkt = LastKnownTarget {
-                    target: target_id,
-                    position: snap.lkt.position,
-                    suspicion: shared_level,
-                    alertness: shared_alertness,
-                    observed_tick: tick,
-                    shared_from: Some(snap.sender),
-                    weapon_drawn_observed: snap.lkt.weapon_drawn_observed,
-                };
-                rec.last_known_targets.insert(target_id, shared_lkt);
-                rec.memory.targets.insert(
-                    target_id,
-                    PerceivedTargetMemory {
-                        target: target_id,
-                        threat: shared_level,
-                        last_known_pos: snap.lkt.position,
-                        last_sensed_tick: tick,
-                        steps_since_sensed: 0,
-                        visible_now: false,
-                    },
-                );
-                let mut dummy_events = Vec::new();
-                rec.refresh_alertness_summary(*rec_id, tick, &mut dummy_events);
-
-                shared_events.push(SquadAlertShared {
-                    sender: snap.sender,
-                    recipient: *rec_id,
-                    target: target_id,
-                    last_known_pos: snap.lkt.position,
-                    shared_suspicion: shared_level,
-                    tick,
-                });
+    // Prepare open-addressed spatial hash table (load factor <= 0.5).
+    let needed_slots = (n * 2).next_power_of_two().max(64);
+    if scratch.slots.len() < needed_slots {
+        scratch.slots.resize(needed_slots, SpatialCellSlot::default());
+        scratch.epoch = 1;
+        for slot in &mut scratch.slots {
+            slot.epoch = 0;
+        }
+    } else {
+        scratch.epoch = scratch.epoch.wrapping_add(1);
+        if scratch.epoch == 0 {
+            scratch.epoch = 1;
+            for slot in &mut scratch.slots {
+                slot.epoch = 0;
             }
         }
     }
+    let cur_epoch = scratch.epoch;
+    let mask = scratch.slots.len() - 1;
 
+    scratch.used_slots.clear();
+    scratch.overflow_agents.clear();
+    scratch.agent_slot.resize(n, u32::MAX);
+
+    // Pass 1: count agents per occupied spatial cell (O(N), zero heap allocation).
+    for (idx, meta) in scratch.agent_meta.iter().enumerate() {
+        if !meta.finite {
+            scratch.agent_slot[idx] = u32::MAX;
+            continue;
+        }
+        let fx = (f64::from(meta.pos[0]) * inv_cell_size).floor();
+        let fz = (f64::from(meta.pos[2]) * inv_cell_size).floor();
+        if !fx.is_finite()
+            || !fz.is_finite()
+            || fx.abs() > MAX_SPATIAL_GRID_CELL
+            || fz.abs() > MAX_SPATIAL_GRID_CELL
+        {
+            scratch.agent_slot[idx] = u32::MAX;
+            scratch.overflow_agents.push(idx as u32);
+            continue;
+        }
+        let cx = fx as i64;
+        let cz = fz as i64;
+        let mut pos = hash_spatial_cell(cx, cz) & mask;
+        loop {
+            let slot = &mut scratch.slots[pos];
+            if slot.epoch != cur_epoch {
+                *slot = SpatialCellSlot {
+                    cx,
+                    cz,
+                    start: 0,
+                    count: 1,
+                    epoch: cur_epoch,
+                };
+                scratch.used_slots.push(pos as u32);
+                scratch.agent_slot[idx] = pos as u32;
+                break;
+            }
+            if slot.cx == cx && slot.cz == cz {
+                slot.count += 1;
+                scratch.agent_slot[idx] = pos as u32;
+                break;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    // Prefix sum over occupied cells to build contiguous CSR spans.
+    let mut cursor = 0u32;
+    for &slot_idx in &scratch.used_slots {
+        let slot = &mut scratch.slots[slot_idx as usize];
+        slot.start = cursor;
+        cursor += slot.count;
+        slot.count = 0;
+    }
+    scratch.csr_agents.resize(cursor as usize, 0);
+
+    // Pass 2: scatter agent indices in ascending StableSimId order into CSR buckets.
+    for (idx, &slot_idx) in scratch.agent_slot.iter().enumerate() {
+        if slot_idx != u32::MAX {
+            let slot = &mut scratch.slots[slot_idx as usize];
+            scratch.csr_agents[(slot.start + slot.count) as usize] = idx as u32;
+            slot.count += 1;
+        }
+    }
+
+    // Query local cells per broadcaster in deterministic ascending sender StableSimId order.
+    let broadcast_count = scratch.broadcasts.len();
+    for b_idx in 0..broadcast_count {
+        let snap = scratch.broadcasts[b_idx];
+        scratch.candidates.clear();
+
+        let fx = (f64::from(snap.sender_pos[0]) * inv_cell_size).floor();
+        let fz = (f64::from(snap.sender_pos[2]) * inv_cell_size).floor();
+        let r_cells_f = (f64::from(snap.earshot_range) * inv_cell_size).ceil();
+
+        if fx.is_finite()
+            && fz.is_finite()
+            && fx.abs() <= MAX_SPATIAL_GRID_CELL
+            && fz.abs() <= MAX_SPATIAL_GRID_CELL
+            && r_cells_f <= 2.0
+        {
+            let cx0 = fx as i64;
+            let cz0 = fz as i64;
+            let r_cells = (r_cells_f as i64).max(1);
+            for dx in -r_cells..=r_cells {
+                let tx = cx0 + dx;
+                for dz in -r_cells..=r_cells {
+                    let tz = cz0 + dz;
+                    let mut pos = hash_spatial_cell(tx, tz) & mask;
+                    loop {
+                        let slot = &scratch.slots[pos];
+                        if slot.epoch != cur_epoch {
+                            break;
+                        }
+                        if slot.cx == tx && slot.cz == tz {
+                            let start = slot.start as usize;
+                            let end = start + slot.count as usize;
+                            for &rec_idx_u32 in &scratch.csr_agents[start..end] {
+                                if rec_idx_u32 == snap.sender_idx {
+                                    continue;
+                                }
+                                let meta = &scratch.agent_meta[rec_idx_u32 as usize];
+                                if !within_earshot_f64(
+                                    meta.pos,
+                                    snap.sender_pos,
+                                    snap.range_sq_f64,
+                                ) {
+                                    continue;
+                                }
+                                if !is_allied_recipient(&snap, meta, factions) {
+                                    continue;
+                                }
+                                scratch.candidates.push(rec_idx_u32);
+                            }
+                            break;
+                        }
+                        pos = (pos + 1) & mask;
+                    }
+                }
+            }
+            if !scratch.overflow_agents.is_empty() {
+                for &rec_idx_u32 in &scratch.overflow_agents {
+                    if rec_idx_u32 == snap.sender_idx {
+                        continue;
+                    }
+                    let meta = &scratch.agent_meta[rec_idx_u32 as usize];
+                    if !within_earshot_f64(meta.pos, snap.sender_pos, snap.range_sq_f64) {
+                        continue;
+                    }
+                    if !is_allied_recipient(&snap, meta, factions) {
+                        continue;
+                    }
+                    scratch.candidates.push(rec_idx_u32);
+                }
+            }
+            scratch.candidates.sort_unstable();
+            for &rec_idx_u32 in &scratch.candidates {
+                let (rec_id, rec_ref) = &mut agents[rec_idx_u32 as usize];
+                apply_shared_alert(tick, &snap, *rec_id, rec_ref, &mut emit);
+            }
+        } else if (fx.abs() > MAX_SPATIAL_GRID_CELL || fz.abs() > MAX_SPATIAL_GRID_CELL)
+            && ((fx.abs() - r_cells_f) > MAX_SPATIAL_GRID_CELL
+                || (fz.abs() - r_cells_f) > MAX_SPATIAL_GRID_CELL)
+        {
+            // Extreme-coordinate broadcaster far beyond the spatial grid: can only reach other
+            // overflow agents (already stored in ascending StableSimId index order).
+            for &rec_idx_u32 in &scratch.overflow_agents {
+                if rec_idx_u32 == snap.sender_idx {
+                    continue;
+                }
+                let meta = &scratch.agent_meta[rec_idx_u32 as usize];
+                if !within_earshot_f64(meta.pos, snap.sender_pos, snap.range_sq_f64) {
+                    continue;
+                }
+                if !is_allied_recipient(&snap, meta, factions) {
+                    continue;
+                }
+                let (rec_id, rec_ref) = &mut agents[rec_idx_u32 as usize];
+                apply_shared_alert(tick, &snap, *rec_id, rec_ref, &mut emit);
+            }
+        } else {
+            // Rare giant-earshot broadcaster fallback: exact linear scan in ascending order.
+            for (rec_idx, (rec_id, rec_ref)) in agents.iter_mut().enumerate() {
+                if rec_idx as u32 == snap.sender_idx {
+                    continue;
+                }
+                let meta = &scratch.agent_meta[rec_idx];
+                if !meta.finite || !within_earshot_f64(meta.pos, snap.sender_pos, snap.range_sq_f64)
+                {
+                    continue;
+                }
+                if !is_allied_recipient(&snap, meta, factions) {
+                    continue;
+                }
+                apply_shared_alert(tick, &snap, *rec_id, rec_ref, &mut emit);
+            }
+        }
+    }
+}
+
+/// Propagates [`LastKnownTarget`] intelligence from alerted NPCs to allied NPCs within
+/// `squad_earshot_range` in deterministic [`StableSimId`] order.
+pub fn share_squad_alert(
+    tick: u64,
+    factions: &FactionMatrix,
+    agents: &mut [(StableSimId, &mut EnhancedPerceptionAgent)],
+) -> Vec<SquadAlertShared> {
+    agents.sort_unstable_by_key(|(id, _)| *id);
+    let mut scratch = PerceptionBroadcastScratch::default();
+    let mut shared_events = Vec::new();
+    share_squad_alert_sorted_with_scratch(tick, factions, agents, &mut scratch, |ev| {
+        shared_events.push(ev);
+    });
     shared_events
 }
 
@@ -1123,32 +1491,38 @@ pub fn step_enhanced_perception_8hz_system(
     factions: Res<FactionMatrix>,
     mut perception_events: ResMut<SimEventQueue<PerceptionEvent>>,
     mut squad_events: ResMut<SimEventQueue<SquadAlertShared>>,
+    mut scratch: Local<PerceptionBroadcastScratch>,
     mut observers: Query<(&StableSimId, &mut EnhancedPerceptionAgent)>,
 ) {
     if clock.tick == 0 || !clock.tick.is_multiple_of(PERCEPTION_CADENCE_TICKS) {
         return;
     }
 
-    let mut ordered_ids: Vec<StableSimId> = observers.iter().map(|(id, _)| *id).collect();
-    ordered_ids.sort();
-
-    for observer_id in ordered_ids {
-        if let Some((_, mut agent)) = observers.iter_mut().find(|(id, _)| **id == observer_id) {
-            for ev in agent.step_8hz(clock.tick, observer_id, &factions) {
-                perception_events.push(ev);
-            }
-        }
-    }
-
+    // Sort observers ONCE by deterministic StableSimId so BOTH step_8hz and squad alert
+    // propagation are completely independent of ECS archetype iteration order.
     let mut pairs: Vec<(
         StableSimId,
         bevy_ecs::prelude::Mut<'_, EnhancedPerceptionAgent>,
     )> = observers.iter_mut().map(|(id, a)| (*id, a)).collect();
-    let mut refs: Vec<(StableSimId, &mut EnhancedPerceptionAgent)> =
-        pairs.iter_mut().map(|(id, a)| (*id, &mut **a)).collect();
-    for ev in share_squad_alert(clock.tick, &factions, &mut refs) {
-        squad_events.push(ev);
+    pairs.sort_unstable_by_key(|(id, _)| *id);
+
+    for (observer_id, agent) in &mut pairs {
+        agent.step_8hz_with_scratch(
+            clock.tick,
+            *observer_id,
+            &factions,
+            &mut scratch.step_scratch,
+            |ev| perception_events.push(ev),
+        );
     }
+
+    share_squad_alert_sorted_with_scratch(
+        clock.tick,
+        &factions,
+        &mut pairs,
+        &mut scratch,
+        |ev| squad_events.push(ev),
+    );
 }
 
 // ============================================================================
@@ -3468,5 +3842,640 @@ mod tests {
         max_env.step_one_tick();
         assert_eq!(max_env.day, u32::MAX);
         assert_eq!(max_env.hour_of_day, 0.0);
+    }
+
+    /// Competing Wild Bet S1 (for `--release` head-to-head race & parity oracle):
+    /// Single sorted pass + `f64` `dist_sq` + quiet alertness summary helper, linear `O(B * N)` scan.
+    fn step_enhanced_perception_8hz_bet_s1(
+        clock: Res<SimClock>,
+        factions: Res<FactionMatrix>,
+        mut perception_events: ResMut<SimEventQueue<PerceptionEvent>>,
+        mut squad_events: ResMut<SimEventQueue<SquadAlertShared>>,
+        mut scratch: Local<PerceptionBroadcastScratch>,
+        mut observers: Query<(&StableSimId, &mut EnhancedPerceptionAgent)>,
+    ) {
+        if clock.tick == 0 || !clock.tick.is_multiple_of(PERCEPTION_CADENCE_TICKS) {
+            return;
+        }
+        let mut pairs: Vec<(
+            StableSimId,
+            bevy_ecs::prelude::Mut<'_, EnhancedPerceptionAgent>,
+        )> = observers.iter_mut().map(|(id, a)| (*id, a)).collect();
+        pairs.sort_unstable_by_key(|(id, _)| *id);
+
+        for (observer_id, agent) in &mut pairs {
+            agent.step_8hz_with_scratch(
+                clock.tick,
+                *observer_id,
+                &factions,
+                &mut scratch.step_scratch,
+                |ev| perception_events.push(ev),
+            );
+        }
+
+        let n = pairs.len();
+        if n < 2 {
+            return;
+        }
+        scratch.broadcasts.clear();
+        scratch.agent_meta.clear();
+        for (idx, (sender_id, agent)) in pairs.iter().enumerate() {
+            let pos = agent.memory.observer_pos;
+            let finite = is_finite_vec3_f32(pos);
+            scratch.agent_meta.push(AgentBroadcastMeta {
+                pos,
+                faction: agent.memory.faction,
+                squad_id: agent.squad_id,
+                finite,
+            });
+            if !finite || agent.memory.alertness < AlertnessTier::Alerted {
+                continue;
+            }
+            let earshot_range = agent.config.squad_earshot_range;
+            if !earshot_range.is_finite() || earshot_range < 0.0 {
+                continue;
+            }
+            let Some(primary) = agent.memory.primary_target else {
+                continue;
+            };
+            let Some(&lkt) = agent.last_known_targets.get(&primary) else {
+                continue;
+            };
+            let range_f64 = f64::from(earshot_range);
+            scratch.broadcasts.push(AlertSnapshot {
+                sender_idx: idx as u32,
+                sender: *sender_id,
+                sender_pos: pos,
+                sender_faction: agent.memory.faction,
+                sender_squad: agent.squad_id,
+                earshot_range,
+                range_sq_f64: range_f64 * range_f64,
+                lkt,
+            });
+        }
+        let b_len = scratch.broadcasts.len();
+        for b_idx in 0..b_len {
+            let snap = scratch.broadcasts[b_idx];
+            for (rec_idx, (rec_id, rec)) in pairs.iter_mut().enumerate() {
+                if rec_idx as u32 == snap.sender_idx {
+                    continue;
+                }
+                let meta = &scratch.agent_meta[rec_idx];
+                if !meta.finite || !within_earshot_f64(meta.pos, snap.sender_pos, snap.range_sq_f64)
+                {
+                    continue;
+                }
+                if !is_allied_recipient(&snap, meta, &factions) {
+                    continue;
+                }
+                apply_shared_alert(clock.tick, &snap, *rec_id, rec, &mut |ev| {
+                    squad_events.push(ev);
+                });
+            }
+        }
+    }
+
+    #[derive(Component)]
+    struct ArchetypeTagA;
+    #[derive(Component)]
+    struct ArchetypeTagB;
+    #[derive(Component)]
+    struct ArchetypeTagC;
+
+    #[test]
+    fn perception_8hz_archetype_order_determinism() {
+        let f0 = FactionId(1);
+        let f1 = FactionId(2);
+        let enemy = FactionId(9);
+
+        let make_agents = || -> Vec<(StableSimId, EnhancedPerceptionAgent)> {
+            let mut out = Vec::new();
+            for i in 0..48usize {
+                let id = StableSimId((i + 1) as u64);
+                let pos = [(i % 8) as f32 * 5.0, 0.0, (i / 8) as f32 * 5.0];
+                let faction = if i % 2 == 0 { f0 } else { f1 };
+                let squad = ((i / 6) + 1) as u32;
+                let mut agent = EnhancedPerceptionAgent::new(pos, [0.0, 0.0, 1.0], faction, squad);
+                if i % 7 == 0 {
+                    // Competing alert levels for the same target to test sender-order sensitivity.
+                    let target = StableSimId(500 + (i % 3) as u64);
+                    let mut meter = SuspicionMeter::default();
+                    meter.apply_delta(70.0 + (i % 5) as f32 * 6.0, 15, &agent.config);
+                    agent.suspicion_by_target.insert(target, meter);
+                    agent.last_known_targets.insert(
+                        target,
+                        LastKnownTarget {
+                            target,
+                            position: [pos[0], 0.0, pos[2] + 4.0],
+                            suspicion: meter.level,
+                            alertness: meter.alertness,
+                            observed_tick: 15,
+                            shared_from: None,
+                            weapon_drawn_observed: i % 2 == 0,
+                        },
+                    );
+                    agent.memory.alertness = meter.alertness;
+                    agent.memory.primary_target = Some(target);
+                }
+                if i % 5 == 1 {
+                    agent.push_stimulus(EnhancedPerceptionStimulus {
+                        target: StableSimId(500 + (i % 3) as u64),
+                        target_faction: enemy,
+                        position: [pos[0], 0.0, pos[2] + 6.0],
+                        occluded: false,
+                        stealth: StealthProfile {
+                            weapon_drawn: true,
+                            speed_mps: 2.5,
+                            ..StealthProfile::default()
+                        },
+                        force_suspicious: false,
+                    });
+                }
+                out.push((id, agent));
+            }
+            out
+        };
+
+        let run_world = |spawn_order: Vec<usize>, spawn_decoys: bool| {
+            let mut world = World::new();
+            let mut clock = SimClock::new(120);
+            clock.tick = PERCEPTION_CADENCE_TICKS;
+            world.insert_resource(clock);
+
+            let mut factions = FactionMatrix::new();
+            factions.set_standing_symmetric(f0, f1, AffiliationStanding::Allied);
+            factions.set_standing_symmetric(f0, enemy, AffiliationStanding::Hostile);
+            factions.set_standing_symmetric(f1, enemy, AffiliationStanding::Hostile);
+            world.insert_resource(factions);
+            world.insert_resource(SimEventQueue::<PerceptionEvent>::new());
+            world.insert_resource(SimEventQueue::<SquadAlertShared>::new());
+
+            let template = make_agents();
+            let mut decoys = Vec::new();
+            for (rank, idx) in spawn_order.into_iter().enumerate() {
+                if spawn_decoys && rank % 3 == 0 {
+                    let decoy = world
+                        .spawn((
+                            StableSimId(90_000 + rank as u64),
+                            EnhancedPerceptionAgent::new([999.0; 3], [0.0, 0.0, 1.0], f0, 99),
+                            ArchetypeTagC,
+                        ))
+                        .id();
+                    decoys.push(decoy);
+                }
+                let (id, agent) = template[idx].clone();
+                // Distribute across distinct ECS archetypes so Bevy archetype order diverges wildly.
+                match rank % 4 {
+                    0 => {
+                        world.spawn((id, agent));
+                    }
+                    1 => {
+                        world.spawn((id, agent, ArchetypeTagA));
+                    }
+                    2 => {
+                        world.spawn((id, agent, ArchetypeTagB));
+                    }
+                    _ => {
+                        world.spawn((id, agent, ArchetypeTagA, ArchetypeTagB));
+                    }
+                }
+            }
+            for decoy in decoys {
+                world.despawn(decoy);
+            }
+
+            let mut schedule = Schedule::default();
+            schedule.add_systems(step_enhanced_perception_8hz_system);
+
+            for step in 0..3u64 {
+                world.resource_mut::<SimClock>().tick = PERCEPTION_CADENCE_TICKS * (step + 1);
+                schedule.run(&mut world);
+            }
+
+            type AgentDeterminismRow = (
+                StableSimId,
+                BTreeMap<StableSimId, SuspicionMeter>,
+                BTreeMap<StableSimId, Option<StableSimId>>,
+                u64,
+            );
+            let mut per_agent: Vec<AgentDeterminismRow> = world
+                .query::<(&StableSimId, &EnhancedPerceptionAgent)>()
+                .iter(&world)
+                .map(|(id, a)| {
+                    let shared_map = a
+                        .last_known_targets
+                        .iter()
+                        .map(|(&tid, lkt)| (tid, lkt.shared_from))
+                        .collect();
+                    (*id, a.suspicion_by_target.clone(), shared_map, a.digest())
+                })
+                .collect();
+            per_agent.sort_by_key(|(id, ..)| *id);
+
+            let perc_events = world
+                .resource::<SimEventQueue<PerceptionEvent>>()
+                .as_slice()
+                .to_vec();
+            let squad_events = world
+                .resource::<SimEventQueue<SquadAlertShared>>()
+                .as_slice()
+                .to_vec();
+            (per_agent, perc_events, squad_events)
+        };
+
+        let forward: Vec<usize> = (0..48).collect();
+        let reversed: Vec<usize> = (0..48).rev().collect();
+        let shuffled: Vec<usize> = (0..48).map(|i| (i * 17 + 11) % 48).collect();
+
+        let r_fwd = run_world(forward, false);
+        let r_rev = run_world(reversed, true);
+        let r_shuf = run_world(shuffled, true);
+
+        assert!(!r_fwd.2.is_empty(), "expected active SquadAlertShared events");
+        assert_eq!(r_fwd.0, r_rev.0, "agent suspicion/shared_from/digest diverged (reversed)");
+        assert_eq!(r_fwd.1, r_rev.1, "PerceptionEvent sequence diverged (reversed)");
+        assert_eq!(r_fwd.2, r_rev.2, "SquadAlertShared sequence diverged (reversed)");
+        assert_eq!(r_fwd.0, r_shuf.0, "agent suspicion/shared_from/digest diverged (shuffled)");
+        assert_eq!(r_fwd.1, r_shuf.1, "PerceptionEvent sequence diverged (shuffled)");
+        assert_eq!(r_fwd.2, r_shuf.2, "SquadAlertShared sequence diverged (shuffled)");
+    }
+
+    #[test]
+    fn perception_squad_alert_nan_and_extreme_coords_isolated() {
+        let faction = FactionId(1);
+        let factions = FactionMatrix::new();
+        let target = StableSimId(999);
+
+        let make_alerted = |pos: [f32; 3], range: f32| {
+            let mut a = EnhancedPerceptionAgent::new(pos, [0.0, 0.0, 1.0], faction, 1);
+            a.config.squad_earshot_range = range;
+            let mut m = SuspicionMeter::default();
+            m.apply_delta(90.0, 30, &a.config);
+            a.suspicion_by_target.insert(target, m);
+            a.last_known_targets.insert(
+                target,
+                LastKnownTarget {
+                    target,
+                    position: [0.0, 0.0, 5.0],
+                    suspicion: m.level,
+                    alertness: m.alertness,
+                    observed_tick: 30,
+                    shared_from: None,
+                    weapon_drawn_observed: true,
+                },
+            );
+            a.memory.alertness = m.alertness;
+            a.memory.primary_target = Some(target);
+            a
+        };
+
+        // Include >32 agents so the spatial CSR path (Bet S2) is exercised directly.
+        let mut agents_owned: Vec<(StableSimId, EnhancedPerceptionAgent)> = vec![
+            // Normal alerted sender at origin & normal nearby ally.
+            (StableSimId(1), make_alerted([0.0, 0.0, 0.0], 20.0)),
+            (
+                StableSimId(2),
+                EnhancedPerceptionAgent::new([10.0, 0.0, 0.0], [0.0, 0.0, 1.0], faction, 1),
+            ),
+            // Non-finite senders & recipients (must NEVER broadcast or receive).
+            (StableSimId(3), make_alerted([f32::NAN, 0.0, 0.0], 20.0)),
+            (
+                StableSimId(4),
+                EnhancedPerceptionAgent::new([0.0, f32::NAN, 0.0], [0.0, 0.0, 1.0], faction, 1),
+            ),
+            (
+                StableSimId(5),
+                make_alerted([f32::INFINITY, 0.0, 0.0], 20.0),
+            ),
+            (
+                StableSimId(6),
+                EnhancedPerceptionAgent::new(
+                    [0.0, 0.0, f32::NEG_INFINITY],
+                    [0.0, 0.0, 1.0],
+                    faction,
+                    1,
+                ),
+            ),
+            (StableSimId(7), make_alerted([0.0, 0.0, 0.0], f32::NAN)),
+            (StableSimId(8), make_alerted([0.0, 0.0, 0.0], -10.0)),
+            // Extreme finite coordinates (±1e30, ±f32::MAX) — must not panic on debug i64 overflow!
+            (StableSimId(9), make_alerted([1e30, 0.0, 0.0], 20.0)),
+            (
+                StableSimId(10),
+                EnhancedPerceptionAgent::new([1e30, 0.0, 0.0], [0.0, 0.0, 1.0], faction, 1),
+            ),
+            (
+                StableSimId(11),
+                EnhancedPerceptionAgent::new([-1e30, 0.0, 0.0], [0.0, 0.0, 1.0], faction, 1),
+            ),
+            (
+                StableSimId(12),
+                make_alerted([f32::MAX * 0.5, 0.0, -f32::MAX * 0.5], 20.0),
+            ),
+        ];
+        // Pad with 30 distant normal agents so N = 42 > 32 and B >= 3 activates CSR grid path.
+        for i in 0..30u64 {
+            let x = 200.0 + i as f32 * 30.0;
+            let a = if i % 10 == 0 {
+                make_alerted([x, 0.0, 0.0], 20.0)
+            } else {
+                EnhancedPerceptionAgent::new([x, 0.0, 0.0], [0.0, 0.0, 1.0], faction, 1)
+            };
+            agents_owned.push((StableSimId(20 + i), a));
+        }
+
+        let mut refs: Vec<(StableSimId, &mut EnhancedPerceptionAgent)> = agents_owned
+            .iter_mut()
+            .map(|(id, a)| (*id, a))
+            .collect();
+        let events = share_squad_alert(30, &factions, &mut refs);
+
+        // Expect ONLY (1 -> 2) and (9 -> 10): zero NaN/Inf leaks, zero cross-1e30 leaks!
+        let pairs: Vec<(StableSimId, StableSimId)> =
+            events.iter().map(|e| (e.sender, e.recipient)).collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (StableSimId(1), StableSimId(2)),
+                (StableSimId(9), StableSimId(10)),
+            ]
+        );
+        // Non-finite recipients stayed Unaware.
+        assert_eq!(agents_owned[3].1.memory.alertness, AlertnessTier::Unaware);
+        assert_eq!(agents_owned[5].1.memory.alertness, AlertnessTier::Unaware);
+        // Opposite -1e30 agent stayed Unaware.
+        assert_eq!(agents_owned[10].1.memory.alertness, AlertnessTier::Unaware);
+    }
+
+    #[test]
+    fn perception_spatial_csr_matches_linear_bet_s1_exact() {
+        let build_case = |use_s1: bool| {
+            let mut world = World::new();
+            let mut clock = SimClock::new(120);
+            clock.tick = PERCEPTION_CADENCE_TICKS;
+            world.insert_resource(clock);
+
+            let mut factions = FactionMatrix::new();
+            let f0 = FactionId(1);
+            let f1 = FactionId(2);
+            let f2 = FactionId(3);
+            let enemy = FactionId(99);
+            factions.set_standing_symmetric(f0, f1, AffiliationStanding::Allied);
+            factions.set_standing_symmetric(f0, enemy, AffiliationStanding::Hostile);
+            factions.set_standing_symmetric(f1, enemy, AffiliationStanding::Hostile);
+            factions.set_standing_symmetric(f2, enemy, AffiliationStanding::Hostile);
+            world.insert_resource(factions);
+            world.insert_resource(SimEventQueue::<PerceptionEvent>::new());
+            world.insert_resource(SimEventQueue::<SquadAlertShared>::new());
+
+            // 80 NPCs with heterogeneous earshot ranges (0m, 15m, 20m, 65m), exact boundary pairs,
+            // cross-faction same-squad pairs, and allied-faction different-squad pairs.
+            for i in 0..80usize {
+                let pos = match i {
+                    0 => [0.0, 0.0, 0.0],
+                    1 => [20.0, 0.0, 0.0], // exact 20.0m boundary
+                    2 => [20.001, 0.0, 0.0], // just outside 20.0m
+                    3 => [0.0, 0.0, 0.0], // co-located for 0m range test
+                    _ => [
+                        ((i * 13) % 120) as f32 - 60.0,
+                        (i % 4) as f32 * 2.0,
+                        ((i * 29) % 120) as f32 - 60.0,
+                    ],
+                };
+                let faction = [f0, f1, f2][i % 3];
+                let squad = if i < 6 { 7 } else { ((i / 8) % 5) as u32 };
+                let mut agent = EnhancedPerceptionAgent::new(pos, [0.0, 0.0, 1.0], faction, squad);
+                agent.config.squad_earshot_range = match i % 4 {
+                    0 => 20.0,
+                    1 => 15.0,
+                    2 => 65.0,
+                    _ => 0.0,
+                };
+                if i % 6 == 0 {
+                    let target = StableSimId(700 + (i % 4) as u64);
+                    let mut meter = SuspicionMeter::default();
+                    meter.apply_delta(75.0 + (i % 4) as f32 * 5.0, 15, &agent.config);
+                    agent.suspicion_by_target.insert(target, meter);
+                    agent.last_known_targets.insert(
+                        target,
+                        LastKnownTarget {
+                            target,
+                            position: [pos[0], pos[1], pos[2] + 3.0],
+                            suspicion: meter.level,
+                            alertness: meter.alertness,
+                            observed_tick: 15,
+                            shared_from: None,
+                            weapon_drawn_observed: true,
+                        },
+                    );
+                    agent.memory.alertness = meter.alertness;
+                    agent.memory.primary_target = Some(target);
+                }
+                world.spawn((StableSimId((i + 1) as u64), agent));
+            }
+
+            let mut schedule = Schedule::default();
+            if use_s1 {
+                schedule.add_systems(step_enhanced_perception_8hz_bet_s1);
+            } else {
+                schedule.add_systems(step_enhanced_perception_8hz_system);
+            }
+            schedule.run(&mut world);
+
+            let mut agents: Vec<(StableSimId, u64)> = world
+                .query::<(&StableSimId, &EnhancedPerceptionAgent)>()
+                .iter(&world)
+                .map(|(id, a)| (*id, a.digest()))
+                .collect();
+            agents.sort_by_key(|(id, _)| *id);
+            let sq = world
+                .resource::<SimEventQueue<SquadAlertShared>>()
+                .as_slice()
+                .to_vec();
+            (agents, sq)
+        };
+
+        let s1 = build_case(true);
+        let s2 = build_case(false);
+        assert!(!s1.1.is_empty(), "expected non-empty squad alerts");
+        assert_eq!(s1.0, s2.0, "Bet S2 agent digests diverged from Bet S1");
+        assert_eq!(s1.1, s2.1, "Bet S2 SquadAlertShared events diverged from Bet S1");
+    }
+
+    #[test]
+    #[ignore = "manual release perf benchmark for Wave 12 perception"]
+    fn bench_w12_perception_8hz_system() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // Recorded untouched B0 digests for exact bit-parity verification:
+        const B0_DIGEST_200: u64 = 0x52e7354649780430;
+        const B0_DIGEST_500: u64 = 0xe6630e1834f50c93;
+        const B0_DIGEST_2000: u64 = 0xeb7a90e775be5687;
+
+        fn build_world(n: usize, use_s1: bool) -> (World, Schedule) {
+            let mut world = World::new();
+            let mut clock = SimClock::new(120);
+            clock.tick = PERCEPTION_CADENCE_TICKS;
+            world.insert_resource(clock);
+
+            let mut factions = FactionMatrix::new();
+            let f0 = FactionId(1);
+            let f1 = FactionId(2);
+            let f2 = FactionId(3);
+            let f3 = FactionId(4);
+            let enemy = FactionId(99);
+            factions.set_standing_symmetric(f0, f1, AffiliationStanding::Allied);
+            factions.set_standing_symmetric(f2, f3, AffiliationStanding::Allied);
+            for f in [f0, f1, f2, f3] {
+                factions.set_standing_symmetric(f, enemy, AffiliationStanding::Hostile);
+            }
+            world.insert_resource(factions);
+            world.insert_resource(SimEventQueue::<PerceptionEvent>::new());
+            world.insert_resource(SimEventQueue::<SquadAlertShared>::new());
+
+            let all_factions = [f0, f1, f2, f3];
+            let grid_side = ((n as f32).sqrt().ceil() as usize).max(1);
+            let spacing = 14.0_f32; // dense enough for local squad/ally earshot overlaps
+
+            for i in 0..n {
+                let gx = (i % grid_side) as f32;
+                let gz = (i / grid_side) as f32;
+                let pos = [gx * spacing, (i % 3) as f32 * 0.5, gz * spacing];
+                let faction = all_factions[i % all_factions.len()];
+                let squad_id = ((i / 10) + 1) as u32;
+                let mut agent = EnhancedPerceptionAgent::new(pos, [0.0, 0.0, 1.0], faction, squad_id);
+                // ~20% of NPCs are alerted with active target intelligence.
+                if i % 5 == 0 {
+                    let target = StableSimId(100_000 + (i % 7) as u64);
+                    let mut meter = SuspicionMeter::default();
+                    meter.apply_delta(85.0, 15, &agent.config);
+                    agent.suspicion_by_target.insert(target, meter);
+                    agent.last_known_targets.insert(
+                        target,
+                        LastKnownTarget {
+                            target,
+                            position: [pos[0], pos[1], pos[2] + 5.0],
+                            suspicion: meter.level,
+                            alertness: meter.alertness,
+                            observed_tick: 15,
+                            shared_from: None,
+                            weapon_drawn_observed: true,
+                        },
+                    );
+                    agent.memory.alertness = meter.alertness;
+                    agent.memory.primary_target = Some(target);
+                }
+                // Give every 4th NPC a fresh stimulus to process in step_8hz.
+                if i % 4 == 1 {
+                    agent.push_stimulus(EnhancedPerceptionStimulus {
+                        target: StableSimId(200_000 + (i % 5) as u64),
+                        target_faction: enemy,
+                        position: [pos[0], pos[1], pos[2] + 8.0],
+                        occluded: false,
+                        stealth: StealthProfile {
+                            weapon_drawn: true,
+                            speed_mps: 3.0,
+                            ..StealthProfile::default()
+                        },
+                        force_suspicious: false,
+                    });
+                }
+                world.spawn((StableSimId((i + 1) as u64), agent));
+            }
+
+            let mut schedule = Schedule::default();
+            if use_s1 {
+                schedule.add_systems(step_enhanced_perception_8hz_bet_s1);
+            } else {
+                schedule.add_systems(step_enhanced_perception_8hz_system);
+            }
+            (world, schedule)
+        }
+
+        fn snapshot_digest(world: &mut World) -> (u64, usize) {
+            let mut h = SimHasher::new();
+            let mut pairs: Vec<(StableSimId, u64)> = world
+                .query::<(&StableSimId, &EnhancedPerceptionAgent)>()
+                .iter(world)
+                .map(|(id, a)| (*id, a.digest()))
+                .collect();
+            pairs.sort_by_key(|(id, _)| *id);
+            for (id, d) in pairs {
+                h.write_u64(id.0);
+                h.write_u64(d);
+            }
+            let sq = world.resource::<SimEventQueue<SquadAlertShared>>();
+            let count = sq.len();
+            h.write_u64(count as u64);
+            for ev in sq.as_slice() {
+                h.write_u64(ev.sender.0);
+                h.write_u64(ev.recipient.0);
+                h.write_u64(ev.target.0);
+                h.write_f32(ev.shared_suspicion);
+                h.write_u64(ev.tick);
+            }
+            (h.finish(), count)
+        }
+
+        for &(n, iters, expected_b0) in &[
+            (200usize, 100usize, B0_DIGEST_200),
+            (500, 40, B0_DIGEST_500),
+            (2000, 10, B0_DIGEST_2000),
+        ] {
+            for &(label, use_s1) in &[("S1_LINEAR", true), ("S2_SPATIAL_CSR", false)] {
+                let (mut verify_w, mut verify_s) = build_world(n, use_s1);
+                verify_s.run(&mut verify_w);
+                let (digest, shared_count) = snapshot_digest(&mut verify_w);
+                assert_eq!(
+                    digest, expected_b0,
+                    "{label} N={n} digest diverged from B0 baseline!"
+                );
+
+                // Cold-scratch apples-to-apples timing (fresh World + Schedule per iter, identical to B0 bench).
+                let mut worlds: Vec<(World, Schedule)> =
+                    (0..iters).map(|_| build_world(n, use_s1)).collect();
+                let t0 = Instant::now();
+                for (w, s) in &mut worlds {
+                    s.run(black_box(w));
+                }
+                let cold_us = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+
+                // Warm-scratch steady-state timing (reusing Local<PerceptionBroadcastScratch> across ticks).
+                let (mut warm_w, mut warm_s) = build_world(n, use_s1);
+                let template_agents: Vec<EnhancedPerceptionAgent> = warm_w
+                    .query::<&EnhancedPerceptionAgent>()
+                    .iter(&warm_w)
+                    .cloned()
+                    .collect();
+                // Prime scratch once
+                warm_s.run(&mut warm_w);
+                let mut warm_total_ns = 0u128;
+                for _ in 0..iters {
+                    for (mut agent, tmpl) in warm_w
+                        .query::<&mut EnhancedPerceptionAgent>()
+                        .iter_mut(&mut warm_w)
+                        .zip(template_agents.iter())
+                    {
+                        *agent = tmpl.clone();
+                    }
+                    warm_w
+                        .resource_mut::<SimEventQueue<PerceptionEvent>>()
+                        .clear();
+                    warm_w
+                        .resource_mut::<SimEventQueue<SquadAlertShared>>()
+                        .clear();
+                    let ts = Instant::now();
+                    warm_s.run(black_box(&mut warm_w));
+                    warm_total_ns += ts.elapsed().as_nanos();
+                }
+                let warm_us = (warm_total_ns as f64) * 1e-3 / iters as f64;
+
+                println!(
+                    "[W12_PERCEPTION_BENCH] {label:14} N={n:4} iters={iters:3} cold={cold_us:8.2} us/step warm={warm_us:8.2} us/step shared={shared_count} digest=0x{digest:016x}"
+                );
+                black_box(digest);
+            }
+        }
     }
 }

@@ -1161,37 +1161,34 @@ pub fn activate_effect_in_world(
         return false;
     };
     let hz = world.resource::<SimClock>().hz.max(1);
-    let schema = world.resource::<SurvivalSchema>().clone();
     let mut outcomes = SimEventQueue::<SimOutcome>::new();
-    let Some(mut effects) = world.get::<ActiveStateEffects>(entity).cloned() else {
-        return false;
-    };
-    let mut ages = world.get::<EffectTickAges>(entity).cloned();
-    let mut recovery = world.get::<RecoveryRngState>(entity).copied();
-    let ok = activate_effect_components(
-        stable_id,
-        effect_id,
-        hz,
-        &schema,
-        &mut effects,
-        ages.as_mut(),
-        recovery.as_mut(),
-        &mut outcomes,
-    );
-    if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
-        *comp = effects;
+    let ok = world.resource_scope::<SurvivalSchema, _>(|world, schema| {
+        let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+            return false;
+        };
+        let Ok((mut effects, mut ages, mut recovery)) = entity_mut.get_components_mut::<(
+            &mut ActiveStateEffects,
+            Option<&mut EffectTickAges>,
+            Option<&mut RecoveryRngState>,
+        )>() else {
+            return false;
+        };
+        activate_effect_components(
+            stable_id,
+            effect_id,
+            hz,
+            &schema,
+            &mut effects,
+            ages.as_deref_mut(),
+            recovery.as_deref_mut(),
+            &mut outcomes,
+        )
+    });
+    if !outcomes.is_empty() {
+        world
+            .resource_mut::<SimEventQueue<SimOutcome>>()
+            .extend(outcomes.drain());
     }
-    if let (Some(mut comp), Some(updated_ages)) = (world.get_mut::<EffectTickAges>(entity), ages) {
-        *comp = updated_ages;
-    }
-    if let (Some(mut comp), Some(updated_rec)) =
-        (world.get_mut::<RecoveryRngState>(entity), recovery)
-    {
-        *comp = updated_rec;
-    }
-    world
-        .resource_mut::<SimEventQueue<SimOutcome>>()
-        .extend(outcomes.drain());
     ok
 }
 
@@ -1208,68 +1205,65 @@ pub fn remove_effect_in_world(
         return Vec::new();
     };
     let hz = world.resource::<SimClock>().hz.max(1);
-    let schema = world.resource::<SurvivalSchema>().clone();
     let mut outcomes = SimEventQueue::<SimOutcome>::new();
-    let Some(mut effects) = world.get::<ActiveStateEffects>(entity).cloned() else {
-        return Vec::new();
-    };
-    let mut ages = world.get::<EffectTickAges>(entity).cloned();
-    let mut recovery = world.get::<RecoveryRngState>(entity).copied();
+    let activated = world.resource_scope::<SurvivalSchema, _>(|world, schema| {
+        let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+            return Vec::new();
+        };
+        let Ok((mut effects, mut ages, mut recovery)) = entity_mut.get_components_mut::<(
+            &mut ActiveStateEffects,
+            Option<&mut EffectTickAges>,
+            Option<&mut RecoveryRngState>,
+        )>() else {
+            return Vec::new();
+        };
 
-    let mut activated = Vec::new();
-    let removed = remove_effect_components(
-        effect_id,
-        &schema,
-        &mut effects,
-        ages.as_mut(),
-        recovery.as_mut(),
-    );
-    if removed && trigger_successors {
-        if let Some(rules) = schema.effect_rules(effect_id) {
-            for &next in &rules.successors {
-                if activate_effect_components(
+        let mut activated = Vec::new();
+        let removed = remove_effect_components(
+            effect_id,
+            &schema,
+            &mut effects,
+            ages.as_deref_mut(),
+            recovery.as_deref_mut(),
+        );
+        if removed && trigger_successors {
+            if let Some(rules) = schema.effect_rules(effect_id) {
+                for &next in &rules.successors {
+                    if activate_effect_components(
+                        stable_id,
+                        next,
+                        hz,
+                        &schema,
+                        &mut effects,
+                        ages.as_deref_mut(),
+                        recovery.as_deref_mut(),
+                        &mut outcomes,
+                    ) {
+                        activated.push(next);
+                    }
+                }
+            } else if let Some(next) = schema.effect(effect_id).and_then(|d| d.successor)
+                && activate_effect_components(
                     stable_id,
                     next,
                     hz,
                     &schema,
                     &mut effects,
-                    ages.as_mut(),
-                    recovery.as_mut(),
+                    ages.as_deref_mut(),
+                    recovery.as_deref_mut(),
                     &mut outcomes,
-                ) {
-                    activated.push(next);
-                }
+                )
+            {
+                activated.push(next);
             }
-        } else if let Some(next) = schema.effect(effect_id).and_then(|d| d.successor)
-            && activate_effect_components(
-                stable_id,
-                next,
-                hz,
-                &schema,
-                &mut effects,
-                ages.as_mut(),
-                recovery.as_mut(),
-                &mut outcomes,
-            )
-        {
-            activated.push(next);
         }
+        activated
+    });
+    if !outcomes.is_empty() {
+        world
+            .resource_mut::<SimEventQueue<SimOutcome>>()
+            .extend(outcomes.drain());
     }
-
-    if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
-        *comp = effects;
-    }
-    if let (Some(mut comp), Some(updated_ages)) = (world.get_mut::<EffectTickAges>(entity), ages) {
-        *comp = updated_ages;
-    }
-    if let (Some(mut comp), Some(updated_rec)) =
-        (world.get_mut::<RecoveryRngState>(entity), recovery)
-    {
-        *comp = updated_rec;
-    }
-    world
-        .resource_mut::<SimEventQueue<SimOutcome>>()
-        .extend(outcomes.drain());
     activated
 }
 
@@ -1300,14 +1294,22 @@ pub fn apply_meter_delta_in_world(
         return (None, Vec::new());
     };
     let hz = world.resource::<SimClock>().hz.max(1);
-    let schema = world.resource::<SurvivalSchema>().clone();
-    let Some(def) = schema.meter(meter) else {
-        return (None, Vec::new());
-    };
     let mut outcomes = SimEventQueue::<SimOutcome>::new();
-    let mut crossings = Vec::new();
-    let new_val = {
-        let Some(mut meters) = world.get_mut::<SurvivalMeters>(entity) else {
+    let result = world.resource_scope::<SurvivalSchema, _>(|world, schema| {
+        let Some(def) = schema.meter(meter) else {
+            return (None, Vec::new());
+        };
+        let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+            return (None, Vec::new());
+        };
+        let Ok((mut meters, mut effects, mut ages, mut recovery)) =
+            entity_mut.get_components_mut::<(
+                &mut SurvivalMeters,
+                Option<&mut ActiveStateEffects>,
+                Option<&mut EffectTickAges>,
+                Option<&mut RecoveryRngState>,
+            )>()
+        else {
             return (None, Vec::new());
         };
         if respect_disabled && meters.is_disabled(meter) {
@@ -1316,6 +1318,7 @@ pub fn apply_meter_delta_in_world(
         let Some(state) = meters.meters.iter_mut().find(|m| m.id == meter) else {
             return (None, Vec::new());
         };
+        let mut crossings = Vec::new();
         let old = state.value;
         state.value = (old + delta).clamp(def.min, def.max);
         let updated = state.value;
@@ -1327,43 +1330,30 @@ pub fn apply_meter_delta_in_world(
             updated,
             &mut crossings,
         );
-        updated
-    };
 
-    let mut activated = Vec::new();
-    if !crossings.is_empty()
-        && let Some(mut effects) = world.get::<ActiveStateEffects>(entity).cloned()
-    {
-        let mut ages = world.get::<EffectTickAges>(entity).cloned();
-        let mut recovery = world.get::<RecoveryRngState>(entity).copied();
-        let mut target = VitalsEffectTarget {
-            entity: stable_id,
-            hz,
-            schema: &schema,
-            effects: &mut effects,
-            ages: ages.as_mut(),
-            recovery: recovery.as_mut(),
-            outcomes: &mut outcomes,
-        };
-        apply_crossings_components(&mut target, &crossings, &mut activated);
-        if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
-            *comp = effects;
-        }
-        if let (Some(mut comp), Some(updated_ages)) =
-            (world.get_mut::<EffectTickAges>(entity), ages)
+        let mut activated = Vec::new();
+        if !crossings.is_empty()
+            && let Some(effs) = effects.as_deref_mut()
         {
-            *comp = updated_ages;
+            let mut target = VitalsEffectTarget {
+                entity: stable_id,
+                hz,
+                schema: &schema,
+                effects: effs,
+                ages: ages.as_deref_mut(),
+                recovery: recovery.as_deref_mut(),
+                outcomes: &mut outcomes,
+            };
+            apply_crossings_components(&mut target, &crossings, &mut activated);
         }
-        if let (Some(mut comp), Some(updated_rec)) =
-            (world.get_mut::<RecoveryRngState>(entity), recovery)
-        {
-            *comp = updated_rec;
-        }
+        (Some(updated), activated)
+    });
+    if !outcomes.is_empty() {
+        world
+            .resource_mut::<SimEventQueue<SimOutcome>>()
+            .extend(outcomes.drain());
     }
-    world
-        .resource_mut::<SimEventQueue<SimOutcome>>()
-        .extend(outcomes.drain());
-    (Some(new_val), activated)
+    result
 }
 
 /// Authoritatively applies a consumable's meter deltas, ended effects, started effects, and resulting
@@ -1379,85 +1369,86 @@ pub fn apply_consumable_in_world(
         return Vec::new();
     };
     let hz = world.resource::<SimClock>().hz.max(1);
-    let schema = world.resource::<SurvivalSchema>().clone();
     let mut outcomes = SimEventQueue::<SimOutcome>::new();
-    let mut crossings = Vec::new();
+    let activated = world.resource_scope::<SurvivalSchema, _>(|world, schema| {
+        let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+            return Vec::new();
+        };
+        let Ok((mut meters, mut effects, mut ages, mut recovery)) =
+            entity_mut.get_components_mut::<(
+                Option<&mut SurvivalMeters>,
+                Option<&mut ActiveStateEffects>,
+                Option<&mut EffectTickAges>,
+                Option<&mut RecoveryRngState>,
+            )>()
+        else {
+            return Vec::new();
+        };
 
-    if let Some(mut meters) = world.get_mut::<SurvivalMeters>(entity) {
-        for &(meter_id, delta) in changes {
-            if let Some(def) = schema.meter(meter_id)
-                && let Some(state) = meters.meters.iter_mut().find(|m| m.id == meter_id)
-            {
-                let old = state.value;
-                state.value = (old + delta).clamp(def.min, def.max);
-                let updated = state.value;
-                check_threshold_edges(stable_id, state, def, &mut outcomes);
-                collect_meter_threshold_crossings(
-                    def,
-                    schema.meter_rules(meter_id),
-                    old,
-                    updated,
-                    &mut crossings,
+        let mut crossings = Vec::new();
+        if let Some(m) = meters.as_deref_mut() {
+            for &(meter_id, delta) in changes {
+                if let Some(def) = schema.meter(meter_id)
+                    && let Some(state) = m.meters.iter_mut().find(|st| st.id == meter_id)
+                {
+                    let old = state.value;
+                    state.value = (old + delta).clamp(def.min, def.max);
+                    let updated = state.value;
+                    check_threshold_edges(stable_id, state, def, &mut outcomes);
+                    collect_meter_threshold_crossings(
+                        def,
+                        schema.meter_rules(meter_id),
+                        old,
+                        updated,
+                        &mut crossings,
+                    );
+                }
+            }
+        }
+
+        let mut activated = Vec::new();
+        if let Some(effs) = effects.as_deref_mut() {
+            for &end_id in end_effects {
+                remove_effect_components(
+                    end_id,
+                    &schema,
+                    effs,
+                    ages.as_deref_mut(),
+                    recovery.as_deref_mut(),
                 );
             }
-        }
-    }
-
-    let mut activated = Vec::new();
-    if let Some(mut effects) = world.get::<ActiveStateEffects>(entity).cloned() {
-        let mut ages = world.get::<EffectTickAges>(entity).cloned();
-        let mut recovery = world.get::<RecoveryRngState>(entity).copied();
-        for &end_id in end_effects {
-            remove_effect_components(
-                end_id,
-                &schema,
-                &mut effects,
-                ages.as_mut(),
-                recovery.as_mut(),
-            );
-        }
-        for &start_id in start_effects {
-            if activate_effect_components(
-                stable_id,
-                start_id,
-                hz,
-                &schema,
-                &mut effects,
-                ages.as_mut(),
-                recovery.as_mut(),
-                &mut outcomes,
-            ) {
-                activated.push(start_id);
+            for &start_id in start_effects {
+                if activate_effect_components(
+                    stable_id,
+                    start_id,
+                    hz,
+                    &schema,
+                    effs,
+                    ages.as_deref_mut(),
+                    recovery.as_deref_mut(),
+                    &mut outcomes,
+                ) {
+                    activated.push(start_id);
+                }
             }
+            let mut target = VitalsEffectTarget {
+                entity: stable_id,
+                hz,
+                schema: &schema,
+                effects: effs,
+                ages: ages.as_deref_mut(),
+                recovery: recovery.as_deref_mut(),
+                outcomes: &mut outcomes,
+            };
+            apply_crossings_components(&mut target, &crossings, &mut activated);
         }
-        let mut target = VitalsEffectTarget {
-            entity: stable_id,
-            hz,
-            schema: &schema,
-            effects: &mut effects,
-            ages: ages.as_mut(),
-            recovery: recovery.as_mut(),
-            outcomes: &mut outcomes,
-        };
-        apply_crossings_components(&mut target, &crossings, &mut activated);
-        if let Some(mut comp) = world.get_mut::<ActiveStateEffects>(entity) {
-            *comp = effects;
-        }
-        if let (Some(mut comp), Some(updated_ages)) =
-            (world.get_mut::<EffectTickAges>(entity), ages)
-        {
-            *comp = updated_ages;
-        }
-        if let (Some(mut comp), Some(updated_rec)) =
-            (world.get_mut::<RecoveryRngState>(entity), recovery)
-        {
-            *comp = updated_rec;
-        }
+        activated
+    });
+    if !outcomes.is_empty() {
+        world
+            .resource_mut::<SimEventQueue<SimOutcome>>()
+            .extend(outcomes.drain());
     }
-
-    world
-        .resource_mut::<SimEventQueue<SimOutcome>>()
-        .extend(outcomes.drain());
     activated
 }
 
@@ -1478,48 +1469,43 @@ pub fn step_vitals_authoritative_in_world(
         clock.advance();
         clock.hz.max(1)
     };
-    let schema = world.resource::<SurvivalSchema>().clone();
     let mut outcomes = SimEventQueue::<SimOutcome>::new();
+    let stepped = world.resource_scope::<SurvivalSchema, _>(|world, schema| {
+        let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+            return None;
+        };
+        let Ok((mut meters, mut effects, mut ages, mut recovery)) =
+            entity_mut.get_components_mut::<(
+                &mut SurvivalMeters,
+                Option<&mut ActiveStateEffects>,
+                Option<&mut EffectTickAges>,
+                Option<&mut RecoveryRngState>,
+            )>()
+        else {
+            return None;
+        };
 
-    let Some(mut meters) = world.get::<SurvivalMeters>(entity).cloned() else {
+        Some(step_entity_vitals_core(
+            stable_id,
+            hz,
+            &schema,
+            &mut meters,
+            effects.as_deref_mut(),
+            ages.as_deref_mut(),
+            recovery.as_deref_mut(),
+            input,
+            &mut outcomes,
+        ))
+    });
+
+    let Some(activated) = stepped else {
         return Vec::new();
     };
-    let mut effects = world.get::<ActiveStateEffects>(entity).cloned();
-    let mut ages = world.get::<EffectTickAges>(entity).cloned();
-    let mut recovery = world.get::<RecoveryRngState>(entity).copied();
-
-    let activated = step_entity_vitals_core(
-        stable_id,
-        hz,
-        &schema,
-        &mut meters,
-        effects.as_mut(),
-        ages.as_mut(),
-        recovery.as_mut(),
-        input,
-        &mut outcomes,
-    );
-
-    if let Some(mut comp) = world.get_mut::<SurvivalMeters>(entity) {
-        *comp = meters;
-    }
-    if let (Some(mut comp), Some(updated_eff)) =
-        (world.get_mut::<ActiveStateEffects>(entity), effects)
-    {
-        *comp = updated_eff;
-    }
-    if let (Some(mut comp), Some(updated_ages)) = (world.get_mut::<EffectTickAges>(entity), ages) {
-        *comp = updated_ages;
-    }
-    if let (Some(mut comp), Some(updated_rec)) =
-        (world.get_mut::<RecoveryRngState>(entity), recovery)
-    {
-        *comp = updated_rec;
-    }
     let mut world_outcomes = world.resource_mut::<SimEventQueue<SimOutcome>>();
     world_outcomes.clear();
-    world_outcomes.extend(outcomes.drain());
-
+    if !outcomes.is_empty() {
+        world_outcomes.extend(outcomes.drain());
+    }
     activated
 }
 
@@ -2646,5 +2632,216 @@ mod tests {
         assert!((0.0..=1.0).contains(&poisoned.fear));
         assert!((0.0..=1.0).contains(&poisoned.arousal));
         assert!((0.0..=1.0).contains(&poisoned.effort));
+    }
+
+    #[test]
+    fn vitals_authoritative_in_world_zero_clone_parity_and_edge_cases() {
+        let mut sim = crate::SimWorld::new(crate::SimConfig::default());
+        let hunger = MeterId(0);
+        let starving = EffectId(10);
+        let weak = EffectId(11);
+        {
+            let mut schema = sim.world_mut().resource_mut::<SurvivalSchema>();
+            schema.register_meter(MeterDef {
+                id: hunger,
+                min: 0.0,
+                max: 100.0,
+                initial: 25.0,
+                rate_per_sec: -1.0,
+                low_threshold: Some(20.0),
+                high_threshold: None,
+            });
+            schema.register_meter_rules(
+                hunger,
+                MeterRules {
+                    drain: 1.0,
+                    regen: 0.0,
+                    default_drains: true,
+                    low_effect: Some(starving),
+                    zero_effect: None,
+                },
+            );
+            schema.register_effect(StateEffectDef {
+                id: starving,
+                duration_secs: 1.0,
+                pulse_interval_secs: None,
+                pulse_meter: None,
+                pulse_delta: 0.0,
+                cancels: vec![],
+                successor: Some(weak),
+            });
+            schema.register_effect(StateEffectDef {
+                id: weak,
+                duration_secs: 5.0,
+                pulse_interval_secs: None,
+                pulse_meter: None,
+                pulse_delta: 0.0,
+                cancels: vec![],
+                successor: None,
+            });
+        }
+
+        // Missing entity / missing SurvivalMeters must leave prior outcomes intact.
+        sim.world_mut()
+            .resource_mut::<SimEventQueue<SimOutcome>>()
+            .push(SimOutcome::HealthZero {
+                entity: StableSimId(999),
+            });
+        let bare = sim.spawn_sim_entity(ActiveStateEffects::default());
+        let input = VitalsTickInput {
+            forced_drain: None,
+            pulse_meter: None,
+            external_pulse_delta: 0.0,
+            negative_pulse_scale: 1.0,
+            effect_deadlines: &[],
+        };
+        assert!(step_vitals_authoritative_in_world(sim.world_mut(), bare, &input).is_empty());
+        assert_eq!(
+            sim.world().resource::<SimEventQueue<SimOutcome>>().len(),
+            1,
+            "entity missing SurvivalMeters must not clear prior outcomes"
+        );
+
+        let meters = SurvivalMeters::from_schema(sim.world().resource::<SurvivalSchema>());
+        let actor = sim.spawn_sim_entity((
+            meters,
+            ActiveStateEffects::default(),
+            EffectTickAges::default(),
+            RecoveryRngState::default(),
+        ));
+
+        // Drop hunger across low threshold -> activates `starving`.
+        let (new_v, act) =
+            apply_meter_delta_in_world(sim.world_mut(), actor, hunger, -10.0, true);
+        assert_eq!(new_v, Some(15.0));
+        assert_eq!(act, vec![starving]);
+        assert!(sim.world().contains_resource::<SurvivalSchema>());
+
+        // Remove with successors -> activates `weak`.
+        let succ = remove_effect_in_world(sim.world_mut(), actor, starving, true);
+        assert_eq!(succ, vec![weak]);
+
+        // Consumable restores hunger (crossing above low_threshold) & clears `weak`.
+        let cons_act = apply_consumable_in_world(
+            sim.world_mut(),
+            actor,
+            &[(hunger, 40.0)],
+            &[weak],
+            &[],
+        );
+        assert!(cons_act.is_empty());
+
+        // Activate `starving` directly and step 120 ticks (1.0s) so it expires naturally into `weak`.
+        assert!(activate_effect_in_world(sim.world_mut(), actor, starving));
+        let mut saw_weak = false;
+        for _ in 0..120 {
+            let a = step_vitals_authoritative_in_world(sim.world_mut(), actor, &input);
+            if a.contains(&weak) {
+                saw_weak = true;
+            }
+        }
+        assert!(saw_weak, "expected natural expiry successor activation");
+        assert!(sim.world().contains_resource::<SurvivalSchema>());
+    }
+
+    #[test]
+    #[ignore = "manual release perf benchmark for Wave 12 vitals clone elimination"]
+    fn bench_w12_vitals_authoritative_in_world() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let mut sim = crate::SimWorld::new(crate::SimConfig::default());
+        {
+            let mut schema = sim.world_mut().resource_mut::<SurvivalSchema>();
+            for i in 0..8u32 {
+                let id = MeterId(i);
+                schema.register_meter(MeterDef {
+                    id,
+                    min: 0.0,
+                    max: 100.0,
+                    initial: 80.0,
+                    rate_per_sec: -0.05,
+                    low_threshold: Some(20.0),
+                    high_threshold: Some(90.0),
+                });
+                schema.register_meter_rules(
+                    id,
+                    MeterRules {
+                        drain: 0.05,
+                        regen: 0.02,
+                        default_drains: i < 4,
+                        low_effect: Some(EffectId(i)),
+                        zero_effect: Some(EffectId(i + 8)),
+                    },
+                );
+            }
+            for i in 0..16u32 {
+                let eff = EffectId(i);
+                schema.register_effect(StateEffectDef {
+                    id: eff,
+                    duration_secs: 600.0,
+                    pulse_interval_secs: Some(5.0),
+                    pulse_meter: Some(MeterId(i % 8)),
+                    pulse_delta: -0.25,
+                    cancels: vec![],
+                    successor: if i < 8 { Some(EffectId(i + 8)) } else { None },
+                });
+                schema.register_effect_rules(
+                    eff,
+                    EffectRules {
+                        speed_multiplier: 1.0,
+                        rate_modifiers: vec![(MeterId(i % 8), 0.1, 0.0)],
+                        pulses: vec![(5.0, -0.25)],
+                        successors: if i < 8 { vec![EffectId(i + 8)] } else { vec![] },
+                    },
+                );
+            }
+        }
+        let meters = SurvivalMeters::from_schema(sim.world().resource::<SurvivalSchema>());
+        let actor = sim.spawn_sim_entity((
+            meters,
+            ActiveStateEffects::default(),
+            EffectTickAges::default(),
+            RecoveryRngState::default(),
+        ));
+        assert!(activate_effect_in_world(sim.world_mut(), actor, EffectId(0)));
+        assert!(activate_effect_in_world(sim.world_mut(), actor, EffectId(1)));
+        assert!(activate_effect_in_world(sim.world_mut(), actor, EffectId(2)));
+
+        let input = VitalsTickInput {
+            forced_drain: None,
+            pulse_meter: Some(MeterId(0)),
+            external_pulse_delta: 0.0,
+            negative_pulse_scale: 1.0,
+            effect_deadlines: &[],
+        };
+
+        let ticks = 50_000usize;
+        // Warmup
+        for _ in 0..1_000 {
+            black_box(step_vitals_authoritative_in_world(
+                sim.world_mut(),
+                actor,
+                &input,
+            ));
+        }
+
+        let t0 = Instant::now();
+        let mut activated_total = 0usize;
+        for _ in 0..ticks {
+            let act = step_vitals_authoritative_in_world(
+                black_box(sim.world_mut()),
+                actor,
+                black_box(&input),
+            );
+            activated_total += act.len();
+        }
+        let elapsed = t0.elapsed();
+        let ns_per_tick = elapsed.as_secs_f64() * 1e9 / ticks as f64;
+        let tps = ticks as f64 / elapsed.as_secs_f64();
+        let digest = sim.digest();
+        println!(
+            "[W12_VITALS_BENCH] ticks={ticks} avg={ns_per_tick:8.1} ns/tick tps={tps:10.0} activated={activated_total} digest=0x{digest:016x}"
+        );
     }
 }

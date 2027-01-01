@@ -401,6 +401,7 @@ type SimBuildingCmdParams = (
     Res<'static, BuildingSnapConfig>,
     Res<'static, StringInterner>,
     Res<'static, SimItemCatalog>,
+    Local<'static, building::BuildingPieceIndexCache>,
     Query<
         'static,
         'static,
@@ -685,6 +686,7 @@ impl SimCoreRunners {
                         snap_config,
                         interner,
                         item_catalog,
+                        piece_cache,
                         structures,
                         inventories,
                     )| {
@@ -698,6 +700,7 @@ impl SimCoreRunners {
                             snap_config,
                             interner,
                             item_catalog,
+                            piece_cache,
                             structures,
                             inventories,
                         );
@@ -946,6 +949,7 @@ type AdvPerceptionParams = (
     Res<'static, social_economy::FactionMatrix>,
     ResMut<'static, SimEventQueue<social_economy::PerceptionEvent>>,
     ResMut<'static, SimEventQueue<npc_society::SquadAlertShared>>,
+    Local<'static, npc_society::PerceptionBroadcastScratch>,
     Query<
         'static,
         'static,
@@ -1203,12 +1207,13 @@ impl SimAdvancedRunners {
         self.perception
             .run_deferred_manual(
                 world,
-                |(clock, factions, perception_events, squad_events, observers)| {
+                |(clock, factions, perception_events, squad_events, scratch, observers)| {
                     npc_society::step_enhanced_perception_8hz_system(
                         clock,
                         factions,
                         perception_events,
                         squad_events,
+                        scratch,
                         observers,
                     );
                 },

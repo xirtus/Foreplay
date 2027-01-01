@@ -1,6 +1,8 @@
 //! Headless pure-math building snap & placement solver atop `foreplay_rpg::building_survival::BuildGridGraph`.
 
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource};
+use std::collections::HashMap;
+
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Query, Res, ResMut, Resource};
 use bevy_math::Vec3;
 pub use foreplay_rpg::building_survival::{
     BuildGridGraph, BuildMaterial, BuildPieceKind, BuildPiecePlacement, BuildingSurvivalError,
@@ -165,6 +167,64 @@ fn find_inv_entity(
         .map(|(e, _, _, _)| e)
 }
 
+/// Reusable self-healing `piece_id -> Entity` index eliminating `O(C * S)` ECS scans on
+/// building rotations and multi-piece cascade collapses.
+#[derive(Debug, Default)]
+pub struct BuildingPieceIndexCache {
+    by_piece_id: HashMap<u64, Entity>,
+}
+
+fn rebuild_piece_cache(
+    cache: &mut BuildingPieceIndexCache,
+    structures: &Query<(
+        Entity,
+        &StableSimId,
+        &mut PlacedStructure,
+        Option<&CraftingQueue>,
+    )>,
+) {
+    cache.by_piece_id.clear();
+    let (lower, _) = structures.iter().size_hint();
+    if cache.by_piece_id.capacity() < lower {
+        cache.by_piece_id.reserve(lower - cache.by_piece_id.len());
+    }
+    for (entity, _, placed, _) in structures.iter() {
+        cache.by_piece_id.insert(placed.piece_id, entity);
+    }
+}
+
+fn resolve_piece_entity(
+    piece_id: u64,
+    cache: &mut BuildingPieceIndexCache,
+    rebuilt_this_tick: &mut bool,
+    structures: &Query<(
+        Entity,
+        &StableSimId,
+        &mut PlacedStructure,
+        Option<&CraftingQueue>,
+    )>,
+) -> Option<Entity> {
+    if let Some(&entity) = cache.by_piece_id.get(&piece_id)
+        && structures
+            .get(entity)
+            .is_ok_and(|(_, _, p, _)| p.piece_id == piece_id)
+    {
+        return Some(entity);
+    }
+    if !*rebuilt_this_tick {
+        rebuild_piece_cache(cache, structures);
+        *rebuilt_this_tick = true;
+        if let Some(&entity) = cache.by_piece_id.get(&piece_id)
+            && structures
+                .get(entity)
+                .is_ok_and(|(_, _, p, _)| p.piece_id == piece_id)
+        {
+            return Some(entity);
+        }
+    }
+    None
+}
+
 /// `SimPhase::Building` system: validates slope/overlap/stability and applies [`BuildCmd`]s.
 #[allow(clippy::too_many_arguments)]
 pub fn process_building_commands(
@@ -177,6 +237,7 @@ pub fn process_building_commands(
     snap_config: Res<BuildingSnapConfig>,
     interner: Res<StringInterner>,
     item_catalog: Res<SimItemCatalog>,
+    mut piece_cache: Local<BuildingPieceIndexCache>,
     mut structures: Query<(
         Entity,
         &StableSimId,
@@ -188,6 +249,9 @@ pub fn process_building_commands(
     if cmd_queue.is_empty() {
         return;
     }
+
+    let mut rebuilt_this_tick = false;
+    let mut to_despawn: Vec<(u64, Entity, StableSimId)> = Vec::new();
 
     for cmd in cmd_queue.drain() {
         match cmd {
@@ -241,6 +305,7 @@ pub fn process_building_commands(
                             ))
                             .id();
                         index.register(stable_id, entity);
+                        piece_cache.by_piece_id.insert(piece_id, entity);
                         outcomes.push(SimOutcome::StructurePlaced {
                             piece_id,
                             entity: stable_id,
@@ -272,11 +337,14 @@ pub fn process_building_commands(
                     });
                     continue;
                 }
-                for (_, _, mut placed, _) in &mut structures {
-                    if placed.piece_id == piece_id {
-                        placed.facing = new_facing;
-                        break;
-                    }
+                if let Some(entity) = resolve_piece_entity(
+                    piece_id,
+                    &mut piece_cache,
+                    &mut rebuilt_this_tick,
+                    &structures,
+                ) && let Ok((_, _, mut placed, _)) = structures.get_mut(entity)
+                {
+                    placed.facing = new_facing;
                 }
                 outcomes.push(SimOutcome::StructureRotated {
                     piece_id,
@@ -288,11 +356,19 @@ pub fn process_building_commands(
                 match preview_graph.destroy_piece(piece_id) {
                     Ok(report) => {
                         // Refuse dismantle if the target or any cascade-collapsed piece is a live
-                        // crafting station or non-empty container.
+                        // crafting station or non-empty container. Resolve each collapsed piece
+                        // in O(1) via `piece_cache` (self-healing once per batch on cache miss)
+                        // and stash `(piece_id, entity, stable_id)` to avoid a second lookup pass.
+                        to_despawn.clear();
                         let mut live_blocked = None;
                         for collapsed in &report.collapsed_pieces {
-                            if let Some((struct_entity, _, _, queue_opt)) =
-                                structures.iter().find(|(_, _, p, _)| p.piece_id == collapsed.id)
+                            if let Some(struct_entity) = resolve_piece_entity(
+                                collapsed.id,
+                                &mut piece_cache,
+                                &mut rebuilt_this_tick,
+                                &structures,
+                            ) && let Ok((_, &stable_id, _, queue_opt)) =
+                                structures.get(struct_entity)
                             {
                                 let has_active_queue = queue_opt.is_some_and(|q| !q.is_empty());
                                 let has_stored_items = inventories.get(struct_entity).is_ok_and(
@@ -304,6 +380,7 @@ pub fn process_building_commands(
                                     live_blocked = Some(collapsed.id);
                                     break;
                                 }
+                                to_despawn.push((collapsed.id, struct_entity, stable_id));
                             }
                         }
                         if let Some(blocked_id) = live_blocked {
@@ -344,14 +421,10 @@ pub fn process_building_commands(
 
                         *graph = preview_graph;
                         let collapsed_count = report.collapsed_pieces.len();
-                        for collapsed in &report.collapsed_pieces {
-                            for (entity, &stable_id, placed, _) in &structures {
-                                if placed.piece_id == collapsed.id {
-                                    index.unregister(stable_id);
-                                    commands.entity(entity).despawn();
-                                    break;
-                                }
-                            }
+                        for (pid, entity, stable_id) in to_despawn.drain(..) {
+                            piece_cache.by_piece_id.remove(&pid);
+                            index.unregister(stable_id);
+                            commands.entity(entity).despawn();
                         }
                         if let (Some(actor_entity), Some(staged)) = (actor_entity_opt, staged_inv)
                             && let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(actor_entity)
@@ -591,5 +664,328 @@ mod tests {
         assert_eq!(wood_dirty, 3);
         assert_eq!(changed_clean, 1);
         assert_eq!(changed_dirty, 0);
+    }
+
+    #[test]
+    fn multi_piece_collapse_index_parity_live_block_and_fallback() {
+        let mut world = SimWorld::new(SimConfig::default());
+        let (metal, bp) = {
+            let mut interner = world.world_mut().resource_mut::<StringInterner>();
+            (
+                interner.intern_item("metal_ingot"),
+                interner.intern_blueprint("metal_piece"),
+            )
+        };
+        world
+            .world_mut()
+            .resource_mut::<SimItemCatalog>()
+            .register(SimItemDef {
+                id: metal,
+                max_stack: 100_000,
+                weight: 0.01,
+                equip_slot: None,
+            });
+        let player = world.spawn_sim_entity(SimInventory::new(64, 100_000.0));
+
+        // 1. Place grounded foundation + 20-piece supported structure via BuildCmd::Place.
+        world.push_build_cmd(BuildCmd::Place {
+            actor: player,
+            blueprint: bp,
+            kind: BuildPieceKind::Foundation,
+            material: BuildMaterial::Metal,
+            slot: SnapSlot::floor(0, 0, 0),
+            facing: CardinalDir::North,
+            is_grounded: true,
+            world_pos: Vec3::ZERO,
+        });
+        world.step_tick();
+        let root_id = match world.outcomes().first() {
+            Some(SimOutcome::StructurePlaced { piece_id, .. }) => *piece_id,
+            other => panic!("expected root StructurePlaced, got {other:?}"),
+        };
+
+        world.push_build_cmd(BuildCmd::Place {
+            actor: player,
+            blueprint: bp,
+            kind: BuildPieceKind::Pillar,
+            material: BuildMaterial::Metal,
+            slot: SnapSlot::CenterPillar(GridCoord::new(0, 0, 0)),
+            facing: CardinalDir::North,
+            is_grounded: false,
+            world_pos: Vec3::ZERO,
+        });
+        world.step_tick();
+
+        let mut leaf_entity = None;
+        for r in 0i32..=2 {
+            for dx in -r..=r {
+                for dz in -r..=r {
+                    if dx.abs() + dz.abs() != r {
+                        continue;
+                    }
+                    world.push_build_cmd(BuildCmd::Place {
+                        actor: player,
+                        blueprint: bp,
+                        kind: BuildPieceKind::FloorCeiling,
+                        material: BuildMaterial::Metal,
+                        slot: SnapSlot::floor(dx, 1, dz),
+                        facing: CardinalDir::North,
+                        is_grounded: false,
+                        world_pos: Vec3::new(dx as f32 * 4.0, 3.0, dz as f32 * 4.0),
+                    });
+                }
+            }
+            world.step_tick();
+            if let Some(SimOutcome::StructurePlaced { entity, .. }) = world.outcomes().last() {
+                leaf_entity = world.entity_of(*entity);
+            }
+        }
+        let expected_pieces = world.world().resource::<BuildGridGraph>().piece_count();
+        assert_eq!(expected_pieces, 15);
+
+        // 2. Attach a non-empty inventory to a cascade leaf -> dismantle of root MUST reject atomically!
+        let leaf_ent = leaf_entity.expect("leaf entity present");
+        let mut container_inv = SimInventory::new(4, 100.0);
+        container_inv
+            .add(metal, 5, world.world().resource::<SimItemCatalog>())
+            .unwrap();
+        world
+            .world_mut()
+            .entity_mut(leaf_ent)
+            .insert(container_inv);
+
+        world.push_build_cmd(BuildCmd::Dismantle {
+            actor: player,
+            piece_id: root_id,
+        });
+        world.step_tick();
+        assert!(matches!(
+            world.outcomes().first(),
+            Some(SimOutcome::CommandRejected {
+                error: SimError::Building(_)
+            })
+        ));
+        assert_eq!(
+            world.world().resource::<BuildGridGraph>().piece_count(),
+            expected_pieces,
+            "blocked dismantle must not mutate BuildGridGraph"
+        );
+
+        // 3. Rotate root piece via index cache -> ECS PlacedStructure.facing matches graph.
+        world.push_build_cmd(BuildCmd::Rotate {
+            piece_id: root_id,
+            clockwise: true,
+        });
+        world.step_tick();
+        let root_facing = world
+            .world_mut()
+            .query::<&PlacedStructure>()
+            .iter(world.world())
+            .find(|p| p.piece_id == root_id)
+            .expect("root PlacedStructure exists")
+            .facing;
+        assert_eq!(root_facing, CardinalDir::East);
+
+        // 4. Empty the leaf container, then dismantle root -> all 15 pieces collapse & despawn!
+        world
+            .world_mut()
+            .entity_mut(leaf_ent)
+            .get_mut::<SimInventory>()
+            .unwrap()
+            .slots
+            .clear();
+        world.push_build_cmd(BuildCmd::Dismantle {
+            actor: player,
+            piece_id: root_id,
+        });
+        world.step_tick();
+        assert!(matches!(
+            world.outcomes().first(),
+            Some(SimOutcome::StructureDismantled {
+                piece_id,
+                collapsed_count: 15
+            }) if *piece_id == root_id
+        ));
+        assert_eq!(world.world().resource::<BuildGridGraph>().piece_count(), 0);
+        assert_eq!(
+            world
+                .world_mut()
+                .query::<&PlacedStructure>()
+                .iter(world.world())
+                .count(),
+            0
+        );
+
+        // 5. Self-healing cache fallback: manually place in graph & spawn PlacedStructure outside BuildCmd::Place.
+        let manual_pid = world
+            .world_mut()
+            .resource_mut::<BuildGridGraph>()
+            .place_piece(BuildPiecePlacement::new(
+                BuildPieceKind::Foundation,
+                BuildMaterial::Metal,
+                SnapSlot::floor(5, 0, 5),
+                true,
+            ))
+            .unwrap();
+        let manual_sid = world.spawn_sim_entity(PlacedStructure {
+            piece_id: manual_pid,
+            blueprint: bp,
+            kind: BuildPieceKind::Foundation,
+            material: BuildMaterial::Metal,
+            slot: SnapSlot::floor(5, 0, 5),
+            facing: CardinalDir::North,
+        });
+        world.push_build_cmd(BuildCmd::Dismantle {
+            actor: player,
+            piece_id: manual_pid,
+        });
+        world.step_tick();
+        assert!(matches!(
+            world.outcomes().first(),
+            Some(SimOutcome::StructureDismantled {
+                piece_id,
+                collapsed_count: 1
+            }) if *piece_id == manual_pid
+        ));
+        assert!(world.entity_of(manual_sid).is_none());
+        assert_eq!(
+            world
+                .world_mut()
+                .query::<&PlacedStructure>()
+                .iter(world.world())
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    #[ignore = "manual release perf benchmark for Wave 12 building 500-piece collapse"]
+    fn bench_w12_building_500_piece_collapse() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        fn build_500_piece_world() -> (SimWorld, StableSimId, u64) {
+            let mut world = SimWorld::new(SimConfig::default());
+            let (metal, bp) = {
+                let mut interner = world.world_mut().resource_mut::<StringInterner>();
+                (
+                    interner.intern_item("metal_ingot"),
+                    interner.intern_blueprint("metal_piece"),
+                )
+            };
+            world
+                .world_mut()
+                .resource_mut::<SimItemCatalog>()
+                .register(SimItemDef {
+                    id: metal,
+                    max_stack: 100_000,
+                    weight: 0.01,
+                    equip_slot: None,
+                });
+            let player = world.spawn_sim_entity(SimInventory::new(64, 100_000.0));
+
+            // Grounded root foundation at (0, 0, 0).
+            world.push_build_cmd(BuildCmd::Place {
+                actor: player,
+                blueprint: bp,
+                kind: BuildPieceKind::Foundation,
+                material: BuildMaterial::Metal,
+                slot: SnapSlot::floor(0, 0, 0),
+                facing: CardinalDir::North,
+                is_grounded: true,
+                world_pos: Vec3::ZERO,
+            });
+            world.step_tick();
+            let root_id = match world.outcomes().first() {
+                Some(SimOutcome::StructurePlaced { piece_id, .. }) => *piece_id,
+                other => panic!("expected root StructurePlaced, got {other:?}"),
+            };
+
+            // Build a 499-piece canopy supported strictly through (0, 0, 0):
+            // Center pillars y=0..=4 (5 pieces) + horizontal FloorCeiling diamond at each y=1..=5
+            // within Manhattan radius 6 (1 + 4*(1+2+3+4+5+6) = 85 per story -> 5*85 = 425) + walls on y=1..=2.
+            let mut placed = 1usize;
+            for y in 0..=4 {
+                if placed >= 500 {
+                    break;
+                }
+                world.push_build_cmd(BuildCmd::Place {
+                    actor: player,
+                    blueprint: bp,
+                    kind: BuildPieceKind::Pillar,
+                    material: BuildMaterial::Metal,
+                    slot: SnapSlot::CenterPillar(GridCoord::new(0, y, 0)),
+                    facing: CardinalDir::North,
+                    is_grounded: false,
+                    world_pos: Vec3::new(0.0, y as f32 * 3.0, 0.0),
+                });
+                placed += 1;
+            }
+            world.step_tick();
+
+            // Place concentric rings of FloorCeilings on stories y=1..=5 (all supported via center pillar at (0,y-1,0)).
+            for y in 1i32..=5 {
+                let max_r: i32 = 10 - y; // Metal loses 0.08/hop, so total hops (y + r) <= 10 => stability >= 0.20 > 0.05!
+                for r in 0i32..=max_r {
+                    for dx in -r..=r {
+                        for dz in -r..=r {
+                            if dx.abs() + dz.abs() != r {
+                                continue;
+                            }
+                            if placed >= 500 {
+                                break;
+                            }
+                            world.push_build_cmd(BuildCmd::Place {
+                                actor: player,
+                                blueprint: bp,
+                                kind: BuildPieceKind::FloorCeiling,
+                                material: BuildMaterial::Metal,
+                                slot: SnapSlot::floor(dx, y, dz),
+                                facing: CardinalDir::North,
+                                is_grounded: false,
+                                world_pos: Vec3::new(dx as f32 * 4.0, y as f32 * 3.0, dz as f32 * 4.0),
+                            });
+                            placed += 1;
+                        }
+                    }
+                    world.step_tick();
+                }
+            }
+
+            let count = world.world().resource::<BuildGridGraph>().piece_count();
+            assert_eq!(count, 500, "expected 500 placed pieces, got {count}");
+            (world, player, root_id)
+        }
+
+        let iters = 20usize;
+        let mut worlds: Vec<(SimWorld, StableSimId, u64)> =
+            (0..iters).map(|_| build_500_piece_world()).collect();
+
+        let mut last_digest = 0u64;
+        let t0 = Instant::now();
+        for (w, player, root_id) in &mut worlds {
+            w.push_build_cmd(BuildCmd::Dismantle {
+                actor: *player,
+                piece_id: *root_id,
+            });
+            w.step_tick();
+            black_box(w.outcomes());
+        }
+        let elapsed = t0.elapsed();
+        for (w, _, root_id) in &mut worlds {
+            assert_eq!(w.world().resource::<BuildGridGraph>().piece_count(), 0);
+            assert!(matches!(
+                w.outcomes().first(),
+                Some(SimOutcome::StructureDismantled {
+                    piece_id,
+                    collapsed_count: 500
+                }) if *piece_id == *root_id
+            ));
+            last_digest = w.digest();
+        }
+        let us_per_collapse = elapsed.as_secs_f64() * 1e6 / iters as f64;
+        println!(
+            "[W12_BUILDING_BENCH] pieces=500 iters={iters} avg={us_per_collapse:9.2} us/collapse digest=0x{last_digest:016x}"
+        );
     }
 }
