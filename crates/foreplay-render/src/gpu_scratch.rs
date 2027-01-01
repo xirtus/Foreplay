@@ -747,8 +747,11 @@ impl AsyncReadbackHandle {
     #[must_use]
     pub fn start(buffer: wgpu::Buffer, byte_len: usize) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
+        let buf_for_cb = buffer.clone();
         buffer.slice(..).map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
+            if let Err(std::sync::mpsc::SendError(Ok(()))) = tx.send(res) {
+                buf_for_cb.unmap();
+            }
         });
         Self {
             buffer,
@@ -2308,5 +2311,27 @@ mod tests {
             got_cb.as_deref(),
             Some(bytemuck::cast_slice::<u32, u8>(&expected))
         );
+
+        // 3. Dropping a pending AsyncReadbackHandle on a cloned staging buffer must unmap
+        //    automatically once map_async fires so the staging buffer can be reused cleanly.
+        let staging_reuse = create_readback_buffer(device, "async_rb_reuse", 16);
+        let mut enc_drop = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("async_rb_drop_copy"),
+        });
+        enc_drop.copy_buffer_to_buffer(&src, 0, &staging_reuse, 0, 16);
+        queue.submit(Some(enc_drop.finish()));
+        let abandoned = AsyncReadbackHandle::start(staging_reuse.clone(), 16);
+        drop(abandoned);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+        // Staging buffer must now be Idle and reusable for another copy + readback.
+        let mut enc_reuse = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("async_rb_reuse_copy"),
+        });
+        enc_reuse.copy_buffer_to_buffer(&src, 0, &staging_reuse, 0, 16);
+        queue.submit(Some(enc_reuse.finish()));
+        let reused = read_mapped_pod::<Aligned16>(device, &staging_reuse, 1)
+            .expect("reused staging buffer after dropped AsyncReadbackHandle");
+        assert_eq!(reused, vec![Aligned16(expected)]);
     }
 }
