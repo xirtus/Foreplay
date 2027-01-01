@@ -126,17 +126,23 @@ MAX_DUAL_GRU_LAYERS = 8
 MAX_DUAL_MLP_SIZES = 16
 MAX_DUAL_MLP_HIDDEN = 4096
 
+# FPINST04..08 and FPINST5H..8H share `parse_fpinst_with_schema` in
+# `origin/master:crates/foreplay-motion/src/flow_engine/flat_mlp.rs:1683`,
+# which enforces `SCRATCH_CAP = 512` (line 31) for every layer dimension.
+# `MAX_DUAL_MLP_HIDDEN = 4096` applies only to FPINST10/FPINSTAH.
+FPINST_05_08_MAX_WIDTH = SCRATCH_CAP
+
 FPINST_MLP_SPECS: dict[bytes, tuple[int, bool, bool, int]] = {
     # magic: (expected_in_dim, is_f16, enforces_style_cache_cap, max_layer_dim)
     b"FPINST04": (18, False, True, SCRATCH_CAP),
-    b"FPINST05": (76, False, False, MAX_DUAL_MLP_HIDDEN),
-    b"FPINST5H": (76, True, False, MAX_DUAL_MLP_HIDDEN),
-    b"FPINST06": (80, False, False, MAX_DUAL_MLP_HIDDEN),
-    b"FPINST6H": (80, True, False, MAX_DUAL_MLP_HIDDEN),
-    b"FPINST07": (92, False, False, MAX_DUAL_MLP_HIDDEN),
-    b"FPINST7H": (92, True, False, MAX_DUAL_MLP_HIDDEN),
-    b"FPINST08": (96, False, False, MAX_DUAL_MLP_HIDDEN),
-    b"FPINST8H": (96, True, False, MAX_DUAL_MLP_HIDDEN),
+    b"FPINST05": (76, False, False, FPINST_05_08_MAX_WIDTH),
+    b"FPINST5H": (76, True, False, FPINST_05_08_MAX_WIDTH),
+    b"FPINST06": (80, False, False, FPINST_05_08_MAX_WIDTH),
+    b"FPINST6H": (80, True, False, FPINST_05_08_MAX_WIDTH),
+    b"FPINST07": (92, False, False, FPINST_05_08_MAX_WIDTH),
+    b"FPINST7H": (92, True, False, FPINST_05_08_MAX_WIDTH),
+    b"FPINST08": (96, False, False, FPINST_05_08_MAX_WIDTH),
+    b"FPINST8H": (96, True, False, FPINST_05_08_MAX_WIDTH),
 }
 
 FPCSPL48_MAGIC = b"FPCSPL48"
@@ -764,16 +770,24 @@ def _default_enabled_deps(features: dict[str, Any]) -> set[str]:
     return enabled_deps
 
 
-def _extract_crate_deps(manifest: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
+def _extract_crate_deps(
+    manifest: dict[str, Any],
+    workspace_deps: dict[str, Any] | None = None,
+) -> list[tuple[str, str, str, bool]]:
     """Return list of (section, dep_key, target_pkg_name, optional)."""
     results: list[tuple[str, str, str, bool]] = []
+    ws_deps = workspace_deps or {}
 
     def collect_table(section_name: str, table: Any) -> None:
         if not isinstance(table, dict):
             return
         for dep_key, spec in table.items():
             if isinstance(spec, dict):
-                pkg = str(spec.get("package", dep_key))
+                ws_spec = ws_deps.get(dep_key) if spec.get("workspace") else None
+                if isinstance(ws_spec, dict):
+                    pkg = str(spec.get("package") or ws_spec.get("package") or dep_key)
+                else:
+                    pkg = str(spec.get("package", dep_key))
                 opt = bool(spec.get("optional", False))
             else:
                 pkg = str(dep_key)
@@ -815,15 +829,29 @@ def check_license_firewall(
         return CheckResult(name="license_firewall", passed=False, findings=findings)
 
     workspace_license = ""
+    workspace_deps: dict[str, Any] = {}
     root_toml = repo / "Cargo.toml"
     if root_toml.is_file():
         try:
             root_data = load_toml_file(root_toml, use_fallback=use_toml_fallback)
-            ws_pkg = (root_data.get("workspace") or {}).get("package") or {}
-            if isinstance(ws_pkg, dict) and isinstance(ws_pkg.get("license"), str):
-                workspace_license = ws_pkg["license"]
-        except Exception:
-            pass
+            ws = root_data.get("workspace")
+            if isinstance(ws, dict):
+                ws_pkg = ws.get("package")
+                if isinstance(ws_pkg, dict) and isinstance(ws_pkg.get("license"), str):
+                    workspace_license = ws_pkg["license"]
+                ws_d = ws.get("dependencies")
+                if isinstance(ws_d, dict):
+                    workspace_deps = ws_d
+        except Exception as exc:
+            findings.append(
+                Finding(
+                    check="license_firewall",
+                    severity="error",
+                    code="toml_parse_error",
+                    message=f"failed to parse workspace root {root_toml}: {exc}",
+                    location=str(root_toml),
+                )
+            )
 
     manifests: dict[str, tuple[Path, dict[str, Any], str]] = {}
     for cargo_path in sorted(crates_dir.glob("*/Cargo.toml")):
@@ -880,7 +908,7 @@ def check_license_firewall(
     for crate_name, (path, data, _lic) in sorted(manifests.items()):
         features = data.get("features")
         default_enabled = _default_enabled_deps(features) if isinstance(features, dict) else set()
-        deps = _extract_crate_deps(data)
+        deps = _extract_crate_deps(data, workspace_deps)
         active_edges: list[tuple[str, str]] = []
 
         is_mpl = crate_name in mpl_crates
@@ -975,7 +1003,9 @@ def check_license_firewall(
 # ---------------------------------------------------------------------------
 
 _FORBIDDEN_MACRO_RE = re.compile(r"\b(todo|unimplemented|dbg)!\s*\(")
-_RAW_GLTF_RE = re.compile(r"\b(?:Glb|Gltf)::from_slice(?:_without_validation)?\s*\(")
+_RAW_GLTF_RE = re.compile(
+    r"\b(?:(?:Glb|Gltf)::from_slice(?:_without_validation)?|Gltf::open)\s*\("
+)
 _UNSAFE_BLOCK_RE = re.compile(r"\bunsafe\s*\{")
 _UNSAFE_FN_RE = re.compile(
     r"\bunsafe\s+(?:(?:async|const)\s+)?(?:extern\s+(?:\"[^\"]*\"\s+)?)?fn\b"
@@ -995,17 +1025,27 @@ def _is_test_rust_path(rel_path: str) -> bool:
     return name == "tests.rs" or name.endswith("_test.rs") or name.endswith("_tests.rs")
 
 
-def _strip_rust_comments_and_strings(line: str, in_block_comment: bool = False) -> tuple[str, bool]:
-    """Strip Rust comments and string/char literal bodies while preserving code tokens."""
+def _strip_rust_comments_and_strings(
+    line: str,
+    block_comment_depth: int = 0,
+) -> tuple[str, int]:
+    """Strip Rust comments and string/char literal bodies while preserving code tokens.
+
+    Tracks nested `/* ... */` block-comment depth across lines matching Rust's lexer.
+    """
+    depth = int(block_comment_depth)
     out: list[str] = []
     i = 0
     n = len(line)
     in_str = False
     escaped = False
     while i < n:
-        if in_block_comment:
-            if line[i : i + 2] == "*/":
-                in_block_comment = False
+        if depth > 0:
+            if line[i : i + 2] == "/*":
+                depth += 1
+                i += 2
+            elif line[i : i + 2] == "*/":
+                depth -= 1
                 i += 2
             else:
                 i += 1
@@ -1023,7 +1063,7 @@ def _strip_rust_comments_and_strings(line: str, in_block_comment: bool = False) 
         if line[i : i + 2] == "//":
             break
         if line[i : i + 2] == "/*":
-            in_block_comment = True
+            depth += 1
             i += 2
             continue
         if line[i] == "'":
@@ -1057,16 +1097,19 @@ def _strip_rust_comments_and_strings(line: str, in_block_comment: bool = False) 
                 continue
         out.append(line[i])
         i += 1
-    return "".join(out), in_block_comment
+    return "".join(out), depth
 
 
-def _analyze_rust_source(source: str) -> tuple[set[int], dict[int, str], list[str]]:
-    """Return (test_line_numbers, line_to_enclosing_fn_name, raw_lines) for a Rust file."""
+def _analyze_rust_source(
+    source: str,
+) -> tuple[set[int], dict[int, str], list[str], list[str]]:
+    """Return (test_line_numbers, line_to_enclosing_fn_name, raw_lines, sanitized_lines)."""
     raw_lines = source.splitlines()
+    sanitized_lines: list[str] = []
     test_lines: set[int] = set()
     enclosing_fn: dict[int, str] = {}
 
-    in_block_comment = False
+    block_comment_depth = 0
     brace_depth = 0
     pending_test_attr = False
     test_block_depth: int | None = None
@@ -1075,7 +1118,8 @@ def _analyze_rust_source(source: str) -> tuple[set[int], dict[int, str], list[st
     pending_fn_name: str | None = None
 
     for idx, raw in enumerate(raw_lines, start=1):
-        code, in_block_comment = _strip_rust_comments_and_strings(raw, in_block_comment)
+        code, block_comment_depth = _strip_rust_comments_and_strings(raw, block_comment_depth)
+        sanitized_lines.append(code)
         stripped = code.strip()
 
         if _CFG_TEST_ATTR_RE.search(code) or _TEST_ATTR_RE.search(code):
@@ -1120,7 +1164,7 @@ def _analyze_rust_source(source: str) -> tuple[set[int], dict[int, str], list[st
                     # Trait/extern method declaration without body.
                     pending_fn_name = None
 
-    return test_lines, enclosing_fn, raw_lines
+    return test_lines, enclosing_fn, raw_lines, sanitized_lines
 
 
 def _has_adjacent_safety_comment(raw_lines: list[str], line_no: int) -> bool:
@@ -1196,15 +1240,18 @@ def check_rust_diff_hygiene(
                 source = disk_path.read_text(encoding="utf-8", errors="replace")
 
         if source is not None:
-            test_lines, enclosing_fn, raw_lines = _analyze_rust_source(source)
+            test_lines, enclosing_fn, raw_lines, sanitized_lines = _analyze_rust_source(source)
         else:
-            test_lines, enclosing_fn, raw_lines = set(), {}, []
+            test_lines, enclosing_fn, raw_lines, sanitized_lines = set(), {}, [], []
 
         for line_no, text in entries:
             if line_no in test_lines:
                 continue
             prod_lines_checked += 1
-            code, _ = _strip_rust_comments_and_strings(text, False)
+            if 1 <= line_no <= len(sanitized_lines):
+                code = sanitized_lines[line_no - 1]
+            else:
+                code, _ = _strip_rust_comments_and_strings(text, 0)
             loc = f"{rel_path}:{line_no}"
 
             mm = _FORBIDDEN_MACRO_RE.search(code)
@@ -1306,6 +1353,12 @@ def check_host_resources(
     current_repo: Path | None = None,
     free_bytes_override: int | None = None,
 ) -> CheckResult:
+    """Check free disk space and leftover /tmp worktree/target dirs.
+
+    Note: `scripts/merge_gate.py:_handle_disk_check` implements a standalone
+    `disk-check` CLI command with its own JSON schema; keep the default
+    threshold and GiB semantics aligned when updating either check.
+    """
     findings: list[Finding] = []
     usage_target = tmp_dir if tmp_dir.exists() else Path("/")
     usage = shutil.disk_usage(usage_target)

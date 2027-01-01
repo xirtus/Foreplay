@@ -425,6 +425,71 @@ class TestLicenseFirewall(unittest.TestCase):
                 self.assertFalse(res.passed)
                 self.assertTrue(any(f.code == "mpl_depends_on_gpl" for f in res.findings))
 
+    def test_synthetic_workspace_dependency_alias_violation_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "crates" / "foreplay-core").mkdir(parents=True)
+            (root / "crates" / "foreplay-render").mkdir(parents=True)
+            (root / "crates" / "foreplay-editor").mkdir(parents=True)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["crates/*"]\n\n'
+                '[workspace.dependencies]\n'
+                'editor_alias = { package = "foreplay-editor", path = "crates/foreplay-editor" }\n',
+                encoding="utf-8",
+            )
+            (root / "crates" / "foreplay-editor" / "Cargo.toml").write_text(
+                '[package]\nname = "foreplay-editor"\nlicense = "GPL-3.0-only"\n',
+                encoding="utf-8",
+            )
+            (root / "crates" / "foreplay-core" / "Cargo.toml").write_text(
+                '[package]\nname = "foreplay-core"\nlicense = "MPL-2.0"\n\n'
+                '[dependencies]\n'
+                'editor_alias.workspace = true\n',
+                encoding="utf-8",
+            )
+            (root / "crates" / "foreplay-render" / "Cargo.toml").write_text(
+                '[package]\nname = "foreplay-render"\nlicense = "MPL-2.0"\n\n'
+                '[dependencies]\n'
+                'foreplay-core = { path = "../foreplay-core" }\n',
+                encoding="utf-8",
+            )
+            for use_fb in (False, True):
+                res = pf.check_license_firewall(root, use_toml_fallback=use_fb)
+                self.assertFalse(res.passed)
+                codes = {f.code for f in res.findings}
+                self.assertIn("mpl_depends_on_gpl", codes)
+                self.assertIn("mpl_transitive_gpl", codes)
+                self.assertTrue(
+                    any("foreplay-editor" in f.message for f in res.findings if f.code == "mpl_depends_on_gpl")
+                )
+
+    def test_synthetic_workspace_alias_in_target_and_optional_default(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "crates" / "foreplay-player").mkdir(parents=True)
+            (root / "crates" / "foreplay-showcase").mkdir(parents=True)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["crates/*"]\n\n'
+                '[workspace.dependencies]\n'
+                'show_alias = { package = "foreplay-showcase", path = "crates/foreplay-showcase" }\n',
+                encoding="utf-8",
+            )
+            (root / "crates" / "foreplay-showcase" / "Cargo.toml").write_text(
+                '[package]\nname = "foreplay-showcase"\nlicense = "GPL-3.0-only"\n',
+                encoding="utf-8",
+            )
+            (root / "crates" / "foreplay-player" / "Cargo.toml").write_text(
+                '[package]\nname = "foreplay-player"\nlicense = "MPL-2.0"\n\n'
+                '[features]\ndefault = ["dep:show_alias"]\n\n'
+                '[target.\'cfg(target_os = "macos")\'.dependencies]\n'
+                'show_alias = { workspace = true, optional = true }\n',
+                encoding="utf-8",
+            )
+            for use_fb in (False, True):
+                res = pf.check_license_firewall(root, use_toml_fallback=use_fb)
+                self.assertFalse(res.passed)
+                self.assertTrue(any(f.code == "mpl_depends_on_gpl" for f in res.findings))
+
     def test_non_core_optional_gpl_warns_unless_strict(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -459,6 +524,7 @@ class TestRustDiffHygiene(unittest.TestCase):
                 "    dbg!(bytes.len());",
                 "    let _ = gltf::binary::Glb::from_slice(bytes);",
                 "    let _ = gltf::Gltf::from_slice(bytes);",
+                "    let _ = gltf::Gltf::open(\"scene.glb\");",
                 "    unsafe { std::hint::unreachable_unchecked(); }",
                 "    let _ = bytes.first().unwrap();",
                 "    let quote_char = '\"'; todo!(\"after char literal\");",
@@ -470,7 +536,7 @@ class TestRustDiffHygiene(unittest.TestCase):
         diff = (
             f"diff --git a/{rel} b/{rel}\n"
             f"+++ b/{rel}\n"
-            "@@ -0,0 +1,12 @@\n"
+            "@@ -0,0 +1,13 @@\n"
             + "\n".join("+" + line for line in src.splitlines())
             + "\n"
         )
@@ -484,7 +550,7 @@ class TestRustDiffHygiene(unittest.TestCase):
         self.assertFalse(res.passed)
         codes = [f.code for f in res.findings]
         self.assertEqual(codes.count("forbidden_macro"), 4)
-        self.assertEqual(codes.count("raw_gltf_from_slice"), 2)
+        self.assertEqual(codes.count("raw_gltf_from_slice"), 3)
         self.assertEqual(codes.count("unsafe_missing_safety_comment"), 3)
         self.assertNotIn("strict_unwrap", codes)
 
@@ -538,6 +604,42 @@ class TestRustDiffHygiene(unittest.TestCase):
             file_contents_override={rel: src},
         )
         self.assertTrue(res.passed, msg=res.findings)
+
+    def test_preserves_multiline_and_nested_block_comment_context(self) -> None:
+        rel = "crates/foreplay-core/src/commented.rs"
+        src = "\n".join(
+            [
+                "/*",
+                "todo!();",
+                "/* nested comment",
+                "unimplemented!();",
+                "*/",
+                "let _ = gltf::Gltf::open(\"doc_example.glb\");",
+                "unsafe { let _ = 1; }",
+                "*/",
+                "pub fn live() {",
+                "    dbg!(1);",
+                "}",
+            ]
+        )
+        diff = (
+            f"diff --git a/{rel} b/{rel}\n"
+            f"+++ b/{rel}\n"
+            "@@ -0,0 +1,11 @@\n"
+            + "\n".join("+" + line for line in src.splitlines())
+            + "\n"
+        )
+        res = pf.check_rust_diff_hygiene(
+            REPO_ROOT,
+            "origin/master",
+            strict_unwrap=True,
+            diff_override=diff,
+            file_contents_override={rel: src},
+        )
+        self.assertFalse(res.passed)
+        self.assertEqual(len(res.findings), 1, msg=res.findings)
+        self.assertEqual(res.findings[0].code, "forbidden_macro")
+        self.assertEqual(res.findings[0].location, f"{rel}:10")
 
 
 class TestHostResourceGuard(unittest.TestCase):
@@ -601,7 +703,7 @@ class TestWireParityValidator(unittest.TestCase):
                 ),
             ),
             ("FPINST08", build_fpinst_mlp(b"FPINST08")),
-            ("FPINST08_w1024", build_fpinst_mlp(b"FPINST08", hidden=[1024, 1024])),
+            ("FPINST08_w512", build_fpinst_mlp(b"FPINST08", hidden=[512, 512])),
             ("FPINST8H", build_fpinst_mlp(b"FPINST8H")),
             ("FPINST09", build_fpinst09(b"FPINST09")),
             ("FPINST9H", build_fpinst09(b"FPINST9H")),
@@ -645,6 +747,12 @@ class TestWireParityValidator(unittest.TestCase):
             )),
             ("fpinst8h_missing_f16_flag", build_fpinst_mlp(b"FPINST8H", flags=3)),
             ("fpinst8h_nan_f16", build_fpinst_mlp(b"FPINST8H", payload_val=float("nan"))),
+            ("fpinst05_over_scratch_cap", build_fpinst_mlp(b"FPINST05", hidden=[520])),
+            ("fpinst5h_over_scratch_cap", build_fpinst_mlp(b"FPINST5H", hidden=[513])),
+            ("fpinst06_over_scratch_cap", build_fpinst_mlp(b"FPINST06", hidden=[520])),
+            ("fpinst07_over_scratch_cap", build_fpinst_mlp(b"FPINST07", hidden=[520])),
+            ("fpinst08_w1024", build_fpinst_mlp(b"FPINST08", hidden=[1024, 1024])),
+            ("fpinst8h_over_scratch_cap", build_fpinst_mlp(b"FPINST8H", hidden=[520])),
             ("fpinst09_bad_flags", build_fpinst09(b"FPINST09", flags=3)),
             ("fpinst9h_inf_f16", build_fpinst09(b"FPINST9H", payload_val=float("inf"))),
             ("fpinst09_truncated", build_fpinst09(b"FPINST09")[:-4]),
@@ -672,8 +780,6 @@ class TestWireParityValidator(unittest.TestCase):
             artifact_root / "instinct-ct14" / "instinct_phase_contact_student_w16.fpinst04",
             artifact_root / "instinct-ct34" / "instinct_ct34.fpinst08",
             artifact_root / "instinct-ct34" / "instinct_ct34.fpinst08_f16",
-            artifact_root / "instinct-ct40" / "instinct_ct40_w1024_best.fpinst08",
-            artifact_root / "instinct-ct40" / "instinct_ct40_w1024_best.fpinst08_f16",
             artifact_root / "instinct-ct42" / "instinct_ct42_fpinst09_best.fpinst09",
             artifact_root / "instinct-ct42" / "instinct_ct42_fpinst09_best.fpinst09_f16",
             artifact_root / "instinct-ct44" / "instinct_ct44_fpinst10_best.fpinst10",
@@ -685,6 +791,17 @@ class TestWireParityValidator(unittest.TestCase):
         res = pf.check_wire_files(present)
         self.assertTrue(res.passed, msg=res.findings)
         self.assertEqual(len(res.details["validated"]), len(present))
+
+        # Artifacts exceeding flat_mlp.rs SCRATCH_CAP (512) must be rejected.
+        oversized_candidates = [
+            artifact_root / "instinct-ct40" / "instinct_ct40_w1024_best.fpinst08",
+            artifact_root / "instinct-ct40" / "instinct_ct40_w1024_best.fpinst08_f16",
+        ]
+        oversized_present = [p for p in oversized_candidates if p.is_file()]
+        if oversized_present:
+            res_over = pf.check_wire_files(oversized_present)
+            self.assertFalse(res_over.passed)
+            self.assertEqual(len(res_over.findings), len(oversized_present))
 
 
 class TestCliInterface(unittest.TestCase):
