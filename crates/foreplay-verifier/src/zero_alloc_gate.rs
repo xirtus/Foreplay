@@ -3,15 +3,20 @@
 //! Enforces three non-negotiable Wave 1 runtime performance & determinism gates:
 //! 1. **1,000 Hz Survival Server Gate** (`SurvivalTickServer` on `HostTarget::SexOsSilkUserspace`):
 //!    - `syscalls_invoked == 0`
+//!    - `heap_allocs_observed == 0` (always enforced in debug AND release when a counting
+//!      `#[global_allocator]` is installed)
 //!    - Exact 18-byte/frame `CompactReplayFrameV2` wire density
-//!    - Sub-millisecond average tick budget (`< 1,000 us`)
+//!    - Sub-millisecond average tick budget (`< 1,000 us`, explicitly reported via
+//!      [`TimingBudgetVerdict`] so debug builds never silently conflate skipped timing with `Passed`)
 //! 2. **1,000 FPS Pipelined Frame-Budget Gate** (`FrameBudget1000FpsEngine` on `HostTarget::SexOsSilkUserspace`):
 //!    - `syscalls_invoked == 0`
 //!    - `pso_hitches == 0` on warm Bobbin cache
+//!    - `heap_allocs_observed == 0` (always enforced in debug AND release when instrumented)
 //!    - `projected_fps > 1,000.0`
 //! 3. **Localized Spatial-Bubble Rollback Gate** (`SpatialBubbleRollbackManager`):
 //!    - 8-tick (120 ms RTT) firefight rollback achieves bit-exact `client_hash == server_hash`
 //!    - `untouched_bubbles > 0` (unaffected world bubbles remain untouched)
+//!    - Real measured rollback allocation telemetry (`heap_allocs_observed`, `heap_bytes_observed`)
 //!
 //! Licensed under `GPL-3.0-only`.
 
@@ -22,6 +27,9 @@ use foreplay_core::{
 use foreplay_net::{COMPACT_FRAME_V2_BYTES, SurvivalServerConfig, SurvivalTickServer};
 use foreplay_platform::{HostSatinDoorbell, HostTarget, SatinDoorbellTransport};
 use foreplay_render::{FULL_FRAME_STAGE_COUNT, FrameBudget1000FpsEngine, SatinPlatformBridge};
+use std::cell::Cell;
+use std::hint::black_box;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Minimal WGSL shader template used to warm all 8 Satin/Bobbin pipeline stages.
 const GATE_WGSL_TEMPLATE: &str = r#"
@@ -32,6 +40,202 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let _acc = idx + lights;
 }
 "#;
+
+/// Tracks whether a counting `#[global_allocator]` hook has reported to [`record_heap_alloc`]
+/// or registered via [`register_alloc_counter`].
+static ALLOC_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+std::thread_local! {
+    /// Active per-thread allocation window `(alloc_count, alloc_bytes)`.
+    /// `None` when not measuring, so allocator overhead outside active windows is a single TLS read.
+    static THREAD_ALLOC_WINDOW: Cell<Option<(u64, u64)>> = const { Cell::new(None) };
+}
+
+/// Real heap allocation delta observed during a scoped [`measure_heap_allocs`] window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeapAllocDelta {
+    /// Total `alloc` / `realloc` calls observed on the current thread during the window.
+    pub allocs: u64,
+    /// Total heap bytes requested across those allocations.
+    pub bytes: u64,
+    /// `true` iff a counting `#[global_allocator]` hook was actively reporting.
+    pub instrumented: bool,
+}
+
+/// Explicit outcome of a wall-clock timing budget check.
+///
+/// Prevents debug builds from silently reporting `Passed` when unoptimized codegen
+/// prevented wall-clock timing enforcement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimingBudgetVerdict {
+    /// Wall-clock timing budget was enforced and satisfied.
+    Passed,
+    /// Wall-clock timing budget was enforced and violated.
+    Failed,
+    /// Wall-clock timing check was skipped under `debug_assertions`
+    /// (explicitly distinguished from [`Self::Passed`]).
+    SkippedInDebug,
+    /// Gate does not enforce a wall-clock timing threshold.
+    NotApplicable,
+}
+
+impl TimingBudgetVerdict {
+    /// Returns `true` only when wall-clock timing was actively enforced and met.
+    #[must_use]
+    pub const fn is_enforced_pass(self) -> bool {
+        matches!(self, Self::Passed)
+    }
+
+    /// Returns `true` when this verdict does not fail the gate (`Passed`, `SkippedInDebug`, `NotApplicable`).
+    #[must_use]
+    pub const fn is_non_failing(self) -> bool {
+        !matches!(self, Self::Failed)
+    }
+}
+
+/// Explicit outcome of a steady-state heap allocation check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AllocationGateVerdict {
+    /// Counting `#[global_allocator]` observed zero heap allocations and zero bytes.
+    Passed,
+    /// Counting `#[global_allocator]` observed non-zero heap allocations.
+    Failed,
+    /// No counting `#[global_allocator]` hook was installed in the current binary.
+    Uninstrumented,
+    /// Gate does not enforce a zero-alloc steady-state invariant (telemetry only).
+    NotApplicable,
+}
+
+impl AllocationGateVerdict {
+    /// Returns `true` only when real instrumentation observed zero allocations.
+    #[must_use]
+    pub const fn is_enforced_pass(self) -> bool {
+        matches!(self, Self::Passed)
+    }
+}
+
+/// Explicitly registers that the current binary has installed a counting `#[global_allocator]`
+/// forwarding `alloc`/`realloc` events to [`record_heap_alloc`].
+pub fn register_alloc_counter() {
+    ALLOC_HOOK_INSTALLED.store(true, Ordering::Release);
+}
+
+/// Records a single heap allocation of `bytes` into the active thread-local measurement window.
+///
+/// Must be called from a `#[global_allocator]`'s `alloc` and `realloc` implementations.
+/// Uses const-initialized thread-local storage (`try_with`) and never allocates.
+#[inline]
+pub fn record_heap_alloc(bytes: usize) {
+    if !ALLOC_HOOK_INSTALLED.load(Ordering::Relaxed) {
+        ALLOC_HOOK_INSTALLED.store(true, Ordering::Release);
+    }
+    let _ = THREAD_ALLOC_WINDOW.try_with(|slot| {
+        if let Some((allocs, total_bytes)) = slot.get() {
+            slot.set(Some((
+                allocs.saturating_add(1),
+                total_bytes.saturating_add(bytes as u64),
+            )));
+        }
+    });
+}
+
+/// Returns `true` if a counting `#[global_allocator]` hook is actively reporting to this module.
+///
+/// On first query, executes a 1-byte self-probe allocation outside any measurement window so
+/// any compliant `#[global_allocator]` forwarding to [`record_heap_alloc`] is detected
+/// automatically without requiring manual startup registration.
+#[must_use]
+pub fn is_alloc_counter_installed() -> bool {
+    if ALLOC_HOOK_INSTALLED.load(Ordering::Acquire) {
+        return true;
+    }
+    // Pause any outer window while running the 1-byte detection probe so the probe itself
+    // is never attributed to user code.
+    let saved = THREAD_ALLOC_WINDOW.replace(None);
+    let probe = black_box(Box::new(black_box(1_u8)));
+    drop(probe);
+    THREAD_ALLOC_WINDOW.set(saved);
+    ALLOC_HOOK_INSTALLED.load(Ordering::Acquire)
+}
+
+/// Panic-safe RAII guard that restores (and folds nested counts into) the previous
+/// thread-local allocation window on drop.
+struct AllocWindowGuard {
+    prev: Option<(u64, u64)>,
+    finished: bool,
+}
+
+impl AllocWindowGuard {
+    fn enter() -> Self {
+        let prev = THREAD_ALLOC_WINDOW.replace(Some((0, 0)));
+        Self {
+            prev,
+            finished: false,
+        }
+    }
+
+    fn finish(mut self) -> (u64, u64) {
+        self.finished = true;
+        let (allocs, bytes) = THREAD_ALLOC_WINDOW.replace(None).unwrap_or((0, 0));
+        let restored = self
+            .prev
+            .map(|(pa, pb)| (pa.saturating_add(allocs), pb.saturating_add(bytes)));
+        THREAD_ALLOC_WINDOW.set(restored);
+        (allocs, bytes)
+    }
+}
+
+impl Drop for AllocWindowGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            let (allocs, bytes) = THREAD_ALLOC_WINDOW.replace(None).unwrap_or((0, 0));
+            let restored = self
+                .prev
+                .map(|(pa, pb)| (pa.saturating_add(allocs), pb.saturating_add(bytes)));
+            THREAD_ALLOC_WINDOW.set(restored);
+        }
+    }
+}
+
+/// Measures all heap allocations performed on the current thread while running `f`.
+///
+/// Supports nested measurement windows and restores thread-local state safely on unwind.
+pub fn measure_heap_allocs<R>(f: impl FnOnce() -> R) -> (R, HeapAllocDelta) {
+    let instrumented = is_alloc_counter_installed();
+    let guard = AllocWindowGuard::enter();
+    let result = f();
+    let (allocs, bytes) = guard.finish();
+    (
+        result,
+        HeapAllocDelta {
+            allocs,
+            bytes,
+            instrumented,
+        },
+    )
+}
+
+/// Runs `f` and asserts that a real counting `#[global_allocator]` observed **zero** heap
+/// allocations and **zero** allocated bytes on the current thread.
+///
+/// Refuses to pass silently when no counting `#[global_allocator]` is installed: panics loudly
+/// if `!delta.instrumented` OR if `delta.allocs > 0 || delta.bytes > 0`.
+#[track_caller]
+pub fn assert_zero_allocs<R>(label: &str, f: impl FnOnce() -> R) -> R {
+    let (result, delta) = measure_heap_allocs(f);
+    assert!(
+        delta.instrumented,
+        "{label}: zero-alloc assertion requires an installed #[global_allocator] calling \
+         zero_alloc_gate::record_heap_alloc (refusing silent uninstrumented pass)"
+    );
+    assert!(
+        delta.allocs == 0 && delta.bytes == 0,
+        "{label}: hot path performed {} heap allocation(s) totaling {} bytes (expected 0)",
+        delta.allocs,
+        delta.bytes
+    );
+    result
+}
 
 /// Telemetry summary and pass/fail verdict produced by a [`HotPathBudgetGate`] check.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,11 +260,23 @@ pub struct HotPathGateReport {
     pub untouched_bubbles: usize,
     /// `true` when predictive client and authoritative server hashes match bit-for-bit.
     pub state_hash_converged: bool,
+    /// Real heap allocation count observed on the hot path via `#[global_allocator]` hook.
+    pub heap_allocs_observed: u64,
+    /// Real heap bytes requested on the hot path via `#[global_allocator]` hook.
+    pub heap_bytes_observed: u64,
+    /// `true` iff a counting `#[global_allocator]` was actively measuring this gate.
+    pub alloc_instrumented: bool,
+    /// Always enforced in both debug and release when instrumented (never bypassed in debug).
+    pub allocation_pass: bool,
+    /// Detailed allocation check verdict (`Passed`, `Failed`, `Uninstrumented`, `NotApplicable`).
+    pub allocation_verdict: AllocationGateVerdict,
+    /// Explicit wall-clock timing check verdict (`Passed`, `Failed`, `SkippedInDebug`, `NotApplicable`).
+    pub timing_pass: TimingBudgetVerdict,
     /// Diagnostic summary describing the measured telemetry.
     pub notes: String,
 }
 
-/// Configurable CI hot-path budget verifier enforcing zero-syscall, zero-hitch,
+/// Configurable CI hot-path budget verifier enforcing zero-syscall, zero-alloc, zero-hitch,
 /// sub-millisecond, and bit-exact spatial rollback invariants.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HotPathBudgetGate {
@@ -70,6 +286,13 @@ pub struct HotPathBudgetGate {
     pub min_projected_fps: f64,
     /// Required compact entity wire frame size in bytes (`18`).
     pub expected_bytes_per_frame: usize,
+    /// Enforce wall-clock tick budgets even under `debug_assertions` (`false` by default so
+    /// debug runs explicitly report [`TimingBudgetVerdict::SkippedInDebug`] rather than flaking;
+    /// release builds ALWAYS enforce timing regardless of this flag).
+    pub enforce_timing_in_debug: bool,
+    /// Fail zero-alloc gates if no counting `#[global_allocator]` hook is installed (`false` by
+    /// default for uninstrumented `--lib` tests; enable in allocator-instrumented CI binaries).
+    pub require_alloc_instrumentation: bool,
 }
 
 impl Default for HotPathBudgetGate {
@@ -78,6 +301,8 @@ impl Default for HotPathBudgetGate {
             max_tick_budget_us: 1_000.0,
             min_projected_fps: 1_000.0,
             expected_bytes_per_frame: COMPACT_FRAME_V2_BYTES,
+            enforce_timing_in_debug: false,
+            require_alloc_instrumentation: false,
         }
     }
 }
@@ -89,10 +314,42 @@ impl HotPathBudgetGate {
         Self::default()
     }
 
+    /// Requires a live counting `#[global_allocator]` hook; uninstrumented runs fail loudly.
+    #[must_use]
+    pub const fn with_strict_alloc_enforcement(mut self) -> Self {
+        self.require_alloc_instrumentation = true;
+        self
+    }
+
+    /// Enforces wall-clock tick timing budgets even when compiled with `debug_assertions`.
+    #[must_use]
+    pub const fn with_debug_timing_enforcement(mut self) -> Self {
+        self.enforce_timing_in_debug = true;
+        self
+    }
+
+    fn evaluate_zero_alloc(&self, delta: HeapAllocDelta) -> (AllocationGateVerdict, bool) {
+        if delta.instrumented {
+            if delta.allocs == 0 && delta.bytes == 0 {
+                (AllocationGateVerdict::Passed, true)
+            } else {
+                (AllocationGateVerdict::Failed, false)
+            }
+        } else {
+            (
+                AllocationGateVerdict::Uninstrumented,
+                !self.require_alloc_instrumentation,
+            )
+        }
+    }
+
     /// Runs `SurvivalTickServer` on [`HostTarget::SexOsSilkUserspace`] and verifies:
     /// - `syscalls_invoked == 0`
+    /// - `heap_allocs_observed == 0` (ALWAYS enforced in debug & release when instrumented)
     /// - exact 18 bytes/frame `CompactReplayFrameV2` wire density
-    /// - average tick duration strictly below `self.max_tick_budget_us` (1,000 us)
+    /// - average tick duration strictly below `self.max_tick_budget_us` (1,000 us) in release
+    ///   (or debug when `enforce_timing_in_debug` is set); explicitly reports
+    ///   [`TimingBudgetVerdict::SkippedInDebug`] otherwise.
     #[must_use]
     pub fn verify_survival_1000hz_gate(
         &self,
@@ -134,23 +391,34 @@ impl HotPathBudgetGate {
             let _ = server.spawn_projectile(owner, [px, 2.0, pz], [25.0, 5.0, 0.0], 2.0);
         }
 
-        let mut total_syscalls = 0u64;
-        let mut total_elapsed_us = 0u64;
-        let mut total_frames = 0usize;
-        let mut total_bytes = 0usize;
-        let mut density_exact = true;
+        let ((total_syscalls, total_elapsed_us, total_frames, total_bytes, density_exact), alloc_delta) =
+            measure_heap_allocs(|| {
+                let mut total_syscalls = 0u64;
+                let mut total_elapsed_us = 0u64;
+                let mut total_frames = 0usize;
+                let mut total_bytes = 0usize;
+                let mut density_exact = true;
 
-        for _ in 0..ticks {
-            let receipt = server.tick_1000hz(0.001);
-            total_syscalls += receipt.syscalls_invoked;
-            total_elapsed_us += receipt.elapsed_us;
-            total_frames += receipt.frames_encoded;
-            total_bytes += receipt.tx_bytes;
+                for _ in 0..ticks {
+                    let receipt = server.tick_1000hz(0.001);
+                    total_syscalls += receipt.syscalls_invoked;
+                    total_elapsed_us += receipt.elapsed_us;
+                    total_frames += receipt.frames_encoded;
+                    total_bytes += receipt.tx_bytes;
 
-            if receipt.tx_bytes != receipt.frames_encoded * self.expected_bytes_per_frame {
-                density_exact = false;
-            }
-        }
+                    if receipt.tx_bytes != receipt.frames_encoded * self.expected_bytes_per_frame {
+                        density_exact = false;
+                    }
+                }
+
+                (
+                    total_syscalls,
+                    total_elapsed_us,
+                    total_frames,
+                    total_bytes,
+                    density_exact,
+                )
+            });
 
         let avg_tick_us = (total_elapsed_us as f64) / (ticks as f64);
         let bytes_per_frame = total_bytes.checked_div(total_frames).unwrap_or(0);
@@ -161,7 +429,17 @@ impl HotPathBudgetGate {
         };
 
         let ring_stats = server.ring_stats();
-        let within_budget = cfg!(debug_assertions) || avg_tick_us < self.max_tick_budget_us;
+        let (allocation_verdict, allocation_pass) = self.evaluate_zero_alloc(alloc_delta);
+        let timing_pass = if !cfg!(debug_assertions) || self.enforce_timing_in_debug {
+            if avg_tick_us < self.max_tick_budget_us {
+                TimingBudgetVerdict::Passed
+            } else {
+                TimingBudgetVerdict::Failed
+            }
+        } else {
+            TimingBudgetVerdict::SkippedInDebug
+        };
+
         let passed = server.host_target() == HostTarget::SexOsSilkUserspace
             && total_syscalls == 0
             && ring_stats.syscalls_invoked == 0
@@ -169,7 +447,8 @@ impl HotPathBudgetGate {
             && total_frames > 0
             && density_exact
             && bytes_per_frame == self.expected_bytes_per_frame
-            && within_budget;
+            && allocation_pass
+            && timing_pass.is_non_failing();
 
         HotPathGateReport {
             gate_name: "survival_1000hz_zero_syscall_18b_gate".to_string(),
@@ -182,10 +461,18 @@ impl HotPathBudgetGate {
             ticks_resimulated: 0,
             untouched_bubbles: 0,
             state_hash_converged: true,
+            heap_allocs_observed: alloc_delta.allocs,
+            heap_bytes_observed: alloc_delta.bytes,
+            alloc_instrumented: alloc_delta.instrumented,
+            allocation_pass,
+            allocation_verdict,
+            timing_pass,
             notes: format!(
                 "{player_count} players, {projectile_count} projectiles over {ticks} ticks: \
-                 avg {avg_tick_us:.1} us/tick, {bytes_per_frame} B/frame ({total_frames} frames), \
-                 syscalls={total_syscalls}"
+                 avg {avg_tick_us:.1} us/tick (timing={timing_pass:?}), {bytes_per_frame} B/frame \
+                 ({total_frames} frames), syscalls={total_syscalls}, \
+                 allocs={} ({} B, {allocation_verdict:?})",
+                alloc_delta.allocs, alloc_delta.bytes
             ),
         }
     }
@@ -193,6 +480,7 @@ impl HotPathBudgetGate {
     /// Runs `FrameBudget1000FpsEngine` on [`HostTarget::SexOsSilkUserspace`] and verifies:
     /// - `syscalls_invoked == 0`
     /// - `pso_hitches == 0`
+    /// - `heap_allocs_observed == 0` (ALWAYS enforced in debug & release when instrumented)
     /// - `projected_fps > self.min_projected_fps` (1,000 FPS)
     #[must_use]
     pub fn verify_1000fps_pipeline_gate(
@@ -208,36 +496,47 @@ impl HotPathBudgetGate {
         let bridge = SatinPlatformBridge::with_capacity(256, 0xFACE, transport);
         let mut engine = FrameBudget1000FpsEngine::new(bridge, instance_count);
         let warmed_stages = engine.warm_all_stages(GATE_WGSL_TEMPLATE);
+        let warmed_ok = warmed_stages == FULL_FRAME_STAGE_COUNT && engine.is_warmed();
 
-        let mut total_syscalls = 0u64;
-        let mut total_pso_hitches = 0u64;
-        let mut total_frame_us = 0.0_f64;
-        let mut all_frames_ok = warmed_stages == FULL_FRAME_STAGE_COUNT && engine.is_warmed();
+        let ((total_syscalls, total_pso_hitches, total_frame_us, all_frames_ok), alloc_delta) =
+            measure_heap_allocs(|| {
+                let mut total_syscalls = 0u64;
+                let mut total_pso_hitches = 0u64;
+                let mut total_frame_us = 0.0_f64;
+                let mut all_frames_ok = warmed_ok;
 
-        for frame in 0..frames {
-            let yaw = (frame as f32) * 0.002;
-            engine.camera_mut().apply_hid_override(
-                Mat4::from_rotation_y(yaw),
-                Vec3::new(yaw.sin(), 2.0, 5.0),
-                frame as u64 + 1,
-                120,
-            );
+                for frame in 0..frames {
+                    let yaw = (frame as f32) * 0.002;
+                    engine.camera_mut().apply_hid_override(
+                        Mat4::from_rotation_y(yaw),
+                        Vec3::new(yaw.sin(), 2.0, 5.0),
+                        frame as u64 + 1,
+                        120,
+                    );
 
-            match engine.execute_pipelined_frame(0.001, instance_count, PUSHBUF_VA) {
-                Ok(receipt) => {
-                    total_syscalls += receipt.syscalls_invoked;
-                    total_pso_hitches += receipt.pso_hitches;
-                    total_frame_us += receipt.total_frame_us;
-                    if receipt.warm_kernel_hits != FULL_FRAME_STAGE_COUNT {
-                        all_frames_ok = false;
+                    match engine.execute_pipelined_frame(0.001, instance_count, PUSHBUF_VA) {
+                        Ok(receipt) => {
+                            total_syscalls += receipt.syscalls_invoked;
+                            total_pso_hitches += receipt.pso_hitches;
+                            total_frame_us += receipt.total_frame_us;
+                            if receipt.warm_kernel_hits != FULL_FRAME_STAGE_COUNT {
+                                all_frames_ok = false;
+                            }
+                        }
+                        Err(_) => {
+                            all_frames_ok = false;
+                            break;
+                        }
                     }
                 }
-                Err(_) => {
-                    all_frames_ok = false;
-                    break;
-                }
-            }
-        }
+
+                (
+                    total_syscalls,
+                    total_pso_hitches,
+                    total_frame_us,
+                    all_frames_ok,
+                )
+            });
 
         let avg_frame_us = total_frame_us / (frames as f64);
         let projected_fps = if avg_frame_us > 0.0 {
@@ -249,13 +548,20 @@ impl HotPathBudgetGate {
         let bridge_syscalls =
             engine.bridge().ring().syscalls_invoked + engine.bridge().transport().total_syscalls();
         let specializer_hitches = engine.specializer().pso_hitches;
+        let (allocation_verdict, allocation_pass) = self.evaluate_zero_alloc(alloc_delta);
+        let timing_pass = if projected_fps > self.min_projected_fps {
+            TimingBudgetVerdict::Passed
+        } else {
+            TimingBudgetVerdict::Failed
+        };
 
         let passed = all_frames_ok
             && total_syscalls == 0
             && bridge_syscalls == 0
             && total_pso_hitches == 0
             && specializer_hitches == 0
-            && projected_fps > self.min_projected_fps;
+            && allocation_pass
+            && timing_pass.is_enforced_pass();
 
         HotPathGateReport {
             gate_name: "render_1000fps_pipeline_zero_hitch_gate".to_string(),
@@ -268,9 +574,17 @@ impl HotPathBudgetGate {
             ticks_resimulated: 0,
             untouched_bubbles: 0,
             state_hash_converged: true,
+            heap_allocs_observed: alloc_delta.allocs,
+            heap_bytes_observed: alloc_delta.bytes,
+            alloc_instrumented: alloc_delta.instrumented,
+            allocation_pass,
+            allocation_verdict,
+            timing_pass,
             notes: format!(
                 "{instance_count} instances over {frames} frames: avg {avg_frame_us:.2} us/frame \
-                 ({projected_fps:.1} FPS), syscalls={total_syscalls}, pso_hitches={total_pso_hitches}"
+                 ({projected_fps:.1} FPS, timing={timing_pass:?}), syscalls={total_syscalls}, \
+                 pso_hitches={total_pso_hitches}, allocs={} ({} B, {allocation_verdict:?})",
+                alloc_delta.allocs, alloc_delta.bytes
             ),
         }
     }
@@ -278,6 +592,7 @@ impl HotPathBudgetGate {
     /// Runs an 8-tick localized spatial-bubble rollback convergence check and verifies:
     /// - `client_hash == server_hash` (100% bit-exact convergence)
     /// - `untouched_bubbles > 0` (all background world bubbles untouched)
+    /// - Reports real measured rollback heap allocations without silently fabricating zero.
     #[must_use]
     pub fn verify_spatial_bubble_rollback_gate(
         &self,
@@ -386,8 +701,11 @@ impl HotPathBudgetGate {
 
         let diverged_before_rollback = predicted_hash != server_hash;
 
-        match client.rollback_and_resimulate(firefight_bubble, base_tick, &authoritative_window, DT)
-        {
+        let (rollback_res, alloc_delta) = measure_heap_allocs(|| {
+            client.rollback_and_resimulate(firefight_bubble, base_tick, &authoritative_window, DT)
+        });
+
+        match rollback_res {
             Ok(receipt) => {
                 let bg_intact = bg_hashes_before
                     .iter()
@@ -411,10 +729,21 @@ impl HotPathBudgetGate {
                     ticks_resimulated: receipt.ticks_resimulated,
                     untouched_bubbles: receipt.untouched_bubbles,
                     state_hash_converged: converged,
+                    heap_allocs_observed: alloc_delta.allocs,
+                    heap_bytes_observed: alloc_delta.bytes,
+                    alloc_instrumented: alloc_delta.instrumented,
+                    allocation_pass: true,
+                    allocation_verdict: AllocationGateVerdict::NotApplicable,
+                    timing_pass: TimingBudgetVerdict::NotApplicable,
                     notes: format!(
                         "{firefight_actors} actors, {rollback_ticks} ticks resimulated in {} us, \
-                         untouched_bubbles={}, converged={converged}",
-                        receipt.elapsed_us, receipt.untouched_bubbles
+                         untouched_bubbles={}, converged={converged}, \
+                         rollback_allocs={} ({} B, instrumented={})",
+                        receipt.elapsed_us,
+                        receipt.untouched_bubbles,
+                        alloc_delta.allocs,
+                        alloc_delta.bytes,
+                        alloc_delta.instrumented
                     ),
                 }
             }
@@ -429,6 +758,12 @@ impl HotPathBudgetGate {
                 ticks_resimulated: 0,
                 untouched_bubbles: 0,
                 state_hash_converged: false,
+                heap_allocs_observed: alloc_delta.allocs,
+                heap_bytes_observed: alloc_delta.bytes,
+                alloc_instrumented: alloc_delta.instrumented,
+                allocation_pass: true,
+                allocation_verdict: AllocationGateVerdict::NotApplicable,
+                timing_pass: TimingBudgetVerdict::NotApplicable,
                 notes: format!("rollback failed: {err}"),
             },
         }
@@ -450,7 +785,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gate_survival_1000hz_zero_syscall_18b_passes() {
+    fn gate_survival_1000hz_zero_syscall_18b_passes_with_honest_timing_verdict() {
         let gate = HotPathBudgetGate::new();
         let report = gate.verify_survival_1000hz_gate(1000, 100, 10);
         assert!(
@@ -460,9 +795,98 @@ mod tests {
         );
         assert_eq!(report.syscalls_invoked, 0);
         assert_eq!(report.bytes_per_frame, COMPACT_FRAME_V2_BYTES);
-        if !cfg!(debug_assertions) {
+        if cfg!(debug_assertions) {
+            assert_eq!(
+                report.timing_pass,
+                TimingBudgetVerdict::SkippedInDebug,
+                "debug builds must explicitly report SkippedInDebug instead of silently claiming Passed"
+            );
+        } else {
+            assert_eq!(report.timing_pass, TimingBudgetVerdict::Passed);
             assert!(report.avg_step_us < gate.max_tick_budget_us);
         }
+    }
+
+    #[test]
+    fn gate_survival_debug_timing_enforcement_catches_impossible_budget() {
+        let mut gate = HotPathBudgetGate::new().with_debug_timing_enforcement();
+        gate.max_tick_budget_us = 0.000_001;
+        let report = gate.verify_survival_1000hz_gate(16, 8, 2);
+        assert_eq!(report.timing_pass, TimingBudgetVerdict::Failed);
+        assert!(
+            !report.passed,
+            "enforced timing budget must fail when exceeded, even in debug builds"
+        );
+    }
+
+    #[test]
+    fn gate_strict_alloc_enforcement_rejects_uninstrumented_binary() {
+        // Library unit tests do not install a `#[global_allocator]`, so strict mode must
+        // refuse to silently pass.
+        if !is_alloc_counter_installed() {
+            let gate = HotPathBudgetGate::new().with_strict_alloc_enforcement();
+            let report = gate.verify_survival_1000hz_gate(16, 4, 2);
+            assert!(!report.alloc_instrumented);
+            assert_eq!(report.allocation_verdict, AllocationGateVerdict::Uninstrumented);
+            assert!(!report.allocation_pass);
+            assert!(!report.passed);
+
+            let panicked = std::panic::catch_unwind(|| {
+                assert_zero_allocs("uninstrumented_guard", || 1 + 1)
+            });
+            assert!(
+                panicked.is_err(),
+                "assert_zero_allocs must fail loudly when no #[global_allocator] is installed"
+            );
+        }
+    }
+
+    #[test]
+    fn evaluate_zero_alloc_fails_in_debug_and_release_on_any_allocation() {
+        let gate = HotPathBudgetGate::new();
+        let leaked = HeapAllocDelta {
+            allocs: 1,
+            bytes: 64,
+            instrumented: true,
+        };
+        let (verdict, pass) = gate.evaluate_zero_alloc(leaked);
+        assert_eq!(verdict, AllocationGateVerdict::Failed);
+        assert!(
+            !pass,
+            "allocation_pass must ALWAYS fail on non-zero allocations in both debug and release"
+        );
+
+        let clean = HeapAllocDelta {
+            allocs: 0,
+            bytes: 0,
+            instrumented: true,
+        };
+        let (verdict_ok, pass_ok) = gate.evaluate_zero_alloc(clean);
+        assert_eq!(verdict_ok, AllocationGateVerdict::Passed);
+        assert!(pass_ok);
+    }
+
+    #[test]
+    fn nested_measurement_windows_fold_allocs_accurately() {
+        let (_, outer) = measure_heap_allocs(|| {
+            let (_, inner) = measure_heap_allocs(|| {
+                // Directly exercise thread-local accounting without mutating global flag.
+                THREAD_ALLOC_WINDOW.with(|slot| {
+                    if let Some((a, b)) = slot.get() {
+                        slot.set(Some((a + 2, b + 128)));
+                    }
+                });
+            });
+            assert_eq!(inner.allocs, 2);
+            assert_eq!(inner.bytes, 128);
+            THREAD_ALLOC_WINDOW.with(|slot| {
+                if let Some((a, b)) = slot.get() {
+                    slot.set(Some((a + 1, b + 32)));
+                }
+            });
+        });
+        assert_eq!(outer.allocs, 3);
+        assert_eq!(outer.bytes, 160);
     }
 
     #[test]
@@ -476,6 +900,7 @@ mod tests {
         );
         assert_eq!(report.syscalls_invoked, 0);
         assert_eq!(report.pso_hitches, 0);
+        assert_eq!(report.timing_pass, TimingBudgetVerdict::Passed);
         assert!(report.projected_fps > 1_000.0);
     }
 
@@ -491,6 +916,8 @@ mod tests {
         assert!(report.state_hash_converged);
         assert_eq!(report.ticks_resimulated, 8);
         assert_eq!(report.untouched_bubbles, 64);
+        assert_eq!(report.allocation_verdict, AllocationGateVerdict::NotApplicable);
+        assert_eq!(report.timing_pass, TimingBudgetVerdict::NotApplicable);
     }
 
     #[test]
