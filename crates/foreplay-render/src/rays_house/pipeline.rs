@@ -74,6 +74,9 @@ use super::denoiser::{
     foreplay_denoiser_unet_packed_wgsl, foreplay_denoiser_unet_packed_wgsl_unrolled,
     micro_sss_pass_packed_wgsl,
 };
+use super::geometry_fault_loader::{
+    FaultBridgeConfig, SceneFaultRingBridge, SceneFaultRingStats,
+};
 use super::handle_table::{BindingResourceKey, FixedBindingTable, PersistentBindingStats};
 use super::haar_nrc::{
     HaarNrcEngine, HaarNrcUniforms, NRC_LEVEL_CAPACITY, NRC_PACKED_FP16_WORDS, NRC_TOTAL_PARAMS,
@@ -6219,7 +6222,8 @@ impl RealVideoPostPipeState {
         //    or standalone FPCINE01 + CLOB v2.
         if has_pixsoma {
             if self.fused_cine_runner.is_none() {
-                self.fused_cine_runner = Some(FusedPixSomaCineGpuRunner::new(device, queue, w, h));
+                self.fused_cine_runner =
+                    Some(FusedPixSomaCineGpuRunner::new_external(device, queue, w, h));
                 self.last_fused_cartridge = None;
                 self.last_fused_clob = None;
                 self.last_pixsoma_hdr_key = None;
@@ -6570,10 +6574,7 @@ impl RealVideoPostPipeState {
             bd.pixsoma_runner_bytes = ps.resident_vram_bytes();
         }
         if let Some(fused) = self.fused_cine_runner.as_ref() {
-            let px = u64::from(fused.width()) * u64::from(fused.height());
-            let q_px = u64::from(fused.width().div_ceil(4)) * u64::from(fused.height().div_ceil(4));
-            // fused runner output_tex(4) + 6 quarter-res Rgba16F aux textures (no fused_out_tex!)
-            bd.fused_cine_bytes = px * 4 + q_px * 6 * 8;
+            bd.fused_cine_bytes = fused.resident_vram_bytes();
         }
         if let Some(cine) = self.cinema_runner.as_ref() {
             let px = u64::from(cine.width()) * u64::from(cine.height());
@@ -7238,6 +7239,8 @@ pub struct RayPipeline {
     /// Deferred flag set by [`Self::reset_temporal_history`] so retained `PixSomaV2GpuRunner`
     /// streaming temporal buffers are cleared via `reset_temporal(queue)` before next inference.
     pixsoma_temporal_reset_pending: bool,
+    /// Opt-in bounded-VRAM demand-paging geometry fault ring (`None` by default, 0 overhead).
+    geometry_fault_ring: Option<SceneFaultRingBridge>,
     /// Share of the pixels that trace rays each frame (`None` = all).
     sample_window: Option<super::future_light::SampleWindow>,
     /// Reject history that belonged to another surface.
@@ -7329,6 +7332,7 @@ impl RayPipeline {
             real_video_post_config: real_video_post_config_from_env(),
             real_video_post_state: None,
             pixsoma_temporal_reset_pending: false,
+            geometry_fault_ring: None,
             sample_window: None,
             per_pixel_history: true,
             external_epoch: 0,
@@ -7554,6 +7558,52 @@ impl RayPipeline {
     #[must_use]
     pub fn real_video_post_config(&self) -> &RealVideoPostConfig {
         &self.real_video_post_config
+    }
+
+    /// Opt in to a bounded-VRAM [`SceneFaultRingBridge`] for demand-paged geometry streaming
+    /// (`None` by default for zero overhead when unused).
+    pub fn enable_geometry_fault_ring(
+        &mut self,
+        config: FaultBridgeConfig,
+        vram_budget_bytes: Option<u64>,
+        max_queued_faults: Option<usize>,
+    ) {
+        let mut ring = SceneFaultRingBridge::new(config);
+        if let Some(budget) = vram_budget_bytes {
+            ring = ring.with_vram_budget(budget);
+        }
+        if let Some(cap) = max_queued_faults {
+            ring = ring.with_max_queued_faults(cap);
+        }
+        self.geometry_fault_ring = Some(ring);
+    }
+
+    /// Disable and drop the opt-in [`SceneFaultRingBridge`].
+    pub fn disable_geometry_fault_ring(&mut self) {
+        self.geometry_fault_ring = None;
+    }
+
+    /// Borrow the opt-in [`SceneFaultRingBridge`] if enabled.
+    #[inline]
+    #[must_use]
+    pub fn geometry_fault_ring(&self) -> Option<&SceneFaultRingBridge> {
+        self.geometry_fault_ring.as_ref()
+    }
+
+    /// Mutably borrow the opt-in [`SceneFaultRingBridge`] if enabled.
+    #[inline]
+    #[must_use]
+    pub fn geometry_fault_ring_mut(&mut self) -> Option<&mut SceneFaultRingBridge> {
+        self.geometry_fault_ring.as_mut()
+    }
+
+    /// Snapshot explicit [`SceneFaultRingStats`] if the geometry fault ring is enabled.
+    #[inline]
+    #[must_use]
+    pub fn geometry_fault_ring_stats(&self) -> Option<SceneFaultRingStats> {
+        self.geometry_fault_ring
+            .as_ref()
+            .map(SceneFaultRingBridge::stats)
     }
 
     /// Validate and install a `5,472 B` `PixSoma-Cine v2` weight payload onto
@@ -14504,6 +14554,23 @@ mod tests {
         assert!(pipe.needs_full_rays_surface());
         pipe.set_real_video_post_config(RealVideoPostConfig::default());
         assert!(!pipe.needs_full_rays_surface());
+
+        // Opt-in SceneFaultRingBridge hook: default OFF (None), clean enable/stats/disable lifecycle.
+        assert!(pipe.geometry_fault_ring().is_none());
+        assert!(pipe.geometry_fault_ring_stats().is_none());
+        pipe.enable_geometry_fault_ring(
+            FaultBridgeConfig::default(),
+            Some(64 * 1024 * 1024),
+            Some(128),
+        );
+        assert!(pipe.geometry_fault_ring().is_some());
+        let ring_stats = pipe.geometry_fault_ring_stats().expect("ring stats present");
+        assert_eq!(
+            (ring_stats.hits, ring_stats.misses, ring_stats.bytes_resident, ring_stats.drops),
+            (0, 0, 0, 0)
+        );
+        pipe.disable_geometry_fault_ring();
+        assert!(pipe.geometry_fault_ring().is_none());
     }
 
     #[test]
@@ -16057,9 +16124,9 @@ mod tests {
             );
         }
 
-        // Verify PixSomaV2GpuRunner::new_external() skips both full-res internal Rgba16F HDR tex
-        // AND folding WGSL_RV_MASK_CINEMA_HDR (15.82 MiB) + WGSL_RV_RESTORE_LOCKED_UI_RGBA8 (7.91 MiB)
-        // removes 23.73 MiB + 2 full-res passes on alpine_cinema() (and 39.55 MiB on full_3_stage).
+        // Verify PixSomaV2GpuRunner::new_external() skips full-res internal Rgba16F HDR tex
+        // AND FusedPixSomaCineGpuRunner::new_external() skips full-res depth/mask/readback
+        // (-17.80 MiB at 1080p: 31.66 MiB -> 13.86 MiB)!
         let ps_weights = PixSomaV2Weights::open_hdr_t4_trained();
         let ps_ext = PixSomaV2GpuRunner::new_external(
             device,
@@ -16069,16 +16136,14 @@ mod tests {
             PixSomaV2Scale::Quarter,
         );
         assert_eq!(ps_ext.has_internal_fullres_hdr(), (false, false));
-        let px_hd = u64::from(w_hd) * u64::from(h_hd);
-        let q_px_hd = u64::from(w_hd.div_ceil(4)) * u64::from(h_hd.div_ceil(4));
-        let fused_runner_bytes_after = px_hd * 4 + q_px_hd * 6 * 8;
-        let fused_runner_bytes_before = fused_runner_bytes_after + px_hd * 4; // + fused_out_tex
-        let prev_master_alpine_total = {
-            // origin/master alpine_cinema: bridge_core(12) + camera(12 + q*4 + m*4) + cinema_masked_hdr(8)
-            // + ui_mask(4) + ps_ext + fused(8 + q*48)
-            let m_px_hd = u64::from(w_hd.div_ceil(8)) * u64::from(h_hd.div_ceil(8));
-            px_hd * (12 + 12 + 8 + 4) + (q_px_hd + m_px_hd) * 4 + ps_ext.resident_vram_bytes() + fused_runner_bytes_before
-        };
+        let fused_int = FusedPixSomaCineGpuRunner::new(device, queue, w_hd, h_hd);
+        let fused_ext = FusedPixSomaCineGpuRunner::new_external(device, queue, w_hd, h_hd);
+        let fused_int_bytes = fused_int.resident_vram_bytes();
+        let fused_ext_bytes = fused_ext.resident_vram_bytes();
+        assert!(
+            fused_ext_bytes < fused_int_bytes,
+            "FusedPixSomaCineGpuRunner::new_external must save VRAM ({fused_ext_bytes} vs {fused_int_bytes})"
+        );
         rv.sync_stage_allocations(
             device,
             w_hd,
@@ -16087,19 +16152,23 @@ mod tests {
             &mut reset_pending,
         );
         let alpine_after_bridge = rv.vram_breakdown().bridge_bytes();
-        let alpine_after_total =
-            alpine_after_bridge + ps_ext.resident_vram_bytes() + fused_runner_bytes_after;
+        let alpine_before_ext_cine = alpine_after_bridge + ps_ext.resident_vram_bytes() + fused_int_bytes;
+        let alpine_after_total = alpine_after_bridge + ps_ext.resident_vram_bytes() + fused_ext_bytes;
         println!(
-            "[RV VRAM 1080p] alpine_cinema TOTAL | BEFORE={:6.2} MiB ({prev_master_alpine_total} B) -> AFTER={:6.2} MiB ({alpine_after_total} B) | SAVED={:6.2} MiB ({} B) | passes 10 -> 9",
-            mib(prev_master_alpine_total),
+            "[RV VRAM 1080p] alpine_cinema TOTAL | BEFORE(new)={:6.2} MiB ({alpine_before_ext_cine} B) -> AFTER(new_external)={:6.2} MiB ({alpine_after_total} B) | SAVED={:6.2} MiB ({} B) | fused={:.2}->{:.2} MiB | passes=9",
+            mib(alpine_before_ext_cine),
             mib(alpine_after_total),
-            mib(prev_master_alpine_total - alpine_after_total),
-            prev_master_alpine_total - alpine_after_total,
+            mib(alpine_before_ext_cine - alpine_after_total),
+            alpine_before_ext_cine - alpine_after_total,
+            mib(fused_int_bytes),
+            mib(fused_ext_bytes),
         );
         assert!(
-            alpine_after_total < prev_master_alpine_total,
-            "alpine_cinema total VRAM must drop ({alpine_after_total} vs {prev_master_alpine_total})"
+            alpine_after_total < alpine_before_ext_cine,
+            "alpine_cinema total VRAM must drop ({alpine_after_total} vs {alpine_before_ext_cine})"
         );
+        drop(fused_int);
+        drop(fused_ext);
         drop(ps_ext);
         drop(rv);
 
