@@ -773,8 +773,9 @@ pub fn detect_embedded_pck_trailer(bytes: &[u8]) -> Option<(u64, u64, EmbeddedTr
         return None;
     }
     let start = total_without_trailer - pck_size;
-    let start_usize = start as usize;
-    if bytes.get(start_usize..start_usize + 4)? != GDPC_MAGIC {
+    let start_usize = usize::try_from(start).ok()?;
+    let magic_end = start_usize.checked_add(4)?;
+    if bytes.get(start_usize..magic_end)? != GDPC_MAGIC {
         return None;
     }
     Some((start, pck_size, magic))
@@ -798,8 +799,12 @@ impl PckArchive {
     /// Otherwise checks offset `0` for `GDPC`, falling back to `PACK`/`GDPC` EOF trailer detection.
     pub fn from_bytes(bytes: Vec<u8>, explicit_offset: u64) -> Result<Self, PckError> {
         let (pack_start, pack_end) = if explicit_offset > 0 {
-            let s = explicit_offset as usize;
-            if s + 4 > bytes.len() {
+            let s = usize::try_from(explicit_offset)
+                .map_err(|_| PckError::CorruptArchive("explicit_offset overflow".into()))?;
+            let s_end = s
+                .checked_add(4)
+                .ok_or_else(|| PckError::CorruptArchive("explicit_offset + 4 overflow".into()))?;
+            if s_end > bytes.len() {
                 return Err(PckError::UnexpectedEof {
                     offset: s,
                     needed: 4,
@@ -809,7 +814,20 @@ impl PckArchive {
         } else if bytes.len() >= 4 && &bytes[0..4] == GDPC_MAGIC {
             (0usize, bytes.len())
         } else if let Some((start, size, _)) = detect_embedded_pck_trailer(&bytes) {
-            (start as usize, (start + size) as usize)
+            let s = usize::try_from(start)
+                .map_err(|_| PckError::CorruptArchive("embedded pack start overflow".into()))?;
+            let sz = usize::try_from(size)
+                .map_err(|_| PckError::CorruptArchive("embedded pack size overflow".into()))?;
+            let end = s
+                .checked_add(sz)
+                .ok_or_else(|| PckError::CorruptArchive("embedded pack end overflow".into()))?;
+            if end > bytes.len() {
+                return Err(PckError::UnexpectedEof {
+                    offset: s,
+                    needed: sz,
+                });
+            }
+            (s, end)
         } else {
             let got = bytes.get(0..4).unwrap_or(&bytes).to_vec();
             return Err(PckError::InvalidMagic(got));
@@ -817,17 +835,21 @@ impl PckArchive {
 
         let slice = &bytes[pack_start..pack_end];
         let read_u32 = |off: usize| -> Result<u32, PckError> {
-            let end = off + 4;
+            let end = off
+                .checked_add(4)
+                .ok_or_else(|| PckError::CorruptArchive("u32 offset overflow".into()))?;
             let b = slice.get(off..end).ok_or(PckError::UnexpectedEof {
-                offset: pack_start + off,
+                offset: pack_start.saturating_add(off),
                 needed: 4,
             })?;
             Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         };
         let read_u64 = |off: usize| -> Result<u64, PckError> {
-            let end = off + 8;
+            let end = off
+                .checked_add(8)
+                .ok_or_else(|| PckError::CorruptArchive("u64 offset overflow".into()))?;
             let b = slice.get(off..end).ok_or(PckError::UnexpectedEof {
-                offset: pack_start + off,
+                offset: pack_start.saturating_add(off),
                 needed: 8,
             })?;
             Ok(u64::from_le_bytes([
@@ -871,19 +893,34 @@ impl PckArchive {
         let mut cursor = usize::try_from(dir_offset)
             .map_err(|_| PckError::CorruptArchive("dir_offset overflow".into()))?;
         let file_count = read_u32(cursor)? as usize;
-        cursor += 4;
+        cursor = cursor
+            .checked_add(4)
+            .ok_or_else(|| PckError::CorruptArchive("dir cursor overflow".into()))?;
 
-        let mut entries = Vec::with_capacity(file_count.min(4096));
+        // Minimum serialized size per PCK entry: path_len(4) + offset(8) + size(8) + md5(16) + flags(4) = 40 B.
+        const MIN_PCK_ENTRY_BYTES: usize = 40;
+        let max_possible_entries = slice.len().saturating_sub(cursor) / MIN_PCK_ENTRY_BYTES;
+        if file_count > max_possible_entries {
+            return Err(PckError::UnexpectedEof {
+                offset: pack_start.saturating_add(cursor),
+                needed: file_count.saturating_mul(MIN_PCK_ENTRY_BYTES),
+            });
+        }
+
+        let mut entries = Vec::with_capacity(file_count.min(max_possible_entries).min(4096));
         for _ in 0..file_count {
             let path_len = read_u32(cursor)? as usize;
-            cursor += 4;
-            let raw_path = slice
-                .get(cursor..cursor + path_len)
-                .ok_or(PckError::UnexpectedEof {
-                    offset: pack_start + cursor,
-                    needed: path_len,
-                })?;
-            cursor += path_len;
+            cursor = cursor
+                .checked_add(4)
+                .ok_or_else(|| PckError::CorruptArchive("path_len cursor overflow".into()))?;
+            let path_end = cursor
+                .checked_add(path_len)
+                .ok_or_else(|| PckError::CorruptArchive("entry path_len overflow".into()))?;
+            let raw_path = slice.get(cursor..path_end).ok_or(PckError::UnexpectedEof {
+                offset: pack_start.saturating_add(cursor),
+                needed: path_len,
+            })?;
+            cursor = path_end;
             let trimmed = raw_path
                 .iter()
                 .position(|&b| b == 0)
@@ -893,22 +930,29 @@ impl PckArchive {
             let path = normalize_pck_path(path_str)?;
 
             let offset = read_u64(cursor)?;
-            cursor += 8;
+            cursor = cursor
+                .checked_add(8)
+                .ok_or_else(|| PckError::CorruptArchive("entry offset cursor overflow".into()))?;
             let size = read_u64(cursor)?;
-            cursor += 8;
+            cursor = cursor
+                .checked_add(8)
+                .ok_or_else(|| PckError::CorruptArchive("entry size cursor overflow".into()))?;
 
-            let md5_slice = slice
-                .get(cursor..cursor + 16)
-                .ok_or(PckError::UnexpectedEof {
-                    offset: pack_start + cursor,
-                    needed: 16,
-                })?;
+            let md5_end = cursor
+                .checked_add(16)
+                .ok_or_else(|| PckError::CorruptArchive("entry md5 cursor overflow".into()))?;
+            let md5_slice = slice.get(cursor..md5_end).ok_or(PckError::UnexpectedEof {
+                offset: pack_start.saturating_add(cursor),
+                needed: 16,
+            })?;
             let mut md5 = [0u8; 16];
             md5.copy_from_slice(md5_slice);
-            cursor += 16;
+            cursor = md5_end;
 
             let entry_flags = read_u32(cursor)?;
-            cursor += 4;
+            cursor = cursor
+                .checked_add(4)
+                .ok_or_else(|| PckError::CorruptArchive("entry flags cursor overflow".into()))?;
 
             entries.push(PckFileEntry {
                 path,
@@ -2574,5 +2618,38 @@ meta/tags={
         let parsed_preset_cfg = GodotConfigFile::parse(&cfg_text).unwrap();
         let restored = ExportPresetRecord::read_from_config(&parsed_preset_cfg, 0).unwrap();
         assert_eq!(preset, restored);
+    }
+
+    #[test]
+    fn pck_from_bytes_rejects_u32_max_path_len_dir_offset_and_file_count_overflow() {
+        // 1. V3 header with dir_offset = u64::MAX (previously panicked at off + 4).
+        let mut dir_ovf = vec![0_u8; PCK_V3_HEADER_SIZE + 16];
+        dir_ovf[0..4].copy_from_slice(GDPC_MAGIC);
+        dir_ovf[4..8].copy_from_slice(&3_u32.to_le_bytes()); // V3
+        dir_ovf[32..40].copy_from_slice(&u64::MAX.to_le_bytes()); // dir_offset = u64::MAX
+        assert!(PckArchive::from_bytes(dir_ovf, 0).is_err());
+
+        // 2. V2 header with file_count = u32::MAX on tiny buffer (must not OOM).
+        let mut count_oom = vec![0_u8; PCK_V2_HEADER_SIZE + 16];
+        count_oom[0..4].copy_from_slice(GDPC_MAGIC);
+        count_oom[4..8].copy_from_slice(&2_u32.to_le_bytes()); // V2
+        count_oom[PCK_V2_HEADER_SIZE..PCK_V2_HEADER_SIZE + 4]
+            .copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(
+            PckArchive::from_bytes(count_oom, 0),
+            Err(PckError::UnexpectedEof { .. })
+        ));
+
+        // 3. V2 header with file_count = 1 and path_len = u32::MAX (checked_add prevents wrap).
+        let mut path_ovf = vec![0_u8; PCK_V2_HEADER_SIZE + 64];
+        path_ovf[0..4].copy_from_slice(GDPC_MAGIC);
+        path_ovf[4..8].copy_from_slice(&2_u32.to_le_bytes()); // V2
+        path_ovf[PCK_V2_HEADER_SIZE..PCK_V2_HEADER_SIZE + 4].copy_from_slice(&1_u32.to_le_bytes());
+        path_ovf[PCK_V2_HEADER_SIZE + 4..PCK_V2_HEADER_SIZE + 8]
+            .copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(PckArchive::from_bytes(path_ovf, 0).is_err());
+
+        // 4. explicit_offset = u64::MAX -> Err cleanly without panic.
+        assert!(PckArchive::from_bytes(vec![0_u8; 64], u64::MAX).is_err());
     }
 }

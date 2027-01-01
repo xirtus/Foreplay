@@ -132,12 +132,18 @@ impl FpckArchive {
         Ok(output)
     }
 
-    /// Unpacks an `.fpck` binary slice, verifying header, TOC, checksums, and path safety.
-    pub fn unpack_bytes(archive: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, FpckError> {
-        if archive.len() < 28 {
+    /// Reads and validates the `.fpck` header and Table of Contents (TOC) entries.
+    ///
+    /// Uses checked integer arithmetic throughout and caps preallocation against
+    /// remaining TOC bytes so hostile/corrupt headers cannot overflow or OOM.
+    pub fn read_toc_entries(archive: &[u8]) -> Result<Vec<TocEntry>, FpckError> {
+        const HEADER_BYTES: usize = 28;
+        const MIN_TOC_ENTRY_BYTES: usize = 26; // u16 path_len + u64 offset + u64 size + u64 checksum
+
+        if archive.len() < HEADER_BYTES {
             return Err(FpckError::UnexpectedEof {
                 offset: 0,
-                needed: 28,
+                needed: HEADER_BYTES,
             });
         }
 
@@ -152,73 +158,129 @@ impl FpckArchive {
         }
 
         let entry_count = u32::from_le_bytes(archive[8..12].try_into().unwrap()) as usize;
-        let toc_offset = u64::from_le_bytes(archive[12..20].try_into().unwrap()) as usize;
-        let toc_len = u64::from_le_bytes(archive[20..28].try_into().unwrap()) as usize;
+        let toc_offset_u64 = u64::from_le_bytes(archive[12..20].try_into().unwrap());
+        let toc_len_u64 = u64::from_le_bytes(archive[20..28].try_into().unwrap());
 
-        if toc_offset + toc_len > archive.len() {
+        let toc_offset = usize::try_from(toc_offset_u64)
+            .map_err(|_| FpckError::CorruptArchive("TOC offset exceeds usize".into()))?;
+        let toc_len = usize::try_from(toc_len_u64)
+            .map_err(|_| FpckError::CorruptArchive("TOC length exceeds usize".into()))?;
+        let toc_end = toc_offset
+            .checked_add(toc_len)
+            .ok_or_else(|| FpckError::CorruptArchive("TOC offset + length overflow".into()))?;
+
+        if toc_end > archive.len() {
             return Err(FpckError::UnexpectedEof {
                 offset: toc_offset,
                 needed: toc_len,
             });
         }
 
-        let toc_slice = &archive[toc_offset..toc_offset + toc_len];
-        let mut cursor = 0;
-        let mut files = BTreeMap::new();
+        let toc_slice = &archive[toc_offset..toc_end];
+        let max_possible_entries = toc_slice.len() / MIN_TOC_ENTRY_BYTES;
+        if entry_count > max_possible_entries {
+            return Err(FpckError::UnexpectedEof {
+                offset: toc_offset,
+                needed: entry_count.saturating_mul(MIN_TOC_ENTRY_BYTES),
+            });
+        }
+
+        let mut cursor = 0usize;
+        let mut entries = Vec::with_capacity(entry_count.min(max_possible_entries));
 
         for _ in 0..entry_count {
-            if cursor + 2 > toc_slice.len() {
+            let path_len_end = cursor
+                .checked_add(2)
+                .ok_or_else(|| FpckError::CorruptArchive("TOC cursor overflow".into()))?;
+            if path_len_end > toc_slice.len() {
                 return Err(FpckError::UnexpectedEof {
-                    offset: toc_offset + cursor,
+                    offset: toc_offset.saturating_add(cursor),
                     needed: 2,
                 });
             }
             let path_len =
-                u16::from_le_bytes(toc_slice[cursor..cursor + 2].try_into().unwrap()) as usize;
-            cursor += 2;
+                u16::from_le_bytes(toc_slice[cursor..path_len_end].try_into().unwrap()) as usize;
+            cursor = path_len_end;
 
-            if cursor + path_len + 24 > toc_slice.len() {
+            let tail_needed = path_len
+                .checked_add(24)
+                .ok_or_else(|| FpckError::CorruptArchive("TOC entry length overflow".into()))?;
+            let entry_end = cursor
+                .checked_add(tail_needed)
+                .ok_or_else(|| FpckError::CorruptArchive("TOC entry cursor overflow".into()))?;
+            if entry_end > toc_slice.len() {
                 return Err(FpckError::UnexpectedEof {
-                    offset: toc_offset + cursor,
-                    needed: path_len + 24,
+                    offset: toc_offset.saturating_add(cursor),
+                    needed: tail_needed,
                 });
             }
 
-            let path_str = std::str::from_utf8(&toc_slice[cursor..cursor + path_len])
+            let path_end = cursor + path_len;
+            let path_str = std::str::from_utf8(&toc_slice[cursor..path_end])
                 .map_err(|e| FpckError::CorruptArchive(format!("invalid utf-8 path: {e}")))?;
-            cursor += path_len;
+            cursor = path_end;
 
             validate_archive_path(path_str)?;
 
-            let data_offset =
-                u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap()) as usize;
+            let offset = u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap());
             cursor += 8;
-            let data_size =
-                u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap()) as usize;
+            let size = u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap());
             cursor += 8;
-            let expected_checksum =
-                u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap());
+            let checksum = u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap());
             cursor += 8;
 
-            if data_offset + data_size > archive.len() {
+            let data_end_u64 = offset
+                .checked_add(size)
+                .ok_or_else(|| FpckError::CorruptArchive("TOC entry bounds overflow".into()))?;
+            if data_end_u64 > archive.len() as u64 {
                 return Err(FpckError::UnexpectedEof {
-                    offset: data_offset,
-                    needed: data_size,
+                    offset: usize::try_from(offset).unwrap_or(usize::MAX),
+                    needed: usize::try_from(size).unwrap_or(usize::MAX),
                 });
             }
 
-            let file_data = &archive[data_offset..data_offset + data_size];
+            entries.push(TocEntry {
+                path: path_str.to_string(),
+                offset,
+                size,
+                checksum,
+            });
+        }
+
+        Ok(entries)
+    }
+
+    /// Unpacks an `.fpck` binary slice, verifying header, TOC, checksums, and path safety.
+    pub fn unpack_bytes(archive: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, FpckError> {
+        let toc_entries = Self::read_toc_entries(archive)?;
+        let mut files = BTreeMap::new();
+
+        for entry in toc_entries {
+            let data_offset = usize::try_from(entry.offset)
+                .map_err(|_| FpckError::CorruptArchive("TOC entry offset exceeds usize".into()))?;
+            let data_size = usize::try_from(entry.size)
+                .map_err(|_| FpckError::CorruptArchive("TOC entry size exceeds usize".into()))?;
+            let data_end = data_offset
+                .checked_add(data_size)
+                .ok_or_else(|| FpckError::CorruptArchive("TOC entry bounds overflow".into()))?;
+
+            let file_data = archive
+                .get(data_offset..data_end)
+                .ok_or(FpckError::UnexpectedEof {
+                    offset: data_offset,
+                    needed: data_size,
+                })?;
             let actual_checksum = fnv1a_64(file_data);
 
-            if actual_checksum != expected_checksum {
+            if actual_checksum != entry.checksum {
                 return Err(FpckError::ChecksumMismatch {
-                    path: path_str.to_string(),
-                    expected: expected_checksum,
+                    path: entry.path,
+                    expected: entry.checksum,
                     actual: actual_checksum,
                 });
             }
 
-            files.insert(path_str.to_string(), file_data.to_vec());
+            files.insert(entry.path, file_data.to_vec());
         }
 
         Ok(files)
@@ -309,5 +371,57 @@ mod tests {
 
         let err = FpckArchive::unpack_bytes(&packed).unwrap_err();
         assert!(matches!(err, FpckError::ChecksumMismatch { .. }));
+    }
+
+    #[test]
+    fn fpck_rejects_u64_max_toc_and_data_overflow_and_entry_count_oom() {
+        // 1. toc_offset = u64::MAX, toc_len = 16 -> checked_add overflow rejected cleanly.
+        let mut hdr_toc_ovf = Vec::with_capacity(32);
+        hdr_toc_ovf.extend_from_slice(FPCK_MAGIC);
+        hdr_toc_ovf.extend_from_slice(&FPCK_CURRENT_VERSION.to_le_bytes());
+        hdr_toc_ovf.extend_from_slice(&1_u32.to_le_bytes());
+        hdr_toc_ovf.extend_from_slice(&u64::MAX.to_le_bytes());
+        hdr_toc_ovf.extend_from_slice(&16_u64.to_le_bytes());
+        assert!(matches!(
+            FpckArchive::unpack_bytes(&hdr_toc_ovf),
+            Err(FpckError::CorruptArchive(_))
+        ));
+
+        // 2. entry_count = u32::MAX on a tiny 64-byte archive -> zero OOM, returns UnexpectedEof.
+        let mut entry_oom = Vec::with_capacity(64);
+        entry_oom.extend_from_slice(FPCK_MAGIC);
+        entry_oom.extend_from_slice(&FPCK_CURRENT_VERSION.to_le_bytes());
+        entry_oom.extend_from_slice(&u32::MAX.to_le_bytes());
+        entry_oom.extend_from_slice(&28_u64.to_le_bytes());
+        entry_oom.extend_from_slice(&36_u64.to_le_bytes());
+        entry_oom.resize(64, 0);
+        assert!(matches!(
+            FpckArchive::read_toc_entries(&entry_oom),
+            Err(FpckError::UnexpectedEof { .. })
+        ));
+        assert!(matches!(
+            FpckArchive::unpack_bytes(&entry_oom),
+            Err(FpckError::UnexpectedEof { .. })
+        ));
+
+        // 3. Valid TOC entry whose data_offset + data_size overflows u64::MAX -> CorruptArchive.
+        let mut toc = Vec::new();
+        toc.extend_from_slice(&5_u16.to_le_bytes());
+        toc.extend_from_slice(b"a.bin");
+        toc.extend_from_slice(&u64::MAX.to_le_bytes()); // offset
+        toc.extend_from_slice(&16_u64.to_le_bytes()); // size
+        toc.extend_from_slice(&0_u64.to_le_bytes()); // checksum
+
+        let mut data_ovf = Vec::with_capacity(28 + toc.len());
+        data_ovf.extend_from_slice(FPCK_MAGIC);
+        data_ovf.extend_from_slice(&FPCK_CURRENT_VERSION.to_le_bytes());
+        data_ovf.extend_from_slice(&1_u32.to_le_bytes());
+        data_ovf.extend_from_slice(&28_u64.to_le_bytes());
+        data_ovf.extend_from_slice(&(toc.len() as u64).to_le_bytes());
+        data_ovf.extend_from_slice(&toc);
+        assert!(matches!(
+            FpckArchive::unpack_bytes(&data_ovf),
+            Err(FpckError::CorruptArchive(_))
+        ));
     }
 }

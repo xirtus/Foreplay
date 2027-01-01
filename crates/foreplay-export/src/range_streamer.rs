@@ -13,7 +13,8 @@
 //!   OPFS + IndexedDB caching with direct `GPUDevice` buffer upload support.
 
 use crate::archive::{
-    FPCK_CURRENT_VERSION, FPCK_MAGIC, FpckError, TocEntry, fnv1a_64, validate_archive_path,
+    FPCK_CURRENT_VERSION, FPCK_MAGIC, FpckArchive, FpckError, TocEntry, fnv1a_64,
+    validate_archive_path,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -412,7 +413,7 @@ impl ChunkedRangeManifest {
         config: &RangePartitionConfig,
     ) -> Result<Self, RangeStreamError> {
         config.validate()?;
-        let toc_entries = read_fpck_toc_entries(fpck_bytes)?;
+        let toc_entries = FpckArchive::read_toc_entries(fpck_bytes)?;
         let total_archive_bytes = fpck_bytes.len() as u64;
         Self::build_from_toc_internal(
             archive_url.into(),
@@ -1573,91 +1574,6 @@ fn derive_subslice_fingerprint(entry_checksum: u64, local_offset: u64, slice_len
     fnv1a_64(&buf)
 }
 
-fn read_fpck_toc_entries(archive: &[u8]) -> Result<Vec<TocEntry>, FpckError> {
-    if archive.len() < 28 {
-        return Err(FpckError::UnexpectedEof {
-            offset: 0,
-            needed: 28,
-        });
-    }
-    if &archive[0..4] != FPCK_MAGIC {
-        return Err(FpckError::InvalidMagic(archive[0..4].to_vec()));
-    }
-    let version = u32::from_le_bytes(archive[4..8].try_into().unwrap());
-    if version != FPCK_CURRENT_VERSION {
-        return Err(FpckError::UnsupportedVersion(version));
-    }
-
-    let entry_count = u32::from_le_bytes(archive[8..12].try_into().unwrap()) as usize;
-    let toc_offset = u64::from_le_bytes(archive[12..20].try_into().unwrap()) as usize;
-    let toc_len = u64::from_le_bytes(archive[20..28].try_into().unwrap()) as usize;
-
-    let toc_end = toc_offset
-        .checked_add(toc_len)
-        .ok_or_else(|| FpckError::CorruptArchive("TOC offset + length overflow".to_string()))?;
-    if toc_end > archive.len() {
-        return Err(FpckError::UnexpectedEof {
-            offset: toc_offset,
-            needed: toc_len,
-        });
-    }
-
-    let toc_slice = &archive[toc_offset..toc_end];
-    let mut cursor = 0usize;
-    let mut entries = Vec::with_capacity(entry_count);
-
-    for _ in 0..entry_count {
-        if cursor + 2 > toc_slice.len() {
-            return Err(FpckError::UnexpectedEof {
-                offset: toc_offset + cursor,
-                needed: 2,
-            });
-        }
-        let path_len =
-            u16::from_le_bytes(toc_slice[cursor..cursor + 2].try_into().unwrap()) as usize;
-        cursor += 2;
-
-        if cursor + path_len + 24 > toc_slice.len() {
-            return Err(FpckError::UnexpectedEof {
-                offset: toc_offset + cursor,
-                needed: path_len + 24,
-            });
-        }
-
-        let path = std::str::from_utf8(&toc_slice[cursor..cursor + path_len])
-            .map_err(|e| FpckError::CorruptArchive(format!("invalid utf-8 path: {e}")))?
-            .to_string();
-        cursor += path_len;
-        validate_archive_path(&path)?;
-
-        let offset = u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap());
-        cursor += 8;
-        let size = u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap());
-        cursor += 8;
-        let checksum = u64::from_le_bytes(toc_slice[cursor..cursor + 8].try_into().unwrap());
-        cursor += 8;
-
-        let data_end = (offset as usize)
-            .checked_add(size as usize)
-            .ok_or_else(|| FpckError::CorruptArchive("TOC entry bounds overflow".to_string()))?;
-        if data_end > archive.len() {
-            return Err(FpckError::UnexpectedEof {
-                offset: offset as usize,
-                needed: size as usize,
-            });
-        }
-
-        entries.push(TocEntry {
-            path,
-            offset,
-            size,
-            checksum,
-        });
-    }
-
-    Ok(entries)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2010,5 +1926,24 @@ mod tests {
         let evicted = cache.evict_to_budget(8000);
         assert_eq!(evicted, vec![boot.cache_key()]);
         assert_eq!(cache.resident_bytes(), 8000);
+    }
+
+    #[test]
+    fn from_fpck_bytes_rejects_hostile_entry_count_oom_and_toc_overflow() {
+        let mut entry_oom = Vec::with_capacity(64);
+        entry_oom.extend_from_slice(FPCK_MAGIC);
+        entry_oom.extend_from_slice(&FPCK_CURRENT_VERSION.to_le_bytes());
+        entry_oom.extend_from_slice(&u32::MAX.to_le_bytes());
+        entry_oom.extend_from_slice(&28_u64.to_le_bytes());
+        entry_oom.extend_from_slice(&36_u64.to_le_bytes());
+        entry_oom.resize(64, 0);
+
+        let err = ChunkedRangeManifest::from_fpck_bytes(
+            "https://cdn.example/hostile.fpck",
+            &entry_oom,
+            &RangePartitionConfig::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, RangeStreamError::Fpck(_)));
     }
 }
