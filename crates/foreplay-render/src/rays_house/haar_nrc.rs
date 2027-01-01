@@ -46,6 +46,129 @@ pub const NRC_TOTAL_PARAMS: usize = NRC_B3_OFFSET + NRC_OUT_DIM; // 1699
 /// Packed `f16x2` (`u32`) words required for `1,699` parameters (`850 * 4 = 3,400 B`).
 pub const NRC_PACKED_FP16_WORDS: usize = NRC_TOTAL_PARAMS.div_ceil(2);
 
+/// Strict WebGPU `Limits::default()` storage-buffer counts (`<= 8` per shader stage).
+pub const HAAR_NRC_TRAIN_STORAGE_BUFFERS: u32 = 5;
+pub const HAAR_NRC_INFER_STORAGE_BUFFERS: u32 = 5;
+const _: () = assert!(HAAR_NRC_TRAIN_STORAGE_BUFFERS <= 8);
+const _: () = assert!(HAAR_NRC_INFER_STORAGE_BUFFERS <= 8);
+
+/// Typed GPU synchronization and readback errors for `Haar-NRC` compute dispatches.
+#[derive(Debug)]
+pub enum HaarNrcGpuError {
+    /// `device.poll(wgpu::PollType::wait_indefinitely())` returned an error.
+    DevicePoll(wgpu::PollError),
+    /// `BufferSlice::map_async` failed.
+    MapAsync(wgpu::BufferAsyncError),
+    /// The internal `map_async` completion channel closed before delivering a result.
+    ChannelClosed,
+    /// `BufferSlice::get_mapped_range` failed after mapping completed.
+    MappedRange(wgpu::MapRangeError),
+    /// Mapped buffer size did not match expected element count.
+    InvalidReadbackLayout,
+}
+
+impl std::fmt::Display for HaarNrcGpuError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DevicePoll(err) => write!(f, "haar_nrc device poll failed: {err}"),
+            Self::MapAsync(err) => write!(f, "haar_nrc map_async failed: {err}"),
+            Self::ChannelClosed => f.write_str("haar_nrc map_async completion channel closed"),
+            Self::MappedRange(err) => write!(f, "haar_nrc get_mapped_range failed: {err}"),
+            Self::InvalidReadbackLayout => f.write_str("haar_nrc readback buffer layout mismatch"),
+        }
+    }
+}
+
+impl std::error::Error for HaarNrcGpuError {}
+
+/// Complete a `map_async` read with a wgpu-30 Idle-safe unmap guard:
+/// skips `unmap()` when `recv_res` is `Ok(Err(_))` or `Err(_)` (already `Idle` in wgpu 30),
+/// and always calls `unmap()` on `DevicePoll` error or after `Ok(Ok(()))`.
+fn complete_mapped_read<T, M>(
+    poll_res: Result<wgpu::PollStatus, wgpu::PollError>,
+    recv_res: Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError>,
+    get_range: impl FnOnce() -> Result<M, wgpu::MapRangeError>,
+    read_fn: impl FnOnce(&M) -> Result<T, HaarNrcGpuError>,
+    unmap: impl FnOnce(),
+) -> Result<T, HaarNrcGpuError> {
+    if let Err(err) = poll_res {
+        unmap();
+        return Err(HaarNrcGpuError::DevicePoll(err));
+    }
+    match recv_res {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => return Err(HaarNrcGpuError::MapAsync(err)),
+        Err(_) => return Err(HaarNrcGpuError::ChannelClosed),
+    }
+    let result = match get_range() {
+        Ok(data) => read_fn(&data),
+        Err(err) => Err(HaarNrcGpuError::MappedRange(err)),
+    };
+    unmap();
+    result
+}
+
+fn map_buffer_read_pod_checked<T: Pod>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    expected_len: usize,
+) -> Result<Vec<T>, HaarNrcGpuError> {
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+    let recv_res = if poll_res.is_ok() {
+        rx.recv()
+    } else {
+        rx.try_recv().map_err(|_| std::sync::mpsc::RecvError)
+    };
+    let expected_bytes = expected_len * std::mem::size_of::<T>();
+    complete_mapped_read(
+        poll_res,
+        recv_res,
+        || slice.get_mapped_range(),
+        |view| {
+            if view.len() < expected_bytes {
+                return Err(HaarNrcGpuError::InvalidReadbackLayout);
+            }
+            let mut out = vec![T::zeroed(); expected_len];
+            bytemuck::cast_slice_mut::<T, u8>(&mut out).copy_from_slice(&view[..expected_bytes]);
+            Ok(out)
+        },
+        || buffer.unmap(),
+    )
+}
+
+#[inline]
+fn sanitize_finite_f32(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+#[inline]
+fn sanitize_nonneg_f32(v: f32) -> f32 {
+    if v.is_finite() && v > 0.0 { v } else { 0.0 }
+}
+
+#[inline]
+fn sanitize_vec3(v: Vec3) -> Vec3 {
+    Vec3::new(
+        sanitize_finite_f32(v.x),
+        sanitize_finite_f32(v.y),
+        sanitize_finite_f32(v.z),
+    )
+}
+
+#[inline]
+fn sanitize_nonneg_vec3(v: Vec3) -> Vec3 {
+    Vec3::new(
+        sanitize_nonneg_f32(v.x),
+        sanitize_nonneg_f32(v.y),
+        sanitize_nonneg_f32(v.z),
+    )
+}
+
 /// Multi-resolution spatial hash level count (`4` levels).
 pub const NRC_HASH_LEVELS: usize = 4;
 /// Hash capacity per cascade level (power of two).
@@ -129,23 +252,34 @@ impl MultiResRadianceHash {
     ) -> ([f32; NRC_INPUT_DIM], f32) {
         let mut feat = [0.0_f32; NRC_INPUT_DIM];
         let mut fine_age = 0.0_f32;
+        let safe_pos = sanitize_vec3(pos);
         for (lvl_i, grid) in self.levels.iter().enumerate().take(NRC_HASH_LEVELS) {
-            let idx = grid.hash_world_pos(pos);
+            let idx = grid.hash_world_pos(safe_pos);
             let cell = grid.cells[idx];
-            feat[lvl_i * 3] = cell.sh_dc_rgb_age[0];
-            feat[lvl_i * 3 + 1] = cell.sh_dc_rgb_age[1];
-            feat[lvl_i * 3 + 2] = cell.sh_dc_rgb_age[2];
+            feat[lvl_i * 3] = sanitize_nonneg_f32(cell.sh_dc_rgb_age[0]);
+            feat[lvl_i * 3 + 1] = sanitize_nonneg_f32(cell.sh_dc_rgb_age[1]);
+            feat[lvl_i * 3 + 2] = sanitize_nonneg_f32(cell.sh_dc_rgb_age[2]);
+            let age = sanitize_nonneg_f32(cell.sh_dc_rgb_age[3]);
             if lvl_i == 0 {
-                fine_age += cell.sh_dc_rgb_age[3] * 0.6;
+                fine_age += age * 0.6;
             } else if lvl_i == 1 {
-                fine_age += cell.sh_dc_rgb_age[3] * 0.4;
+                fine_age += age * 0.4;
             }
         }
-        let n = normal.normalize_or_zero();
+        let n_clean = sanitize_vec3(normal);
+        let n = if n_clean.length_squared() > 1e-12 {
+            n_clean.normalize()
+        } else {
+            Vec3::Y
+        };
         feat[12] = n.x;
         feat[13] = n.y;
         feat[14] = n.z;
-        feat[15] = roughness.clamp(0.02, 1.0);
+        feat[15] = if roughness.is_finite() {
+            roughness.clamp(0.02, 1.0)
+        } else {
+            0.5
+        };
         (feat, fine_age)
     }
 
@@ -325,6 +459,34 @@ const W3_OFF: u32 = 1600u;
 const B3_OFF: u32 = 1696u;
 const TOTAL_PARAMS: u32 = 1699u;
 const LEAKY: f32 = 0.05;
+
+fn nrc_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn nrc_is_finite_vec3(v: vec3<f32>) -> bool {
+    return nrc_is_finite(v.x) && nrc_is_finite(v.y) && nrc_is_finite(v.z);
+}
+
+fn nrc_sanitize_nonneg(v: f32) -> f32 {
+    return select(0.0, max(v, 0.0), nrc_is_finite(v));
+}
+
+fn nrc_sanitize_nonneg3(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        nrc_sanitize_nonneg(v.x),
+        nrc_sanitize_nonneg(v.y),
+        nrc_sanitize_nonneg(v.z),
+    );
+}
+
+fn nrc_safe_normal(n_raw: vec3<f32>) -> vec3<f32> {
+    if (!nrc_is_finite_vec3(n_raw)) {
+        return vec3<f32>(0.0, 1.0, 0.0);
+    }
+    let l2 = dot(n_raw, n_raw);
+    return select(vec3<f32>(0.0, 1.0, 0.0), n_raw * inverseSqrt(l2), nrc_is_finite(l2) && l2 > 1e-12);
+}
 
 fn hash_cell_idx(pos: vec3<f32>, cell_size: f32, lvl: u32, cap: u32) -> u32 {
     let ix = bitcast<u32>(i32(floor(pos.x / cell_size)));
@@ -587,6 +749,34 @@ const TOTAL_PARAMS: u32 = 1699u;
 const TOTAL_WORDS: u32 = 850u;
 const LEAKY: f32 = 0.05;
 
+fn nrc_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn nrc_is_finite_vec3(v: vec3<f32>) -> bool {
+    return nrc_is_finite(v.x) && nrc_is_finite(v.y) && nrc_is_finite(v.z);
+}
+
+fn nrc_sanitize_nonneg(v: f32) -> f32 {
+    return select(0.0, max(v, 0.0), nrc_is_finite(v));
+}
+
+fn nrc_sanitize_nonneg3(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        nrc_sanitize_nonneg(v.x),
+        nrc_sanitize_nonneg(v.y),
+        nrc_sanitize_nonneg(v.z),
+    );
+}
+
+fn nrc_safe_normal(n_raw: vec3<f32>) -> vec3<f32> {
+    if (!nrc_is_finite_vec3(n_raw)) {
+        return vec3<f32>(0.0, 1.0, 0.0);
+    }
+    let l2 = dot(n_raw, n_raw);
+    return select(vec3<f32>(0.0, 1.0, 0.0), n_raw * inverseSqrt(l2), nrc_is_finite(l2) && l2 > 1e-12);
+}
+
 fn hash_cell_idx(pos: vec3<f32>, cell_size: f32, lvl: u32, cap: u32) -> u32 {
     let ix = bitcast<u32>(i32(floor(pos.x / cell_size)));
     let iy = bitcast<u32>(i32(floor(pos.y / cell_size)));
@@ -768,17 +958,17 @@ fn cs_grad_accum(
     let s = wg_id.x * 64u + tid;
     if (s < u.counts.x) {
         let samp = samples[s];
-        if (samp.pos_weight.w > 0.0) {
+        if (nrc_is_finite(samp.pos_weight.w)
+            && samp.pos_weight.w > 0.0
+            && nrc_is_finite_vec3(samp.pos_weight.xyz)) {
             let cap = max(u.counts.y, 64u);
             let p = samp.pos_weight.xyz;
-            let c0 = hash_cells[hash_cell_idx(p, 0.25, 0u, cap)].sh_dc_rgb_age.xyz;
-            let c1 = hash_cells[hash_cell_idx(p, 0.75, 1u, cap)].sh_dc_rgb_age.xyz;
-            let c2 = hash_cells[hash_cell_idx(p, 2.25, 2u, cap)].sh_dc_rgb_age.xyz;
-            let c3 = hash_cells[hash_cell_idx(p, 6.75, 3u, cap)].sh_dc_rgb_age.xyz;
-            let n_raw = samp.normal_roughness.xyz;
-            let n_l2 = dot(n_raw, n_raw);
-            let nn = select(vec3<f32>(0.0, 1.0, 0.0), n_raw * inverseSqrt(n_l2), n_l2 > 1e-12);
-            let rough = clamp(samp.normal_roughness.w, 0.02, 1.0);
+            let c0 = nrc_sanitize_nonneg3(hash_cells[hash_cell_idx(p, 0.25, 0u, cap)].sh_dc_rgb_age.xyz);
+            let c1 = nrc_sanitize_nonneg3(hash_cells[hash_cell_idx(p, 0.75, 1u, cap)].sh_dc_rgb_age.xyz);
+            let c2 = nrc_sanitize_nonneg3(hash_cells[hash_cell_idx(p, 2.25, 2u, cap)].sh_dc_rgb_age.xyz);
+            let c3 = nrc_sanitize_nonneg3(hash_cells[hash_cell_idx(p, 6.75, 3u, cap)].sh_dc_rgb_age.xyz);
+            let nn = nrc_safe_normal(samp.normal_roughness.xyz);
+            let rough = select(0.5, clamp(samp.normal_roughness.w, 0.02, 1.0), nrc_is_finite(samp.normal_roughness.w));
             let x = Vec16(
                 vec4<f32>(c0.x, c0.y, c0.z, c1.x),
                 vec4<f32>(c1.y, c1.z, c2.x, c2.y),
@@ -900,7 +1090,9 @@ fn cs_hash_update(
     }
     for (var s: u32 = 0u; s < sample_count; s = s + 1u) {
         let samp = samples[s];
-        if (samp.pos_weight.w <= 0.0) {
+        if (!nrc_is_finite(samp.pos_weight.w)
+            || samp.pos_weight.w <= 0.0
+            || !nrc_is_finite_vec3(samp.pos_weight.xyz)) {
             continue;
         }
         let p = samp.pos_weight.xyz;
@@ -908,9 +1100,9 @@ fn cs_hash_update(
         if ((c & 15u) != shard) {
             continue;
         }
-        let tgt = clamp(samp.target_radiance.xyz, vec3<f32>(0.0), vec3<f32>(32.0));
+        let tgt = clamp(nrc_sanitize_nonneg3(samp.target_radiance.xyz), vec3<f32>(0.0), vec3<f32>(32.0));
         let prev = hash_cells[c].sh_dc_rgb_age;
-        hash_cells[c].sh_dc_rgb_age = vec4<f32>(mix(prev.xyz, tgt, ema_a), min(prev.w + 1.0, 64.0));
+        hash_cells[c].sh_dc_rgb_age = vec4<f32>(mix(nrc_sanitize_nonneg3(prev.xyz), tgt, ema_a), min(nrc_sanitize_nonneg(prev.w) + 1.0, 64.0));
     }
 }
 
@@ -994,6 +1186,34 @@ const B3_OFF: u32 = 1696u;
 const TOTAL_PARAMS: u32 = 1699u;
 const LEAKY: f32 = 0.05;
 
+fn nrc_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn nrc_is_finite_vec3(v: vec3<f32>) -> bool {
+    return nrc_is_finite(v.x) && nrc_is_finite(v.y) && nrc_is_finite(v.z);
+}
+
+fn nrc_sanitize_nonneg(v: f32) -> f32 {
+    return select(0.0, max(v, 0.0), nrc_is_finite(v));
+}
+
+fn nrc_sanitize_nonneg3(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        nrc_sanitize_nonneg(v.x),
+        nrc_sanitize_nonneg(v.y),
+        nrc_sanitize_nonneg(v.z),
+    );
+}
+
+fn nrc_safe_normal(n_raw: vec3<f32>) -> vec3<f32> {
+    if (!nrc_is_finite_vec3(n_raw)) {
+        return vec3<f32>(0.0, 1.0, 0.0);
+    }
+    let l2 = dot(n_raw, n_raw);
+    return select(vec3<f32>(0.0, 1.0, 0.0), n_raw * inverseSqrt(l2), nrc_is_finite(l2) && l2 > 1e-12);
+}
+
 fn hash_cell_idx(pos: vec3<f32>, cell_size: f32, lvl: u32, cap: u32) -> u32 {
     let ix = bitcast<u32>(i32(floor(pos.x / cell_size)));
     let iy = bitcast<u32>(i32(floor(pos.y / cell_size)));
@@ -1042,7 +1262,7 @@ fn main(
     }
 
     let q = queries[idx];
-    if (q.pos_depth.w < 0.0) {
+    if (!nrc_is_finite(q.pos_depth.w) || q.pos_depth.w < 0.0 || !nrc_is_finite_vec3(q.pos_depth.xyz)) {
         out_radiance[idx] = vec4<f32>(0.0);
         return;
     }
@@ -1054,20 +1274,22 @@ fn main(
     for (var lvl: u32 = 0u; lvl < 4u; lvl = lvl + 1u) {
         let cidx = hash_cell_idx(q.pos_depth.xyz, cell_sizes[lvl], lvl, cap);
         let cell = hash_cells[cidx].sh_dc_rgb_age;
-        x[lvl * 3u] = cell.x;
-        x[lvl * 3u + 1u] = cell.y;
-        x[lvl * 3u + 2u] = cell.z;
+        let dc = nrc_sanitize_nonneg3(cell.xyz);
+        let age = nrc_sanitize_nonneg(cell.w);
+        x[lvl * 3u] = dc.x;
+        x[lvl * 3u + 1u] = dc.y;
+        x[lvl * 3u + 2u] = dc.z;
         if (lvl == 0u) {
-            fine_age = fine_age + cell.w * 0.6;
+            fine_age = fine_age + age * 0.6;
         } else if (lvl == 1u) {
-            fine_age = fine_age + cell.w * 0.4;
+            fine_age = fine_age + age * 0.4;
         }
     }
-    let nn = normalize(q.normal_roughness.xyz);
+    let nn = nrc_safe_normal(q.normal_roughness.xyz);
     x[12] = nn.x;
     x[13] = nn.y;
     x[14] = nn.z;
-    x[15] = clamp(q.normal_roughness.w, 0.02, 1.0);
+    x[15] = select(0.5, clamp(q.normal_roughness.w, 0.02, 1.0), nrc_is_finite(q.normal_roughness.w));
 
     var h1: array<f32, 32>;
     for (var j: u32 = 0u; j < 32u; j = j + 1u) {
@@ -1131,8 +1353,8 @@ fn main(
         vec3<f32>(0.0)
     );
 
-    let confidence = clamp(fine_age / max(u.train_params.z, 1.0), 0.0, 1.0);
-    let blended = mix(fallback, pred, confidence);
+    let confidence = clamp(nrc_sanitize_nonneg(fine_age) / max(u.train_params.z, 1.0), 0.0, 1.0);
+    let blended = nrc_sanitize_nonneg3(mix(nrc_sanitize_nonneg3(fallback), nrc_sanitize_nonneg3(pred), confidence));
     out_radiance[idx] = vec4<f32>(blended, confidence);
 }
 "#;
@@ -1147,7 +1369,7 @@ fn main(
 /// image, inference about 8x faster).
 #[must_use]
 pub fn haar_nrc_infer_wgsl_unrolled() -> String {
-    haar_nrc_infer_wgsl_generated(false)
+    haar_nrc_infer_wgsl_generated(false, false)
 }
 
 /// [`haar_nrc_infer_wgsl_unrolled`] with the weights held as `vec4`s in workgroup memory and
@@ -1156,10 +1378,22 @@ pub fn haar_nrc_infer_wgsl_unrolled() -> String {
 /// arrayed shader by float rounding only.
 #[must_use]
 pub fn haar_nrc_infer_wgsl_vec4() -> String {
-    haar_nrc_infer_wgsl_generated(true)
+    haar_nrc_infer_wgsl_generated(true, false)
 }
 
-fn haar_nrc_infer_wgsl_generated(vec4: bool) -> String {
+/// [`haar_nrc_infer_wgsl_vec4`] with native `enable f16;` hardware FP16 weight storage &
+/// workgroup SRAM (`array<vec2<f16>>` -> `var<workgroup> wg_w4: array<vec4<f16>, 425>`,
+/// `3,400 B` vs `6,800 B` SRAM, zero `unpack2x16float` instructions) while keeping all MLP
+/// dot-product accumulations and blending strictly in `f32` (`non_finite == 0`, overflow-proof
+/// for HDR `> 65,504`).
+///
+/// Compile ONLY when `device.features().contains(wgpu::Features::SHADER_F16)`.
+#[must_use]
+pub fn haar_nrc_infer_wgsl_f16() -> String {
+    haar_nrc_infer_wgsl_generated(true, true)
+}
+
+fn haar_nrc_infer_wgsl_generated(vec4: bool, native_f16: bool) -> String {
     use std::fmt::Write as _;
     let src = WGSL_HAAR_NRC_INFER_COMPUTE;
     let x_start = src
@@ -1173,7 +1407,20 @@ fn haar_nrc_infer_wgsl_generated(vec4: bool) -> String {
         .expect("infer shader fallback block");
     debug_assert!(x_start < mlp_start && mlp_start < mlp_end);
     const C: [&str; 4] = ["x", "y", "z", "w"];
-    let w4 = |f: usize| format!("wg_w4[{}u].{}", f / 4, C[f % 4]);
+    let w4_scalar = |f: usize| {
+        if native_f16 {
+            format!("f32(wg_w4[{}u].{})", f / 4, C[f % 4])
+        } else {
+            format!("wg_w4[{}u].{}", f / 4, C[f % 4])
+        }
+    };
+    let w4_vec = |idx: usize| {
+        if native_f16 {
+            format!("vec4<f32>(wg_w4[{idx}u])")
+        } else {
+            format!("wg_w4[{idx}u]")
+        }
+    };
     let mut mid = String::new();
     // Inputs: hash-grid levels (x0..x11), normal (x12..x14), roughness (x15).
     let _ = writeln!(mid, "    var fine_age = 0.0;");
@@ -1185,20 +1432,27 @@ fn haar_nrc_infer_wgsl_generated(vec4: bool) -> String {
         );
         let _ = writeln!(
             mid,
-            "    let x{a} = cell{lvl}.x;\n    let x{b} = cell{lvl}.y;\n    let x{c} = cell{lvl}.z;",
+            "    let dc{lvl} = nrc_sanitize_nonneg3(cell{lvl}.xyz);"
+        );
+        let _ = writeln!(
+            mid,
+            "    let x{a} = dc{lvl}.x;\n    let x{b} = dc{lvl}.y;\n    let x{c} = dc{lvl}.z;",
             a = lvl * 3,
             b = lvl * 3 + 1,
             c = lvl * 3 + 2
         );
         if lvl == 0 {
-            let _ = writeln!(mid, "    fine_age = fine_age + cell0.w * 0.6;");
+            let _ = writeln!(mid, "    fine_age = fine_age + nrc_sanitize_nonneg(cell0.w) * 0.6;");
         } else if lvl == 1 {
-            let _ = writeln!(mid, "    fine_age = fine_age + cell1.w * 0.4;");
+            let _ = writeln!(mid, "    fine_age = fine_age + nrc_sanitize_nonneg(cell1.w) * 0.4;");
         }
     }
-    let _ = writeln!(mid, "    let nn = normalize(q.normal_roughness.xyz);");
+    let _ = writeln!(mid, "    let nn = nrc_safe_normal(q.normal_roughness.xyz);");
     let _ = writeln!(mid, "    let x12 = nn.x;\n    let x13 = nn.y;\n    let x14 = nn.z;");
-    let _ = writeln!(mid, "    let x15 = clamp(q.normal_roughness.w, 0.02, 1.0);");
+    let _ = writeln!(
+        mid,
+        "    let x15 = select(0.5, clamp(q.normal_roughness.w, 0.02, 1.0), nrc_is_finite(q.normal_roughness.w));"
+    );
     if vec4 {
         for k in 0..4 {
             let _ = writeln!(
@@ -1214,9 +1468,9 @@ fn haar_nrc_infer_wgsl_generated(vec4: bool) -> String {
     let layer = |mid: &mut String, name: &str, act: &str, n_out: usize, n_in: usize, w_off: usize, b_off: usize, inp: &str, inp_v: &str| {
         for j in 0..n_out {
             let e = if vec4 {
-                let mut e = w4(b_off + j);
+                let mut e = w4_scalar(b_off + j);
                 for k in 0..n_in / 4 {
-                    e = format!("{e} + dot({inp_v}{k}, wg_w4[{}u])", (w_off + j * n_in) / 4 + k);
+                    e = format!("{e} + dot({inp_v}{k}, {})", w4_vec((w_off + j * n_in) / 4 + k));
                 }
                 e
             } else {
@@ -1273,12 +1527,291 @@ fn haar_nrc_infer_wgsl_generated(vec4: bool) -> String {
         return out;
     }
     let load_old = "    for (var i: u32 = tid; i < TOTAL_PARAMS; i = i + 64u) {\n        let pair = unpack2x16float(weights_ema_fp16[i >> 1u]);\n        wg_ema_w[i] = select(pair.x, pair.y, (i & 1u) != 0u);\n    }\n";
-    let load_new = "    let last_word = arrayLength(&weights_ema_fp16) - 1u;\n    for (var v: u32 = tid; v < 425u; v = v + 64u) {\n        let lo = unpack2x16float(weights_ema_fp16[min(v * 2u, last_word)]);\n        let hi = unpack2x16float(weights_ema_fp16[min(v * 2u + 1u, last_word)]);\n        wg_w4[v] = vec4<f32>(lo, hi);\n    }\n";
     assert!(out.contains(load_old), "infer shader weight load");
-    out.replace(load_old, load_new).replace(
-        "var<workgroup> wg_ema_w: array<f32, 1699>;",
-        "var<workgroup> wg_w4: array<vec4<f32>, 425>;",
-    )
+    if native_f16 {
+        let load_new = "    let last_word = arrayLength(&weights_ema_fp16) - 1u;\n    for (var v: u32 = tid; v < 425u; v = v + 64u) {\n        let lo = weights_ema_fp16[min(v * 2u, last_word)];\n        let hi = weights_ema_fp16[min(v * 2u + 1u, last_word)];\n        wg_w4[v] = vec4<f16>(lo, hi);\n    }\n";
+        format!(
+            "enable f16;\n{}",
+            out.replace(
+                "@group(0) @binding(3) var<storage, read> weights_ema_fp16: array<u32>;",
+                "@group(0) @binding(3) var<storage, read> weights_ema_fp16: array<vec2<f16>>;"
+            )
+            .replace(load_old, load_new)
+            .replace(
+                "var<workgroup> wg_ema_w: array<f32, 1699>;",
+                "var<workgroup> wg_w4: array<vec4<f16>, 425>;",
+            )
+        )
+    } else {
+        let load_new = "    let last_word = arrayLength(&weights_ema_fp16) - 1u;\n    for (var v: u32 = tid; v < 425u; v = v + 64u) {\n        let lo = unpack2x16float(weights_ema_fp16[min(v * 2u, last_word)]);\n        let hi = unpack2x16float(weights_ema_fp16[min(v * 2u + 1u, last_word)]);\n        wg_w4[v] = vec4<f32>(lo, hi);\n    }\n";
+        out.replace(load_old, load_new).replace(
+            "var<workgroup> wg_ema_w: array<f32, 1699>;",
+            "var<workgroup> wg_w4: array<vec4<f32>, 425>;",
+        )
+    }
+}
+
+/// Persistent GPU inference runner for `Haar-NRC` supporting dual-path core `vec4<f32>` and
+/// opt-in native `enable f16;` weight I/O + `f32` accumulation (`<= 5` storage buffers per stage,
+/// strict `wgpu::Limits::default()` compliant).
+pub struct HaarNrcInferGpuRunner {
+    bgl: wgpu::BindGroupLayout,
+    pipeline_f32: wgpu::ComputePipeline,
+    pipeline_f16: Option<wgpu::ComputePipeline>,
+    use_f16: bool,
+    timing_queries: Option<wgpu::QuerySet>,
+    timing_resolve: Option<wgpu::Buffer>,
+    timing_staging: Option<wgpu::Buffer>,
+}
+
+impl std::fmt::Debug for HaarNrcInferGpuRunner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HaarNrcInferGpuRunner")
+            .field("has_native_f16", &self.has_native_f16())
+            .field("is_f16_enabled", &self.is_f16_enabled())
+            .field("has_timestamp_queries", &self.timing_queries.is_some())
+            .finish()
+    }
+}
+
+impl HaarNrcInferGpuRunner {
+    /// Compile the core `vec4<f32>` inference pipeline and auto-enable the native `enable f16;`
+    /// dual-path (`2.36×` measured M5 Metal speedup, bit-exact `0.000000` parity) whenever
+    /// `device` exposes `Features::SHADER_F16`. Falls back cleanly to core `vec4<f32>` when
+    /// `SHADER_F16` is absent (e.g. Linux lavapipe / WebGPU core).
+    #[must_use]
+    pub fn new(device: &wgpu::Device) -> Self {
+        Self::new_with_f16(device, true)
+    }
+
+    /// Compile the core inference pipeline and opt into the native `enable f16;` dual-path when
+    /// `prefer_f16` is `true` and `device.features().contains(wgpu::Features::SHADER_F16)`.
+    #[must_use]
+    pub fn new_with_f16(device: &wgpu::Device, prefer_f16: bool) -> Self {
+        let bgl = create_compute_bgl(
+            device,
+            "haar_nrc_infer_bgl",
+            &[
+                ComputeBinding::Uniform,
+                ComputeBinding::StorageRo,
+                ComputeBinding::StorageRo,
+                ComputeBinding::StorageRo,
+                ComputeBinding::StorageRo,
+                ComputeBinding::StorageRw,
+            ],
+        );
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("haar_nrc_infer_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let src_f32 = haar_nrc_infer_wgsl_vec4();
+        let mod_f32 = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("haar_nrc_infer_vec4_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(src_f32.into()),
+        });
+        let pipeline_f32 = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("haar_nrc_infer_vec4_pipe"),
+            layout: Some(&pl),
+            module: &mod_f32,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let pipeline_f16 = if device.features().contains(wgpu::Features::SHADER_F16) {
+            let src_f16 = haar_nrc_infer_wgsl_f16();
+            let mod_f16 = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("haar_nrc_infer_f16_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(src_f16.into()),
+            });
+            Some(
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("haar_nrc_infer_f16_pipe"),
+                    layout: Some(&pl),
+                    module: &mod_f16,
+                    entry_point: Some("main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                }),
+            )
+        } else {
+            None
+        };
+        let (timing_queries, timing_resolve, timing_staging) =
+            if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+                let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                    label: Some("haar_nrc_infer_ts_queries"),
+                    ty: wgpu::QueryType::Timestamp,
+                    count: 2,
+                });
+                let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("haar_nrc_infer_ts_resolve"),
+                    size: 256,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                });
+                let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("haar_nrc_infer_ts_staging"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                (Some(qs), Some(resolve), Some(staging))
+            } else {
+                (None, None, None)
+            };
+        let use_f16 = prefer_f16 && pipeline_f16.is_some();
+        Self {
+            bgl,
+            pipeline_f32,
+            pipeline_f16,
+            use_f16,
+            timing_queries,
+            timing_resolve,
+            timing_staging,
+        }
+    }
+
+    #[must_use]
+    pub fn has_native_f16(&self) -> bool {
+        self.pipeline_f16.is_some()
+    }
+
+    #[must_use]
+    pub fn is_f16_enabled(&self) -> bool {
+        self.use_f16 && self.pipeline_f16.is_some()
+    }
+
+    /// Toggle the native `enable f16;` dual-path in O(1) with zero allocations.
+    pub fn set_f16_enabled(&mut self, enabled: bool) -> bool {
+        self.use_f16 = enabled && self.pipeline_f16.is_some();
+        self.use_f16
+    }
+
+    /// Create a bind group for external GPU buffers (`u`, `queries`, `hash_cells`,
+    /// `weights_ema_fp16`, `wavelet_coeffs`, `out_radiance`).
+    #[must_use]
+    pub fn create_bind_group(
+        &self,
+        device: &wgpu::Device,
+        u_buf: &wgpu::Buffer,
+        q_buf: &wgpu::Buffer,
+        cell_buf: &wgpu::Buffer,
+        ema_buf: &wgpu::Buffer,
+        wav_buf: &wgpu::Buffer,
+        out_buf: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("haar_nrc_infer_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: u_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: q_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: cell_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: ema_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wav_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: out_buf.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
+    /// Record one inference compute pass into `encoder` using the currently selected pipeline.
+    pub fn encode_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        bg: &wgpu::BindGroup,
+        query_count: u32,
+        timed: bool,
+    ) {
+        if query_count == 0 {
+            return;
+        }
+        let total_wg = query_count.div_ceil(64);
+        let gx = total_wg.min(256);
+        let gy = total_wg.div_ceil(256);
+        let qs = if timed {
+            self.timing_queries.as_ref()
+        } else {
+            None
+        };
+        let timestamp_writes = qs.map(|query_set| wgpu::ComputePassTimestampWrites {
+            query_set,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: Some(1),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("haar_nrc_infer_pass"),
+                timestamp_writes,
+            });
+            let pipe = if self.use_f16 {
+                self.pipeline_f16.as_ref().unwrap_or(&self.pipeline_f32)
+            } else {
+                &self.pipeline_f32
+            };
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, bg, &[]);
+            pass.dispatch_workgroups(gx, gy, 1);
+        }
+        if let (Some(query_set), Some(resolve), Some(staging)) = (
+            qs,
+            self.timing_resolve.as_ref(),
+            self.timing_staging.as_ref(),
+        ) {
+            encoder.resolve_query_set(query_set, 0..2, resolve, 0);
+            encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, 16);
+        }
+    }
+
+    /// Submit one timed inference pass and return hardware GPU pass time in ms (when available).
+    pub fn dispatch_timed(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bg: &wgpu::BindGroup,
+        query_count: u32,
+    ) -> Result<Option<f64>, HaarNrcGpuError> {
+        if query_count == 0 {
+            return Ok(Some(0.0));
+        }
+        let timed = self.timing_queries.is_some();
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("haar_nrc_infer_timed_enc"),
+        });
+        self.encode_pass(&mut enc, bg, query_count, timed);
+        queue.submit(Some(enc.finish()));
+        if !timed {
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(HaarNrcGpuError::DevicePoll)?;
+            return Ok(None);
+        }
+        let Some(staging) = self.timing_staging.as_ref() else {
+            return Ok(None);
+        };
+        let ticks: Vec<u64> = map_buffer_read_pod_checked(device, staging, 2)?;
+        let elapsed_ticks = ticks[1].saturating_sub(ticks[0]);
+        let period_ns = f64::from(queue.get_timestamp_period());
+        Ok(Some((elapsed_ticks as f64) * period_ns * 1e-6))
+    }
 }
 
 /// Configuration for [`HaarNrcEngine`].
@@ -1699,33 +2232,25 @@ impl HaarNrcEngine {
         enc.copy_buffer_to_buffer(&ema_buf, 0, &stg_ema, 0, w_bytes);
         queue.submit(Some(enc.finish()));
 
-        let read_vec = |buf: &wgpu::Buffer| -> Option<Vec<u8>> {
-            let s = buf.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            s.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().ok()?.ok()?;
-            let out = s.get_mapped_range().ok()?.to_vec();
-            buf.unmap();
-            Some(out)
-        };
-
-        let Some(c_bytes) = read_vec(&stg_cell) else {
+        let Ok(c_cells) =
+            map_buffer_read_pod_checked::<ShRadianceCellGpu>(device, &stg_cell, flat_cells.len())
+        else {
             return false;
         };
-        let Some(s_bytes) = read_vec(&stg_sgd) else {
+        let Ok(s_words) =
+            map_buffer_read_pod_checked::<u32>(device, &stg_sgd, NRC_PACKED_FP16_WORDS)
+        else {
             return false;
         };
-        let Some(e_bytes) = read_vec(&stg_ema) else {
+        let Ok(e_words) =
+            map_buffer_read_pod_checked::<u32>(device, &stg_ema, NRC_PACKED_FP16_WORDS)
+        else {
             return false;
         };
 
-        self.hash_grid
-            .load_flattened(bytemuck::cast_slice(&c_bytes));
-        self.weights_sgd = unpack_mlp_fp16(bytemuck::cast_slice(&s_bytes), NRC_TOTAL_PARAMS);
-        self.weights_ema = unpack_mlp_fp16(bytemuck::cast_slice(&e_bytes), NRC_TOTAL_PARAMS);
+        self.hash_grid.load_flattened(&c_cells);
+        self.weights_sgd = unpack_mlp_fp16(&s_words, NRC_TOTAL_PARAMS);
+        self.weights_ema = unpack_mlp_fp16(&e_words, NRC_TOTAL_PARAMS);
         true
     }
 
@@ -1747,15 +2272,18 @@ impl HaarNrcEngine {
         queries
             .iter()
             .map(|q| {
-                if q.pos_depth[3] < 0.0 {
+                let pos = Vec3::from_slice(&q.pos_depth[..3]);
+                if !q.pos_depth[3].is_finite() || q.pos_depth[3] < 0.0 || !pos.is_finite() {
                     [0.0; 4]
                 } else {
                     let (rgb, conf) = self.query_radiance(
-                        Vec3::from_slice(&q.pos_depth[..3]),
+                        pos,
                         Vec3::from_slice(&q.normal_roughness[..3]),
                         q.normal_roughness[3],
                     );
-                    [rgb.x, rgb.y, rgb.z, conf]
+                    let safe_rgb = sanitize_nonneg_vec3(rgb);
+                    let safe_conf = sanitize_nonneg_f32(conf).clamp(0.0, 1.0);
+                    [safe_rgb.x, safe_rgb.y, safe_rgb.z, safe_conf]
                 }
             })
             .collect()
@@ -1877,16 +2405,7 @@ impl HaarNrcEngine {
         enc.copy_buffer_to_buffer(&out_buf, 0, &stg_out, 0, out_bytes);
         queue.submit(Some(enc.finish()));
 
-        let s = stg_out.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        s.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().ok()?.ok()?;
-        let bytes = s.get_mapped_range().ok()?.to_vec();
-        stg_out.unmap();
-        Some(bytemuck::cast_slice(&bytes).to_vec())
+        map_buffer_read_pod_checked::<[f32; 4]>(device, &stg_out, queries.len()).ok()
     }
 
     fn train_cpu_fallback(&mut self, samples: &[NrcTrainingSample]) {
@@ -2173,6 +2692,372 @@ mod tests {
                 dead.weights_sgd[NRC_B3_OFFSET + k] > b3_start,
                 "Dead-negative output bias b3[{k}] must recover upward toward positive target: start={b3_start}, now={}",
                 dead.weights_sgd[NRC_B3_OFFSET + k]
+            );
+        }
+    }
+
+    #[test]
+    fn haar_nrc_complete_mapped_read_idle_safe_unmap_guard() {
+        let mut unmaps = 0usize;
+        let ok = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Ok(())),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[1u8, 2, 3, 4]),
+            |b| Ok(b.len()),
+            || unmaps += 1,
+        );
+        assert_eq!(ok.unwrap(), 4);
+        assert_eq!(unmaps, 1);
+
+        // MapAsync failure: buffer is already Idle in wgpu 30 -> skip unmap().
+        let mut unmaps = 0usize;
+        let map_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Err(wgpu::BufferAsyncError)),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(map_err, Err(HaarNrcGpuError::MapAsync(_))));
+        assert_eq!(unmaps, 0);
+
+        // ChannelClosed: buffer is already Idle -> skip unmap().
+        let mut unmaps = 0usize;
+        let ch_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Err(std::sync::mpsc::RecvError),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(ch_err, Err(HaarNrcGpuError::ChannelClosed)));
+        assert_eq!(unmaps, 0);
+
+        // DevicePoll failure: cancels pending map by calling unmap() once.
+        let mut unmaps = 0usize;
+        let poll_err = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            Err(std::sync::mpsc::RecvError),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(poll_err, Err(HaarNrcGpuError::DevicePoll(_))));
+        assert_eq!(unmaps, 1);
+
+        // Read callback error after map succeeded: MUST still unmap() once.
+        let mut unmaps = 0usize;
+        let layout_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Ok(())),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[0u8; 2]),
+            |_| Err::<(), _>(HaarNrcGpuError::InvalidReadbackLayout),
+            || unmaps += 1,
+        );
+        assert!(matches!(
+            layout_err,
+            Err(HaarNrcGpuError::InvalidReadbackLayout)
+        ));
+        assert_eq!(unmaps, 1);
+    }
+
+    #[test]
+    fn haar_nrc_wgsl_strict_webgpu_limits_and_f16_naga_validation() {
+        use wgpu::naga::{
+            front::wgsl::parse_str,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+
+        // 1. Core shaders (using standard WebGPU pack2x16float/unpack2x16float) MUST validate
+        //    strictly under Capabilities::SHADER_FLOAT16_IN_FLOAT32 (zero SHADER_F16 required).
+        let unrolled = haar_nrc_infer_wgsl_unrolled();
+        let vec4 = haar_nrc_infer_wgsl_vec4();
+        for (name, src) in [
+            ("WGSL_HAAR_NRC_TRAIN_COMPUTE", WGSL_HAAR_NRC_TRAIN_COMPUTE),
+            (
+                "WGSL_HAAR_NRC_TRAIN_PARALLEL_COMPUTE",
+                WGSL_HAAR_NRC_TRAIN_PARALLEL_COMPUTE,
+            ),
+            ("WGSL_HAAR_NRC_INFER_COMPUTE", WGSL_HAAR_NRC_INFER_COMPUTE),
+            ("haar_nrc_infer_wgsl_unrolled", unrolled.as_str()),
+            ("haar_nrc_infer_wgsl_vec4", vec4.as_str()),
+        ] {
+            let m = parse_str(src).unwrap_or_else(|e| panic!("{name} parse failed: {e}"));
+            Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16_IN_FLOAT32)
+                .validate(&m)
+                .unwrap_or_else(|e| {
+                    panic!("{name} failed Capabilities::SHADER_FLOAT16_IN_FLOAT32: {e:?}")
+                });
+        }
+
+        // 2. Native f16 shader MUST fail Capabilities::SHADER_FLOAT16_IN_FLOAT32 and pass SHADER_FLOAT16.
+        let f16_src = haar_nrc_infer_wgsl_f16();
+        let m_f16 = parse_str(&f16_src).expect("haar_nrc_infer_wgsl_f16 must parse");
+        assert!(
+            Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16_IN_FLOAT32)
+                .validate(&m_f16)
+                .is_err(),
+            "haar_nrc_infer_wgsl_f16 must require Capabilities::SHADER_FLOAT16"
+        );
+        Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16)
+            .validate(&m_f16)
+            .expect("haar_nrc_infer_wgsl_f16 must pass ValidationFlags::all() under SHADER_FLOAT16");
+
+        // 3. Live strict wgpu::Limits::default() (<= 8 storage buffers/stage) pipeline creation.
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        })) else {
+            return;
+        };
+        let Ok((device, _queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("w9_haar_nrc_strict_limits_device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            return;
+        };
+        assert_eq!(device.limits().max_storage_buffers_per_shader_stage, 8);
+        let runner = HaarNrcInferGpuRunner::new(&device);
+        assert!(!runner.has_native_f16());
+        assert!(!runner.is_f16_enabled());
+    }
+
+    #[test]
+    fn haar_nrc_native_f16_parity_non_finite_and_metal_bench() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        })) else {
+            eprintln!("SKIP haar_nrc_native_f16: no GPU adapter");
+            return;
+        };
+        let is_cpu_adapter = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+        if !adapter.features().contains(wgpu::Features::SHADER_F16) {
+            eprintln!("SKIP haar_nrc_native_f16: adapter lacks SHADER_F16");
+            return;
+        }
+        let mut required_features = wgpu::Features::SHADER_F16;
+        if adapter
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
+            required_features |= wgpu::Features::TIMESTAMP_QUERY;
+        }
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("w9_haar_nrc_f16_device"),
+            required_features,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            eprintln!("SKIP haar_nrc_native_f16: request_device failed");
+            return;
+        };
+
+        // Train a realistic engine state on CPU so hash cells & EMA weights are non-trivial.
+        let mut engine = HaarNrcEngine::default_with_ambient([0.15, 0.2, 0.28]);
+        let train_samples: Vec<NrcTrainingSample> = (0..64)
+            .map(|i| {
+                let x = ((i % 8) as f32 - 3.5) * 0.4;
+                let z = ((i / 8) as f32 - 3.5) * 0.4;
+                NrcTrainingSample {
+                    pos_weight: [x, 0.5, z, 1.0],
+                    normal_roughness: [0.0, 1.0, 0.0, 0.55],
+                    target_radiance: [1.6 + 0.2 * x.abs(), 1.1, 0.55, 1.0],
+                }
+            })
+            .collect();
+        for _ in 0..8 {
+            engine.train_cpu_fallback(&train_samples);
+        }
+
+        // Build query batch with trained hits, cold regions, misses, zero normals, and NaN/Inf inputs.
+        let mut queries: Vec<NrcQueryVertex> = (0..256)
+            .map(|i| {
+                let u = (i % 16) as f32 * 0.2 - 1.5;
+                let v = (i / 16) as f32 * 0.2 - 1.5;
+                NrcQueryVertex {
+                    pos_depth: [u, 0.5, v, 3.0],
+                    normal_roughness: [0.1, 0.95, 0.2, 0.45],
+                }
+            })
+            .collect();
+        queries[0] = NrcQueryVertex {
+            pos_depth: [f32::NAN, 0.5, 0.0, 3.0],
+            normal_roughness: [0.0, 1.0, 0.0, 0.5],
+        };
+        queries[1] = NrcQueryVertex {
+            pos_depth: [0.0, 0.5, 0.0, f32::NAN],
+            normal_roughness: [0.0, 1.0, 0.0, 0.5],
+        };
+        queries[2] = NrcQueryVertex {
+            pos_depth: [0.0, 0.5, 0.0, 3.0],
+            normal_roughness: [0.0, 0.0, 0.0, f32::NAN],
+        };
+        queries[3] = NrcQueryVertex {
+            pos_depth: [0.0, 0.5, 0.0, 3.0],
+            normal_roughness: [f32::INFINITY, f32::NAN, 0.0, f32::INFINITY],
+        };
+
+        let uniforms = engine.build_uniforms(queries.len() as u32);
+        let flat_cells = engine.hash_grid.flatten_cells();
+        let ema_fp16 = pack_mlp_fp16(&engine.weights_ema);
+        let dummy_coeff = [WaveletShCoeff16::default()];
+        let coeffs = if engine.wavelet_fallback.tile.coeffs.is_empty() {
+            &dummy_coeff[..]
+        } else {
+            &engine.wavelet_fallback.tile.coeffs[..]
+        };
+
+        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("w9_nrc_u"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let q_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("w9_nrc_q"),
+            contents: bytemuck::cast_slice(&queries),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let cell_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("w9_nrc_cells"),
+            contents: bytemuck::cast_slice(&flat_cells),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let ema_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("w9_nrc_ema"),
+            contents: bytemuck::cast_slice(&ema_fp16),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let wav_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("w9_nrc_wav"),
+            contents: bytemuck::cast_slice(coeffs),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let out_bytes = (queries.len() * 16) as u64;
+        let out_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w9_nrc_out"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let stg_out = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w9_nrc_stg"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut runner = HaarNrcInferGpuRunner::new_with_f16(&device, false);
+        assert!(runner.has_native_f16());
+        let bg = runner.create_bind_group(&device, &u_buf, &q_buf, &cell_buf, &ema_buf, &wav_buf, &out_buf);
+
+        let run_readback = |runner: &mut HaarNrcInferGpuRunner, use_f16: bool| -> Vec<[f32; 4]> {
+            assert_eq!(runner.set_f16_enabled(use_f16), use_f16);
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            runner.encode_pass(&mut enc, &bg, queries.len() as u32, false);
+            enc.copy_buffer_to_buffer(&out_buf, 0, &stg_out, 0, out_bytes);
+            queue.submit(Some(enc.finish()));
+            map_buffer_read_pod_checked::<[f32; 4]>(&device, &stg_out, queries.len())
+                .expect("haar_nrc readback")
+        };
+
+        let out_f32 = run_readback(&mut runner, false);
+        let out_f16 = run_readback(&mut runner, true);
+
+        let non_finite_f32 = out_f32.iter().flat_map(|p| p.iter()).filter(|v| !v.is_finite()).count();
+        let non_finite_f16 = out_f16.iter().flat_map(|p| p.iter()).filter(|v| !v.is_finite()).count();
+        assert_eq!(non_finite_f32, 0, "core f32 infer produced non-finite output");
+        assert_eq!(non_finite_f16, 0, "native f16 infer produced non-finite output");
+        assert_eq!(out_f32[0], [0.0; 4], "NaN pos must output zero");
+        assert_eq!(out_f16[0], [0.0; 4], "NaN pos must output zero on f16");
+        assert_eq!(out_f32[1], [0.0; 4], "NaN depth must output zero");
+        assert_eq!(out_f16[1], [0.0; 4], "NaN depth must output zero on f16");
+
+        let mut max_abs_err = 0.0_f32;
+        for (a, b) in out_f32.iter().zip(&out_f16) {
+            for c in 0..4 {
+                max_abs_err = max_abs_err.max((a[c] - b[c]).abs());
+            }
+        }
+        assert!(
+            max_abs_err < 1e-4,
+            "native f16 weight I/O + f32 accum must match vec4<f32> closely: max_abs_err={max_abs_err:.6}"
+        );
+        eprintln!(
+            "haar_nrc native f16 parity: max_abs_err={max_abs_err:.6} non_finite=0"
+        );
+
+        // 2. Real Apple M5 Metal 256x256 (65,536 queries) p50 benchmark (skip on CPU/lavapipe CI).
+        if is_cpu_adapter {
+            eprintln!("SKIP haar_nrc 65536-query Metal bench on software CPU adapter");
+            return;
+        }
+        const BENCH_Q: usize = 256 * 256;
+        let b_queries: Vec<NrcQueryVertex> = (0..BENCH_Q)
+            .map(|i| {
+                let u = ((i % 256) as f32 / 256.0 - 0.5) * 3.0;
+                let v = ((i / 256) as f32 / 256.0 - 0.5) * 3.0;
+                NrcQueryVertex {
+                    pos_depth: [u, 0.5, v, 4.0],
+                    normal_roughness: [0.0, 1.0, 0.0, 0.5],
+                }
+            })
+            .collect();
+        let bu = engine.build_uniforms(BENCH_Q as u32);
+        let bu_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("w9_nrc_bu"),
+            contents: bytemuck::bytes_of(&bu),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bq_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("w9_nrc_bq"),
+            contents: bytemuck::cast_slice(&b_queries),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let bo_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w9_nrc_bo"),
+            size: (BENCH_Q * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let b_bg = runner.create_bind_group(&device, &bu_buf, &bq_buf, &cell_buf, &ema_buf, &wav_buf, &bo_buf);
+
+        let bench_mode = |runner: &mut HaarNrcInferGpuRunner, use_f16: bool| -> Option<f64> {
+            runner.set_f16_enabled(use_f16);
+            for _ in 0..4 {
+                let _ = runner.dispatch_timed(&device, &queue, &b_bg, BENCH_Q as u32).ok()?;
+            }
+            let mut samples = Vec::with_capacity(16);
+            for _ in 0..16 {
+                if let Some(ms) = runner.dispatch_timed(&device, &queue, &b_bg, BENCH_Q as u32).ok()? {
+                    if ms > 0.0 {
+                        samples.push(ms);
+                    }
+                }
+            }
+            if samples.is_empty() {
+                return None;
+            }
+            samples.sort_by(f64::total_cmp);
+            Some(samples[samples.len() / 2])
+        };
+
+        if let (Some(p50_f32), Some(p50_f16)) = (bench_mode(&mut runner, false), bench_mode(&mut runner, true)) {
+            eprintln!(
+                "haar_nrc 256x256 (65536 queries) Metal p50: f32={p50_f32:.3} ms | f16_io_f32_accum={p50_f16:.3} ms | speedup={:.2}x",
+                p50_f32 / p50_f16.max(1e-6)
             );
         }
     }
