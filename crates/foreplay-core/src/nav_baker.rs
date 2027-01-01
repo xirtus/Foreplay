@@ -1627,9 +1627,13 @@ fn run_region_merge_heap(
             if to_still_small {
                 neighbors[to_u].add(nb, w);
             }
-            if counts[nb_u] < merge_area {
+            if alive[nb_u] && counts[nb_u] < merge_area {
+                let was_empty = neighbors[nb_u].is_empty();
                 neighbors[nb_u].remove(from_reg);
                 neighbors[nb_u].add(to_reg, w);
+                if was_empty && !neighbors[nb_u].is_empty() {
+                    heap.push(Reverse((counts[nb_u], nb)));
+                }
             }
         }
         if to_still_small && !neighbors[to_u].is_empty() {
@@ -3505,6 +3509,31 @@ mod tests {
         all_border.build_regions(1, 4);
         assert_eq!(all_border.max_regions, 0);
         assert!(all_border.spans.iter().all(|s| s.reg == 0));
+    }
+
+    #[test]
+    fn build_regions_enqueues_small_region_gaining_first_neighbor() {
+        // 3x1 multi-layer heightfield producing non-reciprocal span connections:
+        // col 0: floor [3]
+        // col 1: floors [3, 6, 9]
+        // col 2: floor [6]
+        // One-voxel-thick solids, walkable_height = 2, walkable_climb = 6.
+        let mut hf = VoxelHeightfield::new(3, 1, [0.0; 3], [3.0, 16.0, 1.0], 1.0, 1.0).unwrap();
+        hf.add_span(0, 0, 2, 3, WALKABLE_AREA, 0);
+        hf.add_span(1, 0, 2, 3, WALKABLE_AREA, 0);
+        hf.add_span(1, 0, 5, 6, WALKABLE_AREA, 0);
+        hf.add_span(1, 0, 8, 9, WALKABLE_AREA, 0);
+        hf.add_span(2, 0, 5, 6, WALKABLE_AREA, 0);
+
+        let mut chf = CompactHeightfield::from_heightfield(&hf, 2, 6, 0);
+        assert_eq!(chf.spans.len(), 5);
+        chf.build_regions(3, 3);
+        assert!(
+            chf.spans.iter().all(|s| s.reg != 0),
+            "expected all 5 spans retained after merging, got regs: {:?}",
+            chf.spans.iter().map(|s| s.reg).collect::<Vec<_>>()
+        );
+        assert_eq!(chf.max_regions, 1);
     }
 
     #[test]
