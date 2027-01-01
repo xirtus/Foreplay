@@ -690,6 +690,8 @@ struct Kit {
     hand_tris_local: Vec<[u32; 3]>,
     /// Points of the drawn skin that clothes and gloves cover.
     under: Vec<bool>,
+    /// Points of the drawn skin with a thin base layer on, as people wear on skis: all but the head and neck.
+    layer: Vec<bool>,
     /// Pre-filtered skin indices excluding triangles completely under clothes.
     visible_skin_indices: Vec<u32>,
     full_skin_indices_len: usize,
@@ -771,6 +773,8 @@ impl Kit {
         let collar = joint.y + middle.y - 0.222;
         let rest_draw0 = &one.draws(&body.rest_positions, joint, Quat::IDENTITY, Mat4::IDENTITY)[0].mesh;
         let under: Vec<bool> = rest_draw0.vertices.iter().map(|q| q.pos[1] < collar - 0.05 || q.pos[0].abs() > wrist - 0.10).collect();
+        // At rest the arms point sideways, as high as the collar.
+        let layer: Vec<bool> = rest_draw0.vertices.iter().map(|q| q.pos[1] < collar - 0.05 || (q.pos[0].abs() > 0.14 && q.pos[1] < collar + 0.10)).collect();
         let full_skin_indices_len = rest_draw0.indices.len();
         let visible_skin_indices: Vec<u32> = rest_draw0
             .indices
@@ -792,6 +796,7 @@ impl Kit {
             hand_adj1_local,
             hand_tris_local,
             under,
+            layer,
             visible_skin_indices,
             full_skin_indices_len,
             head_gear: None,
@@ -3733,6 +3738,8 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool, lens
             let mut v_n = vec![Vec3::Y; vs.len()];
             let mut v_c = vec![Vec3::ZERO; vs.len()];
             let mut v_st = vec![Stuff::Skin; vs.len()];
+            let layer = &who.kit.layer;
+            let knit = Vec3::from(who.kit.look.wear[0]) * 0.5;
             let model = d0.model;
             v_at.par_iter_mut()
                 .zip(v_n.par_iter_mut())
@@ -3742,7 +3749,7 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool, lens
                 .for_each(|(i, (((a, no), co), st))| {
                     if used[i] {
                         let vtx = &vs[i];
-                        let (col, stuff) = set::colour(vtx);
+                        let (col, stuff) = if layer[i] { (knit, Stuff::Solid { rough: 0.9, coat: 0.1 }) } else { set::colour(vtx) };
                         *a = model.transform_point3(vtx.pos.into());
                         *no = model.transform_vector3(vtx.normal.into()).normalize_or(Vec3::Y);
                         *co = col;

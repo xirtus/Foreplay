@@ -57,12 +57,14 @@ def main():
         albedo[...] = share(np.fromfile(guide + ".c", np.uint8))
         n_buf = share(np.fromfile(guide + ".n", np.uint8)) * 2 - 1
         if raw:
-            # Where most dots have found no light at all, fine relief beside them only turns the grain into worms.
+            # Where most dots have found no light at all, fine relief beside them only turns the grain into worms, and
+            # colours that the picture can't show yet are stamped into it like a mosaic.
             from scipy.ndimage import gaussian_filter
 
             dark = gaussian_filter((colour.max(2) == 0).astype(np.float32), 12)[..., None]
-            soft = np.dstack([gaussian_filter(n_buf[..., k], 9) for k in range(3)])
-            n_buf = n_buf + (soft - n_buf) * ((dark - 0.25) / 0.35).clip(0, 1)
+            much = ((dark - 0.05) / 0.15).clip(0, 1)
+            soften = lambda b: b + (np.dstack([gaussian_filter(b[..., k], 9) for k in range(3)]) - b) * much
+            n_buf, albedo[...] = soften(n_buf), soften(albedo)
         normal[...] = n_buf
         oidn.ExecuteFilter(filt)
         error = oidn.GetDeviceError(device)

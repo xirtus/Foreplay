@@ -10,6 +10,7 @@ use crate::person::{Person, PersonError};
 use bevy_math::{Vec2, Vec3};
 use foreplay_anatomy::pose::{PoseSpec, affine_point, bone_index};
 use foreplay_drape::{Body, Cloth, Design, Fabric, Measures, Sewn, Style, Top, dress, shirt, trousers};
+use std::collections::HashSet;
 
 /// What to cut.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +51,8 @@ pub struct Dressed {
     body: Body,
     /// Skin that gives way where arm and flank or both thighs press on each other: all but head and hands.
     soft: Vec<bool>,
+    /// Which triangles of the skin are arm, from just under the shoulder down to the fingers.
+    arms: Vec<bool>,
     /// Wears a top cut close, with set-in sleeves: only there two layers of cloth have to fit in.
     snug: bool,
     measures: Measures,
@@ -69,6 +72,9 @@ fn points(skin: &[[f32; 3]]) -> Vec<Vec3> {
 
 /// So much room two sleeves or a sleeve and a shirt have between arm and flank, metres.
 const ROOM: f32 = 0.008;
+
+/// How far apart a sleeve of sports wear is sewn to its lining, metres.
+const STITCH: f32 = 0.05;
 
 /// How far the arms hang down while one is dressed, degrees; the slope of a sleeve.
 const ARMS: f32 = 32.0;
@@ -107,8 +113,12 @@ impl Dressed {
         let [shoulder, elbow, ..] = measures.joints;
         let down = elbow - shoulder;
         let soft = skin.iter().map(|p| p.y < shoulder.y + 0.05 && (p.abs().with_y(p.y).with_z(p.z) - elbow).dot(down) < 0.75 * down.length_squared()).collect();
+        // The flank lies just as far along the arm's way, but lower and further in.
+        let arm = |p: Vec3| (p.with_x(p.x.abs()) - shoulder).dot(down) > 0.2 * down.length_squared() && p.y > elbow.y - 2.0 * (shoulder.y - elbow.y) - 0.1 && p.x.abs() > shoulder.x + 0.15 * down.x;
+        let arms = person.triangles().iter().map(|t| t.iter().all(|i| arm(skin[*i as usize]))).collect();
         Ok(Self {
             soft,
+            arms,
             snug: false,
             highest: (person.recipe.sex > 0.5).then_some(tall * WAISTBAND),
             cloth: Cloth::new(),
@@ -478,14 +488,47 @@ impl Dressed {
         if w.strapped {
             let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. } | Top::Bib { .. }));
             let low = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
-            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y >= waist || !w.cuffs };
+            let [shoulder, elbow, ..] = self.measures.joints;
+            // The hem is snapped down in front and behind, and may rise at the sides when an arm goes up.
+            let hem = |p: Vec2| !w.cuffs && (p.x.abs() < 0.10 || p.x.abs() > elbow.x);
+            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y >= waist || hem(p) };
             // Sleeves for sport are shaped at the elbow: behind it the cloth stays with the joint, however sharply it folds.
-            let elbow = self.measures.joints[1];
             let bends = |p: Vec2, back: bool| !legs && back && Vec2::new(p.x.abs(), p.y).distance(Vec2::new(elbow.x.abs(), elbow.y)) < 0.045;
             let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).zip(&w.sewn.back).flat_map(|((t, q), b)| (0..3).filter(|k| ends(q[*k], w.sewn.edge[t[*k] as usize][0]) || bends(q[*k], *b)).map(|k| t[k] + w.point as u32)).collect();
             band.sort_unstable();
             band.dedup();
+            // The lining of a sleeve goes along with the arm: one stitch every few centimetres, between which the
+            // shell folds as it likes. Without it a sleeve that is pulled tight by arms over the head slips off
+            // sideways, straight through the arm.
+            let down = (elbow - shoulder).truncate();
+            let sleeve = |p: Vec2| {
+                let p = Vec2::new(p.x.abs(), p.y) - shoulder.truncate();
+                let along = p.dot(down) / down.length_squared();
+                !legs && !w.cuffs && along > 0.1 && (p - down * along).length() < 0.13
+            };
+            let (mut cells, mut of_sleeve, mut stitches) = (HashSet::new(), HashSet::new(), vec![]);
+            for ((t, q), back) in w.sewn.tris.iter().zip(&w.sewn.flat).zip(&w.sewn.back) {
+                for k in (0..3).filter(|k| sleeve(q[*k])) {
+                    let i = t[k] + w.point as u32;
+                    of_sleeve.insert(i);
+                    let cell = (q[k] / STITCH).floor().as_ivec2();
+                    if cells.insert((cell, *back)) {
+                        stitches.push(i);
+                    }
+                }
+            }
+            stitches.extend(band.extract_if(.., |i| of_sleeve.contains(i)));
+            stitches.sort_unstable();
+            stitches.dedup();
             self.cloth.strap(band.into_iter(), &self.body);
+            if stitches.is_empty() {
+                return;
+            }
+            // To the arm only, or a sleeve that lies along the flank would be sewn to that. It is asked about all
+            // triangles in their order.
+            let t = std::cell::Cell::new(0);
+            self.cloth.hook(stitches.into_iter(), &self.body, |_| self.arms[t.replace(t.get() + 1)]);
+            self.cloth.tighten(w.point as u32..(w.point + w.sewn.at.len()) as u32, 1.0, 0.05);
         }
     }
 
