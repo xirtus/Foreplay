@@ -7712,7 +7712,7 @@ fn cs_real_video_camera(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // -----------------------------------------------------------------------
-    // M3c — Radial Edge Lateral Chromatic Aberration
+    // M3c — Radial Edge Lateral Chromatic Aberration (f32 sum avoids f16 Inf)
     // -----------------------------------------------------------------------
     let ndc = uv * 2.0 - vec2<f32>(1.0, 1.0);
     let r2 = dot(ndc, ndc);
@@ -7724,14 +7724,14 @@ fn cs_real_video_camera(@builtin(global_invocation_id) gid: vec3<u32>) {
             i32(ceil(abs(shift_px.x))) * select(-1, 1, shift_px.x >= 0.0),
             i32(ceil(abs(shift_px.y))) * select(-1, 1, shift_px.y >= 0.0),
         );
-        let frac = f16(clamp(length(shift_px), 0.0, 1.0));
+        let frac = clamp(length(shift_px), 0.0, 1.0);
         let rc = clamp(coord + step_r, vec2<i32>(0, 0), max_c);
         let r_raw = textureLoad(hdr_in, rc, 0);
         if (!rv_is_locked_ui_alpha(r_raw.a)) {
             let d_r = rv_sanitize_depth(r_raw.a);
             if (abs(d_r - d_c) <= rv_depth_discontinuity_thresh(d_c, d_r)) {
-                let r_tap = mix(raw_center.r, f16(rv_sanitize_hdr_s(r_raw.r)), frac);
-                col.r = max(col.r + (r_tap - raw_center.r), 0.0h);
+                let r_tap = mix(f32(raw_center.r), rv_sanitize_hdr_s(r_raw.r), frac);
+                col.r = f16(clamp(f32(col.r) + (r_tap - f32(raw_center.r)), 0.0, 65000.0));
             }
         }
         let bc = clamp(coord - step_r, vec2<i32>(0, 0), max_c);
@@ -7739,8 +7739,8 @@ fn cs_real_video_camera(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (!rv_is_locked_ui_alpha(b_raw.a)) {
             let d_b = rv_sanitize_depth(b_raw.a);
             if (abs(d_b - d_c) <= rv_depth_discontinuity_thresh(d_c, d_b)) {
-                let b_tap = mix(raw_center.b, f16(rv_sanitize_hdr_s(b_raw.b)), frac);
-                col.b = max(col.b + (b_tap - raw_center.b), 0.0h);
+                let b_tap = mix(f32(raw_center.b), rv_sanitize_hdr_s(b_raw.b), frac);
+                col.b = f16(clamp(f32(col.b) + (b_tap - f32(raw_center.b)), 0.0, 65000.0));
             }
         }
     }
@@ -7800,7 +7800,10 @@ fn cs_real_video_camera(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // -----------------------------------------------------------------------
     // M8 — Optical MTF Softening (0.25h pre-scale) + ARRI LogC4 Bilateral
+    //      Promotes to f32 before LogC4 gain so highlight headroom > 65,000
+    //      is preserved cleanly through vignette attenuation.
     // -----------------------------------------------------------------------
+    var col32 = vec3<f32>(col);
     let mtf_soften = clamp(cfg.optics_star.y, 0.0, 1.0);
     let logc4_mc = clamp(cfg.optics_star.z, 0.0, 2.0);
     if ((mtf_soften > 1e-5 || logc4_mc > 1e-5) && coc_c < 1.8) {
@@ -7836,14 +7839,15 @@ fn cs_real_video_camera(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (mtf_soften > 1e-5) {
             let mtf_avg = mtf_acc / mtf_w;
             col = mix(col, mtf_avg, f16(mtf_soften * 0.42));
+            col32 = vec3<f32>(col);
         }
         if (logc4_mc > 1e-5 && luma_c > 1e-5) {
             let bilat_log = bilat_log_acc / bilat_w;
             let detail = log_c - bilat_log;
             let delta_log = clamp(detail * logc4_mc * 1.45, -0.02, 0.02);
             if (abs(delta_log) > 1e-6) {
-                let gain = f16(clamp(exp2(delta_log * LOGC4_14_OVER_B), 0.78, 1.26));
-                col = vec3<f16>(min(vec3<f32>(col) * f32(gain), vec3<f32>(65000.0)));
+                let gain = clamp(exp2(delta_log * LOGC4_14_OVER_B), 0.78, 1.26);
+                col32 = col32 * gain;
             }
         }
     }
@@ -7877,18 +7881,18 @@ fn cs_real_video_camera(@builtin(global_invocation_id) gid: vec3<u32>) {
                     }
                 }
             }
-            col = vec3<f16>(min(vec3<f32>(col) + vec3<f32>(star_acc) * (star_str * 0.42), vec3<f32>(65000.0)));
+            col32 = col32 + vec3<f32>(star_acc) * (star_str * 0.42);
         }
     }
 
     // -----------------------------------------------------------------------
-    // M3d — Optical cos^4 Lens Vignette (native f16 ALU)
+    // M3d — Optical cos^4 Lens Vignette
     // -----------------------------------------------------------------------
     let vig_str = clamp(cfg.optics_star.x, 0.0, 1.0);
     if (vig_str > 1e-5) {
-        let cos2_inv = f16(1.0 + vig_str * 0.45 * r2);
-        let vig = 1.0h / (cos2_inv * cos2_inv);
-        col = col * vig;
+        let cos2_inv = 1.0 + vig_str * 0.45 * r2;
+        let vig = 1.0 / (cos2_inv * cos2_inv);
+        col32 = col32 * vig;
     }
 
     // -----------------------------------------------------------------------
@@ -7896,8 +7900,8 @@ fn cs_real_video_camera(@builtin(global_invocation_id) gid: vec3<u32>) {
     // -----------------------------------------------------------------------
     let iso = clamp(cfg.shot_noise_iso, 0.0, 0.25);
     if (iso > 1e-6) {
-        let luma_n = rv_luma_h(col);
-        let sigma = f16(iso * (sqrt(max(luma_n, 0.002)) + 0.015));
+        let luma_n = rv_luma_f32(col32);
+        let sigma = iso * (sqrt(max(luma_n, 0.002)) + 0.015);
         let seed = gid.x * 0x1f123bb5u ^ gid.y * 0x9e3779b9u ^ cfg.frame_index * 0x85ebca6bu;
         let mono = rv_tri_noise_h(seed);
         let n_rgb = vec3<f16>(
@@ -7905,13 +7909,13 @@ fn cs_real_video_camera(@builtin(global_invocation_id) gid: vec3<u32>) {
             mono * 0.76h + rv_tri_noise_h(seed + 31153u) * 0.24h,
             mono * 0.68h + rv_tri_noise_h(seed + 47297u) * 0.32h,
         );
-        col = max(col + n_rgb * sigma, vec3<f16>(0.0h));
+        col32 = max(col32 + vec3<f32>(n_rgb) * sigma, vec3<f32>(0.0));
     }
 
     // Hard safety invariant #2: non_finite == 0 guaranteed on Rgba16Float store.
     let safe_in_a = select(1.0, clamp(raw_in.a, -65000.0, 65000.0), rv_is_finite_f32(raw_in.a));
     let out_a = select(1.0, safe_in_a, PRESERVE_INPUT_ALPHA);
-    textureStore(hdr_out, coord, vec4<f32>(rv_sanitize_hdr3(vec3<f32>(col)), out_a));
+    textureStore(hdr_out, coord, vec4<f32>(rv_sanitize_hdr3(col32), out_a));
 }
 "#;
 
@@ -18092,6 +18096,137 @@ fn cs_f16_parity_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
                 t16.p50_ms,
                 t16.min_ms,
                 t32.p50_ms / t16.p50_ms.max(1e-6)
+            );
+        }
+    }
+
+    #[test]
+    fn real_video_camera_native_f16_ca_overflow_and_prevignette_headroom_regression() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        })) else {
+            eprintln!("SKIP real_video_camera_native_f16_ca_overflow_and_prevignette_headroom_regression: no GPU adapter");
+            return;
+        };
+        if !adapter.features().contains(wgpu::Features::SHADER_F16) {
+            eprintln!("SKIP real_video_camera_native_f16_ca_overflow_and_prevignette_headroom_regression: adapter lacks SHADER_F16");
+            return;
+        }
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("w8_real_video_camera_f16_regression_device"),
+            required_features: wgpu::Features::SHADER_F16,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            eprintln!("SKIP real_video_camera_native_f16_ca_overflow_and_prevignette_headroom_regression: request_device failed");
+            return;
+        };
+
+        let w = 32_u32;
+        let h = 32_u32;
+        let pixels = (w * h) as usize;
+        let mut runner = RealVideoCameraGpuRunner::new_with_f16(&device, &queue, w, h, false);
+        assert!(runner.has_native_f16());
+
+        // Regression 1: Bright same-depth CA sample (col.r/b ~30_000 via motion blur, raw_center = 0,
+        // r_tap/b_tap ~65_000) must NOT overflow f16 addition to Inf -> 0.0 dark artifact.
+        {
+            let mut hdr = vec![[65_000.0_f32, 0.0, 65_000.0]; pixels];
+            let guide = vec![
+                RealVideoGuidePixel {
+                    depth: 5.0,
+                    normal: [0.0, 0.0, 1.0],
+                    motion_px: [8.0, 0.0],
+                    flags: 0,
+                };
+                pixels
+            ];
+            // Corner pixel (29, 29): ndc ~ (+0.84, +0.84), r2 ~ 1.42, ca_px = 1.0 => step_r = (+2, +2).
+            // raw_center = 0, motion blur raises col.r & col.b > 30_000, CA taps (31, 31) & (27, 27) = 65_000!
+            let target_idx = 29 * w as usize + 29;
+            hdr[target_idx] = [0.0, 0.0, 0.0];
+
+            let mut cfg = RealVideoCameraConfig::neutral_bypass();
+            cfg.shutter_angle_deg = 180.0;
+            cfg.max_blur_px = 6.0;
+            cfg.lateral_ca_px = 1.0;
+            runner.set_config(&queue, &cfg);
+            runner.upload_frame(&queue, &hdr, &guide);
+
+            runner.set_f16_enabled(false);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let mut out_f32 = Vec::new();
+            runner.readback_hdr(&device, &queue, &mut out_f32).unwrap();
+
+            runner.set_f16_enabled(true);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let mut out_f16 = Vec::new();
+            runner.readback_hdr(&device, &queue, &mut out_f16).unwrap();
+
+            assert!(
+                out_f16[target_idx][0] >= 60_000.0 && out_f16[target_idx][2] >= 60_000.0,
+                "CA overflow regressed to dark artifact! f16={:?} f32={:?}",
+                out_f16[target_idx],
+                out_f32[target_idx]
+            );
+            assert!(
+                (out_f16[target_idx][0] - out_f32[target_idx][0]).abs() <= 128.0
+                    && (out_f16[target_idx][2] - out_f32[target_idx][2]).abs() <= 128.0,
+                "CA f16 vs f32 mismatch: f16={:?} f32={:?}",
+                out_f16[target_idx],
+                out_f32[target_idx]
+            );
+        }
+
+        // Regression 2: LogC4 micro-contrast highlight headroom (> 65,000 before vignette attenuation)
+        // must survive until AFTER vignette so a 65_000 corner highlight with gain ~1.2 and
+        // vignette 0.28 finishes near ~55k (matching f32), NOT clipped down to ~45.9k.
+        {
+            // Neighbors at 35_000 stay inside the LogC4 bilateral range kernel (dlog ~ 0.058),
+            // producing gain ~ 1.238 (> 80_000 pre-vignette) before cos^4 vignette (~0.68 -> ~54.5k).
+            let mut hdr = vec![[35_000.0_f32, 35_000.0, 35_000.0]; pixels];
+            let guide = vec![
+                RealVideoGuidePixel {
+                    depth: 5.0,
+                    normal: [0.0, 0.0, 1.0],
+                    motion_px: [0.0, 0.0],
+                    flags: 0,
+                };
+                pixels
+            ];
+            // Corner pixel (30, 30): ndc ~ (+0.906, +0.906), r2 ~ 1.64.
+            let corner_idx = 30 * w as usize + 30;
+            hdr[corner_idx] = [65_000.0, 65_000.0, 65_000.0];
+
+            let mut cfg = RealVideoCameraConfig::neutral_bypass();
+            cfg.logc4_micro_contrast = 2.0;
+            cfg.vignette_strength = 0.28;
+            runner.set_config(&queue, &cfg);
+            runner.upload_frame(&queue, &hdr, &guide);
+
+            runner.set_f16_enabled(false);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let mut out_f32 = Vec::new();
+            runner.readback_hdr(&device, &queue, &mut out_f32).unwrap();
+
+            runner.set_f16_enabled(true);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let mut out_f16 = Vec::new();
+            runner.readback_hdr(&device, &queue, &mut out_f16).unwrap();
+
+            let rel_err = (out_f16[corner_idx][0] - out_f32[corner_idx][0]).abs()
+                / out_f32[corner_idx][0].max(1.0);
+            assert!(
+                out_f16[corner_idx][0] > 50_000.0 && rel_err < 1e-2,
+                "pre-vignette LogC4 headroom was prematurely clamped! f16={:?} f32={:?} rel_err={rel_err:.6}",
+                out_f16[corner_idx],
+                out_f32[corner_idx]
             );
         }
     }
