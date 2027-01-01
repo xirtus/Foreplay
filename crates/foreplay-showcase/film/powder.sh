@@ -19,7 +19,7 @@ trail="SEED=5 BEAT=1.7 FAST=7.5 CREW=3 AS=0 MORE=4 LIGHT=0.65 SUN=-20 HIGH=0.9 F
 case $shot in
     backflip) set -- forest 8.1 115 $forest SEED=2 OPEN=12 JUMPS=1 AS=1 LIGHT=0.6 SUN=-50 HIGH=1.3 FILM=-90,10,0.45,0.6 ;;
     storm) set -- forest 1.3 120 $forest SEED=10 OPEN=8 CREW=3 FALLING=1.3 LIGHT=0.62 FILM=25,12,0.34,1.2 ;;
-    elk) set -- forest 1.2 125 $forest SEED=4 OPEN=10 CREW=3 HERD=30,7,0,3 LIGHT=0.85 FILM=-20,13,0.23,1.2 ;;
+    elk) set -- forest 1.5 125 $forest SEED=4 OPEN=10 CREW=3 HERD=30,7,0,3 LIGHT=0.85 FILM=-45,20,0.25,1.6 ;;
     carve) set -- carve 4.4 105 AS=1 LIGHT=0.55 FILM=20,14,0.42,0.6 ;;
     moguls) set -- moguls 2.0 120 CREW=3 LIGHT=0.5 FILM=20,13,0.36,0.8 ;;
     rollers) set -- rollers 1.9 105 CREW=4 AS=0 LIGHT=0.50 SUN=-70 HIGH=0.27 FILM=60,12,0.34,1.2 ;;
