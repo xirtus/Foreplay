@@ -726,11 +726,20 @@ where
 
 /// Non-blocking poll handle for an in-flight GPU readback (`map_async(Read)`), safe on both
 /// native and `wasm32` WebGPU without ever blocking on `device.poll(Wait)`.
+#[derive(Debug)]
 pub struct AsyncReadbackHandle {
     buffer: wgpu::Buffer,
     byte_len: usize,
     rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
     completed: bool,
+}
+
+impl Drop for AsyncReadbackHandle {
+    fn drop(&mut self) {
+        if !self.completed && matches!(self.rx.try_recv(), Ok(Ok(()))) {
+            self.buffer.unmap();
+        }
+    }
 }
 
 impl AsyncReadbackHandle {
@@ -813,10 +822,9 @@ impl AsyncReadbackHandle {
                 elem_size
             )));
         }
-        let typed: &[T] = bytemuck::try_cast_slice(&bytes).map_err(|e| {
-            RenderHardwareError::Execution(format!("GPU readback Pod cast failed: {e}"))
-        })?;
-        Ok(Some(typed.to_vec()))
+        let mut out = vec![T::zeroed(); bytes.len() / elem_size];
+        bytemuck::cast_slice_mut::<T, u8>(&mut out).copy_from_slice(&bytes);
+        Ok(Some(out))
     }
 }
 
@@ -850,16 +858,17 @@ pub fn copy_mapped_pod_into<T: Pod>(
     let mapped = slice
         .get_mapped_range()
         .map_err(|e| RenderHardwareError::Execution(format!("GPU buffer map failed: {e}")))?;
-    let n = if elem_size == 0 {
+    let elem_count = if elem_size == 0 {
         0
     } else {
-        (byte_len.min(mapped.len()) / elem_size) * elem_size
+        byte_len.min(mapped.len()) / elem_size
     };
-    let typed: &[T] = bytemuck::try_cast_slice(&mapped[..n]).map_err(|e| {
-        RenderHardwareError::Execution(format!("GPU readback Pod cast failed: {e}"))
-    })?;
+    let n = elem_count * elem_size;
     dst.clear();
-    dst.extend_from_slice(typed);
+    dst.resize(elem_count, T::zeroed());
+    if n > 0 {
+        bytemuck::cast_slice_mut::<T, u8>(dst).copy_from_slice(&mapped[..n]);
+    }
     drop(mapped);
     buffer.unmap();
     Ok(())
@@ -2239,6 +2248,10 @@ mod tests {
             return;
         };
 
+        #[repr(C, align(16))]
+        #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+        struct Aligned16([u32; 4]);
+
         let expected: [u32; 4] = [0x1122_3344, 0x5566_7788, 0x99AA_BBCC, 0xDDEE_FF00];
         let src = create_storage_init_buffer(
             device,
@@ -2248,27 +2261,34 @@ mod tests {
         );
         let staging1 = create_readback_buffer(device, "async_rb_dst1", 16);
         let staging2 = create_readback_buffer(device, "async_rb_dst2", 16);
+        let staging3 = create_readback_buffer(device, "async_rb_dst3", 16);
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("async_rb_copy"),
         });
         enc.copy_buffer_to_buffer(&src, 0, &staging1, 0, 16);
         enc.copy_buffer_to_buffer(&src, 0, &staging2, 0, 16);
+        enc.copy_buffer_to_buffer(&src, 0, &staging3, 0, 16);
         queue.submit(Some(enc.finish()));
 
-        // 1. Non-blocking AsyncReadbackHandle::try_take_pod
+        // 1. Non-blocking AsyncReadbackHandle::try_take_pod with over-aligned (16 B) Pod type
         let mut handle = AsyncReadbackHandle::start(staging1, 16);
-        let mut got_pod: Option<Vec<u32>> = None;
+        let mut got_pod: Option<Vec<Aligned16>> = None;
         for _ in 0..10_000 {
-            if let Some(v) = handle.try_take_pod::<u32>(device).expect("try_take_pod") {
+            if let Some(v) = handle.try_take_pod::<Aligned16>(device).expect("try_take_pod") {
                 got_pod = Some(v);
                 break;
             }
             std::thread::yield_now();
         }
-        assert_eq!(got_pod.as_deref(), Some(&expected[..]));
+        assert_eq!(got_pod.as_deref(), Some(&[Aligned16(expected)][..]));
         assert!(handle.is_completed());
         // Second call must return typed error instead of panicking.
         assert!(handle.try_take_bytes(device).is_err());
+
+        // 1b. read_mapped_pod_into with over-aligned (16 B) Pod type
+        let mut dst_aligned: Vec<Aligned16> = Vec::new();
+        read_mapped_pod_into(device, &staging3, 1, &mut dst_aligned).expect("read_mapped_pod_into");
+        assert_eq!(dst_aligned, vec![Aligned16(expected)]);
 
         // 2. Callback seam map_read_buffer_callback
         let (tx, rx) = std::sync::mpsc::channel();
