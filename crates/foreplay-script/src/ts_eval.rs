@@ -2725,7 +2725,7 @@ impl<'a> TsPrattParser<'a> {
                     let key_tok = self.cur();
                     let is_ident = match key_tok.kind {
                         TokTag::Ident => true,
-                        TokTag::Str => false,
+                        TokTag::Str | TokTag::Num => false,
                         other => {
                             return Err(JsEvalError::ParseError {
                                 message: format!("invalid object literal key: {other:?}"),
@@ -2742,7 +2742,11 @@ impl<'a> TsPrattParser<'a> {
                         entries.push((key.clone(), Expr::Identifier(key)));
                     } else {
                         return Err(JsEvalError::ParseError {
-                            message: "expected ':' after string key in object literal".into(),
+                            message: if key_tok.kind == TokTag::Num {
+                                "expected ':' after numeric key in object literal".into()
+                            } else {
+                                "expected ':' after string key in object literal".into()
+                            },
                         });
                     }
                     if self.cur().kind == TokTag::Comma {
@@ -5224,6 +5228,61 @@ export class InfRec {
             .unwrap();
         assert_eq!(res2.return_value, Some(IrValue::I64(3_628_800)));
         assert_eq!(Arc::strong_count(&f_arc_before), refs_after_first);
+    }
+
+    #[test]
+    fn ts_eval_numeric_object_literal_keys() {
+        let src = r#"
+export class LookupTable {
+    lookup(node: any, k: string): any {
+        const table = { 1: 7, 0: "zero", 1.5: "half", foo: 3, };
+        return table[k];
+    }
+    inline_hit(node: any): any {
+        return ({ 1: 7 })["1"];
+    }
+}
+"#;
+        let mut runner = QuickJsComponentRunner::from_source("lookup_table", src).unwrap();
+        let mut node = make_test_node();
+        assert_eq!(
+            runner.call_method("inline_hit", &mut node, &[]).unwrap().return_value,
+            Some(IrValue::I64(7))
+        );
+        assert_eq!(
+            runner
+                .call_method("lookup", &mut node, &[IrValue::String("1".into())])
+                .unwrap()
+                .return_value,
+            Some(IrValue::I64(7))
+        );
+        assert_eq!(
+            runner
+                .call_method("lookup", &mut node, &[IrValue::String("0".into())])
+                .unwrap()
+                .return_value,
+            Some(IrValue::String("zero".into()))
+        );
+        assert_eq!(
+            runner
+                .call_method("lookup", &mut node, &[IrValue::String("1.5".into())])
+                .unwrap()
+                .return_value,
+            Some(IrValue::String("half".into()))
+        );
+        assert_eq!(
+            runner
+                .call_method("lookup", &mut node, &[IrValue::String("foo".into())])
+                .unwrap()
+                .return_value,
+            Some(IrValue::I64(3))
+        );
+
+        // Numeric keys cannot use shorthand syntax without ':'.
+        assert!(matches!(
+            parse_expression("({1})"),
+            Err(JsEvalError::ParseError { .. })
+        ));
     }
 
 }
