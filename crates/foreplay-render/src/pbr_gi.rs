@@ -46,11 +46,11 @@ pub fn pack_f32_to_f16_finite(v: f32) -> u16 {
     if exp > 15 {
         return sign | 0x7BFF;
     }
-    if exp < -24 {
+    if exp < -25 {
         return sign;
     }
     if exp < -14 {
-        // Subnormal binary16 with round-to-nearest-even.
+        // Subnormal binary16 with round-to-nearest-even (including exp == -25 for (2^-25, 2^-24)).
         let shift = (-14 - exp) as u32;
         let full_mant = mant | 0x0080_0000;
         let shifted = full_mant >> (shift + 13);
@@ -199,9 +199,14 @@ impl PbrMaterialDesc {
     /// Emissive light-emitting material constructor.
     #[must_use]
     pub fn emissive(color: [f32; 3], intensity: f32) -> Self {
-        let scale = sanitize_finite_f32(intensity, 0.0).clamp(0.0, F16_MAX_FINITE);
         let clean = |c: f32| {
-            let v = sanitize_finite_f32(c, 0.0).max(0.0) * scale;
+            if c.is_nan() || c <= 0.0 || intensity.is_nan() || intensity <= 0.0 {
+                return 0.0;
+            }
+            if !c.is_finite() || !intensity.is_finite() {
+                return F16_MAX_FINITE;
+            }
+            let v = c * intensity;
             sanitize_finite_f32(v, F16_MAX_FINITE).clamp(0.0, F16_MAX_FINITE)
         };
         Self {
@@ -1265,5 +1270,28 @@ mod tests {
         let mat_hostile = PbrMaterialDesc::dielectric([f32::NAN, f32::INFINITY, -1.0], f32::NAN);
         assert!(mat_hostile.roughness.is_finite() && (0.04..=1.0).contains(&mat_hostile.roughness));
         assert!(mat_hostile.albedo.iter().all(|c| c.is_finite() && (0.0..=1.0).contains(c)));
+
+        // Subnormal half-minimum boundary (exp == -25, interval (2^-25, 2^-24)):
+        // exact 2^-25 ties to even (0x0000), while 4e-8 (> 2.98e-8) rounds up to 0x0001.
+        let half_min_subnormal = 2.0_f32.powi(-25);
+        assert_eq!(pack_f32_to_f16_finite(half_min_subnormal), 0x0000);
+        assert_eq!(pack_f32_to_f16_finite(-half_min_subnormal), 0x8000);
+        assert_eq!(pack_f32_to_f16_finite(4.0e-8), 0x0001);
+        assert_eq!(pack_f32_to_f16_finite(-4.0e-8), 0x8001);
+        assert_eq!(pack_f32_to_f16_finite(1.0e-8), 0x0000);
+        let packed_sub = pack_hdr_rgb_to_rgba16f([4.0e-8, half_min_subnormal, 0.0], 1.0);
+        assert_eq!(packed_sub[0], 0x0001);
+        assert_eq!(packed_sub[1], 0x0000);
+
+        // Emissive intensity must NOT be clamped to 65504 before multiplying color * intensity;
+        // saturation applies to the final channel product.
+        let em_scaled = PbrMaterialDesc::emissive([0.001, 0.001, 0.001], 100_000.0);
+        for c in em_scaled.emission {
+            assert!((c - 100.0).abs() < 1e-3, "expected ~100.0, got {c}");
+        }
+        let em_sat = PbrMaterialDesc::emissive([1.0, 0.0, f32::NAN], 100_000.0);
+        assert_eq!(em_sat.emission, [F16_MAX_FINITE, 0.0, 0.0]);
+        let em_inf = PbrMaterialDesc::emissive([0.0, 0.001, -1.0], f32::INFINITY);
+        assert_eq!(em_inf.emission, [0.0, F16_MAX_FINITE, 0.0]);
     }
 }
