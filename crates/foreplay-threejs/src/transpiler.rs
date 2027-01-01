@@ -524,6 +524,8 @@ fn translate_expr_into(expr: &str, members: &HashSet<&str>, out: &mut String) {
     let start_out_len = out.len();
     let mut i = 0;
     let mut prev_was_dot = false;
+    let mut prev_was_self = false;
+    let mut prev_was_self_dot = false;
     let mut prev_was_new = false;
 
     while i < len {
@@ -572,6 +574,8 @@ fn translate_expr_into(expr: &str, members: &HashSet<&str>, out: &mut String) {
             }
             out.push_str(&expr[str_start..i]);
             prev_was_dot = false;
+            prev_was_self = false;
+            prev_was_self_dot = false;
             prev_was_new = false;
             continue;
         }
@@ -605,10 +609,23 @@ fn translate_expr_into(expr: &str, members: &HashSet<&str>, out: &mut String) {
             let next_is_lparen = i < len && bytes[i] == b'(';
 
             if prev_was_dot {
-                out.push_str(ident);
+                if prev_was_self_dot
+                    && ident == "is_on_floor"
+                    && i + 1 < len
+                    && bytes[i] == b'('
+                    && bytes[i + 1] == b')'
+                {
+                    out.push_str("isOnFloor()");
+                    i += 2;
+                } else {
+                    out.push_str(ident);
+                }
                 prev_was_dot = false;
+                prev_was_self = false;
+                prev_was_self_dot = false;
                 prev_was_new = false;
             } else {
+                prev_was_self = false;
                 match ident {
                     "and" => {
                         out.push_str("&&");
@@ -627,6 +644,7 @@ fn translate_expr_into(expr: &str, members: &HashSet<&str>, out: &mut String) {
                     }
                     "self" => {
                         out.push_str("this");
+                        prev_was_self = true;
                         prev_was_new = false;
                     }
                     "is_on_floor"
@@ -673,6 +691,7 @@ fn translate_expr_into(expr: &str, members: &HashSet<&str>, out: &mut String) {
                     }
                 }
                 prev_was_dot = false;
+                prev_was_self_dot = false;
             }
             continue;
         }
@@ -690,6 +709,8 @@ fn translate_expr_into(expr: &str, members: &HashSet<&str>, out: &mut String) {
             }
             out.push_str(chunk);
             prev_was_dot = false;
+            prev_was_self = false;
+            prev_was_self_dot = false;
             prev_was_new = false;
             continue;
         }
@@ -699,6 +720,8 @@ fn translate_expr_into(expr: &str, members: &HashSet<&str>, out: &mut String) {
             out.push('.');
             i += 1;
             prev_was_dot = true;
+            prev_was_self_dot = prev_was_self;
+            prev_was_self = false;
             prev_was_new = false;
             continue;
         }
@@ -726,6 +749,8 @@ fn translate_expr_into(expr: &str, members: &HashSet<&str>, out: &mut String) {
         out.push_str(&expr[run_start..i]);
         if has_non_ws {
             prev_was_dot = false;
+            prev_was_self = false;
+            prev_was_self_dot = false;
             prev_was_new = false;
         }
     }
@@ -1305,5 +1330,31 @@ func _ready() -> void:
         )));
         // No Rust Debug `\u{...}` escapes emitted
         assert!(!ts.contains("\\u{"));
+    }
+
+    #[test]
+    fn rewrites_self_qualified_builtin_without_touching_other_receivers() {
+        let members = BTreeSet::new();
+        assert_eq!(translate_expr("self.is_on_floor()", &members), "this.isOnFloor()");
+        assert_eq!(
+            translate_expr("not self.is_on_floor()", &members),
+            "!this.isOnFloor()"
+        );
+        assert_eq!(
+            translate_expr("self . is_on_floor()", &members),
+            "this . isOnFloor()"
+        );
+        assert_eq!(
+            translate_expr("other.is_on_floor()", &members),
+            "other.is_on_floor()"
+        );
+        assert_eq!(
+            translate_expr("self.body.is_on_floor()", &members),
+            "this.body.is_on_floor()"
+        );
+        assert_eq!(
+            translate_expr("foo.self.is_on_floor()", &members),
+            "foo.self.is_on_floor()"
+        );
     }
 }
