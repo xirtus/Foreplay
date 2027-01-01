@@ -2726,6 +2726,7 @@ dependencies = [
  "bevy_math",
  "eframe",
  "egui",
+ "foreplay-assets",
  "foreplay-core",
  "foreplay-motion",
  "gltf",

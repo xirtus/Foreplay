@@ -540,7 +540,7 @@ const fn decode_base64_char(b: u8) -> Option<u8> {
 /// - arithmetic underflow (`header.length - 12` when `total_len < 12`),
 /// - OOB/overflowing chunk lengths, or
 /// - unvalidated trailing bytes after `total_len`.
-fn validate_glb_framing(bytes: &[u8]) -> Result<usize, GlbLoadError> {
+pub fn validate_glb_framing(bytes: &[u8]) -> Result<usize, GlbLoadError> {
     if bytes.len() < 12 {
         return Err(GlbLoadError::InvalidGlbFraming(format!(
             "GLB input truncated: {} bytes (minimum 12-byte header required)",

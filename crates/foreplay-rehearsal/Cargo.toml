@@ -23,6 +23,7 @@ app = ["dep:egui", "dep:eframe"]
 
 [dependencies]
 bevy_math = { workspace = true }
+foreplay-assets = { path = "../foreplay-assets" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-motion = { path = "../foreplay-motion" }
 gltf = { workspace = true }
