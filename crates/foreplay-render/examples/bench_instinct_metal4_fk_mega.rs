@@ -9,7 +9,8 @@
 //! including forearm, palm, and shin rest alignments) for the unconstrained per-bone FK
 //! stage prior to comfort easing, joint limits, and leg/arm IK.
 //!
-//! Keeps `src/instinct_crowd_gpu.rs`, `src/lib.rs`, and `Cargo.toml` 100% untouched.
+//! Keeps `src/instinct_crowd_gpu.rs` and `src/lib.rs` untouched; reuses
+//! `foreplay_motion::flow_engine::flat_mlp::Fpinst04Model` as a dev-dependency.
 //! Talks directly to `Metal.framework` and `libobjc` on `aarch64-apple-darwin`,
 //! and builds the real 222-bone GENNY skeleton from `foreplay_anatomy`.
 //!
@@ -41,6 +42,9 @@ mod mac {
     use bevy_math::{Quat, Vec3};
     use foreplay_anatomy::soa::{NO_PARENT, fixed_name_str};
     use foreplay_anatomy::{AnatomyDna, generate_anatomy};
+    use foreplay_motion::flow_engine::{
+        FPINST04_MAGIC, FPINST04_VERSION, Fpinst04Model, unpack_flat_layer_row_major,
+    };
 
     use super::instinct_crowd_gpu::{
         FPINST03_MAGIC, FPINST03_VERSION, INSTINCT_IN_DIM, INSTINCT_OUT_DIM, InstinctGpuNetwork,
@@ -48,20 +52,16 @@ mod mac {
     };
 
     const FLAG_HAS_ADAPTERS: u32 = 1 << 0;
-    const FPINST04_MAGIC: &[u8; 8] = b"FPINST04";
-    const FPINST04_VERSION: u32 = 1;
     const FPINST04_FLAG_PHASE_CONTACT_AUX: u32 = 1 << 1;
     const FPINST04_FLAG_HAS_ROW_I8_STATS: u32 = 1 << 2;
     const FPINST04_KNOWN_FLAGS: u32 =
         FLAG_HAS_ADAPTERS | FPINST04_FLAG_PHASE_CONTACT_AUX | FPINST04_FLAG_HAS_ROW_I8_STATS;
     const MAX_SOURCES_BYTES: usize = 1_048_576;
-    const MAX_METADATA_BYTES: usize = 1_048_576;
     const MAX_DIM: usize = 512;
     const STYLE_RANK: usize = 4;
     const STYLE_DIM: usize = 12;
     const INSTINCT_AUX_DIM: usize = 4;
     const INSTINCT_FUSED_OUT_DIM: usize = INSTINCT_OUT_DIM + INSTINCT_AUX_DIM;
-    const METAL4_TILE_ALIGN: usize = 16;
     const METAL4_PADDED_OUT: usize = 144;
 
     const INSTINCT_JOINTS: usize = 22;
@@ -1477,119 +1477,62 @@ mod mac {
     }
 
     fn load_raw_fpinst04_bytes(bytes: &[u8]) -> Result<RawModel, String> {
-        let mut cur = ByteCursor(
-            bytes
-                .strip_prefix(FPINST04_MAGIC)
-                .ok_or_else(|| "invalid FPINST04 magic".to_string())?,
-        );
-        let ver = cur.take_u32("FPINST04")?;
-        if ver != FPINST04_VERSION {
-            return Err(format!("unsupported FPINST04 version {ver}"));
-        }
-        let flags = cur.take_u32("FPINST04")?;
-        if (flags & !FPINST04_KNOWN_FLAGS) != 0 {
-            return Err(format!("unsupported FPINST04 flags 0x{flags:x}"));
-        }
-        if (flags & FPINST04_FLAG_PHASE_CONTACT_AUX) == 0 {
-            return Err("FPINST04 buffer missing FLAG_PHASE_CONTACT_AUX".to_string());
-        }
-        let count = cur.take_u32("FPINST04")? as usize;
-        if count != 4 {
-            return Err(format!("expected 4-element FPINST04 sizes, got {count}"));
-        }
-        let mut sz = [0usize; 4];
-        for slot in &mut sz {
-            *slot = cur.take_u32("FPINST04")? as usize;
-        }
-        if sz[0] != INSTINCT_IN_DIM || sz[3] != INSTINCT_FUSED_OUT_DIM {
+        let model = Fpinst04Model::from_bytes(bytes).map_err(|e| e.to_string())?;
+        let mlp = model.mlp();
+        if mlp.sizes.len() != 4 {
             return Err(format!(
-                "expected FPINST04 dims {INSTINCT_IN_DIM}->H->H->{INSTINCT_FUSED_OUT_DIM}, got {sz:?}"
+                "expected 4-element FPINST04 sizes, got {}",
+                mlp.sizes.len()
             ));
         }
-        if sz[1] != sz[2] || sz[1] == 0 || sz[1] > MAX_DIM || !sz[1].is_multiple_of(128) {
+        let h = mlp.sizes[1];
+        let out_dim = mlp.sizes[3];
+        if mlp.sizes[0] != INSTINCT_IN_DIM || out_dim != INSTINCT_FUSED_OUT_DIM {
             return Err(format!(
-                "expected hidden dim H==H, 1..={MAX_DIM}, multiple of 128, got {sz:?}"
+                "expected FPINST04 dims {INSTINCT_IN_DIM}->H->H->{INSTINCT_FUSED_OUT_DIM}, got {:?}",
+                mlp.sizes
             ));
         }
-        let pose_out = cur.take_u32("FPINST04")? as usize;
-        let aux_out = cur.take_u32("FPINST04")? as usize;
-        let tile_pad_out = cur.take_u32("FPINST04")? as usize;
-        if pose_out != INSTINCT_OUT_DIM || aux_out != INSTINCT_AUX_DIM {
+        if h != mlp.sizes[2] || h == 0 || h > MAX_DIM || !h.is_multiple_of(128) {
             return Err(format!(
-                "invalid FPINST04 head contract: pose={pose_out}, aux={aux_out}"
+                "expected hidden dim H==H, 1..={MAX_DIM}, multiple of 128, got {:?}",
+                mlp.sizes
             ));
         }
-        if pose_out.checked_add(aux_out) != Some(sz[3]) {
-            return Err("FPINST04 head dims do not sum to output size".to_string());
-        }
-        if tile_pad_out < sz[3]
-            || !tile_pad_out.is_multiple_of(METAL4_TILE_ALIGN)
-            || tile_pad_out != METAL4_PADDED_OUT
-        {
+        if model.tile_pad_out != METAL4_PADDED_OUT {
             return Err(format!(
-                "invalid FPINST04 Metal 4 tile pad dim {tile_pad_out} (expected {METAL4_PADDED_OUT})"
+                "invalid FPINST04 Metal 4 tile pad dim {} (expected {METAL4_PADDED_OUT})",
+                model.tile_pad_out
             ));
         }
-        let src_len = cur.take_u32("FPINST04")? as usize;
-        if src_len > MAX_SOURCES_BYTES {
-            return Err(format!("FPINST04 sources length {src_len} exceeds limit"));
+        if mlp.mean.len() != INSTINCT_IN_DIM || mlp.scale.len() != INSTINCT_IN_DIM {
+            return Err("FPINST04 norm stats length mismatch".to_string());
         }
-        let src_raw = cur.take(src_len, "FPINST04 sources")?;
-        let _ = std::str::from_utf8(src_raw)
-            .map_err(|_| "invalid UTF-8 in FPINST04 sources".to_string())?;
-        let meta_len = cur.take_u32("FPINST04")? as usize;
-        if meta_len > MAX_METADATA_BYTES {
-            return Err(format!("FPINST04 metadata length {meta_len} exceeds limit"));
-        }
-        let meta_raw = cur.take(meta_len, "FPINST04 metadata")?;
-        let meta_val: serde_json::Value = serde_json::from_slice(meta_raw)
-            .map_err(|e| format!("invalid FPINST04 metadata JSON: {e}"))?;
-        if meta_val.get("phase_contact_aux").and_then(serde_json::Value::as_bool) != Some(true) {
-            return Err("FPINST04 metadata missing phase_contact_aux=true".to_string());
-        }
-        let mean = cur.take_f32s(INSTINCT_IN_DIM, "FPINST04", false)?;
-        let scale = cur.take_f32s(INSTINCT_IN_DIM, "FPINST04", false)?;
         let mut norm = [0.0f32; 36];
-        norm[..18].copy_from_slice(&mean);
-        norm[18..].copy_from_slice(&scale);
-        let w0 = cur.take_f32s(sz[0] * sz[1], "FPINST04", false)?;
-        let b0 = cur.take_f32s(sz[1], "FPINST04", false)?;
-        let w1 = cur.take_f32s(sz[1] * sz[2], "FPINST04", false)?;
-        let b1 = cur.take_f32s(sz[2], "FPINST04", false)?;
-        let w2 = cur.take_f32s(sz[2] * sz[3], "FPINST04", false)?;
-        let b2 = cur.take_f32s(sz[3], "FPINST04", false)?;
-        let adapters = if (flags & FLAG_HAS_ADAPTERS) != 0 {
-            parse_adapter_pair(&mut cur, sz[1], "FPINST04", true)?
-        } else {
-            None
-        };
-        if (flags & FPINST04_FLAG_HAS_ROW_I8_STATS) != 0 {
-            let n_stat_layers = cur.take_u32("FPINST04 row_i8_stats")? as usize;
-            if n_stat_layers != 3 {
-                return Err(format!(
-                    "FPINST04 row_i8_stats count mismatch: {n_stat_layers} != 3"
-                ));
-            }
-            for &lo in &sz[1..] {
-                let stat_out = cur.take_u32("FPINST04 row_i8_stats")? as usize;
-                if stat_out != lo {
-                    return Err(format!(
-                        "FPINST04 row_i8_stats out_dim mismatch: {stat_out} != {lo}"
-                    ));
-                }
-                let _ = cur.take_f32s(lo, "FPINST04 row_i8 scales", true)?;
-                let _ = cur.take_f32s(lo, "FPINST04 row_i8 clips", true)?;
-            }
+        norm[..INSTINCT_IN_DIM].copy_from_slice(&mlp.mean);
+        norm[INSTINCT_IN_DIM..].copy_from_slice(&mlp.scale);
+        let (w0, b0) = unpack_flat_layer_row_major(mlp, 0).map_err(str::to_string)?;
+        let (w1, b1) = unpack_flat_layer_row_major(mlp, 1).map_err(str::to_string)?;
+        let (w2, b2) = unpack_flat_layer_row_major(mlp, 2).map_err(str::to_string)?;
+        let adapters = mlp.adapters().map(|list| {
+            list.iter()
+                .map(|ad| StyleAdapterRaw {
+                    proj_in: ad.proj_in,
+                    gamma_basis: ad.gamma_basis.clone(),
+                    beta_basis: ad.beta_basis.clone(),
+                })
+                .collect()
+        });
+        let mut flags = FPINST04_FLAG_PHASE_CONTACT_AUX;
+        if adapters.is_some() {
+            flags |= FLAG_HAS_ADAPTERS;
         }
-        if !cur.0.is_empty() {
-            return Err(format!(
-                "unexpected {} trailing bytes in FPINST04 buffer",
-                cur.0.len()
-            ));
+        if !model.row_i8_scales.is_empty() {
+            flags |= FPINST04_FLAG_HAS_ROW_I8_STATS;
         }
         Ok(RawModel {
-            h: sz[1],
-            out_dim: sz[3],
+            h,
+            out_dim,
             flags,
             is_fpinst04: true,
             norm,
@@ -3331,7 +3274,18 @@ mod mac {
             assert!(parsed.is_fpinst04);
             assert_eq!(parsed.h, 128);
             assert_eq!(parsed.out_dim, 136);
+            assert_eq!(
+                parsed.flags,
+                FPINST04_FLAG_PHASE_CONTACT_AUX | FPINST04_FLAG_HAS_ROW_I8_STATS
+            );
             assert!(load_and_verify_fpinst04_bytes(&valid[..valid.len() - 1]).is_err());
+
+            // 16-aligned tile_pad_out=160 is valid for generic Fpinst04Model,
+            // but Metal 4's fixed-tile kernel must still reject != 144.
+            let mut wrong_tile_pad = valid.clone();
+            wrong_tile_pad[44..48].copy_from_slice(&160u32.to_le_bytes());
+            assert!(Fpinst04Model::from_bytes(&wrong_tile_pad).is_ok());
+            assert!(load_raw_fpinst04_bytes(&wrong_tile_pad).is_err());
         }
     }
 }
