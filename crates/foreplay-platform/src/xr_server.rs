@@ -30,7 +30,7 @@ pub const XR_PAD_RIGHT: u32 = 101;
 /// Number of joints in the OpenXR `XR_EXT_hand_tracking` skeleton (`0..26`).
 pub const XR_HAND_JOINT_COUNT: usize = 26;
 
-/// Errors raised by [`XRServer`] and [`XRInterface`] operations.
+/// Errors raised by [`XRServer`], [`XRInterface`], and [`XrRuntimeBackend`] operations.
 #[derive(Error, Clone, PartialEq, Debug)]
 pub enum XrError {
     #[error("XR interface '{0}' is not registered")]
@@ -45,6 +45,16 @@ pub enum XrError {
     InvalidHaptic(String),
     #[error("unknown XR action set '{0}' or action '{1}'")]
     UnknownAction(String, String),
+    #[error("live OpenXR runtime backend is unbound; attach a live OpenXR implementation")]
+    UnboundOpenXrRuntime,
+    #[error("live OpenXR runtime is unsupported on host target {0:?}")]
+    UnsupportedHost(crate::HostTarget),
+    #[error("invalid XR view index {view_index}; valid range is 0..{view_count}")]
+    ViewIndexOutOfRange { view_index: usize, view_count: usize },
+    #[error("malformed XR pose: {0}")]
+    MalformedPose(&'static str),
+    #[error("malformed XR frame input: {0}")]
+    MalformedFrameInput(&'static str),
 }
 
 // ============================================================================
@@ -1962,6 +1972,379 @@ impl XRInterface for SimulatedOpenXrInterface {
     }
 }
 
+// ============================================================================
+// Part 5b: Explicit XrRuntimeBackend Contract (Host Model vs Unbound OpenXR)
+// ============================================================================
+
+/// Execution mode distinguishing a deterministic host-side XR model from a live OpenXR runtime.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum XrBackendExecutionMode {
+    /// Deterministic pure-Rust host model for portable desktop/editor/CI execution.
+    DeterministicHostModel,
+    /// Live OpenXR runtime backend (`xrCreateSession`, `xrWaitFrame`, `xrLocateViews`).
+    LiveOpenXrRuntime,
+}
+
+/// Per-frame timing snapshot returned by [`XrRuntimeBackend::wait_and_begin_frame`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct XrFrameTiming {
+    pub frame_index: u64,
+    pub predicted_display_time_ns: i64,
+    pub predicted_display_period_ns: i64,
+    pub should_render: bool,
+}
+
+/// Validate an [`XRPose`] strictly, rejecting non-finite positions, velocities, accelerations,
+/// non-finite quaternion components, or zero-norm quaternions without panicking.
+pub fn validate_xr_pose(pose: &XRPose) -> Result<XRPose, XrError> {
+    if !pose.transform.position.iter().all(|c| c.is_finite()) {
+        return Err(XrError::MalformedPose("position contains non-finite component"));
+    }
+    let q = pose.transform.orientation;
+    if !q.iter().all(|c| c.is_finite()) {
+        return Err(XrError::MalformedPose(
+            "orientation quaternion contains non-finite component",
+        ));
+    }
+    let norm_sq = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if !norm_sq.is_finite() || norm_sq <= 1e-12 {
+        return Err(XrError::MalformedPose("orientation quaternion has zero norm"));
+    }
+    if !pose.linear_velocity.iter().all(|c| c.is_finite())
+        || !pose.angular_velocity.iter().all(|c| c.is_finite())
+        || !pose.linear_acceleration.iter().all(|c| c.is_finite())
+        || !pose.angular_acceleration.iter().all(|c| c.is_finite())
+    {
+        return Err(XrError::MalformedPose(
+            "kinematic velocity or acceleration contains non-finite component",
+        ));
+    }
+    let mut clean = pose.clone();
+    clean.transform.orientation = quat_normalize(q);
+    Ok(clean)
+}
+
+fn validate_frame_dt(dt_sec: f32) -> Result<f32, XrError> {
+    if !dt_sec.is_finite() || dt_sec < 0.0 {
+        return Err(XrError::MalformedFrameInput(
+            "dt_sec must be finite and >= 0",
+        ));
+    }
+    Ok(dt_sec)
+}
+
+fn validate_view_params(
+    view_index: usize,
+    view_count: usize,
+    lead_time_sec: f32,
+    near: f32,
+    far: f32,
+) -> Result<XrEye, XrError> {
+    if view_index >= view_count {
+        return Err(XrError::ViewIndexOutOfRange {
+            view_index,
+            view_count,
+        });
+    }
+    if !lead_time_sec.is_finite() || lead_time_sec < 0.0 {
+        return Err(XrError::MalformedFrameInput(
+            "lead_time_sec must be finite and >= 0",
+        ));
+    }
+    if !near.is_finite() || !far.is_finite() || near <= 0.0 || far <= near {
+        return Err(XrError::MalformedFrameInput(
+            "clip planes must be finite with 0 < near < far",
+        ));
+    }
+    Ok(if view_index == 0 {
+        XrEye::Left
+    } else {
+        XrEye::Right
+    })
+}
+
+/// Explicit backend contract separating a deterministic XR host model from a live OpenXR runtime.
+///
+/// Implementations MUST declare their [`XrBackendExecutionMode`], reject malformed pose/frame
+/// inputs and out-of-range view indices without panicking, and never fabricate fake live-OpenXR
+/// success when no OpenXR runtime is bound.
+pub trait XrRuntimeBackend: Send + Sync + fmt::Debug {
+    /// Execution mode of this XR runtime backend.
+    fn execution_mode(&self) -> XrBackendExecutionMode;
+
+    /// Host target backing this XR runtime backend.
+    fn host_target(&self) -> crate::HostTarget;
+
+    /// Begin an XR session.
+    fn begin_session(&mut self) -> Result<(), XrError>;
+
+    /// End an active XR session.
+    fn end_session(&mut self);
+
+    /// Whether an XR session is currently active.
+    fn is_session_running(&self) -> bool;
+
+    /// Wait/advance frame timing by `dt_sec`.
+    fn wait_and_begin_frame(&mut self, dt_sec: f32) -> Result<XrFrameTiming, XrError>;
+
+    /// Locate view `view_index` (`0` = Left, `1` = Right) at `lead_time_sec`.
+    fn locate_view(
+        &self,
+        view_index: usize,
+        lead_time_sec: f32,
+        near: f32,
+        far: f32,
+        depth_range: DepthRange,
+    ) -> Result<EyeViewProj, XrError>;
+
+    /// Number of stereo views exposed by this backend (defaults to 2).
+    fn view_count(&self) -> usize {
+        2
+    }
+
+    /// Submit a haptic pulse to the backend.
+    fn submit_haptic_pulse(&mut self, pulse: &XrHapticPulse) -> Result<(), XrError>;
+}
+
+/// Deterministic pure-Rust host model implementing [`XrRuntimeBackend`].
+///
+/// Always reports [`XrBackendExecutionMode::DeterministicHostModel`] and validates pose/frame/view
+/// invariants with zero panics on malformed inputs.
+#[derive(Clone, Debug)]
+pub struct DeterministicXrHostModel {
+    host: crate::HostTarget,
+    session_running: bool,
+    frame_index: u64,
+    display_period_ns: i64,
+    head_pose: XRPose,
+    eye_fovs: [XrFov; 2],
+    ipd_meters: f32,
+    world_scale: f32,
+    dispatched_haptics: Vec<XrHapticPulse>,
+}
+
+impl DeterministicXrHostModel {
+    /// Construct a deterministic XR host model for `host` (default 90 Hz frame period).
+    #[must_use]
+    pub fn new(host: crate::HostTarget) -> Self {
+        Self {
+            host,
+            session_running: false,
+            frame_index: 0,
+            display_period_ns: 11_111_111,
+            head_pose: XRPose::from_transform(
+                "head",
+                XrTransform::new([0.0, 1.65, 0.0], [0.0, 0.0, 0.0, 1.0]),
+            ),
+            eye_fovs: [
+                XrFov::asymmetric_hmd(XrEye::Left),
+                XrFov::asymmetric_hmd(XrEye::Right),
+            ],
+            ipd_meters: 0.064,
+            world_scale: 1.0,
+            dispatched_haptics: Vec::new(),
+        }
+    }
+
+    /// Set head pose with strict validation (rejects `NaN`/`Inf` and zero-norm quaternions).
+    pub fn set_head_pose_checked(&mut self, pose: XRPose) -> Result<(), XrError> {
+        self.head_pose = validate_xr_pose(&pose)?;
+        Ok(())
+    }
+
+    /// Set head pose with non-panicking sanitization (`NaN`/`Inf`/zero-norm -> finite identity).
+    pub fn set_head_pose_sanitized(&mut self, pose: XRPose) {
+        self.head_pose = pose.predict_pose(0.0);
+    }
+
+    /// Current head pose snapshot.
+    #[must_use]
+    pub fn head_pose(&self) -> &XRPose {
+        &self.head_pose
+    }
+
+    /// Haptics dispatched through this deterministic host model.
+    #[must_use]
+    pub fn dispatched_haptics(&self) -> &[XrHapticPulse] {
+        &self.dispatched_haptics
+    }
+}
+
+impl XrRuntimeBackend for DeterministicXrHostModel {
+    fn execution_mode(&self) -> XrBackendExecutionMode {
+        XrBackendExecutionMode::DeterministicHostModel
+    }
+
+    fn host_target(&self) -> crate::HostTarget {
+        self.host
+    }
+
+    fn begin_session(&mut self) -> Result<(), XrError> {
+        self.session_running = true;
+        Ok(())
+    }
+
+    fn end_session(&mut self) {
+        self.session_running = false;
+    }
+
+    fn is_session_running(&self) -> bool {
+        self.session_running
+    }
+
+    fn wait_and_begin_frame(&mut self, dt_sec: f32) -> Result<XrFrameTiming, XrError> {
+        let dt = validate_frame_dt(dt_sec)?;
+        if !self.session_running {
+            return Err(XrError::InitializationFailed(
+                "DeterministicXrHostModel".to_string(),
+                "XR session is not running".to_string(),
+            ));
+        }
+        self.head_pose = self.head_pose.predict_pose(dt);
+        self.frame_index = self.frame_index.saturating_add(1);
+        let predicted_display_time_ns = (self.frame_index as i64).saturating_mul(self.display_period_ns);
+        Ok(XrFrameTiming {
+            frame_index: self.frame_index,
+            predicted_display_time_ns,
+            predicted_display_period_ns: self.display_period_ns,
+            should_render: true,
+        })
+    }
+
+    fn locate_view(
+        &self,
+        view_index: usize,
+        lead_time_sec: f32,
+        near: f32,
+        far: f32,
+        depth_range: DepthRange,
+    ) -> Result<EyeViewProj, XrError> {
+        let eye = validate_view_params(view_index, self.view_count(), lead_time_sec, near, far)?;
+        let predicted = self.head_pose.predict_pose(lead_time_sec);
+        Ok(compute_eye_view_proj_with_options(
+            &predicted.transform,
+            eye,
+            self.ipd_meters,
+            self.world_scale,
+            0.0,
+            self.eye_fovs[eye.index()],
+            near,
+            far,
+            depth_range,
+        ))
+    }
+
+    fn submit_haptic_pulse(&mut self, pulse: &XrHapticPulse) -> Result<(), XrError> {
+        if !self.session_running {
+            return Err(XrError::InitializationFailed(
+                "DeterministicXrHostModel".to_string(),
+                "XR session is not running".to_string(),
+            ));
+        }
+        self.dispatched_haptics.push(pulse.clone());
+        Ok(())
+    }
+}
+
+/// Non-pretending guard for [`XrBackendExecutionMode::LiveOpenXrRuntime`] when no live OpenXR
+/// loader/runtime is bound in this build.
+///
+/// Validates malformed frame/view inputs first and explicitly returns
+/// [`XrError::UnsupportedHost`] or [`XrError::UnboundOpenXrRuntime`] instead of faking success.
+#[derive(Clone, Debug)]
+pub struct UnboundOpenXrBackend {
+    host: crate::HostTarget,
+}
+
+impl UnboundOpenXrBackend {
+    /// Construct an unbound OpenXR guard for `host`.
+    #[must_use]
+    pub const fn new(host: crate::HostTarget) -> Self {
+        Self { host }
+    }
+
+    fn unavailable_error(&self) -> XrError {
+        if matches!(self.host, crate::HostTarget::WebGpuBrowser) {
+            XrError::UnsupportedHost(self.host)
+        } else {
+            XrError::UnboundOpenXrRuntime
+        }
+    }
+}
+
+impl XrRuntimeBackend for UnboundOpenXrBackend {
+    fn execution_mode(&self) -> XrBackendExecutionMode {
+        XrBackendExecutionMode::LiveOpenXrRuntime
+    }
+
+    fn host_target(&self) -> crate::HostTarget {
+        self.host
+    }
+
+    fn begin_session(&mut self) -> Result<(), XrError> {
+        Err(self.unavailable_error())
+    }
+
+    fn end_session(&mut self) {}
+
+    fn is_session_running(&self) -> bool {
+        false
+    }
+
+    fn wait_and_begin_frame(&mut self, dt_sec: f32) -> Result<XrFrameTiming, XrError> {
+        let _ = validate_frame_dt(dt_sec)?;
+        Err(self.unavailable_error())
+    }
+
+    fn locate_view(
+        &self,
+        view_index: usize,
+        lead_time_sec: f32,
+        near: f32,
+        far: f32,
+        _depth_range: DepthRange,
+    ) -> Result<EyeViewProj, XrError> {
+        let _ = validate_view_params(view_index, self.view_count(), lead_time_sec, near, far)?;
+        Err(self.unavailable_error())
+    }
+
+    fn submit_haptic_pulse(&mut self, _pulse: &XrHapticPulse) -> Result<(), XrError> {
+        Err(self.unavailable_error())
+    }
+}
+
+impl XRInterface for UnboundOpenXrBackend {
+    fn name(&self) -> &str {
+        "OpenXR-Unbound"
+    }
+
+    fn initialize(&mut self) -> Result<(), XrError> {
+        Err(self.unavailable_error())
+    }
+
+    fn uninitialize(&mut self) {}
+
+    fn is_initialized(&self) -> bool {
+        false
+    }
+
+    fn poll_events(&mut self, _dt_sec: f32) {}
+
+    fn tracking_origin(&self) -> TrackingOrigin {
+        TrackingOrigin::LocalFloor
+    }
+
+    fn poll_head_pose(&mut self) -> Option<XRPose> {
+        None
+    }
+
+    fn eye_fov(&self, eye: XrEye) -> XrFov {
+        XrFov::asymmetric_hmd(eye)
+    }
+
+    fn submit_haptic(&mut self, _pulse: &XrHapticPulse) {}
+}
+
 /// Central XR server managing tracking origin, reference frame recentering, `world_scale`,
 /// trackers, stereo optics/foveation, 26-joint hand trackers, OpenXR action sets, and haptics.
 ///
@@ -2928,5 +3311,137 @@ mod tests {
             assert!(p.linear_acceleration.iter().all(|c| c.is_finite()));
             assert!(p.angular_acceleration.iter().all(|c| c.is_finite()));
         }
+    }
+
+    #[test]
+    fn xr_runtime_backend_separates_host_model_from_unbound_openxr_and_guards_malformed_inputs() {
+        let mut host = DeterministicXrHostModel::new(crate::HostTarget::MacOsAppleSilicon);
+        assert_eq!(
+            host.execution_mode(),
+            XrBackendExecutionMode::DeterministicHostModel
+        );
+        assert!(!host.is_session_running());
+        assert!(host.wait_and_begin_frame(0.011).is_err());
+
+        // Malformed poses rejected cleanly without panicking
+        let nan_quat_pose = XRPose::from_transform(
+            "bad_nan",
+            XrTransform {
+                position: [0.0, 1.6, 0.0],
+                orientation: [f32::NAN, 0.0, 0.0, 1.0],
+            },
+        );
+        assert!(matches!(
+            host.set_head_pose_checked(nan_quat_pose.clone()),
+            Err(XrError::MalformedPose(_))
+        ));
+
+        let zero_norm_pose = XRPose::from_transform(
+            "bad_zero",
+            XrTransform {
+                position: [0.0, 1.6, 0.0],
+                orientation: [0.0, 0.0, 0.0, 0.0],
+            },
+        );
+        assert!(matches!(
+            host.set_head_pose_checked(zero_norm_pose.clone()),
+            Err(XrError::MalformedPose(_))
+        ));
+
+        let inf_pos_pose = XRPose::from_transform(
+            "bad_inf",
+            XrTransform {
+                position: [f32::INFINITY, 1.6, 0.0],
+                orientation: [0.0, 0.0, 0.0, 1.0],
+            },
+        );
+        assert!(matches!(
+            host.set_head_pose_checked(inf_pos_pose),
+            Err(XrError::MalformedPose(_))
+        ));
+
+        // Sanitized setter recovers cleanly to finite unit quaternion
+        host.set_head_pose_sanitized(zero_norm_pose);
+        assert!(host
+            .head_pose()
+            .transform
+            .orientation
+            .iter()
+            .all(|c| c.is_finite()));
+        assert_approx(host.head_pose().transform.orientation[3], 1.0, 1e-6, "identity w");
+
+        host.begin_session().expect("host model starts session");
+        assert!(host.is_session_running());
+
+        // Malformed frame inputs rejected cleanly
+        for bad_dt in [f32::NAN, f32::INFINITY, -0.01] {
+            assert!(matches!(
+                host.wait_and_begin_frame(bad_dt),
+                Err(XrError::MalformedFrameInput(_))
+            ));
+        }
+
+        let timing = host.wait_and_begin_frame(0.011).expect("valid frame step");
+        assert_eq!(timing.frame_index, 1);
+        assert!(timing.should_render);
+
+        // Out-of-range view index and bad clip planes rejected cleanly
+        assert_eq!(
+            host.locate_view(2, 0.0, 0.1, 100.0, DepthRange::ZeroToOne),
+            Err(XrError::ViewIndexOutOfRange {
+                view_index: 2,
+                view_count: 2,
+            })
+        );
+        assert!(matches!(
+            host.locate_view(0, f32::NAN, 0.1, 100.0, DepthRange::ZeroToOne),
+            Err(XrError::MalformedFrameInput(_))
+        ));
+        assert!(matches!(
+            host.locate_view(0, 0.0, 10.0, 5.0, DepthRange::ZeroToOne),
+            Err(XrError::MalformedFrameInput(_))
+        ));
+
+        let left = host
+            .locate_view(0, 0.011, 0.1, 100.0, DepthRange::ZeroToOne)
+            .expect("left eye locates cleanly");
+        assert_eq!(left.eye, XrEye::Left);
+        assert!(left
+            .view_projection_matrix
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite()));
+
+        // Unbound OpenXR backend never fakes success
+        let mut unbound_desktop = UnboundOpenXrBackend::new(crate::HostTarget::LinuxDesktop);
+        assert_eq!(
+            unbound_desktop.execution_mode(),
+            XrBackendExecutionMode::LiveOpenXrRuntime
+        );
+        assert_eq!(
+            unbound_desktop.begin_session(),
+            Err(XrError::UnboundOpenXrRuntime)
+        );
+        assert_eq!(
+            unbound_desktop.wait_and_begin_frame(0.011),
+            Err(XrError::UnboundOpenXrRuntime)
+        );
+        assert_eq!(
+            unbound_desktop.locate_view(5, 0.0, 0.1, 100.0, DepthRange::ZeroToOne),
+            Err(XrError::ViewIndexOutOfRange {
+                view_index: 5,
+                view_count: 2,
+            })
+        );
+        assert_eq!(
+            unbound_desktop.locate_view(0, 0.0, 0.1, 100.0, DepthRange::ZeroToOne),
+            Err(XrError::UnboundOpenXrRuntime)
+        );
+
+        let mut unbound_web = UnboundOpenXrBackend::new(crate::HostTarget::WebGpuBrowser);
+        assert_eq!(
+            unbound_web.begin_session(),
+            Err(XrError::UnsupportedHost(crate::HostTarget::WebGpuBrowser))
+        );
     }
 }
