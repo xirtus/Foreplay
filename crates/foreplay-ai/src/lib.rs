@@ -76,7 +76,7 @@ pub use companion::{
     CompanionEnvironmentSample, CompanionGait, CompanionStance, CompanionTickOutput, LeaderState,
     SquadFormation, forward_from_yaw, yaw_from_forward,
 };
-pub use crowd::{CrowdAgent, CrowdAvoidance, CrowdConfig, MAX_ORCA_NEIGHBORS};
+pub use crowd::{CrowdAgent, CrowdAvoidance, CrowdConfig, CrowdGridScratch, MAX_ORCA_NEIGHBORS};
 pub use encounter_director::{
     CombatAttackTokenPool, CombatRoleToken, EncounterDirectorConfig, EncounterDirectorDecision,
     EncounterPacingDirector, PacingPhase, PlayerTelemetry, SquadCallout,
