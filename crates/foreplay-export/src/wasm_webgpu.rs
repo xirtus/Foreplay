@@ -436,11 +436,14 @@ pub fn extract_and_verify_wasm_fpck_section(
                 Ok(len) => len as usize,
                 Err(_) => continue,
             };
-            if sec_cursor + name_len > section_data.len() {
+            let Some(name_end) = sec_cursor.checked_add(name_len) else {
+                continue;
+            };
+            if name_end > section_data.len() {
                 continue;
             }
-            let name_bytes = &section_data[sec_cursor..sec_cursor + name_len];
-            sec_cursor += name_len;
+            let name_bytes = &section_data[sec_cursor..name_end];
+            sec_cursor = name_end;
 
             if name_bytes == CUSTOM_SECTION_NAME.as_bytes() {
                 custom_payload = Some(&section_data[sec_cursor..]);
@@ -469,11 +472,11 @@ pub fn extract_and_verify_wasm_fpck_section(
         )));
     }
 
-    let fpck_len = u64::from_le_bytes(payload[8..16].try_into().unwrap()) as usize;
+    let fpck_len = u64::from_le_bytes(payload[8..16].try_into().unwrap());
     let expected_hash = u64::from_le_bytes(payload[16..24].try_into().unwrap());
     let raw_fpck_bytes = &payload[24..];
 
-    if raw_fpck_bytes.len() != fpck_len {
+    if raw_fpck_bytes.len() as u64 != fpck_len {
         return Err(ExportError::EmbeddedPack(format!(
             "WASM '{CUSTOM_SECTION_NAME}' payload length mismatch: header specifies {fpck_len} bytes, actual is {}",
             raw_fpck_bytes.len()
@@ -1308,5 +1311,36 @@ mod tests {
         let unpacked =
             extract_and_verify_wasm_fpck_section(wasm_file).expect("bundle wasm unpacks");
         assert_eq!(unpacked.len(), cfg.files.len());
+    }
+
+    #[test]
+    fn test_wasm_fpck_rejects_huge_section_name_len_and_mismatched_u64_fpck_len() {
+        // Custom section whose name_len LEB128 decodes to u32::MAX (must skip safely without wrap).
+        let mut wasm = Vec::new();
+        wasm.extend_from_slice(&WASM_MAGIC);
+        wasm.extend_from_slice(&WASM_VERSION.to_le_bytes());
+        wasm.push(0); // custom section id
+        wasm.push(6); // section len = 6 bytes
+        wasm.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x00]); // name_len = u32::MAX
+        assert!(extract_and_verify_wasm_fpck_section(&wasm).is_err());
+
+        // Valid custom section name with hostile u64::MAX fpck_len.
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&FPCK_WASM_MAGIC);
+        payload.extend_from_slice(&u64::MAX.to_le_bytes());
+        payload.extend_from_slice(&0_u64.to_le_bytes());
+        let name = CUSTOM_SECTION_NAME.as_bytes();
+        let mut sec_body = Vec::new();
+        encode_u32_leb128(name.len() as u32, &mut sec_body);
+        sec_body.extend_from_slice(name);
+        sec_body.extend_from_slice(&payload);
+
+        let mut wasm2 = Vec::new();
+        wasm2.extend_from_slice(&WASM_MAGIC);
+        wasm2.extend_from_slice(&WASM_VERSION.to_le_bytes());
+        wasm2.push(0);
+        encode_u32_leb128(sec_body.len() as u32, &mut wasm2);
+        wasm2.extend_from_slice(&sec_body);
+        assert!(extract_and_verify_wasm_fpck_section(&wasm2).is_err());
     }
 }

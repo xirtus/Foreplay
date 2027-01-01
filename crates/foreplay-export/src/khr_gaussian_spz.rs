@@ -13,9 +13,7 @@
 //!   `256`-atom table (+ `SemanticSparseCode12[]`), and `CausalClusterBinding16[]`.
 //! - **Valid GLB 2.0 Container:** full JSON + BIN chunk serializer and round-trip deserializer.
 
-use std::collections::BTreeMap;
-
-use bevy_math::{Quat, Vec3};
+use bevy_math::Quat;
 use bytemuck::{Pod, Zeroable};
 use foreplay_core::causal_field::{
     CausalClusterBinding16, FIELD_CHUNK_CELLS, FieldChunk3D, FieldChunkCoord, LangSplatV2Dict,
@@ -145,6 +143,156 @@ pub fn compute_splat_significance(s: &GaussianSplatSource) -> f32 {
     s.opacity.clamp(0.0, 1.0) * vol_proxy * (0.25 + luma)
 }
 
+/// Single-pass shifted-origin streaming covariance/attribute accumulator for voxel merging.
+///
+/// Using the first splat's position `p0` as local origin keeps displacements `d_i = p_i - p0`
+/// bounded by the voxel cell size, preventing catastrophic cancellation in the parallel-axis
+/// variance identity `Var = M2 / W - d_mean^2` without requiring a per-voxel heap `Vec`.
+#[derive(Clone, Copy)]
+struct StreamingVoxelAccum {
+    cluster_id: u32,
+    p0: [f32; 3],
+    w_sum: f64,
+    d_sum: [f64; 3],
+    m2_sum: [f64; 3],
+    rgb_sum: [f64; 3],
+    opacity_prod: f32,
+    q_ref: Quat,
+    q_acc: [f32; 4],
+}
+
+impl StreamingVoxelAccum {
+    #[inline]
+    fn init(cluster_id: u32, s: &GaussianSplatSource, sig: f32) -> Self {
+        let wf = sig.max(1e-6);
+        let w = f64::from(wf);
+        let sx = f64::from(s.scale[0]);
+        let sy = f64::from(s.scale[1]);
+        let sz = f64::from(s.scale[2]);
+        let q_ref = Quat::from_array(s.rotation_xyzw).normalize();
+        Self {
+            cluster_id,
+            p0: s.position,
+            w_sum: w,
+            d_sum: [0.0; 3],
+            m2_sum: [w * sx * sx, w * sy * sy, w * sz * sz],
+            rgb_sum: [
+                w * f64::from(s.sh_dc_rgb[0]),
+                w * f64::from(s.sh_dc_rgb[1]),
+                w * f64::from(s.sh_dc_rgb[2]),
+            ],
+            opacity_prod: 1.0 - s.opacity.clamp(0.0, 0.99),
+            q_ref,
+            q_acc: [q_ref.x * wf, q_ref.y * wf, q_ref.z * wf, q_ref.w * wf],
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, s: &GaussianSplatSource, sig: f32) {
+        let wf = sig.max(1e-6);
+        let w = f64::from(wf);
+        self.w_sum += w;
+        let dx = f64::from(s.position[0]) - f64::from(self.p0[0]);
+        let dy = f64::from(s.position[1]) - f64::from(self.p0[1]);
+        let dz = f64::from(s.position[2]) - f64::from(self.p0[2]);
+        self.d_sum[0] += w * dx;
+        self.d_sum[1] += w * dy;
+        self.d_sum[2] += w * dz;
+        let sx = f64::from(s.scale[0]);
+        let sy = f64::from(s.scale[1]);
+        let sz = f64::from(s.scale[2]);
+        self.m2_sum[0] += w * (sx * sx + dx * dx);
+        self.m2_sum[1] += w * (sy * sy + dy * dy);
+        self.m2_sum[2] += w * (sz * sz + dz * dz);
+        self.rgb_sum[0] += w * f64::from(s.sh_dc_rgb[0]);
+        self.rgb_sum[1] += w * f64::from(s.sh_dc_rgb[1]);
+        self.rgb_sum[2] += w * f64::from(s.sh_dc_rgb[2]);
+        self.opacity_prod *= 1.0 - s.opacity.clamp(0.0, 0.99);
+        let mut q = Quat::from_array(s.rotation_xyzw).normalize();
+        if q.dot(self.q_ref) < 0.0 {
+            q = -q;
+        }
+        self.q_acc[0] += q.x * wf;
+        self.q_acc[1] += q.y * wf;
+        self.q_acc[2] += q.z * wf;
+        self.q_acc[3] += q.w * wf;
+    }
+
+    #[inline]
+    fn finish(&self) -> GaussianSplatSource {
+        let inv_w = 1.0 / self.w_sum.max(1e-6);
+        let dm0 = self.d_sum[0] * inv_w;
+        let dm1 = self.d_sum[1] * inv_w;
+        let dm2 = self.d_sum[2] * inv_w;
+        let var0 = (self.m2_sum[0] * inv_w - dm0 * dm0).max(0.0);
+        let var1 = (self.m2_sum[1] * inv_w - dm1 * dm1).max(0.0);
+        let var2 = (self.m2_sum[2] * inv_w - dm2 * dm2).max(0.0);
+        let q_final = Quat::from_xyzw(self.q_acc[0], self.q_acc[1], self.q_acc[2], self.q_acc[3])
+            .normalize();
+        GaussianSplatSource {
+            position: [
+                (f64::from(self.p0[0]) + dm0) as f32,
+                (f64::from(self.p0[1]) + dm1) as f32,
+                (f64::from(self.p0[2]) + dm2) as f32,
+            ],
+            scale: [
+                (var0.sqrt() as f32).max(1e-4),
+                (var1.sqrt() as f32).max(1e-4),
+                (var2.sqrt() as f32).max(1e-4),
+            ],
+            rotation_xyzw: q_final.to_array(),
+            opacity: (1.0 - self.opacity_prod).clamp(0.02, 1.0),
+            sh_dc_rgb: [
+                (self.rgb_sum[0] * inv_w) as f32,
+                (self.rgb_sum[1] * inv_w) as f32,
+                (self.rgb_sum[2] * inv_w) as f32,
+            ],
+            cluster_id: self.cluster_id,
+        }
+    }
+}
+
+#[inline]
+fn finish_single_voxel_splat(s: &GaussianSplatSource, cluster_id: u32) -> GaussianSplatSource {
+    let q = Quat::from_array(s.rotation_xyzw).normalize();
+    GaussianSplatSource {
+        position: s.position,
+        scale: [
+            s.scale[0].abs().max(1e-4),
+            s.scale[1].abs().max(1e-4),
+            s.scale[2].abs().max(1e-4),
+        ],
+        rotation_xyzw: q.to_array(),
+        opacity: s.opacity.clamp(0.02, 0.99),
+        sh_dc_rgb: s.sh_dc_rgb,
+        cluster_id,
+    }
+}
+
+/// Order-preserving 64-bit voxel key packer:
+/// `cluster_id (10 bits) | biased_vx (18 bits) | biased_vy (18 bits) | biased_vz (18 bits)`.
+/// Covers `cluster_id < 1024` and signed voxel coordinates `[-131_072, 131_071]`.
+#[inline]
+fn try_pack_voxel_key_u64(cluster_id: u32, v: [i32; 3]) -> Option<u64> {
+    const BIAS: i32 = 1 << 17;
+    const LIMIT: i32 = 1 << 18;
+    if cluster_id >= (1 << 10) {
+        return None;
+    }
+    let vx = v[0].checked_add(BIAS)?;
+    let vy = v[1].checked_add(BIAS)?;
+    let vz = v[2].checked_add(BIAS)?;
+    if !(0..LIMIT).contains(&vx) || !(0..LIMIT).contains(&vy) || !(0..LIMIT).contains(&vz) {
+        return None;
+    }
+    Some(
+        (u64::from(cluster_id) << 54)
+            | (u64::from(vx as u32) << 36)
+            | (u64::from(vy as u32) << 18)
+            | u64::from(vz as u32),
+    )
+}
+
 /// Perform `NanoGS` / `LightGaussian` significance pruning and optional covariance-preserving LOD merge.
 #[must_use]
 pub fn prune_and_simplify_nanogs(
@@ -165,17 +313,16 @@ pub fn prune_and_simplify_nanogs(
         );
     }
 
+    debug_assert!(splats.len() <= u32::MAX as usize);
     let mut total_sig = 0.0_f64;
-    let mut scored: Vec<(usize, f32)> = Vec::with_capacity(splats.len());
+    let mut scored: Vec<(u32, f32)> = Vec::with_capacity(splats.len());
     for (idx, s) in splats.iter().enumerate() {
         let sig = compute_splat_significance(s);
         total_sig += f64::from(sig);
         if s.opacity >= cfg.min_opacity && sig > 0.0 {
-            scored.push((idx, sig));
+            scored.push((idx as u32, sig));
         }
     }
-
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
 
     let keep_ratio = cfg.target_keep_ratio.clamp(0.001, 1.0);
     let mut keep_target = ((splats.len() as f32) * keep_ratio).ceil() as usize;
@@ -184,41 +331,104 @@ pub fn prune_and_simplify_nanogs(
     }
     keep_target = keep_target.min(scored.len());
 
-    let mut top_kept: Vec<(usize, f32)> = scored[..keep_target].to_vec();
-    top_kept.sort_unstable_by_key(|&(idx, _)| idx);
+    // O(N) in-place top-K selection with deterministic tie-breaking by ascending source index.
+    if keep_target > 0 && keep_target < scored.len() {
+        scored.select_nth_unstable_by(keep_target, |a, b| {
+            b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0))
+        });
+        scored[..keep_target].sort_unstable_by_key(|&(idx, _)| idx);
+    }
 
     let mut out = Vec::with_capacity(keep_target + 64);
     let mut kept_sig = 0.0_f64;
-    for &(idx, sig) in &top_kept {
-        out.push(splats[idx]);
+    for &(idx, sig) in &scored[..keep_target] {
+        out.push(splats[idx as usize]);
         kept_sig += f64::from(sig);
     }
 
     let mut merged_proxy_count = 0usize;
     if cfg.lod_merge_cell_size_m > 1e-4 && keep_target < scored.len() {
-        type VoxelMergeBuckets = BTreeMap<(u32, [i32; 3]), Vec<(usize, f32)>>;
-        let cell = cfg.lod_merge_cell_size_m;
-        let mut buckets: VoxelMergeBuckets = BTreeMap::new();
-        for &(idx, sig) in scored.iter().skip(keep_target) {
-            let p = splats[idx].position;
-            let key = (
-                splats[idx].cluster_id,
-                [
-                    (p[0] / cell).floor() as i32,
-                    (p[1] / cell).floor() as i32,
-                    (p[2] / cell).floor() as i32,
-                ],
-            );
-            buckets.entry(key).or_default().push((idx, sig));
-        }
-        for ((cluster_id, _), group) in buckets {
-            if group.is_empty() {
-                continue;
+        let inv_cell = 1.0_f32 / cfg.lod_merge_cell_size_m;
+        let tail = &scored[keep_target..];
+        let mut packed_runs: Vec<(u64, u32, f32)> = Vec::with_capacity(tail.len());
+        let mut all_packed = true;
+
+        for &(idx, sig) in tail {
+            let s = &splats[idx as usize];
+            let p = s.position;
+            let v = [
+                (p[0] * inv_cell).floor() as i32,
+                (p[1] * inv_cell).floor() as i32,
+                (p[2] * inv_cell).floor() as i32,
+            ];
+            if let Some(pk) = try_pack_voxel_key_u64(s.cluster_id, v) {
+                packed_runs.push((pk, idx, sig));
+            } else {
+                all_packed = false;
+                break;
             }
-            let merged = merge_splat_group(splats, &group, cluster_id);
-            kept_sig += f64::from(compute_splat_significance(&merged));
-            out.push(merged);
-            merged_proxy_count += 1;
+        }
+
+        if all_packed {
+            packed_runs.sort_unstable_by_key(|&(k, _, _)| k);
+            let mut i = 0usize;
+            while i < packed_runs.len() {
+                let k = packed_runs[i].0;
+                let cluster_id = (k >> 54) as u32;
+                let first = &splats[packed_runs[i].1 as usize];
+                let first_sig = packed_runs[i].2;
+                i += 1;
+                let merged = if i >= packed_runs.len() || packed_runs[i].0 != k {
+                    finish_single_voxel_splat(first, cluster_id)
+                } else {
+                    let mut acc = StreamingVoxelAccum::init(cluster_id, first, first_sig);
+                    while i < packed_runs.len() && packed_runs[i].0 == k {
+                        acc.push(&splats[packed_runs[i].1 as usize], packed_runs[i].2);
+                        i += 1;
+                    }
+                    acc.finish()
+                };
+                kept_sig += f64::from(compute_splat_significance(&merged));
+                out.push(merged);
+                merged_proxy_count += 1;
+            }
+        } else {
+            // Unbounded coordinate / large cluster_id fallback using exact (u32, [i32; 3]) keys.
+            let mut wide_runs: Vec<((u32, [i32; 3]), u32, f32)> = Vec::with_capacity(tail.len());
+            for &(idx, sig) in tail {
+                let s = &splats[idx as usize];
+                let p = s.position;
+                let key = (
+                    s.cluster_id,
+                    [
+                        (p[0] * inv_cell).floor() as i32,
+                        (p[1] * inv_cell).floor() as i32,
+                        (p[2] * inv_cell).floor() as i32,
+                    ],
+                );
+                wide_runs.push((key, idx, sig));
+            }
+            wide_runs.sort_unstable_by_key(|&(k, _, _)| k);
+            let mut i = 0usize;
+            while i < wide_runs.len() {
+                let k = wide_runs[i].0;
+                let first = &splats[wide_runs[i].1 as usize];
+                let first_sig = wide_runs[i].2;
+                i += 1;
+                let merged = if i >= wide_runs.len() || wide_runs[i].0 != k {
+                    finish_single_voxel_splat(first, k.0)
+                } else {
+                    let mut acc = StreamingVoxelAccum::init(k.0, first, first_sig);
+                    while i < wide_runs.len() && wide_runs[i].0 == k {
+                        acc.push(&splats[wide_runs[i].1 as usize], wide_runs[i].2);
+                        i += 1;
+                    }
+                    acc.finish()
+                };
+                kept_sig += f64::from(compute_splat_significance(&merged));
+                out.push(merged);
+                merged_proxy_count += 1;
+            }
         }
     }
 
@@ -275,63 +485,6 @@ pub fn build_nanogs_lod_hierarchy(
         });
     }
     out
-}
-
-fn merge_splat_group(
-    splats: &[GaussianSplatSource],
-    group: &[(usize, f32)],
-    cluster_id: u32,
-) -> GaussianSplatSource {
-    let mut w_sum = 0.0_f32;
-    let mut pos = Vec3::ZERO;
-    let mut rgb = Vec3::ZERO;
-    let mut opacity_prod = 1.0_f32;
-    let mut q_acc = [0.0_f32; 4];
-    let q_ref = Quat::from_array(splats[group[0].0].rotation_xyzw).normalize();
-
-    for &(idx, sig) in group {
-        let s = &splats[idx];
-        let w = sig.max(1e-6);
-        w_sum += w;
-        pos += Vec3::from_array(s.position) * w;
-        rgb += Vec3::from_array(s.sh_dc_rgb) * w;
-        opacity_prod *= 1.0 - s.opacity.clamp(0.0, 0.99);
-        let mut q = Quat::from_array(s.rotation_xyzw).normalize();
-        if q.dot(q_ref) < 0.0 {
-            q = -q;
-        }
-        q_acc[0] += q.x * w;
-        q_acc[1] += q.y * w;
-        q_acc[2] += q.z * w;
-        q_acc[3] += q.w * w;
-    }
-
-    let inv_w = 1.0 / w_sum.max(1e-6);
-    let mu = pos * inv_w;
-    let mut var = Vec3::ZERO;
-    for &(idx, sig) in group {
-        let s = &splats[idx];
-        let w = sig.max(1e-6);
-        let dp = Vec3::from_array(s.position) - mu;
-        var.x += w * (s.scale[0] * s.scale[0] + dp.x * dp.x);
-        var.y += w * (s.scale[1] * s.scale[1] + dp.y * dp.y);
-        var.z += w * (s.scale[2] * s.scale[2] + dp.z * dp.z);
-    }
-    var *= inv_w;
-
-    let q_final = Quat::from_xyzw(q_acc[0], q_acc[1], q_acc[2], q_acc[3]).normalize();
-    GaussianSplatSource {
-        position: mu.to_array(),
-        scale: [
-            var.x.sqrt().max(1e-4),
-            var.y.sqrt().max(1e-4),
-            var.z.sqrt().max(1e-4),
-        ],
-        rotation_xyzw: q_final.to_array(),
-        opacity: (1.0 - opacity_prod).clamp(0.02, 1.0),
-        sh_dc_rgb: (rgb * inv_w).to_array(),
-        cluster_id,
-    }
 }
 
 // ============================================================================
@@ -406,13 +559,96 @@ impl SpzQuantConfig {
     }
 }
 
+/// Hard safety ceiling on LZ77 decompressed buffer size (256 MiB) to prevent OOM bombs.
+const MAX_LZ77_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
+/// Maximum mathematically possible expansion ratio of our LZ77 format:
+/// a 2-byte match token emits at most 18 bytes (`18 / 2 = 9x`).
+const MAX_LZ77_EXPANSION_RATIO: usize = 9;
+
+/// Single-pass 32-bit SPZ payload checksum (`lo32(h ^ (h >> 32))`).
+#[inline]
+fn spz_checksum_u32(data: &[u8]) -> u32 {
+    let h = fnv1a_64(data);
+    (h ^ (h >> 32)) as u32
+}
+
+fn encode_spz_body_into(
+    splats: &[GaussianSplatSource],
+    cfg: &SpzQuantConfig,
+    pos_scale: f32,
+    color_max: f32,
+    dst: &mut Vec<u8>,
+) {
+    let inv_color_max = 1.0_f32 / color_max;
+    // Structure-of-Arrays (SoA) layout matches SPZ specification and compresses tightly!
+    // 1. Positions
+    match cfg.position_encoding {
+        SpzPositionEncoding::FixedPoint24 { .. } => {
+            for s in splats {
+                for &v in &s.position {
+                    let q = (v * pos_scale).round().clamp(-8_388_607.0, 8_388_607.0) as i32;
+                    let le = q.to_le_bytes();
+                    dst.extend_from_slice(&le[0..3]);
+                }
+            }
+        }
+        SpzPositionEncoding::Fp16 => {
+            for s in splats {
+                for &v in &s.position {
+                    dst.extend_from_slice(&f32_to_f16(v).to_le_bytes());
+                }
+            }
+        }
+    }
+    // 2. Opacity (`u8`)
+    for s in splats {
+        dst.push((s.opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
+    }
+    // 3. SH DC RGB (`u8x3`)
+    for s in splats {
+        for &c in &s.sh_dc_rgb {
+            let q = ((c * inv_color_max).clamp(0.0, 1.0) * 255.0).round() as u8;
+            dst.push(q);
+        }
+    }
+    // 4. Scales (`Fp16` or `LogU8`)
+    match cfg.scale_encoding {
+        SpzScaleEncoding::Fp16 => {
+            for s in splats {
+                for &sc in &s.scale {
+                    dst.extend_from_slice(&f32_to_f16(sc.abs().max(1e-5)).to_le_bytes());
+                }
+            }
+        }
+        SpzScaleEncoding::LogU8 => {
+            for s in splats {
+                for &sc in &s.scale {
+                    let log_s = sc.abs().max(1e-5).ln();
+                    let q = (log_s * 16.0 + 128.0).round().clamp(0.0, 255.0) as u8;
+                    dst.push(q);
+                }
+            }
+        }
+    }
+    // 5. Rotations (`10-10-10-2` smallest-3 quaternion = 4 bytes)
+    for s in splats {
+        let q = Quat::from_array(s.rotation_xyzw).normalize();
+        let packed = pack_quat_spz_10_10_10_2(q);
+        dst.extend_from_slice(&packed.to_le_bytes());
+    }
+    // 6. Causal Cluster ID (`u16` per splat for EXT_fp_causal_field binding)
+    for s in splats {
+        dst.extend_from_slice(&(s.cluster_id.min(u32::from(u16::MAX)) as u16).to_le_bytes());
+    }
+}
+
 /// Encode splats into a `KHR_spz_gaussian_splats_compression` binary stream using
 /// `10-10-10-2` smallest-3 quaternions and quantized positions/scales.
 #[must_use]
 pub fn encode_spz(splats: &[GaussianSplatSource], cfg: &SpzQuantConfig) -> Vec<u8> {
     let n = splats.len();
     let raw_stride = cfg.raw_bytes_per_splat();
-    let mut raw_body = Vec::with_capacity(n * raw_stride);
+    let raw_cap = n.saturating_mul(raw_stride);
 
     let (pos_mode, frac_bits) = match cfg.position_encoding {
         SpzPositionEncoding::FixedPoint24 { fractional_bits } => (0_u8, fractional_bits.min(18)),
@@ -426,91 +662,48 @@ pub fn encode_spz(splats: &[GaussianSplatSource], cfg: &SpzQuantConfig) -> Vec<u
     let pos_scale = (1_u32 << frac_bits) as f32;
     let color_max = cfg.sh_color_max.max(1.0);
 
-    // Structure-of-Arrays (SoA) layout matches SPZ specification and compresses tightly!
-    // 1. Positions
-    for s in splats {
-        match cfg.position_encoding {
-            SpzPositionEncoding::FixedPoint24 { .. } => {
-                for &v in &s.position {
-                    let q = (v * pos_scale).round().clamp(-8_388_607.0, 8_388_607.0) as i32;
-                    let le = q.to_le_bytes();
-                    raw_body.extend_from_slice(&le[0..3]);
-                }
-            }
-            SpzPositionEncoding::Fp16 => {
-                for &v in &s.position {
-                    raw_body.extend_from_slice(&f32_to_f16(v).to_le_bytes());
-                }
-            }
-        }
-    }
-    // 2. Opacity (`u8`)
-    for s in splats {
-        raw_body.push((s.opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
-    }
-    // 3. SH DC RGB (`u8x3`)
-    for s in splats {
-        for &c in &s.sh_dc_rgb {
-            let q = ((c / color_max).clamp(0.0, 1.0) * 255.0).round() as u8;
-            raw_body.push(q);
-        }
-    }
-    // 4. Scales (`Fp16` or `LogU8`)
-    for s in splats {
-        match cfg.scale_encoding {
-            SpzScaleEncoding::Fp16 => {
-                for &sc in &s.scale {
-                    raw_body.extend_from_slice(&f32_to_f16(sc.abs().max(1e-5)).to_le_bytes());
-                }
-            }
-            SpzScaleEncoding::LogU8 => {
-                for &sc in &s.scale {
-                    let log_s = sc.abs().max(1e-5).ln();
-                    let q = (log_s * 16.0 + 128.0).round().clamp(0.0, 255.0) as u8;
-                    raw_body.push(q);
-                }
-            }
-        }
-    }
-    // 5. Rotations (`10-10-10-2` smallest-3 quaternion = 4 bytes)
-    for s in splats {
-        let q = Quat::from_array(s.rotation_xyzw).normalize();
-        let packed = pack_quat_spz_10_10_10_2(q);
-        raw_body.extend_from_slice(&packed.to_le_bytes());
-    }
-    // 6. Causal Cluster ID (`u16` per splat for EXT_fp_causal_field binding)
-    for s in splats {
-        raw_body.extend_from_slice(&(s.cluster_id.min(u32::from(u16::MAX)) as u16).to_le_bytes());
-    }
-
-    let (flags, body) = if cfg.compress_lz77 && !raw_body.is_empty() {
-        let comp = lz77_compress(&raw_body);
-        if comp.len() < raw_body.len() {
-            (1_u8, comp)
-        } else {
-            (0_u8, raw_body.clone())
-        }
-    } else {
-        (0_u8, raw_body.clone())
-    };
-
     // Header (32 bytes):
     // magic(4) + version(4) + num_points(4) + sh_degree(1) + frac_bits(1) + pos_mode(1) + scale_mode(1)
     // + flags(1) + pad(3) + sh_color_max(4) + raw_len(4) + fnv1a_lo32(4) = 32 bytes.
+    let write_header = |hdr: &mut [u8], flags: u8, raw_len: usize, csum: u32| {
+        hdr[0..4].copy_from_slice(&SPZ_MAGIC.to_le_bytes());
+        hdr[4..8].copy_from_slice(&SPZ_VERSION.to_le_bytes());
+        hdr[8..12].copy_from_slice(&(n as u32).to_le_bytes());
+        hdr[12] = 0; // sh_degree = 0
+        hdr[13] = frac_bits;
+        hdr[14] = pos_mode;
+        hdr[15] = scale_mode;
+        hdr[16] = flags;
+        hdr[17..20].copy_from_slice(&[0_u8; 3]);
+        hdr[20..24].copy_from_slice(&color_max.to_le_bytes());
+        hdr[24..28].copy_from_slice(&(raw_len as u32).to_le_bytes());
+        hdr[28..32].copy_from_slice(&csum.to_le_bytes());
+    };
+
+    if !cfg.compress_lz77 || n == 0 {
+        let mut out = Vec::with_capacity(32 + raw_cap);
+        out.resize(32, 0);
+        encode_spz_body_into(splats, cfg, pos_scale, color_max, &mut out);
+        let raw_len = out.len() - 32;
+        let csum = spz_checksum_u32(&out[32..]);
+        write_header(&mut out[0..32], 0, raw_len, csum);
+        return out;
+    }
+
+    let mut raw_body = Vec::with_capacity(raw_cap);
+    encode_spz_body_into(splats, cfg, pos_scale, color_max, &mut raw_body);
+    let raw_len = raw_body.len();
+    let comp = lz77_compress(&raw_body);
+    let (flags, body) = if comp.len() < raw_len {
+        (1_u8, comp)
+    } else {
+        (0_u8, raw_body)
+    };
+
     let mut out = Vec::with_capacity(32 + body.len());
-    out.extend_from_slice(&SPZ_MAGIC.to_le_bytes());
-    out.extend_from_slice(&SPZ_VERSION.to_le_bytes());
-    out.extend_from_slice(&(n as u32).to_le_bytes());
-    out.push(0); // sh_degree = 0
-    out.push(frac_bits);
-    out.push(pos_mode);
-    out.push(scale_mode);
-    out.push(flags);
-    out.extend_from_slice(&[0_u8; 3]);
-    out.extend_from_slice(&color_max.to_le_bytes());
-    out.extend_from_slice(&(raw_body.len() as u32).to_le_bytes());
-    let csum = (fnv1a_64(&body) ^ (fnv1a_64(&body) >> 32)) as u32;
-    out.extend_from_slice(&csum.to_le_bytes());
+    out.resize(32, 0);
+    let csum = spz_checksum_u32(&body);
+    write_header(&mut out[0..32], flags, raw_len, csum);
     out.extend_from_slice(&body);
     out
 }
@@ -538,7 +731,7 @@ pub fn decode_spz(bytes: &[u8]) -> Result<Vec<GaussianSplatSource>, KhrSpzError>
     let expected_csum = u32::from_le_bytes(bytes[28..32].try_into().expect("4 bytes"));
 
     let payload = &bytes[32..];
-    let actual_csum = (fnv1a_64(payload) ^ (fnv1a_64(payload) >> 32)) as u32;
+    let actual_csum = spz_checksum_u32(payload);
     if actual_csum != expected_csum {
         return Err(KhrSpzError::ChecksumMismatch {
             expected: u64::from(expected_csum),
@@ -546,17 +739,26 @@ pub fn decode_spz(bytes: &[u8]) -> Result<Vec<GaussianSplatSource>, KhrSpzError>
         });
     }
 
+    let pos_bytes = if pos_mode == 0 { 9usize } else { 6usize };
+    let scale_bytes = if scale_mode == 0 { 6usize } else { 3usize };
+    let stride = pos_bytes + 1 + 3 + scale_bytes + 4 + 2;
+    let expected_raw = n
+        .checked_mul(stride)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ splat count * stride overflow".into()))?;
+
     let raw_storage;
     let raw: &[u8] = if (flags & 1) != 0 {
+        if raw_len < expected_raw {
+            return Err(KhrSpzError::Truncated(format!(
+                "SPZ raw_len {raw_len} < expected {expected_raw}"
+            )));
+        }
         raw_storage = lz77_decompress(payload, raw_len)?;
         &raw_storage
     } else {
         payload
     };
 
-    let pos_bytes = if pos_mode == 0 { 9 } else { 6 };
-    let scale_bytes = if scale_mode == 0 { 6 } else { 3 };
-    let expected_raw = n * (pos_bytes + 1 + 3 + scale_bytes + 4 + 2);
     if raw.len() < expected_raw {
         return Err(KhrSpzError::Truncated(format!(
             "SPZ body expected {expected_raw} bytes, got {}",
@@ -564,67 +766,117 @@ pub fn decode_spz(bytes: &[u8]) -> Result<Vec<GaussianSplatSource>, KhrSpzError>
         )));
     }
 
-    let off_pos = 0usize;
-    let off_opacity = off_pos + n * pos_bytes;
-    let off_color = off_opacity + n;
-    let off_scale = off_color + n * 3;
-    let off_rot = off_scale + n * scale_bytes;
-    let off_cluster = off_rot + n * 4;
+    let pos_section_len = n
+        .checked_mul(pos_bytes)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ pos section overflow".into()))?;
+    let color_section_len = n
+        .checked_mul(3)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ color section overflow".into()))?;
+    let scale_section_len = n
+        .checked_mul(scale_bytes)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ scale section overflow".into()))?;
+    let rot_section_len = n
+        .checked_mul(4)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ rot section overflow".into()))?;
+    let cluster_section_len = n
+        .checked_mul(2)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ cluster section overflow".into()))?;
 
-    let inv_pos_scale = 1.0 / ((1_u32 << frac_bits.min(18)) as f32);
+    let off_pos = 0usize;
+    let off_opacity = off_pos
+        .checked_add(pos_section_len)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ opacity offset overflow".into()))?;
+    let off_color = off_opacity
+        .checked_add(n)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ color offset overflow".into()))?;
+    let off_scale = off_color
+        .checked_add(color_section_len)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ scale offset overflow".into()))?;
+    let off_rot = off_scale
+        .checked_add(scale_section_len)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ rot offset overflow".into()))?;
+    let off_cluster = off_rot
+        .checked_add(rot_section_len)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ cluster offset overflow".into()))?;
+    let off_end = off_cluster
+        .checked_add(cluster_section_len)
+        .ok_or_else(|| KhrSpzError::Truncated("SPZ end offset overflow".into()))?;
+
+    let pos_slice = &raw[off_pos..off_opacity];
+    let op_slice = &raw[off_opacity..off_color];
+    let col_slice = &raw[off_color..off_scale];
+    let scale_slice = &raw[off_scale..off_rot];
+    let rot_slice = &raw[off_rot..off_cluster];
+    let cl_slice = &raw[off_cluster..off_end];
+
+    let inv_pos_scale = 1.0_f32 / ((1_u32 << frac_bits.min(18)) as f32);
+    let inv_255 = 1.0_f32 / 255.0_f32;
+    let color_scale = color_max * inv_255;
+
+    let mut log_u8_lut = [0.0_f32; 256];
+    if scale_mode != 0 {
+        for (q, slot) in log_u8_lut.iter_mut().enumerate() {
+            *slot = ((q as f32 - 128.0) / 16.0).exp();
+        }
+    }
+
     let mut out = Vec::with_capacity(n);
 
-    for i in 0..n {
+    for (i, &op_byte) in op_slice.iter().enumerate() {
         let position = if pos_mode == 0 {
-            let base = off_pos + i * 9;
-            let mut p = [0.0_f32; 3];
-            for (axis, dst) in p.iter_mut().enumerate() {
-                let b = &raw[base + axis * 3..base + axis * 3 + 3];
-                let sign = if (b[2] & 0x80) != 0 { 0xFF } else { 0x00 };
-                let q = i32::from_le_bytes([b[0], b[1], b[2], sign]);
-                *dst = (q as f32) * inv_pos_scale;
-            }
-            p
-        } else {
-            let base = off_pos + i * 6;
+            let base = i * 9;
+            let b = &pos_slice[base..base + 9];
+            let s0 = if (b[2] & 0x80) != 0 { 0xFF } else { 0x00 };
+            let s1 = if (b[5] & 0x80) != 0 { 0xFF } else { 0x00 };
+            let s2 = if (b[8] & 0x80) != 0 { 0xFF } else { 0x00 };
             [
-                f16_to_f32(u16::from_le_bytes([raw[base], raw[base + 1]])),
-                f16_to_f32(u16::from_le_bytes([raw[base + 2], raw[base + 3]])),
-                f16_to_f32(u16::from_le_bytes([raw[base + 4], raw[base + 5]])),
+                (i32::from_le_bytes([b[0], b[1], b[2], s0]) as f32) * inv_pos_scale,
+                (i32::from_le_bytes([b[3], b[4], b[5], s1]) as f32) * inv_pos_scale,
+                (i32::from_le_bytes([b[6], b[7], b[8], s2]) as f32) * inv_pos_scale,
+            ]
+        } else {
+            let base = i * 6;
+            let b = &pos_slice[base..base + 6];
+            [
+                f16_to_f32(u16::from_le_bytes([b[0], b[1]])),
+                f16_to_f32(u16::from_le_bytes([b[2], b[3]])),
+                f16_to_f32(u16::from_le_bytes([b[4], b[5]])),
             ]
         };
 
-        let opacity = f32::from(raw[off_opacity + i]) / 255.0;
+        let opacity = f32::from(op_byte) * inv_255;
 
-        let c_base = off_color + i * 3;
+        let c_base = i * 3;
         let sh_dc_rgb = [
-            (f32::from(raw[c_base]) / 255.0) * color_max,
-            (f32::from(raw[c_base + 1]) / 255.0) * color_max,
-            (f32::from(raw[c_base + 2]) / 255.0) * color_max,
+            f32::from(col_slice[c_base]) * color_scale,
+            f32::from(col_slice[c_base + 1]) * color_scale,
+            f32::from(col_slice[c_base + 2]) * color_scale,
         ];
 
         let scale = if scale_mode == 0 {
-            let s_base = off_scale + i * 6;
+            let s_base = i * 6;
+            let sb = &scale_slice[s_base..s_base + 6];
             [
-                f16_to_f32(u16::from_le_bytes([raw[s_base], raw[s_base + 1]])),
-                f16_to_f32(u16::from_le_bytes([raw[s_base + 2], raw[s_base + 3]])),
-                f16_to_f32(u16::from_le_bytes([raw[s_base + 4], raw[s_base + 5]])),
+                f16_to_f32(u16::from_le_bytes([sb[0], sb[1]])),
+                f16_to_f32(u16::from_le_bytes([sb[2], sb[3]])),
+                f16_to_f32(u16::from_le_bytes([sb[4], sb[5]])),
             ]
         } else {
-            let s_base = off_scale + i * 3;
+            let s_base = i * 3;
             [
-                ((f32::from(raw[s_base]) - 128.0) / 16.0).exp(),
-                ((f32::from(raw[s_base + 1]) - 128.0) / 16.0).exp(),
-                ((f32::from(raw[s_base + 2]) - 128.0) / 16.0).exp(),
+                log_u8_lut[scale_slice[s_base] as usize],
+                log_u8_lut[scale_slice[s_base + 1] as usize],
+                log_u8_lut[scale_slice[s_base + 2] as usize],
             ]
         };
 
-        let r_base = off_rot + i * 4;
-        let rot_packed = u32::from_le_bytes(raw[r_base..r_base + 4].try_into().expect("4 bytes"));
+        let r_base = i * 4;
+        let rot_packed =
+            u32::from_le_bytes(rot_slice[r_base..r_base + 4].try_into().expect("4 bytes"));
         let quat = unpack_quat_spz_10_10_10_2(rot_packed);
 
-        let cl_base = off_cluster + i * 2;
-        let cluster_id = u32::from(u16::from_le_bytes([raw[cl_base], raw[cl_base + 1]]));
+        let cl_base = i * 2;
+        let cluster_id = u32::from(u16::from_le_bytes([cl_slice[cl_base], cl_slice[cl_base + 1]]));
 
         out.push(GaussianSplatSource {
             position,
@@ -816,27 +1068,36 @@ impl ExtFpCausalFieldPayload {
 
         let mut cur = 0usize;
         let read_u32 = |c: &mut usize| -> Result<u32, KhrSpzError> {
-            if *c + 4 > body.len() {
+            let end = c
+                .checked_add(4)
+                .ok_or_else(|| KhrSpzError::Truncated("u32 offset overflow".into()))?;
+            if end > body.len() {
                 return Err(KhrSpzError::Truncated("u32".into()));
             }
-            let v = u32::from_le_bytes(body[*c..*c + 4].try_into().expect("4 bytes"));
-            *c += 4;
+            let v = u32::from_le_bytes(body[*c..end].try_into().expect("4 bytes"));
+            *c = end;
             Ok(v)
         };
         let read_u16 = |c: &mut usize| -> Result<u16, KhrSpzError> {
-            if *c + 2 > body.len() {
+            let end = c
+                .checked_add(2)
+                .ok_or_else(|| KhrSpzError::Truncated("u16 offset overflow".into()))?;
+            if end > body.len() {
                 return Err(KhrSpzError::Truncated("u16".into()));
             }
             let v = u16::from_le_bytes([body[*c], body[*c + 1]]);
-            *c += 2;
+            *c = end;
             Ok(v)
         };
         let read_u64 = |c: &mut usize| -> Result<u64, KhrSpzError> {
-            if *c + 8 > body.len() {
+            let end = c
+                .checked_add(8)
+                .ok_or_else(|| KhrSpzError::Truncated("u64 offset overflow".into()))?;
+            if end > body.len() {
                 return Err(KhrSpzError::Truncated("u64".into()));
             }
-            let v = u64::from_le_bytes(body[*c..*c + 8].try_into().expect("8 bytes"));
-            *c += 8;
+            let v = u64::from_le_bytes(body[*c..end].try_into().expect("8 bytes"));
+            *c = end;
             Ok(v)
         };
 
@@ -851,7 +1112,16 @@ impl ExtFpCausalFieldPayload {
         let code_count = read_u32(&mut cur)? as usize;
         let binding_count = read_u32(&mut cur)? as usize;
 
-        let mut chunks = Vec::with_capacity(chunk_count.min(4096));
+        // Each serialized chunk header occupies at least 52 bytes (coord 12 + mask 32 + meta 4 + cell_len 4).
+        const MIN_CHUNK_BYTES: usize = 52;
+        let max_chunks = body.len().saturating_sub(cur) / MIN_CHUNK_BYTES;
+        if chunk_count > max_chunks {
+            return Err(KhrSpzError::Truncated(
+                "chunk_count exceeds remaining payload".into(),
+            ));
+        }
+
+        let mut chunks = Vec::with_capacity(chunk_count.min(max_chunks).min(4096));
         for _ in 0..chunk_count {
             let cx = read_u32(&mut cur)? as i32;
             let cy = read_u32(&mut cur)? as i32;
@@ -862,12 +1132,15 @@ impl ExtFpCausalFieldPayload {
                 read_u64(&mut cur)?,
                 read_u64(&mut cur)?,
             ];
-            if cur + 4 > body.len() {
+            let meta_end = cur
+                .checked_add(4)
+                .ok_or_else(|| KhrSpzError::Truncated("chunk meta overflow".into()))?;
+            if meta_end > body.len() {
                 return Err(KhrSpzError::Truncated("chunk meta".into()));
             }
             let max_tier = body[cur];
             let last_touched_epoch = u16::from_le_bytes([body[cur + 2], body[cur + 3]]);
-            cur += 4;
+            cur = meta_end;
             let cell_len = read_u32(&mut cur)? as usize;
             let cells = read_pod_vec::<WorldFieldCell32>(body, &mut cur, cell_len)?;
             chunks.push(WorldFieldChunkSidecar {
@@ -886,21 +1159,38 @@ impl ExtFpCausalFieldPayload {
         let response_cards = read_pod_vec::<ResponseCardGpu128>(body, &mut cur, card_count)?;
 
         let fp16_len = read_u32(&mut cur)? as usize;
-        if cur + fp16_len * 2 > body.len() {
+        let fp16_bytes = fp16_len
+            .checked_mul(2)
+            .ok_or_else(|| KhrSpzError::Truncated("atoms_fp16 length overflow".into()))?;
+        let fp16_end = cur
+            .checked_add(fp16_bytes)
+            .ok_or_else(|| KhrSpzError::Truncated("atoms_fp16 offset overflow".into()))?;
+        if fp16_end > body.len() {
             return Err(KhrSpzError::Truncated("atoms_fp16".into()));
         }
         let mut atoms_fp16 = Vec::with_capacity(fp16_len);
         for _ in 0..fp16_len {
             atoms_fp16.push(read_u16(&mut cur)?);
         }
-        let mut atom_labels = Vec::with_capacity(label_count);
+
+        // Each serialized label requires at least its 2-byte length prefix.
+        let max_labels = body.len().saturating_sub(cur) / 2;
+        if label_count > max_labels {
+            return Err(KhrSpzError::Truncated(
+                "label_count exceeds remaining payload".into(),
+            ));
+        }
+        let mut atom_labels = Vec::with_capacity(label_count.min(max_labels).min(4096));
         for _ in 0..label_count {
             let len = read_u16(&mut cur)? as usize;
-            if cur + len > body.len() {
+            let label_end = cur
+                .checked_add(len)
+                .ok_or_else(|| KhrSpzError::Truncated("atom label offset overflow".into()))?;
+            if label_end > body.len() {
                 return Err(KhrSpzError::Truncated("atom label".into()));
             }
-            let s = String::from_utf8_lossy(&body[cur..cur + len]).into_owned();
-            cur += len;
+            let s = String::from_utf8_lossy(&body[cur..label_end]).into_owned();
+            cur = label_end;
             atom_labels.push(s);
         }
 
@@ -933,13 +1223,16 @@ fn read_pod_vec<T: Pod + Zeroable>(
     let byte_len = count
         .checked_mul(elem_size)
         .ok_or_else(|| KhrSpzError::Truncated("pod vec overflow".into()))?;
-    if *cur + byte_len > buf.len() {
+    let end = cur
+        .checked_add(byte_len)
+        .ok_or_else(|| KhrSpzError::Truncated("pod vec offset overflow".into()))?;
+    if end > buf.len() {
         return Err(KhrSpzError::Truncated("pod vec truncated".into()));
     }
     let mut out = vec![T::zeroed(); count];
     let dst = bytemuck::cast_slice_mut::<T, u8>(&mut out);
-    dst.copy_from_slice(&buf[*cur..*cur + byte_len]);
-    *cur += byte_len;
+    dst.copy_from_slice(&buf[*cur..end]);
+    *cur = end;
     Ok(out)
 }
 
@@ -1150,6 +1443,16 @@ impl KhrGaussianGlbExporter {
         }
         let declared_len =
             u32::from_le_bytes(glb_bytes[8..12].try_into().expect("4 bytes")) as usize;
+        if declared_len < 20 {
+            return Err(KhrSpzError::Truncated(
+                "GLB declared length < 20 bytes".into(),
+            ));
+        }
+        if !declared_len.is_multiple_of(4) {
+            return Err(KhrSpzError::Truncated(
+                "GLB declared length is not 4-byte aligned".into(),
+            ));
+        }
         if glb_bytes.len() < declared_len {
             return Err(KhrSpzError::Truncated(
                 "GLB shorter than declared length".into(),
@@ -1158,44 +1461,73 @@ impl KhrGaussianGlbExporter {
 
         // Chunk 0: JSON
         let mut cur = 12usize;
+        let json_hdr_end = cur
+            .checked_add(8)
+            .ok_or_else(|| KhrSpzError::Truncated("JSON chunk header overflow".into()))?;
+        if json_hdr_end > declared_len {
+            return Err(KhrSpzError::Truncated("truncated JSON chunk header".into()));
+        }
         let json_len =
             u32::from_le_bytes(glb_bytes[cur..cur + 4].try_into().expect("4 bytes")) as usize;
         let json_type =
-            u32::from_le_bytes(glb_bytes[cur + 4..cur + 8].try_into().expect("4 bytes"));
-        cur += 8;
-        if json_type != GLB_CHUNK_JSON || cur + json_len > declared_len {
+            u32::from_le_bytes(glb_bytes[cur + 4..json_hdr_end].try_into().expect("4 bytes"));
+        if !json_len.is_multiple_of(4) {
+            return Err(KhrSpzError::Truncated(
+                "GLB JSON chunk length is not 4-byte aligned".into(),
+            ));
+        }
+        cur = json_hdr_end;
+        let json_end = cur
+            .checked_add(json_len)
+            .ok_or_else(|| KhrSpzError::Truncated("JSON chunk length overflow".into()))?;
+        if json_type != GLB_CHUNK_JSON || json_end > declared_len {
             return Err(KhrSpzError::InvalidGltfJson("missing JSON chunk".into()));
         }
-        let gltf_json: serde_json::Value = serde_json::from_slice(&glb_bytes[cur..cur + json_len])
+        let gltf_json: serde_json::Value = serde_json::from_slice(&glb_bytes[cur..json_end])
             .map_err(|e| KhrSpzError::InvalidGltfJson(e.to_string()))?;
-        cur += json_len;
+        cur = json_end;
 
         // Chunk 1: BIN
-        if cur + 8 > declared_len {
+        let bin_hdr_end = cur
+            .checked_add(8)
+            .ok_or_else(|| KhrSpzError::Truncated("BIN chunk header overflow".into()))?;
+        if bin_hdr_end > declared_len {
             return Err(KhrSpzError::Truncated("missing BIN chunk".into()));
         }
         let bin_len =
             u32::from_le_bytes(glb_bytes[cur..cur + 4].try_into().expect("4 bytes")) as usize;
-        let bin_type = u32::from_le_bytes(glb_bytes[cur + 4..cur + 8].try_into().expect("4 bytes"));
-        cur += 8;
-        if bin_type != GLB_CHUNK_BIN || cur + bin_len > declared_len {
+        let bin_type =
+            u32::from_le_bytes(glb_bytes[cur + 4..bin_hdr_end].try_into().expect("4 bytes"));
+        if !bin_len.is_multiple_of(4) {
+            return Err(KhrSpzError::Truncated(
+                "GLB BIN chunk length is not 4-byte aligned".into(),
+            ));
+        }
+        cur = bin_hdr_end;
+        let bin_end = cur
+            .checked_add(bin_len)
+            .ok_or_else(|| KhrSpzError::Truncated("BIN chunk length overflow".into()))?;
+        if bin_type != GLB_CHUNK_BIN || bin_end > declared_len {
             return Err(KhrSpzError::Truncated("truncated BIN chunk".into()));
         }
-        let bin = &glb_bytes[cur..cur + bin_len];
+        let bin = &glb_bytes[cur..bin_end];
 
         let views = gltf_json["bufferViews"]
             .as_array()
             .ok_or_else(|| KhrSpzError::InvalidGltfJson("missing bufferViews".into()))?;
-        let spz_bv_idx = gltf_json["meshes"][0]["primitives"][0]["extensions"]
+        let spz_bv_u64 = gltf_json["meshes"][0]["primitives"][0]["extensions"]
             ["KHR_spz_gaussian_splats_compression"]["bufferView"]
             .as_u64()
             .ok_or_else(|| {
                 KhrSpzError::InvalidGltfJson("missing KHR_spz_gaussian_splats_compression".into())
-            })? as usize;
-        let cf_bv_idx = gltf_json["extensions"]["EXT_fp_causal_field"]["bufferView"]
+            })?;
+        let spz_bv_idx = usize::try_from(spz_bv_u64)
+            .map_err(|_| KhrSpzError::InvalidGltfJson("spz bufferView index overflow".into()))?;
+        let cf_bv_u64 = gltf_json["extensions"]["EXT_fp_causal_field"]["bufferView"]
             .as_u64()
-            .ok_or_else(|| KhrSpzError::InvalidGltfJson("missing EXT_fp_causal_field".into()))?
-            as usize;
+            .ok_or_else(|| KhrSpzError::InvalidGltfJson("missing EXT_fp_causal_field".into()))?;
+        let cf_bv_idx = usize::try_from(cf_bv_u64)
+            .map_err(|_| KhrSpzError::InvalidGltfJson("causal bufferView index overflow".into()))?;
 
         let spz_slice = slice_buffer_view(bin, views, spz_bv_idx)?;
         let cf_slice = slice_buffer_view(bin, views, cf_bv_idx)?;
@@ -1220,12 +1552,18 @@ fn slice_buffer_view<'a>(
     let bv = views
         .get(idx)
         .ok_or_else(|| KhrSpzError::InvalidGltfJson(format!("missing bufferView {idx}")))?;
-    let off = bv["byteOffset"].as_u64().unwrap_or(0) as usize;
-    let len = bv["byteLength"]
+    let off_u64 = bv["byteOffset"].as_u64().unwrap_or(0);
+    let len_u64 = bv["byteLength"]
         .as_u64()
-        .ok_or_else(|| KhrSpzError::InvalidGltfJson("bufferView missing byteLength".into()))?
-        as usize;
-    bin.get(off..off + len)
+        .ok_or_else(|| KhrSpzError::InvalidGltfJson("bufferView missing byteLength".into()))?;
+    let off = usize::try_from(off_u64)
+        .map_err(|_| KhrSpzError::Truncated("bufferView byteOffset overflow".into()))?;
+    let len = usize::try_from(len_u64)
+        .map_err(|_| KhrSpzError::Truncated("bufferView byteLength overflow".into()))?;
+    let end = off
+        .checked_add(len)
+        .ok_or_else(|| KhrSpzError::Truncated("bufferView offset + length overflow".into()))?;
+    bin.get(off..end)
         .ok_or_else(|| KhrSpzError::Truncated("bufferView exceeds BIN chunk".into()))
 }
 
@@ -1337,7 +1675,22 @@ fn lz77_compress(src: &[u8]) -> Vec<u8> {
 }
 
 fn lz77_decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>, KhrSpzError> {
-    let mut out = Vec::with_capacity(expected_len);
+    if expected_len > MAX_LZ77_OUTPUT_BYTES {
+        return Err(KhrSpzError::Truncated(format!(
+            "lz77 expected_len {expected_len} exceeds max allowed {MAX_LZ77_OUTPUT_BYTES}"
+        )));
+    }
+    let max_possible = src.len().saturating_mul(MAX_LZ77_EXPANSION_RATIO);
+    if expected_len > max_possible {
+        return Err(KhrSpzError::Truncated(format!(
+            "lz77 expected_len {expected_len} exceeds max expansion {max_possible} for {} input bytes",
+            src.len()
+        )));
+    }
+
+    // Incremental bounded preallocation: never trust raw header expected_len up front.
+    let initial_cap = expected_len.min(src.len().saturating_mul(4)).min(64 * 1024);
+    let mut out = Vec::with_capacity(initial_cap);
     let mut cur = 0usize;
     while cur < src.len() && out.len() < expected_len {
         let flags = src[cur];
@@ -1347,11 +1700,14 @@ fn lz77_decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>, KhrSpzErr
                 break;
             }
             if (flags & (1 << bit)) != 0 {
-                if cur + 2 > src.len() {
+                let token_end = cur
+                    .checked_add(2)
+                    .ok_or_else(|| KhrSpzError::Truncated("lz77 token offset overflow".into()))?;
+                if token_end > src.len() {
                     return Err(KhrSpzError::Truncated("lz77 token truncated".into()));
                 }
                 let token = u16::from_le_bytes([src[cur], src[cur + 1]]);
-                cur += 2;
+                cur = token_end;
                 let dist = ((token >> 4) & 0x0FFF) as usize + 1;
                 let len = (token & 0x000F) as usize + 3;
                 if dist > out.len() {
@@ -1386,6 +1742,7 @@ fn lz77_decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>, KhrSpzErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_math::Vec3;
     use foreplay_core::causal_field::{
         FieldCellCoord, ResponseCardId, ResponsePalette, WorldFieldCell32,
     };
@@ -1564,5 +1921,214 @@ mod tests {
             "real 1M surviving SPZ + sidecar = {} B exceeds 25 MB",
             real_1m_spz.len()
         );
+    }
+
+    #[test]
+    fn spz_lz77_roundtrip_and_wide_voxel_fallback_work() {
+        let splats = synthetic_splats(256);
+        let cfg = SpzQuantConfig {
+            compress_lz77: true,
+            ..SpzQuantConfig::default()
+        };
+        let encoded = encode_spz(&splats, &cfg);
+        let decoded = decode_spz(&encoded).expect("valid LZ77 SPZ must decode");
+        assert_eq!(decoded.len(), splats.len());
+
+        // Exercise unbounded wide-key fallback path (cluster_id >= 1024 and huge world coords).
+        let mut wide_splats = synthetic_splats(64);
+        for (i, s) in wide_splats.iter_mut().enumerate() {
+            s.cluster_id = 4096 + (i % 3) as u32;
+            s.position = [1.0e6 + (i % 4) as f32 * 0.05, -1.0e6, 2.0e5];
+        }
+        let (pruned, receipt) = prune_and_simplify_nanogs(
+            &wide_splats,
+            &NanoGsPruneConfig {
+                target_keep_ratio: 0.25,
+                min_opacity: 0.01,
+                lod_merge_cell_size_m: 0.5,
+                max_splats: None,
+            },
+        );
+        assert!(receipt.merged_proxy_count > 0);
+        assert_eq!(pruned.len(), receipt.kept_count);
+    }
+
+    #[test]
+    fn spz_rejects_tiny_36b_4gib_lz77_oom_bomb_and_stride_overflow() {
+        // 36-byte hostile SPZ: 32-byte header + 4-byte payload claiming 4 GiB LZ77 raw_len.
+        let payload = [0x00_u8, 0xAA, 0xBB, 0xCC];
+        let mut bomb = Vec::with_capacity(36);
+        bomb.extend_from_slice(&SPZ_MAGIC.to_le_bytes());
+        bomb.extend_from_slice(&SPZ_VERSION.to_le_bytes());
+        bomb.extend_from_slice(&1_u32.to_le_bytes()); // n = 1
+        bomb.push(0); // sh_degree
+        bomb.push(12); // frac_bits
+        bomb.push(0); // pos_mode = FixedPoint24
+        bomb.push(1); // scale_mode = LogU8
+        bomb.push(1); // flags = LZ77 compressed
+        bomb.extend_from_slice(&[0_u8; 3]);
+        bomb.extend_from_slice(&2.0_f32.to_le_bytes());
+        bomb.extend_from_slice(&u32::MAX.to_le_bytes()); // 4 GiB raw_len bomb
+        bomb.extend_from_slice(&spz_checksum_u32(&payload).to_le_bytes());
+        bomb.extend_from_slice(&payload);
+        assert_eq!(bomb.len(), 36);
+
+        let err = decode_spz(&bomb).unwrap_err();
+        assert!(matches!(err, KhrSpzError::Truncated(_)), "got {err:?}");
+
+        // Hostile n = u32::MAX uncompressed stream (stride multiplication overflow / truncation).
+        let mut huge_n = Vec::with_capacity(32);
+        huge_n.extend_from_slice(&SPZ_MAGIC.to_le_bytes());
+        huge_n.extend_from_slice(&SPZ_VERSION.to_le_bytes());
+        huge_n.extend_from_slice(&u32::MAX.to_le_bytes());
+        huge_n.extend_from_slice(&[0, 12, 0, 1, 0, 0, 0, 0]);
+        huge_n.extend_from_slice(&2.0_f32.to_le_bytes());
+        huge_n.extend_from_slice(&0_u32.to_le_bytes());
+        huge_n.extend_from_slice(&spz_checksum_u32(&[]).to_le_bytes());
+        let err2 = decode_spz(&huge_n).unwrap_err();
+        assert!(matches!(err2, KhrSpzError::Truncated(_)), "got {err2:?}");
+    }
+
+    #[test]
+    fn ext_fp_causal_field_rejects_tiny_64b_96gib_label_count_oom_bomb() {
+        // 64-byte hostile FPCF sidecar: 16-byte header + 48-byte body with label_count = u32::MAX
+        // (previously attempted Vec::<String>::with_capacity(4_294_967_295) ~= 96 GiB allocation).
+        let mut body = Vec::with_capacity(48);
+        body.extend_from_slice(&1.0_f32.to_le_bytes()); // cell_size_m
+        body.extend_from_slice(&1_u16.to_le_bytes()); // epoch
+        body.extend_from_slice(&0_u16.to_le_bytes()); // pad
+        body.extend_from_slice(&0_u32.to_le_bytes()); // chunk_count
+        body.extend_from_slice(&0_u32.to_le_bytes()); // card_count
+        body.extend_from_slice(&32_u32.to_le_bytes()); // dict_dim
+        body.extend_from_slice(&u32::MAX.to_le_bytes()); // label_count = 4.29B (96 GiB bomb)
+        body.extend_from_slice(&0_u32.to_le_bytes()); // code_count
+        body.extend_from_slice(&0_u32.to_le_bytes()); // binding_count
+        body.extend_from_slice(&0_u32.to_le_bytes()); // fp16_len
+        body.resize(48, 0);
+
+        let mut blob = Vec::with_capacity(64);
+        blob.extend_from_slice(&EXT_FP_CAUSAL_FIELD_MAGIC);
+        blob.extend_from_slice(&1_u32.to_le_bytes());
+        blob.extend_from_slice(&fnv1a_64(&body).to_le_bytes());
+        blob.extend_from_slice(&body);
+        assert_eq!(blob.len(), 64);
+
+        let err = ExtFpCausalFieldPayload::decode_bytes(&blob).unwrap_err();
+        assert!(matches!(err, KhrSpzError::Truncated(_)), "got {err:?}");
+
+        // Also test fp16_len = u32::MAX and chunk_count = u32::MAX.
+        body[8..12].copy_from_slice(&u32::MAX.to_le_bytes()); // chunk_count
+        body[20..24].copy_from_slice(&0_u32.to_le_bytes()); // label_count
+        blob.clear();
+        blob.extend_from_slice(&EXT_FP_CAUSAL_FIELD_MAGIC);
+        blob.extend_from_slice(&1_u32.to_le_bytes());
+        blob.extend_from_slice(&fnv1a_64(&body).to_le_bytes());
+        blob.extend_from_slice(&body);
+        assert!(matches!(
+            ExtFpCausalFieldPayload::decode_bytes(&blob),
+            Err(KhrSpzError::Truncated(_))
+        ));
+    }
+
+    #[test]
+    fn import_glb_rejects_slice_buffer_view_overflow_and_corrupt_chunk_framing() {
+        // 1. Hostile bufferView with byteOffset = u64::MAX, byteLength = 16 (overflows off + len).
+        let json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": u64::MAX, "byteLength": 16 },
+                { "buffer": 0, "byteOffset": 0, "byteLength": 4 }
+            ],
+            "meshes": [{ "primitives": [{ "extensions": {
+                "KHR_spz_gaussian_splats_compression": { "bufferView": 0 }
+            } }] }],
+            "extensions": { "EXT_fp_causal_field": { "bufferView": 1 } }
+        });
+        let mut json_bytes = serde_json::to_vec(&json).unwrap();
+        while !json_bytes.len().is_multiple_of(4) {
+            json_bytes.push(b' ');
+        }
+        let bin_bytes = [0_u8; 16];
+        let total = 12 + 8 + json_bytes.len() + 8 + bin_bytes.len();
+        let mut glb = Vec::with_capacity(total);
+        glb.extend_from_slice(&GLB_MAGIC.to_le_bytes());
+        glb.extend_from_slice(&GLB_VERSION.to_le_bytes());
+        glb.extend_from_slice(&(total as u32).to_le_bytes());
+        glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+        glb.extend_from_slice(&GLB_CHUNK_JSON.to_le_bytes());
+        glb.extend_from_slice(&json_bytes);
+        glb.extend_from_slice(&(bin_bytes.len() as u32).to_le_bytes());
+        glb.extend_from_slice(&GLB_CHUNK_BIN.to_le_bytes());
+        glb.extend_from_slice(&bin_bytes);
+
+        let err = KhrGaussianGlbExporter::import_glb(&glb).unwrap_err();
+        assert!(matches!(err, KhrSpzError::Truncated(_)), "got {err:?}");
+
+        // 2. Hostile declared_len < 20 and unaligned declared_len / chunk lengths.
+        let mut bad_declared = glb.clone();
+        bad_declared[8..12].copy_from_slice(&12_u32.to_le_bytes());
+        assert!(KhrGaussianGlbExporter::import_glb(&bad_declared).is_err());
+
+        let mut unaligned = glb.clone();
+        unaligned[8..12].copy_from_slice(&((total - 1) as u32).to_le_bytes());
+        assert!(KhrGaussianGlbExporter::import_glb(&unaligned).is_err());
+
+        let mut overflow_json_chunk = glb.clone();
+        overflow_json_chunk[12..16].copy_from_slice(&0xFFFF_FFFC_u32.to_le_bytes());
+        assert!(KhrGaussianGlbExporter::import_glb(&overflow_json_chunk).is_err());
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_spz_and_nanogs_release() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let splats_200k = synthetic_splats(200_000);
+        let splats_500k = synthetic_splats(500_000);
+        let spz_cfg = SpzQuantConfig::default();
+
+        let iters = 5usize;
+        let t0 = Instant::now();
+        let mut encoded = Vec::new();
+        for _ in 0..iters {
+            encoded = black_box(encode_spz(black_box(&splats_200k), &spz_cfg));
+        }
+        let enc_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            black_box(decode_spz(black_box(&encoded)).unwrap());
+        }
+        let dec_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+        println!("SPZ 200K encode={enc_ms:.2} ms | decode={dec_ms:.2} ms");
+
+        for &(label, data, cell) in &[
+            ("200K_merge_0.25", &splats_200k[..], 0.25_f32),
+            ("500K_merge_0.25", &splats_500k[..], 0.25_f32),
+            ("500K_merge_0.05_sparse", &splats_500k[..], 0.05_f32),
+            ("500K_nomerge", &splats_500k[..], 0.0_f32),
+        ] {
+            let cfg = NanoGsPruneConfig {
+                target_keep_ratio: 0.20,
+                min_opacity: 0.015,
+                lod_merge_cell_size_m: cell,
+                max_splats: None,
+            };
+            let runs = 3usize;
+            let t0 = Instant::now();
+            let mut last_receipt = None;
+            for _ in 0..runs {
+                let (out, rec) = black_box(prune_and_simplify_nanogs(black_box(data), &cfg));
+                black_box(&out);
+                last_receipt = Some(rec);
+            }
+            let ms = t0.elapsed().as_secs_f64() * 1000.0 / runs as f64;
+            let rec = last_receipt.unwrap();
+            println!(
+                "NanoGS {label} (kept={}, merged={}): {ms:.2} ms",
+                rec.kept_count, rec.merged_proxy_count
+            );
+        }
     }
 }
