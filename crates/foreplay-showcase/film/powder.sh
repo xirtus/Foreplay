@@ -11,9 +11,9 @@ shot=$1 out=$2 here=$(cd "$(dirname "$0")" && pwd)
 size=${SIZE:-1280x720} rays=${RAYS:-3} bin=${SKI_STILLS:-target/release/examples/ski_stills}
 forest="SEED=11 SIZE=1400 OPEN=6.5 LONG=130"
 # Into a hidden crack between rock towers, from the air and from the helmet. What takes longer than a runner works is
-# drawn in two halves, by one build of the program: another compiler (rust-toolchain.toml) lets them land elsewhere. Both name the length of
-# the whole, or the camera slows down at the end of the first.
-chasm="SLOW=99 FAST=1 FROM_Z=-3.5 SUN=-75 LIGHT=0.36"
+# drawn in two halves, by the same code. Both name the length of the whole, or the camera slows down at the end of the
+# first.
+chasm="SLOW=99 FAST=1 FROM_Z=-3.9 SUN=-75 LIGHT=0.36"
 eyes="VIEW=eyes RAW=1 MOST=14 GREY=0.32"
 trail="SEED=5 BEAT=1.7 FAST=7.5 CREW=3 AS=0 MORE=4 LIGHT=0.65 SUN=-20 HIGH=0.9 FILM=20,12,0.3,1.2 ALONG=9,-0.25,0.75,62"
 case $shot in

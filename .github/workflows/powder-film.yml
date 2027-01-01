@@ -25,14 +25,8 @@ jobs:
           jq -Rrc '"shots=" + (split(" ") | map(select(. != "")) | tojson)' <<< "${named:-$all}" >> "$GITHUB_OUTPUT"
   shot:
     needs: pick
-    # Not the latest: with another libm a tumble lands elsewhere than on the computers the shots were chosen on.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 350
-    env:
-      # Built as on those computers too: how code is cut up and inlined changes the last digit of `powi` and the like.
-      # The Rust action below would set it to 0, which wins over the profile.
-      CARGO_INCREMENTAL: "1"
-      CARGO_PROFILE_RELEASE_INCREMENTAL: "true"
     strategy:
       fail-fast: false
       # Others need machines too.
