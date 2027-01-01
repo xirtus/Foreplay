@@ -48,19 +48,18 @@ jobs:
       - run: pip install oidn==0.2.1 numpy pillow scipy
       - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev libtbb12
       - run: cargo build --release -p foreplay-showcase --example ski_stills
-      - run: ${{ inputs.small && 'SIZE=320x180 EVERY=8 PLAIN=1' || '' }} crates/foreplay-showcase/film/powder.sh ${{ matrix.shot }} film
+      - run: |
+          lscpu | grep -E "Model name|Flags" | cut -c1-2000
+          cp target/release/examples/ski_stills film-bin
+          for z in -3.5 -2.9 -3.1 -3.3 -3.4 -3.7 -3.9 -4.1; do
+            echo "TRY from $z"
+            mkdir -p try; rm -rf film; sed -i "s/^\(chasm=.*\)FROM_Z=[-0-9.]*/\1FROM_Z=$z/" crates/foreplay-showcase/film/powder.sh; grep ^chasm crates/foreplay-showcase/film/powder.sh
+            SIZE=192x108 EVERY=9 PLAIN=1 crates/foreplay-showcase/film/powder.sh eyes film 2>&1 | grep -E "daylight|moved and" | sed -n '1p;$p' || true
+            ffmpeg -v error -y -i film/eyes/%04d.png -vf tile=15x1 -frames:v 1 "try/z$z.png" || true
+          done
       - uses: actions/upload-artifact@v4
         if: always()
-        with:
-          name: powder-${{ matrix.shot }}
-          path: |
-            film/*.mp4
-            film/${{ matrix.shot }}/*.png
-          retention-days: 14
-      # Hours of drawing are not lost when it is stopped or something after it goes wrong. `FROM` goes on from there.
+        with: { name: try, path: "try/*.png" }
       - uses: actions/upload-artifact@v4
-        if: failure() || cancelled()
-        with:
-          name: raw-${{ matrix.shot }}
-          path: film/${{ matrix.shot }}
-          retention-days: 3
+        if: always()
+        with: { name: bin, path: film-bin }
