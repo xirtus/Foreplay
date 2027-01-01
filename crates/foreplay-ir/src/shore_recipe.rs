@@ -539,7 +539,13 @@ fn bounded_text(
     Ok(())
 }
 
+const MAX_SHORE_VALUE_DEPTH: usize = 128;
+
 fn json_to_ir_value(value: serde_json::Value) -> Result<IrValue, String> {
+    json_to_ir_value_bounded(value, 0)
+}
+
+fn json_to_ir_value_bounded(value: serde_json::Value, depth: usize) -> Result<IrValue, String> {
     Ok(match value {
         serde_json::Value::Null => IrValue::Nil,
         serde_json::Value::Bool(flag) => IrValue::Bool(flag),
@@ -556,22 +562,40 @@ fn json_to_ir_value(value: serde_json::Value) -> Result<IrValue, String> {
             }
         }
         serde_json::Value::String(text) => IrValue::String(text),
-        serde_json::Value::Array(items) => IrValue::Array(
-            items
-                .into_iter()
-                .map(json_to_ir_value)
-                .collect::<Result<_, _>>()?,
-        ),
-        serde_json::Value::Object(fields) => IrValue::Map(
-            fields
-                .into_iter()
-                .map(|(key, value)| Ok((key, json_to_ir_value(value)?)))
-                .collect::<Result<BTreeMap<_, _>, String>>()?,
-        ),
+        serde_json::Value::Array(items) => {
+            if depth >= MAX_SHORE_VALUE_DEPTH {
+                return Err(format!(
+                    "Neptune shore recipe nesting depth exceeded (limit: {MAX_SHORE_VALUE_DEPTH})"
+                ));
+            }
+            IrValue::Array(
+                items
+                    .into_iter()
+                    .map(|item| json_to_ir_value_bounded(item, depth + 1))
+                    .collect::<Result<_, _>>()?,
+            )
+        }
+        serde_json::Value::Object(fields) => {
+            if depth >= MAX_SHORE_VALUE_DEPTH {
+                return Err(format!(
+                    "Neptune shore recipe nesting depth exceeded (limit: {MAX_SHORE_VALUE_DEPTH})"
+                ));
+            }
+            IrValue::Map(
+                fields
+                    .into_iter()
+                    .map(|(key, value)| Ok((key, json_to_ir_value_bounded(value, depth + 1)?)))
+                    .collect::<Result<BTreeMap<_, _>, String>>()?,
+            )
+        }
     })
 }
 
 fn ir_value_to_json(value: &IrValue) -> Result<serde_json::Value, String> {
+    ir_value_to_json_bounded(value, 0)
+}
+
+fn ir_value_to_json_bounded(value: &IrValue, depth: usize) -> Result<serde_json::Value, String> {
     use serde_json::Value as Json;
 
     fn number(value: f64) -> Result<Json, String> {
@@ -599,18 +623,32 @@ fn ir_value_to_json(value: &IrValue) -> Result<serde_json::Value, String> {
         IrValue::Vec2(values) => floats(values)?,
         IrValue::Vec3(values) => floats(values)?,
         IrValue::Quat(values) | IrValue::Color(values) => floats(values)?,
-        IrValue::Array(items) => Json::Array(
-            items
-                .iter()
-                .map(ir_value_to_json)
-                .collect::<Result<_, _>>()?,
-        ),
-        IrValue::Map(fields) => Json::Object(
-            fields
-                .iter()
-                .map(|(key, value)| Ok((key.clone(), ir_value_to_json(value)?)))
-                .collect::<Result<serde_json::Map<_, _>, String>>()?,
-        ),
+        IrValue::Array(items) => {
+            if depth >= MAX_SHORE_VALUE_DEPTH {
+                return Err(format!(
+                    "Neptune shore recipe nesting depth exceeded (limit: {MAX_SHORE_VALUE_DEPTH})"
+                ));
+            }
+            Json::Array(
+                items
+                    .iter()
+                    .map(|item| ir_value_to_json_bounded(item, depth + 1))
+                    .collect::<Result<_, _>>()?,
+            )
+        }
+        IrValue::Map(fields) => {
+            if depth >= MAX_SHORE_VALUE_DEPTH {
+                return Err(format!(
+                    "Neptune shore recipe nesting depth exceeded (limit: {MAX_SHORE_VALUE_DEPTH})"
+                ));
+            }
+            Json::Object(
+                fields
+                    .iter()
+                    .map(|(key, value)| Ok((key.clone(), ir_value_to_json_bounded(value, depth + 1)?)))
+                    .collect::<Result<serde_json::Map<_, _>, String>>()?,
+            )
+        }
     })
 }
 
@@ -1068,5 +1106,29 @@ mod tests {
             current_value
         );
         assert!(ShoreRecipe::from_node(&scene.nodes[&first_id]).is_ok());
+    }
+
+    #[test]
+    fn hostile_deep_ir_value_nesting_returns_err_without_stack_overflow() {
+        let mut deep_arr = IrValue::I64(1);
+        let mut deep_map = IrValue::I64(1);
+        for _ in 0..256 {
+            deep_arr = IrValue::Array(vec![deep_arr]);
+            let mut m = BTreeMap::new();
+            m.insert("a".into(), deep_map);
+            deep_map = IrValue::Map(m);
+        }
+        let arr_err = ShoreRecipe::from_value(&deep_arr)
+            .expect_err("256-deep array must be rejected cleanly");
+        assert!(
+            arr_err.contains("nesting depth"),
+            "unexpected error: {arr_err}"
+        );
+        let map_err = ShoreRecipe::from_value(&deep_map)
+            .expect_err("256-deep map must be rejected cleanly");
+        assert!(
+            map_err.contains("nesting depth"),
+            "unexpected error: {map_err}"
+        );
     }
 }
