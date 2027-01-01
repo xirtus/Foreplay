@@ -17,7 +17,8 @@ use crate::navigation::NavMesh3D;
 use bevy_math::Vec3;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
 /// Walkable area id matching Recast's `RC_WALKABLE_AREA`.
 pub const WALKABLE_AREA: u8 = 63;
@@ -1073,314 +1074,292 @@ impl CompactHeightfield {
         dist
     }
 
-    fn flood_region(
-        &mut self,
-        start: usize,
-        rid: u16,
-        min_dist: u16,
-        in_core: &[bool],
-        queue: &mut VecDeque<usize>,
-    ) {
-        let area_type = self.spans[start].area;
-        self.spans[start].reg = rid;
-        queue.clear();
-        queue.push_back(start);
-        while let Some(curr) = queue.pop_front() {
-            for nb in self.spans[curr].con {
-                if nb == NOT_CONNECTED {
-                    continue;
-                }
-                let ni = nb as usize;
-                if in_core[ni]
-                    && self.spans[ni].reg == 0
-                    && self.spans[ni].area == area_type
-                    && self.spans[ni].dist >= min_dist
-                {
-                    self.spans[ni].reg = rid;
-                    queue.push_back(ni);
-                }
-            }
-        }
-    }
-
     /// Segments walkable spans into watershed regions and merges undersized islands.
+    ///
+    /// Uses an exact-distance radix-bucketed watershed sweep over a compact 2-byte
+    /// per-span region state table (keeping neighbor lookups in L1/L2 cache), single-pass
+    /// flat FIFO plateau propagation, and an `O(R log R)` min-heap union-find merge that
+    /// maintains adjacency lists strictly for regions below `region_merge_area`.
     ///
     /// Mirrors `rcBuildRegions` (`RecastRegion.cpp`).
     pub fn build_regions(&mut self, region_min_area: usize, region_merge_area: usize) {
-        if self.spans.is_empty() {
+        const NON_CORE: u16 = u16::MAX;
+        let n_spans = self.spans.len();
+        if n_spans == 0 {
+            self.max_regions = 0;
             return;
         }
         let border = self.border_size;
         let max_x = self.width.saturating_sub(border);
         let max_z = self.depth.saturating_sub(border);
+        let num_buckets = self.max_distance as usize + 1;
 
-        // Clear eligibility outside border and bucket core spans by `dist >> 1`.
-        let num_buckets = (self.max_distance >> 1) as usize + 1;
-        let mut in_core = vec![false; self.spans.len()];
-        let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); num_buckets];
-        for z in border..max_z {
-            for x in border..max_x {
-                let cell = self.cells[z * self.width + x];
-                for off in 0..cell.count as usize {
-                    let i = cell.index as usize + off;
-                    if self.spans[i].area != NULL_AREA {
-                        in_core[i] = true;
-                        let b = ((self.spans[i].dist >> 1) as usize).min(num_buckets - 1);
-                        buckets[b].push(i);
+        let mut reg_state = vec![NON_CORE; n_spans];
+        let mut bucket_counts = vec![0u32; num_buckets];
+        let mut total_core = 0usize;
+        let mut first_area = NULL_AREA;
+        let mut single_area = true;
+
+        if border == 0 {
+            for (i, s) in self.spans.iter().enumerate() {
+                if s.area != NULL_AREA {
+                    reg_state[i] = 0;
+                    if first_area == NULL_AREA {
+                        first_area = s.area;
+                    } else if s.area != first_area {
+                        single_area = false;
+                    }
+                    let b = (s.dist as usize).min(num_buckets - 1);
+                    bucket_counts[b] += 1;
+                    total_core += 1;
+                }
+            }
+        } else {
+            for z in border..max_z {
+                let row = z * self.width;
+                for x in border..max_x {
+                    let cell = self.cells[row + x];
+                    let base = cell.index as usize;
+                    let end = base + cell.count as usize;
+                    for (i, reg_slot) in reg_state.iter_mut().enumerate().take(end).skip(base) {
+                        let s = &self.spans[i];
+                        if s.area != NULL_AREA {
+                            *reg_slot = 0;
+                            if first_area == NULL_AREA {
+                                first_area = s.area;
+                            } else if s.area != first_area {
+                                single_area = false;
+                            }
+                            let b = (s.dist as usize).min(num_buckets - 1);
+                            bucket_counts[b] += 1;
+                            total_core += 1;
+                        }
                     }
                 }
             }
         }
 
-        let mut region_id = 1u16;
-        let mut max_assigned_reg = 0u16;
-        let mut level = (self.max_distance & !1) as i32;
-        let mut queue = VecDeque::new();
-        let mut updates = Vec::new();
-        let mut frontier = Vec::new();
-        let mut next_frontier = Vec::new();
-        let mut queued_stamp = vec![0u32; self.spans.len()];
-        let mut stamp = 0u32;
-
-        while level >= 0 {
-            let lvl = level as u16;
-            let b_idx = (lvl >> 1) as usize;
-            let bucket = &buckets[b_idx];
-            if !bucket.is_empty() {
-                self.expand_regions_bucket(
-                    lvl,
-                    bucket,
-                    &in_core,
-                    &mut updates,
-                    &mut frontier,
-                    &mut next_frontier,
-                    &mut queued_stamp,
-                    &mut stamp,
-                );
-
-                for &i in bucket {
-                    if self.spans[i].reg == 0 {
-                        let rid = region_id;
-                        region_id = region_id.saturating_add(1);
-                        max_assigned_reg = max_assigned_reg.max(rid);
-                        self.flood_region(i, rid, lvl, &in_core, &mut queue);
-                    }
-                }
+        if total_core == 0 {
+            for s in &mut self.spans {
+                s.reg = 0;
             }
-            level -= 2;
-        }
-
-        self.merge_small_regions(region_min_area, region_merge_area, &in_core, max_assigned_reg);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn expand_regions_bucket(
-        &mut self,
-        min_dist: u16,
-        bucket: &[usize],
-        in_core: &[bool],
-        updates: &mut Vec<(usize, u16)>,
-        frontier: &mut Vec<usize>,
-        next_frontier: &mut Vec<usize>,
-        queued_stamp: &mut [u32],
-        stamp: &mut u32,
-    ) {
-        // Seed frontier strictly with unassigned spans in this level bucket touching an assigned span.
-        // Because all higher levels (`>= min_dist + 2`) are already assigned, only spans in
-        // `bucket` can ever be unassigned at this level.
-        frontier.clear();
-        *stamp = stamp.wrapping_add(1);
-        if *stamp == 0 {
-            queued_stamp.fill(0);
-            *stamp = 1;
-        }
-        let s_tag = *stamp;
-        for &i in bucket {
-            if self.spans[i].reg != 0 {
-                continue;
-            }
-            let area_type = self.spans[i].area;
-            if self.spans[i].con.iter().any(|&nb| {
-                nb != NOT_CONNECTED
-                    && in_core[nb as usize]
-                    && self.spans[nb as usize].reg != 0
-                    && self.spans[nb as usize].area == area_type
-            }) {
-                frontier.push(i);
-                queued_stamp[i] = s_tag;
-            }
-        }
-
-        // Exact 64-wave synchronous wavefront expansion touching only active frontier spans.
-        for _ in 0..64 {
-            if frontier.is_empty() {
-                break;
-            }
-            updates.clear();
-            for &i in frontier.iter() {
-                if self.spans[i].reg != 0 {
-                    continue;
-                }
-                let area_type = self.spans[i].area;
-                let mut best_reg = 0u16;
-                let mut best_dist = 0u16;
-                for &nb in &self.spans[i].con {
-                    if nb == NOT_CONNECTED {
-                        continue;
-                    }
-                    let ni = nb as usize;
-                    if in_core[ni]
-                        && self.spans[ni].reg != 0
-                        && self.spans[ni].area == area_type
-                        && (best_reg == 0 || self.spans[ni].dist > best_dist)
-                    {
-                        best_reg = self.spans[ni].reg;
-                        best_dist = self.spans[ni].dist;
-                    }
-                }
-                if best_reg != 0 {
-                    updates.push((i, best_reg));
-                }
-            }
-            if updates.is_empty() {
-                break;
-            }
-            for &(i, r) in updates.iter() {
-                self.spans[i].reg = r;
-            }
-            next_frontier.clear();
-            for &(i, _) in updates.iter() {
-                let area_type = self.spans[i].area;
-                for &nb in &self.spans[i].con {
-                    if nb == NOT_CONNECTED {
-                        continue;
-                    }
-                    let ni = nb as usize;
-                    if in_core[ni]
-                        && self.spans[ni].reg == 0
-                        && self.spans[ni].dist >= min_dist
-                        && self.spans[ni].area == area_type
-                        && queued_stamp[ni] != s_tag
-                    {
-                        queued_stamp[ni] = s_tag;
-                        next_frontier.push(ni);
-                    }
-                }
-            }
-            std::mem::swap(frontier, next_frontier);
-        }
-    }
-
-    fn merge_small_regions(
-        &mut self,
-        min_area: usize,
-        merge_area: usize,
-        in_core: &[bool],
-        max_assigned_reg: u16,
-    ) {
-        let num_regs = max_assigned_reg as usize + 1;
-        if num_regs <= 1 {
             self.max_regions = 0;
             return;
         }
-        let mut counts = vec![0usize; num_regs];
-        let mut alive = vec![false; num_regs];
-        let mut parent: Vec<u16> = (0..num_regs).map(|r| r as u16).collect();
-        let mut neighbors: Vec<Vec<(u16, usize)>> = vec![Vec::new(); num_regs];
 
-        #[inline]
-        fn add_adj(list: &mut Vec<(u16, usize)>, nb: u16, delta: usize) {
-            if let Some(entry) = list.iter_mut().find(|(r, _)| *r == nb) {
-                entry.1 += delta;
-            } else {
-                list.push((nb, delta));
+        let mut offsets = vec![0u32; num_buckets + 1];
+        for b in 0..num_buckets {
+            offsets[b + 1] = offsets[b] + bucket_counts[b];
+        }
+        let mut cursor = offsets[..num_buckets].to_vec();
+        let mut bucket_spans = vec![0u32; total_core];
+        for (i, &st) in reg_state.iter().enumerate() {
+            if st == 0 {
+                let b = (self.spans[i].dist as usize).min(num_buckets - 1);
+                let pos = cursor[b] as usize;
+                bucket_spans[pos] = i as u32;
+                cursor[b] = (pos + 1) as u32;
             }
         }
 
-        // Single O(Spans) build of counts and same-area region adjacency.
-        for (i, s) in self.spans.iter().enumerate() {
-            if !in_core[i] || s.reg == 0 {
+        let spans = &self.spans;
+        let mut region_id = 1u16;
+        let mut max_assigned_reg = 0u16;
+        let mut reg_counts: Vec<u32> = vec![0; 64];
+        let mut queue: Vec<u32> = Vec::new();
+        let mut updates: Vec<(u32, u16)> = Vec::new();
+
+        for d in (0..num_buckets).rev() {
+            let start = offsets[d] as usize;
+            let end = offsets[d + 1] as usize;
+            if start == end {
                 continue;
             }
-            let r = s.reg as usize;
-            counts[r] += 1;
-            alive[r] = true;
-            for &nb in &s.con {
-                if nb == NOT_CONNECTED {
+            let d_u16 = d as u16;
+            let bucket = &bucket_spans[start..end];
+
+            // Wave 0: assign spans in exact-distance bucket touching any higher-distance assigned span.
+            updates.clear();
+            for &i_u32 in bucket {
+                let i = i_u32 as usize;
+                if reg_state[i] != 0 {
                     continue;
                 }
-                let ns = self.spans[nb as usize];
-                if ns.reg != 0 && ns.reg != s.reg && ns.area == s.area {
-                    add_adj(&mut neighbors[r], ns.reg, 1);
+                let s = &spans[i];
+                let area_type = s.area;
+                let mut best_reg = 0u16;
+                let mut best_dist = 0u16;
+                for &nb in &s.con {
+                    if nb == NOT_CONNECTED {
+                        continue;
+                    }
+                    let ni = nb as usize;
+                    let nr = reg_state[ni];
+                    if nr != 0 && nr != NON_CORE {
+                        let ns = &spans[ni];
+                        if (single_area || ns.area == area_type)
+                            && (best_reg == 0 || ns.dist > best_dist)
+                        {
+                            best_reg = nr;
+                            best_dist = ns.dist;
+                        }
+                    }
+                }
+                if best_reg != 0 {
+                    updates.push((i_u32, best_reg));
+                }
+            }
+
+            // Single-pass flat FIFO propagation across equal-distance plateaus.
+            if !updates.is_empty() {
+                queue.clear();
+                for &(i_u32, r) in &updates {
+                    reg_state[i_u32 as usize] = r;
+                    reg_counts[r as usize] += 1;
+                    queue.push(i_u32);
+                }
+                let mut head = 0usize;
+                while head < queue.len() {
+                    let curr = queue[head] as usize;
+                    head += 1;
+                    let rid = reg_state[curr];
+                    let s = &spans[curr];
+                    let area_type = s.area;
+                    for &nb in &s.con {
+                        if nb == NOT_CONNECTED {
+                            continue;
+                        }
+                        let ni = nb as usize;
+                        if reg_state[ni] == 0
+                            && spans[ni].dist >= d_u16
+                            && (single_area || spans[ni].area == area_type)
+                        {
+                            reg_state[ni] = rid;
+                            reg_counts[rid as usize] += 1;
+                            queue.push(nb);
+                        }
+                    }
+                }
+            }
+
+            // Flood any remaining local watershed peaks at distance `d`.
+            for &i_u32 in bucket {
+                let i = i_u32 as usize;
+                if reg_state[i] == 0 {
+                    let rid = region_id;
+                    if region_id < NON_CORE - 1 {
+                        region_id += 1;
+                    }
+                    max_assigned_reg = max_assigned_reg.max(rid);
+                    if (rid as usize) >= reg_counts.len() {
+                        reg_counts.resize((rid as usize + 1).next_power_of_two(), 0);
+                    }
+                    let area_type = spans[i].area;
+                    reg_state[i] = rid;
+                    let mut cnt = 1u32;
+                    queue.clear();
+                    queue.push(i_u32);
+                    let mut head = 0usize;
+                    while head < queue.len() {
+                        let curr = queue[head] as usize;
+                        head += 1;
+                        for &nb in &spans[curr].con {
+                            if nb == NOT_CONNECTED {
+                                continue;
+                            }
+                            let ni = nb as usize;
+                            if reg_state[ni] == 0
+                                && spans[ni].dist >= d_u16
+                                && (single_area || spans[ni].area == area_type)
+                            {
+                                reg_state[ni] = rid;
+                                cnt += 1;
+                                queue.push(nb);
+                            }
+                        }
+                    }
+                    reg_counts[rid as usize] += cnt;
                 }
             }
         }
 
-        // Incremental O(degree) merges preserving exact tie-break order:
-        // smallest region id first among equal counts, neighbor maximizing (shared, size, nb_rid).
-        loop {
-            let mut candidate: Option<(u16, u16)> = None;
-            let mut smallest_sz = usize::MAX;
-            for r in 1..num_regs {
-                if !alive[r] {
+        self.merge_from_reg_state(
+            &reg_state,
+            &mut reg_counts,
+            max_assigned_reg,
+            region_min_area,
+            region_merge_area,
+            single_area,
+        );
+    }
+
+    fn merge_from_reg_state(
+        &mut self,
+        reg_state: &[u16],
+        counts: &mut Vec<u32>,
+        max_assigned_reg: u16,
+        min_area: usize,
+        merge_area: usize,
+        single_area: bool,
+    ) {
+        const NON_CORE: u16 = u16::MAX;
+        let num_regs = max_assigned_reg as usize + 1;
+        if num_regs <= 1 {
+            for s in &mut self.spans {
+                s.reg = 0;
+            }
+            self.max_regions = 0;
+            return;
+        }
+        counts.resize(num_regs, 0);
+        let merge_area_u32 = merge_area.min(u32::MAX as usize) as u32;
+        let any_small = merge_area_u32 > 0
+            && (1..num_regs).any(|r| counts[r] > 0 && counts[r] < merge_area_u32);
+
+        let mut parent: Vec<u16> = (0..num_regs).map(|r| r as u16).collect();
+        if any_small {
+            let mut neighbors: Vec<RegionAdj> =
+                (0..num_regs).map(|_| RegionAdj::default()).collect();
+            let spans = &self.spans;
+            // Only regions below `merge_area` can ever be merged out, so large regions never
+            // need adjacency lists built or updated.
+            for (i, &r) in reg_state.iter().enumerate() {
+                if r == 0 || r == NON_CORE {
                     continue;
                 }
-                let sz = counts[r];
-                if sz < merge_area
-                    && sz < smallest_sz
-                    && let Some(&(target_rid, _)) = neighbors[r]
-                        .iter()
-                        .max_by_key(|&&(nb_rid, shared)| (shared, counts[nb_rid as usize], nb_rid))
-                {
-                    smallest_sz = sz;
-                    candidate = Some((r as u16, target_rid));
-                }
-            }
-
-            let Some((from_reg, to_reg)) = candidate else {
-                break;
-            };
-            let from_u = from_reg as usize;
-            let to_u = to_reg as usize;
-            counts[to_u] += counts[from_u];
-            counts[from_u] = 0;
-            alive[from_u] = false;
-            parent[from_u] = to_reg;
-
-            let from_adj = std::mem::take(&mut neighbors[from_u]);
-            // Remove `from_reg` from `to_reg`'s adjacency list first.
-            if let Some(pos) = neighbors[to_u].iter().position(|&(r, _)| r == from_reg) {
-                neighbors[to_u].swap_remove(pos);
-            }
-            for (nb, w) in from_adj {
-                if nb == to_reg || nb == from_reg {
+                let ru = r as usize;
+                if counts[ru] >= merge_area_u32 {
                     continue;
                 }
-                let nb_u = nb as usize;
-                if let Some(pos) = neighbors[nb_u].iter().position(|&(r, _)| r == from_reg) {
-                    neighbors[nb_u].swap_remove(pos);
+                let s = &spans[i];
+                for &nb in &s.con {
+                    if nb == NOT_CONNECTED {
+                        continue;
+                    }
+                    let ni = nb as usize;
+                    let nr = reg_state[ni];
+                    if nr != r
+                        && nr != 0
+                        && nr != NON_CORE
+                        && (single_area || spans[ni].area == s.area)
+                    {
+                        neighbors[ru].add(nr, 1);
+                    }
                 }
-                add_adj(&mut neighbors[to_u], nb, w);
-                add_adj(&mut neighbors[nb_u], to_reg, w);
             }
+            run_region_merge_heap(counts, &mut parent, &mut neighbors, merge_area_u32);
         }
 
-        // Resolve DSU roots and compact surviving regions (`count >= min_area`) to 1..=K in one pass.
+        let min_area_u32 = min_area.min(u32::MAX as usize) as u32;
         let mut remap = vec![0u16; num_regs];
-        for r in 1..num_regs {
-            if parent[r] != r as u16 {
-                let mut root = parent[r] as usize;
-                while parent[root] != root as u16 {
-                    root = parent[root] as usize;
-                }
-                parent[r] = root as u16;
-            }
-        }
         let mut next_id = 1u16;
-        for s in &mut self.spans {
-            if s.reg != 0 {
-                let root = parent[s.reg as usize] as usize;
-                if counts[root] < min_area {
+        for (i, s) in self.spans.iter_mut().enumerate() {
+            let r = reg_state[i];
+            if r == 0 || r == NON_CORE {
+                s.reg = 0;
+            } else {
+                let root = parent[r as usize] as usize;
+                if counts[root] < min_area_u32 {
                     s.reg = 0;
                 } else {
                     let mut mapped = remap[root];
@@ -1394,6 +1373,278 @@ impl CompactHeightfield {
             }
         }
         self.max_regions = next_id.saturating_sub(1);
+    }
+
+    #[cfg(test)]
+    fn merge_small_regions(
+        &mut self,
+        min_area: usize,
+        merge_area: usize,
+        in_core: &[bool],
+        max_assigned_reg: u16,
+    ) {
+        let num_regs = max_assigned_reg as usize + 1;
+        if num_regs <= 1 {
+            self.max_regions = 0;
+            return;
+        }
+        let mut counts = vec![0u32; num_regs];
+        let spans = &self.spans;
+        for (i, s) in spans.iter().enumerate() {
+            if in_core[i] && s.reg != 0 {
+                counts[s.reg as usize] += 1;
+            }
+        }
+        let merge_area_u32 = merge_area.min(u32::MAX as usize) as u32;
+        let any_small = merge_area_u32 > 0
+            && (1..num_regs).any(|r| counts[r] > 0 && counts[r] < merge_area_u32);
+        let mut parent: Vec<u16> = (0..num_regs).map(|r| r as u16).collect();
+        if any_small {
+            let mut neighbors: Vec<RegionAdj> =
+                (0..num_regs).map(|_| RegionAdj::default()).collect();
+            for (i, s) in spans.iter().enumerate() {
+                if !in_core[i] || s.reg == 0 {
+                    continue;
+                }
+                let ru = s.reg as usize;
+                if counts[ru] >= merge_area_u32 {
+                    continue;
+                }
+                for &nb in &s.con {
+                    if nb == NOT_CONNECTED {
+                        continue;
+                    }
+                    let ns = spans[nb as usize];
+                    if ns.reg != 0 && ns.reg != s.reg && ns.area == s.area {
+                        neighbors[ru].add(ns.reg, 1);
+                    }
+                }
+            }
+            run_region_merge_heap(&mut counts, &mut parent, &mut neighbors, merge_area_u32);
+        }
+
+        let min_area_u32 = min_area.min(u32::MAX as usize) as u32;
+        let mut remap = vec![0u16; num_regs];
+        let mut next_id = 1u16;
+        for s in &mut self.spans {
+            if s.reg != 0 {
+                let root = parent[s.reg as usize] as usize;
+                if counts[root] < min_area_u32 {
+                    s.reg = 0;
+                } else {
+                    let mut mapped = remap[root];
+                    if mapped == 0 {
+                        mapped = next_id;
+                        next_id = next_id.saturating_add(1);
+                        remap[root] = mapped;
+                    }
+                    s.reg = mapped;
+                }
+            }
+        }
+        self.max_regions = next_id.saturating_sub(1);
+    }
+}
+
+/// Inline small-degree adjacency list avoiding per-region heap allocations for degree <= 4.
+enum RegionAdj {
+    Inline {
+        regs: [u16; 4],
+        weights: [u32; 4],
+        len: u8,
+    },
+    Spill(Vec<(u16, u32)>),
+}
+
+impl Default for RegionAdj {
+    #[inline]
+    fn default() -> Self {
+        Self::Inline {
+            regs: [0; 4],
+            weights: [0; 4],
+            len: 0,
+        }
+    }
+}
+
+impl RegionAdj {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Inline { len, .. } => *len == 0,
+            Self::Spill(v) => v.is_empty(),
+        }
+    }
+
+    #[inline]
+    fn add(&mut self, nb: u16, delta: u32) {
+        match self {
+            Self::Inline { regs, weights, len } => {
+                let n = *len as usize;
+                for k in 0..n {
+                    if regs[k] == nb {
+                        weights[k] += delta;
+                        return;
+                    }
+                }
+                if n < 4 {
+                    regs[n] = nb;
+                    weights[n] = delta;
+                    *len = (n + 1) as u8;
+                } else {
+                    let mut v = Vec::with_capacity(8);
+                    for k in 0..4 {
+                        v.push((regs[k], weights[k]));
+                    }
+                    v.push((nb, delta));
+                    *self = Self::Spill(v);
+                }
+            }
+            Self::Spill(v) => {
+                if let Some(e) = v.iter_mut().find(|(r, _)| *r == nb) {
+                    e.1 += delta;
+                } else {
+                    v.push((nb, delta));
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn remove(&mut self, nb: u16) {
+        match self {
+            Self::Inline { regs, weights, len } => {
+                let n = *len as usize;
+                for k in 0..n {
+                    if regs[k] == nb {
+                        let last = n - 1;
+                        regs[k] = regs[last];
+                        weights[k] = weights[last];
+                        *len = last as u8;
+                        return;
+                    }
+                }
+            }
+            Self::Spill(v) => {
+                if let Some(pos) = v.iter().position(|&(r, _)| r == nb) {
+                    v.swap_remove(pos);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn best_neighbor(&self, counts: &[u32]) -> Option<u16> {
+        match self {
+            Self::Inline { regs, weights, len } => {
+                let n = *len as usize;
+                if n == 0 {
+                    return None;
+                }
+                let mut best_r = regs[0];
+                let mut best_key = (weights[0], counts[best_r as usize], best_r);
+                for k in 1..n {
+                    let r = regs[k];
+                    let key = (weights[k], counts[r as usize], r);
+                    if key > best_key {
+                        best_key = key;
+                        best_r = r;
+                    }
+                }
+                Some(best_r)
+            }
+            Self::Spill(v) => v
+                .iter()
+                .max_by_key(|&&(r, w)| (w, counts[r as usize], r))
+                .map(|&(r, _)| r),
+        }
+    }
+
+    #[inline]
+    fn drain_into(&mut self, out: &mut Vec<(u16, u32)>) {
+        out.clear();
+        match self {
+            Self::Inline { regs, weights, len } => {
+                let n = *len as usize;
+                for k in 0..n {
+                    out.push((regs[k], weights[k]));
+                }
+                *len = 0;
+            }
+            Self::Spill(v) => {
+                out.extend_from_slice(v);
+                v.clear();
+            }
+        }
+    }
+}
+
+/// Runs deterministic `O(R log R)` small-region union-find merges preserving exact
+/// `(smallest_size, smallest_region_id)` selection and `(shared, neighbor_size, neighbor_id)`
+/// tie-breaking, updating adjacency lists only for regions remaining below `merge_area`.
+fn run_region_merge_heap(
+    counts: &mut [u32],
+    parent: &mut [u16],
+    neighbors: &mut [RegionAdj],
+    merge_area: u32,
+) {
+    let num_regs = counts.len();
+    let mut alive: Vec<bool> = counts.iter().map(|&c| c > 0).collect();
+    let mut heap: BinaryHeap<Reverse<(u32, u16)>> = BinaryHeap::new();
+    for r in 1..num_regs {
+        if alive[r] && counts[r] < merge_area && !neighbors[r].is_empty() {
+            heap.push(Reverse((counts[r], r as u16)));
+        }
+    }
+
+    let mut tmp_adj: Vec<(u16, u32)> = Vec::with_capacity(16);
+    while let Some(Reverse((sz, from_reg))) = heap.pop() {
+        let from_u = from_reg as usize;
+        if !alive[from_u] || counts[from_u] != sz {
+            continue;
+        }
+        let Some(to_reg) = neighbors[from_u].best_neighbor(counts) else {
+            continue;
+        };
+        let to_u = to_reg as usize;
+        counts[to_u] += counts[from_u];
+        counts[from_u] = 0;
+        alive[from_u] = false;
+        parent[from_u] = to_reg;
+
+        let to_still_small = counts[to_u] < merge_area;
+        neighbors[from_u].drain_into(&mut tmp_adj);
+        if to_still_small {
+            neighbors[to_u].remove(from_reg);
+        } else {
+            neighbors[to_u] = RegionAdj::default();
+        }
+        for &(nb, w) in &tmp_adj {
+            if nb == to_reg || nb == from_reg {
+                continue;
+            }
+            let nb_u = nb as usize;
+            if to_still_small {
+                neighbors[to_u].add(nb, w);
+            }
+            if counts[nb_u] < merge_area {
+                neighbors[nb_u].remove(from_reg);
+                neighbors[nb_u].add(to_reg, w);
+            }
+        }
+        if to_still_small && !neighbors[to_u].is_empty() {
+            heap.push(Reverse((counts[to_u], to_reg)));
+        }
+    }
+
+    for r in 1..num_regs {
+        if parent[r] != r as u16 {
+            let mut root = parent[r] as usize;
+            while parent[root] != root as u16 {
+                root = parent[root] as usize;
+            }
+            parent[r] = root as u16;
+        }
     }
 }
 
@@ -2907,5 +3158,397 @@ mod tests {
         chf.merge_small_regions(0, 0, &in_core, u16::MAX);
         // `next_id` saturates at `u16::MAX`, so `max_regions == next_id.saturating_sub(1) == u16::MAX - 1` without panicking.
         assert_eq!(chf.max_regions, u16::MAX - 1);
+    }
+
+    fn build_synthetic_room_chf(
+        dim: usize,
+        pocket_grid: usize,
+        border_size: usize,
+    ) -> CompactHeightfield {
+        let mut cells = Vec::with_capacity(dim * dim);
+        let mut spans = Vec::with_capacity(dim * dim);
+        let wall_period = (dim / 4).max(8);
+        for z in 0..dim {
+            for x in 0..dim {
+                let mut walkable = x > 0 && z > 0 && x + 1 < dim && z + 1 < dim;
+                if (x % wall_period == 0) && (z % wall_period < wall_period - 4) {
+                    walkable = false;
+                }
+                if (z % wall_period == 0) && (x % wall_period < wall_period - 4) {
+                    walkable = false;
+                }
+                if pocket_grid > 0 {
+                    let px = x % pocket_grid;
+                    let pz = z % pocket_grid;
+                    if px == 0 && pz != pocket_grid / 2 {
+                        walkable = false;
+                    }
+                    if pz == 0 && px != pocket_grid / 2 {
+                        walkable = false;
+                    }
+                } else if (x % 11 == 5 || x % 11 == 6) && (z % 13 == 6 || z % 13 == 7) {
+                    walkable = false;
+                }
+                let start = spans.len() as u32;
+                if walkable {
+                    spans.push(CompactSpan {
+                        y: 10,
+                        h: 20,
+                        reg: 0,
+                        area: WALKABLE_AREA,
+                        dist: 0,
+                        con: [NOT_CONNECTED; 4],
+                    });
+                    cells.push(CompactCell {
+                        index: start,
+                        count: 1,
+                    });
+                } else {
+                    cells.push(CompactCell {
+                        index: start,
+                        count: 0,
+                    });
+                }
+            }
+        }
+        for z in 0..dim {
+            for x in 0..dim {
+                let cell = cells[z * dim + x];
+                if cell.count == 0 {
+                    continue;
+                }
+                let sidx = cell.index as usize;
+                for (dir, &(dx, dz)) in DIR_OFFSETS.iter().enumerate() {
+                    let nx = x as isize + dx;
+                    let nz = z as isize + dz;
+                    if nx >= 0 && nz >= 0 && nx < dim as isize && nz < dim as isize {
+                        let ncell = cells[nz as usize * dim + nx as usize];
+                        if ncell.count > 0 {
+                            spans[sidx].con[dir] = ncell.index;
+                        }
+                    }
+                }
+            }
+        }
+        let mut chf = CompactHeightfield {
+            width: dim,
+            depth: dim,
+            bmin: [0.0, 0.0, 0.0],
+            bmax: [dim as f32 * 0.25, 4.0, dim as f32 * 0.25],
+            cell_size: 0.25,
+            cell_height: 0.1,
+            walkable_height: 18,
+            walkable_climb: 4,
+            border_size,
+            max_distance: 0,
+            max_regions: 0,
+            cells,
+            spans,
+        };
+        chf.build_distance_field();
+        chf
+    }
+
+    fn merge_small_regions_oracle(
+        chf: &mut CompactHeightfield,
+        min_area: usize,
+        merge_area: usize,
+        in_core: &[bool],
+    ) {
+        let mut counts: BTreeMap<u16, usize> = BTreeMap::new();
+        let mut neighbors: BTreeMap<u16, BTreeMap<u16, usize>> = BTreeMap::new();
+        loop {
+            counts.clear();
+            neighbors.clear();
+            for (i, s) in chf.spans.iter().enumerate() {
+                if !in_core[i] || s.reg == 0 {
+                    continue;
+                }
+                *counts.entry(s.reg).or_insert(0) += 1;
+                for &nb in &s.con {
+                    if nb == NOT_CONNECTED {
+                        continue;
+                    }
+                    let ns = chf.spans[nb as usize];
+                    if ns.reg != 0 && ns.reg != s.reg && ns.area == s.area {
+                        *neighbors.entry(s.reg).or_default().entry(ns.reg).or_insert(0) += 1;
+                    }
+                }
+            }
+            let mut candidate: Option<(u16, u16)> = None;
+            let mut smallest_sz = usize::MAX;
+            for (&rid, &sz) in &counts {
+                if sz < merge_area
+                    && sz < smallest_sz
+                    && let Some(adj) = neighbors.get(&rid)
+                    && let Some((&target_rid, _)) = adj.iter().max_by_key(|&(&nb_rid, &shared)| {
+                        (shared, counts.get(&nb_rid).copied().unwrap_or(0), nb_rid)
+                    })
+                {
+                    smallest_sz = sz;
+                    candidate = Some((rid, target_rid));
+                }
+            }
+            if let Some((from_reg, to_reg)) = candidate {
+                for s in &mut chf.spans {
+                    if s.reg == from_reg {
+                        s.reg = to_reg;
+                    }
+                }
+            } else {
+                for s in &mut chf.spans {
+                    if s.reg != 0 && counts.get(&s.reg).copied().unwrap_or(0) < min_area {
+                        s.reg = 0;
+                    }
+                }
+                break;
+            }
+        }
+        let mut remap: BTreeMap<u16, u16> = BTreeMap::new();
+        let mut next_id = 1u16;
+        for s in &mut chf.spans {
+            if s.reg != 0 {
+                let mapped = *remap.entry(s.reg).or_insert_with(|| {
+                    let id = next_id;
+                    next_id = next_id.saturating_add(1);
+                    id
+                });
+                s.reg = mapped;
+            }
+        }
+        chf.max_regions = next_id.saturating_sub(1);
+    }
+
+    #[test]
+    fn build_regions_large_tile_determinism_parity_and_multi_area() {
+        for (dim, pockets) in [(64usize, 0usize), (128, 6), (256, 0)] {
+            let base = build_synthetic_room_chf(dim, pockets, 2);
+            let mut a = base.clone();
+            a.build_regions(4, 24);
+            let mut b = base.clone();
+            b.build_regions(4, 24);
+            assert_eq!(a.max_regions, b.max_regions, "determinism dim={dim}");
+            assert_eq!(a.spans, b.spans, "span determinism dim={dim}");
+            assert!(a.max_regions > 0, "expected regions for dim={dim}");
+
+            // Calling build_regions a second time must be idempotent.
+            let mut c = a.clone();
+            c.build_regions(4, 24);
+            assert_eq!(a.max_regions, c.max_regions, "idempotency dim={dim}");
+            assert_eq!(a.spans, c.spans, "idempotency spans dim={dim}");
+
+            // Border spans must stay reg == 0 and all surviving reg ids <= max_regions.
+            for z in 0..dim {
+                for x in 0..dim {
+                    let cell = a.cells[z * dim + x];
+                    let in_border = x < 2 || z < 2 || x >= dim - 2 || z >= dim - 2;
+                    for off in 0..cell.count as usize {
+                        let r = a.spans[cell.index as usize + off].reg;
+                        if in_border {
+                            assert_eq!(r, 0, "border span must stay 0");
+                        } else {
+                            assert!(r <= a.max_regions);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Exact tie-break parity of merge_small_regions against BTreeMap oracle.
+        let mut chf_fast = build_synthetic_room_chf(48, 4, 1);
+        for (idx, s) in chf_fast.spans.iter_mut().enumerate() {
+            s.reg = (idx % 120 + 1) as u16;
+        }
+        let in_core = vec![true; chf_fast.spans.len()];
+        let mut chf_oracle = chf_fast.clone();
+        chf_fast.merge_small_regions(4, 24, &in_core, 120);
+        merge_small_regions_oracle(&mut chf_oracle, 4, 24, &in_core);
+        assert_eq!(chf_fast.max_regions, chf_oracle.max_regions);
+        assert_eq!(chf_fast.spans, chf_oracle.spans);
+
+        // Multi-area isolation: adjacent spans with different walkable areas never share a region.
+        let mut multi = build_synthetic_room_chf(32, 0, 1);
+        for z in 0..32 {
+            for x in 0..32 {
+                let cell = multi.cells[z * 32 + x];
+                if cell.count > 0 && x >= 16 {
+                    multi.spans[cell.index as usize].area = 7;
+                }
+            }
+        }
+        multi.build_regions(2, 16);
+        let mut reg_areas: BTreeMap<u16, u8> = BTreeMap::new();
+        for s in &multi.spans {
+            if s.reg != 0 {
+                if let Some(&prev) = reg_areas.get(&s.reg) {
+                    assert_eq!(prev, s.area, "region {} crossed area boundary", s.reg);
+                } else {
+                    reg_areas.insert(s.reg, s.area);
+                }
+            }
+        }
+        assert!(reg_areas.values().any(|&a| a == WALKABLE_AREA));
+        assert!(reg_areas.values().any(|&a| a == 7));
+    }
+
+    #[test]
+    fn build_regions_degenerate_inputs() {
+        // 1. Zero spans
+        let mut empty = CompactHeightfield {
+            width: 4,
+            depth: 4,
+            bmin: [0.0; 3],
+            bmax: [1.0; 3],
+            cell_size: 0.25,
+            cell_height: 0.1,
+            walkable_height: 4,
+            walkable_climb: 1,
+            border_size: 0,
+            max_distance: 0,
+            max_regions: 99,
+            cells: vec![CompactCell::default(); 16],
+            spans: Vec::new(),
+        };
+        empty.build_regions(1, 4);
+        assert_eq!(empty.max_regions, 0);
+
+        // 2. Single walkable span
+        let mut single = CompactHeightfield {
+            width: 1,
+            depth: 1,
+            bmin: [0.0; 3],
+            bmax: [0.25, 1.0, 0.25],
+            cell_size: 0.25,
+            cell_height: 0.1,
+            walkable_height: 4,
+            walkable_climb: 1,
+            border_size: 0,
+            max_distance: 0,
+            max_regions: 0,
+            cells: vec![CompactCell { index: 0, count: 1 }],
+            spans: vec![CompactSpan {
+                y: 0,
+                h: 10,
+                reg: 0,
+                area: WALKABLE_AREA,
+                dist: 0,
+                con: [NOT_CONNECTED; 4],
+            }],
+        };
+        single.build_regions(1, 4);
+        assert_eq!(single.max_regions, 1);
+        assert_eq!(single.spans[0].reg, 1);
+        single.build_regions(2, 4);
+        assert_eq!(single.max_regions, 0);
+        assert_eq!(single.spans[0].reg, 0);
+
+        // 3. All unwalkable spans
+        let mut unwalkable = build_synthetic_room_chf(16, 0, 0);
+        for s in &mut unwalkable.spans {
+            s.area = NULL_AREA;
+            s.reg = 42;
+        }
+        unwalkable.build_regions(1, 8);
+        assert_eq!(unwalkable.max_regions, 0);
+        assert!(unwalkable.spans.iter().all(|s| s.reg == 0));
+
+        // 4. Checkerboard (isolated 1-span walkable islands)
+        let dim = 64usize;
+        let mut cells = Vec::with_capacity(dim * dim);
+        let mut spans = Vec::new();
+        for z in 0..dim {
+            for x in 0..dim {
+                let start = spans.len() as u32;
+                if (x + z) % 2 == 0 {
+                    spans.push(CompactSpan {
+                        y: 0,
+                        h: 10,
+                        reg: 0,
+                        area: WALKABLE_AREA,
+                        dist: 0,
+                        con: [NOT_CONNECTED; 4],
+                    });
+                    cells.push(CompactCell {
+                        index: start,
+                        count: 1,
+                    });
+                } else {
+                    cells.push(CompactCell {
+                        index: start,
+                        count: 0,
+                    });
+                }
+            }
+        }
+        let mut checker = CompactHeightfield {
+            width: dim,
+            depth: dim,
+            bmin: [0.0; 3],
+            bmax: [16.0, 2.0, 16.0],
+            cell_size: 0.25,
+            cell_height: 0.1,
+            walkable_height: 4,
+            walkable_climb: 1,
+            border_size: 0,
+            max_distance: 0,
+            max_regions: 0,
+            cells,
+            spans,
+        };
+        checker.build_regions(1, 8);
+        assert_eq!(checker.max_regions, (dim * dim / 2) as u16);
+        checker.build_regions(2, 8);
+        assert_eq!(checker.max_regions, 0);
+
+        // 5. Border >= half grid dimension
+        let mut all_border = build_synthetic_room_chf(8, 0, 5);
+        all_border.build_regions(1, 4);
+        assert_eq!(all_border.max_regions, 0);
+        assert!(all_border.spans.iter().all(|s| s.reg == 0));
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_nav_baker_build_regions_w11b() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let cases = [
+            ("64x64_rooms", 64usize, 0usize, 24usize, 50usize),
+            ("128x128_rooms", 128, 0, 24, 25),
+            ("256x256_rooms", 256, 0, 24, 12),
+            ("128x128_pockets_6", 128, 6, 24, 20),
+            ("256x256_pockets_6", 256, 6, 24, 8),
+            ("256x256_pockets_4", 256, 4, 24, 8),
+        ];
+
+        println!("\n=== Wave 11B Final: nav_baker::CompactHeightfield::build_regions ===");
+        for (name, dim, pockets, merge_area, iters) in cases {
+            let base = build_synthetic_room_chf(dim, pockets, 2);
+            let mut w = base.clone();
+            w.build_regions(4, merge_area);
+            black_box(w.max_regions);
+            let mut times = Vec::with_capacity(iters);
+            for _ in 0..iters {
+                let mut c = base.clone();
+                let t0 = Instant::now();
+                black_box(&mut c).build_regions(4, merge_area);
+                times.push(t0.elapsed().as_secs_f64() * 1e6);
+                black_box(c.max_regions);
+            }
+            times.sort_by(f64::total_cmp);
+            let min = times[0];
+            let p50 = times[times.len() / 2];
+            let p99 = times[(times.len() * 99) / 100];
+            println!(
+                "{name:<18} spans={:<6} max_d={:<3} regs={:<4} | min={:8.1}us  p50={:8.1}us  p99={:8.1}us",
+                base.spans.len(),
+                base.max_distance,
+                w.max_regions,
+                min,
+                p50,
+                p99,
+            );
+        }
     }
 }
