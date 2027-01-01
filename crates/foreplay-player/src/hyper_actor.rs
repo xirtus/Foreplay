@@ -161,6 +161,7 @@ pub(crate) struct Rig {
     moving: bool,
     amount: f32,
     fernbank_combat_pose: Option<crate::fernbank_enemies::CombatPoseImpulse>,
+    pub instinct: Option<foreplay_player::instinct_rig::InstinctSlot>,
 }
 
 fn joint<'a>(bytes: &mut Bytes<'a>, i: usize) -> Result<(i32, Mat4, &'a str), String> {
@@ -430,7 +431,14 @@ impl Rig {
             moving: false,
             amount: 0.,
             fernbank_combat_pose: None,
+            instinct: None,
         })
+    }
+
+    /// Opt-in `FpinstRuntime` neural pose driver (`None` preserves Track H parity).
+    #[allow(dead_code)]
+    pub fn set_instinct(&mut self, slot: Option<foreplay_player::instinct_rig::InstinctSlot>) {
+        self.instinct = slot;
     }
 
     #[cfg(test)]
@@ -685,6 +693,13 @@ impl Rig {
                 let j = blend(*w, blend(b.joints[i], c.joints[i], running), self.amount);
                 self.last_pose[i] = blend(self.fade_from[i], j, weight);
             }
+            foreplay_player::instinct_rig::apply_optional_instinct(
+                self.instinct.as_mut(),
+                &self.parents,
+                if snap { 0.0 } else { dt as f32 },
+                snap,
+                &mut self.last_pose,
+            );
         }
         if let Some(gait) = self.layers.as_mut().and_then(|l| l.gaits.as_mut()) {
             let local = Vec3::new(
@@ -924,6 +939,14 @@ impl HyperActor {
         pose: Option<crate::fernbank_enemies::CombatPoseImpulse>,
     ) {
         self.rig.fernbank_combat_pose = pose;
+    }
+    /// Set the optional `FpinstRuntime` neural pose driver (`None` preserves Track H parity).
+    #[allow(dead_code)]
+    pub(crate) fn set_instinct(
+        &mut self,
+        slot: Option<foreplay_player::instinct_rig::InstinctSlot>,
+    ) {
+        self.rig.set_instinct(slot);
     }
     pub(crate) fn new(
         device: &Device,

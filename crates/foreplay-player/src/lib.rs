@@ -21,6 +21,7 @@ pub mod gaussian_spray;
 pub mod hydration;
 pub mod hyper;
 pub mod hyper_play;
+pub mod instinct_rig;
 pub mod living_runtime;
 pub mod megawave_runtime;
 pub mod nanite_metropolis_runtime;
