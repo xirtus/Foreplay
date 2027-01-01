@@ -2044,11 +2044,19 @@ fn map_three_staging_buffers_checked(
         .poll(wgpu::PollType::wait_indefinitely())
         .map_err(|e| SomaHologramGpuError::DevicePoll(format!("{e:?}")));
 
-    // Drain every callback before checking errors so we unmap ONLY buffers whose
-    // `map_async` actually returned `Ok(())` (wgpu-30 Idle-safe unmap guard).
-    let r1 = rx1.recv();
-    let r2 = rx2.recv();
-    let r3 = rx3.recv();
+    // Drain callbacks without blocking when `device.poll` failed (prevents deadlock if a failed
+    // poll never invoked `map_async` callbacks) while still unmapping any buffer that delivered
+    // `Ok(())` (wgpu-30 Idle-safe unmap guard).
+    let recv_or_try = |rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>| {
+        if poll_res.is_ok() {
+            rx.recv()
+        } else {
+            rx.try_recv().map_err(|_| std::sync::mpsc::RecvError)
+        }
+    };
+    let r1 = recv_or_try(rx1);
+    let r2 = recv_or_try(rx2);
+    let r3 = recv_or_try(rx3);
     let m1_ok = matches!(r1, Ok(Ok(())));
     let m2_ok = matches!(r2, Ok(Ok(())));
     let m3_ok = matches!(r3, Ok(Ok(())));
