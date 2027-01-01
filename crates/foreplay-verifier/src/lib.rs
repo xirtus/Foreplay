@@ -238,7 +238,15 @@ pub use wave29_arbor_flora_suites::{
     verify_wave29_arbor_hardware_vram_zero_stall_budget_suite,
     verify_wave29_arbor_visual_flip_and_license_gate_suite,
 };
-pub use zero_alloc_gate::{HotPathBudgetGate, HotPathGateReport};
+pub use parser_fuzzers::{
+    verify_gdscript_vm_hostile_and_differential_suite, verify_threejs_hostile_suite,
+    verify_ts_eval_hostile_and_differential_suite,
+};
+pub use zero_alloc_gate::{
+    AllocationGateVerdict, HeapAllocDelta, HotPathBudgetGate, HotPathGateReport,
+    TimingBudgetVerdict, assert_zero_allocs, is_alloc_counter_installed, measure_heap_allocs,
+    record_heap_alloc, register_alloc_counter,
+};
 
 /// Summary receipt produced by an adversarial verification run (defined in `foreplay-rays-gate`).
 pub use foreplay_rays_gate::VerificationReceipt;

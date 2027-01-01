@@ -16,7 +16,9 @@ use crate::megawave_suites::{
 };
 use crate::parser_fuzzers::{
     verify_archive_pak_hostile_suite, verify_fscn_hostile_suite, verify_gdscript_hostile_suite,
-    verify_replay_frame_codec_suite, verify_stick_calibration_suite, verify_tscn_hostile_suite,
+    verify_gdscript_vm_hostile_and_differential_suite, verify_replay_frame_codec_suite,
+    verify_stick_calibration_suite, verify_threejs_hostile_suite,
+    verify_ts_eval_hostile_and_differential_suite, verify_tscn_hostile_suite,
     verify_wav_codec_hostile_suite,
 };
 use crate::scene_tree_fuzzer::{
@@ -667,6 +669,9 @@ pub fn run_all_adversarial_suites() -> Vec<VerificationReceipt> {
         verify_fscn_hostile_suite(),
         verify_tscn_hostile_suite(),
         verify_gdscript_hostile_suite(),
+        verify_gdscript_vm_hostile_and_differential_suite(),
+        verify_ts_eval_hostile_and_differential_suite(),
+        verify_threejs_hostile_suite(),
         verify_replay_frame_codec_suite(),
         verify_wav_codec_hostile_suite(),
         verify_archive_pak_hostile_suite(),
