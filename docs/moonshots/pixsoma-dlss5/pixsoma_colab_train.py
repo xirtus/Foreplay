@@ -2863,6 +2863,54 @@ if HAS_TORCH:
             "in_range_097_103": bool(0.97 <= min_g and max_g <= 1.03),
         }
 
+    def _rebuild_wgsl_gbuf_torch(raw_hdr: "torch.Tensor") -> "torch.Tensor":
+        """Vectorized PyTorch mirror of WGSL_PIXSOMA_V2_FUSED_TINY 16-ch G-buffer for image-derived EXRs."""
+        raw_c = raw_hdr.clamp(min=0.0, max=F16_MAX_FINITE)
+        luma = (0.2126 * raw_c[:, 0:1] + 0.7152 * raw_c[:, 1:2] + 0.0722 * raw_c[:, 2:3]).clamp(min=0.0)
+        log_luma = torch.log1p(luma)
+        gx = torch.zeros_like(log_luma)
+        if log_luma.shape[3] > 1:
+            gx[:, :, :, 0] = log_luma[:, :, :, 1] - log_luma[:, :, :, 0]
+            gx[:, :, :, -1] = log_luma[:, :, :, -1] - log_luma[:, :, :, -2]
+            if log_luma.shape[3] > 2:
+                gx[:, :, :, 1:-1] = 0.5 * (log_luma[:, :, :, 2:] - log_luma[:, :, :, :-2])
+        gy = torch.zeros_like(log_luma)
+        if log_luma.shape[2] > 1:
+            gy[:, :, 0, :] = log_luma[:, :, 1, :] - log_luma[:, :, 0, :]
+            gy[:, :, -1, :] = log_luma[:, :, -1, :] - log_luma[:, :, -2, :]
+            if log_luma.shape[2] > 2:
+                gy[:, :, 1:-1, :] = 0.5 * (log_luma[:, :, 2:, :] - log_luma[:, :, :-2, :])
+        nz = torch.ones_like(log_luma)
+        nlen = torch.sqrt(gx * gx + gy * gy + nz * nz) + 1e-6
+        depth_m = (100.0 / (1.0 + luma)).clamp(min=0.5, max=100.0)
+        depth_norm = (depth_m * 0.01).clamp(min=0.0, max=1.0)
+        rough = torch.full_like(log_luma, 8.0 / 15.0)
+        albedo = (raw_c / luma.clamp(min=0.05)).clamp(min=0.0, max=2.0)
+        zeros = torch.zeros_like(log_luma)
+        return torch.cat(
+            [
+                torch.log1p(raw_c),
+                -gx / nlen,
+                -gy / nlen,
+                nz / nlen,
+                depth_norm,
+                rough,
+                albedo,
+                zeros,
+                zeros,
+                log_luma,
+                zeros,
+                zeros,
+            ],
+            dim=1,
+        )
+
+    def charbonnier_log1p_loss(
+        pred_log: "torch.Tensor", tgt_log: "torch.Tensor", eps: float = 1e-3
+    ) -> "torch.Tensor":
+        diff = pred_log - tgt_log
+        return torch.sqrt(diff * diff + eps * eps).mean()
+
     def train_torch_model(
         model: PixSomaTinyTorch,
         train_seqs: List[List[Dict[str, Any]]],
@@ -2876,9 +2924,17 @@ if HAS_TORCH:
         arch: str = "full",
         log_mse_weight: float = 0.5,
         l1_weight: float = 1.0,
+        charbonnier_weight: float = 0.0,
+        charbonnier_eps: float = 1e-3,
         psnr_loss_weight: float = 0.0,
+        ssim_weight: float = 0.2,
+        sobel_weight: float = 0.1,
+        sigreg_weight: float = 0.05,
+        temp_weight: float = 0.1,
         gray_anchor_weight: float = 0.25,
         dynamic_noise_scale: float = 0.0,
+        rebuild_gbuf_on_renoise: bool = False,
+        swa_frac: float = 0.0,
         crop_size: int = 0,
         random_flip: bool = False,
         bptt: bool = False,
@@ -3029,15 +3085,18 @@ if HAS_TORCH:
                 if dynamic_noise_scale > 0.0:
                     r_t = _synthesize_zero_bias_active_noise_torch(t_t, dynamic_noise_scale)
                     if arch == "fused-tiny":
-                        raw_c = r_t.clamp(min=0.0, max=F16_MAX_FINITE)
-                        luma = (
-                            0.2126 * raw_c[:, 0:1]
-                            + 0.7152 * raw_c[:, 1:2]
-                            + 0.0722 * raw_c[:, 2:3]
-                        ).clamp(min=0.0)
-                        g_t = g_t.clone()
-                        g_t[:, 0:3] = torch.log1p(raw_c)
-                        g_t[:, 13:14] = torch.log1p(luma)
+                        if rebuild_gbuf_on_renoise:
+                            g_t = _rebuild_wgsl_gbuf_torch(r_t)
+                        else:
+                            raw_c = r_t.clamp(min=0.0, max=F16_MAX_FINITE)
+                            luma = (
+                                0.2126 * raw_c[:, 0:1]
+                                + 0.7152 * raw_c[:, 1:2]
+                                + 0.0722 * raw_c[:, 2:3]
+                            ).clamp(min=0.0)
+                            g_t = g_t.clone()
+                            g_t[:, 0:3] = torch.log1p(raw_c)
+                            g_t[:, 13:14] = torch.log1p(luma)
                     else:
                         g_t = g_t.clone()
                         g_t[:, 0:3] = torch.log1p(r_t * 0.85)
@@ -3053,21 +3112,26 @@ if HAS_TORCH:
                 )
                 pred_log = torch.log1p(pred_hdr.clamp(min=0.0))
                 tgt_log = torch.log1p(t_t.clamp(min=0.0))
-                l1_hdr = F.l1_loss(pred_log, tgt_log)
+                l1_hdr = F.l1_loss(pred_log, tgt_log) if l1_weight > 0.0 else torch.tensor(0.0, device=device)
+                l_charb = (
+                    charbonnier_log1p_loss(pred_log, tgt_log, eps=charbonnier_eps)
+                    if charbonnier_weight > 0.0
+                    else torch.tensor(0.0, device=device)
+                )
                 l_mse = F.mse_loss(pred_log, tgt_log)
                 l_psnr = (
                     torch.log(l_mse + 1e-6)
                     if psnr_loss_weight > 0.0
                     else torch.tensor(0.0, device=device)
                 )
-                l_ssim = ssim_loss_approx(pred_log, tgt_log)
-                l_sobel = sobel_edge_lock_loss(pred_log, tgt_log)
+                l_ssim = ssim_loss_approx(pred_log, tgt_log) if ssim_weight > 0.0 else torch.tensor(0.0, device=device)
+                l_sobel = sobel_edge_lock_loss(pred_log, tgt_log) if sobel_weight > 0.0 else torch.tensor(0.0, device=device)
                 l_text = text_region_lock_loss(pred_hdr, r_t, tm)
                 l_landmark = landmark_identity_lock_loss(pred_hdr, r_t, lm)
-                l_sig = ep_sigreg_loss(next_feat)
+                l_sig = ep_sigreg_loss(next_feat) if sigreg_weight > 0.0 else torch.tensor(0.0, device=device)
                 l_temp = (
                     F.l1_loss(pred_log, prev_pred_log.detach())
-                    if prev_pred_log is not None
+                    if (prev_pred_log is not None and temp_weight > 0.0)
                     else torch.tensor(0.0, device=device)
                 )
                 l_teach = torch.tensor(0.0, device=device)
@@ -3079,19 +3143,24 @@ if HAS_TORCH:
                     l_teach = F.l1_loss(pred_delta, target_delta)
                 seq_loss = seq_loss + (
                     l1_weight * l1_hdr
+                    + charbonnier_weight * l_charb
                     + log_mse_weight * l_mse
                     + psnr_loss_weight * l_psnr
-                    + 0.2 * l_ssim
-                    + 0.1 * l_sobel
+                    + ssim_weight * l_ssim
+                    + sobel_weight * l_sobel
                     + 0.5 * l_text
                     + 0.25 * l_landmark
-                    + 0.05 * l_sig
-                    + 0.1 * l_temp
+                    + sigreg_weight * l_sig
+                    + temp_weight * l_temp
                     + teacher_weight * l_teach
                 )
                 prev_feat = next_feat if bptt else next_feat.detach()
                 prev_pred_log = pred_log
             return seq_loss / max(1, len(batched_frames))
+
+        swa_start = int(epochs * (1.0 - max(0.0, min(1.0, float(swa_frac))))) if swa_frac > 0.0 else epochs + 1
+        swa_accum: Optional[Dict[str, "torch.Tensor"]] = None
+        swa_count = 0
 
         for ep in range(epochs):
             ep_rng = random.Random(seed + ep * 1009)
@@ -3191,6 +3260,18 @@ if HAS_TORCH:
                     opt.step()
             sched.step()
             last_loss_t = ep_loss_t / max(1, steps)
+            if ep >= swa_start:
+                with torch.no_grad():
+                    if swa_accum is None:
+                        swa_accum = {k: v.detach().clone().float() for k, v in model.state_dict().items()}
+                    else:
+                        for k, v in model.state_dict().items():
+                            swa_accum[k].add_(v.detach().float())
+                    swa_count += 1
+        if swa_accum is not None and swa_count > 0:
+            with torch.no_grad():
+                sd = model.state_dict()
+                model.load_state_dict({k: (v / float(swa_count)).to(dtype=sd[k].dtype) for k, v in swa_accum.items()})
         return float(last_loss_t.detach().cpu())
 
 
@@ -3753,9 +3834,17 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
             arch=args.arch,
             log_mse_weight=args.log_mse_weight,
             l1_weight=args.l1_weight,
+            charbonnier_weight=args.charbonnier_weight,
+            charbonnier_eps=args.charbonnier_eps,
             psnr_loss_weight=args.psnr_loss_weight,
+            ssim_weight=args.ssim_weight,
+            sobel_weight=args.sobel_weight,
+            sigreg_weight=args.sigreg_weight,
+            temp_weight=args.temp_weight,
             gray_anchor_weight=args.gray_anchor_weight,
             dynamic_noise_scale=args.dynamic_noise_scale,
+            rebuild_gbuf_on_renoise=args.rebuild_gbuf_on_renoise,
+            swa_frac=args.swa_frac,
             crop_size=args.crop_size,
             random_flip=args.random_flip,
             bptt=args.bptt,
@@ -4130,9 +4219,17 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--teacher-weight", type=float, default=0.25, help="Loss weight for B8 edge-locked teacher residual")
     p.add_argument("--log-mse-weight", type=float, default=0.5, help="Weight on log1p MSE loss aligning directly with B1 PSNR")
     p.add_argument("--l1-weight", type=float, default=1.0, help="Weight on log1p L1 loss")
+    p.add_argument("--charbonnier-weight", type=float, default=0.0, help="Weight on smooth firefly-robust Charbonnier-log1p loss")
+    p.add_argument("--charbonnier-eps", type=float, default=1e-3, help="Epsilon for Charbonnier-log1p loss")
     p.add_argument("--psnr-loss-weight", type=float, default=0.0, help="Optional weight on log(MSE(log1p) + 1e-6) PSNR-aligned loss")
+    p.add_argument("--ssim-weight", type=float, default=0.2, help="Weight on 3x3 SSIM loss approximation")
+    p.add_argument("--sobel-weight", type=float, default=0.1, help="Weight on Sobel edge lock loss")
+    p.add_argument("--sigreg-weight", type=float, default=0.05, help="Weight on Epps-Pulley SIGReg temporal feature regularizer")
+    p.add_argument("--temp-weight", type=float, default=0.1, help="Weight on temporal consistency L1 loss")
     p.add_argument("--gray-anchor-weight", type=float, default=0.25, help="Gentle neutral-gray exposure anchor loss weight (keeps gain in [0.97, 1.03])")
     p.add_argument("--dynamic-noise-scale", type=float, default=0.0, help="If >0, apply on-the-fly zero-bias active-pixel-only heteroscedastic re-noising each epoch")
+    p.add_argument("--rebuild-gbuf-on-renoise", action="store_true", help="Rebuild image-derived 16-ch WGSL G-buffer from re-noised raw_hdr (prevents frame-0 proxy leakage on OpenEXR datasets)")
+    p.add_argument("--swa-frac", type=float, default=0.0, help="If >0 (e.g. 0.25), apply Stochastic Weight Averaging over the final fraction of epochs")
     p.add_argument("--crop-size", type=int, default=0, help="If >0, random spatial crop size per sequence per epoch")
     p.add_argument("--random-flip", action="store_true", help="Enable normal-preserving random H/V flips per sequence per epoch")
     p.add_argument("--bptt", action="store_true", help="Backpropagate temporal state through sequence frames instead of detaching")
