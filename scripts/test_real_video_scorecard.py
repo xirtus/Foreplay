@@ -322,8 +322,10 @@ class RealVideoScorecardTests(unittest.TestCase):
         self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
         data = json.loads(json_out.read_text(encoding="utf-8"))
         self.assertTrue(data["passed"])
-        self.assertEqual(len(data["gates"]), 9)
+        self.assertEqual(len(data["gates"]), 10)
         self.assertIn("Real-Video Scorecard", md_out.read_text(encoding="utf-8"))
+        gate10 = next(g for g in data["gates"] if g["id"] == 10)
+        self.assertEqual(gate10["status"], "SKIP")
 
         b_drift = np.full((20, 20, 3), 100, dtype=np.uint8)
         b_drift[5, 5, 0] = 105
@@ -335,6 +337,80 @@ class RealVideoScorecardTests(unittest.TestCase):
             "--enforce-gates",
         )
         self.assertEqual(res_fail.returncode, 1)
+
+    def test_st2084_pq_oetf_reference_points(self) -> None:
+        self.assertEqual(rvs.st2084_pq_oetf(0.0), 0.0)
+        self.assertEqual(rvs.st2084_pq_oetf(-5.0), 0.0)
+        self.assertEqual(rvs.st2084_pq_oetf(float("nan")), 0.0)
+        self.assertAlmostEqual(rvs.st2084_pq_oetf(100.0), 0.50807842, places=5)
+        self.assertAlmostEqual(rvs.st2084_pq_oetf(1000.0), 0.75182710, places=5)
+        self.assertAlmostEqual(rvs.st2084_pq_oetf(10000.0), 1.0, places=6)
+        self.assertAlmostEqual(rvs.st2084_pq_oetf(20000.0), 1.0, places=6)
+
+    def test_gate10_hdr_pq_headroom_pfm_and_diffuse_white_scaling(self) -> None:
+        # Linear HDR scene with diffuse snow ~0.85 and real super-white sun glint at 8.0x (800 nits @ 100-nit DW).
+        hdr = np.full((32, 32, 3), 0.85, dtype=np.float32)
+        hdr[16, 16] = [8.0, 7.6, 7.0]
+        pfm_path = _save_pfm(self.tmp / "hdr_glint.pfm", hdr)
+
+        rep_100 = rvs.evaluate_scorecard(seq_paths=[pfm_path], diffuse_white_nits=100.0)
+        hh = rep_100["metrics"]["hdr_headroom"]
+        self.assertEqual(hh["status"], "OK")
+        self.assertTrue(hh["is_linear_hdr"])
+        self.assertAlmostEqual(hh["peak_linear"], 8.0, places=4)
+        self.assertAlmostEqual(hh["peak_nits"], 800.0, places=3)
+        self.assertAlmostEqual(hh["pq_headroom_stops"], 3.0, places=4)
+        self.assertGreater(hh["pq_headroom_above_diffuse"], 0.20)
+        self.assertGreater(hh["super_white_frac"], 0.0)
+        gate10 = next(g for g in rep_100["gates"] if g["id"] == 10)
+        self.assertEqual(gate10["status"], "PASS")
+
+        # Configurable --diffuse-white-nits=203 scales peak_nits cleanly (8.0 * 203 = 1624 nits).
+        rep_203 = rvs.evaluate_scorecard(seq_paths=[pfm_path], diffuse_white_nits=203.0)
+        self.assertAlmostEqual(rep_203["metrics"]["hdr_headroom"]["peak_nits"], 1624.0, places=2)
+        self.assertAlmostEqual(rep_203["metrics"]["hdr_headroom"]["pq_headroom_stops"], 3.0, places=4)
+
+        # Flat HDR frame with no super-white headroom (0.85 * 100 = 85 nits < 150 nits) fails Gate 10.
+        flat_hdr = np.full((24, 24, 3), 0.85, dtype=np.float32)
+        flat_pfm = _save_pfm(self.tmp / "hdr_flat.pfm", flat_hdr)
+        rep_low = rvs.evaluate_scorecard(seq_paths=[flat_pfm], diffuse_white_nits=100.0)
+        self.assertEqual(next(g for g in rep_low["gates"] if g["id"] == 10)["status"], "FAIL")
+
+        # Runaway HDR blowout > 10,000 nits (150.0 * 100 = 15,000 nits) fails Gate 10.
+        blow_hdr = np.full((24, 24, 3), 0.5, dtype=np.float32)
+        blow_hdr[10, 10] = [150.0, 150.0, 150.0]
+        blow_pfm = _save_pfm(self.tmp / "hdr_blow.pfm", blow_hdr)
+        rep_hi = rvs.evaluate_scorecard(seq_paths=[blow_pfm], diffuse_white_nits=100.0)
+        self.assertGreater(rep_hi["metrics"]["hdr_headroom"]["clipped_above_10000_nits_frac"], 0.0)
+        self.assertEqual(next(g for g in rep_hi["gates"] if g["id"] == 10)["status"], "FAIL")
+
+    def test_linear_hdr_starburst_vs_sdr_tonemapped_mode(self) -> None:
+        # Linear HDR with super-white glint core and optical starburst diffraction tail.
+        hdr = np.full((48, 48, 3), 0.35, dtype=np.float32)
+        hdr[24, 24] = [12.0, 11.5, 10.8]
+        for k in range(2, 7):
+            hdr[24, 24 + k] = 0.70
+            hdr[24, 24 - k] = 0.70
+            hdr[24 + k, 24] = 0.70
+            hdr[24 - k, 24] = 0.70
+        pfm = _save_pfm(self.tmp / "hdr_sb.pfm", hdr)
+        rep_hdr = rvs.evaluate_scorecard(seq_paths=[pfm], diffuse_white_nits=100.0)
+        sb_hdr = rep_hdr["metrics"]["starburst"]
+        self.assertEqual(sb_hdr["mode"], "linear_hdr")
+        self.assertTrue(sb_hdr["hdr_linear_measured"])
+        self.assertAlmostEqual(sb_hdr["linear_super_white_peak"], 12.0, places=3)
+        self.assertGreater(sb_hdr["linear_tail_p95_nits"], 10.0)
+        self.assertGreater(sb_hdr["starburst_energy"], 0.5)
+
+        # SDR PNG marks sdr_tonemapped mode explicitly.
+        sdr = _save_png(self.tmp / "sdr_sb.png", np.full((32, 32, 3), 120, dtype=np.uint8))
+        rep_sdr = rvs.evaluate_scorecard(seq_paths=[sdr])
+        self.assertEqual(rep_sdr["metrics"]["starburst"]["mode"], "sdr_tonemapped")
+        self.assertFalse(rep_sdr["metrics"]["starburst"]["hdr_linear_measured"])
+
+        # CLI rejects non-positive --diffuse-white-nits cleanly.
+        res_bad = self._run_cli("--frames", str(pfm), "--diffuse-white-nits", "0")
+        self.assertEqual(res_bad.returncode, 2)
 
 
 if __name__ == "__main__":

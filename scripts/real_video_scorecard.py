@@ -29,6 +29,15 @@ SUPPORTED_EXTS = IMAGE_EXTS | ARRAY_EXTS
 
 EPS = 1e-6
 BUDGET_60FPS_MS = 16.67
+DEFAULT_DIFFUSE_WHITE_NITS = 100.0
+
+# SMPTE ST.2084 (ITU-R BT.2100) Perceptual Quantizer OETF constants.
+PQ_M1 = 2610.0 / 16384.0
+PQ_M2 = 2523.0 / 32.0
+PQ_C1 = 3424.0 / 4096.0
+PQ_C2 = 2413.0 / 128.0
+PQ_C3 = 2392.0 / 128.0
+PQ_PEAK_NITS = 10000.0
 
 DEFAULT_THRESHOLDS: dict[str, Any] = {
     "max_flicker_rms": 0.05,
@@ -44,6 +53,8 @@ DEFAULT_THRESHOLDS: dict[str, Any] = {
     "max_ui_drift_lsb": 0.0,
     "max_non_finite_count": 0,
     "max_gpu_ms_p99": BUDGET_60FPS_MS,
+    "min_hdr_peak_nits": 150.0,
+    "max_hdr_peak_nits": PQ_PEAK_NITS,
 }
 
 
@@ -595,15 +606,31 @@ def compute_halo(frames: Sequence[LoadedFrame]) -> dict[str, Any]:
     }
 
 
-def _frame_starburst_energy(rgb: np.ndarray) -> tuple[float, float, int]:
+def st2084_pq_oetf(nits: float) -> float:
+    """SMPTE ST.2084 / ITU-R BT.2100 PQ OETF mapping absolute luminance [0, 10000] nits -> [0, 1]."""
+    if not math.isfinite(nits) or nits <= 0.0:
+        return 0.0
+    y = min(nits, PQ_PEAK_NITS) / PQ_PEAK_NITS
+    ym1 = y ** PQ_M1
+    return float(((PQ_C1 + PQ_C2 * ym1) / (1.0 + PQ_C3 * ym1)) ** PQ_M2)
+
+
+def _frame_starburst_energy(
+    rgb: np.ndarray,
+    *,
+    is_float: bool = False,
+    diffuse_white_nits: float = DEFAULT_DIFFUSE_WHITE_NITS,
+) -> tuple[float, float, int, bool, float, float]:
     luma = _luminance(rgb)
+    max_rgb = np.max(rgb, axis=-1)
     h, w = luma.shape
     max_l = float(np.max(luma))
-    is_hdr = max_l > 1.05
+    max_c = float(np.max(max_rgb))
+    is_hdr = (is_float and max_c > 1.05) or (max_l > 1.05)
     diffuse_floor = max(float(np.median(luma)), 1e-4)
 
     if is_hdr:
-        super_white_mask = luma > 1.05
+        super_white_mask = (luma > 1.05) | (max_rgb > 1.05)
         core = super_white_mask
     else:
         super_white_mask = luma >= 0.92
@@ -617,35 +644,116 @@ def _frame_starburst_energy(rgb: np.ndarray) -> tuple[float, float, int]:
 
     sw_frac = float(np.mean(super_white_mask))
     core_count = int(np.count_nonzero(core))
+    sw_peak = float(np.max(max_rgb[super_white_mask])) if core_count > 0 else 0.0
     if core_count == 0 or core_count >= int(0.5 * luma.size):
-        return 0.0, sw_frac, core_count
+        return 0.0, sw_frac, core_count, is_hdr, sw_peak, 0.0
 
     tail_outer = _dilate_mask(core, radius=min(8, max(2, min(h, w) // 3)))
     tail_inner = _dilate_mask(core, radius=1)
     tail_ring = tail_outer & (~tail_inner)
     if not np.any(tail_ring):
-        return 0.0, sw_frac, core_count
+        return 0.0, sw_frac, core_count, is_hdr, sw_peak, 0.0
 
     excess = np.maximum(0.0, luma[tail_ring] - diffuse_floor)
     # p95 preserves sparse directional diffraction spikes that area-mean dilutes.
-    energy = float(np.percentile(excess, 95) / diffuse_floor)
-    return energy, sw_frac, core_count
+    p95_excess = float(np.percentile(excess, 95))
+    energy = float(p95_excess / diffuse_floor)
+    tail_nits = p95_excess * diffuse_white_nits if is_hdr else 0.0
+    return energy, sw_frac, core_count, is_hdr, sw_peak, tail_nits
 
 
-def compute_starburst(frames: Sequence[LoadedFrame]) -> dict[str, Any]:
+def compute_starburst(
+    frames: Sequence[LoadedFrame],
+    *,
+    diffuse_white_nits: float = DEFAULT_DIFFUSE_WHITE_NITS,
+) -> dict[str, Any]:
     energies: list[float] = []
     sw_fracs: list[float] = []
     cores: list[int] = []
+    hdr_flags: list[bool] = []
+    sw_peaks: list[float] = []
+    tail_nits_vals: list[float] = []
     for f in frames:
-        e, sw, cc = _frame_starburst_energy(f.rgb)
+        e, sw, cc, is_hdr, sw_pk, t_nits = _frame_starburst_energy(
+            f.rgb, is_float=f.is_float, diffuse_white_nits=diffuse_white_nits
+        )
         energies.append(e)
         sw_fracs.append(sw)
         cores.append(cc)
+        hdr_flags.append(is_hdr)
+        sw_peaks.append(sw_pk)
+        tail_nits_vals.append(t_nits)
+    any_linear_hdr = any(hdr_flags)
     return {
+        "mode": "linear_hdr" if any_linear_hdr else "sdr_tonemapped",
+        "hdr_linear_measured": any_linear_hdr,
         "starburst_energy": float(np.mean(energies)),
         "starburst_energy_max": float(np.max(energies)),
         "super_white_frac": float(np.mean(sw_fracs)),
         "glint_core_pixels_mean": float(np.mean(cores)),
+        "linear_super_white_peak": float(np.max(sw_peaks)),
+        "linear_tail_p95_nits": float(np.mean(tail_nits_vals)),
+    }
+
+
+def compute_hdr_headroom(
+    frames: Sequence[LoadedFrame],
+    *,
+    diffuse_white_nits: float = DEFAULT_DIFFUSE_WHITE_NITS,
+) -> dict[str, Any]:
+    """Compute linear HDR peak_nits and SMPTE ST.2084 PQ headroom above diffuse white."""
+    float_frames = [f for f in frames if f.is_float]
+    pq_diffuse = st2084_pq_oetf(diffuse_white_nits)
+    if not float_frames:
+        peak_lin = max(float(np.max(np.maximum(f.rgb, 0.0))) for f in frames)
+        peak_nits = peak_lin * diffuse_white_nits
+        pq_peak = st2084_pq_oetf(peak_nits)
+        return {
+            "status": "SKIP",
+            "is_linear_hdr": False,
+            "diffuse_white_nits": float(diffuse_white_nits),
+            "peak_linear": peak_lin,
+            "peak_nits": peak_nits,
+            "p999_nits": peak_nits,
+            "pq_diffuse": pq_diffuse,
+            "pq_peak": pq_peak,
+            "pq_headroom_above_diffuse": max(0.0, pq_peak - pq_diffuse),
+            "pq_headroom_stops": math.log2(max(peak_nits, diffuse_white_nits) / diffuse_white_nits),
+            "super_white_frac": 0.0,
+            "clipped_above_10000_nits_frac": 0.0,
+            "note": "sdr_tonemapped_input",
+        }
+
+    peak_lins: list[float] = []
+    p999_nits_vals: list[float] = []
+    sw_fracs: list[float] = []
+    clip_fracs: list[float] = []
+    for f in float_frames:
+        pos = np.maximum(f.rgb, 0.0)
+        max_rgb = np.max(pos, axis=-1)
+        peak_lins.append(float(np.max(max_rgb)))
+        p999_nits_vals.append(float(np.percentile(max_rgb, 99.9)) * diffuse_white_nits)
+        sw_fracs.append(float(np.mean(max_rgb > 1.05)))
+        clip_fracs.append(float(np.mean((max_rgb * diffuse_white_nits) > PQ_PEAK_NITS)))
+
+    peak_linear = max(peak_lins)
+    peak_nits = peak_linear * diffuse_white_nits
+    pq_peak = st2084_pq_oetf(peak_nits)
+    stops = math.log2(max(peak_nits, diffuse_white_nits) / diffuse_white_nits)
+    return {
+        "status": "OK",
+        "is_linear_hdr": True,
+        "diffuse_white_nits": float(diffuse_white_nits),
+        "peak_linear": peak_linear,
+        "peak_nits": peak_nits,
+        "p999_nits": float(np.mean(p999_nits_vals)),
+        "pq_diffuse": pq_diffuse,
+        "pq_peak": pq_peak,
+        "pq_headroom_above_diffuse": max(0.0, pq_peak - pq_diffuse),
+        "pq_headroom_stops": stops,
+        "super_white_frac": float(np.mean(sw_fracs)),
+        "clipped_above_10000_nits_frac": max(clip_fracs),
+        "note": "linear_float_hdr",
     }
 
 
@@ -952,13 +1060,16 @@ def _evaluate_gates(metrics: dict[str, Any], thresholds: Mapping[str, Any]) -> l
     )
 
     sb = metrics["starburst"]
+    sb_note = f"sw={sb['super_white_frac']:.4f} mode={sb['mode']}"
+    if sb.get("hdr_linear_measured"):
+        sb_note += f" pk={sb['linear_super_white_peak']:.2f}x"
     _add(
         5,
         "starburst_energy",
         f"{sb['starburst_energy']:.4f}",
         f"<={thresholds['max_starburst_energy']}",
         sb["starburst_energy"] <= thresholds["max_starburst_energy"],
-        f"sw={sb['super_white_frac']:.4f}",
+        sb_note,
     )
 
     br = metrics["color_br"]
@@ -1020,6 +1131,29 @@ def _evaluate_gates(metrics: dict[str, Any], thresholds: Mapping[str, Any]) -> l
             f"n={gp['samples']}",
         )
 
+    hdr = metrics.get("hdr_headroom")
+    if hdr is None or hdr["status"] == "SKIP":
+        _add(
+            10,
+            "hdr_pq_headroom",
+            "N/A",
+            f"[{thresholds['min_hdr_peak_nits']:.0f}, {thresholds['max_hdr_peak_nits']:.0f}]nits",
+            None,
+            "sdr_tonemapped_input",
+        )
+    else:
+        ok_hdr = (
+            thresholds["min_hdr_peak_nits"] <= hdr["peak_nits"] <= thresholds["max_hdr_peak_nits"]
+        )
+        _add(
+            10,
+            "hdr_pq_headroom",
+            f"{hdr['peak_nits']:.1f}nits (PQ={hdr['pq_peak']:.3f}, +{hdr['pq_headroom_stops']:.2f}EV)",
+            f"[{thresholds['min_hdr_peak_nits']:.0f}, {thresholds['max_hdr_peak_nits']:.0f}]nits",
+            ok_hdr,
+            f"sw={hdr['super_white_frac']:.4f} dw={hdr['diffuse_white_nits']:.0f}nit",
+        )
+
     return gates
 
 
@@ -1032,7 +1166,10 @@ def evaluate_scorecard(
     ui_mask_path: Path | None = None,
     timings_json: Path | None = None,
     thresholds: Mapping[str, Any] | None = None,
+    diffuse_white_nits: float = DEFAULT_DIFFUSE_WHITE_NITS,
 ) -> dict[str, Any]:
+    if not math.isfinite(diffuse_white_nits) or diffuse_white_nits <= 0.0:
+        raise ValueError(f"--diffuse-white-nits must be finite and > 0, got {diffuse_white_nits!r}")
     merged_thresholds = dict(DEFAULT_THRESHOLDS)
     if thresholds:
         merged_thresholds.update(thresholds)
@@ -1081,22 +1218,24 @@ def evaluate_scorecard(
         "ghost_err": compute_ghost_err(target_frames, ref_frame=ref_frame, before_frames=compare_before),
         "luma_stability": compute_luma_stability(target_frames, compare_before),
         "halo": compute_halo(target_frames),
-        "starburst": compute_starburst(target_frames),
+        "starburst": compute_starburst(target_frames, diffuse_white_nits=diffuse_white_nits),
         "color_br": compute_br_ratios(target_frames),
         "ui_drift": compute_ui_drift(
             target_frames, ui_mask=ui_mask, ref_frame=ref_frame, before_frames=compare_before
         ),
         "non_finite": compute_non_finite(all_frames),
         "gpu_ms": compute_gpu_timings(timings_json),
+        "hdr_headroom": compute_hdr_headroom(target_frames, diffuse_white_nits=diffuse_white_nits),
     }
 
     before_summary: dict[str, Any] | None = None
     if compare_before is not None:
         before_summary = {
             "halo": compute_halo(compare_before),
-            "starburst": compute_starburst(compare_before),
+            "starburst": compute_starburst(compare_before, diffuse_white_nits=diffuse_white_nits),
             "color_br": compute_br_ratios(compare_before),
             "luma_mean": float(np.mean([float(np.mean(_luminance(f.rgb))) for f in compare_before])),
+            "hdr_headroom": compute_hdr_headroom(compare_before, diffuse_white_nits=diffuse_white_nits),
         }
 
     gates = _evaluate_gates(metrics, merged_thresholds)
@@ -1181,6 +1320,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ui-mask", type=Path, help="Optional mask image or .npy marking UI pixels")
     p.add_argument("--timings-json", type=Path, help="Optional JSON file with GPU frame timings")
     p.add_argument("--thresholds-json", type=Path, help="Optional JSON overrides for gate thresholds")
+    p.add_argument(
+        "--diffuse-white-nits",
+        type=float,
+        default=DEFAULT_DIFFUSE_WHITE_NITS,
+        help=f"Absolute luminance (nits) of linear 1.0 diffuse white for HDR10 ST.2084 PQ metrics (default: {DEFAULT_DIFFUSE_WHITE_NITS:.0f})",
+    )
     p.add_argument("--json-out", type=Path, help="Write JSON report to path")
     p.add_argument("--md-out", type=Path, help="Write Markdown report to path")
     p.add_argument(
@@ -1225,6 +1370,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ui_mask_path=args.ui_mask,
             timings_json=args.timings_json,
             thresholds=thresholds,
+            diffuse_white_nits=args.diffuse_white_nits,
         )
     except (FileNotFoundError, ValueError, json.JSONDecodeError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
