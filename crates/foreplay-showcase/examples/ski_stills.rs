@@ -3997,6 +3997,7 @@ fn snowfall(s: &mut Set, camera: &Camera, rate: f32, t: f32) {
     let (most, falls) = (3.8e3 * rate.powf(-0.87), 2.55 * rate.powf(-0.48));
     const SMALL: f32 = 0.35;
     let count = (most / falls * (-falls * SMALL).exp() * BOX.powi(3)) as usize;
+    let ahead = (camera.target - camera.eye).normalize();
     let roll = |i: usize, k: u32| {
         let mut x = (i as u32).wrapping_mul(0x9E37_79B9) ^ k.wrapping_mul(0x85EB_CA6B);
         x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
