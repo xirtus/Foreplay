@@ -42,7 +42,7 @@ pub use glb::{
     GlbAlphaMode, GlbAnimationClip, GlbAnimationProperty, GlbAnimationTrack, GlbInterpolation,
     GlbLoadError, GlbMaterial, GlbMesh, GlbNode, GlbPrimitive, GlbPrimitiveMode, GlbScene, GlbSkin,
     GlbTrackValues, LoadedGlbAsset, load_glb_or_gltf_bytes, parse_glb_from_slice_checked,
-    parse_gltf_from_slice_checked,
+    parse_gltf_from_slice_checked, validate_glb_framing,
 };
 pub use mannequins::*;
 pub use mod_vfs::{
