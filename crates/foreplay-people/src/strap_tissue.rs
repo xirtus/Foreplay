@@ -14,6 +14,7 @@
 //! Every step runs on fixed-size stack arrays with zero heap allocations,
 //! substepped at `<= 2 ms` via semi-implicit Euler integration.
 
+use crate::body_shape::BodyArea;
 use bevy_math::Vec3;
 use std::f32::consts::PI;
 
@@ -150,6 +151,61 @@ impl StrapTissueParams {
         self.softness = softness;
         self.damping_scale = damping_scale;
         self
+    }
+
+    /// Derives adult soft-tissue parameters from a [`crate::PersonRecipe`],
+    /// mapping `sex`, `body_fat`, `body` bust/chest sliders, and `mass_kg`
+    /// onto a validated tissue volume in `100.0..=984.55` mL.
+    #[must_use]
+    pub fn from_person_recipe(
+        recipe: &crate::PersonRecipe,
+        regime: SupportRegime,
+        side: TissueSide,
+    ) -> Self {
+        let sex = if recipe.sex.is_finite() {
+            recipe.sex.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let female = 1.0 - sex;
+        let body_fat = if recipe.body_fat.is_finite() {
+            recipe.body_fat.clamp(0.04, 0.55)
+        } else {
+            0.22
+        };
+        let height_m = if recipe.height_m.is_finite() && recipe.height_m > 0.0 {
+            recipe.height_m.clamp(1.30, 2.20)
+        } else {
+            1.70
+        };
+        let ref_mass_kg = 22.5 * height_m * height_m;
+        let mass_factor = match recipe.mass_kg {
+            Some(m) if m.is_finite() && m > 0.0 => (m / ref_mass_kg)
+                .clamp(0.55, 2.4)
+                .powf(0.45)
+                .clamp(0.70, 1.60),
+            _ => 1.0,
+        };
+        let clean_slider = |area: BodyArea| -> f32 {
+            let v = recipe.body.get(area);
+            if v.is_finite() {
+                v.clamp(-5.0, 5.0)
+            } else {
+                0.0
+            }
+        };
+        let bust_sd = clean_slider(BodyArea::Bust);
+        let chest_sd = clean_slider(BodyArea::Chest);
+        let slider_factor = (0.28 * bust_sd + 0.10 * chest_sd).exp().clamp(0.35, 2.8);
+        let base_ml = 130.0 + 260.0 * female;
+        let fat_factor = (1.0 + 1.35 * (body_fat - 0.22)).clamp(0.60, 1.75);
+        let raw_ml = base_ml * fat_factor * mass_factor * slider_factor;
+        let volume_ml = if raw_ml.is_finite() {
+            raw_ml.clamp(100.0, 984.55)
+        } else {
+            300.0
+        };
+        Self::new(volume_ml, regime, side)
     }
 
     /// Tissue mass in kilograms (`volume_ml * TISSUE_DENSITY_G_PER_ML * 0.001`).
@@ -807,6 +863,33 @@ impl SoftTissueStrapSolver {
     }
 }
 
+/// Applies the physically computed `(freq_scale, damp_scale, hang_scale)`
+/// modifiers from [`SoftTissueStrapSolver::to_soft_tissue_modifiers`] onto the
+/// chest region of `profile`, leaving all other soft-tissue regions untouched.
+pub fn apply_strap_regime_to_profile(
+    profile: &mut crate::SoftTissueProfile,
+    params: StrapTissueParams,
+) -> Result<(), &'static str> {
+    let (freq_scale, damp_scale, hang_scale) =
+        SoftTissueStrapSolver::new(params)?.to_soft_tissue_modifiers();
+    let base = profile.base_region(crate::SoftTissueRegion::Chest);
+    let mul_finite = |b: f32, s: f32, lo: f32, hi: f32| {
+        let base_val = if b.is_finite() && b > 0.0 { b } else { 1.0 };
+        let scale_val = if s.is_finite() && s > 0.0 { s } else { 1.0 };
+        (base_val * scale_val).clamp(lo, hi)
+    };
+    profile.set_override(
+        crate::SoftTissueRegion::Chest,
+        Some(crate::SoftTissueRegionControl {
+            stiffness: mul_finite(base.stiffness, freq_scale * freq_scale, 0.05, 25.0),
+            damping: mul_finite(base.damping, damp_scale, 0.05, 25.0),
+            hang: mul_finite(base.hang, hang_scale, 0.05, 10.0),
+            firmness: mul_finite(base.firmness, freq_scale, 0.05, 10.0),
+        }),
+    );
+    Ok(())
+}
+
 #[inline]
 fn dot5(a: [f32; 5], b: [f32; 5]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] + a[4] * b[4]
@@ -1149,5 +1232,146 @@ mod tests {
                 "x={x}: fd={fd} vs analytic={analytic}"
             );
         }
+    }
+
+    #[test]
+    fn person_recipe_applies_strap_regime_to_modal_jiggle() {
+        use crate::{
+            Jiggle, JiggleDrive, ModalJiggle, Motion, Person, PersonRecipe, SoftTissueRegion,
+            VoluntaryFlex,
+        };
+
+        let mut extreme = PersonRecipe::woman(99, f32::NAN, 0.0);
+        extreme.sex = f32::NEG_INFINITY;
+        extreme.body_fat = f32::INFINITY;
+        extreme.mass_kg = None;
+        extreme.body.set(BodyArea::Bust, 20.0);
+        let p_none =
+            StrapTissueParams::from_person_recipe(&extreme, SupportRegime::Bare, TissueSide::Left);
+        assert!(p_none.volume_ml.is_finite() && (100.0..=984.55).contains(&p_none.volume_ml));
+        assert!(SoftTissueStrapSolver::new(p_none).is_ok());
+
+        extreme.mass_kg = Some(f32::NAN);
+        let p_nan =
+            StrapTissueParams::from_person_recipe(&extreme, SupportRegime::SportsBra, TissueSide::Right);
+        assert!(p_nan.volume_ml.is_finite() && (100.0..=984.55).contains(&p_nan.volume_ml));
+        assert!(SoftTissueStrapSolver::new(p_nan).is_ok());
+
+        let recipe = PersonRecipe::woman(7, 1.66, 62.0);
+        let person = Person::new(&recipe).expect("person");
+        let jiggle = Jiggle::new(&person).expect("jiggle");
+        let base_profile = person.soft_tissue_profile(&VoluntaryFlex::RELAXED);
+
+        let mut run_regime = |regime: SupportRegime| {
+            let params = StrapTissueParams::from_person_recipe(&recipe, regime, TissueSide::Left);
+            assert!(
+                params.volume_ml.is_finite() && (100.0..=984.55).contains(&params.volume_ml),
+                "unexpected volume {} for {regime:?}",
+                params.volume_ml
+            );
+            let mut profile = base_profile;
+            apply_strap_regime_to_profile(&mut profile, params).expect("apply strap regime");
+            for region in SoftTissueRegion::ALL {
+                if region != SoftTissueRegion::Chest {
+                    assert_eq!(profile.region(region), base_profile.region(region));
+                    assert_eq!(
+                        profile.override_for(region),
+                        base_profile.override_for(region)
+                    );
+                }
+            }
+
+            let mut modal = ModalJiggle::from_jiggle(&person, &jiggle);
+            modal.apply_soft_tissue_profile(&profile);
+            let freqs = modal.modal_frequencies_hz();
+            let chest_stiffness = profile.region(SoftTissueRegion::Chest).stiffness;
+
+            let dt = 1.0 / 60.0;
+            for frame in 0..24 {
+                let t = frame as f32 * dt;
+                let pose = Motion::Run.pose(&person.anatomy, t);
+                let mats = person.bone_matrices(&pose).expect("bone matrices");
+                let skin = person.skin(&mats);
+                let out = modal.step(&mats, &skin, &JiggleDrive::default(), dt);
+                assert_eq!(out.len(), skin.len());
+                for v in out {
+                    assert!(v[0].is_finite() && v[1].is_finite() && v[2].is_finite());
+                }
+            }
+            (freqs, chest_stiffness, modal.hang_freq_scale)
+        };
+
+        let (f_sports, k_sports, h_sports) = run_regime(SupportRegime::SportsBra);
+        let (f_everyday, k_everyday, h_everyday) = run_regime(SupportRegime::EverydayBra);
+        let (f_bare, k_bare, h_bare) = run_regime(SupportRegime::Bare);
+
+        assert!(
+            k_sports > k_everyday && k_everyday > k_bare,
+            "expected chest stiffness ordering sports ({k_sports}) > everyday ({k_everyday}) > bare ({k_bare})"
+        );
+        for chest_mode in [6usize, 7usize] {
+            assert!(
+                f_sports[chest_mode] > f_everyday[chest_mode]
+                    && f_everyday[chest_mode] > f_bare[chest_mode],
+                "chest mode {chest_mode} Hz must order sports ({}) > everyday ({}) > bare ({})",
+                f_sports[chest_mode],
+                f_everyday[chest_mode],
+                f_bare[chest_mode]
+            );
+        }
+        for side in 0..2 {
+            assert!(
+                h_sports[side] > h_everyday[side] && h_everyday[side] > h_bare[side],
+                "hang freq scale side {side} must order sports > everyday > bare"
+            );
+        }
+        for leg_mode in 20..=23 {
+            assert!(
+                (f_sports[leg_mode] - f_bare[leg_mode]).abs() < 1e-6,
+                "non-chest leg mode {leg_mode} drifted: {} vs {}",
+                f_sports[leg_mode],
+                f_bare[leg_mode]
+            );
+        }
+    }
+
+    #[test]
+    fn strap_solver_1000_steps_budget() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let params = StrapTissueParams::new(400.0, SupportRegime::EverydayBra, TissueSide::Left);
+        let mut solver = SoftTissueStrapSolver::new(black_box(params)).expect("valid");
+        let dt = 1.0 / 120.0;
+
+        let start = Instant::now();
+        let mut last = StrapTissueSample::default();
+        for i in 0..1000u32 {
+            let phase = 2.0 * PI * 2.9 * (i as f32 * dt);
+            let drive = black_box(ThoraxDrive {
+                specific_force: Vec3::new(
+                    0.4 * phase.cos(),
+                    -GRAVITY - 1.2 * GRAVITY * phase.sin(),
+                    0.3 * phase.sin(),
+                ),
+                omega: Vec3::new(0.0, 1.5 * phase.cos(), 0.0),
+                alpha: Vec3::new(0.0, -4.0 * phase.sin(), 0.0),
+                arm_swing: 0.6 * phase.sin(),
+            });
+            last = black_box(solver.step(black_box(dt), drive));
+        }
+        let elapsed = start.elapsed();
+        let us_per_step = elapsed.as_secs_f64() * 1_000_000.0 / 1000.0;
+        println!("STRAP_BENCH_US_PER_STEP={us_per_step:.4}");
+
+        assert!(last.tip_offset_m.is_finite());
+        assert!(last.mean_offset_m.is_finite());
+        assert!(last.max_strap_tension.is_finite());
+        assert!(last.speed_mps.is_finite());
+        assert!(
+            last.tip_offset_m.length() < 0.25,
+            "steady-state tip offset out of range: {:?}",
+            last.tip_offset_m
+        );
     }
 }

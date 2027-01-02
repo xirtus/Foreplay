@@ -930,6 +930,31 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    fn test_look_at_rh(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {
+        let f = (center - eye).normalize();
+        let s = f.cross(up).normalize();
+        let u = s.cross(f);
+        Mat4::from_cols(
+            Vec4::new(s.x, u.x, -f.x, 0.0),
+            Vec4::new(s.y, u.y, -f.y, 0.0),
+            Vec4::new(s.z, u.z, -f.z, 0.0),
+            Vec4::new(-s.dot(eye), -u.dot(eye), f.dot(eye), 1.0),
+        )
+    }
+
+    fn test_perspective_rh(fov_y_radians: f32, aspect_ratio: f32, z_near: f32, z_far: f32) -> Mat4 {
+        let (sin_fov, cos_fov) = (0.5 * fov_y_radians).sin_cos();
+        let h = cos_fov / sin_fov;
+        let w = h / aspect_ratio;
+        let r = z_far / (z_near - z_far);
+        Mat4::from_cols(
+            Vec4::new(w, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, h, 0.0, 0.0),
+            Vec4::new(0.0, 0.0, r, -1.0),
+            Vec4::new(0.0, 0.0, r * z_near, 0.0),
+        )
+    }
+
     fn build_subdivided_octahedron(
         center: Vec3,
         radius: f32,
@@ -1125,8 +1150,8 @@ mod tests {
         let (mut positions, mut normals, mut indices) =
             build_subdivided_octahedron(Vec3::ZERO, 1.0, 2);
         let cfg = ClayShadingConfig::default();
-        let view = Mat4::look_at_rh(Vec3::new(0.0, 0.4, 3.2), Vec3::ZERO, Vec3::Y);
-        let proj = Mat4::perspective_rh(45.0_f32.to_radians(), 1.0, 0.1, 20.0);
+        let view = test_look_at_rh(Vec3::new(0.0, 0.4, 3.2), Vec3::ZERO, Vec3::Y);
+        let proj = test_perspective_rh(45.0_f32.to_radians(), 1.0, 0.1, 20.0);
         let vp = proj * view;
 
         // Error-path validation.
@@ -1234,8 +1259,8 @@ mod tests {
     fn beauty_clay_compositor_computes_exact_iou_and_dimensions() {
         let (positions, normals, indices) = build_subdivided_octahedron(Vec3::ZERO, 1.0, 2);
         let cfg = ClayShadingConfig::default();
-        let view = Mat4::look_at_rh(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO, Vec3::Y);
-        let proj = Mat4::perspective_rh(45.0_f32.to_radians(), 1.0, 0.1, 20.0);
+        let view = test_look_at_rh(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO, Vec3::Y);
+        let proj = test_perspective_rh(45.0_f32.to_radians(), 1.0, 0.1, 20.0);
         let vp = proj * view;
 
         let (w, h, div) = (64_u32, 64_u32, 4_u32);

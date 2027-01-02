@@ -1,0 +1,8 @@
+# Gaps Auditor Ledger (`Ashizukai`) — Wave 2 (Closed)
+
+| ID | Class | Sev | Gap & Evidence | Route | Close Proof | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| G1 | `REALITY` / `PARITY` | P1 | `clip_audit.rs` only accepted pre-built `AuditFrame`s; not wired to `bvh::parse` `Skeleton`/`Clip`, and `fetch_ajian_motions.py` lacked `--download-bvh` + `--emit-audit-manifest`. | `kintsugi+amok` | `clip_audit` `10/10` passed (`0.00s`) + Python `9/9 OK` (`0.008s`) | `CLOSED` |
+| G2 | `REALITY` / `PERF_FLOOR` | P1 | `strap_tissue.rs` was standalone; `apply_strap_regime_to_profile` initially overwrote chest base fields instead of multiplying them (caught by fresh `GAP_AUDITOR` P1). | `kintsugi+moonshot` | Fixed to multiply `base.{stiffness,damping,hang,firmness}`; `strap_tissue` `11/11` (`6.12 µs/step` debug, `163x` vs `~1 ms` Python) + `soft_tissue_gpu` `3/3` passed; P1 patch verified via PR GitHub Actions CI | `CLOSED` |
+| G3 | `REALITY` / `PARITY` | P1 | `beauty_clay.rs` & `coverage_mips.rs` not wired into `persona_person_gpu`/`persona_lookdev_lab` or `CrowdImpostorAtlas`; 4 `Mat4` deprecation warnings in `beauty_clay.rs`. | `kintsugi+amok` | `beauty_clay` + `persona_person_gpu` `5/5` passed (`2.04s`, 0 warnings in `beauty_clay.rs`), `crowd_impostor` mip test passed, P2 finite-color guard verified via PR CI (pre-existing `crowd_impostor_matches_3d_brightness_within_1_percent` at `1.056%` untouched) | `CLOSED` |
+| G4 | `MAX_POTENTIAL` | P1 | `synkopa` clean-room capabilities remained docs-only; `foreplay-audio` had zero open PR collisions. | `moonshot+amok` | `foreplay-audio --lib modal_studio` `10/10` passed (`0.29s`, `0` warnings, `0` AGPL code) | `CLOSED` |

@@ -154,6 +154,18 @@ pub fn vertex_soft_tissue_scales(profile: &SoftTissueProfile) -> VertexSoftTissu
     }
 }
 
+/// Applies [`crate::strap_tissue::StrapTissueParams`] to the chest region of
+/// `profile` and projects the resulting regional biomechanics onto
+/// [`Basis::builtin()`] vertices.
+pub fn vertex_soft_tissue_scales_with_strap(
+    profile: &SoftTissueProfile,
+    params: crate::strap_tissue::StrapTissueParams,
+) -> Result<VertexSoftTissueScale, &'static str> {
+    let mut adjusted = *profile;
+    crate::strap_tissue::apply_strap_regime_to_profile(&mut adjusted, params)?;
+    Ok(vertex_soft_tissue_scales(&adjusted))
+}
+
 /// Maps `person.recipe.layers.muscles`, `brawn`, `tone`, `body_fat`, and
 /// [`VoluntaryFlex`] (17 bilateral muscles + `pump`) into finite non-negative
 /// per-strand gain multipliers aligned with `person.muscle_rig().strands`.
@@ -335,5 +347,70 @@ mod tests {
             assert!(built_db[i] > lean_db[i], "muscle layer must raise gain");
             assert!(lean_high_p[i] > lean_low_p[i], "pump must raise gain");
         }
+    }
+
+    #[test]
+    fn strap_regime_scales_chest_while_preserving_limbs_bit_identically() {
+        use crate::strap_tissue::{StrapTissueParams, SupportRegime, TissueSide};
+
+        let recipe = PersonRecipe::woman(7, 1.66, 62.0);
+        let profile =
+            SoftTissueProfile::compute(&recipe.layers, &VoluntaryFlex::RELAXED, recipe.body_fat);
+        let sports_params =
+            StrapTissueParams::from_person_recipe(&recipe, SupportRegime::SportsBra, TissueSide::Left);
+        let bare_params =
+            StrapTissueParams::from_person_recipe(&recipe, SupportRegime::Bare, TissueSide::Left);
+
+        let sports = vertex_soft_tissue_scales_with_strap(&profile, sports_params)
+            .expect("sports scales");
+        let bare =
+            vertex_soft_tissue_scales_with_strap(&profile, bare_params).expect("bare scales");
+
+        assert!(
+            vertex_soft_tissue_scales_with_strap(
+                &profile,
+                StrapTissueParams::new(10.0, SupportRegime::Bare, TissueSide::Left),
+            )
+            .is_err()
+        );
+
+        let weights = soft_tissue_region_weights();
+        let mut chest_count = 0usize;
+        let mut limb_count = 0usize;
+        for (i, w) in weights.iter().enumerate() {
+            let chest_w = w[SoftTissueRegion::Chest as usize];
+            if chest_w > 0.5 {
+                chest_count += 1;
+                assert!(
+                    sports.freq_scale[i] > bare.freq_scale[i] + 0.25,
+                    "chest vert {i} freq_scale sports {} vs bare {}",
+                    sports.freq_scale[i],
+                    bare.freq_scale[i]
+                );
+                assert!(
+                    sports.damp_scale[i] > bare.damp_scale[i] + 0.25,
+                    "chest vert {i} damp_scale sports {} vs bare {}",
+                    sports.damp_scale[i],
+                    bare.damp_scale[i]
+                );
+                assert!(
+                    sports.hang_scale[i] + 0.25 < bare.hang_scale[i],
+                    "chest vert {i} hang_scale sports {} vs bare {}",
+                    sports.hang_scale[i],
+                    bare.hang_scale[i]
+                );
+            } else if chest_w == 0.0
+                && (w[SoftTissueRegion::Thighs as usize] > 0.2
+                    || w[SoftTissueRegion::Calves as usize] > 0.2
+                    || w[SoftTissueRegion::UpperArms as usize] > 0.2)
+            {
+                limb_count += 1;
+                assert_eq!(sports.freq_scale[i].to_bits(), bare.freq_scale[i].to_bits());
+                assert_eq!(sports.damp_scale[i].to_bits(), bare.damp_scale[i].to_bits());
+                assert_eq!(sports.hang_scale[i].to_bits(), bare.hang_scale[i].to_bits());
+            }
+        }
+        assert!(chest_count > 0, "expected pure chest vertices");
+        assert!(limb_count > 0, "expected limb/thigh/calf vertices");
     }
 }
