@@ -825,6 +825,11 @@ fn sample_linear(samples: &[f32], pos: f64) -> f32 {
 
 /// Find the phase-aligning sample offset `delta` within `[-half_period, +half_period]`
 /// so the resampled frame aligns coherently with the already-synthesized `out_buf`.
+/// Minimum accumulated Hann window weight treated as valid during overlap-add.
+/// Chosen well below `sin²(π / (2·N))` for large analysis windows so boundary
+/// samples with tiny positive weights are preserved instead of zeroed out.
+const OLA_WEIGHT_EPS: f32 = 1e-12;
+
 fn find_best_phase_offset(
     samples: &[f32],
     out_buf: &[f32],
@@ -850,7 +855,7 @@ fn find_best_phase_offset(
         let mut norm_b = 0.0_f64;
         for j in 0..overlap_len {
             let out_idx = pos + j;
-            if out_idx >= out_buf.len() || win_sum[out_idx] <= 1e-6 {
+            if out_idx >= out_buf.len() || win_sum[out_idx] <= OLA_WEIGHT_EPS {
                 continue;
             }
             let existing = (out_buf[out_idx] / win_sum[out_idx]) as f64;
@@ -954,12 +959,25 @@ pub fn retune_vocal_mono(
     let eff_frame = cfg.frame_size.min(clean.len());
     let eff_hop = cfg.hop_size.min((eff_frame / 2).max(1));
     let strength = cfg.strength.clamp(0.0, 1.0);
+    if strength == 0.0 {
+        let peak_out = clean.iter().fold(0.0_f32, |acc, &x| acc.max(x.abs()));
+        return Ok((
+            clean,
+            TuneReport {
+                frames_analyzed: 0,
+                voiced_frames: 0,
+                mean_correction_cents: 0.0,
+                peak_out,
+            },
+        ));
+    }
 
-    // Midpoint symmetric Hann window (strictly positive at every sample `0..eff_frame`).
+    // Midpoint symmetric Hann window via sin²(θ/2) to avoid 1 - cos(θ) cancellation
+    // at window boundaries (strictly positive at every sample `0..eff_frame`).
     let mut hann = Vec::with_capacity(eff_frame);
     for n in 0..eff_frame {
-        let w = 0.5 * (1.0 - (TAU * (n as f32 + 0.5) / eff_frame as f32).cos());
-        hann.push(w);
+        let s = (std::f64::consts::PI * (n as f64 + 0.5) / eff_frame as f64).sin();
+        hann.push((s * s) as f32);
     }
 
     let mut out_buf = vec![0.0_f32; clean.len()];
@@ -1037,7 +1055,7 @@ pub fn retune_vocal_mono(
 
     let mut peak_out = 0.0_f32;
     for i in 0..out_buf.len() {
-        let normalized = if win_sum[i] > 1e-6 {
+        let normalized = if win_sum[i] > OLA_WEIGHT_EPS {
             out_buf[i] / win_sum[i]
         } else {
             0.0
@@ -1420,5 +1438,54 @@ mod tests {
         // At 44.1 kHz, MIDI 108 retains both fundamental and octave oscillators.
         let hi_sr = ConcertGrandSynth::new(44100.0).expect("valid sample rate");
         assert!(hi_sr.symp_phase_incs[idx_108] > 0.0 && hi_sr.symp_oct_enabled[idx_108]);
+    }
+
+    #[test]
+    fn retune_vocal_mono_bypass_and_active_ola_preserve_boundary_samples() {
+        let sr = 44100.0_f32;
+        let input = vec![0.25_f32; 4096];
+
+        let bypass_cfg = TuneConfig {
+            scale: MusicalScale::Major(0),
+            strength: 0.0,
+            min_hz: 70.0,
+            max_hz: 1000.0,
+            frame_size: 2048,
+            hop_size: 512,
+        };
+        let (bypass_out, bypass_rep) =
+            retune_vocal_mono(&input, sr, &bypass_cfg).expect("bypass ok");
+        assert_eq!(bypass_out, input, "strength=0.0 bypass must preserve input exactly");
+        assert_eq!(bypass_rep.mean_correction_cents, 0.0);
+        assert_eq!(bypass_rep.peak_out, 0.25);
+
+        let active_cfg = TuneConfig {
+            strength: 1.0,
+            ..bypass_cfg
+        };
+        let (active_out, _active_rep) =
+            retune_vocal_mono(&input, sr, &active_cfg).expect("active ok");
+        assert!(
+            (active_out[0] - 0.25).abs() < 1e-5,
+            "active OLA must preserve first boundary sample, got {}",
+            active_out[0]
+        );
+        assert!(
+            (active_out[active_out.len() - 1] - 0.25).abs() < 1e-5,
+            "active OLA must preserve last boundary sample, got {}",
+            active_out[active_out.len() - 1]
+        );
+
+        // Also confirm a voiced cosine (non-zero at sample 0) keeps its first boundary sample.
+        let cos_tone: Vec<f32> = (0..4096)
+            .map(|i| 0.5 * (TAU * 440.0 * i as f32 / sr).cos())
+            .collect();
+        let (cos_out, _cos_rep) =
+            retune_vocal_mono(&cos_tone, sr, &active_cfg).expect("voiced active ok");
+        assert!(
+            cos_out[0].abs() > 0.25,
+            "voiced active OLA dropped first sample to {}",
+            cos_out[0]
+        );
     }
 }

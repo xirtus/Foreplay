@@ -558,21 +558,86 @@ pub fn detect_bvh_audit_mapping(skel: &Skeleton) -> Option<BvhAuditMapping> {
 
 const BVH_CONTACT_HEIGHT_MARGIN_M: f32 = 0.05;
 const BVH_CONTACT_MAX_VERT_SPEED_MPS: f32 = 0.25;
+/// Maximum calibrated ankle-to-floor offset derived from a BVH clip.
+/// Anchored to [`crate::own::ANKLE`] (8 cm) with modest slack for taller rigs
+/// while keeping hovering feet airborne.
+const BVH_MAX_ANKLE_HEIGHT_OFFSET_M: f32 = crate::own::ANKLE + 0.02;
 
-fn finite_difference_velocity(positions: &[Vec3], index: usize, dt: f32) -> Option<Vec3> {
-    let curr = *positions.get(index)?;
+fn is_descendant_of(skel: &Skeleton, joint: usize, ancestor: usize) -> bool {
+    let mut cur = skel.parents.get(joint).copied().flatten();
+    let mut steps = 0usize;
+    while let Some(p) = cur {
+        if p == ancestor {
+            return true;
+        }
+        steps += 1;
+        if steps >= skel.parents.len() {
+            return false;
+        }
+        cur = skel.parents.get(p).copied().flatten();
+    }
+    false
+}
+
+fn detect_bvh_toe_joints(skel: &Skeleton, mapping: &BvhAuditMapping) -> (Option<usize>, Option<usize>) {
+    let mut left_toe = None;
+    let mut right_toe = None;
+    for (idx, name) in skel.names.iter().enumerate() {
+        let canonical = retarget_ajian_joint_name(name);
+        if left_toe.is_none()
+            && is_descendant_of(skel, idx, mapping.left_foot)
+            && (canonical == Some("toe_phalanx_proximal_3.L")
+                || matches_any_ci(
+                    name,
+                    &[
+                        "LeftToeBase",
+                        "L_Toe",
+                        "LeftToe",
+                        "Left_Toe",
+                        "leftToes",
+                        "LeftToeEnd",
+                        "toe_phalanx_proximal_3.L",
+                    ],
+                ))
+        {
+            left_toe = Some(idx);
+        }
+        if right_toe.is_none()
+            && is_descendant_of(skel, idx, mapping.right_foot)
+            && (canonical == Some("toe_phalanx_proximal_3.R")
+                || matches_any_ci(
+                    name,
+                    &[
+                        "RightToeBase",
+                        "R_Toe",
+                        "RightToe",
+                        "Right_Toe",
+                        "rightToes",
+                        "RightToeEnd",
+                        "toe_phalanx_proximal_3.R",
+                    ],
+                ))
+        {
+            right_toe = Some(idx);
+        }
+    }
+    (left_toe, right_toe)
+}
+
+fn finite_difference_scalar_velocity(values: &[f32], index: usize, dt: f32) -> Option<f32> {
+    let curr = *values.get(index)?;
     if !curr.is_finite() {
         return None;
     }
-    if positions.len() < 2 || !dt.is_finite() || dt <= 0.0 {
-        return Some(Vec3::ZERO);
+    if values.len() < 2 || !dt.is_finite() || dt <= 0.0 {
+        return Some(0.0);
     }
     let (delta, span) = if index == 0 {
-        (positions[1] - curr, dt)
-    } else if index + 1 == positions.len() {
-        (curr - positions[index - 1], dt)
+        (values[1] - curr, dt)
+    } else if index + 1 == values.len() {
+        (curr - values[index - 1], dt)
     } else {
-        (positions[index + 1] - positions[index - 1], 2.0 * dt)
+        (values[index + 1] - values[index - 1], 2.0 * dt)
     };
     if delta.is_finite() {
         Some(delta / span)
@@ -581,22 +646,62 @@ fn finite_difference_velocity(positions: &[Vec3], index: usize, dt: f32) -> Opti
     }
 }
 
-fn infer_foot_contact(positions: &[Vec3], index: usize, dt: f32, cfg: &AuditConfig) -> bool {
-    let Some(pos) = positions.get(index).copied() else {
+fn calibrate_ankle_height_offset(
+    left_heights: &[f32],
+    right_heights: &[f32],
+    dt: f32,
+    cfg: &AuditConfig,
+) -> f32 {
+    if !cfg.floor_y.is_finite() {
+        return 0.0;
+    }
+    let mut min_quiet_offset = f32::INFINITY;
+    for heights in [left_heights, right_heights] {
+        for (i, &h) in heights.iter().enumerate() {
+            if !h.is_finite() {
+                continue;
+            }
+            let rel = h - cfg.floor_y;
+            if rel > BVH_MAX_ANKLE_HEIGHT_OFFSET_M {
+                continue;
+            }
+            let Some(vy) = finite_difference_scalar_velocity(heights, i, dt) else {
+                continue;
+            };
+            if vy.abs() <= BVH_CONTACT_MAX_VERT_SPEED_MPS {
+                min_quiet_offset = min_quiet_offset.min(rel.max(0.0));
+            }
+        }
+    }
+    if min_quiet_offset.is_finite() {
+        min_quiet_offset.clamp(0.0, BVH_MAX_ANKLE_HEIGHT_OFFSET_M)
+    } else {
+        0.0
+    }
+}
+
+fn infer_foot_contact(
+    heights: &[f32],
+    index: usize,
+    dt: f32,
+    cfg: &AuditConfig,
+    ankle_offset_m: f32,
+) -> bool {
+    let Some(h) = heights.get(index).copied() else {
         return false;
     };
-    if !pos.is_finite() || !cfg.floor_y.is_finite() {
+    if !h.is_finite() || !cfg.floor_y.is_finite() || !ankle_offset_m.is_finite() {
         return false;
     }
-    if pos.y > cfg.floor_y + BVH_CONTACT_HEIGHT_MARGIN_M {
+    if h > cfg.floor_y + ankle_offset_m + BVH_CONTACT_HEIGHT_MARGIN_M {
         return false;
     }
-    let Some(vel) = finite_difference_velocity(positions, index, dt) else {
+    let Some(vy) = finite_difference_scalar_velocity(heights, index, dt) else {
         return false;
     };
     // Infer ground contact independently of horizontal speed so fast sliding feet
     // remain eligible for foot-skate detection.
-    vel.y.abs() <= BVH_CONTACT_MAX_VERT_SPEED_MPS
+    vy.abs() <= BVH_CONTACT_MAX_VERT_SPEED_MPS
 }
 
 /// Evaluates forward kinematics for every frame of a BVH [`Clip`] against its
@@ -637,6 +742,7 @@ pub fn audit_bvh_clip(
     let mapping = detect_bvh_audit_mapping(skel).ok_or_else(|| {
         "could not detect root, left_foot, and right_foot joints in BVH skeleton".to_string()
     })?;
+    let (left_toe, right_toe) = detect_bvh_toe_joints(skel, &mapping);
 
     let frame_count = clip.len();
     if frame_count == 0 {
@@ -647,6 +753,8 @@ pub fn audit_bvh_clip(
     let mut root_positions = Vec::with_capacity(frame_count);
     let mut left_foot_positions = Vec::with_capacity(frame_count);
     let mut right_foot_positions = Vec::with_capacity(frame_count);
+    let mut left_contact_heights = Vec::with_capacity(frame_count);
+    let mut right_contact_heights = Vec::with_capacity(frame_count);
     let mut head_rotations = Vec::with_capacity(frame_count);
 
     for (frame_idx, (root_pos, local_rot)) in clip.root.iter().zip(clip.rot.iter()).enumerate() {
@@ -657,17 +765,27 @@ pub fn audit_bvh_clip(
             ));
         }
         skel.fk(*root_pos, local_rot, &mut globals);
+        let lf = globals.pos[mapping.left_foot];
+        let rf = globals.pos[mapping.right_foot];
+        let lh = left_toe.map_or(lf.y, |idx| lf.y.min(globals.pos[idx].y));
+        let rh = right_toe.map_or(rf.y, |idx| rf.y.min(globals.pos[idx].y));
         root_positions.push(globals.pos[mapping.root]);
-        left_foot_positions.push(globals.pos[mapping.left_foot]);
-        right_foot_positions.push(globals.pos[mapping.right_foot]);
+        left_foot_positions.push(lf);
+        right_foot_positions.push(rf);
+        left_contact_heights.push(lh);
+        right_contact_heights.push(rh);
         head_rotations.push(mapping.head.map(|idx| globals.rot[idx]));
     }
 
     let dt = 1.0 / clip.fps;
+    let ankle_offset_m =
+        calibrate_ankle_height_offset(&left_contact_heights, &right_contact_heights, dt, cfg);
     let mut audit_frames = Vec::with_capacity(frame_count);
     for i in 0..frame_count {
-        let left_contact = infer_foot_contact(&left_foot_positions, i, dt, cfg);
-        let right_contact = infer_foot_contact(&right_foot_positions, i, dt, cfg);
+        let left_contact =
+            infer_foot_contact(&left_contact_heights, i, dt, cfg, ankle_offset_m);
+        let right_contact =
+            infer_foot_contact(&right_contact_heights, i, dt, cfg, ankle_offset_m);
         audit_frames.push(AuditFrame {
             time_s: i as f32 * dt,
             root_pos: root_positions[i],
@@ -1197,5 +1315,93 @@ mod tests {
             "expected FootSkate issue, got {:?}",
             report.issues
         );
+    }
+
+    fn build_ankle_pivot_clip(
+        floor_y: f32,
+        ankle_above_floor: f32,
+        include_toes: bool,
+        slide_speed_mps: f32,
+    ) -> (Skeleton, Clip) {
+        let mut names = vec!["Hips".to_string(), "LeftFoot".to_string()];
+        let mut parents = vec![None, Some(0)];
+        let mut offsets = vec![Vec3::ZERO, Vec3::new(-0.10, ankle_above_floor - 0.90, 0.0)];
+        if include_toes {
+            names.push("LeftToeBase".to_string());
+            parents.push(Some(1));
+            offsets.push(Vec3::new(0.0, 0.025 - crate::own::ANKLE, 0.13));
+        }
+        let right_foot_idx = names.len();
+        names.push("RightFoot".to_string());
+        parents.push(Some(0));
+        offsets.push(Vec3::new(0.10, ankle_above_floor - 0.90, 0.0));
+        if include_toes {
+            names.push("RightToeBase".to_string());
+            parents.push(Some(right_foot_idx));
+            offsets.push(Vec3::new(0.0, 0.025 - crate::own::ANKLE, 0.13));
+        }
+        let joint_count = names.len();
+        let skel = Skeleton { names, parents, offsets };
+        let fps = 20.0_f32;
+        let dt = 1.0 / fps;
+        let frames = 10_usize;
+        let root = (0..frames)
+            .map(|i| Vec3::new(slide_speed_mps * (i as f32 * dt), floor_y + 0.90, 0.0))
+            .collect();
+        let rot = vec![vec![Quat::IDENTITY; joint_count]; frames];
+        (skel, Clip { fps, root, rot })
+    }
+
+    #[test]
+    fn bvh_standing_ankle_pivot_8cm_is_grounded_not_airborne() {
+        for include_toes in [false, true] {
+            let (skel, clip) = build_ankle_pivot_clip(0.0, crate::own::ANKLE, include_toes, 0.0);
+            let report = audit_bvh_clip(&skel, &clip, &AuditConfig::default()).expect("audit ok");
+            assert!(
+                report.passed,
+                "stationary 8cm ankle-pivot rig (toes={include_toes}) must be grounded, got {:?}",
+                report.issues
+            );
+            assert_eq!(report.gravity_rmse_mps2, 0.0);
+        }
+
+        // Elevated floor preserves ankle-relative calibration.
+        let (skel, clip) = build_ankle_pivot_clip(1.0, crate::own::ANKLE, false, 0.0);
+        let cfg = AuditConfig { floor_y: 1.0, ..Default::default() };
+        let report = audit_bvh_clip(&skel, &clip, &cfg).expect("audit ok");
+        assert!(report.passed, "elevated floor ankle-pivot failed: {:?}", report.issues);
+
+        // Truly floating rig well above ankle height stays airborne and fails gravity audit.
+        let (floating_skel, floating_clip) = build_ankle_pivot_clip(0.0, 0.50, false, 0.0);
+        let floating =
+            audit_bvh_clip(&floating_skel, &floating_clip, &AuditConfig::default()).expect("ok");
+        assert!(!floating.passed);
+        assert!(
+            floating.issues.iter().any(|x| x.kind == AuditIssueKind::GravityResidual),
+            "floating rig should remain airborne and fail gravity audit, got {:?}",
+            floating.issues
+        );
+    }
+
+    #[test]
+    fn bvh_sliding_ankle_pivot_8cm_flags_foot_skate() {
+        for include_toes in [false, true] {
+            let (skel, clip) = build_ankle_pivot_clip(0.0, crate::own::ANKLE, include_toes, 1.0);
+            let report = audit_bvh_clip(&skel, &clip, &AuditConfig::default()).expect("audit ok");
+            assert!(
+                !report.passed,
+                "sliding 8cm ankle-pivot rig (toes={include_toes}) must fail skating audit"
+            );
+            assert!(
+                report.max_foot_skate_mps > 0.9,
+                "expected ~1.0 m/s skate (toes={include_toes}), got {}",
+                report.max_foot_skate_mps
+            );
+            assert!(
+                report.issues.iter().any(|x| x.kind == AuditIssueKind::FootSkate),
+                "expected FootSkate issue (toes={include_toes}), got {:?}",
+                report.issues
+            );
+        }
     }
 }
