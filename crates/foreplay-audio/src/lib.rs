@@ -14,6 +14,7 @@ pub mod band_voice;
 pub mod island_soundscape;
 pub mod modal_graph;
 pub mod modal_studio;
+pub mod concert_grand_vocal;
 pub mod physical_metasound;
 pub mod procedural_synth;
 pub mod spatial3d;
