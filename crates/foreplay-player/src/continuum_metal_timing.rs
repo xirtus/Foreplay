@@ -187,6 +187,8 @@ fn install_inner(queue: &wgpu::Queue) -> Result<MetalTimingInstallInfo, String> 
     let command_buffer_hook: Imp = unsafe {
         std::mem::transmute::<CommandBufferFn, Imp>(hooked_command_buffer as CommandBufferFn)
     };
+    // SAFETY: same signature and ABI invariants as `command_buffer_hook` above for
+    // `- (id)commandBufferWithUnretainedReferences`.
     let unretained_hook: Imp = unsafe {
         std::mem::transmute::<CommandBufferFn, Imp>(
             hooked_command_buffer_unretained as CommandBufferFn,

@@ -72,13 +72,243 @@ pub struct PlayerTickSummary {
     pub hit_breakpoint: Option<(u64, String, usize)>,
 }
 
+/// Maximum debug IPC commands processed per single poll call (prevents main-thread starvation).
+const MAX_DEBUG_COMMANDS_PER_POLL: usize = 64;
+/// Maximum number of active breakpoints stored simultaneously.
+const MAX_ACTIVE_BREAKPOINTS: usize = 1024;
+/// Maximum number of feel knobs stored simultaneously.
+const MAX_FEEL_KNOBS: usize = 1024;
+/// Maximum byte length of a property or feel knob identifier accepted over debug IPC.
+const MAX_DEBUG_KEY_BYTES: usize = 256;
+/// Maximum byte length of a script path accepted over debug IPC.
+const MAX_DEBUG_PATH_BYTES: usize = 4096;
+/// Maximum byte length of GDScript source accepted by `HotReloadGdScript`.
+const MAX_HOT_RELOAD_SOURCE_BYTES: usize = 512 * 1024;
+
+/// 1-based executable line index for a compiled GDScript source file, partitioned by
+/// tick entry points (`_physics_process` and `_process`) including transitively called
+/// local helper functions.
+#[derive(Debug, Clone, Default)]
+struct ScriptLineIndex {
+    physics_process_lines: BTreeSet<usize>,
+    process_lines: BTreeSet<usize>,
+    line_to_func: BTreeMap<usize, String>,
+    func_header_line: BTreeMap<String, usize>,
+}
+
+impl ScriptLineIndex {
+    fn parse(source: &str) -> Self {
+        let mut func_lines: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+        let mut func_calls: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut line_to_func: BTreeMap<usize, String> = BTreeMap::new();
+        let mut func_header_line: BTreeMap<String, usize> = BTreeMap::new();
+        let mut current_func: Option<String> = None;
+
+        for (idx, raw_line) in source.lines().enumerate() {
+            let line_no = idx + 1;
+            let stripped = strip_gd_comment(raw_line);
+            let trimmed = stripped.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let indent = raw_line.len() - raw_line.trim_start().len();
+            if indent == 0 {
+                if let Some(fname) = parse_func_decl_name(trimmed) {
+                    func_lines.entry(fname.clone()).or_default().insert(line_no);
+                    func_header_line.insert(fname.clone(), line_no);
+                    line_to_func.insert(line_no, fname.clone());
+                    current_func = Some(fname);
+                } else if is_top_level_decl(trimmed) {
+                    current_func = None;
+                } else if let Some(ref fname) = current_func {
+                    // Handles inline Rust `\`-continued GDScript strings whose body indentation
+                    // was stripped, while still rejecting top-level declarations & comments.
+                    func_lines.entry(fname.clone()).or_default().insert(line_no);
+                    line_to_func.insert(line_no, fname.clone());
+                    collect_called_idents(trimmed, func_calls.entry(fname.clone()).or_default());
+                }
+            } else if let Some(ref fname) = current_func {
+                func_lines.entry(fname.clone()).or_default().insert(line_no);
+                line_to_func.insert(line_no, fname.clone());
+                collect_called_idents(trimmed, func_calls.entry(fname.clone()).or_default());
+            }
+        }
+
+        let physics_process_lines =
+            collect_reachable_lines("_physics_process", &func_lines, &func_calls);
+        let process_lines = collect_reachable_lines("_process", &func_lines, &func_calls);
+
+        Self {
+            physics_process_lines,
+            process_lines,
+            line_to_func,
+            func_header_line,
+        }
+    }
+
+    fn match_hook_line(&self, hook: &str, active_lines: &BTreeSet<usize>) -> Option<usize> {
+        let reachable = match hook {
+            "_physics_process" => &self.physics_process_lines,
+            "_process" => &self.process_lines,
+            _ => return None,
+        };
+        if reachable.is_empty() || active_lines.is_empty() {
+            return None;
+        }
+        active_lines
+            .iter()
+            .copied()
+            .find(|line| reachable.contains(line))
+    }
+
+    fn build_call_stack(&self, script_path: &str, line: usize, entry_hook: &str) -> Vec<String> {
+        let func_name = self
+            .line_to_func
+            .get(&line)
+            .map(String::as_str)
+            .unwrap_or(entry_hook);
+        let mut stack = vec![format!("{script_path}:{line} ({func_name})")];
+        if func_name != entry_hook
+            && let Some(&hook_line) = self.func_header_line.get(entry_hook)
+        {
+            stack.push(format!("{script_path}:{hook_line} ({entry_hook})"));
+        }
+        stack
+    }
+}
+
+fn strip_gd_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match b {
+            b'\\' if in_single || in_double => escaped = true,
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'#' if !in_single && !in_double => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+fn is_top_level_decl(trimmed: &str) -> bool {
+    trimmed.starts_with("extends ")
+        || trimmed == "extends"
+        || trimmed.starts_with("class_name ")
+        || trimmed.starts_with("var ")
+        || trimmed.starts_with("const ")
+        || trimmed.starts_with("signal ")
+        || trimmed.starts_with("enum ")
+        || trimmed.starts_with("class ")
+        || trimmed.starts_with('@')
+}
+
+fn parse_func_decl_name(trimmed: &str) -> Option<String> {
+    let rest = trimmed
+        .strip_prefix("func ")
+        .or_else(|| trimmed.strip_prefix("static func "))?;
+    let name = rest.split('(').next()?.trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_owned())
+    }
+}
+
+fn collect_called_idents(line: &str, out: &mut BTreeSet<String>) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = &line[start..i];
+            let mut j = i;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'(' {
+                out.insert(ident.to_owned());
+            }
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn collect_reachable_lines(
+    entry: &str,
+    func_lines: &BTreeMap<String, BTreeSet<usize>>,
+    func_calls: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeSet<usize> {
+    let mut out = BTreeSet::new();
+    if !func_lines.contains_key(entry) {
+        return out;
+    }
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![entry.to_owned()];
+    while let Some(fname) = stack.pop() {
+        if !visited.insert(fname.clone()) {
+            continue;
+        }
+        if let Some(lines) = func_lines.get(&fname) {
+            out.extend(lines.iter().copied());
+        }
+        if let Some(callees) = func_calls.get(&fname) {
+            for callee in callees {
+                if func_lines.contains_key(callee) && !visited.contains(callee) {
+                    stack.push(callee.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Script execution binding for a scene node.
 #[derive(Debug)]
 struct NodeScriptBinding {
     node_id: u64,
     node_key: NodeId,
     script_path: String,
+    script_lines: ScriptLineIndex,
+    has_physics_process: bool,
+    has_process: bool,
     vm: GdVm,
+}
+
+impl NodeScriptBinding {
+    fn new(
+        node_id: u64,
+        node_key: NodeId,
+        script_path: String,
+        source: &str,
+        vm: GdVm,
+    ) -> Self {
+        let has_physics_process = vm.functions.contains_key("_physics_process");
+        let has_process = vm.functions.contains_key("_process");
+        let script_lines = ScriptLineIndex::parse(source);
+        Self {
+            node_id,
+            node_key,
+            script_path,
+            script_lines,
+            has_physics_process,
+            has_process,
+            vm,
+        }
+    }
 }
 
 /// Helper function to create an `IrNode` instance.
@@ -167,8 +397,10 @@ pub struct PlayerRuntime {
 
     node_scripts: BTreeMap<u64, NodeScriptBinding>,
     feel_knobs: BTreeMap<String, f64>,
-    active_breakpoints: BTreeSet<(String, usize)>,
+    active_breakpoints: BTreeMap<String, BTreeSet<usize>>,
     debug_server: Option<DebugIpcServer>,
+    last_debug_ipc_error: Option<DebugIpcError>,
+    last_script_error: Option<(u64, String)>,
     polyamour_server: Option<PolyamourLiveLinkServer>,
 
     tick_count: u64,
@@ -187,7 +419,7 @@ impl std::fmt::Debug for PlayerRuntime {
             .field("scene_name", &self.scene_tree.active_scene.name)
             .field("node_count", &self.scene_tree.active_scene.nodes.len())
             .field("feel_knobs_count", &self.feel_knobs.len())
-            .field("breakpoints_count", &self.active_breakpoints.len())
+            .field("breakpoints_count", &self.active_breakpoint_count())
             .field("debug_server_active", &self.debug_server.is_some())
             .field("polyamour_server_active", &self.polyamour_server.is_some())
             .field(
@@ -216,7 +448,7 @@ impl PlayerRuntime {
         // Ensure root node exists if scene empty
         if scene.nodes.is_empty() {
             let root_id = NodeId {
-                generation: NonZeroU32::new(1).unwrap(),
+                generation: NonZeroU32::MIN,
                 index: 0,
             };
             let mut root = create_ir_node(root_id, "Root", "Node3D");
@@ -225,11 +457,12 @@ impl PlayerRuntime {
             scene.nodes.insert(root_id, root);
         }
 
-        let scene_tree = SceneTree::from_ir(scene.clone());
+        let mut scene_tree = SceneTree::from_ir(scene);
         let class_db = ClassDb::global_godot44().clone();
         let render_device = WgpuRenderDevice::new_or_fallback();
         let mut physics_space = RapierSpace3D::with_gravity(Vec3::new(0.0, -9.81, 0.0));
-        let default_char_id = scene
+        let default_char_id = scene_tree
+            .active_scene
             .nodes
             .values()
             .find(|node| {
@@ -245,7 +478,7 @@ impl PlayerRuntime {
             })
             .map(|node| node.id)
             .unwrap_or(NodeId {
-                generation: NonZeroU32::new(1).unwrap(),
+                generation: NonZeroU32::MIN,
                 index: 0,
             });
         let character_controller = CharacterBody3DController::new(default_char_id, Vec3::ZERO);
@@ -259,6 +492,7 @@ impl PlayerRuntime {
 
         let mut node_scripts = BTreeMap::new();
         let mut feel_knobs = BTreeMap::new();
+        let mut last_script_error = None;
 
         // Populate default feel knobs from class_db
         feel_knobs.insert("jump_gravity".into(), 19.62);
@@ -267,9 +501,10 @@ impl PlayerRuntime {
         feel_knobs.insert("acceleration".into(), 50.0);
         feel_knobs.insert("friction".into(), 40.0);
 
-        // Scan scene nodes to initialize physics colliders and GDScript VMs
-        for (node_id, ir_node) in &scene.nodes {
-            let packed_id = (u64::from(node_id.generation.get()) << 32) | u64::from(node_id.index);
+        // Scan live scene nodes to initialize physics colliders and GDScript VMs directly
+        // against the real `IrNode` instances (so `_ready()` mutations persist in `scene_tree`).
+        for (&node_id, ir_node) in &mut scene_tree.active_scene.nodes {
+            let packed_id = pack_node_id(node_id);
 
             // 1. Physics bodies setup
             if ir_node.class_name == "RigidBody3D" {
@@ -284,9 +519,9 @@ impl PlayerRuntime {
                     mass: 1.0,
                     ..Default::default()
                 };
-                physics_space.add_rigid_body(*node_id, &cfg);
+                physics_space.add_rigid_body(node_id, &cfg);
                 physics_space.add_collider(
-                    *node_id,
+                    node_id,
                     ShapeConfig3D::Cuboid {
                         half_extents: Vec3::splat(0.5),
                     },
@@ -296,16 +531,16 @@ impl PlayerRuntime {
                     1,
                 );
             } else if let Some(shape) = StaticBox::from_node(ir_node) {
-                shape.install(&mut physics_space, *node_id);
+                shape.install(&mut physics_space, node_id);
             }
 
             // 2. Attached GDScript instantiation
-            let script_src = ir_node
+            let script_src_owned = ir_node
                 .properties
                 .get("script_source")
                 .and_then(|v| {
                     if let IrValue::String(s) = v {
-                        Some(s.as_str())
+                        Some(s.clone())
                     } else {
                         None
                     }
@@ -313,21 +548,24 @@ impl PlayerRuntime {
                 .or_else(|| {
                     if ir_node.class_name == "PlayerCharacter" || ir_node.name.contains("Player") {
                         Some(
-                            "extends CharacterBody3D\n\
-                            var speed: float = 5.0\n\
-                            func _ready():\n\
-                                print(\"Player ready!\")\n\
-                            func _process(delta: float):\n\
-                                pass\n\
-                            func _physics_process(delta: float):\n\
-                                pass\n",
+                            "\
+extends CharacterBody3D
+var speed: float = 5.0
+func _ready():
+    print(\"Player ready!\")
+func _process(delta: float):
+    pass
+func _physics_process(delta: float):
+    pass
+"
+                            .to_owned(),
                         )
                     } else {
                         None
                     }
                 });
 
-            if let Some(src) = script_src {
+            if let Some(src) = script_src_owned {
                 let script_path = ir_node
                     .properties
                     .get("script_path")
@@ -340,27 +578,48 @@ impl PlayerRuntime {
                     })
                     .unwrap_or_else(|| format!("res://scripts/{}.gd", ir_node.name.to_lowercase()));
 
-                if let Ok(mut vm) = GdVm::from_source(src) {
-                    let mut mut_ir = ir_node.clone();
-                    let _ = vm.ready(&mut mut_ir);
-                    node_scripts.insert(
-                        packed_id,
-                        NodeScriptBinding {
-                            node_id: packed_id,
-                            node_key: *node_id,
-                            script_path,
-                            vm,
-                        },
-                    );
+                match GdVm::from_source(&src) {
+                    Ok(mut vm) => {
+                        let prev_pos = extract_vec3_prop(ir_node, "position");
+                        if let Err(err) = vm.ready(ir_node) {
+                            last_script_error = Some((packed_id, err.to_string()));
+                        }
+                        if let Some(new_pos) = extract_vec3_prop(ir_node, "position")
+                            && Some(new_pos) != prev_pos
+                            && new_pos.is_finite()
+                        {
+                            if physics_space.node_to_body.contains_key(&node_id) {
+                                physics_space.set_body_position(node_id, new_pos);
+                            }
+                            if let Some(&entity) = scene_tree.ir_to_entity.get(&node_id)
+                                && let Some(mut tf) =
+                                    scene_tree.world.get_mut::<foreplay_core::ForeplayTransform3D>(entity)
+                            {
+                                tf.translation = new_pos;
+                            }
+                        }
+                        node_scripts.insert(
+                            packed_id,
+                            NodeScriptBinding::new(packed_id, node_id, script_path, &src, vm),
+                        );
+                    }
+                    Err(err) => {
+                        last_script_error = Some((packed_id, err.to_string()));
+                    }
                 }
             }
         }
 
-        let mut roads = road_surface::RoadScene::load(&scene, &mut physics_space);
+        let mut roads =
+            road_surface::RoadScene::load(&scene_tree.active_scene, &mut physics_space);
         for diagnostic in &roads.diagnostics {
             eprintln!("Foreplay road: {diagnostic}");
         }
-        let rocks = rock_scene::RockScene::load(&scene, &mut physics_space, &roads.cave_sources);
+        let rocks = rock_scene::RockScene::load(
+            &scene_tree.active_scene,
+            &mut physics_space,
+            &roads.cave_sources,
+        );
         rocks.bake_contact(&mut roads.draws);
         for diagnostic in &rocks.diagnostics {
             eprintln!("Foreplay RockForge: {diagnostic}");
@@ -379,8 +638,10 @@ impl PlayerRuntime {
             gdext_host,
             node_scripts,
             feel_knobs,
-            active_breakpoints: BTreeSet::new(),
+            active_breakpoints: BTreeMap::new(),
             debug_server: None,
+            last_debug_ipc_error: None,
+            last_script_error,
             live_polyamour_meshes: BTreeMap::new(),
             ray_config: UnifiedRayConfig::default(),
             continuum_particles: None,
@@ -423,7 +684,8 @@ impl PlayerRuntime {
         runtime
     }
 
-    /// Attaches an inline GDScript source string to a specific node by ID.
+    /// Attaches an inline GDScript source string to a specific node by ID, executing `_ready()`
+    /// directly against the live `IrNode` in `self.scene_tree.active_scene`.
     pub fn attach_gdscript(
         &mut self,
         node_id: u64,
@@ -433,33 +695,43 @@ impl PlayerRuntime {
         let mut vm = GdVm::from_source(source)?;
         let path = script_path.into();
 
-        let (node_key, mut node_copy) = self
-            .find_node_with_key(node_id)
-            .map(|(k, n)| (k, n.clone()))
-            .unwrap_or_else(|| {
-                let key = NodeId {
-                    generation: NonZeroU32::new(1).unwrap(),
-                    index: (node_id & 0xFFFF_FFFF) as u32,
-                };
-                let n = create_ir_node(key, "Node", "Node3D");
-                (key, n)
-            });
-
-        let _ = vm.ready(&mut node_copy);
+        let node_key = if let Some((key, live_node)) = self.find_node_with_key_mut(node_id) {
+            let prev_pos = extract_vec3_prop(live_node, "position");
+            vm.ready(live_node)?;
+            let new_pos = extract_vec3_prop(live_node, "position");
+            if new_pos != prev_pos
+                && let Some(pos) = new_pos
+                && pos.is_finite()
+            {
+                self.sync_node_transform_outputs(key, pos);
+            }
+            key
+        } else {
+            unpack_node_id(node_id)
+        };
 
         self.node_scripts.insert(
             node_id,
-            NodeScriptBinding {
-                node_id,
-                node_key,
-                script_path: path,
-                vm,
-            },
+            NodeScriptBinding::new(node_id, node_key, path, source, vm),
         );
         Ok(())
     }
 
-    /// Binds and starts the TCP Remote PIE Debug server.
+    fn sync_node_transform_outputs(&mut self, node_key: NodeId, pos: Vec3) {
+        if self.physics_space.node_to_body.contains_key(&node_key) {
+            self.physics_space.set_body_position(node_key, pos);
+        }
+        if let Some(&entity) = self.scene_tree.ir_to_entity.get(&node_key)
+            && let Some(mut tf) = self
+                .scene_tree
+                .world
+                .get_mut::<foreplay_core::ForeplayTransform3D>(entity)
+        {
+            tf.translation = pos;
+        }
+    }
+
+    /// Binds and starts the loopback-only TCP Remote PIE Debug server.
     pub fn bind_debug_server(&mut self, bind_addr: &str) -> Result<SocketAddr, DebugIpcError> {
         let server = DebugIpcServer::bind(bind_addr)?;
         let addr = server.local_addr()?;
@@ -467,27 +739,84 @@ impl PlayerRuntime {
         Ok(addr)
     }
 
+    /// Binds and starts the TCP Remote PIE Debug server with explicit non-loopback opt-in.
+    pub fn bind_debug_server_allow_non_loopback(
+        &mut self,
+        bind_addr: &str,
+    ) -> Result<SocketAddr, DebugIpcError> {
+        let server = DebugIpcServer::bind_allow_non_loopback(bind_addr)?;
+        let addr = server.local_addr()?;
+        self.debug_server = Some(server);
+        Ok(addr)
+    }
+
+    /// Returns the active debug IPC session authentication token, if a debug server is bound.
+    #[must_use]
+    pub fn debug_session_token(&self) -> Option<&str> {
+        self.debug_server.as_ref().map(DebugIpcServer::session_token)
+    }
+
+    /// Returns the most recent debug IPC error observed during polling or replying.
+    #[must_use]
+    pub fn last_debug_ipc_error(&self) -> Option<&DebugIpcError> {
+        self.last_debug_ipc_error.as_ref()
+    }
+
+    /// Returns the most recent GDScript execution error `(packed_node_id, message)`.
+    #[must_use]
+    pub fn last_script_error(&self) -> Option<(u64, &str)> {
+        self.last_script_error
+            .as_ref()
+            .map(|(id, msg)| (*id, msg.as_str()))
+    }
+
+    /// Returns the total number of registered breakpoints across all scripts.
+    #[must_use]
+    pub fn active_breakpoint_count(&self) -> usize {
+        self.active_breakpoints.values().map(BTreeSet::len).sum()
+    }
+
     /// Polls incoming debug commands and replies via the debug IPC server.
     pub fn poll_debug_ipc(&mut self) {
         let _ = self.poll_debug_ipc_timeout(std::time::Duration::from_millis(0));
     }
 
-    /// Polls debug IPC until at least one command is handled or timeout expires.
+    /// Polls debug IPC until at least one command is handled (or rejected) or timeout expires.
     pub fn poll_debug_ipc_timeout(&mut self, timeout: std::time::Duration) -> usize {
         let start = std::time::Instant::now();
         let mut count = 0;
+        let mut saw_error = false;
 
         loop {
             if let Some(mut server) = self.debug_server.take() {
-                while let Ok(Some(cmd)) = server.poll_command() {
-                    let reply = self.handle_debug_command(&cmd);
-                    let _ = server.send_event(&reply);
-                    count += 1;
+                for _ in 0..MAX_DEBUG_COMMANDS_PER_POLL {
+                    match server.poll_command() {
+                        Ok(Some(cmd)) => {
+                            let reply = self.handle_debug_command(&cmd);
+                            if let Err(err) = server.send_event(&reply) {
+                                self.last_debug_ipc_error = Some(err);
+                                saw_error = true;
+                                break;
+                            }
+                            count += 1;
+                        }
+                        Ok(None) => break,
+                        Err(err) => {
+                            self.last_debug_ipc_error = Some(err.clone());
+                            saw_error = true;
+                            if server.is_client_connected() {
+                                let _ = server.send_event(&DebugEvent::Error {
+                                    message: err.to_string(),
+                                });
+                            }
+                            break;
+                        }
+                    }
                 }
                 self.debug_server = Some(server);
             }
 
-            if count > 0 || start.elapsed() >= timeout {
+            if count > 0 || saw_error || start.elapsed() >= timeout {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -512,21 +841,53 @@ impl PlayerRuntime {
                 line,
                 enabled,
             } => {
+                if script_path.is_empty() || script_path.len() > MAX_DEBUG_PATH_BYTES {
+                    return DebugEvent::Error {
+                        message: format!(
+                            "Invalid breakpoint script_path length ({} bytes)",
+                            script_path.len()
+                        ),
+                    };
+                }
+                if *line == 0 {
+                    return DebugEvent::Error {
+                        message: "Breakpoint line numbers are 1-based and must be >= 1".into(),
+                    };
+                }
                 if *enabled {
-                    self.active_breakpoints.insert((script_path.clone(), *line));
+                    let already_present = self
+                        .active_breakpoints
+                        .get(script_path)
+                        .is_some_and(|lines| lines.contains(line));
+                    if !already_present && self.active_breakpoint_count() >= MAX_ACTIVE_BREAKPOINTS
+                    {
+                        return DebugEvent::Error {
+                            message: format!(
+                                "Maximum breakpoint limit ({MAX_ACTIVE_BREAKPOINTS}) exceeded"
+                            ),
+                        };
+                    }
+                    self.active_breakpoints
+                        .entry(script_path.clone())
+                        .or_default()
+                        .insert(*line);
                     DebugEvent::Ack {
                         message: format!("Breakpoint set at {script_path}:{line}"),
                     }
                 } else {
-                    self.active_breakpoints
-                        .remove(&(script_path.clone(), *line));
+                    if let Some(lines) = self.active_breakpoints.get_mut(script_path) {
+                        lines.remove(line);
+                        if lines.is_empty() {
+                            self.active_breakpoints.remove(script_path);
+                        }
+                    }
                     DebugEvent::Ack {
                         message: format!("Breakpoint removed at {script_path}:{line}"),
                     }
                 }
             }
             DebugCommand::ClearBreakpoints => {
-                let count = self.active_breakpoints.len();
+                let count = self.active_breakpoint_count();
                 self.active_breakpoints.clear();
                 DebugEvent::Ack {
                     message: format!("Cleared {count} breakpoints"),
@@ -555,8 +916,27 @@ impl PlayerRuntime {
                 key,
                 value,
             } => {
-                if let Some((_k, node)) = self.find_node_with_key_mut(*node_id) {
+                if key.is_empty() || key.len() > MAX_DEBUG_KEY_BYTES {
+                    return DebugEvent::Error {
+                        message: format!("Invalid property key length ({} bytes)", key.len()),
+                    };
+                }
+                if key == "position"
+                    && let IrValue::Vec3([x, y, z]) = value
+                    && !(x.is_finite() && y.is_finite() && z.is_finite())
+                {
+                    return DebugEvent::Error {
+                        message: "Non-finite position vector rejected".into(),
+                    };
+                }
+                if let Some((node_key, node)) = self.find_node_with_key_mut(*node_id) {
                     node.properties.insert(key.clone(), value.clone());
+                    if key == "position"
+                        && let IrValue::Vec3([x, y, z]) = value
+                    {
+                        let pos = Vec3::new(*x, *y, *z);
+                        self.sync_node_transform_outputs(node_key, pos);
+                    }
                     DebugEvent::Ack {
                         message: format!("Property '{key}' updated on node {node_id}"),
                     }
@@ -567,35 +947,79 @@ impl PlayerRuntime {
                 }
             }
             DebugCommand::SetFeelKnob { name, value } => {
+                if name.is_empty() || name.len() > MAX_DEBUG_KEY_BYTES {
+                    return DebugEvent::Error {
+                        message: format!("Invalid feel knob name length ({} bytes)", name.len()),
+                    };
+                }
+                if !value.is_finite() {
+                    return DebugEvent::Error {
+                        message: format!("Feel knob '{name}' requires a finite value"),
+                    };
+                }
+                if !self.feel_knobs.contains_key(name) && self.feel_knobs.len() >= MAX_FEEL_KNOBS {
+                    return DebugEvent::Error {
+                        message: format!("Maximum feel knob limit ({MAX_FEEL_KNOBS}) exceeded"),
+                    };
+                }
                 self.feel_knobs.insert(name.clone(), *value);
                 DebugEvent::Ack {
                     message: format!("Feel knob '{name}' set to {value}"),
                 }
             }
             DebugCommand::HotReloadGdScript { node_id, source } => {
+                if source.len() > MAX_HOT_RELOAD_SOURCE_BYTES {
+                    return DebugEvent::Error {
+                        message: format!(
+                            "Hot reload source ({} bytes) exceeds maximum {MAX_HOT_RELOAD_SOURCE_BYTES} bytes",
+                            source.len()
+                        ),
+                    };
+                }
                 match GdVm::from_source(source) {
-                    Ok(vm) => {
+                    Ok(mut vm) => {
                         let path = self
                             .node_scripts
                             .get(node_id)
                             .map(|b| b.script_path.clone())
+                            .or_else(|| {
+                                self.find_node_with_key(*node_id).and_then(|(_, n)| {
+                                    n.properties.get("script_path").and_then(|v| {
+                                        if let IrValue::String(s) = v {
+                                            Some(s.clone())
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                })
+                            })
                             .unwrap_or_else(|| "res://scripts/reloaded.gd".into());
                         let key = self
                             .node_scripts
                             .get(node_id)
                             .map(|b| b.node_key)
-                            .unwrap_or_else(|| NodeId {
-                                generation: NonZeroU32::new(1).unwrap(),
-                                index: (*node_id & 0xFFFF_FFFF) as u32,
-                            });
+                            .or_else(|| self.find_node_with_key(*node_id).map(|(k, _)| k))
+                            .unwrap_or_else(|| unpack_node_id(*node_id));
+
+                        if let Some(live_node) = self.scene_tree.active_scene.nodes.get_mut(&key) {
+                            let prev_pos = extract_vec3_prop(live_node, "position");
+                            if let Err(e) = vm.ready(live_node) {
+                                return DebugEvent::Error {
+                                    message: format!("Hot reload _ready() error: {e}"),
+                                };
+                            }
+                            let new_pos = extract_vec3_prop(live_node, "position");
+                            if new_pos != prev_pos
+                                && let Some(pos) = new_pos
+                                && pos.is_finite()
+                            {
+                                self.sync_node_transform_outputs(key, pos);
+                            }
+                        }
+
                         self.node_scripts.insert(
                             *node_id,
-                            NodeScriptBinding {
-                                node_id: *node_id,
-                                node_key: key,
-                                script_path: path,
-                                vm,
-                            },
+                            NodeScriptBinding::new(*node_id, key, path, source, vm),
                         );
                         DebugEvent::Ack {
                             message: format!("GDScript hot reloaded on node {node_id}"),
@@ -678,49 +1102,28 @@ impl PlayerRuntime {
             }
         }
 
-        // 2. Step GDScript node scripts & coroutines
-        let mut hit_bp = None;
-        let mut nodes_processed = 0;
+        // 2. Step GDScript node scripts & coroutines directly against live `IrNode`s
+        let (nodes_processed, hit_bp, hit_call_stack) = self.step_gdscript_nodes(dt);
 
-        for binding in self.node_scripts.values_mut() {
-            nodes_processed += 1;
-
-            // Check if any active breakpoint matches this script
-            for (bp_path, bp_line) in &self.active_breakpoints {
-                if bp_path == &binding.script_path {
-                    hit_bp = Some((binding.node_id, bp_path.clone(), *bp_line));
-                    self.paused = true;
-                    break;
-                }
-            }
-
-            let mut node_dummy = create_ir_node(binding.node_key, "Node", "Node3D");
-
-            // Tick coroutine timers
-            let _ = binding.vm.tick_timers(dt as f64);
-            // Process methods
-            let _ = binding.vm.step_physics_process(dt as f64, &mut node_dummy);
-            let _ = binding.vm.step_process(dt as f64, &mut node_dummy);
-
-            if hit_bp.is_some() {
-                break;
-            }
-        }
-
-        // If breakpoint was hit, notify debug client
+        // If breakpoint was hit, notify debug client with live locals + exact call stack
         if let Some((node_id, ref script_path, line)) = hit_bp {
             let mut locals = BTreeMap::new();
             if let Some(binding) = self.node_scripts.get(&node_id) {
-                locals = binding.vm.member_vars.clone();
+                if let Some(live_node) = self.scene_tree.active_scene.nodes.get(&binding.node_key) {
+                    locals.extend(live_node.properties.clone());
+                }
+                locals.extend(binding.vm.member_vars.clone());
             }
-            if let Some(server) = self.debug_server.as_mut() {
-                let _ = server.send_event(&DebugEvent::PausedAtBreakpoint {
+            if let Some(server) = self.debug_server.as_mut()
+                && let Err(err) = server.send_event(&DebugEvent::PausedAtBreakpoint {
                     node_id,
                     script_path: script_path.clone(),
                     line,
                     locals,
-                    call_stack: vec![format!("{script_path}:{line}")],
-                });
+                    call_stack: hit_call_stack,
+                })
+            {
+                self.last_debug_ipc_error = Some(err);
             }
         }
 
@@ -796,6 +1199,130 @@ impl PlayerRuntime {
             active_coroutines: self.count_active_coroutines(),
             hit_breakpoint: hit_bp,
         }
+    }
+
+    /// Executes attached GDScript VMs directly against live `IrNode`s in
+    /// `self.scene_tree.active_scene.nodes` with exact `(script_path, line)` pre-tick
+    /// breakpoint suspension and transform sync back to physics/ECS.
+    fn step_gdscript_nodes(
+        &mut self,
+        dt: f32,
+    ) -> (usize, Option<(u64, String, usize)>, Vec<String>) {
+        let mut hit_bp = None;
+        let mut hit_call_stack = Vec::new();
+        let mut nodes_processed = 0;
+
+        let dt_f64 = f64::from(dt);
+        let has_any_breakpoints = !self.active_breakpoints.is_empty();
+        let has_physics_bodies = !self.physics_space.node_to_body.is_empty();
+        let scene_nodes = &mut self.scene_tree.active_scene.nodes;
+        let ir_to_entity = &self.scene_tree.ir_to_entity;
+        let ecs_world = &mut self.scene_tree.world;
+        let physics_space = &mut self.physics_space;
+        let active_breakpoints = &self.active_breakpoints;
+        let last_script_error = &mut self.last_script_error;
+
+        for binding in self.node_scripts.values_mut() {
+            // Skip scripts whose scene node has been deleted (never allocate a dummy node or panic).
+            let Some(live_node) = scene_nodes.get_mut(&binding.node_key) else {
+                continue;
+            };
+            nodes_processed += 1;
+
+            let bp_lines = if has_any_breakpoints {
+                active_breakpoints.get(&binding.script_path)
+            } else {
+                None
+            };
+
+            // Pre-tick breakpoint check before `_physics_process`
+            if binding.has_physics_process
+                && let Some(lines) = bp_lines
+                && let Some(matched_line) =
+                    binding.script_lines.match_hook_line("_physics_process", lines)
+            {
+                hit_call_stack = binding.script_lines.build_call_stack(
+                    &binding.script_path,
+                    matched_line,
+                    "_physics_process",
+                );
+                hit_bp = Some((binding.node_id, binding.script_path.clone(), matched_line));
+                self.paused = true;
+                break;
+            }
+
+            let prev_pos = extract_vec3_prop(live_node, "position");
+
+            // Tick suspended coroutine timers only when coroutines exist
+            if !binding.vm.suspended_coroutines.is_empty()
+                && let Err(err) = binding.vm.tick_timers(dt_f64)
+            {
+                *last_script_error = Some((binding.node_id, err.to_string()));
+            }
+
+            // Execute `_physics_process(delta)` directly on live `IrNode`
+            if binding.has_physics_process
+                && let Err(err) = binding.vm.step_physics_process(dt_f64, live_node)
+            {
+                *last_script_error = Some((binding.node_id, err.to_string()));
+            }
+
+            // Pre-tick breakpoint check before `_process`
+            if binding.has_process
+                && let Some(lines) = bp_lines
+                && let Some(matched_line) = binding.script_lines.match_hook_line("_process", lines)
+            {
+                // Persist any transform changes made during `_physics_process` before pausing.
+                if let Some(new_pos) = extract_vec3_prop(live_node, "position")
+                    && Some(new_pos) != prev_pos
+                    && new_pos.is_finite()
+                {
+                    if has_physics_bodies && physics_space.node_to_body.contains_key(&binding.node_key)
+                    {
+                        physics_space.set_body_position(binding.node_key, new_pos);
+                    }
+                    if let Some(&entity) = ir_to_entity.get(&binding.node_key)
+                        && let Some(mut tf) =
+                            ecs_world.get_mut::<foreplay_core::ForeplayTransform3D>(entity)
+                    {
+                        tf.translation = new_pos;
+                    }
+                }
+                hit_call_stack = binding.script_lines.build_call_stack(
+                    &binding.script_path,
+                    matched_line,
+                    "_process",
+                );
+                hit_bp = Some((binding.node_id, binding.script_path.clone(), matched_line));
+                self.paused = true;
+                break;
+            }
+
+            // Execute `_process(delta)` directly on live `IrNode`
+            if binding.has_process
+                && let Err(err) = binding.vm.step_process(dt_f64, live_node)
+            {
+                *last_script_error = Some((binding.node_id, err.to_string()));
+            }
+
+            // Sync position mutations back to physics body & Bevy ECS transform when changed
+            if let Some(new_pos) = extract_vec3_prop(live_node, "position")
+                && Some(new_pos) != prev_pos
+                && new_pos.is_finite()
+            {
+                if has_physics_bodies && physics_space.node_to_body.contains_key(&binding.node_key) {
+                    physics_space.set_body_position(binding.node_key, new_pos);
+                }
+                if let Some(&entity) = ir_to_entity.get(&binding.node_key)
+                    && let Some(mut tf) =
+                        ecs_world.get_mut::<foreplay_core::ForeplayTransform3D>(entity)
+                {
+                    tf.translation = new_pos;
+                }
+            }
+        }
+
+        (nodes_processed, hit_bp, hit_call_stack)
     }
 
     /// Executes multiple headless simulation ticks sequentially.
@@ -3062,5 +3589,621 @@ mod tests {
         assert_ne!(r_next.checksum, r_a.checksum);
         assert_eq!(r_next.hour, (r_a.hour + 1) % 24);
         assert!(r_next.ambient_db_spl.is_finite());
+    }
+
+    #[test]
+    fn gdscript_mutations_persist_in_live_scene_ready_process_and_physics() {
+        let mut scene = IrScene::new("LiveGdScriptScene");
+        let node_id = NodeId::new(1, 1).unwrap();
+        let mut node = create_ir_node(node_id, "Mover", "Node3D");
+        node.properties
+            .insert("position".into(), IrValue::Vec3([0.0, 1.0, 0.0]));
+        node.properties.insert(
+            "script_source".into(),
+            IrValue::String(
+                "\
+extends Node3D
+var ready_flag: int = 0
+var phys_ticks: int = 0
+var score: int = 0
+func _ready():
+    ready_flag = 1
+func _physics_process(delta: float):
+    phys_ticks += 1
+    position.x += delta * 2.0
+func _process(delta: float):
+    score += 1
+"
+                .into(),
+            ),
+        );
+        node.properties.insert(
+            "script_path".into(),
+            IrValue::String("res://scripts/mover.gd".into()),
+        );
+        scene.nodes.insert(node_id, node);
+
+        let mut runtime = PlayerRuntime::new_headless(scene);
+
+        // `_ready()` mutation must already be persisted in the live scene node.
+        let live_after_boot = runtime
+            .scene_tree
+            .active_scene
+            .nodes
+            .get(&node_id)
+            .expect("live node exists");
+        assert_eq!(
+            live_after_boot.properties.get("ready_flag"),
+            Some(&IrValue::I64(1)),
+            "_ready() mutation must persist on the live IrNode"
+        );
+
+        let summary = runtime.run_headless_ticks(10, 0.1);
+        assert_eq!(summary.nodes_processed, 1);
+
+        let live_after_ticks = runtime
+            .scene_tree
+            .active_scene
+            .nodes
+            .get(&node_id)
+            .expect("live node exists");
+        assert_eq!(
+            live_after_ticks.properties.get("phys_ticks"),
+            Some(&IrValue::I64(10))
+        );
+        assert_eq!(
+            live_after_ticks.properties.get("score"),
+            Some(&IrValue::I64(10))
+        );
+        let pos = extract_vec3_prop(live_after_ticks, "position").expect("position vec3");
+        assert!(
+            (pos.x - 2.0).abs() < 1e-4,
+            "expected position.x == 2.0 from real-node GDScript mutation, got {pos:?}"
+        );
+
+        // ECS transform must also reflect GDScript position mutation.
+        let entity = runtime.scene_tree.ir_to_entity[&node_id];
+        let ecs_tf = runtime
+            .scene_tree
+            .world
+            .get::<foreplay_core::ForeplayTransform3D>(entity)
+            .expect("ForeplayTransform3D synced");
+        assert!((ecs_tf.translation.x - 2.0).abs() < 1e-4);
+
+        // `attach_gdscript` must also run `_ready()` directly on the live scene node.
+        let packed = pack_node_id(node_id);
+        runtime
+            .attach_gdscript(
+                packed,
+                "res://scripts/attached.gd",
+                "extends Node3D\nvar attached_ok: int = 0\nfunc _ready():\n    attached_ok = 99\n",
+            )
+            .expect("attach succeeds");
+        assert_eq!(
+            runtime.scene_tree.active_scene.nodes[&node_id]
+                .properties
+                .get("attached_ok"),
+            Some(&IrValue::I64(99))
+        );
+
+        // Deleting the node from the live scene must not panic on subsequent ticks.
+        runtime.scene_tree.active_scene.nodes.remove(&node_id);
+        let after_delete = runtime.step_frame(0.016);
+        assert_eq!(after_delete.nodes_processed, 0);
+        assert!(after_delete.hit_breakpoint.is_none());
+    }
+
+    #[test]
+    fn breakpoint_matching_requires_exact_script_path_and_executable_line() {
+        let mut scene = IrScene::new("ExactBpScene");
+        let node_id = NodeId::new(2, 1).unwrap();
+        let mut node = create_ir_node(node_id, "Actor", "Node3D");
+        let src = "\
+extends Node3D
+# comment line
+var ticks: int = 0
+func _ready():
+    ticks = 10
+func unused_fn():
+    ticks = 999
+func helper():
+    ticks += 2
+func _physics_process(delta: float):
+    helper()
+func _process(delta: float):
+    ticks += 1
+";
+        node.properties
+            .insert("script_source".into(), IrValue::String(src.into()));
+        node.properties.insert(
+            "script_path".into(),
+            IrValue::String("res://scripts/actor.gd".into()),
+        );
+        scene.nodes.insert(node_id, node);
+
+        let mut runtime = PlayerRuntime::new_headless(scene);
+        let addr = runtime
+            .bind_debug_server("127.0.0.1:0")
+            .expect("server binds");
+        let mut client = crate::debug_ipc::DebugIpcClient::connect(addr).expect("client connects");
+
+        let send_and_recv = |client: &mut crate::debug_ipc::DebugIpcClient,
+                             rt: &mut PlayerRuntime,
+                             cmd: &DebugCommand|
+         -> DebugEvent {
+            client.send_command(cmd).expect("send");
+            rt.poll_debug_ipc_timeout(std::time::Duration::from_millis(500));
+            client.read_event().expect("read")
+        };
+
+        // Line 0 is invalid (1-based line numbers)
+        let err_zero = send_and_recv(
+            &mut client,
+            &mut runtime,
+            &DebugCommand::SetBreakpoint {
+                script_path: "res://scripts/actor.gd".into(),
+                line: 0,
+                enabled: true,
+            },
+        );
+        assert!(matches!(err_zero, DebugEvent::Error { .. }));
+
+        // Non-matching breakpoints: wrong path, comment (2), var decl (3), _ready body (5),
+        // unused_fn (7), out-of-range (999) — NONE of these may fire on tick!
+        for (path, line) in [
+            ("res://scripts/other.gd", 13),
+            ("res://scripts/actor.gd", 2),
+            ("res://scripts/actor.gd", 3),
+            ("res://scripts/actor.gd", 5),
+            ("res://scripts/actor.gd", 7),
+            ("res://scripts/actor.gd", 999),
+        ] {
+            let ack = send_and_recv(
+                &mut client,
+                &mut runtime,
+                &DebugCommand::SetBreakpoint {
+                    script_path: path.into(),
+                    line,
+                    enabled: true,
+                },
+            );
+            assert!(matches!(ack, DebugEvent::Ack { .. }));
+        }
+
+        let no_hit = runtime.step_frame(0.016);
+        assert!(!no_hit.paused, "non-executable / wrong-path breakpoints must not pause");
+        assert!(no_hit.hit_breakpoint.is_none());
+        // Full tick ran: ready(10) + helper(+2) + process(+1) = 13
+        assert_eq!(
+            runtime.scene_tree.active_scene.nodes[&node_id]
+                .properties
+                .get("ticks"),
+            Some(&IrValue::I64(13))
+        );
+
+        // Now set breakpoint on line 9 (inside helper(), transitively called by _physics_process)
+        let ack9 = send_and_recv(
+            &mut client,
+            &mut runtime,
+            &DebugCommand::SetBreakpoint {
+                script_path: "res://scripts/actor.gd".into(),
+                line: 9,
+                enabled: true,
+            },
+        );
+        assert!(matches!(ack9, DebugEvent::Ack { .. }));
+
+        let hit_phys = runtime.step_frame(0.016);
+        assert!(hit_phys.paused);
+        assert_eq!(
+            hit_phys.hit_breakpoint,
+            Some((pack_node_id(node_id), "res://scripts/actor.gd".into(), 9))
+        );
+        // Pre-tick suspension: _physics_process and _process did NOT run yet, so ticks stays 13.
+        assert_eq!(
+            runtime.scene_tree.active_scene.nodes[&node_id]
+                .properties
+                .get("ticks"),
+            Some(&IrValue::I64(13))
+        );
+        match client.read_event().expect("read bp event") {
+            DebugEvent::PausedAtBreakpoint {
+                script_path,
+                line,
+                locals,
+                call_stack,
+                ..
+            } => {
+                assert_eq!(script_path, "res://scripts/actor.gd");
+                assert_eq!(line, 9);
+                assert_eq!(locals.get("ticks"), Some(&IrValue::I64(13)));
+                assert!(call_stack.iter().any(|f| f.contains("helper")));
+                assert!(call_stack.iter().any(|f| f.contains("_physics_process")));
+            }
+            other => panic!("expected PausedAtBreakpoint, got {other:?}"),
+        }
+
+        // Disable line 9, enable line 13 (inside _process), resume and step
+        let _ = send_and_recv(
+            &mut client,
+            &mut runtime,
+            &DebugCommand::SetBreakpoint {
+                script_path: "res://scripts/actor.gd".into(),
+                line: 9,
+                enabled: false,
+            },
+        );
+        let _ = send_and_recv(
+            &mut client,
+            &mut runtime,
+            &DebugCommand::SetBreakpoint {
+                script_path: "res://scripts/actor.gd".into(),
+                line: 13,
+                enabled: true,
+            },
+        );
+        let _ = send_and_recv(&mut client, &mut runtime, &DebugCommand::Resume);
+
+        let hit_proc = runtime.step_frame(0.016);
+        assert!(hit_proc.paused);
+        assert_eq!(
+            hit_proc.hit_breakpoint,
+            Some((pack_node_id(node_id), "res://scripts/actor.gd".into(), 13))
+        );
+        // _physics_process ran (13 + 2 = 15), then pre-_process breakpoint suspended before +1!
+        assert_eq!(
+            runtime.scene_tree.active_scene.nodes[&node_id]
+                .properties
+                .get("ticks"),
+            Some(&IrValue::I64(15))
+        );
+        match client.read_event().expect("read process bp event") {
+            DebugEvent::PausedAtBreakpoint {
+                line,
+                locals,
+                call_stack,
+                ..
+            } => {
+                assert_eq!(line, 13);
+                assert_eq!(locals.get("ticks"), Some(&IrValue::I64(15)));
+                assert!(call_stack.iter().any(|f| f.contains("_process")));
+            }
+            other => panic!("expected PausedAtBreakpoint, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ipc_runtime_rejects_unauthenticated_mutating_commands_and_surfaces_errors() {
+        let mut scene = IrScene::new("AuthGuardScene");
+        let node_id = NodeId::new(3, 1).unwrap();
+        let packed_id = pack_node_id(node_id);
+        let mut node = create_ir_node(node_id, "Guarded", "Node3D");
+        node.properties.insert(
+            "script_source".into(),
+            IrValue::String("extends Node3D\nvar guard_val: int = 1\n".into()),
+        );
+        scene.nodes.insert(node_id, node);
+
+        let mut runtime = PlayerRuntime::new_headless(scene);
+        // Non-loopback bind must be rejected by default
+        let non_loopback = runtime.bind_debug_server("0.0.0.0:0");
+        assert!(matches!(
+            non_loopback,
+            Err(DebugIpcError::NonLoopbackBindRejected(_))
+        ));
+
+        let addr = runtime
+            .bind_debug_server("127.0.0.1:0")
+            .expect("loopback bind succeeds");
+        let token = runtime
+            .debug_session_token()
+            .expect("session token generated")
+            .to_owned();
+
+        // Unauthenticated client cannot HotReloadGdScript or Shutdown
+        let mut unauth =
+            crate::debug_ipc::DebugIpcClient::connect_unauthenticated(addr).expect("connect");
+        unauth
+            .send_command(&DebugCommand::HotReloadGdScript {
+                node_id: packed_id,
+                source: "extends Node3D\nvar guard_val: int = 666\nfunc _ready():\n    guard_val = 666\n".into(),
+            })
+            .expect("send");
+        runtime.poll_debug_ipc_timeout(std::time::Duration::from_millis(500));
+        let hot_reply = unauth.read_event().expect("receives Error event");
+        assert!(matches!(hot_reply, DebugEvent::Error { .. }));
+        assert!(matches!(
+            runtime.last_debug_ipc_error(),
+            Some(DebugIpcError::Unauthorized(_))
+        ));
+        assert_ne!(
+            runtime.scene_tree.active_scene.nodes[&node_id]
+                .properties
+                .get("guard_val"),
+            Some(&IrValue::I64(666))
+        );
+
+        unauth
+            .send_command(&DebugCommand::Shutdown)
+            .expect("send shutdown");
+        runtime.poll_debug_ipc_timeout(std::time::Duration::from_millis(500));
+        let shut_reply = unauth.read_event().expect("receives Error event");
+        assert!(matches!(shut_reply, DebugEvent::Error { .. }));
+        assert!(!runtime.should_exit());
+        drop(unauth);
+
+        // Authenticated client succeeds on HotReloadGdScript (persisting _ready() into live node),
+        // rejects NaN feel knob, and executes Shutdown.
+        let mut authed =
+            crate::debug_ipc::DebugIpcClient::connect_with_token(addr, token).expect("connect");
+        authed
+            .send_command(&DebugCommand::HotReloadGdScript {
+                node_id: packed_id,
+                source: "extends Node3D\nvar guard_val: int = 0\nfunc _ready():\n    guard_val = 77\n"
+                    .into(),
+            })
+            .expect("send authed hot reload");
+        runtime.poll_debug_ipc_timeout(std::time::Duration::from_millis(500));
+        assert!(matches!(
+            authed.read_event().expect("read"),
+            DebugEvent::Ack { .. }
+        ));
+        assert_eq!(
+            runtime.scene_tree.active_scene.nodes[&node_id]
+                .properties
+                .get("guard_val"),
+            Some(&IrValue::I64(77))
+        );
+
+        authed
+            .send_command(&DebugCommand::SetFeelKnob {
+                name: "jump_gravity".into(),
+                value: f64::NAN,
+            })
+            .expect("send nan knob");
+        runtime.poll_debug_ipc_timeout(std::time::Duration::from_millis(500));
+        assert!(matches!(
+            authed.read_event().expect("read"),
+            DebugEvent::Error { .. }
+        ));
+
+        authed
+            .send_command(&DebugCommand::Shutdown)
+            .expect("send authed shutdown");
+        runtime.poll_debug_ipc_timeout(std::time::Duration::from_millis(500));
+        assert!(matches!(
+            authed.read_event().expect("read"),
+            DebugEvent::Ack { .. }
+        ));
+        assert!(runtime.should_exit());
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_w14a_player() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // ------------------------------------------------------------------
+        // 1. GDScript Node Tick Throughput: BEFORE (node_dummy) vs AFTER (real live IrNode)
+        // ------------------------------------------------------------------
+        const NODE_COUNT: usize = 16;
+        const TICKS: usize = 10_000;
+        const TOTAL_NODE_TICKS: usize = NODE_COUNT * TICKS;
+        const DT: f32 = 1.0 / 60.0;
+
+        let script_src = "\
+extends Node3D
+var score: int = 0
+func _process(delta: float):
+    score += 1
+    position.x += delta * 2.0
+";
+
+        let make_scene = || {
+            let mut scene = IrScene::new("BenchW14A");
+            for i in 0..NODE_COUNT {
+                let id = NodeId::new(i as u32, 1).expect("valid id");
+                let mut node = create_ir_node(id, format!("Agent{i}"), "Node3D");
+                node.properties
+                    .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+                node.properties
+                    .insert("script_source".into(), IrValue::String(script_src.into()));
+                node.properties.insert(
+                    "script_path".into(),
+                    IrValue::String(format!("res://scripts/agent_{i}.gd")),
+                );
+                scene.nodes.insert(id, node);
+            }
+            scene
+        };
+
+        // BEFORE baseline: exact pre-fix loop (allocates node_dummy + calls tick_timers +
+        // unimplemented step_physics_process + step_process, discarding every mutation).
+        let mut before_vms: Vec<(NodeId, GdVm)> = (0..NODE_COUNT)
+            .map(|i| {
+                let id = NodeId::new(i as u32, 1).expect("valid id");
+                let mut vm = GdVm::from_source(script_src).expect("compile");
+                let mut init = create_ir_node(id, format!("Agent{i}"), "Node3D");
+                let _ = vm.ready(&mut init);
+                (id, vm)
+            })
+            .collect();
+
+        let t0 = Instant::now();
+        let mut before_checksum = 0usize;
+        for _ in 0..TICKS {
+            for (node_key, vm) in &mut before_vms {
+                let mut node_dummy = create_ir_node(*node_key, "Node", "Node3D");
+                let _ = vm.tick_timers(black_box(f64::from(DT)));
+                let _ = vm.step_physics_process(black_box(f64::from(DT)), &mut node_dummy);
+                let _ = vm.step_process(black_box(f64::from(DT)), &mut node_dummy);
+                before_checksum = before_checksum.wrapping_add(node_dummy.properties.len());
+            }
+        }
+        let before_gd_ns = t0.elapsed().as_nanos() as f64;
+        black_box(before_checksum);
+
+        // AFTER path: real PlayerRuntime::step_gdscript_nodes operating on live IrNodes
+        let mut runtime = PlayerRuntime::new_headless(make_scene());
+        let t1 = Instant::now();
+        let mut after_processed = 0usize;
+        for _ in 0..TICKS {
+            let (n, bp, _) = runtime.step_gdscript_nodes(black_box(DT));
+            after_processed += n;
+            debug_assert!(bp.is_none());
+        }
+        let after_gd_ns = t1.elapsed().as_nanos() as f64;
+        assert_eq!(after_processed, TOTAL_NODE_TICKS);
+
+        // Verify live mutations persisted in scene
+        let sample_id = NodeId::new(0, 1).expect("valid id");
+        let sample_node = &runtime.scene_tree.active_scene.nodes[&sample_id];
+        assert_eq!(
+            sample_node.properties.get("score"),
+            Some(&IrValue::I64(TICKS as i64))
+        );
+        let sample_pos = extract_vec3_prop(sample_node, "position").expect("position");
+        assert!(sample_pos.x > 300.0);
+
+        let before_gd_per_op = before_gd_ns / (TOTAL_NODE_TICKS as f64);
+        let after_gd_per_op = after_gd_ns / (TOTAL_NODE_TICKS as f64);
+        let gd_speedup = before_gd_per_op / after_gd_per_op;
+
+        // ------------------------------------------------------------------
+        // 2. IPC Frame Encode + Decode: BEFORE (per-frame allocs + drain().collect())
+        //    vs AFTER (reusable buffers + cursor + constant-time auth + 1 MiB cap)
+        // ------------------------------------------------------------------
+        const IPC_FRAMES: usize = 100_000;
+        let commands = [
+            DebugCommand::SetFeelKnob {
+                name: "jump_gravity".into(),
+                value: 24.5,
+            },
+            DebugCommand::SetNodeProperty {
+                node_id: 4294967297,
+                key: "position".into(),
+                value: IrValue::Vec3([1.25, 2.5, -3.75]),
+            },
+            DebugCommand::GetTelemetry,
+            DebugCommand::HotReloadGdScript {
+                node_id: 4294967297,
+                source: "extends Node3D\nvar speed: float = 12.0\nfunc _process(d):\n    pass\n"
+                    .into(),
+            },
+        ];
+        let events = [
+            DebugEvent::Ack {
+                message: "Property 'position' updated".into(),
+            },
+            DebugEvent::Telemetry {
+                tick: 1200,
+                paused: false,
+                fps_estimate: 120.0,
+                active_physics_bodies: 64,
+                active_coroutines: 2,
+                gpu_adapter: "Apple M5".into(),
+                audio_backend: "Virtual".into(),
+                gdext_classes_registered: 140,
+            },
+        ];
+
+        // BEFORE baseline: allocating to_string + extend + drain(..=nl).collect::<Vec<u8>>() + String::new()
+        let mut before_read_buf: Vec<u8> = Vec::new();
+        let t2 = Instant::now();
+        let mut before_ipc_sink = 0usize;
+        for i in 0..IPC_FRAMES {
+            let cmd = black_box(&commands[i & 3]);
+            let ev = black_box(&events[i & 1]);
+
+            let json_cmd = serde_json::to_string(cmd).expect("ser cmd");
+            before_read_buf.extend_from_slice(json_cmd.as_bytes());
+            before_read_buf.push(b'\n');
+
+            if let Some(nl) = before_read_buf.iter().position(|&b| b == b'\n') {
+                let line_bytes = before_read_buf.drain(..=nl).collect::<Vec<u8>>();
+                let line_str = std::str::from_utf8(&line_bytes).expect("utf8").trim();
+                let decoded: DebugCommand = serde_json::from_str(line_str).expect("de cmd");
+                black_box(&decoded);
+                before_ipc_sink = before_ipc_sink.wrapping_add(line_str.len());
+            }
+
+            let json_ev = serde_json::to_string(ev).expect("ser ev");
+            let mut ev_line = String::new();
+            ev_line.push_str(&json_ev);
+            ev_line.push('\n');
+            let decoded_ev: DebugEvent = serde_json::from_str(ev_line.trim()).expect("de ev");
+            black_box(&decoded_ev);
+        }
+        let before_ipc_ns = t2.elapsed().as_nanos() as f64;
+        black_box(before_ipc_sink);
+
+        // AFTER path: session-authenticated steady-state reusable buffers + cursor + 1 MiB cap
+        // (frame 0 authenticates the TCP session via 256-bit constant-time token envelope;
+        // subsequent frames on the authenticated session skip the 75-byte auth wrapper).
+        let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let mut cmd_write_buf = Vec::with_capacity(8192);
+        let mut srv_read_buf = Vec::with_capacity(8192);
+        let mut ev_write_buf = Vec::with_capacity(8192);
+        let mut authed = false;
+
+        // Warm up capacities once
+        crate::debug_ipc::encode_command_into(&mut cmd_write_buf, &commands[3], Some(token))
+            .expect("warm");
+        crate::debug_ipc::encode_event_into(&mut ev_write_buf, &events[1]).expect("warm");
+        let cmd_cap_0 = cmd_write_buf.capacity();
+        let ev_cap_0 = ev_write_buf.capacity();
+
+        let t3 = Instant::now();
+        let mut after_ipc_sink = 0usize;
+        for i in 0..IPC_FRAMES {
+            let cmd = black_box(&commands[i & 3]);
+            let ev = black_box(&events[i & 1]);
+            let frame_token = if i == 0 { Some(token) } else { None };
+
+            crate::debug_ipc::encode_command_into(&mut cmd_write_buf, cmd, frame_token)
+                .expect("enc cmd");
+            srv_read_buf.clear();
+            srv_read_buf.extend_from_slice(&cmd_write_buf);
+            let nl = srv_read_buf.iter().position(|&b| b == b'\n').expect("nl");
+            assert!(nl + 1 <= crate::debug_ipc::MAX_IPC_FRAME_BYTES);
+            let decoded =
+                crate::debug_ipc::decode_wire_command(&srv_read_buf[..nl], token, &mut authed)
+                    .expect("dec cmd");
+            black_box(&decoded);
+            after_ipc_sink = after_ipc_sink.wrapping_add(nl);
+
+            crate::debug_ipc::encode_event_into(&mut ev_write_buf, ev).expect("enc ev");
+            let decoded_ev =
+                crate::debug_ipc::decode_wire_event(&ev_write_buf).expect("dec ev");
+            black_box(&decoded_ev);
+        }
+        let after_ipc_ns = t3.elapsed().as_nanos() as f64;
+        black_box(after_ipc_sink);
+        assert!(authed);
+        assert_eq!(cmd_write_buf.capacity(), cmd_cap_0, "zero cmd buf churn");
+        assert_eq!(ev_write_buf.capacity(), ev_cap_0, "zero ev buf churn");
+
+        let before_ipc_per_op = before_ipc_ns / (IPC_FRAMES as f64);
+        let after_ipc_per_op = after_ipc_ns / (IPC_FRAMES as f64);
+        let ipc_speedup = before_ipc_per_op / after_ipc_per_op;
+
+        println!("=== W14A Slice 1 foreplay-player (--release) ===");
+        println!(
+            "GDScript node-ticks ({TOTAL_NODE_TICKS} ops): BEFORE {:.1} ns/op ({:.2} M/s) -> AFTER {:.1} ns/op ({:.2} M/s) | {:.2}x speedup (live mutations persisted)",
+            before_gd_per_op,
+            1_000.0 / before_gd_per_op,
+            after_gd_per_op,
+            1_000.0 / after_gd_per_op,
+            gd_speedup,
+        );
+        println!(
+            "Debug IPC frame codec ({IPC_FRAMES} ops, auth+1MiB cap): BEFORE {:.1} ns/op ({:.2} M/s) -> AFTER {:.1} ns/op ({:.2} M/s) | {:.2}x speedup (0 steady-state allocs)",
+            before_ipc_per_op,
+            1_000.0 / before_ipc_per_op,
+            after_ipc_per_op,
+            1_000.0 / after_ipc_per_op,
+            ipc_speedup,
+        );
     }
 }
