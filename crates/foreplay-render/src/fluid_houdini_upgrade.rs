@@ -49,6 +49,12 @@ pub const HOUDINI_PARTICLE_ACTIVE: u32 = 1 << 0;
 /// Particle flag bit: particle was spawned by narrow-band sparse-cell reseeding.
 pub const HOUDINI_PARTICLE_RESEEDED: u32 = 1 << 1;
 
+/// Maximum storage buffers bound by any Houdini FLIP upgrade shader module or pass.
+/// Strictly within WebGPU `wgpu::Limits::default().max_storage_buffers_per_shader_stage` (`8`).
+pub const HOUDINI_FLUID_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 7;
+
+const _: () = assert!(HOUDINI_FLUID_MAX_STORAGE_BUFFERS_PER_STAGE <= 8);
+
 /// 3D compute workgroup dimensions (`4×4×4 = 64` threads).
 const GRID_WG_DIM: u32 = 4;
 
@@ -468,16 +474,12 @@ pub struct GpuDualRestParams {
 const _: () = assert!(std::mem::size_of::<GpuDualRestParams>() == 64);
 
 // ============================================================================
-// 2. WGSL Compute Shaders (Zero Reserved Keywords, Metal/Vulkan/WebGPU Safe)
+// 2. Per-Subsystem WGSL Compute Shaders (<= 8 Storage Buffers / Stage, WebGPU Safe)
 // ============================================================================
 
-/// Complete WGSL source for all Houdini FLIP upgrade compute kernels:
-/// - `cs_houdini_classify_cells`
-/// - `cs_houdini_cull_and_prune`
-/// - `cs_houdini_reseed_narrow_band`
-/// - `cs_houdini_viscosity_tension`
-/// - `cs_houdini_dual_rest_advect`
-pub const HOUDINI_FLUID_UPGRADE_WGSL: &str = r#"
+/// Subsystem 1 WGSL: Narrow-Band Adaptive Particle Reseeding (`7` storage buffers `<= 8`).
+/// Entry points: `cs_houdini_classify_cells`, `cs_houdini_cull_and_prune`, `cs_houdini_reseed_narrow_band`.
+pub const HOUDINI_RESEED_WGSL: &str = r#"
 const CELL_AIR: u32 = 0u;
 const CELL_SURFACE_BAND: u32 = 1u;
 const CELL_INTERIOR_GRID_ONLY: u32 = 2u;
@@ -509,26 +511,7 @@ struct ReseedStats {
     pad0: u32,
 };
 
-struct ViscosityTensionParams {
-    dims_pad: vec4<u32>,
-    grid_dt_sigma: vec4<f32>,
-    cy_params: vec4<f32>,
-    thermal_band: vec4<f32>,
-};
-
-struct DualRestField {
-    rest_a_weight: vec4<f32>,
-    rest_b_weight: vec4<f32>,
-};
-
-struct DualRestParams {
-    dims_pad: vec4<u32>,
-    origin_dx: vec4<f32>,
-    time_params: vec4<f32>,
-    curl_params: vec4<f32>,
-};
-
-// --- Subsystem 1: Narrow-Band Adaptive Particle Reseeding (@binding 0..7) ---
+// Subsystem 1: Narrow-Band Adaptive Particle Reseeding (dense @binding 0..7 -> 7 storage bufs <= 8)
 @group(0) @binding(0) var<uniform> reseed_cfg: ReseedParams;
 @group(0) @binding(1) var<storage, read> reseed_phi: array<f32>;
 @group(0) @binding(2) var<storage, read> reseed_mac_vel: array<vec4<f32>>;
@@ -537,21 +520,6 @@ struct DualRestParams {
 @group(0) @binding(5) var<storage, read_write> reseed_particles: array<HoudiniParticle>;
 @group(0) @binding(6) var<storage, read_write> reseed_free_list: array<u32>;
 @group(0) @binding(7) var<storage, read_write> reseed_stats: ReseedStats;
-
-// --- Subsystem 2: Variable Viscosity & CSF Surface Tension (@binding 10..14) ---
-@group(0) @binding(10) var<uniform> visc_cfg: ViscosityTensionParams;
-@group(0) @binding(11) var<storage, read> visc_phi: array<f32>;
-@group(0) @binding(12) var<storage, read> visc_vel_in: array<vec4<f32>>;
-@group(0) @binding(13) var<storage, read_write> visc_vel_out: array<vec4<f32>>;
-@group(0) @binding(14) var<storage, read_write> visc_diag_out: array<vec4<f32>>;
-
-// --- Subsystem 3: Dual-Rest-Field UV Advection & Curl Noise (@binding 20..25) ---
-@group(0) @binding(20) var<uniform> rest_cfg: DualRestParams;
-@group(0) @binding(21) var<storage, read> rest_in: array<DualRestField>;
-@group(0) @binding(22) var<storage, read> rest_vel: array<vec4<f32>>;
-@group(0) @binding(23) var<storage, read> rest_phi: array<f32>;
-@group(0) @binding(24) var<storage, read_write> rest_out: array<DualRestField>;
-@group(0) @binding(25) var<storage, read_write> rest_curl_out: array<vec4<f32>>;
 
 fn grid_idx(x: u32, y: u32, z: u32, dims: vec3<u32>) -> u32 {
     return (z * dims.y + y) * dims.x + x;
@@ -759,10 +727,32 @@ fn cs_houdini_reseed_narrow_band(@builtin(global_invocation_id) gid: vec3<u32>) 
         atomicAdd(&reseed_stats.active_surface_particles, 1u);
     }
 }
+"#;
 
-// ============================================================================
-// Pass 2: Carreau-Yasuda Variable Viscosity + CSF Surface Tension
-// ============================================================================
+/// Backward-compatible alias pointing to [`HOUDINI_RESEED_WGSL`] (`7` storage buffers `<= 8`).
+/// Use [`houdini_fluid_pass_wgsl_modules`] to inspect all 3 per-subsystem WGSL modules.
+pub const HOUDINI_FLUID_UPGRADE_WGSL: &str = HOUDINI_RESEED_WGSL;
+
+/// Subsystem 2 WGSL: Carreau-Yasuda Variable Viscosity + CSF Surface Tension (`4` storage buffers `<= 8`).
+/// Entry point: `cs_houdini_viscosity_tension`.
+pub const HOUDINI_VISCOSITY_TENSION_WGSL: &str = r#"
+struct ViscosityTensionParams {
+    dims_pad: vec4<u32>,
+    grid_dt_sigma: vec4<f32>,
+    cy_params: vec4<f32>,
+    thermal_band: vec4<f32>,
+};
+
+// Subsystem 2: Variable Viscosity & CSF Surface Tension (dense @binding 0..4 -> 4 storage bufs <= 8)
+@group(0) @binding(0) var<uniform> visc_cfg: ViscosityTensionParams;
+@group(0) @binding(1) var<storage, read> visc_phi: array<f32>;
+@group(0) @binding(2) var<storage, read> visc_vel_in: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> visc_vel_out: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> visc_diag_out: array<vec4<f32>>;
+
+fn grid_idx(x: u32, y: u32, z: u32, dims: vec3<u32>) -> u32 {
+    return (z * dims.y + y) * dims.x + x;
+}
 
 fn clamp_i32_to_u32(v: i32, max_dim: u32) -> u32 {
     return u32(clamp(v, 0, i32(max_dim) - 1));
@@ -901,10 +891,34 @@ fn cs_houdini_viscosity_tension(@builtin(global_invocation_id) gid: vec3<u32>) {
     visc_vel_out[c_idx] = vec4<f32>(v_new, mu);
     visc_diag_out[c_idx] = vec4<f32>(a_st, kappa);
 }
+"#;
 
-// ============================================================================
-// Pass 3: Dual-Rest-Field UV Advection & Analytic Divergence-Free Curl Noise
-// ============================================================================
+/// Subsystem 3 WGSL: Dual-Rest-Field UV Advection & Analytic Divergence-Free Curl Noise (`5` storage buffers `<= 8`).
+/// Entry point: `cs_houdini_dual_rest_advect`.
+pub const HOUDINI_DUAL_REST_WGSL: &str = r#"
+struct DualRestField {
+    rest_a_weight: vec4<f32>,
+    rest_b_weight: vec4<f32>,
+};
+
+struct DualRestParams {
+    dims_pad: vec4<u32>,
+    origin_dx: vec4<f32>,
+    time_params: vec4<f32>,
+    curl_params: vec4<f32>,
+};
+
+// Subsystem 3: Dual-Rest-Field UV Advection & Curl Noise (dense @binding 0..5 -> 5 storage bufs <= 8)
+@group(0) @binding(0) var<uniform> rest_cfg: DualRestParams;
+@group(0) @binding(1) var<storage, read> rest_in: array<DualRestField>;
+@group(0) @binding(2) var<storage, read> rest_vel: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> rest_phi: array<f32>;
+@group(0) @binding(4) var<storage, read_write> rest_out: array<DualRestField>;
+@group(0) @binding(5) var<storage, read_write> rest_curl_out: array<vec4<f32>>;
+
+fn grid_idx(x: u32, y: u32, z: u32, dims: vec3<u32>) -> u32 {
+    return (z * dims.y + y) * dims.x + x;
+}
 
 fn triangular_weight(phase: f32) -> f32 {
     return 1.0 - abs(2.0 * phase - 1.0);
@@ -1065,6 +1079,33 @@ fn cs_houdini_dual_rest_advect(@builtin(global_invocation_id) gid: vec3<u32>) {
     rest_curl_out[c_idx] = vec4<f32>(curl_vel, surface_prox);
 }
 "#;
+
+/// All three per-subsystem Houdini FLIP WGSL modules `(label, source, entry_points)`, each
+/// strictly obeying WebGPU `wgpu::Limits::default()` (`<= 8` storage buffers per shader stage).
+#[must_use]
+pub const fn houdini_fluid_pass_wgsl_modules() -> [(&'static str, &'static str, &'static [&'static str]); 3] {
+    [
+        (
+            "houdini_reseed_wgsl",
+            HOUDINI_RESEED_WGSL,
+            &[
+                "cs_houdini_classify_cells",
+                "cs_houdini_cull_and_prune",
+                "cs_houdini_reseed_narrow_band",
+            ],
+        ),
+        (
+            "houdini_viscosity_tension_wgsl",
+            HOUDINI_VISCOSITY_TENSION_WGSL,
+            &["cs_houdini_viscosity_tension"],
+        ),
+        (
+            "houdini_dual_rest_wgsl",
+            HOUDINI_DUAL_REST_WGSL,
+            &["cs_houdini_dual_rest_advect"],
+        ),
+    ]
+}
 
 // ============================================================================
 // 3. Deterministic CPU Reference Solvers (Exact Parity Baseline)
@@ -1614,12 +1655,21 @@ pub struct HoudiniFluidUpgradePipelines {
 }
 
 impl HoudiniFluidUpgradePipelines {
-    /// Compile `HOUDINI_FLUID_UPGRADE_WGSL` and create all five compute pipelines on `device`.
+    /// Compile all three per-subsystem WGSL modules (`<= 8` storage buffers/stage) and create
+    /// all five compute pipelines on `device`.
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("houdini_fluid_upgrade_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(HOUDINI_FLUID_UPGRADE_WGSL.into()),
+        let reseed_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("houdini_reseed_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(HOUDINI_RESEED_WGSL.into()),
+        });
+        let viscosity_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("houdini_viscosity_tension_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(HOUDINI_VISCOSITY_TENSION_WGSL.into()),
+        });
+        let dual_rest_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("houdini_dual_rest_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(HOUDINI_DUAL_REST_WGSL.into()),
         });
 
         let reseed_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1645,7 +1695,7 @@ impl HoudiniFluidUpgradePipelines {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("cs_houdini_classify_cells"),
                 layout: Some(&reseed_layout),
-                module: &shader,
+                module: &reseed_shader,
                 entry_point: Some("cs_houdini_classify_cells"),
                 compilation_options: Default::default(),
                 cache: None,
@@ -1654,7 +1704,7 @@ impl HoudiniFluidUpgradePipelines {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("cs_houdini_cull_and_prune"),
                 layout: Some(&reseed_layout),
-                module: &shader,
+                module: &reseed_shader,
                 entry_point: Some("cs_houdini_cull_and_prune"),
                 compilation_options: Default::default(),
                 cache: None,
@@ -1663,7 +1713,7 @@ impl HoudiniFluidUpgradePipelines {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("cs_houdini_reseed_narrow_band"),
                 layout: Some(&reseed_layout),
-                module: &shader,
+                module: &reseed_shader,
                 entry_point: Some("cs_houdini_reseed_narrow_band"),
                 compilation_options: Default::default(),
                 cache: None,
@@ -1672,11 +1722,11 @@ impl HoudiniFluidUpgradePipelines {
         let viscosity_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("houdini_viscosity_tension_bgl"),
             entries: &[
-                bgl_uniform(10),
-                bgl_storage(11, true),
-                bgl_storage(12, true),
-                bgl_storage(13, false),
-                bgl_storage(14, false),
+                bgl_uniform(0),
+                bgl_storage(1, true),
+                bgl_storage(2, true),
+                bgl_storage(3, false),
+                bgl_storage(4, false),
             ],
         });
         let viscosity_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1688,7 +1738,7 @@ impl HoudiniFluidUpgradePipelines {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("cs_houdini_viscosity_tension"),
                 layout: Some(&viscosity_layout),
-                module: &shader,
+                module: &viscosity_shader,
                 entry_point: Some("cs_houdini_viscosity_tension"),
                 compilation_options: Default::default(),
                 cache: None,
@@ -1697,12 +1747,12 @@ impl HoudiniFluidUpgradePipelines {
         let dual_rest_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("houdini_dual_rest_bgl"),
             entries: &[
-                bgl_uniform(20),
-                bgl_storage(21, true),
-                bgl_storage(22, true),
-                bgl_storage(23, true),
-                bgl_storage(24, false),
-                bgl_storage(25, false),
+                bgl_uniform(0),
+                bgl_storage(1, true),
+                bgl_storage(2, true),
+                bgl_storage(3, true),
+                bgl_storage(4, false),
+                bgl_storage(5, false),
             ],
         });
         let dual_rest_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1713,7 +1763,7 @@ impl HoudiniFluidUpgradePipelines {
         let dual_rest_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("cs_houdini_dual_rest_advect"),
             layout: Some(&dual_rest_layout),
-            module: &shader,
+            module: &dual_rest_shader,
             entry_point: Some("cs_houdini_dual_rest_advect"),
             compilation_options: Default::default(),
             cache: None,
@@ -1909,11 +1959,11 @@ impl HoudiniFluidUpgradePipelines {
             label: Some("houdini_visc_bg"),
             layout: &self.viscosity_bgl,
             entries: &[
-                bg_entry(10, &cfg_buf),
-                bg_entry(11, &phi_buf),
-                bg_entry(12, &vel_in_buf),
-                bg_entry(13, &vel_out_buf),
-                bg_entry(14, &diag_out_buf),
+                bg_entry(0, &cfg_buf),
+                bg_entry(1, &phi_buf),
+                bg_entry(2, &vel_in_buf),
+                bg_entry(3, &vel_out_buf),
+                bg_entry(4, &diag_out_buf),
             ],
         });
 
@@ -2003,12 +2053,12 @@ impl HoudiniFluidUpgradePipelines {
             label: Some("houdini_dual_rest_bg"),
             layout: &self.dual_rest_bgl,
             entries: &[
-                bg_entry(20, &cfg_buf),
-                bg_entry(21, &rest_in_buf),
-                bg_entry(22, &vel_buf),
-                bg_entry(23, &phi_buf),
-                bg_entry(24, &rest_out_buf),
-                bg_entry(25, &curl_out_buf),
+                bg_entry(0, &cfg_buf),
+                bg_entry(1, &rest_in_buf),
+                bg_entry(2, &vel_buf),
+                bg_entry(3, &phi_buf),
+                bg_entry(4, &rest_out_buf),
+                bg_entry(5, &curl_out_buf),
             ],
         });
 
@@ -2093,15 +2143,36 @@ fn readback_pod_vec<T: Pod>(
     slice.map_async(wgpu::MapMode::Read, move |res| {
         let _ = tx.send(res);
     });
-    let _ = device.poll(wgpu::PollType::wait_indefinitely());
-    rx.recv()
+    let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+    let recv_res = if poll_res.is_ok() {
+        rx.recv()
+    } else {
+        rx.try_recv().map_err(|_| std::sync::mpsc::RecvError)
+    };
+    if let Err(poll_err) = poll_res {
+        if matches!(recv_res, Ok(Ok(()))) {
+            staging.unmap();
+        }
+        return Err(RenderHardwareError::Poll(poll_err));
+    }
+    recv_res
         .map_err(|_| RenderHardwareError::Execution("GPU readback channel closed".into()))?
         .map_err(RenderHardwareError::BufferMap)?;
 
     let mapped = slice
         .get_mapped_range()
         .map_err(|e| RenderHardwareError::Execution(format!("GPU buffer map range failed: {e}")))?;
-    let result: Vec<T> = bytemuck::cast_slice(&mapped).to_vec();
+    let elem_size = std::mem::size_of::<T>();
+    let elem_count = if elem_size == 0 {
+        0
+    } else {
+        mapped.len() / elem_size
+    };
+    let mut result = vec![T::zeroed(); elem_count];
+    if elem_count > 0 {
+        let byte_len = elem_count * elem_size;
+        bytemuck::cast_slice_mut::<T, u8>(&mut result).copy_from_slice(&mapped[..byte_len]);
+    }
     drop(mapped);
     staging.unmap();
     Ok(result)
@@ -2132,32 +2203,27 @@ mod tests {
         };
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("validate_houdini_fluid_upgrade_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(HOUDINI_FLUID_UPGRADE_WGSL.into()),
-        });
-
-        for entry in [
-            "cs_houdini_classify_cells",
-            "cs_houdini_cull_and_prune",
-            "cs_houdini_reseed_narrow_band",
-            "cs_houdini_viscosity_tension",
-            "cs_houdini_dual_rest_advect",
-        ] {
-            let _pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: None,
-                module: &sm,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
+        for (label, source, entries) in houdini_fluid_pass_wgsl_modules() {
+            let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
             });
+            for &entry in entries {
+                let _pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(entry),
+                    layout: None,
+                    module: &sm,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                });
+            }
         }
 
         let err = pollster::block_on(scope.pop());
         assert!(
             err.is_none(),
-            "HOUDINI_FLUID_UPGRADE_WGSL validation error on Metal: {err:?}"
+            "Houdini fluid WGSL validation error on Metal: {err:?}"
         );
     }
 
@@ -2626,6 +2692,128 @@ mod tests {
         assert!(
             saw_a_reset,
             "Must observe Field A seamless reset at weight_a == 0.0"
+        );
+    }
+
+    #[test]
+    fn houdini_fluid_strict_webgpu_limits_default_validates_and_executes_all_subsystems() {
+        let _guard = METAL_HOUDINI_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        // Static check: every per-subsystem WGSL module strictly declares <= 8 storage buffers
+        for (label, src, _) in houdini_fluid_pass_wgsl_modules() {
+            let count = src.matches("var<storage,").count();
+            assert!(
+                count <= HOUDINI_FLUID_MAX_STORAGE_BUFFERS_PER_STAGE as usize && count <= 8,
+                "module {label} declares {count} storage buffers (> 8 WebGPU limit)"
+            );
+        }
+
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must be available");
+            }
+            return;
+        };
+
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(strict_limits.max_storage_buffers_per_shader_stage, 8);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("houdini_fluid_strict_webgpu_limits_device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: strict_limits,
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("strict wgpu::Limits::default() device must initialize");
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pipes = HoudiniFluidUpgradePipelines::new(&device);
+
+        // 1. Narrow-band reseed on 4x4x4 grid
+        let reseed_cfg = NarrowBandReseedConfig {
+            dims: [4, 4, 4],
+            voxel_size: 0.25,
+            narrow_band_width_cells: 1.5,
+            min_particles_per_cell: 1,
+            max_particles_per_cell: 3,
+            frame_seed: 7,
+            ..NarrowBandReseedConfig::default()
+        };
+        let n_cells = reseed_cfg.cell_count();
+        let phi: Vec<f32> = (0..n_cells)
+            .map(|i| {
+                let y = (i / 4) % 4;
+                (y as f32 + 0.5) * 0.25 - 0.5
+            })
+            .collect();
+        let vel = vec![[0.5_f32, 0.0, 0.25, 295.0]; n_cells];
+        let mut init_p = vec![GpuHoudiniParticle::inactive(1); 128];
+        init_p[0] = GpuHoudiniParticle::new_active([0.2, 0.1, 0.2], [0.5, 0.0, 0.25], 295.0, 11);
+        let (stats, out_p, _) = pipes
+            .run_reseed_narrow_band(&device, &queue, &reseed_cfg, &phi, &vel, &init_p)
+            .expect("strict-limits narrow-band reseed must succeed");
+        assert!(stats.active_surface_particles > 0);
+        assert!(out_p.iter().all(|p| {
+            p.pos_phi.iter().all(|v| v.is_finite()) && p.vel_temp.iter().all(|v| v.is_finite())
+        }));
+
+        // 2. Carreau-Yasuda variable viscosity + CSF surface tension
+        let visc_cfg =
+            ViscosityTensionConfig::from_preset(ViscosityPreset::Honey, [4, 4, 4], 0.25, 1.0 / 60.0);
+        let (gpu_vel, gpu_diag) = pipes
+            .run_viscosity_tension(&device, &queue, &visc_cfg, &phi, &vel)
+            .expect("strict-limits viscosity/tension must succeed");
+        let (cpu_vel, cpu_diag) = cpu_viscosity_tension(&visc_cfg, &phi, &vel);
+        for i in 0..n_cells {
+            assert!(gpu_vel[i].iter().all(|v| v.is_finite()));
+            assert!(gpu_diag[i].iter().all(|v| v.is_finite()));
+            for c in 0..4 {
+                assert!((gpu_vel[i][c] - cpu_vel[i][c]).abs() < 1e-4);
+                assert!((gpu_diag[i][c] - cpu_diag[i][c]).abs() < 1e-4);
+            }
+        }
+
+        // 3. Dual-rest-field UV advection + divergence-free curl noise
+        let rest_cfg = DualRestAdvectConfig {
+            dims: [4, 4, 4],
+            ..DualRestAdvectConfig::default()
+        };
+        let rest_init = init_dual_rest_grid(&rest_cfg);
+        let (gpu_rest, gpu_curl) = pipes
+            .run_dual_rest_advect(
+                &device,
+                &queue,
+                &rest_cfg,
+                &rest_init,
+                &vel,
+                &phi,
+                0.05,
+                0.0,
+                0.05,
+            )
+            .expect("strict-limits dual-rest advect must succeed");
+        for i in 0..n_cells {
+            assert!(gpu_rest[i].rest_a_weight.iter().all(|v| v.is_finite()));
+            assert!(gpu_rest[i].rest_b_weight.iter().all(|v| v.is_finite()));
+            assert!(gpu_curl[i].iter().all(|v| v.is_finite()));
+            assert!(
+                ((gpu_rest[i].rest_a_weight[3] + gpu_rest[i].rest_b_weight[3]) - 1.0).abs() < 1e-5
+            );
+        }
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "HoudiniFluidUpgradePipelines produced wgpu validation error under strict Limits::default(): {err:?}"
         );
     }
 }
