@@ -2172,16 +2172,21 @@ impl Vehicle {
         let mut hits: Option<[(Vec3, Vec3, f32); 18]> = None;
         let mut hit_count = 0usize;
         let inv = self.rot.inverse();
+        let probe_ground = |p: Vec3| -> Option<(Vec3, f32)> {
+            let g = world.ground_below(Vec3::new(p.x, p.y + 0.6, p.z));
+            if p.y >= g {
+                return None;
+            }
+            let n = if (g - world.height(p.x, p.z)).abs() < 0.05 {
+                world.normal(p.x, p.z).normalize_or(Vec3::Y)
+            } else {
+                Vec3::Y
+            };
+            Some((n, g - p.y))
+        };
         for &lp in &pts[..pts_len] {
             let p = self.pos + self.rot * lp;
-            let g = world.ground_below(Vec3::new(p.x, p.y + 0.6, p.z));
-            if p.y < g {
-                let n = if (g - world.height(p.x, p.z)).abs() < 0.05 {
-                    world.normal(p.x, p.z).normalize_or(Vec3::Y)
-                } else {
-                    Vec3::Y
-                };
-                let d = g - p.y;
+            if let Some((n, d)) = probe_ground(p) {
                 sum.touch(d, p, n, lp, inv * n);
                 let buf = hits.get_or_insert([(Vec3::ZERO, Vec3::ZERO, 0.0); 18]);
                 buf[hit_count] = (p, n, d);
@@ -2197,11 +2202,20 @@ impl Vehicle {
         let pos0 = self.pos;
         for &(p, n, d) in &hits[..hit_count] {
             let delta = self.pos - pos0;
-            let d_rem = d - delta.dot(n) / n.y.max(0.1);
-            if d_rem <= 0.0 {
-                continue;
-            }
             let p_cur = p + delta;
+            let horiz_sq = delta.x * delta.x + delta.z * delta.z;
+            let (n, d_rem) = if !(delta.y >= -1e-6 && horiz_sq <= 1e-10) {
+                let Some((n_cur, d_cur)) = probe_ground(p_cur) else {
+                    continue;
+                };
+                (n_cur, d_cur)
+            } else {
+                let d_rem = d - delta.dot(n) / n.y.max(0.1);
+                if d_rem <= 0.0 {
+                    continue;
+                }
+                (n, d_rem)
+            };
             let j = self.apply_contact(p_cur, n, d_rem, 0.12, 0.55);
             if j > 0.0 {
                 sum.j += j;
@@ -2235,20 +2249,23 @@ impl Vehicle {
         let rot = self.rot;
         let inv = rot.inverse();
         let pos = self.pos;
+        let probe_push = |p: Vec3| -> Option<(Vec3, f32)> {
+            let push = world.push_out_span(Vec3::new(p.x, p.y - 0.02, p.z), 0.12, 0.04);
+            if push == Vec2::ZERO {
+                return None;
+            }
+            let push3 = Vec3::new(push.x, 0.0, push.y);
+            let n = push3.try_normalize()?;
+            let depth = push3.length();
+            (depth.is_finite() && depth > 0.0).then_some((n, depth))
+        };
         let mut probe_local = |lp: Vec3| {
             let p = pos + rot * lp;
-            let push = world.push_out_span(Vec3::new(p.x, p.y - 0.02, p.z), 0.12, 0.04);
-            if push != Vec2::ZERO {
-                let push3 = Vec3::new(push.x, 0.0, push.y);
-                if let Some(n) = push3.try_normalize() {
-                    let depth = push3.length();
-                    if depth.is_finite() && depth > 0.0 {
-                        sum.touch(depth, p, n, lp, inv * n);
-                        let buf = hits.get_or_insert([(Vec3::ZERO, Vec3::ZERO, 0.0); 32]);
-                        buf[hit_count] = (p, n, depth);
-                        hit_count += 1;
-                    }
-                }
+            if let Some((n, depth)) = probe_push(p) {
+                sum.touch(depth, p, n, lp, inv * n);
+                let buf = hits.get_or_insert([(Vec3::ZERO, Vec3::ZERO, 0.0); 32]);
+                buf[hit_count] = (p, n, depth);
+                hit_count += 1;
             }
         };
         for y in [-hy * 0.35, hy * 0.4] {
@@ -2275,11 +2292,21 @@ impl Vehicle {
         let pos0 = self.pos;
         for &(p, n, depth) in &hits[..hit_count] {
             let delta = self.pos - pos0;
-            let d_rem = depth - delta.dot(n);
-            if d_rem <= 0.0 {
-                continue;
-            }
             let p_cur = p + delta;
+            let along = delta.dot(n);
+            let tan_sq = (delta - n * along).length_squared();
+            let (n, d_rem) = if !(along >= -1e-6 && tan_sq <= 1e-10) {
+                let Some((n_cur, d_cur)) = probe_push(p_cur) else {
+                    continue;
+                };
+                (n_cur, d_cur)
+            } else {
+                let d_rem = depth - along;
+                if d_rem <= 0.0 {
+                    continue;
+                }
+                (n, d_rem)
+            };
             let j = self.apply_contact(p_cur, n, d_rem, 0.2, 0.35);
             if j > 0.0 {
                 sum.j += j;
@@ -2683,18 +2710,14 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
     }
     let cab = b.spec.cabin_height_m;
     let binv = b.rot.inverse();
+    let brot = b.rot;
     let ainv = a.rot.inverse();
-    let mut sa = HitSum::default();
-    let mut sb = HitSum::default();
-    let mut hits: Option<[(Vec3, Vec3, f32); 24]> = None;
-    let mut hit_count = 0usize;
-    for &lp in &pts[..pts_len] {
-        let p = a.pos + a.rot * lp;
-        let q = binv * (p - b.pos);
+    let probe_box = |p: Vec3, b_pos: Vec3| -> Option<(Vec3, Vec3, f32)> {
+        let q = binv * (p - b_pos);
         let hx = if q.x < 0.0 { -blo.x } else { bhi.x };
         let hz = if q.z < 0.0 { -blo.z } else { bhi.z };
         if q.x.abs() > hx || q.z.abs() > hz || q.y.abs() > hy + cab {
-            continue;
+            return None;
         }
         // shallowest exit axis of b's box
         let dx = hx - q.x.abs();
@@ -2704,11 +2727,21 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
         } else {
             (Vec3::Z * q.z.signum(), dz)
         };
-        let n = b.rot * ln;
+        Some((q, brot * ln, depth))
+    };
+    let mut sa = HitSum::default();
+    let mut sb = HitSum::default();
+    let mut hits: Option<[Vec3; 24]> = None;
+    let mut hit_count = 0usize;
+    for &lp in &pts[..pts_len] {
+        let p = a.pos + a.rot * lp;
+        let Some((q, n, depth)) = probe_box(p, b.pos) else {
+            continue;
+        };
         sa.touch(depth, p, n, lp, ainv * n);
         sb.touch(depth, p, -n, q, binv * -n);
-        let buf = hits.get_or_insert([(Vec3::ZERO, Vec3::ZERO, 0.0); 24]);
-        buf[hit_count] = (p, n, depth);
+        let buf = hits.get_or_insert([Vec3::ZERO; 24]);
+        buf[hit_count] = p;
         hit_count += 1;
     }
     if hit_count == 0 {
@@ -2739,18 +2772,18 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
         a.soft_bump(p, n, closing, of_a);
         b.soft_bump(p, -n, closing, of_b);
     }
-    let (a_pos0, b_pos0) = (a.pos, b.pos);
+    let a_pos0 = a.pos;
     let ma = a.spec.mass_kg;
     let mb = b.spec.mass_kg;
     let tot = ma + mb;
-    for &(p, n, depth) in &hits[..hit_count] {
-        let a_delta = a.pos - a_pos0;
-        let rel_delta = a_delta - (b.pos - b_pos0);
-        let d_rem = depth - rel_delta.dot(n);
+    for &p in &hits[..hit_count] {
+        let p_cur = p + (a.pos - a_pos0);
+        let Some((_q, n, d_rem)) = probe_box(p_cur, b.pos) else {
+            continue;
+        };
         if d_rem <= 0.0 {
             continue;
         }
-        let p_cur = p + a_delta;
         let r_a = p_cur - a.pos;
         let r_b = p_cur - b.pos;
         let va = a.vel + a.ang.cross(r_a);
@@ -2992,6 +3025,182 @@ mod w14b_tests {
         assert!(
             (p_after - p_before).length() < 1e-1,
             "linear momentum must be conserved: before={p_before:?} after={p_after:?}"
+        );
+    }
+
+    #[test]
+    fn collide_props_revalidates_corner_contacts_after_lateral_push() {
+        let mut world = TestWorld::flat();
+        world.boxes.push(SolidBox {
+            min: Vec3::new(0.0, 0.0, 0.0),
+            max: Vec3::new(4.0, 3.0, 4.0),
+        });
+
+        // 1. Stationary unrotated ApexGT at (-0.9, 0.65, 0) beside box (0,0,0)..(4,3,4).
+        let mut car = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        car.pos = Vec3::new(-0.9, 0.65, 0.0);
+        car.vel = Vec3::ZERO;
+        car.events.clear();
+        car.collide_props(&world);
+        assert!(car.pos.x < -0.9, "must push clear along -X, got x={}", car.pos.x);
+        assert!(
+            car.pos.z.abs() < 1e-5,
+            "stale cached -Z contact must not push car backwards: z={}",
+            car.pos.z
+        );
+
+        // 2. Same corner geometry with incoming +Z velocity: no spurious -Z impulse or damage.
+        let mut moving = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        moving.pos = Vec3::new(-0.9, 0.65, 0.0);
+        moving.vel = Vec3::new(0.0, 0.0, 6.0);
+        moving.events.clear();
+        moving.collide_props(&world);
+        assert!(moving.pos.x < -0.9, "must push clear along -X, got x={}", moving.pos.x);
+        assert!(
+            moving.pos.z.abs() < 1e-5,
+            "stale cached -Z contact must not push moving car backwards: z={}",
+            moving.pos.z
+        );
+        assert!(
+            (moving.vel.z - 6.0).abs() < 1e-4,
+            "stale cached -Z contact must not apply Z impulse: vz={}",
+            moving.vel.z
+        );
+        assert!(
+            !moving
+                .events
+                .iter()
+                .any(|e| matches!(e, VehicleEvent::Impact { .. })),
+            "stale cached -Z contact must not emit impact damage: {:?}",
+            moving.events
+        );
+
+        // 3. Exact parity against legacy re-querying pass on this corner scenario.
+        let mut legacy = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        legacy.pos = Vec3::new(-0.9, 0.65, 0.0);
+        legacy.vel = Vec3::new(0.0, 0.0, 6.0);
+        legacy.events.clear();
+        legacy_collide_props(&mut legacy, &world);
+        assert!(
+            (moving.pos - legacy.pos).length() < 1e-5,
+            "pos mismatch vs legacy re-querying pass: got {:?} expected {:?}",
+            moving.pos,
+            legacy.pos
+        );
+        assert!(
+            (moving.vel - legacy.vel).length() < 1e-4,
+            "vel mismatch vs legacy re-querying pass: got {:?} expected {:?}",
+            moving.vel,
+            legacy.vel
+        );
+    }
+
+    #[test]
+    fn contact_pass_revalidates_finite_box_bounds_at_corner() {
+        let world = TestWorld::flat();
+        let mut a = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        let mut b = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        let (blo, bhi) = b.hull_box();
+        a.spec.half_extents[2] = 1.6;
+        let (_alo, ahi) = a.hull_box();
+        // Tilt `a` so its earlier side probes (kx=1, kz=0.0) penetrate deeper into `b`'s -X face
+        // (dx ~ 0.40 m) while its later front-right corner probe (kx=1, kz=1.0) sits barely inside
+        // both -X and +Z (dx ~ 0.07 m, dz ~ 0.02 m -> +Z). After the -X separation moves rel_x by
+        // ~ -0.20 m, the corner probe is completely outside `b`'s finite box.
+        a.rot = Quat::from_rotation_y(-0.15);
+        a.spec.mass_kg = 1000.0;
+        b.spec.mass_kg = 1000.0;
+        let corner_local = Vec3::new(ahi.x, 0.0, ahi.z);
+        let corner_rot = a.rot * corner_local;
+        a.pos = Vec3::new(blo.x - ahi.x + 0.40, 0.65, bhi.z - corner_rot.z - 0.02);
+        b.pos = Vec3::new(0.0, 0.65, 0.0);
+        a.vel = Vec3::new(0.0, 0.0, -6.0);
+        b.vel = Vec3::ZERO;
+        // Sanity-check initial overlap geometry: front-right corner starts inside `b` with +Z exit,
+        // and rear-right corner is far from `blo.z` (exits along -X, not -Z).
+        let q0 = b.rot.inverse() * (a.pos + corner_rot - b.pos);
+        assert!(
+            q0.x > blo.x && q0.x < bhi.x && q0.z > blo.z && q0.z < bhi.z,
+            "corner must initially be inside b: q0={q0:?} blo={blo:?} bhi={bhi:?}"
+        );
+        assert!(
+            (bhi.z - q0.z) < (q0.x - blo.x),
+            "corner's initial shallowest exit must be +Z: dx={} dz={}",
+            q0.x - blo.x,
+            bhi.z - q0.z
+        );
+        let rear_corner = b.rot.inverse() * (a.pos + a.rot * Vec3::new(ahi.x, 0.0, -ahi.z) - b.pos);
+        assert!(
+            (rear_corner.z - blo.z) > (rear_corner.x - blo.x),
+            "rear corner must exit along -X, not -Z: {rear_corner:?} blo={blo:?}"
+        );
+        let z0 = a.pos.z;
+        let vz0 = a.vel.z;
+        contact_pass(&mut a, &mut b);
+        assert!(a.pos.is_finite() && b.pos.is_finite());
+        assert_eq!(
+            a.pos.z, z0,
+            "stale +Z corner probe must not shift a.pos.z: {z0} -> {}",
+            a.pos.z
+        );
+        assert_eq!(
+            a.vel.z, vz0,
+            "stale +Z corner probe must not alter a.vel.z: {vz0} -> {}",
+            a.vel.z
+        );
+    }
+
+    #[test]
+    fn collide_terrain_revalidates_after_horizontal_shift_off_deck() {
+        struct SlopedDeckWorld {
+            base: TestWorld,
+        }
+        impl WorldQuery for SlopedDeckWorld {
+            fn height(&self, x: f32, z: f32) -> f32 {
+                if x >= 0.0 && z >= 0.0 {
+                    // Steep slope facing -X so first hit shifts car along -X off the x=0 deck edge.
+                    0.5 + x * 0.5
+                } else {
+                    0.0
+                }
+            }
+            fn normal(&self, x: f32, z: f32) -> Vec3 {
+                if x >= 0.0 && z >= 0.0 {
+                    Vec3::new(-0.5, 1.0, 0.0).normalize()
+                } else {
+                    Vec3::Y
+                }
+            }
+            fn blocked(&self, p: Vec3, r: f32) -> bool {
+                self.base.blocked(p, r)
+            }
+            fn push_out(&self, p: Vec3, r: f32) -> Vec2 {
+                self.base.push_out(p, r)
+            }
+            fn surface(&self, x: f32, z: f32) -> Surface {
+                self.base.surface(x, z)
+            }
+            fn water(&self, x: f32, z: f32, t: f32) -> Option<WaterSample> {
+                self.base.water(x, z, t)
+            }
+            fn ground_below(&self, p: Vec3) -> f32 {
+                self.height(p.x, p.z)
+            }
+        }
+        let world = SlopedDeckWorld {
+            base: TestWorld::flat(),
+        };
+        let mut car = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        car.pos = Vec3::new(0.02, 0.4, 1.0);
+        car.vel = Vec3::new(0.0, -3.0, 0.0);
+        let mut legacy = car.clone();
+        car.collide_terrain(&world);
+        legacy_collide_terrain(&mut legacy, &world);
+        assert!(
+            (car.pos - legacy.pos).length() < 1e-4,
+            "collide_terrain must match re-querying pass after horizontal shift across cliff edge: got {:?} expected {:?}",
+            car.pos,
+            legacy.pos
         );
     }
 
