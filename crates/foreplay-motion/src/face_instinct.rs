@@ -314,8 +314,13 @@ impl FaceContext {
         let surprise = (brow_up * 0.75 + jaw_open * 0.55).clamp(0.0, 1.0);
         let gaze_x = 0.5 * (v[52] + v[53]);
         let gaze_y = 0.5 * (v[54] + v[55]);
-        let speech_open = jaw_open;
-        let speech_energy = (0.5 * jaw_open + 0.25 * (v[34] + v[35])).clamp(0.0, 1.0);
+        let lips_together = 0.5 * (v[44] + v[45]);
+        let roll_lower = 0.5 * (v[38] + v[39]);
+        let speech_open = (jaw_open * (1.0 - 0.85 * lips_together)).clamp(0.0, 1.0);
+        let speech_energy = (0.5 * jaw_open + 0.25 * (v[34] + v[35]))
+            .max(0.82 * lips_together)
+            .max(0.55 * roll_lower)
+            .clamp(0.0, 1.0);
         Self {
             valence,
             arousal,

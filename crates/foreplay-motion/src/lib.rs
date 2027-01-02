@@ -96,6 +96,7 @@
 
 pub mod animal;
 pub mod balance;
+pub mod balance_policy;
 pub mod ball;
 pub mod beat;
 pub mod body;
