@@ -756,6 +756,25 @@ func _physics_process(delta: float):
         self.debug_server.as_ref().map(DebugIpcServer::session_token)
     }
 
+    /// Writes the active debug IPC session token to `path` (mode `0600` on Unix) so
+    /// out-of-process debug clients can authenticate.
+    pub fn write_debug_session_token_file(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<(), DebugIpcError> {
+        let Some(server) = self.debug_server.as_mut() else {
+            return Err(DebugIpcError::Protocol(
+                "no debug IPC server is bound".into(),
+            ));
+        };
+        server.write_session_token_file(path)
+    }
+
+    /// Drops any bound debug IPC server (releasing its listener and token handoff file).
+    pub fn clear_debug_server(&mut self) {
+        self.debug_server = None;
+    }
+
     /// Returns the most recent debug IPC error observed during polling or replying.
     #[must_use]
     pub fn last_debug_ipc_error(&self) -> Option<&DebugIpcError> {
@@ -1253,9 +1272,10 @@ func _physics_process(delta: float):
 
             let prev_pos = extract_vec3_prop(live_node, "position");
 
-            // Tick suspended coroutine timers only when coroutines exist
+            // Tick suspended coroutine timers only when coroutines exist and sync any resumed
+            // mutations back into `live_node` before `_physics_process` / `_process` read it.
             if !binding.vm.suspended_coroutines.is_empty()
-                && let Err(err) = binding.vm.tick_timers(dt_f64)
+                && let Err(err) = tick_vm_timers_on_live_node(&mut binding.vm, live_node, dt_f64)
             {
                 *last_script_error = Some((binding.node_id, err.to_string()));
             }
@@ -2597,6 +2617,50 @@ func _physics_process(delta: float):
 
         Ok(stats)
     }
+}
+
+/// Advances suspended coroutine timers on `vm`, keeping `live_node` synchronized with any
+/// member mutations written when a coroutine resumes (without clobbering unrelated external
+/// or physics updates to `live_node`).
+fn tick_vm_timers_on_live_node(
+    vm: &mut GdVm,
+    live_node: &mut IrNode,
+    dt: f64,
+) -> Result<(), foreplay_gdscript::VmError> {
+    let will_resume = vm.suspended_coroutines.values().any(|frame| {
+        matches!(
+            frame.await_target,
+            foreplay_gdscript::AwaitTarget::Timer { remaining_sec } if remaining_sec - dt <= 0.0
+        )
+    });
+    if !will_resume {
+        return vm.tick_timers(dt).map(|_| ());
+    }
+
+    for (k, v) in &live_node.properties {
+        if vm.member_vars.get(k) != Some(v) {
+            vm.member_vars.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(bound) = &mut vm.bound_node {
+        for (k, v) in &live_node.properties {
+            if bound.properties.get(k) != Some(v) {
+                bound.properties.insert(k.clone(), v.clone());
+            }
+        }
+    }
+
+    let before = vm.member_vars.clone();
+    let res = vm.tick_timers(dt).map(|_| ());
+    for (k, v) in &vm.member_vars {
+        if before.get(k) != Some(v) {
+            live_node.properties.insert(k.clone(), v.clone());
+            if let Some(bound) = &mut vm.bound_node {
+                bound.properties.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    res
 }
 
 fn extract_vec3_prop(node: &IrNode, prop: &str) -> Option<Vec3> {
@@ -3976,6 +4040,87 @@ func _process(delta: float):
             DebugEvent::Ack { .. }
         ));
         assert!(runtime.should_exit());
+    }
+
+    #[test]
+    fn resumed_coroutine_mutations_persist_to_live_node_without_clobbering_external_props() {
+        let mut scene = IrScene::new("CoroutineSyncScene");
+        let node_id = NodeId::new(4, 1).unwrap();
+        let mut node = create_ir_node(node_id, "TimerActor", "Node3D");
+        let src = "\
+extends Node3D
+var ready_done: int = 0
+var seen_by_process: int = 0
+func _ready():
+    await create_timer(0.05).timeout
+    ready_done = 42
+    position.x = 7.0
+func _process(delta: float):
+    seen_by_process = ready_done
+";
+        node.properties
+            .insert("script_source".into(), IrValue::String(src.into()));
+        node.properties.insert(
+            "script_path".into(),
+            IrValue::String("res://scripts/timer_actor.gd".into()),
+        );
+        node.properties
+            .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        node.properties
+            .insert("external_hp".into(), IrValue::I64(100));
+        scene.nodes.insert(node_id, node);
+
+        let mut runtime = PlayerRuntime::new_headless(scene);
+        // Simulate external mutation while the coroutine is awaiting its timer.
+        runtime
+            .scene_tree
+            .active_scene
+            .nodes
+            .get_mut(&node_id)
+            .expect("node exists")
+            .properties
+            .insert("external_hp".into(), IrValue::I64(55));
+
+        // Before timer expires: coroutine is suspended, values stay at initial state.
+        let s1 = runtime.step_frame(0.02);
+        assert_eq!(s1.active_coroutines, 1);
+        assert_eq!(
+            runtime.scene_tree.active_scene.nodes[&node_id]
+                .properties
+                .get("ready_done"),
+            Some(&IrValue::I64(0))
+        );
+        assert_eq!(
+            runtime.scene_tree.active_scene.nodes[&node_id]
+                .properties
+                .get("external_hp"),
+            Some(&IrValue::I64(55))
+        );
+
+        // Timer expires on this frame: resumed mutations MUST reach `live_node`, `_process`,
+        // and ECS transform before `_process` imports live-node properties — and must NOT
+        // clobber `external_hp`.
+        let s2 = runtime.step_frame(0.05);
+        assert_eq!(s2.active_coroutines, 0);
+        let props = &runtime.scene_tree.active_scene.nodes[&node_id].properties;
+        assert_eq!(props.get("ready_done"), Some(&IrValue::I64(42)));
+        assert_eq!(props.get("seen_by_process"), Some(&IrValue::I64(42)));
+        assert_eq!(props.get("external_hp"), Some(&IrValue::I64(55)));
+        assert_eq!(props.get("position"), Some(&IrValue::Vec3([7.0, 0.0, 0.0])));
+
+        let entity = runtime.scene_tree.ir_to_entity[&node_id];
+        let tf = runtime
+            .scene_tree
+            .world
+            .get::<foreplay_core::ForeplayTransform3D>(entity)
+            .expect("transform exists");
+        assert!((tf.translation.x - 7.0).abs() < 1e-5);
+
+        // Subsequent frames keep the resumed value instead of reverting to stale 0.
+        let _ = runtime.step_frame(0.016);
+        let props_after = &runtime.scene_tree.active_scene.nodes[&node_id].properties;
+        assert_eq!(props_after.get("ready_done"), Some(&IrValue::I64(42)));
+        assert_eq!(props_after.get("seen_by_process"), Some(&IrValue::I64(42)));
     }
 
     #[test]

@@ -15,15 +15,25 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 /// Strict maximum size in bytes (1 MiB) allowed for any single IPC frame (including newline).
 pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
 
+/// Environment variable providing a shared cryptographic session token to both
+/// `DebugIpcServer` and out-of-process `DebugIpcClient` instances.
+pub const DEBUG_IPC_TOKEN_ENV: &str = "FOREPLAY_DEBUG_IPC_TOKEN";
+
+/// Environment variable specifying a path where the standalone player writes its
+/// session authentication token (mode `0600` on Unix) for out-of-process clients.
+pub const DEBUG_IPC_TOKEN_FILE_ENV: &str = "FOREPLAY_DEBUG_IPC_TOKEN_FILE";
+
 const INITIAL_IPC_BUF_CAPACITY: usize = 8192;
 const COMPACT_CURSOR_THRESHOLD: usize = 64 * 1024;
 const READ_CHUNK_BYTES: usize = 8192;
 const SESSION_TOKEN_BYTES: usize = 32;
+const MIN_EXTERNAL_SESSION_TOKEN_LEN: usize = 32;
 
 /// Process-local loopback session token directory so same-process `DebugIpcClient::connect`
 /// authenticates seamlessly on loopback without extra round-trips or deadlocks.
@@ -59,7 +69,52 @@ fn lookup_loopback_token(addr: SocketAddr) -> Option<String> {
     guard
         .get(&addr)
         .cloned()
-        .or_else(|| std::env::var("FOREPLAY_DEBUG_IPC_TOKEN").ok())
+        .or_else(|| std::env::var(DEBUG_IPC_TOKEN_ENV).ok().filter(|s| !s.is_empty()))
+}
+
+fn validate_session_token(token: &str) -> Result<(), DebugIpcError> {
+    if token.len() < MIN_EXTERNAL_SESSION_TOKEN_LEN {
+        return Err(DebugIpcError::Protocol(format!(
+            "debug IPC session token must be at least {MIN_EXTERNAL_SESSION_TOKEN_LEN} bytes"
+        )));
+    }
+    if !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(DebugIpcError::Protocol(
+            "debug IPC session token must contain only printable ASCII characters without whitespace"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_session_token_from(
+    env_token: Result<String, std::env::VarError>,
+) -> Result<String, DebugIpcError> {
+    match env_token {
+        Ok(token) => {
+            validate_session_token(&token)?;
+            Ok(token)
+        }
+        Err(std::env::VarError::NotPresent) => generate_session_token(),
+        Err(std::env::VarError::NotUnicode(_)) => Err(DebugIpcError::Protocol(format!(
+            "{DEBUG_IPC_TOKEN_ENV} must be valid UTF-8"
+        ))),
+    }
+}
+
+/// Reads and validates a debug IPC session token from a handoff file created by
+/// [`DebugIpcServer::write_session_token_file`].
+pub fn read_session_token_file(path: impl AsRef<Path>) -> Result<String, DebugIpcError> {
+    let path = path.as_ref();
+    let raw = std::fs::read_to_string(path).map_err(|e| {
+        DebugIpcError::Io(format!(
+            "failed to read debug IPC token file '{}': {e}",
+            path.display()
+        ))
+    })?;
+    let trimmed = raw.trim_end_matches(['\r', '\n']);
+    validate_session_token(trimmed)?;
+    Ok(trimmed.to_owned())
 }
 
 fn generate_session_token() -> Result<String, DebugIpcError> {
@@ -376,31 +431,46 @@ pub struct DebugIpcServer {
     read_cursor: usize,
     write_buffer: Vec<u8>,
     session_token: String,
+    token_file: Option<PathBuf>,
     client_authenticated: bool,
 }
 
 impl Drop for DebugIpcServer {
     fn drop(&mut self) {
         unregister_loopback_token(self.bound_addr);
+        if let Some(path) = self.token_file.take() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
 impl DebugIpcServer {
     /// Binds a TCP debug server to a loopback address (e.g. `"127.0.0.1:0"` or `"[::1]:0"`).
     ///
+    /// Uses `FOREPLAY_DEBUG_IPC_TOKEN` when set (failing closed if malformed/too short),
+    /// otherwise generates a fresh cryptographic 256-bit session token.
     /// Rejects any non-loopback bind address with [`DebugIpcError::NonLoopbackBindRejected`].
     pub fn bind(addr: &str) -> Result<Self, DebugIpcError> {
-        Self::bind_internal(addr, false)
+        Self::bind_internal(addr, false, None)
+    }
+
+    /// Binds a loopback TCP debug server using an explicit validated session token.
+    pub fn bind_with_token(addr: &str, token: impl AsRef<str>) -> Result<Self, DebugIpcError> {
+        Self::bind_internal(addr, false, Some(token.as_ref()))
     }
 
     /// Binds a TCP debug server allowing non-loopback addresses (explicit opt-in).
     ///
     /// Session token authentication remains strictly enforced on all mutating/control commands.
     pub fn bind_allow_non_loopback(addr: &str) -> Result<Self, DebugIpcError> {
-        Self::bind_internal(addr, true)
+        Self::bind_internal(addr, true, None)
     }
 
-    fn bind_internal(addr: &str, allow_non_loopback: bool) -> Result<Self, DebugIpcError> {
+    fn bind_internal(
+        addr: &str,
+        allow_non_loopback: bool,
+        explicit_token: Option<&str>,
+    ) -> Result<Self, DebugIpcError> {
         if !allow_non_loopback {
             let mut resolved = addr.to_socket_addrs().map_err(|e| {
                 DebugIpcError::Io(format!("failed to resolve bind address '{addr}': {e}"))
@@ -434,7 +504,13 @@ impl DebugIpcServer {
             DebugIpcError::Io(format!("failed to set nonblocking on listener: {e}"))
         })?;
 
-        let session_token = generate_session_token()?;
+        let session_token = match explicit_token {
+            Some(tok) => {
+                validate_session_token(tok)?;
+                tok.to_owned()
+            }
+            None => resolve_session_token_from(std::env::var(DEBUG_IPC_TOKEN_ENV))?,
+        };
         register_loopback_token(bound_addr, session_token.clone());
 
         Ok(Self {
@@ -445,8 +521,68 @@ impl DebugIpcServer {
             read_cursor: 0,
             write_buffer: Vec::with_capacity(INITIAL_IPC_BUF_CAPACITY),
             session_token,
+            token_file: None,
             client_authenticated: false,
         })
+    }
+
+    /// Writes the active session token to `path` with owner-only permissions (`0600` on Unix)
+    /// and removes the file when this server is dropped. Refuses symlinks.
+    pub fn write_session_token_file(&mut self, path: impl AsRef<Path>) -> Result<(), DebugIpcError> {
+        let path = path.as_ref();
+        if let Ok(meta) = std::fs::symlink_metadata(path)
+            && meta.file_type().is_symlink()
+        {
+            return Err(DebugIpcError::Io(format!(
+                "refusing to write debug IPC session token to symlink '{}'",
+                path.display()
+            )));
+        }
+
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(path).map_err(|e| {
+            DebugIpcError::Io(format!(
+                "failed to open debug IPC token file '{}': {e}",
+                path.display()
+            ))
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Err(e) = file.set_permissions(std::fs::Permissions::from_mode(0o600)) {
+                drop(file);
+                let _ = std::fs::remove_file(path);
+                return Err(DebugIpcError::Io(format!(
+                    "failed to restrict permissions on debug IPC token file '{}': {e}",
+                    path.display()
+                )));
+            }
+        }
+        if let Err(e) = file
+            .write_all(self.session_token.as_bytes())
+            .and_then(|_| file.write_all(b"\n"))
+            .and_then(|_| file.flush())
+        {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+            return Err(DebugIpcError::Io(format!(
+                "failed to write debug IPC token file '{}': {e}",
+                path.display()
+            )));
+        }
+
+        if let Some(prev) = self.token_file.replace(path.to_path_buf())
+            && prev != path
+        {
+            let _ = std::fs::remove_file(prev);
+        }
+        Ok(())
     }
 
     /// Returns the local socket address this server is listening on.
@@ -1132,6 +1268,110 @@ mod tests {
         assert!(
             !server.is_client_connected(),
             "abusive client must be disconnected after FrameTooLarge"
+        );
+    }
+
+    #[test]
+    fn resolve_session_token_validates_env_and_generates_when_absent() {
+        let generated = resolve_session_token_from(Err(std::env::VarError::NotPresent))
+            .expect("generates token when env unset");
+        assert_eq!(generated.len(), SESSION_TOKEN_BYTES * 2);
+
+        let valid = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+        assert_eq!(
+            resolve_session_token_from(Ok(valid.into())).expect("accepts valid token"),
+            valid
+        );
+
+        for bad in [
+            "",
+            "too-short",
+            "0123456789abcdef0123456789abcdef with space",
+            "0123456789abcdef0123456789abcdef\nnewline",
+        ] {
+            let err = resolve_session_token_from(Ok(bad.into()))
+                .expect_err("invalid env token must fail closed");
+            assert!(
+                matches!(err, DebugIpcError::Protocol(_)),
+                "expected Protocol error for {bad:?}, got {err:?}"
+            );
+        }
+
+        let err_utf8 = resolve_session_token_from(Err(std::env::VarError::NotUnicode(
+            std::ffi::OsString::from("bad"),
+        )))
+        .expect_err("non-utf8 env token must fail closed");
+        assert!(matches!(err_utf8, DebugIpcError::Protocol(_)));
+    }
+
+    #[test]
+    fn bind_with_token_and_token_file_handoff_authenticate_external_clients() {
+        let shared = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        assert!(matches!(
+            DebugIpcServer::bind_with_token("127.0.0.1:0", "weak"),
+            Err(DebugIpcError::Protocol(_))
+        ));
+
+        let mut server =
+            DebugIpcServer::bind_with_token("127.0.0.1:0", shared).expect("bind with token");
+        assert_eq!(server.session_token(), shared);
+        let addr = server.local_addr().expect("local addr");
+
+        let unique = format!(
+            "foreplay-debug-ipc-token-test-{}-{}",
+            std::process::id(),
+            addr.port()
+        );
+        let token_path = std::env::temp_dir().join(unique);
+        server
+            .write_session_token_file(&token_path)
+            .expect("write token file");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&token_path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "token file must be owner-only (0600)");
+        }
+
+        let loaded = read_session_token_file(&token_path).expect("read token file");
+        assert_eq!(loaded, shared);
+
+        let mut client =
+            DebugIpcClient::connect_with_token(addr, loaded).expect("connect with file token");
+        client.send_command(&DebugCommand::Pause).expect("send pause");
+        let mut received = None;
+        for _ in 0..100 {
+            if let Some(cmd) = server.poll_command().expect("poll") {
+                received = Some(cmd);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(received, Some(DebugCommand::Pause));
+        assert!(server.is_client_authenticated());
+
+        #[cfg(unix)]
+        {
+            let link_path = token_path.with_extension("symlink");
+            let _ = std::fs::remove_file(&link_path);
+            std::os::unix::fs::symlink(&token_path, &link_path).expect("create symlink");
+            let sym_err = server
+                .write_session_token_file(&link_path)
+                .expect_err("symlink token file must be rejected");
+            assert!(matches!(sym_err, DebugIpcError::Io(_)));
+            let _ = std::fs::remove_file(&link_path);
+        }
+
+        drop(client);
+        drop(server);
+        assert!(
+            !token_path.exists(),
+            "token file must be removed when DebugIpcServer drops"
         );
     }
 
