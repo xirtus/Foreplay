@@ -60,6 +60,10 @@ impl Clothes {
                 dressed.step(&still, 1.0 / 60.0);
             }
             dressed.strap(i);
+            // The sleeves are sewn to their lining while the arms are straight, or the folds of a bent elbow would stay.
+            if let Some(i) = set.iter().position(|g| g.name == "ski jacket") {
+                dressed.strap(i);
+            }
         }
         // Slowly, or a sharp elbow goes through its sleeve.
         const SLOW: usize = 260;
@@ -73,7 +77,7 @@ impl Clothes {
             if g.name == "sweatpants" {
                 dressed.strap(i);
             }
-            if g.name == "ski jacket" {
+            if g.name == "ski jacket" && !set.iter().any(|g| g.name == "ski pants") {
                 if set.iter().any(|g| g.name == "snow pants") { dressed.strap_cuffs(i) } else { dressed.strap(i) }
             }
         }
