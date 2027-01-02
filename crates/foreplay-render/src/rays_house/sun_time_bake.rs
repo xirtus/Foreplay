@@ -789,7 +789,7 @@ fn static_sun_prepass_packed_f16_wgsl() -> String {
     inject_packed_surface_codec(WGSL_STATIC_SUN_PREPASS_F16)
 }
 
-/// Errors returned by [`map_readback_pod_into`].
+/// Errors returned by `map_readback_pod_into`.
 #[derive(Debug)]
 pub enum SunTimeBakeGpuError {
     /// The map-async callback channel closed before reporting a status.
@@ -825,6 +825,7 @@ impl std::error::Error for SunTimeBakeGpuError {}
 ///
 /// Calls `staging.unmap()` strictly on the `Ok(Ok(()))` path so failed or cancelled maps never
 /// trigger wgpu 30's "Buffer is not mapped" panic.
+#[cfg(test)]
 pub(crate) fn map_readback_pod_into<T: bytemuck::Pod>(
     device: &wgpu::Device,
     staging: &wgpu::Buffer,
