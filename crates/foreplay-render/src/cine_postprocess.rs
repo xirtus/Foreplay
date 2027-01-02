@@ -8982,6 +8982,10 @@ impl RealVideoCameraGpuRunner {
     /// Restore the resident compute bind groups back to this runner's internal textures after
     /// a prior [`Self::bind_external_inputs`] call.
     pub fn rebind_internal_inputs(&mut self, device: &wgpu::Device) {
+        if !self.hdr_in_fullres {
+            self.hdr_in_tex = Self::create_hdr_in_tex(device, self.width, self.height);
+            self.hdr_in_fullres = true;
+        }
         let internal_in = self
             .hdr_in_tex
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -11179,6 +11183,14 @@ impl TemporalCinemaStabilizerGpuRunner {
     /// Restore the resident compute bind groups back to this runner's internal textures and tile
     /// bitsets after a prior [`Self::bind_external_inputs`] call.
     pub fn rebind_internal_inputs(&mut self, device: &wgpu::Device) {
+        if !self.hdr_in_fullres {
+            self.hdr_in_tex = Self::create_hdr_in_tex(device, self.width, self.height);
+            self.hdr_in_fullres = true;
+        }
+        if !self.motion_fullres {
+            self.motion_tex = Self::create_motion_tex(device, self.width, self.height);
+            self.motion_fullres = true;
+        }
         let hdr_in_view = self
             .hdr_in_tex
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -18668,6 +18680,12 @@ fn cs_f16_parity_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let mut rv_full = RealVideoCameraGpuRunner::new(&device, &queue, w, h);
         let mut rv_ext = RealVideoCameraGpuRunner::new_external(&device, &queue, w, h, false);
+        // Calling rebind_internal_inputs directly before upload_frame must upgrade all internal textures to full-res.
+        let mut rv_rebind = RealVideoCameraGpuRunner::new_external(&device, &queue, w, h, false);
+        assert!(rv_rebind.resident_vram_bytes() < rv_full.resident_vram_bytes());
+        rv_rebind.rebind_internal_inputs(&device);
+        assert_eq!(rv_rebind.resident_vram_bytes(), rv_full.resident_vram_bytes());
+
         rv_full.upload_frame(&queue, &hdr, &guide);
         rv_ext.upload_frame(&queue, &hdr, &guide);
         assert_eq!(rv_full.resident_vram_bytes(), rv_ext.resident_vram_bytes());
@@ -18682,6 +18700,10 @@ fn cs_f16_parity_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let mut taa_full = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
         let mut taa_ext = TemporalCinemaStabilizerGpuRunner::new_external(&device, &queue, w, h);
+        let mut taa_rebind = TemporalCinemaStabilizerGpuRunner::new_external(&device, &queue, w, h);
+        assert!(taa_rebind.resident_vram_bytes() < taa_full.resident_vram_bytes());
+        taa_rebind.rebind_internal_inputs(&device);
+        assert_eq!(taa_rebind.resident_vram_bytes(), taa_full.resident_vram_bytes());
         taa_full.upload_frame(&queue, &hdr, &guide);
         taa_ext.upload_frame(&queue, &hdr, &guide);
         assert_eq!(taa_full.resident_vram_bytes(), taa_ext.resident_vram_bytes());
