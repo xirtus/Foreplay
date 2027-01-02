@@ -4397,7 +4397,7 @@ fn intersect_tri_bary(
 }
 
 #[inline]
-fn slab_inv_dir(d: Vec3) -> (Vec3, u8) {
+pub(crate) fn slab_inv_dir(d: Vec3) -> (Vec3, u8) {
     let axis = |c: f32| -> (f32, bool) {
         let inv = 1.0 / c;
         if c != 0.0 && inv.is_finite() {
@@ -4414,14 +4414,14 @@ fn slab_inv_dir(d: Vec3) -> (Vec3, u8) {
 }
 
 #[inline]
-fn slab_axis_eps(scale: f32) -> f32 {
+pub(crate) fn slab_axis_eps(scale: f32) -> f32 {
     // 4 ULPs of coordinate magnitude so error padding never rounds away at large coordinates,
     // with a tight floor for origin/unit-scale geometry.
     (scale * (4.0 * f32::EPSILON)).max(1e-6)
 }
 
 #[inline]
-fn update_slab_axis(
+pub(crate) fn update_slab_axis(
     d_lo: f32,
     d_hi: f32,
     inv_d: f32,
@@ -4448,7 +4448,7 @@ fn update_slab_axis(
 
 #[allow(clippy::too_many_arguments)]
 #[inline]
-fn ray_aabb_near_padded(
+pub(crate) fn ray_aabb_near_padded(
     ro: Vec3,
     inv_rd: Vec3,
     parallel_mask: u8,

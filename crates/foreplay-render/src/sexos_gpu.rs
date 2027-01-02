@@ -34,6 +34,9 @@ use crate::arbor_nanite_gpu::{
 };
 use crate::gen2_moonshots::{HoloPrismFace64, UnifiedHoloBrick64};
 use crate::gpu_pathtracer::{GpuBvhNode, GpuPathTriangle};
+use crate::rays_house::backend::{
+    ray_aabb_near_padded, slab_axis_eps, slab_inv_dir, update_slab_axis,
+};
 use crate::rays_house::{INSTANCE_FLAG_LEANS, INSTANCE_FLAG_MOVING_CASTER, INSTANCE_FLAG_NONE};
 
 // ============================================================================
@@ -726,23 +729,10 @@ impl Cwbvh8 {
         if self.nodes.is_empty() {
             return None;
         }
-        let inv_dir = Vec3::new(
-            if dir.x.abs() > 1e-12 {
-                1.0 / dir.x
-            } else {
-                1e12
-            },
-            if dir.y.abs() > 1e-12 {
-                1.0 / dir.y
-            } else {
-                1e12
-            },
-            if dir.z.abs() > 1e-12 {
-                1.0 / dir.z
-            } else {
-                1e12
-            },
-        );
+        let (inv_dir, parallel_mask) = slab_inv_dir(dir);
+        let par_x = (parallel_mask & 1) != 0;
+        let par_y = (parallel_mask & 2) != 0;
+        let par_z = (parallel_mask & 4) != 0;
 
         let mut best_t = max_t;
         let mut best_hit: Option<UnifiedCwbvhHit> = None;
@@ -757,27 +747,44 @@ impl Cwbvh8 {
                 f32::from_bits((n.e[1] as u32) << 23),
                 f32::from_bits((n.e[2] as u32) << 23),
             );
+            let p_ro = p - origin;
+            let node_max = p + step * 255.0;
+            let eps_x = slab_axis_eps(origin.x.abs().max(p.x.abs()).max(node_max.x.abs()));
+            let eps_y = slab_axis_eps(origin.y.abs().max(p.y.abs()).max(node_max.y.abs()));
+            let eps_z = slab_axis_eps(origin.z.abs().max(p.z.abs()).max(node_max.z.abs()));
 
             for s in 0..8usize {
                 let meta = n.meta[s];
                 if meta == 0 {
                     continue;
                 }
-                let child_min = Vec3::new(
-                    p.x + n.qlo_x[s] as f32 * step.x,
-                    p.y + n.qlo_y[s] as f32 * step.y,
-                    p.z + n.qlo_z[s] as f32 * step.z,
-                );
-                let child_max = Vec3::new(
-                    p.x + n.qhi_x[s] as f32 * step.x,
-                    p.y + n.qhi_y[s] as f32 * step.y,
-                    p.z + n.qhi_z[s] as f32 * step.z,
-                );
-                let aabb = Aabb3 {
-                    min: child_min,
-                    max: child_max,
-                };
-                if aabb.intersect_ray(origin, inv_dir, best_t).is_none() {
+                let mut t_near = 0.0_f32;
+                let mut t_far = best_t;
+                if !update_slab_axis(
+                    (n.qlo_x[s] as f32) * step.x + p_ro.x,
+                    (n.qhi_x[s] as f32) * step.x + p_ro.x,
+                    inv_dir.x,
+                    par_x,
+                    eps_x,
+                    &mut t_near,
+                    &mut t_far,
+                ) || !update_slab_axis(
+                    (n.qlo_y[s] as f32) * step.y + p_ro.y,
+                    (n.qhi_y[s] as f32) * step.y + p_ro.y,
+                    inv_dir.y,
+                    par_y,
+                    eps_y,
+                    &mut t_near,
+                    &mut t_far,
+                ) || !update_slab_axis(
+                    (n.qlo_z[s] as f32) * step.z + p_ro.z,
+                    (n.qhi_z[s] as f32) * step.z + p_ro.z,
+                    inv_dir.z,
+                    par_z,
+                    eps_z,
+                    &mut t_near,
+                    &mut t_far,
+                ) {
                     continue;
                 }
 
@@ -1940,31 +1947,22 @@ impl TlasBlasCache {
         dir: Vec3,
         max_t: f32,
     ) -> Option<(f32, u32, UnifiedLeafTag, usize)> {
-        let inv_dir = Vec3::new(
-            if dir.x.abs() > 1e-12 {
-                1.0 / dir.x
-            } else {
-                1e12
-            },
-            if dir.y.abs() > 1e-12 {
-                1.0 / dir.y
-            } else {
-                1e12
-            },
-            if dir.z.abs() > 1e-12 {
-                1.0 / dir.z
-            } else {
-                1e12
-            },
-        );
+        let (inv_dir, parallel_mask) = slab_inv_dir(dir);
         let mut best_t = max_t;
         let mut best_hit = None;
 
         for inst in &self.instances {
-            if inst
-                .world_bounds
-                .intersect_ray(origin, inv_dir, best_t)
-                .is_none()
+            if ray_aabb_near_padded(
+                origin,
+                inv_dir,
+                parallel_mask,
+                0.0,
+                inst.world_bounds.min,
+                inst.world_bounds.max,
+                0.0,
+                best_t,
+            )
+            .is_none()
             {
                 continue;
             }
@@ -3217,5 +3215,166 @@ mod tests {
         assert_eq!(receipt.tensor_core_dispatches, 2);
         assert_eq!(receipt.fence_value, 512);
         assert_ne!(receipt.gpfifo_entry, 0);
+    }
+
+    #[test]
+    fn parallel_ray_large_coord_slab_hits_in_cwbvh_and_tlas() {
+        // Mirrors the W22-K1 / #1521 counterexample:
+        // p.x = -8192, step.x = 2^-5 = 0.03125, qlo_x = 5 => child_min_x = -8191.84375.
+        let p_x = -8192.0_f32;
+        let step_exp_x: u8 = (-5_i32 + 127) as u8;
+        let step_x = f32::from_bits((step_exp_x as u32) << 23);
+        assert_eq!(step_x, 0.03125_f32);
+        let qlo_x: u8 = 5;
+        let qhi_x: u8 = 69;
+        let child_min_x = p_x + qlo_x as f32 * step_x;
+        let child_max_x = p_x + qhi_x as f32 * step_x;
+        assert_eq!(child_min_x, -8191.84375_f32);
+
+        let mut node = Cwbvh8Node {
+            p: [p_x, -1.0, -1.0],
+            e: [step_exp_x, 120, 120],
+            imask: 0,
+            child_base_idx: 0,
+            tri_base_idx: 0,
+            ..Cwbvh8Node::default()
+        };
+        node.meta[0] = 0x20; // leaf with 1 triangle at tri_off = 0
+        node.qlo_x[0] = qlo_x;
+        node.qhi_x[0] = qhi_x;
+        node.qlo_y[0] = 0;
+        node.qhi_y[0] = 255;
+        node.qlo_z[0] = 0;
+        node.qhi_z[0] = 255;
+
+        let tri = GpuPathTriangle {
+            p0: [child_min_x - 0.5, -1.0, 1.0, 1.0],
+            p1: [child_min_x + 1.5, -1.0, 1.0, 1.0],
+            p2: [child_min_x + 0.25, 1.0, 1.0, 1.0],
+            n0: [0.0, 0.0, -1.0, 0.0],
+            n1: [0.0, 0.0, -1.0, 0.0],
+            n2: [0.0, 0.0, -1.0, 0.0],
+            ..Default::default()
+        };
+
+        let bounds = Aabb3 {
+            min: Vec3::new(child_min_x, -1.0, -1.0),
+            max: Vec3::new(child_max_x, 1.0, 2.0),
+        };
+        let bvh = Cwbvh8 {
+            nodes: vec![node],
+            tris: vec![tri],
+            bounds,
+            stats: Cwbvh8Stats {
+                tri_count: 1,
+                bvh2_node_count: 1,
+                cwbvh_node_count: 1,
+                bvh2_bytes: 48,
+                cwbvh_bytes: 80,
+                compression_ratio_vs_bvh2: 1.0,
+                max_depth: 1,
+            },
+            ..Cwbvh8::default()
+        };
+
+        let mut cache = TlasBlasCache::new();
+        cache.blas_map.insert(
+            7,
+            CachedBlas {
+                mesh_id: 7,
+                geometry_hash: 0,
+                cwbvh: bvh.clone(),
+            },
+        );
+        cache.instances.push(TlasInstanceDesc {
+            instance_id: 42,
+            mesh_id: 7,
+            local_to_world: Mat4::IDENTITY,
+            world_to_local: Mat4::IDENTITY,
+            world_bounds: bounds,
+            flags: 0,
+        });
+
+        let ro_1ulp_neg = f32::from_bits(child_min_x.to_bits() + 1);
+        assert!(ro_1ulp_neg < child_min_x);
+
+        // 1. Exact parallel ray on child min X plane.
+        let (t_exact, _) = bvh
+            .intersect_ray(
+                Vec3::new(child_min_x, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                100.0,
+            )
+            .expect("Cwbvh8 exact parallel X ray on qlo_x plane must hit");
+        assert!((t_exact - 1.0).abs() < 1e-6);
+
+        // 2. 1-ULP shift outside negative min plane — old 1e12 fallback culled this (t0 = 4.88e8).
+        let (t_1ulp, _) = bvh
+            .intersect_ray(
+                Vec3::new(ro_1ulp_neg, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                100.0,
+            )
+            .expect("Cwbvh8 parallel X ray 1 ULP outside qlo_x plane must not be culled");
+        assert!((t_1ulp - 1.0).abs() < 1e-6);
+
+        // 3. Nearly-parallel ray (d.x = 1e-11, above old 1e-12 cutoff) with 1-ULP shift.
+        let (t_np, _) = bvh
+            .intersect_ray(
+                Vec3::new(ro_1ulp_neg, 0.0, 0.0),
+                Vec3::new(1e-11, 0.0, 1.0),
+                100.0,
+            )
+            .expect("Cwbvh8 nearly-parallel X ray (d.x=1e-11) must not be culled");
+        assert!((t_np - 1.0).abs() < 1e-6);
+
+        // 4. TLAS world query twin (sexos_gpu.rs:1947).
+        let (tw_exact, inst_id, _) = cache
+            .intersect_world(
+                Vec3::new(child_min_x, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                100.0,
+            )
+            .expect("TLAS exact parallel X ray on min plane must hit");
+        assert_eq!(inst_id, 42);
+        assert!((tw_exact - 1.0).abs() < 1e-6);
+
+        let (tw_1ulp, inst_id_1ulp, _) = cache
+            .intersect_world(
+                Vec3::new(ro_1ulp_neg, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                100.0,
+            )
+            .expect("TLAS parallel X ray 1 ULP outside min plane must not be culled");
+        assert_eq!(inst_id_1ulp, 42);
+        assert!((tw_1ulp - 1.0).abs() < 1e-6);
+
+        let (tw_np, _, _) = cache
+            .intersect_world(
+                Vec3::new(ro_1ulp_neg, 0.0, 0.0),
+                Vec3::new(1e-11, 0.0, 1.0),
+                100.0,
+            )
+            .expect("TLAS nearly-parallel X ray (d.x=1e-11) must not be culled");
+        assert!((tw_np - 1.0).abs() < 1e-6);
+
+        // 5. Strictly outside the slab must miss cleanly.
+        assert!(
+            bvh.intersect_ray(
+                Vec3::new(child_min_x - 0.25, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                100.0,
+            )
+            .is_none()
+        );
+        assert!(
+            cache
+                .intersect_world(
+                    Vec3::new(child_min_x - 0.25, 0.0, 0.0),
+                    Vec3::new(0.0, 0.0, 1.0),
+                    100.0,
+                )
+                .is_none()
+        );
     }
 }
