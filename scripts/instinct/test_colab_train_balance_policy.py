@@ -319,6 +319,246 @@ class BalancePolicyFormatTests(unittest.TestCase):
         expected_diff_lat = (xi_x_lat + overshoot_lat) - cand_start_x_l
         self.assertAlmostEqual(diff_lat_0[0], expected_diff_lat, places=6)
 
+    def test_support_polygon_matches_runtime_convex_hull(self) -> None:
+        class _Scalar:
+            def __init__(self, val):
+                self.val = val
+            def _v(self, o):
+                return o.val if isinstance(o, _Scalar) else o
+            def __add__(self, o): return _Scalar(self.val + self._v(o))
+            def __radd__(self, o): return _Scalar(self._v(o) + self.val)
+            def __sub__(self, o): return _Scalar(self.val - self._v(o))
+            def __rsub__(self, o): return _Scalar(self._v(o) - self.val)
+            def __mul__(self, o): return _Scalar(self.val * self._v(o))
+            def __rmul__(self, o): return _Scalar(self._v(o) * self.val)
+            def __truediv__(self, o): return _Scalar(self.val / self._v(o))
+            def __neg__(self): return _Scalar(-self.val)
+            def __lt__(self, o): return _Scalar(self.val < self._v(o))
+            def __le__(self, o): return _Scalar(self.val <= self._v(o))
+            def __gt__(self, o): return _Scalar(self.val > self._v(o))
+            def __ge__(self, o): return _Scalar(self.val >= self._v(o))
+
+        class _FakeTorch:
+            @staticmethod
+            def full_like(_x, v): return _Scalar(float(v))
+            @staticmethod
+            def ones_like(_x): return _Scalar(1.0)
+            @staticmethod
+            def minimum(a, b): return _Scalar(min(a.val, b.val))
+            @staticmethod
+            def clamp(x, min=None, max=None):
+                v = x.val
+                if min is not None and v < min: v = min
+                if max is not None and v > max: v = max
+                return _Scalar(v)
+            @staticmethod
+            def sqrt(x): return _Scalar(math.sqrt(x.val))
+            @staticmethod
+            def where(c, a, b): return _Scalar(a.val if c.val else b.val)
+
+        # Independent Andrew's monotone chain reference matching SupportPolygon::from_feet.
+        hw = ctb.FOOT_HALF_WIDTH_M
+        hl = ctb.FOOT_HALF_LENGTH_M
+
+        def _ref_hull(lx: float, lz: float, rx: float, rz: float) -> list[tuple[float, float]]:
+            pts = sorted({
+                (lx - hw, lz - hl), (lx + hw, lz - hl), (lx + hw, lz + hl), (lx - hw, lz + hl),
+                (rx - hw, rz - hl), (rx + hw, rz - hl), (rx + hw, rz + hl), (rx - hw, rz + hl),
+            })
+            def cross(o, a, b):
+                return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+            lower: list[tuple[float, float]] = []
+            for p in pts:
+                while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0.0:
+                    lower.pop()
+                lower.append(p)
+            upper: list[tuple[float, float]] = []
+            for p in reversed(pts):
+                while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0.0:
+                    upper.pop()
+                upper.append(p)
+            return lower[:-1] + upper[:-1]
+
+        def _ref_query(hull: list[tuple[float, float]], px: float, pz: float) -> tuple[float, float, float]:
+            n = len(hull)
+            min_signed = math.inf
+            for i in range(n):
+                a, b = hull[i], hull[(i + 1) % n]
+                ex, ez = b[0] - a[0], b[1] - a[1]
+                ln = math.hypot(ex, ez)
+                if ln <= 1e-6:
+                    continue
+                min_signed = min(min_signed, (px - a[0]) * (-ez / ln) + (pz - a[1]) * (ex / ln))
+            if min_signed >= 0.0:
+                return min_signed, px, pz
+            best = (px, pz)
+            best_d2 = math.inf
+            for i in range(n):
+                a, b = hull[i], hull[(i + 1) % n]
+                abx, abz = b[0] - a[0], b[1] - a[1]
+                denom = abx * abx + abz * abz
+                if denom <= 1e-12:
+                    c = a
+                else:
+                    t = max(0.0, min(1.0, ((px - a[0]) * abx + (pz - a[1]) * abz) / denom))
+                    c = (a[0] + abx * t, a[1] + abz * t)
+                d2 = (px - c[0]) ** 2 + (pz - c[1]) ** 2
+                if d2 < best_d2:
+                    best_d2 = d2
+                    best = c
+            return -math.sqrt(best_d2), best[0], best[1]
+
+        foot_configs = [
+            (0.12, 0.0, -0.12, 0.0),       # side by side
+            (0.12, 0.45, -0.12, 0.0),      # +diag: left stepped forward
+            (0.12, -0.45, -0.12, 0.0),     # -diag: left stepped backward
+            (-0.14, 0.35, 0.14, -0.10),    # swapped x, -diag
+            (-0.14, -0.25, 0.14, 0.25),    # swapped x, +diag
+            (0.08, 0.0, 0.08, 0.40),       # same x, different z
+            (0.10, 0.20, 0.10, 0.20),      # coincident feet
+        ]
+        probe_points = [
+            (0.0, 0.0),
+            (0.0, 0.20),
+            (0.12 + hw, -hl),              # unsupported corner for +diag
+            (-0.12 - hw, 0.45 + hl),       # unsupported corner for +diag
+            (0.12 + hw, hl),               # unsupported corner for -diag
+            (-0.12 - hw, -0.45 - hl),      # unsupported corner for -diag
+            (0.30, 0.50),
+            (-0.30, -0.50),
+            (0.10, 0.20),
+        ]
+        for lx, lz, rx, rz in foot_configs:
+            ref_h = _ref_hull(lx, lz, rx, rz)
+            verts = ctb._support_polygon_vertices(
+                _FakeTorch, _Scalar(lx), _Scalar(lz), _Scalar(rx), _Scalar(rz)
+            )
+            for px, pz in probe_points:
+                ref_d, ref_nx, ref_nz = _ref_query(ref_h, px, pz)
+                got_d, got_nx, got_nz = ctb._support_polygon_query(
+                    _FakeTorch, _Scalar(px), _Scalar(pz), verts
+                )
+                self.assertAlmostEqual(got_d.val, ref_d, places=5)
+                self.assertAlmostEqual(got_nx.val, ref_nx, places=5)
+                self.assertAlmostEqual(got_nz.val, ref_nz, places=5)
+
+        # Explicitly verify unsupported AABB corner is strictly outside the staggered hull.
+        verts_pos = ctb._support_polygon_vertices(
+            _FakeTorch, _Scalar(0.12), _Scalar(0.45), _Scalar(-0.12), _Scalar(0.0)
+        )
+        corner_d, corner_x, corner_z = ctb._support_polygon_query(
+            _FakeTorch, _Scalar(0.12 + hw), _Scalar(-hl), verts_pos
+        )
+        self.assertLess(corner_d.val, -0.05)
+        self.assertGreater(corner_z.val, -hl + 0.05)
+        self.assertLess(corner_x.val, 0.12 + hw - 0.02)
+
+        # Verify both rollout paths route through _support_polygon_query (not AABB).
+        calls: list[str] = []
+        orig_query = ctb._support_polygon_query
+        def _spy_query(torch_mod, px, pz, verts):
+            calls.append("hit")
+            return orig_query(torch_mod, px, pz, verts)
+        class _ZeroRow:
+            def __getitem__(self, idx):
+                if isinstance(idx, tuple) and idx[0] == slice(None):
+                    return _RichScalar([0.0, 0.0, 0.0, 0.0, 1.0][idx[1]])
+                return _RichScalar(0.0)
+        class _ZeroModel:
+            def __call__(self, *_a): return _ZeroRow()
+        class _NoGrad:
+            def __enter__(self): return None
+            def __exit__(self, *_a): return False
+        class _RolloutTorch(_FakeTorch):
+            int64 = int
+            bool = bool
+            @staticmethod
+            def no_grad(): return _NoGrad()
+            @staticmethod
+            def zeros(n, dtype=float, device=None):
+                return _Scalar(False if dtype is bool else 0.0)
+            @staticmethod
+            def full(_shape, val, dtype=float, device=None): return _Scalar(val)
+            @staticmethod
+            def zeros_like(x): return _Scalar(0 if isinstance(x.val, int) and not isinstance(x.val, bool) else 0.0)
+            @staticmethod
+            def full_like(_x, val): return _Scalar(val)
+            @staticmethod
+            def sin(x): return _Scalar(math.sin(x.val))
+            @staticmethod
+            def abs(x): return _Scalar(abs(x.val))
+            @staticmethod
+            def maximum(a, b): return _Scalar(max(a.val, b.val))
+            @staticmethod
+            def sigmoid(x): return _Scalar(1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, x.val)))))
+            @staticmethod
+            def relu(x): return _Scalar(max(0.0, x.val))
+            @staticmethod
+            def stack(xs, dim=1): return _Scalar([t.val for t in xs])
+        class _RichScalar(_Scalar):
+            shape = (1,)
+            device = "cpu"
+            dtype = float
+            def __pow__(self, o): return _RichScalar(self.val ** self._v(o))
+            def __add__(self, o): return _RichScalar(self.val + self._v(o))
+            def __radd__(self, o): return _RichScalar(self._v(o) + self.val)
+            def __sub__(self, o): return _RichScalar(self.val - self._v(o))
+            def __rsub__(self, o): return _RichScalar(self._v(o) - self.val)
+            def __mul__(self, o): return _RichScalar(self.val * self._v(o))
+            def __rmul__(self, o): return _RichScalar(self._v(o) * self.val)
+            def __truediv__(self, o): return _RichScalar(self.val / self._v(o))
+            def __rtruediv__(self, o): return _RichScalar(self._v(o) / self.val)
+            def __neg__(self): return _RichScalar(-self.val)
+            def __lt__(self, o): return _RichScalar(self.val < self._v(o))
+            def __le__(self, o): return _RichScalar(self.val <= self._v(o))
+            def __gt__(self, o): return _RichScalar(self.val > self._v(o))
+            def __ge__(self, o): return _RichScalar(self.val >= self._v(o))
+            def __eq__(self, o): return _RichScalar(self.val == self._v(o))
+            def __ne__(self, o): return _RichScalar(self.val != self._v(o))
+            def __and__(self, o): return _RichScalar(bool(self.val) and bool(self._v(o)))
+            def __or__(self, o): return _RichScalar(bool(self.val) or bool(self._v(o)))
+            def __invert__(self): return _RichScalar(not bool(self.val))
+            def __bool__(self): return bool(self.val)
+            def clone(self): return _RichScalar(self.val)
+            def to(self, _d): return _RichScalar(float(self.val))
+            def any(self): return _RichScalar(bool(self.val))
+            def float(self): return _RichScalar(float(self.val))
+            def mean(self): return _RichScalar(float(self.val))
+            def item(self): return self.val
+        _RolloutTorch.zeros = staticmethod(lambda n, dtype=float, device=None: _RichScalar(False if dtype is bool else 0.0))
+        _RolloutTorch.ones = staticmethod(lambda n, dtype=float, device=None: _RichScalar(True if dtype is bool else 1.0))
+        _RolloutTorch.full = staticmethod(lambda _s, val, dtype=float, device=None: _RichScalar(val))
+        _RolloutTorch.full_like = staticmethod(lambda _x, val: _RichScalar(val))
+        _RolloutTorch.ones_like = staticmethod(lambda _x: _RichScalar(1.0))
+        _RolloutTorch.zeros_like = staticmethod(lambda x: _RichScalar(0 if isinstance(x.val, int) and not isinstance(x.val, bool) else 0.0))
+        _RolloutTorch.minimum = staticmethod(lambda a, b: _RichScalar(min(a.val, b.val)))
+        _RolloutTorch.maximum = staticmethod(lambda a, b: _RichScalar(max(a.val, b.val)))
+        _RolloutTorch.where = staticmethod(lambda c, a, b: _RichScalar(a.val if c.val else b.val))
+        _RolloutTorch.sqrt = staticmethod(lambda x: _RichScalar(math.sqrt(x.val)))
+        _RolloutTorch.sin = staticmethod(lambda x: _RichScalar(math.sin(x.val)))
+        _RolloutTorch.abs = staticmethod(lambda x: _RichScalar(abs(x.val)))
+        _RolloutTorch.sigmoid = staticmethod(lambda x: _RichScalar(1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, x.val))))))
+        _RolloutTorch.relu = staticmethod(lambda x: _RichScalar(max(0.0, x.val)))
+        _RolloutTorch.clamp = staticmethod(lambda x, min=None, max=None: _RichScalar(
+            (min.val if isinstance(min, _Scalar) else min) if (min is not None and x.val < (min.val if isinstance(min, _Scalar) else min))
+            else ((max.val if isinstance(max, _Scalar) else max) if (max is not None and x.val > (max.val if isinstance(max, _Scalar) else max)) else x.val)
+        ))
+        sc = {
+            "mu": _RichScalar(0.85), "slope_x": _RichScalar(0.0), "slope_z": _RichScalar(0.0),
+            "step_h": _RichScalar(0.0), "vx0": _RichScalar(0.2), "vz0": _RichScalar(0.9),
+            "ang_vx0": _RichScalar(0.0), "ang_vz0": _RichScalar(0.0),
+        }
+        ctb._support_polygon_query = _spy_query
+        try:
+            calls.clear()
+            ctb._rollout_differentiable(_RolloutTorch, sc, _ZeroModel(), _RichScalar(0.0), _RichScalar(1.0), steps=2)
+            self.assertEqual(len(calls), 4)  # 2 per step (margin + COP clamp)
+            calls.clear()
+            ctb._evaluate_discrete(_RolloutTorch, sc, _ZeroModel(), _RichScalar(0.0), _RichScalar(1.0), steps=2)
+            self.assertEqual(len(calls), 6)  # 3 per step (initial margin + post-touchdown margin + COP clamp)
+        finally:
+            ctb._support_polygon_query = orig_query
+
     def test_torch_rollout_smoke_if_installed(self) -> None:
         try:
             import torch  # noqa: F401

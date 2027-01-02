@@ -965,6 +965,11 @@ def _parse_blendshape_json_bytes(raw: bytes, subject_id: str) -> list[dict[str, 
     return samples
 
 
+MIN_FETCH_SAMPLES = 50
+MIN_FETCH_SUBJECTS = 2
+TARGET_FETCH_SAMPLES = 5000
+
+
 def _try_fetch_ai_speak_zenodo(
     work_dir: Path,
     budget_bytes: int = MAX_DOWNLOAD_BYTES,
@@ -1055,13 +1060,15 @@ def _try_fetch_ai_speak_zenodo(
                             samples.extend(_parse_arkit_csv_text(txt, subj))
                         else:
                             samples.extend(_parse_blendshape_json_bytes(member_bytes, subj))
-        if len(samples) >= 5000:
+        if (
+            len(samples) >= TARGET_FETCH_SAMPLES
+            and len({s["subject"] for s in samples}) >= MIN_FETCH_SUBJECTS
+        ):
             break
 
-    if len(samples) < 50:
-        return None
-
     subjects = sorted({s["subject"] for s in samples})
+    if len(samples) < MIN_FETCH_SAMPLES or len(subjects) < MIN_FETCH_SUBJECTS:
+        return None
     return samples, {
         "dataset_id": "AI-SPEAK",
         "license": license_id,
@@ -1143,13 +1150,18 @@ def _try_fetch_sanjuhs_hf(
                                 "tag": classify_articulatory_tag(muscles),
                             }
                         )
-        if len(samples) >= 5000 or bytes_used >= budget_bytes:
+        if (
+            (
+                len(samples) >= TARGET_FETCH_SAMPLES
+                and len({s["subject"] for s in samples}) >= MIN_FETCH_SUBJECTS
+            )
+            or bytes_used >= budget_bytes
+        ):
             break
 
-    if len(samples) < 50:
-        return None
-
     subjects = sorted({s["subject"] for s in samples})
+    if len(samples) < MIN_FETCH_SAMPLES or len(subjects) < MIN_FETCH_SUBJECTS:
+        return None
     return samples, {
         "dataset_id": SANJUHS_HF_REPO_ID,
         "license": license_id,
@@ -1428,7 +1440,10 @@ def load_dataset(
             samples, prov = res
             sequences = _group_sequences_by_subject(samples)
             return samples, sequences, prov
-        errors.append("AI-SPEAK Zenodo record 20310208 returned fewer than 50 usable ARKit frames")
+        errors.append(
+            f"AI-SPEAK Zenodo record 20310208 returned fewer than {MIN_FETCH_SAMPLES} "
+            f"usable ARKit frames across at least {MIN_FETCH_SUBJECTS} subjects"
+        )
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, zipfile.BadZipFile) as exc:
         errors.append(f"AI-SPEAK Zenodo fetch failed: {exc}")
 
@@ -1439,7 +1454,10 @@ def load_dataset(
             samples, prov = res
             sequences = _group_sequences_by_subject(samples)
             return samples, sequences, prov
-        errors.append("sanjuhs HF dataset returned fewer than 50 usable ARKit CSV/JSON frames")
+        errors.append(
+            f"sanjuhs HF dataset returned fewer than {MIN_FETCH_SAMPLES} usable ARKit "
+            f"CSV/JSON/JSONL frames across at least {MIN_FETCH_SUBJECTS} subjects"
+        )
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         errors.append(f"sanjuhs HF fetch failed: {exc}")
 
