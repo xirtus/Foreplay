@@ -558,7 +558,6 @@ pub fn detect_bvh_audit_mapping(skel: &Skeleton) -> Option<BvhAuditMapping> {
 
 const BVH_CONTACT_HEIGHT_MARGIN_M: f32 = 0.05;
 const BVH_CONTACT_MAX_VERT_SPEED_MPS: f32 = 0.25;
-const BVH_CONTACT_MIN_TOTAL_SPEED_MPS: f32 = 0.45;
 
 fn finite_difference_velocity(positions: &[Vec3], index: usize, dt: f32) -> Option<Vec3> {
     let curr = *positions.get(index)?;
@@ -595,12 +594,9 @@ fn infer_foot_contact(positions: &[Vec3], index: usize, dt: f32, cfg: &AuditConf
     let Some(vel) = finite_difference_velocity(positions, index, dt) else {
         return false;
     };
-    let max_total = if cfg.max_foot_skate_mps.is_finite() {
-        (cfg.max_foot_skate_mps * 2.5).max(BVH_CONTACT_MIN_TOTAL_SPEED_MPS)
-    } else {
-        BVH_CONTACT_MIN_TOTAL_SPEED_MPS
-    };
-    vel.y.abs() <= BVH_CONTACT_MAX_VERT_SPEED_MPS && vel.length() <= max_total
+    // Infer ground contact independently of horizontal speed so fast sliding feet
+    // remain eligible for foot-skate detection.
+    vel.y.abs() <= BVH_CONTACT_MAX_VERT_SPEED_MPS
 }
 
 /// Evaluates forward kinematics for every frame of a BVH [`Clip`] against its
@@ -1145,6 +1141,61 @@ mod tests {
                 right_foot: 2,
                 head: Some(3),
             })
+        );
+    }
+
+    #[test]
+    fn bvh_fast_skating_foot_is_detected() {
+        let skel = Skeleton {
+            names: vec![
+                "Hips".to_string(),
+                "LeftFoot".to_string(),
+                "RightUpLeg".to_string(),
+                "RightFoot".to_string(),
+            ],
+            parents: vec![None, Some(0), Some(0), Some(2)],
+            offsets: vec![
+                Vec3::ZERO,
+                Vec3::new(-0.10, -0.90, 0.0),
+                Vec3::new(0.10, -0.90, 0.50),
+                Vec3::new(0.0, 0.0, -0.50),
+            ],
+        };
+        let fps = 20.0_f32;
+        let dt = 1.0 / fps;
+        let omega = 2.4_f32; // r = 0.50 m -> ~1.2 m/s horizontal speed (>> 0.45 m/s)
+        let frames = 10_usize;
+        let root = vec![Vec3::new(0.0, 0.90, 0.0); frames];
+        let rot: Vec<Vec<Quat>> = (0..frames)
+            .map(|i| {
+                let yaw = omega * (i as f32 * dt);
+                vec![
+                    Quat::IDENTITY,
+                    Quat::IDENTITY,
+                    Quat::from_rotation_y(yaw),
+                    Quat::IDENTITY,
+                ]
+            })
+            .collect();
+        let clip = Clip {
+            fps,
+            root,
+            rot,
+        };
+        let report = audit_bvh_clip(&skel, &clip, &AuditConfig::default()).expect("audit ok");
+        assert!(
+            !report.passed,
+            "fast grounded sliding foot must fail skating audit, got {report:?}"
+        );
+        assert!(
+            report.max_foot_skate_mps > 1.0,
+            "expected > 1.0 m/s foot skate, got {}",
+            report.max_foot_skate_mps
+        );
+        assert!(
+            report.issues.iter().any(|x| x.kind == AuditIssueKind::FootSkate),
+            "expected FootSkate issue, got {:?}",
+            report.issues
         );
     }
 }
