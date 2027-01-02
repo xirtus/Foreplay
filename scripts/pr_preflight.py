@@ -40,6 +40,8 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback path
 # Canonical License Firewall Sets
 # ---------------------------------------------------------------------------
 
+# Legacy core runtime subset kept for compatibility; the license firewall
+# enforces fail-closed coverage across ALL workspace crates not in ALLOWED_GPL_CRATES.
 CORE_MPL_RUNTIME_CRATES: frozenset[str] = frozenset(
     {
         "foreplay-ir",
@@ -67,18 +69,33 @@ CORE_MPL_RUNTIME_CRATES: frozenset[str] = frozenset(
     }
 )
 
+# Explicit allowlist of workspace crates permitted to declare GPL-3.0-only.
+# Every other workspace crate in crates/*/Cargo.toml is fail-closed protected
+# as an MPL-2.0 / non-GPL runtime crate.
 CANONICAL_GPL_CRATES: frozenset[str] = frozenset(
     {
-        "foreplay-editor",
-        "foreplay-threejs",
-        "foreplay-harness",
         "foreplay-atlas",
-        "foreplay-porthost",
+        "foreplay-editor",
         "foreplay-export",
-        "foreplay-verifier",
-        "foreplay-showcase",
-        "foreplay-rays-gate",
         "foreplay-face-studio",
+        "foreplay-harness",
+        "foreplay-kit",
+        "foreplay-physiology",
+        "foreplay-porthost",
+        "foreplay-rays-gate",
+        "foreplay-showcase",
+        "foreplay-threejs",
+        "foreplay-verifier",
+    }
+)
+
+ALLOWED_GPL_CRATES: frozenset[str] = CANONICAL_GPL_CRATES
+
+# Explicit audited allowlist of off-by-default optional MPL -> GPL bridge edges.
+# Every other optional or required MPL -> GPL edge fails closed as an error.
+ALLOWED_OPTIONAL_GPL_EDGES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("foreplay-player", "foreplay-showcase"),
     }
 )
 
@@ -885,23 +902,37 @@ def check_license_firewall(
         for n, (_, _, lic) in manifests.items()
         if "MPL-2.0" in lic.upper() and "GPL" not in lic.upper()
     }
-    gpl_crates = set(CANONICAL_GPL_CRATES) | discovered_gpl
-    mpl_crates = set(CORE_MPL_RUNTIME_CRATES) | discovered_mpl
+    # Fail-closed classification: any crate in ALLOWED_GPL_CRATES or declaring GPL
+    # is a GPL target; ALL workspace crates declaring MPL-2.0 or not explicitly
+    # allowlisted in ALLOWED_GPL_CRATES are protected by the MPL -> GPL firewall.
+    gpl_crates = set(ALLOWED_GPL_CRATES) | discovered_gpl
+    non_allowlisted_crates = {
+        n
+        for n, (_, _, lic) in manifests.items()
+        if n not in ALLOWED_GPL_CRATES and "GPL" not in lic.upper()
+    }
+    mpl_crates = (
+        (set(CORE_MPL_RUNTIME_CRATES) - set(ALLOWED_GPL_CRATES))
+        | discovered_mpl
+        | non_allowlisted_crates
+    )
 
-    # Check license drift on canonical runtime crates.
-    for crate_name in sorted(CORE_MPL_RUNTIME_CRATES):
-        if crate_name in manifests:
-            path, _, lic = manifests[crate_name]
-            if "GPL" in lic.upper():
-                findings.append(
-                    Finding(
-                        check="license_firewall",
-                        severity="error",
-                        code="runtime_license_drift",
-                        message=f"core runtime crate '{crate_name}' declares GPL license ({lic!r})",
-                        location=str(path),
-                    )
+    # Fail-closed license drift check across ALL workspace crates: any crate not
+    # explicitly listed in ALLOWED_GPL_CRATES must never declare a GPL license.
+    for crate_name, (path, _, lic) in sorted(manifests.items()):
+        if "GPL" in lic.upper() and crate_name not in ALLOWED_GPL_CRATES:
+            findings.append(
+                Finding(
+                    check="license_firewall",
+                    severity="error",
+                    code="runtime_license_drift",
+                    message=(
+                        f"non-allowlisted workspace crate '{crate_name}' declares GPL license "
+                        f"({lic!r})"
+                    ),
+                    location=str(path),
                 )
+            )
 
     # Build active dependency adjacency list for transitive checking & check direct edges.
     active_graph: dict[str, list[tuple[str, str]]] = {}
@@ -912,7 +943,6 @@ def check_license_firewall(
         active_edges: list[tuple[str, str]] = []
 
         is_mpl = crate_name in mpl_crates
-        is_core_mpl = crate_name in CORE_MPL_RUNTIME_CRATES
 
         for section, dep_key, target_pkg, is_optional in deps:
             is_dev = section.endswith("dev-dependencies")
@@ -923,7 +953,15 @@ def check_license_firewall(
             if not is_mpl or target_pkg not in gpl_crates:
                 continue
 
-            if enabled_by_default or is_core_mpl or strict_optional_gpl or section.endswith("build-dependencies"):
+            is_allowed_opt_in = (
+                is_optional
+                and not enabled_by_default
+                and not is_dev
+                and not section.endswith("build-dependencies")
+                and not strict_optional_gpl
+                and (crate_name, target_pkg) in ALLOWED_OPTIONAL_GPL_EDGES
+            )
+            if not is_allowed_opt_in:
                 findings.append(
                     Finding(
                         check="license_firewall",
@@ -943,7 +981,7 @@ def check_license_firewall(
                         severity="warning",
                         code="optional_gpl_opt_in",
                         message=(
-                            f"non-core MPL-2.0 crate '{crate_name}' has off-by-default optional "
+                            f"allowlisted MPL-2.0 crate '{crate_name}' has off-by-default optional "
                             f"dependency on GPL-3.0-only crate '{target_pkg}' in [{section}]"
                         ),
                         location=str(path),
@@ -2054,6 +2092,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run zero-AI-attribution check on branch, commits, diff, and optional --pr-body.",
     )
+    p.add_argument(
+        "--branch",
+        default=None,
+        help="Explicit branch name for --zero-ai (useful on detached-HEAD CI checkouts).",
+    )
     p.add_argument("--pr-body", default=None, help="Optional PR body file to scan (implies --zero-ai).")
     p.add_argument(
         "--license-firewall",
@@ -2063,7 +2106,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--strict-optional-gpl",
         action="store_true",
-        help="Treat off-by-default optional GPL dependencies in non-core MPL crates as errors.",
+        help="Treat allowlisted off-by-default optional GPL dependencies as errors.",
     )
     p.add_argument(
         "--check-diff",
@@ -2177,6 +2220,7 @@ def main(argv: list[str] | None = None) -> int:
                 repo,
                 args.base,
                 pr_body_path=Path(args.pr_body) if args.pr_body else None,
+                branch_override=args.branch if args.branch else None,
             )
         )
 

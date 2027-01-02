@@ -8,9 +8,13 @@ import io
 import json
 import math
 from pathlib import Path
+import re
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -512,6 +516,95 @@ class TestLicenseFirewall(unittest.TestCase):
             res_strict = pf.check_license_firewall(root, strict_optional_gpl=True)
             self.assertFalse(res_strict.passed)
 
+    def test_newly_added_mpl_crate_depending_on_gpl_fails_closed(self) -> None:
+        """Any new MPL or non-allowlisted crate depending on GPL fails closed (even optional)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "crates" / "foreplay-editor").mkdir(parents=True)
+            (root / "crates" / "foreplay-showcase").mkdir(parents=True)
+            (root / "crates" / "foreplay-kit").mkdir(parents=True)
+            (root / "crates" / "foreplay-new-direct").mkdir(parents=True)
+            (root / "crates" / "foreplay-new-opt").mkdir(parents=True)
+            (root / "crates" / "foreplay-new-unlisted").mkdir(parents=True)
+            (root / "crates" / "foreplay-player").mkdir(parents=True)
+
+            for gpl_name in ("foreplay-editor", "foreplay-showcase", "foreplay-kit"):
+                (root / "crates" / gpl_name / "Cargo.toml").write_text(
+                    f'[package]\nname = "{gpl_name}"\nlicense = "GPL-3.0-only"\n',
+                    encoding="utf-8",
+                )
+
+            # 1. Newly added MPL crate with direct GPL dependency.
+            (root / "crates" / "foreplay-new-direct" / "Cargo.toml").write_text(
+                '[package]\nname = "foreplay-new-direct"\nlicense = "MPL-2.0"\n\n'
+                '[dependencies]\nforeplay-editor = { path = "../foreplay-editor" }\n',
+                encoding="utf-8",
+            )
+            # 2. Newly added MPL crate with off-by-default optional GPL dependency (not allowlisted).
+            (root / "crates" / "foreplay-new-opt" / "Cargo.toml").write_text(
+                '[package]\nname = "foreplay-new-opt"\nlicense = "MPL-2.0"\n\n'
+                '[features]\nopt = ["dep:foreplay-showcase"]\n\n'
+                '[dependencies]\nforeplay-showcase = { path = "../foreplay-showcase", optional = true }\n',
+                encoding="utf-8",
+            )
+            # 3. Newly added non-GPL-allowlisted crate without MPL string depending on GPL.
+            (root / "crates" / "foreplay-new-unlisted" / "Cargo.toml").write_text(
+                '[package]\nname = "foreplay-new-unlisted"\nlicense = "Apache-2.0"\n\n'
+                '[dependencies]\nforeplay-kit = { path = "../foreplay-kit" }\n',
+                encoding="utf-8",
+            )
+            # 4. Even foreplay-player cannot add a non-allowlisted optional GPL edge.
+            (root / "crates" / "foreplay-player" / "Cargo.toml").write_text(
+                '[package]\nname = "foreplay-player"\nlicense = "MPL-2.0"\n\n'
+                '[features]\nopt-ed = ["dep:foreplay-editor"]\n\n'
+                '[dependencies]\nforeplay-editor = { path = "../foreplay-editor", optional = true }\n',
+                encoding="utf-8",
+            )
+
+            for use_fb in (False, True):
+                res = pf.check_license_firewall(root, strict_optional_gpl=False, use_toml_fallback=use_fb)
+                self.assertFalse(res.passed)
+                err_msgs = [
+                    f.message for f in res.findings if f.severity == "error" and f.code == "mpl_depends_on_gpl"
+                ]
+                for expected_crate in (
+                    "foreplay-new-direct",
+                    "foreplay-new-opt",
+                    "foreplay-new-unlisted",
+                    "foreplay-player",
+                ):
+                    self.assertTrue(
+                        any(f"'{expected_crate}'" in msg for msg in err_msgs),
+                        msg=f"expected mpl_depends_on_gpl error for {expected_crate}, got {err_msgs}",
+                    )
+
+    def test_non_allowlisted_crate_license_drift_to_gpl_fails_closed(self) -> None:
+        """Previously-uncovered MPL crates (player, gdext, gameplay, super-persona, new) cannot drift to GPL."""
+        for crate_name in (
+            "foreplay-player",
+            "foreplay-gdext",
+            "foreplay-gameplay",
+            "super-persona",
+            "foreplay-new-runtime",
+        ):
+            with self.subTest(crate=crate_name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                (root / "crates" / crate_name).mkdir(parents=True)
+                (root / "crates" / crate_name / "Cargo.toml").write_text(
+                    f'[package]\nname = "{crate_name}"\nlicense = "GPL-3.0-only"\n',
+                    encoding="utf-8",
+                )
+                for use_fb in (False, True):
+                    res = pf.check_license_firewall(root, use_toml_fallback=use_fb)
+                    self.assertFalse(res.passed)
+                    self.assertTrue(
+                        any(
+                            f.severity == "error" and f.code == "runtime_license_drift"
+                            for f in res.findings
+                        ),
+                        msg=f"expected runtime_license_drift for {crate_name}, got {res.findings}",
+                    )
+
 
 class TestRustDiffHygiene(unittest.TestCase):
     def test_flags_forbidden_macros_raw_gltf_and_uncommented_unsafe(self) -> None:
@@ -828,6 +921,137 @@ class TestCliInterface(unittest.TestCase):
             "lockf -k -t 7200 /tmp/foreplay_cargo.lock env "
             "CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=/tmp/target-w11-factory",
         )
+
+    def test_branch_override_cli_catches_banned_branch_on_detached_head(self) -> None:
+        bad_branch = _j("code", "x", "/detached-ci-branch")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = pf.main(
+                [
+                    "--repo",
+                    str(REPO_ROOT),
+                    "--zero-ai",
+                    "--base",
+                    "HEAD",
+                    "--branch",
+                    bad_branch,
+                    "--json",
+                ]
+            )
+        self.assertEqual(rc, 1)
+        data = json.loads(buf.getvalue())
+        self.assertFalse(data["passed"])
+        codes = {f["code"] for f in data["checks"][0]["findings"]}
+        self.assertIn("branch_assistant_brand", codes)
+
+    def test_live_repo_preflight_passes_under_one_second(self) -> None:
+        verify_origin = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "--verify", "--quiet", "origin/master"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        base_ref = "origin/master" if verify_origin.returncode == 0 else "HEAD"
+        buf = io.StringIO()
+        t0 = time.monotonic()
+        with contextlib.redirect_stdout(buf):
+            rc = pf.main(
+                [
+                    "--repo",
+                    str(REPO_ROOT),
+                    "--zero-ai",
+                    "--license-firewall",
+                    "--check-diff",
+                    "--base",
+                    base_ref,
+                    "--json",
+                ]
+            )
+        wall_s = time.monotonic() - t0
+        data = json.loads(buf.getvalue())
+        self.assertEqual(rc, 0, msg=data)
+        self.assertTrue(data["passed"], msg=data)
+        self.assertLess(wall_s, 1.0, msg=f"pr_preflight exceeded 1.0s budget: {wall_s:.3f}s")
+        self.assertLess(data["elapsed_ms"], 1000.0, msg=data)
+        by_name = {c["name"]: c for c in data["checks"]}
+        self.assertEqual(set(by_name), {"zero_ai_attribution", "license_firewall", "rust_diff_hygiene"})
+        self.assertGreaterEqual(by_name["license_firewall"]["details"]["mpl_crates_count"], 69)
+        self.assertGreaterEqual(by_name["license_firewall"]["details"]["gpl_crates_count"], 12)
+
+
+class TestPrCiWorkflowContract(unittest.TestCase):
+    def test_pr_ci_workflow_yaml_valid_and_wires_gates(self) -> None:
+        wf_path = REPO_ROOT / ".github" / "workflows" / "pr-ci.yml"
+        self.assertTrue(wf_path.is_file(), msg=f"missing workflow: {wf_path}")
+        raw = wf_path.read_text(encoding="utf-8")
+
+        # 1. Pure-stdlib structural hygiene checks (always executed).
+        for idx, line in enumerate(raw.splitlines(), start=1):
+            self.assertFalse(
+                line.startswith("\t"),
+                msg=f"pr-ci.yml:{idx} uses tab indentation (invalid YAML)",
+            )
+
+        # Verify every embedded `python3 ... <<'PY'` heredoc compiles cleanly.
+        py_blocks = re.findall(r"<<'PY'\n(.*?)\n([ ]*)PY\b", raw, flags=re.DOTALL)
+        self.assertGreaterEqual(len(py_blocks), 1, msg="expected embedded Python blocks in pr-ci.yml")
+        for block_idx, (body, indent) in enumerate(py_blocks):
+            dedented_lines = [
+                ln[len(indent) :] if ln.startswith(indent) else ln for ln in body.splitlines()
+            ]
+            compile("\n".join(dedented_lines), f"pr-ci.yml:py_block_{block_idx}", "exec")
+
+        # 2. Full YAML parsing via PyYAML when installed, or Ruby's stdlib Psych parser.
+        doc: dict[str, object] | None = None
+        try:
+            import yaml  # type: ignore[import-not-found]
+
+            doc = yaml.safe_load(raw)
+        except ModuleNotFoundError:
+            ruby = shutil.which("ruby")
+            if ruby:
+                proc = subprocess.run(
+                    [
+                        ruby,
+                        "-ryaml",
+                        "-rjson",
+                        "-e",
+                        "puts JSON.generate(YAML.load_file(ARGV[0]))",
+                        str(wf_path),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, msg=f"Ruby YAML parse failed: {proc.stderr}")
+                doc = json.loads(proc.stdout)
+
+        if doc is not None:
+            self.assertIsInstance(doc, dict)
+            jobs = doc.get("jobs")
+            self.assertIsInstance(jobs, dict)
+            assert isinstance(jobs, dict)
+            for job_name in ("plan", "scripts-tests", "check", "summary"):
+                self.assertIn(job_name, jobs, msg=f"missing job '{job_name}' in pr-ci.yml")
+            summary_needs = jobs["summary"].get("needs", [])
+            self.assertIn("plan", summary_needs)
+            self.assertIn("scripts-tests", summary_needs)
+            self.assertIn("check", summary_needs)
+
+        # 3. Verify pr_preflight.py and all 4 scripts unittest targets are wired and exist.
+        self.assertIn(
+            "python3 scripts/pr_preflight.py --zero-ai --license-firewall --check-diff --base \"$PR_BASE\"",
+            raw,
+        )
+        expected_tests = (
+            "scripts/test_pr_preflight.py",
+            "scripts/test_merge_gate.py",
+            "scripts/tests/test_handover.py",
+            "tests/test_colab_cargo.py",
+        )
+        for rel in expected_tests:
+            self.assertIn(rel, raw, msg=f"{rel} not wired into pr-ci.yml scripts-tests")
+            self.assertTrue((REPO_ROOT / rel).is_file(), msg=f"wired test file missing: {rel}")
 
 
 if __name__ == "__main__":

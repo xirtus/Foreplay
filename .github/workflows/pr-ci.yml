@@ -40,6 +40,22 @@ jobs:
           bash -n scripts/fp-cargo.sh
           bash scripts/fp-cargo.sh --check
 
+      - name: Run PR preflight gate (zero-AI, license firewall, diff hygiene)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE" ]; then
+            if [ -n "$PR_HEAD_REF" ]; then
+              python3 scripts/pr_preflight.py --zero-ai --license-firewall --check-diff --base "$PR_BASE" --branch "$PR_HEAD_REF"
+            else
+              python3 scripts/pr_preflight.py --zero-ai --license-firewall --check-diff --base "$PR_BASE"
+            fi
+          else
+            python3 scripts/pr_preflight.py --license-firewall
+          fi
+
       - name: Detect affected crates and build shard matrix
         id: plan
         env:
@@ -622,9 +638,25 @@ jobs:
           rm -f "$bins_map"
           exit "$failed"
 
+  scripts-tests:
+    name: Scripts Python unittest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Python scripts unit tests
+        run: |
+          python3 -m unittest -v \
+            scripts/test_pr_preflight.py \
+            scripts/test_merge_gate.py \
+            scripts/tests/test_handover.py \
+            tests/test_colab_cargo.py
+
   summary:
     name: PR CI summary
-    needs: [plan, check]
+    needs: [plan, scripts-tests, check]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -632,14 +664,19 @@ jobs:
       - name: Verify shard results
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
+          SCRIPTS_TESTS_RESULT: ${{ needs.scripts-tests.result }}
           CHECK_RESULT: ${{ needs.check.result }}
           HAS_SHARDS: ${{ needs.plan.outputs.has_shards }}
           MODE: ${{ needs.plan.outputs.mode }}
           CRATE_COUNT: ${{ needs.plan.outputs.crate_count }}
         run: |
-          echo "mode=${MODE} crates=${CRATE_COUNT} has_shards=${HAS_SHARDS} plan=${PLAN_RESULT} check=${CHECK_RESULT}"
+          echo "mode=${MODE} crates=${CRATE_COUNT} has_shards=${HAS_SHARDS} plan=${PLAN_RESULT} scripts_tests=${SCRIPTS_TESTS_RESULT} check=${CHECK_RESULT}"
           if [ "$PLAN_RESULT" != "success" ]; then
             echo "plan job failed: $PLAN_RESULT" >&2
+            exit 1
+          fi
+          if [ "$SCRIPTS_TESTS_RESULT" != "success" ]; then
+            echo "scripts-tests job failed: $SCRIPTS_TESTS_RESULT" >&2
             exit 1
           fi
           if [ "$HAS_SHARDS" = "true" ] && [ "$CHECK_RESULT" != "success" ]; then
