@@ -3424,12 +3424,223 @@ struct BinnedRadixScratch {
     meta_buf: wgpu::Buffer,
 }
 
+/// Maximum storage buffers per shader stage across all compiled causal-splat pass modules
+/// (strictly `<= 8` WebGPU `Limits::default()` core limit).
+pub const CAUSAL_SPLATS_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 6;
+/// Maximum storage textures per shader stage across all compiled causal-splat pass modules
+/// (strictly `<= 4` WebGPU `Limits::default()` core limit).
+pub const CAUSAL_SPLATS_MAX_STORAGE_TEXTURES_PER_STAGE: u32 = 1;
+const _: () = assert!(CAUSAL_SPLATS_MAX_STORAGE_BUFFERS_PER_STAGE <= 8);
+const _: () = assert!(CAUSAL_SPLATS_MAX_STORAGE_TEXTURES_PER_STAGE <= 4);
+
+fn slice_wgsl_between<'a>(src: &'a str, start_marker: &str, end_marker: Option<&str>) -> &'a str {
+    let start = src
+        .find(start_marker)
+        .unwrap_or_else(|| panic!("missing WGSL start marker: {start_marker}"));
+    match end_marker {
+        Some(end_m) => {
+            let end = src[start..]
+                .find(end_m)
+                .map(|off| start + off)
+                .unwrap_or_else(|| panic!("missing WGSL end marker: {end_m}"));
+            &src[start..end]
+        }
+        None => &src[start..],
+    }
+}
+
+/// Partition `CAUSAL_GAUSSIAN_SPLATS_WGSL` into 4 compact per-pass WGSL modules, each declaring
+/// `<= 4` storage buffers (`<= 8` WebGPU `Limits::default()`).
+#[must_use]
+pub fn causal_gaussian_splats_pass_wgsl_modules() -> [(&'static str, String); 4] {
+    let src = CAUSAL_GAUSSIAN_SPLATS_WGSL;
+    let structs = &src[..src
+        .find("// ---------------- Bindings for Advection ----------------")
+        .expect("advection bindings marker")];
+    let helpers = slice_wgsl_between(
+        src,
+        "fn material_field_response",
+        Some("@compute @workgroup_size(64, 1, 1)\nfn cs_advect_causal_splats"),
+    );
+    let b_adv = slice_wgsl_between(
+        src,
+        "// ---------------- Bindings for Advection ----------------",
+        Some("// ---------------- Bindings for Projection ----------------"),
+    );
+    let b_proj = slice_wgsl_between(
+        src,
+        "// ---------------- Bindings for Projection ----------------",
+        Some("// ---------------- Bindings for Bitonic Sort ----------------"),
+    );
+    let b_sort = slice_wgsl_between(
+        src,
+        "// ---------------- Bindings for Bitonic Sort ----------------",
+        Some("// ---------------- Bindings for Tiled HDR Rasterizer ----------------"),
+    );
+    let b_rast = slice_wgsl_between(
+        src,
+        "// ---------------- Bindings for Tiled HDR Rasterizer ----------------",
+        Some("fn material_field_response"),
+    );
+    let fn_adv = slice_wgsl_between(
+        src,
+        "@compute @workgroup_size(64, 1, 1)\nfn cs_advect_causal_splats",
+        Some("@compute @workgroup_size(64, 1, 1)\nfn cs_project_splats"),
+    );
+    let fn_proj = slice_wgsl_between(
+        src,
+        "@compute @workgroup_size(64, 1, 1)\nfn cs_project_splats",
+        Some("@compute @workgroup_size(64, 1, 1)\nfn cs_bitonic_sort_splats"),
+    );
+    let fn_sort = slice_wgsl_between(
+        src,
+        "@compute @workgroup_size(64, 1, 1)\nfn cs_bitonic_sort_splats",
+        Some("var<workgroup> shared_splats: array<ProjectedCausalSplat, 64>;"),
+    );
+    let fn_rast = slice_wgsl_between(
+        src,
+        "var<workgroup> shared_splats: array<ProjectedCausalSplat, 64>;",
+        None,
+    );
+    [
+        ("causal_splats_advect", format!("{structs}{b_adv}{helpers}{fn_adv}")),
+        ("causal_splats_project", format!("{structs}{b_proj}{helpers}{fn_proj}")),
+        ("causal_splats_bitonic_sort", format!("{structs}{b_sort}{fn_sort}")),
+        ("causal_splats_raster", format!("{structs}{b_rast}{fn_rast}")),
+    ]
+}
+
+/// Partition `SPLATS_LSD_RADIX_WGSL` into 8 compact per-pass WGSL modules, each declaring
+/// `<= 6` storage buffers (`<= 8` WebGPU `Limits::default()`).
+#[must_use]
+pub fn splats_lsd_radix_pass_wgsl_modules() -> [(&'static str, String); 8] {
+    let src = SPLATS_LSD_RADIX_WGSL;
+    let common = &src[..src
+        .find("// ---------------- 1. Tile Count ----------------")
+        .expect("tile count marker")];
+    let s1 = slice_wgsl_between(
+        src,
+        "// ---------------- 1. Tile Count ----------------",
+        Some("// ---------------- 2. Blelloch Exclusive Prefix Sum ----------------"),
+    );
+    let s2 = slice_wgsl_between(
+        src,
+        "// ---------------- 2. Blelloch Exclusive Prefix Sum ----------------",
+        Some("// ---------------- 3. Build Indirect Dispatch Arguments ----------------"),
+    );
+    let s3 = slice_wgsl_between(
+        src,
+        "// ---------------- 3. Build Indirect Dispatch Arguments ----------------",
+        Some("// ---------------- 4. Emit Tile-Splat Pairs ----------------"),
+    );
+    let s4 = slice_wgsl_between(
+        src,
+        "// ---------------- 4. Emit Tile-Splat Pairs ----------------",
+        Some("// ---------------- 5. 4-Pass 8-Bit LSD Radix Histogram & Scatter ----------------"),
+    );
+    let s5_hist = slice_wgsl_between(
+        src,
+        "// ---------------- 5. 4-Pass 8-Bit LSD Radix Histogram & Scatter ----------------",
+        Some("@group(0) @binding(50) var<uniform> scat_pass_u"),
+    );
+    let s5_scat = slice_wgsl_between(
+        src,
+        "@group(0) @binding(50) var<uniform> scat_pass_u",
+        Some("// ---------------- 6. Tile Range Detection ----------------"),
+    );
+    let s6 = slice_wgsl_between(
+        src,
+        "// ---------------- 6. Tile Range Detection ----------------",
+        Some("// ---------------- 7. Binned Tile-Prefix VisPixel64-Tested HDR Rasterizer ----------------"),
+    );
+    let s7 = slice_wgsl_between(
+        src,
+        "// ---------------- 7. Binned Tile-Prefix VisPixel64-Tested HDR Rasterizer ----------------",
+        None,
+    );
+    [
+        ("splats_radix_count", format!("{common}{s1}")),
+        ("splats_radix_scan", format!("{common}{s2}")),
+        ("splats_radix_build", format!("{common}{s3}")),
+        ("splats_radix_emit", format!("{common}{s4}")),
+        ("splats_radix_hist", format!("{common}{s5_hist}")),
+        ("splats_radix_scatter", format!("{common}{s5_scat}")),
+        ("splats_radix_range", format!("{common}{s6}")),
+        ("splats_radix_raster", format!("{common}{s7}")),
+    ]
+}
+
+/// Partition `SPLATS_RELIGHT_WGSL` into 3 compact per-pass WGSL modules, each declaring
+/// `<= 5` storage buffers (`<= 8` WebGPU `Limits::default()`).
+#[must_use]
+pub fn splats_relight_pass_wgsl_modules() -> [(&'static str, String); 3] {
+    let src = SPLATS_RELIGHT_WGSL;
+    let common = &src[..src
+        .find("// ---------------- 1. Advect Relightable Splats via ClusterProjectionDelta ----------------")
+        .expect("relight advect marker")];
+    let s1 = slice_wgsl_between(
+        src,
+        "// ---------------- 1. Advect Relightable Splats via ClusterProjectionDelta ----------------",
+        Some("// ---------------- 2. Project Relightable Splats with F-Matrix Covariance Push-Forward ----------------"),
+    );
+    let s2 = slice_wgsl_between(
+        src,
+        "// ---------------- 2. Project Relightable Splats with F-Matrix Covariance Push-Forward ----------------",
+        Some("// ---------------- 3. Export Relightable Splats to RaysHouseSurface ----------------"),
+    );
+    let s3 = slice_wgsl_between(
+        src,
+        "// ---------------- 3. Export Relightable Splats to RaysHouseSurface ----------------",
+        None,
+    );
+    [
+        ("splats_relight_advect", format!("{common}{s1}")),
+        ("splats_relight_project", format!("{common}{s2}")),
+        ("splats_relight_export", format!("{common}{s3}")),
+    ]
+}
+
+/// Return all 16 compiled per-pass WGSL modules in `gaussian_causal_splats.rs`, each strictly
+/// obeying WebGPU `Limits::default()` (`<= 6` storage buffers and `<= 1` storage texture).
+#[must_use]
+pub fn causal_splats_all_pass_wgsl_modules() -> Vec<(&'static str, String)> {
+    let mut out = Vec::with_capacity(16);
+    out.extend(causal_gaussian_splats_pass_wgsl_modules());
+    out.extend(splats_lsd_radix_pass_wgsl_modules());
+    out.extend(splats_relight_pass_wgsl_modules());
+    out.push((
+        "splats_pack_releasable",
+        WGSL_PACK_RELEASABLE_CAUSAL_SPLATS.to_string(),
+    ));
+    out
+}
+
 impl BinnedRadixRasterizer {
     fn new(device: &wgpu::Device) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("splats_lsd_radix_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(SPLATS_LSD_RADIX_WGSL.into()),
-        });
+        let [
+            (_, src_count),
+            (_, src_scan),
+            (_, src_build),
+            (_, src_emit),
+            (_, src_hist),
+            (_, src_scatter),
+            (_, src_range),
+            (_, src_raster),
+        ] = splats_lsd_radix_pass_wgsl_modules();
+        let mk_mod = |label: &str, src: &str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(src.into()),
+            })
+        };
+        let mod_count = mk_mod("splats_radix_count_wgsl", &src_count);
+        let mod_scan = mk_mod("splats_radix_scan_wgsl", &src_scan);
+        let mod_build = mk_mod("splats_radix_build_wgsl", &src_build);
+        let mod_emit = mk_mod("splats_radix_emit_wgsl", &src_emit);
+        let mod_hist = mk_mod("splats_radix_hist_wgsl", &src_hist);
+        let mod_scatter = mk_mod("splats_radix_scatter_wgsl", &src_scatter);
+        let mod_range = mk_mod("splats_radix_range_wgsl", &src_range);
+        let mod_raster = mk_mod("splats_radix_raster_wgsl", &src_raster);
 
         let count_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("splats_count_tiles_bgl"),
@@ -3519,7 +3730,10 @@ impl BinnedRadixRasterizer {
             ],
         });
 
-        let make_pipe = |label: &str, entry: &str, bgl: &wgpu::BindGroupLayout| {
+        let make_pipe = |label: &str,
+                         module: &wgpu::ShaderModule,
+                         entry: &str,
+                         bgl: &wgpu::BindGroupLayout| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[Some(bgl)],
@@ -3528,7 +3742,7 @@ impl BinnedRadixRasterizer {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),
-                module: &shader,
+                module,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
@@ -3559,33 +3773,63 @@ impl BinnedRadixRasterizer {
         });
 
         Self {
-            pipe_count_tiles: make_pipe("cs_count_splat_tiles", "cs_count_splat_tiles", &count_bgl),
+            pipe_count_tiles: make_pipe(
+                "cs_count_splat_tiles",
+                &mod_count,
+                "cs_count_splat_tiles",
+                &count_bgl,
+            ),
             pipe_blelloch_scan: make_pipe(
                 "cs_blelloch_scan_blocks",
+                &mod_scan,
                 "cs_blelloch_scan_blocks",
                 &scan_bgl,
             ),
             pipe_blelloch_add: make_pipe(
                 "cs_blelloch_add_offsets",
+                &mod_scan,
                 "cs_blelloch_add_offsets",
                 &scan_bgl,
             ),
             pipe_build_indirect: make_pipe(
                 "cs_build_pair_indirect",
+                &mod_build,
                 "cs_build_pair_indirect",
                 &build_bgl,
             ),
-            pipe_emit_pairs: make_pipe("cs_emit_tile_pairs", "cs_emit_tile_pairs", &emit_bgl),
-            pipe_radix_hist: make_pipe("cs_radix_histogram", "cs_radix_histogram", &hist_bgl),
-            pipe_radix_scatter: make_pipe("cs_radix_scatter", "cs_radix_scatter", &scatter_bgl),
+            pipe_emit_pairs: make_pipe(
+                "cs_emit_tile_pairs",
+                &mod_emit,
+                "cs_emit_tile_pairs",
+                &emit_bgl,
+            ),
+            pipe_radix_hist: make_pipe(
+                "cs_radix_histogram",
+                &mod_hist,
+                "cs_radix_histogram",
+                &hist_bgl,
+            ),
+            pipe_radix_scatter: make_pipe(
+                "cs_radix_scatter",
+                &mod_scatter,
+                "cs_radix_scatter",
+                &scatter_bgl,
+            ),
             pipe_clear_ranges: make_pipe(
                 "cs_clear_tile_ranges",
+                &mod_range,
                 "cs_clear_tile_ranges",
                 &range_bgl,
             ),
-            pipe_find_ranges: make_pipe("cs_find_tile_ranges", "cs_find_tile_ranges", &range_bgl),
+            pipe_find_ranges: make_pipe(
+                "cs_find_tile_ranges",
+                &mod_range,
+                "cs_find_tile_ranges",
+                &range_bgl,
+            ),
             pipe_raster_binned: make_pipe(
                 "cs_raster_binned_splats_visbuf",
+                &mod_raster,
                 "cs_raster_binned_splats_visbuf",
                 &raster_bgl,
             ),
@@ -4526,12 +4770,19 @@ pub struct CausalGaussianSplatPipeline {
 }
 
 impl CausalGaussianSplatPipeline {
-    /// Compile the WGSL shader modules and binned LSD radix sort pipelines on `device`.
+    /// Compile the per-pass WGSL shader modules (`<= 6` storage buffers/stage) and binned LSD
+    /// radix sort pipelines on `device`.
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("causal_gaussian_splats_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(CAUSAL_GAUSSIAN_SPLATS_WGSL.into()),
+        let [(_, src_advect), (_, src_project), _, _] =
+            causal_gaussian_splats_pass_wgsl_modules();
+        let mod_advect = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("causal_splats_advect_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(src_advect.into()),
+        });
+        let mod_project = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("causal_splats_project_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(src_project.into()),
         });
 
         let advect_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -4554,7 +4805,10 @@ impl CausalGaussianSplatPipeline {
             ],
         });
 
-        let make_pipe = |label: &str, entry: &str, bgl: &wgpu::BindGroupLayout| {
+        let make_pipe = |label: &str,
+                         module: &wgpu::ShaderModule,
+                         entry: &str,
+                         bgl: &wgpu::BindGroupLayout| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[Some(bgl)],
@@ -4563,7 +4817,7 @@ impl CausalGaussianSplatPipeline {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),
-                module: &shader,
+                module,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
@@ -4572,10 +4826,16 @@ impl CausalGaussianSplatPipeline {
 
         let pipe_advect = make_pipe(
             "cs_advect_causal_splats",
+            &mod_advect,
             "cs_advect_causal_splats",
             &advect_bgl,
         );
-        let pipe_project = make_pipe("cs_project_splats", "cs_project_splats", &project_bgl);
+        let pipe_project = make_pipe(
+            "cs_project_splats",
+            &mod_project,
+            "cs_project_splats",
+            &project_bgl,
+        );
         let binned = BinnedRadixRasterizer::new(device);
 
         Self {
@@ -5072,12 +5332,23 @@ pub struct RelightableCausalSplatPipeline {
 }
 
 impl RelightableCausalSplatPipeline {
-    /// Compile `SPLATS_RELIGHT_WGSL` and `SPLATS_LSD_RADIX_WGSL` on `device`.
+    /// Compile per-pass `SPLATS_RELIGHT_WGSL` (`<= 5` storage buffers/stage) and
+    /// `SPLATS_LSD_RADIX_WGSL` (`<= 6` storage buffers/stage) modules on `device`.
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("splats_relight_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(SPLATS_RELIGHT_WGSL.into()),
+        let [(_, src_advect), (_, src_project), (_, src_export)] =
+            splats_relight_pass_wgsl_modules();
+        let mod_advect = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("splats_relight_advect_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(src_advect.into()),
+        });
+        let mod_project = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("splats_relight_project_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(src_project.into()),
+        });
+        let mod_export = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("splats_relight_export_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(src_export.into()),
         });
 
         let advect_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -5112,7 +5383,10 @@ impl RelightableCausalSplatPipeline {
             ],
         });
 
-        let make_pipe = |label: &str, entry: &str, bgl: &wgpu::BindGroupLayout| {
+        let make_pipe = |label: &str,
+                         module: &wgpu::ShaderModule,
+                         entry: &str,
+                         bgl: &wgpu::BindGroupLayout| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[Some(bgl)],
@@ -5121,7 +5395,7 @@ impl RelightableCausalSplatPipeline {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),
-                module: &shader,
+                module,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
@@ -5131,16 +5405,19 @@ impl RelightableCausalSplatPipeline {
         Self {
             pipe_advect: make_pipe(
                 "cs_advect_relightable_splats",
+                &mod_advect,
                 "cs_advect_relightable_splats",
                 &advect_bgl,
             ),
             pipe_project: make_pipe(
                 "cs_project_relightable_splats",
+                &mod_project,
                 "cs_project_relightable_splats",
                 &project_bgl,
             ),
             pipe_export: make_pipe(
                 "cs_export_splats_to_rays_house_surface",
+                &mod_export,
                 "cs_export_splats_to_rays_house_surface",
                 &export_bgl,
             ),
@@ -8979,6 +9256,151 @@ mod tests {
         assert!(
             err.is_none(),
             "concurrent execute_frame calls must emit zero validation errors: {err:?}"
+        );
+    }
+
+    #[test]
+    fn causal_splats_all_pass_modules_validate_and_run_under_strict_webgpu_default_limits() {
+        use wgpu::naga::{
+            front::wgsl::parse_str,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+
+        // 1. Static + Naga validation of ALL 16 compiled per-pass WGSL modules:
+        //    every module must declare <= 6 storage buffers (<= 8 WebGPU Limits::default) and
+        //    <= 1 storage texture (<= 4 WebGPU Limits::default).
+        let modules = causal_splats_all_pass_wgsl_modules();
+        assert_eq!(modules.len(), 16);
+        let mut max_storage_bufs = 0u32;
+        let mut max_storage_tex = 0u32;
+        for (name, src) in &modules {
+            let storage_bufs = src.matches("var<storage").count() as u32;
+            let storage_tex = src.matches("texture_storage_2d").count() as u32;
+            assert!(
+                storage_bufs <= CAUSAL_SPLATS_MAX_STORAGE_BUFFERS_PER_STAGE && storage_bufs <= 8,
+                "module {name} declares {storage_bufs} storage buffers (> 6 / > 8 WebGPU core limit)"
+            );
+            assert!(
+                storage_tex <= CAUSAL_SPLATS_MAX_STORAGE_TEXTURES_PER_STAGE && storage_tex <= 4,
+                "module {name} declares {storage_tex} storage textures (> 1 / > 4 WebGPU core limit)"
+            );
+            max_storage_bufs = max_storage_bufs.max(storage_bufs);
+            max_storage_tex = max_storage_tex.max(storage_tex);
+
+            let parsed = parse_str(src).unwrap_or_else(|e| panic!("{name} WGSL parse failed: {e}"));
+            Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16_IN_FLOAT32)
+                .validate(&parsed)
+                .unwrap_or_else(|e| panic!("{name} Naga validation failed: {e:?}"));
+        }
+        assert_eq!(max_storage_bufs, CAUSAL_SPLATS_MAX_STORAGE_BUFFERS_PER_STAGE);
+        assert_eq!(max_storage_tex, CAUSAL_SPLATS_MAX_STORAGE_TEXTURES_PER_STAGE);
+
+        // 2. Live pipeline creation & execution on a strict wgpu::Limits::default() + Features::empty() device.
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        })) else {
+            eprintln!("SKIP strict WebGPU default limits live execution: no GPU adapter");
+            return;
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("w10_causal_splats_strict_limits_device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            eprintln!("SKIP strict WebGPU default limits live execution: request_device failed");
+            return;
+        };
+        assert_eq!(device.limits().max_storage_buffers_per_shader_stage, 8);
+        assert_eq!(device.limits().max_storage_textures_per_shader_stage, 4);
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let _causal_pipe = CausalGaussianSplatPipeline::new(&device);
+        let relight_pipe = RelightableCausalSplatPipeline::new(&device);
+
+        let splats = vec![
+            RelightableCausalSplat48::new(
+                Vec3::new(0.0, 0.0, -3.5),
+                Quat::IDENTITY,
+                Vec3::splat(0.25),
+                0.9,
+                [0.85, 0.45, 0.25],
+                Vec3::new(0.0, 1.0, 0.0),
+                0.35,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                [0.0; 3],
+                0,
+                0,
+                CausalMaterialKind::Foliage,
+            ),
+            RelightableCausalSplat48::new(
+                Vec3::new(0.3, 0.15, -4.0),
+                Quat::IDENTITY,
+                Vec3::splat(0.22),
+                0.85,
+                [0.25, 0.65, 0.90],
+                Vec3::new(0.0, 1.0, 0.0),
+                0.45,
+                0.1,
+                0.0,
+                0.0,
+                1,
+                [0.0; 3],
+                0,
+                0,
+                CausalMaterialKind::Foliage,
+            ),
+        ];
+        let bindings = vec![CausalClusterBinding16::default(); splats.len()];
+        let deltas = vec![ClusterProjectionDelta::identity()];
+        let cards = vec![ResponseCardGpu128::default()];
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 0.0, 0.0), 60.0, 1.0);
+        cam.look_at(Vec3::new(0.0, 0.0, -3.5), Vec3::Y);
+        let relight_u = SplatRelightUniforms {
+            camera_pos_count: [
+                cam.position.x,
+                cam.position.y,
+                cam.position.z,
+                splats.len() as f32,
+            ],
+            ..Default::default()
+        };
+        let out = relight_pipe
+            .execute_frame(
+                &device,
+                &queue,
+                &splats,
+                &bindings,
+                &deltas,
+                &cards,
+                &relight_u,
+                &cam,
+                32,
+                32,
+                None,
+            )
+            .expect("RelightableCausalSplatPipeline::execute_frame must succeed on strict Limits::default()");
+        assert_eq!(out.hdr_rgba.len(), 32 * 32);
+        assert!(
+            out.hdr_rgba.iter().all(|px| px.iter().all(|v| v.is_finite())),
+            "strict Limits::default() splat frame produced non-finite HDR output"
+        );
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "strict Limits::default() causal splats pipelines emitted validation error: {err:?}"
+        );
+        eprintln!(
+            "causal_splats strict WebGPU Limits::default(): 16/16 pass modules <= {max_storage_bufs}/8 storage bufs, <= {max_storage_tex}/4 storage tex, 0 validation errors, all_finite=true"
         );
     }
 }
