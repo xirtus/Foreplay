@@ -401,6 +401,7 @@ impl HotPathBudgetGate {
 
                 for _ in 0..ticks {
                     let receipt = server.tick_1000hz(0.001);
+                    let _ = server.drain_flushed_tx();
                     total_syscalls += receipt.syscalls_invoked;
                     total_elapsed_us += receipt.elapsed_us;
                     total_frames += receipt.frames_encoded;

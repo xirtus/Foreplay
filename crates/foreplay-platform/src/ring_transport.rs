@@ -366,6 +366,15 @@ impl PreallocatedPacketRing {
         true
     }
 
+    /// Consume all flushed packets waiting in the inspectable host-model TX sink in O(1) without
+    /// allocating or copying payloads. Returns the number of packets drained.
+    #[inline]
+    pub fn drain_flushed_tx(&mut self) -> usize {
+        let count = self.pending_tx_sink();
+        self.tx_sink_head = self.tx_sink_tail;
+        count
+    }
+
     /// Fallible TX flush that fails closed with [`TransportError::UnboundHardwareDriver`] in
     /// [`TransportExecutionMode::LiveHardware`] mode instead of silently discarding packets.
     ///
