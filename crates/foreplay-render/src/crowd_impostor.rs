@@ -473,6 +473,13 @@ pub struct CrowdImpostorAtlas {
     pub normal_mat_tex: wgpu::Texture,
     /// `D2Array` view over [`Self::normal_mat_tex`].
     pub normal_mat_view: wgpu::TextureView,
+    /// Cached CPU RGBA8 texels for layer 0 (`albedo_alpha_width × albedo_alpha_height × 4` bytes),
+    /// populated during [`Self::bake`] after coverage fitting.
+    pub albedo_alpha_rgba: Vec<u8>,
+    /// Pixel width of [`Self::albedo_alpha_rgba`] (`ATLAS_LAYER_PX` = `512`).
+    pub albedo_alpha_width: u32,
+    /// Pixel height of [`Self::albedo_alpha_rgba`] (`ATLAS_LAYER_PX` = `512`).
+    pub albedo_alpha_height: u32,
     /// Per-archetype framing and base albedo metadata.
     pub archetypes: Vec<CrowdImpostorArchetypeMeta>,
     /// GPU storage buffer holding [`CrowdImpostorArchetypeGpu`] entries.
@@ -1144,7 +1151,9 @@ impl CrowdImpostorAtlas {
 
         // (A web page cannot wait for the GPU to hand memory back.)
         #[cfg(not(target_arch = "wasm32"))]
-        keep_coverage(device, queue, &albedo_alpha_tex, layer_count);
+        let albedo_alpha_rgba = keep_coverage(device, queue, &albedo_alpha_tex, layer_count);
+        #[cfg(target_arch = "wasm32")]
+        let albedo_alpha_rgba = Vec::new();
 
         let meta_bytes = (gpu_meta.len() * size_of::<CrowdImpostorArchetypeGpu>()) as u64;
         let archetype_meta_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1165,6 +1174,9 @@ impl CrowdImpostorAtlas {
             albedo_alpha_view,
             normal_mat_tex,
             normal_mat_view,
+            albedo_alpha_rgba,
+            albedo_alpha_width: ATLAS_LAYER_PX,
+            albedo_alpha_height: ATLAS_LAYER_PX,
             archetypes,
             archetype_meta_buffer,
             layer_count,
@@ -1179,6 +1191,24 @@ impl CrowdImpostorAtlas {
     #[must_use]
     pub fn archetype_count(&self) -> u32 {
         self.archetypes.len() as u32
+    }
+
+    /// Builds a coverage-preserving RGBA8 mipmap pyramid from the baked layer-0
+    /// albedo/coverage atlas ([`Self::albedo_alpha_rgba`]) via
+    /// [`crate::coverage_mips::build_coverage_preserving_mips`].
+    pub fn build_albedo_coverage_mips(
+        &self,
+        cfg: &crate::coverage_mips::CoverageMipConfig,
+    ) -> Result<Vec<crate::coverage_mips::MipLevelRgba8>, String> {
+        if self.albedo_alpha_rgba.is_empty() {
+            return Err("CrowdImpostorAtlas has no CPU RGBA8 albedo buffer".to_owned());
+        }
+        crate::coverage_mips::build_coverage_preserving_mips(
+            &self.albedo_alpha_rgba,
+            self.albedo_alpha_width,
+            self.albedo_alpha_height,
+            cfg,
+        )
     }
 }
 
@@ -1232,7 +1262,7 @@ fn coverage_table(alpha: &[f32]) -> Option<[u8; 256]> {
 
 /// Sets the alpha of every tile so that its outline keeps its area: see [`coverage_table`].
 #[cfg(not(target_arch = "wasm32"))]
-fn keep_coverage(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture, layers: u32) {
+fn keep_coverage(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture, layers: u32) -> Vec<u8> {
     // (Rows of 512 texels are 2048 bytes, a multiple of what copies ask for.)
     let row = ATLAS_LAYER_PX * 4;
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1244,6 +1274,7 @@ fn keep_coverage(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture
     let extent = wgpu::Extent3d { width: ATLAS_LAYER_PX, height: ATLAS_LAYER_PX, depth_or_array_layers: 1 };
     let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(ATLAS_LAYER_PX) };
     let (cell, grid) = (CELL_PX as usize, OCT_GRID as usize);
+    let mut layer0_rgba = Vec::new();
     for z in 0..layers {
         let place = wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: 0, z }, aspect: wgpu::TextureAspect::All };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("crowd_impostor_coverage_enc") });
@@ -1255,9 +1286,11 @@ fn keep_coverage(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture
         });
         let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
         if !matches!(rx.try_recv(), Ok(Ok(()))) {
-            return;
+            return layer0_rgba;
         }
-        let Ok(mut texels) = staging.slice(..).get_mapped_range().map(|r| r.to_vec()) else { return };
+        let Ok(mut texels) = staging.slice(..).get_mapped_range().map(|r| r.to_vec()) else {
+            return layer0_rgba;
+        };
         staging.unmap();
         let at = |tile: usize, i: usize| ((tile / grid * cell + i / cell) * ATLAS_LAYER_PX as usize + tile % grid * cell + i % cell) * 4 + 3;
         for tile in 0..grid * grid {
@@ -1270,7 +1303,11 @@ fn keep_coverage(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture
             }
         }
         queue.write_texture(place, &texels, layout, extent);
+        if z == 0 {
+            layer0_rgba = texels;
+        }
     }
+    layer0_rgba
 }
 
 // ============================================================================
@@ -3133,6 +3170,142 @@ fn fs_ref3d(in: RefVertexOut) -> @location(0) vec4<f32> {
             assert!(
                 full_rel_pct < 1.0,
                 "full-frame brightness drift at {az_deg}deg exceeded 1.0%: {full_rel_pct:.3}% (3D={ref_full:.5}, IMP={imp_full:.5})"
+            );
+        }
+    }
+
+    fn build_synthetic_hemi_octahedral_atlas_rgba(width: u32, height: u32) -> Vec<u8> {
+        let mut rgba = vec![0_u8; (width as usize) * (height as usize) * 4];
+        let tile_w = (width / OCT_GRID).max(1);
+        let tile_h = (height / OCT_GRID).max(1);
+        for ty in 0..OCT_GRID {
+            for tx in 0..OCT_GRID {
+                let u = (tx as f32 + 0.5) / OCT_GRID as f32;
+                let v = (ty as f32 + 0.5) / OCT_GRID as f32;
+                let dir = decode_hemi_octahedral_y_up([u, v]);
+                let view_horiz = (1.0 - dir[1] * dir[1]).sqrt().max(0.2);
+                let torso_rx = (0.14 + 0.08 * dir[2].abs()) * view_horiz + 0.08;
+                let limb_rx = 0.045;
+                for ly in 0..tile_h {
+                    let py = ((ly as f32 + 0.5) / tile_h as f32) * 2.0 - 1.0;
+                    for lx in 0..tile_w {
+                        let px = ((lx as f32 + 0.5) / tile_w as f32) * 2.0 - 1.0;
+                        // Smooth SDF silhouette: head, torso, and two thin limbs.
+                        let d_head = ((px / 0.12).powi(2) + ((py + 0.56) / 0.14).powi(2)).sqrt() - 1.0;
+                        let d_torso = ((px / torso_rx).powi(2) + ((py + 0.10) / 0.34).powi(2)).sqrt() - 1.0;
+                        let d_leg_l = (((px + 0.10) / limb_rx).powi(2) + ((py - 0.48) / 0.32).powi(2)).sqrt() - 1.0;
+                        let d_leg_r = (((px - 0.10) / limb_rx).powi(2) + ((py - 0.48) / 0.32).powi(2)).sqrt() - 1.0;
+                        let sdf = d_head.min(d_torso).min(d_leg_l).min(d_leg_r);
+                        let cov = (0.5 - sdf * 6.0).clamp(0.0, 1.0);
+                        let gx = (tx * tile_w + lx) as usize;
+                        let gy = (ty * tile_h + ly) as usize;
+                        let idx = (gy * width as usize + gx) * 4;
+                        if cov > 0.0 {
+                            rgba[idx] = if py < -0.35 { 196 } else { 88 };
+                            rgba[idx + 1] = if py < -0.35 { 142 } else { 124 };
+                            rgba[idx + 2] = if py < -0.35 { 118 } else { 164 };
+                            rgba[idx + 3] = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
+            }
+        }
+        rgba
+    }
+
+    #[test]
+    fn crowd_impostor_atlas_preserves_albedo_coverage_across_mips_1_to_3() {
+        let render_dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (render_dev.device(), render_dev.queue()) else {
+            return;
+        };
+
+        let width = ATLAS_LAYER_PX;
+        let height = ATLAS_LAYER_PX;
+        let synthetic_rgba = build_synthetic_hemi_octahedral_atlas_rgba(width, height);
+
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let tex_desc = |label| wgpu::TextureDescriptor {
+            label: Some(label),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        };
+        let albedo_alpha_tex = device.create_texture(&tex_desc("synthetic_impostor_albedo"));
+        let normal_mat_tex = device.create_texture(&tex_desc("synthetic_impostor_normal"));
+        queue.write_texture(
+            albedo_alpha_tex.as_image_copy(),
+            &synthetic_rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            extent,
+        );
+        let albedo_alpha_view = albedo_alpha_tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let normal_mat_view = normal_mat_tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let archetype_meta_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("synthetic_impostor_meta"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+
+        let atlas = CrowdImpostorAtlas {
+            albedo_alpha_tex,
+            albedo_alpha_view,
+            normal_mat_tex,
+            normal_mat_view,
+            albedo_alpha_rgba: synthetic_rgba,
+            albedo_alpha_width: width,
+            albedo_alpha_height: height,
+            archetypes: Vec::new(),
+            archetype_meta_buffer,
+            layer_count: 1,
+            gait_cycle: GAIT_STROLL,
+            vram_bytes: 0,
+            bake_ms: 0.0,
+        };
+
+        let cfg = crate::coverage_mips::CoverageMipConfig {
+            alpha_cutoff: DEFAULT_IMPOSTOR_ALPHA_CUTOFF,
+            srgb_color: false,
+            dilation_passes: 2,
+            max_alpha_scale: 4.0,
+        };
+        let mips = atlas
+            .build_albedo_coverage_mips(&cfg)
+            .expect("build_albedo_coverage_mips should succeed");
+        assert!(mips.len() >= 4, "expected at least 4 mip levels, got {}", mips.len());
+        assert_eq!((mips[0].width, mips[0].height), (width, height));
+        let base_cov = mips[0].coverage_fraction;
+        assert!(base_cov > 0.05 && base_cov < 0.80, "unexpected base_cov={base_cov}");
+
+        for level in 1..=3 {
+            let mip = &mips[level];
+            let exp_dim = ATLAS_LAYER_PX >> level;
+            assert_eq!((mip.width, mip.height), (exp_dim, exp_dim));
+            assert_eq!(mip.rgba.len(), (exp_dim * exp_dim * 4) as usize);
+            let cov_err = (mip.coverage_fraction - base_cov).abs();
+            assert!(
+                cov_err < 0.03,
+                "mip {level} coverage drift {cov_err:.4} exceeded 0.03 (base={base_cov:.4}, mip={:.4})",
+                mip.coverage_fraction
             );
         }
     }

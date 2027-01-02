@@ -5,6 +5,7 @@
 //! Pure-Rust motion physics auditor, 51-joint humanoid-to-Genny retarget map,
 //! and smooth conversational gesture envelopes.
 
+use crate::skeleton::{Clip, Globals, Skeleton};
 use bevy_math::{Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -457,6 +458,235 @@ pub fn retarget_ajian_joint_name(name: &str) -> Option<&'static str> {
     None
 }
 
+/// Resolved BVH joint indices required by [`audit_bvh_clip`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BvhAuditMapping {
+    pub root: usize,
+    pub left_foot: usize,
+    pub right_foot: usize,
+    pub head: Option<usize>,
+}
+
+/// Maps every recognized joint in a BVH [`Skeleton`] to its canonical Genny
+/// anatomy bone name using [`retarget_ajian_joint_name`].
+pub fn retarget_bvh_skeleton_map(skel: &Skeleton) -> Vec<(usize, &'static str)> {
+    skel.names
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, name)| retarget_ajian_joint_name(name).map(|genny| (idx, genny)))
+        .collect()
+}
+
+fn strip_rig_prefix_ci(name: &str) -> &str {
+    let trimmed = name.trim();
+    const PREFIX: &str = "mixamorig:";
+    match trimmed.get(..PREFIX.len()) {
+        Some(head) if head.eq_ignore_ascii_case(PREFIX) => &trimmed[PREFIX.len()..],
+        _ => trimmed,
+    }
+}
+
+fn matches_any_ci(name: &str, aliases: &[&str]) -> bool {
+    let key = strip_rig_prefix_ci(name);
+    aliases.iter().any(|alias| key.eq_ignore_ascii_case(alias))
+}
+
+/// Detects the root, left foot, right foot, and optional head joint indices of
+/// a BVH [`Skeleton`] using [`retarget_ajian_joint_name`] and common aliases.
+pub fn detect_bvh_audit_mapping(skel: &Skeleton) -> Option<BvhAuditMapping> {
+    let mut root = None;
+    let mut left_foot = None;
+    let mut right_foot = None;
+    let mut head = None;
+
+    for (idx, name) in skel.names.iter().enumerate() {
+        let canonical = retarget_ajian_joint_name(name);
+        if root.is_none()
+            && (canonical == Some("sacrum")
+                || matches_any_ci(name, &["Hips", "Root", "Pelvis", "sacrum"]))
+        {
+            root = Some(idx);
+        }
+        if left_foot.is_none()
+            && (canonical == Some("talus.L")
+                || matches_any_ci(
+                    name,
+                    &[
+                        "LeftFoot",
+                        "L_Foot",
+                        "Left_Foot",
+                        "LeftAnkle",
+                        "L_Ankle",
+                        "Left_Ankle",
+                        "talus.L",
+                    ],
+                ))
+        {
+            left_foot = Some(idx);
+        }
+        if right_foot.is_none()
+            && (canonical == Some("talus.R")
+                || matches_any_ci(
+                    name,
+                    &[
+                        "RightFoot",
+                        "R_Foot",
+                        "Right_Foot",
+                        "RightAnkle",
+                        "R_Ankle",
+                        "Right_Ankle",
+                        "talus.R",
+                    ],
+                ))
+        {
+            right_foot = Some(idx);
+        }
+        if head.is_none()
+            && (canonical == Some("skull") || matches_any_ci(name, &["Head", "skull"]))
+        {
+            head = Some(idx);
+        }
+    }
+
+    Some(BvhAuditMapping {
+        root: root?,
+        left_foot: left_foot?,
+        right_foot: right_foot?,
+        head,
+    })
+}
+
+const BVH_CONTACT_HEIGHT_MARGIN_M: f32 = 0.05;
+const BVH_CONTACT_MAX_VERT_SPEED_MPS: f32 = 0.25;
+const BVH_CONTACT_MIN_TOTAL_SPEED_MPS: f32 = 0.45;
+
+fn finite_difference_velocity(positions: &[Vec3], index: usize, dt: f32) -> Option<Vec3> {
+    let curr = *positions.get(index)?;
+    if !curr.is_finite() {
+        return None;
+    }
+    if positions.len() < 2 || !dt.is_finite() || dt <= 0.0 {
+        return Some(Vec3::ZERO);
+    }
+    let (delta, span) = if index == 0 {
+        (positions[1] - curr, dt)
+    } else if index + 1 == positions.len() {
+        (curr - positions[index - 1], dt)
+    } else {
+        (positions[index + 1] - positions[index - 1], 2.0 * dt)
+    };
+    if delta.is_finite() {
+        Some(delta / span)
+    } else {
+        None
+    }
+}
+
+fn infer_foot_contact(positions: &[Vec3], index: usize, dt: f32, cfg: &AuditConfig) -> bool {
+    let Some(pos) = positions.get(index).copied() else {
+        return false;
+    };
+    if !pos.is_finite() || !cfg.floor_y.is_finite() {
+        return false;
+    }
+    if pos.y > cfg.floor_y + BVH_CONTACT_HEIGHT_MARGIN_M {
+        return false;
+    }
+    let Some(vel) = finite_difference_velocity(positions, index, dt) else {
+        return false;
+    };
+    let max_total = if cfg.max_foot_skate_mps.is_finite() {
+        (cfg.max_foot_skate_mps * 2.5).max(BVH_CONTACT_MIN_TOTAL_SPEED_MPS)
+    } else {
+        BVH_CONTACT_MIN_TOTAL_SPEED_MPS
+    };
+    vel.y.abs() <= BVH_CONTACT_MAX_VERT_SPEED_MPS && vel.length() <= max_total
+}
+
+/// Evaluates forward kinematics for every frame of a BVH [`Clip`] against its
+/// [`Skeleton`], infers planted-foot contacts and airborne spans, and audits
+/// the resulting motion via [`audit_clip`].
+pub fn audit_bvh_clip(
+    skel: &Skeleton,
+    clip: &Clip,
+    cfg: &AuditConfig,
+) -> Result<ClipPhysicsReport, String> {
+    let joint_count = skel.len();
+    if joint_count == 0 {
+        return Err("BVH skeleton contains no joints".to_string());
+    }
+    if skel.parents.len() != joint_count || skel.offsets.len() != joint_count {
+        return Err("BVH skeleton arrays have mismatched lengths".to_string());
+    }
+    for (j, parent) in skel.parents.iter().enumerate() {
+        if let Some(p) = *parent {
+            if p >= joint_count || p >= j {
+                return Err(format!(
+                    "BVH skeleton joint {j} has invalid or out-of-order parent {p}"
+                ));
+            }
+        }
+    }
+    if !clip.fps.is_finite() || clip.fps <= 0.0 {
+        return Err(format!("BVH clip has invalid fps {}", clip.fps));
+    }
+    if clip.root.len() != clip.rot.len() {
+        return Err(format!(
+            "BVH clip root length ({}) does not match rot length ({})",
+            clip.root.len(),
+            clip.rot.len()
+        ));
+    }
+
+    let mapping = detect_bvh_audit_mapping(skel).ok_or_else(|| {
+        "could not detect root, left_foot, and right_foot joints in BVH skeleton".to_string()
+    })?;
+
+    let frame_count = clip.len();
+    if frame_count == 0 {
+        return Ok(audit_clip(&[], cfg));
+    }
+
+    let mut globals = Globals::default();
+    let mut root_positions = Vec::with_capacity(frame_count);
+    let mut left_foot_positions = Vec::with_capacity(frame_count);
+    let mut right_foot_positions = Vec::with_capacity(frame_count);
+    let mut head_rotations = Vec::with_capacity(frame_count);
+
+    for (frame_idx, (root_pos, local_rot)) in clip.root.iter().zip(clip.rot.iter()).enumerate() {
+        if local_rot.len() != joint_count {
+            return Err(format!(
+                "BVH frame {frame_idx} has {} joint rotations, expected {joint_count}",
+                local_rot.len()
+            ));
+        }
+        skel.fk(*root_pos, local_rot, &mut globals);
+        root_positions.push(globals.pos[mapping.root]);
+        left_foot_positions.push(globals.pos[mapping.left_foot]);
+        right_foot_positions.push(globals.pos[mapping.right_foot]);
+        head_rotations.push(mapping.head.map(|idx| globals.rot[idx]));
+    }
+
+    let dt = 1.0 / clip.fps;
+    let mut audit_frames = Vec::with_capacity(frame_count);
+    for i in 0..frame_count {
+        let left_contact = infer_foot_contact(&left_foot_positions, i, dt, cfg);
+        let right_contact = infer_foot_contact(&right_foot_positions, i, dt, cfg);
+        audit_frames.push(AuditFrame {
+            time_s: i as f32 * dt,
+            root_pos: root_positions[i],
+            left_foot_pos: left_foot_positions[i],
+            right_foot_pos: right_foot_positions[i],
+            left_contact,
+            right_contact,
+            airborne: !left_contact && !right_contact,
+            head_rot: head_rotations[i],
+        });
+    }
+
+    Ok(audit_clip(&audit_frames, cfg))
+}
+
 /// Conversational upper-body gesture primitives for timed dialogue layering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DialogueGestureKind {
@@ -554,7 +784,11 @@ mod tests {
         }
         let report = audit_clip(&frames, &cfg);
         assert!(report.passed, "expected clean walk to pass: {:?}", report.issues);
-        assert_eq!(report.max_penetration_m, 0.0);
+        assert!(
+            report.max_penetration_m < 1e-6,
+            "unexpected floor penetration: {}",
+            report.max_penetration_m
+        );
         assert!(report.max_foot_skate_mps < 1e-5);
         assert_eq!(report.joint_flip_count, 0);
     }
@@ -749,5 +983,168 @@ mod tests {
             amplitude: 1.0,
         };
         assert_eq!(evaluate_gesture_envelope(0.0, &bad), 0.0);
+    }
+
+    fn build_test_bvh(frame_time: f32, frame_rows: &[(f32, f32, f32, f32)]) -> String {
+        let mut s = String::from(
+            "HIERARCHY\n\
+             ROOT Hips\n\
+             {\n\
+               OFFSET 0.0 0.90 0.0\n\
+               CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n\
+               JOINT Spine\n\
+               {\n\
+                 OFFSET 0.0 0.15 0.0\n\
+                 CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                 JOINT Head\n\
+                 {\n\
+                   OFFSET 0.0 0.50 0.0\n\
+                   CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                   End Site\n\
+                   {\n\
+                     OFFSET 0.0 0.20 0.0\n\
+                   }\n\
+                 }\n\
+               }\n\
+               JOINT LeftUpLeg\n\
+               {\n\
+                 OFFSET -0.10 -0.05 0.0\n\
+                 CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                 JOINT LeftLeg\n\
+                 {\n\
+                   OFFSET 0.0 -0.45 0.0\n\
+                   CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                   JOINT LeftFoot\n\
+                   {\n\
+                     OFFSET 0.0 -0.40 0.0\n\
+                     CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                     End Site\n\
+                     {\n\
+                       OFFSET 0.0 0.0 0.15\n\
+                     }\n\
+                   }\n\
+                 }\n\
+               }\n\
+               JOINT RightUpLeg\n\
+               {\n\
+                 OFFSET 0.10 -0.05 0.0\n\
+                 CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                 JOINT RightLeg\n\
+                 {\n\
+                   OFFSET 0.0 -0.45 0.0\n\
+                   CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                   JOINT RightFoot\n\
+                   {\n\
+                     OFFSET 0.0 -0.40 0.0\n\
+                     CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                     End Site\n\
+                     {\n\
+                       OFFSET 0.0 0.0 0.15\n\
+                     }\n\
+                   }\n\
+                 }\n\
+               }\n\
+             }\n\
+             MOTION\n",
+        );
+        s.push_str(&format!("Frames: {}\n", frame_rows.len()));
+        s.push_str(&format!("Frame Time: {frame_time}\n"));
+        for &(hip_y, head_yaw_deg, right_hip_rx_deg, right_knee_rx_deg) in frame_rows {
+            // Hips(6) Spine(3) Head(3) LeftUpLeg(3) LeftLeg(3) LeftFoot(3) RightUpLeg(3) RightLeg(3) RightFoot(3)
+            s.push_str(&format!(
+                "0.0 {hip_y} 0.0 0.0 0.0 0.0  0.0 0.0 0.0  0.0 0.0 {head_yaw_deg}  \
+                 0.0 0.0 0.0  0.0 0.0 0.0  0.0 0.0 0.0  \
+                 0.0 {right_hip_rx_deg} 0.0  0.0 {right_knee_rx_deg} 0.0  0.0 0.0 0.0\n"
+            ));
+        }
+        s
+    }
+
+    #[test]
+    fn bvh_clean_walk_passes_audit() {
+        let rows = [
+            (0.90, 0.0, -30.0, 20.0),
+            (0.90, 1.0, -35.0, 25.0),
+            (0.90, 2.0, -40.0, 30.0),
+            (0.90, 1.0, -35.0, 25.0),
+            (0.90, 0.0, -30.0, 20.0),
+        ];
+        let bvh_text = build_test_bvh(0.05, &rows);
+        let (skel, clip) = crate::bvh::parse(&bvh_text, 1.0).expect("valid test BVH");
+        let report = audit_bvh_clip(&skel, &clip, &AuditConfig::default()).expect("audit ok");
+        assert!(report.passed, "expected BVH walk to pass: {:?}", report.issues);
+        assert_eq!(report.frame_count, 5);
+        assert!(
+            report.max_penetration_m < 1e-6,
+            "unexpected floor penetration: {}",
+            report.max_penetration_m
+        );
+        assert!(report.max_foot_skate_mps < 1e-5);
+    }
+
+    #[test]
+    fn bvh_floor_penetration_fails_with_exact_frame_and_time() {
+        let rows = [
+            (0.90, 0.0, 0.0, 0.0),
+            (0.90, 0.0, 0.0, 0.0),
+            (0.80, 0.0, 0.0, 0.0), // frame 2 at t = 0.10 s penetrates 0.10 m below floor
+            (0.90, 0.0, 0.0, 0.0),
+        ];
+        let bvh_text = build_test_bvh(0.05, &rows);
+        let (skel, clip) = crate::bvh::parse(&bvh_text, 1.0).expect("valid test BVH");
+        let report = audit_bvh_clip(&skel, &clip, &AuditConfig::default()).expect("audit ok");
+        assert!(!report.passed);
+        assert!((report.max_penetration_m - 0.10).abs() < 1e-4);
+        let pen_issues: Vec<&AuditIssue> = report
+            .issues
+            .iter()
+            .filter(|issue| issue.kind == AuditIssueKind::FloorPenetration)
+            .collect();
+        assert_eq!(pen_issues.len(), 1);
+        assert_eq!(pen_issues[0].frame_index, 2);
+        assert!((pen_issues[0].time_s - 0.10).abs() < 1e-6);
+    }
+
+    #[test]
+    fn retarget_bvh_skeleton_map_and_aliases_resolve_ajian_joints() {
+        let rows = [(0.90, 0.0, 0.0, 0.0)];
+        let bvh_text = build_test_bvh(0.05, &rows);
+        let (mut skel, _) = crate::bvh::parse(&bvh_text, 1.0).expect("valid test BVH");
+        skel.names.push("CustomAccessory".to_string());
+        skel.parents.push(Some(0));
+        skel.offsets.push(Vec3::ZERO);
+
+        let mapped = retarget_bvh_skeleton_map(&skel);
+        assert_eq!(mapped.len(), 9);
+        assert!(mapped.contains(&(0, "sacrum")));
+        assert!(mapped.contains(&(1, "lumbar_5")));
+        assert!(mapped.contains(&(2, "skull")));
+        assert!(mapped.contains(&(3, "femur.L")));
+        assert!(mapped.contains(&(4, "tibia.L")));
+        assert!(mapped.contains(&(5, "talus.L")));
+        assert!(mapped.contains(&(6, "femur.R")));
+        assert!(mapped.contains(&(7, "tibia.R")));
+        assert!(mapped.contains(&(8, "talus.R")));
+        assert!(!mapped.iter().any(|(idx, _)| *idx == 9));
+
+        let alias_skel = Skeleton {
+            names: vec![
+                "Root".to_string(),
+                "L_Foot".to_string(),
+                "RightAnkle".to_string(),
+                "Head".to_string(),
+            ],
+            parents: vec![None, Some(0), Some(0), Some(0)],
+            offsets: vec![Vec3::ZERO; 4],
+        };
+        assert_eq!(
+            detect_bvh_audit_mapping(&alias_skel),
+            Some(BvhAuditMapping {
+                root: 0,
+                left_foot: 1,
+                right_foot: 2,
+                head: Some(3),
+            })
+        );
     }
 }

@@ -7,7 +7,9 @@
 //! 2. `lighting_rigs_strip.png` (`StudioNeutral | RembrandtWarm | RimDrama | DaylightSoft`)
 //! 3. `archetypes_and_flex_gallery.png` (2×3 `Person` archetypes + `DOUBLE_BICEPS`)
 //! 4. `scan_baked_person_gpu.png` (plain vs synthetic high-detail `BakedSurfaceMaps`)
-//! 5. `lookdev_lab_metrics.json`
+//! 5. `cinema_portrait_before_after.png` (raw Rembrandt vs `PortraitRealismGpuRunner`)
+//! 6. `beauty_clay_pair.png` (posed `Person` beauty vs software clay truth)
+//! 7. `lookdev_lab_metrics.json`
 //!
 //! Usage:
 //!   cargo run --release -p foreplay-render --example persona_lookdev_lab -- OUT_DIR
@@ -28,8 +30,8 @@ use foreplay_render::{
     WgpuRenderDevice,
     persona_gpu::{PersonaCameraOverride, PersonaCharacterSubmesh, PersonaGpuFrameDispatch, PersonaMeshInput},
     persona_person_gpu::{
-        PersonGpuRenderOptions, PortraitCinemaPostConfig, render_person_surface_maps_rgba,
-        render_person_with_cinema_post,
+        PersonGpuRenderOptions, PortraitCinemaPostConfig, render_person_beauty_clay_pair,
+        render_person_surface_maps_rgba, render_person_with_cinema_post,
     },
     persona_portrait::{PortraitLookdevPreset, render_library_face_with_lookdev},
 };
@@ -452,6 +454,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     cinema_sheet.save(out_dir.join("cinema_portrait_before_after.png"))?;
 
+    // 6. beauty_clay_pair.png (real posed Person beauty vs software clay truth)
+    let bc_w = 320_u32;
+    let bc_h = 420_u32;
+    let bc_div = 6_u32;
+    let bc_opts = PersonGpuRenderOptions {
+        width: bc_w,
+        height: bc_h,
+        ..gal_opts
+    };
+    let t_bc = Instant::now();
+    let (bc_rgba, bc_out_w, bc_out_h, bc_metrics) =
+        render_person_beauty_clay_pair(Some(&gpu), &bake_person, &bc_opts, bc_w, bc_h, bc_div)
+            .map_err(io::Error::other)?;
+    let bc_ms = t_bc.elapsed().as_secs_f64() * 1000.0;
+    let bc_img = image::RgbaImage::from_raw(bc_out_w, bc_out_h, bc_rgba)
+        .ok_or_else(|| io::Error::other("beauty_clay_pair RGBA buffer length mismatch"))?;
+    bc_img.save(out_dir.join("beauty_clay_pair.png"))?;
+
     let metrics: Value = json!({
         "backend": backend_name,
         "lens_compression_strip": {
@@ -488,6 +508,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "before_mean_luma": mean_luma(&before_rgba),
             "after_mean_luma": mean_luma(&after_rgba),
             "mad_before_vs_after": mad_cinema,
+        },
+        "beauty_clay_silhouette_iou": bc_metrics.silhouette_iou,
+        "beauty_clay_pair": {
+            "tile_size": [bc_w, bc_h],
+            "divider_px": bc_div,
+            "output_size": [bc_out_w, bc_out_h],
+            "render_ms": bc_ms,
+            "beauty_foreground_ratio": bc_metrics.beauty_foreground_ratio,
+            "clay_foreground_ratio": bc_metrics.clay_foreground_ratio,
+            "silhouette_iou": bc_metrics.silhouette_iou,
+            "mean_beauty_luma": bc_metrics.mean_beauty_luma,
+            "mean_clay_luma": bc_metrics.mean_clay_luma,
+            "silhouette_matches": bc_metrics.silhouette_matches,
         },
     });
     fs::write(

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -132,6 +133,169 @@ class AjianMotionCatalogTests(unittest.TestCase):
             # Ensure JSON manifest serialization stays valid.
             encoded = json.dumps({"entries": entries})
             self.assertIn("stairFlow/ArmFlowFree", encoded)
+
+    def test_download_bvh_valid_and_sha256_verification(self) -> None:
+        bvh1 = b"HIERARCHY\nROOT Hips\nMOTION\nFrames: 1\nFrame Time: 0.016667\n"
+        bvh2 = b"HIERARCHY\nROOT Hips\nMOTION\nFrames: 2\nFrame Time: 0.016667\n"
+        sha1 = hashlib.sha256(bvh1).hexdigest()
+        sha2 = hashlib.sha256(bvh2).hexdigest()
+        csv_text = (
+            "ID,EN,简体中文,日本語,featured,frames,seconds,sameBodyAs,json,bvh,SHA256 JSON,SHA256 BVH\n"
+            f"stairFlow/ArmFlowFree,Stairs,楼梯,階段,36,490,8.15,,JSON/stairFlow/ArmFlowFree.json,BVH/stairFlow/ArmFlowFree.bvh,{'a'*64},{sha1}\n"
+            f"move/TurnOther,Turn,转向,歩行,,512,8.5167,,JSON/move/TurnOther.json,BVH/move/TurnOther.bvh,{'c'*64},{sha2}\n"
+        )
+        payloads = {
+            f"{fam.AJIAN_MOTIONS_BASE_URL}BVH/stairFlow/ArmFlowFree.bvh": bvh1,
+            f"{fam.AJIAN_MOTIONS_BASE_URL}BVH/move/TurnOther.bvh": bvh2,
+        }
+
+        def fake_opener(req, timeout=20):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if url not in payloads:
+                raise AssertionError(f"unexpected url: {url}")
+            return io.BytesIO(payloads[url])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            index_path = tmp_dir / "index.csv"
+            index_path.write_text(csv_text, encoding="utf-8")
+            out_dir = tmp_dir / "bvh_out"
+            manifest_path = tmp_dir / "audit_manifest.json"
+
+            rc = fam.main(
+                [
+                    "--index-file",
+                    str(index_path),
+                    "--download-bvh",
+                    str(out_dir),
+                    "--emit-audit-manifest",
+                    str(manifest_path),
+                ],
+                opener=fake_opener,
+            )
+            self.assertEqual(rc, 0)
+
+            dest1 = out_dir / "BVH/stairFlow/ArmFlowFree.bvh"
+            dest2 = out_dir / "BVH/move/TurnOther.bvh"
+            self.assertEqual(dest1.read_bytes(), bvh1)
+            self.assertEqual(dest2.read_bytes(), bvh2)
+
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["count"], 2)
+            self.assertEqual(len(manifest["entries"]), 2)
+            first = manifest["entries"][0]
+            self.assertEqual(first["id"], "stairFlow/ArmFlowFree")
+            self.assertEqual(first["bvh_path"], str(dest1))
+            self.assertEqual(first["sha256_bvh"], sha1)
+            self.assertEqual(first["frames"], 490)
+            self.assertAlmostEqual(first["seconds"], 8.15)
+            self.assertTrue(first["featured"])
+            self.assertFalse(manifest["entries"][1]["featured"])
+
+    def test_download_bvh_rejects_corrupted_sha256(self) -> None:
+        good_bytes = b"HIERARCHY\nROOT Hips\n"
+        expected_sha = hashlib.sha256(good_bytes).hexdigest()
+        csv_text = (
+            "ID,EN,简体中文,日本語,featured,frames,seconds,sameBodyAs,json,bvh,SHA256 JSON,SHA256 BVH\n"
+            f"move/TurnOther,Turn,转向,歩行,,10,0.5,,JSON/move/TurnOther.json,BVH/move/TurnOther.bvh,{'a'*64},{expected_sha}\n"
+        )
+
+        def corrupt_opener(req, timeout=20):
+            return io.BytesIO(b"CORRUPTED BVH BYTES")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            index_path = tmp_dir / "index.csv"
+            index_path.write_text(csv_text, encoding="utf-8")
+            out_dir = tmp_dir / "bvh_out"
+
+            rc = fam.main(
+                [
+                    "--index-file",
+                    str(index_path),
+                    "--download-bvh",
+                    str(out_dir),
+                ],
+                opener=corrupt_opener,
+            )
+            self.assertEqual(rc, 1)
+            self.assertFalse((out_dir / "BVH/move/TurnOther.bvh").exists())
+
+    def test_download_bvh_rejects_symlink_traversal_and_ac02(self) -> None:
+        payload = b"HIERARCHY\nROOT Hips\n"
+        sha = hashlib.sha256(payload).hexdigest()
+
+        def ok_opener(req, timeout=20):
+            return io.BytesIO(payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            outside = tmp_dir / "outside_target"
+            outside.mkdir()
+
+            # 1. Symlink directory escape inside out_dir.
+            out_dir = tmp_dir / "out_sym"
+            (out_dir / "BVH").mkdir(parents=True)
+            (out_dir / "BVH/move").symlink_to(outside, target_is_directory=True)
+            entry = {
+                "id": "move/TurnOther",
+                "bvh": "BVH/move/TurnOther.bvh",
+                "sha256_bvh": sha,
+                "frames": 10,
+                "seconds": 0.5,
+                "is_featured": False,
+            }
+            with self.assertRaises(ValueError):
+                fam.download_bvh_entries([entry], out_dir, opener=ok_opener)
+            self.assertFalse((outside / "TurnOther.bvh").exists())
+
+            # 2. Traversal and AC02 entry refusal.
+            out_clean = tmp_dir / "out_clean"
+            for bad_entry in (
+                {**entry, "id": "AC02/Idle", "bvh": "BVH/AC02/Idle.bvh"},
+                {**entry, "bvh": "../escape.bvh"},
+                {**entry, "bvh": "BVH/../../escape.bvh"},
+            ):
+                with self.assertRaises(ValueError):
+                    fam.download_bvh_entries([bad_entry], out_clean, opener=ok_opener)
+
+            # 3. Blocked AC02 output directory path refusal.
+            with self.assertRaises(ValueError):
+                fam.download_bvh_entries([entry], tmp_dir / "AC02_dump", opener=ok_opener)
+
+    def test_emit_audit_manifest_without_download(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            index_path = tmp_dir / "index.csv"
+            index_path.write_bytes(SAMPLE_CSV_WITH_BOM.encode("utf-8"))
+            out_json = tmp_dir / "manifest.json"
+
+            rc = fam.main(
+                [
+                    "--index-file",
+                    str(index_path),
+                    "--featured-only",
+                    "--emit-audit-manifest",
+                    str(out_json),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            manifest = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["schema"], "foreplay.instinct.audit_manifest.v1")
+            self.assertEqual(manifest["count"], 1)
+            self.assertEqual(
+                manifest["entries"],
+                [
+                    {
+                        "id": "stairFlow/ArmFlowFree",
+                        "bvh_path": "BVH/stairFlow/ArmFlowFree.bvh",
+                        "sha256_bvh": "b" * 64,
+                        "frames": 490,
+                        "seconds": 8.15,
+                        "featured": True,
+                    }
+                ],
+            )
 
 
 if __name__ == "__main__":
