@@ -200,30 +200,77 @@ jobs:
               dir_to_pkg[rel] = pkg
               pkg_to_dir[pkg] = rel
 
-          def collect_dep_names(table, out):
+          ws_dep_aliases = {
+              k: v["package"]
+              for k, v in (ws.get("workspace", {}).get("dependencies") or {}).items()
+              if isinstance(v, dict) and isinstance(v.get("package"), str)
+          }
+
+          def collect_dep_names(table, out, pkg_to_dir, ws_dep_aliases=None):
               if not isinstance(table, dict):
                   return
+              aliases = ws_dep_aliases or {}
               for dep_key, dep_val in table.items():
-                  name = dep_val.get("package", dep_key) if isinstance(dep_val, dict) else dep_key
+                  if isinstance(dep_val, dict):
+                      name = dep_val.get("package")
+                      if not name:
+                          name = aliases.get(dep_key, dep_key) if dep_val.get("workspace") else dep_key
+                  else:
+                      name = dep_key
                   if name in pkg_to_dir:
                       out.add(name)
 
+          def collect_crate_deps(data, pkg, pkg_to_dir, ws_dep_aliases=None):
+              # Normal and build dependencies propagate transitively; dev-dependencies
+              # only affect the direct consumer's tests (Cargo never propagates
+              # dev-dependencies to downstream libs), avoiding dev-dep cycles while
+              # ensuring downstream test/verifier crates run when their targets change.
+              norm = set()
+              dev = set()
+              collect_dep_names(data.get("dependencies"), norm, pkg_to_dir, ws_dep_aliases)
+              collect_dep_names(data.get("build-dependencies"), norm, pkg_to_dir, ws_dep_aliases)
+              collect_dep_names(data.get("dev-dependencies"), dev, pkg_to_dir, ws_dep_aliases)
+              for tgt in (data.get("target") or {}).values():
+                  if isinstance(tgt, dict):
+                      collect_dep_names(tgt.get("dependencies"), norm, pkg_to_dir, ws_dep_aliases)
+                      collect_dep_names(tgt.get("build-dependencies"), norm, pkg_to_dir, ws_dep_aliases)
+                      collect_dep_names(tgt.get("dev-dependencies"), dev, pkg_to_dir, ws_dep_aliases)
+              norm.discard(pkg)
+              dev.discard(pkg)
+              return norm, dev
+
+          def plan_affected_crates(direct, pkg_deps, pkg_dev_deps):
+              rev_deps = defaultdict(set)
+              for pkg, deps in pkg_deps.items():
+                  for dep in deps:
+                      rev_deps[dep].add(pkg)
+
+              rev_dev_deps = defaultdict(set)
+              for pkg, deps in pkg_dev_deps.items():
+                  for dep in deps:
+                      rev_dev_deps[dep].add(pkg)
+
+              lib_affected = set(direct)
+              q = deque(direct)
+              while q:
+                  cur = q.popleft()
+                  for parent in rev_deps.get(cur, ()):
+                      if parent not in lib_affected:
+                          lib_affected.add(parent)
+                          q.append(parent)
+
+              selected_set = set(lib_affected)
+              for pkg in lib_affected:
+                  selected_set.update(rev_dev_deps.get(pkg, ()))
+              return sorted(selected_set), lib_affected, sorted(selected_set - lib_affected)
+
+          pkg_dev_deps = defaultdict(set)
           for rel, pkg in dir_to_pkg.items():
               with (root / rel / "Cargo.toml").open("rb") as f:
                   data = tomllib.load(f)
-              deps = set()
-              collect_dep_names(data.get("dependencies"), deps)
-              collect_dep_names(data.get("build-dependencies"), deps)
-              for tgt in (data.get("target") or {}).values():
-                  if isinstance(tgt, dict):
-                      collect_dep_names(tgt.get("dependencies"), deps)
-                      collect_dep_names(tgt.get("build-dependencies"), deps)
-              pkg_deps[pkg] = deps
-
-          rev_deps = defaultdict(set)
-          for pkg, deps in pkg_deps.items():
-              for dep in deps:
-                  rev_deps[dep].add(pkg)
+              norm, dev = collect_crate_deps(data, pkg, pkg_to_dir, ws_dep_aliases)
+              pkg_deps[pkg] = norm
+              pkg_dev_deps[pkg] = dev
 
           all_pkgs = sorted(pkg_to_dir.keys())
           event = os.environ["EVENT_NAME"]
@@ -302,18 +349,13 @@ jobs:
               print(f"Full workspace fallback ({full_reason}): {len(selected)} crates (direct={sorted(direct)})")
           else:
               mode = "affected"
-              selected_set = set(direct)
-              q = deque(direct)
-              while q:
-                  cur = q.popleft()
-                  for parent in rev_deps.get(cur, ()):
-                      if parent not in selected_set:
-                          selected_set.add(parent)
-                          q.append(parent)
-              selected = sorted(selected_set)
+              selected, lib_affected, dev_only = plan_affected_crates(direct, pkg_deps, pkg_dev_deps)
               print(f"Changed files: {len(changed_files or [])}")
               print(f"Directly touched crates: {sorted(direct)}")
-              print(f"Affected crates (with reverse deps): {len(selected)}")
+              print(
+                  f"Affected crates (reverse deps={len(lib_affected)}, "
+                  f"+1-hop dev-deps={len(dev_only)}): {len(selected)}"
+              )
 
           # Build work items: compact dicts {"p": pkg, "d": rel_dir, "k": slice, "n": total, "c": clippy, "t": test}.
           items = []
@@ -646,13 +688,120 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Run Python scripts unit tests
+      - name: Discover and run hermetic Python scripts unit tests
         run: |
-          python3 -m unittest -v \
-            scripts/test_pr_preflight.py \
-            scripts/test_merge_gate.py \
-            scripts/tests/test_handover.py \
-            tests/test_colab_cargo.py
+          python3 - <<'PY'
+          import concurrent.futures
+          import os
+          import pathlib
+          import subprocess
+          import sys
+          import time
+
+          # Explicit classification for test_*.py suites that cannot run in the
+          # hermetic stdlib-only ubuntu-latest job. Any new test_*.py under
+          # scripts/ or tests/ is auto-discovered and executed unless listed here.
+          NON_HERMETIC_TESTS = {
+              "scripts/test_audit_super_persona_dependency_licenses.py": (
+                  "requires cargo metadata toolchain and synced generated license doc"
+              ),
+              "scripts/test_real_video_scorecard.py": (
+                  "requires third-party numpy and Pillow packages"
+              ),
+              "scripts/test_ue_hyper_catch.py": (
+                  "requires private git-ignored port_mounts/port-archives fixtures"
+              ),
+              "scripts/test_ue_hyper_roll.py": (
+                  "requires private git-ignored port_mounts/port-archives fixtures"
+              ),
+              "scripts/test_ue_hyper_slide.py": (
+                  "requires private git-ignored port_mounts/port-archives fixtures"
+              ),
+              "scripts/test_verify_continuum_c02_closure.py": (
+                  "legacy v1 closure test references removed foreplay-player path (superseded by v2)"
+              ),
+          }
+
+          def discover_hermetic_tests(repo):
+              discovered = sorted(
+                  p.relative_to(repo).as_posix()
+                  for base in ("scripts", "tests")
+                  if (repo / base).is_dir()
+                  for p in (repo / base).rglob("test_*.py")
+              )
+              stale = sorted(set(NON_HERMETIC_TESTS) - set(discovered))
+              suites = [rel for rel in discovered if rel not in NON_HERMETIC_TESTS]
+              return suites, stale, discovered
+
+          repo = pathlib.Path(".").resolve()
+          suites, stale, _discovered = discover_hermetic_tests(repo)
+          if stale:
+              print(f"ERROR: stale NON_HERMETIC_TESTS entries not found on disk: {stale}", file=sys.stderr)
+              sys.exit(1)
+          if not suites:
+              print("ERROR: no hermetic Python test suites discovered", file=sys.stderr)
+              sys.exit(1)
+
+          # Schedule slowest suites first (LPT) so parallel workers minimize tail latency.
+          HEAVY_FIRST = {
+              "scripts/test_verify_eris_society_factory.py": 0,
+              "scripts/review/test_review.py": 1,
+              "scripts/test_pr_preflight.py": 2,
+          }
+          ordered = sorted(suites, key=lambda r: (HEAVY_FIRST.get(r, 10), r))
+
+          def run_suite(rel):
+              path = (repo / rel).resolve()
+              env = os.environ.copy()
+              env["PYTHONDONTWRITEBYTECODE"] = "1"
+              py_paths = [str(path.parent), str(repo / "scripts"), str(repo)]
+              if env.get("PYTHONPATH"):
+                  py_paths.append(env["PYTHONPATH"])
+              env["PYTHONPATH"] = os.pathsep.join(py_paths)
+              t0 = time.monotonic()
+              try:
+                  proc = subprocess.run(
+                      [sys.executable, "-B", "-m", "unittest", "-v", rel],
+                      cwd=repo,
+                      env=env,
+                      capture_output=True,
+                      text=True,
+                      timeout=60,
+                  )
+                  return rel, proc.returncode, time.monotonic() - t0, proc.stdout, proc.stderr
+              except subprocess.TimeoutExpired as exc:
+                  return rel, 124, time.monotonic() - t0, exc.stdout or "", f"TIMED OUT after 60s\n{exc.stderr or ''}"
+
+          workers = min(4, os.cpu_count() or 2)
+          t_start = time.monotonic()
+          results = {}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+              for rel, rc, dt, out, err in pool.map(run_suite, ordered):
+                  results[rel] = (rc, dt, out, err)
+
+          wall = time.monotonic() - t_start
+          failed = []
+          for rel in suites:
+              rc, dt, out, err = results[rel]
+              if rc == 0:
+                  print(f"PASS {dt:5.2f}s  {rel}")
+              else:
+                  failed.append(rel)
+                  print(f"::group::FAIL {dt:5.2f}s  {rel} (exit {rc})")
+                  if out:
+                      print(out.rstrip())
+                  if err:
+                      print(err.rstrip())
+                  print("::endgroup::")
+
+          print(
+              f"Hermetic scripts-tests: {len(suites) - len(failed)}/{len(suites)} passed "
+              f"({len(NON_HERMETIC_TESTS)} classified non-hermetic) in {wall:.2f}s (workers={workers})"
+          )
+          if failed:
+              print(f"FAILED suites ({len(failed)}): {failed}", file=sys.stderr)
+              sys.exit(1)
+          PY
 
   summary:
     name: PR CI summary
