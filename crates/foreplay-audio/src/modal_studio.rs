@@ -8,6 +8,7 @@
 //! - [`AudioUndoStack`]: transactional compound undo/redo history stack.
 
 use std::f64::consts::PI;
+use std::sync::OnceLock;
 
 const NUM_MODES: usize = 16;
 
@@ -644,8 +645,16 @@ pub fn analyze_tempo_key_chords(samples: &[f32], sample_rate: f32) -> AudioMusic
                         (last.confidence * prev_dur + conf * cur_dur) / (prev_dur + cur_dur);
                     last.end_s = end_s;
                 } else {
+                    let new_start_s = if start_s < last.end_s {
+                        let boundary = (start_s + 0.5 * (last.end_s - start_s))
+                            .clamp(last.start_s, end_s);
+                        last.end_s = boundary;
+                        boundary
+                    } else {
+                        start_s
+                    };
                     chords.push(DetectedChord {
-                        start_s,
+                        start_s: new_start_s,
                         end_s,
                         root_pc,
                         is_minor,
@@ -815,6 +824,163 @@ impl KWeightingFilter {
         let s1 = self.stage1.process(x);
         self.stage2.process(s1)
     }
+}
+
+const TP_TAPS: usize = 12;
+const TP_HALF: usize = TP_TAPS / 2;
+const TP_KAISER_BETA: f64 = 8.0;
+
+fn bessel_i0(x: f64) -> f64 {
+    let mut sum = 1.0_f64;
+    let mut term = 1.0_f64;
+    let half_x_sq = 0.25 * x * x;
+    for k in 1..30_u32 {
+        term *= half_x_sq / f64::from(k * k);
+        sum += term;
+        if term < sum * 1e-15 {
+            break;
+        }
+    }
+    sum
+}
+
+/// 4x polyphase Kaiser-windowed sinc interpolation kernels for sub-sample phases 1/4, 2/4, 3/4.
+/// Each kernel spans sample offsets `-5..=6` relative to index `i` with unit DC gain.
+fn true_peak_4x_kernels() -> &'static [[f64; TP_TAPS]; 3] {
+    static KERNELS: OnceLock<[[f64; TP_TAPS]; 3]> = OnceLock::new();
+    KERNELS.get_or_init(|| {
+        let i0_beta = bessel_i0(TP_KAISER_BETA);
+        let mut kernels = [[0.0_f64; TP_TAPS]; 3];
+        for (phase_idx, taps) in kernels.iter_mut().enumerate() {
+            let frac = (phase_idx + 1) as f64 * 0.25;
+            let mut sum = 0.0_f64;
+            for (j, tap) in taps.iter_mut().enumerate() {
+                let d = frac - (j as f64 - (TP_HALF as f64 - 1.0));
+                let sinc = if d.abs() < 1e-12 {
+                    1.0
+                } else {
+                    let px = PI * d;
+                    px.sin() / px
+                };
+                let u = d / TP_HALF as f64;
+                let win = if u.abs() < 1.0 {
+                    bessel_i0(TP_KAISER_BETA * (1.0 - u * u).sqrt()) / i0_beta
+                } else {
+                    0.0
+                };
+                let val = sinc * win;
+                *tap = val;
+                sum += val;
+            }
+            if sum.abs() > 1e-12 {
+                let inv = 1.0 / sum;
+                for tap in taps.iter_mut() {
+                    *tap *= inv;
+                }
+            }
+        }
+        kernels
+    })
+}
+
+fn sample_true_peak_4x(samples: &[f32], i: usize, kernels: &[[f64; TP_TAPS]; 3]) -> f64 {
+    let n = samples.len();
+    let mut peak = f64::from(samples[i]).abs();
+    let base = i as isize - (TP_HALF as isize - 1);
+    if i >= TP_HALF - 1 && i + TP_HALF < n {
+        let window = &samples[base as usize..base as usize + TP_TAPS];
+        for taps in kernels {
+            let mut acc = 0.0_f64;
+            for (&s, &h) in window.iter().zip(taps.iter()) {
+                acc += f64::from(s) * h;
+            }
+            peak = peak.max(acc.abs());
+        }
+    } else {
+        for taps in kernels {
+            let mut acc = 0.0_f64;
+            for (j, &h) in taps.iter().enumerate() {
+                let idx = base + j as isize;
+                if idx >= 0 && (idx as usize) < n {
+                    acc += f64::from(samples[idx as usize]) * h;
+                }
+            }
+            peak = peak.max(acc.abs());
+        }
+    }
+    peak
+}
+
+fn measure_true_peak_4x(samples: &[f32], kernels: &[[f64; TP_TAPS]; 3]) -> f64 {
+    let mut peak = 0.0_f64;
+    for i in 0..samples.len() {
+        peak = peak.max(sample_true_peak_4x(samples, i, kernels));
+    }
+    peak
+}
+
+/// Smoothly attenuates sample neighborhoods whose 4x reconstructed peak exceeds `ceiling_lin`
+/// and returns the verified 4x true peak of the processed buffer.
+fn limit_true_peak_in_place(samples: &mut [f32], ceiling_lin: f64) -> f64 {
+    let n = samples.len();
+    if n == 0 || ceiling_lin <= 0.0 {
+        return 0.0;
+    }
+    let kernels = true_peak_4x_kernels();
+    let ceiling_f32 = ceiling_lin as f32;
+    let mut peak_after = measure_true_peak_4x(samples, kernels);
+    if peak_after <= ceiling_lin {
+        return peak_after;
+    }
+
+    let mut target_g = vec![1.0_f64; n];
+    const RELEASE_SLEW: f64 = 0.005;
+
+    for _pass in 0..3 {
+        target_g.fill(1.0);
+        let mut any_over = false;
+        for i in 0..n {
+            let tp = sample_true_peak_4x(samples, i, kernels);
+            if tp > ceiling_lin {
+                any_over = true;
+                let g = (ceiling_lin * (1.0 - 1e-6)) / tp;
+                let lo = i.saturating_sub(TP_HALF);
+                let hi = (i + TP_HALF).min(n - 1);
+                for slot in &mut target_g[lo..=hi] {
+                    *slot = slot.min(g);
+                }
+            }
+        }
+        if !any_over {
+            break;
+        }
+        // Smooth release outward without ever raising gain above a required attenuation.
+        for i in 1..n {
+            target_g[i] = target_g[i].min(target_g[i - 1] + RELEASE_SLEW);
+        }
+        for i in (0..n.saturating_sub(1)).rev() {
+            target_g[i] = target_g[i].min(target_g[i + 1] + RELEASE_SLEW);
+        }
+        for (s, &g) in samples.iter_mut().zip(target_g.iter()) {
+            if g < 1.0 {
+                *s = ((f64::from(*s) * g) as f32).clamp(-ceiling_f32, ceiling_f32);
+            }
+        }
+        peak_after = measure_true_peak_4x(samples, kernels);
+        if peak_after <= ceiling_lin {
+            return peak_after;
+        }
+    }
+
+    // Final uniform trim guaranteed by FIR linearity if rounding left a tiny residual overshoot.
+    if peak_after > ceiling_lin && peak_after.is_finite() {
+        let trim = (ceiling_lin * (1.0 - 1e-6)) / peak_after;
+        for s in samples.iter_mut() {
+            *s = ((f64::from(*s) * trim) as f32).clamp(-ceiling_f32, ceiling_f32);
+        }
+        peak_after = measure_true_peak_4x(samples, kernels);
+    }
+    peak_after
 }
 
 #[inline]
@@ -1035,13 +1201,12 @@ impl ListeningMaster {
         }
 
         let gain_lin = 10.0_f64.powf(gain_db / 20.0);
-        let mut peak_after = 0.0_f32;
+        let ceiling_f32 = ceiling_lin as f32;
         for s in samples.iter_mut() {
             let limited = soft_knee_limit(f64::from(*s) * gain_lin, ceiling_lin) as f32;
-            let clamped = limited.clamp(-(ceiling_lin as f32), ceiling_lin as f32);
-            *s = clamped;
-            peak_after = peak_after.max(clamped.abs());
+            *s = limited.clamp(-ceiling_f32, ceiling_f32);
         }
+        let peak_after = limit_true_peak_in_place(samples, ceiling_lin) as f32;
 
         let output_lufs = measure_k_weighted_lufs_with_transform(samples, sr, 1.0, None);
         MasterReport {
@@ -1319,6 +1484,44 @@ mod tests {
     }
 
     #[test]
+    fn analyze_chords_partitions_spans_without_overlap() {
+        let sr = 48_000.0_f32;
+        let n = 48_000_usize;
+        let synth_triad = |freqs: [f32; 3]| -> Vec<f32> {
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 / sr;
+                    freqs
+                        .iter()
+                        .map(|&f| (2.0 * std::f32::consts::PI * f * t).sin())
+                        .sum::<f32>()
+                        / 3.0
+                })
+                .collect()
+        };
+
+        let mut combined = synth_triad([261.6256, 329.6276, 391.9954]);
+        combined.extend(synth_triad([220.0, 261.6256, 329.6276]));
+
+        let res = analyze_tempo_key_chords(&combined, sr);
+        assert!(res.chords.len() >= 2, "expected chord change, got {:?}", res.chords);
+        assert_eq!((res.chords[0].root_pc, res.chords[0].is_minor), (0, false));
+        let last = res.chords.last().unwrap();
+        assert_eq!((last.root_pc, last.is_minor), (9, true));
+        for c in &res.chords {
+            assert!(c.start_s < c.end_s, "degenerate chord span: {c:?}");
+        }
+        for w in res.chords.windows(2) {
+            assert!(
+                w[0].end_s <= w[1].start_s,
+                "overlapping chord spans: {:?} vs {:?}",
+                w[0],
+                w[1]
+            );
+        }
+    }
+
+    #[test]
     fn analyze_handles_empty_short_silent_and_nan() {
         let empty = analyze_tempo_key_chords(&[], 48_000.0);
         assert_eq!(empty.bpm, 0.0);
@@ -1422,6 +1625,48 @@ mod tests {
         assert!(rep_nan.output_lufs.is_finite());
         assert!(rep_nan.peak_after.is_finite());
         assert!(nan_buf.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn listening_master_enforces_true_peak_ceiling_on_intersample_overs() {
+        let sr = 48_000.0_f32;
+        let n = 48_000_usize;
+        let ceiling_db = -1.0_f32;
+        let ceiling_lin = 10.0_f64.powf(f64::from(ceiling_db) / 20.0);
+        let master = ListeningMaster::new(MasterConfig {
+            target_lufs: 0.0,
+            true_peak_ceiling_db: ceiling_db,
+            max_gain_db: 24.0,
+        });
+
+        // 12 kHz sine at 48 kHz with pi/4 phase offset: samples are ±A/sqrt(2), true peak is A.
+        let amp = 0.966_f32;
+        let mut buf: Vec<f32> = (0..n)
+            .map(|i| {
+                let phase = 2.0 * std::f32::consts::PI * 12_000.0 * (i as f32 / sr)
+                    + std::f32::consts::FRAC_PI_4;
+                amp * phase.sin()
+            })
+            .collect();
+
+        let rep = master.master_mono_in_place(&mut buf, sr);
+        assert!(
+            f64::from(rep.peak_after) <= ceiling_lin + 1e-5,
+            "reported true peak {} exceeds ceiling {ceiling_lin}",
+            rep.peak_after
+        );
+
+        // At fs/4, consecutive interior samples are in exact 90-degree quadrature,
+        // so hypot(s[i], s[i+1]) is the exact reconstructed analog envelope peak.
+        let reconstructed_peak = buf[64..n - 64]
+            .windows(2)
+            .map(|w| f64::from(w[0]).hypot(f64::from(w[1])))
+            .fold(0.0_f64, f64::max);
+        assert!(
+            reconstructed_peak <= ceiling_lin + 1e-3,
+            "reconstructed intersample peak {reconstructed_peak:.6} exceeds ceiling {ceiling_lin:.6} (reported peak_after={})",
+            rep.peak_after
+        );
     }
 
     #[test]
