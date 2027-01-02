@@ -1039,6 +1039,11 @@ pub fn eval_gaussian_air_ray_batch(
 /// Zero-readback WGSL compute shader evaluating sparse wind-advected [`GaussianAirPacketGpu`]
 /// volumes along [`GaussianAirRayGpu`] segments with exact A&S 7.1.26 `erfc` integration,
 /// Henyey–Greenstein single scattering, and permutation-invariant front-to-back ordering.
+/// Maximum storage buffers bound by any shader stage in `gaussian_air` (WebGPU core limit is 8).
+pub const GAUSSIAN_AIR_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 4;
+
+const _: () = assert!(GAUSSIAN_AIR_MAX_STORAGE_BUFFERS_PER_STAGE <= 8);
+
 pub const GAUSSIAN_AIR_WGSL: &str = r#"
 // Foreplay GaussianAir — Zero-Readback Compute Shader (MPL-2.0)
 
@@ -1466,10 +1471,60 @@ impl std::fmt::Display for GaussianAirGpuError {
 
 impl std::error::Error for GaussianAirGpuError {}
 
+const MAP_STATE_PENDING: u8 = 0;
+const MAP_STATE_ABANDONED: u8 = 1;
+const MAP_STATE_COMPLETED: u8 = 2;
+
+fn copy_pod_vec_from_bytes<T: bytemuck::Pod>(bytes: &[u8]) -> Result<Vec<T>, GaussianAirGpuError> {
+    let elem_size = std::mem::size_of::<T>();
+    if elem_size == 0 || bytes.len() % elem_size != 0 {
+        return Err(GaussianAirGpuError::InvalidReadbackLayout);
+    }
+    let count = bytes.len() / elem_size;
+    let mut out = vec![T::zeroed(); count];
+    bytemuck::cast_slice_mut::<T, u8>(&mut out).copy_from_slice(bytes);
+    Ok(out)
+}
+
+/// Race-free `map_async` callback delivery: if the caller already abandoned the request after a
+/// failed `device.poll` and `res` is `Ok(())`, immediately calls `unmap()` so reused staging
+/// buffers never remain stranded in the mapped state.
+fn deliver_map_async_result(
+    state: &std::sync::atomic::AtomicU8,
+    tx: &std::sync::mpsc::Sender<Result<(), wgpu::BufferAsyncError>>,
+    res: Result<(), wgpu::BufferAsyncError>,
+    unmap: impl FnOnce(),
+) {
+    let prev = state.swap(MAP_STATE_COMPLETED, std::sync::atomic::Ordering::AcqRel);
+    if prev == MAP_STATE_ABANDONED {
+        if res.is_ok() {
+            unmap();
+        }
+    } else {
+        let _ = tx.send(res);
+    }
+}
+
+/// Race-free abandonment after a failed `device.poll`: if the callback already won the atomic
+/// swap (`MAP_STATE_COMPLETED`), drains its result from `rx` so `complete_mapped_read` can unmap;
+/// otherwise transitions to `MAP_STATE_ABANDONED` so a late `Ok(())` callback self-unmaps.
+fn abandon_or_drain_map(
+    state: &std::sync::atomic::AtomicU8,
+    rx: &std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+) -> Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError> {
+    let prev = state.swap(MAP_STATE_ABANDONED, std::sync::atomic::Ordering::AcqRel);
+    if prev == MAP_STATE_COMPLETED {
+        rx.recv()
+    } else {
+        Err(std::sync::mpsc::RecvError)
+    }
+}
+
 /// Complete a `map_async` read with a wgpu-30 Idle-safe unmap guard:
 /// - Skips `unmap()` when `recv_res` is `Ok(Err(_))` or `Err(_)` (buffer is already `Idle`).
-/// - Always calls `unmap()` on `DevicePoll` error (cancels pending map) and after `Ok(Ok(()))`
-///   regardless of whether `get_range` or `read_fn` succeeded.
+/// - On `DevicePoll` error, calls `unmap()` only if `recv_res` drained `Ok(Ok(()))`; otherwise
+///   `deliver_map_async_result` self-unmaps if a late `Ok(())` callback arrives.
+/// - Always calls `unmap()` after `Ok(Ok(()))` regardless of whether `get_range` or `read_fn` succeeded.
 fn complete_mapped_read<T, M>(
     poll_res: Result<wgpu::PollStatus, wgpu::PollError>,
     recv_res: Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError>,
@@ -1478,7 +1533,9 @@ fn complete_mapped_read<T, M>(
     unmap: impl FnOnce(),
 ) -> Result<T, GaussianAirGpuError> {
     if let Err(err) = poll_res {
-        unmap();
+        if matches!(recv_res, Ok(Ok(()))) {
+            unmap();
+        }
         return Err(GaussianAirGpuError::DevicePoll(err));
     }
     match recv_res {
@@ -1505,14 +1562,17 @@ fn map_buffer_read_checked<T>(
     read_fn: impl FnOnce(&[u8]) -> Result<T, GaussianAirGpuError>,
 ) -> Result<T, GaussianAirGpuError> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING));
+    let state_cb = std::sync::Arc::clone(&state);
+    let buf_cb = buffer.clone();
     slice.map_async(wgpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
+        deliver_map_async_result(&state_cb, &tx, res, || buf_cb.unmap());
     });
     let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
     let recv_res = if poll_res.is_ok() {
         rx.recv()
     } else {
-        Err(std::sync::mpsc::RecvError)
+        abandon_or_drain_map(&state, &rx)
     };
     complete_mapped_read(
         poll_res,
@@ -2141,8 +2201,7 @@ impl GaussianAirGpuRunner {
             .as_ref()
             .ok_or(GaussianAirGpuError::TimestampQueriesUnavailable)?;
         let elapsed_ticks = map_buffer_read_checked(device, staging, staging.slice(..), |bytes| {
-            let ticks: &[u64] = bytemuck::try_cast_slice(bytes)
-                .map_err(|_| GaussianAirGpuError::InvalidReadbackLayout)?;
+            let ticks: Vec<u64> = copy_pod_vec_from_bytes(bytes)?;
             if ticks.len() < 2 {
                 return Err(GaussianAirGpuError::InvalidReadbackLayout);
             }
@@ -2270,15 +2329,13 @@ impl GaussianAirGpuRunner {
         queue.submit(std::iter::once(encoder.finish()));
 
         map_buffer_read_checked(device, &trans_rb, trans_rb.slice(..), |raw| {
-            let vals: &[[f32; 4]] = bytemuck::try_cast_slice(raw)
-                .map_err(|_| GaussianAirGpuError::InvalidReadbackLayout)?;
-            out_transmittance.extend_from_slice(vals);
+            let vals: Vec<[f32; 4]> = copy_pod_vec_from_bytes(raw)?;
+            out_transmittance.extend_from_slice(&vals);
             Ok(())
         })?;
         map_buffer_read_checked(device, &insc_rb, insc_rb.slice(..), |raw| {
-            let vals: &[[f32; 4]] = bytemuck::try_cast_slice(raw)
-                .map_err(|_| GaussianAirGpuError::InvalidReadbackLayout)?;
-            out_inscatter.extend_from_slice(vals);
+            let vals: Vec<[f32; 4]> = copy_pod_vec_from_bytes(raw)?;
+            out_inscatter.extend_from_slice(&vals);
             Ok(())
         })?;
         Ok(())
@@ -3483,18 +3540,8 @@ mod tests {
         assert!(err.is_none(), "GAUSSIAN_AIR_WGSL validation error: {err:?}");
 
         let read_vec4 = |rb: &wgpu::Buffer| -> Vec<[f32; 4]> {
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |res| {
-                let _ = tx.send(res);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().unwrap().unwrap();
-            let view = slice.get_mapped_range().unwrap();
-            let out: Vec<[f32; 4]> = bytemuck::cast_slice(&view).to_vec();
-            drop(view);
-            rb.unmap();
-            out
+            map_buffer_read_checked(device, rb, rb.slice(..), copy_pod_vec_from_bytes)
+                .expect("gaussian air test readback")
         };
         let gpu_t = read_vec4(&t_rb);
         let gpu_i = read_vec4(&i_rb);
@@ -4089,11 +4136,23 @@ mod tests {
         assert!(matches!(ch_err, Err(GaussianAirGpuError::ChannelClosed)));
         assert_eq!(unmaps, 0, "ChannelClosed must skip unmap() on Idle buffer");
 
-        // 4. DevicePoll failure: cancels pending map by calling unmap() once.
+        // 4a. DevicePoll failure with abandoned pending map: skips synchronous unmap (callback self-unmaps if late Ok arrives).
         let mut unmaps = 0usize;
         let poll_err = complete_mapped_read(
             Err(wgpu::PollError::Timeout),
             Err(std::sync::mpsc::RecvError),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(poll_err, Err(GaussianAirGpuError::DevicePoll(_))));
+        assert_eq!(unmaps, 0);
+
+        // 4b. DevicePoll failure with already-drained Ok(()): unmaps synchronously once.
+        let mut unmaps = 0usize;
+        let poll_err = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            Ok(Ok(())),
             || Ok::<&[u8], wgpu::MapRangeError>(&[]),
             |_| Ok(()),
             || unmaps += 1,
@@ -4308,5 +4367,112 @@ mod tests {
             .expect("lazy-upgraded readback");
         assert_eq!(lazy_t, full_t, "rebound internal transmittance must match eager new() bit-exact");
         assert_eq!(lazy_i, full_i, "rebound internal inscatter must match eager new() bit-exact");
+    }
+
+    #[test]
+    fn gaussian_air_atomic_self_unmap_race_interleavings_and_unaligned_pod() {
+        // 1. Abandoned on poll error -> late Ok(()) callback self-unmaps once.
+        let state = std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let recv_res = abandon_or_drain_map(&state, &rx);
+        assert!(recv_res.is_err());
+        let mut late_unmaps = 0usize;
+        deliver_map_async_result(&state, &tx, Ok(()), || late_unmaps += 1);
+        assert_eq!(late_unmaps, 1);
+
+        // 2. Abandoned on poll error -> late Err(_) callback skips unmap.
+        let state = std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = abandon_or_drain_map(&state, &rx);
+        let mut late_unmaps = 0usize;
+        deliver_map_async_result(&state, &tx, Err(wgpu::BufferAsyncError), || late_unmaps += 1);
+        assert_eq!(late_unmaps, 0);
+
+        // 3. Callback wins before abandon -> abandon drains Ok(()) so complete_mapped_read unmaps once.
+        let state = std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut cb_unmaps = 0usize;
+        deliver_map_async_result(&state, &tx, Ok(()), || cb_unmaps += 1);
+        assert_eq!(cb_unmaps, 0);
+        let drained = abandon_or_drain_map(&state, &rx);
+        assert!(matches!(drained, Ok(Ok(()))));
+
+        // 4. Alignment-safe Pod copy on unaligned &[u8] slice + length-mismatch rejection.
+        let mut backing = vec![0u8; 3 + 16];
+        let expected = [0.5f32, 0.25, 0.75, 1.0];
+        backing[3..19].copy_from_slice(bytemuck::bytes_of(&expected));
+        let decoded: Vec<[f32; 4]> = copy_pod_vec_from_bytes(&backing[3..19]).expect("unaligned pod");
+        assert_eq!(decoded, vec![expected]);
+        assert!(matches!(
+            copy_pod_vec_from_bytes::<[f32; 4]>(&backing[3..18]),
+            Err(GaussianAirGpuError::InvalidReadbackLayout)
+        ));
+    }
+
+    #[test]
+    fn gaussian_air_validates_and_runs_under_strict_webgpu_default_limits() {
+        let storage_count = GAUSSIAN_AIR_WGSL.matches("var<storage").count();
+        assert_eq!(storage_count, 4);
+        assert!(storage_count <= GAUSSIAN_AIR_MAX_STORAGE_BUFFERS_PER_STAGE as usize);
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) else {
+            return;
+        };
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(strict_limits.max_storage_buffers_per_shader_stage, 8);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("gaussian_air_strict_webgpu_limits"),
+            required_features: wgpu::Features::empty(),
+            required_limits: strict_limits,
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("strict wgpu::Limits::default() device creation should succeed");
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let packets = backlit_powder_plume_packets(
+            Vec3::new(-1.5, 0.2, 8.0),
+            Vec3::new(0.8, 0.2, 0.3).normalize(),
+            4.0,
+            8,
+        );
+        let rays: Vec<GaussianAirRayGpu> = (0..8)
+            .map(|i| {
+                let u = (i as f32 / 7.0) * 2.0 - 1.0;
+                let dir = Vec3::new(u * 0.3, 0.1, 1.0).normalize();
+                GaussianAirRayGpu::from_ray(GaussianAirRay {
+                    origin_m: [0.0, 1.0, 0.0],
+                    direction: dir.to_array(),
+                    t_max_m: 30.0,
+                })
+            })
+            .collect();
+        let light = backlit_powder_plume_light(Vec3::new(0.2, 0.25, 0.95).normalize());
+        let mut runner = GaussianAirGpuRunner::new_external(&device, 16, 16);
+        let active = runner.prepare_frame(&queue, &packets, &rays, light);
+        runner.dispatch(&device, &queue, active);
+        let mut out_t = Vec::new();
+        let mut out_i = Vec::new();
+        runner
+            .readback_outputs(&device, &queue, active, &mut out_t, &mut out_i)
+            .expect("strict limits gaussian_air readback");
+        assert_eq!(out_t.len(), rays.len());
+        assert_eq!(out_i.len(), rays.len());
+        assert!(out_t.iter().flat_map(|v| v.iter()).all(|v| v.is_finite()));
+        assert!(out_i.iter().flat_map(|v| v.iter()).all(|v| v.is_finite()));
+        assert!(out_t.iter().any(|v| v[0] > 0.0 && v[0] < 1.0));
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "Strict wgpu::Limits::default() gaussian_air validation error: {err:?}"
+        );
     }
 }

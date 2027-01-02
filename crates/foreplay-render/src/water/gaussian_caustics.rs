@@ -607,6 +607,11 @@ impl GaussianCausticUniforms {
 /// Zero-readback WGSL compute shader accumulating Snell-refracted, Fresnel-weighted,
 /// Jerlov-attenuated Gaussian caustic footprints into a fixed-point `atomic<u32>` grid and
 /// resolving linear RGB irradiance (`W/m²`) directly on GPU.
+/// Maximum storage buffers bound by any shader stage in `gaussian_caustics` (WebGPU core limit is 8).
+pub const GAUSSIAN_CAUSTICS_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 3;
+
+const _: () = assert!(GAUSSIAN_CAUSTICS_MAX_STORAGE_BUFFERS_PER_STAGE <= 8);
+
 pub const GAUSSIAN_CAUSTICS_WGSL: &str = r#"
 // Foreplay GaussianCaustics — Zero-Readback Compute Shader (MPL-2.0)
 
@@ -905,6 +910,57 @@ impl std::fmt::Display for GaussianCausticsGpuError {
 
 impl std::error::Error for GaussianCausticsGpuError {}
 
+const MAP_STATE_PENDING: u8 = 0;
+const MAP_STATE_ABANDONED: u8 = 1;
+const MAP_STATE_COMPLETED: u8 = 2;
+
+fn copy_pod_vec_from_bytes<T: bytemuck::Pod>(
+    bytes: &[u8],
+) -> Result<Vec<T>, GaussianCausticsGpuError> {
+    let elem_size = std::mem::size_of::<T>();
+    if elem_size == 0 || bytes.len() % elem_size != 0 {
+        return Err(GaussianCausticsGpuError::InvalidReadbackLayout);
+    }
+    let count = bytes.len() / elem_size;
+    let mut out = vec![T::zeroed(); count];
+    bytemuck::cast_slice_mut::<T, u8>(&mut out).copy_from_slice(bytes);
+    Ok(out)
+}
+
+/// Race-free `map_async` callback delivery: if the caller already abandoned the request after a
+/// failed `device.poll` and `res` is `Ok(())`, immediately calls `unmap()` so reused staging
+/// buffers never remain stranded in the mapped state.
+fn deliver_map_async_result(
+    state: &std::sync::atomic::AtomicU8,
+    tx: &std::sync::mpsc::Sender<Result<(), wgpu::BufferAsyncError>>,
+    res: Result<(), wgpu::BufferAsyncError>,
+    unmap: impl FnOnce(),
+) {
+    let prev = state.swap(MAP_STATE_COMPLETED, std::sync::atomic::Ordering::AcqRel);
+    if prev == MAP_STATE_ABANDONED {
+        if res.is_ok() {
+            unmap();
+        }
+    } else {
+        let _ = tx.send(res);
+    }
+}
+
+/// Race-free abandonment after a failed `device.poll`: if the callback already won the atomic
+/// swap (`MAP_STATE_COMPLETED`), drains its result from `rx` so `complete_mapped_read` can unmap;
+/// otherwise transitions to `MAP_STATE_ABANDONED` so a late `Ok(())` callback self-unmaps.
+fn abandon_or_drain_map(
+    state: &std::sync::atomic::AtomicU8,
+    rx: &std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+) -> Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError> {
+    let prev = state.swap(MAP_STATE_ABANDONED, std::sync::atomic::Ordering::AcqRel);
+    if prev == MAP_STATE_COMPLETED {
+        rx.recv()
+    } else {
+        Err(std::sync::mpsc::RecvError)
+    }
+}
+
 fn complete_mapped_read<T, M>(
     poll_res: Result<wgpu::PollStatus, wgpu::PollError>,
     recv_res: Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError>,
@@ -913,7 +969,9 @@ fn complete_mapped_read<T, M>(
     unmap: impl FnOnce(),
 ) -> Result<T, GaussianCausticsGpuError> {
     if let Err(err) = poll_res {
-        unmap();
+        if matches!(recv_res, Ok(Ok(()))) {
+            unmap();
+        }
         return Err(GaussianCausticsGpuError::DevicePoll(err));
     }
     match recv_res {
@@ -938,14 +996,17 @@ fn map_buffer_read_checked<T>(
     read_fn: impl FnOnce(&[u8]) -> Result<T, GaussianCausticsGpuError>,
 ) -> Result<T, GaussianCausticsGpuError> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING));
+    let state_cb = std::sync::Arc::clone(&state);
+    let buf_cb = buffer.clone();
     slice.map_async(wgpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
+        deliver_map_async_result(&state_cb, &tx, res, || buf_cb.unmap());
     });
     let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
     let recv_res = if poll_res.is_ok() {
         rx.recv()
     } else {
-        Err(std::sync::mpsc::RecvError)
+        abandon_or_drain_map(&state, &rx)
     };
     complete_mapped_read(
         poll_res,
@@ -1378,8 +1439,7 @@ impl GaussianCausticsGpuRunner {
             .ok_or(GaussianCausticsGpuError::TimestampQueriesUnavailable)?;
         let period_ns = f64::from(queue.get_timestamp_period());
         map_buffer_read_checked(device, staging, staging.slice(..48), |data| {
-            let ticks: &[u64] = bytemuck::try_cast_slice(data)
-                .map_err(|_| GaussianCausticsGpuError::InvalidReadbackLayout)?;
+            let ticks: Vec<u64> = copy_pod_vec_from_bytes(data)?;
             if ticks.len() < 6 {
                 return Err(GaussianCausticsGpuError::InvalidReadbackLayout);
             }
@@ -1508,12 +1568,11 @@ impl GaussianCausticsGpuRunner {
         queue.submit(std::iter::once(encoder.finish()));
 
         map_buffer_read_checked(device, &rb, rb.slice(..), |data| {
-            let pixels: &[[f32; 4]] = bytemuck::try_cast_slice(data)
-                .map_err(|_| GaussianCausticsGpuError::InvalidReadbackLayout)?;
+            let pixels: Vec<[f32; 4]> = copy_pod_vec_from_bytes(data)?;
             if pixels.len() != cell_count {
                 return Err(GaussianCausticsGpuError::InvalidReadbackLayout);
             }
-            out.extend_from_slice(pixels);
+            out.extend_from_slice(&pixels);
             Ok(())
         })
     }
@@ -2796,17 +2855,9 @@ mod tests {
         let err = pollster::block_on(scope.pop());
         assert!(err.is_none(), "GAUSSIAN_CAUSTICS_WGSL validation error: {err:?}");
 
-        let slice = rb.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().unwrap().unwrap();
-        let view = slice.get_mapped_range().unwrap();
-        let gpu_irr: Vec<[f32; 4]> = bytemuck::cast_slice(&view).to_vec();
-        drop(view);
-        rb.unmap();
+        let gpu_irr: Vec<[f32; 4]> =
+            map_buffer_read_checked(device, &rb, rb.slice(..), copy_pod_vec_from_bytes)
+                .expect("gaussian caustics test readback");
 
         let cell_area = f64::from(cell_m) * f64::from(cell_m);
         let mut gpu_total = DVec3::ZERO;
@@ -3460,5 +3511,120 @@ mod tests {
             acc + DVec3::new(f64::from(px[0]), f64::from(px[1]), f64::from(px[2]))
         });
         assert!(sum.x > 0.0 && sum.x < sum.y && sum.y < sum.z);
+    }
+
+    #[test]
+    fn gaussian_caustics_atomic_self_unmap_race_interleavings_and_unaligned_pod() {
+        // 1. Abandoned on poll error -> late Ok(()) callback self-unmaps exactly once.
+        let state = std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let recv_res = abandon_or_drain_map(&state, &rx);
+        assert!(recv_res.is_err());
+        let mut sync_unmaps = 0usize;
+        let poll_err = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            recv_res,
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || sync_unmaps += 1,
+        );
+        assert!(matches!(poll_err, Err(GaussianCausticsGpuError::DevicePoll(_))));
+        assert_eq!(sync_unmaps, 0, "pending abandoned map must not unmap synchronously");
+        let mut late_unmaps = 0usize;
+        deliver_map_async_result(&state, &tx, Ok(()), || late_unmaps += 1);
+        assert_eq!(late_unmaps, 1, "late Ok(()) callback must self-unmap abandoned buffer");
+
+        // 2. Abandoned on poll error -> late Err(_) callback must NOT unmap Idle buffer.
+        let state = std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = abandon_or_drain_map(&state, &rx);
+        let mut late_unmaps = 0usize;
+        deliver_map_async_result(&state, &tx, Err(wgpu::BufferAsyncError), || late_unmaps += 1);
+        assert_eq!(late_unmaps, 0, "late Err(_) callback must skip unmap on Idle buffer");
+
+        // 3. Callback wins before abandon -> abandon drains Ok(()) and complete_mapped_read unmaps once.
+        let state = std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut cb_unmaps = 0usize;
+        deliver_map_async_result(&state, &tx, Ok(()), || cb_unmaps += 1);
+        assert_eq!(cb_unmaps, 0);
+        let drained = abandon_or_drain_map(&state, &rx);
+        assert!(matches!(drained, Ok(Ok(()))));
+        let mut sync_unmaps = 0usize;
+        let poll_err = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            drained,
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || sync_unmaps += 1,
+        );
+        assert!(matches!(poll_err, Err(GaussianCausticsGpuError::DevicePoll(_))));
+        assert_eq!(sync_unmaps, 1, "drained Ok(()) after poll failure must unmap once");
+
+        // 4. Alignment-safe Pod copy on unaligned &[u8] slice + length-mismatch rejection.
+        let mut backing = vec![0u8; 1 + 16];
+        let expected = [1.25f32, -2.5, 3.75, 4.0];
+        backing[1..17].copy_from_slice(bytemuck::bytes_of(&expected));
+        let decoded: Vec<[f32; 4]> = copy_pod_vec_from_bytes(&backing[1..17]).expect("unaligned pod");
+        assert_eq!(decoded, vec![expected]);
+        assert!(matches!(
+            copy_pod_vec_from_bytes::<[f32; 4]>(&backing[1..16]),
+            Err(GaussianCausticsGpuError::InvalidReadbackLayout)
+        ));
+    }
+
+    #[test]
+    fn gaussian_caustics_validates_and_runs_under_strict_webgpu_default_limits() {
+        let storage_count = GAUSSIAN_CAUSTICS_WGSL.matches("var<storage").count();
+        assert_eq!(storage_count, 3);
+        assert!(storage_count <= GAUSSIAN_CAUSTICS_MAX_STORAGE_BUFFERS_PER_STAGE as usize);
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) else {
+            return;
+        };
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(strict_limits.max_storage_buffers_per_shader_stage, 8);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("gaussian_caustics_strict_webgpu_limits"),
+            required_features: wgpu::Features::empty(),
+            required_limits: strict_limits,
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("strict wgpu::Limits::default() device creation should succeed");
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let optics = JerlovWaterOptics::from_jerlov_type(JerlovWaterType::Coastal3C);
+        let sample = GaussianCausticSample {
+            surface_position_m: Vec3::ZERO,
+            outward_normal: Vec3::Y,
+            direction_to_sun: Vec3::Y,
+            incident_power_w: Vec3::splat(25.0),
+            receiver_sigma_xz_m: Vec2::splat(0.14),
+        };
+        let gpu_samples = [GaussianCausticSampleGpu::from_sample(sample, false)];
+        let mut runner = GaussianCausticsGpuRunner::new(&device, 4, 16, 16);
+        let active = runner.prepare_frame(&queue, &gpu_samples, -2.0, Vec2::splat(-0.8), 0.1, &optics);
+        runner.dispatch(&device, &queue, active);
+        let mut out = Vec::new();
+        runner
+            .try_readback_irradiance(&device, &queue, &mut out)
+            .expect("strict limits caustics readback");
+        assert_eq!(out.len(), 256);
+        assert!(out.iter().flat_map(|v| v.iter()).all(|x| x.is_finite()));
+        assert!(out.iter().any(|v| v[2] > 0.0));
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "Strict wgpu::Limits::default() gaussian_caustics validation error: {err:?}"
+        );
     }
 }
