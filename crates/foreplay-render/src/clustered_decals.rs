@@ -408,7 +408,7 @@ impl ClusteredDecalsInput {
 }
 
 /// Output of clustered PBR decal binning + pixel shading.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClusteredDecalsOutput {
     pub width: u32,
     pub height: u32,
@@ -656,9 +656,427 @@ fn sample_atlas_bilinear(atlas: &DecalTextureAtlas, layer: i32, uv: Vec2) -> [f3
     out
 }
 
-/// Bin PBR decal OBBs into 3D frustum clusters and evaluate clustered decal blending on CPU.
-#[must_use]
-pub fn evaluate_clustered_decals_cpu(input: &ClusteredDecalsInput) -> ClusteredDecalsOutput {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ClusterGridKey {
+    inv_proj_bits: [u32; 16],
+    cluster_dims: [u32; 3],
+    near_bits: u32,
+    far_bits: u32,
+    depth_power_bits: u32,
+}
+
+impl ClusterGridKey {
+    #[inline]
+    fn from_cfg(cfg: &DecalClusterConfig, inv_proj: &Mat4) -> Self {
+        let cols = inv_proj.to_cols_array();
+        let mut inv_proj_bits = [0u32; 16];
+        for (dst, &src) in inv_proj_bits.iter_mut().zip(cols.iter()) {
+            *dst = src.to_bits();
+        }
+        Self {
+            inv_proj_bits,
+            cluster_dims: [
+                cfg.cluster_dims[0].max(1),
+                cfg.cluster_dims[1].max(1),
+                cfg.cluster_dims[2].max(1),
+            ],
+            near_bits: cfg.near.max(1e-3).to_bits(),
+            far_bits: cfg.far.max(cfg.near.max(1e-3) + 0.1).to_bits(),
+            depth_power_bits: cfg.depth_power.clamp(0.5, 4.0).to_bits(),
+        }
+    }
+}
+
+/// Reusable CPU scratch buffers and projection-cached cluster frustum grid for
+/// [`evaluate_clustered_decals_cpu_into`] (zero steady-state heap allocations).
+#[derive(Clone, Debug, Default)]
+pub struct ClusteredDecalsCpuScratch {
+    gpu_decals: Vec<GpuPbrDecal>,
+    grid_key: Option<ClusterGridKey>,
+    z_slices: Vec<f32>,
+    grid_rays: Vec<Vec3>,
+    tile_r_min: Vec<Vec3>,
+    tile_r_max: Vec<Vec3>,
+    col_rx_min: Vec<f32>,
+    col_rx_max: Vec<f32>,
+    row_ry_min: Vec<f32>,
+    row_ry_max: Vec<f32>,
+    col_monotone: bool,
+    row_monotone: bool,
+    all_neg_z: bool,
+}
+
+impl ClusteredDecalsCpuScratch {
+    /// Ensure cached frustum-grid unit rays, depth slices, and per-tile/column/row slope bounds
+    /// match `(cfg, inv_proj)`. Recomputes only when projection or cluster config changes.
+    fn ensure_grid(&mut self, cfg: &DecalClusterConfig, inv_proj: &Mat4) {
+        let key = ClusterGridKey::from_cfg(cfg, inv_proj);
+        if self.grid_key == Some(key) {
+            return;
+        }
+        let cx_dim = key.cluster_dims[0] as usize;
+        let cy_dim = key.cluster_dims[1] as usize;
+        let cz_dim = key.cluster_dims[2] as usize;
+        let nx = cx_dim as f32;
+        let ny = cy_dim as f32;
+        let nz = cz_dim as f32;
+
+        self.z_slices.clear();
+        self.z_slices.reserve(cz_dim + 1);
+        for cz in 0..=cz_dim {
+            self.z_slices.push(cfg.depth_at_slice_u(cz as f32 / nz));
+        }
+
+        let gx_len = cx_dim + 1;
+        let gy_len = cy_dim + 1;
+        self.grid_rays.clear();
+        self.grid_rays.reserve(gx_len * gy_len);
+        let mut all_neg_z = true;
+        for iy in 0..gy_len {
+            let v = iy as f32 / ny;
+            let ndc_y = 1.0 - v * 2.0;
+            for ix in 0..gx_len {
+                let u = ix as f32 / nx;
+                let ndc_x = u * 2.0 - 1.0;
+                let p_h = *inv_proj * Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+                let dir = if p_h.w.abs() > 1e-7 {
+                    (p_h.truncate() / p_h.w).normalize_or_zero()
+                } else {
+                    Vec3::NEG_Z
+                };
+                let r = dir / (-dir.z).max(1e-4);
+                if (r.z + 1.0).abs() > 1e-4 || !r.is_finite() {
+                    all_neg_z = false;
+                }
+                self.grid_rays.push(r);
+            }
+        }
+        self.all_neg_z = all_neg_z;
+
+        let tile_count = cx_dim * cy_dim;
+        self.tile_r_min.clear();
+        self.tile_r_min.reserve(tile_count);
+        self.tile_r_max.clear();
+        self.tile_r_max.reserve(tile_count);
+        self.col_rx_min.clear();
+        self.col_rx_min.resize(cx_dim, f32::INFINITY);
+        self.col_rx_max.clear();
+        self.col_rx_max.resize(cx_dim, f32::NEG_INFINITY);
+        self.row_ry_min.clear();
+        self.row_ry_min.resize(cy_dim, f32::INFINITY);
+        self.row_ry_max.clear();
+        self.row_ry_max.resize(cy_dim, f32::NEG_INFINITY);
+
+        for cy in 0..cy_dim {
+            let row0 = cy * gx_len;
+            let row1 = (cy + 1) * gx_len;
+            for cx in 0..cx_dim {
+                let r00 = self.grid_rays[row0 + cx];
+                let r10 = self.grid_rays[row0 + cx + 1];
+                let r01 = self.grid_rays[row1 + cx];
+                let r11 = self.grid_rays[row1 + cx + 1];
+                let rmin = r00.min(r10).min(r01).min(r11);
+                let rmax = r00.max(r10).max(r01).max(r11);
+                self.tile_r_min.push(rmin);
+                self.tile_r_max.push(rmax);
+                self.col_rx_min[cx] = self.col_rx_min[cx].min(rmin.x);
+                self.col_rx_max[cx] = self.col_rx_max[cx].max(rmax.x);
+                self.row_ry_min[cy] = self.row_ry_min[cy].min(rmin.y);
+                self.row_ry_max[cy] = self.row_ry_max[cy].max(rmax.y);
+            }
+        }
+
+        self.col_monotone = self.col_rx_min.windows(2).all(|w| w[0] <= w[1])
+            && self.col_rx_max.windows(2).all(|w| w[0] <= w[1]);
+        self.row_monotone = self.row_ry_min.windows(2).all(|w| w[0] >= w[1])
+            && self.row_ry_max.windows(2).all(|w| w[0] >= w[1]);
+        self.grid_key = Some(key);
+    }
+}
+
+#[inline]
+fn tile_cluster_view_aabb(r_min: Vec3, r_max: Vec3, z0: f32, z1: f32) -> (Vec3, Vec3) {
+    let bmin = Vec3::new(
+        if r_min.x < 0.0 { r_min.x * z1 } else { r_min.x * z0 },
+        if r_min.y < 0.0 { r_min.y * z1 } else { r_min.y * z0 },
+        if r_min.z < 0.0 { r_min.z * z1 } else { r_min.z * z0 },
+    );
+    let bmax = Vec3::new(
+        if r_max.x > 0.0 { r_max.x * z1 } else { r_max.x * z0 },
+        if r_max.y > 0.0 { r_max.y * z1 } else { r_max.y * z0 },
+        if r_max.z > 0.0 { r_max.z * z1 } else { r_max.z * z0 },
+    );
+    (bmin, bmax)
+}
+
+/// Precomputed per-decal 15-axis SAT constants hoisted once per decal outside the
+/// per-cluster loop in [`bin_decals_inverted_cpu`], matching [`obb_intersects_aabb`]
+/// bit-for-bit without recomputing rotation/extent projections per cluster.
+struct PreparedDecalObb {
+    center: Vec3,
+    r: [[f32; 3]; 3],
+    abs_r: [[f32; 3]; 3],
+    b_e: [f32; 3],
+    rb_aabb: [f32; 3],
+    rb_cross: [[f32; 3]; 3],
+}
+
+impl PreparedDecalObb {
+    #[inline]
+    fn new(obb_center: Vec3, obb_axes: [Vec3; 3], obb_half: Vec3) -> Self {
+        let r = [
+            [obb_axes[0].x, obb_axes[1].x, obb_axes[2].x],
+            [obb_axes[0].y, obb_axes[1].y, obb_axes[2].y],
+            [obb_axes[0].z, obb_axes[1].z, obb_axes[2].z],
+        ];
+        let abs_r = [
+            [
+                r[0][0].abs() + 1e-6,
+                r[0][1].abs() + 1e-6,
+                r[0][2].abs() + 1e-6,
+            ],
+            [
+                r[1][0].abs() + 1e-6,
+                r[1][1].abs() + 1e-6,
+                r[1][2].abs() + 1e-6,
+            ],
+            [
+                r[2][0].abs() + 1e-6,
+                r[2][1].abs() + 1e-6,
+                r[2][2].abs() + 1e-6,
+            ],
+        ];
+        let b_e = [obb_half.x, obb_half.y, obb_half.z];
+        let rb_aabb = [
+            b_e[0] * abs_r[0][0] + b_e[1] * abs_r[0][1] + b_e[2] * abs_r[0][2],
+            b_e[0] * abs_r[1][0] + b_e[1] * abs_r[1][1] + b_e[2] * abs_r[1][2],
+            b_e[0] * abs_r[2][0] + b_e[1] * abs_r[2][1] + b_e[2] * abs_r[2][2],
+        ];
+        let rb_cross = std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                let j1 = (j + 1) % 3;
+                let j2 = (j + 2) % 3;
+                b_e[j1] * abs_r[i][j2] + b_e[j2] * abs_r[i][j1]
+            })
+        });
+        Self {
+            center: obb_center,
+            r,
+            abs_r,
+            b_e,
+            rb_aabb,
+            rb_cross,
+        }
+    }
+
+    #[inline]
+    fn intersects_aabb(&self, aabb_min: Vec3, aabb_max: Vec3) -> bool {
+        let aabb_center = (aabb_min + aabb_max) * 0.5;
+        let aabb_half = (aabb_max - aabb_min) * 0.5;
+        let t = self.center - aabb_center;
+        let a_e = [aabb_half.x, aabb_half.y, aabb_half.z];
+        let tv = [t.x, t.y, t.z];
+
+        // 1. AABB face normals (X, Y, Z)
+        if tv[0].abs() > a_e[0] + self.rb_aabb[0]
+            || tv[1].abs() > a_e[1] + self.rb_aabb[1]
+            || tv[2].abs() > a_e[2] + self.rb_aabb[2]
+        {
+            return false;
+        }
+
+        // 2. OBB local axes
+        for j in 0..3 {
+            let ra = a_e[0] * self.abs_r[0][j]
+                + a_e[1] * self.abs_r[1][j]
+                + a_e[2] * self.abs_r[2][j];
+            let proj = (tv[0] * self.r[0][j] + tv[1] * self.r[1][j] + tv[2] * self.r[2][j]).abs();
+            if proj > ra + self.b_e[j] {
+                return false;
+            }
+        }
+
+        // 3. 9 cross-product edge axes L = A_i x B_j
+        for j in 0..3 {
+            let ra = a_e[1] * self.abs_r[2][j] + a_e[2] * self.abs_r[1][j];
+            let proj = (tv[2] * self.r[1][j] - tv[1] * self.r[2][j]).abs();
+            if proj > ra + self.rb_cross[0][j] {
+                return false;
+            }
+        }
+        for j in 0..3 {
+            let ra = a_e[0] * self.abs_r[2][j] + a_e[2] * self.abs_r[0][j];
+            let proj = (tv[0] * self.r[2][j] - tv[2] * self.r[0][j]).abs();
+            if proj > ra + self.rb_cross[1][j] {
+                return false;
+            }
+        }
+        for j in 0..3 {
+            let ra = a_e[0] * self.abs_r[1][j] + a_e[1] * self.abs_r[0][j];
+            let proj = (tv[1] * self.r[0][j] - tv[0] * self.r[1][j]).abs();
+            if proj > ra + self.rb_cross[2][j] {
+                return false;
+            }
+        }
+
+        true
+    }
+}
+
+#[inline]
+fn bin_decals_inverted_cpu(
+    input: &ClusteredDecalsInput,
+    scratch: &mut ClusteredDecalsCpuScratch,
+    cluster_headers: &mut Vec<[u32; 2]>,
+    cluster_decal_indices: &mut Vec<u32>,
+) -> (usize, usize) {
+    let cfg = &input.config;
+    let cx_dim = cfg.cluster_dims[0].max(1) as usize;
+    let cy_dim = cfg.cluster_dims[1].max(1) as usize;
+    let cz_dim = cfg.cluster_dims[2].max(1) as usize;
+    let max_per = cfg.max_decals_per_cluster.clamp(1, 128);
+    let max_per_usize = max_per as usize;
+    let cluster_count = cx_dim * cy_dim * cz_dim;
+    let indices_len = cluster_count * max_per_usize;
+
+    scratch.ensure_grid(cfg, &input.inv_proj_mat);
+
+    // Prepare gpu_decals in scratch (zero steady-state allocs).
+    scratch.gpu_decals.clear();
+    scratch.gpu_decals.reserve(input.decals.len());
+    for &d in &input.decals {
+        scratch.gpu_decals.push(d.to_gpu());
+    }
+
+    // Reuse output buffers with O(prev_refs) selective zeroing so unused tail slots stay 0.
+    if cluster_headers.len() == cluster_count && cluster_decal_indices.len() == indices_len {
+        for (c_idx, hdr) in cluster_headers.iter_mut().enumerate() {
+            let prev_count = (hdr[1] as usize).min(max_per_usize);
+            let start = c_idx * max_per_usize;
+            if prev_count > 0 {
+                cluster_decal_indices[start..start + prev_count].fill(0);
+            }
+            *hdr = [start as u32, 0];
+        }
+    } else {
+        cluster_headers.clear();
+        cluster_headers.reserve(cluster_count);
+        for c_idx in 0..cluster_count {
+            cluster_headers.push([(c_idx * max_per_usize) as u32, 0]);
+        }
+        cluster_decal_indices.clear();
+        cluster_decal_indices.resize(indices_len, 0);
+    }
+
+    let mut populated_clusters = 0usize;
+    let mut total_cluster_refs = 0usize;
+
+    // Inverted Pass 1: iterate decals in ascending index order, project each decal OBB's
+    // view-space bounds tightly onto its overlapping [cz0..cz_end, cy0..cy_end, cx0..cx_end]
+    // cluster range, and run 15-axis SAT only on overlapping clusters.
+    for (di, gpu_d) in scratch.gpu_decals.iter().enumerate() {
+        let (oc, oaxes, ohalf) = gpu_decal_view_obb(gpu_d, &input.view_mat);
+        let prepared = PreparedDecalObb::new(oc, oaxes, ohalf);
+        // `prepared.rb_aabb` already includes the exact `+ 1e-6` slack from `abs_r`.
+        let slack = Vec3::splat(1e-5);
+        let ext = Vec3::from_array(prepared.rb_aabb);
+        let dmin = oc - ext - slack;
+        let dmax = oc + ext + slack;
+        let finite_bounds = dmin.is_finite() && dmax.is_finite();
+
+        let (cz0, cz_end) = if scratch.all_neg_z && finite_bounds {
+            let lin_near = -dmax.z;
+            let lin_far = -dmin.z;
+            let lo = scratch.z_slices[1..].partition_point(|&z_hi| z_hi < lin_near);
+            let hi = scratch.z_slices[..cz_dim].partition_point(|&z_lo| z_lo <= lin_far);
+            if lo >= hi {
+                continue;
+            }
+            (lo, hi)
+        } else {
+            (0, cz_dim)
+        };
+
+        for cz in cz0..cz_end {
+            let z0 = scratch.z_slices[cz];
+            let z1 = scratch.z_slices[cz + 1];
+
+            let (cx0, cx_end, cy0, cy_end) = if finite_bounds && z0 > 0.0 && z1 >= z0 {
+                // Exact conservative slope interval [x/z, y/z] over [dmin, dmax] x [z0, z1],
+                // safe even when the decal straddles z=0 or the near plane (since z0 >= near > 0).
+                let inv_z0 = 1.0 / z0;
+                let inv_z1 = 1.0 / z1;
+                let sx_min = if dmin.x < 0.0 { dmin.x * inv_z0 } else { dmin.x * inv_z1 };
+                let sx_max = if dmax.x > 0.0 { dmax.x * inv_z0 } else { dmax.x * inv_z1 };
+                let sy_min = if dmin.y < 0.0 { dmin.y * inv_z0 } else { dmin.y * inv_z1 };
+                let sy_max = if dmax.y > 0.0 { dmax.y * inv_z0 } else { dmax.y * inv_z1 };
+
+                let (x0, x1) = if scratch.col_monotone {
+                    let lo = scratch.col_rx_max.partition_point(|&hi| hi < sx_min);
+                    let hi = scratch.col_rx_min.partition_point(|&lo| lo <= sx_max);
+                    (lo, hi)
+                } else {
+                    (0, cx_dim)
+                };
+                if x0 >= x1 {
+                    continue;
+                }
+                let (y0, y1) = if scratch.row_monotone {
+                    let lo = scratch.row_ry_min.partition_point(|&lo| lo > sy_max);
+                    let hi = scratch.row_ry_max.partition_point(|&hi| hi >= sy_min);
+                    (lo, hi)
+                } else {
+                    (0, cy_dim)
+                };
+                if y0 >= y1 {
+                    continue;
+                }
+                (x0, x1, y0, y1)
+            } else {
+                (0, cx_dim, 0, cy_dim)
+            };
+
+            let cz_base = cz * cy_dim;
+            for cy in cy0..cy_end {
+                let tile_row = cy * cx_dim;
+                let c_row = (cz_base + cy) * cx_dim;
+                for cx in cx0..cx_end {
+                    let c_idx = c_row + cx;
+                    let hdr = &mut cluster_headers[c_idx];
+                    let count = hdr[1];
+                    if count >= max_per {
+                        continue;
+                    }
+                    let tile_idx = tile_row + cx;
+                    let (bmin, bmax) = tile_cluster_view_aabb(
+                        scratch.tile_r_min[tile_idx],
+                        scratch.tile_r_max[tile_idx],
+                        z0,
+                        z1,
+                    );
+                    if prepared.intersects_aabb(bmin, bmax) {
+                        cluster_decal_indices[hdr[0] as usize + count as usize] = di as u32;
+                        hdr[1] = count + 1;
+                        if count == 0 {
+                            populated_clusters += 1;
+                        }
+                        total_cluster_refs += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    (populated_clusters, total_cluster_refs)
+}
+
+/// Bin PBR decal OBBs into 3D frustum clusters and evaluate clustered decal blending on CPU,
+/// reusing `scratch` and `output` buffers for zero steady-state allocations.
+pub fn evaluate_clustered_decals_cpu_into(
+    input: &ClusteredDecalsInput,
+    scratch: &mut ClusteredDecalsCpuScratch,
+    output: &mut ClusteredDecalsOutput,
+) {
     let t0 = Instant::now();
     let cfg = &input.config;
     let w = cfg.width.max(1);
@@ -667,56 +1085,28 @@ pub fn evaluate_clustered_decals_cpu(input: &ClusteredDecalsInput) -> ClusteredD
     let cy_dim = cfg.cluster_dims[1].max(1);
     let cz_dim = cfg.cluster_dims[2].max(1);
     let max_per = cfg.max_decals_per_cluster.clamp(1, 128);
-    let cluster_count = (cx_dim as usize) * (cy_dim as usize) * (cz_dim as usize);
 
-    let gpu_decals: Vec<GpuPbrDecal> = input
-        .decals
-        .iter()
-        .copied()
-        .map(PbrDecalDesc::to_gpu)
-        .collect();
-    let obbs: Vec<(Vec3, [Vec3; 3], Vec3)> = gpu_decals
-        .iter()
-        .map(|d| gpu_decal_view_obb(d, &input.view_mat))
-        .collect();
+    // Pass 1: Inverted frustum cluster binning using cached grid + 15-axis SAT.
+    let (populated_clusters, total_cluster_refs) = bin_decals_inverted_cpu(
+        input,
+        scratch,
+        &mut output.cluster_headers,
+        &mut output.cluster_decal_indices,
+    );
 
-    // Pass 1: Frustum cluster binning using 15-axis SAT
-    let mut cluster_headers = vec![[0_u32; 2]; cluster_count];
-    let mut cluster_decal_indices = vec![0_u32; cluster_count * (max_per as usize)];
-    let mut populated_clusters = 0usize;
-    let mut total_cluster_refs = 0usize;
-
-    for cz in 0..cz_dim {
-        for cy in 0..cy_dim {
-            for cx in 0..cx_dim {
-                let c_idx = ((cz as usize) * (cy_dim as usize) + (cy as usize)) * (cx_dim as usize)
-                    + (cx as usize);
-                let start = c_idx * (max_per as usize);
-                let (bmin, bmax) = cluster_view_aabb(cx, cy, cz, cfg, &input.inv_proj_mat);
-                let mut count = 0_u32;
-                for (di, (oc, oaxes, ohalf)) in obbs.iter().enumerate() {
-                    if count >= max_per {
-                        break;
-                    }
-                    if obb_intersects_aabb(*oc, *oaxes, *ohalf, bmin, bmax) {
-                        cluster_decal_indices[start + count as usize] = di as u32;
-                        count += 1;
-                    }
-                }
-                cluster_headers[c_idx] = [start as u32, count];
-                if count > 0 {
-                    populated_clusters += 1;
-                    total_cluster_refs += count as usize;
-                }
-            }
-        }
+    // Pass 2: Evaluate per-pixel decals strictly from assigned cluster.
+    let pixel_count = (w as usize).saturating_mul(h as usize);
+    let copy_len = pixel_count.min(input.surfaces.len());
+    output.shaded_surfaces.resize(pixel_count, ClusteredDecalSurface::sky());
+    output.shaded_surfaces[..copy_len].copy_from_slice(&input.surfaces[..copy_len]);
+    if copy_len < pixel_count {
+        output.shaded_surfaces[copy_len..].fill(ClusteredDecalSurface::sky());
     }
 
-    // Pass 2: Evaluate per-pixel decals strictly from assigned cluster
-    let pixel_count = (w as usize).saturating_mul(h as usize);
-    let mut shaded_surfaces = vec![ClusteredDecalSurface::sky(); pixel_count];
-    let copy_len = pixel_count.min(input.surfaces.len());
-    shaded_surfaces[..copy_len].copy_from_slice(&input.surfaces[..copy_len]);
+    let gpu_decals = &scratch.gpu_decals;
+    let cluster_headers = &output.cluster_headers;
+    let cluster_decal_indices = &output.cluster_decal_indices;
+    let shaded_surfaces = &mut output.shaded_surfaces;
 
     for py in 0..h {
         for px in 0..w {
@@ -736,9 +1126,6 @@ pub fn evaluate_clustered_decals_cpu(input: &ClusteredDecalsInput) -> ClusteredD
             } else {
                 continue;
             };
-            let world_pos = (input.inv_view_mat
-                * Vec4::new(view_pos.x, view_pos.y, view_pos.z, 1.0))
-            .truncate();
             let linear_depth = (-view_pos.z).max(cfg.near);
 
             let cx = ((uv.x * cx_dim as f32).floor() as u32).min(cx_dim - 1);
@@ -748,7 +1135,6 @@ pub fn evaluate_clustered_decals_cpu(input: &ClusteredDecalsInput) -> ClusteredD
                 + (cx as usize);
             let [start, count] = cluster_headers[c_idx];
 
-            let surf_mask = surf.layer_mask();
             let mut s_norm = Vec3::new(
                 surf.normal_and_valid[0],
                 surf.normal_and_valid[1],
@@ -761,116 +1147,129 @@ pub fn evaluate_clustered_decals_cpu(input: &ClusteredDecalsInput) -> ClusteredD
             let mut s_met = surf.orm_and_mask[2];
             let mut s_emit = Vec3::new(surf.emission[0], surf.emission[1], surf.emission[2]);
 
-            let cam_dist = world_pos.distance(input.camera_pos);
+            if count > 0 {
+                let world_pos = (input.inv_view_mat
+                    * Vec4::new(view_pos.x, view_pos.y, view_pos.z, 1.0))
+                .truncate();
+                let surf_mask = surf.layer_mask();
+                let cam_dist = world_pos.distance(input.camera_pos);
 
-            for k in 0..count {
-                let d_id = cluster_decal_indices[start as usize + k as usize] as usize;
-                let d = &gpu_decals[d_id];
-                let cull_mask = d.dist_and_mask[2].to_bits();
-                if (cull_mask & surf_mask) == 0 {
-                    continue;
-                }
+                for k in 0..count {
+                    let d_id = cluster_decal_indices[start as usize + k as usize] as usize;
+                    let d = &gpu_decals[d_id];
+                    let cull_mask = d.dist_and_mask[2].to_bits();
+                    if (cull_mask & surf_mask) == 0 {
+                        continue;
+                    }
 
-                let w2l = Mat4::from_cols_array_2d(&d.world_to_local);
-                let p_loc =
-                    (w2l * Vec4::new(world_pos.x, world_pos.y, world_pos.z, 1.0)).truncate();
-                if p_loc.x.abs() > 1.0 || p_loc.y.abs() > 1.0 || p_loc.z.abs() > 1.0 {
-                    continue;
-                }
+                    let w2l = Mat4::from_cols_array_2d(&d.world_to_local);
+                    let p_loc =
+                        (w2l * Vec4::new(world_pos.x, world_pos.y, world_pos.z, 1.0)).truncate();
+                    if p_loc.x.abs() > 1.0 || p_loc.y.abs() > 1.0 || p_loc.z.abs() > 1.0 {
+                        continue;
+                    }
 
-                // Vertical Y fade along projection axis
-                let mut fade = 1.0_f32;
-                if p_loc.y > 0.0 && d.fades[1] > 1e-4 {
-                    fade *= 1.0
-                        - ((p_loc.y - (1.0 - d.fades[1]).max(0.0)) / d.fades[1]).clamp(0.0, 1.0);
-                } else if p_loc.y < 0.0 && d.fades[2] > 1e-4 {
-                    fade *= 1.0
-                        - ((-p_loc.y - (1.0 - d.fades[2]).max(0.0)) / d.fades[2]).clamp(0.0, 1.0);
-                }
+                    // Vertical Y fade along projection axis
+                    let mut fade = 1.0_f32;
+                    if p_loc.y > 0.0 && d.fades[1] > 1e-4 {
+                        fade *= 1.0
+                            - ((p_loc.y - (1.0 - d.fades[1]).max(0.0)) / d.fades[1])
+                                .clamp(0.0, 1.0);
+                    } else if p_loc.y < 0.0 && d.fades[2] > 1e-4 {
+                        fade *= 1.0
+                            - ((-p_loc.y - (1.0 - d.fades[2]).max(0.0)) / d.fades[2])
+                                .clamp(0.0, 1.0);
+                    }
 
-                // Angle fade against decal +Y up vector
-                let decal_up = Vec3::new(d.decal_up[0], d.decal_up[1], d.decal_up[2]);
-                let dot_n = s_norm.dot(decal_up);
-                if dot_n <= 0.0 {
-                    continue;
-                }
-                if d.fades[3] > 1e-4 {
-                    fade *= smoothstep_f32(d.fades[3], 1.0, dot_n);
-                }
+                    // Angle fade against decal +Y up vector
+                    let decal_up = Vec3::new(d.decal_up[0], d.decal_up[1], d.decal_up[2]);
+                    let dot_n = s_norm.dot(decal_up);
+                    if dot_n <= 0.0 {
+                        continue;
+                    }
+                    if d.fades[3] > 1e-4 {
+                        fade *= smoothstep_f32(d.fades[3], 1.0, dot_n);
+                    }
 
-                // Distance fade
-                if d.dist_and_mask[0] > 0.0 {
-                    let df = 1.0
-                        - ((cam_dist - d.dist_and_mask[0]) / d.dist_and_mask[1]).clamp(0.0, 1.0);
-                    fade *= df;
-                }
+                    // Distance fade
+                    if d.dist_and_mask[0] > 0.0 {
+                        let df = 1.0
+                            - ((cam_dist - d.dist_and_mask[0]) / d.dist_and_mask[1])
+                                .clamp(0.0, 1.0);
+                        fade *= df;
+                    }
 
-                if fade <= 1e-4 {
-                    continue;
-                }
+                    if fade <= 1e-4 {
+                        continue;
+                    }
 
-                let duv_local = Vec2::new(p_loc.x * 0.5 + 0.5, p_loc.z * 0.5 + 0.5);
-                let atlas_uv = Vec2::new(
-                    d.uv_rect[0] + (d.uv_rect[2] - d.uv_rect[0]) * duv_local.x,
-                    d.uv_rect[1] + (d.uv_rect[3] - d.uv_rect[1]) * duv_local.y,
-                );
-                let tex = sample_atlas_bilinear(&input.atlas, d.dist_and_mask[3] as i32, atlas_uv);
-
-                let base_alb = Vec3::new(d.albedo[0], d.albedo[1], d.albedo[2])
-                    * Vec3::new(tex[0], tex[1], tex[2])
-                    * Vec3::new(d.modulate[0], d.modulate[1], d.modulate[2]);
-                let alpha = (d.albedo[3] * tex[3] * d.modulate[3] * fade).clamp(0.0, 1.0);
-                if alpha <= 1e-4 {
-                    continue;
-                }
-
-                // Albedo blend
-                let alb_w = alpha * d.fades[0];
-                s_alb = s_alb.lerp(base_alb, alb_w);
-
-                // Reoriented Normal Mapping (RNM) blend in decal tangent frame
-                let norm_w = alpha * d.normal_and_mix[3];
-                if norm_w > 1e-4 {
-                    let tx = Vec3::new(d.decal_tangent[0], d.decal_tangent[1], d.decal_tangent[2]);
-                    let tz = Vec3::new(
-                        d.decal_bitangent[0],
-                        d.decal_bitangent[1],
-                        d.decal_bitangent[2],
+                    let duv_local = Vec2::new(p_loc.x * 0.5 + 0.5, p_loc.z * 0.5 + 0.5);
+                    let atlas_uv = Vec2::new(
+                        d.uv_rect[0] + (d.uv_rect[2] - d.uv_rect[0]) * duv_local.x,
+                        d.uv_rect[1] + (d.uv_rect[3] - d.uv_rect[1]) * duv_local.y,
                     );
-                    let base_local =
-                        Vec3::new(s_norm.dot(tx), s_norm.dot(tz), s_norm.dot(decal_up))
+                    let tex = sample_atlas_bilinear(&input.atlas, d.dist_and_mask[3] as i32, atlas_uv);
+
+                    let base_alb = Vec3::new(d.albedo[0], d.albedo[1], d.albedo[2])
+                        * Vec3::new(tex[0], tex[1], tex[2])
+                        * Vec3::new(d.modulate[0], d.modulate[1], d.modulate[2]);
+                    let alpha = (d.albedo[3] * tex[3] * d.modulate[3] * fade).clamp(0.0, 1.0);
+                    if alpha <= 1e-4 {
+                        continue;
+                    }
+
+                    // Albedo blend
+                    let alb_w = alpha * d.fades[0];
+                    s_alb = s_alb.lerp(base_alb, alb_w);
+
+                    // Reoriented Normal Mapping (RNM) blend in decal tangent frame
+                    let norm_w = alpha * d.normal_and_mix[3];
+                    if norm_w > 1e-4 {
+                        let tx = Vec3::new(
+                            d.decal_tangent[0],
+                            d.decal_tangent[1],
+                            d.decal_tangent[2],
+                        );
+                        let tz = Vec3::new(
+                            d.decal_bitangent[0],
+                            d.decal_bitangent[1],
+                            d.decal_bitangent[2],
+                        );
+                        let base_local =
+                            Vec3::new(s_norm.dot(tx), s_norm.dot(tz), s_norm.dot(decal_up))
+                                .normalize_or_zero();
+                        let nt = Vec3::new(
+                            d.normal_and_mix[0],
+                            d.normal_and_mix[1],
+                            d.normal_and_mix[2],
+                        )
+                        .normalize_or_zero();
+                        let detail_w = Vec3::Z.lerp(nt, norm_w).normalize_or_zero();
+                        let t_vec = base_local + Vec3::Z;
+                        let u_vec = detail_w * Vec3::new(-1.0, -1.0, 1.0);
+                        let r_local = (t_vec * (t_vec.dot(u_vec) / t_vec.z.max(1e-4)) - u_vec)
                             .normalize_or_zero();
-                    let nt = Vec3::new(
-                        d.normal_and_mix[0],
-                        d.normal_and_mix[1],
-                        d.normal_and_mix[2],
-                    )
-                    .normalize_or_zero();
-                    let detail_w = Vec3::Z.lerp(nt, norm_w).normalize_or_zero();
-                    let t_vec = base_local + Vec3::Z;
-                    let u_vec = detail_w * Vec3::new(-1.0, -1.0, 1.0);
-                    let r_local = (t_vec * (t_vec.dot(u_vec) / t_vec.z.max(1e-4)) - u_vec)
-                        .normalize_or_zero();
-                    s_norm = (tx * r_local.x + tz * r_local.y + decal_up * r_local.z)
-                        .normalize_or_zero();
-                }
+                        s_norm = (tx * r_local.x + tz * r_local.y + decal_up * r_local.z)
+                            .normalize_or_zero();
+                    }
 
-                // ORM blend
-                let orm_w = alpha * d.orm_and_mix[3];
-                if orm_w > 1e-4 {
-                    s_ao = s_ao + (d.orm_and_mix[0] - s_ao) * orm_w;
-                    s_rough = s_rough + (d.orm_and_mix[1] - s_rough) * orm_w;
-                    s_met = s_met + (d.orm_and_mix[2] - s_met) * orm_w;
-                }
+                    // ORM blend
+                    let orm_w = alpha * d.orm_and_mix[3];
+                    if orm_w > 1e-4 {
+                        s_ao = s_ao + (d.orm_and_mix[0] - s_ao) * orm_w;
+                        s_rough = s_rough + (d.orm_and_mix[1] - s_rough) * orm_w;
+                        s_met = s_met + (d.orm_and_mix[2] - s_met) * orm_w;
+                    }
 
-                // Emission blend (additive HDR modulated by alpha and modulate color)
-                let emit = Vec3::new(
-                    d.emission_and_energy[0],
-                    d.emission_and_energy[1],
-                    d.emission_and_energy[2],
-                ) * Vec3::new(d.modulate[0], d.modulate[1], d.modulate[2])
-                    * (d.emission_and_energy[3] * alpha);
-                s_emit += emit;
+                    // Emission blend (additive HDR modulated by alpha and modulate color)
+                    let emit = Vec3::new(
+                        d.emission_and_energy[0],
+                        d.emission_and_energy[1],
+                        d.emission_and_energy[2],
+                    ) * Vec3::new(d.modulate[0], d.modulate[1], d.modulate[2])
+                        * (d.emission_and_energy[3] * alpha);
+                    s_emit += emit;
+                }
             }
 
             surf.normal_and_valid = [s_norm.x, s_norm.y, s_norm.z, 1.0];
@@ -883,19 +1282,23 @@ pub fn evaluate_clustered_decals_cpu(input: &ClusteredDecalsInput) -> ClusteredD
         }
     }
 
-    ClusteredDecalsOutput {
-        width: w,
-        height: h,
-        cluster_dims: [cx_dim, cy_dim, cz_dim],
-        max_decals_per_cluster: max_per,
-        cluster_headers,
-        cluster_decal_indices,
-        shaded_surfaces,
-        populated_clusters,
-        total_cluster_refs,
-        dispatch_ms: t0.elapsed().as_secs_f64() * 1000.0,
-        used_hardware_gpu: false,
-    }
+    output.width = w;
+    output.height = h;
+    output.cluster_dims = [cx_dim, cy_dim, cz_dim];
+    output.max_decals_per_cluster = max_per;
+    output.populated_clusters = populated_clusters;
+    output.total_cluster_refs = total_cluster_refs;
+    output.dispatch_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    output.used_hardware_gpu = false;
+}
+
+/// Bin PBR decal OBBs into 3D frustum clusters and evaluate clustered decal blending on CPU.
+#[must_use]
+pub fn evaluate_clustered_decals_cpu(input: &ClusteredDecalsInput) -> ClusteredDecalsOutput {
+    let mut scratch = ClusteredDecalsCpuScratch::default();
+    let mut output = ClusteredDecalsOutput::default();
+    evaluate_clustered_decals_cpu_into(input, &mut scratch, &mut output);
+    output
 }
 
 /// Reusable cached GPU runner for 2-pass Clustered PBR Decals (0 GPU allocs in steady state).
@@ -1689,5 +2092,263 @@ mod tests {
             max_err < 1e-4,
             "clustered decals GPU/CPU parity err={max_err}"
         );
+    }
+
+    fn bin_decals_bruteforce_oracle(
+        input: &ClusteredDecalsInput,
+    ) -> (Vec<[u32; 2]>, Vec<u32>, usize, usize) {
+        let cfg = &input.config;
+        let cx_dim = cfg.cluster_dims[0].max(1);
+        let cy_dim = cfg.cluster_dims[1].max(1);
+        let cz_dim = cfg.cluster_dims[2].max(1);
+        let max_per = cfg.max_decals_per_cluster.clamp(1, 128);
+        let cluster_count = (cx_dim as usize) * (cy_dim as usize) * (cz_dim as usize);
+
+        let gpu_decals: Vec<GpuPbrDecal> = input
+            .decals
+            .iter()
+            .copied()
+            .map(PbrDecalDesc::to_gpu)
+            .collect();
+        let obbs: Vec<(Vec3, [Vec3; 3], Vec3)> = gpu_decals
+            .iter()
+            .map(|d| gpu_decal_view_obb(d, &input.view_mat))
+            .collect();
+
+        let mut cluster_headers = vec![[0_u32; 2]; cluster_count];
+        let mut cluster_decal_indices = vec![0_u32; cluster_count * (max_per as usize)];
+        let mut populated_clusters = 0usize;
+        let mut total_cluster_refs = 0usize;
+
+        for cz in 0..cz_dim {
+            for cy in 0..cy_dim {
+                for cx in 0..cx_dim {
+                    let c_idx = ((cz as usize) * (cy_dim as usize) + (cy as usize))
+                        * (cx_dim as usize)
+                        + (cx as usize);
+                    let start = c_idx * (max_per as usize);
+                    let (bmin, bmax) = cluster_view_aabb(cx, cy, cz, cfg, &input.inv_proj_mat);
+                    let mut count = 0_u32;
+                    for (di, (oc, oaxes, ohalf)) in obbs.iter().enumerate() {
+                        if count >= max_per {
+                            break;
+                        }
+                        if obb_intersects_aabb(*oc, *oaxes, *ohalf, bmin, bmax) {
+                            cluster_decal_indices[start + count as usize] = di as u32;
+                            count += 1;
+                        }
+                    }
+                    cluster_headers[c_idx] = [start as u32, count];
+                    if count > 0 {
+                        populated_clusters += 1;
+                        total_cluster_refs += count as usize;
+                    }
+                }
+            }
+        }
+        (
+            cluster_headers,
+            cluster_decal_indices,
+            populated_clusters,
+            total_cluster_refs,
+        )
+    }
+
+    fn build_16x9x24_decal_bench_scene(decal_count: usize, include_edge_cases: bool) -> ClusteredDecalsInput {
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 3.0, 12.0), 60.0, 16.0 / 9.0);
+        cam.near = 0.2;
+        cam.far = 120.0;
+        cam.look_at(Vec3::new(0.0, 0.5, -20.0), Vec3::Y);
+
+        let cfg = DecalClusterConfig {
+            width: 16,
+            height: 9,
+            cluster_dims: [16, 9, 24],
+            near: cam.near,
+            far: cam.far,
+            depth_power: 2.0,
+            max_decals_per_cluster: 32,
+        };
+        let mut input = ClusteredDecalsInput::from_camera(&cam, cfg);
+
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next_f = || -> f32 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((seed >> 40) as f32) / ((1u32 << 24) as f32)
+        };
+
+        if include_edge_cases {
+            // 1. Completely behind camera
+            input.decals.push(PbrDecalDesc::new(
+                Vec3::new(0.0, 3.0, 22.0),
+                Vec3::splat(3.0),
+                [1.0, 0.0, 0.0, 1.0],
+            ));
+            // 2. Straddling camera origin & near plane (z = 0 in view space)
+            let mut near_decal = PbrDecalDesc::new(
+                Vec3::new(0.0, 3.0, 11.9),
+                Vec3::new(2.0, 2.0, 3.0),
+                [0.0, 1.0, 0.0, 1.0],
+            );
+            near_decal.rotation = Quat::from_euler(bevy_math::EulerRot::YXZ, 0.4, 0.25, -0.3);
+            input.decals.push(near_decal);
+            // 3. Straddling far plane
+            input.decals.push(PbrDecalDesc::new(
+                Vec3::new(5.0, -4.0, -108.0),
+                Vec3::splat(10.0),
+                [0.0, 0.0, 1.0, 1.0],
+            ));
+            // 4. Beyond far plane
+            input.decals.push(PbrDecalDesc::new(
+                Vec3::new(0.0, 0.0, -160.0),
+                Vec3::splat(4.0),
+                [1.0, 1.0, 0.0, 1.0],
+            ));
+            // 5. Huge decal spanning the entire frustum
+            let mut huge = PbrDecalDesc::new(
+                Vec3::new(0.0, 0.0, -40.0),
+                Vec3::new(220.0, 180.0, 220.0),
+                [0.5, 0.5, 0.5, 0.5],
+            );
+            huge.rotation = Quat::from_rotation_y(0.37);
+            input.decals.push(huge);
+            // 6. Thin elongated rotated needle crossing near plane off-center
+            let mut needle = PbrDecalDesc::new(
+                Vec3::new(1.5, 2.8, 10.5),
+                Vec3::new(0.2, 0.2, 12.0),
+                [1.0, 0.0, 1.0, 1.0],
+            );
+            needle.rotation = Quat::from_euler(bevy_math::EulerRot::YXZ, -0.5, 0.3, 0.8);
+            input.decals.push(needle);
+        }
+
+        while input.decals.len() < decal_count {
+            let depth = 1.0 + next_f().powi(2) * 105.0;
+            let spread = depth * 0.62;
+            let x = (next_f() - 0.5) * 2.0 * spread;
+            let y = 3.0 + (next_f() - 0.5) * 1.2 * spread;
+            let z = 12.0 - depth;
+            let sx = 0.6 + next_f() * 3.0;
+            let sy = 0.5 + next_f() * 2.2;
+            let sz = 0.6 + next_f() * 3.0;
+            let mut d = PbrDecalDesc::new(Vec3::new(x, y, z), Vec3::new(sx, sy, sz), [0.8, 0.4, 0.2, 1.0]);
+            d.rotation = Quat::from_euler(
+                bevy_math::EulerRot::YXZ,
+                next_f() * std::f32::consts::TAU,
+                (next_f() - 0.5) * 1.6,
+                (next_f() - 0.5) * 1.6,
+            );
+            input.decals.push(d);
+        }
+        input
+    }
+
+    #[test]
+    fn inverted_decal_binning_matches_bruteforce_edge_cases() {
+        let mut input = build_16x9x24_decal_bench_scene(160, true);
+        // Also add 40 overlapping decals at the same spot to exercise max_decals_per_cluster cap.
+        for k in 0..40 {
+            let mut d = PbrDecalDesc::new(
+                Vec3::new(0.0, 2.0, 4.0),
+                Vec3::splat(3.5),
+                [1.0, 0.5, 0.2, 1.0],
+            );
+            d.rotation = Quat::from_rotation_y(k as f32 * 0.11);
+            input.decals.push(d);
+        }
+
+        let (exp_hdrs, exp_idx, exp_pop, exp_refs) = bin_decals_bruteforce_oracle(&input);
+        let mut scratch = ClusteredDecalsCpuScratch::default();
+        let mut out = ClusteredDecalsOutput::default();
+        evaluate_clustered_decals_cpu_into(&input, &mut scratch, &mut out);
+
+        assert_eq!(out.cluster_headers, exp_hdrs, "cluster_headers must match brute-force bit-for-bit");
+        assert_eq!(
+            out.cluster_decal_indices, exp_idx,
+            "cluster_decal_indices must match brute-force bit-for-bit"
+        );
+        assert_eq!(out.populated_clusters, exp_pop);
+        assert_eq!(out.total_cluster_refs, exp_refs);
+
+        // Verify zero steady-state allocations and selective tail zeroing when decals shrink.
+        let hdr_ptr = out.cluster_headers.as_ptr();
+        let idx_ptr = out.cluster_decal_indices.as_ptr();
+        let surf_ptr = out.shaded_surfaces.as_ptr();
+        input.decals.truncate(12);
+        let (exp_hdrs2, exp_idx2, exp_pop2, exp_refs2) = bin_decals_bruteforce_oracle(&input);
+        evaluate_clustered_decals_cpu_into(&input, &mut scratch, &mut out);
+        assert_eq!(out.cluster_headers.as_ptr(), hdr_ptr);
+        assert_eq!(out.cluster_decal_indices.as_ptr(), idx_ptr);
+        assert_eq!(out.shaded_surfaces.as_ptr(), surf_ptr);
+        assert_eq!(out.cluster_headers, exp_hdrs2);
+        assert_eq!(out.cluster_decal_indices, exp_idx2);
+        assert_eq!(out.populated_clusters, exp_pop2);
+        assert_eq!(out.total_cluster_refs, exp_refs2);
+    }
+
+    #[test]
+    #[ignore = "release microbenchmark"]
+    fn bench_w14b_render_clustered_decals_inverted_binning() {
+        use std::hint::black_box;
+
+        let input = build_16x9x24_decal_bench_scene(128, false);
+        let (exp_hdrs, exp_idx, exp_pop, exp_refs) = bin_decals_bruteforce_oracle(&input);
+
+        let mut scratch = ClusteredDecalsCpuScratch::default();
+        let mut hdrs = Vec::new();
+        let mut idxs = Vec::new();
+        let (got_pop, got_refs) = bin_decals_inverted_cpu(&input, &mut scratch, &mut hdrs, &mut idxs);
+        assert_eq!(hdrs, exp_hdrs);
+        assert_eq!(idxs, exp_idx);
+        assert_eq!((got_pop, got_refs), (exp_pop, exp_refs));
+
+        let legacy_rounds = 10usize;
+        let t0 = Instant::now();
+        let mut acc_before = 0usize;
+        for _ in 0..legacy_rounds {
+            let (_, _, pop, refs) = bin_decals_bruteforce_oracle(black_box(&input));
+            acc_before += pop + refs;
+        }
+        let before_us = t0.elapsed().as_secs_f64() * 1e6 / legacy_rounds as f64;
+
+        let fast_rounds = 300usize;
+        let t1 = Instant::now();
+        let mut acc_after = 0usize;
+        for _ in 0..fast_rounds {
+            let (pop, refs) = bin_decals_inverted_cpu(
+                black_box(&input),
+                &mut scratch,
+                &mut hdrs,
+                &mut idxs,
+            );
+            acc_after += pop + refs;
+        }
+        let after_us = t1.elapsed().as_secs_f64() * 1e6 / fast_rounds as f64;
+
+        // Also measure uncached one-shot binning (rebuilding frustum grid each call).
+        let oneshot_rounds = 200usize;
+        let t2 = Instant::now();
+        let mut acc_oneshot = 0usize;
+        for _ in 0..oneshot_rounds {
+            let mut fresh_scratch = ClusteredDecalsCpuScratch::default();
+            let mut fresh_hdrs = Vec::new();
+            let mut fresh_idxs = Vec::new();
+            let (pop, refs) = bin_decals_inverted_cpu(
+                black_box(&input),
+                &mut fresh_scratch,
+                &mut fresh_hdrs,
+                &mut fresh_idxs,
+            );
+            acc_oneshot += pop + refs;
+        }
+        let oneshot_us = t2.elapsed().as_secs_f64() * 1e6 / oneshot_rounds as f64;
+        black_box((acc_before, acc_after, acc_oneshot));
+
+        let speedup = before_us / after_us.max(1e-3);
+        let oneshot_speedup = before_us / oneshot_us.max(1e-3);
+        println!(
+            "[bench_w14b_render_clustered_decals_inverted_binning] 16x9x24=3456 clusters, 128 decals (pop={exp_pop}, refs={exp_refs}): BEFORE(brute)={before_us:.1} us, AFTER(cached _into)={after_us:.1} us ({speedup:.1}x), AFTER(one-shot)={oneshot_us:.1} us ({oneshot_speedup:.1}x)"
+        );
+        assert!(speedup >= 20.0, "expected >=20x speedup on inverted decal binning, got {speedup:.1}x");
     }
 }

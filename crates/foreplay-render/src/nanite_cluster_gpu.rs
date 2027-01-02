@@ -2234,19 +2234,19 @@ fn simplify_cluster_group_qem(
     let mut group_pos_refs: HashMap<u32, u32> = HashMap::with_capacity(group.len() * max_verts);
     let mut max_child_err = 0.0_f32;
 
+    let mut seen_in_cluster: Vec<u32> = Vec::with_capacity(max_tris * 3);
     for &cid in group {
         max_child_err = max_child_err.max(clusters[cid].self_error);
-        let mut seen_in_cluster: Vec<u32> = Vec::with_capacity(max_verts);
+        seen_in_cluster.clear();
         for &tri in &cluster_tris_store[cid] {
             combined_tris.push(tri);
             for v in tri {
-                let pid = topo.pos_ids[v as usize];
-                if !seen_in_cluster.contains(&pid) {
-                    seen_in_cluster.push(pid);
-                }
+                seen_in_cluster.push(topo.pos_ids[v as usize]);
             }
         }
-        for pid in seen_in_cluster {
+        seen_in_cluster.sort_unstable();
+        seen_in_cluster.dedup();
+        for &pid in &seen_in_cluster {
             *group_pos_refs.entry(pid).or_insert(0) += 1;
         }
     }
@@ -2406,6 +2406,13 @@ fn simplify_cluster_group_qem(
         }
     }
 
+    // Reusable scratch hoisted outside collapse loop to eliminate per-collapse heap churn
+    // and O(deg^2) linear neighbor deduplication.
+    let mut neighbors: Vec<u32> = Vec::with_capacity(32);
+    let mut neighbor_seen: Vec<u32> = vec![0u32; nv];
+    let mut neighbor_stamp: u32 = 0;
+    let mut v_pairs: Vec<(u32, u32)> = Vec::with_capacity(32);
+
     // split mode: halve the group (best effort); single-parent mode: fit one cluster
     let (target_tris, target_verts) = if split { (nt / 2, usize::MAX) } else { (max_tris, max_verts) };
     while (live_tris > target_tris || live_verts > target_verts) && !heap.is_empty() {
@@ -2426,19 +2433,23 @@ fn simplify_cluster_group_qem(
         let mut shares_edge = false;
         let mut flip_unsafe = false;
         let mut collapsed_count = 0usize;
+        let mut moved_live_count = 0usize;
+        let u32_id = u as u32;
+        let v32_id = v as u32;
 
         for &ti in &vert_tris[u] {
             if !tri_alive[ti] {
                 continue;
             }
             let tri = local_tris[ti];
-            let has_v = tri.contains(&(v as u32));
+            let has_v = tri[0] == v32_id || tri[1] == v32_id || tri[2] == v32_id;
             if has_v {
                 shares_edge = true;
                 collapsed_count += 1;
                 continue;
             }
-            let new_tri = tri.map(|id| if id == u as u32 { v as u32 } else { id });
+            moved_live_count += 1;
+            let new_tri = tri.map(|id| if id == u32_id { v32_id } else { id });
             let old_n = tri_normals[ti];
             let p0 = local_pos[new_tri[0] as usize];
             let p1 = local_pos[new_tri[1] as usize];
@@ -2460,23 +2471,49 @@ fn simplify_cluster_group_qem(
         }
 
         // Reject pinched fin folds where replacing u->v produces a triangle matching an existing
-        // sorted triple incident to v.
+        // sorted triple incident to v. Since both triangles contain v, matching triples is
+        // equivalent to matching their unordered pair of non-v vertices.
         let mut creates_duplicate = false;
-        'outer: for &ti_u in &vert_tris[u] {
-            if !tri_alive[ti_u] || local_tris[ti_u].contains(&(v as u32)) {
-                continue;
-            }
-            let mut nu = local_tris[ti_u].map(|id| if id == u as u32 { v as u32 } else { id });
-            nu.sort_unstable();
+        if moved_live_count > 0 {
+            v_pairs.clear();
             for &ti_v in &vert_tris[v] {
-                if !tri_alive[ti_v] || local_tris[ti_v].contains(&(u as u32)) {
+                if !tri_alive[ti_v] {
                     continue;
                 }
-                let mut nv_tri = local_tris[ti_v];
-                nv_tri.sort_unstable();
-                if nu == nv_tri {
-                    creates_duplicate = true;
-                    break 'outer;
+                let tri = local_tris[ti_v];
+                if tri[0] == u32_id || tri[1] == u32_id || tri[2] == u32_id {
+                    continue;
+                }
+                let (a, b) = if tri[0] == v32_id {
+                    (tri[1], tri[2])
+                } else if tri[1] == v32_id {
+                    (tri[0], tri[2])
+                } else {
+                    (tri[0], tri[1])
+                };
+                v_pairs.push(if a <= b { (a, b) } else { (b, a) });
+            }
+            if !v_pairs.is_empty() {
+                for &ti_u in &vert_tris[u] {
+                    if !tri_alive[ti_u] {
+                        continue;
+                    }
+                    let tri = local_tris[ti_u];
+                    if tri[0] == v32_id || tri[1] == v32_id || tri[2] == v32_id {
+                        continue;
+                    }
+                    let (a, b) = if tri[0] == u32_id {
+                        (tri[1], tri[2])
+                    } else if tri[1] == u32_id {
+                        (tri[0], tri[2])
+                    } else {
+                        (tri[0], tri[1])
+                    };
+                    let pair = if a <= b { (a, b) } else { (b, a) };
+                    if v_pairs.contains(&pair) {
+                        creates_duplicate = true;
+                        break;
+                    }
                 }
             }
         }
@@ -2509,14 +2546,14 @@ fn simplify_cluster_group_qem(
                 continue;
             }
             let tri = &mut local_tris[ti];
-            if tri.contains(&(v as u32)) {
+            if tri[0] == v32_id || tri[1] == v32_id || tri[2] == v32_id {
                 tri_alive[ti] = false;
                 live_tris = live_tris.saturating_sub(1);
                 continue;
             }
             for slot in tri.iter_mut() {
-                if *slot == u as u32 {
-                    *slot = v as u32;
+                if *slot == u32_id {
+                    *slot = v32_id;
                 }
             }
             let p0 = local_pos[tri[0] as usize];
@@ -2527,21 +2564,29 @@ fn simplify_cluster_group_qem(
             vert_tris[v].push(ti);
         }
 
-        // Re-enqueue updated neighbor collapses around v.
-        let mut neighbors: Vec<u32> = Vec::with_capacity(16);
+        // Compact dead triangles from vert_tris[v] so adjacency degree stays O(live_deg(v)).
+        vert_tris[v].retain(|&ti| tri_alive[ti]);
+
+        // Re-enqueue updated neighbor collapses around v using O(1) generation-stamped dedup.
+        neighbors.clear();
+        neighbor_stamp = neighbor_stamp.wrapping_add(1);
+        if neighbor_stamp == 0 {
+            neighbor_seen.fill(0);
+            neighbor_stamp = 1;
+        }
+        neighbor_seen[v] = neighbor_stamp;
         for &ti in &vert_tris[v] {
-            if !tri_alive[ti] {
-                continue;
-            }
             for &nb in &local_tris[ti] {
-                if nb != v as u32 && !neighbors.contains(&nb) {
+                let nb_idx = nb as usize;
+                if neighbor_seen[nb_idx] != neighbor_stamp {
+                    neighbor_seen[nb_idx] = neighbor_stamp;
                     neighbors.push(nb);
                 }
             }
         }
-        for nb in neighbors {
-            push_edge(v as u32, nb, &quadrics, &local_pos, &vert_gen, &mut heap);
-            push_edge(nb, v as u32, &quadrics, &local_pos, &vert_gen, &mut heap);
+        for &nb in &neighbors {
+            push_edge(v32_id, nb, &quadrics, &local_pos, &vert_gen, &mut heap);
+            push_edge(nb, v32_id, &quadrics, &local_pos, &vert_gen, &mut heap);
         }
     }
 
@@ -9755,5 +9800,529 @@ fn vs_wall(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
                 _ => panic!("par vs seq halve_group Some/None mismatch"),
             }
         }
+    }
+
+    /// Pre-optimization `simplify_cluster_group_qem` reference (uncompacted `vert_tris[v]`,
+    /// O(deg^2) `neighbors.contains`, per-collapse `Vec::with_capacity(16)`) for parity & bench.
+    #[allow(clippy::too_many_arguments)]
+    fn simplify_cluster_group_qem_legacy(
+        group: &[usize],
+        clusters: &[ClusterMeta],
+        cluster_tris_store: &[Vec<[u32; 3]>],
+        positions: &[Vec3],
+        topo: &PositionalTopology,
+        global_pos_ref_counts: &[u32],
+        max_tris: usize,
+        max_verts: usize,
+        mesh_radius: f32,
+        lod_level: u32,
+        split: bool,
+    ) -> Option<(Vec<[u32; 3]>, u32, f32)> {
+        let mut combined_tris: Vec<[u32; 3]> = Vec::with_capacity(group.len() * max_tris);
+        let mut group_pos_refs: HashMap<u32, u32> = HashMap::with_capacity(group.len() * max_verts);
+        let mut max_child_err = 0.0_f32;
+        for &cid in group {
+            max_child_err = max_child_err.max(clusters[cid].self_error);
+            let mut seen_in_cluster: Vec<u32> = Vec::with_capacity(max_verts);
+            for &tri in &cluster_tris_store[cid] {
+                combined_tris.push(tri);
+                for v in tri {
+                    let pid = topo.pos_ids[v as usize];
+                    if !seen_in_cluster.contains(&pid) {
+                        seen_in_cluster.push(pid);
+                    }
+                }
+            }
+            for pid in seen_in_cluster {
+                *group_pos_refs.entry(pid).or_insert(0) += 1;
+            }
+        }
+        if combined_tris.is_empty() {
+            return None;
+        }
+        let mut global_map: HashMap<u32, u32> = HashMap::with_capacity(combined_tris.len());
+        let mut local_to_global: Vec<u32> = Vec::with_capacity(combined_tris.len());
+        let mut local_tris: Vec<[u32; 3]> = Vec::with_capacity(combined_tris.len());
+        let mut intern_v = |gv: u32| -> u32 {
+            if let Some(&lv) = global_map.get(&gv) {
+                return lv;
+            }
+            let lv = local_to_global.len() as u32;
+            global_map.insert(gv, lv);
+            local_to_global.push(gv);
+            lv
+        };
+        for [a, b, c] in &combined_tris {
+            local_tris.push([intern_v(*a), intern_v(*b), intern_v(*c)]);
+        }
+        let weld_interior =
+            !split && (local_to_global.len() > combined_tris.len() * 2 || lod_level >= 2);
+        if weld_interior {
+            let mut pid_rep: HashMap<u32, u32> = HashMap::with_capacity(group_pos_refs.len());
+            let mut welded_tris = Vec::with_capacity(combined_tris.len());
+            global_map.clear();
+            local_to_global.clear();
+            let mut intern_welded = |gv: u32| -> u32 {
+                let pid = topo.pos_ids[gv as usize];
+                let g_refs = group_pos_refs.get(&pid).copied().unwrap_or(0);
+                let is_external = topo.open_boundary_pos[pid as usize]
+                    || g_refs < global_pos_ref_counts[pid as usize];
+                let rep_gv = if is_external {
+                    gv
+                } else {
+                    *pid_rep.entry(pid).or_insert(gv)
+                };
+                if let Some(&lv) = global_map.get(&rep_gv) {
+                    return lv;
+                }
+                let lv = local_to_global.len() as u32;
+                global_map.insert(rep_gv, lv);
+                local_to_global.push(rep_gv);
+                lv
+            };
+            for [a, b, c] in &combined_tris {
+                let la = intern_welded(*a);
+                let lb = intern_welded(*b);
+                let lc = intern_welded(*c);
+                if la != lb && lb != lc && lc != la {
+                    welded_tris.push([la, lb, lc]);
+                }
+            }
+            local_tris = welded_tris;
+        }
+        let nv = local_to_global.len();
+        let nt = local_tris.len();
+        if nt == 0 || nv < 3 {
+            return None;
+        }
+        let local_pos: Vec<Vec3> = local_to_global.iter().map(|&gv| positions[gv as usize]).collect();
+        let mut locked = vec![false; nv];
+        for (lv, &gv) in local_to_global.iter().enumerate() {
+            let pid = topo.pos_ids[gv as usize];
+            let g_refs = group_pos_refs.get(&pid).copied().unwrap_or(0);
+            let shared_externally =
+                topo.open_boundary_pos[pid as usize] || g_refs < global_pos_ref_counts[pid as usize];
+            let on_uv_seam = !weld_interior && topo.seam_pos[pid as usize];
+            locked[lv] = shared_externally || on_uv_seam;
+        }
+        let mut quadrics = vec![Quadric::default(); nv];
+        let mut tri_alive = vec![true; nt];
+        let mut tri_normals = Vec::with_capacity(nt);
+        let mut vert_tris: Vec<Vec<usize>> = vec![Vec::new(); nv];
+        for (ti, &[a, b, c]) in local_tris.iter().enumerate() {
+            let p0 = local_pos[a as usize];
+            let p1 = local_pos[b as usize];
+            let p2 = local_pos[c as usize];
+            let cross = (p1 - p0).cross(p2 - p0);
+            let len = cross.length();
+            let n = if len > 1e-10 {
+                let unit = cross / len;
+                let area = (len * 0.5) as f64;
+                let d = -(unit.x as f64 * p0.x as f64
+                    + unit.y as f64 * p0.y as f64
+                    + unit.z as f64 * p0.z as f64);
+                let q = Quadric::from_plane(unit.x as f64, unit.y as f64, unit.z as f64, d, area);
+                quadrics[a as usize].add_assign(q);
+                quadrics[b as usize].add_assign(q);
+                quadrics[c as usize].add_assign(q);
+                unit
+            } else {
+                Vec3::ZERO
+            };
+            tri_normals.push(n);
+            vert_tris[a as usize].push(ti);
+            vert_tris[b as usize].push(ti);
+            vert_tris[c as usize].push(ti);
+        }
+        let mut vert_alive = vec![true; nv];
+        let mut vert_gen = vec![0u32; nv];
+        let mut vert_disp = vec![0.0_f32; nv];
+        let mut live_tris = nt;
+        let mut live_verts = nv;
+        let mut group_max_disp = 0.0_f32;
+        let mut group_max_qerr = 0.0_f32;
+        let mut heap = BinaryHeap::with_capacity(nt * 3);
+        let push_edge = |u: u32,
+                         v: u32,
+                         quadrics: &[Quadric],
+                         local_pos: &[Vec3],
+                         vert_gen: &[u32],
+                         heap: &mut BinaryHeap<EdgeCollapseCand>| {
+            if u == v || locked[u as usize] {
+                return;
+            }
+            let mut combined = quadrics[u as usize];
+            combined.add_assign(quadrics[v as usize]);
+            let edge_len2 = local_pos[u as usize].distance_squared(local_pos[v as usize]) as f64;
+            let cost = combined.eval(local_pos[v as usize]) + edge_len2 * 1e-6;
+            heap.push(EdgeCollapseCand {
+                cost,
+                src: u,
+                dst: v,
+                generation: vert_gen[u as usize].wrapping_add(vert_gen[v as usize]),
+            });
+        };
+        for &[a, b, c] in &local_tris {
+            for (u, v) in [(a, b), (b, a), (b, c), (c, b), (c, a), (a, c)] {
+                push_edge(u, v, &quadrics, &local_pos, &vert_gen, &mut heap);
+            }
+        }
+        let (target_tris, target_verts) =
+            if split { (nt / 2, usize::MAX) } else { (max_tris, max_verts) };
+        while (live_tris > target_tris || live_verts > target_verts) && !heap.is_empty() {
+            let Some(cand) = heap.pop() else { break };
+            let u = cand.src as usize;
+            let v = cand.dst as usize;
+            if !vert_alive[u]
+                || !vert_alive[v]
+                || locked[u]
+                || cand.generation != vert_gen[u].wrapping_add(vert_gen[v])
+            {
+                continue;
+            }
+            let mut shares_edge = false;
+            let mut flip_unsafe = false;
+            let mut collapsed_count = 0usize;
+            for &ti in &vert_tris[u] {
+                if !tri_alive[ti] {
+                    continue;
+                }
+                let tri = local_tris[ti];
+                if tri.contains(&(v as u32)) {
+                    shares_edge = true;
+                    collapsed_count += 1;
+                    continue;
+                }
+                let new_tri = tri.map(|id| if id == u as u32 { v as u32 } else { id });
+                let old_n = tri_normals[ti];
+                let p0 = local_pos[new_tri[0] as usize];
+                let p1 = local_pos[new_tri[1] as usize];
+                let p2 = local_pos[new_tri[2] as usize];
+                let new_cross = (p1 - p0).cross(p2 - p0);
+                let new_len2 = new_cross.length_squared();
+                if new_len2 <= 1e-20 {
+                    flip_unsafe = true;
+                    break;
+                }
+                if old_n.length_squared() > 0.5 && (new_cross / new_len2.sqrt()).dot(old_n) < 0.35 {
+                    flip_unsafe = true;
+                    break;
+                }
+            }
+            if !shares_edge || flip_unsafe || collapsed_count == 0 {
+                continue;
+            }
+            let mut creates_duplicate = false;
+            'outer: for &ti_u in &vert_tris[u] {
+                if !tri_alive[ti_u] || local_tris[ti_u].contains(&(v as u32)) {
+                    continue;
+                }
+                let mut nu = local_tris[ti_u].map(|id| if id == u as u32 { v as u32 } else { id });
+                nu.sort_unstable();
+                for &ti_v in &vert_tris[v] {
+                    if !tri_alive[ti_v] || local_tris[ti_v].contains(&(u as u32)) {
+                        continue;
+                    }
+                    let mut nv_tri = local_tris[ti_v];
+                    nv_tri.sort_unstable();
+                    if nu == nv_tri {
+                        creates_duplicate = true;
+                        break 'outer;
+                    }
+                }
+            }
+            if creates_duplicate {
+                continue;
+            }
+            let edge_disp = local_pos[v].distance(local_pos[u]);
+            vert_disp[v] = vert_disp[v].max(vert_disp[u] + edge_disp);
+            group_max_disp = group_max_disp.max(vert_disp[v]);
+            let q_u = quadrics[u];
+            quadrics[v].add_assign(q_u);
+            if split {
+                let q = &quadrics[v];
+                let w = q.a2 + q.b2 + q.c2;
+                if w > 1e-20 {
+                    group_max_qerr = group_max_qerr.max((q.eval(local_pos[v]) / w).sqrt() as f32);
+                }
+            }
+            vert_alive[u] = false;
+            live_verts = live_verts.saturating_sub(1);
+            vert_gen[u] = vert_gen[u].wrapping_add(1);
+            vert_gen[v] = vert_gen[v].wrapping_add(1);
+            let moved_tris = std::mem::take(&mut vert_tris[u]);
+            for ti in moved_tris {
+                if !tri_alive[ti] {
+                    continue;
+                }
+                let tri = &mut local_tris[ti];
+                if tri.contains(&(v as u32)) {
+                    tri_alive[ti] = false;
+                    live_tris = live_tris.saturating_sub(1);
+                    continue;
+                }
+                for slot in tri.iter_mut() {
+                    if *slot == u as u32 {
+                        *slot = v as u32;
+                    }
+                }
+                let p0 = local_pos[tri[0] as usize];
+                let p1 = local_pos[tri[1] as usize];
+                let p2 = local_pos[tri[2] as usize];
+                let cross = (p1 - p0).cross(p2 - p0);
+                tri_normals[ti] = cross.normalize_or_zero();
+                vert_tris[v].push(ti);
+            }
+            let mut neighbors: Vec<u32> = Vec::with_capacity(16);
+            for &ti in &vert_tris[v] {
+                if !tri_alive[ti] {
+                    continue;
+                }
+                for &nb in &local_tris[ti] {
+                    if nb != v as u32 && !neighbors.contains(&nb) {
+                        neighbors.push(nb);
+                    }
+                }
+            }
+            for nb in neighbors {
+                push_edge(v as u32, nb, &quadrics, &local_pos, &vert_gen, &mut heap);
+                push_edge(nb, v as u32, &quadrics, &local_pos, &vert_gen, &mut heap);
+            }
+        }
+        if live_tris == 0 || (!split && live_tris > max_tris) || (split && live_tris * 8 > nt * 7) {
+            return None;
+        }
+        let mut out_tris = Vec::with_capacity(live_tris);
+        let mut used_local = vec![false; nv];
+        let mut unique_count = 0u32;
+        for (ti, &alive) in tri_alive.iter().enumerate() {
+            if !alive {
+                continue;
+            }
+            let tri = local_tris[ti];
+            let g_tri = [
+                local_to_global[tri[0] as usize],
+                local_to_global[tri[1] as usize],
+                local_to_global[tri[2] as usize],
+            ];
+            if g_tri[0] == g_tri[1] || g_tri[1] == g_tri[2] || g_tri[0] == g_tri[2] {
+                continue;
+            }
+            for lv in tri {
+                if !used_local[lv as usize] {
+                    used_local[lv as usize] = true;
+                    unique_count += 1;
+                }
+            }
+            out_tris.push(g_tri);
+        }
+        if out_tris.is_empty()
+            || (!split && (out_tris.len() > max_tris || unique_count as usize > max_verts))
+        {
+            return None;
+        }
+        let min_step_err = if split { 1e-6 } else { 1e-4 } * mesh_radius.max(1.0);
+        let step_err = if split { group_max_qerr } else { group_max_disp };
+        let parent_self_err = max_child_err + step_err.max(min_step_err);
+        Some((out_tris, unique_count, parent_self_err))
+    }
+
+    struct QemGroupFixture {
+        positions: Vec<Vec3>,
+        clusters: Vec<ClusterMeta>,
+        store: Vec<Vec<[u32; 3]>>,
+        topo: PositionalTopology,
+        g_refs: Vec<u32>,
+        group: Vec<usize>,
+    }
+
+    fn build_qem_group_fixture(grid_n: usize) -> QemGroupFixture {
+        let mut positions = Vec::with_capacity((grid_n + 1) * (grid_n + 1));
+        for z in 0..=grid_n {
+            for x in 0..=grid_n {
+                let fx = x as f32 / grid_n as f32;
+                let fz = z as f32 / grid_n as f32;
+                let y = 0.08 * (fx * std::f32::consts::PI).sin() * (fz * std::f32::consts::PI).sin();
+                positions.push(Vec3::new(fx * 4.0, y, fz * 4.0));
+            }
+        }
+        let mut all_tris = Vec::with_capacity(grid_n * grid_n * 2);
+        let mut cluster_tris_store: Vec<Vec<[u32; 3]>> = vec![Vec::new(); 4];
+        let half = grid_n / 2;
+        for z in 0..grid_n {
+            for x in 0..grid_n {
+                let v00 = (z * (grid_n + 1) + x) as u32;
+                let v10 = v00 + 1;
+                let v01 = v00 + (grid_n + 1) as u32;
+                let v11 = v01 + 1;
+                let cid = usize::from(z >= half) * 2 + usize::from(x >= half);
+                let t0 = [v00, v01, v10];
+                let t1 = [v10, v01, v11];
+                all_tris.push(t0);
+                all_tris.push(t1);
+                cluster_tris_store[cid].push(t0);
+                cluster_tris_store[cid].push(t1);
+            }
+        }
+        let topo = compute_positional_topology(&positions, &all_tris, 4.0);
+        let mut global_pos_ref_counts = vec![0u32; topo.num_pos_ids];
+        for ctris in &cluster_tris_store {
+            let mut seen = Vec::new();
+            for &tri in ctris {
+                for v in tri {
+                    seen.push(topo.pos_ids[v as usize]);
+                }
+            }
+            seen.sort_unstable();
+            seen.dedup();
+            for pid in seen {
+                global_pos_ref_counts[pid as usize] += 1;
+            }
+        }
+        let clusters = vec![
+            ClusterMeta {
+                bounds_center: [2.0, 0.0, 2.0],
+                bounds_radius: 3.0,
+                cone_axis: [0.0, 1.0, 0.0],
+                cone_cutoff: 1.0,
+                parent_center: [2.0, 0.0, 2.0],
+                parent_radius: 3.0,
+                self_error: 0.01,
+                parent_error: 0.02,
+                first_index: 0,
+                index_count: 0,
+                unique_vertex_count: 0,
+                lod_level: 0,
+                parent_cluster: None,
+            };
+            4
+        ];
+        let group = vec![0, 1, 2, 3];
+        QemGroupFixture {
+            positions,
+            clusters,
+            store: cluster_tris_store,
+            topo,
+            g_refs: global_pos_ref_counts,
+            group,
+        }
+    }
+
+    #[test]
+    fn simplify_cluster_group_qem_matches_legacy_bit_exact() {
+        let QemGroupFixture {
+            positions,
+            clusters,
+            store,
+            topo,
+            g_refs,
+            group,
+        } = build_qem_group_fixture(16);
+        let fast = simplify_cluster_group_qem(
+            &group, &clusters, &store, &positions, &topo, &g_refs, 128, 256, 4.0, 1, false,
+        )
+        .expect("fast QEM simplify");
+        let legacy = simplify_cluster_group_qem_legacy(
+            &group, &clusters, &store, &positions, &topo, &g_refs, 128, 256, 4.0, 1, false,
+        )
+        .expect("legacy QEM simplify");
+        assert_eq!(fast.0, legacy.0, "simplified triangles must be bit-exact");
+        assert_eq!(fast.1, legacy.1, "unique vertex count must match");
+        assert_eq!(fast.2.to_bits(), legacy.2.to_bits(), "parent error must be bit-exact");
+
+        let fast_split = simplify_cluster_group_qem(
+            &group, &clusters, &store, &positions, &topo, &g_refs, 128, 256, 4.0, 1, true,
+        )
+        .expect("fast split QEM simplify");
+        let legacy_split = simplify_cluster_group_qem_legacy(
+            &group, &clusters, &store, &positions, &topo, &g_refs, 128, 256, 4.0, 1, true,
+        )
+        .expect("legacy split QEM simplify");
+        assert_eq!(fast_split.0, legacy_split.0);
+        assert_eq!(fast_split.1, legacy_split.1);
+        assert_eq!(fast_split.2.to_bits(), legacy_split.2.to_bits());
+    }
+
+    #[test]
+    #[ignore = "release microbenchmark"]
+    fn bench_w14b_render_nanite_simplify_cluster_group() {
+        use std::hint::black_box;
+        use std::time::{Duration, Instant};
+
+        // 48x48 grid => 4,608 tris in 4 clusters (192 locked boundary verts) simplified down to
+        // 256 tris (~4,352 collapses), exercising sustained zombie-triangle & neighbor churn.
+        let QemGroupFixture {
+            positions,
+            clusters,
+            store,
+            topo,
+            g_refs,
+            group,
+        } = build_qem_group_fixture(48);
+        let fast_check = simplify_cluster_group_qem(
+            &group, &clusters, &store, &positions, &topo, &g_refs, 256, 512, 4.0, 1, false,
+        )
+        .expect("fast QEM");
+        let legacy_check = simplify_cluster_group_qem_legacy(
+            &group, &clusters, &store, &positions, &topo, &g_refs, 256, 512, 4.0, 1, false,
+        )
+        .expect("legacy QEM");
+        assert_eq!(fast_check.0, legacy_check.0);
+        assert_eq!(fast_check.2.to_bits(), legacy_check.2.to_bits());
+
+        // Interleave BEFORE and AFTER rounds so both share identical CPU frequency / host load.
+        let rounds = 12usize;
+        let mut before_dur = Duration::ZERO;
+        let mut after_dur = Duration::ZERO;
+        let mut acc_before = 0usize;
+        let mut acc_after = 0usize;
+        for _ in 0..rounds {
+            let t0 = Instant::now();
+            let res_b = simplify_cluster_group_qem_legacy(
+                black_box(&group),
+                black_box(&clusters),
+                black_box(&store),
+                black_box(&positions),
+                black_box(&topo),
+                black_box(&g_refs),
+                256,
+                512,
+                4.0,
+                1,
+                false,
+            );
+            before_dur += t0.elapsed();
+            acc_before += res_b.map_or(0, |r| r.0.len());
+
+            let t1 = Instant::now();
+            let res_a = simplify_cluster_group_qem(
+                black_box(&group),
+                black_box(&clusters),
+                black_box(&store),
+                black_box(&positions),
+                black_box(&topo),
+                black_box(&g_refs),
+                256,
+                512,
+                4.0,
+                1,
+                false,
+            );
+            after_dur += t1.elapsed();
+            acc_after += res_a.map_or(0, |r| r.0.len());
+        }
+        black_box((acc_before, acc_after));
+
+        let before_us = before_dur.as_secs_f64() * 1e6 / rounds as f64;
+        let after_us = after_dur.as_secs_f64() * 1e6 / rounds as f64;
+        let speedup = before_us / after_us.max(1e-3);
+        println!(
+            "[bench_w14b_render_nanite_simplify_cluster_group] 4608->{} tris: BEFORE={before_us:.1} us, AFTER={after_us:.1} us, speedup={speedup:.2}x",
+            fast_check.0.len()
+        );
+        assert!(
+            speedup > 1.0,
+            "expected measurable speedup on QEM cluster simplification, got {speedup:.2}x"
+        );
     }
 }

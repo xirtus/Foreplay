@@ -577,16 +577,175 @@ impl AnatomyMesh {
         if self.bones.iter().any(|b| b.r0.iter().chain(b.r1.iter()).chain(b.r2.iter()).any(|x| !x.is_finite())) {
             return Err("bones contains a non-finite matrix element".into());
         }
-        for i in 0..self.pins.len() {
-            for j in (i + 1)..self.pins.len() {
-                if self.pins[i].vertex == self.pins[j].vertex {
+        if self.pins.len() <= 16 {
+            for i in 0..self.pins.len() {
+                for j in (i + 1)..self.pins.len() {
+                    if self.pins[i].vertex == self.pins[j].vertex {
+                        return Err(format!(
+                            "pins[{i}] and pins[{j}] both target vertex {} (at most one pin per vertex)",
+                            self.pins[i].vertex
+                        ));
+                    }
+                }
+            }
+        } else {
+            let mut seen = vec![false; v];
+            for (j, pin) in self.pins.iter().enumerate() {
+                let vi = pin.vertex as usize;
+                if seen[vi] {
+                    let first = self.pins[..j]
+                        .iter()
+                        .position(|p| p.vertex == pin.vertex)
+                        .unwrap_or(0);
+                    return Err(format!(
+                        "pins[{first}] and pins[{j}] both target vertex {} (at most one pin per vertex)",
+                        pin.vertex
+                    ));
+                }
+                seen[vi] = true;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_valid_mesh_with_pins(vertex_count: usize, pins: Vec<PinRecord>) -> AnatomyMesh {
+        let mut rest_positions = Vec::with_capacity(vertex_count);
+        for i in 0..vertex_count {
+            let f = i as f32;
+            rest_positions.push([f * 0.01, (f * 0.37).sin(), (f * 0.13).cos(), 1.0]);
+        }
+        // Ensure the first 4 vertices form a well-conditioned positive-volume unit tet.
+        rest_positions[0] = [0.0, 0.0, 0.0, 1.0];
+        rest_positions[1] = [1.0, 0.0, 0.0, 1.0];
+        rest_positions[2] = [0.0, 1.0, 0.0, 1.0];
+        rest_positions[3] = [0.0, 0.0, 1.0, 1.0];
+
+        let tets = vec![[0, 1, 2, 3]];
+        let tet_inv_rest = vec![[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]];
+        let tet_group = vec![0];
+        let tet_volume = vec![1.0 / 6.0];
+        let fibers = vec![[0.0, 1.0, 0.0, 1.0]];
+        let vertex_mass = vec![1.0; vertex_count];
+        let groups = vec![GroupState {
+            mu: 1200.0,
+            lambda: 180_000.0,
+            sigma_max: 32_000.0,
+            v_max: 3.0,
+            f_l_width: 0.45,
+            vmax_ratio: 0.25,
+            eccentric: 1.5,
+            passive_fiber_k: 3000.0,
+            tau_act: 0.04,
+            tau_deact: 0.12,
+            activation_gain: 1.0,
+            flags: group_flags::ACTIVATION_DRIVEN,
+            active_strain: 0.0,
+            activation_target: 0.0,
+            pad0: 0,
+            pad1: 0,
+        }];
+        let bones = vec![BoneAffine::IDENTITY];
+        AnatomyMesh {
+            rest_positions,
+            tets,
+            tet_inv_rest,
+            tet_group,
+            tet_volume,
+            fibers,
+            vertex_mass,
+            groups,
+            pins,
+            bones,
+        }
+    }
+
+    fn legacy_validate_duplicate_pins(pins: &[PinRecord]) -> Result<(), String> {
+        for i in 0..pins.len() {
+            for j in (i + 1)..pins.len() {
+                if pins[i].vertex == pins[j].vertex {
                     return Err(format!(
                         "pins[{i}] and pins[{j}] both target vertex {} (at most one pin per vertex)",
-                        self.pins[i].vertex
+                        pins[i].vertex
                     ));
                 }
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn validate_pin_uniqueness_small_and_large_matches_legacy() {
+        // Small-P path (<= 16 pins)
+        let small_dup: Vec<PinRecord> = (0..10u32)
+            .map(|v| PinRecord { vertex: v, bone: 0, weight: 1.0, pad: 0 })
+            .chain(std::iter::once(PinRecord { vertex: 4, bone: 0, weight: 0.5, pad: 0 }))
+            .collect();
+        let mesh_small = make_valid_mesh_with_pins(32, small_dup.clone());
+        let err_small = mesh_small.validate().expect_err("small duplicate pin must fail");
+        assert_eq!(err_small, legacy_validate_duplicate_pins(&small_dup).unwrap_err());
+
+        // Large-P valid path (4,096 unique pins)
+        let large_ok: Vec<PinRecord> = (0..4096u32)
+            .map(|v| PinRecord { vertex: v, bone: 0, weight: 1.0, pad: 0 })
+            .collect();
+        let mesh_ok = make_valid_mesh_with_pins(4096, large_ok);
+        mesh_ok.validate().expect("4096 unique pins must validate cleanly");
+
+        // Large-P duplicate path (> 16 pins): exact first & second index reported
+        let mut large_dup: Vec<PinRecord> = (0..2048u32)
+            .map(|v| PinRecord { vertex: v, bone: 0, weight: 1.0, pad: 0 })
+            .collect();
+        large_dup.push(PinRecord { vertex: 1337, bone: 0, weight: 0.25, pad: 0 });
+        let mesh_dup = make_valid_mesh_with_pins(2048, large_dup.clone());
+        let err_dup = mesh_dup.validate().expect_err("large duplicate pin must fail");
+        assert_eq!(err_dup, legacy_validate_duplicate_pins(&large_dup).unwrap_err());
+    }
+
+    #[test]
+    #[ignore = "release microbenchmark"]
+    fn bench_w14b_render_anatomy_validate_16k_pins() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let n = 16_384usize;
+        let pins: Vec<PinRecord> = (0..n as u32)
+            .map(|v| PinRecord { vertex: v, bone: 0, weight: 1.0, pad: 0 })
+            .collect();
+        let mesh = make_valid_mesh_with_pins(n, pins);
+
+        // Warmup
+        assert!(legacy_validate_duplicate_pins(&mesh.pins).is_ok());
+        assert!(mesh.validate().is_ok());
+
+        let legacy_iters = 5usize;
+        let t0 = Instant::now();
+        for _ in 0..legacy_iters {
+            let res = legacy_validate_duplicate_pins(black_box(&mesh.pins));
+            assert!(black_box(res).is_ok());
+        }
+        let legacy_us = t0.elapsed().as_secs_f64() * 1e6 / legacy_iters as f64;
+
+        let fast_iters = 200usize;
+        let t1 = Instant::now();
+        for _ in 0..fast_iters {
+            let res = black_box(&mesh).validate();
+            assert!(black_box(res).is_ok());
+        }
+        let fast_us = t1.elapsed().as_secs_f64() * 1e6 / fast_iters as f64;
+
+        let speedup = legacy_us / fast_us.max(1e-6);
+        println!(
+            "[bench_w14b_render_anatomy_validate_16k_pins] P={n}: BEFORE(O(P^2) pin check)={legacy_us:.2} us, AFTER(full validate O(P+V))={fast_us:.2} us, speedup={speedup:.1}x"
+        );
+        assert!(speedup >= 50.0, "expected >=50x speedup on 16k pins, got {speedup:.1}x");
     }
 }
