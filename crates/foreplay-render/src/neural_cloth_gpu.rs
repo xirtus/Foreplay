@@ -58,7 +58,14 @@ const MIN_PAIRS: u32 = 4096;
 
 /// WGSL shader 1: Physics Incremental Potential Gradients + 64-bit Fixed-Point Scatter +
 /// Zero-Readback VT & EE Spatial-Hash Broadphase.
-pub const NEURAL_CLOTH_GRAD_WGSL: &str = r#"
+/// Maximum storage buffers declared in any single Neural Cloth WGSL module or bound per compute stage.
+///
+/// Strictly within WebGPU core `wgpu::Limits::default().max_storage_buffers_per_shader_stage == 8`.
+pub const NEURAL_CLOTH_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 8;
+
+const _: () = assert!(NEURAL_CLOTH_MAX_STORAGE_BUFFERS_PER_STAGE <= 8);
+
+const NEURAL_CLOTH_GRAD_COMMON_WGSL: &str = r#"
 struct SimParams {
     num_verts: u32,
     num_faces: u32,
@@ -107,70 +114,14 @@ struct CapsuleSet {
     caps: array<Capsule, 32>,
 };
 
-@group(0) @binding(0) var<uniform> sim: SimParams;
-@group(0) @binding(1) var<storage, read> faces: array<vec4<u32>>;
-@group(0) @binding(2) var<storage, read> face_dm_area: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> face_area: array<f32>;
-@group(0) @binding(4) var<storage, read> hinges: array<vec4<u32>>;
-@group(0) @binding(5) var<storage, read> hinge_weight: array<f32>;
-@group(0) @binding(6) var<storage, read> edges: array<vec2<u32>>;
-@group(0) @binding(7) var<storage, read> rest_pos: array<vec4<f32>>;
-@group(0) @binding(8) var<storage, read> graph: array<u32>;
-
 struct QueryVertex {
     pos: vec3<f32>,
     blocked: atomic<u32>,
 };
 
-@group(1) @binding(0) var<storage, read_write> pos_curr: array<vec4<f32>>;
-@group(1) @binding(1) var<storage, read_write> vel_curr: array<vec4<f32>>;
-@group(1) @binding(2) var<storage, read_write> inertial: array<vec4<f32>>;
-@group(1) @binding(3) var<storage, read_write> candidate: array<vec4<f32>>;
-@group(1) @binding(4) var<storage, read_write> grad_u32: array<atomic<u32>>;
-@group(1) @binding(5) var<storage, read_write> pred_disp: array<vec4<f32>>;
-@group(1) @binding(6) var<storage, read_write> grad_acc: array<atomic<u32>>;
-@group(1) @binding(7) var<storage, read_write> snapshot: array<QueryVertex>;
-
-@group(2) @binding(0) var<storage, read_write> bp_table: array<atomic<u32>>;
-@group(2) @binding(1) var<storage, read_write> bp_cells: array<vec4<u32>>;
-@group(2) @binding(2) var<storage, read_write> vt_pairs: array<vec2<u32>>;
-@group(2) @binding(3) var<storage, read_write> pair_counts: array<atomic<u32>>;
-@group(2) @binding(4) var<storage, read_write> ee_pairs: array<vec2<u32>>;
-@group(2) @binding(5) var<storage, read_write> bp_elems: array<vec4<u32>>;
-@group(2) @binding(6) var<storage, read_write> bp_rank: array<vec2<u32>>;
-@group(2) @binding(7) var<storage, read_write> bp_q: array<u32>;
-
-@group(3) @binding(0) var<uniform> cap_set: CapsuleSet;
-@group(3) @binding(1) var<storage, read> pin_targets: array<vec4<f32>>;
+@group(0) @binding(0) var<uniform> sim: SimParams;
 
 const GRAD_FIX_LIMIT: f32 = 16777216.0;
-
-fn grad_fix_add(word: u32, c: f32) {
-    if (c == 0.0) { return; }
-    let m = abs(c);
-    if (!(m < GRAD_FIX_LIMIT)) {
-        atomicOr(&grad_acc[(word & ~7u) + 3u], 1u);
-        return;
-    }
-    let hm = floor(m);
-    let frac_scaled = min(round((m - hm) * 4294967296.0), 4294967295.0);
-    var lo = u32(frac_scaled);
-    var hi = u32(hm);
-    if (c < 0.0) {
-        hi = ~hi + select(0u, 1u, lo == 0u);
-        lo = 0u - lo;
-    }
-    let old = atomicAdd(&grad_acc[word], lo);
-    let dh = hi + select(0u, 1u, old > ~lo);
-    if (dh != 0u) { atomicAdd(&grad_acc[word + 4u], dh); }
-}
-
-fn add_grad_vec3(v_idx: u32, g: vec3<f32>) {
-    let base = v_idx * 8u;
-    grad_fix_add(base + 0u, g.x);
-    grad_fix_add(base + 1u, g.y);
-    grad_fix_add(base + 2u, g.z);
-}
 
 fn grad_fix_to_f32(hi: u32, lo: u32) -> f32 {
     let neg = (hi & 0x80000000u) != 0u;
@@ -251,6 +202,121 @@ fn eval_box_sdf(p: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(wn, dist);
 }
 
+fn normal_deriv(n: vec3<f32>, len: f32, g: vec3<f32>) -> vec3<f32> {
+    return (g - n * dot(n, g)) / len;
+}
+
+const BP_H: u32 = 0u;
+const BP_KEPT: u32 = 1u;
+const BP_HLIM: u32 = 2u;
+const BP_RAN: u32 = 3u;
+const BP_NONE: u32 = 0xffffffffu;
+const PAIR_BATCH: u32 = 8u;
+
+fn bp_state(k: u32) -> u32 {
+    return 2u * (sim.hash_table_mask + 1u) + k;
+}
+
+fn bp_cell(x: vec3<f32>, s: f32) -> vec3<i32> {
+    return vec3<i32>(floor(x / s));
+}
+
+fn cell_bucket(c: vec3<i32>) -> u32 {
+    let h = (bitcast<u32>(c.x) * 73856093u) ^ (bitcast<u32>(c.y) * 19349663u) ^ (bitcast<u32>(c.z) * 83492791u);
+    return h & sim.hash_table_mask;
+}
+
+fn bp_window(c0: vec3<i32>, c1: vec3<i32>) -> vec3<i32> {
+    return clamp(c1 - c0, vec3<i32>(0), vec3<i32>(4));
+}
+
+fn cell_key(c: vec3<i32>) -> u32 {
+    let u = bitcast<vec3<u32>>(c) & vec3<u32>(1023u);
+    return u.x | (u.y << 10u) | (u.z << 20u);
+}
+
+fn bp_half_extent(lo: vec3<f32>, hi: vec3<f32>) -> u32 {
+    let h = 0.5 * (hi - lo);
+    return bitcast<u32>(max(h.x, max(h.y, h.z)));
+}
+
+fn tri_closest_bary(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
+    let ab = b - a; let ac = c - a; let ap = p - a;
+    let d1 = dot(ab, ap); let d2 = dot(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0) { return vec3<f32>(1.0, 0.0, 0.0); }
+    let bp = p - b;
+    let d3 = dot(ab, bp); let d4 = dot(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3) { return vec3<f32>(0.0, 1.0, 0.0); }
+    let vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+        let v = d1 / max(d1 - d3, 1.0e-12);
+        return vec3<f32>(1.0 - v, v, 0.0);
+    }
+    let cp = p - c;
+    let d5 = dot(ab, cp); let d6 = dot(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6) { return vec3<f32>(0.0, 0.0, 1.0); }
+    let vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+        let w = d2 / max(d2 - d6, 1.0e-12);
+        return vec3<f32>(1.0 - w, 0.0, w);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+        let w = (d4 - d3) / max((d4 - d3) + (d5 - d6), 1.0e-12);
+        return vec3<f32>(0.0, 1.0 - w, w);
+    }
+    let denom = 1.0 / max(va + vb + vc, 1.0e-12);
+    let v = vb * denom;
+    let w = vc * denom;
+    return vec3<f32>(1.0 - v - w, v, w);
+}
+
+fn seg_seg_closest(p1: vec3<f32>, q1: vec3<f32>, p2: vec3<f32>, q2: vec3<f32>) -> vec2<f32> {
+    let d1 = q1 - p1;
+    let d2 = q2 - p2;
+    let r = p1 - p2;
+    let a = dot(d1, d1);
+    let e = dot(d2, d2);
+    let f = dot(d2, r);
+    var s = 0.0;
+    var t = 0.0;
+    if (a <= 1.0e-12 && e <= 1.0e-12) { return vec2<f32>(0.0, 0.0); }
+    if (a <= 1.0e-12) {
+        t = clamp(f / e, 0.0, 1.0);
+    } else {
+        let c = dot(d1, r);
+        if (e <= 1.0e-12) {
+            s = clamp(-c / a, 0.0, 1.0);
+        } else {
+            let b = dot(d1, d2);
+            let denom = a * e - b * b;
+            if (denom > 1.0e-12) {
+                s = clamp((b * f - c * e) / denom, 0.0, 1.0);
+            }
+            t = (b * s + f) / e;
+            if (t < 0.0) {
+                t = 0.0;
+                s = clamp(-c / a, 0.0, 1.0);
+            } else if (t > 1.0) {
+                t = 1.0;
+                s = clamp((b - c) / a, 0.0, 1.0);
+            }
+        }
+    }
+    return vec2<f32>(s, t);
+}
+"#;
+
+/// Pass-group module `grad_prepare_step` (6 storage buffers <= 8).
+const NEURAL_CLOTH_GRAD_PREPARE_STEP_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<uniform> cap_set: CapsuleSet;
+@group(0) @binding(2) var<storage, read_write> pos_curr: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> vel_curr: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> inertial: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> candidate: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> pred_disp: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read> pin_targets: array<vec4<f32>>;
+
 @compute @workgroup_size(64)
 fn prepare_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
@@ -305,6 +371,18 @@ fn prepare_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     candidate[i] = vec4<f32>(p.xyz, v.w);
     pred_disp[i] = vec4<f32>(pred - p.xyz, 0.0);
 }
+"#;
+
+/// Pass-group module `grad_vertex_resolve` (7 storage buffers <= 8).
+const NEURAL_CLOTH_GRAD_VERTEX_RESOLVE_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<uniform> cap_set: CapsuleSet;
+@group(0) @binding(2) var<storage, read> rest_pos: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> pos_curr: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> vel_curr: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> inertial: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> candidate: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> grad_u32: array<atomic<u32>>;
+@group(0) @binding(8) var<storage, read_write> grad_acc: array<atomic<u32>>;
 
 @compute @workgroup_size(64)
 fn vertex_grad_sdf(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -410,9 +488,44 @@ fn grad_resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
         atomicStore(&grad_u32[b + c], select(bitcast<u32>(g), nan_bits, flags != 0u));
     }
 }
+"#;
 
-fn normal_deriv(n: vec3<f32>, len: f32, g: vec3<f32>) -> vec3<f32> {
-    return (g - n * dot(n, g)) / len;
+/// Pass-group module `grad_elastic` (8 storage buffers <= 8).
+const NEURAL_CLOTH_GRAD_ELASTIC_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> faces: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> face_dm_area: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> face_area: array<f32>;
+@group(0) @binding(4) var<storage, read> hinges: array<vec4<u32>>;
+@group(0) @binding(5) var<storage, read> hinge_weight: array<f32>;
+@group(0) @binding(6) var<storage, read_write> vel_curr: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> candidate: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read_write> grad_acc: array<atomic<u32>>;
+
+fn grad_fix_add(word: u32, c: f32) {
+    if (c == 0.0) { return; }
+    let m = abs(c);
+    if (!(m < GRAD_FIX_LIMIT)) {
+        atomicOr(&grad_acc[(word & ~7u) + 3u], 1u);
+        return;
+    }
+    let hm = floor(m);
+    let frac_scaled = min(round((m - hm) * 4294967296.0), 4294967295.0);
+    var lo = u32(frac_scaled);
+    var hi = u32(hm);
+    if (c < 0.0) {
+        hi = ~hi + select(0u, 1u, lo == 0u);
+        lo = 0u - lo;
+    }
+    let old = atomicAdd(&grad_acc[word], lo);
+    let dh = hi + select(0u, 1u, old > ~lo);
+    if (dh != 0u) { atomicAdd(&grad_acc[word + 4u], dh); }
+}
+
+fn add_grad_vec3(v_idx: u32, g: vec3<f32>) {
+    let base = v_idx * 8u;
+    grad_fix_add(base + 0u, g.x);
+    grad_fix_add(base + 1u, g.y);
+    grad_fix_add(base + 2u, g.z);
 }
 
 @compute @workgroup_size(64)
@@ -530,55 +643,17 @@ fn cloth_elastic_grad(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 }
+"#;
 
-const BP_H: u32 = 0u;
-const BP_KEPT: u32 = 1u;
-const BP_HLIM: u32 = 2u;
-const BP_RAN: u32 = 3u;
-const BP_NONE: u32 = 0xffffffffu;
-const PAIR_BATCH: u32 = 8u;
-
-fn bp_state(k: u32) -> u32 {
-    return 2u * (sim.hash_table_mask + 1u) + k;
-}
-
-fn bp_cell_size() -> f32 {
-    let h = atomicLoad(&bp_table[bp_state(BP_H)]);
-    return max((sim.query_radius + bitcast<f32>(h)) * 1.01, 1.0e-4);
-}
-
-fn bp_cell(x: vec3<f32>, s: f32) -> vec3<i32> {
-    return vec3<i32>(floor(x / s));
-}
-
-fn cell_bucket(c: vec3<i32>) -> u32 {
-    let h = (bitcast<u32>(c.x) * 73856093u) ^ (bitcast<u32>(c.y) * 19349663u) ^ (bitcast<u32>(c.z) * 83492791u);
-    return h & sim.hash_table_mask;
-}
-
-fn bp_window(c0: vec3<i32>, c1: vec3<i32>) -> vec3<i32> {
-    return clamp(c1 - c0, vec3<i32>(0), vec3<i32>(4));
-}
-
-fn cell_key(c: vec3<i32>) -> u32 {
-    let u = bitcast<vec3<u32>>(c) & vec3<u32>(1023u);
-    return u.x | (u.y << 10u) | (u.z << 20u);
-}
-
-fn block_pair(ids: vec4<u32>) {
-    for (var i = 0u; i < 4u; i++) {
-        atomicStore(&snapshot[ids[i]].blocked, 1u);
-    }
-}
-
-fn adjacent(v: u32, ids: vec3<u32>) -> bool {
-    if (any(vec3<u32>(v) == ids)) { return true; }
-    if (sim.rest_excl_r2 <= 0.0) { return false; }
-    for (var k = graph[v]; k < graph[v + 1u]; k++) {
-        if (any(vec3<u32>(graph[sim.num_verts + 1u + k]) == ids)) { return true; }
-    }
-    return false;
-}
+/// Pass-group module `grad_bp_clear_extent` (7 storage buffers <= 8).
+const NEURAL_CLOTH_GRAD_BP_CLEAR_EXTENT_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> faces: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> edges: array<vec2<u32>>;
+@group(0) @binding(3) var<storage, read_write> candidate: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> snapshot: array<QueryVertex>;
+@group(0) @binding(5) var<storage, read_write> bp_table: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> pair_counts: array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read_write> bp_elems: array<vec4<u32>>;
 
 var<workgroup> wg_h: atomic<u32>;
 
@@ -617,11 +692,6 @@ fn bp_clear_ee(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn bp_store_box(e: u32, lo: vec3<f32>, hi: vec3<f32>, id: u32) {
     bp_elems[2u * e] = vec4<u32>(bitcast<vec3<u32>>(lo), id);
     bp_elems[2u * e + 1u] = vec4<u32>(bitcast<vec3<u32>>(hi), 0u);
-}
-
-fn bp_half_extent(lo: vec3<f32>, hi: vec3<f32>) -> u32 {
-    let h = 0.5 * (hi - lo);
-    return bitcast<u32>(max(h.x, max(h.y, h.z)));
 }
 
 @compute @workgroup_size(64)
@@ -663,6 +733,19 @@ fn bp_extent_edges(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local
     }
     workgroupBarrier();
     if (li == 0u) { atomicMax(&bp_table[bp_state(BP_H)], atomicLoad(&wg_h)); }
+}
+"#;
+
+/// Pass-group module `grad_bp_count_scatter` (4 storage buffers <= 8).
+const NEURAL_CLOTH_GRAD_BP_COUNT_SCATTER_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read_write> bp_table: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read_write> bp_cells: array<vec4<u32>>;
+@group(0) @binding(3) var<storage, read_write> bp_elems: array<vec4<u32>>;
+@group(0) @binding(4) var<storage, read_write> bp_rank: array<vec2<u32>>;
+
+fn bp_cell_size() -> f32 {
+    let h = atomicLoad(&bp_table[bp_state(BP_H)]);
+    return max((sim.query_radius + bitcast<f32>(h)) * 1.01, 1.0e-4);
 }
 
 fn bp_count(e: u32) {
@@ -707,18 +790,43 @@ fn bp_scatter_faces(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn bp_scatter_edges(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x < sim.num_edges) { bp_scatter(gid.x); }
 }
+"#;
+
+/// Pass-group module `grad_bp_query_vt` (8 storage buffers <= 8).
+const NEURAL_CLOTH_GRAD_BP_QUERY_VT_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> faces: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> graph: array<u32>;
+@group(0) @binding(3) var<storage, read_write> snapshot: array<QueryVertex>;
+@group(0) @binding(4) var<storage, read_write> bp_table: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read_write> bp_cells: array<vec4<u32>>;
+@group(0) @binding(6) var<storage, read_write> vt_pairs: array<vec2<u32>>;
+@group(0) @binding(7) var<storage, read_write> pair_counts: array<atomic<u32>>;
+@group(0) @binding(8) var<storage, read_write> bp_q: array<u32>;
+
+fn bp_cell_size() -> f32 {
+    let h = atomicLoad(&bp_table[bp_state(BP_H)]);
+    return max((sim.query_radius + bitcast<f32>(h)) * 1.01, 1.0e-4);
+}
+
+fn block_pair(ids: vec4<u32>) {
+    for (var i = 0u; i < 4u; i++) {
+        atomicStore(&snapshot[ids[i]].blocked, 1u);
+    }
+}
+
+fn adjacent(v: u32, ids: vec3<u32>) -> bool {
+    if (any(vec3<u32>(v) == ids)) { return true; }
+    if (sim.rest_excl_r2 <= 0.0) { return false; }
+    for (var k = graph[v]; k < graph[v + 1u]; k++) {
+        if (any(vec3<u32>(graph[sim.num_verts + 1u + k]) == ids)) { return true; }
+    }
+    return false;
+}
 
 fn flush_vt(v_id: u32, batch: ptr<function, array<u32, 8>>, nb: u32) {
     let base = atomicAdd(&pair_counts[0], nb);
     for (var k: u32 = 0u; k < nb; k++) {
         if (base + k < sim.max_vt_pairs) { vt_pairs[base + k] = vec2<u32>(v_id, (*batch)[k]); }
-    }
-}
-
-fn flush_ee(e0: u32, batch: ptr<function, array<u32, 8>>, nb: u32) {
-    let base = atomicAdd(&pair_counts[1], nb);
-    for (var k: u32 = 0u; k < nb; k++) {
-        if (base + k < sim.ee_params.x) { ee_pairs[base + k] = vec2<u32>(e0, (*batch)[k]); }
     }
 }
 
@@ -767,6 +875,67 @@ fn bp_visit_vt(v_id: u32, rebuild: bool, off: u32) -> u32 {
     }
     if (nb > 0u) { flush_vt(v_id, &batch, nb); }
     return n;
+}
+
+@compute @workgroup_size(64)
+fn bp_query_vt(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let v_id = gid.x;
+    if (v_id >= sim.num_verts) { return; }
+    bp_q[v_id] = bp_visit_vt(v_id, false, 0u);
+}
+
+@compute @workgroup_size(64)
+fn bp_rebuild_vt(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let v_id = gid.x;
+    if (v_id >= sim.num_verts) { return; }
+    let n = bp_q[v_id];
+    let off = bp_q[sim.num_verts + v_id];
+    if (n == 0u) { return; }
+    if (off + n > sim.max_vt_pairs) {
+        bp_visit_vt(v_id, true, BP_NONE);
+        return;
+    }
+    bp_visit_vt(v_id, true, off);
+    atomicMax(&bp_table[bp_state(BP_KEPT)], off + n);
+}
+"#;
+
+/// Pass-group module `grad_bp_query_ee` (8 storage buffers <= 8).
+const NEURAL_CLOTH_GRAD_BP_QUERY_EE_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> edges: array<vec2<u32>>;
+@group(0) @binding(2) var<storage, read> graph: array<u32>;
+@group(0) @binding(3) var<storage, read_write> snapshot: array<QueryVertex>;
+@group(0) @binding(4) var<storage, read_write> bp_table: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read_write> bp_cells: array<vec4<u32>>;
+@group(0) @binding(6) var<storage, read_write> ee_pairs: array<vec2<u32>>;
+@group(0) @binding(7) var<storage, read_write> pair_counts: array<atomic<u32>>;
+@group(0) @binding(8) var<storage, read_write> bp_q: array<u32>;
+
+fn bp_cell_size() -> f32 {
+    let h = atomicLoad(&bp_table[bp_state(BP_H)]);
+    return max((sim.query_radius + bitcast<f32>(h)) * 1.01, 1.0e-4);
+}
+
+fn block_pair(ids: vec4<u32>) {
+    for (var i = 0u; i < 4u; i++) {
+        atomicStore(&snapshot[ids[i]].blocked, 1u);
+    }
+}
+
+fn adjacent(v: u32, ids: vec3<u32>) -> bool {
+    if (any(vec3<u32>(v) == ids)) { return true; }
+    if (sim.rest_excl_r2 <= 0.0) { return false; }
+    for (var k = graph[v]; k < graph[v + 1u]; k++) {
+        if (any(vec3<u32>(graph[sim.num_verts + 1u + k]) == ids)) { return true; }
+    }
+    return false;
+}
+
+fn flush_ee(e0: u32, batch: ptr<function, array<u32, 8>>, nb: u32) {
+    let base = atomicAdd(&pair_counts[1], nb);
+    for (var k: u32 = 0u; k < nb; k++) {
+        if (base + k < sim.ee_params.x) { ee_pairs[base + k] = vec2<u32>(e0, (*batch)[k]); }
+    }
 }
 
 fn bp_visit_ee(e0: u32, rebuild: bool, off: u32) -> u32 {
@@ -822,32 +991,10 @@ fn bp_visit_ee(e0: u32, rebuild: bool, off: u32) -> u32 {
 }
 
 @compute @workgroup_size(64)
-fn bp_query_vt(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let v_id = gid.x;
-    if (v_id >= sim.num_verts) { return; }
-    bp_q[v_id] = bp_visit_vt(v_id, false, 0u);
-}
-
-@compute @workgroup_size(64)
 fn bp_query_ee(@builtin(global_invocation_id) gid: vec3<u32>) {
     let e0 = gid.x;
     if (sim.ee_params.y == 0u || e0 >= sim.num_edges) { return; }
     bp_q[e0] = bp_visit_ee(e0, false, 0u);
-}
-
-@compute @workgroup_size(64)
-fn bp_rebuild_vt(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let v_id = gid.x;
-    if (v_id >= sim.num_verts) { return; }
-    let n = bp_q[v_id];
-    let off = bp_q[sim.num_verts + v_id];
-    if (n == 0u) { return; }
-    if (off + n > sim.max_vt_pairs) {
-        bp_visit_vt(v_id, true, BP_NONE);
-        return;
-    }
-    bp_visit_vt(v_id, true, off);
-    atomicMax(&bp_table[bp_state(BP_KEPT)], off + n);
 }
 
 @compute @workgroup_size(64)
@@ -864,71 +1011,44 @@ fn bp_rebuild_ee(@builtin(global_invocation_id) gid: vec3<u32>) {
     bp_visit_ee(e0, true, off);
     atomicMax(&bp_table[bp_state(BP_KEPT)], off + n);
 }
+"#;
 
-fn tri_closest_bary(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
-    let ab = b - a; let ac = c - a; let ap = p - a;
-    let d1 = dot(ab, ap); let d2 = dot(ac, ap);
-    if (d1 <= 0.0 && d2 <= 0.0) { return vec3<f32>(1.0, 0.0, 0.0); }
-    let bp = p - b;
-    let d3 = dot(ab, bp); let d4 = dot(ac, bp);
-    if (d3 >= 0.0 && d4 <= d3) { return vec3<f32>(0.0, 1.0, 0.0); }
-    let vc = d1 * d4 - d3 * d2;
-    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
-        let v = d1 / max(d1 - d3, 1.0e-12);
-        return vec3<f32>(1.0 - v, v, 0.0);
+/// Pass-group module `grad_contact` (8 storage buffers <= 8).
+const NEURAL_CLOTH_GRAD_CONTACT_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> faces: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> edges: array<vec2<u32>>;
+@group(0) @binding(3) var<storage, read_write> pos_curr: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> candidate: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> grad_acc: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> vt_pairs: array<vec2<u32>>;
+@group(0) @binding(7) var<storage, read_write> pair_counts: array<atomic<u32>>;
+@group(0) @binding(8) var<storage, read_write> ee_pairs: array<vec2<u32>>;
+
+fn grad_fix_add(word: u32, c: f32) {
+    if (c == 0.0) { return; }
+    let m = abs(c);
+    if (!(m < GRAD_FIX_LIMIT)) {
+        atomicOr(&grad_acc[(word & ~7u) + 3u], 1u);
+        return;
     }
-    let cp = p - c;
-    let d5 = dot(ab, cp); let d6 = dot(ac, cp);
-    if (d6 >= 0.0 && d5 <= d6) { return vec3<f32>(0.0, 0.0, 1.0); }
-    let vb = d5 * d2 - d1 * d6;
-    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
-        let w = d2 / max(d2 - d6, 1.0e-12);
-        return vec3<f32>(1.0 - w, 0.0, w);
+    let hm = floor(m);
+    let frac_scaled = min(round((m - hm) * 4294967296.0), 4294967295.0);
+    var lo = u32(frac_scaled);
+    var hi = u32(hm);
+    if (c < 0.0) {
+        hi = ~hi + select(0u, 1u, lo == 0u);
+        lo = 0u - lo;
     }
-    let va = d3 * d6 - d5 * d4;
-    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
-        let w = (d4 - d3) / max((d4 - d3) + (d5 - d6), 1.0e-12);
-        return vec3<f32>(0.0, 1.0 - w, w);
-    }
-    let denom = 1.0 / max(va + vb + vc, 1.0e-12);
-    let v = vb * denom;
-    let w = vc * denom;
-    return vec3<f32>(1.0 - v - w, v, w);
+    let old = atomicAdd(&grad_acc[word], lo);
+    let dh = hi + select(0u, 1u, old > ~lo);
+    if (dh != 0u) { atomicAdd(&grad_acc[word + 4u], dh); }
 }
 
-fn seg_seg_closest(p1: vec3<f32>, q1: vec3<f32>, p2: vec3<f32>, q2: vec3<f32>) -> vec2<f32> {
-    let d1 = q1 - p1;
-    let d2 = q2 - p2;
-    let r = p1 - p2;
-    let a = dot(d1, d1);
-    let e = dot(d2, d2);
-    let f = dot(d2, r);
-    var s = 0.0;
-    var t = 0.0;
-    if (a <= 1.0e-12 && e <= 1.0e-12) { return vec2<f32>(0.0, 0.0); }
-    if (a <= 1.0e-12) {
-        t = clamp(f / e, 0.0, 1.0);
-    } else {
-        let c = dot(d1, r);
-        if (e <= 1.0e-12) {
-            s = clamp(-c / a, 0.0, 1.0);
-        } else {
-            let b = dot(d1, d2);
-            let denom = a * e - b * b;
-            if (denom > 1.0e-12) {
-                s = clamp((b * f - c * e) / denom, 0.0, 1.0);
-            }
-            t = (b * s + f) / e;
-            if (t < 0.0) {
-                t = 0.0;
-                s = clamp(-c / a, 0.0, 1.0);
-            } else if (t > 1.0) {
-                t = 1.0;
-                s = clamp((b - c) / a, 0.0, 1.0);
-            }
-        }
-    }
-    return vec2<f32>(s, t);
+fn add_grad_vec3(v_idx: u32, g: vec3<f32>) {
+    let base = v_idx * 8u;
+    grad_fix_add(base + 0u, g.x);
+    grad_fix_add(base + 1u, g.y);
+    grad_fix_add(base + 2u, g.z);
 }
 
 @compute @workgroup_size(64)
@@ -1001,6 +1121,12 @@ fn cloth_ee_contact_grad(@builtin(global_invocation_id) gid: vec3<u32>) {
     add_grad_vec3(eb.y, -t * force);
 }
 "#;
+
+/// Backward-compatible public WGSL constant referencing the shared gradient/broadphase header.
+///
+/// All 18 gradient/broadphase compute entry points are partitioned into 8 compact pass-group
+/// modules via [`neural_cloth_pass_wgsl_modules`] (`<= 8` storage buffers per shader stage).
+pub const NEURAL_CLOTH_GRAD_WGSL: &str = NEURAL_CLOTH_GRAD_COMMON_WGSL;
 
 /// WGSL support shader for zero-readback spatial-hash broadphase prefix scan and indirect args.
 pub const NEURAL_CLOTH_BP_SUPPORT_WGSL: &str = r#"
@@ -1135,7 +1261,7 @@ fn build_indirect() {
 /// WGSL shader 2: Portable Tiny-NeDO v3 3-Level Multigrid V-Cycle (`26.8 KB` FP16 via
 /// `unpack2x16float` or FP32 via `bitcast<f32>`, zero mandatory WGSL extensions, `<= 8` storage
 /// buffers per stage, `< 16 KB` workgroup SRAM).
-pub const NEURAL_CLOTH_VCYCLE_WGSL: &str = r#"
+const NEURAL_CLOTH_VCYCLE_COMMON_WGSL: &str = r#"
 const W: u32 = 32u;
 const HIDDEN: u32 = 64u;
 const WG_SIZE: u32 = 64u;
@@ -1186,44 +1312,6 @@ struct NedoUniforms {
 };
 
 @group(0) @binding(0) var<uniform> u_nedo: NedoUniforms;
-@group(0) @binding(1) var<storage, read> weights_u32: array<u32>;
-@group(0) @binding(2) var<storage, read> csr_row_ptr: array<u32>;
-@group(0) @binding(3) var<storage, read> csr_neighbors: array<u32>;
-@group(0) @binding(4) var<storage, read> cluster_id: array<u32>;
-@group(0) @binding(5) var<storage, read> cluster_inv_size: array<f32>;
-@group(0) @binding(6) var<storage, read> coarse_row_ptr: array<u32>;
-@group(0) @binding(7) var<storage, read> coarse_neighbors: array<u32>;
-
-@group(1) @binding(0) var<storage, read> grad_in: array<vec4<f32>>;
-@group(1) @binding(1) var<storage, read_write> raw_grad: array<vec4<f32>>;
-@group(1) @binding(2) var<storage, read> last_grad: array<vec4<f32>>;
-@group(1) @binding(3) var<storage, read> last_update: array<vec4<f32>>;
-@group(1) @binding(4) var<storage, read_write> log_scale: array<vec4<f32>>;
-@group(1) @binding(5) var<storage, read_write> update_out: array<vec4<f32>>;
-@group(1) @binding(6) var<storage, read> super_id: array<u32>;
-@group(1) @binding(7) var<storage, read> super_inv_size: array<f32>;
-@group(1) @binding(8) var<storage, read> super_row_ptr: array<u32>;
-@group(1) @binding(9) var<storage, read> super_neighbors: array<u32>;
-
-@group(2) @binding(0) var<storage, read_write> reduce_stats: array<vec4<f32>>;
-@group(2) @binding(1) var<storage, read_write> h0_buf: array<f32>;
-@group(2) @binding(2) var<storage, read_write> v_buf: array<f32>;
-@group(2) @binding(3) var<storage, read_write> dir_buf: array<vec4<f32>>;
-@group(2) @binding(4) var<storage, read_write> pool_acc: array<atomic<i32>, 32>;
-@group(2) @binding(5) var<storage, read_write> coarse_acc: array<atomic<i32>>;
-@group(2) @binding(6) var<storage, read_write> coarse_h: array<f32>;
-@group(2) @binding(7) var<storage, read_write> coarse_out: array<f32>;
-@group(2) @binding(8) var<storage, read_write> super_acc: array<atomic<i32>>;
-@group(2) @binding(9) var<storage, read_write> super_h: array<f32>;
-@group(2) @binding(10) var<storage, read_write> super_out: array<f32>;
-
-fn read_w(idx: u32) -> f32 {
-    if (u_nedo.is_f16 != 0u) {
-        let pair = unpack2x16float(weights_u32[idx >> 1u]);
-        return select(pair.y, pair.x, (idx & 1u) == 0u);
-    }
-    return bitcast<f32>(weights_u32[idx]);
-}
 
 fn safe_tanh(x: f32) -> f32 { return tanh(clamp(x, -15.0, 15.0)); }
 fn soft_clip(x: f32) -> f32 { return 10.0 * safe_tanh(x * 0.1); }
@@ -1237,6 +1325,15 @@ fn approx_erf(x: f32) -> f32 {
     return s * (1.0 - poly * exp(-ax * ax));
 }
 fn gelu(x: f32) -> f32 { return 0.5 * x * (1.0 + approx_erf(x * 0.7071067811865476)); }
+"#;
+
+/// Pass-group module `vcycle_reduce` (5 storage buffers <= 8).
+const NEURAL_CLOTH_VCYCLE_REDUCE_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> grad_in: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> raw_grad: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> reduce_stats: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> pool_acc: array<atomic<i32>, 32>;
+@group(0) @binding(5) var<storage, read_write> coarse_acc: array<atomic<i32>>;
 
 var<workgroup> wg_peak: array<f32, 64>;
 var<workgroup> wg_sq: array<f32, 64>;
@@ -1298,6 +1395,26 @@ fn nedo_reduce(
     if (tid == 0u) {
         reduce_stats[wid.x] = vec4<f32>(block_peak, wg_sq[0], wg_free[0], 0.0);
     }
+}
+"#;
+
+/// Pass-group module `vcycle_encode` (8 storage buffers <= 8).
+const NEURAL_CLOTH_VCYCLE_ENCODE_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> weights_u32: array<u32>;
+@group(0) @binding(2) var<storage, read_write> raw_grad: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> last_grad: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> last_update: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> log_scale: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> reduce_stats: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> h0_buf: array<f32>;
+@group(0) @binding(8) var<storage, read_write> v_buf: array<f32>;
+
+fn read_w(idx: u32) -> f32 {
+    if (u_nedo.is_f16 != 0u) {
+        let pair = unpack2x16float(weights_u32[idx >> 1u]);
+        return select(pair.y, pair.x, (idx & 1u) == 0u);
+    }
+    return bitcast<f32>(weights_u32[idx]);
 }
 
 var<workgroup> wg_stage1_w: array<f32, 1536>;
@@ -1377,6 +1494,15 @@ fn nedo_encode(
         v_buf[base + o] = (val - mean) * inv_std * wg_stage1_w[OFF_GAMMA1 + o] + wg_stage1_w[OFF_BETA1 + o];
     }
 }
+"#;
+
+/// Pass-group module `vcycle_coarse_xfer` (5 storage buffers <= 8).
+const NEURAL_CLOTH_VCYCLE_COARSE_XFER_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> cluster_id: array<u32>;
+@group(0) @binding(2) var<storage, read_write> h0_buf: array<f32>;
+@group(0) @binding(3) var<storage, read_write> v_buf: array<f32>;
+@group(0) @binding(4) var<storage, read_write> coarse_acc: array<atomic<i32>>;
+@group(0) @binding(5) var<storage, read_write> coarse_out: array<f32>;
 
 @compute @workgroup_size(64)
 fn nedo_restrict(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -1388,6 +1514,36 @@ fn nedo_restrict(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var o: u32 = 0u; o < W; o++) {
         atomicAdd(&coarse_acc[c_base + o], i32(round(v_buf[v_base + o] * POOL_SCALE)));
     }
+}
+
+@compute @workgroup_size(64)
+fn nedo_prolong(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= u_nedo.num_verts) { return; }
+    let v_base = i * W;
+    let c_base = cluster_id[i] * W;
+    for (var o: u32 = 0u; o < W; o++) {
+        h0_buf[v_base + o] += coarse_out[c_base + o];
+    }
+}
+"#;
+
+/// Pass-group module `vcycle_coarse_solve` (7 storage buffers <= 8).
+const NEURAL_CLOTH_VCYCLE_COARSE_SOLVE_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> weights_u32: array<u32>;
+@group(0) @binding(2) var<storage, read> cluster_inv_size: array<f32>;
+@group(0) @binding(3) var<storage, read> coarse_row_ptr: array<u32>;
+@group(0) @binding(4) var<storage, read> coarse_neighbors: array<u32>;
+@group(0) @binding(5) var<storage, read_write> coarse_acc: array<atomic<i32>>;
+@group(0) @binding(6) var<storage, read_write> coarse_h: array<f32>;
+@group(0) @binding(7) var<storage, read_write> coarse_out: array<f32>;
+
+fn read_w(idx: u32) -> f32 {
+    if (u_nedo.is_f16 != 0u) {
+        let pair = unpack2x16float(weights_u32[idx >> 1u]);
+        return select(pair.y, pair.x, (idx & 1u) == 0u);
+    }
+    return bitcast<f32>(weights_u32[idx]);
 }
 
 @compute @workgroup_size(64)
@@ -1419,6 +1575,38 @@ fn nedo_coarse1(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 @compute @workgroup_size(64)
+fn nedo_coarse2(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let c = gid.x;
+    if (c >= u_nedo.num_clusters) { return; }
+    let start = coarse_row_ptr[c];
+    let end = coarse_row_ptr[c + 1u];
+    let inv_deg = 1.0 / f32(max(end - start, 1u));
+
+    var cm: array<f32, 32>;
+    for (var o: u32 = 0u; o < W; o++) { cm[o] = 0.0; }
+    for (var e: u32 = start; e < end; e++) {
+        let nb_base = coarse_neighbors[e] * W;
+        for (var o: u32 = 0u; o < W; o++) { cm[o] += coarse_h[nb_base + o]; }
+    }
+    for (var o: u32 = 0u; o < W; o++) { cm[o] *= inv_deg; }
+
+    let out_base = c * W;
+    for (var o: u32 = 0u; o < W; o++) {
+        var acc = read_w(OFF_WC2_B + o);
+        for (var k: u32 = 0u; k < W; k++) { acc += cm[k] * read_w(OFF_WC2_W + k * W + o); }
+        coarse_out[out_base + o] = acc;
+    }
+}
+"#;
+
+/// Pass-group module `vcycle_super_xfer` (4 storage buffers <= 8).
+const NEURAL_CLOTH_VCYCLE_SUPER_XFER_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> super_id: array<u32>;
+@group(0) @binding(2) var<storage, read_write> coarse_h: array<f32>;
+@group(0) @binding(3) var<storage, read_write> super_acc: array<atomic<i32>>;
+@group(0) @binding(4) var<storage, read_write> super_out: array<f32>;
+
+@compute @workgroup_size(64)
 fn super_clear(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
     if (i < u_nedo.num_supers * W) {
@@ -1436,6 +1624,36 @@ fn super_restrict(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var o: u32 = 0u; o < W; o++) {
         atomicAdd(&super_acc[sb + o], i32(round(coarse_h[cb + o] * POOL_SCALE)));
     }
+}
+
+@compute @workgroup_size(64)
+fn super_prolong(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let c = gid.x;
+    if (c >= u_nedo.num_clusters) { return; }
+    let cb = c * W;
+    let sb = super_id[c] * W;
+    for (var o: u32 = 0u; o < W; o++) {
+        coarse_h[cb + o] += super_out[sb + o];
+    }
+}
+"#;
+
+/// Pass-group module `vcycle_super_hops` (7 storage buffers <= 8).
+const NEURAL_CLOTH_VCYCLE_SUPER_HOPS_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> weights_u32: array<u32>;
+@group(0) @binding(2) var<storage, read> super_inv_size: array<f32>;
+@group(0) @binding(3) var<storage, read> super_row_ptr: array<u32>;
+@group(0) @binding(4) var<storage, read> super_neighbors: array<u32>;
+@group(0) @binding(5) var<storage, read_write> super_acc: array<atomic<i32>>;
+@group(0) @binding(6) var<storage, read_write> super_h: array<f32>;
+@group(0) @binding(7) var<storage, read_write> super_out: array<f32>;
+
+fn read_w(idx: u32) -> f32 {
+    if (u_nedo.is_f16 != 0u) {
+        let pair = unpack2x16float(weights_u32[idx >> 1u]);
+        return select(pair.y, pair.x, (idx & 1u) == 0u);
+    }
+    return bitcast<f32>(weights_u32[idx]);
 }
 
 @compute @workgroup_size(64)
@@ -1491,51 +1709,24 @@ fn super_hop2(@builtin(global_invocation_id) gid: vec3<u32>) {
         super_out[ob + o] = acc;
     }
 }
+"#;
 
-@compute @workgroup_size(64)
-fn super_prolong(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let c = gid.x;
-    if (c >= u_nedo.num_clusters) { return; }
-    let cb = c * W;
-    let sb = super_id[c] * W;
-    for (var o: u32 = 0u; o < W; o++) {
-        coarse_h[cb + o] += super_out[sb + o];
+/// Pass-group module `vcycle_update` (7 storage buffers <= 8).
+const NEURAL_CLOTH_VCYCLE_UPDATE_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> weights_u32: array<u32>;
+@group(0) @binding(2) var<storage, read> csr_row_ptr: array<u32>;
+@group(0) @binding(3) var<storage, read> csr_neighbors: array<u32>;
+@group(0) @binding(4) var<storage, read_write> h0_buf: array<f32>;
+@group(0) @binding(5) var<storage, read_write> v_buf: array<f32>;
+@group(0) @binding(6) var<storage, read_write> dir_buf: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> pool_acc: array<atomic<i32>, 32>;
+
+fn read_w(idx: u32) -> f32 {
+    if (u_nedo.is_f16 != 0u) {
+        let pair = unpack2x16float(weights_u32[idx >> 1u]);
+        return select(pair.y, pair.x, (idx & 1u) == 0u);
     }
-}
-
-@compute @workgroup_size(64)
-fn nedo_coarse2(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let c = gid.x;
-    if (c >= u_nedo.num_clusters) { return; }
-    let start = coarse_row_ptr[c];
-    let end = coarse_row_ptr[c + 1u];
-    let inv_deg = 1.0 / f32(max(end - start, 1u));
-
-    var cm: array<f32, 32>;
-    for (var o: u32 = 0u; o < W; o++) { cm[o] = 0.0; }
-    for (var e: u32 = start; e < end; e++) {
-        let nb_base = coarse_neighbors[e] * W;
-        for (var o: u32 = 0u; o < W; o++) { cm[o] += coarse_h[nb_base + o]; }
-    }
-    for (var o: u32 = 0u; o < W; o++) { cm[o] *= inv_deg; }
-
-    let out_base = c * W;
-    for (var o: u32 = 0u; o < W; o++) {
-        var acc = read_w(OFF_WC2_B + o);
-        for (var k: u32 = 0u; k < W; k++) { acc += cm[k] * read_w(OFF_WC2_W + k * W + o); }
-        coarse_out[out_base + o] = acc;
-    }
-}
-
-@compute @workgroup_size(64)
-fn nedo_prolong(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let i = gid.x;
-    if (i >= u_nedo.num_verts) { return; }
-    let v_base = i * W;
-    let c_base = cluster_id[i] * W;
-    for (var o: u32 = 0u; o < W; o++) {
-        h0_buf[v_base + o] += coarse_out[c_base + o];
-    }
+    return bitcast<f32>(weights_u32[idx]);
 }
 
 var<workgroup> wg_pool_local: array<f32, 2048>;
@@ -1629,6 +1820,24 @@ fn nedo_update(
         atomicAdd(&pool_acc[tid], i32(round(sum * POOL_SCALE)));
     }
 }
+"#;
+
+/// Pass-group module `vcycle_finish` (6 storage buffers <= 8).
+const NEURAL_CLOTH_VCYCLE_FINISH_BODY_WGSL: &str = r#"
+@group(0) @binding(1) var<storage, read> weights_u32: array<u32>;
+@group(0) @binding(2) var<storage, read_write> raw_grad: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> log_scale: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> update_out: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> dir_buf: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> pool_acc: array<atomic<i32>, 32>;
+
+fn read_w(idx: u32) -> f32 {
+    if (u_nedo.is_f16 != 0u) {
+        let pair = unpack2x16float(weights_u32[idx >> 1u]);
+        return select(pair.y, pair.x, (idx & 1u) == 0u);
+    }
+    return bitcast<f32>(weights_u32[idx]);
+}
 
 var<workgroup> wg_next_scale: vec3<f32>;
 
@@ -1682,9 +1891,15 @@ fn nedo_finish(
 }
 "#;
 
+/// Backward-compatible public WGSL constant referencing the shared Tiny-NeDO v3 header.
+///
+/// All 13 V-cycle compute entry points are partitioned into 8 compact pass-group modules via
+/// [`neural_cloth_pass_wgsl_modules`] (`<= 8` storage buffers per shader stage).
+pub const NEURAL_CLOTH_VCYCLE_WGSL: &str = NEURAL_CLOTH_VCYCLE_COMMON_WGSL;
+
 /// WGSL shader 3: Zero-Readback Planar-DAT (`VT + EE` separating planes) + Sphere/Box/Capsule SDF
 /// projection + Kinematic pin sweep + Newton 3rd-law two-way Rigid-Deformable Coupling.
-pub const NEURAL_CLOTH_PLANAR_DAT_WGSL: &str = r#"
+const NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL: &str = r#"
 struct DatParams {
     num_verts: u32,
     num_faces: u32,
@@ -1739,31 +1954,7 @@ struct RigidParams {
     impulse_gain: f32,
 };
 
-@group(0) @binding(0) var<uniform> dat: DatParams;
-@group(0) @binding(1) var<storage, read> faces: array<vec4<u32>>;
-@group(0) @binding(2) var<storage, read> vt_pairs: array<vec2<u32>>;
-@group(0) @binding(3) var<storage, read> pair_counts: array<u32>;
-@group(0) @binding(4) var<storage, read> edges: array<vec2<u32>>;
-@group(0) @binding(5) var<storage, read> ee_pairs: array<vec2<u32>>;
-@group(0) @binding(6) var<uniform> cap_set: CapsuleSet;
-
 struct QueryVertex { pos: vec3<f32>, blocked: u32 };
-
-@group(1) @binding(0) var<storage, read_write> pos_curr: array<vec4<f32>>;
-@group(1) @binding(1) var<storage, read_write> vel_curr: array<vec4<f32>>;
-@group(1) @binding(2) var<storage, read_write> candidate: array<vec4<f32>>;
-@group(1) @binding(3) var<storage, read_write> update_in: array<vec4<f32>>;
-@group(1) @binding(4) var<storage, read> raw_grad: array<vec4<f32>>;
-@group(1) @binding(5) var<storage, read_write> last_grad: array<vec4<f32>>;
-@group(1) @binding(6) var<storage, read_write> last_update: array<vec4<f32>>;
-@group(1) @binding(7) var<storage, read_write> log_scale: array<vec4<f32>>;
-@group(1) @binding(8) var<storage, read_write> frac_u32: array<atomic<u32>>;
-@group(1) @binding(9) var<storage, read> snapshot: array<QueryVertex>;
-
-@group(2) @binding(0) var<uniform> rp: RigidParams;
-@group(2) @binding(1) var<storage, read_write> bodies: array<RigidBody>;
-@group(2) @binding(2) var<storage, read_write> rigid_acc: array<atomic<i32>>;
-@group(2) @binding(3) var<storage, read_write> grad_acc: array<atomic<u32>>;
 
 fn plane_truncation_t(v: vec3<f32>, dv: vec3<f32>, n: vec3<f32>, d: vec3<f32>, gamma: f32, eps: f32) -> f32 {
     let s0 = dot(n, v - d) - eps;
@@ -1773,13 +1964,6 @@ fn plane_truncation_t(v: vec3<f32>, dv: vec3<f32>, n: vec3<f32>, d: vec3<f32>, g
     }
     if (s1 >= 0.0) { return 1.0; }
     return clamp((s0 / max(s0 - s1, 1.0e-20)) * gamma, 0.0, 1.0);
-}
-
-fn clip_vertex(v_idx: u32, p: vec3<f32>, dp: vec3<f32>, n: vec3<f32>, plane: vec3<f32>, eps: f32) {
-    let t = plane_truncation_t(p, dp, n, plane, dat.gamma, eps);
-    if (t < 1.0) {
-        atomicMin(&frac_u32[v_idx], bitcast<u32>(t));
-    }
 }
 
 fn tri_closest_pt(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
@@ -1823,52 +2007,6 @@ fn seg_seg_st(p1: vec3<f32>, q1: vec3<f32>, p2: vec3<f32>, q2: vec3<f32>) -> vec
         }
     }
     return vec2<f32>(s, t);
-}
-
-fn project_sdf(p_in: vec3<f32>) -> vec3<f32> {
-    var prop = p_in;
-    prop.y = max(prop.y, dat.floor_y);
-    if (dat.sphere_r > 0.0) {
-        let rel = prop - dat.sphere_pos.xyz;
-        let d = max(length(rel), 1.0e-6);
-        if (d < dat.sphere_r) {
-            prop = dat.sphere_pos.xyz + rel * (dat.sphere_r / d);
-        }
-    }
-    if (dat.box_pos.w > 0.5) {
-        let rel = prop - dat.box_pos.xyz;
-        let lp = vec3<f32>(dot(rel, dat.box_rot0.xyz), dot(rel, dat.box_rot1.xyz), dot(rel, dat.box_rot2.xyz));
-        let q = abs(lp) - dat.box_half.xyz;
-        if (q.x < 0.0 && q.y < 0.0 && q.z < 0.0) {
-            let sgn = vec3<f32>(
-                select(-1.0, 1.0, lp.x >= 0.0),
-                select(-1.0, 1.0, lp.y >= 0.0),
-                select(-1.0, 1.0, lp.z >= 0.0)
-            );
-            var push_l = vec3<f32>(0.0);
-            if (q.x >= q.y && q.x >= q.z) { push_l.x = -q.x * sgn.x; }
-            else if (q.y >= q.z) { push_l.y = -q.y * sgn.y; }
-            else { push_l.z = -q.z * sgn.z; }
-            prop += push_l.x * dat.box_rot0.xyz + push_l.y * dat.box_rot1.xyz + push_l.z * dat.box_rot2.xyz;
-        }
-    }
-    let ncap = min(dat.num_capsules, 32u);
-    for (var ci: u32 = 0u; ci < ncap; ci++) {
-        let cap = cap_set.caps[ci];
-        let r = cap.p0_r.w;
-        if (r > 0.0) {
-            let ab = cap.p1_pad.xyz - cap.p0_r.xyz;
-            let ab2 = dot(ab, ab);
-            let t = select(0.0, clamp(dot(prop - cap.p0_r.xyz, ab) / ab2, 0.0, 1.0), ab2 > 1.0e-10);
-            let q = cap.p0_r.xyz + t * ab;
-            let rel = prop - q;
-            let d = max(length(rel), 1.0e-6);
-            if (d < r) {
-                prop = q + rel * (r / d);
-            }
-        }
-    }
-    return prop;
 }
 
 struct Separator {
@@ -1916,6 +2054,73 @@ fn division_plane(s: Separator, pos: f32, neg: f32, eps: f32) -> vec3<f32> {
 fn segment_delta(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
     let ab = b - a;
     return p - a - ab * clamp(dot(p - a, ab) / max(dot(ab, ab), 1.0e-18), 0.0, 1.0);
+}
+"#;
+
+/// Pass-group module `dat_init_vt` (8 storage buffers <= 8).
+const NEURAL_CLOTH_DAT_INIT_VT_BODY_WGSL: &str = r#"
+@group(0) @binding(0) var<uniform> dat: DatParams;
+@group(0) @binding(1) var<uniform> cap_set: CapsuleSet;
+@group(0) @binding(2) var<storage, read> faces: array<vec4<u32>>;
+@group(0) @binding(3) var<storage, read> vt_pairs: array<vec2<u32>>;
+@group(0) @binding(4) var<storage, read> pair_counts: array<u32>;
+@group(0) @binding(5) var<storage, read_write> pos_curr: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> candidate: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> update_in: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read_write> frac_u32: array<atomic<u32>>;
+@group(0) @binding(9) var<storage, read> snapshot: array<QueryVertex>;
+
+fn clip_vertex(v_idx: u32, p: vec3<f32>, dp: vec3<f32>, n: vec3<f32>, plane: vec3<f32>, eps: f32) {
+    let t = plane_truncation_t(p, dp, n, plane, dat.gamma, eps);
+    if (t < 1.0) {
+        atomicMin(&frac_u32[v_idx], bitcast<u32>(t));
+    }
+}
+
+fn project_sdf(p_in: vec3<f32>) -> vec3<f32> {
+    var prop = p_in;
+    prop.y = max(prop.y, dat.floor_y);
+    if (dat.sphere_r > 0.0) {
+        let rel = prop - dat.sphere_pos.xyz;
+        let d = max(length(rel), 1.0e-6);
+        if (d < dat.sphere_r) {
+            prop = dat.sphere_pos.xyz + rel * (dat.sphere_r / d);
+        }
+    }
+    if (dat.box_pos.w > 0.5) {
+        let rel = prop - dat.box_pos.xyz;
+        let lp = vec3<f32>(dot(rel, dat.box_rot0.xyz), dot(rel, dat.box_rot1.xyz), dot(rel, dat.box_rot2.xyz));
+        let q = abs(lp) - dat.box_half.xyz;
+        if (q.x < 0.0 && q.y < 0.0 && q.z < 0.0) {
+            let sgn = vec3<f32>(
+                select(-1.0, 1.0, lp.x >= 0.0),
+                select(-1.0, 1.0, lp.y >= 0.0),
+                select(-1.0, 1.0, lp.z >= 0.0)
+            );
+            var push_l = vec3<f32>(0.0);
+            if (q.x >= q.y && q.x >= q.z) { push_l.x = -q.x * sgn.x; }
+            else if (q.y >= q.z) { push_l.y = -q.y * sgn.y; }
+            else { push_l.z = -q.z * sgn.z; }
+            prop += push_l.x * dat.box_rot0.xyz + push_l.y * dat.box_rot1.xyz + push_l.z * dat.box_rot2.xyz;
+        }
+    }
+    let ncap = min(dat.num_capsules, 32u);
+    for (var ci: u32 = 0u; ci < ncap; ci++) {
+        let cap = cap_set.caps[ci];
+        let r = cap.p0_r.w;
+        if (r > 0.0) {
+            let ab = cap.p1_pad.xyz - cap.p0_r.xyz;
+            let ab2 = dot(ab, ab);
+            let t = select(0.0, clamp(dot(prop - cap.p0_r.xyz, ab) / ab2, 0.0, 1.0), ab2 > 1.0e-10);
+            let q = cap.p0_r.xyz + t * ab;
+            let rel = prop - q;
+            let d = max(length(rel), 1.0e-6);
+            if (d < r) {
+                prop = q + rel * (r / d);
+            }
+        }
+    }
+    return prop;
 }
 
 @compute @workgroup_size(64)
@@ -1972,6 +2177,24 @@ fn dat_vt_truncate(@builtin(global_invocation_id) gid: vec3<u32>) {
     clip_vertex(f.y, b, db, -n, plane, eps);
     clip_vertex(f.z, c, dc, -n, plane, eps);
 }
+"#;
+
+/// Pass-group module `dat_ee` (6 storage buffers <= 8).
+const NEURAL_CLOTH_DAT_EE_BODY_WGSL: &str = r#"
+@group(0) @binding(0) var<uniform> dat: DatParams;
+@group(0) @binding(1) var<storage, read> pair_counts: array<u32>;
+@group(0) @binding(2) var<storage, read> edges: array<vec2<u32>>;
+@group(0) @binding(3) var<storage, read> ee_pairs: array<vec2<u32>>;
+@group(0) @binding(4) var<storage, read_write> candidate: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> update_in: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> frac_u32: array<atomic<u32>>;
+
+fn clip_vertex(v_idx: u32, p: vec3<f32>, dp: vec3<f32>, n: vec3<f32>, plane: vec3<f32>, eps: f32) {
+    let t = plane_truncation_t(p, dp, n, plane, dat.gamma, eps);
+    if (t < 1.0) {
+        atomicMin(&frac_u32[v_idx], bitcast<u32>(t));
+    }
+}
 
 @compute @workgroup_size(64)
 fn dat_ee_truncate(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -2008,6 +2231,18 @@ fn dat_ee_truncate(@builtin(global_invocation_id) gid: vec3<u32>) {
     clip_vertex(eb.x, c, dc, -n, plane, eps);
     clip_vertex(eb.y, d, dd, -n, plane, eps);
 }
+"#;
+
+/// Pass-group module `dat_apply` (7 storage buffers <= 8).
+const NEURAL_CLOTH_DAT_APPLY_BODY_WGSL: &str = r#"
+@group(0) @binding(0) var<uniform> dat: DatParams;
+@group(0) @binding(1) var<storage, read_write> candidate: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> update_in: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> raw_grad: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> last_grad: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> last_update: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> frac_u32: array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read> snapshot: array<QueryVertex>;
 
 fn motion_budget(offset: vec3<f32>, delta: vec3<f32>) -> f32 {
     let radius = dat.safe_radius;
@@ -2046,6 +2281,15 @@ fn dat_apply_and_accept(@builtin(global_invocation_id) gid: vec3<u32>) {
     last_grad[i] = raw_grad[i];
     last_update[i] = vec4<f32>(prop - cur.xyz, 0.0);
 }
+"#;
+
+/// Pass-group module `dat_finish` (4 storage buffers <= 8).
+const NEURAL_CLOTH_DAT_FINISH_BODY_WGSL: &str = r#"
+@group(0) @binding(0) var<uniform> dat: DatParams;
+@group(0) @binding(1) var<storage, read_write> pos_curr: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> vel_curr: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> candidate: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> log_scale: array<vec4<f32>>;
 
 @compute @workgroup_size(1)
 fn dat_commit_scale() {
@@ -2062,6 +2306,18 @@ fn finish_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     pos_curr[i] = vec4<f32>(next.xyz, prev.w);
     vel_curr[i] = vec4<f32>(v_new, vel_curr[i].w);
 }
+"#;
+
+/// Pass-group module `dat_rigid` (7 storage buffers <= 8).
+const NEURAL_CLOTH_DAT_RIGID_BODY_WGSL: &str = r#"
+@group(0) @binding(0) var<uniform> rp: RigidParams;
+@group(0) @binding(1) var<storage, read_write> pos_curr: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> vel_curr: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> candidate: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> update_in: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> bodies: array<RigidBody>;
+@group(0) @binding(6) var<storage, read_write> rigid_acc: array<atomic<i32>>;
+@group(0) @binding(7) var<storage, read_write> grad_acc: array<atomic<u32>>;
 
 const FORCE_SCALE: f32 = 1024.0;
 const GRAD_FIX_LIMIT_R: f32 = 16777216.0;
@@ -2247,6 +2503,131 @@ fn rigid_integrate(@builtin(global_invocation_id) gid: vec3<u32>) {
     bodies[bi] = b;
 }
 "#;
+
+/// Backward-compatible public WGSL constant referencing the shared Planar-DAT/rigid header.
+///
+/// All 11 Planar-DAT/rigid compute entry points are partitioned into 5 compact pass-group
+/// modules via [`neural_cloth_pass_wgsl_modules`] (`<= 8` storage buffers per shader stage).
+pub const NEURAL_CLOTH_PLANAR_DAT_WGSL: &str = NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL;
+
+/// Returns all 24 Neural Cloth compute WGSL modules `(label, wgsl_source, entry_points)`.
+///
+/// Every module declares at most [`NEURAL_CLOTH_MAX_STORAGE_BUFFERS_PER_STAGE`] (`8`) storage
+/// buffers and at most `1` storage texture so every pipeline validates and executes under strict
+/// WebGPU `wgpu::Limits::default()` (`max_storage_buffers_per_shader_stage == 8`, `Features::empty()`).
+#[must_use]
+pub fn neural_cloth_pass_wgsl_modules() -> Vec<(&'static str, String, &'static [&'static str])> {
+    vec![
+        (
+            "neural_cloth_grad_prepare_step",
+            format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_PREPARE_STEP_BODY_WGSL}"),
+            &["prepare_step"],
+        ),
+        (
+            "neural_cloth_grad_vertex_resolve",
+            format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_VERTEX_RESOLVE_BODY_WGSL}"),
+            &["vertex_grad_sdf", "grad_resolve"],
+        ),
+        (
+            "neural_cloth_grad_elastic",
+            format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_ELASTIC_BODY_WGSL}"),
+            &["cloth_elastic_grad"],
+        ),
+        (
+            "neural_cloth_grad_bp_clear_extent",
+            format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_BP_CLEAR_EXTENT_BODY_WGSL}"),
+            &["bp_clear_vt", "bp_clear_ee", "bp_extent_faces", "bp_extent_edges"],
+        ),
+        (
+            "neural_cloth_grad_bp_count_scatter",
+            format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_BP_COUNT_SCATTER_BODY_WGSL}"),
+            &["bp_count_faces", "bp_count_edges", "bp_scatter_faces", "bp_scatter_edges"],
+        ),
+        (
+            "neural_cloth_grad_bp_query_vt",
+            format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_BP_QUERY_VT_BODY_WGSL}"),
+            &["bp_query_vt", "bp_rebuild_vt"],
+        ),
+        (
+            "neural_cloth_grad_bp_query_ee",
+            format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_BP_QUERY_EE_BODY_WGSL}"),
+            &["bp_query_ee", "bp_rebuild_ee"],
+        ),
+        (
+            "neural_cloth_grad_contact",
+            format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_CONTACT_BODY_WGSL}"),
+            &["cloth_vt_contact_grad", "cloth_ee_contact_grad"],
+        ),
+        (
+            "neural_cloth_vcycle_reduce",
+            format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_REDUCE_BODY_WGSL}"),
+            &["nedo_reduce"],
+        ),
+        (
+            "neural_cloth_vcycle_encode",
+            format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_ENCODE_BODY_WGSL}"),
+            &["nedo_encode"],
+        ),
+        (
+            "neural_cloth_vcycle_coarse_xfer",
+            format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_COARSE_XFER_BODY_WGSL}"),
+            &["nedo_restrict", "nedo_prolong"],
+        ),
+        (
+            "neural_cloth_vcycle_coarse_solve",
+            format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_COARSE_SOLVE_BODY_WGSL}"),
+            &["nedo_coarse1", "nedo_coarse2"],
+        ),
+        (
+            "neural_cloth_vcycle_super_xfer",
+            format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_SUPER_XFER_BODY_WGSL}"),
+            &["super_clear", "super_restrict", "super_prolong"],
+        ),
+        (
+            "neural_cloth_vcycle_super_hops",
+            format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_SUPER_HOPS_BODY_WGSL}"),
+            &["super_hop1", "super_hop2"],
+        ),
+        (
+            "neural_cloth_vcycle_update",
+            format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_UPDATE_BODY_WGSL}"),
+            &["nedo_update"],
+        ),
+        (
+            "neural_cloth_vcycle_finish",
+            format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_FINISH_BODY_WGSL}"),
+            &["nedo_finish"],
+        ),
+        (
+            "neural_cloth_dat_init_vt",
+            format!("{NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL}\n{NEURAL_CLOTH_DAT_INIT_VT_BODY_WGSL}"),
+            &["dat_init", "dat_vt_truncate"],
+        ),
+        (
+            "neural_cloth_dat_ee",
+            format!("{NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL}\n{NEURAL_CLOTH_DAT_EE_BODY_WGSL}"),
+            &["dat_ee_truncate"],
+        ),
+        (
+            "neural_cloth_dat_apply",
+            format!("{NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL}\n{NEURAL_CLOTH_DAT_APPLY_BODY_WGSL}"),
+            &["dat_apply_pred", "dat_apply_and_accept"],
+        ),
+        (
+            "neural_cloth_dat_finish",
+            format!("{NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL}\n{NEURAL_CLOTH_DAT_FINISH_BODY_WGSL}"),
+            &["dat_commit_scale", "finish_step"],
+        ),
+        (
+            "neural_cloth_dat_rigid",
+            format!("{NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL}\n{NEURAL_CLOTH_DAT_RIGID_BODY_WGSL}"),
+            &["rigid_clear_forces", "rigid_contact_couple", "rigid_project_sdf", "rigid_integrate"],
+        ),
+        ("neural_cloth_bp_support", NEURAL_CLOTH_BP_SUPPORT_WGSL.to_string(), &["scan_blocks", "scan_add", "bp_check", "build_indirect"]),
+        ("gpu_mesh_to_sdf", GPU_MESH_TO_SDF_WGSL.to_string(), &["bake_mesh_sdf"]),
+        ("gpu_cage_upsample", GPU_CAGE_UPSAMPLE_WGSL.to_string(), &["upsample_render_mesh", "upsample_gaussian_splats"]),
+    ]
+}
 
 /// WGSL shader 4: GPU Mesh-to-3D-Voxel-SDF Baker (`64^3 rgba16float` 3D texture) using exact
 /// Ericson `closest_pt_tri` + generalized solid-angle winding number `tri_solid_angle`.
@@ -4103,21 +4484,36 @@ impl NeuralClothGpuSolver {
             wgpu::BufferUsages::empty(),
         );
 
-        let m_grad = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("neural_cloth_grad"),
-            source: wgpu::ShaderSource::Wgsl(NEURAL_CLOTH_GRAD_WGSL.into()),
-        });
+        let make_mod = |label: &str, src: String| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(src.into()),
+            })
+        };
+        let m_grad_prepare_step = make_mod("neural_cloth_grad_prepare_step", format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_PREPARE_STEP_BODY_WGSL}"));
+        let m_grad_vertex_resolve = make_mod("neural_cloth_grad_vertex_resolve", format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_VERTEX_RESOLVE_BODY_WGSL}"));
+        let m_grad_elastic = make_mod("neural_cloth_grad_elastic", format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_ELASTIC_BODY_WGSL}"));
+        let m_grad_bp_clear_extent = make_mod("neural_cloth_grad_bp_clear_extent", format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_BP_CLEAR_EXTENT_BODY_WGSL}"));
+        let m_grad_bp_count_scatter = make_mod("neural_cloth_grad_bp_count_scatter", format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_BP_COUNT_SCATTER_BODY_WGSL}"));
+        let m_grad_bp_query_vt = make_mod("neural_cloth_grad_bp_query_vt", format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_BP_QUERY_VT_BODY_WGSL}"));
+        let m_grad_bp_query_ee = make_mod("neural_cloth_grad_bp_query_ee", format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_BP_QUERY_EE_BODY_WGSL}"));
+        let m_grad_contact = make_mod("neural_cloth_grad_contact", format!("{NEURAL_CLOTH_GRAD_COMMON_WGSL}\n{NEURAL_CLOTH_GRAD_CONTACT_BODY_WGSL}"));
+        let m_vcycle_reduce = make_mod("neural_cloth_vcycle_reduce", format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_REDUCE_BODY_WGSL}"));
+        let m_vcycle_encode = make_mod("neural_cloth_vcycle_encode", format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_ENCODE_BODY_WGSL}"));
+        let m_vcycle_coarse_xfer = make_mod("neural_cloth_vcycle_coarse_xfer", format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_COARSE_XFER_BODY_WGSL}"));
+        let m_vcycle_coarse_solve = make_mod("neural_cloth_vcycle_coarse_solve", format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_COARSE_SOLVE_BODY_WGSL}"));
+        let m_vcycle_super_xfer = make_mod("neural_cloth_vcycle_super_xfer", format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_SUPER_XFER_BODY_WGSL}"));
+        let m_vcycle_super_hops = make_mod("neural_cloth_vcycle_super_hops", format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_SUPER_HOPS_BODY_WGSL}"));
+        let m_vcycle_update = make_mod("neural_cloth_vcycle_update", format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_UPDATE_BODY_WGSL}"));
+        let m_vcycle_finish = make_mod("neural_cloth_vcycle_finish", format!("{NEURAL_CLOTH_VCYCLE_COMMON_WGSL}\n{NEURAL_CLOTH_VCYCLE_FINISH_BODY_WGSL}"));
+        let m_dat_init_vt = make_mod("neural_cloth_dat_init_vt", format!("{NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL}\n{NEURAL_CLOTH_DAT_INIT_VT_BODY_WGSL}"));
+        let m_dat_ee = make_mod("neural_cloth_dat_ee", format!("{NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL}\n{NEURAL_CLOTH_DAT_EE_BODY_WGSL}"));
+        let m_dat_apply = make_mod("neural_cloth_dat_apply", format!("{NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL}\n{NEURAL_CLOTH_DAT_APPLY_BODY_WGSL}"));
+        let m_dat_finish = make_mod("neural_cloth_dat_finish", format!("{NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL}\n{NEURAL_CLOTH_DAT_FINISH_BODY_WGSL}"));
+        let m_dat_rigid = make_mod("neural_cloth_dat_rigid", format!("{NEURAL_CLOTH_PLANAR_DAT_COMMON_WGSL}\n{NEURAL_CLOTH_DAT_RIGID_BODY_WGSL}"));
         let m_bp = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("neural_cloth_bp_support"),
             source: wgpu::ShaderSource::Wgsl(NEURAL_CLOTH_BP_SUPPORT_WGSL.into()),
-        });
-        let m_vcycle = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("neural_cloth_vcycle"),
-            source: wgpu::ShaderSource::Wgsl(NEURAL_CLOTH_VCYCLE_WGSL.into()),
-        });
-        let m_dat = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("neural_cloth_planar_dat"),
-            source: wgpu::ShaderSource::Wgsl(NEURAL_CLOTH_PLANAR_DAT_WGSL.into()),
         });
         let mesh_to_sdf_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gpu_mesh_to_sdf"),
@@ -4130,114 +4526,58 @@ impl NeuralClothGpuSolver {
 
         let prepare = mk_stage(
             device,
-            &m_grad,
+            &m_grad_prepare_step,
             "prepare_step",
-            &[
-                &[(0, &sim_uniform_buf)],
-                &[
-                    (0, &pos_curr_buf),
-                    (1, &vel_curr_buf),
-                    (2, &inertial_buf),
-                    (3, &candidate_buf),
-                    (5, &update_out_buf),
-                ],
-                &[],
-                &[(0, &cap_set_buf), (1, &pin_targets_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &cap_set_buf), (2, &pos_curr_buf), (3, &vel_curr_buf), (4, &inertial_buf), (5, &candidate_buf), (6, &update_out_buf), (7, &pin_targets_buf)]],
         );
         let vertex_grad = mk_stage(
             device,
-            &m_grad,
+            &m_grad_vertex_resolve,
             "vertex_grad_sdf",
-            &[
-                &[(0, &sim_uniform_buf), (7, &rest_pos_buf)],
-                &[
-                    (0, &pos_curr_buf),
-                    (1, &vel_curr_buf),
-                    (2, &inertial_buf),
-                    (3, &candidate_buf),
-                    (4, &grad_buf),
-                    (6, &grad_acc_buf),
-                ],
-                &[],
-                &[(0, &cap_set_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &cap_set_buf), (2, &rest_pos_buf), (3, &pos_curr_buf), (4, &vel_curr_buf), (5, &inertial_buf), (6, &candidate_buf), (7, &grad_buf), (8, &grad_acc_buf)]],
         );
         let elastic_grad = mk_stage(
             device,
-            &m_grad,
+            &m_grad_elastic,
             "cloth_elastic_grad",
-            &[
-                &[
-                    (0, &sim_uniform_buf),
-                    (1, &faces_buf),
-                    (2, &dm_buf),
-                    (3, &area_buf),
-                    (4, &hinges_buf),
-                    (5, &hinge_w_buf),
-                ],
-                &[(1, &vel_curr_buf), (3, &candidate_buf), (6, &grad_acc_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &faces_buf), (2, &dm_buf), (3, &area_buf), (4, &hinges_buf), (5, &hinge_w_buf), (6, &vel_curr_buf), (7, &candidate_buf), (8, &grad_acc_buf)]],
         );
         let vt_contact_grad = mk_stage(
             device,
-            &m_grad,
+            &m_grad_contact,
             "cloth_vt_contact_grad",
-            &[
-                &[(0, &sim_uniform_buf), (1, &faces_buf)],
-                &[(0, &pos_curr_buf), (3, &candidate_buf), (6, &grad_acc_buf)],
-                &[(2, &vt_pairs_buf), (3, &pair_counts_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &faces_buf), (3, &pos_curr_buf), (4, &candidate_buf), (5, &grad_acc_buf), (6, &vt_pairs_buf), (7, &pair_counts_buf)]],
         );
         let ee_contact_grad = mk_stage(
             device,
-            &m_grad,
+            &m_grad_contact,
             "cloth_ee_contact_grad",
-            &[
-                &[(0, &sim_uniform_buf), (6, &edges_buf)],
-                &[(0, &pos_curr_buf), (3, &candidate_buf), (6, &grad_acc_buf)],
-                &[(3, &pair_counts_buf), (4, &ee_pairs_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (2, &edges_buf), (3, &pos_curr_buf), (4, &candidate_buf), (5, &grad_acc_buf), (7, &pair_counts_buf), (8, &ee_pairs_buf)]],
         );
         let grad_resolve = mk_stage(
             device,
-            &m_grad,
+            &m_grad_vertex_resolve,
             "grad_resolve",
-            &[
-                &[(0, &sim_uniform_buf)],
-                &[(4, &grad_buf), (6, &grad_acc_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (7, &grad_buf), (8, &grad_acc_buf)]],
         );
 
         let bp_clear = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_clear_extent,
             "bp_clear_vt",
-            &[
-                &[(0, &sim_uniform_buf)],
-                &[(3, &candidate_buf), (7, &snapshot_buf)],
-                &[(0, &vt_table_buf), (3, &pair_counts_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (3, &candidate_buf), (4, &snapshot_buf), (5, &vt_table_buf), (6, &pair_counts_buf)]],
         );
         let bp_extent = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_clear_extent,
             "bp_extent_faces",
-            &[
-                &[(0, &sim_uniform_buf), (1, &faces_buf)],
-                &[(3, &candidate_buf)],
-                &[(0, &vt_table_buf), (5, &vt_elems_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &faces_buf), (3, &candidate_buf), (5, &vt_table_buf), (7, &vt_elems_buf)]],
         );
         let bp_count = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_count_scatter,
             "bp_count_faces",
-            &[
-                &[(0, &sim_uniform_buf)],
-                &[],
-                &[(0, &vt_table_buf), (5, &vt_elems_buf), (6, &vt_rank_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &vt_table_buf), (3, &vt_elems_buf), (4, &vt_rank_buf)]],
         );
         let bp_scan = mk_stage(
             device,
@@ -4253,64 +4593,33 @@ impl NeuralClothGpuSolver {
         );
         let bp_scatter = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_count_scatter,
             "bp_scatter_faces",
-            &[
-                &[(0, &sim_uniform_buf)],
-                &[],
-                &[
-                    (0, &vt_table_buf),
-                    (1, &vt_cells_buf),
-                    (5, &vt_elems_buf),
-                    (6, &vt_rank_buf),
-                ],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &vt_table_buf), (2, &vt_cells_buf), (3, &vt_elems_buf), (4, &vt_rank_buf)]],
         );
         let bp_query = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_query_vt,
             "bp_query_vt",
-            &[
-                &[(0, &sim_uniform_buf), (1, &faces_buf), (8, &graph_buf)],
-                &[(7, &snapshot_buf)],
-                &[
-                    (0, &vt_table_buf),
-                    (1, &vt_cells_buf),
-                    (2, &vt_pairs_buf),
-                    (3, &pair_counts_buf),
-                    (7, &vt_q_buf),
-                ],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &faces_buf), (2, &graph_buf), (3, &snapshot_buf), (4, &vt_table_buf), (5, &vt_cells_buf), (6, &vt_pairs_buf), (7, &pair_counts_buf), (8, &vt_q_buf)]],
         );
         let bp_clear_ee = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_clear_extent,
             "bp_clear_ee",
-            &[
-                &[(0, &sim_uniform_buf)],
-                &[],
-                &[(0, &ee_table_buf), (3, &pair_counts_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (5, &ee_table_buf), (6, &pair_counts_buf)]],
         );
         let bp_extent_ee = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_clear_extent,
             "bp_extent_edges",
-            &[
-                &[(0, &sim_uniform_buf), (6, &edges_buf)],
-                &[(3, &candidate_buf)],
-                &[(0, &ee_table_buf), (5, &ee_elems_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (2, &edges_buf), (3, &candidate_buf), (5, &ee_table_buf), (7, &ee_elems_buf)]],
         );
         let bp_count_ee = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_count_scatter,
             "bp_count_edges",
-            &[
-                &[(0, &sim_uniform_buf)],
-                &[],
-                &[(0, &ee_table_buf), (5, &ee_elems_buf), (6, &ee_rank_buf)],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &ee_table_buf), (3, &ee_elems_buf), (4, &ee_rank_buf)]],
         );
         let bp_scan_ee = mk_stage(
             device,
@@ -4326,34 +4635,15 @@ impl NeuralClothGpuSolver {
         );
         let bp_scatter_ee = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_count_scatter,
             "bp_scatter_edges",
-            &[
-                &[(0, &sim_uniform_buf)],
-                &[],
-                &[
-                    (0, &ee_table_buf),
-                    (1, &ee_cells_buf),
-                    (5, &ee_elems_buf),
-                    (6, &ee_rank_buf),
-                ],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &ee_table_buf), (2, &ee_cells_buf), (3, &ee_elems_buf), (4, &ee_rank_buf)]],
         );
         let bp_query_ee = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_query_ee,
             "bp_query_ee",
-            &[
-                &[(0, &sim_uniform_buf), (6, &edges_buf), (8, &graph_buf)],
-                &[(7, &snapshot_buf)],
-                &[
-                    (0, &ee_table_buf),
-                    (1, &ee_cells_buf),
-                    (3, &pair_counts_buf),
-                    (4, &ee_pairs_buf),
-                    (7, &ee_q_buf),
-                ],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &edges_buf), (2, &graph_buf), (3, &snapshot_buf), (4, &ee_table_buf), (5, &ee_cells_buf), (6, &ee_pairs_buf), (7, &pair_counts_buf), (8, &ee_q_buf)]],
         );
         let bp_check = mk_stage(
             device,
@@ -4381,19 +4671,9 @@ impl NeuralClothGpuSolver {
         );
         let bp_rebuild = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_query_vt,
             "bp_rebuild_vt",
-            &[
-                &[(0, &sim_uniform_buf), (1, &faces_buf), (8, &graph_buf)],
-                &[(7, &snapshot_buf)],
-                &[
-                    (0, &vt_table_buf),
-                    (1, &vt_cells_buf),
-                    (2, &vt_pairs_buf),
-                    (3, &pair_counts_buf),
-                    (7, &vt_q_buf),
-                ],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &faces_buf), (2, &graph_buf), (3, &snapshot_buf), (4, &vt_table_buf), (5, &vt_cells_buf), (6, &vt_pairs_buf), (7, &pair_counts_buf), (8, &vt_q_buf)]],
         );
         let bp_rebuild_scan_ee = mk_stage(
             device,
@@ -4409,19 +4689,9 @@ impl NeuralClothGpuSolver {
         );
         let bp_rebuild_ee = mk_stage(
             device,
-            &m_grad,
+            &m_grad_bp_query_ee,
             "bp_rebuild_ee",
-            &[
-                &[(0, &sim_uniform_buf), (6, &edges_buf), (8, &graph_buf)],
-                &[(7, &snapshot_buf)],
-                &[
-                    (0, &ee_table_buf),
-                    (1, &ee_cells_buf),
-                    (3, &pair_counts_buf),
-                    (4, &ee_pairs_buf),
-                    (7, &ee_q_buf),
-                ],
-            ],
+            &[&[(0, &sim_uniform_buf), (1, &edges_buf), (2, &graph_buf), (3, &snapshot_buf), (4, &ee_table_buf), (5, &ee_cells_buf), (6, &ee_pairs_buf), (7, &pair_counts_buf), (8, &ee_q_buf)]],
         );
         let build_indirect = mk_stage(
             device,
@@ -4439,311 +4709,150 @@ impl NeuralClothGpuSolver {
         // Tiny-NeDO v3 3-level V-cycle stages
         let nedo_reduce = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_reduce,
             "nedo_reduce",
-            &[
-                &[(0, &nedo_uniform_buf)],
-                &[(0, &grad_buf), (1, &raw_grad_buf)],
-                &[
-                    (0, &reduce_stats_buf),
-                    (4, &pool_acc_buf),
-                    (5, &coarse_acc_buf),
-                ],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &grad_buf), (2, &raw_grad_buf), (3, &reduce_stats_buf), (4, &pool_acc_buf), (5, &coarse_acc_buf)]],
         );
         let nedo_encode = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_encode,
             "nedo_encode",
-            &[
-                &[(0, &nedo_uniform_buf), (1, &weights_buf)],
-                &[
-                    (1, &raw_grad_buf),
-                    (2, &last_grad_buf),
-                    (3, &last_update_buf),
-                    (4, &log_scale_buf),
-                ],
-                &[(0, &reduce_stats_buf), (1, &h0_buf), (2, &v_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &weights_buf), (2, &raw_grad_buf), (3, &last_grad_buf), (4, &last_update_buf), (5, &log_scale_buf), (6, &reduce_stats_buf), (7, &h0_buf), (8, &v_buf)]],
         );
         let nedo_restrict = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_coarse_xfer,
             "nedo_restrict",
-            &[
-                &[(0, &nedo_uniform_buf), (4, &cluster_id_buf)],
-                &[],
-                &[(2, &v_buf), (5, &coarse_acc_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &cluster_id_buf), (3, &v_buf), (4, &coarse_acc_buf)]],
         );
         let nedo_coarse1 = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_coarse_solve,
             "nedo_coarse1",
-            &[
-                &[
-                    (0, &nedo_uniform_buf),
-                    (1, &weights_buf),
-                    (5, &cluster_inv_buf),
-                    (6, &coarse_row_buf),
-                    (7, &coarse_nbr_buf),
-                ],
-                &[],
-                &[(5, &coarse_acc_buf), (6, &coarse_h_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &weights_buf), (2, &cluster_inv_buf), (3, &coarse_row_buf), (4, &coarse_nbr_buf), (5, &coarse_acc_buf), (6, &coarse_h_buf)]],
         );
         let super_clear = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_super_xfer,
             "super_clear",
-            &[&[(0, &nedo_uniform_buf)], &[], &[(8, &super_acc_buf)]],
+            &[&[(0, &nedo_uniform_buf), (3, &super_acc_buf)]],
         );
         let super_restrict = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_super_xfer,
             "super_restrict",
-            &[
-                &[(0, &nedo_uniform_buf)],
-                &[(6, &super_id_buf)],
-                &[(6, &coarse_h_buf), (8, &super_acc_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &super_id_buf), (2, &coarse_h_buf), (3, &super_acc_buf)]],
         );
         let super_hop1 = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_super_hops,
             "super_hop1",
-            &[
-                &[(0, &nedo_uniform_buf), (1, &weights_buf)],
-                &[
-                    (7, &super_inv_buf),
-                    (8, &super_row_buf),
-                    (9, &super_nbr_buf),
-                ],
-                &[(8, &super_acc_buf), (9, &super_h_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &weights_buf), (2, &super_inv_buf), (3, &super_row_buf), (4, &super_nbr_buf), (5, &super_acc_buf), (6, &super_h_buf)]],
         );
         let super_hop2 = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_super_hops,
             "super_hop2",
-            &[
-                &[(0, &nedo_uniform_buf), (1, &weights_buf)],
-                &[(8, &super_row_buf), (9, &super_nbr_buf)],
-                &[(9, &super_h_buf), (10, &super_out_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &weights_buf), (3, &super_row_buf), (4, &super_nbr_buf), (6, &super_h_buf), (7, &super_out_buf)]],
         );
         let super_prolong = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_super_xfer,
             "super_prolong",
-            &[
-                &[(0, &nedo_uniform_buf)],
-                &[(6, &super_id_buf)],
-                &[(6, &coarse_h_buf), (10, &super_out_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &super_id_buf), (2, &coarse_h_buf), (4, &super_out_buf)]],
         );
         let nedo_coarse2 = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_coarse_solve,
             "nedo_coarse2",
-            &[
-                &[
-                    (0, &nedo_uniform_buf),
-                    (1, &weights_buf),
-                    (6, &coarse_row_buf),
-                    (7, &coarse_nbr_buf),
-                ],
-                &[],
-                &[(6, &coarse_h_buf), (7, &coarse_out_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &weights_buf), (3, &coarse_row_buf), (4, &coarse_nbr_buf), (6, &coarse_h_buf), (7, &coarse_out_buf)]],
         );
         let nedo_prolong = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_coarse_xfer,
             "nedo_prolong",
-            &[
-                &[(0, &nedo_uniform_buf), (4, &cluster_id_buf)],
-                &[],
-                &[(1, &h0_buf), (7, &coarse_out_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &cluster_id_buf), (2, &h0_buf), (5, &coarse_out_buf)]],
         );
         let nedo_update = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_update,
             "nedo_update",
-            &[
-                &[
-                    (0, &nedo_uniform_buf),
-                    (1, &weights_buf),
-                    (2, &csr_row_buf),
-                    (3, &csr_nbr_buf),
-                ],
-                &[],
-                &[(1, &h0_buf), (2, &v_buf), (3, &dir_buf), (4, &pool_acc_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &weights_buf), (2, &csr_row_buf), (3, &csr_nbr_buf), (4, &h0_buf), (5, &v_buf), (6, &dir_buf), (7, &pool_acc_buf)]],
         );
         let nedo_finish = mk_stage(
             device,
-            &m_vcycle,
+            &m_vcycle_finish,
             "nedo_finish",
-            &[
-                &[(0, &nedo_uniform_buf), (1, &weights_buf)],
-                &[
-                    (1, &raw_grad_buf),
-                    (4, &log_scale_buf),
-                    (5, &update_out_buf),
-                ],
-                &[(3, &dir_buf), (4, &pool_acc_buf)],
-            ],
+            &[&[(0, &nedo_uniform_buf), (1, &weights_buf), (2, &raw_grad_buf), (3, &log_scale_buf), (4, &update_out_buf), (5, &dir_buf), (6, &pool_acc_buf)]],
         );
 
         // Planar-DAT & Rigid Coupling stages
         let dat_init = mk_stage(
             device,
-            &m_dat,
+            &m_dat_init_vt,
             "dat_init",
-            &[
-                &[(0, &dat_uniform_buf), (6, &cap_set_buf)],
-                &[
-                    (0, &pos_curr_buf),
-                    (2, &candidate_buf),
-                    (3, &update_out_buf),
-                    (8, &frac_u32_buf),
-                    (9, &snapshot_buf),
-                ],
-            ],
+            &[&[(0, &dat_uniform_buf), (1, &cap_set_buf), (5, &pos_curr_buf), (6, &candidate_buf), (7, &update_out_buf), (8, &frac_u32_buf), (9, &snapshot_buf)]],
         );
         let dat_vt_trunc = mk_stage(
             device,
-            &m_dat,
+            &m_dat_init_vt,
             "dat_vt_truncate",
-            &[
-                &[
-                    (0, &dat_uniform_buf),
-                    (1, &faces_buf),
-                    (2, &vt_pairs_buf),
-                    (3, &pair_counts_buf),
-                ],
-                &[
-                    (2, &candidate_buf),
-                    (3, &update_out_buf),
-                    (8, &frac_u32_buf),
-                ],
-            ],
+            &[&[(0, &dat_uniform_buf), (2, &faces_buf), (3, &vt_pairs_buf), (4, &pair_counts_buf), (6, &candidate_buf), (7, &update_out_buf), (8, &frac_u32_buf)]],
         );
         let dat_ee_trunc = mk_stage(
             device,
-            &m_dat,
+            &m_dat_ee,
             "dat_ee_truncate",
-            &[
-                &[
-                    (0, &dat_uniform_buf),
-                    (3, &pair_counts_buf),
-                    (4, &edges_buf),
-                    (5, &ee_pairs_buf),
-                ],
-                &[
-                    (2, &candidate_buf),
-                    (3, &update_out_buf),
-                    (8, &frac_u32_buf),
-                ],
-            ],
+            &[&[(0, &dat_uniform_buf), (1, &pair_counts_buf), (2, &edges_buf), (3, &ee_pairs_buf), (4, &candidate_buf), (5, &update_out_buf), (6, &frac_u32_buf)]],
         );
         let dat_apply_pred = mk_stage(
             device,
-            &m_dat,
+            &m_dat_apply,
             "dat_apply_pred",
-            &[
-                &[(0, &dat_uniform_buf)],
-                &[
-                    (2, &candidate_buf),
-                    (3, &update_out_buf),
-                    (8, &frac_u32_buf),
-                    (9, &snapshot_buf),
-                ],
-            ],
+            &[&[(0, &dat_uniform_buf), (1, &candidate_buf), (2, &update_out_buf), (6, &frac_u32_buf), (7, &snapshot_buf)]],
         );
         let dat_apply = mk_stage(
             device,
-            &m_dat,
+            &m_dat_apply,
             "dat_apply_and_accept",
-            &[
-                &[(0, &dat_uniform_buf)],
-                &[
-                    (2, &candidate_buf),
-                    (3, &update_out_buf),
-                    (4, &raw_grad_buf),
-                    (5, &last_grad_buf),
-                    (6, &last_update_buf),
-                    (8, &frac_u32_buf),
-                    (9, &snapshot_buf),
-                ],
-            ],
+            &[&[(0, &dat_uniform_buf), (1, &candidate_buf), (2, &update_out_buf), (3, &raw_grad_buf), (4, &last_grad_buf), (5, &last_update_buf), (6, &frac_u32_buf), (7, &snapshot_buf)]],
         );
         let dat_commit_scale = mk_stage(
             device,
-            &m_dat,
+            &m_dat_finish,
             "dat_commit_scale",
-            &[&[], &[(7, &log_scale_buf)]],
+            &[&[(4, &log_scale_buf)]],
         );
         let finish_step = mk_stage(
             device,
-            &m_dat,
+            &m_dat_finish,
             "finish_step",
-            &[
-                &[(0, &dat_uniform_buf)],
-                &[(0, &pos_curr_buf), (1, &vel_curr_buf), (2, &candidate_buf)],
-            ],
+            &[&[(0, &dat_uniform_buf), (1, &pos_curr_buf), (2, &vel_curr_buf), (3, &candidate_buf)]],
         );
 
         let rigid_clear = mk_stage(
             device,
-            &m_dat,
+            &m_dat_rigid,
             "rigid_clear_forces",
-            &[&[], &[], &[(0, &rigid_uniform_buf), (2, &rigid_acc_buf)]],
+            &[&[(0, &rigid_uniform_buf), (6, &rigid_acc_buf)]],
         );
         let rigid_couple = mk_stage(
             device,
-            &m_dat,
+            &m_dat_rigid,
             "rigid_contact_couple",
-            &[
-                &[],
-                &[(0, &pos_curr_buf), (2, &candidate_buf)],
-                &[
-                    (0, &rigid_uniform_buf),
-                    (1, &bodies_buf),
-                    (2, &rigid_acc_buf),
-                    (3, &grad_acc_buf),
-                ],
-            ],
+            &[&[(0, &rigid_uniform_buf), (1, &pos_curr_buf), (3, &candidate_buf), (5, &bodies_buf), (6, &rigid_acc_buf), (7, &grad_acc_buf)]],
         );
         let rigid_project = mk_stage(
             device,
-            &m_dat,
+            &m_dat_rigid,
             "rigid_project_sdf",
-            &[
-                &[],
-                &[
-                    (1, &vel_curr_buf),
-                    (2, &candidate_buf),
-                    (3, &update_out_buf),
-                ],
-                &[(0, &rigid_uniform_buf), (1, &bodies_buf)],
-            ],
+            &[&[(0, &rigid_uniform_buf), (2, &vel_curr_buf), (3, &candidate_buf), (4, &update_out_buf), (5, &bodies_buf)]],
         );
         let rigid_integrate = mk_stage(
             device,
-            &m_dat,
+            &m_dat_rigid,
             "rigid_integrate",
-            &[
-                &[],
-                &[],
-                &[
-                    (0, &rigid_uniform_buf),
-                    (1, &bodies_buf),
-                    (2, &rigid_acc_buf),
-                ],
-            ],
+            &[&[(0, &rigid_uniform_buf), (5, &bodies_buf), (6, &rigid_acc_buf)]],
         );
 
         let mesh_to_sdf_pipeline = mk_cp(device, &mesh_to_sdf_module, "bake_mesh_sdf");
@@ -5543,8 +5652,147 @@ mod tests {
         assert!(topo.num_hinges > 0);
 
         let solver = NeuralClothGpuSolver::new(device, queue, &topo, None, &[])
-            .expect("All 5+ WGSL modules & wgpu 30 compute pipelines must compile cleanly");
+            .expect("All 24 WGSL modules & wgpu 30 compute pipelines must compile cleanly");
         assert_eq!(solver.num_verts, 81);
+    }
+
+    #[test]
+    fn neural_cloth_validates_and_steps_under_strict_webgpu_default_limits() {
+        let limits = wgpu::Limits::default();
+        assert_eq!(
+            limits.max_storage_buffers_per_shader_stage, 8,
+            "WebGPU core default max_storage_buffers_per_shader_stage must be 8"
+        );
+        assert_eq!(
+            limits.max_storage_textures_per_shader_stage, 4,
+            "WebGPU core default max_storage_textures_per_shader_stage must be 4"
+        );
+
+        let modules = neural_cloth_pass_wgsl_modules();
+        assert_eq!(modules.len(), 24, "expected all 24 Neural Cloth WGSL modules");
+
+        let mut max_storage_bufs = 0usize;
+        let mut max_storage_tex = 0usize;
+        let mut total_entries = 0usize;
+        for (label, src, entries) in &modules {
+            let s_bufs = src.matches("var<storage,").count();
+            let s_tex = src.matches("texture_storage_").count();
+            max_storage_bufs = max_storage_bufs.max(s_bufs);
+            max_storage_tex = max_storage_tex.max(s_tex);
+            assert!(
+                s_bufs <= limits.max_storage_buffers_per_shader_stage as usize,
+                "WGSL module `{label}` declares {s_bufs} storage buffers (> {})",
+                limits.max_storage_buffers_per_shader_stage
+            );
+            assert!(
+                s_tex <= limits.max_storage_textures_per_shader_stage as usize,
+                "WGSL module `{label}` declares {s_tex} storage textures (> {})",
+                limits.max_storage_textures_per_shader_stage
+            );
+            total_entries += entries.len();
+        }
+        assert_eq!(total_entries, 49, "expected all 49 Neural Cloth compute entry points");
+        assert!(max_storage_bufs <= NEURAL_CLOTH_MAX_STORAGE_BUFFERS_PER_STAGE as usize);
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .ok();
+        let Some(adapter) = adapter else {
+            if cfg!(target_os = "macos") {
+                panic!("macOS Metal adapter must be available for strict WebGPU default-limits test");
+            }
+            return;
+        };
+
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("neural_cloth_strict_webgpu_default_limits"),
+            required_features: wgpu::Features::empty(),
+            required_limits: limits,
+            ..Default::default()
+        }))
+        .expect("request_device with strict wgpu::Limits::default() must succeed");
+
+        assert_eq!(device.limits().max_storage_buffers_per_shader_stage, 8);
+        assert_eq!(device.limits().max_storage_textures_per_shader_stage, 4);
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        for (label, src, entries) in &modules {
+            let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(src.as_str().into()),
+            });
+            for entry in *entries {
+                let _pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(entry),
+                    layout: None,
+                    module: &sm,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                });
+            }
+        }
+
+        let topo = NeuralClothMeshTopology::build_grid(
+            11,
+            11,
+            1.2,
+            1.2,
+            Vec3::new(0.0, 0.8, 0.0),
+            true,
+            |i, j| j == 0 && (i == 0 || i == 10),
+        );
+        let rb = NeuralClothRigidBody::sphere(Vec3::new(0.0, 0.4, 0.0), 0.22, 2.0);
+        let solver = NeuralClothGpuSolver::new(&device, &queue, &topo, None, &[rb])
+            .expect("NeuralClothGpuSolver::new must succeed under strict WebGPU Limits::default()");
+
+        let cfg = NeuralClothStepConfig {
+            dt: 1.0 / 60.0,
+            substeps: 2,
+            iterations: 6,
+            gravity: 9.81,
+            floor_y: -0.5,
+            enable_self_contact: true,
+            enable_ee: true,
+            ..Default::default()
+        };
+        for _ in 0..8 {
+            solver
+                .step_gpu(&device, &queue, &cfg)
+                .expect("step_gpu under strict WebGPU Limits::default()");
+        }
+
+        let pos = solver
+            .readback_positions(&device, &queue)
+            .expect("readback_positions");
+        let bodies = solver
+            .readback_rigid_bodies(&device, &queue)
+            .expect("readback_rigid_bodies");
+        assert_eq!(pos.len(), topo.num_verts as usize);
+        assert_eq!(bodies.len(), 1);
+        let all_finite = pos
+            .iter()
+            .all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite())
+            && bodies[0].pos_invm.iter().all(|v| v.is_finite());
+        assert!(
+            all_finite,
+            "all cloth vertices and rigid bodies must remain finite under strict WebGPU limits"
+        );
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "strict wgpu::Limits::default() validation error: {err:?}"
+        );
+        println!(
+            "NeuralCloth strict WebGPU default limits (max_storage_bufs=8, max_storage_tex=4): {} modules (max {max_storage_bufs} bufs, max {max_storage_tex} tex), {total_entries} entry points, VT+EE+rigid step PASS (all_finite=true)",
+            modules.len()
+        );
     }
 
     #[test]
