@@ -2216,6 +2216,109 @@ pub fn unpack_f16_to_f32(packed: &[u16], out: &mut [f32]) {
     }
 }
 
+/// Typed GPU synchronization and readback errors for [`PixSomaFullC64GpuRunner`] staging reads.
+#[derive(Debug, Error)]
+pub enum PixSomaFullC64GpuError {
+    /// `device.poll(wgpu::PollType::wait_indefinitely())` returned an error.
+    #[error("pixsoma_full_c64 device poll failed: {0}")]
+    DevicePoll(#[from] wgpu::PollError),
+    /// `BufferSlice::map_async` failed.
+    #[error("pixsoma_full_c64 map_async failed: {0}")]
+    MapAsync(#[from] wgpu::BufferAsyncError),
+    /// The internal `map_async` completion channel closed before delivering a result.
+    #[error("pixsoma_full_c64 map_async completion channel closed")]
+    ChannelClosed,
+    /// `BufferSlice::get_mapped_range` failed after mapping completed.
+    #[error("pixsoma_full_c64 get_mapped_range failed: {0}")]
+    MappedRange(#[from] wgpu::MapRangeError),
+    /// Mapped buffer size did not match expected element count.
+    #[error(
+        "pixsoma_full_c64 readback buffer layout mismatch: expected {expected_bytes} B, got {actual_bytes} B"
+    )]
+    InvalidReadbackLayout {
+        expected_bytes: usize,
+        actual_bytes: usize,
+    },
+}
+
+/// Complete a `map_async` read with a wgpu-30 Idle-safe unmap guard:
+/// calls `unmap()` **only** when `recv_res` is `Ok(Ok(()))` (buffer is actually mapped),
+/// skipping `unmap()` when `recv_res` is `Ok(Err(_))` or `Err(_)` (already `Idle` in wgpu 30).
+fn complete_mapped_read<T, M>(
+    poll_res: Result<wgpu::PollStatus, wgpu::PollError>,
+    recv_res: Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError>,
+    get_range: impl FnOnce() -> Result<M, wgpu::MapRangeError>,
+    read_fn: impl FnOnce(&M) -> Result<T, PixSomaFullC64GpuError>,
+    unmap: impl FnOnce(),
+) -> Result<T, PixSomaFullC64GpuError> {
+    if let Err(err) = poll_res {
+        if matches!(recv_res, Ok(Ok(()))) {
+            unmap();
+        }
+        return Err(PixSomaFullC64GpuError::DevicePoll(err));
+    }
+    match recv_res {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => return Err(PixSomaFullC64GpuError::MapAsync(err)),
+        Err(_) => return Err(PixSomaFullC64GpuError::ChannelClosed),
+    }
+    let result = match get_range() {
+        Ok(data) => read_fn(&data),
+        Err(err) => Err(PixSomaFullC64GpuError::MappedRange(err)),
+    };
+    unmap();
+    result
+}
+
+/// Alignment-safe `Pod` extraction from a raw byte slice.
+fn read_pod_from_bytes<T: Pod>(
+    bytes: &[u8],
+    expected_len: usize,
+) -> Result<Vec<T>, PixSomaFullC64GpuError> {
+    let expected_bytes = expected_len
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or(PixSomaFullC64GpuError::InvalidReadbackLayout {
+            expected_bytes: usize::MAX,
+            actual_bytes: bytes.len(),
+        })?;
+    if bytes.len() < expected_bytes {
+        return Err(PixSomaFullC64GpuError::InvalidReadbackLayout {
+            expected_bytes,
+            actual_bytes: bytes.len(),
+        });
+    }
+    let mut out = vec![T::zeroed(); expected_len];
+    bytemuck::cast_slice_mut::<T, u8>(&mut out).copy_from_slice(&bytes[..expected_bytes]);
+    Ok(out)
+}
+
+/// Map a `MAP_READ` staging buffer and copy `expected_len` elements of `T: Pod` with a
+/// non-blocking poll-error drain, wgpu-30 Idle-safe unmap guard, and alignment-safe copy.
+pub fn map_buffer_read_pod_checked<T: Pod>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    expected_len: usize,
+) -> Result<Vec<T>, PixSomaFullC64GpuError> {
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+    let recv_res = if poll_res.is_ok() {
+        rx.recv()
+    } else {
+        rx.try_recv().map_err(|_| std::sync::mpsc::RecvError)
+    };
+    complete_mapped_read(
+        poll_res,
+        recv_res,
+        || slice.get_mapped_range(),
+        |view| read_pod_from_bytes::<T>(&view, expected_len),
+        || buffer.unmap(),
+    )
+}
+
 /// Zero-readback GPU runner for the full-width `CT12-B` `PixSoma-Cine v2` (`c = 64, K = 3`) model.
 ///
 /// Memory architecture:
@@ -3428,38 +3531,18 @@ mod tests {
         enc.copy_buffer_to_buffer(runner.current_temporal_buffer(), 0, &rb_temp, 0, rb_temp.size());
         queue.submit(Some(enc.finish()));
 
-        let read_bytes = |buf: &wgpu::Buffer| -> Vec<u8> {
-            let slice = buf.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            });
-            rx.recv().unwrap().unwrap();
-            let view = match slice.get_mapped_range() {
-                Ok(view) => view,
-                Err(err) => {
-                    buf.unmap();
-                    panic!("map staging readback buffer failed: {err}");
-                }
-            };
-            let bytes = view.to_vec();
-            drop(view);
-            buf.unmap();
-            bytes
-        };
-
-        let gpu_hdr_bytes = read_bytes(&rb_hdr);
-        let gpu_delta_bytes = read_bytes(&rb_delta);
-        let gpu_temp_bytes = read_bytes(&rb_temp);
-        let gpu_hdr: &[f32] = bytemuck::cast_slice(&gpu_hdr_bytes);
-        let gpu_delta: &[f32] = bytemuck::cast_slice(&gpu_delta_bytes);
-        let gpu_temp_u16: &[u16] = bytemuck::cast_slice(&gpu_temp_bytes);
+        let gpu_hdr = map_buffer_read_pod_checked::<f32>(device, &rb_hdr, pixels * 4)
+            .expect("readback rb_hdr");
+        let gpu_delta = map_buffer_read_pod_checked::<f32>(device, &rb_delta, pixels * 4)
+            .expect("readback rb_delta");
+        let gpu_temp_u16 = map_buffer_read_pod_checked::<u16>(
+            device,
+            &rb_temp,
+            pixels * PIXSOMA_C64_TEMPORAL_CH,
+        )
+        .expect("readback rb_temp");
         let mut gpu_temp = vec![0.0_f32; pixels * PIXSOMA_C64_TEMPORAL_CH];
-        unpack_f16_to_f32(gpu_temp_u16, &mut gpu_temp);
+        unpack_f16_to_f32(&gpu_temp_u16, &mut gpu_temp);
 
         let mut max_hdr_err = 0.0_f32;
         let mut max_delta_err = 0.0_f32;
@@ -3569,21 +3652,9 @@ mod tests {
         enc.copy_buffer_to_buffer(runner.output_hdr_buffer(), 0, &rb_hdr, 0, rb_hdr.size());
         queue.submit(Some(enc.finish()));
         let read_f32 = |buf: &wgpu::Buffer| -> Vec<f32> {
-            let slice = buf.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            });
-            rx.recv().unwrap().unwrap();
-            let view = slice.get_mapped_range().expect("map readback");
-            let vals: Vec<f32> = bytemuck::cast_slice(&view).to_vec();
-            drop(view);
-            buf.unmap();
-            vals
+            let expected_len = (buf.size() as usize) / std::mem::size_of::<f32>();
+            map_buffer_read_pod_checked::<f32>(device, buf, expected_len)
+                .expect("readback seam rb_hdr")
         };
         let gpu_hdr = read_f32(&rb_hdr);
         let mut max_seam_err = 0.0_f32;
@@ -4045,23 +4116,9 @@ mod tests {
             let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             enc.copy_buffer_to_buffer(src, 0, &rb, 0, src.size());
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: None,
-                    timeout: None,
-                })
-                .expect("readback poll");
-            rx.recv().expect("map channel").expect("map_async");
-            let mapped = slice.get_mapped_range().expect("mapped range");
-            let out: Vec<f32> = bytemuck::cast_slice(&mapped).to_vec();
-            drop(mapped);
-            rb.unmap();
-            out
+            let expected_len = (src.size() as usize) / std::mem::size_of::<f32>();
+            map_buffer_read_pod_checked::<f32>(&device, &rb, expected_len)
+                .expect("readback c64 f16 test buffer")
         };
         let out_u32 = read_hdr_buf(r_u32.output_hdr_buffer());
         let out_f16 = read_hdr_buf(r_f16.output_hdr_buffer());
@@ -4184,5 +4241,165 @@ mod tests {
             "[CT12-B-HIGH-RADIANCE-NO-OVERFLOW] 40000*2.0*0.25->20000 (h0=2.0): ref={:.5} got={:.5} max_err={hi_max_err:.6}",
             delta_u32[0], delta_f16[0]
         );
+    }
+
+    #[test]
+    fn pixsoma_full_c64_complete_mapped_read_idle_safe_unmap_guard() {
+        // 1. Happy path: mapped and read succeeded -> unmap() called once.
+        let mut unmaps = 0usize;
+        let ok = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Ok(())),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[1u8, 2, 3, 4]),
+            |b| Ok(b.len()),
+            || unmaps += 1,
+        );
+        assert_eq!(ok.unwrap(), 4);
+        assert_eq!(unmaps, 1);
+
+        // 2. MapAsync failure: buffer is already Idle in wgpu-30 -> skip unmap().
+        let mut unmaps = 0usize;
+        let map_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Err(wgpu::BufferAsyncError)),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(map_err, Err(PixSomaFullC64GpuError::MapAsync(_))));
+        assert_eq!(unmaps, 0);
+
+        // 3. ChannelClosed: buffer is already Idle -> skip unmap().
+        let mut unmaps = 0usize;
+        let ch_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Err(std::sync::mpsc::RecvError),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(
+            ch_err,
+            Err(PixSomaFullC64GpuError::ChannelClosed)
+        ));
+        assert_eq!(unmaps, 0);
+
+        // 4. DevicePoll failure with empty/disconnected channel -> skip unmap().
+        let mut unmaps = 0usize;
+        let poll_err_idle = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            Err(std::sync::mpsc::RecvError),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(
+            poll_err_idle,
+            Err(PixSomaFullC64GpuError::DevicePoll(_))
+        ));
+        assert_eq!(unmaps, 0);
+
+        // 5. DevicePoll failure with map_async error already delivered -> skip unmap().
+        let mut unmaps = 0usize;
+        let poll_err_map_err = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            Ok(Err(wgpu::BufferAsyncError)),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(
+            poll_err_map_err,
+            Err(PixSomaFullC64GpuError::DevicePoll(_))
+        ));
+        assert_eq!(unmaps, 0);
+
+        // 6. DevicePoll failure after map_async already succeeded -> unmap() once.
+        let mut unmaps = 0usize;
+        let poll_err_mapped = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            Ok(Ok(())),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(
+            poll_err_mapped,
+            Err(PixSomaFullC64GpuError::DevicePoll(_))
+        ));
+        assert_eq!(unmaps, 1);
+
+        // 7. Read callback error after map succeeded -> MUST still unmap() once.
+        let mut unmaps = 0usize;
+        let layout_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Ok(())),
+            || Ok::<&[u8], wgpu::MapRangeError>(&[0u8; 2]),
+            |b| read_pod_from_bytes::<f32>(b, 1),
+            || unmaps += 1,
+        );
+        assert!(matches!(
+            layout_err,
+            Err(PixSomaFullC64GpuError::InvalidReadbackLayout {
+                expected_bytes: 4,
+                actual_bytes: 2
+            })
+        ));
+        assert_eq!(unmaps, 1);
+    }
+
+    #[test]
+    fn pixsoma_full_c64_poll_error_drain_is_non_blocking() {
+        // Keep `tx` alive and never send: if poll errors, non-blocking `try_recv()` must return
+        // immediately instead of deadlocking on `rx.recv()`.
+        let (_tx, rx) = std::sync::mpsc::channel::<Result<(), wgpu::BufferAsyncError>>();
+        let poll_res: Result<wgpu::PollStatus, wgpu::PollError> = Err(wgpu::PollError::Timeout);
+        let recv_res = if poll_res.is_ok() {
+            rx.recv()
+        } else {
+            rx.try_recv().map_err(|_| std::sync::mpsc::RecvError)
+        };
+        let mut unmaps = 0usize;
+        let res = complete_mapped_read(
+            poll_res,
+            recv_res,
+            || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+            |_| Ok(()),
+            || unmaps += 1,
+        );
+        assert!(matches!(res, Err(PixSomaFullC64GpuError::DevicePoll(_))));
+        assert_eq!(unmaps, 0);
+    }
+
+    #[test]
+    fn pixsoma_full_c64_read_pod_from_bytes_alignment_and_layout_guards() {
+        let vals = [1.25_f32, -3.5_f32, 42.0_f32];
+        let mut unaligned = vec![0xAA_u8; 1 + vals.len() * std::mem::size_of::<f32>()];
+        unaligned[1..].copy_from_slice(bytemuck::cast_slice(&vals));
+
+        // Intentionally offset by 1 byte to prove zero alignment assumptions.
+        let decoded = read_pod_from_bytes::<f32>(&unaligned[1..], vals.len())
+            .expect("unaligned slice must decode safely");
+        assert_eq!(decoded, vals);
+
+        // Short buffer returns typed InvalidReadbackLayout.
+        let short = read_pod_from_bytes::<f32>(&unaligned[1..9], vals.len());
+        assert!(matches!(
+            short,
+            Err(PixSomaFullC64GpuError::InvalidReadbackLayout {
+                expected_bytes: 12,
+                actual_bytes: 8
+            })
+        ));
+
+        // Overflowing element count returns InvalidReadbackLayout without panicking.
+        let overflow = read_pod_from_bytes::<f32>(&unaligned[1..], usize::MAX);
+        assert!(matches!(
+            overflow,
+            Err(PixSomaFullC64GpuError::InvalidReadbackLayout { .. })
+        ));
+
+        // Zero-length readback succeeds cleanly.
+        assert!(read_pod_from_bytes::<f32>(&[], 0).unwrap().is_empty());
     }
 }

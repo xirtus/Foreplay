@@ -213,6 +213,14 @@ struct SsfrCompositeUniforms {
 // 3. WGSL Shaders (Zero Reserved Keywords, wgpu 30 Validated)
 // ============================================================================
 
+/// Maximum storage buffers bound by any shader stage in `fluid_ssfr_gpu` (WebGPU core limit is 8).
+pub const FLUID_SSFR_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 1;
+/// Maximum storage textures bound by any shader stage in `fluid_ssfr_gpu` (WebGPU core limit is 4).
+pub const FLUID_SSFR_MAX_STORAGE_TEXTURES_PER_STAGE: u32 = 1;
+
+const _: () = assert!(FLUID_SSFR_MAX_STORAGE_BUFFERS_PER_STAGE <= 8);
+const _: () = assert!(FLUID_SSFR_MAX_STORAGE_TEXTURES_PER_STAGE <= 4);
+
 /// Pass 1 WGSL: camera-facing sphere-depth (`R32Float` + `Depth32Float`) & additive chord
 /// thickness (`R16Float`) rasterizer for `Liquid`-phase [`GpuFlipParticle`] records.
 pub const FLUID_SSFR_SPLAT_WGSL: &str = r#"
@@ -277,9 +285,18 @@ fn vs_ssfr_sphere(
         return vout;
     }
 
-    let view_center4 = u.view * vec4<f32>(p.pos_age.xyz, 1.0);
+    let p_pos = p.pos_age.xyz;
+    let p_size = p.c_col2_size.w;
+    if (!(dot(p_pos, p_pos) < 1e18) || !(p_size >= 0.0 && p_size < 1e6)) {
+        return vout;
+    }
+
+    let view_center4 = u.view * vec4<f32>(p_pos, 1.0);
     let view_center = view_center4.xyz;
-    let radius = max(p.c_col2_size.w, u.splat_params.y) * u.splat_params.x;
+    let radius = max(p_size, u.splat_params.y) * u.splat_params.x;
+    if (!(dot(view_center, view_center) < 1e18) || !(radius > 0.0 && radius < 1e6)) {
+        return vout;
+    }
 
     // Cull spheres completely behind the near plane (view space looks down -Z).
     if (-view_center.z + radius <= u.camera_params.x) {
@@ -379,7 +396,7 @@ fn cs_ssfr_narrow_range_blur(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let coord = vec2<i32>(i32(gid.x), i32(gid.y));
     let z_c = textureLoad(depth_in_tex, coord, 0).r;
-    if (z_c <= 0.0) {
+    if (!(z_c > 0.0 && z_c < 1e6)) {
         textureStore(depth_out_tex, coord, vec4<f32>(0.0, 0.0, 0.0, 0.0));
         return;
     }
@@ -409,7 +426,7 @@ fn cs_ssfr_narrow_range_blur(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Positive direction tap (+k) — fast rational Gaussian (zero transcendental exp() in loop)
         let c_pos = clamp(coord + step_xy * k, vec2<i32>(0, 0), max_coord);
         let z_pos = textureLoad(depth_in_tex, c_pos, 0).r;
-        if (z_pos > 0.0 && z_pos >= lower && z_pos <= upper) {
+        if (z_pos > 0.0 && z_pos < 1e6 && z_pos >= lower && z_pos <= upper) {
             let dz = z_pos - z_c;
             let ex = spatial_e + dz * dz * inv_2sigma_r2;
             let w = 1.0 / (1.0 + ex + 0.5 * ex * ex);
@@ -422,7 +439,7 @@ fn cs_ssfr_narrow_range_blur(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Negative direction tap (-k)
         let c_neg = clamp(coord - step_xy * k, vec2<i32>(0, 0), max_coord);
         let z_neg = textureLoad(depth_in_tex, c_neg, 0).r;
-        if (z_neg > 0.0 && z_neg >= lower && z_neg <= upper) {
+        if (z_neg > 0.0 && z_neg < 1e6 && z_neg >= lower && z_neg <= upper) {
             let dz = z_neg - z_c;
             let ex = spatial_e + dz * dz * inv_2sigma_r2;
             let w = 1.0 / (1.0 + ex + 0.5 * ex * ex);
@@ -497,7 +514,7 @@ fn load_depth_clamped(coord: vec2<i32>) -> f32 {
 fn fs_ssfr_composite(fin: FullscreenOut) -> @location(0) vec4<f32> {
     let coord = vec2<i32>(i32(fin.clip_pos.x), i32(fin.clip_pos.y));
     let z_c = load_depth_clamped(coord);
-    if (z_c <= 0.0) {
+    if (!(z_c > 0.0 && z_c < 1e6)) {
         discard;
     }
 
@@ -507,8 +524,8 @@ fn fs_ssfr_composite(fin: FullscreenOut) -> @location(0) vec4<f32> {
     let z_r = load_depth_clamped(coord + vec2<i32>(1, 0));
     let z_l = load_depth_clamped(coord + vec2<i32>(-1, 0));
     var ddx = vec3<f32>(1.0, 0.0, 0.0);
-    let has_r = z_r > 0.0;
-    let has_l = z_l > 0.0;
+    let has_r = z_r > 0.0 && z_r < 1e6;
+    let has_l = z_l > 0.0 && z_l < 1e6;
     if (has_r && has_l) {
         let d_r = view_pos_at(coord + vec2<i32>(1, 0), z_r) - p_c;
         let d_l = p_c - view_pos_at(coord + vec2<i32>(-1, 0), z_l);
@@ -523,8 +540,8 @@ fn fs_ssfr_composite(fin: FullscreenOut) -> @location(0) vec4<f32> {
     let z_u = load_depth_clamped(coord + vec2<i32>(0, -1));
     let z_d = load_depth_clamped(coord + vec2<i32>(0, 1));
     var ddy = vec3<f32>(0.0, 1.0, 0.0);
-    let has_u = z_u > 0.0;
-    let has_d = z_d > 0.0;
+    let has_u = z_u > 0.0 && z_u < 1e6;
+    let has_d = z_d > 0.0 && z_d < 1e6;
     if (has_u && has_d) {
         let d_u = view_pos_at(coord + vec2<i32>(0, -1), z_u) - p_c;
         let d_d = p_c - view_pos_at(coord + vec2<i32>(0, 1), z_d);
@@ -550,7 +567,8 @@ fn fs_ssfr_composite(fin: FullscreenOut) -> @location(0) vec4<f32> {
     let fresnel = f0 + (1.0 - f0) * (omc2 * omc2 * omc);
 
     // Beer-Lambert optical attenuation through accumulated liquid thickness.
-    let thickness = max(textureSampleLevel(thickness_tex, linear_sampler, fin.uv, 0.0).r, 0.0);
+    let thickness_raw = textureSampleLevel(thickness_tex, linear_sampler, fin.uv, 0.0).r;
+    let thickness = select(0.0, min(thickness_raw, 1e4), thickness_raw > 0.0 && thickness_raw < 1e6);
     let transmittance = exp(-u.absorption_refract.xyz * thickness);
 
     // Refractive lookup into background scene / 2D FluidFluxExactGpu water sheet.
@@ -569,8 +587,11 @@ fn fs_ssfr_composite(fin: FullscreenOut) -> @location(0) vec4<f32> {
     let sky_t = clamp(r_world.y * 0.5 + 0.5, 0.0, 1.0);
     let env_reflect = mix(u.sky_horizon.xyz, u.sky_zenith.xyz, pow(sky_t, 0.65));
 
-    let sun_dir = normalize(u.sun_dir_edge.xyz);
-    let half_vec = normalize(sun_dir + v_world);
+    let sun_len = length(u.sun_dir_edge.xyz);
+    let sun_dir = select(vec3<f32>(0.0, 1.0, 0.0), u.sun_dir_edge.xyz / max(sun_len, 1e-6), sun_len > 1e-6);
+    let hv_raw = sun_dir + v_world;
+    let hv_len = length(hv_raw);
+    let half_vec = select(v_world, hv_raw / max(hv_len, 1e-6), hv_len > 1e-6);
     let ndh = clamp(dot(n_world, half_vec), 0.0, 1.0);
     let spec_glint = pow(ndh, 180.0) * 1.4 + pow(ndh, 28.0) * 0.12;
     let specular = u.sun_radiance.xyz * spec_glint * (0.25 + 0.75 * fresnel);
@@ -1525,13 +1546,44 @@ mod tests {
         .expect("wgpu device required")
     }
 
-    fn readback_r32f_texture(
+    #[derive(Debug, PartialEq, Eq)]
+    enum SsfrReadbackError {
+        Poll(String),
+        ChannelClosed,
+        MapAsync(String),
+        MappedRange(String),
+    }
+
+    /// wgpu-30 Idle-safe readback completion: when `device.poll` succeeds, wait for the callback;
+    /// when `device.poll` fails, drain non-blockingly (`try_recv`) so a failed/lost device never
+    /// deadlocks on `rx.recv()`. Callers must only `unmap()` when this returns `Ok(())`.
+    fn complete_mapped_read<P, M>(
+        poll_res: Result<P, impl std::fmt::Display>,
+        rx: &std::sync::mpsc::Receiver<Result<(), M>>,
+    ) -> Result<(), SsfrReadbackError>
+    where
+        M: std::fmt::Display,
+    {
+        match poll_res {
+            Ok(_) => match rx.recv() {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(e)) => Err(SsfrReadbackError::MapAsync(e.to_string())),
+                Err(_) => Err(SsfrReadbackError::ChannelClosed),
+            },
+            Err(poll_err) => match rx.try_recv() {
+                Ok(Err(e)) => Err(SsfrReadbackError::MapAsync(e.to_string())),
+                _ => Err(SsfrReadbackError::Poll(poll_err.to_string())),
+            },
+        }
+    }
+
+    fn readback_r32f_texture_checked(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         tex: &wgpu::Texture,
         width: u32,
         height: u32,
-    ) -> Vec<f32> {
+    ) -> Result<Vec<f32>, SsfrReadbackError> {
         let unpadded_bpr = width * 4;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let padded_bpr = unpadded_bpr.div_ceil(align) * align;
@@ -1571,19 +1623,34 @@ mod tests {
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().unwrap().unwrap();
-        let view = slice.get_mapped_range().unwrap();
-        let mut out = vec![0.0f32; (width * height) as usize];
-        for y in 0..height as usize {
-            let row_start = y * padded_bpr as usize;
-            let row_bytes = &view[row_start..row_start + unpadded_bpr as usize];
-            let row_floats: &[f32] = bytemuck::cast_slice(row_bytes);
-            out[y * width as usize..(y + 1) * width as usize].copy_from_slice(row_floats);
-        }
-        drop(view);
+        let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+        complete_mapped_read(poll_res, &rx)?;
+        let out = {
+            let view = slice
+                .get_mapped_range()
+                .map_err(|e| SsfrReadbackError::MappedRange(e.to_string()))?;
+            let mut out = vec![0.0f32; (width * height) as usize];
+            for y in 0..height as usize {
+                let row_start = y * padded_bpr as usize;
+                let row_bytes = &view[row_start..row_start + unpadded_bpr as usize];
+                let dst_row = &mut out[y * width as usize..(y + 1) * width as usize];
+                bytemuck::cast_slice_mut::<f32, u8>(dst_row).copy_from_slice(row_bytes);
+            }
+            out
+        };
         staging.unmap();
-        out
+        Ok(out)
+    }
+
+    fn readback_r32f_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+        width: u32,
+        height: u32,
+    ) -> Vec<f32> {
+        readback_r32f_texture_checked(device, queue, tex, width, height)
+            .expect("SSFR R32F texture readback failed")
     }
 
     fn make_hdr_target(
@@ -1844,7 +1911,9 @@ mod tests {
             );
             queue.submit([enc.finish()]);
         }
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("ssfr warmup poll failed");
 
         // Timed 40 frames in batched submissions to measure true GPU execution time.
         let frames = 40u32;
@@ -1866,7 +1935,9 @@ mod tests {
             );
         }
         queue.submit([enc.finish()]);
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("ssfr timed batch poll failed");
         let ms_per_frame = t0.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
 
         eprintln!(
@@ -1879,5 +1950,144 @@ mod tests {
                 "FluidSsfrGpu 1280x720 unexpectedly slow: {ms_per_frame:.3} ms/frame"
             );
         }
+    }
+
+    #[test]
+    fn ssfr_complete_mapped_read_handles_poll_map_and_disconnect_without_deadlock() {
+        // 1. Happy path: poll Ok + map_async Ok(())
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), &'static str>>();
+        tx.send(Ok(())).unwrap();
+        assert_eq!(complete_mapped_read(Ok::<(), &str>(()), &rx), Ok(()));
+
+        // 2. Poll error with empty channel (never fires callback): must NOT deadlock!
+        let (_tx_hold, rx_empty) = std::sync::mpsc::channel::<Result<(), &'static str>>();
+        assert_eq!(
+            complete_mapped_read(Err::<(), _>("device lost"), &rx_empty),
+            Err(SsfrReadbackError::Poll("device lost".into()))
+        );
+
+        // 3. Poll error with pending map_async error already queued: surfaces MapAsync.
+        let (tx_map_err, rx_map_err) = std::sync::mpsc::channel::<Result<(), &'static str>>();
+        tx_map_err.send(Err("aborted")).unwrap();
+        assert_eq!(
+            complete_mapped_read(Err::<(), _>("poll failed"), &rx_map_err),
+            Err(SsfrReadbackError::MapAsync("aborted".into()))
+        );
+
+        // 4. Poll Ok + map_async error: surfaces MapAsync.
+        let (tx_err, rx_err) = std::sync::mpsc::channel::<Result<(), &'static str>>();
+        tx_err.send(Err("buffer destroyed")).unwrap();
+        assert_eq!(
+            complete_mapped_read(Ok::<(), &str>(()), &rx_err),
+            Err(SsfrReadbackError::MapAsync("buffer destroyed".into()))
+        );
+
+        // 5. Poll Ok + sender dropped: surfaces ChannelClosed.
+        let (tx_drop, rx_drop) = std::sync::mpsc::channel::<Result<(), &'static str>>();
+        drop(tx_drop);
+        assert_eq!(
+            complete_mapped_read(Ok::<(), &str>(()), &rx_drop),
+            Err(SsfrReadbackError::ChannelClosed)
+        );
+    }
+
+    #[test]
+    fn ssfr_validates_and_runs_under_strict_webgpu_default_limits_and_nan_particles() {
+        // Static WGSL storage-buffer budget check across all 3 SSFR shaders.
+        for (name, src, expected) in [
+            ("FLUID_SSFR_SPLAT_WGSL", FLUID_SSFR_SPLAT_WGSL, 1usize),
+            ("FLUID_SSFR_BLUR_WGSL", FLUID_SSFR_BLUR_WGSL, 0usize),
+            ("FLUID_SSFR_COMPOSITE_WGSL", FLUID_SSFR_COMPOSITE_WGSL, 0usize),
+        ] {
+            let count = src.matches("var<storage").count();
+            assert_eq!(count, expected, "{name} storage buffer count drifted");
+            assert!(count <= FLUID_SSFR_MAX_STORAGE_BUFFERS_PER_STAGE as usize);
+        }
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) else {
+            return;
+        };
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(strict_limits.max_storage_buffers_per_shader_stage, 8);
+        assert_eq!(strict_limits.max_storage_textures_per_shader_stage, 4);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("ssfr_strict_webgpu_limits"),
+            required_features: wgpu::Features::empty(),
+            required_limits: strict_limits,
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("strict wgpu::Limits::default() device creation should succeed");
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (w, h) = (128u32, 128u32);
+        let ssfr = FluidSsfrGpu::new(
+            &device,
+            FluidSsfrConfig {
+                width: w,
+                height: h,
+                ..Default::default()
+            },
+        )
+        .expect("strict-limits FluidSsfrGpu::new should succeed");
+
+        // Mix valid liquid particles (in front of camera along -Z) with poisoned NaN / +Inf particles.
+        let mut particles = vec![
+            GpuFlipParticle::new_liquid([0.0, 0.0, -2.0], [0.0; 3], 0.20, 1),
+            GpuFlipParticle::new_liquid([0.15, 0.05, -2.0], [0.0; 3], 0.20, 2),
+        ];
+        let mut nan_p = GpuFlipParticle::new_liquid([f32::NAN, 0.0, 0.0], [0.0; 3], 0.12, 3);
+        nan_p.c_col2_size[3] = f32::NAN;
+        let inf_p = GpuFlipParticle::new_liquid([0.0, f32::INFINITY, 0.0], [0.0; 3], f32::INFINITY, 4);
+        particles.push(nan_p);
+        particles.push(inf_p);
+
+        let p_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ssfr_strict_particles"),
+            contents: bytemuck::cast_slice(&particles),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let (_scene_tex, scene_view) = make_hdr_target(&device, "ssfr_strict_scene", w, h);
+        let (_target_tex, target_view) = make_hdr_target(&device, "ssfr_strict_target", w, h);
+        let cam = test_camera(w, h);
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ssfr_strict_enc"),
+        });
+        ssfr.encode_ssfr_pass(
+            &device,
+            &queue,
+            &mut enc,
+            &p_buf,
+            particles.len() as u32,
+            &cam,
+            &scene_view,
+            None,
+            &target_view,
+        );
+        queue.submit([enc.finish()]);
+
+        let smooth_depth =
+            readback_r32f_texture_checked(&device, &queue, ssfr.smooth_depth_texture(), w, h)
+                .expect("strict-limits SSFR readback should succeed");
+        let non_finite = smooth_depth.iter().filter(|d| !d.is_finite()).count();
+        assert_eq!(non_finite, 0, "SSFR smoothed depth must have 0 non-finite pixels");
+        assert!(
+            smooth_depth.iter().any(|&d| d > 0.0),
+            "valid liquid particles must still rasterize alongside poisoned NaN/Inf particles"
+        );
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "Strict wgpu::Limits::default() SSFR validation error: {err:?}"
+        );
     }
 }

@@ -435,6 +435,15 @@ impl GroundDeformField {
         velocity_xz: [f32; 2],
         is_snow_or_mud: bool,
     ) -> f32 {
+        if !world_x.is_finite()
+            || !world_z.is_finite()
+            || !radius_m.is_finite()
+            || !depth_m.is_finite()
+            || !velocity_xz[0].is_finite()
+            || !velocity_xz[1].is_finite()
+        {
+            return 0.0;
+        }
         let radius = radius_m.max(0.05);
         let depth = depth_m.clamp(0.0, 0.30);
         if depth <= 1e-6 {
@@ -945,6 +954,11 @@ impl GroundPbrUniforms {
 /// - `norm_h_arr`: `texture_2d_array<f32>` (6 layers, `Rgba8Unorm`: RGB = normal, A = height)
 /// - `macro_tex`: `texture_2d<f32>` (`R = GrassVsDirtMask`, `G = MacroVariation`, `B = micro_pebble`)
 /// - `deform_tex`: `texture_2d<f32>` (`Rgba16Float`: `[height_delta, compaction, wetness, age]`)
+/// Maximum storage buffers bound by any shader stage in `mst_ground_system` (WebGPU core limit is 8).
+pub const MST_GROUND_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 4;
+
+const _: () = assert!(MST_GROUND_MAX_STORAGE_BUFFERS_PER_STAGE <= 8);
+
 pub const GROUND_PBR_EVAL_WGSL: &str = r#"
 struct GroundPbrUniforms {
     deform_bounds: vec4<f32>,
@@ -4880,27 +4894,63 @@ mod tests {
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("poll must succeed");
-        rx.recv().unwrap().unwrap();
-        let mapped = slice.get_mapped_range().unwrap();
+        let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+        complete_mst_mapped_read(poll_res, &rx).expect("MST HDR texture readback failed");
 
-        let mut pixels = Vec::with_capacity((width * height) as usize);
-        for y in 0..(height as usize) {
-            let base = y * (padded_row as usize);
-            for x in 0..(width as usize) {
-                let o = base + x * 8;
-                let r = f16_to_f32(u16::from_le_bytes([mapped[o], mapped[o + 1]]));
-                let g = f16_to_f32(u16::from_le_bytes([mapped[o + 2], mapped[o + 3]]));
-                let b = f16_to_f32(u16::from_le_bytes([mapped[o + 4], mapped[o + 5]]));
-                let a = f16_to_f32(u16::from_le_bytes([mapped[o + 6], mapped[o + 7]]));
-                pixels.push([r, g, b, a]);
+        let pixels = {
+            let mapped = slice
+                .get_mapped_range()
+                .expect("mapped range must be available after Ok(Ok(()))");
+            let mut pixels = Vec::with_capacity((width * height) as usize);
+            for y in 0..(height as usize) {
+                let base = y * (padded_row as usize);
+                for x in 0..(width as usize) {
+                    let o = base + x * 8;
+                    let mut raw_u16 = [0u16; 4];
+                    bytemuck::cast_slice_mut::<u16, u8>(&mut raw_u16)
+                        .copy_from_slice(&mapped[o..o + 8]);
+                    pixels.push([
+                        f16_to_f32(raw_u16[0]),
+                        f16_to_f32(raw_u16[1]),
+                        f16_to_f32(raw_u16[2]),
+                        f16_to_f32(raw_u16[3]),
+                    ]);
+                }
             }
-        }
-        drop(mapped);
+            pixels
+        };
         staging.unmap();
         pixels
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum MstReadbackError {
+        Poll(String),
+        ChannelClosed,
+        MapAsync(String),
+    }
+
+    /// wgpu-30 Idle-safe readback completion: when `device.poll` succeeds, wait for the callback;
+    /// when `device.poll` fails, drain non-blockingly (`try_recv`) so a failed/lost device never
+    /// deadlocks on `rx.recv()`. Callers must only `unmap()` when this returns `Ok(())`.
+    fn complete_mst_mapped_read<P, M>(
+        poll_res: Result<P, impl std::fmt::Display>,
+        rx: &std::sync::mpsc::Receiver<Result<(), M>>,
+    ) -> Result<(), MstReadbackError>
+    where
+        M: std::fmt::Display,
+    {
+        match poll_res {
+            Ok(_) => match rx.recv() {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(e)) => Err(MstReadbackError::MapAsync(e.to_string())),
+                Err(_) => Err(MstReadbackError::ChannelClosed),
+            },
+            Err(poll_err) => match rx.try_recv() {
+                Ok(Err(e)) => Err(MstReadbackError::MapAsync(e.to_string())),
+                _ => Err(MstReadbackError::Poll(poll_err.to_string())),
+            },
+        }
     }
 
     #[test]
@@ -4959,7 +5009,9 @@ mod tests {
         );
         assert!(post_center[2] > center[2], "rain wetness must pool into footprint bowl");
         assert!(field.upload_if_dirty(queue));
-        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("ground deform upload poll failed");
     }
 
     #[test]
@@ -5699,5 +5751,107 @@ fn fs_ground_smoke(in: VsOut) -> @location(0) vec4<f32> {{
             covered += batch.instance_count;
         }
         assert_eq!(covered, 1_031);
+    }
+
+    #[test]
+    fn mst_complete_mapped_read_handles_poll_map_and_disconnect_without_deadlock() {
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), &'static str>>();
+        tx.send(Ok(())).unwrap();
+        assert_eq!(complete_mst_mapped_read(Ok::<(), &str>(()), &rx), Ok(()));
+
+        // Poll error with empty channel must return Poll non-blockingly (no deadlock).
+        let (_tx_hold, rx_empty) = std::sync::mpsc::channel::<Result<(), &'static str>>();
+        assert_eq!(
+            complete_mst_mapped_read(Err::<(), _>("device lost"), &rx_empty),
+            Err(MstReadbackError::Poll("device lost".into()))
+        );
+
+        // Poll error with already-queued map_async error surfaces MapAsync.
+        let (tx_map_err, rx_map_err) = std::sync::mpsc::channel::<Result<(), &'static str>>();
+        tx_map_err.send(Err("aborted")).unwrap();
+        assert_eq!(
+            complete_mst_mapped_read(Err::<(), _>("poll failed"), &rx_map_err),
+            Err(MstReadbackError::MapAsync("aborted".into()))
+        );
+
+        // Poll Ok + map_async error surfaces MapAsync.
+        let (tx_err, rx_err) = std::sync::mpsc::channel::<Result<(), &'static str>>();
+        tx_err.send(Err("buffer destroyed")).unwrap();
+        assert_eq!(
+            complete_mst_mapped_read(Ok::<(), &str>(()), &rx_err),
+            Err(MstReadbackError::MapAsync("buffer destroyed".into()))
+        );
+
+        // Poll Ok + disconnected sender surfaces ChannelClosed.
+        let (tx_drop, rx_drop) = std::sync::mpsc::channel::<Result<(), &'static str>>();
+        drop(tx_drop);
+        assert_eq!(
+            complete_mst_mapped_read(Ok::<(), &str>(()), &rx_drop),
+            Err(MstReadbackError::ChannelClosed)
+        );
+    }
+
+    #[test]
+    fn mst_ground_validates_under_strict_webgpu_default_limits_and_nan_deform_guard() {
+        // Static WGSL storage-buffer budget check across all MST WGSL modules.
+        for (name, src, expected) in [
+            ("GROUND_PBR_EVAL_WGSL", GROUND_PBR_EVAL_WGSL, 0usize),
+            ("GROUND_FOLIAGE_TYPES_WGSL", GROUND_FOLIAGE_TYPES_WGSL, 0usize),
+            ("NIAGARA_DEPTH_COMPOSITE_WGSL", NIAGARA_DEPTH_COMPOSITE_WGSL, 4usize),
+        ] {
+            let count = src.matches("var<storage").count();
+            assert_eq!(count, expected, "{name} storage buffer count drifted");
+            assert!(count <= MST_GROUND_MAX_STORAGE_BUFFERS_PER_STAGE as usize);
+        }
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) else {
+            return;
+        };
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(strict_limits.max_storage_buffers_per_shader_stage, 8);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("mst_ground_strict_webgpu_limits"),
+            required_features: wgpu::Features::empty(),
+            required_limits: strict_limits,
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("strict wgpu::Limits::default() device creation should succeed");
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut field = GroundDeformField::new(&device, &queue, [-32.0, -32.0], [64.0, 64.0]);
+        // Poisoned NaN / Inf footprint stamps must be rejected cleanly without corrupting the grid.
+        assert_eq!(field.stamp_footprint(f32::NAN, 0.0, 0.5, 0.1, [0.0, 0.0], true), 0.0);
+        assert_eq!(field.stamp_footprint(0.0, 0.0, f32::INFINITY, 0.1, [0.0, 0.0], true), 0.0);
+        assert_eq!(field.stamp_footprint(0.0, 0.0, 0.5, f32::NAN, [0.0, 0.0], true), 0.0);
+        assert_eq!(field.stamp_footprint(0.0, 0.0, 0.5, 0.1, [f32::NAN, 0.0], true), 0.0);
+        assert!(!field.is_dirty(), "rejected non-finite stamps must not mark field dirty");
+        assert!(field.total_height_mass().is_finite());
+
+        // Valid stamp + procedural texture set + Niagara depth composite shader validate on strict limits.
+        let displaced = field.stamp_footprint(0.0, 0.0, 0.75, 0.12, [1.0, 0.0], true);
+        assert!(displaced > 0.1);
+        assert!(field.upload_if_dirty(&queue));
+        let _tex_set = GroundPbrTextureSet::procedural_default(&device, &queue);
+        let _niagara_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mst_strict_niagara_depth_composite"),
+            source: wgpu::ShaderSource::Wgsl(NIAGARA_DEPTH_COMPOSITE_WGSL.into()),
+        });
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("strict limits MST poll failed");
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "Strict wgpu::Limits::default() MST ground validation error: {err:?}"
+        );
     }
 }
