@@ -56,7 +56,7 @@ struct PersonCtrl {
 // GPU-owned persistent state + per-frame snapshot written only by check_cut / commit_person (wg_p).
 struct PersonState {
     left: f32,
-    started: u32,
+    started: u32, // MotionHistory: empty, position, or velocity.
     cut: u32,
     update_cut: u32,
     n_ticks: u32,
@@ -371,6 +371,9 @@ fn check_cut(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     } else {
         ps.update_cut = 0u;
+        if (ps.started == 1u) {
+            atomicMax(&cc_indirect[0], u_cc.wg_v);
+        }
         var count = 0u;
         while (count < u_cc.max_ticks) {
             let at = TICK - ps.left + f32(count) * TICK;
@@ -384,7 +387,7 @@ fn check_cut(@builtin(global_invocation_id) id: vec3<u32>) {
     cc_ps[p] = ps;
 }
 
-// ---------- Pass 4: apply_cut (dispatched indirectly: 0 workgroups on normal frames!) ----------
+// ---------- Pass 4: initialize pose or velocity history (indirect dispatch) ----------
 @group(0) @binding(0) var<uniform> u_ac: Uniforms;
 @group(0) @binding(1) var<storage, read> ac_ps: array<PersonState>;
 @group(0) @binding(2) var<storage, read> ac_fv: array<FrameVert>;
@@ -403,7 +406,15 @@ fn apply_cut(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let p = gid / u_ac.n_verts;
     let ps = ac_ps[p];
-    if (ps.cut == 0u || ps.update_cut == 0u) {
+    if (ps.cut == 0u) {
+        if (ps.started == 1u) {
+            let speed = (ac_fv[gid].goal_stiff.xyz - ac_prev[gid].last.xyz) * u_ac.inv_dt;
+            ac_prev[gid].speed = vec4<f32>(speed, 0.0);
+            ac_vp[gid].pace = vec4<f32>(speed, 0.0);
+        }
+        return;
+    }
+    if (ps.update_cut == 0u) {
         return;
     }
     let fv = ac_fv[gid];
@@ -799,7 +810,7 @@ fn commit_person(@builtin(global_invocation_id) id: vec3<u32>) {
     } else {
         let at_end = TICK - ps.left + f32(ps.n_ticks) * TICK;
         ps.left = u_cm.dt - (at_end - TICK);
-        ps.started = 1u;
+        ps.started = 2u;
     }
     cm_ps[p] = ps;
 }

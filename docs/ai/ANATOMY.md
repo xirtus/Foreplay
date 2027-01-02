@@ -23,6 +23,11 @@ the authored blob and solver records have different layouts; it is not a
 per-frame copy. `AnatomyAsset::as_wgpu_bytes()` remains available for a
 future single-upload path.
 
+The MHR-based `Person` runtime's existing layer solver is documented in
+[Jiggle](../people/jiggle.md). Its `body_fat_walk` example records bone-relative
+skin offsets from the walking replay. The example uses the same full Jiggle
+implementation available to `Flesh`, while the V5 scene uses the tissue cage.
+
 ## Commands
 
 ```sh

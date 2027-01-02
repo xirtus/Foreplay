@@ -546,7 +546,7 @@ impl JiggleBatchGpu {
             ctrl_stage.push(ctrl);
             state_init.push(PersonState {
                 left: j.left,
-                started: u32::from(j.started),
+                started: j.history as u32,
                 cut: 0,
                 update_cut: 0,
                 n_ticks: 0,
@@ -1206,7 +1206,7 @@ impl JiggleBatchGpu {
         pass.set_bind_group(0, &self.bgs.check_cut, &[]);
         pass.dispatch_workgroups(wg_p, 1, 1);
 
-        // Dispatches 0 workgroups on normal frames (zero off_b -> off_a copy needed!).
+        // Only a cut or the following frame needs history initialization.
         pass.set_pipeline(&self.pipes.apply_cut);
         pass.set_bind_group(0, if self.off_is_b { &self.bgs.apply_cut_b } else { &self.bgs.apply_cut_a }, &[]);
         pass.dispatch_workgroups_indirect(&self.indirect_buf, 0);
